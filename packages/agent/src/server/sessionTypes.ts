@@ -1,13 +1,18 @@
 /**
- * Driver & service contracts for `SessionHost` (`Wave 4A` / `#14808`).
+ * Driver & service contracts for `SessionHost` (`#14899`).
  *
- * Bridges `PsionicEngine` (`SessionRunner`, `SessionEventBus`) to HTTP/SSE endpoints
- * while allowing downstream hosts (`psionic-code`, `desktop`, `web`, or Tear tests)
- * to plug in custom turn execution & session persistence cleanly.
+ * Bridges `PsionicEngine` (`SessionRunner`, `SessionEventBus`, `TurnLoopService`,
+ * `TaskRuntimeService`, `TurnSnapshotsService`, `CompactionService`, `PermissionService`)
+ * to HTTP/SSE endpoints (`PsionicApi`).
  */
+import type * as Context from "effect/Context"
 import type * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import type * as Stream from "effect/Stream"
+import type {
+  CompilePsionicEngineOptions,
+  PsionicEngineServices
+} from "../psionic-engine/index.ts"
 import type {
   ApprovalAlreadySettledError,
   ApprovalNotFoundError,
@@ -24,17 +29,26 @@ import type {
 import type {
   AbortSessionRequest,
   AbortSessionResponse,
+  BackgroundSessionResponse,
   ConfigureSessionRequest,
   CreateSessionRequest,
+  ExecuteSessionCommandRequest,
+  ExecuteSessionCommandResponse,
+  PromotedTaskSummary,
   PromptSessionRequest,
   PromptSessionResponse,
   RemoveSessionResult,
   RewindSessionRequest,
   RewindSessionResponse,
   ServerHealthInfo,
+  SessionStateSnapshot,
+  SessionSummaryInfo,
+  SessionTaskOutputDeltaInfo,
+  SessionTasksResponse,
+  SessionTaskSummary,
   SettleApprovalRequest,
   SettleApprovalResponse,
-  SessionSummaryInfo
+  StopSessionTaskResponse
 } from "../protocol/session.ts"
 
 export interface ApprovalPromptInput {
@@ -89,6 +103,9 @@ export interface PsionicSessionInstance {
   readonly setReasoningEffort?: (effort: string) => void
   readonly getContextWindowTokens?: () => number | undefined
   readonly getAvailableModels?: () => ReadonlyArray<string> | undefined
+  readonly getHasForegroundTask?: () => boolean
+  readonly getRunningBackgroundBashCount?: () => number
+  readonly getRunningTaskCount?: () => number
   readonly runTurn: (
     ctx: SessionDriverTurnContext
   ) => Effect.Effect<SessionDriverTurnOutcome, unknown>
@@ -98,6 +115,30 @@ export interface PsionicSessionInstance {
     { readonly ok: boolean; readonly rewoundTurns: number; readonly message: string },
     InvalidRequestError
   >
+  readonly promoteForegroundTasks?: () => Effect.Effect<ReadonlyArray<PromotedTaskSummary>>
+  readonly listTasks?: (options?: {
+    readonly taskID?: string | undefined
+    readonly maxBytes?: number | undefined
+  }) => Effect.Effect<{
+    readonly hasForegroundTask: boolean
+    readonly runningBackgroundBashCount: number
+    readonly tasks: ReadonlyArray<SessionTaskSummary>
+    readonly outputDelta?: SessionTaskOutputDeltaInfo | undefined
+  }>
+  readonly stopTask?: (
+    taskID: string
+  ) => Effect.Effect<
+    {
+      readonly ok: boolean
+      readonly task?: SessionTaskSummary | undefined
+      readonly error?: string | undefined
+    },
+    InvalidRequestError
+  >
+  readonly executeCommand?: (
+    input: ExecuteSessionCommandRequest
+  ) => Effect.Effect<Omit<ExecuteSessionCommandResponse, "session">, InvalidRequestError>
+  readonly getStateSnapshot?: () => Effect.Effect<Omit<SessionStateSnapshot, "session">>
   readonly dispose?: () => Effect.Effect<void>
   readonly raw?: unknown
 }
@@ -107,6 +148,7 @@ export interface CreateSessionDriverContext {
   readonly cwd: string
   readonly request: CreateSessionRequest
   readonly respawnCount: number
+  readonly engineContext: Context.Context<PsionicEngineServices>
 }
 
 export interface PsionicSessionDriver {
@@ -126,6 +168,9 @@ export interface SessionHostOptions {
   readonly maxEventBufferSize?: number | undefined
   readonly shutdownDeadlineMs?: number | undefined
   readonly driver?: PsionicSessionDriver | undefined
+  readonly engineCompileOptions?: Omit<CompilePsionicEngineOptions, "sessionId"> | undefined
+  /** Automatically trigger `<task-notification>` continuation turns when idle (`true` by default). */
+  readonly autoWakeupOnTaskCompletion?: boolean | undefined
   readonly onShutdownRequested?: (() => Effect.Effect<void>) | undefined
   /** Test-only hook for Tear `--plant-bug` verification. Never set in production. */
   readonly plantBug?: "skip-after-seq-filter" | "allow-double-approval" | undefined
@@ -185,6 +230,30 @@ export interface SessionHostShape {
     SettleApprovalResponse,
     SessionNotFoundError | ApprovalNotFoundError | ApprovalAlreadySettledError | InvalidRequestError
   >
+  readonly backgroundSession: (
+    sessionID: string
+  ) => Effect.Effect<BackgroundSessionResponse, SessionNotFoundError>
+  readonly listSessionTasks: (
+    sessionID: string,
+    options?: {
+      readonly taskID?: string | undefined
+      readonly maxBytes?: number | undefined
+    }
+  ) => Effect.Effect<SessionTasksResponse, SessionNotFoundError>
+  readonly stopSessionTask: (
+    sessionID: string,
+    taskID: string
+  ) => Effect.Effect<StopSessionTaskResponse, SessionNotFoundError | InvalidRequestError>
+  readonly executeSessionCommand: (
+    sessionID: string,
+    request: ExecuteSessionCommandRequest
+  ) => Effect.Effect<
+    ExecuteSessionCommandResponse,
+    SessionNotFoundError | SessionBusyError | InvalidRequestError
+  >
+  readonly getSessionSnapshot: (
+    sessionID: string
+  ) => Effect.Effect<SessionStateSnapshot, SessionNotFoundError>
   readonly followSessionLog: (
     sessionID: string,
     options?: {

@@ -150,7 +150,20 @@ export function classifyToolCallForExecutor(
     call.id.trim().length > 0 ? call.id : `call_${deps.turnNumber}_${deps.round + 1}_${idx}`
   )
   const tool = deps.toolMap.get(call.name)
-  const summary = tool ? tool.summarizeArgs(call.arguments) : ""
+  let summary = tool ? tool.summarizeArgs(call.arguments) : ""
+  if (call.name === "bash") {
+    try {
+      const parsedBash = JSON.parse(call.arguments) as Record<string, unknown>
+      if (
+        typeof parsedBash["description"] === "string" &&
+        parsedBash["description"].trim().length > 0
+      ) {
+        summary = `Running ${parsedBash["description"].trim().replace(/[.…]+$/, "")}…`
+      }
+    } catch {
+      // Keep default command summary
+    }
+  }
   if (!tool) {
     return {
       concurrencySafe: false,
@@ -752,11 +765,21 @@ export function executeSingleToolCall(
     const structuredApprovalHandler = deps.onApprovalRequest
     const forwardedToolApprovalHandler = toLegacyToolApprovalHandler(structuredApprovalHandler)
 
-    // Live streaming Bash output chunks (`ToolCallProgress`) via watchdog output-file tailing
+    // Live streaming Bash output chunks + 1Hz silent-command heartbeat (`ToolCallProgress`)
     let bashProgressChunksEmitted = 0
     let bashTailTimer: ReturnType<typeof setInterval> | undefined
+    let bashHeartbeatTimer: ReturnType<typeof setInterval> | undefined
     let bashTailFilePath: string | undefined
     let bashTailOffset = 0
+    let bashTotalLines = 0
+    const bashStartedMs = Date.now()
+    const bashTimeoutMs =
+      permTarget.effectiveName === "bash" &&
+      typeof executedEffectiveInput["timeoutMs"] === "number" &&
+      Number.isFinite(executedEffectiveInput["timeoutMs"]) &&
+      executedEffectiveInput["timeoutMs"] > 0
+        ? Math.min(600_000, Math.max(1_000, Math.floor(executedEffectiveInput["timeoutMs"])))
+        : 30_000
     const flushBashOutputTail = (): void => {
       if (!bashTailFilePath) return
       try {
@@ -771,8 +794,20 @@ export function executeSingleToolCall(
             bashTailOffset += bytesRead
             const chunkText = buf.subarray(0, bytesRead).toString("utf8")
             if (chunkText.length > 0) {
+              for (let ci = 0; ci < chunkText.length; ci += 1) {
+                if (chunkText.charCodeAt(ci) === 10) bashTotalLines += 1
+              }
               bashProgressChunksEmitted += 1
-              emitProgress(chunkText)
+              const elapsedMs = Math.max(0, Date.now() - bashStartedMs)
+              emitProgress({
+                detail: chunkText,
+                chunk: chunkText,
+                stream: "stdout",
+                elapsedMs,
+                timeoutMs: bashTimeoutMs,
+                totalBytes: bashTailOffset,
+                totalLines: bashTotalLines
+              })
             }
           }
         } finally {
@@ -784,6 +819,20 @@ export function executeSingleToolCall(
     }
 
     let executionToolContext: ToolExecutionContext = callToolContext
+    if (permTarget.effectiveName === "bash") {
+      bashHeartbeatTimer = setInterval(() => {
+        flushBashOutputTail()
+        const elapsedMs = Math.max(0, Date.now() - bashStartedMs)
+        emitProgress({
+          detail: `${(elapsedMs / 1000).toFixed(0)}s elapsed`,
+          elapsedMs,
+          timeoutMs: bashTimeoutMs,
+          totalBytes: bashTailOffset,
+          totalLines: bashTotalLines
+        })
+      }, 1_000)
+      bashHeartbeatTimer.unref?.()
+    }
     if (permTarget.effectiveName === "bash" && callToolContext.sandbox?.watchdog) {
       const realWatchdog = callToolContext.sandbox.watchdog
       const streamingWatchdog = new Proxy(realWatchdog, {
@@ -907,6 +956,10 @@ export function executeSingleToolCall(
                     )
                   : yield* resolvedTool.executeRaw(executedCallArgs, executionToolContext)
     } finally {
+      if (bashHeartbeatTimer) {
+        clearInterval(bashHeartbeatTimer)
+        bashHeartbeatTimer = undefined
+      }
       if (bashTailTimer) {
         clearInterval(bashTailTimer)
         bashTailTimer = undefined

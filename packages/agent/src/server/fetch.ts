@@ -206,6 +206,20 @@ export const makePsionicRoutesLayer = (options: ServerFetchOptions = {}) => {
         .handle("settleApproval", (ctx) =>
           host.settleApproval(ctx.params.sessionID, ctx.params.approvalID, ctx.payload)
         )
+        .handle("background", (ctx) => host.backgroundSession(ctx.params.sessionID))
+        .handle("listTasks", (ctx) =>
+          host.listSessionTasks(ctx.params.sessionID, {
+            taskID: ctx.query.taskID,
+            maxBytes: ctx.query.maxBytes
+          })
+        )
+        .handle("stopTask", (ctx) =>
+          host.stopSessionTask(ctx.params.sessionID, ctx.params.taskID)
+        )
+        .handle("command", (ctx) =>
+          host.executeSessionCommand(ctx.params.sessionID, ctx.payload)
+        )
+        .handle("snapshot", (ctx) => host.getSessionSnapshot(ctx.params.sessionID))
         .handleRaw("log", (ctx) =>
           Effect.gen(function* () {
             yield* host.getSession(ctx.params.sessionID)

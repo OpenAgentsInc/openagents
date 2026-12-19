@@ -26,6 +26,7 @@ import type { ShellOutputWatchdog } from "@openagentsinc/agent/sandbox/shellOutp
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
+import * as FiberSet from "effect/FiberSet"
 import * as Layer from "effect/Layer"
 import * as Scheduler from "effect/Scheduler"
 import * as Scope from "effect/Scope"
@@ -544,6 +545,7 @@ export class ChatSession {
   private readonly engineContext: Context.Context<PsionicEngineServices>
   private readonly engineRunner: SessionRunnerShape
   private readonly engineBus: SessionEventBusShape
+  private readonly runEngineEffectPromise: <A, E>(eff: Effect.Effect<A, E>) => Promise<A>
   private engineScopeClosed = false
 
   constructor(
@@ -867,6 +869,20 @@ export class ChatSession {
     )
     this.engineRunner = Context.get(this.engineContext, SessionRunner)
     this.engineBus = Context.get(this.engineContext, SessionEventBus)
+    const runEnginePromise = <A, E>(eff: Effect.Effect<A, E>): Promise<A> => {
+      const callScope = Scope.makeUnsafe()
+      const runner = Effect.runSyncWith(this.engineAmbientContext)(
+        Effect.provideService(
+          FiberSet.makeRuntimePromise<never, A, E>().pipe(Scope.provide(callScope)),
+          Scheduler.PreventSchedulerYield,
+          true
+        )
+      )
+      return runner(eff).finally(() => {
+        Effect.runForkWith(this.engineAmbientContext)(Scope.close(callScope, Exit.void))
+      })
+    }
+    this.runEngineEffectPromise = runEnginePromise
     this.hooks = new SessionHooksBridge({
       hookRunner: this.hookRunner,
       hookFetchImpl: this.hookFetchImpl,
@@ -880,8 +896,7 @@ export class ChatSession {
       forkBackgroundEffect: (label, effect) => {
         this.engineRunner.forkBackgroundSync(label, effect)
       },
-      flushBackgroundEffects: () =>
-        Effect.runPromiseWith(this.engineAmbientContext)(this.engineRunner.awaitBackgroundIdle())
+      flushBackgroundEffects: () => this.runEngineEffectPromise(this.engineRunner.awaitBackgroundIdle())
     })
     if (sessionOptions?.watchSettings === true) {
       this.settingsWatcher = watchSettingsCascade({
@@ -1017,7 +1032,7 @@ export class ChatSession {
         subagentEffort: this.subagentEffort ?? "inherit"
       }),
       getAvailableOutputStyles: () => this.outputStyles.map((s) => s.name),
-      runSessionEffectPromise: (eff) => Effect.runPromiseWith(this.engineAmbientContext)(eff),
+      runSessionEffectPromise: (eff) => this.runEngineEffectPromise(eff),
       onApplyConfigSetting: (key, value) => applySessionConfigSetting(this, key, value)
     })
 
@@ -1646,7 +1661,7 @@ export class ChatSession {
     await this.taskRuntime.dispose()
     if (!this.engineScopeClosed) {
       this.engineScopeClosed = true
-      await Effect.runPromiseWith(this.engineAmbientContext)(
+      await this.runEngineEffectPromise(
         Scope.close(this.engineScope, Exit.void).pipe(Effect.ignore)
       ).catch(() => {})
     }

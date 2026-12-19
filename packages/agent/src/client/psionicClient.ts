@@ -30,16 +30,22 @@ import { PsionicServerEvent, SessionLogEntry } from "../protocol/events.ts"
 import { isStrictLoopbackUrl } from "../protocol/loopback.ts"
 import {
   AbortSessionResponse,
+  BackgroundSessionResponse,
+  ExecuteSessionCommandResponse,
   PromptSessionResponse,
   RemoveSessionResult,
   RewindSessionResponse,
   ServerHealthInfo,
   ServerShutdownResponse,
+  SessionStateSnapshot,
   SessionSummaryInfo,
+  SessionTasksResponse,
   SettleApprovalResponse,
+  StopSessionTaskResponse,
   type AbortSessionRequest,
   type ConfigureSessionRequest,
   type CreateSessionRequest,
+  type ExecuteSessionCommandRequest,
   type PromptSessionRequest,
   type RewindSessionRequest,
   type SettleApprovalRequest
@@ -136,6 +142,24 @@ export interface PsionicClientShape {
     approvalID: string,
     input: SettleApprovalRequest
   ) => Effect.Effect<SettleApprovalResponse, PsionicClientError>
+  readonly background: (
+    sessionID: string
+  ) => Effect.Effect<BackgroundSessionResponse, PsionicClientError>
+  readonly listTasks: (
+    sessionID: string,
+    options?: { readonly taskID?: string | undefined; readonly maxBytes?: number | undefined }
+  ) => Effect.Effect<SessionTasksResponse, PsionicClientError>
+  readonly stopTask: (
+    sessionID: string,
+    taskID: string
+  ) => Effect.Effect<StopSessionTaskResponse, PsionicClientError>
+  readonly executeCommand: (
+    sessionID: string,
+    input: ExecuteSessionCommandRequest
+  ) => Effect.Effect<ExecuteSessionCommandResponse, PsionicClientError>
+  readonly getSnapshot: (
+    sessionID: string
+  ) => Effect.Effect<SessionStateSnapshot, PsionicClientError>
   readonly subscribeEvents: (
     options?: SubscribeEventsOptions
   ) => Stream.Stream<PsionicServerEvent, PsionicClientError>
@@ -791,6 +815,44 @@ export function makePsionicClient(options: PsionicClientOptions = {}): PsionicCl
         `/api/session/${encodeURIComponent(sessionID)}/approval/${encodeURIComponent(approvalID)}`,
         SettleApprovalResponse,
         input
+      ),
+    background: (sessionID) =>
+      requestJson(
+        "POST",
+        `/api/session/${encodeURIComponent(sessionID)}/background`,
+        BackgroundSessionResponse,
+        {}
+      ),
+    listTasks: (sessionID, query) => {
+      const params = new URLSearchParams()
+      if (query?.taskID) params.set("taskID", query.taskID)
+      if (query?.maxBytes !== undefined) params.set("maxBytes", String(query.maxBytes))
+      const qs = params.toString()
+      return requestJson(
+        "GET",
+        `/api/session/${encodeURIComponent(sessionID)}/tasks${qs ? `?${qs}` : ""}`,
+        SessionTasksResponse
+      )
+    },
+    stopTask: (sessionID, taskID) =>
+      requestJson(
+        "POST",
+        `/api/session/${encodeURIComponent(sessionID)}/tasks/${encodeURIComponent(taskID)}/stop`,
+        StopSessionTaskResponse,
+        {}
+      ),
+    executeCommand: (sessionID, input) =>
+      requestJson(
+        "POST",
+        `/api/session/${encodeURIComponent(sessionID)}/command`,
+        ExecuteSessionCommandResponse,
+        input
+      ),
+    getSnapshot: (sessionID) =>
+      requestJson(
+        "GET",
+        `/api/session/${encodeURIComponent(sessionID)}/snapshot`,
+        SessionStateSnapshot
       ),
     subscribeEvents,
     readSessionLog: (sessionID, readOpts) =>

@@ -1,27 +1,199 @@
 /**
- * Default pure-Effect `PsionicSessionDriver` used when no host-specific session driver
- * (such as `ChatSession`) is injected into `SessionHost`.
+ * `PsionicEngineSessionDriver` — Real production `PsionicSessionDriver` wired directly
+ * to `PsionicEngineGraph` (`TurnLoopService`, `StreamingToolExecutorService`,
+ * `CompactionService`, `TurnSnapshotsService`, `PermissionService`, `HookRunnerService`,
+ * `TaskRuntimeService`, `SubagentService`, `InferenceProviderRegistry`) (`#14899`).
  *
- * Pure local core — zero cloud URLs or third-party provider imports.
+ * Pure local core — zero cloud URLs, zero third-party provider literals, zero fake stubs,
+ * zero interior `Effect.runPromise`, zero `new Promise`.
  */
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import * as Stream from "effect/Stream"
+import {
+  CompactionService,
+  PermissionService,
+  TaskRuntimeService,
+  TurnLoopService,
+  TurnSnapshotsService,
+  normalizeProtocolRewindMode,
+  parseEnginePermissionMode,
+  type EngineApprovalDecision,
+  type EngineChatMessage,
+  type EngineImageAttachment,
+  type EngineUsage
+} from "../psionic-engine/index.ts"
 import { InvalidRequestError } from "../protocol/errors.ts"
+import { ShellOutputWatchdog } from "../sandbox/shellOutputWatchdog.ts"
+import { FileStateCache } from "../tools/fileStateCache.ts"
+import {
+  createWorkspaceTools,
+  type CreateWorkspaceToolsOptions,
+  type WorkspaceTool
+} from "../tools/workspaceTools.ts"
 import type {
   CreateSessionDriverContext,
   PsionicSessionDriver,
   PsionicSessionInstance
 } from "./sessionTypes.ts"
 
-export function makeDefaultSessionDriver(): PsionicSessionDriver {
+export const DEFAULT_LOCAL_PSIONIC_BASE_URL = "http://127.0.0.1:8093/v1"
+export const DEFAULT_LOCAL_PSIONIC_MODEL = "local/pq4a"
+export const DEFAULT_LOCAL_PSIONIC_PROVIDER = "psionic-pq4a"
+export const DEFAULT_LOCAL_CONTEXT_WINDOW_TOKENS = 32_768
+
+export interface PsionicEngineSessionDriverOptions {
+  readonly defaultModel?: string | undefined
+  readonly defaultProvider?: string | undefined
+  readonly defaultBaseUrl?: string | undefined
+  readonly defaultSystemPrompt?: string | undefined
+  readonly defaultPermissionMode?: string | undefined
+  readonly defaultReasoningEffort?: string | undefined
+  readonly defaultContextWindowTokens?: number | undefined
+  readonly availableModels?: ReadonlyArray<string> | undefined
+  readonly protocol?: "openai" | "openai-responses" | "anthropic" | undefined
+  readonly apiKey?: string | undefined
+  readonly resolveApiKey?: ((model: string, provider: string) => string | undefined) | undefined
+  readonly headers?: Readonly<Record<string, string>> | undefined
+  readonly resolveHeaders?:
+    | ((model: string, provider: string) => Readonly<Record<string, string>> | undefined)
+    | undefined
+  readonly resolveBaseUrl?: ((model: string, requestedBaseUrl?: string) => string) | undefined
+  readonly resolveProvider?: ((model: string, baseUrl: string) => string) | undefined
+  readonly resolveProtocol?:
+    | ((model: string, provider: string) => "openai" | "openai-responses" | "anthropic")
+    | undefined
+  readonly singleSlotLocal?: boolean | ((model: string, baseUrl: string) => boolean) | undefined
+  readonly workspaceToolsOptions?: CreateWorkspaceToolsOptions | undefined
+  readonly extraTools?:
+    | ReadonlyArray<WorkspaceTool>
+    | ((ctx: CreateSessionDriverContext) => ReadonlyArray<WorkspaceTool>)
+    | undefined
+  readonly deferredCandidatePool?: ReadonlyArray<WorkspaceTool> | undefined
+  readonly fetchImpl?:
+    | ((input: string | URL | Request, init?: RequestInit) => Promise<Response>)
+    | undefined
+  readonly listPersistedSessions?: PsionicSessionDriver["listPersistedSessions"]
+}
+
+function toEngineImageAttachment(value: unknown): EngineImageAttachment | undefined {
+  if (typeof value !== "object" || value === null) return undefined
+  const rec = value as Record<string, unknown>
+  const media = rec["mediaType"]
+  const b64 =
+    typeof rec["base64Data"] === "string"
+      ? rec["base64Data"]
+      : typeof rec["base64"] === "string"
+        ? rec["base64"]
+        : undefined
+  if (typeof media !== "string" || !b64) return undefined
+  const normalizedMedia: EngineImageAttachment["mediaType"] =
+    media === "image/jpeg" || media === "image/gif" || media === "image/webp"
+      ? media
+      : "image/png"
   return {
+    mediaType: normalizedMedia,
+    base64Data: b64
+  }
+}
+
+function truncateHistoryByUserTurns(
+  history: ReadonlyArray<EngineChatMessage>,
+  turnsToRemove: number
+): { readonly nextHistory: Array<EngineChatMessage>; readonly removedTurns: number } {
+  if (turnsToRemove <= 0 || history.length === 0) {
+    return { nextHistory: [...history], removedTurns: 0 }
+  }
+  const userIndices: Array<number> = []
+  for (let i = 0; i < history.length; i += 1) {
+    const msg = history[i]!
+    if (msg.role === "user") {
+      userIndices.push(i)
+    }
+  }
+  if (userIndices.length === 0) {
+    return { nextHistory: [...history], removedTurns: 0 }
+  }
+  const actualRemove = Math.min(turnsToRemove, userIndices.length)
+  const cutIndex = userIndices[userIndices.length - actualRemove]!
+  return {
+    nextHistory: history.slice(0, cutIndex),
+    removedTurns: actualRemove
+  }
+}
+
+export function makePsionicEngineSessionDriver(
+  options: PsionicEngineSessionDriverOptions = {}
+): PsionicSessionDriver {
+  return {
+    ...(options.listPersistedSessions !== undefined
+      ? { listPersistedSessions: options.listPersistedSessions }
+      : {}),
     createSession: (ctx: CreateSessionDriverContext) =>
       Effect.sync((): PsionicSessionInstance => {
+        const turnLoop = Context.get(ctx.engineContext, TurnLoopService)
+        const snapshots = Context.get(ctx.engineContext, TurnSnapshotsService)
+        const compaction = Context.get(ctx.engineContext, CompactionService)
+        const permissions = Context.get(ctx.engineContext, PermissionService)
+        const taskRuntime = Context.get(ctx.engineContext, TaskRuntimeService)
+
         let title = ctx.request.title?.trim() || "Psionic Session"
-        let model = ctx.request.model?.trim() || "local/pq4a"
-        const baseUrl = ctx.request.baseUrl?.trim() || "http://127.0.0.1:8093/v1"
-        let permissionMode = ctx.request.permissionMode?.trim() || "auto"
-        let reasoningEffort = ctx.request.reasoningEffort?.trim() || "medium"
-        const history: Array<{ readonly prompt: string; readonly reply: string }> = []
+        let model =
+          ctx.request.model?.trim() || options.defaultModel || DEFAULT_LOCAL_PSIONIC_MODEL
+        const requestedBaseUrl = ctx.request.baseUrl?.trim()
+        const computeBaseUrl = (currentModel: string): string =>
+          options.resolveBaseUrl
+            ? options.resolveBaseUrl(currentModel, requestedBaseUrl)
+            : requestedBaseUrl || options.defaultBaseUrl || DEFAULT_LOCAL_PSIONIC_BASE_URL
+        let baseUrl = computeBaseUrl(model)
+        const computeProvider = (currentModel: string, currentBase: string): string =>
+          options.resolveProvider
+            ? options.resolveProvider(currentModel, currentBase)
+            : options.defaultProvider || DEFAULT_LOCAL_PSIONIC_PROVIDER
+        let provider = computeProvider(model, baseUrl)
+
+        let permissionMode =
+          ctx.request.permissionMode?.trim() || options.defaultPermissionMode || "auto"
+        permissions.setMode(parseEnginePermissionMode(permissionMode) ?? "auto")
+
+        let reasoningEffort =
+          ctx.request.reasoningEffort?.trim() || options.defaultReasoningEffort || "medium"
+        const systemPrompt = ctx.request.systemPrompt ?? options.defaultSystemPrompt
+        const contextWindowTokens =
+          options.defaultContextWindowTokens ?? DEFAULT_LOCAL_CONTEXT_WINDOW_TOKENS
+
+        let history: Array<EngineChatMessage> = []
+        const fileStateCache = new FileStateCache()
+        const shellWatchdog = new ShellOutputWatchdog({
+          pollIntervalMs: 50,
+          shellOutputDirs: []
+        })
+
+        const baseWorkspaceTools = createWorkspaceTools(options.workspaceToolsOptions)
+        const resolvedExtraTools =
+          typeof options.extraTools === "function"
+            ? options.extraTools(ctx)
+            : (options.extraTools ?? [])
+        const mergedByName = new Map<string, WorkspaceTool>()
+        for (const tool of baseWorkspaceTools) {
+          mergedByName.set(tool.name, tool)
+        }
+        for (const extra of resolvedExtraTools) {
+          mergedByName.set(extra.name, extra)
+        }
+        const tools = [...mergedByName.values()].sort((a, b) =>
+          a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+        )
+
+        const isSingleSlotLocal = (): boolean => {
+          if (typeof options.singleSlotLocal === "function") {
+            return options.singleSlotLocal(model, baseUrl)
+          }
+          if (typeof options.singleSlotLocal === "boolean") {
+            return options.singleSlotLocal
+          }
+          return provider === DEFAULT_LOCAL_PSIONIC_PROVIDER || model.startsWith("local/")
+        }
 
         return {
           getTitle: () => title,
@@ -31,43 +203,158 @@ export function makeDefaultSessionDriver(): PsionicSessionDriver {
           getModel: () => model,
           setModel: (next) => {
             model = next
+            baseUrl = computeBaseUrl(model)
+            provider = computeProvider(model, baseUrl)
           },
-          getProvider: () => "psionic-pq4a",
+          getProvider: () => provider,
           getBaseUrl: () => baseUrl,
           getPermissionMode: () => permissionMode,
           setPermissionMode: (next) => {
             permissionMode = next
+            const parsed = parseEnginePermissionMode(next)
+            if (parsed) permissions.setMode(parsed)
           },
           getReasoningEffort: () => reasoningEffort,
           setReasoningEffort: (next) => {
             reasoningEffort = next
           },
-          getContextWindowTokens: () => 32_768,
-          getAvailableModels: () => [model],
+          getContextWindowTokens: () => contextWindowTokens,
+          getAvailableModels: () =>
+            options.availableModels ? [...options.availableModels] : [model],
+          getHasForegroundTask: () => taskRuntime.hasForegroundTask(),
+          getRunningBackgroundBashCount: () => taskRuntime.getRunningBackgroundBashCount(),
+          getRunningTaskCount: () => taskRuntime.getRunningTaskCount(),
           runTurn: (turnCtx) =>
             Effect.gen(function* () {
               if (turnCtx.signal.aborted) {
                 return { text: "" }
               }
-              const replyText = `Echo (${model}): ${turnCtx.prompt}`
-              yield* turnCtx.emitTurnEvent({
-                _tag: "Delta",
-                text: replyText
+              const parsedImages = turnCtx.images
+                ?.map(toEngineImageAttachment)
+                .filter((x): x is EngineImageAttachment => x !== undefined)
+              const resolvedApiKey = options.resolveApiKey
+                ? options.resolveApiKey(model, provider)
+                : options.apiKey
+              const resolvedHeaders = options.resolveHeaders
+                ? options.resolveHeaders(model, provider)
+                : options.headers
+              const resolvedProtocol = options.resolveProtocol
+                ? options.resolveProtocol(model, provider)
+                : options.protocol
+
+              let finalText = ""
+              let finalUsage: EngineUsage | undefined
+
+              const turnStream = turnLoop.streamTurn({
+                sessionId: ctx.sessionID,
+                turnNumber: turnCtx.turnNumber,
+                userPrompt: turnCtx.prompt,
+                ...(parsedImages && parsedImages.length > 0 ? { images: parsedImages } : {}),
+                cwd: ctx.cwd,
+                baseUrl,
+                model,
+                provider,
+                ...(resolvedProtocol !== undefined ? { protocol: resolvedProtocol } : {}),
+                ...(resolvedApiKey !== undefined ? { apiKey: resolvedApiKey } : {}),
+                ...(resolvedHeaders !== undefined ? { headers: resolvedHeaders } : {}),
+                ...(systemPrompt !== undefined ? { systemPrompt } : {}),
+                reasoningEffort,
+                singleSlotLocal: isSingleSlotLocal(),
+                contextWindowTokens,
+                history,
+                onHistoryCommitted: (nextHistory) => {
+                  history = [...nextHistory]
+                },
+                tools,
+                ...(options.deferredCandidatePool !== undefined
+                  ? { deferredCandidatePool: options.deferredCandidatePool }
+                  : {}),
+                fileStateCache,
+                shellWatchdog,
+                signal: turnCtx.signal,
+                ...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
+                acquireSlot: false,
+                requestApproval: (approvalReq) =>
+                  turnCtx
+                    .requestApproval({
+                      toolName: approvalReq.toolName,
+                      summary: approvalReq.summary,
+                      rawArgs: approvalReq.rawArgs,
+                      ...(approvalReq.reason !== undefined ? { reason: approvalReq.reason } : {}),
+                      kind: "permission"
+                    })
+                    .pipe(
+                      Effect.map(
+                        (settled): EngineApprovalDecision => ({
+                          kind:
+                            settled.decision === "deny"
+                              ? "deny"
+                              : settled.decision === "allow-session"
+                                ? "allow-session"
+                                : "allow",
+                          ...(settled.feedback !== undefined ? { feedback: settled.feedback } : {})
+                        })
+                      )
+                    )
               })
-              const usage = {
-                inputTokens: Math.max(1, Math.ceil(turnCtx.prompt.length / 4)),
-                outputTokens: Math.max(1, Math.ceil(replyText.length / 4))
+
+              yield* Stream.runForEach(turnStream, (ev) =>
+                Effect.gen(function* () {
+                  if (ev._tag === "Delta") {
+                    finalText += ev.text
+                  } else if (ev._tag === "Done") {
+                    if (ev.text.length > 0) {
+                      finalText = ev.text
+                    }
+                    finalUsage = ev.usage
+                  }
+                  yield* turnCtx.emitTurnEvent(ev)
+                })
+              )
+
+              return {
+                text: finalText,
+                ...(finalUsage !== undefined
+                  ? {
+                      usage: {
+                        inputTokens: finalUsage.inputTokens,
+                        outputTokens: finalUsage.outputTokens
+                      }
+                    }
+                  : {})
               }
-              yield* turnCtx.emitTurnEvent({
-                _tag: "Done",
-                text: replyText,
-                usage
-              })
-              history.push({ prompt: turnCtx.prompt, reply: replyText })
-              return { text: replyText, usage }
             }),
           rewind: (req) =>
             Effect.gen(function* () {
+              const mode = normalizeProtocolRewindMode(req.mode)
+              const snapshotList = snapshots.listTurns()
+              if (req.targetTurn !== undefined) {
+                if (req.targetTurn < 0) {
+                  return yield* new InvalidRequestError({
+                    field: "targetTurn",
+                    message: "Rewind targetTurn must be >= 0"
+                  })
+                }
+                const snapRes = snapshots.rewind({
+                  selector: { kind: "to-turn", turn: req.targetTurn },
+                  mode,
+                  fileStateCache,
+                  cwd: ctx.cwd
+                })
+                const turnsRemoved =
+                  snapRes.ok && snapRes.rewoundTurns > 0
+                    ? snapRes.rewoundTurns
+                    : Math.max(0, snapshotList.length - req.targetTurn)
+                if (mode !== "code-only" && turnsRemoved > 0) {
+                  history = truncateHistoryByUserTurns(history, turnsRemoved).nextHistory
+                }
+                return {
+                  ok: snapRes.ok || turnsRemoved > 0,
+                  rewoundTurns: turnsRemoved,
+                  message: snapRes.message
+                }
+              }
+
               const count = req.turns ?? 1
               if (count < 1) {
                 return yield* new InvalidRequestError({
@@ -75,14 +362,91 @@ export function makeDefaultSessionDriver(): PsionicSessionDriver {
                   message: "Rewind turns must be >= 1"
                 })
               }
-              const removed = history.splice(Math.max(0, history.length - count), count).length
+              if (snapshotList.length > 0) {
+                const snapRes = snapshots.rewind({
+                  selector: { kind: "steps", steps: count },
+                  mode,
+                  fileStateCache,
+                  cwd: ctx.cwd
+                })
+                if (mode !== "code-only" && snapRes.rewoundTurns > 0) {
+                  history = truncateHistoryByUserTurns(history, snapRes.rewoundTurns).nextHistory
+                }
+                return {
+                  ok: snapRes.ok,
+                  rewoundTurns: snapRes.rewoundTurns,
+                  message: snapRes.message
+                }
+              }
+              const truncated = truncateHistoryByUserTurns(history, count)
+              history = truncated.nextHistory
               return {
                 ok: true,
-                rewoundTurns: removed,
-                message: `Rewound ${removed} turn(s)`
+                rewoundTurns: truncated.removedTurns,
+                message: `Rewound ${truncated.removedTurns} turn(s)`
               }
-            })
+            }),
+          executeCommand: (cmdReq) =>
+            Effect.gen(function* () {
+              const name = cmdReq.command.trim().replace(/^\/+/, "").toLowerCase()
+              if (name === "clear") {
+                history = []
+                fileStateCache.clear()
+                return {
+                  ok: true,
+                  kind: "clear",
+                  output: "Cleared session conversation history."
+                }
+              }
+              if (name === "compact") {
+                const instructions =
+                  typeof cmdReq.args?.["instructions"] === "string"
+                    ? cmdReq.args["instructions"]
+                    : undefined
+                const compacted = yield* compaction.compactHistory({
+                  sessionId: ctx.sessionID,
+                  messages: history,
+                  contextWindowTokens,
+                  cwd: ctx.cwd,
+                  ...(instructions !== undefined ? { focus: instructions } : {})
+                })
+                history = [...compacted.messages]
+                return {
+                  ok: true,
+                  kind: "compact",
+                  output: `Compacted session (${compacted.beforeTokens} -> ${compacted.afterTokens} tokens).`
+                }
+              }
+              if (name === "tasks") {
+                return {
+                  ok: true,
+                  kind: "tasks",
+                  output: taskRuntime.formatTaskList()
+                }
+              }
+              return yield* new InvalidRequestError({
+                field: "command",
+                message: `Unsupported session command '${cmdReq.command}'`
+              })
+            }),
+          getStateSnapshot: () =>
+            Effect.sync(() => ({
+              history: [...history],
+              turnSnapshots: snapshots.listTurns(),
+              slashCommands: ["clear", "compact", "tasks", "rewind", "model", "permissions", "effort"]
+            })),
+          dispose: () =>
+            Effect.sync(() => {
+              shellWatchdog.dispose()
+            }),
+          raw: {
+            getHistory: (): ReadonlyArray<EngineChatMessage> => history,
+            fileStateCache,
+            engineContext: ctx.engineContext
+          }
         }
       })
   }
 }
+
+export const makeDefaultSessionDriver = makePsionicEngineSessionDriver

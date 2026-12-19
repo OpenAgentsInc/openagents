@@ -179,6 +179,23 @@ export function parseBashToolResultMetadata(
   ok: boolean,
   rawOutput?: string | undefined
 ): RichToolCallResultMetadata {
+  if (/^backgrounded \(/i.test(preview.trim()) && rawOutput === undefined) {
+    try {
+      const parsedBg = JSON.parse(content) as {
+        readonly taskId?: string
+        readonly prePromotionOutput?: string
+      }
+      if (typeof parsedBg.taskId === "string" && parsedBg.taskId.length > 0) {
+        const settled = `Backgrounded (${parsedBg.taskId} · /tasks to inspect)`
+        const pre = parsedBg.prePromotionOutput?.trimEnd() ?? ""
+        return {
+          fullOutput: pre.length > 0 ? `${pre}\n\n${settled}` : settled
+        }
+      }
+    } catch {
+      // Fall through to standard output parsing
+    }
+  }
   const source = rawOutput ?? content
   const lines = source.split(/\r?\n/)
   const firstLine = lines[0]?.trim() ?? ""

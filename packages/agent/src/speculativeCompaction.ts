@@ -479,85 +479,81 @@ export class SpeculativeCompactionOrchestrator {
       }
 
       let jobRef!: InFlightSpeculativeJob
-      const promise = new Promise<SpeculativeCompactionSnapshot | null>((resolve) => {
-        setImmediate(async () => {
-          try {
-            if (jobRef.cancelled) {
-              resolve(null)
-              return
-            }
-            const compactable = input.toCompactable(snapshotSlice)
-            const constraints = extractUserSecurityConstraints(
-              compactable,
-              input.pinnedUserConstraints
-            )
-            let baseSummary: string
-            if (this.summarizeAsyncOpt) {
-              const compactionPrompt = buildRoleProvenanceCompactionPrompt({
-                messages: compactable,
-                pinnedUserGoal: input.pinnedUserGoal,
-                pinnedUserConstraints: constraints
-              })
-              baseSummary = await this.summarizeAsyncOpt({
-                sessionId: input.sessionId,
-                compactableMessages: compactable,
-                compactionPrompt,
-                cwd: input.cwd,
-                contextWindowTokens: input.contextWindowTokens,
-                pinnedUserGoal: input.pinnedUserGoal,
-                pinnedUserConstraints: constraints,
-                initialDirtyPaths: input.initialDirtyPaths
-              })
-              // Guarantee verbatim user goal & security constraints survive even if an async LLM summarizer drops them
-              if (
-                constraints.length > 0 &&
-                !baseSummary.includes("## User Security & Boundary Constraints (Verbatim)")
-              ) {
-                baseSummary = [
-                  `## User Security & Boundary Constraints (Verbatim)\n${constraints.map((c) => `- ${c}`).join("\n")}`,
-                  baseSummary
-                ].join("\n\n")
-              }
-            } else {
-              const built = buildCompactBenchSummary({
-                messages: compactable,
-                cwd: input.cwd,
-                trackedFiles: input.trackedFiles,
-                trackedCmds: input.trackedCmds,
-                editEpoch: input.editEpoch,
-                includeMemTrace: false,
-                includeWorkingSet: false,
-                contextWindowTokens: input.contextWindowTokens,
-                pinnedUserGoal: input.pinnedUserGoal,
-                pinnedUserConstraints: constraints,
-                initialDirtyPaths: input.initialDirtyPaths
-              })
-              baseSummary = built.summary
-            }
-
-            if (jobRef.cancelled || this.store.getInFlight(input.sessionId)?.generation !== generation) {
-              resolve(null)
-              return
-            }
-            const computeDurationMs = Math.max(1, Math.round((performance.now() - startedAtMs) * 100) / 100)
-            const completedSnap: SpeculativeCompactionSnapshot = {
-              sessionId: input.sessionId,
-              snapshotCount,
-              snapshotPrefixDigest,
-              baseSummary,
-              pinnedUserGoal: input.pinnedUserGoal ?? "",
-              userConstraints: constraints,
-              computeDurationMs,
-              completedAtMs: Date.now()
-            }
-            this.store.deleteInFlight(input.sessionId)
-            this.store.setCompleted(input.sessionId, completedSnap)
-            resolve(completedSnap)
-          } catch {
-            this.store.deleteInFlight(input.sessionId)
-            resolve(null)
+      const promise = Promise.resolve().then(async (): Promise<SpeculativeCompactionSnapshot | null> => {
+        try {
+          if (jobRef.cancelled) {
+            return null
           }
-        })
+          const compactable = input.toCompactable(snapshotSlice)
+          const constraints = extractUserSecurityConstraints(
+            compactable,
+            input.pinnedUserConstraints
+          )
+          let baseSummary: string
+          if (this.summarizeAsyncOpt) {
+            const compactionPrompt = buildRoleProvenanceCompactionPrompt({
+              messages: compactable,
+              pinnedUserGoal: input.pinnedUserGoal,
+              pinnedUserConstraints: constraints
+            })
+            baseSummary = await this.summarizeAsyncOpt({
+              sessionId: input.sessionId,
+              compactableMessages: compactable,
+              compactionPrompt,
+              cwd: input.cwd,
+              contextWindowTokens: input.contextWindowTokens,
+              pinnedUserGoal: input.pinnedUserGoal,
+              pinnedUserConstraints: constraints,
+              initialDirtyPaths: input.initialDirtyPaths
+            })
+            // Guarantee verbatim user goal & security constraints survive even if an async LLM summarizer drops them
+            if (
+              constraints.length > 0 &&
+              !baseSummary.includes("## User Security & Boundary Constraints (Verbatim)")
+            ) {
+              baseSummary = [
+                `## User Security & Boundary Constraints (Verbatim)\n${constraints.map((c) => `- ${c}`).join("\n")}`,
+                baseSummary
+              ].join("\n\n")
+            }
+          } else {
+            const built = buildCompactBenchSummary({
+              messages: compactable,
+              cwd: input.cwd,
+              trackedFiles: input.trackedFiles,
+              trackedCmds: input.trackedCmds,
+              editEpoch: input.editEpoch,
+              includeMemTrace: false,
+              includeWorkingSet: false,
+              contextWindowTokens: input.contextWindowTokens,
+              pinnedUserGoal: input.pinnedUserGoal,
+              pinnedUserConstraints: constraints,
+              initialDirtyPaths: input.initialDirtyPaths
+            })
+            baseSummary = built.summary
+          }
+
+          if (jobRef.cancelled || this.store.getInFlight(input.sessionId)?.generation !== generation) {
+            return null
+          }
+          const computeDurationMs = Math.max(1, Math.round((performance.now() - startedAtMs) * 100) / 100)
+          const completedSnap: SpeculativeCompactionSnapshot = {
+            sessionId: input.sessionId,
+            snapshotCount,
+            snapshotPrefixDigest,
+            baseSummary,
+            pinnedUserGoal: input.pinnedUserGoal ?? "",
+            userConstraints: constraints,
+            computeDurationMs,
+            completedAtMs: Date.now()
+          }
+          this.store.deleteInFlight(input.sessionId)
+          this.store.setCompleted(input.sessionId, completedSnap)
+          return completedSnap
+        } catch {
+          this.store.deleteInFlight(input.sessionId)
+          return null
+        }
       })
 
       jobRef = {

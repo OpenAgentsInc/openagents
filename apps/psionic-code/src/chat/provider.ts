@@ -381,7 +381,14 @@ export const ChatTurnEvent = Schema.TaggedUnion({
     id: ToolCallId,
     turnId: Schema.optionalKey(TurnId),
     name: Schema.String,
-    detail: Schema.String
+    detail: Schema.String,
+    chunk: Schema.optional(Schema.String),
+    stream: Schema.optional(Schema.Literals(["stdout", "stderr"])),
+    elapsedMs: Schema.optional(Schema.Number),
+    timeoutMs: Schema.optional(Schema.Number),
+    totalBytes: Schema.optional(Schema.Int),
+    totalLines: Schema.optional(Schema.Int),
+    progressPercent: Schema.optional(Schema.Number)
   },
   ToolCallResult: {
     id: ToolCallId,

@@ -871,8 +871,8 @@ export function runMultiStepTurn(
         turnMessages[0]?.role === "system" ? turnMessages[0].content : host.getSystemPrompt()
 
       const roundToolRunner = yield* stepExecutor.makeSupervisedRoundToolRunner<
-        StreamingToolExecutionInput,
-        StreamingToolExecutionOutcome<ExecutedToolCallRecord>
+        StreamingToolExecutionInput<ChatToolCall, ChatTurnEvent>,
+        StreamingToolExecutionOutcome<ExecutedToolCallRecord, ChatTurnEvent>
       >({
         executeEffect: (execInput) =>
           executeSingleToolCall(execInput, {
@@ -958,7 +958,11 @@ export function runMultiStepTurn(
           })
       })
 
-      const roundExecutor = new StreamingToolExecutor<ExecutedToolCallRecord>({
+      const roundExecutor = new StreamingToolExecutor<
+        ExecutedToolCallRecord,
+        ChatToolCall,
+        ChatTurnEvent
+      >({
         maxConcurrency: MAX_TOOL_CONCURRENCY,
         turnSignal: effectiveOptions.signal,
         canDispatchSpeculatively: (call) => {
@@ -969,6 +973,9 @@ export function runMultiStepTurn(
               r.source !== "builtin" &&
               (!r.toolNames || r.toolNames.length === 0 || r.toolNames.includes(call.name))
           )
+        },
+        onLiveEvent: () => {
+          roundToolRunner.notifyProgress()
         },
         makeStartEvent: ({ call, index, metadata }) =>
           ChatTurnEvent.cases.ToolCallStart.make({
@@ -981,6 +988,22 @@ export function runMultiStepTurn(
             name: call.name,
             summary: metadata.summary ?? "",
             rawArgs: call.arguments
+          }),
+        makeProgressEvent: (prog) =>
+          ChatTurnEvent.cases.ToolCallProgress.make({
+            id: prog.callId,
+            ...(prog.turnId !== undefined ? { turnId: prog.turnId } : { turnId }),
+            name: prog.name,
+            detail: prog.detail,
+            ...(prog.chunk !== undefined ? { chunk: prog.chunk } : {}),
+            ...(prog.stream !== undefined ? { stream: prog.stream } : {}),
+            ...(prog.elapsedMs !== undefined ? { elapsedMs: prog.elapsedMs } : {}),
+            ...(prog.timeoutMs !== undefined ? { timeoutMs: prog.timeoutMs } : {}),
+            ...(prog.totalBytes !== undefined ? { totalBytes: prog.totalBytes } : {}),
+            ...(prog.totalLines !== undefined ? { totalLines: prog.totalLines } : {}),
+            ...(prog.progressPercent !== undefined
+              ? { progressPercent: prog.progressPercent }
+              : {})
           }),
         makeCancelledOutcome: ({ call, index, metadata, reason }) => {
           const callId =
@@ -1020,7 +1043,7 @@ export function runMultiStepTurn(
 
       const earlyFinishedRecords: Array<ExecutedToolCallRecord> = []
       const drainEarlyFinished = (): Array<ChatTurnEvent> => {
-        const out: Array<ChatTurnEvent> = []
+        const out: Array<ChatTurnEvent> = [...roundExecutor.takeLiveEvents()]
         for (const finished of roundExecutor.takeFinishedResults()) {
           earlyFinishedRecords.push(finished.result)
           out.push(...finished.events)

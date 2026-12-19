@@ -6,8 +6,8 @@
  * (`COOPERATIVE_STOP_TIMEOUT = "5 seconds"`), ensuring:
  * 1. Concurrent turns on the same session serialize cleanly via `SessionRunner.acquireTurnSlot`.
  * 2. Every mid-stream or post-stream tool fiber runs on the ambient Effect runtime/scheduler
- *    (`FiberSet.makeRuntimePromise` + Effect `Latch` progress signaling — zero detached
- *    `Effect.runPromise` escapes!).
+ *    (`FiberSet.runtimePromise` + Effect `Latch` progress signaling — zero detached
+ *    promise escapes!).
  * 3. On `Esc` / `AbortSignal` / `SessionRunner.interrupt` / `Fiber.interrupt`, active tools
  *    receive a cooperative cancellation grace window before `Fiber.interruptAll`, and the
  *    turn's uninterruptible finalizer commits completed rounds + synthetic interrupted
@@ -17,7 +17,6 @@
  * Pure local core — zero cloud, remote, or third-party provider imports.
  */
 import { makeLocationNode, withoutParentSpan } from "@openagentsinc/shared/effect"
-import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
@@ -49,6 +48,7 @@ export interface RoundExecutorLike<TCall, TMeta, TResult, TEvent> {
     resolveMetadata: (call: TCall, index: number) => TMeta
   ) => number
   readonly markStreamComplete: () => void
+  readonly takeLiveEvents?: (() => ReadonlyArray<TEvent>) | undefined
   readonly takeFinishedResults: () => ReadonlyArray<{
     readonly events: ReadonlyArray<TEvent>
     readonly result: TResult
@@ -126,6 +126,9 @@ export const makeTurnStepExecutor = Effect.fn("PsionicEngine.TurnStepExecutor.ma
     readonly cooperativeStopTimeout?: Duration.Input | undefined
   }) {
     const toolFiberSet = yield* FiberSet.make<TExecOutcome, unknown>()
+    const runIntoSetPromise = yield* FiberSet.runtimePromise(toolFiberSet)<never>().pipe(
+      withoutParentSpan
+    )
     const forkIntoSet = yield* FiberSet.runtime(toolFiberSet)<never>().pipe(withoutParentSpan)
     const progressGate = yield* Latch.make(false)
     const activeRuns: Array<{
@@ -140,28 +143,24 @@ export const makeTurnStepExecutor = Effect.fn("PsionicEngine.TurnStepExecutor.ma
 
     const invokeTool = (input: TExecInput): Promise<TExecOutcome> => {
       const cancel = makeCancel()
-      return new Promise<TExecOutcome>((resolve, reject) => {
-        const eff = Effect.uninterruptibleMask((restore) =>
-          restore(options.executeEffect(input, cancel)).pipe(
-            Effect.onExit((exit) =>
-              Effect.sync(() => {
-                if (Exit.isSuccess(exit)) {
-                  resolve(exit.value)
-                } else {
-                  reject(Cause.squash(exit.cause))
-                }
-                // Schedule progress wakeup after the caller's `await invokeTool(...)`
-                // continuation updates `entry.status = "completed"` in StreamingToolExecutor.
-                queueMicrotask(() => {
-                  queueMicrotask(notifyProgress)
-                })
+      const eff = Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const fiber = yield* Effect.sync(() =>
+            forkIntoSet(restore(options.executeEffect(input, cancel)))
+          )
+          activeRuns.push({ fiber, cancel })
+          return yield* Fiber.join(fiber)
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              queueMicrotask(() => {
+                queueMicrotask(notifyProgress)
               })
-            )
+            })
           )
         )
-        const fiber = forkIntoSet(eff)
-        activeRuns.push({ fiber, cancel })
-      })
+      )
+      return runIntoSetPromise(eff)
     }
 
     const waitForProgress: Effect.Effect<void> = Latch.await(progressGate).pipe(
@@ -205,6 +204,11 @@ export const makeTurnStepExecutor = Effect.fn("PsionicEngine.TurnStepExecutor.ma
 
       const collected: Array<TResult> = []
       const drainAvailable = (): void => {
+        if (input.executor.takeLiveEvents) {
+          for (const liveEv of input.executor.takeLiveEvents()) {
+            input.onEvent(liveEv)
+          }
+        }
         for (const item of input.executor.takeFinishedResults()) {
           for (const ev of item.events) {
             input.onEvent(ev)

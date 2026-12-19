@@ -23,6 +23,10 @@ import * as Scheduler from "effect/Scheduler"
 import * as Semaphore from "effect/Semaphore"
 import * as Stream from "effect/Stream"
 import { PsionicProviderStreamError } from "./errors.ts"
+import type {
+  EngineChatMessage,
+  ProviderRoundStreamEvent
+} from "./contracts.ts"
 import { SessionEventBus, SessionEventBusNode } from "./SessionEventBus.ts"
 
 /**
@@ -70,23 +74,46 @@ export interface EngineInferenceStreamRequest {
   readonly turnId: string
   readonly baseUrl: string
   readonly model: string
+  readonly provider?: string | undefined
+  readonly protocol?: "openai" | "openai-responses" | "anthropic" | undefined
+  readonly apiKey?: string | undefined
+  readonly headers?: Readonly<Record<string, string>> | undefined
+  readonly systemPrompt?: string | undefined
   readonly messages: ReadonlyArray<unknown>
   readonly tools?: ReadonlyArray<unknown> | undefined
+  readonly reasoningEffort?: string | undefined
+  readonly maxTokens?: number | undefined
+  readonly temperature?: number | undefined
+  readonly strictTools?: boolean | undefined
   readonly signal?: AbortSignal | undefined
+  readonly fetchImpl?:
+    | ((input: string | URL | Request, init?: RequestInit) => Promise<Response>)
+    | undefined
 }
 
 export interface EnginePrefixPrewarmRequest {
   readonly baseUrl: string
   readonly model: string
+  readonly apiKey?: string | undefined
+  readonly headers?: Readonly<Record<string, string>> | undefined
   readonly systemPrompt: string
+  readonly messages?: ReadonlyArray<EngineChatMessage> | undefined
   readonly tools: ReadonlyArray<unknown>
+  readonly strictTools?: boolean | undefined
+  readonly fetchImpl?:
+    | ((input: string | URL | Request, init?: RequestInit) => Promise<Response>)
+    | undefined
 }
 
 export interface InferenceProviderRegistryShape {
   readonly streamRaw: (
     request: EngineInferenceStreamRequest
   ) => Stream.Stream<unknown, PsionicProviderStreamError>
+  readonly streamRound?: (
+    request: EngineInferenceStreamRequest
+  ) => Stream.Stream<ProviderRoundStreamEvent, PsionicProviderStreamError>
   readonly prewarmPrefix: (request: EnginePrefixPrewarmRequest) => Effect.Effect<void>
+  readonly seedPrefix?: (request: EnginePrefixPrewarmRequest) => Effect.Effect<void>
   readonly abortPrewarm: (baseUrl: string) => Effect.Effect<void>
 }
 

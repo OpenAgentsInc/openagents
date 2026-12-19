@@ -1,0 +1,1615 @@
+/**
+ * Unified Multi-Round `TurnLoopService` for `PsionicEngine` (`#14899` Slice 1).
+ *
+ * The SINGLE authoritative multi-round agent turn loop shared across `psionic-code`
+ * (TUI, `-p`, `acp`, `remote`), `OpenAgentsEngine` / Desktop, and `apps/web` Cloud Sandboxes:
+ * - Preempts single-slot background prefix prewarm (`InferenceProviderRegistry.abortPrewarm`)
+ * - Captures pre-turn & pre-edit `TurnSnapshotsService` checkpoints + `FileStateCache` coherency
+ * - Applies 3-tier single-slot-safe `CompactionService` (`microCompact` + `speculativeCompaction` + overflow `compact`)
+ * - Holds ATEM `effectiveEffort` constant across rounds (`auto -> "medium"`, `off -> "low"`)
+ * - Streams mid-round `ToolCallReady` calls into `StreamingToolExecutorService` (concurrent reads, serial writes)
+ * - Streams unbuffered live `ToolCallStart` (`description` verb) + `75ms` stdout tail + `1Hz` silent-command
+ *   `ToolCallProgress` (`elapsedMs`, `timeoutMs`) and registers `Ctrl+B` foreground promotion on `TaskRuntimeService`
+ * - Runs every tool call through `ToolPipeline` (JSON-Schema repair -> `HookRunnerService` -> `PermissionService` -> spill)
+ * - Drains mid-turn live steering & `<task-notification>` completions between rounds
+ * - Commits completed rounds + repaired tool pairs uninterruptibly on `Esc` / `AbortSignal` (`buildEngineAbortedTurnHistoryCommit`)
+ *
+ * Pure local core — zero cloud imports, zero interior `Effect.runPromise`, zero `new Promise`.
+ */
+import fs from "node:fs"
+import path from "node:path"
+import { makeLocationNode } from "@openagentsinc/shared/effect"
+import * as Cause from "effect/Cause"
+import * as Context from "effect/Context"
+import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
+import * as Layer from "effect/Layer"
+import * as Queue from "effect/Queue"
+import * as Scope from "effect/Scope"
+import * as Stream from "effect/Stream"
+import { ShellOutputWatchdog } from "../sandbox/shellOutputWatchdog.ts"
+import { FileStateCache } from "../tools/fileStateCache.ts"
+import {
+  DEFAULT_BASH_TIMEOUT_MS,
+  MAX_BASH_TIMEOUT_MS,
+  toWireToolDefinitions,
+  type ForegroundBashPromotionTarget,
+  type WorkspaceTool,
+  type WorkspaceToolContext,
+  type WorkspaceToolOutput
+} from "../tools/workspaceTools.ts"
+import { CompactionService, CompactionServiceNode } from "./CompactionService.ts"
+import {
+  allocateSessionUniqueToolCallId,
+  buildEngineAbortedTurnHistoryCommit,
+  EngineTurnEvent,
+  estimateEngineHistoryTokens,
+  formatTurnId,
+  makeAgentId,
+  makeToolCallId,
+  ProviderRoundStreamEvent,
+  repairEngineToolPairInvariants,
+  type EngineChatMessage,
+  type EngineFileDiff,
+  type EngineImageAttachment,
+  type EngineToolCall,
+  type EngineTurnMetrics,
+  type EngineUsage
+} from "./contracts.ts"
+import {
+  PsionicHookBlockedError,
+  PsionicPolicyDeniedError,
+  PsionicProviderStreamError
+} from "./errors.ts"
+import { HookRunnerService, HookRunnerNode } from "./HookRunnerService.ts"
+import {
+  PermissionService,
+  PermissionServiceNode,
+  type EngineApprovalDecision,
+  type EngineApprovalRequest
+} from "./PermissionService.ts"
+import { SessionEventBus, SessionEventBusNode } from "./SessionEventBus.ts"
+import {
+  InferenceProviderRegistry,
+  InferenceProviderRegistryNode,
+  SessionRunner,
+  SessionRunnerNode
+} from "./SessionRunner.ts"
+import {
+  DEFAULT_MAX_TOOL_CONCURRENCY,
+  StreamingToolExecutorService,
+  StreamingToolExecutorNode,
+  type StreamingToolExecutionInput,
+  type StreamingToolExecutionOutcome,
+  type StreamingToolMetadata
+} from "./StreamingToolExecutor.ts"
+import {
+  formatTaskNotificationsBlock,
+  TaskRuntimeService,
+  TaskRuntimeNode
+} from "./TaskRuntimeService.ts"
+import { ToolPipeline, ToolPipelineNode } from "./ToolPipeline.ts"
+import {
+  sortToolsDeterministicallyByName,
+  TurnContextBuilder,
+  TurnContextBuilderNode
+} from "./TurnContextBuilder.ts"
+import { TurnSnapshotsService, TurnSnapshotsNode } from "./TurnSnapshotsService.ts"
+import { TurnStepExecutor, TurnStepExecutorNode } from "./TurnStepExecutor.ts"
+
+export const DEFAULT_MAX_ENGINE_ROUNDS = 64
+export const DEFAULT_ENGINE_SPILL_CHAR_LIMIT = 40_000
+
+export interface EngineSteerItem {
+  readonly prompt: string
+  readonly images?: ReadonlyArray<EngineImageAttachment> | undefined
+}
+
+export interface EngineTurnExecutionInput {
+  readonly sessionId: string
+  readonly turnNumber: number
+  readonly userPrompt: string
+  readonly images?: ReadonlyArray<EngineImageAttachment> | undefined
+  readonly cwd: string
+  readonly additionalDirs?: ReadonlyArray<string> | undefined
+  readonly confineWorkspace?: boolean | undefined
+  readonly baseUrl: string
+  readonly model: string
+  readonly provider?: string | undefined
+  readonly protocol?: "openai" | "openai-responses" | "anthropic" | undefined
+  readonly apiKey?: string | undefined
+  readonly headers?: Readonly<Record<string, string>> | undefined
+  readonly systemPrompt?: string | undefined
+  readonly reasoningEffort?: string | undefined
+  readonly strictTools?: boolean | undefined
+  readonly singleSlotLocal?: boolean | undefined
+  readonly contextWindowTokens?: number | undefined
+  readonly maxRounds?: number | undefined
+  readonly maxToolConcurrency?: number | undefined
+  readonly history: ReadonlyArray<EngineChatMessage>
+  readonly onHistoryCommitted: (nextHistory: ReadonlyArray<EngineChatMessage>) => void
+  readonly tools: ReadonlyArray<WorkspaceTool>
+  readonly deferredCandidatePool?: ReadonlyArray<WorkspaceTool> | undefined
+  readonly fileStateCache?: FileStateCache | undefined
+  readonly shellWatchdog?: ShellOutputWatchdog | undefined
+  readonly requestApproval?:
+    | ((req: EngineApprovalRequest) => Effect.Effect<EngineApprovalDecision>)
+    | undefined
+  readonly drainLiveSteers?: (() => Effect.Effect<ReadonlyArray<EngineSteerItem>>) | undefined
+  readonly spillToolOutput?: ((toolName: string, content: string) => string) | undefined
+  readonly signal?: AbortSignal | undefined
+  readonly fetchImpl?:
+    | ((input: string | URL | Request, init?: RequestInit) => Promise<Response>)
+    | undefined
+  readonly commitPartialOnAbort?: boolean | undefined
+  /** Set `false` when caller (`SessionHost`) already holds `SessionRunner.acquireTurnSlot`. */
+  readonly acquireSlot?: boolean | undefined
+}
+
+export interface EngineTurnExecutionResult {
+  readonly text: string
+  readonly reasoningText?: string | undefined
+  readonly usage: EngineUsage
+  readonly roundsExecuted: number
+  readonly toolsExecuted: number
+}
+
+export type EngineTurnError =
+  | PsionicProviderStreamError
+  | PsionicPolicyDeniedError
+  | PsionicHookBlockedError
+
+export function normalizeConstantRoundEffort(effort: string | undefined): string | undefined {
+  if (!effort) return undefined
+  const lower = effort.trim().toLowerCase()
+  if (lower.length === 0) return undefined
+  if (lower === "auto") return "medium"
+  if (lower === "off" || lower === "none") return "low"
+  return lower
+}
+
+function summarizeBashStartVerb(rawArgs: string, fallbackSummary: string): string {
+  try {
+    const parsed: unknown = JSON.parse(rawArgs)
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      const rec = parsed as Record<string, unknown>
+      const desc = typeof rec["description"] === "string" ? rec["description"].trim() : ""
+      if (desc.length > 0) {
+        const cleaned = desc.replace(/\s+/g, " ").replace(/[.…]+$/, "").slice(0, 72)
+        return /^(?:running|executing|checking|building|testing)\b/i.test(cleaned)
+          ? `${cleaned}…`
+          : `Running ${cleaned}…`
+      }
+      const cmd = typeof rec["command"] === "string" ? rec["command"].trim() : ""
+      if (cmd.length > 0) {
+        return cmd.replace(/\s+/g, " ").slice(0, 80)
+      }
+    }
+  } catch {
+    // Fall back
+  }
+  return fallbackSummary
+}
+
+function resolveConfiguredBashTimeoutMs(rawArgs: string): number {
+  try {
+    const parsed: unknown = JSON.parse(rawArgs)
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      const rec = parsed as Record<string, unknown>
+      const raw = rec["timeout"] ?? rec["timeoutMs"]
+      if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+        return Math.min(MAX_BASH_TIMEOUT_MS, Math.max(1_000, Math.floor(raw)))
+      }
+    }
+  } catch {
+    // Ignore
+  }
+  return DEFAULT_BASH_TIMEOUT_MS
+}
+
+function extractMutatedFilePath(
+  toolName: string,
+  rawArgs: string,
+  cwd: string
+): string | undefined {
+  if (toolName !== "write" && toolName !== "edit" && toolName !== "patch") {
+    return undefined
+  }
+  try {
+    const parsed: unknown = JSON.parse(rawArgs)
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      const rec = parsed as Record<string, unknown>
+      for (const k of ["filePath", "file_path", "path"]) {
+        const val = rec[k]
+        if (typeof val === "string" && val.trim().length > 0) {
+          return path.resolve(cwd, val.trim())
+        }
+      }
+    }
+  } catch {
+    // Ignore
+  }
+  return undefined
+}
+
+function computeSimpleEngineFileDiff(
+  displayFile: string,
+  before: string | undefined,
+  after: string | undefined
+): EngineFileDiff | undefined {
+  if (before === after) return undefined
+  const bText = before ?? ""
+  const aText = after ?? ""
+  const bLines = bText.length === 0 ? [] : bText.replace(/\r\n/g, "\n").split("\n")
+  const aLines = aText.length === 0 ? [] : aText.replace(/\r\n/g, "\n").split("\n")
+
+  if (before === undefined) {
+    return {
+      file: displayFile,
+      before: "",
+      after: aText,
+      additions: aLines.length,
+      deletions: 0,
+      status: "added"
+    }
+  }
+  if (after === undefined) {
+    return {
+      file: displayFile,
+      before: bText,
+      after: "",
+      additions: 0,
+      deletions: bLines.length,
+      status: "deleted"
+    }
+  }
+  let p = 0
+  while (p < bLines.length && p < aLines.length && bLines[p] === aLines[p]) p += 1
+  let bEnd = bLines.length
+  let aEnd = aLines.length
+  while (bEnd > p && aEnd > p && bLines[bEnd - 1] === aLines[aEnd - 1]) {
+    bEnd -= 1
+    aEnd -= 1
+  }
+  return {
+    file: displayFile,
+    before: bText,
+    after: aText,
+    additions: Math.max(0, aEnd - p),
+    deletions: Math.max(0, bEnd - p),
+    status: "modified"
+  }
+}
+
+interface ExecutedEngineToolRecord {
+  readonly call: EngineToolCall
+  readonly output: WorkspaceToolOutput
+  readonly messageContent: string
+  readonly mutated: boolean
+}
+
+const STREAM_INTERRUPTION_NUDGE =
+  "[Stream Interruption Recovery] Your previous response stream ended abruptly before completion. Continue the task concisely without repeating completed work."
+
+const isContextOverflowMessage = (msg: string): boolean =>
+  /context[_\s-]?length|maximum context|too many tokens|prompt is too long|exceeds.*context/i.test(
+    msg
+  )
+
+export interface TurnLoopServiceShape {
+  readonly streamTurn: (
+    input: EngineTurnExecutionInput
+  ) => Stream.Stream<EngineTurnEvent, EngineTurnError>
+  readonly runTurn: (
+    input: EngineTurnExecutionInput
+  ) => Effect.Effect<EngineTurnExecutionResult, EngineTurnError>
+}
+
+export class TurnLoopService extends Context.Service<TurnLoopService, TurnLoopServiceShape>()(
+  "@openagentsinc/agent/psionic-engine/TurnLoopService"
+) {}
+
+export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make")(function* () {
+  const _bus = yield* SessionEventBus
+  void _bus
+  const runner = yield* SessionRunner
+  const providers = yield* InferenceProviderRegistry
+  const contextBuilder = yield* TurnContextBuilder
+  const toolPipeline = yield* ToolPipeline
+  const stepExecutor = yield* TurnStepExecutor
+  const streamingExecutorSvc = yield* StreamingToolExecutorService
+  const compaction = yield* CompactionService
+  const snapshots = yield* TurnSnapshotsService
+  const permissions = yield* PermissionService
+  const hooks = yield* HookRunnerService
+  const taskRuntime = yield* TaskRuntimeService
+
+  const buildInnerTurnStream = (
+    input: EngineTurnExecutionInput,
+    combinedSignal: AbortSignal
+  ): Stream.Stream<EngineTurnEvent, EngineTurnError> =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const turnScope = yield* Effect.scope
+        const turnId = formatTurnId(input.sessionId, input.turnNumber)
+        const contextWindowTokens = Math.max(4_096, input.contextWindowTokens ?? 65_536)
+        const maxRounds = Math.max(1, input.maxRounds ?? DEFAULT_MAX_ENGINE_ROUNDS)
+        const fileStateCache = input.fileStateCache ?? new FileStateCache()
+        const constantEffort = normalizeConstantRoundEffort(input.reasoningEffort)
+
+        // Preempt any in-flight background prefix prewarm immediately
+        yield* providers.abortPrewarm(input.baseUrl)
+
+        // 1. Run UserPromptSubmit hooks & TurnContextBuilder
+        const hookSubmitted = yield* contextBuilder.prepareTurnContext({
+          sessionId: input.sessionId,
+          turnId,
+          turnNumber: input.turnNumber,
+          userPrompt: input.userPrompt,
+          build: () =>
+            hooks.runUserPromptSubmit({
+              sessionId: input.sessionId,
+              turnId,
+              prompt: input.userPrompt,
+              cwd: input.cwd
+            })
+        })
+
+        // 2. Inject any completed background `<task-notification>` items
+        const drainedNotifications = taskRuntime.drainPendingNotifications()
+        const taskNoteBlock = formatTaskNotificationsBlock(drainedNotifications)
+        const promptParts: Array<string> = [hookSubmitted.prompt]
+        if (hookSubmitted.contextNotes.length > 0) {
+          promptParts.push(...hookSubmitted.contextNotes)
+        }
+        if (taskNoteBlock.length > 0) {
+          promptParts.push(taskNoteBlock)
+        }
+        const effectiveUserPrompt = promptParts.join("\n\n")
+
+        // 3. Begin TurnSnapshots checkpoint before mutating history or disk
+        const baseHistory: Array<EngineChatMessage> = [...input.history]
+        snapshots.beginTurn({
+          turn: input.turnNumber,
+          historyLengthBefore: baseHistory.length,
+          historyBefore: baseHistory,
+          turnsBefore: Math.max(0, input.turnNumber - 1),
+          transcriptHeadUuid: null,
+          promptPreview: input.userPrompt,
+          fileStateCacheBefore: fileStateCache.clone()
+        })
+
+        const userMsg: EngineChatMessage = {
+          role: "user",
+          content: effectiveUserPrompt,
+          ...(input.images && input.images.length > 0 ? { images: input.images } : {})
+        }
+        const workingMessages: Array<EngineChatMessage> = [...baseHistory, userMsg]
+        const newHistoryEntries: Array<EngineChatMessage> = [userMsg]
+
+        // Seed session-unique tool call ID set
+        const usedToolCallIds = new Set<string>()
+        for (const msg of workingMessages) {
+          if (msg.toolCallId) usedToolCallIds.add(msg.toolCallId)
+          if (msg.toolCalls) {
+            for (const tc of msg.toolCalls) {
+              if (tc.id) usedToolCallIds.add(tc.id)
+            }
+          }
+        }
+        for (const id of compaction.microCompactState.clearedToolCallIds()) {
+          usedToolCallIds.add(id)
+        }
+
+        const sortedTools = sortToolsDeterministicallyByName(input.tools)
+        const wireTools = toWireToolDefinitions(sortedTools)
+        const toolMap = new Map<string, WorkspaceTool>()
+        for (const t of sortedTools) {
+          toolMap.set(t.name, t)
+        }
+        const deferredCandidates = input.deferredCandidatePool ?? []
+
+        // Mutable abort-commit state captured by LIFO Scope finalizer
+        let turnCompletedNormally = false
+        let inFlightPartialText = ""
+        let inFlightPartialReasoning = ""
+        let inFlightPartialToolCalls: Array<EngineToolCall> = []
+
+        yield* Scope.addFinalizerExit(turnScope, (exit) =>
+          Effect.sync(() => {
+            if (turnCompletedNormally) return
+            const wasInterrupted =
+              Exit.hasInterrupts(exit) || Boolean(combinedSignal.aborted)
+            if (wasInterrupted) {
+              const committed = buildEngineAbortedTurnHistoryCommit({
+                newHistoryEntries,
+                partialText: inFlightPartialText,
+                partialReasoning: inFlightPartialReasoning,
+                partialToolCalls: inFlightPartialToolCalls,
+                commitPartialText: input.commitPartialOnAbort
+              })
+              if (committed.committedMessages.length > 0) {
+                input.onHistoryCommitted([...baseHistory, ...committed.committedMessages])
+                snapshots.finishTurn(input.turnNumber)
+              } else {
+                snapshots.discardIfEmptyAndUncommitted(input.turnNumber)
+              }
+            } else {
+              snapshots.discardIfEmptyAndUncommitted(input.turnNumber)
+            }
+          })
+        )
+
+        const eventQueue = yield* Queue.unbounded<EngineTurnEvent, EngineTurnError | Cause.Done>()
+        const emitEventSync = (ev: EngineTurnEvent): void => {
+          Queue.offerUnsafe(eventQueue, ev)
+        }
+
+        const executeLoop = Effect.gen(function* () {
+          let totalInputTokens = 0
+          let totalOutputTokens = 0
+          let totalCachedTokens = 0
+          let sawCachedTokens = false
+          let lastAssistantText = ""
+          let lastReasoningText = ""
+          let lastMetrics: EngineTurnMetrics | undefined
+          let streamInterruptionRetries = 0
+          let overflowCompactionCount = 0
+
+          const ownedWatchdog =
+            input.shellWatchdog ??
+            new ShellOutputWatchdog({
+              maxOutputBytes: 8 * 1024 * 1024,
+              pollIntervalMs: 50,
+              shellOutputDirs: []
+            })
+          const shouldDisposeOwnedWatchdog = input.shellWatchdog === undefined
+
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              if (shouldDisposeOwnedWatchdog) {
+                ownedWatchdog.dispose()
+              }
+            })
+          )
+
+          for (let round = 0; round < maxRounds; round += 1) {
+            if (combinedSignal.aborted) break
+
+            // Tier-1 & Tier-2 single-slot-safe compaction pass before round inference
+            const microResult = compaction.applyMicroCompact(workingMessages, {
+              contextWindowTokens
+            })
+            if (microResult.changed) {
+              workingMessages.splice(0, workingMessages.length, ...microResult.messages)
+            }
+            const specDecision = compaction.evaluateSpeculativeStep({
+              sessionId: input.sessionId,
+              historyMessages: workingMessages,
+              estimatedPromptTokens: estimateEngineHistoryTokens(workingMessages),
+              contextWindowTokens,
+              cwd: input.cwd,
+              singleSlotLocal: input.singleSlotLocal,
+              foregroundTurnActive: true
+            })
+            if (specDecision.action === "committed_cutover") {
+              workingMessages.splice(0, workingMessages.length, ...specDecision.messages)
+              emitEventSync(
+                EngineTurnEvent.cases.SystemOneNotice.make({
+                  turnId,
+                  component: "speculative_compaction",
+                  summary: `Swapped compacted context (${specDecision.beforeTokens} -> ${specDecision.afterTokens} tok)`,
+                  latencyMs: specDecision.cutoverDurationMs,
+                  fallback: false
+                })
+              )
+            }
+
+            // Scoped round tool runner + mid-stream StreamingToolExecutor
+            const roundResult = yield* Effect.scoped(
+              Effect.gen(function* () {
+                const executeToolEffect = (
+                  execIn: StreamingToolExecutionInput<EngineToolCall, EngineTurnEvent>
+                ): Effect.Effect<
+                  StreamingToolExecutionOutcome<ExecutedEngineToolRecord, EngineTurnEvent>
+                > =>
+                  Effect.gen(function* () {
+                    const callId = execIn.metadata.callId ?? makeToolCallId(execIn.call.id)
+                    const repairedOuter = yield* toolPipeline.repairCallArguments({
+                      calledName: execIn.call.name,
+                      rawArgs: execIn.call.arguments,
+                      toolMap
+                    })
+
+                    if (!repairedOuter.resolvedTool) {
+                      const unknownMsg = `Error: Unknown tool '${execIn.call.name}'. Available tools: ${[...toolMap.keys()].join(", ")}`
+                      const failOut: WorkspaceToolOutput = {
+                        ok: false,
+                        preview: `unknown tool: ${execIn.call.name}`,
+                        content: unknownMsg
+                      }
+                      return {
+                        result: {
+                          call: execIn.call,
+                          output: failOut,
+                          messageContent: unknownMsg,
+                          mutated: false
+                        },
+                        events: [
+                          EngineTurnEvent.cases.ToolCallResult.make({
+                            id: callId,
+                            turnId,
+                            name: execIn.call.name,
+                            ok: false,
+                            preview: failOut.preview,
+                            content: unknownMsg,
+                            rawArgs: execIn.call.arguments
+                          })
+                        ]
+                      }
+                    }
+
+                    const unwrapped = contextBuilder.unwrapToolTarget({
+                      call: {
+                        id: execIn.call.id,
+                        name: repairedOuter.resolvedToolName,
+                        arguments: repairedOuter.effectiveRawArgs
+                      },
+                      tool: repairedOuter.resolvedTool,
+                      deferredCandidatePool: deferredCandidates,
+                      toolMap
+                    })
+
+                    const targetRepaired = unwrapped.unwrappedFromDynamic
+                      ? toolPipeline.repairTargetArguments({
+                          toolName: unwrapped.effectiveName,
+                          rawArgs: unwrapped.effectiveRawArgs,
+                          schema: unwrapped.effectiveTool.parameters
+                        })
+                      : repairedOuter.outerRepair
+
+                    const repairedArgs =
+                      targetRepaired && targetRepaired.ok
+                        ? targetRepaired.rawArgs
+                        : unwrapped.effectiveRawArgs
+
+                    return yield* toolPipeline.runStages<
+                      { readonly rawArgs: string; readonly feedbackNote?: string | undefined },
+                      {
+                        readonly output: WorkspaceToolOutput
+                        readonly fileDiff?: EngineFileDiff | undefined
+                      },
+                      StreamingToolExecutionOutcome<ExecutedEngineToolRecord, EngineTurnEvent>
+                    >({
+                      sessionId: input.sessionId,
+                      turnId,
+                      toolCallId: execIn.call.id,
+                      toolName: execIn.call.name,
+                      effectiveToolName: unwrapped.effectiveName,
+                      authorize: () =>
+                        Effect.gen(function* () {
+                          const preHook = yield* hooks.runPreToolUse({
+                            sessionId: input.sessionId,
+                            turnId,
+                            toolCallId: execIn.call.id,
+                            toolName: unwrapped.effectiveName,
+                            rawArgs: repairedArgs,
+                            cwd: input.cwd
+                          })
+                          if (preHook.decision === "deny") {
+                            const denyMsg = `Blocked by PreToolUse hook: ${preHook.reason ?? unwrapped.effectiveName}`
+                            const deniedOut: WorkspaceToolOutput = {
+                              ok: false,
+                              preview: "blocked by hook",
+                              content: denyMsg
+                            }
+                            return {
+                              allowed: false as const,
+                              deniedOutcome: {
+                                result: {
+                                  call: execIn.call,
+                                  output: deniedOut,
+                                  messageContent: denyMsg,
+                                  mutated: false
+                                },
+                                events: [
+                                  EngineTurnEvent.cases.ToolCallResult.make({
+                                    id: callId,
+                                    turnId,
+                                    name: unwrapped.effectiveName,
+                                    ok: false,
+                                    preview: deniedOut.preview,
+                                    content: denyMsg,
+                                    rawArgs: preHook.rawArgs
+                                  })
+                                ]
+                              }
+                            }
+                          }
+
+                          const isReadOnly = unwrapped.effectiveTool.isReadOnly
+                            ? unwrapped.effectiveTool.isReadOnly(preHook.rawArgs)
+                            : unwrapped.effectiveTool.readOnly
+                          const auth = yield* permissions.authorizeToolCall({
+                            toolName: unwrapped.effectiveName,
+                            isReadOnly,
+                            rawArgs: preHook.rawArgs,
+                            summary: unwrapped.effectiveSummary,
+                            cwd: input.cwd,
+                            additionalDirs: input.additionalDirs,
+                            confineWorkspace: input.confineWorkspace,
+                            requestApproval: input.requestApproval
+                          })
+
+                          if (!auth.allowed) {
+                            execIn.cancelPending("permission_denied")
+                            const denyMsg = `Permission denied: ${auth.reason}`
+                            const deniedOut: WorkspaceToolOutput = {
+                              ok: false,
+                              preview: "permission denied",
+                              content: denyMsg
+                            }
+                            return {
+                              allowed: false as const,
+                              deniedOutcome: {
+                                result: {
+                                  call: execIn.call,
+                                  output: deniedOut,
+                                  messageContent: denyMsg,
+                                  mutated: false
+                                },
+                                events: [
+                                  EngineTurnEvent.cases.ToolCallResult.make({
+                                    id: callId,
+                                    turnId,
+                                    name: unwrapped.effectiveName,
+                                    ok: false,
+                                    preview: deniedOut.preview,
+                                    content: denyMsg,
+                                    rawArgs: preHook.rawArgs
+                                  })
+                                ]
+                              }
+                            }
+                          }
+
+                          return {
+                            allowed: true as const,
+                            auth: {
+                              rawArgs: auth.effectiveRawArgs,
+                              ...(auth.feedbackNote !== undefined
+                                ? { feedbackNote: auth.feedbackNote }
+                                : {})
+                            }
+                          }
+                        }),
+                      execute: (auth) =>
+                        Effect.gen(function* () {
+                          const mutatedPath = extractMutatedFilePath(
+                            unwrapped.effectiveName,
+                            auth.rawArgs,
+                            input.cwd
+                          )
+                          const pendingSnap = mutatedPath
+                            ? snapshots.preparePreEditSnapshot(input.turnNumber, mutatedPath)
+                            : undefined
+                          const preEditText =
+                            pendingSnap?.existed && pendingSnap.buffer
+                              ? pendingSnap.buffer.toString("utf8")
+                              : undefined
+
+                          // Live 75ms stdout tail + 1Hz silent-command heartbeat for `bash`
+                          let bashTailFilePath: string | undefined
+                          let bashTailOffset = 0
+                          let bashTotalLines = 0
+                          let bashTailTimer: ReturnType<typeof setInterval> | undefined
+                          let bashHeartbeatTimer: ReturnType<typeof setInterval> | undefined
+                          const bashStartedAt = Date.now()
+                          const bashTimeoutMs =
+                            unwrapped.effectiveName === "bash"
+                              ? resolveConfiguredBashTimeoutMs(auth.rawArgs)
+                              : undefined
+                          const bashLabel =
+                            unwrapped.effectiveName === "bash"
+                              ? summarizeBashStartVerb(auth.rawArgs, unwrapped.effectiveSummary)
+                              : unwrapped.effectiveSummary
+
+                          const flushBashTail = (): void => {
+                            if (!bashTailFilePath) return
+                            try {
+                              const stat = fs.statSync(bashTailFilePath)
+                              if (stat.size <= bashTailOffset) return
+                              const toRead = Math.min(8_192, stat.size - bashTailOffset)
+                              const fd = fs.openSync(bashTailFilePath, "r")
+                              try {
+                                const buf = Buffer.allocUnsafe(toRead)
+                                const bytesRead = fs.readSync(fd, buf, 0, toRead, bashTailOffset)
+                                if (bytesRead > 0) {
+                                  bashTailOffset += bytesRead
+                                  const chunkText = buf.subarray(0, bytesRead).toString("utf8")
+                                  if (chunkText.length > 0) {
+                                    let newLines = 0
+                                    for (let i = 0; i < chunkText.length; i += 1) {
+                                      if (chunkText.charCodeAt(i) === 10) newLines += 1
+                                    }
+                                    bashTotalLines += newLines
+                                    execIn.emitProgress({
+                                      detail: chunkText,
+                                      chunk: chunkText,
+                                      stream: "stdout",
+                                      elapsedMs: Math.max(0, Date.now() - bashStartedAt),
+                                      ...(bashTimeoutMs !== undefined
+                                        ? { timeoutMs: bashTimeoutMs }
+                                        : {}),
+                                      totalBytes: bashTailOffset,
+                                      totalLines: bashTotalLines
+                                    })
+                                  }
+                                }
+                              } finally {
+                                fs.closeSync(fd)
+                              }
+                            } catch {
+                              // Ignore transient file creation/cleanup races
+                            }
+                          }
+
+                          const clearBashTimers = (): void => {
+                            if (bashTailTimer !== undefined) {
+                              clearInterval(bashTailTimer)
+                              bashTailTimer = undefined
+                            }
+                            if (bashHeartbeatTimer !== undefined) {
+                              clearInterval(bashHeartbeatTimer)
+                              bashHeartbeatTimer = undefined
+                            }
+                          }
+
+                          const streamingWatchdog =
+                            unwrapped.effectiveName === "bash"
+                              ? new Proxy(ownedWatchdog, {
+                                  get(target, prop) {
+                                    if (prop === "registerOutputFile") {
+                                      return (
+                                        filePath: string,
+                                        pid: number | null,
+                                        onCap?: Parameters<typeof ownedWatchdog.registerOutputFile>[2]
+                                      ) => {
+                                        bashTailFilePath = filePath
+                                        bashTailOffset = 0
+                                        if (!bashTailTimer) {
+                                          bashTailTimer = setInterval(flushBashTail, 75)
+                                          bashTailTimer.unref?.()
+                                        }
+                                        return target.registerOutputFile(filePath, pid, onCap)
+                                      }
+                                    }
+                                    const val = target[prop as keyof typeof target]
+                                    return typeof val === "function" ? val.bind(target) : val
+                                  }
+                                })
+                              : ownedWatchdog
+
+                          if (unwrapped.effectiveName === "bash") {
+                            bashHeartbeatTimer = setInterval(() => {
+                              flushBashTail()
+                              execIn.emitProgress({
+                                detail: bashLabel,
+                                elapsedMs: Math.max(0, Date.now() - bashStartedAt),
+                                ...(bashTimeoutMs !== undefined
+                                  ? { timeoutMs: bashTimeoutMs }
+                                  : {}),
+                                totalBytes: bashTailOffset,
+                                totalLines: bashTotalLines
+                              })
+                            }, 1_000)
+                            bashHeartbeatTimer.unref?.()
+                          }
+
+                          let capturedPrePromotionText = ""
+                          const wsContext: WorkspaceToolContext = {
+                            cwd: input.cwd,
+                            sessionId: input.sessionId,
+                            agentId: "psionic-main",
+                            signal: execIn.signal,
+                            fileStateCache,
+                            ...(input.additionalDirs
+                              ? { allowedRoots: [input.cwd, ...input.additionalDirs] }
+                              : {}),
+                            ...(input.confineWorkspace !== undefined
+                              ? { confineWorkspace: input.confineWorkspace }
+                              : {}),
+                            sandbox: {
+                              watchdog: streamingWatchdog,
+                              enabled: false
+                            },
+                            backgroundBash: async (bgReq) => {
+                              const launched = taskRuntime.launchLocalBash({
+                                command: bgReq.command,
+                                shell: bgReq.shell,
+                                shellFlag: bgReq.shellFlag,
+                                ...(bgReq.shellArgs ? { shellArgs: bgReq.shellArgs } : {}),
+                                cwd: bgReq.cwd,
+                                env: bgReq.env,
+                                label: bgReq.rawCommand || bgReq.command,
+                                ...(bgReq.cleanupFilesOnExit
+                                  ? { cleanupFilesOnExit: bgReq.cleanupFilesOnExit }
+                                  : {})
+                              })
+                              return {
+                                taskId: launched.id,
+                                outputFile: launched.outputFile,
+                                status: "running" as const,
+                                ...(launched.pid !== undefined ? { pid: launched.pid } : {})
+                              }
+                            },
+                            registerForegroundBash: (fgHandle) =>
+                              taskRuntime.registerForegroundTask({
+                                id: `fg_bash_${execIn.call.id}`,
+                                kind: "local_bash",
+                                label: bashLabel,
+                                ownerAgentId: makeAgentId("psionic-main"),
+                                promote: () => {
+                                  // Flush any buffered stdout prior to promotion so both settled card and background log preserve it!
+                                  flushBashTail()
+                                  if (bashTailFilePath) {
+                                    try {
+                                      capturedPrePromotionText = fs.readFileSync(
+                                        bashTailFilePath,
+                                        "utf8"
+                                      )
+                                    } catch {
+                                      capturedPrePromotionText = ""
+                                    }
+                                  }
+                                  const attached = taskRuntime.attachPromotedLocalBash({
+                                    label: bashLabel,
+                                    command: fgHandle.command,
+                                    cwd: fgHandle.cwd,
+                                    pid: fgHandle.getPid(),
+                                    watchdog: ownedWatchdog,
+                                    cleanupFilesOnExit: fgHandle.cleanupFilesOnExit
+                                  })
+                                  const target: ForegroundBashPromotionTarget = {
+                                    taskId: attached.task.id,
+                                    outputFile: attached.task.outputFile,
+                                    appendOutput: (chunk) => attached.appendOutput(chunk),
+                                    registerProcessControl: (ctrl) =>
+                                      attached.registerProcessControl(ctrl),
+                                    onProcessComplete: (doneRes) =>
+                                      attached.complete({
+                                        exitCode: doneRes.exitCode,
+                                        signal: doneRes.signal,
+                                        ...(doneRes.error !== undefined
+                                          ? { error: doneRes.error }
+                                          : {}),
+                                        ...(doneRes.watchdogTriggered !== undefined
+                                          ? { watchdogTriggered: doneRes.watchdogTriggered }
+                                          : {})
+                                      })
+                                  }
+                                  fgHandle.promote(target)
+                                  return {
+                                    taskId: attached.task.id,
+                                    kind: "local_bash" as const,
+                                    label: bashLabel,
+                                    outputFile: attached.task.outputFile,
+                                    status: "running" as const,
+                                    ...(attached.task.pid !== undefined
+                                      ? { pid: attached.task.pid }
+                                      : {})
+                                  }
+                                }
+                              })
+                          }
+
+                          const rawOut = yield* unwrapped.effectiveTool
+                            .executeRaw(
+                              unwrapped.unwrappedFromDynamic
+                                ? JSON.stringify({
+                                    name: unwrapped.effectiveName,
+                                    arguments: auth.rawArgs
+                                  })
+                                : auth.rawArgs,
+                              wsContext
+                            )
+                            .pipe(
+                              Effect.ensuring(
+                                Effect.sync(() => {
+                                  flushBashTail()
+                                  clearBashTimers()
+                                })
+                              )
+                            )
+
+                          // Clean settled output for Ctrl+B promoted bash tasks (no raw JSON in UI fullOutput!)
+                          let normalizedOut: WorkspaceToolOutput = rawOut
+                          if (
+                            unwrapped.effectiveName === "bash" &&
+                            /^backgrounded \(/i.test(rawOut.preview)
+                          ) {
+                            try {
+                              const parsedPromoted = JSON.parse(rawOut.content) as {
+                                readonly taskId?: string
+                                readonly promoted?: boolean
+                              }
+                              if (parsedPromoted.promoted && parsedPromoted.taskId) {
+                                const settledStatus = `Backgrounded (${parsedPromoted.taskId} · /tasks to inspect)`
+                                const cleanDisplay =
+                                  capturedPrePromotionText.trim().length > 0
+                                    ? `${capturedPrePromotionText.trimEnd()}\n\n${settledStatus}`
+                                    : settledStatus
+                                normalizedOut = {
+                                  ...rawOut,
+                                  preview: settledStatus,
+                                  rawOutput: cleanDisplay
+                                }
+                              }
+                            } catch {
+                              // Keep rawOut as-is
+                            }
+                          }
+
+                          let fileDiff: EngineFileDiff | undefined
+                          if (normalizedOut.ok && mutatedPath) {
+                            if (pendingSnap) {
+                              snapshots.commitPreEditSnapshot(input.turnNumber, pendingSnap)
+                            }
+                            let postText: string | undefined
+                            try {
+                              if (fs.existsSync(mutatedPath)) {
+                                postText = fs.readFileSync(mutatedPath, "utf8")
+                              }
+                            } catch {
+                              postText = undefined
+                            }
+                            const relFile = path.relative(input.cwd, mutatedPath)
+                            fileDiff = computeSimpleEngineFileDiff(
+                              relFile.startsWith("..") ? mutatedPath : relFile,
+                              preEditText,
+                              postText
+                            )
+                          }
+
+                          return {
+                            output: normalizedOut,
+                            ...(fileDiff !== undefined ? { fileDiff } : {})
+                          }
+                        }),
+                      postProcess: (auth, execRes) =>
+                        Effect.gen(function* () {
+                          const postHook = yield* hooks.runPostToolUse({
+                            sessionId: input.sessionId,
+                            turnId,
+                            toolCallId: execIn.call.id,
+                            toolName: unwrapped.effectiveName,
+                            rawArgs: auth.rawArgs,
+                            content: execRes.output.content,
+                            ok: execRes.output.ok,
+                            cwd: input.cwd
+                          })
+                          const isPromotedJson =
+                            unwrapped.effectiveName === "bash" &&
+                            execRes.output.preview.startsWith("Backgrounded (")
+                          const shouldSpill =
+                            !isPromotedJson &&
+                            postHook.content.length > DEFAULT_ENGINE_SPILL_CHAR_LIMIT &&
+                            input.spillToolOutput !== undefined
+                          const spilledContent = toolPipeline.applySpillStage({
+                            content: postHook.content,
+                            ...(isPromotedJson ? {} : { rawOutput: execRes.output.rawOutput }),
+                            shouldSpill,
+                            spill: (src) =>
+                              input.spillToolOutput
+                                ? input.spillToolOutput(unwrapped.effectiveName, src)
+                                : src.slice(0, DEFAULT_ENGINE_SPILL_CHAR_LIMIT)
+                          })
+                          const notesSuffix =
+                            postHook.contextNotes.length > 0
+                              ? `\n\n${postHook.contextNotes.join("\n")}`
+                              : ""
+                          const feedbackSuffix = auth.feedbackNote
+                            ? `\n\n${auth.feedbackNote}`
+                            : ""
+                          const finalMessageContent = `${spilledContent}${notesSuffix}${feedbackSuffix}`
+
+                          const displayContent =
+                            execRes.output.rawOutput ?? spilledContent
+                          const resultEvent = EngineTurnEvent.cases.ToolCallResult.make({
+                            id: callId,
+                            turnId,
+                            name: unwrapped.effectiveName,
+                            ok: execRes.output.ok,
+                            preview: execRes.output.preview,
+                            content: displayContent,
+                            rawArgs: auth.rawArgs,
+                            ...(execRes.output.mutated !== undefined
+                              ? { mutated: execRes.output.mutated }
+                              : {}),
+                            ...(execRes.fileDiff !== undefined
+                              ? { fileDiff: execRes.fileDiff }
+                              : {})
+                          })
+
+                          return {
+                            result: {
+                              call: execIn.call,
+                              output: execRes.output,
+                              messageContent: finalMessageContent,
+                              mutated: Boolean(execRes.output.mutated)
+                            },
+                            events: [resultEvent]
+                          }
+                        })
+                    })
+                  })
+
+                const roundToolRunner = yield* stepExecutor.makeSupervisedRoundToolRunner<
+                  StreamingToolExecutionInput<EngineToolCall, EngineTurnEvent>,
+                  StreamingToolExecutionOutcome<ExecutedEngineToolRecord, EngineTurnEvent>
+                >({
+                  executeEffect: (execIn) => executeToolEffect(execIn)
+                })
+
+                const classifyCall = (call: EngineToolCall, idx: number): StreamingToolMetadata => {
+                  const candidate = toolMap.get(call.name)
+                  const isReadOnly = candidate
+                    ? candidate.isReadOnly
+                      ? candidate.isReadOnly(call.arguments)
+                      : candidate.readOnly
+                    : false
+                  const concurrencySafe = Boolean(
+                    candidate &&
+                      (candidate.isConcurrencySafe
+                        ? candidate.isConcurrencySafe(call.arguments)
+                        : candidate.concurrencySafe) &&
+                      isReadOnly
+                  )
+                  const rawSummary = candidate
+                    ? candidate.summarizeArgs(call.arguments)
+                    : call.arguments.slice(0, 80)
+                  const summary =
+                    call.name === "bash"
+                      ? summarizeBashStartVerb(call.arguments, rawSummary)
+                      : rawSummary
+                  return {
+                    concurrencySafe,
+                    deferUntilStreamComplete: !concurrencySafe,
+                    summary,
+                    callId: makeToolCallId(call.id || `call_${idx}`),
+                    turnId
+                  }
+                }
+
+                const executor = yield* streamingExecutorSvc.makeScoped<
+                  ExecutedEngineToolRecord,
+                  EngineToolCall,
+                  EngineTurnEvent
+                >({
+                  maxConcurrency: input.maxToolConcurrency ?? DEFAULT_MAX_TOOL_CONCURRENCY,
+                  turnSignal: combinedSignal,
+                  onLiveEvent: () => {
+                    roundToolRunner.notifyProgress()
+                  },
+                  execute: (execIn) => roundToolRunner.invokeTool(execIn),
+                  makeStartEvent: ({ call, metadata }) =>
+                    EngineTurnEvent.cases.ToolCallStart.make({
+                      id: metadata.callId ?? makeToolCallId(call.id),
+                      turnId,
+                      name: call.name,
+                      summary: metadata.summary ?? call.name,
+                      rawArgs: call.arguments
+                    }),
+                  makeCancelledOutcome: ({ call, metadata, reason }) => {
+                    const cid = metadata.callId ?? makeToolCallId(call.id)
+                    const msg = `Cancelled: ${reason}`
+                    return {
+                      result: {
+                        call,
+                        output: { ok: false, preview: "cancelled", content: msg },
+                        messageContent: msg,
+                        mutated: false
+                      },
+                      events: [
+                        EngineTurnEvent.cases.ToolCallResult.make({
+                          id: cid,
+                          turnId,
+                          name: call.name,
+                          ok: false,
+                          preview: "cancelled",
+                          content: msg,
+                          rawArgs: call.arguments
+                        })
+                      ]
+                    }
+                  }
+                })
+
+                let midStreamEmittedResults = 0
+                const drainMidStreamEvents = (): void => {
+                  for (const liveEv of executor.takeLiveEvents()) {
+                    emitEventSync(liveEv)
+                  }
+                  for (const finished of executor.takeFinishedResults()) {
+                    midStreamEmittedResults += 1
+                    for (const ev of finished.events) {
+                      emitEventSync(ev)
+                    }
+                  }
+                }
+
+                // Remap provider IDs to session-unique IDs deterministically within this round
+                const providerIdToUniqueId = new Map<string, string>()
+                const mapCallToUnique = (rawCall: EngineToolCall, idxHint: number): EngineToolCall => {
+                  const existing = providerIdToUniqueId.get(rawCall.id)
+                  if (existing) {
+                    return existing === rawCall.id ? rawCall : { ...rawCall, id: existing }
+                  }
+                  const uniqueId = allocateSessionUniqueToolCallId(
+                    rawCall.id,
+                    usedToolCallIds,
+                    `t${input.turnNumber}r${round}_${idxHint}`
+                  )
+                  providerIdToUniqueId.set(rawCall.id, uniqueId)
+                  return uniqueId === rawCall.id ? rawCall : { ...rawCall, id: uniqueId }
+                }
+
+                inFlightPartialText = ""
+                inFlightPartialReasoning = ""
+                inFlightPartialToolCalls = []
+
+                let roundDone:
+                  | Extract<ProviderRoundStreamEvent, { readonly _tag: "Done" }>
+                  | undefined
+                const earlyRecords: Array<ExecutedEngineToolRecord> = []
+
+                const roundStream = providers.streamRound
+                  ? providers.streamRound({
+                      sessionId: input.sessionId,
+                      turnId,
+                      baseUrl: input.baseUrl,
+                      model: input.model,
+                      provider: input.provider,
+                      protocol: input.protocol,
+                      apiKey: input.apiKey,
+                      headers: input.headers,
+                      systemPrompt: input.systemPrompt,
+                      messages: workingMessages,
+                      tools: wireTools,
+                      reasoningEffort: constantEffort,
+                      strictTools: input.strictTools,
+                      signal: combinedSignal,
+                      fetchImpl: input.fetchImpl
+                    })
+                  : (providers.streamRaw({
+                      sessionId: input.sessionId,
+                      turnId,
+                      baseUrl: input.baseUrl,
+                      model: input.model,
+                      provider: input.provider,
+                      protocol: input.protocol,
+                      apiKey: input.apiKey,
+                      headers: input.headers,
+                      systemPrompt: input.systemPrompt,
+                      messages: workingMessages,
+                      tools: wireTools,
+                      reasoningEffort: constantEffort,
+                      strictTools: input.strictTools,
+                      signal: combinedSignal,
+                      fetchImpl: input.fetchImpl
+                    }) as Stream.Stream<ProviderRoundStreamEvent, PsionicProviderStreamError>)
+
+                const streamExit = yield* Stream.runForEach(roundStream, (ev) =>
+                  Effect.sync(() => {
+                    drainMidStreamEvents()
+                    switch (ev._tag) {
+                      case "Phase":
+                        emitEventSync(
+                          EngineTurnEvent.cases.SystemOneNotice.make({
+                            turnId,
+                            component: `phase:${ev.phase}`,
+                            summary: ev.detail ?? ev.phase,
+                            latencyMs: 0,
+                            fallback: false
+                          })
+                        )
+                        break
+                      case "ReasoningDelta":
+                        inFlightPartialReasoning += ev.text
+                        emitEventSync(
+                          EngineTurnEvent.cases.ReasoningDelta.make({
+                            turnId,
+                            text: ev.text
+                          })
+                        )
+                        break
+                      case "Delta":
+                        inFlightPartialText += ev.text
+                        emitEventSync(
+                          EngineTurnEvent.cases.Delta.make({
+                            turnId,
+                            text: ev.text
+                          })
+                        )
+                        break
+                      case "ToolCallDraft": {
+                        const mappedId =
+                          providerIdToUniqueId.get(ev.id) ??
+                          allocateSessionUniqueToolCallId(
+                            ev.id,
+                            usedToolCallIds,
+                            `t${input.turnNumber}r${round}_d`
+                          )
+                        providerIdToUniqueId.set(ev.id, mappedId)
+                        emitEventSync(
+                          EngineTurnEvent.cases.ToolCallDraft.make({
+                            id: makeToolCallId(mappedId),
+                            turnId,
+                            name: ev.name,
+                            argumentsLength: ev.argumentsLength
+                          })
+                        )
+                        break
+                      }
+                      case "ToolCallReady": {
+                        const uniqueCall = mapCallToUnique(
+                          ev.call,
+                          inFlightPartialToolCalls.length
+                        )
+                        inFlightPartialToolCalls.push(uniqueCall)
+                        emitEventSync(
+                          EngineTurnEvent.cases.ToolCallReady.make({
+                            call: uniqueCall,
+                            turnId
+                          })
+                        )
+                        executor.addTool(
+                          uniqueCall,
+                          classifyCall(uniqueCall, inFlightPartialToolCalls.length - 1)
+                        )
+                        drainMidStreamEvents()
+                        break
+                      }
+                      case "Done":
+                        roundDone = ev
+                        break
+                    }
+                  })
+                ).pipe(Effect.exit)
+
+                if (Exit.isFailure(streamExit)) {
+                  // Cleanly discard any speculative read-only tools started during failed stream!
+                  yield* executor.discardEffect("mid_stream_error")
+                  return {
+                    kind: "stream_error" as const,
+                    cause: streamExit.cause
+                  }
+                }
+
+                // Drain any live or finished items collected before final drainRoundToolsMask
+                for (const liveEv of executor.takeLiveEvents()) {
+                  emitEventSync(liveEv)
+                }
+                for (const finished of executor.takeFinishedResults()) {
+                  midStreamEmittedResults += 1
+                  for (const ev of finished.events) {
+                    emitEventSync(ev)
+                  }
+                  earlyRecords.push(finished.result)
+                }
+
+                const finalToolCalls = (roundDone?.toolCalls ?? inFlightPartialToolCalls).map(
+                  (tc, idx) => mapCallToUnique(tc, idx)
+                )
+
+                const remainingRecords =
+                  finalToolCalls.length > 0
+                    ? yield* stepExecutor.drainRoundToolsMask({
+                        executor,
+                        toolCalls: finalToolCalls,
+                        classify: classifyCall,
+                        runner: roundToolRunner,
+                        alreadyEmittedCount: midStreamEmittedResults,
+                        userInterrupted: () => Boolean(combinedSignal.aborted),
+                        onEvent: emitEventSync
+                      })
+                    : []
+
+                return {
+                  kind: "ok" as const,
+                  done: roundDone,
+                  toolCalls: finalToolCalls,
+                  records: [...earlyRecords, ...remainingRecords]
+                }
+              })
+            )
+
+            if (roundResult.kind === "stream_error") {
+              if (combinedSignal.aborted) break
+              const squashed = Exit.failCause(roundResult.cause)
+              void squashed
+              // Extract underlying PsionicProviderStreamError if retryable or context overflow
+              const failureOpt = roundResult.cause.reasons.find((r) => r._tag === "Fail")
+              const errVal = failureOpt?._tag === "Fail" ? failureOpt.error : undefined
+              if (
+                errVal &&
+                isContextOverflowMessage(errVal.message) &&
+                overflowCompactionCount < 2
+              ) {
+                overflowCompactionCount += 1
+                const compacted = yield* compaction.compactHistory({
+                  sessionId: input.sessionId,
+                  messages: workingMessages,
+                  cwd: input.cwd,
+                  contextWindowTokens
+                })
+                if (compacted.compacted) {
+                  workingMessages.splice(0, workingMessages.length, ...compacted.messages)
+                  round -= 1
+                  continue
+                }
+              }
+              if (errVal?.retryable && streamInterruptionRetries < 2) {
+                streamInterruptionRetries += 1
+                workingMessages.push({
+                  role: "user",
+                  content: STREAM_INTERRUPTION_NUDGE
+                })
+                round -= 1
+                continue
+              }
+              return yield* Effect.failCause(roundResult.cause)
+            }
+
+            streamInterruptionRetries = 0
+            const done = roundResult.done
+            if (done?.usage) {
+              totalInputTokens += done.usage.inputTokens
+              totalOutputTokens += done.usage.outputTokens
+              if (done.usage.cachedInputTokens !== undefined) {
+                sawCachedTokens = true
+                totalCachedTokens += done.usage.cachedInputTokens
+              }
+              yield* runner.recordRoundTelemetry({
+                sessionId: input.sessionId,
+                turnNumber: input.turnNumber,
+                round,
+                model: input.model,
+                provider: input.provider ?? "psionic-local",
+                inputTokens: done.usage.inputTokens,
+                outputTokens: done.usage.outputTokens,
+                ...(done.usage.cachedInputTokens !== undefined
+                  ? { cachedInputTokens: done.usage.cachedInputTokens }
+                  : {})
+              })
+            }
+            if (done?.metrics) {
+              lastMetrics = done.metrics
+            }
+
+            const assistantText = done?.text ?? inFlightPartialText
+            const assistantReasoning = done?.reasoningText ?? inFlightPartialReasoning
+            if (assistantText.length > 0) lastAssistantText = assistantText
+            if (assistantReasoning.length > 0) lastReasoningText = assistantReasoning
+
+            const assistantMsg: EngineChatMessage = {
+              role: "assistant",
+              content: assistantText,
+              ...(assistantReasoning.length > 0 ? { reasoningContent: assistantReasoning } : {}),
+              ...(done?.reasoningId !== undefined ? { reasoningId: done.reasoningId } : {}),
+              ...(done?.reasoningEncryptedContent !== undefined
+                ? { reasoningEncryptedContent: done.reasoningEncryptedContent }
+                : {}),
+              ...(done?.thoughtSignature !== undefined
+                ? { thoughtSignature: done.thoughtSignature }
+                : {}),
+              ...(done?.extraContent !== undefined ? { extraContent: done.extraContent } : {}),
+              ...(roundResult.toolCalls.length > 0 ? { toolCalls: roundResult.toolCalls } : {})
+            }
+            workingMessages.push(assistantMsg)
+            newHistoryEntries.push(assistantMsg)
+
+            inFlightPartialText = ""
+            inFlightPartialReasoning = ""
+            inFlightPartialToolCalls = []
+
+            if (roundResult.toolCalls.length === 0) {
+              // Check Stop hooks & mid-turn live steers before finishing
+              const stopDecision = yield* hooks.runStop({
+                sessionId: input.sessionId,
+                turnId,
+                finalText: assistantText,
+                cwd: input.cwd
+              })
+              if (stopDecision.continueWithPrompt) {
+                const contMsg: EngineChatMessage = {
+                  role: "user",
+                  content: stopDecision.continueWithPrompt
+                }
+                workingMessages.push(contMsg)
+                newHistoryEntries.push(contMsg)
+                continue
+              }
+              break
+            }
+
+            // Append ordered `role: "tool"` messages
+            for (const rec of roundResult.records) {
+              const convertedImages: Array<EngineImageAttachment> | undefined =
+                rec.output.images && rec.output.images.length > 0
+                  ? rec.output.images.map((img) => ({
+                      mediaType: (img.mediaType === "image/jpeg" ||
+                      img.mediaType === "image/gif" ||
+                      img.mediaType === "image/webp"
+                        ? img.mediaType
+                        : "image/png") as EngineImageAttachment["mediaType"],
+                      base64Data: img.dataBase64
+                    }))
+                  : undefined
+              const toolMsg: EngineChatMessage = {
+                role: "tool",
+                toolCallId: rec.call.id,
+                toolName: rec.call.name,
+                content: rec.messageContent,
+                ...(convertedImages ? { images: convertedImages } : {})
+              }
+              workingMessages.push(toolMsg)
+              newHistoryEntries.push(toolMsg)
+            }
+
+            // Drain any live steering prompts or newly completed background task notifications at round boundary!
+            if (input.drainLiveSteers) {
+              const steers = yield* input.drainLiveSteers()
+              for (const s of steers) {
+                const steerMsg: EngineChatMessage = {
+                  role: "user",
+                  content: s.prompt,
+                  ...(s.images && s.images.length > 0 ? { images: s.images } : {})
+                }
+                workingMessages.push(steerMsg)
+                newHistoryEntries.push(steerMsg)
+              }
+            }
+            const midTurnTaskNotes = taskRuntime.drainPendingNotifications()
+            if (midTurnTaskNotes.length > 0) {
+              const noteMsg: EngineChatMessage = {
+                role: "user",
+                content: formatTaskNotificationsBlock(midTurnTaskNotes)
+              }
+              workingMessages.push(noteMsg)
+              newHistoryEntries.push(noteMsg)
+            }
+          }
+
+          if (!combinedSignal.aborted) {
+            turnCompletedNormally = true
+            const repairedFinal = repairEngineToolPairInvariants(workingMessages)
+            input.onHistoryCommitted(repairedFinal)
+            snapshots.finishTurn(input.turnNumber)
+            compaction.microCompactState.markTurnCompleted(Date.now())
+
+            // Idle post-turn speculative compaction check (safe even on singleSlotLocal since foreground turn finished!)
+            compaction.evaluateSpeculativeStep({
+              sessionId: input.sessionId,
+              historyMessages: repairedFinal,
+              estimatedPromptTokens: estimateEngineHistoryTokens(repairedFinal),
+              contextWindowTokens,
+              cwd: input.cwd,
+              singleSlotLocal: input.singleSlotLocal,
+              foregroundTurnActive: false
+            })
+
+            const finalUsage: EngineUsage = {
+              inputTokens: totalInputTokens,
+              outputTokens: totalOutputTokens,
+              ...(sawCachedTokens ? { cachedInputTokens: totalCachedTokens } : {})
+            }
+            emitEventSync(
+              EngineTurnEvent.cases.Done.make({
+                turnId,
+                text: lastAssistantText,
+                ...(lastReasoningText.length > 0 ? { reasoningText: lastReasoningText } : {}),
+                usage: finalUsage,
+                ...(lastMetrics !== undefined ? { metrics: lastMetrics } : {})
+              })
+            )
+          }
+        })
+
+        yield* Effect.forkScoped(
+          executeLoop.pipe(
+            Effect.matchCauseEffect({
+              onFailure: (cause) =>
+                Effect.sync(() => {
+                  Queue.failCauseUnsafe(eventQueue, cause)
+                }),
+              onSuccess: () =>
+                Effect.sync(() => {
+                  Queue.endUnsafe(eventQueue)
+                })
+            })
+          )
+        )
+
+        return Stream.fromQueue(eventQueue)
+      })
+    )
+
+  const streamTurn = (
+    input: EngineTurnExecutionInput
+  ): Stream.Stream<EngineTurnEvent, EngineTurnError> => {
+    if (input.acquireSlot === false) {
+      const effectiveSignal = input.signal ?? new AbortController().signal
+      return buildInnerTurnStream(input, effectiveSignal)
+    }
+    return stepExecutor.runSerializedTurnStream<EngineTurnEvent, EngineTurnError>({
+      sessionId: input.sessionId,
+      signal: input.signal,
+      buildStream: ({ slot, combinedSignal }) => {
+        slot.setTurnId(formatTurnId(input.sessionId, input.turnNumber))
+        return buildInnerTurnStream(input, combinedSignal)
+      }
+    })
+  }
+
+  const runTurn = Effect.fn("PsionicEngine.TurnLoopService.runTurn")(function* (
+    input: EngineTurnExecutionInput
+  ) {
+    let finalText = ""
+    let finalReasoning: string | undefined
+    let finalUsage: EngineUsage = { inputTokens: 0, outputTokens: 0 }
+    let toolsExecuted = 0
+    let roundsExecuted = 0
+
+    yield* Stream.runForEach(streamTurn(input), (ev) =>
+      Effect.sync(() => {
+        if (ev._tag === "Delta") {
+          finalText += ev.text
+        } else if (ev._tag === "ReasoningDelta") {
+          finalReasoning = (finalReasoning ?? "") + ev.text
+        } else if (ev._tag === "ToolCallResult") {
+          toolsExecuted += 1
+        } else if (ev._tag === "Done") {
+          roundsExecuted += 1
+          finalText = ev.text || finalText
+          if (ev.reasoningText) finalReasoning = ev.reasoningText
+          if (ev.usage) finalUsage = ev.usage
+        }
+      })
+    )
+
+    return {
+      text: finalText,
+      ...(finalReasoning !== undefined ? { reasoningText: finalReasoning } : {}),
+      usage: finalUsage,
+      roundsExecuted: Math.max(1, roundsExecuted),
+      toolsExecuted
+    } satisfies EngineTurnExecutionResult
+  })
+
+  return TurnLoopService.of({
+    streamTurn,
+    runTurn
+  })
+})
+
+export const TurnLoopServiceLayer = Layer.effect(TurnLoopService, makeTurnLoopService())
+
+export const TurnLoopServiceNode = makeLocationNode({
+  service: TurnLoopService,
+  layer: TurnLoopServiceLayer,
+  deps: [
+    SessionEventBusNode,
+    SessionRunnerNode,
+    InferenceProviderRegistryNode,
+    TurnContextBuilderNode,
+    ToolPipelineNode,
+    TurnStepExecutorNode,
+    StreamingToolExecutorNode,
+    CompactionServiceNode,
+    TurnSnapshotsNode,
+    PermissionServiceNode,
+    HookRunnerNode,
+    TaskRuntimeNode
+  ]
+})

@@ -31,7 +31,62 @@ import {
   type PsionicClientShape
 } from "./psionicClient.ts"
 
-export type VersionMismatchPolicy = "replace" | "ignore" | "error"
+export type VersionMismatchPolicy = "evict-older" | "replace" | "ignore" | "error"
+
+interface ParsedSemver {
+  readonly major: number
+  readonly minor: number
+  readonly patch: number
+  readonly prerelease: ReadonlyArray<string>
+}
+
+function parseSemver(raw: string): ParsedSemver | undefined {
+  const cleaned = raw.trim().replace(/^v/i, "")
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(cleaned)
+  if (!match) return undefined
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    prerelease: match[4] ? match[4].split(".") : []
+  }
+}
+
+/**
+ * Compare two SemVer strings (`< 0` when `a < b`, `0` when equal, `> 0` when `a > b`).
+ * Used for forward-only daemon eviction (`daemonVersion < clientVersion`).
+ */
+export function compareSemver(a: string, b: string): number {
+  if (a.trim() === b.trim()) return 0
+  const pa = parseSemver(a)
+  const pb = parseSemver(b)
+  if (!pa || !pb) {
+    return a < b ? -1 : a > b ? 1 : 0
+  }
+  if (pa.major !== pb.major) return pa.major < pb.major ? -1 : 1
+  if (pa.minor !== pb.minor) return pa.minor < pb.minor ? -1 : 1
+  if (pa.patch !== pb.patch) return pa.patch < pb.patch ? -1 : 1
+  if (pa.prerelease.length === 0 && pb.prerelease.length === 0) return 0
+  if (pa.prerelease.length === 0) return 1
+  if (pb.prerelease.length === 0) return -1
+  const maxLen = Math.max(pa.prerelease.length, pb.prerelease.length)
+  for (let i = 0; i < maxLen; i += 1) {
+    const segA = pa.prerelease[i]
+    const segB = pb.prerelease[i]
+    if (segA === undefined) return -1
+    if (segB === undefined) return 1
+    if (segA === segB) continue
+    const numA = /^\d+$/.test(segA) ? Number(segA) : undefined
+    const numB = /^\d+$/.test(segB) ? Number(segB) : undefined
+    if (numA !== undefined && numB !== undefined) {
+      return numA < numB ? -1 : 1
+    }
+    if (numA !== undefined) return -1
+    if (numB !== undefined) return 1
+    return segA < segB ? -1 : 1
+  }
+  return 0
+}
 
 export type ResolvedConnectionMode =
   | "attached"
@@ -53,7 +108,7 @@ export interface ResolveServerConnectionOptions {
   readonly detachedDaemonCommand?: ReadonlyArray<string> | undefined
   /** Start/ensure a background daemon if none is running (`true` for `--server`/TUI, `false` for `-p`/`acp`). */
   readonly autostart?: boolean | undefined
-  /** Action when a running `service.json` daemon has a mismatched version (default: `"replace"`). */
+  /** Action when a running `service.json` daemon has a mismatched version (default: `"evict-older"`). */
   readonly mismatch?: VersionMismatchPolicy | undefined
   /** Enforce strict loopback URL check (`true` by default). */
   readonly strictLoopback?: boolean | undefined
@@ -288,7 +343,7 @@ export const resolve = Effect.fn("ServerConnection.resolve")(function* (
   options: ResolveServerConnectionOptions = {}
 ) {
   const strictLoopback = options.strictLoopback !== false
-  const mismatch: VersionMismatchPolicy = options.mismatch ?? "replace"
+  const mismatch: VersionMismatchPolicy = options.mismatch ?? "evict-older"
 
   if (options.server !== undefined && options.standalone === true) {
     return yield* new InvalidRequestError({
@@ -374,12 +429,13 @@ export const resolve = Effect.fn("ServerConnection.resolve")(function* (
     const probedHealth = yield* existingClient.health().pipe(Effect.option)
     if (probedHealth._tag === "Some") {
       const health = probedHealth.value
-      const versionMatches =
+      const daemonCompatible =
         options.version === undefined ||
         mismatch === "ignore" ||
-        health.version === options.version
+        health.version === options.version ||
+        (mismatch === "evict-older" && compareSemver(health.version, options.version) >= 0)
 
-      if (versionMatches) {
+      if (daemonCompatible) {
         return {
           mode: "attached",
           url: existingReg.url,
@@ -398,7 +454,7 @@ export const resolve = Effect.fn("ServerConnection.resolve")(function* (
             message: `Running daemon version (${health.version}) does not match client version (${options.version})`
           })
         }
-        // mismatch === "replace": gracefully shut down old daemon before starting fresh
+        // Forward-only semver eviction (`evict-older` when daemonVersion < clientVersion) or explicit `replace`
         yield* existingClient.shutdown().pipe(Effect.ignore)
         const waitDeadline = Date.now() + 1_500
         while (Date.now() < waitDeadline) {
@@ -406,6 +462,18 @@ export const resolve = Effect.fn("ServerConnection.resolve")(function* (
           if (stillAlive._tag === "None") break
           yield* Effect.sleep(Duration.millis(25))
         }
+      } else {
+        // Non-autostart client (`-p`, `acp`, etc.) attaches to live older daemon rather than spawning unbound copy
+        return {
+          mode: "attached",
+          url: existingReg.url,
+          token: existingReg.token,
+          standalone: false,
+          inProcess: false,
+          client: existingClient,
+          health,
+          registration: existingReg
+        } satisfies ResolvedServerConnection
       }
     }
   }

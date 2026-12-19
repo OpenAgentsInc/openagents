@@ -309,10 +309,11 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
         bareGitScrubbed: false
       }
       sandboxOpts?.onReceipt?.(bgAudit)
+      const settledBgLine = `Backgrounded (${launched.taskId} · /tasks to inspect)`
       return {
         ok: true,
         mutated,
-        preview: `backgrounded (${launched.taskId})`,
+        preview: settledBgLine,
         content: JSON.stringify({
           taskId: launched.taskId,
           outputFile: launched.outputFile,
@@ -408,15 +409,20 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
           bareGitScrubbed: false
         }
         sandboxOpts?.onReceipt?.(promotedAudit)
+        const prePromotionText = [res.stdout.trimEnd(), res.stderr.trimEnd()]
+          .filter((s) => s.length > 0)
+          .join("\n")
+        const settledPromotedLine = `Backgrounded (${promotedTarget.taskId} · /tasks to inspect)`
         return {
           ok: true,
           mutated,
-          preview: `backgrounded (${promotedTarget.taskId})`,
+          preview: settledPromotedLine,
           content: JSON.stringify({
             taskId: promotedTarget.taskId,
             outputFile: promotedTarget.outputFile,
             status: "running",
-            promoted: true
+            promoted: true,
+            ...(prePromotionText.length > 0 ? { prePromotionOutput: prePromotionText } : {})
           }),
           sandboxAudit: promotedAudit
         }

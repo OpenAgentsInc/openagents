@@ -91,6 +91,9 @@ export interface SessionSummaryInfo {
   readonly contextWindowTokens?: number | undefined
   readonly availableModels?: ReadonlyArray<string> | undefined
   readonly pendingApprovals: ReadonlyArray<ApprovalRequestSnapshot>
+  readonly hasForegroundTask?: boolean | undefined
+  readonly runningBackgroundBashCount?: number | undefined
+  readonly runningTaskCount?: number | undefined
   readonly lastError?: string | undefined
 }
 
@@ -117,6 +120,9 @@ export const SessionSummaryInfo = Schema.Struct({
   contextWindowTokens: Schema.optional(Schema.Int),
   availableModels: Schema.optional(Schema.Array(Schema.String)),
   pendingApprovals: Schema.Array(ApprovalRequestSnapshot),
+  hasForegroundTask: Schema.optional(Schema.Boolean),
+  runningBackgroundBashCount: Schema.optional(Schema.Int),
+  runningTaskCount: Schema.optional(Schema.Int),
   lastError: Schema.optional(Schema.String)
 })
 
@@ -282,6 +288,162 @@ export const RemoveSessionResult = Schema.Struct({
   sessionID: Schema.String
 })
 
+export interface PromotedTaskSummary {
+  readonly taskId: string
+  readonly kind: "local_bash" | "local_agent"
+  readonly label: string
+  readonly outputFile: string
+  readonly status: "running"
+  readonly pid?: number | undefined
+}
+
+export const PromotedTaskSummary = Schema.Struct({
+  taskId: Schema.String,
+  kind: Schema.Literals(["local_bash", "local_agent"]),
+  label: Schema.String,
+  outputFile: Schema.String,
+  status: Schema.Literal("running"),
+  pid: Schema.optional(Schema.Int)
+})
+
+export interface BackgroundSessionResponse {
+  readonly sessionID: string
+  readonly promoted: ReadonlyArray<PromotedTaskSummary>
+  readonly session: SessionSummaryInfo
+}
+
+export const BackgroundSessionResponse = Schema.Struct({
+  sessionID: Schema.String,
+  promoted: Schema.Array(PromotedTaskSummary),
+  session: SessionSummaryInfo
+})
+
+export interface SessionTaskSummary {
+  readonly id: string
+  readonly kind: string
+  readonly status: "running" | "completed" | "failed" | "stopped"
+  readonly label: string
+  readonly outputFile: string
+  readonly startedAt: number
+  readonly finishedAt?: number | undefined
+  readonly exitCode?: number | null | undefined
+  readonly error?: string | undefined
+  readonly pid?: number | undefined
+}
+
+export const SessionTaskSummary = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.String,
+  status: Schema.Literals(["running", "completed", "failed", "stopped"]),
+  label: Schema.String,
+  outputFile: Schema.String,
+  startedAt: Schema.Number,
+  finishedAt: Schema.optional(Schema.Number),
+  exitCode: Schema.optional(Schema.NullOr(Schema.Int)),
+  error: Schema.optional(Schema.String),
+  pid: Schema.optional(Schema.Int)
+})
+
+export interface SessionTaskOutputDeltaInfo {
+  readonly taskId: string
+  readonly content: string
+  readonly offset: number
+  readonly nextOffset: number
+  readonly totalSize: number
+  readonly eof: boolean
+}
+
+export const SessionTaskOutputDeltaInfo = Schema.Struct({
+  taskId: Schema.String,
+  content: Schema.String,
+  offset: Schema.Int,
+  nextOffset: Schema.Int,
+  totalSize: Schema.Int,
+  eof: Schema.Boolean
+})
+
+export interface SessionTasksResponse {
+  readonly sessionID: string
+  readonly hasForegroundTask: boolean
+  readonly runningBackgroundBashCount: number
+  readonly tasks: ReadonlyArray<SessionTaskSummary>
+  readonly outputDelta?: SessionTaskOutputDeltaInfo | undefined
+}
+
+export const SessionTasksResponse = Schema.Struct({
+  sessionID: Schema.String,
+  hasForegroundTask: Schema.Boolean,
+  runningBackgroundBashCount: Schema.Int,
+  tasks: Schema.Array(SessionTaskSummary),
+  outputDelta: Schema.optional(SessionTaskOutputDeltaInfo)
+})
+
+export interface StopSessionTaskResponse {
+  readonly ok: boolean
+  readonly sessionID: string
+  readonly taskID: string
+  readonly task?: SessionTaskSummary | undefined
+  readonly error?: string | undefined
+  readonly session: SessionSummaryInfo
+}
+
+export const StopSessionTaskResponse = Schema.Struct({
+  ok: Schema.Boolean,
+  sessionID: Schema.String,
+  taskID: Schema.String,
+  task: Schema.optional(SessionTaskSummary),
+  error: Schema.optional(Schema.String),
+  session: SessionSummaryInfo
+})
+
+export interface ExecuteSessionCommandRequest {
+  readonly command: string
+  readonly args?: Readonly<Record<string, unknown>> | undefined
+}
+
+export const ExecuteSessionCommandRequest = Schema.Struct({
+  command: Schema.String,
+  args: Schema.optional(Schema.Record(Schema.String, Schema.Unknown))
+})
+
+export interface ExecuteSessionCommandResponse {
+  readonly ok: boolean
+  readonly kind: string
+  readonly output?: string | undefined
+  readonly forkedSessionID?: string | undefined
+  readonly exitRequested?: boolean | undefined
+  readonly data?: Readonly<Record<string, unknown>> | undefined
+  readonly session: SessionSummaryInfo
+}
+
+export const ExecuteSessionCommandResponse = Schema.Struct({
+  ok: Schema.Boolean,
+  kind: Schema.String,
+  output: Schema.optional(Schema.String),
+  forkedSessionID: Schema.optional(Schema.String),
+  exitRequested: Schema.optional(Schema.Boolean),
+  data: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  session: SessionSummaryInfo
+})
+
+export interface SessionStateSnapshot {
+  readonly session: SessionSummaryInfo
+  readonly history: ReadonlyArray<unknown>
+  readonly turnSnapshots: ReadonlyArray<unknown>
+  readonly slashCommands: ReadonlyArray<unknown>
+  readonly transcriptPath?: string | undefined
+  readonly metadata?: Readonly<Record<string, unknown>> | undefined
+}
+
+export const SessionStateSnapshot = Schema.Struct({
+  session: SessionSummaryInfo,
+  history: Schema.Array(Schema.Unknown),
+  turnSnapshots: Schema.Array(Schema.Unknown),
+  slashCommands: Schema.Array(Schema.Unknown),
+  transcriptPath: Schema.optional(Schema.String),
+  metadata: Schema.optional(Schema.Record(Schema.String, Schema.Unknown))
+})
+
 export const ServerGroup = HttpApiGroup.make("server")
   .add(
     HttpApiEndpoint.get("health", "/api/health", {
@@ -382,20 +544,60 @@ export const makeSessionGroup = <
         error: [SessionNotFoundError, InvalidRequestError]
       })
     )
-    .add(
-      HttpApiEndpoint.post("settleApproval", "/api/session/:sessionID/approval/:approvalID", {
-        params: { sessionID: Schema.String, approvalID: Schema.String },
-        payload: SettleApprovalRequest,
-        success: SettleApprovalResponse,
-        error: [
-          SessionNotFoundError,
-          ApprovalNotFoundError,
-          ApprovalAlreadySettledError,
-          InvalidRequestError
-        ]
-      })
-    )
-    .add(
+      .add(
+        HttpApiEndpoint.post("settleApproval", "/api/session/:sessionID/approval/:approvalID", {
+          params: { sessionID: Schema.String, approvalID: Schema.String },
+          payload: SettleApprovalRequest,
+          success: SettleApprovalResponse,
+          error: [
+            SessionNotFoundError,
+            ApprovalNotFoundError,
+            ApprovalAlreadySettledError,
+            InvalidRequestError
+          ]
+        })
+      )
+      .add(
+        HttpApiEndpoint.post("background", "/api/session/:sessionID/background", {
+          params: { sessionID: Schema.String },
+          success: BackgroundSessionResponse,
+          error: SessionNotFoundError
+        })
+      )
+      .add(
+        HttpApiEndpoint.get("listTasks", "/api/session/:sessionID/tasks", {
+          params: { sessionID: Schema.String },
+          query: {
+            taskID: Schema.optional(Schema.String),
+            maxBytes: OptionalIntQuery
+          },
+          success: SessionTasksResponse,
+          error: SessionNotFoundError
+        })
+      )
+      .add(
+        HttpApiEndpoint.post("stopTask", "/api/session/:sessionID/tasks/:taskID/stop", {
+          params: { sessionID: Schema.String, taskID: Schema.String },
+          success: StopSessionTaskResponse,
+          error: [SessionNotFoundError, InvalidRequestError]
+        })
+      )
+      .add(
+        HttpApiEndpoint.post("command", "/api/session/:sessionID/command", {
+          params: { sessionID: Schema.String },
+          payload: ExecuteSessionCommandRequest,
+          success: ExecuteSessionCommandResponse,
+          error: [SessionNotFoundError, SessionBusyError, InvalidRequestError]
+        })
+      )
+      .add(
+        HttpApiEndpoint.get("snapshot", "/api/session/:sessionID/snapshot", {
+          params: { sessionID: Schema.String },
+          success: SessionStateSnapshot,
+          error: SessionNotFoundError
+        })
+      )
+      .add(
       HttpApiEndpoint.get("log", "/api/session/:sessionID/log", {
         params: { sessionID: Schema.String },
         query: {

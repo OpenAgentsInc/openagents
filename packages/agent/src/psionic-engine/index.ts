@@ -1,9 +1,10 @@
 /**
- * `PsionicEngine` Effect v4 `Context.Service` + `LayerNode` core (`Wave 2A` / `#14800`).
+ * `PsionicEngine` Effect v4 `Context.Service` + `LayerNode` core (`#14899`).
  *
  * Pure local core (`0` cloud, WorkOS, Fireworks, SubQ, Convex, or OTLP imports).
  * Optional hosted/telemetry/remote capabilities plug in via `LayerNode.replace(...)` on
- * `InferenceProviderRegistryNode`, `TelemetrySinkNode`, and `RemoteBridgeSinkNode`.
+ * `InferenceProviderRegistryNode`, `TelemetrySinkNode`, `RemoteBridgeSinkNode`,
+ * `HookRunnerNode`, and `PermissionServiceNode`.
  */
 import { LayerNode, makeLocationNode } from "@openagentsinc/shared/effect"
 import * as Layer from "effect/Layer"
@@ -12,6 +13,90 @@ import {
   SkillsRegistryService,
   type SkillsRegistryServiceShape
 } from "../skills/watcher.ts"
+import {
+  CompactionDefaultLayer,
+  CompactionService,
+  CompactionServiceNode,
+  DEFAULT_MICROCOMPACT_ELIGIBLE_TOOLS,
+  DEFAULT_MICROCOMPACT_EXCLUDED_TOOLS,
+  DEFAULT_MICROCOMPACT_IDLE_TTL_MS,
+  DEFAULT_MICROCOMPACT_KEEP_RECENT_ROUNDS,
+  DEFAULT_MICROCOMPACT_KEEP_RECENT_TOOLS,
+  DEFAULT_MICROCOMPACT_MIN_CHARS,
+  DEFAULT_MICROCOMPACT_MIN_SAVED_TOKENS,
+  DEFAULT_MICROCOMPACT_PRESSURE_RATIO,
+  MICROCOMPACT_OPEN_TAG,
+  SHRINK_STEPS,
+  MicroCompactState,
+  buildMicroCompactStub,
+  decideMicroCompactMode,
+  engineMessagesToCompactable,
+  isToolEligibleForMicroCompact,
+  makeCompactionService,
+  microCompactMessages,
+  type CompactionServiceOptions,
+  type CompactionServiceShape,
+  type FullCompactionResult,
+  type FullCompactionInput,
+  type MicroCompactEntryRecord,
+  type MicroCompactMode,
+  type MicroCompactOptions,
+  type MicroCompactResult,
+  type MicroCompactTriggerDecision,
+  type MicroCompactTriggerInput,
+  type SpeculativeStepDecision,
+  type SpeculativeStepInput
+} from "./CompactionService.ts"
+import {
+  HookRunnerDefaultLayer,
+  HookRunnerNode,
+  HookRunnerService,
+  makeHookRunnerService,
+  type EngineHookInterceptor,
+  type EngineHookPhase,
+  type HookRunnerServiceShape,
+  type PostToolUseHookPayload,
+  type PostToolUseHookResult,
+  type PreToolUseHookPayload,
+  type PreToolUseHookResult,
+  type StopHookPayload,
+  type StopHookResult,
+  type UserPromptHookPayload,
+  type UserPromptHookResult
+} from "./HookRunnerService.ts"
+import {
+  EnginePermissionBehavior,
+  EnginePermissionMode,
+  EnginePermissionRuleSource,
+  PermissionService,
+  PermissionServiceDefaultLayer,
+  PermissionServiceNode,
+  enforceEnginePermissionFloor,
+  enginePermissionModeRank,
+  isEnginePathWithinRoots,
+  isProtectedEngineWritePath,
+  makePermissionService,
+  parseEnginePermissionMode,
+  type AuthorizeEngineToolInput,
+  type AuthorizeEngineToolResult,
+  type EngineApprovalDecision,
+  type EngineApprovalRequest,
+  type EnginePermissionRule,
+  type EnginePermissionVerdict,
+  type EvaluateEngineToolInput,
+  type PermissionServiceOptions,
+  type PermissionServiceShape
+} from "./PermissionService.ts"
+import {
+  LocalPsionicProviderLayer,
+  makeLocalPsionicProviderLayer,
+  makeLocalPsionicProviderRegistry,
+  makeLocalThinkTagSplitter,
+  serializeLocalChatMessages,
+  serializeLocalOpenAiWireTools,
+  serializeLocalResponsesPayload,
+  type LocalPsionicProviderOptions
+} from "./providers/LocalPsionicProviderLayer.ts"
 import {
   makeSessionEventBusConfigLayer,
   SessionEventBus,
@@ -54,6 +139,68 @@ import {
   type TelemetrySinkShape
 } from "./SessionRunner.ts"
 import {
+  DEFAULT_MAX_TOOL_CONCURRENCY,
+  StreamingToolExecutor,
+  StreamingToolExecutorLayer,
+  StreamingToolExecutorNode,
+  StreamingToolExecutorService,
+  makeStreamingToolExecutorService,
+  type FinishedToolEntry,
+  type StreamingToolExecutionInput,
+  type StreamingToolExecutionOutcome,
+  type StreamingToolExecutorOptions,
+  type StreamingToolExecutorServiceShape,
+  type StreamingToolMetadata,
+  type StreamingToolProgressPayload,
+  type StreamingToolStatus,
+  type SupervisedEffectPromiseRunner
+} from "./StreamingToolExecutor.ts"
+import {
+  SubagentService,
+  SubagentServiceLayer,
+  SubagentServiceNode,
+  buildSubagentSystemPrompt,
+  makeSubagentService,
+  type RunSubagentInput,
+  type SubagentArchetype,
+  type SubagentRunResult,
+  type SubagentServiceShape
+} from "./SubagentService.ts"
+import {
+  DEFAULT_INTERACTIVE_PROMPT_STALL_MS,
+  TaskRuntime,
+  TaskRuntimeDefaultLayer,
+  TaskRuntimeNode,
+  TaskRuntimeService,
+  formatTaskNotification,
+  formatTaskNotificationsBlock,
+  isProcessAlive,
+  looksLikeInteractiveShellPrompt,
+  makeTaskRuntimeLayer,
+  resolveDefaultTasksDir,
+  sendProcessGroupSignal,
+  terminateProcessGroup,
+  terminateProcessGroupEffect,
+  type AttachPromotedBashInput,
+  type AttachedPromotedBashHandle,
+  type BackgroundTaskKind,
+  type BackgroundTaskStatus,
+  type ForegroundTaskHandle,
+  type LaunchLocalBashInput,
+  type LocalAgentTaskState,
+  type LocalBashTaskState,
+  type LocalWorkflowTaskState,
+  type McpTaskState,
+  type PromotedForegroundTaskResult,
+  type StopTaskResult,
+  type SystemOneReviewTaskState,
+  type TaskNotification,
+  type TaskNotificationStatus,
+  type TaskOutputDelta,
+  type TaskRuntimeOptions,
+  type TaskState
+} from "./TaskRuntimeService.ts"
+import {
   ToolPipeline,
   ToolPipelineLayer,
   ToolPipelineNode,
@@ -79,6 +226,48 @@ import {
   type TurnContextBuilderShape
 } from "./TurnContextBuilder.ts"
 import {
+  DEFAULT_ENGINE_SPILL_CHAR_LIMIT,
+  DEFAULT_MAX_ENGINE_ROUNDS,
+  TurnLoopService,
+  TurnLoopServiceLayer,
+  TurnLoopServiceNode,
+  makeTurnLoopService,
+  normalizeConstantRoundEffort,
+  type EngineSteerItem,
+  type EngineTurnError,
+  type EngineTurnExecutionInput,
+  type EngineTurnExecutionResult,
+  type TurnLoopServiceShape
+} from "./TurnLoopService.ts"
+import {
+  DEFAULT_MAX_SNAPSHOT_BLOB_BYTES,
+  DEFAULT_MAX_SNAPSHOT_STORE_BYTES,
+  DEFAULT_MAX_TURN_SNAPSHOTS,
+  PSIONIC_TURN_SNAPSHOTS_SCHEMA,
+  REWIND_USAGE,
+  TurnSnapshotStore,
+  TurnSnapshotsDefaultLayer,
+  TurnSnapshotsNode,
+  TurnSnapshotsService,
+  formatTurnDiffStatsSummary,
+  makeTurnSnapshotsLayer,
+  normalizeProtocolRewindMode,
+  parseRewindArgs,
+  resolveDefaultSessionsDir,
+  resolveTurnSnapshotsDir,
+  type FileDiffStat,
+  type FileDiffStatStatus,
+  type FilePreEditSnapshot,
+  type ParsedRewindCommand,
+  type PendingPreEditSnapshot,
+  type RewindMode,
+  type RewindSelector,
+  type TurnDiffStats,
+  type TurnRewindResult,
+  type TurnSnapshotStoreOptions,
+  type TurnSnapshotSummary
+} from "./TurnSnapshotsService.ts"
+import {
   COOPERATIVE_STOP_TIMEOUT,
   TurnStepExecutor,
   TurnStepExecutorLayer,
@@ -90,20 +279,52 @@ import {
   type TurnStepExecutorShape
 } from "./TurnStepExecutor.ts"
 
+export * from "./contracts.ts"
 export * from "./errors.ts"
 export {
   COOPERATIVE_STOP_TIMEOUT,
+  CompactionDefaultLayer,
+  CompactionService,
+  CompactionServiceNode,
+  DEFAULT_ENGINE_SPILL_CHAR_LIMIT,
+  DEFAULT_INTERACTIVE_PROMPT_STALL_MS,
+  DEFAULT_MAX_ENGINE_ROUNDS,
+  DEFAULT_MAX_SNAPSHOT_BLOB_BYTES,
+  DEFAULT_MAX_SNAPSHOT_STORE_BYTES,
+  DEFAULT_MAX_TOOL_CONCURRENCY,
+  DEFAULT_MAX_TURN_SNAPSHOTS,
+  DEFAULT_MICROCOMPACT_ELIGIBLE_TOOLS,
+  DEFAULT_MICROCOMPACT_EXCLUDED_TOOLS,
+  DEFAULT_MICROCOMPACT_IDLE_TTL_MS,
+  DEFAULT_MICROCOMPACT_KEEP_RECENT_ROUNDS,
+  DEFAULT_MICROCOMPACT_KEEP_RECENT_TOOLS,
+  DEFAULT_MICROCOMPACT_MIN_CHARS,
+  DEFAULT_MICROCOMPACT_MIN_SAVED_TOKENS,
+  DEFAULT_MICROCOMPACT_PRESSURE_RATIO,
   ENGINE_CALL_DYNAMIC_TOOL_NAME,
   ENGINE_GET_DYNAMIC_TOOLS_NAME,
+  EnginePermissionBehavior,
+  EnginePermissionMode,
+  EnginePermissionRuleSource,
+  HookRunnerDefaultLayer,
+  HookRunnerNode,
+  HookRunnerService,
   InferenceProviderRegistry,
   InferenceProviderRegistryNode,
   InferenceProviderRegistryNoopLayer,
   LOCAL_PQ4A_STATIC_CORE_TOOL_NAMES,
-  makeCancel,
-  makeSessionEventBusConfigLayer,
+  LocalPsionicProviderLayer,
+  MICROCOMPACT_OPEN_TAG,
+  MicroCompactState,
+  PSIONIC_TURN_SNAPSHOTS_SCHEMA,
+  PermissionService,
+  PermissionServiceDefaultLayer,
+  PermissionServiceNode,
+  REWIND_USAGE,
   RemoteBridgeSink,
   RemoteBridgeSinkNode,
   RemoteBridgeSinkNoopLayer,
+  SHRINK_STEPS,
   SessionEventBus,
   SessionEventBusConfig,
   SessionEventBusConfigNode,
@@ -111,7 +332,17 @@ export {
   SessionRunner,
   SessionRunnerLayer,
   SessionRunnerNode,
-  sortToolsDeterministicallyByName,
+  StreamingToolExecutor,
+  StreamingToolExecutorLayer,
+  StreamingToolExecutorNode,
+  StreamingToolExecutorService,
+  SubagentService,
+  SubagentServiceLayer,
+  SubagentServiceNode,
+  TaskRuntime,
+  TaskRuntimeDefaultLayer,
+  TaskRuntimeNode,
+  TaskRuntimeService,
   TelemetrySink,
   TelemetrySinkNode,
   TelemetrySinkNoopLayer,
@@ -121,29 +352,129 @@ export {
   TurnContextBuilder,
   TurnContextBuilderLayer,
   TurnContextBuilderNode,
+  TurnLoopService,
+  TurnLoopServiceLayer,
+  TurnLoopServiceNode,
+  TurnSnapshotStore,
+  TurnSnapshotsDefaultLayer,
+  TurnSnapshotsNode,
+  TurnSnapshotsService,
   TurnStepExecutor,
   TurnStepExecutorLayer,
   TurnStepExecutorNode,
+  buildMicroCompactStub,
+  buildSubagentSystemPrompt,
+  decideMicroCompactMode,
+  enforceEnginePermissionFloor,
+  engineMessagesToCompactable,
+  enginePermissionModeRank,
+  formatTaskNotification,
+  formatTaskNotificationsBlock,
+  formatTurnDiffStatsSummary,
+  isEnginePathWithinRoots,
+  isProcessAlive,
+  isProtectedEngineWritePath,
+  isToolEligibleForMicroCompact,
+  looksLikeInteractiveShellPrompt,
+  makeCancel,
+  makeCompactionService,
+  makeHookRunnerService,
+  makeLocalPsionicProviderLayer,
+  makeLocalPsionicProviderRegistry,
+  makeLocalThinkTagSplitter,
+  makePermissionService,
+  makeSessionEventBusConfigLayer,
+  makeStreamingToolExecutorService,
+  makeSubagentService,
+  makeTaskRuntimeLayer,
+  makeTurnLoopService,
+  makeTurnSnapshotsLayer,
+  microCompactMessages,
+  normalizeConstantRoundEffort,
+  normalizeProtocolRewindMode,
+  parseEnginePermissionMode,
+  parseRewindArgs,
+  resolveDefaultSessionsDir,
+  resolveDefaultTasksDir,
+  resolveTurnSnapshotsDir,
+  sendProcessGroupSignal,
+  serializeLocalChatMessages,
+  serializeLocalOpenAiWireTools,
+  serializeLocalResponsesPayload,
+  sortToolsDeterministicallyByName,
+  terminateProcessGroup,
+  terminateProcessGroupEffect,
   unwrapEffectiveToolTarget,
   type ActiveSessionTurnSlot,
+  type AttachPromotedBashInput,
+  type AttachedPromotedBashHandle,
+  type AuthorizeEngineToolInput,
+  type AuthorizeEngineToolResult,
+  type BackgroundTaskKind,
+  type BackgroundTaskStatus,
+  type CompactionServiceOptions,
+  type CompactionServiceShape,
   type CooperativeCancel,
   type DrainRoundToolsInput,
+  type EngineApprovalDecision,
+  type EngineApprovalRequest,
+  type EngineHookInterceptor,
+  type EngineHookPhase,
   type EngineInferenceStreamRequest,
+  type EnginePermissionRule,
+  type EnginePermissionVerdict,
   type EnginePrefixPrewarmRequest,
   type EngineRoundUsageTelemetry,
+  type EngineSteerItem,
   type EngineSummarizableTool,
   type EngineTelemetryMetric,
   type EngineToolCallLike,
+  type EngineTurnError,
+  type EngineTurnExecutionInput,
+  type EngineTurnExecutionResult,
+  type EvaluateEngineToolInput,
+  type FileDiffStat,
+  type FileDiffStatStatus,
+  type FilePreEditSnapshot,
+  type FinishedToolEntry,
+  type ForegroundTaskHandle,
+  type FullCompactionInput,
+  type FullCompactionResult,
+  type HookRunnerServiceShape,
   type InferenceProviderRegistryShape,
+  type LaunchLocalBashInput,
+  type LocalAgentTaskState,
+  type LocalBashTaskState,
+  type LocalPsionicProviderOptions,
+  type LocalWorkflowTaskState,
+  type McpTaskState,
+  type MicroCompactEntryRecord,
+  type MicroCompactMode,
+  type MicroCompactOptions,
+  type MicroCompactResult,
+  type MicroCompactTriggerDecision,
+  type MicroCompactTriggerInput,
+  type ParsedRewindCommand,
+  type PendingPreEditSnapshot,
+  type PermissionServiceOptions,
+  type PermissionServiceShape,
+  type PostToolUseHookPayload,
+  type PostToolUseHookResult,
+  type PreToolUseHookPayload,
+  type PreToolUseHookResult,
   type PreparedToolCallRepair,
   type PrepareTurnContextInput,
+  type PromotedForegroundTaskResult,
   type PublishSessionEventInput,
   type QueuedSessionPrompt,
   type RemoteBridgeSinkShape,
   type RepairableEngineToolDescriptor,
   type ResolvedEffectiveToolTarget,
+  type RewindMode,
+  type RewindSelector,
   type RoundExecutorLike,
   type RunSerializedTurnStreamInput,
+  type RunSubagentInput,
   type RunToolPipelineStagesInput,
   type SessionBusEnvelope,
   type SessionBusEventKind,
@@ -153,12 +484,41 @@ export {
   type SessionRunnerShape,
   type SessionRuntimeState,
   type SessionRuntimeStatus,
+  type SpeculativeStepDecision,
+  type SpeculativeStepInput,
   type SpillStageInput,
+  type StopHookPayload,
+  type StopHookResult,
+  type StopTaskResult,
+  type StreamingToolExecutionInput,
+  type StreamingToolExecutionOutcome,
+  type StreamingToolExecutorOptions,
+  type StreamingToolExecutorServiceShape,
+  type StreamingToolMetadata,
+  type StreamingToolProgressPayload,
+  type StreamingToolStatus,
+  type SubagentArchetype,
+  type SubagentRunResult,
+  type SubagentServiceShape,
+  type SupervisedEffectPromiseRunner,
   type SupervisedRoundToolRunner,
+  type SystemOneReviewTaskState,
+  type TaskNotification,
+  type TaskNotificationStatus,
+  type TaskOutputDelta,
+  type TaskRuntimeOptions,
+  type TaskState,
   type TelemetrySinkShape,
   type ToolPipelineShape,
   type TurnContextBuilderShape,
-  type TurnStepExecutorShape
+  type TurnDiffStats,
+  type TurnLoopServiceShape,
+  type TurnRewindResult,
+  type TurnSnapshotStoreOptions,
+  type TurnSnapshotSummary,
+  type TurnStepExecutorShape,
+  type UserPromptHookPayload,
+  type UserPromptHookResult
 }
 
 export const SkillsRegistryNode = makeLocationNode({
@@ -174,7 +534,7 @@ export {
 }
 
 /**
- * Full `LayerNode` graph exposing core `PsionicEngine` services, `SkillsRegistryService`,
+ * Full `LayerNode` graph exposing all core `PsionicEngine` services, `SkillsRegistryService`,
  * and pure DI extension sinks.
  */
 export const PsionicEngineGraph = LayerNode.group([
@@ -184,6 +544,14 @@ export const PsionicEngineGraph = LayerNode.group([
   ToolPipelineNode,
   TurnStepExecutorNode,
   SkillsRegistryNode,
+  StreamingToolExecutorNode,
+  CompactionServiceNode,
+  TurnSnapshotsNode,
+  PermissionServiceNode,
+  HookRunnerNode,
+  TaskRuntimeNode,
+  TurnLoopServiceNode,
+  SubagentServiceNode,
   InferenceProviderRegistryNode,
   TelemetrySinkNode,
   RemoteBridgeSinkNode
@@ -193,7 +561,16 @@ export type PsionicEngineServices = LayerNode.Output<typeof PsionicEngineGraph>
 
 export interface CompilePsionicEngineOptions {
   readonly sessionId: string
+  readonly homeDir?: string | undefined
+  readonly snapshotDir?: string | undefined
+  readonly tasksDir?: string | undefined
+  readonly interactivePromptStallMs?: number | undefined
+  readonly onTaskUpdate?: ((task: TaskState) => void) | undefined
+  readonly onForegroundChange?: ((hasForeground: boolean) => void) | undefined
+  readonly initialPermissionMode?: EnginePermissionMode | undefined
+  readonly initialPermissionRules?: ReadonlyArray<EnginePermissionRule> | undefined
   readonly inferenceProvider?: InferenceProviderRegistryShape | undefined
+  readonly localProviderOptions?: LocalPsionicProviderOptions | undefined
   readonly telemetrySink?: TelemetrySinkShape | undefined
   readonly remoteBridgeSink?: RemoteBridgeSinkShape | undefined
   readonly skillsRegistry?: SkillsRegistryServiceShape | undefined
@@ -201,8 +578,9 @@ export interface CompilePsionicEngineOptions {
 }
 
 /**
- * Compile a per-session `PsionicEngine` `Layer` via `LayerNode.compile(...)` with optional
- * surgical `.replace(...)` overrides for inference, telemetry, skills, and remote bridge sinks.
+ * Compile a per-session `PsionicEngine` `Layer` via `LayerNode.compile(...)`.
+ * Defaults `InferenceProviderRegistry` to `LocalPsionicProviderLayer` (0 cloud bytes)
+ * unless overridden via `options.inferenceProvider` or `options.replacements`.
  */
 export function compilePsionicEngineLayer(
   options: CompilePsionicEngineOptions
@@ -210,6 +588,7 @@ export function compilePsionicEngineLayer(
   const replacements: Array<LayerNode.Replacement> = [
     SessionEventBusConfigNode.replace(makeSessionEventBusConfigLayer(options.sessionId))
   ]
+
   if (options.inferenceProvider) {
     replacements.push(
       InferenceProviderRegistryNode.replace(
@@ -219,7 +598,65 @@ export function compilePsionicEngineLayer(
         )
       )
     )
+  } else {
+    replacements.push(
+      InferenceProviderRegistryNode.replace(
+        makeLocalPsionicProviderLayer(options.localProviderOptions)
+      )
+    )
   }
+
+  if (options.homeDir || options.snapshotDir) {
+    replacements.push(
+      TurnSnapshotsNode.replace(
+        makeTurnSnapshotsLayer({
+          sessionId: options.sessionId,
+          homeDir: options.homeDir,
+          snapshotDir: options.snapshotDir
+        })
+      )
+    )
+  }
+
+  if (
+    options.homeDir ||
+    options.tasksDir ||
+    options.interactivePromptStallMs !== undefined ||
+    options.onTaskUpdate ||
+    options.onForegroundChange
+  ) {
+    replacements.push(
+      TaskRuntimeNode.replace(
+        makeTaskRuntimeLayer({
+          sessionId: options.sessionId,
+          homeDir: options.homeDir,
+          tasksDir: options.tasksDir,
+          interactivePromptStallMs: options.interactivePromptStallMs,
+          onTaskUpdate: options.onTaskUpdate,
+          onForegroundChange: options.onForegroundChange
+        })
+      )
+    )
+  }
+
+  if (options.initialPermissionMode || options.initialPermissionRules) {
+    replacements.push(
+      PermissionServiceNode.replace(
+        makeLocationNode({
+          service: PermissionService,
+          layer: Layer.effect(
+            PermissionService,
+            makePermissionService({
+              initialMode: options.initialPermissionMode,
+              initialRules: options.initialPermissionRules
+            })
+          ),
+          deps: [SessionEventBusNode]
+        })
+      )
+    )
+  }
+
   if (options.telemetrySink) {
     replacements.push(
       TelemetrySinkNode.replace(
@@ -241,6 +678,7 @@ export function compilePsionicEngineLayer(
       )
     )
   }
+  // Caller replacements are appended last so explicit node overrides win deterministically
   if (options.replacements && options.replacements.length > 0) {
     replacements.push(...options.replacements)
   }
