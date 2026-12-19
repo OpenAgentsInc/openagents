@@ -16,7 +16,7 @@ import { PromptHistoryController } from "../chat/history.ts"
 import { formatPermissionModeLabel, nextPermissionMode } from "../chat/permissions.ts"
 import { saveStoredPreferences } from "../chat/preferences.ts"
 import type { ChatImageAttachment } from "../chat/provider.ts"
-import type { ChatSession } from "../chat/session.ts"
+import type { SubagentRecordView, TuiSessionController } from "../contracts/sessionView.ts"
 import type { McpManager } from "../mcp/client.ts"
 import type { ApprovalQueueController } from "./approvalPanel.ts"
 import {
@@ -285,7 +285,7 @@ export interface ComposerControllerDeps {
   readonly transcriptSearch: TranscriptSearchController
   readonly getWave3Modals: () => Wave3ModalDispatcher
   readonly getApprovalQueue: () => ApprovalQueueController
-  readonly getSession: () => ChatSession | undefined
+  readonly getSession: () => TuiSessionController | undefined
   readonly getTheme: () => PsionicThemeTokens
   readonly isClosing: () => boolean
   readonly isTurnActive: () => boolean
@@ -297,7 +297,7 @@ export interface ComposerControllerDeps {
   readonly getViewingSubagentId: () => string | undefined
   readonly getPanelSelectedIndex: () => number | undefined
   readonly setPanelSelectedIndex: (idx: number | undefined) => void
-  readonly getVisibleSubagents: () => ReadonlyArray<import("../chat/subagent.ts").SubagentRecord>
+  readonly getVisibleSubagents: () => ReadonlyArray<SubagentRecordView>
   readonly getFooterRightText: () => string
   readonly setViewedSubagent: (id: string | undefined, opts?: { readonly keepPanelSelection?: boolean; readonly selectedIndex?: number }) => void
   readonly refreshAgentPanel: () => void
@@ -978,7 +978,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
       return true
     }
     if (command === "global.backgroundTask") {
-      if (!session || !deps.isTurnActive()) return false
+      if (!session || !session.hasForegroundTask()) return false
       void session.promoteForegroundTask().then((promoted) => {
         if (deps.isClosing()) return
         deps.pushToast({

@@ -41,11 +41,11 @@ import {
   type PreferenceTuiScreenMode, type ReasoningEffortProfile, type ScreenModePreference
 } from "../chat/preferences.ts"
 import type { ChatImageAttachment, ExecutionMode } from "../chat/provider.ts"
-import type { ChatSession } from "../chat/session.ts"
 import {
   createSessionTranscript, listSavedSessions, loadSavedSession, openExistingSessionTranscript,
   type LoadedSession, type PersistedToolDiffMetadata, type SavedSessionSummary
 } from "../chat/transcript.ts"
+import type { SubagentRecordView, TuiSessionController } from "../contracts/sessionView.ts"
 import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
 import type { McpElicitationHandler, McpElicitationRequest, McpManager } from "../mcp/client.ts"
 import { ensureLoopbackNoProxy } from "../runtime/network.ts"
@@ -98,6 +98,11 @@ import {
 } from "./todoOverlay.ts"
 import { createToolCallRenderable, renderToolCall, type ToolRenderInput } from "./toolRenderers.ts"
 import { ChatAppToolStreamManager, createTranscriptController } from "./transcriptController.ts"
+import {
+  connectTuiClientSession,
+  createUnconnectedSlashController,
+  type ClientServerBridgeLike
+} from "./clientSession.ts"
 import { createUiEffectRunner, type UiEffectRunner } from "./uiEffectRunner.ts"
 
 export {
@@ -188,7 +193,10 @@ export interface LaunchChatTuiOptions {
   readonly bare?: boolean | undefined; readonly verbose?: boolean | undefined
   readonly prefersReducedMotion?: boolean | undefined
   readonly promptForWorkspaceTrust?: ((request: { readonly cwd: string; readonly canonicalPath: string }) => Promise<boolean>) | undefined
-  readonly serverBridge?: { readonly close: () => Promise<void> } | undefined
+  readonly serverBridge?: ClientServerBridgeLike | undefined
+  readonly resolveServerBridge?: (() => Promise<ClientServerBridgeLike>) | undefined
+  readonly bootLocalPsionicModel?: TuiSessionController["bootLocalPsionicModel"] | undefined
+  readonly ensureLocalPsionicPort?: TuiSessionController["ensureLocalPsionicPort"] | undefined
 }
 
 interface ChatSessionWave2BSeam {
@@ -217,12 +225,6 @@ function configureBundledOpenTuiRenderLib(): void {
       }
     } catch { /* ignore missing candidate */ }
   }
-}
-
-function parseOptionalEffort(raw: string | undefined): ReasoningEffortProfile | undefined {
-  if (!raw || raw.trim().length === 0 || raw.trim().toLowerCase() === "inherit") return undefined
-  const v = raw.trim().toLowerCase()
-  return v === "off" || v === "low" || v === "medium" || v === "high" || v === "xhigh" || v === "auto" ? v : undefined
 }
 
 export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise<void> {
@@ -329,10 +331,6 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     activeSubagentModel = normalized.length > 0 ? normalized : undefined
     saveStoredPreferences({ subagentModel: normalized })
   }
-  let activeSubagentEffort: ReasoningEffortProfile | undefined =
-    options.subagentEffort === "inherit"
-      ? undefined
-      : (options.subagentEffort ?? parseOptionalEffort(initialSavedPrefs?.subagentEffort))
   if (options.subagentEffort !== undefined) {
     saveStoredPreferences({ subagentEffort: options.subagentEffort === "inherit" ? "" : options.subagentEffort })
   }
@@ -383,7 +381,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     try { process.stdout.write(MODIFY_OTHER_KEYS_ENABLE) } catch { /* ignore */ }
   }
 
-  let session: ChatSession | undefined
+  let session: TuiSessionController | undefined
+  let activeServerBridge: ClientServerBridgeLike | undefined = options.serverBridge
   let activeAbort: AbortController | undefined
   const turnGuard = new TurnLifecycleGuard()
   let activeTurnGeneration: number | undefined
@@ -624,6 +623,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     isClosing: () => closing,
     getTheme: () => theme,
     getSession: () => session,
+    getBackgroundShortcutLabel: () => {
+      const configured = composer?.keymapDispatcher.getKeyForCommand("global.backgroundTask")?.toLowerCase()
+      const key = configured && configured.length > 0 ? configured : "ctrl+b"
+      return key === "ctrl+b" && Boolean(process.env["TMUX"]) ? "ctrl+b ctrl+b" : key
+    },
     getReducedMotion: () => effectiveReducedMotion,
     getCollapsedReadGroups: () => collapsedReadGroupsEnabled,
     getShowTokenSpeed: () => showTokenSpeedSetting,
@@ -1241,7 +1245,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
   })
 
-  const bindWave2BSessionHandlers = (target: ChatSession): void => {
+  const bindWave2BSessionHandlers = (target: TuiSessionController): void => {
     const seam = target as unknown as ChatSessionWave2BSeam
     seam.setAskUserQuestionHandler?.((request) =>
       promptQuestionModal({
@@ -1310,6 +1314,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     turnGuard.forceReset()
     activeTurnGeneration = undefined
     activeAbort?.abort()
+    session?.disposeLsp()
+    if (session) await session.disposeTasks().catch(() => {})
+    if (activeServerBridge && !options.serverBridge) {
+      const b = activeServerBridge
+      activeServerBridge = undefined
+      await b.close().catch(() => {})
+    }
     await uiEffectRunner.disposeAll()
     todoOverlay.dispose()
     chrome.dispose()
@@ -1321,8 +1332,6 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     unsubscribeSubagents?.()
     unsubscribeSubagents = undefined
     mcpManager.disconnectAll()
-    session?.disposeLsp()
-    if (session) await session.disposeTasks().catch(() => {})
     if (tbenchController) await tbenchController.stopActiveSession().catch(() => {})
     await shutdownRenderer(renderer)
     if (!isInjectedRenderer) {
@@ -1387,9 +1396,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   const refreshSelection = async (nextMode: ExecutionMode): Promise<void> => {
     if (closing) return
     activeMode = nextMode
-    const [{ resolveChatSelection }, { ChatSession: ChatSessionCtor }, initializedMcp] = await Promise.all([
+    const [{ resolveChatSelection }] = await Promise.all([
       import("../chat/provider.ts"),
-      import("../chat/session.ts"),
       ensureMcpManager()
     ])
     if (closing || uiEffectRunner.isDisposed()) return
@@ -1417,30 +1425,35 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       if (session) {
         session.updateSelection({ endpoint, catalog, mode: nextMode, cloudAuth })
       } else {
+        if (!activeServerBridge && options.resolveServerBridge) {
+          activeServerBridge = await options.resolveServerBridge()
+        }
         const persistEnabled = options.noSessionPersistence !== true && process.env["PSIONIC_NO_SESSION_PERSISTENCE"] !== "1"
         const transcriptWriter = createSessionTranscript({ cwd: process.cwd(), endpoint, sessionId: options.sessionId, enabled: persistEnabled })
-        session = new ChatSessionCtor(endpoint, systemPrompt, catalog, nextMode, cloudAuth, undefined, process.cwd(), transcriptWriter, {
+        session = await connectTuiClientSession({
+          uiEffectRunner,
+          cwd: process.cwd(),
+          endpoint,
+          catalog,
+          mode: nextMode,
+          cloudAuth,
+          systemPrompt,
+          appendSystemPrompt: options.appendSystemPrompt,
           reasoningEffort: activeEffort,
           subagentModel: activeSubagentModel,
-          subagentEffort: activeSubagentEffort,
+          permissionMode: options.permissionMode,
           persistentMode: options.persistent === true || options.goal !== undefined || options.rsi !== undefined,
           coordinatorMode: options.coordinatorMode === true,
           maxGoalContinuations: options.maxContinuations,
-          ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}),
-          ...(options.fallbackModel ? { fallbackModel: options.fallbackModel } : {}),
-          ...(options.appendSystemPrompt ? { appendSystemPrompt: options.appendSystemPrompt } : {}),
-          ...(options.tools ? { toolsFilter: options.tools } : {}),
-          ...(options.additionalDirectories ? { additionalDirs: options.additionalDirectories } : {}),
-          ...(options.agent ? { activeAgent: options.agent } : {}),
-          ...(options.agents ? { inlineAgents: options.agents } : {}),
-          ...(options.apiTimeoutMs !== undefined ? { apiTimeoutMs: options.apiTimeoutMs } : {}),
-          ...(options.bare !== undefined ? { bare: options.bare } : {}),
-          ...(options.sessionName ? { sessionName: options.sessionName } : {}),
+          sessionId: options.sessionId,
+          sessionName: options.sessionName,
           prefersReducedMotion: effectiveReducedMotion,
-          mcpManager: initializedMcp,
           trustedWorkspace: trustGate.trusted,
-          registerInTeamDirectory: true,
-          watchSettings: true
+          additionalDirectories: options.additionalDirectories,
+          transcriptWriter,
+          serverBridge: activeServerBridge,
+          bootLocalPsionicModel: options.bootLocalPsionicModel,
+          ensureLocalPsionicPort: options.ensureLocalPsionicPort
         })
         transcript.sessionStore.setSessionId(session.getSessionId())
         todoOverlay.bindStore(session.getTodoStore())
@@ -1449,7 +1462,6 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         const malformedWarnings = session.getSettingsWarnings().filter((w) => w.code === "malformed_json")
         if (malformedWarnings.length > 0 && !options.bare) void wave3Modals.openSafetyGuardAsync("invalid-settings", malformedWarnings)
         session.prewarmPrefix()
-        mcpManager.setTaskRuntime(session.getTaskRuntime())
         unsubscribeSubagents?.()
         unsubscribeSubagents = session.getSubagentRegistry().subscribe(() => {
           if (closing) return
@@ -1581,7 +1593,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
   }
 
-  const handleAuthAndModeAction = async (action: ReturnType<ChatSession["handleInput"]>): Promise<boolean> => {
+  const handleAuthAndModeAction = async (action: SlashActionResult): Promise<boolean> => {
     const localBuildMsg = (subject: string) => `${subject} is not included in Psionic Code v0.2 (local Psionic build).`
 
     if (action.kind === "login-browser") {
@@ -1837,7 +1849,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         : undefined
       const exported = viewedSubagent
         ? exportSubagentAtif({
-            record: viewedSubagent, cwd: process.cwd(), provider: session.getEndpoint().provider,
+            record: viewedSubagent as any, cwd: process.cwd(), provider: session.getEndpoint().provider,
             format: action.format && action.format !== "markdown" ? action.format : undefined,
             outputPath: action.outputPath, redact: action.redact, force: action.force
           })
@@ -1848,7 +1860,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
               provider: session.getEndpoint().provider, history: session.getExportHistory(),
               startedAt: session.getStartedAt(), executionMode: session.getMode(), reasoningEffort: session.getReasoningEffort(),
               totalInputTokens: stats.totalInputTokens, totalOutputTokens: stats.totalOutputTokens,
-              state: isMidTurn ? "interrupted" : "ended", subagents: session.getSubagentRegistry().listAll(),
+              state: isMidTurn ? "interrupted" : "ended", subagents: session.getSubagentRegistry().listAll() as ReadonlyArray<SubagentRecordView> as any,
               goal: session.getGoalStore().getGoal(), persistentMode: session.isPersistentMode(),
               decisionReceipts: session.getDecisionReceipts(), policyManifest: session.getPolicyManifest(),
               componentSpans: session.getComponentSpans(), format: action.format,
@@ -1989,13 +2001,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
   }
 
-  const createUnconnectedFallbackSession = async (): Promise<ChatSession> => {
-    const { ChatSession: ChatSessionCtor } = await import("../chat/session.ts")
-    return new ChatSessionCtor(
-      { provider: "unconnected", protocol: "openai", baseUrl: "http://127.0.0.1:8093/v1", model: "none" },
-      systemPrompt, [], activeMode, undefined, undefined, process.cwd(), undefined
-    )
-  }
+  const createUnconnectedFallbackSession = async () =>
+    createUnconnectedSlashController({ cwd: process.cwd(), mode: activeMode, reasoningEffort: activeEffort })
 
   const openTodosModal = (store: import("../tools/extraTools.ts").TodoStore): void => {
     composer.closeAutocomplete()
@@ -2217,46 +2224,39 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           } catch {
             healthy = false
           }
-          if (!healthy) {
-            const { discoverInstalledLocalPsionicModels, ensureLocalPsionicServer, probePsionicServerProps } =
-              await import("../chat/localPsionic.ts")
-            const spec = discoverInstalledLocalPsionicModels().find((s) => s.port === targetPort)
-            if (spec) {
-              await runBusyTask(
-                `Booting ${spec.label}…`,
-                async () => {
-                  const baseUrl = await ensureLocalPsionicServer(spec, { onProgress: chrome.updateSpinnerVerb })
-                  const bootedProps = await probePsionicServerProps(spec.port)
-                  session!.setEndpoint({
-                    provider: sw.provider,
-                    protocol: "openai",
-                    baseUrl,
-                    model: spec.id,
-                    ...(bootedProps?.contextWindowTokens !== undefined
-                      ? { contextLimit: bootedProps.contextWindowTokens }
-                      : {})
-                  })
-                  saveStoredPreferences({ model: spec.id, provider: sw.provider, baseUrl })
-                  await refreshSelection(activeMode)
-                  transcript.appendNotice(`Started & switched to ${spec.label} (${baseUrl}).`, theme.feedback.success)
-                  chrome.updateChrome()
-                },
-                { errorPrefix: `Failed to boot ${spec.label}`, stopOnFinish: true }
-              )
-              return
-            }
+          if (!healthy && session.ensureLocalPsionicPort) {
+            await runBusyTask(
+              `Booting local Psionic (${targetPort})…`,
+              async () => {
+                const booted = await session!.ensureLocalPsionicPort!(targetPort, { onProgress: chrome.updateSpinnerVerb })
+                if (!booted) return
+                session!.setEndpoint({
+                  provider: sw.provider,
+                  protocol: "openai",
+                  baseUrl: booted.baseUrl,
+                  model: booted.id,
+                  ...(booted.contextWindowTokens !== undefined
+                    ? { contextLimit: booted.contextWindowTokens }
+                    : {})
+                })
+                saveStoredPreferences({ model: booted.id, provider: sw.provider, baseUrl: booted.baseUrl })
+                await refreshSelection(activeMode)
+                transcript.appendNotice(`Started & switched to ${booted.label} (${booted.baseUrl}).`, theme.feedback.success)
+                chrome.updateChrome()
+              },
+              { errorPrefix: `Failed to boot local Psionic on :${targetPort}`, stopOnFinish: true }
+            )
+            return
           }
         }
         saveStoredPreferences({ model: sw.model, provider: sw.provider, baseUrl: sw.baseUrl })
         session.prewarmPrefix()
-        mcpManager.setTaskRuntime(session.getTaskRuntime())
       }
       if (action.switchedSubagentModel !== undefined) {
         activeSubagentModel = action.switchedSubagentModel.length > 0 ? action.switchedSubagentModel : undefined
         saveStoredPreferences({ subagentModel: action.switchedSubagentModel })
       }
       if (action.switchedSubagentEffort !== undefined) {
-        activeSubagentEffort = parseOptionalEffort(action.switchedSubagentEffort)
         saveStoredPreferences({ subagentEffort: action.switchedSubagentEffort })
       }
       if (action.switchedEffort) { activeEffort = action.switchedEffort; saveStoredPreferences({ reasoningEffort: action.switchedEffort }) }
@@ -2417,17 +2417,17 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
     if (action.kind === "boot-local-psionic") {
       await runBusyTask(`Booting ${action.spec.label}…`, async () => {
-        const { ensureLocalPsionicServer, localPsionicProviderName, probePsionicServerProps } = await import("../chat/localPsionic.ts")
-        const baseUrl = await ensureLocalPsionicServer(action.spec, { onProgress: chrome.updateSpinnerVerb })
-        const bootedProps = await probePsionicServerProps(action.spec.port)
-        const nextProvider = localPsionicProviderName(action.spec.kind)
-        session!.setEndpoint({
-          provider: nextProvider, protocol: "openai", baseUrl, model: action.spec.id,
-          ...(bootedProps?.contextWindowTokens !== undefined ? { contextLimit: bootedProps.contextWindowTokens } : {})
+        if (!session?.bootLocalPsionicModel) {
+          throw new Error("Local Psionic sidecar launcher is unavailable in this session.")
+        }
+        const booted = await session.bootLocalPsionicModel(action.spec, { onProgress: chrome.updateSpinnerVerb })
+        session.setEndpoint({
+          provider: booted.provider, protocol: "openai", baseUrl: booted.baseUrl, model: booted.model,
+          ...(booted.contextWindowTokens !== undefined ? { contextLimit: booted.contextWindowTokens } : {})
         })
-        saveStoredPreferences({ model: action.spec.id, provider: nextProvider, baseUrl })
+        saveStoredPreferences({ model: booted.model, provider: booted.provider, baseUrl: booted.baseUrl })
         await refreshSelection(activeMode)
-        transcript.appendNotice(`Started & switched to ${action.spec.label} (${baseUrl}).`, theme.feedback.success)
+        transcript.appendNotice(`Started & switched to ${action.spec.label} (${booted.baseUrl}).`, theme.feedback.success)
         chrome.updateChrome()
       }, { errorPrefix: `Failed to boot ${action.spec.label}`, stopOnFinish: true })
       return
@@ -2481,14 +2481,17 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           chrome.stopSpinner("Subagent is still running. Press x in the panel to stop it.", theme.feedback.warning)
           return
         }
+        if (!session.sendSubagentFollowUp) {
+          chrome.stopSpinner("Subagent follow-up is unavailable on remote sessions.", theme.feedback.warning)
+          return
+        }
         setComposerBusy(true)
         activeAbort = new AbortController()
         chrome.startSpinner(`Messaging ${targetRecord.subagentType} subagent…`, true)
         try {
-          const { runSubagentFollowUp } = await import("../chat/subagent.ts")
           await uiEffectRunner.run(
             `subagent.followUp:${targetRecord.id}`,
-            runSubagentFollowUp(targetRecord, action.prompt, registry, {
+            session.sendSubagentFollowUp(targetRecord.id, action.prompt, {
               signal: activeAbort.signal, onProgress: (detail) => chrome.updateSpinnerVerb(`Subagent · ${detail}`)
             })
           )
@@ -2645,6 +2648,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                       readonly chunk?: string | undefined; readonly stream?: "stdout" | "stderr" | undefined
                       readonly stdout?: string | undefined; readonly stderr?: string | undefined
                       readonly progressPercent?: number | undefined; readonly elapsedMs?: number | undefined
+                      readonly timeoutMs?: number | undefined; readonly totalBytes?: number | undefined
+                      readonly totalLines?: number | undefined
                     }
                     const updatedInput = liveTurn.liveToolManager.updateProgress(ext, { renderer, getContext: transcript.buildToolRenderContext })
                     if (updatedInput) liveTurn.recordToolPart(updatedInput)
@@ -2838,6 +2843,6 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   try {
     await exitPromise
   } finally {
-    await options.serverBridge?.close()
+    await activeServerBridge?.close()
   }
 }

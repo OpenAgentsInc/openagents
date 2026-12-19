@@ -169,6 +169,135 @@ export function makePsionicEngineSessionDriver(
           shellOutputDirs: []
         })
 
+        let sessionTodos: Array<{
+          readonly id: string
+          readonly content: string
+          readonly status: "pending" | "in_progress" | "completed" | "cancelled"
+          readonly priority?: "high" | "medium" | "low" | undefined
+        }> = []
+
+        const parseTodoItems = (rawInput: unknown): typeof sessionTodos | null => {
+          if (typeof rawInput !== "object" || rawInput === null) return null
+          const rec = rawInput as Record<string, unknown>
+          let arr: unknown = rec["todos"]
+          if (typeof arr === "string") {
+            try {
+              arr = JSON.parse(arr)
+            } catch {
+              return null
+            }
+          }
+          if (!Array.isArray(arr)) return null
+          const out: Array<(typeof sessionTodos)[number]> = []
+          for (const item of arr) {
+            if (typeof item !== "object" || item === null) return null
+            const r = item as Record<string, unknown>
+            const id = typeof r["id"] === "string" && r["id"].trim() ? r["id"].trim() : ""
+            const content =
+              typeof r["content"] === "string" && r["content"].trim() ? r["content"].trim() : ""
+            const st = r["status"]
+            if (
+              !id ||
+              !content ||
+              (st !== "pending" && st !== "in_progress" && st !== "completed" && st !== "cancelled")
+            ) {
+              return null
+            }
+            const pr = r["priority"]
+            out.push({
+              id,
+              content,
+              status: st,
+              ...(pr === "high" || pr === "medium" || pr === "low" ? { priority: pr } : {})
+            })
+          }
+          return out
+        }
+
+        const builtinTodoTools: ReadonlyArray<WorkspaceTool> = [
+          {
+            name: "todowrite",
+            description:
+              "Create or update the structured session task checklist (`todos`: array of `{ id, content, status: 'pending'|'in_progress'|'completed'|'cancelled', priority?: 'high'|'medium'|'low' }`).",
+            origin: "builtin",
+            parameters: {
+              type: "object",
+              properties: {
+                todos: {
+                  type: "string",
+                  description:
+                    "JSON array of todo objects `{ id, content, status, priority? }` representing the complete updated checklist."
+                }
+              },
+              required: ["todos"]
+            },
+            readOnly: false,
+            concurrencySafe: false,
+            destructive: false,
+            isEnabled: () => true,
+            isConcurrencySafe: () => false,
+            isReadOnly: () => false,
+            isDestructive: () => false,
+            summarizeArgs: (rawArgs) => {
+              try {
+                const parsed = parseTodoItems(JSON.parse(rawArgs))
+                return parsed ? `${parsed.length} todo(s)` : "todos"
+              } catch {
+                return "todos"
+              }
+            },
+            executeRaw: (rawArgs) =>
+              Effect.sync(() => {
+                let parsedObj: unknown = {}
+                try {
+                  parsedObj = JSON.parse(rawArgs || "{}")
+                } catch {
+                  return {
+                    ok: false,
+                    preview: "invalid json",
+                    content: "Invalid JSON arguments for todowrite."
+                  }
+                }
+                const next = parseTodoItems(parsedObj)
+                if (!next) {
+                  return {
+                    ok: false,
+                    preview: "invalid todos",
+                    content:
+                      "Invalid `todowrite` arguments. Expected `{ todos: [{ id, content, status }] }`."
+                  }
+                }
+                sessionTodos = next
+                const done = next.filter((t) => t.status === "completed").length
+                return {
+                  ok: true,
+                  preview: `${done}/${next.length} completed`,
+                  content: JSON.stringify({ ok: true, completed: done, total: next.length, todos: next })
+                }
+              })
+          },
+          {
+            name: "todoread",
+            description: "Read the current structured session task checklist.",
+            origin: "builtin",
+            parameters: { type: "object", properties: {}, required: [] },
+            readOnly: true,
+            concurrencySafe: true,
+            destructive: false,
+            isEnabled: () => true,
+            isConcurrencySafe: () => true,
+            isReadOnly: () => true,
+            isDestructive: () => false,
+            summarizeArgs: () => "",
+            executeRaw: () =>
+              Effect.sync(() => ({
+                ok: true,
+                preview: `${sessionTodos.length} todo(s)`,
+                content: JSON.stringify(sessionTodos)
+              }))
+          }
+        ]
+
         const baseWorkspaceTools = createWorkspaceTools(options.workspaceToolsOptions)
         const resolvedExtraTools =
           typeof options.extraTools === "function"
@@ -177,6 +306,9 @@ export function makePsionicEngineSessionDriver(
         const mergedByName = new Map<string, WorkspaceTool>()
         for (const tool of baseWorkspaceTools) {
           mergedByName.set(tool.name, tool)
+        }
+        for (const todoTool of builtinTodoTools) {
+          mergedByName.set(todoTool.name, todoTool)
         }
         for (const extra of resolvedExtraTools) {
           mergedByName.set(extra.name, extra)

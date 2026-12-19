@@ -1,5 +1,5 @@
 /**
- * Layer 2/8 — Wire contracts and state types for the Psionic Code Managed Background Daemon.
+ * Wire & state types for the Psionic Code server/daemon CLI (`ServerProcess` + `PsionicClient`).
  */
 import { PSIONIC_DAEMON_SCHEMA_VERSION } from "@openagentsinc/shared/psionic-code-wire.ts"
 import type {
@@ -65,6 +65,9 @@ export interface ManagedSessionInfo {
   readonly oldestBufferedSeq: number
   readonly bufferedEventCount: number
   readonly subscriberCount: number
+  readonly hasForegroundTask?: boolean | undefined
+  readonly runningBackgroundBashCount?: number | undefined
+  readonly runningTaskCount?: number | undefined
   readonly pendingApprovals: ReadonlyArray<DaemonPendingApproval>
   readonly lastError?: string | undefined
 }

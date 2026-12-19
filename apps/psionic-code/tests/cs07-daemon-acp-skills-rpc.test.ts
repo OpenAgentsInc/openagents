@@ -12,7 +12,7 @@ import {
   PsionicDaemonClient,
   PsionicDaemonServer,
   type DaemonSkillsChangedEvent
-} from "../src/daemon/index.ts"
+} from "../src/server/index.ts"
 import { createPsionicAcpServer } from "../src/modes/acp.ts"
 
 const tempRoots: Array<string> = []

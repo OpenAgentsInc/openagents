@@ -10,7 +10,7 @@ import {
 } from "@opentui/core"
 import type { TBenchProgressCallbacks } from "@openagentsinc/agent/tbench/tbenchTypes.ts"
 import type { ChatMessage, ChatTurnMetrics } from "../chat/provider.ts"
-import type { ChatSession } from "../chat/session.ts"
+import type { TuiSessionController } from "../contracts/sessionView.ts"
 import {
   extractPersistedToolDiffMetadata, parseSessionFile,
   type CompactionBoundaryMarker, type LoadedSession, type PersistedToolDiffMetadata,
@@ -365,6 +365,8 @@ export class ChatAppToolStreamManager {
       readonly chunk?: string | undefined; readonly stream?: "stdout" | "stderr" | undefined
       readonly stdout?: string | undefined; readonly stderr?: string | undefined
       readonly progressPercent?: number | undefined; readonly elapsedMs?: number | undefined
+      readonly timeoutMs?: number | undefined; readonly totalBytes?: number | undefined
+      readonly totalLines?: number | undefined
     },
     renderHooks?: { readonly renderer: CliRenderer; readonly getContext: () => ToolRenderContext }
   ): ToolRenderInput | undefined {
@@ -376,7 +378,13 @@ export class ChatAppToolStreamManager {
       if (params.stderr && params.stderr.length > 0) entry.bashBuffer.appendStderr(params.stderr)
       if (params.chunk && params.chunk.length > 0) {
         entry.bashBuffer.append(params.stream ?? "stdout", params.chunk)
-      } else if (!params.stdout && !params.stderr && params.detail.trim().length > 0 && params.detail !== "Running…") {
+      } else if (
+        params.elapsedMs === undefined &&
+        !params.stdout &&
+        !params.stderr &&
+        params.detail.trim().length > 0 &&
+        params.detail !== "Running…"
+      ) {
         entry.bashBuffer.appendStdout(params.detail.endsWith("\n") ? params.detail : `${params.detail}\n`)
       }
     }
@@ -388,8 +396,18 @@ export class ChatAppToolStreamManager {
       progressDetail: params.detail,
       ...(params.progressPercent !== undefined ? { progressPercent: params.progressPercent } : {}),
       ...(params.elapsedMs !== undefined ? { elapsedMs: params.elapsedMs } : {}),
+      ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
       ...(tail && tail.visible.length > 0 ? { liveTail: tail.visible } : {}),
-      ...(stats ? { totalLines: stats.totalLines, totalBytes: stats.totalBytes } : {})
+      ...(params.totalLines !== undefined
+        ? { totalLines: params.totalLines }
+        : stats
+          ? { totalLines: stats.totalLines }
+          : {}),
+      ...(params.totalBytes !== undefined
+        ? { totalBytes: params.totalBytes }
+        : stats
+          ? { totalBytes: stats.totalBytes }
+          : {})
     }
 
     if (entry.burstGroup) {
@@ -416,7 +434,14 @@ export class ChatAppToolStreamManager {
     const rawArgs = params.rawArgs ?? existing?.input.rawArgs
     const bufferedStdout = existing?.bashBuffer?.getFullStdout()
     const bufferedStderr = existing?.bashBuffer?.getFullStderr()
-    const stdout = params.stdout ?? (bufferedStdout && bufferedStdout.length > 0 ? bufferedStdout : undefined)
+    const bgMatch = /^Backgrounded \(([^·)\s]+)/i.exec(params.preview)
+    const stdout =
+      params.stdout ??
+      (bgMatch && bufferedStdout && bufferedStdout.trim().length > 0
+        ? `${bufferedStdout.trimEnd()}\n\n${params.preview}`
+        : bufferedStdout && bufferedStdout.length > 0
+          ? bufferedStdout
+          : undefined)
     const stderr = params.stderr ?? (bufferedStderr && bufferedStderr.length > 0 ? bufferedStderr : undefined)
     const stats = existing?.bashBuffer?.getStats()
 
@@ -445,7 +470,8 @@ export class ChatAppToolStreamManager {
       summary: params.summary,
       ...(rawArgs !== undefined ? { rawArgs } : {}),
       state: params.ok ? "success" : "error",
-      outcome: params.ok ? "ok" : "error",
+      outcome: bgMatch ? "backgrounded" : params.ok ? "ok" : "error",
+      ...(bgMatch?.[1] ? { backgroundTaskId: bgMatch[1] } : {}),
       preview: params.preview,
       durationMs: params.durationMs,
       ...(params.fullOutput !== undefined ? { fullOutput: params.fullOutput } : {}),
@@ -718,7 +744,8 @@ export interface TranscriptControllerDeps {
   readonly initialShowThinking?: boolean | undefined
   readonly isClosing: () => boolean
   readonly getTheme: () => PsionicThemeTokens
-  readonly getSession: () => ChatSession | undefined
+  readonly getSession: () => TuiSessionController | undefined
+  readonly getBackgroundShortcutLabel?: (() => string | undefined) | undefined
   readonly getReducedMotion: () => boolean
   readonly getCollapsedReadGroups: () => boolean
   readonly getShowTokenSpeed: () => boolean
@@ -1144,7 +1171,8 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
   const buildToolRenderContext = (): ToolRenderContext => ({
     theme: deps.getTheme(), verbose: verboseTranscript, blinkOn: blinkController.isBlinkOn(),
     prefersReducedMotion: deps.getReducedMotion(), maxWidth: Math.max(40, (renderer.width || 100) - 4),
-    cwd: deps.getSession()?.getCwd() ?? process.cwd(), enableLinks: true
+    cwd: deps.getSession()?.getCwd() ?? process.cwd(), enableLinks: true,
+    backgroundShortcutLabel: deps.getBackgroundShortcutLabel?.()
   })
 
   const unsubscribeBlink = blinkController.subscribe((blinkOn) => {

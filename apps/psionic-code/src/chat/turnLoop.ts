@@ -921,6 +921,7 @@ export function runMultiStepTurn(
               decisionSettings,
               decisionStore,
               onApprovalRequest: effectiveOptions.onApprovalRequest,
+              onApprovalRequestEffect: effectiveOptions.onApprovalRequestEffect,
               mailboxApprovalConfig: host.mailboxApprovalConfig,
               getTrustedSkills: host.getTrustedSkills,
               ttsrCoordinator,

@@ -2368,6 +2368,7 @@ export class ChatSession {
     return [...this.history]
   }
   hasActiveTurn(): boolean { return this.activeTurnMessages !== undefined }
+  hasForegroundTask(): boolean { return this.taskRuntime.hasForegroundTask() }
   getStartedAt(): string { return this.sessionStartedAt }
   getStats(): ChatSessionStats {
     return { turns: this.turns, totalInputTokens: this.totalInputTokens, totalOutputTokens: this.totalOutputTokens }

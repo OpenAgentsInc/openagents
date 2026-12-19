@@ -14,7 +14,7 @@ import {
   type InstalledLocalPsionicModel,
   type PsionicServerInfo
 } from "../src/chat/localPsionic.ts"
-import { PsionicDaemonServer } from "../src/daemon/server.ts"
+import { PsionicDaemonServer } from "../src/server/server.ts"
 import { createPsionicAcpServer } from "../src/modes/acp.ts"
 
 const tempDirs: Array<string> = []

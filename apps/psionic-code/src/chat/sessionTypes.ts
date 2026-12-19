@@ -997,6 +997,9 @@ export interface StreamTurnOptions {
   readonly signal?: AbortSignal | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly onApprovalRequest?: StructuredToolApprovalHandler | undefined
+  readonly onApprovalRequestEffect?:
+    | ((request: import("./permissions.ts").ToolApprovalRequest) => Effect.Effect<import("./permissions.ts").ToolApprovalResult>)
+    | undefined
   readonly images?: ReadonlyArray<ChatImageAttachment> | undefined
   readonly turnBudgetMs?: number | undefined
   readonly commitPartialOnAbort?: boolean | undefined

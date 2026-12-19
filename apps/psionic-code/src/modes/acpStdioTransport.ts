@@ -1,21 +1,67 @@
 /**
  * Node stdio newline-delimited JSON-RPC 2.0 `AcpTransport` for `psionic-code acp`.
  */
+import util from "node:util"
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as ManagedRuntime from "effect/ManagedRuntime"
+import * as Option from "effect/Option"
 import * as Queue from "effect/Queue"
+import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
+import { makeSkillsRegistryService } from "@openagentsinc/agent/skills/index.ts"
 import {
+  AcpProtocolError,
   AcpTransportError,
   makeBatchRejectedErrorResponse,
+  notifyAcpSkillsChanged,
   parseJsonRpcText,
+  registerAcpSkillsHandlers,
+  type AcpRpcConnection,
   type AcpTransport,
   type JsonRpcMessage
 } from "@openagentsinc/effect-acp"
-import { ndjsonSafeStringify } from "./streamJsonProtocol.ts"
+import { getCuratedBundledSkills } from "../skills/bundled/index.ts"
+import { TodoItemSchema, type TodoItemPriority } from "../tools/extraTools.ts"
+
+function ndjsonSafeStringify(value: unknown): string {
+  const raw = JSON.stringify(value)
+  if (raw === undefined) return "null"
+  return raw.replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029")
+}
+
+export interface StdoutGuardHandle {
+  readonly writeProtocol: (chunk: string) => void
+  readonly restore: () => void
+}
+
+export function installStdoutGuard(): StdoutGuardHandle {
+  const origStdoutWrite = process.stdout.write.bind(process.stdout)
+  const origStdoutWriteProp = process.stdout.write
+  const origStderrWrite = process.stderr.write.bind(process.stderr)
+  const origLog = console.log, origInfo = console.info, origDebug = console.debug, origDir = console.dir
+  let restored = false, inProtocol = false
+  process.stdout.write = ((chunk: string | Uint8Array, encOrCb?: any, cb?: any): boolean => {
+    if (inProtocol || restored) return origStdoutWrite(chunk, encOrCb, cb)
+    origStderrWrite(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString((typeof encOrCb === "string" ? encOrCb : "utf8") as BufferEncoding))
+    const fn = typeof encOrCb === "function" ? encOrCb : cb
+    if (fn) fn(null)
+    return true
+  }) as typeof process.stdout.write
+  const redirect = (...args: ReadonlyArray<unknown>): void => { origStderrWrite(`${util.format(...args)}\n`) }
+  console.log = redirect; console.info = redirect; console.debug = redirect
+  console.dir = (item: unknown, opts?: util.InspectOptions): void => { origStderrWrite(`${util.inspect(item, opts)}\n`) }
+  return {
+    writeProtocol: (chunk: string): void => { inProtocol = true; try { origStdoutWrite(chunk) } finally { inProtocol = false } },
+    restore: (): void => {
+      if (restored) return
+      restored = true; process.stdout.write = origStdoutWriteProp
+      console.log = origLog; console.info = origInfo; console.debug = origDebug; console.dir = origDir
+    }
+  }
+}
 
 export const DEFAULT_MAX_ACP_LINE_BYTES = 16 * 1024 * 1024 // 16 MiB
 
@@ -232,4 +278,136 @@ export const makeNodeStdioServerAcpTransport = (
       incoming: Stream.fromQueue(incomingQueue),
       close
     }
+  })
+
+const TodoListArraySchema = Schema.Array(TodoItemSchema)
+const TodoListJsonStringSchema = Schema.fromJsonString(TodoListArraySchema)
+const TodoWriteRawSchema = Schema.fromJsonString(
+  Schema.Struct({
+    todos: Schema.Union([TodoListArraySchema, TodoListJsonStringSchema])
+  })
+)
+
+export interface AcpPlanEntry {
+  readonly content: string
+  readonly priority: TodoItemPriority
+  readonly status: "pending" | "in_progress" | "completed"
+  readonly _meta?: Record<string, unknown> | undefined
+}
+
+export function extractAcpPromptText(rawPrompt: unknown): string {
+  if (typeof rawPrompt === "string") return rawPrompt
+  if (!Array.isArray(rawPrompt)) return ""
+  const parts: Array<string> = []
+  for (const item of rawPrompt) {
+    if (typeof item === "string") { parts.push(item); continue }
+    if (typeof item !== "object" || item === null || Array.isArray(item)) continue
+    const b = item as Record<string, unknown>
+    if (b["type"] === "text" && typeof b["text"] === "string") parts.push(b["text"])
+    else if (b["type"] === "resource") {
+      const r = typeof b["resource"] === "object" && b["resource"] !== null ? (b["resource"] as Record<string, unknown>) : undefined
+      if (typeof r?.["text"] === "string") parts.push(r["text"])
+      else if (typeof r?.["uri"] === "string") parts.push(r["uri"])
+    } else if (b["type"] === "resource_link") {
+      const t = (typeof b["name"] === "string" && b["name"]) || (typeof b["uri"] === "string" ? b["uri"] : "")
+      if (t) parts.push(t)
+    }
+  }
+  return parts.join("\n").trim()
+}
+
+export function interpretAcpPermissionResponse(raw: unknown): "allow" | "allow-session" | "deny" {
+  const mapOpt = (id: string): "allow" | "allow-session" | "deny" => {
+    const low = id.trim().toLowerCase()
+    if (low === "allow_always" || low === "allow-session" || low === "allow_session") return "allow-session"
+    if (low === "allow_once" || low === "allow" || low === "approve") return "allow"
+    return "deny"
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return "deny"
+  const rec = raw as Record<string, unknown>
+  const out = typeof rec["outcome"] === "object" && rec["outcome"] !== null ? (rec["outcome"] as Record<string, unknown>) : undefined
+  if (out) {
+    if (out["outcome"] === "cancelled") return "deny"
+    if (out["outcome"] === "selected" && typeof out["optionId"] === "string") return mapOpt(out["optionId"])
+  }
+  if (typeof rec["optionId"] === "string") return mapOpt(rec["optionId"])
+  if (typeof rec["decision"] === "string") return mapOpt(rec["decision"])
+  if (typeof rec["approved"] === "boolean") return rec["approved"] ? "allow" : "deny"
+  if (typeof rec["allow"] === "boolean") return rec["allow"] ? "allow" : "deny"
+  return "deny"
+}
+
+export function parseTodoWriteArgsToAcpPlanEntries(
+  rawArgs: string | undefined
+): Array<AcpPlanEntry> | undefined {
+  if (!rawArgs) return undefined
+  const decoded = Schema.decodeOption(TodoWriteRawSchema)(rawArgs.trim() || "{}")
+  if (Option.isNone(decoded)) return undefined
+  return decoded.value.todos.map((item) => ({
+    content: item.content,
+    priority: item.priority ?? "medium",
+    status: item.status === "cancelled" ? "completed" : item.status,
+    _meta: {
+      id: item.id,
+      ...(item.status === "cancelled" ? { cancelled: true } : {})
+    }
+  }))
+}
+
+export interface AcpSkillsServiceOptions {
+  readonly defaultCwd: string
+  readonly homeDir?: string | undefined
+  readonly configDir?: string | undefined
+  readonly adminSkillsDir?: string | null | undefined
+  readonly managedSettingsPath?: string | null | undefined
+  readonly skillsDebounceMs?: number | undefined
+  readonly watchSkillsFs?: boolean | undefined
+}
+
+export const attachAcpSkillsService = (
+  rpc: AcpRpcConnection,
+  options: AcpSkillsServiceOptions,
+  isClosed: () => boolean
+): Effect.Effect<{ readonly dispose: Effect.Effect<void> }, never, Scope.Scope> =>
+  Effect.gen(function* () {
+    const skillsService = yield* makeSkillsRegistryService({
+      defaultCwd: options.defaultCwd,
+      homeDir: options.homeDir,
+      configDir: options.configDir,
+      adminSkillsDir: options.adminSkillsDir,
+      managedSettingsPath: options.managedSettingsPath,
+      debounceMs: options.skillsDebounceMs,
+      watchFs: options.watchSkillsFs,
+      includeBundled: true,
+      bundledSkills: getCuratedBundledSkills()
+    })
+    yield* skillsService.changes.pipe(
+      Stream.runForEach((ev) =>
+        isClosed() ? Effect.void : notifyAcpSkillsChanged(rpc, ev).pipe(Effect.ignore)
+      ),
+      Effect.forkScoped
+    )
+    yield* registerAcpSkillsHandlers(rpc, {
+      list: (input) =>
+        skillsService.listSkills({
+          cwd: input.cwd && input.cwd.trim().length > 0 ? input.cwd : options.defaultCwd,
+          forceReload: input.forceReload,
+          extraRoots: input.extraRoots,
+          includeDisabled: input.includeDisabled
+        }),
+      writeConfig: (input) =>
+        skillsService
+          .writeConfigRule({
+            cwd: input.cwd && input.cwd.trim().length > 0 ? input.cwd : options.defaultCwd,
+            scope: input.scope,
+            rule: input.rule
+          })
+          .pipe(Effect.mapError((err) => AcpProtocolError.invalidParams(err.message))),
+      setExtraRoots: (input) =>
+        skillsService.setExtraRoots({
+          cwd: input.cwd && input.cwd.trim().length > 0 ? input.cwd : options.defaultCwd,
+          roots: input.roots
+        })
+    })
+    return { dispose: skillsService.dispose.pipe(Effect.ignore) }
   })

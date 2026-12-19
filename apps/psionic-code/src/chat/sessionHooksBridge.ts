@@ -136,6 +136,9 @@ export interface AuthorizeToolTargetDeps {
   readonly decisionSettings: DecisionGateSettings
   readonly decisionStore: DecisionAuditStore
   readonly onApprovalRequest: StructuredToolApprovalHandler | undefined
+  readonly onApprovalRequestEffect?:
+    | ((request: import("./permissions.ts").ToolApprovalRequest) => Effect.Effect<import("./permissions.ts").ToolApprovalResult>)
+    | undefined
   readonly mailboxApprovalConfig: MailboxApprovalConfig | undefined
   readonly getTrustedSkills?: (() => ReadonlyArray<TrustedSkillProvenance>) | undefined
   readonly ttsrCoordinator?: TtsrCoordinator | undefined
@@ -975,6 +978,7 @@ export function authorizeToolTarget(
         }
       }
 
+      const approvalRequestEffect = deps.onApprovalRequestEffect
       const approvalRequest =
         deps.onApprovalRequest ??
         (deps.mailboxApprovalConfig
@@ -994,7 +998,7 @@ export function authorizeToolTarget(
               signal: deps.signal
             })
           : undefined)
-      if (!approvalRequest) {
+      if (!approvalRequestEffect && !approvalRequest) {
         const previewLabel = !worktreeCheck.safe
           ? "blocked (worktree confinement)"
           : "denied (non-interactive)"
@@ -1021,7 +1025,9 @@ export function authorizeToolTarget(
           trustedSkills: deps.getTrustedSkills?.() ?? []
         }
       )
-      const rawDecision = yield* Effect.promise(() => approvalRequest(approvalPayload))
+      const rawDecision = approvalRequestEffect
+        ? yield* approvalRequestEffect(approvalPayload)
+        : yield* Effect.promise(() => approvalRequest!(approvalPayload))
       const decision = normalizeToolApprovalDecision(rawDecision)
       approvalFeedbackForModel = formatApprovalFeedbackForModel(decision, target.effectiveName)
 

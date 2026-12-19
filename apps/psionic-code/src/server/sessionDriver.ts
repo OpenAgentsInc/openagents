@@ -1,0 +1,465 @@
+/**
+ * `makeChatSessionDriver` — Pure Effect v4 `PsionicSessionDriver` binding for `psionic-code`,
+ * wiring `/background` (`Ctrl+B` promotion), `/tasks` list/stop, `/command`, `/snapshot`,
+ * `hasForegroundTask`, and `runningBackgroundBashCount` with zero `Effect.runPromise` escapes.
+ */
+import path from "node:path"
+import * as Effect from "effect/Effect"
+import * as Stream from "effect/Stream"
+import {
+  InvalidRequestError,
+  type SessionTaskOutputDeltaInfo,
+  type SessionTaskSummary
+} from "@openagentsinc/agent/protocol/index.ts"
+import type {
+  CreateSessionDriverContext,
+  PsionicSessionDriver,
+  PsionicSessionInstance,
+  SessionDriverTurnContext
+} from "@openagentsinc/agent/server/index.ts"
+import { cloudCapabilities } from "#capabilities/cloud"
+import { resolveModelContextWindowTokens } from "../contracts/sessionView.ts"
+import type { DecisionGateSettings } from "../chat/decisionGate.ts"
+import {
+  parseAgentPermissionMode,
+  type AgentPermissionMode,
+  type ToolApprovalRequest,
+  type ToolApprovalResult
+} from "../chat/permissions.ts"
+import {
+  DEFAULT_REASONING_EFFORT,
+  readStoredPreferences,
+  type ReasoningEffortProfile
+} from "../chat/preferences.ts"
+import {
+  ChatTurnEvent,
+  resolveChatSelection,
+  type ChatEndpoint,
+  type ChatImageAttachment,
+  type ExecutionMode
+} from "../chat/provider.ts"
+import { ChatSession, type ChatSessionOptions } from "../chat/session.ts"
+import type { TaskState } from "../runtime/taskRuntime.ts"
+import { resolveWorkspaceTrustGate } from "../runtime/trust.ts"
+import { createDefaultWorkspaceTools, type WorkspaceTool } from "../tools/workspaceTools.ts"
+import type { CreateManagedSessionInput } from "./types.ts"
+
+export interface DaemonSessionFactoryContext {
+  readonly sessionId: string
+  readonly cwd: string
+  readonly input: CreateManagedSessionInput
+  readonly respawnCount: number
+}
+
+export type DaemonSessionFactory = (
+  ctx: DaemonSessionFactoryContext
+) => Promise<ChatSession> | ChatSession
+
+export interface ChatSessionDriverOptions {
+  readonly homeDir?: string | undefined
+  readonly mode?: ExecutionMode | undefined
+  readonly baseUrl?: string | undefined
+  readonly model?: string | undefined
+  readonly apiKey?: string | undefined
+  readonly systemPrompt?: string | undefined
+  readonly reasoningEffort?: ReasoningEffortProfile | undefined
+  readonly permissionMode?: AgentPermissionMode | undefined
+  readonly trustWorkspace?: boolean | undefined
+  readonly enforceWorkspaceTrust?: boolean | undefined
+  readonly decisionSettings?: Partial<DecisionGateSettings> | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly defaultEndpoint?: ChatEndpoint | undefined
+  readonly defaultSessionOptions?: ChatSessionOptions | undefined
+  readonly defaultTools?: ReadonlyArray<WorkspaceTool> | undefined
+  readonly sessionFactory?: DaemonSessionFactory | undefined
+}
+
+function toTaskSummary(task: TaskState): SessionTaskSummary {
+  return {
+    id: String(task.id),
+    kind: task.kind,
+    label: task.label,
+    status: task.status,
+    outputFile: task.outputFile,
+    startedAt: task.startedAt,
+    ...(task.finishedAt !== undefined ? { finishedAt: task.finishedAt } : {}),
+    ...(task.exitCode !== undefined ? { exitCode: task.exitCode } : {}),
+    ...(task.error !== undefined ? { error: task.error } : {}),
+    ...(task.pid !== undefined ? { pid: task.pid } : {})
+  }
+}
+
+export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): PsionicSessionDriver {
+  return {
+    createSession: (ctx: CreateSessionDriverContext) =>
+      Effect.gen(function* () {
+        const cwd = path.resolve(ctx.cwd)
+        let title = ctx.request.title?.trim() || "Psionic Code Session"
+        let activeTurnCtx: SessionDriverTurnContext | undefined
+
+        const requestedPerm =
+          (ctx.request.permissionMode
+            ? parseAgentPermissionMode(ctx.request.permissionMode)
+            : undefined) ?? options.permissionMode
+
+        let session: ChatSession
+        if (options.sessionFactory) {
+          session = yield* Effect.tryPromise({
+            try: () =>
+              Promise.resolve(
+                options.sessionFactory!({
+                  sessionId: ctx.sessionID,
+                  cwd,
+                  input: {
+                    sessionId: ctx.sessionID,
+                    cwd,
+                    model: ctx.request.model ?? options.model,
+                    baseUrl: ctx.request.baseUrl ?? options.baseUrl,
+                    systemPrompt: ctx.request.systemPrompt ?? options.systemPrompt,
+                    permissionMode: requestedPerm,
+                    maxEventBufferSize: ctx.request.maxEventBufferSize
+                  },
+                  respawnCount: ctx.respawnCount
+                })
+              ),
+            catch: (err) =>
+              new InvalidRequestError({
+                message: err instanceof Error ? err.message : String(err)
+              })
+          })
+        } else {
+          let endpoint: ChatEndpoint
+          let catalog: ReadonlyArray<{ readonly id: string }> = []
+          let mode: ExecutionMode = cloudCapabilities.cloudEnabled
+            ? (options.mode ?? "auto")
+            : "local"
+          let cloudAuth: ConstructorParameters<typeof ChatSession>[4] = undefined
+
+          if (options.defaultEndpoint) {
+            endpoint = {
+              ...options.defaultEndpoint,
+              ...(ctx.request.model ? { model: ctx.request.model } : {}),
+              ...(ctx.request.baseUrl ? { baseUrl: ctx.request.baseUrl } : {})
+            }
+          } else {
+            const selection = yield* resolveChatSelection({
+              mode,
+              model: ctx.request.model ?? options.model,
+              baseUrl: ctx.request.baseUrl ?? options.baseUrl,
+              apiKey: options.apiKey,
+              homeDir: options.homeDir,
+              fetchImpl: options.fetchImpl
+            }).pipe(
+              Effect.mapError(
+                (err) =>
+                  new InvalidRequestError({
+                    message: err.message
+                  })
+              )
+            )
+            endpoint = selection.endpoint
+            catalog = selection.catalog
+            mode = cloudCapabilities.cloudEnabled ? selection.mode : "local"
+            cloudAuth = cloudCapabilities.cloudEnabled ? selection.cloudAuth : undefined
+          }
+
+          const storedPrefs = readStoredPreferences(options.homeDir)
+          const effort =
+            (ctx.request.reasoningEffort as ReasoningEffortProfile | undefined) ??
+            options.reasoningEffort ??
+            storedPrefs?.reasoningEffort ??
+            DEFAULT_REASONING_EFFORT
+
+          const trustGate =
+            options.enforceWorkspaceTrust === false
+              ? { trusted: true }
+              : yield* Effect.tryPromise({
+                  try: () =>
+                    resolveWorkspaceTrustGate(cwd, {
+                      homeDir: options.homeDir,
+                      trustWorkspaceFlag: options.trustWorkspace,
+                      headless: true
+                    }),
+                  catch: (err) =>
+                    new InvalidRequestError({
+                      message: err instanceof Error ? err.message : String(err)
+                    })
+                })
+
+          const tools = options.defaultTools
+            ? [...options.defaultTools]
+            : createDefaultWorkspaceTools()
+
+          const mergedOpts: ChatSessionOptions = {
+            reasoningEffort: effort,
+            homeDir: options.homeDir,
+            decisionSettings: options.decisionSettings,
+            trustedWorkspace: trustGate.trusted,
+            headless: true,
+            ...options.defaultSessionOptions,
+            ...(requestedPerm !== undefined ? { permissionMode: requestedPerm } : {})
+          }
+
+          session = new ChatSession(
+            endpoint,
+            ctx.request.systemPrompt ?? options.systemPrompt,
+            catalog as never,
+            mode,
+            cloudAuth,
+            tools,
+            cwd,
+            undefined,
+            mergedOpts
+          )
+        }
+
+        if (requestedPerm !== undefined) {
+          session.setPermissionMode(requestedPerm)
+        }
+        if (ctx.request.model && ctx.request.model.trim().length > 0) {
+          session.setModel(ctx.request.model.trim())
+        }
+
+        const instance: PsionicSessionInstance = {
+          getTitle: () => title,
+          setTitle: (next) => {
+            title = next
+          },
+          getModel: () => session.getEndpoint().model,
+          setModel: (next) => session.setModel(next),
+          getProvider: () => session.getEndpoint().provider,
+          getBaseUrl: () => session.getEndpoint().baseUrl,
+          getPermissionMode: () => session.getPermissionMode(),
+          setPermissionMode: (next) => {
+            const parsed = parseAgentPermissionMode(next)
+            if (parsed) session.setPermissionMode(parsed)
+          },
+          getReasoningEffort: () => session.getReasoningEffort(),
+          setReasoningEffort: (next) => {
+            session.setReasoningEffort(next as ReasoningEffortProfile)
+          },
+          getContextWindowTokens: () => resolveModelContextWindowTokens(session.getEndpoint()),
+          getAvailableModels: () => {
+            const ids = new Set<string>([session.getEndpoint().model])
+            for (const item of session.getCatalog()) {
+              ids.add(item.id)
+            }
+            return [...ids]
+          },
+          getHasForegroundTask: () => session.getTaskRuntime().hasForegroundTask(),
+          getRunningBackgroundBashCount: () =>
+            session.getTaskRuntime().getRunningBackgroundBashCount(),
+          promoteForegroundTasks: () =>
+            session
+              .getTaskRuntime()
+              .promoteAllForegroundTasksEffect()
+              .pipe(
+                Effect.map((promoted) =>
+                  promoted.map((item) => ({
+                    taskId: String(item.taskId),
+                    kind: item.kind,
+                    label: item.label,
+                    outputFile: item.outputFile,
+                    status: "running" as const,
+                    ...(item.pid !== undefined ? { pid: item.pid } : {})
+                  }))
+                )
+              ),
+          listTasks: (query) =>
+            Effect.sync(() => {
+              const runtime = session.getTaskRuntime()
+              const tasks = runtime.listTasks().map(toTaskSummary)
+              let outputDelta: SessionTaskOutputDeltaInfo | undefined
+              const targetId = query?.taskID?.trim()
+              if (targetId && targetId.length > 0) {
+                const delta = runtime.readTaskOutputDelta(
+                  targetId,
+                  Math.max(256, Math.min(262_144, query?.maxBytes ?? 65_536))
+                )
+                if (delta) {
+                  outputDelta = {
+                    taskId: delta.taskId,
+                    content: delta.content,
+                    offset: delta.offset,
+                    nextOffset: delta.nextOffset,
+                    totalSize: delta.totalSize,
+                    eof: delta.eof
+                  }
+                }
+              }
+              return {
+                hasForegroundTask: runtime.hasForegroundTask(),
+                runningBackgroundBashCount: runtime.getRunningBackgroundBashCount(),
+                tasks,
+                ...(outputDelta !== undefined ? { outputDelta } : {})
+              }
+            }),
+          stopTask: (taskID) =>
+            session
+              .getTaskRuntime()
+              .stopTask(taskID)
+              .pipe(
+                Effect.map((res) => ({
+                  ok: res.ok,
+                  ...(res.task !== undefined ? { task: toTaskSummary(res.task) } : {}),
+                  ...(res.error !== undefined ? { error: res.error } : {})
+                }))
+              ),
+          executeCommand: (req) =>
+            Effect.gen(function* () {
+              const rawCmd = req.command.trim().startsWith("/")
+                ? `${req.command.trim()}${req.args ? ` ${req.args}` : ""}`
+                : `/${req.command.trim()}${req.args ? ` ${req.args}` : ""}`
+              const action = session.handleInput(rawCmd)
+              if (action.kind === "compact") {
+                const res = yield* session.compactHistoryWithDecision(action.focus, {
+                  fetchImpl: options.fetchImpl
+                })
+                const text =
+                  res.beforeMessages === 0
+                    ? res.summary
+                    : `Compacted ${res.beforeMessages} -> ${res.afterMessages} messages (${res.beforeTokens} -> ${res.afterTokens} tokens).\n\n${res.summary}`
+                return {
+                  ok: true,
+                  kind: "compact",
+                  output: text,
+                  data: {
+                    beforeMessages: res.beforeMessages,
+                    afterMessages: res.afterMessages,
+                    beforeTokens: res.beforeTokens,
+                    afterTokens: res.afterTokens,
+                    summary: res.summary,
+                    usedModel: res.usedModel
+                  }
+                }
+              }
+              if (action.kind === "clear") {
+                session.clear()
+                return { ok: true, kind: "clear", output: action.text }
+              }
+              if (action.kind === "rewind") {
+                return {
+                  ok: action.ok,
+                  kind: "rewind",
+                  output: action.text,
+                  data: { rewoundTurns: action.rewoundTurns ?? 0, mode: action.mode }
+                }
+              }
+              return {
+                ok: true,
+                kind: action.kind,
+                output: "text" in action && typeof action.text === "string" ? action.text : "",
+                data: action as unknown as Record<string, unknown>
+              }
+            }),
+          getStateSnapshot: () =>
+            Effect.sync(() => ({
+              history: session.getExportHistory(),
+              turnSnapshots: session.getTurnSnapshots().listTurns(),
+              slashCommands: session.getSlashCommandDescriptors()
+            })),
+          runTurn: (turnCtx) =>
+            Effect.gen(function* () {
+              activeTurnCtx = turnCtx
+              let finalText = ""
+              let usage: { readonly inputTokens: number; readonly outputTokens: number } | undefined
+
+              const onApprovalRequestEffect = (
+                req: ToolApprovalRequest
+              ): Effect.Effect<ToolApprovalResult> =>
+                turnCtx.signal.aborted
+                  ? Effect.succeed("deny" as const)
+                  : turnCtx
+                      .requestApproval({
+                        toolName: req.toolName,
+                        summary: req.summary,
+                        rawArgs: req.rawArgs,
+                        reason: req.reason,
+                        kind: "permission"
+                      })
+                      .pipe(
+                        Effect.map((settled) => ({
+                          kind: settled.decision,
+                          ...(settled.feedback ? { feedback: settled.feedback } : {})
+                        }))
+                      )
+
+              const stream = session.streamTurn(turnCtx.prompt, {
+                signal: turnCtx.signal,
+                fetchImpl: options.fetchImpl,
+                onApprovalRequestEffect,
+                ...(turnCtx.images && turnCtx.images.length > 0
+                  ? { images: turnCtx.images as ReadonlyArray<ChatImageAttachment> }
+                  : {})
+              })
+
+              yield* Stream.runForEach(stream, (ev) =>
+                Effect.gen(function* () {
+                  if (ChatTurnEvent.guards.Delta(ev)) {
+                    finalText += ev.text
+                  } else if (ChatTurnEvent.guards.Done(ev)) {
+                    finalText = ev.text
+                    if (ev.usage) {
+                      usage = {
+                        inputTokens: ev.usage.inputTokens,
+                        outputTokens: ev.usage.outputTokens
+                      }
+                    }
+                  }
+                  yield* turnCtx.emitTurnEvent(ev)
+                })
+              ).pipe(
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    if (activeTurnCtx === turnCtx) {
+                      activeTurnCtx = undefined
+                    }
+                  })
+                )
+              )
+
+              return {
+                text: finalText,
+                ...(usage ? { usage } : {})
+              }
+            }),
+          rewind: (req) =>
+            Effect.sync(() => {
+              const mode =
+                req.mode === "code"
+                  ? "code-only"
+                  : req.mode === "conversation"
+                    ? "conversation-only"
+                    : "both"
+              const selector =
+                req.targetTurn !== undefined
+                  ? ({ kind: "to-turn", turn: req.targetTurn } as const)
+                  : ({ kind: "steps", steps: req.turns ?? 1 } as const)
+              const res = session.rewind({ selector, mode })
+              return {
+                ok: res.ok,
+                rewoundTurns: res.rewoundTurns,
+                message: res.message,
+                restoredFiles: res.restoredFiles,
+                removedFiles: res.removedFiles
+              }
+            }),
+          dispose: () =>
+            session.getTaskRuntime().disposeEffect().pipe(
+              Effect.ignore,
+              Effect.andThen(
+                Effect.sync(() => {
+                  try {
+                    session.disposeLsp()
+                  } catch {
+                    // Best-effort cleanup
+                  }
+                })
+              )
+            ),
+          raw: session
+        }
+        return instance
+      })
+  }
+}

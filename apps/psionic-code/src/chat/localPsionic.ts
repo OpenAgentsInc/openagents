@@ -43,6 +43,12 @@ import {
   isForbiddenCloudEndpointUrl
 } from "../runtime/localInferenceGuard.ts"
 import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
+import {
+  acquireLocalPsionicParentBinding,
+  isLocalPsionicParentBindingActive
+} from "../runtime/parentBinding.ts"
+
+export { acquireLocalPsionicParentBinding, isLocalPsionicParentBindingActive }
 
 const execFileAsync = promisify(execFile)
 
@@ -2119,27 +2125,6 @@ function supportsFlagViaServerInfo(
 export interface BuildLocalPsionicLaunchPlanOptions {
   readonly bindToParentProcess?: boolean | undefined
   readonly parentPid?: number | undefined
-}
-
-let activeParentProcessBindingCount = 0
-
-/**
- * Acquires process-lifetime `--parent-pid <process.pid>` binding for newly spawned local
- * Psionic sidecars (`psi acp` and `PsionicDaemonServer`), while keeping standalone interactive
- * `psi` TUI sessions detached (`false`) by default so `:8093` stays warm across restarts.
- */
-export function acquireLocalPsionicParentBinding(): () => void {
-  activeParentProcessBindingCount += 1
-  let released = false
-  return () => {
-    if (released) return
-    released = true
-    activeParentProcessBindingCount = Math.max(0, activeParentProcessBindingCount - 1)
-  }
-}
-
-export function isLocalPsionicParentBindingActive(): boolean {
-  return activeParentProcessBindingCount > 0
 }
 
 /**

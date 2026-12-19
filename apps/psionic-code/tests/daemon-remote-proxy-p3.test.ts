@@ -18,7 +18,7 @@ import {
   PsionicDaemonServer,
   readDaemonStateFile,
   type DaemonSessionEvent
-} from "../src/daemon/index.ts"
+} from "../src/server/index.ts"
 import {
   PROXY_PLACEHOLDER_PREFIX,
   ZeroSecretEgressProxy,

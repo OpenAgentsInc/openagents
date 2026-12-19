@@ -17,14 +17,17 @@ import {
   type CliRenderer
 } from "@opentui/core"
 import type { CustomAgentProfile } from "../agents/customProfiles.ts"
-import { resolveModelContextWindowTokens } from "../chat/compaction.ts"
 import { formatGoalFooterBadge } from "../chat/goalMode.ts"
 import type { ChatEndpoint, ExecutionMode } from "../chat/provider.ts"
 import type { ReasoningEffortProfile } from "../chat/preferences.ts"
 import { formatRsiFooterBadge } from "../chat/rsiMode.ts"
-import type { ChatSession } from "../chat/session.ts"
-import { BUILTIN_SUBAGENT_TYPES } from "../chat/subagent.ts"
 import { listSavedSessions } from "../chat/transcript.ts"
+import {
+  BUILTIN_SUBAGENT_TYPES,
+  resolveModelContextWindowTokens,
+  type SubagentRecordView,
+  type TuiSessionController
+} from "../contracts/sessionView.ts"
 import type { McpManager } from "../mcp/client.ts"
 import type { SessionAccentColor } from "../tools/configTool.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
@@ -643,7 +646,7 @@ export interface ChromeControllerDeps {
   readonly isClosing: () => boolean
   readonly isTurnActive: () => boolean
   readonly hasPendingApproval: () => boolean
-  readonly getSession: () => ChatSession | undefined
+  readonly getSession: () => TuiSessionController | undefined
   readonly getActiveMode: () => ExecutionMode
   readonly getActiveEffort: () => ReasoningEffortProfile
   readonly getActiveComposerMode: () => ComposerMode
@@ -682,7 +685,7 @@ export interface ChromeController {
   readonly updateSpinnerVerb: (verb: string) => void
   readonly stopSpinner: (notice?: string, color?: string) => void
   readonly isSpinnerRunning: () => boolean
-  readonly getVisibleSubagents: () => ReadonlyArray<import("../chat/subagent.ts").SubagentRecord>
+  readonly getVisibleSubagents: () => ReadonlyArray<SubagentRecordView>
   readonly getFooterRightText: () => string
   readonly refreshAgentPanel: () => void
   readonly updateChrome: (endpoint?: ChatEndpoint) => void
@@ -918,7 +921,7 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     renderer.requestRender()
   }
 
-  const pushStatusLineSnapshot = (session: ChatSession, active: ChatEndpoint): void => {
+  const pushStatusLineSnapshot = (session: TuiSessionController, active: ChatEndpoint): void => {
     if (!statusLineController) return
     const statsNow = session.getStats()
     statusLineController.updateSnapshot(

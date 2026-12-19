@@ -5,6 +5,9 @@
  * completed hook outputs into a bounded FIFO queue for next-turn context delivery,
  * and guarantees clean abort/teardown on `dispose()`.
  */
+import * as Context from "effect/Context"
+import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import type {
   HookBackendType,
   HookEventName,
@@ -63,6 +66,14 @@ export interface StartAsyncHookInput {
   readonly backend: HookBackendType
   readonly callerSignal?: AbortSignal | undefined
   readonly execute: (signal: AbortSignal) => Promise<HookExecutionResult>
+}
+
+export interface StartAsyncHookEffectInput {
+  readonly hookName: string
+  readonly event: HookEventName
+  readonly backend: HookBackendType
+  readonly callerSignal?: AbortSignal | undefined
+  readonly executeEffect: (signal: AbortSignal) => Effect.Effect<HookExecutionResult>
 }
 
 interface InFlightRecord {
@@ -335,6 +346,30 @@ export class AsyncHookRegistry {
       promise,
       abort: () => this.abort(id)
     }
+  }
+
+  startEffect(
+    context: Context.Context<never>,
+    input: StartAsyncHookEffectInput
+  ): AsyncHookHandle {
+    const runFork = Effect.runForkWith(context)
+    return this.start({
+      hookName: input.hookName,
+      event: input.event,
+      backend: input.backend,
+      callerSignal: input.callerSignal,
+      execute: (signal) =>
+        new Promise<HookExecutionResult>((resolve, reject) => {
+          const fiber = runFork(input.executeEffect(signal))
+          fiber.addObserver((exit) => {
+            if (Exit.isSuccess(exit)) {
+              resolve(exit.value)
+            } else {
+              reject(new Error(`Async hook '${input.hookName}' failed`))
+            }
+          })
+        })
+    })
   }
 
   /**

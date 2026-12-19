@@ -210,12 +210,22 @@ async function runChatOrPrint(
     }
   }
   const promptForWorkspaceTrust = isWorkspaceTrustFeatureEnabled() && !stdinIsPiped && stdoutIsTTY && !parsed.trustWorkspace && !parsed.bare ? createCliWorkspaceTrustPrompter() : undefined
-  const serverBridge = parsed.serverMode === true || parsed.standalone === true
-    ? await (await import("./daemon/tuiConnection.ts")).resolveTuiServerConnection({
-        server: parsed.serverUrl ?? parsed.serverMode, standalone: parsed.standalone, daemonDir: parsed.daemonDir, daemonPort: parsed.daemonPort,
-        directory: ctx.effectiveCwd, mode: effectiveMode, baseUrl: parsed.baseUrl, model: effectiveModel, permissionMode: parsed.permissionMode, reasoningEffort: ctx.effectiveEffort
-      })
-    : undefined
+  const resolveServerBridge = async () => {
+    const connMod = await import("./server/tuiConnection.ts")
+    return connMod.resolveTuiServerConnection({
+      server: parsed.serverUrl ?? parsed.serverMode,
+      standalone: parsed.standalone,
+      autostart: !parsed.standalone && !parsed.serverUrl,
+      daemonDir: parsed.daemonDir,
+      daemonPort: parsed.daemonPort,
+      directory: ctx.effectiveCwd,
+      mode: effectiveMode,
+      baseUrl: parsed.baseUrl,
+      model: effectiveModel,
+      permissionMode: parsed.permissionMode,
+      reasoningEffort: ctx.effectiveEffort
+    })
+  }
   const { launchChatTui } = await runState.profiler.measureAsync("import-tui", () => import("./tui/chatApp.ts"))
   runState.profiler.writeReport(); runState.markTuiActive()
   writeCliDebugLog("mode", `dispatching interactive tui model=${effectiveModel ?? "default"} verbose=${Boolean(parsed.verbose)}`)
@@ -224,7 +234,12 @@ async function runChatOrPrint(
     dangerouslySkipPermissions: parsed.dangerouslySkipPermissions, allowDangerouslySkipPermissions: parsed.allowDangerouslySkipPermissions,
     tools: parsed.tools, additionalDirectories: parsed.addDirs, agent: parsed.agent, agents: parsed.agents, apiTimeoutMs: ctx.envOverrides.apiTimeoutMs,
     mcpServers: parsed.mcpServers, mcpConfigs: parsed.mcpConfigs, strictMcpConfig: parsed.strictMcpConfig, bare: parsed.bare, verbose: parsed.verbose,
-    resume: parsed.resume, themeName: parsed.themeName, tuiScreenMode: parsed.tuiScreenMode, promptForWorkspaceTrust, serverBridge
+    resume: parsed.resume, themeName: parsed.themeName, tuiScreenMode: parsed.tuiScreenMode, promptForWorkspaceTrust,
+    resolveServerBridge,
+    bootLocalPsionicModel: async (spec, opts) =>
+      (await import("./server/tuiConnection.ts")).bootLocalPsionicModelForTui(spec, opts),
+    ensureLocalPsionicPort: async (port, opts) =>
+      (await import("./server/tuiConnection.ts")).ensureLocalPsionicPortForTui(port, opts)
   })
   return 0
 }
@@ -250,7 +265,7 @@ const routeHandler = (
 
 const mcpSubHandler = (sub: string) => routeHandler(["mcp", sub], async (p) => (await import("./modes/mcpCli.ts")).runMcpCli(p.mcpCliArgs ?? [], { cwd: p.cwd }))
 const daemonActionHandler = (subPath: ReadonlyArray<string>, action: "start" | "status" | "stop" | "ps" | "attach" | "logs" | "stop-session" | "respawn" | "rm") =>
-  routeHandler(subPath, async (p) => (await import("./daemon/client.ts")).runDaemonCliCommand({ action, sessionId: p.daemonSessionId, daemonDir: p.daemonDir, port: p.daemonPort, sinceSeq: p.sinceSeq, limit: p.logsLimit, json: p.json, stdinLease: p.daemonStdioLease }))
+  routeHandler(subPath, async (p) => (await import("./server/client.ts")).runDaemonCliCommand({ action, sessionId: p.daemonSessionId, daemonDir: p.daemonDir, port: p.daemonPort, sinceSeq: p.sinceSeq, limit: p.logsLimit, json: p.json, stdinLease: p.daemonStdioLease }))
 
 type DeadLoader = () => Promise<{ default: (input: any) => Effect.Effect<void> }>
 

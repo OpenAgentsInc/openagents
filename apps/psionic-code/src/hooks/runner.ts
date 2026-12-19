@@ -30,20 +30,28 @@ import {
 import {
   HookOutputSchema,
   composeHookDecisions,
-  extractSubjectForEvent,
-  matchHookIfCondition,
-  matchHookSubject,
+  dryRunHooks,
+  formatHookDryRunReport,
   matchesHookSpec,
   parseHookDefinitionsFromSettingsJson,
   type ComposedHookDecision,
-  type HookBackendType,
   type HookConfigSource,
   type HookDefinition,
-  type HookEventName,
+  type HookDryRunEntry,
+  type HookDryRunReport,
+  type HookDryRunSkipReason,
   type HookEventPayload,
   type HookExecutionResult,
   type HookOutput
 } from "./schema.ts"
+
+export {
+  dryRunHooks,
+  formatHookDryRunReport,
+  type HookDryRunEntry,
+  type HookDryRunReport,
+  type HookDryRunSkipReason
+}
 
 export {
   AsyncHookRegistry,
@@ -1127,7 +1135,7 @@ export function executeAgentHook(
     }
   }))
 
-  return Effect.promise(async (): Promise<HookExecutionResult> => {
+  return Effect.gen(function* () {
     const signal = combineSignals(timeoutMs, context.signal)
     const messages: Array<Record<string, unknown>> = [
       { role: "system", content: AGENT_HOOK_SYSTEM_PROMPT },
@@ -1139,117 +1147,125 @@ export function executeAgentHook(
     let turnsUsed = 0
     let toolCallsUsed = 0
 
-    try {
-      for (let turn = 0; turn < maxTurns; turn += 1) {
-        turnsUsed += 1
-        const isLastTurn = turn === maxTurns - 1
-        const bodyObj: Record<string, unknown> = {
-          model,
-          temperature: 0,
-          max_tokens: 768,
-          stream: false,
-          messages,
-          ...(wireTools.length > 0 && !isLastTurn ? { tools: wireTools } : { response_format: { type: "json_object" } })
-        }
-        const res = await fetchImpl(url, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(bodyObj),
-          signal
-        })
-        if (!res.ok) {
-          return makeFailureResult(
-            hook,
-            hookName,
-            Date.now() - startedAt,
-            `Agent hook '${hookName}' local LLM call failed with HTTP ${res.status}.`
-          )
-        }
-        const rawBody = await res.text()
-        const { text, toolCalls } = parseAgentLlmResponse(rawBody)
-
-        if (toolCalls.length > 0 && !isLastTurn) {
-          messages.push({
-            role: "assistant",
-            content: text || null,
-            tool_calls: toolCalls.map((tc) => ({
-              id: tc.id,
-              type: "function",
-              function: { name: tc.name, arguments: tc.arguments }
-            }))
+    for (let turn = 0; turn < maxTurns; turn += 1) {
+      turnsUsed += 1
+      const isLastTurn = turn === maxTurns - 1
+      const bodyObj: Record<string, unknown> = {
+        model,
+        temperature: 0,
+        max_tokens: 768,
+        stream: false,
+        messages,
+        ...(wireTools.length > 0 && !isLastTurn
+          ? { tools: wireTools }
+          : { response_format: { type: "json_object" } })
+      }
+      const fetchStep = yield* Effect.tryPromise({
+        try: async () => {
+          const res = await fetchImpl(url, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(bodyObj),
+            signal
           })
-          for (const tc of toolCalls) {
-            toolCallsUsed += 1
-            const tool = toolByName.get(tc.name)
-            if (!tool) {
-              messages.push({
-                role: "tool",
-                tool_call_id: tc.id,
-                content: `Tool '${tc.name}' is not permitted in this scoped agent hook.`
-              })
-              continue
-            }
-            const toolOut = await Effect.runPromise(
-              tool.executeRaw(tc.arguments, {
-                cwd: context.cwd,
-                sessionId: payload.sessionId,
-                agentId: payload.agentId ?? "hook-agent",
-                signal
-              })
-            )
+          return { ok: res.ok, status: res.status, rawBody: res.ok ? await res.text() : "" }
+        },
+        catch: (err) => (err instanceof Error ? err.message : String(err))
+      }).pipe(
+        Effect.match({
+          onSuccess: (v) => ({ ok: true as const, value: v }),
+          onFailure: (error) => ({ ok: false as const, error })
+        })
+      )
+      if (!fetchStep.ok) {
+        return makeFailureResult(
+          hook,
+          hookName,
+          Date.now() - startedAt,
+          `Agent hook '${hookName}' failed: ${fetchStep.error}`
+        )
+      }
+      if (!fetchStep.value.ok) {
+        return makeFailureResult(
+          hook,
+          hookName,
+          Date.now() - startedAt,
+          `Agent hook '${hookName}' local LLM call failed with HTTP ${fetchStep.value.status}.`
+        )
+      }
+      const { text, toolCalls } = parseAgentLlmResponse(fetchStep.value.rawBody)
+
+      if (toolCalls.length > 0 && !isLastTurn) {
+        messages.push({
+          role: "assistant",
+          content: text || null,
+          tool_calls: toolCalls.map((tc) => ({
+            id: tc.id,
+            type: "function",
+            function: { name: tc.name, arguments: tc.arguments }
+          }))
+        })
+        for (const tc of toolCalls) {
+          toolCallsUsed += 1
+          const tool = toolByName.get(tc.name)
+          if (!tool) {
             messages.push({
               role: "tool",
               tool_call_id: tc.id,
-              content: toolOut.content.slice(0, 4_000)
+              content: `Tool '${tc.name}' is not permitted in this scoped agent hook.`
             })
+            continue
           }
-          continue
+          const toolOut = yield* tool.executeRaw(tc.arguments, {
+            cwd: context.cwd,
+            sessionId: payload.sessionId,
+            agentId: payload.agentId ?? "hook-agent",
+            signal
+          })
+          messages.push({
+            role: "tool",
+            tool_call_id: tc.id,
+            content: toolOut.content.slice(0, 4_000)
+          })
         }
-
-        const parsed = parseHookOutputJson(text)
-        if (!parsed.ok) {
-          return makeFailureResult(hook, hookName, Date.now() - startedAt, parsed.error)
-        }
-        const out = parsed.output
-        return {
-          hookName,
-          event: hook.event,
-          backend: "agent",
-          ok: true,
-          durationMs: Date.now() - startedAt,
-          turnsUsed,
-          toolCallsUsed,
-          ...(out.decision !== undefined ? { decision: out.decision } : {}),
-          ...(out.reason !== undefined ? { reason: out.reason } : {}),
-          ...(out.additionalContext !== undefined
-            ? { additionalContext: out.additionalContext }
-            : {}),
-          ...(parsed.systemMessage !== undefined
-            ? { systemMessage: parsed.systemMessage }
-            : {}),
-          ...(out.updatedInput !== undefined ? { updatedInput: out.updatedInput } : {}),
-          ...(out.updatedToolOutput !== undefined
-            ? { updatedToolOutput: out.updatedToolOutput }
-            : {}),
-          ...(out.continue !== undefined ? { continue: out.continue } : {})
-        }
+        continue
       }
 
-      return makeFailureResult(
-        hook,
+      const parsed = parseHookOutputJson(text)
+      if (!parsed.ok) {
+        return makeFailureResult(hook, hookName, Date.now() - startedAt, parsed.error)
+      }
+      const out = parsed.output
+      return {
         hookName,
-        Date.now() - startedAt,
-        `Agent hook '${hookName}' exhausted maxTurns (${maxTurns}) without a final JSON decision.`
-      )
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      return makeFailureResult(
-        hook,
-        hookName,
-        Date.now() - startedAt,
-        `Agent hook '${hookName}' failed: ${msg}`
-      )
+        event: hook.event,
+        backend: "agent",
+        ok: true,
+        durationMs: Date.now() - startedAt,
+        turnsUsed,
+        toolCallsUsed,
+        ...(out.decision !== undefined ? { decision: out.decision } : {}),
+        ...(out.reason !== undefined ? { reason: out.reason } : {}),
+        ...(out.additionalContext !== undefined
+          ? { additionalContext: out.additionalContext }
+          : {}),
+        ...(parsed.systemMessage !== undefined
+          ? { systemMessage: parsed.systemMessage }
+          : {}),
+        ...(out.updatedInput !== undefined ? { updatedInput: out.updatedInput } : {}),
+        ...(out.updatedToolOutput !== undefined
+          ? { updatedToolOutput: out.updatedToolOutput }
+          : {}),
+        ...(out.continue !== undefined ? { continue: out.continue } : {})
+      }
     }
+
+    return makeFailureResult(
+      hook,
+      hookName,
+      Date.now() - startedAt,
+      `Agent hook '${hookName}' exhausted maxTurns (${maxTurns}) without a final JSON decision.`
+    )
   })
 }
 
@@ -1269,191 +1285,6 @@ export function executeHookDefinition(
     case "agent":
       return executeAgentHook(hook, payload, context, hookIndex)
   }
-}
-
-// ---------------------------------------------------------------------------
-// Dry-Run Preview Helper (`dryRunHooks`) — Zero Side Effects
-// ---------------------------------------------------------------------------
-
-export type HookDryRunSkipReason =
-  | "event_mismatch"
-  | "matcher_mismatch"
-  | "if_condition_mismatch"
-
-export interface HookDryRunEntry {
-  readonly index: number
-  readonly hookName: string
-  readonly event: HookEventName
-  readonly backend: HookBackendType
-  readonly source: HookConfigSource
-  readonly matched: boolean
-  readonly async: boolean
-  readonly wouldBlockOnFailure: boolean
-  readonly timeoutMs: number
-  readonly matcher?: string | undefined
-  readonly skipReason?: HookDryRunSkipReason | undefined
-  readonly targetSummary: string
-  readonly validationError?: string | undefined
-}
-
-export interface HookDryRunReport {
-  readonly event: HookEventName
-  readonly subject?: string | undefined
-  readonly totalHooks: number
-  readonly matchedCount: number
-  readonly syncMatchedCount: number
-  readonly asyncMatchedCount: number
-  readonly invalidMatchedCount: number
-  readonly entries: ReadonlyArray<HookDryRunEntry>
-}
-
-function summarizeHookTarget(hook: HookDefinition): {
-  readonly summary: string
-  readonly validationError?: string | undefined
-} {
-  switch (hook.type) {
-    case "command": {
-      const cmd = hook.command?.trim()
-      if (!cmd) {
-        return { summary: "(missing command)", validationError: "Missing required 'command' field." }
-      }
-      return { summary: cmd.length > 72 ? `${cmd.slice(0, 72)}…` : cmd }
-    }
-    case "http": {
-      const rawUrl = hook.url?.trim()
-      if (!rawUrl) {
-        return { summary: "(missing url)", validationError: "Missing required 'url' field." }
-      }
-      try {
-        const parsed = new URL(rawUrl)
-        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-          return {
-            summary: rawUrl,
-            validationError: `Unsupported protocol '${parsed.protocol}' (only http/https allowed).`
-          }
-        }
-        return { summary: `${parsed.origin}${parsed.pathname}`.slice(0, 72) }
-      } catch {
-        return { summary: rawUrl, validationError: `Malformed URL '${rawUrl}'.` }
-      }
-    }
-    case "prompt": {
-      const p = hook.prompt?.trim()
-      if (!p) {
-        return { summary: "(missing prompt)", validationError: "Missing required 'prompt' field." }
-      }
-      return { summary: p.length > 72 ? `${p.slice(0, 72)}…` : p }
-    }
-    case "agent": {
-      const p = hook.prompt?.trim()
-      if (!p) {
-        return { summary: "(missing prompt)", validationError: "Missing required 'prompt' field." }
-      }
-      const turns = clampAgentHookMaxTurns(hook.maxTurns)
-      const snippet = p.length > 56 ? `${p.slice(0, 56)}…` : p
-      return { summary: `[maxTurns=${turns}] ${snippet}` }
-    }
-  }
-}
-
-/**
- * Pure dry-run evaluator for hook testing and TUI/CLI previews.
- * Evaluates event, matcher, `if` condition, async mode, and config validity
- * WITHOUT spawning commands, sending HTTP webhooks, or invoking local models.
- */
-export function dryRunHooks(
-  hooks: ReadonlyArray<HookDefinition>,
-  payload: HookEventPayload
-): HookDryRunReport {
-  const subject = extractSubjectForEvent(payload)
-  const entries: Array<HookDryRunEntry> = []
-  let matchedCount = 0
-  let syncMatchedCount = 0
-  let asyncMatchedCount = 0
-  let invalidMatchedCount = 0
-
-  for (let i = 0; i < hooks.length; i += 1) {
-    const hook = hooks[i]!
-    const hookName = getHookDisplayName(hook, i)
-    const isAsync = hook.async === true
-    const timeoutMs =
-      hook.type === "agent"
-        ? clampAgentHookTimeoutMs(hook.timeoutMs)
-        : clampHookTimeoutMs(hook.timeoutMs)
-    const { summary: targetSummary, validationError } = summarizeHookTarget(hook)
-
-    let skipReason: HookDryRunSkipReason | undefined
-    if (hook.event !== payload.event) {
-      skipReason = "event_mismatch"
-    } else if (
-      hook.matcher !== undefined &&
-      hook.matcher.trim().length > 0 &&
-      hook.matcher.trim() !== "*" &&
-      !matchHookSubject(hook.matcher, subject)
-    ) {
-      skipReason = "matcher_mismatch"
-    } else if (hook.if !== undefined && !matchHookIfCondition(hook.if, payload)) {
-      skipReason = "if_condition_mismatch"
-    }
-
-    const matched = skipReason === undefined
-    if (matched) {
-      matchedCount += 1
-      if (isAsync) {
-        asyncMatchedCount += 1
-      } else {
-        syncMatchedCount += 1
-      }
-      if (validationError !== undefined) {
-        invalidMatchedCount += 1
-      }
-    }
-
-    entries.push({
-      index: i,
-      hookName,
-      event: hook.event,
-      backend: hook.type,
-      source: hook.source ?? "session",
-      matched,
-      async: isAsync,
-      wouldBlockOnFailure: hook.onFailure === "block",
-      timeoutMs,
-      ...(hook.matcher !== undefined ? { matcher: hook.matcher } : {}),
-      ...(skipReason !== undefined ? { skipReason } : {}),
-      targetSummary,
-      ...(validationError !== undefined ? { validationError } : {})
-    })
-  }
-
-  return {
-    event: payload.event,
-    ...(subject !== undefined ? { subject } : {}),
-    totalHooks: hooks.length,
-    matchedCount,
-    syncMatchedCount,
-    asyncMatchedCount,
-    invalidMatchedCount,
-    entries
-  }
-}
-
-export function formatHookDryRunReport(report: HookDryRunReport): string {
-  const lines: Array<string> = [
-    `Hook dry-run for ${report.event}${report.subject ? ` (subject: ${report.subject})` : ""}: ${report.matchedCount}/${report.totalHooks} matched (${report.syncMatchedCount} sync, ${report.asyncMatchedCount} async)`
-  ]
-  for (const entry of report.entries) {
-    const status = entry.matched
-      ? entry.validationError
-        ? "MATCH [INVALID]"
-        : entry.async
-          ? "MATCH [async]"
-          : "MATCH [sync]"
-      : `SKIP (${entry.skipReason})`
-    const detail = entry.validationError ? ` — ${entry.validationError}` : ` — ${entry.targetSummary}`
-    lines.push(`  • ${status} ${entry.hookName} [${entry.backend}/${entry.source}]${detail}`)
-  }
-  return lines.join("\n")
 }
 
 // ---------------------------------------------------------------------------
@@ -1851,23 +1682,22 @@ export class HookRunner {
 
     const self = this
     return Effect.gen(function* () {
+      const ctx = yield* Effect.context<never>()
       // Spawn async hooks non-blockingly first so they run immediately in background
       const asyncHandles: Array<AsyncHookHandle> = []
       for (const { hook, index } of asyncMatched) {
         const hookName = getHookDisplayName(hook, index)
-        const handle = self.asyncRegistry.start({
+        const handle = self.asyncRegistry.startEffect(ctx, {
           hookName,
           event: hook.event,
           backend: hook.type,
           callerSignal: overrides.signal,
-          execute: (signal) =>
-            Effect.runPromise(
-              executeHookDefinition(
-                hook,
-                payload,
-                { ...runtimeContext, signal },
-                index
-              )
+          executeEffect: (signal) =>
+            executeHookDefinition(
+              hook,
+              payload,
+              { ...runtimeContext, signal },
+              index
             )
         })
         if (!self.ownsAsyncRegistry) {

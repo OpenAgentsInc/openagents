@@ -1,11 +1,10 @@
 /**
- * Layer 8 — Thin-Client RPC & SSE Attacher (`PsionicDaemonClient`) + CLI subcommand helpers,
- * backed directly by `@openagentsinc/agent/client` (`PsionicClient` + `ServerConnection.resolve`,
- * `Wave 4A` / `#14808`).
- *
- * Zero raw `node:http` client code.
+ * Thin-Client RPC & SSE Attacher (`PsionicDaemonClient`) + CLI `daemon|ps|attach|logs|stop|respawn|rm`
+ * subcommand handlers over `@openagentsinc/agent/client` (`PsionicClient`).
  */
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import {
@@ -14,6 +13,7 @@ import {
   type PsionicClientShape
 } from "@openagentsinc/agent/client/index.ts"
 import { PSIONIC_DIRECTORY_HEADER } from "@openagentsinc/agent/protocol/index.ts"
+import { waitForStdinClose } from "@openagentsinc/agent/server/index.ts"
 import {
   SkillsChangedNotificationSchema,
   SkillsConfigWriteResponseSchema,
@@ -48,6 +48,9 @@ import {
   type SendDaemonPromptInput,
   type SendDaemonPromptResponse
 } from "./types.ts"
+
+const runBoundary = Effect.runPromiseWith(Context.empty())
+const forkBoundary = Effect.runForkWith(Context.empty())
 
 export interface PsionicDaemonClientOptions {
   readonly url: string
@@ -100,7 +103,7 @@ function toDaemonClientError(error: PsionicClientError): DaemonClientError {
 }
 
 async function runClientEffect<A>(effect: Effect.Effect<A, PsionicClientError>): Promise<A> {
-  const outcome = await Effect.runPromise(
+  const outcome = await runBoundary(
     effect.pipe(
       Effect.match({
         onSuccess: (value) => ({ ok: true as const, value }),
@@ -209,7 +212,7 @@ export class PsionicDaemonClient {
     decision: ToolApprovalDecision,
     source?: string
   ): Promise<RespondApprovalResponse> {
-    const settled = await Effect.runPromise(
+    const settled = await runBoundary(
       this.inner
         .settleApproval(sessionId, approvalId, {
           decision,
@@ -551,7 +554,7 @@ export class PsionicDaemonClient {
       finish()
     } else {
       options.signal?.addEventListener("abort", disconnect, { once: true })
-      void Effect.runPromise(
+      const fiber = forkBoundary(
         this.inner
           .followSessionLog(sessionId, {
             afterSeq: options.sinceSeq ?? 0,
@@ -573,17 +576,14 @@ export class PsionicDaemonClient {
             )
           )
       )
-        .then(() => finish())
-        .catch((err) => {
-          if (abortCtrl.signal.aborted) {
-            finish()
-          } else {
-            finish(err instanceof Error ? err : new Error(String(err)))
-          }
-        })
-        .finally(() => {
-          options.signal?.removeEventListener("abort", disconnect)
-        })
+      fiber.addObserver((exit) => {
+        options.signal?.removeEventListener("abort", disconnect)
+        if (Exit.isSuccess(exit) || abortCtrl.signal.aborted) {
+          finish()
+        } else {
+          finish(new Error("Daemon SSE attach stream terminated unexpectedly"))
+        }
+      })
     }
 
     const iterator: AsyncIterator<DaemonSessionEvent> = {
@@ -667,9 +667,8 @@ export async function runDaemonCliCommand(options: {
     const state = await server.start()
     if (options.stdinLease) {
       process.stdout.write(`${JSON.stringify({ url: state.url, token: state.token })}\n`)
-      const { waitForStdinClose } = await import("@openagentsinc/agent/server/index.ts")
       await Promise.race([
-        Effect.runPromise(waitForStdinClose()),
+        runBoundary(waitForStdinClose()),
         server.waitForShutdown()
       ])
       await server.stop()

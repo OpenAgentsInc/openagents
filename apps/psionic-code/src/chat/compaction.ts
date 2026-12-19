@@ -856,26 +856,9 @@ export class CompactionCircuitBreaker {
   }
 }
 
-export function resolveModelContextWindowTokens(endpoint: {
-  readonly model: string
-  readonly provider: string
-  readonly contextLimit?: number | undefined
-}): number {
-  if (
-    endpoint.contextLimit !== undefined &&
-    Number.isFinite(endpoint.contextLimit) &&
-    endpoint.contextLimit >= 2_048
-  ) {
-    return endpoint.contextLimit
-  }
-  const low = `${endpoint.provider} ${endpoint.model}`.toLowerCase()
-  if (low.includes("deepseek-v4")) return 1_000_000
-  if (low.includes("gemini")) return 200_000
-  if (low.includes("claude") || low.includes("anthropic")) return 200_000
-  if (low.includes("gpt-5") || low.includes("gpt-4")) return 128_000
-  if (low.includes("pq4a") || low.includes("qwen")) return 65_536
-  return 128_000
-}
+import { resolveModelContextWindowTokens } from "../contracts/sessionView.ts"
+
+export { resolveModelContextWindowTokens }
 
 const CONTEXT_OVERFLOW_MESSAGE_RE =
   /prompt is too long|prompt exceeds|exceeds\s+max_(?:ctx|seq)|\bmax_ctx\b|\bmax_seq\b|max_model_len|sequence length|max(?:imum)?\s+seq(?:uence)?|context length|maximum context|too many tokens|exceeds.*(?:context|sequence|token|window|limit)|context_length_exceeded|kv\s*cache.*(?:full|overflow|exceeded)|input.*too long/i

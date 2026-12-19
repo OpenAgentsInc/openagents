@@ -139,7 +139,7 @@ describe("CLI import boundaries (`bun build --metafile`)", () => {
       "src/modes/doctorCli.ts",
       "src/modes/acp.ts",
       "src/modes/mcpServer.ts",
-      "src/daemon/client.ts"
+      "src/server/client.ts"
     ]) {
       const inputs = await bundleInputs(nonTuiEntry)
       expect(inputs).not.toContain("apps/psionic-code/src/tui/chatApp.ts")
@@ -159,6 +159,7 @@ describe("CLI import boundaries (`bun build --metafile`)", () => {
       "./modes/",
       "./chat/",
       "./daemon/",
+      "./server/",
       "./mcp/",
       "./remote/"
     ]) {
@@ -166,6 +167,73 @@ describe("CLI import boundaries (`bun build --metafile`)", () => {
         staticValueImports.some((line) => line.includes(forbidden)),
         `src/cli.ts must not statically import ${forbidden}`
       ).toBe(false)
+    }
+  })
+
+  it("enforces #14899 thin-client boundaries: retired src/daemon deleted, acp <= 350 LOC, zero engine imports in src/tui/** or acp/headless, and zero interior Effect.runPromise escapes", async () => {
+    expect(fs.existsSync(path.join(APP_DIR, "src/daemon"))).toBe(false)
+
+    const acpPath = path.join(APP_DIR, "src/modes/acp.ts")
+    const acpSource = fs.readFileSync(acpPath, "utf8")
+    const acpLines = acpSource.split(/\r?\n/).length
+    expect(acpLines).toBeLessThanOrEqual(350)
+    expect(acpSource).not.toMatch(/from\s+["']\.\.\/(chat|daemon|server)\//)
+    expect(acpSource).not.toContain("@openagentsinc/agent/psionic-engine")
+
+    const acpBundle = await bundleInputs("src/modes/acp.ts")
+    expect(
+      acpBundle.filter((f) => f.includes("apps/psionic-code/src/chat/")),
+      "src/modes/acp.ts must not bundle any src/chat/* module"
+    ).toEqual([])
+
+    const headlessSource = fs.readFileSync(path.join(APP_DIR, "src/modes/headless.ts"), "utf8")
+    expect(headlessSource).not.toMatch(/from\s+["']\.\.\/(chat|daemon|hooks)\//)
+    expect(headlessSource).not.toContain("new ChatSession")
+
+    const runnerSource = fs.readFileSync(path.join(APP_DIR, "src/remote/runner.ts"), "utf8")
+    expect(runnerSource).not.toContain("new ChatSession")
+
+    const walkTsFiles = (dir: string): Array<string> => {
+      const out: Array<string> = []
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) out.push(...walkTsFiles(full))
+        else if (entry.isFile() && entry.name.endsWith(".ts")) out.push(full)
+      }
+      return out
+    }
+
+    const forbiddenTuiEngineImportRe =
+      /(?:from|import\s*\()\s*["'](?:\.\.\/(?:\.\.\/)?(?:chat\/(?:session|turnLoop|turnToolExecutor|streamingToolExecutor|compaction|speculativeCompaction|turnSnapshots|subagent|localPsionic)|runtime\/taskRuntime|hooks\/runner|server\/|daemon\/)|@openagentsinc\/agent\/psionic-engine)/
+
+    for (const tuiFile of walkTsFiles(path.join(APP_DIR, "src/tui"))) {
+      const rel = path.relative(APP_DIR, tuiFile).replaceAll(path.sep, "/")
+      const src = fs.readFileSync(tuiFile, "utf8")
+      expect(forbiddenTuiEngineImportRe.test(src), `${rel} must not import engine internals`).toBe(false)
+      expect(src.includes("new ChatSession"), `${rel} must not instantiate ChatSession`).toBe(false)
+    }
+
+    const tuiBundle = await bundleInputs("src/tui/chatApp.ts")
+    expect(tuiBundle).not.toContain("apps/psionic-code/src/chat/session.ts")
+    expect(tuiBundle).not.toContain("apps/psionic-code/src/chat/turnLoop.ts")
+    expect(tuiBundle).not.toContain("apps/psionic-code/src/chat/turnToolExecutor.ts")
+
+    // Zero raw `Effect.runPromise(` calls across core chat, TUI, hooks, server, ACP, headless, and remote runner
+    for (const dirRel of ["src/chat", "src/tui", "src/hooks", "src/server"]) {
+      for (const file of walkTsFiles(path.join(APP_DIR, dirRel))) {
+        const rel = path.relative(APP_DIR, file).replaceAll(path.sep, "/")
+        const src = fs.readFileSync(file, "utf8")
+        expect(/\bEffect\.runPromise\s*\(/.test(src), `${rel} contains raw Effect.runPromise(`).toBe(false)
+      }
+    }
+    for (const fileRel of [
+      "src/modes/acp.ts",
+      "src/modes/headless.ts",
+      "src/modes/headlessSupport.ts",
+      "src/remote/runner.ts"
+    ]) {
+      const src = fs.readFileSync(path.join(APP_DIR, fileRel), "utf8")
+      expect(/\bEffect\.runPromise\s*\(/.test(src), `${fileRel} contains raw Effect.runPromise(`).toBe(false)
     }
   })
 })

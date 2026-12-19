@@ -38,25 +38,6 @@ export const DEFAULT_CLOUD_MIN_SUMMARY_GAP_MS = 3_000
 export const DEFAULT_LOCAL_MIN_SUMMARY_GAP_MS = 4_500
 export const DEFAULT_INITIAL_SUMMARY_DELAY_MS = 1_500
 
-const TRAILING_GLUE_WORDS = new Set([
-  "a",
-  "an",
-  "and",
-  "as",
-  "at",
-  "by",
-  "for",
-  "from",
-  "in",
-  "into",
-  "of",
-  "on",
-  "or",
-  "the",
-  "to",
-  "with"
-])
-
 const OpenAiSummaryResponseJson = Schema.fromJsonString(
   Schema.Struct({
     choices: Schema.optionalKey(
@@ -111,41 +92,8 @@ export function countSummaryWords(text: string): number {
   return cleaned.split(/\s+/).length
 }
 
-/**
- * Condense a subagent's task description (or fallback prompt) into a persistent
- * `<= 5`-word explanation of why the subagent was created.
- */
-export function condensePurposeSummary(
-  description: string,
-  prompt?: string,
-  maxWords: number = MAX_PURPOSE_WORDS
-): string {
-  const primary = cleanSingleLine(description)
-    .replace(/^(?:please\s+|can you\s+)/i, "")
-    .trim()
-  const source =
-    primary.length > 0
-      ? primary
-      : cleanSingleLine((prompt ?? "").split(/[.!?\n]/)[0] ?? "")
-          .replace(/^(?:please\s+|can you\s+)/i, "")
-          .trim()
-  if (source.length === 0) {
-    return "Delegated subtask"
-  }
-
-  const words = source.split(/\s+/).filter((w) => w.length > 0)
-  if (words.length <= maxWords) {
-    return words.join(" ")
-  }
-
-  const sliced = words.slice(0, maxWords)
-  while (sliced.length > 3) {
-    const tail = sliced[sliced.length - 1]?.toLowerCase().replace(/[^a-z]/g, "") ?? ""
-    if (!TRAILING_GLUE_WORDS.has(tail)) break
-    sliced.pop()
-  }
-  return sliced.join(" ").replace(/[,;:\-]+$/, "").trim()
-}
+import { condensePurposeSummary } from "../contracts/sessionView.ts"
+export { condensePurposeSummary }
 
 export function needsPurposeRefinement(description: string): boolean {
   const words = countSummaryWords(description)

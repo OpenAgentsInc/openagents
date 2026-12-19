@@ -25,7 +25,7 @@ import {
   type TreeSitterClient
 } from "@opentui/core"
 import type { ChatEndpoint } from "../../chat/provider.ts"
-import type { ChatSession } from "../../chat/session.ts"
+import type { TuiSessionController } from "../../contracts/sessionView.ts"
 import {
   parseSessionFile,
   type LoadedSession,
@@ -323,7 +323,7 @@ export interface SplitFooterControllerOptions {
   readonly refs: StickyFooterRefs
   readonly probes: StickyFooterStateProbes
   readonly getTheme: () => PsionicThemeTokens
-  readonly getSession: () => ChatSession | undefined
+  readonly getSession: () => TuiSessionController | undefined
   readonly getCwd: () => string
   readonly getHomeDir?: (() => string) | undefined
   readonly getGitBranch?: (() => string | undefined) | undefined

@@ -2214,7 +2214,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       if (!existing) {
         return { kind: "output", text: `Unknown background task '${targetId}'.` }
       }
-      void Effect.runPromise(runtime.stopTask(targetId))
+      Effect.runFork(runtime.stopTask(targetId).pipe(Effect.ignore))
       return {
         kind: "output",
         text: `Stopping background task ${existing.id} (${existing.kind}: ${existing.label}).`

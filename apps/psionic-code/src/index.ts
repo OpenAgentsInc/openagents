@@ -4,6 +4,13 @@ export * from "./contracts/ids.ts"
 export * from "./contracts/tool.ts"
 export * from "./contracts/permission.ts"
 export * from "./contracts/command.ts"
+export type {
+  SubagentRecordView,
+  SubagentRegistryView,
+  TaskRuntimeView,
+  TuiSessionController,
+  TurnSnapshotStoreView
+} from "./contracts/sessionView.ts"
 export * from "./agents/customProfiles.ts"
 export * from "./outputStyles/index.ts"
 export * from "./hooks/index.ts"
@@ -67,7 +74,7 @@ export * from "./tools/webSearchTool.ts"
 export * from "./tools/workflowTool.ts"
 export * from "./tools/workspaceTools.ts"
 export * from "./workflows/index.ts"
-export * from "./daemon/index.ts"
+export * from "./server/index.ts"
 export * from "./tui/approvalPanel.ts"
 export * from "./tui/autocomplete.ts"
 export * from "./tui/composerHelpers.ts"

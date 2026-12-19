@@ -16,8 +16,8 @@ import type { PermissionRule } from "../chat/permissions.ts"
 import { ensureCloudPrimaryModelsInCatalog } from "../chat/primaryModelCycle.ts"
 import { readStoredPreferences, type PreferenceTuiScreenMode, type ReasoningEffortProfile } from "../chat/preferences.ts"
 import { withDownloadableLocalModelsForPicker } from "../chat/provider.ts"
-import type { ChatSession } from "../chat/session.ts"
 import { listSavedSessions, loadSavedSession, type LoadedSession, type SavedSessionSummary } from "../chat/transcript.ts"
+import type { TuiSessionController } from "../contracts/sessionView.ts"
 import { HOOK_EVENT_NAMES, type HookConfigSource, type HookDefinition } from "../hooks/schema.ts"
 import type { McpManager } from "../mcp/client.ts"
 import {
@@ -660,7 +660,7 @@ function extractStatusLineCommandFromSetting(raw: unknown): string {
 export interface Wave3ModalDispatcherDeps {
   readonly modalCoordinator: ChatAppModalCoordinator
   readonly effectRunner?: UiEffectRunner | undefined
-  readonly getSession: () => ChatSession | undefined
+  readonly getSession: () => TuiSessionController | undefined
   readonly getMcpManager: () => McpManager
   readonly getKeymapDispatcher: () => KeymapDispatcher
   readonly getCwd: () => string
@@ -1544,7 +1544,7 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
           redraw()
         }
         const { controller, descriptor } = mod.createHooksModalDescriptor({
-          hooks: session?.getHookRunner?.().getSnapshot() ?? [], cwd, sessionId: session?.getSessionId(),
+          hooks: session?.getHookRunner?.()?.getSnapshot() ?? [], cwd, sessionId: session?.getSessionId(),
           onAddHook: (added) => persistAndReload(controller.getState().hooks, added.source),
           onUpdateHook: (_idx, updated) => persistAndReload(controller.getState().hooks, updated.source),
           onDeleteHook: (_idx, removed) => persistAndReload(controller.getState().hooks, removed.source),
@@ -2022,7 +2022,7 @@ export interface OverlayPickerControllerDeps {
   readonly getTheme: () => PsionicThemeTokens
   readonly getThemePreference: () => ThemePreferenceName
   readonly getThemeName: () => string
-  readonly getSession: () => ChatSession | undefined
+  readonly getSession: () => TuiSessionController | undefined
   readonly isTurnActive: () => boolean
   readonly buildConfigSnapshot: () => Parameters<typeof createConfigPickerState>[0]
   readonly onApplyThemeLive: (name: ThemePreferenceName) => void

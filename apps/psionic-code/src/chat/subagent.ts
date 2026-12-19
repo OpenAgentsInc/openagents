@@ -22,7 +22,10 @@ import {
   buildVerifySubagentSystemPrompt,
   isForkChildSession
 } from "@openagentsinc/agent/harness/subagentArchetypes.ts"
+import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
+import * as Fiber from "effect/Fiber"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
@@ -2382,10 +2385,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         const bridgedAbort = new AbortController()
         let promoted = false
         let settled = false
-        let resolvePromotion: ((output: WorkspaceToolOutput) => void) | undefined
-        const promotionPromise = new Promise<WorkspaceToolOutput>((resolve) => {
-          resolvePromotion = resolve
-        })
+        const promotionDeferred = yield* Deferred.make<WorkspaceToolOutput>()
 
         const onParentAbort = (): void => {
           if (!promoted) {
@@ -2418,7 +2418,8 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           }
         }
 
-        const runPromise = Effect.runPromise(
+        const ctxEnv = yield* Effect.context<never>()
+        const runFiber = Effect.runForkWith(ctxEnv)(
           streamIntoSubagentRecord(
             record,
             childPrompt,
@@ -2457,8 +2458,8 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
                   appendOutput(buffered)
                 }
                 progressLogBuffer.length = 0
-                return Effect.promise(() =>
-                  runPromise.then((bgRun) => {
+                return Fiber.join(runFiber).pipe(
+                  Effect.map((bgRun) => {
                     const finalized = finalizeSubagentResult(bgRun)
                     appendOutput(`${finalized.content}\n`)
                     return {
@@ -2471,17 +2472,20 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             })
             record.taskId = bgTask.id
             deps.registry?.notify()
-            resolvePromotion?.({
-              ok: true,
-              preview: `backgrounded (${bgTask.id})`,
-              content: JSON.stringify({
-                taskId: bgTask.id,
-                agentId: subagentId,
-                outputFile: bgTask.outputFile,
-                status: "running",
-                promoted: true
+            Deferred.doneUnsafe(
+              promotionDeferred,
+              Exit.succeed({
+                ok: true,
+                preview: `backgrounded (${bgTask.id})`,
+                content: JSON.stringify({
+                  taskId: bgTask.id,
+                  agentId: subagentId,
+                  outputFile: bgTask.outputFile,
+                  status: "running",
+                  promoted: true
+                })
               })
-            })
+            )
             return {
               taskId: bgTask.id,
               kind: "local_agent",
@@ -2492,11 +2496,11 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           }
         })
 
-        const outcome = yield* Effect.promise(() =>
-          Promise.race([
-            runPromise.then((res) => ({ promoted: false as const, res })),
-            promotionPromise.then((output) => ({ promoted: true as const, output }))
-          ])
+        const outcome = yield* Effect.raceFirst(
+          Fiber.join(runFiber).pipe(Effect.map((res) => ({ promoted: false as const, res }))),
+          Deferred.await(promotionDeferred).pipe(
+            Effect.map((output) => ({ promoted: true as const, output }))
+          )
         )
         settled = true
         unregisterFg()

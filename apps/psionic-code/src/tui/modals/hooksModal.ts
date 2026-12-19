@@ -15,14 +15,12 @@ import {
   type CliRenderer
 } from "@opentui/core"
 import {
-  dryRunHooks,
-  type HookDryRunReport
-} from "../../hooks/runner.ts"
-import {
   HOOK_EVENT_NAMES,
+  dryRunHooks,
   type HookBackendType,
   type HookConfigSource,
   type HookDefinition,
+  type HookDryRunReport,
   type HookEventName,
   type HookEventPayload,
   type HookFailurePolicy

@@ -8,23 +8,28 @@
  */
 import crypto from "node:crypto"
 import path from "node:path"
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
+import { ServerConnection } from "@openagentsinc/agent/client/index.ts"
 import type { AgentPermissionMode } from "../chat/permissions.ts"
 import {
   ChatTurnEvent,
-  resolveChatSelection,
   type ChatEndpoint,
   type ExecutionMode
 } from "../chat/provider.ts"
-import { ChatSession, type ChatSessionOptions } from "../chat/session.ts"
+import type { ChatSession, ChatSessionOptions } from "../chat/session.ts"
 import {
   createIsolatedWorktree,
   finalizeIsolatedWorktree,
   type IsolatedWorktreeFinalizeResult,
   type IsolatedWorktreeHandle
 } from "../chat/worktreeIsolation.ts"
-import { createDefaultWorkspaceTools, type WorkspaceTool } from "../tools/workspaceTools.ts"
+import { makeChatSessionDriver } from "../server/sessionDriver.ts"
+import type { WorkspaceTool } from "../tools/workspaceTools.ts"
+import { PSIONIC_CODE_VERSION } from "../version.ts"
+
+const runRunnerBoundary = Effect.runPromiseWith(Context.empty())
 
 export type RunnerExecutionMode = "worktree" | "same-dir"
 
@@ -205,7 +210,6 @@ export class SelfHostedRunner {
     let seq = 0
     let eventsSent = 0
     let outputText = ""
-    let session: ChatSession | undefined
 
     const sendEvent = async (
       type: RunnerJobEventPayload["type"],
@@ -256,27 +260,13 @@ export class SelfHostedRunner {
         message: `Running job ${job.jobId} in ${effectiveMode} mode at ${executedCwd}`
       })
 
-      session = await this.createSessionForJob(job, executedCwd, effectiveMode)
-      const stream = session.streamTurn(job.prompt, {
-        signal: controller.signal,
-        fetchImpl: this.modelFetchImpl
-      })
-
-      const streamedEvents: Array<ChatTurnEvent> = []
-      await Effect.runPromise(
-        Stream.runForEach(stream, (ev) =>
-          Effect.sync(() => {
-            streamedEvents.push(ev)
-            if (ChatTurnEvent.guards.Delta(ev)) {
-              outputText += ev.text
-            } else if (ChatTurnEvent.guards.Done(ev) && ev.text.length > 0 && outputText.length === 0) {
-              outputText = ev.text
-            }
-          })
-        )
-      )
-
+      const streamedEvents = await this.runJobViaClient(job, executedCwd, effectiveMode, controller.signal)
       for (const ev of streamedEvents) {
+        if (ChatTurnEvent.guards.Delta(ev)) {
+          outputText += ev.text
+        } else if (ChatTurnEvent.guards.Done(ev) && ev.text.length > 0 && outputText.length === 0) {
+          outputText = ev.text
+        }
         await sendEvent("turn_event", { event: ev })
       }
 
@@ -333,11 +323,6 @@ export class SelfHostedRunner {
       if (this.activeAbortController === controller) {
         this.activeAbortController = undefined
       }
-      try {
-        session?.disposeLsp()
-      } catch {
-        // ignore
-      }
     }
   }
 
@@ -383,54 +368,92 @@ export class SelfHostedRunner {
     }
   }
 
-  private async createSessionForJob(
+  private async runJobViaClient(
     job: RunnerWorkUnit,
     cwd: string,
-    mode: RunnerExecutionMode
-  ): Promise<ChatSession> {
-    if (this.sessionFactory) {
-      return await this.sessionFactory({ job, cwd, mode })
-    }
-
-    let endpoint: ChatEndpoint
-    let executionMode: ExecutionMode = job.executionMode ?? "auto"
-    if (job.endpoint) {
-      endpoint = job.endpoint
-    } else if (this.defaultEndpoint) {
-      endpoint = {
-        ...this.defaultEndpoint,
-        ...(job.model ? { model: job.model } : {}),
-        ...(job.baseUrl ? { baseUrl: job.baseUrl } : {})
-      }
-    } else {
-      const selection = await Effect.runPromise(
-        resolveChatSelection({
-          mode: job.executionMode,
-          model: job.model,
-          baseUrl: job.baseUrl
-        })
-      )
-      endpoint = selection.endpoint
-      executionMode = selection.mode
-    }
-
-    const tools = this.defaultTools ? [...this.defaultTools] : createDefaultWorkspaceTools()
+    mode: RunnerExecutionMode,
+    signal: AbortSignal
+  ): Promise<ReadonlyArray<ChatTurnEvent>> {
     const mergedOptions: ChatSessionOptions = {
       ...this.defaultSessionOptions,
       ...(job.permissionMode !== undefined ? { permissionMode: job.permissionMode } : {}),
       ...(mode === "worktree" ? { worktreeRoot: cwd } : {})
     }
+    const driver = makeChatSessionDriver({
+      mode: job.executionMode ?? "auto",
+      model: job.model,
+      baseUrl: job.baseUrl,
+      systemPrompt: job.systemPrompt,
+      permissionMode: job.permissionMode,
+      fetchImpl: this.modelFetchImpl,
+      defaultEndpoint: job.endpoint ?? this.defaultEndpoint,
+      defaultSessionOptions: mergedOptions,
+      defaultTools: this.defaultTools,
+      sessionFactory: this.sessionFactory
+        ? ({ cwd: sessionCwd }) => this.sessionFactory!({ job, cwd: sessionCwd, mode })
+        : undefined
+    })
 
-    return new ChatSession(
-      endpoint,
-      job.systemPrompt,
-      [],
-      executionMode,
-      undefined,
-      tools,
-      cwd,
-      undefined,
-      mergedOptions
+    return runRunnerBoundary(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const resolved = yield* ServerConnection.resolve({
+            autostart: false,
+            standalone: true,
+            directory: cwd,
+            version: PSIONIC_CODE_VERSION,
+            serverOptions: { driver }
+          })
+          const client = resolved.client
+          const created = yield* client.createSession({
+            sessionID: `runner_${job.jobId}`,
+            cwd,
+            model: job.model ?? job.endpoint?.model,
+            baseUrl: job.baseUrl ?? job.endpoint?.baseUrl,
+            systemPrompt: job.systemPrompt,
+            permissionMode: job.permissionMode
+          })
+          const logAbort = new AbortController()
+          const onExtAbort = (): void => {
+            logAbort.abort()
+            Effect.runFork(client.abort(created.id, { reason: "user", stopSession: false }).pipe(Effect.ignore))
+          }
+          signal.addEventListener("abort", onExtAbort, { once: true })
+
+          const events: Array<ChatTurnEvent> = []
+          let turnError: string | undefined
+          yield* client.prompt(created.id, { prompt: job.prompt })
+          yield* client
+            .followSessionLog(created.id, {
+              afterSeq: created.latestSeq,
+              follow: true,
+              signal: logAbort.signal
+            })
+            .pipe(
+              Stream.runForEach((entry) =>
+                Effect.sync(() => {
+                  if (entry.type === "turn_event" && entry.event !== undefined) {
+                    events.push(entry.event as ChatTurnEvent)
+                  } else if (entry.type === "turn_error") {
+                    turnError = entry.error ?? "Runner job turn failed"
+                    logAbort.abort()
+                  } else if (entry.type === "turn_aborted" || entry.type === "turn_complete") {
+                    logAbort.abort()
+                  }
+                })
+              ),
+              Effect.ensuring(
+                Effect.sync(() => {
+                  signal.removeEventListener("abort", onExtAbort)
+                }).pipe(Effect.andThen(client.removeSession(created.id).pipe(Effect.ignore)))
+              )
+            )
+          if (turnError) {
+            return yield* Effect.die(new Error(turnError))
+          }
+          return events
+        })
+      )
     )
   }
 

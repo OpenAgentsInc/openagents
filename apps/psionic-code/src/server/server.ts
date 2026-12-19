@@ -1,17 +1,16 @@
 /**
- * Layer 8 — Managed Background Daemon Server (`PsionicDaemonServer`), now a thin
- * Effect v4 adapter over `@openagentsinc/agent/server` (`ServerProcess.start` +
- * `SessionHost` + `EventFeed` + `0o600` `service.json`, `Wave 4A` / `#14808`).
- *
- * Zero raw `node:http` server code.
+ * Managed Background Server (`PsionicDaemonServer`) over `@openagentsinc/agent/server`
+ * (`ServerProcess.start` + `SessionHost` + `EventFeed` + `0o600` `service.json`).
  */
 import os from "node:os"
 import path from "node:path"
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
+import * as Stream from "effect/Stream"
 import {
   SkillsConfigWriteRequestSchema,
   SkillsExtraRootsSetRequestSchema,
@@ -32,10 +31,10 @@ import {
   type StartedServerProcess
 } from "@openagentsinc/agent/server/index.ts"
 import { PSIONIC_DIRECTORY_HEADER, type SessionLogEntry, type SessionSummaryInfo } from "@openagentsinc/agent/protocol/index.ts"
-import { acquireLocalPsionicParentBinding } from "../chat/localPsionic.ts"
 import type { AgentPermissionMode, ToolApprovalRequest } from "../chat/permissions.ts"
 import type { ChatEndpoint, ChatTurnEvent } from "../chat/provider.ts"
 import type { ChatSessionOptions } from "../chat/session.ts"
+import { acquireLocalPsionicParentBinding } from "../runtime/parentBinding.ts"
 import { getCuratedBundledSkills, type DiscoveredSkillEntry } from "../skills/discovery.ts"
 import type { WorkspaceTool } from "../tools/workspaceTools.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
@@ -68,6 +67,8 @@ import {
 } from "./types.ts"
 
 export type { DaemonSessionFactory, DaemonSessionFactoryContext }
+
+const runBoundary = Effect.runPromiseWith(Context.empty())
 
 export interface PsionicDaemonServerOptions {
   readonly daemonDir?: string | undefined
@@ -151,6 +152,9 @@ export function toManagedSessionInfo(summary: SessionSummaryInfo): ManagedSessio
     oldestBufferedSeq: summary.oldestBufferedSeq,
     bufferedEventCount: summary.bufferedEventCount,
     subscriberCount: summary.subscriberCount,
+    hasForegroundTask: summary.hasForegroundTask,
+    runningBackgroundBashCount: summary.runningBackgroundBashCount,
+    runningTaskCount: summary.runningTaskCount,
     pendingApprovals: summary.pendingApprovals.map(
       (p): DaemonPendingApproval => ({
         approvalId: p.approvalID,
@@ -284,10 +288,10 @@ export class PsionicDaemonServer {
     return this.started !== undefined
   }
 
-  async start(): Promise<DaemonStateFile> {
+  start(): Promise<DaemonStateFile> {
     if (this.started) {
       const reg = this.started.registration
-      return {
+      return Promise.resolve({
         schemaVersion: DAEMON_SCHEMA_VERSION,
         pid: reg.pid,
         host: "127.0.0.1",
@@ -296,91 +300,98 @@ export class PsionicDaemonServer {
         token: reg.token,
         version: reg.version,
         startedAt: reg.startedAt
-      }
+      })
     }
 
-    const scope = Effect.runSync(Scope.make())
-    const releaseBinding = acquireLocalPsionicParentBinding()
-    const defaultCwd = this.options.defaultCwd ?? process.cwd()
-    const skillsRegistry = createSkillsRegistry({
-      defaultCwd,
-      homeDir: this.options.homeDir,
-      configDir: this.options.configDir,
-      adminSkillsDir: this.options.adminSkillsDir,
-      managedSettingsPath: this.options.managedSettingsPath,
-      debounceMs: this.options.skillsDebounceMs,
-      watchFs: this.options.watchSkillsFs,
-      includeBundled: true,
-      bundledSkills: getCuratedBundledSkills()
-    })
-    skillsRegistry.onChanged((ev) => {
-      const daemonEvent: DaemonSkillsChangedEvent = {
-        type: "skills_changed",
-        method: "skills/changed",
-        ...ev
-      }
-      for (const listener of [...this.skillsListeners]) {
-        try {
-          listener(daemonEvent)
-        } catch {
-          // Isolate listener errors
-        }
-      }
-      for (const sub of [...this.skillsSseSubscribers]) {
-        if (sub.canonicalCwdFilter && sub.canonicalCwdFilter !== ev.cwd) continue
-        sub.push(daemonEvent)
-      }
-    })
-    try {
-      const driver = makeChatSessionDriver({
-        homeDir: this.options.homeDir,
-        fetchImpl: this.options.fetchImpl,
-        sessionFactory: this.options.sessionFactory,
-        defaultEndpoint: this.options.defaultEndpoint,
-        defaultSessionOptions: this.options.defaultSessionOptions,
-        defaultTools: this.options.defaultTools
-      })
-      const proc = await Effect.runPromise(
-        ServerProcess.start({
+    const self = this
+    return runBoundary(
+      Effect.gen(function* () {
+        const scope = yield* Scope.make()
+        const releaseBinding = acquireLocalPsionicParentBinding()
+        const defaultCwd = self.options.defaultCwd ?? process.cwd()
+        const skillsRegistry = createSkillsRegistry({
+          defaultCwd,
+          homeDir: self.options.homeDir,
+          configDir: self.options.configDir,
+          adminSkillsDir: self.options.adminSkillsDir,
+          managedSettingsPath: self.options.managedSettingsPath,
+          debounceMs: self.options.skillsDebounceMs,
+          watchFs: self.options.watchSkillsFs,
+          includeBundled: true,
+          bundledSkills: getCuratedBundledSkills()
+        })
+        skillsRegistry.onChanged((ev) => {
+          const daemonEvent: DaemonSkillsChangedEvent = {
+            type: "skills_changed",
+            method: "skills/changed",
+            ...ev
+          }
+          for (const listener of [...self.skillsListeners]) {
+            try {
+              listener(daemonEvent)
+            } catch {
+              // Isolate listener errors
+            }
+          }
+          for (const sub of [...self.skillsSseSubscribers]) {
+            if (sub.canonicalCwdFilter && sub.canonicalCwdFilter !== ev.cwd) continue
+            sub.push(daemonEvent)
+          }
+        })
+        const driver = makeChatSessionDriver({
+          homeDir: self.options.homeDir,
+          fetchImpl: self.options.fetchImpl,
+          sessionFactory: self.options.sessionFactory,
+          defaultEndpoint: self.options.defaultEndpoint,
+          defaultSessionOptions: self.options.defaultSessionOptions,
+          defaultTools: self.options.defaultTools
+        })
+        const proc = yield* ServerProcess.start({
           hostname: "127.0.0.1",
-          port: this.options.port ?? 0,
-          token: this.options.token,
+          port: self.options.port ?? 0,
+          token: self.options.token,
           version: PSIONIC_CODE_VERSION,
-          maxEventBufferSize: this.options.maxEventBufferSize,
-          serviceFile: this.serviceFile,
+          maxEventBufferSize: self.options.maxEventBufferSize,
+          serviceFile: self.serviceFile,
           defaultDirectory: defaultCwd,
           driver,
-          fallbackWebHandler: (req) => this.handleSkillsWebRequest(req, defaultCwd)
-        }).pipe(Scope.provide(scope))
-      )
-      this.scope = scope
-      this.started = proc
-      this.skillsRegistry = skillsRegistry
-      this.releaseParentBinding = releaseBinding
-      return {
-        schemaVersion: DAEMON_SCHEMA_VERSION,
-        pid: proc.registration.pid,
-        host: "127.0.0.1",
-        port: proc.registration.port,
-        url: proc.registration.url,
-        token: proc.registration.token,
-        version: proc.registration.version,
-        startedAt: proc.registration.startedAt
-      }
-    } catch (err) {
-      skillsRegistry.dispose()
-      releaseBinding()
-      await Effect.runPromise(Scope.close(scope, Exit.void))
-      throw err
-    }
+          fallbackWebHandler: (req) => self.handleSkillsWebRequest(req, defaultCwd)
+        }).pipe(
+          Scope.provide(scope),
+          Effect.onError(() =>
+            Effect.sync(() => {
+              skillsRegistry.dispose()
+              releaseBinding()
+            }).pipe(
+              Effect.andThen(Scope.close(scope, Exit.void)),
+              Effect.ignore
+            )
+          )
+        )
+        self.scope = scope
+        self.started = proc
+        self.skillsRegistry = skillsRegistry
+        self.releaseParentBinding = releaseBinding
+        return {
+          schemaVersion: DAEMON_SCHEMA_VERSION,
+          pid: proc.registration.pid,
+          host: "127.0.0.1" as const,
+          port: proc.registration.port,
+          url: proc.registration.url,
+          token: proc.registration.token,
+          version: proc.registration.version,
+          startedAt: proc.registration.startedAt
+        }
+      })
+    )
   }
 
-  async waitForShutdown(): Promise<void> {
-    if (!this.started) return
-    await Effect.runPromise(this.started.awaitShutdown)
+  waitForShutdown(): Promise<void> {
+    if (!this.started) return Promise.resolve()
+    return runBoundary(this.started.awaitShutdown)
   }
 
-  async stop(): Promise<void> {
+  stop(): Promise<void> {
     const proc = this.started
     const scope = this.scope
     const releaseBinding = this.releaseParentBinding
@@ -396,12 +407,12 @@ export class PsionicDaemonServer {
     this.skillsListeners.clear()
     registry?.dispose()
     releaseBinding?.()
-    if (proc) {
-      await Effect.runPromise(proc.stop.pipe(Effect.ignore))
-    }
-    if (scope) {
-      await Effect.runPromise(Scope.close(scope, Exit.void).pipe(Effect.ignore))
-    }
+    return runBoundary(
+      Effect.gen(function* () {
+        if (proc) yield* proc.stop.pipe(Effect.ignore)
+        if (scope) yield* Scope.close(scope, Exit.void).pipe(Effect.ignore)
+      })
+    )
   }
 
   onSkillsChanged(listener: (event: DaemonSkillsChangedEvent) => void): () => void {
@@ -591,53 +602,54 @@ export class PsionicDaemonServer {
     return null
   }
 
-  async createSession(input: CreateManagedSessionInput = {}): Promise<ManagedSessionInfo> {
-    if (!this.started) throw new Error("PsionicDaemonServer is not running.")
-    const summary = await Effect.runPromise(
-      this.started.handle.host.createSession(
-        {
-          sessionID: input.sessionId,
-          cwd: input.cwd,
-          model: input.model ?? input.endpoint?.model,
-          baseUrl: input.baseUrl ?? input.endpoint?.baseUrl,
-          systemPrompt: input.systemPrompt,
-          permissionMode: input.permissionMode,
-          maxEventBufferSize: input.maxEventBufferSize
-        },
-        input.cwd
-      )
+  createSession(input: CreateManagedSessionInput = {}): Promise<ManagedSessionInfo> {
+    if (!this.started) return Promise.reject(new Error("PsionicDaemonServer is not running."))
+    return runBoundary(
+      this.started.handle.host
+        .createSession(
+          {
+            sessionID: input.sessionId,
+            cwd: input.cwd,
+            model: input.model ?? input.endpoint?.model,
+            baseUrl: input.baseUrl ?? input.endpoint?.baseUrl,
+            systemPrompt: input.systemPrompt,
+            permissionMode: input.permissionMode,
+            maxEventBufferSize: input.maxEventBufferSize
+          },
+          input.cwd
+        )
+        .pipe(Effect.map(toManagedSessionInfo))
     )
-    return toManagedSessionInfo(summary)
   }
 
-  async sendPrompt(
-    sessionId: string,
-    input: SendDaemonPromptInput
-  ): Promise<SendDaemonPromptResponse> {
-    if (!this.started) throw new Error("PsionicDaemonServer is not running.")
-    const res = await Effect.runPromise(
-      this.started.handle.host.promptSession(sessionId, {
-        prompt: input.prompt,
-        images: input.images,
-        wait: input.wait
-      })
+  sendPrompt(sessionId: string, input: SendDaemonPromptInput): Promise<SendDaemonPromptResponse> {
+    if (!this.started) return Promise.reject(new Error("PsionicDaemonServer is not running."))
+    return runBoundary(
+      this.started.handle.host
+        .promptSession(sessionId, {
+          prompt: input.prompt,
+          images: input.images,
+          wait: input.wait
+        })
+        .pipe(
+          Effect.map((res) => ({
+            accepted: true as const,
+            sessionId: res.sessionID,
+            turnNumber: res.turnNumber,
+            startSeq: res.startSeq,
+            status: res.status
+          }))
+        )
     )
-    return {
-      accepted: true,
-      sessionId: res.sessionID,
-      turnNumber: res.turnNumber,
-      startSeq: res.startSeq,
-      status: res.status
-    }
   }
 
-  async respondApproval(
+  respondApproval(
     sessionId: string,
     approvalId: string,
     input: RespondApprovalInput
   ): Promise<RespondApprovalResponse> {
-    if (!this.started) throw new Error("PsionicDaemonServer is not running.")
-    const res = await Effect.runPromise(
+    if (!this.started) return Promise.reject(new Error("PsionicDaemonServer is not running."))
+    return runBoundary(
       this.started.handle.host
         .settleApproval(sessionId, approvalId, {
           decision: input.decision,
@@ -660,46 +672,41 @@ export class PsionicDaemonServer {
           })
         )
     )
-    return res
   }
 
-  async getSessionLogs(
+  getSessionLogs(
     sessionId: string,
     options: { readonly sinceSeq?: number | undefined; readonly limit?: number | undefined } = {}
   ): Promise<DaemonLogsResponse> {
-    if (!this.started) throw new Error("PsionicDaemonServer is not running.")
+    if (!this.started) return Promise.reject(new Error("PsionicDaemonServer is not running."))
     const host = this.started.handle.host
-    const summary = await Effect.runPromise(host.getSession(sessionId))
-    const entries = await Effect.runPromise(
+    return runBoundary(
       Effect.scoped(
         Effect.gen(function* () {
+          const summary = yield* host.getSession(sessionId)
           const stream = yield* host.followSessionLog(sessionId, {
             after: options.sinceSeq ?? 0,
             follow: false,
             limit: options.limit
           })
-          const out: Array<DaemonSessionEvent> = []
-          for (const item of yield* Effect.promise(async () => {
-            const { runCollect } = await import("effect/Stream")
-            return Effect.runPromise(runCollect(stream))
-          })) {
-            out.push(toDaemonSessionEvent(item))
+          const collected = yield* Stream.runCollect(stream)
+          return {
+            sessionId,
+            latestSeq: summary.latestSeq,
+            oldestBufferedSeq: summary.oldestBufferedSeq,
+            events: Array.from(collected, toDaemonSessionEvent)
           }
-          return out
         })
       )
     )
-    return {
-      sessionId,
-      latestSeq: summary.latestSeq,
-      oldestBufferedSeq: summary.oldestBufferedSeq,
-      events: entries
-    }
   }
 
-  async removeSession(sessionId: string): Promise<RemoveSessionResponse> {
-    if (!this.started) throw new Error("PsionicDaemonServer is not running.")
-    const res = await Effect.runPromise(this.started.handle.host.removeSession(sessionId))
-    return { removed: true, sessionId: res.sessionID }
+  removeSession(sessionId: string): Promise<RemoveSessionResponse> {
+    if (!this.started) return Promise.reject(new Error("PsionicDaemonServer is not running."))
+    return runBoundary(
+      this.started.handle.host
+        .removeSession(sessionId)
+        .pipe(Effect.map((res) => ({ removed: true as const, sessionId: res.sessionID })))
+    )
   }
 }

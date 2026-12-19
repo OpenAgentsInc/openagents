@@ -14,12 +14,12 @@ import {
   type SyntaxStyle
 } from "@opentui/core"
 import * as Match from "effect/Match"
-import type {
-  SubagentRecord,
-  SubagentStatus,
-  SubagentTranscriptEntry
-} from "../chat/subagent.ts"
-import { condensePurposeSummary } from "../chat/subagentSummary.ts"
+import {
+  condensePurposeSummary,
+  type SubagentRecordView as SubagentRecord,
+  type SubagentStatus,
+  type SubagentTranscriptEntry
+} from "../contracts/sessionView.ts"
 import {
   PSIONIC_GLYPHS,
   formatElapsedSeconds,

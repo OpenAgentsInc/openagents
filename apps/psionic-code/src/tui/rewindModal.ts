@@ -23,9 +23,9 @@ import {
 import type {
   RewindSelector,
   TurnDiffStats,
-  TurnSnapshotStore,
+  TurnSnapshotStoreView as TurnSnapshotStore,
   TurnSnapshotSummary
-} from "../chat/turnSnapshots.ts"
+} from "../contracts/sessionView.ts"
 import { PSIONIC_GLYPHS } from "./layout.ts"
 import {
   formatModalActionHints,

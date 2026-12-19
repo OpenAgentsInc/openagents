@@ -1042,7 +1042,10 @@ export function renderBashTool(input: ToolRenderInput, ctx: ToolRenderContext): 
     if (input.totalBytes !== undefined && input.totalBytes > 0) {
       metaParts.push(formatCompactBytes(input.totalBytes))
     }
-    metaParts.push("(ctrl+b to run in background)")
+    const bgShortcut =
+      ctx.backgroundShortcutLabel ??
+      (typeof process !== "undefined" && Boolean(process.env["TMUX"]) ? "ctrl+b ctrl+b" : "ctrl+b")
+    metaParts.push(`(${bgShortcut} to run in background)`)
     lines.push(makeLine(nextResultGutter(), metaParts.join(" · "), "muted", { isLiveOnly: true }))
 
     return finalizePlan(input, ctx, {
@@ -1100,6 +1103,7 @@ export function renderBashTool(input: ToolRenderInput, ctx: ToolRenderContext): 
     hiddenLines += stderrSlice.hiddenLines
   }
 
+  const isBackgrounded = input.outcome === "backgrounded"
   const hasNonZeroExit = input.exitCode !== undefined && input.exitCode !== 0
   const showSettledFooter = hasNonZeroExit || hiddenLines > 0
 
@@ -1118,6 +1122,15 @@ export function renderBashTool(input: ToolRenderInput, ctx: ToolRenderContext): 
         emptyText,
         input.outcome === "error" || hasNonZeroExit ? "error" : "muted"
       )
+    )
+  } else if (isBackgrounded) {
+    const bgLabel =
+      input.preview?.trim() ||
+      (input.backgroundTaskId
+        ? `Backgrounded (${input.backgroundTaskId} · /tasks to inspect)`
+        : "Backgrounded (/tasks to inspect)")
+    lines.push(
+      makeLine(nextResultGutter(), stripUnsafeAnsi(bgLabel), "muted", { isFooter: true })
     )
   }
 

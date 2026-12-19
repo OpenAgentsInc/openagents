@@ -260,6 +260,8 @@ export interface ToolRenderContext {
   readonly expansionMode?: ToolExpansionMode | undefined
   /** `true` in `split-footer` scrollback & mono/transparent modes. */
   readonly suppressDecorativeBg?: boolean | undefined
+  /** Shortcut label for backgrounding a foreground tool (e.g. `"ctrl+b"` or `"ctrl+b ctrl+b"` under `$TMUX`). */
+  readonly backgroundShortcutLabel?: string | undefined
 }
 
 export function nextToolExpansionMode(current: ToolExpansionMode): ToolExpansionMode {

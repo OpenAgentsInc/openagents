@@ -1291,3 +1291,188 @@ export function arbitratePreToolDecision(input: ToolArbitrationInput): ToolArbit
     reason: permissionDecision.reason
   }
 }
+
+// ---------------------------------------------------------------------------
+// 5. Pure Dry-Run Preview Helper (`dryRunHooks`) — Zero Side Effects
+// ---------------------------------------------------------------------------
+
+export type HookDryRunSkipReason =
+  | "event_mismatch"
+  | "matcher_mismatch"
+  | "if_condition_mismatch"
+
+export interface HookDryRunEntry {
+  readonly index: number
+  readonly hookName: string
+  readonly event: HookEventName
+  readonly backend: HookBackendType
+  readonly source: HookConfigSource
+  readonly matched: boolean
+  readonly async: boolean
+  readonly wouldBlockOnFailure: boolean
+  readonly timeoutMs: number
+  readonly matcher?: string | undefined
+  readonly skipReason?: HookDryRunSkipReason | undefined
+  readonly targetSummary: string
+  readonly validationError?: string | undefined
+}
+
+export interface HookDryRunReport {
+  readonly event: HookEventName
+  readonly subject?: string | undefined
+  readonly totalHooks: number
+  readonly matchedCount: number
+  readonly syncMatchedCount: number
+  readonly asyncMatchedCount: number
+  readonly invalidMatchedCount: number
+  readonly entries: ReadonlyArray<HookDryRunEntry>
+}
+
+function clampDryRunTimeoutMs(raw: number | undefined, isAgent: boolean): number {
+  const def = isAgent ? 30_000 : 15_000
+  const max = isAgent ? 180_000 : 120_000
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return def
+  return Math.max(50, Math.min(max, Math.floor(raw)))
+}
+
+function clampDryRunAgentMaxTurns(raw: number | undefined): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return 6
+  return Math.max(1, Math.min(20, Math.floor(raw)))
+}
+
+function summarizeDryRunHookTarget(hook: HookDefinition): {
+  readonly summary: string
+  readonly validationError?: string | undefined
+} {
+  switch (hook.type) {
+    case "command": {
+      const cmd = hook.command?.trim()
+      if (!cmd) {
+        return { summary: "(missing command)", validationError: "Missing required 'command' field." }
+      }
+      return { summary: cmd.length > 72 ? `${cmd.slice(0, 72)}…` : cmd }
+    }
+    case "http": {
+      const rawUrl = hook.url?.trim()
+      if (!rawUrl) {
+        return { summary: "(missing url)", validationError: "Missing required 'url' field." }
+      }
+      try {
+        const parsed = new URL(rawUrl)
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          return {
+            summary: rawUrl,
+            validationError: `Unsupported protocol '${parsed.protocol}' (only http/https allowed).`
+          }
+        }
+        return { summary: `${parsed.origin}${parsed.pathname}`.slice(0, 72) }
+      } catch {
+        return { summary: rawUrl, validationError: `Malformed URL '${rawUrl}'.` }
+      }
+    }
+    case "prompt": {
+      const p = hook.prompt?.trim()
+      if (!p) {
+        return { summary: "(missing prompt)", validationError: "Missing required 'prompt' field." }
+      }
+      return { summary: p.length > 72 ? `${p.slice(0, 72)}…` : p }
+    }
+    case "agent": {
+      const p = hook.prompt?.trim()
+      if (!p) {
+        return { summary: "(missing prompt)", validationError: "Missing required 'prompt' field." }
+      }
+      const turns = clampDryRunAgentMaxTurns(hook.maxTurns)
+      const snippet = p.length > 56 ? `${p.slice(0, 56)}…` : p
+      return { summary: `[maxTurns=${turns}] ${snippet}` }
+    }
+  }
+}
+
+export function dryRunHooks(
+  hooks: ReadonlyArray<HookDefinition>,
+  payload: HookEventPayload
+): HookDryRunReport {
+  const subject = extractSubjectForEvent(payload)
+  const entries: Array<HookDryRunEntry> = []
+  let matchedCount = 0
+  let syncMatchedCount = 0
+  let asyncMatchedCount = 0
+  let invalidMatchedCount = 0
+
+  for (let i = 0; i < hooks.length; i += 1) {
+    const hook = hooks[i]!
+    const hookName =
+      hook.name && hook.name.trim().length > 0 ? hook.name.trim() : `${hook.event}:${hook.type}#${i + 1}`
+    const isAsync = hook.async === true
+    const timeoutMs = clampDryRunTimeoutMs(hook.timeoutMs, hook.type === "agent")
+    const { summary: targetSummary, validationError } = summarizeDryRunHookTarget(hook)
+
+    let skipReason: HookDryRunSkipReason | undefined
+    if (hook.event !== payload.event) {
+      skipReason = "event_mismatch"
+    } else if (
+      hook.matcher !== undefined &&
+      hook.matcher.trim().length > 0 &&
+      hook.matcher.trim() !== "*" &&
+      !matchHookSubject(hook.matcher, subject)
+    ) {
+      skipReason = "matcher_mismatch"
+    } else if (hook.if !== undefined && !matchHookIfCondition(hook.if, payload)) {
+      skipReason = "if_condition_mismatch"
+    }
+
+    const matched = skipReason === undefined
+    if (matched) {
+      matchedCount += 1
+      if (isAsync) asyncMatchedCount += 1
+      else syncMatchedCount += 1
+      if (validationError !== undefined) invalidMatchedCount += 1
+    }
+
+    entries.push({
+      index: i,
+      hookName,
+      event: hook.event,
+      backend: hook.type,
+      source: hook.source ?? "session",
+      matched,
+      async: isAsync,
+      wouldBlockOnFailure: hook.onFailure === "block",
+      timeoutMs,
+      ...(hook.matcher !== undefined ? { matcher: hook.matcher } : {}),
+      ...(skipReason !== undefined ? { skipReason } : {}),
+      targetSummary,
+      ...(validationError !== undefined ? { validationError } : {})
+    })
+  }
+
+  return {
+    event: payload.event,
+    ...(subject !== undefined ? { subject } : {}),
+    totalHooks: hooks.length,
+    matchedCount,
+    syncMatchedCount,
+    asyncMatchedCount,
+    invalidMatchedCount,
+    entries
+  }
+}
+
+export function formatHookDryRunReport(report: HookDryRunReport): string {
+  const lines: Array<string> = [
+    `Hook dry-run for ${report.event}${report.subject ? ` (subject: ${report.subject})` : ""}: ${report.matchedCount}/${report.totalHooks} matched (${report.syncMatchedCount} sync, ${report.asyncMatchedCount} async)`
+  ]
+  for (const entry of report.entries) {
+    const status = entry.matched
+      ? entry.validationError
+        ? "MATCH [INVALID]"
+        : entry.async
+          ? "MATCH [async]"
+          : "MATCH [sync]"
+      : `SKIP (${entry.skipReason})`
+    const detail = entry.validationError ? ` — ${entry.validationError}` : ` — ${entry.targetSummary}`
+    lines.push(`  • ${status} ${entry.hookName} [${entry.backend}/${entry.source}]${detail}`)
+  }
+  return lines.join("\n")
+}

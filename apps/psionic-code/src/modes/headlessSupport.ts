@@ -5,27 +5,13 @@
  */
 import crypto from "node:crypto"
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import { StringDecoder } from "node:string_decoder"
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
-import type { CompactionResult } from "../chat/compaction.ts"
-import { parseAgentPermissionMode } from "../chat/permissions.ts"
-import {
-  computeRetryDelayMs,
-  isRetryableHttpStatus,
-  isRetryableNetworkError,
-  parseRetryAfterMs
-} from "../chat/provider.ts"
-import type { ChatSession } from "../chat/session.ts"
-import type { RewindMode, RewindSelector } from "../chat/turnSnapshots.ts"
-import {
-  matchesHookSpec,
-  type HookDefinition,
-  type HookEventPayload,
-  type HookExecutionResult
-} from "../hooks/schema.ts"
-import type { McpManager } from "../mcp/client.ts"
-import type { TaskState } from "../runtime/taskRuntime.ts"
+import * as Stream from "effect/Stream"
+import { ServerConnection } from "@openagentsinc/agent/client/index.ts"
 import {
   DEFAULT_CONTROL_REQUEST_TIMEOUT_MS,
   HEADLESS_SCHEMA_VERSION,
@@ -42,10 +28,19 @@ import {
   type HeadlessUsage,
   type HeadlessUserInputMessage
 } from "./streamJsonProtocol.ts"
-import { ServerConnection } from "@openagentsinc/agent/client/index.ts"
-import { ChatTurnEvent } from "../chat/provider.ts"
-import { getDaemonStateFilePath, resolveDefaultDaemonDir } from "../daemon/server.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
+
+const runSupportBoundary = Effect.runPromiseWith(Context.empty())
+
+function resolveDaemonServiceFilePath(daemonDir?: string): string {
+  const dir =
+    daemonDir && daemonDir.trim().length > 0
+      ? path.resolve(daemonDir)
+      : process.env["PSIONIC_DAEMON_DIR"]?.trim()
+        ? path.resolve(process.env["PSIONIC_DAEMON_DIR"]!.trim())
+        : path.join(os.homedir(), ".openagents", "psionic-code")
+  return path.join(dir, "service.json")
+}
 
 // --- Piped Stdin & Non-TTY Auto-Print Support ---
 
@@ -1063,370 +1058,6 @@ export class HeadlessControlChannel {
   }
 }
 
-// --- Session Observers & Observing Fetch for Extended NDJSON Events ---
-
-export interface HeadlessSessionObserversHandle {
-  readonly detach: () => void
-  readonly setManualCompact: (active: boolean) => void
-}
-
-export function attachHeadlessSessionObservers(
-  session: ChatSession,
-  emitter: HeadlessEventEmitter
-): HeadlessSessionObserversHandle {
-  const cleanups: Array<() => void> = []
-
-  // 1. TaskRuntime observer (`task_started` / `task_progress` / `task_notification`)
-  const taskRuntime = session.getTaskRuntime()
-  const seenTasks = new Map<string, { status: TaskState["status"]; outputOffset: number }>()
-  for (const existing of taskRuntime.listTasks()) {
-    seenTasks.set(String(existing.id), {
-      status: existing.status,
-      outputOffset: existing.outputOffset
-    })
-  }
-  const unsubTasks = taskRuntime.subscribe(() => {
-    for (const task of taskRuntime.listTasks()) {
-      const id = String(task.id)
-      const prev = seenTasks.get(id)
-      if (!prev) {
-        seenTasks.set(id, { status: task.status, outputOffset: task.outputOffset })
-        emitter.emitTaskStarted({
-          taskId: id,
-          kind: task.kind,
-          label: task.label,
-          outputFile: task.outputFile,
-          startedAt: task.startedAt
-        })
-        if (task.status !== "running") {
-          emitter.emitTaskNotification({
-            taskId: id,
-            kind: task.kind,
-            status: task.status,
-            label: task.label,
-            outputFile: task.outputFile,
-            exitCode: task.exitCode,
-            error: task.error,
-            durationMs:
-              task.finishedAt !== undefined
-                ? Math.max(0, task.finishedAt - task.startedAt)
-                : undefined
-          })
-        }
-        continue
-      }
-
-      if (task.status === "running" && task.outputOffset > prev.outputOffset) {
-        prev.outputOffset = task.outputOffset
-        emitter.emitTaskProgress({
-          taskId: id,
-          kind: task.kind,
-          label: task.label,
-          status: task.status,
-          outputOffset: task.outputOffset
-        })
-      } else if (prev.status === "running" && task.status !== "running") {
-        prev.status = task.status
-        prev.outputOffset = task.outputOffset
-        emitter.emitTaskNotification({
-          taskId: id,
-          kind: task.kind,
-          status: task.status,
-          label: task.label,
-          outputFile: task.outputFile,
-          exitCode: task.exitCode,
-          error: task.error,
-          durationMs:
-            task.finishedAt !== undefined
-              ? Math.max(0, task.finishedAt - task.startedAt)
-              : undefined
-        })
-      }
-    }
-  })
-  cleanups.push(unsubTasks)
-
-  // 2. HookRunner observer (`hook_started` / `hook_progress` / `hook_response`), gated by `includeHookEvents`
-  if (emitter.includeHookEvents) {
-    const hookRunner = session.getHookRunner()
-    const origDispatch = hookRunner.dispatch.bind(hookRunner)
-    let hookSeq = 0
-    hookRunner.dispatch = ((
-      payload: HookEventPayload,
-      overrides?: Parameters<typeof hookRunner.dispatch>[1]
-    ) => {
-      const snapshot = hookRunner.getSnapshot()
-      const matched: Array<{ readonly hook: HookDefinition; readonly hookId: string }> = []
-      for (let i = 0; i < snapshot.length; i += 1) {
-        const hook = snapshot[i]!
-        if (matchesHookSpec(hook, payload)) {
-          hookSeq += 1
-          const hookId = `hook_${hookSeq}_${i}`
-          matched.push({ hook, hookId })
-          emitter.emitHookStarted({
-            hookId,
-            hookName: hook.name ?? `${hook.event}[${i}]`,
-            hookEvent: payload.event,
-            backend: hook.type,
-            matcher: hook.matcher
-          })
-        }
-      }
-      return origDispatch(payload, overrides).pipe(
-        Effect.tap((dispatchResult) =>
-          Effect.sync(() => {
-            dispatchResult.results.forEach((res: HookExecutionResult, idx: number) => {
-              const hookId = matched[idx]?.hookId ?? `hook_${++hookSeq}`
-              if (res.additionalContext !== undefined && res.additionalContext.length > 0) {
-                emitter.emitHookProgress({
-                  hookId,
-                  hookName: res.hookName,
-                  hookEvent: res.event,
-                  output: res.additionalContext
-                })
-              }
-              emitter.emitHookResponse({
-                hookId,
-                hookName: res.hookName,
-                hookEvent: res.event,
-                backend: res.backend,
-                ok: res.ok,
-                outcome: res.ok ? "success" : "error",
-                durationMs: res.durationMs,
-                exitCode: res.exitCode,
-                decision: res.decision,
-                reason: res.reason,
-                error: res.error
-              })
-            })
-          })
-        )
-      )
-    }) as typeof hookRunner.dispatch
-    cleanups.push(() => {
-      hookRunner.dispatch = origDispatch
-    })
-  }
-
-  // 3. Compaction observer (`compact_boundary`)
-  const origApplyCompaction = session.applyCompaction.bind(session)
-  let inManualSlashCompact = false
-  session.applyCompaction = ((result: CompactionResult) => {
-    origApplyCompaction(result)
-    if (!inManualSlashCompact) {
-      emitter.emitCompactBoundary({
-        trigger: "auto",
-        preTokens: result.beforeTokens,
-        postTokens: result.afterTokens,
-        beforeMessages: result.beforeMessages,
-        afterMessages: result.afterMessages,
-        summary: result.summary
-      })
-    }
-  }) as typeof session.applyCompaction
-  cleanups.push(() => {
-    session.applyCompaction = origApplyCompaction
-  })
-
-  return {
-    setManualCompact: (active: boolean) => {
-      inManualSlashCompact = active
-    },
-    detach: () => {
-      for (let i = cleanups.length - 1; i >= 0; i -= 1) {
-        try {
-          cleanups[i]!()
-        } catch {
-          // Best-effort observer cleanup
-        }
-      }
-    }
-  }
-}
-
-export function createObservingFetch(
-  baseFetch: typeof fetch,
-  emitter: HeadlessEventEmitter,
-  getMeta: () => { readonly provider: string; readonly model: string }
-): typeof fetch {
-  let retryAttempt = 0
-  return (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
-    const isModelProbe = url.endsWith("/models")
-    try {
-      const response = await baseFetch(input, init)
-      if (!isModelProbe) {
-        const { provider, model } = getMeta()
-        const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"))
-        const remainingRaw = response.headers.get("x-ratelimit-remaining")
-        const resetRaw = response.headers.get("x-ratelimit-reset")
-        const resetsAt =
-          resetRaw !== null && Number.isFinite(Number(resetRaw)) ? Number(resetRaw) : undefined
-
-        if (response.status === 429) {
-          emitter.emitRateLimit({
-            status: "rejected",
-            retryAfterMs,
-            resetsAt,
-            message: `HTTP 429 rate limited by ${provider}`,
-            provider,
-            model
-          })
-        } else if (remainingRaw !== null && Number(remainingRaw) === 0 && response.ok) {
-          emitter.emitRateLimit({
-            status: "allowed_warning",
-            retryAfterMs,
-            resetsAt,
-            message: "Rate limit remaining reached 0",
-            provider,
-            model
-          })
-        }
-
-        if (isRetryableHttpStatus(response.status)) {
-          retryAttempt += 1
-          const delayMs = computeRetryDelayMs(retryAttempt - 1, { retryAfterMs })
-          emitter.emitApiRetry({
-            attempt: retryAttempt,
-            maxRetries: 3,
-            delayMs,
-            status: response.status,
-            reason: `HTTP ${response.status}`,
-            provider,
-            model
-          })
-        } else if (response.ok) {
-          retryAttempt = 0
-        }
-      }
-      return response
-    } catch (err) {
-      if (!isModelProbe && isRetryableNetworkError(err)) {
-        const { provider, model } = getMeta()
-        retryAttempt += 1
-        const delayMs = computeRetryDelayMs(retryAttempt - 1)
-        emitter.emitApiRetry({
-          attempt: retryAttempt,
-          maxRetries: 3,
-          delayMs,
-          reason: err instanceof Error ? err.message : String(err),
-          provider,
-          model
-        })
-      }
-      throw err
-    }
-  }) as typeof fetch
-}
-
-export function createSessionControlHandlers(options: {
-  readonly session: ChatSession
-  readonly mcpManager?: McpManager | undefined
-  readonly onInterrupt: () => { readonly interrupted: boolean; readonly hadActiveTurn: boolean }
-}): HeadlessControlHandlers {
-  const { session, mcpManager, onInterrupt } = options
-  return {
-    onInterrupt,
-    onCanUseTool: (req) => {
-      const rawArgs = req.raw_args ?? (req.input !== undefined ? JSON.stringify(req.input) : "{}")
-      const decision = session.evaluateToolPermission(req.tool_name, {
-        isReadOnly: req.read_only === true,
-        rawArgs,
-        parsedInput: req.input
-      })
-      return {
-        behavior: decision.behavior,
-        allowed: decision.behavior === "allow",
-        ...(decision.reason !== undefined ? { reason: decision.reason } : {}),
-        mode: session.getPermissionMode()
-      }
-    },
-    onSetModel: (nextModel) => {
-      const previousModel = session.getEndpoint().model
-      session.setModel(nextModel)
-      return { model: session.getEndpoint().model, previousModel }
-    },
-    onSetPermissionMode: (rawMode) => {
-      const parsedMode = parseAgentPermissionMode(rawMode)
-      if (!parsedMode) {
-        throw new Error(
-          `Invalid permission mode '${rawMode}'. Expected auto, ask, manual, acceptEdits, dontAsk, or bypassPermissions.`
-        )
-      }
-      const previousMode = session.getPermissionMode()
-      session.setPermissionMode(parsedMode)
-      return { mode: session.getPermissionMode(), previousMode }
-    },
-    onMcpStatus: () => {
-      const servers = (mcpManager?.listServers() ?? []).map((s) => ({
-        name: s.spec.name,
-        status: s.status,
-        transport: s.spec.transport,
-        toolCount: s.tools.length,
-        ...(s.error !== undefined ? { error: s.error } : {})
-      }))
-      return { servers, toolCount: mcpManager ? mcpManager.getWorkspaceTools().length : 0 }
-    },
-    onRewindFiles: (req) => {
-      const rewindMode: RewindMode = req.mode ?? "code-only"
-      const snapshots = session.getTurnSnapshots().listTurns()
-      if (req.dry_run) {
-        const filesChanged = Array.from(
-          new Set(snapshots.flatMap((snap) => Object.keys(snap.files)))
-        )
-        return {
-          canRewind: snapshots.length > 0,
-          dryRun: true,
-          mode: rewindMode,
-          availableTurns: snapshots.length,
-          filesChanged,
-          message:
-            snapshots.length > 0
-              ? `${snapshots.length} turn snapshot(s) available for rewind.`
-              : "No turn snapshots available to rewind."
-        }
-      }
-
-      let selector: RewindSelector = {
-        kind: "steps",
-        steps: req.steps !== undefined && req.steps > 0 ? Math.floor(req.steps) : 1
-      }
-      if (req.user_message_id !== undefined && req.user_message_id.trim().length > 0) {
-        const targetId = req.user_message_id.trim()
-        const matchedSnap = snapshots.find(
-          (snap) =>
-            snap.id === targetId ||
-            snap.userPromptUuid === targetId ||
-            `turn-${snap.turn}` === targetId
-        )
-        if (matchedSnap) {
-          selector = { kind: "turn-id", id: matchedSnap.id, turn: matchedSnap.turn }
-        } else {
-          const turnMatch = /^turn[-_]?(\d+)$/i.exec(targetId)
-          if (turnMatch?.[1]) {
-            selector = { kind: "turn-id", id: targetId, turn: Number.parseInt(turnMatch[1], 10) }
-          }
-        }
-      } else if (req.turn !== undefined && req.turn >= 0) {
-        selector = { kind: "to-turn", turn: Math.floor(req.turn) }
-      }
-
-      const res = session.rewind({ selector, mode: rewindMode })
-      return {
-        ok: res.ok,
-        canRewind: res.ok,
-        mode: res.mode,
-        rewoundTurns: res.rewoundTurns,
-        restoredFiles: [...res.restoredFiles],
-        removedFiles: [...res.removedFiles],
-        filesChanged: [...res.restoredFiles, ...res.removedFiles],
-        message: res.message,
-        warnings: [...res.warnings]
-      }
-    }
-  }
-}
-
 export interface DaemonHeadlessTurnDispatchOptions {
   readonly prompt: string
   readonly cwd: string
@@ -1465,13 +1096,14 @@ export async function tryRunAttachedDaemonHeadlessTurn(
   }
   const serviceFile =
     opts.serviceFile ??
-    getDaemonStateFilePath(opts.daemonDir ?? resolveDefaultDaemonDir())
+    resolveDaemonServiceFilePath(opts.daemonDir)
 
-  const outcome = await Effect.runPromise(
+  const outcome = await runSupportBoundary(
     Effect.scoped(
       Effect.gen(function* () {
         const resolved = yield* ServerConnection.resolve({
           autostart: false,
+          mismatch: "evict-older",
           server: opts.server,
           token: opts.token,
           standalone: false,
@@ -1529,7 +1161,6 @@ export async function tryRunAttachedDaemonHeadlessTurn(
 
         yield* client.prompt(created.id, { prompt: opts.prompt })
 
-        const { Stream } = yield* Effect.promise(() => import("effect"))
         yield* client
           .followSessionLog(created.id, {
             afterSeq: created.latestSeq,
@@ -1550,18 +1181,19 @@ export async function tryRunAttachedDaemonHeadlessTurn(
                   return
                 }
                 if (entry.type === "turn_event" && entry.event !== undefined) {
-                  const ev = entry.event as ChatTurnEvent
-                  if (ChatTurnEvent.guards.Delta(ev)) {
-                    turnText += ev.text
+                  const ev = entry.event as Record<string, any>
+                  if (ev["_tag"] === "Delta") {
+                    const text = String(ev["text"] ?? "")
+                    turnText += text
                     if (opts.outputFormat === "text") {
                       wroteText = true
-                      opts.writeStdout(ev.text)
+                      opts.writeStdout(text)
                     }
-                  } else if (ChatTurnEvent.guards.Done(ev)) {
-                    turnText = ev.text
+                  } else if (ev["_tag"] === "Done") {
+                    turnText = String(ev["text"] ?? "")
                   }
                   if (opts.outputFormat === "stream-json") {
-                    opts.eventEmitter.emitTurnEvent(ev)
+                    opts.eventEmitter.emitTurnEvent(ev as any)
                   }
                   return
                 }

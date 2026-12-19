@@ -25,7 +25,7 @@ import type {
   BackgroundTaskKind,
   BackgroundTaskStatus,
   TaskState
-} from "../runtime/taskRuntime.ts"
+} from "../contracts/sessionView.ts"
 import { PSIONIC_GLYPHS } from "./layout.ts"
 import {
   cycleModalTab,
