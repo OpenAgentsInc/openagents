@@ -4,6 +4,12 @@ import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { checkBroadOrTccScan } from "../../harness/tccAndOutput.ts"
 import type {
+  EngineSecurityAuditEvent,
+  HostSandboxPolicy,
+  SandboxNetworkPolicy
+} from "../../psionic-engine/PermissionService.ts"
+import type { BinaryPinDriftError } from "../../sandbox/binaryPins.ts"
+import type {
   HostShellSandboxBackend,
   WrappedShellInvocationReceipt
 } from "../../sandbox/hostShellSandbox.ts"
@@ -66,6 +72,7 @@ export type HostShellSandboxStatus = HostShellSandboxBackend | "off"
 export interface HostShellSandboxAuditReceipt {
   readonly receipt: WrappedShellInvocationReceipt
   readonly status: HostShellSandboxStatus
+  readonly hostSandboxPolicy?: HostSandboxPolicy | undefined
   readonly dangerouslyDisableSandbox: boolean
   readonly auditNote?: string | undefined
   readonly watchdogTriggered: boolean
@@ -77,9 +84,23 @@ export interface HostShellSandboxAuditReceipt {
 export interface WorkspaceToolSandboxOptions {
   /**
    * Enable OS kernel-enforced host shell sandbox (`sandbox-exec` on macOS, `bwrap` on Linux).
-   * Defaults to `process.env["OA_DISABLE_HOST_SANDBOX"] !== "1"` (enabled by default).
+   * Enforced by default unless `hostSandboxPolicy === "audited_off"` or `enabled === false`.
    */
   readonly enabled?: boolean | undefined
+  /** Audited PermissionService host-sandbox policy tier (`"enforced"` default, or `"audited_off"`). */
+  readonly hostSandboxPolicy?: HostSandboxPolicy | undefined
+  /** Tiered network confinement policy (`"default"` or `"isolated"`). */
+  readonly sandboxNetworkPolicy?: SandboxNetworkPolicy | undefined
+  /** True only when an explicit one-shot `PermissionService` owner approval authorized `dangerouslyDisableSandbox`. */
+  readonly allowAuditedBypass?: boolean | undefined
+  /** Enforce `GIT_CONFIG_NOSYSTEM=1` inside child `git` shim for untrusted workspaces. */
+  readonly untrustedWorkspace?: boolean | undefined
+  /** Optional override path for the `0o600` TOFU SHA-256 binary pin store (`binary-pins.json`). */
+  readonly pinsFilePath?: string | undefined
+  /** Optional one-shot approval token file path authorizing a single destructive `git` operation. */
+  readonly destructiveGitApprovalTokenFile?: string | undefined
+  /** Keep `<shimDir>` sealed at `0o500` even after all foreground `bash` calls in the session exit. */
+  readonly keepShimDirSealed?: boolean | undefined
   /** Override directory for session sandbox profiles, PIDs, watchdog outputs, and temp dirs. */
   readonly sessionsRoot?: string | undefined
   /** Override home directory used to compute sensitive read-deny paths (`~/.ssh`, `~/.aws`, etc.). */
@@ -100,6 +121,10 @@ export interface WorkspaceToolSandboxOptions {
   readonly watchdogPollIntervalMs?: number | undefined
   /** Optional shared `ShellOutputWatchdog` instance (caller retains lifecycle ownership). */
   readonly watchdog?: ShellOutputWatchdog | undefined
+  /** Optional callback invoked when `binaryPins.ts` detects TOFU binary drift or `$PATH` spoofing. */
+  readonly onBinaryPinDrift?: ((error: BinaryPinDriftError) => void) | undefined
+  /** Optional callback invoked when host sandboxing is disabled via audited policy (`security.host_sandbox_audited_off`). */
+  readonly onSecurityAuditEvent?: ((event: EngineSecurityAuditEvent) => void) | undefined
   /** Optional callback invoked with the `HostShellSandboxAuditReceipt` after each host `bash` call. */
   readonly onReceipt?: ((audit: HostShellSandboxAuditReceipt) => void) | undefined
 }

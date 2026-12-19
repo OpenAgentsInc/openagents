@@ -142,7 +142,8 @@ export function resolveHostBashShell(
 export function resolveHostShellSandboxStatus(
   options?: WorkspaceToolSandboxOptions
 ): HostShellSandboxStatus {
-  const enabled = options?.enabled ?? process.env["OA_DISABLE_HOST_SANDBOX"] !== "1"
+  if (options?.hostSandboxPolicy === "audited_off") return "off"
+  const enabled = options?.enabled ?? true
   if (!enabled) return "off"
   return detectHostShellSandboxBackend({
     platform: options?.platform,

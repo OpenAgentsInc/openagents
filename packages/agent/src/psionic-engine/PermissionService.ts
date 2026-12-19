@@ -13,15 +13,76 @@
  *
  * Pure local core — zero cloud imports, zero interior `Effect.runPromise`, zero `new Promise`.
  */
+import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { makeLocationNode } from "@openagentsinc/shared/effect"
+import * as Clock from "effect/Clock"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Match from "effect/Match"
 import * as Schema from "effect/Schema"
+import {
+  repinHostBinaryEffect,
+  type BinaryPinDriftError,
+  type HostBinaryPinRecord,
+  type PinnedHostBinaryName
+} from "../sandbox/binaryPins.ts"
+import { PsionicToolPermissionError } from "./errors.ts"
 import { SessionEventBus, SessionEventBusNode } from "./SessionEventBus.ts"
+
+export const HostSandboxPolicy = Schema.Literals(["enforced", "audited_off"])
+export type HostSandboxPolicy = typeof HostSandboxPolicy.Type
+
+export const SandboxNetworkPolicy = Schema.Literals(["default", "isolated"])
+export type SandboxNetworkPolicy = typeof SandboxNetworkPolicy.Type
+
+export const HOST_SANDBOX_AUDITED_OFF_EVENT = "security.host_sandbox_audited_off" as const
+export const HOST_BINARY_REPINNED_EVENT = "security.host_binary_repinned" as const
+
+export const EngineSecurityAuditEventKind = Schema.Literals([
+  HOST_SANDBOX_AUDITED_OFF_EVENT,
+  HOST_BINARY_REPINNED_EVENT
+])
+export type EngineSecurityAuditEventKind = typeof EngineSecurityAuditEventKind.Type
+
+export const EngineSecurityAuditActor = Schema.Literals(["owner", "cli", "policy"])
+export type EngineSecurityAuditActor = typeof EngineSecurityAuditActor.Type
+
+export interface EngineSecurityAuditEvent {
+  readonly event: EngineSecurityAuditEventKind
+  readonly recordedAt: string
+  readonly sessionId: string
+  readonly actor: EngineSecurityAuditActor
+  readonly reason: string
+  readonly hostSandboxPolicy?: HostSandboxPolicy | undefined
+  readonly sandboxNetworkPolicy?: SandboxNetworkPolicy | undefined
+  readonly binaryName?: PinnedHostBinaryName | undefined
+  readonly binaryRealpath?: string | undefined
+  readonly binarySha256?: string | undefined
+  readonly prevDigest?: `urn:sha256:${string}` | undefined
+  readonly digest: `urn:sha256:${string}`
+}
+
+export function computeSecurityAuditEventDigest(
+  payload: Omit<EngineSecurityAuditEvent, "digest">
+): `urn:sha256:${string}` {
+  const canonical = JSON.stringify({
+    actor: payload.actor,
+    binaryName: payload.binaryName ?? null,
+    binaryRealpath: payload.binaryRealpath ?? null,
+    binarySha256: payload.binarySha256 ?? null,
+    event: payload.event,
+    hostSandboxPolicy: payload.hostSandboxPolicy ?? null,
+    prevDigest: payload.prevDigest ?? null,
+    reason: payload.reason,
+    recordedAt: payload.recordedAt,
+    sandboxNetworkPolicy: payload.sandboxNetworkPolicy ?? null,
+    sessionId: payload.sessionId
+  })
+  return `urn:sha256:${crypto.createHash("sha256").update(canonical).digest("hex")}`
+}
 
 export const EnginePermissionMode = Schema.Literals([
   "auto",
@@ -214,6 +275,37 @@ function extractTargetFilePath(rawArgs: string): string | undefined {
   return undefined
 }
 
+function extractBashDangerouslyDisableSandbox(rawArgs: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(rawArgs)
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      return (parsed as Record<string, unknown>)["dangerouslyDisableSandbox"] === true
+    }
+  } catch {
+    // Ignore invalid JSON
+  }
+  return false
+}
+
+export interface SetHostSandboxPolicyOptions {
+  readonly reason?: string | undefined
+  readonly actor?: EngineSecurityAuditActor | undefined
+}
+
+export interface RepinHostBinaryInput {
+  readonly binaryName: PinnedHostBinaryName
+  readonly overridePath?: string | undefined
+  readonly pinsFilePath?: string | undefined
+  readonly homeDir?: string | undefined
+  readonly pathEnv?: string | undefined
+  readonly excludeDirs?: ReadonlyArray<string> | undefined
+  readonly reason?: string | undefined
+  readonly actor?: EngineSecurityAuditActor | undefined
+  readonly requestApproval?:
+    | ((req: EngineApprovalRequest) => Effect.Effect<EngineApprovalDecision>)
+    | undefined
+}
+
 export interface EvaluateEngineToolInput {
   readonly toolName: string
   readonly isReadOnly: boolean
@@ -246,6 +338,21 @@ export type AuthorizeEngineToolResult =
 export interface PermissionServiceShape {
   readonly getMode: () => EnginePermissionMode
   readonly setMode: (mode: EnginePermissionMode) => void
+  readonly getHostSandboxPolicy: () => HostSandboxPolicy
+  readonly setHostSandboxPolicy: (
+    policy: HostSandboxPolicy,
+    options?: SetHostSandboxPolicyOptions
+  ) => EngineSecurityAuditEvent | undefined
+  readonly setHostSandboxPolicyEffect: (
+    policy: HostSandboxPolicy,
+    options?: SetHostSandboxPolicyOptions
+  ) => Effect.Effect<EngineSecurityAuditEvent | undefined>
+  readonly getSandboxNetworkPolicy: () => SandboxNetworkPolicy
+  readonly setSandboxNetworkPolicy: (policy: SandboxNetworkPolicy) => void
+  readonly getSecurityAuditEvents: () => ReadonlyArray<EngineSecurityAuditEvent>
+  readonly repinHostBinary: (
+    input: RepinHostBinaryInput
+  ) => Effect.Effect<HostBinaryPinRecord, BinaryPinDriftError | PsionicToolPermissionError>
   readonly getRules: () => ReadonlyArray<EnginePermissionRule>
   readonly addRule: (rule: EnginePermissionRule) => void
   readonly removeRule: (predicate: (rule: EnginePermissionRule) => boolean) => number
@@ -264,15 +371,181 @@ export class PermissionService extends Context.Service<
 export interface PermissionServiceOptions {
   readonly initialMode?: EnginePermissionMode | undefined
   readonly initialRules?: ReadonlyArray<EnginePermissionRule> | undefined
+  readonly initialHostSandboxPolicy?: HostSandboxPolicy | undefined
+  readonly initialHostSandboxOffReason?: string | undefined
+  readonly initialSandboxNetworkPolicy?: SandboxNetworkPolicy | undefined
+  readonly pinsFilePath?: string | undefined
+  readonly homeDir?: string | undefined
 }
 
 export const makePermissionService = Effect.fn("PsionicEngine.PermissionService.make")(
   function* (options: PermissionServiceOptions = {}) {
-    const _bus = yield* SessionEventBus
-    void _bus
+    const bus = yield* SessionEventBus
 
     let currentMode: EnginePermissionMode = options.initialMode ?? "bypassPermissions"
+    let currentHostSandboxPolicy: HostSandboxPolicy =
+      options.initialHostSandboxPolicy ?? "enforced"
+    let currentSandboxNetworkPolicy: SandboxNetworkPolicy =
+      options.initialSandboxNetworkPolicy ?? "default"
     const rules: Array<EnginePermissionRule> = [...(options.initialRules ?? [])]
+    const securityAuditEvents: Array<EngineSecurityAuditEvent> = []
+
+    const buildAuditEvent = (
+      params: Omit<EngineSecurityAuditEvent, "digest" | "prevDigest" | "sessionId">
+    ): EngineSecurityAuditEvent => {
+      const prevDigest =
+        securityAuditEvents.length > 0
+          ? securityAuditEvents[securityAuditEvents.length - 1]!.digest
+          : undefined
+      const base: Omit<EngineSecurityAuditEvent, "digest"> = {
+        ...params,
+        sessionId: bus.sessionId,
+        ...(prevDigest !== undefined ? { prevDigest } : {})
+      }
+      const eventRecord: EngineSecurityAuditEvent = {
+        ...base,
+        digest: computeSecurityAuditEventDigest(base)
+      }
+      securityAuditEvents.push(eventRecord)
+      return eventRecord
+    }
+
+    if (currentHostSandboxPolicy === "audited_off") {
+      const initNowMs = yield* Clock.currentTimeMillis
+      const initialEvent = buildAuditEvent({
+        event: HOST_SANDBOX_AUDITED_OFF_EVENT,
+        recordedAt: new Date(initNowMs).toISOString(),
+        actor: "policy",
+        reason:
+          options.initialHostSandboxOffReason?.trim() ||
+          "Host OS shell sandbox disabled via initial PermissionService policy (audited_off)",
+        hostSandboxPolicy: "audited_off",
+        sandboxNetworkPolicy: currentSandboxNetworkPolicy
+      })
+      yield* bus.publish({
+        sessionId: bus.sessionId,
+        kind: "state.updated",
+        payload: initialEvent
+      })
+    }
+
+    const setHostSandboxPolicy = (
+      policy: HostSandboxPolicy,
+      meta?: SetHostSandboxPolicyOptions
+    ): EngineSecurityAuditEvent | undefined => {
+      currentHostSandboxPolicy = policy
+      if (policy !== "audited_off") {
+        return undefined
+      }
+      const nowMs = Date.now()
+      const auditEvent = buildAuditEvent({
+        event: HOST_SANDBOX_AUDITED_OFF_EVENT,
+        recordedAt: new Date(nowMs).toISOString(),
+        actor: meta?.actor ?? "owner",
+        reason:
+          meta?.reason?.trim() ||
+          "Host OS shell sandbox disabled via explicit PermissionService policy (audited_off)",
+        hostSandboxPolicy: "audited_off",
+        sandboxNetworkPolicy: currentSandboxNetworkPolicy
+      })
+      bus.publishSync(
+        {
+          sessionId: bus.sessionId,
+          kind: "state.updated",
+          payload: auditEvent
+        },
+        nowMs
+      )
+      return auditEvent
+    }
+
+    const setHostSandboxPolicyEffect = Effect.fn(
+      "PsionicEngine.PermissionService.setHostSandboxPolicy"
+    )(function* (policy: HostSandboxPolicy, meta?: SetHostSandboxPolicyOptions) {
+      currentHostSandboxPolicy = policy
+      if (policy !== "audited_off") {
+        return undefined
+      }
+      const nowMs = yield* Clock.currentTimeMillis
+      const auditEvent = buildAuditEvent({
+        event: HOST_SANDBOX_AUDITED_OFF_EVENT,
+        recordedAt: new Date(nowMs).toISOString(),
+        actor: meta?.actor ?? "owner",
+        reason:
+          meta?.reason?.trim() ||
+          "Host OS shell sandbox disabled via explicit PermissionService policy (audited_off)",
+        hostSandboxPolicy: "audited_off",
+        sandboxNetworkPolicy: currentSandboxNetworkPolicy
+      })
+      yield* bus.publish({
+        sessionId: bus.sessionId,
+        kind: "state.updated",
+        payload: auditEvent
+      })
+      return auditEvent
+    })
+
+    const repinHostBinary = Effect.fn("PsionicEngine.PermissionService.repinHostBinary")(
+      function* (input: RepinHostBinaryInput) {
+        const summary = `Re-pin host binary '${input.binaryName}'${input.overridePath ? ` (${input.overridePath})` : ""}`
+        if (input.requestApproval) {
+          const decision = yield* input.requestApproval({
+            toolName: "repin_host_binary",
+            summary,
+            rawArgs: JSON.stringify({
+              binaryName: input.binaryName,
+              ...(input.overridePath ? { overridePath: input.overridePath } : {}),
+              ...(input.reason ? { reason: input.reason } : {})
+            }),
+            reason:
+              input.reason ??
+              `Host binary '${input.binaryName}' drifted from its TOFU SHA-256 pin and requires explicit owner re-trust`,
+            kind: "permission"
+          })
+          if (decision.kind === "deny") {
+            return yield* new PsionicToolPermissionError({
+              toolName: "repin_host_binary",
+              behavior: "deny",
+              preview: summary,
+              message:
+                decision.feedback?.trim() ||
+                `Owner denied re-pinning host binary '${input.binaryName}'`
+            })
+          }
+        }
+
+        const nowMs = yield* Clock.currentTimeMillis
+        const nowIso = new Date(nowMs).toISOString()
+        const record = yield* repinHostBinaryEffect(input.binaryName, {
+          overridePath: input.overridePath,
+          pinsFilePath: input.pinsFilePath ?? options.pinsFilePath,
+          homeDir: input.homeDir ?? options.homeDir,
+          pathEnv: input.pathEnv,
+          excludeDirs: input.excludeDirs,
+          nowIso
+        })
+
+        const auditEvent = buildAuditEvent({
+          event: HOST_BINARY_REPINNED_EVENT,
+          recordedAt: nowIso,
+          actor: input.actor ?? "owner",
+          reason:
+            input.reason?.trim() ||
+            `Owner re-pinned host binary '${input.binaryName}' (${record.realpath})`,
+          hostSandboxPolicy: currentHostSandboxPolicy,
+          sandboxNetworkPolicy: currentSandboxNetworkPolicy,
+          binaryName: input.binaryName,
+          binaryRealpath: record.realpath,
+          binarySha256: record.sha256
+        })
+        yield* bus.publish({
+          sessionId: bus.sessionId,
+          kind: "state.updated",
+          payload: auditEvent
+        })
+        return record
+      }
+    )
 
     const matchesRule = (
       rule: EnginePermissionRule,
@@ -333,6 +606,27 @@ export const makePermissionService = Effect.fn("PsionicEngine.PermissionService.
         return {
           behavior: "ask",
           reason: `Modifying protected configuration/hook path '${targetPath}' requires explicit approval`
+        }
+      }
+
+      // 3b. Host OS shell sandbox bypass floor: `dangerouslyDisableSandbox: true` is never
+      // silently permitted when `hostSandboxPolicy === "enforced"` (even in bypassPermissions).
+      if (
+        input.toolName === "bash" &&
+        currentHostSandboxPolicy !== "audited_off" &&
+        extractBashDangerouslyDisableSandbox(input.rawArgs)
+      ) {
+        if (currentMode === "dontAsk") {
+          return {
+            behavior: "deny",
+            reason:
+              "bash dangerouslyDisableSandbox=true is forbidden in dontAsk mode when hostSandboxPolicy is 'enforced'"
+          }
+        }
+        return {
+          behavior: "ask",
+          reason:
+            "Disabling host OS shell sandbox (dangerouslyDisableSandbox=true) requires explicit owner approval"
         }
       }
 
@@ -450,6 +744,27 @@ export const makePermissionService = Effect.fn("PsionicEngine.PermissionService.
           ? `User approved ${input.toolName} with guidance: ${decision.feedback.trim()}`
           : undefined
 
+        if (
+          input.toolName === "bash" &&
+          currentHostSandboxPolicy !== "audited_off" &&
+          extractBashDangerouslyDisableSandbox(effectiveRawArgs)
+        ) {
+          const nowMs = yield* Clock.currentTimeMillis
+          const auditEvent = buildAuditEvent({
+            event: HOST_SANDBOX_AUDITED_OFF_EVENT,
+            recordedAt: new Date(nowMs).toISOString(),
+            actor: "owner",
+            reason: `Owner approved one-shot bash dangerouslyDisableSandbox=true (${input.summary})`,
+            hostSandboxPolicy: "audited_off",
+            sandboxNetworkPolicy: currentSandboxNetworkPolicy
+          })
+          yield* bus.publish({
+            sessionId: bus.sessionId,
+            kind: "state.updated",
+            payload: auditEvent
+          })
+        }
+
         return {
           allowed: true as const,
           effectiveRawArgs,
@@ -463,6 +778,15 @@ export const makePermissionService = Effect.fn("PsionicEngine.PermissionService.
       setMode: (next) => {
         currentMode = next
       },
+      getHostSandboxPolicy: () => currentHostSandboxPolicy,
+      setHostSandboxPolicy,
+      setHostSandboxPolicyEffect,
+      getSandboxNetworkPolicy: () => currentSandboxNetworkPolicy,
+      setSandboxNetworkPolicy: (next) => {
+        currentSandboxNetworkPolicy = next
+      },
+      getSecurityAuditEvents: () => [...securityAuditEvents],
+      repinHostBinary,
       getRules: () => [...rules],
       addRule: (rule) => {
         rules.push(rule)

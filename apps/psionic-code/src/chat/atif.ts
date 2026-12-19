@@ -20,11 +20,19 @@
  *   metadata (`goal`, `persistent`, `execution_mode`) under `extensions["com.openagents.psionic-code"]`.
  */
 import { spawnSync } from "node:child_process"
+import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import {
+  computeSecurityAuditEventDigest,
+  HOST_SANDBOX_AUDITED_OFF_EVENT,
+  type EngineSecurityAuditEvent,
+  type HostSandboxPolicy,
+  type SandboxNetworkPolicy
+} from "@openagentsinc/agent/psionic-engine/PermissionService.ts"
 import {
   parseAndValidateAtif,
   redactAtifContent,
@@ -48,6 +56,7 @@ import {
   type AtifDocumentMeta,
   type AtifEnvironmentDefinition,
   type AtifEventRecord,
+  type AtifExtensionRecord,
   type AtifExtensions,
   type AtifFieldModification,
   type AtifMetaRecord,
@@ -80,6 +89,23 @@ export const ATIF_AGENT_NAME = "psionic-code" as const
 export const ATIF_SUBAGENT_NAME = "psionic-code-subagent" as const
 export const ATIF_RAW_ARGS_KEY = "__atif_raw_args__" as const
 export const ATIF_SEMANTIC_EDGES_SCHEMA = "semantic-edges-v1" as const
+export const ATIF_EXT_OPENAGENTS_SECURITY = "com.openagents.security" as const
+export const ATIF_SECURITY_EVENTS_SCHEMA = "security-events-v1" as const
+
+export interface AtifSecurityEvent {
+  readonly event: EngineSecurityAuditEvent["event"]
+  readonly recorded_at: string
+  readonly session_id: string
+  readonly actor: EngineSecurityAuditEvent["actor"]
+  readonly reason: string
+  readonly host_sandbox_policy?: HostSandboxPolicy | undefined
+  readonly sandbox_network_policy?: SandboxNetworkPolicy | undefined
+  readonly binary_name?: EngineSecurityAuditEvent["binaryName"] | undefined
+  readonly binary_realpath?: string | undefined
+  readonly binary_sha256?: string | undefined
+  readonly prev_digest?: `urn:sha256:${string}` | undefined
+  readonly digest: `urn:sha256:${string}`
+}
 
 export const ATIF_SEMANTIC_EDGE_KINDS = [
   "continuation",
@@ -152,6 +178,7 @@ export interface AtifV2DocumentBundle {
   readonly canonical_jsonl: string
   readonly raw_arguments_by_action_id: Readonly<Record<string, string>>
   readonly semantic_edges: ReadonlyArray<AtifSemanticEdge>
+  readonly security_events: ReadonlyArray<AtifSecurityEvent>
 }
 
 export type AtifDocument = AtifV2DocumentBundle
@@ -181,6 +208,10 @@ export interface BuildAtifDocumentOptions {
   readonly redactSecrets?: boolean | undefined
   readonly semanticEdges?: ReadonlyArray<AtifSemanticEdge> | undefined
   readonly stepSemanticMetadata?: Readonly<Record<number, AtifStepSemanticMetadata>> | undefined
+  readonly hostSandboxPolicy?: HostSandboxPolicy | undefined
+  readonly hostSandboxOffReason?: string | undefined
+  readonly sandboxNetworkPolicy?: SandboxNetworkPolicy | undefined
+  readonly securityEvents?: ReadonlyArray<EngineSecurityAuditEvent | AtifSecurityEvent> | undefined
 }
 
 export interface ExportSessionOptions extends BuildAtifDocumentOptions {
@@ -758,6 +789,144 @@ export function extractAtifSemanticEdges(
   return dedupeSemanticEdges(collected)
 }
 
+function toEngineSecurityEventInput(
+  item: EngineSecurityAuditEvent | AtifSecurityEvent,
+  fallbackSessionId: string,
+  prevDigest: `urn:sha256:${string}` | undefined,
+  scrubString: (s: string) => string
+): AtifSecurityEvent {
+  const isSnake = "recorded_at" in item
+  const recordedAt = isSnake ? item.recorded_at : item.recordedAt
+  const sessionId = scrubString((isSnake ? item.session_id : item.sessionId) || fallbackSessionId)
+  const reason = scrubString(item.reason)
+  const hostSandboxPolicy = isSnake ? item.host_sandbox_policy : item.hostSandboxPolicy
+  const sandboxNetworkPolicy = isSnake ? item.sandbox_network_policy : item.sandboxNetworkPolicy
+  const binaryName = isSnake ? item.binary_name : item.binaryName
+  const rawRealpath = isSnake ? item.binary_realpath : item.binaryRealpath
+  const binaryRealpath = rawRealpath ? scrubString(rawRealpath) : undefined
+  const binarySha256 = isSnake ? item.binary_sha256 : item.binarySha256
+
+  const canonicalPayload: Omit<EngineSecurityAuditEvent, "digest"> = {
+    event: item.event,
+    recordedAt,
+    sessionId,
+    actor: item.actor,
+    reason,
+    ...(hostSandboxPolicy ? { hostSandboxPolicy } : {}),
+    ...(sandboxNetworkPolicy ? { sandboxNetworkPolicy } : {}),
+    ...(binaryName ? { binaryName } : {}),
+    ...(binaryRealpath ? { binaryRealpath } : {}),
+    ...(binarySha256 ? { binarySha256 } : {}),
+    ...(prevDigest ? { prevDigest } : {})
+  }
+  const digest = computeSecurityAuditEventDigest(canonicalPayload)
+  return {
+    event: item.event,
+    recorded_at: recordedAt,
+    session_id: sessionId,
+    actor: item.actor,
+    reason,
+    ...(hostSandboxPolicy ? { host_sandbox_policy: hostSandboxPolicy } : {}),
+    ...(sandboxNetworkPolicy ? { sandbox_network_policy: sandboxNetworkPolicy } : {}),
+    ...(binaryName ? { binary_name: binaryName } : {}),
+    ...(binaryRealpath ? { binary_realpath: binaryRealpath } : {}),
+    ...(binarySha256 ? { binary_sha256: binarySha256 } : {}),
+    ...(prevDigest ? { prev_digest: prevDigest } : {}),
+    digest
+  }
+}
+
+export function stampAtifHostSandboxAuditedOffEvent(params: {
+  readonly sessionId: string
+  readonly recordedAt?: string | undefined
+  readonly actor?: EngineSecurityAuditEvent["actor"] | undefined
+  readonly reason?: string | undefined
+  readonly sandboxNetworkPolicy?: SandboxNetworkPolicy | undefined
+  readonly prevDigest?: `urn:sha256:${string}` | undefined
+}): AtifSecurityEvent {
+  const recordedAt = params.recordedAt ?? new Date().toISOString()
+  const actor = params.actor ?? "policy"
+  const reason =
+    params.reason?.trim() ||
+    "Host OS shell sandbox disabled via PermissionService hostSandboxPolicy='audited_off'"
+  const base: Omit<EngineSecurityAuditEvent, "digest"> = {
+    event: HOST_SANDBOX_AUDITED_OFF_EVENT,
+    recordedAt,
+    sessionId: params.sessionId,
+    actor,
+    reason,
+    hostSandboxPolicy: "audited_off",
+    ...(params.sandboxNetworkPolicy ? { sandboxNetworkPolicy: params.sandboxNetworkPolicy } : {}),
+    ...(params.prevDigest ? { prevDigest: params.prevDigest } : {})
+  }
+  const digest = computeSecurityAuditEventDigest(base)
+  return {
+    event: HOST_SANDBOX_AUDITED_OFF_EVENT,
+    recorded_at: recordedAt,
+    session_id: params.sessionId,
+    actor,
+    reason,
+    host_sandbox_policy: "audited_off",
+    ...(params.sandboxNetworkPolicy
+      ? { sandbox_network_policy: params.sandboxNetworkPolicy }
+      : {}),
+    ...(params.prevDigest ? { prev_digest: params.prevDigest } : {}),
+    digest
+  }
+}
+
+export function verifyAtifSecurityEventsChain(
+  events: ReadonlyArray<AtifSecurityEvent>
+): boolean {
+  let expectedPrev: `urn:sha256:${string}` | undefined
+  for (const ev of events) {
+    if (ev.prev_digest !== expectedPrev) return false
+    const recomputed = computeSecurityAuditEventDigest({
+      event: ev.event,
+      recordedAt: ev.recorded_at,
+      sessionId: ev.session_id,
+      actor: ev.actor,
+      reason: ev.reason,
+      ...(ev.host_sandbox_policy ? { hostSandboxPolicy: ev.host_sandbox_policy } : {}),
+      ...(ev.sandbox_network_policy ? { sandboxNetworkPolicy: ev.sandbox_network_policy } : {}),
+      ...(ev.binary_name ? { binaryName: ev.binary_name } : {}),
+      ...(ev.binary_realpath ? { binaryRealpath: ev.binary_realpath } : {}),
+      ...(ev.binary_sha256 ? { binarySha256: ev.binary_sha256 } : {}),
+      ...(ev.prev_digest ? { prevDigest: ev.prev_digest } : {})
+    })
+    if (ev.digest !== recomputed) return false
+    expectedPrev = ev.digest
+  }
+  return true
+}
+
+export function extractAtifSecurityEvents(
+  recordsOrRaw: ReadonlyArray<AtifRecord> | string
+): ReadonlyArray<AtifSecurityEvent> {
+  const records = resolveRecordsFromInput(recordsOrRaw)
+  for (const rec of records) {
+    if (rec.type === "extension" && rec.extension.namespace === ATIF_EXT_OPENAGENTS_SECURITY) {
+      const evs = rec.extension.data["events"]
+      if (Array.isArray(evs)) {
+        return evs as ReadonlyArray<AtifSecurityEvent>
+      }
+    }
+  }
+  for (const rec of records) {
+    if (rec.type === "trajectory") {
+      const secExt = rec.trajectory.extensions?.[ATIF_EXT_OPENAGENTS_SECURITY]
+      if (secExt && Array.isArray(secExt["events"])) {
+        return secExt["events"] as ReadonlyArray<AtifSecurityEvent>
+      }
+      const psionicExt = rec.trajectory.extensions?.[ATIF_EXT_PSIONIC_CODE]
+      if (psionicExt && Array.isArray(psionicExt["security_events"])) {
+        return psionicExt["security_events"] as ReadonlyArray<AtifSecurityEvent>
+      }
+    }
+  }
+  return []
+}
+
 function isToolErrorContent(content: string): boolean {
   const trimmed = content.trim()
   if (trimmed.length === 0) return false
@@ -831,12 +1000,40 @@ function matchSubagentForToolCall(
   return undefined
 }
 
-function buildHostEnvironment(cwd: string, gitBranch?: string): AtifEnvironmentDefinition {
+function buildHostEnvironment(
+  cwd: string,
+  gitBranch?: string,
+  sandboxPolicy?: {
+    readonly hostSandboxPolicy?: HostSandboxPolicy | undefined
+    readonly sandboxNetworkPolicy?: SandboxNetworkPolicy | undefined
+  }
+): AtifEnvironmentDefinition {
+  const hasSandboxPolicy =
+    sandboxPolicy?.hostSandboxPolicy !== undefined ||
+    sandboxPolicy?.sandboxNetworkPolicy !== undefined
+  const effectiveHostPolicy = sandboxPolicy?.hostSandboxPolicy ?? "enforced"
   return {
     name: "host",
     os: process.platform,
     arch: process.arch,
     cwd,
+    ...(hasSandboxPolicy
+      ? {
+          sandbox: {
+            type: effectiveHostPolicy === "audited_off" ? "audited_off" : "host_shell",
+            filesystem_restricted: effectiveHostPolicy !== "audited_off",
+            network_restricted: sandboxPolicy?.sandboxNetworkPolicy === "isolated",
+            extensions: {
+              [ATIF_EXT_PSIONIC_CODE]: {
+                host_sandbox_policy: effectiveHostPolicy,
+                ...(sandboxPolicy?.sandboxNetworkPolicy
+                  ? { sandbox_network_policy: sandboxPolicy.sandboxNetworkPolicy }
+                  : {})
+              }
+            }
+          }
+        }
+      : {}),
     ...(gitBranch
       ? {
           vcs: {
@@ -923,7 +1120,8 @@ function buildBundleFromConsolidatedRecords(params: {
     records: params.records,
     canonical_jsonl: canonicalJsonl,
     raw_arguments_by_action_id: extractAtifRawArgumentsMap(params.records),
-    semantic_edges: extractAtifSemanticEdges(params.records)
+    semantic_edges: extractAtifSemanticEdges(params.records),
+    security_events: extractAtifSecurityEvents(params.records)
   }
 }
 
@@ -1677,10 +1875,72 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
     ...(options.replayLabels ? { replay_labels: options.replayLabels } : {})
   }
 
+  const normalizedSecurityEvents: Array<AtifSecurityEvent> = []
+  let prevSecDigest: `urn:sha256:${string}` | undefined
+  for (const rawEv of options.securityEvents ?? []) {
+    const normalized = toEngineSecurityEventInput(
+      rawEv,
+      options.sessionId,
+      prevSecDigest,
+      scrubString
+    )
+    normalizedSecurityEvents.push(normalized)
+    prevSecDigest = normalized.digest
+  }
+  if (
+    options.hostSandboxPolicy === "audited_off" &&
+    !normalizedSecurityEvents.some((ev) => ev.event === HOST_SANDBOX_AUDITED_OFF_EVENT)
+  ) {
+    const synthesized = stampAtifHostSandboxAuditedOffEvent({
+      sessionId: scrubString(options.sessionId),
+      recordedAt: createdAt,
+      actor: "policy",
+      reason: options.hostSandboxOffReason ? scrubString(options.hostSandboxOffReason) : undefined,
+      sandboxNetworkPolicy: options.sandboxNetworkPolicy,
+      prevDigest: prevSecDigest
+    })
+    normalizedSecurityEvents.push(synthesized)
+    prevSecDigest = synthesized.digest
+  }
+
+  const securityChainDigest: `urn:sha256:${string}` | undefined =
+    normalizedSecurityEvents.length > 0
+      ? `urn:sha256:${crypto
+          .createHash("sha256")
+          .update(JSON.stringify(normalizedSecurityEvents.map((e) => e.digest)))
+          .digest("hex")}`
+      : undefined
+
+  const securityExtObj: Record<string, unknown> | undefined =
+    normalizedSecurityEvents.length > 0 ||
+    options.hostSandboxPolicy !== undefined ||
+    options.sandboxNetworkPolicy !== undefined
+      ? {
+          schema: ATIF_SECURITY_EVENTS_SCHEMA,
+          host_sandbox_policy: options.hostSandboxPolicy ?? "enforced",
+          ...(options.sandboxNetworkPolicy
+            ? { sandbox_network_policy: options.sandboxNetworkPolicy }
+            : {}),
+          ...(securityChainDigest ? { chain_digest: securityChainDigest } : {}),
+          events: normalizedSecurityEvents
+        }
+      : undefined
+
   const psionicExt: Record<string, unknown> = {
     ...(options.persistentMode ? { persistent: true } : {}),
     ...(options.executionMode ? { execution_mode: options.executionMode } : {}),
     ...(options.reasoningEffort ? { reasoning_effort: options.reasoningEffort } : {}),
+    ...(options.hostSandboxPolicy ? { host_sandbox_policy: options.hostSandboxPolicy } : {}),
+    ...(options.sandboxNetworkPolicy
+      ? { sandbox_network_policy: options.sandboxNetworkPolicy }
+      : {}),
+    ...(normalizedSecurityEvents.length > 0
+      ? {
+          security_events_schema: ATIF_SECURITY_EVENTS_SCHEMA,
+          ...(securityChainDigest ? { security_events_chain_digest: securityChainDigest } : {}),
+          security_events: normalizedSecurityEvents
+        }
+      : {}),
     ...(allSemanticEdges.length > 0
       ? {
           semantic_edges_schema: ATIF_SEMANTIC_EDGES_SCHEMA,
@@ -1726,7 +1986,12 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
         }
       }
     },
-    environments: [buildHostEnvironment(options.cwd, gitBranch)],
+    environments: [
+      buildHostEnvironment(options.cwd, gitBranch, {
+        hostSandboxPolicy: options.hostSandboxPolicy,
+        sandboxNetworkPolicy: options.sandboxNetworkPolicy
+      })
+    ],
     final_metrics: {
       total_steps: steps.length,
       total_input_tokens: totalInputTokens,
@@ -1759,9 +2024,25 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
         state
       },
       ...(Object.keys(psionicExt).length > 0 ? { [ATIF_EXT_PSIONIC_CODE]: psionicExt } : {}),
+      ...(securityExtObj ? { [ATIF_EXT_OPENAGENTS_SECURITY]: securityExtObj } : {}),
       ...(Object.keys(systemOneExt).length > 0 ? { [ATIF_EXT_SYSTEMONE]: systemOneExt } : {})
     }
   }
+
+  const securityExtensionRecords: ReadonlyArray<AtifExtensionRecord> =
+    securityExtObj !== undefined
+      ? [
+          {
+            type: "extension",
+            session_id: options.sessionId,
+            trajectory_id: options.sessionId,
+            extension: {
+              namespace: ATIF_EXT_OPENAGENTS_SECURITY,
+              data: securityExtObj
+            }
+          }
+        ]
+      : []
 
   const records = buildConsolidatedTrajectoriesDocument({
     trajectories: [
@@ -1781,6 +2062,7 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
         }
       }
     ],
+    ...(securityExtensionRecords.length > 0 ? { extensions: securityExtensionRecords } : {}),
     createTime: exportedAt.toISOString()
   })
 
@@ -1880,6 +2162,12 @@ export function buildAtifEventStreamJsonl(bundle: AtifV2DocumentBundle): string 
         }
       } satisfies AtifEventRecord)
     )
+  }
+
+  for (const rec of bundle.records) {
+    if (rec.type === "extension") {
+      lines.push(JSON.stringify(rec))
+    }
   }
 
   return `${lines.join("\n")}\n`

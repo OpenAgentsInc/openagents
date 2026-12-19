@@ -5,10 +5,18 @@ import path from "node:path"
 import * as Schema from "effect/Schema"
 import { isPotentiallyMutatingShellCommand } from "../../harness/workingSetRecall.ts"
 import {
+  computeSecurityAuditEventDigest,
+  HOST_SANDBOX_AUDITED_OFF_EVENT,
+  type EngineSecurityAuditEvent,
+  type HostSandboxPolicy
+} from "../../psionic-engine/PermissionService.ts"
+import { BinaryPinDriftError } from "../../sandbox/binaryPins.ts"
+import {
   captureBareGitPreSnapshot,
   formatHostSandboxDenialNote,
   isHostSandboxWriteDenialOutput,
   scrubPlantedBareGitEscape,
+  unsealSessionShimDirForCleanup,
   wrapShellCreateBeforeInvocation
 } from "../../sandbox/hostShellSandbox.ts"
 import { scrubSubprocessEnv } from "../../sandbox/secretScrub.ts"
@@ -46,6 +54,8 @@ import {
   type HostShellSandboxStatus,
   type WorkspaceTool
 } from "./types.ts"
+
+const activeShimRefCounts = new Map<string, number>()
 
 const BashInput = Schema.Struct({
   command: Schema.NonEmptyString,
@@ -139,16 +149,57 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
       )
 
     const sandboxOpts = ctx.sandbox
+    const hostSandboxPolicy: HostSandboxPolicy =
+      sandboxOpts?.hostSandboxPolicy ?? "enforced"
     const requestedBypass = input.dangerouslyDisableSandbox === true
-    // Unsandboxed / full-access by default when no explicit `ctx.sandbox` config is provided
+    // Unsandboxed / full-access only when `ctx.sandbox === undefined` and `OA_ENABLE_HOST_SANDBOX`
+    // is unset, or when explicitly set to `hostSandboxPolicy: "audited_off"` / `enabled: false`.
+    // Ambient `OA_DISABLE_HOST_SANDBOX` env can NEVER silently disable Seatbelt / bwrap.
     const defaultEnabled =
-      sandboxOpts?.enabled !== undefined
-        ? sandboxOpts.enabled
-        : sandboxOpts !== undefined
-          ? process.env["OA_DISABLE_HOST_SANDBOX"] !== "1"
-          : process.env["OA_ENABLE_HOST_SANDBOX"] === "1" &&
-            process.env["OA_DISABLE_HOST_SANDBOX"] !== "1"
+      hostSandboxPolicy === "audited_off"
+        ? false
+        : sandboxOpts?.enabled !== undefined
+          ? sandboxOpts.enabled
+          : sandboxOpts !== undefined
+            ? true
+            : process.env["OA_ENABLE_HOST_SANDBOX"] === "1"
+
+    const bypassAuthorized =
+      hostSandboxPolicy === "audited_off" || sandboxOpts?.allowAuditedBypass === true
+
+    if (requestedBypass && defaultEnabled && !bypassAuthorized) {
+      return {
+        ok: false,
+        preview: "sandbox bypass denied",
+        content:
+          "Error: dangerouslyDisableSandbox=true is forbidden when hostSandboxPolicy is 'enforced'. Disabling the host OS shell sandbox requires an explicit PermissionService hostSandboxPolicy='audited_off' grant."
+      }
+    }
+
     const sandboxEnabled = !requestedBypass && defaultEnabled
+    if (
+      sandboxOpts?.onSecurityAuditEvent &&
+      (hostSandboxPolicy === "audited_off" || (requestedBypass && bypassAuthorized))
+    ) {
+      const baseEvent: Omit<EngineSecurityAuditEvent, "digest"> = {
+        event: HOST_SANDBOX_AUDITED_OFF_EVENT,
+        recordedAt: new Date().toISOString(),
+        sessionId: ctx.sessionId,
+        actor: hostSandboxPolicy === "audited_off" ? "policy" : "owner",
+        reason:
+          hostSandboxPolicy === "audited_off"
+            ? "Host OS shell sandbox disabled via PermissionService hostSandboxPolicy='audited_off'"
+            : "Host OS shell sandbox bypassed via audited dangerouslyDisableSandbox=true grant",
+        hostSandboxPolicy: "audited_off",
+        ...(sandboxOpts.sandboxNetworkPolicy
+          ? { sandboxNetworkPolicy: sandboxOpts.sandboxNetworkPolicy }
+          : {})
+      }
+      sandboxOpts.onSecurityAuditEvent({
+        ...baseEvent,
+        digest: computeSecurityAuditEventDigest(baseEvent)
+      })
+    }
     const maxOutputBytes = resolveMaxShellOutputBytes(sandboxOpts)
     const sessionsRoot =
       sandboxOpts?.sessionsRoot ??
@@ -245,30 +296,63 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
       ...(pwdFilePath ? [path.dirname(pwdFilePath)] : [])
     ]
 
-    const receipt = wrapShellCreateBeforeInvocation(invocation, {
-      enabled: sandboxEnabled,
-      sessionsRoot,
-      sessionId: ctx.sessionId,
-      workspaceRoot: ctx.cwd,
-      ...(combinedExtraAllowedWriteDirs.length > 0
-        ? { extraAllowedWriteDirs: combinedExtraAllowedWriteDirs }
-        : {}),
-      extraDeniedWriteDirs: sandboxOpts?.extraDeniedWriteDirs,
-      maxShellOutputBytes: maxOutputBytes,
-      homeDir: sandboxOpts?.homeDir,
-      platform: sandboxOpts?.platform,
-      sandboxExecPath: sandboxOpts?.sandboxExecPath,
-      bwrapPath: sandboxOpts?.bwrapPath
-    })
+    let receipt
+    try {
+      receipt = wrapShellCreateBeforeInvocation(invocation, {
+        enabled: sandboxEnabled,
+        sessionsRoot,
+        sessionId: ctx.sessionId,
+        workspaceRoot: ctx.cwd,
+        ...(combinedExtraAllowedWriteDirs.length > 0
+          ? { extraAllowedWriteDirs: combinedExtraAllowedWriteDirs }
+          : {}),
+        extraDeniedWriteDirs: sandboxOpts?.extraDeniedWriteDirs,
+        maxShellOutputBytes: maxOutputBytes,
+        homeDir: sandboxOpts?.homeDir,
+        platform: sandboxOpts?.platform,
+        sandboxExecPath: sandboxOpts?.sandboxExecPath,
+        bwrapPath: sandboxOpts?.bwrapPath,
+        untrustedWorkspace: sandboxOpts?.untrustedWorkspace,
+        pinsFilePath: sandboxOpts?.pinsFilePath,
+        destructiveGitApprovalTokenFile: sandboxOpts?.destructiveGitApprovalTokenFile,
+        onBinaryPinDrift: sandboxOpts?.onBinaryPinDrift
+      })
+    } catch (error) {
+      if (pwdFilePath) {
+        try {
+          fs.rmSync(pwdFilePath, { force: true })
+          fs.rmSync(`${pwdFilePath}.part`, { force: true })
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+      if (fallbackPwdDir) {
+        try {
+          fs.rmSync(fallbackPwdDir, { recursive: true, force: true })
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+      if (error instanceof BinaryPinDriftError) {
+        return {
+          ok: false,
+          preview: `binary pin drift (${error.binaryName})`,
+          content: `Error: [${error._tag}:${error.reason}] ${error.message}`
+        }
+      }
+      throw error
+    }
 
     const effectiveStatus: HostShellSandboxStatus = sandboxEnabled ? receipt.backend : "off"
     const auditNote = requestedBypass
       ? "Host OS shell sandbox bypassed via dangerouslyDisableSandbox=true (audited opt-out)."
-      : !sandboxEnabled
-        ? "Host OS shell sandbox disabled by configuration."
-        : receipt.backend === "unsupported"
-          ? "Host OS shell sandbox unavailable on this platform (backend=unsupported)."
-          : undefined
+      : hostSandboxPolicy === "audited_off"
+        ? "Host OS shell sandbox disabled via PermissionService hostSandboxPolicy=audited_off."
+        : !sandboxEnabled
+          ? "Host OS shell sandbox disabled by configuration."
+          : receipt.backend === "unsupported"
+            ? "Host OS shell sandbox unavailable on this platform (backend=unsupported)."
+            : undefined
 
     const sandboxTempFiles = [receipt.pidFilePath, receipt.profilePath].filter(
       (f): f is string => typeof f === "string" && f.length > 0
@@ -304,6 +388,7 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
       const bgAudit: HostShellSandboxAuditReceipt = {
         receipt,
         status: effectiveStatus,
+        hostSandboxPolicy,
         dangerouslyDisableSandbox: requestedBypass,
         ...(auditNote !== undefined ? { auditNote } : {}),
         watchdogTriggered: false,
@@ -347,6 +432,10 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
     let childPid: number | undefined
     let promotedTarget: ForegroundBashPromotionTarget | undefined
     let unregisterForeground: (() => void) | undefined
+    const trackedShimDir = receipt.shimDir
+    if (trackedShimDir) {
+      activeShimRefCounts.set(trackedShimDir, (activeShimRefCounts.get(trackedShimDir) ?? 0) + 1)
+    }
 
     try {
       outFd = fs.openSync(outFilePath, "w", 0o600)
@@ -404,6 +493,7 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
         const promotedAudit: HostShellSandboxAuditReceipt = {
           receipt,
           status: effectiveStatus,
+          hostSandboxPolicy,
           dangerouslyDisableSandbox: requestedBypass,
           ...(auditNote !== undefined ? { auditNote } : {}),
           watchdogTriggered: false,
@@ -453,6 +543,7 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
       const sandboxAudit: HostShellSandboxAuditReceipt = {
         receipt,
         status: effectiveStatus,
+        hostSandboxPolicy,
         dangerouslyDisableSandbox: requestedBypass,
         ...(auditNote !== undefined ? { auditNote } : {}),
         watchdogTriggered,
@@ -612,6 +703,17 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
           } catch {
             // Best-effort cleanup of per-invocation sandbox artifacts
           }
+        }
+      }
+      if (trackedShimDir) {
+        const nextCount = (activeShimRefCounts.get(trackedShimDir) ?? 1) - 1
+        if (nextCount <= 0) {
+          activeShimRefCounts.delete(trackedShimDir)
+          if (!promotedTarget && sandboxOpts?.keepShimDirSealed !== true) {
+            unsealSessionShimDirForCleanup(trackedShimDir)
+          }
+        } else {
+          activeShimRefCounts.set(trackedShimDir, nextCount)
         }
       }
     }
