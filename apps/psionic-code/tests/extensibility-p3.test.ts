@@ -20,11 +20,13 @@ import {
 } from "../src/outputStyles/index.ts"
 import {
   DEFAULT_SKILL_LIST_BUDGET_CHARS,
+  STATIC_SKILL_TOOL_DESCRIPTION,
   createSkillTool,
   discoverAllSkills,
   formatBudgetedSkillListing,
   matchesSkillPaths,
-  parseYamlFrontmatter
+  parseYamlFrontmatter,
+  type SkillListResponse
 } from "../src/skills/discovery.ts"
 import { createDefaultWorkspaceTools } from "../src/tools/workspaceTools.ts"
 
@@ -166,7 +168,7 @@ describe("P3 Pillar 1 — Full-Featured Skills (frontmatter, ancestor+symlink de
 
   it(
     "lists >20 skills using character budget (no hardcoded 16 truncation) and advertises overflow cleanly",
-    withTempDirs(({ repo, home }) => {
+    withTempDirs(async ({ repo, home }) => {
       for (let i = 1; i <= 24; i += 1) {
         const padded = String(i).padStart(2, "0")
         writeFile(
@@ -184,9 +186,26 @@ describe("P3 Pillar 1 — Full-Featured Skills (frontmatter, ancestor+symlink de
       expect(defaultListing.text).toContain("skill-01")
       expect(defaultListing.text).toContain("skill-24")
 
+      // `skill` tool description is 100% static & byte-identical for KV-cache stability;
+      // full discovery is served via `skill_list`.
       const tool = createSkillTool(skills)
-      expect(tool.description).toContain("skill-17")
-      expect(tool.description).toContain("skill-24")
+      expect(tool.description).toBe(STATIC_SKILL_TOOL_DESCRIPTION)
+      expect(tool.description).toBe(createSkillTool([]).description)
+      expect(tool.description).not.toContain("skill-17")
+      expect(tool.description).not.toContain("skill-24")
+
+      const listPage1 = await Effect.runPromise(
+        tool.skillListTool.executeRaw(JSON.stringify({ limit: 50 }), {
+          cwd: repo,
+          sessionId: "p3-list",
+          agentId: "main"
+        })
+      )
+      expect(listPage1.ok).toBe(true)
+      const parsedList = JSON.parse(listPage1.content) as SkillListResponse
+      expect(parsedList.totalMatching).toBe(24)
+      expect(parsedList.skills.map((s) => s.name)).toContain("skill-17")
+      expect(parsedList.skills.map((s) => s.name)).toContain("skill-24")
 
       // Tight character budget truncates cleanly with overflow notice
       const tight = formatBudgetedSkillListing(skills, 220)

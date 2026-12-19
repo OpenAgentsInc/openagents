@@ -61,26 +61,68 @@ import {
   type SkillToolDependency,
   type SkillsSettings
 } from "@openagentsinc/agent/skills/index.ts"
-import * as Effect from "effect/Effect"
-import * as Option from "effect/Option"
-import * as Schema from "effect/Schema"
-import type { ToolApprovalHandler } from "../chat/permissions.ts"
 import {
   parseHookDefinitionsFromSettingsJson,
   type HookDefinition
 } from "../hooks/schema.ts"
-import type {
-  WorkspaceTool,
-  WorkspaceToolContext,
-  WorkspaceToolOutput
-} from "../tools/workspaceTools.ts"
 import type { SlashCommandDescriptor } from "../tui/autocomplete.ts"
 import {
   BUNDLED_SKILL_NAMES,
   getCuratedBundledSkillContent,
+  getCuratedBundledSkillResource,
+  getCuratedBundledSkillResources,
   getCuratedBundledSkills,
   type BundledSkillName
 } from "./bundled/index.ts"
+import {
+  DEFAULT_SKILL_PAGE_MAX_BYTES,
+  HARD_MAX_SKILL_PAGE_BYTES,
+  MAX_MANIFEST_ENTRIES,
+  MAX_RESOURCE_DEPTH,
+  SUPPORTING_RESOURCE_DIRS,
+  hasSkillSupportingResources,
+  isBundledVirtualSkill,
+  listSkillSupportingResources,
+  paginateSkillBuffer,
+  paginateSkillText,
+  readPaginatedSkillMarkdown,
+  readSkillResource,
+  resolveCanonicalSkillRoot,
+  validateSkillResourceRelativePath,
+  type ListSkillResourcesOptions,
+  type PaginateSkillTextOptions,
+  type PaginateSkillTextResult,
+  type ReadPaginatedSkillMarkdownResult,
+  type ReadSkillResourceResult,
+  type SkillEntryRef,
+  type SkillResourceErrorCode,
+  type SkillSupportingResourceManifest,
+  type SupportingResourceCategory,
+  type ValidatedResourcePathResult
+} from "./resourceReader.ts"
+import {
+  DEFAULT_SKILL_LIST_LIMIT,
+  DEFAULT_SKILL_LIST_RESPONSE_MAX_BYTES,
+  MAX_SKILL_LIST_LIMIT,
+  SKILL_LIST_TOOL_NAME,
+  SKILL_TOOL_NAME,
+  STATIC_SKILL_LIST_TOOL_DESCRIPTION,
+  STATIC_SKILL_TOOL_DESCRIPTION,
+  createSkillListTool,
+  createSkillTool,
+  extractSkillEnvelopePageContent,
+  formatSkillSupportingResourcesBlock,
+  isSkillTool,
+  type ExtractedSkillEnvelopePage,
+  type SkillForkInvocationInput,
+  type SkillListItem,
+  type SkillListResponse,
+  type SkillListScopeFilter,
+  type SkillListToolOptions,
+  type SkillRuntimeHooks,
+  type SkillToolOptions,
+  type SkillWorkspaceTool
+} from "./toolSurface.ts"
 
 export {
   BUNDLED_SKILL_NAMES,
@@ -644,195 +686,59 @@ export function formatInvokedSkillsBlock(
 export const buildInvokedSkillsCompactionAttachment = formatInvokedSkillsBlock
 
 // ---------------------------------------------------------------------------
-// `skill` Tool (inline + `context: fork` execution)
+// `skill` Tool (static description + progressive resources/cursor) & `skill_list`
 // ---------------------------------------------------------------------------
 
-const SkillToolArgsJson = Schema.fromJsonString(
-  Schema.Struct({
-    name: Schema.NonEmptyString,
-    args: Schema.optionalKey(Schema.String)
-  })
-)
-
-export interface SkillForkInvocationInput {
-  readonly skill: DiscoveredSkillEntry
-  readonly args: string
-  readonly expandedPrompt: string
-  readonly body: string
-  readonly context: WorkspaceToolContext
-  readonly signal?: AbortSignal | undefined
-  readonly fetchImpl?: typeof fetch | undefined
-  readonly onApprovalRequest?: ToolApprovalHandler | undefined
-  readonly onProgress?: ((detail: string) => void) | undefined
+export {
+  DEFAULT_SKILL_LIST_LIMIT,
+  DEFAULT_SKILL_LIST_RESPONSE_MAX_BYTES,
+  DEFAULT_SKILL_PAGE_MAX_BYTES,
+  HARD_MAX_SKILL_PAGE_BYTES,
+  MAX_MANIFEST_ENTRIES,
+  MAX_RESOURCE_DEPTH,
+  MAX_SKILL_LIST_LIMIT,
+  SKILL_LIST_TOOL_NAME,
+  SKILL_TOOL_NAME,
+  STATIC_SKILL_LIST_TOOL_DESCRIPTION,
+  STATIC_SKILL_TOOL_DESCRIPTION,
+  SUPPORTING_RESOURCE_DIRS,
+  createSkillListTool,
+  createSkillTool,
+  extractSkillEnvelopePageContent,
+  formatSkillSupportingResourcesBlock,
+  getCuratedBundledSkillResource,
+  getCuratedBundledSkillResources,
+  hasSkillSupportingResources,
+  isBundledVirtualSkill,
+  isSkillTool,
+  listSkillSupportingResources,
+  paginateSkillBuffer,
+  paginateSkillText,
+  readPaginatedSkillMarkdown,
+  readSkillResource,
+  resolveCanonicalSkillRoot,
+  validateSkillResourceRelativePath
 }
-
-export interface SkillRuntimeHooks {
-  readonly signal?: AbortSignal | undefined
-  readonly fetchImpl?: typeof fetch | undefined
-  readonly onApprovalRequest?: ToolApprovalHandler | undefined
-  readonly onProgress?: ((detail: string) => void) | undefined
-}
-
-export interface SkillToolOptions {
-  readonly onSkillInvoked?:
-    | ((skill: DiscoveredSkillEntry, body: string, source: "tool" | "slash" | "paths") => void)
-    | undefined
-  readonly executeForkedSkill?:
-    | ((input: SkillForkInvocationInput) => Effect.Effect<WorkspaceToolOutput>)
-    | undefined
-  readonly budgetChars?: number | undefined
-  readonly trustedWorkspace?: boolean | (() => boolean) | undefined
-}
-
-export interface SkillWorkspaceTool extends WorkspaceTool {
-  readonly executeWithHooks: (
-    rawArgs: string,
-    context: WorkspaceToolContext,
-    hooks?: SkillRuntimeHooks
-  ) => Effect.Effect<WorkspaceToolOutput>
-}
-
-export function isSkillTool(tool: WorkspaceTool): tool is SkillWorkspaceTool {
-  return tool.name === "skill" && "executeWithHooks" in tool
-}
-
-export function createSkillTool(
-  skillsOrGetter: ReadonlyArray<DiscoveredSkillEntry> | (() => ReadonlyArray<DiscoveredSkillEntry>),
-  options: SkillToolOptions = {}
-): SkillWorkspaceTool {
-  const resolveSkills = (): ReadonlyArray<DiscoveredSkillEntry> =>
-    (typeof skillsOrGetter === "function" ? skillsOrGetter() : skillsOrGetter).filter(
-      (s) => s.enabled !== false
-    )
-
-  const initialListing = formatBudgetedSkillListing(
-    resolveSkills(),
-    options.budgetChars ?? DEFAULT_SKILL_LIST_BUDGET_CHARS
-  )
-
-  const resolveTrustedWorkspace = (): boolean =>
-    typeof options.trustedWorkspace === "function"
-      ? options.trustedWorkspace()
-      : options.trustedWorkspace === true
-
-  const executeWithHooks = (
-    rawArgs: string,
-    context: WorkspaceToolContext,
-    hooks: SkillRuntimeHooks = {}
-  ): Effect.Effect<WorkspaceToolOutput> =>
-    Effect.suspend(() => {
-      const skills = resolveSkills()
-      const byName = new Map(skills.map((s) => [s.name.toLowerCase(), s]))
-      const decoded = Schema.decodeOption(SkillToolArgsJson)(rawArgs.trim() || "{}")
-      if (Option.isNone(decoded)) {
-        return Effect.succeed({
-          ok: false,
-          preview: "invalid skill name",
-          content: "Invalid `skill` arguments. Expected `{ name: string, args?: string }`."
-        })
-      }
-      const hit = byName.get(decoded.value.name.trim().toLowerCase())
-      if (!hit) {
-        const listing = formatBudgetedSkillListing(
-          skills,
-          options.budgetChars ?? DEFAULT_SKILL_LIST_BUDGET_CHARS
-        )
-        return Effect.succeed({
-          ok: false,
-          preview: "skill not found",
-          content: `Skill '${decoded.value.name}' not found. Available: ${listing.text}.`
-        })
-      }
-      if (hit.disableModelInvocation === true) {
-        return Effect.succeed({
-          ok: false,
-          preview: "model invocation disabled",
-          content: `Skill '${hit.name}' has \`disable-model-invocation: true\` and cannot be invoked automatically by the model. Ask the user to run \`/${hit.name}\`.`
-        })
-      }
-
-      const clipped = readSkillBody(hit)
-      if (!clipped) {
-        return Effect.succeed({
-          ok: false,
-          preview: "read failed",
-          content: `Failed to read ${hit.skillPath}.`
-        })
-      }
-
-      options.onSkillInvoked?.(hit, clipped, "tool")
-
-      const userArgs = decoded.value.args?.trim() ?? ""
-      if (hit.context === "fork" && options.executeForkedSkill) {
-        const expandedPrompt =
-          expandSkillPrompt(hit, userArgs, {
-            trustedWorkspace: resolveTrustedWorkspace(),
-            cwd: context.cwd
-          }) ?? `<skill name="${hit.name}" path="${hit.skillPath}">\n${clipped}\n</skill>`
-        return options.executeForkedSkill({
-          skill: hit,
-          args: userArgs,
-          expandedPrompt,
-          body: clipped,
-          context,
-          signal: hooks.signal,
-          fetchImpl: hooks.fetchImpl,
-          onApprovalRequest: hooks.onApprovalRequest,
-          onProgress: hooks.onProgress
-        })
-      }
-
-      return Effect.succeed({
-        ok: true,
-        preview: `${clipped.split("\n").length} lines`,
-        content: `<skill name="${hit.name}" path="${hit.skillPath}">\n${clipped}\n</skill>`
-      })
-    })
-
-  return {
-    name: "skill",
-    description: `Load full SKILL.md instructions for a discovered workspace, global, or bundled skill (skills marked [fork] execute in an isolated forked subagent). Discovered skills: ${initialListing.text}.`,
-    origin: "builtin",
-    parameters: {
-      type: "object",
-      properties: {
-        name: {
-          type: "string",
-          description: "Exact name of the skill to load (see /skills)."
-        },
-        args: {
-          type: "string",
-          description:
-            "Optional arguments or task prompt passed to the skill (especially useful for `context: fork` skills)."
-        }
-      },
-      required: ["name"]
-    },
-    readOnly: true,
-    concurrencySafe: true,
-    destructive: false,
-    isEnabled: () => resolveSkills().some((s) => s.disableModelInvocation !== true),
-    isConcurrencySafe: () => true,
-    isReadOnly: (input) => {
-      if (typeof input === "object" && input !== null && "name" in input) {
-        const rawName = (input as { readonly name?: unknown }).name
-        if (typeof rawName === "string") {
-          const hit = resolveSkills().find(
-            (s) => s.name.toLowerCase() === rawName.trim().toLowerCase()
-          )
-          if (hit?.context === "fork") return false
-        }
-      }
-      return true
-    },
-    isDestructive: () => false,
-    summarizeArgs: (raw) => {
-      const decoded = Schema.decodeOption(SkillToolArgsJson)(raw.trim() || "{}")
-      return Option.isSome(decoded) ? decoded.value.name : ""
-    },
-    executeRaw: (rawArgs, context) => executeWithHooks(rawArgs, context),
-    executeWithHooks
-  }
+export type {
+  ExtractedSkillEnvelopePage,
+  ListSkillResourcesOptions,
+  PaginateSkillTextOptions,
+  PaginateSkillTextResult,
+  ReadPaginatedSkillMarkdownResult,
+  ReadSkillResourceResult,
+  SkillEntryRef,
+  SkillForkInvocationInput,
+  SkillListItem,
+  SkillListResponse,
+  SkillListScopeFilter,
+  SkillListToolOptions,
+  SkillResourceErrorCode,
+  SkillRuntimeHooks,
+  SkillSupportingResourceManifest,
+  SkillToolOptions,
+  SkillWorkspaceTool,
+  SupportingResourceCategory,
+  ValidatedResourcePathResult
 }
 
 export function buildDynamicSlashDescriptors(

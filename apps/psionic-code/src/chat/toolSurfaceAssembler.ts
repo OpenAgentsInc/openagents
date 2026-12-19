@@ -22,12 +22,15 @@ import type { McpManager } from "../mcp/client.ts"
 import type { CronScheduler } from "../runtime/scheduler.ts"
 import type { TaskRuntime } from "../runtime/taskRuntime.ts"
 import {
+  SKILL_LIST_TOOL_NAME,
   createSkillTool,
   expandSkillPrompt,
+  isSkillTool,
   matchesSkillPaths,
   readSkillBody,
   type DiscoveredSkillEntry,
-  type SkillForkInvocationInput
+  type SkillForkInvocationInput,
+  type SkillWorkspaceTool
 } from "../skills/discovery.ts"
 import {
   createDeferredDynamicTools,
@@ -542,7 +545,7 @@ export function buildSessionSkillTool(deps: {
     readonly preview: string
     readonly mutated?: boolean | undefined
   }>
-}): WorkspaceTool | undefined {
+}): SkillWorkspaceTool | undefined {
   if (!deps.allowAutoSkillTool || deps.getSkills().length === 0) return undefined
   return createSkillTool(deps.getSkills, {
     onSkillInvoked: deps.onSkillInvoked,
@@ -591,6 +594,7 @@ export function assembleSessionTools(deps: {
   readonly staticExtraBuiltins: ReadonlyArray<WorkspaceTool>
   readonly interactiveAndMcp: ReadonlyArray<WorkspaceTool>
   readonly skillTool: WorkspaceTool | undefined
+  readonly skillListTool?: WorkspaceTool | undefined
   readonly toolsFilter: ReadonlyArray<string> | undefined
   readonly activeProfile: CustomAgentProfile | undefined
   readonly getBlanketDeniedToolNames: (
@@ -600,11 +604,21 @@ export function assembleSessionTools(deps: {
   readonly allAssembledTools: ReadonlyArray<WorkspaceTool>
   readonly tools: ReadonlyArray<WorkspaceTool>
 } {
+  const autoSkillList =
+    deps.skillListTool ??
+    (deps.skillTool &&
+    isSkillTool(deps.skillTool) &&
+    deps.staticExtraBuiltins.length > 0 &&
+    !deps.baseTools.some((t) => t.name === SKILL_LIST_TOOL_NAME) &&
+    !deps.staticExtraBuiltins.some((t) => t.name === SKILL_LIST_TOOL_NAME)
+      ? deps.skillTool.skillListTool
+      : undefined)
   let assembled = assembleToolPool([
     ...deps.baseTools,
     ...deps.staticExtraBuiltins,
     ...deps.interactiveAndMcp,
-    ...(deps.skillTool ? [deps.skillTool] : [])
+    ...(deps.skillTool ? [deps.skillTool] : []),
+    ...(autoSkillList ? [autoSkillList] : [])
   ])
   if (deps.toolsFilter !== undefined) {
     const allowSet = new Set(deps.toolsFilter.map((name) => name.trim().toLowerCase()))

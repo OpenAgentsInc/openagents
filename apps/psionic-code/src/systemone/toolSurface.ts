@@ -79,6 +79,7 @@ export const DEFERRED_BUILTIN_TOOL_NAMES = [
   "read_pdf",
   "send_message",
   "skill",
+  "skill_list",
   "sleep",
   "synthetic_output",
   "task_create",
@@ -576,6 +577,14 @@ export function lexicalToolMatchScore(
   }
   if (nameLow === "skill" && /\bskills?\b/.test(promptLower)) {
     return 0.82
+  }
+  if (
+    nameLow === "skill_list" &&
+    /\b(?:list|browse|search|show|what|which|available|installed|discover)\b.*\bskills?\b|\bskills?\b.*\b(?:list|catalog|available|installed)\b/.test(
+      promptLower
+    )
+  ) {
+    return 0.88
   }
   if (
     (nameLow === "cron_create" || nameLow === "cron_list" || nameLow === "cron_delete") &&
