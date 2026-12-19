@@ -1,16 +1,13 @@
 /**
- * Layer 7 — Markdown-highlighted, animated-collapse Thinking Trace block for Psionic Code TUI.
+ * Layer 7 — Markdown-highlighted, click-to-toggle Thinking Trace block for Psionic Code TUI.
  *
- * Matches OpenAgents Web/Desktop (`packages/ui/src/ai/Reasoning.ts`):
  * - Renders thinking traces through `MarkdownRenderable` with muted Psionic Dark syntax
  *   highlighting (inline code pills, bold/italic, headings, lists, tables, fenced code cards).
- * - Streams expanded (`∴ Thinking… ▾`) while reasoning tokens arrive.
- * - After thinking finishes (`finalize()`), holds open for 2 seconds (`THINKING_AUTO_COLLAPSE_DELAY_MS`)
- *   so the user can read the final thought, then smoothly animates `maxHeight` closed down to `0`
- *   and switches to the compact single-line disclosure (`∴ Thought for 1.9s ▸`).
- * - Historical/resumed thinking blocks mount collapsed by default (`initialOpen: false`).
- * - Clicking the header row (or pressing `Ctrl+O`) cancels auto-collapse and smoothly animates
- *   the block open or closed.
+ * - Mounts collapsed (contracted) by default throughout streaming (`· Thinking… ▸`) and after
+ *   completion (`· Thought for 1.9s ▸`). Never auto-expands during streaming and never
+ *   auto-collapses after finalization.
+ * - Only expands or collapses when the user explicitly clicks the header row (or explicitly
+ *   toggles via `Ctrl+O` / `setOpen` / `toggle`).
  */
 import {
   BoxRenderable,
@@ -220,7 +217,6 @@ export function createPsionicThinkingBlock(
   theme: PsionicThemeTokens,
   options: ThinkingBlockOptions = {}
 ): ThinkingBlockHandle {
-  const autoCollapseDelayMs = options.autoCollapseDelayMs ?? THINKING_AUTO_COLLAPSE_DELAY_MS
   const animationFrameMs = options.animationFrameMs ?? THINKING_ANIMATION_FRAME_MS
   const liveTimerIntervalMs = Math.max(
     0,
@@ -236,16 +232,21 @@ export function createPsionicThinkingBlock(
   let reasoningTokens =
     options.reasoningTokens ??
     (autoEstimateTokens && options.content ? estimateReasoningTokens(options.content) : undefined)
-  let open = redacted ? false : (options.initialOpen ?? !finalized)
-  let userToggled = false
+  let open = redacted ? false : (options.initialOpen ?? false)
   let disposed = false
   let focused = true
   let currentContent = redacted ? "" : sanitizeThinkingDisplayContent(options.content ?? "")
   const startedAt = options.startedAt ?? clock()
 
-  let holdTimer: ReturnType<typeof setTimeout> | undefined
   let animTimer: ReturnType<typeof setTimeout> | undefined
   let liveTimer: ReturnType<typeof setInterval> | undefined
+
+  const clearAnimTimer = (): void => {
+    if (animTimer !== undefined) {
+      clearTimeout(animTimer)
+      animTimer = undefined
+    }
+  }
 
   const clearLiveTimer = (): void => {
     if (liveTimer !== undefined) {
@@ -255,14 +256,7 @@ export function createPsionicThinkingBlock(
   }
 
   const clearTimers = (): void => {
-    if (holdTimer !== undefined) {
-      clearTimeout(holdTimer)
-      holdTimer = undefined
-    }
-    if (animTimer !== undefined) {
-      clearTimeout(animTimer)
-      animTimer = undefined
-    }
+    clearAnimTimer()
     clearLiveTimer()
   }
 
@@ -394,7 +388,7 @@ export function createPsionicThinkingBlock(
 
   const applyOpenState = (nextOpen: boolean, animate: boolean): void => {
     if (!ensureAlive()) return
-    clearTimers()
+    clearAnimTimer()
     if (nextOpen === open && bodyWrap.visible === nextOpen) {
       syncHeader()
       if (isAlive()) renderer.requestRender()
@@ -447,7 +441,6 @@ export function createPsionicThinkingBlock(
 
   const setOpen = (nextOpen: boolean, animate: boolean = true): void => {
     if (redacted || !ensureAlive()) return
-    userToggled = true
     applyOpenState(nextOpen, animate)
   }
 
@@ -456,7 +449,8 @@ export function createPsionicThinkingBlock(
     setOpen(!open, true)
   }
 
-  header.onMouseUp = () => {
+  header.onMouseUp = (event) => {
+    if (event && typeof event.button === "number" && event.button !== 0) return
     toggle()
   }
 
@@ -529,18 +523,6 @@ export function createPsionicThinkingBlock(
     markdown.streaming = false
     syncHeader()
     if (isAlive()) renderer.requestRender()
-
-    if (redacted || userToggled || !open) return
-    clearTimers()
-    if (autoCollapseDelayMs <= 0) {
-      applyOpenState(false, animationFrameMs > 0)
-      return
-    }
-    holdTimer = setTimeout(() => {
-      holdTimer = undefined
-      if (!ensureAlive() || userToggled || !open) return
-      applyOpenState(false, true)
-    }, autoCollapseDelayMs)
   }
 
   const dispose = (): void => {

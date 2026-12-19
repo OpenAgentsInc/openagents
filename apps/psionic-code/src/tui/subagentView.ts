@@ -677,7 +677,7 @@ function createOpenTuiSubagentNodeFactory(
           streaming: !lastFinalized,
           finalized: lastFinalized,
           elapsedMs: entry.elapsedMs ?? 100,
-          initialOpen: !lastFinalized,
+          initialOpen: false,
           marginTop: 1
         })
         return {

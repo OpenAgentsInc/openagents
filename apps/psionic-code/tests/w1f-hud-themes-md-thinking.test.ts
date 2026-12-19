@@ -539,4 +539,209 @@ describe("Wave 1F — Markdown OSC 8 Links, Narrow Table Fallback, XML Strip & T
     })
     expect(out).toContain("W1F_OPENTUI_OK")
   })
+
+  it("keeps thinking traces contracted by default during streaming & completion and only toggles on explicit click (Bun/OpenTUI)", () => {
+    const pkgDir = path.resolve(import.meta.dirname, "..")
+    const clickScript = `
+      import { BoxRenderable } from "@opentui/core"
+      import { createTestRenderer } from "@opentui/core/testing"
+      import {
+        PSIONIC_DARK_THEME,
+        THINKING_CHEVRON_CLOSED,
+        THINKING_CHEVRON_OPEN,
+        createPsionicThinkingBlock,
+        createPsionicThinkingSyntaxStyle
+      } from "./src/index.ts"
+      import { createTuiShellLayout } from "./src/tui/chromeHelpers.ts"
+      import { createTranscriptController } from "./src/tui/transcriptController.ts"
+
+      const setup = await createTestRenderer({ width: 96, height: 28 })
+      try {
+        const { renderer, mockMouse } = setup
+        const thinkingSyntax = createPsionicThinkingSyntaxStyle(renderer.nativeScene, PSIONIC_DARK_THEME)
+
+        const textOf = (t) =>
+          typeof t.content === "string"
+            ? t.content
+            : t.content.chunks.map((c) => c.text).join("")
+
+        // 1. Streaming thinking block starts contracted and NEVER auto-expands or auto-collapses
+        let nowMs = 5_000
+        const streamBlock = createPsionicThinkingBlock(renderer, thinkingSyntax, PSIONIC_DARK_THEME, {
+          idPrefix: "click-test-stream",
+          content: "Initial reasoning chunk",
+          streaming: true,
+          liveTimerIntervalMs: 20,
+          startedAt: nowMs,
+          now: () => nowMs,
+          autoCollapseDelayMs: 10,
+          animationFrameMs: 0
+        })
+        renderer.root.add(streamBlock.box)
+        await setup.renderOnce()
+
+        if (streamBlock.isOpen() || streamBlock.bodyWrap.visible) {
+          throw new Error("ThinkingBlock must start contracted by default while streaming")
+        }
+        if (!textOf(streamBlock.header).includes(THINKING_CHEVRON_CLOSED)) {
+          throw new Error("Collapsed streaming header must show closed chevron: " + textOf(streamBlock.header))
+        }
+        if (setup.captureCharFrame().includes("Initial reasoning chunk")) {
+          throw new Error("Collapsed thinking body must not render in frame")
+        }
+
+        // Streaming deltas must keep it contracted
+        streamBlock.setContent("Initial reasoning chunk\\nSecond streaming delta")
+        await setup.renderOnce()
+        if (streamBlock.isOpen() || streamBlock.bodyWrap.visible) {
+          throw new Error("Streaming deltas must not auto-expand ThinkingBlock")
+        }
+        if (setup.captureCharFrame().includes("Second streaming delta")) {
+          throw new Error("Collapsed thinking body leaked after delta")
+        }
+
+        // Clicking the header expands it
+        const headerX = streamBlock.header.x + 2
+        const headerY = streamBlock.header.y
+        await mockMouse.click(headerX, headerY)
+        await setup.renderOnce()
+        if (!streamBlock.isOpen() || !streamBlock.bodyWrap.visible) {
+          throw new Error("Clicking ThinkingBlock header must expand it")
+        }
+        if (!textOf(streamBlock.header).includes(THINKING_CHEVRON_OPEN)) {
+          throw new Error("Expanded header must show open chevron: " + textOf(streamBlock.header))
+        }
+        if (!setup.captureCharFrame().includes("Second streaming delta")) {
+          throw new Error("Expanded thinking body must render in frame")
+        }
+
+        // Subsequent streaming updates + live timer ticks + finalization must NOT auto-contract it
+        streamBlock.setContent("Initial reasoning chunk\\nSecond streaming delta\\nThird streaming delta")
+        nowMs = 6_200
+        await new Promise((r) => setTimeout(r, 45))
+        if (streamBlock.getElapsedMs() !== 1_200) {
+          throw new Error("Live timer must continue ticking after clicking to expand, got " + streamBlock.getElapsedMs())
+        }
+        await setup.renderOnce()
+        if (!streamBlock.isOpen() || !streamBlock.bodyWrap.visible || !setup.captureCharFrame().includes("Third streaming delta")) {
+          throw new Error("Subsequent streaming updates must not contract an expanded ThinkingBlock")
+        }
+
+        streamBlock.finalize(1_500, "Finalized expanded reasoning trace")
+        await new Promise((r) => setTimeout(r, 40))
+        await setup.renderOnce()
+        if (!streamBlock.isOpen() || !streamBlock.bodyWrap.visible) {
+          throw new Error("finalize() must NOT auto-collapse an expanded ThinkingBlock")
+        }
+        if (!setup.captureCharFrame().includes("Finalized expanded reasoning trace")) {
+          throw new Error("Finalized expanded thinking content must stay visible")
+        }
+
+        // Clicking the expanded header contracts it again
+        await mockMouse.click(headerX, headerY)
+        await setup.renderOnce()
+        if (streamBlock.isOpen() || streamBlock.bodyWrap.visible) {
+          throw new Error("Second click on ThinkingBlock header must contract it")
+        }
+        if (!textOf(streamBlock.header).includes(THINKING_CHEVRON_CLOSED)) {
+          throw new Error("Re-collapsed header must show closed chevron: " + textOf(streamBlock.header))
+        }
+        if (setup.captureCharFrame().includes("Finalized expanded reasoning trace")) {
+          throw new Error("Re-collapsed thinking body must not render in frame")
+        }
+        streamBlock.dispose()
+        renderer.root.remove(streamBlock.box)
+
+        // 2. Unclicked block stays contracted through streaming AND after finalization
+        const unclicked = createPsionicThinkingBlock(renderer, thinkingSyntax, PSIONIC_DARK_THEME, {
+          idPrefix: "click-test-unclicked",
+          content: "Hidden trace",
+          streaming: true,
+          liveTimerIntervalMs: 0,
+          autoCollapseDelayMs: 10,
+          animationFrameMs: 0
+        })
+        renderer.root.add(unclicked.box)
+        unclicked.setContent("Hidden trace\\nMore reasoning")
+        unclicked.finalize(900, "Hidden trace\\nMore reasoning")
+        await new Promise((r) => setTimeout(r, 30))
+        await setup.renderOnce()
+        if (unclicked.isOpen() || unclicked.bodyWrap.visible || setup.captureCharFrame().includes("More reasoning")) {
+          throw new Error("Unclicked ThinkingBlock must stay contracted throughout streaming and after finalize")
+        }
+        unclicked.dispose()
+        renderer.root.remove(unclicked.box)
+
+        // 3. TranscriptController live turn mounts thinking block contracted and keeps it contracted through deltas & finalize
+        const layout = createTuiShellLayout(renderer, PSIONIC_DARK_THEME, "local", "Ask anything…")
+        renderer.root.add(layout.shell)
+        const transcript = createTranscriptController({
+          renderer,
+          scrollBox: layout.scrollBox,
+          stickyPromptBar: layout.stickyPromptBar,
+          stickyPromptText: layout.stickyPromptText,
+          jumpToBottomBar: layout.jumpToBottomBar,
+          jumpToBottomText: layout.jumpToBottomText,
+          initialShowThinking: true,
+          isClosing: () => false,
+          getTheme: () => PSIONIC_DARK_THEME,
+          getSession: () => undefined,
+          getReducedMotion: () => true,
+          getCollapsedReadGroups: () => true,
+          getShowTokenSpeed: () => false,
+          emitToScrollbackIfSplitFooter: () => {},
+          buildWelcomeNode: () => new BoxRenderable(renderer, { width: "100%", height: 1 }),
+          onWelcomeUnmounted: () => {},
+          pushToast: () => "t1",
+          updateSpinnerVerb: () => {},
+          onResetSubagentView: () => {},
+          onChromeUpdated: () => {}
+        })
+
+        const liveTurn = transcript.beginLiveTurn(1, "verify thinking collapse")
+        const liveBlock = liveTurn.ensureThinkingBlock()
+        liveTurn.recordThinkingDelta("TRANSCRIPT_STREAM_TRACE")
+        liveTurn.setLiveState({ accumulatedReasoning: "TRANSCRIPT_STREAM_TRACE", reasoningDirty: true })
+        liveTurn.flushStreamBuffers()
+        await setup.renderOnce()
+        if (liveBlock.isOpen() || liveBlock.bodyWrap.visible || setup.captureCharFrame().includes("TRANSCRIPT_STREAM_TRACE")) {
+          throw new Error("Transcript live turn thinking block must stay contracted during streaming")
+        }
+
+        // Click to expand live turn thinking block
+        await mockMouse.click(liveBlock.header.x + 2, liveBlock.header.y)
+        await setup.renderOnce()
+        if (!liveBlock.isOpen() || !setup.captureCharFrame().includes("TRANSCRIPT_STREAM_TRACE")) {
+          throw new Error("Clicking transcript live turn thinking header must expand it")
+        }
+
+        // Finalizing thinking header must NOT auto-contract the user-expanded block
+        liveTurn.finalizeThinkingHeader()
+        await new Promise((r) => setTimeout(r, 30))
+        await setup.renderOnce()
+        if (!liveBlock.isOpen() || !setup.captureCharFrame().includes("TRANSCRIPT_STREAM_TRACE")) {
+          throw new Error("finalizeThinkingHeader() must not auto-contract an expanded thinking block")
+        }
+
+        // Clicking again contracts it
+        await mockMouse.click(liveBlock.header.x + 2, liveBlock.header.y)
+        await setup.renderOnce()
+        if (liveBlock.isOpen() || setup.captureCharFrame().includes("TRANSCRIPT_STREAM_TRACE")) {
+          throw new Error("Second click on transcript live turn thinking header must contract it")
+        }
+
+        liveTurn.dispose()
+        transcript.dispose()
+        console.log("THINKING_CLICK_TOGGLE_OK")
+      } finally {
+        setup.renderer.destroy()
+      }
+    `
+    const out = execFileSync("bun", ["-e", clickScript], {
+      cwd: pkgDir,
+      encoding: "utf8",
+      timeout: 20_000
+    })
+    expect(out).toContain("THINKING_CLICK_TOGGLE_OK")
+  })
 })

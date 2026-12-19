@@ -269,21 +269,26 @@ describe("Ctrl+O thinking block toggle & remount lifecycle", () => {
 
         const liveTurn = transcript.beginLiveTurn(1, "create github issue")
 
-        // Round 0 (failed empty/reasoning-only round) streams stale thinking
-        liveTurn.ensureThinkingBlock()
+        // Round 0 (failed empty/reasoning-only round) streams stale thinking (contracted by default)
+        const initialBlock = liveTurn.ensureThinkingBlock()
         liveTurn.recordThinkingDelta("STALE_JUNK_THINKING_SHOULD_GO_AHEAD")
         liveTurn.setLiveState({ accumulatedReasoning: "STALE_JUNK_THINKING_SHOULD_GO_AHEAD", reasoningDirty: true })
         liveTurn.flushStreamBuffers()
         await setup.renderOnce()
+        if (initialBlock.isOpen() || setup.captureCharFrame().includes("STALE_JUNK_THINKING_SHOULD_GO_AHEAD")) {
+          throw new Error("Expected initial round thinking to remain contracted until explicitly expanded")
+        }
+        initialBlock.setOpen(true, false)
+        await setup.renderOnce()
         if (!setup.captureCharFrame().includes("STALE_JUNK_THINKING_SHOULD_GO_AHEAD")) {
-          throw new Error("Expected initial round thinking to render before discard")
+          throw new Error("Expected initial round thinking to render when expanded before discard")
         }
 
         // round_discard evicts the failed thinking block and clears accumulators
         liveTurn.discardCurrentRoundBlocks()
 
-        // Retry round streams clean thinking and final answer
-        liveTurn.ensureThinkingBlock()
+        // Retry round streams clean thinking (contracted by default) and final answer
+        const retriedBlock = liveTurn.ensureThinkingBlock()
         liveTurn.recordThinkingDelta("CLEAN_RETRIED_THINKING")
         liveTurn.setLiveState({ accumulatedReasoning: "CLEAN_RETRIED_THINKING", reasoningDirty: true })
         liveTurn.flushStreamBuffers()
@@ -291,6 +296,11 @@ describe("Ctrl+O thinking block toggle & remount lifecycle", () => {
         md.content = "Created issue #14817."
         md.streaming = false
         liveTurn.recordProseDelta("Created issue #14817.")
+        await setup.renderOnce()
+        if (retriedBlock.isOpen() || setup.captureCharFrame().includes("CLEAN_RETRIED_THINKING")) {
+          throw new Error("Expected retried round thinking to remain contracted until explicitly expanded")
+        }
+        retriedBlock.setOpen(true, false)
         await setup.renderOnce()
 
         const frame = setup.captureCharFrame()

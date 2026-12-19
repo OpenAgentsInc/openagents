@@ -1112,7 +1112,7 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
       if (thinkingBlock) return thinkingBlock
       stepIndex += 1
       const block = createPsionicThinkingBlock(renderer, ensureThinkingSyntaxStyle(), deps.getTheme(), {
-        idPrefix: `psionic-thinking-${turnId}-${stepIndex}`, content: "", streaming: true, initialOpen: true
+        idPrefix: `psionic-thinking-${turnId}-${stepIndex}`, content: "", streaming: true, initialOpen: false
       })
       registerThinkingBlock(turnBox, block)
       thinkingBlock = block
