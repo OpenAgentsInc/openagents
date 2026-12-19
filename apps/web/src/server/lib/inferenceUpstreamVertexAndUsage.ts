@@ -350,12 +350,16 @@ const parseUsageObject = (
       : typeof rec["input_tokens"] === "number" && Number.isFinite(rec["input_tokens"])
         ? Math.max(0, Math.trunc(rec["input_tokens"]))
         : 0
-  const outputTokens =
+  const rawCompletionTokens =
     typeof rec["completion_tokens"] === "number" && Number.isFinite(rec["completion_tokens"])
       ? Math.max(0, Math.trunc(rec["completion_tokens"]))
       : typeof rec["output_tokens"] === "number" && Number.isFinite(rec["output_tokens"])
         ? Math.max(0, Math.trunc(rec["output_tokens"]))
         : 0
+  const totalTokens =
+    typeof rec["total_tokens"] === "number" && Number.isFinite(rec["total_tokens"])
+      ? Math.max(0, Math.trunc(rec["total_tokens"]))
+      : 0
   const details =
     typeof rec["prompt_tokens_details"] === "object" &&
     rec["prompt_tokens_details"] !== null &&
@@ -397,7 +401,19 @@ const parseUsageObject = (
               Number.isFinite(psionicMetrics["think_tokens"])
             ? psionicMetrics["think_tokens"]
             : 0
-  const reasoningTokens = Math.min(outputTokens, Math.max(0, Math.trunc(rawReasoning)))
+  const normalizedReasoning = Math.max(0, Math.trunc(rawReasoning))
+  // Vertex OpenAPI `/endpoints/openapi/chat/completions` reports `completion_tokens`
+  // excluding `completion_tokens_details.reasoning_tokens` (`total_tokens >= prompt + completion + reasoning`,
+  // or omits `completion_tokens` when all output budget went to thinking), whereas OpenAI
+  // includes `reasoning_tokens` inside `completion_tokens` (`total_tokens == prompt + completion`).
+  const reasoningExcludedFromCompletion =
+    normalizedReasoning > 0 &&
+    (totalTokens >= inputTokens + rawCompletionTokens + normalizedReasoning ||
+      rawCompletionTokens === 0)
+  const outputTokens = reasoningExcludedFromCompletion
+    ? rawCompletionTokens + normalizedReasoning
+    : rawCompletionTokens
+  const reasoningTokens = Math.min(outputTokens, normalizedReasoning)
   if (inputTokens === 0 && outputTokens === 0) return null
   return { inputTokens, outputTokens, cachedInputTokens, reasoningTokens }
 }

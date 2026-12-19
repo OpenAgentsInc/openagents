@@ -644,4 +644,72 @@ describe("shared/gateway task budgets & sticky A/B experiments (GW-07)", () => {
     expect(v1).not.toBeNull()
     expect(v1?.name).toBe(v2?.name)
   })
+
+  it("locks Gemini Helium at 10% below Google GA On-Demand rates and handles Vertex vs OpenAI reasoning_tokens across translators", () => {
+    const helium = findGatewayCatalogModel("google/gemini-helium")
+    expect(helium?.id).toBe("google/gemini-helium")
+    expect(helium?.inputPerMillionMicros).toBe(1_350_000)
+    expect(helium?.outputPerMillionMicros).toBe(6_750_000)
+    expect(helium?.cacheReadPerMillionMicros).toBe(67_500)
+    expect(helium?.referenceInputPerMillionMicros).toBe(1_500_000)
+    expect(helium?.referenceOutputPerMillionMicros).toBe(7_500_000)
+    expect(computeModelDiscountPercent(helium!)).toBe(10)
+
+    // Vertex OpenAPI excluded-reasoning: completion_tokens=5, reasoning_tokens=127, total_tokens=181 -> output=132
+    const vertexAnthropic = translateChatResponseToAnthropicMessage({
+      chatJson: {
+        choices: [{ finish_reason: "stop", message: { content: "1591" } }],
+        usage: {
+          prompt_tokens: 49,
+          completion_tokens: 5,
+          completion_tokens_details: { reasoning_tokens: 127 },
+          total_tokens: 181
+        }
+      },
+      requestedModel: "google/gemini-helium",
+      requestId: "req_vertex_anth"
+    })
+    expect(vertexAnthropic["usage"]).toEqual({ input_tokens: 49, output_tokens: 132 })
+
+    // OpenAI included-reasoning: completion_tokens=150, reasoning_tokens=120, total_tokens=250 -> output=150
+    const openaiResponses = translateChatResponseToOpenAiResponse({
+      chatJson: {
+        choices: [{ finish_reason: "stop", message: { content: "ok" } }],
+        usage: {
+          prompt_tokens: 100,
+          completion_tokens: 150,
+          completion_tokens_details: { reasoning_tokens: 120 },
+          total_tokens: 250
+        }
+      },
+      requestedModel: "openai/gpt-5.4",
+      requestId: "req_openai_resp"
+    })
+    expect(openaiResponses["usage"]).toEqual({
+      input_tokens: 100,
+      output_tokens: 150,
+      total_tokens: 250
+    })
+
+    const sse = createResponsesSseTranslator({
+      requestedModel: "google/gemini-helium",
+      requestId: "req_vertex_sse"
+    })
+    sse.pushChatSseLine(
+      `data: ${JSON.stringify({
+        choices: [{ delta: { content: "ok" }, finish_reason: "stop" }],
+        usage: {
+          prompt_tokens: 50,
+          completion_tokens: 8,
+          completion_tokens_details: { reasoning_tokens: 31 },
+          total_tokens: 89
+        }
+      })}`
+    )
+    expect(sse.getUsage()).toEqual({
+      inputTokens: 50,
+      outputTokens: 39,
+      cachedInputTokens: 0
+    })
+  })
 })

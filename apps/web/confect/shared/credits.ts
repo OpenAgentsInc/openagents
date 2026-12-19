@@ -107,15 +107,16 @@ const MODEL_RATES: Readonly<Record<string, ModelMicrosRate>> = {
     outputPerMillion: 12_000_000,
     cachedInputPerMillion: 750_000,
   },
+  // Gemini Helium: 10% below Google GA On-Demand list ($1.50/$7.50/$0.075 per 1M)
   "google/gemini-helium": {
-    inputPerMillion: 500_000,
-    outputPerMillion: 2_000_000,
-    cachedInputPerMillion: 125_000,
+    inputPerMillion: 1_350_000,
+    outputPerMillion: 6_750_000,
+    cachedInputPerMillion: 67_500,
   },
   "gemini-helium": {
-    inputPerMillion: 500_000,
-    outputPerMillion: 2_000_000,
-    cachedInputPerMillion: 125_000,
+    inputPerMillion: 1_350_000,
+    outputPerMillion: 6_750_000,
+    cachedInputPerMillion: 67_500,
   },
   "google/gemini-4-hydrogen": {
     inputPerMillion: 1_000_000,

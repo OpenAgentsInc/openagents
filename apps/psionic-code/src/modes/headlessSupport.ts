@@ -672,8 +672,8 @@ export function estimateUsageCostUsd(
   if (lower.startsWith("local/") || lower.startsWith("psionic/") || lower === "pq4a") {
     return 0
   } else if (lower.includes("helium")) {
-    inputPerMillion = 0.45
-    outputPerMillion = 1.8
+    inputPerMillion = 1.35
+    outputPerMillion = 6.75
   } else if (lower.includes("opus") || lower.includes("pro") || lower.includes("carbon")) {
     inputPerMillion = 5.0
     outputPerMillion = 25.0

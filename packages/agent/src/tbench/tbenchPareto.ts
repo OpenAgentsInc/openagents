@@ -124,7 +124,7 @@ const BUILTIN_PRICING_RULES: ReadonlyArray<BuiltinPricingRule> = [
   },
   {
     match: (m) => m === "google/gemini-helium" || m === "openagents/helium" || m.includes("gemini-helium"),
-    rates: { inputPerMillionUsd: 0.45, cachedInputPerMillionUsd: 0.1125, outputPerMillionUsd: 1.8 }
+    rates: { inputPerMillionUsd: 1.35, cachedInputPerMillionUsd: 0.0675, outputPerMillionUsd: 6.75 }
   },
   {
     match: (m) => m === "google/gemini-4-hydrogen" || m.includes("gemini-4-hydrogen"),

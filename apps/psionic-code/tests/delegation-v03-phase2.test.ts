@@ -62,6 +62,11 @@ describe("Phase 2 (#14821): Psionic Cloud Neon Subagent Harness & USD Credits", 
     expect(carbonRates.cachedInputPerMillionUsd).toBe(0.075)
     expect(carbonRates.outputPerMillionUsd).toBe(1.2)
 
+    const heliumRates = resolveModelPricing("google/gemini-helium", "openagents")
+    expect(heliumRates.inputPerMillionUsd).toBe(1.35)
+    expect(heliumRates.cachedInputPerMillionUsd).toBe(0.0675)
+    expect(heliumRates.outputPerMillionUsd).toBe(6.75)
+
     const usd = computeUsageCostUsd({
       inputTokens: 100_000,
       cachedInputTokens: 40_000,

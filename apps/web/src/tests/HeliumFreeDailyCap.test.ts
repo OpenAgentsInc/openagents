@@ -6,6 +6,7 @@ import convexSchema from "../../confect/_generated/convexSchema"
 import refs from "../../confect/_generated/refs"
 import confectSchema from "../../confect/_generated/schema"
 import {
+  computeInferenceCostMicros,
   HELIUM_DAILY_NETWORK_CAP_DOLLARS,
   HELIUM_DAILY_NETWORK_CAP_MICROS,
   HELIUM_FREE_MODEL_ID,
@@ -13,6 +14,7 @@ import {
 } from "@openagentsinc/shared/credits.ts"
 import { Auth, signNativeAccessToken } from "../server/Auth.ts"
 import { CreditLedgerService } from "../server/CreditLedgerService.ts"
+import { extractUsageFromJsonBody } from "../server/lib/inferenceUpstreamVertexAndUsage.ts"
 import { makeInferenceRoutes } from "../server/routes/inferenceRoutes.ts"
 
 const TEST_SECRET = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -70,7 +72,7 @@ describe("Free logged-in Gemini Helium + $1,000/day network-wide cap", () => {
               finish_reason: "stop"
             }
           ],
-          // 1,000,000 input ($0.45) + 400,000 output ($0.72) = $1.17 (> $1.00 cap after 1 turn!)
+          // 1,000,000 input ($1.35) + 400,000 output ($2.70) = $4.05 (> $1.00 cap after 1 turn!)
           usage: {
             prompt_tokens: 1_000_000,
             completion_tokens: 400_000,
@@ -236,4 +238,94 @@ describe("Free logged-in Gemini Helium + $1,000/day network-wide cap", () => {
       expect(spendDay2.spendUsdMicros).toBe(0)
     }).pipe(Effect.provide(makeConfectTestLayer()))
   )
+
+  it("meters Vertex excluded reasoning_tokens in outputTokens without double-counting OpenAI included reasoning_tokens", () => {
+    // 1. Vertex OpenAPI format: completion_tokens excludes reasoning_tokens (total = 49 + 5 + 127 = 181)
+    const vertexUsage = extractUsageFromJsonBody(
+      JSON.stringify({
+        usage: {
+          prompt_tokens: 49,
+          completion_tokens: 5,
+          completion_tokens_details: { reasoning_tokens: 127 },
+          total_tokens: 181
+        }
+      })
+    )
+    expect(vertexUsage).toEqual({
+      inputTokens: 49,
+      outputTokens: 132,
+      cachedInputTokens: 0,
+      reasoningTokens: 127
+    })
+
+    // 2. Vertex OpenAPI when max_tokens is exhausted by thinking and completion_tokens is omitted
+    const vertexThinkingOnly = extractUsageFromJsonBody(
+      JSON.stringify({
+        usage: {
+          prompt_tokens: 1138,
+          completion_tokens_details: { reasoning_tokens: 32 },
+          total_tokens: 1170
+        }
+      })
+    )
+    expect(vertexThinkingOnly).toEqual({
+      inputTokens: 1138,
+      outputTokens: 32,
+      cachedInputTokens: 0,
+      reasoningTokens: 32
+    })
+
+    // 3. OpenAI format: completion_tokens already includes reasoning_tokens (total = 100 + 150 = 250)
+    const openAiUsage = extractUsageFromJsonBody(
+      JSON.stringify({
+        usage: {
+          prompt_tokens: 100,
+          completion_tokens: 150,
+          completion_tokens_details: { reasoning_tokens: 120 },
+          total_tokens: 250
+        }
+      })
+    )
+    expect(openAiUsage).toEqual({
+      inputTokens: 100,
+      outputTokens: 150,
+      cachedInputTokens: 0,
+      reasoningTokens: 120
+    })
+
+    // 4. OpenAI format without total_tokens field -> never double-counts
+    const openAiNoTotal = extractUsageFromJsonBody(
+      JSON.stringify({
+        usage: {
+          prompt_tokens: 100,
+          completion_tokens: 150,
+          completion_tokens_details: { reasoning_tokens: 120 }
+        }
+      })
+    )
+    expect(openAiNoTotal).toEqual({
+      inputTokens: 100,
+      outputTokens: 150,
+      cachedInputTokens: 0,
+      reasoningTokens: 120
+    })
+
+    // 5. Verify Helium GA rate lock ($1.35 input / $6.75 output / $0.0675 cached)
+    expect(
+      computeInferenceCostMicros({
+        model: "google/gemini-helium",
+        inputTokens: 1_000_000,
+        outputTokens: 1_000_000,
+        cachedInputTokens: 0
+      })
+    ).toBe(8_100_000)
+    expect(
+      computeInferenceCostMicros({
+        model: "google/gemini-helium",
+        inputTokens: 1_000_000,
+        outputTokens: 0,
+        cachedInputTokens: 1_000_000
+      })
+    ).toBe(67_500)
+  })
 })

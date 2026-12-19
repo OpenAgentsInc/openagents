@@ -254,6 +254,57 @@ export const translateAnthropicMessagesToChat = (
   return out
 }
 
+const extractChatUsageMetrics = (rawUsage: Readonly<Record<string, unknown>>): {
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly cachedInputTokens: number
+} => {
+  const promptDetails =
+    typeof rawUsage["prompt_tokens_details"] === "object" &&
+    rawUsage["prompt_tokens_details"] !== null &&
+    !Array.isArray(rawUsage["prompt_tokens_details"])
+      ? (rawUsage["prompt_tokens_details"] as Record<string, unknown>)
+      : null
+  const completionDetails =
+    typeof rawUsage["completion_tokens_details"] === "object" &&
+    rawUsage["completion_tokens_details"] !== null &&
+    !Array.isArray(rawUsage["completion_tokens_details"])
+      ? (rawUsage["completion_tokens_details"] as Record<string, unknown>)
+      : null
+  const inputTokens =
+    typeof rawUsage["prompt_tokens"] === "number" && Number.isFinite(rawUsage["prompt_tokens"])
+      ? Math.max(0, Math.trunc(rawUsage["prompt_tokens"]))
+      : 0
+  const rawCompletionTokens =
+    typeof rawUsage["completion_tokens"] === "number" && Number.isFinite(rawUsage["completion_tokens"])
+      ? Math.max(0, Math.trunc(rawUsage["completion_tokens"]))
+      : 0
+  const totalTokens =
+    typeof rawUsage["total_tokens"] === "number" && Number.isFinite(rawUsage["total_tokens"])
+      ? Math.max(0, Math.trunc(rawUsage["total_tokens"]))
+      : 0
+  const rawReasoning =
+    completionDetails &&
+    typeof completionDetails["reasoning_tokens"] === "number" &&
+    Number.isFinite(completionDetails["reasoning_tokens"])
+      ? Math.max(0, Math.trunc(completionDetails["reasoning_tokens"]))
+      : 0
+  const reasoningExcludedFromCompletion =
+    rawReasoning > 0 &&
+    (totalTokens >= inputTokens + rawCompletionTokens + rawReasoning ||
+      rawCompletionTokens === 0)
+  const outputTokens = reasoningExcludedFromCompletion
+    ? rawCompletionTokens + rawReasoning
+    : rawCompletionTokens
+  const cachedInputTokens =
+    promptDetails &&
+    typeof promptDetails["cached_tokens"] === "number" &&
+    Number.isFinite(promptDetails["cached_tokens"])
+      ? Math.max(0, Math.trunc(promptDetails["cached_tokens"]))
+      : 0
+  return { inputTokens, outputTokens, cachedInputTokens }
+}
+
 const mapFinishReasonToAnthropicStop = (reason: unknown): string => {
   switch (reason) {
     case "length":
@@ -328,15 +379,8 @@ export const translateChatResponseToAnthropicMessage = (input: {
     typeof input.chatJson["usage"] === "object" && input.chatJson["usage"] !== null
       ? (input.chatJson["usage"] as Record<string, unknown>)
       : {}
-  const promptDetails =
-    typeof rawUsage["prompt_tokens_details"] === "object" && rawUsage["prompt_tokens_details"] !== null
-      ? (rawUsage["prompt_tokens_details"] as Record<string, unknown>)
-      : {}
-  const inputTokens = typeof rawUsage["prompt_tokens"] === "number" ? rawUsage["prompt_tokens"] : 0
-  const outputTokens =
-    typeof rawUsage["completion_tokens"] === "number" ? rawUsage["completion_tokens"] : 0
-  const cacheRead =
-    typeof promptDetails["cached_tokens"] === "number" ? promptDetails["cached_tokens"] : 0
+  const { inputTokens, outputTokens, cachedInputTokens: cacheRead } =
+    extractChatUsageMetrics(rawUsage)
 
   const mappedStop = mapFinishReasonToAnthropicStop(first["finish_reason"])
   const effectiveStopReason =
@@ -521,14 +565,16 @@ export const createAnthropicSseTranslator = (input: {
         ? (parsed["usage"] as Record<string, unknown>)
         : null
     if (usage) {
-      if (typeof usage["prompt_tokens"] === "number") inputTokens = usage["prompt_tokens"]
-      if (typeof usage["completion_tokens"] === "number") outputTokens = usage["completion_tokens"]
-      const details =
-        typeof usage["prompt_tokens_details"] === "object" && usage["prompt_tokens_details"] !== null
-          ? (usage["prompt_tokens_details"] as Record<string, unknown>)
-          : null
-      if (details && typeof details["cached_tokens"] === "number") {
-        cachedInputTokens = details["cached_tokens"]
+      const extracted = extractChatUsageMetrics(usage)
+      if (typeof usage["prompt_tokens"] === "number") inputTokens = extracted.inputTokens
+      if (
+        typeof usage["completion_tokens"] === "number" ||
+        extracted.outputTokens > 0
+      ) {
+        outputTokens = extracted.outputTokens
+      }
+      if (extracted.cachedInputTokens > 0) {
+        cachedInputTokens = extracted.cachedInputTokens
       }
     }
 
@@ -838,9 +884,7 @@ export const translateChatResponseToOpenAiResponse = (input: {
     typeof input.chatJson["usage"] === "object" && input.chatJson["usage"] !== null
       ? (input.chatJson["usage"] as Record<string, unknown>)
       : {}
-  const inputTokens = typeof rawUsage["prompt_tokens"] === "number" ? rawUsage["prompt_tokens"] : 0
-  const outputTokens =
-    typeof rawUsage["completion_tokens"] === "number" ? rawUsage["completion_tokens"] : 0
+  const { inputTokens, outputTokens } = extractChatUsageMetrics(rawUsage)
 
   return {
     id: `resp_${input.requestId.replace(/^req_/, "")}`,
@@ -926,14 +970,16 @@ export const createResponsesSseTranslator = (input: {
         ? (parsed["usage"] as Record<string, unknown>)
         : null
     if (usage) {
-      if (typeof usage["prompt_tokens"] === "number") inputTokens = usage["prompt_tokens"]
-      if (typeof usage["completion_tokens"] === "number") outputTokens = usage["completion_tokens"]
-      const details =
-        typeof usage["prompt_tokens_details"] === "object" && usage["prompt_tokens_details"] !== null
-          ? (usage["prompt_tokens_details"] as Record<string, unknown>)
-          : null
-      if (details && typeof details["cached_tokens"] === "number") {
-        cachedInputTokens = details["cached_tokens"]
+      const extracted = extractChatUsageMetrics(usage)
+      if (typeof usage["prompt_tokens"] === "number") inputTokens = extracted.inputTokens
+      if (
+        typeof usage["completion_tokens"] === "number" ||
+        extracted.outputTokens > 0
+      ) {
+        outputTokens = extracted.outputTokens
+      }
+      if (extracted.cachedInputTokens > 0) {
+        cachedInputTokens = extracted.cachedInputTokens
       }
     }
 
