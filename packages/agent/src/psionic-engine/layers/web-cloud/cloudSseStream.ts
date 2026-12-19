@@ -13,6 +13,10 @@ import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/h
 import * as Option from "effect/Option"
 import * as Stream from "effect/Stream"
 import { applyVertexThinkingConfig, isDirectVertexInferenceUrl } from "@openagentsinc/shared/vertex-thoughts.ts"
+import {
+  isTruncatedStreamError,
+  stripLegacyStreamInterruptedUserAdvice
+} from "../../../harness/prefixFingerprint.ts"
 import { deriveStableSessionCacheSalt } from "../../../oaHarnessCore.ts"
 import { resolveInferenceEndpointUrl } from "../../../neonProviderPlugin.ts"
 import * as ModelRetry from "../../../providers/modelRetry.ts"
@@ -431,6 +435,27 @@ const decodeOpenAiSseResponseStream = (opts: {
         return Stream.fromIterable(out)
       }
       const payload = decoded.value
+      if (typeof payload["error"] === "object" && payload["error"] !== null) {
+        const errRec = payload["error"] as Record<string, unknown>
+        const rawErrMsg =
+          typeof errRec["message"] === "string" && errRec["message"].trim().length > 0
+            ? errRec["message"].trim()
+            : typeof errRec["code"] === "string"
+              ? errRec["code"]
+              : "Upstream inference stream error"
+        const cleanMsg = stripLegacyStreamInterruptedUserAdvice(rawErrMsg) || rawErrMsg
+        const retryable =
+          isTruncatedStreamError(errRec) ||
+          isTruncatedStreamError(cleanMsg) ||
+          /overload|529|temporarily unavailable|capacity/i.test(cleanMsg)
+        return Stream.fail(
+          new PsionicProviderStreamError({
+            provider: opts.provider,
+            retryable,
+            message: cleanMsg
+          })
+        )
+      }
 
       const usageObj =
         typeof payload["usage"] === "object" && payload["usage"] !== null

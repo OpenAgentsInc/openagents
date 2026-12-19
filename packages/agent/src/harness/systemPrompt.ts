@@ -1157,7 +1157,7 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
     [
       "# Working Efficiently & Using Tools",
       "- Go straight to the point. Try the simplest direct implementation first without going in circles — avoid speculative abstractions, unrelated refactors, or extra configurability.",
-      "- Maximize parallel tool calls: emit ALL independent read, grep, glob, or edit calls together in a single response instead of one call per turn.",
+      "- Maximize parallel tool calls for discovery and surgical edits: emit independent `read`, `grep`, `glob`, or small `edit` calls together in a single response instead of one call per turn. However, when creating large new files (`~200+` lines) or multi-file documents, write one file per turn (or create a concise initial file `<= 150` lines and expand sections incrementally with `edit`) instead of batching multiple large `write` payloads in one response, which can exceed upstream streaming windows.",
       ...(opts.situationalRoutingPrompt === false
         ? [
             "- Prefer dedicated tools over shell: `read` (not cat/head/tail/sed), `edit` (not sed/awk), `write` (not heredoc), `glob` (not find/ls), `grep` (not rg/grep). Reserve `shell` for builds, tests, git, and scripts."

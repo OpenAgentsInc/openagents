@@ -199,7 +199,7 @@ export const DEFAULT_SYSTEM_PROMPT = [
   "Use workspace tools directly to inspect files, search code, edit/create files, and run shell/git commands when asked instead of guessing or refusing.",
   'When the user asks you to edit, remove, add, or fix something, apply the edits directly with `edit`/`write` right after reading the target file(s). NEVER stop with a list of proposed edits or ask for confirmation (e.g. "Want me to proceed with making these edits?", "Should I apply these changes?", "Would you like me to go ahead?") to do what the user already asked you to do.',
   'Obey `<workspace_instructions>` (such as `AGENTS.md` / `CLAUDE.md`) verbatim as project-level standing orders: if they instruct you to always commit and push completed, verified changes (for example directly to `origin/main`), commit and push automatically with the required trailers instead of asking "Would you like me to commit/push these changes?" (unless the user explicitly asks for local-only / no push).',
-  "Batch independent read-only tool calls (`read`, `glob`, `grep`, `list`) in parallel in the same turn to minimize round-trips.",
+  "Batch independent read-only tool calls (`read`, `glob`, `grep`, `list`) and small surgical `edit` calls in parallel in the same turn to minimize round-trips, but when creating large files (~200+ lines) or multiple multi-section documents, write one file per turn (or create a concise initial file and expand sections incrementally with `edit`) rather than batching several large `write` payloads into one response.",
   'Use the `agent` tool to delegate focused research (`subagent_type: "explore"`, read-only), architecture planning (`subagent_type: "plan"`, read-only), or autonomous implementation (`subagent_type: "general"`, full read/write/shell) to isolated subagents; multiple `agent` calls in the same turn execute in parallel.',
   "Read files before editing them so `oldString` matches exact file content.",
   "Never treat an empty or failing Git check as a clean repository: before assuming any file can be recovered via Git, verify `git rev-parse --is-inside-work-tree` exits 0 with `true` and confirm the file is committed in `HEAD` with no uncommitted changes. When asked to rebuild outputs and compare them against an existing draft or baseline file, preserve the existing file (write rebuilt outputs to a separate path or back up first) and never delete or overwrite it before the rebuild and comparison finish.",
@@ -414,8 +414,63 @@ export class ChatProviderError extends Schema.TaggedError<
 >()("ChatProviderError", {
   message: Schema.String,
   status: Schema.optionalKey(Schema.Number),
-  provider: Schema.optionalKey(Schema.String)
+  provider: Schema.optionalKey(Schema.String),
+  code: Schema.optionalKey(Schema.String)
 }) {}
+
+export function stripLegacyStreamInterruptedUserAdvice(message: string): string {
+  return message
+    .replace(
+      /\s*If generating a large file write or edit,\s*split it into smaller incremental steps\.?/gi,
+      ""
+    )
+    .trim()
+}
+
+export function isInterruptedStreamError(errorOrMessage: unknown): boolean {
+  let msg = ""
+  let code = ""
+  let status: number | undefined
+  if (typeof errorOrMessage === "string") {
+    msg = errorOrMessage
+  } else if (typeof errorOrMessage === "object" && errorOrMessage !== null) {
+    const rec = errorOrMessage as Record<string, unknown>
+    if (typeof rec.message === "string") msg = rec.message
+    if (typeof rec.code === "string") code = rec.code
+    if (typeof rec.status === "number" && Number.isFinite(rec.status)) status = rec.status
+  }
+  if (
+    status !== undefined &&
+    (status === 400 ||
+      status === 401 ||
+      status === 402 ||
+      status === 403 ||
+      status === 404 ||
+      status === 422)
+  ) {
+    return false
+  }
+  const lowerCode = code.trim().toLowerCase()
+  if (lowerCode === "stream_interrupted" || lowerCode === "incomplete_stream") {
+    return true
+  }
+  const lower = msg.trim().toLowerCase()
+  if (!lower) return false
+  return (
+    lower.includes("stream_interrupted") ||
+    lower.includes("stream interrupted before completion") ||
+    lower.includes("ended without finish_reason") ||
+    lower.includes("incomplete-stream") ||
+    lower.includes("incomplete_stream") ||
+    lower.includes("premature close") ||
+    lower.includes("econnreset") ||
+    lower.includes("socket hang up") ||
+    lower.includes("und_err_socket") ||
+    lower.includes("typeerror: terminated") ||
+    lower === "terminated" ||
+    /stream error:.*\bterminated\b/i.test(lower)
+  )
+}
 
 export const ExecutionMode = Schema.Literals(["auto", "cloud", "local"])
 export type ExecutionMode = typeof ExecutionMode.Type
@@ -1521,6 +1576,7 @@ export interface ParsedToolCallDelta {
 
 export interface ParsedSseStreamError {
   readonly type?: string | undefined
+  readonly code?: string | undefined
   readonly message: string
   readonly status?: number | undefined
   readonly overloaded: boolean
@@ -1599,11 +1655,16 @@ export function parseSseDataPayload(
             : errType === "overloaded_error"
               ? 529
               : undefined
-      const errMessage =
+      const errCode =
+        typeof rawCode === "string" && rawCode.trim().length > 0 && !/^\d{3}$/.test(rawCode.trim())
+          ? rawCode.trim()
+          : undefined
+      const rawErrMessage =
         (typeof errObj?.message === "string" && errObj.message.trim()) ||
         (typeof rec.message === "string" && rec.message.trim()) ||
         errType ||
         "Stream error"
+      const errMessage = stripLegacyStreamInterruptedUserAdvice(rawErrMessage) || rawErrMessage
       const overloaded =
         numericStatus === 529 ||
         numericStatus === 503 ||
@@ -1613,6 +1674,7 @@ export function parseSseDataPayload(
       return {
         streamError: {
           ...(errType !== undefined ? { type: errType } : {}),
+          ...(errCode !== undefined ? { code: errCode } : {}),
           message: errMessage,
           ...(numericStatus !== undefined ? { status: numericStatus } : {}),
           overloaded
@@ -3709,8 +3771,14 @@ export function buildProviderRequestSpec(
       ...(responsesChainAttempt !== undefined ? { responsesChainAttempt } : {})
     }
   }
-  const cloudMaxTokens =
-    reasoningEffort === "high" || reasoningEffort === "xhigh" ? 32768 : 16384
+  const isGeminiEndpoint = isGeminiThoughtSignatureEndpoint(endpoint)
+  const cloudMaxTokens = isGeminiEndpoint
+    ? reasoningEffort === "high" || reasoningEffort === "xhigh"
+      ? 65536
+      : 32768
+    : reasoningEffort === "high" || reasoningEffort === "xhigh"
+      ? 32768
+      : 16384
   const resolvedOpenAiMaxTokens =
     maxOutputTokens !== undefined ? maxOutputTokens : isLocalMetal ? 8192 : cloudMaxTokens
   const openAiPayload: OpenAiRequestBody = {
@@ -4676,6 +4744,7 @@ async function* iterateSseEvents(
           throw new ChatProviderError({
             provider: endpoint.provider,
             ...(chunk.streamError.status !== undefined ? { status: chunk.streamError.status } : {}),
+            ...(chunk.streamError.code !== undefined ? { code: chunk.streamError.code } : {}),
             message: `${endpoint.provider} stream error: ${chunk.streamError.message}`
           })
         }
@@ -4971,6 +5040,23 @@ async function* iterateSseEvents(
         activeExtraSpecOptions
       )
     }
+  }
+
+  const hasIncompleteToolCallOnCutoff =
+    (!sawTerminalSignal || idleTimedOut) &&
+    !signal.aborted &&
+    [...toolCallAccumulators.values()].some(
+      (acc) =>
+        acc.name.length > 0 &&
+        acc.arguments.trim().length > 0 &&
+        !isCompleteJsonObjectArgs(acc.arguments)
+    )
+  if (hasIncompleteToolCallOnCutoff) {
+    throw new ChatProviderError({
+      provider: endpoint.provider,
+      code: "stream_interrupted",
+      message: `${endpoint.provider} stream error: Upstream inference stream interrupted before completion (timeout or connection reset).`
+    })
   }
 
   const collectedToolCalls: ReadonlyArray<ChatToolCall> = [...toolCallAccumulators.entries()]

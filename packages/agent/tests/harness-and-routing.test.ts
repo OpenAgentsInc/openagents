@@ -510,6 +510,41 @@ describe("@openagentsinc/agent TCC confinement, loop breaker, execute_batch & ve
     }
     await Effect.runPromise(toolAfter!(afterErrEvent))
     expect(afterErrEvent.error.message).toContain(STREAM_TRUNCATION_RECOVERY_CUE)
+
+    // 5. Verify buffered Vertex tool-call stream_interrupted retry (0 tool parts in stored session)
+    //    STILL injects STREAM_TRUNCATION_RECOVERY_CUE on the next context hook
+    await Effect.runPromise(
+      harnessRetry!({
+        sessionID: "ses_buffered_vertex_1",
+        agent: "build",
+        model: { providerID: OPENAGENTS_PROVIDER_ID, id: "google/gemini-4-neon" },
+        error: {
+          type: "provider.internal",
+          message:
+            "Upstream inference stream interrupted before completion (timeout or connection reset).",
+          response: { body: '{"error":{"code":"stream_interrupted"}}' }
+        },
+        attempt: 1,
+        decision: { retry: true, delay: 500 }
+      })
+    )
+    const bufferedContextEvent = {
+      sessionID: "ses_buffered_vertex_1",
+      agent: "build",
+      model: { providerID: OPENAGENTS_PROVIDER_ID, id: "google/gemini-4-neon" },
+      system: [{ type: "text" as const, text: "Today's date: Sat Dec 05 2026" }],
+      tools: {},
+      options: {},
+      messages: [
+        {
+          id: "msg_u_buf",
+          role: "user" as const,
+          content: [{ type: "text" as const, text: "Write the full 6-chapter RE investigation" }]
+        }
+      ]
+    }
+    await Effect.runPromise(harnessContext!(bufferedContextEvent))
+    expect(JSON.stringify(bufferedContextEvent.messages[0])).toContain(STREAM_TRUNCATION_RECOVERY_CUE)
   })
 
   it("enforces read-only spin ceiling, shell chunk-slice loop detection, and Agent Q reasoning-repeat escape (#14487)", () => {

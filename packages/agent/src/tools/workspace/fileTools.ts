@@ -1136,7 +1136,7 @@ export const envInfoTool: WorkspaceTool = makeWorkspaceTool({
 export const writeTool: WorkspaceTool = makeWorkspaceTool({
   name: "write",
   description:
-    "Create or overwrite a UTF-8 file inside the workspace (creates parent directories automatically and runs syntax integrity checks on .ts/.json/.py/.coax).",
+    "Create or overwrite a UTF-8 file inside the workspace (creates parent directories automatically and runs syntax integrity checks on .ts/.json/.py/.coax). For large files (~200+ lines) or multi-file documents, write one file per turn (or create a concise initial file and expand sections with edit) instead of batching multiple large writes in one response.",
   parameters: {
     type: "object",
     properties: {

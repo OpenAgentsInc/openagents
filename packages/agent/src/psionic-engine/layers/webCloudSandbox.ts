@@ -24,6 +24,10 @@ import * as Option from "effect/Option"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import { computeInferenceCostMicros } from "@openagentsinc/shared/credits.ts"
+import {
+  formatStreamTruncationRecoveryReminder,
+  isTruncatedStreamError
+} from "../../harness/prefixFingerprint.ts"
 import { withoutParentSpan } from "@openagentsinc/shared/effect"
 import { classifyProviderUsageLimit } from "@openagentsinc/shared/provider-adapter-core.ts"
 import type {
@@ -583,39 +587,67 @@ export const makeWebCloudSandboxDriver = (
                 let roundDone:
                   | Extract<CloudRoundStreamEvent, { readonly _tag: "RoundDone" }>
                   | undefined
-                yield* providers
-                  .streamRaw({
-                    sessionId: ctx.sessionID,
-                    turnId: `turn_${turnCtx.turnNumber}_r${round + 1}`,
-                    baseUrl: deps.getInferenceConfig().apiOrigin,
-                    model,
-                    messages: requestMessages,
-                    tools: wireTools,
-                    signal: turnCtx.signal
-                  })
-                  .pipe(
-                    Stream.runForEach((rawEv) => {
-                      const ev = rawEv as CloudRoundStreamEvent
-                      switch (ev._tag) {
-                        case "Phase":
-                          return emitWorker({
-                            kind: "phase",
-                            phase: ev.phase,
-                            label: ev.label,
-                            ...(ev.detail !== undefined ? { detail: ev.detail } : {})
-                          })
-                        case "ThoughtDelta":
-                          return emitWorker({ kind: "thought", text: ev.text })
-                        case "TextDelta":
-                          return emitWorker({ kind: "reply", text: ev.text })
-                        case "ToolCallDraft":
-                          return Effect.void
-                        case "RoundDone":
-                          roundDone = ev
-                          return Effect.void
-                      }
+                for (let streamAttempt = 0; ; streamAttempt += 1) {
+                  let attemptDone:
+                    | Extract<CloudRoundStreamEvent, { readonly _tag: "RoundDone" }>
+                    | undefined
+                  const streamExit = yield* providers
+                    .streamRaw({
+                      sessionId: ctx.sessionID,
+                      turnId: `turn_${turnCtx.turnNumber}_r${round + 1}`,
+                      baseUrl: deps.getInferenceConfig().apiOrigin,
+                      model,
+                      messages: requestMessages,
+                      tools: wireTools,
+                      signal: turnCtx.signal
                     })
-                  )
+                    .pipe(
+                      Stream.runForEach((rawEv) => {
+                        const ev = rawEv as CloudRoundStreamEvent
+                        switch (ev._tag) {
+                          case "Phase":
+                            return emitWorker({
+                              kind: "phase",
+                              phase: ev.phase,
+                              label: ev.label,
+                              ...(ev.detail !== undefined ? { detail: ev.detail } : {})
+                            })
+                          case "ThoughtDelta":
+                            return emitWorker({ kind: "thought", text: ev.text })
+                          case "TextDelta":
+                            return emitWorker({ kind: "reply", text: ev.text })
+                          case "ToolCallDraft":
+                            return Effect.void
+                          case "RoundDone":
+                            attemptDone = ev
+                            return Effect.void
+                        }
+                      }),
+                      Effect.exit
+                    )
+                  if (Exit.isSuccess(streamExit)) {
+                    roundDone = attemptDone
+                    break
+                  }
+                  const sq = Cause.squash(streamExit.cause)
+                  const sqMsg = sq instanceof Error ? sq.message : String(sq)
+                  if (
+                    !turnCtx.signal.aborted &&
+                    streamAttempt < 2 &&
+                    isTruncatedStreamError(sqMsg)
+                  ) {
+                    const lastReqMsg = requestMessages[requestMessages.length - 1]
+                    const existingJson = JSON.stringify(lastReqMsg ?? "")
+                    if (!existingJson.includes("[Stream Truncation Recovery]")) {
+                      requestMessages.push({
+                        role: "user",
+                        content: formatStreamTruncationRecoveryReminder()
+                      })
+                    }
+                    continue
+                  }
+                  return yield* Effect.failCause(streamExit.cause)
+                }
 
                 if (!roundDone) break
 

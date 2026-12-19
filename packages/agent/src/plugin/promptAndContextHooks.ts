@@ -330,7 +330,9 @@ export const registerHarnessPromptAndContextHooks = (
           (retryEv) =>
             Effect.sync(() => {
               if (isTruncatedStreamError(retryEv.error)) {
-                getSessionState(retryEv.sessionID).checkStoredTruncationNextContext = true
+                const retrySt = getSessionState(retryEv.sessionID)
+                retrySt.checkStoredTruncationNextContext = true
+                retrySt.pendingBufferedTruncationCue = true
               }
             }),
           providerHookFilter
@@ -990,7 +992,10 @@ export const registerHarnessPromptAndContextHooks = (
               }
 
               // Inject explicit steering cue when the previous `write`/`edit`/`patch` tool call truncated
-              // mid-SSE stream before `finish_reason` (#14374), preventing 5x monolithic retry loops.
+              // mid-SSE stream before `finish_reason` (#14374) — including Vertex buffered tool-call cutoffs
+              // where `stream_interrupted` fired before any partial tool-call delta reached the client.
+              const hadBufferedRetryTruncation = st.pendingBufferedTruncationCue
+              st.pendingBufferedTruncationCue = false
               st.checkStoredTruncationNextContext = false
               let emittedTruncationRecoveryThisStep = false
               if (!isScoutRole) {
@@ -999,13 +1004,16 @@ export const registerHarnessPromptAndContextHooks = (
                   (storedSessionItems.length > 0
                     ? detectLatestTruncatedWriteToolFailure(storedSessionItems)
                     : null)
-                if (
-                  truncatedWriteFailure &&
-                  !st.emittedTruncationRecoveryKeys.has(truncatedWriteFailure.failureKey)
-                ) {
+                const shouldInjectTruncationRecovery =
+                  (truncatedWriteFailure !== null &&
+                    !st.emittedTruncationRecoveryKeys.has(truncatedWriteFailure.failureKey)) ||
+                  hadBufferedRetryTruncation
+                if (shouldInjectTruncationRecovery) {
                   const targetIdx = findLastContextTailMessageIndex(event.messages)
                   if (targetIdx >= 0) {
-                    st.emittedTruncationRecoveryKeys.add(truncatedWriteFailure.failureKey)
+                    if (truncatedWriteFailure) {
+                      st.emittedTruncationRecoveryKeys.add(truncatedWriteFailure.failureKey)
+                    }
                     const existingTailJson = JSON.stringify(event.messages[targetIdx] ?? "")
                     if (!existingTailJson.includes("[Stream Truncation Recovery]")) {
                       const recoveryBlock = formatStreamTruncationRecoveryReminder()

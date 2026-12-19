@@ -1223,7 +1223,7 @@ export const normalizeCompletionsRequestBody = (
 export const DEFAULT_INFERENCE_SSE_KEEPALIVE_MS = 15_000
 export const STREAM_INTERRUPTED_ERROR_CODE = "stream_interrupted"
 export const STREAM_INTERRUPTED_ERROR_MESSAGE =
-  "Upstream inference stream interrupted before completion (timeout or connection reset). If generating a large file write or edit, split it into smaller incremental steps."
+  "Upstream inference stream interrupted before completion (timeout or connection reset)."
 
 export interface InferenceRoutesOptions {
   readonly env?: Readonly<Record<string, string | undefined>> | undefined

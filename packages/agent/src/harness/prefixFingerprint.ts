@@ -31,7 +31,15 @@ export const isTransientNeonError = (status?: number | undefined, message?: stri
 }
 
 export const STREAM_TRUNCATION_RECOVERY_CUE =
-  "[Stream Truncation Recovery] Your previous `write`/`edit` tool call did NOT fail on disk — your own LLM output stream timed out / truncated mid-JSON before `finish_reason` arrived because the single tool-call payload was too large for one HTTP stream window. Do NOT retry the same monolithic `write`; create a concise initial file (`<= 150` lines) first and append/expand sections incrementally with `edit`."
+  "[Stream Truncation Recovery] Your previous output stream timed out or truncated before `finish_reason` arrived (your `write`/`edit` tool call did NOT fail on disk — the single response or tool-call payload was too large for one HTTP stream window). Continue immediately without asking the user: keep reasoning concise, do NOT retry a monolithic multi-file `write`, write one file per turn, or create a concise initial file (`<= 150` lines) first and append/expand sections incrementally with `edit`."
+
+export const stripLegacyStreamInterruptedUserAdvice = (message: string): string =>
+  message
+    .replace(
+      /\s*If generating a large file write or edit,\s*split it into smaller incremental steps\.?/gi,
+      ""
+    )
+    .trim()
 
 export const formatStreamTruncationRecoveryReminder = (): string =>
   ["<system-reminder>", STREAM_TRUNCATION_RECOVERY_CUE, "</system-reminder>"].join("\n")
@@ -94,10 +102,16 @@ export const isTruncatedStreamError = (errorOrText: unknown): boolean => {
     lower.includes("stream ended without finish_reason") ||
     lower.includes("ended without finish_reason") ||
     lower.includes("incomplete-stream") ||
+    lower.includes("incomplete_stream") ||
     lower.includes("stream_interrupted") ||
     lower.includes("stream interrupted before completion") ||
     lower.includes("tool.input-incomplete") ||
-    lower.includes("tool call arguments were not completed")
+    lower.includes("tool call arguments were not completed") ||
+    lower.includes("premature close") ||
+    lower.includes("econnreset") ||
+    lower.includes("socket hang up") ||
+    lower.includes("und_err_socket") ||
+    lower.includes("typeerror: terminated")
   )
 }
 

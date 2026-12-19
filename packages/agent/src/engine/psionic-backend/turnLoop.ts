@@ -11,6 +11,11 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { extractToolInputJsonSchema } from "../../dynamicTools.ts"
 import {
+  formatStreamTruncationRecoveryReminder,
+  isTruncatedStreamError,
+  stripLegacyStreamInterruptedUserAdvice
+} from "../../harness/prefixFingerprint.ts"
+import {
   consumeOpenAiChatResponse,
   hookContextToOpenAiPayload,
   storedItemsToHookContextMessages
@@ -130,15 +135,11 @@ export function executeSessionTurnEffect(
           const modelInfo = providerEntry?.models.find((m: Model.Info) => String(m.id) === modelID)
           const supportsTools = modelInfo?.capabilities?.tools !== false
 
-          // 2. Build context event & run `session.hook("context")`
+          // 2. Build context & HTTP request per attempt (so `retry` hook state & stream-truncation
+          //    recovery cues take effect immediately on `attempt >= 2`).
           const agentInfo =
             deps.registries.agents.get(session.info.agent) ??
             deps.registries.agents.get(deps.registries.defaultAgentId)
-          const systemBlocks: Array<{ type: string; text: string }> =
-            agentInfo?.system && String(agentInfo.system).trim().length > 0
-              ? [{ type: "text", text: String(agentInfo.system) }]
-              : []
-          const contextMessages = storedItemsToHookContextMessages(session.items)
           const toolsMap: Record<string, { description: string; input: unknown }> = {}
           if (supportsTools) {
             for (const [, t] of deps.registries.tools.entries()) {
@@ -151,31 +152,6 @@ export function executeSessionTurnEffect(
               }
             }
           }
-
-          const contextEv: Record<string, unknown> = {
-            sessionID: sid,
-            agent: session.info.agent,
-            model: Model.Ref.make({
-              providerID: Provider.ID.make(providerID),
-              id: Model.ID.make(modelID)
-            }),
-            system: systemBlocks,
-            messages: contextMessages,
-            tools: toolsMap,
-            toolChoice: "auto"
-          }
-          yield* runSessionHooksEffect(deps.registries, "context", contextEv, providerID)
-
-          // 3. Build HTTP request & run `http.request` -> `fetch` -> `http.response` (with `retry` hook)
-          const openAiPayload = hookContextToOpenAiPayload({
-            modelId: modelID,
-            system: (contextEv["system"] as Array<{ type: string; text?: string }>) ?? [],
-            messages: (contextEv["messages"] as Array<unknown>) ?? [],
-            tools: supportsTools
-              ? ((contextEv["tools"] as Record<string, { description?: string; input?: unknown }>) ?? {})
-              : {},
-            toolChoice: contextEv["toolChoice"]
-          })
           const settings = (providerEntry?.info?.settings ?? {}) as Record<string, unknown>
           const baseUrl = String(settings["baseURL"] ?? "http://127.0.0.1/v1").replace(/\/+$/, "")
           const apiKey = typeof settings["apiKey"] === "string" ? settings["apiKey"] : ""
@@ -184,7 +160,45 @@ export function executeSessionTurnEffect(
             : `${baseUrl}/chat/completions`
 
           let parsedStream: Awaited<ReturnType<typeof consumeOpenAiChatResponse>> | null = null
+          let injectTruncationCueOnRetry = false
           for (let attempt = 1; ; attempt += 1) {
+            const systemBlocks: Array<{ type: string; text: string }> =
+              agentInfo?.system && String(agentInfo.system).trim().length > 0
+                ? [{ type: "text", text: String(agentInfo.system) }]
+                : []
+            const contextMessages = storedItemsToHookContextMessages(session.items)
+            const contextEv: Record<string, unknown> = {
+              sessionID: sid,
+              agent: session.info.agent,
+              model: Model.Ref.make({
+                providerID: Provider.ID.make(providerID),
+                id: Model.ID.make(modelID)
+              }),
+              system: systemBlocks,
+              messages: contextMessages,
+              tools: { ...toolsMap },
+              toolChoice: "auto"
+            }
+            yield* runSessionHooksEffect(deps.registries, "context", contextEv, providerID)
+            const payloadMessages = [...((contextEv["messages"] as Array<unknown>) ?? [])]
+            if (injectTruncationCueOnRetry) {
+              const serializedTail = JSON.stringify(payloadMessages[payloadMessages.length - 1] ?? "")
+              if (!serializedTail.includes("[Stream Truncation Recovery]")) {
+                payloadMessages.push({
+                  role: "user",
+                  content: [{ type: "text", text: formatStreamTruncationRecoveryReminder() }]
+                })
+              }
+            }
+            const openAiPayload = hookContextToOpenAiPayload({
+              modelId: modelID,
+              system: (contextEv["system"] as Array<{ type: string; text?: string }>) ?? [],
+              messages: payloadMessages,
+              tools: supportsTools
+                ? ((contextEv["tools"] as Record<string, { description?: string; input?: unknown }>) ?? {})
+                : {},
+              toolChoice: contextEv["toolChoice"]
+            })
             const baseHeaders: Record<string, string> = { "content-type": "application/json" }
             if (apiKey.trim().length > 0) baseHeaders["authorization"] = `Bearer ${apiKey.trim()}`
             const initialReq = new Request(endpointUrl, {
@@ -268,19 +282,25 @@ export function executeSessionTurnEffect(
             }
 
             const rawErr = roundAttempt.failure as { message?: unknown; status?: unknown }
-            const errMsg = rawErr instanceof Error ? rawErr.message : String(rawErr?.message ?? rawErr)
+            const rawErrMsg =
+              rawErr instanceof Error ? rawErr.message : String(rawErr?.message ?? rawErr)
+            const errMsg = stripLegacyStreamInterruptedUserAdvice(rawErrMsg) || rawErrMsg
             const errStatus = typeof rawErr?.status === "number" ? rawErr.status : undefined
+            const truncatedErr = isTruncatedStreamError(errMsg)
             const retryEv: Record<string, unknown> = {
               sessionID: sid,
               attempt,
               error: { message: errMsg, ...(errStatus !== undefined ? { status: errStatus } : {}) },
-              decision: { retry: false }
+              decision: truncatedErr ? { retry: true, delay: 400 } : { retry: false }
             }
             yield* runSessionHooksEffect(deps.registries, "retry", retryEv, providerID).pipe(
               Effect.orElseSucceed(() => undefined)
             )
             const decision = retryEv["decision"] as { retry?: boolean; delay?: number } | undefined
             if (decision?.retry === true && attempt < 4) {
+              if (truncatedErr) {
+                injectTruncationCueOnRetry = true
+              }
               yield* Effect.sleep(Duration.millis(Math.max(10, decision.delay ?? 250)))
               continue
             }

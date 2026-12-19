@@ -236,6 +236,7 @@ export interface SessionHarnessState {
   sidecarLastAsyncCompactorEpoch: number
   // Truncated write/edit SSE stream recovery tracking (#14374)
   checkStoredTruncationNextContext: boolean
+  pendingBufferedTruncationCue: boolean
   readonly emittedTruncationRecoveryKeys: Set<string>
 }
 
@@ -306,6 +307,7 @@ export const createSessionState = (cwd: string): SessionHarnessState => ({
   sidecarSemanticFaithRetries: 0,
   sidecarLastAsyncCompactorEpoch: -1,
   checkStoredTruncationNextContext: true,
+  pendingBufferedTruncationCue: false,
   emittedTruncationRecoveryKeys: new Set()
 })
 

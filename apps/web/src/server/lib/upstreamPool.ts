@@ -199,7 +199,8 @@ export const createPooledUpstreamClient = (
   const maxSockets = config?.maxSockets ?? 128
   const maxFreeSockets = config?.maxFreeSockets ?? 32
   const maxCachedSessions = config?.maxCachedTlsSessions ?? 128
-  const socketTimeoutMs = config?.socketTimeoutMs ?? 120_000
+  const socketTimeoutMs = config?.socketTimeoutMs ?? 300_000
+  const activeKeepAliveMsecs = Math.max(1_000, Math.min(keepAliveMsecs, 30_000))
   const http2Origins = config?.http2Origins ?? new Set<string>()
 
   const httpAgent = new http.Agent({
@@ -390,6 +391,7 @@ export const createPooledUpstreamClient = (
     clientReq.once("socket", (socket) => {
       socketAssignedMs = performance.now()
       totalRequests += 1
+      socket.setKeepAlive(true, activeKeepAliveMsecs)
       if (!socket.connecting) {
         socketReused = true
         reusedSocketRequests += 1

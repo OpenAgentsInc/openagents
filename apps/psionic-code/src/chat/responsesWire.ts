@@ -195,6 +195,7 @@ export interface ResponsesParsedHarnessMetrics {
 
 export interface ResponsesParsedSseError {
   readonly type?: string | undefined
+  readonly code?: string | undefined
   readonly message: string
   readonly status?: number | undefined
   readonly overloaded: boolean

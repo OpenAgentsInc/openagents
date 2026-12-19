@@ -291,10 +291,19 @@ export async function consumeOpenAiChatResponse(
     { id: string; name: string; args: string; announced: boolean; extraContent?: Record<string, unknown> | undefined }
   >()
 
+  let sawTerminalSignal = !ctype.includes("text/event-stream")
   const applyPayload = (payload: Record<string, unknown>, isNonStreaming: boolean) => {
     if (payload["error"]) {
       const errRec = asRec(payload["error"])
-      throw new Error(String(errRec["message"] ?? payload["error"]))
+      const rawMsg = String(errRec["message"] ?? payload["error"])
+      const cleanMsg =
+        rawMsg
+          .replace(
+            /\s*If generating a large file write or edit,\s*split it into smaller incremental steps\.?/gi,
+            ""
+          )
+          .trim() || rawMsg
+      throw new Error(cleanMsg)
     }
     const usage = asRec(payload["usage"])
     if (typeof usage["prompt_tokens"] === "number") inputTokens = usage["prompt_tokens"]
@@ -306,6 +315,9 @@ export async function consumeOpenAiChatResponse(
 
     const choices = Array.isArray(payload["choices"]) ? payload["choices"] : []
     const first = asRec(choices[0])
+    if (typeof first["finish_reason"] === "string" && first["finish_reason"].trim().length > 0) {
+      sawTerminalSignal = true
+    }
     const delta = asRec(isNonStreaming ? first["message"] : (first["delta"] ?? first["message"]))
     const rChunk =
       typeof delta["reasoning_content"] === "string"
@@ -384,7 +396,10 @@ export async function consumeOpenAiChatResponse(
           buf = buf.slice(nl + 1)
           if (line.startsWith("data:")) {
             const dataStr = line.slice(5).trim()
-            if (dataStr === "[DONE]") break
+            if (dataStr === "[DONE]") {
+              sawTerminalSignal = true
+              break
+            }
             if (dataStr.startsWith("{")) {
               applyPayload(JSON.parse(dataStr) as Record<string, unknown>, false)
             }
@@ -395,12 +410,29 @@ export async function consumeOpenAiChatResponse(
       const rem = buf.trim()
       if (rem.startsWith("data:")) {
         const dataStr = rem.slice(5).trim()
-        if (dataStr.startsWith("{")) {
+        if (dataStr === "[DONE]") {
+          sawTerminalSignal = true
+        } else if (dataStr.startsWith("{")) {
           applyPayload(JSON.parse(dataStr) as Record<string, unknown>, false)
         }
       }
     } finally {
       await reader.cancel().catch(() => undefined)
+    }
+  }
+
+  if (!sawTerminalSignal) {
+    const hasIncompleteToolArgs = [...toolAcc.values()].some((slot) => {
+      if (slot.name.trim().length === 0 || slot.args.trim().length === 0) return false
+      try {
+        JSON.parse(slot.args)
+        return false
+      } catch {
+        return true
+      }
+    })
+    if (hasIncompleteToolArgs) {
+      throw new Error("Upstream inference stream interrupted before completion (timeout or connection reset).")
     }
   }
 

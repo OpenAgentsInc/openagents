@@ -95,10 +95,19 @@ export const formatUiError = (
   }
 ): FormattedUiError => {
   const structured = parseStructured(raw)
-  const rawBody = structured?.rawBody ?? (structured ? undefined : raw)
-  const unwrapped = structured
+  const rawBodyRaw = structured?.rawBody ?? (structured ? undefined : raw)
+  const stripLegacyAdvice = (s: string): string =>
+    s
+      .replace(
+        /\s*If generating a large file write or edit,\s*split it into smaller incremental steps\.?/gi,
+        ""
+      )
+      .trim()
+  const rawBody = rawBodyRaw !== undefined ? stripLegacyAdvice(rawBodyRaw) : undefined
+  const rawUnwrapped = structured
     ? extractMessageFromRawBody(structured.message) || extractMessageFromRawBody(structured.rawBody ?? "")
     : extractMessageFromRawBody(raw)
+  const unwrapped = stripLegacyAdvice(rawUnwrapped)
   const status = detectHttpStatus(`${unwrapped} ${rawBody ?? ""}`, structured?.status)
   const lower = unwrapped.toLowerCase()
 

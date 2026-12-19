@@ -50,12 +50,14 @@ import {
   ChatProviderError,
   ChatTurnEvent,
   getCachedEndpointServerInfo,
+  isInterruptedStreamError,
   isLocalPsionicMetalEndpoint,
   isLocalPsionicNemochonkEndpoint,
   isLocalPsionicQwen4Endpoint,
   probeEndpointServerInfo,
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
   streamChatTurn,
+  stripLegacyStreamInterruptedUserAdvice,
   stripTrailingRepetitionLoop,
   type ChatHarnessMetrics,
   type ChatMessage,
@@ -375,6 +377,7 @@ export function runMultiStepTurn(
   }
   let routedEffortOverride: ReasoningEffortProfile | undefined
   let truncatedRetries = 0
+  let streamInterruptedRetries = 0
   let emptyOrMalformedRetries = 0
   let midStreamToolRetries = 0
   let lengthContinuations = 0
@@ -438,9 +441,13 @@ export function runMultiStepTurn(
       fallback: true
     })
 
+  const STREAM_INTERRUPTION_RECOVERY_NUDGE =
+    "[Stream Interruption Recovery] Your previous response stream was interrupted before completion (timeout or connection reset — commonly triggered when generating one or more large `write`/`edit` tool-call payloads in a single turn). Continue the user's task immediately without asking for confirmation: keep reasoning concise, and if creating or editing large files or multiple documents, write one file per turn (or create a concise initial file `<= 150` lines and expand sections incrementally with `edit`) instead of batching multiple large writes in one response."
+
   const appendRecoveryNudgeToTurnMessages = (nudge: string): void => {
     const lastMsg = turnMessages[turnMessages.length - 1]
     if (lastMsg && lastMsg.role === "user") {
+      if (lastMsg.content.includes(nudge)) return
       turnMessages[turnMessages.length - 1] = {
         ...lastMsg,
         content: `${lastMsg.content}\n\n${nudge}`
@@ -888,6 +895,7 @@ export function runMultiStepTurn(
       inFlightPartialText = ""
       inFlightPartialReasoning = ""
       inFlightPartialToolCalls = []
+      const inFlightDraftToolNames = new Set<string>()
       const effectiveRoundSignal: AbortSignal | undefined =
         host.apiTimeoutMs !== undefined && host.apiTimeoutMs > 0
           ? effectiveOptions.signal
@@ -925,9 +933,16 @@ export function runMultiStepTurn(
             inFlightPartialText += event.text
           } else if (ChatTurnEvent.guards.ReasoningDelta(event)) {
             inFlightPartialReasoning += event.text
+          } else if (ChatTurnEvent.guards.ToolCallDraft(event)) {
+            if (event.name.trim().length > 0) {
+              inFlightDraftToolNames.add(event.name.trim())
+            }
           }
           if (ChatTurnEvent.guards.Done(event)) {
             consecutiveRoundOverflowAttempts = 0
+            if (!event.truncated) {
+              streamInterruptedRetries = 0
+            }
             const rawToolCalls = synthesisMode === "hard-none" ? [] : (event.toolCalls ?? [])
             const consumedReady = new Set<ChatToolCall>()
             const canonicalToolCalls: Array<ChatToolCall> = rawToolCalls.map((tc, idx) => {
@@ -1053,7 +1068,7 @@ export function runMultiStepTurn(
           if (
             done.truncated === true &&
             done.toolCalls.length === 0 &&
-            (done.text.trim().length === 0 || wasOutputLoop) &&
+            (done.text.trim().length === 0 || wasOutputLoop || inFlightDraftToolNames.size > 0) &&
             synthesisMode === "normal" &&
             !effectiveOptions.signal?.aborted &&
             truncatedRetries < 2
@@ -1067,7 +1082,7 @@ export function runMultiStepTurn(
                 ? "Your previous response got stuck in a repetitive token loop. Do not repeat characters, numbers, or phrases — give a direct, concise answer or invoke the next concrete tool call immediately."
                 : wasThinkingLoop
                   ? "Your previous response got stuck in a repetitive thinking loop before emitting any output or tool call. Stop re-analyzing known facts, keep thinking to 1-2 sentences, and immediately invoke the next concrete tool call (edit/write/bash) or write your concise plain-prose answer."
-                  : "Your previous response stream was interrupted mid-reasoning before emitting any output or tool call. Keep reasoning brief and invoke the next concrete tool call (or write/edit target files) immediately."
+                  : STREAM_INTERRUPTION_RECOVERY_NUDGE
             )
             return Stream.concat(
               Stream.make(makeRoundResetNotice("round_discard")),
@@ -1789,6 +1804,29 @@ export function runMultiStepTurn(
                   : retryStream
               }
               if (
+                !roundCommitted &&
+                !effectiveOptions.signal?.aborted &&
+                isInterruptedStreamError(err) &&
+                streamInterruptedRetries < 3
+              ) {
+                streamInterruptedRetries += 1
+                retryEffortOverride = stepDownEffort(effectiveEffort)
+                retryRecoveryMode =
+                  streamInterruptedRetries === 1 ? "escape-attractor" : "fresh-prefill"
+                appendRecoveryNudgeToTurnMessages(STREAM_INTERRUPTION_RECOVERY_NUDGE)
+                const retryNotice = ChatTurnEvent.cases.SystemOneNotice.make({
+                  component: "provider_retry",
+                  summary:
+                    "Stream interrupted mid-turn; continuing automatically in incremental steps…",
+                  latencyMs: 0,
+                  fallback: false
+                })
+                return Stream.concat(
+                  Stream.make(makeRoundResetNotice("round_discard"), retryNotice),
+                  Stream.suspend(() => runRound(round, synthesisMode))
+                )
+              }
+              if (
                 roundExecutor.size() > 0 &&
                 !roundCommitted &&
                 !effectiveOptions.signal?.aborted &&
@@ -1808,7 +1846,16 @@ export function runMultiStepTurn(
                   Stream.suspend(() => runRound(round, synthesisMode))
                 )
               }
-              return Stream.fail(err)
+              const cleanedErr =
+                err instanceof ChatProviderError
+                  ? new ChatProviderError({
+                      message: stripLegacyStreamInterruptedUserAdvice(err.message) || err.message,
+                      ...(err.status !== undefined ? { status: err.status } : {}),
+                      ...(err.provider !== undefined ? { provider: err.provider } : {}),
+                      ...(err.code !== undefined ? { code: err.code } : {})
+                    })
+                  : err
+              return Stream.fail(cleanedErr)
             })
           )
         ),
@@ -2020,7 +2067,8 @@ export function runMultiStepTurn(
     Stream.tapError((error) =>
       Effect.sync(() => {
         const isAbortErr =
-          Boolean(effectiveOptions.signal?.aborted) || /abort|interrupt|cancel/i.test(error.message)
+          Boolean(effectiveOptions.signal?.aborted) ||
+          (/abort|interrupt|cancel/i.test(error.message) && !isInterruptedStreamError(error))
         if (!isAbortErr) turnFailedNonAbort = true
         if (host.depth === 0) {
           host.turnSnapshots.discardIfEmptyAndUncommitted(turnNumber)

@@ -570,6 +570,7 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
       expect(String(errEvent?.["message"] ?? "")).toContain(
         "Upstream inference stream interrupted before completion"
       )
+      expect(String(errEvent?.["message"] ?? "")).not.toContain("smaller incremental")
     } finally {
       await dispose()
     }
