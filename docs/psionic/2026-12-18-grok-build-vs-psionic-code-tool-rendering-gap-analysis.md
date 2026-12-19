@@ -201,18 +201,18 @@ Agent Tool Events / Persisted JSONL Transcript
 
 ---
 
-## Part IV — Prioritized Implementation Roadmap
+## Part IV — Prioritized Implementation Roadmap (Epic [`#14865`](https://github.com/OpenAgentsInc/openagents/issues/14865))
 
-| ID | Priority | Scope & Target Files (`apps/psionic-code/src/tui/`) | Est. Effort | Verification Gate |
-| :--- | :--- | :--- | :--- | :--- |
-| **`GB-04`** | **P0** | Description-first `Bash` header + `cd <cwd> &&` stripping (`renderers/shellRenderers.ts`) | Small (`~0.5d`) | Unit tests for header normalization, collapsed-with-desc vs expanded, multiline flattening |
-| **`GB-05`** | **P0** | Safe ANSI SGR → `StyledText` parser + `\r` overwrite handling in `BashTailBuffer` (`renderers/shellRenderers.ts`, `renderers/ansiSgr.ts`) | Medium (`~1d`) | Unit + PBT tests (no control-seq injection, `\r` progress collapse, 16/256/RGB SGR fidelity) |
-| **`GB-02`** | **P0** | Per-group `expandedGroupIds` click toggle + 3-state expansion + keyboard focus navigation (`transcriptController.ts`, `renderers/burstAndRenderables.ts`, `keymap.ts`) | Medium (`~1.5d`) | Interactive TUI + Tear state-machine test verifying per-group toggle independent of `Ctrl+O` |
-| **`GB-01`** | **P0** | Generalize burst grouping (`web` category, `ExpandedByVerb`) + `partitionSettledToolRuns()` for long completed non-edit tool sequences (`renderers/burstAndRenderables.ts`) | Medium (`~1.5d`) | Unit + Tear PBT verifying errors/edits/running calls are never hidden |
-| **`GB-08`** | **P1** | `O(1)` in-place blink dot updates + `WeakMap` `ToolRenderPlan` cache (`transcriptController.ts`, `renderers/registry.ts`) | Small (`~0.5d`) | Benchmark + leak test verifying zero `destroyRecursively` calls on 500ms blink ticks |
-| **`GB-03`** | **P1** | Settled-tool visual muting tokens (`theme.ts`, `renderers/burstAndRenderables.ts`) | Small (`~0.5d`) | Theme contrast check across dark/light/mono themes + visual TUI snapshot |
-| **`GB-06`** | **P1** | Same-file multi-edit coalescing, create/delete badges & optional tree-sitter `Read` verbose view (`renderers/fileDiffRenderers.ts`, `diff.ts`) | Medium (`~1d`) | Unit tests on multi-edit sequences, failed-match banners, and `Read` verbose rendering |
-| **`GB-07`** | **P1** | Single-commit `split-footer` tool lifecycle + decorative-bg stripping (`splitFooter/scrollbackStream.ts`) | Medium (`~1d`) | Split-footer PTY test verifying zero duplicate headers/rows across live → settled transitions |
+| ID | Issue | Priority | Scope & Target Files (`apps/psionic-code/src/tui/`) | Est. Effort | Verification Gate |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`GB-04`** | [`#14860`](https://github.com/OpenAgentsInc/openagents/issues/14860) | **P0** | Description-first `Bash` header + `cd <cwd> &&` stripping (`renderers/shellRenderers.ts`) | Small (`~0.5d`) | Unit tests for header normalization, collapsed-with-desc vs expanded, multiline flattening |
+| **`GB-05`** | [`#14861`](https://github.com/OpenAgentsInc/openagents/issues/14861) | **P0** | Safe ANSI SGR → `StyledText` parser + `\r` overwrite handling in `BashTailBuffer` (`renderers/shellRenderers.ts`, `renderers/ansiSgr.ts`) | Medium (`~1d`) | Unit + PBT tests (no control-seq injection, `\r` progress collapse, 16/256/RGB SGR fidelity) |
+| **`GB-02`** | [`#14858`](https://github.com/OpenAgentsInc/openagents/issues/14858) | **P0** | Per-group `expandedGroupIds` click toggle + 3-state expansion + keyboard focus navigation (`transcriptController.ts`, `renderers/burstAndRenderables.ts`, `keymap.ts`) | Medium (`~1.5d`) | Interactive TUI + Tear state-machine test verifying per-group toggle independent of `Ctrl+O` |
+| **`GB-01`** | [`#14857`](https://github.com/OpenAgentsInc/openagents/issues/14857) | **P0** | Generalize burst grouping (`web` category, `ExpandedByVerb`) + `partitionSettledToolRuns()` for long completed non-edit tool sequences (`renderers/burstAndRenderables.ts`) | Medium (`~1.5d`) | Unit + Tear PBT verifying errors/edits/running calls are never hidden |
+| **`GB-08`** | [`#14864`](https://github.com/OpenAgentsInc/openagents/issues/14864) | **P1** | `O(1)` in-place blink dot updates + `WeakMap` `ToolRenderPlan` cache (`transcriptController.ts`, `renderers/registry.ts`) | Small (`~0.5d`) | Benchmark + leak test verifying zero `destroyRecursively` calls on 500ms blink ticks |
+| **`GB-03`** | [`#14859`](https://github.com/OpenAgentsInc/openagents/issues/14859) | **P1** | Settled-tool visual muting tokens (`theme.ts`, `renderers/burstAndRenderables.ts`) | Small (`~0.5d`) | Theme contrast check across dark/light/mono themes + visual TUI snapshot |
+| **`GB-06`** | [`#14862`](https://github.com/OpenAgentsInc/openagents/issues/14862) | **P1** | Same-file multi-edit coalescing, create/delete badges & optional tree-sitter `Read` verbose view (`renderers/fileDiffRenderers.ts`, `diff.ts`) | Medium (`~1d`) | Unit tests on multi-edit sequences, failed-match banners, and `Read` verbose rendering |
+| **`GB-07`** | [`#14863`](https://github.com/OpenAgentsInc/openagents/issues/14863) | **P1** | Single-commit `split-footer` tool lifecycle + decorative-bg stripping (`splitFooter/scrollbackStream.ts`) | Medium (`~1d`) | Split-footer PTY test verifying zero duplicate headers/rows across live → settled transitions |
 
 ### Recommended Execution Order
 
