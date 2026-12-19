@@ -298,6 +298,438 @@ export function sanitizeLinuxElfFileInPlace(filePath: string): boolean {
   }
 }
 
+export interface LinuxElfSymbolVersionReport {
+  readonly isElf64: boolean;
+  readonly endianness?: "little" | "big" | undefined;
+  readonly machine?: "x86_64" | "aarch64" | "other" | undefined;
+  readonly machineCode?: number | undefined;
+  readonly interpreter?: string | undefined;
+  readonly neededLibraries: readonly string[];
+  readonly hasDynamicLibstdcxx: boolean;
+  readonly versionsByLibrary: Readonly<Record<string, readonly string[]>>;
+  readonly symbolVersions: readonly string[];
+  readonly glibcVersions: readonly string[];
+  readonly maxGlibcVersion: string | null;
+  readonly glibcxxVersions: readonly string[];
+  readonly maxGlibcxxVersion: string | null;
+  readonly cxxabiVersions: readonly string[];
+  readonly maxCxxabiVersion: string | null;
+  readonly undefinedIsoc23Symbols: readonly string[];
+}
+
+export interface AssertLinuxSidecarGlibcOptions {
+  readonly maxGlibc?: string | undefined;
+  readonly allowLibstdcxxDynamic?: boolean | undefined;
+  readonly label?: string | undefined;
+}
+
+export function compareDotVersions(a: string, b: string): number {
+  const aParts = a.split(".").map((s) => Number.parseInt(s, 10));
+  const bParts = b.split(".").map((s) => Number.parseInt(s, 10));
+  const len = Math.max(aParts.length, bParts.length);
+  for (let i = 0; i < len; i += 1) {
+    const av = aParts[i] ?? 0;
+    const bv = bParts[i] ?? 0;
+    if (Number.isNaN(av) || Number.isNaN(bv)) {
+      return a.localeCompare(b);
+    }
+    if (av !== bv) {
+      return av < bv ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
+function readElfCString(
+  buf: Buffer,
+  tableOffset: number,
+  tableSize: number,
+  strOffset: number,
+): string {
+  if (
+    tableOffset < 0 ||
+    tableSize <= 0 ||
+    tableOffset + tableSize > buf.length ||
+    strOffset < 0 ||
+    strOffset >= tableSize
+  ) {
+    return "";
+  }
+  const start = tableOffset + strOffset;
+  const endLimit = tableOffset + tableSize;
+  let end = start;
+  while (end < endLimit && buf[end] !== 0) {
+    end += 1;
+  }
+  return buf.subarray(start, end).toString("utf8");
+}
+
+const LIBSTDCXX_SONAME_RE = /^(?:.*\/)?libstdc\+\+\.so(?:\..+)?$/;
+const NUMERIC_DOT_VER_RE = /^\d+(?:\.\d+)*$/;
+
+/**
+ * Pure-TypeScript ELF64 `.gnu.version_r` (`SHT_GNU_verneed` / `DT_VERNEED`),
+ * `.dynamic` (`DT_NEEDED`), and `.dynsym` inspector (supports both little-endian
+ * and big-endian ELF64 on `x86_64` and `aarch64` with zero `readelf`/`objdump` dependency).
+ */
+export function inspectLinuxElfSymbolVersions(buf: Buffer): LinuxElfSymbolVersionReport {
+  const emptyReport: LinuxElfSymbolVersionReport = {
+    isElf64: false,
+    neededLibraries: [],
+    hasDynamicLibstdcxx: false,
+    versionsByLibrary: {},
+    symbolVersions: [],
+    glibcVersions: [],
+    maxGlibcVersion: null,
+    glibcxxVersions: [],
+    maxGlibcxxVersion: null,
+    cxxabiVersions: [],
+    maxCxxabiVersion: null,
+    undefinedIsoc23Symbols: [],
+  };
+
+  if (
+    buf.length < 64 ||
+    buf[0] !== 0x7f ||
+    buf[1] !== 0x45 ||
+    buf[2] !== 0x4c ||
+    buf[3] !== 0x46 ||
+    buf[4] !== 2 // ELFCLASS64
+  ) {
+    return emptyReport;
+  }
+
+  const eiData = buf[5];
+  if (eiData !== 1 && eiData !== 2) {
+    return emptyReport;
+  }
+  const le = eiData === 1;
+  const endianness = le ? "little" : "big";
+
+  const u16 = (off: number): number => (le ? buf.readUInt16LE(off) : buf.readUInt16BE(off));
+  const u32 = (off: number): number => (le ? buf.readUInt32LE(off) : buf.readUInt32BE(off));
+  const u64 = (off: number): number =>
+    Number(le ? buf.readBigUInt64LE(off) : buf.readBigUInt64BE(off));
+  const i64 = (off: number): bigint => (le ? buf.readBigInt64LE(off) : buf.readBigInt64BE(off));
+
+  const machineCode = u16(18);
+  const machine =
+    machineCode === 62 ? "x86_64" : machineCode === 183 ? "aarch64" : ("other" as const);
+
+  const ePhoff = u64(32);
+  const eShoff = u64(40);
+  const ePhentsize = u16(54);
+  const ePhnum = u16(56);
+  const eShentsize = u16(58);
+  const eShnum = u16(60);
+
+  let interpreter: string | undefined;
+  const loadSegments: Array<{
+    readonly vaddr: number;
+    readonly offset: number;
+    readonly filesz: number;
+  }> = [];
+  let ptDynamic: { readonly offset: number; readonly filesz: number } | undefined;
+
+  if (ePhoff > 0 && ePhentsize >= 56 && ePhoff + ePhnum * ePhentsize <= buf.length) {
+    for (let i = 0; i < ePhnum; i += 1) {
+      const phOff = ePhoff + i * ePhentsize;
+      const pType = u32(phOff);
+      const pOffset = u64(phOff + 8);
+      const pVaddr = u64(phOff + 16);
+      const pFilesz = u64(phOff + 32);
+      if (pOffset < 0 || pFilesz < 0 || pOffset + pFilesz > buf.length) continue;
+      if (pType === 1 && pFilesz > 0) {
+        loadSegments.push({ vaddr: pVaddr, offset: pOffset, filesz: pFilesz });
+      } else if (pType === 2 && pFilesz >= 16) {
+        ptDynamic = { offset: pOffset, filesz: pFilesz };
+      } else if (pType === 3 && pFilesz > 0) {
+        interpreter = buf
+          .subarray(pOffset, pOffset + pFilesz)
+          .toString("utf8")
+          .replace(/\0+$/, "");
+      }
+    }
+  }
+
+  const neededSet = new Set<string>();
+  const versionsByLibMap = new Map<string, Set<string>>();
+  const allVersionsSet = new Set<string>();
+  const undefinedIsoc23Set = new Set<string>();
+
+  const recordVersion = (libName: string, verName: string): void => {
+    allVersionsSet.add(verName);
+    let set = versionsByLibMap.get(libName);
+    if (!set) {
+      set = new Set<string>();
+      versionsByLibMap.set(libName, set);
+    }
+    set.add(verName);
+  };
+
+  const parseVerneedTable = (
+    vnOffset: number,
+    vnSize: number,
+    maxEntries: number,
+    strOffset: number,
+    strSize: number,
+  ): void => {
+    if (vnOffset <= 0 || vnSize < 16 || vnOffset + vnSize > buf.length) return;
+    let vnRel = 0;
+    const seenVn = new Set<number>();
+    const entryCap = maxEntries > 0 ? Math.min(maxEntries, 4096) : 4096;
+    for (let idx = 0; idx < entryCap; idx += 1) {
+      if (seenVn.has(vnRel) || vnRel < 0 || vnRel + 16 > vnSize) break;
+      seenVn.add(vnRel);
+      const vnAbs = vnOffset + vnRel;
+      const vnCnt = u16(vnAbs + 2);
+      const vnFile = u32(vnAbs + 4);
+      const vnAux = u32(vnAbs + 8);
+      const vnNext = u32(vnAbs + 12);
+
+      const libFile = readElfCString(buf, strOffset, strSize, vnFile);
+      if (libFile) {
+        neededSet.add(libFile);
+      }
+      const libKey = libFile || "<unknown>";
+
+      let auxRel = vnRel + vnAux;
+      const seenAux = new Set<number>();
+      for (let a = 0; a < vnCnt && a < 4096; a += 1) {
+        if (seenAux.has(auxRel) || auxRel < 0 || auxRel + 16 > vnSize) break;
+        seenAux.add(auxRel);
+        const auxAbs = vnOffset + auxRel;
+        const vnaName = u32(auxAbs + 8);
+        const vnaNext = u32(auxAbs + 12);
+        const verName = readElfCString(buf, strOffset, strSize, vnaName);
+        if (verName) {
+          recordVersion(libKey, verName);
+        }
+        if (vnaNext === 0) break;
+        auxRel += vnaNext;
+      }
+
+      if (vnNext === 0) break;
+      vnRel += vnNext;
+    }
+  };
+
+  let parsedSectionVerneed = false;
+
+  if (eShoff > 0 && eShentsize >= 64 && eShoff + eShnum * eShentsize <= buf.length) {
+    const sections: Array<{
+      readonly shType: number;
+      readonly dataOffset: number;
+      readonly dataSize: number;
+      readonly shLink: number;
+      readonly shInfo: number;
+      readonly shEntsize: number;
+    }> = [];
+    for (let i = 0; i < eShnum; i += 1) {
+      const shOff = eShoff + i * eShentsize;
+      sections.push({
+        shType: u32(shOff + 4),
+        dataOffset: u64(shOff + 24),
+        dataSize: u64(shOff + 32),
+        shLink: u32(shOff + 40),
+        shInfo: u32(shOff + 44),
+        shEntsize: u64(shOff + 56),
+      });
+    }
+
+    for (const sec of sections) {
+      if (sec.dataOffset <= 0 || sec.dataSize <= 0 || sec.dataOffset + sec.dataSize > buf.length) {
+        continue;
+      }
+      const strSec = sections[sec.shLink];
+      if (!strSec || strSec.dataOffset <= 0 || strSec.dataOffset + strSec.dataSize > buf.length) {
+        continue;
+      }
+
+      if (sec.shType === 6) {
+        // SHT_DYNAMIC: collect DT_NEEDED (d_tag == 1)
+        const end = sec.dataOffset + sec.dataSize;
+        for (let pos = sec.dataOffset; pos + 16 <= end; pos += 16) {
+          const dTag = i64(pos);
+          if (dTag === 0n) break;
+          if (dTag === 1n) {
+            const needed = readElfCString(buf, strSec.dataOffset, strSec.dataSize, u64(pos + 8));
+            if (needed) neededSet.add(needed);
+          }
+        }
+      } else if (sec.shType === 0x6ffffffe) {
+        // SHT_GNU_verneed (.gnu.version_r)
+        parseVerneedTable(
+          sec.dataOffset,
+          sec.dataSize,
+          sec.shInfo,
+          strSec.dataOffset,
+          strSec.dataSize,
+        );
+        parsedSectionVerneed = true;
+      } else if (sec.shType === 11) {
+        // SHT_DYNSYM: inspect SHN_UNDEF symbols for unshimmed __isoc23_* imports
+        const entSize = sec.shEntsize >= 24 ? sec.shEntsize : 24;
+        const end = sec.dataOffset + sec.dataSize;
+        for (let pos = sec.dataOffset; pos + 24 <= end; pos += entSize) {
+          const stName = u32(pos);
+          const stShndx = u16(pos + 6);
+          if (stShndx === 0 && stName > 0) {
+            const rawSym = readElfCString(buf, strSec.dataOffset, strSec.dataSize, stName);
+            const sym = rawSym.split("@")[0] ?? rawSym;
+            if (sym.startsWith("__isoc23_")) {
+              undefinedIsoc23Set.add(sym);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Fallback for section-stripped ELF64 binaries via PT_DYNAMIC + PT_LOAD vaddr mapping
+  if (!parsedSectionVerneed && ptDynamic && loadSegments.length > 0) {
+    const vaddrToOffset = (vaddr: number): number | undefined => {
+      for (const seg of loadSegments) {
+        if (vaddr >= seg.vaddr && vaddr < seg.vaddr + seg.filesz) {
+          return seg.offset + (vaddr - seg.vaddr);
+        }
+      }
+      return undefined;
+    };
+
+    let dtStrtabVaddr = 0;
+    let dtStrsz = 0;
+    let dtVerneedVaddr = 0;
+    let dtVerneedNum = 0;
+    const neededStrOffsets: number[] = [];
+    const dynEnd = ptDynamic.offset + ptDynamic.filesz;
+
+    for (let pos = ptDynamic.offset; pos + 16 <= dynEnd; pos += 16) {
+      const dTag = BigInt.asUintN(64, i64(pos));
+      if (dTag === 0n) break;
+      const dVal = u64(pos + 8);
+      if (dTag === 1n) neededStrOffsets.push(dVal);
+      else if (dTag === 5n) dtStrtabVaddr = dVal;
+      else if (dTag === 10n) dtStrsz = dVal;
+      else if (dTag === 0x6ffffffen) dtVerneedVaddr = dVal;
+      else if (dTag === 0x6fffffffn) dtVerneedNum = dVal;
+    }
+
+    const strFileOffset = dtStrtabVaddr > 0 ? vaddrToOffset(dtStrtabVaddr) : undefined;
+    if (strFileOffset !== undefined && dtStrsz > 0 && strFileOffset + dtStrsz <= buf.length) {
+      for (const off of neededStrOffsets) {
+        const needed = readElfCString(buf, strFileOffset, dtStrsz, off);
+        if (needed) neededSet.add(needed);
+      }
+      const vnFileOffset = dtVerneedVaddr > 0 ? vaddrToOffset(dtVerneedVaddr) : undefined;
+      if (vnFileOffset !== undefined && vnFileOffset < buf.length) {
+        parseVerneedTable(
+          vnFileOffset,
+          buf.length - vnFileOffset,
+          dtVerneedNum,
+          strFileOffset,
+          dtStrsz,
+        );
+      }
+    }
+  }
+
+  const neededLibraries = [...neededSet];
+  const hasDynamicLibstdcxx = neededLibraries.some((lib) => LIBSTDCXX_SONAME_RE.test(lib));
+
+  const versionsByLibrary: Record<string, readonly string[]> = {};
+  for (const [lib, set] of versionsByLibMap.entries()) {
+    versionsByLibrary[lib] = [...set].sort();
+  }
+
+  const symbolVersions = [...allVersionsSet].sort();
+  const glibcSet = new Set<string>();
+  const glibcxxSet = new Set<string>();
+  const cxxabiSet = new Set<string>();
+
+  for (const ver of symbolVersions) {
+    if (ver.startsWith("GLIBC_")) {
+      const v = ver.slice("GLIBC_".length);
+      if (NUMERIC_DOT_VER_RE.test(v)) glibcSet.add(v);
+    } else if (ver.startsWith("GLIBCXX_")) {
+      const v = ver.slice("GLIBCXX_".length);
+      if (NUMERIC_DOT_VER_RE.test(v)) glibcxxSet.add(v);
+    } else if (ver.startsWith("CXXABI_")) {
+      const v = ver.slice("CXXABI_".length);
+      if (NUMERIC_DOT_VER_RE.test(v)) cxxabiSet.add(v);
+    }
+  }
+
+  const glibcVersions = [...glibcSet].sort(compareDotVersions);
+  const glibcxxVersions = [...glibcxxSet].sort(compareDotVersions);
+  const cxxabiVersions = [...cxxabiSet].sort(compareDotVersions);
+
+  return {
+    isElf64: true,
+    endianness,
+    machine,
+    machineCode,
+    interpreter,
+    neededLibraries,
+    hasDynamicLibstdcxx,
+    versionsByLibrary,
+    symbolVersions,
+    glibcVersions,
+    maxGlibcVersion: glibcVersions.length > 0 ? glibcVersions[glibcVersions.length - 1]! : null,
+    glibcxxVersions,
+    maxGlibcxxVersion:
+      glibcxxVersions.length > 0 ? glibcxxVersions[glibcxxVersions.length - 1]! : null,
+    cxxabiVersions,
+    maxCxxabiVersion: cxxabiVersions.length > 0 ? cxxabiVersions[cxxabiVersions.length - 1]! : null,
+    undefinedIsoc23Symbols: [...undefinedIsoc23Set].sort(),
+  };
+}
+
+/**
+ * Release & bundle gate asserting that an ELF64 Linux sidecar binary requires
+ * no `GLIBC_` version newer than `maxGlibc` (default `"2.34"`), zero `GLIBC_PRIVATE`
+ * or undefined `__isoc23_*` symbols, and zero dynamic `libstdc++.so` dependencies
+ * unless explicitly permitted.
+ */
+export function assertLinuxSidecarGlibcCompatibility(
+  buf: Buffer,
+  opts: AssertLinuxSidecarGlibcOptions = {},
+): LinuxElfSymbolVersionReport {
+  const maxGlibc = opts.maxGlibc ?? "2.34";
+  const allowLibstdcxxDynamic = opts.allowLibstdcxxDynamic ?? false;
+  const prefix = opts.label ? `[${opts.label}] ` : "";
+
+  const report = inspectLinuxElfSymbolVersions(buf);
+  if (!report.isElf64) {
+    throw new Error(`${prefix}Expected an ELF64 Linux binary.`);
+  }
+
+  if (report.symbolVersions.includes("GLIBC_PRIVATE")) {
+    throw new Error(`${prefix}Forbidden GLIBC_PRIVATE symbol version dependency.`);
+  }
+
+  const tooNewGlibc = report.glibcVersions.filter((v) => compareDotVersions(v, maxGlibc) > 0);
+  if (tooNewGlibc.length > 0) {
+    throw new Error(
+      `${prefix}Linux sidecar requires GLIBC_${tooNewGlibc.join(", GLIBC_")} > max allowed GLIBC_${maxGlibc} (link linux-glibc-compat.c with -Wl,--wrap=fmod -Wl,--wrap=fmodf).`,
+    );
+  }
+
+  if (report.undefinedIsoc23Symbols.length > 0) {
+    throw new Error(
+      `${prefix}Linux sidecar contains unshimmed C23 glibc 2.38+ symbols: ${report.undefinedIsoc23Symbols.join(", ")}.`,
+    );
+  }
+
+  if (!allowLibstdcxxDynamic && report.hasDynamicLibstdcxx) {
+    throw new Error(
+      `${prefix}Linux sidecar dynamically links libstdc++.so (${report.neededLibraries.join(", ")}); link with -static-libstdc++ -static-libgcc.`,
+    );
+  }
+
+  return report;
+}
+
 /**
  * Fallback downloader for `--no-optional` installs: fetches the SHA-256-verified pinned
  * `OpenAgentsInc/psionic` GitHub Release tarball and installs binaries + kernels into

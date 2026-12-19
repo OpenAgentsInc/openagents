@@ -15,21 +15,22 @@ coax="${COAX:-$repo/vendor/coax/coax/bin/coax}"
 target="${OA_SWARM_TARGET:-}"
 cache="${COAX_TOOL_CACHE:-$HOME/.cache/coax-tools}"
 
-[[ -x "$coax" ]] || {
+if [[ "$coax" != "skip" && ! -x "$coax" ]]; then
   COAX_MUTATION=0 "$repo/vendor/coax/coax/build.sh"
-}
+fi
 
+use_linux_glibc_compat=0
 if [[ "$target" == "linux-x64" || "$target" == "linux-arm64" ]]; then
   command -v zig >/dev/null 2>&1 || {
     echo "swarm-build.sh: zig is required to cross-compile OA_SWARM_TARGET=$target" >&2
     exit 1
   }
   if [[ "$target" == "linux-x64" ]]; then
-    zig_triple="x86_64-linux-gnu.2.35"
+    zig_triple="x86_64-linux-gnu.2.34"
     deb_arch="amd64"
     multi="x86_64-linux-gnu"
   else
-    zig_triple="aarch64-linux-gnu.2.35"
+    zig_triple="aarch64-linux-gnu.2.34"
     deb_arch="arm64"
     multi="aarch64-linux-gnu"
   fi
@@ -59,6 +60,10 @@ elif [[ "$(uname -s)" == Darwin ]]; then
 else
   cc=("${CC:-gcc}" -D_DEFAULT_SOURCE)
   libs=(-lpthread)
+  if [[ "$(uname -s)" == Linux ]]; then
+    use_linux_glibc_compat=1
+    libs+=(-Wl,--wrap=fmod -Wl,--wrap=fmodf -Wl,--wrap=hypot -Wl,--wrap=hypotf)
+  fi
   # shellcheck source=/dev/null
   . "$p/tls-env.sh"
 fi
@@ -82,14 +87,14 @@ mkdir -p "$out_dir"
 bin_out="$out_dir/openagents-swarm"
 key=""
 
-if [[ "$cache" != 0 ]] && loads="$(cd "$repo" && COAX="$coax" vendor/coax/coax/web/tool.sh wasm-size sources runtime/local/torrent-swarm-agent.coax 2>/dev/null)" && [[ -n "$loads" ]]; then
+if [[ "$coax" != "skip" && "$cache" != 0 ]] && loads="$(cd "$repo" && COAX="$coax" vendor/coax/coax/web/tool.sh wasm-size sources runtime/local/torrent-swarm-agent.coax 2>/dev/null)" && [[ -n "$loads" ]]; then
   # shellcheck disable=SC2086
   key="$({
-    echo openagents-swarm-2
+    echo openagents-swarm-3
     echo "target=${target:-native}"
     shasum -a 256 < "$coax"
     (cd "$repo" && shasum -a 256 $loads) || echo unreadable "$RANDOM$RANDOM"
-    shasum -a 256 "$here/swarm-native.c" "$here/swarm-native.h" "$p"/*.c "$p"/*.h "$p"/*.inc "$p/tls-env.sh" | sed "s|  $repo/|  |"
+    shasum -a 256 "$here/swarm-native.c" "$here/swarm-native.h" "$here/linux-glibc-compat.c" "$p"/*.c "$p"/*.h "$p"/*.inc "$p/tls-env.sh" | sed "s|  $repo/|  |"
     "${cc[0]}" --version
     uname -sm
     printf '%s\n' "${cc[@]}" "${libs[@]}" "$CXTLS_CFLAGS" "$CXTLS_LIBS"
@@ -106,13 +111,33 @@ fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-"$coax" c "$repo/vendor/coax/coax/lib/crypto/entropy.coax" --library --header "$work/entropy-policy.h" > "$work/entropy.c"
-(cd "$repo" && "$coax" c runtime/local/torrent-swarm-agent.coax --library --run-steps 250000000) > "$work/swarm.c"
+if [[ "$coax" == "skip" ]]; then
+  [[ -s "$out_dir/obj/entropy.c" && -s "$out_dir/obj/entropy-policy.h" && -s "$out_dir/obj/swarm.c" ]] || {
+    echo "swarm-build.sh: COAX=skip requires pre-emitted $out_dir/obj/{entropy.c,entropy-policy.h,swarm.c}" >&2
+    exit 1
+  }
+  cp "$out_dir/obj/entropy.c" "$out_dir/obj/entropy-policy.h" "$out_dir/obj/swarm.c" "$work/"
+else
+  "$coax" c "$repo/vendor/coax/coax/lib/crypto/entropy.coax" --library --header "$work/entropy-policy.h" > "$work/entropy.c"
+  (cd "$repo" && "$coax" c runtime/local/torrent-swarm-agent.coax --library --run-steps 250000000) > "$work/swarm.c"
+  if [[ "${EMIT_ONLY:-0}" == "1" ]]; then
+    mkdir -p "$out_dir/obj"
+    cp "$work/entropy.c" "$work/entropy-policy.h" "$work/swarm.c" "$out_dir/obj/"
+    echo "$out_dir/obj"
+    exit 0
+  fi
+fi
+
+compat_objs=()
+if [[ "$use_linux_glibc_compat" == "1" ]]; then
+  "${cc[0]}" -std=gnu17 -U_GNU_SOURCE -O2 -Wall -Wextra -c "$here/linux-glibc-compat.c" -o "$work/linux-glibc-compat.o"
+  compat_objs+=("$work/linux-glibc-compat.o")
+fi
 
 # shellcheck disable=SC2086
 "${cc[@]}" -std=c11 -O2 $CXTLS_CFLAGS -I"$work" -I"$p" -I"$here" \
   -o "$work/openagents-swarm" \
-  "$work/swarm.c" "${units[@]}" "$work/entropy.c" \
+  "$work/swarm.c" "${units[@]}" "$work/entropy.c" "${compat_objs[@]}" \
   "${libs[@]}" $CXTLS_LIBS -lm
 
 if [[ -n "$key" && "$cache" != 0 ]]; then
