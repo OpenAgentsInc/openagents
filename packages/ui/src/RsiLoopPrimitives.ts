@@ -23,6 +23,7 @@ import type { UiSlot } from "./types.ts"
 export const RsiTargetKind = Schema.Literals([
   "codebase",
   "coding_agent",
+  "psionic_inference",
   "support_ops",
   "company_operator",
   "browser_workflow",
@@ -197,6 +198,8 @@ export const formatRsiTemplateLabel = (
       return "Repo Performance"
     case "coding_agent":
       return "PR Replay"
+    case "psionic_inference":
+      return "Psionic Inference"
     case "support_ops":
       return "Support Ops"
     case "company_operator":

@@ -17,7 +17,7 @@ The repository was reset (the Nuke, `0b401561a0`, 2026-10-27). The old Rust, Typ
 | `scripts/` | Repo-wide entrypoints (`check.sh`, `proto.sh`, `join-pylon.sh`, `check-books.sh`, `check-book.py`, `bump-vendor.sh`, `tools-port.txt`) |
 | `vendor/` | Git submodules resolved via `coax.toml` (`@coax/`, `@psionic/`): **`vendor/coax`** (public `OpenAgentsInc/coax`: compiler, stdlib, `vendor/coax/coax/web/tool.sh`, `vendor/coax/coax/remote/hooks`, Coax Book) and **`vendor/psionic`** (public `OpenAgentsInc/psionic`: pure-Coax ML/Metal/CUDA engine, Pylon mesh, Inkling/Ergo sidecars, Psionic Book; Desktop packages pinned GitHub Release binaries by default via `apps/desktop/script/stage-psionic.ts`) |
 | `contexts.txt` | Bounded-context folder/file ownership and allowed-load table enforced by `./vendor/coax/coax/web/tool.sh layer-check` ([docs/architecture/contexts.md](architecture/contexts.md)) |
-| `.agents/` | Antigravity & OpenAgents progressive-disclosure workspace customizations: `.agents/rules/` (always-on hygiene, glob-scoped Coax/Desktop/Darklit rules, model-decision git rules) and `.agents/skills/` (on-demand runbooks: `psionic-code-tbench-hillclimb`, `arxiv`, `coax-pitfalls`, `desktop-ship-verify`, `effect`, `session-handoff`, `tear`, `transcript-hillclimb`, `ui-sdk`) |
+| `.agents/` | Antigravity & OpenAgents progressive-disclosure workspace customizations: `.agents/rules/` (always-on hygiene, glob-scoped Coax/Desktop/Darklit rules, model-decision git rules) and `.agents/skills/` (on-demand runbooks: `psionic-code-tbench-hillclimb`, `psionic-inference-hillclimb`, `arxiv`, `coax-pitfalls`, `desktop-ship-verify`, `effect`, `session-handoff`, `tear`, `transcript-hillclimb`, `ui-sdk`) |
 
 ## Full Command Reference
 

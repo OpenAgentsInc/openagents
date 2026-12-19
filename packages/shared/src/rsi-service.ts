@@ -122,6 +122,7 @@ export const RSI_DEFAULT_BOOTSTRAP_SEED = 0x52534931 as const // "RSI1"
 export const RsiTargetKind = Schema.Literals([
   "codebase",
   "coding_agent",
+  "psionic_inference",
   "support_ops",
   "company_operator",
   "browser_workflow",

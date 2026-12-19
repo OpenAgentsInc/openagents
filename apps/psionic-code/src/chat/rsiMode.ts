@@ -10,10 +10,12 @@
  *
  * UI Boundary: USD credits only (`$XX.XX`, `$5.00` reserve floor). Zero crypto/sats.
  */
+import { execFile } from "node:child_process"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { fileURLToPath } from "node:url"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
@@ -32,15 +34,28 @@ import {
 import type { WorkspaceTool, WorkspaceToolOutput } from "../tools/workspaceTools.ts"
 import { parseGoalBudget } from "./goalMode.ts"
 import {
+  DEFAULT_MAX_SECONDARY_REGRESS_PERMILLE,
+  DEFAULT_PQ4A_BENCH_REPS,
   buildInferenceTheoryReport,
+  evaluateInterleavedPromotion,
   fetchServerRooflineInfo,
+  type BenchSanityFlag,
   type InferenceTheoryGateReport,
+  type InterleavedPromotionDecision,
+  type InterleavedPromotionInput,
+  type InterleavedWaveSummary,
+  type SecondaryMetricWave,
   type ServerRooflineSnapshot
 } from "./pq4aBench.ts"
 
 export const DEFAULT_RSI_CAP_USD_MICROS = 25_000_000 as const // $25.00
 export const RSI_RESERVE_FLOOR_USD_MICROS = 5_000_000 as const // $5.00
 export const DEFAULT_MAX_RSI_SHIFTS = 16 as const
+export const RSI_INFERENCE_PLATEAU_STRIKES = 3 as const
+export const DEFAULT_PSIONIC_INFERENCE_BENCH_CMD =
+  "bun apps/psionic-code/scripts/bench-pq4a-tps.ts --interleave ctl,cand,ctl --reps 6" as const
+export const PSIONIC_INFERENCE_SKILL_REL_PATH =
+  ".agents/skills/psionic-inference-hillclimb/SKILL.md" as const
 const MAX_CONSECUTIVE_EMPTY_RSI_TURNS = 2
 
 export const RsiLoopStatus = Schema.Literals([
@@ -74,6 +89,20 @@ export const RsiExperimentVerdict = Schema.Literals([
 ])
 export type RsiExperimentVerdict = typeof RsiExperimentVerdict.Type
 
+export const RsiNegativeResultEntry = Schema.Struct({
+  experimentId: Schema.NonEmptyString,
+  shift: Schema.Number,
+  lever: RsiLeverKind,
+  verdict: Schema.String,
+  reason: Schema.String,
+  hypothesis: Schema.String,
+  ctlPreMedianTokPerSec: Schema.optionalKey(Schema.Number),
+  candMedianTokPerSec: Schema.optionalKey(Schema.Number),
+  ctlPostMedianTokPerSec: Schema.optionalKey(Schema.Number),
+  timestamp: Schema.String
+})
+export type RsiNegativeResultEntry = typeof RsiNegativeResultEntry.Type
+
 export const RsiExperimentReceipt = Schema.Struct({
   experimentId: Schema.NonEmptyString,
   shift: Schema.Number,
@@ -89,6 +118,12 @@ export const RsiExperimentReceipt = Schema.Struct({
   pMcNemarOneSided: Schema.Number,
   bootstrapLow95Bps: Schema.optionalKey(Schema.Number),
   bootstrapHigh95Bps: Schema.optionalKey(Schema.Number),
+  interleavedVerdict: Schema.optionalKey(Schema.String),
+  ctlPreMedianTokPerSec: Schema.optionalKey(Schema.Number),
+  candMedianTokPerSec: Schema.optionalKey(Schema.Number),
+  ctlPostMedianTokPerSec: Schema.optionalKey(Schema.Number),
+  primaryGainVsMaxCtlPct: Schema.optionalKey(Schema.Number),
+  regressedMetric: Schema.optionalKey(Schema.String),
   verdict: RsiExperimentVerdict,
   checkpointId: Schema.optionalKey(Schema.String),
   notes: Schema.String,
@@ -116,9 +151,14 @@ export const RsiSessionLoop = Schema.Struct({
   championScoreBps: Schema.optionalKey(Schema.Number),
   championRef: Schema.optionalKey(Schema.String),
   theoryPath: Schema.optionalKey(Schema.String),
+  planPath: Schema.optionalKey(Schema.String),
+  ledgerPath: Schema.optionalKey(Schema.String),
   ceilingTokPerSec: Schema.optionalKey(Schema.Number),
   pctOfCeiling: Schema.optionalKey(Schema.Number),
   physicsStretchWarning: Schema.optionalKey(Schema.String),
+  plateauTriggered: Schema.optionalKey(Schema.Boolean),
+  plateauStatusSummary: Schema.optionalKey(Schema.String),
+  negativeResults: Schema.optionalKey(Schema.Array(RsiNegativeResultEntry)),
   activeLever: RsiLeverKind,
   plateauStreak: Schema.Number,
   shiftCount: Schema.Number,
@@ -144,7 +184,7 @@ export const RSI_LEVER_LADDER: ReadonlyArray<typeof RsiLeverKind.Type> = [
 export const RSI_USAGE = [
   "Usage:",
   "  /rsi                                          Show active RSI loop status or start guided onboarding",
-  '  /rsi <objective> [--bench "<cmd>"] [--cap $25] [--budget 200k] [--lever L-C] [--minimize] [--cloud]',
+  '  /rsi <objective> [--target <kind>] [--bench "<cmd>"] [--cap $25] [--budget 200k] [--lever L-C] [--minimize] [--cloud]',
   "  /rsi status [loop-id|slug]                    Inspect local RSI trajectory (and Cloud loop if specified/linked)",
   "  /rsi scorecard [loop-id|slug]                 Render auditable Baseline -> Champion Markdown scorecard",
   "  /rsi run-shift [loop-id|slug]                 Execute one bounded 5-stage RSI shift (alias: /rsi shift)",
@@ -179,6 +219,7 @@ export type ParsedRsiCommand =
   | {
       readonly kind: "start-loop"
       readonly objective: string
+      readonly targetKind?: typeof RsiTargetKind.Type | undefined
       readonly benchmarkCmd?: string | undefined
       readonly capUsdMicros?: number | undefined
       readonly tokenBudget?: number | undefined
@@ -269,6 +310,43 @@ export function parseRsiLeverToken(raw: string | undefined): typeof RsiLeverKind
     return "L-F_sovereign_lora"
   }
   return undefined
+}
+
+export function parseRsiTargetKind(raw: string | undefined): typeof RsiTargetKind.Type | undefined {
+  if (!raw) return undefined
+  const lower = raw.trim().toLowerCase()
+  if (
+    lower === "psionic_inference" ||
+    lower === "psionic-inference" ||
+    lower === "inference"
+  ) {
+    return "psionic_inference"
+  }
+  if (lower === "codebase") return "codebase"
+  if (lower === "coding_agent" || lower === "coding-agent") return "coding_agent"
+  if (lower === "support_ops" || lower === "support-ops") return "support_ops"
+  if (lower === "company_operator" || lower === "company-operator") return "company_operator"
+  if (lower === "browser_workflow" || lower === "browser-workflow") return "browser_workflow"
+  if (lower === "model_surgery" || lower === "model-surgery") return "model_surgery"
+  if (lower === "custom") return "custom"
+  return undefined
+}
+
+export function inferRsiTargetKind(input: {
+  readonly objective: string
+  readonly benchmarkCmd?: string | undefined
+  readonly targetKind?: typeof RsiTargetKind.Type | undefined
+}): typeof RsiTargetKind.Type {
+  if (input.targetKind) return input.targetKind
+  if (
+    isInferenceOptimizationLoop({
+      objective: input.objective,
+      benchmarkCmd: input.benchmarkCmd
+    })
+  ) {
+    return "psionic_inference"
+  }
+  return "codebase"
 }
 
 export function parseRsiFailureMode(raw: string | undefined): RsiFailureMode {
@@ -444,7 +522,8 @@ export function parseRsiCommand(rawArgs: string): ParsedRsiCommand {
     return { kind: "mine", source, ...(sourcePath ? { sourcePath } : {}), cloud }
   }
 
-  // Otherwise parse `/rsi [--bench CMD] [--cap $USD] [--budget TOKENS] [--lever L-C] [--minimize] [--cloud] <objective>`
+  // Otherwise parse `/rsi [--target KIND] [--bench CMD] [--cap $USD] [--budget TOKENS] [--lever L-C] [--minimize] [--cloud] <objective>`
+  let targetKind: typeof RsiTargetKind.Type | undefined
   let benchmarkCmd: string | undefined
   let capUsdMicros: number | undefined
   let tokenBudget: number | undefined
@@ -455,6 +534,19 @@ export function parseRsiCommand(rawArgs: string): ParsedRsiCommand {
 
   for (let i = 0; i < tokens.length; i += 1) {
     const tok = tokens[i]!
+    if (tok === "--target" || tok === "--target-kind") {
+      const next = tokens[i + 1]
+      const parsedTarget = parseRsiTargetKind(next)
+      if (!parsedTarget) {
+        return {
+          kind: "invalid",
+          message: `Invalid ${tok} value "${next ?? ""}". Expected codebase, coding_agent, psionic_inference, support_ops, company_operator, browser_workflow, model_surgery, or custom.`
+        }
+      }
+      targetKind = parsedTarget
+      i += 1
+      continue
+    }
     if (tok === "--bench" || tok === "--benchmark" || tok === "--verify") {
       const next = tokens[i + 1]
       if (!next) {
@@ -529,6 +621,7 @@ export function parseRsiCommand(rawArgs: string): ParsedRsiCommand {
   return {
     kind: "start-loop",
     objective,
+    ...(targetKind ? { targetKind } : {}),
     ...(benchmarkCmd ? { benchmarkCmd } : {}),
     ...(capUsdMicros !== undefined ? { capUsdMicros } : {}),
     ...(tokenBudget !== undefined ? { tokenBudget } : {}),
@@ -576,11 +669,16 @@ export class RsiLoopStore {
   }): RsiSessionLoop {
     const now = Date.now()
     const loopId = `rsi-${crypto.randomBytes(4).toString("hex")}`
+    const resolvedTargetKind = inferRsiTargetKind({
+      objective: input.objective,
+      benchmarkCmd: input.benchmarkCmd,
+      targetKind: input.targetKind
+    })
     const created: RsiSessionLoop = {
       loopId,
       sessionId: this.sessionId,
       objective: input.objective.trim(),
-      targetKind: input.targetKind ?? "codebase",
+      targetKind: resolvedTargetKind,
       status: "active",
       mode: input.mode ?? "local",
       ...(input.cloudLoopId ? { cloudLoopId: input.cloudLoopId } : {}),
@@ -629,6 +727,7 @@ export class RsiLoopStore {
   }
 
   updateFields(patch: {
+    readonly targetKind?: typeof RsiTargetKind.Type | undefined
     readonly status?: RsiLoopStatus | undefined
     readonly benchmarkCmd?: string | undefined
     readonly activeLever?: typeof RsiLeverKind.Type | undefined
@@ -636,13 +735,19 @@ export class RsiLoopStore {
     readonly cloudLoopId?: string | undefined
     readonly cloudSlug?: string | undefined
     readonly theoryPath?: string | undefined
+    readonly planPath?: string | undefined
+    readonly ledgerPath?: string | undefined
     readonly ceilingTokPerSec?: number | undefined
     readonly pctOfCeiling?: number | undefined
     readonly physicsStretchWarning?: string | undefined
+    readonly plateauTriggered?: boolean | undefined
+    readonly plateauStatusSummary?: string | undefined
+    readonly negativeResults?: ReadonlyArray<RsiNegativeResultEntry> | undefined
   }): RsiSessionLoop | undefined {
     if (!this.loop) return undefined
     this.loop = {
       ...this.loop,
+      ...(patch.targetKind !== undefined ? { targetKind: patch.targetKind } : {}),
       ...(patch.status !== undefined ? { status: patch.status } : {}),
       ...(patch.benchmarkCmd !== undefined ? { benchmarkCmd: patch.benchmarkCmd } : {}),
       ...(patch.activeLever !== undefined ? { activeLever: patch.activeLever } : {}),
@@ -650,14 +755,24 @@ export class RsiLoopStore {
       ...(patch.cloudLoopId !== undefined ? { cloudLoopId: patch.cloudLoopId } : {}),
       ...(patch.cloudSlug !== undefined ? { cloudSlug: patch.cloudSlug } : {}),
       ...(patch.theoryPath !== undefined ? { theoryPath: patch.theoryPath } : {}),
+      ...(patch.planPath !== undefined ? { planPath: patch.planPath } : {}),
+      ...(patch.ledgerPath !== undefined ? { ledgerPath: patch.ledgerPath } : {}),
       ...(patch.ceilingTokPerSec !== undefined ? { ceilingTokPerSec: patch.ceilingTokPerSec } : {}),
       ...(patch.pctOfCeiling !== undefined ? { pctOfCeiling: patch.pctOfCeiling } : {}),
       ...(patch.physicsStretchWarning !== undefined
         ? { physicsStretchWarning: patch.physicsStretchWarning }
         : {}),
+      ...(patch.plateauTriggered !== undefined ? { plateauTriggered: patch.plateauTriggered } : {}),
+      ...(patch.plateauStatusSummary !== undefined
+        ? { plateauStatusSummary: patch.plateauStatusSummary }
+        : {}),
+      ...(patch.negativeResults !== undefined
+        ? { negativeResults: [...patch.negativeResults] }
+        : {}),
       updatedAt: Date.now()
     }
     this.flush()
+    syncRsiInferencePlanFile(this.loop)
     return this.loop
   }
 
@@ -672,6 +787,7 @@ export class RsiLoopStore {
     readonly regressionsN10?: number | undefined
     readonly taskBaseBps?: ReadonlyArray<number> | undefined
     readonly taskCandBps?: ReadonlyArray<number> | undefined
+    readonly interleaved?: InterleavedPromotionInput | undefined
     readonly goldenRegressed?: boolean | undefined
     readonly harnessErrors?: number | undefined
     readonly efficiencyGainBps?: number | undefined
@@ -681,6 +797,8 @@ export class RsiLoopStore {
   }): {
     readonly loop: RsiSessionLoop
     readonly receipt: RsiExperimentReceipt
+    readonly interleavedDecision?: InterleavedPromotionDecision | undefined
+    readonly plateauTriggered?: boolean | undefined
     readonly escalateLeverHint?: string | undefined
   } {
     if (!this.loop) {
@@ -691,9 +809,28 @@ export class RsiLoopStore {
     const failureMode = input.failureMode ?? "none"
     const isBaseline = input.isBaseline === true || this.loop.baselineScoreBps === undefined
 
+    const interleavedDecision =
+      !isBaseline && input.interleaved ? evaluateInterleavedPromotion(input.interleaved) : undefined
+
+    const derivedInterleavedBaseBps =
+      interleavedDecision && interleavedDecision.ctlMaxMedian > 0
+        ? Math.min(10_000, Math.round(interleavedDecision.ctlMaxMedian * 100))
+        : undefined
+    const derivedInterleavedCandBps =
+      interleavedDecision && interleavedDecision.candMedian > 0
+        ? Math.min(10_000, Math.round(interleavedDecision.candMedian * 100))
+        : undefined
+
     const baseBps =
-      input.baselineScoreBps ?? this.loop.championScoreBps ?? input.candidateScoreBps
-    let candBps = Math.round(input.candidateScoreBps)
+      input.baselineScoreBps ??
+      derivedInterleavedBaseBps ??
+      this.loop.championScoreBps ??
+      input.candidateScoreBps
+    let candBps = Math.round(
+      input.candidateScoreBps > 0
+        ? input.candidateScoreBps
+        : (derivedInterleavedCandBps ?? input.candidateScoreBps)
+    )
     let rescuesN01 = Math.max(0, Math.trunc(input.rescuesN01 ?? 0))
     let regressionsN10 = Math.max(0, Math.trunc(input.regressionsN10 ?? 0))
     let deltaBps =
@@ -707,6 +844,43 @@ export class RsiLoopStore {
       verdict = "baseline"
       deltaBps = 0
       pMcNemar = 1
+    } else if (interleavedDecision) {
+      if (
+        input.taskBaseBps &&
+        input.taskCandBps &&
+        input.taskBaseBps.length > 0 &&
+        input.taskCandBps.length > 0
+      ) {
+        const gate = evaluateRsiConfirmGate({
+          direction: this.loop.direction,
+          taskBaseBps: input.taskBaseBps,
+          taskCandBps: input.taskCandBps,
+          goldenRegressed: input.goldenRegressed === true,
+          harnessErrors: Math.max(0, Math.trunc(input.harnessErrors ?? 0)),
+          ...(input.efficiencyGainBps !== undefined
+            ? { efficiencyGainBps: input.efficiencyGainBps }
+            : {})
+        })
+        rescuesN01 = gate.rescuesN01
+        regressionsN10 = gate.regressionsN10
+        pMcNemar = gate.pMcNemarOneSided
+        bootLow = gate.bootstrapLow95Bps
+        bootHigh = gate.bootstrapHigh95Bps
+      } else {
+        pMcNemar = interleavedDecision.promoted ? 0.015625 : 1
+      }
+      deltaBps = this.loop.direction === "minimize" ? baseBps - candBps : candBps - baseBps
+      const hardFault =
+        input.goldenRegressed === true ||
+        (input.harnessErrors ?? 0) > 0 ||
+        interleavedDecision.verdict === "req_failed" ||
+        interleavedDecision.verdict === "voided_env" ||
+        interleavedDecision.verdict === "bad_input"
+      verdict = hardFault
+        ? "aborted"
+        : interleavedDecision.promoted
+          ? "promoted"
+          : "rolled_back"
     } else if (
       input.taskBaseBps &&
       input.taskCandBps &&
@@ -747,6 +921,8 @@ export class RsiLoopStore {
 
     const nextShift = isBaseline ? this.loop.shiftCount : this.loop.shiftCount + 1
     const expNum = this.loop.experiments.length + 1
+    const effectiveNotes =
+      (input.notes ?? "").trim() || (interleavedDecision ? interleavedDecision.reason : "")
     const receipt: RsiExperimentReceipt = {
       experimentId: `exp-${String(expNum).padStart(3, "0")}`,
       shift: nextShift,
@@ -762,9 +938,21 @@ export class RsiLoopStore {
       pMcNemarOneSided: Number(pMcNemar.toFixed(6)),
       ...(bootLow !== undefined ? { bootstrapLow95Bps: bootLow } : {}),
       ...(bootHigh !== undefined ? { bootstrapHigh95Bps: bootHigh } : {}),
+      ...(interleavedDecision
+        ? {
+            interleavedVerdict: interleavedDecision.verdict,
+            ctlPreMedianTokPerSec: interleavedDecision.ctlPreMedian,
+            candMedianTokPerSec: interleavedDecision.candMedian,
+            ctlPostMedianTokPerSec: interleavedDecision.ctlPostMedian,
+            primaryGainVsMaxCtlPct: interleavedDecision.primaryGainVsMaxCtlPct,
+            ...(interleavedDecision.regressedMetric
+              ? { regressedMetric: interleavedDecision.regressedMetric }
+              : {})
+          }
+        : {}),
       verdict,
       ...(input.checkpointId ? { checkpointId: input.checkpointId } : {}),
-      notes: (input.notes ?? "").trim(),
+      notes: effectiveNotes,
       timestamp: nowIso
     }
 
@@ -773,32 +961,96 @@ export class RsiLoopStore {
     let nextPlateau = this.loop.plateauStreak
     let nextPromos = this.loop.promotionsCount
     let nextRollbacks = this.loop.rollbacksCount
+    let nextPlateauTriggered = this.loop.plateauTriggered ?? false
+    let nextPlateauStatusSummary = this.loop.plateauStatusSummary
+    const nextNegativeResults: Array<RsiNegativeResultEntry> = [
+      ...(this.loop.negativeResults ?? [])
+    ]
 
     if (verdict === "baseline") {
       nextBaseline = candBps
       nextChampion = candBps
       nextPlateau = 0
+      nextPlateauTriggered = false
+      nextPlateauStatusSummary = undefined
     } else if (verdict === "promoted") {
       nextChampion = candBps
       nextPlateau = 0
       nextPromos += 1
+      nextPlateauTriggered = false
+      nextPlateauStatusSummary = undefined
     } else if (verdict === "rolled_back") {
       nextPlateau += 1
       nextRollbacks += 1
     }
 
+    if (!isBaseline && (verdict === "rolled_back" || verdict === "aborted")) {
+      const negVerdict = interleavedDecision
+        ? `${verdict}:${interleavedDecision.verdict}`
+        : verdict
+      const negReason =
+        interleavedDecision?.reason ??
+        (effectiveNotes.length > 0
+          ? effectiveNotes
+          : `Rejected (${verdict}, delta ${formatDeltaBps(receipt.deltaBps)})`)
+      nextNegativeResults.push({
+        experimentId: receipt.experimentId,
+        shift: receipt.shift,
+        lever,
+        verdict: negVerdict,
+        reason: negReason,
+        hypothesis: receipt.hypothesis,
+        ...(interleavedDecision
+          ? {
+              ctlPreMedianTokPerSec: interleavedDecision.ctlPreMedian,
+              candMedianTokPerSec: interleavedDecision.candMedian,
+              ctlPostMedianTokPerSec: interleavedDecision.ctlPostMedian
+            }
+          : {}),
+        timestamp: nowIso
+      })
+    }
+
     let escalateLeverHint: string | undefined
-    if (nextPlateau >= RSI_PLATEAU_STREAK_FOR_LORA) {
+    const isPsionicInference =
+      this.loop.targetKind === "psionic_inference" ||
+      isInferenceOptimizationLoop(this.loop)
+    if (isPsionicInference && nextPlateau >= RSI_INFERENCE_PLATEAU_STRIKES) {
+      nextPlateauTriggered = true
+      nextPlateauStatusSummary = `3-strike plateau reached (${nextPlateau} consecutive non-promoting shifts). Mandatory STATUS bottleneck breakdown triggered in PLAN.md: attribute memory-bus weight traffic, sustained 8192^3 GEMM utilization, Single-ICB/CUDA graph fallback count, and DFlash2 verify amplification before attempting Tier 6 Coax kernel surgery.`
+      const nextLever = nextEscalatedLever(lever)
+      escalateLeverHint =
+        nextLever !== lever
+          ? `${nextPlateauStatusSummary} Consider escalating lever from ${shortLeverLabel(lever)} to ${shortLeverLabel(nextLever)} (${nextLever}).`
+          : nextPlateauStatusSummary
+    } else if (nextPlateau >= RSI_PLATEAU_STREAK_FOR_LORA) {
       const nextLever = nextEscalatedLever(lever)
       if (nextLever !== lever) {
         escalateLeverHint = `Plateau streak reached ${nextPlateau}. Consider escalating lever from ${shortLeverLabel(lever)} to ${shortLeverLabel(nextLever)} (${nextLever}).`
       }
     }
 
+    const updatedPctOfCeiling =
+      this.loop.ceilingTokPerSec !== undefined &&
+      this.loop.ceilingTokPerSec > 0 &&
+      nextChampion !== undefined &&
+      nextChampion > 0
+        ? Math.round(((nextChampion / 100) / this.loop.ceilingTokPerSec) * 1000) / 10
+        : this.loop.pctOfCeiling
+
+    const { plateauStatusSummary: _prevSummary, ...baseLoopWithoutSummary } = this.loop
+    void _prevSummary
+
     this.loop = {
-      ...this.loop,
+      ...baseLoopWithoutSummary,
       ...(nextBaseline !== undefined ? { baselineScoreBps: nextBaseline } : {}),
       ...(nextChampion !== undefined ? { championScoreBps: nextChampion } : {}),
+      ...(updatedPctOfCeiling !== undefined ? { pctOfCeiling: updatedPctOfCeiling } : {}),
+      plateauTriggered: nextPlateauTriggered,
+      ...(nextPlateauStatusSummary !== undefined
+        ? { plateauStatusSummary: nextPlateauStatusSummary }
+        : {}),
+      ...(nextNegativeResults.length > 0 ? { negativeResults: nextNegativeResults } : {}),
       activeLever: lever,
       plateauStreak: nextPlateau,
       shiftCount: nextShift,
@@ -808,7 +1060,43 @@ export class RsiLoopStore {
       updatedAt: Date.now()
     }
     this.flush()
-    return { loop: this.loop, receipt, ...(escalateLeverHint ? { escalateLeverHint } : {}) }
+    syncRsiInferencePlanFile(this.loop)
+    appendRsiInferenceLedgerRow(this.loop.ledgerPath, {
+      mode: "rsi_shift_receipt",
+      loop_id: this.loop.loopId,
+      target_kind: this.loop.targetKind,
+      experiment_id: receipt.experimentId,
+      shift: receipt.shift,
+      lever: receipt.lever,
+      verdict: receipt.verdict,
+      ...(interleavedDecision
+        ? {
+            interleaved_verdict: interleavedDecision.verdict,
+            ctl_pre_median_tok_s: interleavedDecision.ctlPreMedian,
+            cand_median_tok_s: interleavedDecision.candMedian,
+            ctl_post_median_tok_s: interleavedDecision.ctlPostMedian,
+            primary_gain_vs_max_ctl_pct: interleavedDecision.primaryGainVsMaxCtlPct,
+            ...(interleavedDecision.regressedMetric
+              ? { regressed_metric: interleavedDecision.regressedMetric }
+              : {})
+          }
+        : {}),
+      baseline_score_bps: receipt.baselineScoreBps,
+      candidate_score_bps: receipt.candidateScoreBps,
+      delta_bps: receipt.deltaBps,
+      plateau_streak: this.loop.plateauStreak,
+      plateau_triggered: nextPlateauTriggered,
+      hypothesis: receipt.hypothesis,
+      notes: receipt.notes,
+      timestamp: receipt.timestamp
+    })
+    return {
+      loop: this.loop,
+      receipt,
+      ...(interleavedDecision ? { interleavedDecision } : {}),
+      ...(isPsionicInference ? { plateauTriggered: nextPlateauTriggered } : {}),
+      ...(escalateLeverHint ? { escalateLeverHint } : {})
+    }
   }
 
   accountTurn(delta: {
@@ -948,7 +1236,7 @@ export function formatRsiSummary(loop: RsiSessionLoop | undefined): string {
         : loop.championScoreBps - loop.baselineScoreBps
       : 0
   const lines: Array<string> = [
-    `RSI Loop (${loop.loopId}) — ${loop.status} [${loop.mode}]`,
+    `RSI Loop (${loop.loopId}) — ${loop.status} [${loop.mode} · ${loop.targetKind}]`,
     `  Objective:   ${loop.objective}`,
     `  Trajectory:  Baseline ${formatScoreBps(loop.baselineScoreBps)} -> Champion ${formatScoreBps(loop.championScoreBps)} (Net ${formatDeltaBps(deltaBps)})`,
     `  Lever:       ${loop.activeLever} (plateau streak: ${loop.plateauStreak}/${RSI_PLATEAU_STREAK_FOR_LORA})`,
@@ -966,6 +1254,15 @@ export function formatRsiSummary(loop: RsiSessionLoop | undefined): string {
   }
   if (loop.theoryPath) {
     lines.push(`  Theory Gate: ${loop.theoryPath}`)
+  }
+  if (loop.planPath) {
+    lines.push(`  Plan Ledger: ${loop.planPath}`)
+  }
+  if (loop.ledgerPath) {
+    lines.push(`  JSONL Log:   ${loop.ledgerPath}`)
+  }
+  if (loop.plateauTriggered && loop.plateauStatusSummary) {
+    lines.push(`  Plateau:     ${loop.plateauStatusSummary}`)
   }
   if (loop.physicsStretchWarning) {
     lines.push(`  Warning:     ${loop.physicsStretchWarning}`)
@@ -1014,28 +1311,58 @@ export function formatRsiScorecard(loop: RsiSessionLoop | undefined): string {
 }
 
 export function buildActiveRsiSystemContext(loop: RsiSessionLoop): string {
+  const negativeBlock: Array<string> = []
+  if (loop.negativeResults && loop.negativeResults.length > 0) {
+    negativeBlock.push(
+      "",
+      "<rsi_negative_results>",
+      "Persistent Negative-Result Ledger (survives context compactions — NEVER re-run any falsified hypothesis below without a new physical mechanism):"
+    )
+    for (const neg of loop.negativeResults.slice(-16)) {
+      const waveTuple =
+        neg.ctlPreMedianTokPerSec !== undefined &&
+        neg.candMedianTokPerSec !== undefined &&
+        neg.ctlPostMedianTokPerSec !== undefined
+          ? ` [ctl_pre=${neg.ctlPreMedianTokPerSec.toFixed(2)} / cand=${neg.candMedianTokPerSec.toFixed(2)} / ctl_post=${neg.ctlPostMedianTokPerSec.toFixed(2)} tok/s]`
+          : ""
+      negativeBlock.push(
+        `- ${neg.experimentId} (shift ${neg.shift}, ${shortLeverLabel(neg.lever)}, ${neg.verdict})${waveTuple}: ${neg.hypothesis} — Reason: ${neg.reason}`
+      )
+    }
+    negativeBlock.push("</rsi_negative_results>")
+  }
+
   const lines = [
     "<rsi_loop>",
-    `Active OpenAgents RSI Loop: ${loop.loopId} (status: ${loop.status}, mode: ${loop.mode})`,
+    `Active OpenAgents RSI Loop: ${loop.loopId} (status: ${loop.status}, mode: ${loop.mode}, targetKind: ${loop.targetKind})`,
     `Objective: ${loop.objective}`,
     `Direction: ${loop.direction} · Active Lever: ${loop.activeLever} · Plateau Streak: ${loop.plateauStreak}/${RSI_PLATEAU_STREAK_FOR_LORA}`,
     `Trajectory: Baseline ${formatScoreBps(loop.baselineScoreBps)} -> Champion ${formatScoreBps(loop.championScoreBps)} (${loop.promotionsCount} promoted, ${loop.rollbacksCount} rolled back across ${loop.shiftCount} shifts)`,
     `USD Credit Cap: ${formatRsiUsdCredits(loop.capUsdMicros)} (always preserve ${formatRsiUsdCredits(RSI_RESERVE_FLOOR_USD_MICROS)} reserve floor; USD credits only).`,
+    ...(loop.targetKind === "psionic_inference"
+      ? [`Skill Runbook: \`${PSIONIC_INFERENCE_SKILL_REL_PATH}\``]
+      : []),
     ...(loop.benchmarkCmd ? [`Benchmark command: \`${loop.benchmarkCmd}\``] : []),
     ...(loop.theoryPath ? [`Upfront Roofline Theory Gate: \`${loop.theoryPath}\``] : []),
+    ...(loop.planPath ? [`Plan & Negative-Result Ledger: \`${loop.planPath}\``] : []),
+    ...(loop.ledgerPath ? [`Interleaved Experiment Ledger: \`${loop.ledgerPath}\``] : []),
     ...(loop.ceilingTokPerSec !== undefined && loop.ceilingTokPerSec > 0
       ? [
           `Measured Practical Ceiling: ${loop.ceilingTokPerSec.toFixed(2)} tok/s${loop.pctOfCeiling !== undefined ? ` (current: ${loop.pctOfCeiling.toFixed(1)}% of ceiling)` : ""}`
         ]
       : []),
     ...(loop.physicsStretchWarning ? [`WARNING: ${loop.physicsStretchWarning}`] : []),
+    ...(loop.plateauTriggered && loop.plateauStatusSummary
+      ? [`PLATEAU STATUS GATE (3-Strike Rule): ${loop.plateauStatusSummary}`]
+      : []),
     ...(loop.cloudLoopId ? [`Linked Cloud RSI Loop: \`${loop.cloudLoopId}\``] : []),
+    ...negativeBlock,
     "",
     "OpenAgents RSI 5-Stage Shift Discipline (anti-Goodhart scientific hillclimbing):",
     "1. **Baseline & 3-Split Hygiene:** Establish a reproducible Baseline first (`Dev / Confirm / Vault` holdouts — never memorize or overfit to a holdout split, and NEVER weaken or modify the benchmark script). Run the benchmark ONCE synchronously via `bash` with `timeoutMs: 120000` (do NOT pipe through `tail` or repeat 3-4 times; never background-poll it) and immediately record Baseline with `rsi_record_experiment(is_baseline: true)`.",
     "2. **Explorer Autopsy (`first_bad_seq` + `F1..F8`):** Inspect real failing/slow cases before mutating anything. Use parallel `read`/`grep` calls (never waste sequential rounds running `bash sed -n` slices). Identify the earliest failure/bottleneck (`first_bad_seq`) and classify its failure mode (`F1_premise_drift`, `F2_blind_mutation`, `F3_exact_calc_cfg`, `F4_tool_grammar_trunc`, `F5_epoch_memory_loss`, `F6_premature_finish`, `F7_dead_end_thrash`, `F8_thinking_timeout_burn`).",
     "3. **Single-Causal Challenger Mutation (`L-A..L-F`):** Make ONE targeted, reversible `edit` per shift on the active lever (`L-A` prompt/context, `L-B` skill/tool recipe, `L-C` repo code/harness, `L-D` operator policy, `L-E` exact authority core, `L-F` sovereign LoRA) within your first 5 tool rounds so there is plenty of budget left to test and benchmark in the same shift.",
-    "4. **Paired Evaluation & Statistical Promotion Gate:** Run unit tests (directly without `| tail`, so exit codes are never masked) AND the exact same benchmark command (`bash` with `timeoutMs: 120000`) ONCE against the Challenger, then call `rsi_record_experiment` passing paired `task_base_bps` and `task_cand_bps` arrays (exact one-sided McNemar `p <= 0.05` + paired bootstrap 95% CI, zero regressions).",
+    "4. **Paired Evaluation & Statistical Promotion Gate:** Run unit tests (directly without `| tail`, so exit codes are never masked) AND the exact same benchmark command (`bash` with `timeoutMs: 120000`) ONCE against the Challenger, then call `rsi_record_experiment` passing paired `task_base_bps` and `task_cand_bps` arrays (or `interleaved_report_json` from `bench-pq4a-tps.ts --interleave ctl,cand,ctl` for `psionic_inference`: `cand > max(ctl_pre, ctl_post)` with `<= 3.0%` secondary regression).",
     "5. **Promote or Roll Back Cleanly:** If `verdict === 'promoted'`, keep the new Champion. If `verdict === 'rolled_back'` or `'aborted'`, revert the Challenger mutation cleanly with `git checkout -- <file>` so the workspace always stays at the verified Champion!",
     "6. **Completion:** Call `rsi_update_loop(status: 'complete')` only after real, statistically verified benchmark gains are promoted and tests pass, or `status: 'blocked'` if an external blocker requires the user.",
     "</rsi_loop>"
@@ -1053,7 +1380,12 @@ export function buildRsiStartPrompt(loop: RsiSessionLoop): string {
   const theoryLines: Array<string> = []
   if (loop.theoryPath) {
     theoryLines.push(
-      `Upfront Roofline Gate (\`SYB-01\` / \`SYB-02\`): \`${loop.theoryPath}\` has been materialized before Shift 1${loop.ceilingTokPerSec !== undefined && loop.ceilingTokPerSec > 0 ? ` (practical ceiling: ${loop.ceilingTokPerSec.toFixed(2)} tok/s${loop.pctOfCeiling !== undefined ? `, current: ${loop.pctOfCeiling.toFixed(1)}% of practical ceiling` : ""})` : ""}.`
+      `Upfront Roofline Gate (\`SYB-01\` / \`SYB-02\`): \`${loop.theoryPath}\`${loop.planPath ? `, \`${loop.planPath}\`,` : ""}${loop.ledgerPath ? ` and \`${loop.ledgerPath}\`` : ""} materialized before Shift 1${loop.ceilingTokPerSec !== undefined && loop.ceilingTokPerSec > 0 ? ` (practical ceiling: ${loop.ceilingTokPerSec.toFixed(2)} tok/s${loop.pctOfCeiling !== undefined ? `, current: ${loop.pctOfCeiling.toFixed(1)}% of practical ceiling` : ""})` : ""}.`
+    )
+  }
+  if (loop.targetKind === "psionic_inference") {
+    theoryLines.push(
+      `Follow \`${PSIONIC_INFERENCE_SKILL_REL_PATH}\`: climb the 6-tier cheapest-first Psionic lever ladder, evaluate shifts with serialized \`bench-pq4a-tps.ts --interleave ctl,cand,ctl --reps 6\`, log every rejected hypothesis permanently in \`PLAN.md\`, and respect #14680/#14688 hardware isolation.`
     )
   }
   if (loop.physicsStretchWarning) {
@@ -1083,14 +1415,144 @@ export function isInferenceOptimizationLoop(input: {
   ) {
     return true
   }
-  return /\b(tok\/s|tokens\/s|toks\/s|tps|pq4a|dflash2?|roofline|psionic-(?:qwen4|inkling)-serve|(?:prefill|decode)\s+(?:speed|throughput|latency))\b/i.test(
+  return /\b(tok\/s|tokens\/s|toks\/s|tps|ttft|pq4a|dflash2?|roofline|psionic[_-]inference|psionic-(?:qwen4|inkling)-serve|(?:prefill|decode)\s+(?:speed|throughput|latency)|speculative\s+decod(?:e|ing))\b/i.test(
     input.objective
   )
 }
 
+const CUSTOM_PLAN_NOTES_MARKER = "<!-- custom-notes -->"
+
+function sanitizeMarkdownTableCell(raw: string): string {
+  return raw.replace(/\|/g, "/").replace(/\r?\n/g, " ").trim()
+}
+
+export function buildInferencePlanMarkdown(
+  loop: RsiSessionLoop,
+  existingPlanContent?: string | undefined
+): string {
+  const plateauActive =
+    Boolean(loop.plateauTriggered) || loop.plateauStreak >= RSI_INFERENCE_PLATEAU_STRIKES
+  const benchCmd = loop.benchmarkCmd ?? DEFAULT_PSIONIC_INFERENCE_BENCH_CMD
+  const negRows = loop.negativeResults ?? []
+
+  let preservedNotes = ""
+  if (existingPlanContent && existingPlanContent.includes(CUSTOM_PLAN_NOTES_MARKER)) {
+    const idx = existingPlanContent.indexOf(CUSTOM_PLAN_NOTES_MARKER)
+    preservedNotes = existingPlanContent.slice(idx).trim()
+  }
+
+  const lines: Array<string> = [
+    `# PLAN.md — Psionic Inference Hill-Climb Plan (\`${loop.loopId}\`)`,
+    "",
+    `- **Objective:** ${loop.objective}`,
+    `- **Target Profile:** \`${loop.targetKind}\` (\`${PSIONIC_INFERENCE_SKILL_REL_PATH}\`)`,
+    `- **Benchmark Command:** \`${benchCmd}\``,
+    ...(loop.theoryPath ? [`- **Roofline Theory Gate:** \`${loop.theoryPath}\``] : []),
+    ...(loop.ledgerPath ? [`- **Experiment JSONL Ledger:** \`${loop.ledgerPath}\``] : []),
+    "",
+    "## STATUS",
+    "",
+    `- **Phase:** \`${plateauActive ? "plateau_bottleneck_review" : "active_hillclimb"}\``,
+    `- **Active Lever:** \`${loop.activeLever}\``,
+    `- **Consecutive Non-Promoting Shifts:** \`${loop.plateauStreak}/${RSI_INFERENCE_PLATEAU_STRIKES}\``,
+    `- **Champion Trajectory:** Baseline \`${formatScoreBps(loop.baselineScoreBps)}\` -> Champion \`${formatScoreBps(loop.championScoreBps)}\`${loop.ceilingTokPerSec !== undefined && loop.ceilingTokPerSec > 0 ? ` (\`${(loop.pctOfCeiling ?? 0).toFixed(1)}%\` of \`${loop.ceilingTokPerSec.toFixed(2)} tok/s\` \`c1\` practical ceiling)` : ""}`
+  ]
+
+  if (loop.physicsStretchWarning) {
+    lines.push(`- **Physics Stretch Warning:** ${loop.physicsStretchWarning}`)
+  }
+
+  if (plateauActive) {
+    lines.push(
+      "",
+      "### Mandatory 3-Strike Plateau Bottleneck Breakdown (`SYB-09`)",
+      "",
+      loop.plateauStatusSummary ??
+        "Three consecutive Challenger shifts landed inside noise or regressed secondary metrics. Complete hardware bottleneck attribution below BEFORE escalating to Tier 6 Coax kernel surgery (`psionic/lib/*/kernels*.coax`):",
+      "",
+      "1. **Memory-Bus Weight Traffic:** Compare `verify_bytes + draft_bytes` against measured `psionic-qwen4-serve --probe-roofline` copy `GB/s`.",
+      "2. **GEMM / Compute Pipe Utilization:** Compare active `M = (k+1)*N` expert & LM-head tiles against sustained `8192^3` `TFLOPS`.",
+      "3. **Graph / Buffer-Donation Health:** Confirm `0` eager fallback launches and `0` host-sync stalls under Metal 4 Single-ICB / CUDA Graph / PJRT donation.",
+      "4. **Speculative Draft/Verify Amplification:** Audit `a(k)` acceptance vs MoE active-expert union and verify `dl_choose` `k(N, ctx)` bucket selection.",
+      "5. **4-Level Lossless Kernel Gate (Required for Tier 6):** `(1)` bit-identical weights -> `(2)` per-layer `fp64` parity across `M in {1..8, 16, 32, 64}` -> `(3)` graph/ICB replay vs eager -> `(4)` full-model KL & greedy first-divergence logit audit + `0` `#authority` mutants + `P1`–`P8` qualification."
+    )
+  }
+
+  lines.push(
+    "",
+    "## Cheapest-First Psionic Lever Ladder",
+    "",
+    "1. **Tier 1 (`SYB-07`):** SHA-256 persistent NVRTC/Metal/PJRT binary caches (`kernel_cache_hit: true`, `1`-worker low-RAM compile guard) & `--cache-ram` / pinned DMA staging.",
+    "2. **Tier 2 (Graphs):** Metal 4 Single-ICB / Megagraph, CUDA Graph, & PJRT buffer-donation health (`0` fallback launches).",
+    "3. **Tier 3 (`SYB-03` / `SYB-04`):** `DraftVocabHead >= 98.5%` ATIF coverage (full-vocab `TargetLmHead`), online `k(N, ctx)` `dl_choose`, `512`-bit ballot MoE dedup, `/v1/workspace-context`, & 100% GPU sampling.",
+    "4. **Tier 4 (Hybrid State):** `{QSA KV + GDN + conv}` slot sizing, G1/G2/L3 prefix cache hits (`cached_tokens > 0`), `WY-64` GDN prefill, & chunked prefill balance.",
+    "5. **Tier 5 (`SYB-08`):** Opt-in `QzCard`-isolated `--prefill-profile fast-int8` Hadamard prefill (`mean_kl <= 0.02`, `100%` tool & `P7` needle parity, bit-exact decode).",
+    "6. **Tier 6 (Post-Plateau Coax Kernels):** `psionic/lib/*/kernels*.coax` VGPR/register occupancy, LLVM/PTX/SASS/AIR inspection, & GPU memory-model fences.",
+    "",
+    "## Negative-Result Ledger (Permanent — Never Re-Run Without a New Physical Hypothesis)",
+    "",
+    "| Exp | Shift | Lever | Verdict | `ctl_pre / cand / ctl_post` (`tok/s`) | Failure / Regression Reason | Falsified Hypothesis |",
+    "| --- | --- | --- | --- | --- | --- | --- |"
+  )
+
+  if (negRows.length === 0) {
+    lines.push("| — | — | — | — | — | No rejected experiments recorded yet | — |")
+  } else {
+    for (const neg of negRows) {
+      const wavesCell =
+        neg.ctlPreMedianTokPerSec !== undefined &&
+        neg.candMedianTokPerSec !== undefined &&
+        neg.ctlPostMedianTokPerSec !== undefined
+          ? `${neg.ctlPreMedianTokPerSec.toFixed(2)} / ${neg.candMedianTokPerSec.toFixed(2)} / ${neg.ctlPostMedianTokPerSec.toFixed(2)}`
+          : "—"
+      lines.push(
+        `| \`${neg.experimentId}\` | ${neg.shift} | \`${shortLeverLabel(neg.lever)}\` | \`${sanitizeMarkdownTableCell(neg.verdict)}\` | \`${wavesCell}\` | ${sanitizeMarkdownTableCell(neg.reason)} | ${sanitizeMarkdownTableCell(neg.hypothesis)} |`
+      )
+    }
+  }
+
+  lines.push("")
+  if (preservedNotes.length > 0) {
+    lines.push(preservedNotes, "")
+  } else {
+    lines.push(CUSTOM_PLAN_NOTES_MARKER, "## Bottleneck & Profiler Notes", "")
+  }
+
+  return `${lines.join("\n")}\n`
+}
+
+export function syncRsiInferencePlanFile(loop: RsiSessionLoop): string | undefined {
+  if (!loop.planPath) return undefined
+  try {
+    const existing = fs.existsSync(loop.planPath)
+      ? fs.readFileSync(loop.planPath, "utf8")
+      : undefined
+    const nextMarkdown = buildInferencePlanMarkdown(loop, existing)
+    fs.mkdirSync(path.dirname(loop.planPath), { recursive: true })
+    fs.writeFileSync(loop.planPath, nextMarkdown, "utf8")
+    return nextMarkdown
+  } catch {
+    return undefined
+  }
+}
+
+export function appendRsiInferenceLedgerRow(
+  ledgerPath: string | undefined,
+  row: Record<string, unknown>
+): void {
+  if (!ledgerPath) return
+  try {
+    fs.mkdirSync(path.dirname(ledgerPath), { recursive: true })
+    fs.appendFileSync(ledgerPath, `${JSON.stringify(row)}\n`, "utf8")
+  } catch {
+    // Never crash interactive sessions on auxiliary ledger write errors
+  }
+}
+
 /**
- * Upfront `/rsi` `THEORY.md` Gate (`SYB-01` + `SYB-02`):
- * Queries `/server_info` roofline ceilings before Shift 1, writes `THEORY.md`,
+ * Upfront `/rsi` `THEORY.md` + `PLAN.md` + `ledger.jsonl` Gate (`SYB-01` + `SYB-02` + `SYB-09`):
+ * Queries `/server_info` roofline ceilings before Shift 1, scaffolds `THEORY.md`, `PLAN.md`
+ * (with persistent negative-result ledger & `STATUS` section), and `ledger.jsonl`,
  * computes `% of practical ceiling`, and flags stretch targets exceeding `100%` of physics.
  */
 export async function materializeRsiInferenceTheoryGate(options: {
@@ -1100,9 +1562,13 @@ export async function materializeRsiInferenceTheoryGate(options: {
   readonly baseUrl?: string | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly rooflineOverride?: ServerRooflineSnapshot | undefined
+  readonly planPath?: string | undefined
+  readonly ledgerPath?: string | undefined
 }): Promise<{
   readonly report: InferenceTheoryGateReport
   readonly theoryPath: string
+  readonly planPath: string
+  readonly ledgerPath: string
   readonly loop: RsiSessionLoop
   readonly prompt: string
 }> {
@@ -1127,12 +1593,35 @@ export async function materializeRsiInferenceTheoryGate(options: {
     ...(observedDecode !== undefined ? { observedDecodeTokPerSec: observedDecode } : {})
   })
 
-  const theoryPath = path.join(options.cwd, "THEORY.md")
   fs.mkdirSync(options.cwd, { recursive: true })
+  const theoryPath = path.join(options.cwd, "THEORY.md")
+  const planPath = options.planPath ?? options.loop.planPath ?? path.join(options.cwd, "PLAN.md")
+  const ledgerPath =
+    options.ledgerPath ?? options.loop.ledgerPath ?? path.join(options.cwd, "ledger.jsonl")
+
   fs.writeFileSync(theoryPath, report.markdown, "utf8")
 
+  const ledgerExistedNonEmpty =
+    fs.existsSync(ledgerPath) && fs.statSync(ledgerPath).size > 0
+  if (!ledgerExistedNonEmpty) {
+    appendRsiInferenceLedgerRow(ledgerPath, {
+      mode: "theory_gate",
+      loop_id: options.loop.loopId,
+      target_kind: "psionic_inference",
+      objective: options.loop.objective,
+      ceiling_c1_tok_s: roofline?.ceilingC1TokPerSec ?? null,
+      pct_of_ceiling: report.pctOfPracticalCeiling,
+      exceeds_physics_ceiling: report.exceedsPhysicsCeiling,
+      ...(report.warning ? { warning: report.warning } : {}),
+      timestamp: new Date().toISOString()
+    })
+  }
+
   const patch = {
+    targetKind: "psionic_inference" as const,
     theoryPath,
+    planPath,
+    ledgerPath,
     ...(roofline ? { ceilingTokPerSec: roofline.ceilingC1TokPerSec } : {}),
     ...(roofline ? { pctOfCeiling: report.pctOfPracticalCeiling } : {}),
     ...(report.warning ? { physicsStretchWarning: report.warning } : {})
@@ -1141,11 +1630,287 @@ export async function materializeRsiInferenceTheoryGate(options: {
     ? (options.store.updateFields(patch) ?? { ...options.loop, ...patch })
     : { ...options.loop, ...patch }
 
+  syncRsiInferencePlanFile(updated)
+
   return {
     report,
     theoryPath,
+    planPath,
+    ledgerPath,
     loop: updated,
     prompt: buildRsiStartPrompt(updated)
+  }
+}
+
+const InterleavedWaveJsonSchema = Schema.Struct({
+  reps: Schema.Number,
+  failed: Schema.Number,
+  voided: Schema.Boolean,
+  sanity_flags: Schema.optionalKey(Schema.Array(Schema.String)),
+  score_bps: Schema.Number,
+  task_scores_bps: Schema.optionalKey(Schema.Array(Schema.Number)),
+  median_effective_tok_s: Schema.Number,
+  median_decode_tok_s: Schema.optionalKey(Schema.Number),
+  aggregate_effective_tok_s: Schema.optionalKey(Schema.Number),
+  median_ttft_ms: Schema.optionalKey(Schema.Number),
+  median_e2e_ms: Schema.optionalKey(Schema.Number),
+  cold_prefill_4k_tok_s: Schema.optionalKey(Schema.Number),
+  cold_prefill_32k_tok_s: Schema.optionalKey(Schema.Number)
+})
+
+const InterleavedBenchReportJsonSchema = Schema.fromJsonString(
+  Schema.Struct({
+    mode: Schema.Literal("interleave"),
+    reps: Schema.Number,
+    score_bps: Schema.Number,
+    task_base_bps: Schema.optionalKey(Schema.Array(Schema.Number)),
+    task_cand_bps: Schema.optionalKey(Schema.Array(Schema.Number)),
+    waves: Schema.Struct({
+      ctl_pre: InterleavedWaveJsonSchema,
+      cand: InterleavedWaveJsonSchema,
+      ctl_post: InterleavedWaveJsonSchema
+    })
+  })
+)
+
+export interface ParsedInterleavedBenchReport {
+  readonly baselineScoreBps: number
+  readonly candidateScoreBps: number
+  readonly taskBaseBps: ReadonlyArray<number>
+  readonly taskCandBps: ReadonlyArray<number>
+  readonly interleaved: InterleavedPromotionInput
+}
+
+function toBenchWaveSummary(
+  w: typeof InterleavedWaveJsonSchema.Type
+): InterleavedWaveSummary {
+  const effectiveFlags = w.sanity_flags
+    ? (w.sanity_flags.filter((f) => w.voided || f !== "ON_BATTERY") as ReadonlyArray<BenchSanityFlag>)
+    : undefined
+  return {
+    repCount: w.reps,
+    failedCount: w.failed,
+    primaryMedian: w.median_effective_tok_s,
+    ...(w.aggregate_effective_tok_s !== undefined
+      ? { aggregateTotalTokPerSec: w.aggregate_effective_tok_s }
+      : {}),
+    ...(w.median_ttft_ms !== undefined ? { ttftMedianMs: w.median_ttft_ms } : {}),
+    ...(w.median_e2e_ms !== undefined ? { e2eMedianMs: w.median_e2e_ms } : {}),
+    ...(effectiveFlags && effectiveFlags.length > 0 ? { envFlags: effectiveFlags } : {}),
+    voided: w.voided
+  }
+}
+
+export function parseInterleavedBenchOutput(
+  rawJson: string
+): ParsedInterleavedBenchReport | undefined {
+  const decoded = Schema.decodeOption(InterleavedBenchReportJsonSchema)(rawJson.trim())
+  if (Option.isNone(decoded)) return undefined
+  const val = decoded.value
+  const { ctl_pre: ctlPre, cand, ctl_post: ctlPost } = val.waves
+  const secondaryMetrics: Array<SecondaryMetricWave> = []
+  if (
+    ctlPre.cold_prefill_4k_tok_s !== undefined &&
+    cand.cold_prefill_4k_tok_s !== undefined &&
+    ctlPost.cold_prefill_4k_tok_s !== undefined &&
+    ctlPre.cold_prefill_4k_tok_s > 0 &&
+    cand.cold_prefill_4k_tok_s > 0 &&
+    ctlPost.cold_prefill_4k_tok_s > 0
+  ) {
+    secondaryMetrics.push({
+      name: "cold_prefill_4k_tok_s",
+      ctlPreMedian: ctlPre.cold_prefill_4k_tok_s,
+      candMedian: cand.cold_prefill_4k_tok_s,
+      ctlPostMedian: ctlPost.cold_prefill_4k_tok_s,
+      higherIsBetter: true
+    })
+  }
+  if (
+    ctlPre.cold_prefill_32k_tok_s !== undefined &&
+    cand.cold_prefill_32k_tok_s !== undefined &&
+    ctlPost.cold_prefill_32k_tok_s !== undefined &&
+    ctlPre.cold_prefill_32k_tok_s > 0 &&
+    cand.cold_prefill_32k_tok_s > 0 &&
+    ctlPost.cold_prefill_32k_tok_s > 0
+  ) {
+    secondaryMetrics.push({
+      name: "cold_prefill_32k_tok_s",
+      ctlPreMedian: ctlPre.cold_prefill_32k_tok_s,
+      candMedian: cand.cold_prefill_32k_tok_s,
+      ctlPostMedian: ctlPost.cold_prefill_32k_tok_s,
+      higherIsBetter: true
+    })
+  }
+  const baselineScoreBps = Math.max(ctlPre.score_bps, ctlPost.score_bps)
+  return {
+    baselineScoreBps,
+    candidateScoreBps: val.score_bps,
+    taskBaseBps: val.task_base_bps ?? [],
+    taskCandBps: val.task_cand_bps ?? [],
+    interleaved: {
+      ctlPre: toBenchWaveSummary(ctlPre),
+      cand: toBenchWaveSummary(cand),
+      ctlPost: toBenchWaveSummary(ctlPost),
+      ...(secondaryMetrics.length > 0 ? { secondaryMetrics } : {}),
+      minReps: DEFAULT_PQ4A_BENCH_REPS,
+      maxRegressPermille: DEFAULT_MAX_SECONDARY_REGRESS_PERMILLE
+    }
+  }
+}
+
+function resolveDefaultBenchScriptPath(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  return path.resolve(here, "../../scripts/bench-pq4a-tps.ts")
+}
+
+/**
+ * Executes one bounded `psionic_inference` `/rsi` shift end-to-end:
+ * 1. Materializes `THEORY.md`, `PLAN.md`, and `ledger.jsonl` before Shift 1 if needed.
+ * 2. Invokes `bench-pq4a-tps.ts --interleave ctl,cand,ctl` with a hard OS/subprocess timeout.
+ * 3. Seeds Baseline (when unset) from `ctl_pre`, evaluates `ctl -> cand -> ctl` promotion gating,
+ *    persists negative results into `PLAN.md` + `RsiLoopStore`, and triggers the 3-strike plateau
+ *    `STATUS` transition automatically after 3 consecutive non-promoting shifts.
+ */
+export async function runRsiPsionicInferenceShift(options: {
+  readonly store: RsiLoopStore
+  readonly cwd: string
+  readonly hypothesis: string
+  readonly ctlUrl: string
+  readonly candUrl?: string | undefined
+  readonly lever?: typeof RsiLeverKind.Type | undefined
+  readonly reps?: number | undefined
+  readonly cases?: ReadonlyArray<string> | undefined
+  readonly skipColdPrefill?: boolean | undefined
+  readonly prefillSizes?: ReadonlyArray<number> | undefined
+  readonly longPrefillTokens?: number | undefined
+  readonly lockPath?: string | undefined
+  readonly allowBattery?: boolean | undefined
+  readonly benchScriptPath?: string | undefined
+  readonly timeoutMs?: number | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+}): Promise<{
+  readonly loop: RsiSessionLoop
+  readonly receipt: RsiExperimentReceipt
+  readonly interleavedDecision: InterleavedPromotionDecision
+  readonly theoryPath: string
+  readonly planPath: string
+  readonly ledgerPath: string
+  readonly plateauTriggered: boolean
+  readonly escalateLeverHint?: string | undefined
+}> {
+  const active = options.store.getLoop()
+  if (!active) {
+    throw new Error("No active RSI loop exists in RsiLoopStore.")
+  }
+
+  const gated = await materializeRsiInferenceTheoryGate({
+    store: options.store,
+    loop: active,
+    cwd: options.cwd,
+    baseUrl: options.ctlUrl,
+    fetchImpl: options.fetchImpl
+  })
+
+  const candUrl = options.candUrl ?? options.ctlUrl
+  const reps = options.reps ?? DEFAULT_PQ4A_BENCH_REPS
+  const scriptPath = options.benchScriptPath ?? resolveDefaultBenchScriptPath()
+  const timeoutMs = options.timeoutMs ?? 60_000
+
+  const args: Array<string> = [
+    scriptPath,
+    "--interleave",
+    "ctl,cand,ctl",
+    "--ctl-url",
+    options.ctlUrl,
+    "--cand-url",
+    candUrl,
+    "--reps",
+    String(reps),
+    "--cwd",
+    options.cwd,
+    "--ledger",
+    gated.ledgerPath
+  ]
+  if (options.cases && options.cases.length > 0) {
+    args.push("--cases", options.cases.join(","))
+  }
+  if (options.skipColdPrefill) {
+    args.push("--skip-cold-prefill")
+  }
+  if (options.prefillSizes && options.prefillSizes.length > 0) {
+    args.push("--prefill-sizes", options.prefillSizes.map(String).join(","))
+  }
+  if (options.longPrefillTokens !== undefined) {
+    args.push("--long", String(options.longPrefillTokens))
+  }
+  if (options.lockPath) {
+    args.push("--lock-path", options.lockPath)
+  }
+  if (options.allowBattery) {
+    args.push("--allow-battery")
+  }
+
+  const stdout = await new Promise<string>((resolve, reject) => {
+    execFile(
+      "bun",
+      args,
+      {
+        cwd: options.cwd,
+        timeout: timeoutMs,
+        maxBuffer: 16 * 1024 * 1024,
+        env: { ...process.env, SSH_CONNECTION: "1" }
+      },
+      (err, out, stderr) => {
+        // Note: `bench-pq4a-tps.ts` sets `process.exitCode = 1` when a wave is voided or fails
+        // while still emitting the structured JSON report on stdout so `rsiMode` can log `aborted`.
+        if (out && out.trim().startsWith("{")) {
+          resolve(out)
+          return
+        }
+        reject(
+          new Error(
+            `bench-pq4a-tps.ts --interleave failed: ${err?.message ?? "unknown error"}${stderr ? ` (${stderr.trim().slice(0, 240)})` : ""}`
+          )
+        )
+      }
+    )
+  })
+
+  const parsed = parseInterleavedBenchOutput(stdout)
+  if (!parsed) {
+    throw new Error(
+      `Failed to decode bench-pq4a-tps.ts --interleave JSON output: ${stdout.slice(0, 240)}`
+    )
+  }
+
+  if (options.store.getLoop()?.baselineScoreBps === undefined) {
+    options.store.recordExperiment({
+      hypothesis: "Initial interleaved control baseline (ctl_pre)",
+      candidateScoreBps: parsed.baselineScoreBps,
+      isBaseline: true,
+      notes: `Seeded from interleaved ctl wave (${parsed.interleaved.ctlPre.primaryMedian.toFixed(2)} tok/s)`
+    })
+  }
+
+  const recorded = options.store.recordExperiment({
+    hypothesis: options.hypothesis,
+    lever: options.lever,
+    baselineScoreBps: parsed.baselineScoreBps,
+    candidateScoreBps: parsed.candidateScoreBps,
+    ...(parsed.taskBaseBps.length > 0 ? { taskBaseBps: parsed.taskBaseBps } : {}),
+    ...(parsed.taskCandBps.length > 0 ? { taskCandBps: parsed.taskCandBps } : {}),
+    interleaved: parsed.interleaved
+  })
+
+  return {
+    loop: recorded.loop,
+    receipt: recorded.receipt,
+    interleavedDecision: recorded.interleavedDecision!,
+    theoryPath: gated.theoryPath,
+    planPath: gated.planPath,
+    ledgerPath: gated.ledgerPath,
+    plateauTriggered: Boolean(recorded.loop.plateauTriggered),
+    ...(recorded.escalateLeverHint ? { escalateLeverHint: recorded.escalateLeverHint } : {})
   }
 }
 
@@ -1160,6 +1925,10 @@ export function buildRsiContinuationPrompt(loop: RsiSessionLoop): string {
   return [
     `[RSI Shift ${loop.shiftCount + 1} — ${loop.loopId}] Continue recursive self-improvement toward: ${loop.objective}`,
     `Current Champion: ${formatScoreBps(loop.championScoreBps)} (Baseline: ${formatScoreBps(loop.baselineScoreBps)}, Lever: ${loop.activeLever}, Plateau: ${loop.plateauStreak}/${RSI_PLATEAU_STREAK_FOR_LORA}).`,
+    ...(loop.plateauTriggered && loop.plateauStatusSummary
+      ? [`PLATEAU STATUS GATE: ${loop.plateauStatusSummary}`]
+      : []),
+    ...(loop.planPath ? [`Consult \`${loop.planPath}\` negative-result ledger before proposing any Challenger edit.`] : []),
     lastSummary,
     benchLine,
     "Complete this full 5-stage shift IN THIS TURN: (1) use batched `read`/`grep` (no sequential `sed` loops) to confirm root cause, (2) apply ONE concrete single-causal `edit` before tool round 6, (3) run unit tests + benchmark (`timeoutMs: 120000`), (4) call `rsi_record_experiment` with paired `task_base_bps` & `task_cand_bps`, (5) keep Champion or `git checkout --` on rollback. Call `rsi_update_loop(status: 'complete')` once verified gains are promoted."
@@ -1225,6 +1994,11 @@ const RecordExperimentArgsSchema = Schema.fromJsonString(
     regressions_n10: Schema.optionalKey(Schema.Number),
     task_base_bps: Schema.optionalKey(NumberArrayOrJsonString),
     task_cand_bps: Schema.optionalKey(NumberArrayOrJsonString),
+    ctl_pre_median_tok_s: Schema.optionalKey(Schema.Number),
+    cand_median_tok_s: Schema.optionalKey(Schema.Number),
+    ctl_post_median_tok_s: Schema.optionalKey(Schema.Number),
+    interleaved_reps: Schema.optionalKey(Schema.Number),
+    interleaved_report_json: Schema.optionalKey(Schema.String),
     golden_regressed: Schema.optionalKey(Schema.Boolean),
     harness_errors: Schema.optionalKey(Schema.Number),
     efficiency_gain_bps: Schema.optionalKey(Schema.Number),
@@ -1334,6 +2108,26 @@ export function createRsiTools(options: {
           type: "string",
           description: "Optional JSON array of per-task paired Challenger scores (bps) for full ABBA Confirm gate."
         },
+        ctl_pre_median_tok_s: {
+          type: "number",
+          description: "Optional pre-control median tok/s for psionic_inference ctl -> cand -> ctl promotion gating."
+        },
+        cand_median_tok_s: {
+          type: "number",
+          description: "Optional candidate median tok/s for psionic_inference ctl -> cand -> ctl promotion gating."
+        },
+        ctl_post_median_tok_s: {
+          type: "number",
+          description: "Optional post-control median tok/s for psionic_inference ctl -> cand -> ctl promotion gating."
+        },
+        interleaved_reps: {
+          type: "number",
+          description: "Repetitions per wave in ctl -> cand -> ctl benchmark (default 6)."
+        },
+        interleaved_report_json: {
+          type: "string",
+          description: "Optional raw JSON stdout from `bench-pq4a-tps.ts --interleave ctl,cand,ctl`."
+        },
         golden_regressed: { type: "boolean", description: "True if any golden invariant regressed." },
         harness_errors: { type: "number", description: "Number of scorer/harness execution errors." },
         efficiency_gain_bps: { type: "number", description: "Optional Pareto efficiency gain (bps)." },
@@ -1370,17 +2164,43 @@ export function createRsiTools(options: {
         }
         try {
           const args = decoded.value
+          const parsedReport = args.interleaved_report_json
+            ? parseInterleavedBenchOutput(args.interleaved_report_json)
+            : undefined
+          const explicitInterleaved: InterleavedPromotionInput | undefined =
+            args.ctl_pre_median_tok_s !== undefined &&
+            args.cand_median_tok_s !== undefined &&
+            args.ctl_post_median_tok_s !== undefined
+              ? {
+                  ctlPre: {
+                    repCount: args.interleaved_reps ?? DEFAULT_PQ4A_BENCH_REPS,
+                    failedCount: 0,
+                    primaryMedian: args.ctl_pre_median_tok_s
+                  },
+                  cand: {
+                    repCount: args.interleaved_reps ?? DEFAULT_PQ4A_BENCH_REPS,
+                    failedCount: 0,
+                    primaryMedian: args.cand_median_tok_s
+                  },
+                  ctlPost: {
+                    repCount: args.interleaved_reps ?? DEFAULT_PQ4A_BENCH_REPS,
+                    failedCount: 0,
+                    primaryMedian: args.ctl_post_median_tok_s
+                  }
+                }
+              : undefined
           const res = store.recordExperiment({
             hypothesis: args.hypothesis,
             candidateScoreBps: args.candidate_score_bps,
-            baselineScoreBps: args.baseline_score_bps,
+            baselineScoreBps: args.baseline_score_bps ?? parsedReport?.baselineScoreBps,
             lever: parseRsiLeverToken(args.lever),
             failureMode: parseRsiFailureMode(args.failure_mode),
             firstBadSeq: args.first_bad_seq,
             rescuesN01: args.rescues_n01,
             regressionsN10: args.regressions_n10,
-            taskBaseBps: args.task_base_bps,
-            taskCandBps: args.task_cand_bps,
+            taskBaseBps: args.task_base_bps ?? parsedReport?.taskBaseBps,
+            taskCandBps: args.task_cand_bps ?? parsedReport?.taskCandBps,
+            interleaved: parsedReport?.interleaved ?? explicitInterleaved,
             goldenRegressed: args.golden_regressed,
             harnessErrors: args.harness_errors,
             efficiencyGainBps: args.efficiency_gain_bps,
@@ -1395,6 +2215,12 @@ export function createRsiTools(options: {
               receipt: res.receipt,
               championScoreBps: res.loop.championScoreBps,
               plateauStreak: res.loop.plateauStreak,
+              ...(res.plateauTriggered !== undefined
+                ? { plateauTriggered: res.plateauTriggered }
+                : {}),
+              ...(res.interleavedDecision
+                ? { interleavedDecision: res.interleavedDecision }
+                : {}),
               ...(res.escalateLeverHint ? { escalateLeverHint: res.escalateLeverHint } : {})
             }),
             preview: `${res.receipt.experimentId} ${res.receipt.verdict} (${formatScoreBps(res.receipt.candidateScoreBps)}, ${formatDeltaBps(res.receipt.deltaBps)}, p=${res.receipt.pMcNemarOneSided.toFixed(4)})`
