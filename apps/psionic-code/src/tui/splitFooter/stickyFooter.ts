@@ -41,6 +41,7 @@ export interface StickyFooterRefs {
   readonly autocompleteBox: BoxRenderable
   readonly queueBarBox: BoxRenderable
   readonly approvalPanelBox: BoxRenderable
+  readonly liveToolBox?: BoxRenderable | undefined
 }
 
 export interface StickyFooterStateProbes {
@@ -178,10 +179,13 @@ export class StickyFooterController {
         : estimateSubtreeRows(this.refs.queueBarBox, 1)
 
     const visibleSubagents = this.probes.getVisibleSubagentCount?.() ?? 0
+    const liveToolRows = this.refs.liveToolBox
+      ? estimateSubtreeRows(this.refs.liveToolBox, 1)
+      : 0
     const subagentPanelRows =
-      visibleSubagents > 0
+      (visibleSubagents > 0
         ? Math.max(visibleSubagents + 1, estimateSubtreeRows(this.refs.agentPanelBox, 1))
-        : estimateSubtreeRows(this.refs.agentPanelBox, 1)
+        : estimateSubtreeRows(this.refs.agentPanelBox, 1)) + liveToolRows
 
     const footerBarRows: 1 | 2 =
       this.refs.footerBar.height === 2 ? 2 : 1

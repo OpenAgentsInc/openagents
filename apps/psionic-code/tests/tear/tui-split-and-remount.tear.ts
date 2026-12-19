@@ -25,10 +25,11 @@ import {
   SimulatedPsionicSse,
   SimulationNetwork
 } from "@openagentsinc/agent/testing/index.ts"
-import { type CliRenderer, type Renderable } from "@opentui/core"
+import { BoxRenderable, type CliRenderer, type Renderable } from "@opentui/core"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import {
+  MockTreeSitterClient,
   createMockKeys,
   createMockMouse,
   createTestRenderer,
@@ -67,6 +68,10 @@ import {
   type RewindModalResult,
   type RewindModalState
 } from "../../src/tui/rewindModal.ts"
+import {
+  SplitFooterController,
+  shutdownSplitFooterRenderer
+} from "../../src/tui/splitFooter/index.ts"
 import { PSIONIC_DARK_THEME } from "../../src/tui/theme.ts"
 import {
   TOAST_OVERLAY_Z_INDEX,
@@ -100,6 +105,9 @@ export type TuiAction =
   | { readonly op: "helpModalCycle" }
   | { readonly op: "rewindModalTruncate" }
   | { readonly op: "composerReadlineCtrlP" }
+  | { readonly op: "splitFooterLiveBurstAndSettle"; readonly burstSize: 2 | 3 }
+  | { readonly op: "splitFooterInterruptActiveTurn" }
+  | { readonly op: "splitFooterResizeReplay"; readonly cols: 72 | 100 | 120 }
 
 export interface TuiIssue {
   readonly name:
@@ -116,6 +124,11 @@ export interface TuiIssue {
     | "ctrl-p-never-hijacked-in-composer"
     | "zero-destroyed-renderables-in-tree"
     | "viewport-dimensions-synced"
+    | "split-footer-live-until-settled"
+    | "split-footer-single-commit-no-duplicates"
+    | "split-footer-no-live-hints-in-scrollback"
+    | "split-footer-interrupt-flush-and-clear"
+    | "split-footer-multi-turn-resize-replay"
   readonly detail: string
 }
 
@@ -136,6 +149,8 @@ export interface TuiHostSnapshot {
   readonly pendingApprovals: number
   readonly activeMode: string
   readonly composerFocused: boolean
+  readonly splitTurnsCount: number
+  readonly splitLiveBoxVisible: boolean
 }
 
 interface FakeTimer {
@@ -229,6 +244,13 @@ class TuiSplitAndRemountHarness {
   private turnSeq = 0
   private closing = false
   private submittedPrompts: Array<string> = []
+  private splitSetup!: TestRendererSetup
+  private splitLiveToolBox!: BoxRenderable
+  private splitFooter!: SplitFooterController
+  private splitTranscript!: TranscriptController
+  private splitTurnSeq = 0
+  private readonly splitCommittedToolIds = new Set<string>()
+  private readonly splitTurnMarkers: Array<string> = []
 
   constructor(plantApprovalStealsDigitsBug: boolean, recordDir?: string) {
     this.plantApprovalStealsDigitsBug = plantApprovalStealsDigitsBug
@@ -529,6 +551,101 @@ class TuiSplitAndRemountHarness {
 
     this.layout.input.focus()
     await this.setup.renderOnce()
+
+    // Secondary headless split-footer renderer for GB-07 single-commit / burst / interrupt / resize-replay invariants
+    this.splitSetup = await createTestRenderer({
+      width: 100,
+      height: 28,
+      screenMode: "split-footer",
+      footerHeight: 5,
+      externalOutputMode: "capture-stdout",
+      useMouse: false,
+      clearOnShutdown: false
+    })
+    const splitMockTs = new MockTreeSitterClient({ autoResolveTimeout: 0 })
+    splitMockTs.setMockResult({ highlights: [] })
+    const splitLayout = createTuiShellLayout(
+      this.splitSetup.renderer,
+      PSIONIC_DARK_THEME,
+      "local",
+      DEFAULT_COMPOSER_PLACEHOLDER
+    )
+    this.splitLiveToolBox = new BoxRenderable(this.splitSetup.renderer, {
+      id: "psionic-tear-split-live-tool-box",
+      width: "100%",
+      flexDirection: "column",
+      visible: false
+    })
+    splitLayout.shell.add(this.splitLiveToolBox, 0)
+    let baseSplitTranscriptRef!: TranscriptController
+    this.splitFooter = new SplitFooterController({
+      renderer: this.splitSetup.renderer,
+      initialMode: "split-footer",
+      refs: {
+        shell: splitLayout.shell,
+        viewportBox: splitLayout.viewportBox,
+        transcriptViewportBox: splitLayout.transcriptViewportBox,
+        subagentScrollBox: splitLayout.subagentScrollBox,
+        resumePickerBox: splitLayout.resumePickerBox,
+        overlayPickerBox: splitLayout.overlayPickerBox,
+        modalOverlayBox: splitLayout.modalOverlayBox,
+        input: splitLayout.input,
+        footerBar: splitLayout.footerBar,
+        toastSlotBox: splitLayout.toastSlotBox,
+        statusLineBox: splitLayout.statusLineBox,
+        agentPanelBox: splitLayout.agentPanelBox,
+        autocompleteBox: splitLayout.autocompleteBox,
+        queueBarBox: splitLayout.queueBarBox,
+        approvalPanelBox: splitLayout.approvalPanelBox,
+        liveToolBox: this.splitLiveToolBox
+      },
+      probes: {
+        isClosing: () => this.closing,
+        hasModalOpen: () => false,
+        hasPickerOpen: () => false,
+        isViewingSubagent: () => false,
+        hasPendingApproval: () => false
+      },
+      getTheme: () => PSIONIC_DARK_THEME,
+      getSession: () => undefined,
+      getCwd: () => this.cwd,
+      getShowThinking: () => true,
+      getShowTokenSpeed: () => false,
+      getCollapsedReadGroups: () => true,
+      getToolRenderContext: () => baseSplitTranscriptRef.buildToolRenderContext(),
+      wrotePriorOutput: false,
+      resizeDebounceMs: 30,
+      treeSitterClient: splitMockTs,
+      env: { TERM: "xterm-256color" }
+    })
+    const baseSplitTranscript = createTranscriptController({
+      renderer: this.splitSetup.renderer,
+      scrollBox: splitLayout.scrollBox,
+      stickyPromptBar: splitLayout.stickyPromptBar,
+      stickyPromptText: splitLayout.stickyPromptText,
+      jumpToBottomBar: splitLayout.jumpToBottomBar,
+      jumpToBottomText: splitLayout.jumpToBottomText,
+      initialVerbose: false,
+      initialShowThinking: true,
+      isClosing: () => this.closing,
+      getTheme: () => PSIONIC_DARK_THEME,
+      getSession: () => undefined,
+      getReducedMotion: () => true,
+      getCollapsedReadGroups: () => true,
+      getShowTokenSpeed: () => false,
+      emitToScrollbackIfSplitFooter: () => {},
+      buildWelcomeNode: () => new BoxRenderable(this.splitSetup.renderer, { width: "100%", height: 2 }),
+      onWelcomeUnmounted: () => {},
+      pushToast: () => "sf-toast",
+      updateSpinnerVerb: () => {},
+      onResetSubagentView: () => {},
+      onChromeUpdated: () => {}
+    })
+    baseSplitTranscriptRef = baseSplitTranscript
+    this.splitTranscript = this.splitFooter.bindTranscript(baseSplitTranscript)
+    await this.splitSetup.renderOnce()
+    this.splitSetup.externalOutput.clear()
+
     this.captureFrame("open")
   }
 
@@ -558,6 +675,11 @@ class TuiSplitAndRemountHarness {
     this.toastOverlay?.dispose()
     this.toastQueue?.dispose()
     this.transcript?.dispose()
+    this.splitTranscript?.dispose()
+    if (this.splitSetup?.renderer) {
+      await shutdownSplitFooterRenderer(this.splitSetup.renderer)
+      await this.splitSetup.dispose().catch(() => {})
+    }
     this.composer?.dispose()
     this.mcpManager?.disconnectAll()
     this.session?.close()
@@ -579,7 +701,9 @@ class TuiSplitAndRemountHarness {
       modalOpen: this.modalCoordinator.isOpen(),
       pendingApprovals: this.approvalQueue.size,
       activeMode: this.composer.keymapDispatcher.mode.current(),
-      composerFocused: this.renderer.currentFocusedEditor === this.layout.input
+      composerFocused: this.renderer.currentFocusedEditor === this.layout.input,
+      splitTurnsCount: this.splitTurnSeq,
+      splitLiveBoxVisible: this.splitLiveToolBox?.visible ?? false
     }
   }
 
@@ -1065,6 +1189,311 @@ class TuiSplitAndRemountHarness {
         this.verifyTreeHealth(issues, "composerReadlineCtrlP")
         break
       }
+
+      case "splitFooterLiveBurstAndSettle": {
+        const turnNo = ++this.splitTurnSeq
+        const marker = `SF_BURST_TURN_${turnNo}_DONE`
+        const readId = `sf-t${turnNo}-r1`
+        const grepId = `sf-t${turnNo}-g1`
+        const webId = `sf-t${turnNo}-w1`
+        const bashId = `sf-t${turnNo}-b1`
+        const turnToolIds = action.burstSize === 3 ? [readId, grepId, webId, bashId] : [readId, grepId, bashId]
+
+        this.splitSetup.externalOutput.clear()
+        const live = this.splitTranscript.beginLiveTurn(turnNo)
+        live.liveToolManager.startTool({
+          id: readId,
+          name: "read",
+          summary: "src/index.ts",
+          rawArgs: JSON.stringify({ filePath: "src/index.ts" })
+        })
+        live.liveToolManager.startTool({
+          id: grepId,
+          name: "grep",
+          summary: "export",
+          rawArgs: JSON.stringify({ pattern: "export" })
+        })
+        if (action.burstSize === 3) {
+          live.liveToolManager.startTool({
+            id: webId,
+            name: "web_search",
+            summary: `query-${turnNo}`,
+            rawArgs: JSON.stringify({ query: `query-${turnNo}` })
+          })
+        }
+        live.liveToolManager.startTool({
+          id: bashId,
+          name: "bash",
+          summary: "echo ok",
+          rawArgs: JSON.stringify({ command: "echo ok", description: `Run check ${turnNo}` })
+        })
+        live.liveToolManager.updateProgress({
+          id: bashId,
+          name: "bash",
+          detail: "streaming...",
+          stdout: "step 1\n",
+          elapsedMs: 1100
+        })
+        await this.splitFooter.idle()
+        await this.splitSetup.renderOnce()
+
+        const whileRunning = this.splitSetup.externalOutput.takeText()
+        const stream = this.splitFooter.getScrollbackStream()
+        if (
+          whileRunning.length > 0 ||
+          turnToolIds.some((id) => stream.hasCommittedTool(id)) ||
+          !this.splitLiveToolBox.visible
+        ) {
+          issues.push({
+            name: "split-footer-live-until-settled",
+            detail: `running tools leaked into scrollback or liveToolBox hidden (out=${JSON.stringify(whileRunning)}, liveVisible=${this.splitLiveToolBox.visible})`
+          })
+        }
+
+        // Complete burst tools -> must remain buffered in pendingBurstTools while open!
+        live.liveToolManager.finishTool({
+          id: readId,
+          name: "read",
+          summary: "src/index.ts",
+          preview: "1 line",
+          ok: true,
+          durationMs: 3,
+          rawArgs: JSON.stringify({ filePath: "src/index.ts" })
+        })
+        live.liveToolManager.finishTool({
+          id: grepId,
+          name: "grep",
+          summary: "export",
+          preview: "1 match",
+          ok: true,
+          durationMs: 4,
+          rawArgs: JSON.stringify({ pattern: "export" })
+        })
+        if (action.burstSize === 3) {
+          live.liveToolManager.finishTool({
+            id: webId,
+            name: "web_search",
+            summary: `query-${turnNo}`,
+            preview: "2 results",
+            ok: true,
+            durationMs: 9,
+            rawArgs: JSON.stringify({ query: `query-${turnNo}` })
+          })
+        }
+        await this.splitFooter.idle()
+        await this.splitSetup.renderOnce()
+
+        const whileBurstOpen = this.splitSetup.externalOutput.takeText()
+        if (whileBurstOpen.length > 0 || stream.hasCommittedTool(readId) || stream.hasCommittedTool(grepId)) {
+          issues.push({
+            name: "split-footer-live-until-settled",
+            detail: `open burst committed prematurely before closing (out=${JSON.stringify(whileBurstOpen)})`
+          })
+        }
+
+        // Finish bash -> closes burst + commits bash ONCE
+        const completedBash = live.liveToolManager.finishTool({
+          id: bashId,
+          name: "bash",
+          summary: "echo ok",
+          preview: "ok",
+          stdout: "ok\n",
+          ok: true,
+          durationMs: 12,
+          rawArgs: JSON.stringify({ command: "echo ok", description: `Run check ${turnNo}` })
+        })
+        live.finalizeTurnItem({
+          reasoning: "",
+          tools: live.liveToolManager.getCompletedInputs(),
+          reply: marker
+        })
+        live.dispose()
+        await this.splitFooter.idle()
+        await this.splitSetup.renderOnce()
+
+        const settledOut = this.splitSetup.externalOutput.takeText()
+        if (settledOut.includes("(ctrl+b to run in background)")) {
+          issues.push({
+            name: "split-footer-no-live-hints-in-scrollback",
+            detail: `live background hint leaked into settled scrollback: ${settledOut}`
+          })
+        }
+        for (const id of turnToolIds) {
+          if (!stream.hasCommittedTool(id)) {
+            issues.push({
+              name: "split-footer-single-commit-no-duplicates",
+              detail: `expected tool '${id}' in committedToolIds after settle`
+            })
+          }
+          this.splitCommittedToolIds.add(id)
+        }
+        if (this.splitLiveToolBox.visible || this.splitLiveToolBox.getChildren().length !== 0) {
+          issues.push({
+            name: "split-footer-live-until-settled",
+            detail: `liveToolBox not cleared after settle (visible=${this.splitLiveToolBox.visible}, children=${this.splitLiveToolBox.getChildren().length})`
+          })
+        }
+
+        // Duplicate late commit must be rejected with ZERO scrollback output
+        await stream.append({
+          kind: "tool-result",
+          tool: completedBash,
+          partId: completedBash.id,
+          turnId: turnNo
+        })
+        await this.splitSetup.renderOnce()
+        const dupOut = this.splitSetup.externalOutput.takeText()
+        if (dupOut.length > 0) {
+          issues.push({
+            name: "split-footer-single-commit-no-duplicates",
+            detail: `duplicate commit emitted unexpected scrollback rows: ${JSON.stringify(dupOut)}`
+          })
+        }
+
+        this.splitTurnMarkers.push(marker)
+        break
+      }
+
+      case "splitFooterInterruptActiveTurn": {
+        const turnNo = ++this.splitTurnSeq
+        const bashId = `sf-int-${turnNo}-b1`
+        const readId = `sf-int-${turnNo}-r1`
+        const grepId = `sf-int-${turnNo}-g1`
+        const intIds = [bashId, readId, grepId]
+
+        this.splitSetup.externalOutput.clear()
+        const live = this.splitTranscript.beginLiveTurn(turnNo)
+        live.liveToolManager.startTool({
+          id: bashId,
+          name: "bash",
+          summary: "sleep 30",
+          rawArgs: JSON.stringify({ command: "sleep 30" })
+        })
+        live.liveToolManager.updateProgress({
+          id: bashId,
+          name: "bash",
+          detail: "waiting...",
+          stdout: "tick 1\n",
+          elapsedMs: 800
+        })
+        live.liveToolManager.startTool({
+          id: readId,
+          name: "read",
+          summary: "src/index.ts",
+          rawArgs: JSON.stringify({ filePath: "src/index.ts" })
+        })
+        live.liveToolManager.startTool({
+          id: grepId,
+          name: "grep",
+          summary: "needle",
+          rawArgs: JSON.stringify({ pattern: "needle" })
+        })
+        live.liveToolManager.finishTool({
+          id: readId,
+          name: "read",
+          summary: "src/index.ts",
+          preview: "1 line",
+          ok: true,
+          durationMs: 2,
+          rawArgs: JSON.stringify({ filePath: "src/index.ts" })
+        })
+        await this.splitFooter.idle()
+        await this.splitSetup.renderOnce()
+
+        const preInterruptOut = this.splitSetup.externalOutput.takeText()
+        if (preInterruptOut.length > 0) {
+          issues.push({
+            name: "split-footer-live-until-settled",
+            detail: `active tools committed before interrupt: ${JSON.stringify(preInterruptOut)}`
+          })
+        }
+
+        live.interruptTurnItem("_[cancelled]_")
+        live.dispose()
+        await this.splitFooter.idle()
+        await this.splitSetup.renderOnce()
+
+        const flushOut = this.splitSetup.externalOutput.takeText()
+        const stream = this.splitFooter.getScrollbackStream()
+        if (!flushOut.includes("Interrupted") || flushOut.includes("(ctrl+b to run in background)")) {
+          issues.push({
+            name: "split-footer-interrupt-flush-and-clear",
+            detail: `interrupt flush missing Interrupted or leaked live hint: ${JSON.stringify(flushOut)}`
+          })
+        }
+        for (const id of intIds) {
+          if (!stream.hasCommittedTool(id)) {
+            issues.push({
+              name: "split-footer-interrupt-flush-and-clear",
+              detail: `interrupted turn tool '${id}' missing from committedToolIds`
+            })
+          }
+          this.splitCommittedToolIds.add(id)
+        }
+        if (this.splitLiveToolBox.visible || this.splitLiveToolBox.getChildren().length !== 0) {
+          issues.push({
+            name: "split-footer-interrupt-flush-and-clear",
+            detail: `liveToolBox remained mounted after interrupt`
+          })
+        }
+
+        // Late duplicate after interrupt must emit ZERO output
+        await stream.append({
+          kind: "tool-result",
+          tool: {
+            id: bashId,
+            name: "bash",
+            summary: "sleep 30",
+            state: "warning",
+            outcome: "interrupted",
+            preview: "Interrupted"
+          }
+        })
+        await this.splitSetup.renderOnce()
+        const lateDup = this.splitSetup.externalOutput.takeText()
+        if (lateDup.length > 0) {
+          issues.push({
+            name: "split-footer-single-commit-no-duplicates",
+            detail: `late duplicate after interrupt emitted rows: ${JSON.stringify(lateDup)}`
+          })
+        }
+        break
+      }
+
+      case "splitFooterResizeReplay": {
+        if (this.splitTurnSeq === 0) break
+        this.splitSetup.externalOutput.clear()
+        this.splitSetup.resize(action.cols, 28)
+        await this.splitFooter.replayNow({ resetTerminal: true })
+        await this.splitSetup.renderOnce()
+
+        const replayed = this.splitSetup.externalOutput.takeText()
+        const stream = this.splitFooter.getScrollbackStream()
+        if (replayed.includes("(ctrl+b to run in background)")) {
+          issues.push({
+            name: "split-footer-no-live-hints-in-scrollback",
+            detail: "live hint appeared during resize replay"
+          })
+        }
+        for (const id of this.splitCommittedToolIds) {
+          if (!stream.hasCommittedTool(id)) {
+            issues.push({
+              name: "split-footer-multi-turn-resize-replay",
+              detail: `tool '${id}' dropped during multi-turn resize replay (${this.splitTurnSeq} turns)`
+            })
+          }
+        }
+        for (const marker of this.splitTurnMarkers) {
+          const matches = replayed.split(marker).length - 1
+          if (matches !== 1) {
+            issues.push({
+              name: "split-footer-multi-turn-resize-replay",
+              detail: `expected marker '${marker}' once in resize replay, found ${matches}`
+            })
+          }
+        }
+        break
+      }
     }
 
     this.captureFrame(action.op)
@@ -1117,8 +1546,16 @@ export default test<TuiAction, TuiModelState, { tui: typeof tuiHost }>({
       choice<TuiAction>({ op: "toastOverlayCycle", tier: "info" }, 2),
       choice<TuiAction>({ op: "toastOverlayCycle", tier: "warning" }, 2),
       choice<TuiAction>({ op: "helpModalCycle" }, 3),
-      choice<TuiAction>({ op: "composerReadlineCtrlP" }, 2)
+      choice<TuiAction>({ op: "composerReadlineCtrlP" }, 2),
+      choice<TuiAction>({ op: "splitFooterLiveBurstAndSettle", burstSize: 2 }, 3),
+      choice<TuiAction>({ op: "splitFooterLiveBurstAndSettle", burstSize: 3 }, 3),
+      choice<TuiAction>({ op: "splitFooterInterruptActiveTurn" }, 3)
     ]
+
+    if (snap.splitTurnsCount >= 1) {
+      out.push(choice<TuiAction>({ op: "splitFooterResizeReplay", cols: 72 }, 2))
+      out.push(choice<TuiAction>({ op: "splitFooterResizeReplay", cols: 120 }, 2))
+    }
 
     if (snap.cols !== 60) {
       out.push(choice<TuiAction>({ op: "resizeAndScroll", cols: 60, rows: 20 }, 3))
@@ -1154,5 +1591,6 @@ export default test<TuiAction, TuiModelState, { tui: typeof tuiHost }>({
     expect(snap.pendingApprovals, "quiet-no-leaked-approval").toEqual(0)
     expect(snap.activeMode, "quiet-mode-restored-to-composer").toEqual("composer")
     expect(snap.composerFocused, "quiet-composer-focused").toEqual(true)
+    expect(snap.splitLiveBoxVisible, "quiet-split-footer-live-box-cleared").toEqual(false)
   }
 })

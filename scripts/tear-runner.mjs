@@ -33,6 +33,7 @@ export const MODEL_SUITES = [
   "apps/psionic-code/tests/tear/turn-lifecycle-races.tear.ts",
   "apps/psionic-code/tests/tear/subagent-and-task-scopes.tear.ts",
   "apps/psionic-code/tests/tear/tui-split-and-remount.tear.ts",
+  "apps/psionic-code/tests/tear/tui-disclosure-and-focus.tear.ts",
   "apps/psionic-code/tests/tear/team-mailbox-and-coordinator.tear.ts",
   "apps/psionic-code/tests/tear/mcp-reconnect-and-tool-refresh.tear.ts",
   "apps/psionic-code/tests/tear/shutdown-coordinator.tear.ts"

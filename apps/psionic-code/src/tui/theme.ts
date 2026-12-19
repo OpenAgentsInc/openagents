@@ -41,6 +41,7 @@ export const PsionicThemeTokens = Schema.Struct({
     lineNumberText: Str, addedLineNumberBg: Str, removedLineNumberBg: Str
   }),
   dialog: Schema.Struct({ surface: Str, border: Str, backdrop: Str, footerSurface: Str }),
+  tool: Schema.Struct({ settledHeaderFg: Str, settledArgsFg: Str, panelBg: Str }),
   categorical: Schema.NonEmptyArray(Str)
 })
 export type PsionicThemeTokens = typeof PsionicThemeTokens.Type
@@ -68,6 +69,7 @@ export const PSIONIC_DARK_THEME: PsionicThemeTokens = decodeTheme({
     lineNumberText: "#78787e", addedLineNumberBg: "#0c291a", removedLineNumberBg: "#2c1010"
   },
   dialog: { surface: "#0e0e11", border: "#34343e", backdrop: "#000000", footerSurface: "#09090b" },
+  tool: { settledHeaderFg: "#a4a4b2", settledArgsFg: "#7a7a88", panelBg: "#0d0d11" },
   categorical: ["#7aa2c4", "#34d399", "#fbbf24", "#c4b5fd", "#67e8f9", "#f472b6"]
 })
 
@@ -104,6 +106,7 @@ export const LIGHT_PSIONIC_THEME: PsionicThemeTokens = decodeTheme({
     lineNumberText: "#6b6b78", addedLineNumberBg: "#bbf7d0", removedLineNumberBg: "#fecaca"
   },
   dialog: { surface: "#f4f4f8", border: "#c8c8d4", backdrop: "#e8e8ee", footerSurface: "#ececf2" },
+  tool: { settledHeaderFg: "#3f3f4a", settledArgsFg: "#6b6b78", panelBg: "#f2f2f7" },
   categorical: ["#2563eb", "#059669", "#b45309", "#6d28d9", "#0e7490", "#be185d"]
 })
 
@@ -127,6 +130,7 @@ export const MONO_PSIONIC_THEME: PsionicThemeTokens = decodeTheme({
     lineNumberText: "#767676", addedLineNumberBg: "#000000", removedLineNumberBg: "#000000"
   },
   dialog: { surface: "#0e0e0e", border: "#444444", backdrop: "#000000", footerSurface: "#080808" },
+  tool: { settledHeaderFg: "#b2b2b2", settledArgsFg: "#767676", panelBg: "#000000" },
   categorical: ["#ffffff", "#e4e4e4", "#d0d0d0", "#b2b2b2"]
 })
 
@@ -151,6 +155,7 @@ export const DARK_DALTONIZED_PSIONIC_THEME: PsionicThemeTokens = decodeTheme({
     lineNumberText: "#7a8290", addedLineNumberBg: "#0c2638", removedLineNumberBg: "#332200"
   },
   dialog: { surface: "#0e1117", border: "#343946", backdrop: "#000000", footerSurface: "#090b10" },
+  tool: { settledHeaderFg: "#a8b0be", settledArgsFg: "#7a8290", panelBg: "#0d1017" },
   categorical: ["#56b4e9", "#e69f00", "#009e73", "#f0e442", "#cc79a7", "#88d0f8"]
 })
 
@@ -175,6 +180,7 @@ export const LIGHT_DALTONIZED_PSIONIC_THEME: PsionicThemeTokens = decodeTheme({
     lineNumberText: "#646c7a", addedLineNumberBg: "#bae6fd", removedLineNumberBg: "#fed7aa"
   },
   dialog: { surface: "#f2f5fa", border: "#c4cbd6", backdrop: "#e8ecf2", footerSurface: "#eceff5" },
+  tool: { settledHeaderFg: "#3c424e", settledArgsFg: "#646c7a", panelBg: "#f0f3f8" },
   categorical: ["#0072b2", "#d55e00", "#007a5a", "#996500", "#9d174d", "#0369a1"]
 })
 
@@ -199,6 +205,7 @@ export const DARK_ANSI_PSIONIC_THEME: PsionicThemeTokens = decodeTheme({
     lineNumberText: "#808080", addedLineNumberBg: "#000000", removedLineNumberBg: "#000000"
   },
   dialog: { surface: "#000000", border: "#808080", backdrop: "#000000", footerSurface: "#000000" },
+  tool: { settledHeaderFg: "#c0c0c0", settledArgsFg: "#808080", panelBg: "#000000" },
   categorical: ["#00ffff", "#00ff00", "#ffff00", "#ff00ff", "#0000ff", "#ff0000"]
 })
 
@@ -223,6 +230,7 @@ export const LIGHT_ANSI_PSIONIC_THEME: PsionicThemeTokens = decodeTheme({
     lineNumberText: "#808080", addedLineNumberBg: "#ffffff", removedLineNumberBg: "#ffffff"
   },
   dialog: { surface: "#ffffff", border: "#808080", backdrop: "#c0c0c0", footerSurface: "#c0c0c0" },
+  tool: { settledHeaderFg: "#808080", settledArgsFg: "#808080", panelBg: "#ffffff" },
   categorical: ["#000080", "#008000", "#808000", "#800080", "#008080", "#800000"]
 })
 
@@ -459,8 +467,25 @@ function mapThemeColors(theme: PsionicThemeTokens, fn: (hex: string) => string):
     selection: mapRecord(theme.selection, fn),
     diff: mapRecord(theme.diff, fn),
     dialog: mapRecord(theme.dialog, fn),
+    tool: mapRecord(theme.tool, fn),
     categorical: [cat[0] ?? fn(theme.text.accent), ...cat.slice(1)]
   })
+}
+
+function isAchromaticHex(hex: string): boolean {
+  const rgb = parseHexRgb(hex)
+  return rgb !== undefined && Math.max(rgb[0], rgb[1], rgb[2]) - Math.min(rgb[0], rgb[1], rgb[2]) <= 4
+}
+
+export function isMonoTheme(theme: PsionicThemeTokens): boolean {
+  if (theme === MONO_PSIONIC_THEME) return true
+  return isAchromaticHex(theme.feedback.success) && isAchromaticHex(theme.feedback.error)
+}
+
+export function isLightTheme(theme: PsionicThemeTokens): boolean {
+  const rgb = parseHexRgb(theme.surface.ground)
+  if (!rgb) return false
+  return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255 >= 0.5
 }
 
 export function clampThemeToColorDepth(theme: PsionicThemeTokens, depth: TerminalColorDepth): PsionicThemeTokens {

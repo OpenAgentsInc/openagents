@@ -495,6 +495,7 @@ const GENERAL_QUICK_TIPS: ReadonlyArray<HelpGeneralItem> = [
   { kind: "tip", key: "@path", label: "Mention file/dir", detail: "Autocomplete files, directories, agents, or MCP resources" },
   { kind: "tip", key: "/command", label: "Slash command", detail: "Open slash command autocomplete or execute a command" },
   { kind: "tip", key: "Esc+Esc", label: "Rewind", detail: "Open visual checkpoint & file-diff rewind modal" },
+  { kind: "tip", key: "Alt+[/]", label: "Transcript block focus", detail: "Navigate tool cards/groups; Enter/Space cycles expansion; Esc returns to composer" },
   { kind: "tip", key: "?", label: "Quick shortcuts", detail: "Toggle compact keyboard shortcut overlay when input is empty" }
 ]
 

@@ -39,9 +39,14 @@ import { createPsionicThinkingBlock, type ThinkingBlockHandle } from "./thinking
 import type { ToastInput } from "./toastQueue.ts"
 import {
   BashTailBuffer, BlinkingIndicatorController, CollapsedReadSearchGroup,
-  createCollapsedReadSearchGroupRenderable, createToolCallRenderable,
-  defaultToolRendererRegistry, isReadSearchBurstTool, partitionToolCallsWithBursts,
-  renderToolCall, type ToolRenderContext, type ToolRenderInput, type ToolRendererRegistry
+  coalesceAdjacentFileEdits, createCollapsedReadSearchGroupRenderable,
+  createSettledToolRunRenderable, createToolCallRenderable,
+  defaultToolRendererRegistry, isReadSearchBurstTool, makeDeterministicGroupId,
+  nextToolExpansionMode, partitionSettledToolRuns,
+  renderCoalescedEditGroup, renderToolCall, resolveToolDotColor,
+  type CoalescedEditGroup, type SettledToolSegment, type ToolExpansionMode,
+  type ToolIndicatorHandle, type ToolRenderContext, type ToolRenderInput,
+  type ToolRendererRegistry
 } from "./toolRenderers.ts"
 import {
   AdaptiveFlushScheduler, VirtualizedTranscriptWindow,
@@ -64,12 +69,43 @@ interface LiveToolEntry {
   bashBuffer?: BashTailBuffer | undefined
   wrapper?: BoxRenderable | undefined
   burstGroup?: CollapsedReadSearchGroup | undefined
+  indicatorHandle?: ToolIndicatorHandle | undefined
+}
+
+interface LiveBurstGroupEntry {
+  readonly group: CollapsedReadSearchGroup
+  readonly wrapper: BoxRenderable
+  indicatorHandle?: ToolIndicatorHandle | undefined
+}
+
+export interface FocusableTranscriptBlockDescriptor {
+  readonly blockId: string
+  readonly kind: "tool" | "group"
+  readonly wrapper?: BoxRenderable | undefined
+  readonly toggle: () => ToolExpansionMode
+  readonly repaint: () => void
+}
+
+export interface ChatAppToolStreamManagerOptions {
+  readonly expandedGroupIds?: Set<string> | undefined
+  readonly toolExpansionModes?: Map<string, ToolExpansionMode> | undefined
+  readonly groupExpansionModes?: Map<string, ToolExpansionMode> | undefined
+  readonly getFocusedBlockId?: (() => string | undefined) | undefined
+  readonly onExpansionChange?: (() => void) | undefined
+  readonly turnId?: string | undefined
+  readonly getContext?: (() => ToolRenderContext) | undefined
+  readonly getToolExpansionMode?: ((toolId: string) => ToolExpansionMode | undefined) | undefined
+  readonly getGroupExpansionMode?: ((groupId: string) => ToolExpansionMode | undefined) | undefined
+  readonly cycleToolExpansionMode?: ((toolId: string) => ToolExpansionMode) | undefined
+  readonly cycleGroupExpansionMode?: ((groupId: string) => ToolExpansionMode) | undefined
+  readonly onRegisterFocusableBlock?: ((block: FocusableTranscriptBlockDescriptor) => void) | undefined
 }
 
 /**
  * Manages per-turn tool rendering, streaming Bash 5-line rolling tails,
- * `CollapsedReadSearchGroup` bursts, and live `Ctrl+O` verbose expansion
- * with `RenderSlot` cleanup (`destroyRecursively()`) on wrapper updates.
+ * `CollapsedReadSearchGroup` bursts, O(1) blink dot mutation, per-item/per-group
+ * 3-state expansion, and live `Ctrl+O` verbose expansion with `RenderSlot` cleanup
+ * (`destroyRecursively()`) on wrapper updates.
  */
 export class ChatAppToolStreamManager {
   private readonly entries = new Map<string, LiveToolEntry>()
@@ -77,20 +113,34 @@ export class ChatAppToolStreamManager {
   private readonly registry: ToolRendererRegistry
   private activeBurstGroup: CollapsedReadSearchGroup | undefined
   private activeBurstWrapper: BoxRenderable | undefined
-  private burstSeq = 0
-  private readonly groups: Array<{ readonly group: CollapsedReadSearchGroup; readonly wrapper: BoxRenderable }> = []
+  private readonly groups: Array<LiveBurstGroupEntry> = []
   private readonly wrapperSlots = new WeakMap<BoxRenderable, RenderSlot<Renderable>>()
   private readonly onToolUpsert: ((call: ToolRenderInput) => void) | undefined
   private readonly expandedToolIds: Set<string>
+  private readonly expandedGroupIds: Set<string>
+  private readonly toolExpansionModes: Map<string, ToolExpansionMode>
+  private readonly groupExpansionModes: Map<string, ToolExpansionMode>
+  private readonly getFocusedBlockId: (() => string | undefined) | undefined
+  private readonly onExpansionChange: (() => void) | undefined
+  private readonly turnId: string | undefined
+  private readonly options: ChatAppToolStreamManagerOptions
 
   constructor(
     registry: ToolRendererRegistry = defaultToolRendererRegistry,
     onToolUpsert?: (call: ToolRenderInput) => void,
-    expandedToolIds: Set<string> = new Set<string>()
+    expandedToolIds: Set<string> = new Set<string>(),
+    options: ChatAppToolStreamManagerOptions = {}
   ) {
     this.registry = registry
     this.onToolUpsert = onToolUpsert
     this.expandedToolIds = expandedToolIds
+    this.options = options
+    this.expandedGroupIds = options.expandedGroupIds ?? new Set<string>()
+    this.toolExpansionModes = options.toolExpansionModes ?? new Map<string, ToolExpansionMode>()
+    this.groupExpansionModes = options.groupExpansionModes ?? new Map<string, ToolExpansionMode>()
+    this.getFocusedBlockId = options.getFocusedBlockId
+    this.onExpansionChange = options.onExpansionChange
+    this.turnId = options.turnId
   }
 
   private getWrapperSlot(wrapper: BoxRenderable): RenderSlot<Renderable> {
@@ -100,6 +150,68 @@ export class ChatAppToolStreamManager {
       this.wrapperSlots.set(wrapper, slot)
     }
     return slot
+  }
+
+  private resolveLatestContext(fallbackCtx: ToolRenderContext): ToolRenderContext {
+    return this.options.getContext ? this.options.getContext() : fallbackCtx
+  }
+
+  private getToolOverride(toolId: string): ToolExpansionMode | undefined {
+    if (this.options.getToolExpansionMode) {
+      return this.options.getToolExpansionMode(toolId)
+    }
+    return this.toolExpansionModes.get(toolId) ?? (this.expandedToolIds.has(toolId) ? "expanded" : undefined)
+  }
+
+  private getGroupOverride(groupId: string): ToolExpansionMode | undefined {
+    if (this.options.getGroupExpansionMode) {
+      return this.options.getGroupExpansionMode(groupId)
+    }
+    return this.groupExpansionModes.get(groupId) ?? (this.expandedGroupIds.has(groupId) ? "expanded" : undefined)
+  }
+
+  private syncToolModeCache(toolId: string, mode: ToolExpansionMode): void {
+    if (mode === "collapsed") {
+      this.toolExpansionModes.delete(toolId)
+      this.expandedToolIds.delete(toolId)
+    } else if (mode === "preview") {
+      this.toolExpansionModes.set(toolId, "preview")
+      this.expandedToolIds.delete(toolId)
+    } else {
+      this.toolExpansionModes.set(toolId, "expanded")
+      this.expandedToolIds.add(toolId)
+    }
+  }
+
+  private syncGroupModeCache(groupId: string, mode: ToolExpansionMode): void {
+    if (mode === "collapsed") {
+      this.groupExpansionModes.delete(groupId)
+      this.expandedGroupIds.delete(groupId)
+    } else if (mode === "preview") {
+      this.groupExpansionModes.set(groupId, "preview")
+      this.expandedGroupIds.delete(groupId)
+    } else {
+      this.groupExpansionModes.set(groupId, "expanded")
+      this.expandedGroupIds.add(groupId)
+    }
+  }
+
+  private cycleToolMode(toolId: string): ToolExpansionMode {
+    const nextMode = this.options.cycleToolExpansionMode
+      ? this.options.cycleToolExpansionMode(toolId)
+      : nextToolExpansionMode(this.getToolOverride(toolId) ?? "collapsed")
+    this.syncToolModeCache(toolId, nextMode)
+    this.onExpansionChange?.()
+    return nextMode
+  }
+
+  private cycleGroupMode(groupId: string): ToolExpansionMode {
+    const nextMode = this.options.cycleGroupExpansionMode
+      ? this.options.cycleGroupExpansionMode(groupId)
+      : nextToolExpansionMode(this.getGroupOverride(groupId) ?? "collapsed")
+    this.syncGroupModeCache(groupId, nextMode)
+    this.onExpansionChange?.()
+    return nextMode
   }
 
   getRunningCount(): number {
@@ -117,6 +229,39 @@ export class ChatAppToolStreamManager {
   breakBurstGroup(): void {
     this.activeBurstGroup = undefined
     this.activeBurstWrapper = undefined
+  }
+
+  /**
+   * GB-08 O(1) in-place blink dot update: mutates only the active indicator handle
+   * foreground color on running tools and active burst groups — zero `RenderSlot`
+   * clears, zero `destroyRecursively()` calls, and zero subtree allocations.
+   */
+  updateBlinkingIndicators(
+    theme: PsionicThemeTokens,
+    blinkOn: boolean,
+    prefersReducedMotion: boolean
+  ): number {
+    const nextColor = resolveToolDotColor("running", theme, {
+      blinkOn,
+      prefersReducedMotion
+    })
+    let updated = 0
+    for (const groupEntry of this.groups) {
+      if (!groupEntry.group.isActive()) continue
+      if (groupEntry.indicatorHandle) {
+        groupEntry.indicatorHandle.setIndicatorColor(nextColor)
+        updated += 1
+      }
+    }
+    for (const entry of this.entries.values()) {
+      if (entry.burstGroup) continue
+      if (entry.input.state !== "running") continue
+      if (entry.indicatorHandle) {
+        entry.indicatorHandle.setIndicatorColor(nextColor)
+        updated += 1
+      }
+    }
+    return updated
   }
 
   startTool(
@@ -137,20 +282,40 @@ export class ChatAppToolStreamManager {
     const ctx = renderHooks?.getContext()
     if (isReadSearchBurstTool(params.name) && ctx && !ctx.verbose && renderHooks) {
       if (!this.activeBurstGroup || !this.activeBurstWrapper) {
-        this.burstSeq += 1
+        const groupId = makeDeterministicGroupId("burst", params.id, this.turnId)
         const wrapper = new BoxRenderable(renderHooks.renderer, { width: "100%", flexDirection: "column" })
         const group = new CollapsedReadSearchGroup({
-          id: `burst-${this.burstSeq}`,
+          id: groupId,
           registry: this.registry,
           onChange: () => {
-            this.paintBurstWrapper(renderHooks.renderer, wrapper, group, renderHooks.getContext())
-            renderHooks.onGroupChange()
+            if (!wrapper.isDestroyed) {
+              this.paintBurstWrapper(renderHooks.renderer, wrapper, group, renderHooks.getContext())
+              renderHooks.onGroupChange()
+            }
           }
         })
         this.activeBurstGroup = group
         this.activeBurstWrapper = wrapper
         this.groups.push({ group, wrapper })
         renderHooks.turnContent.add(wrapper)
+        this.options.onRegisterFocusableBlock?.({
+          blockId: groupId,
+          kind: "group",
+          wrapper,
+          toggle: () => {
+            const nextMode = this.cycleGroupMode(groupId)
+            if (!wrapper.isDestroyed) {
+              this.paintBurstWrapper(renderHooks.renderer, wrapper, group, this.resolveLatestContext(renderHooks.getContext()))
+              renderHooks.renderer.requestRender()
+            }
+            return nextMode
+          },
+          repaint: () => {
+            if (!wrapper.isDestroyed) {
+              this.paintBurstWrapper(renderHooks.renderer, wrapper, group, this.resolveLatestContext(renderHooks.getContext()))
+            }
+          }
+        })
       }
       this.activeBurstGroup.addCall(input)
       this.entries.set(params.id, { input, burstGroup: this.activeBurstGroup, wrapper: this.activeBurstWrapper })
@@ -162,12 +327,34 @@ export class ChatAppToolStreamManager {
     this.activeBurstGroup = undefined
     this.activeBurstWrapper = undefined
     let wrapper: BoxRenderable | undefined
+    let indicatorHandle: ToolIndicatorHandle | undefined
     if (renderHooks && ctx) {
       wrapper = new BoxRenderable(renderHooks.renderer, { width: "100%", flexDirection: "column" })
-      this.paintSingleWrapper(renderHooks.renderer, wrapper, input, ctx)
+      indicatorHandle = this.paintSingleWrapper(renderHooks.renderer, wrapper, input, ctx)
       renderHooks.turnContent.add(wrapper)
+      const mountedWrapper = wrapper
+      this.options.onRegisterFocusableBlock?.({
+        blockId: params.id,
+        kind: "tool",
+        wrapper: mountedWrapper,
+        toggle: () => {
+          const nextMode = this.cycleToolMode(params.id)
+          if (!mountedWrapper.isDestroyed) {
+            const latest = this.entries.get(params.id)?.input ?? input
+            this.paintSingleWrapper(renderHooks.renderer, mountedWrapper, latest, this.resolveLatestContext(renderHooks.getContext()))
+            renderHooks.renderer.requestRender()
+          }
+          return nextMode
+        },
+        repaint: () => {
+          if (!mountedWrapper.isDestroyed) {
+            const latest = this.entries.get(params.id)?.input ?? input
+            this.paintSingleWrapper(renderHooks.renderer, mountedWrapper, latest, this.resolveLatestContext(renderHooks.getContext()))
+          }
+        }
+      })
     }
-    this.entries.set(params.id, { input, bashBuffer, wrapper })
+    this.entries.set(params.id, { input, bashBuffer, wrapper, indicatorHandle })
     this.onToolUpsert?.(input)
     return input
   }
@@ -208,7 +395,7 @@ export class ChatAppToolStreamManager {
     if (entry.burstGroup) {
       entry.burstGroup.updateCall(params.id, entry.input)
     } else if (entry.wrapper && renderHooks) {
-      this.paintSingleWrapper(renderHooks.renderer, entry.wrapper, entry.input, renderHooks.getContext())
+      entry.indicatorHandle = this.paintSingleWrapper(renderHooks.renderer, entry.wrapper, entry.input, renderHooks.getContext())
     }
     this.onToolUpsert?.(entry.input)
     return entry.input
@@ -278,17 +465,39 @@ export class ChatAppToolStreamManager {
           this.paintBurstWrapper(renderHooks.renderer, existing.wrapper, existing.burstGroup, renderHooks.getContext())
         }
       } else if (existing.wrapper && renderHooks) {
-        this.paintSingleWrapper(renderHooks.renderer, existing.wrapper, updated, renderHooks.getContext())
+        existing.indicatorHandle = this.paintSingleWrapper(renderHooks.renderer, existing.wrapper, updated, renderHooks.getContext())
       }
     } else {
       this.orderedInputs.push(updated)
       let wrapper: BoxRenderable | undefined
+      let indicatorHandle: ToolIndicatorHandle | undefined
       if (renderHooks) {
         wrapper = new BoxRenderable(renderHooks.renderer, { width: "100%", flexDirection: "column" })
-        this.paintSingleWrapper(renderHooks.renderer, wrapper, updated, renderHooks.getContext())
+        indicatorHandle = this.paintSingleWrapper(renderHooks.renderer, wrapper, updated, renderHooks.getContext())
         renderHooks.turnContent.add(wrapper)
+        const mountedWrapper = wrapper
+        this.options.onRegisterFocusableBlock?.({
+          blockId: params.id,
+          kind: "tool",
+          wrapper: mountedWrapper,
+          toggle: () => {
+            const nextMode = this.cycleToolMode(params.id)
+            if (!mountedWrapper.isDestroyed) {
+              const latest = this.entries.get(params.id)?.input ?? updated
+              this.paintSingleWrapper(renderHooks.renderer, mountedWrapper, latest, this.resolveLatestContext(renderHooks.getContext()))
+              renderHooks.renderer.requestRender()
+            }
+            return nextMode
+          },
+          repaint: () => {
+            if (!mountedWrapper.isDestroyed) {
+              const latest = this.entries.get(params.id)?.input ?? updated
+              this.paintSingleWrapper(renderHooks.renderer, mountedWrapper, latest, this.resolveLatestContext(renderHooks.getContext()))
+            }
+          }
+        })
       }
-      this.entries.set(params.id, { input: updated, wrapper })
+      this.entries.set(params.id, { input: updated, wrapper, indicatorHandle })
     }
     this.onToolUpsert?.(updated)
     return updated
@@ -297,44 +506,102 @@ export class ChatAppToolStreamManager {
   rerenderAll(renderer: CliRenderer, ctx: ToolRenderContext): void {
     const renderedWrappers = new Set<BoxRenderable>()
     for (const { group, wrapper } of this.groups) {
-      this.paintBurstWrapper(renderer, wrapper, group, ctx)
+      if (!wrapper.isDestroyed) {
+        this.paintBurstWrapper(renderer, wrapper, group, ctx)
+      }
       renderedWrappers.add(wrapper)
     }
     for (const entry of this.entries.values()) {
       if (entry.wrapper && !entry.burstGroup && !renderedWrappers.has(entry.wrapper)) {
-        this.paintSingleWrapper(renderer, entry.wrapper, entry.input, ctx)
+        if (!entry.wrapper.isDestroyed) {
+          entry.indicatorHandle = this.paintSingleWrapper(renderer, entry.wrapper, entry.input, ctx)
+        }
         renderedWrappers.add(entry.wrapper)
       }
     }
   }
 
-  private paintSingleWrapper(renderer: CliRenderer, wrapper: BoxRenderable, input: ToolRenderInput, ctx: ToolRenderContext): void {
-    const isExpanded = this.expandedToolIds.has(input.id)
-    const effectiveCtx = isExpanded && !ctx.verbose ? { ...ctx, verbose: true } : ctx
+  private paintSingleWrapper(
+    renderer: CliRenderer,
+    wrapper: BoxRenderable,
+    input: ToolRenderInput,
+    ctx: ToolRenderContext
+  ): ToolIndicatorHandle | undefined {
+    const override = this.getToolOverride(input.id)
+    const effectiveMode: ToolExpansionMode = ctx.verbose ? "expanded" : (override ?? "collapsed")
+    const effectiveCtx: ToolRenderContext = {
+      ...ctx,
+      expansionMode: effectiveMode,
+      verbose: effectiveMode === "expanded"
+    }
+    const isFocused = this.getFocusedBlockId?.() === input.id
+    let indicatorHandle: ToolIndicatorHandle | undefined
     this.getWrapperSlot(wrapper).renderInto((c) => {
       const node = createToolCallRenderable(
         renderer,
         renderToolCall(input, effectiveCtx, this.registry),
         effectiveCtx.theme,
         {
-          isExpanded,
+          isExpanded: effectiveMode === "expanded",
+          expansionMode: effectiveMode,
+          isFocused,
+          suppressDecorativeBg: effectiveCtx.suppressDecorativeBg,
           onToggleExpand: () => {
-            if (this.expandedToolIds.has(input.id)) this.expandedToolIds.delete(input.id)
-            else this.expandedToolIds.add(input.id)
+            this.cycleToolMode(input.id)
             const latest = this.entries.get(input.id)?.input ?? input
-            this.paintSingleWrapper(renderer, wrapper, latest, ctx)
+            this.paintSingleWrapper(renderer, wrapper, latest, this.resolveLatestContext(ctx))
             renderer.requestRender()
           }
         }
       )
-      if (node) c.add(node)
+      if (node) {
+        indicatorHandle = node.indicatorHandle
+        c.add(node)
+      }
     })
+    const existing = this.entries.get(input.id)
+    if (existing) existing.indicatorHandle = indicatorHandle
+    return indicatorHandle
   }
 
-  private paintBurstWrapper(renderer: CliRenderer, wrapper: BoxRenderable, group: CollapsedReadSearchGroup, ctx: ToolRenderContext): void {
+  private paintBurstWrapper(
+    renderer: CliRenderer,
+    wrapper: BoxRenderable,
+    group: CollapsedReadSearchGroup,
+    ctx: ToolRenderContext
+  ): ToolIndicatorHandle | undefined {
+    const override = this.getGroupOverride(group.id)
+    const effectiveMode: ToolExpansionMode = ctx.verbose ? "expanded" : (override ?? "collapsed")
+    const effectiveCtx: ToolRenderContext = {
+      ...ctx,
+      expansionMode: effectiveMode,
+      verbose: effectiveMode === "expanded"
+    }
+    const isFocused = this.getFocusedBlockId?.() === group.id
+    let indicatorHandle: ToolIndicatorHandle | undefined
     this.getWrapperSlot(wrapper).renderInto((c) => {
-      c.add(createCollapsedReadSearchGroupRenderable(renderer, group, ctx))
+      const node = createCollapsedReadSearchGroupRenderable(
+        renderer,
+        group,
+        effectiveCtx,
+        {
+          expansionMode: effectiveMode,
+          isFocused,
+          suppressDecorativeBg: effectiveCtx.suppressDecorativeBg,
+          registry: this.registry,
+          onToggleExpand: () => {
+            this.cycleGroupMode(group.id)
+            this.paintBurstWrapper(renderer, wrapper, group, this.resolveLatestContext(ctx))
+            renderer.requestRender()
+          }
+        }
+      )
+      indicatorHandle = node.indicatorHandle
+      c.add(node)
     })
+    const groupEntry = this.groups.find((g) => g.group === group)
+    if (groupEntry) groupEntry.indicatorHandle = indicatorHandle
+    return indicatorHandle
   }
 
   dispose(): void {
@@ -348,6 +615,7 @@ export class ChatAppToolStreamManager {
 export type StaticTurnPreToolStep = LegacyStaticTurnPreToolStep
 
 export interface StaticTurnSnapshot {
+  readonly turnId?: string | undefined
   readonly reasoning: string
   readonly reasoningElapsedMs?: number | undefined
   readonly preToolSteps?: ReadonlyArray<StaticTurnPreToolStep> | undefined
@@ -542,6 +810,11 @@ export interface TranscriptController {
   readonly clearForNewSession: () => void
   readonly beginLiveTurn: (turnId: number, prompt?: string) => LiveTurnBlockHandle
   readonly setActiveTurnLiveTools: (mgr: ChatAppToolStreamManager | undefined) => void
+  readonly getFocusedBlockId: () => string | undefined
+  readonly focusNextToolBlock: () => string | undefined
+  readonly focusPrevToolBlock: () => string | undefined
+  readonly toggleFocusedToolBlock: () => ToolExpansionMode | undefined
+  readonly clearFocusedToolBlock: () => void
   readonly onThemeChanged: () => void
   readonly remountVisible: () => void
   readonly dispose: () => void
@@ -566,6 +839,16 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     (thinkingSyntaxStyle ??= createPsionicThinkingSyntaxStyle(renderer.nativeScene, deps.getTheme()))
   const thinkingBlocks: Array<ThinkingBlockHandle> = []
   const nodeThinkingBlocks = new WeakMap<Renderable, Array<ThinkingBlockHandle>>()
+
+  interface RegisteredFocusableBlock extends FocusableTranscriptBlockDescriptor {
+    readonly ownerNode: Renderable
+    readonly seq: number
+  }
+  const focusableBlocks: Array<RegisteredFocusableBlock> = []
+  const nodeFocusableBlocks = new WeakMap<Renderable, Array<RegisteredFocusableBlock>>()
+  let focusBlockSeq = 0
+  let isRemountingVisible = false
+
   let currentStickyPrompt = ""
   let unseenTranscriptCount = 0
   let isFollowingTranscriptBottom = true
@@ -575,6 +858,94 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
 
   const blinkController = new BlinkingIndicatorController({ prefersReducedMotion: deps.getReducedMotion() })
   const nextTranscriptItemId = (prefix: string): string => `${prefix}-${++transcriptItemSeq}`
+
+  const registerFocusableBlock = (
+    ownerNode: Renderable,
+    descriptor: FocusableTranscriptBlockDescriptor
+  ): void => {
+    const entry: RegisteredFocusableBlock = {
+      ...descriptor,
+      ownerNode,
+      seq: ++focusBlockSeq
+    }
+    const existingIdx = focusableBlocks.findIndex((b) => b.blockId === descriptor.blockId)
+    if (existingIdx !== -1) {
+      const prev = focusableBlocks[existingIdx]!
+      const prevOwned = nodeFocusableBlocks.get(prev.ownerNode)
+      if (prevOwned) {
+        const idx = prevOwned.indexOf(prev)
+        if (idx !== -1) prevOwned.splice(idx, 1)
+      }
+      focusableBlocks[existingIdx] = entry
+    } else {
+      focusableBlocks.push(entry)
+    }
+    const owned = nodeFocusableBlocks.get(ownerNode) ?? []
+    owned.push(entry)
+    nodeFocusableBlocks.set(ownerNode, owned)
+  }
+
+  const isFocusableBlockVisible = (b: RegisteredFocusableBlock): boolean =>
+    !b.ownerNode.isDestroyed && (!b.wrapper || (!b.wrapper.isDestroyed && b.wrapper.getChildren().length > 0))
+
+  const pruneDestroyedFocusableBlocks = (): void => {
+    for (let i = focusableBlocks.length - 1; i >= 0; i -= 1) {
+      const b = focusableBlocks[i]
+      if (!b || b.ownerNode.isDestroyed || b.wrapper?.isDestroyed) {
+        focusableBlocks.splice(i, 1)
+      }
+    }
+  }
+
+  const reconcileFocusedBlockId = (): void => {
+    pruneDestroyedFocusableBlocks()
+    const focusedId = sessionStore.getFocusedBlockId()
+    if (focusedId === undefined) return
+    const stillVisible = focusableBlocks.some(
+      (b) => b.blockId === focusedId && isFocusableBlockVisible(b)
+    )
+    if (!stillVisible) {
+      sessionStore.setFocusedBlockId(undefined)
+    }
+  }
+
+  const disposeNodeFocusableBlocks = (ownerNode: Renderable): void => {
+    const owned = nodeFocusableBlocks.get(ownerNode)
+    if (!owned || owned.length === 0) return
+    nodeFocusableBlocks.delete(ownerNode)
+    const ownedSet = new Set(owned)
+    for (let i = focusableBlocks.length - 1; i >= 0; i -= 1) {
+      const b = focusableBlocks[i]
+      if (!b || ownedSet.has(b) || b.ownerNode.isDestroyed) focusableBlocks.splice(i, 1)
+    }
+    if (!isRemountingVisible) {
+      reconcileFocusedBlockId()
+    }
+  }
+
+  const clearFocusableBlocks = (): void => {
+    focusableBlocks.length = 0
+    if (sessionStore.getFocusedBlockId() !== undefined) {
+      sessionStore.setFocusedBlockId(undefined)
+    }
+  }
+
+  const getOrderedVisibleFocusableBlocks = (): ReadonlyArray<RegisteredFocusableBlock> => {
+    pruneDestroyedFocusableBlocks()
+    const visible = focusableBlocks.filter(isFocusableBlockVisible)
+    if (visible.length <= 1) return visible
+    const scrollChildren = scrollBox.getChildren()
+    const ownerOrder = new Map<Renderable, number>()
+    for (let i = 0; i < scrollChildren.length; i += 1) {
+      ownerOrder.set(scrollChildren[i]!, i)
+    }
+    return visible.slice().sort((a, b) => {
+      const oa = ownerOrder.get(a.ownerNode) ?? Number.MAX_SAFE_INTEGER
+      const ob = ownerOrder.get(b.ownerNode) ?? Number.MAX_SAFE_INTEGER
+      if (oa !== ob) return oa - ob
+      return a.seq - b.seq
+    })
+  }
 
   const registerThinkingBlock = (ownerNode: Renderable, block: ThinkingBlockHandle): void => {
     thinkingBlocks.push(block)
@@ -633,6 +1004,7 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
       insertBefore: (node, anchor) => scrollBox.insertBefore(node, anchor),
       destroyNode: (node) => {
         disposeNodeThinkingBlocks(node)
+        disposeNodeFocusableBlocks(node)
         if (!node.isDestroyed) node.destroyRecursively()
       }
     },
@@ -657,16 +1029,133 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
   })
 
   const expandedToolIds = new Set<string>()
+  const expandedGroupIds = new Set<string>()
+  const toolExpansionModes = new Map<string, ToolExpansionMode>()
+  const groupExpansionModes = new Map<string, ToolExpansionMode>()
+
+  const syncToolCacheFromMode = (toolId: string, mode: ToolExpansionMode): void => {
+    if (mode === "collapsed") {
+      toolExpansionModes.delete(toolId)
+      expandedToolIds.delete(toolId)
+    } else if (mode === "preview") {
+      toolExpansionModes.set(toolId, "preview")
+      expandedToolIds.delete(toolId)
+    } else {
+      toolExpansionModes.set(toolId, "expanded")
+      expandedToolIds.add(toolId)
+    }
+  }
+
+  const syncGroupCacheFromMode = (groupId: string, mode: ToolExpansionMode): void => {
+    if (mode === "collapsed") {
+      groupExpansionModes.delete(groupId)
+      expandedGroupIds.delete(groupId)
+    } else if (mode === "preview") {
+      groupExpansionModes.set(groupId, "preview")
+      expandedGroupIds.delete(groupId)
+    } else {
+      groupExpansionModes.set(groupId, "expanded")
+      expandedGroupIds.add(groupId)
+    }
+  }
+
+  const resolveToolEffectiveMode = (toolId: string): ToolExpansionMode =>
+    verboseTranscript ? "expanded" : (sessionStore.getToolExpansionMode(toolId) ?? "collapsed")
+
+  const resolveGroupEffectiveMode = (groupId: string): ToolExpansionMode =>
+    verboseTranscript ? "expanded" : (sessionStore.getGroupExpansionMode(groupId) ?? "collapsed")
+
+  const cycleToolOverride = (toolId: string): ToolExpansionMode => {
+    const nextMode = sessionStore.cycleToolExpansionMode(toolId)
+    syncToolCacheFromMode(toolId, nextMode)
+    return nextMode
+  }
+
+  const cycleGroupOverride = (groupId: string): ToolExpansionMode => {
+    const nextMode = sessionStore.cycleGroupExpansionMode(groupId)
+    syncGroupCacheFromMode(groupId, nextMode)
+    return nextMode
+  }
+
+  const getFocusedBlockId = (): string | undefined => {
+    if (!isRemountingVisible) {
+      reconcileFocusedBlockId()
+    }
+    return sessionStore.getFocusedBlockId()
+  }
+
+  const runRemountVisible = (): void => {
+    isRemountingVisible = true
+    try {
+      transcriptWindow.remountVisible({ preserveScroll: true, includePinned: false })
+    } finally {
+      isRemountingVisible = false
+      pruneDestroyedThinkingBlocks()
+      reconcileFocusedBlockId()
+    }
+  }
+
+  const focusBlockAt = (direction: 1 | -1): string | undefined => {
+    const blocks = getOrderedVisibleFocusableBlocks()
+    const prevId = sessionStore.getFocusedBlockId()
+    const prevBlock = prevId !== undefined ? blocks.find((b) => b.blockId === prevId) : undefined
+    if (blocks.length === 0) {
+      if (prevId !== undefined) {
+        sessionStore.setFocusedBlockId(undefined)
+      }
+      return undefined
+    }
+    const prevIdx = prevBlock ? blocks.indexOf(prevBlock) : -1
+    const nextIdx =
+      prevIdx === -1
+        ? direction > 0 ? 0 : blocks.length - 1
+        : (prevIdx + direction + blocks.length) % blocks.length
+    const nextBlock = blocks[nextIdx]!
+    sessionStore.setFocusedBlockId(nextBlock.blockId)
+    if (prevBlock && prevBlock !== nextBlock) prevBlock.repaint()
+    nextBlock.repaint()
+    renderer.requestRender()
+    return nextBlock.blockId
+  }
+
+  const focusNextToolBlock = (): string | undefined => focusBlockAt(1)
+  const focusPrevToolBlock = (): string | undefined => focusBlockAt(-1)
+
+  const toggleFocusedToolBlock = (): ToolExpansionMode | undefined => {
+    const focusedId = getFocusedBlockId()
+    if (focusedId === undefined) return undefined
+    const blocks = getOrderedVisibleFocusableBlocks()
+    const block = blocks.find((b) => b.blockId === focusedId)
+    if (!block) return undefined
+    return block.toggle()
+  }
+
+  const clearFocusedToolBlock = (): void => {
+    const prevId = sessionStore.getFocusedBlockId()
+    if (prevId === undefined) return
+    const blocks = getOrderedVisibleFocusableBlocks()
+    const prevBlock = blocks.find((b) => b.blockId === prevId)
+    sessionStore.setFocusedBlockId(undefined)
+    prevBlock?.repaint()
+    renderer.requestRender()
+  }
+
   const buildToolRenderContext = (): ToolRenderContext => ({
     theme: deps.getTheme(), verbose: verboseTranscript, blinkOn: blinkController.isBlinkOn(),
     prefersReducedMotion: deps.getReducedMotion(), maxWidth: Math.max(40, (renderer.width || 100) - 4),
     cwd: deps.getSession()?.getCwd() ?? process.cwd(), enableLinks: true
   })
 
-  const unsubscribeBlink = blinkController.subscribe(() => {
+  const unsubscribeBlink = blinkController.subscribe((blinkOn) => {
     if (deps.isClosing() || !activeTurnLiveTools) return
-    activeTurnLiveTools.rerenderAll(renderer, buildToolRenderContext())
-    renderer.requestRender()
+    const updated = activeTurnLiveTools.updateBlinkingIndicators(
+      deps.getTheme(),
+      blinkOn,
+      deps.getReducedMotion()
+    )
+    if (updated > 0) {
+      renderer.requestRender()
+    }
   })
 
   const syncScrollOverlays = (): void => {
@@ -918,7 +1407,209 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     const theme = deps.getTheme()
     const turnBox = new BoxRenderable(renderer, { width: "100%", marginTop: 1, flexDirection: "column", gap: 1 })
     const toolCtx = buildToolRenderContext()
-    let burstSliceCounter = 0
+
+    const mountStaticSingleTool = (call: ToolRenderInput): void => {
+      const wrapper = new BoxRenderable(renderer, { width: "100%", flexDirection: "column" })
+      const slot = new RenderSlot<Renderable>(wrapper)
+      let hasVisibleNode = false
+      const paintStaticTool = (): void => {
+        if (wrapper.isDestroyed) return
+        const currentCtx = buildToolRenderContext()
+        const effectiveMode = resolveToolEffectiveMode(call.id)
+        const effectiveCtx: ToolRenderContext = {
+          ...currentCtx,
+          expansionMode: effectiveMode,
+          verbose: effectiveMode === "expanded"
+        }
+        const isFocused = sessionStore.getFocusedBlockId() === call.id
+        slot.renderInto((c) => {
+          const node = createToolCallRenderable(
+            renderer,
+            renderToolCall(call, effectiveCtx),
+            effectiveCtx.theme,
+            {
+              isExpanded: effectiveMode === "expanded",
+              expansionMode: effectiveMode,
+              isFocused,
+              suppressDecorativeBg: effectiveCtx.suppressDecorativeBg,
+              onToggleExpand: () => {
+                cycleToolOverride(call.id)
+                paintStaticTool()
+                renderer.requestRender()
+              }
+            }
+          )
+          if (node) {
+            hasVisibleNode = true
+            c.add(node)
+          }
+        })
+      }
+      paintStaticTool()
+      if (hasVisibleNode) {
+        turnBox.add(wrapper)
+        registerFocusableBlock(turnBox, {
+          blockId: call.id,
+          kind: "tool",
+          wrapper,
+          toggle: () => {
+            const nextMode = cycleToolOverride(call.id)
+            paintStaticTool()
+            renderer.requestRender()
+            return nextMode
+          },
+          repaint: paintStaticTool
+        })
+      } else {
+        wrapper.destroyRecursively()
+      }
+    }
+
+    const mountStaticCoalescedEdit = (group: CoalescedEditGroup): void => {
+      const wrapper = new BoxRenderable(renderer, { width: "100%", flexDirection: "column" })
+      const slot = new RenderSlot<Renderable>(wrapper)
+      const paintCoalesced = (): void => {
+        if (wrapper.isDestroyed) return
+        const currentCtx = buildToolRenderContext()
+        const effectiveMode = resolveGroupEffectiveMode(group.groupId)
+        const effectiveCtx: ToolRenderContext = {
+          ...currentCtx,
+          expansionMode: effectiveMode,
+          verbose: effectiveMode === "expanded"
+        }
+        const isFocused = sessionStore.getFocusedBlockId() === group.groupId
+        slot.renderInto((c) => {
+          const plan = renderCoalescedEditGroup(group, effectiveCtx)
+          const node = createToolCallRenderable(
+            renderer,
+            plan,
+            effectiveCtx.theme,
+            {
+              isExpanded: effectiveMode === "expanded",
+              expansionMode: effectiveMode,
+              isFocused,
+              suppressDecorativeBg: effectiveCtx.suppressDecorativeBg,
+              onToggleExpand: () => {
+                cycleGroupOverride(group.groupId)
+                paintCoalesced()
+                renderer.requestRender()
+              }
+            }
+          )
+          if (node) c.add(node)
+        })
+      }
+      paintCoalesced()
+      turnBox.add(wrapper)
+      registerFocusableBlock(turnBox, {
+        blockId: group.groupId,
+        kind: "group",
+        wrapper,
+        toggle: () => {
+          const nextMode = cycleGroupOverride(group.groupId)
+          paintCoalesced()
+          renderer.requestRender()
+          return nextMode
+        },
+        repaint: paintCoalesced
+      })
+    }
+
+    const mountStaticReadSearchBurst = (groupId: string, calls: ReadonlyArray<ToolRenderInput>): void => {
+      const wrapper = new BoxRenderable(renderer, { width: "100%", flexDirection: "column" })
+      const slot = new RenderSlot<Renderable>(wrapper)
+      const paintBurst = (): void => {
+        if (wrapper.isDestroyed) return
+        const currentCtx = buildToolRenderContext()
+        const effectiveMode = resolveGroupEffectiveMode(groupId)
+        const effectiveCtx: ToolRenderContext = {
+          ...currentCtx,
+          expansionMode: effectiveMode,
+          verbose: effectiveMode === "expanded"
+        }
+        const isFocused = sessionStore.getFocusedBlockId() === groupId
+        const group = new CollapsedReadSearchGroup({ id: groupId })
+        for (const call of calls) group.addCall(call)
+        try {
+          slot.renderInto((c) => {
+            c.add(
+              createCollapsedReadSearchGroupRenderable(renderer, group, effectiveCtx, {
+                expansionMode: effectiveMode,
+                isFocused,
+                suppressDecorativeBg: effectiveCtx.suppressDecorativeBg,
+                onToggleExpand: () => {
+                  cycleGroupOverride(groupId)
+                  paintBurst()
+                  renderer.requestRender()
+                }
+              })
+            )
+          })
+        } finally {
+          group.dispose()
+        }
+      }
+      paintBurst()
+      turnBox.add(wrapper)
+      registerFocusableBlock(turnBox, {
+        blockId: groupId,
+        kind: "group",
+        wrapper,
+        toggle: () => {
+          const nextMode = cycleGroupOverride(groupId)
+          paintBurst()
+          renderer.requestRender()
+          return nextMode
+        },
+        repaint: paintBurst
+      })
+    }
+
+    const mountStaticSettledRun = (
+      segment: Extract<SettledToolSegment, { readonly kind: "settled-run" }>
+    ): void => {
+      const wrapper = new BoxRenderable(renderer, { width: "100%", flexDirection: "column" })
+      const slot = new RenderSlot<Renderable>(wrapper)
+      const paintSettledRun = (): void => {
+        if (wrapper.isDestroyed) return
+        const currentCtx = buildToolRenderContext()
+        const effectiveMode = resolveGroupEffectiveMode(segment.groupId)
+        const effectiveCtx: ToolRenderContext = {
+          ...currentCtx,
+          expansionMode: effectiveMode,
+          verbose: effectiveMode === "expanded"
+        }
+        const isFocused = sessionStore.getFocusedBlockId() === segment.groupId
+        slot.renderInto((c) => {
+          c.add(
+            createSettledToolRunRenderable(renderer, segment, effectiveCtx, {
+              expansionMode: effectiveMode,
+              isFocused,
+              suppressDecorativeBg: effectiveCtx.suppressDecorativeBg,
+              onToggleExpand: () => {
+                cycleGroupOverride(segment.groupId)
+                paintSettledRun()
+                renderer.requestRender()
+              }
+            })
+          )
+        })
+      }
+      paintSettledRun()
+      turnBox.add(wrapper)
+      registerFocusableBlock(turnBox, {
+        blockId: segment.groupId,
+        kind: "group",
+        wrapper,
+        toggle: () => {
+          const nextMode = cycleGroupOverride(segment.groupId)
+          paintSettledRun()
+          renderer.requestRender()
+          return nextMode
+        },
+        repaint: paintSettledRun
+      })
+    }
 
     for (const seg of planStaticTurnSegments(turn, { showThinking })) {
       if (seg.kind === "compaction-before" || seg.kind === "compaction-after") {
@@ -931,45 +1622,42 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
         registerThinkingBlock(turnBox, block)
         turnBox.add(block.box)
       } else if (seg.kind === "tools") {
-        burstSliceCounter += 1
-        const toolSegments =
-          verboseTranscript || !deps.getCollapsedReadGroups()
-            ? seg.calls.map((call) => ({ kind: "single" as const, call }))
-            : partitionToolCallsWithBursts(seg.calls)
-        for (const tSeg of toolSegments) {
-          if (tSeg.kind === "read-search-burst") {
-            const group = new CollapsedReadSearchGroup({ id: `static-burst-${burstSliceCounter}-${tSeg.calls[0]?.id ?? "0"}` })
-            for (const call of tSeg.calls) group.addCall(call)
-            turnBox.add(createCollapsedReadSearchGroupRenderable(renderer, group, toolCtx))
-            group.dispose()
-          } else {
-            const call = tSeg.call
-            const wrapper = new BoxRenderable(renderer, { width: "100%", flexDirection: "column" })
-            const slot = new RenderSlot<Renderable>(wrapper)
-            const paintStaticTool = (): void => {
-              const isExpanded = expandedToolIds.has(call.id)
-              const effectiveCtx = isExpanded && !toolCtx.verbose ? { ...toolCtx, verbose: true } : toolCtx
-              slot.renderInto((c) => {
-                const node = createToolCallRenderable(
-                  renderer,
-                  renderToolCall(call, effectiveCtx),
-                  theme,
-                  {
-                    isExpanded,
-                    onToggleExpand: () => {
-                      if (expandedToolIds.has(call.id)) expandedToolIds.delete(call.id)
-                      else expandedToolIds.add(call.id)
-                      paintStaticTool()
-                      renderer.requestRender()
-                    }
-                  }
-                )
-                if (node) c.add(node)
-              })
-            }
-            paintStaticTool()
-            turnBox.add(wrapper)
+        if (verboseTranscript) {
+          for (const call of seg.calls) {
+            mountStaticSingleTool(call)
           }
+        } else {
+          const coalescedItems = coalesceAdjacentFileEdits(seg.calls, toolCtx.cwd, turn.turnId)
+          let pendingSlice: Array<ToolRenderInput> = []
+          const flushSlice = (): void => {
+            if (pendingSlice.length === 0) return
+            const slice = pendingSlice
+            pendingSlice = []
+            if (deps.getCollapsedReadGroups()) {
+              for (const tSeg of partitionSettledToolRuns(slice, { turnId: turn.turnId })) {
+                if (tSeg.kind === "read-search-burst") {
+                  mountStaticReadSearchBurst(tSeg.groupId, tSeg.calls)
+                } else if (tSeg.kind === "settled-run") {
+                  mountStaticSettledRun(tSeg)
+                } else {
+                  mountStaticSingleTool(tSeg.call)
+                }
+              }
+            } else {
+              for (const call of slice) {
+                mountStaticSingleTool(call)
+              }
+            }
+          }
+          for (const item of coalescedItems) {
+            if (item.kind === "coalesced-edit") {
+              flushSlice()
+              mountStaticCoalescedEdit(item.group)
+            } else {
+              pendingSlice.push(item.call)
+            }
+          }
+          flushSlice()
         }
       } else if (seg.kind === "prose") {
         turnBox.add(createMarkdownBlockNode(seg.content))
@@ -986,6 +1674,7 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
 
   const buildTurnBoxFromRecord = (record: TurnRecord): BoxRenderable =>
     buildStaticTurnBox({
+      turnId: record.turnId,
       parts: record.parts,
       reasoning: "",
       tools: [],
@@ -1023,6 +1712,11 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
   const clearForNewSession = (): void => {
     deps.onResetSubagentView()
     disposeThinkingBlocks()
+    clearFocusableBlocks()
+    expandedToolIds.clear()
+    expandedGroupIds.clear()
+    toolExpansionModes.clear()
+    groupExpansionModes.clear()
     sessionStore.clearTurns()
     transcriptWindow.clear()
     currentStickyPrompt = ""
@@ -1070,9 +1764,26 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
 
     const turnItemId = nextTranscriptItemId(`turn-${turnId}`)
     sessionStore.beginTurn({ turnId: turnItemId, turnNumber: turnId, prompt })
-    const liveToolManager = new ChatAppToolStreamManager(defaultToolRendererRegistry, (call) => {
-      sessionStore.upsertToolPart(turnItemId, call)
-    }, expandedToolIds)
+    const liveToolManager = new ChatAppToolStreamManager(
+      defaultToolRendererRegistry,
+      (call) => {
+        sessionStore.upsertToolPart(turnItemId, call)
+      },
+      expandedToolIds,
+      {
+        expandedGroupIds,
+        toolExpansionModes,
+        groupExpansionModes,
+        getFocusedBlockId,
+        turnId: turnItemId,
+        getContext: buildToolRenderContext,
+        getToolExpansionMode: (toolId) => sessionStore.getToolExpansionMode(toolId),
+        getGroupExpansionMode: (groupId) => sessionStore.getGroupExpansionMode(groupId),
+        cycleToolExpansionMode: cycleToolOverride,
+        cycleGroupExpansionMode: cycleGroupOverride,
+        onRegisterFocusableBlock: (block) => registerFocusableBlock(turnBox, block)
+      }
+    )
     activeTurnLiveTools = liveToolManager
     const preToolSteps: Array<StaticTurnPreToolStep> = []
     let currentRoundReasoningElapsedMs: number | undefined
@@ -1087,6 +1798,7 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
         const stored = sessionStore.getTurn(turnItemId)
         if (stored && stored.parts.length > 0) return buildTurnBoxFromRecord(stored)
         return buildStaticTurnBox({
+          turnId: turnItemId,
           reasoning: finalizedReasoningSnapshot, reasoningElapsedMs: finalizedReasoningElapsedMs,
           preToolSteps: preToolSteps.length > 0 ? [...preToolSteps] : undefined,
           tools: liveToolManager.getCompletedInputs(), reply: turnFinalText, metrics: finalizedMetricsSnapshot
@@ -1287,7 +1999,7 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
             : Math.max(3, (snapshot.preToolSteps?.length ?? 0) * 3 + snapshot.tools.length * 2 + snapshot.reply.split("\n").length)
         })
         deps.emitToScrollbackIfSplitFooter(() =>
-          completed ? buildTurnBoxFromRecord(completed) : buildStaticTurnBox(snapshot)
+          completed ? buildTurnBoxFromRecord(completed) : buildStaticTurnBox({ ...snapshot, turnId: turnItemId })
         )
       },
       interruptTurnItem: (cancelledText) => {
@@ -1321,15 +2033,13 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
       verboseTranscript = next
       sessionStore.setVerbose(next)
       if (activeTurnLiveTools) activeTurnLiveTools.rerenderAll(renderer, buildToolRenderContext())
-      transcriptWindow.remountVisible({ preserveScroll: true, includePinned: false })
-      pruneDestroyedThinkingBlocks()
+      runRemountVisible()
     },
     toggleVerboseTranscript: () => {
       verboseTranscript = !verboseTranscript
       sessionStore.setVerbose(verboseTranscript)
       if (activeTurnLiveTools) activeTurnLiveTools.rerenderAll(renderer, buildToolRenderContext())
-      transcriptWindow.remountVisible({ preserveScroll: true, includePinned: false })
-      pruneDestroyedThinkingBlocks()
+      runRemountVisible()
       for (const block of thinkingBlocks) {
         if (block.isOpen() !== verboseTranscript) block.setOpen(verboseTranscript, true)
       }
@@ -1342,8 +2052,7 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
       sessionStore.setShowThinking(next)
       pruneDestroyedThinkingBlocks()
       if (remount) {
-        transcriptWindow.remountVisible({ preserveScroll: true, includePinned: false })
-        pruneDestroyedThinkingBlocks()
+        runRemountVisible()
       } else {
         for (const block of thinkingBlocks) block.setOpen(showThinking, true)
       }
@@ -1354,17 +2063,17 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     appendUserMessage, appendDiffBlock, createTBenchProgressCallbacks, buildStaticTurnBox,
     replayRestoredSession, rebuildTranscriptFromSession, clearForNewSession, beginLiveTurn,
     setActiveTurnLiveTools: (mgr) => { activeTurnLiveTools = mgr },
+    getFocusedBlockId, focusNextToolBlock, focusPrevToolBlock, toggleFocusedToolBlock, clearFocusedToolBlock,
     onThemeChanged: () => {
       const theme = deps.getTheme()
       syntaxStyle = createPsionicSyntaxStyle(renderer.nativeScene, theme)
       thinkingSyntaxStyle = createPsionicThinkingSyntaxStyle(renderer.nativeScene, theme)
       syncScrollOverlays()
-      transcriptWindow.remountVisible({ preserveScroll: true, includePinned: false })
+      runRemountVisible()
       if (activeTurnLiveTools) activeTurnLiveTools.rerenderAll(renderer, buildToolRenderContext())
     },
     remountVisible: () => {
-      transcriptWindow.remountVisible({ preserveScroll: true, includePinned: false })
-      pruneDestroyedThinkingBlocks()
+      runRemountVisible()
     },
     dispose: () => {
       unsubscribeBlink()
@@ -1374,6 +2083,7 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
       activeFlushScheduler?.dispose()
       activeFlushScheduler = undefined
       disposeThinkingBlocks()
+      clearFocusableBlocks()
       transcriptWindow.clear()
     }
   }

@@ -21,6 +21,7 @@ import {
 } from "../../chat/transcript.ts"
 import { makeToolCallId } from "../../contracts/ids.ts"
 import { prepareMarkdownForDisplay } from "../markdown.ts"
+import { nextToolExpansionMode, type ToolExpansionMode } from "../renderers/renderShared.ts"
 import type { ToolRenderInput } from "../toolRenderers.ts"
 
 export type TurnPart =
@@ -72,6 +73,9 @@ export interface TuiSessionState {
   readonly showThinking: boolean
   readonly activeTurnId: string | undefined
   readonly turns: ReadonlyArray<TurnRecord>
+  readonly toolExpansionOverrides: Readonly<Record<string, ToolExpansionMode>>
+  readonly groupExpansionOverrides: Readonly<Record<string, ToolExpansionMode>>
+  readonly focusedBlockId: string | undefined
 }
 
 export interface LegacyStaticTurnPreToolStep {
@@ -514,6 +518,14 @@ export interface TuiSessionStore {
   setSessionId(sessionId: string | undefined): TuiSessionState
   setVerbose(verbose: boolean): TuiSessionState
   setShowThinking(showThinking: boolean): TuiSessionState
+  getToolExpansionMode(toolId: string): ToolExpansionMode | undefined
+  setToolExpansionMode(toolId: string, mode: ToolExpansionMode | undefined): TuiSessionState
+  cycleToolExpansionMode(toolId: string): ToolExpansionMode
+  getGroupExpansionMode(groupId: string): ToolExpansionMode | undefined
+  setGroupExpansionMode(groupId: string, mode: ToolExpansionMode | undefined): TuiSessionState
+  cycleGroupExpansionMode(groupId: string): ToolExpansionMode
+  getFocusedBlockId(): string | undefined
+  setFocusedBlockId(blockId: string | undefined): TuiSessionState
   beginTurn(params: {
     readonly turnId: string
     readonly turnNumber: number
@@ -554,8 +566,26 @@ function buildInitialState(options: CreateTuiSessionStoreOptions = {}): TuiSessi
     verbose: Boolean(options.verbose),
     showThinking: options.showThinking !== false,
     activeTurnId: undefined,
-    turns: []
+    turns: [],
+    toolExpansionOverrides: {},
+    groupExpansionOverrides: {},
+    focusedBlockId: undefined
   }
+}
+
+function setExpansionOverrideRecord(
+  current: Readonly<Record<string, ToolExpansionMode>>,
+  id: string,
+  mode: ToolExpansionMode | undefined
+): Readonly<Record<string, ToolExpansionMode>> {
+  if (mode === undefined) {
+    if (!(id in current)) return current
+    const next: Record<string, ToolExpansionMode> = { ...current }
+    delete next[id]
+    return next
+  }
+  if (current[id] === mode) return current
+  return { ...current, [id]: mode }
 }
 
 function updateTurnById(
@@ -640,6 +670,44 @@ function bindTuiSessionStore(
     setVerbose: (verbose) => update((s) => (s.verbose === verbose ? s : { ...s, verbose })),
     setShowThinking: (showThinking) =>
       update((s) => (s.showThinking === showThinking ? s : { ...s, showThinking })),
+    getToolExpansionMode: (toolId) => SubscriptionRef.getUnsafe(ref).toolExpansionOverrides[toolId],
+    setToolExpansionMode: (toolId, mode) =>
+      update((s) => {
+        const next = setExpansionOverrideRecord(s.toolExpansionOverrides, toolId, mode)
+        return next === s.toolExpansionOverrides ? s : { ...s, toolExpansionOverrides: next }
+      }),
+    cycleToolExpansionMode: (toolId) => {
+      let nextMode: ToolExpansionMode = "preview"
+      update((s) => {
+        const current = s.toolExpansionOverrides[toolId] ?? "collapsed"
+        nextMode = nextToolExpansionMode(current)
+        const stored: ToolExpansionMode | undefined = nextMode === "collapsed" ? undefined : nextMode
+        const next = setExpansionOverrideRecord(s.toolExpansionOverrides, toolId, stored)
+        return next === s.toolExpansionOverrides ? s : { ...s, toolExpansionOverrides: next }
+      })
+      return nextMode
+    },
+    getGroupExpansionMode: (groupId) =>
+      SubscriptionRef.getUnsafe(ref).groupExpansionOverrides[groupId],
+    setGroupExpansionMode: (groupId, mode) =>
+      update((s) => {
+        const next = setExpansionOverrideRecord(s.groupExpansionOverrides, groupId, mode)
+        return next === s.groupExpansionOverrides ? s : { ...s, groupExpansionOverrides: next }
+      }),
+    cycleGroupExpansionMode: (groupId) => {
+      let nextMode: ToolExpansionMode = "preview"
+      update((s) => {
+        const current = s.groupExpansionOverrides[groupId] ?? "collapsed"
+        nextMode = nextToolExpansionMode(current)
+        const stored: ToolExpansionMode | undefined = nextMode === "collapsed" ? undefined : nextMode
+        const next = setExpansionOverrideRecord(s.groupExpansionOverrides, groupId, stored)
+        return next === s.groupExpansionOverrides ? s : { ...s, groupExpansionOverrides: next }
+      })
+      return nextMode
+    },
+    getFocusedBlockId: () => SubscriptionRef.getUnsafe(ref).focusedBlockId,
+    setFocusedBlockId: (blockId) =>
+      update((s) => (s.focusedBlockId === blockId ? s : { ...s, focusedBlockId: blockId })),
 
     beginTurn: ({ turnId, turnNumber, prompt }) => {
       const created: TurnRecord = {
@@ -1005,15 +1073,36 @@ function bindTuiSessionStore(
     },
 
     removeTurn: (turnId) => {
-      update((s) => ({
-        ...s,
-        activeTurnId: s.activeTurnId === turnId ? undefined : s.activeTurnId,
-        turns: s.turns.filter((t) => t.turnId !== turnId)
-      }))
+      update((s) => {
+        const removed = s.turns.find((t) => t.turnId === turnId)
+        const removedToolIds = new Set<string>()
+        if (removed) {
+          for (const part of removed.parts) {
+            if (part.kind === "tool") removedToolIds.add(part.id)
+          }
+        }
+        const nextFocused =
+          s.focusedBlockId !== undefined && removedToolIds.has(s.focusedBlockId)
+            ? undefined
+            : s.focusedBlockId
+        return {
+          ...s,
+          activeTurnId: s.activeTurnId === turnId ? undefined : s.activeTurnId,
+          turns: s.turns.filter((t) => t.turnId !== turnId),
+          focusedBlockId: nextFocused
+        }
+      })
     },
 
     clearTurns: () => {
-      update((s) => ({ ...s, activeTurnId: undefined, turns: [] }))
+      update((s) => ({
+        ...s,
+        activeTurnId: undefined,
+        turns: [],
+        toolExpansionOverrides: {},
+        groupExpansionOverrides: {},
+        focusedBlockId: undefined
+      }))
     },
 
     replaceTurns: (turns, sessionId) => {
@@ -1021,7 +1110,10 @@ function bindTuiSessionStore(
         ...s,
         ...(sessionId !== undefined ? { sessionId } : {}),
         activeTurnId: undefined,
-        turns: [...turns]
+        turns: [...turns],
+        toolExpansionOverrides: {},
+        groupExpansionOverrides: {},
+        focusedBlockId: undefined
       }))
     },
 
@@ -1031,7 +1123,10 @@ function bindTuiSessionStore(
         ...s,
         sessionId: loaded.summary.sessionId,
         activeTurnId: undefined,
-        turns: [...records]
+        turns: [...records],
+        toolExpansionOverrides: {},
+        groupExpansionOverrides: {},
+        focusedBlockId: undefined
       }))
       return records
     },
@@ -1041,7 +1136,10 @@ function bindTuiSessionStore(
       update((s) => ({
         ...s,
         activeTurnId: undefined,
-        turns: [...records]
+        turns: [...records],
+        toolExpansionOverrides: {},
+        groupExpansionOverrides: {},
+        focusedBlockId: undefined
       }))
       return records
     }

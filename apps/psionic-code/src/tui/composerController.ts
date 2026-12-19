@@ -314,6 +314,11 @@ export interface ComposerControllerDeps {
   readonly openTranscriptSearch: (initialQuery?: string) => void
   readonly openRewindModal: () => void
   readonly toggleVerboseTranscript: () => boolean
+  readonly getFocusedTranscriptBlockId?: (() => string | undefined) | undefined
+  readonly focusNextTranscriptBlock?: (() => string | undefined) | undefined
+  readonly focusPrevTranscriptBlock?: (() => string | undefined) | undefined
+  readonly toggleFocusedTranscriptBlock?: (() => unknown) | undefined
+  readonly clearFocusedTranscriptBlock?: (() => void) | undefined
   readonly checkTranscriptScrollVirtualization: () => void
   readonly jumpTranscriptToBottom: () => void
   readonly clearLastAutoCopiedSelection: () => void
@@ -412,6 +417,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
   }
 
   const modeCleanups = [
+    keymapDispatcher.mode.push("transcript", () => deps.getFocusedTranscriptBlockId?.() !== undefined),
     keymapDispatcher.mode.push("subagent", () => deps.getPanelSelectedIndex() !== undefined),
     keymapDispatcher.mode.push("approval", () => {
       const aq = deps.getApprovalQueue()
@@ -702,6 +708,10 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
       renderer.requestRender()
       return
     }
+    if (deps.getFocusedTranscriptBlockId?.() !== undefined) {
+      deps.clearFocusedTranscriptBlock?.()
+      input.focus()
+    }
     if (deps.getPanelSelectedIndex() !== undefined) {
       deps.setPanelSelectedIndex(undefined); deps.refreshAgentPanel(); input.focus()
     }
@@ -901,7 +911,11 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
       deps.updateChrome(); return true
     }
     if (command === "global.toggleThinking") {
+      const hadTranscriptFocus = deps.getFocusedTranscriptBlockId?.() !== undefined
       const verbose = deps.toggleVerboseTranscript()
+      if (hadTranscriptFocus && deps.getFocusedTranscriptBlockId?.() === undefined) {
+        input.focus()
+      }
       deps.pushToast({
         key: "verbose-toggle", tier: "info", dedupeMode: "replace",
         message: verbose ? "Verbose transcript ON (Ctrl+O to collapse)" : "Compact transcript mode (Ctrl+O to expand)"
@@ -935,6 +949,40 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
       renderer.requestRender(); return true
     }
     if (command === "transcript.jumpBottom") { deps.jumpTranscriptToBottom(); return true }
+    if (command === "transcript.focusNextBlock") {
+      const blockId = deps.focusNextTranscriptBlock?.()
+      if (blockId !== undefined) {
+        closeAutocomplete()
+        input.blur()
+        renderer.requestRender()
+        return true
+      }
+      return false
+    }
+    if (command === "transcript.focusPrevBlock") {
+      const blockId = deps.focusPrevTranscriptBlock?.()
+      if (blockId !== undefined) {
+        closeAutocomplete()
+        input.blur()
+        renderer.requestRender()
+        return true
+      }
+      return false
+    }
+    if (command === "transcript.toggleFocusedBlock") {
+      const nextMode = deps.toggleFocusedTranscriptBlock?.()
+      if (nextMode !== undefined) {
+        renderer.requestRender()
+        return true
+      }
+      return false
+    }
+    if (command === "transcript.exitFocus") {
+      deps.clearFocusedTranscriptBlock?.()
+      input.focus()
+      renderer.requestRender()
+      return true
+    }
     if (command === "global.transcriptSearch") { deps.openTranscriptSearch(""); return true }
     if (command === "global.openModelPicker") { if (!deps.getWave3Modals().openModal("model")) deps.openModelPicker(); return true }
     if (command === "global.openThemePicker") { deps.openThemePicker(); return true }
@@ -1008,7 +1056,9 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
       if (!deps.modalCoordinator.isOpen()) {
         deps.syncActiveViewport()
         if (!renderer.currentFocusedRenderable || renderer.currentFocusedRenderable.isDestroyed) {
-          input.focus()
+          if (deps.getFocusedTranscriptBlockId?.() === undefined) {
+            input.focus()
+          }
         }
       }
       renderer.requestRender()
@@ -1283,6 +1333,10 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
       ctx.consume()
       deps.dispatchActivePickerKey(keyEventToPickerInput(key))
       return
+    }
+    if (deps.getFocusedTranscriptBlockId?.() !== undefined) {
+      deps.clearFocusedTranscriptBlock?.()
+      input.focus()
     }
     if (deps.getPanelSelectedIndex() !== undefined) {
       if (!key.ctrl && !key.meta && key.sequence && key.sequence.length === 1 && key.sequence >= " ") {

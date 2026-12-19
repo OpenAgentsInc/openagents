@@ -1,10 +1,21 @@
 /**
  * Layer 7 — Per-Tool Renderer Registry, Live Streaming Bash Tail,
- * CollapsedReadSearchGroup (700ms debounce), Blinking Active `●` Indicator,
- * Semantic Outcome Badges, and OpenTUI Renderable Builders.
+ * CollapsedReadSearchGroup (700ms debounce, VerbGroup preview, settled-run collapsing),
+ * Blinking Active `●` Indicator (O(1) handles), Semantic Outcome Badges,
+ * Safe ANSI SGR Parser, Multi-Edit Coalescing, and OpenTUI Renderable Builders.
  *
  * Thin barrel re-exporting all public symbols from `./renderers/*`.
  */
+export {
+  ansiSpansToStyledText,
+  hasAnsiEscape,
+  parseAnsiSgrSpans,
+  parseAnsiSgrToStyledText,
+  stripUnsafeAnsi,
+  type AnsiStyledSpan,
+  type ParseAnsiSgrOptions
+} from "./renderers/ansiSgr.ts"
+
 export {
   ACTIVE_INDICATOR_BLINK_MS,
   BlinkingIndicatorController,
@@ -24,9 +35,11 @@ export {
   formatProgressBar,
   formatTruncationHint,
   getFriendlyToolName,
+  nextToolExpansionMode,
   normalizeToolName,
   parseToolArgsObject,
   resolveBadgeColor,
+  resolveEffectiveExpansionMode,
   resolveEffectiveVisualState,
   resolveToneColor,
   resolveToolDotColor,
@@ -35,6 +48,7 @@ export {
   type AgentNestedToolEntry,
   type AskUserQuestionAnswerItem,
   type AskUserQuestionRenderInfo,
+  type BackgroundTier,
   type BashTailLine,
   type BashTailStats,
   type BlinkingIndicatorOptions,
@@ -42,14 +56,20 @@ export {
   type McpToolRenderInfo,
   type ReadToolRenderInfo,
   type ToolBadgeTone,
+  type ToolCallBoxRenderable,
+  type ToolCodePreviewBlock,
+  type ToolExpansionMode,
+  type ToolIndicatorHandle,
   type ToolOutcomeStatus,
   type ToolRenderContext,
   type ToolRenderInput,
   type ToolRenderLine,
   type ToolRenderPlan,
   type ToolRenderTone,
+  type ToolRenderableHandle,
   type ToolRendererFn,
   type ToolStatusBadge,
+  type ToolStyledSpan,
   type ToolVisualState,
   type WebFetchRenderInfo,
   type WebSearchRenderInfo,
@@ -58,15 +78,21 @@ export {
 
 export {
   BashTailBuffer,
+  formatBashHeaderDisplay,
   renderBashTool,
-  renderSearchTool
+  renderSearchTool,
+  stripLeadingRunWord
 } from "./renderers/shellRenderers.ts"
 
 export {
+  coalesceAdjacentFileEdits,
+  renderCoalescedEditGroup,
   renderEditTool,
   renderNotebookTool,
   renderReadTool,
-  renderWriteTool
+  renderWriteTool,
+  type CoalescedEditGroup,
+  type CoalescedToolItem
 } from "./renderers/fileDiffRenderers.ts"
 
 export {
@@ -90,6 +116,7 @@ export {
 } from "./renderers/webAndMcpRenderers.ts"
 
 export {
+  MAX_CACHED_KEYS_PER_INPUT,
   ToolRendererRegistry,
   createDefaultToolRendererRegistry,
   defaultToolRendererRegistry,
@@ -100,12 +127,24 @@ export {
 export {
   CollapsedReadSearchGroup,
   createCollapsedReadSearchGroupRenderable,
+  createCollapsedReadSearchGroupRenderableHandle,
+  createSettledToolRunRenderable,
   createToolCallRenderable,
+  createToolCallRenderableHandle,
   getReadSearchBurstCategory,
+  isCollapsibleSettledTool,
   isReadSearchBurstTool,
+  makeDeterministicGroupId,
+  partitionSettledToolRuns,
   partitionToolCallsWithBursts,
   type CollapsedReadSearchGroupOptions,
   type CollapsedReadSearchRenderPlan,
+  type CreateGroupRenderableOptions,
+  type CreateToolCallRenderableOptions,
   type PartitionedToolSegment,
-  type ReadSearchBurstCategory
+  type ReadSearchBurstCategory,
+  type SettledToolRunCounts,
+  type SettledToolSegment,
+  type VerbGroupItem,
+  type VerbGroupSection
 } from "./renderers/burstAndRenderables.ts"

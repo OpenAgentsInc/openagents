@@ -46,7 +46,15 @@ import {
   type OpenTuiScreenMode
 } from "../terminalProtocol.ts"
 import type { PsionicThemeTokens } from "../theme.ts"
-import type { ToolRenderContext, ToolRenderInput } from "../toolRenderers.ts"
+import {
+  CollapsedReadSearchGroup,
+  createCollapsedReadSearchGroupRenderable,
+  createToolCallRenderable,
+  isReadSearchBurstTool,
+  renderToolCall,
+  type ToolRenderContext,
+  type ToolRenderInput
+} from "../toolRenderers.ts"
 import {
   planStaticTurnSegments,
   reconstructTurnsFromChatHistory,
@@ -250,12 +258,17 @@ type ActiveTurnCompletedSegment =
   | { readonly kind: "thinking"; readonly content: string; readonly stepIndex: number }
   | { readonly kind: "prose"; readonly content: string; readonly stepIndex: number }
   | { readonly kind: "tool-result"; readonly tool: ToolRenderInput }
+  | { readonly kind: "tool-group"; readonly tools: ReadonlyArray<ToolRenderInput>; readonly partId: string }
   | { readonly kind: "notice"; readonly text: string; readonly color?: string | undefined }
 
 interface ActiveTurnReplayState {
   readonly turnId: number
   stepIndex: number
+  burstGroupSeq: number
   readonly completedSegments: Array<ActiveTurnCompletedSegment>
+  readonly activeLiveTools: Map<string, ToolRenderInput>
+  readonly pendingBurstTools: Array<ToolRenderInput>
+  readonly finishedToolIds: Set<string>
   activeReasoning: string
   activeReasoningFinalized: boolean
   activeProse: string
@@ -289,6 +302,9 @@ function buildInterruptedTurnSnapshot(state: ActiveTurnReplayState): StaticTurnS
     } else if (seg.kind === "tool-result") {
       flushPendingPreStep()
       tools.push(seg.tool)
+    } else if (seg.kind === "tool-group") {
+      flushPendingPreStep()
+      tools.push(...seg.tools)
     }
   }
   flushPendingPreStep()
@@ -438,6 +454,7 @@ export class SplitFooterController {
     }
 
     if (nextMode === "alternate-screen") {
+      this.syncLiveToolBox(undefined)
       this.scrollback.destroy()
       const switched = transitionRendererScreenMode(this.renderer, "alternate-screen", {
         env: this.opts.env
@@ -489,6 +506,10 @@ export class SplitFooterController {
     if (this.disposed || this.renderer.isDestroyed || this.mode !== "split-footer") {
       return Promise.resolve()
     }
+    if (this.resizeTimer !== undefined) {
+      clearTimeout(this.resizeTimer)
+      this.resizeTimer = undefined
+    }
     this.replayQueued = true
     if (this.replayPromise) return this.replayPromise
 
@@ -537,9 +558,10 @@ export class SplitFooterController {
         if (this.disposed || this.renderer.isDestroyed || this.mode !== "split-footer") return
 
         while (replayedHistoryCount < this.history.length) {
-          const item = this.history[replayedHistoryCount]!
+          const historyIdx = replayedHistoryCount
+          const item = this.history[historyIdx]!
           replayedHistoryCount += 1
-          for (const commit of this.expandHistoryItemToCommits(item)) {
+          for (const commit of this.expandHistoryItemToCommits(item, historyIdx + 1)) {
             nextStream.enqueue(commit)
           }
         }
@@ -579,6 +601,14 @@ export class SplitFooterController {
                 kind: "tool-result",
                 tool: seg.tool,
                 partId: seg.tool.id,
+                turnId: live.turnId
+              })
+            } else if (seg.kind === "tool-group") {
+              nextStream.enqueue({
+                kind: "tool-group",
+                tools: seg.tools,
+                collapseReadBursts: this.opts.getCollapsedReadGroups(),
+                partId: seg.partId,
                 turnId: live.turnId
               })
             } else if (seg.kind === "notice") {
@@ -692,7 +722,7 @@ export class SplitFooterController {
           kind: "reasoning",
           phase: "final",
           text: seg.content,
-          partId: `replay-thinking-${segIdx}`,
+          partId: `replay-turn-${turnSeq}-thinking-${segIdx}`,
           turnId: turnSeq
         })
       } else if (seg.kind === "prose") {
@@ -700,7 +730,7 @@ export class SplitFooterController {
           kind: "assistant",
           phase: "final",
           text: seg.content,
-          partId: `replay-prose-${segIdx}`,
+          partId: `replay-turn-${turnSeq}-prose-${segIdx}`,
           turnId: turnSeq
         })
       } else if (seg.kind === "tools") {
@@ -708,7 +738,7 @@ export class SplitFooterController {
           kind: "tool-group",
           tools: seg.calls,
           collapseReadBursts: this.opts.getCollapsedReadGroups(),
-          partId: `replay-tools-${segIdx}`,
+          partId: `replay-turn-${turnSeq}-tools-${segIdx}`,
           turnId: turnSeq
         })
       } else if (seg.kind === "metrics") {
@@ -718,7 +748,10 @@ export class SplitFooterController {
     return out
   }
 
-  private expandHistoryItemToCommits(item: SplitFooterHistoryItem): ReadonlyArray<SplitFooterCommit> {
+  private expandHistoryItemToCommits(
+    item: SplitFooterHistoryItem,
+    historySeq: number
+  ): ReadonlyArray<SplitFooterCommit> {
     switch (item.kind) {
       case "welcome":
         return this.opts.bare ? [] : [this.buildWelcomeCommit()]
@@ -731,10 +764,94 @@ export class SplitFooterController {
       case "diff-block":
         return [{ kind: "diff-block", lines: item.lines }]
       case "tool-result":
-        return [{ kind: "tool-result", tool: item.tool }]
+        return [{ kind: "tool-result", tool: item.tool, partId: item.tool.id, turnId: historySeq }]
       case "turn":
-        return this.expandTurnSnapshotToCommits(item.snapshot, 0)
+        return this.expandTurnSnapshotToCommits(item.snapshot, historySeq)
     }
+  }
+
+  private syncLiveToolBox(state: ActiveTurnReplayState | undefined): void {
+    const box = this.opts.refs.liveToolBox
+    if (!box || box.isDestroyed || this.disposed || this.renderer.isDestroyed) return
+
+    for (const child of [...box.getChildren()]) {
+      box.remove(child)
+      child.destroyRecursively()
+    }
+
+    if (
+      this.mode !== "split-footer" ||
+      !state ||
+      state.finalized ||
+      (state.activeLiveTools.size === 0 && state.pendingBurstTools.length === 0)
+    ) {
+      box.visible = false
+      this.stickyFooter.sync()
+      return
+    }
+
+    const theme = this.opts.getTheme()
+    const baseCtx: ToolRenderContext = this.opts.getToolRenderContext
+      ? this.opts.getToolRenderContext()
+      : {
+          theme,
+          verbose: false,
+          blinkOn: true,
+          prefersReducedMotion: true,
+          maxWidth: Math.max(40, this.readTerminalWidth() - 4),
+          cwd: this.opts.getCwd(),
+          enableLinks: true,
+          suppressDecorativeBg: true
+        }
+    const toolCtx: ToolRenderContext = {
+      ...baseCtx,
+      suppressDecorativeBg: true
+    }
+
+    const liveTools = Array.from(state.activeLiveTools.values())
+    const activeBurstTools = this.opts.getCollapsedReadGroups()
+      ? liveTools.filter((tool) => isReadSearchBurstTool(tool.name))
+      : []
+    const nonBurstLiveTools = this.opts.getCollapsedReadGroups()
+      ? liveTools.filter((tool) => !isReadSearchBurstTool(tool.name))
+      : liveTools
+
+    const burstMembers = [...state.pendingBurstTools, ...activeBurstTools]
+    if (burstMembers.length > 0) {
+      if (burstMembers.length === 1) {
+        const node = createToolCallRenderable(
+          this.renderer,
+          renderToolCall(burstMembers[0]!, toolCtx),
+          theme,
+          { suppressDecorativeBg: true }
+        )
+        if (node) box.add(node)
+      } else {
+        const group = new CollapsedReadSearchGroup({
+          id: `sf-live-burst-${state.turnId}-${burstMembers[0]!.id}`
+        })
+        for (const member of burstMembers) group.addCall(member)
+        box.add(
+          createCollapsedReadSearchGroupRenderable(this.renderer, group, toolCtx, {
+            suppressDecorativeBg: true
+          })
+        )
+        group.dispose()
+      }
+    }
+
+    for (const tool of nonBurstLiveTools) {
+      const node = createToolCallRenderable(
+        this.renderer,
+        renderToolCall(tool, toolCtx),
+        theme,
+        { suppressDecorativeBg: true }
+      )
+      if (node) box.add(node)
+    }
+
+    box.visible = box.getChildren().length > 0
+    this.stickyFooter.sync()
   }
 
   private enqueueIfLiveSplitFooter(commit: SplitFooterCommit): void {
@@ -778,6 +895,7 @@ export class SplitFooterController {
   public resetAndClearForNewSession(): void {
     this.history.length = 0
     this.activeTurn = undefined
+    this.syncLiveToolBox(undefined)
     this.history.push({ kind: "welcome" })
     if (this.mode === "split-footer") {
       void this.replayNow({ resetTerminal: true })
@@ -820,7 +938,11 @@ export class SplitFooterController {
       const state: ActiveTurnReplayState = {
         turnId,
         stepIndex: 1,
+        burstGroupSeq: 0,
         completedSegments: [],
+        activeLiveTools: new Map(),
+        pendingBurstTools: [],
+        finishedToolIds: new Set(),
         activeReasoning: "",
         activeReasoningFinalized: false,
         activeProse: "",
@@ -829,17 +951,128 @@ export class SplitFooterController {
       }
       this.activeTurn = state
 
+      const flushPendingBurst = (): void => {
+        if (state.pendingBurstTools.length === 0) return
+        const batch = state.pendingBurstTools.splice(0)
+        if (batch.length === 1) {
+          const tool = batch[0]!
+          state.completedSegments.push({ kind: "tool-result", tool })
+          this.enqueueIfLiveSplitFooter({
+            kind: "tool-result",
+            tool,
+            partId: tool.id,
+            turnId
+          })
+        } else {
+          state.burstGroupSeq += 1
+          const partId = `turn-${turnId}-burst-${state.burstGroupSeq}-${batch[0]!.id}`
+          state.completedSegments.push({ kind: "tool-group", tools: batch, partId })
+          this.enqueueIfLiveSplitFooter({
+            kind: "tool-group",
+            tools: batch,
+            collapseReadBursts: true,
+            partId,
+            turnId
+          })
+        }
+        this.syncLiveToolBox(state)
+      }
+
+      const settleActiveToolsAndFlush = (mode: "interrupted" | "failed"): void => {
+        flushPendingBurst()
+        if (state.activeLiveTools.size > 0) {
+          const remaining = Array.from(state.activeLiveTools.values())
+          state.activeLiveTools.clear()
+          for (const tool of remaining) {
+            if (state.finishedToolIds.has(tool.id)) continue
+            state.finishedToolIds.add(tool.id)
+            const settledTool: ToolRenderInput =
+              mode === "interrupted"
+                ? {
+                    ...tool,
+                    state: "warning",
+                    outcome: "interrupted",
+                    preview: "Interrupted",
+                    liveTail: undefined
+                  }
+                : {
+                    ...tool,
+                    state: "error",
+                    outcome: "error",
+                    preview: "Failed",
+                    liveTail: undefined
+                  }
+            state.completedSegments.push({ kind: "tool-result", tool: settledTool })
+            this.enqueueIfLiveSplitFooter({
+              kind: "tool-result",
+              tool: settledTool,
+              partId: settledTool.id,
+              turnId
+            })
+          }
+        }
+        this.syncLiveToolBox(undefined)
+      }
+
+      const origStartTool = inner.liveToolManager.startTool.bind(inner.liveToolManager)
+      inner.liveToolManager.startTool = (params, renderHooks) => {
+        const started = origStartTool(params, renderHooks)
+        if (!state.finalized && !state.finishedToolIds.has(started.id)) {
+          const hasActiveBurst = Array.from(state.activeLiveTools.values()).some((tool) =>
+            isReadSearchBurstTool(tool.name)
+          )
+          if (
+            state.pendingBurstTools.length > 0 &&
+            (!this.opts.getCollapsedReadGroups() || !isReadSearchBurstTool(started.name)) &&
+            !hasActiveBurst
+          ) {
+            flushPendingBurst()
+          }
+          state.activeLiveTools.set(started.id, started)
+          this.syncLiveToolBox(state)
+        }
+        return started
+      }
+
+      const origUpdateProgress = inner.liveToolManager.updateProgress.bind(inner.liveToolManager)
+      inner.liveToolManager.updateProgress = (params, renderHooks) => {
+        const updated = origUpdateProgress(params, renderHooks)
+        if (updated && !state.finalized && state.activeLiveTools.has(updated.id)) {
+          state.activeLiveTools.set(updated.id, updated)
+          this.syncLiveToolBox(state)
+        }
+        return updated
+      }
+
       const origFinishTool = inner.liveToolManager.finishTool.bind(inner.liveToolManager)
       inner.liveToolManager.finishTool = (params, renderHooks) => {
         const completed = origFinishTool(params, renderHooks)
         if (!state.finalized) {
-          state.completedSegments.push({ kind: "tool-result", tool: completed })
-          this.enqueueIfLiveSplitFooter({
-            kind: "tool-result",
-            tool: completed,
-            partId: completed.id,
-            turnId
-          })
+          state.activeLiveTools.delete(completed.id)
+          if (state.finishedToolIds.has(completed.id)) {
+            this.syncLiveToolBox(state)
+            return completed
+          }
+          state.finishedToolIds.add(completed.id)
+          const isBurstEligible =
+            this.opts.getCollapsedReadGroups() &&
+            isReadSearchBurstTool(completed.name) &&
+            completed.state !== "running" &&
+            completed.state !== "queued" &&
+            completed.state !== "awaiting-approval"
+          if (isBurstEligible) {
+            state.pendingBurstTools.push(completed)
+          } else {
+            flushPendingBurst()
+            state.completedSegments.push({ kind: "tool-result", tool: completed })
+            this.enqueueIfLiveSplitFooter({
+              kind: "tool-result",
+              tool: completed,
+              partId: completed.id,
+              turnId
+            })
+          }
+          this.syncLiveToolBox(state)
         }
         return completed
       }
@@ -863,6 +1096,7 @@ export class SplitFooterController {
           inner.appendTurnNotice(text, color)
           const trimmed = text.trim()
           if (trimmed.length > 0 && !state.finalized) {
+            flushPendingBurst()
             state.completedSegments.push({ kind: "notice", text: trimmed, color })
             this.enqueueIfLiveSplitFooter({
               kind: "notice",
@@ -877,6 +1111,9 @@ export class SplitFooterController {
 
           if (patch.accumulatedReasoning !== undefined) {
             const nextR = patch.accumulatedReasoning
+            if (nextR.trim().length > 0 && nextR !== state.activeReasoning) {
+              flushPendingBurst()
+            }
             if (nextR.length > state.activeReasoning.length && nextR.startsWith(state.activeReasoning)) {
               const delta = nextR.slice(state.activeReasoning.length)
               state.activeReasoning = nextR
@@ -908,8 +1145,11 @@ export class SplitFooterController {
           }
 
           if (patch.accumulated !== undefined) {
-            closeActiveReasoningIfNeeded()
             const nextP = patch.accumulated
+            if (nextP.trim().length > 0 && nextP !== state.activeProse) {
+              flushPendingBurst()
+            }
+            closeActiveReasoningIfNeeded()
             if (nextP.length > state.activeProse.length && nextP.startsWith(state.activeProse)) {
               const delta = nextP.slice(state.activeProse.length)
               state.activeProse = nextP
@@ -925,9 +1165,16 @@ export class SplitFooterController {
             }
           }
 
-          if (patch.turnFinalText !== undefined && patch.accumulated === undefined) {
-            closeActiveReasoningIfNeeded()
+          if (
+            patch.turnFinalText !== undefined &&
+            patch.accumulated === undefined &&
+            state.activeLiveTools.size === 0
+          ) {
             const nextFinal = patch.turnFinalText
+            if (nextFinal.trim().length > 0 && nextFinal !== state.activeProse) {
+              flushPendingBurst()
+            }
+            closeActiveReasoningIfNeeded()
             if (nextFinal.length > state.activeProse.length && nextFinal.startsWith(state.activeProse)) {
               const delta = nextFinal.slice(state.activeProse.length)
               state.activeProse = nextFinal
@@ -958,6 +1205,9 @@ export class SplitFooterController {
         },
         resetRoundBlocksForNextStep: () => {
           if (!state.finalized) {
+            if (state.activeReasoning.trim().length > 0 || state.activeProse.trim().length > 0) {
+              flushPendingBurst()
+            }
             if (state.activeReasoning.trim().length > 0) {
               closeActiveReasoningIfNeeded()
               state.completedSegments.push({
@@ -993,6 +1243,9 @@ export class SplitFooterController {
         },
         discardCurrentRoundBlocks: () => {
           if (!state.finalized) {
+            if (state.activeReasoning.trim().length > 0 || state.activeProse.trim().length > 0) {
+              flushPendingBurst()
+            }
             closeActiveReasoningIfNeeded()
             if (state.activeProse.trim().length > 0 && !state.activeProseFinalized) {
               state.activeProseFinalized = true
@@ -1016,6 +1269,9 @@ export class SplitFooterController {
           inner.finalizeTurnItem(snapshot)
           if (state.finalized) return
           state.finalized = true
+          flushPendingBurst()
+          state.activeLiveTools.clear()
+          this.syncLiveToolBox(undefined)
           closeActiveReasoningIfNeeded()
 
           if (state.activeProse.trim().length === 0 && snapshot.reply.trim().length === 0) {
@@ -1051,10 +1307,70 @@ export class SplitFooterController {
             this.activeTurn = undefined
           }
         },
+        interruptTurnItem: (cancelledText) => {
+          inner.interruptTurnItem(cancelledText)
+          if (state.finalized) return
+          state.finalized = true
+          settleActiveToolsAndFlush("interrupted")
+          closeActiveReasoningIfNeeded()
+          if (state.activeProse.trim().length > 0 && !state.activeProseFinalized) {
+            const extra =
+              cancelledText && cancelledText.startsWith(state.activeProse)
+                ? cancelledText.slice(state.activeProse.length)
+                : ""
+            if (extra.length > 0) {
+              state.activeProse += extra
+            }
+            state.activeProseFinalized = true
+            this.enqueueIfLiveSplitFooter({
+              kind: "assistant",
+              phase: "final",
+              text: extra,
+              partId: `step-${state.stepIndex}:prose`,
+              turnId
+            })
+          } else if (cancelledText && cancelledText.trim().length > 0 && !state.activeProseFinalized) {
+            state.activeProse = cancelledText
+            state.activeProseFinalized = true
+            this.enqueueIfLiveSplitFooter({
+              kind: "assistant",
+              phase: "final",
+              text: cancelledText,
+              partId: `step-${state.stepIndex}:prose`,
+              turnId
+            })
+          }
+          this.history.push({ kind: "turn", snapshot: buildInterruptedTurnSnapshot(state) })
+          if (this.activeTurn === state) {
+            this.activeTurn = undefined
+          }
+        },
+        failTurnItem: () => {
+          inner.failTurnItem()
+          if (state.finalized) return
+          state.finalized = true
+          settleActiveToolsAndFlush("failed")
+          closeActiveReasoningIfNeeded()
+          if (state.activeProse.trim().length > 0 && !state.activeProseFinalized) {
+            state.activeProseFinalized = true
+            this.enqueueIfLiveSplitFooter({
+              kind: "assistant",
+              phase: "final",
+              text: "",
+              partId: `step-${state.stepIndex}:prose`,
+              turnId
+            })
+          }
+          this.history.push({ kind: "turn", snapshot: buildInterruptedTurnSnapshot(state) })
+          if (this.activeTurn === state) {
+            this.activeTurn = undefined
+          }
+        },
         unpinTurnItem: () => {
           inner.unpinTurnItem()
           if (state.finalized) return
           state.finalized = true
+          settleActiveToolsAndFlush("interrupted")
           closeActiveReasoningIfNeeded()
           if (state.activeProse.trim().length > 0 && !state.activeProseFinalized) {
             state.activeProseFinalized = true
@@ -1074,6 +1390,9 @@ export class SplitFooterController {
         removeTurnItem: () => {
           inner.removeTurnItem()
           state.finalized = true
+          state.activeLiveTools.clear()
+          state.pendingBurstTools.length = 0
+          this.syncLiveToolBox(undefined)
           if (this.activeTurn === state) {
             this.activeTurn = undefined
           }
@@ -1128,6 +1447,7 @@ export class SplitFooterController {
         }
         this.history.length = 0
         this.activeTurn = undefined
+        this.syncLiveToolBox(undefined)
         this.history.push({ kind: "welcome" })
         this.history.push({
           kind: "notice",
@@ -1152,6 +1472,7 @@ export class SplitFooterController {
         if (!session) return
         this.history.length = 0
         this.activeTurn = undefined
+        this.syncLiveToolBox(undefined)
         this.history.push({ kind: "welcome" })
         const reconstructed = reconstructTurnsFromChatHistory(session.getExportHistory())
         const tPath = session.getTranscriptPath()
@@ -1190,6 +1511,7 @@ export class SplitFooterController {
       this.resizeTimer = undefined
     }
     this.renderer.off(CliRenderEvents.RESIZE, this.onRendererResize)
+    this.syncLiveToolBox(undefined)
     this.stickyFooter.dispose()
     this.scrollback.destroy()
   }

@@ -9,7 +9,7 @@ import * as fs from "node:fs"
 import * as path from "node:path"
 import { promisify } from "node:util"
 import {
-  BoxRenderable, CliRenderEvents, CodeRenderable, DiffRenderable, StyledText, TextRenderable,
+  BoxRenderable, CliRenderEvents, CodeRenderable, DiffRenderable, LineNumberRenderable, StyledText, TextRenderable,
   bg, bold, dim, fg, underline,
   type CliRenderer, type DiffGutterOptions, type OnHighlightCallback, type Renderable,
   type ScrollBoxRenderable, type SimpleHighlight, type SyntaxStyle, type TextChunk, type TreeSitterClient
@@ -18,7 +18,8 @@ import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import type { PersistedToolDiffMetadata } from "../chat/transcript.ts"
 import { resolvePsionicTreeSitterClient } from "./markdown.ts"
-import { createPsionicSyntaxStyle, type PsionicThemeTokens } from "./theme.ts"
+import type { ToolCodePreviewBlock } from "./renderers/renderShared.ts"
+import { createPsionicSyntaxStyle, isMonoTheme, type PsionicThemeTokens } from "./theme.ts"
 
 const execFileAsync = promisify(execFile)
 const MAX_INLINE_DIFF_LINES = 14
@@ -896,6 +897,84 @@ function resolveDiffFiletype(language?: DiffLanguage, filePath?: string): string
   if (lower.endsWith(".jsx")) return "jsx"
   const lang = language ?? detectDiffLanguage(filePath)
   return !lang || lang === "coax" ? undefined : lang
+}
+
+/**
+ * Resolves a tree-sitter filetype supported by OpenTUI's `CodeRenderable` for verbose `Read` previews.
+ * Returns `undefined` for unsupported extensions (e.g. `.coax`, `.txt`) so callers fall back safely.
+ */
+export function resolveReadTreeSitterFiletype(filePath?: string): string | undefined {
+  return resolveDiffFiletype(undefined, filePath)
+}
+
+export interface ReadCodePreviewRenderOptions {
+  readonly indentLeft?: number | undefined
+  readonly syntaxStyle?: SyntaxStyle | undefined
+  readonly treeSitterClient?: TreeSitterClient | undefined
+  readonly suppressDecorativeBg?: boolean | undefined
+}
+
+/**
+ * Builds a native OpenTUI tree-sitter `CodeRenderable` wrapped with non-selectable `LineNumberRenderable`
+ * for expanded `Read` previews. Returns `undefined` when filetype is unsupported or renderer is headless/destroyed
+ * so callers automatically fall back to `buildSyntaxTintedLine` rows.
+ */
+export function createReadCodePreviewRenderable(
+  renderer: CliRenderer,
+  theme: PsionicThemeTokens,
+  preview: ToolCodePreviewBlock,
+  options?: ReadCodePreviewRenderOptions
+): BoxRenderable | undefined {
+  if (
+    !preview.filetype ||
+    !renderer ||
+    typeof renderer !== "object" ||
+    !("nativeScene" in renderer) ||
+    !renderer.nativeScene ||
+    renderer.isDestroyed
+  ) {
+    return undefined
+  }
+  try {
+    const syntaxStyle = options?.syntaxStyle ?? getCachedDiffSyntaxStyle(renderer, theme)
+    if (!syntaxStyle) return undefined
+    const treeSitterClient = resolvePsionicTreeSitterClient(renderer, options?.treeSitterClient)
+    const omitBg = Boolean(options?.suppressDecorativeBg) || isMonoTheme(theme)
+    const startLine = Number.isFinite(preview.startLine) ? Math.max(1, Math.floor(preview.startLine)) : 1
+    const codeNode = new CodeRenderable(renderer, {
+      content: preview.content,
+      filetype: preview.filetype,
+      syntaxStyle,
+      ...(treeSitterClient ? { treeSitterClient } : {}),
+      wrapMode: "word",
+      conceal: false,
+      streaming: false,
+      flexGrow: 1,
+      flexShrink: 1,
+      fg: theme.syntax.code,
+      ...(omitBg ? {} : { bg: theme.surface.code }),
+      selectionBg: theme.selection.bg,
+      selectionFg: theme.selection.fg
+    })
+    const lineNumNode = new LineNumberRenderable(renderer, {
+      target: codeNode,
+      lineNumberOffset: Math.max(0, startLine - 1),
+      showLineNumbers: true,
+      width: "100%",
+      fg: theme.diff.lineNumberText,
+      ...(omitBg ? {} : { bg: theme.surface.code })
+    })
+    const root = new BoxRenderable(renderer, {
+      width: "100%",
+      flexDirection: "column",
+      paddingLeft: options?.indentLeft ?? 5,
+      paddingRight: 1
+    })
+    root.add(lineNumNode)
+    return root
+  } catch {
+    return undefined
+  }
 }
 function findCodeRenderable(node: Renderable): CodeRenderable | undefined {
   if (node instanceof CodeRenderable) return node

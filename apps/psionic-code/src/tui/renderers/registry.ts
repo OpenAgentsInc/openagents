@@ -1,6 +1,7 @@
 /**
  * Per-tool renderer registry & default dispatch table.
  */
+import type { PsionicThemeTokens } from "../theme.ts"
 import {
   renderAgentTool,
   renderCronTool,
@@ -31,6 +32,8 @@ import {
   renderWebSearchTool
 } from "./webAndMcpRenderers.ts"
 
+export const MAX_CACHED_KEYS_PER_INPUT = 8
+
 export class ToolRendererRegistry {
   private readonly exact = new Map<string, ToolRendererFn>()
   private readonly prefixMatchers: Array<{
@@ -38,6 +41,9 @@ export class ToolRendererRegistry {
     readonly renderer: ToolRendererFn
   }> = []
   private fallback: ToolRendererFn
+  private planCache = new WeakMap<ToolRenderInput, Map<string, ToolRenderPlan>>()
+  private readonly themeIds = new WeakMap<PsionicThemeTokens, number>()
+  private nextThemeId = 1
 
   constructor(fallback: ToolRendererFn = renderGenericTool) {
     this.fallback = fallback
@@ -48,6 +54,7 @@ export class ToolRendererRegistry {
     for (const name of list) {
       this.exact.set(normalizeToolName(name), renderer)
     }
+    this.planCache = new WeakMap()
     return this
   }
 
@@ -59,12 +66,18 @@ export class ToolRendererRegistry {
     } else {
       this.prefixMatchers.push({ prefix: norm, renderer })
     }
+    this.planCache = new WeakMap()
     return this
   }
 
   setFallback(renderer: ToolRendererFn): this {
     this.fallback = renderer
+    this.planCache = new WeakMap()
     return this
+  }
+
+  clearCache(): void {
+    this.planCache = new WeakMap()
   }
 
   has(name: string): boolean {
@@ -88,9 +101,60 @@ export class ToolRendererRegistry {
     return this.fallback
   }
 
+  private resolveThemeKey(theme: PsionicThemeTokens): string {
+    let id = 0
+    if (theme !== null && typeof theme === "object") {
+      const existing = this.themeIds.get(theme)
+      if (existing !== undefined) {
+        id = existing
+      } else {
+        id = this.nextThemeId
+        this.nextThemeId += 1
+        this.themeIds.set(theme, id)
+      }
+    }
+    const fingerprint = `${theme?.surface?.ground ?? ""}|${theme?.text?.primary ?? ""}|${theme?.tool?.settledHeaderFg ?? ""}|${theme?.diff?.addedText ?? ""}|${theme?.diff?.removedText ?? ""}`
+    return `${id}:${fingerprint}`
+  }
+
+  private buildCacheKey(input: ToolRenderInput, ctx: ToolRenderContext): string {
+    const isRunning = input.state === "running"
+    const blinkKey = isRunning
+      ? ctx.prefersReducedMotion
+        ? "rm"
+        : ctx.blinkOn === false
+          ? "0"
+          : "1"
+      : "s"
+    const themeKey = this.resolveThemeKey(ctx.theme)
+    return `${ctx.maxWidth ?? ""}\0${ctx.verbose ? "1" : "0"}\0${ctx.expansionMode ?? ""}\0${themeKey}\0${ctx.cwd ?? ""}\0${ctx.enableLinks !== false ? "1" : "0"}\0${ctx.suppressDecorativeBg ? "1" : "0"}\0${blinkKey}`
+  }
+
   render(input: ToolRenderInput, ctx: ToolRenderContext): ToolRenderPlan {
+    const key = this.buildCacheKey(input, ctx)
+    const existingMap = this.planCache.get(input)
+    if (existingMap !== undefined) {
+      const cached = existingMap.get(key)
+      if (cached !== undefined) {
+        return cached
+      }
+    }
+
     const renderer = this.resolve(input.name, input)
-    return renderer(input, ctx)
+    const plan = renderer(input, ctx)
+
+    let perInput = this.planCache.get(input)
+    if (perInput === undefined) {
+      perInput = new Map<string, ToolRenderPlan>()
+      this.planCache.set(input, perInput)
+    } else if (!perInput.has(key) && perInput.size >= MAX_CACHED_KEYS_PER_INPUT) {
+      const oldest = perInput.keys().next().value
+      if (oldest !== undefined) {
+        perInput.delete(oldest)
+      }
+    }
+    perInput.set(key, plan)
+    return plan
   }
 
   listRegisteredNames(): ReadonlyArray<string> {

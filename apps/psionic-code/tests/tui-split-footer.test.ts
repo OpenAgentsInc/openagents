@@ -28,6 +28,12 @@ import {
   type ScreenModeControllableRenderer,
   type SplitFooterCommit
 } from "../src/tui/splitFooter/index.ts"
+import {
+  isSettledToolForScrollback,
+  sanitizePlanForScrollback
+} from "../src/tui/splitFooter/scrollbackStream.ts"
+import { PSIONIC_DARK_THEME } from "../src/tui/theme.ts"
+import { renderToolCall, resolveToolDotColor } from "../src/tui/toolRenderers.ts"
 
 const PKG_DIR = path.resolve(import.meta.dirname, "..")
 
@@ -1066,4 +1072,1087 @@ print(json.dumps({
       fs.rmSync(tmpRoot, { recursive: true, force: true })
     }
   }, 30_000)
+})
+
+describe("GB-07 (#14863) — Split-Footer Strict Single-Commit Live->Settled Boundary, Bg Stripping & Interrupt Flush", () => {
+  it("gates unsettled tools and strips live-only hints and blink-off dots in sanitizePlanForScrollback", () => {
+    expect(isSettledToolForScrollback({ id: "t-run", name: "bash", summary: "ls", state: "running" })).toBe(false)
+    expect(isSettledToolForScrollback({ id: "t-q", name: "bash", summary: "ls", state: "queued" })).toBe(false)
+    expect(
+      isSettledToolForScrollback({ id: "t-app", name: "bash", summary: "ls", state: "awaiting-approval" })
+    ).toBe(false)
+    expect(isSettledToolForScrollback({ id: "t-ok", name: "bash", summary: "ls", state: "success" })).toBe(true)
+    expect(isSettledToolForScrollback({ id: "t-err", name: "bash", summary: "ls", state: "error" })).toBe(true)
+    expect(isSettledToolForScrollback({ id: "t-warn", name: "bash", summary: "ls", state: "warning" })).toBe(true)
+
+    const runningBashPlan = renderToolCall(
+      {
+        id: "bash-live",
+        name: "bash",
+        summary: "sleep 5",
+        rawArgs: JSON.stringify({ command: "sleep 5" }),
+        state: "running",
+        elapsedMs: 1200
+      },
+      {
+        theme: PSIONIC_DARK_THEME,
+        verbose: false,
+        blinkOn: false,
+        prefersReducedMotion: false,
+        maxWidth: 80
+      }
+    )
+    expect(runningBashPlan.lines.some((l) => l.text.includes("(ctrl+b to run in background)"))).toBe(true)
+
+    const sanitized = sanitizePlanForScrollback(runningBashPlan, PSIONIC_DARK_THEME)
+    expect(sanitized.lines.some((l) => l.isLiveOnly === true)).toBe(false)
+    expect(sanitized.lines.some((l) => l.text.includes("(ctrl+b to run in background)"))).toBe(false)
+    expect(sanitized.dotColor).toBe(
+      resolveToolDotColor(runningBashPlan.state, PSIONIC_DARK_THEME, {
+        blinkOn: true,
+        prefersReducedMotion: true
+      })
+    )
+  })
+
+  it("enforces live-until-settled single-commit boundary, buffers open bursts, strips decorative panelBg while preserving semantic diff tints, and flushes cleanly on interrupt/fail", () => {
+    const result = runBunRendererJson<{
+      readonly outputWhileRunning: string
+      readonly committedWhileRunning: number
+      readonly liveBoxVisibleWhileRunning: boolean
+      readonly footerHeightWhileRunning: number
+      readonly footerHeightAtRest: number
+      readonly outputWhileBurstOpen: string
+      readonly committedWhileBurstOpen: number
+      readonly directRunningAttemptOutput: string
+      readonly settledOutput: string
+      readonly settledCommittedIds: ReadonlyArray<string>
+      readonly settledCommittedGroups: ReadonlyArray<string>
+      readonly duplicateCommitOutput: string
+      readonly liveBoxVisibleAfterSettle: boolean
+      readonly footerHeightAfterSettle: number
+      readonly hasDecorativePanelBg: boolean
+      readonly hasDecorativeTierNode: boolean
+      readonly hasSemanticDiffAddedBg: boolean
+      readonly hasSemanticDiffRemovedBg: boolean
+      readonly hasSemanticFg: boolean
+      readonly interruptWhileRunningOutput: string
+      readonly interruptFlushedOutput: string
+      readonly interruptCommittedIds: ReadonlyArray<string>
+      readonly interruptLateDupOutput: string
+      readonly liveBoxVisibleAfterInterrupt: boolean
+      readonly liveBoxChildrenAfterInterrupt: number
+      readonly failFlushedOutput: string
+      readonly failCommitted: boolean
+      readonly liveBoxVisibleAfterFail: boolean
+    }>(`
+      import { BoxRenderable, RGBA, destroyTreeSitterClient } from "@opentui/core"
+      import { MockTreeSitterClient, createTestRenderer } from "@opentui/core/testing"
+      import { createTuiShellLayout } from "./src/tui/chromeHelpers.ts"
+      import { PSIONIC_DARK_THEME } from "./src/tui/theme.ts"
+      import { createTranscriptController } from "./src/tui/transcriptController.ts"
+      import {
+        SplitFooterController,
+        shutdownSplitFooterRenderer
+      } from "./src/tui/splitFooter/index.ts"
+
+      function rgbaMatchesHex(value, hex) {
+        if (!value) return false
+        const target = RGBA.fromHex(hex)
+        if (typeof value === "string") return value.toLowerCase() === hex.toLowerCase()
+        if (typeof value === "object" && "r" in value && "g" in value && "b" in value) {
+          return (
+            Math.abs(value.r - target.r) < 0.01 &&
+            Math.abs(value.g - target.g) < 0.01 &&
+            Math.abs(value.b - target.b) < 0.01
+          )
+        }
+        return false
+      }
+
+      function collectSurfaceColors(node, out) {
+        if (!node) return
+        if ("backgroundTier" in node && node.backgroundTier === "decorative") {
+          out.hasDecorativeTierNode = true
+        }
+        const bg = node.backgroundColor ?? node.bg
+        if (rgbaMatchesHex(bg, PSIONIC_DARK_THEME.tool.panelBg)) {
+          out.hasDecorativePanelBg = true
+        }
+        if (
+          rgbaMatchesHex(bg, PSIONIC_DARK_THEME.diff.addedBg) ||
+          rgbaMatchesHex(node.addedBg, PSIONIC_DARK_THEME.diff.addedBg)
+        ) {
+          out.hasSemanticDiffAddedBg = true
+        }
+        if (
+          rgbaMatchesHex(bg, PSIONIC_DARK_THEME.diff.removedBg) ||
+          rgbaMatchesHex(node.removedBg, PSIONIC_DARK_THEME.diff.removedBg)
+        ) {
+          out.hasSemanticDiffRemovedBg = true
+        }
+        if (node.fg || (node.content && typeof node.content === "object" && "chunks" in node.content)) {
+          out.hasSemanticFg = true
+        }
+        if (typeof node.getChildren === "function") {
+          for (const child of node.getChildren()) {
+            collectSurfaceColors(child, out)
+          }
+        }
+      }
+
+      const setup = await createTestRenderer({
+        width: 100,
+        height: 30,
+        screenMode: "split-footer",
+        footerHeight: 5,
+        externalOutputMode: "capture-stdout",
+        useMouse: false,
+        clearOnShutdown: false
+      })
+
+      try {
+        const { renderer } = setup
+        const mockTs = new MockTreeSitterClient({ autoResolveTimeout: 0 })
+        mockTs.setMockResult({ highlights: [] })
+
+        const layout = createTuiShellLayout(renderer, PSIONIC_DARK_THEME, "local", "Ask anything…")
+        const liveToolBox = new BoxRenderable(renderer, {
+          id: "psionic-live-tool-box",
+          width: "100%",
+          flexDirection: "column",
+          visible: false
+        })
+        layout.shell.add(liveToolBox, 0)
+
+        let baseTranscriptRef
+        let verboseOverride = false
+
+        const splitFooter = new SplitFooterController({
+          renderer,
+          initialMode: "split-footer",
+          refs: {
+            shell: layout.shell,
+            viewportBox: layout.viewportBox,
+            transcriptViewportBox: layout.transcriptViewportBox,
+            subagentScrollBox: layout.subagentScrollBox,
+            resumePickerBox: layout.resumePickerBox,
+            overlayPickerBox: layout.overlayPickerBox,
+            modalOverlayBox: layout.modalOverlayBox,
+            input: layout.input,
+            footerBar: layout.footerBar,
+            toastSlotBox: layout.toastSlotBox,
+            statusLineBox: layout.statusLineBox,
+            agentPanelBox: layout.agentPanelBox,
+            autocompleteBox: layout.autocompleteBox,
+            queueBarBox: layout.queueBarBox,
+            approvalPanelBox: layout.approvalPanelBox,
+            liveToolBox
+          },
+          probes: {
+            isClosing: () => false,
+            hasModalOpen: () => false,
+            hasPickerOpen: () => false,
+            isViewingSubagent: () => false,
+            hasPendingApproval: () => false
+          },
+          getTheme: () => PSIONIC_DARK_THEME,
+          getSession: () => undefined,
+          getCwd: () => "/tmp/ws",
+          getShowThinking: () => true,
+          getShowTokenSpeed: () => false,
+          getCollapsedReadGroups: () => true,
+          getToolRenderContext: () => ({
+            ...baseTranscriptRef.buildToolRenderContext(),
+            verbose: verboseOverride,
+            blinkOn: false,
+            prefersReducedMotion: false,
+            suppressDecorativeBg: false
+          }),
+          wrotePriorOutput: false,
+          resizeDebounceMs: 40,
+          treeSitterClient: mockTs,
+          env: { TERM: "xterm-256color" }
+        })
+
+        const baseTranscript = createTranscriptController({
+          renderer,
+          scrollBox: layout.scrollBox,
+          stickyPromptBar: layout.stickyPromptBar,
+          stickyPromptText: layout.stickyPromptText,
+          jumpToBottomBar: layout.jumpToBottomBar,
+          jumpToBottomText: layout.jumpToBottomText,
+          isClosing: () => false,
+          getTheme: () => PSIONIC_DARK_THEME,
+          getSession: () => undefined,
+          getReducedMotion: () => false,
+          getCollapsedReadGroups: () => true,
+          getShowTokenSpeed: () => false,
+          emitToScrollbackIfSplitFooter: () => {},
+          buildWelcomeNode: () => new BoxRenderable(renderer, { width: "100%", height: 3 }),
+          onWelcomeUnmounted: () => {},
+          pushToast: () => "t1",
+          updateSpinnerVerb: () => {},
+          onResetSubagentView: () => {},
+          onChromeUpdated: () => {}
+        })
+        baseTranscriptRef = baseTranscript
+        const transcript = splitFooter.bindTranscript(baseTranscript)
+
+        await setup.renderOnce()
+        const footerHeightAtRest = renderer.footerHeight
+        setup.externalOutput.clear()
+
+        // 1. Live running tools + open burst stay out of scrollback until settled/closed
+        const t1 = transcript.beginLiveTurn(1)
+        t1.liveToolManager.startTool({
+          id: "burst-r1",
+          name: "read",
+          summary: "src/a.ts",
+          rawArgs: JSON.stringify({ filePath: "src/a.ts" })
+        })
+        t1.liveToolManager.startTool({
+          id: "burst-g1",
+          name: "grep",
+          summary: "TODO",
+          rawArgs: JSON.stringify({ pattern: "TODO" })
+        })
+        t1.liveToolManager.startTool({
+          id: "burst-w1",
+          name: "web_search",
+          summary: "opentui scrollback",
+          rawArgs: JSON.stringify({ query: "opentui scrollback" })
+        })
+        t1.liveToolManager.startTool({
+          id: "bash-1",
+          name: "bash",
+          summary: "vitest run",
+          rawArgs: JSON.stringify({ command: "vitest run", description: "Run tests" })
+        })
+        t1.liveToolManager.updateProgress({
+          id: "bash-1",
+          name: "bash",
+          detail: "running suite...",
+          stdout: "line 1\\nline 2\\n",
+          elapsedMs: 1200
+        })
+        await splitFooter.idle()
+        await setup.renderOnce()
+
+        const outputWhileRunning = setup.externalOutput.takeText()
+        const committedWhileRunning = splitFooter.getScrollbackStream().getCommittedToolIds().size
+        const liveBoxVisibleWhileRunning = liveToolBox.visible
+        const footerHeightWhileRunning = renderer.footerHeight
+
+        // Direct attempt to commit a running tool must be rejected by scrollbackStream
+        await splitFooter.getScrollbackStream().append({
+          kind: "tool-result",
+          tool: {
+            id: "direct-running-bash",
+            name: "bash",
+            summary: "sleep 10",
+            rawArgs: JSON.stringify({ command: "sleep 10" }),
+            state: "running",
+            elapsedMs: 1500
+          }
+        })
+        await setup.renderOnce()
+        const directRunningAttemptOutput = setup.externalOutput.takeText()
+
+        // Complete burst members: must stay buffered in pendingBurstTools (ZERO premature commits!)
+        t1.liveToolManager.finishTool({
+          id: "burst-r1",
+          name: "read",
+          summary: "src/a.ts",
+          preview: "10 lines",
+          ok: true,
+          durationMs: 5,
+          rawArgs: JSON.stringify({ filePath: "src/a.ts" })
+        })
+        t1.liveToolManager.finishTool({
+          id: "burst-g1",
+          name: "grep",
+          summary: "TODO",
+          preview: "2 matches",
+          ok: true,
+          durationMs: 8,
+          rawArgs: JSON.stringify({ pattern: "TODO" })
+        })
+        t1.liveToolManager.finishTool({
+          id: "burst-w1",
+          name: "web_search",
+          summary: "opentui scrollback",
+          preview: "3 results",
+          ok: true,
+          durationMs: 18,
+          rawArgs: JSON.stringify({ query: "opentui scrollback" })
+        })
+        await splitFooter.idle()
+        await setup.renderOnce()
+
+        const outputWhileBurstOpen = setup.externalOutput.takeText()
+        const committedWhileBurstOpen = splitFooter.getScrollbackStream().getCommittedToolIds().size
+
+        // Now finish non-burst bash -> closes & commits burst ONCE + commits bash ONCE
+        const completedBash = t1.liveToolManager.finishTool({
+          id: "bash-1",
+          name: "bash",
+          summary: "vitest run",
+          preview: "1 passed",
+          stdout: "\\x1b[32mPASS\\x1b[0m tests/ok.test.ts\\n",
+          ok: true,
+          durationMs: 42,
+          rawArgs: JSON.stringify({ command: "vitest run", description: "Run tests" })
+        })
+        await splitFooter.idle()
+        await setup.renderOnce()
+
+        const settledOutput = setup.externalOutput.takeText()
+        const settledCommittedIds = [...splitFooter.getScrollbackStream().getCommittedToolIds()]
+        const settledCommittedGroups = [...splitFooter.getScrollbackStream().getCommittedGroupIds()]
+        const liveBoxVisibleAfterSettle = liveToolBox.visible
+        const footerHeightAfterSettle = renderer.footerHeight
+
+        // Re-sending duplicate tool-result & tool-group commits emits ZERO rows
+        await splitFooter.getScrollbackStream().append({
+          kind: "tool-result",
+          tool: completedBash,
+          partId: completedBash.id,
+          turnId: 1
+        })
+        await splitFooter.getScrollbackStream().append({
+          kind: "tool-group",
+          tools: t1.liveToolManager.getCompletedInputs(),
+          collapseReadBursts: true,
+          partId: "dup-group",
+          turnId: 1
+        })
+        await setup.renderOnce()
+        const duplicateCommitOutput = setup.externalOutput.takeText()
+
+        t1.finalizeTurnItem({
+          reasoning: "",
+          tools: t1.liveToolManager.getCompletedInputs(),
+          reply: "Done."
+        })
+        t1.dispose()
+        await splitFooter.idle()
+        await setup.renderOnce()
+        setup.externalOutput.clear()
+
+        // 2. Decorative panelBg stripping vs semantic diff background & fg preservation (even in verbose/expanded mode!)
+        const surfaceAudit = {
+          hasDecorativePanelBg: false,
+          hasDecorativeTierNode: false,
+          hasSemanticDiffAddedBg: false,
+          hasSemanticDiffRemovedBg: false,
+          hasSemanticFg: false
+        }
+        const origCreateSurface = renderer.createScrollbackSurface.bind(renderer)
+        renderer.createScrollbackSurface = (opts) => {
+          const surface = origCreateSurface(opts)
+          const origCommitRows = surface.commitRows.bind(surface)
+          surface.commitRows = (start, end, commitOpts) => {
+            collectSurfaceColors(surface.root, surfaceAudit)
+            return origCommitRows(start, end, commitOpts)
+          }
+          return surface
+        }
+
+        verboseOverride = true
+        await splitFooter.getScrollbackStream().append({
+          kind: "tool-result",
+          tool: {
+            id: "edit-bg-check",
+            name: "edit",
+            summary: "src/app.ts",
+            rawArgs: JSON.stringify({
+              filePath: "src/app.ts",
+              oldString: "const x = 1\\n",
+              newString: "const x = 2\\n"
+            }),
+            state: "success",
+            preview: "Edited src/app.ts",
+            durationMs: 9
+          }
+        })
+        await setup.renderOnce()
+        verboseOverride = false
+        renderer.createScrollbackSurface = origCreateSurface
+
+        const hasDecorativePanelBg = surfaceAudit.hasDecorativePanelBg
+        const hasDecorativeTierNode = surfaceAudit.hasDecorativeTierNode
+        const hasSemanticDiffAddedBg = surfaceAudit.hasSemanticDiffAddedBg
+        const hasSemanticDiffRemovedBg = surfaceAudit.hasSemanticDiffRemovedBg
+        const hasSemanticFg = surfaceAudit.hasSemanticFg
+
+        // 3. Interrupt (Esc/Ctrl+C) flushes buffered burst + active tools ONCE as interrupted and clears liveToolBox
+        setup.externalOutput.clear()
+        const t2 = transcript.beginLiveTurn(2)
+        t2.liveToolManager.startTool({
+          id: "int-bash-1",
+          name: "bash",
+          summary: "cargo build",
+          rawArgs: JSON.stringify({ command: "cargo build" })
+        })
+        t2.liveToolManager.updateProgress({
+          id: "int-bash-1",
+          name: "bash",
+          detail: "compiling...",
+          stdout: "Compiling crate v0.1.0\\n",
+          elapsedMs: 900
+        })
+        t2.liveToolManager.startTool({
+          id: "int-r1",
+          name: "read",
+          summary: "src/c.ts",
+          rawArgs: JSON.stringify({ filePath: "src/c.ts" })
+        })
+        t2.liveToolManager.startTool({
+          id: "int-grep-1",
+          name: "grep",
+          summary: "needle",
+          rawArgs: JSON.stringify({ pattern: "needle" })
+        })
+        // int-r1 finishes while burst sibling int-grep-1 & int-bash-1 are still running -> stays buffered!
+        t2.liveToolManager.finishTool({
+          id: "int-r1",
+          name: "read",
+          summary: "src/c.ts",
+          preview: "5 lines",
+          ok: true,
+          durationMs: 3,
+          rawArgs: JSON.stringify({ filePath: "src/c.ts" })
+        })
+        await splitFooter.idle()
+        await setup.renderOnce()
+        const interruptWhileRunningOutput = setup.externalOutput.takeText()
+
+        t2.interruptTurnItem("_[cancelled]_")
+        t2.dispose()
+        await splitFooter.idle()
+        await setup.renderOnce()
+
+        const interruptFlushedOutput = setup.externalOutput.takeText()
+        const interruptCommittedIds = ["int-r1", "int-bash-1", "int-grep-1"].filter((id) =>
+          splitFooter.getScrollbackStream().hasCommittedTool(id)
+        )
+        const liveBoxVisibleAfterInterrupt = liveToolBox.visible
+        const liveBoxChildrenAfterInterrupt = liveToolBox.getChildren().length
+
+        await splitFooter.getScrollbackStream().append({
+          kind: "tool-result",
+          tool: {
+            id: "int-bash-1",
+            name: "bash",
+            summary: "cargo build",
+            state: "warning",
+            outcome: "interrupted",
+            preview: "Interrupted"
+          }
+        })
+        await setup.renderOnce()
+        const interruptLateDupOutput = setup.externalOutput.takeText()
+
+        // 4. failTurnItem flushes active tool once as failed and clears liveToolBox
+        setup.externalOutput.clear()
+        const t3 = transcript.beginLiveTurn(3)
+        t3.liveToolManager.startTool({
+          id: "fail-bash-1",
+          name: "bash",
+          summary: "make all",
+          rawArgs: JSON.stringify({ command: "make all" })
+        })
+        t3.failTurnItem()
+        t3.dispose()
+        await splitFooter.idle()
+        await setup.renderOnce()
+
+        const failFlushedOutput = setup.externalOutput.takeText()
+        const failCommitted = splitFooter.getScrollbackStream().hasCommittedTool("fail-bash-1")
+        const liveBoxVisibleAfterFail = liveToolBox.visible
+
+        transcript.dispose()
+        await shutdownSplitFooterRenderer(renderer)
+        await setup.dispose()
+        destroyTreeSitterClient()
+
+        console.log(JSON.stringify({
+          outputWhileRunning,
+          committedWhileRunning,
+          liveBoxVisibleWhileRunning,
+          footerHeightWhileRunning,
+          footerHeightAtRest,
+          outputWhileBurstOpen,
+          committedWhileBurstOpen,
+          directRunningAttemptOutput,
+          settledOutput,
+          settledCommittedIds,
+          settledCommittedGroups,
+          duplicateCommitOutput,
+          liveBoxVisibleAfterSettle,
+          footerHeightAfterSettle,
+          hasDecorativePanelBg,
+          hasDecorativeTierNode,
+          hasSemanticDiffAddedBg,
+          hasSemanticDiffRemovedBg,
+          hasSemanticFg,
+          interruptWhileRunningOutput,
+          interruptFlushedOutput,
+          interruptCommittedIds,
+          interruptLateDupOutput,
+          liveBoxVisibleAfterInterrupt,
+          liveBoxChildrenAfterInterrupt,
+          failFlushedOutput,
+          failCommitted,
+          liveBoxVisibleAfterFail
+        }))
+      } catch (err) {
+        try {
+          await shutdownSplitFooterRenderer(setup.renderer)
+          await setup.dispose()
+        } catch {}
+        destroyTreeSitterClient()
+        throw err
+      }
+    `)
+
+    // 1. Live tools & open burst stay strictly out of scrollback; liveToolBox grows sticky footer
+    expect(result.outputWhileRunning).toBe("")
+    expect(result.committedWhileRunning).toBe(0)
+    expect(result.liveBoxVisibleWhileRunning).toBe(true)
+    expect(result.footerHeightWhileRunning).toBeGreaterThan(result.footerHeightAtRest)
+    expect(result.directRunningAttemptOutput).toBe("")
+    expect(result.outputWhileBurstOpen).toBe("")
+    expect(result.committedWhileBurstOpen).toBe(0)
+
+    // Settled burst (including web_search!) + bash commit ONCE without live hints
+    expect(result.settledOutput).toContain("Read 1 file")
+    expect(result.settledOutput).toContain("searched 1 pattern")
+    expect(result.settledOutput).toContain("searched web (1)")
+    expect(result.settledOutput).toContain("Run tests")
+    expect(result.settledOutput).not.toContain("(ctrl+b to run in background)")
+    expect(result.settledCommittedIds).toEqual(
+      expect.arrayContaining(["burst-r1", "burst-g1", "burst-w1", "bash-1"])
+    )
+    expect(result.settledCommittedGroups.length).toBe(1)
+    expect(result.duplicateCommitOutput).toBe("")
+    expect(result.liveBoxVisibleAfterSettle).toBe(false)
+    expect(result.footerHeightAfterSettle).toBe(result.footerHeightAtRest)
+
+    // 2. Decorative panelBg stripped, semantic diff bg + semantic fg preserved
+    expect(result.hasDecorativePanelBg).toBe(false)
+    expect(result.hasDecorativeTierNode).toBe(false)
+    expect(result.hasSemanticDiffAddedBg).toBe(true)
+    expect(result.hasSemanticDiffRemovedBg).toBe(true)
+    expect(result.hasSemanticFg).toBe(true)
+
+    // 3. Interrupt flushes buffered + active tools ONCE as interrupted & clears live box
+    expect(result.interruptWhileRunningOutput).toBe("")
+    expect(result.interruptFlushedOutput).toContain("src/c.ts")
+    expect(result.interruptFlushedOutput).toContain("cargo build")
+    expect(result.interruptFlushedOutput).toContain("Interrupted")
+    expect(result.interruptFlushedOutput).not.toContain("(ctrl+b to run in background)")
+    expect(result.interruptCommittedIds).toEqual(["int-r1", "int-bash-1", "int-grep-1"])
+    expect(result.interruptLateDupOutput).toBe("")
+    expect(result.liveBoxVisibleAfterInterrupt).toBe(false)
+    expect(result.liveBoxChildrenAfterInterrupt).toBe(0)
+
+    // 4. failTurnItem flushes active tool once & clears live box
+    expect(result.failFlushedOutput).toContain("make all")
+    expect(result.failCommitted).toBe(true)
+    expect(result.liveBoxVisibleAfterFail).toBe(false)
+  })
+
+  it("preserves Turn 1, Turn 2, and Turn 3 tool groups across multi-turn resize replay with coalesced edits and settled-run parity (F3 & F11)", () => {
+    const result = runBunRendererJson<{
+      readonly replayOutput: string
+      readonly committedToolCount: number
+      readonly committedGroupCount: number
+      readonly committedGroups: ReadonlyArray<string>
+    }>(`
+      import { BoxRenderable, destroyTreeSitterClient } from "@opentui/core"
+      import { MockTreeSitterClient, createTestRenderer } from "@opentui/core/testing"
+      import { createTuiShellLayout } from "./src/tui/chromeHelpers.ts"
+      import { PSIONIC_DARK_THEME } from "./src/tui/theme.ts"
+      import { createTranscriptController } from "./src/tui/transcriptController.ts"
+      import {
+        SplitFooterController,
+        shutdownSplitFooterRenderer
+      } from "./src/tui/splitFooter/index.ts"
+
+      const setup = await createTestRenderer({
+        width: 100,
+        height: 30,
+        screenMode: "split-footer",
+        footerHeight: 5,
+        externalOutputMode: "capture-stdout",
+        useMouse: false,
+        clearOnShutdown: false
+      })
+
+      try {
+        const { renderer } = setup
+        const mockTs = new MockTreeSitterClient({ autoResolveTimeout: 0 })
+        mockTs.setMockResult({ highlights: [] })
+
+        const layout = createTuiShellLayout(renderer, PSIONIC_DARK_THEME, "local", "Ask anything…")
+        let baseTranscriptRef
+
+        const splitFooter = new SplitFooterController({
+          renderer,
+          initialMode: "split-footer",
+          refs: {
+            shell: layout.shell,
+            viewportBox: layout.viewportBox,
+            transcriptViewportBox: layout.transcriptViewportBox,
+            subagentScrollBox: layout.subagentScrollBox,
+            resumePickerBox: layout.resumePickerBox,
+            overlayPickerBox: layout.overlayPickerBox,
+            modalOverlayBox: layout.modalOverlayBox,
+            input: layout.input,
+            footerBar: layout.footerBar,
+            toastSlotBox: layout.toastSlotBox,
+            statusLineBox: layout.statusLineBox,
+            agentPanelBox: layout.agentPanelBox,
+            autocompleteBox: layout.autocompleteBox,
+            queueBarBox: layout.queueBarBox,
+            approvalPanelBox: layout.approvalPanelBox
+          },
+          probes: {
+            isClosing: () => false,
+            hasModalOpen: () => false,
+            hasPickerOpen: () => false,
+            isViewingSubagent: () => false,
+            hasPendingApproval: () => false
+          },
+          getTheme: () => PSIONIC_DARK_THEME,
+          getSession: () => undefined,
+          getCwd: () => "/tmp/ws",
+          getShowThinking: () => true,
+          getShowTokenSpeed: () => false,
+          getCollapsedReadGroups: () => true,
+          getToolRenderContext: () => baseTranscriptRef.buildToolRenderContext(),
+          wrotePriorOutput: false,
+          resizeDebounceMs: 25,
+          treeSitterClient: mockTs,
+          env: { TERM: "xterm-256color" }
+        })
+
+        const baseTranscript = createTranscriptController({
+          renderer,
+          scrollBox: layout.scrollBox,
+          stickyPromptBar: layout.stickyPromptBar,
+          stickyPromptText: layout.stickyPromptText,
+          jumpToBottomBar: layout.jumpToBottomBar,
+          jumpToBottomText: layout.jumpToBottomText,
+          isClosing: () => false,
+          getTheme: () => PSIONIC_DARK_THEME,
+          getSession: () => undefined,
+          getReducedMotion: () => true,
+          getCollapsedReadGroups: () => true,
+          getShowTokenSpeed: () => false,
+          emitToScrollbackIfSplitFooter: () => {},
+          buildWelcomeNode: () => new BoxRenderable(renderer, { width: "100%", height: 3 }),
+          onWelcomeUnmounted: () => {},
+          pushToast: () => "t1",
+          updateSpinnerVerb: () => {},
+          onResetSubagentView: () => {},
+          onChromeUpdated: () => {}
+        })
+        baseTranscriptRef = baseTranscript
+        const transcript = splitFooter.bindTranscript(baseTranscript)
+
+        // Turn 1: 2 exploratory reads (burst)
+        transcript.appendUserMessage("Turn 1 inspect")
+        const t1 = transcript.beginLiveTurn(1)
+        const t1Tools = [
+          t1.liveToolManager.finishTool({
+            id: "t1-r1", name: "read", summary: "src/one.ts", preview: "10 lines", ok: true, durationMs: 3,
+            rawArgs: JSON.stringify({ filePath: "src/one.ts" })
+          }),
+          t1.liveToolManager.finishTool({
+            id: "t1-r2", name: "read", summary: "src/two.ts", preview: "12 lines", ok: true, durationMs: 4,
+            rawArgs: JSON.stringify({ filePath: "src/two.ts" })
+          })
+        ]
+        t1.finalizeTurnItem({ reasoning: "", tools: t1Tools, reply: "Turn 1 reply" })
+        t1.dispose()
+
+        // Turn 2: 2 consecutive same-file edits (must coalesce into 2 edits!)
+        transcript.appendUserMessage("Turn 2 patch")
+        const t2 = transcript.beginLiveTurn(2)
+        const t2Tools = [
+          t2.liveToolManager.finishTool({
+            id: "t2-e1", name: "edit", summary: "src/target.ts", preview: "Edited", ok: true, durationMs: 6,
+            rawArgs: JSON.stringify({ filePath: "src/target.ts", oldString: "const a = 1\\n", newString: "const a = 2\\n" })
+          }),
+          t2.liveToolManager.finishTool({
+            id: "t2-e2", name: "edit", summary: "src/target.ts", preview: "Edited", ok: true, durationMs: 7,
+            rawArgs: JSON.stringify({ filePath: "src/target.ts", oldString: "const b = 1\\n", newString: "const b = 3\\n" })
+          })
+        ]
+        t2.finalizeTurnItem({ reasoning: "", tools: t2Tools, reply: "Turn 2 reply" })
+        t2.dispose()
+
+        // Turn 3: 4 mixed settled non-mutating tools (must collapse into settled-run!)
+        transcript.appendUserMessage("Turn 3 verify")
+        const t3 = transcript.beginLiveTurn(3)
+        const t3Tools = [
+          t3.liveToolManager.finishTool({
+            id: "t3-r1", name: "read", summary: "src/three.ts", preview: "8 lines", ok: true, durationMs: 2,
+            rawArgs: JSON.stringify({ filePath: "src/three.ts" })
+          }),
+          t3.liveToolManager.finishTool({
+            id: "t3-g1", name: "grep", summary: "foo", preview: "1 match", ok: true, durationMs: 3,
+            rawArgs: JSON.stringify({ pattern: "foo" })
+          }),
+          t3.liveToolManager.finishTool({
+            id: "t3-w1", name: "web_search", summary: "vitest", preview: "4 results", ok: true, durationMs: 12,
+            rawArgs: JSON.stringify({ query: "vitest" })
+          }),
+          t3.liveToolManager.finishTool({
+            id: "t3-b1", name: "bash", summary: "echo ok", preview: "ok", stdout: "ok\\n", ok: true, durationMs: 15,
+            rawArgs: JSON.stringify({ command: "echo ok" })
+          })
+        ]
+        t3.finalizeTurnItem({ reasoning: "", tools: t3Tools, reply: "Turn 3 reply" })
+        t3.dispose()
+
+        await splitFooter.idle()
+        await setup.renderOnce()
+        setup.externalOutput.clear()
+
+        // Resize & full replay: Turn 1, Turn 2, AND Turn 3 tool groups must ALL replay without colliding!
+        setup.resize(90, 28)
+        await splitFooter.replayNow({ resetTerminal: true })
+        await setup.renderOnce()
+
+        const replayOutput = setup.externalOutput.takeText()
+        const stream = splitFooter.getScrollbackStream()
+        const committedToolCount = stream.getCommittedToolIds().size
+        const committedGroups = [...stream.getCommittedGroupIds()]
+
+        transcript.dispose()
+        await shutdownSplitFooterRenderer(renderer)
+        await setup.dispose()
+        destroyTreeSitterClient()
+
+        console.log(JSON.stringify({
+          replayOutput,
+          committedToolCount,
+          committedGroupCount: committedGroups.length,
+          committedGroups
+        }))
+      } catch (err) {
+        try {
+          await shutdownSplitFooterRenderer(setup.renderer)
+          await setup.dispose()
+        } catch {}
+        destroyTreeSitterClient()
+        throw err
+      }
+    `)
+
+    // All 3 turns' tool groups replayed cleanly with unique composite group keys
+    expect(result.committedToolCount).toBe(8)
+    expect(result.committedGroupCount).toBe(3)
+    expect(new Set(result.committedGroups).size).toBe(3)
+
+    // Turn 1 read burst, Turn 2 coalesced multi-edit (F11), Turn 3 mixed settled-run (F11) all present in order
+    const idxT1 = result.replayOutput.indexOf("Read 2 files")
+    const idxT2 = result.replayOutput.indexOf("2 edits")
+    const idxT3 = result.replayOutput.indexOf("Ran 4 tools")
+    expect(idxT1).toBeGreaterThanOrEqual(0)
+    expect(idxT2).toBeGreaterThan(idxT1)
+    expect(idxT3).toBeGreaterThan(idxT2)
+    expect(result.replayOutput.match(/Read 2 files/g)?.length).toBe(1)
+    expect(result.replayOutput.match(/Edit\(src\/target\.ts\)/g)?.length).toBe(1)
+    expect(result.replayOutput.match(/Ran 4 tools/g)?.length).toBe(1)
+  })
+
+  it("preserves open bursts across prose-free resetRoundBlocksForNextStep, orders interrupted tools before _[cancelled]_, and deduplicates rapid finishTool & intra-batch tool-group duplicates", () => {
+    const result = runBunRendererJson<{
+      readonly betweenStepsOutput: string
+      readonly afterProseOutput: string
+      readonly burstGroupsAfterFirst: number
+      readonly secondBurstOutput: string
+      readonly interruptOutput: string
+      readonly interruptReplayOutput: string
+      readonly dupBurstOutput: string
+      readonly dupBashLiveOutput: string
+      readonly dupBashReplayOutput: string
+      readonly intraBatchOutput: string
+    }>(`
+      import { BoxRenderable, destroyTreeSitterClient } from "@opentui/core"
+      import { MockTreeSitterClient, createTestRenderer } from "@opentui/core/testing"
+      import { createTuiShellLayout } from "./src/tui/chromeHelpers.ts"
+      import { PSIONIC_DARK_THEME } from "./src/tui/theme.ts"
+      import { createTranscriptController } from "./src/tui/transcriptController.ts"
+      import {
+        SplitFooterController,
+        shutdownSplitFooterRenderer
+      } from "./src/tui/splitFooter/index.ts"
+
+      const setup = await createTestRenderer({
+        width: 100,
+        height: 30,
+        screenMode: "split-footer",
+        footerHeight: 5,
+        externalOutputMode: "capture-stdout",
+        useMouse: false,
+        clearOnShutdown: false
+      })
+
+      try {
+        const { renderer } = setup
+        const mockTs = new MockTreeSitterClient({ autoResolveTimeout: 0 })
+        mockTs.setMockResult({ highlights: [] })
+        const layout = createTuiShellLayout(renderer, PSIONIC_DARK_THEME, "local", "Ask anything…")
+        let baseTranscriptRef
+
+        const splitFooter = new SplitFooterController({
+          renderer,
+          initialMode: "split-footer",
+          refs: {
+            shell: layout.shell,
+            viewportBox: layout.viewportBox,
+            transcriptViewportBox: layout.transcriptViewportBox,
+            subagentScrollBox: layout.subagentScrollBox,
+            resumePickerBox: layout.resumePickerBox,
+            overlayPickerBox: layout.overlayPickerBox,
+            modalOverlayBox: layout.modalOverlayBox,
+            input: layout.input,
+            footerBar: layout.footerBar,
+            toastSlotBox: layout.toastSlotBox,
+            statusLineBox: layout.statusLineBox,
+            agentPanelBox: layout.agentPanelBox,
+            autocompleteBox: layout.autocompleteBox,
+            queueBarBox: layout.queueBarBox,
+            approvalPanelBox: layout.approvalPanelBox
+          },
+          probes: {
+            isClosing: () => false,
+            hasModalOpen: () => false,
+            hasPickerOpen: () => false,
+            isViewingSubagent: () => false,
+            hasPendingApproval: () => false
+          },
+          getTheme: () => PSIONIC_DARK_THEME,
+          getSession: () => undefined,
+          getCwd: () => "/tmp/ws",
+          getShowThinking: () => true,
+          getShowTokenSpeed: () => false,
+          getCollapsedReadGroups: () => true,
+          getToolRenderContext: () => baseTranscriptRef.buildToolRenderContext(),
+          wrotePriorOutput: false,
+          resizeDebounceMs: 30,
+          treeSitterClient: mockTs,
+          env: { TERM: "xterm-256color" }
+        })
+
+        const baseTranscript = createTranscriptController({
+          renderer,
+          scrollBox: layout.scrollBox,
+          stickyPromptBar: layout.stickyPromptBar,
+          stickyPromptText: layout.stickyPromptText,
+          jumpToBottomBar: layout.jumpToBottomBar,
+          jumpToBottomText: layout.jumpToBottomText,
+          isClosing: () => false,
+          getTheme: () => PSIONIC_DARK_THEME,
+          getSession: () => undefined,
+          getReducedMotion: () => true,
+          getCollapsedReadGroups: () => true,
+          getShowTokenSpeed: () => false,
+          emitToScrollbackIfSplitFooter: () => {},
+          buildWelcomeNode: () => new BoxRenderable(renderer, { width: "100%", height: 2 }),
+          onWelcomeUnmounted: () => {},
+          pushToast: () => "t1",
+          updateSpinnerVerb: () => {},
+          onResetSubagentView: () => {},
+          onChromeUpdated: () => {}
+        })
+        baseTranscriptRef = baseTranscript
+        const transcript = splitFooter.bindTranscript(baseTranscript)
+
+        await setup.renderOnce()
+        setup.externalOutput.clear()
+
+        // Regression 1: chatApp calls resetRoundBlocksForNextStep() before EVERY ToolCallStart.
+        // Sequential read -> grep -> web_search with NO intervening prose must stay buffered into ONE tool-group!
+        const t1 = transcript.beginLiveTurn(1)
+        t1.resetRoundBlocksForNextStep()
+        t1.liveToolManager.startTool({ id: "seq-r1", name: "read", summary: "src/a.ts", rawArgs: JSON.stringify({ filePath: "src/a.ts" }) })
+        t1.liveToolManager.finishTool({ id: "seq-r1", name: "read", summary: "src/a.ts", preview: "4 lines", ok: true, durationMs: 3, rawArgs: JSON.stringify({ filePath: "src/a.ts" }) })
+
+        t1.resetRoundBlocksForNextStep()
+        t1.liveToolManager.startTool({ id: "seq-g1", name: "grep", summary: "needle", rawArgs: JSON.stringify({ pattern: "needle" }) })
+        t1.liveToolManager.finishTool({ id: "seq-g1", name: "grep", summary: "needle", preview: "2 matches", ok: true, durationMs: 5, rawArgs: JSON.stringify({ pattern: "needle" }) })
+
+        t1.resetRoundBlocksForNextStep()
+        t1.liveToolManager.startTool({ id: "seq-w1", name: "web_search", summary: "opentui", rawArgs: JSON.stringify({ query: "opentui" }) })
+        t1.liveToolManager.finishTool({ id: "seq-w1", name: "web_search", summary: "opentui", preview: "3 results", ok: true, durationMs: 9, rawArgs: JSON.stringify({ query: "opentui" }) })
+
+        await splitFooter.idle()
+        await setup.renderOnce()
+        const betweenStepsOutput = setup.externalOutput.takeText()
+
+        // Intervening prose closes the first burst cleanly as ONE tool-group before the prose!
+        t1.setLiveState({ accumulated: "Found context; checking one more file." })
+        await splitFooter.idle()
+        await setup.renderOnce()
+        const burstGroupsAfterFirst = splitFooter.getScrollbackStream().getCommittedGroupIds().size
+
+        // Next round after prose finalizes the intervening prose paragraph and starts a fresh burst cleanly
+        t1.resetRoundBlocksForNextStep()
+        await splitFooter.idle()
+        await setup.renderOnce()
+        const afterProseOutput = setup.externalOutput.takeText()
+        t1.liveToolManager.startTool({ id: "seq-r2", name: "read", summary: "src/b.ts", rawArgs: JSON.stringify({ filePath: "src/b.ts" }) })
+        t1.liveToolManager.finishTool({ id: "seq-r2", name: "read", summary: "src/b.ts", preview: "6 lines", ok: true, durationMs: 2, rawArgs: JSON.stringify({ filePath: "src/b.ts" }) })
+        t1.finalizeTurnItem({
+          reasoning: "",
+          tools: t1.liveToolManager.getCompletedInputs(),
+          reply: "All done."
+        })
+        t1.dispose()
+        await splitFooter.idle()
+        await setup.renderOnce()
+        const secondBurstOutput = setup.externalOutput.takeText()
+
+        // Regression 2: setLiveState({ turnFinalText: "_[cancelled]_" }) -> interruptTurnItem("_[cancelled]_")
+        // while a tool is running MUST commit the interrupted tool card BEFORE [cancelled]!
+        setup.externalOutput.clear()
+        const t2 = transcript.beginLiveTurn(2)
+        t2.liveToolManager.startTool({
+          id: "cancel-bash-1",
+          name: "bash",
+          summary: "sleep 99",
+          rawArgs: JSON.stringify({ command: "sleep 99" })
+        })
+        t2.setLiveState({ turnFinalText: "_[cancelled]_" })
+        t2.interruptTurnItem("_[cancelled]_")
+        t2.dispose()
+        await splitFooter.idle()
+        await setup.renderOnce()
+        const interruptOutput = setup.externalOutput.takeText()
+
+        setup.externalOutput.clear()
+        await splitFooter.replayNow({ resetTerminal: true })
+        await setup.renderOnce()
+        const interruptReplayOutput = setup.externalOutput.takeText()
+
+        // Regression 3A: Duplicate finishTool for burst (read) & non-burst (bash) must be idempotent!
+        setup.externalOutput.clear()
+        const t3 = transcript.beginLiveTurn(3)
+        t3.liveToolManager.startTool({ id: "dup-r1", name: "read", summary: "src/only.ts", rawArgs: JSON.stringify({ filePath: "src/only.ts" }) })
+        t3.liveToolManager.finishTool({ id: "dup-r1", name: "read", summary: "src/only.ts", preview: "8 lines", ok: true, durationMs: 2, rawArgs: JSON.stringify({ filePath: "src/only.ts" }) })
+        t3.liveToolManager.finishTool({ id: "dup-r1", name: "read", summary: "src/only.ts", preview: "8 lines", ok: true, durationMs: 2, rawArgs: JSON.stringify({ filePath: "src/only.ts" }) })
+        t3.setLiveState({ accumulated: "Checked single file." })
+        await splitFooter.idle()
+        await setup.renderOnce()
+        const dupBurstOutput = setup.externalOutput.takeText()
+
+        t3.liveToolManager.startTool({ id: "dup-b1", name: "bash", summary: "echo unique-cmd", rawArgs: JSON.stringify({ command: "echo unique-cmd" }) })
+        t3.liveToolManager.finishTool({ id: "dup-b1", name: "bash", summary: "echo unique-cmd", preview: "unique-cmd", stdout: "unique-cmd\\n", ok: true, durationMs: 4, rawArgs: JSON.stringify({ command: "echo unique-cmd" }) })
+        t3.liveToolManager.finishTool({ id: "dup-b1", name: "bash", summary: "echo unique-cmd", preview: "unique-cmd", stdout: "unique-cmd\\n", ok: true, durationMs: 4, rawArgs: JSON.stringify({ command: "echo unique-cmd" }) })
+        await splitFooter.idle()
+        await setup.renderOnce()
+        const dupBashLiveOutput = setup.externalOutput.takeText()
+
+        // Mid-turn replay must ALSO emit dup-b1 only once
+        setup.externalOutput.clear()
+        await splitFooter.replayNow({ resetTerminal: true })
+        await setup.renderOnce()
+        const dupBashReplayOutput = setup.externalOutput.takeText()
+
+        t3.finalizeTurnItem({
+          reasoning: "",
+          tools: t3.liveToolManager.getCompletedInputs(),
+          reply: "Turn 3 done."
+        })
+        t3.dispose()
+        await splitFooter.idle()
+        await setup.renderOnce()
+
+        // Regression 3B: Intra-batch duplicate tool IDs [b2, b2] in scrollbackStream tool-group commit ONCE!
+        setup.externalOutput.clear()
+        const b2 = {
+          id: "intra-dup-bash",
+          name: "bash",
+          summary: "echo intra-once",
+          rawArgs: JSON.stringify({ command: "echo intra-once" }),
+          state: "success",
+          preview: "intra-once",
+          stdout: "intra-once\\n",
+          durationMs: 3
+        }
+        await splitFooter.getScrollbackStream().append({
+          kind: "tool-group",
+          tools: [b2, b2],
+          collapseReadBursts: true,
+          partId: "intra-dup-group",
+          turnId: 99
+        })
+        await setup.renderOnce()
+        const intraBatchOutput = setup.externalOutput.takeText()
+
+        transcript.dispose()
+        await shutdownSplitFooterRenderer(renderer)
+        await setup.dispose()
+        destroyTreeSitterClient()
+
+        console.log(JSON.stringify({
+          betweenStepsOutput,
+          afterProseOutput,
+          burstGroupsAfterFirst,
+          secondBurstOutput,
+          interruptOutput,
+          interruptReplayOutput,
+          dupBurstOutput,
+          dupBashLiveOutput,
+          dupBashReplayOutput,
+          intraBatchOutput
+        }))
+      } catch (err) {
+        try {
+          await shutdownSplitFooterRenderer(setup.renderer)
+          await setup.dispose()
+        } catch {}
+        destroyTreeSitterClient()
+        throw err
+      }
+    `)
+
+    // Regression 1: open burst preserved across prose-free resetRoundBlocksForNextStep() calls
+    expect(result.betweenStepsOutput).toBe("")
+    expect(result.burstGroupsAfterFirst).toBe(1)
+    expect(result.afterProseOutput).toContain("Read 1 file, searched 1 pattern, searched web (1)")
+    expect(result.afterProseOutput.indexOf("Read 1 file")).toBeLessThan(
+      result.afterProseOutput.indexOf("Found context; checking one more file.")
+    )
+    expect(result.secondBurstOutput).toContain("src/b.ts")
+    expect(result.secondBurstOutput).toContain("All done.")
+
+    // Regression 2: interrupted tool card renders BEFORE [cancelled] in BOTH live scrollback & replay!
+    const liveIdxTool = result.interruptOutput.indexOf("sleep 99")
+    const liveIdxCancelled = result.interruptOutput.indexOf("[cancelled]")
+    expect(liveIdxTool).toBeGreaterThanOrEqual(0)
+    expect(liveIdxCancelled).toBeGreaterThan(liveIdxTool)
+    expect(result.interruptOutput).toContain("Interrupted")
+
+    const replayIdxTool = result.interruptReplayOutput.indexOf("sleep 99")
+    const replayIdxCancelled = result.interruptReplayOutput.indexOf("[cancelled]")
+    expect(replayIdxTool).toBeGreaterThanOrEqual(0)
+    expect(replayIdxCancelled).toBeGreaterThan(replayIdxTool)
+
+    // Regression 3A: duplicate finishTool does NOT promote 1 read into 2 or duplicate bash
+    expect(result.dupBurstOutput).toContain("Read(src/only.ts)")
+    expect(result.dupBurstOutput).not.toContain("Read 2 files")
+    expect(result.dupBashLiveOutput.match(/Bash\(echo unique-cmd\)/g)?.length).toBe(1)
+    expect(result.dupBashReplayOutput.match(/Bash\(echo unique-cmd\)/g)?.length).toBe(1)
+
+    // Regression 3B: intra-batch duplicate [b2, b2] commits at most once
+    expect(result.intraBatchOutput.match(/Bash\(echo intra-once\)/g)?.length).toBe(1)
+  })
 })

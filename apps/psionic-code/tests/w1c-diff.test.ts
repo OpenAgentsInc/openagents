@@ -5,6 +5,8 @@ import {
   PSIONIC_DARK_THEME,
   LIGHT_PSIONIC_THEME,
   MONO_PSIONIC_THEME,
+  VIRTUAL_DIFF_CHUNK_LINES,
+  VIRTUAL_DIFF_MIN_LINES,
   WORD_DIFF_MAX_EDIT_RATIO,
   buildDiffRenderRows,
   buildInlineDiffFromPersistedDiff,
@@ -15,10 +17,13 @@ import {
   computeDiffTintPalette,
   computeMyersDiff,
   computeWordLevelDiff,
+  createReadCodePreviewRenderable,
   detectDiffLanguage,
   extractPersistedToolDiffMetadata,
   formatDiffSummary,
   parseUnifiedGitDiffLines,
+  resolveDiffViewMode,
+  resolveReadTreeSitterFiletype,
   tokenizeLineForSyntax
 } from "../src/index.ts"
 
@@ -475,5 +480,147 @@ describe("Wave 1C — Myers unified hunk diffing, word-level highlight & syntax 
     expect(parsed.checkedSides).toBe(2)
     expect(parsed.checkedCodes).toBe(2)
     expect(parsed.mountedCount).toBeLessThanOrEqual(4)
+  })
+
+  it("resolves tree-sitter Read filetypes, guards headless fallback, and renders CodeRenderable + non-selectable LineNumberRenderable (GB-06)", () => {
+    expect(VIRTUAL_DIFF_MIN_LINES).toBe(3000)
+    expect(VIRTUAL_DIFF_CHUNK_LINES).toBe(128)
+    expect(resolveDiffViewMode("auto", 120)).toBe("unified")
+    expect(resolveDiffViewMode("auto", 121)).toBe("split")
+
+    expect(resolveReadTreeSitterFiletype("src/app.ts")).toBe("typescript")
+    expect(resolveReadTreeSitterFiletype("src/view.tsx")).toBe("tsx")
+    expect(resolveReadTreeSitterFiletype("src/view.jsx")).toBe("jsx")
+    expect(resolveReadTreeSitterFiletype("scripts/run.py")).toBe("python")
+    expect(resolveReadTreeSitterFiletype("crates/lib.rs")).toBe("rust")
+    expect(resolveReadTreeSitterFiletype("cmd/main.go")).toBe("go")
+    expect(resolveReadTreeSitterFiletype("config.json")).toBe("json")
+    expect(resolveReadTreeSitterFiletype("deploy.yaml")).toBe("yaml")
+    expect(resolveReadTreeSitterFiletype("Cargo.toml")).toBe("toml")
+    expect(resolveReadTreeSitterFiletype("build.sh")).toBe("bash")
+    expect(resolveReadTreeSitterFiletype("main.c")).toBe("c")
+    expect(resolveReadTreeSitterFiletype("main.cpp")).toBe("cpp")
+    expect(resolveReadTreeSitterFiletype("styles.css")).toBe("css")
+    expect(resolveReadTreeSitterFiletype("index.html")).toBe("html")
+    expect(resolveReadTreeSitterFiletype("App.swift")).toBe("swift")
+    expect(resolveReadTreeSitterFiletype("README.md")).toBe("markdown")
+    expect(resolveReadTreeSitterFiletype("schema.sql")).toBe("sql")
+    expect(resolveReadTreeSitterFiletype("runtime/pay.coax")).toBeUndefined()
+    expect(resolveReadTreeSitterFiletype("notes.txt")).toBeUndefined()
+    expect(resolveReadTreeSitterFiletype(undefined)).toBeUndefined()
+
+    // Safe fallback when renderer is missing / headless or filetype is unsupported
+    expect(
+      createReadCodePreviewRenderable(
+        {} as Parameters<typeof createReadCodePreviewRenderable>[0],
+        PSIONIC_DARK_THEME,
+        { content: "const x = 1", filePath: "a.ts", filetype: "typescript", startLine: 1 }
+      )
+    ).toBeUndefined()
+    expect(
+      createReadCodePreviewRenderable(
+        {} as Parameters<typeof createReadCodePreviewRenderable>[0],
+        PSIONIC_DARK_THEME,
+        { content: "hello", filePath: "notes.txt", filetype: undefined, startLine: 1 }
+      )
+    ).toBeUndefined()
+
+    const pkgDir = path.resolve(import.meta.dirname, "..")
+    const smokeScript = `
+      import { CodeRenderable, LineNumberRenderable, destroyTreeSitterClient } from "@opentui/core"
+      import { createTestRenderer } from "@opentui/core/testing"
+      import {
+        LIGHT_PSIONIC_THEME,
+        MONO_PSIONIC_THEME,
+        PSIONIC_DARK_THEME,
+        createReadCodePreviewRenderable
+      } from "./src/index.ts"
+
+      const setup = await createTestRenderer({ width: 80, height: 20 })
+      try {
+        const { renderer } = setup
+        const preview = {
+          content: "export const port = 8093\\nexport const host = \\"127.0.0.1\\"\\nreturn { port, host }",
+          filePath: "src/server.ts",
+          filetype: "typescript",
+          startLine: 25
+        }
+
+        const darkBox = createReadCodePreviewRenderable(renderer, PSIONIC_DARK_THEME, preview, { indentLeft: 5 })
+        if (!darkBox) throw new Error("expected BoxRenderable for supported typescript filetype")
+        const lineNum = darkBox.getChildren().find((c) => c instanceof LineNumberRenderable)
+        if (!lineNum) throw new Error("expected LineNumberRenderable child")
+        const children = lineNum.getChildren()
+        const codeNode = children.find((c) => c instanceof CodeRenderable)
+        const gutterNode = children.find((c) => !(c instanceof CodeRenderable))
+        if (!codeNode) throw new Error("expected CodeRenderable target inside LineNumberRenderable")
+        if (!gutterNode) throw new Error("expected gutter renderable inside LineNumberRenderable")
+        if (gutterNode.selectable !== false) throw new Error("expected gutter to be non-selectable")
+        if (lineNum.lineNumberOffset !== 24) throw new Error("expected lineNumberOffset 24, got " + lineNum.lineNumberOffset)
+
+        renderer.root.add(darkBox)
+        await setup.renderOnce()
+        const frame = setup.captureCharFrame()
+        if (!frame.includes("25") || !frame.includes("26") || !frame.includes("port = 8093")) {
+          throw new Error("missing line numbers or code in rendered frame: " + frame)
+        }
+
+        // Suppress decorative bg omits opaque background (transparent alpha === 0)
+        const lightSuppressed = createReadCodePreviewRenderable(renderer, LIGHT_PSIONIC_THEME, preview, {
+          suppressDecorativeBg: true
+        })
+        if (!lightSuppressed) throw new Error("expected BoxRenderable with suppressDecorativeBg")
+        const lightLineNum = lightSuppressed.getChildren().find((c) => c instanceof LineNumberRenderable)
+        if (!lightLineNum || lightLineNum.bg.a !== 0) {
+          throw new Error("expected transparent bg when suppressDecorativeBg is true, got alpha " + lightLineNum?.bg.a)
+        }
+
+        // Non-suppressed light theme applies theme.surface.code bg (alpha > 0)
+        const lightNormal = createReadCodePreviewRenderable(renderer, LIGHT_PSIONIC_THEME, preview)
+        const lightNormalLn = lightNormal?.getChildren().find((c) => c instanceof LineNumberRenderable)
+        if (!lightNormalLn || lightNormalLn.bg.a === 0) {
+          throw new Error("expected opaque theme.surface.code bg when not suppressed")
+        }
+
+        // Mono theme omits opaque bg automatically
+        const monoBox = createReadCodePreviewRenderable(renderer, MONO_PSIONIC_THEME, preview)
+        const monoLn = monoBox?.getChildren().find((c) => c instanceof LineNumberRenderable)
+        if (!monoLn || monoLn.bg.a !== 0) {
+          throw new Error("expected transparent bg for mono theme, got alpha " + monoLn?.bg.a)
+        }
+
+        // Unsupported filetype returns undefined cleanly
+        const unsupported = createReadCodePreviewRenderable(renderer, PSIONIC_DARK_THEME, {
+          content: "fn main() {}",
+          filePath: "app.coax",
+          filetype: undefined,
+          startLine: 1
+        })
+        if (unsupported !== undefined) throw new Error("expected undefined for unsupported filetype")
+
+        darkBox.destroyRecursively()
+        lightSuppressed.destroyRecursively()
+        lightNormal?.destroyRecursively()
+        monoBox?.destroyRecursively()
+
+        console.log(JSON.stringify({ ok: true, gutterSelectable: gutterNode.selectable, offset: lineNum.lineNumberOffset }))
+      } finally {
+        setup.renderer.destroy()
+        await destroyTreeSitterClient().catch(() => {})
+      }
+    `
+    const out = execFileSync("bun", ["-e", smokeScript], {
+      cwd: pkgDir,
+      encoding: "utf8",
+      timeout: 15_000
+    }).trim()
+    const parsed = JSON.parse(out.split("\n").pop() ?? "{}") as {
+      ok?: boolean
+      gutterSelectable?: boolean
+      offset?: number
+    }
+    expect(parsed.ok).toBe(true)
+    expect(parsed.gutterSelectable).toBe(false)
+    expect(parsed.offset).toBe(24)
   })
 })

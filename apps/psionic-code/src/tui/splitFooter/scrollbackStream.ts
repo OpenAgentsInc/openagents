@@ -50,13 +50,57 @@ import {
 import { sanitizeThinkingDisplayContent } from "../thinkingBlock.ts"
 import {
   CollapsedReadSearchGroup,
+  coalesceAdjacentFileEdits,
   createCollapsedReadSearchGroupRenderable,
+  createSettledToolRunRenderable,
   createToolCallRenderable,
-  partitionToolCallsWithBursts,
+  partitionSettledToolRuns,
+  renderCoalescedEditGroup,
   renderToolCall,
+  resolveToolDotColor,
   type ToolRenderContext,
-  type ToolRenderInput
+  type ToolRenderInput,
+  type ToolRenderPlan
 } from "../toolRenderers.ts"
+
+const LIVE_BACKGROUND_HINT = "(ctrl+b to run in background)"
+
+/**
+ * Returns `true` strictly when a tool call has reached a settled terminal state
+ * and may be committed to native terminal scrollback.
+ */
+export function isSettledToolForScrollback(tool: ToolRenderInput): boolean {
+  return (
+    tool.state !== "running" &&
+    tool.state !== "queued" &&
+    tool.state !== "awaiting-approval"
+  )
+}
+
+/**
+ * Strips transient live-only chrome (`isLiveOnly` rows, `(ctrl+b to run in background)` hints)
+ * and normalizes the status dot to a static non-blinking color before committing to native scrollback.
+ */
+export function sanitizePlanForScrollback(
+  plan: ToolRenderPlan,
+  theme: PsionicThemeTokens
+): ToolRenderPlan {
+  const staticDotColor = resolveToolDotColor(plan.state, theme, {
+    blinkOn: true,
+    prefersReducedMotion: true
+  })
+  const filteredLines = plan.lines.filter(
+    (line) => line.isLiveOnly !== true && !line.text.includes(LIVE_BACKGROUND_HINT)
+  )
+  if (filteredLines.length === plan.lines.length && plan.dotColor === staticDotColor) {
+    return plan
+  }
+  return {
+    ...plan,
+    dotColor: staticDotColor,
+    lines: filteredLines
+  }
+}
 
 export type SplitFooterCommitPhase = "start" | "progress" | "final"
 
@@ -287,6 +331,8 @@ export class SplitFooterScrollbackStream {
   private readonly pendingStyles: Array<SyntaxStyle> = []
 
   private readonly queue: Array<SplitFooterCommit> = []
+  private readonly committedToolIds = new Set<string>()
+  private readonly committedGroupIds = new Set<string>()
   private microtaskScheduled = false
   private flushing: Promise<void> = Promise.resolve()
   private flushError: unknown
@@ -335,6 +381,30 @@ export class SplitFooterScrollbackStream {
   /** Diagnostic counter of microtask-coalesced progress chunks. */
   public getCoalescedDeltaCount(): number {
     return this.coalesceCount
+  }
+
+  public hasCommittedTool(toolId: string): boolean {
+    return this.committedToolIds.has(toolId)
+  }
+
+  public hasCommittedGroup(groupId: string): boolean {
+    return this.committedGroupIds.has(groupId)
+  }
+
+  public getCommittedToolIds(): ReadonlySet<string> {
+    return this.committedToolIds
+  }
+
+  public getCommittedGroupIds(): ReadonlySet<string> {
+    return this.committedGroupIds
+  }
+
+  /** Resets committed single-commit ledgers and scrollback spacing state for a fresh replay pass. */
+  public clear(): void {
+    this.committedToolIds.clear()
+    this.committedGroupIds.clear()
+    this.renderedAny = false
+    this.lastRenderedKind = undefined
   }
 
   private canWriteScrollback(): boolean {
@@ -767,15 +837,23 @@ export class SplitFooterScrollbackStream {
   }
 
   private defaultToolRenderContext(width: number): ToolRenderContext {
-    if (this.getToolRenderContext) return this.getToolRenderContext()
+    const base: ToolRenderContext = this.getToolRenderContext
+      ? this.getToolRenderContext()
+      : {
+          theme: this.theme,
+          verbose: false,
+          blinkOn: true,
+          prefersReducedMotion: true,
+          maxWidth: Math.max(40, width - 4),
+          cwd: this.getCwd(),
+          enableLinks: true,
+          suppressDecorativeBg: true
+        }
     return {
-      theme: this.theme,
-      verbose: false,
+      ...base,
       blinkOn: true,
-      prefersReducedMotion: false,
-      maxWidth: Math.max(40, width - 4),
-      cwd: this.getCwd(),
-      enableLinks: true
+      prefersReducedMotion: true,
+      suppressDecorativeBg: true
     }
   }
 
@@ -944,12 +1022,17 @@ export class SplitFooterScrollbackStream {
       }
 
       case "tool-result": {
+        if (!isSettledToolForScrollback(commit.tool)) return
+        if (this.committedToolIds.has(commit.tool.id)) return
+        this.committedToolIds.add(commit.tool.id)
         await this.commitOneShotSurface("tool-result", (surface) => {
           const toolCtx = this.defaultToolRenderContext(surface.width)
+          const plan = sanitizePlanForScrollback(renderToolCall(commit.tool, toolCtx), this.theme)
           return createToolCallRenderable(
             surface.renderContext as unknown as CliRenderer,
-            renderToolCall(commit.tool, toolCtx),
-            this.theme
+            plan,
+            this.theme,
+            { suppressDecorativeBg: true }
           )
         })
         return
@@ -957,46 +1040,108 @@ export class SplitFooterScrollbackStream {
 
       case "tool-group": {
         if (commit.tools.length === 0) return
+        const seen = new Set<string>()
+        const settled: Array<ToolRenderInput> = []
+        for (const tool of commit.tools) {
+          if (!isSettledToolForScrollback(tool)) continue
+          if (this.committedToolIds.has(tool.id) || seen.has(tool.id)) continue
+          seen.add(tool.id)
+          settled.push(tool)
+        }
+        if (settled.length === 0) return
+        const firstId = settled[0]!.id
+        const compositeGroupKey = `${commit.turnId ?? 0}:${commit.partId ?? firstId}`
+        if (this.committedGroupIds.has(compositeGroupKey)) return
+        this.committedGroupIds.add(compositeGroupKey)
+        for (const tool of settled) {
+          this.committedToolIds.add(tool.id)
+        }
         await this.commitOneShotSurface("tool-group", (surface) => {
           const toolCtx = this.defaultToolRenderContext(surface.width)
+          const rc = surface.renderContext as unknown as CliRenderer
           const container = new BoxRenderable(surface.renderContext, {
             width: "100%",
             flexDirection: "column"
           })
-          const segments =
-            toolCtx.verbose || commit.collapseReadBursts === false
-              ? commit.tools.map((call) => ({ kind: "single" as const, call }))
-              : partitionToolCallsWithBursts(commit.tools)
           let added = 0
-          let burstIdx = 0
-          for (const seg of segments) {
-            if (seg.kind === "read-search-burst") {
-              burstIdx += 1
-              const group = new CollapsedReadSearchGroup({
-                id: `sf-burst-${burstIdx}-${seg.calls[0]?.id ?? "0"}`
-              })
-              for (const call of seg.calls) group.addCall(call)
-              container.add(
-                createCollapsedReadSearchGroupRenderable(
-                  surface.renderContext as unknown as CliRenderer,
-                  group,
-                  toolCtx
-                )
-              )
-              group.dispose()
+          const appendSingleCall = (call: ToolRenderInput): void => {
+            const plan = sanitizePlanForScrollback(renderToolCall(call, toolCtx), this.theme)
+            const node = createToolCallRenderable(rc, plan, this.theme, {
+              suppressDecorativeBg: true
+            })
+            if (node) {
+              container.add(node)
               added += 1
-            } else {
-              const node = createToolCallRenderable(
-                surface.renderContext as unknown as CliRenderer,
-                renderToolCall(seg.call, toolCtx),
+            }
+          }
+
+          if (toolCtx.verbose) {
+            for (const call of settled) {
+              appendSingleCall(call)
+            }
+            return added > 0 ? container : undefined
+          }
+
+          const turnKey = commit.turnId !== undefined ? String(commit.turnId) : undefined
+          const coalescedItems = coalesceAdjacentFileEdits(settled, toolCtx.cwd, turnKey)
+          let pendingCalls: Array<ToolRenderInput> = []
+          const flushPendingCalls = (): void => {
+            if (pendingCalls.length === 0) return
+            const slice = pendingCalls
+            pendingCalls = []
+            if (commit.collapseReadBursts === false) {
+              for (const call of slice) {
+                appendSingleCall(call)
+              }
+              return
+            }
+            const segments = partitionSettledToolRuns(slice, {
+              ...(turnKey !== undefined ? { turnId: turnKey } : {})
+            })
+            for (const seg of segments) {
+              if (seg.kind === "read-search-burst") {
+                const group = new CollapsedReadSearchGroup({ id: seg.groupId })
+                for (const call of seg.calls) group.addCall(call)
+                container.add(
+                  createCollapsedReadSearchGroupRenderable(rc, group, toolCtx, {
+                    suppressDecorativeBg: true
+                  })
+                )
+                group.dispose()
+                added += 1
+              } else if (seg.kind === "settled-run") {
+                container.add(
+                  createSettledToolRunRenderable(rc, seg, toolCtx, {
+                    suppressDecorativeBg: true
+                  })
+                )
+                added += 1
+              } else {
+                appendSingleCall(seg.call)
+              }
+            }
+          }
+
+          for (const item of coalescedItems) {
+            if (item.kind === "coalesced-edit") {
+              flushPendingCalls()
+              const plan = sanitizePlanForScrollback(
+                renderCoalescedEditGroup(item.group, toolCtx),
                 this.theme
               )
+              const node = createToolCallRenderable(rc, plan, this.theme, {
+                suppressDecorativeBg: true
+              })
               if (node) {
                 container.add(node)
                 added += 1
               }
+            } else {
+              pendingCalls.push(item.call)
             }
           }
+          flushPendingCalls()
+
           return added > 0 ? container : undefined
         })
         return

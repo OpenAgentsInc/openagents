@@ -8,6 +8,7 @@ import {
   bold,
   fg,
   italic,
+  type BoxRenderable,
   type TextChunk
 } from "@opentui/core"
 import type { PersistedToolDiffMetadata } from "../../chat/transcript.ts"
@@ -206,6 +207,46 @@ export interface ToolRenderInput {
   readonly feedback?: string | undefined
 }
 
+export type ToolExpansionMode = "collapsed" | "preview" | "expanded"
+
+export type BackgroundTier = "decorative" | "semantic"
+
+/** Structurally identical to `AnsiStyledSpan` in `./ansiSgr.ts` (defined here so Wave A compiles with zero cross-dependency and zero barrel collision). */
+export interface ToolStyledSpan {
+  readonly text: string
+  readonly fg?: string | undefined
+  readonly bg?: string | undefined
+  readonly bold?: boolean | undefined
+  readonly dim?: boolean | undefined
+  readonly italic?: boolean | undefined
+  readonly underline?: boolean | undefined
+  readonly inverse?: boolean | undefined
+  readonly strikethrough?: boolean | undefined
+}
+
+export interface ToolCodePreviewBlock {
+  readonly content: string
+  readonly filePath?: string | undefined
+  readonly filetype?: string | undefined
+  readonly startLine: number
+}
+
+export interface ToolIndicatorHandle {
+  readonly setIndicatorColor: (fg: string) => void
+  readonly setIndicatorGlyph: (glyph: string, fg: string) => void
+  readonly getIndicatorColor: () => string
+  readonly getIndicatorGlyph: () => string
+}
+
+export interface ToolRenderableHandle extends ToolIndicatorHandle {
+  readonly root: BoxRenderable
+}
+
+export type ToolCallBoxRenderable = BoxRenderable & {
+  readonly indicatorHandle?: ToolIndicatorHandle | undefined
+  readonly backgroundTier?: BackgroundTier | undefined
+}
+
 export interface ToolRenderContext {
   readonly theme: PsionicThemeTokens
   /** `true` when `Ctrl+O` verbose transcript mode is active. */
@@ -216,6 +257,26 @@ export interface ToolRenderContext {
   readonly maxWidth?: number | undefined
   readonly cwd?: string | undefined
   readonly enableLinks?: boolean | undefined
+  readonly expansionMode?: ToolExpansionMode | undefined
+  /** `true` in `split-footer` scrollback & mono/transparent modes. */
+  readonly suppressDecorativeBg?: boolean | undefined
+}
+
+export function nextToolExpansionMode(current: ToolExpansionMode): ToolExpansionMode {
+  switch (current) {
+    case "collapsed":
+      return "preview"
+    case "preview":
+      return "expanded"
+    case "expanded":
+      return "collapsed"
+  }
+}
+
+export function resolveEffectiveExpansionMode(
+  ctx: Pick<ToolRenderContext, "verbose" | "expansionMode">
+): ToolExpansionMode {
+  return ctx.expansionMode ?? (ctx.verbose ? "expanded" : "collapsed")
 }
 
 export interface ToolRenderLine {
@@ -223,10 +284,15 @@ export interface ToolRenderLine {
   readonly gutterSelectable: false
   readonly text: string
   readonly styled?: StyledText | undefined
+  readonly styledSpans?: ReadonlyArray<ToolStyledSpan> | undefined
   readonly tone: ToolRenderTone
   readonly isTruncationHint?: boolean | undefined
+  readonly isFooter?: boolean | undefined
+  readonly isLiveOnly?: boolean | undefined
   readonly isStderr?: boolean | undefined
   readonly linkUrl?: string | undefined
+  readonly backgroundTier?: BackgroundTier | undefined
+  readonly isCodePreviewFallback?: boolean | undefined
 }
 
 export interface ToolRenderPlan {
@@ -243,6 +309,8 @@ export interface ToolRenderPlan {
   readonly lines: ReadonlyArray<ToolRenderLine>
   readonly inlineDiff?: StructuredInlineDiff | undefined
   readonly diffRenderPlan?: DiffRenderPlan | undefined
+  readonly codePreview?: ToolCodePreviewBlock | undefined
+  readonly expansionMode?: ToolExpansionMode | undefined
   readonly truncatedLineCount: number
   readonly estimatedLines: number
 }
@@ -788,9 +856,14 @@ export function makeLine(
   tone: ToolRenderTone,
   extra: {
     readonly styled?: StyledText | undefined
+    readonly styledSpans?: ReadonlyArray<ToolStyledSpan> | undefined
     readonly isTruncationHint?: boolean | undefined
+    readonly isFooter?: boolean | undefined
+    readonly isLiveOnly?: boolean | undefined
     readonly isStderr?: boolean | undefined
     readonly linkUrl?: string | undefined
+    readonly backgroundTier?: BackgroundTier | undefined
+    readonly isCodePreviewFallback?: boolean | undefined
   } = {}
 ): ToolRenderLine {
   return {
@@ -799,9 +872,14 @@ export function makeLine(
     text,
     tone,
     ...(extra.styled !== undefined ? { styled: extra.styled } : {}),
+    ...(extra.styledSpans !== undefined ? { styledSpans: extra.styledSpans } : {}),
     ...(extra.isTruncationHint ? { isTruncationHint: true } : {}),
+    ...(extra.isFooter ? { isFooter: true } : {}),
+    ...(extra.isLiveOnly ? { isLiveOnly: true } : {}),
     ...(extra.isStderr ? { isStderr: true } : {}),
-    ...(extra.linkUrl !== undefined ? { linkUrl: extra.linkUrl } : {})
+    ...(extra.linkUrl !== undefined ? { linkUrl: extra.linkUrl } : {}),
+    ...(extra.backgroundTier !== undefined ? { backgroundTier: extra.backgroundTier } : {}),
+    ...(extra.isCodePreviewFallback ? { isCodePreviewFallback: true } : {})
   }
 }
 
@@ -864,6 +942,8 @@ export function finalizePlan(
     readonly lines: ReadonlyArray<ToolRenderLine>
     readonly inlineDiff?: StructuredInlineDiff | undefined
     readonly diffRenderPlan?: DiffRenderPlan | undefined
+    readonly codePreview?: ToolCodePreviewBlock | undefined
+    readonly expansionMode?: ToolExpansionMode | undefined
     readonly truncatedLineCount?: number | undefined
   }
 ): ToolRenderPlan {
@@ -874,6 +954,7 @@ export function finalizePlan(
     blinkOn: ctx.blinkOn,
     prefersReducedMotion: ctx.prefersReducedMotion
   })
+  const expansionMode = data.expansionMode ?? resolveEffectiveExpansionMode(ctx)
   return {
     toolId: input.id,
     rawName: input.name,
@@ -887,6 +968,8 @@ export function finalizePlan(
     lines: data.lines,
     ...(data.inlineDiff !== undefined ? { inlineDiff: data.inlineDiff } : {}),
     ...(data.diffRenderPlan !== undefined ? { diffRenderPlan: data.diffRenderPlan } : {}),
+    ...(data.codePreview !== undefined ? { codePreview: data.codePreview } : {}),
+    expansionMode,
     truncatedLineCount: Math.max(0, data.truncatedLineCount ?? 0),
     estimatedLines: computeEstimatedLines(data.lines, data.inlineDiff, silent)
   }

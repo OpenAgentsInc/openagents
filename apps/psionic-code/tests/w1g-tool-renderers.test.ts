@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process"
+import path from "node:path"
 import { describe, expect, it } from "vitest"
 import { PSIONIC_DARK_THEME } from "../src/tui/theme.ts"
 import {
@@ -348,7 +350,12 @@ describe("Wave 1G — Per-Tool Renderer Registry (R2-09 / R2-29)", () => {
     // 7 hidden stdout + 2 hidden stderr = 9 hidden lines
     expect(settledCollapsed.truncatedLineCount).toBe(9)
     expect(
-      settledCollapsed.lines.some((l) => l.text === "… +9 lines (ctrl+o to expand)" && l.isTruncationHint)
+      settledCollapsed.lines.some(
+        (l) =>
+          l.text === "Exit 2 · 12.4s · +9 lines (click or ctrl+o to expand)" &&
+          l.isTruncationHint === true &&
+          l.isFooter === true
+      )
     ).toBe(true)
 
     // Settled verbose (Ctrl+O): expands all 10 stdout + 5 red stderr lines
@@ -835,5 +842,355 @@ describe("Wave 1G — Per-Tool Renderer Registry (R2-09 / R2-29)", () => {
     for (const line of bodyLines) {
       expect(line.text.length).toBeLessThanOrEqual(180)
     }
+  })
+
+  it("renders GB-01/02/03/05/06/08 OpenTUI renderables: settled muting, 3-tier bg, drag-safe click targets, focus rail, ANSI spans, tree-sitter Read mount & O(1) indicator handles (Bun)", () => {
+    const pkgDir = path.resolve(import.meta.dirname, "..")
+    const smokeScript = `
+      import {
+        CodeRenderable,
+        LineNumberRenderable,
+        TextAttributes,
+        TextRenderable,
+        destroyTreeSitterClient,
+        isStyledText
+      } from "@opentui/core"
+      import { createTestRenderer } from "@opentui/core/testing"
+      import {
+        DARK_ANSI_PSIONIC_THEME,
+        LIGHT_PSIONIC_THEME,
+        MONO_PSIONIC_THEME,
+        PSIONIC_DARK_THEME
+      } from "./src/tui/theme.ts"
+      import {
+        CollapsedReadSearchGroup,
+        createCollapsedReadSearchGroupRenderable,
+        createCollapsedReadSearchGroupRenderableHandle,
+        createSettledToolRunRenderable,
+        createToolCallRenderable,
+        createToolCallRenderableHandle,
+        partitionSettledToolRuns,
+        renderToolCall
+      } from "./src/tui/toolRenderers.ts"
+
+      const setup = await createTestRenderer({ width: 100, height: 40 })
+      try {
+        const { renderer } = setup
+        const ctx = {
+          theme: PSIONIC_DARK_THEME,
+          verbose: false,
+          blinkOn: true,
+          cwd: "/workspace/app",
+          enableLinks: true
+        }
+
+        const toHex = (c) => {
+          if (typeof c === "string") return c.toLowerCase()
+          if (c && typeof c.toHex === "function") return c.toHex().toLowerCase()
+          if (c && typeof c.r === "number") {
+            const h = (n) => Math.round(n <= 1 ? n * 255 : n).toString(16).padStart(2, "0")
+            return "#" + h(c.r) + h(c.g) + h(c.b)
+          }
+          return String(c)
+        }
+
+        const dispatchDown = (node, button = 0) => {
+          node.processMouseEvent({
+            type: "down",
+            button,
+            x: 0,
+            y: 0,
+            target: node,
+            stopPropagation() {},
+            preventDefault() {},
+            defaultPrevented: false,
+            propagationStopped: false
+          })
+        }
+
+        // 1. GB-03 Settled-tool visual muting + GB-02 Drag-safe click targets + Focus rail
+        const readPlan = renderToolCall(
+          {
+            id: "r-settled",
+            name: "read",
+            state: "success",
+            args: { filePath: "src/app.ts" },
+            readInfo: { linesRead: 40 },
+            durationMs: 12
+          },
+          ctx
+        )
+        let toggleCount = 0
+        const settledBox = createToolCallRenderable(renderer, readPlan, PSIONIC_DARK_THEME, {
+          onToggleExpand: () => { toggleCount += 1 }
+        })
+        if (!settledBox) throw new Error("expected settledBox")
+        if (settledBox.backgroundTier !== undefined) {
+          throw new Error("collapsed settled box should not tag decorative bg")
+        }
+        dispatchDown(settledBox, 0)
+        if (toggleCount !== 0) {
+          throw new Error("root must NEVER trigger onToggleExpand (breaks drag-to-select)")
+        }
+        const [headerRow, detailRow] = settledBox.getChildren()
+        dispatchDown(detailRow, 0)
+        if (toggleCount !== 0) {
+          throw new Error("selectable detailRow must NEVER trigger onToggleExpand")
+        }
+        dispatchDown(headerRow, 2)
+        if (toggleCount !== 0) throw new Error("right-click must NOT trigger onToggleExpand")
+        dispatchDown(headerRow, 0)
+        if (toggleCount !== 1) throw new Error("primary click on headerRow must trigger onToggleExpand even when truncatedLineCount === 0")
+
+        // Verify settled header is muted (non-bold settledHeaderFg + settledArgsFg)
+        const headerTexts = headerRow.getChildren().filter((c) => c instanceof TextRenderable)
+        const dotNode = headerTexts[0]
+        const titleNode = headerTexts[1]
+        if (dotNode.selectable !== false) throw new Error("dot gutter must be selectable: false")
+        if (!isStyledText(titleNode.content)) throw new Error("expected StyledText on header")
+        const nameChunk = titleNode.content.chunks[0]
+        const argChunk = titleNode.content.chunks[2]
+        if (((nameChunk.attributes ?? 0) & TextAttributes.BOLD) !== 0) {
+          throw new Error("settled collapsed tool displayName must be non-bold")
+        }
+        if (toHex(nameChunk.fg) !== PSIONIC_DARK_THEME.tool.settledHeaderFg.toLowerCase()) {
+          throw new Error("expected settledHeaderFg, got " + toHex(nameChunk.fg))
+        }
+        if (toHex(argChunk.fg) !== PSIONIC_DARK_THEME.tool.settledArgsFg.toLowerCase()) {
+          throw new Error("expected settledArgsFg, got " + toHex(argChunk.fg))
+        }
+
+        // Focused / running / error / expanded retain full bold primary prominence + left focus rail
+        const focusedBox = createToolCallRenderable(renderer, readPlan, PSIONIC_DARK_THEME, {
+          isFocused: true,
+          expansionMode: "preview"
+        })
+        if (!focusedBox) throw new Error("expected focusedBox")
+        if (focusedBox.backgroundTier !== "decorative") {
+          throw new Error("preview card on dark theme should tag backgroundTier='decorative'")
+        }
+        const focusedHeader = focusedBox.getChildren()[0]
+        const focusedTitle = focusedHeader.getChildren().filter((c) => c instanceof TextRenderable)[1]
+        const focusedNameChunk = focusedTitle.content.chunks[0]
+        if (((focusedNameChunk.attributes ?? 0) & TextAttributes.BOLD) === 0) {
+          throw new Error("focused tool displayName must be bold")
+        }
+        if (toHex(focusedNameChunk.fg) !== PSIONIC_DARK_THEME.text.primary.toLowerCase()) {
+          throw new Error("focused tool displayName must use theme.text.primary")
+        }
+
+        // Suppressed decorative bg / mono theme / ANSI theme omit decorative panelBg
+        const suppressedBox = createToolCallRenderable(renderer, readPlan, PSIONIC_DARK_THEME, {
+          expansionMode: "preview",
+          suppressDecorativeBg: true
+        })
+        const monoBox = createToolCallRenderable(renderer, readPlan, MONO_PSIONIC_THEME, {
+          expansionMode: "preview"
+        })
+        const ansiBox = createToolCallRenderable(renderer, readPlan, DARK_ANSI_PSIONIC_THEME, {
+          expansionMode: "preview"
+        })
+        const lightBox = createToolCallRenderable(renderer, readPlan, LIGHT_PSIONIC_THEME, {
+          expansionMode: "preview"
+        })
+        if (suppressedBox.backgroundTier !== undefined) throw new Error("suppressDecorativeBg must omit decorative bg")
+        if (monoBox.backgroundTier !== undefined) throw new Error("mono theme must omit decorative bg")
+        if (ansiBox.backgroundTier !== undefined) throw new Error("panelBg === surface.ground must omit decorative bg")
+        if (lightBox.backgroundTier !== "decorative") throw new Error("light theme preview should tag decorative bg")
+
+        // 2. GB-05 styledSpans rendering without pre-built styled
+        const spansPlan = {
+          ...readPlan,
+          toolId: "ansi-spans",
+          lines: [
+            {
+              gutter: "  └  ",
+              gutterSelectable: false,
+              text: "PASS ok",
+              tone: "secondary",
+              styledSpans: [
+                { text: "PASS", fg: "#4ade80", bold: true },
+                { text: " ok" }
+              ]
+            },
+            {
+              gutter: "     ",
+              gutterSelectable: false,
+              text: "Done · +5 lines (click or ctrl+o to expand)",
+              tone: "muted",
+              isFooter: true,
+              isTruncationHint: true
+            }
+          ],
+          truncatedLineCount: 5
+        }
+        let footerClicks = 0
+        const spansBox = createToolCallRenderable(renderer, spansPlan, PSIONIC_DARK_THEME, {
+          onToggleExpand: () => { footerClicks += 1 }
+        })
+        const spanDetailRow = spansBox.getChildren()[1]
+        const spanTextNode = spanDetailRow.getChildren()[1]
+        if (!isStyledText(spanTextNode.content)) throw new Error("expected StyledText from styledSpans")
+        if (spanTextNode.content.chunks[0].text !== "PASS") throw new Error("expected PASS span")
+        const footerRow = spansBox.getChildren()[2]
+        dispatchDown(footerRow, 2)
+        if (footerClicks !== 0) throw new Error("right-click on footer must NOT toggle expand")
+        dispatchDown(footerRow, 0)
+        if (footerClicks !== 1) throw new Error("primary click on footer must invoke onToggleExpand")
+
+        // 3. GB-06 Tree-sitter Read code preview mount (TS mounts CodeRenderable & skips fallback; .coax falls back)
+        const expandedTsRead = renderToolCall(
+          {
+            id: "r-ts-exp",
+            name: "read",
+            state: "success",
+            args: { filePath: "src/sample.ts", offset: 1 },
+            fullOutput: "export const answer = 42\\n"
+          },
+          { ...ctx, expansionMode: "expanded", verbose: true }
+        )
+        const tsReadBox = createToolCallRenderable(renderer, expandedTsRead, PSIONIC_DARK_THEME, {
+          expansionMode: "expanded"
+        })
+        const allDescendants = (node) => {
+          const out = []
+          const walk = (n) => {
+            for (const c of n.getChildren?.() ?? []) {
+              out.push(c)
+              walk(c)
+            }
+          }
+          walk(node)
+          return out
+        }
+        const tsDesc = allDescendants(tsReadBox)
+        if (!tsDesc.some((n) => n instanceof CodeRenderable)) {
+          throw new Error("expected CodeRenderable mounted on expanded TS Read")
+        }
+        if (!tsDesc.some((n) => n instanceof LineNumberRenderable)) {
+          throw new Error("expected LineNumberRenderable mounted on expanded TS Read")
+        }
+
+        const expandedCoaxRead = renderToolCall(
+          {
+            id: "r-coax-exp",
+            name: "read",
+            state: "success",
+            args: { filePath: "src/mod.coax", offset: 1 },
+            fullOutput: "fn main() -> i32 { 0 }\\n"
+          },
+          { ...ctx, expansionMode: "expanded", verbose: true }
+        )
+        const coaxReadBox = createToolCallRenderable(renderer, expandedCoaxRead, PSIONIC_DARK_THEME, {
+          expansionMode: "expanded"
+        })
+        const coaxDesc = allDescendants(coaxReadBox)
+        if (coaxDesc.some((n) => n instanceof CodeRenderable)) {
+          throw new Error("unsupported .coax extension should fall back instead of mounting CodeRenderable")
+        }
+
+        // 4. GB-08 O(1) Indicator Handle on single card & expanded CollapsedReadSearchGroup
+        const runningPlan = renderToolCall(
+          { id: "run-1", name: "bash", state: "running", args: { command: "pnpm test" } },
+          ctx
+        )
+        const singleHandle = createToolCallRenderableHandle(renderer, runningPlan, PSIONIC_DARK_THEME)
+        if (!singleHandle) throw new Error("expected singleHandle")
+        const childSnapshot = singleHandle.root.getChildren().slice()
+        singleHandle.setIndicatorColor("#7a7a88")
+        if (singleHandle.getIndicatorColor() !== "#7a7a88") throw new Error("indicator color did not update")
+        singleHandle.setIndicatorGlyph("◉ ", "#4ade80")
+        if (singleHandle.getIndicatorGlyph() !== "◉ ") throw new Error("indicator glyph did not update")
+        if (singleHandle.root.getChildren()[0] !== childSnapshot[0]) {
+          throw new Error("O(1) indicator update must not rebuild child subtree")
+        }
+
+        const group = new CollapsedReadSearchGroup({ id: "burst-handle" })
+        group.addCall({ id: "b1", name: "read", state: "success", args: { filePath: "src/a.ts" } })
+        group.addCall({ id: "b2", name: "grep", state: "running", args: { pattern: "foo" } })
+        group.addCall({ id: "b3", name: "webfetch", state: "running", args: { url: "https://example.com/docs" } })
+
+        // Expanded group delegates O(1) setIndicatorColor to running children ONLY
+        const expandedGroupHandle = createCollapsedReadSearchGroupRenderableHandle(
+          renderer,
+          group,
+          { ...ctx, expansionMode: "expanded", verbose: true }
+        )
+        const expandedChildren = expandedGroupHandle.root.getChildren()
+        const settledChildColorBefore = expandedChildren[0].indicatorHandle.getIndicatorColor()
+        expandedGroupHandle.setIndicatorColor("#ffaa00")
+        if (expandedChildren[0].indicatorHandle.getIndicatorColor() !== settledChildColorBefore) {
+          throw new Error("settled child in expanded burst must NOT be mutated by blink tick")
+        }
+        if (expandedChildren[1].indicatorHandle.getIndicatorColor() !== "#ffaa00") {
+          throw new Error("running child 1 in expanded burst must receive O(1) setIndicatorColor")
+        }
+        if (expandedChildren[2].indicatorHandle.getIndicatorColor() !== "#ffaa00") {
+          throw new Error("running child 2 in expanded burst must receive O(1) setIndicatorColor")
+        }
+
+        // Preview mode on burst renders VerbGroup with selectable: false gutters & OSC-8 links
+        let burstClicks = 0
+        const previewBurst = createCollapsedReadSearchGroupRenderable(renderer, group, ctx, {
+          expansionMode: "preview",
+          onToggleExpand: () => { burstClicks += 1 }
+        })
+        if (previewBurst.backgroundTier !== "decorative") {
+          throw new Error("burst preview should tag decorative bg on dark theme")
+        }
+        dispatchDown(previewBurst.getChildren()[0], 0)
+        if (burstClicks !== 1) throw new Error("clicking burst header must toggle expand")
+        dispatchDown(previewBurst, 0)
+        if (burstClicks !== 1) throw new Error("clicking burst container root must NOT toggle expand")
+
+        // 5. GB-01 SettledToolRun 3-state renderable
+        const settledSegments = partitionSettledToolRuns(
+          [
+            { id: "s1", name: "read", state: "success", args: { filePath: "src/a.ts" } },
+            { id: "s2", name: "grep", state: "success", args: { pattern: "foo", path: "src" } },
+            { id: "s3", name: "bash", state: "success", exitCode: 0, args: { command: "pnpm check" } },
+            { id: "s4", name: "webfetch", state: "success", args: { url: "https://example.com" } }
+          ],
+          { turnId: "turn-7" }
+        )
+        const settledRunSeg = settledSegments[0]
+        if (settledRunSeg?.kind !== "settled-run") throw new Error("expected settled-run segment")
+        const runCollapsed = createSettledToolRunRenderable(renderer, settledRunSeg, ctx, {
+          expansionMode: "collapsed"
+        })
+        const runPreview = createSettledToolRunRenderable(renderer, settledRunSeg, ctx, {
+          expansionMode: "preview"
+        })
+        const runExpanded = createSettledToolRunRenderable(renderer, settledRunSeg, ctx, {
+          expansionMode: "expanded"
+        })
+        if (runCollapsed.getChildren().length !== 1) throw new Error("collapsed settled-run must be 1 row")
+        if (runPreview.getChildren().length !== 5) throw new Error("preview settled-run must be header + 4 items")
+        if (runExpanded.getChildren().length !== 5) throw new Error("expanded settled-run must be header + 4 cards")
+
+        renderer.root.add(settledBox)
+        renderer.root.add(focusedBox)
+        renderer.root.add(tsReadBox)
+        renderer.root.add(previewBurst)
+        renderer.root.add(runPreview)
+        await setup.renderOnce()
+        const frame = setup.captureCharFrame()
+        if (!frame.includes("Read (1)") || !frame.includes("Web (1)") || !frame.includes("Ran 4 tools")) {
+          throw new Error("missing expected VerbGroup / settled-run content in rendered frame")
+        }
+
+        console.log(JSON.stringify({ ok: true }))
+      } finally {
+        setup.renderer.destroy()
+        await destroyTreeSitterClient().catch(() => {})
+      }
+    `
+    const out = execFileSync("bun", ["-e", smokeScript], {
+      cwd: pkgDir,
+      encoding: "utf8",
+      timeout: 15_000
+    }).trim()
+    const parsed = JSON.parse(out.split("\n").pop() ?? "{}") as { ok?: boolean }
+    expect(parsed.ok).toBe(true)
   })
 })
