@@ -27,6 +27,14 @@
       "token": "tpbt1_VFBCVAEBsxiADk5zZUMBAAQFAAAAAQACADvFJAU",
       "bug": true,
       "out": "packages/effect-acp/rpc.dst.ts"
+    },
+    {
+      "id": "shared-sqlite-and-doc-storage-gates-pass-vfbcva",
+      "kind": "property",
+      "file": "packages/shared/tests/sqliteStorageGate.tear.ts",
+      "token": "tpbt1_VFBCVAEBAxkeFdZKI4UBAAUHAAAAAgECAAUHAEo9ZE8",
+      "test": "shared-sqlite-and-doc-storage-gates",
+      "title": "shared-db-gates-lost-update-guard"
     }
   ]
 }

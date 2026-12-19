@@ -21,6 +21,7 @@ export const MODEL_SUITES = [
   "packages/agent/tests/keyedMutex.tear.ts",
   "packages/agent/tests/psionicEngineLifecycle.tear.ts",
   "packages/shared/tests/effectFlock.tear.ts",
+  "packages/shared/tests/sqliteStorageGate.tear.ts",
   "apps/desktop/src/main/authModeCoordinator.tear.ts",
   "apps/desktop/src/main/engineEventBridge.tear.ts",
   "apps/desktop/src/main/computer-use/computerUseGate.tear.ts",
