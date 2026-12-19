@@ -1,4 +1,4 @@
-import type { PsionicRuntimeBackend } from "./psionic-backend/index.ts"
+import type { PsionicRuntimeBackend } from "../psionic-engine/layers/desktopPluginTypes.ts"
 import { Session } from "./pluginContract.ts"
 import { Effect } from "effect"
 import {

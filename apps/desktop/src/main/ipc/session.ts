@@ -73,7 +73,11 @@ const SESSION_METHODS = new Set<DesktopSessionIdeMethod>([
   "artifactCreateOrUpdate",
   "artifactGet",
   "artifactVerifyFrameIsolation",
-  "tbenchListTasks"
+  "tbenchListTasks",
+  "psionicDaemonListSessions",
+  "psionicDaemonReplaySession",
+  "psionicDaemonSteerSession",
+  "psionicDaemonSettleApproval"
 ])
 
 export function isSessionIdeMethod(method: string): method is DesktopSessionIdeMethod {
@@ -373,6 +377,84 @@ export async function handleSessionIdeInvoke(
         ok: true,
         tbenchTasks: []
       }
+    }
+
+    case "psionicDaemonListSessions": {
+      const dir =
+        typeof params["directory"] === "string" && params["directory"].trim().length > 0
+          ? params["directory"].trim()
+          : undefined
+      const sessions = rt.psionicServerAttachment
+        ? await rt.psionicServerAttachment.listSessions({
+            directory: dir,
+            includeCatalog: params["includeCatalog"] !== false
+          })
+        : []
+      return {
+        ok: true,
+        daemon: rt.psionicServerAttachment?.getSnapshot() ?? null,
+        sessions
+      }
+    }
+
+    case "psionicDaemonReplaySession": {
+      const sessionID = typeof params["sessionID"] === "string" ? params["sessionID"].trim() : ""
+      if (!sessionID || !rt.psionicServerAttachment) {
+        return { ok: false, error: "Missing sessionID or daemon attachment." }
+      }
+      const afterSeq =
+        typeof params["afterSeq"] === "number" && Number.isFinite(params["afterSeq"])
+          ? Math.max(0, Math.floor(params["afterSeq"]))
+          : undefined
+      const entries = await rt.psionicServerAttachment.replaySessionAfter(sessionID, afterSeq)
+      if (params["follow"] === true) {
+        rt.psionicServerAttachment.followSession(sessionID, {
+          afterSeq: rt.psionicServerAttachment.getLastSeenSeq(sessionID),
+          follow: true,
+          onEntry: (entry) => {
+            ctx.pushIdeEventToWeb({ kind: "psionic_daemon_session_log", entry })
+          }
+        })
+      }
+      return {
+        ok: true,
+        sessionID,
+        lastSeenSeq: rt.psionicServerAttachment.getLastSeenSeq(sessionID),
+        entries
+      }
+    }
+
+    case "psionicDaemonSteerSession": {
+      const sessionID = typeof params["sessionID"] === "string" ? params["sessionID"].trim() : ""
+      const prompt = typeof params["prompt"] === "string" ? params["prompt"] : ""
+      if (!sessionID || !prompt.trim() || !rt.psionicServerAttachment) {
+        return { ok: false, error: "Missing sessionID, prompt, or daemon attachment." }
+      }
+      const rawDelivery = params["delivery"]
+      const delivery: "steer" | "queue" | "turn" =
+        rawDelivery === "queue" || rawDelivery === "turn" ? rawDelivery : "steer"
+      const res = await rt.psionicServerAttachment.steerSession(sessionID, prompt, {
+        delivery,
+        wait: params["wait"] === true
+      })
+      return { ok: res.accepted, ...res }
+    }
+
+    case "psionicDaemonSettleApproval": {
+      const sessionID = typeof params["sessionID"] === "string" ? params["sessionID"].trim() : ""
+      const approvalID = typeof params["approvalID"] === "string" ? params["approvalID"].trim() : ""
+      const rawDec = params["decision"]
+      const decision: "allow" | "allow-session" | "deny" =
+        rawDec === "allow-session" ? "allow-session" : rawDec === "allow" ? "allow" : "deny"
+      if (!sessionID || !approvalID || !rt.psionicServerAttachment) {
+        return { ok: false, error: "Missing sessionID, approvalID, or daemon attachment." }
+      }
+      const feedback = typeof params["feedback"] === "string" ? params["feedback"] : undefined
+      const res = await rt.psionicServerAttachment.settleApproval(sessionID, approvalID, decision, {
+        source: "desktop",
+        feedback
+      })
+      return { ok: true, ...res }
     }
 
     default:

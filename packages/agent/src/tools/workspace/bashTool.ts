@@ -177,7 +177,8 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
       extraEnv: {
         PAGER: "cat",
         GIT_TERMINAL_PROMPT: "0",
-        ...(ctx.noColorEnv === true ? { NO_COLOR: "1", FORCE_COLOR: "0" } : {})
+        ...(ctx.noColorEnv === true ? { NO_COLOR: "1", FORCE_COLOR: "0" } : {}),
+        ...(ctx.extraEnv ?? {})
       }
     })
 
@@ -191,7 +192,7 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
       command: input.command,
       cwd: workdir,
       timeout,
-      shell: shellBin,
+      shell: ctx.shellOverride ?? shellBin,
       env: childEnv
     }
 

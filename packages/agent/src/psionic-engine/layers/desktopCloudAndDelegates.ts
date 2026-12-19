@@ -28,10 +28,12 @@ import { createConvexSyncPlugin } from "../../convexSyncPlugin.ts"
 import { DynamicToolRegistry } from "../../dynamicTools.ts"
 import type { OpenAgentsEngineOptions } from "../../engine/engineTypes.ts"
 import {
-  makePsionicRuntimeBackendLayer,
+  makeDesktopPluginRuntimeLayer
+} from "./desktopPluginRuntime.ts"
+import {
   PsionicBackendService,
   type PsionicRuntimeBackend
-} from "../../engine/psionic-backend/index.ts"
+} from "./desktopPluginTypes.ts"
 import { defaultConfigBaseDir } from "../../engine/sessionContextParsers.ts"
 import { createFireworksProviderPlugin } from "../../fireworksProviderPlugin.ts"
 import { LspWorkspaceManager } from "../../lspNamespace.ts"
@@ -251,7 +253,7 @@ export function makeDesktopCloudAndDelegatesLayer(
     sessionId: "desktop-host"
   })
 
-  const backendLayer = makePsionicRuntimeBackendLayer({
+  const backendLayer = makeDesktopPluginRuntimeLayer({
     cwd: options.cwd,
     configDir,
     databasePath,

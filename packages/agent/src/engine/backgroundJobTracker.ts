@@ -1,4 +1,4 @@
-import type { PsionicRuntimeBackend } from "./psionic-backend/index.ts"
+import type { PsionicRuntimeBackend } from "../psionic-engine/layers/desktopPluginTypes.ts"
 import { Shell } from "./pluginContract.ts"
 import { Effect, Exit, Scope } from "effect"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"

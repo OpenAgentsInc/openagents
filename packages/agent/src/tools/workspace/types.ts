@@ -154,6 +154,7 @@ export interface WorkspaceToolContext {
   readonly cwd: string
   readonly sessionId: string
   readonly agentId: string
+  readonly toolCallId?: string | undefined
   readonly model?: string | undefined
   readonly modelLabel?: string | undefined
   readonly provider?: string | undefined
@@ -179,6 +180,10 @@ export interface WorkspaceToolContext {
   readonly scrubEnv?: boolean | undefined
   /** Explicit parent env variable names permitted through subprocess secret scrubbing. */
   readonly envAllowlist?: ReadonlyArray<string> | undefined
+  /** Additional environment variables merged into `bash` subprocesses (e.g. from `shell.create.before` hooks). */
+  readonly extraEnv?: Readonly<Record<string, string>> | undefined
+  /** Optional shell binary override (e.g. from `shell.create.before` hooks). */
+  readonly shellOverride?: string | undefined
   /** Optional session hook launching a background `bash` task when `run_in_background: true`. */
   readonly backgroundBash?:
     | ((request: BackgroundBashRequest) => Promise<BackgroundBashLaunchResult>)
@@ -290,6 +295,10 @@ export interface CreateWorkspaceToolsOptions {
   readonly scrubEnv?: boolean | undefined
   /** Explicit parent env variable names permitted through subprocess secret scrubbing. */
   readonly envAllowlist?: ReadonlyArray<string> | undefined
+  /** Additional environment variables merged into `bash` subprocesses (e.g. from `shell.create.before` hooks). */
+  readonly extraEnv?: Readonly<Record<string, string>> | undefined
+  /** Optional shell binary override (e.g. from `shell.create.before` hooks). */
+  readonly shellOverride?: string | undefined
   /** Emit compact `<line>#<2-char-hash> | <content>` Hashline anchors on `read` output (default `true`). */
   readonly enableHashlines?: boolean | undefined
 }

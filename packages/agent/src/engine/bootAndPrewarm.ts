@@ -1,6 +1,6 @@
 import { Context, Deferred, Duration, Effect, Exit, Layer, Scope, Stream } from "effect"
 import { AgentEngineBootError } from "./agentRuntimeErrors.ts"
-import { PsionicBackendService, type PsionicRuntimeBackend } from "./psionic-backend/index.ts"
+import { PsionicBackendService, type PsionicRuntimeBackend } from "../psionic-engine/layers/desktopPluginTypes.ts"
 import { canonicalDir } from "./sessionContextParsers.ts"
 import { type FireworksProviderPluginOptions } from "../fireworksProviderPlugin.ts"
 import {

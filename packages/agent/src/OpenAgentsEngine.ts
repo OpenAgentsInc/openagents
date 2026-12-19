@@ -1,5 +1,5 @@
 import fs from "node:fs"
-import type { PsionicRuntimeBackend } from "./engine/psionic-backend/index.ts"
+import type { PsionicRuntimeBackend } from "./psionic-engine/layers/desktopPluginTypes.ts"
 import {
   Agent,
   Session

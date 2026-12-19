@@ -1,11 +1,24 @@
 /**
- * Pure Effect v4 `PsionicRuntimeBackend` service contract (`Wave 4B` / `#14810`).
- *
- * Powers `OpenAgentsEngine` and Desktop directly on `PsionicEngine` (`SessionRunner`,
- * `ToolPipeline`, `TurnStepExecutor`, `SessionEventBus`) and `#sqlite` `SessionCatalogService`.
+ * Pure Effect v4 `PsionicRuntimeBackend` service contract for `DesktopCloudAndDelegatesLayer`
+ * and `OpenAgentsEngine`, powered directly by `PsionicEngine` (`TurnLoopService`,
+ * `StreamingToolExecutorService`, `CompactionService`, `TurnSnapshotsService`,
+ * `TaskRuntimeService`, and `#sqlite` `SessionCatalogService`) (`#14899`).
  */
-import type { Agent, Mcp, Model, Plugin, Provider, Tool, WebSearch } from "../pluginContract.ts"
-import type { Form, Permission, PermissionSaved, Session, SessionMessage, Shell } from "../pluginContract.ts"
+import type {
+  Agent,
+  Form,
+  Mcp,
+  Model,
+  Permission,
+  PermissionSaved,
+  Plugin,
+  Provider,
+  Session,
+  SessionMessage,
+  Shell,
+  Tool,
+  WebSearch
+} from "../../engine/pluginContract.ts"
 import * as Context from "effect/Context"
 import type * as Deferred from "effect/Deferred"
 import type * as Effect from "effect/Effect"
@@ -242,7 +255,10 @@ export interface PsionicRuntimeBackend {
     readonly list: (input?: {
       readonly location?: BackendLocationInput | undefined
     }) => Effect.Effect<{
-      readonly data: ReadonlyArray<{ readonly name: string; readonly status: string | { readonly type: string; readonly error?: string } }>
+      readonly data: ReadonlyArray<{
+        readonly name: string
+        readonly status: string | { readonly type: string; readonly error?: string }
+      }>
     }>
     readonly connect: (input: {
       readonly server: string
@@ -257,8 +273,8 @@ export interface PsionicRuntimeBackend {
     readonly mcp: {
       readonly add: (input: {
         readonly server: string
+        readonly config: Mcp.LocalConfig | Mcp.RemoteConfig | Record<string, unknown>
         readonly location?: BackendLocationInput | undefined
-        readonly config: Mcp.LocalConfig | Mcp.RemoteConfig | { readonly type: string; readonly url?: string | undefined; readonly command?: ReadonlyArray<string> | undefined; readonly headers?: Readonly<Record<string, string>> | undefined }
       }) => Effect.Effect<void, Error>
       readonly remove: (input: {
         readonly server: string
@@ -277,7 +293,6 @@ export interface PsionicRuntimeBackend {
   readonly shell: {
     readonly get: (input: {
       readonly id: Shell.ID | string
-      readonly location?: BackendLocationInput | undefined
     }) => Effect.Effect<{ readonly data: TrackedShellProcess | null }>
     readonly list: (input?: {
       readonly location?: BackendLocationInput | undefined
@@ -286,9 +301,12 @@ export interface PsionicRuntimeBackend {
       readonly id: Shell.ID | string
       readonly cursor?: number | undefined
       readonly limit?: number | undefined
-      readonly location?: BackendLocationInput | undefined
     }) => Effect.Effect<{
-      readonly data: { readonly output: string; readonly size: number; readonly truncated: boolean } | null
+      readonly data: {
+        readonly output: string
+        readonly size: number
+        readonly truncated: boolean
+      } | null
     }>
   }
   readonly events: {
@@ -296,13 +314,8 @@ export interface PsionicRuntimeBackend {
       readonly types?: ReadonlyArray<string> | undefined
     }) => Stream.Stream<BackendBusEvent>
   }
-  readonly listTools: () => Effect.Effect<ReadonlyArray<Tool.Info>>
+  readonly listTools: () => Effect.Effect<ReadonlyArray<Tool.Info & { readonly id: string }>>
 }
-
-export class PsionicBackendService extends Context.Service<
-  PsionicBackendService,
-  PsionicRuntimeBackend
->()("@openagentsinc/agent/engine/PsionicBackendService") {}
 
 export interface PsionicBackendLayerOptions {
   readonly cwd: string
@@ -313,3 +326,8 @@ export interface PsionicBackendLayerOptions {
   readonly plugins: ReadonlyArray<Plugin.Plugin>
   readonly fetchImpl?: typeof fetch | undefined
 }
+
+export class PsionicBackendService extends Context.Service<
+  PsionicBackendService,
+  PsionicRuntimeBackend
+>()("@openagentsinc/agent/engine/PsionicBackendService") {}

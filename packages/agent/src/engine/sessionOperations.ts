@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import type { PsionicRuntimeBackend } from "./psionic-backend/index.ts"
+import type { PsionicRuntimeBackend } from "../psionic-engine/layers/desktopPluginTypes.ts"
 import {
   Form,
   Mcp,

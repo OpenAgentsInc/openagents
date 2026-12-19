@@ -15,7 +15,8 @@ import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import {
   resolve as resolveServerConnection,
-  type ResolvedServerConnection
+  type ResolvedServerConnection,
+  type VersionMismatchPolicy
 } from "../client/serverConnection.ts"
 import { makeSharedEvents } from "../client/sharedEvents.ts"
 import type { OpenAgentsEngine } from "../OpenAgentsEngine.ts"
@@ -73,21 +74,22 @@ export function makeEnginePsionicSessionDriver(
           },
           runTurn: (turnCtx) =>
             Effect.gen(function* () {
+              const forkInTurn = Effect.runForkWith(yield* Effect.context<never>())
               let accumulated = ""
               const unsub = engine.addEventListener((ev) => {
                 const evConvId = "conversationId" in ev ? ev.conversationId : undefined
                 if (evConvId && evConvId !== turnCtx.sessionID) return
                 if (ev.kind === "reply") {
                   accumulated += ev.text
-                  void Effect.runPromise(
-                    turnCtx.emitTurnEvent({ type: "text_delta", delta: ev.text })
+                  forkInTurn(
+                    turnCtx.emitTurnEvent({ type: "text_delta", delta: ev.text }).pipe(Effect.ignore)
                   )
                 } else if (ev.kind === "thought") {
-                  void Effect.runPromise(
-                    turnCtx.emitTurnEvent({ type: "thinking_delta", delta: ev.text })
+                  forkInTurn(
+                    turnCtx.emitTurnEvent({ type: "thinking_delta", delta: ev.text }).pipe(Effect.ignore)
                   )
                 } else if (ev.kind === "permission_asked") {
-                  void Effect.runPromise(
+                  forkInTurn(
                     turnCtx
                       .requestApproval({
                         approvalID: ev.id,
@@ -194,6 +196,7 @@ export function makeEnginePsionicSessionDriver(
 export interface DesktopServerAttachmentOptions {
   readonly directory: string
   readonly version?: string | undefined
+  readonly mismatch?: VersionMismatchPolicy | undefined
   readonly serviceFile?: string | undefined
   readonly serviceDir?: string | undefined
   readonly homeDir?: string | undefined
@@ -216,6 +219,9 @@ export interface DesktopServerAttachmentSnapshot {
   readonly registeredMcpCount: number
   readonly pendingDialogCount: number
 }
+
+const runAttachmentBoundary = Effect.runPromiseWith(Context.empty())
+const runAttachmentExitBoundary = Effect.runPromiseExitWith(Context.empty())
 
 export class DesktopPsionicServerAttachment {
   private scope: Scope.Closeable | null = null
@@ -245,10 +251,10 @@ export class DesktopPsionicServerAttachment {
         ? makeEnginePsionicSessionDriver(options.engine, { sessionsDir })
         : undefined)
 
-    const conn = await Effect.runPromise(
+    const conn = await runAttachmentBoundary(
       resolveServerConnection({
         autostart: options.autostart !== false,
-        mismatch: "replace",
+        mismatch: options.mismatch ?? "evict-older",
         directory: options.directory,
         version: options.version ?? "1.0.0",
         serviceFile: options.serviceFile,
@@ -263,7 +269,7 @@ export class DesktopPsionicServerAttachment {
     )
     this.connection = conn
 
-    const shared = await Effect.runPromise(
+    const shared = await runAttachmentBoundary(
       makeSharedEvents(conn.client, {
         reconnectDelayMs: 250,
         maxAttempts: 8
@@ -320,12 +326,33 @@ export class DesktopPsionicServerAttachment {
     readonly includeCatalog?: boolean | undefined
   }): Promise<ReadonlyArray<SessionSummaryInfo>> {
     if (!this.connection) return []
-    return Effect.runPromise(
+    return runAttachmentBoundary(
       this.connection.client.listSessions({
         directory: opts?.directory,
         includeCatalog: opts?.includeCatalog ?? true
       })
     )
+  }
+
+  async steerSession(
+    sessionID: string,
+    prompt: string,
+    opts?: {
+      readonly delivery?: "steer" | "prompt" | "queue" | "turn" | undefined
+      readonly wait?: boolean | undefined
+    }
+  ): Promise<{ readonly accepted: boolean; readonly status?: string | undefined }> {
+    if (!this.connection) return { accepted: false }
+    const mappedDelivery: "prompt" | "steer" =
+      opts?.delivery === "prompt" || opts?.delivery === "turn" ? "prompt" : "steer"
+    const res = await runAttachmentBoundary(
+      this.connection.client.prompt(sessionID, {
+        prompt,
+        delivery: mappedDelivery,
+        wait: opts?.wait ?? false
+      })
+    )
+    return { accepted: true, status: res.status }
   }
 
   followSession(
@@ -380,7 +407,7 @@ export class DesktopPsionicServerAttachment {
     return async () => {
       abort.abort()
       this.logStreams.delete(sessionID)
-      await Effect.runPromise(Fiber.interrupt(fiber).pipe(Effect.ignore))
+      await runAttachmentBoundary(Fiber.interrupt(fiber).pipe(Effect.ignore))
     }
   }
 
@@ -391,7 +418,7 @@ export class DesktopPsionicServerAttachment {
     if (!this.connection) return []
     const cursor = afterSeq ?? this.getLastSeenSeq(sessionID)
     const entries: Array<SessionLogEntry> = []
-    await Effect.runPromise(
+    await runAttachmentBoundary(
       this.connection.client
         .followSessionLog(sessionID, {
           afterSeq: cursor,
@@ -419,7 +446,7 @@ export class DesktopPsionicServerAttachment {
     opts?: { readonly source?: string | undefined; readonly feedback?: string | undefined }
   ): Promise<{ readonly settled: boolean; readonly alreadySettled: boolean }> {
     if (!this.connection) return { settled: false, alreadySettled: false }
-    const exit = await Effect.runPromiseExit(
+    const exit = await runAttachmentExitBoundary(
       this.connection.client.settleApproval(sessionID, approvalID, {
         decision,
         source: opts?.source ?? "desktop",
@@ -481,7 +508,7 @@ export class DesktopPsionicServerAttachment {
       item.abort.abort()
     }
     if (logEntries.length > 0) {
-      await Effect.runPromise(
+      await runAttachmentBoundary(
         Fiber.interruptAll(logEntries.map((i) => i.fiber)).pipe(Effect.ignore)
       )
     }
@@ -489,7 +516,7 @@ export class DesktopPsionicServerAttachment {
     const evFiber = this.sharedEventsFiber
     this.sharedEventsFiber = null
     if (evFiber) {
-      await Effect.runPromise(Fiber.interrupt(evFiber).pipe(Effect.ignore))
+      await runAttachmentBoundary(Fiber.interrupt(evFiber).pipe(Effect.ignore))
     }
 
     const mcpList = [...this.mcpClosers]
@@ -501,13 +528,13 @@ export class DesktopPsionicServerAttachment {
     const conn = this.connection
     this.connection = null
     if (opts?.stopOwnedDaemon === true && conn?.startedProcess) {
-      await Effect.runPromise(conn.startedProcess.stop.pipe(Effect.ignore))
+      await runAttachmentBoundary(conn.startedProcess.stop.pipe(Effect.ignore))
     }
 
     const scope = this.scope
     this.scope = null
     if (scope) {
-      await Effect.runPromise(Scope.close(scope, Exit.void).pipe(Effect.ignore))
+      await runAttachmentBoundary(Scope.close(scope, Exit.void).pipe(Effect.ignore))
     }
   }
 }

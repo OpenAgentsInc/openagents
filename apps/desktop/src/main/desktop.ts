@@ -352,6 +352,7 @@ function ensureRuntime(): DesktopRuntime {
     .attach({
       directory: c.persistedCwd.cwd,
       version: getDisplayAppVersion(),
+      mismatch: "evict-older",
       sessionsDir: resolveDefaultPsionicSessionsDir(),
       autostart: true,
       engine,
@@ -359,7 +360,10 @@ function ensureRuntime(): DesktopRuntime {
         logger: c.logger,
         windowBus,
         getRuntime: () => rt
-      })
+      }),
+      onSessionLogEntry: (entry) => {
+        windowBus.pushIdeEventToWeb({ kind: "psionic_daemon_session_log", entry })
+      }
     })
     .catch((err) => {
       recordNonFatalError("desktop/main", err, "attach-psionic-service-daemon")

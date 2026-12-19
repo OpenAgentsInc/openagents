@@ -811,6 +811,10 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                             cwd: input.cwd,
                             sessionId: input.sessionId,
                             agentId: "psionic-main",
+                            toolCallId: execIn.call.id,
+                            model: input.model,
+                            ...(input.provider !== undefined ? { provider: input.provider } : {}),
+                            endpointBaseUrl: input.baseUrl,
                             signal: execIn.signal,
                             fileStateCache,
                             ...(input.additionalDirs

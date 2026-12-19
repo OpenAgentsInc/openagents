@@ -428,6 +428,10 @@ export type DesktopSessionIdeMethod =
   | "artifactGet"
   | "artifactVerifyFrameIsolation"
   | "tbenchListTasks"
+  | "psionicDaemonListSessions"
+  | "psionicDaemonReplaySession"
+  | "psionicDaemonSteerSession"
+  | "psionicDaemonSettleApproval"
 
 export type DesktopAuthIdeMethod =
   | "ideReplyPermission"

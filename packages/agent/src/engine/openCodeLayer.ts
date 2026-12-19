@@ -26,7 +26,7 @@ import { parseModelRef } from "./parseModelRef.ts"
 import {
   PsionicBackendService,
   type PsionicRuntimeBackend
-} from "./psionic-backend/index.ts"
+} from "../psionic-engine/layers/desktopPluginTypes.ts"
 
 export { parseModelRef, PsionicBackendService, type PsionicRuntimeBackend }
 
