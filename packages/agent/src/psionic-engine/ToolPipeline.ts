@@ -54,6 +54,27 @@ export interface SpillStageInput {
   readonly spill: (source: string) => string
 }
 
+export interface NormalizeUnifiedToolOutcomeInput {
+  readonly content: string
+  readonly rawOutput?: string | undefined
+  readonly preview: string
+  readonly ok: boolean
+  readonly shouldSpill?: boolean | undefined
+  readonly spill?: ((source: string) => string) | undefined
+  readonly scrub?: ((source: string) => string) | undefined
+  readonly contextNotes?: ReadonlyArray<string> | undefined
+  readonly feedbackNote?: string | undefined
+}
+
+export interface NormalizedUnifiedToolOutcome {
+  /** Scrubbed + spilled + context-noted text committed to `role: "tool"` LLM history. */
+  readonly modelContent: string
+  /** Scrubbed text emitted on `ToolCallResult` / UI log (never divergently masked vs model error text). */
+  readonly uiContent: string
+  /** Scrubbed short preview string. */
+  readonly scrubbedPreview: string
+}
+
 export interface ToolPipelineShape {
   readonly repairCallArguments: <TTool extends RepairableEngineToolDescriptor>(input: {
     readonly calledName: string
@@ -69,6 +90,9 @@ export interface ToolPipelineShape {
     input: RunToolPipelineStagesInput<TAuth, TExecResult, TFinalOutcome>
   ) => Effect.Effect<TFinalOutcome>
   readonly applySpillStage: (input: SpillStageInput) => string
+  readonly normalizeUnifiedToolOutcome: (
+    input: NormalizeUnifiedToolOutcomeInput
+  ) => NormalizedUnifiedToolOutcome
 }
 
 export class ToolPipeline extends Context.Service<ToolPipeline, ToolPipelineShape>()(
@@ -183,11 +207,50 @@ export const makeToolPipeline = Effect.fn("PsionicEngine.ToolPipeline.make")(fun
     }
   }
 
+  const normalizeUnifiedToolOutcome = (
+    input: NormalizeUnifiedToolOutcomeInput
+  ): NormalizedUnifiedToolOutcome => {
+    const scrubText = input.scrub ?? ((s: string) => s)
+    const scrubbedContent = scrubText(input.content)
+    const scrubbedRawOutput =
+      input.rawOutput !== undefined ? scrubText(input.rawOutput) : undefined
+    const scrubbedPreview = scrubText(input.preview)
+
+    const spilledContent =
+      input.shouldSpill && input.spill
+        ? applySpillStage({
+            content: scrubbedContent,
+            ...(scrubbedRawOutput !== undefined ? { rawOutput: scrubbedRawOutput } : {}),
+            shouldSpill: true,
+            spill: input.spill
+          })
+        : scrubbedContent
+
+    const notesSuffix =
+      input.contextNotes && input.contextNotes.length > 0
+        ? `\n\n${input.contextNotes.map((n) => scrubText(n)).join("\n")}`
+        : ""
+    const feedbackSuffix = input.feedbackNote ? `\n\n${scrubText(input.feedbackNote)}` : ""
+    const modelContent = `${spilledContent}${notesSuffix}${feedbackSuffix}`
+
+    // Single-point pre-model scrubbing invariant (#14921): failed/errored tools emit the exact
+    // same scrubbed error string to both UI and LLM history so Turn N+1 history reconstruction
+    // never diverges on signed/preserved-thinking prefixes.
+    const uiContent = !input.ok ? modelContent : (scrubbedRawOutput ?? spilledContent)
+
+    return {
+      modelContent,
+      uiContent,
+      scrubbedPreview
+    }
+  }
+
   return ToolPipeline.of({
     repairCallArguments,
     repairTargetArguments,
     runStages,
-    applySpillStage
+    applySpillStage,
+    normalizeUnifiedToolOutcome
   })
 })
 

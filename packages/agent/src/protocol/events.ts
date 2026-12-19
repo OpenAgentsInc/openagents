@@ -9,7 +9,9 @@
  * Adapted from `anomalyco/opencode` (`packages/protocol/src/groups/event.ts`, MIT).
  */
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
+import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import { EngineTurnEvent } from "../psionic-engine/contracts.ts"
 import { SubscriberOverflowError } from "./errors.ts"
 
 export const ApprovalDecisionSchema = Schema.Literals(["allow", "allow-session", "deny"])
@@ -52,6 +54,12 @@ export const SessionLogEventType = Schema.Literals([
 ])
 export type SessionLogEventType = typeof SessionLogEventType.Type
 
+export const SessionLogTurnEventSchema = Schema.Union([
+  EngineTurnEvent,
+  Schema.Record(Schema.String, Schema.Unknown)
+])
+export type SessionLogTurnEvent = typeof SessionLogTurnEventSchema.Type
+
 export interface SessionLogEntry {
   readonly seq: number
   readonly sessionID: string
@@ -59,7 +67,7 @@ export interface SessionLogEntry {
   readonly type: SessionLogEventType
   readonly turnNumber?: number | undefined
   readonly prompt?: string | undefined
-  readonly event?: unknown | undefined
+  readonly event?: SessionLogTurnEvent | undefined
   readonly approval?: ApprovalRequestSnapshot | undefined
   readonly approvalID?: string | undefined
   readonly decision?: ApprovalDecision | undefined
@@ -76,7 +84,7 @@ export const SessionLogEntry = Schema.Struct({
   type: SessionLogEventType,
   turnNumber: Schema.optional(Schema.Int),
   prompt: Schema.optional(Schema.String),
-  event: Schema.optional(Schema.Unknown),
+  event: Schema.optional(SessionLogTurnEventSchema),
   approval: Schema.optional(ApprovalRequestSnapshot),
   approvalID: Schema.optional(Schema.String),
   decision: Schema.optional(ApprovalDecisionSchema),
@@ -85,6 +93,19 @@ export const SessionLogEntry = Schema.Struct({
   respawnCount: Schema.optional(Schema.Int),
   rewoundTurns: Schema.optional(Schema.Int)
 })
+
+const decodeEngineTurnEvent = Schema.decodeUnknownOption(EngineTurnEvent)
+
+/**
+ * Decodes `entry.event` as a strictly validated `EngineTurnEvent` when `entry.type === "turn_event"`,
+ * returning `Option.none()` for non-turn log entries or legacy unstructured envelopes.
+ */
+export function decodeSessionLogTurnEventOption(
+  entry: SessionLogEntry
+): Option.Option<EngineTurnEvent> {
+  if (entry.event === undefined) return Option.none()
+  return decodeEngineTurnEvent(entry.event)
+}
 
 export const PsionicServerEventType = Schema.Literals([
   "server.connected",

@@ -556,7 +556,16 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
               Clock.currentTimeMillis.pipe(
                 Effect.tap((ts) =>
                   Effect.sync(() => {
-                    appendLog(entry, "turn_event", { turnNumber: currentTurn, event: ev }, ts)
+                    const normalizedEv =
+                      typeof ev === "object" && ev !== null && !Array.isArray(ev)
+                        ? (ev as Readonly<Record<string, unknown>>)
+                        : { value: ev }
+                    appendLog(
+                      entry,
+                      "turn_event",
+                      { turnNumber: currentTurn, event: normalizedEv },
+                      ts
+                    )
                   })
                 ),
                 Effect.andThen(

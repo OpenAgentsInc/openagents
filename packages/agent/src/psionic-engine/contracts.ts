@@ -253,6 +253,9 @@ export const EngineTurnEvent = Schema.TaggedUnion({
 export type EngineTurnEvent = typeof EngineTurnEvent.Type
 
 export const ProviderRoundStreamEvent = Schema.TaggedUnion({
+  Ping: {
+    timestampMs: Schema.optional(Schema.Number)
+  },
   Phase: {
     phase: Schema.String,
     detail: Schema.optional(Schema.String)
@@ -285,6 +288,399 @@ export const ProviderRoundStreamEvent = Schema.TaggedUnion({
   }
 })
 export type ProviderRoundStreamEvent = typeof ProviderRoundStreamEvent.Type
+
+/**
+ * Returns `true` only when `event` carries meaningful model output (`ReasoningDelta`,
+ * `Delta`, `ToolCallDraft`, `ToolCallReady`, or `Done`). Transport keepalives (`Ping`)
+ * and metadata phases (`Phase`) return `false` so inter-chunk stall watchdogs are never
+ * reset by heartbeats.
+ */
+export function isMeaningfulProviderOutputEvent(event: ProviderRoundStreamEvent): boolean {
+  return event._tag !== "Ping" && event._tag !== "Phase"
+}
+
+export const EngineSteeringPart = Schema.Struct({
+  _tag: Schema.tag("SteeringMessage"),
+  id: Schema.String,
+  prompt: Schema.String,
+  roundNumber: Schema.Int
+})
+export interface EngineSteeringPart extends Schema.Schema.Type<typeof EngineSteeringPart> {}
+
+export const EngineToolApprovalSummary = Schema.Struct({
+  approvalId: Schema.String,
+  approved: Schema.optional(Schema.Boolean),
+  requestReason: Schema.optional(Schema.String),
+  decisionReason: Schema.optional(Schema.String),
+  isAutomatic: Schema.optional(Schema.Boolean)
+})
+export interface EngineToolApprovalSummary
+  extends Schema.Schema.Type<typeof EngineToolApprovalSummary> {}
+
+/**
+ * Exhaustive 7-state tool-invocation machine (`#14921` / VAI-01):
+ * `InputStreaming -> InputAvailable -> ApprovalRequested -> ApprovalResponded -> OutputAvailable | OutputError | OutputDenied`.
+ */
+export const EngineToolInvocationState = Schema.TaggedUnion({
+  InputStreaming: {
+    argumentsLength: Schema.Int,
+    rawArgs: Schema.optional(Schema.String),
+    inputEncoding: Schema.optional(Schema.Literals(["json", "text"]))
+  },
+  InputAvailable: {
+    rawArgs: Schema.String,
+    summary: Schema.optional(Schema.String)
+  },
+  ApprovalRequested: {
+    rawArgs: Schema.String,
+    summary: Schema.optional(Schema.String),
+    approval: EngineToolApprovalSummary
+  },
+  ApprovalResponded: {
+    rawArgs: Schema.String,
+    summary: Schema.optional(Schema.String),
+    approval: EngineToolApprovalSummary
+  },
+  OutputAvailable: {
+    rawArgs: Schema.String,
+    preview: Schema.String,
+    content: Schema.String,
+    preliminary: Schema.optional(Schema.Boolean),
+    mutated: Schema.optional(Schema.Boolean),
+    fileDiff: Schema.optional(EngineFileDiff),
+    approval: Schema.optional(EngineToolApprovalSummary)
+  },
+  OutputError: {
+    rawArgs: Schema.String,
+    preview: Schema.String,
+    errorText: Schema.String,
+    approval: Schema.optional(EngineToolApprovalSummary)
+  },
+  OutputDenied: {
+    rawArgs: Schema.String,
+    reason: Schema.String,
+    approval: EngineToolApprovalSummary
+  }
+})
+export type EngineToolInvocationState = typeof EngineToolInvocationState.Type
+
+export const EngineToolInvocation = Schema.Struct({
+  toolCallId: ToolCallId,
+  toolName: Schema.String,
+  turnId: Schema.optional(TurnId),
+  /**
+   * `true` for runtime-discovered dynamic tools; `false` when a persisted static tool
+   * invocation was normalized to dynamic fallback because its registered schema changed;
+   * omitted for active static built-in tools.
+   */
+  dynamic: Schema.optional(Schema.Boolean),
+  state: EngineToolInvocationState
+})
+export interface EngineToolInvocation extends Schema.Schema.Type<typeof EngineToolInvocation> {}
+
+export interface ToolApprovalTransitionHint {
+  readonly toolCallId: string
+  readonly approvalId: string
+  readonly requestReason?: string | undefined
+  readonly approved?: boolean | undefined
+  readonly decisionReason?: string | undefined
+}
+
+const isTerminalToolInvocationState = (state: EngineToolInvocationState): boolean =>
+  state._tag === "OutputAvailable" ||
+  state._tag === "OutputError" ||
+  state._tag === "OutputDenied"
+
+/**
+ * Pure deterministic fold from `EngineTurnEvent` streams (+ optional approval hints) into
+ * ordered 7-state `EngineToolInvocation` views for CLI, Desktop, and `@effect/ui`.
+ */
+export function projectTurnEventsToToolInvocations(
+  events: ReadonlyArray<EngineTurnEvent>,
+  approvals?: ReadonlyArray<ToolApprovalTransitionHint>
+): ReadonlyArray<EngineToolInvocation> {
+  const byId = new Map<string, EngineToolInvocation>()
+  const order: Array<string> = []
+
+  const upsert = (id: string, next: EngineToolInvocation): void => {
+    if (!byId.has(id)) {
+      order.push(id)
+    }
+    byId.set(id, next)
+  }
+
+  const approvalByCallId = new Map<string, ToolApprovalTransitionHint>()
+  for (const hint of approvals ?? []) {
+    approvalByCallId.set(hint.toolCallId, hint)
+  }
+
+  for (const ev of events) {
+    switch (ev._tag) {
+      case "ToolCallDraft": {
+        const key = String(ev.id)
+        const existing = byId.get(key)
+        if (existing && existing.state._tag !== "InputStreaming") break
+        upsert(key, {
+          toolCallId: ev.id,
+          toolName: ev.name,
+          ...(ev.turnId !== undefined ? { turnId: ev.turnId } : {}),
+          state: EngineToolInvocationState.cases.InputStreaming.make({
+            argumentsLength: ev.argumentsLength
+          })
+        })
+        break
+      }
+      case "ToolCallReady": {
+        const callId = makeToolCallId(ev.call.id)
+        const key = String(callId)
+        const existing = byId.get(key)
+        if (existing && isTerminalToolInvocationState(existing.state)) break
+        upsert(key, {
+          toolCallId: callId,
+          toolName: ev.call.name,
+          ...(ev.turnId !== undefined ? { turnId: ev.turnId } : {}),
+          state: EngineToolInvocationState.cases.InputAvailable.make({
+            rawArgs: ev.call.arguments
+          })
+        })
+        break
+      }
+      case "ToolCallStart": {
+        const key = String(ev.id)
+        const existing = byId.get(key)
+        if (existing && isTerminalToolInvocationState(existing.state)) break
+        const rawArgs =
+          ev.rawArgs ??
+          (existing && "rawArgs" in existing.state && typeof existing.state.rawArgs === "string"
+            ? existing.state.rawArgs
+            : "{}")
+        const hint = approvalByCallId.get(key)
+        const state: EngineToolInvocationState =
+          hint === undefined
+            ? EngineToolInvocationState.cases.InputAvailable.make({
+                rawArgs,
+                summary: ev.summary
+              })
+            : hint.approved === undefined
+              ? EngineToolInvocationState.cases.ApprovalRequested.make({
+                  rawArgs,
+                  summary: ev.summary,
+                  approval: {
+                    approvalId: hint.approvalId,
+                    ...(hint.requestReason !== undefined
+                      ? { requestReason: hint.requestReason }
+                      : {})
+                  }
+                })
+              : hint.approved
+                ? EngineToolInvocationState.cases.ApprovalResponded.make({
+                    rawArgs,
+                    summary: ev.summary,
+                    approval: {
+                      approvalId: hint.approvalId,
+                      approved: true,
+                      ...(hint.requestReason !== undefined
+                        ? { requestReason: hint.requestReason }
+                        : {}),
+                      ...(hint.decisionReason !== undefined
+                        ? { decisionReason: hint.decisionReason }
+                        : {})
+                    }
+                  })
+                : EngineToolInvocationState.cases.OutputDenied.make({
+                    rawArgs,
+                    reason: hint.decisionReason ?? "Permission denied",
+                    approval: {
+                      approvalId: hint.approvalId,
+                      approved: false,
+                      ...(hint.requestReason !== undefined
+                        ? { requestReason: hint.requestReason }
+                        : {}),
+                      ...(hint.decisionReason !== undefined
+                        ? { decisionReason: hint.decisionReason }
+                        : {})
+                    }
+                  })
+        upsert(key, {
+          toolCallId: ev.id,
+          toolName: ev.name,
+          ...(ev.turnId !== undefined ? { turnId: ev.turnId } : {}),
+          state
+        })
+        break
+      }
+      case "ToolCallProgress": {
+        const key = String(ev.id)
+        const existing = byId.get(key)
+        if (existing && isTerminalToolInvocationState(existing.state) && existing.state._tag !== "OutputAvailable") {
+          break
+        }
+        if (
+          existing &&
+          existing.state._tag === "OutputAvailable" &&
+          existing.state.preliminary !== true
+        ) {
+          break
+        }
+        const rawArgs =
+          existing && "rawArgs" in existing.state && typeof existing.state.rawArgs === "string"
+            ? existing.state.rawArgs
+            : "{}"
+        const priorApproval =
+          existing && "approval" in existing.state ? existing.state.approval : undefined
+        upsert(key, {
+          toolCallId: ev.id,
+          toolName: ev.name,
+          ...(ev.turnId !== undefined ? { turnId: ev.turnId } : {}),
+          state: EngineToolInvocationState.cases.OutputAvailable.make({
+            rawArgs,
+            preview: ev.detail,
+            content: ev.chunk ?? ev.detail,
+            preliminary: true,
+            ...(priorApproval !== undefined ? { approval: priorApproval } : {})
+          })
+        })
+        break
+      }
+      case "ToolCallResult": {
+        const key = String(ev.id)
+        const existing = byId.get(key)
+        const rawArgs =
+          ev.rawArgs ??
+          (existing && "rawArgs" in existing.state && typeof existing.state.rawArgs === "string"
+            ? existing.state.rawArgs
+            : "{}")
+        const hint = approvalByCallId.get(key)
+        const priorApproval =
+          existing && "approval" in existing.state ? existing.state.approval : undefined
+        const isDenied =
+          !ev.ok &&
+          ((hint !== undefined && hint.approved === false) ||
+            ev.preview === "permission denied" ||
+            ev.preview === "blocked by hook")
+        const state: EngineToolInvocationState = ev.ok
+          ? EngineToolInvocationState.cases.OutputAvailable.make({
+              rawArgs,
+              preview: ev.preview,
+              content: ev.content ?? ev.preview,
+              ...(ev.mutated !== undefined ? { mutated: ev.mutated } : {}),
+              ...(ev.fileDiff !== undefined ? { fileDiff: ev.fileDiff } : {}),
+              ...(priorApproval !== undefined ? { approval: priorApproval } : {})
+            })
+          : isDenied
+            ? EngineToolInvocationState.cases.OutputDenied.make({
+                rawArgs,
+                reason: ev.content ?? ev.preview,
+                approval: priorApproval ?? {
+                  approvalId: hint?.approvalId ?? `denied_${key}`,
+                  approved: false,
+                  decisionReason: ev.content ?? ev.preview
+                }
+              })
+            : EngineToolInvocationState.cases.OutputError.make({
+                rawArgs,
+                preview: ev.preview,
+                errorText: ev.content ?? ev.preview,
+                ...(priorApproval !== undefined ? { approval: priorApproval } : {})
+              })
+        upsert(key, {
+          toolCallId: ev.id,
+          toolName: ev.name,
+          ...(ev.turnId !== undefined ? { turnId: ev.turnId } : {}),
+          state
+        })
+        break
+      }
+      default:
+        break
+    }
+  }
+
+  for (const [key, hint] of approvalByCallId.entries()) {
+    const existing = byId.get(key)
+    if (!existing || isTerminalToolInvocationState(existing.state)) continue
+    const rawArgs =
+      "rawArgs" in existing.state && typeof existing.state.rawArgs === "string"
+        ? existing.state.rawArgs
+        : "{}"
+    const summary =
+      "summary" in existing.state && typeof existing.state.summary === "string"
+        ? existing.state.summary
+        : undefined
+    if (hint.approved === undefined && existing.state._tag === "InputAvailable") {
+      upsert(key, {
+        ...existing,
+        state: EngineToolInvocationState.cases.ApprovalRequested.make({
+          rawArgs,
+          ...(summary !== undefined ? { summary } : {}),
+          approval: {
+            approvalId: hint.approvalId,
+            ...(hint.requestReason !== undefined ? { requestReason: hint.requestReason } : {})
+          }
+        })
+      })
+    } else if (hint.approved === true && existing.state._tag !== "ApprovalResponded") {
+      upsert(key, {
+        ...existing,
+        state: EngineToolInvocationState.cases.ApprovalResponded.make({
+          rawArgs,
+          ...(summary !== undefined ? { summary } : {}),
+          approval: {
+            approvalId: hint.approvalId,
+            approved: true,
+            ...(hint.requestReason !== undefined ? { requestReason: hint.requestReason } : {}),
+            ...(hint.decisionReason !== undefined ? { decisionReason: hint.decisionReason } : {})
+          }
+        })
+      })
+    } else if (hint.approved === false) {
+      upsert(key, {
+        ...existing,
+        state: EngineToolInvocationState.cases.OutputDenied.make({
+          rawArgs,
+          reason: hint.decisionReason ?? "Permission denied",
+          approval: {
+            approvalId: hint.approvalId,
+            approved: false,
+            ...(hint.requestReason !== undefined ? { requestReason: hint.requestReason } : {}),
+            ...(hint.decisionReason !== undefined ? { decisionReason: hint.decisionReason } : {})
+          }
+        })
+      })
+    }
+  }
+
+  return order.flatMap((id) => {
+    const inv = byId.get(id)
+    return inv ? [inv] : []
+  })
+}
+
+/**
+ * Normalizes a persisted `EngineToolInvocation` against the currently registered static
+ * tool set: if a static tool (`dynamic !== true`) is no longer registered or its schema
+ * fails validation, marks `dynamic: false` so historical transcripts render cleanly as a
+ * dynamic-fallback card while preserving static provenance.
+ */
+export function normalizePersistedToolInvocation(
+  invocation: EngineToolInvocation,
+  knownStaticTools: ReadonlySet<string>,
+  validateStaticRawArgs?: (toolName: string, rawArgs: string) => boolean
+): EngineToolInvocation {
+  if (invocation.dynamic === true) return invocation
+  if (!knownStaticTools.has(invocation.toolName)) {
+    return { ...invocation, dynamic: false }
+  }
+  if (
+    validateStaticRawArgs &&
+    "rawArgs" in invocation.state &&
+    typeof invocation.state.rawArgs === "string" &&
+    !validateStaticRawArgs(invocation.toolName, invocation.state.rawArgs)
+  ) {
+    return { ...invocation, dynamic: false }
+  }
+  return invocation
+}
 
 /**
  * Guarantee session-unique tool call IDs across rounds, turns, and compactions so local

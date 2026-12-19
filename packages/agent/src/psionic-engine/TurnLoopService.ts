@@ -24,7 +24,9 @@ import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Layer from "effect/Layer"
+import * as Option from "effect/Option"
 import * as Queue from "effect/Queue"
+import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import { ShellOutputWatchdog } from "../sandbox/shellOutputWatchdog.ts"
@@ -137,6 +139,12 @@ export interface EngineTurnExecutionInput {
     | undefined
   readonly drainLiveSteers?: (() => Effect.Effect<ReadonlyArray<EngineSteerItem>>) | undefined
   readonly spillToolOutput?: ((toolName: string, content: string) => string) | undefined
+  /**
+   * Optional single-point pre-model + UI scrubber (`#14921` / VAI-01). Applied once inside
+   * `ToolPipeline.normalizeUnifiedToolOutcome` so committed `role: "tool"` history and emitted
+   * `ToolCallResult` UI events carry byte-identical scrubbed error/output strings.
+   */
+  readonly scrubToolOutput?: ((toolName: string, content: string) => string) | undefined
   readonly signal?: AbortSignal | undefined
   readonly fetchImpl?:
     | ((input: string | URL | Request, init?: RequestInit) => Promise<Response>)
@@ -158,6 +166,14 @@ export type EngineTurnError =
   | PsionicProviderStreamError
   | PsionicPolicyDeniedError
   | PsionicHookBlockedError
+
+const PromotedBashJsonSchema = Schema.fromJsonString(
+  Schema.Struct({
+    taskId: Schema.optional(Schema.String),
+    promoted: Schema.optional(Schema.Boolean)
+  })
+)
+const decodePromotedBashJson = Schema.decodeUnknownOption(PromotedBashJsonSchema)
 
 export function normalizeConstantRoundEffort(effort: string | undefined): string | undefined {
   if (!effort) return undefined
@@ -522,17 +538,25 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                     })
 
                     if (!repairedOuter.resolvedTool) {
-                      const unknownMsg = `Error: Unknown tool '${execIn.call.name}'. Available tools: ${[...toolMap.keys()].join(", ")}`
+                      const rawUnknownMsg = `Error: Unknown tool '${execIn.call.name}'. Available tools: ${[...toolMap.keys()].join(", ")}`
+                      const unifiedUnknown = toolPipeline.normalizeUnifiedToolOutcome({
+                        content: rawUnknownMsg,
+                        preview: `unknown tool: ${execIn.call.name}`,
+                        ok: false,
+                        ...(input.scrubToolOutput !== undefined
+                          ? { scrub: (src) => input.scrubToolOutput!(execIn.call.name, src) }
+                          : {})
+                      })
                       const failOut: WorkspaceToolOutput = {
                         ok: false,
-                        preview: `unknown tool: ${execIn.call.name}`,
-                        content: unknownMsg
+                        preview: unifiedUnknown.scrubbedPreview,
+                        content: unifiedUnknown.modelContent
                       }
                       return {
                         result: {
                           call: execIn.call,
                           output: failOut,
-                          messageContent: unknownMsg,
+                          messageContent: unifiedUnknown.modelContent,
                           mutated: false
                         },
                         events: [
@@ -541,8 +565,8 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                             turnId,
                             name: execIn.call.name,
                             ok: false,
-                            preview: failOut.preview,
-                            content: unknownMsg,
+                            preview: unifiedUnknown.scrubbedPreview,
+                            content: unifiedUnknown.uiContent,
                             rawArgs: execIn.call.arguments
                           })
                         ]
@@ -597,11 +621,22 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                             cwd: input.cwd
                           })
                           if (preHook.decision === "deny") {
-                            const denyMsg = `Blocked by PreToolUse hook: ${preHook.reason ?? unwrapped.effectiveName}`
+                            const rawDenyMsg = `Blocked by PreToolUse hook: ${preHook.reason ?? unwrapped.effectiveName}`
+                            const unifiedDeny = toolPipeline.normalizeUnifiedToolOutcome({
+                              content: rawDenyMsg,
+                              preview: "blocked by hook",
+                              ok: false,
+                              ...(input.scrubToolOutput !== undefined
+                                ? {
+                                    scrub: (src) =>
+                                      input.scrubToolOutput!(unwrapped.effectiveName, src)
+                                  }
+                                : {})
+                            })
                             const deniedOut: WorkspaceToolOutput = {
                               ok: false,
-                              preview: "blocked by hook",
-                              content: denyMsg
+                              preview: unifiedDeny.scrubbedPreview,
+                              content: unifiedDeny.modelContent
                             }
                             return {
                               allowed: false as const,
@@ -609,7 +644,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                                 result: {
                                   call: execIn.call,
                                   output: deniedOut,
-                                  messageContent: denyMsg,
+                                  messageContent: unifiedDeny.modelContent,
                                   mutated: false
                                 },
                                 events: [
@@ -618,8 +653,8 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                                     turnId,
                                     name: unwrapped.effectiveName,
                                     ok: false,
-                                    preview: deniedOut.preview,
-                                    content: denyMsg,
+                                    preview: unifiedDeny.scrubbedPreview,
+                                    content: unifiedDeny.uiContent,
                                     rawArgs: preHook.rawArgs
                                   })
                                 ]
@@ -643,11 +678,22 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
 
                           if (!auth.allowed) {
                             execIn.cancelPending("permission_denied")
-                            const denyMsg = `Permission denied: ${auth.reason}`
+                            const rawDenyMsg = `Permission denied: ${auth.reason}`
+                            const unifiedPermDeny = toolPipeline.normalizeUnifiedToolOutcome({
+                              content: rawDenyMsg,
+                              preview: "permission denied",
+                              ok: false,
+                              ...(input.scrubToolOutput !== undefined
+                                ? {
+                                    scrub: (src) =>
+                                      input.scrubToolOutput!(unwrapped.effectiveName, src)
+                                  }
+                                : {})
+                            })
                             const deniedOut: WorkspaceToolOutput = {
                               ok: false,
-                              preview: "permission denied",
-                              content: denyMsg
+                              preview: unifiedPermDeny.scrubbedPreview,
+                              content: unifiedPermDeny.modelContent
                             }
                             return {
                               allowed: false as const,
@@ -655,7 +701,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                                 result: {
                                   call: execIn.call,
                                   output: deniedOut,
-                                  messageContent: denyMsg,
+                                  messageContent: unifiedPermDeny.modelContent,
                                   mutated: false
                                 },
                                 events: [
@@ -664,8 +710,8 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                                     turnId,
                                     name: unwrapped.effectiveName,
                                     ok: false,
-                                    preview: deniedOut.preview,
-                                    content: denyMsg,
+                                    preview: unifiedPermDeny.scrubbedPreview,
+                                    content: unifiedPermDeny.uiContent,
                                     rawArgs: preHook.rawArgs
                                   })
                                 ]
@@ -932,25 +978,22 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                             unwrapped.effectiveName === "bash" &&
                             /^backgrounded \(/i.test(rawOut.preview)
                           ) {
-                            try {
-                              const parsedPromoted = JSON.parse(rawOut.content) as {
-                                readonly taskId?: string
-                                readonly promoted?: boolean
+                            const maybePromoted = decodePromotedBashJson(rawOut.content)
+                            if (
+                              Option.isSome(maybePromoted) &&
+                              maybePromoted.value.promoted &&
+                              maybePromoted.value.taskId
+                            ) {
+                              const settledStatus = `Backgrounded (${maybePromoted.value.taskId} · /tasks to inspect)`
+                              const cleanDisplay =
+                                capturedPrePromotionText.trim().length > 0
+                                  ? `${capturedPrePromotionText.trimEnd()}\n\n${settledStatus}`
+                                  : settledStatus
+                              normalizedOut = {
+                                ...rawOut,
+                                preview: settledStatus,
+                                rawOutput: cleanDisplay
                               }
-                              if (parsedPromoted.promoted && parsedPromoted.taskId) {
-                                const settledStatus = `Backgrounded (${parsedPromoted.taskId} · /tasks to inspect)`
-                                const cleanDisplay =
-                                  capturedPrePromotionText.trim().length > 0
-                                    ? `${capturedPrePromotionText.trimEnd()}\n\n${settledStatus}`
-                                    : settledStatus
-                                normalizedOut = {
-                                  ...rawOut,
-                                  preview: settledStatus,
-                                  rawOutput: cleanDisplay
-                                }
-                              }
-                            } catch {
-                              // Keep rawOut as-is
                             }
                           }
 
@@ -999,33 +1042,34 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                             !isPromotedJson &&
                             postHook.content.length > DEFAULT_ENGINE_SPILL_CHAR_LIMIT &&
                             input.spillToolOutput !== undefined
-                          const spilledContent = toolPipeline.applySpillStage({
+                          const unifiedOutcome = toolPipeline.normalizeUnifiedToolOutcome({
                             content: postHook.content,
                             ...(isPromotedJson ? {} : { rawOutput: execRes.output.rawOutput }),
+                            preview: execRes.output.preview,
+                            ok: execRes.output.ok,
                             shouldSpill,
                             spill: (src) =>
                               input.spillToolOutput
                                 ? input.spillToolOutput(unwrapped.effectiveName, src)
-                                : src.slice(0, DEFAULT_ENGINE_SPILL_CHAR_LIMIT)
+                                : src.slice(0, DEFAULT_ENGINE_SPILL_CHAR_LIMIT),
+                            ...(input.scrubToolOutput !== undefined
+                              ? {
+                                  scrub: (src) =>
+                                    input.scrubToolOutput!(unwrapped.effectiveName, src)
+                                }
+                              : {}),
+                            contextNotes: postHook.contextNotes,
+                            ...(auth.feedbackNote !== undefined
+                              ? { feedbackNote: auth.feedbackNote }
+                              : {})
                           })
-                          const notesSuffix =
-                            postHook.contextNotes.length > 0
-                              ? `\n\n${postHook.contextNotes.join("\n")}`
-                              : ""
-                          const feedbackSuffix = auth.feedbackNote
-                            ? `\n\n${auth.feedbackNote}`
-                            : ""
-                          const finalMessageContent = `${spilledContent}${notesSuffix}${feedbackSuffix}`
-
-                          const displayContent =
-                            execRes.output.rawOutput ?? spilledContent
                           const resultEvent = EngineTurnEvent.cases.ToolCallResult.make({
                             id: callId,
                             turnId,
                             name: unwrapped.effectiveName,
                             ok: execRes.output.ok,
-                            preview: execRes.output.preview,
-                            content: displayContent,
+                            preview: unifiedOutcome.scrubbedPreview,
+                            content: unifiedOutcome.uiContent,
                             rawArgs: auth.rawArgs,
                             ...(execRes.output.mutated !== undefined
                               ? { mutated: execRes.output.mutated }
@@ -1038,8 +1082,12 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                           return {
                             result: {
                               call: execIn.call,
-                              output: execRes.output,
-                              messageContent: finalMessageContent,
+                              output: {
+                                ...execRes.output,
+                                preview: unifiedOutcome.scrubbedPreview,
+                                content: unifiedOutcome.modelContent
+                              },
+                              messageContent: unifiedOutcome.modelContent,
                               mutated: Boolean(execRes.output.mutated)
                             },
                             events: [resultEvent]
@@ -1207,6 +1255,8 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                   Effect.sync(() => {
                     drainMidStreamEvents()
                     switch (ev._tag) {
+                      case "Ping":
+                        break
                       case "Phase":
                         emitEventSync(
                           EngineTurnEvent.cases.SystemOneNotice.make({
