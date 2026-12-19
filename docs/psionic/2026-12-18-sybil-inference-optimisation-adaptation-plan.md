@@ -4,6 +4,7 @@
 > - **Sybil Skill:** `sybil-solutions/inference-optimisation-skill@fda968e` (MIT, cloned locally at `~/work/projects/repos/inference-optimisation-skill`)
 > - **Psionic Engine:** `OpenAgentsInc/psionic@f039b14b` (`~/work/psionic` `origin/main` — pure-Coax Metal 4 / CUDA / Cloud TPU PJRT / CPU inference, serving, & `#authority` policies)
 > - **OpenAgents Monorepo:** `OpenAgentsInc/openagents@d9a308875f` (`origin/main` — `apps/psionic-code/` `v0.3.2-rc.1` & `packages/agent/` `@openagentsinc/agent`)
+> **Tracking Epic & Issues:** Umbrella Epic [`openagents#14883`](https://github.com/OpenAgentsInc/openagents/issues/14883) · `openagents` [`#14880`–`#14882`](https://github.com/OpenAgentsInc/openagents/issues/14880) · `psionic` [`psionic#1282`–`#1288`](https://github.com/OpenAgentsInc/psionic/issues/1282)
 > **Related Specs:** [`2026-12-18-actual-cpp-vs-psionic-gap-analysis.md`](./2026-12-18-actual-cpp-vs-psionic-gap-analysis.md), [`2026-12-12-round3-roofline-closure-plan.md`](./2026-12-12-round3-roofline-closure-plan.md), [`2026-12-15-confidential-qwen4-rc06-dvocab-hallucination-audit.md`](../audits/2026-12-15-confidential-qwen4-rc06-dvocab-hallucination-audit.md)
 
 ---
@@ -129,7 +130,7 @@ Inspecting the live integration seams against Sybil's `references/{ceilings,meth
 
 ### Tier `P0` — Measurement Truth, Physics Ceilings & Sound Speculation
 
-#### `SYB-01` — `#authority` Roofline & Measured Ceiling Calculator (`psionic/lib/roofline-ceiling.coax` + `--probe-roofline` + `/rsi` `THEORY.md`)
+#### `SYB-01` ([`psionic#1282`](https://github.com/OpenAgentsInc/psionic/issues/1282)) — `#authority` Roofline & Measured Ceiling Calculator (`psionic/lib/roofline-ceiling.coax` + `--probe-roofline` + `/rsi` `THEORY.md`)
 - **Target:** `psionic/lib/roofline-ceiling.coax`, `psionic/platform/{qwen4-serve.c,inkling-serve.c}`, `apps/psionic-code/src/chat/rsiMode.ts`.
 - **Adaptation:**
   1. Author `#authority` `psionic/lib/roofline-ceiling.coax` (`0` surviving mutants) computing closed-form practical ceilings from checkpoint tensor byte sizes (never `params * bits`):
@@ -141,7 +142,7 @@ Inspecting the live integration seams against Sybil's `references/{ceilings,meth
   2. Add `psionic-qwen4-serve --probe-roofline` (`1 GiB` device-to-device copy + `4096^3` and `8192^3` FP16/BF16 GEMMs capturing thermal/clock drop) and expose `ceiling_c1_tok_s`, `ceiling_prefill_tok_s`, and `pct_of_ceiling` in `/server_info`.
   3. Require `rsiMode.ts` (when targeting inference speed) to materialize `THEORY.md` before Shift 1 and immediately flag user stretch goals that exceed `100%` of the physics ceiling.
 
-#### `SYB-02` — Noise-Controlled `bench-pq4a-tps.ts` & `bench.coax` (`ctl -> cand -> ctl`, Medians, Cold Prefill, `LOOP` & Power Guards)
+#### `SYB-02` ([`openagents#14880`](https://github.com/OpenAgentsInc/openagents/issues/14880)) — Noise-Controlled `bench-pq4a-tps.ts` & `bench.coax` (`ctl -> cand -> ctl`, Medians, Cold Prefill, `LOOP` & Power Guards)
 - **Target:** `apps/psionic-code/scripts/bench-pq4a-tps.ts`, `psionic/lib/bench.coax`, `apps/psionic-code/src/chat/rsiMode.ts`.
 - **Adaptation:**
   1. Replace chunk-averaged `decodeTokPerSec` with authoritative `(usage.outputTokens - 1) / ((tLastTokenMs - tFirstTokenMs) / 1000)` from server `usage` stats; compute `cN` aggregate throughput strictly as `sum(completion_tokens) / (max(t_end) - min(t_start))`.
@@ -150,7 +151,7 @@ Inspecting the live integration seams against Sybil's `references/{ceilings,meth
   4. Add Cold Unique Prefill probes (`4K`, `32K`, and optional `--long 131072` / `262144` sized via the real Qwen4 tokenizer with a `[doc seed-ns]` cache-busting header) reported separately from warm `prewarmPrefix()` multi-turn cases.
   5. Add 8-gram shingle repetition detection (`> 50%` repeated 8-grams over `> 50` words -> `LOOP`, `scoreBps = 0`) and AC-power / thermal-state checks (`pmset -g batt` + `ProcessInfo` thermal state on macOS; `/sys/class/power_supply/*/online` + GPU busy/clocks on Linux), voiding runs where power/thermal state degrades mid-run.
 
-#### `SYB-03` — Type-Separated Draft-Only `dvocab` (`>= 98.5%` Coverage) + Full-Vocab GPU Target Verification & Sampling
+#### `SYB-03` ([`psionic#1283`](https://github.com/OpenAgentsInc/psionic/issues/1283)) — Type-Separated Draft-Only `dvocab` (`>= 98.5%` Coverage) + Full-Vocab GPU Target Verification & Sampling
 - **Target:** `psionic/lib/qwen4/{dflash.coax,mtp.coax}`, `psionic/platform/{qwen4-metal.c,qwen4-cuda.c}`, `psionic/tools/`.
 - **Adaptation:**
   1. Enforce a compile-time and `#authority` separation between `DraftVocabHead` (`32K–49K` rows, bound **exclusively** to `DFlash2` / `MTP` draft proposals) and `TargetLmHead` (`248,320` rows, **unconditionally** bound to `T=1` decode and `T=k+1` speculative verification). Delete or hard-refuse any runtime flag that routes target verification or greedy/temperature sampling through a truncated vocabulary (`0` possibility of `RC-06`-class token amputation).
@@ -161,14 +162,14 @@ Inspecting the live integration seams against Sybil's `references/{ceilings,meth
 
 ### Tier `P1` — Adaptive Runtime Levers, Long-Context Qualification & Sidecar Hygiene
 
-#### `SYB-04` — Online 2D `k(N, ctx)` Speculative Depth Controller & Decode-Style Verify Attention
+#### `SYB-04` ([`psionic#1284`](https://github.com/OpenAgentsInc/psionic/issues/1284)) — Online 2D `k(N, ctx)` Speculative Depth Controller & Decode-Style Verify Attention
 - **Target:** `psionic/lib/draft-length.coax`, `psionic/platform/{qwen4-serve.c,qwen4-metal.c,qwen4-cuda.c,deepseek-serve.cc}`, `apps/psionic-code/src/chat/localPsionic.ts`.
 - **Adaptation:**
   1. Wire `draft-length.coax` (`dl_choose` maximizing $E(k) / c(k)$ with shortest-$k$ tie-break and `dl_never` early exit) into `qwen4-serve.c` indexed by `(active_slots_bucket, ctx_len_bucket)` (`< 16K`, `16K–64K`, `64K–128K`, `> 128K`).
   2. When `dl_choose` selects `k == 0` (e.g., high concurrency `N >= 4`, `>= 128K` context on bandwidth-limited UMA, or low-acceptance hard reasoning), skip `DFlash2` / `blk.40` forward and state commit **completely** (`0.0 ms` drafter tax).
   3. Ensure `T = 2..8` verify queries always dispatch to the multi-query decode-style sparse/flash attention kernel (`q4k_qsa_decode_mq`) rather than falling into prefill attention where step latency scales linearly with context.
 
-#### `SYB-05` — Long-Context Exact-Needle Gate (`P7`) & Concurrent `N x ctx` Full-State Soak (`P8`)
+#### `SYB-05` ([`psionic#1285`](https://github.com/OpenAgentsInc/psionic/issues/1285)) — Long-Context Exact-Needle Gate (`P7`) & Concurrent `N x ctx` Full-State Soak (`P8`)
 - **Target:** `psionic/lib/qwen4/qualify.coax`, `psionic/platform/qwen4-serve.c`, `packages/agent/src/sidecars/{modelQualification.ts,hardwarePolicy.ts}`.
 - **Adaptation:**
   1. Extend `qualify.coax` beyond `P1`–`P6` with an opt-in `--qualify-full-ctx` tier:
@@ -176,20 +177,20 @@ Inspecting the live integration seams against Sybil's `references/{ceilings,meth
      - **`P8 concurrent_full_kv_soak`:** When `--max-slots N > 1`, run `N` simultaneous long-context requests (`N x max_ctx_per_slot`), proving `N/N` exact needle hits, zero GDN slot starvation, and peak memory strictly below the admitted `memory-budget.coax` / `metal-guard.coax` cap.
   2. Require `P7` + `P8` receipts before `hardwarePolicy.ts` promotes any new `(hardware_tier, quant, max_ctx, max_slots)` preset to default in `Psionic Code` or Desktop.
 
-#### `SYB-06` — Graceful `POST /v1/abort` + Drain Before Sidecar Stop & Self-Reported UMA Residency
+#### `SYB-06` ([`openagents#14881`](https://github.com/OpenAgentsInc/openagents/issues/14881)) — Graceful `POST /v1/abort` + Drain Before Sidecar Stop & Self-Reported UMA Residency
 - **Target:** `psionic/platform/{qwen4-serve.c,inkling-serve.c,deepseek-serve.cc}`, `apps/psionic-code/src/chat/localPsionic.ts`, `packages/agent/src/sidecars/HttpSidecarSupervisor.ts`.
 - **Adaptation:**
   1. Expose `POST /v1/abort` (`{"abort_all": true}`, loopback-authenticated) on `psionic-*-serve`, triggering `qwen4-serve.c`'s existing `ps_batch_abort_request` + `QWEN4_PREFILL_ABORTED` chunk-boundary cancellation and returning `{"aborted": k, "in_flight": 0}` once the active GPU pass completes.
   2. Update `localPsionic.ts` (`stopExistingOnPort`) and `HttpSidecarSupervisor.ts` to execute `POST /v1/abort` -> poll `/health` until `in_flight == 0` (up to `10 s` bounded deadline) -> `SIGTERM` -> `SIGKILL` only as a last resort, eliminating mid-prefill GPU page faults and wedged Metal/CUDA command queues.
   3. Surface **in-process** unified-memory driver residency directly in `/server_info` (`gpu_resident_bytes` + `host_anon_bytes` + `peak_footprint_bytes`, read by the server process itself via `MTLDevice.currentAllocatedSize` / `task_vm_info` on macOS and `/proc/self/fdinfo` `drm-resident-*` + `/proc/self/statm` on Linux UMA / `GB10`) — achieving Sybil's `mem.sh` accuracy **without requiring `sudo`**.
 
-#### `SYB-07` — Identity-Keyed Persistent Kernel Caches & Low-RAM Single-Worker Compile Guard
+#### `SYB-07` ([`psionic#1286`](https://github.com/OpenAgentsInc/psionic/issues/1286)) — Identity-Keyed Persistent Kernel Caches & Low-RAM Single-Worker Compile Guard
 - **Target:** `psionic/lib/cache-security.coax`, `psionic/platform/{cuda-host.c,metal-host.m,tpu-host.c}`.
 - **Adaptation:**
   1. Persist compiled CUDA cubins, Metal `MTLBinaryArchive` pipelines, and serialized PJRT XLA executables under `~/.openagents/cache/psionic-kernels/` keyed by `SHA256(coax_rev || kernel_src || arch || driver_ver || compile_flags)` and verified via `cache-security.coax` before load (`-50%` to `-70%` warm-restart time).
   2. Automatically cap JIT/shader compile concurrency to `1` worker thread whenever `memory-budget.coax` reports `< 8 GiB` free host RAM headroom (`~6 GiB` transient compile-worker savings).
 
-#### `SYB-08` — Opt-In Labelled Lossy Hadamard `INT8`/`FP8` Prefill Profile (`"workstation-lossy-prefill-int8"`)
+#### `SYB-08` ([`psionic#1287`](https://github.com/OpenAgentsInc/psionic/issues/1287)) — Opt-In Labelled Lossy Hadamard `INT8`/`FP8` Prefill Profile (`"workstation-lossy-prefill-int8"`)
 - **Target:** `psionic/lib/qwen4/{quant-recipe,qualify,kernels*}.coax`, `psionic/platform/{qwen4-metal.c,qwen4-cuda.c}`.
 - **Adaptation:**
   1. Following `Maya-S`'s strict `QzCard` namespace isolation (`psionic/INVARIANTS.md` §1), add an explicitly labelled `--prefill-profile fast-int8` mode (`"workstation-lossy-prefill-int8"`, never silent on `"exact-qualification"`) that runs compute-bound prefill linear projections in Hadamard-rotated per-row `INT8`/`FP8` while keeping `T=1..8` decode/verify weights and reductions 100% unchanged.
@@ -199,7 +200,7 @@ Inspecting the live integration seams against Sybil's `references/{ceilings,meth
 
 ### Tier `P2` — Autonomous Inference Hill-Climb Skill & Release Reproducibility
 
-#### `SYB-09` — OpenAgents-Native `psionic-inference-hillclimb` Skill & `PLAN.md` Negative-Result Ledger
+#### `SYB-09` ([`openagents#14882`](https://github.com/OpenAgentsInc/openagents/issues/14882)) — OpenAgents-Native `psionic-inference-hillclimb` Skill & `PLAN.md` Negative-Result Ledger
 - **Target:** `.agents/skills/psionic-inference-hillclimb/SKILL.md`, `apps/psionic-code/src/chat/rsiMode.ts`.
 - **Adaptation:**
   1. Create `.agents/skills/psionic-inference-hillclimb/SKILL.md` (mirroring `.agents/skills/psionic-code-tbench-hillclimb/SKILL.md` for Terminal-Bench) encoding:
@@ -207,7 +208,7 @@ Inspecting the live integration seams against Sybil's `references/{ceilings,meth
      - **4-level lossless kernel gate** before any custom Metal/CUDA/StableHLO kernel promotion: `(1) weights bit-identical -> (2) per-layer output vs fp64 across every served row count M -> (3) graph/ICB replay vs eager -> (4) full-model KL & greedy equivalence` (comparing logits at first divergence so `< 0.02 nat` top-2 ties are distinguished from real bugs).
      - **OpenAgents hardware isolation (`#14680`, `#14688`):** strict ban on touching `10-prod-lock.conf` production TEE/TPU units; CUDA hill-climbs run exclusively on `psionic-rtx6000-pylon` or ephemeral Flex-Start bench VMs, and macOS runs serialize through `/tmp/psionic-metal-heavy.lock`.
 
-#### `SYB-10` — Clean-Pin Rebuild A/B Parity Gate & Dual-Harness Receipt Labelling
+#### `SYB-10` ([`psionic#1288`](https://github.com/OpenAgentsInc/psionic/issues/1288)) — Clean-Pin Rebuild A/B Parity Gate & Dual-Harness Receipt Labelling
 - **Target:** `psionic/platform/coax-notes-gate.sh`, `apps/desktop/script/stage-psionic.ts`, `docs/psionic/benchmarks/`.
 - **Adaptation:**
   1. Before promoting any `psionic-sidecar-<ver>-<platform>.tar.gz` release, run an automated back-to-back interleaved `ctl -> cand -> ctl` benchmark proving the clean-checkout pinned release tarball matches the winning hill-climb binary within noise, and mechanically diff the benchmarked flags against `localPsionic.ts`'s `optimal` launch plan.
@@ -226,15 +227,15 @@ Inspecting the live integration seams against Sybil's `references/{ceilings,meth
 
 ## Recommended Execution Order
 
-| ID | Priority | Repo Scope | Deliverable | Primary Verification Gate |
-| :--- | :---: | :--- | :--- | :--- |
-| **`SYB-01`** | `P0` | `psionic` + `openagents` | `#authority` `roofline-ceiling.coax` + `--probe-roofline` + `/rsi` `THEORY.md` | `coax test` + `0` mutants on `roofline-ceiling.coax`; live `--probe-roofline` JSON |
-| **`SYB-02`** | `P0` | `openagents` + `psionic` | `bench-pq4a-tps.ts` & `bench.coax` `ctl/cand/ctl` medians, cold prefill, `LOOP` & AC guard | Paired unit/PBT tests + live `:8093` interleaved `ctl -> cand -> ctl` receipt |
-| **`SYB-03`** | `P0` | `psionic` | Draft-only `dvocab` (`>= 98.5%` ATIF coverage) + full-vocab GPU target verify/sample | `0`-ULP greedy parity vs unpruned `T=1` + `Bash`/`Glob` canary check + Metal GPU argmax |
-| **`SYB-04`** | `P1` | `psionic` + `openagents` | Online `k(N, ctx)` controller (`draft-length.coax` -> `qwen4-serve.c`) + `k=0` zero-tax bypass | Measured `tok/s` across `ctx = {4K, 32K, 128K, 256K}` & `N = {1, 4}` |
-| **`SYB-05`** | `P1` | `psionic` + `openagents` | `P7` (`50%/85%` exact 3-needle) + `P8` (`N x ctx` concurrent soak) in `qualify.coax` | `coax mutate` on `qualify.coax` + live `128K/256K` `3/3` needle & soak receipt |
-| **`SYB-06`** | `P1` | `psionic` + `openagents` | `POST /v1/abort` + active-batch drain in `localPsionic.ts` + self-reported UMA residency | Mid-`32K`-prefill abort/restart test (`0` GPU faults) + `/server_info` residency check |
-| **`SYB-07`** | `P1` | `psionic` | SHA-256 persistent NVRTC/Metal/PJRT binary caches + `1`-thread low-RAM compile throttle | Cold vs warm restart timing (`>= 50%` faster) + `< 8 GiB` host RAM cap test |
-| **`SYB-08`** | `P1` | `psionic` | Opt-in `"workstation-lossy-prefill-int8"` Hadamard prefill profile (`QzCard`-isolated) | `mean_kl <= 0.02`, `100%` tool & `P7` needle parity, bit-exact decode |
-| **`SYB-09`** | `P2` | `openagents` | `.agents/skills/psionic-inference-hillclimb/SKILL.md` + `rsiMode.ts` `psionic_inference` | Doctest / skill lint + end-to-end local `/rsi` shift writing `THEORY.md` & `PLAN.md` |
-| **`SYB-10`** | `P2` | `psionic` + `openagents` | Clean-pin rebuild A/B parity gate & dual-harness (`qualify` vs `hillclimb`) receipt schema | Clean release build within `<= 3%` of hill-climb winner on interleaved controls |
+| ID | Issue | Priority | Repo Scope | Deliverable | Primary Verification Gate |
+| :--- | :--- | :---: | :--- | :--- | :--- |
+| **`SYB-01`** | [`psionic#1282`](https://github.com/OpenAgentsInc/psionic/issues/1282) | `P0` | `psionic` + `openagents` | `#authority` `roofline-ceiling.coax` + `--probe-roofline` + `/rsi` `THEORY.md` | `coax test` + `0` mutants on `roofline-ceiling.coax`; live `--probe-roofline` JSON |
+| **`SYB-02`** | [`#14880`](https://github.com/OpenAgentsInc/openagents/issues/14880) | `P0` | `openagents` + `psionic` | `bench-pq4a-tps.ts` & `bench.coax` `ctl/cand/ctl` medians, cold prefill, `LOOP` & AC guard | Paired unit/PBT tests + live `:8093` interleaved `ctl -> cand -> ctl` receipt |
+| **`SYB-03`** | [`psionic#1283`](https://github.com/OpenAgentsInc/psionic/issues/1283) | `P0` | `psionic` | Draft-only `dvocab` (`>= 98.5%` ATIF coverage) + full-vocab GPU target verify/sample | `0`-ULP greedy parity vs unpruned `T=1` + `Bash`/`Glob` canary check + Metal GPU argmax |
+| **`SYB-04`** | [`psionic#1284`](https://github.com/OpenAgentsInc/psionic/issues/1284) | `P1` | `psionic` + `openagents` | Online `k(N, ctx)` controller (`draft-length.coax` -> `qwen4-serve.c`) + `k=0` zero-tax bypass | Measured `tok/s` across `ctx = {4K, 32K, 128K, 256K}` & `N = {1, 4}` |
+| **`SYB-05`** | [`psionic#1285`](https://github.com/OpenAgentsInc/psionic/issues/1285) | `P1` | `psionic` + `openagents` | `P7` (`50%/85%` exact 3-needle) + `P8` (`N x ctx` concurrent soak) in `qualify.coax` | `coax mutate` on `qualify.coax` + live `128K/256K` `3/3` needle & soak receipt |
+| **`SYB-06`** | [`#14881`](https://github.com/OpenAgentsInc/openagents/issues/14881) | `P1` | `psionic` + `openagents` | `POST /v1/abort` + active-batch drain in `localPsionic.ts` + self-reported UMA residency | Mid-`32K`-prefill abort/restart test (`0` GPU faults) + `/server_info` residency check |
+| **`SYB-07`** | [`psionic#1286`](https://github.com/OpenAgentsInc/psionic/issues/1286) | `P1` | `psionic` | SHA-256 persistent NVRTC/Metal/PJRT binary caches + `1`-thread low-RAM compile throttle | Cold vs warm restart timing (`>= 50%` faster) + `< 8 GiB` host RAM cap test |
+| **`SYB-08`** | [`psionic#1287`](https://github.com/OpenAgentsInc/psionic/issues/1287) | `P1` | `psionic` | Opt-in `"workstation-lossy-prefill-int8"` Hadamard prefill profile (`QzCard`-isolated) | `mean_kl <= 0.02`, `100%` tool & `P7` needle parity, bit-exact decode |
+| **`SYB-09`** | [`#14882`](https://github.com/OpenAgentsInc/openagents/issues/14882) | `P2` | `openagents` | `.agents/skills/psionic-inference-hillclimb/SKILL.md` + `rsiMode.ts` `psionic_inference` | Doctest / skill lint + end-to-end local `/rsi` shift writing `THEORY.md` & `PLAN.md` |
+| **`SYB-10`** | [`psionic#1288`](https://github.com/OpenAgentsInc/psionic/issues/1288) | `P2` | `psionic` + `openagents` | Clean-pin rebuild A/B parity gate & dual-harness (`qualify` vs `hillclimb`) receipt schema | Clean release build within `<= 3%` of hill-climb winner on interleaved controls |
