@@ -77,12 +77,11 @@ pf_http_repo_lookup :: (client: [] PfHttpClient, w: [] HttpWork, repo_id: string
   if !pf_base_origin_ok(client[0].base_url) || !pf_repo_id_ok(repo_id) { return PfRepoAnswer.{status = PfRepoStatus.unusable}; }
   now := pf_http_now_ms();
   if pf_latch_open(now, client[0].down_until_ms) { return PfRepoAnswer.{status = PfRepoStatus.unreachable}; }
-  enc_repo: [256] u8; enc_quant: [128] u8; url_buf: [1024] u8;
+  enc_repo: [256] u8; enc_quant: [128] u8; url_buf: [1024] u8; url2: [1024] u8;
   er := pf_http_urlencode(repo_id, enc_repo[..]);
   url := pf_http_cat(client[0].base_url, "/api/torrents?repo=", er, url_buf[..]);
   if quant.count > 0 {
     eq := pf_http_urlencode(quant, enc_quant[..]);
-    url2: [1024] u8;
     url = pf_http_cat(url, "&quant=", eq, url2[..]);
   }
   hdr := [1] string.[client[0].user_agent];

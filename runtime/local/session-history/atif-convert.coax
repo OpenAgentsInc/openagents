@@ -1229,9 +1229,10 @@ ing_convert_codex :: (cand_in: IngCandidate, sink: [] IngSink, meta: [] IngTrajM
       arg_node := jv_get(d[0], pl, "input");
       if arg_node < 0 { arg_node = jv_get(d[0], pl, "arguments"); }
       arg_txt := "";
+      tb2: [4500] u8;
       if jv_kind(d[0], arg_node) == JV_STRING {
         s := ing_jv_str_cut(d[0], arg_node, tmp[..], 4096);
-        tb2: [4500] u8; to2: [1] Jo; jo_start(to2[..], tb2[..]);
+        to2: [1] Jo; jo_start(to2[..], tb2[..]);
         jo_obj(to2[..]); jo_key(to2[..], "input"); jo_str(to2[..], s); jo_end(to2[..]);
         arg_txt = ifx !to2[0].bad then jo_text(to2[..]) else "{}";
       } else if jv_kind(d[0], arg_node) == JV_OBJECT && jv_raw(d[0], arg_node).count <= 4096 {
