@@ -18,7 +18,8 @@
       "file": "apps/desktop/src/main/authModeCoordinator.tear.ts",
       "token": "tpbt1_VFBCVAEBsxiADk5zZUMCAAADAAAAAQACAAADBAAAAAIBAgABBABR3mAH",
       "test": "desktop-auth-mode-coordinator",
-      "title": "desktop-auth-logout-exit-local-race"
+      "title": "desktop-auth-logout-exit-local-race",
+      "out": "apps/desktop/src/main/authModeCoordinator.dst.test.ts"
     },
     {
       "id": "effect-acp-rpc-drop-cancel",
@@ -34,7 +35,8 @@
       "file": "packages/shared/tests/sqliteStorageGate.tear.ts",
       "token": "tpbt1_VFBCVAEBAxkeFdZKI4UBAAUHAAAAAgECAAUHAEo9ZE8",
       "test": "shared-sqlite-and-doc-storage-gates",
-      "title": "shared-db-gates-lost-update-guard"
+      "title": "shared-db-gates-lost-update-guard",
+      "out": "packages/shared/tests/sqliteStorageGate.dst.test.ts"
     }
   ]
 }
