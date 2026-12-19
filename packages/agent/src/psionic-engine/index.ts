@@ -270,6 +270,18 @@ import {
   type TurnSnapshotSummary
 } from "./TurnSnapshotsService.ts"
 import {
+  makeDeadlineTracker,
+  makeTimeoutError,
+  resolveConfiguredToolBudgetMs,
+  resolveEffectiveToolTimeout,
+  resolveOptionalDurationMs,
+  withProviderRoundTimeouts,
+  type DeadlineTracker,
+  type ResolvedToolTimeoutCeiling,
+  type TurnTimeoutPolicy,
+  type WithProviderRoundTimeoutsOptions
+} from "../providers/streamTimeout.ts"
+import {
   COOPERATIVE_STOP_TIMEOUT,
   TurnStepExecutor,
   TurnStepExecutorLayer,
@@ -521,6 +533,16 @@ export {
   type TurnSnapshotStoreOptions,
   type TurnSnapshotSummary,
   type TurnStepExecutorShape,
+  makeDeadlineTracker,
+  makeTimeoutError,
+  resolveConfiguredToolBudgetMs,
+  resolveEffectiveToolTimeout,
+  resolveOptionalDurationMs,
+  withProviderRoundTimeouts,
+  type DeadlineTracker,
+  type ResolvedToolTimeoutCeiling,
+  type TurnTimeoutPolicy,
+  type WithProviderRoundTimeoutsOptions,
   type UserPromptHookPayload,
   type UserPromptHookResult
 }

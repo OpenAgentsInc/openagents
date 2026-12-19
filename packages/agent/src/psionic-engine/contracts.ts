@@ -247,7 +247,8 @@ export const EngineTurnEvent = Schema.TaggedUnion({
     extraContent: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
     toolCalls: Schema.optional(Schema.Array(EngineToolCall)),
     usage: Schema.optional(EngineUsage),
-    metrics: Schema.optional(EngineTurnMetrics)
+    metrics: Schema.optional(EngineTurnMetrics),
+    roundsExecuted: Schema.optional(Schema.Int)
   }
 })
 export type EngineTurnEvent = typeof EngineTurnEvent.Type

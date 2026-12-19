@@ -85,12 +85,33 @@ export class PsionicTaskNotFoundError extends Schema.TaggedError<PsionicTaskNotF
   }
 ) {}
 
+export const TurnTimeoutDimension = Schema.Literals([
+  "total",
+  "step",
+  "firstOutputChunk",
+  "interOutputChunk",
+  "tool"
+])
+export type TurnTimeoutDimension = typeof TurnTimeoutDimension.Type
+
+export class PsionicStreamTimeoutError extends Schema.TaggedError<PsionicStreamTimeoutError>()(
+  "PsionicEngine.StreamTimeoutError",
+  {
+    dimension: TurnTimeoutDimension,
+    budgetMs: Schema.Number,
+    round: Schema.Int,
+    toolName: Schema.optionalKey(Schema.String),
+    message: Schema.String
+  }
+) {}
+
 export type PsionicEngineError =
   | PsionicSessionClosedError
   | PsionicTurnAbortedError
   | PsionicPolicyDeniedError
   | PsionicHookBlockedError
   | PsionicProviderStreamError
+  | PsionicStreamTimeoutError
   | PsionicToolInputError
   | PsionicToolPermissionError
   | PsionicToolExecutionError

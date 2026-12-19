@@ -21,6 +21,7 @@ import path from "node:path"
 import { makeLocationNode } from "@openagentsinc/shared/effect"
 import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Layer from "effect/Layer"
@@ -61,8 +62,17 @@ import {
 import {
   PsionicHookBlockedError,
   PsionicPolicyDeniedError,
-  PsionicProviderStreamError
+  PsionicProviderStreamError,
+  PsionicStreamTimeoutError
 } from "./errors.ts"
+import {
+  makeDeadlineTracker,
+  makeTimeoutError,
+  resolveEffectiveToolTimeout,
+  withProviderRoundTimeouts,
+  type DeadlineTracker,
+  type TurnTimeoutPolicy
+} from "../providers/streamTimeout.ts"
 import { HookRunnerService, HookRunnerNode } from "./HookRunnerService.ts"
 import {
   PermissionService,
@@ -145,6 +155,11 @@ export interface EngineTurnExecutionInput {
    * `ToolCallResult` UI events carry byte-identical scrubbed error/output strings.
    */
   readonly scrubToolOutput?: ((toolName: string, content: string) => string) | undefined
+  /**
+   * Optional 6-dimensional Effect timeout policy (`#14922` / VAI-02): `total`, cumulative `step`,
+   * `firstOutputChunk`, `Ping`-ignoring / tool-disarming `interOutputChunk`, `tool`, and `perTool`.
+   */
+  readonly timeout?: TurnTimeoutPolicy | undefined
   readonly signal?: AbortSignal | undefined
   readonly fetchImpl?:
     | ((input: string | URL | Request, init?: RequestInit) => Promise<Response>)
@@ -164,6 +179,7 @@ export interface EngineTurnExecutionResult {
 
 export type EngineTurnError =
   | PsionicProviderStreamError
+  | PsionicStreamTimeoutError
   | PsionicPolicyDeniedError
   | PsionicHookBlockedError
 
@@ -471,6 +487,9 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
           let lastMetrics: EngineTurnMetrics | undefined
           let streamInterruptionRetries = 0
           let overflowCompactionCount = 0
+          let completedRounds = 0
+          const totalTracker = yield* makeDeadlineTracker("total", input.timeout?.total)
+          const stepTrackersByRound = new Map<number, DeadlineTracker>()
 
           const ownedWatchdog =
             input.shellWatchdog ??
@@ -491,6 +510,21 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
 
           for (let round = 0; round < maxRounds; round += 1) {
             if (combinedSignal.aborted) break
+
+            let stepTracker = stepTrackersByRound.get(round)
+            if (stepTracker === undefined && input.timeout?.step !== undefined) {
+              stepTracker = yield* makeDeadlineTracker("step", input.timeout.step)
+              if (stepTracker !== undefined) {
+                stepTrackersByRound.set(round, stepTracker)
+              }
+            }
+            if (totalTracker !== undefined) {
+              yield* totalTracker.checkExpired(round + 1)
+            }
+            if (stepTracker !== undefined) {
+              yield* stepTracker.checkExpired(round + 1)
+            }
+            let pendingTurnLevelTimeout: PsionicStreamTimeoutError | undefined
 
             // Tier-1 & Tier-2 single-slot-safe compaction pass before round inference
             const microResult = compaction.applyMicroCompact(workingMessages, {
@@ -953,16 +987,20 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                               })
                           }
 
-                          const rawOut = yield* unwrapped.effectiveTool
-                            .executeRaw(
-                              unwrapped.unwrappedFromDynamic
-                                ? JSON.stringify({
-                                    name: unwrapped.effectiveName,
-                                    arguments: auth.rawArgs
-                                  })
-                                : auth.rawArgs,
-                              wsContext
-                            )
+                          const rawCallPayload = unwrapped.unwrappedFromDynamic
+                            ? JSON.stringify({
+                                name: unwrapped.effectiveName,
+                                arguments: auth.rawArgs
+                              })
+                            : auth.rawArgs
+                          const effectiveCeiling = yield* resolveEffectiveToolTimeout({
+                            policy: input.timeout,
+                            toolName: unwrapped.effectiveName,
+                            stepTracker,
+                            totalTracker
+                          })
+                          const rawExecEffect = unwrapped.effectiveTool
+                            .executeRaw(rawCallPayload, wsContext)
                             .pipe(
                               Effect.ensuring(
                                 Effect.sync(() => {
@@ -971,6 +1009,45 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                                 })
                               )
                             )
+                          let rawOut: WorkspaceToolOutput
+                          if (effectiveCeiling === undefined) {
+                            rawOut = yield* rawExecEffect
+                          } else if (effectiveCeiling.waitMs <= 0) {
+                            if (effectiveCeiling.dimension !== "tool") {
+                              pendingTurnLevelTimeout = makeTimeoutError({
+                                dimension: effectiveCeiling.dimension,
+                                budgetMs: effectiveCeiling.budgetMs,
+                                round: round + 1,
+                                toolName: unwrapped.effectiveName
+                              })
+                            }
+                            rawOut = {
+                              ok: false,
+                              preview: "timed out",
+                              content: `Error: Tool '${unwrapped.effectiveName}' timed out after ${effectiveCeiling.budgetMs}ms`
+                            }
+                          } else {
+                            const maybeTimedOut = yield* rawExecEffect.pipe(
+                              Effect.timeoutOption(Duration.millis(effectiveCeiling.waitMs))
+                            )
+                            if (Option.isSome(maybeTimedOut)) {
+                              rawOut = maybeTimedOut.value
+                            } else {
+                              if (effectiveCeiling.dimension !== "tool") {
+                                pendingTurnLevelTimeout = makeTimeoutError({
+                                  dimension: effectiveCeiling.dimension,
+                                  budgetMs: effectiveCeiling.budgetMs,
+                                  round: round + 1,
+                                  toolName: unwrapped.effectiveName
+                                })
+                              }
+                              rawOut = {
+                                ok: false,
+                                preview: "timed out",
+                                content: `Error: Tool '${unwrapped.effectiveName}' timed out after ${effectiveCeiling.budgetMs}ms`
+                              }
+                            }
+                          }
 
                           // Clean settled output for Ctrl+B promoted bash tasks (no raw JSON in UI fullOutput!)
                           let normalizedOut: WorkspaceToolOutput = rawOut
@@ -1215,7 +1292,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                   | undefined
                 const earlyRecords: Array<ExecutedEngineToolRecord> = []
 
-                const roundStream = providers.streamRound
+                const baseRoundStream = providers.streamRound
                   ? providers.streamRound({
                       sessionId: input.sessionId,
                       turnId,
@@ -1250,6 +1327,13 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                       signal: combinedSignal,
                       fetchImpl: input.fetchImpl
                     }) as Stream.Stream<ProviderRoundStreamEvent, PsionicProviderStreamError>)
+
+                const roundStream = withProviderRoundTimeouts(baseRoundStream, {
+                  round: round + 1,
+                  policy: input.timeout,
+                  stepTracker,
+                  totalTracker
+                })
 
                 const streamExit = yield* Stream.runForEach(roundStream, (ev) =>
                   Effect.sync(() => {
@@ -1369,6 +1453,10 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                       })
                     : []
 
+                if (pendingTurnLevelTimeout !== undefined) {
+                  return yield* Effect.fail(pendingTurnLevelTimeout)
+                }
+
                 return {
                   kind: "ok" as const,
                   done: roundDone,
@@ -1403,7 +1491,12 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                   continue
                 }
               }
-              if (errVal?.retryable && streamInterruptionRetries < 2) {
+              if (
+                errVal &&
+                "retryable" in errVal &&
+                errVal.retryable &&
+                streamInterruptionRetries < 2
+              ) {
                 streamInterruptionRetries += 1
                 workingMessages.push({
                   role: "user",
@@ -1416,6 +1509,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
             }
 
             streamInterruptionRetries = 0
+            completedRounds += 1
             const done = roundResult.done
             if (done?.usage) {
               totalInputTokens += done.usage.inputTokens
@@ -1564,6 +1658,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                 text: lastAssistantText,
                 ...(lastReasoningText.length > 0 ? { reasoningText: lastReasoningText } : {}),
                 usage: finalUsage,
+                roundsExecuted: completedRounds,
                 ...(lastMetrics !== undefined ? { metrics: lastMetrics } : {})
               })
             )
@@ -1624,7 +1719,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
         } else if (ev._tag === "ToolCallResult") {
           toolsExecuted += 1
         } else if (ev._tag === "Done") {
-          roundsExecuted += 1
+          roundsExecuted = ev.roundsExecuted ?? roundsExecuted + 1
           finalText = ev.text || finalText
           if (ev.reasoningText) finalReasoning = ev.reasoningText
           if (ev.usage) finalUsage = ev.usage
