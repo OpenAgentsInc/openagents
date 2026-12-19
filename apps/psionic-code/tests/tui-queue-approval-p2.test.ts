@@ -14,12 +14,15 @@ import {
   ApprovalQueueController,
   ChatSession,
   DEFAULT_TYPING_GUARD_WINDOW_MS,
+  KeymapDispatcher,
   PromptQueue,
+  SteerController,
   TYPING_GUARD_HINT_TEXT,
   TurnLifecycleGuard,
   createDefaultWorkspaceTools,
   exportSession,
   formatApprovalPreview,
+  formatFooterRight,
   isSafeImmediateSlashCommand,
   suggestPatternRuleSpec,
   type ChatEndpoint,
@@ -1093,3 +1096,293 @@ describe("Issue #14762 — Queued Permission Approval Panel & Composer Typing Gu
     expect(out).toContain("OPENTUI_TUI_VERIFIED")
   })
 })
+
+describe("Immediate Enter Steer vs Option+Enter Queue", () => {
+  it("stages FIFO steer prompts and tracks generation-scoped steer aborts cleanly", () => {
+    const steer = new SteerController()
+    expect(steer.hasPending()).toBe(false)
+    expect(steer.isGenerationSteered(1)).toBe(false)
+
+    steer.stage({ text: "redirect to B" })
+    steer.markActiveTurnSteered(1)
+    steer.stage({ text: "also check C" })
+    expect(steer.hasPending()).toBe(true)
+    expect(steer.isGenerationSteered(1)).toBe(true)
+    expect(steer.isGenerationSteered(2)).toBe(false)
+
+    expect(steer.takeNext()?.text).toBe("redirect to B")
+    expect(steer.takeNext()?.text).toBe("also check C")
+    expect(steer.takeNext()).toBeUndefined()
+    expect(steer.hasPending()).toBe(false)
+
+    // Generation marker remains until cleared on turn release
+    expect(steer.isGenerationSteered(1)).toBe(true)
+    steer.clearGeneration(1)
+    expect(steer.isGenerationSteered(1)).toBe(false)
+
+    // Manual cancel (Esc) clears staged steers AND active steer generation markers
+    steer.stage({ text: "stale steer" })
+    steer.markActiveTurnSteered(2)
+    steer.clear()
+    expect(steer.hasPending()).toBe(false)
+    expect(steer.isGenerationSteered(2)).toBe(false)
+  })
+
+  it("maps Option+Enter / Alt+Enter to composer.queuePrompt and advertises steer vs queue in busy footer", () => {
+    const fired: Array<string> = []
+    const keymap = new KeymapDispatcher({ overrides: [] })
+    keymap.setActiveContext("composer")
+    keymap.setCommandHandler("composer.queuePrompt", () => {
+      fired.push("composer.queuePrompt")
+      return true
+    })
+
+    // Option+Enter / Alt+Enter (and numpad Enter) route to composer.queuePrompt
+    expect(keymap.dispatch({ name: "return", meta: true }).handled).toBe(true)
+    expect(keymap.dispatch({ name: "kpenter", meta: true }).handled).toBe(true)
+    expect(fired).toEqual(["composer.queuePrompt", "composer.queuePrompt"])
+
+    // Shift+Enter, Ctrl+Enter, and plain Enter pass through to TextareaRenderable (COMPOSER_KEY_BINDINGS)
+    expect(keymap.dispatch({ name: "return", shift: true }).handled).toBe(false)
+    expect(keymap.dispatch({ name: "return", ctrl: true }).handled).toBe(false)
+    expect(keymap.dispatch({ name: "return" }).handled).toBe(false)
+
+    const busyFooter = formatFooterRight(true)
+    expect(busyFooter).toContain("enter steer")
+    expect(busyFooter).toContain("opt+enter queue")
+    expect(busyFooter).toContain("esc interrupt")
+  })
+
+  it("executes real launchChatTui end-to-end: Enter steers immediately, Option+Enter queues until chain ends, and Esc cancels cleanly", () => {
+    const pkgDir = path.resolve(import.meta.dirname, "..")
+    const e2eScript = `
+      import { createTestRenderer } from "@opentui/core/testing"
+      import { launchChatTui } from "./src/tui/chatApp.ts"
+
+      interface RecordedRequest {
+        readonly id: number
+        readonly lastUserText: string
+        readonly aborted: () => boolean
+        readonly finish: (reply: string) => void
+      }
+
+      const requests: Array<RecordedRequest> = []
+      const sseChunk = (content: string, finishReason: string | null = null) =>
+        "data: " + JSON.stringify({
+          id: "chatcmpl-test",
+          object: "chat.completion.chunk",
+          choices: [{ index: 0, delta: content ? { content } : {}, finish_reason: finishReason }]
+        }) + "\\n\\n"
+
+      const server = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        async fetch(req) {
+          const url = new URL(req.url)
+          if (url.pathname.endsWith("/models")) {
+            return Response.json({ object: "list", data: [{ id: "test-model" }] })
+          }
+          if (!url.pathname.endsWith("/chat/completions")) {
+            return new Response("not found", { status: 404 })
+          }
+          const body = await req.json()
+          const messages = Array.isArray(body?.messages) ? body.messages : []
+          let lastUserText = ""
+          for (let i = messages.length - 1; i >= 0; i -= 1) {
+            if (messages[i]?.role === "user") {
+              lastUserText = typeof messages[i].content === "string"
+                ? messages[i].content
+                : JSON.stringify(messages[i].content)
+              break
+            }
+          }
+
+          let abortedFlag = false
+          let finishController: ((reply: string) => void) | undefined
+          const encoder = new TextEncoder()
+
+          const stream = new ReadableStream({
+            start(controller) {
+              const id = requests.length + 1
+              controller.enqueue(encoder.encode(sseChunk("working-" + id + " ")))
+              req.signal.addEventListener("abort", () => {
+                abortedFlag = true
+                try { controller.close() } catch {}
+              }, { once: true })
+              finishController = (reply: string) => {
+                if (abortedFlag) return
+                try {
+                  controller.enqueue(encoder.encode(sseChunk(reply, "stop")))
+                  controller.enqueue(encoder.encode("data: [DONE]\\n\\n"))
+                  controller.close()
+                } catch {}
+              }
+              requests.push({
+                id,
+                lastUserText,
+                aborted: () => abortedFlag,
+                finish: (reply: string) => finishController?.(reply)
+              })
+            }
+          })
+
+          return new Response(stream, {
+            headers: {
+              "content-type": "text/event-stream",
+              "cache-control": "no-cache"
+            }
+          })
+        }
+      })
+
+      const waitFor = async (predicate: () => boolean, label: string, timeoutMs = 6000) => {
+        const deadline = Date.now() + timeoutMs
+        while (Date.now() < deadline) {
+          if (predicate()) return
+          await new Promise((r) => setTimeout(r, 15))
+        }
+        throw new Error("Timed out waiting for: " + label)
+      }
+
+      const setup = await createTestRenderer({ width: 120, height: 36 })
+      let handle: any
+      const tuiPromise = launchChatTui({
+        renderer: setup.renderer,
+        mode: "local",
+        baseUrl: "http://127.0.0.1:" + server.port + "/v1",
+        model: "test-model",
+        apiKey: "test-key",
+        noSessionPersistence: true,
+        bare: true,
+        themeName: "dark",
+        onReady: (h) => {
+          handle = h
+        }
+      })
+
+      try {
+        await waitFor(() => Boolean(handle), "TUI ready")
+        await setup.renderOnce()
+
+        // ─── Flow A: Plain Enter while streaming MUST steer immediately ───
+        handle.setComposerText("turn one long chain")
+        await setup.renderOnce()
+        setup.mockInput.pressEnter()
+        await waitFor(() => requests.length === 1, "Turn 1 started")
+        await waitFor(() => handle.sessionStore.getState().activeTurnId !== undefined, "Turn 1 streaming")
+
+        // While Turn 1 is still stalled mid-stream, type a steer prompt and press plain Enter
+        handle.setComposerText("steer immediately to B")
+        await setup.renderOnce()
+        setup.mockInput.pressEnter()
+
+        // Turn 1 MUST be aborted immediately and Turn 2 MUST start WITHOUT waiting for Turn 1!
+        await waitFor(() => requests[0].aborted(), "Turn 1 aborted immediately by Enter steer")
+        await waitFor(() => requests.length === 2, "Turn 2 dispatched immediately after steer")
+        if (!requests[1].lastUserText.includes("steer immediately to B")) {
+          throw new Error("Expected Turn 2 to be steered prompt, got: " + requests[1].lastUserText)
+        }
+        await setup.renderOnce()
+        const frameAfterSteer = setup.captureCharFrame()
+        if (frameAfterSteer.includes("[Queued")) {
+          throw new Error("Enter steer must NOT show [Queued] chip bar")
+        }
+
+        // Complete Turn 2
+        requests[1].finish("done-B")
+        await waitFor(() => handle.sessionStore.getState().activeTurnId === undefined, "Turn 2 idle")
+        await setup.renderOnce()
+        const frameAfterB = setup.captureCharFrame()
+        if (!frameAfterB.includes("done-B")) {
+          throw new Error("Expected steered Turn 2 reply in transcript")
+        }
+
+        // ─── Flow B: Option+Enter while streaming MUST queue until chain ends ───
+        handle.setComposerText("turn three chain")
+        await setup.renderOnce()
+        setup.mockInput.pressEnter()
+        await waitFor(() => requests.length === 3, "Turn 3 started")
+        await waitFor(() => handle.sessionStore.getState().activeTurnId !== undefined, "Turn 3 streaming")
+
+        // Type follow-up and hit Option+Enter (meta+return)
+        handle.setComposerText("queued after turn three")
+        await setup.renderOnce()
+        setup.mockInput.pressEnter({ meta: true })
+        await setup.renderOnce()
+        const frameQueued = setup.captureCharFrame()
+        if (!frameQueued.includes("[Queued 1]")) {
+          throw new Error("Expected [Queued 1] chip after Option+Enter, got:\\n" + frameQueued)
+        }
+        if (requests[2].aborted()) {
+          throw new Error("Option+Enter must NOT abort the active Turn 3")
+        }
+        if (requests.length !== 3) {
+          throw new Error("Option+Enter must NOT dispatch Turn 4 before Turn 3 completes")
+        }
+
+        // Now complete Turn 3 naturally -> queued prompt MUST auto-drain as Turn 4!
+        requests[2].finish("done-3")
+        await waitFor(() => requests.length === 4, "Queued prompt auto-drained as Turn 4")
+        if (!requests[3].lastUserText.includes("queued after turn three")) {
+          throw new Error("Expected Turn 4 to be queued prompt, got: " + requests[3].lastUserText)
+        }
+
+        // ─── Flow C: Option+Enter queued + Enter steers -> steer runs first, queued runs next ───
+        handle.setComposerText("later queued item")
+        await setup.renderOnce()
+        setup.mockInput.pressEnter({ meta: true })
+        await setup.renderOnce()
+
+        handle.setComposerText("urgent steer right now")
+        await setup.renderOnce()
+        setup.mockInput.pressEnter()
+
+        await waitFor(() => requests[3].aborted(), "Turn 4 aborted by urgent Enter steer")
+        await waitFor(() => requests.length === 5, "Urgent steer dispatched as Turn 5")
+        if (!requests[4].lastUserText.includes("urgent steer right now")) {
+          throw new Error("Expected Turn 5 to be urgent steer, got: " + requests[4].lastUserText)
+        }
+
+        // Finish Turn 5 -> queued item ("later queued item") MUST drain as Turn 6!
+        requests[4].finish("done-urgent")
+        await waitFor(() => requests.length === 6, "Queued item drained as Turn 6 after steer finished")
+        if (!requests[5].lastUserText.includes("later queued item")) {
+          throw new Error("Expected Turn 6 to be later queued item, got: " + requests[5].lastUserText)
+        }
+
+        // ─── Flow D: Esc during streaming cancels cleanly & does NOT auto-drain queued items ───
+        handle.setComposerText("wait behind esc")
+        await setup.renderOnce()
+        setup.mockInput.pressEnter({ meta: true })
+        await setup.renderOnce()
+
+        setup.mockInput.pressEscape()
+        await waitFor(() => requests[5].aborted(), "Turn 6 aborted by Esc")
+        await waitFor(() => handle.sessionStore.getState().activeTurnId === undefined, "Idle after Esc")
+        await new Promise((r) => setTimeout(r, 80))
+        if (requests.length !== 6) {
+          throw new Error("Esc must NOT auto-drain queued items, got request count: " + requests.length)
+        }
+        await setup.renderOnce()
+        const frameAfterEsc = setup.captureCharFrame()
+        if (!frameAfterEsc.includes("[Queued 1]")) {
+          throw new Error("Queued item should remain visible in [Queued 1] after Esc")
+        }
+
+        process.stdout.write("LIVE_STEER_AND_QUEUE_E2E_VERIFIED")
+      } finally {
+        try { await handle?.finishAndExit?.() } catch {}
+        try { await tuiPromise } catch {}
+        try { await setup.dispose() } catch {}
+        server.stop(true)
+      }
+    `
+    const out = execFileSync("bun", ["-e", e2eScript], {
+      cwd: pkgDir,
+      encoding: "utf8",
+      timeout: 20_000
+    })
+    expect(out).toContain("LIVE_STEER_AND_QUEUE_E2E_VERIFIED")
+  })
+})
+

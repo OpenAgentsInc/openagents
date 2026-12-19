@@ -42,7 +42,7 @@ export const PsionicKeyCommand = Schema.Literals([
   "composer.openExternalEditor", "composer.stashToggle", "composer.reverseHistorySearch",
   "composer.undo", "composer.redo", "composer.yank", "composer.yankPop",
   "composer.killToEol", "composer.killToBol", "composer.killWordBackward", "composer.killWordForward",
-  "composer.pasteImage",
+  "composer.pasteImage", "composer.queuePrompt",
   "autocomplete.prev", "autocomplete.next", "autocomplete.accept", "autocomplete.completeLcp", "autocomplete.cancel",
   "historySearch.next", "historySearch.prev", "historySearch.accept", "historySearch.edit", "historySearch.cancel",
   "transcript.scrollUp", "transcript.scrollDown", "transcript.pageUp", "transcript.pageDown", "transcript.jumpBottom",
@@ -108,6 +108,9 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<Omit<KeybindingSpec, "source">> 
   kb("composer", "meta+y", "composer.yankPop", "Cycle kill-ring entry in place"),
   kb("composer", "ctrl+v", "composer.pasteImage", "Attach clipboard image"),
   kb("composer", "meta+v", "composer.pasteImage", "Attach clipboard image (Windows/Alt)"),
+  kb("composer", "meta+return", "composer.queuePrompt", "Queue message after current turn (Option/Alt+Enter)"),
+  kb("composer", "meta+kpenter", "composer.queuePrompt", "Queue message after current turn"),
+  kb("composer", "meta+linefeed", "composer.queuePrompt", "Queue message after current turn (Alt+LF)"),
   kb("autocomplete", "up", "autocomplete.prev", "Select previous suggestion"),
   kb("autocomplete", "down", "autocomplete.next", "Select next suggestion"),
   kb("autocomplete", "tab", "autocomplete.completeLcp", "Complete longest common prefix or accept suggestion"),
@@ -159,7 +162,6 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<Omit<KeybindingSpec, "source">> 
 export const DEFAULT_COMPOSER_TEXTAREA_OVERRIDES: ReadonlyArray<Binding> = [
   { key: "return", cmd: "input.submit" }, { key: "kpenter", cmd: "input.submit" },
   { key: "shift+return", cmd: "input.newline" }, { key: "shift+kpenter", cmd: "input.newline" },
-  { key: "meta+return", cmd: "input.newline" }, { key: "meta+kpenter", cmd: "input.newline" },
   { key: "ctrl+return", cmd: "input.newline" }, { key: "linefeed", cmd: "input.newline" },
   { key: "ctrl+p", cmd: "input.move.up" }, { key: "ctrl+n", cmd: "input.move.down" }
 ]

@@ -40,7 +40,7 @@ import { KeymapDispatcher } from "./keymap.ts"
 import { PSIONIC_GLYPHS, detectComposerMode, formatModelDisplayName, getComposerChromeStyle, type ComposerMode } from "./layout.ts"
 import type { ChatAppModalCoordinator, Wave3ModalDispatcher } from "./modalDispatcher.ts"
 import { configureModalOverlayContainer } from "./modalPrimitives.ts"
-import type { PromptQueue } from "./promptQueue.ts"
+import type { PromptDeliveryMode, PromptQueue } from "./promptQueue.ts"
 import { keyEventToResumeInput, type ResumePickerState } from "./resumePicker.ts"
 import { DoubleEscDetector } from "./rewindModal.ts"
 import { copyToClipboardUnified, type UnifiedClipboardResult } from "./terminalProtocol.ts"
@@ -51,6 +51,7 @@ import { BashTailBuffer } from "./toolRenderers.ts"
 const CTRL_C_EXIT_WINDOW_MS = 1800
 const PAGE_SCROLL_LINES = 10
 export const DEFAULT_COMPOSER_PLACEHOLDER = 'Try "explain this codebase" or /help'
+export const BUSY_COMPOSER_PLACEHOLDER = "Enter to steer · Option+Enter to queue"
 
 /** `\` + Enter continuation newline helper: replaces trailing `\` before cursor with `\n`. */
 export function applyBackslashEnterContinuation(
@@ -322,7 +323,15 @@ export interface ComposerControllerDeps {
   readonly suspendToShell: () => Promise<void>
   readonly finishAndExit: () => Promise<void>
   readonly executeBashEscapePrompt: (rawCommand: string) => Promise<void>
-  readonly runPrompt: (raw: string, opts?: { readonly displayUserText?: string | false | undefined; readonly images?: ReadonlyArray<ChatImageAttachment> | undefined }) => Promise<void>
+  readonly onCancelPendingSteers?: (() => void) | undefined
+  readonly runPrompt: (
+    raw: string,
+    opts?: {
+      readonly displayUserText?: string | false | undefined
+      readonly images?: ReadonlyArray<ChatImageAttachment> | undefined
+      readonly delivery?: PromptDeliveryMode | undefined
+    }
+  ) => Promise<void>
   readonly cwd?: string | undefined
   readonly homeDir?: string | undefined
   readonly warmWorkspaceIndex?: boolean | undefined
@@ -538,7 +547,9 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
       promptGlyph.content = PSIONIC_GLYPHS.pointer
       promptGlyph.fg = busy ? theme.text.subtle : (sessionBorder ?? theme.text.primary)
       inputBox.borderColor = sessionBorder ?? (busy ? theme.border.subtle : theme.border.prompt)
-      if (noOverlay && deps.getViewingSubagentId() === undefined) input.placeholder = DEFAULT_COMPOSER_PLACEHOLDER
+      if (noOverlay && deps.getViewingSubagentId() === undefined) {
+        input.placeholder = busy ? BUSY_COMPOSER_PLACEHOLDER : DEFAULT_COMPOSER_PLACEHOLDER
+      }
     }
     deps.footerRightText.content = deps.getFooterRightText()
     renderer.requestRender()
@@ -564,7 +575,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     deps.pushToast({ key: "stash-auto-restore", tier: "info", message: "Restored stashed draft.", durationMs: 2_500 })
   }
 
-  const submitCurrentComposer = (): void => {
+  const submitCurrentComposer = (delivery: PromptDeliveryMode = "steer"): void => {
     if (deps.isClosing()) return
     if (deps.modalCoordinator.isOpen() || deps.getResumePickerState() || deps.getActivePickerState() || deps.transcriptSearch.isActive()) return
     if (deps.getPanelSelectedIndex() !== undefined) return
@@ -594,7 +605,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
           syncComposerVisualState()
           restoreAutoStashedDraft()
           renderer.requestRender()
-          void deps.runPrompt(toRun)
+          void deps.runPrompt(toRun, { delivery })
         } else {
           setComposerText(nextText)
           approvalQueue.setComposerText(nextText)
@@ -613,7 +624,11 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     const displayPrompt = pasteRegistry.expandTextForDisplay(rawValue)
     const attachedImages = imageRegistry.extractReferencedAttachments(rawValue)
     promptHistory.push(expandedPrompt, { mode: isBashEscape ? "bash" : undefined })
-    lastSubmittedPromptSnapshot = isBashEscape ? undefined : { expanded: expandedPrompt, raw: rawValue, pastes: pastesSnap, images: imagesSnap }
+    if (!isBashEscape && (delivery === "steer" || !deps.isTurnActive())) {
+      lastSubmittedPromptSnapshot = { expanded: expandedPrompt, raw: rawValue, pastes: pastesSnap, images: imagesSnap }
+    } else if (isBashEscape) {
+      lastSubmittedPromptSnapshot = undefined
+    }
     pasteRegistry.clear(); imageRegistry.clear(); undoStack.clear(); killRing.breakAccumulation()
     input.clear()
     approvalQueue.setComposerText("")
@@ -621,7 +636,11 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     restoreAutoStashedDraft()
     renderer.requestRender()
     if (isBashEscape) { void deps.executeBashEscapePrompt(expandedPrompt); return }
-    void deps.runPrompt(expandedPrompt, { displayUserText: displayPrompt, images: attachedImages.length > 0 ? attachedImages : undefined })
+    void deps.runPrompt(expandedPrompt, {
+      displayUserText: displayPrompt,
+      images: attachedImages.length > 0 ? attachedImages : undefined,
+      delivery
+    })
   }
 
   input.onPaste = (event: PasteEvent) => {
@@ -671,7 +690,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     renderer.requestRender()
   }
 
-  input.onSubmit = submitCurrentComposer
+  input.onSubmit = () => submitCurrentComposer("steer")
   inputBox.onMouseDown = (event) => {
     if (deps.modalCoordinator.isOpen() || deps.getResumePickerState() || deps.getActivePickerState() || deps.transcriptSearch.isActive()) {
       input.blur(); return
@@ -757,6 +776,10 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
       return false
     }
 
+    if (command === "composer.queuePrompt") {
+      submitCurrentComposer("queue")
+      return true
+    }
     if (command === "composer.openExternalEditor") {
       void deps.runSuspendedExternalEditor(input.plainText, { expandPasteRegistry: true }).then((res) => {
         if (deps.isClosing()) return
@@ -923,7 +946,12 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     if (command === "global.cancelOrBack") {
       if (autocompleteItems.length > 0 && deps.getPanelSelectedIndex() === undefined) { closeAutocomplete(); return true }
       const abort = deps.getActiveAbort()
-      if (deps.isTurnActive() && abort) { approvalQueue.denyAllPending("Interrupted by user"); abort.abort(); return true }
+      if (deps.isTurnActive() && abort) {
+        deps.onCancelPendingSteers?.()
+        approvalQueue.denyAllPending("Interrupted by user")
+        abort.abort()
+        return true
+      }
       if (deps.getViewingSubagentId() !== undefined) { deps.setViewedSubagent(undefined); return true }
       return false
     }
@@ -938,6 +966,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
         }),
         isTurnActive: deps.isTurnActive() && deps.getActiveAbort() !== undefined,
         onAbortTurn: () => {
+          deps.onCancelPendingSteers?.()
           approvalQueue.denyAllPending("Interrupted by user"); deps.getActiveAbort()?.abort()
           deps.stopSpinner("Interrupted. Press Ctrl+C again to exit.", theme.feedback.warning)
         },

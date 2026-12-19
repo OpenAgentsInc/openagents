@@ -151,7 +151,7 @@ describe("Psionic Code TUI layout & hierarchy", () => {
     ).toBe("81.4 tok/s · 211 tok · 3.6s")
   })
 
-  it("binds Enter to submit and Shift+Enter / Option+Enter / LF to newline for scrollable multiline input", () => {
+  it("binds Enter to submit and Shift+Enter / Ctrl+Enter / LF to newline (reserving Option+Enter for queue)", () => {
     expect(MIN_COMPOSER_LINES).toBe(1)
     expect(MAX_COMPOSER_LINES).toBeGreaterThanOrEqual(6)
 
@@ -159,12 +159,14 @@ describe("Psionic Code TUI layout & hierarchy", () => {
       (b) => b.name === "return" && !b.shift && !b.meta && !b.ctrl
     )
     const shiftEnter = COMPOSER_KEY_BINDINGS.find((b) => b.name === "return" && b.shift === true)
+    const ctrlEnter = COMPOSER_KEY_BINDINGS.find((b) => b.name === "return" && b.ctrl === true)
     const metaEnter = COMPOSER_KEY_BINDINGS.find((b) => b.name === "return" && b.meta === true)
     const linefeed = COMPOSER_KEY_BINDINGS.find((b) => b.name === "linefeed")
 
     expect(plainEnter?.action).toBe("submit")
     expect(shiftEnter?.action).toBe("newline")
-    expect(metaEnter?.action).toBe("newline")
+    expect(ctrlEnter?.action).toBe("newline")
+    expect(metaEnter).toBeUndefined()
     expect(linefeed?.action).toBe("newline")
   })
 

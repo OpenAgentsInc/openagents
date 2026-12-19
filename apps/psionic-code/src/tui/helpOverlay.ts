@@ -488,7 +488,8 @@ export interface CreateHelpModalOptions {
 }
 
 const GENERAL_QUICK_TIPS: ReadonlyArray<HelpGeneralItem> = [
-  { kind: "tip", key: "Enter", label: "Send message", detail: "Submit prompt to local Psionic model" },
+  { kind: "tip", key: "Enter", label: "Send / steer", detail: "Submit prompt immediately (steers active turn mid-chain)" },
+  { kind: "tip", key: "Option+Enter", label: "Queue message", detail: "Queue prompt to run after the current turn finishes" },
   { kind: "tip", key: "Shift+Enter / \\+Enter", label: "Newline", detail: "Insert multiline newline without submitting" },
   { kind: "tip", key: "!command", label: "Bash escape", detail: "Run a local shell command immediately into context" },
   { kind: "tip", key: "@path", label: "Mention file/dir", detail: "Autocomplete files, directories, agents, or MCP resources" },

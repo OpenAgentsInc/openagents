@@ -74,7 +74,10 @@ import {
   persistSettingsPatchToScope, promptQuestionModal, promptTrustDialog,
   type Wave3ModalDispatcher
 } from "./modalDispatcher.ts"
-import { PromptQueue, TurnLifecycleGuard, isSafeImmediateSlashCommand, renderPromptQueueBar, type PromptQueuePriority } from "./promptQueue.ts"
+import {
+  PromptQueue, SteerController, TurnLifecycleGuard, isSafeImmediateSlashCommand, renderPromptQueueBar,
+  type PromptDeliveryMode, type PromptQueuePriority
+} from "./promptQueue.ts"
 import { RenderSlot, evictChildFromContainer } from "./state/renderSlot.ts"
 import type { TuiSessionStore } from "./state/sessionStore.ts"
 import { SubagentViewController, renderSubagentChat } from "./subagentView.ts"
@@ -131,6 +134,7 @@ export interface ChatTuiRuntimeHandle {
       readonly displayUserText?: string | false | undefined
       readonly images?: ReadonlyArray<ChatImageAttachment> | undefined
       readonly priority?: PromptQueuePriority | undefined
+      readonly delivery?: PromptDeliveryMode | undefined
     }
   ) => Promise<void>
   readonly setComposerText: (text: string) => void
@@ -374,6 +378,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   const turnGuard = new TurnLifecycleGuard()
   let activeTurnGeneration: number | undefined
   const promptQueue = new PromptQueue()
+  const steerController = new SteerController()
   let typingGuardRefreshTimer: ReturnType<typeof setTimeout> | undefined
   let postFrameWarmupTimer: ReturnType<typeof setTimeout> | undefined
   let firstFrameFallbackTimer: ReturnType<typeof setTimeout> | undefined
@@ -1035,6 +1040,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     dispatchActivePickerKey: overlayPickers.dispatchActivePickerKey, runSuspendedExternalEditor,
     suspendToShell: () => suspendToShell(), finishAndExit: () => finishAndExit(),
     executeBashEscapePrompt: (rawCmd) => executeBashEscapePrompt(rawCmd),
+    onCancelPendingSteers: () => { steerController.clear() },
     runPrompt: (raw, opts) => runPrompt(raw, opts)
   })
   composer.ghostController.setEffectRunner(uiEffectRunner)
@@ -1232,6 +1238,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (typingGuardRefreshTimer) { clearTimeout(typingGuardRefreshTimer); typingGuardRefreshTimer = undefined }
     approvalQueue.denyAllPending("Session exited")
     modalCoordinator.clear()
+    steerController.clear()
     promptQueue.clear()
     turnGuard.forceReset()
     activeTurnGeneration = undefined
@@ -1607,10 +1614,17 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     return false
   }
 
-  const schedulePromptQueueDrain = (): void => {
-    if (closing || turnGuard.isActive() || promptQueue.isEmpty()) return
+  const schedulePromptQueueDrain = (opts?: { readonly steerOnly?: boolean | undefined }): void => {
+    const hasSteer = steerController.hasPending()
+    if (closing || turnGuard.isActive() || (!hasSteer && (opts?.steerOnly || promptQueue.isEmpty()))) return
     setTimeout(() => {
-      if (closing || turnGuard.isActive() || promptQueue.isEmpty()) return
+      if (closing || turnGuard.isActive()) return
+      const nextSteer = steerController.takeNext()
+      if (nextSteer) {
+        void runPrompt(nextSteer.text, { displayUserText: nextSteer.displayUserText, images: nextSteer.images })
+        return
+      }
+      if (opts?.steerOnly || promptQueue.isEmpty()) return
       const next = promptQueue.dequeue()
       refreshPromptQueueBar()
       if (next) void runPrompt(next.text, { displayUserText: next.displayUserText, images: next.images })
@@ -1619,10 +1633,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   const releaseTurnGeneration = (gen: number, opts?: { readonly skipDrain?: boolean | undefined }): void => {
     if (!turnGuard.finish(gen)) return
+    steerController.clearGeneration(gen)
     if (activeTurnGeneration === gen) activeTurnGeneration = undefined
     if (!closing) {
       composer.syncComposerVisualState()
-      if (!opts?.skipDrain) schedulePromptQueueDrain()
+      if (steerController.hasPending()) {
+        schedulePromptQueueDrain({ steerOnly: opts?.skipDrain })
+      } else if (!opts?.skipDrain) {
+        schedulePromptQueueDrain()
+      }
     }
   }
 
@@ -1979,21 +1998,40 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       readonly displayUserText?: string | false | undefined
       readonly images?: ReadonlyArray<ChatImageAttachment> | undefined
       readonly priority?: PromptQueuePriority | undefined
+      readonly delivery?: PromptDeliveryMode | undefined
     }
   ): Promise<void> => {
     const trimmed = raw.trim()
     if (trimmed.length === 0) return
-    const enqueueIfBusy = async (): Promise<void> => {
+    const handleBusySubmission = async (): Promise<void> => {
       if (isSafeImmediateSlashCommand(trimmed)) { await executeSafeImmediateSlashCommand(trimmed); return }
-      promptQueue.enqueue(trimmed, opts?.priority ?? "next", {
-        displayUserText: typeof opts?.displayUserText === "string" ? opts.displayUserText : undefined,
+      const delivery: PromptDeliveryMode = opts?.delivery ?? "steer"
+      if (delivery === "queue") {
+        promptQueue.enqueue(trimmed, opts?.priority ?? "next", {
+          displayUserText: typeof opts?.displayUserText === "string" ? opts.displayUserText : undefined,
+          images: opts?.images
+        })
+        refreshPromptQueueBar()
+        return
+      }
+      // Default ("steer"): interrupt the active turn chain right away and dispatch
+      // this message as soon as the interrupted turn finishes unwinding.
+      steerController.stage({
+        text: trimmed,
+        displayUserText: opts?.displayUserText,
         images: opts?.images
       })
-      refreshPromptQueueBar()
+      if (activeTurnGeneration !== undefined) {
+        steerController.markActiveTurnSteered(activeTurnGeneration)
+      }
+      approvalQueue.denyAllPending("Steered by user")
+      chrome.startSpinner("Steering…", true)
+      activeAbort?.abort()
+      renderer.requestRender()
     }
-    if (turnGuard.isActive()) { await enqueueIfBusy(); return }
+    if (turnGuard.isActive()) { await handleBusySubmission(); return }
     const turnGen = turnGuard.beginDispatch()
-    if (turnGen === undefined) { await enqueueIfBusy(); return }
+    if (turnGen === undefined) { await handleBusySubmission(); return }
     activeTurnGeneration = turnGen
     composer.syncComposerVisualState()
     let skipDrain = false
@@ -2011,6 +2049,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     opts?: { readonly displayUserText?: string | false | undefined; readonly images?: ReadonlyArray<ChatImageAttachment> | undefined }
   ): Promise<{ readonly wasInterrupted?: boolean | undefined } | void> => {
     if (!session) await endpointPromise
+    if (steerController.isGenerationSteered(turnGen)) return { wasInterrupted: true }
     if (/^\/(?:rewind|undo)\s*$/i.test(trimmed)) { openRewindModal(); return }
     if (session && /^\/status\s*$/i.test(trimmed) && (await wave3Modals.openModalAsync("config", { initialTab: "status" }))) return
     if (session && /^\/usage\s*$/i.test(trimmed) && (await wave3Modals.openModalAsync("config", { initialTab: "usage" }))) return
@@ -2351,6 +2390,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     let nextLoopPrompt: string | undefined = action.prompt
     let anyTurnInterrupted = false
     while (nextLoopPrompt !== undefined && !closing) {
+      if (steerController.isGenerationSteered(turnGen)) {
+        anyTurnInterrupted = true
+        break
+      }
       const promptToSend = nextLoopPrompt
       nextLoopPrompt = undefined
       const turnStartedAt = Date.now()
@@ -2579,7 +2622,19 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           liveTurn.liveToolManager.getCompletedInputs().length === 0
         if (signal.aborted) {
           wasInterrupted = true; terminalTitle.setState("idle"); tabProgress.clear()
-          if (!activeTurnReceivedFirstToken && isEmptyTurn && composer.restorePreTtftSnapshot()) {
+          const wasSteered = steerController.isGenerationSteered(turnGen)
+          if (wasSteered) {
+            if (!activeTurnReceivedFirstToken && isEmptyTurn) {
+              liveTurn.removeTurnItem()
+            } else {
+              if (liveTurn.getThinkingBlock() && st.accumulatedReasoning.length > 0) finalizeReasoningSnapshot(st.accumulatedReasoning.trim(), true)
+              const md = liveTurn.ensureReplyBlock()
+              turnFinalText = st.accumulated.length > 0 ? `${st.accumulated}\n\n_[steered]_` : "_[steered]_"
+              liveTurn.setLiveState({ turnFinalText }); md.content = prepareMarkdownForDisplay(turnFinalText); md.streaming = false
+              liveTurn.interruptTurnItem(turnFinalText)
+            }
+            chrome.stopSpinner("Steering…", theme.text.accent)
+          } else if (!activeTurnReceivedFirstToken && isEmptyTurn && composer.restorePreTtftSnapshot()) {
             liveTurn.removeTurnItem()
             chrome.stopSpinner("Cancelled before first token — prompt restored.", theme.feedback.info)
             chrome.pushToast({ key: "pre-ttft-restore", tier: "info", message: "Cancelled before first token — prompt restored to composer." })
@@ -2609,6 +2664,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
 
       if (closing) break
+      if (steerController.isGenerationSteered(turnGen) || steerController.hasPending()) {
+        anyTurnInterrupted = true
+        break
+      }
       if (hadError) {
         if (session.getGoalStore().getGoal()?.status === "active") { session.getGoalStore().setStatus("blocked"); chrome.updateChrome() }
         break

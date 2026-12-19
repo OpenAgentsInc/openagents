@@ -101,6 +101,80 @@ export class TurnLifecycleGuard {
 }
 
 export type PromptQueuePriority = "now" | "next" | "later"
+export type PromptDeliveryMode = "steer" | "queue"
+
+export interface PendingSteerPrompt {
+  readonly text: string
+  readonly displayUserText?: string | false | undefined
+  readonly images?: ReadonlyArray<ChatImageAttachment> | undefined
+}
+
+/**
+ * Coordinates mid-turn steering when the user presses Enter while a turn is
+ * already active.
+ *
+ * Unlike `PromptQueue` (which defers Option/Alt+Enter prompts until the active
+ * turn finishes), `SteerController`:
+ *   1. Stages the incoming prompt so it dispatches immediately as soon as the
+ *      interrupted turn unwinds (ahead of any deferred `PromptQueue` items).
+ *   2. Tags the specific interrupted turn generation as "steered" so the TUI
+ *      renders `_[steered]_` instead of `_[cancelled]_`, skips pre-TTFT prompt
+ *      restoration into the composer, breaks goal/RSI continuation chains, and
+ *      never leaks steer state into subsequent turns.
+ *   3. Clears cleanly on explicit user cancel (`Esc` / `Ctrl+C`) or teardown.
+ */
+export class SteerController {
+  private readonly pending: Array<PendingSteerPrompt> = []
+  private steeredGeneration: number | undefined
+
+  stage(prompt: PendingSteerPrompt): number {
+    const trimmed = prompt.text.trim()
+    if (trimmed.length === 0) return this.pending.length
+    this.pending.push({
+      text: trimmed,
+      displayUserText: prompt.displayUserText,
+      images: prompt.images && prompt.images.length > 0 ? [...prompt.images] : undefined
+    })
+    return this.pending.length
+  }
+
+  get size(): number {
+    return this.pending.length
+  }
+
+  hasPending(): boolean {
+    return this.pending.length > 0
+  }
+
+  peek(): PendingSteerPrompt | undefined {
+    return this.pending[0]
+  }
+
+  takeNext(): PendingSteerPrompt | undefined {
+    return this.pending.shift()
+  }
+
+  markActiveTurnSteered(generation: number): void {
+    this.steeredGeneration = generation
+  }
+
+  isGenerationSteered(generation: number): boolean {
+    return this.steeredGeneration === generation
+  }
+
+  clearGeneration(generation: number): void {
+    if (this.steeredGeneration === generation) {
+      this.steeredGeneration = undefined
+    }
+  }
+
+  clear(): number {
+    const count = this.pending.length
+    this.pending.length = 0
+    this.steeredGeneration = undefined
+    return count
+  }
+}
 
 export interface QueuedPromptMetadata {
   readonly displayUserText?: string | undefined

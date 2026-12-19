@@ -435,7 +435,7 @@ export function getTerminalSetupRecipes(
           terminalName: "iTerm2",
           category: "kitty-keyboard",
           title: "Left Option key as Esc+ (Meta)",
-          description: "Allows Option+Enter newline and Alt+B/Alt+F readline word motion.",
+          description: "Allows Option+Enter prompt queueing and Alt+B/Alt+F readline word motion.",
           format: "manual-only",
           marker: "iterm2-option-esc",
           snippet: "Profile -> Keys -> General -> Left Option Key: Esc+",
@@ -455,17 +455,17 @@ export function getTerminalSetupRecipes(
           terminalName: "Apple Terminal",
           category: "shift-enter",
           title: "Apple Terminal Option-as-Meta & backslash newline",
-          description: "Apple Terminal does not support Kitty CSI u or truecolor; enable 'Use Option as Meta Key' for Option+Enter and use `\\`+Enter.",
+          description: "Apple Terminal does not support Kitty CSI u or truecolor; enable 'Use Option as Meta Key' for Option+Enter queueing and use `\\`+Enter for newlines.",
           format: "manual-only",
           marker: "apple-terminal-option-meta",
           snippet: [
             "Terminal -> Settings -> Profiles -> Keyboard: check 'Use Option as Meta Key'",
-            "Multiline tips in Apple Terminal: Option+Enter, Ctrl+J, or trailing `\\` + Enter"
+            "Multiline tips in Apple Terminal: Ctrl+J or trailing `\\` + Enter (Option+Enter queues mid-turn)"
           ].join("\n"),
           manualSteps: [
             "Open Terminal -> Settings -> Profiles -> Keyboard.",
-            "Enable 'Use Option as Meta Key' so Option+Enter inserts a newline.",
-            "Alternatively type `\\` followed by Enter, or press Ctrl+J for newlines.",
+            "Enable 'Use Option as Meta Key' so Option+Enter queues prompts after the active turn.",
+            "Type `\\` followed by Enter, or press Ctrl+J for newlines.",
             "Note: For 24-bit Psionic Dark colors & OSC 8 hyperlinks, Ghostty, iTerm2, Kitty, or WezTerm are recommended."
           ]
         }

@@ -21,8 +21,9 @@ export const MIN_COMPOSER_LINES = 1
 export const MAX_COMPOSER_LINES = 8
 
 /**
- * Chat composer bindings: Enter submits; Shift+Enter (Kitty & modifyOtherKeys),
- * Option/Alt+Enter, Ctrl+Enter, and Ctrl+J / LF insert a newline for multiline
+ * Chat composer bindings: Enter submits (or steers mid-turn); Option/Alt+Enter
+ * queues after the current turn (`composer.queuePrompt`); Shift+Enter (Kitty &
+ * modifyOtherKeys), Ctrl+Enter, and Ctrl+J / LF insert a newline for multiline
  * editing and vertical scrolling inside the composer.
  */
 export const COMPOSER_KEY_BINDINGS: readonly KeyBinding[] = [
@@ -30,8 +31,6 @@ export const COMPOSER_KEY_BINDINGS: readonly KeyBinding[] = [
   { name: "kpenter", action: "submit" },
   { name: "return", shift: true, action: "newline" },
   { name: "kpenter", shift: true, action: "newline" },
-  { name: "return", meta: true, action: "newline" },
-  { name: "kpenter", meta: true, action: "newline" },
   { name: "return", ctrl: true, action: "newline" },
   { name: "linefeed", action: "newline" }
 ]
@@ -321,8 +320,8 @@ export function formatFooterRight(isStreaming: boolean, options: FooterRightOpti
   }
   if (isStreaming) {
     return options.hasSubagents
-      ? "↓ agents · esc interrupt · pgup/pgdn scroll"
-      : "esc interrupt · pgup/pgdn scroll"
+      ? "↓ agents · enter steer · opt+enter queue · esc interrupt"
+      : "enter steer · opt+enter queue · esc interrupt"
   }
   if (options.viewingSubagent) {
     return "↓ main · esc back"
