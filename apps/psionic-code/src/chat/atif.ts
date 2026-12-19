@@ -31,6 +31,7 @@ import {
   type ParsedAtifTrace
 } from "@openagentsinc/shared/atif-traces.ts"
 import {
+  ATIF_EXT_HARBOR_V1,
   ATIF_EXT_OPENAGENTS_TRACE,
   ATIF_EXT_PSIONIC_CODE,
   ATIF_EXT_SYSTEMONE,
@@ -47,6 +48,7 @@ import {
   type AtifDocumentMeta,
   type AtifEnvironmentDefinition,
   type AtifEventRecord,
+  type AtifExtensions,
   type AtifFieldModification,
   type AtifMetaRecord,
   type AtifOutputContentPart,
@@ -76,6 +78,54 @@ import {
 export const ATIF_SCHEMA_VERSION = ATIF_V2_SCHEMA_VERSION
 export const ATIF_AGENT_NAME = "psionic-code" as const
 export const ATIF_SUBAGENT_NAME = "psionic-code-subagent" as const
+export const ATIF_RAW_ARGS_KEY = "__atif_raw_args__" as const
+export const ATIF_SEMANTIC_EDGES_SCHEMA = "semantic-edges-v1" as const
+
+export const ATIF_SEMANTIC_EDGE_KINDS = [
+  "continuation",
+  "compaction",
+  "subagent_call",
+  "subagent_return",
+  "subagent_cancel",
+  "retry_of",
+  "compaction_of",
+  "handoff_from",
+  "subagent_spawn"
+] as const
+
+export type AtifSemanticEdgeKind = (typeof ATIF_SEMANTIC_EDGE_KINDS)[number]
+
+const ATIF_SEMANTIC_EDGE_KIND_SET: ReadonlySet<string> = new Set(ATIF_SEMANTIC_EDGE_KINDS)
+
+export interface AtifSemanticEdge {
+  readonly kind: AtifSemanticEdgeKind
+  readonly fromTrajectoryId?: string | undefined
+  readonly fromStepId?: number | undefined
+  readonly fromActionId?: string | undefined
+  readonly toTrajectoryId?: string | undefined
+  readonly toStepId?: number | undefined
+  readonly toActionId?: string | undefined
+  readonly reason?: string | undefined
+}
+
+export interface AtifStepSemanticMetadata {
+  readonly parentStepId?: number | undefined
+  readonly semanticEdge?: AtifSemanticEdgeKind | undefined
+  readonly targetTrajectoryId?: string | undefined
+  readonly targetStepId?: number | undefined
+  readonly reason?: string | undefined
+}
+
+export interface AtifActionWithRawArgs extends AtifAction {
+  readonly raw_arguments?: string | undefined
+  readonly rawArgumentsJson?: string | undefined
+}
+
+export interface ImportedAtifSession extends LoadedSession {
+  readonly rawArgumentsByActionId: Readonly<Record<string, string>>
+  readonly semanticEdges: ReadonlyArray<AtifSemanticEdge>
+  readonly stepSemanticMetadata: Readonly<Record<number, AtifStepSemanticMetadata>>
+}
 
 export type ExportFormat = "atif" | "jsonl" | "events" | "atif-v1" | "markdown"
 
@@ -100,6 +150,8 @@ export interface AtifV2DocumentBundle {
   readonly all_steps: ReadonlyArray<AtifStepRecord>
   readonly records: ReadonlyArray<AtifRecord>
   readonly canonical_jsonl: string
+  readonly raw_arguments_by_action_id: Readonly<Record<string, string>>
+  readonly semantic_edges: ReadonlyArray<AtifSemanticEdge>
 }
 
 export type AtifDocument = AtifV2DocumentBundle
@@ -126,6 +178,9 @@ export interface BuildAtifDocumentOptions {
   readonly replayLabels?: Readonly<Record<string, boolean>> | undefined
   readonly gitBranch?: string | undefined
   readonly redact?: boolean | undefined
+  readonly redactSecrets?: boolean | undefined
+  readonly semanticEdges?: ReadonlyArray<AtifSemanticEdge> | undefined
+  readonly stepSemanticMetadata?: Readonly<Record<number, AtifStepSemanticMetadata>> | undefined
 }
 
 export interface ExportSessionOptions extends BuildAtifDocumentOptions {
@@ -377,18 +432,330 @@ export function parseExportArgs(rawArgs: string): ParsedExportArgs {
   return { format, outputPath, redact, allSubagents, force }
 }
 
-function parseToolArgumentsObject(rawArgs: string): Record<string, unknown> {
+function resolveShouldRedactSecrets(options: {
+  readonly redact?: boolean | undefined
+  readonly redactSecrets?: boolean | undefined
+}): boolean {
+  if (options.redactSecrets !== undefined) {
+    return options.redactSecrets !== false
+  }
+  return options.redact !== false
+}
+
+function parseToolArgumentsObject(rawArgs: string): {
+  readonly parsedArgs: Record<string, unknown>
+  readonly embeddedRawArgs?: string | undefined
+} {
   const trimmed = rawArgs.trim()
-  if (trimmed.length === 0) return {}
+  if (trimmed.length === 0) return { parsedArgs: {} }
   const decoded = decodeJsonUnknown(trimmed)
   if (Option.isSome(decoded)) {
     const val = decoded.value
     if (typeof val === "object" && val !== null && !Array.isArray(val)) {
-      return val as Record<string, unknown>
+      const rec = val as Record<string, unknown>
+      if (typeof rec[ATIF_RAW_ARGS_KEY] === "string") {
+        const { [ATIF_RAW_ARGS_KEY]: embedded, ...rest } = rec
+        return { parsedArgs: rest, embeddedRawArgs: embedded }
+      }
+      return { parsedArgs: rec }
     }
-    return { value: val }
+    return { parsedArgs: { value: val } }
   }
-  return { raw: rawArgs }
+  return { parsedArgs: { raw: rawArgs } }
+}
+
+function isSemanticEdgeKind(val: unknown): val is AtifSemanticEdgeKind {
+  return typeof val === "string" && ATIF_SEMANTIC_EDGE_KIND_SET.has(val)
+}
+
+function parseSemanticEdgeObject(raw: unknown): AtifSemanticEdge | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined
+  const rec = raw as Record<string, unknown>
+  const kind = rec["kind"] ?? rec["semanticEdge"] ?? rec["semantic_edge"]
+  if (!isSemanticEdgeKind(kind)) return undefined
+  const fromTrajectoryId =
+    typeof rec["fromTrajectoryId"] === "string"
+      ? rec["fromTrajectoryId"]
+      : typeof rec["from_trajectory_id"] === "string"
+        ? rec["from_trajectory_id"]
+        : undefined
+  const fromStepRaw = rec["fromStepId"] ?? rec["from_step_id"]
+  const fromStepId =
+    typeof fromStepRaw === "number" && Number.isFinite(fromStepRaw)
+      ? Math.floor(fromStepRaw)
+      : undefined
+  const fromActionId =
+    typeof rec["fromActionId"] === "string"
+      ? rec["fromActionId"]
+      : typeof rec["from_action_id"] === "string"
+        ? rec["from_action_id"]
+        : undefined
+  const toTrajectoryId =
+    typeof rec["toTrajectoryId"] === "string"
+      ? rec["toTrajectoryId"]
+      : typeof rec["to_trajectory_id"] === "string"
+        ? rec["to_trajectory_id"]
+        : undefined
+  const toStepRaw = rec["toStepId"] ?? rec["to_step_id"]
+  const toStepId =
+    typeof toStepRaw === "number" && Number.isFinite(toStepRaw) ? Math.floor(toStepRaw) : undefined
+  const toActionId =
+    typeof rec["toActionId"] === "string"
+      ? rec["toActionId"]
+      : typeof rec["to_action_id"] === "string"
+        ? rec["to_action_id"]
+        : undefined
+  const reason = typeof rec["reason"] === "string" ? rec["reason"] : undefined
+
+  return {
+    kind,
+    ...(fromTrajectoryId ? { fromTrajectoryId } : {}),
+    ...(fromStepId !== undefined ? { fromStepId } : {}),
+    ...(fromActionId ? { fromActionId } : {}),
+    ...(toTrajectoryId ? { toTrajectoryId } : {}),
+    ...(toStepId !== undefined ? { toStepId } : {}),
+    ...(toActionId ? { toActionId } : {}),
+    ...(reason ? { reason } : {})
+  }
+}
+
+function dedupeSemanticEdges(edges: ReadonlyArray<AtifSemanticEdge>): ReadonlyArray<AtifSemanticEdge> {
+  const seen = new Set<string>()
+  const out: Array<AtifSemanticEdge> = []
+  for (const edge of edges) {
+    const key = [
+      edge.kind,
+      edge.fromTrajectoryId ?? "",
+      edge.fromStepId !== undefined ? String(edge.fromStepId) : "",
+      edge.fromActionId ?? "",
+      edge.toTrajectoryId ?? "",
+      edge.toStepId !== undefined ? String(edge.toStepId) : "",
+      edge.toActionId ?? "",
+      edge.reason ?? ""
+    ].join("\0")
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(edge)
+  }
+  return out
+}
+
+function scrubSemanticEdge(
+  edge: AtifSemanticEdge,
+  scrubString: (s: string) => string
+): AtifSemanticEdge {
+  return {
+    kind: edge.kind,
+    ...(edge.fromTrajectoryId ? { fromTrajectoryId: scrubString(edge.fromTrajectoryId) } : {}),
+    ...(edge.fromStepId !== undefined ? { fromStepId: Math.floor(edge.fromStepId) } : {}),
+    ...(edge.fromActionId ? { fromActionId: scrubString(edge.fromActionId) } : {}),
+    ...(edge.toTrajectoryId ? { toTrajectoryId: scrubString(edge.toTrajectoryId) } : {}),
+    ...(edge.toStepId !== undefined ? { toStepId: Math.floor(edge.toStepId) } : {}),
+    ...(edge.toActionId ? { toActionId: scrubString(edge.toActionId) } : {}),
+    ...(edge.reason ? { reason: scrubString(edge.reason) } : {})
+  }
+}
+
+function isCompactionSummaryContent(content: string): boolean {
+  const trimmed = content.trimStart()
+  return (
+    trimmed.startsWith("Compacted session summary:") ||
+    trimmed.startsWith("Compacted mid-turn context:") ||
+    trimmed.startsWith("<compaction_summary>") ||
+    trimmed.startsWith("[Compacted conversation summary]")
+  )
+}
+
+function isGoalOrPersistentContinuationContent(content: string): boolean {
+  return (
+    content.includes("Continue working toward the active thread goal.") ||
+    content.startsWith("Persistent mode continuation:")
+  )
+}
+
+/**
+ * Extract the verbatim wire tool-call JSON string (`raw_arguments` / `rawArgumentsJson` /
+ * `__atif_raw_args__`) from an ATIF v2.0 `AtifAction` (or v1-compat step extension) when
+ * available so RL/SFT pipelines and `/resume` replay never reorder JSON keys or whitespace.
+ */
+export function extractActionRawArguments(
+  action: AtifAction,
+  step?: AtifStep
+): string | undefined {
+  const actWithRaw = action as AtifActionWithRawArgs
+  if (typeof actWithRaw.raw_arguments === "string") {
+    return actWithRaw.raw_arguments
+  }
+  if (typeof actWithRaw.rawArgumentsJson === "string") {
+    return actWithRaw.rawArgumentsJson
+  }
+  const psionicExt = action.extensions?.[ATIF_EXT_PSIONIC_CODE]
+  if (psionicExt) {
+    if (typeof psionicExt["rawArgumentsJson"] === "string") {
+      return psionicExt["rawArgumentsJson"]
+    }
+    if (typeof psionicExt["raw_arguments"] === "string") {
+      return psionicExt["raw_arguments"]
+    }
+    if (typeof psionicExt[ATIF_RAW_ARGS_KEY] === "string") {
+      return psionicExt[ATIF_RAW_ARGS_KEY] as string
+    }
+  }
+  if (action.arguments && typeof action.arguments[ATIF_RAW_ARGS_KEY] === "string") {
+    return action.arguments[ATIF_RAW_ARGS_KEY] as string
+  }
+  const v1StepExtra = step?.extensions?.[ATIF_EXT_HARBOR_V1]?.["extra"]
+  if (typeof v1StepExtra === "object" && v1StepExtra !== null && !Array.isArray(v1StepExtra)) {
+    const rawMap = (v1StepExtra as Record<string, unknown>)[ATIF_RAW_ARGS_KEY]
+    if (
+      typeof rawMap === "object" &&
+      rawMap !== null &&
+      !Array.isArray(rawMap) &&
+      typeof (rawMap as Record<string, unknown>)[action.action_id] === "string"
+    ) {
+      return (rawMap as Record<string, string>)[action.action_id]
+    }
+  }
+  return undefined
+}
+
+function resolveRecordsFromInput(
+  recordsOrRaw: ReadonlyArray<AtifRecord> | string
+): ReadonlyArray<AtifRecord> {
+  if (typeof recordsOrRaw !== "string") {
+    return recordsOrRaw
+  }
+  const upgraded = upgradeAnyAtifToV2Jsonl(recordsOrRaw)
+  return upgraded.ok ? upgraded.records : []
+}
+
+export function extractAtifRawArgumentsMap(
+  recordsOrRaw: ReadonlyArray<AtifRecord> | string
+): Readonly<Record<string, string>> {
+  const records = resolveRecordsFromInput(recordsOrRaw)
+  const out: Record<string, string> = {}
+  for (const rec of records) {
+    if (rec.type !== "step") continue
+    for (const action of rec.step.actions ?? []) {
+      const raw = extractActionRawArguments(action, rec.step)
+      if (raw !== undefined && action.action_id.length > 0) {
+        out[action.action_id] = raw
+      }
+    }
+  }
+  return out
+}
+
+export function extractAtifStepSemanticMetadata(
+  recordsOrRaw: ReadonlyArray<AtifRecord> | string,
+  trajectoryId?: string
+): Readonly<Record<number, AtifStepSemanticMetadata>> {
+  const records = resolveRecordsFromInput(recordsOrRaw)
+  const trajectories = records.filter((r): r is AtifTrajectoryRecord => r.type === "trajectory")
+  const targetTrajId =
+    trajectoryId ??
+    (trajectories.find((t) => !t.trajectory.parent_trajectory_id) ?? trajectories[0])?.trajectory_id
+
+  const out: Record<number, AtifStepSemanticMetadata> = {}
+  for (const rec of records) {
+    if (rec.type !== "step") continue
+    if (targetTrajId && rec.trajectory_id !== targetTrajId) continue
+    const sid = rec.step.step_id
+    if (typeof sid !== "number" || !Number.isFinite(sid)) continue
+
+    const psionicExt = rec.step.extensions?.[ATIF_EXT_PSIONIC_CODE]
+    const v1ExtraRaw = rec.step.extensions?.[ATIF_EXT_HARBOR_V1]?.["extra"]
+    const v1Extra =
+      typeof v1ExtraRaw === "object" && v1ExtraRaw !== null && !Array.isArray(v1ExtraRaw)
+        ? (v1ExtraRaw as Record<string, unknown>)
+        : undefined
+    const v1MetaRaw = v1Extra?.["semantic_step_metadata"]
+    const v1Meta =
+      typeof v1MetaRaw === "object" && v1MetaRaw !== null && !Array.isArray(v1MetaRaw)
+        ? (v1MetaRaw as Record<string, unknown>)
+        : undefined
+
+    const sourceObj = psionicExt ?? v1Meta
+    if (!sourceObj) continue
+
+    const rawParent = sourceObj["parentStepId"] ?? sourceObj["parent_step_id"]
+    const parentStepId =
+      typeof rawParent === "number" && Number.isFinite(rawParent)
+        ? Math.floor(rawParent)
+        : undefined
+    const rawKind = sourceObj["semanticEdge"] ?? sourceObj["semantic_edge"]
+    const semanticEdge = isSemanticEdgeKind(rawKind) ? rawKind : undefined
+    const targetTrajectoryId =
+      typeof sourceObj["targetTrajectoryId"] === "string"
+        ? sourceObj["targetTrajectoryId"]
+        : typeof sourceObj["target_trajectory_id"] === "string"
+          ? sourceObj["target_trajectory_id"]
+          : undefined
+    const rawTargetStep = sourceObj["targetStepId"] ?? sourceObj["target_step_id"]
+    const targetStepId =
+      typeof rawTargetStep === "number" && Number.isFinite(rawTargetStep)
+        ? Math.floor(rawTargetStep)
+        : undefined
+    const reason = typeof sourceObj["reason"] === "string" ? sourceObj["reason"] : undefined
+
+    if (
+      parentStepId !== undefined ||
+      semanticEdge !== undefined ||
+      targetTrajectoryId !== undefined ||
+      targetStepId !== undefined
+    ) {
+      out[sid] = {
+        ...(parentStepId !== undefined ? { parentStepId } : {}),
+        ...(semanticEdge !== undefined ? { semanticEdge } : {}),
+        ...(targetTrajectoryId !== undefined ? { targetTrajectoryId } : {}),
+        ...(targetStepId !== undefined ? { targetStepId } : {}),
+        ...(reason !== undefined ? { reason } : {})
+      }
+    }
+  }
+  return out
+}
+
+export function extractAtifSemanticEdges(
+  recordsOrRaw: ReadonlyArray<AtifRecord> | string
+): ReadonlyArray<AtifSemanticEdge> {
+  const records = resolveRecordsFromInput(recordsOrRaw)
+  const collected: Array<AtifSemanticEdge> = []
+
+  for (const rec of records) {
+    if (rec.type === "trajectory") {
+      const psionicExt = rec.trajectory.extensions?.[ATIF_EXT_PSIONIC_CODE]
+      const v1ExtraRaw = rec.trajectory.extensions?.[ATIF_EXT_HARBOR_V1]?.["extra"]
+      const v1Extra =
+        typeof v1ExtraRaw === "object" && v1ExtraRaw !== null && !Array.isArray(v1ExtraRaw)
+          ? (v1ExtraRaw as Record<string, unknown>)
+          : undefined
+      const rawArrays = [
+        psionicExt?.["semantic_edges"],
+        psionicExt?.["semanticEdges"],
+        v1Extra?.["semantic_edges"],
+        v1Extra?.["semanticEdges"]
+      ]
+      for (const candidate of rawArrays) {
+        if (!Array.isArray(candidate)) continue
+        for (const item of candidate) {
+          const parsed = parseSemanticEdgeObject(item)
+          if (parsed) collected.push(parsed)
+        }
+      }
+    } else if (rec.type === "step") {
+      const psionicExt = rec.step.extensions?.[ATIF_EXT_PSIONIC_CODE]
+      const stepEdges = psionicExt?.["semantic_edges"] ?? psionicExt?.["semanticEdges"]
+      if (Array.isArray(stepEdges)) {
+        for (const item of stepEdges) {
+          const parsed = parseSemanticEdgeObject(item)
+          if (parsed) collected.push(parsed)
+        }
+      }
+    }
+  }
+
+  return dedupeSemanticEdges(collected)
 }
 
 function isToolErrorContent(content: string): boolean {
@@ -554,7 +921,9 @@ function buildBundleFromConsolidatedRecords(params: {
     steps: rootSteps,
     all_steps: allSteps,
     records: params.records,
-    canonical_jsonl: canonicalJsonl
+    canonical_jsonl: canonicalJsonl,
+    raw_arguments_by_action_id: extractAtifRawArgumentsMap(params.records),
+    semantic_edges: extractAtifSemanticEdges(params.records)
   }
 }
 
@@ -567,6 +936,7 @@ export interface SubagentBuildOptions {
   readonly exportedAt?: Date | undefined
   readonly gitBranch?: string | undefined
   readonly redact?: boolean | undefined
+  readonly redactSecrets?: boolean | undefined
 }
 
 export function buildSubagentTrajectoryUnit(
@@ -588,7 +958,7 @@ export function buildSubagentTrajectoryUnit(
         ? "failed"
         : "cancelled"
   const state: "ended" | "interrupted" = record.status === "completed" ? "ended" : "interrupted"
-  const redact = options.redact !== false
+  const redact = resolveShouldRedactSecrets(options)
   const redactionCounter = { count: 0 }
   const scrubString = (s: string): string =>
     redact ? (redactValueDeepCounting(s, redactionCounter) as string) : s
@@ -883,8 +1253,9 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
   const subagents = options.subagents ?? []
   const matchedSubagentIds = new Set<string>()
   const subagentParentActionIds = new Map<string, string>()
+  const subagentParentStepIds = new Map<string, number>()
 
-  const redact = options.redact !== false
+  const redact = resolveShouldRedactSecrets(options)
   const redactionCounter = { count: 0 }
   const scrubString = (s: string): string =>
     redact ? (redactValueDeepCounting(s, redactionCounter) as string) : s
@@ -892,6 +1263,80 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
     redact ? (redactValueDeepCounting(val, redactionCounter) as T) : val
 
   const steps: Array<AtifStep> = []
+  const inferredSemanticEdges: Array<AtifSemanticEdge> = []
+  const explicitStepMeta = options.stepSemanticMetadata ?? {}
+
+  const buildStepExtensions = (
+    stepId: number,
+    inferredMeta?: AtifStepSemanticMetadata,
+    rawArgsByActionId?: Readonly<Record<string, string>>
+  ): AtifExtensions | undefined => {
+    const callerMeta = explicitStepMeta[stepId]
+    const mergedMeta: AtifStepSemanticMetadata | undefined =
+      callerMeta || inferredMeta
+        ? {
+            ...(inferredMeta ?? {}),
+            ...(callerMeta ?? {})
+          }
+        : undefined
+
+    const psionicStepExt: Record<string, unknown> = {}
+    if (mergedMeta) {
+      if (mergedMeta.parentStepId !== undefined) {
+        psionicStepExt["parentStepId"] = Math.floor(mergedMeta.parentStepId)
+        psionicStepExt["parent_step_id"] = Math.floor(mergedMeta.parentStepId)
+      }
+      if (mergedMeta.semanticEdge !== undefined) {
+        psionicStepExt["semanticEdge"] = mergedMeta.semanticEdge
+        psionicStepExt["semantic_edge"] = mergedMeta.semanticEdge
+      }
+      if (mergedMeta.targetTrajectoryId !== undefined) {
+        const scrubbedTarget = scrubString(mergedMeta.targetTrajectoryId)
+        psionicStepExt["targetTrajectoryId"] = scrubbedTarget
+        psionicStepExt["target_trajectory_id"] = scrubbedTarget
+      }
+      if (mergedMeta.targetStepId !== undefined) {
+        psionicStepExt["targetStepId"] = Math.floor(mergedMeta.targetStepId)
+        psionicStepExt["target_step_id"] = Math.floor(mergedMeta.targetStepId)
+      }
+      if (mergedMeta.reason !== undefined) {
+        psionicStepExt["reason"] = scrubString(mergedMeta.reason)
+      }
+
+      if (mergedMeta.semanticEdge !== undefined) {
+        inferredSemanticEdges.push({
+          kind: mergedMeta.semanticEdge,
+          fromTrajectoryId: options.sessionId,
+          ...(mergedMeta.parentStepId !== undefined
+            ? { fromStepId: Math.floor(mergedMeta.parentStepId) }
+            : {}),
+          toTrajectoryId: mergedMeta.targetTrajectoryId
+            ? scrubString(mergedMeta.targetTrajectoryId)
+            : options.sessionId,
+          toStepId:
+            mergedMeta.targetStepId !== undefined ? Math.floor(mergedMeta.targetStepId) : stepId,
+          ...(mergedMeta.reason ? { reason: scrubString(mergedMeta.reason) } : {})
+        })
+      }
+    }
+
+    const v1StepExtra: Record<string, unknown> = {}
+    if (rawArgsByActionId && Object.keys(rawArgsByActionId).length > 0) {
+      v1StepExtra[ATIF_RAW_ARGS_KEY] = rawArgsByActionId
+    }
+    if (Object.keys(psionicStepExt).length > 0) {
+      v1StepExtra["semantic_step_metadata"] = psionicStepExt
+    }
+
+    const extensions: AtifExtensions = {
+      ...(Object.keys(psionicStepExt).length > 0 ? { [ATIF_EXT_PSIONIC_CODE]: psionicStepExt } : {}),
+      ...(Object.keys(v1StepExtra).length > 0
+        ? { [ATIF_EXT_HARBOR_V1]: { extra: v1StepExtra } }
+        : {})
+    }
+    return Object.keys(extensions).length > 0 ? extensions : undefined
+  }
+
   let nextStepId = 1
   let directive = ""
   let callsTotal = 0
@@ -905,11 +1350,20 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
     const msg = history[i]!
     if (msg.role === "system") {
       if (msg.content.trim().length === 0) continue
+      const inferredMeta: AtifStepSemanticMetadata | undefined =
+        isCompactionSummaryContent(msg.content)
+          ? {
+              ...(nextStepId > 1 ? { parentStepId: nextStepId - 1 } : {}),
+              semanticEdge: "compaction"
+            }
+          : undefined
+      const stepExtensions = buildStepExtensions(nextStepId, inferredMeta)
       steps.push({
         step_id: nextStepId,
         source: "system",
         start_time: createdAt,
-        content: [{ type: "text", text: scrubString(msg.content) }]
+        content: [{ type: "text", text: scrubString(msg.content) }],
+        ...(stepExtensions ? { extensions: stepExtensions } : {})
       })
       nextStepId += 1
       continue
@@ -917,14 +1371,28 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
 
     if (msg.role === "user") {
       const scrubbed = scrubString(msg.content)
-      if (directive.length === 0 && scrubbed.trim().length > 0) {
+      if (directive.length === 0 && scrubbed.trim().length > 0 && !isCompactionSummaryContent(msg.content)) {
         directive = scrubbed.trim()
       }
+      const inferredMeta: AtifStepSemanticMetadata | undefined =
+        isCompactionSummaryContent(msg.content)
+          ? {
+              ...(nextStepId > 1 ? { parentStepId: nextStepId - 1 } : {}),
+              semanticEdge: "compaction"
+            }
+          : nextStepId > 1 && isGoalOrPersistentContinuationContent(msg.content)
+            ? {
+                parentStepId: nextStepId - 1,
+                semanticEdge: "continuation"
+              }
+            : undefined
+      const stepExtensions = buildStepExtensions(nextStepId, inferredMeta)
       steps.push({
         step_id: nextStepId,
         source: "user",
         ...(nextStepId === 1 ? { start_time: createdAt } : {}),
-        content: [{ type: "text", text: scrubbed }]
+        content: [{ type: "text", text: scrubbed }],
+        ...(stepExtensions ? { extensions: stepExtensions } : {})
       })
       nextStepId += 1
       continue
@@ -935,6 +1403,7 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
         readonly id: string
         readonly name: string
         readonly args: Record<string, unknown>
+        readonly rawArgs: string
         resultContent?: string | undefined
         isError?: boolean | undefined
         matchedSubagent?: SubagentRecord | undefined
@@ -944,11 +1413,16 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
 
       if (msg.toolCalls && msg.toolCalls.length > 0) {
         for (const call of msg.toolCalls) {
-          const parsedArgs = scrubUnknown(parseToolArgumentsObject(call.arguments))
+          const { parsedArgs: rawParsed, embeddedRawArgs } = parseToolArgumentsObject(call.arguments)
+          const parsedArgs = scrubUnknown(rawParsed)
+          const verbatimWireArgs =
+            embeddedRawArgs !== undefined ? embeddedRawArgs : call.arguments
+          const scrubbedRawArgs = scrubString(verbatimWireArgs)
           const pending: PendingAction = {
             id: call.id,
             name: call.name,
-            args: parsedArgs
+            args: parsedArgs,
+            rawArgs: scrubbedRawArgs
           }
           pendingActions.push(pending)
           expectedByCallId.set(call.id, pending)
@@ -990,15 +1464,18 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
               if (sub) {
                 targetPending.matchedSubagent = sub
                 subagentParentActionIds.set(sub.id, targetPending.id)
+                subagentParentStepIds.set(sub.id, nextStepId)
               }
             }
           }
         }
       }
 
+      const stepRawArgsByActionId: Record<string, string> = {}
       const actions: Array<AtifAction> = pendingActions.map((pa) => {
         const hasResult = pa.resultContent !== undefined
         const isErr = pa.isError === true
+        stepRawArgsByActionId[pa.id] = pa.rawArgs
         const canonical = inferCanonicalAction({
           name: pa.name,
           arguments: pa.args,
@@ -1015,21 +1492,31 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
               }
             : {})
         })
-        return {
+        const actionWithRaw: AtifActionWithRawArgs = {
           action_id: pa.id,
           type: "tool",
           name: pa.name,
           arguments: pa.args,
+          raw_arguments: pa.rawArgs,
+          rawArgumentsJson: pa.rawArgs,
           executor: inferActionExecutor(pa.name),
           environment_name: "host",
           ...(isErr ? { errored: true } : {}),
           ...(canonical ? { canonical } : {}),
+          extensions: {
+            [ATIF_EXT_PSIONIC_CODE]: {
+              raw_arguments: pa.rawArgs,
+              rawArgumentsJson: pa.rawArgs,
+              [ATIF_RAW_ARGS_KEY]: pa.rawArgs
+            }
+          },
           ...(hasResult && pa.resultContent !== undefined
             ? {
                 output: [{ type: "text", text: pa.resultContent } satisfies AtifOutputContentPart]
               }
             : {})
         }
+        return actionWithRaw
       })
 
       const contentParts = buildContentParts(
@@ -1040,13 +1527,20 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
         actions.map((a) => a.action_id)
       )
 
+      const stepExtensions = buildStepExtensions(
+        nextStepId,
+        undefined,
+        stepRawArgsByActionId
+      )
+
       const step: AtifStep = {
         step_id: nextStepId,
         source: "agent",
         model: { name: options.model },
         stop_reason: actions.length > 0 ? "tools" : "completed",
         ...(contentParts.length > 0 ? { content: contentParts } : {}),
-        ...(actions.length > 0 ? { actions } : {})
+        ...(actions.length > 0 ? { actions } : {}),
+        ...(stepExtensions ? { extensions: stepExtensions } : {})
       }
       steps.push(step)
       nextStepId += 1
@@ -1063,6 +1557,7 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
       const toolName = msg.toolName ?? "tool"
       const callId = msg.toolCallId ?? `orphan-${nextStepId}`
       const scrubbedContent = scrubString(msg.content)
+      const stepExtensions = buildStepExtensions(nextStepId)
       steps.push({
         step_id: nextStepId,
         source: "agent",
@@ -1080,7 +1575,8 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
             ...(isError ? { errored: true } : {}),
             output: [{ type: "text", text: scrubbedContent }]
           }
-        ]
+        ],
+        ...(stepExtensions ? { extensions: stepExtensions } : {})
       })
       nextStepId += 1
     }
@@ -1133,6 +1629,38 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
     })
   )
 
+  for (let subIdx = 0; subIdx < subagents.length; subIdx += 1) {
+    const sub = subagents[subIdx]!
+    const unit = subagentUnits[subIdx]!
+    const parentStepId = subagentParentStepIds.get(sub.id)
+    const parentActionId = subagentParentActionIds.get(sub.id)
+    inferredSemanticEdges.push({
+      kind: "subagent_call",
+      fromTrajectoryId: options.sessionId,
+      ...(parentStepId !== undefined ? { fromStepId: parentStepId } : {}),
+      ...(parentActionId ? { fromActionId: parentActionId } : {}),
+      toTrajectoryId: sub.id,
+      toStepId: 1
+    })
+    const terminalEdgeKind: AtifSemanticEdgeKind =
+      sub.status === "stopped" || sub.status === "running"
+        ? "subagent_cancel"
+        : "subagent_return"
+    inferredSemanticEdges.push({
+      kind: terminalEdgeKind,
+      fromTrajectoryId: sub.id,
+      fromStepId: Math.max(1, unit.steps.length),
+      toTrajectoryId: options.sessionId,
+      ...(parentStepId !== undefined ? { toStepId: parentStepId } : {}),
+      ...(parentActionId ? { toActionId: parentActionId } : {})
+    })
+  }
+
+  const callerEdges = (options.semanticEdges ?? []).map((edge) =>
+    scrubSemanticEdge(edge, scrubString)
+  )
+  const allSemanticEdges = dedupeSemanticEdges([...inferredSemanticEdges, ...callerEdges])
+
   const systemOneExt: Record<string, unknown> = {
     ...(options.decisionReceipts && options.decisionReceipts.length > 0
       ? { decision_receipts: scrubUnknown(options.decisionReceipts) }
@@ -1153,6 +1681,12 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
     ...(options.persistentMode ? { persistent: true } : {}),
     ...(options.executionMode ? { execution_mode: options.executionMode } : {}),
     ...(options.reasoningEffort ? { reasoning_effort: options.reasoningEffort } : {}),
+    ...(allSemanticEdges.length > 0
+      ? {
+          semantic_edges_schema: ATIF_SEMANTIC_EDGES_SCHEMA,
+          semantic_edges: allSemanticEdges
+        }
+      : {}),
     ...(options.goal
       ? {
           goal: scrubUnknown({
@@ -1452,7 +1986,7 @@ export function validateAndSerializeAtif(
 export function exportSession(options: ExportSessionOptions): ExportedSessionResult {
   const exportedAt = options.exportedAt ?? new Date()
   const homeDir = options.homeDir ?? os.homedir()
-  const redact = options.redact !== false
+  const redact = resolveShouldRedactSecrets(options)
   const force = options.force === true
   const format = options.format ?? inferExportFormatFromPath(options.outputPath)
 
@@ -1553,12 +2087,13 @@ export function exportSubagentAtif(options: {
   readonly outputPath?: string | undefined
   readonly homeDir?: string | undefined
   readonly redact?: boolean | undefined
+  readonly redactSecrets?: boolean | undefined
   readonly force?: boolean | undefined
   readonly exportedAt?: Date | undefined
 }): ExportedSessionResult {
   const exportedAt = options.exportedAt ?? new Date()
   const homeDir = options.homeDir ?? os.homedir()
-  const redact = options.redact !== false
+  const redact = resolveShouldRedactSecrets(options)
   const force = options.force === true
   const inferred = inferExportFormatFromPath(options.outputPath)
   const format: Exclude<ExportFormat, "markdown"> =
@@ -1752,7 +2287,7 @@ function extractActionOutputText(output: ReadonlyArray<AtifOutputContentPart> | 
  * Import an `.atif.jsonl`, `.atif-e.jsonl`, or legacy `.atif.json` trajectory file
  * into a `LoadedSession` for inspection or continuation. Never reruns historical tool calls.
  */
-export function importAtifFile(filePath: string): LoadedSession {
+export function importAtifFile(filePath: string): ImportedAtifSession {
   const raw = fs.readFileSync(filePath, "utf8")
   const validated = parseAndValidateAtif(raw, { skipSecretScan: true })
   if (!validated.ok) {
@@ -1838,7 +2373,8 @@ export function importAtifFile(filePath: string): LoadedSession {
       for (const action of actions) {
         const callId = action.action_id || `call-${toolCalls.length + 1}`
         const fnName = action.name || "tool"
-        const argsStr = JSON.stringify(action.arguments ?? {})
+        const rawArgsStr = extractActionRawArguments(action, step)
+        const argsStr = rawArgsStr ?? JSON.stringify(action.arguments ?? {})
         toolCalls.push({ id: callId, name: fnName, arguments: argsStr })
       }
 
@@ -1902,7 +2438,10 @@ export function importAtifFile(filePath: string): LoadedSession {
     history,
     restoredTurns,
     totalInputTokens: parsed.promptTokens,
-    totalOutputTokens: parsed.completionTokens
+    totalOutputTokens: parsed.completionTokens,
+    rawArgumentsByActionId: extractAtifRawArgumentsMap(parsed.records),
+    semanticEdges: extractAtifSemanticEdges(parsed.records),
+    stepSemanticMetadata: extractAtifStepSemanticMetadata(parsed.records, rootTrajectoryId)
   }
 }
 
