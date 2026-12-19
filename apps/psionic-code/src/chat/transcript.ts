@@ -453,6 +453,7 @@ export interface SessionTranscriptWriter {
     options?: {
       readonly steered?: boolean | undefined
       readonly round?: number | undefined
+      readonly modelPrompt?: string | undefined
     }
   ) => void
   readonly recordToolCall: (entry: {
@@ -652,6 +653,7 @@ type TranscriptRecord =
       readonly turn: number
       readonly turnId?: TurnId | undefined
       readonly prompt: string
+      readonly modelPrompt?: string | undefined
       readonly steered?: boolean | undefined
       readonly round?: number | undefined
     })
@@ -1164,6 +1166,10 @@ function makeTranscriptWriter(
     recordUserPrompt(turn, prompt, turnId, options) {
       if (turn > lastRecordedTurn) lastRecordedTurn = turn
       const dag = nextDagFields()
+      const modelPrompt =
+        options?.modelPrompt !== undefined && options.modelPrompt !== prompt
+          ? options.modelPrompt
+          : undefined
       enqueueRecord(
         {
           type: "user_prompt",
@@ -1172,6 +1178,7 @@ function makeTranscriptWriter(
           turn,
           ...(turnId !== undefined ? { turnId } : {}),
           prompt,
+          ...(modelPrompt !== undefined ? { modelPrompt } : {}),
           ...(options?.steered === true ? { steered: true } : {}),
           ...(options?.round !== undefined ? { round: options.round } : {})
         },
@@ -1655,6 +1662,7 @@ const ParsedTranscriptLineSchema = Schema.fromJsonString(
       ts: Schema.optionalKey(Schema.String),
       turn: Schema.Number,
       prompt: Schema.String,
+      modelPrompt: Schema.optionalKey(Schema.String),
       steered: Schema.optionalKey(Schema.Boolean),
       round: Schema.optionalKey(Schema.Number)
     }),
@@ -2380,10 +2388,11 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
         !prevTail.content.startsWith("<bash-input>") &&
         !rec.prompt.startsWith("<bash-input>")
       if (rec.turn > lastSeenTurn) lastSeenTurn = rec.turn
+      const modelContent = rec.modelPrompt ?? rec.prompt
       if (supersedesUncommittedPrompt) {
-        history[history.length - 1] = { role: "user", content: rec.prompt }
+        history[history.length - 1] = { role: "user", content: modelContent }
       } else {
-        history.push({ role: "user", content: rec.prompt })
+        history.push({ role: "user", content: modelContent })
       }
       if (!isSteeredMidTurn || !turnMap.has(rec.turn)) {
         turnMap.set(rec.turn, {

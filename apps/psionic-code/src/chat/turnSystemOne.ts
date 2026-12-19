@@ -1048,15 +1048,19 @@ export function initializeTurnContext(
     readonly turnNumber: number
     readonly turnId: TurnId
     readonly userPrompt: string
+    readonly rawUserPromptForTranscript?: string | undefined
+    readonly preTurnSkillBlocks?: ReadonlyArray<string> | undefined
     readonly options: StreamTurnOptions
   }
 ): InitializedTurnContext {
   const { turnNumber, turnId, userPrompt, options } = input
+  const rawPromptForTranscript = input.rawUserPromptForTranscript ?? userPrompt
   host.setActiveTurnId(turnId)
   host.setActiveTurnFetchImpl(options.fetchImpl)
   host.persistSessionTitleIfNeeded()
   host.decisionStore.setTurnNumber(turnNumber)
   const transcript = host.getTranscript()
+
   const preTurnTranscriptHeadUuid = transcript?.getLastUuid?.() ?? null
   if (host.depth === 0) {
     host.turnSnapshots.beginTurn({
@@ -1065,19 +1069,15 @@ export function initializeTurnContext(
       historyBefore: [...host.getHistory()],
       turnsBefore: host.getTurns(),
       transcriptHeadUuid: preTurnTranscriptHeadUuid,
-      promptPreview: userPrompt,
+      promptPreview: rawPromptForTranscript,
       fileStateCacheBefore: host.fileStateCache.clone()
     })
-  }
-  transcript?.recordUserPrompt(turnNumber, userPrompt, turnId)
-  if (host.depth === 0) {
-    host.turnSnapshots.setUserPromptUuid(turnNumber, transcript?.getLastUuid?.())
   }
   const expanded = expandPromptFileMentions(userPrompt, host.getCwd())
   const memoryPrefetch: MemoryPrefetchHandle | undefined =
     host.depth === 0 && host.memoryStore.enabled
       ? prefetchRelevantMemories({
-          query: userPrompt,
+          query: rawPromptForTranscript,
           memoryStore: host.memoryStore,
           signal: options.signal
         })
@@ -1117,16 +1117,31 @@ export function initializeTurnContext(
     if (!store || !store.hasUnrenderedPinnedUpdate()) return ""
     return store.formatBlock() ?? ""
   })()
+  const skillCatalogBlock =
+    host.depth === 0 && host.hasSkillToolSurface() ? host.collectSkillCatalogTurnBlock() : ""
   const preTurnBlocks = [
     preTurnNotificationBlock,
     preTurnAsyncHookBlock,
     turnAttachmentBlock,
-    pinnedNotesPreTurnBlock
+    pinnedNotesPreTurnBlock,
+    skillCatalogBlock,
+    ...(input.preTurnSkillBlocks ?? [])
   ].filter((b) => b.length > 0)
   const initialUserPromptForModel =
     preTurnBlocks.length > 0
       ? `${preTurnBlocks.join("\n\n")}\n\n${expanded.promptForModel}`
       : expanded.promptForModel
+  transcript?.recordUserPrompt(
+    turnNumber,
+    rawPromptForTranscript,
+    turnId,
+    initialUserPromptForModel !== rawPromptForTranscript
+      ? { modelPrompt: initialUserPromptForModel }
+      : undefined
+  )
+  if (host.depth === 0) {
+    host.turnSnapshots.setUserPromptUuid(turnNumber, transcript?.getLastUuid?.())
+  }
 
   const initialUserMsg: ChatMessage =
     options.images && options.images.length > 0
@@ -1304,6 +1319,8 @@ export interface SessionTurnLoopTarget {
   getLastTurnBriefing(): ReturnType<TurnLoopHost["getLastTurnBriefing"]>
   getPinnedGotchas(): ReturnType<TurnLoopHost["getPinnedGotchas"]>
   getSkills(): ReturnType<TurnLoopHost["getSkills"]>
+  isWorkspaceTrusted(): boolean
+  getTrustedSkills(): ReturnType<TurnLoopHost["getTrustedSkills"]>
   getResolvedSystemPrompt(): string
   getEffectiveContextWindowTokens(): number
   getRetryOptionsForEndpoint: TurnLoopHost["getRetryOptionsForEndpoint"]
@@ -1352,6 +1369,8 @@ type PublicTurnLoopHostKeys =
   | "getLastTurnBriefing"
   | "getPinnedGotchas"
   | "getSkills"
+  | "isWorkspaceTrusted"
+  | "getTrustedSkills"
   | "getSystemPrompt"
   | "getEffectiveContextWindowTokens"
   | "getRetryOptionsForEndpoint"
@@ -1403,6 +1422,8 @@ export function buildSessionTurnLoopHost(
     getLastTurnBriefing: () => session.getLastTurnBriefing(),
     getPinnedGotchas: () => session.getPinnedGotchas(),
     getSkills: () => session.getSkills(),
+    isWorkspaceTrusted: () => session.isWorkspaceTrusted(),
+    getTrustedSkills: () => session.getTrustedSkills(),
     getSystemPrompt: () => session.getResolvedSystemPrompt(),
     getEffectiveContextWindowTokens: () => session.getEffectiveContextWindowTokens(),
     getRetryOptionsForEndpoint: (ep) => session.getRetryOptionsForEndpoint(ep),

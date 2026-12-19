@@ -17,19 +17,10 @@ export default defineConfig({
   resolve: {
     alias: {
       "#capabilities/cloud": path.join(here, "apps/psionic-code/src/capabilities/cloud.disabled.ts"),
-      "#capabilities/delegates": path.join(
-        here,
-        "apps/psionic-code/src/capabilities/delegates.disabled.ts"
-      ),
+      "#capabilities/delegates": path.join(here, "apps/psionic-code/src/capabilities/delegates.disabled.ts"),
       "#capabilities/tbench": path.join(here, "apps/psionic-code/src/capabilities/tbench.disabled.ts"),
-      "#capabilities/tbench-ui": path.join(
-        here,
-        "apps/psionic-code/src/capabilities/tbenchUi.disabled.ts"
-      ),
-      "#capabilities/trace-seller": path.join(
-        here,
-        "apps/psionic-code/src/capabilities/traceSeller.disabled.ts"
-      )
+      "#capabilities/tbench-ui": path.join(here, "apps/psionic-code/src/capabilities/tbenchUi.disabled.ts"),
+      "#capabilities/trace-seller": path.join(here, "apps/psionic-code/src/capabilities/traceSeller.disabled.ts")
     }
   },
   define: {

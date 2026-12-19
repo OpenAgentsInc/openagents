@@ -102,13 +102,32 @@ import {
   revokeWorkspaceTrust as revokeWorkspaceTrustStore,
   trustWorkspace as trustWorkspaceStore
 } from "../runtime/trust.ts"
+import type { SkillsWatcher } from "@openagentsinc/agent/skills/index.ts"
 import {
   buildDynamicSlashDescriptors,
   type DiscoveredCustomCommand,
   type DiscoveredSkillEntry,
   type InvokedSkillRecord,
-  type SkillHotReloadWatcher
+  type InvokedSkillSource
 } from "../skills/discovery.ts"
+import {
+  appendBoundedSkillInvocationEvent,
+  buildSkillInvocationTelemetryEvent,
+  createSkillCatalogSessionTracker,
+  discoverCascadeAwareSessionSkills,
+  evaluateRequiredSkillsGate,
+  mapInvokedSourceToTelemetryTrigger,
+  recordImplicitToolSkillInvocations,
+  registerTrustedSkillIfEligible,
+  runTurnSkillsPreFlight,
+  syncSkillCatalogTrackerWithHistory,
+  type CatalogDeltaResult,
+  type SkillCatalogSessionTracker,
+  type SkillInvocationTelemetryEvent,
+  type SkillInvocationTrigger,
+  type SkillMcpOnboardingResult,
+  type TrustedSkillProvenance
+} from "./turnSkillsPipeline.ts"
 import type { ContainerTacticProfile } from "../systemone/containerTactics.ts"
 import type { ComponentTraceSpan, PolicyManifest } from "../systemone/manifest.ts"
 import type { TaskRouteDecision } from "../systemone/router.ts"
@@ -378,7 +397,8 @@ export class ChatSession {
   private readonly traceSellerHost: SessionTraceSellerHost | undefined
   private readonly taskDagStore: TaskDagStore
   private readonly syntheticOutputTool: SyntheticOutputWorkspaceTool | undefined
-  private skillHotReloadWatcher: SkillHotReloadWatcher | undefined
+  private skillsWatcher: SkillsWatcher | undefined
+  private readonly adminSkillsDir: string | null | undefined
   private readonly enableLocalLlmMemory: boolean
   private readonly localLlmMemoryCaller: LocalLlmMemoryCaller | undefined
   private legacyMemoryEntries: ReadonlyArray<LegacyMemoryEntry> = []
@@ -457,6 +477,13 @@ export class ChatSession {
   private outputStyles: ReadonlyArray<OutputStyleDefinition>
   private activeOutputStyleName: string
   private skills: ReadonlyArray<DiscoveredSkillEntry>
+  private allDiscoveredSkills: ReadonlyArray<DiscoveredSkillEntry>
+  private readonly skillCatalogTracker: SkillCatalogSessionTracker
+  private lastSkillCatalogDelta: CatalogDeltaResult | undefined
+  private readonly trustedSkillsByDir = new Map<string, TrustedSkillProvenance>()
+  private readonly skillInvocationEvents: Array<SkillInvocationTelemetryEvent> = []
+  private readonly pendingSlashSkills = new Map<string, DiscoveredSkillEntry>()
+  private lastSkillMcpOnboarding: SkillMcpOnboardingResult | undefined
   private customCommands: ReadonlyArray<DiscoveredCustomCommand>
   private commandRegistry: CommandRegistry
   private readonly invokedSkills = new Map<string, InvokedSkillRecord>()
@@ -582,6 +609,8 @@ export class ChatSession {
     })
     this.depth = stores.depth
     this.homeDir = stores.homeDir
+    this.adminSkillsDir = sessionOptions?.adminSkillsDir
+    this.skillCatalogTracker = createSkillCatalogSessionTracker({ homeDir: this.homeDir })
     this.workspaceSessionId = stores.workspaceSessionId
     this.spillSessionId = stores.spillSessionId
     this.agentId = stores.agentId
@@ -879,6 +908,7 @@ export class ChatSession {
       systemPrompt,
       workspaceTrusted: this.workspaceTrusted,
       bareIsolation,
+      cascade: this.settingsCascade,
       cascadedSettings,
       sessionOptions,
       memoryStore: this.memoryStore,
@@ -896,14 +926,8 @@ export class ChatSession {
       enterprisePolicy: this.enterprisePolicy,
       permissionModeFloor: this.permissionModeFloor,
       hooks: this.hooks,
-      onSkillsReloaded: (nextSkills) => {
-        this.skills = nextSkills
-        this.commandRegistry = new CommandRegistry({
-          customCommands: this.customCommands,
-          skills: this.skills,
-          modalHandlers: this.commandRegistry.getModalHandlersSnapshot()
-        })
-        this.rebuildTools()
+      onSkillsWatcherChanged: () => {
+        this.reloadSkills()
       }
     })
     this.workspaceInstructions = startupArtifacts.workspaceInstructions
@@ -911,7 +935,8 @@ export class ChatSession {
     this.memoryPromptSectionSnapshot = startupArtifacts.memoryPromptSectionSnapshot
     this.legacyMemoryEntries = startupArtifacts.legacyMemoryEntries
     this.skills = startupArtifacts.skills
-    this.skillHotReloadWatcher = startupArtifacts.skillHotReloadWatcher
+    this.allDiscoveredSkills = startupArtifacts.allDiscoveredSkills
+    this.skillsWatcher = startupArtifacts.skillsWatcher
     this.customCommands = startupArtifacts.customCommands
     this.customAgentProfiles = startupArtifacts.customAgentProfiles
     this.outputStyles = startupArtifacts.outputStyles
@@ -928,8 +953,14 @@ export class ChatSession {
     }
     this.commandRegistry = new CommandRegistry({
       customCommands: this.customCommands,
-      skills: this.skills
+      skills: this.allDiscoveredSkills
     })
+    if (this.history.length > 0) {
+      syncSkillCatalogTrackerWithHistory(this.skillCatalogTracker, this.skills, this.history, {
+        homeDir: this.homeDir,
+        turnIndex: this.turns
+      })
+    }
     this.allowAutoSkillTool = shouldAllowAutoSkillTool(resolvedTools, {
       allowedTools: sessionOptions?.allowedToolsPolicy,
       disallowedTools: sessionOptions?.disallowedToolsPolicy
@@ -1133,6 +1164,9 @@ export class ChatSession {
         this.lastObservedContextTokens = undefined
         this.lastObservedContextChars = 0
       },
+      resetSkillCatalogOnCompaction: () => {
+        this.skillCatalogTracker.resetOnCompaction()
+      },
       decisionStore: this.decisionStore,
       hooks: this.hooks
     })
@@ -1212,6 +1246,103 @@ export class ChatSession {
       recordCachedFileContent: (filePath, content) => this.recordCachedFileContent(filePath, content),
       activateMatchingPathSkills: (targetFilePath, toolCwd) =>
         this.activateMatchingPathSkills(targetFilePath, toolCwd),
+      hasSkillToolSurface: () =>
+        this.depth === 0 &&
+        this.explicitSystemPrompt === undefined &&
+        !this.settingsCascade.bareIsolation.enabled &&
+        this.allAssembledTools.some((t) => t.name === "skill"),
+      collectSkillCatalogTurnBlock: () => {
+        const delta = this.skillCatalogTracker.nextTurn(this.skills, {
+          contextWindowTokens: this.getEffectiveContextWindowTokens(),
+          maxContextTokens: this.settingsCascade.settings.skills?.maxContextTokens,
+          homeDir: this.homeDir
+        })
+        this.lastSkillCatalogDelta = delta
+        return delta.text
+      },
+      runSkillsTurnPreFlight: ({ userPrompt: promptText, options: turnOpts }) =>
+        runTurnSkillsPreFlight({
+          userPrompt: promptText,
+          structuredMentions: turnOpts.structuredMentions,
+          sessionId: this.getSessionId(),
+          cwd: this.cwd,
+          homeDir: this.homeDir,
+          trustedWorkspace: this.workspaceTrusted,
+          enabledSkills: this.skills,
+          cascade: this.settingsCascade,
+          enterprisePolicy: this.enterprisePolicy,
+          mcpManager: this.mcpManager,
+          askUserQuestionHandler: this.askUserQuestionHandler,
+          drainPendingSlashSkills: () => {
+            const drained = [...this.pendingSlashSkills.values()]
+            this.pendingSlashSkills.clear()
+            return drained
+          },
+          syncMcpWorkspaceTools: () => {
+            if (this.mcpManager) {
+              this.setDynamicTools(this.mcpManager.getWorkspaceTools())
+            }
+            this.rebuildTools()
+          },
+          setLastSkillMcpOnboarding: (res) => {
+            this.lastSkillMcpOnboarding = res
+          },
+          recordInvokedSkill: (skill, content, source, matchedPath, meta) =>
+            this.recordInvokedSkill(skill, content, source, matchedPath, meta),
+          canRunForkedSkill: () => this.subagentTool !== undefined,
+          runForkedSkillMention: (skill, args) =>
+            runForkedSkillForSession({
+              skillName: skill.name,
+              args,
+              skills: this.skills,
+              subagentTool: this.subagentTool,
+              cwd: this.cwd,
+              sessionId: this.getSessionId(),
+              agentId: this.agentId,
+              endpoint: this.endpoint,
+              mode: this.mode,
+              homeDir: this.homeDir,
+              additionalDirs: this.additionalDirs,
+              maxOutputBytes: this.maxOutputBytes,
+              watchdog: this.getOrCreateShellOutputWatchdog(),
+              fileStateCache: this.fileStateCache,
+              scrubEnv: this.scrubEnvEnabled,
+              envAllowlist: this.envAllowlist,
+              trustedWorkspace: this.workspaceTrusted,
+              invocationSource: "mention",
+              recordInvokedSkill: (s, body, src) => this.recordInvokedSkill(s, body, src),
+              options: {
+                signal: turnOpts.signal,
+                fetchImpl: turnOpts.fetchImpl,
+                onApprovalRequest: turnOpts.onApprovalRequest
+              }
+            })
+        }),
+      recordImplicitSkillToolAccess: (accessInput) => {
+        recordImplicitToolSkillInvocations({
+          ...accessInput,
+          homeDir: this.homeDir,
+          adminSkillsDir: this.adminSkillsDir,
+          sessionCwd: this.cwd,
+          enabledSkills: this.skills,
+          invokedSkills: this.invokedSkills,
+          trustedSkillsByDir: this.trustedSkillsByDir,
+          skillInvocationEvents: this.skillInvocationEvents,
+          recordOtelSkillEvent: (evt) => {
+            this.otelExporter.recordMetric({
+              name: "psionic_code.skill.invocation",
+              value: 1,
+              attributes: {
+                skill: evt.name,
+                scope: evt.scope,
+                source: evt.source,
+                invocationKind: evt.invocationKind,
+                trigger: evt.trigger
+              }
+            })
+          }
+        })
+      },
       recordToolCallResultMeta: (toolCallId, meta) => this.recordToolCallResultMeta(toolCallId, meta),
       runContainerHybridDiagnosis: (input) =>
         runSessionContainerHybridDiagnosis(
@@ -1250,7 +1381,7 @@ export class ChatSession {
     this.hookRunner.setAgentTools(this.baseTools)
     const skillTool = buildSessionSkillTool({
       allowAutoSkillTool: this.allowAutoSkillTool,
-      getSkills: () => this.skills,
+      getSkills: () => this.allDiscoveredSkills,
       onSkillInvoked: (skill, body, source) => this.recordInvokedSkill(skill, body, source),
       executeForkedSkill: (input) => executeForkedSkillInputForSession(this.subagentTool, input)
     })
@@ -1488,6 +1619,8 @@ export class ChatSession {
     return this.workspaceCorpus.dispose()
   }
   async disposeTasks(): Promise<void> {
+    this.disposeSettingsWatcher()
+    this.disposeSkillHotReloadWatcher()
     await this.workspaceCorpus.dispose()
     await this.traceSellerHost?.dispose()
     await this.taskRuntime.dispose()
@@ -1522,9 +1655,9 @@ export class ChatSession {
   }
   close(): void { this.disposeLsp() }
   disposeSkillHotReloadWatcher(): void {
-    if (this.skillHotReloadWatcher) {
-      this.skillHotReloadWatcher.dispose()
-      this.skillHotReloadWatcher = undefined
+    if (this.skillsWatcher) {
+      this.skillsWatcher.dispose()
+      this.skillsWatcher = undefined
     }
   }
   getTaskDagStore(): TaskDagStore { return this.taskDagStore }
@@ -1600,6 +1733,10 @@ export class ChatSession {
     if (s.envAllowlist !== undefined) this.envAllowlist = s.envAllowlist
     if (s.allowAllEnvVars === true || s.scrubSubprocessEnv === false) this.scrubEnvEnabled = false
     else if (s.scrubSubprocessEnv === true) this.scrubEnvEnabled = true
+    this.skillsWatcher?.setExtraRoots(s.skills?.extraDirs ?? [], { emit: false })
+    if (!this.settingsCascade.bareIsolation.enabled) {
+      this.reloadSkills()
+    }
   }
 
   reloadSettingsCascade(): SettingsCascadeResult {
@@ -1756,21 +1893,94 @@ export class ChatSession {
   }
 
   getSkills(): ReadonlyArray<DiscoveredSkillEntry> { return this.skills }
+  getAllDiscoveredSkills(): ReadonlyArray<DiscoveredSkillEntry> { return this.allDiscoveredSkills }
+  reloadSkills(): ReadonlyArray<DiscoveredSkillEntry> {
+    if (this.settingsCascade.bareIsolation.enabled) return this.skills
+    const discovered = discoverCascadeAwareSessionSkills({
+      cwd: this.cwd,
+      homeDir: this.homeDir,
+      adminSkillsDir: this.adminSkillsDir,
+      cascade: this.settingsCascade
+    })
+    this.allDiscoveredSkills = discovered.allDiscoveredSkills
+    this.skills = discovered.enabledSkills
+    this.commandRegistry.setSkills(this.allDiscoveredSkills)
+    this.rebuildTools()
+    return this.skills
+  }
   getInvokedSkills(): ReadonlyArray<InvokedSkillRecord> { return [...this.invokedSkills.values()] }
+  getTrustedSkills(): ReadonlyArray<TrustedSkillProvenance> {
+    return [...this.trustedSkillsByDir.values()]
+  }
+  getSkillInvocationEvents(): ReadonlyArray<SkillInvocationTelemetryEvent> {
+    return [...this.skillInvocationEvents]
+  }
+  getLastSkillCatalogDelta(): CatalogDeltaResult | undefined {
+    return this.lastSkillCatalogDelta
+  }
+  getLastSkillMcpOnboarding(): SkillMcpOnboardingResult | undefined {
+    return this.lastSkillMcpOnboarding
+  }
   getActivatedPathSkills(): ReadonlyArray<string> { return [...this.activatedPathSkills] }
   recordInvokedSkill(
     skill: DiscoveredSkillEntry,
     content: string,
-    source: "tool" | "slash" | "paths",
-    matchedPath?: string
+    source: InvokedSkillSource,
+    matchedPath?: string,
+    meta?: {
+      readonly invocationKind?: "explicit" | "implicit" | undefined
+      readonly trigger?: SkillInvocationTrigger | undefined
+    }
   ): void {
-    this.invokedSkills.set(skill.name.toLowerCase(), {
-      name: skill.name,
-      skillPath: skill.skillPath,
-      content,
-      source,
-      ...(matchedPath !== undefined ? { matchedPath } : {}),
-      invokedAt: Date.now()
+    const resolvedKind: "explicit" | "implicit" =
+      meta?.invocationKind ??
+      (source === "paths" || source === "implicit" ? "implicit" : "explicit")
+    const key = skill.name.toLowerCase()
+    const existing = this.invokedSkills.get(key)
+    if (
+      resolvedKind === "implicit" &&
+      existing &&
+      (existing.invocationKind === "explicit" ||
+        existing.source === "tool" ||
+        existing.source === "slash" ||
+        existing.source === "mention")
+    ) {
+      // Never downgrade an already-explicit skill invocation record to implicit
+    } else {
+      this.invokedSkills.set(key, {
+        name: skill.name,
+        skillPath: skill.skillPath,
+        content,
+        source,
+        invocationKind: resolvedKind,
+        ...(matchedPath !== undefined ? { matchedPath } : {}),
+        invokedAt: Date.now()
+      })
+    }
+    if (source === "slash") {
+      this.pendingSlashSkills.set(key, skill)
+    }
+    registerTrustedSkillIfEligible(this.trustedSkillsByDir, skill, {
+      homeDir: this.homeDir,
+      cwd: this.cwd,
+      adminSkillsDir: this.adminSkillsDir
+    })
+    const telemetryEvt = buildSkillInvocationTelemetryEvent({
+      skill,
+      invocationKind: resolvedKind,
+      trigger: meta?.trigger ?? mapInvokedSourceToTelemetryTrigger(source)
+    })
+    appendBoundedSkillInvocationEvent(this.skillInvocationEvents, telemetryEvt)
+    this.otelExporter.recordMetric({
+      name: "psionic_code.skill.invocation",
+      value: 1,
+      attributes: {
+        skill: telemetryEvt.name,
+        scope: telemetryEvt.scope,
+        source: telemetryEvt.source,
+        invocationKind: telemetryEvt.invocationKind,
+        trigger: telemetryEvt.trigger
+      }
     })
   }
 
@@ -1820,6 +2030,7 @@ export class ChatSession {
       fileStateCache: this.fileStateCache,
       scrubEnv: this.scrubEnvEnabled,
       envAllowlist: this.envAllowlist,
+      trustedWorkspace: this.workspaceTrusted,
       recordInvokedSkill: (skill, body, source) => this.recordInvokedSkill(skill, body, source),
       options
     })
@@ -1953,7 +2164,8 @@ export class ChatSession {
       sessionBashCwd: this.sessionBashCwd,
       additionalDirs: this.additionalDirs,
       containerBinding: this.containerBinding,
-      permissionRules: this.getPermissionRules()
+      permissionRules: this.getPermissionRules(),
+      trustedSkills: this.getTrustedSkills()
     })
   }
 
@@ -2230,6 +2442,12 @@ export class ChatSession {
     this.toolCallResultMeta.clear()
     this.invokedSkills.clear()
     this.activatedPathSkills.clear()
+    this.trustedSkillsByDir.clear()
+    this.skillInvocationEvents.length = 0
+    this.pendingSlashSkills.clear()
+    this.lastSkillCatalogDelta = undefined
+    this.lastSkillMcpOnboarding = undefined
+    this.skillCatalogTracker.resetOnCompaction()
     this.workspaceContext.clearSession(this.workspaceSessionId)
     void this.workspaceCorpus.clearAndRemove()
     this.speculativeCompaction.clearSession(this.workspaceSessionId)
@@ -2436,6 +2654,10 @@ export class ChatSession {
     if (res.ok && res.rewoundTurns > 0 && (mode === "both" || mode === "conversation-only")) {
       this.syncMicroCompactStateWithHistory()
       this.rebuildNestedInstructionTracker(this.history)
+      syncSkillCatalogTrackerWithHistory(this.skillCatalogTracker, this.skills, this.history, {
+        homeDir: this.homeDir,
+        turnIndex: this.turns
+      })
     }
     return res
   }
@@ -2469,6 +2691,10 @@ export class ChatSession {
     this.contextNotesStore.restore(loaded.contextNotes)
     this.rebuildNestedInstructionTracker(this.history)
     this.turns = restored.turns
+    syncSkillCatalogTrackerWithHistory(this.skillCatalogTracker, this.skills, this.history, {
+      homeDir: this.homeDir,
+      turnIndex: this.turns
+    })
     this.totalInputTokens = restored.totalInputTokens
     this.totalOutputTokens = restored.totalOutputTokens
     this.fileStateCache.clear()
@@ -2574,6 +2800,21 @@ export class ChatSession {
           new ChatProviderError({
             message: policyEval.violations[0]?.message ?? "Turn blocked by enterprise managed policy.",
             provider: this.endpoint.provider
+          })
+        )
+      }
+    }
+    if (this.depth === 0 && !this.settingsCascade.bareIsolation.enabled) {
+      const requiredPreflight = evaluateRequiredSkillsGate(
+        this.settingsCascade,
+        this.allDiscoveredSkills
+      )
+      if (!requiredPreflight.ok) {
+        return Stream.fail(
+          new ChatProviderError({
+            message: requiredPreflight.message,
+            provider: this.endpoint.provider,
+            code: "required_skills_missing"
           })
         )
       }

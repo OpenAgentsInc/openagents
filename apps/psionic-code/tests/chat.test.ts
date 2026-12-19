@@ -278,10 +278,11 @@ describe("Layer 2 — ChatSession Streaming & Slash Commands", () => {
     )
 
     expect(events.map((e) => e._tag)).toEqual(["Delta", "Delta", "Done"])
-    expect(session.getHistory()).toEqual([
-      { role: "user", content: "hi" },
-      { role: "assistant", content: "Hello Psionic!" }
-    ])
+    expect(session.getHistory()).toHaveLength(2)
+    expect(session.getHistory()[0]?.role).toBe("user")
+    expect(session.getHistory()[0]?.content).toContain("## Available skills")
+    expect(session.getHistory()[0]?.content.endsWith("\n\nhi")).toBe(true)
+    expect(session.getHistory()[1]).toEqual({ role: "assistant", content: "Hello Psionic!" })
     expect(session.getStats()).toEqual({
       turns: 1,
       totalInputTokens: 12,

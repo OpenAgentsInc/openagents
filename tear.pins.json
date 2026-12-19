@@ -38,6 +38,24 @@
       "out": "apps/psionic-code/tests/tear/compaction-shake.dst.ts"
     },
     {
+      "id": "psionic-prompt-cache-compact-verbose-read-sync",
+      "kind": "property",
+      "file": "apps/psionic-code/tests/tear/prompt-cache-stability.tear.ts",
+      "token": "tpbt1_VFBCVAEBlPcXRC6UARcEAAAMAAAAAAAEDQAAAAAACRAAAAAAAAQMAAAAAIXekqI",
+      "test": "psionic-prompt-cache-stability",
+      "title": "psionic-prompt-cache-compact-verbose-read-sync",
+      "out": "apps/psionic-code/tests/tear/prompt-cache-stability-compact.dst.ts"
+    },
+    {
+      "id": "psionic-prompt-cache-fork-verbose-read-sync",
+      "kind": "property",
+      "file": "apps/psionic-code/tests/tear/prompt-cache-stability.tear.ts",
+      "token": "tpbt1_VFBCVAEB_WghzCamcPsGAAQMAAAAAAAADQAAAAAAChAAAAAAAAoZAAAAAAAMIQAAAAAAGyMAAAAANYxFAw",
+      "test": "psionic-prompt-cache-stability",
+      "title": "psionic-prompt-cache-fork-verbose-read-sync",
+      "out": "apps/psionic-code/tests/tear/prompt-cache-stability.dst.ts"
+    },
+    {
       "id": "shared-sqlite-and-doc-storage-gates-pass-vfbcva",
       "kind": "property",
       "file": "packages/shared/tests/sqliteStorageGate.tear.ts",

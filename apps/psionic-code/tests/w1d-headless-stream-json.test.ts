@@ -621,7 +621,10 @@ describe("Wave 1D (R2-06) — Bidirectional --input-format=stream-json NDJSON re
     expect(exitCode).toBe(0)
     expect(approvalRound).toBe(2)
     expect(seenModels.every((m) => m === "local/pq4a-v2")).toBe(true)
-    expect(seenPrompts).toEqual(["WRITE_NOTES", "SLOW_STREAM", "WRITE_BLOCKED"])
+    expect(seenPrompts).toHaveLength(3)
+    expect(seenPrompts[0]).toContain("## Available skills")
+    expect(seenPrompts[0]?.endsWith("\n\nWRITE_NOTES")).toBe(true)
+    expect(seenPrompts.slice(1)).toEqual(["SLOW_STREAM", "WRITE_BLOCKED"])
 
     const allEvents = parseNdjsonEvents(emittedChunks.join(""))
     expect(allEvents.every((e) => e.schemaVersion === HEADLESS_SCHEMA_VERSION)).toBe(true)

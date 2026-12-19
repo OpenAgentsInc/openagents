@@ -255,19 +255,36 @@ export function runMultiStepTurn(
               const turnNumber = host.getTurns() + 1
               const turnId = formatTurnId(sessionId, turnNumber)
               slot.setTurnId(turnId)
+              const skillsPreFlight = yield* host.runSkillsTurnPreFlight({
+                userPrompt,
+                options: effectiveOptions
+              })
+              if (skillsPreFlight.cancelled) {
+                return Stream.fail(
+                  new ChatProviderError({
+                    message:
+                      skillsPreFlight.cancelMessage ??
+                      "Turn cancelled during skill MCP dependency onboarding.",
+                    provider: host.getEndpoint().provider,
+                    code: "skill_mcp_onboarding_cancelled"
+                  })
+                )
+              }
               const { expanded, memoryPrefetch, turnMessages, newHistoryEntries } =
                 yield* contextBuilder
                   .prepareTurnContext({
                     sessionId,
                     turnId,
                     turnNumber,
-                    userPrompt,
+                    userPrompt: skillsPreFlight.effectiveUserPrompt,
                     build: () =>
                       Effect.sync(() =>
                         initializeTurnContext(host, {
                           turnNumber,
                           turnId,
-                          userPrompt,
+                          userPrompt: skillsPreFlight.effectiveUserPrompt,
+                          rawUserPromptForTranscript: userPrompt,
+                          preTurnSkillBlocks: skillsPreFlight.preTurnSkillBlocks,
                           options: effectiveOptions
                         })
                       )
@@ -840,6 +857,7 @@ export function runMultiStepTurn(
               decisionStore,
               onApprovalRequest: effectiveOptions.onApprovalRequest,
               mailboxApprovalConfig: host.mailboxApprovalConfig,
+              getTrustedSkills: host.getTrustedSkills,
               evaluateToolPermission: host.evaluateToolPermission,
               setPermissionMode: host.setPermissionMode,
               addPermissionRule: host.addPermissionRule,
@@ -855,6 +873,7 @@ export function runMultiStepTurn(
             markTodoUpdated: () => host.setTodoUpdatedSinceLastTurn(true),
             recordCachedFileContent: host.recordCachedFileContent,
             activateMatchingPathSkills: host.activateMatchingPathSkills,
+            recordImplicitSkillToolAccess: host.recordImplicitSkillToolAccess,
             recordToolCallResultMeta: host.recordToolCallResultMeta
           })
       })
@@ -2210,21 +2229,24 @@ export function runMultiStepTurn(
         }
       }
 
+      const leadingNotices: Array<ChatTurnEvent> = []
       const pendingModelSwitchNotice = host.consumeModelSwitchRecalibrationNotice?.()
       if (pendingModelSwitchNotice) {
-        return Stream.concat(
-          Stream.make(
-            ChatTurnEvent.cases.SystemOneNotice.make({
-              component: "model_switch_shake",
-              summary: pendingModelSwitchNotice,
-              latencyMs: 0,
-              fallback: false
-            })
-          ),
-          turnStream
+        leadingNotices.push(
+          ChatTurnEvent.cases.SystemOneNotice.make({
+            component: "model_switch_shake",
+            summary: pendingModelSwitchNotice,
+            latencyMs: 0,
+            fallback: false
+          })
         )
       }
-      return turnStream
+      if (skillsPreFlight.notices.length > 0) {
+        leadingNotices.push(...skillsPreFlight.notices)
+      }
+      return leadingNotices.length > 0
+        ? Stream.concat(Stream.fromIterable(leadingNotices), turnStream)
+        : turnStream
     })
   )
 

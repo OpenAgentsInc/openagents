@@ -456,6 +456,24 @@ export class SkillCatalogSessionTracker {
     this.#snapshot = undefined
     this.#postCompactionPending = true
   }
+
+  /**
+   * Synchronize stored snapshot with already-restored conversation history
+   * (e.g. `initialHistory`, `restoreLoadedSession`, or partial `rewind`) so
+   * unchanged follow-up turns remain 0-byte silent while subsequent edits emit deltas.
+   */
+  syncSnapshot(
+    skills: ReadonlyArray<CatalogSkillInput>,
+    options: { readonly homeDir?: string | undefined; readonly turnIndex?: number | undefined } = {}
+  ): CatalogSnapshot {
+    const snap = createCatalogSnapshot(skills, {
+      homeDir: options.homeDir ?? this.#defaultOptions.homeDir,
+      turnIndex: options.turnIndex ?? (this.#snapshot ? this.#snapshot.turnIndex : 1)
+    })
+    this.#snapshot = snap
+    this.#postCompactionPending = false
+    return snap
+  }
 }
 
 export function createSkillCatalogSessionTracker(

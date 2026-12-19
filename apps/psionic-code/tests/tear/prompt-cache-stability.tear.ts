@@ -928,7 +928,15 @@ class PromptCacheHarness {
         tracked.nestedRuleInHistory = tracked.session
           .getHistory()
           .some((m) => m.content.includes(this.nestedAgentsRule))
-        tracked.verboseReadCount = 0
+        tracked.verboseReadCount = tracked.session
+          .getHistory()
+          .filter(
+            (m) =>
+              m.role === "tool" &&
+              m.toolName === "read" &&
+              !m.content.includes(MICROCOMPACT_OPEN_TAG) &&
+              m.content.length >= 1_200
+          ).length
         tracked.nonSystemLenByTurn.clear()
         tracked.nonSystemLenByTurn.set(
           tracked.session.getStats().turns,
@@ -1016,7 +1024,15 @@ class PromptCacheHarness {
           restarted: false,
           hasUnsyncedOverlay: false,
           idleTtlArmed: false,
-          verboseReadCount: 0
+          verboseReadCount: childSession
+            .getHistory()
+            .filter(
+              (m) =>
+                m.role === "tool" &&
+                m.toolName === "read" &&
+                !m.content.includes(MICROCOMPACT_OPEN_TAG) &&
+                m.content.length >= 1_200
+            ).length
         }
         this.sessions.push(childTracked)
         break
@@ -1131,6 +1147,15 @@ class PromptCacheHarness {
           tracked.lastCatalogSignature = "__restart_agents_changed__"
         }
         tracked.idleTtlArmed = false
+        tracked.verboseReadCount = freshSession
+          .getHistory()
+          .filter(
+            (m) =>
+              m.role === "tool" &&
+              m.toolName === "read" &&
+              !m.content.includes(MICROCOMPACT_OPEN_TAG) &&
+              m.content.length >= 1_200
+          ).length
         tracked.hasUnsyncedOverlay = false
         tracked.restarted = true
         break

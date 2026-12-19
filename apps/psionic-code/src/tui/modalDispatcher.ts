@@ -1604,6 +1604,7 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
             cascade.skillsLayers.length > 0 ? cascade.skillsLayers : cascade.settings.skills
           const discovered = mod.discoverSkillsForModal(cwd, {
             homeDir,
+            extraDirs: cascade.settings.skills?.extraDirs,
             settings: effectiveSettings
           })
           const seenNames = new Set(discovered.map((s) => s.name.toLowerCase()))

@@ -244,6 +244,12 @@ export interface ExecuteSingleToolCallDeps {
     targetFilePath: string,
     toolCwd: string
   ) => ReadonlyArray<{ readonly skill: DiscoveredSkillEntry; readonly block: string }>
+  readonly recordImplicitSkillToolAccess: (input: {
+    readonly toolName: string
+    readonly rawArgs: string
+    readonly parsedInput: Readonly<Record<string, unknown>>
+    readonly toolCwd: string
+  }) => void
   readonly recordToolCallResultMeta: (toolCallId: string, meta: RichToolCallResultMetadata) => void
 }
 
@@ -881,6 +887,15 @@ export function executeSingleToolCall(
     if (permTarget.effectiveName === "todowrite" && output.ok) {
       deps.markTodoUpdated()
       deps.turnAttachmentTracker.recordTodoUpdated()
+    }
+
+    if (output.ok) {
+      deps.recordImplicitSkillToolAccess({
+        toolName: permTarget.effectiveName,
+        rawArgs: executedEffectiveRawArgs,
+        parsedInput: executedEffectiveInput,
+        toolCwd: callToolContext.cwd
+      })
     }
 
     if (pendingTurnSnapshot && output.ok && output.mutated) {

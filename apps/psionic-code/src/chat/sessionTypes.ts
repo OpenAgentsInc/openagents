@@ -47,7 +47,14 @@ import {
 } from "../runtime/settingsCascade.ts"
 import { TaskRuntime } from "../runtime/taskRuntime.ts"
 import { isWorkspaceTrusted } from "../runtime/trust.ts"
-import type { DiscoveredCustomCommand, DiscoveredSkillEntry } from "../skills/discovery.ts"
+import type {
+  DiscoveredCustomCommand,
+  DiscoveredSkillEntry,
+  InvokedSkillSource
+} from "../skills/discovery.ts"
+import type { UserSkillMention } from "../skills/mentions.ts"
+import type { TrustedSkillProvenance } from "../permissions/trustedSkills.ts"
+import type { TurnSkillsPreFlightResult } from "./turnSkillsPipeline.ts"
 import type { ContainerTacticProfile } from "../systemone/containerTactics.ts"
 import type { PolicyManifest } from "../systemone/manifest.ts"
 import type { TaskRouteDecision } from "../systemone/router.ts"
@@ -947,6 +954,8 @@ export interface ChatSessionOptions {
   readonly inlineAgents?: Readonly<Record<string, unknown>> | undefined
   readonly jsonSchema?: JsonSchemaObject | undefined
   readonly watchSkills?: boolean | undefined
+  readonly skillsWatcherDebounceMs?: number | undefined
+  readonly adminSkillsDir?: string | null | undefined
   readonly enableLocalLlmMemory?: boolean | undefined
   readonly localLlmMemoryCaller?: LocalLlmMemoryCaller | undefined
   readonly taskDagDir?: string | undefined
@@ -968,6 +977,7 @@ export interface StreamTurnOptions {
   readonly turnBudgetMs?: number | undefined
   readonly commitPartialOnAbort?: boolean | undefined
   readonly liveSteering?: LiveSteeringQueue | LiveSteeringChannel | undefined
+  readonly structuredMentions?: ReadonlyArray<UserSkillMention> | undefined
 }
 
 export interface TurnLoopHost {
@@ -1100,6 +1110,20 @@ export interface TurnLoopHost {
     targetFilePath: string,
     toolCwd: string
   ) => ReadonlyArray<{ readonly skill: DiscoveredSkillEntry; readonly block: string }>
+  readonly isWorkspaceTrusted: () => boolean
+  readonly getTrustedSkills: () => ReadonlyArray<TrustedSkillProvenance>
+  readonly hasSkillToolSurface: () => boolean
+  readonly collectSkillCatalogTurnBlock: () => string
+  readonly runSkillsTurnPreFlight: (input: {
+    readonly userPrompt: string
+    readonly options: StreamTurnOptions
+  }) => Effect.Effect<TurnSkillsPreFlightResult>
+  readonly recordImplicitSkillToolAccess: (input: {
+    readonly toolName: string
+    readonly rawArgs: string
+    readonly parsedInput: Readonly<Record<string, unknown>>
+    readonly toolCwd: string
+  }) => void
   readonly recordToolCallResultMeta: (toolCallId: string, meta: RichToolCallResultMetadata) => void
   readonly contextNotesStore?: import("./contextNotes.ts").ContextNotesStore | undefined
   readonly consumeModelSwitchRecalibrationNotice?: (() => string | undefined) | undefined
@@ -1165,7 +1189,7 @@ export interface SessionCommandAdapterTarget {
   recordInvokedSkill(
     skill: DiscoveredSkillEntry,
     body: string,
-    source: "tool" | "slash" | "paths"
+    source: InvokedSkillSource
   ): void
   formatSavedSessionsList(homeDir?: string): string
   searchTranscript(query: string): string

@@ -33,17 +33,18 @@ import {
   type DecisionGateSettings
 } from "./decisionGate.ts"
 import {
-  evaluatePermission,
+  evaluateAgentToolPermission,
   formatApprovalFeedbackForModel,
-  isFileEditToolName,
   isMutatingToolName,
   normalizeToolApprovalDecision,
   persistPermissionRuleToSettings,
   toContractPermissionMode,
+  withTrustedSkillApprovalProvenance,
   type AgentPermissionMode,
   type PermissionDecision,
   type PermissionRule,
-  type StructuredToolApprovalHandler
+  type StructuredToolApprovalHandler,
+  type TrustedSkillProvenance
 } from "./permissions.ts"
 import type { ChatEndpoint, ExecutionMode } from "./provider.ts"
 import { AGENT_TOOL_NAME } from "./subagent.ts"
@@ -135,6 +136,7 @@ export interface AuthorizeToolTargetDeps {
   readonly decisionStore: DecisionAuditStore
   readonly onApprovalRequest: StructuredToolApprovalHandler | undefined
   readonly mailboxApprovalConfig: MailboxApprovalConfig | undefined
+  readonly getTrustedSkills?: (() => ReadonlyArray<TrustedSkillProvenance>) | undefined
   readonly evaluateToolPermission: (
     toolName: string,
     opts: {
@@ -958,14 +960,20 @@ export function authorizeToolTarget(
           parsedInput: currentInput
         }
       }
-      const rawDecision = yield* Effect.promise(() =>
-        approvalRequest({
+      const approvalPayload = withTrustedSkillApprovalProvenance(
+        {
           toolName: target.effectiveName,
           summary: currentSummary,
           rawArgs: currentRawArgs,
           reason: approvalReason
-        })
+        },
+        {
+          cwd: deps.cwd,
+          homeDir: deps.homeDir,
+          trustedSkills: deps.getTrustedSkills?.() ?? []
+        }
       )
+      const rawDecision = yield* Effect.promise(() => approvalRequest(approvalPayload))
       const decision = normalizeToolApprovalDecision(rawDecision)
       approvalFeedbackForModel = formatApprovalFeedbackForModel(decision, target.effectiveName)
 
@@ -1194,13 +1202,13 @@ export function evaluateSessionToolPermission(deps: {
   readonly additionalDirs: ReadonlyArray<string>
   readonly containerBinding: SessionContainerBinding | null
   readonly permissionRules: ReadonlyArray<PermissionRule>
+  readonly trustedSkills?: ReadonlyArray<TrustedSkillProvenance> | undefined
 }): PermissionDecision {
   const mode = toContractPermissionMode(deps.permissionMode)
-  const decision = evaluatePermission({
+  const decision = evaluateAgentToolPermission({
     toolName: deps.toolName,
     isReadOnly: deps.isReadOnly,
-    isFileEdit: isFileEditToolName(deps.toolName),
-    mode,
+    mode: deps.permissionMode,
     rules: deps.permissionRules,
     rawArgs: deps.rawArgs,
     input: deps.parsedInput,
@@ -1210,6 +1218,9 @@ export function evaluateSessionToolPermission(deps: {
           additionalDirs: deps.additionalDirs,
           confineWorkspace: process.env["OA_AGENT_CONFINE_CWD"] === "1"
         }
+      : {}),
+    ...(deps.trustedSkills && deps.trustedSkills.length > 0
+      ? { trustedSkills: deps.trustedSkills }
       : {})
   })
 

@@ -682,10 +682,11 @@ export function mergeImplicitInvokedSkillRecord(
 
   if (existingIdx !== -1) {
     const prev = existing[existingIdx]!
-    // Explicit invocations (`source: "tool" | "slash"` or `invocationKind === "explicit"`) keep priority
+    // Explicit invocations (`source: "tool" | "slash" | "mention"` or `invocationKind === "explicit"`) keep priority
     if (
       prev.invocationKind === "explicit" ||
-      (prev.invocationKind === undefined && (prev.source === "tool" || prev.source === "slash"))
+      (prev.invocationKind === undefined &&
+        (prev.source === "tool" || prev.source === "slash" || prev.source === "mention"))
     ) {
       return existing
     }
@@ -703,7 +704,7 @@ export function mergeImplicitInvokedSkillRecord(
     name: detection.skill.name,
     skillPath: detection.skill.skillPath,
     content,
-    source: "paths",
+    source: "implicit",
     matchedPath: detection.matchedPath,
     invokedAt: options.invokedAt ?? Date.now(),
     invocationKind: "implicit"

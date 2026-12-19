@@ -758,7 +758,11 @@ export interface CommandSessionAdapter {
       })
     | undefined
   readonly recordInvokedSkill?:
-    | ((skill: DiscoveredSkillEntry, body: string, source: "tool" | "slash" | "paths") => void)
+    | ((
+        skill: DiscoveredSkillEntry,
+        body: string,
+        source: "tool" | "slash" | "paths" | "mention" | "implicit"
+      ) => void)
     | undefined
   readonly formatModelList: () => string
   readonly formatSavedSessionsList: () => string
@@ -3204,7 +3208,10 @@ export class CommandRegistry {
             }
           }
           const body = readSkillBody(skill)
-          const expanded = expandSkillPrompt(skill, args)
+          const expanded = expandSkillPrompt(skill, args, {
+            trustedWorkspace: ctx.isWorkspaceTrusted(),
+            cwd: ctx.cwd
+          })
           if (!expanded || !body) {
             return { kind: "output", text: `Skill '/${skill.name}' could not be loaded.` }
           }

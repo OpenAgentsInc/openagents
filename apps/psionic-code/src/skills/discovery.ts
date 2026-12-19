@@ -204,11 +204,14 @@ export interface DiscoveredCustomCommand {
   readonly argumentHint?: string | undefined
 }
 
+export type InvokedSkillSource = "tool" | "slash" | "paths" | "mention" | "implicit"
+
 export interface InvokedSkillRecord {
   readonly name: string
   readonly skillPath: string
   readonly content: string
-  readonly source: "tool" | "slash" | "paths"
+  readonly source: InvokedSkillSource
+  readonly invocationKind?: "explicit" | "implicit" | undefined
   readonly matchedPath?: string | undefined
   readonly invokedAt: number
 }
@@ -553,16 +556,16 @@ function interpolateSkillTemplateBody(
   return out
 }
 
-export function expandSkillPrompt(
+export function expandSkillContent(
   skill: DiscoveredSkillEntry,
-  rawArgs: string,
+  rawArgs: string = "",
   options: ExpandSkillPromptOptions = {}
 ): string | undefined {
   const clipped = readSkillBody(skill)
   if (!clipped) return undefined
 
   const fmMatch = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(clipped)
-  const expandedContent = fmMatch
+  return fmMatch
     ? `${clipped.slice(0, fmMatch[0].length)}${interpolateSkillTemplateBody(
         clipped.slice(fmMatch[0].length),
         skill,
@@ -570,6 +573,15 @@ export function expandSkillPrompt(
         options
       )}`
     : interpolateSkillTemplateBody(clipped, skill, rawArgs, options)
+}
+
+export function expandSkillPrompt(
+  skill: DiscoveredSkillEntry,
+  rawArgs: string,
+  options: ExpandSkillPromptOptions = {}
+): string | undefined {
+  const expandedContent = expandSkillContent(skill, rawArgs, options)
+  if (!expandedContent) return undefined
 
   const taskPart =
     rawArgs.trim().length > 0

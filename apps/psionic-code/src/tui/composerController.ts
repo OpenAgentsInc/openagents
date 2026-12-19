@@ -422,6 +422,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
   let activeComposerMode: ComposerMode = "prompt"
   let autocompleteItems: ReadonlyArray<AutocompleteItem> = []
   let autocompleteIndex = 0
+  let autocompleteUserNavigated = false
   let pendingHistoryText: string | undefined
   let suppressUndoRecord = false
   let suppressAutocompleteOnSet = false
@@ -463,6 +464,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
   }
 
   const closeAutocomplete = (): void => {
+    autocompleteUserNavigated = false
     if (autocompleteItems.length === 0) return
     autocompleteItems = []
     autocompleteIndex = 0
@@ -513,7 +515,12 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
       models: session?.getCatalog(),
       activeModel: ep ? { id: ep.model, baseUrl: ep.baseUrl } : undefined
     })
-    autocompleteIndex = preserveAutocompleteSelection(autocompleteItems, autocompleteIndex, next)
+    if (next.length === 0) {
+      autocompleteUserNavigated = false
+    }
+    autocompleteIndex = autocompleteUserNavigated
+      ? preserveAutocompleteSelection(autocompleteItems, autocompleteIndex, next)
+      : 0
     autocompleteItems = next
     const theme = deps.getTheme()
     const argHint = computeProgressiveArgHint(text, commands)
@@ -1244,6 +1251,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     if (currentMode === "composer" && autocompleteItems.length > 0 && panelSelectedIndex === undefined) {
       if (key.name === "down" || key.name === "up") {
         ctx.consume()
+        autocompleteUserNavigated = true
         autocompleteIndex = key.name === "down"
           ? (autocompleteIndex + 1) % autocompleteItems.length
           : (autocompleteIndex - 1 + autocompleteItems.length) % autocompleteItems.length

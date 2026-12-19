@@ -1101,7 +1101,13 @@ export function runForkedSkillForSession(deps: {
   readonly fileStateCache: FileStateCache
   readonly scrubEnv: boolean
   readonly envAllowlist: ReadonlyArray<string> | undefined
-  readonly recordInvokedSkill: (skill: DiscoveredSkillEntry, body: string, source: "slash") => void
+  readonly trustedWorkspace?: boolean | undefined
+  readonly invocationSource?: "slash" | "mention" | undefined
+  readonly recordInvokedSkill: (
+    skill: DiscoveredSkillEntry,
+    body: string,
+    source: "slash" | "mention"
+  ) => void
   readonly options: {
     readonly signal?: AbortSignal | undefined
     readonly fetchImpl?: typeof fetch | undefined
@@ -1125,7 +1131,10 @@ export function runForkedSkillForSession(deps: {
     })
   }
   const body = readSkillBody(hit)
-  const expanded = expandSkillPrompt(hit, deps.args)
+  const expanded = expandSkillPrompt(hit, deps.args, {
+    trustedWorkspace: deps.trustedWorkspace,
+    cwd: deps.cwd
+  })
   if (!body || !expanded) {
     return Effect.succeed({
       ok: false,
@@ -1133,7 +1142,7 @@ export function runForkedSkillForSession(deps: {
       content: `Failed to read skill '${hit.name}' at ${hit.skillPath}.`
     })
   }
-  deps.recordInvokedSkill(hit, body, "slash")
+  deps.recordInvokedSkill(hit, body, deps.invocationSource ?? "slash")
   const context: WorkspaceToolContext = {
     cwd: deps.cwd,
     sessionId: deps.sessionId,

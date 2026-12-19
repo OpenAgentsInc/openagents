@@ -208,7 +208,7 @@ describe("catalog", () => {
     expect(INKLING_MODEL_CATALOG).toHaveLength(9);
     expect(QWEN4_MODEL_CATALOG).toHaveLength(4);
     expect(NEMOTRON_DECISION_MODEL_CATALOG).toHaveLength(1);
-    expect(PSIONIC_MODEL_CATALOG).toHaveLength(15);
+    expect(PSIONIC_MODEL_CATALOG).toHaveLength(16);
 
     expect(INKLING_2_MINI_IQ4_NL.fileName).toBe("Inkling-2-Mini-IQ4_NL.gguf");
     expect(INKLING_2_MINI_IQ4_NL.expectedBytes).toBe(17_627_940_768);

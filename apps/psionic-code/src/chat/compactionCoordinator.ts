@@ -134,6 +134,7 @@ export interface CompactionHostState {
   readonly getLastCompactedAtTurn: () => number
   readonly setLastCompactedAtTurn: (value: number) => void
   readonly resetObservedContext: () => void
+  readonly resetSkillCatalogOnCompaction?: (() => void) | undefined
   readonly decisionSettings: DecisionGateSettings
   readonly decisionStore: DecisionAuditStore
   readonly hooks: SessionHooksBridge
@@ -323,6 +324,7 @@ export function applyManualCompaction(
   const nextHistory: Array<ChatMessage> = [...baseCompacted, ...restored]
   host.setHistory(nextHistory)
   host.resetObservedContext()
+  host.resetSkillCatalogOnCompaction?.()
   host.microCompactState.clear()
   host.speculativeCompaction.clearSession(host.workspaceSessionId)
   if (host.getContextNotesStore?.()?.hasDurableFacts()) {
@@ -440,6 +442,7 @@ function commitCompactedTurnMessages(
     turn.newHistoryEntries.length = 0
     turn.resetUsageCounters()
     host.resetObservedContext()
+    host.resetSkillCatalogOnCompaction?.()
     if (input.preserveInspectionDedupe) {
       // Allow re-reading files whose older read outputs were evicted, while preserving
       // dedupe for identical bash/grep/glob inspection calls so compaction cannot fuel loops.

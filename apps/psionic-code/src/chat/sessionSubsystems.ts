@@ -42,16 +42,18 @@ import {
   canonicalizeWorkspacePath,
   inspectWorkspaceUntrustedArtifacts
 } from "../runtime/trust.ts"
+import type { SkillsWatcher } from "@openagentsinc/agent/skills/index.ts"
 import {
-  createSkillHotReloadWatcher,
   discoverCustomSlashCommands,
-  discoverSkills,
   formatInvokedSkillsBlock,
   type DiscoveredCustomCommand,
   type DiscoveredSkillEntry,
-  type InvokedSkillRecord,
-  type SkillHotReloadWatcher
+  type InvokedSkillRecord
 } from "../skills/discovery.ts"
+import {
+  createSessionSkillsWatcher,
+  discoverCascadeAwareSessionSkills
+} from "./turnSkillsPipeline.ts"
 import {
   buildHeadlessSystemPrompt,
   formatCompactionImmuneGotchasBlock,
@@ -1198,7 +1200,8 @@ export interface SessionStartupArtifacts {
   readonly memoryPromptSectionSnapshot: string
   readonly legacyMemoryEntries: ReadonlyArray<LegacyMemoryEntry>
   readonly skills: ReadonlyArray<DiscoveredSkillEntry>
-  readonly skillHotReloadWatcher: SkillHotReloadWatcher | undefined
+  readonly allDiscoveredSkills: ReadonlyArray<DiscoveredSkillEntry>
+  readonly skillsWatcher: SkillsWatcher | undefined
   readonly customCommands: ReadonlyArray<DiscoveredCustomCommand>
   readonly customAgentProfiles: ReadonlyArray<CustomAgentProfile>
   readonly outputStyles: ReadonlyArray<OutputStyleDefinition>
@@ -1215,6 +1218,7 @@ export function discoverSessionStartupArtifacts(deps: {
   readonly systemPrompt: string | undefined
   readonly workspaceTrusted: boolean
   readonly bareIsolation: BareIsolationPolicy
+  readonly cascade: SettingsCascadeResult
   readonly cascadedSettings: PsionicSettings
   readonly sessionOptions: ChatSessionOptions | undefined
   readonly memoryStore: PsionicMemoryStore
@@ -1232,7 +1236,7 @@ export function discoverSessionStartupArtifacts(deps: {
   readonly enterprisePolicy: EnterpriseManagedPolicy | undefined
   readonly permissionModeFloor: AgentPermissionMode | undefined
   readonly hooks: SessionHooksBridge
-  readonly onSkillsReloaded: (skills: ReadonlyArray<DiscoveredSkillEntry>) => void
+  readonly onSkillsWatcherChanged: () => void
 }): SessionStartupArtifacts {
   const { depth, cwd, homeDir, bareIsolation, sessionOptions, cascadedSettings } = deps
   const shouldLoadInitialWorkspaceInstructions =
@@ -1270,20 +1274,33 @@ export function discoverSessionStartupArtifacts(deps: {
     }
   }
 
-  const skills =
+  const discoveredPair =
     sessionOptions?.inheritedSkills !== undefined
-      ? sessionOptions.inheritedSkills
-      : discoverSkills(cwd, { homeDir: sessionOptions?.homeDir, includeBundled: true })
-  const skillHotReloadWatcher =
+      ? {
+          allDiscoveredSkills: sessionOptions.inheritedSkills,
+          enabledSkills: sessionOptions.inheritedSkills.filter((s) => s.enabled !== false)
+        }
+      : discoverCascadeAwareSessionSkills({
+          cwd,
+          homeDir: sessionOptions?.homeDir,
+          adminSkillsDir: sessionOptions?.adminSkillsDir,
+          cascade: deps.cascade
+        })
+  const skills = discoveredPair.enabledSkills
+  const allDiscoveredSkills = discoveredPair.allDiscoveredSkills
+  const skillsWatcher =
     depth === 0 &&
     !bareIsolation.enabled &&
     sessionOptions?.inheritedSkills === undefined &&
     sessionOptions?.watchSkills !== false
-      ? createSkillHotReloadWatcher({
+      ? createSessionSkillsWatcher({
           cwd,
           homeDir: sessionOptions?.homeDir,
-          includeBundled: true,
-          onReload: (event) => deps.onSkillsReloaded(event.skills)
+          adminSkillsDir: sessionOptions?.adminSkillsDir,
+          extraDirs: cascadedSettings.skills?.extraDirs,
+          managedSettingsPath: deps.managedSettingsPath,
+          debounceMs: sessionOptions?.skillsWatcherDebounceMs,
+          onChanged: () => deps.onSkillsWatcherChanged()
         })
       : undefined
   const customCommands =
@@ -1358,7 +1375,8 @@ export function discoverSessionStartupArtifacts(deps: {
     memoryPromptSectionSnapshot,
     legacyMemoryEntries,
     skills,
-    skillHotReloadWatcher,
+    allDiscoveredSkills,
+    skillsWatcher,
     customCommands,
     customAgentProfiles,
     outputStyles,
