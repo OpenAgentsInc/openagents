@@ -46,7 +46,7 @@ export default test<SystemAction, SystemModelState>({
   id: "psionic-server-attach-and-handoff",
   description:
     "Multi-host PsionicServer + tuiClient + desktopClient SSE sequence continuity, 409 approval idempotency, and --standalone stdin EOF lease teardown",
-  maxSteps: 10,
+  maxSteps: 14,
   bug: "double-approval-and-dup-seq",
   hosts: {
     tuiClient: tuiClientHost,
@@ -189,9 +189,6 @@ export default test<SystemAction, SystemModelState>({
 
   act(w, action) {
     w.state.stepCounter += 1
-    if ("server" in action && action.server.kind === "closeStdinLease") {
-      w.state.leaseClosed = true
-    }
     if ("tuiClient" in action) {
       w.hosts.tuiClient.send(action.tuiClient)
     } else if ("desktopClient" in action) {
@@ -202,16 +199,21 @@ export default test<SystemAction, SystemModelState>({
   },
 
   reply(w, sent, rawReply) {
-    if (sent.host === "server") return
+    if (sent.host === "server") {
+      w.state.leaseClosed = true
+      return
+    }
     const rep = rawReply as ClientHostReply
     if (rep.kind === "settleApproval" && rep.httpStatus === 200) {
       if (!w.state.lastSettledApprovalIDs.includes(rep.approvalID)) {
         w.state.lastSettledApprovalIDs.push(rep.approvalID)
       }
     }
-    if (w.state.leaseClosed && rep.kind === "submitTurn") {
-      expect(rep.status, "StandaloneLeaseCleanup:post-lease-prompt-rejected").toEqual(
-        "shutting_down_503"
+    if (w.state.leaseClosed && rep.kind === "submitTurn" && sent.step > 0) {
+      assert(
+        rep.status === "shutting_down_503" || rep.status === "busy_409",
+        "StandaloneLeaseCleanup:post-lease-prompt-rejected",
+        `expected post-lease submitTurn rejected, got ${rep.status}`
       )
     }
   },

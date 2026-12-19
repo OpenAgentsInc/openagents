@@ -15,6 +15,11 @@ import os from "node:os"
 import path from "node:path"
 import { assert, choice, expect, host, test, type Choice } from "@anomaly/tear/mbt"
 import {
+  createTerminalSpanRecorder,
+  type TerminalFrame,
+  type TerminalSpanRecorder
+} from "@anomaly/tear/host/record"
+import {
   DEFAULT_PSIONIC_BASE_URL,
   DEFAULT_PSIONIC_MODEL_ID,
   SimulatedPsionicSse,
@@ -196,6 +201,8 @@ function readScreenText(renderer: CliRenderer): string {
 
 class TuiSplitAndRemountHarness {
   private readonly plantApprovalStealsDigitsBug: boolean
+  private readonly recorder: TerminalSpanRecorder
+  private frameSeq = 0
   private tmpRoot = ""
   private cwd = ""
   private homeDir = ""
@@ -223,8 +230,28 @@ class TuiSplitAndRemountHarness {
   private closing = false
   private submittedPrompts: Array<string> = []
 
-  constructor(plantApprovalStealsDigitsBug: boolean) {
+  constructor(plantApprovalStealsDigitsBug: boolean, recordDir?: string) {
     this.plantApprovalStealsDigitsBug = plantApprovalStealsDigitsBug
+    this.recorder = createTerminalSpanRecorder(recordDir, {
+      node: "tui",
+      scale: 1,
+      padding: 4
+    })
+  }
+
+  private captureFrame(label: string): void {
+    if (!this.recorder.enabled || !this.renderer || this.renderer.isDestroyed) return
+    const rawLines = readScreenText(this.renderer).split("\n")
+    const cols = Math.max(1, this.renderer.width)
+    const rows = Math.max(1, this.renderer.height)
+    const lines: Array<{ readonly spans: readonly [{ readonly text: string }] }> = []
+    for (let r = 0; r < rows; r += 1) {
+      const text = (rawLines[r] ?? "").slice(0, cols)
+      lines.push({ spans: [{ text }] })
+    }
+    const frame: TerminalFrame = { cols, rows, lines }
+    const tNs = BigInt(this.clock.now()) * 1_000_000n + BigInt(++this.frameSeq)
+    this.recorder.capture(tNs, frame, label)
   }
 
   async open(): Promise<void> {
@@ -502,6 +529,7 @@ class TuiSplitAndRemountHarness {
 
     this.layout.input.focus()
     await this.setup.renderOnce()
+    this.captureFrame("open")
   }
 
   private openRewindOverlay(): void {
@@ -524,6 +552,7 @@ class TuiSplitAndRemountHarness {
 
   async close(): Promise<void> {
     this.closing = true
+    await this.recorder.finish()
     this.approvalQueue?.denyAllPending("tear close")
     this.modalCoordinator?.clear()
     this.toastOverlay?.dispose()
@@ -1038,6 +1067,7 @@ class TuiSplitAndRemountHarness {
       }
     }
 
+    this.captureFrame(action.op)
     return {
       issues,
       turnsCount: this.session.getTurnSnapshots().count(),
@@ -1050,7 +1080,10 @@ class TuiSplitAndRemountHarness {
 
 const tuiHost = host<TuiSplitAndRemountHarness, TuiAction, TuiActionReply, TuiHostSnapshot>({
   open: async (ctx) => {
-    const app = new TuiSplitAndRemountHarness(ctx.bug === "approval-steals-composer-digits")
+    const app = new TuiSplitAndRemountHarness(
+      ctx.bug === "approval-steals-composer-digits",
+      ctx.recordDir
+    )
     await app.open()
     return app
   },
