@@ -24,6 +24,7 @@ export type BenchSanityFlag =
   | "THERMAL_THROTTLE"
   | "COLD_JIT"
   | "METAL_HEAVY_CONTENTION"
+  | "FOOTPRINT_EXCEEDED"
 
 // ---------------------------------------------------------------------------
 // 1. Authoritative Token & Wall-Clock Accounting
@@ -254,6 +255,10 @@ export interface InterleavedWaveSummary {
   readonly aggregateTotalTokPerSec?: number | undefined
   readonly ttftMedianMs?: number | undefined
   readonly e2eMedianMs?: number | undefined
+  readonly gpuResidentBytes?: number | undefined
+  readonly hostAnonBytes?: number | undefined
+  readonly peakFootprintBytes?: number | undefined
+  readonly admittedCapBytes?: number | undefined
   readonly envFlags?: ReadonlyArray<BenchSanityFlag> | undefined
   readonly voided?: boolean | undefined
 }
@@ -284,11 +289,29 @@ const VOIDING_ENV_FLAGS: ReadonlySet<BenchSanityFlag> = new Set([
   "ENV_DRIFT",
   "THERMAL_THROTTLE",
   "LOOP",
-  "UNBALANCED_THINK"
+  "UNBALANCED_THINK",
+  "FOOTPRINT_EXCEEDED"
 ])
+
+function waveExceedsAdmittedCap(wave: InterleavedWaveSummary): boolean {
+  if (
+    wave.admittedCapBytes === undefined ||
+    !Number.isFinite(wave.admittedCapBytes) ||
+    wave.admittedCapBytes <= 0
+  ) {
+    return false
+  }
+  const peak =
+    wave.peakFootprintBytes ??
+    (wave.gpuResidentBytes !== undefined || wave.hostAnonBytes !== undefined
+      ? (wave.gpuResidentBytes ?? 0) + (wave.hostAnonBytes ?? 0)
+      : undefined)
+  return typeof peak === "number" && Number.isFinite(peak) && peak > wave.admittedCapBytes
+}
 
 function waveIsVoided(wave: InterleavedWaveSummary): boolean {
   if (wave.voided === true) return true
+  if (waveExceedsAdmittedCap(wave)) return true
   if (!wave.envFlags) return false
   return wave.envFlags.some((f) => VOIDING_ENV_FLAGS.has(f))
 }
@@ -324,7 +347,8 @@ export function evaluateInterleavedPromotion(
       ctlPostMedian,
       ctlMaxMedian,
       primaryGainVsMaxCtlPct,
-      reason: "One or more waves were voided by ON_BATTERY, ENV_DRIFT, THERMAL_THROTTLE, or LOOP."
+      reason:
+        "One or more waves were voided by ON_BATTERY, ENV_DRIFT, THERMAL_THROTTLE, FOOTPRINT_EXCEEDED, or LOOP."
     }
   }
 
@@ -500,6 +524,10 @@ export interface BenchEnvGuardEvaluation {
   readonly flags: ReadonlyArray<BenchSanityFlag>
   readonly start: BenchEnvSnapshot
   readonly end: BenchEnvSnapshot
+  readonly gpuResidentBytes?: number | undefined
+  readonly hostAnonBytes?: number | undefined
+  readonly peakFootprintBytes?: number | undefined
+  readonly admittedCapBytes?: number | undefined
 }
 
 export function parseMacPmsetBattOutput(raw: string): {
@@ -644,8 +672,8 @@ export function observeBenchEnvSnapshot(nowMs: number = Date.now()): BenchEnvSna
 }
 
 /**
- * Evaluates start/end environment snapshots, flagging `ON_BATTERY`, `THERMAL_THROTTLE`,
- * `ENV_DRIFT`, and `COLD_JIT`, and voiding compromised runs.
+ * Evaluates start/end environment snapshots and optional SYB-06 UMA residency caps,
+ * flagging `ON_BATTERY`, `THERMAL_THROTTLE`, `ENV_DRIFT`, `COLD_JIT`, and `FOOTPRINT_EXCEEDED`.
  */
 export function evaluateBenchEnvGuard(
   start: BenchEnvSnapshot,
@@ -653,6 +681,10 @@ export function evaluateBenchEnvGuard(
   options: {
     readonly kernelCacheHit?: boolean | undefined
     readonly allowBattery?: boolean | undefined
+    readonly gpuResidentBytes?: number | undefined
+    readonly hostAnonBytes?: number | undefined
+    readonly peakFootprintBytes?: number | undefined
+    readonly admittedCapBytes?: number | undefined
   } = {}
 ): BenchEnvGuardEvaluation {
   const flags: Array<BenchSanityFlag> = []
@@ -674,17 +706,44 @@ export function evaluateBenchEnvGuard(
     flags.push("COLD_JIT")
   }
 
+  const effectivePeakFootprint =
+    options.peakFootprintBytes ??
+    (options.gpuResidentBytes !== undefined || options.hostAnonBytes !== undefined
+      ? (options.gpuResidentBytes ?? 0) + (options.hostAnonBytes ?? 0)
+      : undefined)
+  if (
+    options.admittedCapBytes !== undefined &&
+    Number.isFinite(options.admittedCapBytes) &&
+    options.admittedCapBytes > 0 &&
+    effectivePeakFootprint !== undefined &&
+    Number.isFinite(effectivePeakFootprint) &&
+    effectivePeakFootprint > options.admittedCapBytes
+  ) {
+    flags.push("FOOTPRINT_EXCEEDED")
+  }
+
   const voided =
     (!options.allowBattery && flags.includes("ON_BATTERY")) ||
     flags.includes("THERMAL_THROTTLE") ||
-    flags.includes("ENV_DRIFT")
+    flags.includes("ENV_DRIFT") ||
+    flags.includes("FOOTPRINT_EXCEEDED")
 
   return {
     ok: !voided,
     voided,
     flags,
     start,
-    end
+    end,
+    ...(options.gpuResidentBytes !== undefined
+      ? { gpuResidentBytes: options.gpuResidentBytes }
+      : {}),
+    ...(options.hostAnonBytes !== undefined ? { hostAnonBytes: options.hostAnonBytes } : {}),
+    ...(effectivePeakFootprint !== undefined
+      ? { peakFootprintBytes: effectivePeakFootprint }
+      : {}),
+    ...(options.admittedCapBytes !== undefined
+      ? { admittedCapBytes: options.admittedCapBytes }
+      : {})
   }
 }
 
@@ -1097,14 +1156,132 @@ export async function withPq4aBenchLock<T>(
 }
 
 // ---------------------------------------------------------------------------
-// 7. `/server_info` Roofline Ceilings & Upfront `/rsi` `THEORY.md` Gate (`SYB-01` + `SYB-02`)
+// 7. `/server_info` Roofline Ceilings, Zero-Sudo UMA Residency & `/rsi` `THEORY.md` Gate (`SYB-01`, `SYB-02`, `SYB-06`)
 // ---------------------------------------------------------------------------
+
+export interface ServerResidencySnapshot {
+  readonly gpuResidentBytes?: number | undefined
+  readonly hostAnonBytes?: number | undefined
+  readonly peakFootprintBytes?: number | undefined
+  readonly inFlightRequests?: number | undefined
+  readonly draining?: boolean | undefined
+  readonly kernelCacheHit?: boolean | undefined
+  readonly compileMs?: number | undefined
+}
+
+export interface ResidencyCapWatchdogVerdict {
+  readonly ok: boolean
+  readonly exceeded: boolean
+  readonly effectiveFootprintBytes: number
+  readonly admittedCapBytes: number
+  readonly headroomBytes: number
+  readonly flags: ReadonlyArray<BenchSanityFlag>
+}
+
+export function parseServerResidencyInfo(payload: unknown): ServerResidencySnapshot | undefined {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return undefined
+  const rec = payload as Record<string, unknown>
+  const optNonNeg = (v: unknown): number | undefined =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined
+
+  const gpuResidentBytes = optNonNeg(rec["gpu_resident_bytes"] ?? rec["gpuResidentBytes"])
+  const hostAnonBytes = optNonNeg(rec["host_anon_bytes"] ?? rec["hostAnonBytes"])
+  const peakFootprintBytes = optNonNeg(rec["peak_footprint_bytes"] ?? rec["peakFootprintBytes"])
+  const rawInFlight = rec["in_flight_requests"] ?? rec["inFlightRequests"] ?? rec["in_flight"]
+  const inFlightRequests =
+    typeof rawInFlight === "number" && Number.isFinite(rawInFlight) && rawInFlight >= 0
+      ? Math.trunc(rawInFlight)
+      : undefined
+  const draining = typeof rec["draining"] === "boolean" ? rec["draining"] : undefined
+  const kernelCacheHit =
+    typeof rec["kernel_cache_hit"] === "boolean"
+      ? rec["kernel_cache_hit"]
+      : typeof rec["kernelCacheHit"] === "boolean"
+        ? rec["kernelCacheHit"]
+        : undefined
+  const compileMs = optNonNeg(rec["compile_ms"] ?? rec["compileMs"])
+
+  if (
+    gpuResidentBytes === undefined &&
+    hostAnonBytes === undefined &&
+    peakFootprintBytes === undefined &&
+    inFlightRequests === undefined &&
+    draining === undefined &&
+    kernelCacheHit === undefined &&
+    compileMs === undefined
+  ) {
+    return undefined
+  }
+
+  return {
+    ...(gpuResidentBytes !== undefined ? { gpuResidentBytes } : {}),
+    ...(hostAnonBytes !== undefined ? { hostAnonBytes } : {}),
+    ...(peakFootprintBytes !== undefined ? { peakFootprintBytes } : {}),
+    ...(inFlightRequests !== undefined ? { inFlightRequests } : {}),
+    ...(draining !== undefined ? { draining } : {}),
+    ...(kernelCacheHit !== undefined ? { kernelCacheHit } : {}),
+    ...(compileMs !== undefined ? { compileMs } : {})
+  }
+}
+
+export async function fetchServerResidencyInfo(options: {
+  readonly baseUrl?: string | undefined
+  readonly timeoutMs?: number | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+} = {}): Promise<ServerResidencySnapshot | undefined> {
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch
+  const rawBase = options.baseUrl ?? process.env["PQ4A_BENCH_URL"] ?? "http://127.0.0.1:8093/v1"
+  const serverOrigin = rawBase.replace(/\/v1\/?$/, "").replace(/\/+$/, "")
+  const timeoutMs = options.timeoutMs ?? 2_000
+  for (const suffix of ["/server_info", "/health"] as const) {
+    try {
+      const res = await fetchImpl(`${serverOrigin}${suffix}`, {
+        signal: AbortSignal.timeout(timeoutMs)
+      })
+      if (!res.ok) continue
+      const json = (await res.json()) as unknown
+      const parsed = parseServerResidencyInfo(json)
+      if (parsed) return parsed
+    } catch {
+      // try fallback
+    }
+  }
+  return undefined
+}
+
+export function evaluateResidencyCapWatchdog(input: {
+  readonly residency: ServerResidencySnapshot | undefined
+  readonly admittedCapBytes: number
+}): ResidencyCapWatchdogVerdict {
+  const cap =
+    Number.isFinite(input.admittedCapBytes) && input.admittedCapBytes > 0
+      ? Math.floor(input.admittedCapBytes)
+      : 0
+  const r = input.residency
+  const combinedLive = (r?.gpuResidentBytes ?? 0) + (r?.hostAnonBytes ?? 0)
+  const effectiveFootprintBytes = Math.max(r?.peakFootprintBytes ?? 0, combinedLive)
+  const exceeded = cap > 0 && effectiveFootprintBytes > cap
+  return {
+    ok: !exceeded,
+    exceeded,
+    effectiveFootprintBytes,
+    admittedCapBytes: cap,
+    headroomBytes: cap > 0 ? cap - effectiveFootprintBytes : 0,
+    flags: exceeded ? ["FOOTPRINT_EXCEEDED"] : []
+  }
+}
 
 export interface ServerRooflineSnapshot {
   readonly modelId?: string | undefined
   readonly backend?: string | undefined
   readonly maxCtx?: number | undefined
   readonly kernelCacheHit?: boolean | undefined
+  readonly compileMs?: number | undefined
+  readonly gpuResidentBytes?: number | undefined
+  readonly hostAnonBytes?: number | undefined
+  readonly peakFootprintBytes?: number | undefined
+  readonly inFlightRequests?: number | undefined
+  readonly draining?: boolean | undefined
   readonly source: string
   readonly gemmSource: string
   readonly bandwidthGbs: number
@@ -1143,14 +1320,28 @@ export function parseServerRooflineInfo(payload: unknown): ServerRooflineSnapsho
       ? (root["default_generation_settings"] as Record<string, unknown>)
       : undefined
   const maxCtx = num(capObj?.["max_ctx"], num(dgsObj?.["max_ctx"], num(dgsObj?.["n_ctx"], 0)))
+  const residency = parseServerResidencyInfo(root)
   const kernelCacheHit =
-    typeof root["kernel_cache_hit"] === "boolean" ? root["kernel_cache_hit"] : undefined
+    residency?.kernelCacheHit ??
+    (typeof root["kernel_cache_hit"] === "boolean" ? root["kernel_cache_hit"] : undefined)
 
   return {
     ...(typeof root["model_id"] === "string" ? { modelId: root["model_id"] } : {}),
     ...(typeof root["backend"] === "string" ? { backend: root["backend"] } : {}),
     ...(maxCtx > 0 ? { maxCtx } : {}),
     ...(kernelCacheHit !== undefined ? { kernelCacheHit } : {}),
+    ...(residency?.compileMs !== undefined ? { compileMs: residency.compileMs } : {}),
+    ...(residency?.gpuResidentBytes !== undefined
+      ? { gpuResidentBytes: residency.gpuResidentBytes }
+      : {}),
+    ...(residency?.hostAnonBytes !== undefined ? { hostAnonBytes: residency.hostAnonBytes } : {}),
+    ...(residency?.peakFootprintBytes !== undefined
+      ? { peakFootprintBytes: residency.peakFootprintBytes }
+      : {}),
+    ...(residency?.inFlightRequests !== undefined
+      ? { inFlightRequests: residency.inFlightRequests }
+      : {}),
+    ...(residency?.draining !== undefined ? { draining: residency.draining } : {}),
     source: typeof r["source"] === "string" ? r["source"] : "unknown",
     gemmSource: typeof r["gemm_source"] === "string" ? r["gemm_source"] : "unknown",
     bandwidthGbs: num(r["bandwidth_gbs"]),
@@ -1304,6 +1495,24 @@ export function buildInferenceTheoryReport(input: {
     lines.push(`- **Practical \`cN\` Aggregate Ceiling:** \`${rf.ceilingCnTokPerSec.toFixed(2)} tok/s\``)
     lines.push(`- **Practical Cold Prefill Ceilings:** \`4K\`: \`${rf.ceilingPrefill4kTokPerSec} tok/s\` · \`32K\`: \`${rf.ceilingPrefill32kTokPerSec} tok/s\``)
     lines.push(`- **Max Full-Context Hybrid Slots:** \`${rf.maxFullCtxSlots}\``)
+    if (
+      rf.gpuResidentBytes !== undefined ||
+      rf.hostAnonBytes !== undefined ||
+      rf.peakFootprintBytes !== undefined
+    ) {
+      const gib = 1024 ** 3
+      const resParts: Array<string> = []
+      if (rf.gpuResidentBytes !== undefined) {
+        resParts.push(`gpu \`${(rf.gpuResidentBytes / gib).toFixed(2)} GiB\``)
+      }
+      if (rf.hostAnonBytes !== undefined) {
+        resParts.push(`host anon \`${(rf.hostAnonBytes / gib).toFixed(2)} GiB\``)
+      }
+      if (rf.peakFootprintBytes !== undefined) {
+        resParts.push(`peak \`${(rf.peakFootprintBytes / gib).toFixed(2)} GiB\``)
+      }
+      lines.push(`- **Self-Reported UMA Residency:** ${resParts.join(" · ")}`)
+    }
     lines.push(
       `- **Current Observed vs Practical Ceiling:** \`${observedDecode.toFixed(2)} tok/s\` (**\`${pctOfPracticalCeiling.toFixed(1)}%\` of \`c1\` ceiling**)`
     )

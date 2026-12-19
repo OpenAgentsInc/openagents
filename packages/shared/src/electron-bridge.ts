@@ -645,6 +645,13 @@ export interface LocalModelQwen4ServerSnapshot {
   readonly activeSurgicalScorecard?: SurgeryScorecardDisplaySummary | null | undefined
   readonly startupPhase?: string | null | undefined
   readonly startupDetail?: string | null | undefined
+  readonly inFlightRequests?: number | undefined
+  readonly draining?: boolean | undefined
+  readonly gpuResidentBytes?: number | undefined
+  readonly hostAnonBytes?: number | undefined
+  readonly peakFootprintBytes?: number | undefined
+  readonly kernelCacheHit?: boolean | undefined
+  readonly compileMs?: number | undefined
   readonly error: string | null
 }
 
@@ -941,6 +948,13 @@ export interface LocalModelServerSnapshot {
   readonly modelFile: string | null
   readonly loraFile: string
   readonly dsparkActive: boolean
+  readonly inFlightRequests?: number | undefined
+  readonly draining?: boolean | undefined
+  readonly gpuResidentBytes?: number | undefined
+  readonly hostAnonBytes?: number | undefined
+  readonly peakFootprintBytes?: number | undefined
+  readonly kernelCacheHit?: boolean | undefined
+  readonly compileMs?: number | undefined
   readonly error: string | null
 }
 

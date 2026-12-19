@@ -15,7 +15,7 @@ import fsp from "node:fs/promises"
 import net from "node:net"
 import path from "node:path"
 import { promisify } from "node:util"
-import { Context, Deferred, Duration, Effect, Layer, ManagedRuntime, Option, Ref, type Scope } from "effect"
+import { Clock, Context, Deferred, Duration, Effect, Layer, ManagedRuntime, Option, Ref, type Scope } from "effect"
 import {
   SidecarEarlyExitError,
   SidecarHealthTimeoutError,
@@ -42,6 +42,96 @@ export interface ProbeSidecarHealthOptions<THealth> {
   readonly timeoutMs?: number | undefined
   readonly fetchFn?: typeof fetch | undefined
   readonly parseHealth: (body: unknown) => THealth | null
+  readonly onRawBody?: ((body: unknown) => void) | undefined
+}
+
+export const DEFAULT_SIDECAR_ABORT_TIMEOUT_MS = 1_500 as const
+export const DEFAULT_SIDECAR_DRAIN_TIMEOUT_MS = 10_000 as const
+export const DEFAULT_SIDECAR_DRAIN_POLL_MS = 50 as const
+export const DEFAULT_SIDECAR_SIGTERM_TIMEOUT_MS = 5_000 as const
+
+/**
+ * Zero-sudo self-reported unified-memory / GPU residency & active-batch drain telemetry
+ * exposed by `psionic-*-serve` on `GET /health` and `GET /server_info` (`#14881`, `SYB-06`/`SYB-07`).
+ */
+export interface SidecarResidencyTelemetry {
+  readonly inFlightRequests?: number | undefined
+  readonly draining?: boolean | undefined
+  readonly gpuResidentBytes?: number | undefined
+  readonly hostAnonBytes?: number | undefined
+  readonly peakFootprintBytes?: number | undefined
+  readonly kernelCacheHit?: boolean | undefined
+  readonly compileMs?: number | undefined
+}
+
+export type SidecarAbortOutcome =
+  | "drained"
+  | "draining"
+  | "unsupported"
+  | "unreachable"
+  | "timeout_or_error"
+  | "skipped"
+
+export interface SidecarAbortResult {
+  readonly outcome: SidecarAbortOutcome
+  readonly abortedRequests: number
+  readonly inFlightRequests: number | null
+  readonly draining: boolean
+  readonly residency: SidecarResidencyTelemetry | null
+}
+
+export interface GracefulStopSidecarOptions {
+  readonly name?: string | undefined
+  readonly port?: number | null | undefined
+  readonly baseUrl?: string | null | undefined
+  readonly pids?: ReadonlyArray<number> | undefined
+  readonly fetchFn?: typeof fetch | undefined
+  readonly platform?: NodeJS.Platform | undefined
+  readonly abortTimeoutMs?: number | undefined
+  readonly drainTimeoutMs?: number | undefined
+  readonly drainPollMs?: number | undefined
+  readonly sigtermTimeoutMs?: number | undefined
+  readonly sigkillWaitMs?: number | undefined
+  readonly requestId?: string | undefined
+  readonly skipAbortDrain?: boolean | undefined
+  readonly wakeAcceptOnSigterm?: boolean | undefined
+  readonly isPidAlive?: ((pid: number) => boolean) | undefined
+  readonly sendSignal?: ((pid: number, signal: "SIGTERM" | "SIGKILL") => void) | undefined
+  readonly waitPidSliceEffect?: ((ms: number) => Effect.Effect<void>) | undefined
+  readonly isPortStillServingEffect?: (() => Effect.Effect<boolean>) | undefined
+  readonly onResidencyTelemetry?: ((telemetry: SidecarResidencyTelemetry) => void) | undefined
+}
+
+export interface GracefulStopSidecarResult {
+  readonly abortOutcome: SidecarAbortOutcome
+  readonly abortedRequests: number
+  readonly drained: boolean
+  readonly drainTimedOut: boolean
+  readonly drainElapsedMs: number
+  readonly sigtermSent: boolean
+  readonly sigkillSent: boolean
+  readonly totalElapsedMs: number
+  readonly lastInFlightRequests: number | null
+  readonly residency: SidecarResidencyTelemetry | null
+}
+
+export interface SidecarDiagnosticsSnapshot {
+  readonly name: string
+  readonly pid: number | null
+  readonly port: number | null
+  readonly stopping: boolean
+  readonly residency: SidecarResidencyTelemetry | null
+  readonly lastStopResult: GracefulStopSidecarResult | null
+}
+
+export interface HttpSidecarStopOptions {
+  readonly externalPid?: number | null | undefined
+  readonly port?: number | null | undefined
+  readonly abortTimeoutMs?: number | undefined
+  readonly drainTimeoutMs?: number | undefined
+  readonly drainPollMs?: number | undefined
+  readonly sigtermTimeoutMs?: number | undefined
+  readonly skipAbortDrain?: boolean | undefined
 }
 
 export interface HttpSidecarSupervisorOptions<THealth> {
@@ -56,6 +146,10 @@ export interface HttpSidecarSupervisorOptions<THealth> {
   readonly healthPollMs?: number | undefined
   readonly bootTimeoutMs?: number | undefined
   readonly stopTimeoutMs?: number | undefined
+  readonly abortTimeoutMs?: number | undefined
+  readonly drainTimeoutMs?: number | undefined
+  readonly drainPollMs?: number | undefined
+  readonly sigtermTimeoutMs?: number | undefined
   readonly pidFilePath?: string | null | undefined
   readonly portFilePath?: string | null | undefined
   /**
@@ -314,6 +408,95 @@ export function readLogTail(logPath: string, maxLines = 5): Promise<Array<string
   return sidecarSharedRuntime.runPromise(readLogTailEffect(logPath, maxLines))
 }
 
+function normalizeSidecarRootUrl(portOrUrl: number | string | null | undefined): string | null {
+  if (typeof portOrUrl === "number") {
+    if (!Number.isInteger(portOrUrl) || portOrUrl < 1 || portOrUrl > 65535) return null
+    return `http://127.0.0.1:${portOrUrl}`
+  }
+  if (typeof portOrUrl === "string") {
+    const trimmed = portOrUrl.trim().replace(/\/v1\/?$/, "").replace(/\/+$/, "")
+    return trimmed.length > 0 ? trimmed : null
+  }
+  return null
+}
+
+function readFiniteNonNegativeNumber(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined
+}
+
+export function extractSidecarInFlightRequests(body: unknown): number | undefined {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return undefined
+  const rec = body as Record<string, unknown>
+  const raw = rec["in_flight_requests"] ?? rec["inFlightRequests"] ?? rec["in_flight"]
+  return typeof raw === "number" && Number.isFinite(raw) && raw >= 0
+    ? Math.trunc(raw)
+    : undefined
+}
+
+/**
+ * Extracts zero-sudo residency & drain telemetry from a `/health`, `/server_info`, or `/v1/abort`
+ * JSON object. Returns `null` when none of the SYB-06/SYB-07 telemetry keys are present.
+ */
+export function extractSidecarResidencyTelemetry(body: unknown): SidecarResidencyTelemetry | null {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return null
+  const rec = body as Record<string, unknown>
+  const inFlightRequests = extractSidecarInFlightRequests(rec)
+  const draining = typeof rec["draining"] === "boolean" ? rec["draining"] : undefined
+  const gpuResidentBytes = readFiniteNonNegativeNumber(
+    rec["gpu_resident_bytes"] ?? rec["gpuResidentBytes"]
+  )
+  const hostAnonBytes = readFiniteNonNegativeNumber(
+    rec["host_anon_bytes"] ?? rec["hostAnonBytes"]
+  )
+  const peakFootprintBytes = readFiniteNonNegativeNumber(
+    rec["peak_footprint_bytes"] ?? rec["peakFootprintBytes"]
+  )
+  const kernelCacheHit =
+    typeof rec["kernel_cache_hit"] === "boolean"
+      ? rec["kernel_cache_hit"]
+      : typeof rec["kernelCacheHit"] === "boolean"
+        ? rec["kernelCacheHit"]
+        : undefined
+  const compileMs = readFiniteNonNegativeNumber(rec["compile_ms"] ?? rec["compileMs"])
+
+  if (
+    inFlightRequests === undefined &&
+    draining === undefined &&
+    gpuResidentBytes === undefined &&
+    hostAnonBytes === undefined &&
+    peakFootprintBytes === undefined &&
+    kernelCacheHit === undefined &&
+    compileMs === undefined
+  ) {
+    return null
+  }
+
+  return {
+    ...(inFlightRequests !== undefined ? { inFlightRequests } : {}),
+    ...(draining !== undefined ? { draining } : {}),
+    ...(gpuResidentBytes !== undefined ? { gpuResidentBytes } : {}),
+    ...(hostAnonBytes !== undefined ? { hostAnonBytes } : {}),
+    ...(peakFootprintBytes !== undefined ? { peakFootprintBytes } : {}),
+    ...(kernelCacheHit !== undefined ? { kernelCacheHit } : {}),
+    ...(compileMs !== undefined ? { compileMs } : {})
+  }
+}
+
+export function mergeSidecarResidencyTelemetry(
+  prev: SidecarResidencyTelemetry | null,
+  next: SidecarResidencyTelemetry | null
+): SidecarResidencyTelemetry | null {
+  if (!next) return prev
+  if (!prev) return next
+  return {
+    ...prev,
+    ...next,
+    ...(prev.peakFootprintBytes !== undefined && next.peakFootprintBytes !== undefined
+      ? { peakFootprintBytes: Math.max(prev.peakFootprintBytes, next.peakFootprintBytes) }
+      : {})
+  }
+}
+
 export const probeSidecarHealthEffect = Effect.fn("HttpSidecarSupervisor.probeSidecarHealth")(
   function* <THealth>(portOrUrl: number | string, opts: ProbeSidecarHealthOptions<THealth>) {
     const fetchFn = opts.fetchFn ?? fetch
@@ -323,18 +506,25 @@ export const probeSidecarHealthEffect = Effect.fn("HttpSidecarSupervisor.probeSi
         ? `http://127.0.0.1:${portOrUrl}`
         : portOrUrl.replace(/\/v1\/?$/, "").replace(/\/+$/, "")
 
+    const controller = new AbortController()
     const resultOpt = yield* Effect.tryPromise({
-      try: async (signal) => {
+      try: async () => {
         const res = await fetchFn(`${baseUrl}/health`, {
           method: "GET",
-          signal
+          signal: controller.signal
         })
         if (!res.ok) return null
         const body: unknown = await res.json()
+        opts.onRawBody?.(body)
         return opts.parseHealth(body)
       },
       catch: (err) => (err instanceof Error ? err.message : String(err))
     }).pipe(
+      Effect.onInterrupt(() =>
+        Effect.sync(() => {
+          controller.abort()
+        })
+      ),
       Effect.timeoutOption(Duration.millis(timeoutMs)),
       Effect.catch(() => Effect.succeed(Option.none<THealth | null>()))
     )
@@ -349,9 +539,507 @@ export function probeSidecarHealth<THealth>(
   return sidecarSharedRuntime.runPromise(probeSidecarHealthEffect(portOrUrl, opts))
 }
 
+/**
+ * Probes `GET /server_info` (falling back to `GET /health`) on a loopback sidecar to read
+ * zero-sudo residency (`gpu_resident_bytes`, `host_anon_bytes`, `peak_footprint_bytes`)
+ * and active-batch (`in_flight_requests`, `draining`) telemetry (`#14881`).
+ */
+export const probeSidecarResidencyEffect = Effect.fn(
+  "HttpSidecarSupervisor.probeSidecarResidency"
+)(function* (
+  portOrUrl: number | string,
+  opts: {
+    readonly timeoutMs?: number | undefined
+    readonly fetchFn?: typeof fetch | undefined
+  } = {}
+) {
+  const rootUrl = normalizeSidecarRootUrl(portOrUrl)
+  if (!rootUrl) return null
+  const fetchFn = opts.fetchFn ?? fetch
+  const timeoutMs = Math.max(50, opts.timeoutMs ?? 1_000)
+
+  for (const suffix of ["/server_info", "/health"] as const) {
+    const controller = new AbortController()
+    const telemetryOpt = yield* Effect.tryPromise({
+      try: async () => {
+        const res = await fetchFn(`${rootUrl}${suffix}`, {
+          method: "GET",
+          headers: { accept: "application/json" },
+          signal: controller.signal
+        })
+        if (!res.ok) return null
+        const body: unknown = await res.json()
+        return extractSidecarResidencyTelemetry(body)
+      },
+      catch: () => null
+    }).pipe(
+      Effect.onInterrupt(() =>
+        Effect.sync(() => {
+          controller.abort()
+        })
+      ),
+      Effect.timeoutOption(Duration.millis(timeoutMs)),
+      Effect.catch(() => Effect.succeed(Option.none<SidecarResidencyTelemetry | null>()))
+    )
+    const telemetry = Option.getOrElse(telemetryOpt, () => null)
+    if (telemetry !== null) {
+      return telemetry
+    }
+  }
+  return null
+})
+
+export function probeSidecarResidency(
+  portOrUrl: number | string,
+  opts?: {
+    readonly timeoutMs?: number | undefined
+    readonly fetchFn?: typeof fetch | undefined
+  }
+): Promise<SidecarResidencyTelemetry | null> {
+  return sidecarSharedRuntime.runPromise(probeSidecarResidencyEffect(portOrUrl, opts))
+}
+
+/**
+ * Sends `POST /v1/abort` (`{"abort_all": true}` or `{"request_id": "..."}`) to a loopback
+ * Psionic sidecar with a short HTTP timeout (`1.5s` default).
+ * Pre-SYB-06 legacy binaries returning `404` / `405` / `501` yield `outcome: "unsupported"`.
+ */
+export const abortSidecarRequestsEffect = Effect.fn(
+  "HttpSidecarSupervisor.abortSidecarRequests"
+)(function* (params: {
+  readonly portOrUrl: number | string
+  readonly fetchFn?: typeof fetch | undefined
+  readonly timeoutMs?: number | undefined
+  readonly requestId?: string | undefined
+}): Effect.fn.Return<SidecarAbortResult> {
+  const rootUrl = normalizeSidecarRootUrl(params.portOrUrl)
+  if (!rootUrl) {
+    return {
+      outcome: "skipped",
+      abortedRequests: 0,
+      inFlightRequests: null,
+      draining: false,
+      residency: null
+    }
+  }
+  const fetchFn = params.fetchFn ?? fetch
+  const timeoutMs = Math.max(25, params.timeoutMs ?? DEFAULT_SIDECAR_ABORT_TIMEOUT_MS)
+  const payload = params.requestId
+    ? { request_id: params.requestId }
+    : { abort_all: true }
+
+  const controller = new AbortController()
+  const attemptOpt = yield* Effect.tryPromise({
+    try: async (): Promise<SidecarAbortResult> => {
+      const res = await fetchFn(`${rootUrl}/v1/abort`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json"
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal
+      })
+      if (res.status >= 400 && res.status < 500) {
+        await res.body?.cancel().catch(() => {})
+        return {
+          outcome: "unsupported",
+          abortedRequests: 0,
+          inFlightRequests: null,
+          draining: false,
+          residency: null
+        }
+      }
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {})
+        return {
+          outcome: "unreachable",
+          abortedRequests: 0,
+          inFlightRequests: null,
+          draining: false,
+          residency: null
+        }
+      }
+      const rawBody: unknown = await res.json().catch(() => ({}))
+      const rec =
+        typeof rawBody === "object" && rawBody !== null && !Array.isArray(rawBody)
+          ? (rawBody as Record<string, unknown>)
+          : {}
+      const abortedRequests =
+        typeof rec["aborted"] === "number" && Number.isFinite(rec["aborted"]) && rec["aborted"] >= 0
+          ? Math.trunc(rec["aborted"])
+          : 0
+      const inFlight = extractSidecarInFlightRequests(rec)
+      const draining = rec["draining"] === true
+      const residency = extractSidecarResidencyTelemetry(rec)
+      const speaksAbortProtocol =
+        inFlight !== undefined ||
+        typeof rec["draining"] === "boolean" ||
+        typeof rec["aborted"] === "number"
+      const outcome: SidecarAbortOutcome =
+        inFlight === 0 || !speaksAbortProtocol ? "drained" : "draining"
+      return {
+        outcome,
+        abortedRequests,
+        inFlightRequests: inFlight ?? (speaksAbortProtocol ? null : 0),
+        draining,
+        residency
+      }
+    },
+    catch: (err) => {
+      const isAborted =
+        controller.signal.aborted ||
+        (err instanceof Error && (err.name === "AbortError" || /abort|timed?\s*out/i.test(err.message)))
+      return isAborted ? ("timeout" as const) : ("unreachable" as const)
+    }
+  }).pipe(
+    Effect.onInterrupt(() =>
+      Effect.sync(() => {
+        controller.abort()
+      })
+    ),
+    Effect.timeoutOption(Duration.millis(timeoutMs)),
+    Effect.catch((kind) =>
+      Effect.succeed(
+        Option.some<SidecarAbortResult>({
+          outcome: kind === "timeout" ? "timeout_or_error" : "unreachable",
+          abortedRequests: 0,
+          inFlightRequests: null,
+          draining: false,
+          residency: null
+        })
+      )
+    )
+  )
+
+  return Option.getOrElse(attemptOpt, (): SidecarAbortResult => ({
+    outcome: "timeout_or_error",
+    abortedRequests: 0,
+    inFlightRequests: null,
+    draining: false,
+    residency: null
+  }))
+})
+
+export function abortSidecarRequests(params: {
+  readonly portOrUrl: number | string
+  readonly fetchFn?: typeof fetch | undefined
+  readonly timeoutMs?: number | undefined
+  readonly requestId?: string | undefined
+}): Promise<SidecarAbortResult> {
+  return sidecarSharedRuntime.runPromise(abortSidecarRequestsEffect(params))
+}
+
+/**
+ * Executes the 4-step SYB-06 (`#14881`) graceful sidecar drain & shutdown protocol:
+ *   1. `POST /v1/abort` (`{"abort_all": true}`, default `1.5s` timeout); if `404` / unreachable, skip drain.
+ *   2. Poll `GET /health` until `in_flight_requests === 0` (or socket closes / PIDs exit), bounded by `drainTimeoutMs` (`10s` default).
+ *   3. Send `SIGTERM` and wait up to `sigtermTimeoutMs` (`5s` default) for clean process exit.
+ *   4. Escalate to `SIGKILL` strictly as final fallback if the process remains wedged past `sigtermTimeoutMs`.
+ */
+export const gracefulStopSidecarEffect = Effect.fn(
+  "HttpSidecarSupervisor.gracefulStopSidecar"
+)(function* (opts: GracefulStopSidecarOptions): Effect.fn.Return<GracefulStopSidecarResult> {
+  const startedAt = yield* Clock.currentTimeMillis
+  const name = opts.name ?? "HTTP sidecar"
+  const fetchFn = opts.fetchFn ?? fetch
+  const platform = opts.platform ?? process.platform
+  const abortTimeoutMs = Math.max(25, opts.abortTimeoutMs ?? DEFAULT_SIDECAR_ABORT_TIMEOUT_MS)
+  const drainTimeoutMs = Math.max(0, opts.drainTimeoutMs ?? DEFAULT_SIDECAR_DRAIN_TIMEOUT_MS)
+  const drainPollMs = Math.max(10, opts.drainPollMs ?? DEFAULT_SIDECAR_DRAIN_POLL_MS)
+  const sigtermTimeoutMs = Math.max(25, opts.sigtermTimeoutMs ?? DEFAULT_SIDECAR_SIGTERM_TIMEOUT_MS)
+  const sigkillWaitMs = Math.max(0, opts.sigkillWaitMs ?? 500)
+  const rootUrl = normalizeSidecarRootUrl(opts.baseUrl ?? opts.port ?? null)
+  const pids = (opts.pids ?? []).filter((pid) => Number.isInteger(pid) && pid > 1)
+  const aliveFn = opts.isPidAlive ?? isProcessAlive
+  const sendSig =
+    opts.sendSignal ??
+    ((pid: number, signal: "SIGTERM" | "SIGKILL") => {
+      if (signal === "SIGTERM" && platform === "win32") {
+        process.kill(pid)
+      } else {
+        process.kill(pid, signal)
+      }
+    })
+  const waitSlice =
+    opts.waitPidSliceEffect ?? ((ms: number) => Effect.sleep(Duration.millis(Math.max(1, ms))))
+
+  let abortOutcome: SidecarAbortOutcome = "skipped"
+  let abortedRequests = 0
+  let drained = false
+  let drainTimedOut = false
+  let drainElapsedMs = 0
+  let lastInFlightRequests: number | null = null
+  let residency: SidecarResidencyTelemetry | null = null
+
+  // Step 1: POST /v1/abort {"abort_all": true}
+  if (rootUrl && !opts.skipAbortDrain) {
+    const abortRes = yield* abortSidecarRequestsEffect({
+      portOrUrl: rootUrl,
+      fetchFn,
+      timeoutMs: abortTimeoutMs,
+      requestId: opts.requestId
+    })
+    abortOutcome = abortRes.outcome
+    abortedRequests = abortRes.abortedRequests
+    lastInFlightRequests = abortRes.inFlightRequests
+    residency = mergeSidecarResidencyTelemetry(residency, abortRes.residency)
+    if (abortRes.residency) {
+      opts.onResidencyTelemetry?.(abortRes.residency)
+    }
+
+    const shouldPollHealthDrain =
+      abortOutcome === "draining" || (abortOutcome === "timeout_or_error" && pids.length > 0)
+
+    if (abortOutcome === "drained") {
+      drained = true
+    } else if (shouldPollHealthDrain && drainTimeoutMs > 0) {
+      // Step 2: Poll GET /health until in_flight_requests === 0 (or socket closes / PIDs exit)
+      const drainStartedAt = yield* Clock.currentTimeMillis
+      const drainDeadline = drainStartedAt + drainTimeoutMs
+      while (true) {
+        const now = yield* Clock.currentTimeMillis
+        const remainingDrainMs = drainDeadline - now
+        if (remainingDrainMs <= 0) {
+          drainTimedOut = true
+          break
+        }
+        if (pids.length > 0 && !pids.some(aliveFn)) {
+          drained = true
+          lastInFlightRequests = 0
+          break
+        }
+
+        type DrainHealthPollOutcome =
+          | { readonly kind: "ok"; readonly body: unknown }
+          | { readonly kind: "not_found" }
+          | { readonly kind: "http_busy" }
+          | { readonly kind: "socket_closed" }
+
+        const probeTimeout = Math.max(1, Math.min(1_000, remainingDrainMs))
+        const healthController = new AbortController()
+        const pollOpt = yield* Effect.tryPromise({
+          try: async (): Promise<DrainHealthPollOutcome> => {
+            const res = await fetchFn(`${rootUrl}/health`, {
+              method: "GET",
+              headers: { accept: "application/json" },
+              signal: healthController.signal
+            })
+            if (res.status === 404) {
+              await res.body?.cancel().catch(() => {})
+              return { kind: "not_found" }
+            }
+            if (!res.ok) {
+              await res.body?.cancel().catch(() => {})
+              return { kind: "http_busy" }
+            }
+            const body: unknown = await res.json().catch(() => ({}))
+            return { kind: "ok", body }
+          },
+          catch: (err) => {
+            const isAborted =
+              healthController.signal.aborted ||
+              (err instanceof Error &&
+                (err.name === "AbortError" || /abort|timed?\s*out/i.test(err.message)))
+            return isAborted ? ("timeout" as const) : ("closed" as const)
+          }
+        }).pipe(
+          Effect.onInterrupt(() =>
+            Effect.sync(() => {
+              healthController.abort()
+            })
+          ),
+          Effect.timeoutOption(Duration.millis(probeTimeout)),
+          Effect.catch((kind) =>
+            Effect.succeed(
+              Option.some<DrainHealthPollOutcome>(
+                kind === "closed" ? { kind: "socket_closed" } : { kind: "http_busy" }
+              )
+            )
+          )
+        )
+
+        const poll: DrainHealthPollOutcome = Option.getOrElse(
+          pollOpt,
+          (): DrainHealthPollOutcome => ({ kind: "http_busy" })
+        )
+        if (poll.kind === "socket_closed" || poll.kind === "not_found") {
+          drained = true
+          lastInFlightRequests = 0
+          break
+        }
+        if (poll.kind === "ok") {
+          const tel = extractSidecarResidencyTelemetry(poll.body)
+          if (tel) {
+            residency = mergeSidecarResidencyTelemetry(residency, tel)
+            opts.onResidencyTelemetry?.(tel)
+          }
+          const inFlight = extractSidecarInFlightRequests(poll.body)
+          if (inFlight !== undefined) {
+            lastInFlightRequests = inFlight
+          }
+          const rec =
+            typeof poll.body === "object" && poll.body !== null && !Array.isArray(poll.body)
+              ? (poll.body as Record<string, unknown>)
+              : {}
+          if (
+            inFlight === 0 ||
+            (inFlight === undefined && rec["draining"] !== true && rec["busy"] !== true)
+          ) {
+            drained = true
+            lastInFlightRequests = 0
+            break
+          }
+        }
+
+        const afterPoll = yield* Clock.currentTimeMillis
+        const sleepBudget = drainDeadline - afterPoll
+        if (sleepBudget <= 0) {
+          drainTimedOut = true
+          break
+        }
+        yield* Effect.sleep(Duration.millis(Math.min(drainPollMs, sleepBudget)))
+      }
+      const drainEndedAt = yield* Clock.currentTimeMillis
+      drainElapsedMs = Math.max(0, drainEndedAt - drainStartedAt)
+    } else if (shouldPollHealthDrain) {
+      drainTimedOut = true
+    }
+  }
+
+  // Step 3: Send SIGTERM and wait up to sigtermTimeoutMs for clean process exit
+  let sigtermSent = false
+  let sigkillSent = false
+  const liveForTerm = pids.filter(aliveFn)
+  if (liveForTerm.length > 0) {
+    for (const pid of liveForTerm) {
+      yield* Effect.try({
+        try: () => {
+          sendSig(pid, "SIGTERM")
+          sigtermSent = true
+        },
+        catch: (err) => (err instanceof Error ? err.message : String(err))
+      }).pipe(
+        Effect.catch((reason) =>
+          Effect.logDebug("HttpSidecarSupervisor SIGTERM skipped (already exited)", {
+            name,
+            pid,
+            reason
+          })
+        )
+      )
+    }
+
+    if (opts.wakeAcceptOnSigterm && rootUrl) {
+      const wakeCtrl = new AbortController()
+      yield* Effect.tryPromise({
+        try: () =>
+          fetchFn(`${rootUrl}/health`, {
+            method: "GET",
+            signal: wakeCtrl.signal
+          }),
+        catch: () => undefined
+      }).pipe(
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            wakeCtrl.abort()
+          })
+        ),
+        Effect.timeoutOption(Duration.millis(150)),
+        Effect.catch(() => Effect.void)
+      )
+    }
+
+    const sigtermStartedAt = yield* Clock.currentTimeMillis
+    const sigtermDeadline = sigtermStartedAt + sigtermTimeoutMs
+    while (true) {
+      const anyAlive = pids.some(aliveFn)
+      const portServing =
+        !anyAlive && opts.isPortStillServingEffect
+          ? yield* opts.isPortStillServingEffect()
+          : false
+      if (!anyAlive && !portServing) {
+        break
+      }
+      const now = yield* Clock.currentTimeMillis
+      const remaining = sigtermDeadline - now
+      if (remaining <= 0) {
+        break
+      }
+      yield* waitSlice(Math.min(50, remaining))
+    }
+
+    // Step 4: Escalate to SIGKILL strictly as final fallback if still wedged after SIGTERM timeout
+    const liveForKill = pids.filter(aliveFn)
+    if (liveForKill.length > 0) {
+      for (const pid of liveForKill) {
+        yield* Effect.try({
+          try: () => {
+            sendSig(pid, "SIGKILL")
+            sigkillSent = true
+          },
+          catch: (err) => (err instanceof Error ? err.message : String(err))
+        }).pipe(
+          Effect.catch((reason) =>
+            Effect.logDebug("HttpSidecarSupervisor SIGKILL skipped (already exited)", {
+              name,
+              pid,
+              reason
+            })
+          )
+        )
+      }
+
+      if (sigkillSent && sigkillWaitMs > 0) {
+        const killStartedAt = yield* Clock.currentTimeMillis
+        const killDeadline = killStartedAt + sigkillWaitMs
+        while (true) {
+          const anyAlive = pids.some(aliveFn)
+          const portServing =
+            !anyAlive && opts.isPortStillServingEffect
+              ? yield* opts.isPortStillServingEffect()
+              : false
+          if (!anyAlive && !portServing) {
+            break
+          }
+          const now = yield* Clock.currentTimeMillis
+          const remaining = killDeadline - now
+          if (remaining <= 0) {
+            break
+          }
+          yield* waitSlice(Math.min(50, remaining))
+        }
+      }
+    }
+  }
+
+  const endedAt = yield* Clock.currentTimeMillis
+  return {
+    abortOutcome,
+    abortedRequests,
+    drained,
+    drainTimedOut,
+    drainElapsedMs,
+    sigtermSent,
+    sigkillSent,
+    totalElapsedMs: Math.max(0, endedAt - startedAt),
+    lastInFlightRequests,
+    residency
+  }
+})
+
+export function gracefulStopSidecar(
+  opts: GracefulStopSidecarOptions
+): Promise<GracefulStopSidecarResult> {
+  return sidecarSharedRuntime.runPromise(gracefulStopSidecarEffect(opts))
+}
+
 interface SupervisorMutableState {
   readonly child: ChildProcess | null
+  readonly port: number | null
   readonly stopping: boolean
+  readonly residency: SidecarResidencyTelemetry | null
+  readonly lastStopResult: GracefulStopSidecarResult | null
 }
 
 export interface HttpSidecarSupervisorApi<THealth = Record<string, unknown>> {
@@ -361,6 +1049,11 @@ export interface HttpSidecarSupervisorApi<THealth = Record<string, unknown>> {
   readonly getChildProcess: Effect.Effect<ChildProcess | null>
   readonly getChildPid: Effect.Effect<number | null>
   readonly getIsStopping: Effect.Effect<boolean>
+  readonly getDiagnosticsSnapshotEffect: Effect.Effect<SidecarDiagnosticsSnapshot>
+  readonly probeDiagnosticsEffect: (
+    portOrUrl?: number | string | null,
+    timeoutMs?: number
+  ) => Effect.Effect<SidecarDiagnosticsSnapshot>
   readonly readSavedPidEffect: Effect.Effect<number | null>
   readonly readSavedPortEffect: Effect.Effect<number | null>
   readonly probeHealthEffect: (
@@ -378,7 +1071,7 @@ export interface HttpSidecarSupervisorApi<THealth = Record<string, unknown>> {
   >
   /**
    * Acquires a sidecar process tied to an Effect `Scope`, guaranteeing
-   * `SIGTERM -> SIGKILL` teardown and runfile cleanup when the scope closes.
+   * `POST /v1/abort` -> drain -> `SIGTERM` -> `SIGKILL` teardown and runfile cleanup when the scope closes.
    */
   readonly acquireScopedProcess: (
     spec: HttpSidecarSpawnSpec
@@ -387,9 +1080,7 @@ export interface HttpSidecarSupervisorApi<THealth = Record<string, unknown>> {
     SidecarSpawnError | SidecarEarlyExitError | SidecarHealthTimeoutError,
     Scope.Scope
   >
-  readonly stopProcessEffect: (opts?: {
-    readonly externalPid?: number | null | undefined
-  }) => Effect.Effect<void>
+  readonly stopProcessEffect: (opts?: HttpSidecarStopOptions) => Effect.Effect<void>
   readonly cleanupRunFilesEffect: Effect.Effect<void>
 }
 
@@ -417,7 +1108,11 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
   const allowEphemeralPortFallback = opts.allowEphemeralPortFallback ?? false
   const healthPollMs = opts.healthPollMs ?? 200
   const bootTimeoutMs = opts.bootTimeoutMs ?? 60_000
-  const stopTimeoutMs = opts.stopTimeoutMs ?? 3_000
+  const defaultAbortTimeoutMs = opts.abortTimeoutMs ?? DEFAULT_SIDECAR_ABORT_TIMEOUT_MS
+  const defaultDrainTimeoutMs = opts.drainTimeoutMs ?? DEFAULT_SIDECAR_DRAIN_TIMEOUT_MS
+  const defaultDrainPollMs = opts.drainPollMs ?? DEFAULT_SIDECAR_DRAIN_POLL_MS
+  const defaultSigtermTimeoutMs =
+    opts.sigtermTimeoutMs ?? opts.stopTimeoutMs ?? DEFAULT_SIDECAR_SIGTERM_TIMEOUT_MS
   const pidFilePath = opts.pidFilePath ?? null
   const portFilePath = opts.portFilePath ?? null
   const defaultBindToParent = opts.bindToParentProcess ?? true
@@ -426,8 +1121,23 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
 
   const stateRef = yield* Ref.make<SupervisorMutableState>({
     child: null,
-    stopping: false
+    port: null,
+    stopping: false,
+    residency: null,
+    lastStopResult: null
   })
+
+  const recordRawResidencyBody = (rawBody: unknown): void => {
+    const tel = extractSidecarResidencyTelemetry(rawBody)
+    if (tel) {
+      sidecarSharedRuntime.runSync(
+        Ref.update(stateRef, (s) => ({
+          ...s,
+          residency: mergeSidecarResidencyTelemetry(s.residency, tel)
+        }))
+      )
+    }
+  }
 
   const cleanupRunFilesEffect = Effect.gen(function* () {
     if (pidFilePath) {
@@ -489,8 +1199,45 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
       return yield* probeSidecarHealthEffect(portOrUrl, {
         timeoutMs,
         fetchFn,
-        parseHealth
+        parseHealth,
+        onRawBody: recordRawResidencyBody
       })
+    }
+  )
+
+  const getDiagnosticsSnapshotEffect: Effect.Effect<SidecarDiagnosticsSnapshot> = Effect.gen(
+    function* () {
+      const state = yield* Ref.get(stateRef)
+      const savedPid = state.child?.pid ? state.child.pid : yield* readSavedPidEffect
+      const savedPort = state.port !== null ? state.port : yield* readSavedPortEffect
+      return {
+        name,
+        pid: savedPid,
+        port: savedPort,
+        stopping: state.stopping,
+        residency: state.residency,
+        lastStopResult: state.lastStopResult
+      }
+    }
+  )
+
+  const probeDiagnosticsEffect = Effect.fn("HttpSidecarSupervisor.probeDiagnostics")(
+    function* (portOrUrl?: number | string | null, timeoutMs = 1_000) {
+      const snapBefore = yield* getDiagnosticsSnapshotEffect
+      const target = portOrUrl ?? snapBefore.port
+      if (target !== null && target !== undefined) {
+        const liveTel = yield* probeSidecarResidencyEffect(target, {
+          timeoutMs,
+          fetchFn
+        })
+        if (liveTel) {
+          yield* Ref.update(stateRef, (s) => ({
+            ...s,
+            residency: mergeSidecarResidencyTelemetry(s.residency, liveTel)
+          }))
+        }
+      }
+      return yield* getDiagnosticsSnapshotEffect
     }
   )
 
@@ -507,16 +1254,22 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
   )
 
   const stopProcessEffect = Effect.fn("HttpSidecarSupervisor.stopProcess")(
-    function* (stopOpts?: { readonly externalPid?: number | null | undefined }) {
+    function* (stopOpts?: HttpSidecarStopOptions) {
       yield* Ref.update(stateRef, (s) => ({ ...s, stopping: true }))
       yield* Effect.ensuring(
         Effect.gen(function* () {
-          const prev = yield* Ref.getAndUpdate(stateRef, (s) => ({ ...s, child: null }))
+          const prev = yield* Ref.getAndUpdate(stateRef, (s) => ({
+            ...s,
+            child: null,
+            port: null
+          }))
           const child = prev.child
           const savedPid = yield* readSavedPidEffect
+          const savedPort = yield* readSavedPortEffect
           const pid = child?.pid ?? stopOpts?.externalPid ?? savedPid
+          const targetPort = stopOpts?.port ?? prev.port ?? savedPort
 
-          if (pid !== null && isProcessAlive(pid)) {
+          if ((pid !== null && isProcessAlive(pid)) || stopOpts?.port !== undefined) {
             const exitedDeferred = yield* Deferred.make<void>()
             if (child) {
               if (child.exitCode !== null || child.signalCode !== null) {
@@ -528,57 +1281,32 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
               }
             }
 
-            yield* Effect.try({
-              try: () => {
-                if (platform === "win32") {
-                  process.kill(pid)
-                } else {
-                  process.kill(pid, "SIGTERM")
-                }
-              },
-              catch: (err) => (err instanceof Error ? err.message : String(err))
-            }).pipe(
-              Effect.catch((reason) =>
-                Effect.logDebug("HttpSidecarSupervisor SIGTERM skipped (already exited)", {
-                  name,
-                  pid,
-                  reason
-                })
-              )
-            )
+            const stopRes = yield* gracefulStopSidecarEffect({
+              name,
+              port: targetPort,
+              pids: pid !== null ? [pid] : [],
+              fetchFn,
+              platform,
+              abortTimeoutMs: stopOpts?.abortTimeoutMs ?? defaultAbortTimeoutMs,
+              drainTimeoutMs: stopOpts?.drainTimeoutMs ?? defaultDrainTimeoutMs,
+              drainPollMs: stopOpts?.drainPollMs ?? defaultDrainPollMs,
+              sigtermTimeoutMs: stopOpts?.sigtermTimeoutMs ?? defaultSigtermTimeoutMs,
+              sigkillWaitMs: 500,
+              skipAbortDrain: stopOpts?.skipAbortDrain,
+              onResidencyTelemetry: recordRawResidencyBody,
+              waitPidSliceEffect: (ms) =>
+                child
+                  ? Deferred.await(exitedDeferred).pipe(
+                      Effect.timeoutOption(Duration.millis(ms)),
+                      Effect.asVoid
+                    )
+                  : Effect.sleep(Duration.millis(ms))
+            })
 
-            const deadline = Date.now() + stopTimeoutMs
-            while (Date.now() < deadline && isProcessAlive(pid)) {
-              if (child) {
-                yield* Deferred.await(exitedDeferred).pipe(
-                  Effect.timeoutOption(Duration.millis(50))
-                )
-              } else {
-                yield* Effect.sleep(Duration.millis(50))
-              }
-            }
-
-            if (isProcessAlive(pid)) {
-              yield* Effect.try({
-                try: () => {
-                  process.kill(pid, "SIGKILL")
-                },
-                catch: (err) => (err instanceof Error ? err.message : String(err))
-              }).pipe(
-                Effect.catch((reason) =>
-                  Effect.logDebug("HttpSidecarSupervisor SIGKILL skipped (already exited)", {
-                    name,
-                    pid,
-                    reason
-                  })
-                )
-              )
-              if (child) {
-                yield* Deferred.await(exitedDeferred).pipe(
-                  Effect.timeoutOption(Duration.millis(500))
-                )
-              }
-            }
+            yield* Ref.update(stateRef, (s) => ({
+              ...s,
+              lastStopResult: stopRes
+            }))
           }
 
           yield* cleanupRunFilesEffect
@@ -749,7 +1477,12 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
       })
     }
 
-    yield* Ref.update(stateRef, (s) => ({ ...s, child }))
+    yield* Ref.update(stateRef, (s) => ({
+      ...s,
+      child,
+      port: spec.port,
+      residency: null
+    }))
     spec.onSpawned?.(child)
 
     const pid = child.pid ?? null
@@ -804,7 +1537,7 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
         const { code, signal } = yield* Deferred.await(childExitDeferred)
         const state = yield* Ref.get(stateRef)
         if (state.child === child) {
-          yield* Ref.set(stateRef, { ...state, child: null })
+          yield* Ref.set(stateRef, { ...state, child: null, port: null })
         }
         if (state.stopping) return
         if (becameHealthy) {
@@ -835,8 +1568,9 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
       return yield* readLogTailEffect(spec.logFilePath, tailCount)
     })
 
-    const deadline = Date.now() + bootTimeoutMs
-    while (Date.now() < deadline) {
+    const startedBootAt = yield* Clock.currentTimeMillis
+    const deadline = startedBootAt + bootTimeoutMs
+    while ((yield* Clock.currentTimeMillis) < deadline) {
       if (exitedEarly) {
         yield* cleanupRunFilesEffect
         const tail = yield* collectTailLinesEffect
@@ -867,7 +1601,8 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
       yield* Effect.sleep(Duration.millis(healthPollMs))
     }
 
-    yield* stopProcessEffect()
+    // Boot timed out before becoming healthy: skip /v1/abort drain and terminate process directly
+    yield* stopProcessEffect({ skipAbortDrain: true })
     const tail = yield* collectTailLinesEffect
     const logSummary = tail.length > 0 ? `\nLast log lines:\n${tail.join("\n")}` : ""
     return yield* new SidecarHealthTimeoutError({
@@ -888,6 +1623,8 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
     getChildProcess: Ref.get(stateRef).pipe(Effect.map((s) => s.child)),
     getChildPid: Ref.get(stateRef).pipe(Effect.map((s) => s.child?.pid ?? null)),
     getIsStopping: Ref.get(stateRef).pipe(Effect.map((s) => s.stopping)),
+    getDiagnosticsSnapshotEffect,
+    probeDiagnosticsEffect,
     readSavedPidEffect,
     readSavedPortEffect,
     probeHealthEffect,
@@ -945,6 +1682,17 @@ export class HttpSidecarSupervisor<THealth = Record<string, unknown>> {
 
   get isStopping(): boolean {
     return this.runtime.runSync(this.api.getIsStopping)
+  }
+
+  getDiagnosticsSnapshot(): SidecarDiagnosticsSnapshot {
+    return this.runtime.runSync(this.api.getDiagnosticsSnapshotEffect)
+  }
+
+  async probeDiagnostics(
+    portOrUrl?: number | string | null,
+    timeoutMs = 1_000
+  ): Promise<SidecarDiagnosticsSnapshot> {
+    return await this.runtime.runPromise(this.api.probeDiagnosticsEffect(portOrUrl, timeoutMs))
   }
 
   readSavedPid(): number | null {
@@ -1020,13 +1768,11 @@ export class HttpSidecarSupervisor<THealth = Record<string, unknown>> {
     return await this.runtime.runPromise(this.api.spawnAndWaitForHealthEffect(spec))
   }
 
-  stopProcessEffect(opts?: {
-    readonly externalPid?: number | null | undefined
-  }): Effect.Effect<void> {
+  stopProcessEffect(opts?: HttpSidecarStopOptions): Effect.Effect<void> {
     return this.api.stopProcessEffect(opts)
   }
 
-  async stopProcess(opts?: { readonly externalPid?: number | null | undefined }): Promise<void> {
+  async stopProcess(opts?: HttpSidecarStopOptions): Promise<void> {
     return await this.runtime.runPromise(this.api.stopProcessEffect(opts))
   }
 

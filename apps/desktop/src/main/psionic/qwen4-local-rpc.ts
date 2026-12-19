@@ -597,6 +597,13 @@ export interface Qwen4HealthPayload {
   readonly visionReady?: boolean | undefined;
   readonly allocatedMb?: number | undefined;
   readonly pleMmapMb?: number | undefined;
+  readonly inFlightRequests?: number | undefined;
+  readonly draining?: boolean | undefined;
+  readonly gpuResidentBytes?: number | undefined;
+  readonly hostAnonBytes?: number | undefined;
+  readonly peakFootprintBytes?: number | undefined;
+  readonly kernelCacheHit?: boolean | undefined;
+  readonly compileMs?: number | undefined;
 }
 
 export interface Qwen4StartupStatus {
@@ -683,6 +690,38 @@ export function parseQwen4LocalHealthPayload(raw: unknown): Qwen4HealthPayload |
     typeof rec["ple_mmap_mb"] === "number" && Number.isFinite(rec["ple_mmap_mb"])
       ? rec["ple_mmap_mb"]
       : undefined;
+  const rawInFlight = rec["in_flight_requests"] ?? rec["inFlightRequests"] ?? rec["in_flight"];
+  const inFlightRequests =
+    typeof rawInFlight === "number" && Number.isFinite(rawInFlight) && rawInFlight >= 0
+      ? Math.trunc(rawInFlight)
+      : undefined;
+  const draining = typeof rec["draining"] === "boolean" ? rec["draining"] : undefined;
+  const gpuResidentBytes =
+    typeof rec["gpu_resident_bytes"] === "number" &&
+    Number.isFinite(rec["gpu_resident_bytes"]) &&
+    rec["gpu_resident_bytes"] >= 0
+      ? rec["gpu_resident_bytes"]
+      : undefined;
+  const hostAnonBytes =
+    typeof rec["host_anon_bytes"] === "number" &&
+    Number.isFinite(rec["host_anon_bytes"]) &&
+    rec["host_anon_bytes"] >= 0
+      ? rec["host_anon_bytes"]
+      : undefined;
+  const peakFootprintBytes =
+    typeof rec["peak_footprint_bytes"] === "number" &&
+    Number.isFinite(rec["peak_footprint_bytes"]) &&
+    rec["peak_footprint_bytes"] >= 0
+      ? rec["peak_footprint_bytes"]
+      : undefined;
+  const kernelCacheHit =
+    typeof rec["kernel_cache_hit"] === "boolean" ? rec["kernel_cache_hit"] : undefined;
+  const compileMs =
+    typeof rec["compile_ms"] === "number" &&
+    Number.isFinite(rec["compile_ms"]) &&
+    rec["compile_ms"] >= 0
+      ? rec["compile_ms"]
+      : undefined;
   return {
     ok: true,
     engine,
@@ -692,5 +731,12 @@ export function parseQwen4LocalHealthPayload(raw: unknown): Qwen4HealthPayload |
     ...(visionReady !== undefined ? { visionReady } : {}),
     ...(allocatedMb !== undefined ? { allocatedMb } : {}),
     ...(pleMmapMb !== undefined ? { pleMmapMb } : {}),
+    ...(inFlightRequests !== undefined ? { inFlightRequests } : {}),
+    ...(draining !== undefined ? { draining } : {}),
+    ...(gpuResidentBytes !== undefined ? { gpuResidentBytes } : {}),
+    ...(hostAnonBytes !== undefined ? { hostAnonBytes } : {}),
+    ...(peakFootprintBytes !== undefined ? { peakFootprintBytes } : {}),
+    ...(kernelCacheHit !== undefined ? { kernelCacheHit } : {}),
+    ...(compileMs !== undefined ? { compileMs } : {}),
   };
 }

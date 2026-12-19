@@ -34,6 +34,7 @@ import {
   type PsionicRawGpuDeviceInput,
 } from "./hardware.ts";
 import { resolveVariantModelFamily, type PsionicModelVariant } from "./catalog.ts";
+import type { ModelQualificationReceipt } from "./modelProfileStore.ts";
 
 export {
   checkNvidiaDriverFloor,
@@ -81,6 +82,26 @@ export type Qwen4KvCacheMode = "kv_q8" | "kv_q4";
 export interface Qwen4ContextSizingOptions {
   readonly unifiedMemory?: boolean;
   readonly workingSetMB?: number;
+  readonly qualificationReceipt?: ModelQualificationReceipt | null | undefined;
+  readonly requireFullContextQualification?: boolean | undefined;
+}
+
+export interface HardwareQualificationAdmissionOptions {
+  readonly qualificationReceipt?: ModelQualificationReceipt | null | undefined;
+  /** When true, requires a passing P7 receipt covering >= 64K / 128K+ before admitting > 32K context. */
+  readonly requireFullContextQualification?: boolean | undefined;
+  /** Requested concurrent serving slots (`--max-slots`). When > 1, gates multi-slot admission on P8 soak receipt & footprint cap. */
+  readonly requestedMaxSlots?: number | undefined;
+  /** When true, requires an explicit passing P8 soak receipt before admitting `maxSlots > 1` even if only a P1..P6 receipt exists. */
+  readonly requireMultiSlotSoakQualification?: boolean | undefined;
+}
+
+export interface QualificationTierAdmissionResult {
+  readonly admittedCtx: PsionicRecommendedCtx;
+  readonly admittedMaxSlots: number;
+  readonly longContextAdmitted: boolean;
+  readonly multiSlotAdmitted: boolean;
+  readonly qualificationGateReason: string | null;
 }
 
 export interface PsionicHardwarePolicy {
@@ -104,6 +125,14 @@ export interface PsionicHardwarePolicy {
   unifiedMemoryPool?: boolean;
   /** Always false on unified memory so callers never offload layers to CPU to "save" shared RAM. */
   recommendCpuLayerOffload?: boolean;
+  /** Admitted concurrent serving slots after SYB-05 P8 soak & UMA footprint cap evaluation. */
+  admittedMaxSlots?: number;
+  /** Whether >= 64K / 128K+ long-context tier passed SYB-05 P7 admission. */
+  longContextAdmitted?: boolean;
+  /** Whether `requestedMaxSlots > 1` passed SYB-05 P8 concurrent full-KV soak admission. */
+  multiSlotAdmitted?: boolean;
+  /** Diagnostic summary when P7/P8 qualification clamped context or slot admission. */
+  qualificationGateReason?: string | null;
 }
 
 export type HardwarePolicyVariantInput = Pick<
@@ -248,6 +277,134 @@ function resolveEffectiveMetalCapacityGB(
   return systemRamGB;
 }
 
+const CONTEXT_TIERS_DESC: ReadonlyArray<PsionicRecommendedCtx> = [
+  262144,
+  131072,
+  65536,
+  32768,
+  16384,
+  8192,
+];
+
+function clampCtxToTestedCeiling(
+  candidateCtx: PsionicRecommendedCtx,
+  testedCtxTokens: number | undefined,
+): PsionicRecommendedCtx {
+  if (testedCtxTokens === undefined || !Number.isFinite(testedCtxTokens) || testedCtxTokens <= 0) {
+    return candidateCtx;
+  }
+  // P7 tests at 50% and 85% of max_ctx; accept either max_ctx or the 85% needle prompt token count
+  for (const tier of CONTEXT_TIERS_DESC) {
+    if (tier > candidateCtx) continue;
+    if (tier <= 32_768 || testedCtxTokens >= Math.floor(tier * 0.84)) {
+      return tier;
+    }
+  }
+  return 32_768;
+}
+
+/**
+ * Evaluates SYB-05 (`psionic#1285`) `P7` (`long_context_needle`) and `P8` (`concurrent_full_kv_soak`)
+ * qualification receipts for `>= 64K` / `128K+` context-tier and multi-slot (`maxSlots > 1`) admission:
+ * - Quick startup `--qualify-json` receipts carrying only `P1..P6` preserve backward-compatible
+ *   hardware tiers unless `requireFullContextQualification` or `requireMultiSlotSoakQualification` is set.
+ * - Whenever `P7` is present (or `requireFullContextQualification` is true), `>= 64K` / `128K+` tiers
+ *   require `P7 === "pass"` and clamp to `tested_ctx_tokens` (falling back to `32K` on `P7` failure).
+ * - Whenever `P8` is present (or `requestedMaxSlots > 1` with `requireMultiSlotSoakQualification`),
+ *   multi-slot (`maxSlots > 1`) admission requires `P8 === "pass"` and `peak_footprint_bytes <= admitted_cap_bytes`.
+ */
+export function evaluateQualificationTierAdmission(input: {
+  readonly candidateCtx: PsionicRecommendedCtx;
+  readonly usableDeviceBytes?: number | undefined;
+  readonly options?: HardwareQualificationAdmissionOptions | undefined;
+}): QualificationTierAdmissionResult {
+  const opts = input.options;
+  const receipt = opts?.qualificationReceipt ?? null;
+  const requestedSlots = Math.max(1, Math.floor(opts?.requestedMaxSlots ?? 1));
+  const p7 = receipt?.probes.find((p) => p.id === "P7");
+  const p8 = receipt?.probes.find((p) => p.id === "P8");
+
+  let admittedCtx = input.candidateCtx;
+  let longContextAdmitted = admittedCtx >= 65_536;
+  const reasons: string[] = [];
+
+  if (p7 !== undefined || opts?.requireFullContextQualification === true) {
+    if (!p7 || p7.status !== "pass") {
+      if (admittedCtx > 32_768) {
+        admittedCtx = 32_768;
+      }
+      longContextAdmitted = false;
+      reasons.push(
+        p7?.status === "fail"
+          ? `Clamped context to 32K because P7 long_context_needle failed (${p7.failureCode ?? p7.detail}).`
+          : "Clamped context to 32K until P7 long_context_needle (--qualify-full-ctx) passes.",
+      );
+    } else {
+      const clamped = clampCtxToTestedCeiling(admittedCtx, receipt?.metrics.testedCtxTokens);
+      if (clamped < admittedCtx) {
+        reasons.push(
+          `Clamped context from ${Math.round(admittedCtx / 1024)}K to ${Math.round(clamped / 1024)}K to match P7 tested_ctx_tokens (${receipt?.metrics.testedCtxTokens}).`,
+        );
+        admittedCtx = clamped;
+      }
+      longContextAdmitted = admittedCtx >= 65_536;
+    }
+  }
+
+  let admittedMaxSlots = requestedSlots;
+  let multiSlotAdmitted = requestedSlots > 1;
+
+  const caps = [input.usableDeviceBytes, receipt?.metrics.admittedCapBytes].filter(
+    (v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0,
+  );
+  const effectiveCapBytes = caps.length > 0 ? Math.min(...caps) : 0;
+  const peakFootprintBytes = receipt?.metrics.peakFootprintBytes;
+  const footprintExceeded =
+    typeof peakFootprintBytes === "number" &&
+    effectiveCapBytes > 0 &&
+    peakFootprintBytes > effectiveCapBytes;
+
+  if (p8 !== undefined || (requestedSlots > 1 && opts?.requireMultiSlotSoakQualification === true)) {
+    if (!p8 || p8.status !== "pass" || footprintExceeded) {
+      admittedMaxSlots = 1;
+      multiSlotAdmitted = false;
+      if (footprintExceeded) {
+        reasons.push(
+          `Clamped maxSlots to 1 because P8 peak_footprint_bytes (${peakFootprintBytes}) exceeded admitted cap (${effectiveCapBytes}).`,
+        );
+      } else if (p8?.status === "fail") {
+        reasons.push(
+          `Clamped maxSlots to 1 because P8 concurrent_full_kv_soak failed (${p8.failureCode ?? p8.detail}).`,
+        );
+      } else if (requestedSlots > 1) {
+        reasons.push(
+          `Clamped maxSlots from ${requestedSlots} to 1 until P8 concurrent_full_kv_soak (--qualify-soak-slots ${requestedSlots}) passes.`,
+        );
+      }
+    } else {
+      const verifiedSoakSlots = Math.max(1, Math.floor(receipt?.metrics.soakSlots ?? 1));
+      if (requestedSlots > verifiedSoakSlots) {
+        admittedMaxSlots = verifiedSoakSlots;
+        multiSlotAdmitted = false;
+        reasons.push(
+          `Clamped maxSlots from ${requestedSlots} to P8 verified soak_slots (${verifiedSoakSlots}).`,
+        );
+      } else {
+        admittedMaxSlots = requestedSlots;
+        multiSlotAdmitted = requestedSlots > 1 || verifiedSoakSlots > 1;
+      }
+    }
+  }
+
+  return {
+    admittedCtx,
+    admittedMaxSlots,
+    longContextAdmitted,
+    multiSlotAdmitted,
+    qualificationGateReason: reasons.length > 0 ? reasons.join(" ") : null,
+  };
+}
+
 /**
  * Recommends Qwen4-35B-A3B context length using `kv_q8` (`26 MB/1K`), auto `16 GB` Walsh-Hadamard `q4_0` KV (`14 MB/1K`), and unified-CUDA capacity (`#14357`, `#14358`):
  * - Apple Silicon Metal: 36 GB+ -> 262144 (`256K` at `~21.1 GiB` wired), 32 GB+ -> 131072, 24 GB+ -> 65536.
@@ -285,8 +442,19 @@ export function recommendQwen4ContextTokens(
   ) {
     const ceiling = maxAllowedQwen4ContextTokens(backend, systemRamGB, gpuVramTotalGB, true, opts);
     if (probedCtx <= ceiling) {
-      return probedCtx;
+      tierCtx = probedCtx;
     }
+  }
+
+  if (opts?.qualificationReceipt !== undefined || opts?.requireFullContextQualification === true) {
+    const gated = evaluateQualificationTierAdmission({
+      candidateCtx: tierCtx,
+      options: {
+        qualificationReceipt: opts?.qualificationReceipt,
+        requireFullContextQualification: opts?.requireFullContextQualification,
+      },
+    });
+    return Math.max(32768, gated.admittedCtx) as Qwen4RecommendedCtx;
   }
 
   return tierCtx;
@@ -528,13 +696,39 @@ export function computeUsableDeviceBytes(report: PsionicHardwareReport): {
   };
 }
 
+function applyQualificationAdmissionToPolicy(
+  policy: PsionicHardwarePolicy,
+  admissionOpts?: HardwareQualificationAdmissionOptions,
+): PsionicHardwarePolicy {
+  if (!admissionOpts || !policy.supported) {
+    return policy;
+  }
+  const gated = evaluateQualificationTierAdmission({
+    candidateCtx: policy.recommendedCtx,
+    usableDeviceBytes: policy.usableDeviceBytes,
+    options: admissionOpts,
+  });
+  const reasonSuffix = gated.qualificationGateReason ? ` ${gated.qualificationGateReason}` : "";
+  return {
+    ...policy,
+    recommendedCtx: gated.admittedCtx,
+    reason: `${policy.reason}${reasonSuffix}`,
+    admittedMaxSlots: gated.admittedMaxSlots,
+    longContextAdmitted: gated.longContextAdmitted,
+    multiSlotAdmitted: gated.multiSlotAdmitted,
+    qualificationGateReason: gated.qualificationGateReason,
+  };
+}
+
 /**
  * Evaluates local model hardware admission with PLE-aware GPU working-set,
- * unified-CUDA (`GB10`/`GB200`), driver-floor, unsupported-vendor, and live VRAM contention accounting (`#14337`, `#14358`).
+ * unified-CUDA (`GB10`/`GB200`), driver-floor, unsupported-vendor, live VRAM contention,
+ * and optional SYB-05 (`P7`/`P8`) context-tier & multi-slot qualification gating (`#14337`, `#14358`, `#14881`).
  */
 export function evaluateHardwarePolicy(
   report: PsionicHardwareReport,
   variant?: HardwarePolicyVariantInput,
+  admissionOpts?: HardwareQualificationAdmissionOptions,
 ): PsionicHardwarePolicy {
   const family = resolveVariantModelFamily(
     variant && (variant.id || variant.modelFamily)
@@ -642,25 +836,28 @@ export function evaluateHardwarePolicy(
           : `, ${(variant.gpuResidentBytes / GIB).toFixed(1)} GiB GPU + ${(variant.pleMmapBytes / GIB).toFixed(1)} GiB PLE mmap`
         : "";
 
-    return {
-      verdict: "LM_HW_OK",
-      supported: true,
-      temporarilyBlocked: false,
-      recommendedCtx,
-      reason: `Apple Silicon Metal ready (${report.systemRamGB} GB unified memory${pleSummary}).`,
-      usableDeviceBytes: budget.usableDeviceBytes,
-      displayMarginBytes: budget.displayMarginBytes,
-      diagnosticCode: null,
-      unifiedMemoryPool: true,
-      recommendCpuLayerOffload: false,
-      ...pleMeta,
-      ...(qwen4Est
-        ? {
-            kvCacheMode: qwen4Est.kvMode,
-            estimatedTotalGpuBytes: qwen4Est.totalGpuBytes,
-          }
-        : {}),
-    };
+    return applyQualificationAdmissionToPolicy(
+      {
+        verdict: "LM_HW_OK",
+        supported: true,
+        temporarilyBlocked: false,
+        recommendedCtx,
+        reason: `Apple Silicon Metal ready (${report.systemRamGB} GB unified memory${pleSummary}).`,
+        usableDeviceBytes: budget.usableDeviceBytes,
+        displayMarginBytes: budget.displayMarginBytes,
+        diagnosticCode: null,
+        unifiedMemoryPool: true,
+        recommendCpuLayerOffload: false,
+        ...pleMeta,
+        ...(qwen4Est
+          ? {
+              kvCacheMode: qwen4Est.kvMode,
+              estimatedTotalGpuBytes: qwen4Est.totalGpuBytes,
+            }
+          : {}),
+      },
+      admissionOpts,
+    );
   }
 
   // Check NVIDIA driver floor before capacity/contention (applies even if backend fell back due to old driver).
@@ -812,25 +1009,28 @@ export function evaluateHardwarePolicy(
           ? `, ${(variant.gpuResidentBytes / GIB).toFixed(1)} GiB GPU + ${(variant.pleMmapBytes / GIB).toFixed(1)} GiB PLE mmap`
           : "";
 
-      return {
-        verdict: "LM_HW_OK",
-        supported: true,
-        temporarilyBlocked: false,
-        recommendedCtx,
-        reason: `NVIDIA CUDA unified memory ready (${gpuName}, ${effectiveSystemRamGB} GB unified memory, ${effectiveUnifiedGB} GB working set${pleSummary}).`,
-        usableDeviceBytes: budget.usableDeviceBytes,
-        displayMarginBytes: budget.displayMarginBytes,
-        diagnosticCode: null,
-        unifiedMemoryPool: true,
-        recommendCpuLayerOffload: false,
-        ...pleMeta,
-        ...(qwen4Est
-          ? {
-              kvCacheMode: qwen4Est.kvMode,
-              estimatedTotalGpuBytes: qwen4Est.totalGpuBytes,
-            }
-          : {}),
-      };
+      return applyQualificationAdmissionToPolicy(
+        {
+          verdict: "LM_HW_OK",
+          supported: true,
+          temporarilyBlocked: false,
+          recommendedCtx,
+          reason: `NVIDIA CUDA unified memory ready (${gpuName}, ${effectiveSystemRamGB} GB unified memory, ${effectiveUnifiedGB} GB working set${pleSummary}).`,
+          usableDeviceBytes: budget.usableDeviceBytes,
+          displayMarginBytes: budget.displayMarginBytes,
+          diagnosticCode: null,
+          unifiedMemoryPool: true,
+          recommendCpuLayerOffload: false,
+          ...pleMeta,
+          ...(qwen4Est
+            ? {
+                kvCacheMode: qwen4Est.kvMode,
+                estimatedTotalGpuBytes: qwen4Est.totalGpuBytes,
+              }
+            : {}),
+        },
+        admissionOpts,
+      );
     }
 
     // Discrete NVIDIA CUDA capacity check (total uncontended card capacity first)
@@ -943,23 +1143,26 @@ export function evaluateHardwarePolicy(
           : `, ${(variant.gpuResidentBytes / GIB).toFixed(1)} GiB VRAM + ${(variant.pleMmapBytes / GIB).toFixed(1)} GiB host PLE mmap`
         : "";
 
-    return {
-      verdict: "LM_HW_OK",
-      supported: true,
-      temporarilyBlocked: false,
-      recommendedCtx,
-      reason: `NVIDIA CUDA ready (${gpuName}, ${report.gpuVramTotalGB} GB VRAM${pleSummary}).`,
-      usableDeviceBytes: budget.usableDeviceBytes,
-      displayMarginBytes: budget.displayMarginBytes,
-      diagnosticCode: null,
-      ...pleMeta,
-      ...(qwen4Est
-        ? {
-            kvCacheMode: qwen4Est.kvMode,
-            estimatedTotalGpuBytes: qwen4Est.totalGpuBytes,
-          }
-        : {}),
-    };
+    return applyQualificationAdmissionToPolicy(
+      {
+        verdict: "LM_HW_OK",
+        supported: true,
+        temporarilyBlocked: false,
+        recommendedCtx,
+        reason: `NVIDIA CUDA ready (${gpuName}, ${report.gpuVramTotalGB} GB VRAM${pleSummary}).`,
+        usableDeviceBytes: budget.usableDeviceBytes,
+        displayMarginBytes: budget.displayMarginBytes,
+        diagnosticCode: null,
+        ...pleMeta,
+        ...(qwen4Est
+          ? {
+              kvCacheMode: qwen4Est.kvMode,
+              estimatedTotalGpuBytes: qwen4Est.totalGpuBytes,
+            }
+          : {}),
+      },
+      admissionOpts,
+    );
   }
 
   // Check if an unsupported vendor GPU (AMD unified APU, discrete AMD RDNA, Intel Arc) was detected

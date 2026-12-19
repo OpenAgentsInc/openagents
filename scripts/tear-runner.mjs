@@ -20,6 +20,7 @@ export const MODEL_SUITES = [
   "packages/voice/tests/voiceClient.tear.ts",
   "packages/agent/tests/keyedMutex.tear.ts",
   "packages/agent/tests/psionicEngineLifecycle.tear.ts",
+  "packages/agent/src/sidecars/sidecarAbortDrain.tear.ts",
   "packages/shared/tests/effectFlock.tear.ts",
   "packages/shared/tests/sqliteStorageGate.tear.ts",
   "apps/desktop/src/main/authModeCoordinator.tear.ts",

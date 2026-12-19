@@ -8,11 +8,15 @@ import path from "node:path";
 import { Context, Effect, Layer, PubSub, Stream } from "effect";
 import { EffectPubSubEmitter } from "./effectEventBus.ts";
 import {
+  DEFAULT_SIDECAR_SIGTERM_TIMEOUT_MS,
   HttpSidecarSupervisor,
+  extractSidecarResidencyTelemetry,
   isPortAvailable,
   isProcessAlive,
   parseValidPort,
   readLogTail,
+  type SidecarDiagnosticsSnapshot,
+  type SidecarResidencyTelemetry,
 } from "./HttpSidecarSupervisor.ts";
 import { SidecarSpawnError } from "./sidecarErrors.ts";
 import { resolvePsionicBinary, resolvePsionicKernelsPath } from "./hardware.ts";
@@ -29,6 +33,13 @@ export interface PsionicHealthResponse {
   busy?: boolean | undefined;
   model?: string | undefined;
   lora_file?: string | undefined;
+  in_flight_requests?: number | undefined;
+  draining?: boolean | undefined;
+  gpu_resident_bytes?: number | undefined;
+  host_anon_bytes?: number | undefined;
+  peak_footprint_bytes?: number | undefined;
+  kernel_cache_hit?: boolean | undefined;
+  compile_ms?: number | undefined;
 }
 
 export interface PsionicSupervisorSnapshot {
@@ -43,6 +54,13 @@ export interface PsionicSupervisorSnapshot {
   ctx: number | null;
   dsparkActive: boolean;
   error: string | null;
+  inFlightRequests?: number | undefined;
+  draining?: boolean | undefined;
+  gpuResidentBytes?: number | undefined;
+  hostAnonBytes?: number | undefined;
+  peakFootprintBytes?: number | undefined;
+  kernelCacheHit?: boolean | undefined;
+  compileMs?: number | undefined;
 }
 
 export interface PsionicLaunchRequest {
@@ -77,6 +95,10 @@ export interface PsionicSupervisorOptions {
   healthPollMs?: number;
   bootTimeoutMs?: number;
   stopTimeoutMs?: number;
+  abortTimeoutMs?: number;
+  drainTimeoutMs?: number;
+  drainPollMs?: number;
+  sigtermTimeoutMs?: number;
   /** Optional prefix args before server flags (e.g. for running a Node mock script in tests). */
   spawnCommand?: { command: string; prefixArgs?: readonly string[] };
   /** When true (default), binds spawned sidecars to `parentPid ?? process.pid` via `--parent-pid` when supported. */
@@ -90,7 +112,7 @@ export const DEFAULT_PORT_RANGE_START = 18794;
 export const DEFAULT_PORT_RANGE_END = 18857;
 const DEFAULT_HEALTH_POLL_MS = 200;
 const DEFAULT_BOOT_TIMEOUT_MS = 60_000;
-const DEFAULT_STOP_TIMEOUT_MS = 3_000;
+const DEFAULT_STOP_TIMEOUT_MS = DEFAULT_SIDECAR_SIGTERM_TIMEOUT_MS;
 const ACCEPTED_ENGINES = new Set(["psionic-metal", "psionic-cuda"]);
 
 export function isAcceptedPsionicEngine(engine: string | undefined): boolean {
@@ -105,6 +127,7 @@ function parsePsionicHealthPayload(raw: unknown): PsionicHealthResponse | null {
   if (body.status !== "ok" || !isAcceptedPsionicEngine(body.engine)) {
     return null;
   }
+  const residency = extractSidecarResidencyTelemetry(raw);
   return {
     status: body.status,
     engine: body.engine!,
@@ -113,6 +136,21 @@ function parsePsionicHealthPayload(raw: unknown): PsionicHealthResponse | null {
     busy: typeof body.busy === "boolean" ? body.busy : undefined,
     model: typeof body.model === "string" ? body.model : "",
     lora_file: typeof body.lora_file === "string" ? body.lora_file : "",
+    ...(residency?.inFlightRequests !== undefined
+      ? { in_flight_requests: residency.inFlightRequests }
+      : {}),
+    ...(residency?.draining !== undefined ? { draining: residency.draining } : {}),
+    ...(residency?.gpuResidentBytes !== undefined
+      ? { gpu_resident_bytes: residency.gpuResidentBytes }
+      : {}),
+    ...(residency?.hostAnonBytes !== undefined ? { host_anon_bytes: residency.hostAnonBytes } : {}),
+    ...(residency?.peakFootprintBytes !== undefined
+      ? { peak_footprint_bytes: residency.peakFootprintBytes }
+      : {}),
+    ...(residency?.kernelCacheHit !== undefined
+      ? { kernel_cache_hit: residency.kernelCacheHit }
+      : {}),
+    ...(residency?.compileMs !== undefined ? { compile_ms: residency.compileMs } : {}),
   };
 }
 
@@ -178,6 +216,10 @@ export class PsionicProcessSupervisor extends EffectPubSubEmitter {
       healthPollMs: opts.healthPollMs ?? DEFAULT_HEALTH_POLL_MS,
       bootTimeoutMs: opts.bootTimeoutMs ?? DEFAULT_BOOT_TIMEOUT_MS,
       stopTimeoutMs: opts.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS,
+      abortTimeoutMs: opts.abortTimeoutMs,
+      drainTimeoutMs: opts.drainTimeoutMs,
+      drainPollMs: opts.drainPollMs,
+      sigtermTimeoutMs: opts.sigtermTimeoutMs,
       pidFilePath: this.pidFilePath,
       portFilePath: this.portFilePath,
       bindToParentProcess: opts.bindToParentProcess,
@@ -187,6 +229,8 @@ export class PsionicProcessSupervisor extends EffectPubSubEmitter {
   }
 
   getSnapshot(): PsionicSupervisorSnapshot {
+    const residency: SidecarResidencyTelemetry | null =
+      this.state === "ready" ? this.httpSupervisor.getDiagnosticsSnapshot().residency : null;
     return {
       state: this.state,
       port: this.port,
@@ -199,7 +243,30 @@ export class PsionicProcessSupervisor extends EffectPubSubEmitter {
       ctx: this.ctx,
       dsparkActive: this.dsparkActive,
       error: this.error,
+      ...(residency?.inFlightRequests !== undefined
+        ? { inFlightRequests: residency.inFlightRequests }
+        : {}),
+      ...(residency?.draining !== undefined ? { draining: residency.draining } : {}),
+      ...(residency?.gpuResidentBytes !== undefined
+        ? { gpuResidentBytes: residency.gpuResidentBytes }
+        : {}),
+      ...(residency?.hostAnonBytes !== undefined ? { hostAnonBytes: residency.hostAnonBytes } : {}),
+      ...(residency?.peakFootprintBytes !== undefined
+        ? { peakFootprintBytes: residency.peakFootprintBytes }
+        : {}),
+      ...(residency?.kernelCacheHit !== undefined
+        ? { kernelCacheHit: residency.kernelCacheHit }
+        : {}),
+      ...(residency?.compileMs !== undefined ? { compileMs: residency.compileMs } : {}),
     };
+  }
+
+  getDiagnosticsSnapshot(): SidecarDiagnosticsSnapshot {
+    return this.httpSupervisor.getDiagnosticsSnapshot();
+  }
+
+  async probeDiagnostics(timeoutMs = 1_000): Promise<SidecarDiagnosticsSnapshot> {
+    return await this.httpSupervisor.probeDiagnostics(this.port, timeoutMs);
   }
 
   private setState(
@@ -492,11 +559,18 @@ export class PsionicProcessSupervisor extends EffectPubSubEmitter {
   }
 
   /**
-   * Cleanly terminates the owned server process (SIGTERM -> 3 s -> SIGKILL) and removes PID/port files.
+   * Cleanly drains active batches (`POST /v1/abort` -> `/health` `in_flight_requests == 0` -> `SIGTERM` -> `SIGKILL`)
+   * and removes PID/port files.
    */
   async stop(): Promise<void> {
+    const savedPid = this.httpSupervisor.readSavedPid();
+    const ownedPort =
+      this.port !== null && (this.httpSupervisor.childProcess !== null || savedPid !== null)
+        ? this.port
+        : undefined;
     await this.httpSupervisor.stopProcess({
-      externalPid: this.httpSupervisor.readSavedPid(),
+      externalPid: savedPid,
+      ...(ownedPort !== undefined ? { port: ownedPort } : {}),
     });
     this.launchedDsparkEnabled = null;
     this.setState("idle", {

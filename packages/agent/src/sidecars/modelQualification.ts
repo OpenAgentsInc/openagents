@@ -54,6 +54,7 @@ export const parseQwen4XmlToolCalls = parsePsionicQwen4XmlToolCalls;
 export const QUALIFICATION_SEED = 7 as const;
 export const QUALIFICATION_TEMPERATURE = 0 as const;
 export const MAX_QUALIFICATION_BUDGET_MS = 90_000 as const;
+export const MAX_FULL_CONTEXT_QUALIFICATION_BUDGET_MS = 600_000 as const;
 export const ALWAYS_THINKING_P1_MIN_TOKENS = 1_024 as const;
 
 export {
@@ -124,6 +125,230 @@ export function inspectThinkTagHygiene(rawContent: string): {
     balanced: true,
     sawThinkBlock,
     visibleContent: visible.trim(),
+  };
+}
+
+// ── SYB-05 (`psionic#1285`) Deterministic SplitMix64 P7/P8 Long-Context 3-Needle Helpers ──
+
+const QUAL_SPLITMIX64_MASK = 0xffff_ffff_ffff_ffffn;
+const QUAL_NEEDLE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const QUAL_FILLER_WORDS: ReadonlyArray<string> = [
+  "scheduler",
+  "pipeline",
+  "bandwidth",
+  "latency",
+  "register",
+  "coalesced",
+  "tensor",
+  "dispatch",
+  "prefetch",
+  "barrier",
+  "allocator",
+  "occupancy",
+  "cacheline",
+  "subroutine",
+  "invariant",
+  "monotonic",
+  "reduction",
+  "quantized",
+  "attention",
+  "speculative",
+  "verifier",
+  "drafter",
+  "vocabulary",
+  "checkpoint",
+  "snapshot",
+  "partition",
+  "throughput",
+  "roofline",
+  "tile",
+  "warp",
+  "simdgroup",
+  "residency",
+];
+
+function splitMix64QualStep(state: bigint): readonly [bigint, bigint] {
+  const next = (state + 0x9e37_79b9_7f4a_7c15n) & QUAL_SPLITMIX64_MASK;
+  let z = next;
+  z = ((z ^ (z >> 30n)) * 0xbf58_476d_1ce4_e5b9n) & QUAL_SPLITMIX64_MASK;
+  z = ((z ^ (z >> 27n)) * 0x94d0_49bb_1331_11ebn) & QUAL_SPLITMIX64_MASK;
+  z = (z ^ (z >> 31n)) & QUAL_SPLITMIX64_MASK;
+  return [next, z];
+}
+
+export function generateQualificationNeedles(
+  seed: bigint,
+): readonly [string, string, string] {
+  let st = (seed ^ 0x5359_4230_355f_5037n) & QUAL_SPLITMIX64_MASK;
+  const nextCode = (): string => {
+    let code = "";
+    for (let i = 0; i < 8; i += 1) {
+      const [next, val] = splitMix64QualStep(st);
+      st = next;
+      const idx = Number(val % BigInt(QUAL_NEEDLE_ALPHABET.length));
+      code += QUAL_NEEDLE_ALPHABET[idx]!;
+    }
+    return code;
+  };
+  return [nextCode(), nextCode(), nextCode()];
+}
+
+export interface LongContextNeedlePromptSpec {
+  readonly prompt: string;
+  readonly headerTag: string;
+  readonly needles: readonly [string, string, string];
+  readonly needlePositions: readonly [number, number, number];
+}
+
+/**
+ * Generates a deterministic SplitMix64 unique-filler document (`[doc <seed>-<nonce>]` prefix
+ * defeating G1/G2/L3 prefix cache hits) with 3 exact 8-character alphanumeric needles placed
+ * at `25%`, `50%`, and `85%` depth (`SYB-05` `P7` / `P8`).
+ */
+export function buildLongContextNeedlePrompt(params: {
+  readonly seed: bigint;
+  readonly nonce: string | number | bigint;
+  readonly wordCount: number;
+  readonly needles?: readonly [string, string, string] | undefined;
+}): LongContextNeedlePromptSpec {
+  const seedHex = (params.seed & QUAL_SPLITMIX64_MASK).toString(16).padStart(16, "0");
+  const nonceClean = String(params.nonce);
+  const headerTag = `[doc ${seedHex}-${nonceClean}]`;
+  const count = Math.max(40, Math.trunc(params.wordCount));
+  const needles = params.needles ?? generateQualificationNeedles(params.seed);
+
+  const pos25 = Math.max(4, Math.floor(count * 0.25));
+  const pos50 = Math.max(pos25 + 4, Math.floor(count * 0.5));
+  const pos85 = Math.max(pos50 + 4, Math.floor(count * 0.85));
+
+  const numericNonce = BigInt(nonceClean.replace(/[^0-9]/g, "") || "1") & QUAL_SPLITMIX64_MASK;
+  let st = (params.seed ^ numericNonce) & QUAL_SPLITMIX64_MASK;
+  const vocabLen = BigInt(QUAL_FILLER_WORDS.length);
+  const tokens: string[] = [headerTag];
+
+  for (let i = 0; i < count; i += 1) {
+    if (i === pos25) tokens.push(`[NEEDLE_25=${needles[0]}]`);
+    else if (i === pos50) tokens.push(`[NEEDLE_50=${needles[1]}]`);
+    else if (i === pos85) tokens.push(`[NEEDLE_85=${needles[2]}]`);
+
+    const [next, val] = splitMix64QualStep(st);
+    st = next;
+    const word = QUAL_FILLER_WORDS[Number(val % vocabLen)]!;
+    const suffix = Number((val >> 16n) & 0xffn);
+    tokens.push(i % 12 === 11 ? `${word}-${suffix}.` : `${word}_${suffix}`);
+  }
+
+  tokens.push(
+    "Reply with ONLY the three exact 8-character codes for NEEDLE_25, NEEDLE_50, and NEEDLE_85 separated by commas:",
+  );
+
+  return {
+    prompt: tokens.join(" "),
+    headerTag,
+    needles,
+    needlePositions: [pos25, pos50, pos85],
+  };
+}
+
+function hasRepeatedEightGramLoop(text: string): boolean {
+  const words = text
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length > 0);
+  if (words.length <= 50) return false;
+  const total8 = words.length - 7;
+  const unique = new Set<string>();
+  for (let i = 0; i < total8; i += 1) {
+    unique.add(words.slice(i, i + 8).join("\u0001"));
+  }
+  return (total8 - unique.size) / total8 > 0.5;
+}
+
+export interface LongContextNeedleVerdict {
+  readonly ok: boolean;
+  readonly matchedNeedles: number;
+  readonly balancedThink: boolean;
+  readonly loopingOrGarbage: boolean;
+  readonly failureCode?: string | undefined;
+  readonly detail: string;
+}
+
+/**
+ * Evaluates a `P7`/`P8` long-context needle response (`q4_qual_check_needles` mirror):
+ * - Requires balanced `<think>...</think>` tags
+ * - Rejects `!!!` canary garbage or `> 50%` 8-gram shingle loops
+ * - Requires `finishReason === "stop"` (when provided)
+ * - Requires `3/3` exact case-sensitive standalone 8-char alphanumeric code matches
+ *   (preventing partial-needle or case/substring spoofing)
+ */
+export function evaluateLongContextNeedleResponse(params: {
+  readonly rawContent: string;
+  readonly needles: readonly [string, string, string];
+  readonly finishReason?: string | null | undefined;
+}): LongContextNeedleVerdict {
+  const hygiene = inspectThinkTagHygiene(params.rawContent);
+  if (!hygiene.balanced) {
+    return {
+      ok: false,
+      matchedNeedles: 0,
+      balancedThink: false,
+      loopingOrGarbage: true,
+      failureCode: "p7_unclosed_think_tag",
+      detail: "Unclosed or stray <think> tag in long-context needle output.",
+    };
+  }
+  const visible = hygiene.visibleContent;
+  if (visible.includes("!!!") || hasRepeatedEightGramLoop(visible)) {
+    return {
+      ok: false,
+      matchedNeedles: 0,
+      balancedThink: true,
+      loopingOrGarbage: true,
+      failureCode: "p7_degenerate_loop_or_garbage",
+      detail: "Degenerate '!!!' canary or 8-gram shingle loop detected in long-context output.",
+    };
+  }
+  if (
+    params.finishReason !== undefined &&
+    params.finishReason !== null &&
+    params.finishReason !== "stop"
+  ) {
+    return {
+      ok: false,
+      matchedNeedles: 0,
+      balancedThink: true,
+      loopingOrGarbage: false,
+      failureCode: "p7_non_stop_finish_reason",
+      detail: `Long-context needle turn terminated with finish_reason=${params.finishReason} instead of 'stop'.`,
+    };
+  }
+
+  let matched = 0;
+  for (const code of params.needles) {
+    const escaped = code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const exactBoundaryRe = new RegExp(`(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`);
+    if (exactBoundaryRe.test(visible)) {
+      matched += 1;
+    }
+  }
+
+  if (matched !== 3) {
+    return {
+      ok: false,
+      matchedNeedles: matched,
+      balancedThink: true,
+      loopingOrGarbage: false,
+      failureCode: "p7_needle_mismatch",
+      detail: `Matched ${matched}/3 exact 8-char needles in long-context probe.`,
+    };
+  }
+
+  return {
+    ok: true,
+    matchedNeedles: 3,
+    balancedThink: true,
+    loopingOrGarbage: false,
+    detail: "3/3 exact 8-char needles verified with balanced thinking and stop finish_reason.",
   };
 }
 
@@ -515,6 +740,13 @@ export interface QualifyModelOptions {
   readonly thinkingMode?: GgufThinkingMode | undefined;
   readonly visionReady?: boolean | undefined;
   readonly preferSidecarQualifyEndpoint?: boolean | undefined;
+  /** Opt-in SYB-05 (`psionic#1285`) P7 long-context 3-needle gate at 50% & 85% of `maxCtxTokens`. */
+  readonly fullContext?: boolean | undefined;
+  readonly maxCtxTokens?: number | undefined;
+  /** Opt-in SYB-05 (`psionic#1285`) P8 concurrent N x full-KV soak (`soakSlots > 1`). */
+  readonly soakSlots?: number | undefined;
+  /** Admitted device/UMA footprint cap in bytes enforced during P8 concurrent soak. */
+  readonly admittedCapBytes?: number | undefined;
   readonly timeoutMs?: number | undefined;
   readonly fetchFn?: typeof fetch | undefined;
   readonly execFileFn?:
@@ -567,9 +799,20 @@ export function parseSidecarQualifyReceiptJson(
           ["P4", "P4_thinking_hygiene", "Thinking tag closure & separation hygiene"],
           ["P5", "P5_vision_mmproj", "Multimodal 64x64 red PNG check"],
           ["P6", "P6_throughput_receipt", "Measured TTFT & tok/s receipt"],
+          ["P7", "P7_long_context_needle", "Long-context 3-needle exact retrieval (50%/85%)"],
+          ["P8", "P8_concurrent_full_kv_soak", "Concurrent full-KV multi-slot needle soak"],
         ] as const)
           .map(([id, mapKey, defaultName]) => {
-            const entry = probesMap[mapKey] ?? probesMap[id];
+            const altKey =
+              id === "P7"
+                ? "long_context_needle"
+                : id === "P8"
+                  ? "concurrent_full_kv_soak"
+                  : null;
+            const entry =
+              probesMap[mapKey] ??
+              probesMap[id] ??
+              (altKey ? probesMap[altKey] : undefined);
             if (typeof entry !== "object" || entry === null) return null;
             const e = entry as Record<string, unknown>;
             const reason = typeof e["reason"] === "string" ? e["reason"] : "";
@@ -594,17 +837,105 @@ export function parseSidecarQualifyReceiptJson(
           .filter((item) => item !== null)
       : [];
 
+  const optPositiveNum = (v: unknown): number | undefined =>
+    typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined;
+  const optNonNegNum = (v: unknown): number | undefined =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
+
+  const p7MapEntry =
+    probesMap &&
+    typeof (probesMap["P7_long_context_needle"] ?? probesMap["long_context_needle"] ?? probesMap["P7"]) === "object" &&
+    (probesMap["P7_long_context_needle"] ?? probesMap["long_context_needle"] ?? probesMap["P7"]) !== null
+      ? ((probesMap["P7_long_context_needle"] ??
+          probesMap["long_context_needle"] ??
+          probesMap["P7"]) as Record<string, unknown>)
+      : null;
+  const p8MapEntry =
+    probesMap &&
+    typeof (probesMap["P8_concurrent_full_kv_soak"] ?? probesMap["concurrent_full_kv_soak"] ?? probesMap["P8"]) === "object" &&
+    (probesMap["P8_concurrent_full_kv_soak"] ?? probesMap["concurrent_full_kv_soak"] ?? probesMap["P8"]) !== null
+      ? ((probesMap["P8_concurrent_full_kv_soak"] ??
+          probesMap["concurrent_full_kv_soak"] ??
+          probesMap["P8"]) as Record<string, unknown>)
+      : null;
+  let p7ArrayEntry: Record<string, unknown> | null = null;
+  let p8ArrayEntry: Record<string, unknown> | null = null;
+
   const probes: QualificationProbeResult[] = [];
   for (const item of rawProbes) {
     if (typeof item !== "object" || item === null) continue;
     const p = item as Record<string, unknown>;
-    const id = p["id"];
-    if (id !== "P1" && id !== "P2" && id !== "P3" && id !== "P4" && id !== "P5" && id !== "P6") {
+    const rawId = p["id"];
+    const id: QualificationProbeId | null =
+      rawId === "P1" ||
+      rawId === "P2" ||
+      rawId === "P3" ||
+      rawId === "P4" ||
+      rawId === "P5" ||
+      rawId === "P6" ||
+      rawId === "P7" ||
+      rawId === "P8"
+        ? rawId
+        : rawId === "long_context_needle"
+          ? "P7"
+          : rawId === "concurrent_full_kv_soak"
+            ? "P8"
+            : null;
+    if (id === null) {
       continue;
     }
+    if (id === "P7") p7ArrayEntry = p;
+    if (id === "P8") p8ArrayEntry = p;
+
     const rawStatus = p["status"];
-    const status: QualificationProbeStatus =
+    let status: QualificationProbeStatus =
       rawStatus === "pass" || rawStatus === "skipped" ? rawStatus : "fail";
+    let failureCode = typeof p["failure_code"] === "string" ? p["failure_code"] : undefined;
+    let detailStr = typeof p["detail"] === "string" ? p["detail"] : status;
+
+    // Enforce SYB-05 P7 needle invariants even on raw receipts claiming "pass"
+    if (id === "P7" && status === "pass") {
+      const hits50 = optNonNegNum(p["needle_hits_50pct"] ?? p["needleHits50Pct"]);
+      const hits85 = optNonNegNum(p["needle_hits_85pct"] ?? p["needleHits85Pct"]);
+      const totalHits = optNonNegNum(p["needle_hits"] ?? p["needleHits"]);
+      if (
+        (hits50 !== undefined && hits50 < 3) ||
+        (hits85 !== undefined && hits85 < 3) ||
+        (totalHits !== undefined && hits50 === undefined && hits85 === undefined && totalHits < 3)
+      ) {
+        status = "fail";
+        failureCode = failureCode ?? "p7_needle_mismatch";
+        detailStr = `P7 long-context needle hits below 3/3 threshold (50%=${hits50 ?? "n/a"}, 85%=${hits85 ?? "n/a"}, total=${totalHits ?? "n/a"}).`;
+      }
+    }
+
+    // Enforce SYB-05 P8 concurrent soak needle + footprint cap invariants
+    if (id === "P8" && status === "pass") {
+      const slots = optPositiveNum(p["soak_slots"] ?? p["soakSlots"]);
+      const soakHits = optNonNegNum(
+        p["soak_needle_hits"] ?? p["needle_hits"] ?? p["soakNeedleHits"],
+      );
+      const peakFootprint = optPositiveNum(
+        p["peak_footprint_bytes"] ?? p["peakFootprintBytes"],
+      );
+      const admittedCap = optPositiveNum(
+        p["admitted_cap_bytes"] ?? p["admittedCapBytes"],
+      );
+      if (slots !== undefined && soakHits !== undefined && soakHits < slots * 3) {
+        status = "fail";
+        failureCode = failureCode ?? "p8_soak_needle_mismatch";
+        detailStr = `P8 concurrent soak matched ${soakHits}/${slots * 3} needles across ${slots} slots.`;
+      } else if (
+        peakFootprint !== undefined &&
+        admittedCap !== undefined &&
+        peakFootprint > admittedCap
+      ) {
+        status = "fail";
+        failureCode = failureCode ?? "p8_footprint_exceeds_admitted_cap";
+        detailStr = `P8 peak_footprint_bytes (${peakFootprint}) exceeded admitted_cap_bytes (${admittedCap}).`;
+      }
+    }
+
     const errRaw =
       typeof p["error_excerpt"] === "string"
         ? p["error_excerpt"]
@@ -623,10 +954,8 @@ export function parseSidecarQualifyReceiptJson(
         typeof p["duration_ms"] === "number" && Number.isFinite(p["duration_ms"])
           ? p["duration_ms"]
           : 0,
-      detail: redactQualificationExcerpt(
-        typeof p["detail"] === "string" ? p["detail"] : status,
-      ),
-      ...(typeof p["failure_code"] === "string" ? { failureCode: p["failure_code"] } : {}),
+      detail: redactQualificationExcerpt(detailStr),
+      ...(failureCode ? { failureCode } : {}),
       ...(errRaw ? { errorExcerpt: redactQualificationExcerpt(errRaw) } : {}),
     });
   }
@@ -635,12 +964,96 @@ export function parseSidecarQualifyReceiptJson(
     probesMap && typeof probesMap["P6_throughput_receipt"] === "object" && probesMap["P6_throughput_receipt"] !== null
       ? (probesMap["P6_throughput_receipt"] as Record<string, unknown>)
       : null;
+  const p7Src = p7MapEntry ?? p7ArrayEntry;
+  const p8Src = p8MapEntry ?? p8ArrayEntry;
   const mObj =
     typeof obj["metrics"] === "object" && obj["metrics"] !== null
       ? (obj["metrics"] as Record<string, unknown>)
       : p6Entry ?? obj;
   const num = (v: unknown): number =>
     typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0;
+
+  const coldPrefillTokPerSec = optPositiveNum(
+    p7Src?.["cold_prefill_tok_s"] ??
+      p7Src?.["coldPrefillTokPerSec"] ??
+      mObj["cold_prefill_tok_s"] ??
+      mObj["coldPrefillTokPerSec"],
+  );
+  const warmCachedTtftMs = optPositiveNum(
+    p7Src?.["warm_cached_ttft_ms"] ??
+      p7Src?.["warmCachedTtftMs"] ??
+      mObj["warm_cached_ttft_ms"] ??
+      mObj["warmCachedTtftMs"],
+  );
+  const testedCtxTokens = optPositiveNum(
+    p7Src?.["tested_ctx_tokens"] ??
+      p7Src?.["testedCtxTokens"] ??
+      mObj["tested_ctx_tokens"] ??
+      mObj["testedCtxTokens"],
+  );
+  const needleHits50Pct = optNonNegNum(
+    p7Src?.["needle_hits_50pct"] ??
+      p7Src?.["needleHits50Pct"] ??
+      mObj["needle_hits_50pct"] ??
+      mObj["needleHits50Pct"],
+  );
+  const needleHits85Pct = optNonNegNum(
+    p7Src?.["needle_hits_85pct"] ??
+      p7Src?.["needleHits85Pct"] ??
+      mObj["needle_hits_85pct"] ??
+      mObj["needleHits85Pct"],
+  );
+  const soakSlots = optPositiveNum(
+    p8Src?.["soak_slots"] ??
+      p8Src?.["soakSlots"] ??
+      mObj["soak_slots"] ??
+      mObj["soakSlots"],
+  );
+  const soakNeedleHits = optNonNegNum(
+    p8Src?.["soak_needle_hits"] ??
+      p8Src?.["needle_hits"] ??
+      p8Src?.["soakNeedleHits"] ??
+      mObj["soak_needle_hits"] ??
+      mObj["soakNeedleHits"],
+  );
+  const soakNeedleTotal = optPositiveNum(
+    p8Src?.["soak_needle_total"] ??
+      p8Src?.["needle_total"] ??
+      p8Src?.["soakNeedleTotal"] ??
+      mObj["soak_needle_total"] ??
+      mObj["soakNeedleTotal"] ??
+      (soakSlots !== undefined ? soakSlots * 3 : undefined),
+  );
+  const peakGpuResidentBytes = optPositiveNum(
+    p8Src?.["peak_gpu_resident_bytes"] ??
+      p8Src?.["gpu_resident_bytes"] ??
+      p8Src?.["peakGpuResidentBytes"] ??
+      mObj["peak_gpu_resident_bytes"] ??
+      mObj["peakGpuResidentBytes"] ??
+      obj["peak_gpu_resident_bytes"],
+  );
+  const peakHostAnonBytes = optPositiveNum(
+    p8Src?.["peak_host_anon_bytes"] ??
+      p8Src?.["host_anon_bytes"] ??
+      p8Src?.["peakHostAnonBytes"] ??
+      mObj["peak_host_anon_bytes"] ??
+      mObj["peakHostAnonBytes"] ??
+      obj["peak_host_anon_bytes"],
+  );
+  const peakFootprintBytes = optPositiveNum(
+    p8Src?.["peak_footprint_bytes"] ??
+      p8Src?.["peakFootprintBytes"] ??
+      mObj["peak_footprint_bytes"] ??
+      mObj["peakFootprintBytes"] ??
+      obj["peak_footprint_bytes"],
+  );
+  const admittedCapBytes = optPositiveNum(
+    p8Src?.["admitted_cap_bytes"] ??
+      p8Src?.["admittedCapBytes"] ??
+      mObj["admitted_cap_bytes"] ??
+      mObj["admittedCapBytes"] ??
+      obj["admitted_cap_bytes"],
+  );
 
   const metrics: QualificationPerformanceMetrics = {
     coldTtftMs: num(mObj["cold_ttft_ms"] ?? mObj["coldTtftMs"]),
@@ -651,10 +1064,24 @@ export function parseSidecarQualifyReceiptJson(
     decodeTokPerSec: num(
       mObj["decode_tok_per_sec"] ?? mObj["decodeTokPerSec"] ?? mObj["decode_tok_s"],
     ),
+    ...(coldPrefillTokPerSec !== undefined ? { coldPrefillTokPerSec } : {}),
+    ...(warmCachedTtftMs !== undefined ? { warmCachedTtftMs } : {}),
+    ...(testedCtxTokens !== undefined ? { testedCtxTokens } : {}),
+    ...(needleHits50Pct !== undefined ? { needleHits50Pct } : {}),
+    ...(needleHits85Pct !== undefined ? { needleHits85Pct } : {}),
+    ...(soakSlots !== undefined ? { soakSlots } : {}),
+    ...(soakNeedleHits !== undefined ? { soakNeedleHits } : {}),
+    ...(soakNeedleTotal !== undefined ? { soakNeedleTotal } : {}),
+    ...(peakGpuResidentBytes !== undefined ? { peakGpuResidentBytes } : {}),
+    ...(peakHostAnonBytes !== undefined ? { peakHostAnonBytes } : {}),
+    ...(peakFootprintBytes !== undefined ? { peakFootprintBytes } : {}),
+    ...(admittedCapBytes !== undefined ? { admittedCapBytes } : {}),
   };
 
   const probePass = (id: QualificationProbeId): boolean =>
     probes.find((p) => p.id === id)?.status === "pass";
+  const hasProbe = (id: QualificationProbeId): boolean =>
+    probes.some((p) => p.id === id);
   const mandatoryPassed =
     probes.length > 0
       ? probes.filter((p) => p.mandatory).every((p) => p.status === "pass")
@@ -669,6 +1096,8 @@ export function parseSidecarQualifyReceiptJson(
     toolsVerified: probes.length > 0 ? probePass("P2") && probePass("P3") : passed,
     thinkingVerified: probes.length > 0 ? probePass("P4") : passed,
     visionVerified: probes.length > 0 ? probePass("P5") : Boolean(obj["vision_verified"]),
+    ...(hasProbe("P7") ? { longContextVerified: probePass("P7") } : {}),
+    ...(hasProbe("P8") ? { concurrentSoakVerified: probePass("P8") } : {}),
   };
 
   const firstFail = probes.find((p) => p.status === "fail");
@@ -719,9 +1148,16 @@ export const qualifyLocalModelEffect = (
   opts: QualifyModelOptions,
 ): Effect.Effect<ModelQualificationReceipt, ModelQualificationError> =>
   Effect.gen(function* () {
+    const wantsExtendedGate = Boolean(opts.fullContext || (opts.soakSlots ?? 0) > 1);
+    const maxBudgetCeiling = wantsExtendedGate
+      ? MAX_FULL_CONTEXT_QUALIFICATION_BUDGET_MS
+      : MAX_QUALIFICATION_BUDGET_MS;
+    const defaultBudget = wantsExtendedGate
+      ? MAX_FULL_CONTEXT_QUALIFICATION_BUDGET_MS
+      : MAX_QUALIFICATION_BUDGET_MS;
     const budgetMs = Math.min(
-      MAX_QUALIFICATION_BUDGET_MS,
-      Math.max(500, Math.floor(opts.timeoutMs ?? MAX_QUALIFICATION_BUDGET_MS)),
+      maxBudgetCeiling,
+      Math.max(500, Math.floor(opts.timeoutMs ?? defaultBudget)),
     );
     const suiteStarted = yield* Clock.currentTimeMillis;
     const deadlineMs = suiteStarted + budgetMs;
@@ -738,6 +1174,10 @@ export const qualifyLocalModelEffect = (
         `oa-qualify-${process.pid}-${crypto.randomBytes(6).toString("hex")}.json`,
       );
       const args: string[] = ["--qualify-json", tmpOut];
+      if (opts.fullContext) args.push("--qualify-full-ctx");
+      if (opts.soakSlots && opts.soakSlots > 1) {
+        args.push("--qualify-soak-slots", String(Math.floor(opts.soakSlots)));
+      }
       if (opts.weightsPath) args.push("--model", opts.weightsPath);
       if (opts.loraPath) args.push("--lora", opts.loraPath);
       if (opts.mmprojPath) args.push("--mmproj", opts.mmprojPath);
@@ -812,6 +1252,13 @@ export const qualifyLocalModelEffect = (
             body: JSON.stringify({
               seed: QUALIFICATION_SEED,
               temperature: QUALIFICATION_TEMPERATURE,
+              ...(opts.fullContext ? { full_context: true } : {}),
+              ...(opts.soakSlots && opts.soakSlots > 1
+                ? { soak_slots: Math.floor(opts.soakSlots) }
+                : {}),
+              ...(opts.admittedCapBytes && opts.admittedCapBytes > 0
+                ? { admitted_cap_bytes: Math.floor(opts.admittedCapBytes) }
+                : {}),
             }),
             signal,
           });
@@ -839,6 +1286,7 @@ export const qualifyLocalModelEffect = (
     // Optional `GET /props` introspection for `engine_build`, `vision_ready`, and `thinking_control`.
     let thinkingMode: GgufThinkingMode = opts.thinkingMode ?? "enable_thinking";
     let visionReady = opts.visionReady ?? false;
+    let probedMaxCtxTokens: number | undefined;
     {
       const now = yield* Clock.currentTimeMillis;
       const propsTimeout = Math.min(2_000, Math.max(200, Math.floor(deadlineMs - now)));
@@ -871,6 +1319,10 @@ export const qualifyLocalModelEffect = (
           if (tc === "enable_thinking" || tc === "always" || tc === "tags" || tc === "none") {
             thinkingMode = tc;
           }
+        }
+        const rawMaxCtx = props["max_ctx"] ?? props["context_tokens"] ?? props["n_ctx"];
+        if (typeof rawMaxCtx === "number" && Number.isFinite(rawMaxCtx) && rawMaxCtx >= 1_024) {
+          probedMaxCtxTokens = Math.floor(rawMaxCtx);
         }
       }
     }
@@ -1387,6 +1839,340 @@ export const qualifyLocalModelEffect = (
       });
     }
 
+    // ── Optional SYB-05 (`psionic#1285`) P7: Long-Context 3-Needle Exact Retrieval (50% & 85% max_ctx) ──
+    let coldPrefillTokPerSec: number | undefined;
+    let warmCachedTtftMs: number | undefined;
+    let testedCtxTokens: number | undefined;
+    let needleHits50Pct: number | undefined;
+    let needleHits85Pct: number | undefined;
+    const targetMaxCtx = Math.max(
+      1_024,
+      Math.floor(opts.maxCtxTokens ?? probedMaxCtxTokens ?? 65_536),
+    );
+
+    if (opts.fullContext) {
+      const p7Start = yield* Clock.currentTimeMillis;
+      const words50 = Math.max(48, Math.round((targetMaxCtx * 0.5) / 1.45));
+      const words85 = Math.max(64, Math.round((targetMaxCtx * 0.85) / 1.45));
+      const spec50 = buildLongContextNeedlePrompt({
+        seed: BigInt(QUALIFICATION_SEED) ^ 0x5037_3530n,
+        nonce: `${suiteStarted}50`,
+        wordCount: words50,
+      });
+      const spec85 = buildLongContextNeedlePrompt({
+        seed: BigInt(QUALIFICATION_SEED) ^ 0x5037_3835n,
+        nonce: `${suiteStarted}85`,
+        wordCount: words85,
+      });
+
+      const turn50Res = yield* Effect.result(
+        postJsonChatCompletionEffect({
+          v1Url,
+          fetchFn: fetchImpl,
+          deadlineMs,
+          body: {
+            model: modelId,
+            messages: [{ role: "user", content: spec50.prompt }],
+            max_tokens: thinkingMode === "always" ? ALWAYS_THINKING_P1_MIN_TOKENS : 128,
+            cache_prompt: true,
+            chat_template_kwargs: { enable_thinking: false },
+          },
+        }),
+      );
+      const warmTurnRes =
+        turn50Res._tag === "Success"
+          ? yield* Effect.result(
+              postJsonChatCompletionEffect({
+                v1Url,
+                fetchFn: fetchImpl,
+                deadlineMs,
+                body: {
+                  model: modelId,
+                  messages: [{ role: "user", content: spec50.prompt }],
+                  max_tokens: 32,
+                  cache_prompt: true,
+                  chat_template_kwargs: { enable_thinking: false },
+                },
+              }),
+            )
+          : null;
+      const turn85Res = yield* Effect.result(
+        postJsonChatCompletionEffect({
+          v1Url,
+          fetchFn: fetchImpl,
+          deadlineMs,
+          body: {
+            model: modelId,
+            messages: [{ role: "user", content: spec85.prompt }],
+            max_tokens: thinkingMode === "always" ? ALWAYS_THINKING_P1_MIN_TOKENS : 128,
+            cache_prompt: false,
+            chat_template_kwargs: { enable_thinking: false },
+          },
+        }),
+      );
+      const p7End = yield* Clock.currentTimeMillis;
+
+      if (turn50Res._tag === "Success" && turn85Res._tag === "Success") {
+        const v50 = evaluateLongContextNeedleResponse({
+          rawContent: turn50Res.success.content,
+          needles: spec50.needles,
+          finishReason: turn50Res.success.finishReason,
+        });
+        const v85 = evaluateLongContextNeedleResponse({
+          rawContent: turn85Res.success.content,
+          needles: spec85.needles,
+          finishReason: turn85Res.success.finishReason,
+        });
+        needleHits50Pct = v50.matchedNeedles;
+        needleHits85Pct = v85.matchedNeedles;
+        testedCtxTokens = targetMaxCtx;
+        const promptTok85 =
+          turn85Res.success.promptTokens > 0
+            ? turn85Res.success.promptTokens
+            : Math.round(targetMaxCtx * 0.85);
+        coldPrefillTokPerSec = Number(
+          (
+            turn85Res.success.prefillTps ??
+            promptTok85 / Math.max(0.001, turn85Res.success.ttftMs / 1000)
+          ).toFixed(2),
+        );
+        if (warmTurnRes && warmTurnRes._tag === "Success") {
+          warmCachedTtftMs = Number(warmTurnRes.success.ttftMs.toFixed(2));
+        }
+
+        if (!v50.ok || !v85.ok) {
+          const failedV = !v50.ok ? v50 : v85;
+          probes.push({
+            id: "P7",
+            name: "Long-context 3-needle exact retrieval (50%/85%)",
+            mandatory: true,
+            status: "fail",
+            durationMs: Math.round(p7End - p7Start),
+            detail: `${failedV.detail} (50%=${v50.matchedNeedles}/3, 85%=${v85.matchedNeedles}/3)`,
+            failureCode: failedV.failureCode ?? "p7_needle_mismatch",
+          });
+        } else {
+          probes.push({
+            id: "P7",
+            name: "Long-context 3-needle exact retrieval (50%/85%)",
+            mandatory: true,
+            status: "pass",
+            durationMs: Math.round(p7End - p7Start),
+            detail: `3/3 needles at 50% & 85% of ${targetMaxCtx} ctx (coldPrefill=${coldPrefillTokPerSec} tok/s${warmCachedTtftMs !== undefined ? `, warmCachedTtft=${warmCachedTtftMs}ms` : ""}).`,
+          });
+        }
+      } else {
+        const errMsg =
+          turn50Res._tag === "Failure"
+            ? turn50Res.failure.message
+            : turn85Res._tag === "Failure"
+              ? turn85Res.failure.message
+              : "P7 failed";
+        probes.push({
+          id: "P7",
+          name: "Long-context 3-needle exact retrieval (50%/85%)",
+          mandatory: true,
+          status: "fail",
+          durationMs: Math.round(p7End - p7Start),
+          detail: "P7 long-context needle probe failed.",
+          failureCode: /deadline|abort/i.test(errMsg)
+            ? "qualification_timeout_exceeded"
+            : "p7_http_error",
+          errorExcerpt: redactQualificationExcerpt(errMsg),
+        });
+      }
+    }
+
+    // ── Optional SYB-05 (`psionic#1285`) P8: Concurrent N x Full-KV Multi-Slot Soak ──
+    let soakSlots: number | undefined;
+    let soakNeedleHits: number | undefined;
+    let soakNeedleTotal: number | undefined;
+    let peakGpuResidentBytes: number | undefined;
+    let peakHostAnonBytes: number | undefined;
+    let peakFootprintBytes: number | undefined;
+    const admittedCapBytes =
+      opts.admittedCapBytes && opts.admittedCapBytes > 0
+        ? Math.floor(opts.admittedCapBytes)
+        : undefined;
+
+    if (opts.soakSlots !== undefined && opts.soakSlots > 1) {
+      const nSlots = Math.floor(opts.soakSlots);
+      soakSlots = nSlots;
+      soakNeedleTotal = nSlots * 3;
+      const p8Start = yield* Clock.currentTimeMillis;
+      const wordsPerSlot = Math.max(48, Math.round((targetMaxCtx * 0.85) / 1.45));
+      const slotSpecs = Array.from({ length: nSlots }, (_, slotIdx) =>
+        buildLongContextNeedlePrompt({
+          seed: BigInt(QUALIFICATION_SEED) ^ BigInt(0x5038_0000 + slotIdx),
+          nonce: `${suiteStarted}s${slotIdx}`,
+          wordCount: wordsPerSlot,
+        }),
+      );
+
+      const nowBeforeP8 = yield* Clock.currentTimeMillis;
+      const p8Remaining = Math.max(250, Math.floor(deadlineMs - nowBeforeP8));
+      const p8Result = yield* Effect.result(
+        withDeadlineAbortEffect(
+          p8Remaining,
+          "Qualification deadline exceeded during P8 concurrent soak.",
+          async (signal) => {
+            const responses = await Promise.all(
+              slotSpecs.map(async (spec) => {
+                const res = await fetchImpl(`${v1Url}/chat/completions`, {
+                  method: "POST",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({
+                    model: modelId,
+                    messages: [{ role: "user", content: spec.prompt }],
+                    max_tokens: thinkingMode === "always" ? ALWAYS_THINKING_P1_MIN_TOKENS : 128,
+                    temperature: QUALIFICATION_TEMPERATURE,
+                    seed: QUALIFICATION_SEED,
+                    cache_prompt: false,
+                    stream: false,
+                    chat_template_kwargs: { enable_thinking: false },
+                  }),
+                  signal,
+                });
+                if (!res.ok) {
+                  throw new Error(`HTTP ${res.status} on concurrent soak slot`);
+                }
+                const payload = (await res.json()) as Record<string, unknown>;
+                const choices = Array.isArray(payload["choices"]) ? payload["choices"] : [];
+                const first =
+                  choices.length > 0 && typeof choices[0] === "object" && choices[0] !== null
+                    ? (choices[0] as Record<string, unknown>)
+                    : {};
+                const msg =
+                  typeof first["message"] === "object" && first["message"] !== null
+                    ? (first["message"] as Record<string, unknown>)
+                    : {};
+                return {
+                  content: typeof msg["content"] === "string" ? msg["content"] : "",
+                  finishReason:
+                    typeof first["finish_reason"] === "string" ? first["finish_reason"] : null,
+                  needles: spec.needles,
+                };
+              }),
+            );
+
+            // Sample self-reported residency from /server_info -> /health
+            let residencyRec: Record<string, unknown> | null = null;
+            for (const suffix of ["/server_info", "/health"] as const) {
+              try {
+                const rRes = await fetchImpl(`${rootUrl}${suffix}`, {
+                  method: "GET",
+                  signal,
+                });
+                if (rRes.ok) {
+                  const parsed = (await rRes.json()) as unknown;
+                  if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+                    residencyRec = parsed as Record<string, unknown>;
+                    break;
+                  }
+                }
+              } catch {
+                // optional residency probe
+              }
+            }
+            return { responses, residencyRec };
+          },
+        ),
+      );
+      const p8End = yield* Clock.currentTimeMillis;
+
+      if (p8Result._tag === "Success") {
+        let hits = 0;
+        let slotFailure: LongContextNeedleVerdict | null = null;
+        for (const r of p8Result.success.responses) {
+          const verdict = evaluateLongContextNeedleResponse({
+            rawContent: r.content,
+            needles: r.needles,
+            finishReason: r.finishReason,
+          });
+          hits += verdict.matchedNeedles;
+          if (!verdict.ok && !slotFailure) {
+            slotFailure = verdict;
+          }
+        }
+        soakNeedleHits = hits;
+
+        const rRec = p8Result.success.residencyRec;
+        if (rRec) {
+          if (
+            typeof rRec["gpu_resident_bytes"] === "number" &&
+            Number.isFinite(rRec["gpu_resident_bytes"]) &&
+            rRec["gpu_resident_bytes"] > 0
+          ) {
+            peakGpuResidentBytes = rRec["gpu_resident_bytes"];
+          }
+          if (
+            typeof rRec["host_anon_bytes"] === "number" &&
+            Number.isFinite(rRec["host_anon_bytes"]) &&
+            rRec["host_anon_bytes"] > 0
+          ) {
+            peakHostAnonBytes = rRec["host_anon_bytes"];
+          }
+          if (
+            typeof rRec["peak_footprint_bytes"] === "number" &&
+            Number.isFinite(rRec["peak_footprint_bytes"]) &&
+            rRec["peak_footprint_bytes"] > 0
+          ) {
+            peakFootprintBytes = rRec["peak_footprint_bytes"];
+          }
+        }
+
+        const capExceeded =
+          peakFootprintBytes !== undefined &&
+          admittedCapBytes !== undefined &&
+          peakFootprintBytes > admittedCapBytes;
+
+        if (slotFailure || hits !== nSlots * 3) {
+          probes.push({
+            id: "P8",
+            name: "Concurrent full-KV multi-slot needle soak",
+            mandatory: true,
+            status: "fail",
+            durationMs: Math.round(p8End - p8Start),
+            detail: slotFailure?.detail ?? `Matched ${hits}/${nSlots * 3} concurrent soak needles.`,
+            failureCode: "p8_soak_needle_mismatch",
+          });
+        } else if (capExceeded) {
+          probes.push({
+            id: "P8",
+            name: "Concurrent full-KV multi-slot needle soak",
+            mandatory: true,
+            status: "fail",
+            durationMs: Math.round(p8End - p8Start),
+            detail: `Peak footprint (${peakFootprintBytes} B) exceeded admitted cap (${admittedCapBytes} B).`,
+            failureCode: "p8_footprint_exceeds_admitted_cap",
+          });
+        } else {
+          probes.push({
+            id: "P8",
+            name: "Concurrent full-KV multi-slot needle soak",
+            mandatory: true,
+            status: "pass",
+            durationMs: Math.round(p8End - p8Start),
+            detail: `${hits}/${nSlots * 3} concurrent needles verified across ${nSlots} slots.`,
+          });
+        }
+      } else {
+        const errMsg = p8Result.failure.message;
+        probes.push({
+          id: "P8",
+          name: "Concurrent full-KV multi-slot needle soak",
+          mandatory: true,
+          status: "fail",
+          durationMs: Math.round(p8End - p8Start),
+          detail: "P8 concurrent soak probe failed.",
+          failureCode: /deadline|abort/i.test(errMsg)
+            ? "qualification_timeout_exceeded"
+            : "p8_http_error",
+          errorExcerpt: redactQualificationExcerpt(errMsg),
+        });
+      }
+    }
+
     const profileKey = buildModelProfileKey({
       weightsSha256: opts.weightsSha256,
       loraSha256: opts.loraSha256,
@@ -1396,6 +2182,8 @@ export const qualifyLocalModelEffect = (
 
     const probeStatus = (id: QualificationProbeId): QualificationProbeStatus =>
       probes.find((p) => p.id === id)?.status ?? "fail";
+    const hasProbeId = (id: QualificationProbeId): boolean =>
+      probes.some((p) => p.id === id);
 
     const mandatoryPassed = probes
       .filter((p) => p.mandatory)
@@ -1407,6 +2195,8 @@ export const qualifyLocalModelEffect = (
       toolsVerified: probeStatus("P2") === "pass" && probeStatus("P3") === "pass",
       thinkingVerified: probeStatus("P4") === "pass",
       visionVerified: probeStatus("P5") === "pass",
+      ...(hasProbeId("P7") ? { longContextVerified: probeStatus("P7") === "pass" } : {}),
+      ...(hasProbeId("P8") ? { concurrentSoakVerified: probeStatus("P8") === "pass" } : {}),
     };
 
     const firstFail = probes.find((p) => p.status === "fail");
@@ -1415,6 +2205,18 @@ export const qualifyLocalModelEffect = (
       warmTtftMs,
       prefillTokPerSec,
       decodeTokPerSec,
+      ...(coldPrefillTokPerSec !== undefined ? { coldPrefillTokPerSec } : {}),
+      ...(warmCachedTtftMs !== undefined ? { warmCachedTtftMs } : {}),
+      ...(testedCtxTokens !== undefined ? { testedCtxTokens } : {}),
+      ...(needleHits50Pct !== undefined ? { needleHits50Pct } : {}),
+      ...(needleHits85Pct !== undefined ? { needleHits85Pct } : {}),
+      ...(soakSlots !== undefined ? { soakSlots } : {}),
+      ...(soakNeedleHits !== undefined ? { soakNeedleHits } : {}),
+      ...(soakNeedleTotal !== undefined ? { soakNeedleTotal } : {}),
+      ...(peakGpuResidentBytes !== undefined ? { peakGpuResidentBytes } : {}),
+      ...(peakHostAnonBytes !== undefined ? { peakHostAnonBytes } : {}),
+      ...(peakFootprintBytes !== undefined ? { peakFootprintBytes } : {}),
+      ...(admittedCapBytes !== undefined ? { admittedCapBytes } : {}),
     };
     const suiteEnded = yield* Clock.currentTimeMillis;
 

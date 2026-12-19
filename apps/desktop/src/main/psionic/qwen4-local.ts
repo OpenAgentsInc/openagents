@@ -7,6 +7,7 @@ import * as timersPromises from "node:timers/promises";
 import { Context, Effect, Layer, Option } from "effect";
 import { getDesktopProcessEnv, loadQwen4LocalEnvConfig } from "../desktopEnvConfig.ts";
 import {
+  DEFAULT_SIDECAR_SIGTERM_TIMEOUT_MS,
   HttpSidecarSupervisor,
   PSIONIC_PROVIDER_ID,
   PSIONIC_QWEN4_MODEL_ID,
@@ -16,6 +17,7 @@ import {
   computeQwen4SnapshotASha256,
   isProcessAlive,
   resolveHarnessModelIdentity,
+  type SidecarDiagnosticsSnapshot,
 } from "@openagentsinc/agent";
 import {
   forwardPsionicQwen4WorkspaceContext,
@@ -112,6 +114,10 @@ export interface Qwen4LocalSupervisorOptions extends Qwen4LocalPathOptions {
   readonly healthPollMs?: number | undefined;
   readonly bootTimeoutMs?: number | undefined;
   readonly stopTimeoutMs?: number | undefined;
+  readonly abortTimeoutMs?: number | undefined;
+  readonly drainTimeoutMs?: number | undefined;
+  readonly drainPollMs?: number | undefined;
+  readonly sigtermTimeoutMs?: number | undefined;
   readonly ctxTokens?: number | undefined;
   readonly draftK?: number | undefined;
   readonly maxSlots?: number | undefined;
@@ -165,6 +171,13 @@ export interface Qwen4LocalServerSnapshot {
   readonly snapshotASha256?: string | null | undefined;
   readonly startupPhase?: string | null | undefined;
   readonly startupDetail?: string | null | undefined;
+  readonly inFlightRequests?: number | undefined;
+  readonly draining?: boolean | undefined;
+  readonly gpuResidentBytes?: number | undefined;
+  readonly hostAnonBytes?: number | undefined;
+  readonly peakFootprintBytes?: number | undefined;
+  readonly kernelCacheHit?: boolean | undefined;
+  readonly compileMs?: number | undefined;
   readonly error: string | null;
 }
 
@@ -231,7 +244,11 @@ export class Qwen4LocalSupervisor {
       allowEphemeralPortFallback: true,
       healthPollMs: opts.healthPollMs ?? 250,
       bootTimeoutMs: opts.bootTimeoutMs ?? 120_000,
-      stopTimeoutMs: opts.stopTimeoutMs ?? 3_500,
+      stopTimeoutMs: opts.stopTimeoutMs ?? DEFAULT_SIDECAR_SIGTERM_TIMEOUT_MS,
+      abortTimeoutMs: opts.abortTimeoutMs,
+      drainTimeoutMs: opts.drainTimeoutMs,
+      drainPollMs: opts.drainPollMs,
+      sigtermTimeoutMs: opts.sigtermTimeoutMs,
       pidFilePath: useRunFiles ? path.join(runDir, "qwen4-serve.pid") : null,
       portFilePath: useRunFiles ? path.join(runDir, "qwen4-serve.port") : null,
     });
@@ -657,6 +674,14 @@ export class Qwen4LocalSupervisor {
         : this.lastError
           ? "failed"
           : "idle";
+    const residency = isReady ? this.httpSupervisor.getDiagnosticsSnapshot().residency : null;
+    const inFlightRequests = residency?.inFlightRequests ?? this.lastHealth?.inFlightRequests;
+    const draining = residency?.draining ?? this.lastHealth?.draining;
+    const gpuResidentBytes = residency?.gpuResidentBytes ?? this.lastHealth?.gpuResidentBytes;
+    const hostAnonBytes = residency?.hostAnonBytes ?? this.lastHealth?.hostAnonBytes;
+    const peakFootprintBytes = residency?.peakFootprintBytes ?? this.lastHealth?.peakFootprintBytes;
+    const kernelCacheHit = residency?.kernelCacheHit ?? this.lastHealth?.kernelCacheHit;
+    const compileMs = residency?.compileMs ?? this.lastHealth?.compileMs;
     return {
       state,
       port,
@@ -673,8 +698,24 @@ export class Qwen4LocalSupervisor {
       snapshotASha256: this.lastSnapshotASha256,
       startupPhase: this.starting ? this.startupPhase : null,
       startupDetail: this.starting ? this.startupDetail : null,
+      ...(inFlightRequests !== undefined ? { inFlightRequests } : {}),
+      ...(draining !== undefined ? { draining } : {}),
+      ...(gpuResidentBytes !== undefined ? { gpuResidentBytes } : {}),
+      ...(hostAnonBytes !== undefined ? { hostAnonBytes } : {}),
+      ...(peakFootprintBytes !== undefined ? { peakFootprintBytes } : {}),
+      ...(kernelCacheHit !== undefined ? { kernelCacheHit } : {}),
+      ...(compileMs !== undefined ? { compileMs } : {}),
       error: this.lastError,
     };
+  }
+
+  getSidecarDiagnosticsSnapshot(): SidecarDiagnosticsSnapshot {
+    return this.httpSupervisor.getDiagnosticsSnapshot();
+  }
+
+  async probeSidecarDiagnostics(timeoutMs = 1_000): Promise<SidecarDiagnosticsSnapshot> {
+    const rootUrl = this.activeBaseUrl ? this.activeBaseUrl.replace(/\/v1$/, "") : null;
+    return await this.httpSupervisor.probeDiagnostics(rootUrl, timeoutMs);
   }
 
   async ensureServerBaseUrl(internalOpts?: { readonly preservePrewarm?: boolean }): Promise<string> {
@@ -1303,6 +1344,16 @@ export class Qwen4LocalSupervisor {
   async dispose(): Promise<void> {
     this.lifecycleGen += 1;
     this.abortActivePrewarm();
+    let ownedPort: number | undefined;
+    if (this.activeBaseUrl && this.hasLiveOwnedProcess()) {
+      try {
+        const parsed = new URL(this.activeBaseUrl);
+        const p = Number.parseInt(parsed.port, 10);
+        if (Number.isInteger(p) && p > 0) ownedPort = p;
+      } catch {
+        // ignore invalid activeBaseUrl
+      }
+    }
     this.activeBaseUrl = null;
     this.lastHealth = null;
     this.lastError = null;
@@ -1319,7 +1370,9 @@ export class Qwen4LocalSupervisor {
     this.activeSurgicalScorecard = null;
     this.runtimeLoraOverride = undefined;
     this.runtimeSurgicalScorecardOverride = undefined;
-    await this.httpSupervisor.stopProcess();
+    await this.httpSupervisor.stopProcess(
+      ownedPort !== undefined ? { port: ownedPort } : undefined,
+    );
   }
 
   readonly ensureServerBaseUrlEffect = Effect.fn("Qwen4LocalSupervisor.ensureServerBaseUrl")(

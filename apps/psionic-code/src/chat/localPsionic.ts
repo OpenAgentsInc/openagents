@@ -18,6 +18,14 @@ import * as Match from "effect/Match"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import {
+  DEFAULT_SIDECAR_ABORT_TIMEOUT_MS,
+  DEFAULT_SIDECAR_DRAIN_POLL_MS,
+  DEFAULT_SIDECAR_DRAIN_TIMEOUT_MS,
+  DEFAULT_SIDECAR_SIGTERM_TIMEOUT_MS,
+  gracefulStopSidecar,
+  type GracefulStopSidecarResult
+} from "@openagentsinc/agent/sidecars/HttpSidecarSupervisor.ts"
+import {
   ensurePsionicReleaseBinaries,
   resolveBundledPsionicBinDirs,
   resolveExecutableInDirs,
@@ -266,6 +274,13 @@ export const PsionicServerInfoSchema = Schema.Struct({
   ple_mmap_mb: Schema.optionalKey(Schema.Number),
   estimated_device_inf_mb: Schema.optionalKey(Schema.Number),
   estimated_host_inf_mb: Schema.optionalKey(Schema.Number),
+  in_flight_requests: Schema.optionalKey(Schema.Number),
+  draining: Schema.optionalKey(Schema.Boolean),
+  gpu_resident_bytes: Schema.optionalKey(Schema.Number),
+  host_anon_bytes: Schema.optionalKey(Schema.Number),
+  peak_footprint_bytes: Schema.optionalKey(Schema.Number),
+  kernel_cache_hit: Schema.optionalKey(Schema.Boolean),
+  compile_ms: Schema.optionalKey(Schema.Number),
   default_generation_settings: Schema.optionalKey(
     Schema.NullOr(PsionicDefaultGenerationSettingsSchema)
   ),
@@ -322,6 +337,58 @@ export interface PsionicServerProps {
   readonly draftK: number | undefined
   readonly contextWindowTokens?: number | undefined
   readonly maxSlots?: number | undefined
+  readonly inFlightRequests?: number | undefined
+  readonly draining?: boolean | undefined
+  readonly gpuResidentBytes?: number | undefined
+  readonly hostAnonBytes?: number | undefined
+  readonly peakFootprintBytes?: number | undefined
+  readonly kernelCacheHit?: boolean | undefined
+  readonly compileMs?: number | undefined
+}
+
+export function formatBytesHumanCompact(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B"
+  const gib = 1024 ** 3
+  const mib = 1024 * 1024
+  const kib = 1024
+  if (bytes >= gib) return `${(bytes / gib).toFixed(2)} GiB`
+  if (bytes >= mib) return `${(bytes / mib).toFixed(1)} MiB`
+  if (bytes >= kib) return `${(bytes / kib).toFixed(1)} KiB`
+  return `${Math.round(bytes)} B`
+}
+
+/**
+ * Formats zero-sudo self-reported unified-memory / GPU residency (`gpu_resident_bytes`,
+ * `host_anon_bytes`, `peak_footprint_bytes`) and active-batch (`in_flight_requests`, `draining`)
+ * telemetry for `psionic-code doctor` and `/status` (`#14881`, `SYB-06`/`SYB-07`).
+ */
+export function formatPsionicResidencySummary(
+  info: PsionicServerInfo | undefined
+): string | undefined {
+  if (!info) return undefined
+  const parts: Array<string> = []
+  if (typeof info.gpu_resident_bytes === "number" && Number.isFinite(info.gpu_resident_bytes)) {
+    parts.push(`gpu ${formatBytesHumanCompact(info.gpu_resident_bytes)}`)
+  }
+  if (typeof info.host_anon_bytes === "number" && Number.isFinite(info.host_anon_bytes)) {
+    parts.push(`host anon ${formatBytesHumanCompact(info.host_anon_bytes)}`)
+  }
+  if (typeof info.peak_footprint_bytes === "number" && Number.isFinite(info.peak_footprint_bytes)) {
+    parts.push(`peak ${formatBytesHumanCompact(info.peak_footprint_bytes)}`)
+  }
+  if (typeof info.in_flight_requests === "number" && Number.isFinite(info.in_flight_requests)) {
+    parts.push(`in-flight ${Math.max(0, Math.trunc(info.in_flight_requests))}`)
+  }
+  if (info.draining === true) {
+    parts.push("draining")
+  }
+  if (typeof info.kernel_cache_hit === "boolean") {
+    parts.push(info.kernel_cache_hit ? "kernel-cache hit" : "kernel-cache cold")
+  }
+  if (typeof info.compile_ms === "number" && Number.isFinite(info.compile_ms) && info.compile_ms > 0) {
+    parts.push(`compile ${Math.round(info.compile_ms)}ms`)
+  }
+  return parts.length > 0 ? parts.join(" · ") : undefined
 }
 
 export interface PsionicProbedServerInfo {
@@ -768,6 +835,18 @@ function buildServerPropsFromInfo(
   const dflashReady =
     (primary?.dflash_ready ?? fallbackHealth?.dflash_ready) === true
   const draftK = primary?.draft_k ?? fallbackHealth?.draft_k
+  const inFlightRequests =
+    primary?.in_flight_requests ?? fallbackHealth?.in_flight_requests
+  const draining = primary?.draining ?? fallbackHealth?.draining
+  const gpuResidentBytes =
+    primary?.gpu_resident_bytes ?? fallbackHealth?.gpu_resident_bytes
+  const hostAnonBytes =
+    primary?.host_anon_bytes ?? fallbackHealth?.host_anon_bytes
+  const peakFootprintBytes =
+    primary?.peak_footprint_bytes ?? fallbackHealth?.peak_footprint_bytes
+  const kernelCacheHit =
+    primary?.kernel_cache_hit ?? fallbackHealth?.kernel_cache_hit
+  const compileMs = primary?.compile_ms ?? fallbackHealth?.compile_ms
   return {
     modelId:
       (primary?.model_id ??
@@ -782,7 +861,14 @@ function buildServerPropsFromInfo(
     dflashReady,
     draftK,
     ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {}),
-    ...(maxSlots !== undefined ? { maxSlots } : {})
+    ...(maxSlots !== undefined ? { maxSlots } : {}),
+    ...(inFlightRequests !== undefined ? { inFlightRequests } : {}),
+    ...(draining !== undefined ? { draining } : {}),
+    ...(gpuResidentBytes !== undefined ? { gpuResidentBytes } : {}),
+    ...(hostAnonBytes !== undefined ? { hostAnonBytes } : {}),
+    ...(peakFootprintBytes !== undefined ? { peakFootprintBytes } : {}),
+    ...(kernelCacheHit !== undefined ? { kernelCacheHit } : {}),
+    ...(compileMs !== undefined ? { compileMs } : {})
   }
 }
 
@@ -1899,12 +1985,40 @@ export function isStaleOrEphemeralServerBinary(
   return { stale: false, runningPath: cleanRunning, expectedPath: expectedClean }
 }
 
-async function stopExistingPsionicOnPort(
+export interface StopExistingPsionicOnPortOptions {
+  readonly extraPids?: ReadonlyArray<number> | undefined
+  readonly abortTimeoutMs?: number | undefined
+  readonly drainTimeoutMs?: number | undefined
+  readonly drainPollMs?: number | undefined
+  readonly sigtermTimeoutMs?: number | undefined
+  readonly sigkillWaitMs?: number | undefined
+  readonly skipProcessScan?: boolean | undefined
+}
+
+/**
+ * Gracefully drains and stops any existing local Psionic sidecar on `port` (`#14881`, `SYB-06`):
+ *   1. `POST /v1/abort` (`{"abort_all": true}`, default `1.5s` timeout); if `404` / unreachable, skip drain.
+ *   2. Poll `GET /health` until `in_flight_requests === 0` (or socket closes), bounded by `drainTimeoutMs` (`10s` default).
+ *   3. Send `SIGTERM` (+ `accept()` wakeup) and wait up to `sigtermTimeoutMs` (`5s` default) for clean exit.
+ *   4. Escalate to `SIGKILL` strictly as final fallback if wedged past `sigtermTimeoutMs`.
+ */
+export async function stopExistingPsionicOnPort(
   port: number,
   homeDir: string,
-  fetchImpl: typeof fetch
-): Promise<void> {
+  fetchImpl: typeof fetch = fetch,
+  options: StopExistingPsionicOnPortOptions = {}
+): Promise<GracefulStopSidecarResult> {
+  assertLocalPsionicEndpointUrl(`http://127.0.0.1:${port}`, {
+    context: "localPsionic abort/drain",
+    enforceLocalOnly: true
+  })
+
   const pids = new Set<number>()
+  if (options.extraPids) {
+    for (const pid of options.extraPids) {
+      if (Number.isInteger(pid) && pid > 1) pids.add(pid)
+    }
+  }
   const pidFile = path.join(homeDir, ".openagents", "psionic-code", "pids", `port-${port}.pid`)
   try {
     const raw = fs.readFileSync(pidFile, "utf8").trim()
@@ -1914,66 +2028,52 @@ async function stopExistingPsionicOnPort(
     // ignore missing pid file
   }
 
-  const candPids = new Set<number>()
-  try {
-    const { stdout } = await execFileAsync("lsof", ["-ti", `tcp:${port}`, "-sTCP:LISTEN"], {
-      timeout: 3000
-    })
-    for (const line of stdout.split(/\r?\n/)) {
-      const pid = Number.parseInt(line.trim(), 10)
-      if (Number.isInteger(pid) && pid > 1) candPids.add(pid)
+  const skipProcessScan = options.skipProcessScan ?? fetchImpl !== fetch
+  if (!skipProcessScan) {
+    const candPids = new Set<number>()
+    try {
+      const { stdout } = await execFileAsync("lsof", ["-ti", `tcp:${port}`, "-sTCP:LISTEN"], {
+        timeout: 3000
+      })
+      for (const line of stdout.split(/\r?\n/)) {
+        const pid = Number.parseInt(line.trim(), 10)
+        if (Number.isInteger(pid) && pid > 1) candPids.add(pid)
+      }
+    } catch {
+      if (process.platform === "linux") {
+        try {
+          const { stdout } = await execFileAsync("ss", ["-H", "-ltnp", `sport = :${port}`], {
+            timeout: 3000
+          })
+          for (const m of stdout.matchAll(/\bpid=(\d+)\b/g)) {
+            const pid = Number.parseInt(m[1] ?? "", 10)
+            if (Number.isInteger(pid) && pid > 1) candPids.add(pid)
+          }
+        } catch {
+          // ss not available or port not listening
+        }
+      }
     }
-  } catch {
-    if (process.platform === "linux") {
+
+    for (const pid of candPids) {
       try {
-        const { stdout } = await execFileAsync("ss", ["-H", "-ltnp", `sport = :${port}`], {
-          timeout: 3000
+        const commRes = await execFileAsync("ps", ["-ww", "-p", String(pid), "-o", "args="], {
+          timeout: 2000
         })
-        for (const m of stdout.matchAll(/\bpid=(\d+)\b/g)) {
-          const pid = Number.parseInt(m[1] ?? "", 10)
-          if (Number.isInteger(pid) && pid > 1) candPids.add(pid)
+        const cmdline = commRes.stdout.trim()
+        if (
+          cmdline.includes("psionic-qwen4-serve") ||
+          cmdline.includes("psionic-nemochonk-serve") ||
+          cmdline.includes("psionic-glimmer-serve") ||
+          cmdline.includes("psionic-inkling-serve") ||
+          cmdline.includes("deepseek-serve")
+        ) {
+          pids.add(pid)
         }
       } catch {
-        // ss not available or port not listening
+        // ignore vanished pid
       }
     }
-  }
-
-  for (const pid of candPids) {
-    try {
-      const commRes = await execFileAsync("ps", ["-ww", "-p", String(pid), "-o", "args="], {
-        timeout: 2000
-      })
-      const cmdline = commRes.stdout.trim()
-      if (
-        cmdline.includes("psionic-qwen4-serve") ||
-        cmdline.includes("psionic-nemochonk-serve") ||
-        cmdline.includes("psionic-glimmer-serve") ||
-        cmdline.includes("psionic-inkling-serve")
-      ) {
-        pids.add(pid)
-      }
-    } catch {
-      // ignore vanished pid
-    }
-  }
-
-  for (const pid of pids) {
-    try {
-      process.kill(pid, "SIGTERM")
-    } catch {
-      // already exited
-    }
-  }
-
-  // Wake any server thread blocked in `accept()` (glibc `SA_RESTART`) so it sees `g_stop`
-  // and exits cleanly in milliseconds rather than sitting until SIGKILL escalation.
-  if (pids.size > 0) {
-    void fetchImpl(`http://127.0.0.1:${port}/health`, {
-      signal: AbortSignal.timeout(150)
-    }).catch(() => {
-      // ignore connection error during shutdown
-    })
   }
 
   const isPidAlive = (pid: number): boolean => {
@@ -2006,47 +2106,32 @@ async function stopExistingPsionicOnPort(
     }
   }
 
-  const sigtermDeadline = Date.now() + 2_500
-  while (Date.now() < sigtermDeadline) {
-    const anyAlive = [...pids].some(isPidAlive)
-    if (!anyAlive && !(await isServerHealthy(port, fetchImpl))) {
-      removePidFile()
-      if (process.platform === "linux" && pids.size > 0) {
-        await delayMs(250)
-      }
-      return
-    }
-    await delayMs(100)
-  }
+  const sigtermTimeoutMs = options.sigtermTimeoutMs ?? DEFAULT_SIDECAR_SIGTERM_TIMEOUT_MS
+  const result = await gracefulStopSidecar({
+    name: `localPsionic(:${port})`,
+    port,
+    pids: [...pids],
+    fetchFn: fetchImpl,
+    abortTimeoutMs: options.abortTimeoutMs ?? DEFAULT_SIDECAR_ABORT_TIMEOUT_MS,
+    drainTimeoutMs: options.drainTimeoutMs ?? DEFAULT_SIDECAR_DRAIN_TIMEOUT_MS,
+    drainPollMs: options.drainPollMs ?? DEFAULT_SIDECAR_DRAIN_POLL_MS,
+    sigtermTimeoutMs,
+    sigkillWaitMs: options.sigkillWaitMs ?? 5_000,
+    wakeAcceptOnSigterm: true,
+    isPidAlive
+  })
 
-  let sentSigkill = false
-  for (const pid of pids) {
-    if (isPidAlive(pid)) {
-      try {
-        process.kill(pid, "SIGKILL")
-        sentSigkill = true
-      } catch {
-        // already exited
-      }
+  if (pids.size > 0) {
+    const portReleaseDeadline = Date.now() + Math.min(1_000, sigtermTimeoutMs)
+    while (Date.now() < portReleaseDeadline && (await isServerHealthy(port, fetchImpl))) {
+      await delayMs(50)
     }
-  }
-
-  if (sentSigkill) {
-    const sigkillDeadline = Date.now() + 5_000
-    while (Date.now() < sigkillDeadline) {
-      const anyAlive = [...pids].some(isPidAlive)
-      if (!anyAlive && !(await isServerHealthy(port, fetchImpl))) {
-        break
-      }
-      await delayMs(100)
-    }
-    // Give `nvidia.ko` / OS page-table unmapping a brief window to finish reclaiming
-    // multi-GiB VRAM & mmap regions after SIGKILL teardown.
     if (process.platform === "linux") {
-      await delayMs(400)
+      await delayMs(result.sigkillSent ? 400 : 250)
     }
   }
   removePidFile()
+  return result
 }
 
 export interface LocalPsionicLaunchPlan {
@@ -2312,7 +2397,7 @@ export async function ensureLocalPsionicServer(
       | ((port: number) => Promise<ListeningProcessInfo | undefined>)
       | undefined
     readonly stopExistingOnPort?:
-      | ((port: number, homeDir: string, fetchImpl: typeof fetch) => Promise<void>)
+      | ((port: number, homeDir: string, fetchImpl: typeof fetch) => Promise<unknown>)
       | undefined
     readonly processProbeDeps?:
       | Pick<LocalPsionicProcessProbeDeps, "existsSync" | "realpathSync" | "platform" | "tmpDir">
@@ -2589,31 +2674,34 @@ export async function ensureLocalPsionicServer(
 export async function stopLocalPsionicServerOnPort(
   port: number,
   homeDir: string = os.homedir(),
-  fetchImpl: typeof fetch = fetch
-): Promise<void> {
+  fetchImpl: typeof fetch = fetch,
+  options: StopExistingPsionicOnPortOptions = {}
+): Promise<GracefulStopSidecarResult> {
+  const managedPids: Array<number> = []
   for (const [key, child] of managedChildren.entries()) {
     if (
       (port === 8093 && key === "local/pq4a") ||
       (port === 8095 && key === "local/mistral-5-nano") ||
       (port === 8096 && key === "local/muse-glimmer-1.5")
     ) {
-      if (child.exitCode === null) {
-        try {
-          child.kill("SIGTERM")
-        } catch {
-          // ignore
-        }
+      if (child.exitCode === null && child.pid !== undefined) {
+        managedPids.push(child.pid)
       }
       managedChildren.delete(key)
     }
   }
-  await stopExistingPsionicOnPort(port, homeDir, fetchImpl)
+  const extraPids = [...(options.extraPids ?? []), ...managedPids]
+  const res = await stopExistingPsionicOnPort(port, homeDir, fetchImpl, {
+    ...options,
+    ...(extraPids.length > 0 ? { extraPids } : {})
+  })
   const pidFile = path.join(homeDir, ".openagents", "psionic-code", "pids", `port-${port}.pid`)
   try {
     fs.unlinkSync(pidFile)
   } catch {
     // ignore missing pid file
   }
+  return res
 }
 
 export function stopManagedPsionicServers(): void {

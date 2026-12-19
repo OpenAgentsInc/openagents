@@ -659,8 +659,18 @@ export {
   type QuestionAnswerValue
 } from "./OpenAgentsEngine.ts"
 export {
+  abortSidecarRequests,
+  abortSidecarRequestsEffect,
+  DEFAULT_SIDECAR_ABORT_TIMEOUT_MS,
+  DEFAULT_SIDECAR_DRAIN_POLL_MS,
+  DEFAULT_SIDECAR_DRAIN_TIMEOUT_MS,
+  DEFAULT_SIDECAR_SIGTERM_TIMEOUT_MS,
+  extractSidecarInFlightRequests,
+  extractSidecarResidencyTelemetry,
   findFreeLocalPort,
   findFreeLocalPortEffect,
+  gracefulStopSidecar,
+  gracefulStopSidecarEffect,
   HttpSidecarSupervisor,
   HttpSidecarSupervisorService,
   isPortAvailable,
@@ -668,17 +678,27 @@ export {
   isProcessAlive,
   makeHttpSidecarSupervisorEffect,
   makeHttpSidecarSupervisorLayer,
+  mergeSidecarResidencyTelemetry,
   parseValidPort,
   probeSidecarHealth,
   probeSidecarHealthEffect,
+  probeSidecarResidency,
+  probeSidecarResidencyEffect,
   readLogTail,
   readLogTailEffect,
   type FindFreePortOptions,
+  type GracefulStopSidecarOptions,
+  type GracefulStopSidecarResult,
   type HttpSidecarBootResult,
   type HttpSidecarSpawnSpec,
+  type HttpSidecarStopOptions,
   type HttpSidecarSupervisorApi,
   type HttpSidecarSupervisorOptions,
-  type ProbeSidecarHealthOptions
+  type ProbeSidecarHealthOptions,
+  type SidecarAbortOutcome,
+  type SidecarAbortResult,
+  type SidecarDiagnosticsSnapshot,
+  type SidecarResidencyTelemetry
 } from "./sidecars/HttpSidecarSupervisor.ts"
 export * from "./engine/agentRuntimeErrors.ts"
 export * from "./sidecars/psionicManager.ts"

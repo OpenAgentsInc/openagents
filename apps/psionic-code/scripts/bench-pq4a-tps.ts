@@ -37,6 +37,7 @@ import {
   detectDegenerateOutputLoop,
   evaluateBenchEnvGuard,
   evaluateInterleavedPromotion,
+  fetchServerResidencyInfo,
   fetchServerRooflineInfo,
   observeBenchEnvSnapshot,
   roundTo,
@@ -69,6 +70,7 @@ interface CliOptions {
   readonly ledgerPath?: string | undefined
   readonly lockPath: string
   readonly allowBattery: boolean
+  readonly admittedCapBytes?: number | undefined
 }
 
 function parseCliOptions(argv: ReadonlyArray<string>): CliOptions {
@@ -90,6 +92,9 @@ function parseCliOptions(argv: ReadonlyArray<string>): CliOptions {
   let ledgerPath = process.env["PQ4A_BENCH_LEDGER"]
   let lockPath: string = DEFAULT_PQ4A_BENCH_LOCK_PATH
   let allowBattery = process.env["PQ4A_BENCH_ALLOW_BATTERY"] === "1"
+  const rawEnvCap = Number.parseInt(process.env["PQ4A_BENCH_ADMITTED_CAP_BYTES"] ?? "", 10)
+  let admittedCapBytes: number | undefined =
+    Number.isFinite(rawEnvCap) && rawEnvCap > 0 ? rawEnvCap : undefined
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!
@@ -158,6 +163,9 @@ function parseCliOptions(argv: ReadonlyArray<string>): CliOptions {
       lockPath = argv[++i] ?? lockPath
     } else if (arg === "--allow-battery") {
       allowBattery = true
+    } else if (arg === "--admitted-cap-bytes") {
+      const n = Number.parseInt(argv[++i] ?? "", 10)
+      if (Number.isFinite(n) && n > 0) admittedCapBytes = n
     }
   }
 
@@ -181,7 +189,8 @@ function parseCliOptions(argv: ReadonlyArray<string>): CliOptions {
     seed,
     ...(ledgerPath ? { ledgerPath } : {}),
     lockPath,
-    allowBattery
+    allowBattery,
+    ...(admittedCapBytes !== undefined ? { admittedCapBytes } : {})
   }
 }
 
@@ -484,6 +493,12 @@ interface WaveBenchSummary {
   readonly ceiling_c1_tok_s?: number | undefined
   readonly pct_of_ceiling: number
   readonly roofline?: ServerRooflineSnapshot | undefined
+  readonly gpuResidentBytes?: number | undefined
+  readonly hostAnonBytes?: number | undefined
+  readonly peakFootprintBytes?: number | undefined
+  readonly gpu_resident_bytes?: number | undefined
+  readonly host_anon_bytes?: number | undefined
+  readonly peak_footprint_bytes?: number | undefined
   readonly rep_decode_medians: ReadonlyArray<number>
   readonly rep_effective_medians: ReadonlyArray<number>
   readonly total_output_tokens: number
@@ -555,10 +570,18 @@ async function executeBenchWave(
     opts.concurrencyN > 1 ? await runConcurrentCnProbe(baseUrl, opts.concurrencyN) : undefined
 
   const postRoofline = (await fetchServerRooflineInfo({ baseUrl, timeoutMs: 3_000 })) ?? preRoofline
+  const postResidency = await fetchServerResidencyInfo({ baseUrl, timeoutMs: 2_000 })
+  const gpuResidentBytes = postResidency?.gpuResidentBytes ?? postRoofline?.gpuResidentBytes
+  const hostAnonBytes = postResidency?.hostAnonBytes ?? postRoofline?.hostAnonBytes
+  const peakFootprintBytes = postResidency?.peakFootprintBytes ?? postRoofline?.peakFootprintBytes
   const envEnd = observeBenchEnvSnapshot()
   const envEval = evaluateBenchEnvGuard(envStart, envEnd, {
-    kernelCacheHit: postRoofline?.kernelCacheHit,
-    allowBattery: opts.allowBattery
+    kernelCacheHit: postRoofline?.kernelCacheHit ?? postResidency?.kernelCacheHit,
+    allowBattery: opts.allowBattery,
+    gpuResidentBytes,
+    hostAnonBytes,
+    peakFootprintBytes,
+    admittedCapBytes: opts.admittedCapBytes
   })
 
   const flagSet = new Set<BenchSanityFlag>(envEval.flags)
@@ -639,6 +662,13 @@ async function executeBenchWave(
     ...(postRoofline ? { ceiling_c1_tok_s: postRoofline.ceilingC1TokPerSec } : {}),
     pct_of_ceiling: pctOfCeiling,
     ...(postRoofline ? { roofline: postRoofline } : {}),
+    ...(gpuResidentBytes !== undefined
+      ? { gpuResidentBytes, gpu_resident_bytes: gpuResidentBytes }
+      : {}),
+    ...(hostAnonBytes !== undefined ? { hostAnonBytes, host_anon_bytes: hostAnonBytes } : {}),
+    ...(peakFootprintBytes !== undefined
+      ? { peakFootprintBytes, peak_footprint_bytes: peakFootprintBytes }
+      : {}),
     rep_decode_medians: repDecodeMedians,
     rep_effective_medians: repEffectiveMedians,
     total_output_tokens: totalOutTok,
@@ -697,6 +727,18 @@ async function main(): Promise<void> {
             : {}),
           ceiling_c1_tok_s: summary.ceiling_c1_tok_s ?? null,
           pct_of_ceiling: summary.pct_of_ceiling,
+          ...(summary.gpuResidentBytes !== undefined
+            ? { gpuResidentBytes: summary.gpuResidentBytes, gpu_resident_bytes: summary.gpuResidentBytes }
+            : {}),
+          ...(summary.hostAnonBytes !== undefined
+            ? { hostAnonBytes: summary.hostAnonBytes, host_anon_bytes: summary.hostAnonBytes }
+            : {}),
+          ...(summary.peakFootprintBytes !== undefined
+            ? {
+                peakFootprintBytes: summary.peakFootprintBytes,
+                peak_footprint_bytes: summary.peakFootprintBytes
+              }
+            : {}),
           voided: summary.voided,
           sanity_flags: summary.sanity_flags
         })
@@ -800,6 +842,10 @@ async function main(): Promise<void> {
           aggregateTotalTokPerSec: ctlPre.aggregate_effective_tok_s,
           ttftMedianMs: ctlPre.median_ttft_ms,
           e2eMedianMs: ctlPre.median_e2e_ms,
+          gpuResidentBytes: ctlPre.gpuResidentBytes,
+          hostAnonBytes: ctlPre.hostAnonBytes,
+          peakFootprintBytes: ctlPre.peakFootprintBytes,
+          admittedCapBytes: opts.admittedCapBytes,
           envFlags: ctlPre.sanity_flags,
           voided: ctlPre.voided
         },
@@ -810,6 +856,10 @@ async function main(): Promise<void> {
           aggregateTotalTokPerSec: cand.aggregate_effective_tok_s,
           ttftMedianMs: cand.median_ttft_ms,
           e2eMedianMs: cand.median_e2e_ms,
+          gpuResidentBytes: cand.gpuResidentBytes,
+          hostAnonBytes: cand.hostAnonBytes,
+          peakFootprintBytes: cand.peakFootprintBytes,
+          admittedCapBytes: opts.admittedCapBytes,
           envFlags: cand.sanity_flags,
           voided: cand.voided
         },
@@ -820,6 +870,10 @@ async function main(): Promise<void> {
           aggregateTotalTokPerSec: ctlPost.aggregate_effective_tok_s,
           ttftMedianMs: ctlPost.median_ttft_ms,
           e2eMedianMs: ctlPost.median_e2e_ms,
+          gpuResidentBytes: ctlPost.gpuResidentBytes,
+          hostAnonBytes: ctlPost.hostAnonBytes,
+          peakFootprintBytes: ctlPost.peakFootprintBytes,
+          admittedCapBytes: opts.admittedCapBytes,
           envFlags: ctlPost.sanity_flags,
           voided: ctlPost.voided
         },

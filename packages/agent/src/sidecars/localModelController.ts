@@ -1040,10 +1040,15 @@ export function createLocalModelController<
 
   const getDiagnostics = async (): Promise<Record<string, unknown>> => {
     const snapshot = await getSnapshotAsync()
+    const sidecarDiagnostics =
+      snapshot.server.state === "ready"
+        ? await psionic.supervisor.probeDiagnostics(800)
+        : psionic.supervisor.getDiagnosticsSnapshot()
     const logTail = await readLogTail(psionic.supervisor.logFilePath, 40)
     return {
       snapshot,
       telemetry: lastTelemetry,
+      sidecarDiagnostics,
       localPsionicEndpoint: getLocalPsionicEndpoint(),
       logPath: psionic.supervisor.logFilePath,
       logTail

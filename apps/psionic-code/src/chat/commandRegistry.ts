@@ -121,6 +121,7 @@ import {
 import { handleMemorySlashCommand, type PsionicMemoryStore } from "./memoryStore.ts"
 import {
   discoverInstalledLocalPsionicModels,
+  formatPsionicResidencySummary,
   getCachedPsionicHealthGenerate,
   getCachedPsionicServerInfo,
   inspectInstalledPq4aLoraCheckpoint,
@@ -372,6 +373,10 @@ function formatServerInfoLines(serverInfo: PsionicServerInfo): ReadonlyArray<str
       const reasonStr = md.reason ? ` — ${md.reason}` : ""
       out.push(`Defaults:     ${idStr}${fileStr} · ${appliedStr}${reasonStr}`)
     }
+  }
+  const residencySummary = formatPsionicResidencySummary(serverInfo)
+  if (residencySummary) {
+    out.push(`Residency:    ${residencySummary}`)
   }
   const cs = serverInfo.cache_stats
   if (cs) {

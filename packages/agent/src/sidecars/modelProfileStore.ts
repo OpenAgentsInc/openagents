@@ -6,7 +6,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { writeAtomicFile } from "./storeHelpers.ts";
 
-export type QualificationProbeId = "P1" | "P2" | "P3" | "P4" | "P5" | "P6";
+export type QualificationProbeId = "P1" | "P2" | "P3" | "P4" | "P5" | "P6" | "P7" | "P8";
 export type QualificationProbeStatus = "pass" | "fail" | "skipped";
 
 export interface QualificationProbeResult {
@@ -25,6 +25,18 @@ export interface QualificationPerformanceMetrics {
   readonly warmTtftMs: number;
   readonly prefillTokPerSec: number;
   readonly decodeTokPerSec: number;
+  readonly coldPrefillTokPerSec?: number | undefined;
+  readonly warmCachedTtftMs?: number | undefined;
+  readonly testedCtxTokens?: number | undefined;
+  readonly needleHits50Pct?: number | undefined;
+  readonly needleHits85Pct?: number | undefined;
+  readonly soakSlots?: number | undefined;
+  readonly soakNeedleHits?: number | undefined;
+  readonly soakNeedleTotal?: number | undefined;
+  readonly peakGpuResidentBytes?: number | undefined;
+  readonly peakHostAnonBytes?: number | undefined;
+  readonly peakFootprintBytes?: number | undefined;
+  readonly admittedCapBytes?: number | undefined;
 }
 
 export interface ModelQualificationCapabilities {
@@ -32,6 +44,8 @@ export interface ModelQualificationCapabilities {
   readonly toolsVerified: boolean;
   readonly thinkingVerified: boolean;
   readonly visionVerified: boolean;
+  readonly longContextVerified?: boolean | undefined;
+  readonly concurrentSoakVerified?: boolean | undefined;
 }
 
 export interface ModelQualificationReceipt {
@@ -78,6 +92,12 @@ export function formatQualificationBadgeSummary(params: {
   }
   if (params.capabilities.visionVerified) {
     parts.push("Vision");
+  }
+  if (params.capabilities.longContextVerified) {
+    parts.push("LongCtx");
+  }
+  if (params.capabilities.concurrentSoakVerified) {
+    parts.push("Soak");
   }
   if (Number.isFinite(params.decodeTokPerSec) && params.decodeTokPerSec > 0) {
     parts.push(`${Math.round(params.decodeTokPerSec)} tok/s`);

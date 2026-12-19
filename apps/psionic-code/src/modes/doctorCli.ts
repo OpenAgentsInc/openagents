@@ -24,11 +24,14 @@ import {
 import { resolveBundledPsionicBinDirs } from "@openagentsinc/agent/sidecars/binaryResolver.ts"
 import {
   discoverInstalledLocalPsionicModels,
+  formatPsionicResidencySummary,
   isEphemeralTempPath,
   isStaleOrEphemeralServerBinary,
   probeListeningProcessExecutable,
+  probePsionicServerInfo,
   type ListeningProcessInfo,
-  type LocalPsionicProcessProbeDeps
+  type LocalPsionicProcessProbeDeps,
+  type PsionicServerInfo
 } from "../chat/localPsionic.ts"
 import type { McpServerState } from "../mcp/client.ts"
 import { resolveDefaultManagedSettingsDir } from "../policy/managedPolicy.ts"
@@ -368,6 +371,7 @@ async function checkPsionicServingPorts(
     LOCAL_PSIONIC_SERVING_PORTS.map(async (spec) => {
       let reachable = false
       let modelIds: ReadonlyArray<string> = []
+      let serverInfo: PsionicServerInfo | undefined
       const modelsProbe = await probeLoopbackJson(`${spec.baseUrl}/v1/models`, fetchImpl, timeoutMs)
       if (modelsProbe.ok) {
         const rawData =
@@ -386,11 +390,21 @@ async function checkPsionicServingPorts(
           reachable = true
         }
       }
+      const probedServer = await probePsionicServerInfo(spec.baseUrl, {
+        fetchImpl,
+        timeoutMs,
+        enforceLocalOnly: true
+      }).catch(() => undefined)
+      if (probedServer) {
+        serverInfo = probedServer.info
+        reachable = true
+      }
       if (!reachable) {
         return {
           spec,
           reachable: false,
           modelIds: [] as ReadonlyArray<string>,
+          serverInfo: undefined as PsionicServerInfo | undefined,
           proc: undefined as ListeningProcessInfo | undefined,
           staleReason: undefined as string | undefined,
           staleDetail: undefined as string | undefined
@@ -430,7 +444,7 @@ async function checkPsionicServingPorts(
           staleDetail = `running from ephemeral temp path (${proc.executablePath})`
         }
       }
-      return { spec, reachable: true, modelIds, proc, staleReason, staleDetail }
+      return { spec, reachable: true, modelIds, serverInfo, proc, staleReason, staleDetail }
     })
   )
 
@@ -442,15 +456,65 @@ async function checkPsionicServingPorts(
     const liveSummary = live
       .map((p) => {
         const modelsPart = p.modelIds.length > 0 ? ` [${p.modelIds.slice(0, 2).join(", ")}]` : ""
-        return `:${p.spec.port} ${p.spec.name}${modelsPart}`
+        const resSummary = formatPsionicResidencySummary(p.serverInfo)
+        const resPart = resSummary ? ` (${resSummary})` : ""
+        return `:${p.spec.port} ${p.spec.name}${modelsPart}${resPart}`
       })
       .join(", ")
-    const detailLines = live
-      .filter((p) => p.proc !== undefined)
-      .map((p) => {
-        const base = `:${p.spec.port} PID ${p.proc!.pid} → ${p.proc!.executablePath}`
-        return p.staleDetail ? `${base} (WARNING: ${p.staleDetail})` : base
-      })
+    const detailLines: Array<string> = []
+    for (const p of live) {
+      if (p.proc !== undefined) {
+        const base = `:${p.spec.port} PID ${p.proc.pid} → ${p.proc.executablePath}`
+        detailLines.push(p.staleDetail ? `${base} (WARNING: ${p.staleDetail})` : base)
+      }
+      if (
+        p.serverInfo &&
+        (p.serverInfo.gpu_resident_bytes !== undefined ||
+          p.serverInfo.host_anon_bytes !== undefined ||
+          p.serverInfo.peak_footprint_bytes !== undefined ||
+          p.serverInfo.in_flight_requests !== undefined ||
+          p.serverInfo.draining !== undefined)
+      ) {
+        const kvParts: Array<string> = []
+        if (p.serverInfo.gpu_resident_bytes !== undefined) {
+          kvParts.push(`gpu_resident_bytes=${p.serverInfo.gpu_resident_bytes}`)
+        }
+        if (p.serverInfo.host_anon_bytes !== undefined) {
+          kvParts.push(`host_anon_bytes=${p.serverInfo.host_anon_bytes}`)
+        }
+        if (p.serverInfo.peak_footprint_bytes !== undefined) {
+          kvParts.push(`peak_footprint_bytes=${p.serverInfo.peak_footprint_bytes}`)
+        }
+        if (p.serverInfo.in_flight_requests !== undefined) {
+          kvParts.push(`in_flight_requests=${p.serverInfo.in_flight_requests}`)
+        }
+        if (p.serverInfo.draining !== undefined) {
+          kvParts.push(`draining=${String(p.serverInfo.draining)}`)
+        }
+        detailLines.push(`:${p.spec.port} residency: ${kvParts.join(" · ")}`)
+      }
+    }
+
+    const buildPortMetadata = (p: (typeof live)[number]) => ({
+      port: p.spec.port,
+      provider: p.spec.provider,
+      models: p.modelIds,
+      ...(p.proc ? { pid: p.proc.pid, binaryPath: p.proc.executablePath } : {}),
+      ...(p.staleReason ? { staleReason: p.staleReason } : {}),
+      ...(p.serverInfo?.gpu_resident_bytes !== undefined
+        ? { gpuResidentBytes: p.serverInfo.gpu_resident_bytes }
+        : {}),
+      ...(p.serverInfo?.host_anon_bytes !== undefined
+        ? { hostAnonBytes: p.serverInfo.host_anon_bytes }
+        : {}),
+      ...(p.serverInfo?.peak_footprint_bytes !== undefined
+        ? { peakFootprintBytes: p.serverInfo.peak_footprint_bytes }
+        : {}),
+      ...(p.serverInfo?.in_flight_requests !== undefined
+        ? { inFlightRequests: p.serverInfo.in_flight_requests }
+        : {}),
+      ...(p.serverInfo?.draining !== undefined ? { draining: p.serverInfo.draining } : {})
+    })
 
     if (staleLive.length > 0) {
       const firstStale = staleLive[0]!
@@ -470,13 +534,7 @@ async function checkPsionicServingPorts(
           : `Stop stale server${pidHint} on :${firstStale.spec.port} and relaunch from ~/.openagents/bin/${firstStale.spec.expectedBinaryName}.`,
         durationMs,
         metadata: {
-          livePorts: live.map((p) => ({
-            port: p.spec.port,
-            provider: p.spec.provider,
-            models: p.modelIds,
-            ...(p.proc ? { pid: p.proc.pid, binaryPath: p.proc.executablePath } : {}),
-            ...(p.staleReason ? { staleReason: p.staleReason } : {})
-          }))
+          livePorts: live.map(buildPortMetadata)
         }
       }
     }
@@ -490,12 +548,7 @@ async function checkPsionicServingPorts(
       ...(detailLines.length > 0 ? { detail: detailLines.join("\n") } : {}),
       durationMs,
       metadata: {
-        livePorts: live.map((p) => ({
-          port: p.spec.port,
-          provider: p.spec.provider,
-          models: p.modelIds,
-          ...(p.proc ? { pid: p.proc.pid, binaryPath: p.proc.executablePath } : {})
-        }))
+        livePorts: live.map(buildPortMetadata)
       }
     }
   }

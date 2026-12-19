@@ -601,6 +601,19 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
       inner.hasAnyInstalledVariant() || Boolean(qwen4Local?.resolvePaths().installed),
     buildSnapshot: buildEnrichedSnapshot,
     getSnapshotAsync: async () => enrichSnapshot(await inner.getSnapshotAsync()),
+    getDiagnostics: async () => {
+      if (qwen4Local && qwen4Local.getServerSnapshot().state === "ready") {
+        await qwen4Local.probeSidecarDiagnostics(800).catch(() => null)
+      }
+      const baseDiag = await inner.getDiagnostics()
+      return {
+        ...baseDiag,
+        snapshot: enrichSnapshot(await inner.getSnapshotAsync()),
+        ...(qwen4Local
+          ? { qwen4SidecarDiagnostics: qwen4Local.getSidecarDiagnosticsSnapshot() }
+          : {})
+      }
+    },
     prewarmIfConfigured,
     probeAndPrewarmIfConfigured,
     handlePrefsChanged: (prev, next) => {
