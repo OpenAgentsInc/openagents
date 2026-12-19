@@ -14,8 +14,27 @@ import {
   byteBoundary,
   graphemeTailStart
 } from "@openagentsinc/agent/tools/workspaceTools.ts"
+import {
+  formatShapedInlineToolOutput,
+  MAX_SHAPED_HEADER_CHARS,
+  MAX_TSC_SHAPED_DIAGNOSTICS,
+  shapeToolOutput,
+  type ShapedRunnerKind,
+  type ShapedToolOutputResult,
+  type ShapeToolOutputInput
+} from "./toolOutputShaper.ts"
 
-export { byteBoundary, graphemeTailStart }
+export {
+  byteBoundary,
+  formatShapedInlineToolOutput,
+  graphemeTailStart,
+  MAX_SHAPED_HEADER_CHARS,
+  MAX_TSC_SHAPED_DIAGNOSTICS,
+  shapeToolOutput,
+  type ShapedRunnerKind,
+  type ShapedToolOutputResult,
+  type ShapeToolOutputInput
+}
 
 export const MAX_TOOL_CONCURRENCY = 10
 
@@ -426,6 +445,8 @@ export interface SpillToolOutputInput {
   readonly toolName: string
   readonly content: string
   readonly sessionId: string
+  readonly command?: string | undefined
+  readonly cwd?: string | undefined
   readonly state?: ContentReplacementState | undefined
   /**
    * Whether a previously cached envelope for `toolCallId` may be replayed verbatim.
@@ -478,35 +499,79 @@ export function spillToolOutputIfNeeded(input: SpillToolOutputInput): SpillToolO
     }
   }
 
+  const shaped = shapeToolOutput({
+    toolName: input.toolName,
+    content: input.content,
+    command: input.command,
+    cwd: input.cwd
+  })
+  const cleanedFullOutput = shaped.cleanedContent
+  const inlineCandidate = formatShapedInlineToolOutput(shaped)
+
   const baseBudget = resolveInlineBudgetChars(input.toolName, input.inlineBudgetChars)
-  const contentBytes = Buffer.byteLength(input.content, "utf8")
-  const exceedsPerToolBudget = input.content.length > baseBudget || contentBytes > baseBudget
+  const contentBytes = Buffer.byteLength(cleanedFullOutput, "utf8")
+  const inlineCandidateBytes = Buffer.byteLength(inlineCandidate, "utf8")
+  const exceedsPerToolBudget =
+    cleanedFullOutput.length > baseBudget ||
+    contentBytes > baseBudget ||
+    inlineCandidate.length > baseBudget ||
+    inlineCandidateBytes > baseBudget
   const exceedsBatchLineBudget =
     input.toolName === EXECUTE_BATCH_TOOL_NAME &&
-    input.content.split("\n").length > EXECUTE_BATCH_SPILL_BUDGET.thresholdLines
+    cleanedFullOutput.split("\n").length > EXECUTE_BATCH_SPILL_BUDGET.thresholdLines
   const roundBudgetFloor =
     input.roundRemainingChars !== undefined ? Math.max(0, Math.floor(input.roundRemainingChars)) : undefined
   const exceedsRoundBudget =
     roundBudgetFloor !== undefined &&
-    (input.content.length > roundBudgetFloor || contentBytes > roundBudgetFloor) &&
-    (input.content.length > MIN_SPILLABLE_CHARS || contentBytes > MIN_SPILLABLE_CHARS)
+    (inlineCandidate.length > roundBudgetFloor || inlineCandidateBytes > roundBudgetFloor) &&
+    (cleanedFullOutput.length > MIN_SPILLABLE_CHARS || contentBytes > MIN_SPILLABLE_CHARS)
 
   if (!exceedsPerToolBudget && !exceedsBatchLineBudget && !exceedsRoundBudget) {
     return {
       spilled: false,
-      content: input.content
+      content: inlineCandidate
     }
   }
 
   const effectiveBaseTmpDir = input.baseTmpDir ?? os.tmpdir()
   const spillDir = input.spillDir ?? resolveSpillDirectory(input.sessionId, effectiveBaseTmpDir)
-  const written = writeSpillFileAtomically(spillDir, input.toolCallId, input.toolName, input.content)
-  scheduleBackgroundSpillSweep(effectiveBaseTmpDir)
-  const preview = buildLineSnappedHeadTailPreview(
-    input.content,
-    input.previewHeadChars ?? DEFAULT_SPILL_PREVIEW_HEAD_CHARS,
-    input.previewTailChars ?? DEFAULT_SPILL_PREVIEW_TAIL_CHARS
+  const written = writeSpillFileAtomically(
+    spillDir,
+    input.toolCallId,
+    input.toolName,
+    cleanedFullOutput
   )
+  scheduleBackgroundSpillSweep(effectiveBaseTmpDir)
+
+  let preview: string
+  if (shaped.header) {
+    const headerPrefix = shaped.leadingStatusLine
+      ? `${shaped.leadingStatusLine}\n${shaped.header}`
+      : shaped.header
+    const defaultHead = input.previewHeadChars ?? DEFAULT_SPILL_PREVIEW_HEAD_CHARS
+    const defaultTail = input.previewTailChars ?? DEFAULT_SPILL_PREVIEW_TAIL_CHARS
+    const remainingBodyBudget = Math.max(400, baseBudget - headerPrefix.length - 180)
+    const bodyHeadBudget = Math.max(200, Math.min(defaultHead, Math.floor(remainingBodyBudget * 0.45)))
+    const bodyTailBudget = Math.max(200, Math.min(defaultTail, Math.floor(remainingBodyBudget * 0.45)))
+    const trimmedFilteredBody = shaped.filteredBody.trim()
+    if (trimmedFilteredBody.length === 0) {
+      preview = headerPrefix
+    } else {
+      const bodyExcerpt = buildLineSnappedHeadTailPreview(
+        trimmedFilteredBody,
+        bodyHeadBudget,
+        bodyTailBudget
+      )
+      preview = `${headerPrefix}\n\n${bodyExcerpt}`
+    }
+  } else {
+    preview = buildLineSnappedHeadTailPreview(
+      cleanedFullOutput,
+      input.previewHeadChars ?? DEFAULT_SPILL_PREVIEW_HEAD_CHARS,
+      input.previewTailChars ?? DEFAULT_SPILL_PREVIEW_TAIL_CHARS
+    )
+  }
+
   const envelope = [
     `<persisted-output path="${escapeXmlAttr(written.path)}" bytes="${written.bytes}">`,
     preview,
@@ -518,7 +583,7 @@ export function spillToolOutputIfNeeded(input: SpillToolOutputInput): SpillToolO
     toolName: input.toolName,
     path: written.path,
     bytes: written.bytes,
-    chars: input.content.length,
+    chars: cleanedFullOutput.length,
     envelope
   }
   if (!existing) {

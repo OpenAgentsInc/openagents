@@ -1126,7 +1126,8 @@ export function initializeTurnContext(
       lastTurnCompletedAtMs: host.microCompactState.lastTurnCompletedAtMs
     })
     const mcResult = host.microCompactState.apply(historyForTurn, {
-      mode: mcDecision.mode
+      mode: mcDecision.mode,
+      cwd: host.getCwd()
     })
     host.setLastMicroCompactResult(mcResult)
     if (mcResult.changed) {

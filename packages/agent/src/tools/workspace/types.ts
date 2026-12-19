@@ -198,6 +198,17 @@ export interface WorkspaceToolContext {
   readonly captureLoginShellEnv?: boolean | undefined
   /** Force the pure-JS `.gitignore`-aware fallback walker in `glob` instead of `rg --files`. */
   readonly disableRipgrepForGlob?: boolean | undefined
+  /**
+   * Optional opt-in to set `NO_COLOR=1` and `FORCE_COLOR=0` on `bash` child processes
+   * (default `false` so live TUI streaming retains rich ANSI SGR colors while model-facing
+   * payloads are sanitized via `stripAnsiAndControlNoise`).
+   */
+  readonly noColorEnv?: boolean | undefined
+  /**
+   * Strip ANSI/OSC/CSI escape sequences and `\r` progress noise from model-facing `bash`
+   * `content` and `rawOutput` while preserving `rawDisplayOutput` for TUI rendering (default `true`).
+   */
+  readonly stripAnsiForModel?: boolean | undefined
 }
 
 export interface WorkspaceToolImageAttachment {
@@ -217,6 +228,11 @@ export interface WorkspaceToolOutput {
    * the full output to disk as `<persisted-output>`.
    */
   readonly rawOutput?: string | undefined
+  /**
+   * Optional ANSI/control-bearing raw output preserved for rich TUI rendering (`BashTailBuffer` /
+   * `parseAnsiSgrSpans`) when `content` and `rawOutput` have been sanitized for LLM context.
+   */
+  readonly rawDisplayOutput?: string | undefined
   /** Optional host OS shell sandbox & watchdog audit receipt for `bash` invocations. */
   readonly sandboxAudit?: HostShellSandboxAuditReceipt | undefined
   /** Optional multimodal image attachments returned by visual tools (`read_image`, `vnc_screenshot`). */

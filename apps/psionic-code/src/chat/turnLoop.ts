@@ -671,6 +671,35 @@ export function runMultiStepTurn(
       injectBriefingIntoTurn(lastBriefing.briefingBlock)
     }
 
+    if (round > 0 && host.microCompactEnabled && turnMessages.length > 3) {
+      const midRoundMc = host.microCompactState.apply(turnMessages.slice(1), {
+        mode: "sticky_only",
+        cwd: host.getCwd()
+      })
+      if (midRoundMc.changed) {
+        turnMessages.splice(1, turnMessages.length - 1, ...midRoundMc.messages)
+        if (midRoundMc.supersededReadIds.length > 0) {
+          const stubByCallId = new Map<string, string>()
+          for (const id of midRoundMc.supersededReadIds) {
+            const stub = host.microCompactState.getStub(id)
+            if (stub) stubByCallId.set(id, stub.stubContent)
+          }
+          if (stubByCallId.size > 0) {
+            for (let i = 0; i < newHistoryEntries.length; i += 1) {
+              const entry = newHistoryEntries[i]!
+              const stubContent = entry.role === "tool" && entry.toolCallId
+                ? stubByCallId.get(entry.toolCallId)
+                : undefined
+              if (stubContent !== undefined) {
+                const { images: _dropped, ...rest } = entry
+                newHistoryEntries[i] = { ...rest, content: stubContent }
+              }
+            }
+          }
+        }
+      }
+    }
+
     const compactionPlan = evaluateRoundCompactionPlan(host.compactionHost, {
       round,
       userPrompt,

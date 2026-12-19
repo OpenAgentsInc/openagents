@@ -86,6 +86,10 @@ import {
 } from "./workspace/searchTools.ts"
 import { isReadOnlyShellCommand } from "./workspace/shellReadOnly.ts"
 import {
+  stripAnsiAndControlNoise,
+  type StripAnsiAndControlOptions
+} from "./workspace/ansiClean.ts"
+import {
   DEFAULT_BASH_TIMEOUT_MS,
   DEFAULT_GREP_HEAD_LIMIT,
   MAX_BASH_TIMEOUT_MS,
@@ -161,6 +165,7 @@ export {
   resolveWorkspacePath,
   setSessionBashCwd,
   splitUtf8Bom,
+  stripAnsiAndControlNoise,
   toWireToolDefinitions,
   validateToolParameters,
   withRegionEndings,
@@ -181,6 +186,7 @@ export {
   type RawToolArgsRepairResult,
   type RepairableWorkspaceToolShape,
   type RepairToolInputOptions,
+  type StripAnsiAndControlOptions,
   type SupportedImageMediaType,
   type ToolInputRepairResult,
   type ToolNameAliasResolution,

@@ -75,6 +75,7 @@ import {
   DEFAULT_ROUND_AGGREGATE_OUTPUT_CHARS,
   spillToolOutputIfNeeded
 } from "./toolOutputSpill.ts"
+import { stripAnsiAndControlNoise } from "./toolOutputShaper.ts"
 import {
   extractToolFilePath,
   parseJsonArgsStrict,
@@ -867,10 +868,10 @@ export function executeSingleToolCall(
 
     if (permTarget.effectiveName === "bash" && bashProgressChunksEmitted === 0) {
       const bashPreviewMeta = parseBashToolResultMetadata(
-        output.content,
+        output.rawDisplayOutput ?? output.content,
         output.preview,
         output.ok,
-        output.rawOutput
+        output.rawDisplayOutput ?? output.rawOutput
       )
       if (bashPreviewMeta.fullOutput && bashPreviewMeta.fullOutput.trim().length > 0) {
         emitProgress(bashPreviewMeta.fullOutput.slice(-4_096))
@@ -1096,15 +1097,15 @@ export function executeSingleToolCall(
       permTarget.effectiveName === "bash"
         ? {
             ...parseBashToolResultMetadata(
-              output.content,
+              output.rawDisplayOutput ?? output.content,
               output.preview,
               output.ok,
-              output.rawOutput
+              output.rawDisplayOutput ?? output.rawOutput
             )
           }
         : {
-            ...((output.rawOutput ?? output.content).length > 0
-              ? { fullOutput: output.rawOutput ?? output.content }
+            ...((output.rawDisplayOutput ?? output.rawOutput ?? output.content).length > 0
+              ? { fullOutput: output.rawDisplayOutput ?? output.rawOutput ?? output.content }
               : {}),
             ...(persistedDiff !== undefined ? { diff: persistedDiff } : {})
           }
@@ -1237,6 +1238,8 @@ export function processToolBatchResults(
         r.effectiveName === READ_PDF_TOOL_NAME
       const shouldSpill = !r.deduped && !isContainerHandledOutput && !isReadLikeSpillExempt
       if (shouldSpill) {
+        const bashCommand =
+          r.effectiveName === "bash" ? extractBashCommandFromRawArgs(r.effectiveRawArgs) : undefined
         resultContent = input.toolPipeline.applySpillStage({
           content: resultContent,
           ...(r.rawOutput !== undefined && resultContent === r.content
@@ -1250,17 +1253,21 @@ export function processToolBatchResults(
                 toolName: r.effectiveName,
                 content: src,
                 sessionId: input.spillSessionId,
+                command: bashCommand,
+                cwd: input.toolCwd,
                 state: host.contentReplacementState,
                 allowReplay: false,
                 roundRemainingChars,
                 baseTmpDir: host.spillBaseTmpDir
               }).content
             } catch {
-              return r.content
+              return stripAnsiAndControlNoise(r.content, { exitNonZero: !r.ok })
             }
           }
         })
         roundRemainingChars = Math.max(0, roundRemainingChars - resultContent.length)
+      } else if (r.effectiveName === "bash" && !r.deduped) {
+        resultContent = stripAnsiAndControlNoise(resultContent, { exitNonZero: !r.ok })
       }
       if (!r.deduped && r.call.name !== tbenchCapabilities.visualCaptureToolName) {
         const repeatKey = `${r.call.name}:${canonicalizeToolArgs(r.call.name, r.call.arguments)}`

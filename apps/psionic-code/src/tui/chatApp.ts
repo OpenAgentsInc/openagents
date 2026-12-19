@@ -432,12 +432,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     const firstFrameMs = Math.max(0, performance.now() - launchStartedAtMs)
     profiler?.mark("tui-first-frame", `${firstFrameMs.toFixed(2)}ms`)
     options.onFirstFrame?.(firstFrameMs)
+    if (!closing) {
+      composer?.ensureKeymapReady()
+    }
     resolveFirstFrameGate()
     if (!closing) {
       postFrameWarmupTimer = setTimeout(() => {
         postFrameWarmupTimer = undefined
         if (closing) return
-        composer?.ensureKeymapReady()
         void composer?.workspaceFileIndex.warmAsync()
         void hydrateTBenchAutocompleteTasksAsync()
         warmHighlighter().catch(() => {})
@@ -1297,6 +1299,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   firstFrameFallbackTimer = setTimeout(() => {
     firstFrameFallbackTimer = undefined
+    if (!closing) {
+      composer?.ensureKeymapReady()
+    }
     resolveFirstFrameGate()
   }, 16)
   firstFrameFallbackTimer.unref?.()

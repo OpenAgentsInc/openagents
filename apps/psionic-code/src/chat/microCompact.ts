@@ -17,6 +17,7 @@
  *   `tool_use` IDs and optional server-side `context_management` (`clear_tool_uses`) payloads
  *   for protocols that support cache-preserving server-side tool clearing.
  */
+import path from "node:path"
 import type { ChatMessage, ChatToolCall } from "./provider.ts"
 import {
   estimateHistoryTokens,
@@ -28,6 +29,7 @@ export const MICROCOMPACT_OPEN_TAG = "<microcompacted_output"
 export const DEFAULT_MICROCOMPACT_KEEP_RECENT_TOOLS = 5
 export const DEFAULT_MICROCOMPACT_KEEP_RECENT_ROUNDS = 2
 export const DEFAULT_MICROCOMPACT_MIN_CHARS = 1_200
+export const DEFAULT_SUPERSEDED_READ_MIN_CHARS = 320
 export const DEFAULT_MICROCOMPACT_IDLE_TTL_MS = 5 * 60 * 1_000
 export const DEFAULT_MICROCOMPACT_PRESSURE_RATIO = 0.55
 export const DEFAULT_MICROCOMPACT_MIN_SAVED_TOKENS = 1_000
@@ -74,10 +76,20 @@ export interface MicroCompactOptions {
   readonly minSavedTokens?: number | undefined
   /** Optional custom allowlist of tool names eligible for microcompaction. */
   readonly eligibleTools?: ReadonlySet<string> | undefined
-  /** Optional stateful sticky-stub store preserving byte-identical stubs across turns. */
+  /** Stateful sticky-stub store preserving byte-identical stubs across turns. */
   readonly state?: MicroCompactState | undefined
   /** Timestamp (`Date.now()`) used when updating state metadata. */
   readonly nowMs?: number | undefined
+  /** Optional workspace root used to canonicalize relative vs absolute file paths for superseded-read detection. */
+  readonly cwd?: string | undefined
+  /**
+   * Immediately elide earlier `read` outputs superseded later in the conversation/turn by an
+   * `edit`/`write` or an overlapping `read` on the same file, even in `sticky_only` mode before
+   * the 55% pressure threshold (default `true`).
+   */
+  readonly elideSupersededReads?: boolean | undefined
+  /** Minimum character length for superseded-read elision (default `320`). */
+  readonly supersededReadMinChars?: number | undefined
 }
 
 export interface MicroCompactEntryRecord {
@@ -98,6 +110,7 @@ export interface MicroCompactResult {
   /** Whether any NEW tool outputs (not already sticky in `state`) were compacted this call. */
   readonly mutatedPrefix: boolean
   readonly newlyCompactedIds: ReadonlyArray<string>
+  readonly supersededReadIds: ReadonlyArray<string>
   readonly replayedStickyIds: ReadonlyArray<string>
   readonly keptRecentToolIds: ReadonlyArray<string>
   readonly beforeTokens: number
@@ -315,14 +328,193 @@ function escapeAttr(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 }
 
+export type SupersededReadReason = "edit" | "write" | "read"
+
+export interface SupersededReadInfo {
+  readonly supersededBy: SupersededReadReason
+  readonly laterIndex: number
+  readonly normalizedPath: string
+}
+
+function normalizeMicroCompactFilePath(
+  rawPath: string | undefined,
+  cwd?: string
+): string | undefined {
+  if (!rawPath) return undefined
+  const trimmed = rawPath.trim()
+  if (trimmed.length === 0) return undefined
+  if (cwd && cwd.trim().length > 0) {
+    return path.resolve(cwd, trimmed)
+  }
+  const posixPath = trimmed.replace(/\\/g, "/")
+  const normalized = path.posix.normalize(posixPath)
+  return normalized.startsWith("./") ? normalized.slice(2) : normalized
+}
+
+function unwrapMicroCompactToolCall(call: ChatToolCall | undefined): {
+  readonly effectiveToolName?: string | undefined
+  readonly args: Record<string, unknown>
+} {
+  if (!call) return { args: {} }
+  const outer = safeParseArgs(call.arguments)
+  if (call.name === "call_dynamic_tool") {
+    const innerName = pickFirstString(outer, ["name", "tool", "tool_name"])
+    const rawInnerArgs = outer["arguments"] ?? outer["input"] ?? outer["args"]
+    const innerArgs =
+      typeof rawInnerArgs === "string"
+        ? safeParseArgs(rawInnerArgs)
+        : typeof rawInnerArgs === "object" && rawInnerArgs !== null && !Array.isArray(rawInnerArgs)
+          ? (rawInnerArgs as Record<string, unknown>)
+          : {}
+    return { effectiveToolName: innerName, args: innerArgs }
+  }
+  return { effectiveToolName: call.name, args: outer }
+}
+
+function extractRawFilePathFromCall(call: ChatToolCall | undefined): string | undefined {
+  const { args } = unwrapMicroCompactToolCall(call)
+  return pickFirstString(args, ["filePath", "file_path", "path", "notebook_path"])
+}
+
+function parseReadLineRange(call: ChatToolCall | undefined): {
+  readonly startLine: number
+  readonly endLine: number
+} {
+  const { args } = unwrapMicroCompactToolCall(call)
+  const rawOffset =
+    typeof args["offset"] === "number" && Number.isFinite(args["offset"])
+      ? args["offset"]
+      : undefined
+  const rawLimit =
+    typeof args["limit"] === "number" && Number.isFinite(args["limit"])
+      ? args["limit"]
+      : undefined
+  const startLine = Math.max(1, Math.floor(rawOffset ?? 1))
+  const limit = Math.max(1, Math.floor(rawLimit ?? 250))
+  return { startLine, endLine: startLine + limit - 1 }
+}
+
+function isFailedToolResultContent(content: string): boolean {
+  const trimmed = content.trimStart()
+  return (
+    trimmed.startsWith("Error:") ||
+    trimmed.startsWith("<tool_use_error>") ||
+    trimmed.startsWith("Invalid arguments") ||
+    trimmed.startsWith("Aborted ") ||
+    trimmed.startsWith("Tool execution denied")
+  )
+}
+
 /**
- * Build a deterministic, compact, high-signal stub for an aged-out tool output.
+ * Identify `read` tool-result message indices that have been superseded later in `messages`
+ * by a successful `edit`/`write`/`notebook_edit` on the same file OR a newer overlapping `read`
+ * on the same file. Non-overlapping paginated `read`s (e.g. `offset: 1, limit: 100` followed by
+ * `offset: 101, limit: 100`) remain untouched.
+ */
+export function detectSupersededReads(
+  messages: ReadonlyArray<ChatMessage>,
+  toolCallById: ReadonlyMap<string, ChatToolCall>,
+  cwd?: string
+): ReadonlyMap<number, SupersededReadInfo> {
+  const superseded = new Map<number, SupersededReadInfo>()
+  const priorReadsByFile = new Map<
+    string,
+    Array<{ readonly index: number; readonly startLine: number; readonly endLine: number }>
+  >()
+
+  for (let i = 0; i < messages.length; i += 1) {
+    const msg = messages[i]!
+    if (msg.role !== "tool") continue
+    if (isCompactionImmuneMessage(msg) || isFailedToolResultContent(msg.content)) continue
+    const pairedCall = msg.toolCallId ? toolCallById.get(msg.toolCallId) : undefined
+    const unwrapped = unwrapMicroCompactToolCall(pairedCall)
+    const rawToolName =
+      (msg.toolName === "call_dynamic_tool" ? unwrapped.effectiveToolName : msg.toolName) ??
+      unwrapped.effectiveToolName ??
+      ""
+    const toolName = rawToolName.trim().toLowerCase()
+    if (
+      toolName !== "read" &&
+      toolName !== "edit" &&
+      toolName !== "write" &&
+      toolName !== "notebook_edit"
+    ) {
+      continue
+    }
+    const normPath = normalizeMicroCompactFilePath(extractRawFilePathFromCall(pairedCall), cwd)
+    if (!normPath) continue
+
+    const priorReads = priorReadsByFile.get(normPath)
+    if (toolName === "edit" || toolName === "write" || toolName === "notebook_edit") {
+      if (priorReads) {
+        const reason: SupersededReadReason = toolName === "write" ? "write" : "edit"
+        for (const prev of priorReads) {
+          superseded.set(prev.index, {
+            supersededBy: reason,
+            laterIndex: i,
+            normalizedPath: normPath
+          })
+        }
+      }
+      continue
+    }
+
+    // `toolName === "read"`
+    const { startLine, endLine } = parseReadLineRange(pairedCall)
+    if (priorReads) {
+      for (const prev of priorReads) {
+        if (prev.startLine <= endLine && startLine <= prev.endLine) {
+          if (!superseded.has(prev.index)) {
+            superseded.set(prev.index, {
+              supersededBy: "read",
+              laterIndex: i,
+              normalizedPath: normPath
+            })
+          }
+        }
+      }
+      priorReads.push({ index: i, startLine, endLine })
+    } else {
+      priorReadsByFile.set(normPath, [{ index: i, startLine, endLine }])
+    }
+  }
+
+  return superseded
+}
+
+const PRESERVED_TOOL_ATTACHMENT_BLOCK_RE =
+  /<(?:skill\s+name="[^"]+"[^>]*>[\s\S]*?<\/skill|nested_workspace_instructions\s+path="[^"]+">[\s\S]*?<\/nested_workspace_instructions|nested_gotchas\s+path="[^"]+">[\s\S]*?<\/nested_gotchas)>/g
+
+function splitPreservedToolAttachments(content: string): {
+  readonly baseContent: string
+  readonly preservedBlocks: ReadonlyArray<string>
+} {
+  if (
+    !content.includes("<skill ") &&
+    !content.includes("<nested_workspace_instructions ") &&
+    !content.includes("<nested_gotchas ")
+  ) {
+    return { baseContent: content, preservedBlocks: [] }
+  }
+  const preservedBlocks: Array<string> = []
+  const baseContent = content
+    .replace(PRESERVED_TOOL_ATTACHMENT_BLOCK_RE, (match) => {
+      preservedBlocks.push(match)
+      return ""
+    })
+    .trimEnd()
+  return { baseContent, preservedBlocks }
+}
+
+/**
+ * Build a deterministic, compact, high-signal stub for an aged-out or superseded tool output.
  */
 export function buildMicroCompactStub(input: {
   readonly toolName: string
   readonly content: string
   readonly pairedCall?: ChatToolCall | undefined
   readonly imageCount?: number | undefined
+  readonly supersededBy?: SupersededReadReason | undefined
 }): { readonly stub: string; readonly target?: string | undefined } {
   const toolName = input.toolName.trim() || "tool"
   const target = extractToolTarget(input.pairedCall)
@@ -337,6 +529,7 @@ export function buildMicroCompactStub(input: {
   ]
   if (target) attrs.push(`target="${escapeAttr(target)}"`)
   if (spillPath) attrs.push(`spill="${escapeAttr(spillPath)}"`)
+  if (input.supersededBy) attrs.push(`superseded_by="${escapeAttr(input.supersededBy)}"`)
 
   const detailParts: Array<string> = []
   if (target) detailParts.push(target)
@@ -350,7 +543,11 @@ export function buildMicroCompactStub(input: {
       ? " Re-read file if exact lines are needed."
       : " Re-run tool if full output is needed."
 
-  const stub = `${MICROCOMPACT_OPEN_TAG} ${attrs.join(" ")}>[Old ${toolName} output cleared: ${detailParts.join(", ")}.${extraHint}]</microcompacted_output>`
+  const prefixLabel = input.supersededBy
+    ? `Superseded ${toolName} output cleared (superseded by later ${input.supersededBy})`
+    : `Old ${toolName} output cleared`
+
+  const stub = `${MICROCOMPACT_OPEN_TAG} ${attrs.join(" ")}>[${prefixLabel}: ${detailParts.join(", ")}.${extraHint}]</microcompacted_output>`
   return target !== undefined ? { stub, target } : { stub }
 }
 
@@ -404,6 +601,7 @@ export function microCompactMessages(
       mode,
       mutatedPrefix: false,
       newlyCompactedIds: [],
+      supersededReadIds: [],
       replayedStickyIds: [],
       keptRecentToolIds: [],
       beforeTokens: 0,
@@ -424,6 +622,11 @@ export function microCompactMessages(
     128,
     Math.floor(options.minCharsToCompact ?? DEFAULT_MICROCOMPACT_MIN_CHARS)
   )
+  const supersededMinChars = Math.max(
+    128,
+    Math.floor(options.supersededReadMinChars ?? DEFAULT_SUPERSEDED_READ_MIN_CHARS)
+  )
+  const elideSupersededReads = options.elideSupersededReads !== false
   const minSavedTokens = Math.max(
     0,
     Math.floor(options.minSavedTokens ?? DEFAULT_MICROCOMPACT_MIN_SAVED_TOKENS)
@@ -440,6 +643,10 @@ export function microCompactMessages(
       }
     }
   }
+
+  const supersededReads = elideSupersededReads
+    ? detectSupersededReads(messages, toolCallById, options.cwd)
+    : new Map<number, SupersededReadInfo>()
 
   // Determine protected tail index from `keepRecentRounds`
   const slices = computeAtomicRoundSlices(messages)
@@ -486,6 +693,7 @@ export function microCompactMessages(
     readonly stubContent: string
     readonly savedTokens: number
     readonly isDuplicateId: boolean
+    readonly isSupersededRead: boolean
   }> = []
 
   for (const idx of compactableIndices) {
@@ -493,6 +701,8 @@ export function microCompactMessages(
     const callId = msg.toolCallId ?? `idx_${idx}`
     const isDuplicateId = msg.toolCallId !== undefined && (toolCallIdCounts.get(msg.toolCallId) ?? 0) > 1
     const isProtectedRecent = idx >= protectedRoundStartIndex || keptRecentSet.has(idx)
+    const supersededInfo = supersededReads.get(idx)
+    const isSupersededRead = supersededInfo !== undefined
 
     // Replay already-recorded sticky stubs for byte-identical KV prefix stability,
     // but guard against colliding provider-minted IDs (e.g. `call_0` repeated across rounds)
@@ -501,7 +711,7 @@ export function microCompactMessages(
     if (
       sticky &&
       (!msg.toolName || sticky.toolName === msg.toolName) &&
-      !(isDuplicateId && isProtectedRecent)
+      !(isDuplicateId && isProtectedRecent && !isSupersededRead)
     ) {
       if (msg.content !== sticky.stubContent || (msg.images && msg.images.length > 0)) {
         const { images: _dropped, ...rest } = msg
@@ -511,19 +721,26 @@ export function microCompactMessages(
       continue
     }
 
-    if (mode === "sticky_only") continue
-    if (isProtectedRecent) continue
+    if (!isSupersededRead) {
+      if (mode === "sticky_only") continue
+      if (isProtectedRecent) continue
+    }
     if (isMicroCompactedMessage(msg)) continue
 
+    const { baseContent, preservedBlocks } = splitPreservedToolAttachments(msg.content)
     const hasImages = Boolean(msg.images && msg.images.length > 0)
-    if (msg.content.length < minChars && !hasImages) continue
+    const effectiveMinChars = isSupersededRead ? Math.min(minChars, supersededMinChars) : minChars
+    if (baseContent.length < effectiveMinChars && !hasImages) continue
 
-    const { stub, target } = buildMicroCompactStub({
+    const { stub: rawStub, target } = buildMicroCompactStub({
       toolName: msg.toolName ?? "tool",
-      content: msg.content,
+      content: baseContent,
       pairedCall: msg.toolCallId ? toolCallById.get(msg.toolCallId) : undefined,
-      imageCount: msg.images?.length
+      imageCount: msg.images?.length,
+      supersededBy: supersededInfo?.supersededBy
     })
+    const stub =
+      preservedBlocks.length > 0 ? `${rawStub}\n\n${preservedBlocks.join("\n\n")}` : rawStub
     const { images: _dropped, ...rest } = msg
     const stubMsg: ChatMessage = { ...rest, content: stub }
     const origTok = estimateMessageTokens(msg)
@@ -538,34 +755,39 @@ export function microCompactMessages(
       originalChars: msg.content.length,
       stubContent: stub,
       savedTokens: origTok - stubTok,
-      isDuplicateId
+      isDuplicateId,
+      isSupersededRead
     })
   }
 
-  const projectedNewSavings = candidateReplacements.reduce((acc, c) => acc + c.savedTokens, 0)
-  const shouldApplyNew =
-    candidateReplacements.length > 0 &&
-    (mode === "force" || mode === "idle_ttl" || projectedNewSavings >= minSavedTokens)
+  const normalCandidates = candidateReplacements.filter((c) => !c.isSupersededRead)
+  const projectedNormalSavings = normalCandidates.reduce((acc, c) => acc + c.savedTokens, 0)
+  const shouldApplyNormal =
+    normalCandidates.length > 0 &&
+    (mode === "force" || mode === "idle_ttl" || projectedNormalSavings >= minSavedTokens)
 
   const newlyCompactedIds: Array<string> = []
-  if (shouldApplyNew) {
-    for (const rep of candidateReplacements) {
-      const orig = nextMessages[rep.index]!
-      const { images: _dropped, ...rest } = orig
-      nextMessages[rep.index] = { ...rest, content: rep.stubContent }
-      newlyCompactedIds.push(rep.toolCallId)
-      if (!rep.isDuplicateId) {
-        state?.recordStub({
-          toolCallId: rep.toolCallId,
-          toolName: rep.toolName,
-          ...(rep.target !== undefined ? { target: rep.target } : {}),
-          originalChars: rep.originalChars,
-          stubChars: rep.stubContent.length,
-          savedTokens: rep.savedTokens,
-          stubContent: rep.stubContent,
-          clearedAtMs: nowMs
-        })
-      }
+  const supersededReadIds: Array<string> = []
+  for (const rep of candidateReplacements) {
+    if (!rep.isSupersededRead && !shouldApplyNormal) continue
+    const orig = nextMessages[rep.index]!
+    const { images: _dropped, ...rest } = orig
+    nextMessages[rep.index] = { ...rest, content: rep.stubContent }
+    newlyCompactedIds.push(rep.toolCallId)
+    if (rep.isSupersededRead) {
+      supersededReadIds.push(rep.toolCallId)
+    }
+    if (!rep.isDuplicateId) {
+      state?.recordStub({
+        toolCallId: rep.toolCallId,
+        toolName: rep.toolName,
+        ...(rep.target !== undefined ? { target: rep.target } : {}),
+        originalChars: rep.originalChars,
+        stubChars: rep.stubContent.length,
+        savedTokens: rep.savedTokens,
+        stubContent: rep.stubContent,
+        clearedAtMs: nowMs
+      })
     }
   }
 
@@ -579,6 +801,7 @@ export function microCompactMessages(
     mode,
     mutatedPrefix: newlyCompactedIds.length > 0,
     newlyCompactedIds,
+    supersededReadIds,
     replayedStickyIds,
     keptRecentToolIds,
     beforeTokens,

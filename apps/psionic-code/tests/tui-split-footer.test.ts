@@ -943,6 +943,7 @@ proc = subprocess.Popen(
     stderr=slave,
     env=env,
     close_fds=True,
+    start_new_session=True,
 )
 os.close(slave)
 

@@ -32,12 +32,14 @@ import {
   resolveToolPath
 } from "./pathConfinement.ts"
 import { isReadOnlyShellCommand } from "./shellReadOnly.ts"
+import { stripAnsiAndControlNoise } from "./ansiClean.ts"
 import {
   captureRawOutput,
   DEFAULT_BASH_TIMEOUT_MS,
   makeWorkspaceTool,
   MAX_BASH_OUTPUT_CHARS,
   MAX_BASH_TIMEOUT_MS,
+  MAX_RAW_OUTPUT_CHARS,
   truncateOutput,
   type ForegroundBashPromotionTarget,
   type HostShellSandboxAuditReceipt,
@@ -172,7 +174,11 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
     const childEnv = scrubSubprocessEnv(effectiveParentEnv, {
       scrubEnv: ctx.scrubEnv !== false,
       envAllowlist: ctx.envAllowlist,
-      extraEnv: { PAGER: "cat", GIT_TERMINAL_PROMPT: "0" }
+      extraEnv: {
+        PAGER: "cat",
+        GIT_TERMINAL_PROMPT: "0",
+        ...(ctx.noColorEnv === true ? { NO_COLOR: "1", FORCE_COLOR: "0" } : {})
+      }
     })
 
     const invocation: {
@@ -462,15 +468,35 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
       }
       const appendNotes = (text: string): string =>
         trailingNotes.length > 0 ? `${text}\n${trailingNotes.join("\n")}` : text
+      const shouldStripAnsi = ctx.stripAnsiForModel !== false
+      const buildBashPayloads = (
+        rawFullText: string,
+        exitNonZero: boolean
+      ): {
+        readonly content: string
+        readonly rawOutput?: string | undefined
+        readonly rawDisplayOutput?: string | undefined
+      } => {
+        const cleanText = shouldStripAnsi
+          ? stripAnsiAndControlNoise(rawFullText, { exitNonZero })
+          : rawFullText
+        const rawOutput = captureRawOutput(cleanText, MAX_BASH_OUTPUT_CHARS)
+        const rawDisplayOutput =
+          rawFullText !== cleanText ? rawFullText.slice(0, MAX_RAW_OUTPUT_CHARS) : undefined
+        return {
+          content: truncateOutput(cleanText, MAX_BASH_OUTPUT_CHARS),
+          ...(rawOutput !== undefined ? { rawOutput } : {}),
+          ...(rawDisplayOutput !== undefined ? { rawDisplayOutput } : {})
+        }
+      }
 
       if (res.aborted) {
         const abortedText = appendNotes(
           combined.length > 0 ? `aborted\n${combined}` : "Command aborted."
         )
-        const rawOutput = captureRawOutput(abortedText, MAX_BASH_OUTPUT_CHARS)
+        const payloads = buildBashPayloads(abortedText, true)
         return {
-          content: truncateOutput(abortedText, MAX_BASH_OUTPUT_CHARS),
-          ...(rawOutput !== undefined ? { rawOutput } : {}),
+          ...payloads,
           preview: "aborted",
           ok: false,
           mutated,
@@ -483,10 +509,9 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
         const fullText = appendNotes(
           combined.length > 0 ? `${watchdogHeader}\n${combined}` : watchdogHeader
         )
-        const rawOutput = captureRawOutput(fullText, MAX_BASH_OUTPUT_CHARS)
+        const payloads = buildBashPayloads(fullText, true)
         return {
-          content: truncateOutput(fullText, MAX_BASH_OUTPUT_CHARS),
-          ...(rawOutput !== undefined ? { rawOutput } : {}),
+          ...payloads,
           preview: "output watchdog terminated",
           ok: false,
           mutated,
@@ -495,8 +520,12 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
       }
 
       if (res.error) {
+        const errPayloads = buildBashPayloads(
+          appendNotes(`exit error: ${res.error.message}`),
+          true
+        )
         return {
-          content: appendNotes(`exit error: ${res.error.message}`),
+          ...errPayloads,
           preview: "exit error",
           ok: false,
           mutated,
@@ -505,14 +534,16 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
       }
 
       if (res.exitCode === 0 && !res.timedOut) {
-        const lineCount = combined.length > 0 ? combined.split(/\r?\n/).length : 0
+        const cleanCombined = shouldStripAnsi
+          ? stripAnsiAndControlNoise(combined, { exitNonZero: false })
+          : combined
+        const lineCount = cleanCombined.length > 0 ? cleanCombined.split(/\r?\n/).length : 0
         const fullText = appendNotes(
           combined.length > 0 ? `exit 0\n${combined}` : "exit 0 (no output)"
         )
-        const rawOutput = captureRawOutput(fullText, MAX_BASH_OUTPUT_CHARS)
+        const payloads = buildBashPayloads(fullText, false)
         return {
-          content: truncateOutput(fullText, MAX_BASH_OUTPUT_CHARS),
-          ...(rawOutput !== undefined ? { rawOutput } : {}),
+          ...payloads,
           preview: lineCount > 0 ? `exit 0 · ${lineCount} lines` : "exit 0",
           ok: true,
           mutated,
@@ -533,10 +564,9 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
       const fullText = appendNotes(
         combined.length > 0 ? `${statusLabel}\n${combined}` : statusLabel
       )
-      const rawOutput = captureRawOutput(fullText, MAX_BASH_OUTPUT_CHARS)
+      const payloads = buildBashPayloads(fullText, true)
       return {
-        content: truncateOutput(fullText, MAX_BASH_OUTPUT_CHARS),
-        ...(rawOutput !== undefined ? { rawOutput } : {}),
+        ...payloads,
         preview: statusLabel,
         ok: false,
         mutated,
