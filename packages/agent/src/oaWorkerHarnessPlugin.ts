@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { Plugin } from "./engine/pluginContract.ts"
-import { Effect } from "effect"
+import { Context, Effect } from "effect"
 import {
   PersistentAgentFileStore,
   resolveOpenAgentsStoresRoot,
@@ -405,8 +405,9 @@ export const createOaWorkerHarnessPlugin = (
           pendingSpawnByCallId.delete(matched.callId)
           return applyBoundChildSubagent(childSid, matched)
         }
+        const runPluginBoundary = Effect.runPromiseWith(Context.empty())
         dynamicRegistry.setReloadHook(async () => {
-          await Effect.runPromise(
+          await runPluginBoundary(
             Effect.gen(function* () {
               yield* ctx.tool.reload()
               const refreshed = yield* ctx.tool.list()
@@ -713,7 +714,7 @@ export const createOaWorkerHarnessPlugin = (
             typeof input.contextTokens === "number" && Number.isFinite(input.contextTokens) && input.contextTokens >= 4096
               ? Math.floor(input.contextTokens)
               : DEFAULT_PSIONIC_CONTEXT_TOKENS
-          const liveTools = await Effect.runPromise(ctx.tool.list())
+          const liveTools = await runPluginBoundary(ctx.tool.list())
           if (cfg.dynamicTools) {
             dynamicRegistry.syncOpenCodeTools(liveTools, {
               suppressOpenCodeSessionSearch: cfg.conversationSearch,

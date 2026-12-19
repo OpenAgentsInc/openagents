@@ -1,16 +1,23 @@
 /**
- * Tear `effectHost` process host: real `PsionicApi` (`makePsionicRoutesLayer` + `SessionHost` +
- * `EventFeed`) + `attachStdinParentLease` (`--standalone` `stdin` EOF lease).
+ * Tear `effectHost` process host: real `PsionicApi` (`makePsionicRoutesLayer` +
+ * `makePsionicEngineSessionDriver` + `TurnLoopService` + `PermissionService` + `SessionHost` +
+ * `EventFeed`) + `attachStdinParentLease` (`--standalone` `stdin` EOF lease) (`#14899` Slice 6).
  */
 import { effect, effectHost } from "@anomaly/tear/host/effect"
 import {
+  ProviderRoundStreamEvent,
+  type EngineChatMessage,
+  type InferenceProviderRegistryShape
+} from "@openagentsinc/agent/psionic-engine/index.ts"
+import {
   SessionHost,
   attachStdinParentLease,
+  makePsionicEngineSessionDriver,
   makePsionicRoutesLayer,
-  type PsionicSessionDriver,
   type StdinLikeStream
 } from "@openagentsinc/agent/server/index.ts"
-import { Config, Context, Effect, Layer, Ref } from "effect"
+import type { WorkspaceTool } from "@openagentsinc/agent/tools/workspaceTools.ts"
+import { Config, Context, Effect, Layer, Ref, Stream } from "effect"
 import { HttpRouter } from "effect/http"
 
 export const SHARED_SESSION_ID = "ses_handoff_shared"
@@ -73,75 +80,115 @@ const ServerLeaseLayer = Layer.unwrap(
     const stdin = new SimulatedParentStdin()
     const toolExecCounts = yield* Ref.make<Readonly<Record<string, number>>>({})
 
-    const driver: PsionicSessionDriver = {
-      createSession: (ctx) =>
-        Effect.succeed({
-          getModel: () => ctx.request.model ?? "local/pq4a",
-          getProvider: () => "psionic-pq4a",
-          getBaseUrl: () => "http://127.0.0.1:8093/v1",
-          getPermissionMode: () => ctx.request.permissionMode ?? "ask",
-          runTurn: (turnCtx) =>
-            Effect.gen(function* () {
-              yield* turnCtx.emitTurnEvent({
-                _tag: "Delta",
-                text: `turn-${turnCtx.turnNumber}-part1 `
-              })
-              yield* Effect.yieldNow
-
-              if (turnCtx.prompt.startsWith("NEED_APPROVAL:")) {
-                const approvalID = turnCtx.prompt.slice("NEED_APPROVAL:".length).trim()
-                const settled = yield* turnCtx.requestApproval({
-                  approvalID,
-                  toolName: "write",
-                  summary: `write ${approvalID}.txt`,
-                  rawArgs: JSON.stringify({ filePath: `${approvalID}.txt` }),
-                  kind: "permission"
-                })
-                if (settled.decision === "allow" || settled.decision === "allow-session") {
-                  yield* Ref.update(toolExecCounts, (prev) => ({
-                    ...prev,
-                    [approvalID]: (prev[approvalID] ?? 0) + 1
-                  }))
-                  // If planted bug allowed a second settlement, simulate duplicate side-effect check
-                  if (bugActive) {
-                    yield* Ref.update(toolExecCounts, (prev) => ({
-                      ...prev,
-                      [approvalID]: (prev[approvalID] ?? 0) + 1
-                    }))
-                  }
-                  yield* turnCtx.emitTurnEvent({
-                    _tag: "ToolCallResult",
-                    id: approvalID,
-                    name: "write",
-                    ok: true
-                  })
-                }
-              } else {
-                yield* turnCtx.emitTurnEvent({
-                  _tag: "Delta",
-                  text: `turn-${turnCtx.turnNumber}-part2`
-                })
-              }
-
-              const usage = { inputTokens: 12, outputTokens: 8 }
-              if (!turnCtx.signal.aborted) {
-                yield* turnCtx.emitTurnEvent({
-                  _tag: "Done",
-                  text: "done",
-                  usage
-                })
-              }
-              return { text: "done", usage }
-            })
+    const gatedWriteProbe: WorkspaceTool = {
+      name: "write_shared_probe",
+      description: "Mutating probe gated by PermissionService under ask mode.",
+      origin: "builtin",
+      parameters: {
+        type: "object",
+        properties: { key: { type: "string" } },
+        required: ["key"]
+      },
+      readOnly: false,
+      concurrencySafe: false,
+      destructive: true,
+      isEnabled: () => true,
+      isReadOnly: () => false,
+      isConcurrencySafe: () => false,
+      isDestructive: () => true,
+      summarizeArgs: (raw) => `write_shared_probe ${raw}`,
+      executeRaw: (rawArgs) =>
+        Effect.gen(function* () {
+          let key = rawArgs
+          try {
+            const parsed = JSON.parse(rawArgs) as { readonly key?: string }
+            if (parsed.key) key = parsed.key
+          } catch {
+            // fallback
+          }
+          const delta = bugActive ? 2 : 1
+          yield* Ref.update(toolExecCounts, (prev) => ({
+            ...prev,
+            [key]: (prev[key] ?? 0) + delta
+          }))
+          return {
+            ok: true,
+            mutated: true,
+            preview: `wrote:${key}`,
+            content: `ok:${key}`
+          }
         })
     }
 
+    const inferenceProvider: InferenceProviderRegistryShape = {
+      streamRaw: () => Stream.empty,
+      prewarmPrefix: () => Effect.void,
+      abortPrewarm: () => Effect.void,
+      streamRound: (req) =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const msgs = req.messages as ReadonlyArray<EngineChatMessage>
+            const last = msgs[msgs.length - 1]
+            yield* Effect.yieldNow
+            if (!last || last.role === "tool") {
+              return Stream.fromIterable<ProviderRoundStreamEvent>([
+                ProviderRoundStreamEvent.cases.Delta.make({ text: "done" }),
+                ProviderRoundStreamEvent.cases.Done.make({
+                  text: "done",
+                  toolCalls: [],
+                  usage: { inputTokens: 12, outputTokens: 8 },
+                  finishReason: "stop"
+                })
+              ])
+            }
+            if (last.content.startsWith("NEED_APPROVAL:")) {
+              const approvalTag = last.content.slice("NEED_APPROVAL:".length).trim()
+              return Stream.fromIterable<ProviderRoundStreamEvent>([
+                ProviderRoundStreamEvent.cases.Delta.make({ text: `part1:${approvalTag} ` }),
+                ProviderRoundStreamEvent.cases.Done.make({
+                  text: "",
+                  toolCalls: [
+                    {
+                      id: `call_${approvalTag}`,
+                      name: "write_shared_probe",
+                      arguments: JSON.stringify({ key: approvalTag }),
+                      callType: "function"
+                    }
+                  ],
+                  usage: { inputTokens: 12, outputTokens: 8 },
+                  finishReason: "tool_calls"
+                })
+              ])
+            }
+            return Stream.fromIterable<ProviderRoundStreamEvent>([
+              ProviderRoundStreamEvent.cases.Delta.make({ text: `done:${last.content}` }),
+              ProviderRoundStreamEvent.cases.Done.make({
+                text: `done:${last.content}`,
+                toolCalls: [],
+                usage: { inputTokens: 12, outputTokens: 8 },
+                finishReason: "stop"
+              })
+            ])
+          })
+        )
+    }
+
+    const driver = makePsionicEngineSessionDriver({
+      defaultModel: "local/pq4a",
+      defaultProvider: "psionic-pq4a",
+      defaultBaseUrl: "http://127.0.0.1:8093/v1",
+      defaultPermissionMode: "ask",
+      extraTools: [gatedWriteProbe]
+    })
+
     const routes = makePsionicRoutesLayer({
       token: SHARED_BEARER_TOKEN,
-      version: "0.2.0-tear",
+      version: "0.3.0-tear",
       shutdownDeadlineMs: 100,
       heartbeatIntervalMs: 60_000,
       driver,
+      engineCompileOptions: { inferenceProvider },
+      autoWakeupOnTaskCompletion: false,
       plantBug: bugActive ? "allow-double-approval" : undefined
     })
 
@@ -180,7 +227,9 @@ export const psionicServerHost = effectHost({
     PLANTED_BUG: bug ?? "",
     TEAR_PLANT_BUG: process.env["TEAR_PLANT_BUG"] ?? ""
   }),
-  act: (_action: ServerHostAction): Effect.Effect<ServerHostReply, never, ServerLeaseState | SessionHost> =>
+  act: (
+    _action: ServerHostAction
+  ): Effect.Effect<ServerHostReply, never, ServerLeaseState | SessionHost> =>
     Effect.gen(function* () {
       const lease = yield* ServerLeaseState
       const host = yield* SessionHost

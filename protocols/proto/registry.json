@@ -2419,7 +2419,7 @@
       "step": "new",
       "files": [
         "packages/shared/src/psionic-code-wire.ts",
-        "apps/psionic-code/src/daemon/types.ts"
+        "apps/psionic-code/src/server/types.ts"
       ],
       "tests": [
         "apps/psionic-code/tests/daemon-remote-proxy-p3.test.ts"

@@ -1383,3 +1383,110 @@ export const registerAcpProtocolHandlers = (
       cleanupSessions
     }
   })
+
+export interface CustomAcpSessionLike {
+  getEndpoint(): { readonly model: string; readonly provider: string; readonly baseUrl: string }
+  setModel(model: string): void
+  getPermissionMode(): string
+  setPermissionMode(mode: AcpPermissionMode): void
+  getReasoningEffort(): string
+  setReasoningEffort(effort: any): void
+  streamTurn(prompt: string, opts: Record<string, unknown>): Stream.Stream<Record<string, any>, unknown>
+  disposeLsp?(): void
+}
+
+export function makeCustomAcpSessionDriver(options: {
+  readonly createSession: (input: {
+    readonly cwd: string
+    readonly systemPrompt?: string | undefined
+    readonly model?: string | undefined
+    readonly permissionMode?: AcpPermissionMode | undefined
+  }) => Promise<CustomAcpSessionLike> | CustomAcpSessionLike
+  readonly systemPrompt?: string | undefined
+  readonly model?: string | undefined
+  readonly permissionMode?: AcpPermissionMode | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+}): { readonly createSession: (ctx: any) => Effect.Effect<any> } {
+  return {
+    createSession: (ctx: any) =>
+      Effect.promise(async () => {
+        let title = ctx.request.title?.trim() || "Psionic Code Session"
+        const perm =
+          (ctx.request.permissionMode
+            ? parseAcpPermissionMode(ctx.request.permissionMode)
+            : undefined) ?? options.permissionMode
+        const s = await options.createSession({
+          cwd: ctx.cwd,
+          systemPrompt: ctx.request.systemPrompt ?? options.systemPrompt,
+          model: ctx.request.model ?? options.model,
+          permissionMode: perm
+        })
+        if (perm) s.setPermissionMode(perm)
+        if (ctx.request.model?.trim()) s.setModel(ctx.request.model.trim())
+        return {
+          getTitle: () => title,
+          setTitle: (n: string) => {
+            title = n
+          },
+          getModel: () => s.getEndpoint().model,
+          setModel: (n: string) => s.setModel(n),
+          getProvider: () => s.getEndpoint().provider,
+          getBaseUrl: () => s.getEndpoint().baseUrl,
+          getPermissionMode: () => s.getPermissionMode(),
+          setPermissionMode: (n: string) => {
+            const p = parseAcpPermissionMode(n)
+            if (p) s.setPermissionMode(p)
+          },
+          getReasoningEffort: () => s.getReasoningEffort(),
+          setReasoningEffort: (n: string) => s.setReasoningEffort(n),
+          getContextWindowTokens: () => 128_000,
+          getAvailableModels: () => [s.getEndpoint().model],
+          runTurn: (tc: any) =>
+            Effect.gen(function* () {
+              const runWithCtx = Effect.runPromiseWith(yield* Effect.context<never>())
+              let text = ""
+              let usage:
+                | { readonly inputTokens: number; readonly outputTokens: number }
+                | undefined
+              yield* Stream.runForEach(
+                s.streamTurn(tc.prompt, {
+                  signal: tc.signal,
+                  fetchImpl: options.fetchImpl,
+                  onApprovalRequest: (req: any) =>
+                    tc.signal.aborted
+                      ? Promise.resolve("deny")
+                      : runWithCtx(
+                          tc
+                            .requestApproval({ ...req, kind: "permission" })
+                            .pipe(Effect.map((r: any) => r.decision))
+                        )
+                }),
+                (ev) => {
+                  if (ev["_tag"] === "Delta") text += String(ev["text"] ?? "")
+                  else if (ev["_tag"] === "Done") {
+                    text = String(ev["text"] ?? "")
+                    if (ev["usage"]) {
+                      usage = {
+                        inputTokens: ev["usage"].inputTokens,
+                        outputTokens: ev["usage"].outputTokens
+                      }
+                    }
+                  }
+                  return tc.emitTurnEvent(ev)
+                }
+              )
+              return { text, ...(usage ? { usage } : {}) }
+            }),
+          dispose: () =>
+            Effect.sync(() => {
+              try {
+                s.disposeLsp?.()
+              } catch {
+                // Best-effort LSP disposal
+              }
+            }),
+          raw: s
+        }
+      })
+  }
+}

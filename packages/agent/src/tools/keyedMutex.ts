@@ -4,8 +4,11 @@
  * Adapted from `anomalyco/opencode` (`packages/core/src/effect/keyed-mutex.ts` @ `611984b651`,
  * MIT License, Copyright (c) Anomaly).
  */
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Semaphore from "effect/Semaphore"
+
+const runMutexBoundary = Effect.runPromiseWith(Context.empty())
 
 export interface KeyedMutex<in Key> {
   readonly size: Effect.Effect<number>
@@ -63,7 +66,7 @@ export const makeUnsafeKeyedMutex = <Key>(): KeyedMutex<Key> => {
     }
 
   const withLockPromise = async <A>(key: Key, fn: () => Promise<A>): Promise<A> => {
-    const outcome = await Effect.runPromise(
+    const outcome = await runMutexBoundary(
       withLock(key)(
         Effect.promise(
           (): Promise<

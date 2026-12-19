@@ -18,9 +18,10 @@ import {
 import { acquireLocalPsionicParentBinding } from "../runtime/parentBinding.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import {
-  parseAcpPermissionMode,
+  makeCustomAcpSessionDriver,
   registerAcpProtocolHandlers,
-  type AcpPermissionMode
+  type AcpPermissionMode,
+  type CustomAcpSessionLike
 } from "./acpProtocolHandlers.ts"
 import {
   attachAcpSkillsService,
@@ -32,21 +33,11 @@ import {
 export {
   asciiSafeLabel,
   makeNodeStdioServerAcpTransport,
+  type CustomAcpSessionLike,
   type NodeStdioServerAcpTransportOptions
 }
 
 const DEFAULT_PERMISSION_TIMEOUT_MS = 60_000
-
-export interface CustomAcpSessionLike {
-  getEndpoint(): { readonly model: string; readonly provider: string; readonly baseUrl: string }
-  setModel(model: string): void
-  getPermissionMode(): string
-  setPermissionMode(mode: AcpPermissionMode): void
-  getReasoningEffort(): string
-  setReasoningEffort(effort: any): void
-  streamTurn(prompt: string, opts: Record<string, unknown>): Stream.Stream<Record<string, any>, unknown>
-  disposeLsp?(): void
-}
 
 export interface PsionicAcpServerOptions {
   readonly cwd?: string | undefined
@@ -102,88 +93,13 @@ export const createPsionicAcpServer = <
       options.standalone ?? Boolean(options.createSession || options.fetchImpl)
 
     const customDriver = options.createSession
-      ? {
-          createSession: (ctx: any) =>
-            Effect.promise(async () => {
-              let title = ctx.request.title?.trim() || "Psionic Code Session"
-              const perm =
-                (ctx.request.permissionMode
-                  ? parseAcpPermissionMode(ctx.request.permissionMode)
-                  : undefined) ?? options.permissionMode
-              const s = await options.createSession!({
-                cwd: ctx.cwd,
-                systemPrompt: ctx.request.systemPrompt ?? options.systemPrompt,
-                model: ctx.request.model ?? options.model,
-                permissionMode: perm
-              })
-              if (perm) s.setPermissionMode(perm)
-              if (ctx.request.model?.trim()) s.setModel(ctx.request.model.trim())
-              return {
-                getTitle: () => title,
-                setTitle: (n: string) => {
-                  title = n
-                },
-                getModel: () => s.getEndpoint().model,
-                setModel: (n: string) => s.setModel(n),
-                getProvider: () => s.getEndpoint().provider,
-                getBaseUrl: () => s.getEndpoint().baseUrl,
-                getPermissionMode: () => s.getPermissionMode(),
-                setPermissionMode: (n: string) => {
-                  const p = parseAcpPermissionMode(n)
-                  if (p) s.setPermissionMode(p)
-                },
-                getReasoningEffort: () => s.getReasoningEffort(),
-                setReasoningEffort: (n: string) => s.setReasoningEffort(n),
-                getContextWindowTokens: () => 128_000,
-                getAvailableModels: () => [s.getEndpoint().model],
-                runTurn: (tc: any) =>
-                  Effect.gen(function* () {
-                    const runWithCtx = Effect.runPromiseWith(yield* Effect.context<never>())
-                    let text = ""
-                    let usage:
-                      | { readonly inputTokens: number; readonly outputTokens: number }
-                      | undefined
-                    yield* Stream.runForEach(
-                      s.streamTurn(tc.prompt, {
-                        signal: tc.signal,
-                        fetchImpl: options.fetchImpl,
-                        onApprovalRequest: (req: any) =>
-                          tc.signal.aborted
-                            ? Promise.resolve("deny")
-                            : runWithCtx(
-                                tc
-                                  .requestApproval({ ...req, kind: "permission" })
-                                  .pipe(Effect.map((r: any) => r.decision))
-                              )
-                      }),
-                      (ev) => {
-                        if (ev["_tag"] === "Delta") text += String(ev["text"] ?? "")
-                        else if (ev["_tag"] === "Done") {
-                          text = String(ev["text"] ?? "")
-                          if (ev["usage"]) {
-                            usage = {
-                              inputTokens: ev["usage"].inputTokens,
-                              outputTokens: ev["usage"].outputTokens
-                            }
-                          }
-                        }
-                        return tc.emitTurnEvent(ev)
-                      }
-                    )
-                    return { text, ...(usage ? { usage } : {}) }
-                  }),
-                dispose: () =>
-                  Effect.sync(() => {
-                    try {
-                      s.disposeLsp?.()
-                    } catch {
-                      // Best-effort LSP disposal
-                    }
-                  }),
-                raw: s
-              }
-            })
-        }
+      ? makeCustomAcpSessionDriver({
+          createSession: options.createSession,
+          systemPrompt: options.systemPrompt,
+          model: options.model,
+          permissionMode: options.permissionMode,
+          fetchImpl: options.fetchImpl
+        })
       : undefined
 
     const connection = yield* ServerConnection.resolve({

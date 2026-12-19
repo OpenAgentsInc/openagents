@@ -147,20 +147,21 @@ function makeSessionTraceSellerHost(
 
   let activeScope: Scope.Closeable | undefined
   let activeOrchestratorPromise: Promise<TraceSellerOrchestratorShape> | undefined
+  const runTraceBoundary = Effect.runPromiseWith(Context.empty())
 
   const resetOrchestrator = async (): Promise<void> => {
     const prevScope = activeScope
     activeScope = undefined
     activeOrchestratorPromise = undefined
     if (prevScope) {
-      await Effect.runPromise(Scope.close(prevScope, Exit.void)).catch(() => undefined)
+      await runTraceBoundary(Scope.close(prevScope, Exit.void)).catch(() => undefined)
     }
   }
 
   const getOrBootOrchestrator = (): Promise<TraceSellerOrchestratorShape> => {
     if (activeOrchestratorPromise) return activeOrchestratorPromise
     activeOrchestratorPromise = (async () => {
-      const scope = await Effect.runPromise(Scope.make())
+      const scope = await runTraceBoundary(Scope.make())
       activeScope = scope
       const cloudAuth = options.getCloudAuth()
       const layer = await makeLiveTraceSellerLayer({
@@ -179,7 +180,7 @@ function makeSessionTraceSellerHost(
         simulatedHub: testSimulatedSparkHubOverride,
         simulatedWalletId: "psionic-seller-wallet"
       })
-      const ctx = await Effect.runPromise(Layer.buildWithScope(layer, scope))
+      const ctx = await runTraceBoundary(Layer.buildWithScope(layer, scope))
       return Context.get(ctx, TraceSellerOrchestrator)
     })()
     return activeOrchestratorPromise

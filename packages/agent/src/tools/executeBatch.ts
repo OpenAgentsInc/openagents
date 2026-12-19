@@ -14,7 +14,9 @@
  */
 import nodeModule from "node:module"
 import vm from "node:vm"
-import { Data, Duration, Effect, Option, Schema } from "effect"
+import { Context, Data, Duration, Effect, Option, Schema } from "effect"
+
+const runBatchBoundary = Effect.runPromiseWith(Context.empty())
 import { Tool } from "../engine/pluginContract.ts"
 import type { ToolSpillBudget } from "../harness/systemPrompt.ts"
 import type { OaHarnessDiagnostics } from "../harness/types.ts"
@@ -1161,7 +1163,7 @@ export const executeBatchProgram = (
       admittedCalls.push(key)
       inFlightCalls += 1
       try {
-        const exit = await Effect.runPromise(spec.execute(parsedArgs ?? {}).pipe(Effect.result), {
+        const exit = await runBatchBoundary(spec.execute(parsedArgs ?? {}).pipe(Effect.result), {
           signal: abortController.signal
         })
         if (exit._tag === "Failure") {
