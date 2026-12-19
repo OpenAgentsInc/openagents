@@ -323,10 +323,10 @@ describe("DataBrokerRoutes v0.4+ gate, valuation, tripwire, and Spark settlement
     }
   })
 
-  it("rejects v0.3 clients with 403 psionic_v04_required even when server flag is enabled", async () => {
+  it("rejects v0.3 and v0.4 clients with 403 psionic_v05_required even when server flag is enabled", async () => {
     const harness = makeTestBrokerHarness({ enabled: true })
     try {
-      for (const badVer of ["0.2.0", "0.3.0-rc.6", "0.3.0", ""]) {
+      for (const badVer of ["0.2.0", "0.3.0-rc.6", "0.3.0", "0.4.0-rc.1", "0.4.0", ""]) {
         const headers: Record<string, string> = {
           "content-type": "application/json",
           authorization: "Bearer tok_seller_test_1"
@@ -341,7 +341,7 @@ describe("DataBrokerRoutes v0.4+ gate, valuation, tripwire, and Spark settlement
         )
         expect(res.status).toBe(403)
         const body = (await res.json()) as { code: string }
-        expect(body.code).toBe("psionic_v04_required")
+        expect(body.code).toBe("psionic_v05_required")
       }
     } finally {
       await harness.dispose()
@@ -358,7 +358,7 @@ describe("DataBrokerRoutes v0.4+ gate, valuation, tripwire, and Spark settlement
       const baseHeaders = {
         "content-type": "application/json",
         authorization: "Bearer tok_seller_test_1",
-        "x-psionic-code-version": "0.4.0-alpha.0"
+        "x-psionic-code-version": "0.5.0-alpha.0"
       }
 
       // 1. Compare private vs public (+25%) quotes

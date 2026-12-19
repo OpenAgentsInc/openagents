@@ -246,7 +246,7 @@ export const handleMcpJsonRpcMessage = async (
           capabilities: { tools: {} },
           serverInfo: {
             name: "@openagentsinc/trace-seller",
-            version: "0.4.0-alpha.0"
+            version: "0.5.0-alpha.0"
           }
         }
       }

@@ -62,7 +62,11 @@ export function setTestSimulatedSparkHub(hub: SimulatedSparkHub | undefined): vo
 }
 
 function effectivePsionicVersion(): string {
-  return process.env["PSIONIC_V04_VERSION_OVERRIDE"]?.trim() || PSIONIC_CODE_VERSION
+  return (
+    process.env["PSIONIC_V05_VERSION_OVERRIDE"]?.trim() ||
+    process.env["PSIONIC_V04_VERSION_OVERRIDE"]?.trim() ||
+    PSIONIC_CODE_VERSION
+  )
 }
 
 function resolveSessionTraceSellerDir(homeDir: string): string {
@@ -317,7 +321,7 @@ function makeSessionTraceSellerHost(
       if (!isPluginEnabled()) return ""
       const cfg = readConfigSyncFromDir(dir)
       return [
-        "## Opt-In Trace Seller & Embedded Spark Wallet (v0.4+)",
+        "## Opt-In Trace Seller & Embedded Spark Wallet (v0.5+)",
         `- Standing terms accepted: \`${cfg.acceptedTermsVersion ?? "none"}\` (default visibility: \`${cfg.defaultVisibility}\`, agent \`${cfg.agentNpub ?? "uninitialized"}\`).`,
         "- Available tools: `trace_seller_status`, `trace_seller_scan`, `trace_seller_prepare`, `trace_seller_estimate`, `trace_seller_sell`, `spark_wallet_status`, `spark_wallet_withdraw`.",
         "- Workflow: scan local sessions -> deterministically scrub & stage ATIF-v2.0 (`private` training-only or `public` `+25%` `CC-BY-4.0`) -> get signed sats estimate -> auto-sign `kind: 31920` agreement & settle BOLT11 sats to the embedded Spark wallet. Outbound `spark_wallet_withdraw` always requires explicit user confirmation."
@@ -337,7 +341,7 @@ function makeSessionTraceSellerHost(
         if (!isTraceSellerFeatureEnabled(effectivePsionicVersion(), process.env)) {
           return {
             kind: "output",
-            text: `Trace Seller requires Psionic Code >= 0.4.0 (detected ${effectivePsionicVersion()}).`
+            text: `Trace Seller requires Psionic Code >= 0.5.0 (detected ${effectivePsionicVersion()}).`
           }
         }
         const prev = readConfigSyncFromDir(dir)
@@ -402,7 +406,7 @@ function makeSessionTraceSellerHost(
         return {
           kind: "output",
           text: [
-            "Trace Seller is an opt-in v0.4+ plugin and is currently disabled.",
+            "Trace Seller is an opt-in v0.5+ plugin and is currently disabled.",
             `Review terms with \`/trace-seller terms\` and enable with \`/trace-seller enable\` (accepts ${TRACE_PURCHASE_TERMS_VERSION}).`
           ].join("\n")
         }
@@ -463,7 +467,7 @@ export const traceSellerCapabilities: TraceSellerCapabilities = {
   async runCliSubcommand(argv) {
     if (!isTraceSellerFeatureEnabled(effectivePsionicVersion(), process.env)) {
       process.stderr.write(
-        `trace-seller requires Psionic Code >= 0.4.0 (detected ${effectivePsionicVersion()}).\n`
+        `trace-seller requires Psionic Code >= 0.5.0 (detected ${effectivePsionicVersion()}).\n`
       )
       return 2
     }

@@ -1,5 +1,5 @@
 import {
-  isPsionicVersionAtLeast04,
+  isPsionicVersionAtLeast05,
   TRACE_PURCHASE_TERMS_V1_SHA256,
   TRACE_PURCHASE_TERMS_VERSION,
   type AgreementTraceEntry,
@@ -39,6 +39,7 @@ import {
 
 export interface EnableTraceSellerInput {
   readonly psionicVersion: string
+  readonly allowV05Preview?: boolean | undefined
   readonly allowV04Preview?: boolean | undefined
   readonly acceptTermsVersion: string
   readonly brokerBaseUrl?: string | undefined
@@ -144,10 +145,14 @@ export const makeTraceSellerOrchestratorLayer = (
 
       return {
         enable: Effect.fn("TraceSellerOrchestrator.enable")(function* (input) {
-          if (!isPsionicVersionAtLeast04(input.psionicVersion) && !input.allowV04Preview) {
+          if (
+            !isPsionicVersionAtLeast05(input.psionicVersion) &&
+            !input.allowV05Preview &&
+            !input.allowV04Preview
+          ) {
             return yield* new TraceSellerVersionGateError({
               detectedVersion: input.psionicVersion,
-              message: `Trace Seller requires Psionic Code >= 0.4.0 (detected ${input.psionicVersion}; nothing of Trace Seller ships in v0.3).`
+              message: `Trace Seller requires Psionic Code >= 0.5.0 (detected ${input.psionicVersion}; nothing of Trace Seller ships in v0.3 or v0.4).`
             })
           }
           if (input.acceptTermsVersion !== TRACE_PURCHASE_TERMS_VERSION) {

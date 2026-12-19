@@ -1,12 +1,12 @@
 /**
  * OpenAgents Data Broker HTTP routes (`/api/v1/data-broker/*`).
  *
- * Strictly gated to Psionic Code >= 0.4.0 AND `OA_DATA_BROKER_V04_ENABLED=1`
- * (disabled by default in v0.3 so nothing of it is active in v0.3).
+ * Strictly gated to Psionic Code >= 0.5.0 AND `OA_DATA_BROKER_V04_ENABLED=1`
+ * (disabled by default in v0.3 and v0.4 so nothing of it is active before v0.5).
  */
 import {
   CheckBrokerDigestsRequestSchema,
-  isPsionicVersionAtLeast04,
+  isPsionicVersionAtLeast05,
   QuoteRequestV1Schema,
   SellTracesRequestV1Schema
 } from "@openagentsinc/shared/trace-broker.ts"
@@ -76,12 +76,12 @@ const enforceV04ClientHeader = (
 ): Effect.Effect<void, DataBrokerError> => {
   const rawVer = req.headers["x-psionic-code-version"]
   const ver = typeof rawVer === "string" ? rawVer.trim() : ""
-  if (!ver || !isPsionicVersionAtLeast04(ver)) {
+  if (!ver || !isPsionicVersionAtLeast05(ver)) {
     return Effect.fail(
       new DataBrokerError({
         status: 403,
-        code: "psionic_v04_required",
-        message: `OpenAgents Data Broker requires Psionic Code >= 0.4.0 (received "${ver || "missing"}").`
+        code: "psionic_v05_required",
+        message: `OpenAgents Data Broker requires Psionic Code >= 0.5.0 (received "${ver || "missing"}").`
       })
     )
   }

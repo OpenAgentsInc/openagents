@@ -135,6 +135,15 @@ export function isVersionAtLeast04(rawVersion: string): boolean {
   return major > 0 || minor >= 4
 }
 
+export function isVersionAtLeast05(rawVersion: string): boolean {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)/i.exec(rawVersion.trim())
+  if (!m) return false
+  const major = Number.parseInt(m[1]!, 10)
+  const minor = Number.parseInt(m[2]!, 10)
+  if (!Number.isFinite(major) || !Number.isFinite(minor)) return false
+  return major > 0 || minor >= 5
+}
+
 export function isTraceSellerFeatureEnabled(
   version?: string,
   env: Readonly<Record<string, string | undefined>> = process.env
@@ -145,10 +154,10 @@ export function isTraceSellerFeatureEnabled(
   ) {
     return false
   }
-  if (env["PSIONIC_V04_PREVIEW"] === "1") {
+  if (env["PSIONIC_V05_PREVIEW"] === "1" || env["PSIONIC_V04_PREVIEW"] === "1") {
     return true
   }
-  return version !== undefined ? isVersionAtLeast04(version) : true
+  return version !== undefined ? isVersionAtLeast05(version) : true
 }
 
 export function getPsionicFeatureFlags(

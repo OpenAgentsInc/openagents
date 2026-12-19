@@ -1,7 +1,7 @@
 {
   "name": "@openagentsinc/trace-seller",
-  "version": "0.4.0-alpha.0",
-  "description": "Opt-in Psionic Code v0.4+ Trace Seller MCP + Skill plugin and embedded Breez Spark Bitcoin wallet.",
+  "version": "0.5.0-alpha.0",
+  "description": "Opt-in Psionic Code v0.5+ Trace Seller MCP + Skill plugin and embedded Breez Spark Bitcoin wallet.",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",

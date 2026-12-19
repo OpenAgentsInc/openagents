@@ -71,7 +71,7 @@ export const makeLiveTraceSellerLayer = async (options?: LiveTraceSellerLayerOpt
     : await resolveDefaultOpenAgentsToken()
   const network: SparkWalletNetwork = cfg.network
   const psionicVersion =
-    options?.psionicVersion ?? process.env["PSIONIC_CODE_VERSION"] ?? "0.4.0-alpha.0"
+    options?.psionicVersion ?? process.env["PSIONIC_CODE_VERSION"] ?? "0.5.0-alpha.0"
 
   const custodyLayer = makeDiskSeedCustodyLayer({ traceSellerDir: dir })
   const useSim =
@@ -126,7 +126,7 @@ export const runTraceSellerCliArgs = async (
     return {
       exitCode: 0,
       stdout: [
-        "Psionic Code Trace Seller (v0.4+ opt-in plugin)",
+        "Psionic Code Trace Seller (v0.5+ opt-in plugin)",
         "",
         "Commands:",
         "  terms                              Print canonical 2026-12-v1 purchase terms",
@@ -177,12 +177,15 @@ export const runTraceSellerCliArgs = async (
           const brokerUrl = parseFlagValue(rest, "--broker-url")
           const network = parseFlagValue(rest, "--network") as SparkWalletNetwork | undefined
           const allowPreview =
-            rest.includes("--allow-v04-preview") || process.env["PSIONIC_V04_PREVIEW"] === "1"
+            rest.includes("--allow-v05-preview") ||
+            rest.includes("--allow-v04-preview") ||
+            process.env["PSIONIC_V05_PREVIEW"] === "1" ||
+            process.env["PSIONIC_V04_PREVIEW"] === "1"
           const detectedVer =
-            options?.psionicVersion ?? process.env["PSIONIC_CODE_VERSION"] ?? "0.4.0-alpha.0"
+            options?.psionicVersion ?? process.env["PSIONIC_CODE_VERSION"] ?? "0.5.0-alpha.0"
           const cfg = yield* orchestrator.enable({
             psionicVersion: detectedVer,
-            allowV04Preview: allowPreview,
+            allowV05Preview: allowPreview,
             acceptTermsVersion: acceptTerms,
             brokerBaseUrl: brokerUrl,
             defaultVisibility: visibility,

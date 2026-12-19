@@ -39,7 +39,9 @@ const makeTempDir = (prefix: string): string => {
 }
 
 afterEach(() => {
-  process.env["PSIONIC_V04_VERSION_OVERRIDE"] = "0.4.0-alpha.0"
+  process.env["PSIONIC_V05_VERSION_OVERRIDE"] = "0.5.0-alpha.0"
+  process.env["PSIONIC_V04_VERSION_OVERRIDE"] = "0.5.0-alpha.0"
+  delete process.env["PSIONIC_V05_PREVIEW"]
   delete process.env["PSIONIC_V04_PREVIEW"]
   delete process.env["OPENAGENTS_BROKER_URL"]
   delete process.env["OPENAGENTS_API_KEY"]
@@ -213,13 +215,17 @@ const writeUnsoldSessionWithSecrets = (sessionsDir: string): string => {
   return f
 }
 
-describe("Psionic Code v0.4+ Trace Seller E2E (Agent + Live HTTP Data Broker + Spark Wallet)", () => {
-  it("enforces runtime semver >= 0.4.0 even when compiled with trace-seller condition", () => {
-    process.env["PSIONIC_V04_VERSION_OVERRIDE"] = "0.3.0-rc.6"
-    expect(traceSellerCapabilities.traceSellerEnabled).toBe(false)
-    expect(traceSellerCapabilities.getBuiltinSlashCommands()).toEqual([])
+describe("Psionic Code v0.5+ Trace Seller E2E (Agent + Live HTTP Data Broker + Spark Wallet)", () => {
+  it("enforces runtime semver >= 0.5.0 even when compiled with trace-seller condition", () => {
+    for (const gatedVer of ["0.3.0-rc.6", "0.4.0-rc.1", "0.4.0"]) {
+      process.env["PSIONIC_V05_VERSION_OVERRIDE"] = gatedVer
+      process.env["PSIONIC_V04_VERSION_OVERRIDE"] = gatedVer
+      expect(traceSellerCapabilities.traceSellerEnabled).toBe(false)
+      expect(traceSellerCapabilities.getBuiltinSlashCommands()).toEqual([])
+    }
 
-    process.env["PSIONIC_V04_VERSION_OVERRIDE"] = "0.4.0-alpha.0"
+    process.env["PSIONIC_V05_VERSION_OVERRIDE"] = "0.5.0-alpha.0"
+    process.env["PSIONIC_V04_VERSION_OVERRIDE"] = "0.5.0-alpha.0"
     expect(traceSellerCapabilities.traceSellerEnabled).toBe(true)
     expect(traceSellerCapabilities.getBuiltinSlashCommands().map((c) => c.name)).toEqual([
       "trace-seller",
@@ -228,7 +234,8 @@ describe("Psionic Code v0.4+ Trace Seller E2E (Agent + Live HTTP Data Broker + S
   })
 
   it("drives full opt-in enable -> scan -> redact -> live HTTP estimate -> auto-sign kind:31920 -> Spark sats payout -> approval-gated withdraw", async () => {
-    process.env["PSIONIC_V04_VERSION_OVERRIDE"] = "0.4.0-alpha.0"
+    process.env["PSIONIC_V05_VERSION_OVERRIDE"] = "0.5.0-alpha.0"
+    process.env["PSIONIC_V04_VERSION_OVERRIDE"] = "0.5.0-alpha.0"
 
     const sparkHub = makeSimulatedSparkHub()
     sparkHub.seedWalletBalance("broker-treasury", 250_000)

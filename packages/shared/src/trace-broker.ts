@@ -83,6 +83,18 @@ export const isPsionicVersionAtLeast04 = (rawVersion: string): boolean => {
   return parsed.minor >= 4
 }
 
+/**
+ * Returns `true` strictly for Psionic Code `>= 0.5.0` (including `0.5.0-alpha.*` / `0.5.0-rc.*`
+ * and `1.x+`), and `false` for all `0.0.x` through `0.4.x` builds.
+ * Trace Seller & Data Broker are postponed to `>= 0.5.0` (zero bytes/routes in `0.2.x`, `0.3.x`, and `0.4.x`).
+ */
+export const isPsionicVersionAtLeast05 = (rawVersion: string): boolean => {
+  const parsed = parseSemverMajorMinor(rawVersion)
+  if (!parsed) return false
+  if (parsed.major > 0) return true
+  return parsed.minor >= 5
+}
+
 // ---------------------------------------------------------------------------
 // RFC-4122 UUIDv5 Spark TransferId Normalizer (Fixes #5185 & #13922)
 // ---------------------------------------------------------------------------

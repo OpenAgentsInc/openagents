@@ -11,6 +11,7 @@ import {
   buildTraceUsageGrant,
   extractAtifValuationFeatures,
   isPsionicVersionAtLeast04,
+  isPsionicVersionAtLeast05,
   isRfc4122Uuid,
   normalizeSparkTransferId,
   scoreTraceValuation,
@@ -24,18 +25,25 @@ import {
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(here, "../../..")
 
-describe("trace-broker shared contracts & v0.4 gate", () => {
-  it("gates strictly to Psionic Code >= 0.4.0 (0.3.x is excluded)", () => {
-    expect(isPsionicVersionAtLeast04("0.2.0")).toBe(false)
-    expect(isPsionicVersionAtLeast04("0.3.0-rc.5")).toBe(false)
-    expect(isPsionicVersionAtLeast04("0.3.0-rc.6")).toBe(false)
-    expect(isPsionicVersionAtLeast04("0.3.0")).toBe(false)
+describe("trace-broker shared contracts & v0.5 gate", () => {
+  it("gates Trace Seller strictly to Psionic Code >= 0.5.0 (0.3.x and 0.4.x are excluded)", () => {
     expect(isPsionicVersionAtLeast04("0.3.99")).toBe(false)
-    expect(isPsionicVersionAtLeast04("0.4.0-alpha.0")).toBe(true)
     expect(isPsionicVersionAtLeast04("0.4.0-rc.1")).toBe(true)
-    expect(isPsionicVersionAtLeast04("0.4.0")).toBe(true)
-    expect(isPsionicVersionAtLeast04("v0.5.2")).toBe(true)
-    expect(isPsionicVersionAtLeast04("1.0.0")).toBe(true)
+
+    expect(isPsionicVersionAtLeast05("0.2.0")).toBe(false)
+    expect(isPsionicVersionAtLeast05("0.3.0-rc.5")).toBe(false)
+    expect(isPsionicVersionAtLeast05("0.3.0-rc.6")).toBe(false)
+    expect(isPsionicVersionAtLeast05("0.3.0")).toBe(false)
+    expect(isPsionicVersionAtLeast05("0.3.99")).toBe(false)
+    expect(isPsionicVersionAtLeast05("0.4.0-alpha.0")).toBe(false)
+    expect(isPsionicVersionAtLeast05("0.4.0-rc.1")).toBe(false)
+    expect(isPsionicVersionAtLeast05("0.4.0")).toBe(false)
+    expect(isPsionicVersionAtLeast05("0.4.99")).toBe(false)
+    expect(isPsionicVersionAtLeast05("0.5.0-alpha.0")).toBe(true)
+    expect(isPsionicVersionAtLeast05("0.5.0-rc.1")).toBe(true)
+    expect(isPsionicVersionAtLeast05("0.5.0")).toBe(true)
+    expect(isPsionicVersionAtLeast05("v0.5.2")).toBe(true)
+    expect(isPsionicVersionAtLeast05("1.0.0")).toBe(true)
   })
 
   it("pins exact SHA-256 of docs/data/TRACE-PURCHASE-TERMS-v1.md", () => {

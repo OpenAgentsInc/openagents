@@ -15,7 +15,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { isPsionicVersionAtLeast04 } from "../../../packages/shared/src/trace-broker.ts"
+import { isPsionicVersionAtLeast05 } from "../../../packages/shared/src/trace-broker.ts"
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const APP_DIR = path.resolve(SCRIPT_DIR, "..")
@@ -166,29 +166,30 @@ export function verifyCloudBundle(opts?: { readonly outDir?: string | undefined 
         fs.rmSync(trustProbeDir, { recursive: true, force: true })
       }
 
-      // Hard v0.3 Gate: while PKG_JSON.version < 0.4.0, ZERO bytes and ZERO CLI/slash
-      // surfaces of v0.4+ Trace Seller / Data Broker / Spark wallet may ship in v0.3!
-      if (!isPsionicVersionAtLeast04(PKG_JSON.version)) {
-        const forbiddenV04Strings = [
+      // Hard <0.5 Gate: while PKG_JSON.version < 0.5.0, ZERO bytes and ZERO CLI/slash
+      // surfaces of v0.5+ Trace Seller / Data Broker / Spark wallet may ship in v0.3 or v0.4!
+      if (!isPsionicVersionAtLeast05(PKG_JSON.version)) {
+        const forbiddenV05Strings = [
           "trace_seller_sell",
           "spark_wallet_withdraw",
           "TraceSaleAgreementV1",
           "sell-traces",
           "/api/v1/data-broker",
           "breez_sdk_spark",
-          "psionic-trace-seller-0.4.0"
+          "psionic-trace-seller-0.4.0",
+          "psionic-trace-seller-0.5.0"
         ]
         const binBytes = fs.readFileSync(hostBinary)
-        const leakedInBinary = forbiddenV04Strings.filter((needle) =>
+        const leakedInBinary = forbiddenV05Strings.filter((needle) =>
           binBytes.includes(Buffer.from(needle, "utf8"))
         )
         checks.push({
-          name: "v03-zero-trace-seller-bytes",
+          name: "pre-v05-zero-trace-seller-bytes",
           passed: leakedInBinary.length === 0,
           detail:
             leakedInBinary.length === 0
-              ? `0/${forbiddenV04Strings.length} v0.4 trace-seller tokens present in compiled v0.3 binary`
-              : `LEAKED in v0.3 binary: ${leakedInBinary.join(", ")}`
+              ? `0/${forbiddenV05Strings.length} v0.5 trace-seller tokens present in compiled v${PKG_JSON.version} binary`
+              : `LEAKED in v${PKG_JSON.version} binary: ${leakedInBinary.join(", ")}`
         })
 
         const leakedInHelp =
@@ -196,7 +197,7 @@ export function verifyCloudBundle(opts?: { readonly outDir?: string | undefined 
           helpCombined.includes("/trace-seller") ||
           helpCombined.includes("/sell-traces")
         checks.push({
-          name: "v03-zero-trace-seller-commands",
+          name: "pre-v05-zero-trace-seller-commands",
           passed: !leakedInHelp,
           detail: `cli_trace_seller=${String(help.stdout.includes("trace-seller"))} slash_trace_seller=${String(helpCombined.includes("/trace-seller"))} slash_sell_traces=${String(helpCombined.includes("/sell-traces"))}`
         })

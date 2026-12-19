@@ -39,7 +39,8 @@ export default defineConfig({
   test: {
     maxWorkers: 1,
     env: {
-      PSIONIC_V04_VERSION_OVERRIDE: "0.4.0-alpha.0"
+      PSIONIC_V05_VERSION_OVERRIDE: "0.5.0-alpha.0",
+      PSIONIC_V04_VERSION_OVERRIDE: "0.5.0-alpha.0"
     },
     setupFiles: ["./tests/setup-registry-guard.ts"],
     include: ["tests/v04-*.test.ts"],

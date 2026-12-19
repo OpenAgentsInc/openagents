@@ -299,9 +299,9 @@ describe("@openagentsinc/trace-seller v0.4+ plugin & embedded Spark wallet", () 
       const mockFetch: typeof globalThis.fetch = async (input, init) => {
         const url = new URL(typeof input === "string" ? input : input.toString())
         const verHeader = new Headers(init?.headers).get("x-psionic-code-version") ?? ""
-        if (verHeader.startsWith("0.3.")) {
+        if (verHeader.startsWith("0.3.") || verHeader.startsWith("0.4.")) {
           return new Response(
-            JSON.stringify({ error: "psionic_v04_required", message: "Requires >= 0.4.0" }),
+            JSON.stringify({ error: "psionic_v05_required", message: "Requires >= 0.5.0" }),
             { status: 403 }
           )
         }
@@ -411,7 +411,7 @@ describe("@openagentsinc/trace-seller v0.4+ plugin & embedded Spark wallet", () 
       const brokerLayer = makeDataBrokerHttpClientLayer({
         getBaseUrl: () => "https://broker.test",
         getAuthToken: () => "oa_live_testtoken1234567890",
-        psionicVersion: "0.4.0-alpha.0",
+        psionicVersion: "0.5.0-alpha.0",
         fetchImpl: mockFetch
       })
       const fullLayer = Layer.provide(
@@ -425,20 +425,22 @@ describe("@openagentsinc/trace-seller v0.4+ plugin & embedded Spark wallet", () 
       const ctx = await Effect.runPromise(Layer.build(fullLayer).pipe(Effect.scoped))
       const orchestrator = Context.get(ctx, TraceSellerOrchestrator)
 
-      // 1. Rejects v0.3 enablement!
-      await expect(
-        Effect.runPromise(
-          orchestrator.enable({
-            psionicVersion: "0.3.0-rc.6",
-            acceptTermsVersion: TRACE_PURCHASE_TERMS_VERSION
-          })
-        )
-      ).rejects.toThrow(/requires Psionic Code >= 0\.4\.0/)
+      // 1. Rejects v0.3 and v0.4 enablement!
+      for (const gatedVer of ["0.3.0-rc.6", "0.4.0-rc.1"]) {
+        await expect(
+          Effect.runPromise(
+            orchestrator.enable({
+              psionicVersion: gatedVer,
+              acceptTermsVersion: TRACE_PURCHASE_TERMS_VERSION
+            })
+          )
+        ).rejects.toThrow(/requires Psionic Code >= 0\.5\.0/)
+      }
 
-      // 2. Succeeds on 0.4.0-alpha.0 and persists 0o600 wallet-seed.enc + config.json
+      // 2. Succeeds on 0.5.0-alpha.0 and persists 0o600 wallet-seed.enc + config.json
       const enabledCfg = await Effect.runPromise(
         orchestrator.enable({
-          psionicVersion: "0.4.0-alpha.0",
+          psionicVersion: "0.5.0-alpha.0",
           acceptTermsVersion: TRACE_PURCHASE_TERMS_VERSION,
           defaultVisibility: "public",
           defaultAttribution: "npub",
