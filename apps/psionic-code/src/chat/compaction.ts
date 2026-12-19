@@ -24,6 +24,7 @@ import {
   type DecisionAuditStore,
   type DecisionGateSettings
 } from "./decisionGate.ts"
+import { CONTEXT_NOTES_OPEN_TAG, replaceContextNotesBlocks } from "./contextNotes.ts"
 import {
   BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS,
   ChatTurnEvent,
@@ -534,8 +535,13 @@ function truncateHeadTail(text: string, maxChars: number): string {
 }
 
 function stripReasoningFromMessage(msg: ChatMessage): ChatMessage {
-  if (!msg.reasoningContent) return msg
-  const { reasoningContent: _dropped, ...rest } = msg
+  if (!msg.reasoningContent && !msg.reasoningEncryptedContent) return msg
+  const {
+    reasoningContent: _dropped,
+    reasoningEncryptedContent: _droppedEnc,
+    reasoningItemId: _droppedId,
+    ...rest
+  } = msg
   return rest
 }
 
@@ -660,43 +666,91 @@ export function compactForOverflowRecovery(
   const tailGroup = groups.length > 0 ? groups[groups.length - 1]! : []
   const headGroups = groups.length > 1 ? groups.slice(0, -1) : []
 
-  // Build concise digest of all older rounds (user asks + tool calls + outcomes)
+  // Build concise digest of all older rounds (user asks + executed commands + tool outcomes)
   const digestLines: Array<string> = []
   const activeAsk = (options.userPrompt ?? "").trim()
   if (activeAsk.length > 0) {
     digestLines.push(`Active user request: ${truncateHeadTail(activeAsk, maxUserChars)}`)
   }
+  const commandsRunLedger: Array<string> = []
   const toolHistory: Array<string> = []
   for (const grp of headGroups) {
-    for (const msg of grp) {
-      if (msg.role === "user") {
-        const clean = msg.content.replace(/\s+/g, " ").trim()
-        if (clean.length > 0 && clean !== activeAsk && !clean.startsWith("<compacted_context>")) {
-          digestLines.push(`- [user] ${clean.slice(0, 160)}`)
-        }
-      } else if (msg.role === "assistant") {
-        if (msg.toolCalls && msg.toolCalls.length > 0) {
-          for (const call of msg.toolCalls) {
-            toolHistory.push(`${call.name}(${call.arguments.replace(/\s+/g, " ").slice(0, 90)})`)
+    const head = grp[0]
+    if (head && head.role === "assistant" && head.toolCalls && head.toolCalls.length > 0) {
+      const toolOutById = new Map<string, ChatMessage>()
+      for (const m of grp.slice(1)) {
+        if (m.role === "tool" && m.toolCallId) toolOutById.set(m.toolCallId, m)
+      }
+      for (const call of head.toolCalls) {
+        const out = toolOutById.get(call.id)?.content ?? ""
+        if (call.name === "bash") {
+          const parsedArgs = safeParseJsonObject(call.arguments)
+          const cmd = pickStringArg(parsedArgs, "command").replace(/\s+/g, " ").slice(0, 72)
+          if (cmd.length > 0) {
+            const { exitTag, oneLine } = summarizeBashResultOneLine(out)
+            commandsRunLedger.push(
+              oneLine.length > 0 ? `\`${cmd}\` -> ${exitTag}: ${oneLine}` : `\`${cmd}\` -> ${exitTag}`
+            )
+            continue
           }
-        } else if (msg.content.trim().length > 0) {
-          digestLines.push(`- [assistant] ${msg.content.replace(/\s+/g, " ").trim().slice(0, 160)}`)
         }
-      } else if (msg.role === "tool") {
         const firstLine =
-          msg.content
+          out
             .split(/\r?\n/)
             .map((l) => l.trim())
             .find((l) => l.length > 0) ?? ""
-        if (firstLine.length > 0) {
-          toolHistory.push(`-> ${msg.toolName ?? "tool"}: ${firstLine.slice(0, 100)}`)
+        toolHistory.push(
+          firstLine.length > 0
+            ? `${call.name}(${call.arguments.replace(/\s+/g, " ").slice(0, 80)}) -> ${firstLine.slice(0, 90)}`
+            : `${call.name}(${call.arguments.replace(/\s+/g, " ").slice(0, 80)})`
+        )
+      }
+      continue
+    }
+    for (const msg of grp) {
+      if (msg.content.includes(MID_TURN_LEDGER_OPEN_TAG) || msg.content.includes("<compacted_context>")) {
+        let inCmds = false
+        for (const rawLine of msg.content.split(/\r?\n/)) {
+          const line = rawLine.trim()
+          if (line.startsWith("Commands run:")) {
+            inCmds = true
+            continue
+          }
+          if (inCmds && line.startsWith("- ")) {
+            commandsRunLedger.push(line.slice(2).trim())
+            continue
+          }
+          if (inCmds && !line.startsWith("- ") && line.length > 0) {
+            inCmds = false
+          }
         }
       }
+      if (msg.role === "user") {
+        const clean = msg.content.replace(/\s+/g, " ").trim()
+        if (
+          clean.length > 0 &&
+          clean !== activeAsk &&
+          !clean.startsWith("<compacted_context>") &&
+          !clean.startsWith(CONTEXT_NOTES_OPEN_TAG)
+        ) {
+          digestLines.push(`- [user] ${clean.slice(0, 160)}`)
+        }
+      } else if (msg.role === "assistant" && msg.content.trim().length > 0) {
+        digestLines.push(`- [assistant] ${msg.content.replace(/\s+/g, " ").trim().slice(0, 160)}`)
+      }
+    }
+  }
+  if (commandsRunLedger.length > 0) {
+    digestLines.push(
+      "Commands run (already executed in this workspace — use recorded results instead of re-running identical commands):"
+    )
+    for (const item of commandsRunLedger.slice(-12)) {
+      digestLines.push(`- ${item}`)
     }
   }
   if (toolHistory.length > 0) {
     digestLines.push("Earlier tool steps:")
-    for (const item of toolHistory.slice(-14)) {
+    for (const item of toolHistory.slice(-10)) {
       digestLines.push(`- ${item}`)
     }
   }
@@ -747,7 +801,19 @@ export function compactForOverflowRecovery(
       content: `<compacted_context>\nContext compacted after server max_ctx/context limit (attempt ${attempt}). Continue seamlessly from the latest state below:\n${digestBody}\n</compacted_context>`
     })
   }
-  // Preserve compaction-immune `<invoked_skills>` blocks from older rounds (bounded on retries, dropped on attempt >= 3).
+  // Preserve compaction-immune `<context_notes>` and `<invoked_skills>` blocks from older rounds.
+  const preservedContextNotes = [...headGroups]
+    .flat()
+    .reverse()
+    .find((m) => m.role !== "tool" && m.content.includes(CONTEXT_NOTES_OPEN_TAG))
+  if (preservedContextNotes) {
+    const notesCap = attempt >= 3 ? 1_200 : attempt === 2 ? 4_000 : 16_384
+    const cleanNotes = stripReasoningFromMessage(preservedContextNotes)
+    candidateMessages.push({
+      role: "user",
+      content: truncateHeadTail(cleanNotes.content, notesCap)
+    })
+  }
   if (maxSkillChars > 0) {
     for (const grp of headGroups) {
       for (const msg of grp) {
@@ -929,6 +995,7 @@ function alignSplitIndexToApiRound(history: ReadonlyArray<ChatMessage>, splitIdx
 
 export function isCompactionImmuneMessage(msg: ChatMessage): boolean {
   return (
+    msg.content.includes(CONTEXT_NOTES_OPEN_TAG) ||
     msg.content.includes("<compaction_immune_gotchas>") ||
     msg.content.includes("<invoked_skills>") ||
     msg.content.includes("<verified_memory>") ||
@@ -1190,6 +1257,56 @@ export function compactConversationWithDecision(
     const verbatimCount = chunks.filter((c) => c.action === "keep_verbatim").length
     const summary = `Meta-attention compaction (${fallback ? "heuristic" : "Decision-8B"}): kept ${verbatimCount} verbatim, condensed ${condensedLines.length}, omitted ${omittedCount}.`
     const afterTokens = estimateHistoryTokens(compactedMessages)
+    const savedTokens = beforeTokens - afterTokens
+    const minRequiredSavings = Math.min(
+      Math.floor(0.5 * beforeTokens),
+      Math.max(2_000, Math.floor(0.15 * beforeTokens))
+    )
+    if (savedTokens < minRequiredSavings && hasTrimmableHistoricalToolOutputs(history)) {
+      const targetWindow = resolveModelContextWindowTokens(endpoint)
+      const shakeTarget = Math.min(
+        Math.floor(0.45 * targetWindow),
+        Math.max(256, Math.floor(0.55 * beforeTokens))
+      )
+      const shaken = planProgressiveShakeCompaction(history, {
+        targetTokens: shakeTarget,
+        keepRecentRounds: Math.max(1, keepRecentCount),
+        protectActiveUserPrompt: true,
+        activeUserPrompt: options.focus
+      })
+      if (shaken.compacted && shaken.compactedMessages.length > 0) {
+        const shakenAfterTokens = estimateHistoryTokens(shaken.compactedMessages)
+        if (shakenAfterTokens < afterTokens) {
+          const shakeSummary = `Deterministic shake compaction (meta-attention saved ${savedTokens} tok < 15% floor): ${beforeTokens} → ${shakenAfterTokens} tok (stage ${shaken.stageReached}).`
+          const receipt: DecisionAuditReceipt = {
+            id: `dec_${crypto.randomBytes(4).toString("hex")}`,
+            kind: "compaction",
+            model: `${usedDecisionModel}+shake`,
+            layout: "state_sees_no_questions",
+            latencyMs,
+            fallback,
+            verdict: `shake_fallthrough:stage=${shaken.stageReached},archived=${shaken.archivedToolOutputs},stubbed=${shaken.stubbedToolOutputs}`,
+            probabilities: Object.fromEntries(
+              chunks.slice(0, 16).map((c) => [`chunk_${c.index}`, c.score])
+            ),
+            timestamp: new Date().toISOString()
+          }
+          options.store?.record(receipt)
+          return {
+            compactedMessages: shaken.compactedMessages,
+            summary: shakeSummary,
+            beforeMessages,
+            afterMessages: shaken.compactedMessages.length,
+            beforeTokens,
+            afterTokens: shakenAfterTokens,
+            usedModel: !fallback,
+            chunks,
+            fallback,
+            receipt
+          }
+        }
+      }
+    }
     const receipt: DecisionAuditReceipt = {
       id: `dec_${crypto.randomBytes(4).toString("hex")}`,
       kind: "compaction",
@@ -1492,6 +1609,7 @@ const MID_TURN_SYNTHETIC_WRAPPER_TAGS = [
 
 const MID_TURN_SYNTHETIC_USER_PREFIXES = [
   "Earlier rounds compacted into the ledger above.",
+  CONTEXT_NOTES_OPEN_TAG,
   "<post_compaction_restoration",
   "<compacted_context",
   "<conversation-checkpoint",
@@ -1641,8 +1759,49 @@ export function compactMidTurnMessages(
     readonly editCountsByFile?: Readonly<Record<string, number>> | undefined
     readonly reportedBeforeTokens?: number | undefined
     readonly activeUserPrompt?: string | undefined
+    readonly budgetTokens?: number | undefined
+    readonly targetTokens?: number | undefined
+    readonly contextNotesBlock?: string | undefined
+    readonly activeWorktree?: string | undefined
   } = {}
 ): MidTurnCompactionResult {
+  if (
+    options.targetTokens !== undefined ||
+    options.budgetTokens !== undefined ||
+    (options.contextNotesBlock !== undefined && options.contextNotesBlock.trim().length > 0)
+  ) {
+    const shaken = planProgressiveShakeCompaction(turnMessages, {
+      targetTokens:
+        options.targetTokens ??
+        (options.budgetTokens !== undefined
+          ? Math.floor(0.45 * options.budgetTokens)
+          : undefined),
+      budgetTokens: options.budgetTokens,
+      keepRecentRounds: options.keepRecentRounds,
+      protectActiveUserPrompt: true,
+      activeUserPrompt: options.activeUserPrompt,
+      contextNotesBlock: options.contextNotesBlock,
+      editCountsByFile: options.editCountsByFile,
+      activeWorktree: options.activeWorktree,
+      reportedBeforeTokens: options.reportedBeforeTokens
+    })
+    return {
+      compacted: shaken.compacted,
+      ...(shaken.reason !== undefined ? { reason: shaken.reason === "already_within_target" ? "no_reduction" : shaken.reason } : {}),
+      compactedMessages: shaken.compactedMessages,
+      ledger: shaken.ledger,
+      beforeMessages: shaken.beforeMessages,
+      afterMessages: shaken.afterMessages,
+      beforeTokens: shaken.beforeTokens,
+      afterTokens: shaken.afterTokens,
+      archivedRounds: shaken.archivedRounds,
+      archivedToolOutputs: shaken.archivedToolOutputs,
+      keptRecentRounds: shaken.keptRecentRounds,
+      filesRead: shaken.filesRead,
+      filesEdited: shaken.filesEdited,
+      spillLogRefs: shaken.spillLogRefs
+    }
+  }
   const systemMsg = turnMessages[0]
   if (!systemMsg || systemMsg.role !== "system") {
     const tokens = estimateTurnPromptTokensConservative(turnMessages)
@@ -2032,6 +2191,36 @@ export function compactMidTurnMessages(
     }
   }
 
+  // Enforce >= 15% savings floor when trimmable historical tool outputs remain in kept rounds
+  const savedDirect = beforeTokens - afterTokens
+  if (savedDirect < Math.floor(0.15 * beforeTokens) && hasTrimmableHistoricalToolOutputs(nonSystem)) {
+    const shakenFallback = planProgressiveShakeCompaction(turnMessages, {
+      targetTokens: Math.floor(0.55 * beforeTokens),
+      keepRecentRounds,
+      protectActiveUserPrompt: true,
+      activeUserPrompt: options.activeUserPrompt,
+      editCountsByFile: options.editCountsByFile,
+      reportedBeforeTokens: options.reportedBeforeTokens
+    })
+    if (shakenFallback.compacted && shakenFallback.afterTokens < afterTokens) {
+      return {
+        compacted: true,
+        compactedMessages: shakenFallback.compactedMessages,
+        ledger: shakenFallback.ledger,
+        beforeMessages: shakenFallback.beforeMessages,
+        afterMessages: shakenFallback.afterMessages,
+        beforeTokens: shakenFallback.beforeTokens,
+        afterTokens: shakenFallback.afterTokens,
+        archivedRounds: shakenFallback.archivedRounds,
+        archivedToolOutputs: shakenFallback.archivedToolOutputs,
+        keptRecentRounds: shakenFallback.keptRecentRounds,
+        filesRead: shakenFallback.filesRead,
+        filesEdited: shakenFallback.filesEdited,
+        spillLogRefs: shakenFallback.spillLogRefs
+      }
+    }
+  }
+
   return {
     compacted: true,
     compactedMessages: repairedNonSystem,
@@ -2046,6 +2235,1084 @@ export function compactMidTurnMessages(
     filesRead: filesReadList,
     filesEdited: filesEditedList,
     spillLogRefs: spillLogRefsList
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Deterministic Progressive `shake` Compaction (`OMP-02` / `#14885`)
+// ---------------------------------------------------------------------------
+
+export const SHAKE_DEFAULT_TARGET_BUDGET_RATIO = 0.45
+export const SHAKE_MIN_COMPRESSION_RATIO = 0.25
+const SHAKE_STUB_MIN_TOOL_CHARS = 320
+
+export interface ProgressiveShakeOptions {
+  readonly targetTokens?: number | undefined
+  readonly budgetTokens?: number | undefined
+  readonly keepRecentRounds?: number | undefined
+  readonly protectActiveUserPrompt?: boolean | undefined
+  readonly activeUserPrompt?: string | undefined
+  readonly contextNotesBlock?: string | undefined
+  readonly editCountsByFile?: Readonly<Record<string, number>> | undefined
+  readonly activeWorktree?: string | undefined
+  readonly reportedBeforeTokens?: number | undefined
+  readonly minCompressionRatio?: number | undefined
+  /** When true, attempts in-place Stage 1 (reasoning strip) & Stage 2 (tool stub) before folding rounds. */
+  readonly preferInPlaceStages?: boolean | undefined
+}
+
+export interface ProgressiveShakeResult {
+  readonly compacted: boolean
+  readonly stageReached: 0 | 1 | 2 | 3 | 4
+  readonly reason?: "insufficient_rounds" | "no_reduction" | "already_within_target" | "missing_system" | undefined
+  readonly compactedMessages: ReadonlyArray<ChatMessage>
+  readonly ledger: string
+  readonly beforeMessages: number
+  readonly afterMessages: number
+  readonly beforeTokens: number
+  readonly afterTokens: number
+  readonly savedTokens: number
+  readonly targetTokens: number
+  readonly archivedRounds: number
+  readonly archivedToolOutputs: number
+  readonly stubbedToolOutputs: number
+  readonly strippedReasoningCount: number
+  readonly keptRecentRounds: number
+  readonly filesRead: ReadonlyArray<string>
+  readonly filesEdited: ReadonlyArray<string>
+  readonly commandsRun: ReadonlyArray<string>
+  readonly openErrors: ReadonlyArray<string>
+  readonly spillLogRefs: ReadonlyArray<string>
+}
+
+export function hasTrimmableHistoricalToolOutputs(
+  messages: ReadonlyArray<ChatMessage>
+): boolean {
+  const nonSystem =
+    messages.length > 0 && messages[0]?.role === "system" ? messages.slice(1) : messages
+  const groups = groupAtomicMessages(nonSystem)
+  if (groups.length <= 1) return false
+  let historicalToolChars = 0
+  for (let i = 0; i < groups.length - 1; i += 1) {
+    for (const msg of groups[i]!) {
+      if (msg.role !== "tool") continue
+      const trimmed = msg.content.trim()
+      if (
+        trimmed.startsWith("<microcompacted_output") ||
+        trimmed.startsWith("[shaken tool output:")
+      ) {
+        continue
+      }
+      if (trimmed.length > SHAKE_STUB_MIN_TOOL_CHARS) return true
+      historicalToolChars += trimmed.length
+      if (historicalToolChars >= 800) return true
+    }
+  }
+  return false
+}
+
+function splitToolPreservedXmlTail(content: string): {
+  readonly baseContent: string
+  readonly preservedSuffix: string
+} {
+  let cutIdx = content.length
+  for (const marker of [
+    "\n\n<nested_workspace_instructions ",
+    "\n\n<nested_gotchas ",
+    "\n\n<skill name="
+  ]) {
+    const idx = content.indexOf(marker)
+    if (idx >= 0 && idx < cutIdx) cutIdx = idx
+  }
+  return cutIdx >= content.length
+    ? { baseContent: content, preservedSuffix: "" }
+    : { baseContent: content.slice(0, cutIdx), preservedSuffix: content.slice(cutIdx) }
+}
+
+function formatShakenToolStub(
+  call: { readonly name: string; readonly arguments: string } | undefined,
+  toolMsg: ChatMessage
+): string {
+  const { baseContent, preservedSuffix } = splitToolPreservedXmlTail(toolMsg.content)
+  const trimmed = baseContent.trim()
+  if (
+    trimmed.length <= SHAKE_STUB_MIN_TOOL_CHARS ||
+    trimmed.startsWith("<microcompacted_output") ||
+    trimmed.startsWith("[shaken tool output:")
+  ) {
+    return toolMsg.content
+  }
+  const toolName = toolMsg.toolName ?? call?.name ?? "tool"
+  const parsedArgs = call ? safeParseJsonObject(call.arguments) : {}
+  const target =
+    pickStringArg(parsedArgs, "filePath", "path", "file_path", "command", "pattern", "query")
+      .replace(/\s+/g, " ")
+      .slice(0, 72)
+  const spillRefs = extractSpillLogReferences(baseContent)
+  const spillTag = spillRefs[0] ? ` · full: ${spillRefs[0]}` : ""
+  let statusAndDetail: string
+  if (toolName === "bash") {
+    const { exitTag, oneLine } = summarizeBashResultOneLine(baseContent)
+    statusAndDetail = oneLine.length > 0 ? `${exitTag} · ${oneLine}` : exitTag
+  } else {
+    const failed = looksLikeToolFailure(baseContent)
+    const lineCount = baseContent.split(/\r?\n/).length
+    if (failed) {
+      const errLine =
+        baseContent
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .find((l) => l.length > 0) ?? "error"
+      statusAndDetail = `error · ${errLine.slice(0, 96)}`
+    } else {
+      const range = toolName === "read" ? extractReadLineRange(parsedArgs, baseContent) : ""
+      statusAndDetail =
+        range && range !== "full" ? `ok · lines ${range}` : `ok · ${lineCount} lines`
+    }
+  }
+  const stub = `[shaken tool output: ${toolName}${target.length > 0 ? ` ${target}` : ""} · ${statusAndDetail}${spillTag}]`
+  return preservedSuffix.length > 0 ? `${stub}${preservedSuffix}` : stub
+}
+
+function stubAtomicGroupTools(group: ReadonlyArray<ChatMessage>): {
+  readonly messages: ReadonlyArray<ChatMessage>
+  readonly stubbedCount: number
+} {
+  const head = group[0]
+  if (!head || head.role !== "assistant" || !head.toolCalls || head.toolCalls.length === 0) {
+    return { messages: group, stubbedCount: 0 }
+  }
+  const callById = new Map<string, { readonly name: string; readonly arguments: string }>()
+  for (const tc of head.toolCalls) {
+    callById.set(tc.id, tc)
+  }
+  let stubbedCount = 0
+  const next: Array<ChatMessage> = [stripReasoningFromMessage(head)]
+  for (const m of group.slice(1)) {
+    if (m.role !== "tool") {
+      next.push(m)
+      continue
+    }
+    const call = m.toolCallId ? callById.get(m.toolCallId) : undefined
+    const stubbed = formatShakenToolStub(call, m)
+    if (stubbed.length < m.content.length) {
+      stubbedCount += 1
+      next.push({ ...m, content: stubbed })
+    } else {
+      next.push(m)
+    }
+  }
+  return { messages: next, stubbedCount }
+}
+
+/**
+ * Score-free, deterministic multi-stage `shake` compaction (`OMP-02` / `#14885`).
+ *
+ * Progressively trims stale tool payloads down to `targetTokens` (`<= 0.45 * budgetTokens` by
+ * default, with a `>= 25%` minimum compression floor whenever trimmable historical tool outputs
+ * exist) across 4 deterministic stages:
+ *   1. Strip `reasoningContent` on archived rounds.
+ *   2. Stub oversized historical tool results (`read`, `bash`, `grep`) outside `keepRecentRounds`.
+ *   3. Fold older/prior-turn rounds into a deterministic Action Ledger (`filesRead`, `filesEdited`,
+ *      `commandsRun`, `activeWorktree`, `openErrors`, `spillLogRefs`), stepping `keepRecentRounds`
+ *      down (`N -> 4 -> 2 -> 1`) if recent rounds still exceed `targetTokens`.
+ *   4. Stub oversized tool payloads inside earlier kept rounds (and bound extreme final-round
+ *      outputs) if `recentMessages` alone exceed `targetTokens`.
+ *
+ * Hard invariant: the active turn's verbatim `user_prompt`, mid-turn steering messages, and
+ * `<context_notes>` are compaction-immune and pinned immediately before the live recent rounds.
+ */
+export function planProgressiveShakeCompaction(
+  messages: ReadonlyArray<ChatMessage>,
+  options: ProgressiveShakeOptions = {}
+): ProgressiveShakeResult {
+  const hasSystem = messages.length > 0 && messages[0]?.role === "system"
+  const systemMsg = hasSystem ? messages[0] : undefined
+  const nonSystem = hasSystem ? messages.slice(1) : messages
+
+  const measureTokens = (candidateNonSystem: ReadonlyArray<ChatMessage>): number =>
+    systemMsg
+      ? estimateTurnPromptTokensConservative([systemMsg, ...candidateNonSystem])
+      : estimateTurnPromptTokensConservative(candidateNonSystem)
+
+  const rawMeasuredBefore = measureTokens(nonSystem)
+  const beforeTokens =
+    options.reportedBeforeTokens !== undefined &&
+    Number.isFinite(options.reportedBeforeTokens) &&
+    options.reportedBeforeTokens > 0
+      ? Math.max(Math.floor(options.reportedBeforeTokens), rawMeasuredBefore)
+      : rawMeasuredBefore
+  // Scale factor if provider reported higher tokenizer density than `chars / 3.5`
+  const tokenScale =
+    rawMeasuredBefore > 0 && beforeTokens > rawMeasuredBefore
+      ? beforeTokens / rawMeasuredBefore
+      : 1
+  const scaledTokens = (candidateNonSystem: ReadonlyArray<ChatMessage>): number =>
+    Math.ceil(measureTokens(candidateNonSystem) * tokenScale)
+
+  const baseTarget =
+    options.targetTokens !== undefined && Number.isFinite(options.targetTokens) && options.targetTokens > 0
+      ? Math.max(128, Math.floor(options.targetTokens))
+      : options.budgetTokens !== undefined && Number.isFinite(options.budgetTokens) && options.budgetTokens > 0
+        ? Math.max(128, Math.floor(options.budgetTokens * SHAKE_DEFAULT_TARGET_BUDGET_RATIO))
+        : Math.max(128, Math.floor(beforeTokens * SHAKE_DEFAULT_TARGET_BUDGET_RATIO))
+
+  const hasTrimmable = hasTrimmableHistoricalToolOutputs(nonSystem)
+  const minRatio = Math.max(0, Math.min(0.8, options.minCompressionRatio ?? SHAKE_MIN_COMPRESSION_RATIO))
+  const compressionFloorTarget = hasTrimmable
+    ? Math.max(128, Math.floor(beforeTokens * (1 - minRatio)))
+    : beforeTokens
+  const effectiveTargetTokens = Math.min(baseTarget, compressionFloorTarget)
+
+  if (nonSystem.length === 0) {
+    return {
+      compacted: false,
+      stageReached: 0,
+      reason: "insufficient_rounds",
+      compactedMessages: [],
+      ledger: "",
+      beforeMessages: messages.length,
+      afterMessages: messages.length,
+      beforeTokens,
+      afterTokens: beforeTokens,
+      savedTokens: 0,
+      targetTokens: effectiveTargetTokens,
+      archivedRounds: 0,
+      archivedToolOutputs: 0,
+      stubbedToolOutputs: 0,
+      strippedReasoningCount: 0,
+      keptRecentRounds: 0,
+      filesRead: [],
+      filesEdited: [],
+      commandsRun: [],
+      openErrors: [],
+      spillLogRefs: []
+    }
+  }
+
+  const groups = groupAtomicMessages(nonSystem)
+  const toolRoundIndices: Array<number> = []
+  const allUserGroupIndices: Array<number> = []
+  const realUserGroupIndices: Array<number> = []
+  let existingContextNotesBlock: string | undefined =
+    options.contextNotesBlock && options.contextNotesBlock.trim().length > 0
+      ? options.contextNotesBlock.trim()
+      : undefined
+
+  for (let i = 0; i < groups.length; i += 1) {
+    const group = groups[i]!
+    const first = group[0]
+    if (!first) continue
+    if (first.role !== "tool" && first.content.includes(CONTEXT_NOTES_OPEN_TAG)) {
+      if (!existingContextNotesBlock) {
+        const start = first.content.indexOf(CONTEXT_NOTES_OPEN_TAG)
+        const end = first.content.indexOf("</context_notes>", start)
+        if (start >= 0 && end > start) {
+          existingContextNotesBlock = first.content.slice(start, end + "</context_notes>".length)
+        }
+      }
+    }
+    if (first.role === "assistant" && first.toolCalls && first.toolCalls.length > 0) {
+      toolRoundIndices.push(i)
+    } else if (group.length === 1 && first.role === "user") {
+      allUserGroupIndices.push(i)
+      if (!isSyntheticMidTurnUserMessage(first)) {
+        realUserGroupIndices.push(i)
+      }
+    }
+  }
+
+  const requestedKeepRecent = Math.max(
+    1,
+    Math.floor(options.keepRecentRounds ?? MID_TURN_COMPACT_KEEP_RECENT_ROUNDS)
+  )
+  const trimmedActivePrompt = (options.activeUserPrompt ?? "").trim()
+  const protectActivePrompt = options.protectActiveUserPrompt !== false
+
+  if (allUserGroupIndices.length === 0 && trimmedActivePrompt.length === 0 && groups.length <= 1) {
+    return {
+      compacted: false,
+      stageReached: 0,
+      reason: "insufficient_rounds",
+      compactedMessages: repairToolPairInvariants(nonSystem),
+      ledger: "",
+      beforeMessages: messages.length,
+      afterMessages: messages.length,
+      beforeTokens,
+      afterTokens: beforeTokens,
+      savedTokens: 0,
+      targetTokens: effectiveTargetTokens,
+      archivedRounds: 0,
+      archivedToolOutputs: 0,
+      stubbedToolOutputs: 0,
+      strippedReasoningCount: 0,
+      keptRecentRounds: toolRoundIndices.length,
+      filesRead: [],
+      filesEdited: [],
+      commandsRun: [],
+      openErrors: [],
+      spillLogRefs: []
+    }
+  }
+
+  // When called via mid-turn compaction without budget pressure beyond `requestedKeepRecent`
+  // and `toolRoundIndices.length <= requestedKeepRecent` while already within targetTokens:
+  if (
+    toolRoundIndices.length <= requestedKeepRecent &&
+    beforeTokens <= effectiveTargetTokens &&
+    !hasTrimmable
+  ) {
+    return {
+      compacted: false,
+      stageReached: 0,
+      reason: "insufficient_rounds",
+      compactedMessages: repairToolPairInvariants(nonSystem),
+      ledger: "",
+      beforeMessages: messages.length,
+      afterMessages: messages.length,
+      beforeTokens,
+      afterTokens: beforeTokens,
+      savedTokens: 0,
+      targetTokens: effectiveTargetTokens,
+      archivedRounds: 0,
+      archivedToolOutputs: 0,
+      stubbedToolOutputs: 0,
+      strippedReasoningCount: 0,
+      keptRecentRounds: toolRoundIndices.length,
+      filesRead: [],
+      filesEdited: [],
+      commandsRun: [],
+      openErrors: [],
+      spillLogRefs: []
+    }
+  }
+
+  // Locate the active turn's verbatim user prompt group + any subsequent steering messages
+  let activeUserGroupIdx: number | undefined
+  if (protectActivePrompt) {
+    if (trimmedActivePrompt.length > 0) {
+      for (let j = realUserGroupIndices.length - 1; j >= 0; j -= 1) {
+        const idx = realUserGroupIndices[j]!
+        const substantive = extractSubstantiveUserPromptText(groups[idx]![0]!.content)
+        if (substantive === trimmedActivePrompt || substantive.includes(trimmedActivePrompt)) {
+          activeUserGroupIdx = idx
+          break
+        }
+      }
+    }
+    if (activeUserGroupIdx === undefined && realUserGroupIndices.length > 0) {
+      activeUserGroupIdx = realUserGroupIndices[realUserGroupIndices.length - 1]!
+    } else if (activeUserGroupIdx === undefined && allUserGroupIndices.length > 0) {
+      activeUserGroupIdx = allUserGroupIndices[allUserGroupIndices.length - 1]!
+    }
+  }
+
+  // Optional Stage 1 & Stage 2 in-place pass (used by model-switch pre-trim / preferInPlaceStages)
+  let strippedReasoningCount = 0
+  for (const m of nonSystem) {
+    if (m.reasoningContent || m.reasoningEncryptedContent) strippedReasoningCount += 1
+  }
+
+  if (options.preferInPlaceStages === true && groups.length > 1) {
+    const inPlaceKeepCut =
+      toolRoundIndices.length > requestedKeepRecent
+        ? toolRoundIndices[toolRoundIndices.length - requestedKeepRecent]!
+        : Math.max(1, groups.length - requestedKeepRecent)
+
+    const refreshCompactedNotes = (
+      msgs: ReadonlyArray<ChatMessage>
+    ): ReadonlyArray<ChatMessage> => {
+      if (!existingContextNotesBlock) return msgs
+      if (options.contextNotesBlock && options.contextNotesBlock.trim().length > 0) {
+        const stripped = msgs
+          .map((m) =>
+            m.role !== "tool" && m.content.includes(CONTEXT_NOTES_OPEN_TAG)
+              ? { ...m, content: replaceContextNotesBlocks(m.content) }
+              : m
+          )
+          .filter(
+            (m) => m.role === "tool" || m.content.length > 0 || (m.toolCalls?.length ?? 0) > 0
+          )
+        return [...stripped, { role: "user" as const, content: existingContextNotesBlock }]
+      }
+      return msgs.some((m) => m.content.includes(CONTEXT_NOTES_OPEN_TAG))
+        ? msgs
+        : [...msgs, { role: "user" as const, content: existingContextNotesBlock }]
+    }
+
+    // Stage 1: strip reasoning on archived groups
+    const stage1Msgs: Array<ChatMessage> = []
+    for (let i = 0; i < groups.length; i += 1) {
+      const grp = groups[i]!
+      if (i < inPlaceKeepCut) {
+        for (const m of grp) stage1Msgs.push(stripReasoningFromMessage(m))
+      } else {
+        stage1Msgs.push(...grp)
+      }
+    }
+    const repairedS1 = repairToolPairInvariants(stage1Msgs)
+    const s1Tokens = scaledTokens(repairedS1)
+    if (s1Tokens <= effectiveTargetTokens && s1Tokens < beforeTokens) {
+      const withNotes = refreshCompactedNotes(repairedS1)
+      const finalS1Tokens = scaledTokens(withNotes)
+      if (finalS1Tokens <= effectiveTargetTokens) {
+        return {
+          compacted: true,
+          stageReached: 1,
+          compactedMessages: withNotes,
+          ledger: "",
+          beforeMessages: messages.length,
+          afterMessages: withNotes.length + (hasSystem ? 1 : 0),
+          beforeTokens,
+          afterTokens: finalS1Tokens,
+          savedTokens: Math.max(0, beforeTokens - finalS1Tokens),
+          targetTokens: effectiveTargetTokens,
+          archivedRounds: 0,
+          archivedToolOutputs: 0,
+          stubbedToolOutputs: 0,
+          strippedReasoningCount,
+          keptRecentRounds: Math.min(toolRoundIndices.length, requestedKeepRecent),
+          filesRead: [],
+          filesEdited: [],
+          commandsRun: [],
+          openErrors: [],
+          spillLogRefs: []
+        }
+      }
+    }
+
+    // Stage 2: stub oversized historical tool outputs in-place outside keepRecentRounds
+    let stage2Stubbed = 0
+    const stage2Msgs: Array<ChatMessage> = []
+    for (let i = 0; i < groups.length; i += 1) {
+      const grp = groups[i]!
+      if (i < inPlaceKeepCut) {
+        const res = stubAtomicGroupTools(grp)
+        stage2Stubbed += res.stubbedCount
+        stage2Msgs.push(...res.messages)
+      } else {
+        stage2Msgs.push(...grp)
+      }
+    }
+    const repairedS2 = repairToolPairInvariants(stage2Msgs)
+    const withNotesS2 = refreshCompactedNotes(repairedS2)
+    const s2Tokens = scaledTokens(withNotesS2)
+    if (stage2Stubbed > 0 && s2Tokens <= effectiveTargetTokens && s2Tokens < beforeTokens) {
+      return {
+        compacted: true,
+        stageReached: 2,
+        compactedMessages: withNotesS2,
+        ledger: "",
+        beforeMessages: messages.length,
+        afterMessages: withNotesS2.length + (hasSystem ? 1 : 0),
+        beforeTokens,
+        afterTokens: s2Tokens,
+        savedTokens: Math.max(0, beforeTokens - s2Tokens),
+        targetTokens: effectiveTargetTokens,
+        archivedRounds: 0,
+        archivedToolOutputs: stage2Stubbed,
+        stubbedToolOutputs: stage2Stubbed,
+        strippedReasoningCount,
+        keptRecentRounds: Math.min(toolRoundIndices.length, requestedKeepRecent),
+        filesRead: [],
+        filesEdited: [],
+        commandsRun: [],
+        openErrors: [],
+        spillLogRefs: []
+      }
+    }
+  }
+
+  // Stage 3 & Stage 4: Fold older rounds into deterministic Action Ledger, stepping down
+  // `keepRecent` until `afterTokens <= effectiveTargetTokens`.
+  if (
+    toolRoundIndices.length <= requestedKeepRecent &&
+    groups.length <= requestedKeepRecent + 1 &&
+    beforeTokens <= baseTarget
+  ) {
+    return {
+      compacted: false,
+      stageReached: 0,
+      reason: "insufficient_rounds",
+      compactedMessages: repairToolPairInvariants(nonSystem),
+      ledger: "",
+      beforeMessages: messages.length,
+      afterMessages: messages.length,
+      beforeTokens,
+      afterTokens: beforeTokens,
+      savedTokens: 0,
+      targetTokens: effectiveTargetTokens,
+      archivedRounds: 0,
+      archivedToolOutputs: 0,
+      stubbedToolOutputs: 0,
+      strippedReasoningCount: 0,
+      keptRecentRounds: toolRoundIndices.length,
+      filesRead: [],
+      filesEdited: [],
+      commandsRun: [],
+      openErrors: [],
+      spillLogRefs: []
+    }
+  }
+
+  const candidateKeepCounts: Array<number> = []
+  const pushUniqueKeep = (k: number): void => {
+    const clamped = Math.max(0, Math.floor(k))
+    if (!candidateKeepCounts.includes(clamped)) candidateKeepCounts.push(clamped)
+  }
+  if (toolRoundIndices.length > 0) {
+    const maxFoldableKeep =
+      toolRoundIndices.length > requestedKeepRecent
+        ? requestedKeepRecent
+        : Math.max(1, toolRoundIndices.length - 1)
+    pushUniqueKeep(maxFoldableKeep)
+    for (const step of [4, 3, 2, 1]) {
+      if (step < maxFoldableKeep) pushUniqueKeep(step)
+    }
+  } else {
+    pushUniqueKeep(1)
+  }
+  pushUniqueKeep(0)
+
+  interface BuiltFoldCandidate {
+    readonly stageReached: 3 | 4
+    readonly compactedMessages: ReadonlyArray<ChatMessage>
+    readonly ledger: string
+    readonly afterTokens: number
+    readonly archivedRounds: number
+    readonly archivedToolOutputs: number
+    readonly stubbedToolOutputs: number
+    readonly keptRecentRounds: number
+    readonly filesRead: ReadonlyArray<string>
+    readonly filesEdited: ReadonlyArray<string>
+    readonly commandsRun: ReadonlyArray<string>
+    readonly openErrors: ReadonlyArray<string>
+    readonly spillLogRefs: ReadonlyArray<string>
+  }
+
+  const buildFoldAtKeepCount = (
+    keepCount: number,
+    stubKeptMode: "none" | "older_kept" | "all_kept"
+  ): BuiltFoldCandidate => {
+    let cutGroupIdx: number
+    if (toolRoundIndices.length > 0) {
+      if (keepCount <= 0) {
+        cutGroupIdx = groups.length
+      } else if (keepCount >= toolRoundIndices.length) {
+        cutGroupIdx = Math.min(groups.length - 1, toolRoundIndices[0]!)
+      } else {
+        cutGroupIdx = toolRoundIndices[toolRoundIndices.length - keepCount]!
+      }
+    } else {
+      cutGroupIdx = Math.max(1, groups.length - Math.max(1, keepCount))
+    }
+
+    // In multi-turn transcripts under token pressure (`stubKeptMode !== "none"` or `keepCount < requestedKeepRecent`),
+    // never let `recentGroups` reach backwards across `activeUserGroupIdx` into obsolete Turn 1..N-1 rounds!
+    if (
+      activeUserGroupIdx !== undefined &&
+      activeUserGroupIdx > 0 &&
+      cutGroupIdx < activeUserGroupIdx &&
+      (keepCount < requestedKeepRecent || stubKeptMode !== "none")
+    ) {
+      cutGroupIdx = activeUserGroupIdx
+    }
+
+    const rawRecentGroups = groups.slice(cutGroupIdx)
+    let stubbedInKept = 0
+    const processedRecentGroups: Array<ReadonlyArray<ChatMessage>> = rawRecentGroups.map(
+      (grp, idx) => {
+        const isLastGroup = idx === rawRecentGroups.length - 1
+        if (stubKeptMode === "none") return grp
+        if (stubKeptMode === "older_kept" && isLastGroup) {
+          return grp.map(stripReasoningFromMessage)
+        }
+        const stubbed = stubAtomicGroupTools(grp)
+        stubbedInKept += stubbed.stubbedCount
+        return stubbed.messages
+      }
+    )
+    let recentMessages: Array<ChatMessage> = processedRecentGroups.flat()
+
+    // Determine pinnedUser (before ledger) AND steering messages folded before cutGroupIdx
+    let pinnedGroupIdx = -1
+    let pinnedUser: ChatMessage | undefined
+    const foldedSteeringMessages: Array<string> = []
+
+    if (activeUserGroupIdx !== undefined && activeUserGroupIdx < cutGroupIdx) {
+      pinnedGroupIdx = activeUserGroupIdx
+      pinnedUser = groups[activeUserGroupIdx]![0]!
+      for (const uIdx of realUserGroupIndices) {
+        if (uIdx > activeUserGroupIdx && uIdx < cutGroupIdx) {
+          const text = extractSubstantiveUserPromptText(groups[uIdx]![0]!.content).trim()
+          if (text.length > 0) foldedSteeringMessages.push(text)
+        }
+      }
+    } else if (activeUserGroupIdx !== undefined && activeUserGroupIdx >= cutGroupIdx) {
+      let priorAnchorIdx = -1
+      for (let j = realUserGroupIndices.length - 1; j >= 0; j -= 1) {
+        if (realUserGroupIndices[j]! < cutGroupIdx) {
+          priorAnchorIdx = realUserGroupIndices[j]!
+          break
+        }
+      }
+      if (priorAnchorIdx < 0) {
+        for (let j = allUserGroupIndices.length - 1; j >= 0; j -= 1) {
+          if (allUserGroupIndices[j]! < cutGroupIdx) {
+            priorAnchorIdx = allUserGroupIndices[j]!
+            break
+          }
+        }
+      }
+      if (priorAnchorIdx >= 0) {
+        pinnedGroupIdx = priorAnchorIdx
+        pinnedUser = groups[priorAnchorIdx]![0]!
+      }
+    } else if (protectActivePrompt && trimmedActivePrompt.length > 0) {
+      const alreadyInRecent = recentMessages.some(
+        (m) => m.role === "user" && m.content.includes(trimmedActivePrompt)
+      )
+      if (!alreadyInRecent) {
+        pinnedUser = { role: "user", content: trimmedActivePrompt }
+      }
+    }
+
+    const preservedImmuneMessages: Array<ChatMessage> = []
+    const middleGroups: Array<ReadonlyArray<ChatMessage>> = []
+    for (let i = 0; i < cutGroupIdx; i += 1) {
+      if (i === pinnedGroupIdx) continue
+      const grp = groups[i]!
+      const head = grp[0]
+      if (
+        grp.length === 1 &&
+        head &&
+        head.role !== "tool" &&
+        isCompactionImmuneMessage(head) &&
+        !head.content.includes(CONTEXT_NOTES_OPEN_TAG)
+      ) {
+        preservedImmuneMessages.push(stripReasoningFromMessage(head))
+        continue
+      }
+      middleGroups.push(grp)
+    }
+    const middleMessages = middleGroups.flat()
+
+    const filesRead = new Map<string, Set<string>>()
+    const filesEdited = new Map<string, number>()
+    const spillRefs = new Set<string>()
+    const commandsRun: Array<string> = []
+    const openErrors: Array<string> = []
+    const priorUserTurns: Array<string> = []
+    const searches: Array<string> = []
+    const proseNotes: Array<string> = []
+    let archivedToolOutputs = 0
+    let archivedRounds = 0
+
+    for (const msg of middleMessages) {
+      if (msg.content.includes(MID_TURN_LEDGER_OPEN_TAG)) {
+        mergePriorMidTurnLedger(
+          msg.content,
+          filesRead,
+          filesEdited,
+          spillRefs,
+          commandsRun,
+          priorUserTurns
+        )
+      }
+      for (const ref of extractSpillLogReferences(msg.content)) {
+        spillRefs.add(ref)
+      }
+    }
+
+    for (const group of groupAtomicMessages(middleMessages)) {
+      const head = group[0]
+      if (!head) continue
+      if (head.role === "assistant" && head.toolCalls && head.toolCalls.length > 0) {
+        archivedRounds += 1
+        const toolResultsById = new Map<string, ChatMessage>()
+        for (const m of group.slice(1)) {
+          if (m.role === "tool") {
+            archivedToolOutputs += 1
+            if (m.toolCallId) toolResultsById.set(m.toolCallId, m)
+          }
+        }
+        for (const call of head.toolCalls) {
+          const parsedArgs = safeParseJsonObject(call.arguments)
+          const toolOut = toolResultsById.get(call.id)?.content ?? ""
+          if (call.name === "read") {
+            const target = pickStringArg(parsedArgs, "filePath", "path", "file_path") || "(unknown)"
+            const range = extractReadLineRange(parsedArgs, toolOut)
+            const ranges = filesRead.get(target) ?? new Set<string>()
+            ranges.add(range)
+            filesRead.set(target, ranges)
+          } else if (call.name === "read_image") {
+            const target = pickStringArg(parsedArgs, "path", "filePath", "file_path") || "(image)"
+            const ranges = filesRead.get(target) ?? new Set<string>()
+            ranges.add("image")
+            filesRead.set(target, ranges)
+          } else if (
+            tbenchUiCapabilities.formatVisualToolLedgerAction(
+              call.name,
+              pickStringArg(parsedArgs, "kind")
+            ) !== undefined
+          ) {
+            const actionDesc = tbenchUiCapabilities.formatVisualToolLedgerAction(
+              call.name,
+              pickStringArg(parsedArgs, "kind")
+            )!
+            const firstOut =
+              toolOut
+                .split(/\r?\n/)
+                .map((l) => l.trim())
+                .find((l) => l.length > 0) ?? ""
+            commandsRun.push(
+              firstOut.length > 0 ? `\`${actionDesc}\` -> ${firstOut.slice(0, 96)}` : `\`${actionDesc}\``
+            )
+          } else if (call.name === "write" || call.name === "edit") {
+            const target = pickStringArg(parsedArgs, "filePath", "path", "file_path")
+            if (target && !looksLikeToolFailure(toolOut)) {
+              filesEdited.set(target, (filesEdited.get(target) ?? 0) + 1)
+            } else if (target && looksLikeToolFailure(toolOut)) {
+              openErrors.push(`${call.name}(${target}): ${toolOut.split(/\r?\n/)[0]?.slice(0, 96) ?? "failed"}`)
+            }
+          } else if (call.name === "bash") {
+            const cmd = pickStringArg(parsedArgs, "command").replace(/\s+/g, " ").slice(0, 72)
+            const { exitTag, oneLine } = summarizeBashResultOneLine(toolOut)
+            const entry =
+              oneLine.length > 0 ? `\`${cmd}\` -> ${exitTag}: ${oneLine}` : `\`${cmd}\` -> ${exitTag}`
+            commandsRun.push(entry)
+            if (exitTag === "exit 0" || exitTag === "done") {
+              // Green verification command clears earlier open command errors
+              if (/\b(?:test|check|verify|tsc|vitest|pytest|cargo|build)\b/i.test(cmd)) {
+                openErrors.length = 0
+              }
+            } else {
+              openErrors.push(entry)
+            }
+          } else if (call.name === "grep" || call.name === "glob" || call.name === "list") {
+            const query = pickStringArg(parsedArgs, "pattern", "query", "path") || "."
+            const firstOutLine =
+              toolOut
+                .split(/\r?\n/)
+                .map((l) => l.trim())
+                .find((l) => l.length > 0) ?? ""
+            const matchCount = toolOut.length > 0 ? toolOut.split(/\r?\n/).filter(Boolean).length : 0
+            const summary =
+              firstOutLine.startsWith("No ") || firstOutLine.startsWith("(empty")
+                ? `${call.name}(${query.slice(0, 48)}) -> 0`
+                : `${call.name}(${query.slice(0, 48)}) -> ${matchCount} lines`
+            searches.push(summary)
+          }
+        }
+        if (head.content.trim().length >= 40 && !head.content.includes(MID_TURN_LEDGER_OPEN_TAG)) {
+          proseNotes.push(head.content.replace(/\s+/g, " ").trim().slice(0, 140))
+        }
+      } else if (head.role === "assistant") {
+        if (head.content.trim().length >= 40 && !head.content.includes(MID_TURN_LEDGER_OPEN_TAG)) {
+          proseNotes.push(head.content.replace(/\s+/g, " ").trim().slice(0, 160))
+        }
+      } else if (head.role === "user") {
+        if (!isSyntheticMidTurnUserMessage(head)) {
+          const summary = extractSubstantiveUserPromptText(head.content)
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 180)
+          if (summary.length > 0 && priorUserTurns[priorUserTurns.length - 1] !== summary) {
+            priorUserTurns.push(summary)
+          }
+        }
+      } else if (head.role === "tool") {
+        archivedToolOutputs += 1
+      }
+    }
+
+    if (options.editCountsByFile) {
+      for (const [filePath, count] of Object.entries(options.editCountsByFile)) {
+        if (filePath.trim().length > 0 && count > 0) {
+          filesEdited.set(filePath, Math.max(filesEdited.get(filePath) ?? 0, count))
+        }
+      }
+    }
+
+    const filesReadList: Array<string> = []
+    for (const [filePath, ranges] of filesRead.entries()) {
+      const rangeList = [...ranges].slice(0, 6).join(", ")
+      filesReadList.push(rangeList.length > 0 ? `${filePath} (lines ${rangeList})` : filePath)
+    }
+    const filesEditedList: Array<string> = []
+    for (const [filePath, count] of filesEdited.entries()) {
+      filesEditedList.push(`${filePath} (${count} ${count === 1 ? "edit" : "edits"})`)
+    }
+    const spillLogRefsList = [...spillRefs]
+    const keptToolRoundsCount = rawRecentGroups.filter(
+      (g) => g[0]?.role === "assistant" && (g[0]?.toolCalls?.length ?? 0) > 0
+    ).length
+
+    const ledgerLines: Array<string> = [
+      MID_TURN_LEDGER_OPEN_TAG,
+      `Archived ${archivedRounds} earlier tool round${archivedRounds === 1 ? "" : "s"} (${archivedToolOutputs} tool output${archivedToolOutputs === 1 ? "" : "s"}); pinned system prompt, active user prompt, and last ${keptToolRoundsCount} rounds.`
+    ]
+    if (options.activeWorktree && options.activeWorktree.trim().length > 0) {
+      ledgerLines.push(`Active worktree: ${options.activeWorktree.trim()}`)
+    }
+    if (priorUserTurns.length > 0) {
+      ledgerLines.push("Prior user turns:")
+      for (const item of priorUserTurns.slice(-8)) {
+        ledgerLines.push(`- ${item}`)
+      }
+    }
+    if (filesEditedList.length > 0) {
+      ledgerLines.push("Files edited/written:")
+      for (const item of filesEditedList.slice(0, 24)) {
+        ledgerLines.push(`- ${item}`)
+      }
+    }
+    if (filesReadList.length > 0) {
+      ledgerLines.push("Files read:")
+      for (const item of filesReadList.slice(0, 24)) {
+        ledgerLines.push(`- ${item}`)
+      }
+    }
+    if (commandsRun.length > 0) {
+      ledgerLines.push(
+        "Commands run (already executed in this workspace — use recorded results instead of re-running identical commands):"
+      )
+      for (const item of commandsRun.slice(-16)) {
+        ledgerLines.push(`- ${item}`)
+      }
+    }
+    if (openErrors.length > 0) {
+      ledgerLines.push("Open errors:")
+      for (const err of openErrors.slice(-6)) {
+        ledgerLines.push(`- ${err}`)
+      }
+    }
+    if (spillLogRefsList.length > 0) {
+      ledgerLines.push("Spilled output logs:")
+      for (const ref of spillLogRefsList.slice(-12)) {
+        ledgerLines.push(`- ${ref}`)
+      }
+    }
+    if (searches.length > 0) {
+      ledgerLines.push(`Searches: ${searches.slice(-8).join("; ")}`)
+    }
+    if (proseNotes.length > 0) {
+      ledgerLines.push("Key notes:")
+      for (const note of proseNotes.slice(-4)) {
+        ledgerLines.push(`- ${note}`)
+      }
+    }
+    ledgerLines.push(MID_TURN_LEDGER_CLOSE_TAG)
+
+    let ledgerText = ledgerLines.join("\n")
+    if (ledgerText.length > MID_TURN_LEDGER_MAX_CHARS) {
+      const inner = ledgerText.slice(
+        MID_TURN_LEDGER_OPEN_TAG.length,
+        ledgerText.length - MID_TURN_LEDGER_CLOSE_TAG.length
+      )
+      const clippedInner = truncateHeadTail(
+        inner,
+        MID_TURN_LEDGER_MAX_CHARS - MID_TURN_LEDGER_OPEN_TAG.length - MID_TURN_LEDGER_CLOSE_TAG.length - 4
+      )
+      ledgerText = `${MID_TURN_LEDGER_OPEN_TAG}\n${clippedInner.trim()}\n${MID_TURN_LEDGER_CLOSE_TAG}`
+    }
+
+    const continuationParts: Array<string> = [
+      "Earlier rounds compacted into the ledger above. Continue directly from the preserved state and recent rounds."
+    ]
+    if (foldedSteeringMessages.length > 0) {
+      continuationParts.push(
+        `Mid-turn user steering (verbatim):\n${foldedSteeringMessages.map((s) => `- ${s}`).join("\n")}`
+      )
+    }
+    // If an explicit fresh `options.contextNotesBlock` was passed, strip stale `<context_notes>`
+    // blocks from `recentMessages` so only the latest scratchpad is present!
+    if (options.contextNotesBlock && options.contextNotesBlock.trim().length > 0) {
+      recentMessages = recentMessages
+        .map((m) =>
+          m.role !== "tool" && m.content.includes(CONTEXT_NOTES_OPEN_TAG)
+            ? { ...m, content: replaceContextNotesBlocks(m.content) }
+            : m
+        )
+        .filter((m) => m.role === "tool" || m.content.length > 0 || (m.toolCalls?.length ?? 0) > 0)
+    }
+
+    const notesAlreadyInRecent =
+      existingContextNotesBlock !== undefined &&
+      recentMessages.some((m) => m.content.includes(CONTEXT_NOTES_OPEN_TAG))
+    if (existingContextNotesBlock && !notesAlreadyInRecent) {
+      continuationParts.push(existingContextNotesBlock)
+    }
+
+    const ledgerAssistantMsg: ChatMessage = {
+      role: "assistant",
+      content: ledgerText
+    }
+    const continuationUserMsg: ChatMessage = {
+      role: "user",
+      content: continuationParts.join("\n\n")
+    }
+
+    const sanitizedPinnedUser =
+      pinnedUser !== undefined
+        ? pinnedUser.images && pinnedUser.images.length > 0
+          ? stripImagesOutsideActiveWindow([pinnedUser], {
+              maxRecentMessages: 0,
+              maxActiveImages: 0,
+              reason: "compacted"
+            })[0]!
+          : pinnedUser
+        : undefined
+
+    const sanitizedImmune = stripImagesOutsideActiveWindow(preservedImmuneMessages, {
+      maxRecentMessages: 0,
+      maxActiveImages: 0,
+      reason: "compacted"
+    })
+
+    // Stage 4 extreme cap: if `stubKeptMode === "all_kept"` and `recentMessages` still blow `effectiveTargetTokens`,
+    // bound oversized message contents inside `recentMessages` so `afterTokens <= effectiveTargetTokens` holds strictly.
+    let stageUsed: 3 | 4 = stubKeptMode === "none" ? 3 : 4
+    const assemble = (tailMsgs: ReadonlyArray<ChatMessage>): Array<ChatMessage> => {
+      const raw: Array<ChatMessage> =
+        sanitizedPinnedUser !== undefined
+          ? [
+              sanitizedPinnedUser,
+              ledgerAssistantMsg,
+              continuationUserMsg,
+              ...sanitizedImmune,
+              ...tailMsgs
+            ]
+          : [
+              {
+                role: "user",
+                content: `${ledgerText}\n\n${continuationParts.join("\n\n")}`
+              },
+              ...sanitizedImmune,
+              ...tailMsgs
+            ]
+      return repairToolPairInvariants(raw)
+    }
+
+    let repaired = assemble(recentMessages)
+    let afterTokens = scaledTokens(repaired)
+    if (stubKeptMode === "all_kept" && afterTokens > effectiveTargetTokens && recentMessages.length > 0) {
+      stageUsed = 4
+      const excessTokens = afterTokens - effectiveTargetTokens
+      const excessChars = Math.ceil((excessTokens / tokenScale) * CONSERVATIVE_CHARS_PER_TOKEN)
+      const currentTailChars = estimateHistoryChars(recentMessages)
+      const allowedTailChars = Math.max(240, currentTailChars - excessChars - 120)
+      const perMsgCap = Math.max(160, Math.floor(allowedTailChars / Math.max(1, recentMessages.length)))
+      recentMessages = recentMessages.map((m) => {
+        const clean = stripReasoningFromMessage(m)
+        return clean.content.length > perMsgCap
+          ? { ...clean, content: truncateHeadTail(clean.content, perMsgCap) }
+          : clean
+      })
+      repaired = assemble(recentMessages)
+      afterTokens = scaledTokens(repaired)
+    }
+
+    return {
+      stageReached: stageUsed,
+      compactedMessages: repaired,
+      ledger: ledgerText,
+      afterTokens,
+      archivedRounds,
+      archivedToolOutputs,
+      stubbedToolOutputs: stubbedInKept,
+      keptRecentRounds: keptToolRoundsCount,
+      filesRead: filesReadList,
+      filesEdited: filesEditedList,
+      commandsRun,
+      openErrors,
+      spillLogRefs: spillLogRefsList
+    }
+  }
+
+  let bestCandidate: BuiltFoldCandidate | undefined
+  for (const keepCount of candidateKeepCounts) {
+    const modes: ReadonlyArray<"none" | "older_kept" | "all_kept"> =
+      keepCount >= 2 ? ["none", "older_kept", "all_kept"] : ["none", "all_kept"]
+    for (const mode of modes) {
+      const candidate = buildFoldAtKeepCount(keepCount, mode)
+      if (!bestCandidate || candidate.afterTokens < bestCandidate.afterTokens) {
+        bestCandidate = candidate
+      }
+      if (candidate.afterTokens <= effectiveTargetTokens && candidate.afterTokens < beforeTokens) {
+        return {
+          compacted: true,
+          stageReached: candidate.stageReached,
+          compactedMessages: candidate.compactedMessages,
+          ledger: candidate.ledger,
+          beforeMessages: messages.length,
+          afterMessages: candidate.compactedMessages.length + (hasSystem ? 1 : 0),
+          beforeTokens,
+          afterTokens: candidate.afterTokens,
+          savedTokens: Math.max(0, beforeTokens - candidate.afterTokens),
+          targetTokens: effectiveTargetTokens,
+          archivedRounds: candidate.archivedRounds,
+          archivedToolOutputs: candidate.archivedToolOutputs + candidate.stubbedToolOutputs,
+          stubbedToolOutputs: candidate.stubbedToolOutputs,
+          strippedReasoningCount,
+          keptRecentRounds: candidate.keptRecentRounds,
+          filesRead: candidate.filesRead,
+          filesEdited: candidate.filesEdited,
+          commandsRun: candidate.commandsRun,
+          openErrors: candidate.openErrors,
+          spillLogRefs: candidate.spillLogRefs
+        }
+      }
+    }
+  }
+
+  if (bestCandidate && bestCandidate.afterTokens < beforeTokens) {
+    return {
+      compacted: true,
+      stageReached: bestCandidate.stageReached,
+      compactedMessages: bestCandidate.compactedMessages,
+      ledger: bestCandidate.ledger,
+      beforeMessages: messages.length,
+      afterMessages: bestCandidate.compactedMessages.length + (hasSystem ? 1 : 0),
+      beforeTokens,
+      afterTokens: bestCandidate.afterTokens,
+      savedTokens: Math.max(0, beforeTokens - bestCandidate.afterTokens),
+      targetTokens: effectiveTargetTokens,
+      archivedRounds: bestCandidate.archivedRounds,
+      archivedToolOutputs: bestCandidate.archivedToolOutputs + bestCandidate.stubbedToolOutputs,
+      stubbedToolOutputs: bestCandidate.stubbedToolOutputs,
+      strippedReasoningCount,
+      keptRecentRounds: bestCandidate.keptRecentRounds,
+      filesRead: bestCandidate.filesRead,
+      filesEdited: bestCandidate.filesEdited,
+      commandsRun: bestCandidate.commandsRun,
+      openErrors: bestCandidate.openErrors,
+      spillLogRefs: bestCandidate.spillLogRefs
+    }
+  }
+
+  return {
+    compacted: false,
+    stageReached: 0,
+    reason: "no_reduction",
+    compactedMessages: repairToolPairInvariants(nonSystem),
+    ledger: bestCandidate?.ledger ?? "",
+    beforeMessages: messages.length,
+    afterMessages: messages.length,
+    beforeTokens,
+    afterTokens: beforeTokens,
+    savedTokens: 0,
+    targetTokens: effectiveTargetTokens,
+    archivedRounds: 0,
+    archivedToolOutputs: 0,
+    stubbedToolOutputs: 0,
+    strippedReasoningCount: 0,
+    keptRecentRounds: toolRoundIndices.length,
+    filesRead: bestCandidate?.filesRead ?? [],
+    filesEdited: bestCandidate?.filesEdited ?? [],
+    commandsRun: bestCandidate?.commandsRun ?? [],
+    openErrors: bestCandidate?.openErrors ?? [],
+    spillLogRefs: bestCandidate?.spillLogRefs ?? []
   }
 }
 
@@ -2129,6 +3396,8 @@ export interface PostCompactionRestorationInput {
   readonly subagents?: ReadonlyArray<PostCompactionSubagentEntry> | undefined
   readonly backgroundTasks?: ReadonlyArray<PostCompactionBackgroundTaskEntry> | undefined
   readonly invokedSkills?: ReadonlyArray<PostCompactionInvokedSkill> | undefined
+  /** Optional pre-formatted `<context_notes>...</context_notes>` scratchpad block. */
+  readonly contextNotesBlock?: string | undefined
   /** Optional pre-formatted `<invoked_skills>...</invoked_skills>` block. */
   readonly invokedSkillsBlock?: string | undefined
   readonly mcpInstructions?: ReadonlyArray<PostCompactionMcpInstruction> | undefined
@@ -2415,6 +3684,24 @@ export function buildPostCompactionRestoration(
   let restoredSubagentCount = 0
   let restoredTaskCount = 0
   let restoredMcpServerCount = 0
+
+  // 0. Pinned `<context_notes>` scratchpad (highest continuation priority; survives even reactive retries)
+  const rawCandidateNotes = input.contextNotesBlock?.trim() ?? ""
+  const exactNotesAlreadyPresent =
+    rawCandidateNotes.length > 0 &&
+    (input.existingMessages?.some((m) => m.content.includes(rawCandidateNotes)) ?? false)
+  if (!exactNotesAlreadyPresent && rawCandidateNotes.length > 0 && remainingChars >= 80) {
+    const rawNotes = rawCandidateNotes
+    const notesBudget = isExtremeReactive
+      ? Math.min(remainingChars, 1_600)
+      : isEmergencyReactive
+        ? Math.min(remainingChars, 4_000)
+        : Math.min(remainingChars, 16_384)
+    const boundedNotes =
+      rawNotes.length > notesBudget ? truncateHeadTail(rawNotes, notesBudget) : rawNotes
+    sections.push(boundedNotes)
+    remainingChars = Math.max(0, remainingChars - boundedNotes.length - 2)
+  }
 
   // 1. Active todos (lightweight, highest continuation value — restored even in reactive retries)
   if (input.todos && input.todos.length > 0 && remainingChars >= 120) {

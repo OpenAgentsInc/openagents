@@ -718,8 +718,16 @@ export function computeSessionRetryOptions(deps: {
 
 export function forkSessionHistoryToTranscript(
   history: ReadonlyArray<ChatMessage>,
-  nextTranscript: SessionTranscriptWriter
+  nextTranscript: SessionTranscriptWriter,
+  contextNotes?: {
+    readonly version: 1
+    readonly text: string
+    readonly updatedAt: string
+  }
 ): void {
+  if (contextNotes && contextNotes.text.trim().length > 0) {
+    nextTranscript.recordContextNotes?.(contextNotes)
+  }
   let turnNum = 0
   let roundNum = 0
   const pendingToolCalls = new Map<string, ChatToolCall>()

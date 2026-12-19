@@ -151,6 +151,12 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     argumentHint: "[focus]"
   },
   {
+    name: "notes",
+    kind: "local",
+    description: "View or update pinned session context notes that survive compaction",
+    argumentHint: "[show|set|add|clear]"
+  },
+  {
     name: "find",
     kind: "local",
     description: "Search lines in the current session transcript",

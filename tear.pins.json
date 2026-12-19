@@ -30,6 +30,14 @@
       "out": "packages/effect-acp/rpc.dst.ts"
     },
     {
+      "id": "omp02-post-compaction-notes-sync",
+      "kind": "property",
+      "file": "apps/psionic-code/tests/tear/compaction-shake.tear.ts",
+      "token": "tpbt1_VFBCVAEBkh-z2byubc0EAAIDAAAAAAAAAwAAAAAAAgcAAAAAAAMGAAAAAJ-1zQo",
+      "test": "omp02-compaction-shake-and-notes",
+      "out": "apps/psionic-code/tests/tear/compaction-shake.dst.ts"
+    },
+    {
       "id": "shared-sqlite-and-doc-storage-gates-pass-vfbcva",
       "kind": "property",
       "file": "packages/shared/tests/sqliteStorageGate.tear.ts",

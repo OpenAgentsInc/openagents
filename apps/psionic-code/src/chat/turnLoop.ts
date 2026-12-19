@@ -32,11 +32,14 @@ import {
 import {
   AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES,
   estimateHistoryChars,
+  estimateTurnPromptTokensConservative,
   isContextOverflowError,
-  parseExplicitContextLimitFromError
+  parseExplicitContextLimitFromError,
+  planProgressiveShakeCompaction
 } from "./compaction.ts"
 import {
   evaluateRoundCompactionPlan,
+  resolveEffectiveEndpointContextWindow,
   runMidTurnCompaction,
   runSpeculativeCutover,
   runTurnCompaction,
@@ -669,35 +672,6 @@ export function runMultiStepTurn(
       lastBriefing?.briefingBlock
     ) {
       injectBriefingIntoTurn(lastBriefing.briefingBlock)
-    }
-
-    if (round > 0 && host.microCompactEnabled && turnMessages.length > 3) {
-      const midRoundMc = host.microCompactState.apply(turnMessages.slice(1), {
-        mode: "sticky_only",
-        cwd: host.getCwd()
-      })
-      if (midRoundMc.changed) {
-        turnMessages.splice(1, turnMessages.length - 1, ...midRoundMc.messages)
-        if (midRoundMc.supersededReadIds.length > 0) {
-          const stubByCallId = new Map<string, string>()
-          for (const id of midRoundMc.supersededReadIds) {
-            const stub = host.microCompactState.getStub(id)
-            if (stub) stubByCallId.set(id, stub.stubContent)
-          }
-          if (stubByCallId.size > 0) {
-            for (let i = 0; i < newHistoryEntries.length; i += 1) {
-              const entry = newHistoryEntries[i]!
-              const stubContent = entry.role === "tool" && entry.toolCallId
-                ? stubByCallId.get(entry.toolCallId)
-                : undefined
-              if (stubContent !== undefined) {
-                const { images: _dropped, ...rest } = entry
-                newHistoryEntries[i] = { ...rest, content: stubContent }
-              }
-            }
-          }
-        }
-      }
     }
 
     const compactionPlan = evaluateRoundCompactionPlan(host.compactionHost, {
@@ -1666,6 +1640,20 @@ export function runMultiStepTurn(
                 if (batchOut.loopBreakEffortOverride !== undefined) {
                   loopBreakEffortOverride = batchOut.loopBreakEffortOverride
                 }
+                if (host.contextNotesStore) {
+                  for (const rec of results) {
+                    if (rec.ok && rec.call.name === "bash") {
+                      try {
+                        const parsed = JSON.parse(rec.call.arguments) as { command?: unknown }
+                        if (typeof parsed.command === "string") {
+                          host.contextNotesStore.observeVerifiedCommand(parsed.command, true)
+                        }
+                      } catch {
+                        // ignore malformed bash JSON
+                      }
+                    }
+                  }
+                }
 
                 const appendToLastToolMsg = (note: string): void => {
                   const lastIdx = turnMessages.length - 1
@@ -2114,12 +2102,48 @@ export function runMultiStepTurn(
           if (prep.blockedError) {
             return Stream.fail(prep.blockedError)
           }
+          const extraPreEvents: Array<ChatTurnEvent> = []
+          if (prep.activeTurnEndpoint.model !== activeTurnEndpoint.model) {
+            const routedWin = resolveEffectiveEndpointContextWindow(
+              prep.activeTurnEndpoint,
+              host.compactionHost.contextWindowTokensOverride
+            )
+            const currentTurnTok = estimateTurnPromptTokensConservative(turnMessages)
+            if (turnMessages.length > 2 && currentTurnTok > Math.floor(0.7 * routedWin)) {
+              const shakenRouted = planProgressiveShakeCompaction(turnMessages, {
+                targetTokens: Math.max(256, Math.floor(0.45 * routedWin)),
+                budgetTokens: routedWin,
+                keepRecentRounds: routedWin <= 36_000 ? 2 : 3,
+                protectActiveUserPrompt: true,
+                activeUserPrompt: userPrompt,
+                preferInPlaceStages: true,
+                contextNotesBlock: host.contextNotesStore?.formatBlock(),
+                activeWorktree: host.compactionHost.getActiveWorktreePath?.()
+              })
+              if (shakenRouted.compacted && shakenRouted.compactedMessages.length > 0) {
+                const sys = turnMessages[0]!
+                turnMessages.length = 0
+                turnMessages.push(sys, ...shakenRouted.compactedMessages)
+                host.setHistory([...shakenRouted.compactedMessages])
+                newHistoryEntries.length = 0
+                extraPreEvents.push(
+                  ChatTurnEvent.cases.SystemOneNotice.make({
+                    component: "model_switch_shake",
+                    summary: `Recalibrated context for ${prep.activeTurnEndpoint.model}: ${(shakenRouted.beforeTokens / 1000).toFixed(1)}K → ${(shakenRouted.afterTokens / 1000).toFixed(1)}K tok`,
+                    latencyMs: 0,
+                    fallback: false
+                  })
+                )
+              }
+            }
+          }
           activeTurnEndpoint = prep.activeTurnEndpoint
           if (prep.routedEffortOverride !== undefined) {
             routedEffortOverride = prep.routedEffortOverride
           }
-          if (prep.preEvents.length > 0) {
-            return Stream.concat(Stream.fromIterable(prep.preEvents), runRound(0, "normal"))
+          const combinedPreEvents = [...prep.preEvents, ...extraPreEvents]
+          if (combinedPreEvents.length > 0) {
+            return Stream.concat(Stream.fromIterable(combinedPreEvents), runRound(0, "normal"))
           }
           return runRound(0, "normal")
         })
@@ -2186,6 +2210,20 @@ export function runMultiStepTurn(
         }
       }
 
+      const pendingModelSwitchNotice = host.consumeModelSwitchRecalibrationNotice?.()
+      if (pendingModelSwitchNotice) {
+        return Stream.concat(
+          Stream.make(
+            ChatTurnEvent.cases.SystemOneNotice.make({
+              component: "model_switch_shake",
+              summary: pendingModelSwitchNotice,
+              latencyMs: 0,
+              fallback: false
+            })
+          ),
+          turnStream
+        )
+      }
       return turnStream
     })
   )

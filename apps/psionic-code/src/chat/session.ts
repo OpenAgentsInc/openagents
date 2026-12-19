@@ -159,8 +159,14 @@ import {
   executeSessionRewind,
   formatBashEscapeMessage,
   prepareLoadedSessionRestore,
-  type CompactionHostState
+  recalibrateSessionHistoryForEndpointSwitch,
+  type CompactionHostState,
+  type ModelSwitchRecalibrationResult
 } from "./compactionCoordinator.ts"
+import {
+  ContextNotesStore,
+  type ContextNotesEntry
+} from "./contextNotes.ts"
 import { formatContextBreakdownText, type ContextBreakdownReport } from "./contextBreakdown.ts"
 import type {
   DecisionAuditReceipt,
@@ -348,6 +354,9 @@ export class ChatSession {
   private readonly microCompactState = new MicroCompactState()
   private readonly microCompactEnabled: boolean
   private lastMicroCompactResult: MicroCompactResult | undefined
+  private readonly contextNotesStore: ContextNotesStore
+  private pendingModelSwitchRecalibrationNotice: string | undefined
+  private lastModelSwitchRecalibration: ModelSwitchRecalibrationResult | undefined
   private readonly turnAttachmentTracker = new TurnAttachmentTracker()
   private readonly turnAttachmentsEnabled: boolean
   private lastTurnAttachments: TurnStartAttachmentResult | undefined
@@ -615,9 +624,23 @@ export class ChatSession {
           void this.workspaceCorpus.switchWorktree(next)
           this.hooks.scheduleCwdChanged(prev, next, "worktree")
         },
-        onWorktreeCreate: (w) => this.hooks.scheduleWorktreeCreate(w),
-        onWorktreeRemove: (info) => this.hooks.scheduleWorktreeRemove(info)
+        onWorktreeCreate: (w) => {
+          this.contextNotesStore.observeWorktree(w.worktreePath, w.branchName)
+          this.hooks.scheduleWorktreeCreate(w)
+        },
+        onWorktreeRemove: (info) => {
+          this.contextNotesStore.observeWorktree(undefined, undefined)
+          this.hooks.scheduleWorktreeRemove(info)
+        }
       })
+    this.contextNotesStore = new ContextNotesStore({
+      onPersist: (entry) => {
+        this.transcript?.recordContextNotes?.(entry)
+      }
+    })
+    if (sessionOptions?.worktreeRoot) {
+      this.contextNotesStore.observeWorktree(sessionOptions.worktreeRoot)
+    }
     this.turnAttachmentsEnabled =
       this.depth === 0 && sessionOptions?.enableTurnAttachments !== false
     this.memoryStore = stores.memoryStore
@@ -1969,11 +1992,17 @@ export class ChatSession {
     readonly mode: ExecutionMode
     readonly cloudAuth?: OpenAgentsStoredAuth | undefined
   }): void {
+    const modelChanged =
+      this.endpoint.model !== input.endpoint.model ||
+      this.endpoint.baseUrl !== input.endpoint.baseUrl
     this.endpoint = input.endpoint
     this.catalog = input.catalog
     this.mode = input.mode
     this.cloudAuth = input.cloudAuth
     this.learnedContextWindowTokens = undefined
+    if (modelChanged) {
+      this.applyModelSwitchRecalibration(input.endpoint)
+    }
   }
   getEnterprisePolicy(): EnterpriseManagedPolicy | undefined { return this.enterprisePolicy }
   evaluateEnterprisePolicy(currentVersion: string = PSIONIC_CODE_VERSION): EnterprisePolicyEvaluation {
@@ -1999,12 +2028,53 @@ export class ChatSession {
       )
     }
     const prev = this.endpoint.model
+    const baseUrlChanged = this.endpoint.baseUrl !== endpoint.baseUrl
     this.endpoint = endpoint
     if (cloudCapabilities.cloudEnabled && endpoint.provider === "openagents" && this.mode === "local") {
       this.mode = "auto"
     }
     this.learnedContextWindowTokens = undefined
+    if (prev !== endpoint.model || baseUrlChanged) {
+      this.applyModelSwitchRecalibration(endpoint)
+    }
     if (prev !== endpoint.model) this.hooks.scheduleConfigChange("model", prev, endpoint.model, "session")
+  }
+
+  private applyModelSwitchRecalibration(nextEndpoint: ChatEndpoint): void {
+    const res = recalibrateSessionHistoryForEndpointSwitch(
+      this.getCompactionHostState(),
+      nextEndpoint
+    )
+    this.lastModelSwitchRecalibration = res
+    if (res.recalibrated && res.notice) {
+      this.pendingModelSwitchRecalibrationNotice = res.notice
+    }
+  }
+
+  getLastModelSwitchRecalibration(): ModelSwitchRecalibrationResult | undefined {
+    return this.lastModelSwitchRecalibration
+  }
+
+  consumeModelSwitchRecalibrationNotice(): string | undefined {
+    const notice = this.pendingModelSwitchRecalibrationNotice
+    this.pendingModelSwitchRecalibrationNotice = undefined
+    return notice
+  }
+
+  getContextNotesStore(): ContextNotesStore {
+    return this.contextNotesStore
+  }
+
+  setContextNotes(text: string): ContextNotesEntry {
+    return this.contextNotesStore.setNotes(text)
+  }
+
+  getContextNotes(): string {
+    return this.contextNotesStore.renderText()
+  }
+
+  getActiveWorktreePath(): string | undefined {
+    return this.worktreeManager.getActiveWorktree()?.worktreePath ?? this.worktreeRoot
   }
   cyclePrimaryModel(): CyclePrimaryModelResult {
     const result = selectNextPrimaryModel({
@@ -2151,6 +2221,9 @@ export class ChatSession {
     this.lastTurnAttachments = undefined
     this.todoUpdatedSinceLastTurn = false
     this.microCompactState.reset()
+    this.contextNotesStore.resetAll()
+    this.pendingModelSwitchRecalibrationNotice = undefined
+    this.lastModelSwitchRecalibration = undefined
     this.rebuildNestedInstructionTracker([])
     this.turnAttachmentTracker.reset()
     this.cachedFileContents.clear()
@@ -2393,6 +2466,7 @@ export class ChatSession {
     this.lastObservedContextChars = 0
     this.speculativeCompaction.clearSession(this.workspaceSessionId)
     this.microCompactState.reset()
+    this.contextNotesStore.restore(loaded.contextNotes)
     this.rebuildNestedInstructionTracker(this.history)
     this.turns = restored.turns
     this.totalInputTokens = restored.totalInputTokens
@@ -2400,6 +2474,9 @@ export class ChatSession {
     this.fileStateCache.clear()
     if (nextTranscript) {
       this.transcript = nextTranscript
+      this.contextNotesStore.setPersistCallback((entry) => {
+        this.transcript?.recordContextNotes?.(entry)
+      })
       this.turnSnapshots.rebindSession(nextTranscript.sessionId)
       this.goalStore.rebindSession(nextTranscript.sessionId, true)
       if (this.goalStore.getGoal()?.status === "active") this.persistentMode = true
@@ -2410,9 +2487,21 @@ export class ChatSession {
 
   forkToTranscript(nextTranscript: SessionTranscriptWriter | undefined): void {
     this.transcript = nextTranscript
+    this.contextNotesStore.setPersistCallback(
+      nextTranscript
+        ? (entry) => {
+            this.transcript?.recordContextNotes?.(entry)
+          }
+        : undefined
+    )
     if (!nextTranscript) return
     this.goalStore.rebindSession(nextTranscript.sessionId, false)
-    forkSessionHistoryToTranscript(this.history, nextTranscript)
+    const notesEntry = this.contextNotesStore.toEntry()
+    forkSessionHistoryToTranscript(
+      this.history,
+      nextTranscript,
+      notesEntry.text.trim().length > 0 ? notesEntry : undefined
+    )
   }
 
   applyCompaction(

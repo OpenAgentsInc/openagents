@@ -1101,6 +1101,8 @@ export interface TurnLoopHost {
     toolCwd: string
   ) => ReadonlyArray<{ readonly skill: DiscoveredSkillEntry; readonly block: string }>
   readonly recordToolCallResultMeta: (toolCallId: string, meta: RichToolCallResultMetadata) => void
+  readonly contextNotesStore?: import("./contextNotes.ts").ContextNotesStore | undefined
+  readonly consumeModelSwitchRecalibrationNotice?: (() => string | undefined) | undefined
   readonly runContainerHybridDiagnosis: (input: {
     readonly binding: SessionContainerBinding
     readonly diagPrompt: string
@@ -1144,6 +1146,8 @@ export interface SessionCommandAdapterTarget {
   getGoalStore(): GoalStore
   getRsiStore(): RsiLoopStore
   getTodoStore(): TodoStore
+  getContextNotesStore?(): import("./contextNotes.ts").ContextNotesStore | undefined
+  consumeModelSwitchRecalibrationNotice?(): string | undefined
   getTaskRuntime(): TaskRuntime
   getCronScheduler(): CronScheduler
   getWorkflowsDir(): string
@@ -1259,6 +1263,15 @@ export function buildSessionCommandAdapter(
     getTools: () => session.getTools(),
     getVisibleTools: priv.getVisibleTools,
     getTranscript: priv.getTranscript,
+    ...(session.getContextNotesStore
+      ? { getContextNotesStore: () => session.getContextNotesStore!() }
+      : {}),
+    ...(session.consumeModelSwitchRecalibrationNotice
+      ? {
+          consumeModelSwitchRecalibrationNotice: () =>
+            session.consumeModelSwitchRecalibrationNotice!()
+        }
+      : {}),
     getHistoryLength: () => session.getHistory().length,
     getStats: () => session.getStats(),
     getCostLedger: () => session.getCostLedger(),

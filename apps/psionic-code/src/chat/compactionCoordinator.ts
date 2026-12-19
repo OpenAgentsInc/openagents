@@ -32,6 +32,8 @@ import {
   estimateHistoryTokens,
   estimateTurnPromptTokensConservative,
   formatMidTurnCompactionNoticeSummary,
+  hasTrimmableHistoricalToolOutputs,
+  planProgressiveShakeCompaction,
   repairToolPairInvariants,
   resolveMidTurnContextBudgetTokens,
   resolveModelContextWindowTokens,
@@ -44,14 +46,21 @@ import {
   type PostCompactionSubagentEntry
 } from "./compaction.ts"
 import {
+  CONTEXT_NOTES_OPEN_TAG,
+  replaceContextNotesBlocks,
+  type ContextNotesStore
+} from "./contextNotes.ts"
+import {
   resolveActiveDecisionEndpoint,
   type DecisionAuditStore,
   type DecisionGateSettings
 } from "./decisionGate.ts"
 import type { GoalStore } from "./goalMode.ts"
+import { getCachedPsionicServerInfo } from "./localPsionic.ts"
 import type { MicroCompactState } from "./microCompact.ts"
 import {
   ChatTurnEvent,
+  getCachedEndpointServerInfo,
   isSingleSlotLocalEndpoint,
   type ChatEndpoint,
   type ChatMessage
@@ -106,6 +115,8 @@ export interface CompactionHostState {
   readonly getMcpManager: () => McpManager | undefined
   readonly getSubagentRegistry?: (() => CompactionSubagentRegistryLike | undefined) | undefined
   readonly getTaskRuntime?: (() => CompactionTaskRuntimeLike | undefined) | undefined
+  readonly getContextNotesStore?: (() => ContextNotesStore | undefined) | undefined
+  readonly getActiveWorktreePath?: (() => string | undefined) | undefined
   readonly fileStateCache: FileStateCache
   readonly todoStore: TodoStore
   readonly goalStore: GoalStore
@@ -256,6 +267,21 @@ export function buildPostCompactionMessages(
       : effectiveWindow <= 72_000
         ? { maxFiles: 3, maxTotalChars: 16_000, maxPerFileChars: 6_000 }
         : {}
+  const notesStore = host.getContextNotesStore?.()
+  notesStore?.syncTodos(
+    todos.map((t) => ({
+      id: t.id,
+      content: t.content,
+      status: t.status
+    }))
+  )
+  const activeWorktreePath = host.getActiveWorktreePath?.()
+  const contextNotesBlock = notesStore?.formatBlock({
+    requireDurableFacts: true,
+    extraFacts: {
+      ...(activeWorktreePath !== undefined ? { activeWorktreePath } : {})
+    }
+  })
   return buildPostCompactionRestorationMessages({
     mode,
     overflowAttempt,
@@ -263,11 +289,27 @@ export function buildPostCompactionMessages(
     recentFiles,
     todos,
     ...windowBudget,
+    ...(contextNotesBlock && contextNotesBlock.length > 0 ? { contextNotesBlock } : {}),
     ...(subagents.length > 0 ? { subagents } : {}),
     ...(backgroundTasks.length > 0 ? { backgroundTasks } : {}),
     ...(invokedSkillsBlock && invokedSkillsBlock.length > 0 ? { invokedSkillsBlock } : {}),
     ...(mcpInstructions.length > 0 ? { mcpInstructions } : {})
   })
+}
+
+function stripStaleContextNotesMessages(
+  host: CompactionHostState,
+  messages: ReadonlyArray<ChatMessage>
+): Array<ChatMessage> {
+  const store = host.getContextNotesStore?.()
+  if (!store || store.renderText().length === 0) return [...messages]
+  return messages
+    .map((m) =>
+      m.role !== "tool" && m.content.includes(CONTEXT_NOTES_OPEN_TAG)
+        ? { ...m, content: replaceContextNotesBlocks(m.content) }
+        : m
+    )
+    .filter((m) => m.role === "tool" || m.content.length > 0 || (m.toolCalls?.length ?? 0) > 0)
 }
 
 export function applyManualCompaction(
@@ -276,12 +318,16 @@ export function applyManualCompaction(
   options: { readonly trigger?: CompactionTrigger | undefined } = {}
 ): void {
   const trigger: CompactionTrigger = options.trigger ?? "manual"
-  const restored = buildPostCompactionMessages(host, trigger, result.compactedMessages)
-  const nextHistory: Array<ChatMessage> = [...result.compactedMessages, ...restored]
+  const baseCompacted = stripStaleContextNotesMessages(host, result.compactedMessages)
+  const restored = buildPostCompactionMessages(host, trigger, baseCompacted)
+  const nextHistory: Array<ChatMessage> = [...baseCompacted, ...restored]
   host.setHistory(nextHistory)
   host.resetObservedContext()
   host.microCompactState.clear()
   host.speculativeCompaction.clearSession(host.workspaceSessionId)
+  if (host.getContextNotesStore?.()?.hasDurableFacts()) {
+    host.getContextNotesStore?.()?.persistIfChanged()
+  }
   host.getTranscript()?.recordCompaction?.({
     beforeMessages: result.beforeMessages,
     afterMessages: nextHistory.length,
@@ -422,6 +468,9 @@ function commitCompactedTurnMessages(
     if (input.updateLastCompactedTurn) {
       host.setLastCompactedAtTurn(host.getTurns())
     }
+    if (host.getContextNotesStore?.()?.hasDurableFacts()) {
+      host.getContextNotesStore?.()?.persistIfChanged()
+    }
     host.getTranscript()?.recordCompaction?.({
       beforeMessages: input.beforeMessages,
       afterMessages: input.nextMessages.length,
@@ -505,19 +554,20 @@ export function runTurnCompaction(
       const nextSystemMsg: ChatMessage = recovered.trimmedSystem
         ? { role: "system", content: recovered.systemContent }
         : systemMsg
+      const baseReactive = stripStaleContextNotesMessages(host, recovered.compactedMessages)
       const restoredReactive = buildPostCompactionMessages(
         host,
         "reactive",
-        recovered.compactedMessages,
+        baseReactive,
         { overflowAttempt }
       )
       const reactiveWithRestoration: ReadonlyArray<ChatMessage> =
         restoredReactive.length > 0 &&
-        (estimateHistoryTokens([...recovered.compactedMessages, ...restoredReactive]) <
+        (estimateHistoryTokens([...baseReactive, ...restoredReactive]) <
           recovered.beforeTokens ||
           recovered.trimmedSystem)
-          ? [...recovered.compactedMessages, ...restoredReactive]
-          : recovered.compactedMessages
+          ? [...baseReactive, ...restoredReactive]
+          : baseReactive
       const reactiveAfterTokens = estimateHistoryTokens(reactiveWithRestoration)
 
       yield* commitCompactedTurnMessages(host, turn, {
@@ -605,6 +655,38 @@ export function runTurnCompaction(
       return { compacted: false }
     }
 
+    // Guarantee >= 15% savings floor when trimmable historical tool outputs remain
+    const minAutoSavings = Math.min(
+      Math.floor(0.5 * beforeTokens),
+      Math.max(2_000, Math.floor(0.15 * beforeTokens))
+    )
+    if (
+      beforeTokens - afterTokens < minAutoSavings &&
+      hasTrimmableHistoricalToolOutputs(nonSystem)
+    ) {
+      const configuredWin =
+        host.contextWindowTokensOverride ?? resolveModelContextWindowTokens(turn.activeTurnEndpoint)
+      const learnedWin = host.getLearnedContextWindowTokens()
+      const effWin = learnedWin !== undefined ? Math.min(configuredWin, learnedWin) : configuredWin
+      const shaken = planProgressiveShakeCompaction([systemMsg, ...nonSystem], {
+        targetTokens: Math.min(Math.floor(0.45 * effWin), Math.floor(0.55 * beforeTokens)),
+        keepRecentRounds: aggressive ? 1 : 2,
+        protectActiveUserPrompt: true,
+        activeUserPrompt: turn.userPrompt,
+        contextNotesBlock: host.getContextNotesStore?.()?.formatBlock(),
+        activeWorktree: host.getActiveWorktreePath?.()
+      })
+      if (shaken.compacted && shaken.compactedMessages.length > 0) {
+        const shakenHistTokens = estimateHistoryTokens(shaken.compactedMessages)
+        if (shakenHistTokens < afterTokens) {
+          nextMessages = [...shaken.compactedMessages]
+          afterTokens = shakenHistTokens
+          summaryText = `Deterministic shake auto-compaction: ~${beforeTokens} → ~${shakenHistTokens} tok.`
+        }
+      }
+    }
+
+    nextMessages = stripStaleContextNotesMessages(host, nextMessages)
     const restoredAuto = buildPostCompactionMessages(host, "auto", nextMessages)
     if (restoredAuto.length > 0) {
       const withRestored = [...nextMessages, ...restoredAuto]
@@ -664,11 +746,35 @@ export function runMidTurnCompaction(
     if (!systemMsg || systemMsg.role !== "system" || turn.turnMessages.length <= 3) {
       return { compacted: false }
     }
+    const learnedWindow = host.getLearnedContextWindowTokens()
+    const midTurnContextBudget = resolveMidTurnContextBudgetTokens(turn.activeTurnEndpoint, {
+      contextWindowOverride: host.contextWindowTokensOverride,
+      learnedContextWindow: learnedWindow,
+      softBudgetOverride: host.midTurnCompactionOptions.softBudgetTokens
+    })
+    const notesStore = host.getContextNotesStore?.()
+    notesStore?.syncTodos(
+      host.todoStore.list().map((t) => ({
+        id: t.id,
+        content: t.content,
+        status: t.status
+      }))
+    )
+    const activeWorktreePath = host.getActiveWorktreePath?.()
+    const contextNotesBlock = notesStore?.formatBlock({
+      extraFacts: {
+        ...(activeWorktreePath !== undefined ? { activeWorktreePath } : {})
+      }
+    })
     const candidate = compactMidTurnMessages(turn.turnMessages, {
       keepRecentRounds: input.keepRecentRounds,
       editCountsByFile: input.editCountsByFile,
       reportedBeforeTokens: input.reportedBeforeTokens,
-      activeUserPrompt: turn.userPrompt
+      activeUserPrompt: turn.userPrompt,
+      budgetTokens: midTurnContextBudget,
+      targetTokens: Math.floor(0.45 * midTurnContextBudget),
+      contextNotesBlock,
+      activeWorktree: activeWorktreePath
     })
     if (!candidate.compacted) {
       return { compacted: false }
@@ -1067,6 +1173,152 @@ export function prepareLoadedSessionRestore(loaded: LoadedSession): {
   }
 }
 
+export interface ModelSwitchRecalibrationResult {
+  readonly recalibrated: boolean
+  readonly beforeTokens: number
+  readonly afterTokens: number
+  readonly targetTokens: number
+  readonly contextWindowTokens: number
+  readonly notice?: string | undefined
+}
+
+function formatTokenCountShort(tokens: number): string {
+  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}K`
+  return `${tokens}`
+}
+
+export function resolveEffectiveEndpointContextWindow(
+  endpoint: ChatEndpoint,
+  contextWindowOverride?: number
+): number {
+  const base =
+    contextWindowOverride !== undefined &&
+    Number.isFinite(contextWindowOverride) &&
+    contextWindowOverride >= 400
+      ? Math.floor(contextWindowOverride)
+      : resolveModelContextWindowTokens(endpoint)
+  const psionicInfo = getCachedPsionicServerInfo(endpoint.baseUrl)?.info
+  const psionicCtx = psionicInfo?.capacities?.max_ctx ?? psionicInfo?.max_ctx
+  const genericCtx = getCachedEndpointServerInfo(endpoint.baseUrl)?.contextLimit
+  let resolved = base
+  if (psionicCtx !== undefined && Number.isFinite(psionicCtx) && psionicCtx >= 2_048) {
+    resolved = Math.min(resolved, Math.floor(psionicCtx))
+  }
+  if (genericCtx !== undefined && Number.isFinite(genericCtx) && genericCtx >= 2_048) {
+    resolved = Math.min(resolved, Math.floor(genericCtx))
+  }
+  return resolved
+}
+
+/**
+ * Proactive model-switch context budget recalibration (`OMP-02` / `#14885` §3):
+ * When switching mid-session to a smaller-context model (e.g. `google/gemini-4-neon` ->
+ * `local/pq4a`) and current history exceeds `0.70 * nextContextWindow`, runs deterministic
+ * `shake` targeting `0.45 * nextContextWindow` before dispatching the next request.
+ */
+export function recalibrateSessionHistoryForEndpointSwitch(
+  host: CompactionHostState,
+  nextEndpoint: ChatEndpoint
+): ModelSwitchRecalibrationResult {
+  const history = host.getHistory()
+  const contextWindowTokens = resolveEffectiveEndpointContextWindow(
+    nextEndpoint,
+    host.contextWindowTokensOverride
+  )
+  const targetTokens = Math.max(256, Math.floor(0.45 * contextWindowTokens))
+  if (history.length === 0) {
+    return {
+      recalibrated: false,
+      beforeTokens: 0,
+      afterTokens: 0,
+      targetTokens,
+      contextWindowTokens
+    }
+  }
+
+  const historyBeforeTokens = estimateTurnPromptTokensConservative(history)
+  const triggerThreshold = Math.floor(0.7 * contextWindowTokens)
+  if (historyBeforeTokens <= triggerThreshold) {
+    return {
+      recalibrated: false,
+      beforeTokens: historyBeforeTokens,
+      afterTokens: historyBeforeTokens,
+      targetTokens,
+      contextWindowTokens
+    }
+  }
+
+  const notesStore = host.getContextNotesStore?.()
+  notesStore?.syncTodos(
+    host.todoStore.list().map((t) => ({
+      id: t.id,
+      content: t.content,
+      status: t.status
+    }))
+  )
+  const activeWorktreePath = host.getActiveWorktreePath?.()
+  const contextNotesBlock = notesStore?.formatBlock({
+    requireDurableFacts: true,
+    extraFacts: {
+      ...(activeWorktreePath !== undefined ? { activeWorktreePath } : {})
+    }
+  })
+
+  const shaken = planProgressiveShakeCompaction(history, {
+    targetTokens,
+    budgetTokens: contextWindowTokens,
+    keepRecentRounds: contextWindowTokens <= 36_000 ? 2 : 3,
+    protectActiveUserPrompt: true,
+    preferInPlaceStages: true,
+    contextNotesBlock,
+    activeWorktree: activeWorktreePath
+  })
+
+  if (!shaken.compacted || shaken.afterTokens >= historyBeforeTokens) {
+    return {
+      recalibrated: false,
+      beforeTokens: historyBeforeTokens,
+      afterTokens: historyBeforeTokens,
+      targetTokens,
+      contextWindowTokens
+    }
+  }
+
+  const restored = buildPostCompactionMessages(host, "auto", shaken.compactedMessages, {
+    skipFileReads: true
+  })
+  const withRestored =
+    restored.length > 0 ? [...shaken.compactedMessages, ...restored] : [...shaken.compactedMessages]
+  const withRestoredTokens = estimateTurnPromptTokensConservative(withRestored)
+  const nextHistory: Array<ChatMessage> =
+    withRestoredTokens <= targetTokens ? withRestored : [...shaken.compactedMessages]
+  const finalAfterTokens = estimateTurnPromptTokensConservative(nextHistory)
+
+  host.setHistory(nextHistory)
+  host.resetObservedContext()
+  host.microCompactState.clear()
+  host.speculativeCompaction.clearSession(host.workspaceSessionId)
+  const notice = `Recalibrated context for ${nextEndpoint.model}: ${formatTokenCountShort(historyBeforeTokens)} → ${formatTokenCountShort(finalAfterTokens)} tok`
+  host.getTranscript()?.recordCompaction?.({
+    beforeMessages: history.length,
+    afterMessages: nextHistory.length,
+    beforeTokens: historyBeforeTokens,
+    afterTokens: finalAfterTokens,
+    summary: notice,
+    trigger: "auto",
+    afterTurn: host.getTurns()
+  })
+
+  return {
+    recalibrated: true,
+    beforeTokens: historyBeforeTokens,
+    afterTokens: finalAfterTokens,
+    targetTokens,
+    contextWindowTokens,
+    notice
+  }
+}
+
 export interface SessionCompactionTarget {
   getCwd(): string
   getEndpoint(): ChatEndpoint
@@ -1078,6 +1330,8 @@ export interface SessionCompactionTarget {
   getMicroCompactState(): MicroCompactState
   getSpeculativeCompactionController(): PsionicSpeculativeCompactionController
   getDecisionSettings(): DecisionGateSettings
+  getContextNotesStore?(): ContextNotesStore | undefined
+  getActiveWorktreePath?(): string | undefined
   getSubagentRegistry?(): CompactionSubagentRegistryLike | undefined
   getTaskRuntime?(): CompactionTaskRuntimeLike | undefined
 }
@@ -1093,6 +1347,8 @@ type PublicCompactionHostKeys =
   | "microCompactState"
   | "speculativeCompaction"
   | "decisionSettings"
+  | "getContextNotesStore"
+  | "getActiveWorktreePath"
   | "getSubagentRegistry"
   | "getTaskRuntime"
 
@@ -1112,6 +1368,12 @@ export function buildSessionCompactionHost(
     microCompactState: session.getMicroCompactState(),
     speculativeCompaction: session.getSpeculativeCompactionController(),
     decisionSettings: session.getDecisionSettings(),
+    ...(session.getContextNotesStore
+      ? { getContextNotesStore: () => session.getContextNotesStore!() }
+      : {}),
+    ...(session.getActiveWorktreePath
+      ? { getActiveWorktreePath: () => session.getActiveWorktreePath!() }
+      : {}),
     ...(session.getSubagentRegistry
       ? { getSubagentRegistry: () => session.getSubagentRegistry!() }
       : {}),

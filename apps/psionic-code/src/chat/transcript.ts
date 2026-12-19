@@ -53,6 +53,12 @@ import {
 } from "../contracts/ids.ts"
 import { repairToolPairInvariants } from "./compaction.ts"
 import {
+  CONTEXT_NOTES_OPEN_TAG,
+  ContextNotesStore,
+  MAX_CONTEXT_NOTES_BYTES,
+  capContextNotesUtf8
+} from "./contextNotes.ts"
+import {
   ChatToolCall,
   ChatTurnMetrics,
   ChatUsage,
@@ -505,6 +511,11 @@ export interface SessionTranscriptWriter {
   readonly recordSessionRename?: (name: string | undefined) => void
   readonly recordSessionTags?: (tags: ReadonlyArray<string>) => void
   readonly recordFork?: (parentSessionId: SessionId | string) => void
+  readonly recordContextNotes?: (entry: {
+    readonly version: 1
+    readonly text: string
+    readonly updatedAt: string
+  }) => void
   readonly recordError: (turn: number, message: string, turnId?: TurnId) => void
   readonly flushSync: () => void
   readonly flush: () => Promise<void>
@@ -527,6 +538,11 @@ export interface SavedSessionSummary {
   readonly sessionName?: string | undefined
   readonly tags?: ReadonlyArray<string> | undefined
   readonly parentSessionId?: SessionId | undefined
+  readonly contextNotes?: {
+    readonly version: 1
+    readonly text: string
+    readonly updatedAt: string
+  } | undefined
 }
 
 export interface SavedSessionSearchHit {
@@ -580,6 +596,11 @@ export interface LoadedSession {
   readonly sessionName?: string | undefined
   readonly tags?: ReadonlyArray<string> | undefined
   readonly parentSessionId?: SessionId | undefined
+  readonly contextNotes?: {
+    readonly version: 1
+    readonly text: string
+    readonly updatedAt: string
+  } | undefined
 }
 
 function formatFileStamp(date: Date): string {
@@ -710,6 +731,13 @@ type TranscriptRecord =
       readonly type: "session_fork"
       readonly ts: string
       readonly parentSessionId: string
+    })
+  | (DagFields & {
+      readonly type: "context_notes"
+      readonly ts: string
+      readonly version: 1
+      readonly text: string
+      readonly updatedAt: string
     })
   | (DagFields & {
       readonly type: "turn_error"
@@ -1268,6 +1296,22 @@ function makeTranscriptWriter(
         { materialize: true, syncFlush: true }
       )
     },
+    recordContextNotes(entry) {
+      const iso = new Date().toISOString()
+      const dag = nextDagFields()
+      const capped = capContextNotesUtf8(entry.text, MAX_CONTEXT_NOTES_BYTES)
+      enqueueRecord(
+        {
+          type: "context_notes",
+          ...dag,
+          ts: iso,
+          version: 1,
+          text: capped,
+          updatedAt: entry.updatedAt || iso
+        },
+        { materialize: true, syncFlush: true }
+      )
+    },
     recordError(turn, message, turnId) {
       if (!materialized) return
       const dag = nextDagFields()
@@ -1716,6 +1760,15 @@ const ParsedTranscriptLineSchema = Schema.fromJsonString(
       parentSessionId: Schema.String
     }),
     Schema.Struct({
+      type: Schema.Literal("context_notes"),
+      uuid: Schema.optionalKey(Schema.String),
+      parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      ts: Schema.optionalKey(Schema.String),
+      version: Schema.Number,
+      text: Schema.String,
+      updatedAt: Schema.String
+    }),
+    Schema.Struct({
       type: Schema.Literal("turn_error"),
       uuid: Schema.optionalKey(Schema.String),
       parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -1797,6 +1850,11 @@ const SummaryLineSchema = Schema.fromJsonString(
       uuid: Schema.optionalKey(Schema.String),
       ts: Schema.optionalKey(Schema.String),
       parentSessionId: Schema.String
+    }),
+    Schema.Struct({
+      type: Schema.Literal("context_notes"),
+      uuid: Schema.optionalKey(Schema.String),
+      ts: Schema.optionalKey(Schema.String)
     }),
     Schema.Struct({
       type: Schema.Literal("turn_error"),
@@ -2199,6 +2257,9 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
   let sessionName: string | undefined
   let tags: ReadonlyArray<string> = []
   let parentSessionId: string | undefined
+  let latestContextNotes:
+    | { readonly version: 1; readonly text: string; readonly updatedAt: string }
+    | undefined
   let totalInputTokens = 0
   let totalOutputTokens = 0
   let lastUuid: string | undefined
@@ -2271,6 +2332,15 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
     if (rec.type === "session_fork") {
       const cleanedParent = rec.parentSessionId.trim()
       if (cleanedParent.length > 0) parentSessionId = cleanedParent
+      continue
+    }
+
+    if (rec.type === "context_notes") {
+      latestContextNotes = {
+        version: 1,
+        text: capContextNotesUtf8(rec.text, MAX_CONTEXT_NOTES_BYTES),
+        updatedAt: rec.updatedAt || rec.ts || updatedAt
+      }
       continue
     }
 
@@ -2549,6 +2619,19 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
 
   flushPendingToolRound()
   const repairedHistory = repairToolPairInvariants(history)
+  if (
+    latestContextNotes &&
+    latestContextNotes.text.trim().length > 0 &&
+    compactionBoundaries.length > 0 &&
+    !repairedHistory.some((m) => m.content.includes(CONTEXT_NOTES_OPEN_TAG))
+  ) {
+    const tempStore = new ContextNotesStore()
+    tempStore.restore(latestContextNotes)
+    const block = tempStore.formatBlock()
+    if (block) {
+      repairedHistory.push({ role: "user", content: block })
+    }
+  }
 
   const sortedTurns = [...turnMap.entries()].sort((a, b) => a[0] - b[0])
   const compactionsByAfterTurn = new Map<number, Array<CompactionBoundaryMarker>>()
@@ -2622,7 +2705,8 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
     ...(lastUuid !== undefined ? { lastUuid } : {}),
     ...(sessionName !== undefined ? { sessionName } : {}),
     ...(tags.length > 0 ? { tags } : {}),
-    ...(brandedParentId !== undefined ? { parentSessionId: brandedParentId } : {})
+    ...(brandedParentId !== undefined ? { parentSessionId: brandedParentId } : {}),
+    ...(latestContextNotes !== undefined ? { contextNotes: latestContextNotes } : {})
   }
 }
 

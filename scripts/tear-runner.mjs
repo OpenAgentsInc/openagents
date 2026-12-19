@@ -36,7 +36,8 @@ export const MODEL_SUITES = [
   "apps/psionic-code/tests/tear/tui-disclosure-and-focus.tear.ts",
   "apps/psionic-code/tests/tear/team-mailbox-and-coordinator.tear.ts",
   "apps/psionic-code/tests/tear/mcp-reconnect-and-tool-refresh.tear.ts",
-  "apps/psionic-code/tests/tear/shutdown-coordinator.tear.ts"
+  "apps/psionic-code/tests/tear/shutdown-coordinator.tear.ts",
+  "apps/psionic-code/tests/tear/compaction-shake.tear.ts"
 ]
 
 /** Multi-host process system tests (`*.system.ts`). */

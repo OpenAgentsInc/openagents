@@ -1084,6 +1084,14 @@ export function initializeTurnContext(
       : undefined
   const preTurnNotifications = host.taskRuntime.drainPendingNotifications(host.agentId)
   const preTurnNotificationBlock = formatTaskNotificationsBlock(preTurnNotifications)
+  host.contextNotesStore?.observeUserPrompt(userPrompt)
+  host.contextNotesStore?.syncTodos(
+    host.todoStore.list().map((t) => ({
+      id: t.id,
+      content: t.content,
+      status: t.status
+    }))
+  )
   let turnAttachmentBlock = ""
   if (host.turnAttachmentsEnabled) {
     const attachmentRes = host.turnAttachmentTracker.collect({
@@ -1104,10 +1112,16 @@ export function initializeTurnContext(
     turnAttachmentBlock = attachmentRes.formattedBlock
   }
   const preTurnAsyncHookBlock = host.hooks.drainAsyncHookAttachment() ?? ""
+  const pinnedNotesPreTurnBlock = (() => {
+    const store = host.contextNotesStore
+    if (!store || !store.hasUnrenderedPinnedUpdate()) return ""
+    return store.formatBlock() ?? ""
+  })()
   const preTurnBlocks = [
     preTurnNotificationBlock,
     preTurnAsyncHookBlock,
-    turnAttachmentBlock
+    turnAttachmentBlock,
+    pinnedNotesPreTurnBlock
   ].filter((b) => b.length > 0)
   const initialUserPromptForModel =
     preTurnBlocks.length > 0
@@ -1295,6 +1309,8 @@ export interface SessionTurnLoopTarget {
   getRetryOptionsForEndpoint: TurnLoopHost["getRetryOptionsForEndpoint"]
   getBackgroundRetryOptions: TurnLoopHost["getBackgroundRetryOptions"]
   getBareIsolation(): { readonly skipInstructions: boolean; readonly skipAutoMemory: boolean }
+  getContextNotesStore?(): TurnLoopHost["contextNotesStore"]
+  consumeModelSwitchRecalibrationNotice?(): string | undefined
 }
 
 type PublicTurnLoopHostKeys =
@@ -1392,6 +1408,15 @@ export function buildSessionTurnLoopHost(
     getRetryOptionsForEndpoint: (ep) => session.getRetryOptionsForEndpoint(ep),
     getBackgroundRetryOptions: () => session.getBackgroundRetryOptions(),
     skipInstructions: () => session.getBareIsolation().skipInstructions,
-    skipAutoMemory: () => session.getBareIsolation().skipAutoMemory
+    skipAutoMemory: () => session.getBareIsolation().skipAutoMemory,
+    ...(session.getContextNotesStore
+      ? { contextNotesStore: session.getContextNotesStore() }
+      : {}),
+    ...(session.consumeModelSwitchRecalibrationNotice
+      ? {
+          consumeModelSwitchRecalibrationNotice: () =>
+            session.consumeModelSwitchRecalibrationNotice!()
+        }
+      : {})
   }
 }

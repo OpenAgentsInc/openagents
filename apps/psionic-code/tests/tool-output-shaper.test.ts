@@ -515,7 +515,8 @@ describe("OMP-01 (#14884) — Tool Output ANSI Stripping, Runner Shaping & Super
     expect(pass2.replayedStickyIds).toEqual(["call_1", "call_2", "call_3"])
     expect(pass2.messages.find((m) => m.toolCallId === "call_1")!.content).toBe(stub1.content)
 
-    // Live multi-round ChatSession turn: Round 1 reads target.ts -> Round 2 edits target.ts -> Round 3 sees elided read!
+    // Live multi-turn ChatSession: Turn 1 reads + edits target.ts (keeping intra-turn KV prefix 100% hot)
+    // -> Turn 2 (< 55% pressure, sticky_only) elides the superseded read via initializeTurnContext!
     const tools: ReadonlyArray<WorkspaceTool> = createDefaultWorkspaceTools()
     const capturedPayloads: Array<{ readonly messages: ReadonlyArray<Record<string, unknown>> }> = []
     let step = 0
@@ -576,14 +577,18 @@ describe("OMP-01 (#14884) — Tool Output ANSI Stripping, Runner Shaping & Super
     await Effect.runPromise(
       Stream.runDrain(session.streamTurn("Update line1 in target.ts", { fetchImpl: mockFetch }))
     )
+    await Effect.runPromise(
+      Stream.runDrain(session.streamTurn("Confirm status", { fetchImpl: mockFetch }))
+    )
 
-    expect(capturedPayloads.length).toBe(3)
-    const round3ReadMsg = capturedPayloads[2]!.messages.find(
+    expect(capturedPayloads.length).toBe(4)
+    const turn2ReadMsg = capturedPayloads[3]!.messages.find(
       (m) => m["role"] === "tool" && m["tool_call_id"] === "call_r1_read"
     )
-    expect(round3ReadMsg).toBeDefined()
-    expect(String(round3ReadMsg!["content"])).toContain(MICROCOMPACT_OPEN_TAG)
-    expect(String(round3ReadMsg!["content"])).toContain('superseded_by="edit"')
+    expect(turn2ReadMsg).toBeDefined()
+    expect(String(turn2ReadMsg!["content"])).toContain(MICROCOMPACT_OPEN_TAG)
+    expect(String(turn2ReadMsg!["content"])).toContain('superseded_by="edit"')
+    expect(session.getLastMicroCompactResult()?.mutatedPrefix).toBe(true)
   })
 
   propTest(

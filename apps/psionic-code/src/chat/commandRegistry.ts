@@ -61,6 +61,7 @@ import {
   type ContextBreakdownReport
 } from "./contextBreakdown.ts"
 import { resolveModelContextWindowTokens } from "./compaction.ts"
+import { executeNotesSlashCommand, type ContextNotesStore } from "./contextNotes.ts"
 import type { FileStateCache } from "../tools/workspaceTools.ts"
 import type { CronScheduler } from "../runtime/scheduler.ts"
 import type { TaskRuntime } from "../runtime/taskRuntime.ts"
@@ -707,6 +708,8 @@ export interface CommandSessionAdapter {
   readonly getTools: () => ReadonlyArray<WorkspaceTool>
   readonly getVisibleTools: () => ReadonlyArray<WorkspaceTool>
   readonly getTranscript: () => SessionTranscriptWriter | undefined
+  readonly getContextNotesStore?: (() => ContextNotesStore | undefined) | undefined
+  readonly consumeModelSwitchRecalibrationNotice?: (() => string | undefined) | undefined
   readonly getHistoryLength: () => number
   readonly getStats: () => {
     readonly turns: number
@@ -1111,9 +1114,12 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       }
       const nextEndpoint = optionToEndpoint(matched)
       ctx.setEndpoint(nextEndpoint)
+      const recalNotice = ctx.consumeModelSwitchRecalibrationNotice?.()
       return {
         kind: "output",
-        text: `Switched to ${matched.id} (${matched.provider} · ${matched.baseUrl}).`,
+        text: recalNotice
+          ? `Switched to ${matched.id} (${matched.provider} · ${matched.baseUrl}).\n${recalNotice}`
+          : `Switched to ${matched.id} (${matched.provider} · ${matched.baseUrl}).`,
         switchedEndpoint: nextEndpoint
       }
     }
@@ -1142,9 +1148,12 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       if (cloudAuth) {
         const nextEndpoint = buildOpenAgentsCloudEndpoint(cloudAuth, knownCloud.id)
         ctx.setEndpoint(nextEndpoint)
+        const recalNotice = ctx.consumeModelSwitchRecalibrationNotice?.()
         return {
           kind: "output",
-          text: `Switched to ${knownCloud.id} (${knownCloud.label} · openagents · ${nextEndpoint.baseUrl}).`,
+          text: recalNotice
+            ? `Switched to ${knownCloud.id} (${knownCloud.label} · openagents · ${nextEndpoint.baseUrl}).\n${recalNotice}`
+            : `Switched to ${knownCloud.id} (${knownCloud.label} · openagents · ${nextEndpoint.baseUrl}).`,
           switchedEndpoint: nextEndpoint
         }
       }
@@ -1203,9 +1212,12 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     }
     ctx.setModel(args)
     const ep = ctx.getEndpoint()
+    const recalNotice = ctx.consumeModelSwitchRecalibrationNotice?.()
     return {
       kind: "output",
-      text: `Switched active model to ${ep.model} (${ep.provider}).`,
+      text: recalNotice
+        ? `Switched active model to ${ep.model} (${ep.provider}).\n${recalNotice}`
+        : `Switched active model to ${ep.model} (${ep.provider}).`,
       switchedEndpoint: ep
     }
   },
@@ -1414,6 +1426,27 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
   compact: (args) => {
     const focus = args.trim()
     return { kind: "compact", focus: focus.length > 0 ? focus : undefined }
+  },
+
+  notes: (args, _raw, ctx) => {
+    const store = ctx.getContextNotesStore?.()
+    if (!store) {
+      return {
+        kind: "output",
+        text: "Context notes store is unavailable for this session."
+      }
+    }
+    store.syncTodos(
+      ctx.getTodoStore().list().map((t) => ({
+        id: t.id,
+        content: t.content,
+        status: t.status
+      }))
+    )
+    return {
+      kind: "output",
+      text: executeNotesSlashCommand(store, args)
+    }
   },
 
   find: (args, _raw, ctx) => ({
