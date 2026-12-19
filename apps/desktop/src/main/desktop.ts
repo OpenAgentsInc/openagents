@@ -44,6 +44,7 @@ import {
 import { syncDesktopMcpServersToEngine } from "./ipc/antigravityAndMcpIpc.ts"
 import { handleDesktopMessageWithContext } from "./ipc/desktopMessageRouter.ts"
 import { handleIdeInvokeWithContext } from "./ipc/ideInvokeHandlers.ts"
+import { registerDesktopSkillsIpcHandlers } from "./ipc/skillsIpc.ts"
 import { installApplicationMenu } from "./menu.ts"
 import { revealInFileManager } from "./native.ts"
 import {
@@ -128,6 +129,7 @@ async function disposeDesktopRuntimeResources(rt: DesktopRuntime): Promise<void>
     }),
     rt.detachedRunner.stop({ scope: getPendingQuitScope() }),
     rt.sessionMcpHost.close(),
+    Promise.resolve(rt.skillsBridge?.dispose()),
     rt.engine.close(),
     getSharedDesktopArtifactStore().dispose()
   ])
@@ -310,6 +312,7 @@ function ensureRuntime(): DesktopRuntime {
     localMemoryBridge: c.localMemoryBridge,
     mcpStore: c.mcpStore,
     sessionMcpHost: c.sessionMcpHost,
+    skillsBridge: c.skillsBridge,
     psionicServerAttachment: c.psionicServerAttachment,
     detachedRunner: c.detachedRunner,
     coworkVmManager: c.coworkVmManager,
@@ -536,6 +539,18 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
   ipcMain.handle(OA_IPC.IDE_INVOKE, (event, payload: unknown) =>
     ipcHandlers.ideInvoke(event, payload)
   )
+  if (rt.skillsBridge) {
+    const skillsBridge = rt.skillsBridge
+    registerDesktopSkillsIpcHandlers(ipcMain, {
+      getBridge: () => skillsBridge,
+      onUntrustedSender: (channel, senderUrl) => {
+        rt.logger.warn(
+          "security",
+          `Rejected IPC ${channel} from untrusted sender: ${senderUrl ?? "(none)"}`
+        )
+      }
+    })
+  }
   ipcMain.on(OA_IPC.MESSAGE, (event, payload: unknown) => ipcHandlers.message(event, payload))
 
   installApplicationMenu({

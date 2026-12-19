@@ -9,7 +9,19 @@ import os from "node:os"
 import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
+import * as Option from "effect/Option"
+import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
+import {
+  SkillsConfigWriteRequestSchema,
+  SkillsExtraRootsSetRequestSchema,
+  SkillsListRequestSchema
+} from "@openagentsinc/effect-acp"
+import {
+  createSkillsRegistry,
+  SkillConfigWriteError,
+  type SkillsRegistry
+} from "@openagentsinc/agent/skills/index.ts"
 import {
   SERVICE_SCHEMA_VERSION,
   ServerProcess,
@@ -19,11 +31,12 @@ import {
   writeServiceRegistrationAtomicSync,
   type StartedServerProcess
 } from "@openagentsinc/agent/server/index.ts"
-import type { SessionLogEntry, SessionSummaryInfo } from "@openagentsinc/agent/protocol/index.ts"
+import { PSIONIC_DIRECTORY_HEADER, type SessionLogEntry, type SessionSummaryInfo } from "@openagentsinc/agent/protocol/index.ts"
 import { acquireLocalPsionicParentBinding } from "../chat/localPsionic.ts"
 import type { AgentPermissionMode, ToolApprovalRequest } from "../chat/permissions.ts"
 import type { ChatEndpoint, ChatTurnEvent } from "../chat/provider.ts"
 import type { ChatSessionOptions } from "../chat/session.ts"
+import { getCuratedBundledSkills, type DiscoveredSkillEntry } from "../skills/discovery.ts"
 import type { WorkspaceTool } from "../tools/workspaceTools.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import {
@@ -38,6 +51,13 @@ import {
   type DaemonPendingApproval,
   type DaemonSessionEvent,
   type DaemonSessionEventType,
+  type DaemonSkillsChangedEvent,
+  type DaemonSkillsConfigWriteInput,
+  type DaemonSkillsConfigWriteResponse,
+  type DaemonSkillsExtraRootsSetInput,
+  type DaemonSkillsExtraRootsSetResponse,
+  type DaemonSkillsListInput,
+  type DaemonSkillsListResponse,
   type DaemonStateFile,
   type ManagedSessionInfo,
   type RemoveSessionResponse,
@@ -59,6 +79,13 @@ export interface PsionicDaemonServerOptions {
   readonly defaultEndpoint?: ChatEndpoint | undefined
   readonly defaultSessionOptions?: ChatSessionOptions | undefined
   readonly defaultTools?: ReadonlyArray<WorkspaceTool> | undefined
+  readonly defaultCwd?: string | undefined
+  readonly homeDir?: string | undefined
+  readonly configDir?: string | undefined
+  readonly adminSkillsDir?: string | null | undefined
+  readonly managedSettingsPath?: string | null | undefined
+  readonly skillsDebounceMs?: number | undefined
+  readonly watchSkillsFs?: boolean | undefined
 }
 
 export function resolveDefaultDaemonDir(homeDir: string = os.homedir()): string {
@@ -176,12 +203,54 @@ export function toDaemonSessionEvent(entry: SessionLogEntry): DaemonSessionEvent
   }
 }
 
+const decodeSkillsListOption = Schema.decodeUnknownOption(SkillsListRequestSchema)
+const decodeSkillsConfigWriteOption = Schema.decodeUnknownOption(SkillsConfigWriteRequestSchema)
+const decodeSkillsExtraRootsSetOption = Schema.decodeUnknownOption(SkillsExtraRootsSetRequestSchema)
+const sseEncoder = new TextEncoder()
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" }
+  })
+}
+
+function invalidSkillsRequestResponse(message: string): Response {
+  return jsonResponse({ _tag: "InvalidRequestError", message }, 400)
+}
+
+function resolveRequestDefaultDirectory(request: Request, fallbackCwd: string): string {
+  const url = new URL(request.url, "http://127.0.0.1")
+  const queryCwd = url.searchParams.get("cwd") ?? url.searchParams.get("directory")
+  if (queryCwd && queryCwd.trim().length > 0) {
+    return queryCwd.trim()
+  }
+  const headerDir = request.headers.get(PSIONIC_DIRECTORY_HEADER)
+  if (headerDir && headerDir.trim().length > 0) {
+    try {
+      return decodeURIComponent(headerDir.trim())
+    } catch {
+      return headerDir.trim()
+    }
+  }
+  return fallbackCwd
+}
+
+interface DaemonSkillsSseSubscriber {
+  readonly canonicalCwdFilter?: string | undefined
+  readonly push: (event: DaemonSkillsChangedEvent) => void
+  readonly close: () => void
+}
+
 export class PsionicDaemonServer {
   private readonly options: PsionicDaemonServerOptions
   private readonly serviceFile: string
   private scope: Scope.Closeable | undefined
   private started: StartedServerProcess | undefined
   private releaseParentBinding: (() => void) | undefined
+  private skillsRegistry: SkillsRegistry<DiscoveredSkillEntry["hooks"] extends ReadonlyArray<infer H> | undefined ? H : unknown> | undefined
+  private readonly skillsListeners = new Set<(event: DaemonSkillsChangedEvent) => void>()
+  private readonly skillsSseSubscribers = new Set<DaemonSkillsSseSubscriber>()
 
   constructor(options: PsionicDaemonServerOptions = {}) {
     this.options = options
@@ -232,8 +301,39 @@ export class PsionicDaemonServer {
 
     const scope = Effect.runSync(Scope.make())
     const releaseBinding = acquireLocalPsionicParentBinding()
+    const defaultCwd = this.options.defaultCwd ?? process.cwd()
+    const skillsRegistry = createSkillsRegistry({
+      defaultCwd,
+      homeDir: this.options.homeDir,
+      configDir: this.options.configDir,
+      adminSkillsDir: this.options.adminSkillsDir,
+      managedSettingsPath: this.options.managedSettingsPath,
+      debounceMs: this.options.skillsDebounceMs,
+      watchFs: this.options.watchSkillsFs,
+      includeBundled: true,
+      bundledSkills: getCuratedBundledSkills()
+    })
+    skillsRegistry.onChanged((ev) => {
+      const daemonEvent: DaemonSkillsChangedEvent = {
+        type: "skills_changed",
+        method: "skills/changed",
+        ...ev
+      }
+      for (const listener of [...this.skillsListeners]) {
+        try {
+          listener(daemonEvent)
+        } catch {
+          // Isolate listener errors
+        }
+      }
+      for (const sub of [...this.skillsSseSubscribers]) {
+        if (sub.canonicalCwdFilter && sub.canonicalCwdFilter !== ev.cwd) continue
+        sub.push(daemonEvent)
+      }
+    })
     try {
       const driver = makeChatSessionDriver({
+        homeDir: this.options.homeDir,
         fetchImpl: this.options.fetchImpl,
         sessionFactory: this.options.sessionFactory,
         defaultEndpoint: this.options.defaultEndpoint,
@@ -248,11 +348,14 @@ export class PsionicDaemonServer {
           version: PSIONIC_CODE_VERSION,
           maxEventBufferSize: this.options.maxEventBufferSize,
           serviceFile: this.serviceFile,
-          driver
+          defaultDirectory: defaultCwd,
+          driver,
+          fallbackWebHandler: (req) => this.handleSkillsWebRequest(req, defaultCwd)
         }).pipe(Scope.provide(scope))
       )
       this.scope = scope
       this.started = proc
+      this.skillsRegistry = skillsRegistry
       this.releaseParentBinding = releaseBinding
       return {
         schemaVersion: DAEMON_SCHEMA_VERSION,
@@ -265,6 +368,7 @@ export class PsionicDaemonServer {
         startedAt: proc.registration.startedAt
       }
     } catch (err) {
+      skillsRegistry.dispose()
       releaseBinding()
       await Effect.runPromise(Scope.close(scope, Exit.void))
       throw err
@@ -280,9 +384,17 @@ export class PsionicDaemonServer {
     const proc = this.started
     const scope = this.scope
     const releaseBinding = this.releaseParentBinding
+    const registry = this.skillsRegistry
     this.started = undefined
     this.scope = undefined
+    this.skillsRegistry = undefined
     this.releaseParentBinding = undefined
+    for (const sub of [...this.skillsSseSubscribers]) {
+      sub.close()
+    }
+    this.skillsSseSubscribers.clear()
+    this.skillsListeners.clear()
+    registry?.dispose()
     releaseBinding?.()
     if (proc) {
       await Effect.runPromise(proc.stop.pipe(Effect.ignore))
@@ -290,6 +402,193 @@ export class PsionicDaemonServer {
     if (scope) {
       await Effect.runPromise(Scope.close(scope, Exit.void).pipe(Effect.ignore))
     }
+  }
+
+  onSkillsChanged(listener: (event: DaemonSkillsChangedEvent) => void): () => void {
+    this.skillsListeners.add(listener)
+    return () => {
+      this.skillsListeners.delete(listener)
+    }
+  }
+
+  listSkills(input: DaemonSkillsListInput = {}): DaemonSkillsListResponse {
+    if (!this.skillsRegistry) throw new Error("PsionicDaemonServer is not running.")
+    return this.skillsRegistry.listSkills(input)
+  }
+
+  writeSkillConfig(input: DaemonSkillsConfigWriteInput): DaemonSkillsConfigWriteResponse {
+    if (!this.skillsRegistry) throw new Error("PsionicDaemonServer is not running.")
+    return this.skillsRegistry.writeConfigRule(input)
+  }
+
+  setSkillExtraRoots(input: DaemonSkillsExtraRootsSetInput): DaemonSkillsExtraRootsSetResponse {
+    if (!this.skillsRegistry) throw new Error("PsionicDaemonServer is not running.")
+    return this.skillsRegistry.setExtraRoots(input)
+  }
+
+  private async handleSkillsWebRequest(
+    request: Request,
+    defaultCwd: string
+  ): Promise<Response | null> {
+    const registry = this.skillsRegistry
+    if (!registry) return null
+    const url = new URL(request.url, "http://127.0.0.1")
+    const pathname = url.pathname
+
+    if (
+      (pathname === "/api/skills/list" || pathname === "/skills/list") &&
+      (request.method === "POST" || request.method === "GET")
+    ) {
+      let rawBody: unknown = {}
+      if (request.method === "POST") {
+        const text = await request.text()
+        if (text.trim().length > 0) {
+          try {
+            rawBody = JSON.parse(text)
+          } catch {
+            return invalidSkillsRequestResponse("Malformed JSON body for skills/list")
+          }
+        }
+      } else {
+        rawBody = {
+          ...(url.searchParams.get("cwd") ? { cwd: url.searchParams.get("cwd")! } : {}),
+          ...(url.searchParams.get("forceReload") === "true" ? { forceReload: true } : {}),
+          ...(url.searchParams.get("includeDisabled") === "true" ? { includeDisabled: true } : {})
+        }
+      }
+      const decoded = decodeSkillsListOption(rawBody)
+      if (Option.isNone(decoded)) {
+        return invalidSkillsRequestResponse("Invalid skills/list request payload")
+      }
+      const reqCwd = decoded.value.cwd ?? resolveRequestDefaultDirectory(request, defaultCwd)
+      const result = registry.listSkills({
+        cwd: reqCwd,
+        forceReload: decoded.value.forceReload,
+        extraRoots: decoded.value.extraRoots,
+        includeDisabled: decoded.value.includeDisabled
+      })
+      return jsonResponse(result)
+    }
+
+    if (
+      (pathname === "/api/skills/config/write" || pathname === "/skills/config/write") &&
+      request.method === "POST"
+    ) {
+      let rawBody: unknown
+      try {
+        rawBody = JSON.parse(await request.text())
+      } catch {
+        return invalidSkillsRequestResponse("Malformed JSON body for skills/config/write")
+      }
+      const decoded = decodeSkillsConfigWriteOption(rawBody)
+      if (Option.isNone(decoded)) {
+        return invalidSkillsRequestResponse("Invalid skills/config/write request payload")
+      }
+      const reqCwd = decoded.value.cwd ?? resolveRequestDefaultDirectory(request, defaultCwd)
+      try {
+        const result = registry.writeConfigRule({
+          cwd: reqCwd,
+          scope: decoded.value.scope,
+          rule: decoded.value.rule
+        })
+        return jsonResponse(result)
+      } catch (err) {
+        if (err instanceof SkillConfigWriteError) {
+          return invalidSkillsRequestResponse(err.message)
+        }
+        return jsonResponse(
+          { message: err instanceof Error ? err.message : String(err) },
+          500
+        )
+      }
+    }
+
+    if (
+      (pathname === "/api/skills/extraRoots/set" || pathname === "/skills/extraRoots/set") &&
+      request.method === "POST"
+    ) {
+      let rawBody: unknown
+      try {
+        rawBody = JSON.parse(await request.text())
+      } catch {
+        return invalidSkillsRequestResponse("Malformed JSON body for skills/extraRoots/set")
+      }
+      const decoded = decodeSkillsExtraRootsSetOption(rawBody)
+      if (Option.isNone(decoded)) {
+        return invalidSkillsRequestResponse("Invalid skills/extraRoots/set request payload")
+      }
+      const reqCwd = decoded.value.cwd ?? resolveRequestDefaultDirectory(request, defaultCwd)
+      const result = registry.setExtraRoots({
+        cwd: reqCwd,
+        roots: decoded.value.roots
+      })
+      return jsonResponse(result)
+    }
+
+    if (
+      (pathname === "/api/skills/events" || pathname === "/skills/events") &&
+      request.method === "GET"
+    ) {
+      const rawCwdQuery = url.searchParams.get("cwd") ?? url.searchParams.get("directory")
+      const canonicalCwdFilter =
+        rawCwdQuery && rawCwdQuery.trim().length > 0
+          ? registry.resolveCanonicalCwd(rawCwdQuery.trim())
+          : undefined
+      if (canonicalCwdFilter) {
+        registry.ensureWatcher(canonicalCwdFilter)
+      } else {
+        registry.ensureWatcher(resolveRequestDefaultDirectory(request, defaultCwd))
+      }
+
+      let subscriber: DaemonSkillsSseSubscriber | undefined
+      const stream = new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          let closed = false
+          const close = (): void => {
+            if (closed) return
+            closed = true
+            if (subscriber) {
+              this.skillsSseSubscribers.delete(subscriber)
+            }
+            try {
+              controller.close()
+            } catch {
+              // Already closed
+            }
+          }
+          subscriber = {
+            canonicalCwdFilter,
+            push: (ev) => {
+              if (closed) return
+              try {
+                const frame = `event: skills/changed\ndata: ${JSON.stringify(ev)}\n\n`
+                controller.enqueue(sseEncoder.encode(frame))
+              } catch {
+                close()
+              }
+            },
+            close
+          }
+          this.skillsSseSubscribers.add(subscriber)
+          controller.enqueue(sseEncoder.encode(": connected\n\n"))
+          request.signal.addEventListener("abort", close, { once: true })
+        },
+        cancel: () => {
+          subscriber?.close()
+        }
+      })
+
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no"
+        }
+      })
+    }
+
+    return null
   }
 
   async createSession(input: CreateManagedSessionInput = {}): Promise<ManagedSessionInfo> {

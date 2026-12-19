@@ -33,6 +33,7 @@ import type { Qwen4InferencePopoutController } from "./windows/qwen4-inference-w
 import type { SurgeryStudioPopoutController } from "./windows/surgery-studio-window.ts"
 import type { DesktopWindowRegistry } from "./windows/registry.ts"
 import type { DesktopWindowBus } from "./windows/windowBus.ts"
+import type { DesktopSkillsBridge } from "./ipc/skillsIpc.ts"
 import type { WorkingDirectorySwitcher } from "./workspace/workingDirSwitcher.ts"
 
 export interface DesktopSidecarMutualExclusionDeps {
@@ -147,6 +148,7 @@ export interface DesktopRuntime {
   readonly localMemoryBridge?: LocalMemoryBridge | undefined
   readonly mcpStore: DesktopMcpAndReviewStore
   readonly sessionMcpHost: SessionMcpHost
+  readonly skillsBridge?: DesktopSkillsBridge | undefined
   readonly psionicServerAttachment?: DesktopPsionicServerAttachment | undefined
   readonly detachedRunner: DetachedAgentRunnerClient
   readonly coworkVmManager?: CoworkVmManager | undefined

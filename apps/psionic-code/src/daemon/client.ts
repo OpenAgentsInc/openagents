@@ -6,12 +6,20 @@
  * Zero raw `node:http` client code.
  */
 import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import {
   PsionicClient,
   type PsionicClientError,
   type PsionicClientShape
 } from "@openagentsinc/agent/client/index.ts"
+import { PSIONIC_DIRECTORY_HEADER } from "@openagentsinc/agent/protocol/index.ts"
+import {
+  SkillsChangedNotificationSchema,
+  SkillsConfigWriteResponseSchema,
+  SkillsExtraRootsSetResponseSchema,
+  SkillsListResponseSchema
+} from "@openagentsinc/effect-acp"
 import type { ToolApprovalDecision } from "../chat/permissions.ts"
 import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts"
 import {
@@ -27,6 +35,13 @@ import {
   type DaemonHealthResponse,
   type DaemonLogsResponse,
   type DaemonSessionEvent,
+  type DaemonSkillsChangedEvent,
+  type DaemonSkillsConfigWriteInput,
+  type DaemonSkillsConfigWriteResponse,
+  type DaemonSkillsExtraRootsSetInput,
+  type DaemonSkillsExtraRootsSetResponse,
+  type DaemonSkillsListInput,
+  type DaemonSkillsListResponse,
   type ManagedSessionInfo,
   type RemoveSessionResponse,
   type RespondApprovalResponse,
@@ -42,6 +57,12 @@ export interface PsionicDaemonClientOptions {
 }
 
 export interface AttachStreamHandle extends AsyncIterable<DaemonSessionEvent> {
+  readonly disconnect: () => void
+  readonly closed: Promise<void>
+}
+
+export interface SkillsEventStreamHandle extends AsyncIterable<DaemonSkillsChangedEvent> {
+  readonly ready: Promise<void>
   readonly disconnect: () => void
   readonly closed: Promise<void>
 }
@@ -96,12 +117,18 @@ async function runClientEffect<A>(effect: Effect.Effect<A, PsionicClientError>):
 export class PsionicDaemonClient {
   readonly url: string
   readonly inner: PsionicClientShape
+  private readonly token: string | undefined
+  private readonly directory: string | undefined
+  private readonly fetchImpl: typeof fetch
 
   constructor(options: PsionicDaemonClientOptions) {
     this.url = assertLocalPsionicEndpointUrl(options.url.replace(/\/+$/, ""), {
       context: "PsionicDaemonClient",
       enforceLocalOnly: true
     })
+    this.token = options.token
+    this.directory = options.directory
+    this.fetchImpl = options.fetch ?? globalThis.fetch
     this.inner = PsionicClient.make({
       baseUrl: this.url,
       token: options.token,
@@ -256,6 +283,237 @@ export class PsionicDaemonClient {
   async shutdown(): Promise<{ readonly ok: true; readonly shuttingDown: true }> {
     const res = await runClientEffect(this.inner.shutdown())
     return { ok: res.ok, shuttingDown: res.shuttingDown }
+  }
+
+  private buildAuthHeaders(extra: Record<string, string> = {}): Record<string, string> {
+    const headers: Record<string, string> = { ...extra }
+    if (this.token && this.token.trim().length > 0) {
+      headers["authorization"] = `Bearer ${this.token}`
+    }
+    if (this.directory && this.directory.trim().length > 0) {
+      headers[PSIONIC_DIRECTORY_HEADER] = encodeURIComponent(this.directory)
+    }
+    return headers
+  }
+
+  private async postSkillsJson<T>(
+    endpointPath: string,
+    payload: unknown,
+    decode: (raw: unknown) => T
+  ): Promise<T> {
+    const res = await this.fetchImpl(`${this.url}${endpointPath}`, {
+      method: "POST",
+      headers: this.buildAuthHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify(payload)
+    })
+    const text = await res.text()
+    if (!res.ok) {
+      let msg = `Daemon request '${endpointPath}' failed with status ${res.status}`
+      try {
+        const parsed = JSON.parse(text) as { message?: unknown }
+        if (typeof parsed.message === "string" && parsed.message.length > 0) {
+          msg = parsed.message
+        }
+      } catch {
+        if (text.trim().length > 0) msg = text.trim()
+      }
+      throw new DaemonClientError(msg, res.status)
+    }
+    const rawJson: unknown = text.trim().length > 0 ? JSON.parse(text) : {}
+    return decode(rawJson)
+  }
+
+  async listSkills(input: DaemonSkillsListInput = {}): Promise<DaemonSkillsListResponse> {
+    return this.postSkillsJson(
+      "/api/skills/list",
+      input,
+      Schema.decodeUnknownSync(SkillsListResponseSchema)
+    )
+  }
+
+  async writeSkillConfig(
+    input: DaemonSkillsConfigWriteInput
+  ): Promise<DaemonSkillsConfigWriteResponse> {
+    return this.postSkillsJson(
+      "/api/skills/config/write",
+      input,
+      Schema.decodeUnknownSync(SkillsConfigWriteResponseSchema)
+    )
+  }
+
+  async setSkillExtraRoots(
+    input: DaemonSkillsExtraRootsSetInput
+  ): Promise<DaemonSkillsExtraRootsSetResponse> {
+    return this.postSkillsJson(
+      "/api/skills/extraRoots/set",
+      input,
+      Schema.decodeUnknownSync(SkillsExtraRootsSetResponseSchema)
+    )
+  }
+
+  subscribeSkillsChanged(
+    options: {
+      readonly cwd?: string | undefined
+      readonly signal?: AbortSignal | undefined
+      readonly onEvent?: ((event: DaemonSkillsChangedEvent) => void) | undefined
+    } = {}
+  ): SkillsEventStreamHandle {
+    const abortCtrl = new AbortController()
+    const queue: Array<DaemonSkillsChangedEvent> = []
+    const waiters: Array<(res: IteratorResult<DaemonSkillsChangedEvent>) => void> = []
+    let ended = false
+    let streamError: Error | undefined
+    let resolveClosed!: () => void
+    let resolveReady!: () => void
+    let rejectReady!: (err: unknown) => void
+    let readySettled = false
+
+    const closed = new Promise<void>((resolve) => {
+      resolveClosed = resolve
+    })
+    const ready = new Promise<void>((resolve, reject) => {
+      resolveReady = resolve
+      rejectReady = reject
+    })
+
+    const markReady = (): void => {
+      if (readySettled) return
+      readySettled = true
+      resolveReady()
+    }
+
+    const failReady = (err: Error): void => {
+      if (readySettled) return
+      readySettled = true
+      rejectReady(err)
+    }
+
+    const finish = (err?: Error): void => {
+      if (ended) return
+      ended = true
+      if (err) {
+        streamError = err
+        failReady(err)
+      } else {
+        markReady()
+      }
+      while (waiters.length > 0) {
+        waiters.shift()?.({ value: undefined, done: true })
+      }
+      resolveClosed()
+    }
+
+    const disconnect = (): void => {
+      if (!abortCtrl.signal.aborted) {
+        abortCtrl.abort()
+      }
+      finish()
+    }
+
+    if (options.signal?.aborted) {
+      finish()
+    } else {
+      options.signal?.addEventListener("abort", disconnect, { once: true })
+      const search = options.cwd ? `?cwd=${encodeURIComponent(options.cwd)}` : ""
+      void (async () => {
+        const res = await this.fetchImpl(`${this.url}/api/skills/events${search}`, {
+          method: "GET",
+          headers: this.buildAuthHeaders({ accept: "text/event-stream" }),
+          signal: abortCtrl.signal
+        })
+        if (!res.ok || !res.body) {
+          throw new DaemonClientError(
+            `Failed to subscribe to /api/skills/events (status ${res.status})`,
+            res.status
+          )
+        }
+        markReady()
+        const reader = res.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ""
+        try {
+          for (;;) {
+            const step = await reader.read()
+            if (step.done || ended) break
+            buffer += decoder.decode(step.value, { stream: true })
+            let sepIdx = buffer.indexOf("\n\n")
+            while (sepIdx !== -1) {
+              const rawFrame = buffer.slice(0, sepIdx)
+              buffer = buffer.slice(sepIdx + 2)
+              sepIdx = buffer.indexOf("\n\n")
+              const dataLines: Array<string> = []
+              for (const line of rawFrame.split("\n")) {
+                if (line.startsWith("data:")) {
+                  dataLines.push(line.slice(5).trimStart())
+                }
+              }
+              if (dataLines.length === 0) continue
+              try {
+                const rawObj: unknown = JSON.parse(dataLines.join("\n"))
+                const decoded = Schema.decodeUnknownSync(SkillsChangedNotificationSchema)(rawObj)
+                const ev: DaemonSkillsChangedEvent = {
+                  type: "skills_changed",
+                  method: "skills/changed",
+                  ...decoded
+                }
+                options.onEvent?.(ev)
+                const waiter = waiters.shift()
+                if (waiter) {
+                  waiter({ value: ev, done: false })
+                } else {
+                  queue.push(ev)
+                }
+              } catch {
+                // Ignore non-matching frames
+              }
+            }
+          }
+          finish()
+        } finally {
+          void reader.cancel().catch(() => undefined)
+        }
+      })()
+        .catch((err) => {
+          if (abortCtrl.signal.aborted) {
+            finish()
+          } else {
+            finish(err instanceof Error ? err : new Error(String(err)))
+          }
+        })
+        .finally(() => {
+          options.signal?.removeEventListener("abort", disconnect)
+        })
+    }
+
+    const iterator: AsyncIterator<DaemonSkillsChangedEvent> = {
+      next: async () => {
+        if (queue.length > 0) {
+          return { value: queue.shift()!, done: false }
+        }
+        if (ended) {
+          if (streamError) {
+            const err = streamError
+            streamError = undefined
+            throw err
+          }
+          return { value: undefined, done: true }
+        }
+        return new Promise((resolve) => {
+          waiters.push(resolve)
+        })
+      },
+      return: async () => {
+        disconnect()
+        return { value: undefined, done: true }
+      }
+    }
+
+    return {
+      ready,
+      disconnect,
+      closed,
+      [Symbol.asyncIterator]: () => iterator
+    }
   }
 
   attach(

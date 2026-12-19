@@ -27,10 +27,13 @@ import {
   AcpProtocolError,
   makeAcpRpcConnection,
   negotiateProtocolVersion,
+  notifyAcpSkillsChanged,
+  registerAcpSkillsHandlers,
   type AcpError,
   type AcpRpcConnection,
   type AcpTransport
 } from "@openagentsinc/effect-acp"
+import { makeSkillsRegistryService } from "@openagentsinc/agent/skills/index.ts"
 import type { DecisionGateSettings } from "../chat/decisionGate.ts"
 import { acquireLocalPsionicParentBinding } from "../chat/localPsionic.ts"
 import {
@@ -42,6 +45,7 @@ import type { ReasoningEffortProfile } from "../chat/preferences.ts"
 import { ChatTurnEvent, type ExecutionMode } from "../chat/provider.ts"
 import type { ChatSession } from "../chat/session.ts"
 import { makeChatSessionDriver } from "../daemon/sessionDriver.ts"
+import { getCuratedBundledSkills } from "../skills/discovery.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import {
   makeNodeStdioServerAcpTransport,
@@ -208,6 +212,11 @@ function mapClientErrorToAcp(err: PsionicClientError): AcpError {
 export interface PsionicAcpServerOptions {
   readonly cwd?: string | undefined
   readonly homeDir?: string | undefined
+  readonly configDir?: string | undefined
+  readonly adminSkillsDir?: string | null | undefined
+  readonly managedSettingsPath?: string | null | undefined
+  readonly skillsDebounceMs?: number | undefined
+  readonly watchSkillsFs?: boolean | undefined
   readonly mode?: ExecutionMode | undefined
   readonly baseUrl?: string | undefined
   readonly model?: string | undefined
@@ -332,16 +341,40 @@ export const createPsionicAcpServer = (
         )
     }
 
+    const skillsService = yield* makeSkillsRegistryService({
+      defaultCwd,
+      homeDir: options.homeDir,
+      configDir: options.configDir,
+      adminSkillsDir: options.adminSkillsDir,
+      managedSettingsPath: options.managedSettingsPath,
+      debounceMs: options.skillsDebounceMs,
+      watchFs: options.watchSkillsFs,
+      includeBundled: true,
+      bundledSkills: getCuratedBundledSkills()
+    })
+
     const rpc = yield* makeAcpRpcConnection(trackedTransport, {
       defaultTimeoutMs: options.permissionRequestTimeoutMs ?? DEFAULT_PERMISSION_REQUEST_TIMEOUT_MS,
       onTransportClosed: () =>
-        Effect.sync(() => {
-          transportClosed = true
-          notifyIfDrained()
-        })
+        skillsService.dispose.pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              transportClosed = true
+              notifyIfDrained()
+            })
+          )
+        )
     })
 
+    yield* skillsService.changes.pipe(
+      Stream.runForEach((ev) =>
+        transportClosed ? Effect.void : notifyAcpSkillsChanged(rpc, ev).pipe(Effect.ignore)
+      ),
+      Effect.forkScoped
+    )
+
     const cleanupSessions = Effect.gen(function* () {
+      yield* skillsService.dispose.pipe(Effect.ignore)
       releaseParentBinding?.()
       for (const id of [...trackedSessionIds]) {
         activeTurnAborts.get(id)?.abort()
@@ -351,6 +384,29 @@ export const createPsionicAcpServer = (
       activeTurnAborts.clear()
     })
     yield* Effect.addFinalizer(() => cleanupSessions)
+
+    yield* registerAcpSkillsHandlers(rpc, {
+      list: (input) =>
+        skillsService.listSkills({
+          cwd: input.cwd && input.cwd.trim().length > 0 ? input.cwd : defaultCwd,
+          forceReload: input.forceReload,
+          extraRoots: input.extraRoots,
+          includeDisabled: input.includeDisabled
+        }),
+      writeConfig: (input) =>
+        skillsService
+          .writeConfigRule({
+            cwd: input.cwd && input.cwd.trim().length > 0 ? input.cwd : defaultCwd,
+            scope: input.scope,
+            rule: input.rule
+          })
+          .pipe(Effect.mapError((err) => AcpProtocolError.invalidParams(err.message))),
+      setExtraRoots: (input) =>
+        skillsService.setExtraRoots({
+          cwd: input.cwd && input.cwd.trim().length > 0 ? input.cwd : defaultCwd,
+          roots: input.roots
+        })
+    })
 
     yield* rpc.registerRequestHandler(AGENT_METHODS.initialize, (rawParams) =>
       Effect.gen(function* () {

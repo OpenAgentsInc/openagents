@@ -2,6 +2,18 @@
  * Layer 2/8 — Wire contracts and state types for the Psionic Code Managed Background Daemon.
  */
 import { PSIONIC_DAEMON_SCHEMA_VERSION } from "@openagentsinc/shared/psionic-code-wire.ts"
+import type {
+  SetSkillExtraRootsInput,
+  SetSkillExtraRootsResult,
+  SkillConfigScope,
+  SkillDiagnostic,
+  SkillEnableRule,
+  SkillSummary,
+  SkillsChangedEvent,
+  SkillsListInput,
+  SkillsListResult,
+  WriteSkillConfigRuleResult
+} from "@openagentsinc/agent/skills/index.ts"
 import type { AgentPermissionMode, ToolApprovalDecision, ToolApprovalRequest } from "../chat/permissions.ts"
 import type {
   ChatEndpoint,
@@ -145,4 +157,28 @@ export interface RespondApprovalResponse {
 export interface RemoveSessionResponse {
   readonly removed: true
   readonly sessionId: string
+}
+
+export type {
+  SetSkillExtraRootsInput as DaemonSkillsExtraRootsSetInput,
+  SetSkillExtraRootsResult as DaemonSkillsExtraRootsSetResponse,
+  SkillConfigScope as DaemonSkillConfigScope,
+  SkillDiagnostic as DaemonSkillDiagnostic,
+  SkillEnableRule as DaemonSkillEnableRule,
+  SkillSummary as DaemonSkillSummary,
+  SkillsChangedEvent,
+  SkillsListInput as DaemonSkillsListInput,
+  SkillsListResult as DaemonSkillsListResponse,
+  WriteSkillConfigRuleResult as DaemonSkillsConfigWriteResponse
+}
+
+export interface DaemonSkillsConfigWriteInput {
+  readonly cwd?: string | undefined
+  readonly scope: SkillConfigScope
+  readonly rule: SkillEnableRule
+}
+
+export interface DaemonSkillsChangedEvent extends SkillsChangedEvent {
+  readonly type: "skills_changed"
+  readonly method: "skills/changed"
 }

@@ -60,6 +60,20 @@ import {
   type AcpTransport,
   type JsonRpcNotification
 } from "./rpc.ts"
+import {
+  addAcpSkillsChangedListener,
+  requestAcpSkillsConfigWrite,
+  requestAcpSkillsExtraRootsSet,
+  requestAcpSkillsList,
+  skillsChangedStreamFromRpc,
+  type AcpSkillsChangedNotification,
+  type AcpSkillsConfigWriteRequest,
+  type AcpSkillsConfigWriteResponse,
+  type AcpSkillsExtraRootsSetRequest,
+  type AcpSkillsExtraRootsSetResponse,
+  type AcpSkillsListRequest,
+  type AcpSkillsListResponse
+} from "./skills.ts"
 
 // ---- Typed Request / Response Shapes ----
 
@@ -213,6 +227,7 @@ export interface AcpClientOptions {
   readonly clientHandlers?: AcpClientRequestHandlers | undefined
   readonly promptSuggestions?: boolean | AcpClientPromptSuggestionsCapabilities | undefined
   readonly onSessionUpdate?: ((event: AcpSessionUpdateEnvelope) => void) | undefined
+  readonly onSkillsChanged?: ((event: AcpSkillsChangedNotification) => void) | undefined
   readonly onTransportClosed?: ((error?: AcpTransportError) => Effect.Effect<void>) | undefined
 }
 
@@ -304,8 +319,23 @@ export interface AcpClient {
       options?: AcpRpcRequestOptions
     ) => Effect.Effect<Readonly<Record<string, unknown>>, AcpError>
   }
+  readonly skills: {
+    readonly list: (
+      input?: AcpSkillsListRequest,
+      options?: AcpRpcRequestOptions
+    ) => Effect.Effect<AcpSkillsListResponse, AcpError>
+    readonly writeConfig: (
+      input: AcpSkillsConfigWriteRequest,
+      options?: AcpRpcRequestOptions
+    ) => Effect.Effect<AcpSkillsConfigWriteResponse, AcpError>
+    readonly setExtraRoots: (
+      input: AcpSkillsExtraRootsSetRequest,
+      options?: AcpRpcRequestOptions
+    ) => Effect.Effect<AcpSkillsExtraRootsSetResponse, AcpError>
+  }
   readonly sessionUpdates: Stream.Stream<AcpSessionUpdateEnvelope>
   readonly sessionUpdatesFor: (sessionId: string) => Stream.Stream<AcpSessionUpdateEnvelope>
+  readonly skillsChangedUpdates: Stream.Stream<AcpSkillsChangedNotification>
   readonly promptSuggestionsUpdates: Stream.Stream<{
     readonly sessionId: string
     readonly update: AcpPromptSuggestionsUpdate
@@ -313,6 +343,7 @@ export interface AcpClient {
   readonly promptSuggestionsFor: (sessionId: string) => Stream.Stream<AcpPromptSuggestionsUpdate>
   readonly notifications: Stream.Stream<JsonRpcNotification>
   readonly onSessionUpdate: (listener: (event: AcpSessionUpdateEnvelope) => void) => () => void
+  readonly onSkillsChanged: (listener: (event: AcpSkillsChangedNotification) => void) => () => void
   readonly registerRequestHandler: (
     method: string,
     handler: AcpRpcRequestHandler
@@ -416,6 +447,10 @@ export const makeAcpClient = (
         }
       }
     })
+
+    if (options.onSkillsChanged) {
+      addAcpSkillsChangedListener(rpc, options.onSkillsChanged)
+    }
 
     const registerClientHandlers = (
       handlers: AcpClientRequestHandlers
@@ -1052,12 +1087,19 @@ export const makeAcpClient = (
         cancel,
         cancelToolCall
       },
+      skills: {
+        list: (input, reqOptions) => requestAcpSkillsList(rpc, input, reqOptions),
+        writeConfig: (input, reqOptions) => requestAcpSkillsConfigWrite(rpc, input, reqOptions),
+        setExtraRoots: (input, reqOptions) => requestAcpSkillsExtraRootsSet(rpc, input, reqOptions)
+      },
       sessionUpdates,
       sessionUpdatesFor,
+      skillsChangedUpdates: skillsChangedStreamFromRpc(rpc),
       promptSuggestionsUpdates,
       promptSuggestionsFor,
       notifications: rpc.notifications,
       onSessionUpdate,
+      onSkillsChanged: (listener) => addAcpSkillsChangedListener(rpc, listener),
       registerRequestHandler: rpc.registerRequestHandler,
       registerClientHandlers,
       request: rpc.request,
@@ -1066,4 +1108,5 @@ export const makeAcpClient = (
     }
   })
 
+export * from "./skills.ts"
 export type { AcpRequestId, AcpRpcRequestContext, AcpRpcRequestHandler, AcpRpcRequestOptions }

@@ -5,8 +5,13 @@
  * Optional hosted/telemetry/remote capabilities plug in via `LayerNode.replace(...)` on
  * `InferenceProviderRegistryNode`, `TelemetrySinkNode`, and `RemoteBridgeSinkNode`.
  */
-import { LayerNode } from "@openagentsinc/shared/effect"
+import { LayerNode, makeLocationNode } from "@openagentsinc/shared/effect"
 import * as Layer from "effect/Layer"
+import {
+  makeSkillsRegistryLayer,
+  SkillsRegistryService,
+  type SkillsRegistryServiceShape
+} from "../skills/watcher.ts"
 import {
   makeSessionEventBusConfigLayer,
   SessionEventBus,
@@ -156,9 +161,21 @@ export {
   type TurnStepExecutorShape
 }
 
+export const SkillsRegistryNode = makeLocationNode({
+  service: SkillsRegistryService,
+  layer: makeSkillsRegistryLayer({ autoWatchOnList: false }),
+  deps: []
+})
+
+export {
+  makeSkillsRegistryLayer,
+  SkillsRegistryService,
+  type SkillsRegistryServiceShape
+}
+
 /**
- * Full `LayerNode` graph exposing all five core `PsionicEngine` services plus
- * pure DI extension sinks.
+ * Full `LayerNode` graph exposing core `PsionicEngine` services, `SkillsRegistryService`,
+ * and pure DI extension sinks.
  */
 export const PsionicEngineGraph = LayerNode.group([
   SessionEventBusNode,
@@ -166,6 +183,7 @@ export const PsionicEngineGraph = LayerNode.group([
   TurnContextBuilderNode,
   ToolPipelineNode,
   TurnStepExecutorNode,
+  SkillsRegistryNode,
   InferenceProviderRegistryNode,
   TelemetrySinkNode,
   RemoteBridgeSinkNode
@@ -178,12 +196,13 @@ export interface CompilePsionicEngineOptions {
   readonly inferenceProvider?: InferenceProviderRegistryShape | undefined
   readonly telemetrySink?: TelemetrySinkShape | undefined
   readonly remoteBridgeSink?: RemoteBridgeSinkShape | undefined
+  readonly skillsRegistry?: SkillsRegistryServiceShape | undefined
   readonly replacements?: LayerNode.Replacements | undefined
 }
 
 /**
  * Compile a per-session `PsionicEngine` `Layer` via `LayerNode.compile(...)` with optional
- * surgical `.replace(...)` overrides for inference, telemetry, and remote bridge sinks.
+ * surgical `.replace(...)` overrides for inference, telemetry, skills, and remote bridge sinks.
  */
 export function compilePsionicEngineLayer(
   options: CompilePsionicEngineOptions
@@ -212,6 +231,13 @@ export function compilePsionicEngineLayer(
     replacements.push(
       RemoteBridgeSinkNode.replace(
         Layer.succeed(RemoteBridgeSink, RemoteBridgeSink.of(options.remoteBridgeSink))
+      )
+    )
+  }
+  if (options.skillsRegistry) {
+    replacements.push(
+      SkillsRegistryNode.replace(
+        Layer.succeed(SkillsRegistryService, SkillsRegistryService.of(options.skillsRegistry))
       )
     )
   }

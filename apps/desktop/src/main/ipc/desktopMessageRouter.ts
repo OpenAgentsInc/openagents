@@ -21,6 +21,7 @@ import {
 import { isSmokeExitEnabled } from "../smoke/smokeEnv.ts"
 import type { IpcMessageSenderLike } from "../windows/scheme.ts"
 import { handleDesktopAuthMessage } from "./auth.ts"
+import { handleSkillsIdeInvoke, isSkillsIdeMethod } from "./skillsIpc.ts"
 import { handleEnrolledDesktopConsultRead } from "../mcp/proConsultReadHandler.ts"
 import { ProInteractionResumeBridge } from "../mcp/proInteractionResumeBridge.ts"
 import type { DesktopMessageContext } from "./ipcTypes.ts"
@@ -458,6 +459,39 @@ export function handleDesktopMessageWithContext(
     }
 
     default: {
+      if (isSkillsIdeMethod(method)) {
+        const invokeParams =
+          typeof body["params"] === "object" &&
+          body["params"] !== null &&
+          !Array.isArray(body["params"])
+            ? (body["params"] as Record<string, unknown>)
+            : body
+        void handleSkillsIdeInvoke(
+          {
+            ensureRuntime: ctx.ensureRuntime,
+            pushIdeEventToWeb: ctx.pushIdeEventToWeb,
+            refreshGitStatusAndPush: () => rt.windowBus.refreshGitStatusAndPush(),
+            applyWorkingDirectory: () => false,
+            pickWorkingDirectory: ctx.pickWorkingDirectory,
+            handleExportDiagnostics: async () => ({}),
+            attachWindowListeners: () => {}
+          },
+          method,
+          invokeParams
+        )
+          .then((res) => {
+            if (id) replyRpc(id, res)
+          })
+          .catch((err: unknown) => {
+            if (id) {
+              replyRpc(id, {
+                ok: false,
+                error: err instanceof Error ? err.message : String(err)
+              })
+            }
+          })
+        return
+      }
       if (
         method === "proHydrateSession" ||
         method === "proSyncResumeQueue" ||

@@ -3,6 +3,7 @@ import { app, dialog, safeStorage, shell } from "electron"
 import fs from "node:fs"
 import path from "node:path"
 import {
+  ACP_SKILLS_METHODS,
   DesktopPsionicServerAttachment,
   DetachedAgentRunnerClient,
   detectOpenAgentsOs,
@@ -17,6 +18,7 @@ import { createAuthModeCoordinator } from "./authModeCoordinator.ts"
 import type { DesktopRuntime } from "./desktopRuntime.ts"
 import { getGitReviewSnapshot } from "./ide/git.ts"
 import { mcpTokenSecretKey } from "./ipc/antigravityAndMcpIpc.ts"
+import { createDesktopSkillsBridge, DESKTOP_SKILLS_CHANNELS } from "./ipc/skillsIpc.ts"
 import { getDesktopLogger } from "./logging.ts"
 import { DesktopLocalKeyManager } from "./localEncryptionKeyManager.ts"
 import { createLocalMemoryBridge } from "./localMemoryBridge.ts"
@@ -479,6 +481,17 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     mcpStore,
     hostControlBackend,
     sessionMcpHost,
+    skillsBridge: createDesktopSkillsBridge({
+      getDefaultCwd: () => opts.getRuntime()?.activeCwd ?? persistedCwd.cwd,
+      onSkillsChanged: (event) => {
+        windowBus.pushIdeEventToWeb({
+          kind: DESKTOP_SKILLS_CHANNELS.changed,
+          method: ACP_SKILLS_METHODS.changed,
+          ...event
+        })
+        windowBus.sendToAllRenderers(DESKTOP_SKILLS_CHANNELS.changed, event)
+      }
+    }),
     psionicServerAttachment,
     detachedRunner,
     trustedCwds,
