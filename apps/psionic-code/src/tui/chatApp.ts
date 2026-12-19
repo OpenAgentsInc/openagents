@@ -437,6 +437,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       postFrameWarmupTimer = setTimeout(() => {
         postFrameWarmupTimer = undefined
         if (closing) return
+        composer?.ensureKeymapReady()
+        void composer?.workspaceFileIndex.warmAsync()
         void hydrateTBenchAutocompleteTasksAsync()
         warmHighlighter().catch(() => {})
       }, 50)
@@ -1046,7 +1048,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     suspendToShell: () => suspendToShell(), finishAndExit: () => finishAndExit(),
     executeBashEscapePrompt: (rawCmd) => executeBashEscapePrompt(rawCmd),
     onCancelPendingSteers: () => { steerController.clear() },
-    runPrompt: (raw, opts) => runPrompt(raw, opts)
+    runPrompt: (raw, opts) => runPrompt(raw, opts),
+    warmWorkspaceIndex: false,
+    deferKeymapInit: true,
+    persistPromptHistory:
+      options.noSessionPersistence !== true &&
+      process.env["PSIONIC_NO_SESSION_PERSISTENCE"] !== "1"
   })
   composer.ghostController.setEffectRunner(uiEffectRunner)
 

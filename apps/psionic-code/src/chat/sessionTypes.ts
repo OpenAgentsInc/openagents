@@ -130,6 +130,7 @@ import {
 import { ContentReplacementState } from "./toolOutputSpill.ts"
 import type { PersistedToolDiffMetadata, SessionTranscriptWriter } from "./transcript.ts"
 import { TurnSnapshotStore, type RewindMode, type RewindSelector, type TurnRewindResult } from "./turnSnapshots.ts"
+import type { LiveSteeringChannel, LiveSteeringQueue } from "./liveSteering.ts"
 
 export type Qwen4WorkspaceContextTracker = ReturnType<typeof createQwen4WorkspaceContextTracker>
 
@@ -966,6 +967,7 @@ export interface StreamTurnOptions {
   readonly images?: ReadonlyArray<ChatImageAttachment> | undefined
   readonly turnBudgetMs?: number | undefined
   readonly commitPartialOnAbort?: boolean | undefined
+  readonly liveSteering?: LiveSteeringQueue | LiveSteeringChannel | undefined
 }
 
 export interface TurnLoopHost {

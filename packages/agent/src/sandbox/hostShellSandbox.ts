@@ -804,6 +804,7 @@ export const wrapShellCreateBeforeInvocationEffect = (
     invocation.env["TMPDIR"] = canonicalTmp
     invocation.env["TEMP"] = canonicalTmp
     invocation.env["TMP"] = canonicalTmp
+    invocation.env["TMPPREFIX"] = pathSvc.join(canonicalTmp, "zsh")
 
     return {
       wrapped: true,
@@ -814,6 +815,15 @@ export const wrapShellCreateBeforeInvocationEffect = (
       ...(profilePath ? { profilePath } : {})
     }
   })
+
+const HOST_SANDBOX_WRITE_DENIAL_RE =
+  /Operation not permitted|Read-only file system|Permission denied|Failure writing output to destination|can't create temp file|cannot create temp file/i
+
+export const isHostSandboxWriteDenialOutput = (output: string): boolean =>
+  HOST_SANDBOX_WRITE_DENIAL_RE.test(output)
+
+export const formatHostSandboxDenialNote = (receipt: WrappedShellInvocationReceipt): string =>
+  `[host sandbox (${receipt.backend})] Blocked by OS sandbox policy (writes confined to ${receipt.canonicalCwd} and $TMPDIR (${receipt.sessionScopedTmpDir}); use $TMPDIR instead of /tmp; sensitive home paths denied).`
 
 export const wrapShellCreateBeforeInvocationAsync = (
   invocation: {

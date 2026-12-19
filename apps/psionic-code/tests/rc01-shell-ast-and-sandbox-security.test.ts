@@ -708,4 +708,72 @@ describe("Fix Pack RC-01 — Shell AST, env Read-Only, Protected Paths, --add-di
       }
     })
   })
+
+  describe("6. macOS Seatbelt zsh TMPPREFIX heredocs & $TMPDIR denial diagnostics (#14890)", () => {
+    it.runIf(process.platform === "darwin" && fs.existsSync("/usr/bin/sandbox-exec"))(
+      "executes zsh heredocs (cat <<EOF and python3 - <<PY) cleanly inside macOS Seatbelt while blocking /tmp writes with $TMPDIR guidance",
+      async () => {
+        const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp07-seatbelt-ws-"))
+        const sessionsRoot = fs.mkdtempSync(path.join(os.tmpdir(), "omp07-seatbelt-sess-"))
+        const sessionId = `omp07-seatbelt-${Date.now()}`
+        const forbiddenTmpFile = `/tmp/omp07-forbidden-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`
+        try {
+          const tools = new Map(createWorkspaceTools().map((t) => [t.name, t]))
+          const bash = tools.get("bash")!
+          const ctx = {
+            cwd: wsDir,
+            sessionId,
+            agentId: "omp07-agent",
+            sandbox: {
+              enabled: true,
+              sessionsRoot
+            }
+          }
+
+          const catHeredoc = await Effect.runPromise(
+            bash.executeRaw(
+              JSON.stringify({
+                command: `/bin/zsh -c "cat <<'EOF'\nhello-seatbelt-heredoc\nEOF"`
+              }),
+              ctx
+            )
+          )
+          expect(catHeredoc.ok).toBe(true)
+          expect(catHeredoc.sandboxAudit?.status).toBe("macos_seatbelt")
+          expect(catHeredoc.content).toContain("hello-seatbelt-heredoc")
+
+          const pyHeredoc = await Effect.runPromise(
+            bash.executeRaw(
+              JSON.stringify({
+                command: `/bin/zsh -c "python3 - <<'PY'\nprint('ok')\nPY"`
+              }),
+              ctx
+            )
+          )
+          expect(pyHeredoc.ok).toBe(true)
+          expect(pyHeredoc.sandboxAudit?.status).toBe("macos_seatbelt")
+          expect(pyHeredoc.content).toContain("ok")
+
+          const blockedTmpWrite = await Effect.runPromise(
+            bash.executeRaw(
+              JSON.stringify({
+                command: `/bin/zsh -c 'echo blocked > "${forbiddenTmpFile}"'`
+              }),
+              ctx
+            )
+          )
+          expect(blockedTmpWrite.ok).toBe(false)
+          expect(fs.existsSync(forbiddenTmpFile)).toBe(false)
+          expect(blockedTmpWrite.content).toContain("[host sandbox (macos_seatbelt)] Blocked by OS sandbox policy")
+          expect(blockedTmpWrite.content).toContain("$TMPDIR (")
+          expect(blockedTmpWrite.content).toContain("use $TMPDIR instead of /tmp")
+        } finally {
+          resetSessionBashCwd(sessionId)
+          fs.rmSync(forbiddenTmpFile, { force: true })
+          fs.rmSync(wsDir, { recursive: true, force: true })
+          fs.rmSync(sessionsRoot, { recursive: true, force: true })
+        }
+      }
+    )
+  })
 })

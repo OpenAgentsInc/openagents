@@ -480,6 +480,20 @@ function createModeStack<TTarget extends object, TEvent extends KeymapEvent>(
 }
 
 const VALID_MODIFIERS = new Set(["ctrl", "control", "c", "shift", "s", "meta", "alt", "option", "opt", "m", "super", "cmd", "command", "hyper"])
+const KEY_ALIAS_EXPANDERS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/(^|[+,\s>])enter(?=$|[+,\s<])/gi, "$1return"],
+  [/(^|[+,\s>])esc(?=$|[+,\s<])/gi, "$1escape"],
+  [/(^|[+,\s>])pgdown(?=$|[+,\s<])/gi, "$1pagedown"],
+  [/(^|[+,\s>])pgup(?=$|[+,\s<])/gi, "$1pageup"]
+]
+const cachedDefaultKeybindingsByCacheKey = new Map<
+  string,
+  ReadonlyArray<{
+    readonly def: (typeof DEFAULT_KEYBINDINGS)[number]
+    readonly normalized: string
+    readonly parts: ReadonlyArray<string>
+  }>
+>()
 
 function normalizeSequenceKey<TTarget extends object, TEvent extends KeymapEvent>(
   keymap: Keymap<TTarget, TEvent>,
@@ -583,10 +597,10 @@ export class KeymapDispatcher {
     this.coreDisposers.push(
       registerCommaBindings(this.keymap),
       this.keymap.appendBindingExpander((ctx) => {
-        let next = Object.entries({ enter: "return", esc: "escape", pgdown: "pagedown", pgup: "pageup" }).reduce(
-          (acc, [alias, val]) => acc.replace(new RegExp(`(^|[+,\\s>])${alias}(?=$|[+,\\s<])`, "gi"), `$1${val}`),
-          ctx.input
-        )
+        let next = ctx.input
+        for (const [re, replacement] of KEY_ALIAS_EXPANDERS) {
+          next = next.replace(re, replacement)
+        }
         if (leaderPrefixRegex && leaderPrefixRegex.test(next)) next = next.replace(leaderPrefixRegex, "<leader>")
         if (next === ctx.input) return undefined
         return [ctx.displays ? { key: next, displays: ctx.displays } : { key: next }]
@@ -717,9 +731,28 @@ export class KeymapDispatcher {
     const perContext = new Map<KeymapContext, Map<string, { spec: KeybindingSpec; parts: ReadonlyArray<string> }>>()
     const userSeenPerContext = new Map<KeymapContext, Set<string>>()
     for (const ctx of KEYMAP_CONTEXTS) { perContext.set(ctx, new Map()); userSeenPerContext.set(ctx, new Set()) }
-    for (const def of DEFAULT_KEYBINDINGS) {
-      const parsed = normalizeSequenceKey(this.keymap, def.key)
-      if (parsed) perContext.get(def.context)!.set(parsed.normalized, { spec: { ...def, source: "default" }, parts: parsed.parts })
+    const defaultCacheKey = `${this.platform}|${this.leaderKey ?? "<none>"}`
+    let cachedDefaults = cachedDefaultKeybindingsByCacheKey.get(defaultCacheKey)
+    if (!cachedDefaults) {
+      const built: Array<{
+        readonly def: (typeof DEFAULT_KEYBINDINGS)[number]
+        readonly normalized: string
+        readonly parts: ReadonlyArray<string>
+      }> = []
+      for (const def of DEFAULT_KEYBINDINGS) {
+        const parsed = normalizeSequenceKey(this.keymap, def.key)
+        if (parsed) {
+          built.push({ def, normalized: parsed.normalized, parts: parsed.parts })
+        }
+      }
+      cachedDefaults = built
+      cachedDefaultKeybindingsByCacheKey.set(defaultCacheKey, cachedDefaults)
+    }
+    for (const item of cachedDefaults) {
+      perContext.get(item.def.context)!.set(item.normalized, {
+        spec: { ...item.def, source: "default" },
+        parts: item.parts
+      })
     }
 
     for (const ov of fileResult.overrides) {

@@ -4,6 +4,8 @@ import os from "node:os"
 import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
+import { gen, property } from "@anomaly/tear/pbt"
+import { propTest } from "@anomaly/tear/pbt/vitest"
 import { describe, expect, it } from "vitest"
 import {
   isCloudFeatureEnabled,
@@ -14,16 +16,20 @@ import {
   ApprovalQueueController,
   ChatSession,
   DEFAULT_TYPING_GUARD_WINDOW_MS,
+  InMemoryLiveSteeringQueue,
   KeymapDispatcher,
+  LiveSteeringChannel,
   PromptQueue,
   SteerController,
   TYPING_GUARD_HINT_TEXT,
   TurnLifecycleGuard,
   createDefaultWorkspaceTools,
+  createSessionTranscript,
   exportSession,
   formatApprovalPreview,
   formatFooterRight,
   isSafeImmediateSlashCommand,
+  loadSavedSession,
   suggestPatternRuleSpec,
   type ChatEndpoint,
   type PermissionRule,
@@ -1383,6 +1389,244 @@ describe("Immediate Enter Steer vs Option+Enter Queue", () => {
       timeout: 20_000
     })
     expect(out).toContain("LIVE_STEER_AND_QUEUE_E2E_VERIFIED")
+  })
+
+  propTest(
+    "OMP-07: LiveSteeringChannel preserves strict FIFO ordering across interleaved live claims, deferrals, and round boundaries (#14890)",
+    property(
+      gen.array(
+        gen.constantFrom(
+          "enqueue" as const,
+          "claim_accept" as const,
+          "claim_defer" as const,
+          "defer_pending" as const,
+          "boundary" as const
+        ),
+        { minLength: 1, maxLength: 32 }
+      ),
+      (ops) => {
+        const queue = new InMemoryLiveSteeringQueue()
+        const channel = new LiveSteeringChannel(queue, 0)
+        let enqueuedCount = 0
+        let round = 0
+        const deliveredSeq: Array<number> = []
+
+        for (const op of ops) {
+          if (op === "enqueue") {
+            enqueuedCount += 1
+            queue.enqueue({ id: `m_${enqueuedCount}`, text: `msg-${enqueuedCount}` })
+          } else if (op === "claim_accept") {
+            const hadDeferredBefore = channel.hasDeferred()
+            const claim = channel.claimLive({ maxCount: 1 })
+            if (hadDeferredBefore) {
+              expect(claim).toBeUndefined()
+            } else if (claim) {
+              claim.accept()
+              for (const accepted of channel.takeAcceptedForRound()) {
+                deliveredSeq.push(Number.parseInt(accepted.text.slice("msg-".length), 10))
+                expect(accepted.consumedAtRound).toBe(round)
+                expect(accepted.deliveryKind).toBe("live")
+              }
+            }
+          } else if (op === "claim_defer") {
+            const claim = channel.claimLive({ maxCount: 1 })
+            claim?.defer()
+          } else if (op === "defer_pending") {
+            channel.deferPendingToBoundary()
+          } else {
+            round += 1
+            const drained = channel.drainRoundBoundary(round)
+            for (const msg of drained) {
+              deliveredSeq.push(Number.parseInt(msg.text.slice("msg-".length), 10))
+              expect(msg.consumedAtRound).toBe(round)
+              expect(msg.deliveryKind).toBe("boundary")
+            }
+          }
+        }
+
+        // Final boundary drain consumes all remaining deferred + queued messages
+        round += 1
+        for (const msg of channel.drainRoundBoundary(round)) {
+          deliveredSeq.push(Number.parseInt(msg.text.slice("msg-".length), 10))
+        }
+
+        const expected = Array.from({ length: enqueuedCount }, (_, idx) => idx + 1)
+        expect(deliveredSeq).toEqual(expected)
+      }
+    )
+  )
+
+  it("OMP-07: records mid-turn steering at exact round boundaries in JSONL with 1:1 loadSavedSession parity (#14890)", async () => {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "omp07-steer-transcript-"))
+    const tmpWs = fs.mkdtempSync(path.join(os.tmpdir(), "omp07-steer-ws-"))
+    try {
+      const steerQueue = new InMemoryLiveSteeringQueue()
+      const channel = new LiveSteeringChannel(steerQueue, 0)
+      const transcript = createSessionTranscript({
+        cwd: tmpWs,
+        endpoint: mockEndpoint,
+        homeDir: tmpHome
+      })!
+      expect(transcript).toBeDefined()
+
+      let toolInvocations = 0
+      const probeTool: WorkspaceTool = {
+        name: "probe_step",
+        origin: "builtin",
+        description: "Test tool that simulates steering arrival mid-round",
+        parameters: { type: "object", properties: {}, required: [] },
+        readOnly: true,
+        concurrencySafe: true,
+        destructive: false,
+        isEnabled: () => true,
+        isReadOnly: () => true,
+        isConcurrencySafe: () => true,
+        isDestructive: () => false,
+        summarizeArgs: () => "probe",
+        executeRaw: () =>
+          Effect.sync(() => {
+            toolInvocations += 1
+            if (toolInvocations === 1) {
+              // Steering 1 arrives and gets deferred; Steering 2 arrives right behind it
+              steerQueue.enqueue({ text: "steer-first-deferred" })
+              const c1 = channel.claimLive({ maxCount: 1 })
+              c1?.defer()
+              steerQueue.enqueue({ text: "steer-second-behind" })
+              // Attempting live claim for Steering 2 MUST return undefined (cannot leapfrog!)
+              expect(channel.claimLive({ maxCount: 1 })).toBeUndefined()
+            }
+            return { ok: true, preview: "ok", content: `step-${toolInvocations}-done` }
+          })
+      }
+
+      const seenRequestMessages: Array<ReadonlyArray<{ readonly role: string; readonly content: string }>> = []
+      let roundIdx = 0
+      const fakeFetch: typeof fetch = async (_input, init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          readonly messages: ReadonlyArray<{ readonly role: string; readonly content: string }>
+        }
+        seenRequestMessages.push(
+          body.messages.map((m) => ({
+            role: m.role,
+            content: typeof m.content === "string" ? m.content : JSON.stringify(m.content)
+          }))
+        )
+        roundIdx += 1
+        const sseLines: Array<string> = []
+        if (roundIdx === 1) {
+          sseLines.push(
+            `data: ${JSON.stringify({
+              id: "cmpl-1",
+              choices: [
+                {
+                  index: 0,
+                  delta: {
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: "call_r1",
+                        type: "function",
+                        function: { name: "probe_step", arguments: "{}" }
+                      }
+                    ]
+                  },
+                  finish_reason: "tool_calls"
+                }
+              ]
+            })}\n\n`
+          )
+        } else {
+          sseLines.push(
+            `data: ${JSON.stringify({
+              id: "cmpl-2",
+              choices: [
+                {
+                  index: 0,
+                  delta: { content: "Acknowledged both steered instructions in order." },
+                  finish_reason: "stop"
+                }
+              ]
+            })}\n\n`
+          )
+        }
+        sseLines.push("data: [DONE]\n\n")
+        return new Response(sseLines.join(""), {
+          status: 200,
+          headers: { "content-type": "text/event-stream" }
+        })
+      }
+
+      const session = new ChatSession(
+        mockEndpoint,
+        "You are a test agent.",
+        [],
+        "local",
+        undefined,
+        [probeTool],
+        tmpWs,
+        transcript,
+        { homeDir: tmpHome, bare: true, decisionSettings: { enabled: false } }
+      )
+
+      await Effect.runPromise(
+        Stream.runDrain(
+          session.streamTurn("initial-task", {
+            fetchImpl: fakeFetch,
+            liveSteering: channel
+          })
+        )
+      )
+      await transcript.flush()
+
+      // Round 2 model request saw initial-task -> tool result -> steer-first-deferred -> steer-second-behind
+      expect(seenRequestMessages.length).toBe(2)
+      const round2UserTexts = seenRequestMessages[1]!
+        .filter((m) => m.role === "user")
+        .map((m) => m.content)
+      expect(round2UserTexts).toEqual([
+        "initial-task",
+        "steer-first-deferred",
+        "steer-second-behind"
+      ])
+
+      // Inspect raw JSONL to verify `steered: true, round: 1` records sit right after `tool_call`
+      const rawLines = fs
+        .readFileSync(transcript.filePath, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+      const eventOrder = rawLines.map((r) =>
+        r["type"] === "user_prompt"
+          ? `user_prompt:${String(r["prompt"])}:steered=${String(Boolean(r["steered"]))}:round=${String(r["round"] ?? 0)}`
+          : String(r["type"])
+      )
+      expect(eventOrder).toEqual([
+        "session_start",
+        "user_prompt:initial-task:steered=false:round=0",
+        "tool_call",
+        "user_prompt:steer-first-deferred:steered=true:round=1",
+        "user_prompt:steer-second-behind:steered=true:round=1",
+        "assistant_turn"
+      ])
+
+      // Verify `--resume` (`loadSavedSession`) reconstructs 1:1 identical message order!
+      const reloaded = loadSavedSession(transcript.sessionId, { cwd: tmpWs, homeDir: tmpHome })
+      expect(reloaded).toBeDefined()
+      expect(
+        reloaded!.history.map((m) => ({
+          role: m.role,
+          content: m.content
+        }))
+      ).toEqual(
+        session.getHistory().map((m) => ({
+          role: m.role,
+          content: m.content
+        }))
+      )
+    } finally {
+      fs.rmSync(tmpHome, { recursive: true, force: true })
+      fs.rmSync(tmpWs, { recursive: true, force: true })
+    }
   })
 })
 

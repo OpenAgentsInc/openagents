@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest"
 const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const srcRoot = path.join(pkgRoot, "src")
 const nodeSubdir = path.join(srcRoot, "node")
+const testingSubdir = path.join(srcRoot, "testing")
 
 const BARE_NODE_BUILTINS = new Set([
   "assert",
@@ -80,7 +81,11 @@ describe("@openagentsinc/shared isomorphic browser & package boundaries", () => 
   it("enforces zero node:* or Node built-in imports in all non-src/node/ modules", () => {
     const allFiles = collectTsFiles(srcRoot)
     const browserFiles = allFiles.filter(
-      (file) => file !== nodeSubdir && !file.startsWith(`${nodeSubdir}${path.sep}`)
+      (file) =>
+        file !== nodeSubdir &&
+        !file.startsWith(`${nodeSubdir}${path.sep}`) &&
+        file !== testingSubdir &&
+        !file.startsWith(`${testingSubdir}${path.sep}`)
     )
     expect(browserFiles.length).toBeGreaterThan(70)
 
@@ -94,6 +99,9 @@ describe("@openagentsinc/shared isomorphic browser & package boundaries", () => 
         }
         if (spec.startsWith("./node/") || spec.includes("/node/")) {
           violations.push(`${rel} imports Node-only subpath ${spec}`)
+        }
+        if (spec.startsWith("./testing/") || spec.includes("/testing/")) {
+          violations.push(`${rel} imports test-only subpath ${spec}`)
         }
       }
     }

@@ -5,9 +5,28 @@
  */
 import { BoxRenderable, TextRenderable, bold, fg, t, type CliRenderer } from "@opentui/core"
 import { cloudCapabilities } from "#capabilities/cloud"
+import {
+  InMemoryLiveSteeringQueue,
+  LiveSteeringChannel,
+  isLiveSteeringChannel,
+  type ConsumedLiveSteeringMessage,
+  type LiveSteeringClaim,
+  type LiveSteeringMessage,
+  type LiveSteeringQueue
+} from "../chat/liveSteering.ts"
 import type { ChatImageAttachment } from "../chat/provider.ts"
 import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
+
+export {
+  InMemoryLiveSteeringQueue,
+  LiveSteeringChannel,
+  isLiveSteeringChannel,
+  type ConsumedLiveSteeringMessage,
+  type LiveSteeringClaim,
+  type LiveSteeringMessage,
+  type LiveSteeringQueue
+}
 
 export type TurnLifecycleState = "idle" | "dispatching" | "running"
 
@@ -123,35 +142,135 @@ export interface PendingSteerPrompt {
  *      never leaks steer state into subsequent turns.
  *   3. Clears cleanly on explicit user cancel (`Esc` / `Ctrl+C`) or teardown.
  */
-export class SteerController {
-  private readonly pending: Array<PendingSteerPrompt> = []
+export class SteerController implements LiveSteeringQueue {
+  private readonly pending: Array<LiveSteeringMessage> = []
+  private readonly deferredBoundary: Array<LiveSteeringMessage> = []
   private steeredGeneration: number | undefined
+  private unsettledClaims = 0
+  private nextSeq = 0
+  private readonly waiters = new Set<() => void>()
+  private readonly now: () => number
+
+  constructor(options?: { readonly now?: (() => number) | undefined }) {
+    this.now = options?.now ?? Date.now
+  }
 
   stage(prompt: PendingSteerPrompt): number {
     const trimmed = prompt.text.trim()
-    if (trimmed.length === 0) return this.pending.length
+    const images = prompt.images && prompt.images.length > 0 ? [...prompt.images] : undefined
+    if (trimmed.length === 0 && !images) return this.size
+    this.nextSeq += 1
     this.pending.push({
+      id: `steer_${this.nextSeq}`,
       text: trimmed,
+      enqueuedAt: this.now(),
       displayUserText: prompt.displayUserText,
-      images: prompt.images && prompt.images.length > 0 ? [...prompt.images] : undefined
+      images
     })
-    return this.pending.length
+    this.notifyWaiters()
+    return this.size
   }
 
   get size(): number {
-    return this.pending.length
+    return this.deferredBoundary.length + this.pending.length
   }
 
   hasPending(): boolean {
-    return this.pending.length > 0
+    return this.deferredBoundary.length > 0 || this.pending.length > 0
+  }
+
+  hasDeferred(): boolean {
+    return this.deferredBoundary.length > 0
   }
 
   peek(): PendingSteerPrompt | undefined {
-    return this.pending[0]
+    return this.deferredBoundary[0] ?? this.pending[0]
   }
 
+  /**
+   * Dequeues the next steering prompt in strict FIFO order (`deferredBoundary` ahead of `pending`).
+   */
   takeNext(): PendingSteerPrompt | undefined {
+    if (this.deferredBoundary.length > 0) {
+      return this.deferredBoundary.shift()
+    }
     return this.pending.shift()
+  }
+
+  /**
+   * `LiveSteeringQueue` batch dequeue used at round boundaries or by `LiveSteeringChannel`.
+   */
+  takeBatch(maxCount = Number.POSITIVE_INFINITY): ReadonlyArray<LiveSteeringMessage> {
+    if (!this.hasPending() || maxCount <= 0) return []
+    const out: Array<LiveSteeringMessage> = []
+    const limit = Number.isFinite(maxCount) ? Math.floor(maxCount) : Number.POSITIVE_INFINITY
+    while (out.length < limit && this.deferredBoundary.length > 0) {
+      out.push(this.deferredBoundary.shift()!)
+    }
+    while (out.length < limit && this.pending.length > 0) {
+      out.push(this.pending.shift()!)
+    }
+    return out
+  }
+
+  /**
+   * Claims the next live steering item ONLY if no earlier steering message was deferred
+   * to a round boundary (preventing out-of-order leapfrogging).
+   */
+  claimLive():
+    | {
+        readonly message: LiveSteeringMessage
+        accept(): void
+        defer(): void
+      }
+    | undefined {
+    if (this.deferredBoundary.length > 0 || this.unsettledClaims > 0 || this.pending.length === 0) {
+      return undefined
+    }
+    const next = this.pending.shift()!
+    this.unsettledClaims += 1
+    let settled = false
+    return {
+      message: next,
+      accept: () => {
+        if (settled) return
+        settled = true
+        this.unsettledClaims -= 1
+      },
+      defer: () => {
+        if (settled) return
+        settled = true
+        this.unsettledClaims -= 1
+        // Prepend ahead of any items staged while this claim was in flight so strict FIFO holds!
+        this.deferredBoundary.push(next)
+      }
+    }
+  }
+
+  /**
+   * Restores unconsumed steering messages back to the front of the queue preserving FIFO order.
+   */
+  restoreFront(messages: ReadonlyArray<LiveSteeringMessage>): void {
+    if (messages.length === 0) return
+    this.deferredBoundary.unshift(...messages)
+    this.notifyWaiters()
+  }
+
+  wait(signal: AbortSignal): Promise<void> {
+    if (this.hasPending() || signal.aborted) return Promise.resolve()
+    return new Promise<void>((resolve) => {
+      const done = (): void => {
+        this.waiters.delete(done)
+        signal.removeEventListener("abort", done)
+        resolve()
+      }
+      this.waiters.add(done)
+      signal.addEventListener("abort", done, { once: true })
+    })
+  }
+
+  createRoundChannel(initialRound = 0): LiveSteeringChannel {
+    return new LiveSteeringChannel(this, initialRound)
   }
 
   markActiveTurnSteered(generation: number): void {
@@ -169,10 +288,17 @@ export class SteerController {
   }
 
   clear(): number {
-    const count = this.pending.length
+    const count = this.size
+    this.deferredBoundary.length = 0
     this.pending.length = 0
     this.steeredGeneration = undefined
     return count
+  }
+
+  private notifyWaiters(): void {
+    for (const waiter of [...this.waiters]) {
+      waiter()
+    }
   }
 }
 

@@ -339,8 +339,10 @@ export interface ComposerControllerDeps {
   ) => Promise<void>
   readonly cwd?: string | undefined
   readonly homeDir?: string | undefined
+  readonly persistPromptHistory?: boolean | undefined
   readonly warmWorkspaceIndex?: boolean | undefined
   readonly watchKeybindings?: boolean | undefined
+  readonly deferKeymapInit?: boolean | undefined
   readonly now?: (() => number) | undefined
 }
 
@@ -350,6 +352,7 @@ export interface ComposerController {
   readonly promptHistory: PromptHistoryController
   readonly workspaceFileIndex: WorkspaceFileIndex
   readonly keymapDispatcher: KeymapDispatcher
+  readonly ensureKeymapReady: () => KeymapDispatcher
   readonly ghostController: GhostSuggestionController
   readonly getActiveComposerMode: () => ComposerMode
   readonly getLastSubmittedPromptSnapshot: () => SubmittedPromptSnapshot | undefined
@@ -384,19 +387,10 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
   const killRing = new ComposerKillRing()
   const undoStack = new ComposerUndoStack({ debounceMs: DEFAULT_UNDO_DEBOUNCE_MS })
   const reverseSearch = new ReverseHistorySearch()
-  const keymapDispatcher = new KeymapDispatcher({
-    renderer,
-    homeDir: deps.homeDir,
-    onLeaderArm: () => {
-      if (!deps.isClosing()) deps.stopSpinner("Chord: ctrl+x …", deps.getTheme().text.accent)
-    },
-    onLeaderDisarm: () => {
-      if (!deps.isClosing() && !deps.isTurnActive()) deps.stopSpinner()
-    }
-  })
   const doubleEscDetector = new DoubleEscDetector({ now: nowFn })
   const promptHistory = new PromptHistoryController({
     project: effectiveCwd,
+    ...(deps.persistPromptHistory !== undefined ? { persist: deps.persistPromptHistory } : {}),
     ...(deps.homeDir ? { homeDir: deps.homeDir } : {})
   })
   const workspaceFileIndex = new WorkspaceFileIndex(effectiveCwd)
@@ -416,24 +410,11 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     configureModalOverlayContainer(renderer, modalSlotNode, deps.getTheme(), { absolute: false })
   }
 
-  const modeCleanups = [
-    keymapDispatcher.mode.push("transcript", () => deps.getFocusedTranscriptBlockId?.() !== undefined),
-    keymapDispatcher.mode.push("subagent", () => deps.getPanelSelectedIndex() !== undefined),
-    keymapDispatcher.mode.push("approval", () => {
-      const aq = deps.getApprovalQueue()
-      return (
-        aq.hasPending() &&
-        !aq.isComposerFocusActive({
-          composerFocused: renderer.currentFocusedEditor === input,
-          composerText: input.plainText
-        })
-      )
-    }),
-    keymapDispatcher.mode.push("picker", () => Boolean(deps.getResumePickerState() || deps.getActivePickerState())),
-    keymapDispatcher.mode.push("search", () => deps.transcriptSearch.isActive()),
-    keymapDispatcher.mode.push("historySearch", () => reverseSearch.isActive()),
-    keymapDispatcher.mode.push("modal", () => deps.modalCoordinator.isOpen())
-  ]
+  let keymapDispatcherInstance: KeymapDispatcher | undefined
+  let modeCleanups: Array<() => void> = []
+  let offKeyBefore: (() => void) | undefined
+  let offKeyAfter: (() => void) | undefined
+  let earlyRawInputHandler: ((sequence: string) => boolean) | undefined
 
   let activeComposerMode: ComposerMode = "prompt"
   let autocompleteItems: ReadonlyArray<AutocompleteItem> = []
@@ -733,13 +714,49 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     return false
   }
 
-  keymapDispatcher.setSlashCommandHandler((slashName) => {
-    if (deps.modalCoordinator.hasBlocking()) return false
-    void deps.runPrompt(`/${slashName}`)
-    return true
-  })
+  const ensureKeymapReady = (): KeymapDispatcher => {
+    if (keymapDispatcherInstance) return keymapDispatcherInstance
+    if (earlyRawInputHandler) {
+      try { renderer.removeInputHandler(earlyRawInputHandler) } catch { /* ignore */ }
+      earlyRawInputHandler = undefined
+    }
+    const keymapDispatcher = new KeymapDispatcher({
+      renderer,
+      homeDir: deps.homeDir,
+      onLeaderArm: () => {
+        if (!deps.isClosing()) deps.stopSpinner("Chord: ctrl+x …", deps.getTheme().text.accent)
+      },
+      onLeaderDisarm: () => {
+        if (!deps.isClosing() && !deps.isTurnActive()) deps.stopSpinner()
+      }
+    })
+    keymapDispatcherInstance = keymapDispatcher
+    modeCleanups = [
+      keymapDispatcher.mode.push("transcript", () => deps.getFocusedTranscriptBlockId?.() !== undefined),
+      keymapDispatcher.mode.push("subagent", () => deps.getPanelSelectedIndex() !== undefined),
+      keymapDispatcher.mode.push("approval", () => {
+        const aq = deps.getApprovalQueue()
+        return (
+          aq.hasPending() &&
+          !aq.isComposerFocusActive({
+            composerFocused: renderer.currentFocusedEditor === input,
+            composerText: input.plainText
+          })
+        )
+      }),
+      keymapDispatcher.mode.push("picker", () => Boolean(deps.getResumePickerState() || deps.getActivePickerState())),
+      keymapDispatcher.mode.push("search", () => deps.transcriptSearch.isActive()),
+      keymapDispatcher.mode.push("historySearch", () => reverseSearch.isActive()),
+      keymapDispatcher.mode.push("modal", () => deps.modalCoordinator.isOpen())
+    ]
 
-  keymapDispatcher.setFallbackHandler((command) => {
+    keymapDispatcher.setSlashCommandHandler((slashName) => {
+      if (deps.modalCoordinator.hasBlocking()) return false
+      void deps.runPrompt(`/${slashName}`)
+      return true
+    })
+
+    keymapDispatcher.setFallbackHandler((command) => {
     const theme = deps.getTheme()
     const session = deps.getSession()
     const approvalQueue = deps.getApprovalQueue()
@@ -1044,7 +1061,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     })
   }
 
-  const offKeyBefore = keymapDispatcher.intercept("key", (ctx) => {
+  offKeyBefore = keymapDispatcher.intercept("key", (ctx) => {
     const key = ctx.event
     const theme = deps.getTheme()
     const approvalQueue = deps.getApprovalQueue()
@@ -1319,7 +1336,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     }
   })
 
-  const offKeyAfter = keymapDispatcher.intercept("key:after", (ctx) => {
+  offKeyAfter = keymapDispatcher.intercept("key:after", (ctx) => {
     if (ctx.handled || ctx.reason === "intercept-consumed" || ctx.reason === "sequence-pending") return
     const key = ctx.event
     const resumePickerState = deps.getResumePickerState()
@@ -1349,8 +1366,26 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     }
   })
 
+    return keymapDispatcher
+  }
+
+  if (deps.deferKeymapInit) {
+    earlyRawInputHandler = () => {
+      ensureKeymapReady()
+      return false
+    }
+    try { renderer.prependInputHandler(earlyRawInputHandler) } catch { /* ignore */ }
+  } else {
+    ensureKeymapReady()
+  }
+
   return {
-    pasteRegistry, imageRegistry, promptHistory, workspaceFileIndex, keymapDispatcher, ghostController,
+    pasteRegistry, imageRegistry, promptHistory, workspaceFileIndex,
+    get keymapDispatcher(): KeymapDispatcher {
+      return ensureKeymapReady()
+    },
+    ensureKeymapReady,
+    ghostController,
     getActiveComposerMode: () => activeComposerMode,
     getLastSubmittedPromptSnapshot: () => lastSubmittedPromptSnapshot,
     clearLastSubmittedPromptSnapshot: () => { lastSubmittedPromptSnapshot = undefined },
@@ -1365,10 +1400,14 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     },
     setComposerText, syncComposerVisualState, closeAutocomplete, refreshAutocomplete, parkImeCursor,
     dispose: () => {
-      offKeyAfter()
-      offKeyBefore()
+      if (earlyRawInputHandler) {
+        try { renderer.removeInputHandler(earlyRawInputHandler) } catch { /* ignore */ }
+        earlyRawInputHandler = undefined
+      }
+      offKeyAfter?.()
+      offKeyBefore?.()
       for (const cleanup of modeCleanups.reverse()) cleanup()
-      keymapDispatcher.dispose()
+      keymapDispatcherInstance?.dispose()
     }
   }
 }

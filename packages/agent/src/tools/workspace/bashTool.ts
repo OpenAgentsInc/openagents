@@ -6,6 +6,8 @@ import * as Schema from "effect/Schema"
 import { isPotentiallyMutatingShellCommand } from "../../harness/workingSetRecall.ts"
 import {
   captureBareGitPreSnapshot,
+  formatHostSandboxDenialNote,
+  isHostSandboxWriteDenialOutput,
   scrubPlantedBareGitEscape,
   wrapShellCreateBeforeInvocation
 } from "../../sandbox/hostShellSandbox.ts"
@@ -524,11 +526,9 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
       if (
         receipt.wrapped &&
         !res.timedOut &&
-        /Operation not permitted|Read-only file system|Permission denied/i.test(combined)
+        isHostSandboxWriteDenialOutput(combined)
       ) {
-        trailingNotes.unshift(
-          `[host sandbox (${receipt.backend})] Blocked by OS sandbox policy (writes confined to ${receipt.canonicalCwd} and ${receipt.sessionScopedTmpDir}; sensitive home paths denied).`
-        )
+        trailingNotes.unshift(formatHostSandboxDenialNote(receipt))
       }
       const fullText = appendNotes(
         combined.length > 0 ? `${statusLabel}\n${combined}` : statusLabel

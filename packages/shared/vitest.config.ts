@@ -9,7 +9,7 @@ export default defineConfig({
   root: here,
   test: {
     include: ["**/*.test.ts", "**/*.test.tsx"],
-    exclude: ["**/node_modules/**", "**/dist/**"],
+    exclude: ["**/node_modules/**", "**/dist/**", "**/*.dst.test.ts"],
     environment: "node"
   }
 })

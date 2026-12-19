@@ -123,7 +123,10 @@ export const buildWorkerWorktreeNotice = (opts: WorkerWorktreeNoticeOptions): st
     `Parent workspace root: ${opts.parentCwd}`
   ]
   if (opts.branchName) {
-    lines.push(`Worktree branch: ${opts.branchName}`)
+    lines.push(
+      `Worktree branch: ${opts.branchName}`,
+      `Branch isolation: Stay on your pre-assigned unique branch "${opts.branchName}" — do NOT run \`git checkout -b <shared-name>\` or \`git worktree add\` with a shared branch slug that could collide with sibling worktrees, and verify \`git status --porcelain\` is clean before any \`git rebase\`.`
+    )
   }
   if (opts.baseRef || opts.baseCommit) {
     const shortSha = opts.baseCommit ? opts.baseCommit.slice(0, 10) : undefined

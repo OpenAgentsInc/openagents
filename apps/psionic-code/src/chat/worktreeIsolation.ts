@@ -7,6 +7,7 @@
  * - `buildWorkerWorktreeNotice` & `translateParentPathToWorktree` (`@openagentsinc/agent/harness/subagentArchetypes.ts`)
  */
 import { execFileSync } from "node:child_process"
+import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -27,6 +28,13 @@ const GIT_CMD_TIMEOUT_MS = 15_000
 const GIT_FETCH_TIMEOUT_MS = 6_000
 const JsonObjectSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))
 
+export interface ClonedWorktreeCacheReceipt {
+  readonly relativePath: string
+  readonly ok: boolean
+  readonly method: "apfs_cow" | "copy" | "skipped"
+  readonly error?: string | undefined
+}
+
 export interface IsolatedWorktreeHandle {
   readonly repoRoot: string
   readonly baseHead: string
@@ -39,6 +47,7 @@ export interface IsolatedWorktreeHandle {
   readonly worktreeNotice: string
   readonly setupScriptCommand: string | null
   readonly setupScriptGate: EvaluateWorktreeScriptResult
+  readonly clonedCaches?: ReadonlyArray<ClonedWorktreeCacheReceipt> | undefined
 }
 
 export interface ResolvedWorktreeBaseRef {
@@ -224,9 +233,165 @@ function sanitizeWorktreeBranchName(subagentId: string, uniqueSuffix: string): s
   return suffix.length > 0 ? `worktree-${segment}-${suffix}` : `worktree-${segment}`
 }
 
+export function listCheckedOutWorktreeBranches(repoRoot: string): ReadonlySet<string> {
+  const porcelain = tryRunGit(repoRoot, ["worktree", "list", "--porcelain"])
+  const branches = new Set<string>()
+  if (!porcelain) return branches
+  for (const rawLine of porcelain.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (line.startsWith("branch refs/heads/")) {
+      const name = line.slice("branch refs/heads/".length).trim()
+      if (name.length > 0) branches.add(name)
+    }
+  }
+  return branches
+}
+
+export function gitBranchRefExists(repoRoot: string, branchName: string): boolean {
+  return tryRunGit(repoRoot, ["show-ref", "--verify", "--quiet", `refs/heads/${branchName}`]) !== null
+}
+
+export function allocateUniqueWorktreeBranch(
+  repoRoot: string,
+  preferredBranch: string,
+  attemptOffset = 0
+): { readonly branchName: string; readonly collided: boolean } {
+  const checkedOut = listCheckedOutWorktreeBranches(repoRoot)
+  const isTaken = (candidate: string): boolean =>
+    checkedOut.has(candidate) || gitBranchRefExists(repoRoot, candidate)
+
+  if (attemptOffset === 0 && !isTaken(preferredBranch)) {
+    return { branchName: preferredBranch, collided: false }
+  }
+
+  for (let i = Math.max(1, attemptOffset); i <= 16 + attemptOffset; i += 1) {
+    const token = crypto.randomBytes(3).toString("hex")
+    const candidate = `${preferredBranch}-${i}-${token}`
+    if (!isTaken(candidate)) {
+      return { branchName: candidate, collided: true }
+    }
+  }
+  return {
+    branchName: `${preferredBranch}-${Date.now().toString(36)}-${crypto.randomBytes(4).toString("hex")}`,
+    collided: true
+  }
+}
+
+export function cloneOptInWorktreeCaches(options: {
+  readonly repoRoot: string
+  readonly worktreePath: string
+  readonly relativePaths: ReadonlyArray<string>
+  readonly platform?: NodeJS.Platform | undefined
+  readonly cpCloneImpl?: ((srcPath: string, destPath: string) => void) | undefined
+}): ReadonlyArray<ClonedWorktreeCacheReceipt> {
+  const canonicalRepo = canonicalizePath(options.repoRoot)
+  const canonicalWorktree = canonicalizePath(options.worktreePath)
+  const platform = options.platform ?? process.platform
+  const receipts: Array<ClonedWorktreeCacheReceipt> = []
+
+  for (const rawRel of options.relativePaths) {
+    const trimmed = rawRel.trim().replace(/^[/\\]+|[/\\]+$/g, "")
+    if (trimmed.length === 0) continue
+    const normalizedRel = path.normalize(trimmed)
+    if (
+      path.isAbsolute(normalizedRel) ||
+      normalizedRel === "." ||
+      normalizedRel === ".." ||
+      normalizedRel.startsWith(`..${path.sep}`) ||
+      normalizedRel.split(path.sep).includes(".git")
+    ) {
+      receipts.push({
+        relativePath: trimmed,
+        ok: false,
+        method: "skipped",
+        error: "Path must stay strictly inside repository root (and outside .git)."
+      })
+      continue
+    }
+
+    const srcAbs = path.join(canonicalRepo, normalizedRel)
+    if (!fs.existsSync(srcAbs)) {
+      receipts.push({ relativePath: normalizedRel, ok: true, method: "skipped" })
+      continue
+    }
+    const realSrc = canonicalizePath(srcAbs)
+    if (realSrc !== canonicalRepo && !realSrc.startsWith(`${canonicalRepo}${path.sep}`)) {
+      receipts.push({
+        relativePath: normalizedRel,
+        ok: false,
+        method: "skipped",
+        error: "Source cache path resolves outside repository root."
+      })
+      continue
+    }
+
+    const destAbs = path.join(canonicalWorktree, normalizedRel)
+    if (fs.existsSync(destAbs)) {
+      receipts.push({ relativePath: normalizedRel, ok: true, method: "skipped" })
+      continue
+    }
+    const destParent = path.dirname(destAbs)
+    fs.mkdirSync(destParent, { recursive: true })
+    const realDestParent = canonicalizePath(destParent)
+    if (
+      realDestParent !== canonicalWorktree &&
+      !realDestParent.startsWith(`${canonicalWorktree}${path.sep}`)
+    ) {
+      receipts.push({
+        relativePath: normalizedRel,
+        ok: false,
+        method: "skipped",
+        error: "Destination cache parent resolves outside isolated worktree."
+      })
+      continue
+    }
+
+    if (platform === "darwin" || options.cpCloneImpl !== undefined) {
+      try {
+        if (options.cpCloneImpl) {
+          options.cpCloneImpl(realSrc, destAbs)
+        } else {
+          execFileSync("cp", ["-c", "-R", realSrc, destAbs], {
+            timeout: 10_000,
+            stdio: ["ignore", "pipe", "pipe"]
+          })
+        }
+        receipts.push({ relativePath: normalizedRel, ok: true, method: "apfs_cow" })
+        continue
+      } catch {
+        try {
+          fs.rmSync(destAbs, { recursive: true, force: true })
+        } catch {
+          // ignore partial clone cleanup error before non-APFS fallback
+        }
+      }
+    }
+
+    try {
+      fs.cpSync(realSrc, destAbs, { recursive: true, force: false, errorOnExist: false })
+      receipts.push({ relativePath: normalizedRel, ok: true, method: "copy" })
+    } catch (err) {
+      const detail = err instanceof Error ? err.message.split("\n")[0] : String(err)
+      receipts.push({
+        relativePath: normalizedRel,
+        ok: false,
+        method: "skipped",
+        error: detail
+      })
+    }
+  }
+
+  return receipts
+}
+
+const WORKTREE_BRANCH_RACE_RE =
+  /already used by worktree|already checked out|a branch named .* already exists|already exists/i
+
 export function createIsolatedWorktree(options: {
   readonly parentCwd: string
   readonly subagentId: string
+  readonly preferredBranchName?: string | undefined
+  readonly cloneCachePaths?: ReadonlyArray<string> | undefined
   readonly approvalStorePath?: string | undefined
   readonly fetchTimeoutMs?: number | undefined
   readonly skipFetch?: boolean | undefined
@@ -254,18 +419,49 @@ export function createIsolatedWorktree(options: {
 
   const tempBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-worktree-"))
   const uniqueSuffix = path.basename(tempBaseDir).replace(/^psionic-worktree-/, "")
-  const rawWorktreePath = path.join(tempBaseDir, sanitizeWorktreeDirName(options.subagentId))
-  const branchName = sanitizeWorktreeBranchName(options.subagentId, uniqueSuffix)
+  const baseDirSlug = sanitizeWorktreeDirName(options.subagentId)
+  const preferredBranch = options.preferredBranchName?.trim()
+    ? sanitizeWorktreeBranchName(options.preferredBranchName, "")
+        .replace(/^worktree-/, "")
+    : sanitizeWorktreeBranchName(options.subagentId, uniqueSuffix)
 
-  try {
-    runGit(repoRoot, ["worktree", "add", "-B", branchName, rawWorktreePath, base.baseRef])
-  } catch (err) {
+  let rawWorktreePath = path.join(tempBaseDir, baseDirSlug)
+  let branchName = preferredBranch
+  let created = false
+  let lastErr: unknown
+
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const allocated = allocateUniqueWorktreeBranch(repoRoot, preferredBranch, attempt)
+    branchName = allocated.branchName
+    rawWorktreePath =
+      attempt === 0
+        ? path.join(tempBaseDir, baseDirSlug)
+        : path.join(tempBaseDir, `${baseDirSlug}-${attempt}`)
+    try {
+      runGit(repoRoot, ["worktree", "add", "-b", branchName, rawWorktreePath, base.baseRef])
+      created = true
+      break
+    } catch (err) {
+      lastErr = err
+      const msg = err instanceof Error ? err.message : String(err)
+      try {
+        fs.rmSync(rawWorktreePath, { recursive: true, force: true })
+      } catch {
+        // ignore partial path cleanup
+      }
+      if (!WORKTREE_BRANCH_RACE_RE.test(msg)) {
+        break
+      }
+    }
+  }
+
+  if (!created) {
     try {
       fs.rmSync(tempBaseDir, { recursive: true, force: true })
     } catch {
       // ignore cleanup failure
     }
-    const detail = err instanceof Error ? err.message.split("\n")[0] : String(err)
+    const detail = lastErr instanceof Error ? lastErr.message.split("\n")[0] : String(lastErr)
     return {
       ok: false,
       error: `Failed to create isolated Git worktree at '${rawWorktreePath}': ${detail}`
@@ -273,6 +469,14 @@ export function createIsolatedWorktree(options: {
   }
 
   const worktreePath = canonicalizePath(rawWorktreePath)
+  const clonedCaches =
+    options.cloneCachePaths && options.cloneCachePaths.length > 0
+      ? cloneOptInWorktreeCaches({
+          repoRoot,
+          worktreePath,
+          relativePaths: options.cloneCachePaths
+        })
+      : undefined
   const canonicalParentCwd = canonicalizePath(options.parentCwd)
   const relSubdir = path.relative(repoRoot, canonicalParentCwd)
   let childCwd = worktreePath
@@ -304,7 +508,8 @@ export function createIsolatedWorktree(options: {
       childCwd,
       worktreeNotice,
       setupScriptCommand: setupConfig.scriptCommand,
-      setupScriptGate
+      setupScriptGate,
+      ...(clonedCaches !== undefined ? { clonedCaches } : {})
     }
   }
 }

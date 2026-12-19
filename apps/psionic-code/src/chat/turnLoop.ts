@@ -43,6 +43,11 @@ import {
   updatePostTurnSpeculativeCompaction,
   type TurnCompactionMutableState
 } from "./compactionCoordinator.ts"
+import {
+  LiveSteeringChannel,
+  isLiveSteeringChannel,
+  type ConsumedLiveSteeringMessage
+} from "./liveSteering.ts"
 import { resolveActiveDecisionEndpoint } from "./decisionGate.ts"
 import { getCachedPsionicServerInfo } from "./localPsionic.ts"
 import { isMutatingToolName } from "./permissions.ts"
@@ -309,6 +314,30 @@ export function runMultiStepTurn(
               const repeatedToolCalls = new Map<string, RepeatedToolCallEntry>()
               const zeroMatchQueries = new Map<string, number>()
               const exhaustiveUnfilteredGreps = new Map<string, string>()
+              const liveSteeringChannel = effectiveOptions.liveSteering
+                ? isLiveSteeringChannel(effectiveOptions.liveSteering)
+                  ? effectiveOptions.liveSteering
+                  : new LiveSteeringChannel(effectiveOptions.liveSteering, 0)
+                : undefined
+
+              const commitConsumedSteeringMessages = (
+                consumed: ReadonlyArray<ConsumedLiveSteeringMessage>
+              ): void => {
+                if (consumed.length === 0) return
+                const activeTranscript = host.getTranscript()
+                for (const msg of consumed) {
+                  const chatMsg: ChatMessage =
+                    msg.images && msg.images.length > 0
+                      ? { role: "user", content: msg.text, images: [...msg.images] }
+                      : { role: "user", content: msg.text }
+                  turnMessages.push(chatMsg)
+                  newHistoryEntries.push(chatMsg)
+                  activeTranscript?.recordUserPrompt(turnNumber, msg.text, turnId, {
+                    steered: true,
+                    round: msg.consumedAtRound
+                  })
+                }
+              }
 
               let totalInput = 0
               let totalCachedInput = 0
@@ -328,6 +357,7 @@ export function runMultiStepTurn(
                 ...(sawCachedInput ? { cachedInputTokens: totalCachedInput } : {})
               }))
               activeCleanupFn = (signalAborted: boolean) => {
+                liveSteeringChannel?.restoreDeferredToQueue()
                 host.setActiveTurnFetchImpl(undefined)
                 if (host.getActiveTurnMessages() === turnMessages) {
                   finalizeAbortedTurnCleanup(host, {
@@ -630,6 +660,7 @@ export function runMultiStepTurn(
     round: number,
     synthesisMode: "normal" | "notice" | "hard-none"
   ): Stream.Stream<ChatTurnEvent, ChatProviderError> => {
+    liveSteeringChannel?.beginRound(round)
     const lastBriefing = host.getLastTurnBriefing()
     if (
       round > 0 &&
@@ -1071,6 +1102,13 @@ export function runMultiStepTurn(
               : done.metrics
         }
 
+        if (liveSteeringChannel) {
+          const liveAccepted = liveSteeringChannel.takeAcceptedForRound()
+          if (liveAccepted.length > 0) {
+            commitConsumedSteeringMessages(liveAccepted)
+          }
+        }
+
         if (done.toolCalls.length === 0 || synthesisMode === "hard-none") {
           // L1 recovery: truncated SSE, runaway thinking loop, or visible output repetition loop
           const wasThinkingLoop = done.finishReason === "thinking_loop"
@@ -1347,6 +1385,55 @@ export function runMultiStepTurn(
                 schedulePostTurnWork: true
               })
             )
+
+          if (
+            !effectiveOptions.signal?.aborted &&
+            synthesisMode !== "hard-none" &&
+            round < effectiveMaxRounds &&
+            liveSteeringChannel?.hasPendingOrDeferred()
+          ) {
+            const boundarySteered = liveSteeringChannel.drainRoundBoundary(round + 1)
+            if (boundarySteered.length > 0) {
+              if (finalText.trim().length > 0) {
+                const prevAssist: ChatMessage = {
+                  role: "assistant",
+                  content: finalText,
+                  ...(cleanFinalReasoning.length > 0
+                    ? { reasoningContent: cleanFinalReasoning }
+                    : {}),
+                  ...(done.reasoningEncryptedContent
+                    ? { reasoningEncryptedContent: done.reasoningEncryptedContent }
+                    : {}),
+                  ...(done.reasoningItemId ? { reasoningItemId: done.reasoningItemId } : {}),
+                  ...(done.thoughtSignature ? { thoughtSignature: done.thoughtSignature } : {}),
+                  ...(done.thoughtSignatureModelId
+                    ? { thoughtSignatureModelId: done.thoughtSignatureModelId }
+                    : {})
+                }
+                turnMessages.push(prevAssist)
+                newHistoryEntries.push(prevAssist)
+                host.getTranscript()?.recordAssistantTurn({
+                  turn: turnNumber,
+                  turnId,
+                  text: finalText,
+                  reasoning: cleanFinalReasoning,
+                  rounds: round + 1,
+                  forcedSynthesis: false,
+                  ...(done.thoughtSignature ? { thoughtSignature: done.thoughtSignature } : {}),
+                  ...(done.thoughtSignatureModelId
+                    ? { thoughtSignatureModelId: done.thoughtSignatureModelId }
+                    : {})
+                })
+              }
+              commitConsumedSteeringMessages(boundarySteered)
+              limitNoticeSent = false
+              consecutiveReadOnlyRounds = 0
+              return Stream.concat(
+                Stream.make(makeRoundResetNotice("round_advance")),
+                Stream.suspend(() => runRound(round + 1, "normal"))
+              )
+            }
+          }
 
           if (!effectiveOptions.signal?.aborted && host.hooks.hasHooksForEvent("Stop")) {
             return Stream.unwrap(
@@ -1721,6 +1808,14 @@ export function runMultiStepTurn(
                     }
                   }
                 }
+                const boundarySteered = liveSteeringChannel
+                  ? liveSteeringChannel.drainRoundBoundary(round + 1)
+                  : []
+                if (boundarySteered.length > 0) {
+                  limitNoticeSent = false
+                  nextSynthesisMode = "normal"
+                  consecutiveReadOnlyRounds = 0
+                }
                 const midTurnNotifications = host.taskRuntime.drainPendingNotifications(host.agentId)
                 const midTurnNotificationBlock = formatTaskNotificationsBlock(midTurnNotifications)
                 const midTurnAsyncHookBlock = host.hooks.drainAsyncHookAttachment() ?? ""
@@ -1748,6 +1843,9 @@ export function runMultiStepTurn(
                   if (midTurnNotificationBlock.length > 0 || midTurnAsyncHookBlock.length > 0) {
                     newHistoryEntries.push(injectedMsg)
                   }
+                }
+                if (boundarySteered.length > 0) {
+                  commitConsumedSteeringMessages(boundarySteered)
                 }
                 Queue.endUnsafe(queue)
               })

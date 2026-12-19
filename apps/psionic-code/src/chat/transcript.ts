@@ -440,7 +440,15 @@ export interface SessionTranscriptWriter {
   readonly sessionId: SessionId
   readonly filePath: string
   readonly atifEventStreamPath?: string | undefined
-  readonly recordUserPrompt: (turn: number, prompt: string, turnId?: TurnId) => void
+  readonly recordUserPrompt: (
+    turn: number,
+    prompt: string,
+    turnId?: TurnId,
+    options?: {
+      readonly steered?: boolean | undefined
+      readonly round?: number | undefined
+    }
+  ) => void
   readonly recordToolCall: (entry: {
     readonly turn: number
     readonly turnId?: TurnId | undefined
@@ -623,6 +631,8 @@ type TranscriptRecord =
       readonly turn: number
       readonly turnId?: TurnId | undefined
       readonly prompt: string
+      readonly steered?: boolean | undefined
+      readonly round?: number | undefined
     })
   | (DagFields & {
       readonly type: "tool_call"
@@ -1123,7 +1133,7 @@ function makeTranscriptWriter(
     sessionId: brandedSessionId,
     filePath,
     atifEventStreamPath,
-    recordUserPrompt(turn, prompt, turnId) {
+    recordUserPrompt(turn, prompt, turnId, options) {
       if (turn > lastRecordedTurn) lastRecordedTurn = turn
       const dag = nextDagFields()
       enqueueRecord(
@@ -1133,7 +1143,9 @@ function makeTranscriptWriter(
           ts: new Date().toISOString(),
           turn,
           ...(turnId !== undefined ? { turnId } : {}),
-          prompt
+          prompt,
+          ...(options?.steered === true ? { steered: true } : {}),
+          ...(options?.round !== undefined ? { round: options.round } : {})
         },
         { materialize: true, syncFlush: false }
       )
@@ -1598,7 +1610,9 @@ const ParsedTranscriptLineSchema = Schema.fromJsonString(
       parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
       ts: Schema.optionalKey(Schema.String),
       turn: Schema.Number,
-      prompt: Schema.String
+      prompt: Schema.String,
+      steered: Schema.optionalKey(Schema.Boolean),
+      round: Schema.optionalKey(Schema.Number)
     }),
     Schema.Struct({
       type: Schema.Literal("assistant_tool_calls"),
@@ -2279,7 +2293,8 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
     if (rec.type === "user_prompt") {
       flushPendingToolRound()
       activeAssistantToolCallIds.clear()
-      if (rec.turn > 1 && !historyEndByTurn.has(rec.turn - 1)) {
+      const isSteeredMidTurn = rec.steered === true
+      if (!isSteeredMidTurn && rec.turn > 1 && !historyEndByTurn.has(rec.turn - 1)) {
         historyEndByTurn.set(rec.turn - 1, history.length)
       }
       if (firstPrompt.length === 0) {
@@ -2287,6 +2302,7 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
       }
       const prevTail = history[history.length - 1]
       const supersedesUncommittedPrompt =
+        !isSteeredMidTurn &&
         rec.turn >= 1 &&
         rec.turn === lastSeenTurn &&
         prevTail !== undefined &&
@@ -2299,12 +2315,14 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
       } else {
         history.push({ role: "user", content: rec.prompt })
       }
-      turnMap.set(rec.turn, {
-        prompt: rec.prompt,
-        reasoning: "",
-        tools: [],
-        reply: ""
-      })
+      if (!isSteeredMidTurn || !turnMap.has(rec.turn)) {
+        turnMap.set(rec.turn, {
+          prompt: rec.prompt,
+          reasoning: "",
+          tools: [],
+          reply: ""
+        })
+      }
       continue
     }
 

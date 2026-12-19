@@ -13,7 +13,12 @@ import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
-import { resolveGitRepoRoot } from "../chat/worktreeIsolation.ts"
+import {
+  allocateUniqueWorktreeBranch,
+  gitBranchRefExists,
+  listCheckedOutWorktreeBranches,
+  resolveGitRepoRoot
+} from "../chat/worktreeIsolation.ts"
 import type { WorkspaceTool, WorkspaceToolOutput } from "./workspaceTools.ts"
 
 export const ENTER_WORKTREE_TOOL_NAME = "enter_worktree" as const
@@ -149,15 +154,6 @@ function sanitizeBranchName(raw: string): string {
     .replace(/\/{2,}/g, "/")
     .replace(/\.\./g, "-")
   return cleaned.length > 0 ? cleaned : `psionic/wt-${crypto.randomBytes(3).toString("hex")}`
-}
-
-function gitRefExists(repoRoot: string, ref: string): boolean {
-  try {
-    runGit(repoRoot, ["show-ref", "--verify", "--quiet", ref])
-    return true
-  } catch {
-    return false
-  }
 }
 
 export function inspectWorktreeState(
@@ -307,35 +303,76 @@ export class MainSessionWorktreeManager {
     const detach = input.detach === true
     let branchName: string | undefined
     let createdBranch = false
-    const gitArgs: Array<string> = ["worktree", "add"]
 
-    if (detach) {
-      gitArgs.push("--detach", rawWorktreePath, baseRef)
-    } else {
-      const requestedBranch = input.branch?.trim()
-        ? sanitizeBranchName(input.branch)
-        : sanitizeBranchName(`psionic/${name}`)
-      if (gitRefExists(repoRoot, `refs/heads/${requestedBranch}`)) {
-        if (input.branch?.trim()) {
+    const allocateWorktreePath = (attempt: number): string => {
+      if (this.worktreesBaseDir) {
+        const baseDir = path.resolve(this.worktreesBaseDir)
+        fs.mkdirSync(baseDir, { recursive: true })
+        const candidate = path.join(baseDir, name)
+        return attempt === 0 && !fs.existsSync(candidate)
+          ? candidate
+          : path.join(baseDir, `${name}-${crypto.randomBytes(3).toString("hex")}`)
+      }
+      if (!tempBaseDir) {
+        tempBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-session-wt-"))
+      }
+      return attempt === 0
+        ? path.join(tempBaseDir, name)
+        : path.join(tempBaseDir, `${name}-${attempt}`)
+    }
+
+    rawWorktreePath = allocateWorktreePath(0)
+    const requestedBranch = input.branch?.trim()
+      ? sanitizeBranchName(input.branch)
+      : sanitizeBranchName(`psionic/${name}`)
+
+    let created = false
+    let lastErr: unknown
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      rawWorktreePath = attempt === 0 ? rawWorktreePath : allocateWorktreePath(attempt)
+      const gitArgs: Array<string> = ["worktree", "add"]
+      if (detach) {
+        gitArgs.push("--detach", rawWorktreePath, baseRef)
+      } else {
+        const checkedOut = listCheckedOutWorktreeBranches(repoRoot)
+        const refExists = gitBranchRefExists(repoRoot, requestedBranch)
+        if (
+          attempt === 0 &&
+          input.branch?.trim() &&
+          refExists &&
+          !checkedOut.has(requestedBranch)
+        ) {
           gitArgs.push(rawWorktreePath, requestedBranch)
           branchName = requestedBranch
           createdBranch = false
         } else {
-          const uniqueBranch = `${requestedBranch}-${crypto.randomBytes(3).toString("hex")}`
-          gitArgs.push("-b", uniqueBranch, rawWorktreePath, baseRef)
-          branchName = uniqueBranch
+          const allocated = allocateUniqueWorktreeBranch(repoRoot, requestedBranch, attempt)
+          const effectiveStartPoint =
+            input.baseRef?.trim() || (refExists ? requestedBranch : baseRef)
+          gitArgs.push("-b", allocated.branchName, rawWorktreePath, effectiveStartPoint)
+          branchName = allocated.branchName
           createdBranch = true
         }
-      } else {
-        gitArgs.push("-b", requestedBranch, rawWorktreePath, baseRef)
-        branchName = requestedBranch
-        createdBranch = true
+      }
+      try {
+        runGit(repoRoot, gitArgs)
+        created = true
+        break
+      } catch (err) {
+        lastErr = err
+        try {
+          fs.rmSync(rawWorktreePath, { recursive: true, force: true })
+        } catch {
+          // ignore partial directory cleanup
+        }
+        const msg = err instanceof Error ? err.message : String(err)
+        if (detach || !/already used by worktree|already checked out|already exists/i.test(msg)) {
+          break
+        }
       }
     }
 
-    try {
-      runGit(repoRoot, gitArgs)
-    } catch (err) {
+    if (!created) {
       if (tempBaseDir) {
         try {
           fs.rmSync(tempBaseDir, { recursive: true, force: true })
@@ -343,7 +380,7 @@ export class MainSessionWorktreeManager {
           // ignore cleanup failure
         }
       }
-      const detail = err instanceof Error ? err.message.split("\n")[0] : String(err)
+      const detail = lastErr instanceof Error ? lastErr.message.split("\n")[0] : String(lastErr)
       return {
         ok: false,
         error: `Failed to create git worktree at '${rawWorktreePath}': ${detail}`
