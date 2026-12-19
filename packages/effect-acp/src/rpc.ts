@@ -469,7 +469,7 @@ export const makeAcpRpcConnection = (
           return
         }
 
-        for (const listener of notificationListeners) {
+        for (const listener of [...notificationListeners]) {
           try {
             listener(msg)
           } catch {

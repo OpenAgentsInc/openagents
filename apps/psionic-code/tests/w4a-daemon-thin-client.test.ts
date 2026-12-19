@@ -104,10 +104,11 @@ describe("Wave 4A — Thin `-p`, `acp`, and TUI `ServerConnection.resolve` seam"
             const client = yield* makeAcpClient(pair.client)
             yield* client.initialize({ clientInfo: { name: "zed", version: "1.0.0" } })
             const created = yield* client.session.new({ cwd: wsDir })
-            const promptRes = yield* client.session.prompt({
+            const promptRes = yield* client.session.promptUntilIdle({
               sessionId: created.sessionId,
               prompt: [{ type: "text", text: "Hello from ACP over daemon" }]
             })
+            expect(promptRes.messageId).toMatch(/^msg_/)
             expect(promptRes.stopReason).toBe("end_turn")
           })
         )

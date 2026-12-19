@@ -709,10 +709,11 @@ describe("Issue #14765 — Pillar 2: Bidirectional @openagentsinc/effect-acp ser
 
           // 3. Bidirectional permission approval -> file written + streaming updates received
           nextPermissionChoice = "allow_once"
-          const approvedPrompt = yield* client.session.prompt({
+          const approvedPrompt = yield* client.session.promptUntilIdle({
             sessionId: created.sessionId,
             prompt: [{ type: "text", text: "Write approved file" }]
           })
+          expect(approvedPrompt.messageId).toMatch(/^msg_/)
           expect(approvedPrompt.stopReason).toBe("end_turn")
           expect(permissionRequests).toHaveLength(1)
           expect(fs.readFileSync(path.join(tmpDir, "approved.txt"), "utf8")).toBe("hello acp\n")
@@ -724,10 +725,11 @@ describe("Issue #14765 — Pillar 2: Bidirectional @openagentsinc/effect-acp ser
 
           // 4. Bidirectional permission denial -> file NOT written
           nextPermissionChoice = "reject_once"
-          const deniedPrompt = yield* client.session.prompt({
+          const deniedPrompt = yield* client.session.promptUntilIdle({
             sessionId: created.sessionId,
             prompt: [{ type: "text", text: "Write DENY_FILE" }]
           })
+          expect(deniedPrompt.messageId).toMatch(/^msg_/)
           expect(deniedPrompt.stopReason).toBe("end_turn")
           expect(permissionRequests).toHaveLength(2)
           expect(fs.existsSync(path.join(tmpDir, "denied.txt"))).toBe(false)
@@ -747,7 +749,7 @@ describe("Issue #14765 — Pillar 2: Bidirectional @openagentsinc/effect-acp ser
           })
 
           const promptFiber = yield* Effect.forkChild(
-            client.session.prompt({
+            client.session.promptUntilIdle({
               sessionId: created.sessionId,
               prompt: [{ type: "text", text: "SLOW_CANCEL_TEST" }]
             })

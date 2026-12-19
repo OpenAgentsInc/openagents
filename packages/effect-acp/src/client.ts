@@ -439,7 +439,7 @@ export const makeAcpClient = (
       if (notification.method !== CLIENT_METHODS.session_update) return
       const normalized = normalizeSessionUpdateEnvelope(notification.params)
       if (!normalized) return
-      for (const listener of sessionUpdateListeners) {
+      for (const listener of [...sessionUpdateListeners]) {
         try {
           listener(normalized)
         } catch {

@@ -15,6 +15,10 @@
  */
 import { ACP_V1_VERSION, ACP_V2_VERSION, AGENT_METHODS } from "./_generated/meta.gen.ts"
 
+export const ACP_EXTENSION_METHODS = {
+  session_steering: "_session/steering"
+} as const
+
 export type AcpProtocolGeneration = 1 | 2
 
 export type AcpMeta = Readonly<Record<string, unknown>>
@@ -225,6 +229,75 @@ export interface AcpSessionUpdateEnvelope {
   readonly update: Readonly<Record<string, unknown>> & { readonly sessionUpdate: string }
   readonly _meta?: AcpMeta | null | undefined
 }
+
+export interface AcpServerCapabilitiesInput {
+  readonly loadSession?: boolean | undefined
+  readonly session?: {
+    readonly list?: boolean | undefined
+    readonly resume?: boolean | undefined
+    readonly fork?: boolean | undefined
+    readonly close?: boolean | undefined
+    readonly delete?: boolean | undefined
+    readonly archive?: boolean | undefined
+    readonly status?: boolean | undefined
+    readonly options?: boolean | undefined
+    readonly title?: boolean | undefined
+    readonly additionalDirectories?: boolean | undefined
+  } | undefined
+  readonly prompt?: {
+    readonly image?: boolean | undefined
+    readonly audio?: boolean | undefined
+    readonly embeddedContext?: boolean | undefined
+  } | undefined
+  readonly mcp?: {
+    readonly stdio?: boolean | undefined
+    readonly http?: boolean | undefined
+    readonly sse?: boolean | undefined
+    readonly acp?: boolean | undefined
+  } | undefined
+  readonly auth?: {
+    readonly logout?: boolean | undefined
+    readonly status?: boolean | undefined
+  } | undefined
+  readonly providers?: boolean | undefined
+  readonly steering?: boolean | undefined
+  readonly _meta?: AcpMeta | undefined
+}
+
+export interface AcpBuildInitializeResponseInput {
+  readonly agentInfo: AcpImplementation
+  readonly capabilities?: AcpServerCapabilitiesInput | undefined
+  readonly authMethods?: ReadonlyArray<Readonly<Record<string, unknown>>> | undefined
+  readonly _meta?: AcpMeta | undefined
+}
+
+export interface AcpConfigSelectOptionInput {
+  readonly value: string
+  readonly name: string
+  readonly description?: string | null | undefined
+  readonly _meta?: AcpMeta | undefined
+}
+
+export type AcpServerConfigOptionInput =
+  | {
+      readonly id: string
+      readonly name: string
+      readonly type: "select"
+      readonly currentValue: string
+      readonly options: ReadonlyArray<AcpConfigSelectOptionInput>
+      readonly description?: string | null | undefined
+      readonly category?: string | null | undefined
+      readonly _meta?: AcpMeta | undefined
+    }
+  | {
+      readonly id: string
+      readonly name: string
+      readonly type: "boolean"
+      readonly currentValue: boolean
+      readonly description?: string | null | undefined
+      readonly category?: string | null | undefined
+      readonly _meta?: AcpMeta | undefined
+    }
 
 // ---- Low-level Helpers ----
 
@@ -945,5 +1018,270 @@ export const normalizeSessionUpdateEnvelope = (
     sessionId: rec["sessionId"],
     update: update as Readonly<Record<string, unknown>> & { readonly sessionUpdate: string },
     ...(asRecord(rec["_meta"]) ? { _meta: asRecord(rec["_meta"])! } : {})
+  }
+}
+
+// ---- ASCII Label Sanitization, Refusal Classification & Server Encoders ----
+
+const isPrintableAsciiOnly = (value: string): boolean => {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code < 0x20 || code > 0x7e) return false
+  }
+  return true
+}
+
+/**
+ * Normalizes config-option and mode display labels/descriptions to pure printable
+ * 7-bit ASCII (`0x20..0x7E`, `Buffer.byteLength(out, "utf8") === out.length`) so
+ * Rust ACP hosts that truncate dropdown strings by raw UTF-8 byte index (`&s[..N]`)
+ * never panic on multi-byte codepoints (`—`, `–`, `…`, smart quotes, bullets, emojis).
+ */
+export const asciiSafeLabel = (input: string): string => {
+  if (isPrintableAsciiOnly(input)) return input
+
+  const replaced = input
+    .replace(/\u2026/g, "...")
+    .replace(/\u2194/g, "<->")
+    .replace(/\u2192/g, "->")
+    .replace(/\u2190/g, "<-")
+    .replace(/\u21D2/g, "=>")
+    .replace(/[\u2012\u2013\u2014\u2015\u2212]/g, "-")
+    .replace(/[\u2018\u2019\u201A\u201B\u2032]/g, "'")
+    .replace(/[\u201C\u201D\u201E\u201F\u2033]/g, '"')
+    .replace(/[\u2022\u00B7\u2219\u25AA\u25CF]/g, "-")
+    .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000\r\n\t]/g, " ")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+
+  if (isPrintableAsciiOnly(replaced)) return replaced
+
+  let out = ""
+  for (const ch of replaced) {
+    const code = ch.codePointAt(0) ?? 0x2d
+    if (code >= 0x20 && code <= 0x7e) {
+      out += ch
+    } else if (code < 0x20 || code === 0x7f) {
+      out += " "
+    } else {
+      out += "-"
+    }
+  }
+  return out
+}
+
+const SAFETY_REFUSAL_FINISH_REASONS = new Set([
+  "content_filter",
+  "content_filtered",
+  "refusal",
+  "safety",
+  "safety_refusal",
+  "prohibited_content",
+  "recitation"
+])
+
+const SAFETY_REFUSAL_ERROR_RE =
+  /\b(?:content_filter|content_filtered|content_policy_violation|safety_refusal|prohibited_content|blind_refusal|OaciBlindRefusalError)\b|finish_reason["':=\s]+(?:content_filter|refusal|safety)\b/i
+
+/**
+ * Classifies whether a turn termination represents an explicit model safety /
+ * `content_filter` refusal (the ONLY case where ACP `stopReason: "refusal"` is
+ * valid) vs an ordinary runtime, transport, HTTP, auth, or tool execution error.
+ */
+export const isProviderSafetyRefusal = (input: {
+  readonly finishReason?: string | null | undefined
+  readonly errorMessage?: string | null | undefined
+}): boolean => {
+  if (typeof input.finishReason === "string") {
+    const normalized = input.finishReason.trim().toLowerCase()
+    if (SAFETY_REFUSAL_FINISH_REASONS.has(normalized)) return true
+  }
+  if (typeof input.errorMessage === "string" && input.errorMessage.length > 0) {
+    return SAFETY_REFUSAL_ERROR_RE.test(input.errorMessage)
+  }
+  return false
+}
+
+const hasSteeringMarker = (meta: Record<string, unknown> | null): boolean => {
+  if (!meta) return false
+  const val = meta["steering"]
+  if (val === true) return true
+  const rec = asRecord(val)
+  return rec !== null && rec["supported"] === true
+}
+
+export const supportsSessionSteering = (raw: unknown): boolean => {
+  const rec = asRecord(raw)
+  if (!rec) return false
+  if (hasSteeringMarker(asRecord(rec["_meta"]))) return true
+  const caps = asRecord(rec["capabilities"])
+  if (caps && hasSteeringMarker(asRecord(caps["_meta"]))) return true
+  const v1Caps = asRecord(rec["agentCapabilities"])
+  if (v1Caps) {
+    if (hasSteeringMarker(asRecord(v1Caps["_meta"]))) return true
+    const rawNested = asRecord(v1Caps["raw"])
+    if (rawNested && hasSteeringMarker(asRecord(rawNested["_meta"]))) return true
+  }
+  const rawEnvelope = asRecord(rec["raw"])
+  if (rawEnvelope && rawEnvelope !== rec) {
+    return supportsSessionSteering(rawEnvelope)
+  }
+  return false
+}
+
+/**
+ * Encodes a version-strict `InitializeResponse` for ACP v1 (`protocolVersion: 1`)
+ * or ACP v2 (`protocolVersion: 2`):
+ * - On v2: emits `info` + `capabilities` where enabled capabilities are `{}` structs
+ *   and unsupported capabilities are omitted (never booleans like `image: false` or `sse: false`).
+ * - On v1: emits `agentInfo` + `agentCapabilities` (`loadSession`, boolean `promptCapabilities`,
+ *   boolean `mcpCapabilities`, and `sessionCapabilities` markers).
+ */
+export const buildInitializeResponse = (
+  input: AcpBuildInitializeResponseInput,
+  generation: AcpProtocolGeneration
+): Record<string, unknown> => {
+  const caps = input.capabilities ?? {}
+  const s = caps.session ?? {}
+  const p = caps.prompt ?? {}
+  const m = caps.mcp ?? {}
+  const a = caps.auth ?? {}
+
+  const mergedTopMeta: Record<string, unknown> = {
+    ...(input._meta ?? {}),
+    ...(caps.steering ? { steering: { supported: true } } : {})
+  }
+  const hasTopMeta = Object.keys(mergedTopMeta).length > 0
+
+  const mergedCapsMeta: Record<string, unknown> = {
+    ...(caps._meta ?? {}),
+    ...(caps.steering ? { steering: { supported: true } } : {})
+  }
+  const hasCapsMeta = Object.keys(mergedCapsMeta).length > 0
+
+  if (generation === 2) {
+    const v2Prompt: Record<string, unknown> = {
+      ...(p.image ? { image: {} } : {}),
+      ...(p.audio ? { audio: {} } : {}),
+      ...(p.embeddedContext ? { embeddedContext: {} } : {})
+    }
+    const v2Mcp: Record<string, unknown> = {
+      ...(m.stdio ? { stdio: {} } : {}),
+      ...(m.http ? { http: {} } : {}),
+      ...(m.acp ? { acp: {} } : {})
+    }
+    const v2Session: Record<string, unknown> = {
+      ...(Object.keys(v2Prompt).length > 0 ? { prompt: v2Prompt } : {}),
+      ...(Object.keys(v2Mcp).length > 0 ? { mcp: v2Mcp } : {}),
+      ...(s.delete ? { delete: {} } : {}),
+      ...(s.additionalDirectories ? { additionalDirectories: {} } : {}),
+      ...(s.fork ? { fork: {} } : {}),
+      ...(s.archive ? { archive: {} } : {}),
+      ...(s.status ? { status: {} } : {}),
+      ...(s.options ? { options: {} } : {}),
+      ...(s.title ? { title: {} } : {})
+    }
+    const v2Auth: Record<string, unknown> = {
+      ...(a.status ? { status: {} } : {})
+    }
+    const v2Capabilities: Record<string, unknown> = {
+      session: v2Session,
+      ...(Object.keys(v2Auth).length > 0 ? { auth: v2Auth } : {}),
+      ...(caps.providers ? { providers: {} } : {}),
+      ...(hasCapsMeta ? { _meta: mergedCapsMeta } : {})
+    }
+
+    return {
+      protocolVersion: ACP_V2_VERSION,
+      info: input.agentInfo,
+      capabilities: v2Capabilities,
+      authMethods: input.authMethods ?? [],
+      ...(hasTopMeta ? { _meta: mergedTopMeta } : {})
+    }
+  }
+
+  const v1SessionCaps: Record<string, unknown> = {
+    ...(s.list ? { list: {} } : {}),
+    ...(s.resume ? { resume: {} } : {}),
+    ...(s.fork ? { fork: {} } : {}),
+    ...(s.close ? { close: {} } : {}),
+    ...(s.delete ? { delete: {} } : {}),
+    ...(s.archive ? { archive: {} } : {}),
+    ...(s.status ? { status: {} } : {}),
+    ...(s.options ? { options: {} } : {}),
+    ...(s.title ? { title: {} } : {}),
+    ...(s.additionalDirectories ? { additionalDirectories: {} } : {})
+  }
+  const v1AuthCaps: Record<string, unknown> = {
+    ...(a.status ? { status: {} } : {}),
+    ...(a.logout ? { logout: {} } : {})
+  }
+  const v1AgentCapabilities: Record<string, unknown> = {
+    loadSession: Boolean(caps.loadSession),
+    promptCapabilities: {
+      image: Boolean(p.image),
+      audio: Boolean(p.audio),
+      embeddedContext: Boolean(p.embeddedContext)
+    },
+    mcpCapabilities: {
+      http: Boolean(m.http),
+      sse: Boolean(m.sse),
+      ...(m.acp !== undefined ? { acp: Boolean(m.acp) } : {})
+    },
+    ...(Object.keys(v1SessionCaps).length > 0 ? { sessionCapabilities: v1SessionCaps } : {}),
+    ...(Object.keys(v1AuthCaps).length > 0 ? { auth: v1AuthCaps } : {}),
+    ...(caps.providers ? { providers: {} } : {}),
+    ...(hasCapsMeta ? { _meta: mergedCapsMeta } : {})
+  }
+
+  return {
+    protocolVersion: ACP_V1_VERSION,
+    agentInfo: input.agentInfo,
+    agentCapabilities: v1AgentCapabilities,
+    authMethods: input.authMethods ?? [],
+    ...(hasTopMeta ? { _meta: mergedTopMeta } : {})
+  }
+}
+
+/**
+ * Encodes a `SessionConfigOption` for ACP v1 (`id`) vs ACP v2 (`configId`),
+ * applying `asciiSafeLabel` to option names and descriptions so Rust editors
+ * that byte-slice dropdown labels never panic on multi-byte UTF-8 codepoints.
+ */
+export const encodeConfigOptionForGeneration = (
+  option: AcpServerConfigOptionInput,
+  generation: AcpProtocolGeneration
+): Record<string, unknown> => {
+  const idField = generation === 2 ? { configId: option.id } : { id: option.id }
+  const base: Record<string, unknown> = {
+    ...idField,
+    name: asciiSafeLabel(option.name),
+    ...(option.description !== undefined
+      ? { description: option.description === null ? null : asciiSafeLabel(option.description) }
+      : {}),
+    ...(option.category !== undefined ? { category: option.category } : {}),
+    ...(option._meta !== undefined ? { _meta: option._meta } : {})
+  }
+
+  if (option.type === "boolean") {
+    return {
+      ...base,
+      type: "boolean",
+      currentValue: option.currentValue
+    }
+  }
+
+  return {
+    ...base,
+    type: "select",
+    currentValue: option.currentValue,
+    options: option.options.map((item) => ({
+      value: item.value,
+      name: asciiSafeLabel(item.name),
+      ...(item.description !== undefined
+        ? { description: item.description === null ? null : asciiSafeLabel(item.description) }
+        : {}),
+      ...(item._meta !== undefined ? { _meta: item._meta } : {})
+    }))
   }
 }

@@ -372,7 +372,7 @@ describe("Issue #14856 — Todo Lifecycle, Preferences, Keymap, JSONL Persistenc
           })
           yield* client.initialize({ clientInfo: { name: "todo-test", version: "1.0.0" } })
           const created = yield* client.session.new({ cwd: tmpDir })
-          yield* client.session.prompt({
+          yield* client.session.promptUntilIdle({
             sessionId: created.sessionId,
             prompt: [{ type: "text", text: "Create a plan" }]
           })
