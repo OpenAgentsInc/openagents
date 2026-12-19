@@ -15,6 +15,7 @@ import type {
 } from "../../sandbox/hostShellSandbox.ts"
 import type { ShellOutputWatchdog } from "../../sandbox/shellOutputWatchdog.ts"
 import type { FileStateCache } from "../fileStateCache.ts"
+import { inlineNonRecursiveJsonSchemaDefs } from "../inlineJsonSchema.ts"
 
 export const MAX_READ_LINES = 250
 export const MAX_READ_BYTES = 12 * 1024
@@ -61,10 +62,20 @@ export interface WorkspaceToolParameters {
   readonly additionalProperties?: boolean | WorkspaceToolJsonProperty | undefined
 }
 
+export type ToolReplaySafety = "never" | "safe"
+
+export type WorkspaceToolModelOutput =
+  | string
+  | {
+      readonly content: string
+      readonly preview?: string | undefined
+    }
+
 export interface ToolWireDefinition {
   readonly name: string
   readonly description: string
   readonly parameters: WorkspaceToolParameters
+  readonly inputExamples?: ReadonlyArray<Record<string, unknown>> | undefined
 }
 
 export type HostShellSandboxStatus = HostShellSandboxBackend | "off"
@@ -285,6 +296,18 @@ export interface WorkspaceTool {
   readonly readOnly: boolean
   readonly concurrencySafe: boolean
   readonly destructive: boolean
+  /** Whether a persisted call to this tool may be automatically re-executed on crash recovery (`"never"` by default). */
+  readonly replay?: ToolReplaySafety | undefined
+  /** Concrete JSON argument examples surfaced via `addToolInputExamplesMiddleware` or prompt builders. */
+  readonly inputExamples?: ReadonlyArray<Record<string, unknown>> | undefined
+  /**
+   * Optional dual-output projector (`#14924` / `VAI-04`): produces a compact `role: "tool"`
+   * string for the LLM context window while preserving full `WorkspaceToolOutput` (`content` /
+   * `rawOutput`) on `EngineTurnEvent.ToolCallResult` for TUI and session logs.
+   */
+  readonly toModelOutput?:
+    | ((output: WorkspaceToolOutput, rawArgs: string) => WorkspaceToolModelOutput)
+    | undefined
   readonly isEnabled: () => boolean
   readonly isReadOnly: (input?: unknown) => boolean
   readonly isConcurrencySafe: (input?: unknown) => boolean
@@ -600,11 +623,21 @@ export function makeWorkspaceTool<S extends PureInputSchema>(config: {
 export function toWireToolDefinitions(
   tools: ReadonlyArray<WorkspaceTool>
 ): ReadonlyArray<ToolWireDefinition> {
-  return tools.map((t) => ({
-    name: t.name,
-    description: t.description,
-    parameters: t.parameters
-  }))
+  return tools.map((t) => {
+    const rawParams = t.parameters as unknown as Record<string, unknown>
+    const parameters =
+      Object.hasOwn(rawParams, "$defs") || Object.hasOwn(rawParams, "definitions")
+        ? (inlineNonRecursiveJsonSchemaDefs(rawParams) as unknown as WorkspaceToolParameters)
+        : t.parameters
+    return {
+      name: t.name,
+      description: t.description,
+      parameters,
+      ...(t.inputExamples !== undefined && t.inputExamples.length > 0
+        ? { inputExamples: t.inputExamples }
+        : {})
+    }
+  })
 }
 
 export interface DynamicToolEntry {

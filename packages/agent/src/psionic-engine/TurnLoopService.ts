@@ -1112,17 +1112,39 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                             ok: execRes.output.ok,
                             cwd: input.cwd
                           })
+                          const postHookRewroteContent = postHook.content !== execRes.output.content
+                          const projectedModel =
+                            execRes.output.ok &&
+                            !postHookRewroteContent &&
+                            unwrapped.effectiveTool.toModelOutput !== undefined
+                              ? unwrapped.effectiveTool.toModelOutput(execRes.output, auth.rawArgs)
+                              : undefined
+                          const projectedModelContent =
+                            typeof projectedModel === "string"
+                              ? projectedModel
+                              : projectedModel?.content
+                          const projectedPreview =
+                            typeof projectedModel === "object" && projectedModel?.preview !== undefined
+                              ? projectedModel.preview
+                              : execRes.output.preview
+                          const effectiveModelLength =
+                            projectedModelContent !== undefined
+                              ? projectedModelContent.length
+                              : postHook.content.length
                           const isPromotedJson =
                             unwrapped.effectiveName === "bash" &&
                             execRes.output.preview.startsWith("Backgrounded (")
                           const shouldSpill =
                             !isPromotedJson &&
-                            postHook.content.length > DEFAULT_ENGINE_SPILL_CHAR_LIMIT &&
+                            effectiveModelLength > DEFAULT_ENGINE_SPILL_CHAR_LIMIT &&
                             input.spillToolOutput !== undefined
                           const unifiedOutcome = toolPipeline.normalizeUnifiedToolOutcome({
                             content: postHook.content,
+                            ...(projectedModelContent !== undefined
+                              ? { modelContentOverride: projectedModelContent }
+                              : {}),
                             ...(isPromotedJson ? {} : { rawOutput: execRes.output.rawOutput }),
-                            preview: execRes.output.preview,
+                            preview: projectedPreview,
                             ok: execRes.output.ok,
                             shouldSpill,
                             spill: (src) =>

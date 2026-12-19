@@ -8,6 +8,7 @@
 import type * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import type { FileStateCache } from "@openagentsinc/agent/tools/fileStateCache.ts"
+import { inlineNonRecursiveJsonSchemaDefs } from "@openagentsinc/agent/tools/inlineJsonSchema.ts"
 import {
   isRepairableWorkspaceTool,
   repairToolInput,
@@ -29,6 +30,16 @@ export type ToolOrigin = typeof ToolOrigin.Type
 
 export const ToolBackgrounding = Schema.Literals(["never", "optional", "default"])
 export type ToolBackgrounding = typeof ToolBackgrounding.Type
+
+export const ToolReplayPolicy = Schema.Literals(["never", "safe"])
+export type ToolReplayPolicy = typeof ToolReplayPolicy.Type
+
+export type ToolModelOutput =
+  | string
+  | {
+      readonly content: string
+      readonly preview?: string | undefined
+    }
 
 export type ToolValidationResult =
   | { readonly ok: true }
@@ -67,6 +78,9 @@ export interface ToolContract<
   readonly shouldDefer: boolean
   readonly backgrounding: ToolBackgrounding
   readonly remoteExecution: boolean
+  readonly replay: ToolReplayPolicy
+  readonly inputExamples?: ReadonlyArray<InputSchema["Type"]> | undefined
+  readonly getJsonSchema: () => JsonSchemaLike
   readonly isEnabled: () => boolean
   readonly isConcurrencySafe: (input?: InputSchema["Type"]) => boolean
   readonly isReadOnly: (input?: InputSchema["Type"]) => boolean
@@ -76,6 +90,13 @@ export interface ToolContract<
     context: ToolExecutionContext
   ) => ToolValidationResult
   readonly userFacingName: (input?: InputSchema["Type"]) => string
+  readonly toModelOutput?:
+    | ((
+        output: Output,
+        input: InputSchema["Type"],
+        context: ToolExecutionContext
+      ) => ToolModelOutput)
+    | undefined
   readonly execute: (
     input: InputSchema["Type"],
     context: ToolExecutionContext
@@ -90,6 +111,8 @@ export interface DefineToolOptions<InputSchema extends Schema.Top, Output, E = n
   readonly shouldDefer?: boolean
   readonly backgrounding?: ToolBackgrounding
   readonly remoteExecution?: boolean
+  readonly replay?: ToolReplayPolicy
+  readonly inputExamples?: ReadonlyArray<NoInfer<InputSchema["Type"]>>
   readonly isEnabled?: () => boolean
   readonly isConcurrencySafe?: (input?: InputSchema["Type"]) => boolean
   readonly isReadOnly?: (input?: InputSchema["Type"]) => boolean
@@ -98,7 +121,12 @@ export interface DefineToolOptions<InputSchema extends Schema.Top, Output, E = n
     input: unknown,
     context: ToolExecutionContext
   ) => ToolValidationResult
-  readonly userFacingName?: (input?: InputSchema["Type"]) => string
+  readonly userFacingName?: (input?: NoInfer<InputSchema["Type"]>) => string
+  readonly toModelOutput?: (
+    output: NoInfer<Output>,
+    input: NoInfer<InputSchema["Type"]>,
+    context: ToolExecutionContext
+  ) => ToolModelOutput
   readonly execute: (
     input: InputSchema["Type"],
     context: ToolExecutionContext
@@ -110,13 +138,14 @@ export const TOOL_CONTRACT_DEFAULTS = {
   shouldDefer: false,
   backgrounding: "never" as const,
   remoteExecution: false,
+  replay: "never" as const,
   isEnabled: (): boolean => true,
   isConcurrencySafe: (): boolean => false,
   isReadOnly: (): boolean => false,
   isDestructive: (): boolean => false
 } as const
 
-function compileContractJsonSchema(inputSchema: Schema.Top): JsonSchemaLike {
+export function compileContractJsonSchema(inputSchema: Schema.Top): JsonSchemaLike {
   try {
     const doc = Schema.toJsonSchemaDocument(inputSchema, {
       onExcessProperty: "error"
@@ -124,10 +153,11 @@ function compileContractJsonSchema(inputSchema: Schema.Top): JsonSchemaLike {
     if (Object.keys(doc.definitions).length === 0) {
       return doc.schema as unknown as JsonSchemaLike
     }
-    return {
+    const rawWithDefs: Record<string, unknown> = {
       ...(doc.schema as unknown as Record<string, unknown>),
       $defs: doc.definitions
     }
+    return inlineNonRecursiveJsonSchemaDefs(rawWithDefs) as unknown as JsonSchemaLike
   } catch {
     return { type: "object", additionalProperties: true }
   }
@@ -163,6 +193,9 @@ export function defineTool<InputSchema extends Schema.Top, Output, E = never, R 
     shouldDefer: options.shouldDefer ?? TOOL_CONTRACT_DEFAULTS.shouldDefer,
     backgrounding: options.backgrounding ?? TOOL_CONTRACT_DEFAULTS.backgrounding,
     remoteExecution: options.remoteExecution ?? TOOL_CONTRACT_DEFAULTS.remoteExecution,
+    replay: options.replay ?? TOOL_CONTRACT_DEFAULTS.replay,
+    ...(options.inputExamples !== undefined ? { inputExamples: options.inputExamples } : {}),
+    getJsonSchema,
     isEnabled: options.isEnabled ?? TOOL_CONTRACT_DEFAULTS.isEnabled,
     isConcurrencySafe: options.isConcurrencySafe ?? TOOL_CONTRACT_DEFAULTS.isConcurrencySafe,
     isReadOnly: options.isReadOnly ?? TOOL_CONTRACT_DEFAULTS.isReadOnly,
@@ -176,6 +209,7 @@ export function defineTool<InputSchema extends Schema.Top, Output, E = never, R 
         }
       : {}),
     userFacingName: options.userFacingName ?? (() => options.name),
+    ...(options.toModelOutput !== undefined ? { toModelOutput: options.toModelOutput } : {}),
     execute: (input, context) => {
       const repaired = repairToolInput<InputSchema["Type"]>(input, getJsonSchema(), {
         toolName: options.name

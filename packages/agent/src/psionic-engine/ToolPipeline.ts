@@ -56,6 +56,12 @@ export interface SpillStageInput {
 
 export interface NormalizeUnifiedToolOutcomeInput {
   readonly content: string
+  /**
+   * Optional compact model-facing content produced by `tool.toModelOutput(...)` (`#14924`).
+   * When provided on a successful (`ok: true`) tool run, `modelContent` is derived from
+   * `modelContentOverride` while `uiContent` retains the rich `rawOutput ?? content`.
+   */
+  readonly modelContentOverride?: string | undefined
   readonly rawOutput?: string | undefined
   readonly preview: string
   readonly ok: boolean
@@ -212,11 +218,15 @@ export const makeToolPipeline = Effect.fn("PsionicEngine.ToolPipeline.make")(fun
   ): NormalizedUnifiedToolOutcome => {
     const scrubText = input.scrub ?? ((s: string) => s)
     const scrubbedContent = scrubText(input.content)
+    const scrubbedModelSource =
+      input.ok && input.modelContentOverride !== undefined
+        ? scrubText(input.modelContentOverride)
+        : scrubbedContent
     const scrubbedRawOutput =
       input.rawOutput !== undefined ? scrubText(input.rawOutput) : undefined
     const scrubbedPreview = scrubText(input.preview)
 
-    const spilledContent =
+    const spilledUiBase =
       input.shouldSpill && input.spill
         ? applySpillStage({
             content: scrubbedContent,
@@ -226,17 +236,33 @@ export const makeToolPipeline = Effect.fn("PsionicEngine.ToolPipeline.make")(fun
           })
         : scrubbedContent
 
+    const shouldSpillModel =
+      Boolean(input.shouldSpill && input.spill) &&
+      (input.modelContentOverride === undefined ||
+        scrubbedModelSource.length >= scrubbedContent.length)
+    const spilledModelBase =
+      shouldSpillModel && input.spill
+        ? applySpillStage({
+            content: scrubbedModelSource,
+            ...(input.modelContentOverride === undefined && scrubbedRawOutput !== undefined
+              ? { rawOutput: scrubbedRawOutput }
+              : {}),
+            shouldSpill: true,
+            spill: input.spill
+          })
+        : scrubbedModelSource
+
     const notesSuffix =
       input.contextNotes && input.contextNotes.length > 0
         ? `\n\n${input.contextNotes.map((n) => scrubText(n)).join("\n")}`
         : ""
     const feedbackSuffix = input.feedbackNote ? `\n\n${scrubText(input.feedbackNote)}` : ""
-    const modelContent = `${spilledContent}${notesSuffix}${feedbackSuffix}`
+    const modelContent = `${spilledModelBase}${notesSuffix}${feedbackSuffix}`
 
     // Single-point pre-model scrubbing invariant (#14921): failed/errored tools emit the exact
     // same scrubbed error string to both UI and LLM history so Turn N+1 history reconstruction
     // never diverges on signed/preserved-thinking prefixes.
-    const uiContent = !input.ok ? modelContent : (scrubbedRawOutput ?? spilledContent)
+    const uiContent = !input.ok ? modelContent : (scrubbedRawOutput ?? spilledUiBase)
 
     return {
       modelContent,

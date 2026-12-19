@@ -12,6 +12,10 @@
  * - `bashTool.ts`: `bash` (host OS sandbox, persistent `pwd -P` inside sandbox, `ShellOutputWatchdog`)
  */
 import {
+  inlineNonRecursiveJsonSchemaDefs,
+  type InlineJsonSchemaOptions
+} from "./inlineJsonSchema.ts"
+import {
   makeKeyedMutex,
   makeUnsafeKeyedMutex,
   type KeyedMutex
@@ -125,12 +129,14 @@ import {
   type ForegroundBashPromotionTarget,
   type HostShellSandboxAuditReceipt,
   type HostShellSandboxStatus,
+  type ToolReplaySafety,
   type ToolWireDefinition,
   type WorkspaceTool,
   type WorkspaceToolContext,
   type WorkspaceToolImageAttachment,
   type WorkspaceToolJsonProperty,
   type WorkspaceToolJsonSchemaType,
+  type WorkspaceToolModelOutput,
   type WorkspaceToolOrigin,
   type WorkspaceToolOutput,
   type WorkspaceToolParameters,
@@ -167,6 +173,7 @@ export {
   HASHLINE_ERROR_WINDOW_RADIUS,
   HASHLINE_SEARCH_RADIUS,
   hasUtf8Bom,
+  inlineNonRecursiveJsonSchemaDefs,
   isReadOnlyShellCommand,
   isRepairableWorkspaceTool,
   isUtf8,
@@ -215,6 +222,7 @@ export {
   type HostShellSandboxAuditReceipt,
   type HostShellSandboxStatus,
   type ImageDimensions,
+  type InlineJsonSchemaOptions,
   type JsonSchemaLike,
   type KeyedMutex,
   type LoginShellEnvSnapshotOptions,
@@ -228,12 +236,14 @@ export {
   type SupportedImageMediaType,
   type ToolInputRepairResult,
   type ToolNameAliasResolution,
+  type ToolReplaySafety,
   type ToolWireDefinition,
   type WorkspaceTool,
   type WorkspaceToolContext,
   type WorkspaceToolImageAttachment,
   type WorkspaceToolJsonProperty,
   type WorkspaceToolJsonSchemaType,
+  type WorkspaceToolModelOutput,
   type WorkspaceToolOrigin,
   type WorkspaceToolOutput,
   type WorkspaceToolParameters,
