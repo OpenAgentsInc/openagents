@@ -534,6 +534,15 @@ export interface SessionTranscriptWriter {
     readonly signature?: string | undefined
     readonly summary: string
   }) => void
+  readonly recordTtsrTrigger?: (entry: {
+    readonly turn: number
+    readonly turnId?: TurnId | undefined
+    readonly round: number
+    readonly ruleId: string
+    readonly toolName?: string | undefined
+    readonly action: "interrupt_and_retry" | "inject_warning" | "downgraded_to_approval"
+    readonly matchedPreview: string
+  }) => void
   readonly recordError: (turn: number, message: string, turnId?: TurnId) => void
   readonly flushSync: () => void
   readonly flush: () => Promise<void>
@@ -613,12 +622,23 @@ export interface PersistedWatchdogIntervention {
   readonly summary: string
 }
 
+export interface PersistedTtsrTrigger {
+  readonly ts?: string | undefined
+  readonly turn: number
+  readonly round: number
+  readonly ruleId: string
+  readonly toolName?: string | undefined
+  readonly action: "interrupt_and_retry" | "inject_warning" | "downgraded_to_approval"
+  readonly matchedPreview: string
+}
+
 export interface LoadedSession {
   readonly summary: SavedSessionSummary
   readonly history: ReadonlyArray<ChatMessage>
   readonly restoredTurns: ReadonlyArray<RestoredSessionTurn>
   readonly compactionBoundaries?: ReadonlyArray<CompactionBoundaryMarker> | undefined
   readonly watchdogInterventions?: ReadonlyArray<PersistedWatchdogIntervention> | undefined
+  readonly ttsrTriggers?: ReadonlyArray<PersistedTtsrTrigger> | undefined
   readonly totalInputTokens: number
   readonly totalOutputTokens: number
   readonly lastUuid?: string | undefined
@@ -779,6 +799,17 @@ type TranscriptRecord =
       readonly reason: string
       readonly signature?: string | undefined
       readonly summary: string
+    })
+  | (DagFields & {
+      readonly type: "ttsr_trigger"
+      readonly ts: string
+      readonly turn: number
+      readonly turnId?: TurnId | undefined
+      readonly round: number
+      readonly ruleId: string
+      readonly toolName?: string | undefined
+      readonly action: "interrupt_and_retry" | "inject_warning" | "downgraded_to_approval"
+      readonly matchedPreview: string
     })
   | (DagFields & {
       readonly type: "turn_error"
@@ -1377,6 +1408,25 @@ function makeTranscriptWriter(
         { materialize: true, syncFlush: false }
       )
     },
+    recordTtsrTrigger(entry) {
+      const iso = new Date().toISOString()
+      const dag = nextDagFields()
+      enqueueRecord(
+        {
+          type: "ttsr_trigger",
+          ...dag,
+          ts: iso,
+          turn: entry.turn,
+          ...(entry.turnId !== undefined ? { turnId: entry.turnId } : {}),
+          round: entry.round,
+          ruleId: entry.ruleId,
+          ...(entry.toolName !== undefined ? { toolName: entry.toolName } : {}),
+          action: entry.action,
+          matchedPreview: entry.matchedPreview
+        },
+        { materialize: true, syncFlush: false }
+      )
+    },
     recordError(turn, message, turnId) {
       if (!materialized) return
       const dag = nextDagFields()
@@ -1847,6 +1897,22 @@ const ParsedTranscriptLineSchema = Schema.fromJsonString(
       summary: Schema.String
     }),
     Schema.Struct({
+      type: Schema.Literal("ttsr_trigger"),
+      uuid: Schema.optionalKey(Schema.String),
+      parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      ts: Schema.optionalKey(Schema.String),
+      turn: Schema.Number,
+      round: Schema.Number,
+      ruleId: Schema.String,
+      toolName: Schema.optionalKey(Schema.String),
+      action: Schema.Literals([
+        "interrupt_and_retry",
+        "inject_warning",
+        "downgraded_to_approval"
+      ]),
+      matchedPreview: Schema.String
+    }),
+    Schema.Struct({
       type: Schema.Literal("turn_error"),
       uuid: Schema.optionalKey(Schema.String),
       parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -1936,6 +2002,11 @@ const SummaryLineSchema = Schema.fromJsonString(
     }),
     Schema.Struct({
       type: Schema.Literal("watchdog_intervention"),
+      uuid: Schema.optionalKey(Schema.String),
+      ts: Schema.optionalKey(Schema.String)
+    }),
+    Schema.Struct({
+      type: Schema.Literal("ttsr_trigger"),
       uuid: Schema.optionalKey(Schema.String),
       ts: Schema.optionalKey(Schema.String)
     }),
@@ -2351,6 +2422,7 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
   const historyEndByTurn = new Map<number, number>([[0, 0]])
   const compactionBoundaries: Array<CompactionBoundaryMarker> = []
   const watchdogInterventions: Array<PersistedWatchdogIntervention> = []
+  const ttsrTriggers: Array<PersistedTtsrTrigger> = []
   let lastSeenTurn = 0
   const turnMap = new Map<
     number,
@@ -2437,6 +2509,19 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
         reason: rec.reason,
         ...(rec.signature !== undefined ? { signature: rec.signature } : {}),
         summary: rec.summary
+      })
+      continue
+    }
+
+    if (rec.type === "ttsr_trigger") {
+      ttsrTriggers.push({
+        ...(rec.ts !== undefined ? { ts: rec.ts } : {}),
+        turn: rec.turn,
+        round: rec.round,
+        ruleId: rec.ruleId,
+        ...(rec.toolName !== undefined ? { toolName: rec.toolName } : {}),
+        action: rec.action,
+        matchedPreview: rec.matchedPreview
       })
       continue
     }
@@ -2799,6 +2884,7 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
     restoredTurns,
     ...(compactionBoundaries.length > 0 ? { compactionBoundaries } : {}),
     ...(watchdogInterventions.length > 0 ? { watchdogInterventions } : {}),
+    ...(ttsrTriggers.length > 0 ? { ttsrTriggers } : {}),
     totalInputTokens,
     totalOutputTokens,
     ...(lastUuid !== undefined ? { lastUuid } : {}),

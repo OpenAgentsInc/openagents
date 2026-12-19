@@ -502,6 +502,39 @@ export function detectDestructiveGitOperationsFromAst(
   return results
 }
 
+export interface GitRebaseMatch {
+  readonly subcommand: string
+  readonly targetDir?: string | undefined
+}
+
+/**
+ * Detect `git rebase` invocations across a parsed shell AST (excluding in-progress
+ * `--continue` / `--abort` / `--skip` / `--quit` flags) for TTSR dirty-tree interception.
+ */
+export function detectGitRebaseFromAst(ast: ParsedShellAst): ReadonlyArray<GitRebaseMatch> {
+  const matches: Array<GitRebaseMatch> = []
+  for (const sub of ast.commands) {
+    const unwrapped = unwrapCommandArgv(sub.argv)
+    const gitInv = parseGitInvocation(unwrapped)
+    if (!gitInv || gitInv.subcommand !== "rebase") continue
+    const isControlFlag = gitInv.subArgs.some(
+      (a) =>
+        a === "--continue" ||
+        a === "--abort" ||
+        a === "--skip" ||
+        a === "--quit" ||
+        a === "--edit-todo" ||
+        a === "--show-current-patch"
+    )
+    if (isControlFlag) continue
+    matches.push({
+      subcommand: sub.command,
+      ...(gitInv.targetDir !== undefined ? { targetDir: gitInv.targetDir } : {})
+    })
+  }
+  return matches
+}
+
 /**
  * Returns true if a bash allow rule pattern is overly broad (e.g. `undefined`, `*`,
  * `git *`, `git*`, `git:*`, `git -C *`, `sh*`, `bash*`, `env*`, `sudo*`, etc.) and therefore

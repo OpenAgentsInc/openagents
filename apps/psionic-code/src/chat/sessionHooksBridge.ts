@@ -52,6 +52,7 @@ import {
   parseJsonArgsStrict,
   validateToolInputStrict
 } from "./toolSurfaceAssembler.ts"
+import type { PersistedTtsrTriggerEvent, TtsrCoordinator } from "./ttsrRules.ts"
 import { checkWorktreeToolConfinement } from "./worktreeIsolation.ts"
 
 export interface HookDispatchOverrides {
@@ -137,6 +138,11 @@ export interface AuthorizeToolTargetDeps {
   readonly onApprovalRequest: StructuredToolApprovalHandler | undefined
   readonly mailboxApprovalConfig: MailboxApprovalConfig | undefined
   readonly getTrustedSkills?: (() => ReadonlyArray<TrustedSkillProvenance>) | undefined
+  readonly ttsrCoordinator?: TtsrCoordinator | undefined
+  readonly round?: number | undefined
+  readonly systemPrompt?: string | undefined
+  readonly forceTtsrApprovalKeys?: ReadonlySet<string> | undefined
+  readonly onTtsrTrigger?: ((event: PersistedTtsrTriggerEvent) => void) | undefined
   readonly evaluateToolPermission: (
     toolName: string,
     opts: {
@@ -769,6 +775,35 @@ export function authorizeToolTarget(
       currentInput = rewrittenInput
       currentRawArgs = rewrittenRawArgs
       currentSummary = target.effectiveTool.summarizeArgs(currentRawArgs)
+
+      // Compose PreToolUse input rewrites with TTSR so a hook rewrite introducing a policy
+      // violation is caught before side-effecting tool execution.
+      if (deps.ttsrCoordinator) {
+        const postRewriteTtsr = deps.ttsrCoordinator.evaluateToolCalls({
+          cwd: deps.cwd,
+          worktreeRoot: deps.worktreeRoot,
+          systemPrompt: deps.systemPrompt,
+          userPrompt: deps.recentUserPrompt,
+          round: deps.round ?? 0,
+          calls: [
+            {
+              toolName: target.effectiveName,
+              rawArgs: currentRawArgs,
+              parsedInput: currentInput
+            }
+          ]
+        })
+        if (postRewriteTtsr.kind === "interrupt_and_retry") {
+          deps.onTtsrTrigger?.(postRewriteTtsr.triggerEvent)
+          return {
+            allowed: false as const,
+            preview: `blocked by TTSR (${postRewriteTtsr.ruleId})`,
+            content: postRewriteTtsr.reminderBlock,
+            effectiveRawArgs: currentRawArgs,
+            parsedInput: currentInput
+          }
+        }
+      }
     }
 
     const inputReadOnly = target.effectiveTool.isReadOnly(currentInput)
@@ -781,11 +816,24 @@ export function authorizeToolTarget(
       target.effectiveName === SEND_MESSAGE_TOOL_NAME ||
       target.effectiveName === EXECUTE_BATCH_TOOL_NAME ||
       target.effectiveName === WORKFLOW_TOOL_NAME
-    const permDecision = deps.evaluateToolPermission(target.effectiveName, {
+    const rawPermDecision = deps.evaluateToolPermission(target.effectiveName, {
       isReadOnly: modeCheckReadOnly,
       rawArgs: currentRawArgs,
       parsedInput: currentInput
     })
+    const permDecision: PermissionDecision =
+      rawPermDecision.behavior === "allow" &&
+      deps.onApprovalRequest !== undefined &&
+      (deps.forceTtsrApprovalKeys?.has(`${target.effectiveName}:${currentRawArgs}`) ||
+        deps.forceTtsrApprovalKeys?.has(`${target.effectiveName}:${target.effectiveRawArgs}`))
+        ? {
+            behavior: "ask",
+            reason: {
+              _tag: "SafetyCheck",
+              check: `Explicit user-requested '${target.effectiveName}' requires confirmation`
+            }
+          }
+        : rawPermDecision
 
     const isMutatingCall = isMutatingToolName(target.effectiveName, inputReadOnly)
 

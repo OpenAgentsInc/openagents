@@ -111,6 +111,7 @@ import {
   type RepeatedToolCallEntry
 } from "./turnToolExecutor.ts"
 import { StallWatchdog } from "./stallWatchdog.ts"
+import { TtsrCoordinator, type TtsrEvaluationDecision } from "./ttsrRules.ts"
 
 const PROMPT_EXPLICIT_NO_EDIT_RE =
   /\b(?:don'?t|do\s+not|never)\s+(?:edit|change|modify|write|apply|touch|make\s+(?:any\s+)?(?:edits?|changes?))\b|\b(?:only|just)\s+(?:explain|describe|propose|plan|outline|summarize|analyze|review|inspect|check|tell\s+me|show\s+me|list|suggest|recommend)\b|\b(?:before\s+(?:editing|making|applying|changing)|ask\s+(?:me\s+)?first|wait\s+for\s+(?:my\s+)?(?:approval|confirmation|ok)|propose\s+a\s+plan|without\s+(?:editing|modifying|changing))\b/i
@@ -460,6 +461,7 @@ export function runMultiStepTurn(
   let lastToolErrorSummary = ""
   const turnStartedAtMs = Date.now()
   const stallWatchdog = new StallWatchdog(host.stallWatchdogOptions)
+  const ttsrCoordinator = new TtsrCoordinator(host.ttsrOptions)
   let pausedByWatchdog = false
   const effectiveTurnBudgetMs =
     effectiveOptions.turnBudgetMs !== undefined &&
@@ -813,6 +815,10 @@ export function runMultiStepTurn(
           evaluateToolPermission: host.evaluateToolPermission
         })
 
+      let roundTtsrForceApprovalKeys: ReadonlySet<string> | undefined
+      const currentRoundSystemPrompt =
+        turnMessages[0]?.role === "system" ? turnMessages[0].content : host.getSystemPrompt()
+
       const roundToolRunner = yield* stepExecutor.makeSupervisedRoundToolRunner<
         StreamingToolExecutionInput,
         StreamingToolExecutionOutcome<ExecutedToolCallRecord>
@@ -866,6 +872,21 @@ export function runMultiStepTurn(
               onApprovalRequest: effectiveOptions.onApprovalRequest,
               mailboxApprovalConfig: host.mailboxApprovalConfig,
               getTrustedSkills: host.getTrustedSkills,
+              ttsrCoordinator,
+              round,
+              systemPrompt: currentRoundSystemPrompt,
+              forceTtsrApprovalKeys: roundTtsrForceApprovalKeys,
+              onTtsrTrigger: (ev) => {
+                host.getTranscript()?.recordTtsrTrigger?.({
+                  turn: turnNumber,
+                  turnId,
+                  round: ev.round,
+                  ruleId: ev.ruleId,
+                  ...(ev.toolName !== undefined ? { toolName: ev.toolName } : {}),
+                  action: ev.action,
+                  matchedPreview: ev.matchedPreview
+                })
+              },
               evaluateToolPermission: host.evaluateToolPermission,
               setPermissionMode: host.setPermissionMode,
               addPermissionRule: host.addPermissionRule,
@@ -889,6 +910,15 @@ export function runMultiStepTurn(
       const roundExecutor = new StreamingToolExecutor<ExecutedToolCallRecord>({
         maxConcurrency: MAX_TOOL_CONCURRENCY,
         turnSignal: effectiveOptions.signal,
+        canDispatchSpeculatively: (call) => {
+          const rules = ttsrCoordinator.getActiveRules(toolContext.cwd)
+          return !rules.some(
+            (r) =>
+              r.scope === "tool_call" &&
+              r.source !== "builtin" &&
+              (!r.toolNames || r.toolNames.length === 0 || r.toolNames.includes(call.name))
+          )
+        },
         makeStartEvent: ({ call, index, metadata }) =>
           ChatTurnEvent.cases.ToolCallStart.make({
             id:
@@ -967,12 +997,20 @@ export function runMultiStepTurn(
       inFlightPartialReasoning = ""
       inFlightPartialToolCalls = []
       const inFlightDraftToolNames = new Set<string>()
-      const effectiveRoundSignal: AbortSignal | undefined =
+      const hasRoundStreamTtsr = ttsrCoordinator.hasStreamTextRules(toolContext.cwd)
+      const ttsrStreamAbortController = hasRoundStreamTtsr ? new AbortController() : undefined
+      let ttsrStreamDecision: Extract<TtsrEvaluationDecision, { readonly kind: "interrupt_and_retry" }> | undefined
+      const baseRoundSignal: AbortSignal | undefined =
         host.apiTimeoutMs !== undefined && host.apiTimeoutMs > 0
           ? effectiveOptions.signal
             ? AbortSignal.any([effectiveOptions.signal, AbortSignal.timeout(host.apiTimeoutMs)])
             : AbortSignal.timeout(host.apiTimeoutMs)
           : effectiveOptions.signal
+      const effectiveRoundSignal: AbortSignal | undefined = ttsrStreamAbortController
+        ? baseRoundSignal
+          ? AbortSignal.any([baseRoundSignal, ttsrStreamAbortController.signal])
+          : ttsrStreamAbortController.signal
+        : baseRoundSignal
 
       const currentRecoveryMode = retryRecoveryMode
       retryRecoveryMode = undefined
@@ -1002,6 +1040,21 @@ export function runMultiStepTurn(
         Stream.flatMap((event): Stream.Stream<ChatTurnEvent> => {
           if (ChatTurnEvent.guards.Delta(event)) {
             inFlightPartialText += event.text
+            if (hasRoundStreamTtsr && ttsrStreamDecision === undefined) {
+              const streamCheck = ttsrCoordinator.evaluateStreamText({
+                cwd: toolContext.cwd,
+                worktreeRoot: host.worktreeRoot,
+                systemPrompt: currentRoundSystemPrompt,
+                userPrompt,
+                round,
+                streamText: inFlightPartialText
+              })
+              if (streamCheck.kind === "interrupt_and_retry") {
+                ttsrStreamDecision = streamCheck
+                ttsrStreamAbortController?.abort("ttsr_stream_interrupt")
+                return Stream.empty
+              }
+            }
           } else if (ChatTurnEvent.guards.ReasoningDelta(event)) {
             inFlightPartialReasoning += event.text
           } else if (ChatTurnEvent.guards.ToolCallDraft(event)) {
@@ -1069,6 +1122,38 @@ export function runMultiStepTurn(
       )
 
       const afterModel: Stream.Stream<ChatTurnEvent, ChatProviderError> = Stream.suspend(() => {
+        if (ttsrStreamDecision && !effectiveOptions.signal?.aborted) {
+          const caughtTtsr = ttsrStreamDecision
+          ttsrStreamDecision = undefined
+          inFlightPartialText = ""
+          inFlightPartialReasoning = ""
+          inFlightPartialToolCalls = []
+          return Stream.unwrap(
+            Effect.gen(function* () {
+              yield* Effect.promise(() => roundExecutor.discard("ttsr_stream_interrupt"))
+              yield* roundToolRunner.stopAllTools(false)
+              host.getTranscript()?.recordTtsrTrigger?.({
+                turn: turnNumber,
+                turnId,
+                round: caughtTtsr.triggerEvent.round,
+                ruleId: caughtTtsr.triggerEvent.ruleId,
+                action: caughtTtsr.triggerEvent.action,
+                matchedPreview: caughtTtsr.triggerEvent.matchedPreview
+              })
+              appendRecoveryNudgeToTurnMessages(caughtTtsr.reminderBlock)
+              const ttsrNotice = ChatTurnEvent.cases.SystemOneNotice.make({
+                component: "ttsr",
+                summary: caughtTtsr.statusSummary,
+                latencyMs: 0,
+                fallback: false
+              })
+              return Stream.concat(
+                Stream.make(makeRoundResetNotice("round_discard"), ttsrNotice),
+                Stream.suspend(() => runRound(round + 1, "normal"))
+              )
+            })
+          )
+        }
         const done = roundDone
         if (!done) return Stream.empty
         if (done.text.trim().length > 0 && done.finishReason !== "output_loop") {
@@ -1141,6 +1226,39 @@ export function runMultiStepTurn(
         }
 
         if (done.toolCalls.length === 0 || synthesisMode === "hard-none") {
+          if (hasRoundStreamTtsr && done.text.length > 0 && synthesisMode === "normal") {
+            const postStreamCheck = ttsrCoordinator.evaluateStreamText({
+              cwd: toolContext.cwd,
+              worktreeRoot: host.worktreeRoot,
+              systemPrompt: currentRoundSystemPrompt,
+              userPrompt,
+              round,
+              streamText: done.text
+            })
+            if (postStreamCheck.kind === "interrupt_and_retry") {
+              host.getTranscript()?.recordTtsrTrigger?.({
+                turn: turnNumber,
+                turnId,
+                round: postStreamCheck.triggerEvent.round,
+                ruleId: postStreamCheck.triggerEvent.ruleId,
+                action: postStreamCheck.triggerEvent.action,
+                matchedPreview: postStreamCheck.triggerEvent.matchedPreview
+              })
+              inFlightPartialText = ""
+              inFlightPartialReasoning = ""
+              appendRecoveryNudgeToTurnMessages(postStreamCheck.reminderBlock)
+              const ttsrNotice = ChatTurnEvent.cases.SystemOneNotice.make({
+                component: "ttsr",
+                summary: postStreamCheck.statusSummary,
+                latencyMs: 0,
+                fallback: false
+              })
+              return Stream.concat(
+                Stream.make(makeRoundResetNotice("round_discard"), ttsrNotice),
+                Stream.suspend(() => runRound(round + 1, "normal"))
+              )
+            }
+          }
           // L1 recovery: truncated SSE, runaway thinking loop, or visible output repetition loop
           const wasThinkingLoop = done.finishReason === "thinking_loop"
           const wasOutputLoop = done.finishReason === "output_loop"
@@ -1532,6 +1650,89 @@ export function runMultiStepTurn(
           )
         }
 
+        // Pre-execution Time-Traveling Stream Rules (`TTSR`, `OMP-05` / `#14888`):
+        // Evaluate tool calls BEFORE committing `assistantWithCalls` or starting any deferred
+        // side-effecting tool (`write`, `edit`, `bash`).
+        let pendingTtsrWarningBlocks: ReadonlyArray<string> = []
+        const resolvedTtsrCalls = done.toolCalls.flatMap((call) => {
+          const baseTool = toolMap.get(call.name)
+          if (!baseTool) return [{ toolName: call.name, rawArgs: call.arguments }]
+          const permTarget = resolvePermissionTarget(
+            call,
+            baseTool,
+            deferredCandidatePool,
+            toolMap
+          )
+          const parsed = parseJsonArgsStrict(permTarget.effectiveRawArgs)
+          return [
+            {
+              toolName: permTarget.effectiveName,
+              rawArgs: permTarget.effectiveRawArgs,
+              ...(parsed.ok ? { parsedInput: parsed.value } : {})
+            }
+          ]
+        })
+        const toolTtsrDecision = ttsrCoordinator.evaluateToolCalls({
+          cwd: toolContext.cwd,
+          worktreeRoot: host.worktreeRoot,
+          systemPrompt: currentRoundSystemPrompt,
+          userPrompt,
+          round,
+          calls: resolvedTtsrCalls
+        })
+        if (toolTtsrDecision.kind === "interrupt_and_retry") {
+          inFlightPartialText = ""
+          inFlightPartialReasoning = ""
+          inFlightPartialToolCalls = []
+          return Stream.unwrap(
+            Effect.gen(function* () {
+              yield* Effect.promise(() => roundExecutor.discard("ttsr_interrupt"))
+              yield* roundToolRunner.stopAllTools(false)
+              host.getTranscript()?.recordTtsrTrigger?.({
+                turn: turnNumber,
+                turnId,
+                round: toolTtsrDecision.triggerEvent.round,
+                ruleId: toolTtsrDecision.triggerEvent.ruleId,
+                ...(toolTtsrDecision.triggerEvent.toolName !== undefined
+                  ? { toolName: toolTtsrDecision.triggerEvent.toolName }
+                  : {}),
+                action: toolTtsrDecision.triggerEvent.action,
+                matchedPreview: toolTtsrDecision.triggerEvent.matchedPreview
+              })
+              appendRecoveryNudgeToTurnMessages(toolTtsrDecision.reminderBlock)
+              const ttsrNotice = ChatTurnEvent.cases.SystemOneNotice.make({
+                component: "ttsr",
+                summary: toolTtsrDecision.statusSummary,
+                latencyMs: 0,
+                fallback: false
+              })
+              return Stream.concat(
+                Stream.make(makeRoundResetNotice("round_discard"), ttsrNotice),
+                Stream.suspend(() => runRound(round + 1, "normal"))
+              )
+            })
+          )
+        }
+        if (toolTtsrDecision.kind === "inject_warning") {
+          roundTtsrForceApprovalKeys = toolTtsrDecision.approvalRequiredRuleIds
+          for (const w of toolTtsrDecision.warnings) {
+            host.getTranscript()?.recordTtsrTrigger?.({
+              turn: turnNumber,
+              turnId,
+              round: w.triggerEvent.round,
+              ruleId: w.triggerEvent.ruleId,
+              ...(w.triggerEvent.toolName !== undefined
+                ? { toolName: w.triggerEvent.toolName }
+                : {}),
+              action: w.triggerEvent.action,
+              matchedPreview: w.triggerEvent.matchedPreview
+            })
+          }
+          pendingTtsrWarningBlocks = toolTtsrDecision.warnings
+            .filter((w) => w.triggerEvent.action === "inject_warning")
+            .map((w) => w.reminderBlock)
+        }
+
         const assistantWithCalls: ChatMessage = {
           role: "assistant",
           content: done.text,
@@ -1693,6 +1894,11 @@ export function runMultiStepTurn(
                       content: `${prevMsg.content}\n\n${note}`
                     }
                   }
+                }
+
+                ttsrCoordinator.observeRoundResults(results)
+                if (pendingTtsrWarningBlocks.length > 0) {
+                  appendToLastToolMsg(pendingTtsrWarningBlocks.join("\n\n"))
                 }
 
                 if (results.length > 0 && host.hooks.hasHooksForEvent("PostToolBatch")) {
@@ -1990,6 +2196,31 @@ export function runMultiStepTurn(
             Effect.gen(function* () {
               yield* Effect.promise(() => roundExecutor.discard("stream_error"))
               yield* roundToolRunner.stopAllTools(Boolean(effectiveOptions.signal?.aborted))
+              if (ttsrStreamDecision && !effectiveOptions.signal?.aborted) {
+                const caughtTtsr = ttsrStreamDecision
+                inFlightPartialText = ""
+                inFlightPartialReasoning = ""
+                inFlightPartialToolCalls = []
+                host.getTranscript()?.recordTtsrTrigger?.({
+                  turn: turnNumber,
+                  turnId,
+                  round: caughtTtsr.triggerEvent.round,
+                  ruleId: caughtTtsr.triggerEvent.ruleId,
+                  action: caughtTtsr.triggerEvent.action,
+                  matchedPreview: caughtTtsr.triggerEvent.matchedPreview
+                })
+                appendRecoveryNudgeToTurnMessages(caughtTtsr.reminderBlock)
+                const ttsrNotice = ChatTurnEvent.cases.SystemOneNotice.make({
+                  component: "ttsr",
+                  summary: caughtTtsr.statusSummary,
+                  latencyMs: 0,
+                  fallback: false
+                })
+                return Stream.concat(
+                  Stream.make(makeRoundResetNotice("round_discard"), ttsrNotice),
+                  Stream.suspend(() => runRound(round + 1, "normal"))
+                )
+              }
               if (
                 isContextOverflowError(err) &&
                 !effectiveOptions.signal?.aborted &&

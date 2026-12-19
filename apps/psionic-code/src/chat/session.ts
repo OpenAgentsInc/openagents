@@ -405,6 +405,7 @@ export class ChatSession {
   private readonly enableEditAutoRepair: boolean | undefined
   private readonly editAutoRepairCaller: import("./editAutoRepair.ts").EditAutoRepairCaller | undefined
   private readonly stallWatchdogOptions: import("./stallWatchdog.ts").StallWatchdogOptions | undefined
+  private readonly ttsrOptions: import("./ttsrRules.ts").TtsrCoordinatorOptions | undefined
   private legacyMemoryEntries: ReadonlyArray<LegacyMemoryEntry> = []
   private sessionColor: SessionAccentColor = "default"
   private prefersReducedMotion: boolean = false
@@ -571,6 +572,7 @@ export class ChatSession {
     this.enableEditAutoRepair = sessionOptions?.enableEditAutoRepair
     this.editAutoRepairCaller = sessionOptions?.editAutoRepairCaller
     this.stallWatchdogOptions = sessionOptions?.stallWatchdog
+    this.ttsrOptions = sessionOptions?.ttsr
     this.sessionColor = sessionOptions?.sessionColor ?? "default"
     this.prefersReducedMotion =
       sessionOptions?.prefersReducedMotion ??
@@ -1199,6 +1201,7 @@ export class ChatSession {
       enableEditAutoRepair: this.enableEditAutoRepair,
       editAutoRepairCaller: this.editAutoRepairCaller,
       stallWatchdogOptions: this.stallWatchdogOptions,
+      ttsrOptions: this.ttsrOptions,
       mailboxApprovalConfig: this.mailboxApprovalConfig,
       compactionHost: this.getCompactionHostState(),
       hooks: this.hooks,

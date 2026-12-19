@@ -89,6 +89,13 @@ export interface StreamingToolExecutorOptions<TResult> {
         readonly metadata: StreamingToolMetadata
       }) => ChatTurnEvent | undefined)
     | undefined
+  /**
+   * Optional pre-dispatch speculative gate: when returning `false`, keeps a concurrency-safe
+   * tool queued until `markStreamComplete()` (e.g. so TTSR rules evaluate before dispatch).
+   */
+  readonly canDispatchSpeculatively?:
+    | ((call: ChatToolCall, metadata: StreamingToolMetadata) => boolean)
+    | undefined
 }
 
 interface InternalToolEntry<TResult> {
@@ -119,6 +126,7 @@ export class StreamingToolExecutor<TResult> {
   private readonly executeFn: StreamingToolExecutorOptions<TResult>["execute"]
   private readonly makeCancelledOutcome: StreamingToolExecutorOptions<TResult>["makeCancelledOutcome"]
   private readonly makeStartEvent: StreamingToolExecutorOptions<TResult>["makeStartEvent"]
+  private readonly canDispatchSpeculatively: StreamingToolExecutorOptions<TResult>["canDispatchSpeculatively"]
 
   private readonly entries: Array<InternalToolEntry<TResult>> = []
   private readonly entriesById = new Map<string, InternalToolEntry<TResult>>()
@@ -145,6 +153,7 @@ export class StreamingToolExecutor<TResult> {
     this.executeFn = options.execute
     this.makeCancelledOutcome = options.makeCancelledOutcome
     this.makeStartEvent = options.makeStartEvent
+    this.canDispatchSpeculatively = options.canDispatchSpeculatively
 
     if (this.turnSignal) {
       if (this.turnSignal.aborted) {
@@ -455,7 +464,12 @@ export class StreamingToolExecutor<TResult> {
       }
 
       // entry.metadata.concurrencySafe === true
-      if (entry.metadata.deferUntilStreamComplete === true && !this.streamComplete) {
+      if (
+        (entry.metadata.deferUntilStreamComplete === true ||
+          (this.canDispatchSpeculatively !== undefined &&
+            !this.canDispatchSpeculatively(entry.call, entry.metadata))) &&
+        !this.streamComplete
+      ) {
         allPriorSettled = false
         continue
       }

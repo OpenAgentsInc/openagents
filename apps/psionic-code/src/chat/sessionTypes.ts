@@ -92,6 +92,7 @@ import type { MidTurnCompactionOptions } from "./compaction.ts"
 import type { CompactionHostState } from "./compactionCoordinator.ts"
 import type { EditAutoRepairCaller } from "./editAutoRepair.ts"
 import type { StallWatchdogOptions } from "./stallWatchdog.ts"
+import type { TtsrCoordinatorOptions } from "./ttsrRules.ts"
 import type { ContextBreakdownReport } from "./contextBreakdown.ts"
 import {
   DEFAULT_DECISION_GATE_SETTINGS,
@@ -963,6 +964,7 @@ export interface ChatSessionOptions {
   readonly enableEditAutoRepair?: boolean | undefined
   readonly editAutoRepairCaller?: EditAutoRepairCaller | undefined
   readonly stallWatchdog?: StallWatchdogOptions | undefined
+  readonly ttsr?: TtsrCoordinatorOptions | undefined
   readonly taskDagDir?: string | undefined
   readonly taskDagStore?: TaskDagStore | undefined
   readonly sessionColor?: SessionAccentColor | undefined
@@ -1007,6 +1009,7 @@ export interface TurnLoopHost {
   readonly enableEditAutoRepair?: boolean | undefined
   readonly editAutoRepairCaller?: EditAutoRepairCaller | undefined
   readonly stallWatchdogOptions?: StallWatchdogOptions | undefined
+  readonly ttsrOptions?: TtsrCoordinatorOptions | undefined
   readonly mailboxApprovalConfig: MailboxApprovalConfig | undefined
   readonly compactionHost: CompactionHostState
   readonly hooks: SessionHooksBridge
