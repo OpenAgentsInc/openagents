@@ -403,7 +403,7 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
         const body = typeof init?.body === "string" ? init.body : ""
         requestBodies.push(body)
 
-        if (step === 1 || step === 2) {
+        if (step === 1 || step === 2 || step === 3) {
           return createMockSseResponse([
             'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_dup","type":"function","function":{"name":"grep","arguments":"{\\"pattern\\":\\"missing_symbol\\",\\"include\\":\\"*.ts\\"}"}}]}}]}',
             'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}',
@@ -434,10 +434,11 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
         )
       ) as Array<ChatTurnEvent>
 
-      expect(step).toBe(3)
-      // Duplicate loop guard keeps tool_choice:"auto" instead of premature hard-masking
-      expect(requestBodies[2]).toContain('"tool_choice":"auto"')
-      expect(requestBodies[2]).toContain("Duplicate tool call loop detected.")
+      expect(step).toBe(4)
+      // Step 2 (1st duplicate) allows recovery with tools intact; Step 3 (2nd consecutive duplicate) injects loop notice
+      expect(requestBodies[2]).not.toContain("Duplicate tool call loop detected.")
+      expect(requestBodies[3]).toContain('"tool_choice":"auto"')
+      expect(requestBodies[3]).toContain("Duplicate tool call loop detected.")
       expect(
         events.some(
           (e) =>
@@ -469,10 +470,13 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
         "user_prompt",
         "tool_call",
         "tool_call",
+        "tool_call",
+        "watchdog_intervention",
         "assistant_turn"
       ])
       expect(logLines[3]?.deduped).toBe(true)
-      expect(logLines[4]?.harness).toMatchObject({ profile: "fast", rewinds: 1 })
+      expect(logLines[4]?.deduped).toBe(true)
+      expect(logLines[6]?.harness).toMatchObject({ profile: "fast", rewinds: 1 })
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
       fs.rmSync(tmpHome, { recursive: true, force: true })
@@ -494,15 +498,15 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
         step += 1
         requestBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>)
 
-        if (step === 1 || step === 2) {
-          // Step 2 triggers allDeduped -> native budget notice with tool_choice: "auto" on step 3
+        if (step === 1 || step === 2 || step === 3) {
+          // Step 2 is 1st duplicate (recovery chance); Step 3 is 2nd consecutive duplicate -> native budget notice on step 4
           return createMockSseResponse([
             'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_dup","type":"function","function":{"name":"list","arguments":"{}"}}]}}]}',
             'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}',
             "data: [DONE]"
           ])
         }
-        if (step === 3) {
+        if (step === 4) {
           // Model violates notice and STILL emits a new tool call (e.g. write)
           return createMockSseResponse([
             'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_violate","type":"function","function":{"name":"write","arguments":"{\\"filePath\\":\\"should-not-exist.txt\\",\\"content\\":\\"bad\\"}"}}]}}]}',
@@ -510,7 +514,7 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
             "data: [DONE]"
           ])
         }
-        // Step 4 is the hard-none fallback
+        // Step 5 is the hard-none fallback
         return createMockSseResponse([
           'data: {"choices":[{"delta":{"content":"Final answer after fallback."}}]}',
           'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
@@ -534,9 +538,9 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
         )
       ) as Array<ChatTurnEvent>
 
-      expect(step).toBe(4)
-      expect(requestBodies[2]?.tool_choice).toBe("auto")
-      expect(requestBodies[3]?.tool_choice).toBe("none")
+      expect(step).toBe(5)
+      expect(requestBodies[3]?.tool_choice).toBe("auto")
+      expect(requestBodies[4]?.tool_choice).toBe("none")
       // Violated write tool MUST NOT have executed!
       expect(fs.existsSync(path.join(tmpDir, "should-not-exist.txt"))).toBe(false)
       expect(events.some((e) => e._tag === "ToolCallStart" && e.name === "write")).toBe(false)

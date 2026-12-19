@@ -202,6 +202,55 @@ export function responseAsksConfirmationToCommitOrPush(text: string): boolean {
   return COMMIT_PUSH_CONFIRMATION_RE.test(trimmed.slice(-500))
 }
 
+export interface DuplicateRoundGuardInput {
+  readonly prevConsecutiveAllDedupedRounds: number
+  readonly results: ReadonlyArray<Pick<ExecutedToolCallRecord, "deduped" | "preview">>
+}
+
+export interface DuplicateRoundGuardResult {
+  readonly allDeduped: boolean
+  readonly nextConsecutiveAllDedupedRounds: number
+  readonly shouldForceNotice: boolean
+}
+
+/**
+ * Evaluates consecutive all-deduped tool rounds (#14892).
+ *
+ * A single `duplicate skipped` round gives the model the skip notice + prior snippet
+ * with tools still enabled so it can pivot to editing or reading a new file. Only
+ * `>= 2` consecutive all-deduped rounds (or a 3rd-attempt `duplicate loop blocked` /
+ * `watchdog blocked retry` hard block) force `nextSynthesisMode = "notice"`.
+ */
+export function evaluateDuplicateRoundGuard(
+  input: DuplicateRoundGuardInput
+): DuplicateRoundGuardResult {
+  const { prevConsecutiveAllDedupedRounds, results } = input
+  if (results.length === 0) {
+    return {
+      allDeduped: false,
+      nextConsecutiveAllDedupedRounds: prevConsecutiveAllDedupedRounds,
+      shouldForceNotice: false
+    }
+  }
+  const allDeduped = results.every((r) => r.deduped)
+  if (!allDeduped) {
+    return {
+      allDeduped: false,
+      nextConsecutiveAllDedupedRounds: 0,
+      shouldForceNotice: false
+    }
+  }
+  const nextConsecutiveAllDedupedRounds = prevConsecutiveAllDedupedRounds + 1
+  const allHardLoopBlocked = results.every(
+    (r) => r.preview === "duplicate loop blocked" || r.preview === "watchdog blocked retry"
+  )
+  return {
+    allDeduped: true,
+    nextConsecutiveAllDedupedRounds,
+    shouldForceNotice: nextConsecutiveAllDedupedRounds >= 2 || allHardLoopBlocked
+  }
+}
+
 export function runMultiStepTurn(
   host: TurnLoopHost,
   input: {
@@ -406,6 +455,7 @@ export function runMultiStepTurn(
   let aggregatedHarness: ChatHarnessMetrics | undefined
   let lastNonEmptyText = ""
   let consecutiveToolErrors = 0
+  let consecutiveAllDedupedRounds = 0
   let lastRoundHadReadOrSearch = false
   let lastRoundMutated = false
   let lastRoundBashFailed = false
@@ -552,6 +602,7 @@ export function runMultiStepTurn(
     turnMessages,
     newHistoryEntries,
     executedCalls,
+    repeatedToolCalls,
     zeroMatchQueries,
     exhaustiveUnfilteredGreps,
     resetUsageCounters: () => {
@@ -1824,12 +1875,22 @@ export function runMultiStepTurn(
                 }
                 roundCommitted = true
 
-                const allDeduped = results.length > 0 && results.every((r) => r.deduped)
-                if (allDeduped) {
+                const dedupeGuard = evaluateDuplicateRoundGuard({
+                  prevConsecutiveAllDedupedRounds: consecutiveAllDedupedRounds,
+                  results
+                })
+                consecutiveAllDedupedRounds = dedupeGuard.nextConsecutiveAllDedupedRounds
+                const duplicateLoopDetected = dedupeGuard.shouldForceNotice
+                if (duplicateLoopDetected) {
                   nextSynthesisMode = "notice"
                   if (isLocalPsionicMetalEndpoint(activeTurnEndpoint)) {
                     loopBreakEffortOverride = "high"
                   }
+                } else if (
+                  dedupeGuard.allDeduped &&
+                  isLocalPsionicMetalEndpoint(activeTurnEndpoint)
+                ) {
+                  loopBreakEffortOverride = "high"
                 }
                 const currentContainerBinding = host.getContainerBinding()
                 const batchOut = yield* processToolBatchResults(host, {
@@ -2072,6 +2133,7 @@ export function runMultiStepTurn(
                   limitNoticeSent = false
                   nextSynthesisMode = "normal"
                   consecutiveReadOnlyRounds = 0
+                  consecutiveAllDedupedRounds = 0
                 }
 
                 const watchdogDecision =
@@ -2160,7 +2222,7 @@ export function runMultiStepTurn(
                   if (nextSynthesisMode === "notice") {
                     limitNoticeSent = true
                     userParts.push(
-                      allDeduped
+                      duplicateLoopDetected
                         ? "Duplicate tool call loop detected. Using only the evidence gathered above, write your concise final answer now in plain prose without calling more tools or wrapping your answer in <summary> or XML tags. Do NOT ask the user for confirmation (e.g. 'Want me to proceed?') to perform changes they already requested."
                         : "Configured round limit reached for this turn. Using only the evidence gathered above, write your concise final answer now in plain prose without calling more tools or wrapping your answer in <summary> or XML tags. Do NOT ask the user for confirmation (e.g. 'Want me to proceed?') to perform changes they already requested."
                     )

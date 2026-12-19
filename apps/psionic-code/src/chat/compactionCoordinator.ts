@@ -58,7 +58,8 @@ import {
 } from "./decisionGate.ts"
 import type { GoalStore } from "./goalMode.ts"
 import { getCachedPsionicServerInfo } from "./localPsionic.ts"
-import type { MicroCompactState } from "./microCompact.ts"
+import { MICROCOMPACT_OPEN_TAG, type MicroCompactState } from "./microCompact.ts"
+import { canonicalizeToolArgs, parseGrepMeta } from "./sessionTypes.ts"
 import {
   ChatTurnEvent,
   getCachedEndpointServerInfo,
@@ -162,11 +163,112 @@ export interface TurnCompactionMutableState {
   readonly turnMessages: Array<ChatMessage>
   readonly newHistoryEntries: Array<ChatMessage>
   readonly executedCalls: Set<string>
+  readonly repeatedToolCalls?:
+    | Map<
+        string,
+        {
+          readonly count: number
+          readonly lastOutputHash: string
+          readonly lastOutputPreview: string
+        }
+      >
+    | undefined
   readonly zeroMatchQueries: Map<string, number>
   readonly exhaustiveUnfilteredGreps: Map<string, string>
   readonly resetUsageCounters: () => void
   readonly fetchImpl: typeof fetch | undefined
   readonly signal: AbortSignal | undefined
+}
+
+export interface InspectionDedupeMutableSets {
+  readonly executedCalls: Set<string>
+  readonly exhaustiveUnfilteredGreps: Map<string, string>
+  readonly repeatedToolCalls?:
+    | Map<
+        string,
+        {
+          readonly count: number
+          readonly lastOutputHash: string
+          readonly lastOutputPreview: string
+        }
+      >
+    | undefined
+}
+
+const INSPECTION_DEDUPE_KEY_PREFIXES: ReadonlyArray<string> = [
+  "read:",
+  "read_image:",
+  "read_pdf:",
+  "glob:",
+  "grep:",
+  "list:",
+  "lsp:",
+  "notebook_read:"
+]
+
+function isInspectionDedupeKey(key: string): boolean {
+  return INSPECTION_DEDUPE_KEY_PREFIXES.some((prefix) => key.startsWith(prefix))
+}
+
+/**
+ * Prunes intra-turn dedupe state after mid-turn or reactive compaction so only tool calls
+ * whose un-stubbed `role: "tool"` outputs remain visible in `nextMessages` stay deduped.
+ * Evicted `read`, `read_image`, `glob`, `grep`, `list`, `lsp`, etc. calls can be re-issued
+ * cleanly instead of returning `deduped: true` for outputs that are no longer in context (#14892),
+ * while preserving repeated `bash` loop tracking across mid-turn compaction (#14773).
+ */
+export function pruneEvictedInspectionDedupeState(
+  nextMessages: ReadonlyArray<ChatMessage>,
+  state: InspectionDedupeMutableSets
+): void {
+  const retainedToolCallIds = new Set<string>()
+  for (const msg of nextMessages) {
+    if (
+      msg.role === "tool" &&
+      typeof msg.toolCallId === "string" &&
+      msg.toolCallId.length > 0 &&
+      !msg.content.includes(MICROCOMPACT_OPEN_TAG)
+    ) {
+      retainedToolCallIds.add(msg.toolCallId)
+    }
+  }
+
+  const retainedDedupeKeys = new Set<string>()
+  const retainedUnfilteredGrepQueries = new Set<string>()
+  for (const msg of nextMessages) {
+    if (msg.role === "assistant" && Array.isArray(msg.toolCalls)) {
+      for (const tc of msg.toolCalls) {
+        if (tc.id && retainedToolCallIds.has(tc.id)) {
+          const key = `${tc.name}:${canonicalizeToolArgs(tc.name, tc.arguments)}`
+          retainedDedupeKeys.add(key)
+          if (tc.name === "grep") {
+            const meta = parseGrepMeta(tc.arguments)
+            if (meta?.isUnfiltered) {
+              retainedUnfilteredGrepQueries.add(meta.query)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  for (const key of [...state.executedCalls]) {
+    if (!retainedDedupeKeys.has(key)) {
+      state.executedCalls.delete(key)
+    }
+  }
+  for (const query of [...state.exhaustiveUnfilteredGreps.keys()]) {
+    if (!retainedUnfilteredGrepQueries.has(query)) {
+      state.exhaustiveUnfilteredGreps.delete(query)
+    }
+  }
+  if (state.repeatedToolCalls) {
+    for (const [key, entry] of [...state.repeatedToolCalls.entries()]) {
+      if (isInspectionDedupeKey(key) && !retainedDedupeKeys.has(key) && entry.count >= 2) {
+        state.repeatedToolCalls.set(key, { ...entry, count: 1 })
+      }
+    }
+  }
 }
 
 export type SpeculativeCutoverOutcome = Extract<
@@ -580,15 +682,10 @@ function commitCompactedTurnMessages(
     host.resetObservedContext()
     host.resetSkillCatalogOnCompaction?.()
     if (input.preserveInspectionDedupe) {
-      // Allow re-reading files whose older read outputs were evicted, while preserving
-      // dedupe for identical bash/grep/glob inspection calls so compaction cannot fuel loops.
-      for (const key of [...turn.executedCalls]) {
-        if (key.startsWith("read:") || key.startsWith("read_image:")) {
-          turn.executedCalls.delete(key)
-        }
-      }
+      pruneEvictedInspectionDedupeState(input.nextMessages, turn)
     } else {
       turn.executedCalls.clear()
+      turn.repeatedToolCalls?.clear()
       turn.zeroMatchQueries.clear()
       turn.exhaustiveUnfilteredGreps.clear()
     }
