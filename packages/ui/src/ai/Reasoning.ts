@@ -167,6 +167,7 @@ export const Reasoning = Html.component({
                         MarkdownView(h, {
                           content: props.text,
                           streaming: running,
+                          copyKey: "reasoning",
                           className: "oa-reasoning-prose"
                         })
                       )

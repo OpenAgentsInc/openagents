@@ -400,7 +400,7 @@ export const FileEditor = Html.component({
                 : h.div
                     .class("oa-file-markdown-preview")
                     .attrs({ "data-testid": "file-markdown-preview" })
-                    .children(MarkdownView(h, { content: props.content }))
+                    .children(MarkdownView(h, { content: props.content, copyKey: "file-preview" }))
             : (() => {
                 const codeLines = props.content.split("\n")
                 const langHint = props.language || props.path

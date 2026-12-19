@@ -1,6 +1,7 @@
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
+import { copyTextToClipboard } from "./dom/clipboard.ts"
 import { Icon } from "./Icon.ts"
 import { LoadingIndicator } from "./Indicator.ts"
 import {
@@ -195,9 +196,7 @@ const WriteClipboardAndReset = Command.make(
   ({ value }) =>
     Effect.gen(function*() {
       yield* Effect.sync(() => {
-        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-          void navigator.clipboard.writeText(value).catch(() => undefined)
-        }
+        void copyTextToClipboard(value)
       })
       yield* Effect.sleep("1300 millis")
       return CopyButtonMessage.ResetCopied()
@@ -236,7 +235,9 @@ export const CopyButton = Html.component({
       disabled: props.disabled,
       onClick: CopyButtonMessage.ClickedCopy(),
       attrs: {
-        "aria-label": props.ariaLabel ?? labelText,
+        "aria-label": model.copied
+          ? (props.copiedLabel ?? "Copied")
+          : (props.ariaLabel ?? labelText),
         "data-copied": model.copied ? "" : undefined,
         "data-testid": props.testId
       },

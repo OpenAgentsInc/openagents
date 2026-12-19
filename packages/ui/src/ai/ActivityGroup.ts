@@ -639,6 +639,7 @@ const ActivityThoughtRow = Html.component({
               MarkdownView(h, {
                 content: props.text,
                 className: props.said ? "oa-act-said-prose" : "oa-act-thought-prose",
+                copyKey: `act-${props.id}`,
                 streaming: props.running
               })
             ),

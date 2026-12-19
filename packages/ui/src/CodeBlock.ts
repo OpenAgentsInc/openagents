@@ -21,6 +21,7 @@ export const CodeBlock = <Msg>(h: Html.H<Msg>, options: CodeBlockOptions) => {
   const langLabel = formatCodeLanguageLabel(options.language)
   const hasHeader = langLabel.length > 0
   const copyKey = options.keyPrefix ? `${options.keyPrefix}-copy` : "codeblock-copy"
+  const copyAriaLabel = langLabel === "markdown" ? "Copy markdown" : "Copy code"
 
   return h.div
     .class(options.className ? `oa-codeblock ${options.className}` : "oa-codeblock")
@@ -38,7 +39,8 @@ export const CodeBlock = <Msg>(h: Html.H<Msg>, options: CodeBlockOptions) => {
                 variant: "ghost",
                 color: "secondary",
                 uniform: true,
-                ariaLabel: "Copy code"
+                ariaLabel: copyAriaLabel,
+                testId: "oa-codeblock-copy"
               }
             })
             : null
@@ -53,7 +55,8 @@ export const CodeBlock = <Msg>(h: Html.H<Msg>, options: CodeBlockOptions) => {
                 variant: "ghost",
                 color: "secondary",
                 uniform: true,
-                ariaLabel: "Copy code"
+                ariaLabel: copyAriaLabel,
+                testId: "oa-codeblock-copy"
               }
             })
           )

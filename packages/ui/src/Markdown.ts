@@ -14,10 +14,16 @@ export interface MarkdownViewOptions {
   readonly highlightCaseSensitive?: boolean | undefined
   readonly activeHighlightIndex?: number | null | undefined
   /**
-   * A key that is unique among the views of one parent, such as the message
-   * id. When set, each code block gets a copy action that shows on hover.
+   * A key prefix that is unique among sibling views of one parent, such as the
+   * message id. When omitted, a default prefix is used so every fenced code or
+   * Markdown block still renders a top-right copy button.
    */
   readonly copyKey?: string | undefined
+  /**
+   * Whether fenced code and Markdown blocks render a top-right copy button.
+   * Defaults to `true`.
+   */
+  readonly showCopyButton?: boolean | undefined
 }
 
 export interface HighlightCursor {
@@ -476,6 +482,8 @@ export const MarkdownView = <Msg>(h: Html.H<Msg>, options: MarkdownViewOptions) 
 
   // A code block: standard Darklit frame with language label top-left and
   // copy action top-right (matching `CodeBlock` across chat, library, and docs).
+  const showCopy = options.showCopyButton !== false
+  const copyKeyPrefix = options.copyKey ?? "md"
   let codeBlockIndex = 0
   const renderCodeBlock = (hh: Html.H<Msg>, value: string, language?: string | undefined) => {
     const langLabel = formatCodeLanguageLabel(language)
@@ -501,21 +509,21 @@ export const MarkdownView = <Msg>(h: Html.H<Msg>, options: MarkdownViewOptions) 
       )
     )
     const index = codeBlockIndex
-    if (options.copyKey !== undefined) codeBlockIndex += 1
-    const copyControl =
-      options.copyKey !== undefined
-        ? CopyButton(hh, {
-            key: `${options.copyKey}-code-${index}`,
-            props: {
-              copyValue: value,
-              size: "2xs",
-              variant: "ghost",
-              color: "secondary",
-              uniform: true,
-              ariaLabel: "Copy code"
-            }
-          })
-        : null
+    if (showCopy) codeBlockIndex += 1
+    const copyControl = showCopy
+      ? CopyButton(hh, {
+          key: `${copyKeyPrefix}-code-${index}`,
+          props: {
+            copyValue: value,
+            size: "2xs",
+            variant: "ghost",
+            color: "secondary",
+            uniform: true,
+            ariaLabel: langLabel === "markdown" ? "Copy markdown" : "Copy code",
+            testId: "oa-codeblock-copy"
+          }
+        })
+      : null
     if (langLabel.length > 0) {
       return hh.div.class("oa-md-code oa-codeblock").children(
         hh.div.class("oa-codeblock-header").children(
@@ -526,9 +534,9 @@ export const MarkdownView = <Msg>(h: Html.H<Msg>, options: MarkdownViewOptions) 
       )
     }
     if (copyControl === null) return pre
-    return hh.div.class("oa-md-code").children(
-      pre,
-      hh.div.class("oa-md-code-copy").children(copyControl)
+    return hh.div.class("oa-md-code oa-codeblock").children(
+      hh.div.class("oa-codeblock-copy-floating").children(copyControl),
+      pre
     )
   }
 

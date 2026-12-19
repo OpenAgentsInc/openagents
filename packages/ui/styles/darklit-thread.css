@@ -1113,7 +1113,7 @@
     color: inherit;
     font: inherit;
   }
-  /* Copy sits in the block's top right corner and shows on hover, focus and touch. */
+  /* Copy sits in the block's top right corner and stays visible at rest. */
   .oa-md-code {
     position: relative;
   }
@@ -1125,20 +1125,14 @@
     border-radius: 0;
     background: transparent;
   }
+  .oa-markdown .oa-md-code.oa-codeblock > .oa-codeblock-copy-floating + pre {
+    padding-right: 44px;
+  }
   .oa-md-code-copy {
     position: absolute;
     top: 6px;
     right: 6px;
-    opacity: 0;
-    transition: opacity var(--oa-dur-fast) var(--oa-ease);
-  }
-  .oa-md-code:is(:hover, :focus-within) > .oa-md-code-copy {
-    opacity: 1;
-  }
-  @media (hover: none) {
-    .oa-md-code-copy {
-      opacity: 1;
-    }
+    z-index: 1;
   }
 
   /* A table: hairline rows, no box, no zebra, no header fill. */
