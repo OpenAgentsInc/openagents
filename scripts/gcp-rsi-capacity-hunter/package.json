@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "version": "0.0.0",
-  "license": "Apache-2.0",
+  "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "check": "tsc --noEmit",
     "test": "node --experimental-strip-types --test hunter.test.ts",

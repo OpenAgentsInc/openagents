@@ -131,7 +131,7 @@ squash-merge. The commit on `main` preserves your authorship.
 
 ## License
 
-This repository is licensed under the [Apache License, Version 2.0](LICENSE). By
+This repository is licensed under the [MIT + NO CLAUDE License (`MITNC-1.0`)](LICENSE) (`LicenseRef-MITNC-1.0`). By
 opening a pull request, you agree that your contribution is licensed under the
-same terms (Section 5 of the license). Do not contribute code you do not have
-the right to license under Apache-2.0.
+same terms. Do not contribute code you do not have the right to license under
+`MITNC-1.0`.

@@ -1,6 +1,6 @@
 # `@openagentsinc/ui`
 
-Apache-2.0 Design System & Agent UI component library for Effect v4 (`effect/ui`) shared across OpenAgents Web (`apps/web`), Electron Desktop (`apps/desktop`), iOS (`apps/ios`), Android (`apps/android`), and standalone examples.
+MITNC-1.0 Design System & Agent UI component library for Effect v4 (`effect/ui`) shared across OpenAgents Web (`apps/web`), Electron Desktop (`apps/desktop`), iOS (`apps/ios`), Android (`apps/android`), and standalone examples.
 
 ## Darklit
 

@@ -79,6 +79,8 @@ describe("AgentReady v2.0 surfaces", () => {
       const robots = await handler(new Request("https://openagents.com/robots.txt"))
       assert.strictEqual(robots.status, 200)
       const robotsText = await robots.text()
+      assert.include(robotsText, "User-agent: ClaudeBot\nDisallow: /")
+      assert.include(robotsText, "User-agent: anthropic-ai\nDisallow: /")
       assert.include(robotsText, "User-agent: *")
       assert.include(robotsText, "Sitemap: https://openagents.com/sitemap.xml")
       assert.include(robotsText, "schemamap: https://openagents.com/schemamap.xml")

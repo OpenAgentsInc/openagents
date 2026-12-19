@@ -1,6 +1,6 @@
 # OpenAgents `@effect/ui` Web App & Control Plane (`apps/web/`)
 
-Part of the unified root Apache-2.0 TypeScript / Effect v4 / `@effect/ui` / Confect pnpm workspace in `OpenAgentsInc/openagents` (`@openagentsinc/web`).
+Part of the unified root MITNC-1.0 TypeScript / Effect v4 / `@effect/ui` / Confect pnpm workspace in `OpenAgentsInc/openagents` (`@openagentsinc/web`).
 
 > **Unified Product UI (`#14260`, `#14277`):** `apps/web/` and `packages/@openagentsinc/*` form the sole canonical frontend and component library for **OpenAgents Desktop** (`apps/desktop/`), **OpenAgents Web** (`apps/web/`), **OpenAgents iOS** (`apps/ios/`), and **OpenAgents Android** (`apps/android/`). Coax UI is scoped strictly to the Game Engine (`metaverse/{engine,worlds,everglade,gamebuilder,rules,web,assets}/`).
 

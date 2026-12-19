@@ -1,7 +1,7 @@
 {
   "name": "@openagentsinc/effect-acp",
   "version": "0.1.0",
-  "license": "Apache-2.0",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "description": "Pure Effect v4 Agent Client Protocol (ACP) v1 & v2 SDK with zero Zod dependency, typed Effect Schemas, and Stdio/HTTP/WebSocket transports.",
   "homepage": "https://github.com/OpenAgentsInc/openagents/tree/main/packages/effect-acp",

@@ -13,7 +13,7 @@ One coding agent. Every device. A coding workspace for desktop, web, iOS and And
 - **Every device** one session, synced live
 - **Local or cloud** your folders or cloud sandboxes
 - **Usage** credit balance and per-model spend
-- **Open source** Apache-2.0, on GitHub
+- **Source available** MITNC-1.0, on GitHub
 
 ## For agents
 

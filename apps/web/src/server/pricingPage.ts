@@ -5,7 +5,7 @@
  * and `docs/pro/COMPANY_ALIGNED_OPERATORS_SPEC.md`.
  *
  * Three tiers:
- *   1. Free / Local ($0 Apache-2.0 on your own hardware)
+ *   1. Free / Local ($0 MITNC-1.0 on your own hardware)
  *   2. Pro (Pay-as-you-go credits, zero per-seat tax)
  *   3. Enterprise (Dedicated infrastructure, compliance & company-aligned operators)
  */
@@ -72,7 +72,7 @@ export const PRICING_TIERS: ReadonlyArray<PricingTier> = [
   {
     id: "local",
     name: "Free / Local",
-    summary: "Apache-2.0 open source on your own hardware with zero compute fees.",
+    summary: "MITNC-1.0 source-available on your own hardware with zero compute fees.",
     price: "$0",
     cadence: "forever",
     ctaLabel: "Download",
@@ -401,7 +401,7 @@ export const PRICING_FAQS: ReadonlyArray<PricingFaqItem> = [
   {
     question: "What is the difference between Free / Local and Enterprise self-hosted?",
     answer:
-      "Free / Local runs on your own machine under Apache-2.0. Enterprise lets organizations enroll dedicated Mac Studio or GPU fleets with WorkOS SSO, RBAC, Zero Data Retention, CMEK, compliance JSONL exports, and sovereign company-alignment LoRAs."
+      "Free / Local runs on your own machine under MITNC-1.0. Enterprise lets organizations enroll dedicated Mac Studio or GPU fleets with WorkOS SSO, RBAC, Zero Data Retention, CMEK, compliance JSONL exports, and sovereign company-alignment LoRAs."
   },
   {
     question: "How do we start an Enterprise deployment?",

@@ -2,7 +2,7 @@
 
 Pure **Effect v4** implementation of the **Agent Client Protocol (ACP)** v1 & v2 — zero Zod dependency, deterministic Effect `Schema` codecs, typed error hierarchy, Scope-managed bidirectional JSON-RPC 2.0, and Stdio / Streamable HTTP / WebSocket / In-Memory transports.
 
-Licensed under Apache 2.0 as part of [`OpenAgentsInc/openagents`](https://github.com/OpenAgentsInc/openagents).
+Licensed under MITNC-1.0 (`LicenseRef-MITNC-1.0`) as part of [`OpenAgentsInc/openagents`](https://github.com/OpenAgentsInc/openagents).
 
 ## Quickstart
 

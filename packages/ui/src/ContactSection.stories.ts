@@ -122,7 +122,7 @@ export default defineStories({
             { title: "Enterprise", detail: "Self-hosted fleets.", meta: "Austin, TX" },
             { title: "Pro credits", detail: "Team spend caps.", meta: "Prepaid credits" },
             { title: "Security", detail: "ZDR and CMEK.", meta: "Audit logs" },
-            { title: "Open source", detail: "Apache-2.0 repo.", meta: "GitHub" }
+            { title: "Source available", detail: "MITNC-1.0 repo.", meta: "GitHub" }
           ],
           testId: "contact-grid-demo"
         }),
@@ -138,7 +138,7 @@ export default defineStories({
             { title: "Headquarters", detail: "Austin, Texas" },
             { title: "Desktop", detail: "macOS and Linux" },
             { title: "Cloud", detail: "Confidential GPUs" },
-            { title: "Source", detail: "GitHub Apache-2.0" }
+            { title: "Source", detail: "GitHub MITNC-1.0" }
           ],
           testId: "contact-columns-demo"
         }),

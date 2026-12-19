@@ -1,17 +1,19 @@
 # OpenAgents
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 OpenAgents builds open coding agents, apps, and protocols that people can own, inspect, self-host, and extend across macOS, Linux, Windows, Web, iOS, Android, and the CLI.
 
 [openagents.com](https://openagents.com/) · [iOS TestFlight](https://testflight.apple.com/join/dvQdns5B) · [Encryption & PQC](docs/encryption/README.md) · [Coax](https://github.com/OpenAgentsInc/coax) · [Psionic](https://github.com/OpenAgentsInc/psionic) · [Books](docs/books/README.md) · [Contributing](CONTRIBUTING.md)
 
 ## Architecture & Repository Layout
 
-This repository is organized into 8 top-level directories combining a unified Apache-2.0 **TypeScript / Effect v4 / `@effect/ui`** `pnpm` workspace (`apps/` + `packages/`) with deterministic **Coax** runtime, CLI, and protocol libraries (`runtime/` + `protocols/`):
+This repository is organized into 8 top-level directories combining a unified `MITNC-1.0` **TypeScript / Effect v4 / `@effect/ui`** `pnpm` workspace (`apps/` + `packages/`) with deterministic **Coax** runtime, CLI, and protocol libraries (`runtime/` + `protocols/`):
 
 | Directory | Purpose |
 | --- | --- |
 | `apps/` | Shipped product apps: [Desktop](apps/desktop/README.md) (Electron), [Web & Control Plane](apps/web/README.md), [iOS](apps/ios/README.md), [Android](apps/android/README.md), [CLI](apps/cli/README.md), and `apps/daemon/` (`openagents-host`) |
-| `packages/` | Shared Apache-2.0 Effect v4 workspace packages under `@openagentsinc/*` |
+| `packages/` | Shared `MITNC-1.0` Effect v4 workspace packages under `@openagentsinc/*` |
 | `runtime/` | OpenAgents product Coax libraries (`agent/`, `dictation/`, `inky/`, `microcoder/`, `workos/`, `cloud/`, `local/`, `project/`, `repo/`, `boat/`, `access/`, `convex-sync/`, `gateway/`, and `#authority` money/policy rules in [`runtime/pay/`](runtime/pay/INVARIANTS.md)) |
 | `protocols/` | [Bitcoin](protocols/bitcoin/README.md), [Nostr](protocols/nostr/README.md) (pinned NIPs, relay, examples, harnesses), and [Protocol schemas & wire registry](protocols/proto/README.md) |
 | `docs/` | Architecture ([bounded contexts](docs/architecture/contexts.md)), [Encryption & Post-Quantum Spec](docs/encryption/README.md) ([current implementation](docs/encryption/05-implementation-reference.md)), [OpenAgents Protocol Spec](docs/protocol/openagents-protocol-spec.md), [cross-cutting invariants](docs/INVARIANTS-CROSS-CUTTING.md), [repository map & command reference](docs/REPO-MAP.md), and [repository books](docs/books/README.md) |
@@ -124,4 +126,4 @@ OpenAgents ships hybrid post-quantum transport (`TLS 1.3 X25519MLKEM768`, `Ed255
 
 - **Contributors:** See [CONTRIBUTING.md](CONTRIBUTING.md) and run `scripts/check.sh` before opening a pull request.
 - **Agents working in this repo:** Start with [AGENTS.md](AGENTS.md), [INVARIANTS.md](INVARIANTS.md), and [docs/REPO-MAP.md](docs/REPO-MAP.md).
-- **License:** Apache-2.0 — see [LICENSE](LICENSE).
+- **License:** MIT + NO CLAUDE License (`MITNC-1.0`, `LicenseRef-MITNC-1.0`) — see [LICENSE](LICENSE).

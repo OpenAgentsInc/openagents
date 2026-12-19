@@ -116,7 +116,7 @@
         { "label": "Context window", "value": "1,000,000 tokens (256K kv_q8 default locally)" },
         { "label": "Throughput", "value": "111.6 tok/s (H100 CC), 3,239 tok/s (TPU v6e-8), 60.5 tok/s (Apple Silicon)" },
         { "label": "Alignment", "value": "Surgical LoRA on L11–L24 · 84.4% top-1 base agreement (248K vocab)" },
-        { "label": "License", "value": "Apache-2.0 open weights and runtime" }
+        { "label": "License", "value": "Apache-2.0 weights; MITNC-1.0 runtime" }
       ],
       "benchmarks": {
         "columns": [

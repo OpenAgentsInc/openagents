@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "license": "Apache-2.0",
+  "license": "SEE LICENSE IN LICENSE",
   "description": "OpenAgents Desktop coding agent (Electron + @effect/ui + @openagentsinc/agent)",
   "homepage": "https://openagents.com",
   "author": {

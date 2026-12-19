@@ -71,7 +71,7 @@ export default defineStories({
         name: "Free / Local",
         badge: "",
         featured: false,
-        summary: "Apache-2.0 open source on your hardware.",
+        summary: "MITNC-1.0 source-available on your hardware.",
         price: "$0",
         cadence: "forever",
         ctaLabel: "Download"

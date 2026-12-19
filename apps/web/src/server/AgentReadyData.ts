@@ -104,7 +104,7 @@ export const PUBLIC_PAGES: ReadonlyArray<PublicPageEntry> = [
     mdPath: "/pricing.md",
     title: "OpenAgents Pricing",
     description:
-      "Free / Local ($0 Apache-2.0), Pro credits, and Enterprise self-hosted fleets.",
+      "Free / Local ($0 MITNC-1.0), Pro credits, and Enterprise self-hosted fleets.",
     schemaType: "Offer",
     keywords: [
       "pricing",
@@ -189,7 +189,7 @@ These Terms of Service ("Terms") govern your access to and use of \`${o}\`, our 
 
 ## 1. Open-source software vs. hosted services
 
-OpenAgents open-source repositories are licensed under their respective repository licenses (including Apache-2.0 where specified). These Terms apply to the hosted cloud control plane, sandboxes, and APIs operated at \`${o}\`.
+OpenAgents public repositories are licensed under their respective repository licenses (including MITNC-1.0 where specified). These Terms apply to the hosted cloud control plane, sandboxes, and APIs operated at \`${o}\`.
 
 ## 2. Accounts, credentials, and agent access
 
@@ -266,6 +266,21 @@ export const buildLinkHeader = (origin: string, pagePath = "/"): string => {
 export const buildRobotsTxt = (origin: string): string => {
   const o = clean(origin)
   return [
+    "User-agent: ClaudeBot",
+    "Disallow: /",
+    "",
+    "User-agent: Claude-Web",
+    "Disallow: /",
+    "",
+    "User-agent: Claude-User",
+    "Disallow: /",
+    "",
+    "User-agent: Claude-SearchBot",
+    "Disallow: /",
+    "",
+    "User-agent: anthropic-ai",
+    "Disallow: /",
+    "",
     "User-agent: *",
     "Content-Signal: ai-train=yes, search=yes, ai-input=yes",
     "Allow: /",
@@ -1798,8 +1813,8 @@ export const buildOpenApiSpec = (origin: string) => {
         url: `${o}/contact`
       },
       license: {
-        name: "Apache-2.0",
-        url: "https://www.apache.org/licenses/LICENSE-2.0"
+        name: "MITNC-1.0",
+        url: "https://github.com/OpenAgentsInc/openagents/blob/main/LICENSE"
       }
     },
     externalDocs: {

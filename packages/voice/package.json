@@ -2,7 +2,7 @@
   "name": "@openagentsinc/voice",
   "version": "0.1.0",
   "description": "Real-time cloud voice client, Gemini 4 Live WebSocket protocol, PCM16/WebAudio capture & playback engine, and ephemeral token broker built on Effect v4.",
-  "license": "Apache-2.0",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "sideEffects": false,
   "repository": {

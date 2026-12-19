@@ -32,7 +32,7 @@ describe("PricingTierCard, PricingTierGrid, PricingComparisonTable, PricingFaq &
         children: [
           PricingTierCard(h, {
             name: "Free / Local",
-            summary: "Apache-2.0 open source.",
+            summary: "MITNC-1.0 source-available.",
             price: "$0",
             cadence: "forever",
             cta: { label: "Download", href: "/download" },
