@@ -24,17 +24,28 @@ import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 
 const GIT_CMD_TIMEOUT_MS = 15_000
+const GIT_FETCH_TIMEOUT_MS = 6_000
 const JsonObjectSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))
 
 export interface IsolatedWorktreeHandle {
   readonly repoRoot: string
   readonly baseHead: string
+  readonly baseRef: string
+  readonly baseCommit: string
+  readonly branchName: string
   readonly tempBaseDir: string
   readonly worktreePath: string
   readonly childCwd: string
   readonly worktreeNotice: string
   readonly setupScriptCommand: string | null
   readonly setupScriptGate: EvaluateWorktreeScriptResult
+}
+
+export interface ResolvedWorktreeBaseRef {
+  readonly baseRef: string
+  readonly baseCommit: string
+  readonly defaultBranch: string
+  readonly fetched: boolean
 }
 
 export interface IsolatedWorktreeFinalizeResult {
@@ -56,13 +67,114 @@ function canonicalizePath(targetPath: string): string {
   }
 }
 
-function runGit(cwd: string, args: ReadonlyArray<string>): string {
+function buildNonInteractiveGitEnv(): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: "0",
+    GCM_INTERACTIVE: "never",
+    GIT_SSH_COMMAND:
+      process.env["GIT_SSH_COMMAND"] ?? "ssh -o BatchMode=yes -o ConnectTimeout=5"
+  }
+}
+
+function runGit(
+  cwd: string,
+  args: ReadonlyArray<string>,
+  options?: {
+    readonly timeoutMs?: number | undefined
+    readonly env?: NodeJS.ProcessEnv | undefined
+  }
+): string {
   return execFileSync("git", [...args], {
     cwd,
     encoding: "utf8",
-    timeout: GIT_CMD_TIMEOUT_MS,
+    timeout: options?.timeoutMs ?? GIT_CMD_TIMEOUT_MS,
+    ...(options?.env !== undefined ? { env: options.env } : {}),
     stdio: ["ignore", "pipe", "pipe"]
   }).trim()
+}
+
+function tryRunGit(
+  cwd: string,
+  args: ReadonlyArray<string>,
+  options?: {
+    readonly timeoutMs?: number | undefined
+    readonly env?: NodeJS.ProcessEnv | undefined
+  }
+): string | null {
+  try {
+    return runGit(cwd, args, options)
+  } catch {
+    return null
+  }
+}
+
+export function resolveDefaultBranch(repoRoot: string): string {
+  const originHead = tryRunGit(repoRoot, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
+  if (originHead && originHead.startsWith("refs/remotes/origin/")) {
+    const branch = originHead.slice("refs/remotes/origin/".length).trim()
+    if (branch.length > 0) return branch
+  }
+  for (const candidate of ["main", "master"] as const) {
+    if (
+      tryRunGit(repoRoot, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${candidate}`]) !==
+      null
+    ) {
+      return candidate
+    }
+  }
+  for (const candidate of ["main", "master"] as const) {
+    if (
+      tryRunGit(repoRoot, ["rev-parse", "--verify", "--quiet", `refs/heads/${candidate}`]) !== null
+    ) {
+      return candidate
+    }
+  }
+  return "main"
+}
+
+export function resolveWorktreeBaseRef(
+  repoRoot: string,
+  headSha: string,
+  options?: {
+    readonly fetchTimeoutMs?: number | undefined
+    readonly skipFetch?: boolean | undefined
+  }
+): ResolvedWorktreeBaseRef {
+  const defaultBranch = resolveDefaultBranch(repoRoot)
+  const originRef = `origin/${defaultBranch}`
+  const originFullRef = `refs/remotes/origin/${defaultBranch}`
+  const hasOriginRemote = tryRunGit(repoRoot, ["remote", "get-url", "origin"]) !== null
+
+  let fetched = false
+  if (hasOriginRemote && !options?.skipFetch) {
+    const fetchOutput = tryRunGit(
+      repoRoot,
+      ["fetch", "--no-tags", "origin", `+refs/heads/${defaultBranch}:${originFullRef}`],
+      {
+        timeoutMs: options?.fetchTimeoutMs ?? GIT_FETCH_TIMEOUT_MS,
+        env: buildNonInteractiveGitEnv()
+      }
+    )
+    fetched = fetchOutput !== null
+  }
+
+  const originCommit = tryRunGit(repoRoot, ["rev-parse", "--verify", "--quiet", originFullRef])
+  if (originCommit && originCommit.length > 0) {
+    return {
+      baseRef: originRef,
+      baseCommit: originCommit,
+      defaultBranch,
+      fetched
+    }
+  }
+
+  return {
+    baseRef: "HEAD",
+    baseCommit: headSha,
+    defaultBranch,
+    fetched: false
+  }
 }
 
 export function resolveGitRepoRoot(
@@ -98,10 +210,26 @@ function sanitizeWorktreeDirName(subagentId: string): string {
   return clean.length > 0 ? clean : "subagent"
 }
 
+function sanitizeWorktreeBranchName(subagentId: string, uniqueSuffix: string): string {
+  const rawSegment = subagentId
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/\.{2,}/g, ".")
+    .replace(/^[-./]+|[-./]+$/g, "")
+    .replace(/\.lock$/i, "")
+  const segment = rawSegment.length > 0 ? rawSegment.slice(0, 64) : "subagent"
+  const suffix = uniqueSuffix
+    .replace(/[^a-zA-Z0-9._-]+/g, "")
+    .replace(/^[-.]+|[-.]+$/g, "")
+  return suffix.length > 0 ? `worktree-${segment}-${suffix}` : `worktree-${segment}`
+}
+
 export function createIsolatedWorktree(options: {
   readonly parentCwd: string
   readonly subagentId: string
   readonly approvalStorePath?: string | undefined
+  readonly fetchTimeoutMs?: number | undefined
+  readonly skipFetch?: boolean | undefined
 }):
   | { readonly ok: true; readonly worktree: IsolatedWorktreeHandle }
   | { readonly ok: false; readonly error: string } {
@@ -119,11 +247,18 @@ export function createIsolatedWorktree(options: {
     storePath: options.approvalStorePath
   })
 
+  const base = resolveWorktreeBaseRef(repoRoot, headSha, {
+    fetchTimeoutMs: options.fetchTimeoutMs,
+    skipFetch: options.skipFetch
+  })
+
   const tempBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-worktree-"))
+  const uniqueSuffix = path.basename(tempBaseDir).replace(/^psionic-worktree-/, "")
   const rawWorktreePath = path.join(tempBaseDir, sanitizeWorktreeDirName(options.subagentId))
+  const branchName = sanitizeWorktreeBranchName(options.subagentId, uniqueSuffix)
 
   try {
-    runGit(repoRoot, ["worktree", "add", "--detach", rawWorktreePath, "HEAD"])
+    runGit(repoRoot, ["worktree", "add", "-B", branchName, rawWorktreePath, base.baseRef])
   } catch (err) {
     try {
       fs.rmSync(tempBaseDir, { recursive: true, force: true })
@@ -150,14 +285,20 @@ export function createIsolatedWorktree(options: {
 
   const worktreeNotice = buildWorkerWorktreeNotice({
     parentCwd: canonicalParentCwd,
-    worktreeCwd: childCwd
+    worktreeCwd: childCwd,
+    baseRef: base.baseRef,
+    baseCommit: base.baseCommit,
+    branchName
   })
 
   return {
     ok: true,
     worktree: {
       repoRoot,
-      baseHead: headSha,
+      baseHead: base.baseCommit,
+      baseRef: base.baseRef,
+      baseCommit: base.baseCommit,
+      branchName,
       tempBaseDir: canonicalizePath(tempBaseDir),
       worktreePath,
       childCwd,
@@ -171,9 +312,10 @@ export function createIsolatedWorktree(options: {
 export function finalizeIsolatedWorktree(
   handle: IsolatedWorktreeHandle
 ): IsolatedWorktreeFinalizeResult {
+  const baseCommit = handle.baseCommit || handle.baseHead
   let statusLines: ReadonlyArray<string> = []
-  let currentHead = handle.baseHead
-  let branchLabel = "detached"
+  let currentHead = baseCommit
+  let branchLabel = handle.branchName || "detached"
   const diffParts: Array<string> = []
   let gitInspectionFailed = false
 
@@ -197,9 +339,9 @@ export function finalizeIsolatedWorktree(
   }
 
   try {
-    currentHead = runGit(handle.worktreePath, ["rev-parse", "HEAD"]) || handle.baseHead
+    currentHead = runGit(handle.worktreePath, ["rev-parse", "HEAD"]) || baseCommit
   } catch {
-    currentHead = handle.baseHead
+    currentHead = baseCommit
   }
 
   try {
@@ -209,7 +351,7 @@ export function finalizeIsolatedWorktree(
     branchLabel = `detached@${currentHead.slice(0, 8)}`
   }
 
-  const hasCommits = currentHead !== handle.baseHead
+  const hasCommits = currentHead !== baseCommit
   const hasWorkingTreeChanges = gitInspectionFailed || statusLines.length > 0
   const changed = hasCommits || hasWorkingTreeChanges
 
@@ -225,6 +367,17 @@ export function finalizeIsolatedWorktree(
         removed = !fs.existsSync(handle.worktreePath)
       } catch {
         removed = !fs.existsSync(handle.worktreePath)
+      }
+    }
+    if (handle.branchName) {
+      const branchHead = tryRunGit(handle.repoRoot, [
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        `refs/heads/${handle.branchName}`
+      ])
+      if (branchHead === baseCommit) {
+        tryRunGit(handle.repoRoot, ["branch", "-D", handle.branchName])
       }
     }
     try {
@@ -248,7 +401,7 @@ export function finalizeIsolatedWorktree(
       const logSummary = runGit(handle.worktreePath, [
         "log",
         "--oneline",
-        `${handle.baseHead}..HEAD`
+        `${baseCommit}..HEAD`
       ])
       if (logSummary.length > 0) {
         diffParts.push(`Commits:\n${logSummary}`)

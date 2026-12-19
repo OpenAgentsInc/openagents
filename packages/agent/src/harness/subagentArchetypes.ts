@@ -108,17 +108,41 @@ export const buildCoordinatorSystemPrompt = (opts: {
     "4. **Independent Verification:** Spawn `verify` subagent (`[read, glob, grep, shell]`) to run real build/test verification independently before concluding."
   ].join("\n")
 
-export const buildWorkerWorktreeNotice = (opts: {
+export interface WorkerWorktreeNoticeOptions {
   readonly parentCwd: string
   readonly worktreeCwd: string
-}): string =>
-  [
+  readonly baseRef?: string | undefined
+  readonly baseCommit?: string | undefined
+  readonly branchName?: string | undefined
+}
+
+export const buildWorkerWorktreeNotice = (opts: WorkerWorktreeNoticeOptions): string => {
+  const lines: Array<string> = [
     "<worktree_notice>",
     `Isolated worker worktree root: ${opts.worktreeCwd}`,
-    `Parent workspace root: ${opts.parentCwd}`,
+    `Parent workspace root: ${opts.parentCwd}`
+  ]
+  if (opts.branchName) {
+    lines.push(`Worktree branch: ${opts.branchName}`)
+  }
+  if (opts.baseRef || opts.baseCommit) {
+    const shortSha = opts.baseCommit ? opts.baseCommit.slice(0, 10) : undefined
+    const baseLabel =
+      opts.baseRef && shortSha
+        ? `${opts.baseRef} (${shortSha})`
+        : (opts.baseRef ?? shortSha ?? "")
+    if (baseLabel.length > 0) {
+      lines.push(
+        `Base ref: ${baseLabel} — this worktree is already branched from ${opts.baseRef ?? "the resolved base commit"}; do NOT run \`git reset --hard\` or re-base onto another ref unless explicitly instructed.`
+      )
+    }
+  }
+  lines.push(
     `Translate any parent absolute path "${opts.parentCwd}/<rel>" to "${opts.worktreeCwd}/<rel>" and execute all reads, edits, writes, and shell commands strictly inside "${opts.worktreeCwd}".`,
     "</worktree_notice>"
-  ].join("\n")
+  )
+  return lines.join("\n")
+}
 
 const canonicalizePathWithExistingAncestor = (rawPath: string): string => {
   const abs = path.resolve(rawPath)
