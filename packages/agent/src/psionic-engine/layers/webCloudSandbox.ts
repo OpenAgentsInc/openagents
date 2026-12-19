@@ -1,14 +1,16 @@
 /**
- * `WebCloudSandboxLayer` & zero-TCP `ServerFetch.make` host for OpenAgents Web & Linux Cloud Sandboxes
- * (`Wave 4C` / `#14811`).
+ * `WebCloudSandboxLayer`, `WebCloudInferenceLayer`, `WebSandboxToolsLayer` & zero-TCP
+ * `ServerFetch.make` host for OpenAgents Web & Linux Cloud Sandboxes (`#14899` Slice 5).
  *
  * Powers `apps/web/src/server/OpenCodeWorkerProcess.ts` and `apps/web/src/sandbox/opencode-worker-cli.ts`
- * directly on `PsionicEngine` (`SessionRunner` + `TurnContextBuilder` + `ToolPipeline` +
- * `TurnStepExecutor` + `SessionEventBus`) + `ServerFetch.make` (`0` TCP sockets) + `PsionicClient`.
+ * directly on the unified `PsionicEngine` (`TurnLoopService` + `StreamingToolExecutorService` +
+ * `SubagentService` + `TurnSnapshotsService` + `PermissionService` + `SessionRunner`) +
+ * `ServerFetch.make` (`0` TCP sockets) + `PsionicClient` — with ZERO bespoke multi-round turn loops,
+ * ZERO bespoke subagent loops, ZERO `.pop()` rewind, and ZERO interior `Effect.runPromise`.
  *
  * Purity boundary (`08-v02-local-only-audit.md`):
  *   MUST NOT be statically imported from `packages/agent/src/psionic-engine/index.ts` or
- *   `packages/agent/src/index.ts` so `psionic-code` `v0.2` local-only bundles retain `0` cloud bytes.
+ *   `packages/agent/src/index.ts` so `psionic-code` local-only bundles retain `0` cloud bytes.
  */
 import fsp from "node:fs/promises"
 import path from "node:path"
@@ -21,13 +23,10 @@ import * as Fiber from "effect/Fiber"
 import { FetchHttpClient, HttpClient } from "effect/http"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
+import * as Queue from "effect/Queue"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import { computeInferenceCostMicros } from "@openagentsinc/shared/credits.ts"
-import {
-  formatStreamTruncationRecoveryReminder,
-  isTruncatedStreamError
-} from "../../harness/prefixFingerprint.ts"
 import { withoutParentSpan } from "@openagentsinc/shared/effect"
 import { classifyProviderUsageLimit } from "@openagentsinc/shared/provider-adapter-core.ts"
 import type {
@@ -37,6 +36,10 @@ import type {
   WorkerJobEntry
 } from "@openagentsinc/shared/wire.ts"
 import { makePsionicClient, type PsionicClientShape } from "../../client/psionicClient.ts"
+import {
+  formatStreamTruncationRecoveryReminder,
+  isTruncatedStreamError
+} from "../../harness/prefixFingerprint.ts"
 import { estimateTextTokens } from "../../oaHarnessCore.ts"
 import {
   DEFAULT_NEON_MODEL_ID,
@@ -55,19 +58,30 @@ import type {
 import { FileStateCache } from "../../tools/fileStateCache.ts"
 import {
   createWorkspaceTools,
-  isReadOnlyShellCommand,
-  toWireToolDefinitions,
   type ToolWireDefinition,
+  type WorkspaceTool,
+  type WorkspaceToolContext,
   type WorkspaceToolOutput
 } from "../../tools/workspaceTools.ts"
 import {
   compilePsionicEngineLayer,
   InferenceProviderRegistry,
+  PermissionService,
+  ProviderRoundStreamEvent,
+  PsionicProviderStreamError,
   SessionRunner,
-  ToolPipeline,
+  SubagentService,
   TurnContextBuilder,
+  TurnLoopService,
+  TurnSnapshotsService,
+  type EngineApprovalDecision,
+  type EngineApprovalRequest,
+  type EngineChatMessage,
+  type EngineImageAttachment,
   type EngineInferenceStreamRequest,
-  type InferenceProviderRegistryShape
+  type EnginePermissionMode,
+  type InferenceProviderRegistryShape,
+  type SubagentServiceShape
 } from "../index.ts"
 import {
   computeStructuredFileDiff,
@@ -129,6 +143,672 @@ const readUtf8SnapshotIfSmall = async (absPath: string): Promise<string | null> 
   }
 }
 
+const mapWebPermissionModeToEngine = (rawMode: string): EnginePermissionMode => {
+  const lower = rawMode.trim().toLowerCase()
+  if (lower === "bypass" || lower === "auto" || lower === "full-auto" || lower === "bypasspermissions") {
+    return "bypassPermissions"
+  }
+  if (lower === "accept-edits" || lower === "acceptedits" || lower === "accept_edits") {
+    return "acceptEdits"
+  }
+  if (lower === "dont-ask" || lower === "dontask" || lower === "dont_ask") {
+    return "dontAsk"
+  }
+  return "ask"
+}
+
+export const engineMessagesToCloudMessages = (
+  systemPrompt: string | undefined,
+  messages: ReadonlyArray<EngineChatMessage>
+): Array<CloudChatMessage> => {
+  const out: Array<CloudChatMessage> = []
+  if (systemPrompt && systemPrompt.trim().length > 0) {
+    out.push({ role: "system", content: systemPrompt })
+  }
+  for (const msg of messages) {
+    switch (msg.role) {
+      case "system": {
+        if (msg.content.trim().length > 0) {
+          out.push({ role: "system", content: msg.content })
+        }
+        break
+      }
+      case "user": {
+        if (msg.images && msg.images.length > 0) {
+          const parts: Array<
+            | { readonly type: "text"; readonly text: string }
+            | { readonly type: "image_url"; readonly image_url: { readonly url: string } }
+          > = [{ type: "text", text: msg.content }]
+          for (const img of msg.images) {
+            const url = img.base64Data.startsWith("data:")
+              ? img.base64Data
+              : `data:${img.mediaType};base64,${img.base64Data}`
+            parts.push({ type: "image_url", image_url: { url } })
+          }
+          out.push({ role: "user", content: parts })
+        } else {
+          out.push({ role: "user", content: msg.content })
+        }
+        break
+      }
+      case "assistant": {
+        if (msg.toolCalls && msg.toolCalls.length > 0) {
+          out.push({
+            role: "assistant",
+            content: msg.content.length > 0 ? msg.content : null,
+            ...(msg.reasoningContent && msg.reasoningContent.length > 0
+              ? { reasoning_content: msg.reasoningContent }
+              : {}),
+            tool_calls: msg.toolCalls.map((tc) => ({
+              id: tc.id,
+              type: "function" as const,
+              function: { name: tc.name, arguments: tc.arguments }
+            }))
+          })
+        } else {
+          out.push({
+            role: "assistant",
+            content: msg.content,
+            ...(msg.reasoningContent && msg.reasoningContent.length > 0
+              ? { reasoning_content: msg.reasoningContent }
+              : {})
+          })
+        }
+        break
+      }
+      case "tool": {
+        out.push({
+          role: "tool",
+          tool_call_id: msg.toolCallId ?? "call_0",
+          name: msg.toolName ?? "tool",
+          content: msg.content
+        })
+        break
+      }
+    }
+  }
+  return out
+}
+
+export interface WebCloudInferenceOptions {
+  readonly parentSessionId: string
+  readonly getInferenceConfig: () => WebCloudInferenceConfig
+  readonly getAuthHeader: () => string | null
+  readonly getBillingTeamId: () => string | null
+  readonly requireAuth: boolean
+  readonly vertexTokenManager: VertexTokenManager | null
+  readonly httpClient: HttpClient.HttpClient
+  readonly retryOptions?: ModelRetry.ModelRetryPolicyOptions | undefined
+  readonly getTurnZdr: () => boolean
+  readonly emitParentWorkerEvent: (event: WorkerEvent) => Effect.Effect<void>
+  readonly recordParentTelemetry?:
+    | ((roundInfo: {
+        readonly wireModel: string
+        readonly inputTokens: number
+        readonly outputTokens: number
+        readonly cachedInputTokens: number
+      }) => Effect.Effect<void>)
+    | undefined
+}
+
+/**
+ * Thin `InferenceProviderRegistryShape` adapter over `streamCloudInferenceRound` (`#14899` Slice 5).
+ * Drives both parent turns and `SubagentService` child turns through `TurnLoopService`.
+ */
+export const makeWebCloudInferenceProvider = (
+  opts: WebCloudInferenceOptions
+): InferenceProviderRegistryShape => ({
+  streamRaw: (streamReq: EngineInferenceStreamRequest) =>
+    streamCloudInferenceRound({
+      sessionId: streamReq.sessionId,
+      turnId: streamReq.turnId,
+      rawModel: streamReq.model,
+      zdr: opts.getTurnZdr(),
+      messages: streamReq.messages as ReadonlyArray<CloudChatMessage>,
+      tools: (streamReq.tools ?? []) as ReadonlyArray<ToolWireDefinition>,
+      signal: streamReq.signal,
+      getInferenceConfig: opts.getInferenceConfig,
+      getAuthHeader: opts.getAuthHeader,
+      getBillingTeamId: opts.getBillingTeamId,
+      requireAuth: opts.requireAuth,
+      vertexTokenManager: opts.vertexTokenManager,
+      httpClient: opts.httpClient,
+      retryOptions: opts.retryOptions
+    }),
+  streamRound: (streamReq: EngineInferenceStreamRequest) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const isParent = streamReq.sessionId === opts.parentSessionId
+        const turnZdr = opts.getTurnZdr()
+        const wireTools = (streamReq.tools ?? []) as ReadonlyArray<ToolWireDefinition>
+        const engineMsgs = streamReq.messages as ReadonlyArray<EngineChatMessage>
+        const cloudMessages = engineMessagesToCloudMessages(streamReq.systemPrompt, engineMsgs)
+
+        const systemTokens = estimateTextTokens((streamReq.systemPrompt ?? "").length)
+        const toolTokens = estimateTextTokens(JSON.stringify(wireTools).length)
+        const historyTokens = estimateTextTokens(JSON.stringify(engineMsgs).length)
+
+        const queue = yield* Queue.unbounded<
+          ProviderRoundStreamEvent,
+          PsionicProviderStreamError | Cause.Done
+        >()
+
+        const pump = Effect.gen(function* () {
+          if (isParent) {
+            const initialContextSnapshot: WorkerContextUsage = {
+              usedTokens: systemTokens + toolTokens + historyTokens,
+              limitTokens: DEFAULT_CLOUD_CONTEXT_LIMIT_TOKENS,
+              systemTokens,
+              toolTokens,
+              historyTokens
+            }
+            yield* opts.emitParentWorkerEvent({ kind: "context_usage", ...initialContextSnapshot })
+          }
+
+          let roundDone: Extract<CloudRoundStreamEvent, { readonly _tag: "RoundDone" }> | undefined
+          const requestMessages = [...cloudMessages]
+
+          for (let streamAttempt = 0; ; streamAttempt += 1) {
+            let attemptDone:
+              | Extract<CloudRoundStreamEvent, { readonly _tag: "RoundDone" }>
+              | undefined
+            const streamExit = yield* streamCloudInferenceRound({
+              sessionId: streamReq.sessionId,
+              turnId: streamReq.turnId,
+              rawModel: streamReq.model,
+              zdr: turnZdr,
+              messages: requestMessages,
+              tools: wireTools,
+              signal: streamReq.signal,
+              getInferenceConfig: opts.getInferenceConfig,
+              getAuthHeader: opts.getAuthHeader,
+              getBillingTeamId: opts.getBillingTeamId,
+              requireAuth: opts.requireAuth,
+              vertexTokenManager: opts.vertexTokenManager,
+              httpClient: opts.httpClient,
+              retryOptions: opts.retryOptions
+            }).pipe(
+              Stream.runForEach((ev) =>
+                Effect.gen(function* () {
+                  switch (ev._tag) {
+                    case "Phase": {
+                      if (isParent) {
+                        yield* opts.emitParentWorkerEvent({
+                          kind: "phase",
+                          phase: ev.phase,
+                          label: ev.label,
+                          ...(ev.detail !== undefined ? { detail: ev.detail } : {})
+                        })
+                      }
+                      Queue.offerUnsafe(
+                        queue,
+                        ProviderRoundStreamEvent.cases.Phase.make({
+                          phase: ev.phase,
+                          ...(ev.detail !== undefined ? { detail: ev.detail } : {})
+                        })
+                      )
+                      break
+                    }
+                    case "ThoughtDelta": {
+                      if (isParent) {
+                        yield* opts.emitParentWorkerEvent({ kind: "thought", text: ev.text })
+                      }
+                      Queue.offerUnsafe(
+                        queue,
+                        ProviderRoundStreamEvent.cases.ReasoningDelta.make({ text: ev.text })
+                      )
+                      break
+                    }
+                    case "TextDelta": {
+                      if (isParent) {
+                        yield* opts.emitParentWorkerEvent({ kind: "reply", text: ev.text })
+                      }
+                      Queue.offerUnsafe(
+                        queue,
+                        ProviderRoundStreamEvent.cases.Delta.make({ text: ev.text })
+                      )
+                      break
+                    }
+                    case "ToolCallDraft": {
+                      Queue.offerUnsafe(
+                        queue,
+                        ProviderRoundStreamEvent.cases.ToolCallDraft.make({
+                          id: `call_draft_${ev.index}`,
+                          name: ev.name,
+                          argumentsLength: ev.partialArgs
+                            ? JSON.stringify(ev.partialArgs).length
+                            : 0
+                        })
+                      )
+                      break
+                    }
+                    case "RoundDone": {
+                      attemptDone = ev
+                      break
+                    }
+                  }
+                })
+              ),
+              Effect.exit
+            )
+
+            if (Exit.isSuccess(streamExit)) {
+              roundDone = attemptDone
+              break
+            }
+            const sq = Cause.squash(streamExit.cause)
+            const sqMsg = sq instanceof Error ? sq.message : String(sq)
+            if (
+              !streamReq.signal?.aborted &&
+              streamAttempt < 2 &&
+              isTruncatedStreamError(sqMsg)
+            ) {
+              const lastReqMsg = requestMessages[requestMessages.length - 1]
+              const existingJson = JSON.stringify(lastReqMsg ?? "")
+              if (!existingJson.includes("[Stream Truncation Recovery]")) {
+                requestMessages.push({
+                  role: "user",
+                  content: formatStreamTruncationRecoveryReminder()
+                })
+              }
+              continue
+            }
+            return yield* Effect.failCause(streamExit.cause)
+          }
+
+          if (!roundDone) {
+            Queue.offerUnsafe(
+              queue,
+              ProviderRoundStreamEvent.cases.Done.make({
+                text: "",
+                toolCalls: [],
+                finishReason: "stop"
+              })
+            )
+            return
+          }
+
+          const rInput =
+            roundDone.inputTokens > 0
+              ? roundDone.inputTokens
+              : systemTokens + toolTokens + historyTokens
+          const rOutput = roundDone.outputTokens
+          const roundRoute = normalizeCloudModelRoute(streamReq.model, { zdr: turnZdr })
+          const costUsdMicros = computeInferenceCostMicros({
+            model: roundRoute.wireModel,
+            inputTokens: rInput,
+            outputTokens: rOutput + roundDone.reasoningTokens,
+            cachedInputTokens: roundDone.cacheReadTokens
+          })
+
+          if (isParent) {
+            yield* opts.emitParentWorkerEvent({
+              kind: "stats",
+              ttftMs: roundDone.ttftMs,
+              decodeMs: roundDone.decodeMs,
+              outputTokens: rOutput,
+              inputTokens: rInput,
+              ...(roundDone.cacheReadTokens > 0
+                ? { cacheReadTokens: roundDone.cacheReadTokens }
+                : {}),
+              ...(roundDone.cacheWriteTokens > 0
+                ? { cacheWriteTokens: roundDone.cacheWriteTokens }
+                : {}),
+              ...(roundDone.reasoningTokens > 0
+                ? { reasoningTokens: roundDone.reasoningTokens }
+                : {}),
+              ...(costUsdMicros > 0 ? { costUsdMicros } : {})
+            })
+            yield* opts.emitParentWorkerEvent({
+              kind: "context_usage",
+              usedTokens: rInput + rOutput,
+              limitTokens: DEFAULT_CLOUD_CONTEXT_LIMIT_TOKENS,
+              systemTokens,
+              toolTokens,
+              historyTokens,
+              ...(roundDone.cacheReadTokens > 0
+                ? { cachedTokens: roundDone.cacheReadTokens }
+                : {})
+            })
+            if (opts.recordParentTelemetry) {
+              yield* opts.recordParentTelemetry({
+                wireModel: roundRoute.wireModel,
+                inputTokens: rInput,
+                outputTokens: rOutput,
+                cachedInputTokens: roundDone.cacheReadTokens
+              })
+            }
+          }
+
+          Queue.offerUnsafe(
+            queue,
+            ProviderRoundStreamEvent.cases.Done.make({
+              text: roundDone.text,
+              ...(roundDone.reasoning.length > 0 ? { reasoningText: roundDone.reasoning } : {}),
+              toolCalls: roundDone.toolCalls.map((tc) => ({
+                id: tc.id,
+                name: tc.name,
+                arguments: tc.arguments,
+                callType: "function" as const
+              })),
+              usage: {
+                inputTokens: rInput,
+                outputTokens: rOutput,
+                ...(roundDone.cacheReadTokens > 0
+                  ? { cachedInputTokens: roundDone.cacheReadTokens }
+                  : {})
+              },
+              metrics: {
+                ttftMs: roundDone.ttftMs,
+                totalMs: roundDone.ttftMs + roundDone.decodeMs,
+                finishReason: roundDone.toolCalls.length > 0 ? "tool_calls" : "stop"
+              },
+              finishReason: roundDone.toolCalls.length > 0 ? "tool_calls" : "stop"
+            })
+          )
+        })
+
+        yield* Effect.forkScoped(
+          pump.pipe(
+            Effect.matchCauseEffect({
+              onFailure: (cause) =>
+                Effect.sync(() => {
+                  Queue.failCauseUnsafe(queue, cause)
+                }),
+              onSuccess: () =>
+                Effect.sync(() => {
+                  Queue.endUnsafe(queue)
+                })
+            })
+          )
+        )
+
+        return Stream.fromQueue(queue)
+      })
+    ),
+  prewarmPrefix: () => Effect.void,
+  abortPrewarm: () => Effect.void
+})
+
+export const makeWebCloudInferenceLayer = (
+  opts: WebCloudInferenceOptions
+): Layer.Layer<InferenceProviderRegistry> =>
+  Layer.succeed(InferenceProviderRegistry, makeWebCloudInferenceProvider(opts))
+
+export interface WebSandboxToolsOptions {
+  readonly sessionId: string
+  readonly getActiveCwd: () => string
+  readonly setActiveCwd: (next: string) => void
+  readonly getModel: () => string
+  readonly getBaseUrl: () => string
+  readonly confineWorkspace: boolean
+  readonly loopbackProxy: SandboxLoopbackProxyClient
+  readonly bgJobs: ReturnType<typeof createSessionBackgroundJobManager>
+  readonly getTodos: () => ReadonlyArray<TodoItem>
+  readonly setTodos: (todos: ReadonlyArray<TodoItem>) => Effect.Effect<void>
+  readonly subagents: SubagentServiceShape
+  readonly emitWorkerEvent: (event: WorkerEvent) => Effect.Effect<void>
+  readonly requestQuestionApproval: (input: {
+    readonly title: string
+    readonly question: string
+    readonly options: ReadonlyArray<string>
+    readonly rawArgs: string
+  }) => Effect.Effect<WorkspaceToolOutput>
+  readonly ensureAskEmitted: (callKey: string, command: string) => Effect.Effect<void>
+}
+
+export class WebSandboxToolsService extends Context.Service<
+  WebSandboxToolsService,
+  { readonly tools: ReadonlyArray<WorkspaceTool> }
+>()("@openagentsinc/agent/psionic-engine/layers/WebSandboxToolsService") {}
+
+/**
+ * Thin `WorkspaceTool` adapter layer for Web & Linux Cloud Sandboxes (`#14899` Slice 5).
+ * Delegates `task` directly to `PsionicEngine` `SubagentService` (`TurnLoopService`) and
+ * projects `ask`, `view`, `command`, `diff`, `todos`, and `subagent` `WorkerEvent`s losslessly.
+ */
+export const buildWebSandboxSessionTools = (
+  opts: WebSandboxToolsOptions
+): ReadonlyArray<WorkspaceTool> => {
+  let subagentSeq = 0
+  const envAllowlist = opts.loopbackProxy.hasAnyEndpoint
+    ? SANDBOX_LOOPBACK_ENV_ALLOWLIST
+    : undefined
+
+  const baseTools = createWorkspaceTools({
+    confineWorkspace: opts.confineWorkspace,
+    ...(envAllowlist !== undefined ? { envAllowlist } : {})
+  })
+
+  const extraTools = buildSessionExtraTools({
+    getTodos: opts.getTodos,
+    setTodos: opts.setTodos,
+    bgJobs: opts.bgJobs,
+    loopbackProxy: opts.loopbackProxy,
+    askQuestion: opts.requestQuestionApproval,
+    runSubagent: (subReq) =>
+      Effect.gen(function* () {
+        subagentSeq += 1
+        const subId = `sub_${opts.sessionId}_${subagentSeq}`
+        const startedAtMs = yield* Clock.currentTimeMillis
+        const cwd = opts.getActiveCwd()
+        const isReadOnlySub = subReq.agent === "explore" || subReq.agent === "plan"
+        const subTools = createWorkspaceTools({
+          readOnly: isReadOnlySub,
+          confineWorkspace: opts.confineWorkspace,
+          ...(envAllowlist !== undefined ? { envAllowlist } : {})
+        })
+
+        yield* opts.emitWorkerEvent({
+          kind: "subagent",
+          subagentId: subId,
+          agent: subReq.agent,
+          description: subReq.description,
+          directory: cwd,
+          status: "running",
+          toolCount: 0,
+          currentAction: "Thinking…",
+          startedAtMs
+        })
+
+        if (subReq.signal?.aborted) {
+          const endMs = yield* Clock.currentTimeMillis
+          yield* opts.emitWorkerEvent({
+            kind: "subagent",
+            subagentId: subId,
+            agent: subReq.agent,
+            description: subReq.description,
+            directory: cwd,
+            status: "stopped",
+            toolCount: 0,
+            startedAtMs,
+            durationMs: Math.max(0, endMs - startedAtMs)
+          })
+          return { content: "Subagent aborted.", preview: "stopped", ok: false }
+        }
+
+        let observedTools = 0
+        const subExit = yield* Effect.exit(
+          opts.subagents.runSubagent({
+            parentSessionId: opts.sessionId,
+            agent: subReq.agent,
+            prompt: subReq.prompt,
+            description: subReq.description,
+            cwd,
+            baseUrl: opts.getBaseUrl(),
+            model: opts.getModel(),
+            tools: subTools,
+            maxRounds: 8,
+            signal: subReq.signal,
+            onProgress: (detail) => {
+              observedTools += 1
+              Effect.runSync(
+                opts.emitWorkerEvent({
+                  kind: "subagent",
+                  subagentId: subId,
+                  agent: subReq.agent,
+                  description: subReq.description,
+                  directory: cwd,
+                  status: "running",
+                  toolCount: observedTools,
+                  currentAction: detail,
+                  startedAtMs
+                })
+              )
+            }
+          })
+        )
+
+        const endMs = yield* Clock.currentTimeMillis
+        if (Exit.isFailure(subExit)) {
+          const sq = Cause.squash(subExit.cause)
+          const errMsg = sq instanceof Error ? sq.message : "Subagent stream failed"
+          const status = subReq.signal?.aborted ? "stopped" : "failed"
+          yield* opts.emitWorkerEvent({
+            kind: "subagent",
+            subagentId: subId,
+            agent: subReq.agent,
+            description: subReq.description,
+            directory: cwd,
+            status,
+            toolCount: observedTools,
+            ...(status === "failed" ? { errorText: errMsg } : {}),
+            startedAtMs,
+            durationMs: Math.max(0, endMs - startedAtMs)
+          })
+          return { content: `Subagent ${status}: ${errMsg}`, preview: status, ok: false }
+        }
+
+        const subRes = subExit.value
+        yield* opts.emitWorkerEvent({
+          kind: "subagent",
+          subagentId: subId,
+          agent: subReq.agent,
+          description: subReq.description,
+          directory: cwd,
+          status: "completed",
+          toolCount: subRes.toolsExecuted,
+          output: subRes.text,
+          startedAtMs,
+          durationMs: Math.max(0, endMs - startedAtMs)
+        })
+        return {
+          content: subRes.text || "Subagent finished with no output.",
+          preview: `${subReq.agent}: completed (${subRes.toolsExecuted} tools)`,
+          ok: true
+        }
+      })
+  })
+
+  const wrapParentTool = (tool: WorkspaceTool): WorkspaceTool => ({
+    ...tool,
+    executeRaw: (rawArgs: string, ctx: WorkspaceToolContext) =>
+      Effect.gen(function* () {
+        const cwd = opts.getActiveCwd()
+        const summary = tool.summarizeArgs(rawArgs) || tool.name
+        const decodedArgs = decodeJsonRecordOption(rawArgs.trim() || "{}")
+        const argObj = Option.isSome(decodedArgs) ? decodedArgs.value : {}
+        const askCmd = tool.name === "bash" ? String(argObj["command"] ?? summary) : summary
+        const callKey = ctx.toolCallId ?? `${tool.name}:${rawArgs}`
+
+        yield* opts.ensureAskEmitted(callKey, askCmd)
+
+        let beforeDiffContent: string | null = null
+        let targetDiffRelPath = ""
+        let targetDiffAbsPath = ""
+        if (tool.name === "write" || tool.name === "edit") {
+          const rawFilePath =
+            typeof argObj["filePath"] === "string"
+              ? argObj["filePath"]
+              : typeof argObj["file_path"] === "string"
+                ? argObj["file_path"]
+                : typeof argObj["path"] === "string"
+                  ? argObj["path"]
+                  : ""
+          if (rawFilePath.trim().length > 0) {
+            targetDiffAbsPath = path.resolve(cwd, rawFilePath.trim())
+            targetDiffRelPath = path.relative(cwd, targetDiffAbsPath).replaceAll(path.sep, "/")
+            beforeDiffContent = yield* Effect.promise(() =>
+              readUtf8SnapshotIfSmall(targetDiffAbsPath)
+            )
+          }
+        }
+
+        const execRes = yield* tool.executeRaw(rawArgs, {
+          ...ctx,
+          cwd,
+          confineWorkspace: opts.confineWorkspace,
+          ...(envAllowlist !== undefined ? { envAllowlist } : {}),
+          backgroundBash: opts.bgJobs.launchBackgroundBash,
+          onBashCwdChange: (nextCwd) => {
+            opts.setActiveCwd(nextCwd)
+            ctx.onBashCwdChange?.(nextCwd, cwd)
+          }
+        })
+
+        if (tool.name === "read") {
+          const rawReadPath =
+            typeof argObj["filePath"] === "string"
+              ? argObj["filePath"]
+              : typeof argObj["file_path"] === "string"
+                ? argObj["file_path"]
+                : typeof argObj["path"] === "string"
+                  ? argObj["path"]
+                  : summary
+          yield* opts.emitWorkerEvent({
+            kind: "view",
+            path: rawReadPath,
+            found: execRes.ok
+          })
+        } else if (
+          tool.name !== "todowrite" &&
+          tool.name !== "question" &&
+          tool.name !== "task"
+        ) {
+          const parsedBash =
+            tool.name === "bash"
+              ? parseBashExitAndTimeout(execRes.content, execRes.preview, execRes.ok)
+              : { exit: execRes.ok ? 0 : 1, timedOut: false }
+          yield* opts.emitWorkerEvent({
+            kind: "command",
+            command: askCmd,
+            exit: parsedBash.exit,
+            timedOut: parsedBash.timedOut,
+            output: execRes.content
+          })
+        }
+
+        if (
+          execRes.ok &&
+          (tool.name === "write" || tool.name === "edit") &&
+          targetDiffAbsPath.length > 0
+        ) {
+          const afterContent = yield* Effect.promise(() =>
+            readUtf8SnapshotIfSmall(targetDiffAbsPath)
+          )
+          if (afterContent !== null && afterContent !== beforeDiffContent) {
+            const diff = computeStructuredFileDiff({
+              filePath: targetDiffRelPath || targetDiffAbsPath,
+              toolName: tool.name,
+              beforeText: beforeDiffContent,
+              afterText: afterContent
+            })
+            yield* opts.emitWorkerEvent({ kind: "diff", ...diff })
+          }
+        }
+
+        return execRes
+      })
+  })
+
+  return [...baseTools, ...extraTools].map(wrapParentTool)
+}
+
+export const makeWebSandboxToolsLayer = (
+  opts: WebSandboxToolsOptions
+): Layer.Layer<WebSandboxToolsService> =>
+  Layer.succeed(WebSandboxToolsService, { tools: buildWebSandboxSessionTools(opts) })
+
 export interface WebCloudSandboxDriverDeps {
   readonly getCwd: () => string
   readonly getPinnedContext: () => string
@@ -150,209 +830,80 @@ export const makeWebCloudSandboxDriver = (
   deps: WebCloudSandboxDriverDeps
 ): PsionicSessionDriver => ({
   createSession: (ctx: CreateSessionDriverContext) =>
-    Effect.sync((): PsionicSessionInstance => {
+    Effect.gen(function* () {
       let title = ctx.request.title?.trim() || "OpenAgents Cloud Session"
       let model = ctx.request.model?.trim() || DEFAULT_NEON_MODEL_ID
       let permissionMode = ctx.request.permissionMode?.trim() || deps.defaultPermissionMode
       let reasoningEffort = ctx.request.reasoningEffort?.trim() || "medium"
       let activeCwd = ctx.cwd || deps.getCwd()
       const fileStateCache = new FileStateCache()
-      const sessionApprovedTools = new Set<string>()
-      const conversationMessages: Array<CloudChatMessage> = []
+      let sessionHistory: ReadonlyArray<EngineChatMessage> = []
       let todos: ReadonlyArray<TodoItem> = []
-      let subagentSeq = 0
       let seededRecallApplied = false
-      let liveTurnEmitter: ((event: WorkerEvent) => void) | null = null
+      let currentTurnZdr = false
+      let currentTurnNumber = 0
+      let liveTurnEmitterEffect: ((event: WorkerEvent) => Effect.Effect<void>) | null = null
+      let liveSyncEmitter: ((event: WorkerEvent) => void) | null = null
 
       const bgJobs = createSessionBackgroundJobManager({
         sessionId: ctx.sessionID,
         onJobEvent: (job) => {
-          liveTurnEmitter?.({ kind: "job", ...job })
+          liveSyncEmitter?.({ kind: "job", ...job })
         }
       })
       deps.registerJobEventForwarder((job) => {
-        liveTurnEmitter?.({ kind: "job", ...job })
+        liveSyncEmitter?.({ kind: "job", ...job })
       })
 
-      const isGatedPermissionMode = (): boolean => {
-        const lower = permissionMode.trim().toLowerCase()
-        return lower !== "bypass" && lower !== "auto" && lower !== "full-auto"
-      }
+      const sessionScope = yield* Scope.make()
 
-      const executeSubagentTurn = (subInput: {
-        readonly agent: string
-        readonly description: string
-        readonly prompt: string
-        readonly signal?: AbortSignal | undefined
-        readonly emitParentEvent: (ev: WorkerEvent) => Effect.Effect<void>
-      }): Effect.Effect<WorkspaceToolOutput> =>
-        Effect.gen(function* () {
-          subagentSeq += 1
-          const subId = `sub_${ctx.sessionID}_${subagentSeq}`
-          const startedAtMs = yield* Clock.currentTimeMillis
-          const isReadOnlySub = subInput.agent === "explore" || subInput.agent === "plan"
-          const subTools = createWorkspaceTools({
-            readOnly: isReadOnlySub,
-            confineWorkspace: deps.confineWorkspace,
-            ...(deps.loopbackProxy.hasAnyEndpoint
-              ? { envAllowlist: SANDBOX_LOOPBACK_ENV_ALLOWLIST }
-              : {})
-          })
-          const subWireTools = toWireToolDefinitions(subTools)
-          const subToolMap = new Map(subTools.map((t) => [t.name, t]))
-
-          yield* subInput.emitParentEvent({
-            kind: "subagent",
-            subagentId: subId,
-            agent: subInput.agent,
-            description: subInput.description,
-            directory: activeCwd,
-            status: "running",
-            toolCount: 0,
-            currentAction: "Thinking…",
-            startedAtMs
-          })
-
-          const subMessages: Array<CloudChatMessage> = [
-            {
-              role: "system",
-              content: `You are an isolated OpenAgents ${subInput.agent} subagent operating in ${activeCwd}. Complete the delegated task concisely.`
-            },
-            { role: "user", content: subInput.prompt }
-          ]
-
-          let subToolCount = 0
-          let finalSubReply = ""
-
-          for (let round = 0; round < 8; round += 1) {
-            if (subInput.signal?.aborted) {
-              const endMs = yield* Clock.currentTimeMillis
-              yield* subInput.emitParentEvent({
-                kind: "subagent",
-                subagentId: subId,
-                agent: subInput.agent,
-                description: subInput.description,
-                directory: activeCwd,
-                status: "stopped",
-                toolCount: subToolCount,
-                startedAtMs,
-                durationMs: Math.max(0, endMs - startedAtMs)
+      let engineRunnerRef: Context.Service.Shape<typeof SessionRunner> | null = null
+      const inferenceProvider = makeWebCloudInferenceProvider({
+        parentSessionId: ctx.sessionID,
+        getInferenceConfig: deps.getInferenceConfig,
+        getAuthHeader: deps.getAuthHeader,
+        getBillingTeamId: deps.getBillingTeamId,
+        requireAuth: deps.requireAuth,
+        vertexTokenManager: deps.vertexTokenManager,
+        httpClient: deps.httpClient,
+        retryOptions: deps.retryOptions,
+        getTurnZdr: () => currentTurnZdr,
+        emitParentWorkerEvent: (ev) =>
+          liveTurnEmitterEffect ? liveTurnEmitterEffect(ev) : Effect.void,
+        recordParentTelemetry: (roundInfo) =>
+          engineRunnerRef
+            ? engineRunnerRef.recordRoundTelemetry({
+                sessionId: ctx.sessionID,
+                turnNumber: currentTurnNumber,
+                round: 1,
+                model: roundInfo.wireModel,
+                provider: deps.getInferenceConfig().mode,
+                inputTokens: roundInfo.inputTokens,
+                outputTokens: roundInfo.outputTokens,
+                cachedInputTokens: roundInfo.cachedInputTokens
               })
-              return { content: "Subagent aborted.", preview: "stopped", ok: false }
-            }
+            : Effect.void
+      })
 
-            let roundDone: Extract<CloudRoundStreamEvent, { readonly _tag: "RoundDone" }> | undefined
-            const roundExit = yield* streamCloudInferenceRound({
-              sessionId: subId,
-              turnId: `${subId}_r${round + 1}`,
-              rawModel: model,
-              messages: subMessages,
-              tools: subWireTools,
-              signal: subInput.signal,
-              getInferenceConfig: deps.getInferenceConfig,
-              getAuthHeader: deps.getAuthHeader,
-              getBillingTeamId: deps.getBillingTeamId,
-              requireAuth: deps.requireAuth,
-              vertexTokenManager: deps.vertexTokenManager,
-              httpClient: deps.httpClient,
-              retryOptions: deps.retryOptions
-            }).pipe(
-              Stream.runForEach((ev) =>
-                Effect.sync(() => {
-                  if (ev._tag === "RoundDone") roundDone = ev
-                })
-              ),
-              Effect.exit
-            )
+      const engineCtx = yield* Layer.buildWithScope(
+        compilePsionicEngineLayer({
+          sessionId: ctx.sessionID,
+          inferenceProvider
+        }),
+        sessionScope
+      ).pipe(withoutParentSpan)
 
-            if (Exit.isFailure(roundExit) || !roundDone) {
-              const sq = Exit.isFailure(roundExit) ? Cause.squash(roundExit.cause) : undefined
-              const errMsg = sq instanceof Error ? sq.message : "Subagent stream failed"
-              const endMs = yield* Clock.currentTimeMillis
-              yield* subInput.emitParentEvent({
-                kind: "subagent",
-                subagentId: subId,
-                agent: subInput.agent,
-                description: subInput.description,
-                directory: activeCwd,
-                status: "failed",
-                toolCount: subToolCount,
-                errorText: errMsg,
-                startedAtMs,
-                durationMs: Math.max(0, endMs - startedAtMs)
-              })
-              return { content: `Subagent failed: ${errMsg}`, preview: "failed", ok: false }
-            }
+      const turnLoop = Context.get(engineCtx, TurnLoopService)
+      const subagents = Context.get(engineCtx, SubagentService)
+      const snapshots = Context.get(engineCtx, TurnSnapshotsService)
+      const permissions = Context.get(engineCtx, PermissionService)
+      const contextBuilder = Context.get(engineCtx, TurnContextBuilder)
+      const engineRunner = Context.get(engineCtx, SessionRunner)
+      engineRunnerRef = engineRunner
+      permissions.setMode(mapWebPermissionModeToEngine(permissionMode))
+      permissions.addRule({ toolName: "todowrite", behavior: "allow", source: "policy" })
 
-            if (roundDone.text.length > 0) {
-              finalSubReply = roundDone.text
-            }
-            if (roundDone.toolCalls.length === 0) break
-
-            subMessages.push({
-              role: "assistant",
-              content: roundDone.text.length > 0 ? roundDone.text : null,
-              tool_calls: roundDone.toolCalls.map((tc) => ({
-                id: tc.id,
-                type: "function" as const,
-                function: { name: tc.name, arguments: tc.arguments }
-              }))
-            })
-
-            for (const tc of roundDone.toolCalls) {
-              subToolCount += 1
-              const target = subToolMap.get(tc.name)
-              const summary = target ? target.summarizeArgs(tc.arguments) : tc.name
-              yield* subInput.emitParentEvent({
-                kind: "subagent",
-                subagentId: subId,
-                agent: subInput.agent,
-                description: subInput.description,
-                directory: activeCwd,
-                status: "running",
-                toolCount: subToolCount,
-                currentAction: summary,
-                startedAtMs
-              })
-              const out = target
-                ? yield* target.executeRaw(tc.arguments, {
-                    cwd: activeCwd,
-                    sessionId: subId,
-                    agentId: subInput.agent,
-                    confineWorkspace: deps.confineWorkspace,
-                    signal: subInput.signal
-                  })
-                : { content: `Unknown tool '${tc.name}'`, preview: "unknown tool", ok: false }
-              subMessages.push({
-                role: "tool",
-                tool_call_id: tc.id,
-                name: tc.name,
-                content: out.content
-              })
-            }
-          }
-
-          const endMs = yield* Clock.currentTimeMillis
-          yield* subInput.emitParentEvent({
-            kind: "subagent",
-            subagentId: subId,
-            agent: subInput.agent,
-            description: subInput.description,
-            directory: activeCwd,
-            status: "completed",
-            toolCount: subToolCount,
-            output: finalSubReply,
-            startedAtMs,
-            durationMs: Math.max(0, endMs - startedAtMs)
-          })
-          return {
-            content: finalSubReply || "Subagent finished with no output.",
-            preview: `${subInput.agent}: completed (${subToolCount} tools)`,
-            ok: true
-          }
-        })
-
-      return {
+      const instance: PsionicSessionInstance = {
         getTitle: () => title,
         setTitle: (next) => {
           title = next
@@ -369,6 +920,7 @@ export const makeWebCloudSandboxDriver = (
         getPermissionMode: () => permissionMode,
         setPermissionMode: (next) => {
           permissionMode = next
+          permissions.setMode(mapWebPermissionModeToEngine(permissionMode))
         },
         getReasoningEffort: () => reasoningEffort,
         setReasoningEffort: (next) => {
@@ -376,8 +928,9 @@ export const makeWebCloudSandboxDriver = (
         },
         getContextWindowTokens: () => DEFAULT_CLOUD_CONTEXT_LIMIT_TOKENS,
         dispose: () =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
             bgJobs.stopAll()
+            yield* Scope.close(sessionScope, Exit.void).pipe(Effect.ignore)
           }),
         rewind: (req) =>
           Effect.gen(function* () {
@@ -388,15 +941,30 @@ export const makeWebCloudSandboxDriver = (
                 message: "turns must be >= 1"
               })
             }
-            let removedUsers = 0
-            while (conversationMessages.length > 0 && removedUsers < turnsToRewind) {
-              const popped = conversationMessages.pop()
-              if (popped?.role === "user") removedUsers += 1
+            const availableSnapshots = snapshots.count()
+            if (availableSnapshots === 0) {
+              return {
+                ok: true,
+                rewoundTurns: 0,
+                message: "Rewound 0 turn(s)"
+              }
+            }
+            const effectiveSteps = Math.min(turnsToRewind, availableSnapshots)
+            const res = snapshots.rewind({
+              selector: { kind: "steps", steps: effectiveSteps },
+              mode: "both",
+              fileStateCache,
+              cwd: activeCwd
+            })
+            if (res.targetHistorySnapshot !== undefined) {
+              sessionHistory = res.targetHistorySnapshot
+            } else if (res.targetHistoryLength !== undefined) {
+              sessionHistory = sessionHistory.slice(0, res.targetHistoryLength)
             }
             return {
-              ok: true,
-              rewoundTurns: removedUsers,
-              message: `Rewound ${removedUsers} turn(s)`
+              ok: res.ok,
+              rewoundTurns: res.rewoundTurns,
+              message: res.message
             }
           }),
         runTurn: (turnCtx: SessionDriverTurnContext) =>
@@ -406,93 +974,83 @@ export const makeWebCloudSandboxDriver = (
               if (typeof turnMeta["cwd"] === "string" && turnMeta["cwd"].trim().length > 0) {
                 activeCwd = turnMeta["cwd"].trim()
               }
-              const turnZdr = turnMeta["zdr"] === true
-              const emitWorker = (ev: WorkerEvent): Effect.Effect<void> => turnCtx.emitTurnEvent(ev)
+              currentTurnZdr = turnMeta["zdr"] === true
+              currentTurnNumber = turnCtx.turnNumber
+              permissions.setMode(mapWebPermissionModeToEngine(permissionMode))
 
-              const inferenceProvider: InferenceProviderRegistryShape = {
-                streamRaw: (streamReq: EngineInferenceStreamRequest) =>
-                  streamCloudInferenceRound({
-                    sessionId: streamReq.sessionId,
-                    turnId: streamReq.turnId,
-                    rawModel: streamReq.model,
-                    zdr: turnZdr,
-                    messages: streamReq.messages as ReadonlyArray<CloudChatMessage>,
-                    tools: (streamReq.tools ?? []) as ReadonlyArray<ToolWireDefinition>,
-                    signal: streamReq.signal,
-                    getInferenceConfig: deps.getInferenceConfig,
-                    getAuthHeader: deps.getAuthHeader,
-                    getBillingTeamId: deps.getBillingTeamId,
-                    requireAuth: deps.requireAuth,
-                    vertexTokenManager: deps.vertexTokenManager,
-                    httpClient: deps.httpClient,
-                    retryOptions: deps.retryOptions
-                  }),
-                prewarmPrefix: () => Effect.void,
-                abortPrewarm: () => Effect.void
+              const emitWorker = (ev: WorkerEvent): Effect.Effect<void> => turnCtx.emitTurnEvent(ev)
+              liveTurnEmitterEffect = emitWorker
+              liveSyncEmitter = (ev) => {
+                engineRunner.forkBackgroundSync("webCloudSandbox.bgJob.emit", emitWorker(ev))
+              }
+              yield* Effect.addFinalizer(() =>
+                Effect.sync(() => {
+                  liveTurnEmitterEffect = null
+                  liveSyncEmitter = null
+                })
+              )
+
+              let toolTicket = 0
+              const emittedAskKeys = new Set<string>()
+              const ensureAskEmitted = (
+                callKey: string,
+                command: string
+              ): Effect.Effect<void> => {
+                if (emittedAskKeys.has(callKey)) return Effect.void
+                emittedAskKeys.add(callKey)
+                toolTicket += 1
+                return emitWorker({ kind: "ask", ticket: toolTicket, command })
               }
 
-              const engineCtx = yield* Layer.build(
-                compilePsionicEngineLayer({
+              const tools = contextBuilder.sortToolsByName(
+                buildWebSandboxSessionTools({
                   sessionId: ctx.sessionID,
-                  inferenceProvider
-                })
-              ).pipe(withoutParentSpan)
-              const contextBuilder = Context.get(engineCtx, TurnContextBuilder)
-              const toolPipeline = Context.get(engineCtx, ToolPipeline)
-              const providers = Context.get(engineCtx, InferenceProviderRegistry)
-              const engineRunner = Context.get(engineCtx, SessionRunner)
-
-              const baseTools = createWorkspaceTools({
-                confineWorkspace: deps.confineWorkspace,
-                ...(deps.loopbackProxy.hasAnyEndpoint
-                  ? { envAllowlist: SANDBOX_LOOPBACK_ENV_ALLOWLIST }
-                  : {})
-              })
-              const extraTools = buildSessionExtraTools({
-                getTodos: () => todos,
-                setTodos: (next) =>
-                  Effect.gen(function* () {
-                    todos = next
-                    yield* emitWorker({ kind: "todos", todos })
-                  }),
-                bgJobs,
-                loopbackProxy: deps.loopbackProxy,
-                runSubagent: (subReq) =>
-                  executeSubagentTurn({
-                    ...subReq,
-                    emitParentEvent: emitWorker
-                  }),
-                askQuestion: (qReq) =>
-                  Effect.gen(function* () {
-                    const settlement = yield* turnCtx.requestApproval({
-                      toolName: "question",
-                      summary: `${qReq.title}\n${qReq.options.join("\n")}`,
-                      rawArgs: qReq.rawArgs,
-                      reason: qReq.question,
-                      kind: "question"
-                    })
-                    if (settlement.decision === "deny") {
-                      return {
-                        content: settlement.feedback || "User declined question.",
-                        preview: "declined",
-                        ok: false
+                  getActiveCwd: () => activeCwd,
+                  setActiveCwd: (next) => {
+                    activeCwd = next
+                  },
+                  getModel: () => model,
+                  getBaseUrl: () => deps.getInferenceConfig().apiOrigin,
+                  confineWorkspace: deps.confineWorkspace,
+                  loopbackProxy: deps.loopbackProxy,
+                  bgJobs,
+                  getTodos: () => todos,
+                  setTodos: (next) =>
+                    Effect.gen(function* () {
+                      todos = next
+                      yield* emitWorker({ kind: "todos", todos })
+                    }),
+                  subagents,
+                  emitWorkerEvent: emitWorker,
+                  ensureAskEmitted,
+                  requestQuestionApproval: (qReq) =>
+                    Effect.gen(function* () {
+                      const settlement = yield* turnCtx.requestApproval({
+                        toolName: "question",
+                        summary: `${qReq.title}\n${qReq.options.join("\n")}`,
+                        rawArgs: qReq.rawArgs,
+                        reason: qReq.question,
+                        kind: "question"
+                      })
+                      if (settlement.decision === "deny") {
+                        return {
+                          content: settlement.feedback || "User declined question.",
+                          preview: "declined",
+                          ok: false
+                        }
                       }
-                    }
-                    const chosen =
-                      typeof settlement.answers?.["option"] === "string"
-                        ? settlement.answers["option"]
-                        : settlement.feedback || qReq.options[0] || "Confirmed"
-                    return {
-                      content: JSON.stringify({ answer: chosen }),
-                      preview: chosen,
-                      ok: true
-                    }
-                  })
-              })
-
-              const sortedTools = contextBuilder.sortToolsByName([...baseTools, ...extraTools])
-              const wireTools = toWireToolDefinitions(sortedTools)
-              const toolMap = new Map(sortedTools.map((t) => [t.name, t]))
+                      const chosen =
+                        typeof settlement.answers?.["option"] === "string"
+                          ? settlement.answers["option"]
+                          : settlement.feedback || qReq.options[0] || "Confirmed"
+                      return {
+                        content: JSON.stringify({ answer: chosen }),
+                        preview: chosen,
+                        ok: true
+                      }
+                    })
+                })
+              )
 
               const prepared = yield* contextBuilder.prepareTurnContext({
                 sessionId: ctx.sessionID,
@@ -517,412 +1075,108 @@ export const makeWebCloudSandboxDriver = (
 
               if (!seededRecallApplied) {
                 seededRecallApplied = true
+                const seeded: Array<EngineChatMessage> = [...sessionHistory]
                 for (const pair of deps.consumeSeededRecall(ctx.sessionID)) {
                   if (pair.task.trim().length > 0) {
-                    conversationMessages.push({ role: "user", content: pair.task })
+                    seeded.push({ role: "user", content: pair.task, compactionImmune: true })
                   }
                   if (pair.reply.trim().length > 0) {
-                    conversationMessages.push({ role: "assistant", content: pair.reply })
+                    seeded.push({ role: "assistant", content: pair.reply, compactionImmune: true })
                   }
                 }
+                sessionHistory = seeded
               }
 
               const rawImages = Array.isArray(turnCtx.images) ? turnCtx.images : []
-              const imageParts: Array<{
-                readonly type: "image_url"
-                readonly image_url: { readonly url: string }
-              }> = []
+              const engineImages: Array<EngineImageAttachment> = []
               for (const img of rawImages) {
                 if (typeof img === "object" && img !== null) {
                   const rec = img as Record<string, unknown>
                   const mime = typeof rec["mimeType"] === "string" ? rec["mimeType"] : ""
                   const data = typeof rec["data"] === "string" ? rec["data"] : ""
-                  if (mime.length > 0 && data.length > 0) {
-                    const url = data.startsWith("data:") ? data : `data:${mime};base64,${data}`
-                    imageParts.push({ type: "image_url", image_url: { url } })
+                  if (
+                    (mime === "image/png" ||
+                      mime === "image/jpeg" ||
+                      mime === "image/gif" ||
+                      mime === "image/webp") &&
+                    data.length > 0
+                  ) {
+                    engineImages.push({ mediaType: mime, base64Data: data })
                   }
                 }
               }
 
-              conversationMessages.push({
-                role: "user",
-                content:
-                  imageParts.length > 0
-                    ? [{ type: "text", text: turnCtx.prompt }, ...imageParts]
-                    : turnCtx.prompt
+              const requestApproval = (
+                req: EngineApprovalRequest
+              ): Effect.Effect<EngineApprovalDecision> =>
+                Effect.gen(function* () {
+                  const decodedArgs = decodeJsonRecordOption(req.rawArgs.trim() || "{}")
+                  const argObj = Option.isSome(decodedArgs) ? decodedArgs.value : {}
+                  const askCmd =
+                    req.toolName === "bash" ? String(argObj["command"] ?? req.summary) : req.summary
+                  yield* ensureAskEmitted(`${req.toolName}:${req.rawArgs}`, askCmd)
+
+                  const settlement = yield* turnCtx.requestApproval({
+                    toolName: req.toolName,
+                    summary: req.summary,
+                    rawArgs: req.rawArgs,
+                    ...(req.reason !== undefined ? { reason: req.reason } : {}),
+                    kind: req.kind ?? "permission"
+                  })
+                  if (settlement.decision === "allow-session") {
+                    return {
+                      kind: "allow-session" as const,
+                      ...(settlement.feedback ? { feedback: settlement.feedback } : {})
+                    }
+                  }
+                  if (settlement.decision === "allow") {
+                    return {
+                      kind: "allow" as const,
+                      ...(settlement.feedback ? { feedback: settlement.feedback } : {})
+                    }
+                  }
+                  return {
+                    kind: "deny" as const,
+                    feedback:
+                      settlement.feedback ||
+                      `Permission denied by user for ${req.toolName} (${req.summary}).`
+                  }
+                })
+
+              const turnResult = yield* turnLoop.runTurn({
+                sessionId: ctx.sessionID,
+                turnNumber: turnCtx.turnNumber,
+                userPrompt: turnCtx.prompt,
+                ...(engineImages.length > 0 ? { images: engineImages } : {}),
+                cwd: activeCwd,
+                confineWorkspace: deps.confineWorkspace,
+                baseUrl: deps.getInferenceConfig().apiOrigin,
+                model,
+                provider: deps.getInferenceConfig().mode,
+                systemPrompt: prepared.systemPrompt,
+                reasoningEffort,
+                contextWindowTokens: DEFAULT_CLOUD_CONTEXT_LIMIT_TOKENS,
+                maxRounds: MAX_TOOL_ROUNDS_PER_TURN,
+                history: sessionHistory,
+                onHistoryCommitted: (next) => {
+                  sessionHistory = next
+                },
+                tools,
+                fileStateCache,
+                requestApproval,
+                signal: turnCtx.signal,
+                acquireSlot: false
               })
 
-              liveTurnEmitter = (ev) => {
-                engineRunner.forkBackgroundSync("webCloudSandbox.bgJob.emit", emitWorker(ev))
-              }
-              yield* Effect.addFinalizer(() =>
-                Effect.sync(() => {
-                  liveTurnEmitter = null
-                })
-              )
-
-              const systemTokens = estimateTextTokens(prepared.systemPrompt.length)
-              const toolTokens = estimateTextTokens(JSON.stringify(wireTools).length)
-              let turnInputTokens = 0
-              let turnOutputTokens = 0
-              let finalReplyText = ""
-
-              for (let round = 0; round < MAX_TOOL_ROUNDS_PER_TURN; round += 1) {
-                if (turnCtx.signal.aborted) break
-
-                const requestMessages: Array<CloudChatMessage> = [
-                  { role: "system", content: prepared.systemPrompt },
-                  ...conversationMessages
-                ]
-                const historyTokens = estimateTextTokens(JSON.stringify(conversationMessages).length)
-                const contextSnapshot: WorkerContextUsage = {
-                  usedTokens: systemTokens + toolTokens + historyTokens,
-                  limitTokens: DEFAULT_CLOUD_CONTEXT_LIMIT_TOKENS,
-                  systemTokens,
-                  toolTokens,
-                  historyTokens
-                }
-                yield* emitWorker({ kind: "context_usage", ...contextSnapshot })
-
-                let roundDone:
-                  | Extract<CloudRoundStreamEvent, { readonly _tag: "RoundDone" }>
-                  | undefined
-                for (let streamAttempt = 0; ; streamAttempt += 1) {
-                  let attemptDone:
-                    | Extract<CloudRoundStreamEvent, { readonly _tag: "RoundDone" }>
-                    | undefined
-                  const streamExit = yield* providers
-                    .streamRaw({
-                      sessionId: ctx.sessionID,
-                      turnId: `turn_${turnCtx.turnNumber}_r${round + 1}`,
-                      baseUrl: deps.getInferenceConfig().apiOrigin,
-                      model,
-                      messages: requestMessages,
-                      tools: wireTools,
-                      signal: turnCtx.signal
-                    })
-                    .pipe(
-                      Stream.runForEach((rawEv) => {
-                        const ev = rawEv as CloudRoundStreamEvent
-                        switch (ev._tag) {
-                          case "Phase":
-                            return emitWorker({
-                              kind: "phase",
-                              phase: ev.phase,
-                              label: ev.label,
-                              ...(ev.detail !== undefined ? { detail: ev.detail } : {})
-                            })
-                          case "ThoughtDelta":
-                            return emitWorker({ kind: "thought", text: ev.text })
-                          case "TextDelta":
-                            return emitWorker({ kind: "reply", text: ev.text })
-                          case "ToolCallDraft":
-                            return Effect.void
-                          case "RoundDone":
-                            attemptDone = ev
-                            return Effect.void
-                        }
-                      }),
-                      Effect.exit
-                    )
-                  if (Exit.isSuccess(streamExit)) {
-                    roundDone = attemptDone
-                    break
-                  }
-                  const sq = Cause.squash(streamExit.cause)
-                  const sqMsg = sq instanceof Error ? sq.message : String(sq)
-                  if (
-                    !turnCtx.signal.aborted &&
-                    streamAttempt < 2 &&
-                    isTruncatedStreamError(sqMsg)
-                  ) {
-                    const lastReqMsg = requestMessages[requestMessages.length - 1]
-                    const existingJson = JSON.stringify(lastReqMsg ?? "")
-                    if (!existingJson.includes("[Stream Truncation Recovery]")) {
-                      requestMessages.push({
-                        role: "user",
-                        content: formatStreamTruncationRecoveryReminder()
-                      })
-                    }
-                    continue
-                  }
-                  return yield* Effect.failCause(streamExit.cause)
-                }
-
-                if (!roundDone) break
-
-                const rInput =
-                  roundDone.inputTokens > 0
-                    ? roundDone.inputTokens
-                    : systemTokens + toolTokens + historyTokens
-                const rOutput = roundDone.outputTokens
-                turnInputTokens += rInput
-                turnOutputTokens += rOutput
-                const roundRoute = normalizeCloudModelRoute(model, { zdr: turnZdr })
-                const costUsdMicros = computeInferenceCostMicros({
-                  model: roundRoute.wireModel,
-                  inputTokens: rInput,
-                  outputTokens: rOutput + roundDone.reasoningTokens,
-                  cachedInputTokens: roundDone.cacheReadTokens
-                })
-                yield* emitWorker({
-                  kind: "stats",
-                  ttftMs: roundDone.ttftMs,
-                  decodeMs: roundDone.decodeMs,
-                  outputTokens: rOutput,
-                  inputTokens: rInput,
-                  ...(roundDone.cacheReadTokens > 0
-                    ? { cacheReadTokens: roundDone.cacheReadTokens }
-                    : {}),
-                  ...(roundDone.cacheWriteTokens > 0
-                    ? { cacheWriteTokens: roundDone.cacheWriteTokens }
-                    : {}),
-                  ...(roundDone.reasoningTokens > 0
-                    ? { reasoningTokens: roundDone.reasoningTokens }
-                    : {}),
-                  ...(costUsdMicros > 0 ? { costUsdMicros } : {})
-                })
-                yield* emitWorker({
-                  kind: "context_usage",
-                  usedTokens: rInput + rOutput,
-                  limitTokens: DEFAULT_CLOUD_CONTEXT_LIMIT_TOKENS,
-                  systemTokens,
-                  toolTokens,
-                  historyTokens,
-                  ...(roundDone.cacheReadTokens > 0
-                    ? { cachedTokens: roundDone.cacheReadTokens }
-                    : {})
-                })
-                yield* engineRunner.recordRoundTelemetry({
-                  sessionId: ctx.sessionID,
-                  turnNumber: turnCtx.turnNumber,
-                  round: round + 1,
-                  model: roundRoute.wireModel,
-                  provider: deps.getInferenceConfig().mode,
-                  inputTokens: rInput,
-                  outputTokens: rOutput,
-                  cachedInputTokens: roundDone.cacheReadTokens
-                })
-
-                if (roundDone.text.length > 0) {
-                  finalReplyText = roundDone.text
-                }
-                if (roundDone.toolCalls.length === 0) {
-                  conversationMessages.push({
-                    role: "assistant",
-                    content: roundDone.text,
-                    ...(roundDone.reasoning.length > 0
-                      ? { reasoning_content: roundDone.reasoning }
-                      : {})
-                  })
-                  break
-                }
-
-                conversationMessages.push({
-                  role: "assistant",
-                  content: roundDone.text.length > 0 ? roundDone.text : null,
-                  ...(roundDone.reasoning.length > 0
-                    ? { reasoning_content: roundDone.reasoning }
-                    : {}),
-                  tool_calls: roundDone.toolCalls.map((tc) => ({
-                    id: tc.id,
-                    type: "function" as const,
-                    function: { name: tc.name, arguments: tc.arguments }
-                  }))
-                })
-
-                let toolTicket = 0
-                for (const tc of roundDone.toolCalls) {
-                  if (turnCtx.signal.aborted) break
-                  toolTicket += 1
-                  const repaired = yield* toolPipeline.repairCallArguments({
-                    calledName: tc.name,
-                    rawArgs: tc.arguments,
-                    toolMap
-                  })
-                  const resolvedTool = repaired.resolvedTool
-                  const effectiveArgs = repaired.effectiveRawArgs
-                  if (!resolvedTool) {
-                    conversationMessages.push({
-                      role: "tool",
-                      tool_call_id: tc.id,
-                      name: tc.name,
-                      content: `Unknown tool '${tc.name}'.`
-                    })
-                    continue
-                  }
-
-                  const summary = resolvedTool.summarizeArgs(effectiveArgs) || resolvedTool.name
-                  const decodedArgs = decodeJsonRecordOption(effectiveArgs.trim() || "{}")
-                  const argObj = Option.isSome(decodedArgs) ? decodedArgs.value : {}
-
-                  const requiresGate =
-                    isGatedPermissionMode() &&
-                    resolvedTool.name !== "question" &&
-                    !sessionApprovedTools.has(resolvedTool.name) &&
-                    (resolvedTool.name === "bash"
-                      ? !isReadOnlyShellCommand(String(argObj["command"] ?? ""))
-                      : !resolvedTool.readOnly)
-
-                  let beforeDiffContent: string | null = null
-                  let targetDiffRelPath = ""
-                  let targetDiffAbsPath = ""
-                  if (resolvedTool.name === "write" || resolvedTool.name === "edit") {
-                    const rawFilePath =
-                      typeof argObj["filePath"] === "string"
-                        ? argObj["filePath"]
-                        : typeof argObj["path"] === "string"
-                          ? argObj["path"]
-                          : ""
-                    if (rawFilePath.trim().length > 0) {
-                      targetDiffAbsPath = path.resolve(activeCwd, rawFilePath.trim())
-                      targetDiffRelPath = path
-                        .relative(activeCwd, targetDiffAbsPath)
-                        .replaceAll(path.sep, "/")
-                      beforeDiffContent = yield* Effect.promise(() =>
-                        readUtf8SnapshotIfSmall(targetDiffAbsPath)
-                      )
-                    }
-                  }
-
-                  yield* emitWorker({
-                    kind: "ask",
-                    ticket: toolTicket,
-                    command:
-                      resolvedTool.name === "bash"
-                        ? String(argObj["command"] ?? summary)
-                        : summary
-                  })
-
-                  const stageOutcome = yield* toolPipeline.runStages({
-                    sessionId: ctx.sessionID,
-                    turnId: `turn_${turnCtx.turnNumber}`,
-                    toolCallId: tc.id,
-                    toolName: tc.name,
-                    effectiveToolName: resolvedTool.name,
-                    authorize: () =>
-                      Effect.gen(function* () {
-                        if (!requiresGate) {
-                          return { allowed: true as const, auth: { approved: true } }
-                        }
-                        const settlement = yield* turnCtx.requestApproval({
-                          toolName: resolvedTool.name,
-                          summary,
-                          rawArgs: effectiveArgs,
-                          kind: "permission"
-                        })
-                        if (settlement.decision === "allow-session") {
-                          sessionApprovedTools.add(resolvedTool.name)
-                        }
-                        if (
-                          settlement.decision === "allow" ||
-                          settlement.decision === "allow-session"
-                        ) {
-                          return { allowed: true as const, auth: { approved: true } }
-                        }
-                        const deniedOutput: WorkspaceToolOutput = {
-                          content:
-                            settlement.feedback ||
-                            `Permission denied by user for ${resolvedTool.name} (${summary}).`,
-                          preview: "permission denied",
-                          ok: false
-                        }
-                        return { allowed: false as const, deniedOutcome: deniedOutput }
-                      }),
-                    execute: () =>
-                      resolvedTool.executeRaw(effectiveArgs, {
-                        cwd: activeCwd,
-                        sessionId: ctx.sessionID,
-                        agentId: "main",
-                        model,
-                        confineWorkspace: deps.confineWorkspace,
-                        fileStateCache,
-                        signal: turnCtx.signal,
-                        backgroundBash: bgJobs.launchBackgroundBash,
-                        onBashCwdChange: (nextCwd) => {
-                          activeCwd = nextCwd
-                        }
-                      }),
-                    postProcess: (_auth, execRes) =>
-                      Effect.gen(function* () {
-                        if (resolvedTool.name === "read") {
-                          const rawReadPath =
-                            typeof argObj["filePath"] === "string"
-                              ? argObj["filePath"]
-                              : typeof argObj["path"] === "string"
-                                ? argObj["path"]
-                                : summary
-                          yield* emitWorker({
-                            kind: "view",
-                            path: rawReadPath,
-                            found: execRes.ok
-                          })
-                        } else if (
-                          resolvedTool.name !== "todowrite" &&
-                          resolvedTool.name !== "question" &&
-                          resolvedTool.name !== "task"
-                        ) {
-                          const parsedBash =
-                            resolvedTool.name === "bash"
-                              ? parseBashExitAndTimeout(
-                                  execRes.content,
-                                  execRes.preview,
-                                  execRes.ok
-                                )
-                              : { exit: execRes.ok ? 0 : 1, timedOut: false }
-                          yield* emitWorker({
-                            kind: "command",
-                            command:
-                              resolvedTool.name === "bash"
-                                ? String(argObj["command"] ?? summary)
-                                : summary,
-                            exit: parsedBash.exit,
-                            timedOut: parsedBash.timedOut,
-                            output: execRes.content
-                          })
-                        }
-
-                        if (
-                          execRes.ok &&
-                          (resolvedTool.name === "write" || resolvedTool.name === "edit") &&
-                          targetDiffAbsPath.length > 0
-                        ) {
-                          const afterContent = yield* Effect.promise(() =>
-                            readUtf8SnapshotIfSmall(targetDiffAbsPath)
-                          )
-                          if (afterContent !== null && afterContent !== beforeDiffContent) {
-                            const diff = computeStructuredFileDiff({
-                              filePath: targetDiffRelPath || targetDiffAbsPath,
-                              toolName: resolvedTool.name,
-                              beforeText: beforeDiffContent,
-                              afterText: afterContent
-                            })
-                            yield* emitWorker({ kind: "diff", ...diff })
-                          }
-                        }
-                        return execRes
-                      })
-                  })
-
-                  conversationMessages.push({
-                    role: "tool",
-                    tool_call_id: tc.id,
-                    name: resolvedTool.name,
-                    content: stageOutcome.content
-                  })
-                }
-              }
-
               return {
-                text: finalReplyText,
-                usage: {
-                  inputTokens: turnInputTokens,
-                  outputTokens: turnOutputTokens
-                }
+                text: turnResult.text,
+                usage: turnResult.usage
               }
             })
-          )
+          ),
+        raw: engineCtx
       }
+      return instance
     })
 })
 

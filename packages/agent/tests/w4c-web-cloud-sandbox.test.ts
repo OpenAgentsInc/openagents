@@ -957,4 +957,124 @@ describe("WebCloudSandboxLayer & zero-TCP ServerFetch host (#14811)", () => {
       await fsp.rm(ws, { recursive: true, force: true })
     }
   })
+
+  it("rewinds both disk files and conversation history via TurnSnapshotsService (#14899 Slice 5)", async () => {
+    const ws = await makeTempWorkspace()
+    try {
+      await fsp.writeFile(path.join(ws, "tracked.txt"), "before-turn\n", "utf8")
+      const inferenceUrl = "https://cloud.example/api/v1/inference"
+      let postRewindMessagesCount = 0
+
+      const sim = SimulationNetwork.makeSync([
+        makeSequencedSseRoute(inferenceUrl, [
+          // Turn 1 round 1: read tracked.txt (satisfies FileStateCache read-before-write), then overwrite tracked.txt + create ephemeral.txt
+          () => ({
+            body: buildOpenAiSseBody("google/gemini-4-neon", [
+              {
+                toolCalls: [
+                  {
+                    index: 0,
+                    id: "call_r0",
+                    name: "read",
+                    argumentsDelta: JSON.stringify({ filePath: "tracked.txt" })
+                  },
+                  {
+                    index: 1,
+                    id: "call_w1",
+                    name: "write",
+                    argumentsDelta: JSON.stringify({
+                      filePath: "tracked.txt",
+                      content: "mutated-in-turn-1\n"
+                    })
+                  },
+                  {
+                    index: 2,
+                    id: "call_w2",
+                    name: "write",
+                    argumentsDelta: JSON.stringify({
+                      filePath: "ephemeral.txt",
+                      content: "created-in-turn-1\n"
+                    })
+                  }
+                ],
+                finishReason: "tool_calls",
+                usage: { prompt_tokens: 80, completion_tokens: 20 }
+              }
+            ])
+          }),
+          // Turn 1 round 2: finish
+          () => ({
+            body: buildOpenAiSseBody("google/gemini-4-neon", [
+              {
+                content: "Mutated tracked.txt and created ephemeral.txt.",
+                finishReason: "stop",
+                usage: { prompt_tokens: 120, completion_tokens: 10 }
+              }
+            ])
+          }),
+          // Turn 2 after rewind(1): conversation history should have only system + new user prompt
+          (body) => {
+            const msgs = (body["messages"] as Array<unknown>) ?? []
+            postRewindMessagesCount = msgs.length
+            return {
+              body: buildOpenAiSseBody("google/gemini-4-neon", [
+                {
+                  content: "Fresh turn after rewind.",
+                  finishReason: "stop",
+                  usage: { prompt_tokens: 70, completion_tokens: 8 }
+                }
+              ])
+            }
+          }
+        ])
+      ])
+
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const host = yield* createWebCloudSandboxHost({
+              cwd: ws,
+              inferenceUrl,
+              initialAuthHeader: "Bearer oa-rewind-test",
+              defaultPermissionMode: "bypass",
+              httpClient: sim.client
+            })
+
+            yield* host.sendPrompt({
+              prompt: "Mutate tracked.txt and create ephemeral.txt",
+              sessionId: "sess_rewind_1"
+            })
+            const midTracked = yield* Effect.promise(() =>
+              fsp.readFile(path.join(ws, "tracked.txt"), "utf8")
+            )
+            expect(midTracked).toBe("mutated-in-turn-1\n")
+
+            const rewound = yield* host.client.rewind("sess_rewind_1", { turns: 1 })
+            expect(rewound.ok).toBe(true)
+            expect(rewound.rewoundTurns).toBe(1)
+
+            const restoredTracked = yield* Effect.promise(() =>
+              fsp.readFile(path.join(ws, "tracked.txt"), "utf8")
+            )
+            expect(restoredTracked).toBe("before-turn\n")
+            const ephemeralExists = yield* Effect.promise(() =>
+              fsp
+                .stat(path.join(ws, "ephemeral.txt"))
+                .then(() => true)
+                .catch(() => false)
+            )
+            expect(ephemeralExists).toBe(false)
+
+            yield* host.sendPrompt({
+              prompt: "Run fresh turn after rewind",
+              sessionId: "sess_rewind_1"
+            })
+            expect(postRewindMessagesCount).toBe(2)
+          })
+        )
+      )
+    } finally {
+      await fsp.rm(ws, { recursive: true, force: true })
+    }
+  })
 })
