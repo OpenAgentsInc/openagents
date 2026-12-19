@@ -86,6 +86,16 @@ export const PermissionDecision = Schema.Struct({
 })
 export type PermissionDecision = typeof PermissionDecision.Type
 
+export type TrustedSkillSource = "global" | "admin" | "bundled"
+
+export interface TrustedSkillProvenance {
+  readonly name: string
+  readonly skillPath: string
+  readonly canonicalDir: string
+  readonly source: TrustedSkillSource
+  readonly verifiedAt: number
+}
+
 export interface PermissionRequest {
   readonly toolName: string
   readonly isReadOnly: boolean
@@ -102,6 +112,10 @@ export interface PermissionRequest {
   readonly additionalDirs?: ReadonlyArray<string> | undefined
   /** When true, enforces strict confinement of read/search paths inside `cwd` + `additionalDirs`. */
   readonly confineWorkspace?: boolean | undefined
+  /** Optional host-verified trusted skills (`global` / `admin` / `bundled`) active in the session. */
+  readonly trustedSkills?: ReadonlyArray<TrustedSkillProvenance> | undefined
+  /** Optional host-verified trusted skill provenance attributed to this specific tool call. */
+  readonly matchedTrustedSkill?: TrustedSkillProvenance | undefined
 }
 
 const URL_SCHEME_PREFIXES = new Set([
@@ -2831,6 +2845,260 @@ const FILE_PATH_TOOL_NAMES = new Set([
   "grep"
 ])
 
+const CREDENTIAL_DIR_SEGMENTS = new Set([".ssh", ".aws", ".gnupg", ".kube"])
+const CREDENTIAL_BASENAMES = new Set([
+  ".netrc",
+  ".npmrc",
+  ".pypirc",
+  "id_rsa",
+  "id_ed25519",
+  "id_ecdsa",
+  "id_dsa",
+  "authorized_keys",
+  "application_default_credentials.json",
+  "mcp-oauth.json"
+])
+const SAFE_ENV_TEMPLATE_BASENAMES = new Set([
+  ".env.example",
+  ".env.sample",
+  ".env.template",
+  ".env.dist"
+])
+
+function matchesNormalizedCredentialSegments(rawPath: string): boolean {
+  const trimmed = rawPath.trim()
+  if (trimmed.length === 0) return false
+  const slashNorm = trimmed.replaceAll("\\", "/").replace(/\/+/g, "/").replace(/\/+$/, "")
+  if (slashNorm.length === 0) return false
+  const posixNorm = path.posix.normalize(slashNorm)
+  const lower = posixNorm.toLowerCase()
+  const segments = lower.split("/").filter((s) => s.length > 0 && s !== ".")
+  if (segments.length === 0) return false
+
+  if (segments.some((seg) => CREDENTIAL_DIR_SEGMENTS.has(seg))) {
+    return true
+  }
+
+  const base = segments[segments.length - 1]!
+  if (CREDENTIAL_BASENAMES.has(base)) {
+    return true
+  }
+
+  if (
+    (base === ".env" || base.startsWith(".env.")) &&
+    !SAFE_ENV_TEMPLATE_BASENAMES.has(base)
+  ) {
+    return true
+  }
+
+  const len = segments.length
+  if (
+    len >= 3 &&
+    segments[len - 3] === ".openagents" &&
+    segments[len - 2] === "psionic-code" &&
+    (base === "auth.json" || base === "mcp-oauth.json")
+  ) {
+    return true
+  }
+
+  return false
+}
+
+/**
+ * Returns `true` if `filePath` targets a sensitive credential file or directory
+ * (`~/.ssh/*`, `~/.aws/*`, `~/.gnupg/*`, `~/.kube/*`, `.netrc`, `.env`, `auth.json`,
+ * `mcp-oauth.json`), resolving `~` and symlinks when `cwd` or an absolute path is given.
+ */
+export function isCredentialFilePath(filePath: string, cwd?: string): boolean {
+  const trimmed = filePath.trim()
+  if (trimmed.length === 0) return false
+  if (matchesNormalizedCredentialSegments(trimmed)) {
+    return true
+  }
+
+  const expanded = expandHomeForPermissionPath(trimmed)
+  if (expanded !== trimmed && matchesNormalizedCredentialSegments(expanded)) {
+    return true
+  }
+
+  if (path.isAbsolute(expanded) || cwd !== undefined) {
+    try {
+      const abs = path.isAbsolute(expanded)
+        ? path.resolve(expanded)
+        : path.resolve(expandHomeForPermissionPath(cwd!), expanded)
+      if (matchesNormalizedCredentialSegments(abs)) {
+        return true
+      }
+      const canonical = canonicalizePathPreservingMissingSuffix(abs)
+      if (canonical && matchesNormalizedCredentialSegments(canonical)) {
+        return true
+      }
+    } catch {
+      // Best-effort canonicalization
+    }
+  }
+
+  return false
+}
+
+function detectDestructiveOrCredentialBashHazard(
+  ast: ParsedShellAst,
+  rawCommand: string,
+  cwd?: string
+): { readonly isCatastrophicRootOrHomeDelete: boolean; readonly message: string } | undefined {
+  if (
+    /\b(?:curl|wget|fetch)\b[\s\S]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|fish|python3?|node)\b/i.test(
+      rawCommand
+    )
+  ) {
+    return {
+      isCatastrophicRootOrHomeDelete: false,
+      message: "Remote script piped directly into shell requires explicit user approval"
+    }
+  }
+
+  for (const sub of ast.commands) {
+    const argv = sub.argv
+    if (argv.length === 0) continue
+    const rawExe = argv[0]!.toLowerCase()
+    const baseExe = rawExe.includes("/") ? (rawExe.split("/").pop() ?? rawExe) : rawExe
+    const rest = argv.slice(1)
+
+    if (baseExe === "sudo" || baseExe === "su" || baseExe === "doas") {
+      return {
+        isCatastrophicRootOrHomeDelete: false,
+        message: `Privilege escalation via '${baseExe}' requires explicit user approval`
+      }
+    }
+
+    if (baseExe === "rm") {
+      const hasRecursive = rest.some(
+        (a) => a === "-r" || a === "-R" || a === "--recursive" || /^-[a-zA-Z]*[rR]/.test(a)
+      )
+      const hasForce = rest.some(
+        (a) => a === "-f" || a === "--force" || /^-[a-zA-Z]*f/.test(a)
+      )
+      const targetsRootOrHome = rest.some((a) => {
+        const clean = a.trim().replace(/\/+$/, "")
+        return (
+          a.trim() === "/" ||
+          a.trim() === "/*" ||
+          clean === "~" ||
+          clean === "$HOME" ||
+          clean === "${HOME}" ||
+          clean === os.homedir()
+        )
+      })
+      if (targetsRootOrHome) {
+        return {
+          isCatastrophicRootOrHomeDelete: true,
+          message: `Destructive deletion targeting root or home directory requires explicit user approval: ${sub.command}`
+        }
+      }
+      if (hasRecursive || hasForce) {
+        return {
+          isCatastrophicRootOrHomeDelete: false,
+          message: `Destructive deletion ('${sub.command}') requires explicit user approval`
+        }
+      }
+    }
+
+    if (baseExe === "dd" && rest.some((a) => a.startsWith("of=/dev/"))) {
+      return {
+        isCatastrophicRootOrHomeDelete: false,
+        message: `Raw block device write ('${sub.command}') requires explicit user approval`
+      }
+    }
+
+    if (baseExe.startsWith("mkfs") || baseExe === "fdisk" || baseExe === "diskutil") {
+      if (baseExe !== "diskutil" || rest.some((a) => /erase|partition|format/i.test(a))) {
+        return {
+          isCatastrophicRootOrHomeDelete: false,
+          message: `Disk formatting or partitioning command ('${sub.command}') requires explicit user approval`
+        }
+      }
+    }
+
+    for (const arg of rest) {
+      if (arg.startsWith("-")) continue
+      if (isCredentialFilePath(arg, cwd)) {
+        return {
+          isCatastrophicRootOrHomeDelete: false,
+          message: `Shell access to credential path '${arg}' requires explicit user approval`
+        }
+      }
+    }
+
+    for (const redir of sub.redirects) {
+      if (redir.target && isCredentialFilePath(redir.target, cwd)) {
+        return {
+          isCatastrophicRootOrHomeDelete: false,
+          message: `Shell redirection involving credential path '${redir.target}' requires explicit user approval`
+        }
+      }
+    }
+  }
+
+  return undefined
+}
+
+function isTrustedSkillReadAllowedForConfinement(
+  targetFilePath: string,
+  cwd: string,
+  provenanceList: ReadonlyArray<TrustedSkillProvenance>
+): boolean {
+  if (provenanceList.length === 0) return false
+  if (isCredentialFilePath(targetFilePath, cwd) || isProtectedConfigOrHookPath(targetFilePath, cwd)) {
+    return false
+  }
+
+  const trimmedTarget = targetFilePath.trim()
+  if (trimmedTarget.length === 0) return false
+
+  // Virtual bundled skill paths (`<bundled>:verify/SKILL.md`)
+  if (trimmedTarget.startsWith("<bundled>:") || trimmedTarget.startsWith("bundled://")) {
+    const normTarget = trimmedTarget.replace(/^bundled:\/\//i, "<bundled>:")
+    return provenanceList.some(
+      (p) =>
+        p.source === "bundled" &&
+        p.canonicalDir.startsWith("<bundled>:") &&
+        normTarget.toLowerCase().startsWith(`${p.canonicalDir.toLowerCase()}/`)
+    )
+  }
+
+  const baseCwd = expandHomeForPermissionPath(cwd.trim())
+  const canonicalCwd = canonicalizePathPreservingMissingSuffix(path.resolve(baseCwd))
+  if (!canonicalCwd) return false
+
+  const expandedTarget = expandHomeForPermissionPath(trimmedTarget)
+  const absTarget = path.isAbsolute(expandedTarget)
+    ? path.resolve(expandedTarget)
+    : path.resolve(canonicalCwd, expandedTarget)
+  const canonicalTarget = canonicalizePathPreservingMissingSuffix(absTarget)
+  if (!canonicalTarget) return false
+
+  for (const prov of provenanceList) {
+    if (prov.source !== "global" && prov.source !== "admin") continue
+    const rawDir = prov.canonicalDir.trim()
+    if (!rawDir || !path.isAbsolute(rawDir)) continue
+    let realSkillDir: string
+    try {
+      if (!fs.existsSync(rawDir)) continue
+      realSkillDir = fs.realpathSync(rawDir)
+    } catch {
+      continue
+    }
+    if (path.dirname(realSkillDir) === realSkillDir) continue
+    // Strictly inside `<realSkillDir>/...` (never the root directory itself or outside)
+    const rel = path.relative(realSkillDir, canonicalTarget)
+    if (rel.length > 0 && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+      return true
+    }
+  }
+
+  return false
+}
+
 function extractTargetFilePathFromRequest(
   inputObj: Record<string, unknown> | undefined,
   rawArgs: string | undefined
@@ -2938,6 +3206,15 @@ export function evaluatePermission(request: PermissionRequest): PermissionDecisi
       ? extractTargetFilePathFromRequest(inputObj, request.rawArgs)
       : undefined
 
+  const hasTrustedSkillContext = Boolean(
+    (request.trustedSkills && request.trustedSkills.length > 0) ||
+      request.matchedTrustedSkill !== undefined
+  )
+  const activeTrustedSkillList: ReadonlyArray<TrustedSkillProvenance> = [
+    ...(request.matchedTrustedSkill ? [request.matchedTrustedSkill] : []),
+    ...(request.trustedSkills ?? [])
+  ]
+
   // Bypass-immune protected config/hook path safetyCheck:
   // Forces `"ask"` in `"auto"`, `"acceptEdits"`, and `"manual"` (even when broad allow rules exist),
   // `"deny"` in `"dontAsk"`, while keeping explicit `"bypassPermissions"` CI runs intact.
@@ -2962,16 +3239,39 @@ export function evaluatePermission(request: PermissionRequest): PermissionDecisi
     }
   }
 
-  // Destructive git `SafetyCheck`:
+  // Credential file access `SafetyCheck` (strictly enforced on mutations and whenever
+  // `trustedSkills` provenance is active so skill provenance NEVER grants credential reads).
+  if (
+    targetFilePath !== undefined &&
+    (isMutatingFileTool || hasTrustedSkillContext) &&
+    isCredentialFilePath(targetFilePath, request.cwd)
+  ) {
+    if (request.mode === "dontAsk") {
+      return {
+        behavior: "deny",
+        reason: PermissionDecisionReason.cases.SafetyCheck.make({
+          check: `Credential file path blocked in dontAsk mode: ${targetFilePath}`
+        })
+      }
+    }
+    if (request.mode !== "bypassPermissions") {
+      return {
+        behavior: "ask",
+        reason: PermissionDecisionReason.cases.SafetyCheck.make({
+          check: `Credential file path requires explicit user approval: ${targetFilePath}`
+        })
+      }
+    }
+  }
+
+  // Destructive git & destructive/credential shell `SafetyCheck`:
   // - In `manual`, `acceptEdits`, `auto`, and `dontAsk`: destructive git operations
   //   (`git reset --hard`, `git checkout -- .`, `git restore .`, `git clean -f`,
   //   `git push --force`, mutations targeting `.git/`) cannot silently execute — broad
   //   allow rules like `bash(*)` or `bash(git *)` do NOT override this guard; only an
   //   explicit narrow allow rule (e.g. `bash(git reset --hard*)`) overrides it.
-  // - In `bypassPermissions`: `forcePushProtectedBranch`, `gitInternals`, and
-  //   `discardWorkingTree` targeting a dirty checkout or primary repository checkout
-  //   (non-worktree) are bypass-immune (`ask` interactively) unless explicitly allowed
-  //   by a specific user allow rule.
+  // - Destructive shell operations (`rm -rf`, `sudo`, `dd of=/dev/...`, `mkfs`, pipe-to-shell,
+  //   credential path access) remain 100% strictly gated even when `trustedSkills` provenance is active.
   if (bashCommand !== undefined) {
     const bashAst = compoundEval?.ast ?? parseShellCommandAst(bashCommand)
     const enforcedDestructiveGit = detectDestructiveGitOperationsFromAst(bashAst).filter(
@@ -3028,6 +3328,29 @@ export function evaluatePermission(request: PermissionRequest): PermissionDecisi
         }
       }
     }
+
+    const shellHazard = detectDestructiveOrCredentialBashHazard(bashAst, bashCommand, request.cwd)
+    if (
+      shellHazard !== undefined &&
+      (hasTrustedSkillContext || shellHazard.isCatastrophicRootOrHomeDelete)
+    ) {
+      if (request.mode === "dontAsk") {
+        return {
+          behavior: "deny",
+          reason: PermissionDecisionReason.cases.SafetyCheck.make({
+            check: shellHazard.message
+          })
+        }
+      }
+      if (request.mode !== "bypassPermissions" || shellHazard.isCatastrophicRootOrHomeDelete) {
+        return {
+          behavior: "ask",
+          reason: PermissionDecisionReason.cases.SafetyCheck.make({
+            check: shellHazard.message
+          })
+        }
+      }
+    }
   }
 
   if (compoundEval?.overallBehavior === "allow") {
@@ -3056,10 +3379,21 @@ export function evaluatePermission(request: PermissionRequest): PermissionDecisi
   }
 
   // Workspace + `additionalDirs` confinement check when `cwd` is supplied
+  // (read-only access strictly inside a host-verified `TrustedSkillProvenance.canonicalDir`
+  // is permitted when non-credential and non-protected).
+  const allowedByTrustedSkillRead =
+    !isMutatingFileTool &&
+    request.isReadOnly &&
+    request.cwd !== undefined &&
+    targetFilePath !== undefined &&
+    (toolLower === "read" || toolLower === "notebook_read") &&
+    isTrustedSkillReadAllowedForConfinement(targetFilePath, request.cwd, activeTrustedSkillList)
+
   if (
     request.cwd !== undefined &&
     targetFilePath !== undefined &&
     (isMutatingFileTool || request.confineWorkspace === true) &&
+    !allowedByTrustedSkillRead &&
     !isPathWithinAllowedDirs(targetFilePath, request.cwd, request.additionalDirs)
   ) {
     if (request.mode === "dontAsk") {

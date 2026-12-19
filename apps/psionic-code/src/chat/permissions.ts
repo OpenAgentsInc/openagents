@@ -17,6 +17,7 @@ import {
   PermissionBehavior,
   evaluatePermission,
   extractBlanketDeniedToolNames,
+  isCredentialFilePath,
   isPathWithinAllowedDirs,
   isProtectedConfigOrHookPath,
   normalizePermissionMode,
@@ -24,20 +25,35 @@ import {
   type PermissionMode,
   type PermissionRequest,
   type PermissionRule,
-  type PermissionRuleSource
+  type PermissionRuleSource,
+  type TrustedSkillProvenance,
+  type TrustedSkillSource
 } from "../contracts/permission.ts"
+import {
+  attributeToolCallToTrustedSkill,
+  resolveTrustedSkillProvenance,
+  resolveTrustedSkillsProvenanceList,
+  withTrustedSkillApprovalProvenance
+} from "../permissions/trustedSkills.ts"
 
 export {
+  attributeToolCallToTrustedSkill,
   evaluatePermission,
   extractBlanketDeniedToolNames,
+  isCredentialFilePath,
   isPathWithinAllowedDirs,
   isProtectedConfigOrHookPath,
   normalizePermissionMode,
+  resolveTrustedSkillProvenance,
+  resolveTrustedSkillsProvenanceList,
+  withTrustedSkillApprovalProvenance,
   type PermissionDecision,
   type PermissionMode,
   type PermissionRequest,
   type PermissionRule,
-  type PermissionRuleSource
+  type PermissionRuleSource,
+  type TrustedSkillProvenance,
+  type TrustedSkillSource
 }
 
 export const AgentPermissionMode = Schema.Literals([
@@ -97,6 +113,10 @@ export interface ToolApprovalRequest {
   /** Optional worker attribution when a subagent/teammate bubbles a permission request to the leader. */
   readonly workerId?: string | undefined
   readonly workerName?: string | undefined
+  /** Optional host-verified trusted skill provenance active in the current session. */
+  readonly trustedSkills?: ReadonlyArray<TrustedSkillProvenance> | undefined
+  /** Optional host-verified trusted skill provenance attributed to this specific tool call. */
+  readonly matchedTrustedSkill?: TrustedSkillProvenance | undefined
 }
 
 export type ToolApprovalHandler = (request: ToolApprovalRequest) => Promise<ToolApprovalDecision>
@@ -294,15 +314,33 @@ export interface EvaluateAgentToolPermissionOptions {
   readonly cwd?: string | undefined
   readonly additionalDirs?: ReadonlyArray<string> | undefined
   readonly confineWorkspace?: boolean | undefined
+  readonly trustedSkills?: ReadonlyArray<TrustedSkillProvenance> | undefined
+  readonly matchedTrustedSkill?: TrustedSkillProvenance | undefined
 }
 
 /**
  * Layer 2 permission evaluation bridge accepting `AgentPermissionMode` (including `"ask"`),
- * protected config/hook path safety checks, and optional `cwd` + `additionalDirs` confinement.
+ * protected config/hook path safety checks, optional `cwd` + `additionalDirs` confinement,
+ * and host-verified `trustedSkills` / `matchedTrustedSkill` provenance.
  */
 export function evaluateAgentToolPermission(
   options: EvaluateAgentToolPermissionOptions
 ): PermissionDecision {
+  const inputRecord =
+    typeof options.input === "object" && options.input !== null && !Array.isArray(options.input)
+      ? (options.input as Readonly<Record<string, unknown>>)
+      : options.rawArgs
+  const resolvedMatchedTrustedSkill =
+    options.matchedTrustedSkill ??
+    (options.trustedSkills && options.trustedSkills.length > 0
+      ? attributeToolCallToTrustedSkill(
+          options.toolName,
+          inputRecord,
+          options.cwd ?? process.cwd(),
+          options.trustedSkills
+        )
+      : undefined)
+
   return evaluatePermission({
     toolName: options.toolName,
     isReadOnly: options.isReadOnly,
@@ -313,7 +351,9 @@ export function evaluateAgentToolPermission(
     input: options.input,
     cwd: options.cwd,
     additionalDirs: options.additionalDirs,
-    confineWorkspace: options.confineWorkspace
+    confineWorkspace: options.confineWorkspace,
+    trustedSkills: options.trustedSkills,
+    matchedTrustedSkill: resolvedMatchedTrustedSkill
   })
 }
 
