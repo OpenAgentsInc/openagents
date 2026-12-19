@@ -41,7 +41,13 @@ export const SYSTEM_SUITES = [
 ]
 
 /** Browser component & UI state-tree tests (`*.tear.tsx`). */
-export const BROWSER_SUITES = []
+export const BROWSER_SUITES = [
+  "packages/ui/tests/Command.tear.tsx",
+  "packages/ui/tests/ConsoleBillingPanel.tear.tsx",
+  "packages/ui/tests/ConsoleApiKeysPanel.tear.tsx",
+  "packages/ui/tests/AuthScreen.tear.tsx",
+  "apps/web/src/tests/tear/chatWorkspace.tear.tsx"
+]
 
 export const CORE_SUITES = [...MODEL_SUITES, ...SYSTEM_SUITES]
 
@@ -69,8 +75,10 @@ function cmdUi(extraArgs) {
     console.log("tear-runner(ui): no *.tear.tsx browser suites registered yet; skipping.")
     process.exit(0)
   }
-  const res = runTear(["test", ...BROWSER_SUITES, "--fixed", "--runs", "10", ...extraArgs])
-  process.exit(res.status ?? 1)
+  for (const suite of BROWSER_SUITES) {
+    const res = runTear(["test", suite, "--fixed", "--runs", "5", ...extraArgs])
+    if (res.status !== 0) process.exit(res.status ?? 1)
+  }
 }
 
 function cmdPlanted(extraArgs) {
