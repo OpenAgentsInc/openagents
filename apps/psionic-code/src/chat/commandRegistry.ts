@@ -593,7 +593,11 @@ export type SlashActionResult =
   | { readonly kind: "switch-mode"; readonly mode: ExecutionMode }
   | { readonly kind: "resume"; readonly selector?: string | undefined }
   | { readonly kind: "tbench"; readonly rawCommand: string }
-  | { readonly kind: "compact"; readonly focus?: string | undefined }
+  | {
+      readonly kind: "compact"
+      readonly driver?: "auto" | "shake" | "smolscan" | undefined
+      readonly focus?: string | undefined
+    }
   | { readonly kind: "diff"; readonly staged: boolean }
   | { readonly kind: "fork" }
   | {
@@ -1428,8 +1432,18 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
   },
 
   compact: (args) => {
-    const focus = args.trim()
-    return { kind: "compact", focus: focus.length > 0 ? focus : undefined }
+    const trimmed = args.trim()
+    const subMatch = /^(shake|smolscan)(?:\s+([\s\S]*))?$/i.exec(trimmed)
+    if (subMatch) {
+      const driver = subMatch[1]!.toLowerCase() as "shake" | "smolscan"
+      const focus = (subMatch[2] ?? "").trim()
+      return {
+        kind: "compact",
+        driver,
+        focus: focus.length > 0 ? focus : undefined
+      }
+    }
+    return { kind: "compact", focus: trimmed.length > 0 ? trimmed : undefined }
   },
 
   notes: (args, _raw, ctx) => {

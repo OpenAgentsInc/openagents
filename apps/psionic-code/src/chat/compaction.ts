@@ -996,6 +996,7 @@ function alignSplitIndexToApiRound(history: ReadonlyArray<ChatMessage>, splitIdx
 export function isCompactionImmuneMessage(msg: ChatMessage): boolean {
   return (
     msg.content.includes(CONTEXT_NOTES_OPEN_TAG) ||
+    msg.content.includes("<smolscan_session_ledger>") ||
     msg.content.includes("<compaction_immune_gotchas>") ||
     msg.content.includes("<invoked_skills>") ||
     msg.content.includes("<verified_memory>") ||

@@ -148,7 +148,7 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     name: "compact",
     kind: "local",
     description: "Condense conversation history into a summary to save context tokens",
-    argumentHint: "[focus]"
+    argumentHint: "[shake|smolscan] [focus]"
   },
   {
     name: "notes",

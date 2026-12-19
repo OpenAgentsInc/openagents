@@ -180,6 +180,7 @@ import {
   prepareLoadedSessionRestore,
   recalibrateSessionHistoryForEndpointSwitch,
   type CompactionHostState,
+  type ManualCompactionOptions,
   type ModelSwitchRecalibrationResult
 } from "./compactionCoordinator.ts"
 import {
@@ -1863,7 +1864,7 @@ export class ChatSession {
 
   compactHistoryWithDecision(
     focus?: string,
-    options: { readonly signal?: AbortSignal | undefined; readonly fetchImpl?: typeof fetch | undefined } = {}
+    options: ManualCompactionOptions = {}
   ): Effect.Effect<DecisionCompactionResult> {
     return compactHistoryWithDecisionFlow(this.getCompactionHostState(), focus, options)
   }

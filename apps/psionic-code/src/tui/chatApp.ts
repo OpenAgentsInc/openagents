@@ -2245,7 +2245,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       activeAbort = new AbortController()
       chrome.startSpinner("Compacting conversation context…", true)
       try {
-        const result = await uiEffectRunner.run("session.compactHistory", session.compactHistoryWithDecision(action.focus, { signal: activeAbort.signal }))
+        const result = await uiEffectRunner.run("session.compactHistory", session.compactHistoryWithDecision(action.focus, { driver: action.driver, signal: activeAbort.signal }))
         transcript.appendNotice(
           result.beforeMessages === 0
             ? result.summary

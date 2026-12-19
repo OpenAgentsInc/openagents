@@ -8,6 +8,7 @@
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
+import { cloudCapabilities } from "#capabilities/cloud"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import type { SessionId, TurnId } from "../contracts/ids.ts"
 import type { McpManager } from "../mcp/client.ts"
@@ -63,10 +64,22 @@ import {
   getCachedEndpointServerInfo,
   isSingleSlotLocalEndpoint,
   type ChatEndpoint,
-  type ChatMessage
+  type ChatMessage,
+  type ExecutionMode
 } from "./provider.ts"
 import type { HookDispatchOverrides, SessionHooksBridge } from "./sessionHooksBridge.ts"
+import {
+  SMOLSCAN_AUTO_MIN_TOKENS,
+  SMOLSCAN_AUTO_MIN_TURNS,
+  SMOLSCAN_LEDGER_OPEN_TAG,
+  parseCompactCommandArgs,
+  partitionHistoryIntoSmolscanCells,
+  runSmolscanCompaction,
+  type CompactionDriverMode,
+  type SmolscanMarkCaller
+} from "./smolscanCompaction.ts"
 import type { PsionicSpeculativeCompactionController } from "./speculativeCompaction.ts"
+import { resolveSpillDirectory } from "./toolOutputSpill.ts"
 import type { CompactionTrigger, LoadedSession, SessionTranscriptWriter } from "./transcript.ts"
 import type { RewindMode, RewindSelector, TurnRewindResult, TurnSnapshotStore } from "./turnSnapshots.ts"
 
@@ -107,6 +120,7 @@ export interface CompactionHostState {
   readonly getCwd: () => string
   readonly getEndpoint: () => ChatEndpoint
   readonly getCloudAuth: () => OpenAgentsStoredAuth | undefined
+  readonly getMode?: (() => ExecutionMode) | undefined
   readonly getSystemPrompt: () => string
   readonly getHistory: () => Array<ChatMessage>
   readonly setHistory: (next: Array<ChatMessage>) => void
@@ -320,8 +334,17 @@ export function applyManualCompaction(
 ): void {
   const trigger: CompactionTrigger = options.trigger ?? "manual"
   const baseCompacted = stripStaleContextNotesMessages(host, result.compactedMessages)
-  const restored = buildPostCompactionMessages(host, trigger, baseCompacted)
-  const nextHistory: Array<ChatMessage> = [...baseCompacted, ...restored]
+  const isSmolscan = baseCompacted[0]?.content.startsWith(SMOLSCAN_LEDGER_OPEN_TAG) === true
+  const restored = buildPostCompactionMessages(
+    host,
+    trigger,
+    baseCompacted,
+    isSmolscan ? { skipFileReads: true } : {}
+  )
+  const nextHistory: Array<ChatMessage> =
+    isSmolscan && baseCompacted.length >= 1
+      ? [baseCompacted[0]!, ...restored, ...baseCompacted.slice(1)]
+      : [...baseCompacted, ...restored]
   host.setHistory(nextHistory)
   host.resetObservedContext()
   host.resetSkillCatalogOnCompaction?.()
@@ -341,15 +364,28 @@ export function applyManualCompaction(
   })
 }
 
+export interface ManualCompactionOptions {
+  readonly driver?: CompactionDriverMode | undefined
+  readonly targetTokens?: number | undefined
+  readonly smolscanCaller?: SmolscanMarkCaller | undefined
+  readonly forceLocalAuxiliaryCall?: boolean | undefined
+  readonly signal?: AbortSignal | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+}
+
 export function compactHistoryWithDecision(
   host: CompactionHostState,
   focus?: string,
-  options: {
-    readonly signal?: AbortSignal | undefined
-    readonly fetchImpl?: typeof fetch | undefined
-  } = {}
+  options: ManualCompactionOptions = {}
 ): Effect.Effect<DecisionCompactionResult> {
   return Effect.gen(function* () {
+    const parsedArgs =
+      options.driver !== undefined
+        ? { driver: options.driver, focus: focus?.trim() || undefined }
+        : parseCompactCommandArgs(focus)
+    const resolvedDriver = parsedArgs.driver
+    const baseFocus = parsedArgs.focus
+
     const history = host.getHistory()
     const beforeMessages = history.length
     const beforeTokens = estimateHistoryTokens(history)
@@ -362,7 +398,7 @@ export function compactHistoryWithDecision(
         kind: "manual",
         beforeMessages,
         beforeTokens,
-        ...(focus !== undefined ? { focus } : {})
+        ...(baseFocus !== undefined ? { focus: baseFocus } : {})
       },
       hookOverrides
     )
@@ -382,24 +418,124 @@ export function compactHistoryWithDecision(
       }
     }
     const effectiveFocus = preCompactHook.composed.additionalContext
-      ? focus
-        ? `${focus}\n\n${preCompactHook.composed.additionalContext}`
+      ? baseFocus
+        ? `${baseFocus}\n\n${preCompactHook.composed.additionalContext}`
         : preCompactHook.composed.additionalContext
-      : focus
+      : baseFocus
+
     const cloudAuth = host.getCloudAuth()
-    const decisionEp = yield* resolveActiveDecisionEndpoint(host.decisionSettings, {
-      cloudOrigin: cloudAuth?.origin,
-      cloudApiKey: cloudAuth?.accessToken
-    })
-    const result = yield* compactConversationWithDecision(host.getEndpoint(), decisionEp, history, {
-      focus: effectiveFocus,
-      decisionSettings: host.decisionSettings,
-      store: host.decisionStore,
-      signal: options.signal,
-      fetchImpl: options.fetchImpl
-    })
+    const configuredWindow =
+      host.contextWindowTokensOverride ?? resolveModelContextWindowTokens(host.getEndpoint())
+    const learnedWindow = host.getLearnedContextWindowTokens()
+    const effectiveWindow =
+      learnedWindow !== undefined ? Math.min(configuredWindow, learnedWindow) : configuredWindow
+
+    let result: DecisionCompactionResult
+    let syncPostRestoreTokens = false
+
+    if (resolvedDriver === "shake") {
+      syncPostRestoreTokens = true
+      if (beforeMessages === 0) {
+        result = {
+          compactedMessages: [],
+          summary: "Nothing to compact — conversation history is empty.",
+          beforeMessages: 0,
+          afterMessages: 0,
+          beforeTokens: 0,
+          afterTokens: 0,
+          usedModel: false,
+          chunks: [],
+          fallback: false
+        }
+      } else {
+        const shakeTarget =
+          options.targetTokens ??
+          Math.min(
+            Math.floor(0.4 * effectiveWindow),
+            Math.max(256, Math.floor(0.45 * beforeTokens))
+          )
+        const shaken = planProgressiveShakeCompaction(history, {
+          targetTokens: shakeTarget,
+          keepRecentRounds: 2,
+          protectActiveUserPrompt: true,
+          activeUserPrompt: effectiveFocus
+        })
+        const compactedMessages = repairToolPairInvariants(shaken.compactedMessages)
+        const afterTokens = estimateHistoryTokens(compactedMessages)
+        result = {
+          compactedMessages,
+          summary: shaken.compacted
+            ? `Deterministic shake compaction: ${beforeTokens} → ${afterTokens} tok (stage ${shaken.stageReached}).`
+            : "History is already within target shake budget.",
+          beforeMessages,
+          afterMessages: compactedMessages.length,
+          beforeTokens,
+          afterTokens,
+          usedModel: false,
+          chunks: compactedMessages.map((message, index) => ({
+            index,
+            message,
+            score: 3,
+            action: "keep_verbatim" as const,
+            immune: true
+          })),
+          fallback: false
+        }
+      }
+    } else {
+      const shouldUseSmolscan =
+        resolvedDriver === "smolscan" ||
+        (resolvedDriver === "auto" &&
+          beforeTokens >= SMOLSCAN_AUTO_MIN_TOKENS &&
+          (options.smolscanCaller !== undefined ||
+            (cloudCapabilities.cloudEnabled &&
+              host.getMode?.() !== "local" &&
+              Boolean(cloudAuth?.accessToken))) &&
+          partitionHistoryIntoSmolscanCells(history, { seed: 1 }).userTurnCount >=
+            SMOLSCAN_AUTO_MIN_TURNS)
+
+      if (shouldUseSmolscan) {
+        syncPostRestoreTokens = true
+        result = yield* runSmolscanCompaction(history, {
+          focus: effectiveFocus,
+          targetTokens: options.targetTokens,
+          contextWindowTokens: effectiveWindow,
+          cwd: host.getCwd(),
+          transcriptPath: host.getTranscript()?.filePath,
+          spillDir: resolveSpillDirectory(host.workspaceSessionId),
+          mode: host.getMode?.(),
+          cloudAuth,
+          localEndpoint: host.getEndpoint(),
+          forceLocalAuxiliaryCall: options.forceLocalAuxiliaryCall,
+          fetchImpl: options.fetchImpl,
+          signal: options.signal,
+          markCaller: options.smolscanCaller
+        })
+      } else {
+        const decisionEp = yield* resolveActiveDecisionEndpoint(host.decisionSettings, {
+          cloudOrigin: cloudAuth?.origin,
+          cloudApiKey: cloudAuth?.accessToken
+        })
+        result = yield* compactConversationWithDecision(host.getEndpoint(), decisionEp, history, {
+          focus: effectiveFocus,
+          decisionSettings: host.decisionSettings,
+          store: host.decisionStore,
+          signal: options.signal,
+          fetchImpl: options.fetchImpl
+        })
+      }
+    }
+
     if (result.beforeMessages > 0) {
       applyManualCompaction(host, result)
+      if (syncPostRestoreTokens) {
+        const finalHistory = host.getHistory()
+        result = {
+          ...result,
+          afterMessages: finalHistory.length,
+          afterTokens: estimateHistoryTokens(finalHistory)
+        }
+      }
       yield* host.hooks.emitPostCompact(
         {
           kind: "manual",
@@ -598,19 +734,52 @@ export function runTurnCompaction(
     }
 
     const beforeTokens = preCompactBeforeTokens
-    const resultOpt = yield* compactConversationWithDecision(
-      turn.activeTurnEndpoint,
-      turn.activeDecisionEndpoint,
-      nonSystem,
-      {
+    const cloudAuth = host.getCloudAuth()
+    const canAutoSmolscan =
+      beforeTokens >= 40_000 &&
+      cloudCapabilities.cloudEnabled &&
+      host.getMode?.() !== "local" &&
+      Boolean(cloudAuth?.accessToken) &&
+      partitionHistoryIntoSmolscanCells(nonSystem, { seed: 1 }).userTurnCount >=
+        SMOLSCAN_AUTO_MIN_TURNS
+
+    let smolscanAutoOpt: Option.Option<DecisionCompactionResult> = Option.none()
+    if (canAutoSmolscan) {
+      const configuredWindow =
+        host.contextWindowTokensOverride ?? resolveModelContextWindowTokens(turn.activeTurnEndpoint)
+      const learnedWindow = host.getLearnedContextWindowTokens()
+      const effectiveWindow =
+        learnedWindow !== undefined ? Math.min(configuredWindow, learnedWindow) : configuredWindow
+      smolscanAutoOpt = yield* runSmolscanCompaction(nonSystem, {
         focus: compactFocus,
-        keepRecentCount: aggressive ? 1 : 2,
-        decisionSettings: host.decisionSettings,
-        store: host.decisionStore,
-        signal: turn.signal,
-        fetchImpl: turn.fetchImpl
-      }
-    ).pipe(Effect.option)
+        contextWindowTokens: effectiveWindow,
+        cwd: host.getCwd(),
+        transcriptPath: host.getTranscript()?.filePath,
+        spillDir: resolveSpillDirectory(host.workspaceSessionId),
+        mode: host.getMode?.(),
+        cloudAuth,
+        localEndpoint: turn.activeTurnEndpoint,
+        fetchImpl: turn.fetchImpl,
+        signal: turn.signal
+      }).pipe(Effect.option)
+    }
+
+    const resultOpt =
+      Option.isSome(smolscanAutoOpt) && smolscanAutoOpt.value.afterTokens < beforeTokens
+        ? smolscanAutoOpt
+        : yield* compactConversationWithDecision(
+            turn.activeTurnEndpoint,
+            turn.activeDecisionEndpoint,
+            nonSystem,
+            {
+              focus: compactFocus,
+              keepRecentCount: aggressive ? 1 : 2,
+              decisionSettings: host.decisionSettings,
+              store: host.decisionStore,
+              signal: turn.signal,
+              fetchImpl: turn.fetchImpl
+            }
+          ).pipe(Effect.option)
 
     let nextMessages: Array<ChatMessage> | undefined
     let summaryText = ""
@@ -1326,6 +1495,7 @@ export interface SessionCompactionTarget {
   getCwd(): string
   getEndpoint(): ChatEndpoint
   getCloudAuth(): OpenAgentsStoredAuth | undefined
+  getMode?(): ExecutionMode
   getResolvedSystemPrompt(): string
   getFileStateCache(): FileStateCache
   getTodoStore(): TodoStore
@@ -1343,6 +1513,7 @@ type PublicCompactionHostKeys =
   | "getCwd"
   | "getEndpoint"
   | "getCloudAuth"
+  | "getMode"
   | "getSystemPrompt"
   | "fileStateCache"
   | "todoStore"
@@ -1364,6 +1535,7 @@ export function buildSessionCompactionHost(
     getCwd: () => session.getCwd(),
     getEndpoint: () => session.getEndpoint(),
     getCloudAuth: () => session.getCloudAuth(),
+    ...(session.getMode ? { getMode: () => session.getMode!() } : {}),
     getSystemPrompt: () => session.getResolvedSystemPrompt(),
     fileStateCache: session.getFileStateCache(),
     todoStore: session.getTodoStore(),

@@ -279,6 +279,7 @@ export async function dispatchHeadlessSlashCommand(
     case "compact": {
       const res = await Effect.runPromise(
         session.compactHistoryWithDecision(action.focus, {
+          driver: action.driver,
           signal: options.signal,
           fetchImpl: options.fetchImpl
         })
