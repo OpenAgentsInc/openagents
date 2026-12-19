@@ -1151,17 +1151,23 @@ export type ToolArbitrationOutcome =
 export function arbitratePreToolDecision(input: ToolArbitrationInput): ToolArbitrationOutcome {
   const { permissionDecision, safetyAction, worktreeSafe, hookDecision } = input
 
-  // 1. Core Layer 4 permission deny (explicit deny rule, dontAsk)
+  // 1. Core Layer 4 permission deny (explicit deny rule, dontAsk, SafetyCheck deny)
   if (permissionDecision.behavior === "deny") {
     const preview =
       permissionDecision.reason._tag === "Mode" && permissionDecision.reason.mode === "dontAsk"
         ? "blocked (dontAsk mode)"
-        : "blocked (permission rule)"
+        : permissionDecision.reason._tag === "SafetyCheck"
+          ? "blocked (safety check)"
+          : "blocked (permission rule)"
+    const detail =
+      permissionDecision.reason._tag === "SafetyCheck"
+        ? permissionDecision.reason.check
+        : "Blocked by active permission policy."
     return {
       behavior: "deny",
       reason: permissionDecision.reason,
       preview,
-      detail: "Blocked by active permission policy."
+      detail
     }
   }
 
@@ -1219,6 +1225,17 @@ export function arbitratePreToolDecision(input: ToolArbitrationInput): ToolArbit
       behavior: "ask",
       reason: permissionDecision.reason,
       detail: `${r.source} ask rule (${r.toolName}${r.pattern ? `:${r.pattern}` : ""})`
+    }
+  }
+
+  // Layer 4 SafetyCheck `ask` is non-bypassable: a PreToolUse hook returning `"allow"`
+  // can NEVER downgrade a SafetyCheck (protected config/hook path, destructive git op,
+  // unrecoverable deletion) to `"allow"`.
+  if (permissionDecision.behavior === "ask" && permissionDecision.reason._tag === "SafetyCheck") {
+    return {
+      behavior: "ask",
+      reason: permissionDecision.reason,
+      detail: permissionDecision.reason.check
     }
   }
 

@@ -1166,7 +1166,9 @@ export function invokeAuditedInnerToolDirect(
         const reason = !worktreeCheck.safe
           ? (worktreeCheck.reason ?? "worktree confinement violation")
           : permDecision.behavior === "ask"
-            ? `permission mode '${deps.permissionMode}' requires approval`
+            ? permDecision.reason._tag === "SafetyCheck"
+              ? permDecision.reason.check
+              : `permission mode '${deps.permissionMode}' requires approval`
             : safetyDecision.reason
         return {
           ok: false,

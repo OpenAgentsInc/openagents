@@ -29,6 +29,7 @@ import {
   type ToolApprovalRequest
 } from "../chat/permissions.ts"
 import {
+  detectDestructiveGitOperationsFromAst,
   evaluateShellCommandRules,
   parseShellCommandAst,
   type CompoundShellPermissionEvaluation,
@@ -339,6 +340,16 @@ export function detectDestructiveShellWarnings(
     })
   }
 
+  // Shared destructive-git policy detector (single source of truth with Layer 4 permissions)
+  for (const gitMatch of detectDestructiveGitOperationsFromAst(ast)) {
+    push({
+      severity: gitMatch.severity,
+      category: "git-destructive",
+      message: gitMatch.message,
+      subcommand: gitMatch.subcommand
+    })
+  }
+
   for (const sub of ast.commands) {
     const argv = sub.argv
     const exe = (argv[0] ?? "").toLowerCase()
@@ -384,53 +395,6 @@ export function detectDestructiveShellWarnings(
           severity: "medium",
           category: "destructive-delete",
           message: "Recursive deletion (`rm -r`)",
-          subcommand: cmdText
-        })
-      }
-    }
-
-    if (baseExe === "git") {
-      const gitSub = (rest.find((a) => !a.startsWith("-")) ?? "").toLowerCase()
-      if (
-        gitSub === "push" &&
-        rest.some((a) => a === "-f" || a === "--force" || a === "--force-with-lease" || a.startsWith("+"))
-      ) {
-        push({
-          severity: "high",
-          category: "git-destructive",
-          message: "Force push rewrites remote git history",
-          subcommand: cmdText
-        })
-      }
-      if (gitSub === "reset" && rest.includes("--hard")) {
-        push({
-          severity: "high",
-          category: "git-destructive",
-          message: "`git reset --hard` discards uncommitted working-tree changes",
-          subcommand: cmdText
-        })
-      }
-      if (gitSub === "clean" && rest.some((a) => a.includes("f"))) {
-        push({
-          severity: "high",
-          category: "git-destructive",
-          message: "`git clean -f` permanently deletes untracked files",
-          subcommand: cmdText
-        })
-      }
-      if (gitSub === "checkout" && rest.includes("--")) {
-        push({
-          severity: "medium",
-          category: "git-destructive",
-          message: "`git checkout --` discards local file edits",
-          subcommand: cmdText
-        })
-      }
-      if (gitSub === "branch" && rest.includes("-D")) {
-        push({
-          severity: "medium",
-          category: "git-destructive",
-          message: "`git branch -D` force-deletes a branch regardless of merge status",
           subcommand: cmdText
         })
       }

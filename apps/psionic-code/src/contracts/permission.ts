@@ -8,6 +8,24 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import * as Schema from "effect/Schema"
+import {
+  detectDestructiveGitOperationsFromAst,
+  formatDestructiveGitSafetyCheck,
+  inspectGitCheckoutProtection,
+  isPatternSpecificToDestructiveGitMatch,
+  type DestructiveGitMatch
+} from "./destructiveGit.ts"
+
+export {
+  detectDestructiveGitOperationsFromAst,
+  formatDestructiveGitSafetyCheck,
+  inspectGitCheckoutProtection,
+  isBroadDangerousBashPattern,
+  isPatternSpecificToDestructiveGitMatch,
+  type DestructiveGitCategory,
+  type DestructiveGitMatch,
+  type GitCheckoutProtectionState
+} from "./destructiveGit.ts"
 
 export const PermissionMode = Schema.Literals([
   "manual",
@@ -2834,14 +2852,33 @@ function extractTargetFilePathFromRequest(
   return undefined
 }
 
+function hasExplicitSpecificAllowForDestructiveGitMatch(
+  match: DestructiveGitMatch,
+  rules: ReadonlyArray<PermissionRule>,
+  toolName: string
+): boolean {
+  for (const rule of rules) {
+    if (rule.behavior !== "allow") continue
+    const extracted = extractEffectiveRulePattern(rule, toolName)
+    if (!extracted.matchedTool) continue
+    if (!isPatternSpecificToDestructiveGitMatch(extracted.effectivePattern, match)) continue
+    const subEval = evaluateShellCommandRules(match.subcommand, [rule], toolName)
+    if (subEval.overallBehavior === "allow") {
+      return true
+    }
+  }
+  return false
+}
+
 /**
  * Evaluate permission rules and mode with fail-closed, bypass-immune precedence:
  * 1. Explicit deny rule (cannot be bypassed by mode or hooks).
  * 2. Explicit ask rule (cannot be silently bypassed by `bypassPermissions`).
  * 3. Protected config/hook path `SafetyCheck` (`ask` in `auto`/`acceptEdits`/`manual`, `deny` in `dontAsk`; preserves `bypassPermissions`).
- * 4. Explicit allow rule (for compound `bash` commands, EVERY subcommand must match an allow rule).
- * 5. Workspace + `additionalDirs` path confinement (`WorkingDir`) when `cwd` is provided.
- * 6. Mode policy (`bypassPermissions`, `auto`, `acceptEdits`, `dontAsk`, `manual`).
+ * 4. Destructive git `SafetyCheck` (requires explicit narrow allow rule; bypass-immune on dirty/primary checkouts & protected force-pushes).
+ * 5. Explicit allow rule (for compound `bash` commands, EVERY subcommand must match an allow rule).
+ * 6. Workspace + `additionalDirs` path confinement (`WorkingDir`) when `cwd` is provided.
+ * 7. Mode policy (`bypassPermissions`, `auto`, `acceptEdits`, `dontAsk`, `manual`).
  */
 export function evaluatePermission(request: PermissionRequest): PermissionDecision {
   const inputObj = extractParsedInputRecord(request.input, request.rawArgs)
@@ -2925,6 +2962,74 @@ export function evaluatePermission(request: PermissionRequest): PermissionDecisi
     }
   }
 
+  // Destructive git `SafetyCheck`:
+  // - In `manual`, `acceptEdits`, `auto`, and `dontAsk`: destructive git operations
+  //   (`git reset --hard`, `git checkout -- .`, `git restore .`, `git clean -f`,
+  //   `git push --force`, mutations targeting `.git/`) cannot silently execute — broad
+  //   allow rules like `bash(*)` or `bash(git *)` do NOT override this guard; only an
+  //   explicit narrow allow rule (e.g. `bash(git reset --hard*)`) overrides it.
+  // - In `bypassPermissions`: `forcePushProtectedBranch`, `gitInternals`, and
+  //   `discardWorkingTree` targeting a dirty checkout or primary repository checkout
+  //   (non-worktree) are bypass-immune (`ask` interactively) unless explicitly allowed
+  //   by a specific user allow rule.
+  if (bashCommand !== undefined) {
+    const bashAst = compoundEval?.ast ?? parseShellCommandAst(bashCommand)
+    const enforcedDestructiveGit = detectDestructiveGitOperationsFromAst(bashAst).filter(
+      (m) => m.enforceSafetyCheck
+    )
+    if (enforcedDestructiveGit.length > 0) {
+      const unguardedMatches = enforcedDestructiveGit.filter(
+        (m) => !hasExplicitSpecificAllowForDestructiveGitMatch(m, request.rules, request.toolName)
+      )
+      if (unguardedMatches.length > 0) {
+        if (request.mode === "dontAsk") {
+          return {
+            behavior: "deny",
+            reason: PermissionDecisionReason.cases.SafetyCheck.make({
+              check: formatDestructiveGitSafetyCheck(unguardedMatches)
+            })
+          }
+        }
+        if (request.mode === "bypassPermissions") {
+          const alwaysBypassImmune = unguardedMatches.filter(
+            (m) =>
+              m.bypassImmune &&
+              (m.category === "forcePushProtectedBranch" || m.category === "gitInternals")
+          )
+          if (alwaysBypassImmune.length > 0) {
+            return {
+              behavior: "ask",
+              reason: PermissionDecisionReason.cases.SafetyCheck.make({
+                check: formatDestructiveGitSafetyCheck(alwaysBypassImmune)
+              })
+            }
+          }
+          const workingTreeDiscards = unguardedMatches.filter(
+            (m) => m.bypassImmune && m.category === "discardWorkingTree"
+          )
+          for (const match of workingTreeDiscards) {
+            const protection = inspectGitCheckoutProtection(request.cwd, match.targetDir)
+            if (protection.isDirty || protection.isPrimaryCheckout) {
+              return {
+                behavior: "ask",
+                reason: PermissionDecisionReason.cases.SafetyCheck.make({
+                  check: formatDestructiveGitSafetyCheck([match], protection.reason)
+                })
+              }
+            }
+          }
+        } else {
+          return {
+            behavior: "ask",
+            reason: PermissionDecisionReason.cases.SafetyCheck.make({
+              check: formatDestructiveGitSafetyCheck(unguardedMatches)
+            })
+          }
+        }
+      }
+    }
+  }
+
   if (compoundEval?.overallBehavior === "allow") {
     if (compoundEval.subcommandResults.length > 1) {
       return {
@@ -2978,6 +3083,17 @@ export function evaluatePermission(request: PermissionRequest): PermissionDecisi
         reason: PermissionDecisionReason.cases.Mode.make({ mode: request.mode })
       }
     case "auto":
+      if (bashCommand !== undefined) {
+        const bashAst = compoundEval?.ast ?? parseShellCommandAst(bashCommand)
+        if (bashAst.hasParseError) {
+          return {
+            behavior: "ask",
+            reason: PermissionDecisionReason.cases.SafetyCheck.make({
+              check: `Shell parse error (fail-closed in auto mode): ${bashAst.parseError ?? "malformed syntax"}`
+            })
+          }
+        }
+      }
       return {
         behavior: "allow",
         reason: PermissionDecisionReason.cases.Mode.make({ mode: request.mode })
