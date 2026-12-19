@@ -248,7 +248,8 @@ export function createBuiltInTools(bridge: BuiltInToolsBridge): ReadonlyArray<To
     {
       name: "edit",
       options: { codemode: false },
-      description: "Replace exact text inside an existing file.",
+      description:
+        "Edit an existing file via Hashline anchor hunks (`edits`) or exact string replacement (`oldString`/`newString`).",
       input: {
         type: "object",
         properties: {
@@ -256,9 +257,22 @@ export function createBuiltInTools(bridge: BuiltInToolsBridge): ReadonlyArray<To
           path: { type: "string" },
           oldString: { type: "string" },
           newString: { type: "string" },
-          replaceAll: { type: "boolean" }
+          replaceAll: { type: "boolean" },
+          edits: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                startAnchor: { type: "string" },
+                endAnchor: { type: "string" },
+                op: { type: "string", enum: ["replace", "insert_after", "delete"] },
+                content: { type: "string" }
+              },
+              required: ["startAnchor", "op"]
+            }
+          }
         },
-        required: ["filePath", "oldString", "newString"]
+        required: ["filePath"]
       } as unknown as Tool.Info["input"],
       execute: (inp, ctx) =>
         runWsTool("edit", "edit", inp, ctx, (rec, cwd) => {
@@ -267,13 +281,23 @@ export function createBuiltInTools(bridge: BuiltInToolsBridge): ReadonlyArray<To
           return {
             args: {
               filePath: abs,
-              oldString: typeof rec["oldString"] === "string" ? rec["oldString"] : String(rec["old_string"] ?? ""),
-              newString: typeof rec["newString"] === "string" ? rec["newString"] : String(rec["new_string"] ?? ""),
-              ...(typeof rec["replaceAll"] === "boolean"
-                ? { replaceAll: rec["replaceAll"] }
-                : typeof rec["replace_all"] === "boolean"
-                  ? { replaceAll: rec["replace_all"] }
-                  : {})
+              ...(Array.isArray(rec["edits"])
+                ? { edits: rec["edits"] }
+                : {
+                    oldString:
+                      typeof rec["oldString"] === "string"
+                        ? rec["oldString"]
+                        : String(rec["old_string"] ?? ""),
+                    newString:
+                      typeof rec["newString"] === "string"
+                        ? rec["newString"]
+                        : String(rec["new_string"] ?? ""),
+                    ...(typeof rec["replaceAll"] === "boolean"
+                      ? { replaceAll: rec["replaceAll"] }
+                      : typeof rec["replace_all"] === "boolean"
+                        ? { replaceAll: rec["replace_all"] }
+                        : {})
+                  })
             },
             resources: [abs]
           }

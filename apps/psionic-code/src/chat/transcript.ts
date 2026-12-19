@@ -287,6 +287,7 @@ export function extractPersistedToolDiffMetadata(
     readonly contextLines?: number | undefined
     readonly startLine?: number | undefined
     readonly oldContent?: string | undefined
+    readonly newContent?: string | undefined
   } = {}
 ): PersistedToolDiffMetadata | undefined {
   if (toolName !== "edit" && toolName !== "write") return undefined
@@ -304,9 +305,16 @@ export function extractPersistedToolDiffMetadata(
 
   const oldRaw = options.oldContent ?? args.oldString ?? args.old_string
   const newRaw =
-    toolName === "edit" ? (args.newString ?? args.new_string ?? "") : (args.content ?? "")
+    options.newContent ??
+    (toolName === "edit" ? (args.newString ?? args.new_string ?? "") : (args.content ?? ""))
 
-  if (toolName === "edit" && oldRaw === undefined && args.newString === undefined && args.new_string === undefined) {
+  if (
+    toolName === "edit" &&
+    oldRaw === undefined &&
+    options.newContent === undefined &&
+    args.newString === undefined &&
+    args.new_string === undefined
+  ) {
     return undefined
   }
   if (toolName === "write" && args.content === undefined) {

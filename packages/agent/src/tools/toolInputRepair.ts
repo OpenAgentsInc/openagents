@@ -168,6 +168,10 @@ const SCHEMA_PARAMETER_ALIASES: ReadonlyArray<
   ["newString", ["new_string"]],
   ["replace_all", ["replaceAll"]],
   ["replaceAll", ["replace_all"]],
+  ["start_anchor", ["startAnchor"]],
+  ["startAnchor", ["start_anchor"]],
+  ["end_anchor", ["endAnchor"]],
+  ["endAnchor", ["end_anchor"]],
   ["timeout_ms", ["timeoutMs", "timeout"]],
   ["timeout", ["timeoutMs"]]
 ]

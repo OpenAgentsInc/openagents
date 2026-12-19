@@ -8,6 +8,13 @@ import * as Schema from "effect/Schema"
 import { checkEditIntegrity } from "../../harness/editGrounding.ts"
 import { computeFileContentHash, normalizeFileStatePath } from "../fileStateCache.ts"
 import { makeUnsafeKeyedMutex, type KeyedMutex } from "../keyedMutex.ts"
+import {
+  applyHashlineEdits,
+  buildRefreshedAnchorWindowForEdits,
+  formatHashline,
+  type HashlineEditInput,
+  type HashlineEditOp
+} from "./hashline.ts"
 import { resolveHostShellSandboxStatus } from "./osSandbox.ts"
 import {
   formatToolDisplayPath,
@@ -377,6 +384,15 @@ const WriteInput = Schema.Struct({
   content: Schema.String
 })
 
+const EditHunkInput = Schema.Struct({
+  startAnchor: Schema.optionalKey(Schema.String),
+  start_anchor: Schema.optionalKey(Schema.String),
+  endAnchor: Schema.optionalKey(Schema.String),
+  end_anchor: Schema.optionalKey(Schema.String),
+  op: Schema.Literals(["replace", "insert_after", "delete"]),
+  content: Schema.optionalKey(Schema.String)
+})
+
 const EditInput = Schema.Struct({
   filePath: Schema.optionalKey(Schema.String),
   file_path: Schema.optionalKey(Schema.String),
@@ -386,7 +402,8 @@ const EditInput = Schema.Struct({
   newString: Schema.optionalKey(Schema.String),
   new_string: Schema.optionalKey(Schema.String),
   replaceAll: Schema.optionalKey(Schema.Boolean),
-  replace_all: Schema.optionalKey(Schema.Boolean)
+  replace_all: Schema.optionalKey(Schema.Boolean),
+  edits: Schema.optionalKey(Schema.Array(EditHunkInput))
 })
 
 // --- UTF-8 Guard, BOM Preservation, 3-Tier LF-View Matching, LCS CRLF & `missHint` ---
@@ -834,7 +851,7 @@ function writeBufferAtomicallySync(targetPath: string, payload: Buffer): void {
 export const readTool: WorkspaceTool = makeWorkspaceTool({
   name: "read",
   description:
-    "Read a UTF-8 text file (workspace-relative or explicit absolute/`~/` path) with 1-based line numbers (up to 250 lines per call), or read a PNG/JPEG/GIF/WebP image returning a multimodal image attachment (auto-downscaled to <5MB and <=2000px).",
+    "Read a UTF-8 text file (workspace-relative or explicit absolute/`~/` path) with 1-based `<line>#<hash> | <content>` Hashline anchors (up to 250 lines per call), or read a PNG/JPEG/GIF/WebP image returning a multimodal image attachment (auto-downscaled to <5MB and <=2000px).",
   parameters: {
     type: "object",
     properties: {
@@ -970,7 +987,13 @@ export const readTool: WorkspaceTool = makeWorkspaceTool({
       const allLines = rawBuf.toString("utf8").split(/\r?\n/)
       const end = Math.min(allLines.length, start + count - 1)
       const slice = allLines.slice(start - 1, end)
-      const numbered = slice.map((line, idx) => `${String(start + idx).padStart(4, " ")} | ${line}`)
+      const useHashlines = ctx.enableHashlines !== false
+      const padWidth = String(Math.max(1, end)).length
+      const numbered = slice.map((line, idx) =>
+        useHashlines
+          ? formatHashline(start + idx, line, padWidth)
+          : `${String(start + idx).padStart(4, " ")} | ${line}`
+      )
       const body = truncateOutput(numbered.join("\n"), MAX_READ_BYTES)
       ctx.fileStateCache.recordRead({
         path: resolved,
@@ -994,7 +1017,13 @@ export const readTool: WorkspaceTool = makeWorkspaceTool({
     const allLines = rawBuf.toString("utf8").split(/\r?\n/)
     const end = Math.min(allLines.length, start + count - 1)
     const slice = allLines.slice(start - 1, end)
-    const numbered = slice.map((line, idx) => `${String(start + idx).padStart(4, " ")} | ${line}`)
+    const useHashlines = ctx.enableHashlines !== false
+    const padWidth = String(Math.max(1, end)).length
+    const numbered = slice.map((line, idx) =>
+      useHashlines
+        ? formatHashline(start + idx, line, padWidth)
+        : `${String(start + idx).padStart(4, " ")} | ${line}`
+    )
     const body = truncateOutput(numbered.join("\n"), MAX_READ_BYTES)
     return {
       content: `File: ${displayPath} (lines ${start}-${end} of ${allLines.length})\n${body}`,
@@ -1239,7 +1268,7 @@ export const writeTool: WorkspaceTool = makeWorkspaceTool({
 export const editTool: WorkspaceTool = makeWorkspaceTool({
   name: "edit",
   description:
-    "Perform a string replacement inside an existing UTF-8 file (preserves CRLF/LF line endings and UTF-8 BOM, matches exact text with typographic quote/dash/space and trailing-whitespace fallback tiers, and runs syntax integrity checks).",
+    "Edit an existing UTF-8 file using either atomic Hashline anchor hunks (`edits: [{ startAnchor: '42#a7', endAnchor?: '45#c2', op: 'replace' | 'insert_after' | 'delete', content? }]`, preferred for duplicate blocks and multi-hunk updates) or exact string replacement (`oldString`/`newString`, preserves CRLF/LF line endings and UTF-8 BOM, runs syntax integrity checks).",
   parameters: {
     type: "object",
     properties: {
@@ -1247,14 +1276,48 @@ export const editTool: WorkspaceTool = makeWorkspaceTool({
         type: "string",
         description: "Path to the existing file (relative, `~/`, or absolute)"
       },
-      oldString: { type: "string", description: "Exact existing text to replace" },
-      newString: { type: "string", description: "Replacement text" },
+      oldString: {
+        type: "string",
+        description: "Exact existing text to replace (legacy mode when `edits` is omitted)"
+      },
+      newString: {
+        type: "string",
+        description: "Replacement text (legacy mode when `edits` is omitted)"
+      },
       replaceAll: {
         type: "boolean",
         description: "Replace all occurrences instead of requiring a unique match (default: false)"
+      },
+      edits: {
+        type: "array",
+        description:
+          "Optional atomic list of Hashline anchor hunks (`<line>#<2-char-hash>` from `read`), applied bottom-up so line offsets never shift",
+        items: {
+          type: "object",
+          properties: {
+            startAnchor: {
+              type: "string",
+              description: "1-based hashline anchor from `read` (e.g. `'42#a7'`, or `'0#00'` with `insert_after` for top of file)"
+            },
+            endAnchor: {
+              type: "string",
+              description: "Optional inclusive end hashline anchor for multi-line `replace` or `delete` (defaults to `startAnchor`)"
+            },
+            op: {
+              type: "string",
+              enum: ["replace", "insert_after", "delete"],
+              description: "Anchor edit operation (`replace`, `insert_after`, or `delete`)"
+            },
+            content: {
+              type: "string",
+              description: "Replacement or inserted line(s) (required for `replace` and `insert_after`)"
+            }
+          },
+          required: ["startAnchor", "op"]
+        }
       }
     },
-    required: ["filePath", "oldString", "newString"]
+    required: ["filePath"]
   },
   inputSchema: EditInput,
   readOnly: false,
@@ -1264,6 +1327,34 @@ export const editTool: WorkspaceTool = makeWorkspaceTool({
     const rawPath = i.filePath?.trim() || i.file_path?.trim() || i.path?.trim()
     if (!rawPath) {
       return { ok: false, error: "Invalid arguments for edit: Missing required parameter 'filePath'." }
+    }
+    if (i.edits !== undefined) {
+      if (i.edits.length === 0) {
+        return {
+          ok: false,
+          error: "Invalid arguments for edit: 'edits' array must contain at least one hunk."
+        }
+      }
+      for (let idx = 0; idx < i.edits.length; idx += 1) {
+        const hunk = i.edits[idx]!
+        const startAnchor = hunk.startAnchor?.trim() || hunk.start_anchor?.trim()
+        if (!startAnchor) {
+          return {
+            ok: false,
+            error: `Invalid arguments for edit: Missing required parameter 'edits[${idx}].startAnchor'.`
+          }
+        }
+        if (
+          (hunk.op === "replace" || hunk.op === "insert_after") &&
+          typeof hunk.content !== "string"
+        ) {
+          return {
+            ok: false,
+            error: `Invalid arguments for edit: Missing required parameter 'edits[${idx}].content' for op '${hunk.op}'.`
+          }
+        }
+      }
+      return { ok: true }
     }
     const oldStr = i.oldString ?? i.old_string
     if (oldStr === undefined) {
@@ -1287,25 +1378,36 @@ export const editTool: WorkspaceTool = makeWorkspaceTool({
     if (!rawPath) {
       return { content: "Error: 'filePath' is required.", preview: "missing path", ok: false }
     }
+    const normalizedEdits: ReadonlyArray<HashlineEditInput> | undefined =
+      input.edits !== undefined
+        ? input.edits.map((hunk) => ({
+            startAnchor: (hunk.startAnchor ?? hunk.start_anchor ?? "").trim(),
+            endAnchor: (hunk.endAnchor ?? hunk.end_anchor)?.trim(),
+            op: hunk.op as HashlineEditOp,
+            content: hunk.content
+          }))
+        : undefined
     const oldStringRaw = input.oldString ?? input.old_string
     const newStringRaw = input.newString ?? input.new_string
     const replaceAll = (input.replaceAll ?? input.replace_all) === true
 
-    if (oldStringRaw === undefined || oldStringRaw.length === 0) {
-      return {
-        content: "Error: 'oldString' must not be empty. Use write to create or overwrite a file.",
-        preview: "empty oldString",
-        ok: false
+    if (normalizedEdits === undefined) {
+      if (oldStringRaw === undefined || oldStringRaw.length === 0) {
+        return {
+          content: "Error: 'oldString' must not be empty. Use write to create or overwrite a file.",
+          preview: "empty oldString",
+          ok: false
+        }
       }
-    }
-    if (newStringRaw === undefined) {
-      return { content: "Error: 'newString' is required.", preview: "missing newString", ok: false }
-    }
-    if (oldStringRaw === newStringRaw) {
-      return {
-        content: "Error: No changes to apply: oldString and newString are identical.",
-        preview: "identical strings",
-        ok: false
+      if (newStringRaw === undefined) {
+        return { content: "Error: 'newString' is required.", preview: "missing newString", ok: false }
+      }
+      if (oldStringRaw === newStringRaw) {
+        return {
+          content: "Error: No changes to apply: oldString and newString are identical.",
+          preview: "identical strings",
+          ok: false
+        }
       }
     }
 
@@ -1329,16 +1431,36 @@ export const editTool: WorkspaceTool = makeWorkspaceTool({
       const rawBuf = fs.readFileSync(resolved)
       if (ctx.fileStateCache) {
         const freshness = ctx.fileStateCache.checkFreshness(resolved, stat, rawBuf)
-        if (freshness.status === "unread") {
-          return {
-            content: `Error: File must be read before editing; call read first on '${rawPath}'.`,
-            preview: "read required before edit",
-            ok: false
+        if (freshness.status === "unread" || freshness.status === "stale") {
+          let refreshedSuffix = ""
+          if (normalizedEdits !== undefined && isUtf8(rawBuf)) {
+            const currentBody = splitUtf8Bom(utf8BodyDecoder.decode(rawBuf)).text
+            const win = buildRefreshedAnchorWindowForEdits(currentBody, normalizedEdits)
+            if (win) {
+              refreshedSuffix = `\n\n${win.snippet}`
+              ctx.fileStateCache.recordRead({
+                path: resolved,
+                mtimeMs: stat.mtimeMs,
+                size: stat.size,
+                offset: win.startLine,
+                limit: win.endLine - win.startLine + 1,
+                isPartialView: win.startLine > 1 || win.endLine < win.totalLines,
+                contentHash: computeFileContentHash(rawBuf),
+                byteLength: rawBuf.byteLength,
+                readAtMs: Date.now(),
+                lineCount: win.totalLines
+              })
+            }
           }
-        }
-        if (freshness.status === "stale") {
+          if (freshness.status === "unread") {
+            return {
+              content: `Error: File must be read before editing; call read first on '${rawPath}'.${refreshedSuffix}`,
+              preview: "read required before edit",
+              ok: false
+            }
+          }
           return {
-            content: `Error: File modified on disk since last read; re-read before editing '${rawPath}' (${freshness.reason}).`,
+            content: `Error: File modified on disk since last read; re-read before editing '${rawPath}' (${freshness.reason}).${refreshedSuffix}`,
             preview: "file modified on disk",
             ok: false
           }
@@ -1355,14 +1477,73 @@ export const editTool: WorkspaceTool = makeWorkspaceTool({
 
       const fileHadBom = hasUtf8Bom(rawBuf)
       const source = splitUtf8Bom(utf8BodyDecoder.decode(rawBuf)).text
+
+      if (normalizedEdits !== undefined) {
+        const hashlineRes = applyHashlineEdits(source, normalizedEdits)
+        if (!hashlineRes.ok) {
+          return {
+            content: hashlineRes.error,
+            preview: hashlineRes.preview,
+            ok: false
+          }
+        }
+
+        const finalText = fileHadBom ? joinUtf8Bom(hashlineRes.content, true) : hashlineRes.content
+        const postBuf = Buffer.from(finalText, "utf8")
+        if (postBuf.equals(rawBuf)) {
+          return {
+            content: `Error: No changes to apply: edit leaves '${rawPath}' unchanged.`,
+            preview: "no changes",
+            ok: false
+          }
+        }
+
+        writeBufferAtomicallySync(resolved, postBuf)
+
+        if (ctx.fileStateCache) {
+          const postStat = fs.statSync(resolved)
+          const lineCount =
+            hashlineRes.content.length === 0 ? 0 : hashlineRes.content.split(/\r?\n/).length
+          ctx.fileStateCache.recordWrite({
+            path: resolved,
+            mtimeMs: postStat.mtimeMs,
+            size: postStat.size,
+            contentHash: computeFileContentHash(postBuf),
+            byteLength: postBuf.byteLength,
+            readAtMs: Date.now(),
+            lastOp: "edit",
+            lineCount
+          })
+        }
+
+        const rel = formatToolDisplayPath(ctx.cwd, resolved)
+        const integrityWarning = checkEditIntegrity(ctx.cwd, resolved)
+        const countLabel =
+          hashlineRes.appliedCount === 1
+            ? "1 anchor hunk"
+            : `${hashlineRes.appliedCount} anchor hunks`
+        const relocatedNote =
+          hashlineRes.relocatedCount > 0 ? `, ${hashlineRes.relocatedCount} relocated` : ""
+        const summaryLabel = `${countLabel}${relocatedNote}`
+        const message = integrityWarning
+          ? `Edited ${rel} (${summaryLabel}).\n${integrityWarning}`
+          : `Edited ${rel} (${summaryLabel}).`
+        return {
+          content: message,
+          preview: integrityWarning ? `${countLabel} · syntax warning` : countLabel,
+          ok: true,
+          mutated: true
+        }
+      }
+
       const effectiveOldString =
-        fileHadBom && oldStringRaw.startsWith(UTF8_BOM_CHAR)
-          ? oldStringRaw.slice(1)
-          : oldStringRaw
+        fileHadBom && oldStringRaw!.startsWith(UTF8_BOM_CHAR)
+          ? oldStringRaw!.slice(1)
+          : oldStringRaw!
       const effectiveNewString =
-        fileHadBom && newStringRaw.startsWith(UTF8_BOM_CHAR)
-          ? newStringRaw.slice(1)
-          : newStringRaw
+        fileHadBom && newStringRaw!.startsWith(UTF8_BOM_CHAR)
+          ? newStringRaw!.slice(1)
+          : newStringRaw!
 
       // Strings that differ only in `\r` explicitly request changing line endings on exact bytes;
       // every other edit matches against the LF view across 3 tiers and preserves region endings.

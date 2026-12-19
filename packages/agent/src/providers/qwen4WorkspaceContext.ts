@@ -130,7 +130,7 @@ export const resolvePsionicQwen4PrefixPrewarmUrl = (
   opts?: ResolvePsionicQwen4EndpointOptions
 ): string => resolvePsionicQwen4Endpoint(rawBaseUrl, opts).prefixPrewarmUrl
 
-const READ_LINE_GUTTER_RE = /^\s*\d+\s*[|:\t]\s?/
+const READ_LINE_GUTTER_RE = /^\s*\d+(?:#[0-9a-z]{2})?\s*[|:\t]\s?/i
 
 const stripReadOutputDecorations = (rawText: string): string => {
   if (!rawText) return ""

@@ -209,6 +209,10 @@ export interface WorkspaceToolContext {
    * `content` and `rawOutput` while preserving `rawDisplayOutput` for TUI rendering (default `true`).
    */
   readonly stripAnsiForModel?: boolean | undefined
+  /**
+   * Emit compact `<line>#<2-char-hash> | <content>` Hashline anchors on `read` output (default `true`).
+   */
+  readonly enableHashlines?: boolean | undefined
 }
 
 export interface WorkspaceToolImageAttachment {
@@ -286,6 +290,8 @@ export interface CreateWorkspaceToolsOptions {
   readonly scrubEnv?: boolean | undefined
   /** Explicit parent env variable names permitted through subprocess secret scrubbing. */
   readonly envAllowlist?: ReadonlyArray<string> | undefined
+  /** Emit compact `<line>#<2-char-hash> | <content>` Hashline anchors on `read` output (default `true`). */
+  readonly enableHashlines?: boolean | undefined
 }
 
 export type WorkspaceToolsOptions = CreateWorkspaceToolsOptions

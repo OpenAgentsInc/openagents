@@ -401,6 +401,8 @@ export class ChatSession {
   private readonly adminSkillsDir: string | null | undefined
   private readonly enableLocalLlmMemory: boolean
   private readonly localLlmMemoryCaller: LocalLlmMemoryCaller | undefined
+  private readonly enableEditAutoRepair: boolean | undefined
+  private readonly editAutoRepairCaller: import("./editAutoRepair.ts").EditAutoRepairCaller | undefined
   private legacyMemoryEntries: ReadonlyArray<LegacyMemoryEntry> = []
   private sessionColor: SessionAccentColor = "default"
   private prefersReducedMotion: boolean = false
@@ -564,6 +566,8 @@ export class ChatSession {
     this.retryOptionsOverride = sessionOptions?.retryOptions
     this.onRetryCallback = sessionOptions?.onRetry
     this.localLlmMemoryCaller = sessionOptions?.localLlmMemoryCaller
+    this.enableEditAutoRepair = sessionOptions?.enableEditAutoRepair
+    this.editAutoRepairCaller = sessionOptions?.editAutoRepairCaller
     this.sessionColor = sessionOptions?.sessionColor ?? "default"
     this.prefersReducedMotion =
       sessionOptions?.prefersReducedMotion ??
@@ -1189,6 +1193,8 @@ export class ChatSession {
       enableMemoryConsolidation: this.enableMemoryConsolidation,
       enableLocalLlmMemory: this.enableLocalLlmMemory,
       localLlmMemoryCaller: this.localLlmMemoryCaller,
+      enableEditAutoRepair: this.enableEditAutoRepair,
+      editAutoRepairCaller: this.editAutoRepairCaller,
       mailboxApprovalConfig: this.mailboxApprovalConfig,
       compactionHost: this.getCompactionHostState(),
       hooks: this.hooks,

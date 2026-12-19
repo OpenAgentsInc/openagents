@@ -20,6 +20,7 @@ import { READ_PDF_TOOL_NAME } from "../tools/pdfTool.ts"
 import { isSendMessageTool, SEND_MESSAGE_TOOL_NAME } from "../tools/teamTools.ts"
 import { isWorkflowTool } from "../tools/workflowTool.ts"
 import {
+  parseHashlineAnchor,
   resolveToolPath,
   validateToolParameters,
   type FileStateCache,
@@ -28,8 +29,13 @@ import {
   type WorkspaceToolImageAttachment,
   type WorkspaceToolOutput
 } from "../tools/workspaceTools.ts"
+import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import type { TurnAttachmentTracker } from "./attachments.ts"
 import { evaluateEscalationDecision } from "./decisionGate.ts"
+import {
+  attemptPostEditAutoRepair,
+  type EditAutoRepairCaller
+} from "./editAutoRepair.ts"
 import type { NestedInstructionTracker } from "./instructions.ts"
 import {
   isMutatingToolName,
@@ -218,6 +224,10 @@ export interface ExecuteSingleToolCallDeps {
   readonly deferredCandidatePool: ReadonlyArray<WorkspaceTool>
   readonly toolContext: ToolExecutionContext & WorkspaceToolContext
   readonly activeTurnEndpoint: ChatEndpoint
+  readonly mode?: import("./provider.ts").ExecutionMode | undefined
+  readonly cloudAuth?: OpenAgentsStoredAuth | undefined
+  readonly enableEditAutoRepair?: boolean | undefined
+  readonly editAutoRepairCaller?: EditAutoRepairCaller | undefined
   readonly containerBinding: SessionContainerBinding | null
   readonly getCwd: () => string
   readonly getAdditionalDirs: () => ReadonlyArray<string>
@@ -704,6 +714,20 @@ export function executeSingleToolCall(
           }
           editStartLine = lineNum
         }
+      } else if (Array.isArray(executedEffectiveInput["edits"]) && executedEffectiveInput["edits"].length > 0) {
+        const firstHunk = executedEffectiveInput["edits"][0] as Record<string, unknown> | undefined
+        const rawStart =
+          typeof firstHunk?.["startAnchor"] === "string"
+            ? firstHunk["startAnchor"]
+            : typeof firstHunk?.["start_anchor"] === "string"
+              ? firstHunk["start_anchor"]
+              : undefined
+        if (rawStart) {
+          const parsedAnchor = parseHashlineAnchor(rawStart)
+          if (parsedAnchor && parsedAnchor.line >= 1) {
+            editStartLine = parsedAnchor.line
+          }
+        }
       }
     }
 
@@ -928,7 +952,64 @@ export function executeSingleToolCall(
 
     const durationMs = Date.now() - started
     let content = output.content
+    let effectivePreview = output.preview
     let effectiveRawOutput = output.rawOutput
+    let postEditDiskTextForDiff: string | undefined
+
+    // Post-edit parse-failure auto-repair (`OMP-03` / `#14886`): when an applied `edit` turns a
+    // previously valid file into a syntax error (`[Edit Integrity WARNING: ...]`), run a single
+    // bounded localized repair and accept ONLY if it parses cleanly and is not a revert.
+    if (
+      permTarget.effectiveName === "edit" &&
+      output.ok &&
+      output.mutated &&
+      resolvedMutatedTargetPath &&
+      preEditTextContent !== undefined &&
+      content.includes("[Edit Integrity WARNING:") &&
+      deps.containerBinding === null
+    ) {
+      const repairOutcome = yield* Effect.tryPromise({
+        try: () =>
+          attemptPostEditAutoRepair({
+            cwd: callToolContext.cwd,
+            resolvedFilePath: resolvedMutatedTargetPath,
+            displayPath: executedSummary || resolvedMutatedTargetPath,
+            preEditContent: preEditTextContent,
+            toolOutputContent: content,
+            fileStateCache: deps.fileStateCache,
+            mode: deps.mode ?? "local",
+            activeEndpoint: deps.activeTurnEndpoint,
+            cloudAuth: deps.cloudAuth,
+            enableEditAutoRepair: deps.enableEditAutoRepair,
+            caller: deps.editAutoRepairCaller,
+            fetchImpl: deps.fetchImpl,
+            signal: toolSignal
+          }),
+        catch: () => ({ repaired: false as const, content })
+      }).pipe(Effect.catch((fallback) => Effect.succeed(fallback)))
+      if (repairOutcome.repaired) {
+        content = repairOutcome.content
+        effectivePreview = effectivePreview.replace(/ · syntax warning$/, " · auto-repaired")
+        effectiveRawOutput = undefined
+      }
+    }
+
+    if (
+      permTarget.effectiveName === "edit" &&
+      output.ok &&
+      output.mutated &&
+      resolvedMutatedTargetPath &&
+      Array.isArray(executedEffectiveInput["edits"])
+    ) {
+      try {
+        const postBuf = fs.readFileSync(resolvedMutatedTargetPath)
+        if (postBuf.byteLength <= 256 * 1024 && !postBuf.subarray(0, Math.min(postBuf.byteLength, 8_192)).includes(0)) {
+          postEditDiskTextForDiff = postBuf.toString("utf8")
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
 
     // Reset read/search deduplication caches after any workspace mutation
     if (output.mutated) {
@@ -1047,7 +1128,7 @@ export function executeSingleToolCall(
           rawArgs: executedEffectiveRawArgs,
           toolInput: executedEffectiveInput,
           output: content,
-          preview: output.preview,
+          preview: effectivePreview,
           mutated: output.mutated,
           durationMs
         },
@@ -1101,6 +1182,13 @@ export function executeSingleToolCall(
       output.ok && (permTarget.effectiveName === "edit" || permTarget.effectiveName === "write")
         ? extractPersistedToolDiffMetadata(permTarget.effectiveName, executedEffectiveRawArgs, {
             ...(editStartLine !== undefined ? { startLine: editStartLine } : {}),
+            ...(postEditDiskTextForDiff !== undefined && preEditTextContent !== undefined
+              ? {
+                  startLine: 1,
+                  oldContent: preEditTextContent,
+                  newContent: postEditDiskTextForDiff
+                }
+              : {}),
             ...(permTarget.effectiveName === "write" &&
             preEditExisted &&
             preEditTextContent !== undefined
@@ -1113,14 +1201,14 @@ export function executeSingleToolCall(
         ? {
             ...parseBashToolResultMetadata(
               output.rawDisplayOutput ?? output.content,
-              output.preview,
+              effectivePreview,
               output.ok,
               output.rawDisplayOutput ?? output.rawOutput
             )
           }
         : {
-            ...((output.rawDisplayOutput ?? output.rawOutput ?? output.content).length > 0
-              ? { fullOutput: output.rawDisplayOutput ?? output.rawOutput ?? output.content }
+            ...((output.rawDisplayOutput ?? output.rawOutput ?? content).length > 0
+              ? { fullOutput: output.rawDisplayOutput ?? output.rawOutput ?? content }
               : {}),
             ...(persistedDiff !== undefined ? { diff: persistedDiff } : {})
           }
@@ -1132,7 +1220,7 @@ export function executeSingleToolCall(
         turnId: deps.turnId,
         name: call.name,
         summary: executedSummary,
-        preview: output.preview,
+        preview: effectivePreview,
         ok: output.ok,
         durationMs,
         mutated: output.mutated === true
@@ -1150,7 +1238,7 @@ export function executeSingleToolCall(
         deduped: false,
         mutated: output.mutated === true,
         ok: output.ok,
-        preview: output.preview,
+        preview: effectivePreview,
         durationMs,
         content,
         ...(effectiveRawOutput !== undefined ? { rawOutput: effectiveRawOutput } : {}),

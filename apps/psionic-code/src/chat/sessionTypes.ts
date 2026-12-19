@@ -90,6 +90,7 @@ import type {
 import type { CommandSessionAdapter } from "./commandRegistry.ts"
 import type { MidTurnCompactionOptions } from "./compaction.ts"
 import type { CompactionHostState } from "./compactionCoordinator.ts"
+import type { EditAutoRepairCaller } from "./editAutoRepair.ts"
 import type { ContextBreakdownReport } from "./contextBreakdown.ts"
 import {
   DEFAULT_DECISION_GATE_SETTINGS,
@@ -958,6 +959,8 @@ export interface ChatSessionOptions {
   readonly adminSkillsDir?: string | null | undefined
   readonly enableLocalLlmMemory?: boolean | undefined
   readonly localLlmMemoryCaller?: LocalLlmMemoryCaller | undefined
+  readonly enableEditAutoRepair?: boolean | undefined
+  readonly editAutoRepairCaller?: EditAutoRepairCaller | undefined
   readonly taskDagDir?: string | undefined
   readonly taskDagStore?: TaskDagStore | undefined
   readonly sessionColor?: SessionAccentColor | undefined
@@ -999,6 +1002,8 @@ export interface TurnLoopHost {
   readonly enableMemoryConsolidation: boolean
   readonly enableLocalLlmMemory: boolean
   readonly localLlmMemoryCaller: LocalLlmMemoryCaller | undefined
+  readonly enableEditAutoRepair?: boolean | undefined
+  readonly editAutoRepairCaller?: EditAutoRepairCaller | undefined
   readonly mailboxApprovalConfig: MailboxApprovalConfig | undefined
   readonly compactionHost: CompactionHostState
   readonly hooks: SessionHooksBridge

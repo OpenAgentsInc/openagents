@@ -57,6 +57,26 @@ import {
   type SupportedImageMediaType
 } from "./workspace/fileTools.ts"
 import {
+  applyHashlineEdits,
+  buildRefreshedAnchorWindowForEdits,
+  computeLineHash,
+  CROCKFORD_BASE32_ALPHABET,
+  formatHashline,
+  formatHashlineSlice,
+  HASHLINE_ERROR_WINDOW_RADIUS,
+  HASHLINE_SEARCH_RADIUS,
+  parseHashlineAnchor,
+  resolveHashlineAnchor,
+  stripEchoedHashlinePrefixes,
+  type ApplyHashlineEditsOptions,
+  type ApplyHashlineEditsResult,
+  type HashlineEditInput,
+  type HashlineEditOp,
+  type ParsedHashlineAnchor,
+  type ResolvedHashlineAnchorResult,
+  type ResolveHashlineAnchorOptions
+} from "./workspace/hashline.ts"
+import {
   captureLoginShellEnvSnapshot,
   clearLoginShellEnvSnapshotCache,
   getCachedLoginShellEnvSnapshot,
@@ -121,23 +141,31 @@ import {
 
 export {
   alignLines,
+  applyHashlineEdits,
   around,
+  buildRefreshedAnchorWindowForEdits,
   byteBoundary,
   captureLoginShellEnvSnapshot,
   clearLoginShellEnvSnapshotCache,
+  computeLineHash,
   confineToAllowedRoots,
   confineToRoot,
+  CROCKFORD_BASE32_ALPHABET,
   DEFAULT_BASH_TIMEOUT_MS,
   DEFAULT_GREP_HEAD_LIMIT,
   DEFAULT_TOOL_NAME_ALIASES,
   DEFAULT_TOOL_REPAIR_MAX_DEPTH,
   detectImageMediaType,
   fileMutationMutex,
+  formatHashline,
+  formatHashlineSlice,
   formatToolRepairNote,
   getCachedLoginShellEnvSnapshot,
   getSessionBashCwd,
   globToRegExp,
   graphemeTailStart,
+  HASHLINE_ERROR_WINDOW_RADIUS,
+  HASHLINE_SEARCH_RADIUS,
   hasUtf8Bom,
   isReadOnlyShellCommand,
   isRepairableWorkspaceTool,
@@ -152,6 +180,7 @@ export {
   MAX_READ_IMAGE_DIMENSION,
   missHint,
   normalizeForMatch,
+  parseHashlineAnchor,
   previewRipgrepLineText,
   readImageDimensionsFromBuffer,
   readPwdFileNoFollow,
@@ -159,6 +188,7 @@ export {
   repairToolInput,
   repairToolInputEffect,
   resetSessionBashCwd,
+  resolveHashlineAnchor,
   resolveHostShellSandboxStatus,
   resolveToolNameAlias,
   resolveToolPath,
@@ -166,26 +196,34 @@ export {
   setSessionBashCwd,
   splitUtf8Bom,
   stripAnsiAndControlNoise,
+  stripEchoedHashlinePrefixes,
   toWireToolDefinitions,
   validateToolParameters,
   withRegionEndings,
   withToolInputRepair,
   type AllowedRootsOption,
+  type ApplyHashlineEditsOptions,
+  type ApplyHashlineEditsResult,
   type BackgroundBashLaunchResult,
   type BackgroundBashRequest,
   type CreateWorkspaceToolsOptions,
   type EditRegionMatch,
   type ForegroundBashHandle,
   type ForegroundBashPromotionTarget,
+  type HashlineEditInput,
+  type HashlineEditOp,
   type HostShellSandboxAuditReceipt,
   type HostShellSandboxStatus,
   type ImageDimensions,
   type JsonSchemaLike,
   type KeyedMutex,
   type LoginShellEnvSnapshotOptions,
+  type ParsedHashlineAnchor,
   type RawToolArgsRepairResult,
   type RepairableWorkspaceToolShape,
   type RepairToolInputOptions,
+  type ResolvedHashlineAnchorResult,
+  type ResolveHashlineAnchorOptions,
   type StripAnsiAndControlOptions,
   type SupportedImageMediaType,
   type ToolInputRepairResult,
@@ -237,7 +275,8 @@ export function createWorkspaceTools(
     options.allowedRoots === undefined &&
     options.sandbox === undefined &&
     typeof options.scrubEnv !== "boolean" &&
-    options.envAllowlist === undefined
+    options.envAllowlist === undefined &&
+    typeof options.enableHashlines !== "boolean"
   ) {
     return sorted
   }
@@ -246,6 +285,7 @@ export function createWorkspaceTools(
   const defaultSandbox = options.sandbox
   const defaultScrubEnv = options.scrubEnv
   const defaultEnvAllowlist = options.envAllowlist
+  const defaultEnableHashlines = options.enableHashlines
   return sorted.map((tool) =>
     withToolInputRepair(
       {
@@ -274,6 +314,9 @@ export function createWorkspaceTools(
               : {}),
             ...(defaultEnvAllowlist !== undefined
               ? { envAllowlist: ctx.envAllowlist ?? defaultEnvAllowlist }
+              : {}),
+            ...(defaultEnableHashlines !== undefined
+              ? { enableHashlines: ctx.enableHashlines ?? defaultEnableHashlines }
               : {})
           })
         }

@@ -77,8 +77,8 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
           .executeRaw(JSON.stringify({ filePath: "README.md", offset: 1, limit: 2 }), ctx)
       )
       expect(readRes.ok).toBe(true)
-      expect(readRes.content).toContain("1 | # Psionic")
-      expect(readRes.content).toContain("2 | Line two")
+      expect(readRes.content).toMatch(/1#[0-9a-z]{2} \| # Psionic/)
+      expect(readRes.content).toMatch(/2#[0-9a-z]{2} \| Line two/)
 
       const escapeRes = await Effect.runPromise(
         tools
