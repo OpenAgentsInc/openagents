@@ -1436,11 +1436,12 @@ export function processToolBatchResults(
       if (r.ok) {
         consecutiveToolErrors = 0
         const isLocalQwen4 = isLocalPsionicQwen4Endpoint(input.activeEndpoint)
+        const isLocalGlimmer = isLocalPsionicGlimmerEndpoint(input.activeEndpoint)
         const externalCorpusSupported = hasProbedExternalCorpusCapability(
           input.activeEndpoint.baseUrl
         )
         if (
-          (isLocalQwen4 || externalCorpusSupported) &&
+          (isLocalQwen4 || isLocalGlimmer || externalCorpusSupported) &&
           (r.effectiveName === "read" ||
             r.effectiveName === "grep" ||
             r.effectiveName === "edit" ||

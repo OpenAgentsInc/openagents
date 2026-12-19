@@ -1830,7 +1830,11 @@ export function runMultiStepTurn(
                 }
 
                 if (workspaceDirty) {
-                  if (hasProbedExternalCorpusCapability(activeEndpoint.baseUrl)) {
+                  if (
+                    hasProbedExternalCorpusCapability(activeEndpoint.baseUrl) ||
+                    (isLocalPsionicGlimmerEndpoint(activeEndpoint) &&
+                      isStrictLoopbackUrl(activeEndpoint.baseUrl))
+                  ) {
                     yield* Effect.promise(() =>
                       host.workspaceCorpus
                         .sync(activeEndpoint.baseUrl, {

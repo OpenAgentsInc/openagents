@@ -27,10 +27,13 @@ import {
   isLocalPsionicMetalEndpoint,
   isSupportedLocalModel,
   isSupportedLocalMuseGlimmerModel,
+  prewarmPsionicQwen4Prefix,
   resolveChatSelection,
   resolveLocalEndpointSlotLimit,
+  supportsMaxNewTokensZeroPrefixSeed,
   type ChatEndpoint
 } from "../src/chat/provider.ts"
+import { WorkspaceCorpusManager } from "../src/chat/workspaceCorpusManager.ts"
 import { LOCAL_PSIONIC_SERVING_PORTS } from "../src/modes/doctorCli.ts"
 import { isLocalPricingProvider } from "../src/telemetry/costLedger.ts"
 import { formatEndpointBackend, formatModelDisplayName } from "../src/tui/layout.ts"
@@ -258,6 +261,115 @@ describe("Meta Muse Glimmer 1.5 (30B + DFlash-2 B=16) local Psionic integration"
       expect(resolved.catalog.map((m) => m.id)).toEqual(["local/pq4a", "local/muse-glimmer-1.5"])
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true })
+    }
+  })
+
+  it("prewarms Muse Glimmer 1.5 system+tools prefix on :8096 with system_only=true and aligned reasoning_effort, and syncs WorkspaceCorpusManager /v1/corpus", async () => {
+    const endpoint: ChatEndpoint = {
+      provider: "psionic-glimmer",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:8096/v1",
+      model: "local/muse-glimmer-1.5"
+    }
+    expect(supportsMaxNewTokensZeroPrefixSeed(endpoint)).toBe(true)
+
+    const requests: Array<{ url: string; body: Record<string, unknown> }> = []
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input)
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {}
+      requests.push({ url, body })
+      if (url === "http://127.0.0.1:8096/v1/prefix-prewarm") {
+        return new Response(
+          JSON.stringify({ ok: true, warmed: true, prompt_tokens: 512, cached_tokens: 0, prefix_slots: 1 }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      if (url === "http://127.0.0.1:8096/v1/corpus/add") {
+        const docs = Array.isArray(body["documents"]) ? body["documents"] : []
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            status: "loaded",
+            corpus_id: String(body["corpus_id"] ?? "default"),
+            loaded_token_count: 128,
+            documents_loaded: docs.length,
+            documents_total: docs.length,
+            truncated: false
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      if (url === "http://127.0.0.1:8096/v1/corpus/list") {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            corpora: [{ corpus_id: "test", token_count: 128, documents: 1 }],
+            total_tokens: 128
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      return new Response("not found", { status: 404 })
+    }
+
+    await prewarmPsionicQwen4Prefix(
+      endpoint,
+      "You are Psionic Code.",
+      [
+        {
+          name: "read",
+          description: "Read file",
+          parameters: { type: "object", properties: { filePath: { type: "string" } }, required: ["filePath"] }
+        }
+      ],
+      mockFetch,
+      0,
+      { reasoningEffort: "low", env: {} }
+    )
+    expect(requests).toHaveLength(1)
+    expect(requests[0]?.url).toBe("http://127.0.0.1:8096/v1/prefix-prewarm")
+    expect(requests[0]?.body["system_only"]).toBe(true)
+    expect(requests[0]?.body["reasoning_effort"]).toBe("low")
+
+    // Deduplicates identical effort within TTL, but re-warms when effort changes to high
+    await prewarmPsionicQwen4Prefix(endpoint, "You are Psionic Code.", [
+      {
+        name: "read",
+        description: "Read file",
+        parameters: { type: "object", properties: { filePath: { type: "string" } }, required: ["filePath"] }
+      }
+    ], mockFetch, 0, { reasoningEffort: "low", env: {} })
+    expect(requests).toHaveLength(1)
+
+    await prewarmPsionicQwen4Prefix(endpoint, "You are Psionic Code.", [
+      {
+        name: "read",
+        description: "Read file",
+        parameters: { type: "object", properties: { filePath: { type: "string" } }, required: ["filePath"] }
+      }
+    ], mockFetch, 0, { reasoningEffort: "high", env: {} })
+    expect(requests).toHaveLength(2)
+    expect(requests[1]?.body["reasoning_effort"]).toBe("high")
+
+    const tmpWs = fs.mkdtempSync(path.join(os.tmpdir(), "oa-glimmer-corpus-"))
+    try {
+      const mgr = new WorkspaceCorpusManager({
+        sessionId: "ses_glimmer_perf5",
+        worktreePath: tmpWs,
+        debounceMs: 0,
+        gitDiffProvider: () => undefined
+      })
+      mgr.recordRead("rateLimiter.ts", "export const makeLimiter = () => 42;\n")
+      const syncRes = await mgr.sync(endpoint.baseUrl, { fetchImpl: mockFetch })
+      expect(syncRes.status).toBe("synced")
+      if (syncRes.status === "synced") {
+        expect(syncRes.loadedTokenCount).toBe(128)
+      }
+      const listRes = await mgr.list(endpoint.baseUrl, { fetchImpl: mockFetch })
+      expect(listRes?.total_tokens).toBe(128)
+      await mgr.dispose()
+    } finally {
+      fs.rmSync(tmpWs, { recursive: true, force: true })
     }
   })
 })

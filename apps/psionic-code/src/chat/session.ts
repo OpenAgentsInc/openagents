@@ -209,6 +209,7 @@ import {
   ChatProviderError,
   DEFAULT_REASONING_EFFORT,
   abortInFlightPsionicPrewarm,
+  isLocalPsionicGlimmerEndpoint,
   isLocalPsionicQwen4Endpoint,
   prewarmPsionicQwen4Prefix,
   streamChatTurn,
@@ -2195,12 +2196,19 @@ export class ChatSession {
     if (prev !== effort) this.hooks.scheduleConfigChange("reasoningEffort", prev, effort, "session")
   }
   prewarmPrefix(fetchImpl?: typeof fetch): void {
-    if (!isLocalPsionicQwen4Endpoint(this.endpoint)) return
+    if (
+      !isLocalPsionicQwen4Endpoint(this.endpoint) &&
+      !isLocalPsionicGlimmerEndpoint(this.endpoint)
+    ) {
+      return
+    }
     void prewarmPsionicQwen4Prefix(
       this.endpoint,
       this.getSystemPrompt(),
       toWireToolDefinitions(this.getVisibleTools()),
-      fetchImpl
+      fetchImpl,
+      undefined,
+      { reasoningEffort: this.reasoningEffort }
     )
   }
   getCloudAuth(): OpenAgentsStoredAuth | undefined { return this.cloudAuth }

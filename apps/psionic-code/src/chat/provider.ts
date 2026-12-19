@@ -2569,6 +2569,7 @@ function readCachedStrictToolsPreference(homeDir?: string | undefined): boolean 
 
 export interface ResolveStrictToolsOptions {
   readonly strictTools?: boolean | undefined
+  readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly env?: NodeJS.ProcessEnv | undefined
   readonly homeDir?: string | undefined
 }
@@ -3514,13 +3515,17 @@ export function requestNonStreamingChatTurn(
         baseUrl: endpoint.baseUrl,
         usage: parsed.usage
       })
-      if (isLocalPsionicQwen4Endpoint(endpoint) || options.maxOutputTokens === 0) {
+      if (
+        isLocalPsionicQwen4Endpoint(endpoint) ||
+        isLocalPsionicGlimmerEndpoint(endpoint) ||
+        options.maxOutputTokens === 0
+      ) {
         markPsionicPrefixWarmed(
           endpoint.baseUrl,
           endpoint.model,
           spec.systemMessages,
           tools,
-          strictOpts
+          { ...strictOpts, reasoningEffort: options.reasoningEffort }
         )
       }
       return parsed
@@ -5177,13 +5182,13 @@ async function* iterateSseEvents(
     reader.releaseLock()
     // The real turn itself warms the server KV cache; record it so redundant
     // prewarm HTTP calls within the 60s TTL are skipped for followup turns.
-    if (isLocalPsionicQwen4Endpoint(endpoint)) {
+    if (isLocalPsionicQwen4Endpoint(endpoint) || isLocalPsionicGlimmerEndpoint(endpoint)) {
       markPsionicPrefixWarmed(
         endpoint.baseUrl,
         endpoint.model,
         systemMessages,
         tools,
-        activeExtraSpecOptions
+        { ...activeExtraSpecOptions, reasoningEffort }
       )
     }
   }
@@ -5386,7 +5391,11 @@ function buildPsionicPrewarmKey(
 ): string {
   const strictTools = resolveCanonicalPrewarmStrictTools(baseUrl, strictOptions)
   const wireTools = serializeOpenAiWireTools(tools, { strictTools })
-  return `${normalizeBaseUrl(baseUrl)}|${model}|${stripSystemPromptDynamicBoundary(systemPrompt)}|${JSON.stringify(wireTools)}`
+  const effortSuffix =
+    isSupportedLocalMuseGlimmerModel(model) && strictOptions?.reasoningEffort !== undefined
+      ? `|effort=${strictOptions.reasoningEffort === "auto" ? "medium" : strictOptions.reasoningEffort === "off" ? "low" : strictOptions.reasoningEffort}`
+      : ""
+  return `${normalizeBaseUrl(baseUrl)}|${model}|${stripSystemPromptDynamicBoundary(systemPrompt)}|${JSON.stringify(wireTools)}${effortSuffix}`
 }
 
 export function abortInFlightPsionicPrewarm(baseUrl: string): void {
@@ -5530,7 +5539,9 @@ export function supportsMaxNewTokensZeroPrefixSeed(
     isStrictLoopbackUrl(endpoint.baseUrl) &&
     (isLocalPsionicQwen4Endpoint(endpoint) ||
       isLocalPsionicNemochonkEndpoint(endpoint) ||
+      isLocalPsionicGlimmerEndpoint(endpoint) ||
       isSupportedLocalPq4aModel(endpoint.model) ||
+      isSupportedLocalMuseGlimmerModel(endpoint.model) ||
       endpoint.model.trim().toLowerCase() === "openagents/pq4a")
   ) {
     return true
@@ -5688,7 +5699,16 @@ export async function prewarmPsionicQwen4Prefix(
   debounceMs: number = PREWARM_DEBOUNCE_MS,
   strictOptions?: ResolveStrictToolsOptions | undefined
 ): Promise<void> {
-  if (!isLocalPsionicQwen4Endpoint(endpoint)) return
+  if (!isLocalPsionicQwen4Endpoint(endpoint) && !isLocalPsionicGlimmerEndpoint(endpoint)) return
+  const isLocalGlimmer = isLocalPsionicGlimmerEndpoint(endpoint)
+  const rawEffort = strictOptions?.reasoningEffort
+  const prewarmEffort = isLocalGlimmer
+    ? rawEffort === undefined || rawEffort === "auto"
+      ? "medium"
+      : rawEffort === "off"
+        ? "low"
+        : rawEffort
+    : "medium"
   let url: string
   try {
     url = resolvePsionicQwen4PrefixPrewarmUrl(endpoint.baseUrl)
@@ -5755,8 +5775,8 @@ export async function prewarmPsionicQwen4Prefix(
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         model: endpoint.model,
-        system_only: false,
-        reasoning_effort: "medium",
+        system_only: isLocalGlimmer,
+        reasoning_effort: prewarmEffort,
         messages: [{ role: "system", content: normalizedSystemPrompt }],
         tools: wireTools
       }),
