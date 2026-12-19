@@ -1,6 +1,7 @@
 // Firm reason: 6 (Shared Effect v4 sync FileSystem/Path boundary bridge for legacy synchronous constructors & methods #14580).
 import fs from "node:fs"
 import { ByteSize, Effect, FileSystem, Layer, ManagedRuntime, Option, Path, PlatformError } from "effect"
+import { NodePathLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 
 const toSyncFsError = (
   method: string,
@@ -133,7 +134,7 @@ export const SyncNodeFileSystemLayer: Layer.Layer<FileSystem.FileSystem> = Layer
 )
 
 export const SyncNodePersistenceLayer: Layer.Layer<FileSystem.FileSystem | Path.Path> =
-  Layer.mergeAll(SyncNodeFileSystemLayer, Path.layer)
+  Layer.mergeAll(SyncNodeFileSystemLayer, NodePathLayer)
 
 export const syncPersistenceRuntime: ManagedRuntime.ManagedRuntime<
   FileSystem.FileSystem | Path.Path,

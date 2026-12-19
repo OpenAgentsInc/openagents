@@ -156,6 +156,7 @@ export interface LaunchLocalBashInput {
   readonly command: string
   readonly shell: string
   readonly shellFlag: string
+  readonly shellArgs?: ReadonlyArray<string> | undefined
   readonly cwd: string
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
   readonly label?: string | undefined
@@ -862,7 +863,11 @@ export class TaskRuntime {
     }
 
     const useProcessGroup = process.platform !== "win32"
-    const child = spawn(input.shell, [input.shellFlag, input.command], {
+    const spawnArgs =
+      input.shellArgs && input.shellArgs.length > 0
+        ? [...input.shellArgs, input.command]
+        : [input.shellFlag, input.command]
+    const child = spawn(input.shell, spawnArgs, {
       cwd: input.cwd,
       env: input.env ?? process.env,
       detached: useProcessGroup,

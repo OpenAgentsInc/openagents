@@ -1,8 +1,10 @@
-import { Effect, FileSystem, Option, Schema } from "effect"
+import { Effect, FileSystem, Option, Path, Schema } from "effect"
 import { describe, expect, it } from "vitest"
 import {
   appendJsonLineEffect,
   makeMemoryFileSystem,
+  NodePathPosixLayer,
+  NodePathWin32Layer,
   readJsonFileEffect,
   readJsonLinesEffect,
   writeJsonAtomicEffect
@@ -42,5 +44,49 @@ describe("Effect FileSystem & Path in-memory persistence layer (#14524)", () => 
     expect(mem.snapshotFiles()["/virtual/data/state.json"]).toContain('"count": 7')
     // No leftover .tmp file after atomic rename
     expect(mem.snapshotFiles()["/virtual/data/state.json.tmp"]).toBeUndefined()
+  })
+
+  it("NodePathWin32Layer recognizes Windows drive roots without doubling cwd", () => {
+    const res = Effect.runSync(
+      Effect.gen(function*() {
+        const pathSvc = yield* Path.Path
+        const sessionTmp = pathSvc.join(
+          "C:\\Users\\meta_\\.openagents\\sessions",
+          "2026-12-18_18-39-07-b05b212e",
+          "sandbox",
+          "tmp"
+        )
+        return {
+          sep: pathSvc.sep,
+          isAbsolute: pathSvc.isAbsolute(sessionTmp),
+          resolved: pathSvc.resolve(sessionTmp),
+          outDir: pathSvc.join(pathSvc.dirname(pathSvc.resolve(sessionTmp)), "out")
+        }
+      }).pipe(Effect.provide(NodePathWin32Layer))
+    )
+
+    expect(res.sep).toBe("\\")
+    expect(res.isAbsolute).toBe(true)
+    expect(res.resolved).toBe(
+      "C:\\Users\\meta_\\.openagents\\sessions\\2026-12-18_18-39-07-b05b212e\\sandbox\\tmp"
+    )
+    expect(res.outDir).toBe(
+      "C:\\Users\\meta_\\.openagents\\sessions\\2026-12-18_18-39-07-b05b212e\\sandbox\\out"
+    )
+  })
+
+  it("NodePathPosixLayer preserves POSIX semantics", () => {
+    const res = Effect.runSync(
+      Effect.gen(function*() {
+        const pathSvc = yield* Path.Path
+        return {
+          sep: pathSvc.sep,
+          resolved: pathSvc.resolve("/tmp/sessions", "s1", "sandbox", "tmp")
+        }
+      }).pipe(Effect.provide(NodePathPosixLayer))
+    )
+
+    expect(res.sep).toBe("/")
+    expect(res.resolved).toBe("/tmp/sessions/s1/sandbox/tmp")
   })
 })

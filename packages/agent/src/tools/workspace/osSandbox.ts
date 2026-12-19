@@ -16,6 +16,129 @@ import {
 
 const execFileAsync = promisify(execFile)
 
+export interface ResolvedHostBashShell {
+  readonly shellBin: string
+  readonly shellArgs: ReadonlyArray<string>
+  readonly shellFlag: string
+}
+
+export interface ResolveHostBashShellOptions {
+  readonly platform?: NodeJS.Platform | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly fileExists?: ((candidatePath: string) => boolean) | undefined
+}
+
+const isWslSystemBashPath = (candidatePath: string): boolean => {
+  const normalized = candidatePath.replace(/\//g, "\\").toLowerCase()
+  return (
+    normalized.includes("\\windows\\system32\\bash.exe") ||
+    normalized.includes("\\windows\\sysnative\\bash.exe") ||
+    normalized.includes("\\windowsapps\\bash.exe")
+  )
+}
+
+const readCaseInsensitiveEnv = (
+  env: Readonly<Record<string, string | undefined>>,
+  targetKey: string
+): string | undefined => {
+  const direct = env[targetKey]
+  if (typeof direct === "string" && direct.trim().length > 0) return direct.trim()
+  const lower = targetKey.toLowerCase()
+  for (const [k, v] of Object.entries(env)) {
+    if (k.toLowerCase() === lower && typeof v === "string" && v.trim().length > 0) {
+      return v.trim()
+    }
+  }
+  return undefined
+}
+
+/**
+ * Resolve the host shell binary and invocation arguments for the `bash` workspace tool.
+ *
+ * - macOS: `/bin/zsh -c`
+ * - Linux/POSIX: `/bin/sh -c`
+ * - Windows: prefers Git Bash (`bash.exe -c`, skipping WSL `System32\bash.exe` stubs) and
+ *   falls back to `ComSpec` / `cmd.exe /d /s /c`.
+ */
+export function resolveHostBashShell(
+  options: ResolveHostBashShellOptions = {}
+): ResolvedHostBashShell {
+  const platform = options.platform ?? process.platform
+  if (platform === "darwin") {
+    return { shellBin: "/bin/zsh", shellArgs: ["-c"], shellFlag: "-c" }
+  }
+  if (platform !== "win32") {
+    return { shellBin: "/bin/sh", shellArgs: ["-c"], shellFlag: "-c" }
+  }
+
+  const env = options.env ?? process.env
+  const fileExists =
+    options.fileExists ??
+    ((p: string) => {
+      try {
+        return fs.statSync(p).isFile()
+      } catch {
+        return false
+      }
+    })
+
+  for (const overrideKey of ["OA_WINDOWS_BASH_PATH", "CLAUDE_CODE_GIT_BASH_PATH"]) {
+    const override = readCaseInsensitiveEnv(env, overrideKey)
+    if (override && fileExists(override)) {
+      return { shellBin: override, shellArgs: ["-c"], shellFlag: "-c" }
+    }
+  }
+
+  const candidates: Array<string> = []
+  const seen = new Set<string>()
+  const pushCandidate = (candidate: string | undefined): void => {
+    if (!candidate) return
+    const trimmed = candidate.trim()
+    if (!trimmed || isWslSystemBashPath(trimmed)) return
+    const key = trimmed.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    candidates.push(trimmed)
+  }
+
+  const programFiles = readCaseInsensitiveEnv(env, "ProgramFiles") || "C:\\Program Files"
+  const programFilesX86 =
+    readCaseInsensitiveEnv(env, "ProgramFiles(x86)") || "C:\\Program Files (x86)"
+  const localAppData = readCaseInsensitiveEnv(env, "LOCALAPPDATA")
+
+  pushCandidate(path.win32.join(programFiles, "Git", "bin", "bash.exe"))
+  pushCandidate(path.win32.join(programFiles, "Git", "usr", "bin", "bash.exe"))
+  pushCandidate(path.win32.join(programFilesX86, "Git", "bin", "bash.exe"))
+  pushCandidate(path.win32.join(programFilesX86, "Git", "usr", "bin", "bash.exe"))
+  if (localAppData) {
+    pushCandidate(path.win32.join(localAppData, "Programs", "Git", "bin", "bash.exe"))
+    pushCandidate(path.win32.join(localAppData, "Programs", "Git", "usr", "bin", "bash.exe"))
+  }
+
+  const pathEnv = readCaseInsensitiveEnv(env, "PATH")
+  if (pathEnv) {
+    for (const rawDir of pathEnv.split(";")) {
+      const dir = rawDir.trim().replace(/^"(.*)"$/, "$1")
+      if (!dir) continue
+      pushCandidate(path.win32.join(dir, "bash.exe"))
+      if (fileExists(path.win32.join(dir, "git.exe"))) {
+        const parent = path.win32.dirname(dir)
+        pushCandidate(path.win32.join(parent, "bin", "bash.exe"))
+        pushCandidate(path.win32.join(parent, "usr", "bin", "bash.exe"))
+      }
+    }
+  }
+
+  for (const candidate of candidates) {
+    if (fileExists(candidate)) {
+      return { shellBin: candidate, shellArgs: ["-c"], shellFlag: "-c" }
+    }
+  }
+
+  const comSpec = readCaseInsensitiveEnv(env, "ComSpec") || "cmd.exe"
+  return { shellBin: comSpec, shellArgs: ["/d", "/s", "/c"], shellFlag: "/c" }
+}
+
 export function resolveHostShellSandboxStatus(
   options?: WorkspaceToolSandboxOptions
 ): HostShellSandboxStatus {

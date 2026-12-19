@@ -14,7 +14,7 @@ import os from "node:os"
 import path from "node:path"
 import { ByteSize, Effect, FileSystem, Layer, Option, Path, PlatformError } from "effect"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
-import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
+import { NodePathLayer, NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 
 export const DEFAULT_MAX_SHELL_OUTPUT_BYTES = 2 * 1024 * 1024 * 1024 // 2 GiB
 
@@ -170,7 +170,7 @@ const syncNodeFileSystem: FileSystem.FileSystem = FileSystem.makeNoop({
 
 const SyncCompatPersistenceLayer: Layer.Layer<FileSystem.FileSystem | Path.Path> = Layer.mergeAll(
   Layer.succeed(FileSystem.FileSystem, syncNodeFileSystem),
-  Path.layer
+  NodePathLayer
 )
 
 const fsExists = (fileSys: FileSystem.FileSystem, p: string): Effect.Effect<boolean> =>
@@ -355,9 +355,13 @@ export const resolveGitLayoutForSandbox = (rawCwd: string): GitSandboxLayout =>
 const escapeSbplString = (val: string): string =>
   val.replace(/\\/g, "\\\\").replace(/"/g, '\\"')
 
-const isSubpathOrSame = (childPath: string, parentPath: string): boolean => {
+const isSubpathOrSame = (
+  childPath: string,
+  parentPath: string,
+  sep: string = path.sep
+): boolean => {
   if (childPath === parentPath) return true
-  const prefix = parentPath.endsWith(path.sep) ? parentPath : `${parentPath}${path.sep}`
+  const prefix = parentPath.endsWith(sep) ? parentPath : `${parentPath}${sep}`
   return childPath.startsWith(prefix)
 }
 
@@ -387,7 +391,7 @@ export const buildSensitiveReadDenyPathsEffect = (
     for (const c of rawCandidates) {
       candidates.push(yield* resolveCanonicalSandboxPathEffect(c))
     }
-    return candidates.filter((denied) => !isSubpathOrSame(canonicalWorkspaceRoot, denied))
+    return candidates.filter((denied) => !isSubpathOrSame(canonicalWorkspaceRoot, denied, pathSvc.sep))
   })
 
 export const buildSensitiveReadDenyPaths = (
@@ -693,7 +697,7 @@ export const wrapShellCreateBeforeInvocationEffect = (
     const rawWs = opts.workspaceRoot
       ? yield* resolveCanonicalSandboxPathEffect(opts.workspaceRoot)
       : canonicalCwd
-    const canonicalWorkspaceRoot = isSubpathOrSame(canonicalCwd, rawWs) ? rawWs : canonicalCwd
+    const canonicalWorkspaceRoot = isSubpathOrSame(canonicalCwd, rawWs, pathSvc.sep) ? rawWs : canonicalCwd
     const sidSegment =
       (opts.sessionId ?? invocation.env["OPENCODE_SESSION_ID"] ?? "default").replace(
         /[^a-zA-Z0-9._-]/g,

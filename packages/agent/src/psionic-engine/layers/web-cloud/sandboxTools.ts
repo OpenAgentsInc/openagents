@@ -113,7 +113,11 @@ export const createSessionBackgroundJobManager = (opts: {
       if (v !== undefined) cleanEnv[k] = v
     }
     cleanEnv["SSH_CONNECTION"] = "1"
-    const child = spawn(req.shell, [req.shellFlag, req.command], {
+    const spawnArgs =
+      req.shellArgs && req.shellArgs.length > 0
+        ? [...req.shellArgs, req.command]
+        : [req.shellFlag, req.command]
+    const child = spawn(req.shell, spawnArgs, {
       cwd: req.cwd,
       env: cleanEnv,
       stdio: ["ignore", "pipe", "pipe"]

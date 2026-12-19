@@ -17,7 +17,7 @@ const toIndexError = (e: { readonly message: string }): WorkspaceIndexError =>
 const fsExists = (fileSys: FileSystem.FileSystem, p: string): Effect.Effect<boolean> =>
   fileSys.exists(p).pipe(Effect.orElseSucceed(() => false))
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
-import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
+import { NodePathLayer, NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 
 export const WORKSPACE_INDEX_SCHEMA_VERSION = 2
 export const WORKSPACE_MAP_TOOL_NAME = "workspace_map"
@@ -208,7 +208,7 @@ const syncNodeFileSystem: FileSystem.FileSystem = FileSystem.makeNoop({
 
 const SyncCompatPersistenceLayer: Layer.Layer<FileSystem.FileSystem | Path.Path> = Layer.mergeAll(
   Layer.succeed(FileSystem.FileSystem, syncNodeFileSystem),
-  Path.layer
+  NodePathLayer
 )
 
 const safeCanonicalPathEffect = (rawPath: string): Effect.Effect<string | null, never, FileSystem.FileSystem> =>

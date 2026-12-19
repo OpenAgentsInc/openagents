@@ -13,7 +13,7 @@ export class TBenchCatalogError extends Data.TaggedError("TBenchCatalogError")<{
 
 const fsExists = (fileSys: FileSystem.FileSystem, p: string): Effect.Effect<boolean> =>
   fileSys.exists(p).pipe(Effect.orElseSucceed(() => false))
-import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
+import { NodePathLayer, NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import type {
   ResolveTBenchTaskInput,
   TBenchArtifactSpec,
@@ -87,7 +87,7 @@ const syncNodeFileSystem: FileSystem.FileSystem = FileSystem.makeNoop({
 
 const SyncCompatPersistenceLayer: Layer.Layer<FileSystem.FileSystem | Path.Path> = Layer.mergeAll(
   Layer.succeed(FileSystem.FileSystem, syncNodeFileSystem),
-  Path.layer
+  NodePathLayer
 )
 
 export const DEFAULT_TBENCH_UPSTREAM_REPO_URL =

@@ -27,7 +27,7 @@ export class LspNamespaceError extends Data.TaggedError("LspNamespaceError")<{
 
 const fsExists = (fileSys: FileSystem.FileSystem, p: string): Effect.Effect<boolean> =>
   fileSys.exists(p).pipe(Effect.orElseSucceed(() => false))
-import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
+import { NodePathLayer, NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import ts from "typescript"
 import type { DynamicNamespaceRegistration } from "./tools/workspace/types.ts"
 
@@ -118,7 +118,7 @@ const syncNodeFileSystem: FileSystem.FileSystem = FileSystem.makeNoop({
 
 const SyncCompatPersistenceLayer: Layer.Layer<FileSystem.FileSystem | Path.Path> = Layer.mergeAll(
   Layer.succeed(FileSystem.FileSystem, syncNodeFileSystem),
-  Path.layer
+  NodePathLayer
 )
 
 const lspSyncRuntime = ManagedRuntime.make(SyncCompatPersistenceLayer)

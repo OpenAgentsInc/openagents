@@ -7,7 +7,7 @@ import {
   cleanImportedMarkdownText
 } from "../atif-conversation-adapters.ts"
 import { recordNonFatalError } from "../error-format.ts"
-import { NodePersistenceLayer } from "./effect-filesystem.ts"
+import { NodePathLayer, NodePersistenceLayer } from "./effect-filesystem.ts"
 
 const JsonRecordSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
 const JsonUnknownSchema = Schema.fromJsonString(Schema.Unknown)
@@ -51,7 +51,7 @@ const syncNodeFileSystem: FileSystem.FileSystem = FileSystem.makeNoop({
 
 const SyncCompatPersistenceLayer: Layer.Layer<FileSystem.FileSystem | Path.Path> = Layer.mergeAll(
   Layer.succeed(FileSystem.FileSystem, syncNodeFileSystem),
-  Path.layer
+  NodePathLayer
 )
 
 const runSyncWithPersistence = <A>(

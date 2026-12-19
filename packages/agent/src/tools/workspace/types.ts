@@ -108,6 +108,7 @@ export interface BackgroundBashRequest {
   readonly command: string
   readonly shell: string
   readonly shellFlag: string
+  readonly shellArgs?: ReadonlyArray<string> | undefined
   readonly cwd: string
   readonly env: Readonly<Record<string, string | undefined>>
   readonly timeoutMs: number

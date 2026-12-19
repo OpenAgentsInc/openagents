@@ -7,7 +7,7 @@ import os from "node:os"
 import path from "node:path"
 import { ByteSize, Duration, Effect, Fiber, FileSystem, Layer, Option, Path, PlatformError } from "effect"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
-import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
+import { NodePathLayer, NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import {
   detectComposeVncEndpoint,
   parseDockerComposeServices,
@@ -87,7 +87,7 @@ const syncNodeFileSystem: FileSystem.FileSystem = FileSystem.makeNoop({
 
 const SyncCompatPersistenceLayer: Layer.Layer<FileSystem.FileSystem | Path.Path> = Layer.mergeAll(
   Layer.succeed(FileSystem.FileSystem, syncNodeFileSystem),
-  Path.layer
+  NodePathLayer
 )
 
 const fsExists = (fileSys: FileSystem.FileSystem, p: string): Effect.Effect<boolean> =>

@@ -890,6 +890,7 @@ export function buildWorkspaceToolContext(
         command: req.command,
         shell: req.shell,
         shellFlag: req.shellFlag,
+        ...(req.shellArgs ? { shellArgs: req.shellArgs } : {}),
         cwd: req.cwd,
         env: req.env,
         label: req.rawCommand,

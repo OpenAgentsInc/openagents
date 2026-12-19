@@ -11,11 +11,11 @@ export { isWorkspaceConfined, resolveAllowedRootsList }
 
 export function expandHomePrefix(rawPath: string): string {
   const home = os.homedir()
-  if (rawPath === "~" || rawPath === "~/") return home
-  if (rawPath.startsWith("~/")) return path.join(home, rawPath.slice(2))
+  if (rawPath === "~" || rawPath === "~/" || rawPath === "~\\") return home
+  if (rawPath.startsWith("~/") || rawPath.startsWith("~\\")) return path.join(home, rawPath.slice(2))
   if (rawPath === "$HOME" || rawPath === "${HOME}") return home
-  if (rawPath.startsWith("$HOME/")) return path.join(home, rawPath.slice(6))
-  if (rawPath.startsWith("${HOME}/")) return path.join(home, rawPath.slice(8))
+  if (rawPath.startsWith("$HOME/") || rawPath.startsWith("$HOME\\")) return path.join(home, rawPath.slice(6))
+  if (rawPath.startsWith("${HOME}/") || rawPath.startsWith("${HOME}\\")) return path.join(home, rawPath.slice(8))
   return rawPath
 }
 

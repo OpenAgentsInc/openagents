@@ -1,6 +1,7 @@
 // Firm reason: 6 (Effect v4 FileSystem.FileSystem & Path.Path Node + In-Memory layers and atomic persistence helpers #14524).
 import fsp from "node:fs/promises"
 import nodePath from "node:path"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { ByteSize, Effect, FileSystem, Layer, Option, Path, PlatformError, Schema } from "effect"
 
 const toSystemError = (
@@ -129,6 +130,52 @@ export const nodeFileSystem: FileSystem.FileSystem = FileSystem.makeNoop({
     })
 })
 
+const makeNodePathService = (
+  impl: typeof nodePath.posix | typeof nodePath.win32,
+  windows?: boolean
+): Path.Path =>
+  Path.make({
+    ...impl,
+    fromFileUrl: (url) =>
+      Effect.try({
+        try: () => fileURLToPath(url, windows === undefined ? undefined : { windows }),
+        catch: (cause) =>
+          new PlatformError.BadArgument({
+            module: "Path",
+            method: "fromFileUrl",
+            cause
+          })
+      }),
+    toFileUrl: (p) =>
+      Effect.try({
+        try: () => pathToFileURL(p, windows === undefined ? undefined : { windows }),
+        catch: (cause) =>
+          new PlatformError.BadArgument({
+            module: "Path",
+            method: "toFileUrl",
+            cause
+          })
+      })
+  })
+
+/**
+ * Host-platform `Path.Path` implementation backed by `node:path` (POSIX on macOS/Linux,
+ * Win32 on Windows — never misclassifies `C:\...` drive paths as relative).
+ */
+export const nodePathService: Path.Path = makeNodePathService(nodePath)
+
+export const NodePathLayer: Layer.Layer<Path.Path> = Layer.succeed(Path.Path, nodePathService)
+
+export const NodePathPosixLayer: Layer.Layer<Path.Path> = Layer.succeed(
+  Path.Path,
+  makeNodePathService(nodePath.posix, false)
+)
+
+export const NodePathWin32Layer: Layer.Layer<Path.Path> = Layer.succeed(
+  Path.Path,
+  makeNodePathService(nodePath.win32, true)
+)
+
 export const NodeFileSystemLayer: Layer.Layer<FileSystem.FileSystem> = Layer.succeed(
   FileSystem.FileSystem,
   nodeFileSystem
@@ -136,7 +183,7 @@ export const NodeFileSystemLayer: Layer.Layer<FileSystem.FileSystem> = Layer.suc
 
 export const NodePersistenceLayer: Layer.Layer<FileSystem.FileSystem | Path.Path> = Layer.mergeAll(
   NodeFileSystemLayer,
-  Path.layer
+  NodePathLayer
 )
 
 export interface MemoryFileSystemHandle {

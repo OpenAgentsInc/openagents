@@ -17,6 +17,7 @@ import {
   getSessionBashCwd,
   mergeLoginShellEnv,
   readPwdFileNoFollow,
+  resolveHostBashShell,
   resolveMaxShellOutputBytes,
   setSessionBashCwd,
   spawnWithProcessGroup,
@@ -122,8 +123,7 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
       1000,
       Math.min(MAX_BASH_TIMEOUT_MS, Math.floor(input.timeoutMs ?? DEFAULT_BASH_TIMEOUT_MS))
     )
-    const shellBin = process.platform === "darwin" ? "/bin/zsh" : "/bin/sh"
-    const shellFlag = "-c"
+    const { shellBin, shellArgs, shellFlag } = resolveHostBashShell({ env: process.env })
     const mutated =
       isPotentiallyMutatingShellCommand(input.command) ||
       /\bgit\s+(?:pull|stash|checkout|reset|rebase|merge|commit|cherry-pick|fetch)\b/i.test(
@@ -280,6 +280,7 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
         command: invocation.command,
         shell: invocation.shell,
         shellFlag,
+        shellArgs,
         cwd: invocation.cwd,
         env: invocation.env,
         timeoutMs: timeout,
@@ -341,7 +342,7 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
 
       const res = await spawnWithProcessGroup({
         command: invocation.shell,
-        args: [shellFlag, invocation.command],
+        args: [...shellArgs, invocation.command],
         cwd: invocation.cwd,
         timeoutMs: timeout,
         maxBufferBytes: 1024 * 1024,
