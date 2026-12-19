@@ -36,6 +36,8 @@ const PKG_JSON = JSON.parse(fs.readFileSync(path.join(APP_DIR, "package.json"), 
   readonly version: string
   readonly license: string
   readonly description: string
+  readonly homepage?: string
+  readonly keywords?: ReadonlyArray<string>
   readonly dependencies: Readonly<Record<string, string>>
 }
 const OPENTUI_VERSION = PKG_JSON.dependencies["@opentui/core"] ?? "0.9.18"
@@ -692,6 +694,8 @@ function buildMetaPackage(outDir: string, version: string): string {
     license: PKG_JSON.license,
     type: "module",
     description: PKG_JSON.description,
+    homepage: PKG_JSON.homepage ?? "https://openagents.com/psionic-code",
+    ...(PKG_JSON.keywords ? { keywords: PKG_JSON.keywords } : {}),
     bin: {
       "psionic-code": "./bin/psionic-code.js",
       psi: "./bin/psionic-code.js"
@@ -699,7 +703,7 @@ function buildMetaPackage(outDir: string, version: string): string {
     exports: {
       "./bin/psionic-code.js": "./bin/psionic-code.js"
     },
-    files: ["bin/", "README.md"],
+    files: ["bin/", "README.md", "LICENSE"],
     engines: {
       node: ">=18.0.0"
     },
@@ -713,6 +717,10 @@ function buildMetaPackage(outDir: string, version: string): string {
   fs.writeFileSync(path.join(pkgDir, "package.json"), `${JSON.stringify(pkgJson, null, 2)}\n`)
   if (fs.existsSync(path.join(APP_DIR, "README.md"))) {
     fs.copyFileSync(path.join(APP_DIR, "README.md"), path.join(pkgDir, "README.md"))
+  }
+  const repoLicense = path.resolve(APP_DIR, "..", "..", "LICENSE")
+  if (fs.existsSync(repoLicense)) {
+    fs.copyFileSync(repoLicense, path.join(pkgDir, "LICENSE"))
   }
   console.log(`[build-npm] staged @openagentsinc/psionic-code@${version}`)
   return pkgDir
@@ -732,12 +740,14 @@ function buildUnscopedAliasPackage(outDir: string, version: string): string {
     version,
     license: PKG_JSON.license,
     type: "module",
-    description: `${PKG_JSON.description} (unscoped alias for @openagentsinc/psionic-code)`,
+    description: PKG_JSON.description,
+    homepage: PKG_JSON.homepage ?? "https://openagents.com/psionic-code",
+    ...(PKG_JSON.keywords ? { keywords: PKG_JSON.keywords } : {}),
     bin: {
       "psionic-code": "./bin/psionic-code.js",
       psi: "./bin/psionic-code.js"
     },
-    files: ["bin/", "README.md"],
+    files: ["bin/", "README.md", "LICENSE"],
     engines: {
       node: ">=18.0.0"
     },
@@ -753,6 +763,10 @@ function buildUnscopedAliasPackage(outDir: string, version: string): string {
   fs.writeFileSync(path.join(pkgDir, "package.json"), `${JSON.stringify(pkgJson, null, 2)}\n`)
   if (fs.existsSync(path.join(APP_DIR, "README.md"))) {
     fs.copyFileSync(path.join(APP_DIR, "README.md"), path.join(pkgDir, "README.md"))
+  }
+  const repoLicense = path.resolve(APP_DIR, "..", "..", "LICENSE")
+  if (fs.existsSync(repoLicense)) {
+    fs.copyFileSync(repoLicense, path.join(pkgDir, "LICENSE"))
   }
   console.log(`[build-npm] staged unscoped alias psionic-code@${version}`)
   return pkgDir

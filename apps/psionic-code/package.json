@@ -4,7 +4,21 @@
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "module",
-  "description": "Psionic Code — clean-room Effect v4 terminal coding agent built on @openagentsinc/agent and Psionic.",
+  "description": "Terminal coding agent for local Apple Silicon & CUDA models and OpenAgents Cloud.",
+  "homepage": "https://openagents.com/psionic-code",
+  "keywords": [
+    "ai",
+    "coding-agent",
+    "cli",
+    "terminal",
+    "local-llm",
+    "apple-silicon",
+    "metal",
+    "cuda",
+    "mcp",
+    "openagents",
+    "psionic"
+  ],
   "bin": {
     "psionic-code": "./src/cli.ts"
   },
