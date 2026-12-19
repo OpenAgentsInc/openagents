@@ -2,7 +2,12 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import type { DiscoveredSkillEntry, ManagedMcpServerRecord } from "./mcpTypes.ts"
+import {
+  discoverAllSkills,
+  type DiscoverSkillsOptions,
+  type DiscoveredSkillEntry
+} from "../skills/index.ts"
+import type { ManagedMcpServerRecord } from "./mcpTypes.ts"
 
 const asObj = (val: unknown): Record<string, unknown> | null =>
   typeof val === "object" && val !== null && !Array.isArray(val)
@@ -76,84 +81,14 @@ export function filterEffectiveMcpServersForHarness(opts: {
   })
 }
 
-const SKILL_SUBDIRS = [
-  ".agents/skills",
-  ".claude/skills",
-  ".opencode/skills"
-] as const
-
-const parseSkillFrontmatter = (rawMarkdown: string, fallbackName: string): {
-  readonly name: string
-  readonly description: string
-} => {
-  const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---/.exec(rawMarkdown)
-  if (!fmMatch) {
-    return { name: fallbackName, description: "" }
-  }
-  const fm = fmMatch[1]!
-  const nameMatch = /^name:\s*(.+)$/m.exec(fm)
-  const descMatch = /^description:\s*(.+)$/m.exec(fm)
-  const cleanVal = (s: string | undefined): string =>
-    (s ?? "").trim().replace(/^["']|["']$/g, "").trim()
-  return {
-    name: cleanVal(nameMatch?.[1]) || fallbackName,
-    description: cleanVal(descMatch?.[1])
-  }
-}
-
 /**
- * Uniformly discovers `SKILL.md` skills across `.agents/skills`, `.claude/skills`,
- * and `.opencode/skills` in both the active workspace (`cwd`) and global home (`~`),
- * deduplicating workspace-first by skill name.
+ * Uniformly discovers `SKILL.md` skills (and `agents/openai.yaml` sidecars)
+ * across cross-harness workspace ancestors, admin roots, and global home (`~`),
+ * delegating directly to the shared `@openagentsinc/agent/skills` core.
  */
 export function discoverUnifiedWorkspaceSkills(
   cwd: string,
-  opts?: { readonly homeDir?: string | undefined }
+  opts?: DiscoverSkillsOptions
 ): ReadonlyArray<DiscoveredSkillEntry> {
-  const home = opts?.homeDir
-  const results: Array<DiscoveredSkillEntry> = []
-  const seenNames = new Set<string>()
-
-  const scanBase = (baseDir: string, scope: "workspace" | "global") => {
-    for (const relSub of SKILL_SUBDIRS) {
-      const fullSkillsRoot = path.join(baseDir, relSub)
-      let entries: Array<fs.Dirent>
-      try {
-        entries = fs.readdirSync(fullSkillsRoot, { withFileTypes: true })
-      } catch {
-        continue
-      }
-      entries.sort((a, b) => a.name.localeCompare(b.name))
-      for (const entry of entries) {
-        if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
-        const skillMdPath = path.join(fullSkillsRoot, entry.name, "SKILL.md")
-        try {
-          if (!fs.existsSync(skillMdPath)) continue
-          const content = fs.readFileSync(skillMdPath, "utf8")
-          const parsed = parseSkillFrontmatter(content, entry.name)
-          const key = parsed.name.toLowerCase()
-          if (seenNames.has(key)) continue
-          seenNames.add(key)
-          results.push({
-            name: parsed.name,
-            description: parsed.description,
-            skillPath: skillMdPath,
-            scope,
-            sourceDir: relSub
-          })
-        } catch {
-          // Skip unreadable skill files
-        }
-      }
-    }
-  }
-
-  if (cwd && cwd.trim().length > 0) {
-    scanBase(path.resolve(cwd), "workspace")
-  }
-  if (home && home.trim().length > 0 && path.resolve(home) !== path.resolve(cwd || "")) {
-    scanBase(path.resolve(home), "global")
-  }
-
-  return results
+  return discoverAllSkills(cwd, opts)
 }

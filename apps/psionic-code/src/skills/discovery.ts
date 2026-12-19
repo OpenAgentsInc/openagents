@@ -1,21 +1,66 @@
 /**
- * Layer 3 — Full-featured Skills (`SKILL.md`) and custom Markdown slash commands loader.
+ * Layer 3 — Full-featured Skills (`SKILL.md` + `agents/openai.yaml` sidecars)
+ * and custom Markdown slash commands loader for Psionic Code.
  *
- * Supports:
- * - Full YAML frontmatter parsing (`name`, `description`, `when_to_use`, `paths`,
- *   `context`, `agent`, `model`, `effort`, `allowed-tools`, `hooks`, `argument-hint`,
- *   `disable-model-invocation`, `user-invocable`).
- * - Ancestor-directory discovery walking up from `cwd` to the nearest `.git` root.
- * - `fs.realpathSync()` symlink deduplication so symlinked skills never duplicate.
- * - Character-budgeted incremental skill listing (`DEFAULT_SKILL_LIST_BUDGET_CHARS`)
- *   with clean overflow advertisement instead of hardcoded truncation.
- * - Conditional `paths:` glob matching for automatic once-per-session skill activation.
- * - `context: fork` isolated subagent execution hook with override forwarding.
- * - Compaction-immune `<invoked_skills>` block formatting.
+ * Delegates YAML frontmatter parsing, ancestor root discovery, glob matching,
+ * `agents/openai.yaml` sidecar parsing, layered enable/disable rules, and
+ * bounded directory discovery to `@openagentsinc/agent/skills/index.ts` (direct
+ * subpath import — pulls zero cloud/BYOK/remote modules into `local-psionic`).
  */
+import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import {
+  DEFAULT_ADMIN_SKILLS_DIR,
+  DEFAULT_PROJECT_ROOT_MARKERS,
+  GLOBAL_EXTRA_SKILL_SUBDIRS,
+  MAX_SCAN_DEPTH,
+  MAX_SKILLS_DIRS_PER_ROOT,
+  SKILL_SUBDIRS,
+  collectAncestorDirsToGitRoot,
+  collectAncestorDirsToProjectRoot,
+  discoverSkillsWithReport as sharedDiscoverSkillsWithReport,
+  expandHomePrefix,
+  findEnclosingGitRoot,
+  findProjectRoot,
+  isFilesystemRoot,
+  matchesSkillPaths,
+  matchesWorkspaceGlob,
+  normalizeFrontmatterBoolean,
+  normalizeFrontmatterString,
+  normalizeFrontmatterStringList,
+  parseSkillFile as sharedParseSkillFile,
+  parseSkillSidecar,
+  parseYamlFrontmatter,
+  resolveCandidateSkillRoots,
+  resolveEffectiveDisableModelInvocation,
+  resolveSkillEnabled,
+  safeRealpathSync,
+  splitTopLevelYaml,
+  type DiscoverSkillsOptions as SharedDiscoverSkillsOptions,
+  type DiscoveredSkillEntry as SharedDiscoveredSkillEntry,
+  type ParseSkillFileMeta as SharedParseSkillFileMeta,
+  type ParseSkillSidecarResult,
+  type ParsedYamlFrontmatter,
+  type PluginSkillRootInput,
+  type ProjectRootWalkOptions,
+  type ResolveSkillRootsOptions,
+  type ResolvedSkillRoot,
+  type SkillContextMode,
+  type SkillDiagnostic,
+  type SkillDiscoveryResult as SharedSkillDiscoveryResult,
+  type SkillEnableRule,
+  type SkillEnablementTarget,
+  type SkillInterfaceMetadata,
+  type SkillMetadata as SharedSkillMetadata,
+  type SkillPolicyMetadata,
+  type SkillScope,
+  type SkillSidecarMetadata,
+  type SkillSource,
+  type SkillToolDependency,
+  type SkillsSettings
+} from "@openagentsinc/agent/skills/index.ts"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
@@ -37,55 +82,76 @@ import {
   type BundledSkillName
 } from "./bundled/index.ts"
 
-export { BUNDLED_SKILL_NAMES, getCuratedBundledSkillContent, getCuratedBundledSkills }
-export type { BundledSkillName }
+export {
+  BUNDLED_SKILL_NAMES,
+  DEFAULT_ADMIN_SKILLS_DIR,
+  DEFAULT_PROJECT_ROOT_MARKERS,
+  GLOBAL_EXTRA_SKILL_SUBDIRS,
+  MAX_SCAN_DEPTH,
+  MAX_SKILLS_DIRS_PER_ROOT,
+  SKILL_SUBDIRS,
+  collectAncestorDirsToGitRoot,
+  collectAncestorDirsToProjectRoot,
+  expandHomePrefix,
+  findEnclosingGitRoot,
+  findProjectRoot,
+  getCuratedBundledSkillContent,
+  getCuratedBundledSkills,
+  isFilesystemRoot,
+  matchesSkillPaths,
+  matchesWorkspaceGlob,
+  normalizeFrontmatterBoolean,
+  normalizeFrontmatterString,
+  normalizeFrontmatterStringList,
+  parseSkillSidecar,
+  parseYamlFrontmatter,
+  resolveCandidateSkillRoots,
+  resolveEffectiveDisableModelInvocation,
+  resolveSkillEnabled,
+  safeRealpathSync,
+  splitTopLevelYaml
+}
+export type {
+  BundledSkillName,
+  ParseSkillSidecarResult,
+  ParsedYamlFrontmatter,
+  PluginSkillRootInput,
+  ProjectRootWalkOptions,
+  ResolveSkillRootsOptions,
+  ResolvedSkillRoot,
+  SkillContextMode,
+  SkillDiagnostic,
+  SkillEnableRule,
+  SkillEnablementTarget,
+  SkillInterfaceMetadata,
+  SkillPolicyMetadata,
+  SkillScope,
+  SkillSidecarMetadata,
+  SkillSource,
+  SkillToolDependency,
+  SkillsSettings
+}
+
+export type DiscoveredSkillEntry = SharedDiscoveredSkillEntry<HookDefinition>
+export type SkillMetadata = SharedSkillMetadata<HookDefinition>
+export type SkillDiscoveryResult = SharedSkillDiscoveryResult<HookDefinition>
+export type DiscoverSkillsOptions = SharedDiscoverSkillsOptions<HookDefinition>
+export type ParseSkillFileMeta = SharedParseSkillFileMeta<HookDefinition>
 
 export const DEFAULT_SKILL_LIST_BUDGET_CHARS = 6_000
 const MAX_SKILL_BODY_CHARS = 12_000
 const MAX_INVOKED_SKILLS_BLOCK_CHARS = 16_000
-
-const SKILL_SUBDIRS = [
-  ".agents/skills",
-  ".openagents/skills",
-  ".claude/skills",
-  ".opencode/skills"
-] as const
-
-const GLOBAL_EXTRA_SKILL_SUBDIRS = [
-  path.join(".openagents", "psionic-code", "skills")
-] as const
+const DEFAULT_SKILL_PREPROCESS_TIMEOUT_MS = 5_000
+const MAX_SKILL_PREPROCESS_TIMEOUT_MS = 15_000
+const MAX_SKILL_PREPROCESS_OUTPUT_CHARS = 4_000
 
 const COMMAND_SUBDIRS = [
-  path.join(".agents", "commands"),
+  path.join(".psionic", "commands"),
   path.join(".openagents", "commands"),
   path.join(".claude", "commands"),
+  path.join(".agents", "commands"),
   path.join(".opencode", "commands")
 ] as const
-
-export type SkillContextMode = "inline" | "fork"
-
-export type SkillSource = "workspace" | "global" | "bundled"
-
-export interface DiscoveredSkillEntry {
-  readonly name: string
-  readonly description: string
-  readonly skillPath: string
-  readonly realPath?: string | undefined
-  readonly scope: "workspace" | "global"
-  readonly source?: SkillSource | undefined
-  readonly sourceDir: string
-  readonly whenToUse?: string | undefined
-  readonly paths?: ReadonlyArray<string> | undefined
-  readonly context?: SkillContextMode | undefined
-  readonly agent?: string | undefined
-  readonly model?: string | undefined
-  readonly effort?: string | undefined
-  readonly allowedTools?: ReadonlyArray<string> | undefined
-  readonly hooks?: ReadonlyArray<HookDefinition> | undefined
-  readonly argumentHint?: string | undefined
-  readonly disableModelInvocation?: boolean | undefined
-  readonly userInvocable?: boolean | undefined
-}
 
 export interface DiscoveredCustomCommand {
   readonly name: string
@@ -105,444 +171,6 @@ export interface InvokedSkillRecord {
   readonly invokedAt: number
 }
 
-export interface ParsedYamlFrontmatter {
-  readonly frontmatter: Record<string, unknown>
-  readonly body: string
-  readonly hasFrontmatter: boolean
-}
-
-// ---------------------------------------------------------------------------
-// Zero-dependency YAML Frontmatter Parser (shared by skills, agents, styles)
-// ---------------------------------------------------------------------------
-
-function stripInlineComment(raw: string): string {
-  let inSingle = false
-  let inDouble = false
-  for (let i = 0; i < raw.length; i += 1) {
-    const ch = raw[i]!
-    if (ch === "\\" && inDouble && i + 1 < raw.length) {
-      i += 1
-      continue
-    }
-    if (ch === "'" && !inDouble) {
-      inSingle = !inSingle
-      continue
-    }
-    if (ch === '"' && !inSingle) {
-      inDouble = !inDouble
-      continue
-    }
-    if (ch === "#" && !inSingle && !inDouble && (i === 0 || /\s/.test(raw[i - 1]!))) {
-      return raw.slice(0, i).trimEnd()
-    }
-  }
-  return raw.trimEnd()
-}
-
-function splitTopLevel(raw: string, delimiter: string): Array<string> {
-  const parts: Array<string> = []
-  let current = ""
-  let inSingle = false
-  let inDouble = false
-  let braceDepth = 0
-  let bracketDepth = 0
-
-  for (let i = 0; i < raw.length; i += 1) {
-    const ch = raw[i]!
-    if (ch === "\\" && inDouble && i + 1 < raw.length) {
-      current += ch + raw[i + 1]!
-      i += 1
-      continue
-    }
-    if (ch === "'" && !inDouble) {
-      inSingle = !inSingle
-      current += ch
-      continue
-    }
-    if (ch === '"' && !inSingle) {
-      inDouble = !inDouble
-      current += ch
-      continue
-    }
-    if (!inSingle && !inDouble) {
-      if (ch === "{") braceDepth += 1
-      else if (ch === "}" && braceDepth > 0) braceDepth -= 1
-      else if (ch === "[") bracketDepth += 1
-      else if (ch === "]" && bracketDepth > 0) bracketDepth -= 1
-      else if (ch === delimiter && braceDepth === 0 && bracketDepth === 0) {
-        parts.push(current.trim())
-        current = ""
-        continue
-      }
-    }
-    current += ch
-  }
-  const tail = current.trim()
-  if (tail.length > 0 || parts.length > 0) {
-    parts.push(tail)
-  }
-  return parts
-}
-
-function parseYamlScalar(rawInput: string): unknown {
-  const raw = stripInlineComment(rawInput).trim()
-  if (raw.length === 0) return ""
-  if (raw === "true" || raw === "True" || raw === "TRUE") return true
-  if (raw === "false" || raw === "False" || raw === "FALSE") return false
-  if (raw === "null" || raw === "Null" || raw === "NULL" || raw === "~") return null
-
-  if (
-    (raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2) ||
-    (raw.startsWith("'") && raw.endsWith("'") && raw.length >= 2)
-  ) {
-    if (raw.startsWith('"')) {
-      try {
-        return JSON.parse(raw)
-      } catch {
-        return raw.slice(1, -1)
-      }
-    }
-    return raw.slice(1, -1).replace(/''/g, "'")
-  }
-
-  if (raw.startsWith("[") && raw.endsWith("]")) {
-    try {
-      return JSON.parse(raw)
-    } catch {
-      const inner = raw.slice(1, -1).trim()
-      if (inner.length === 0) return []
-      return splitTopLevel(inner, ",")
-        .filter((item) => item.length > 0)
-        .map((item) => parseYamlScalar(item))
-    }
-  }
-
-  if (raw.startsWith("{") && raw.endsWith("}")) {
-    try {
-      return JSON.parse(raw)
-    } catch {
-      const inner = raw.slice(1, -1).trim()
-      if (inner.length === 0) return {}
-      const obj: Record<string, unknown> = {}
-      for (const pair of splitTopLevel(inner, ",")) {
-        const colonIdx = findKeyValueColon(pair)
-        if (colonIdx <= 0) continue
-        const key = String(parseYamlScalar(pair.slice(0, colonIdx))).trim()
-        const val = parseYamlScalar(pair.slice(colonIdx + 1))
-        if (key.length > 0) obj[key] = val
-      }
-      return obj
-    }
-  }
-
-  if (/^-?\d+(?:\.\d+)?$/.test(raw)) {
-    const num = Number(raw)
-    if (Number.isFinite(num)) return num
-  }
-
-  return raw
-}
-
-function findKeyValueColon(line: string): number {
-  let inSingle = false
-  let inDouble = false
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i]!
-    if (ch === "\\" && inDouble && i + 1 < line.length) {
-      i += 1
-      continue
-    }
-    if (ch === "'" && !inDouble) {
-      inSingle = !inSingle
-      continue
-    }
-    if (ch === '"' && !inSingle) {
-      inDouble = !inDouble
-      continue
-    }
-    if (ch === ":" && !inSingle && !inDouble) {
-      const next = line[i + 1]
-      if (next === undefined || next === " " || next === "\t") {
-        return i
-      }
-    }
-  }
-  return -1
-}
-
-function lineIndent(line: string): number {
-  let count = 0
-  while (count < line.length && line[count] === " ") {
-    count += 1
-  }
-  return count
-}
-
-function parseYamlBlock(
-  lines: ReadonlyArray<string>,
-  startIndex: number,
-  minIndent: number
-): { readonly value: unknown; readonly nextIndex: number } {
-  let idx = startIndex
-  while (idx < lines.length) {
-    const trimmed = lines[idx]!.trim()
-    if (trimmed.length === 0 || trimmed.startsWith("#")) {
-      idx += 1
-      continue
-    }
-    break
-  }
-  if (idx >= lines.length) {
-    return { value: {}, nextIndex: idx }
-  }
-  const firstIndent = lineIndent(lines[idx]!)
-  if (firstIndent < minIndent) {
-    return { value: {}, nextIndex: idx }
-  }
-  const firstTrimmed = lines[idx]!.trim()
-  if (firstTrimmed.startsWith("- ") || firstTrimmed === "-") {
-    return parseYamlSequence(lines, idx, firstIndent)
-  }
-  return parseYamlMapping(lines, idx, firstIndent)
-}
-
-function parseYamlSequence(
-  lines: ReadonlyArray<string>,
-  startIndex: number,
-  seqIndent: number
-): { readonly value: Array<unknown>; readonly nextIndex: number } {
-  const items: Array<unknown> = []
-  let idx = startIndex
-
-  while (idx < lines.length) {
-    const line = lines[idx]!
-    const trimmed = line.trim()
-    if (trimmed.length === 0 || trimmed.startsWith("#")) {
-      idx += 1
-      continue
-    }
-    const indent = lineIndent(line)
-    if (indent < seqIndent) break
-    if (indent > seqIndent) {
-      idx += 1
-      continue
-    }
-    if (!trimmed.startsWith("- ") && trimmed !== "-") break
-
-    const afterDash = trimmed === "-" ? "" : trimmed.slice(2).trim()
-    if (afterDash.length === 0) {
-      const nested = parseYamlBlock(lines, idx + 1, seqIndent + 1)
-      items.push(nested.value)
-      idx = nested.nextIndex
-      continue
-    }
-
-    const colonIdx = findKeyValueColon(afterDash)
-    if (colonIdx > 0 && !afterDash.startsWith("{") && !afterDash.startsWith("[")) {
-      const key = String(parseYamlScalar(afterDash.slice(0, colonIdx))).trim()
-      const rawRest = afterDash.slice(colonIdx + 1).trim()
-      const obj: Record<string, unknown> = {}
-      if (rawRest.length === 0) {
-        const nested = parseYamlBlock(lines, idx + 1, seqIndent + 2)
-        obj[key] = nested.value
-        idx = nested.nextIndex
-      } else {
-        obj[key] = parseYamlScalar(rawRest)
-        idx += 1
-      }
-      // Continue reading sibling keys indented deeper than the dash
-      while (idx < lines.length) {
-        const subLine = lines[idx]!
-        const subTrimmed = subLine.trim()
-        if (subTrimmed.length === 0 || subTrimmed.startsWith("#")) {
-          idx += 1
-          continue
-        }
-        const subIndent = lineIndent(subLine)
-        if (subIndent <= seqIndent) break
-        const subColon = findKeyValueColon(subTrimmed)
-        if (subColon <= 0) {
-          idx += 1
-          continue
-        }
-        const subKey = String(parseYamlScalar(subTrimmed.slice(0, subColon))).trim()
-        const subRawVal = subTrimmed.slice(subColon + 1).trim()
-        if (subRawVal.length === 0) {
-          const nested = parseYamlBlock(lines, idx + 1, subIndent + 1)
-          obj[subKey] = nested.value
-          idx = nested.nextIndex
-        } else {
-          obj[subKey] = parseYamlScalar(subRawVal)
-          idx += 1
-        }
-      }
-      items.push(obj)
-      continue
-    }
-
-    items.push(parseYamlScalar(afterDash))
-    idx += 1
-  }
-
-  return { value: items, nextIndex: idx }
-}
-
-function parseYamlMapping(
-  lines: ReadonlyArray<string>,
-  startIndex: number,
-  mapIndent: number
-): { readonly value: Record<string, unknown>; readonly nextIndex: number } {
-  const out: Record<string, unknown> = {}
-  let idx = startIndex
-
-  while (idx < lines.length) {
-    const line = lines[idx]!
-    const trimmed = line.trim()
-    if (trimmed.length === 0 || trimmed.startsWith("#")) {
-      idx += 1
-      continue
-    }
-    const indent = lineIndent(line)
-    if (indent < mapIndent) break
-    if (indent > mapIndent) {
-      idx += 1
-      continue
-    }
-    const colonIdx = findKeyValueColon(trimmed)
-    if (colonIdx <= 0) {
-      idx += 1
-      continue
-    }
-    const key = String(parseYamlScalar(trimmed.slice(0, colonIdx))).trim()
-    const rawVal = trimmed.slice(colonIdx + 1).trim()
-
-    if (rawVal === "|" || rawVal === "|-" || rawVal === ">" || rawVal === ">-") {
-      const folded = rawVal.startsWith(">")
-      const blockLines: Array<string> = []
-      let blockIndent: number | undefined
-      idx += 1
-      while (idx < lines.length) {
-        const candidate = lines[idx]!
-        if (candidate.trim().length === 0) {
-          blockLines.push("")
-          idx += 1
-          continue
-        }
-        const candIndent = lineIndent(candidate)
-        if (candIndent <= mapIndent) break
-        if (blockIndent === undefined) blockIndent = candIndent
-        blockLines.push(candidate.slice(Math.min(blockIndent, candIndent)))
-        idx += 1
-      }
-      const joined = folded ? blockLines.join(" ").replace(/\s+/g, " ") : blockLines.join("\n")
-      out[key] = joined.trim()
-      continue
-    }
-
-    if (rawVal.length === 0) {
-      // Peek ahead for indented child block (or sequence at same indent)
-      let look = idx + 1
-      while (look < lines.length) {
-        const t = lines[look]!.trim()
-        if (t.length === 0 || t.startsWith("#")) {
-          look += 1
-          continue
-        }
-        break
-      }
-      if (look < lines.length) {
-        const nextIndent = lineIndent(lines[look]!)
-        const nextTrimmed = lines[look]!.trim()
-        if (nextIndent > mapIndent) {
-          const nested = parseYamlBlock(lines, look, nextIndent)
-          out[key] = nested.value
-          idx = nested.nextIndex
-          continue
-        }
-        if (nextIndent === mapIndent && (nextTrimmed.startsWith("- ") || nextTrimmed === "-")) {
-          const nested = parseYamlSequence(lines, look, nextIndent)
-          out[key] = nested.value
-          idx = nested.nextIndex
-          continue
-        }
-      }
-      out[key] = ""
-      idx += 1
-      continue
-    }
-
-    out[key] = parseYamlScalar(rawVal)
-    idx += 1
-  }
-
-  return { value: out, nextIndex: idx }
-}
-
-/**
- * Parse YAML frontmatter delimited by leading `---` ... `---` from a Markdown file.
- * Supports scalars, booleans, arrays (inline & block), nested objects/mappings,
- * and folded/literal multiline strings without external dependencies.
- */
-export function parseYamlFrontmatter(rawMarkdown: string): ParsedYamlFrontmatter {
-  const normalized = rawMarkdown.charCodeAt(0) === 0xfeff ? rawMarkdown.slice(1) : rawMarkdown
-  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(normalized)
-  if (!match) {
-    return { frontmatter: {}, body: normalized, hasFrontmatter: false }
-  }
-  const yamlText = match[1]!
-  const body = normalized.slice(match[0].length)
-  const lines = yamlText.replace(/\r\n/g, "\n").split("\n")
-  const parsed = parseYamlMapping(lines, 0, 0)
-  return {
-    frontmatter: parsed.value,
-    body,
-    hasFrontmatter: true
-  }
-}
-
-export function normalizeFrontmatterStringList(
-  value: unknown,
-  options: { readonly splitCommas?: boolean | undefined } = {}
-): ReadonlyArray<string> | undefined {
-  const splitCommas = options.splitCommas !== false
-  if (Array.isArray(value)) {
-    const out: Array<string> = []
-    for (const item of value) {
-      if (typeof item === "string") {
-        const trimmed = item.trim()
-        if (trimmed.length > 0) out.push(trimmed)
-      }
-    }
-    return out.length > 0 ? out : undefined
-  }
-  if (typeof value === "string") {
-    const trimmed = value.trim()
-    if (trimmed.length === 0) return undefined
-    if (!splitCommas) return [trimmed]
-    const parts = splitTopLevel(trimmed, ",")
-      .map((p) => p.trim())
-      .filter((p) => p.length > 0)
-    return parts.length > 0 ? parts : undefined
-  }
-  return undefined
-}
-
-export function normalizeFrontmatterBoolean(value: unknown): boolean | undefined {
-  if (typeof value === "boolean") return value
-  if (typeof value === "string") {
-    const low = value.trim().toLowerCase()
-    if (low === "true" || low === "yes" || low === "1") return true
-    if (low === "false" || low === "no" || low === "0") return false
-  }
-  return undefined
-}
-
-export function normalizeFrontmatterString(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined
-  const trimmed = value.trim()
-  return trimmed.length > 0 ? trimmed : undefined
-}
-
 function parseSkillFrontmatterHooks(rawHooks: unknown): ReadonlyArray<HookDefinition> | undefined {
   if (rawHooks === undefined || rawHooks === null) return undefined
   try {
@@ -556,345 +184,55 @@ function parseSkillFrontmatterHooks(rawHooks: unknown): ReadonlyArray<HookDefini
   }
 }
 
-// ---------------------------------------------------------------------------
-// Ancestor Git-Root Discovery & Symlink Deduplication
-// ---------------------------------------------------------------------------
-
-export function safeRealpathSync(filePath: string): string {
-  try {
-    return fs.realpathSync(filePath)
-  } catch {
-    return path.resolve(filePath)
-  }
-}
-
-/**
- * Find the nearest enclosing directory containing `.git` starting from `startDir`.
- * Stops before filesystem root `/` so we never scan root directories.
- */
-export function findEnclosingGitRoot(startDir: string): string | undefined {
-  let current = path.resolve(startDir)
-  while (true) {
-    const parent = path.dirname(current)
-    if (parent === current) {
-      return undefined
-    }
-    try {
-      if (fs.existsSync(path.join(current, ".git"))) {
-        return current
-      }
-    } catch {
-      return undefined
-    }
-    current = parent
-  }
-}
-
-/**
- * Collect directories from `cwd` walking upward to `gitRoot` (inclusive).
- * If `cwd` is not inside a git repository, returns `[path.resolve(cwd)]`.
- */
-export function collectAncestorDirsToGitRoot(cwd: string): ReadonlyArray<string> {
-  const resolvedCwd = path.resolve(cwd)
-  const gitRoot = findEnclosingGitRoot(resolvedCwd)
-  if (!gitRoot) return [resolvedCwd]
-
-  const dirs: Array<string> = []
-  let current = resolvedCwd
-  while (true) {
-    dirs.push(current)
-    if (current === gitRoot) break
-    const parent = path.dirname(current)
-    if (parent === current) break
-    current = parent
-  }
-  return dirs
-}
-
-// ---------------------------------------------------------------------------
-// Glob Matching for Conditional `paths:` Activation
-// ---------------------------------------------------------------------------
-
-function expandBraces(pattern: string, depth = 0): ReadonlyArray<string> {
-  if (depth >= 4) return [pattern]
-  const openIdx = pattern.indexOf("{")
-  if (openIdx === -1) return [pattern]
-  let braceDepth = 0
-  let closeIdx = -1
-  for (let i = openIdx; i < pattern.length; i += 1) {
-    const ch = pattern[i]!
-    if (ch === "{") braceDepth += 1
-    else if (ch === "}") {
-      braceDepth -= 1
-      if (braceDepth === 0) {
-        closeIdx = i
-        break
-      }
-    }
-  }
-  if (closeIdx === -1) return [pattern]
-  const prefix = pattern.slice(0, openIdx)
-  const suffix = pattern.slice(closeIdx + 1)
-  const options = splitTopLevel(pattern.slice(openIdx + 1, closeIdx), ",")
-  const expanded: Array<string> = []
-  for (const opt of options) {
-    for (const tail of expandBraces(`${prefix}${opt}${suffix}`, depth + 1)) {
-      expanded.push(tail)
-    }
-  }
-  return expanded
-}
-
-function globSingleToRegExp(glob: string): RegExp {
-  let out = "^"
-  let i = 0
-  while (i < glob.length) {
-    const ch = glob[i]!
-    if (ch === "*") {
-      if (glob[i + 1] === "*") {
-        if (glob[i + 2] === "/") {
-          out += "(?:.*/)?"
-          i += 3
-          continue
-        }
-        out += ".*"
-        i += 2
-        continue
-      }
-      out += "[^/]*"
-      i += 1
-      continue
-    }
-    if (ch === "?") {
-      out += "[^/]"
-      i += 1
-      continue
-    }
-    if (/[.+^${}()|[\]\\]/.test(ch)) {
-      out += `\\${ch}`
-    } else {
-      out += ch
-    }
-    i += 1
-  }
-  out += "$"
-  return new RegExp(out)
-}
-
-function normalizePosixRelPath(filePath: string, cwd: string): string {
-  const trimmed = filePath.trim()
-  if (trimmed.length === 0) return ""
-  const resolved = path.isAbsolute(trimmed) ? path.relative(cwd, trimmed) : trimmed
-  return resolved.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "")
-}
-
-export function matchesWorkspaceGlob(pattern: string, relativePosixPath: string): boolean {
-  const cleanPattern = pattern.trim().replace(/\\/g, "/").replace(/^\.\//, "")
-  if (cleanPattern.length === 0 || relativePosixPath.length === 0) return false
-  const candidates = expandBraces(cleanPattern)
-  const basename = path.posix.basename(relativePosixPath)
-  for (const cand of candidates) {
-    const re = globSingleToRegExp(cand)
-    if (re.test(relativePosixPath)) return true
-    if (!cand.includes("/") && re.test(basename)) return true
-  }
-  return false
-}
-
-export function matchesSkillPaths(
-  skill: Pick<DiscoveredSkillEntry, "paths">,
-  filePath: string,
-  cwd: string
-): boolean {
-  if (!skill.paths || skill.paths.length === 0) return false
-  const rel = normalizePosixRelPath(filePath, cwd)
-  if (rel.length === 0 || rel.startsWith("..")) return false
-  return skill.paths.some((glob) => matchesWorkspaceGlob(glob, rel))
-}
-
-// ---------------------------------------------------------------------------
-// Skill Parsing & Unified Discovery
-// ---------------------------------------------------------------------------
-
 export function parseSkillFile(
   skillMdPath: string,
-  meta: {
-    readonly fallbackName: string
-    readonly scope: "workspace" | "global"
-    readonly sourceDir: string
-  }
+  meta: ParseSkillFileMeta
 ): DiscoveredSkillEntry | undefined {
-  try {
-    const raw = fs.readFileSync(skillMdPath, "utf8")
-    const { frontmatter } = parseYamlFrontmatter(raw)
-    const name = normalizeFrontmatterString(frontmatter["name"]) ?? meta.fallbackName
-    const description = normalizeFrontmatterString(frontmatter["description"]) ?? ""
-    const whenToUse =
-      normalizeFrontmatterString(frontmatter["when_to_use"]) ??
-      normalizeFrontmatterString(frontmatter["whenToUse"])
-    const paths = normalizeFrontmatterStringList(frontmatter["paths"], { splitCommas: true })
-    const rawContext = normalizeFrontmatterString(frontmatter["context"])?.toLowerCase()
-    const context: SkillContextMode = rawContext === "fork" ? "fork" : "inline"
-    const agent = normalizeFrontmatterString(frontmatter["agent"])
-    const model = normalizeFrontmatterString(frontmatter["model"])
-    const effort = normalizeFrontmatterString(frontmatter["effort"])
-    const allowedTools = normalizeFrontmatterStringList(
-      frontmatter["allowed-tools"] ??
-        frontmatter["allowedTools"] ??
-        frontmatter["allowed_tools"],
-      { splitCommas: true }
-    )
-    const hooks = parseSkillFrontmatterHooks(frontmatter["hooks"])
-    const argumentHint =
-      normalizeFrontmatterString(frontmatter["argument-hint"]) ??
-      normalizeFrontmatterString(frontmatter["argumentHint"]) ??
-      normalizeFrontmatterString(frontmatter["argument_hint"])
-    const disableModelInvocation = normalizeFrontmatterBoolean(
-      frontmatter["disable-model-invocation"] ?? frontmatter["disableModelInvocation"]
-    )
-    const userInvocable = normalizeFrontmatterBoolean(
-      frontmatter["user-invocable"] ?? frontmatter["userInvocable"]
-    )
-    const realPath = safeRealpathSync(skillMdPath)
-
-    return {
-      name,
-      description,
-      skillPath: skillMdPath,
-      realPath,
-      scope: meta.scope,
-      source: meta.scope,
-      sourceDir: meta.sourceDir,
-      ...(whenToUse !== undefined ? { whenToUse } : {}),
-      ...(paths !== undefined ? { paths } : {}),
-      context,
-      ...(agent !== undefined ? { agent } : {}),
-      ...(model !== undefined ? { model } : {}),
-      ...(effort !== undefined ? { effort } : {}),
-      ...(allowedTools !== undefined ? { allowedTools } : {}),
-      ...(hooks !== undefined ? { hooks } : {}),
-      ...(argumentHint !== undefined ? { argumentHint } : {}),
-      ...(disableModelInvocation !== undefined ? { disableModelInvocation } : {}),
-      ...(userInvocable !== undefined ? { userInvocable } : {})
-    }
-  } catch {
-    return undefined
-  }
+  return sharedParseSkillFile<HookDefinition>(skillMdPath, {
+    ...meta,
+    parseHooks: meta.parseHooks ?? parseSkillFrontmatterHooks
+  })
 }
 
-export interface DiscoverSkillsOptions {
-  readonly homeDir?: string | undefined
-  /**
-   * Include curated bundled skills (`verify`, `simplify`, `debug`, `batch`, `loop`)
-   * registered with `source: "bundled"` at lowest precedence (overridable by
-   * workspace or global skills). Defaults to `true` in `discoverSkills()`
-   * and `false` in legacy `discoverAllSkills()` unless explicitly enabled.
-   */
-  readonly includeBundled?: boolean | undefined
+/**
+ * Structured skill discovery returning deduplicated skills (with `enabled` and
+ * `sidecar` attached), non-fatal diagnostics (`warnings`), and active `roots`.
+ */
+export function discoverSkillsWithReport(
+  cwd: string,
+  options: DiscoverSkillsOptions = {}
+): SkillDiscoveryResult {
+  return sharedDiscoverSkillsWithReport<HookDefinition>(cwd, {
+    includeBundled: true,
+    bundledSkills: getCuratedBundledSkills(),
+    parseHooks: parseSkillFrontmatterHooks,
+    ...options
+  })
 }
 
 export function discoverAllSkills(
   cwd: string,
   options: DiscoverSkillsOptions = {}
 ): ReadonlyArray<DiscoveredSkillEntry> {
-  const results: Array<DiscoveredSkillEntry> = []
-  const seenNames = new Set<string>()
-  const seenRealPaths = new Set<string>()
-  const scannedBaseDirs = new Set<string>()
-
-  const tryPush = (entry: DiscoveredSkillEntry | undefined, fallbackSource?: SkillSource): void => {
-    if (!entry) return
-    const key = entry.name.trim().toLowerCase()
-    if (key.length === 0 || seenNames.has(key)) return
-    const isVirtualPath =
-      entry.skillPath.startsWith("<bundled>:") || entry.skillPath.startsWith("bundled://")
-    const real = entry.realPath ?? (isVirtualPath ? entry.skillPath : safeRealpathSync(entry.skillPath))
-    if (seenRealPaths.has(real)) return
-    seenNames.add(key)
-    seenRealPaths.add(real)
-    const resolvedSource: SkillSource =
-      entry.source ??
-      fallbackSource ??
-      (entry.sourceDir === "<bundled>" || isVirtualPath ? "bundled" : entry.scope)
-    results.push({ ...entry, realPath: real, source: resolvedSource })
-  }
-
-  const scanSkillSubdir = (
-    baseDir: string,
-    relSub: string,
-    scope: "workspace" | "global"
-  ): void => {
-    const fullSkillsRoot = path.join(baseDir, relSub)
-    let entries: Array<fs.Dirent>
-    try {
-      entries = fs.readdirSync(fullSkillsRoot, { withFileTypes: true })
-    } catch {
-      return
-    }
-    entries.sort((a, b) => a.name.localeCompare(b.name))
-    for (const entry of entries) {
-      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
-      const skillMdPath = path.join(fullSkillsRoot, entry.name, "SKILL.md")
-      try {
-        if (!fs.existsSync(skillMdPath)) continue
-      } catch {
-        continue
-      }
-      const parsed = parseSkillFile(skillMdPath, {
-        fallbackName: entry.name,
-        scope,
-        sourceDir: relSub
-      })
-      tryPush(parsed)
-    }
-  }
-
-  if (cwd && cwd.trim().length > 0) {
-    const ancestorDirs = collectAncestorDirsToGitRoot(cwd)
-    for (const dir of ancestorDirs) {
-      const realDir = safeRealpathSync(dir)
-      if (scannedBaseDirs.has(realDir)) continue
-      scannedBaseDirs.add(realDir)
-      for (const relSub of SKILL_SUBDIRS) {
-        scanSkillSubdir(dir, relSub, "workspace")
-      }
-    }
-  }
-
-  const home = options.homeDir ?? os.homedir()
-  if (home && home.trim().length > 0) {
-    const resolvedHome = path.resolve(home)
-    const realHome = safeRealpathSync(resolvedHome)
-    if (!scannedBaseDirs.has(realHome)) {
-      scannedBaseDirs.add(realHome)
-      for (const relSub of [...SKILL_SUBDIRS, ...GLOBAL_EXTRA_SKILL_SUBDIRS]) {
-        scanSkillSubdir(resolvedHome, relSub, "global")
-      }
-    }
-  }
-
-  if (options.includeBundled === true) {
-    for (const curated of getCuratedBundledSkills()) {
-      tryPush(curated, "bundled")
-    }
-  }
-
-  return results
+  return discoverSkillsWithReport(cwd, {
+    includeBundled: false,
+    ...options
+  }).skills
 }
 
 /**
- * Primary v0.2 skill discovery entrypoint: discovers workspace, global,
- * and curated bundled skills (`verify`, `simplify`, `debug`, `batch`, `loop`)
- * with `source: "bundled"` (overridable by workspace/global skills of the same name).
+ * Primary v0.2 skill discovery entrypoint: discovers workspace ancestor, admin,
+ * global, plugin, and curated bundled skills (`verify`, `simplify`, `debug`, `batch`, `loop`)
+ * with `source: "bundled"` (overridable by higher-precedence skills and filterable via `settings`).
  */
 export function discoverSkills(
   cwd: string,
   options: DiscoverSkillsOptions = {}
 ): ReadonlyArray<DiscoveredSkillEntry> {
-  return discoverAllSkills(cwd, {
+  return discoverSkillsWithReport(cwd, {
     includeBundled: true,
     ...options
-  })
+  }).skills
 }
 
 export function discoverCustomSlashCommands(
@@ -959,7 +297,7 @@ export function discoverCustomSlashCommands(
   }
 
   if (cwd.trim().length > 0) {
-    for (const dir of collectAncestorDirsToGitRoot(cwd)) {
+    for (const dir of collectAncestorDirsToProjectRoot(cwd, { homeDir: options.homeDir })) {
       scan(dir, "workspace")
     }
   }
@@ -1010,21 +348,196 @@ export function readSkillBody(skill: DiscoveredSkillEntry): string | undefined {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Skill Template Interpolation & Trust-Gated `!`command`` Preprocessing
+// ---------------------------------------------------------------------------
+
+export interface ExpandSkillPromptOptions {
+  /**
+   * When `true`, executes inline `` !`command` `` shell preprocessing directives
+   * with a bounded timeout before substituting user arguments. When `false` or
+   * omitted, `` !`command` `` directives are NEVER executed.
+   */
+  readonly trustedWorkspace?: boolean | undefined
+  readonly cwd?: string | undefined
+  readonly commandTimeoutMs?: number | undefined
+}
+
+function tokenizeSkillArguments(rawArgs: string): ReadonlyArray<string> {
+  const trimmed = rawArgs.trim()
+  if (trimmed.length === 0) return []
+  const tokens: Array<string> = []
+  let current = ""
+  let inSingle = false
+  let inDouble = false
+
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i]!
+    if (ch === "\\" && inDouble && i + 1 < trimmed.length) {
+      current += trimmed[i + 1]!
+      i += 1
+      continue
+    }
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle
+      continue
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble
+      continue
+    }
+    if (!inSingle && !inDouble && /\s/.test(ch)) {
+      if (current.length > 0) {
+        tokens.push(current)
+        current = ""
+      }
+      continue
+    }
+    current += ch
+  }
+  if (current.length > 0) {
+    tokens.push(current)
+  }
+  return tokens
+}
+
+function resolveSkillDirectory(skillPath: string): string {
+  if (skillPath.startsWith("<bundled>:") || skillPath.startsWith("bundled://")) {
+    return path.posix.dirname(skillPath)
+  }
+  return path.dirname(skillPath)
+}
+
+function runTrustedInlineCommand(
+  command: string,
+  opts: {
+    readonly cwd: string
+    readonly skillDir: string
+    readonly timeoutMs: number
+  }
+): string {
+  const shellBin = process.platform === "win32" ? "cmd.exe" : "/bin/sh"
+  const shellArgs = process.platform === "win32" ? ["/d", "/s", "/c", command] : ["-c", command]
+  const res = spawnSync(shellBin, shellArgs, {
+    cwd: opts.cwd,
+    timeout: opts.timeoutMs,
+    maxBuffer: 256 * 1024,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      SSH_CONNECTION: "1",
+      PSIONIC_SKILL_DIR: opts.skillDir,
+      CLAUDE_SKILL_DIR: opts.skillDir
+    }
+  })
+
+  if (res.error) {
+    return `[command error: ${res.error.message}]`
+  }
+  const stdout = (res.stdout ?? "").trim()
+  const stderr = (res.stderr ?? "").trim()
+  if (res.status !== 0) {
+    const detail = stderr || stdout || `exit ${String(res.status)}`
+    return `[command failed: ${detail.slice(0, 200)}]`
+  }
+  return stdout.length > MAX_SKILL_PREPROCESS_OUTPUT_CHARS
+    ? `${stdout.slice(0, MAX_SKILL_PREPROCESS_OUTPUT_CHARS)}\n…[truncated command output]`
+    : stdout
+}
+
+function interpolateSkillTemplateBody(
+  bodyText: string,
+  skill: DiscoveredSkillEntry,
+  rawArgs: string,
+  options: ExpandSkillPromptOptions
+): string {
+  const skillDir = resolveSkillDirectory(skill.skillPath)
+  const isVirtual =
+    skill.skillPath.startsWith("<bundled>:") || skill.skillPath.startsWith("bundled://")
+
+  // 1. Substitute host-controlled skill directory variables first
+  let out = bodyText.replace(
+    /\$\{(?:PSIONIC_SKILL_DIR|CLAUDE_SKILL_DIR)\}/g,
+    () => skillDir
+  )
+
+  // 2. Trust-gated `!`command`` preprocessing runs BEFORE user argument substitution
+  // so untrusted `$ARGUMENTS` / `$0..$N` can never inject shell commands.
+  if (options.trustedWorkspace === true && out.includes("!`")) {
+    const timeoutMs = Math.max(
+      100,
+      Math.min(
+        Math.floor(options.commandTimeoutMs ?? DEFAULT_SKILL_PREPROCESS_TIMEOUT_MS),
+        MAX_SKILL_PREPROCESS_TIMEOUT_MS
+      )
+    )
+    const execCwd =
+      options.cwd && options.cwd.trim().length > 0
+        ? options.cwd
+        : !isVirtual && fs.existsSync(skillDir)
+          ? skillDir
+          : process.cwd()
+
+    out = out.replace(/(?<![\\`])!`([^`\r\n]+)`(?!`)/g, (_match, rawCmd: string) => {
+      const cmd = rawCmd.trim()
+      if (cmd.length === 0) return ""
+      return runTrustedInlineCommand(cmd, { cwd: execCwd, skillDir, timeoutMs })
+    })
+  }
+
+  // 3. Single-pass `$ARGUMENTS`, `${ARGUMENTS}`, `$ARGUMENTS[N]`, and `$0..$N` substitution
+  const trimmedArgs = rawArgs.trim()
+  const tokens = tokenizeSkillArguments(trimmedArgs)
+  out = out.replace(
+    /\$ARGUMENTS\[(\d+)\]|\$\{ARGUMENTS\}|\$ARGUMENTS\b|\$(\d+)\b/g,
+    (fullMatch, bracketIdx?: string, positionalIdx?: string) => {
+      if (bracketIdx !== undefined) {
+        const idx = Number(bracketIdx)
+        return Number.isInteger(idx) && idx >= 0 ? (tokens[idx] ?? "") : fullMatch
+      }
+      if (positionalIdx !== undefined) {
+        const idx = Number(positionalIdx)
+        if (!Number.isInteger(idx) || idx < 0) return fullMatch
+        // Interpolate $0..$9 unconditionally when present in template, and $10+ when matching arg exists
+        if (idx < 10 || idx < tokens.length) {
+          return tokens[idx] ?? ""
+        }
+        return fullMatch
+      }
+      return trimmedArgs
+    }
+  )
+
+  return out
+}
+
 export function expandSkillPrompt(
   skill: DiscoveredSkillEntry,
-  rawArgs: string
+  rawArgs: string,
+  options: ExpandSkillPromptOptions = {}
 ): string | undefined {
   const clipped = readSkillBody(skill)
   if (!clipped) return undefined
+
+  const fmMatch = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(clipped)
+  const expandedContent = fmMatch
+    ? `${clipped.slice(0, fmMatch[0].length)}${interpolateSkillTemplateBody(
+        clipped.slice(fmMatch[0].length),
+        skill,
+        rawArgs,
+        options
+      )}`
+    : interpolateSkillTemplateBody(clipped, skill, rawArgs, options)
+
   const taskPart =
     rawArgs.trim().length > 0
       ? `User request: ${rawArgs.trim()}`
       : `Follow the '${skill.name}' skill instructions for the current workspace.`
-  return `<skill name="${skill.name}" path="${skill.skillPath}">\n${clipped}\n</skill>\n\n${taskPart}`
+  return `<skill name="${skill.name}" path="${skill.skillPath}">\n${expandedContent}\n</skill>\n\n${taskPart}`
 }
 
 // ---------------------------------------------------------------------------
-// Character-Budgeted Incremental Skill Listing (replaces hardcoded slice(0,16))
+// Character-Budgeted Incremental Skill Listing
 // ---------------------------------------------------------------------------
 
 export interface BudgetedSkillListing {
@@ -1038,7 +551,9 @@ export function formatBudgetedSkillListing(
   skills: ReadonlyArray<DiscoveredSkillEntry>,
   budgetChars: number = DEFAULT_SKILL_LIST_BUDGET_CHARS
 ): BudgetedSkillListing {
-  const eligible = skills.filter((s) => s.disableModelInvocation !== true)
+  const eligible = skills.filter(
+    (s) => s.enabled !== false && s.disableModelInvocation !== true
+  )
   if (eligible.length === 0) {
     return {
       text: "none",
@@ -1055,7 +570,14 @@ export function formatBudgetedSkillListing(
 
   for (let i = 0; i < eligible.length; i += 1) {
     const s = eligible[i]!
-    const summaryRaw = (s.whenToUse ?? s.description ?? "").replace(/\s+/g, " ").trim()
+    const summaryRaw = (
+      s.whenToUse ??
+      s.sidecar?.interface?.shortDescription ??
+      s.description ??
+      ""
+    )
+      .replace(/\s+/g, " ")
+      .trim()
     const summary = summaryRaw.length > 90 ? `${summaryRaw.slice(0, 87)}...` : summaryRaw
     const tags: Array<string> = []
     if (s.context === "fork") tags.push("fork")
@@ -1119,6 +641,8 @@ export function formatInvokedSkillsBlock(
   return `<invoked_skills>\n${blocks.join("\n")}\n</invoked_skills>`
 }
 
+export const buildInvokedSkillsCompactionAttachment = formatInvokedSkillsBlock
+
 // ---------------------------------------------------------------------------
 // `skill` Tool (inline + `context: fork` execution)
 // ---------------------------------------------------------------------------
@@ -1157,6 +681,7 @@ export interface SkillToolOptions {
     | ((input: SkillForkInvocationInput) => Effect.Effect<WorkspaceToolOutput>)
     | undefined
   readonly budgetChars?: number | undefined
+  readonly trustedWorkspace?: boolean | (() => boolean) | undefined
 }
 
 export interface SkillWorkspaceTool extends WorkspaceTool {
@@ -1176,12 +701,19 @@ export function createSkillTool(
   options: SkillToolOptions = {}
 ): SkillWorkspaceTool {
   const resolveSkills = (): ReadonlyArray<DiscoveredSkillEntry> =>
-    typeof skillsOrGetter === "function" ? skillsOrGetter() : skillsOrGetter
+    (typeof skillsOrGetter === "function" ? skillsOrGetter() : skillsOrGetter).filter(
+      (s) => s.enabled !== false
+    )
 
   const initialListing = formatBudgetedSkillListing(
     resolveSkills(),
     options.budgetChars ?? DEFAULT_SKILL_LIST_BUDGET_CHARS
   )
+
+  const resolveTrustedWorkspace = (): boolean =>
+    typeof options.trustedWorkspace === "function"
+      ? options.trustedWorkspace()
+      : options.trustedWorkspace === true
 
   const executeWithHooks = (
     rawArgs: string,
@@ -1233,8 +765,10 @@ export function createSkillTool(
       const userArgs = decoded.value.args?.trim() ?? ""
       if (hit.context === "fork" && options.executeForkedSkill) {
         const expandedPrompt =
-          expandSkillPrompt(hit, userArgs) ??
-          `<skill name="${hit.name}" path="${hit.skillPath}">\n${clipped}\n</skill>`
+          expandSkillPrompt(hit, userArgs, {
+            trustedWorkspace: resolveTrustedWorkspace(),
+            cwd: context.cwd
+          }) ?? `<skill name="${hit.name}" path="${hit.skillPath}">\n${clipped}\n</skill>`
         return options.executeForkedSkill({
           skill: hit,
           args: userArgs,
@@ -1268,7 +802,8 @@ export function createSkillTool(
         },
         args: {
           type: "string",
-          description: "Optional arguments or task prompt passed to the skill (especially useful for `context: fork` skills)."
+          description:
+            "Optional arguments or task prompt passed to the skill (especially useful for `context: fork` skills)."
         }
       },
       required: ["name"]
@@ -1315,6 +850,7 @@ export function buildDynamicSlashDescriptors(
     })
   }
   for (const skill of skills) {
+    if (skill.enabled === false) continue
     if (skill.userInvocable === false) continue
     const key = skill.name.toLowerCase()
     if (seen.has(key)) continue
@@ -1340,10 +876,11 @@ export function formatSkillsAndCommandsList(
     lines.push(`Skills (${skills.length}):`)
     for (const s of skills) {
       const desc = s.description ? ` — ${s.description.slice(0, 72)}` : ""
-      const badges: Array<string> = [s.scope, s.sourceDir]
+      const badges: Array<string> = [s.source ?? s.scope, s.sourceDir]
       if (s.context === "fork") badges.push("fork")
       if (s.paths && s.paths.length > 0) badges.push(`paths:${s.paths.join(",")}`)
       if (s.disableModelInvocation) badges.push("manual-only")
+      if (s.enabled === false) badges.push("disabled")
       lines.push(`  /${s.name} [${badges.join(" · ")}]${desc}`)
     }
   }
@@ -1360,7 +897,7 @@ export function formatSkillsAndCommandsList(
 }
 
 // ---------------------------------------------------------------------------
-// Debounced `fs.watch` SKILL.md Hot-Reload Watcher
+// Debounced `fs.watch` SKILL.md + Sidecar Hot-Reload Watcher
 // ---------------------------------------------------------------------------
 
 export const DEFAULT_SKILL_HOT_RELOAD_DEBOUNCE_MS = 150
@@ -1375,7 +912,10 @@ export interface SkillHotReloadEvent {
 export interface CreateSkillHotReloadWatcherOptions {
   readonly cwd: string
   readonly homeDir?: string | undefined
+  readonly adminSkillsDir?: string | null | undefined
   readonly includeBundled?: boolean | undefined
+  readonly includeDisabled?: boolean | undefined
+  readonly settings?: SkillsSettings | ReadonlyArray<SkillsSettings | undefined> | undefined
   readonly extraWatchDirs?: ReadonlyArray<string> | undefined
   readonly debounceMs?: number | undefined
   readonly onReload: (event: SkillHotReloadEvent) => void
@@ -1391,9 +931,7 @@ export interface SkillHotReloadWatcher {
 }
 
 function collectCandidateSkillWatchRoots(
-  cwd: string,
-  homeDir: string | undefined,
-  extraWatchDirs: ReadonlyArray<string> | undefined
+  options: CreateSkillHotReloadWatcherOptions
 ): ReadonlyArray<string> {
   const roots = new Set<string>()
   const addIfExistingDir = (dir: string): void => {
@@ -1406,26 +944,15 @@ function collectCandidateSkillWatchRoots(
     }
   }
 
-  if (cwd.trim().length > 0) {
-    for (const ancestor of collectAncestorDirsToGitRoot(cwd)) {
-      for (const relSub of SKILL_SUBDIRS) {
-        addIfExistingDir(path.join(ancestor, relSub))
-      }
-    }
-  }
-
-  const home = homeDir ?? os.homedir()
-  if (home && home.trim().length > 0) {
-    const resolvedHome = path.resolve(home)
-    for (const relSub of [...SKILL_SUBDIRS, ...GLOBAL_EXTRA_SKILL_SUBDIRS]) {
-      addIfExistingDir(path.join(resolvedHome, relSub))
-    }
-  }
-
-  for (const extra of extraWatchDirs ?? []) {
-    if (extra.trim().length > 0) {
-      addIfExistingDir(path.resolve(extra))
-    }
+  const resolvedCandidates = resolveCandidateSkillRoots({
+    cwd: options.cwd,
+    homeDir: options.homeDir,
+    adminSkillsDir: options.adminSkillsDir,
+    extraDirs: options.extraWatchDirs,
+    settings: options.settings
+  })
+  for (const cand of resolvedCandidates) {
+    addIfExistingDir(cand.dir)
   }
 
   return [...roots]
@@ -1442,7 +969,12 @@ function collectSkillWatchDirs(roots: ReadonlyArray<string>): ReadonlyArray<stri
         const child = path.join(root, entry.name)
         try {
           if (fs.statSync(child).isDirectory()) {
-            dirs.add(safeRealpathSync(child))
+            const realChild = safeRealpathSync(child)
+            dirs.add(realChild)
+            const agentsSubdir = path.join(realChild, "agents")
+            if (fs.existsSync(agentsSubdir) && fs.statSync(agentsSubdir).isDirectory()) {
+              dirs.add(safeRealpathSync(agentsSubdir))
+            }
           }
         } catch {
           // Ignore broken symlinks or vanishing directories
@@ -1467,8 +999,9 @@ function computeSkillSnapshotFingerprint(skills: ReadonlyArray<DiscoveredSkillEn
         mtimeKey = "missing"
       }
     }
+    const sidecarSig = skill.sidecar ? JSON.stringify(skill.sidecar) : ""
     parts.push(
-      `${skill.name}|${skill.source ?? skill.scope}|${skill.description}|${skill.skillPath}|${mtimeKey}`
+      `${skill.name}|${skill.source ?? skill.scope}|${String(skill.enabled !== false)}|${String(skill.disableModelInvocation === true)}|${skill.description}|${skill.skillPath}|${mtimeKey}|${sidecarSig}`
     )
   }
   return parts.join("\n")
@@ -1477,27 +1010,27 @@ function computeSkillSnapshotFingerprint(skills: ReadonlyArray<DiscoveredSkillEn
 function isRelevantSkillWatchFilename(filename: string | undefined): boolean {
   if (!filename || filename.trim().length === 0) return true
   const base = path.basename(filename)
-  if (base === "SKILL.md") return true
-  // Creating/renaming a skill directory inside a watched skills root has no file extension
+  if (base === "SKILL.md" || base === "openai.yaml" || base === "openagents.yaml") return true
   if (!base.includes(".")) return true
   return false
 }
 
-/**
- * Create a debounced `fs.watch` hot-reload watcher over discovered skill roots
- * and their immediate skill subdirectories. Automatically re-attaches watchers
- * when new skill folders appear and cleans up all handles on `dispose()`.
- */
 export function createSkillHotReloadWatcher(
   options: CreateSkillHotReloadWatcherOptions
 ): SkillHotReloadWatcher {
-  const debounceMs = Math.max(10, Math.floor(options.debounceMs ?? DEFAULT_SKILL_HOT_RELOAD_DEBOUNCE_MS))
+  const debounceMs = Math.max(
+    10,
+    Math.floor(options.debounceMs ?? DEFAULT_SKILL_HOT_RELOAD_DEBOUNCE_MS)
+  )
   const includeBundled = options.includeBundled !== false
 
   const runDiscovery = (): ReadonlyArray<DiscoveredSkillEntry> =>
     discoverAllSkills(options.cwd, {
       homeDir: options.homeDir,
-      includeBundled
+      adminSkillsDir: options.adminSkillsDir,
+      includeBundled,
+      includeDisabled: options.includeDisabled,
+      settings: options.settings
     })
 
   let disposed = false
@@ -1534,11 +1067,7 @@ export function createSkillHotReloadWatcher(
 
   const syncWatchers = (): void => {
     if (disposed) return
-    const roots = collectCandidateSkillWatchRoots(
-      options.cwd,
-      options.homeDir,
-      options.extraWatchDirs
-    )
+    const roots = collectCandidateSkillWatchRoots(options)
     const desiredDirs = new Set(collectSkillWatchDirs(roots))
 
     for (const activeDir of [...watchers.keys()]) {
@@ -1576,17 +1105,17 @@ export function createSkillHotReloadWatcher(
       }
     }
 
-    // Also attach direct file watchers (`kqueue` on macOS) to discovered `SKILL.md` files
-    // so immediate edits never race asynchronous FSEvents directory stream startup under heavy load.
     const desiredFiles = new Set<string>()
     for (const dir of desiredDirs) {
-      const candidateFile = path.join(dir, "SKILL.md")
-      try {
-        if (fs.statSync(candidateFile).isFile()) {
-          desiredFiles.add(candidateFile)
+      for (const fname of ["SKILL.md", "openai.yaml", "openagents.yaml"]) {
+        const candidateFile = path.join(dir, fname)
+        try {
+          if (fs.statSync(candidateFile).isFile()) {
+            desiredFiles.add(candidateFile)
+          }
+        } catch {
+          // Ignore missing or unreadable file
         }
-      } catch {
-        // Ignore missing or unreadable SKILL.md
       }
     }
     for (const activeFile of [...fileWatchers.keys()]) {
