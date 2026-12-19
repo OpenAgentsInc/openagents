@@ -5,7 +5,7 @@
  * switch the active session working directory cleanly, and exit with dirty-tree
  * safety checks before removing uncommitted files or unmerged commits.
  */
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
@@ -25,6 +25,49 @@ export const ENTER_WORKTREE_TOOL_NAME = "enter_worktree" as const
 export const EXIT_WORKTREE_TOOL_NAME = "exit_worktree" as const
 
 const GIT_CMD_TIMEOUT_MS = 15_000
+export const DEFAULT_STALE_DISCARDED_MAX_AGE_MS = 60_000
+
+export type LinkedWorktreePointerVerification =
+  | {
+      readonly ok: true
+      readonly worktreePath: string
+      readonly dotGitFile: string
+      readonly adminGitDir: string
+      readonly commonGitDir: string
+      readonly worktreeEntryName: string
+    }
+  | {
+      readonly ok: false
+      readonly error: string
+    }
+
+export interface DiscardWorktreeOptions {
+  readonly repoRoot: string
+  readonly worktreePath: string
+  readonly baseHead: string
+  readonly discardChanges?: boolean | undefined
+  readonly tempBaseDir?: string | undefined
+  readonly staleMaxAgeMs?: number | undefined
+  readonly renameImpl?: ((oldPath: string, newPath: string) => void) | undefined
+  readonly spawnBackgroundReaperImpl?: ((trashPaths: ReadonlyArray<string>) => void) | undefined
+  readonly onAfterRenameBeforeVerify?: ((discardedPath: string) => void) | undefined
+}
+
+export type DiscardWorktreeResult =
+  | {
+      readonly ok: true
+      readonly removed: boolean
+      readonly method: "o1_discard_rename" | "sync_fallback"
+      readonly discardedPath?: string | undefined
+      readonly reapedStalePaths: ReadonlyArray<string>
+    }
+  | {
+      readonly ok: false
+      readonly refusedDirty: boolean
+      readonly rolledBack: boolean
+      readonly error: string
+      readonly statusLines?: ReadonlyArray<string> | undefined
+    }
 
 export interface ActiveSessionWorktree {
   readonly name: string
@@ -126,12 +169,504 @@ function canonicalizePath(targetPath: string): string {
 }
 
 function runGit(cwd: string, args: ReadonlyArray<string>): string {
-  return execFileSync("git", [...args], {
+  return execFileSync("git", ["-c", "core.fsmonitor=false", ...args], {
     cwd,
     encoding: "utf8",
     timeout: GIT_CMD_TIMEOUT_MS,
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_NO_LAZY_FETCH: "1"
+    },
     stdio: ["ignore", "pipe", "pipe"]
   }).trim()
+}
+
+/**
+ * Verify bidirectional linked-worktree `.git` pointers (`<worktree>/.git` `gitdir:` <->
+ * `<common>/worktrees/<name>/gitdir`) to defeat `.git` pointer forgery (DeepSeek Harness pattern).
+ */
+export function verifyLinkedWorktreeGitPointers(
+  worktreePath: string,
+  options?: { readonly expectedRepoRoot?: string | undefined }
+): LinkedWorktreePointerVerification {
+  const canonicalWt = canonicalizePath(worktreePath)
+  const dotGitFile = path.join(canonicalWt, ".git")
+
+  let dotGitStat: fs.Stats
+  try {
+    dotGitStat = fs.lstatSync(dotGitFile)
+  } catch {
+    return {
+      ok: false,
+      error: `Linked worktree '${canonicalWt}' is missing its '.git' pointer file.`
+    }
+  }
+
+  if (dotGitStat.isSymbolicLink()) {
+    return {
+      ok: false,
+      error: `Refused forged linked worktree '${canonicalWt}': '.git' is a symbolic link.`
+    }
+  }
+  if (!dotGitStat.isFile()) {
+    return {
+      ok: false,
+      error: `Refused linked worktree '${canonicalWt}': '.git' must be a regular gitdir pointer file.`
+    }
+  }
+  if (dotGitStat.size > 4096) {
+    return {
+      ok: false,
+      error: `Refused linked worktree '${canonicalWt}': '.git' pointer file exceeds 4096 bytes.`
+    }
+  }
+
+  let rawPointerContent: string
+  try {
+    rawPointerContent = fs.readFileSync(dotGitFile, "utf8")
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err)
+    return {
+      ok: false,
+      error: `Unable to read linked worktree '.git' file at '${dotGitFile}': ${detail}`
+    }
+  }
+
+  const match = /^gitdir:\s*([^\r\n]+)\r?\n?$/.exec(rawPointerContent)
+  if (!match || !match[1]) {
+    return {
+      ok: false,
+      error: `Invalid linked worktree '.git' syntax in '${dotGitFile}' (expected 'gitdir: <path>').`
+    }
+  }
+
+  const resolvedAdminCandidate = path.resolve(canonicalWt, match[1].trim())
+  let adminLstat: fs.Stats
+  try {
+    adminLstat = fs.lstatSync(resolvedAdminCandidate)
+  } catch {
+    return {
+      ok: false,
+      error: `Linked worktree gitdir target '${resolvedAdminCandidate}' does not exist.`
+    }
+  }
+  if (adminLstat.isSymbolicLink() || !adminLstat.isDirectory()) {
+    return {
+      ok: false,
+      error: `Refused linked worktree '${canonicalWt}': gitdir target '${resolvedAdminCandidate}' must be a real directory (not a symlink or file).`
+    }
+  }
+
+  const adminGitDir = canonicalizePath(resolvedAdminCandidate)
+  const parentWorktreesDir = path.dirname(adminGitDir)
+  if (path.basename(parentWorktreesDir) !== "worktrees") {
+    return {
+      ok: false,
+      error: `Refused forged linked worktree gitdir '${adminGitDir}': must reside inside '<common>/worktrees/<name>'.`
+    }
+  }
+
+  let commonGitDir = canonicalizePath(path.dirname(parentWorktreesDir))
+  const commonDirFile = path.join(adminGitDir, "commondir")
+  if (fs.existsSync(commonDirFile)) {
+    let commonStat: fs.Stats
+    try {
+      commonStat = fs.lstatSync(commonDirFile)
+    } catch {
+      return {
+        ok: false,
+        error: `Unable to stat '${commonDirFile}'.`
+      }
+    }
+    if (commonStat.isSymbolicLink() || !commonStat.isFile()) {
+      return {
+        ok: false,
+        error: `Refused forged commondir entry at '${commonDirFile}'.`
+      }
+    }
+    const rawCommonRel = fs.readFileSync(commonDirFile, "utf8").trim()
+    const resolvedCommon = canonicalizePath(path.resolve(adminGitDir, rawCommonRel))
+    if (resolvedCommon !== commonGitDir) {
+      return {
+        ok: false,
+        error: `Refused mismatched commondir '${resolvedCommon}' vs '${commonGitDir}'.`
+      }
+    }
+    commonGitDir = resolvedCommon
+  }
+
+  if (options?.expectedRepoRoot) {
+    const canonicalExpectedRepo = canonicalizePath(options.expectedRepoRoot)
+    let expectedCommonGitDir = path.join(canonicalExpectedRepo, ".git")
+    try {
+      const repoDotGitStat = fs.lstatSync(expectedCommonGitDir)
+      if (repoDotGitStat.isDirectory()) {
+        expectedCommonGitDir = canonicalizePath(expectedCommonGitDir)
+      } else {
+        const commonOut = runGit(canonicalExpectedRepo, ["rev-parse", "--git-common-dir"])
+        expectedCommonGitDir = canonicalizePath(path.resolve(canonicalExpectedRepo, commonOut))
+      }
+    } catch {
+      return {
+        ok: false,
+        error: `Unable to resolve common gitdir for expected repo '${canonicalExpectedRepo}'.`
+      }
+    }
+
+    if (commonGitDir !== expectedCommonGitDir) {
+      return {
+        ok: false,
+        error: `Refused cross-repository linked worktree pointer: '${adminGitDir}' belongs to '${commonGitDir}', expected '${expectedCommonGitDir}'.`
+      }
+    }
+  }
+
+  const backPointerFile = path.join(adminGitDir, "gitdir")
+  let backStat: fs.Stats
+  try {
+    backStat = fs.lstatSync(backPointerFile)
+  } catch {
+    return {
+      ok: false,
+      error: `Linked worktree admin dir '${adminGitDir}' is missing back-pointer 'gitdir'.`
+    }
+  }
+  if (backStat.isSymbolicLink() || !backStat.isFile()) {
+    return {
+      ok: false,
+      error: `Refused forged back-pointer '${backPointerFile}': must be a regular file.`
+    }
+  }
+
+  const rawBackTarget = fs.readFileSync(backPointerFile, "utf8").trim()
+  if (rawBackTarget.length === 0) {
+    return {
+      ok: false,
+      error: `Linked worktree back-pointer '${backPointerFile}' is empty.`
+    }
+  }
+  const resolvedBack = path.resolve(adminGitDir, rawBackTarget)
+  if (
+    path.basename(resolvedBack) !== ".git" ||
+    canonicalizePath(path.dirname(resolvedBack)) !== canonicalWt
+  ) {
+    return {
+      ok: false,
+      error: `Refused forged linked worktree pointer: '${backPointerFile}' points to '${resolvedBack}' instead of '${dotGitFile}'.`
+    }
+  }
+
+  return {
+    ok: true,
+    worktreePath: canonicalWt,
+    dotGitFile,
+    adminGitDir,
+    commonGitDir,
+    worktreeEntryName: path.basename(adminGitDir)
+  }
+}
+
+function isSafeDiscardedTrashPath(candidatePath: string, allowedParentDir: string): boolean {
+  if (!path.isAbsolute(candidatePath) || !path.isAbsolute(allowedParentDir)) return false
+  const resolvedCandidate = path.resolve(candidatePath)
+  const resolvedParent = path.resolve(allowedParentDir)
+  const forbiddenRoots = new Set(["/", path.resolve(os.homedir()), path.resolve(os.tmpdir()), resolvedParent])
+  if (forbiddenRoots.has(resolvedCandidate)) return false
+
+  const directParent = path.dirname(resolvedCandidate)
+  const base = path.basename(resolvedCandidate)
+  if (directParent === resolvedParent && base.startsWith(".discarded-") && base.length > ".discarded-".length) {
+    return true
+  }
+  if (
+    path.basename(directParent) === ".discarded" &&
+    path.dirname(directParent) === resolvedParent &&
+    base.length > 0 &&
+    base !== "." &&
+    base !== ".."
+  ) {
+    return true
+  }
+  return false
+}
+
+function defaultSpawnBackgroundReaper(trashPaths: ReadonlyArray<string>): void {
+  if (trashPaths.length === 0) return
+  if (process.platform !== "win32" && fs.existsSync("/bin/rm")) {
+    try {
+      const child = spawn("/bin/rm", ["-rf", "--", ...trashPaths], {
+        detached: true,
+        stdio: "ignore"
+      })
+      child.on("error", () => {
+        for (const target of trashPaths) {
+          void fs.promises
+            .rm(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+            .catch(() => {})
+        }
+      })
+      child.unref()
+      return
+    } catch {
+      // Fall through to async fs.promises.rm fallback
+    }
+  }
+  for (const target of trashPaths) {
+    void fs.promises
+      .rm(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+      .catch(() => {})
+  }
+}
+
+/**
+ * Opportunistically collect and background-reap stale `.discarded/<entry>` and `.discarded-*`
+ * trash directories inside `parentDir` older than `maxAgeMs`.
+ */
+export function reapStaleDiscardedWorktrees(
+  parentDir: string,
+  options?: {
+    readonly maxAgeMs?: number | undefined
+    readonly nowMs?: number | undefined
+    readonly spawnBackgroundReaperImpl?: ((trashPaths: ReadonlyArray<string>) => void) | undefined
+  }
+): ReadonlyArray<string> {
+  const resolvedParent = canonicalizePath(parentDir)
+  if (!fs.existsSync(resolvedParent)) return []
+
+  const maxAgeMs = options?.maxAgeMs ?? DEFAULT_STALE_DISCARDED_MAX_AGE_MS
+  const nowMs = options?.nowMs ?? Date.now()
+  const staleTargets: Array<string> = []
+
+  const considerEntry = (entryAbs: string): void => {
+    if (!isSafeDiscardedTrashPath(entryAbs, resolvedParent)) return
+    try {
+      const st = fs.lstatSync(entryAbs)
+      if (nowMs - st.mtimeMs >= maxAgeMs) {
+        staleTargets.push(entryAbs)
+      }
+    } catch {
+      // Entry disappeared concurrently
+    }
+  }
+
+  try {
+    for (const dirent of fs.readdirSync(resolvedParent, { withFileTypes: true })) {
+      if (dirent.name.startsWith(".discarded-") && (dirent.isDirectory() || dirent.isSymbolicLink())) {
+        considerEntry(path.join(resolvedParent, dirent.name))
+      }
+    }
+  } catch {
+    // Ignore parent scan failure
+  }
+
+  const discardSubdir = path.join(resolvedParent, ".discarded")
+  try {
+    if (fs.existsSync(discardSubdir) && fs.lstatSync(discardSubdir).isDirectory()) {
+      for (const dirent of fs.readdirSync(discardSubdir, { withFileTypes: true })) {
+        considerEntry(path.join(discardSubdir, dirent.name))
+      }
+    }
+  } catch {
+    // Ignore .discarded subdir scan failure
+  }
+
+  if (staleTargets.length > 0) {
+    const reaper = options?.spawnBackgroundReaperImpl ?? defaultSpawnBackgroundReaper
+    reaper(staleTargets)
+  }
+  return staleTargets
+}
+
+/**
+ * Tear down a linked Git worktree in `O(1)` wall-clock time via atomic same-filesystem rename
+ * into `.discarded/<name>-<ts>-<nonce>` (plus post-move TOCTOU dirty rollback when
+ * `discardChanges !== true`), `git worktree prune`, and a detached background `rm -rf` reaper,
+ * falling back cleanly to synchronous removal on cross-device (`EXDEV`) errors.
+ */
+export function discardWorktreeFast(options: DiscardWorktreeOptions): DiscardWorktreeResult {
+  const canonicalRepo = canonicalizePath(options.repoRoot)
+  const canonicalWt = canonicalizePath(options.worktreePath)
+  const discardChanges = options.discardChanges === true
+  const renameFn = options.renameImpl ?? fs.renameSync
+  const reaperFn = options.spawnBackgroundReaperImpl ?? defaultSpawnBackgroundReaper
+
+  const pointerVerification = verifyLinkedWorktreeGitPointers(canonicalWt, {
+    expectedRepoRoot: canonicalRepo
+  })
+  if (!pointerVerification.ok && !discardChanges) {
+    return {
+      ok: false,
+      refusedDirty: true,
+      rolledBack: false,
+      error: pointerVerification.error,
+      statusLines: [`[git-pointer-invalid] ${pointerVerification.error}`]
+    }
+  }
+
+  const parentDir = canonicalizePath(path.dirname(canonicalWt))
+  const reapedStalePaths = reapStaleDiscardedWorktrees(parentDir, {
+    maxAgeMs: options.staleMaxAgeMs,
+    spawnBackgroundReaperImpl: reaperFn
+  })
+
+  const baseSlug = sanitizeWorktreeSlug(path.basename(canonicalWt))
+  const ts = Date.now()
+  const nonce = crypto.randomBytes(4).toString("hex")
+  const discardSubdir = path.join(parentDir, ".discarded")
+
+  let discardedPath: string | undefined
+  let movedToDiscard = false
+  try {
+    fs.mkdirSync(discardSubdir, { recursive: true })
+    const candidateTrash = path.join(discardSubdir, `${baseSlug}-${ts}-${nonce}`)
+    if (!isSafeDiscardedTrashPath(candidateTrash, parentDir)) {
+      throw new Error(`Unsafe discard target '${candidateTrash}'`)
+    }
+    renameFn(canonicalWt, candidateTrash)
+    discardedPath = candidateTrash
+    movedToDiscard = true
+  } catch {
+    movedToDiscard = false
+  }
+
+  if (movedToDiscard && discardedPath !== undefined) {
+    options.onAfterRenameBeforeVerify?.(discardedPath)
+
+    // Post-move TOCTOU dirty check (`undiscard` rollback if a racer wrote a file right before rename)
+    if (!discardChanges && pointerVerification.ok) {
+      let postMoveDirtyLines: Array<string> = []
+      let postMoveCheckFailed = false
+      try {
+        const porcelain = execFileSync(
+          "git",
+          [
+            "-c",
+            "core.fsmonitor=false",
+            `--git-dir=${pointerVerification.adminGitDir}`,
+            `--work-tree=${discardedPath}`,
+            "status",
+            "--porcelain"
+          ],
+          {
+            cwd: discardedPath,
+            encoding: "utf8",
+            timeout: GIT_CMD_TIMEOUT_MS,
+            env: {
+              ...process.env,
+              GIT_TERMINAL_PROMPT: "0",
+              GIT_NO_LAZY_FETCH: "1"
+            },
+            stdio: ["ignore", "pipe", "pipe"]
+          }
+        ).trim()
+        postMoveDirtyLines =
+          porcelain.length > 0 ? porcelain.split(/\r?\n/).filter((l) => l.length > 0) : []
+      } catch {
+        postMoveCheckFailed = true
+      }
+
+      if (postMoveCheckFailed || postMoveDirtyLines.length > 0) {
+        let rolledBack = false
+        try {
+          renameFn(discardedPath, canonicalWt)
+          rolledBack = true
+        } catch {
+          rolledBack = false
+        }
+        return {
+          ok: false,
+          refusedDirty: true,
+          rolledBack,
+          statusLines: postMoveDirtyLines,
+          error: `Refused to discard worktree '${canonicalWt}': concurrent file modification detected during teardown.`
+        }
+      }
+    }
+
+    // Unlock if needed and prune Git's worktree admin entry now that `canonicalWt` is gone
+    if (pointerVerification.ok) {
+      const lockFile = path.join(pointerVerification.adminGitDir, "locked")
+      try {
+        fs.rmSync(lockFile, { force: true })
+      } catch {
+        // Ignore if not locked
+      }
+    }
+    try {
+      runGit(canonicalRepo, ["worktree", "prune", "--expire", "now"])
+    } catch {
+      try {
+        runGit(canonicalRepo, ["worktree", "prune"])
+      } catch {
+        // Best-effort git worktree metadata prune
+      }
+    }
+
+    // If `tempBaseDir` was auto-allocated solely for this worktree, atomically rename `tempBaseDir`
+    // into a sibling `.discarded-*` directory in `os.tmpdir()` so no empty temp wrapper lingers.
+    let finalReapTarget = discardedPath
+    let finalReapParent = parentDir
+    if (options.tempBaseDir) {
+      const canonTempBase = canonicalizePath(options.tempBaseDir)
+      const tempParent = canonicalizePath(path.dirname(canonTempBase))
+      const wholeTempTrash = path.join(
+        tempParent,
+        `.discarded-${ sanitizeWorktreeSlug(path.basename(canonTempBase)) }-${ts}-${nonce}`
+      )
+      if (canonTempBase === parentDir && isSafeDiscardedTrashPath(wholeTempTrash, tempParent)) {
+        try {
+          renameFn(canonTempBase, wholeTempTrash)
+          finalReapTarget = wholeTempTrash
+          finalReapParent = tempParent
+        } catch {
+          // Keep `discardedPath` inside `canonTempBase`
+        }
+      }
+    }
+
+    if (isSafeDiscardedTrashPath(finalReapTarget, finalReapParent)) {
+      reaperFn([finalReapTarget])
+    }
+
+    return {
+      ok: true,
+      removed: !fs.existsSync(canonicalWt),
+      method: "o1_discard_rename",
+      discardedPath: finalReapTarget,
+      reapedStalePaths
+    }
+  }
+
+  // Fallback (`EXDEV` cross-device or rename failure): synchronous git worktree remove + rmSync
+  let removed = false
+  try {
+    runGit(canonicalRepo, ["worktree", "remove", "--force", canonicalWt])
+    removed = true
+  } catch {
+    try {
+      fs.rmSync(canonicalWt, { recursive: true, force: true })
+      runGit(canonicalRepo, ["worktree", "prune"])
+      removed = !fs.existsSync(canonicalWt)
+    } catch {
+      removed = !fs.existsSync(canonicalWt)
+    }
+  }
+
+  if (removed && options.tempBaseDir) {
+    try {
+      fs.rmSync(options.tempBaseDir, { recursive: true, force: true })
+    } catch {
+      // Ignore temp dir cleanup errors
+    }
+  }
+
+  return {
+    ok: true,
+    removed,
+    method: "sync_fallback",
+    reapedStalePaths
+  }
 }
 
 function sanitizeWorktreeSlug(raw: string | undefined): string {
@@ -158,13 +693,44 @@ function sanitizeBranchName(raw: string): string {
 
 export function inspectWorktreeState(
   worktreePath: string,
-  baseHead: string
+  baseHead: string,
+  options?: { readonly expectedRepoRoot?: string | undefined }
 ): WorktreeDirtyInspection {
   let statusLines: ReadonlyArray<string> = []
   let headSha = baseHead
   let branchLabel = "detached"
   let commitCount = 0
   let gitInspectionFailed = false
+
+  const dotGitEntry = path.join(path.resolve(worktreePath), ".git")
+  let shouldVerifyLinkedPointer = options?.expectedRepoRoot !== undefined
+  if (!shouldVerifyLinkedPointer) {
+    try {
+      const st = fs.lstatSync(dotGitEntry)
+      if (!st.isDirectory()) {
+        shouldVerifyLinkedPointer = true
+      }
+    } catch {
+      // Handled by git rev-parse check below
+    }
+  }
+
+  if (shouldVerifyLinkedPointer) {
+    const pointerCheck = verifyLinkedWorktreeGitPointers(worktreePath, {
+      expectedRepoRoot: options?.expectedRepoRoot
+    })
+    if (!pointerCheck.ok) {
+      return {
+        dirty: true,
+        hasUncommittedChanges: true,
+        hasNewCommits: false,
+        commitCount: 0,
+        statusLines: [`[git-pointer-invalid] ${pointerCheck.error}`],
+        headSha: baseHead,
+        branchLabel: `detached@${baseHead.slice(0, 8)}`
+      }
+    }
+  }
 
   try {
     const insideWorkTree = runGit(worktreePath, ["rev-parse", "--is-inside-work-tree"])
@@ -253,7 +819,9 @@ export class MainSessionWorktreeManager {
 
   inspectActiveWorktree(): WorktreeDirtyInspection | undefined {
     if (!this.activeWorktree) return undefined
-    return inspectWorktreeState(this.activeWorktree.worktreePath, this.activeWorktree.baseHead)
+    return inspectWorktreeState(this.activeWorktree.worktreePath, this.activeWorktree.baseHead, {
+      expectedRepoRoot: this.activeWorktree.repoRoot
+    })
   }
 
   enter(input: EnterWorktreeInput = {}): EnterWorktreeResult {
@@ -388,6 +956,21 @@ export class MainSessionWorktreeManager {
     }
 
     const worktreePath = canonicalizePath(rawWorktreePath)
+    const pointerVerification = verifyLinkedWorktreeGitPointers(worktreePath, {
+      expectedRepoRoot: repoRoot
+    })
+    if (!pointerVerification.ok) {
+      try {
+        fs.rmSync(worktreePath, { recursive: true, force: true })
+        runGit(repoRoot, ["worktree", "prune"])
+      } catch {
+        // Best-effort cleanup
+      }
+      return {
+        ok: false,
+        error: pointerVerification.error
+      }
+    }
     const relSubdir = path.relative(repoRoot, originalCwd)
     let worktreeCwd = worktreePath
     if (relSubdir.length > 0 && !relSubdir.startsWith("..") && !path.isAbsolute(relSubdir)) {
@@ -431,7 +1014,9 @@ export class MainSessionWorktreeManager {
       input.action === "keep" || input.keep === true ? "keep" : "remove"
     const discardChanges =
       input.discard_changes === true || input.discardChanges === true || input.force === true
-    const inspection = inspectWorktreeState(active.worktreePath, active.baseHead)
+    const inspection = inspectWorktreeState(active.worktreePath, active.baseHead, {
+      expectedRepoRoot: active.repoRoot
+    })
 
     if (action === "remove" && inspection.dirty && !discardChanges) {
       const reasons: Array<string> = []
@@ -476,34 +1061,31 @@ export class MainSessionWorktreeManager {
       }
     }
 
-    // Remove the worktree cleanly
-    let removed = false
-    try {
-      runGit(active.repoRoot, ["worktree", "remove", "--force", active.worktreePath])
-      removed = true
-    } catch {
-      try {
-        fs.rmSync(active.worktreePath, { recursive: true, force: true })
-        runGit(active.repoRoot, ["worktree", "prune"])
-        removed = !fs.existsSync(active.worktreePath)
-      } catch {
-        removed = !fs.existsSync(active.worktreePath)
+    // Remove the worktree via O(1) `.discarded` rename + prune + background reaper (with EXDEV fallback)
+    const discardRes = discardWorktreeFast({
+      repoRoot: active.repoRoot,
+      worktreePath: active.worktreePath,
+      baseHead: active.baseHead,
+      discardChanges,
+      tempBaseDir: active.tempBaseDir
+    })
+    if (!discardRes.ok) {
+      return {
+        ok: false,
+        refusedDirty: discardRes.refusedDirty,
+        worktreePath: active.worktreePath,
+        inspection,
+        error: discardRes.error
       }
     }
+
+    const removed = discardRes.removed
 
     if (removed && active.createdBranch && active.branchName) {
       try {
         runGit(active.repoRoot, ["branch", "-D", active.branchName])
       } catch {
         // Ignore if branch was already deleted or checked out elsewhere
-      }
-    }
-
-    if (removed && active.tempBaseDir) {
-      try {
-        fs.rmSync(active.tempBaseDir, { recursive: true, force: true })
-      } catch {
-        // Ignore temp dir cleanup errors
       }
     }
 

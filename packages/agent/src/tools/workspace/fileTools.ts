@@ -5,12 +5,18 @@ import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
 import * as Schema from "effect/Schema"
+import { checkBroadOrTccScan } from "../../harness/tccAndOutput.ts"
 import { checkEditIntegrity } from "../../harness/editGrounding.ts"
-import { computeFileContentHash, normalizeFileStatePath } from "../fileStateCache.ts"
+import {
+  computeFileContentHash,
+  FileStateCache,
+  normalizeFileStatePath
+} from "../fileStateCache.ts"
 import { makeUnsafeKeyedMutex, type KeyedMutex } from "../keyedMutex.ts"
 import {
   applyHashlineEdits,
   buildRefreshedAnchorWindowForEdits,
+  computeLineHash,
   formatHashline,
   type HashlineEditInput,
   type HashlineEditOp
@@ -362,10 +368,21 @@ async function ensureImageWithinMultimodalBudget(
   }
 }
 
+export const MAX_BATCH_READ_PATHS = 16
+export const FILE_MUTATION_NOTE =
+  "<system>Change applied; no need to re-read this file to verify.</system>"
+export const DEFAULT_TRIGRAM_DICE_MIN_SIMILARITY = 0.35
+export const HIGH_CONFIDENCE_TRIGRAM_DICE_SIMILARITY = 0.6
+const MAX_DICE_HINT_SOURCE_BYTES = 512 * 1024
+const MAX_DICE_HINT_LINES = 10_000
+const MAX_SNAPSHOT_BYTES = 64 * 1024
+const MAX_SESSION_TRACKERS = 64
+
 const ReadInput = Schema.Struct({
   filePath: Schema.optionalKey(Schema.String),
   file_path: Schema.optionalKey(Schema.String),
   path: Schema.optionalKey(Schema.String),
+  paths: Schema.optionalKey(Schema.Array(Schema.String)),
   offset: Schema.optionalKey(Schema.Number),
   limit: Schema.optionalKey(Schema.Number)
 })
@@ -633,9 +650,51 @@ function countBefore(positions: ReadonlyArray<number>, offset: number): number {
   return low
 }
 
+const HTML_ENTITY_DECODE_MAP: Readonly<Record<string, string>> = {
+  "&lt;": "<",
+  "&gt;": ">",
+  "&amp;": "&",
+  "&quot;": '"',
+  "&#39;": "'",
+  "&#x27;": "'",
+  "&#X27;": "'",
+  "&apos;": "'"
+}
+
+const HTML_ENTITY_RE = /&(?:lt|gt|amp|quot|apos|#39|#x27|#X27);/g
+
 /**
- * 3-tier LF-view matcher mapping matched spans back to exact byte/code-unit offsets in `source`
- * and preserving CRLF / mixed line endings inside replaced regions.
+ * Single-pass XML/HTML entity decoder (`&lt;`, `&gt;`, `&amp;`, `&quot;`, `&#39;`, `&#x27;`, `&apos;`).
+ * Never double-unescapes nested sequences such as `&amp;lt;`.
+ */
+export function unescapeHtmlEntities(
+  value: string,
+  allowedEntities?: ReadonlySet<string>
+): string {
+  if (!value.includes("&")) return value
+  return value.replace(HTML_ENTITY_RE, (entity) => {
+    if (allowedEntities && !allowedEntities.has(entity)) return entity
+    return HTML_ENTITY_DECODE_MAP[entity] ?? entity
+  })
+}
+
+export function extractHtmlEntities(value: string): ReadonlySet<string> {
+  if (!value.includes("&")) return new Set()
+  return new Set(value.match(HTML_ENTITY_RE) ?? [])
+}
+
+function matchTiersInLfView(view: string, search: string): ReadonlyArray<EditRegionMatch> {
+  const exact = findOccurrences(view, search)
+  if (exact.length > 0) return exact
+  const unicode = findOccurrences(normalizeForMatch(view), normalizeForMatch(search))
+  if (unicode.length > 0) return unicode
+  return findLineOccurrences(view, search)
+}
+
+/**
+ * 3-tier LF-view matcher with conditional Tier-4 XML/HTML-entity self-healing fallback,
+ * mapping matched spans back to exact byte/code-unit offsets in `source` and preserving
+ * CRLF / mixed line endings inside replaced regions.
  */
 export function matchEditView(
   source: string,
@@ -644,23 +703,59 @@ export function matchEditView(
 ): {
   readonly matches: ReadonlyArray<EditRegionMatch>
   readonly replace: (match: EditRegionMatch) => string
+  readonly matchedViaHtmlEntities?: boolean | undefined
 } {
   const hasCr = source.includes("\r")
   const view = hasCr ? source.replaceAll(CRLF, "\n") : source
   const search = oldString.replaceAll(CRLF, "\n")
-  const replacement = newString.replaceAll(CRLF, "\n")
+  let replacement = newString.replaceAll(CRLF, "\n")
 
-  const exact = findOccurrences(view, search)
-  const unicode =
-    exact.length > 0 ? [] : findOccurrences(normalizeForMatch(view), normalizeForMatch(search))
-  const trailing =
-    exact.length > 0 || unicode.length > 0 ? [] : findLineOccurrences(view, search)
-  const found = exact.length > 0 ? exact : unicode.length > 0 ? unicode : trailing
+  let found = matchTiersInLfView(view, search)
+  let matchedViaHtmlEntities = false
+
+  if (found.length === 0 && search.includes("&")) {
+    const presentEntities = extractHtmlEntities(search)
+    if (presentEntities.size > 0) {
+      const absentEntities = new Set(
+        [...presentEntities].filter((entity) => !view.includes(entity))
+      )
+      // Strictly gate HTML-entity unescaping on `oldString` containing entities absent from `source`.
+      if (absentEntities.size > 0) {
+        const allEntitiesAbsentFromView = new Set(
+          Object.keys(HTML_ENTITY_DECODE_MAP).filter((entity) => !view.includes(entity))
+        )
+        const unescapedAbsentSearch = unescapeHtmlEntities(search, absentEntities)
+        if (unescapedAbsentSearch !== search) {
+          const absentMatches = matchTiersInLfView(view, unescapedAbsentSearch)
+          if (absentMatches.length > 0) {
+            found = absentMatches
+            replacement = unescapeHtmlEntities(replacement, allEntitiesAbsentFromView)
+            matchedViaHtmlEntities = true
+          }
+        }
+        if (found.length === 0 && absentEntities.size < presentEntities.size) {
+          const unescapedAllSearch = unescapeHtmlEntities(search, presentEntities)
+          if (unescapedAllSearch !== search) {
+            const allMatches = matchTiersInLfView(view, unescapedAllSearch)
+            if (allMatches.length > 0) {
+              found = allMatches
+              replacement = unescapeHtmlEntities(
+                replacement,
+                new Set([...allEntitiesAbsentFromView, ...presentEntities])
+              )
+              matchedViaHtmlEntities = true
+            }
+          }
+        }
+      }
+    }
+  }
 
   if (!hasCr) {
     return {
       matches: found,
-      replace: () => replacement
+      replace: () => replacement,
+      ...(matchedViaHtmlEntities ? { matchedViaHtmlEntities: true } : {})
     }
   }
 
@@ -674,7 +769,8 @@ export function matchEditView(
     replace: (match: EditRegionMatch) => {
       const region = source.slice(match.start, match.end)
       return withRegionEndings(region, replacement, dominantLineEnding(region, fileEnding))
-    }
+    },
+    ...(matchedViaHtmlEntities ? { matchedViaHtmlEntities: true } : {})
   }
 }
 
@@ -686,45 +782,325 @@ function countNewlinesBefore(text: string, offset: number): number {
   return count
 }
 
+/**
+ * Multiset character 3-gram Sørensen–Dice similarity (`2 * |A ∩ B| / (|A| + |B|)`) in `[0, 1]`.
+ * Falls back to `min(|a|, |b|)`-grams when either non-empty string has `< 3` characters.
+ */
+export function computeTrigramDiceSimilarity(a: string, b: string): number {
+  const normA = normalizeForMatch(a.replaceAll(CRLF, "\n"))
+  const normB = normalizeForMatch(b.replaceAll(CRLF, "\n"))
+  if (normA === normB) return 1
+  if (normA.length === 0 || normB.length === 0) return 0
+
+  const gramLen = Math.min(3, normA.length, normB.length)
+  const countA = normA.length - gramLen + 1
+  const countB = normB.length - gramLen + 1
+  if (countA <= 0 || countB <= 0) return 0
+
+  const shorter = countA <= countB ? normA : normB
+  const longer = countA <= countB ? normB : normA
+  const shorterCount = Math.min(countA, countB)
+  const longerCount = Math.max(countA, countB)
+
+  const bag = new Map<string, number>()
+  for (let i = 0; i < shorterCount; i += 1) {
+    const g = shorter.slice(i, i + gramLen)
+    bag.set(g, (bag.get(g) ?? 0) + 1)
+  }
+
+  let intersection = 0
+  for (let i = 0; i < longerCount; i += 1) {
+    const g = longer.slice(i, i + gramLen)
+    const rem = bag.get(g)
+    if (rem !== undefined && rem > 0) {
+      intersection += 1
+      bag.set(g, rem - 1)
+    }
+  }
+
+  return (2 * intersection) / (countA + countB)
+}
+
+export interface TrigramDiceWindowMatch {
+  /** 1-based inclusive start line in `source`. */
+  readonly startLine: number
+  /** 1-based inclusive end line in `source`. */
+  readonly endLine: number
+  /** Exact 3-gram Sørensen–Dice similarity in `[0, 1]`. */
+  readonly similarity: number
+}
+
+/**
+ * True `O(N)` two-pointer sliding character 3-gram Sørensen–Dice search over line windows
+ * of `source` (bounded to `<= 512 KB` and `<= 10,000` lines), with `±1`-line boundary trim
+ * reranking over the top-5 candidate windows.
+ */
+export function findBestTrigramDiceWindow(
+  source: string,
+  oldString: string,
+  options?: { readonly minSimilarity?: number | undefined }
+): TrigramDiceWindowMatch | undefined {
+  if (source.length === 0 || oldString.length === 0) return undefined
+  if (Buffer.byteLength(source, "utf8") > MAX_DICE_HINT_SOURCE_BYTES) return undefined
+
+  const view = normalizeForMatch(source.replaceAll(CRLF, "\n"))
+  const query = normalizeForMatch(oldString.replaceAll(CRLF, "\n").replace(/\n$/, ""))
+  if (query.length === 0) return undefined
+
+  const lines = view.split("\n")
+  if (lines.length === 0 || lines.length > MAX_DICE_HINT_LINES) return undefined
+
+  const minSimilarity = options?.minSimilarity ?? DEFAULT_TRIGRAM_DICE_MIN_SIMILARITY
+  const queryLines = query.split("\n")
+  const windowLines = Math.min(lines.length, Math.max(1, queryLines.length))
+
+  const lineStarts = new Int32Array(lines.length)
+  const lineEnds = new Int32Array(lines.length)
+  let cursor = 0
+  for (let i = 0; i < lines.length; i += 1) {
+    lineStarts[i] = cursor
+    const len = lines[i]!.length
+    lineEnds[i] = cursor + len
+    cursor += len + 1
+  }
+
+  const numWindows = lines.length - windowLines + 1
+  const topCandidates: Array<{ readonly startIdx: number; readonly score: number }> = []
+  const recordCandidate = (startIdx: number, score: number): void => {
+    if (topCandidates.length < 5) {
+      topCandidates.push({ startIdx, score })
+      topCandidates.sort((x, y) => y.score - x.score || x.startIdx - y.startIdx)
+      return
+    }
+    const worst = topCandidates[topCandidates.length - 1]!
+    if (score > worst.score) {
+      topCandidates[topCandidates.length - 1] = { startIdx, score }
+      topCandidates.sort((x, y) => y.score - x.score || x.startIdx - y.startIdx)
+    }
+  }
+
+  if (query.length < 3) {
+    for (let s = 0; s < numWindows; s += 1) {
+      const l = lineStarts[s]!
+      const r = lineEnds[s + windowLines - 1]!
+      recordCandidate(s, computeTrigramDiceSimilarity(view.slice(l, r), query))
+    }
+  } else {
+    const queryCounts = new Map<string, number>()
+    const queryTrigramCount = query.length - 2
+    for (let i = 0; i < queryTrigramCount; i += 1) {
+      const g = query.slice(i, i + 3)
+      queryCounts.set(g, (queryCounts.get(g) ?? 0) + 1)
+    }
+
+    const windowCounts = new Map<string, number>()
+    let curLeft = 0
+    let curRight = 0
+    let intersection = 0
+
+    for (let s = 0; s < numWindows; s += 1) {
+      const l = lineStarts[s]!
+      const r = lineEnds[s + windowLines - 1]!
+      const targetLeft = l
+      const targetRight = Math.max(l, r - 2)
+
+      while (curRight < targetRight) {
+        const g = view.slice(curRight, curRight + 3)
+        const qCount = queryCounts.get(g)
+        if (qCount !== undefined) {
+          const prev = windowCounts.get(g) ?? 0
+          if (prev < qCount) intersection += 1
+          windowCounts.set(g, prev + 1)
+        }
+        curRight += 1
+      }
+
+      while (curLeft < targetLeft) {
+        const g = view.slice(curLeft, curLeft + 3)
+        const qCount = queryCounts.get(g)
+        if (qCount !== undefined) {
+          const prev = windowCounts.get(g) ?? 0
+          if (prev <= qCount && prev > 0) intersection -= 1
+          if (prev <= 1) windowCounts.delete(g)
+          else windowCounts.set(g, prev - 1)
+        }
+        curLeft += 1
+      }
+
+      const spanLen = r - l
+      const score =
+        spanLen < 3
+          ? computeTrigramDiceSimilarity(view.slice(l, r), query)
+          : (2 * intersection) / (queryTrigramCount + (spanLen - 2))
+      recordCandidate(s, score)
+    }
+  }
+
+  if (topCandidates.length === 0) return undefined
+
+  let bestStartIdx = topCandidates[0]!.startIdx
+  let bestEndIdx = bestStartIdx + windowLines
+  let bestRawSimilarity = topCandidates[0]!.score
+  let bestWeighted = bestRawSimilarity
+
+  for (const cand of topCandidates) {
+    const baseEnd = cand.startIdx + windowLines
+    const variants: ReadonlyArray<readonly [number, number]> = [
+      [cand.startIdx, baseEnd - 1],
+      [cand.startIdx + 1, baseEnd],
+      [cand.startIdx - 1, baseEnd],
+      [cand.startIdx, baseEnd + 1]
+    ]
+    for (const [vStart, vEnd] of variants) {
+      if (vStart < 0 || vEnd > lines.length || vEnd <= vStart) continue
+      const l = lineStarts[vStart]!
+      const r = lineEnds[vEnd - 1]!
+      const rawSim = computeTrigramDiceSimilarity(view.slice(l, r), query)
+      const weighted = rawSim * 0.95
+      if (weighted > bestWeighted) {
+        bestWeighted = weighted
+        bestRawSimilarity = rawSim
+        bestStartIdx = vStart
+        bestEndIdx = vEnd
+      }
+    }
+  }
+
+  if (bestRawSimilarity < minSimilarity) return undefined
+  return {
+    startLine: bestStartIdx + 1,
+    endLine: bestEndIdx,
+    similarity: bestRawSimilarity
+  }
+}
+
+/**
+ * Detect explicit tab-vs-space or indentation-width mismatches between `oldString` and
+ * the target file / candidate window (Junie `detectFormattingIssues` pattern).
+ */
+export function detectIndentationMismatch(
+  source: string,
+  oldString: string,
+  candidateLines?: ReadonlyArray<string>
+): string | undefined {
+  const searchLines = oldString.replaceAll(CRLF, "\n").replace(/\n$/, "").split("\n")
+  const targetLines =
+    candidateLines && candidateLines.length > 0
+      ? candidateLines
+      : source.replaceAll(CRLF, "\n").split("\n")
+
+  let oldTabs = 0
+  let oldSpaces = 0
+  for (const line of searchLines) {
+    if (/^\t+\S/.test(line)) oldTabs += 1
+    else if (/^ +\S/.test(line)) oldSpaces += 1
+  }
+
+  let targetTabs = 0
+  let targetSpaces = 0
+  for (const line of targetLines) {
+    if (/^\t+\S/.test(line)) targetTabs += 1
+    else if (/^ +\S/.test(line)) targetSpaces += 1
+  }
+
+  if (oldSpaces > 0 && oldTabs === 0 && targetTabs > 0 && targetSpaces === 0) {
+    return "Indentation mismatch: oldString uses spaces for indentation, whereas the file uses tabs (\\t)."
+  }
+  if (oldTabs > 0 && oldSpaces === 0 && targetSpaces > 0 && targetTabs === 0) {
+    return "Indentation mismatch: oldString uses tabs (\\t) for indentation, whereas the file uses spaces."
+  }
+
+  if (
+    candidateLines &&
+    candidateLines.length === searchLines.length &&
+    searchLines.some((l, idx) => {
+      const c = candidateLines[idx] ?? ""
+      return (
+        normalizeForMatch(l.trim()) === normalizeForMatch(c.trim()) &&
+        l.trim().length > 0 &&
+        normalizeForMatch(l.trimEnd()) !== normalizeForMatch(c.trimEnd())
+      )
+    })
+  ) {
+    if ((oldTabs > 0) !== (targetTabs > 0)) {
+      return oldTabs > 0
+        ? "Indentation mismatch: oldString uses tabs (\\t) where the file uses spaces."
+        : "Indentation mismatch: oldString uses spaces where the file uses tabs (\\t)."
+    }
+    return "Indentation mismatch: leading whitespace width in oldString differs from the file."
+  }
+
+  return undefined
+}
+
 function formatNumberedHintLines(
   lines: ReadonlyArray<string>,
   from: number,
-  to: number
+  to: number,
+  options?: {
+    readonly similarity?: number | undefined
+    readonly enableHashlines?: boolean | undefined
+    readonly diagnosticFooter?: string | undefined
+  }
 ): string {
+  const maxCodeLines = options?.diagnosticFooter ? HINT_MAX_LINES - 1 : HINT_MAX_LINES
   const safeFrom = Math.max(0, from)
-  const safeTo = Math.min(lines.length, Math.min(to, safeFrom + HINT_MAX_LINES))
-  return [
-    "Closest matching lines in file:",
+  const safeTo = Math.min(lines.length, Math.min(to, safeFrom + maxCodeLines))
+  const startLineNo = safeFrom + 1
+  const endLineNo = Math.max(startLineNo, safeTo)
+  const pct =
+    options?.similarity !== undefined ? Math.round(Math.max(0, Math.min(1, options.similarity)) * 100) : undefined
+  const anchorTag =
+    options?.enableHashlines === true && safeTo > safeFrom
+      ? ` [anchors ${startLineNo}#${computeLineHash(lines[safeFrom] ?? "")}..${endLineNo}#${computeLineHash(lines[safeTo - 1] ?? "")}]`
+      : ""
+  const header =
+    pct !== undefined
+      ? `Did you mean lines ${startLineNo}–${endLineNo}? Closest matching lines in file: Closest match at lines ${startLineNo}-${endLineNo} (similarity ${pct}%):${anchorTag}`
+      : `Did you mean lines ${startLineNo}–${endLineNo}? Closest matching lines in file:${anchorTag}`
+
+  const rendered = [
+    header,
     ...lines.slice(safeFrom, safeTo).map((line, index) => {
       const clipped =
         line.length > HINT_MAX_LINE_LENGTH ? `${line.slice(0, HINT_MAX_LINE_LENGTH)}…` : line
       return `${String(safeFrom + index + 1).padStart(4, " ")} | ${clipped}`
     })
-  ].join("\n")
+  ]
+  if (options?.diagnosticFooter) {
+    rendered.push(options.diagnosticFooter)
+  }
+  return rendered.join("\n")
+}
+
+export interface MissHintOptions {
+  readonly enableHashlines?: boolean | undefined
+  readonly minDiceSimilarity?: number | undefined
 }
 
 /**
  * Compute a concise diagnostic hint when `oldString` fails to match:
  * - Reports `"new_string is already present at line N"` when `newString` is already applied.
- * - Otherwise runs line-voting similarity (plus identifier-token fallback for single-line typos)
- *   to return up to 12 numbered closest-matching lines so the model succeeds on the next step
- *   without an extra `read` round-trip.
+ * - Runs `O(N)` 3-gram Sørensen–Dice window search + line-voting + tab-vs-space indentation
+ *   diagnostics to return `"Did you mean lines X–Y?"` with up to 12 numbered closest lines.
  */
 export function missHint(
   source: string,
   oldString: string,
-  newString: string
+  newString: string,
+  options?: MissHintOptions
 ): string | undefined {
   const view = source.replaceAll(CRLF, "\n")
   const replacement = newString.replaceAll(CRLF, "\n")
   const normView = normalizeForMatch(view)
   const normReplacement = normalizeForMatch(replacement)
   const trimmedReplacement = replacement.trim()
+  const normalizedOld = oldString.replaceAll(CRLF, "\n").replace(/\n$/, "")
 
   const key = (line: string): string => normalizeForMatch(line).replace(/\s+/g, " ").trim()
   const isDistinct = (line: string): boolean => /[\p{L}\p{N}]/u.test(line)
   const lines = view.split("\n")
-  const search = oldString.replaceAll(CRLF, "\n").split("\n")
+  const search = normalizedOld.split("\n")
 
   const positions = new Map<string, Array<number>>()
   lines.forEach((line, index) => {
@@ -768,6 +1144,11 @@ export function missHint(
     }
   }
 
+  // Primary O(N) 3-gram Sørensen–Dice sliding-window match
+  const diceMatch = findBestTrigramDiceWindow(source, normalizedOld, {
+    minSimilarity: options?.minDiceSimilarity
+  })
+
   if (hasStrongLineVote) {
     const matched = search.flatMap((line, offset) => {
       const value = key(line)
@@ -784,11 +1165,39 @@ export function missHint(
         HINT_MAX_LINES,
         Math.max(lastMatched - spanStart + 1, Math.min(search.length, HINT_MAX_LINES))
       )
-      return formatNumberedHintLines(lines, spanStart, spanStart + desiredSpan)
+      const sliceLines = lines.slice(spanStart, spanStart + desiredSpan)
+      const indentFooter = detectIndentationMismatch(source, normalizedOld, sliceLines)
+      const voteSim = computeTrigramDiceSimilarity(sliceLines.join("\n"), normalizedOld)
+      if (diceMatch && diceMatch.similarity > voteSim + 0.05) {
+        const dFrom = diceMatch.startLine - 1
+        const dTo = diceMatch.endLine
+        const dSlice = lines.slice(dFrom, Math.min(dTo, dFrom + HINT_MAX_LINES))
+        return formatNumberedHintLines(lines, dFrom, dTo, {
+          similarity: diceMatch.similarity,
+          enableHashlines: options?.enableHashlines,
+          diagnosticFooter: detectIndentationMismatch(source, normalizedOld, dSlice) ?? indentFooter
+        })
+      }
+      return formatNumberedHintLines(lines, spanStart, spanStart + desiredSpan, {
+        similarity: Math.max(voteSim, diceMatch?.similarity ?? 0),
+        enableHashlines: options?.enableHashlines,
+        diagnosticFooter: indentFooter
+      })
     }
   }
 
-  // Secondary token-overlap line-voting fallback for 1-2 line typos on normal-sized files
+  if (diceMatch) {
+    const dFrom = diceMatch.startLine - 1
+    const dTo = diceMatch.endLine
+    const dSlice = lines.slice(dFrom, Math.min(dTo, dFrom + HINT_MAX_LINES))
+    return formatNumberedHintLines(lines, dFrom, dTo, {
+      similarity: diceMatch.similarity,
+      enableHashlines: options?.enableHashlines,
+      diagnosticFooter: detectIndentationMismatch(source, normalizedOld, dSlice)
+    })
+  }
+
+  // Secondary token-overlap line-voting fallback for large files (>512 KB, <=5,000 lines)
   if (lines.length <= 5_000) {
     const extractTokens = (text: string): Array<string> =>
       (normalizeForMatch(text).toLowerCase().match(/[\p{L}\p{N}_]{2,}/gu) ?? [])
@@ -825,12 +1234,149 @@ export function missHint(
       if (topWindowStart >= 0 && topOverlap * 2 >= searchTokens.length) {
         const from = Math.max(0, topWindowStart - 1)
         const to = Math.min(lines.length, from + Math.min(windowLen + 2, HINT_MAX_LINES))
-        return formatNumberedHintLines(lines, from, to)
+        const slice = lines.slice(from, to)
+        return formatNumberedHintLines(lines, from, to, {
+          similarity: computeTrigramDiceSimilarity(slice.join("\n"), normalizedOld),
+          enableHashlines: options?.enableHashlines,
+          diagnosticFooter: detectIndentationMismatch(source, normalizedOld, slice)
+        })
       }
     }
   }
 
-  return undefined
+  return detectIndentationMismatch(source, normalizedOld)
+}
+
+/**
+ * Build a concise 5-line unified diff context snippet (`2` context lines before + changed lines
+ * + `2` context lines after) for post-edit verification and external modification notices.
+ */
+export function buildPostEditDiffSnippet(
+  beforeText: string,
+  afterText: string,
+  maxChangedLines = 8
+): string {
+  const beforeLines = beforeText.replaceAll(CRLF, "\n").split("\n")
+  const afterLines = afterText.replaceAll(CRLF, "\n").split("\n")
+
+  let prefixLen = 0
+  const minLen = Math.min(beforeLines.length, afterLines.length)
+  while (prefixLen < minLen && beforeLines[prefixLen] === afterLines[prefixLen]) {
+    prefixLen += 1
+  }
+
+  let suffixLen = 0
+  while (
+    suffixLen < minLen - prefixLen &&
+    beforeLines[beforeLines.length - 1 - suffixLen] ===
+      afterLines[afterLines.length - 1 - suffixLen]
+  ) {
+    suffixLen += 1
+  }
+
+  const beforeChangeEnd = beforeLines.length - suffixLen
+  const afterChangeEnd = afterLines.length - suffixLen
+  const ctxBeforeCount = Math.min(2, prefixLen)
+  const ctxAfterCount = Math.min(2, suffixLen)
+
+  const oldStart = prefixLen - ctxBeforeCount + 1
+  const newStart = prefixLen - ctxBeforeCount + 1
+  const oldCount = beforeChangeEnd - prefixLen + ctxBeforeCount + ctxAfterCount
+  const newCount = afterChangeEnd - prefixLen + ctxBeforeCount + ctxAfterCount
+
+  const out: Array<string> = [`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`]
+  for (let i = prefixLen - ctxBeforeCount; i < prefixLen; i += 1) {
+    out.push(`  ${beforeLines[i] ?? ""}`)
+  }
+
+  const removedSlice = beforeLines.slice(prefixLen, beforeChangeEnd)
+  const shownRemoved = removedSlice.slice(0, maxChangedLines)
+  for (const line of shownRemoved) {
+    out.push(`- ${line}`)
+  }
+  if (removedSlice.length > shownRemoved.length) {
+    out.push(`  … (${removedSlice.length - shownRemoved.length} more removed line(s))`)
+  }
+
+  const addedSlice = afterLines.slice(prefixLen, afterChangeEnd)
+  const shownAdded = addedSlice.slice(0, maxChangedLines)
+  for (const line of shownAdded) {
+    out.push(`+ ${line}`)
+  }
+  if (addedSlice.length > shownAdded.length) {
+    out.push(`  … (${addedSlice.length - shownAdded.length} more added line(s))`)
+  }
+
+  for (let i = afterChangeEnd; i < afterChangeEnd + ctxAfterCount; i += 1) {
+    out.push(`  ${afterLines[i] ?? ""}`)
+  }
+
+  return out.join("\n")
+}
+
+const cacheTextSnapshots = new WeakMap<FileStateCache, Map<string, string>>()
+const fallbackSessionTrackers = new Map<string, FileStateCache>()
+
+function getSessionFallbackTracker(ctx: {
+  readonly sessionId: string
+  readonly cwd: string
+}): FileStateCache {
+  const key = `${ctx.sessionId}\0${normalizeFileStatePath(ctx.cwd)}`
+  const existing = fallbackSessionTrackers.get(key)
+  if (existing) {
+    fallbackSessionTrackers.delete(key)
+    fallbackSessionTrackers.set(key, existing)
+    return existing
+  }
+  const created = new FileStateCache({ maxEntries: 64, maxBytes: 8 * 1024 * 1024 })
+  fallbackSessionTrackers.set(key, created)
+  while (fallbackSessionTrackers.size > MAX_SESSION_TRACKERS) {
+    const oldest = fallbackSessionTrackers.keys().next().value
+    if (oldest === undefined) break
+    fallbackSessionTrackers.delete(oldest)
+  }
+  return created
+}
+
+function recordFileSnapshot(cache: FileStateCache, resolvedPath: string, rawBuf: Buffer): void {
+  if (rawBuf.byteLength > MAX_SNAPSHOT_BYTES || !isUtf8(rawBuf)) return
+  let map = cacheTextSnapshots.get(cache)
+  if (!map) {
+    map = new Map()
+    cacheTextSnapshots.set(cache, map)
+  }
+  const norm = normalizeFileStatePath(resolvedPath)
+  map.delete(norm)
+  map.set(norm, splitUtf8Bom(utf8BodyDecoder.decode(rawBuf)).text)
+  while (map.size > cache.maxEntries) {
+    const oldest = map.keys().next().value
+    if (oldest === undefined) break
+    map.delete(oldest)
+  }
+}
+
+function getRecordedFileSnapshot(cache: FileStateCache, resolvedPath: string): string | undefined {
+  return cacheTextSnapshots.get(cache)?.get(normalizeFileStatePath(resolvedPath))
+}
+
+function formatExternalMutationNote(
+  displayPath: string,
+  reason: string,
+  previousSnapshot: string | undefined,
+  currentBuf: Buffer
+): string {
+  if (
+    previousSnapshot !== undefined &&
+    currentBuf.byteLength <= MAX_SNAPSHOT_BYTES &&
+    isUtf8(currentBuf)
+  ) {
+    const currentText = splitUtf8Bom(utf8BodyDecoder.decode(currentBuf)).text
+    if (currentText !== previousSnapshot) {
+      const diff = buildPostEditDiffSnippet(previousSnapshot, currentText, 6)
+      return `[FILE_MUTATION_NOTE] '${displayPath}' was modified externally since last read/write (${reason}):\n${diff}`
+    }
+  }
+  return `[FILE_MUTATION_NOTE] '${displayPath}' was modified externally since last read/write (${reason}).`
 }
 
 function writeBufferAtomicallySync(targetPath: string, payload: Buffer): void {
@@ -848,16 +1394,160 @@ function writeBufferAtomicallySync(targetPath: string, payload: Buffer): void {
   }
 }
 
+async function readSingleTargetFile(
+  rawPath: string,
+  input: typeof ReadInput.Type,
+  ctx: Parameters<WorkspaceTool["executeRaw"]>[1],
+  perFileMaxBytes = MAX_READ_BYTES
+): Promise<{
+  readonly content: string
+  readonly preview: string
+  readonly ok: boolean
+  readonly images?: ReadonlyArray<WorkspaceToolImageAttachment> | undefined
+}> {
+  const resolved = resolveToolPath(
+    ctx.cwd,
+    rawPath,
+    isWorkspaceConfined(ctx),
+    ctx.allowedRoots
+  )
+  const stat = fs.statSync(resolved)
+  if (!stat.isFile()) {
+    return {
+      content: `Error: '${rawPath}' is not a regular file.`,
+      preview: "not a file",
+      ok: false
+    }
+  }
+  const rawBuf = fs.readFileSync(resolved)
+  const displayPath = formatToolDisplayPath(ctx.cwd, resolved)
+
+  // Detect PNG/JPEG/GIF/WebP images before rejecting NUL bytes as binary
+  const detectedImageType = detectImageMediaType(rawBuf, resolved)
+  if (detectedImageType !== null) {
+    const origDims = readImageDimensionsFromBuffer(rawBuf, detectedImageType)
+    const prepared = await ensureImageWithinMultimodalBudget(
+      rawBuf,
+      detectedImageType,
+      resolved,
+      origDims
+    )
+    if (!prepared.ok) {
+      return {
+        content: `Error reading image '${rawPath}': ${prepared.error}`,
+        preview: "image too large",
+        ok: false
+      }
+    }
+    const dims = prepared.dimensions
+    const dimLabel = dims ? ` ${dims.width}x${dims.height}` : ""
+    const formatLabel = prepared.mediaType.replace("image/", "").toUpperCase()
+    const attachment: WorkspaceToolImageAttachment = {
+      mediaType: prepared.mediaType,
+      dataBase64: prepared.bytes.toString("base64"),
+      label: displayPath
+    }
+    const detailLines = [
+      `Image: ${displayPath} (${prepared.mediaType}${dimLabel}, ${formatByteSize(prepared.bytes.byteLength)})`
+    ]
+    if (prepared.downscaled) {
+      const origDimStr = origDims ? `${origDims.width}x${origDims.height}, ` : ""
+      detailLines.push(
+        `Downscaled from ${origDimStr}${formatByteSize(rawBuf.byteLength)} to fit multimodal budget (<5MB, <=2000px).`
+      )
+    }
+    detailLines.push("Image attached for multimodal inspection.")
+    return {
+      content: detailLines.join("\n"),
+      preview: `${formatLabel}${dimLabel} · ${formatByteSize(prepared.bytes.byteLength)}${prepared.downscaled ? " (downscaled)" : ""}`,
+      ok: true,
+      images: [attachment]
+    }
+  }
+
+  const probeLen = Math.min(rawBuf.length, 4096)
+  for (let i = 0; i < probeLen; i += 1) {
+    if (rawBuf[i] === 0) {
+      const ext = path.extname(resolved).toLowerCase()
+      const expectedImageType = IMAGE_EXTENSION_TO_MEDIA_TYPE[ext]
+      if (expectedImageType) {
+        return {
+          content: `Error: '${rawPath}' has image extension '${ext}' (${expectedImageType}) but invalid or unsupported image header (${formatByteSize(stat.size)}).`,
+          preview: "invalid image",
+          ok: false
+        }
+      }
+      return {
+        content: `Error: '${rawPath}' appears to be a binary file (${formatByteSize(stat.size)}).`,
+        preview: "binary file",
+        ok: false
+      }
+    }
+  }
+
+  const start = Math.max(1, Math.floor(input.offset ?? 1))
+  const count = Math.max(1, Math.min(MAX_READ_LINES, Math.floor(input.limit ?? MAX_READ_LINES)))
+  const contentHash = computeFileContentHash(rawBuf)
+  const activeTracker = ctx.fileStateCache ?? getSessionFallbackTracker(ctx)
+
+  if (ctx.fileStateCache && ctx.fileStateCache.isUnchangedRead(resolved, start, count, stat, contentHash)) {
+    const prev = ctx.fileStateCache.peek(resolved)
+    ctx.fileStateCache.touch(resolved, Date.now())
+    const totalLines = prev?.lineCount ?? rawBuf.toString("utf8").split(/\r?\n/).length
+    const endLine = Math.min(totalLines, start + count - 1)
+    return {
+      content: `[File unchanged since last read: ${displayPath} (${totalLines} lines, ${formatByteSize(stat.size)}, lines ${start}-${endLine}). Refer to earlier read output.]`,
+      preview: "unchanged (cached)",
+      ok: true
+    }
+  }
+
+  const allLines = rawBuf.toString("utf8").split(/\r?\n/)
+  const end = Math.min(allLines.length, start + count - 1)
+  const slice = allLines.slice(start - 1, end)
+  const useHashlines = ctx.enableHashlines !== false
+  const padWidth = String(Math.max(1, end)).length
+  const numbered = slice.map((line, idx) =>
+    useHashlines
+      ? formatHashline(start + idx, line, padWidth)
+      : `${String(start + idx).padStart(4, " ")} | ${line}`
+  )
+  const body = truncateOutput(numbered.join("\n"), perFileMaxBytes)
+  activeTracker.recordRead({
+    path: resolved,
+    mtimeMs: stat.mtimeMs,
+    size: stat.size,
+    offset: start,
+    limit: count,
+    isPartialView: start > 1 || end < allLines.length,
+    contentHash,
+    byteLength: rawBuf.byteLength,
+    readAtMs: Date.now(),
+    lineCount: allLines.length
+  })
+  recordFileSnapshot(activeTracker, resolved, rawBuf)
+  return {
+    content: `File: ${displayPath} (lines ${start}-${end} of ${allLines.length})\n${body}`,
+    preview: `${slice.length} lines`,
+    ok: true
+  }
+}
+
 export const readTool: WorkspaceTool = makeWorkspaceTool({
   name: "read",
   description:
-    "Read a UTF-8 text file (workspace-relative or explicit absolute/`~/` path) with 1-based `<line>#<hash> | <content>` Hashline anchors (up to 250 lines per call), or read a PNG/JPEG/GIF/WebP image returning a multimodal image attachment (auto-downscaled to <5MB and <=2000px).",
+    "Read one UTF-8 text file (`filePath`) or up to 16 files in one batch (`paths`) with 1-based `<line>#<hash> | <content>` Hashline anchors (up to 250 lines per file), or read PNG/JPEG/GIF/WebP images returning multimodal image attachments (auto-downscaled to <5MB and <=2000px).",
   parameters: {
     type: "object",
     properties: {
       filePath: {
         type: "string",
-        description: "Workspace-relative, `~/`, or absolute path to the file or image"
+        description: "Workspace-relative, `~/`, or absolute path to a file or image"
+      },
+      paths: {
+        type: "array",
+        items: { type: "string" },
+        description: "Optional batch of up to 16 file paths to read in a single call"
       },
       offset: { type: "number", description: "Optional 1-based starting line number (default: 1)" },
       limit: {
@@ -865,17 +1555,45 @@ export const readTool: WorkspaceTool = makeWorkspaceTool({
         description: "Optional maximum number of lines to read (default: 250)"
       }
     },
-    required: ["filePath"]
+    required: []
   },
   inputSchema: ReadInput,
   readOnly: true,
   concurrencySafe: true,
   destructive: false,
-  validate: (i) =>
-    i.filePath?.trim() || i.file_path?.trim() || i.path?.trim()
+  validate: (i) => {
+    if (i.paths !== undefined) {
+      if (i.paths.length === 0) {
+        return {
+          ok: false,
+          error: "Invalid arguments for read: 'paths' array must contain at least one path."
+        }
+      }
+      if (i.paths.length > MAX_BATCH_READ_PATHS) {
+        return {
+          ok: false,
+          error: `Invalid arguments for read: 'paths' supports at most ${MAX_BATCH_READ_PATHS} files per call (received ${i.paths.length}).`
+        }
+      }
+      if (i.paths.some((p) => p.trim().length === 0)) {
+        return {
+          ok: false,
+          error: "Invalid arguments for read: every entry in 'paths' must be a non-empty path."
+        }
+      }
+      return { ok: true }
+    }
+    return i.filePath?.trim() || i.file_path?.trim() || i.path?.trim()
       ? { ok: true }
-      : { ok: false, error: "Invalid arguments for read: Missing required parameter 'filePath'." },
+      : { ok: false, error: "Invalid arguments for read: Missing required parameter 'filePath'." }
+  },
   summarize: (i) => {
+    if (i.paths && i.paths.length > 0) {
+      const cleaned = i.paths.map((p) => p.trim()).filter((p) => p.length > 0)
+      return cleaned.length <= 3
+        ? cleaned.join(", ")
+        : `${cleaned.slice(0, 2).join(", ")} (+${cleaned.length - 2} more)`
+    }
     const target = i.filePath?.trim() || i.file_path?.trim() || i.path?.trim() || ""
     if (i.offset !== undefined) {
       const end = i.limit !== undefined ? i.offset + i.limit - 1 : undefined
@@ -884,152 +1602,84 @@ export const readTool: WorkspaceTool = makeWorkspaceTool({
     return target
   },
   run: async (input, ctx) => {
+    if (input.paths !== undefined) {
+      if (input.paths.length === 0) {
+        return {
+          content: "Error: 'paths' array must contain at least one file path.",
+          preview: "empty paths",
+          ok: false
+        }
+      }
+      if (input.paths.length > MAX_BATCH_READ_PATHS) {
+        return {
+          content: `Error: 'paths' supports at most ${MAX_BATCH_READ_PATHS} files per call (received ${input.paths.length}).`,
+          preview: "too many paths",
+          ok: false
+        }
+      }
+      const trimmedPaths = input.paths.map((p) => p.trim())
+      if (trimmedPaths.some((p) => p.length === 0)) {
+        return {
+          content: "Error: every entry in 'paths' must be a non-empty file path.",
+          preview: "invalid path",
+          ok: false
+        }
+      }
+
+      if (isWorkspaceConfined(ctx)) {
+        const extraRoots =
+          typeof ctx.allowedRoots === "function" ? ctx.allowedRoots() : (ctx.allowedRoots ?? [])
+        for (const candidate of trimmedPaths) {
+          const refusal = checkBroadOrTccScan("read", { filePath: candidate }, ctx.cwd, os.homedir(), {
+            confineCwd: true,
+            ...(extraRoots.length > 0
+              ? { allowedReadPrefixes: extraRoots, allowedWritePrefixes: extraRoots }
+              : {})
+          })
+          if (refusal) {
+            return {
+              content: refusal,
+              preview: "blocked by workspace guard",
+              ok: false
+            }
+          }
+        }
+      }
+
+      const sections: Array<string> = []
+      const allImages: Array<WorkspaceToolImageAttachment> = []
+      let okCount = 0
+      for (const itemPath of trimmedPaths) {
+        try {
+          const single = await readSingleTargetFile(itemPath, input, ctx, MAX_READ_BYTES)
+          sections.push(single.content)
+          if (single.ok) okCount += 1
+          if (single.images) allImages.push(...single.images)
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          if (isWorkspaceConfined(ctx) && /escapes|Refused|outside/i.test(msg)) {
+            return { content: `Error: ${msg}`, preview: "blocked by workspace guard", ok: false }
+          }
+          sections.push(`File: ${itemPath}\nError: ${msg}`)
+        }
+      }
+
+      return {
+        content: sections.join("\n\n---\n\n"),
+        preview:
+          okCount === trimmedPaths.length
+            ? `${trimmedPaths.length} file${trimmedPaths.length === 1 ? "" : "s"}`
+            : `${okCount}/${trimmedPaths.length} files read`,
+        ok: okCount > 0,
+        ...(allImages.length > 0 ? { images: allImages } : {})
+      }
+    }
+
     const rawPath = input.filePath?.trim() || input.file_path?.trim() || input.path?.trim()
     if (!rawPath) {
       return { content: "Error: 'filePath' is required.", preview: "missing path", ok: false }
     }
-    const resolved = resolveToolPath(
-      ctx.cwd,
-      rawPath,
-      isWorkspaceConfined(ctx),
-      ctx.allowedRoots
-    )
-    const stat = fs.statSync(resolved)
-    if (!stat.isFile()) {
-      return {
-        content: `Error: '${rawPath}' is not a regular file.`,
-        preview: "not a file",
-        ok: false
-      }
-    }
-    const rawBuf = fs.readFileSync(resolved)
-    const displayPath = formatToolDisplayPath(ctx.cwd, resolved)
-
-    // Detect PNG/JPEG/GIF/WebP images before rejecting NUL bytes as binary
-    const detectedImageType = detectImageMediaType(rawBuf, resolved)
-    if (detectedImageType !== null) {
-      const origDims = readImageDimensionsFromBuffer(rawBuf, detectedImageType)
-      const prepared = await ensureImageWithinMultimodalBudget(
-        rawBuf,
-        detectedImageType,
-        resolved,
-        origDims
-      )
-      if (!prepared.ok) {
-        return {
-          content: `Error reading image '${rawPath}': ${prepared.error}`,
-          preview: "image too large",
-          ok: false
-        }
-      }
-      const dims = prepared.dimensions
-      const dimLabel = dims ? ` ${dims.width}x${dims.height}` : ""
-      const formatLabel = prepared.mediaType.replace("image/", "").toUpperCase()
-      const attachment: WorkspaceToolImageAttachment = {
-        mediaType: prepared.mediaType,
-        dataBase64: prepared.bytes.toString("base64"),
-        label: displayPath
-      }
-      const detailLines = [
-        `Image: ${displayPath} (${prepared.mediaType}${dimLabel}, ${formatByteSize(prepared.bytes.byteLength)})`
-      ]
-      if (prepared.downscaled) {
-        const origDimStr = origDims ? `${origDims.width}x${origDims.height}, ` : ""
-        detailLines.push(
-          `Downscaled from ${origDimStr}${formatByteSize(rawBuf.byteLength)} to fit multimodal budget (<5MB, <=2000px).`
-        )
-      }
-      detailLines.push("Image attached for multimodal inspection.")
-      return {
-        content: detailLines.join("\n"),
-        preview: `${formatLabel}${dimLabel} · ${formatByteSize(prepared.bytes.byteLength)}${prepared.downscaled ? " (downscaled)" : ""}`,
-        ok: true,
-        images: [attachment]
-      }
-    }
-
-    const probeLen = Math.min(rawBuf.length, 4096)
-    for (let i = 0; i < probeLen; i += 1) {
-      if (rawBuf[i] === 0) {
-        const ext = path.extname(resolved).toLowerCase()
-        const expectedImageType = IMAGE_EXTENSION_TO_MEDIA_TYPE[ext]
-        if (expectedImageType) {
-          return {
-            content: `Error: '${rawPath}' has image extension '${ext}' (${expectedImageType}) but invalid or unsupported image header (${formatByteSize(stat.size)}).`,
-            preview: "invalid image",
-            ok: false
-          }
-        }
-        return {
-          content: `Error: '${rawPath}' appears to be a binary file (${formatByteSize(stat.size)}).`,
-          preview: "binary file",
-          ok: false
-        }
-      }
-    }
-    const start = Math.max(1, Math.floor(input.offset ?? 1))
-    const count = Math.max(1, Math.min(MAX_READ_LINES, Math.floor(input.limit ?? MAX_READ_LINES)))
-
-    if (ctx.fileStateCache) {
-      const contentHash = computeFileContentHash(rawBuf)
-      if (ctx.fileStateCache.isUnchangedRead(resolved, start, count, stat, contentHash)) {
-        const prev = ctx.fileStateCache.peek(resolved)
-        ctx.fileStateCache.touch(resolved, Date.now())
-        const totalLines = prev?.lineCount ?? rawBuf.toString("utf8").split(/\r?\n/).length
-        const endLine = Math.min(totalLines, start + count - 1)
-        return {
-          content: `[File unchanged since last read: ${displayPath} (${totalLines} lines, ${formatByteSize(stat.size)}, lines ${start}-${endLine}). Refer to earlier read output.]`,
-          preview: "unchanged (cached)",
-          ok: true
-        }
-      }
-
-      const allLines = rawBuf.toString("utf8").split(/\r?\n/)
-      const end = Math.min(allLines.length, start + count - 1)
-      const slice = allLines.slice(start - 1, end)
-      const useHashlines = ctx.enableHashlines !== false
-      const padWidth = String(Math.max(1, end)).length
-      const numbered = slice.map((line, idx) =>
-        useHashlines
-          ? formatHashline(start + idx, line, padWidth)
-          : `${String(start + idx).padStart(4, " ")} | ${line}`
-      )
-      const body = truncateOutput(numbered.join("\n"), MAX_READ_BYTES)
-      ctx.fileStateCache.recordRead({
-        path: resolved,
-        mtimeMs: stat.mtimeMs,
-        size: stat.size,
-        offset: start,
-        limit: count,
-        isPartialView: start > 1 || end < allLines.length,
-        contentHash,
-        byteLength: rawBuf.byteLength,
-        readAtMs: Date.now(),
-        lineCount: allLines.length
-      })
-      return {
-        content: `File: ${displayPath} (lines ${start}-${end} of ${allLines.length})\n${body}`,
-        preview: `${slice.length} lines`,
-        ok: true
-      }
-    }
-
-    const allLines = rawBuf.toString("utf8").split(/\r?\n/)
-    const end = Math.min(allLines.length, start + count - 1)
-    const slice = allLines.slice(start - 1, end)
-    const useHashlines = ctx.enableHashlines !== false
-    const padWidth = String(Math.max(1, end)).length
-    const numbered = slice.map((line, idx) =>
-      useHashlines
-        ? formatHashline(start + idx, line, padWidth)
-        : `${String(start + idx).padStart(4, " ")} | ${line}`
-    )
-    const body = truncateOutput(numbered.join("\n"), MAX_READ_BYTES)
-    return {
-      content: `File: ${displayPath} (lines ${start}-${end} of ${allLines.length})\n${body}`,
-      preview: `${slice.length} lines`,
-      ok: true
-    }
+    return readSingleTargetFile(rawPath, input, ctx, MAX_READ_BYTES)
   }
 })
 
@@ -1200,7 +1850,10 @@ export const writeTool: WorkspaceTool = makeWorkspaceTool({
     const canonicalLockKey = normalizeFileStatePath(resolved)
 
     return fileMutationMutex.withLockPromise(canonicalLockKey, async () => {
+      const displayPath = formatToolDisplayPath(ctx.cwd, resolved)
+      const activeTracker = ctx.fileStateCache ?? getSessionFallbackTracker(ctx)
       let preserveExistingBom = false
+      let externalMutationSuffix = ""
       if (fs.existsSync(resolved)) {
         const existingStat = fs.statSync(resolved)
         if (!existingStat.isFile()) {
@@ -1222,11 +1875,29 @@ export const writeTool: WorkspaceTool = makeWorkspaceTool({
             }
           }
           if (freshness.status === "stale") {
+            const prevSnap = getRecordedFileSnapshot(ctx.fileStateCache, resolved)
+            const extNote = formatExternalMutationNote(
+              displayPath,
+              freshness.reason,
+              prevSnap,
+              existingBuf
+            )
             return {
-              content: `Error: File modified on disk since last read; re-read before editing '${rawPath}' (${freshness.reason}).`,
+              content: `Error: File modified on disk since last read; re-read before editing '${rawPath}' (${freshness.reason}).\n${extNote}`,
               preview: "file modified on disk",
               ok: false
             }
+          }
+        } else {
+          const fallbackFreshness = activeTracker.checkFreshness(resolved, existingStat, existingBuf)
+          if (fallbackFreshness.status === "stale") {
+            const prevSnap = getRecordedFileSnapshot(activeTracker, resolved)
+            externalMutationSuffix = `\n${formatExternalMutationNote(
+              displayPath,
+              fallbackFreshness.reason,
+              prevSnap,
+              existingBuf
+            )}`
           }
         }
       }
@@ -1237,26 +1908,24 @@ export const writeTool: WorkspaceTool = makeWorkspaceTool({
 
       const logicalBody = splitUtf8Bom(textToWrite).text
       const lineCount = logicalBody.length === 0 ? 0 : logicalBody.split(/\r?\n/).length
-      if (ctx.fileStateCache) {
-        const postStat = fs.statSync(resolved)
-        ctx.fileStateCache.recordWrite({
-          path: resolved,
-          mtimeMs: postStat.mtimeMs,
-          size: postStat.size,
-          contentHash: computeFileContentHash(postBuf),
-          byteLength: postBuf.byteLength,
-          readAtMs: Date.now(),
-          lastOp: "write",
-          lineCount
-        })
-      }
-      const displayPath = formatToolDisplayPath(ctx.cwd, resolved)
+      const postStat = fs.statSync(resolved)
+      activeTracker.recordWrite({
+        path: resolved,
+        mtimeMs: postStat.mtimeMs,
+        size: postStat.size,
+        contentHash: computeFileContentHash(postBuf),
+        byteLength: postBuf.byteLength,
+        readAtMs: Date.now(),
+        lastOp: "write",
+        lineCount
+      })
+      recordFileSnapshot(activeTracker, resolved, postBuf)
       const integrityWarning = checkEditIntegrity(ctx.cwd, resolved)
-      const message = integrityWarning
+      const baseMessage = integrityWarning
         ? `Wrote ${displayPath} (${lineCount} lines, ${formatByteSize(postBuf.byteLength)}).\n${integrityWarning}`
         : `Wrote ${displayPath} (${lineCount} lines, ${formatByteSize(postBuf.byteLength)}).`
       return {
-        content: message,
+        content: `${baseMessage}${externalMutationSuffix}`,
         preview: integrityWarning ? `${lineCount} lines · syntax warning` : `${lineCount} lines`,
         ok: true,
         mutated: true
@@ -1429,9 +2098,17 @@ export const editTool: WorkspaceTool = makeWorkspaceTool({
         }
       }
       const rawBuf = fs.readFileSync(resolved)
+      const rel = formatToolDisplayPath(ctx.cwd, resolved)
+      const activeTracker = ctx.fileStateCache ?? getSessionFallbackTracker(ctx)
+      let externalMutationSuffix = ""
+
       if (ctx.fileStateCache) {
         const freshness = ctx.fileStateCache.checkFreshness(resolved, stat, rawBuf)
         if (freshness.status === "unread" || freshness.status === "stale") {
+          const prevSnap =
+            freshness.status === "stale"
+              ? getRecordedFileSnapshot(ctx.fileStateCache, resolved)
+              : undefined
           let refreshedSuffix = ""
           if (normalizedEdits !== undefined && isUtf8(rawBuf)) {
             const currentBody = splitUtf8Bom(utf8BodyDecoder.decode(rawBuf)).text
@@ -1450,6 +2127,7 @@ export const editTool: WorkspaceTool = makeWorkspaceTool({
                 readAtMs: Date.now(),
                 lineCount: win.totalLines
               })
+              recordFileSnapshot(ctx.fileStateCache, resolved, rawBuf)
             }
           }
           if (freshness.status === "unread") {
@@ -1459,11 +2137,23 @@ export const editTool: WorkspaceTool = makeWorkspaceTool({
               ok: false
             }
           }
+          const extNote = formatExternalMutationNote(rel, freshness.reason, prevSnap, rawBuf)
           return {
-            content: `Error: File modified on disk since last read; re-read before editing '${rawPath}' (${freshness.reason}).${refreshedSuffix}`,
+            content: `Error: File modified on disk since last read; re-read before editing '${rawPath}' (${freshness.reason}).\n${extNote}${refreshedSuffix}`,
             preview: "file modified on disk",
             ok: false
           }
+        }
+      } else {
+        const fallbackFreshness = activeTracker.checkFreshness(resolved, stat, rawBuf)
+        if (fallbackFreshness.status === "stale") {
+          const prevSnap = getRecordedFileSnapshot(activeTracker, resolved)
+          externalMutationSuffix = `\n${formatExternalMutationNote(
+            rel,
+            fallbackFreshness.reason,
+            prevSnap,
+            rawBuf
+          )}`
         }
       }
 
@@ -1500,23 +2190,21 @@ export const editTool: WorkspaceTool = makeWorkspaceTool({
 
         writeBufferAtomicallySync(resolved, postBuf)
 
-        if (ctx.fileStateCache) {
-          const postStat = fs.statSync(resolved)
-          const lineCount =
-            hashlineRes.content.length === 0 ? 0 : hashlineRes.content.split(/\r?\n/).length
-          ctx.fileStateCache.recordWrite({
-            path: resolved,
-            mtimeMs: postStat.mtimeMs,
-            size: postStat.size,
-            contentHash: computeFileContentHash(postBuf),
-            byteLength: postBuf.byteLength,
-            readAtMs: Date.now(),
-            lastOp: "edit",
-            lineCount
-          })
-        }
+        const postStat = fs.statSync(resolved)
+        const lineCount =
+          hashlineRes.content.length === 0 ? 0 : hashlineRes.content.split(/\r?\n/).length
+        activeTracker.recordWrite({
+          path: resolved,
+          mtimeMs: postStat.mtimeMs,
+          size: postStat.size,
+          contentHash: computeFileContentHash(postBuf),
+          byteLength: postBuf.byteLength,
+          readAtMs: Date.now(),
+          lastOp: "edit",
+          lineCount
+        })
+        recordFileSnapshot(activeTracker, resolved, postBuf)
 
-        const rel = formatToolDisplayPath(ctx.cwd, resolved)
         const integrityWarning = checkEditIntegrity(ctx.cwd, resolved)
         const countLabel =
           hashlineRes.appliedCount === 1
@@ -1525,11 +2213,13 @@ export const editTool: WorkspaceTool = makeWorkspaceTool({
         const relocatedNote =
           hashlineRes.relocatedCount > 0 ? `, ${hashlineRes.relocatedCount} relocated` : ""
         const summaryLabel = `${countLabel}${relocatedNote}`
-        const message = integrityWarning
-          ? `Edited ${rel} (${summaryLabel}).\n${integrityWarning}`
-          : `Edited ${rel} (${summaryLabel}).`
+        const diffSnippet = buildPostEditDiffSnippet(source, hashlineRes.content)
+        const parts = [`Edited ${rel} (${summaryLabel}).`]
+        if (integrityWarning) parts.push(integrityWarning)
+        if (externalMutationSuffix) parts.push(externalMutationSuffix.trimStart())
+        parts.push(diffSnippet, FILE_MUTATION_NOTE)
         return {
-          content: message,
+          content: parts.join("\n"),
           preview: integrityWarning ? `${countLabel} · syntax warning` : countLabel,
           ok: true,
           mutated: true
@@ -1546,28 +2236,39 @@ export const editTool: WorkspaceTool = makeWorkspaceTool({
           : newStringRaw!
 
       // Strings that differ only in `\r` explicitly request changing line endings on exact bytes;
-      // every other edit matches against the LF view across 3 tiers and preserves region endings.
+      // every other edit matches against the LF view across 3 tiers (+ conditional HTML-entity tier)
+      // and preserves region endings.
       const endingsOnly =
         effectiveOldString.replaceAll("\r", "") === effectiveNewString.replaceAll("\r", "")
-      const { matches, replace } = endingsOnly
+      const { matches, replace, matchedViaHtmlEntities } = endingsOnly
         ? {
             matches: findOccurrences(source, effectiveOldString),
-            replace: () => effectiveNewString
+            replace: () => effectiveNewString,
+            matchedViaHtmlEntities: false
           }
         : matchEditView(source, effectiveOldString, effectiveNewString)
 
       const occurrences = matches.length
       if (occurrences === 0) {
-        const hint = missHint(source, effectiveOldString, effectiveNewString)
+        const hint = missHint(source, effectiveOldString, effectiveNewString, {
+          enableHashlines: ctx.enableHashlines !== false
+        })
         return {
           content: `Error: oldString was not found in '${rawPath}'.${hint ? `\n\n${hint}` : " Read the file first to get exact text."}`,
           preview: "target not found",
           ok: false
         }
       }
-      if (occurrences > 1 && !replaceAll) {
+      if (occurrences > 1 && (matchedViaHtmlEntities || !replaceAll)) {
+        const matchLines = matches.map((m) => countNewlinesBefore(source, m.start) + 1)
+        const lineSummary =
+          matchLines.length <= 8
+            ? matchLines.join(", ")
+            : `${matchLines.slice(0, 8).join(", ")}, …`
         return {
-          content: `Error: oldString matched ${occurrences} locations in '${rawPath}'. Provide more surrounding context or set replaceAll: true.`,
+          content: matchedViaHtmlEntities
+            ? `Error: oldString matched ${occurrences} locations in '${rawPath}' after HTML-entity unescaping (lines ${lineSummary}). Provide more surrounding context for a unique match.`
+            : `Error: oldString matched ${occurrences} locations in '${rawPath}' (lines ${lineSummary}). Provide more surrounding context or set replaceAll: true.`,
           preview: `ambiguous (${occurrences} matches)`,
           ok: false
         }
@@ -1598,30 +2299,30 @@ export const editTool: WorkspaceTool = makeWorkspaceTool({
 
       writeBufferAtomicallySync(resolved, postBuf)
 
-      if (ctx.fileStateCache) {
-        const postStat = fs.statSync(resolved)
-        const lineCount = replacedBody.length === 0 ? 0 : replacedBody.split(/\r?\n/).length
-        ctx.fileStateCache.recordWrite({
-          path: resolved,
-          mtimeMs: postStat.mtimeMs,
-          size: postStat.size,
-          contentHash: computeFileContentHash(postBuf),
-          byteLength: postBuf.byteLength,
-          readAtMs: Date.now(),
-          lastOp: "edit",
-          lineCount
-        })
-      }
+      const postStat = fs.statSync(resolved)
+      const lineCount = replacedBody.length === 0 ? 0 : replacedBody.split(/\r?\n/).length
+      activeTracker.recordWrite({
+        path: resolved,
+        mtimeMs: postStat.mtimeMs,
+        size: postStat.size,
+        contentHash: computeFileContentHash(postBuf),
+        byteLength: postBuf.byteLength,
+        readAtMs: Date.now(),
+        lastOp: "edit",
+        lineCount
+      })
+      recordFileSnapshot(activeTracker, resolved, postBuf)
 
-      const rel = formatToolDisplayPath(ctx.cwd, resolved)
       const integrityWarning = checkEditIntegrity(ctx.cwd, resolved)
       const appliedCount = selected.length
       const countLabel = appliedCount === 1 ? "1 replacement" : `${appliedCount} replacements`
-      const message = integrityWarning
-        ? `Edited ${rel} (${countLabel}).\n${integrityWarning}`
-        : `Edited ${rel} (${countLabel}).`
+      const diffSnippet = buildPostEditDiffSnippet(source, replacedBody)
+      const parts = [`Edited ${rel} (${countLabel}).`]
+      if (integrityWarning) parts.push(integrityWarning)
+      if (externalMutationSuffix) parts.push(externalMutationSuffix.trimStart())
+      parts.push(diffSnippet, FILE_MUTATION_NOTE)
       return {
-        content: message,
+        content: parts.join("\n"),
         preview: integrityWarning ? `${countLabel} · syntax warning` : countLabel,
         ok: true,
         mutated: true

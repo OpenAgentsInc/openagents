@@ -257,10 +257,26 @@ export interface ExternalLspBackend {
   readonly dispose: () => void
 }
 
+export interface NetNewDiagnosticsDiff {
+  readonly netNew: ReadonlyArray<LspDiagnosticItem>
+  readonly netNewErrors: ReadonlyArray<LspDiagnosticItem>
+  readonly netNewWarnings: ReadonlyArray<LspDiagnosticItem>
+  readonly preExisting: ReadonlyArray<LspDiagnosticItem>
+  readonly resolved: ReadonlyArray<LspDiagnosticItem>
+}
+
+export interface DiffNetNewDiagnosticsOptions {
+  readonly beforeLinesByFile?: Readonly<Record<string, ReadonlyArray<string>>> | undefined
+  readonly afterLinesByFile?: Readonly<Record<string, ReadonlyArray<string>>> | undefined
+}
+
 export interface PassivePostEditDiagnosticsResult {
   readonly supported: boolean
   readonly deduplicated: boolean
   readonly diagnostics: ReadonlyArray<LspDiagnosticItem>
+  readonly netNew: ReadonlyArray<LspDiagnosticItem>
+  readonly preExisting: ReadonlyArray<LspDiagnosticItem>
+  readonly resolved: ReadonlyArray<LspDiagnosticItem>
   readonly totalCount: number
   readonly truncated: boolean
   readonly formattedBlock: string | undefined
@@ -323,6 +339,155 @@ export function computeDiagnosticsDigest(diagnostics: ReadonlyArray<LspDiagnosti
   return crypto.createHash("sha256").update(canonical).digest("hex")
 }
 
+/**
+ * Compute a line-shift-resilient fingerprint for an LSP diagnostic
+ * (`severity + normalized file + code + normalized message + optional trimmed line context`).
+ */
+export function computeDiagnosticFingerprint(
+  diagnostic: LspDiagnosticItem,
+  lineContext?: string | undefined
+): string {
+  const normFile = diagnostic.file.replace(/\\/g, "/").trim()
+  const normCode = diagnostic.code.trim()
+  const normMsg = diagnostic.message.replace(/\s+/g, " ").trim()
+  const base = `${diagnostic.severity}|${normFile}|${normCode}|${normMsg}`
+  return lineContext !== undefined ? `${base}|${lineContext.trim()}` : base
+}
+
+/**
+ * Compare pre-edit (`before`) and post-edit (`after`) LSP diagnostics using multiset
+ * fingerprint subtraction + minimum-line-shift bipartite pairing so:
+ * - Pre-existing warnings/errors shifted up or down by line insertions/deletions stay in `preExisting`.
+ * - 100% of genuinely newly introduced diagnostics (even duplicate error codes on new lines)
+ *   surface in `netNew` (`netNewErrors` + `netNewWarnings`).
+ * - Fixed baseline diagnostics are reported in `resolved`.
+ */
+export function diffNetNewDiagnostics(
+  before: ReadonlyArray<LspDiagnosticItem>,
+  after: ReadonlyArray<LspDiagnosticItem>,
+  options: DiffNetNewDiagnosticsOptions = {}
+): NetNewDiagnosticsDiff {
+  const lookupLine = (
+    table: Readonly<Record<string, ReadonlyArray<string>>> | undefined,
+    item: LspDiagnosticItem
+  ): string | undefined => {
+    if (!table) return undefined
+    const lines = table[item.file] ?? table[item.file.replace(/\\/g, "/")]
+    if (!lines) return undefined
+    return lines[item.line - 1]
+  }
+
+  interface BucketEntry {
+    readonly item: LspDiagnosticItem
+    consumed: boolean
+  }
+
+  const beforeBuckets = new Map<string, Array<BucketEntry>>()
+  for (const b of before) {
+    const fp = computeDiagnosticFingerprint(b, lookupLine(options.beforeLinesByFile, b))
+    const list = beforeBuckets.get(fp)
+    if (list) list.push({ item: b, consumed: false })
+    else beforeBuckets.set(fp, [{ item: b, consumed: false }])
+  }
+
+  const afterIndexed = after.map((item, idx) => ({
+    idx,
+    item,
+    fp: computeDiagnosticFingerprint(item, lookupLine(options.afterLinesByFile, item)),
+    matchedPreExisting: false
+  }))
+
+  // Group `after` entries by fingerprint so we can pair exact `(line, col)` first, then closest line
+  const afterByFp = new Map<string, Array<(typeof afterIndexed)[number]>>()
+  for (const entry of afterIndexed) {
+    const list = afterByFp.get(entry.fp)
+    if (list) list.push(entry)
+    else afterByFp.set(entry.fp, [entry])
+  }
+
+  for (const [fp, afterGroup] of afterByFp) {
+    const beforeGroup = beforeBuckets.get(fp)
+    if (!beforeGroup || beforeGroup.length === 0) continue
+
+    // Pass 1: exact `(line, col)` matches
+    for (const aEntry of afterGroup) {
+      const exactMatch = beforeGroup.find(
+        (bEntry) =>
+          !bEntry.consumed &&
+          bEntry.item.line === aEntry.item.line &&
+          bEntry.item.col === aEntry.item.col
+      )
+      if (exactMatch) {
+        exactMatch.consumed = true
+        aEntry.matchedPreExisting = true
+      }
+    }
+
+    // Pass 2: minimum line/col distance pairing for shifted pre-existing diagnostics
+    const remainingBefore = beforeGroup.filter((b) => !b.consumed)
+    const remainingAfter = afterGroup.filter((a) => !a.matchedPreExisting)
+    if (remainingBefore.length > 0 && remainingAfter.length > 0) {
+      const candidatePairs: Array<{
+        readonly bIdx: number
+        readonly aIdx: number
+        readonly lineDelta: number
+        readonly colDelta: number
+      }> = []
+      for (let bIdx = 0; bIdx < remainingBefore.length; bIdx += 1) {
+        const bItem = remainingBefore[bIdx]!.item
+        for (let aIdx = 0; aIdx < remainingAfter.length; aIdx += 1) {
+          const aItem = remainingAfter[aIdx]!.item
+          candidatePairs.push({
+            bIdx,
+            aIdx,
+            lineDelta: Math.abs(aItem.line - bItem.line),
+            colDelta: Math.abs(aItem.col - bItem.col)
+          })
+        }
+      }
+      candidatePairs.sort(
+        (p, q) =>
+          p.lineDelta - q.lineDelta ||
+          p.colDelta - q.colDelta ||
+          p.bIdx - q.bIdx ||
+          p.aIdx - q.aIdx
+      )
+      for (const pair of candidatePairs) {
+        const bRef = remainingBefore[pair.bIdx]!
+        const aRef = remainingAfter[pair.aIdx]!
+        if (bRef.consumed || aRef.matchedPreExisting) continue
+        bRef.consumed = true
+        aRef.matchedPreExisting = true
+      }
+    }
+  }
+
+  const netNew: Array<LspDiagnosticItem> = []
+  const preExisting: Array<LspDiagnosticItem> = []
+  for (const entry of afterIndexed) {
+    if (entry.matchedPreExisting) preExisting.push(entry.item)
+    else netNew.push(entry.item)
+  }
+  netNew.sort(compareDiagnostics)
+  preExisting.sort(compareDiagnostics)
+
+  const resolved: Array<LspDiagnosticItem> = []
+  for (const group of beforeBuckets.values()) {
+    for (const bEntry of group) {
+      if (!bEntry.consumed) resolved.push(bEntry.item)
+    }
+  }
+  resolved.sort(compareDiagnostics)
+
+  return {
+    netNew,
+    netNewErrors: netNew.filter((d) => d.severity === "error"),
+    netNewWarnings: netNew.filter((d) => d.severity === "warning"),
+    preExisting,
+    resolved
+  }
+}
+
 export function formatLspDiagnosticsBlock(
   diagnostics: ReadonlyArray<LspDiagnosticItem>,
   options: {
@@ -330,6 +495,8 @@ export function formatLspDiagnosticsBlock(
     readonly totalCount?: number | undefined
     readonly maxPerFile?: number | undefined
     readonly maxTotal?: number | undefined
+    readonly preExistingCount?: number | undefined
+    readonly resolvedCount?: number | undefined
   } = {}
 ): string | undefined {
   const bounded = boundLspDiagnostics(diagnostics, {
@@ -342,6 +509,9 @@ export function formatLspDiagnosticsBlock(
   const attrs: Array<string> = []
   if (options.file) attrs.push(`file="${options.file}"`)
   attrs.push(`count="${bounded.diagnostics.length}"`)
+  if (options.preExistingCount !== undefined && options.preExistingCount > 0) {
+    attrs.push(`pre_existing="${options.preExistingCount}"`)
+  }
   if (bounded.truncated) {
     attrs.push(`total="${bounded.totalCount}"`)
     attrs.push('truncated="true"')
@@ -355,6 +525,16 @@ export function formatLspDiagnosticsBlock(
     const omitted = bounded.totalCount - bounded.diagnostics.length
     lines.push(
       `… (${omitted} more diagnostic${omitted === 1 ? "" : "s"} omitted; capped at ${MAX_LSP_DIAGNOSTICS_PER_FILE}/file, ${MAX_LSP_DIAGNOSTICS_TOTAL} total)`
+    )
+  }
+  if (options.preExistingCount !== undefined && options.preExistingCount > 0) {
+    lines.push(
+      `(${options.preExistingCount} pre-existing baseline diagnostic${options.preExistingCount === 1 ? "" : "s"} suppressed)`
+    )
+  }
+  if (options.resolvedCount !== undefined && options.resolvedCount > 0) {
+    lines.push(
+      `(${options.resolvedCount} baseline diagnostic${options.resolvedCount === 1 ? "" : "s"} resolved)`
     )
   }
   lines.push("</lsp_diagnostics>")
@@ -388,6 +568,7 @@ export class SessionLspBridge {
   private readonly maxDiagnosticsTotal: number
   private readonly externalBackends: Array<ExternalLspBackend>
   private readonly lastDiagnosticsDigestByFile = new Map<string, string>()
+  private readonly baselineDiagnosticsByFile = new Map<string, ReadonlyArray<LspDiagnosticItem>>()
   private manager: LspWorkspaceManager | null = null
   private disposed = false
 
@@ -464,6 +645,49 @@ export class SessionLspBridge {
 
   clearDiagnosticCache(): void {
     this.lastDiagnosticsDigestByFile.clear()
+    this.baselineDiagnosticsByFile.clear()
+  }
+
+  setBaselineDiagnostics(
+    filePath: string,
+    diagnostics: ReadonlyArray<LspDiagnosticItem>,
+    cwdOverride?: string
+  ): void {
+    const targetCwd = cwdOverride ?? this.cwd
+    const confined = resolveConfinedPath(filePath, targetCwd)
+    if (!confined.ok) return
+    this.baselineDiagnosticsByFile.set(confined.canonical, [...diagnostics])
+  }
+
+  getBaselineDiagnostics(
+    filePath: string,
+    cwdOverride?: string
+  ): ReadonlyArray<LspDiagnosticItem> | undefined {
+    const targetCwd = cwdOverride ?? this.cwd
+    const confined = resolveConfinedPath(filePath, targetCwd)
+    if (!confined.ok) return undefined
+    return this.baselineDiagnosticsByFile.get(confined.canonical)
+  }
+
+  captureDiagnosticBaseline(
+    paths: ReadonlyArray<string>,
+    cwdOverride?: string
+  ): Effect.Effect<ReadonlyArray<LspDiagnosticItem>, LspNamespaceError> {
+    const self = this
+    const targetCwd = cwdOverride ?? this.cwd
+    return Effect.gen(function* () {
+      const raw = yield* self.queryRawDiagnostics({ paths }, targetCwd)
+      for (const rawPath of paths) {
+        const confined = resolveConfinedPath(rawPath, targetCwd)
+        if (!confined.ok) continue
+        const relFile = formatWorkspaceRelativePath(confined.canonical, targetCwd)
+        const matching = raw.diagnostics.filter(
+          (d) => d.file === relFile || d.file === confined.canonical
+        )
+        self.baselineDiagnosticsByFile.set(confined.canonical, matching)
+      }
+      return raw.diagnostics
+    })
   }
 
   private ensureManager(): LspWorkspaceManager {
@@ -478,15 +702,17 @@ export class SessionLspBridge {
     return buildLspDynamicNamespaceRegistration(this.ensureManager())
   }
 
-  diagnostics(
+  private queryRawDiagnostics(
     input: {
       readonly paths?: ReadonlyArray<string> | undefined
       readonly severity?: "error" | "warning" | undefined
     },
-    cwdOverride?: string
-  ): Effect.Effect<LspDiagnosticsResult, LspNamespaceError> {
+    targetCwd: string
+  ): Effect.Effect<
+    { readonly diagnostics: ReadonlyArray<LspDiagnosticItem>; readonly totalCount: number },
+    LspNamespaceError
+  > {
     const self = this
-    const targetCwd = cwdOverride ?? this.cwd
     return Effect.gen(function* () {
       const requestedPaths = input.paths
       if (requestedPaths && requestedPaths.length > 0) {
@@ -532,21 +758,51 @@ export class SessionLspBridge {
           totalReported += res.totalCount
         }
 
-        return boundLspDiagnostics(merged, {
-          maxPerFile: self.maxDiagnosticsPerFile,
-          maxTotal: self.maxDiagnosticsTotal,
-          reportedTotalCount: totalReported
-        })
+        return {
+          diagnostics: [...merged].sort(compareDiagnostics),
+          totalCount: Math.max(merged.length, totalReported)
+        }
       }
 
       const res = yield* self
         .ensureManager()
         .diagnosticsEffect(targetCwd, { severity: input.severity })
         .pipe(Effect.provide(NodePersistenceLayer))
-      return boundLspDiagnostics(res.diagnostics, {
+      return {
+        diagnostics: [...res.diagnostics].sort(compareDiagnostics),
+        totalCount: Math.max(res.diagnostics.length, res.totalCount)
+      }
+    })
+  }
+
+  diagnostics(
+    input: {
+      readonly paths?: ReadonlyArray<string> | undefined
+      readonly severity?: "error" | "warning" | undefined
+    },
+    cwdOverride?: string
+  ): Effect.Effect<LspDiagnosticsResult, LspNamespaceError> {
+    const self = this
+    const targetCwd = cwdOverride ?? this.cwd
+    return Effect.gen(function* () {
+      const raw = yield* self.queryRawDiagnostics(input, targetCwd)
+      if (input.paths && input.severity === undefined) {
+        for (const reqPath of input.paths) {
+          const confined = resolveConfinedPath(reqPath, targetCwd)
+          if (!confined.ok) continue
+          if (!self.baselineDiagnosticsByFile.has(confined.canonical)) {
+            const relFile = formatWorkspaceRelativePath(confined.canonical, targetCwd)
+            const fileDiags = raw.diagnostics.filter(
+              (d) => d.file === relFile || d.file === confined.canonical
+            )
+            self.baselineDiagnosticsByFile.set(confined.canonical, fileDiags)
+          }
+        }
+      }
+      return boundLspDiagnostics(raw.diagnostics, {
         maxPerFile: self.maxDiagnosticsPerFile,
         maxTotal: self.maxDiagnosticsTotal,
-        reportedTotalCount: res.totalCount
+        reportedTotalCount: raw.totalCount
       })
     })
   }
@@ -826,8 +1082,8 @@ export class SessionLspBridge {
 
   /**
    * Query incremental diagnostics for a mutated file after a successful `write` or `edit`,
-   * deduplicating against the last reported diagnostic digest for that file so unchanged
-   * diagnostics are never repeated across turns.
+   * subtracting pre-edit baseline diagnostics (`diffNetNewDiagnostics`) so post-edit reporting
+   * surfaces 100% of `netNew` diagnostics while suppressing pre-existing / line-shifted noise.
    */
   collectPassivePostEditDiagnostics(
     filePath: string,
@@ -841,6 +1097,9 @@ export class SessionLspBridge {
           supported: false,
           deduplicated: false,
           diagnostics: [],
+          netNew: [],
+          preExisting: [],
+          resolved: [],
           totalCount: 0,
           truncated: false,
           formattedBlock: undefined
@@ -853,6 +1112,9 @@ export class SessionLspBridge {
           supported: false,
           deduplicated: false,
           diagnostics: [],
+          netNew: [],
+          preExisting: [],
+          resolved: [],
           totalCount: 0,
           truncated: false,
           formattedBlock: undefined
@@ -861,7 +1123,7 @@ export class SessionLspBridge {
 
       const canonPath = confined.canonical
       const resultOpt = yield* self
-        .diagnostics({ paths: [canonPath] }, targetCwd)
+        .queryRawDiagnostics({ paths: [canonPath] }, targetCwd)
         .pipe(Effect.option)
 
       if (Option.isNone(resultOpt)) {
@@ -869,58 +1131,90 @@ export class SessionLspBridge {
           supported: true,
           deduplicated: false,
           diagnostics: [],
+          netNew: [],
+          preExisting: [],
+          resolved: [],
           totalCount: 0,
           truncated: false,
           formattedBlock: undefined
         }
       }
 
-      const bounded = boundLspDiagnostics(resultOpt.value.diagnostics, {
-        maxPerFile: self.maxDiagnosticsPerFile,
-        maxTotal: self.maxDiagnosticsTotal,
-        reportedTotalCount: resultOpt.value.totalCount
-      })
+      const currentAll = resultOpt.value.diagnostics
+      const hasPinnedBaseline = self.baselineDiagnosticsByFile.has(canonPath)
+      const priorBaseline = self.baselineDiagnosticsByFile.get(canonPath) ?? []
+      const diff = diffNetNewDiagnostics(priorBaseline, currentAll)
+      // Advance baseline strictly to surviving `preExisting` matches (`|next| <= |prior|`) so
+      // line-shifted legacy diagnostics stay tracked while agent-introduced bugs never enter baseline.
+      self.baselineDiagnosticsByFile.set(canonPath, hasPinnedBaseline ? diff.preExisting : [])
 
-      if (bounded.diagnostics.length === 0) {
+      if (currentAll.length === 0) {
         self.lastDiagnosticsDigestByFile.delete(canonPath)
         return {
           supported: true,
           deduplicated: false,
           diagnostics: [],
+          netNew: [],
+          preExisting: [],
+          resolved: diff.resolved,
           totalCount: 0,
           truncated: false,
           formattedBlock: undefined
         }
       }
 
-      const digest = computeDiagnosticsDigest(bounded.diagnostics)
+      const allBounded = boundLspDiagnostics(currentAll, {
+        maxPerFile: self.maxDiagnosticsPerFile,
+        maxTotal: self.maxDiagnosticsTotal,
+        reportedTotalCount: resultOpt.value.totalCount
+      })
+      const netNewDigest = computeDiagnosticsDigest(diff.netNew)
       const prevDigest = self.lastDiagnosticsDigestByFile.get(canonPath)
-      if (prevDigest === digest) {
+
+      if (diff.netNew.length === 0 || prevDigest === netNewDigest) {
+        if (diff.netNew.length > 0) {
+          self.lastDiagnosticsDigestByFile.set(canonPath, netNewDigest)
+        } else {
+          self.lastDiagnosticsDigestByFile.delete(canonPath)
+        }
         return {
           supported: true,
           deduplicated: true,
-          diagnostics: bounded.diagnostics,
-          totalCount: bounded.totalCount,
-          truncated: bounded.truncated,
+          diagnostics: allBounded.diagnostics,
+          netNew: [],
+          preExisting: diff.preExisting,
+          resolved: diff.resolved,
+          totalCount: allBounded.totalCount,
+          truncated: allBounded.truncated,
           formattedBlock: undefined
         }
       }
 
-      self.lastDiagnosticsDigestByFile.set(canonPath, digest)
-      const relFile = formatWorkspaceRelativePath(canonPath, targetCwd)
-      const formattedBlock = formatLspDiagnosticsBlock(bounded.diagnostics, {
-        file: relFile,
-        totalCount: bounded.totalCount,
+      self.lastDiagnosticsDigestByFile.set(canonPath, netNewDigest)
+      const boundedNetNew = boundLspDiagnostics(diff.netNew, {
         maxPerFile: self.maxDiagnosticsPerFile,
-        maxTotal: self.maxDiagnosticsTotal
+        maxTotal: self.maxDiagnosticsTotal,
+        reportedTotalCount: diff.netNew.length
+      })
+      const relFile = formatWorkspaceRelativePath(canonPath, targetCwd)
+      const formattedBlock = formatLspDiagnosticsBlock(boundedNetNew.diagnostics, {
+        file: relFile,
+        totalCount: boundedNetNew.totalCount,
+        maxPerFile: self.maxDiagnosticsPerFile,
+        maxTotal: self.maxDiagnosticsTotal,
+        preExistingCount: diff.preExisting.length,
+        resolvedCount: diff.resolved.length
       })
 
       return {
         supported: true,
         deduplicated: false,
-        diagnostics: bounded.diagnostics,
-        totalCount: bounded.totalCount,
-        truncated: bounded.truncated,
+        diagnostics: allBounded.diagnostics,
+        netNew: boundedNetNew.diagnostics,
+        preExisting: diff.preExisting,
+        resolved: diff.resolved,
+        totalCount: allBounded.totalCount,
+        truncated: boundedNetNew.truncated || allBounded.truncated,
         formattedBlock
       }
     })
@@ -940,6 +1234,7 @@ export class SessionLspBridge {
       }
     }
     this.lastDiagnosticsDigestByFile.clear()
+    this.baselineDiagnosticsByFile.clear()
   }
 }
 
