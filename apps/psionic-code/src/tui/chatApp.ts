@@ -2678,8 +2678,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                     }
                     liveTurn.updateLiveMetrics(now); renderer.requestRender()
                   },
-                  ToolCallReady: () => {},
+                  ToolCallReady: () => {
+                    chrome.stalledRetryTracker.recordStreamActivity(Date.now())
+                  },
                   ToolCallStart: ({ id, name, summary, rawArgs }) => {
+                    chrome.stalledRetryTracker.recordStreamActivity(Date.now())
                     activeTurnReceivedFirstToken = true; enteredResponse = false; draftToolCalls.clear()
                     liveTurn.resetRoundBlocksForNextStep()
                     if (rawArgs !== undefined) toolRawArgsMap.set(id, rawArgs)
@@ -2695,6 +2698,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                     chrome.updateChrome(); renderer.requestRender()
                   },
                   ToolCallProgress: (ev) => {
+                    chrome.stalledRetryTracker.recordStreamActivity(Date.now())
                     const ext = ev as unknown as {
                       readonly id: string; readonly name: string; readonly detail: string
                       readonly chunk?: string | undefined; readonly stream?: "stdout" | "stderr" | undefined
@@ -2709,6 +2713,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                     renderer.requestRender()
                   },
                   SystemOneNotice: ({ component, summary }) => {
+                    chrome.stalledRetryTracker.recordStreamActivity(Date.now())
                     if (component === "round_discard") {
                       enteredResponse = false
                       draftToolCalls.clear()
@@ -2728,6 +2733,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                     if (summary.trim().length > 0) { liveTurn.appendTurnNotice(summary, theme.text.muted); renderer.requestRender() }
                   },
                   ToolCallResult: (ev) => {
+                    chrome.stalledRetryTracker.recordStreamActivity(Date.now())
                     const ext = ev as unknown as {
                       readonly id: string; readonly name: string; readonly summary: string; readonly preview: string
                       readonly ok: boolean; readonly durationMs: number; readonly fullOutput?: string | undefined

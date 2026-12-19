@@ -24,9 +24,10 @@ import {
   parseRetryCountdownNotice,
   restoredToolCallToRenderInput
 } from "../src/tui/chatApp.ts"
+import { buildSpinnerRowSegments } from "../src/tui/chromeHelpers.ts"
 import { ComposerKillRing } from "../src/tui/composerHelpers.ts"
 import { KeymapDispatcher } from "../src/tui/keymap.ts"
-import { detectComposerMode, getComposerChromeStyle } from "../src/tui/layout.ts"
+import { detectComposerMode, getComposerChromeStyle, resolveFaintYellowColor } from "../src/tui/layout.ts"
 import { createQuestionModalDescriptor } from "../src/tui/questionModal.ts"
 import { DoubleEscDetector, createRewindModalDescriptor } from "../src/tui/rewindModal.ts"
 import { PSIONIC_DARK_THEME } from "../src/tui/theme.ts"
@@ -480,17 +481,63 @@ describe("Wave 2C — Tool Renderers, Bursts, Verbose Remount & Toasts (1G / 1C)
 
     const tracker = new StalledRetryTracker()
     tracker.startTurn(1000)
-    expect(tracker.evaluate(2500).stalledSeverity).toBe("none")
-    expect(tracker.evaluate(4500).stalledSeverity).toBe("warning")
-    expect(tracker.evaluate(12000).stalledSeverity).toBe("error")
+    // Normal prefill / reasoning latency (3s, 10s, 30s, 44s) stays calm with no stall warning
+    expect(tracker.evaluate(4500).stalledSeverity).toBe("none")
+    expect(tracker.evaluate(12000).stalledSeverity).toBe("none")
+    expect(tracker.evaluate(45000).stalledSeverity).toBe("none")
 
-    // Tool execution suppresses stalled warning
-    tracker.setActiveToolsCount(1, 12000)
-    expect(tracker.evaluate(25000).stalledSeverity).toBe("none")
+    // Gentle muted notice only after 45s of complete silence; never escalates to harsh "error" / red
+    const at46s = tracker.evaluate(47_000)
+    expect(at46s.stalledSeverity).toBe("warning")
+    expect(at46s.stalledLabel).toBe("still working…")
 
-    tracker.setActiveToolsCount(0, 25000)
-    tracker.scheduleRetry(parsed!, 25000)
-    expect(tracker.evaluate(25500).retryCountdownLabel).toBe("Retrying in 2s (2/3)…")
+    const at130s = tracker.evaluate(131_000)
+    expect(at130s.stalledSeverity).toBe("warning")
+    expect(at130s.stalledLabel).toContain("no output for")
+    expect(at130s.stalledLabel).not.toMatch(/stalled/i)
+
+    // Tool execution and stream activity suppress/reset the notice
+    tracker.setActiveToolsCount(1, 131_000)
+    expect(tracker.evaluate(250_000).stalledSeverity).toBe("none")
+
+    tracker.setActiveToolsCount(0, 250_000)
+    expect(tracker.evaluate(265_000).stalledSeverity).toBe("none")
+
+    tracker.scheduleRetry(parsed!, 265_000)
+    expect(tracker.evaluate(265_500).retryCountdownLabel).toBe("Retrying in 2s (2/3)…")
+
+    // Spinner row never uses harsh red or bright warning yellow, and never turns the whole hint yellow
+    const calmSegments = buildSpinnerRowSegments({
+      frameIndex: 2,
+      verb: "Thinking…",
+      elapsed: "12s",
+      streamTokens: 0,
+      stallLabel: undefined,
+      showInterrupt: true,
+      monochrome: false,
+      theme: PSIONIC_DARK_THEME
+    })
+    expect(calmSegments.every((s) => s.color !== PSIONIC_DARK_THEME.feedback.error)).toBe(true)
+    expect(calmSegments.every((s) => s.color !== PSIONIC_DARK_THEME.feedback.warning)).toBe(true)
+
+    const slowSegments = buildSpinnerRowSegments({
+      frameIndex: 2,
+      verb: "Thinking…",
+      elapsed: "2m 10s",
+      streamTokens: 0,
+      stallLabel: at130s.stalledLabel,
+      showInterrupt: true,
+      monochrome: false,
+      theme: PSIONIC_DARK_THEME
+    })
+    expect(slowSegments.every((s) => s.color !== PSIONIC_DARK_THEME.feedback.error)).toBe(true)
+    expect(slowSegments.every((s) => s.color !== PSIONIC_DARK_THEME.feedback.warning)).toBe(true)
+    const labelSeg = slowSegments.find((s) => s.text === at130s.stalledLabel)
+    expect(labelSeg?.color).toBe(resolveFaintYellowColor(PSIONIC_DARK_THEME))
+    const elapsedSeg = slowSegments.find((s) => s.text.includes("2m 10s"))
+    expect(elapsedSeg?.color).toBe(PSIONIC_DARK_THEME.text.muted)
+    const interruptSeg = slowSegments.find((s) => s.text.includes("esc to interrupt"))
+    expect(interruptSeg?.color).toBe(PSIONIC_DARK_THEME.text.muted)
   })
 })
 

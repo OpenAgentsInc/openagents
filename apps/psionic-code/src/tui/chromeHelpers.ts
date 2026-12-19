@@ -48,6 +48,7 @@ import {
   formatFooterLeft,
   formatFooterRight,
   formatModelDisplayName,
+  resolveFaintYellowColor,
   type ComposerMode,
   type ContextWindowMeter,
   type ResponsiveFooterLayout
@@ -89,8 +90,8 @@ import {
 import { buildStartupStatusNotices, renderWelcomeCard } from "./welcomeCard.ts"
 
 const SPINNER_INTERVAL_MS = PSIONIC_LOADER_INTERVAL_MS
-const STALLED_STREAM_WARNING_MS = 3_000
-const STALLED_STREAM_ERROR_MS = 10_000
+export const SLOW_RESPONSE_NOTICE_MS = 45_000
+export const VERY_SLOW_RESPONSE_NOTICE_MS = 120_000
 
 const VALID_THEME_PREFERENCES: ReadonlySet<string> = new Set([
   "dark",
@@ -153,8 +154,11 @@ export interface StalledRetryState {
 }
 
 /**
- * Tracks 3s stalled-stream silence (suppressed while tools are executing) and
- * live 1s retry backoff countdowns for `spinnerRow`.
+ * Tracks prolonged stream silence (suppressed while tools/subagents are active)
+ * and live 1s retry backoff countdowns for `spinnerRow`.
+ *
+ * Keeps the spinner calm during normal 3s–45s prefill/reasoning latency and never
+ * escalates silence to harsh red or false "Stalled" errors at 10s.
  */
 export class StalledRetryTracker {
   private lastChunkAtMs: number | undefined
@@ -211,16 +215,16 @@ export class StalledRetryTracker {
       return { stalledSeverity: "none" }
     }
     const silentMs = Math.max(0, nowMs - this.lastChunkAtMs)
-    if (silentMs >= STALLED_STREAM_ERROR_MS) {
-      return {
-        stalledSeverity: "error",
-        stalledLabel: `Stalled (${Math.floor(silentMs / 1000)}s)`
-      }
-    }
-    if (silentMs >= STALLED_STREAM_WARNING_MS) {
+    if (silentMs >= VERY_SLOW_RESPONSE_NOTICE_MS) {
       return {
         stalledSeverity: "warning",
-        stalledLabel: `Waiting (${Math.floor(silentMs / 1000)}s)`
+        stalledLabel: `no output for ${formatDurationHuman(silentMs)}`
+      }
+    }
+    if (silentMs >= SLOW_RESPONSE_NOTICE_MS) {
+      return {
+        stalledSeverity: "warning",
+        stalledLabel: "still working…"
       }
     }
     return { stalledSeverity: "none" }
@@ -697,6 +701,45 @@ export interface ChromeController {
   readonly dispose: () => void
 }
 
+export interface SpinnerRowSegment {
+  readonly text: string
+  readonly color: string
+  readonly bold?: boolean | undefined
+}
+
+export function buildSpinnerRowSegments(input: {
+  readonly frameIndex: number
+  readonly verb: string
+  readonly elapsed: string
+  readonly streamTokens: number
+  readonly stallLabel?: string | undefined
+  readonly showInterrupt: boolean
+  readonly monochrome: boolean
+  readonly theme: PsionicThemeTokens
+}): ReadonlyArray<SpinnerRowSegment> {
+  const baseSegments = renderPsionicInlineSegments(input.frameIndex, input.verb, "", {
+    monochrome: input.monochrome,
+    accentColor: input.theme.text.accent,
+    mutedColor: input.theme.text.muted
+  })
+  const muted = input.theme.text.muted
+  const tokenPart =
+    input.streamTokens > 0 ? ` · ↓ ${formatCompactTokenCount(input.streamTokens)} tok` : ""
+  const interruptPart = input.showInterrupt ? " · esc to interrupt" : ""
+
+  const hintSegments: Array<SpinnerRowSegment> = [
+    { text: ` (${input.elapsed}${tokenPart}`, color: muted }
+  ]
+  if (input.stallLabel && input.stallLabel.length > 0) {
+    const subtleAmber = input.monochrome ? muted : resolveFaintYellowColor(input.theme)
+    hintSegments.push({ text: " · ", color: muted })
+    hintSegments.push({ text: input.stallLabel, color: subtleAmber })
+  }
+  hintSegments.push({ text: `${interruptPart})`, color: muted })
+
+  return [...baseSegments, ...hintSegments]
+}
+
 export function createChromeController(deps: ChromeControllerDeps): ChromeController {
   const { renderer } = deps
   const toastQueue = new ToastQueueController()
@@ -739,28 +782,24 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     const now = Date.now()
     const elapsed = formatDurationHuman(now - spinnerStartedAt)
     const stallState = stalledRetryTracker.evaluate(now)
+    const activeSession = deps.getSession()
+    const hasActiveWork = Boolean(
+      activeSession?.getSubagentRegistry().hasRunning() ||
+        activeSession?.getTaskRuntime().hasForegroundTask()
+    )
+    const isRetryCountdown = stallState.retryCountdownLabel !== undefined
+    const effectiveStallLabel =
+      !isRetryCountdown && hasActiveWork ? undefined : stallState.stalledLabel
     const displayVerb = stallState.retryCountdownLabel ?? spinnerVerb
-    const streamTokens = deps.getActiveTurnStreamTokens()
-    const tokenPart =
-      streamTokens > 0 ? ` · ↓ ${formatCompactTokenCount(streamTokens)} tok` : ""
-    const stallPart = stallState.stalledLabel ? ` · ${stallState.stalledLabel}` : ""
-    const interruptPart = spinnerShowInterrupt ? " · esc to interrupt" : ""
-    const hint = ` (${elapsed}${tokenPart}${stallPart}${interruptPart})`
-    const accentColor =
-      stallState.stalledSeverity === "error"
-        ? theme.feedback.error
-        : stallState.stalledSeverity === "warning"
-          ? theme.feedback.warning
-          : theme.text.accent
-    const segments = renderPsionicInlineSegments(spinnerFrameIndex, displayVerb, hint, {
+    const segments = buildSpinnerRowSegments({
+      frameIndex: spinnerFrameIndex,
+      verb: displayVerb,
+      elapsed,
+      streamTokens: deps.getActiveTurnStreamTokens(),
+      stallLabel: effectiveStallLabel,
+      showInterrupt: spinnerShowInterrupt,
       monochrome: deps.getThemeName() === "none",
-      accentColor,
-      mutedColor:
-        stallState.stalledSeverity === "error"
-          ? theme.feedback.error
-          : stallState.stalledSeverity === "warning"
-            ? theme.feedback.warning
-            : theme.text.muted
+      theme
     })
     deps.activityText.content = new StyledText(
       segments.map((seg) => (seg.bold ? bold(fg(seg.color)(seg.text)) : fg(seg.color)(seg.text)))
