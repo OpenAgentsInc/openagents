@@ -525,6 +525,15 @@ export interface SessionTranscriptWriter {
     readonly text: string
     readonly updatedAt: string
   }) => void
+  readonly recordWatchdogIntervention?: (entry: {
+    readonly turn: number
+    readonly turnId?: TurnId | undefined
+    readonly round: number
+    readonly level: 1 | 2 | 3
+    readonly reason: string
+    readonly signature?: string | undefined
+    readonly summary: string
+  }) => void
   readonly recordError: (turn: number, message: string, turnId?: TurnId) => void
   readonly flushSync: () => void
   readonly flush: () => Promise<void>
@@ -594,11 +603,22 @@ export interface RestoredSessionTurn {
   readonly compactionAfter?: ReadonlyArray<CompactionBoundaryMarker> | undefined
 }
 
+export interface PersistedWatchdogIntervention {
+  readonly ts?: string | undefined
+  readonly turn: number
+  readonly round: number
+  readonly level: 1 | 2 | 3
+  readonly reason: string
+  readonly signature?: string | undefined
+  readonly summary: string
+}
+
 export interface LoadedSession {
   readonly summary: SavedSessionSummary
   readonly history: ReadonlyArray<ChatMessage>
   readonly restoredTurns: ReadonlyArray<RestoredSessionTurn>
   readonly compactionBoundaries?: ReadonlyArray<CompactionBoundaryMarker> | undefined
+  readonly watchdogInterventions?: ReadonlyArray<PersistedWatchdogIntervention> | undefined
   readonly totalInputTokens: number
   readonly totalOutputTokens: number
   readonly lastUuid?: string | undefined
@@ -748,6 +768,17 @@ type TranscriptRecord =
       readonly version: 1
       readonly text: string
       readonly updatedAt: string
+    })
+  | (DagFields & {
+      readonly type: "watchdog_intervention"
+      readonly ts: string
+      readonly turn: number
+      readonly turnId?: TurnId | undefined
+      readonly round: number
+      readonly level: 1 | 2 | 3
+      readonly reason: string
+      readonly signature?: string | undefined
+      readonly summary: string
     })
   | (DagFields & {
       readonly type: "turn_error"
@@ -1327,6 +1358,25 @@ function makeTranscriptWriter(
         { materialize: true, syncFlush: true }
       )
     },
+    recordWatchdogIntervention(entry) {
+      const iso = new Date().toISOString()
+      const dag = nextDagFields()
+      enqueueRecord(
+        {
+          type: "watchdog_intervention",
+          ...dag,
+          ts: iso,
+          turn: entry.turn,
+          ...(entry.turnId !== undefined ? { turnId: entry.turnId } : {}),
+          round: entry.round,
+          level: entry.level,
+          reason: entry.reason,
+          ...(entry.signature !== undefined ? { signature: entry.signature } : {}),
+          summary: entry.summary
+        },
+        { materialize: true, syncFlush: false }
+      )
+    },
     recordError(turn, message, turnId) {
       if (!materialized) return
       const dag = nextDagFields()
@@ -1785,6 +1835,18 @@ const ParsedTranscriptLineSchema = Schema.fromJsonString(
       updatedAt: Schema.String
     }),
     Schema.Struct({
+      type: Schema.Literal("watchdog_intervention"),
+      uuid: Schema.optionalKey(Schema.String),
+      parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      ts: Schema.optionalKey(Schema.String),
+      turn: Schema.Number,
+      round: Schema.Number,
+      level: Schema.Literals([1, 2, 3]),
+      reason: Schema.String,
+      signature: Schema.optionalKey(Schema.String),
+      summary: Schema.String
+    }),
+    Schema.Struct({
       type: Schema.Literal("turn_error"),
       uuid: Schema.optionalKey(Schema.String),
       parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -1869,6 +1931,11 @@ const SummaryLineSchema = Schema.fromJsonString(
     }),
     Schema.Struct({
       type: Schema.Literal("context_notes"),
+      uuid: Schema.optionalKey(Schema.String),
+      ts: Schema.optionalKey(Schema.String)
+    }),
+    Schema.Struct({
+      type: Schema.Literal("watchdog_intervention"),
       uuid: Schema.optionalKey(Schema.String),
       ts: Schema.optionalKey(Schema.String)
     }),
@@ -2283,6 +2350,7 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
   const history: Array<ChatMessage> = []
   const historyEndByTurn = new Map<number, number>([[0, 0]])
   const compactionBoundaries: Array<CompactionBoundaryMarker> = []
+  const watchdogInterventions: Array<PersistedWatchdogIntervention> = []
   let lastSeenTurn = 0
   const turnMap = new Map<
     number,
@@ -2357,6 +2425,19 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
         text: capContextNotesUtf8(rec.text, MAX_CONTEXT_NOTES_BYTES),
         updatedAt: rec.updatedAt || rec.ts || updatedAt
       }
+      continue
+    }
+
+    if (rec.type === "watchdog_intervention") {
+      watchdogInterventions.push({
+        ...(rec.ts !== undefined ? { ts: rec.ts } : {}),
+        turn: rec.turn,
+        round: rec.round,
+        level: rec.level,
+        reason: rec.reason,
+        ...(rec.signature !== undefined ? { signature: rec.signature } : {}),
+        summary: rec.summary
+      })
       continue
     }
 
@@ -2717,6 +2798,7 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
     history: repairedHistory,
     restoredTurns,
     ...(compactionBoundaries.length > 0 ? { compactionBoundaries } : {}),
+    ...(watchdogInterventions.length > 0 ? { watchdogInterventions } : {}),
     totalInputTokens,
     totalOutputTokens,
     ...(lastUuid !== undefined ? { lastUuid } : {}),

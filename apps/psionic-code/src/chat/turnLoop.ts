@@ -110,6 +110,7 @@ import {
   type ExecutedToolCallRecord,
   type RepeatedToolCallEntry
 } from "./turnToolExecutor.ts"
+import { StallWatchdog } from "./stallWatchdog.ts"
 
 const PROMPT_EXPLICIT_NO_EDIT_RE =
   /\b(?:don'?t|do\s+not|never)\s+(?:edit|change|modify|write|apply|touch|make\s+(?:any\s+)?(?:edits?|changes?))\b|\b(?:only|just)\s+(?:explain|describe|propose|plan|outline|summarize|analyze|review|inspect|check|tell\s+me|show\s+me|list|suggest|recommend)\b|\b(?:before\s+(?:editing|making|applying|changing)|ask\s+(?:me\s+)?first|wait\s+for\s+(?:my\s+)?(?:approval|confirmation|ok)|propose\s+a\s+plan|without\s+(?:editing|modifying|changing))\b/i
@@ -458,6 +459,8 @@ export function runMultiStepTurn(
   let hadMutationThisTurn = false
   let lastToolErrorSummary = ""
   const turnStartedAtMs = Date.now()
+  const stallWatchdog = new StallWatchdog(host.stallWatchdogOptions)
+  let pausedByWatchdog = false
   const effectiveTurnBudgetMs =
     effectiveOptions.turnBudgetMs !== undefined &&
     Number.isFinite(effectiveOptions.turnBudgetMs) &&
@@ -829,6 +832,7 @@ export function runMultiStepTurn(
             cloudAuth: host.getCloudAuth(),
             enableEditAutoRepair: host.enableEditAutoRepair,
             editAutoRepairCaller: host.editAutoRepairCaller,
+            stallWatchdog,
             containerBinding: host.getContainerBinding(),
             getCwd: host.getCwd,
             getAdditionalDirs: host.getAdditionalDirs,
@@ -1131,6 +1135,7 @@ export function runMultiStepTurn(
         if (liveSteeringChannel) {
           const liveAccepted = liveSteeringChannel.takeAcceptedForRound()
           if (liveAccepted.length > 0) {
+            stallWatchdog.resetOnUserSteering(round + 1)
             commitConsumedSteeringMessages(liveAccepted)
           }
         }
@@ -1452,6 +1457,7 @@ export function runMultiStepTurn(
                 })
               }
               commitConsumedSteeringMessages(boundarySteered)
+              stallWatchdog.resetOnUserSteering(round + 1)
               limitNoticeSent = false
               consecutiveReadOnlyRounds = 0
               return Stream.concat(
@@ -1852,10 +1858,84 @@ export function runMultiStepTurn(
                   ? liveSteeringChannel.drainRoundBoundary(round + 1)
                   : []
                 if (boundarySteered.length > 0) {
+                  stallWatchdog.resetOnUserSteering(round + 1)
                   limitNoticeSent = false
                   nextSynthesisMode = "normal"
                   consecutiveReadOnlyRounds = 0
                 }
+
+                const watchdogDecision =
+                  boundarySteered.length > 0
+                    ? ({ action: "none" } as const)
+                    : yield* Effect.tryPromise({
+                        try: () =>
+                          stallWatchdog.evaluateRound({
+                            round,
+                            userGoal: userPrompt,
+                            results: results.map((r) => ({
+                              effectiveName: r.effectiveName,
+                              effectiveRawArgs: r.effectiveRawArgs,
+                              summary: r.summary,
+                              ok: r.ok,
+                              deduped: r.deduped,
+                              mutated: r.mutated,
+                              preview: r.preview,
+                              content: r.content,
+                              durationMs: r.durationMs
+                            })),
+                            mode: host.getMode(),
+                            activeEndpoint: activeTurnEndpoint,
+                            cloudAuth: host.getCloudAuth(),
+                            fetchImpl: effectiveOptions.fetchImpl,
+                            signal: effectiveOptions.signal
+                          }),
+                        catch: () => ({ action: "none" } as const)
+                      }).pipe(Effect.catch((fallback) => Effect.succeed(fallback)))
+
+                if (watchdogDecision.action !== "none") {
+                  for (const ev of watchdogDecision.transcriptEvents) {
+                    activeTranscript?.recordWatchdogIntervention?.({
+                      turn: turnNumber,
+                      turnId,
+                      round: ev.round,
+                      level: ev.level,
+                      reason: ev.reason,
+                      ...(ev.signature !== undefined ? { signature: ev.signature } : {}),
+                      summary: ev.summary
+                    })
+                  }
+                  Queue.offerUnsafe(
+                    queue,
+                    ChatTurnEvent.cases.SystemOneNotice.make({
+                      component: "stall_watchdog",
+                      summary: watchdogDecision.statusSummary,
+                      latencyMs: 0,
+                      fallback: watchdogDecision.action === "pause"
+                    })
+                  )
+                  if (watchdogDecision.action === "pause") {
+                    pausedByWatchdog = true
+                    Queue.offerUnsafe(queue, makeRoundResetNotice("round_advance"))
+                    Queue.offerUnsafe(
+                      queue,
+                      ChatTurnEvent.cases.Delta.make({ text: watchdogDecision.checkpointReport })
+                    )
+                    Queue.offerUnsafe(
+                      queue,
+                      commitTurnDoneEvent({
+                        finalText: watchdogDecision.checkpointReport,
+                        reasoning: "",
+                        round,
+                        forcedSynthesis: false,
+                        schedulePostTurnWork: true
+                      })
+                    )
+                    Queue.endUnsafe(queue)
+                    return
+                  }
+                  appendToLastToolMsg(watchdogDecision.injectedBlock)
+                }
+
                 const midTurnNotifications = host.taskRuntime.drainPendingNotifications(host.agentId)
                 const midTurnNotificationBlock = formatTaskNotificationsBlock(midTurnNotifications)
                 const midTurnAsyncHookBlock = host.hooks.drainAsyncHookAttachment() ?? ""
@@ -1894,7 +1974,9 @@ export function runMultiStepTurn(
 
         return Stream.concat(
           toolExecutionStream,
-          Stream.suspend(() => runRound(round + 1, nextSynthesisMode))
+          Stream.suspend(() =>
+            pausedByWatchdog ? Stream.empty : runRound(round + 1, nextSynthesisMode)
+          )
         )
       })
 
@@ -1942,6 +2024,9 @@ export function runMultiStepTurn(
                 const canRetryWithLeanTools = attemptNum === 3 && wireTools.length > 6
                 if (!res.compacted && !canRetryWithLeanTools) {
                   return Stream.fail(err)
+                }
+                if (res.compacted && host.getEffectiveContextWindowTokens() > 8_192) {
+                  stallWatchdog.recordCompaction()
                 }
                 const retryStream = Stream.concat(
                   Stream.make(makeRoundResetNotice("round_discard")),
@@ -2035,6 +2120,7 @@ export function runMultiStepTurn(
           if (midRes.compacted) {
             lastMidTurnCompactRound = round
             midTurnCompactsThisTurn += 1
+            stallWatchdog.recordCompaction()
             const body = executeRoundBody()
             return midRes.notice ? Stream.concat(Stream.make(midRes.notice), body) : body
           }
@@ -2051,6 +2137,9 @@ export function runMultiStepTurn(
               "auto_compact",
               false
             )
+            if (fallbackRes.compacted && host.getEffectiveContextWindowTokens() > 8_192) {
+              stallWatchdog.recordCompaction()
+            }
             const body = executeRoundBody()
             return fallbackRes.notice
               ? Stream.concat(Stream.make(fallbackRes.notice), body)
@@ -2073,6 +2162,9 @@ export function runMultiStepTurn(
             return executeRoundBody()
           }
           autoCompactsThisTurn += 1
+          if (host.getEffectiveContextWindowTokens() > 8_192) {
+            stallWatchdog.recordCompaction()
+          }
           const body = executeRoundBody()
           return cutoverRes.notice ? Stream.concat(Stream.make(cutoverRes.notice), body) : body
         })
@@ -2090,6 +2182,9 @@ export function runMultiStepTurn(
             false
           ),
           (res) => {
+            if (res.compacted && host.getEffectiveContextWindowTokens() > 8_192) {
+              stallWatchdog.recordCompaction()
+            }
             const body = executeRoundBody()
             return res.notice ? Stream.concat(Stream.make(res.notice), body) : body
           }

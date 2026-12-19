@@ -3061,6 +3061,17 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     }
   },
 
+  continue: (args) => {
+    const trimmed = args.trim()
+    return {
+      kind: "prompt",
+      prompt:
+        trimmed.length > 0
+          ? `Continue from the previous checkpoint with a fresh watchdog budget: ${trimmed}`
+          : "Continue from the previous checkpoint with a fresh watchdog budget: pivot past the repeating failure and take the next concrete edit or targeted check."
+    }
+  },
+
   ...(cloudCapabilities.remoteEnabled
     ? {
         "remote-control": (args: string, _raw: string, ctx: CommandSessionAdapter): SlashActionResult => {

@@ -565,6 +565,13 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     submitImmediately: true
   },
   {
+    name: "continue",
+    kind: "prompt",
+    description: "Resume from a watchdog checkpoint or paused turn with a fresh turn budget",
+    argumentHint: "[guidance]",
+    submitImmediately: true
+  },
+  {
     name: "clear",
     kind: "local",
     description: "Clear conversation history",

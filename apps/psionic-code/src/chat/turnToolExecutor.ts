@@ -36,6 +36,7 @@ import {
   attemptPostEditAutoRepair,
   type EditAutoRepairCaller
 } from "./editAutoRepair.ts"
+import type { StallWatchdog } from "./stallWatchdog.ts"
 import type { NestedInstructionTracker } from "./instructions.ts"
 import {
   isMutatingToolName,
@@ -228,6 +229,7 @@ export interface ExecuteSingleToolCallDeps {
   readonly cloudAuth?: OpenAgentsStoredAuth | undefined
   readonly enableEditAutoRepair?: boolean | undefined
   readonly editAutoRepairCaller?: EditAutoRepairCaller | undefined
+  readonly stallWatchdog?: StallWatchdog | undefined
   readonly containerBinding: SessionContainerBinding | null
   readonly getCwd: () => string
   readonly getAdditionalDirs: () => ReadonlyArray<string>
@@ -434,6 +436,22 @@ export function executeSingleToolCall(
           content:
             `Skipped redundant filtered search: an unfiltered grep("${grepMeta.query}") already searched ALL files in ${callToolContext.cwd} (${priorSummary}). ` +
             "Do not sweep individual file extensions — synthesize your answer from the unfiltered results (or report that it is absent from this checkout).",
+          started
+        })
+      }
+    }
+
+    if (deps.stallWatchdog) {
+      const preQuarantine = deps.stallWatchdog.checkQuarantinedCall(call.name, call.arguments)
+      if (preQuarantine.blocked) {
+        return makeFailureOutcome({
+          call,
+          callId,
+          turnId: deps.turnId,
+          summary,
+          preview: "watchdog blocked retry",
+          deduped: true,
+          content: preQuarantine.message,
           started
         })
       }
