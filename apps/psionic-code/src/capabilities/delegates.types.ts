@@ -43,6 +43,41 @@ import type {
 import type { SessionTranscriptWriter } from "../chat/transcript.ts"
 import type { WorkspaceTool } from "../tools/workspaceTools.ts"
 
+export interface PriorConversationHandoffTurn {
+  readonly role: "system" | "user" | "assistant" | "tool"
+  readonly content: string
+  readonly toolName?: string | undefined
+  readonly toolCalls?:
+    | ReadonlyArray<{
+        readonly name: string
+        readonly args?: string | Readonly<Record<string, unknown>> | undefined
+      }>
+    | undefined
+  readonly modifiedFiles?: ReadonlyArray<string> | undefined
+}
+
+export interface DispatchedSubagentTurnResult {
+  readonly text: string
+  readonly reasoning: string
+  readonly finishReason?: string | undefined
+  readonly toolCallsCount: number
+  readonly harness: SubagentHarnessId
+  readonly model: string
+  readonly fallbackNotice?: string | undefined
+  readonly resumedViaHandoffFallback?: boolean | undefined
+}
+
+export interface DispatchedSubagentSession extends SubagentSessionLike {
+  readonly runTurn?: (
+    userPrompt: string,
+    options?: {
+      readonly signal?: AbortSignal | undefined
+      readonly fetchImpl?: typeof fetch | undefined
+      readonly onApprovalRequest?: StructuredToolApprovalHandler | undefined
+    }
+  ) => Effect.Effect<DispatchedSubagentTurnResult, { readonly message: string }>
+}
+
 export interface SessionDelegationDispatchRequest {
   readonly subagentId: AgentId
   readonly subagentType: SubagentType
@@ -54,6 +89,9 @@ export interface SessionDelegationDispatchRequest {
   readonly requestedEffort?: ReasoningEffortProfile | "inherit" | undefined
   readonly tier?: SubagentTaskTier | undefined
   readonly resumeExternalSessionId?: string | undefined
+  readonly fallbackHandoffContext?: string | undefined
+  readonly priorTurns?: ReadonlyArray<PriorConversationHandoffTurn> | undefined
+  readonly modifiedFiles?: ReadonlyArray<string> | undefined
   readonly cwd: string
   readonly worktreePath?: string | undefined
   readonly worktreeNotice?: string | undefined
@@ -81,7 +119,7 @@ export interface SessionDelegationDispatchRequest {
 export type SessionDelegationDispatchOutcome =
   | {
       readonly ok: true
-      readonly session: SubagentSessionLike
+      readonly session: DispatchedSubagentSession
       readonly harness: SubagentHarnessId
       readonly model: string
       readonly effort: ReasoningEffortProfile
@@ -89,8 +127,14 @@ export type SessionDelegationDispatchOutcome =
       readonly localEndpoint?: ChatEndpoint | undefined
       readonly fallbackNotice?: string | undefined
       readonly quotaNotice?: string | undefined
+      readonly resumedViaHandoffFallback?: boolean | undefined
       readonly getExternalSessionId?: (() => string | undefined) | undefined
       readonly getEstimatedUsd?: (() => number) | undefined
+      readonly getFallbackNotice?: (() => string | undefined) | undefined
+      readonly getResolvedHarness?: (() => SubagentHarnessId) | undefined
+      readonly getResolvedModel?: (() => string) | undefined
+      readonly getResumedViaHandoffFallback?: (() => boolean) | undefined
+      readonly getHandoffFallbackWarning?: (() => string | undefined) | undefined
       readonly release?: (() => Effect.Effect<void>) | undefined
     }
   | {

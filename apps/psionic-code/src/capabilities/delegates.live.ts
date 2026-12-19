@@ -5,6 +5,8 @@
  * Never imported in `v0.2` (`local-psionic`) builds.
  */
 import * as Effect from "effect/Effect"
+import * as Stream from "effect/Stream"
+import { classifyProviderUsageLimit } from "@openagentsinc/shared/provider-adapter-core.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
 import {
   DelegationPolicyStore,
@@ -21,19 +23,90 @@ import {
   SubagentHarnessRegistry,
   type SubagentHarnessAdapter,
   type SubagentHarnessAvailability,
-  type SubagentHarnessDispatchInput
+  type SubagentHarnessDispatchInput,
+  type SubagentHarnessSessionHandle,
+  type SubagentHarnessTarget
 } from "../chat/subagentHarnesses.ts"
-import { matchCatalogModel, optionToEndpoint } from "../chat/provider.ts"
+import { matchCatalogModel, optionToEndpoint, type ChatTurnEvent } from "../chat/provider.ts"
 import { resolveSubagentReasoningEffort } from "../chat/subagent.ts"
 import { createPsionicCloudHarnessAdapter } from "../chat/harnesses/psionicCloudHarness.ts"
-import { createAntigravityHarnessController } from "../delegates/antigravityHarnessAdapter.ts"
+import {
+  createAntigravityHarnessController,
+  rememberAcpSessionTurn,
+  type AcpExtendedDispatchInput,
+  type AcpExtendedSessionHandle
+} from "../delegates/antigravityHarnessAdapter.ts"
 import { loadConfiguredGenericAcpHarnesses } from "../delegates/genericAcpHarness.ts"
 import type {
   CreateSessionDelegationHostOptions,
   DelegatesCapabilities,
+  DispatchedSubagentSession,
+  PriorConversationHandoffTurn,
   SessionDelegationDispatchRequest,
   SessionDelegationHost
 } from "./delegates.types.ts"
+
+const FALLBACK_ELIGIBLE_HTTP_STATUS_RE =
+  /\b(?:http(?:\/\d(?:\.\d)?)?\s*|status(?:\s*code)?\s*[:=]?\s*)(401|402|403|408|429|500|502|503|504|529)\b/i
+
+const FALLBACK_ELIGIBLE_PROVIDER_ERR_RE =
+  /\b(?:failed\s+to\s+start\b|session\/new\s+failed|exited\s+before\s+init|spawn\s+\S+\s+enoent|enoent|eacces|econnrefused|econnreset|etimedout|fetch\s+failed|bad\s+gateway|service\s+unavailable|gateway\s+timeout|internal\s+server\s+error|insufficient[_\s-]*(?:credits|quota)|quota[_\s-]*(?:exhausted|exceeded|limit)|usage[_\s-]*limit|rate[_\s-]*limit|resource[_\s-]*exhausted|overloaded|no[_\s-]*capacity|auth(?:entication)?\s+(?:required|expired|failed)|login\s+required|not\s+logged\s+in|unauthorized)\b/i
+
+const NON_FALLBACK_ERR_RE =
+  /\b(?:usd\s+credit\s+cap|spend\s+cap|outside\s+allowed\s+workspace\s+roots|read-only\s+mode|policy[_\s-]*denied)\b/i
+
+function getErrorToolCallsCount(err: unknown): number {
+  if (typeof err === "object" && err !== null) {
+    const count = (err as { readonly toolCallsCount?: unknown }).toolCallsCount
+    if (typeof count === "number" && Number.isFinite(count) && count > 0) {
+      return count
+    }
+  }
+  return 0
+}
+
+export function isFallbackEligibleTurnFailure(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) {
+    return typeof err === "string" && isFallbackEligibleTurnFailure({ message: err })
+  }
+  if (getErrorToolCallsCount(err) > 0) {
+    return false
+  }
+  const rec = err as Record<string, unknown>
+  const kind = typeof rec["kind"] === "string" ? rec["kind"] : ""
+  const code = typeof rec["code"] === "string" ? rec["code"] : ""
+  const retryable = rec["retryable"]
+  const msg = typeof rec["message"] === "string" ? rec["message"] : String(err)
+
+  if (kind === "Cancelled" || retryable === false) {
+    return false
+  }
+  if (code === "spend_cap_reached" || code === "policy_denied" || NON_FALLBACK_ERR_RE.test(msg)) {
+    return false
+  }
+  if (/\babort(?:ed)?\b/i.test(msg) && !/\btimeout\b/i.test(msg)) {
+    return false
+  }
+  if (
+    kind === "UsageLimitFailure" ||
+    kind === "SpawnFailed" ||
+    kind === "ProviderFailure" ||
+    code === "quota_exhausted" ||
+    code === "insufficient_credits" ||
+    code === "auth_required" ||
+    code === "unavailable" ||
+    code === "launch_failed"
+  ) {
+    return true
+  }
+  if (classifyProviderUsageLimit({ text: msg }) !== null) {
+    return true
+  }
+  if (FALLBACK_ELIGIBLE_HTTP_STATUS_RE.test(msg) || FALLBACK_ELIGIBLE_PROVIDER_ERR_RE.test(msg)) {
+    return true
+  }
+  return false
+}
 
 function createLocalPsionicAdapter(
   options: CreateSessionDelegationHostOptions,
@@ -145,6 +218,24 @@ function makeSessionDelegationHost(
   let hasConfirmedPaidInSession = false
   let advisorHint: string | undefined
   const externalSessionIds = new Map<string, string>()
+  const hostSessionTurnHistory = new Map<string, Array<PriorConversationHandoffTurn>>()
+
+  const withDispatchContext = <A, E>(
+    req: SessionDelegationDispatchRequest,
+    eff: Effect.Effect<A, E>
+  ): Effect.Effect<A, E> =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const prev = currentDispatchReq
+        currentDispatchReq = req
+        return prev
+      }),
+      () => eff,
+      (prev) =>
+        Effect.sync(() => {
+          currentDispatchReq = prev
+        })
+    )
 
   const antigravityController = createAntigravityHarnessController({
     runtime: {
@@ -351,7 +442,17 @@ function makeSessionDelegationHost(
           }
         }
 
-        const buildDispatchInput = (target = route.selected): SubagentHarnessDispatchInput => ({
+        const rememberedPriorTurns =
+          request.priorTurns ??
+          (request.resumeExternalSessionId
+            ? hostSessionTurnHistory.get(request.resumeExternalSessionId)
+            : undefined) ??
+          hostSessionTurnHistory.get(request.subagentId)
+
+        const buildDispatchInput = (
+          target: SubagentHarnessTarget = route.selected,
+          effectiveMaxSpendUsd: number | undefined = route.effectiveMaxSpendUsd
+        ): AcpExtendedDispatchInput => ({
           subagentId: request.subagentId,
           subagentType: request.subagentType,
           customProfile: request.customProfile,
@@ -367,92 +468,355 @@ function makeSessionDelegationHost(
           forkTurns: request.forkTurns,
           evidenceBriefing: request.evidenceBriefing,
           resumeExternalSessionId: request.resumeExternalSessionId,
-          maxSpendUsd: route.effectiveMaxSpendUsd,
+          fallbackHandoffContext: request.fallbackHandoffContext,
+          priorTurns: rememberedPriorTurns,
+          modifiedFiles: request.modifiedFiles,
+          maxSpendUsd: effectiveMaxSpendUsd,
           sidechainWriter: request.sidechainWriter
         })
 
-        currentDispatchReq = request
-        try {
-          const primaryAttempt = yield* Effect.result(
+        const failedHarnesses = new Map<string, string>()
+
+        const acquireNextFallbackHandle = (
+          failedHarnessId: string,
+          failureMessage: string,
+          previousNotice: string | undefined
+        ): Effect.Effect<
+          | {
+              readonly handle: SubagentHarnessSessionHandle
+              readonly fallbackNotice: string
+            }
+          | undefined
+        > =>
+          Effect.gen(function* () {
+            failedHarnesses.set(failedHarnessId.trim().toLowerCase(), failureMessage)
+
+            for (const fb of effectivePolicy.defaults.fallbackChain) {
+              const fbLower = fb.harness.trim().toLowerCase()
+              if (failedHarnesses.has(fbLower)) continue
+
+              const updatedAvailabilities = availabilities.map((a) => {
+                const reason = failedHarnesses.get(a.harness.trim().toLowerCase())
+                return reason !== undefined
+                  ? { ...a, ready: false, unavailableReason: reason }
+                  : a
+              })
+
+              const fbRoute = yield* resolveDelegationRoute(
+                {
+                  description: request.description,
+                  prompt: request.prompt,
+                  evidenceBriefing: request.evidenceBriefing,
+                  requestedHarness: fb.harness,
+                  requestedModel: fb.model,
+                  requestedEffort: fb.effort ?? request.requestedEffort,
+                  customProfile: request.customProfile
+                },
+                {
+                  policy: effectivePolicy,
+                  managedCeiling: snapshot.layers.managed,
+                  availabilities: updatedAvailabilities,
+                  sessionSpentUsd,
+                  hasConfirmedPaidInSession,
+                  permissionMode: request.permissionMode,
+                  onApprovalRequest: request.onApprovalRequest
+                }
+              )
+              if (!fbRoute.ok) {
+                failedHarnesses.set(fbLower, fbRoute.error)
+                continue
+              }
+              if (fbRoute.paidConfirmedNow) {
+                hasConfirmedPaidInSession = true
+              }
+
+              const fbAdapter = registry.get(fbRoute.selected.harness)
+              if (!fbAdapter) {
+                failedHarnesses.set(
+                  fbRoute.selected.harness.trim().toLowerCase(),
+                  `Harness '${fbRoute.selected.harness}' is not registered.`
+                )
+                continue
+              }
+
+              const fbAttempt = yield* Effect.result(
+                withDispatchContext(
+                  request,
+                  fbAdapter.createSession(
+                    buildDispatchInput(fbRoute.selected, fbRoute.effectiveMaxSpendUsd)
+                  )
+                )
+              )
+              if (fbAttempt._tag === "Success") {
+                const nextHandle = fbAttempt.success
+                const hopNotice = `${failedHarnessId} failed (${failureMessage}) -> fell back to ${nextHandle.resolvedHarness} (${nextHandle.resolvedModel})`
+                const combinedNotice = previousNotice
+                  ? `${previousNotice}; ${hopNotice}`
+                  : hopNotice
+                return {
+                  handle: nextHandle,
+                  fallbackNotice: combinedNotice
+                }
+              }
+              failedHarnesses.set(
+                fbRoute.selected.harness.trim().toLowerCase(),
+                fbAttempt.failure.message
+              )
+            }
+            return undefined
+          })
+
+        let initialHandle: SubagentHarnessSessionHandle | undefined
+        let initialFallbackNotice: string | undefined = route.fallbackNotice
+
+        const primaryAttempt = yield* Effect.result(
+          withDispatchContext(
+            request,
             selectedAdapter.createSession(buildDispatchInput(route.selected))
           )
-          if (primaryAttempt._tag === "Success") {
-            const handle = primaryAttempt.success
-            return {
-              ok: true as const,
-              session: handle.session,
-              harness: handle.resolvedHarness,
-              model: handle.resolvedModel,
-              effort: handle.resolvedEffort,
-              billingSource: handle.billingSource,
-              localEndpoint: handle.localEndpoint,
-              fallbackNotice: route.fallbackNotice,
-              quotaNotice: handle.quotaNotice,
-              getExternalSessionId: handle.getExternalSessionId,
-              getEstimatedUsd: handle.getEstimatedUsd,
-              release: handle.release
-            }
-          }
-
-          // Runtime fallback if primary harness failed at launch/quota time
+        )
+        if (primaryAttempt._tag === "Success") {
+          initialHandle = primaryAttempt.success
+        } else {
           const primaryErr = primaryAttempt.failure
-          for (const fb of snapshot.policy.defaults.fallbackChain) {
-            if (fb.harness.toLowerCase() === route.selected.harness.toLowerCase()) continue
-            const fbRoute = yield* resolveDelegationRoute(
-              {
-                description: request.description,
-                prompt: request.prompt,
-                evidenceBriefing: request.evidenceBriefing,
-                requestedHarness: fb.harness,
-                requestedModel: fb.model,
-                requestedEffort: fb.effort ?? request.requestedEffort,
-                customProfile: request.customProfile
-              },
-              {
-                policy: snapshot.policy,
-                managedCeiling: snapshot.layers.managed,
-                availabilities: availabilities.map((a) =>
-                  a.harness.toLowerCase() === route.selected.harness.toLowerCase()
-                    ? { ...a, ready: false, unavailableReason: primaryErr.message }
-                    : a
-                ),
-                sessionSpentUsd,
-                hasConfirmedPaidInSession,
-                permissionMode: request.permissionMode,
-                onApprovalRequest: request.onApprovalRequest
-              }
-            )
-            if (!fbRoute.ok) continue
-            const fbAdapter = registry.get(fbRoute.selected.harness)
-            if (!fbAdapter) continue
-            const fbAttempt = yield* Effect.result(
-              fbAdapter.createSession(buildDispatchInput(fbRoute.selected))
-            )
-            if (fbAttempt._tag === "Success") {
-              const handle = fbAttempt.success
-              return {
-                ok: true as const,
-                session: handle.session,
-                harness: handle.resolvedHarness,
-                model: handle.resolvedModel,
-                effort: handle.resolvedEffort,
-                billingSource: handle.billingSource,
-                localEndpoint: handle.localEndpoint,
-                fallbackNotice: `${route.selected.harness} failed (${primaryErr.message}) -> fell back to ${handle.resolvedHarness} (${handle.resolvedModel})`,
-                quotaNotice: handle.quotaNotice,
-                getExternalSessionId: handle.getExternalSessionId,
-                getEstimatedUsd: handle.getEstimatedUsd,
-                release: handle.release
-              }
+          const eagerFallback = yield* acquireNextFallbackHandle(
+            route.selected.harness,
+            primaryErr.message,
+            route.fallbackNotice
+          )
+          if (!eagerFallback) {
+            return {
+              ok: false as const,
+              error: `Harness '${route.selected.harness}' failed: ${primaryErr.message}`
             }
           }
+          initialHandle = eagerFallback.handle
+          initialFallbackNotice = eagerFallback.fallbackNotice
+        }
 
-          return {
-            ok: false as const,
-            error: `Harness '${route.selected.harness}' failed: ${primaryErr.message}`
+        let activeHandle: SubagentHarnessSessionHandle = initialHandle
+        let latestFallbackNotice: string | undefined = initialFallbackNotice
+        let completedTurns = 0
+
+        const readHandoffExt = (): AcpExtendedSessionHandle =>
+          activeHandle as SubagentHarnessSessionHandle & AcpExtendedSessionHandle
+
+        const recordHostTurn = (
+          userPrompt: string,
+          assistantText: string,
+          modifiedFiles: ReadonlyArray<string>
+        ): void => {
+          rememberAcpSessionTurn(hostSessionTurnHistory, request.subagentId, {
+            userPrompt,
+            assistantText,
+            modifiedFiles
+          })
+          const extSid = activeHandle.getExternalSessionId?.()
+          if (extSid) {
+            rememberAcpSessionTurn(hostSessionTurnHistory, extSid, {
+              userPrompt,
+              assistantText,
+              modifiedFiles
+            })
           }
-        } finally {
-          currentDispatchReq = undefined
+        }
+
+        const runFirstTurnWithFallback = (
+          candidateHandle: SubagentHarnessSessionHandle,
+          userPrompt: string,
+          turnOptions?: Parameters<DispatchedSubagentSession["streamTurn"]>[1]
+        ): Stream.Stream<ChatTurnEvent, { readonly message: string }> => {
+          let attemptToolCalls = 0
+          let attemptMutated = false
+          let emittedPartialChunks = false
+          const touchedFiles = new Set<string>()
+
+          return candidateHandle.session
+            .streamTurn(userPrompt, turnOptions)
+            .pipe(
+              Stream.tap((event) =>
+                Effect.sync(() => {
+                  if (event._tag === "Delta" || event._tag === "ReasoningDelta") {
+                    emittedPartialChunks = true
+                  } else if (
+                    event._tag === "ToolCallStart" ||
+                    event._tag === "ToolCallReady"
+                  ) {
+                    attemptToolCalls += 1
+                  } else if (event._tag === "ToolCallResult") {
+                    attemptToolCalls += 1
+                    if (event.mutated === true) {
+                      attemptMutated = true
+                    }
+                  } else if (event._tag === "Done") {
+                    completedTurns += 1
+                    recordHostTurn(userPrompt, event.text, [...touchedFiles])
+                  }
+                })
+              ),
+              Stream.catch((err) =>
+                Stream.unwrap(
+                  Effect.gen(function* () {
+                    const canFailover =
+                      completedTurns === 0 &&
+                      !turnOptions?.signal?.aborted &&
+                      attemptToolCalls === 0 &&
+                      !attemptMutated &&
+                      isFallbackEligibleTurnFailure(err)
+
+                    if (!canFailover) {
+                      return Stream.fail(err)
+                    }
+
+                    if (candidateHandle.release) {
+                      yield* candidateHandle.release().pipe(Effect.catchCause(() => Effect.void))
+                    }
+
+                    const next = yield* acquireNextFallbackHandle(
+                      candidateHandle.resolvedHarness,
+                      err.message,
+                      latestFallbackNotice
+                    )
+                    if (!next) {
+                      return Stream.fail(err)
+                    }
+
+                    activeHandle = next.handle
+                    latestFallbackNotice = next.fallbackNotice
+
+                    const transitionEvents: Array<ChatTurnEvent> = []
+                    if (emittedPartialChunks) {
+                      transitionEvents.push({
+                        _tag: "SystemOneNotice",
+                        component: "round_discard",
+                        summary: "",
+                        latencyMs: 0,
+                        fallback: true
+                      })
+                    }
+                    transitionEvents.push({
+                      _tag: "SystemOneNotice",
+                      component: next.handle.resolvedHarness,
+                      summary: next.fallbackNotice,
+                      latencyMs: 0,
+                      fallback: true
+                    })
+
+                    return Stream.concat(
+                      Stream.fromIterable(transitionEvents),
+                      runFirstTurnWithFallback(next.handle, userPrompt, turnOptions)
+                    )
+                  })
+                )
+              )
+            )
+        }
+
+        const wrappedSession: DispatchedSubagentSession = {
+          streamTurn: (userPrompt, turnOptions) => {
+            if (completedTurns > 0) {
+              return activeHandle.session.streamTurn(userPrompt, turnOptions).pipe(
+                Stream.tap((event) =>
+                  Effect.sync(() => {
+                    if (event._tag === "Done") {
+                      completedTurns += 1
+                      recordHostTurn(userPrompt, event.text, [])
+                    }
+                  })
+                )
+              )
+            }
+            return runFirstTurnWithFallback(activeHandle, userPrompt, turnOptions)
+          },
+
+          runTurn: (userPrompt, turnOptions) =>
+            Effect.gen(function* () {
+              let finalText = ""
+              let finalReasoning = ""
+              let finishReason: string | undefined
+              let toolCallsCount = 0
+
+              yield* wrappedSession.streamTurn(userPrompt, turnOptions).pipe(
+                Stream.runForEach((event) =>
+                  Effect.sync(() => {
+                    if (event._tag === "Delta") {
+                      finalText += event.text
+                    } else if (event._tag === "ReasoningDelta") {
+                      finalReasoning += event.text
+                    } else if (
+                      event._tag === "SystemOneNotice" &&
+                      event.component === "round_discard"
+                    ) {
+                      finalText = ""
+                      finalReasoning = ""
+                    } else if (event._tag === "ToolCallStart") {
+                      toolCallsCount += 1
+                    } else if (event._tag === "Done") {
+                      finalText = event.text
+                      finalReasoning = event.reasoning
+                      finishReason = event.finishReason
+                    }
+                  })
+                )
+              )
+
+              return {
+                text: finalText,
+                reasoning: finalReasoning,
+                ...(finishReason !== undefined ? { finishReason } : {}),
+                toolCallsCount,
+                harness: activeHandle.resolvedHarness,
+                model: activeHandle.resolvedModel,
+                ...(latestFallbackNotice ? { fallbackNotice: latestFallbackNotice } : {}),
+                resumedViaHandoffFallback: Boolean(
+                  readHandoffExt().getResumedViaHandoffFallback?.()
+                )
+              }
+            })
+        }
+
+        // Preserve duck-typed methods on underlying `ChatSession` child handles
+        // (`getContainerBinding`, `getSystemPrompt`, `getTools`, `getToolSurfaceMode`, etc.)
+        // while intercepting `streamTurn` and `runTurn` for Turn 1 lazy `fallbackChain` failover.
+        const proxiedSession: DispatchedSubagentSession = new Proxy(wrappedSession, {
+          get(target, prop, receiver) {
+            if (prop === "streamTurn" || prop === "runTurn") {
+              return Reflect.get(target, prop, receiver)
+            }
+            const inner = activeHandle.session as unknown as Record<PropertyKey, unknown>
+            const val = Reflect.get(inner, prop, inner)
+            return typeof val === "function"
+              ? (val as (...args: ReadonlyArray<unknown>) => unknown).bind(inner)
+              : val
+          },
+          has(target, prop) {
+            return (
+              Reflect.has(target, prop) ||
+              Reflect.has(activeHandle.session as object, prop)
+            )
+          }
+        })
+
+        return {
+          ok: true as const,
+          session: proxiedSession,
+          harness: activeHandle.resolvedHarness,
+          model: activeHandle.resolvedModel,
+          effort: activeHandle.resolvedEffort,
+          billingSource: activeHandle.billingSource,
+          localEndpoint: activeHandle.localEndpoint,
+          fallbackNotice: latestFallbackNotice,
+          quotaNotice: activeHandle.quotaNotice,
+          resumedViaHandoffFallback: Boolean(readHandoffExt().getResumedViaHandoffFallback?.()),
+          getExternalSessionId: () => activeHandle.getExternalSessionId?.(),
+          getEstimatedUsd: () => activeHandle.getEstimatedUsd?.() ?? 0,
+          getFallbackNotice: () => latestFallbackNotice,
+          getResolvedHarness: () => activeHandle.resolvedHarness,
+          getResolvedModel: () => activeHandle.resolvedModel,
+          getResumedViaHandoffFallback: () =>
+            Boolean(readHandoffExt().getResumedViaHandoffFallback?.()),
+          getHandoffFallbackWarning: () => readHandoffExt().getHandoffFallbackWarning?.(),
+          release: () => (activeHandle.release ? activeHandle.release() : Effect.void)
         }
       }),
     executeSlashCommand: (rawArgs) =>

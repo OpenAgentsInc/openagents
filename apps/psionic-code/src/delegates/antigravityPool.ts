@@ -6,10 +6,13 @@
  * with idle TTL reaping and guaranteed `Scope.close` teardown so zero orphan subprocesses
  * survive normal exit, abort, or error.
  */
+import fs from "node:fs"
+import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
 import {
+  AcpProtocolError,
   makeAcpClient,
   type AcpClient,
   type AcpClientRequestHandlers,
@@ -21,6 +24,14 @@ import { computeAcpLaunchFingerprint } from "@openagentsinc/shared/antigravity-a
 
 export const DEFAULT_ACP_POOL_IDLE_TTL_MS = 5 * 60 * 1000
 export const DEFAULT_ACP_CONTROL_TIMEOUT_MS = 15_000
+export const DEFAULT_ACP_SLOT_COOLDOWN_MS = 15 * 60 * 1000
+
+export interface AcpExecutableIdentity {
+  readonly path: string
+  readonly ino: number
+  readonly size: number
+  readonly mtimeMs: number
+}
 
 export interface AcpPoolLaunchSpec {
   readonly command: string
@@ -29,6 +40,8 @@ export interface AcpPoolLaunchSpec {
   readonly env: Readonly<Record<string, string | undefined>>
   readonly authMode?: string | undefined
   readonly profileMode?: string | undefined
+  readonly accountSlot?: string | undefined
+  readonly accountSlots?: ReadonlyArray<string> | undefined
   readonly clientName?: string | undefined
   readonly clientVersion?: string | undefined
   readonly defaultTimeoutMs?: number | undefined
@@ -37,9 +50,13 @@ export interface AcpPoolLaunchSpec {
 
 interface PooledAcpEntry {
   readonly fingerprint: string
+  readonly command: string
+  readonly accountSlot?: string | undefined
+  readonly executableIdentity: AcpExecutableIdentity | null
   readonly scope: Scope.Closeable
   readonly client: AcpClient
   readonly initResult: AcpInitializeResult
+  activeHandlers: AcpClientRequestHandlers | undefined
   inUse: boolean
   lastUsedAtMs: number
   closed: boolean
@@ -49,31 +66,284 @@ export interface AcquiredAcpLease {
   readonly client: AcpClient
   readonly initResult: AcpInitializeResult
   readonly fingerprint: string
+  readonly accountSlot?: string | undefined
+  readonly executableIdentity: AcpExecutableIdentity | null
   /** Return healthy client to the warm pool for reuse. */
   readonly release: () => Effect.Effect<void>
   /** Destroy client & terminate subprocess immediately (used on error/abort). */
   readonly invalidate: () => Effect.Effect<void>
+  /** Mark this lease's account slot / fingerprint on quota cooldown and evict warm workers. */
+  readonly markCooldown: (resetsAtMs: number | null) => Effect.Effect<void>
+}
+
+export function resolveAcpExecutablePath(
+  command: string,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): string | null {
+  const trimmed = command.trim()
+  if (trimmed.length === 0) return null
+  if (path.isAbsolute(trimmed) || trimmed.includes(path.sep)) {
+    try {
+      const stat = fs.statSync(trimmed)
+      return stat.isFile() ? path.resolve(trimmed) : null
+    } catch {
+      return null
+    }
+  }
+  const pathVar = env["PATH"] ?? process.env["PATH"] ?? ""
+  for (const dir of pathVar.split(path.delimiter)) {
+    if (!dir) continue
+    const candidate = path.join(dir, trimmed)
+    try {
+      const stat = fs.statSync(candidate)
+      if (stat.isFile()) {
+        fs.accessSync(candidate, fs.constants.X_OK)
+        return path.resolve(candidate)
+      }
+    } catch {
+      // continue searching PATH
+    }
+  }
+  return null
+}
+
+export function probeAcpExecutableIdentity(
+  command: string,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): AcpExecutableIdentity | null {
+  const resolved = resolveAcpExecutablePath(command, env)
+  if (!resolved) return null
+  try {
+    const stat = fs.statSync(resolved)
+    if (!stat.isFile()) return null
+    return {
+      path: resolved,
+      ino: stat.ino,
+      size: stat.size,
+      mtimeMs: stat.mtimeMs
+    }
+  } catch {
+    return null
+  }
+}
+
+export function hasAcpExecutableIdentityChanged(
+  previous: AcpExecutableIdentity | null,
+  current: AcpExecutableIdentity | null
+): boolean {
+  if (previous === null) return current !== null
+  if (current === null) return true
+  return (
+    previous.path !== current.path ||
+    previous.ino !== current.ino ||
+    previous.size !== current.size ||
+    previous.mtimeMs !== current.mtimeMs
+  )
+}
+
+function buildDelegatingClientHandlers(
+  getActive: () => AcpClientRequestHandlers | undefined
+): AcpClientRequestHandlers {
+  return {
+    requestPermission: (params, ctx) => {
+      const handler = getActive()?.requestPermission
+      if (!handler) {
+        return Effect.succeed({ outcome: { outcome: "cancelled" } })
+      }
+      return handler(params, ctx)
+    },
+    elicitationCreate: (params, ctx) => {
+      const handler = getActive()?.elicitationCreate
+      if (!handler) {
+        return Effect.succeed({ action: "decline" })
+      }
+      return handler(params, ctx)
+    },
+    mcpMessage: (params, ctx) => {
+      const handler = getActive()?.mcpMessage
+      if (!handler) {
+        return Effect.fail(
+          new AcpProtocolError({
+            code: -32601,
+            errorMessage: "Method not supported: mcp/message"
+          })
+        )
+      }
+      return handler(params, ctx)
+    },
+    fsReadTextFile: (params, ctx) => {
+      const handler = getActive()?.fsReadTextFile
+      if (!handler) {
+        return Effect.fail(
+          new AcpProtocolError({
+            code: -32601,
+            errorMessage: "Method not supported: fs/read_text_file"
+          })
+        )
+      }
+      return handler(params, ctx)
+    },
+    fsWriteTextFile: (params, ctx) => {
+      const handler = getActive()?.fsWriteTextFile
+      if (!handler) {
+        return Effect.fail(
+          new AcpProtocolError({
+            code: -32601,
+            errorMessage: "Method not supported: fs/write_text_file"
+          })
+        )
+      }
+      return handler(params, ctx)
+    },
+    terminalCreate: (params, ctx) => {
+      const handler = getActive()?.terminalCreate
+      if (!handler) {
+        return Effect.fail(
+          new AcpProtocolError({
+            code: -32601,
+            errorMessage: "Method not supported: terminal/create"
+          })
+        )
+      }
+      return handler(params, ctx)
+    },
+    terminalOutput: (params, ctx) => {
+      const handler = getActive()?.terminalOutput
+      if (!handler) {
+        return Effect.fail(
+          new AcpProtocolError({
+            code: -32601,
+            errorMessage: "Method not supported: terminal/output"
+          })
+        )
+      }
+      return handler(params, ctx)
+    },
+    terminalRelease: (params, ctx) => {
+      const handler = getActive()?.terminalRelease
+      if (!handler) {
+        return Effect.fail(
+          new AcpProtocolError({
+            code: -32601,
+            errorMessage: "Method not supported: terminal/release"
+          })
+        )
+      }
+      return handler(params, ctx)
+    },
+    terminalWaitForExit: (params, ctx) => {
+      const handler = getActive()?.terminalWaitForExit
+      if (!handler) {
+        return Effect.fail(
+          new AcpProtocolError({
+            code: -32601,
+            errorMessage: "Method not supported: terminal/wait_for_exit"
+          })
+        )
+      }
+      return handler(params, ctx)
+    },
+    terminalKill: (params, ctx) => {
+      const handler = getActive()?.terminalKill
+      if (!handler) {
+        return Effect.fail(
+          new AcpProtocolError({
+            code: -32601,
+            errorMessage: "Method not supported: terminal/kill"
+          })
+        )
+      }
+      return handler(params, ctx)
+    },
+    fallback: (method, params, ctx) => {
+      const active = getActive()
+      const customHandler = active?.custom?.[method]
+      if (customHandler) {
+        return customHandler(params, ctx)
+      }
+      if (active?.fallback) {
+        return active.fallback(method, params, ctx)
+      }
+      return Effect.fail(
+        new AcpProtocolError({
+          code: -32601,
+          errorMessage: `Method not found: ${method}`
+        })
+      )
+    }
+  }
 }
 
 export class AcpWarmProcessPool {
   private readonly entries: Array<PooledAcpEntry> = []
+  private readonly slotCooldowns = new Map<string, number>()
   private readonly idleTtlMs: number
   private readonly maxEntries: number
+  private readonly nowMs: () => number
 
-  constructor(options: { readonly idleTtlMs?: number; readonly maxEntries?: number } = {}) {
+  constructor(
+    options: {
+      readonly idleTtlMs?: number | undefined
+      readonly maxEntries?: number | undefined
+      readonly nowMs?: (() => number) | undefined
+    } = {}
+  ) {
     this.idleTtlMs = Math.max(1_000, options.idleTtlMs ?? DEFAULT_ACP_POOL_IDLE_TTL_MS)
     this.maxEntries = Math.max(1, options.maxEntries ?? 4)
+    this.nowMs = options.nowMs ?? (() => Date.now())
   }
 
   private closeEntry(entry: PooledAcpEntry): Effect.Effect<void> {
     if (entry.closed) return Effect.void
     entry.closed = true
+    entry.activeHandlers = undefined
     const idx = this.entries.indexOf(entry)
     if (idx >= 0) this.entries.splice(idx, 1)
     return Scope.close(entry.scope, Exit.void).pipe(Effect.catchDefect(() => Effect.void))
   }
 
-  reapIdle(nowMs: number = Date.now()): Effect.Effect<number> {
+  private pruneExpiredCooldowns(now: number): void {
+    for (const [key, untilMs] of this.slotCooldowns.entries()) {
+      if (untilMs <= now) {
+        this.slotCooldowns.delete(key)
+      }
+    }
+  }
+
+  isSlotInCooldown(slotOrFingerprint: string, now: number = this.nowMs()): boolean {
+    this.pruneExpiredCooldowns(now)
+    const until = this.slotCooldowns.get(slotOrFingerprint)
+    return until !== undefined && now < until
+  }
+
+  getSlotCooldownUntilMs(slotOrFingerprint: string, now: number = this.nowMs()): number | null {
+    this.pruneExpiredCooldowns(now)
+    return this.slotCooldowns.get(slotOrFingerprint) ?? null
+  }
+
+  markQuotaCooldown(
+    slotOrFingerprint: string,
+    resetsAtMs: number | null,
+    fallbackDurationMs: number = DEFAULT_ACP_SLOT_COOLDOWN_MS
+  ): Effect.Effect<void> {
+    const now = this.nowMs()
+    const untilMs =
+      resetsAtMs !== null && Number.isFinite(resetsAtMs) && resetsAtMs > now
+        ? resetsAtMs
+        : now + Math.max(1_000, fallbackDurationMs)
+    this.slotCooldowns.set(slotOrFingerprint, untilMs)
+    const matching = this.entries.filter(
+      (e) =>
+        !e.closed &&
+        (e.accountSlot === slotOrFingerprint || e.fingerprint === slotOrFingerprint)
+    )
+    return Effect.forEach(matching, (entry) => this.closeEntry(entry), {
+      concurrency: "unbounded"
+    }).pipe(Effect.asVoid)
+  }
+
+  reapIdle(nowMs: number = this.nowMs()): Effect.Effect<number> {
+    this.pruneExpiredCooldowns(nowMs)
     const expired = this.entries.filter(
       (e) => !e.inUse && !e.closed && nowMs - e.lastUsedAtMs >= this.idleTtlMs
     )
@@ -82,38 +352,93 @@ export class AcpWarmProcessPool {
     }).pipe(Effect.as(expired.length))
   }
 
+  private resolveTargetSlotAndEnv(
+    spec: AcpPoolLaunchSpec,
+    now: number
+  ): {
+    readonly selectedSlot: string | undefined
+    readonly effectiveEnv: Readonly<Record<string, string | undefined>>
+  } {
+    this.pruneExpiredCooldowns(now)
+    const explicitSlots = (spec.accountSlots ?? [])
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0)
+
+    if (explicitSlots.length > 0) {
+      const healthySlot = explicitSlots.find((slot) => !this.isSlotInCooldown(slot, now))
+      const chosenSlot = healthySlot ?? explicitSlots[0]!
+      return {
+        selectedSlot: chosenSlot,
+        effectiveEnv: {
+          ...spec.env,
+          AGY_ACCOUNT: chosenSlot
+        }
+      }
+    }
+
+    const singleSlot = spec.accountSlot?.trim() || spec.env["AGY_ACCOUNT"]?.trim() || undefined
+    return {
+      selectedSlot: singleSlot,
+      effectiveEnv: singleSlot ? { ...spec.env, AGY_ACCOUNT: singleSlot } : spec.env
+    }
+  }
+
   acquire(spec: AcpPoolLaunchSpec): Effect.Effect<AcquiredAcpLease, AcpError> {
     const self = this
     return Effect.gen(function* () {
-      yield* self.reapIdle()
+      const now = self.nowMs()
+      yield* self.reapIdle(now)
+
+      const { selectedSlot, effectiveEnv } = self.resolveTargetSlotAndEnv(spec, now)
+      const currentIdentity = probeAcpExecutableIdentity(spec.command, effectiveEnv)
+
+      // Evict any warm idle worker for this command whose on-disk executable `(ino, mtimeMs, size)` changed.
+      const staleBinaryEntries = self.entries.filter(
+        (e) =>
+          !e.inUse &&
+          !e.closed &&
+          e.command === spec.command &&
+          hasAcpExecutableIdentityChanged(e.executableIdentity, currentIdentity)
+      )
+      if (staleBinaryEntries.length > 0) {
+        yield* Effect.forEach(staleBinaryEntries, (entry) => self.closeEntry(entry), {
+          concurrency: "unbounded"
+        })
+      }
 
       const fingerprint = computeAcpLaunchFingerprint({
         command: spec.command,
         args: spec.args,
         cwd: spec.cwd,
-        env: spec.env
+        env: effectiveEnv
       })
 
-      // Reuse warm idle entry ONLY when no custom per-turn clientHandlers override is required,
-      // OR always spawn fresh when caller supplies turn-specific clientHandlers (approvals/fs confinement).
-      if (!spec.clientHandlers) {
-        const reusable = self.entries.find(
-          (e) => e.fingerprint === fingerprint && !e.inUse && !e.closed
-        )
-        if (reusable) {
-          reusable.inUse = true
-          reusable.lastUsedAtMs = Date.now()
-          return {
-            client: reusable.client,
-            initResult: reusable.initResult,
-            fingerprint,
-            release: () =>
-              Effect.sync(() => {
-                reusable.inUse = false
-                reusable.lastUsedAtMs = Date.now()
-              }),
-            invalidate: () => self.closeEntry(reusable)
-          }
+      const cooldownKey = selectedSlot ?? fingerprint
+      const reusable = self.entries.find(
+        (e) =>
+          e.fingerprint === fingerprint &&
+          !e.inUse &&
+          !e.closed &&
+          !self.isSlotInCooldown(cooldownKey, now)
+      )
+      if (reusable) {
+        reusable.activeHandlers = spec.clientHandlers
+        reusable.inUse = true
+        reusable.lastUsedAtMs = now
+        return {
+          client: reusable.client,
+          initResult: reusable.initResult,
+          fingerprint,
+          accountSlot: reusable.accountSlot,
+          executableIdentity: reusable.executableIdentity,
+          release: () =>
+            Effect.sync(() => {
+              reusable.activeHandlers = undefined
+              reusable.inUse = false
+              reusable.lastUsedAtMs = self.nowMs()
+            }),
+          invalidate: () => self.closeEntry(reusable),
+          markCooldown: (resetsAtMs) => self.markQuotaCooldown(cooldownKey, resetsAtMs)
         }
       }
 
@@ -128,18 +453,30 @@ export class AcpWarmProcessPool {
       }
 
       const scope = Scope.makeUnsafe()
+      let entryRef: PooledAcpEntry | undefined
+      const delegatingHandlers = buildDelegatingClientHandlers(() => entryRef?.activeHandlers)
+
       const setup = Effect.gen(function* () {
         const transport = yield* makeAcpStdioTransport({
           command: spec.command,
           args: spec.args,
           cwd: spec.cwd,
-          env: spec.env,
+          env: effectiveEnv,
           exactEnv: true,
           ignoreNonJsonLines: true
         })
         const client = yield* makeAcpClient(transport, {
           defaultTimeoutMs: spec.defaultTimeoutMs ?? DEFAULT_ACP_CONTROL_TIMEOUT_MS,
-          clientHandlers: spec.clientHandlers
+          clientHandlers: delegatingHandlers,
+          onTransportClosed: () =>
+            Effect.sync(() => {
+              if (entryRef && !entryRef.closed) {
+                entryRef.closed = true
+                entryRef.activeHandlers = undefined
+                const idx = self.entries.indexOf(entryRef)
+                if (idx >= 0) self.entries.splice(idx, 1)
+              }
+            })
         })
         const initResult = yield* client.initialize({
           clientInfo: {
@@ -164,27 +501,34 @@ export class AcpWarmProcessPool {
       const { client, initResult } = yield* setup
       const entry: PooledAcpEntry = {
         fingerprint,
+        command: spec.command,
+        accountSlot: selectedSlot,
+        executableIdentity: currentIdentity,
         scope,
         client,
         initResult,
+        activeHandlers: spec.clientHandlers,
         inUse: true,
-        lastUsedAtMs: Date.now(),
+        lastUsedAtMs: self.nowMs(),
         closed: false
       }
+      entryRef = entry
       self.entries.push(entry)
 
       return {
         client,
         initResult,
         fingerprint,
+        accountSlot: selectedSlot,
+        executableIdentity: currentIdentity,
         release: () =>
-          spec.clientHandlers
-            ? self.closeEntry(entry)
-            : Effect.sync(() => {
-                entry.inUse = false
-                entry.lastUsedAtMs = Date.now()
-              }),
-        invalidate: () => self.closeEntry(entry)
+          Effect.sync(() => {
+            entry.activeHandlers = undefined
+            entry.inUse = false
+            entry.lastUsedAtMs = self.nowMs()
+          }),
+        invalidate: () => self.closeEntry(entry),
+        markCooldown: (resetsAtMs) => self.markQuotaCooldown(cooldownKey, resetsAtMs)
       }
     })
   }
