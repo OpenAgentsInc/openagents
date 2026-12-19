@@ -4,9 +4,11 @@
  * rules, depth-bounded `@include` expansion, dynamic mid-turn nested instruction &
  * `gotchas.md` injection, and `@path` prompt file-mention expansion (#14769).
  */
+import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { scrubSubprocessEnv } from "../runtime/secretScrub.ts"
 import {
   matchesWorkspaceGlob,
   normalizeFrontmatterStringList,
@@ -54,7 +56,68 @@ export interface DiscoverWorkspaceInstructionsOptions {
   readonly largeFileAdvisoryChars?: number | undefined
   readonly maxIncludeDepth?: number | undefined
   readonly platform?: NodeJS.Platform | undefined
+  /** Optional hardened pre-trust `git` runner override (primarily for tests). */
+  readonly execGit?: PreTrustGitExecFn | undefined
+  /** When true, falls back to hardened `git rev-parse --show-toplevel` if `.git` walk misses. */
+  readonly probeGitToplevelFallback?: boolean | undefined
 }
+
+export type PreTrustGitExecFn = (
+  args: ReadonlyArray<string>,
+  options: {
+    readonly cwd: string
+    readonly timeoutMs: number
+    readonly env: Readonly<Record<string, string | undefined>>
+  }
+) => string
+
+export interface PreTrustGitProbeOptions {
+  readonly timeoutMs?: number | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly execGit?: PreTrustGitExecFn | undefined
+}
+
+export interface PreTrustGitProbeResult {
+  readonly ok: boolean
+  readonly stdout: string
+  readonly args: ReadonlyArray<string>
+  readonly error?: string | undefined
+}
+
+export interface SafeGitHeadSnapshot {
+  readonly isGitRepo: boolean
+  readonly gitDir?: string | undefined
+  readonly commonDir?: string | undefined
+  readonly headBranch?: string | undefined
+  readonly headSha?: string | undefined
+}
+
+export interface WorkspacePreTrustGitMetadata {
+  readonly isGitRepo: boolean
+  readonly repoRoot: string
+  readonly headBranch?: string | undefined
+  readonly headSha?: string | undefined
+  readonly recentCommits: ReadonlyArray<string>
+}
+
+/**
+ * Mandatory pre-trust `git` flags neutralizing `.git/config` `core.fsmonitor`,
+ * `core.hooksPath`, `protocol.file`, `gpg.program` / `log.showSignature`, `diff.external`,
+ * and index-refresh lock/filter side effects in untrusted repositories (#14906).
+ */
+export const PRE_TRUST_GIT_GLOBAL_FLAGS = [
+  "--no-optional-locks",
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "core.hooksPath=/dev/null",
+  "-c",
+  "protocol.file.allow=never",
+  "-c",
+  "log.showSignature=false",
+  "-c",
+  "diff.external="
+] as const
 
 export interface ExpandInstructionIncludesOptions {
   readonly allowedRoot: string
@@ -106,17 +169,310 @@ export function resolveUserGlobalInstructionsPath(homeDir: string = os.homedir()
   return path.join(path.resolve(homeDir), ".openagents", "instructions.md")
 }
 
-function findRepoRoot(startDir: string): string {
+const SIGNATURE_SENSITIVE_GIT_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  "log",
+  "show",
+  "shortlog",
+  "whatchanged",
+  "diff-tree"
+])
+
+const DIFF_FILTER_SENSITIVE_GIT_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  "diff",
+  "show",
+  "diff-tree"
+])
+
+/**
+ * Build hardened pre-trust `git` CLI arguments guaranteeing `-c core.fsmonitor=false`,
+ * `-c core.hooksPath=/dev/null`, `-c protocol.file.allow=never`, `--no-optional-locks`,
+ * and `--no-show-signature` (plus `--no-ext-diff --no-textconv` on diff-bearing commands).
+ */
+export function buildPreTrustGitArgs(
+  subcommandArgs: ReadonlyArray<string>,
+  cwd?: string
+): ReadonlyArray<string> {
+  const args: Array<string> = []
+  if (cwd !== undefined && cwd.trim().length > 0) {
+    args.push("-C", path.resolve(cwd))
+  }
+  args.push(...PRE_TRUST_GIT_GLOBAL_FLAGS)
+
+  if (subcommandArgs.length === 0) {
+    return args
+  }
+
+  const sub = subcommandArgs[0]!.trim()
+  const rest = subcommandArgs.slice(1)
+  args.push(sub)
+
+  if (
+    SIGNATURE_SENSITIVE_GIT_SUBCOMMANDS.has(sub) &&
+    !rest.includes("--no-show-signature") &&
+    !rest.includes("--show-signature")
+  ) {
+    args.push("--no-show-signature")
+  }
+
+  const hasPatchFlag = rest.includes("-p") || rest.includes("--patch")
+  if (
+    DIFF_FILTER_SENSITIVE_GIT_SUBCOMMANDS.has(sub) ||
+    (sub === "log" && hasPatchFlag)
+  ) {
+    if (!rest.includes("--no-ext-diff")) args.push("--no-ext-diff")
+    if (!rest.includes("--no-textconv")) args.push("--no-textconv")
+  }
+
+  if (sub === "status" && !rest.includes("--no-renames")) {
+    args.push("--no-renames")
+  }
+
+  args.push(...rest)
+  return args
+}
+
+const MAX_SAFE_GIT_CONTROL_FILE_BYTES = 8_192
+
+function readSmallUtf8FileBounded(filePath: string, maxBytes = MAX_SAFE_GIT_CONTROL_FILE_BYTES): string | undefined {
+  try {
+    const stat = fs.statSync(filePath)
+    if (!stat.isFile() || stat.size > maxBytes) return undefined
+    const buf = fs.readFileSync(filePath)
+    if (buf.includes(0)) return undefined
+    return buf.toString("utf8")
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Resolve `.git/HEAD` (including linked worktree `gitdir:` `.git` files and `packed-refs`)
+ * purely via bounded `fs` reads without spawning any `git` subprocess.
+ */
+export function readGitHeadSafelyWithoutSubprocess(repoRoot: string): SafeGitHeadSnapshot {
+  const resolvedRoot = path.resolve(repoRoot)
+  const dotGitPath = path.join(resolvedRoot, ".git")
+  let stat: fs.Stats
+  try {
+    stat = fs.lstatSync(dotGitPath)
+  } catch {
+    return { isGitRepo: false }
+  }
+
+  let gitDir: string | undefined
+  if (stat.isDirectory()) {
+    gitDir = dotGitPath
+  } else if (stat.isFile()) {
+    const rawGitfile = readSmallUtf8FileBounded(dotGitPath, 1_024)
+    const match = rawGitfile ? /^gitdir:\s*(.+)\s*$/m.exec(rawGitfile) : null
+    if (match?.[1]) {
+      const target = match[1].trim()
+      gitDir = path.isAbsolute(target) ? path.resolve(target) : path.resolve(resolvedRoot, target)
+    }
+  }
+
+  if (!gitDir || !fs.existsSync(gitDir)) {
+    return { isGitRepo: false }
+  }
+
+  let commonDir = gitDir
+  const commonDirRaw = readSmallUtf8FileBounded(path.join(gitDir, "commondir"), 1_024)
+  if (commonDirRaw) {
+    const trimmedCommon = commonDirRaw.trim()
+    if (trimmedCommon.length > 0) {
+      commonDir = path.isAbsolute(trimmedCommon)
+        ? path.resolve(trimmedCommon)
+        : path.resolve(gitDir, trimmedCommon)
+    }
+  }
+
+  const headRaw = readSmallUtf8FileBounded(path.join(gitDir, "HEAD"), 1_024)?.trim()
+  if (!headRaw) {
+    return { isGitRepo: true, gitDir, commonDir }
+  }
+
+  const refMatch = /^ref:\s*(refs\/[^\s\r\n]+)$/.exec(headRaw)
+  if (!refMatch) {
+    const detachedSha = /^[0-9a-fA-F]{40,64}$/.test(headRaw) ? headRaw.toLowerCase() : undefined
+    return {
+      isGitRepo: true,
+      gitDir,
+      commonDir,
+      ...(detachedSha ? { headSha: detachedSha } : {})
+    }
+  }
+
+  const fullRef = refMatch[1]!
+  const headBranch = fullRef.startsWith("refs/heads/")
+    ? fullRef.slice("refs/heads/".length)
+    : fullRef
+
+  let headSha: string | undefined
+  for (const base of [gitDir, commonDir]) {
+    const looseRef = readSmallUtf8FileBounded(path.join(base, fullRef), 256)?.trim()
+    if (looseRef && /^[0-9a-fA-F]{40,64}$/.test(looseRef)) {
+      headSha = looseRef.toLowerCase()
+      break
+    }
+  }
+
+  if (!headSha) {
+    const packedRefs = readSmallUtf8FileBounded(path.join(commonDir, "packed-refs"), 262_144)
+    if (packedRefs) {
+      for (const line of packedRefs.split(/\r?\n/)) {
+        if (line.length === 0 || line.startsWith("#") || line.startsWith("^")) continue
+        const spaceIdx = line.indexOf(" ")
+        if (spaceIdx <= 0) continue
+        const sha = line.slice(0, spaceIdx).trim()
+        const refName = line.slice(spaceIdx + 1).trim()
+        if (refName === fullRef && /^[0-9a-fA-F]{40,64}$/.test(sha)) {
+          headSha = sha.toLowerCase()
+          break
+        }
+      }
+    }
+  }
+
+  return {
+    isGitRepo: true,
+    gitDir,
+    commonDir,
+    headBranch,
+    ...(headSha ? { headSha } : {})
+  }
+}
+
+/**
+ * Execute a read-only `git` metadata probe with mandatory pre-trust config hardening
+ * (`--no-optional-locks`, `-c core.fsmonitor=false`, `-c core.hooksPath=/dev/null`,
+ * `-c protocol.file.allow=never`, `--no-show-signature`) and scrubbed child environment.
+ */
+export function runPreTrustGitProbe(
+  cwd: string,
+  subcommandArgs: ReadonlyArray<string>,
+  options: PreTrustGitProbeOptions = {}
+): PreTrustGitProbeResult {
+  const resolvedCwd = path.resolve(cwd)
+  const timeoutMs = Math.max(250, Math.min(15_000, Math.floor(options.timeoutMs ?? 2_500)))
+  const args = buildPreTrustGitArgs(subcommandArgs, resolvedCwd)
+  const scrubbedEnv: Record<string, string | undefined> = {
+    ...scrubSubprocessEnv(options.env ?? process.env),
+    GIT_OPTIONAL_LOCKS: "0",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_ATTR_NOSYSTEM: "1"
+  }
+
+  const runner: PreTrustGitExecFn =
+    options.execGit ??
+    ((gitArgs, runOpts) =>
+      execFileSync("git", [...gitArgs], {
+        cwd: runOpts.cwd,
+        encoding: "utf8",
+        timeout: runOpts.timeoutMs,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: runOpts.env as NodeJS.ProcessEnv
+      }))
+
+  try {
+    const stdout = runner(args, { cwd: resolvedCwd, timeoutMs, env: scrubbedEnv })
+    return {
+      ok: true,
+      stdout,
+      args
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      stdout: "",
+      args,
+      error: err instanceof Error ? err.message : String(err)
+    }
+  }
+}
+
+function findRepoRoot(
+  startDir: string,
+  options?: {
+    readonly execGit?: PreTrustGitExecFn | undefined
+    readonly probeGitToplevelFallback?: boolean | undefined
+  }
+): string {
   let current = path.resolve(startDir)
   for (let depth = 0; depth < 16; depth += 1) {
     if (fs.existsSync(path.join(current, ".git"))) {
+      if (options?.execGit) {
+        const probe = runPreTrustGitProbe(current, ["rev-parse", "--show-toplevel"], {
+          execGit: options.execGit
+        })
+        if (probe.ok && probe.stdout.trim().length > 0) {
+          return path.resolve(probe.stdout.trim())
+        }
+      }
       return current
     }
     const parent = path.dirname(current)
     if (parent === current) break
     current = parent
   }
+
+  if (options?.probeGitToplevelFallback || options?.execGit) {
+    const probe = runPreTrustGitProbe(startDir, ["rev-parse", "--show-toplevel"], {
+      execGit: options.execGit
+    })
+    if (probe.ok && probe.stdout.trim().length > 0) {
+      return path.resolve(probe.stdout.trim())
+    }
+  }
+
   return path.resolve(startDir)
+}
+
+/**
+ * Discover repository root, HEAD branch/SHA (via zero-subprocess `.git/HEAD` read), and
+ * recent commit summaries (via pre-trust hardened `git log --no-show-signature`) safely
+ * inside untrusted directories before workspace trust is granted.
+ */
+export function probeWorkspaceGitMetadataPreTrust(
+  cwd: string,
+  options: PreTrustGitProbeOptions & { readonly maxRecentCommits?: number | undefined } = {}
+): WorkspacePreTrustGitMetadata {
+  const resolvedCwd = path.resolve(cwd)
+  const repoRoot = findRepoRoot(resolvedCwd, {
+    execGit: options.execGit,
+    probeGitToplevelFallback: true
+  })
+  const headInfo = readGitHeadSafelyWithoutSubprocess(repoRoot)
+  if (!headInfo.isGitRepo && !options.execGit) {
+    return {
+      isGitRepo: false,
+      repoRoot,
+      recentCommits: []
+    }
+  }
+
+  const maxCommits = Math.max(0, Math.min(25, Math.floor(options.maxRecentCommits ?? 5)))
+  let recentCommits: ReadonlyArray<string> = []
+  if (maxCommits > 0) {
+    const logRes = runPreTrustGitProbe(
+      repoRoot,
+      ["log", "--no-show-signature", `-n`, String(maxCommits), "--format=%h %s"],
+      options
+    )
+    if (logRes.ok && logRes.stdout.trim().length > 0) {
+      recentCommits = logRes.stdout
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0)
+    }
+  }
+
+  return {
+    isGitRepo: true,
+    repoRoot,
+    ...(headInfo.headBranch ? { headBranch: headInfo.headBranch } : {}),
+    ...(headInfo.headSha ? { headSha: headInfo.headSha } : {}),
+    recentCommits
+  }
 }
 
 function isPathConfinedWithin(candidatePath: string, rootDir: string): boolean {
@@ -407,7 +763,10 @@ export function discoverWorkspaceInstructions(
   options: DiscoverWorkspaceInstructionsOptions = {}
 ): ReadonlyArray<DiscoveredInstructionFile> {
   const resolvedCwd = path.resolve(cwd)
-  const repoRoot = findRepoRoot(resolvedCwd)
+  const repoRoot = findRepoRoot(resolvedCwd, {
+    execGit: options.execGit,
+    probeGitToplevelFallback: options.probeGitToplevelFallback
+  })
   const includeGlobalScopes =
     options.includeGlobalScopes !== undefined
       ? options.includeGlobalScopes
