@@ -314,6 +314,7 @@ export interface ComposerControllerDeps {
   readonly openMcpPicker: () => void
   readonly openTranscriptSearch: (initialQuery?: string) => void
   readonly openRewindModal: () => void
+  readonly toggleTodoOverlay?: (() => void) | undefined
   readonly toggleVerboseTranscript: () => boolean
   readonly getFocusedTranscriptBlockId?: (() => string | undefined) | undefined
   readonly focusNextTranscriptBlock?: (() => string | undefined) | undefined
@@ -1044,6 +1045,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     if (command === "global.openMcpPicker") { if (!deps.getWave3Modals().openModal("mcp")) deps.openMcpPicker(); return true }
     if (command === "global.openGlobalSearch") { deps.getWave3Modals().openModal("search", { args: input.plainText }); return true }
     if (command === "global.openRewind") { deps.openRewindModal(); return true }
+    if (command === "global.toggleTodoOverlay") { deps.toggleTodoOverlay?.(); return true }
     if (command === "global.suspend") { void deps.suspendToShell(); return true }
     if (command === "global.cancelOrBack") {
       if (autocompleteItems.length > 0 && deps.getPanelSelectedIndex() === undefined) { closeAutocomplete(); return true }

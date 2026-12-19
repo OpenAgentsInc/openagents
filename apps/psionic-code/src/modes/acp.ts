@@ -51,6 +51,7 @@ import {
   makeNodeStdioServerAcpTransport,
   type NodeStdioServerAcpTransportOptions
 } from "./acpStdioTransport.ts"
+import { parseTodoWriteArgsToAcpPlanEntries } from "../tui/todoOverlay.ts"
 import { installStdoutGuard } from "./streamJsonProtocol.ts"
 
 export { makeNodeStdioServerAcpTransport, type NodeStdioServerAcpTransportOptions }
@@ -735,6 +736,8 @@ export const createPsionicAcpServer = (
         const notifyUpdate = (update: Record<string, unknown>): Effect.Effect<void> =>
           rpc.notify(CLIENT_METHODS.session_update, { sessionId, update }).pipe(Effect.ignore)
 
+        const toolRawArgsById = new Map<string, string>()
+        const emittedPlanCallIds = new Set<string>()
         let lastUsage: Record<string, unknown> | undefined
         let turnError: string | undefined
         let wasAborted = false
@@ -777,14 +780,29 @@ export const createPsionicAcpServer = (
                   })
                 }
                 if (ChatTurnEvent.guards.ToolCallStart(event)) {
-                  return notifyUpdate({
+                  const callId = String(event.id)
+                  if (event.rawArgs !== undefined) {
+                    toolRawArgsById.set(callId, event.rawArgs)
+                  }
+                  const startEffect = notifyUpdate({
                     sessionUpdate: "tool_call",
-                    toolCallId: String(event.id),
+                    toolCallId: callId,
                     name: event.name,
                     title: `${event.name}(${event.summary})`,
                     status: "in_progress",
                     ...(event.rawArgs !== undefined ? { rawInput: safeParseJsonOrRaw(event.rawArgs) } : {})
                   })
+                  if (event.name === "todowrite") {
+                    const entries = parseTodoWriteArgsToAcpPlanEntries(event.rawArgs)
+                    if (entries !== undefined) {
+                      emittedPlanCallIds.add(callId)
+                      return Effect.andThen(
+                        startEffect,
+                        notifyUpdate({ sessionUpdate: "plan", entries })
+                      )
+                    }
+                  }
+                  return startEffect
                 }
                 if (ChatTurnEvent.guards.ToolCallProgress(event)) {
                   return notifyUpdate({
@@ -796,14 +814,26 @@ export const createPsionicAcpServer = (
                   })
                 }
                 if (ChatTurnEvent.guards.ToolCallResult(event)) {
-                  return notifyUpdate({
+                  const callId = String(event.id)
+                  const resultEffect = notifyUpdate({
                     sessionUpdate: "tool_call_update",
-                    toolCallId: String(event.id),
+                    toolCallId: callId,
                     name: event.name,
                     title: `${event.name}(${event.summary})`,
                     status: event.ok ? "completed" : "failed",
                     rawOutput: { ok: event.ok, preview: event.preview, durationMs: event.durationMs }
                   })
+                  if (event.name === "todowrite" && event.ok && !emittedPlanCallIds.has(callId)) {
+                    const entries = parseTodoWriteArgsToAcpPlanEntries(toolRawArgsById.get(callId))
+                    if (entries !== undefined) {
+                      emittedPlanCallIds.add(callId)
+                      return Effect.andThen(
+                        resultEffect,
+                        notifyUpdate({ sessionUpdate: "plan", entries })
+                      )
+                    }
+                  }
+                  return resultEffect
                 }
                 if (ChatTurnEvent.guards.Done(event) && event.usage) {
                   const totalTokens = event.usage.inputTokens + event.usage.outputTokens

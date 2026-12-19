@@ -27,6 +27,7 @@ export const CommandModalId = Schema.Literals([
   "rewind",
   "permissions",
   "tasks",
+  "todos",
   "diff",
   "keybindings",
   "resume",
@@ -309,8 +310,10 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
   {
     name: "todos",
     kind: "local",
-    description: "Show current session todo checklist",
-    submitImmediately: true
+    description: "Show or manage session todo checklist and top-right overlay",
+    argumentHint: "[clear|show|hide|compact]",
+    submitImmediately: true,
+    modal: "todos"
   },
   {
     name: "tasks",

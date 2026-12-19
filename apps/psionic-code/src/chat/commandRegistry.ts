@@ -612,6 +612,11 @@ export type SlashActionResult =
   | { readonly kind: "theme"; readonly name: PreferenceThemeName }
   | { readonly kind: "tui-mode"; readonly mode?: "fullscreen" | "classic" | undefined }
   | {
+      readonly kind: "todos-overlay"
+      readonly action: "clear" | "show" | "hide" | "compact"
+      readonly text: string
+    }
+  | {
       readonly kind: "config"
       readonly action: "open" | "set"
       readonly key?: string | undefined
@@ -2118,10 +2123,55 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     }
   },
 
-  todos: (_args, _raw, ctx) => ({
-    kind: "output",
-    text: ctx.getTodoStore().formatList()
-  }),
+  todos: (args, _raw, ctx) => {
+    const store = ctx.getTodoStore()
+    const parts = args
+      .trim()
+      .split(/\s+/)
+      .filter((p) => p.length > 0)
+    const sub = parts[0]?.toLowerCase()
+    if (!sub || sub === "list" || sub === "ls" || sub === "status") {
+      return {
+        kind: "output",
+        text: store.formatList(),
+        ...(args.trim().length === 0 ? { openModal: "todos" as const } : {})
+      }
+    }
+    if (sub === "clear" || sub === "reset") {
+      const count = store.list().length
+      store.clear()
+      return {
+        kind: "todos-overlay",
+        action: "clear",
+        text: count > 0 ? `Cleared ${count} session ${count === 1 ? "todo" : "todos"}.` : "No active todos to clear."
+      }
+    }
+    if (sub === "show" || sub === "auto" || sub === "expand" || sub === "on") {
+      return {
+        kind: "todos-overlay",
+        action: "show",
+        text: "Todo overlay mode set to auto."
+      }
+    }
+    if (sub === "compact" || sub === "collapse" || sub === "mini") {
+      return {
+        kind: "todos-overlay",
+        action: "compact",
+        text: "Todo overlay mode set to compact."
+      }
+    }
+    if (sub === "hide" || sub === "off") {
+      return {
+        kind: "todos-overlay",
+        action: "hide",
+        text: "Todo overlay hidden (run /todos show to re-enable)."
+      }
+    }
+    return {
+      kind: "output",
+      text: "Usage: /todos [clear | show | hide | compact]"
+    }
+  },
 
   tasks: (args, _raw, ctx) => {
     const runtime = ctx.getTaskRuntime()

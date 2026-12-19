@@ -103,6 +103,21 @@ export type PersistedToolDiffMetadata = typeof PersistedToolDiffMetadataSchema.T
 export const CompactionTriggerSchema = Schema.Literals(["manual", "auto", "reactive"])
 export type CompactionTrigger = typeof CompactionTriggerSchema.Type
 
+export const PersistedTodoItemSchema = Schema.Struct({
+  id: Schema.NonEmptyString,
+  content: Schema.NonEmptyString,
+  status: Schema.Literals(["pending", "in_progress", "completed", "cancelled"]),
+  priority: Schema.optional(Schema.Literals(["high", "medium", "low"]))
+})
+export type PersistedTodoItem = typeof PersistedTodoItemSchema.Type
+
+const PersistedTodoListSchema = Schema.Array(PersistedTodoItemSchema)
+const PersistedTodoWriteArgsSchema = Schema.fromJsonString(
+  Schema.Struct({
+    todos: Schema.Union([PersistedTodoListSchema, Schema.fromJsonString(PersistedTodoListSchema)])
+  })
+)
+
 export const CompactionBoundaryMarkerSchema = Schema.Struct({
   ts: Schema.optionalKey(Schema.String),
   uuid: Schema.optionalKey(Schema.String),
@@ -525,6 +540,7 @@ export interface SessionTranscriptWriter {
     readonly text: string
     readonly updatedAt: string
   }) => void
+  readonly recordTodoSnapshot?: (todos: ReadonlyArray<PersistedTodoItem>) => void
   readonly recordWatchdogIntervention?: (entry: {
     readonly turn: number
     readonly turnId?: TurnId | undefined
@@ -650,6 +666,7 @@ export interface LoadedSession {
     readonly text: string
     readonly updatedAt: string
   } | undefined
+  readonly todos?: ReadonlyArray<PersistedTodoItem> | undefined
 }
 
 function formatFileStamp(date: Date): string {
@@ -788,6 +805,11 @@ type TranscriptRecord =
       readonly version: 1
       readonly text: string
       readonly updatedAt: string
+    })
+  | (DagFields & {
+      readonly type: "todo_snapshot"
+      readonly ts: string
+      readonly todos: ReadonlyArray<PersistedTodoItem>
     })
   | (DagFields & {
       readonly type: "watchdog_intervention"
@@ -1389,6 +1411,24 @@ function makeTranscriptWriter(
         { materialize: true, syncFlush: true }
       )
     },
+    recordTodoSnapshot(todos) {
+      const iso = new Date().toISOString()
+      const dag = nextDagFields()
+      enqueueRecord(
+        {
+          type: "todo_snapshot",
+          ...dag,
+          ts: iso,
+          todos: todos.map((item) => ({
+            id: item.id,
+            content: item.content,
+            status: item.status,
+            ...(item.priority !== undefined ? { priority: item.priority } : {})
+          }))
+        },
+        { materialize: true, syncFlush: true }
+      )
+    },
     recordWatchdogIntervention(entry) {
       const iso = new Date().toISOString()
       const dag = nextDagFields()
@@ -1525,6 +1565,7 @@ export function forkSessionTranscript(options: {
   readonly sessionId?: string | undefined
   readonly sessionName?: string | undefined
   readonly tags?: ReadonlyArray<string> | undefined
+  readonly todos?: ReadonlyArray<PersistedTodoItem> | undefined
   readonly enabled?: boolean | undefined
 }): SessionTranscriptWriter | undefined {
   const forked = createSessionTranscript({
@@ -1593,6 +1634,9 @@ export function forkSessionTranscript(options: {
   }
   if (options.tags && options.tags.length > 0) {
     forked.recordSessionTags?.(options.tags)
+  }
+  if (options.todos && options.todos.length > 0) {
+    forked.recordTodoSnapshot?.(options.todos)
   }
   forked.flushSync()
   return forked
@@ -1885,6 +1929,13 @@ const ParsedTranscriptLineSchema = Schema.fromJsonString(
       updatedAt: Schema.String
     }),
     Schema.Struct({
+      type: Schema.Literal("todo_snapshot"),
+      uuid: Schema.optionalKey(Schema.String),
+      parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      ts: Schema.optionalKey(Schema.String),
+      todos: PersistedTodoListSchema
+    }),
+    Schema.Struct({
       type: Schema.Literal("watchdog_intervention"),
       uuid: Schema.optionalKey(Schema.String),
       parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -1997,6 +2048,11 @@ const SummaryLineSchema = Schema.fromJsonString(
     }),
     Schema.Struct({
       type: Schema.Literal("context_notes"),
+      uuid: Schema.optionalKey(Schema.String),
+      ts: Schema.optionalKey(Schema.String)
+    }),
+    Schema.Struct({
+      type: Schema.Literal("todo_snapshot"),
       uuid: Schema.optionalKey(Schema.String),
       ts: Schema.optionalKey(Schema.String)
     }),
@@ -2414,6 +2470,8 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
   let latestContextNotes:
     | { readonly version: 1; readonly text: string; readonly updatedAt: string }
     | undefined
+  let latestTodos: ReadonlyArray<PersistedTodoItem> | undefined
+  let sawExplicitTodoSnapshot = false
   let totalInputTokens = 0
   let totalOutputTokens = 0
   let lastUuid: string | undefined
@@ -2497,6 +2555,12 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
         text: capContextNotesUtf8(rec.text, MAX_CONTEXT_NOTES_BYTES),
         updatedAt: rec.updatedAt || rec.ts || updatedAt
       }
+      continue
+    }
+
+    if (rec.type === "todo_snapshot") {
+      sawExplicitTodoSnapshot = true
+      latestTodos = rec.todos
       continue
     }
 
@@ -2624,6 +2688,12 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
           ...(rec.arguments !== undefined ? { arguments: rec.arguments } : {}),
           ...(restoredDiff !== undefined ? { diff: restoredDiff } : {})
         })
+      }
+      if (!sawExplicitTodoSnapshot && rec.name === "todowrite" && (rec.ok ?? true) && rec.arguments) {
+        const decodedTodos = Schema.decodeOption(PersistedTodoWriteArgsSchema)(rec.arguments.trim() || "{}")
+        if (Option.isSome(decodedTodos)) {
+          latestTodos = decodedTodos.value.todos
+        }
       }
       if (rec.content !== undefined) {
         if (activeAssistantToolCallIds.has(rec.id)) {
@@ -2891,7 +2961,8 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
     ...(sessionName !== undefined ? { sessionName } : {}),
     ...(tags.length > 0 ? { tags } : {}),
     ...(brandedParentId !== undefined ? { parentSessionId: brandedParentId } : {}),
-    ...(latestContextNotes !== undefined ? { contextNotes: latestContextNotes } : {})
+    ...(latestContextNotes !== undefined ? { contextNotes: latestContextNotes } : {}),
+    ...(latestTodos !== undefined ? { todos: latestTodos } : {})
   }
 }
 

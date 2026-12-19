@@ -1148,6 +1148,7 @@ export interface TuiShellLayout {
   readonly autocompleteBox: BoxRenderable
   readonly queueBarBox: BoxRenderable
   readonly approvalPanelBox: BoxRenderable
+  readonly todoStripBox: BoxRenderable
 }
 
 export function createTuiShellLayout(
@@ -1204,8 +1205,9 @@ export function createTuiShellLayout(
   const autocompleteBox = new BoxRenderable(renderer, { id: "psionic-autocomplete", width: "100%", flexDirection: "column", paddingLeft: 1, paddingRight: 1 })
   const queueBarBox = new BoxRenderable(renderer, { id: "psionic-prompt-queue", width: "100%", flexDirection: "column" })
   const approvalPanelBox = new BoxRenderable(renderer, { id: "psionic-approval-panel", width: "100%", flexDirection: "column" })
+  const todoStripBox = new BoxRenderable(renderer, { id: "psionic-todo-strip", width: "100%", height: 0, visible: false, flexDirection: "column", paddingLeft: 2, paddingRight: 2 })
   const bottomDock = new BoxRenderable(renderer, { id: "psionic-dock", width: "100%", flexShrink: 0, flexDirection: "column" })
-  for (const dockChild of [toastSlotBox, spinnerRow, approvalPanelBox, queueBarBox, autocompleteBox, inputBox, footerBar, statusLineBox, agentPanelBox]) {
+  for (const dockChild of [toastSlotBox, todoStripBox, spinnerRow, approvalPanelBox, queueBarBox, autocompleteBox, inputBox, footerBar, statusLineBox, agentPanelBox]) {
     bottomDock.add(dockChild)
   }
   shell.add(viewportBox)
@@ -1216,6 +1218,6 @@ export function createTuiShellLayout(
     shell, viewportBox, scrollBox, subagentScrollBox, resumePickerBox, overlayPickerBox, modalOverlayBox,
     stickyPromptBar, stickyPromptText, jumpToBottomBar, jumpToBottomText, toastSlotBox, transcriptViewportBox,
     activityText, inputBox, promptGlyph, input, footerBar, footerLeftText, footerRightText,
-    statusLineBox, agentPanelBox, autocompleteBox, queueBarBox, approvalPanelBox
+    statusLineBox, agentPanelBox, autocompleteBox, queueBarBox, approvalPanelBox, todoStripBox
   }
 }

@@ -91,6 +91,11 @@ import {
   SplitFooterController, buildSplitFooterRendererInit, shutdownSplitFooterRenderer
 } from "./splitFooter/index.ts"
 import { clampThemeToColorDepth, detectTerminalColorDepth, resolveThemePreset, type PsionicThemeTokens, type ThemePreferenceName, type ThemePresetName } from "./theme.ts"
+import {
+  TodoOverlayController,
+  createTodosModalDescriptor,
+  renderTodosModal
+} from "./todoOverlay.ts"
 import { createToolCallRenderable, renderToolCall, type ToolRenderInput } from "./toolRenderers.ts"
 import { ChatAppToolStreamManager, createTranscriptController } from "./transcriptController.ts"
 import { createUiEffectRunner, type UiEffectRunner } from "./uiEffectRunner.ts"
@@ -146,6 +151,7 @@ export interface ChatTuiRuntimeHandle {
   readonly uiEffectRunner: UiEffectRunner<never>
   readonly modalCoordinator: ReturnType<typeof createChatAppModalCoordinator>
   readonly wave3Modals: Wave3ModalDispatcher
+  readonly todoOverlay: TodoOverlayController
 }
 
 export interface LaunchChatTuiOptions {
@@ -465,7 +471,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     shell, viewportBox, scrollBox, subagentScrollBox, resumePickerBox, overlayPickerBox, modalOverlayBox,
     stickyPromptBar, stickyPromptText, jumpToBottomBar, jumpToBottomText, toastSlotBox, transcriptViewportBox,
     activityText, inputBox, promptGlyph, input, footerBar, footerLeftText, footerRightText,
-    statusLineBox, agentPanelBox, autocompleteBox, queueBarBox, approvalPanelBox
+    statusLineBox, agentPanelBox, autocompleteBox, queueBarBox, approvalPanelBox, todoStripBox
   } = createTuiShellLayout(renderer, theme, activeMode, DEFAULT_COMPOSER_PLACEHOLDER)
   const viewportSlot = new RenderSlot<Renderable, BoxRenderable>(viewportBox, { destroyOnEvict: false })
 
@@ -524,6 +530,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   let approvalQueue!: ApprovalQueueController
   let wave3Modals!: Wave3ModalDispatcher
   let composer!: ReturnType<typeof createComposerController>
+  let todoOverlay!: TodoOverlayController
 
   const modalCoordinator = createChatAppModalCoordinator({
     onChange: () => {
@@ -566,6 +573,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       if (!isInjectedRenderer) applyTerminalFullBleedBackground(theme.surface.ground)
       composer?.syncComposerVisualState()
       transcript.onThemeChanged()
+      todoOverlay?.sync()
       if (modalCoordinator.isOpen()) modalCoordinator.renderTop(renderer, modalOverlayBox, theme)
       refreshPromptQueueBar()
       refreshApprovalPanel()
@@ -582,7 +590,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     refs: {
       shell, viewportBox, transcriptViewportBox, subagentScrollBox, resumePickerBox,
       overlayPickerBox, modalOverlayBox, input, footerBar, toastSlotBox, statusLineBox,
-      agentPanelBox, autocompleteBox, queueBarBox, approvalPanelBox
+      agentPanelBox, autocompleteBox, queueBarBox, approvalPanelBox, todoStripBox
     },
     probes: {
       isClosing: () => closing,
@@ -647,6 +655,32 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   })
   baseTranscriptRef = baseTranscript
   const transcript = splitFooter.bindTranscript(baseTranscript)
+
+  todoOverlay = new TodoOverlayController({
+    renderer,
+    host: shell,
+    splitFooterStripBox: todoStripBox,
+    initialScreenMode: resolvedScreenMode.screenMode,
+    initialDisplayMode: initialSavedPrefs?.todoOverlayMode ?? "auto",
+    getTheme: () => theme,
+    isOccluded: () =>
+      modalCoordinator.isOpen() ||
+      Boolean(
+        overlayPickersRef?.getResumePickerState() ||
+          overlayPickersRef?.getActivePickerState() ||
+          transcriptSearch.isActive()
+      ) ||
+      viewingSubagentId !== undefined,
+    isTurnActive: () => turnGuard.isActive(),
+    getReducedMotion: () => effectiveReducedMotion,
+    onDisplayModeChanged: (mode) => saveStoredPreferences({ todoOverlayMode: mode }),
+    onSyncLayout: () => {
+      if (closing) return
+      chrome.updateChrome()
+      splitFooter.syncStickyFooter()
+      renderer.requestRender()
+    }
+  })
 
   const refreshGitBranchAsync = (): void => {
     try {
@@ -747,6 +781,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       const nextOpenTuiMode = preferenceToOpenTuiScreenMode(canonical)
       resolvedScreenMode = { preference: canonical, screenMode: nextOpenTuiMode, source: "preference" }
       const switchedLive = splitFooter.switchScreenModeLive(nextOpenTuiMode)
+      if (switchedLive) todoOverlay.setScreenMode(nextOpenTuiMode)
       syncActiveViewport()
       report(switchedLive ? `Screen mode: ${canonical} (${nextOpenTuiMode})` : `Screen mode: ${canonical} (applies on next launch)`)
     } else if (key === "executionMode") {
@@ -779,6 +814,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       ? createSessionTranscript({ cwd: process.cwd(), endpoint: session.getEndpoint() })
       : openExistingSessionTranscript(loaded.summary.filePath, loaded.summary.sessionId)
     session.restoreLoadedSession(loaded, writer)
+    todoOverlay.bindStore(session.getTodoStore())
     transcript.replayRestoredSession(loaded)
     chrome.refreshAgentPanel()
   }
@@ -849,6 +885,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       const chromeStyle = getComposerChromeStyle(mode, theme, { focused: !turnGuard.isActive() })
       input.placeholder = mode === "bash" ? chromeStyle.placeholder : DEFAULT_COMPOSER_PLACEHOLDER
     }
+    todoOverlay.sync()
     splitFooter.syncStickyFooter()
   }
 
@@ -1042,6 +1079,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     closeInteractiveOverlay: overlayPickers.closeInteractiveOverlay, syncActiveViewport,
     updateChrome: () => chrome.updateChrome(), stopSpinner: chrome.stopSpinner, pushToast: chrome.pushToast,
     openModelPicker, openThemePicker, openConfigPicker, openMcpPicker, openTranscriptSearch, openRewindModal,
+    toggleTodoOverlay: () => {
+      const next = todoOverlay.toggleDisplayMode()
+      chrome.pushToast({
+        key: "todo-overlay-mode",
+        tier: "info",
+        dedupeMode: "replace",
+        message: `Todo overlay: ${next}`
+      })
+    },
     toggleVerboseTranscript: transcript.toggleVerboseTranscript,
     getFocusedTranscriptBlockId: transcript.getFocusedBlockId,
     focusNextTranscriptBlock: transcript.focusNextToolBlock,
@@ -1149,6 +1195,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       if (typeof changes["showThinking"] === "boolean") { transcript.setShowThinking(changes["showThinking"], true); settingsPatch["showThinking"] = changes["showThinking"] }
       if (typeof changes["reduceMotion"] === "boolean") {
         effectiveReducedMotion = changes["reduceMotion"]; session?.setPrefersReducedMotion(effectiveReducedMotion); settingsPatch["reduceMotion"] = effectiveReducedMotion
+        todoOverlay.sync()
       }
       if (typeof changes["outputStyle"] === "string") { session?.setOutputStyle(changes["outputStyle"]); settingsPatch["outputStyle"] = changes["outputStyle"] }
       if (typeof changes["defaultSubagentModel"] === "string") {
@@ -1264,6 +1311,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     activeTurnGeneration = undefined
     activeAbort?.abort()
     await uiEffectRunner.disposeAll()
+    todoOverlay.dispose()
     chrome.dispose()
     transcript.dispose()
     composer.dispose()
@@ -1395,6 +1443,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           watchSettings: true
         })
         transcript.sessionStore.setSessionId(session.getSessionId())
+        todoOverlay.bindStore(session.getTodoStore())
         bindWave2BSessionHandlers(session)
         chrome.configureStatusLine(session.getSettingsCascade().settings.statusLine, process.cwd(), trustGate.trusted)
         const malformedWarnings = session.getSettingsWarnings().filter((w) => w.code === "malformed_json")
@@ -1436,6 +1485,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
               ? createSessionTranscript({ cwd: process.cwd(), endpoint: session.getEndpoint(), sessionId: options.sessionId })
               : openExistingSessionTranscript(loaded.summary.filePath, loaded.summary.sessionId)
           session.restoreLoadedSession(loaded, writer)
+          todoOverlay.bindStore(session.getTodoStore())
           transcript.replayRestoredSession(loaded)
         } else if (!atifFile && options.resume) {
           transcript.appendNotice(`No saved session matched '${options.resume}' for ${process.cwd()}. Started a fresh session.`, theme.feedback.warning)
@@ -1762,6 +1812,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     saveStoredPreferences({ tuiScreenMode: action.mode, screenMode: screenModePref })
     resolvedScreenMode = { preference: action.mode, screenMode: nextScreenMode, source: "preference" }
     const switchedLive = splitFooter.switchScreenModeLive(nextScreenMode)
+    if (switchedLive) todoOverlay.setScreenMode(nextScreenMode)
     syncActiveViewport()
     transcript.appendNotice(
       switchedLive
@@ -1946,7 +1997,29 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     )
   }
 
+  const openTodosModal = (store: import("../tools/extraTools.ts").TodoStore): void => {
+    composer.closeAutocomplete()
+    const { descriptor } = createTodosModalDescriptor({
+      getTodoStore: () => session?.getTodoStore() ?? store,
+      getOverlayMode: () => todoOverlay.getDisplayMode(),
+      onCycleOverlayMode: () => todoOverlay.toggleDisplayMode(),
+      onClearTodos: () => {
+        ;(session?.getTodoStore() ?? store).clear()
+        chrome.pushToast({ key: "todos-cleared", tier: "info", message: "Cleared session todos." })
+      },
+      onClose: () => {
+        syncActiveViewport()
+        input.focus()
+        renderer.requestRender()
+      }
+    })
+    modalCoordinator.pushDescriptor(descriptor, (r, c, th) => renderTodosModal(r, c, th, descriptor.getState()))
+    syncActiveViewport()
+    renderer.requestRender()
+  }
+
   const handleOutputActionOverlays = async (action: Extract<SlashActionResult, { readonly kind: "output" }>): Promise<boolean> => {
+    if (action.openModal === "todos" && session) { openTodosModal(session.getTodoStore()); return true }
     if (action.openModal && (await wave3Modals.openModalAsync(action.openModal, { args: action.modalArgs, payload: action.modalPayload }))) return true
     if (action.openPicker === "model") return (await wave3Modals.openModalAsync("model")) || (openModelPicker(), true)
     if (action.openPicker === "theme") { openThemePicker(); return true }
@@ -1959,6 +2032,18 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   const handleSharedSlashAction = async (action: SlashActionResult, isMidTurn: boolean): Promise<boolean> => {
     if (action.kind === "exit") { await finishAndExit(); return true }
     if (action.kind === "tui-mode") { executeTuiModeAction(action); return true }
+    if (action.kind === "todos-overlay") {
+      if (action.action === "show") todoOverlay.setDisplayMode("auto", true)
+      else if (action.action === "compact") todoOverlay.setDisplayMode("compact", true)
+      else if (action.action === "hide") todoOverlay.setDisplayMode("hidden", true)
+      else if (action.action === "clear") todoOverlay.sync()
+      transcript.appendNotice(action.text, theme.feedback.info)
+      chrome.pushToast({ key: "todo-overlay-mode", tier: "info", dedupeMode: "replace", message: action.text })
+      chrome.updateChrome()
+      splitFooter.syncStickyFooter()
+      renderer.requestRender()
+      return true
+    }
     if (action.kind === "export") {
       if (action.openModal === "export" && (await wave3Modals.openModalAsync("export"))) return true
       await executeExportAction(action, { isMidTurn })
@@ -2101,6 +2186,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (await handleSharedSlashAction(action, false)) return
     if (action.kind === "clear") {
       session.getSubagentRegistry().clearAll()
+      todoOverlay.sync()
       transcript.clearForNewSession()
       chrome.refreshAgentPanel()
       chrome.stopSpinner()
@@ -2235,6 +2321,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (action.kind === "fork") {
       const forkedWriter = createSessionTranscript({ cwd: process.cwd(), endpoint: session.getEndpoint() })
       session.forkToTranscript(forkedWriter)
+      todoOverlay.sync()
       transcript.sessionStore.setSessionId(session.getSessionId())
       transcript.appendNotice(forkedWriter ? `Forked session into ${forkedWriter.sessionId} (${forkedWriter.filePath}).` : "Forked session in memory.", theme.feedback.success)
       chrome.updateChrome()
@@ -2419,6 +2506,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       transcript.appendUserMessage(typeof opts?.displayUserText === "string" ? opts.displayUserText : action.prompt)
     }
 
+    todoOverlay.onTurnStarted()
     const { ChatTurnEvent } = await import("../chat/provider.ts")
     let nextLoopPrompt: string | undefined = action.prompt
     let anyTurnInterrupted = false
@@ -2692,6 +2780,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         }
       } finally {
         liveTurn.dispose(); chrome.stalledRetryTracker.reset(); activeAbort = undefined; activeTurnStreamTokens = 0
+        todoOverlay.onTurnSettled()
         if (chrome.isSpinnerRunning()) chrome.stopSpinner()
         if (!closing) refreshGitBranchAsync()
       }
@@ -2742,7 +2831,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     sessionStore: transcript.sessionStore,
     uiEffectRunner,
     modalCoordinator,
-    wave3Modals
+    wave3Modals,
+    todoOverlay
   })
 
   try {

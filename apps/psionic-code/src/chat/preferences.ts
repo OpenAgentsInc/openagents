@@ -45,6 +45,9 @@ export type ScreenModePreference = typeof ScreenModePreference.Type
 export const PreferenceTuiScreenMode = Schema.Literals(["fullscreen", "classic"])
 export type PreferenceTuiScreenMode = typeof PreferenceTuiScreenMode.Type
 
+export const PreferenceTodoOverlayMode = Schema.Literals(["auto", "compact", "hidden"])
+export type PreferenceTodoOverlayMode = typeof PreferenceTodoOverlayMode.Type
+
 export function legacyScreenModeToTuiScreenMode(
   mode: ScreenModePreference
 ): PreferenceTuiScreenMode {
@@ -94,6 +97,7 @@ export const PsionicPreferences = Schema.Struct({
   theme: Schema.optionalKey(PreferenceThemeName),
   screenMode: Schema.optionalKey(ScreenModePreference),
   tuiScreenMode: Schema.optionalKey(PreferenceTuiScreenMode),
+  todoOverlayMode: Schema.optionalKey(PreferenceTodoOverlayMode),
   reasoningEffort: Schema.optionalKey(ReasoningEffortProfile),
   onboardingCompleted: Schema.optionalKey(Schema.Boolean),
   swarmSeeding: Schema.optionalKey(Schema.Boolean),
@@ -344,6 +348,7 @@ interface MutablePreferencesDraft {
   theme?: PreferenceThemeName
   screenMode?: ScreenModePreference
   tuiScreenMode?: PreferenceTuiScreenMode
+  todoOverlayMode?: PreferenceTodoOverlayMode
   reasoningEffort?: ReasoningEffortProfile
   onboardingCompleted?: boolean
   swarmSeeding?: boolean
@@ -384,6 +389,7 @@ function buildMergedPreferences(
     screenMode = existing.screenMode
   }
   const reasoningEffort = patch.reasoningEffort ?? existing.reasoningEffort
+  const todoOverlayMode = patch.todoOverlayMode ?? existing.todoOverlayMode
   const onboardingCompleted = patch.onboardingCompleted ?? existing.onboardingCompleted
   const swarmSeeding = patch.swarmSeeding ?? existing.swarmSeeding
   const strictTools = patch.strictTools ?? existing.strictTools
@@ -406,6 +412,7 @@ function buildMergedPreferences(
   if (theme !== undefined) raw.theme = theme
   if (screenMode !== undefined) raw.screenMode = screenMode
   if (tuiScreenMode !== undefined) raw.tuiScreenMode = tuiScreenMode
+  if (todoOverlayMode !== undefined) raw.todoOverlayMode = todoOverlayMode
   if (reasoningEffort !== undefined) raw.reasoningEffort = reasoningEffort
   if (onboardingCompleted !== undefined) raw.onboardingCompleted = onboardingCompleted
   if (swarmSeeding !== undefined) raw.swarmSeeding = swarmSeeding

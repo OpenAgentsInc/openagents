@@ -46,7 +46,7 @@ import type { ImplicitTeamManager } from "../agents/team.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import type { CloudOtelExporterLike } from "../capabilities/cloud.types.ts"
 import type { CommandModalId } from "../contracts/command.ts"
-import type { AgentId, SessionId, TurnId } from "../contracts/ids.ts"
+import { makeTaskId, type AgentId, type SessionId, type TurnId } from "../contracts/ids.ts"
 import { assembleToolPool } from "../contracts/tool.ts"
 import {
   HookRunner,
@@ -382,6 +382,7 @@ export class ChatSession {
   private readonly turnAttachmentsEnabled: boolean
   private lastTurnAttachments: TurnStartAttachmentResult | undefined
   private todoUpdatedSinceLastTurn = false
+  private suppressTodoTranscriptSync = false
   private readonly cachedFileContents = new Map<string, string>()
   private readonly fallbackModel: string | undefined
   private readonly fallbackEndpoints: ReadonlyArray<ChatEndpoint> | undefined
@@ -639,6 +640,11 @@ export class ChatSession {
     this.taskRuntime = stores.taskRuntime
     this.workflowsDir = stores.workflowsDir
     this.todoStore = stores.todoStore
+    this.todoStore.subscribe(() => {
+      if (!this.suppressTodoTranscriptSync) {
+        this.transcript?.recordTodoSnapshot?.(this.todoStore.list())
+      }
+    })
     this.askUserQuestionHandler = sessionOptions?.onAskUserQuestion
     this.workspaceCorpus = new WorkspaceCorpusManager({
       sessionId: transcript?.sessionId ?? stores.workspaceSessionId,
@@ -2453,6 +2459,12 @@ export class ChatSession {
     this.lastMicroCompactResult = undefined
     this.lastTurnAttachments = undefined
     this.todoUpdatedSinceLastTurn = false
+    this.suppressTodoTranscriptSync = true
+    try {
+      this.todoStore.clear()
+    } finally {
+      this.suppressTodoTranscriptSync = false
+    }
     this.microCompactState.reset()
     this.contextNotesStore.resetAll()
     this.pendingModelSwitchRecalibrationNotice = undefined
@@ -2710,6 +2722,18 @@ export class ChatSession {
     this.speculativeCompaction.clearSession(this.workspaceSessionId)
     this.microCompactState.reset()
     this.contextNotesStore.restore(loaded.contextNotes)
+    this.suppressTodoTranscriptSync = true
+    try {
+      const restoredTodos = (loaded.todos ?? []).map((item) => ({
+        id: makeTaskId(item.id),
+        content: item.content,
+        status: item.status,
+        ...(item.priority !== undefined ? { priority: item.priority } : {})
+      }))
+      this.todoStore.replaceAll(restoredTodos)
+    } finally {
+      this.suppressTodoTranscriptSync = false
+    }
     this.rebuildNestedInstructionTracker(this.history)
     this.turns = restored.turns
     syncSkillCatalogTrackerWithHistory(this.skillCatalogTracker, this.skills, this.history, {
@@ -2744,10 +2768,12 @@ export class ChatSession {
     if (!nextTranscript) return
     this.goalStore.rebindSession(nextTranscript.sessionId, false)
     const notesEntry = this.contextNotesStore.toEntry()
+    const currentTodos = this.todoStore.list()
     forkSessionHistoryToTranscript(
       this.history,
       nextTranscript,
-      notesEntry.text.trim().length > 0 ? notesEntry : undefined
+      notesEntry.text.trim().length > 0 ? notesEntry : undefined,
+      currentTodos.length > 0 ? currentTodos : undefined
     )
   }
 

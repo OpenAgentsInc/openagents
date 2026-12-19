@@ -41,6 +41,7 @@ export interface StickyFooterRefs {
   readonly autocompleteBox: BoxRenderable
   readonly queueBarBox: BoxRenderable
   readonly approvalPanelBox: BoxRenderable
+  readonly todoStripBox?: BoxRenderable | undefined
   readonly liveToolBox?: BoxRenderable | undefined
 }
 
@@ -190,6 +191,10 @@ export class StickyFooterController {
     const footerBarRows: 1 | 2 =
       this.refs.footerBar.height === 2 ? 2 : 1
 
+    const todoStripRows = this.refs.todoStripBox
+      ? estimateSubtreeRows(this.refs.todoStripBox, 1)
+      : 0
+
     return computeSplitFooterDesiredHeight({
       terminalHeight: termHeight,
       terminalWidth: termWidth,
@@ -203,6 +208,7 @@ export class StickyFooterController {
       hasSpinnerRow: true,
       hasToast: this.refs.toastSlotBox.visible && this.refs.toastSlotBox.getChildren().length > 0,
       queuedPromptRows: queuedRows,
+      todoStripRows,
       hasStatusLine:
         this.refs.statusLineBox.visible && this.refs.statusLineBox.getChildren().length > 0,
       subagentPanelRows,

@@ -1145,6 +1145,7 @@ export interface SplitFooterGeometryInput extends SplitFooterViewStateInput {
   readonly hasSpinnerRow?: boolean | undefined
   readonly hasToast?: boolean | undefined
   readonly queuedPromptRows?: number | undefined
+  readonly todoStripRows?: number | undefined
   readonly hasStatusLine?: boolean | undefined
   readonly subagentPanelRows?: number | undefined
   readonly autocompleteRows?: number | undefined
@@ -1188,13 +1189,14 @@ export function computeSplitFooterDesiredHeight(
   const spinnerRows = input.hasSpinnerRow === false ? 0 : 1
   const toastRows = input.hasToast ? 1 : 0
   const queueRows = Math.max(0, Math.floor(input.queuedPromptRows ?? 0))
+  const todoRows = Math.max(0, Math.floor(input.todoStripRows ?? 0))
   const footerRows = input.footerBarRows ?? (safeTermWidth < NARROW_FOOTER_COLUMNS ? 2 : 1)
   const statusRows =
     input.hasStatusLine && safeTermHeight >= SHORT_TERMINAL_ROWS ? 1 : 0
   const agentPanelRows = Math.max(0, Math.floor(input.subagentPanelRows ?? 0))
 
   const baseDockRows =
-    toastRows + spinnerRows + queueRows + inputBoxRows + footerRows + statusRows + agentPanelRows
+    toastRows + todoRows + spinnerRows + queueRows + inputBoxRows + footerRows + statusRows + agentPanelRows
 
   let desiredHeight = baseDockRows
   let mountViewportInFooter = false

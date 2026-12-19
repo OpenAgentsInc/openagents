@@ -725,10 +725,19 @@ export function forkSessionHistoryToTranscript(
     readonly version: 1
     readonly text: string
     readonly updatedAt: string
-  }
+  },
+  todos?: ReadonlyArray<{
+    readonly id: string
+    readonly content: string
+    readonly status: "pending" | "in_progress" | "completed" | "cancelled"
+    readonly priority?: "high" | "medium" | "low" | undefined
+  }>
 ): void {
   if (contextNotes && contextNotes.text.trim().length > 0) {
     nextTranscript.recordContextNotes?.(contextNotes)
+  }
+  if (todos && todos.length > 0) {
+    nextTranscript.recordTodoSnapshot?.(todos)
   }
   let turnNum = 0
   let roundNum = 0
