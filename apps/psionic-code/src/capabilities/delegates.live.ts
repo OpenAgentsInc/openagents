@@ -87,6 +87,14 @@ function createLocalPsionicAdapter(
           const matched = matchCatalogModel(catalog, requestedModel)
           if (matched && matched.status !== "local-installed" && matched.status !== "not-installed") {
             resolvedEndpoint = optionToEndpoint(matched)
+          } else if (
+            activeReq.requestedModel?.trim() === requestedModel ||
+            input.customProfile?.model?.trim() === requestedModel
+          ) {
+            resolvedEndpoint = {
+              ...parentEndpoint,
+              model: requestedModel
+            }
           }
         }
         const effort = resolveSubagentReasoningEffort(

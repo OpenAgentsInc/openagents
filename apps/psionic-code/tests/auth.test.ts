@@ -141,10 +141,18 @@ describe("Layer 4/8 — OpenAgents Cloud Auth & Cloud/Local Mode", () => {
     const mockFetch: typeof fetch = async (input) => {
       const url = String(input)
       if (url === "https://openagents.com/api/v1/models") {
-        return new Response(JSON.stringify({ data: [{ id: "openagents/pq4a", label: "PQ4A" }] }), {
-          status: 200,
-          headers: { "content-type": "application/json" }
-        })
+        return new Response(
+          JSON.stringify({
+            data: [
+              { id: "google/gemini-helium", label: "Gemini Helium" },
+              { id: "openagents/pq4a", label: "PQ4A" }
+            ]
+          }),
+          {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          }
+        )
       }
       if (url === "http://127.0.0.1:8093/v1/models") {
         return new Response(JSON.stringify({ data: [{ id: "local/pq4a" }] }), {

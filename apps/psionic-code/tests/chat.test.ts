@@ -4,6 +4,7 @@ import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { describe, expect, it } from "vitest"
+import { saveStoredOpenAgentsAuth } from "../src/auth/openagentsAuth.ts"
 import { isCloudFeatureEnabled, isDevTbenchFeatureEnabled } from "../src/features.ts"
 import {
   MID_TURN_COMPACT_COOLDOWN_ROUNDS,
@@ -208,17 +209,33 @@ describe("Layer 2 — SSE Parser & Provider Resolution", () => {
       throw new Error("offline")
     }
 
-    const selection = await Effect.runPromise(
-      resolveChatSelection({
-        env: { OPENAGENTS_TOKEN: "test-token" },
-        homeDir: "/nonexistent-home-for-test",
-        fetchImpl: mockFetch
-      })
-    )
+    const adminHome = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-chat-admin-"))
+    try {
+      saveStoredOpenAgentsAuth(
+        {
+          origin: "https://openagents.com",
+          accountId: "acct_admin",
+          email: "chris@openagents.com",
+          label: "Chris",
+          accessToken: "test-token",
+          authKind: "workos"
+        },
+        adminHome
+      )
+      const selection = await Effect.runPromise(
+        resolveChatSelection({
+          env: {},
+          homeDir: adminHome,
+          fetchImpl: mockFetch
+        })
+      )
 
-    expect(selection.endpoint.provider).toBe("openagents")
-    expect(selection.endpoint.model).toBe("openagents/pq4a")
-    expect(selection.catalog.map((m) => m.id)).toEqual(["openagents/pq4a", "google/gemini-4-neon"])
+      expect(selection.endpoint.provider).toBe("openagents")
+      expect(selection.endpoint.model).toBe("openagents/pq4a")
+      expect(selection.catalog.map((m) => m.id)).toEqual(["openagents/pq4a", "google/gemini-4-neon"])
+    } finally {
+      fs.rmSync(adminHome, { recursive: true, force: true })
+    }
   })
 })
 
@@ -323,7 +340,16 @@ describe("Layer 2 — ChatSession Streaming & Slash Commands", () => {
         apiKey: "tok"
       },
       undefined,
-      catalog
+      catalog,
+      "auto",
+      {
+        origin: "https://openagents.com",
+        accountId: "acct_admin",
+        email: "chris@openagents.com",
+        label: "Chris",
+        accessToken: "tok",
+        authKind: "workos"
+      }
     )
 
     const listRes = session.handleInput("/model")

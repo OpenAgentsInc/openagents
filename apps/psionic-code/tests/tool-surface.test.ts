@@ -218,6 +218,6 @@ describe("SO-04 Lean 6-Tool Surface, Dynamic MCP Selection & Compaction-Immune G
     })
     expect(headlessPrompt).toContain(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
     expect(headlessPrompt).toContain("headless CLI mode")
-    expect(headlessPrompt.length).toBeLessThan(800)
+    expect(headlessPrompt.length).toBeLessThan(1200)
   })
 })

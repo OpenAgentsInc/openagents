@@ -5,6 +5,7 @@ import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { afterEach, describe, expect, it } from "vitest"
+import { saveStoredOpenAgentsAuth } from "../src/auth/openagentsAuth.ts"
 import { isCloudFeatureEnabled } from "../src/features.ts"
 import { parseCliArgs } from "../src/cli.ts"
 import { makeAgentId } from "../src/contracts/ids.ts"
@@ -489,22 +490,38 @@ describe("Psionic Code subagent delegation", () => {
     expect(carbonMain.endpoint.provider).toBe("openagents")
     expect(carbonMain.endpoint.baseUrl).toBe("https://openagents.com/api/v1")
 
-    // 2. Transient /api/v1/models failure while authenticated still falls back to core Neon & Carbon catalog
+    // 2. Transient /api/v1/models failure while authenticated still falls back to core Neon & Carbon catalog (admin)
     const offlineModelsFetch: typeof fetch = async () => {
       throw new Error("network timeout")
     }
-    const fallbackCarbon = await Effect.runPromise(
-      resolveChatSelection({
-        mode: "cloud",
-        model: "carbon",
-        env: { OPENAGENTS_TOKEN: "oa_live_cloud_token" },
-        homeDir: "/nonexistent-home-for-test",
-        fetchImpl: offlineModelsFetch
-      })
-    )
-    expect(fallbackCarbon.endpoint.model).toBe(OPENAGENTS_CARBON_MODEL_ID)
-    expect(fallbackCarbon.catalog.map((m) => m.id)).toContain(OPENAGENTS_NEON_MODEL_ID)
-    expect(fallbackCarbon.catalog.map((m) => m.id)).toContain(OPENAGENTS_CARBON_MODEL_ID)
+    const adminHome = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-subagent-admin-"))
+    try {
+      saveStoredOpenAgentsAuth(
+        {
+          origin: "https://openagents.com",
+          accountId: "acct_admin",
+          email: "chris@openagents.com",
+          label: "Chris",
+          accessToken: "oa_live_cloud_token",
+          authKind: "workos"
+        },
+        adminHome
+      )
+      const fallbackCarbon = await Effect.runPromise(
+        resolveChatSelection({
+          mode: "cloud",
+          model: "carbon",
+          env: {},
+          homeDir: adminHome,
+          fetchImpl: offlineModelsFetch
+        })
+      )
+      expect(fallbackCarbon.endpoint.model).toBe(OPENAGENTS_CARBON_MODEL_ID)
+      expect(fallbackCarbon.catalog.map((m) => m.id)).toContain(OPENAGENTS_NEON_MODEL_ID)
+      expect(fallbackCarbon.catalog.map((m) => m.id)).toContain(OPENAGENTS_CARBON_MODEL_ID)
+    } finally {
+      fs.rmSync(adminHome, { recursive: true, force: true })
+    }
 
     // 3. Unauthenticated request for Neon/Carbon returns actionable login error instead of routing to local
     const noAuthFail = await Effect.runPromise(

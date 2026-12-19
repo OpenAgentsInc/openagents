@@ -150,6 +150,11 @@ async function startMockChatServer(
 ): Promise<{ baseUrl: string }> {
   let idx = 0
   const srv = http.createServer((req, res) => {
+    if (req.method !== "POST" || !req.url?.includes("/chat/completions")) {
+      res.writeHead(404, { "Content-Type": "application/json" })
+      res.end("{}")
+      return
+    }
     const chunks: Array<Buffer> = []
     req.on("data", (c: Buffer) => chunks.push(c))
     req.on("end", () => {
