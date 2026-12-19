@@ -39,7 +39,8 @@ export const MODEL_SUITES = [
   "apps/psionic-code/tests/tear/mcp-reconnect-and-tool-refresh.tear.ts",
   "apps/psionic-code/tests/tear/shutdown-coordinator.tear.ts",
   "apps/psionic-code/tests/tear/compaction-shake.tear.ts",
-  "apps/psionic-code/tests/tear/stall-watchdog.tear.ts"
+  "apps/psionic-code/tests/tear/stall-watchdog.tear.ts",
+  "packages/agent/src/psionic-engine/__tests__/goalVerificationGate.tear.ts"
 ]
 
 /** Multi-host process system tests (`*.system.ts`). */

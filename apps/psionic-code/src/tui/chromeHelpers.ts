@@ -24,6 +24,7 @@ import { formatRsiFooterBadge } from "../chat/rsiMode.ts"
 import { listSavedSessions } from "../chat/transcript.ts"
 import {
   BUILTIN_SUBAGENT_TYPES,
+  formatGoalActivityVerb,
   resolveModelContextWindowTokens,
   type SubagentRecordView,
   type TuiSessionController
@@ -783,14 +784,19 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     const elapsed = formatDurationHuman(now - spinnerStartedAt)
     const stallState = stalledRetryTracker.evaluate(now)
     const activeSession = deps.getSession()
+    const activeGoal = activeSession?.getGoalStore().getGoal()
+    const isVerifyingGoal = activeGoal?.status === "pending_verification"
     const hasActiveWork = Boolean(
-      activeSession?.getSubagentRegistry().hasRunning() ||
+      isVerifyingGoal ||
+        activeSession?.getSubagentRegistry().hasRunning() ||
         activeSession?.getTaskRuntime().hasForegroundTask()
     )
     const isRetryCountdown = stallState.retryCountdownLabel !== undefined
     const effectiveStallLabel =
       !isRetryCountdown && hasActiveWork ? undefined : stallState.stalledLabel
-    const displayVerb = stallState.retryCountdownLabel ?? spinnerVerb
+    const displayVerb =
+      stallState.retryCountdownLabel ??
+      (isVerifyingGoal ? (formatGoalActivityVerb(activeGoal) ?? spinnerVerb) : spinnerVerb)
     const segments = buildSpinnerRowSegments({
       frameIndex: spinnerFrameIndex,
       verb: displayVerb,

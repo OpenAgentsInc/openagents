@@ -14,7 +14,7 @@ import type { ImplicitTeamManager } from "../agents/team.ts"
 import type { SlashActionResult } from "../chat/commandRegistry.ts"
 import type { ContextBreakdownReport } from "../chat/contextBreakdown.ts"
 import type { DecisionAuditReceipt } from "../chat/decisionGate.ts"
-import type { ThreadGoal, ThreadGoalStatus } from "../chat/goalMode.ts"
+import type { GoalLifecycleStatus, ThreadGoal, ThreadGoalStatus } from "../chat/goalMode.ts"
 import type { DiscoveredInstructionFile } from "../chat/instructions.ts"
 import type {
   AgentPermissionMode,
@@ -335,6 +335,19 @@ export interface ChatSessionStatsView {
   readonly turns: number
   readonly totalInputTokens: number
   readonly totalOutputTokens: number
+}
+
+export type { GoalLifecycleStatus, ThreadGoal, ThreadGoalStatus }
+
+export function formatGoalActivityVerb(goal: Pick<ThreadGoal, "status"> | undefined): string | undefined {
+  if (!goal) return undefined
+  if (goal.status === "pending_verification") {
+    return "Verifying goal…"
+  }
+  if (goal.status === "active") {
+    return "Pursuing goal…"
+  }
+  return undefined
 }
 
 export type AutonomousContinuationStepView =

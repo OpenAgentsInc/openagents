@@ -3,14 +3,29 @@
  * wiring, and `WorkspaceToolContext` construction (preserving `allowedRoots` confinement and
  * `ShellOutputWatchdog` / `maxOutputBytes` runaway output protection without host OS sandboxing).
  */
+import { execFile } from "node:child_process"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { unwrapEffectiveToolTarget } from "@openagentsinc/agent/psionic-engine/index.ts"
+import {
+  buildSubagentSystemPrompt,
+  countOutstandingGoalTasks,
+  createVerifySubagentTools,
+  isVerifyReadOnlyBashCheckCommand,
+  parseVerifySubagentVerdict,
+  unwrapEffectiveToolTarget,
+  type GoalGateCommandOutput,
+  type VerifySubagentOutcome,
+  type VerifySubagentRequest
+} from "@openagentsinc/agent/psionic-engine/index.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 import { DEFAULT_MAX_SHELL_OUTPUT_BYTES } from "@openagentsinc/agent/sandbox/hostShellSandbox.ts"
 import { ShellOutputWatchdog } from "@openagentsinc/agent/sandbox/shellOutputWatchdog.ts"
-import { resetSessionBashCwd, setSessionBashCwd } from "@openagentsinc/agent/tools/workspaceTools.ts"
+import {
+  resetSessionBashCwd,
+  setSessionBashCwd,
+  toWireToolDefinitions
+} from "@openagentsinc/agent/tools/workspaceTools.ts"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { filterToolsByPolicy, type CustomAgentProfile } from "../agents/customProfiles.ts"
@@ -123,6 +138,7 @@ import {
   isLocalPsionicMetalEndpoint,
   streamChatTurn,
   type ChatEndpoint,
+  type ChatMessage,
   type ChatToolCall,
   type ExecutionMode,
   type ReasoningEffortProfile
@@ -395,6 +411,212 @@ export interface CreateStaticExtraBuiltinsDeps {
   ) =>
     | { readonly ok: true; readonly value?: string | boolean | undefined }
     | { readonly ok: false; readonly error: string }
+  readonly runGoalVerificationCommand?:
+    | ((command: string, cwd: string) => Effect.Effect<GoalGateCommandOutput>)
+    | undefined
+  readonly runGoalVerifySubagent?:
+    | ((req: VerifySubagentRequest) => Effect.Effect<VerifySubagentOutcome>)
+    | undefined
+}
+
+const DEFAULT_GOAL_VERIFY_CMD_TIMEOUT_MS = 60_000
+const MAX_VERIFY_SUBAGENT_ROUNDS = 8
+
+function executeReadOnlyGoalVerificationCommand(
+  command: string,
+  cwd: string
+): Effect.Effect<GoalGateCommandOutput> {
+  const verdict = isVerifyReadOnlyBashCheckCommand(command)
+  if (!verdict.allowed) {
+    return Effect.succeed({
+      ok: false,
+      exitCode: 126,
+      stdout: "",
+      stderr: verdict.reason ?? "Disallowed verification command."
+    })
+  }
+  return Effect.callback((resume) => {
+    const child = execFile(
+      "/bin/sh",
+      ["-lc", command],
+      {
+        cwd,
+        timeout: DEFAULT_GOAL_VERIFY_CMD_TIMEOUT_MS,
+        maxBuffer: 4 * 1024 * 1024,
+        env: {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: "0",
+          CI: "1"
+        }
+      },
+      (err, stdout, stderr) => {
+        const exitCode =
+          err && typeof err.code === "number" ? err.code : err !== null ? 1 : 0
+        resume(
+          Effect.succeed({
+            ok: err === null && exitCode === 0,
+            exitCode,
+            stdout: String(stdout ?? ""),
+            stderr: String(stderr ?? "")
+          })
+        )
+      }
+    )
+    return Effect.sync(() => {
+      try {
+        child.kill("SIGKILL")
+      } catch {
+        // Ignore terminated child
+      }
+    })
+  })
+}
+
+function runSessionReadOnlyVerifySubagent(
+  deps: CreateStaticExtraBuiltinsDeps,
+  req: VerifySubagentRequest
+): Effect.Effect<VerifySubagentOutcome> {
+  return Effect.gen(function* () {
+    let verifierReadCount = 0
+    let verifierBashCheckCount = 0
+    const verifyWatchdog = createSessionShellOutputWatchdog()
+    const verifyTools = createVerifySubagentTools({
+      confineWorkspace: true,
+      allowedRoots: () => deps.getAdditionalDirs(),
+      sandbox: buildWatchdogOptionsForToolContext({
+        homeDir: deps.homeDir,
+        additionalDirs: deps.getAdditionalDirs(),
+        maxOutputBytes: undefined,
+        watchdog: verifyWatchdog
+      }),
+      onReadToolExecuted: () => {
+        verifierReadCount += 1
+      },
+      onBashCheckExecuted: (cmd, out) => {
+        verifierBashCheckCount += 1
+        if (req.snapshot.isGitRepo) {
+          deps.goalStore.getGateCache().store(req.snapshot.digest, cmd, {
+            ok: out.ok,
+            exitCode: out.ok ? 0 : 1,
+            stdout: out.ok ? out.content : "",
+            stderr: out.ok ? "" : out.content
+          })
+        }
+      }
+    })
+    const toolMap = new Map<string, WorkspaceTool>(verifyTools.map((t) => [t.name, t]))
+    const wireTools = toWireToolDefinitions(verifyTools)
+    const endpoint = deps.getEndpoint()
+    const verifyFileStateCache = new FileStateCache()
+    const verifySessionId = `${req.goal.sessionId}:verify_${crypto.randomBytes(3).toString("hex")}`
+    const toolContext: WorkspaceToolContext = {
+      cwd: req.cwd,
+      sessionId: verifySessionId,
+      agentId: "verify",
+      model: endpoint.model,
+      provider: endpoint.provider,
+      endpointBaseUrl: endpoint.baseUrl,
+      confineWorkspace: true,
+      allowedRoots: () => deps.getAdditionalDirs(),
+      persistBashCwd: false,
+      fileStateCache: verifyFileStateCache,
+      signal: req.signal
+    }
+
+    const messages: Array<ChatMessage> = [
+      {
+        role: "system",
+        content: buildSubagentSystemPrompt("verify", req.cwd)
+      },
+      {
+        role: "user",
+        content: req.verificationPrompt
+      }
+    ]
+
+    let lastReply = ""
+    for (let round = 0; round < MAX_VERIFY_SUBAGENT_ROUNDS; round += 1) {
+      let roundText = ""
+      let roundCalls: ReadonlyArray<ChatToolCall> = []
+      yield* streamChatTurn(endpoint, messages, {
+        tools: wireTools,
+        reasoningEffort: "medium",
+        homeDir: deps.homeDir,
+        retry: BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS,
+        signal: req.signal,
+        fetchImpl: deps.getActiveTurnFetchImpl() ?? deps.hookFetchImpl
+      }).pipe(
+        Stream.runForEach((ev) =>
+          Effect.sync(() => {
+            if (ChatTurnEvent.guards.Delta(ev)) {
+              roundText += ev.text
+            } else if (ChatTurnEvent.guards.Done(ev)) {
+              if (ev.text.trim().length > 0) {
+                roundText = ev.text
+              }
+              roundCalls = ev.toolCalls ?? []
+            }
+          })
+        )
+      )
+
+      lastReply = roundText
+      if (roundCalls.length === 0) {
+        const verdict = parseVerifySubagentVerdict(roundText)
+        return {
+          passed: verdict.passed,
+          summary: verdict.summary,
+          verifierReadCount,
+          verifierBashCheckCount,
+          gaps: verdict.gaps
+        } satisfies VerifySubagentOutcome
+      }
+
+      messages.push({
+        role: "assistant",
+        content: roundText,
+        toolCalls: roundCalls.map((c) => ({ ...c }))
+      })
+
+      for (const call of roundCalls) {
+        const targetTool = toolMap.get(call.name)
+        const out: { readonly ok: boolean; readonly content: string } = targetTool
+          ? yield* targetTool.executeRaw(call.arguments, {
+              ...toolContext,
+              toolCallId: call.id
+            })
+          : {
+              ok: false,
+              content: `Tool '${call.name}' is prohibited for read-only 'verify' subagent.`
+            }
+        messages.push({
+          role: "tool",
+          toolCallId: call.id,
+          toolName: call.name,
+          content: out.content
+        })
+      }
+    }
+
+    const fallbackVerdict = parseVerifySubagentVerdict(lastReply)
+    return {
+      passed: fallbackVerdict.passed,
+      summary: fallbackVerdict.summary,
+      verifierReadCount,
+      verifierBashCheckCount,
+      gaps: fallbackVerdict.gaps
+    } satisfies VerifySubagentOutcome
+  }).pipe(
+    Effect.catch((err) =>
+      Effect.succeed<VerifySubagentOutcome>({
+        passed: false,
+        summary: `Verify subagent failed closed: ${err instanceof Error ? err.message : String(err)}`,
+        verifierReadCount: 0,
+        verifierBashCheckCount: 0,
+        gaps: [`Verify subagent error: ${err instanceof Error ? err.message : String(err)}`]
+      })
+    )
+  )
 }
 
 export function createStaticExtraBuiltins(
@@ -518,7 +740,27 @@ export function createStaticExtraBuiltins(
     )
   }
   if (!hasTool("get_goal")) {
-    extraBuiltins.push(...createGoalTools(deps.goalStore, deps.isPersistentMode))
+    const getOutstandingBackgroundTasks = () =>
+      countOutstandingGoalTasks(deps.taskRuntime.listTasks({ status: "running" }))
+    const runVerificationCommand =
+      deps.runGoalVerificationCommand ?? executeReadOnlyGoalVerificationCommand
+    const runVerifySubagent =
+      deps.runGoalVerifySubagent ??
+      ((req: VerifySubagentRequest) => runSessionReadOnlyVerifySubagent(deps, req))
+    deps.goalStore.bindRuntimeHooks({
+      cwd: () => deps.getCwd(),
+      getOutstandingBackgroundTasks,
+      runVerificationCommand,
+      runVerifySubagent
+    })
+    extraBuiltins.push(
+      ...createGoalTools(deps.goalStore, deps.isPersistentMode, {
+        getCwd: () => deps.getCwd(),
+        getOutstandingBackgroundTasks,
+        runVerificationCommand,
+        runVerifySubagent
+      })
+    )
   }
   if (!hasTool("rsi_loop_state")) {
     extraBuiltins.push(
