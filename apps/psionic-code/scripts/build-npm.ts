@@ -66,14 +66,13 @@ export const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
     nativeFiles: [
       "psionic-qwen4-serve",
       "qwen4-kernels.metal",
-      "openagents-swarm"
-    ],
-    optionalNativeFiles: [
       "psionic-nemochonk-serve",
       "nemochonk-kernels.metal",
       "psionic-glimmer-serve",
-      "glimmer-kernels.metal"
-    ]
+      "glimmer-kernels.metal",
+      "openagents-swarm"
+    ],
+    optionalNativeFiles: []
   },
   {
     slug: "darwin-x64",
@@ -97,12 +96,13 @@ export const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
     nativeFiles: [
       "openagents-swarm",
       "psionic-qwen4-serve",
-      "qwen4-kernels-cuda.ptxb"
-    ],
-    optionalNativeFiles: [
+      "qwen4-kernels-cuda.ptxb",
       "psionic-nemochonk-serve",
-      "nemochonk-kernels-cuda.ptxb"
-    ]
+      "nemochonk-kernels-cuda.ptxb",
+      "psionic-glimmer-serve",
+      "glimmer-kernels-cuda.ptxb"
+    ],
+    optionalNativeFiles: []
   },
   {
     slug: "linux-arm64",
@@ -115,7 +115,11 @@ export const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
     nativeFiles: ["openagents-swarm"],
     optionalNativeFiles: [
       "psionic-qwen4-serve",
-      "qwen4-kernels-cuda.ptxb"
+      "qwen4-kernels-cuda.ptxb",
+      "psionic-nemochonk-serve",
+      "nemochonk-kernels-cuda.ptxb",
+      "psionic-glimmer-serve",
+      "glimmer-kernels-cuda.ptxb"
     ]
   },
   {
@@ -130,6 +134,10 @@ export const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
     optionalNativeFiles: [
       "psionic-qwen4-serve.exe",
       "qwen4-kernels-cuda.ptxb",
+      "psionic-nemochonk-serve.exe",
+      "nemochonk-kernels-cuda.ptxb",
+      "psionic-glimmer-serve.exe",
+      "glimmer-kernels-cuda.ptxb",
       "openagents-swarm.exe"
     ]
   }
