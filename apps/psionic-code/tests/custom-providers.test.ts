@@ -620,4 +620,55 @@ describe("customProviders store & catalog integration", () => {
       }
     ])
   })
+
+  it("never probes /server_info, /props, or /health on custom providers pointing to cloud endpoints", async () => {
+    const homeDir = makeTempHome()
+    upsertCustomProvider(
+      {
+        id: "or-custom",
+        protocol: "openai-responses",
+        baseUrl: "https://openrouter.ai/api/v1",
+        apiKey: "sk-or-secret-token",
+        discoverModels: true,
+        enabled: true
+      },
+      homeDir
+    )
+    upsertCustomProvider(
+      {
+        id: "oa-trailing-dot",
+        protocol: "openai",
+        baseUrl: "https://api.openai.com./v1",
+        apiKey: "sk-oa-secret-token",
+        discoverModels: true,
+        enabled: true
+      },
+      homeDir
+    )
+
+    const seenUrls: Array<string> = []
+    const catalog = await discoverAvailableModels({
+      mode: "cloud",
+      homeDir,
+      env: {},
+      fetchImpl: async (input) => {
+        const url = String(input)
+        seenUrls.push(url)
+        if (url.endsWith("/models")) {
+          return new Response(
+            JSON.stringify({ data: [{ id: "gpt-4.1-mini" }] }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        return new Response("unexpected sidecar probe", { status: 500 })
+      }
+    })
+
+    expect(
+      seenUrls.some(
+        (u) => u.includes("/server_info") || u.includes("/props") || u.includes("/health")
+      )
+    ).toBe(false)
+    expect(matchCatalogModel(catalog, "or-custom/gpt-4.1-mini")).toBeDefined()
+  })
 })

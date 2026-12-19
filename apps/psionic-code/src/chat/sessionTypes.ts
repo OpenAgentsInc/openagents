@@ -90,6 +90,12 @@ import {
   type DecisionGateSettings
 } from "./decisionGate.ts"
 import { GoalStore, type ThreadGoal } from "./goalMode.ts"
+import {
+  getCachedPsionicHealthGenerate,
+  getCachedPsionicServerInfo,
+  type PsionicHealthGenerateResult,
+  type PsionicServerInfo
+} from "./localPsionic.ts"
 import type { NestedInstructionTracker } from "./instructions.ts"
 import { PsionicMemoryStore } from "./memoryStore.ts"
 import type { MicroCompactResult, MicroCompactState } from "./microCompact.ts"
@@ -1186,6 +1192,8 @@ export interface SessionCommandAdapterTarget {
   runDoctorDiagnostics(
     options?: RunDoctorChecksOptions
   ): Promise<{ readonly report: DoctorReport; readonly formatted: string }>
+  getServerInfo?(): PsionicServerInfo | undefined
+  getLastHealthGenerate?(): PsionicHealthGenerateResult | undefined
   getCachedInputTokens(): number
   getSessionDurationMs(): number
   getFileStateCache(): FileStateCache
@@ -1309,6 +1317,14 @@ export function buildSessionCommandAdapter(
     getContextBreakdown: () => session.getContextBreakdown(),
     getLastDoctorReport: () => session.getLastDoctorReport(),
     runDoctorDiagnostics: (opts) => session.runDoctorDiagnostics(opts),
+    getServerInfo: () =>
+      session.getServerInfo
+        ? session.getServerInfo()
+        : getCachedPsionicServerInfo(session.getEndpoint().baseUrl)?.info,
+    getLastHealthGenerate: () =>
+      session.getLastHealthGenerate
+        ? session.getLastHealthGenerate()
+        : getCachedPsionicHealthGenerate(session.getEndpoint().baseUrl),
     getCachedInputTokens: () => session.getCachedInputTokens(),
     getSessionDurationMs: () => session.getSessionDurationMs(),
     getFileStateCache: () => session.getFileStateCache(),

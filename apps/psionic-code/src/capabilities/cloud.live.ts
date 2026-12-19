@@ -33,6 +33,7 @@ import {
 } from "../chat/providerCloud.ts"
 import { createRsiCloudTool, invokeOpenAgentsRsiAction } from "../chat/rsiCloud.ts"
 import { RemoteControlBridge } from "../remote/remoteControl.ts"
+import { isForbiddenCloudEndpointUrl } from "../runtime/localInferenceGuard.ts"
 import { LazyOtlpExporter } from "../telemetry/otel.ts"
 import type { CloudCapabilities } from "./cloud.types.ts"
 
@@ -120,7 +121,8 @@ export const cloudCapabilities: CloudCapabilities = {
           protocol: "anthropic",
           baseUrl: "https://api.anthropic.com/v1",
           apiKey: anthropicKey,
-          status: "cloud"
+          status: "cloud",
+          userConfigured: true
         })
       }
 
@@ -133,7 +135,8 @@ export const cloudCapabilities: CloudCapabilities = {
           protocol: "openai",
           baseUrl: "https://api.openai.com/v1",
           apiKey: openaiKey,
-          status: "cloud"
+          status: "cloud",
+          userConfigured: true
         })
       }
 
@@ -146,7 +149,8 @@ export const cloudCapabilities: CloudCapabilities = {
           protocol: "openai",
           baseUrl: "https://openrouter.ai/api/v1",
           apiKey: openrouterKey,
-          status: "cloud"
+          status: "cloud",
+          userConfigured: true
         })
       }
 
@@ -159,7 +163,8 @@ export const cloudCapabilities: CloudCapabilities = {
           protocol: "openai",
           baseUrl: "https://api.fireworks.ai/inference/v1",
           apiKey: fireworksKey,
-          status: "cloud"
+          status: "cloud",
+          userConfigured: true
         })
       }
     }
@@ -206,7 +211,8 @@ export const cloudCapabilities: CloudCapabilities = {
             sessionHeader: cp.sessionHeader,
             contextLimit: model.contextLimit,
             status,
-            aliases
+            aliases,
+            userConfigured: true
           })
         }
       }
@@ -231,13 +237,15 @@ export const cloudCapabilities: CloudCapabilities = {
               entry.isLocal ? 1200 : 3000,
               entry.provider.headers
             ),
-            probeEndpointServerInfo(
-              entry.baseUrl,
-              entry.apiKey,
-              fetchImpl,
-              entry.isLocal ? 800 : 1800,
-              entry.provider.headers
-            )
+            entry.protocol === "anthropic" || isForbiddenCloudEndpointUrl(entry.baseUrl)
+              ? Promise.resolve(undefined)
+              : probeEndpointServerInfo(
+                  entry.baseUrl,
+                  entry.apiKey,
+                  fetchImpl,
+                  entry.isLocal ? 800 : 1800,
+                  entry.provider.headers
+                )
           ])
           return { entry, models, serverInfo }
         })
@@ -286,7 +294,8 @@ export const cloudCapabilities: CloudCapabilities = {
               ? { capabilities: serverInfo.capabilities }
               : {}),
             status,
-            aliases
+            aliases,
+            userConfigured: true
           })
         }
       }
@@ -306,7 +315,8 @@ export const cloudCapabilities: CloudCapabilities = {
             sessionHeader: "x-opencode-session",
             contextLimit: model.contextLimit,
             status: "cloud",
-            aliases: [...new Set([`opencode/${model.id}`, ...(model.aliases ?? [])])]
+            aliases: [...new Set([`opencode/${model.id}`, ...(model.aliases ?? [])])],
+            userConfigured: true
           })
         }
       }

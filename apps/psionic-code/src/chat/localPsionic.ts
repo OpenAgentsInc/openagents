@@ -31,10 +31,11 @@ import type { PlannedLocalModelPack } from "@openagentsinc/agent/sidecars/modelP
 import { resolveSharedQwen4Paths } from "@openagentsinc/agent/sidecars/qwen4LocalPaths.ts"
 import { PsionicModelStore, type PsionicDownloadProgress } from "@openagentsinc/agent/sidecars/store.ts"
 import { resolveSwarmBinaryPath } from "@openagentsinc/agent/sidecars/swarmSeedManager.ts"
-import { isExperimentalMistral5NanoEnabled } from "../features.ts"
+import { isCloudFeatureEnabled, isExperimentalMistral5NanoEnabled } from "../features.ts"
 import {
   CloudEndpointBlockedError,
-  assertLocalPsionicEndpointUrl
+  assertLocalPsionicEndpointUrl,
+  isForbiddenCloudEndpointUrl
 } from "../runtime/localInferenceGuard.ts"
 import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 
@@ -280,7 +281,12 @@ export interface PsionicHealthGenerateWire
 
 const PsionicHealthGenerateJson = Schema.fromJsonString(PsionicHealthGenerateWireSchema)
 
-export type PsionicHealthGenerateState = "healthy" | "busy" | "wedged" | "unhealthy"
+export type PsionicHealthGenerateState =
+  | "healthy"
+  | "busy"
+  | "wedged"
+  | "unhealthy"
+  | "unsupported"
 
 export interface PsionicHealthGenerateResult {
   readonly ok: boolean
@@ -605,7 +611,7 @@ export function normalizePsionicProbeCacheKey(baseUrlOrPort: string | number): s
   const root = resolvePsionicServerRootUrl(baseUrlOrPort)
   try {
     const parsed = new URL(root)
-    const rawHost = parsed.hostname.toLowerCase()
+    const rawHost = parsed.hostname.toLowerCase().replace(/\.+$/, "")
     const host =
       rawHost === "localhost" || rawHost === "::1" || rawHost === "[::1]" ? "127.0.0.1" : rawHost
     const port = parsed.port ? `:${parsed.port}` : ""
@@ -713,6 +719,38 @@ export interface ProbePsionicServerInfoOptions {
   readonly enforceLocalOnly?: boolean | undefined
 }
 
+function guardPsionicProbeUrl(
+  rawUrl: string,
+  context: string,
+  enforceLocalOnly: boolean
+): "allowed" | "unsupported" {
+  assertLocalPsionicEndpointUrl(rawUrl, {
+    context,
+    enforceLocalOnly
+  })
+  if (isForbiddenCloudEndpointUrl(rawUrl)) {
+    if (enforceLocalOnly) {
+      throw new CloudEndpointBlockedError(rawUrl, "forbidden-cloud-host")
+    }
+    return "unsupported"
+  }
+  return "allowed"
+}
+
+export function makeUnsupportedPsionicHealthGenerateResult(
+  guidance = "Psionic /health_generate probe is only supported on Psionic sidecar and self-hosted endpoints."
+): PsionicHealthGenerateResult {
+  return {
+    ok: false,
+    state: "unsupported",
+    timedOut: false,
+    supported: false,
+    elapsedMs: 0,
+    guidance,
+    checkedAtMs: Date.now()
+  }
+}
+
 /**
  * Typed Psionic server discovery (`#14825` / `psionic#1272`).
  * Queries `GET /server_info` first, falling back to `GET /props` -> `GET /health`
@@ -722,10 +760,24 @@ export async function probePsionicServerInfo(
   baseUrlOrPort: string | number,
   options: ProbePsionicServerInfoOptions = {}
 ): Promise<PsionicProbedServerInfo | undefined> {
+  const enforceLocalOnly = options.enforceLocalOnly ?? !isCloudFeatureEnabled()
+  if (typeof baseUrlOrPort === "string") {
+    const rawTrimmed = baseUrlOrPort.trim()
+    if (rawTrimmed.length === 0) return undefined
+    if (
+      guardPsionicProbeUrl(rawTrimmed, "Psionic server_info probe", enforceLocalOnly) ===
+      "unsupported"
+    ) {
+      return undefined
+    }
+  }
   const fetchImpl = options.fetchImpl ?? fetch
   const timeoutMs = options.timeoutMs ?? 700
   const root = resolvePsionicServerRootUrl(baseUrlOrPort)
   if (root.length === 0) return undefined
+  if (guardPsionicProbeUrl(root, "Psionic server_info probe", enforceLocalOnly) === "unsupported") {
+    return undefined
+  }
 
   const headers = new Headers({ accept: "application/json" })
   if (options.extraHeaders) {
@@ -738,12 +790,11 @@ export async function probePsionicServerInfo(
   }
 
   const fetchDecoded = async (url: string): Promise<PsionicServerInfo | undefined> => {
-    assertLocalPsionicEndpointUrl(url, {
-      context: "Psionic server_info probe",
-      ...(options.enforceLocalOnly !== undefined
-        ? { enforceLocalOnly: options.enforceLocalOnly }
-        : {})
-    })
+    if (
+      guardPsionicProbeUrl(url, "Psionic server_info probe", enforceLocalOnly) === "unsupported"
+    ) {
+      return undefined
+    }
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {
@@ -871,6 +922,12 @@ function buildHealthGenerateGuidance(
   timeoutMs: number,
   detail?: string
 ): string {
+  if (state === "unsupported") {
+    return (
+      detail ??
+      "Psionic /health_generate probe is only supported on Psionic sidecar and self-hosted endpoints."
+    )
+  }
   const isLoopback = isStrictLoopbackUrl(root)
   if (state === "healthy") {
     return detail
@@ -1009,17 +1066,34 @@ export async function probePsionicHealthGenerate(
   baseUrlOrPort: string | number,
   options: ProbePsionicHealthGenerateOptions = {}
 ): Promise<PsionicHealthGenerateResult> {
+  const enforceLocalOnly = options.enforceLocalOnly ?? !isCloudFeatureEnabled()
+  if (typeof baseUrlOrPort === "string") {
+    const rawTrimmed = baseUrlOrPort.trim()
+    if (rawTrimmed.length === 0) {
+      return makeUnsupportedPsionicHealthGenerateResult()
+    }
+    if (
+      guardPsionicProbeUrl(rawTrimmed, "Psionic health_generate probe", enforceLocalOnly) ===
+      "unsupported"
+    ) {
+      return makeUnsupportedPsionicHealthGenerateResult()
+    }
+  }
   const fetchImpl = options.fetchImpl ?? fetch
   const timeoutMs = clampHealthGenerateTimeoutMs(options.timeoutMs)
   const root = resolvePsionicServerRootUrl(baseUrlOrPort)
+  if (
+    root.length === 0 ||
+    guardPsionicProbeUrl(root, "Psionic health_generate probe", enforceLocalOnly) === "unsupported"
+  ) {
+    return makeUnsupportedPsionicHealthGenerateResult()
+  }
   const url = `${root}/health_generate?timeout_ms=${timeoutMs}${options.requireStep ? "&require_step=1" : ""}`
-
-  assertLocalPsionicEndpointUrl(url, {
-    context: "Psionic health_generate probe",
-    ...(options.enforceLocalOnly !== undefined
-      ? { enforceLocalOnly: options.enforceLocalOnly }
-      : {})
-  })
+  if (
+    guardPsionicProbeUrl(url, "Psionic health_generate probe", enforceLocalOnly) === "unsupported"
+  ) {
+    return makeUnsupportedPsionicHealthGenerateResult()
+  }
 
   const headers = new Headers({ accept: "application/json" })
   if (options.extraHeaders) {
@@ -1041,12 +1115,12 @@ export async function probePsionicHealthGenerate(
     const elapsedMs = performance.now() - startedAt
     if (res.status === 404) {
       const healthUrl = `${root}/health`
-      assertLocalPsionicEndpointUrl(healthUrl, {
-        context: "Psionic health fallback probe",
-        ...(options.enforceLocalOnly !== undefined
-          ? { enforceLocalOnly: options.enforceLocalOnly }
-          : {})
-      })
+      if (
+        guardPsionicProbeUrl(healthUrl, "Psionic health fallback probe", enforceLocalOnly) ===
+        "unsupported"
+      ) {
+        return makeUnsupportedPsionicHealthGenerateResult()
+      }
       const healthRes = await fetchImpl(healthUrl, {
         method: "GET",
         headers,
@@ -1202,21 +1276,37 @@ export function probePsionicServerInfoSync(
   baseUrlOrPort: string | number,
   options: Omit<ProbePsionicServerInfoOptions, "fetchImpl"> = {}
 ): PsionicProbedServerInfo | undefined {
+  const enforceLocalOnly = options.enforceLocalOnly ?? !isCloudFeatureEnabled()
+  if (typeof baseUrlOrPort === "string") {
+    const rawTrimmed = baseUrlOrPort.trim()
+    if (rawTrimmed.length === 0) return undefined
+    if (
+      guardPsionicProbeUrl(rawTrimmed, "Psionic server_info sync probe", enforceLocalOnly) ===
+      "unsupported"
+    ) {
+      return undefined
+    }
+  }
   const timeoutMs = options.timeoutMs ?? 800
   const root = resolvePsionicServerRootUrl(baseUrlOrPort)
   if (!/^https?:\/\//i.test(root)) return undefined
+  if (
+    guardPsionicProbeUrl(root, "Psionic server_info sync probe", enforceLocalOnly) === "unsupported"
+  ) {
+    return undefined
+  }
   for (const [source, suffix] of [
     ["server_info", "/server_info"],
     ["props", "/props"],
     ["health", "/health"]
   ] as const) {
     const url = `${root}${suffix}`
-    assertLocalPsionicEndpointUrl(url, {
-      context: "Psionic server_info sync probe",
-      ...(options.enforceLocalOnly !== undefined
-        ? { enforceLocalOnly: options.enforceLocalOnly }
-        : {})
-    })
+    if (
+      guardPsionicProbeUrl(url, "Psionic server_info sync probe", enforceLocalOnly) ===
+      "unsupported"
+    ) {
+      return undefined
+    }
     const res = curlGetSync(url, timeoutMs, options.apiKey, options.extraHeaders)
     if (!res.ok || res.httpStatus !== 200) continue
     const decoded = decodePsionicServerInfoText(res.bodyText)
@@ -1241,27 +1331,46 @@ export function probePsionicHealthGenerateSync(
   baseUrlOrPort: string | number,
   options: Omit<ProbePsionicHealthGenerateOptions, "fetchImpl"> = {}
 ): PsionicHealthGenerateResult | undefined {
+  const enforceLocalOnly = options.enforceLocalOnly ?? !isCloudFeatureEnabled()
+  if (typeof baseUrlOrPort === "string") {
+    const rawTrimmed = baseUrlOrPort.trim()
+    if (rawTrimmed.length === 0) {
+      return makeUnsupportedPsionicHealthGenerateResult()
+    }
+    if (
+      guardPsionicProbeUrl(rawTrimmed, "Psionic health_generate sync probe", enforceLocalOnly) ===
+      "unsupported"
+    ) {
+      return makeUnsupportedPsionicHealthGenerateResult()
+    }
+  }
   const timeoutMs = clampHealthGenerateTimeoutMs(options.timeoutMs)
   const root = resolvePsionicServerRootUrl(baseUrlOrPort)
   if (!/^https?:\/\//i.test(root)) return undefined
+  if (
+    guardPsionicProbeUrl(root, "Psionic health_generate sync probe", enforceLocalOnly) ===
+    "unsupported"
+  ) {
+    return makeUnsupportedPsionicHealthGenerateResult()
+  }
   const url = `${root}/health_generate?timeout_ms=${timeoutMs}${options.requireStep ? "&require_step=1" : ""}`
-  assertLocalPsionicEndpointUrl(url, {
-    context: "Psionic health_generate sync probe",
-    ...(options.enforceLocalOnly !== undefined
-      ? { enforceLocalOnly: options.enforceLocalOnly }
-      : {})
-  })
+  if (
+    guardPsionicProbeUrl(url, "Psionic health_generate sync probe", enforceLocalOnly) ===
+    "unsupported"
+  ) {
+    return makeUnsupportedPsionicHealthGenerateResult()
+  }
   const startedAt = performance.now()
   const res = curlGetSync(url, timeoutMs, options.apiKey, options.extraHeaders)
   const elapsedMs = performance.now() - startedAt
   if (res.httpStatus === 404) {
     const healthUrl = `${root}/health`
-    assertLocalPsionicEndpointUrl(healthUrl, {
-      context: "Psionic health sync fallback",
-      ...(options.enforceLocalOnly !== undefined
-        ? { enforceLocalOnly: options.enforceLocalOnly }
-        : {})
-    })
+    if (
+      guardPsionicProbeUrl(healthUrl, "Psionic health sync fallback", enforceLocalOnly) ===
+      "unsupported"
+    ) {
+      return makeUnsupportedPsionicHealthGenerateResult()
+    }
     const health = curlGetSync(healthUrl, Math.min(1_000, timeoutMs), options.apiKey, options.extraHeaders)
     if (health.ok && health.httpStatus === 200) {
       const okFallback: PsionicHealthGenerateResult = {

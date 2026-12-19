@@ -28,7 +28,10 @@ import {
   formatOutputStylesList,
   type OutputStyleDefinition
 } from "../outputStyles/loader.ts"
-import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts"
+import {
+  CloudEndpointBlockedError,
+  assertLocalPsionicEndpointUrl
+} from "../runtime/localInferenceGuard.ts"
 import {
   BUILTIN_COMMANDS,
   TRUST_COMMAND_DESCRIPTOR,
@@ -120,6 +123,7 @@ import {
   getCachedPsionicServerInfo,
   inspectInstalledPq4aLoraCheckpoint,
   localPsionicProviderName,
+  makeUnsupportedPsionicHealthGenerateResult,
   probePsionicHealthGenerate,
   probePsionicHealthGenerateSync,
   probePsionicServerInfo,
@@ -454,20 +458,38 @@ export async function executeStatusSlashCommand(
   const ep = ctx.getEndpoint()
   const enforceLocalOnly = !cloudCapabilities.cloudEnabled
   const effectiveTimeoutMs = options.timeoutMs ?? parsed.timeoutMs
-  const probedInfo =
-    ctx.getServerInfo?.() ??
-    (
-      await probePsionicServerInfo(ep.baseUrl, {
-        apiKey: ep.apiKey,
-        extraHeaders: ep.headers,
-        fetchImpl: options.fetchImpl,
-        timeoutMs: Math.min(1_500, effectiveTimeoutMs ?? 1_000),
-        enforceLocalOnly
-      }).catch(() => undefined)
-    )?.info ??
-    getCachedPsionicServerInfo(ep.baseUrl)?.info
 
-  let healthGenerate = ctx.getLastHealthGenerate?.()
+  if (ep.protocol === "anthropic") {
+    const healthGenerate = parsed.check
+      ? makeUnsupportedPsionicHealthGenerateResult(
+          "Psionic /health_generate probe is not supported for Anthropic wire endpoints."
+        )
+      : undefined
+    return {
+      text: formatStatusReportText(ctx, { healthGenerate }),
+      ...(healthGenerate !== undefined ? { healthGenerate } : {})
+    }
+  }
+
+  let probedInfo = ctx.getServerInfo?.() ?? getCachedPsionicServerInfo(ep.baseUrl)?.info
+  if (!probedInfo) {
+    try {
+      probedInfo = (
+        await probePsionicServerInfo(ep.baseUrl, {
+          apiKey: ep.apiKey,
+          extraHeaders: ep.headers,
+          fetchImpl: options.fetchImpl,
+          timeoutMs: Math.min(1_500, effectiveTimeoutMs ?? 1_000),
+          enforceLocalOnly
+        })
+      )?.info
+    } catch (err) {
+      if (err instanceof CloudEndpointBlockedError) throw err
+    }
+    probedInfo ??= getCachedPsionicServerInfo(ep.baseUrl)?.info
+  }
+
+  let healthGenerate: PsionicHealthGenerateResult | undefined
   if (parsed.check) {
     healthGenerate = await probePsionicHealthGenerate(ep.baseUrl, {
       timeoutMs: effectiveTimeoutMs,
@@ -477,8 +499,9 @@ export async function executeStatusSlashCommand(
       fetchImpl: options.fetchImpl,
       enforceLocalOnly
     })
-  } else if (!healthGenerate) {
-    healthGenerate = getCachedPsionicHealthGenerate(ep.baseUrl)
+  } else {
+    healthGenerate =
+      ctx.getLastHealthGenerate?.() ?? getCachedPsionicHealthGenerate(ep.baseUrl)
   }
 
   return {
@@ -1262,14 +1285,33 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     const parsed = parseStatusSlashArgs(args)
     const ep = ctx.getEndpoint()
     const enforceLocalOnly = !cloudCapabilities.cloudEnabled
+    const run = (opts?: { readonly fetchImpl?: typeof fetch; readonly timeoutMs?: number }) =>
+      executeStatusSlashCommand(ctx, args, opts)
+
+    if (ep.protocol === "anthropic") {
+      const healthGenerate = parsed.check
+        ? makeUnsupportedPsionicHealthGenerateResult(
+            "Psionic /health_generate probe is not supported for Anthropic wire endpoints."
+          )
+        : undefined
+      return {
+        kind: "output",
+        text: formatStatusReportText(ctx, { healthGenerate }),
+        modalPayload: {
+          ...(healthGenerate !== undefined ? { healthGenerate } : {}),
+          run
+        }
+      }
+    }
+
     let serverInfo =
       ctx.getServerInfo?.() ?? getCachedPsionicServerInfo(ep.baseUrl)?.info
-    let healthGenerate =
-      ctx.getLastHealthGenerate?.() ??
-      (parsed.check ? undefined : getCachedPsionicHealthGenerate(ep.baseUrl))
+    let healthGenerate = parsed.check
+      ? undefined
+      : (ctx.getLastHealthGenerate?.() ?? getCachedPsionicHealthGenerate(ep.baseUrl))
 
     if (parsed.check) {
-      if (!serverInfo && ctx.getServerInfo === undefined) {
+      if (!serverInfo) {
         try {
           serverInfo = probePsionicServerInfoSync(ep.baseUrl, {
             apiKey: ep.apiKey,
@@ -1281,33 +1323,36 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
           // Non-fatal: continue to health_generate check
         }
       }
-      if (!healthGenerate && ctx.getLastHealthGenerate === undefined) {
-        try {
-          healthGenerate = probePsionicHealthGenerateSync(ep.baseUrl, {
-            timeoutMs: parsed.timeoutMs,
-            requireStep: parsed.requireStep,
-            apiKey: ep.apiKey,
-            extraHeaders: ep.headers,
-            enforceLocalOnly
-          })
-        } catch (err) {
-          healthGenerate = {
-            ok: false,
-            state: "unhealthy",
-            timedOut: false,
-            supported: false,
-            elapsedMs: 0,
-            error: err instanceof Error ? err.message : String(err),
-            guidance: err instanceof Error ? err.message : String(err),
-            checkedAtMs: Date.now()
-          }
+      try {
+        healthGenerate = probePsionicHealthGenerateSync(ep.baseUrl, {
+          timeoutMs: parsed.timeoutMs,
+          requireStep: parsed.requireStep,
+          apiKey: ep.apiKey,
+          extraHeaders: ep.headers,
+          enforceLocalOnly
+        })
+      } catch (err) {
+        healthGenerate = {
+          ok: false,
+          state: "unhealthy",
+          timedOut: false,
+          supported: false,
+          elapsedMs: 0,
+          error: err instanceof Error ? err.message : String(err),
+          guidance: err instanceof Error ? err.message : String(err),
+          checkedAtMs: Date.now()
         }
       }
     }
 
     return {
       kind: "output",
-      text: formatStatusReportText(ctx, { serverInfo, healthGenerate })
+      text: formatStatusReportText(ctx, { serverInfo, healthGenerate }),
+      modalPayload: {
+        ...(serverInfo !== undefined ? { serverInfo } : {}),
+        ...(healthGenerate !== undefined ? { healthGenerate } : {}),
+        run
+      }
     }
   },
 

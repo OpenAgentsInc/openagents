@@ -1119,7 +1119,11 @@ export async function coalesceAndSeedSubagentPrefix(input: {
   readonly sessionId?: string | undefined
   readonly signal?: AbortSignal | undefined
 }): Promise<boolean> {
-  if (input.signal?.aborted || input.endpoint.protocol === "anthropic") {
+  if (
+    input.signal?.aborted ||
+    input.endpoint.protocol === "anthropic" ||
+    supportsMaxNewTokensZeroPrefixSeed(input.endpoint, input.catalog) === false
+  ) {
     return false
   }
   await waitForActiveAgentToolStreamEnd(input.endpoint.baseUrl, {
@@ -2250,7 +2254,8 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           !seedTargetEndpoint ||
           forkMode === "same_model_cache_exact" ||
           seedTargetEndpoint.protocol === "anthropic" ||
-          seedTargetEndpoint.maxSlots === 1
+          seedTargetEndpoint.maxSlots === 1 ||
+          supportsMaxNewTokensZeroPrefixSeed(seedTargetEndpoint, deps.getCatalog()) === false
         ) {
           return undefined
         }

@@ -20,7 +20,8 @@ import type { AnthropicSystemBlockLike } from "../capabilities/cloud.types.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import {
   CloudEndpointBlockedError,
-  assertLocalPsionicEndpointUrl
+  assertLocalPsionicEndpointUrl,
+  isForbiddenCloudEndpointUrl
 } from "../runtime/localInferenceGuard.ts"
 import { isExperimentalMistral5NanoEnabled } from "../features.ts"
 import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
@@ -420,6 +421,7 @@ export interface AvailableModelOption {
   readonly status: "live" | "cloud" | "local-installed" | "not-installed" | "login-required"
   readonly aliases?: ReadonlyArray<string> | undefined
   readonly localPsionic?: InstalledLocalPsionicModel | undefined
+  readonly userConfigured?: boolean | undefined
 }
 
 export interface ResolvedChatSelection {
@@ -784,10 +786,13 @@ async function probeOpenAiModels(
 }
 
 const MAX_ENDPOINT_SUMMARY_CACHE = 64
+const NEGATIVE_ENDPOINT_SERVER_INFO_TTL_MS = 60_000
 const endpointServerInfoSummaryCache = new Map<string, ProbedServerInfoSummary>()
+const endpointServerInfoNegativeCache = new Map<string, number>()
 
 function cacheEndpointServerInfoSummary(baseUrl: string, summary: ProbedServerInfoSummary): void {
   const key = normalizePsionicProbeCacheKey(baseUrl)
+  endpointServerInfoNegativeCache.delete(key)
   if (endpointServerInfoSummaryCache.has(key)) endpointServerInfoSummaryCache.delete(key)
   endpointServerInfoSummaryCache.set(key, summary)
   while (endpointServerInfoSummaryCache.size > MAX_ENDPOINT_SUMMARY_CACHE) {
@@ -795,6 +800,33 @@ function cacheEndpointServerInfoSummary(baseUrl: string, summary: ProbedServerIn
     if (oldest === undefined) break
     endpointServerInfoSummaryCache.delete(oldest)
   }
+}
+
+function cacheNegativeEndpointServerInfo(baseUrl: string): void {
+  const key = normalizePsionicProbeCacheKey(baseUrl)
+  if (endpointServerInfoSummaryCache.has(key) || getCachedPsionicServerInfo(baseUrl) !== undefined) {
+    return
+  }
+  if (endpointServerInfoNegativeCache.has(key)) endpointServerInfoNegativeCache.delete(key)
+  endpointServerInfoNegativeCache.set(key, Date.now() + NEGATIVE_ENDPOINT_SERVER_INFO_TTL_MS)
+  while (endpointServerInfoNegativeCache.size > MAX_ENDPOINT_SUMMARY_CACHE) {
+    const oldest = endpointServerInfoNegativeCache.keys().next().value
+    if (oldest === undefined) break
+    endpointServerInfoNegativeCache.delete(oldest)
+  }
+}
+
+export function hasNegativeEndpointServerInfoCache(baseUrl: string): boolean {
+  const key = normalizePsionicProbeCacheKey(baseUrl)
+  if (endpointServerInfoSummaryCache.has(key) || getCachedPsionicServerInfo(baseUrl) !== undefined) {
+    endpointServerInfoNegativeCache.delete(key)
+    return false
+  }
+  const expiresAt = endpointServerInfoNegativeCache.get(key)
+  if (expiresAt === undefined) return false
+  if (Date.now() < expiresAt) return true
+  endpointServerInfoNegativeCache.delete(key)
+  return false
 }
 
 export function getCachedEndpointServerInfo(baseUrl: string): ProbedServerInfoSummary | undefined {
@@ -813,7 +845,23 @@ export async function probeEndpointServerInfo(
   extraHeaders?: Readonly<Record<string, string>> | undefined
 ): Promise<ProbedServerInfoSummary | undefined> {
   const enforceLocalOnly = !cloudCapabilities.cloudEnabled
-  const typedLocal = await probePsionicServerInfo(baseUrl, {
+  const trimmedBaseUrl = baseUrl.trim()
+  if (trimmedBaseUrl.length === 0) return undefined
+  assertLocalPsionicEndpointUrl(trimmedBaseUrl, {
+    context: "Psionic endpoint server_info probe",
+    enforceLocalOnly
+  })
+  if (isForbiddenCloudEndpointUrl(trimmedBaseUrl)) {
+    if (enforceLocalOnly) {
+      throw new CloudEndpointBlockedError(trimmedBaseUrl, "forbidden-cloud-host")
+    }
+    cacheNegativeEndpointServerInfo(trimmedBaseUrl)
+    return undefined
+  }
+  if (hasNegativeEndpointServerInfoCache(trimmedBaseUrl)) {
+    return undefined
+  }
+  const typedLocal = await probePsionicServerInfo(trimmedBaseUrl, {
     apiKey,
     extraHeaders,
     fetchImpl,
@@ -823,11 +871,11 @@ export async function probeEndpointServerInfo(
   if (typedLocal) {
     const summary = extractServerInfoSummary(typedLocal.info)
     if (summary) {
-      cacheEndpointServerInfoSummary(baseUrl, summary)
+      cacheEndpointServerInfoSummary(trimmedBaseUrl, summary)
       return summary
     }
   }
-  const summary = await probeServerInfoEndpoints(baseUrl, {
+  const summary = await probeServerInfoEndpoints(trimmedBaseUrl, {
     apiKey,
     extraHeaders,
     fetchImpl,
@@ -835,9 +883,13 @@ export async function probeEndpointServerInfo(
     enforceLocalOnly
   })
   if (summary) {
-    cacheEndpointServerInfoSummary(baseUrl, summary)
+    cacheEndpointServerInfoSummary(trimmedBaseUrl, summary)
+    return summary
   }
-  return summary
+  if (!typedLocal || typedLocal.source === "health") {
+    cacheNegativeEndpointServerInfo(trimmedBaseUrl)
+  }
+  return undefined
 }
 
 export function matchCatalogModel(
@@ -901,7 +953,11 @@ export function isOpenAgentsFullCatalogAdmin(
 export function isPubliclyVisibleModelOption(model: {
   readonly id: string
   readonly provider?: string | undefined
+  readonly userConfigured?: boolean | undefined
 }): boolean {
+  if (model.userConfigured === true) {
+    return true
+  }
   const lower = model.id.trim().toLowerCase()
   return (
     lower === "local/pq4a" ||
@@ -3676,6 +3732,9 @@ async function* iterateSseEvents(
     }
   }
   const resolveTtftWatchdogMs = (ep: ChatEndpoint): number => {
+    if (ep.protocol === "anthropic" || isForbiddenCloudEndpointUrl(ep.baseUrl)) {
+      return 0
+    }
     if (retryOptions?.ttftWatchdogMs !== undefined) {
       return Math.floor(retryOptions.ttftWatchdogMs)
     }
@@ -4844,6 +4903,7 @@ export function isPsionicPrefixWarmed(
 export function clearPsionicPrefixSeedCacheForTests(): void {
   completedPrewarmTtl.clear()
   endpointServerInfoSummaryCache.clear()
+  endpointServerInfoNegativeCache.clear()
   strictToolsRejectedEndpoints.clear()
   cachedPreferenceStrictTools = undefined
 }
@@ -4853,21 +4913,23 @@ export function supportsMaxNewTokensZeroPrefixSeed(
   catalog?: ReadonlyArray<AvailableModelOption>
 ): boolean | "unknown" {
   if (endpoint.protocol === "anthropic") return false
+  if (isForbiddenCloudEndpointUrl(endpoint.baseUrl)) return false
   const localProbed: PsionicServerInfo | undefined = getCachedPsionicServerInfo(
     endpoint.baseUrl
   )?.info
   if (localProbed?.capabilities?.max_new_tokens_zero !== undefined) {
     return localProbed.capabilities.max_new_tokens_zero
   }
-  const summary = getCachedEndpointServerInfo(endpoint.baseUrl)
+  const cacheKey = normalizePsionicProbeCacheKey(endpoint.baseUrl)
+  const directSummary = endpointServerInfoSummaryCache.get(cacheKey)
+  const summary = directSummary ?? (localProbed ? extractServerInfoSummary(localProbed) : undefined)
   if (summary?.capabilities?.maxNewTokensZero !== undefined) {
     return summary.capabilities.maxNewTokensZero
   }
   if (catalog) {
-    const targetKey = normalizePsionicProbeCacheKey(endpoint.baseUrl)
     const matched = catalog.find(
       (c) =>
-        normalizePsionicProbeCacheKey(c.baseUrl) === targetKey &&
+        normalizePsionicProbeCacheKey(c.baseUrl) === cacheKey &&
         (c.id === endpoint.model || (c.aliases?.includes(endpoint.model) ?? false))
     )
     if (matched?.capabilities?.maxNewTokensZero !== undefined) {
@@ -4875,12 +4937,16 @@ export function supportsMaxNewTokensZeroPrefixSeed(
     }
   }
   if (
-    isLocalPsionicQwen4Endpoint(endpoint) ||
-    isLocalPsionicNemochonkEndpoint(endpoint) ||
-    isSupportedLocalPq4aModel(endpoint.model) ||
-    endpoint.model.trim().toLowerCase() === "openagents/pq4a"
+    isStrictLoopbackUrl(endpoint.baseUrl) &&
+    (isLocalPsionicQwen4Endpoint(endpoint) ||
+      isLocalPsionicNemochonkEndpoint(endpoint) ||
+      isSupportedLocalPq4aModel(endpoint.model) ||
+      endpoint.model.trim().toLowerCase() === "openagents/pq4a")
   ) {
     return true
+  }
+  if (directSummary !== undefined || hasNegativeEndpointServerInfoCache(endpoint.baseUrl)) {
+    return false
   }
   return "unknown"
 }

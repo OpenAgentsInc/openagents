@@ -8,9 +8,11 @@
  */
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import { isCloudFeatureEnabled } from "../features.ts"
 import {
   CloudEndpointBlockedError,
-  assertLocalPsionicEndpointUrl
+  assertLocalPsionicEndpointUrl,
+  isForbiddenCloudEndpointUrl
 } from "../runtime/localInferenceGuard.ts"
 import type { ToolWireDefinition, WorkspaceToolParameters } from "../tools/workspaceTools.ts"
 import type { ReasoningEffortProfile } from "./preferences.ts"
@@ -241,12 +243,12 @@ const decodeJsonRecordString = Schema.decodeUnknownOption(JsonRecordFromString)
 const DYNAMIC_BOUNDARY_MARKER = "__PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY__"
 
 function stripDynamicBoundary(text: string): string {
-  if (!text.includes(DYNAMIC_BOUNDARY_MARKER)) return text
+  if (!text.includes(DYNAMIC_BOUNDARY_MARKER)) return text.trim()
   return text
     .split(DYNAMIC_BOUNDARY_MARKER)
-    .map((s) => s.replace(/^\n+|\n+$/g, ""))
+    .map((s) => s.trim())
     .filter((s) => s.length > 0)
-    .join("\n")
+    .join("\n\n")
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -1784,10 +1786,38 @@ export async function probeServerInfoEndpoints(
     readonly enforceLocalOnly?: boolean | undefined
   } = {}
 ): Promise<ProbedServerInfoSummary | undefined> {
+  const enforceLocalOnly = options.enforceLocalOnly ?? !isCloudFeatureEnabled()
+  const trimmedBaseUrl = baseUrl.trim()
+  if (trimmedBaseUrl.length === 0) return undefined
+
+  assertLocalPsionicEndpointUrl(trimmedBaseUrl, {
+    context: "server_info discovery",
+    enforceLocalOnly
+  })
+  if (isForbiddenCloudEndpointUrl(trimmedBaseUrl)) {
+    if (enforceLocalOnly) {
+      throw new CloudEndpointBlockedError(trimmedBaseUrl, "forbidden-cloud-host")
+    }
+    return undefined
+  }
+
   const fetchImpl = options.fetchImpl ?? fetch
   const timeoutMs = options.timeoutMs ?? 1000
-  const candidates = buildServerInfoCandidateUrls(baseUrl)
+  const candidates = buildServerInfoCandidateUrls(trimmedBaseUrl)
   if (candidates.length === 0) return undefined
+
+  for (const candidateUrl of candidates) {
+    assertLocalPsionicEndpointUrl(candidateUrl, {
+      context: "server_info discovery",
+      enforceLocalOnly
+    })
+    if (isForbiddenCloudEndpointUrl(candidateUrl)) {
+      if (enforceLocalOnly) {
+        throw new CloudEndpointBlockedError(candidateUrl, "forbidden-cloud-host")
+      }
+      return undefined
+    }
+  }
 
   const headers = new Headers({ accept: "application/json" })
   if (options.extraHeaders) {
@@ -1800,12 +1830,6 @@ export async function probeServerInfoEndpoints(
   }
 
   for (const url of candidates) {
-    assertLocalPsionicEndpointUrl(url, {
-      context: "server_info discovery",
-      ...(options.enforceLocalOnly !== undefined
-        ? { enforceLocalOnly: options.enforceLocalOnly }
-        : {})
-    })
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {

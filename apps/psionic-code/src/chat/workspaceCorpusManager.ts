@@ -34,7 +34,7 @@ import {
   assertLocalPsionicEndpointUrl,
   isForbiddenCloudEndpointUrl
 } from "../runtime/localInferenceGuard.ts"
-import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
+import { isStrictLoopbackHost, isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import { getCachedPsionicServerInfo, normalizePsionicProbeCacheKey } from "./localPsionic.ts"
 import { getCachedEndpointServerInfo } from "./provider.ts"
 
@@ -201,7 +201,7 @@ export function deriveWorkspaceCorpusId(worktreePath: string, sessionId: string)
 }
 
 function isDisallowedNonLoopbackHost(hostname: string): boolean {
-  const lower = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "")
+  const lower = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "")
   if (
     lower.length === 0 ||
     lower === "0.0.0.0" ||
@@ -215,12 +215,38 @@ function isDisallowedNonLoopbackHost(hostname: string): boolean {
   return false
 }
 
+function isCanonicalLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "")
+  if (normalized.length === 0) return false
+  if (normalized === "localhost" || normalized.endsWith(".localhost")) return true
+  if (isStrictLoopbackHost(normalized)) return true
+  if (normalized.startsWith("::") && !normalized.startsWith("::ffff:")) {
+    const tail = normalized.slice(2)
+    if (isStrictLoopbackHost(`::ffff:${tail}`)) return true
+  }
+  return false
+}
+
 export function hasProbedExternalCorpusCapability(rawUrl: string): boolean {
-  const localCached = getCachedPsionicServerInfo(rawUrl)?.info
+  const trimmed = rawUrl.trim()
+  if (trimmed.length === 0 || isForbiddenCloudEndpointUrl(trimmed)) {
+    return false
+  }
+  if (!isStrictLoopbackUrl(trimmed)) {
+    try {
+      const parsed = new URL(trimmed)
+      if (isCanonicalLoopbackHostname(parsed.hostname)) {
+        return false
+      }
+    } catch {
+      return false
+    }
+  }
+  const localCached = getCachedPsionicServerInfo(trimmed)?.info
   if (localCached?.capabilities?.external_corpus !== undefined) {
     return localCached.capabilities.external_corpus === true
   }
-  const summary = getCachedEndpointServerInfo(rawUrl)
+  const summary = getCachedEndpointServerInfo(trimmed)
   if (summary?.capabilities?.externalCorpus !== undefined) {
     return summary.capabilities.externalCorpus === true
   }
@@ -305,6 +331,13 @@ export function resolveSafeWorkspaceCorpusEndpoint(
   }
 
   const strictLoopback = isStrictLoopbackUrl(trimmed)
+  if (!strictLoopback && isCanonicalLoopbackHostname(parsed.hostname)) {
+    throw new CloudEndpointBlockedError(
+      trimmed,
+      "non-loopback-inference",
+      `workspaceCorpus: Refused non-strict or obfuscated loopback endpoint '${trimmed}'.`
+    )
+  }
   if (options?.requireStrictLoopback === true && !strictLoopback) {
     throw new CloudEndpointBlockedError(
       trimmed,
@@ -727,6 +760,25 @@ interface ActiveOriginRegistration {
   explicitExternalCorpusCapability: boolean | undefined
 }
 
+interface ActiveOriginTargetSnapshot {
+  readonly originKey: string
+  readonly baseUrl: string
+  readonly corpusId: string
+  readonly fetchImpl: typeof fetch | undefined
+  readonly apiKey: string | undefined
+  readonly extraHeaders: Readonly<Record<string, string>> | undefined
+  readonly explicitExternalCorpusCapability: boolean | undefined
+}
+
+interface InFlightCorpusAdd {
+  readonly originKey: string
+  readonly baseUrl: string
+  readonly corpusId: string
+  readonly generation: number
+  compensatedRemoved: boolean
+  readonly promise: Promise<void>
+}
+
 interface ConflictBackoffEntry {
   attempts: number
   nextAllowedAtMs: number
@@ -759,13 +811,21 @@ export class WorkspaceCorpusManager {
 
   private readonly excerpts = new Map<string, WorkspaceCorpusExcerpt>()
   private readonly lastSyncedDigestByTarget = new Map<string, string>()
+  private readonly lastCommittedGenerationByTarget = new Map<string, number>()
   private readonly legacyNoCorpusOrigins = new Set<string>()
   private readonly backoffByOrigin = new Map<string, ConflictBackoffEntry>()
   private readonly activeByOrigin = new Map<string, ActiveOriginRegistration>()
+  private readonly inFlightAdds = new Set<InFlightCorpusAdd>()
   private readonly pendingOps = new Set<Promise<unknown>>()
+  private invalidationGeneration = 0
   private debounceTimer: ReturnType<typeof setTimeout> | undefined
   private pendingDebouncedTarget:
-    | { readonly baseUrl: string; readonly options?: WorkspaceCorpusRequestOptions | undefined }
+    | {
+        readonly baseUrl: string
+        readonly options?: WorkspaceCorpusRequestOptions | undefined
+        readonly generation: number
+        readonly corpusId: string
+      }
     | undefined
   private disposed = false
 
@@ -964,7 +1024,9 @@ export class WorkspaceCorpusManager {
 
   scheduleSync(baseUrl: string, options?: WorkspaceCorpusRequestOptions): void {
     if (this.disposed) return
-    this.pendingDebouncedTarget = { baseUrl, options }
+    const generation = this.invalidationGeneration
+    const corpusId = this.corpusId
+    this.pendingDebouncedTarget = { baseUrl, options, generation, corpusId }
     if (this.debounceTimer !== undefined) {
       clearTimeout(this.debounceTimer)
       this.debounceTimer = undefined
@@ -979,7 +1041,12 @@ export class WorkspaceCorpusManager {
       this.debounceTimer = undefined
       const pending = this.pendingDebouncedTarget
       this.pendingDebouncedTarget = undefined
-      if (pending && !this.disposed) {
+      if (
+        pending &&
+        !this.disposed &&
+        this.invalidationGeneration === pending.generation &&
+        this.corpusId === pending.corpusId
+      ) {
         void this.sync(pending.baseUrl, pending.options).catch(() => undefined)
       }
     }, this.debounceMs)
@@ -1014,7 +1081,8 @@ export class WorkspaceCorpusManager {
     corpusId: string,
     targetDigestKey: string,
     contentDigest: string,
-    effectiveOptions: WorkspaceCorpusRequestOptions
+    effectiveOptions: WorkspaceCorpusRequestOptions,
+    isInvalidated: () => boolean
   ): Promise<WorkspaceCorpusSyncResult> {
     const checkedLegacyUrl = assertFinalRouteUrlSafe(legacyUrl, {
       requireStrictLoopback: true
@@ -1042,6 +1110,9 @@ export class WorkspaceCorpusManager {
         detail: `Legacy /v1/workspace-context returned HTTP ${res.status}`
       }
     }
+    if (isInvalidated()) {
+      return { status: "empty", corpusId, detail: "cancelled_by_lifecycle_invalidation" }
+    }
     this.lastSyncedDigestByTarget.set(targetDigestKey, contentDigest)
     return { status: "fallback_workspace_context", corpusId }
   }
@@ -1052,6 +1123,7 @@ export class WorkspaceCorpusManager {
   ): Promise<WorkspaceCorpusSyncResult> {
     this.cancelDebounceTimer()
     const corpusId = this.corpusId
+    const syncGeneration = this.invalidationGeneration
     const effectiveOptions: WorkspaceCorpusRequestOptions = {
       ...options,
       fetchImpl: options?.fetchImpl ?? this.defaultFetchImpl
@@ -1095,112 +1167,180 @@ export class WorkspaceCorpusManager {
       }
     }
 
-    const runSync = async (): Promise<WorkspaceCorpusSyncResult> => {
-      if (this.legacyNoCorpusOrigins.has(originKey)) {
-        if (!resolved.strictLoopback) {
-          return { status: "unsupported", corpusId }
-        }
-        return this.fallbackToStrictLoopbackWorkspaceContext(
-          resolved.legacyWorkspaceContextUrl,
-          corpusId,
-          targetDigestKey,
-          packed.contentDigest,
-          effectiveOptions
-        )
-      }
+    const isInvalidated = (): boolean =>
+      this.disposed ||
+      this.corpusId !== corpusId ||
+      this.invalidationGeneration !== syncGeneration
 
-      let addRes: Awaited<ReturnType<typeof requestWorkspaceCorpusAdd>>
+    let resolveInFlight!: () => void
+    const inFlightDone = new Promise<void>((resolve) => {
+      resolveInFlight = resolve
+    })
+    const inFlightEntry: InFlightCorpusAdd = {
+      originKey,
+      baseUrl: resolved.basePrefix,
+      corpusId,
+      generation: syncGeneration,
+      compensatedRemoved: false,
+      promise: inFlightDone
+    }
+    this.inFlightAdds.add(inFlightEntry)
+
+    const compensateStaleCorpusAdd = async (): Promise<void> => {
+      const newerCommitted =
+        !this.disposed &&
+        (this.lastCommittedGenerationByTarget.get(targetDigestKey) ?? -1) > syncGeneration &&
+        (this.activeByOrigin.get(originKey)?.corpusIds.has(corpusId) ?? false)
+      if (newerCommitted) {
+        return
+      }
       try {
-        addRes = await requestWorkspaceCorpusAdd(rawBaseUrl, packed.payload, effectiveOptions)
-      } catch (err) {
-        if (err instanceof CloudEndpointBlockedError) throw err
-        return {
-          status: "error",
-          corpusId,
-          detail: err instanceof Error ? err.message : String(err)
-        }
-      }
-
-      if (addRes.status === "ok") {
-        this.backoffByOrigin.delete(originKey)
-        this.lastSyncedDigestByTarget.set(targetDigestKey, packed.contentDigest)
-        let reg = this.activeByOrigin.get(originKey)
-        if (!reg) {
-          reg = {
-            baseUrl: resolved.basePrefix,
-            corpusIds: new Set<string>(),
-            fetchImpl: effectiveOptions.fetchImpl,
-            apiKey: effectiveOptions.apiKey,
-            extraHeaders: effectiveOptions.extraHeaders,
-            explicitExternalCorpusCapability: effectiveOptions.explicitExternalCorpusCapability
-          }
-          this.activeByOrigin.set(originKey, reg)
-        } else {
-          if (effectiveOptions.fetchImpl) reg.fetchImpl = effectiveOptions.fetchImpl
-          if (effectiveOptions.apiKey !== undefined) reg.apiKey = effectiveOptions.apiKey
-          if (effectiveOptions.extraHeaders !== undefined) {
-            reg.extraHeaders = effectiveOptions.extraHeaders
-          }
-          if (effectiveOptions.explicitExternalCorpusCapability !== undefined) {
-            reg.explicitExternalCorpusCapability = effectiveOptions.explicitExternalCorpusCapability
-          }
-        }
-        reg.corpusIds.add(corpusId)
-        return {
-          status: "synced",
-          corpusId: addRes.response.corpus_id,
-          loadedTokenCount: addRes.response.loaded_token_count,
-          documentsLoaded: addRes.response.documents_loaded,
-          documentsTotal: addRes.response.documents_total,
-          truncated: addRes.response.truncated
-        }
-      }
-
-      if (addRes.status === "conflict") {
-        const prevAttempts = this.backoffByOrigin.get(originKey)?.attempts ?? 0
-        const attempts = prevAttempts + 1
-        const delay = Math.min(
-          MAX_CORPUS_CONFLICT_BACKOFF_MS,
-          this.initialBackoffMs * 2 ** (attempts - 1)
-        )
-        this.backoffByOrigin.set(originKey, {
-          attempts,
-          nextAllowedAtMs: this.now() + delay
+        const compRes = await requestWorkspaceCorpusRemove(resolved.basePrefix, corpusId, {
+          fetchImpl: effectiveOptions.fetchImpl,
+          apiKey: effectiveOptions.apiKey,
+          extraHeaders: effectiveOptions.extraHeaders,
+          explicitExternalCorpusCapability: effectiveOptions.explicitExternalCorpusCapability,
+          timeoutMs: 1_500
         })
-        return {
-          status: "busy_backoff",
-          corpusId,
-          retryAfterMs: delay
+        if (compRes.status === "ok" && compRes.response.removed) {
+          inFlightEntry.compensatedRemoved = true
         }
+      } catch {
+        // Best-effort compensating remove on stale in-flight add
       }
+    }
 
-      if (addRes.status === "not_found") {
-        this.legacyNoCorpusOrigins.add(originKey)
-        if (!addRes.strictLoopback) {
-          return { status: "unsupported", corpusId }
+    const runSync = async (): Promise<WorkspaceCorpusSyncResult> => {
+      try {
+        if (isInvalidated()) {
+          return { status: "empty", corpusId, detail: "cancelled_by_lifecycle_invalidation" }
         }
-        try {
+        if (this.legacyNoCorpusOrigins.has(originKey)) {
+          if (!resolved.strictLoopback) {
+            return { status: "unsupported", corpusId }
+          }
           return await this.fallbackToStrictLoopbackWorkspaceContext(
-            addRes.legacyUrl,
+            resolved.legacyWorkspaceContextUrl,
             corpusId,
             targetDigestKey,
             packed.contentDigest,
-            effectiveOptions
+            effectiveOptions,
+            isInvalidated
           )
+        }
+
+        let addRes: Awaited<ReturnType<typeof requestWorkspaceCorpusAdd>>
+        try {
+          addRes = await requestWorkspaceCorpusAdd(rawBaseUrl, packed.payload, effectiveOptions)
         } catch (err) {
           if (err instanceof CloudEndpointBlockedError) throw err
+          if (isInvalidated()) {
+            await compensateStaleCorpusAdd()
+          }
           return {
             status: "error",
             corpusId,
             detail: err instanceof Error ? err.message : String(err)
           }
         }
-      }
 
-      return {
-        status: "error",
-        corpusId,
-        detail: addRes.detail
+        if (addRes.status === "ok") {
+          if (isInvalidated()) {
+            await compensateStaleCorpusAdd()
+            return { status: "empty", corpusId, detail: "cancelled_by_lifecycle_invalidation" }
+          }
+          this.backoffByOrigin.delete(originKey)
+          this.lastSyncedDigestByTarget.set(targetDigestKey, packed.contentDigest)
+          this.lastCommittedGenerationByTarget.set(targetDigestKey, syncGeneration)
+          let reg = this.activeByOrigin.get(originKey)
+          if (!reg) {
+            reg = {
+              baseUrl: resolved.basePrefix,
+              corpusIds: new Set<string>(),
+              fetchImpl: effectiveOptions.fetchImpl,
+              apiKey: effectiveOptions.apiKey,
+              extraHeaders: effectiveOptions.extraHeaders,
+              explicitExternalCorpusCapability: effectiveOptions.explicitExternalCorpusCapability
+            }
+            this.activeByOrigin.set(originKey, reg)
+          } else {
+            if (effectiveOptions.fetchImpl) reg.fetchImpl = effectiveOptions.fetchImpl
+            if (effectiveOptions.apiKey !== undefined) reg.apiKey = effectiveOptions.apiKey
+            if (effectiveOptions.extraHeaders !== undefined) {
+              reg.extraHeaders = effectiveOptions.extraHeaders
+            }
+            if (effectiveOptions.explicitExternalCorpusCapability !== undefined) {
+              reg.explicitExternalCorpusCapability =
+                effectiveOptions.explicitExternalCorpusCapability
+            }
+          }
+          reg.corpusIds.add(corpusId)
+          return {
+            status: "synced",
+            corpusId: addRes.response.corpus_id,
+            loadedTokenCount: addRes.response.loaded_token_count,
+            documentsLoaded: addRes.response.documents_loaded,
+            documentsTotal: addRes.response.documents_total,
+            truncated: addRes.response.truncated
+          }
+        }
+
+        if (addRes.status === "conflict") {
+          if (isInvalidated()) {
+            return { status: "empty", corpusId, detail: "cancelled_by_lifecycle_invalidation" }
+          }
+          const prevAttempts = this.backoffByOrigin.get(originKey)?.attempts ?? 0
+          const attempts = prevAttempts + 1
+          const delay = Math.min(
+            MAX_CORPUS_CONFLICT_BACKOFF_MS,
+            this.initialBackoffMs * 2 ** (attempts - 1)
+          )
+          this.backoffByOrigin.set(originKey, {
+            attempts,
+            nextAllowedAtMs: this.now() + delay
+          })
+          return {
+            status: "busy_backoff",
+            corpusId,
+            retryAfterMs: delay
+          }
+        }
+
+        if (addRes.status === "not_found") {
+          this.legacyNoCorpusOrigins.add(originKey)
+          if (!addRes.strictLoopback) {
+            return { status: "unsupported", corpusId }
+          }
+          if (isInvalidated()) {
+            return { status: "empty", corpusId, detail: "cancelled_by_lifecycle_invalidation" }
+          }
+          try {
+            return await this.fallbackToStrictLoopbackWorkspaceContext(
+              addRes.legacyUrl,
+              corpusId,
+              targetDigestKey,
+              packed.contentDigest,
+              effectiveOptions,
+              isInvalidated
+            )
+          } catch (err) {
+            if (err instanceof CloudEndpointBlockedError) throw err
+            return {
+              status: "error",
+              corpusId,
+              detail: err instanceof Error ? err.message : String(err)
+            }
+          }
+        }
+
+        return {
+          status: "error",
+          corpusId,
+          detail: addRes.detail
+        }
+      } finally {
+        this.inFlightAdds.delete(inFlightEntry)
+        resolveInFlight()
       }
     }
 
@@ -1245,11 +1385,10 @@ export class WorkspaceCorpusManager {
     return this.trackPending(runRemove())
   }
 
-  private async removeActiveCorpusIds(
-    filterCorpusId?: string,
-    overrideOptions?: WorkspaceCorpusRequestOptions
-  ): Promise<number> {
-    const tasks: Array<Promise<boolean>> = []
+  private takeActiveOriginTargets(
+    filterCorpusId?: string
+  ): ReadonlyArray<ActiveOriginTargetSnapshot> {
+    const out: Array<ActiveOriginTargetSnapshot> = []
     for (const [originKey, reg] of this.activeByOrigin.entries()) {
       const ids = filterCorpusId
         ? reg.corpusIds.has(filterCorpusId)
@@ -1258,29 +1397,84 @@ export class WorkspaceCorpusManager {
         : Array.from(reg.corpusIds)
       for (const id of ids) {
         reg.corpusIds.delete(id)
-        this.lastSyncedDigestByTarget.delete(`${originKey}|${id}`)
-        tasks.push(
-          requestWorkspaceCorpusRemove(reg.baseUrl, id, {
-            fetchImpl: overrideOptions?.fetchImpl ?? reg.fetchImpl ?? this.defaultFetchImpl,
-            apiKey: overrideOptions?.apiKey ?? reg.apiKey,
-            extraHeaders: overrideOptions?.extraHeaders ?? reg.extraHeaders,
-            explicitExternalCorpusCapability:
-              overrideOptions?.explicitExternalCorpusCapability ??
-              reg.explicitExternalCorpusCapability,
-            timeoutMs: overrideOptions?.timeoutMs ?? 1_500,
-            signal: overrideOptions?.signal
-          })
-            .then((r) => r.status === "ok" && r.response.removed)
-            .catch(() => false)
-        )
+        const targetKey = `${originKey}|${id}`
+        this.lastSyncedDigestByTarget.delete(targetKey)
+        this.lastCommittedGenerationByTarget.delete(targetKey)
+        out.push({
+          originKey,
+          baseUrl: reg.baseUrl,
+          corpusId: id,
+          fetchImpl: reg.fetchImpl,
+          apiKey: reg.apiKey,
+          extraHeaders: reg.extraHeaders,
+          explicitExternalCorpusCapability: reg.explicitExternalCorpusCapability
+        })
       }
       if (reg.corpusIds.size === 0) {
         this.activeByOrigin.delete(originKey)
       }
     }
-    if (tasks.length === 0) return 0
-    const results = await Promise.all(tasks)
-    return results.filter(Boolean).length
+    return out
+  }
+
+  private async drainAndRemoveInvalidatedCorpora(
+    barrierGeneration: number,
+    initialTargets: ReadonlyArray<ActiveOriginTargetSnapshot>,
+    filterCorpusId?: string,
+    overrideOptions?: WorkspaceCorpusRequestOptions
+  ): Promise<number> {
+    const observedInFlight = new Set<InFlightCorpusAdd>()
+    while (true) {
+      const matching = Array.from(this.inFlightAdds).filter(
+        (entry) =>
+          entry.generation < barrierGeneration &&
+          (filterCorpusId === undefined || entry.corpusId === filterCorpusId) &&
+          !observedInFlight.has(entry)
+      )
+      if (matching.length === 0) break
+      for (const entry of matching) {
+        observedInFlight.add(entry)
+      }
+      await Promise.allSettled(matching.map((entry) => entry.promise))
+    }
+
+    const compensatedTargetKeys = new Set<string>()
+    let compensatedCount = 0
+    for (const entry of observedInFlight) {
+      if (entry.compensatedRemoved) {
+        const key = `${entry.originKey}|${entry.corpusId}`
+        if (!compensatedTargetKeys.has(key)) {
+          compensatedTargetKeys.add(key)
+          compensatedCount += 1
+        }
+      }
+    }
+
+    const tasks: Array<Promise<boolean>> = []
+    for (const target of initialTargets) {
+      const targetKey = `${target.originKey}|${target.corpusId}`
+      if (compensatedTargetKeys.has(targetKey)) {
+        continue
+      }
+      tasks.push(
+        requestWorkspaceCorpusRemove(target.baseUrl, target.corpusId, {
+          fetchImpl: overrideOptions?.fetchImpl ?? target.fetchImpl ?? this.defaultFetchImpl,
+          apiKey: overrideOptions?.apiKey ?? target.apiKey,
+          extraHeaders: overrideOptions?.extraHeaders ?? target.extraHeaders,
+          explicitExternalCorpusCapability:
+            overrideOptions?.explicitExternalCorpusCapability ??
+            target.explicitExternalCorpusCapability,
+          timeoutMs: overrideOptions?.timeoutMs ?? 1_500,
+          signal: overrideOptions?.signal
+        })
+          .then((r) => r.status === "ok" && r.response.removed)
+          .catch(() => false)
+      )
+    }
+
+    const removedFromSnapshot =
+      tasks.length === 0 ? 0 : (await Promise.all(tasks)).filter(Boolean).length
+    return compensatedCount + removedFromSnapshot
   }
 
   /**
@@ -1288,10 +1482,15 @@ export class WorkspaceCorpusManager {
    */
   clearAndRemove(options?: WorkspaceCorpusRequestOptions): Promise<number> {
     this.cancelDebounceTimer()
+    const barrierGen = ++this.invalidationGeneration
     this.excerpts.clear()
     this.lastSyncedDigestByTarget.clear()
+    this.lastCommittedGenerationByTarget.clear()
     this.backoffByOrigin.clear()
-    return this.trackPending(this.removeActiveCorpusIds(undefined, options))
+    const snapshot = this.takeActiveOriginTargets(undefined)
+    return this.trackPending(
+      this.drainAndRemoveInvalidatedCorpora(barrierGen, snapshot, undefined, options)
+    )
   }
 
   /**
@@ -1312,7 +1511,17 @@ export class WorkspaceCorpusManager {
     if (previousCorpusId === nextCorpusId) {
       return { previousCorpusId, nextCorpusId, removal: Promise.resolve(0) }
     }
-    const removal = this.trackPending(this.removeActiveCorpusIds(previousCorpusId, options))
+    const barrierGen = ++this.invalidationGeneration
+    for (const key of Array.from(this.lastSyncedDigestByTarget.keys())) {
+      if (key.endsWith(`|${previousCorpusId}`)) {
+        this.lastSyncedDigestByTarget.delete(key)
+        this.lastCommittedGenerationByTarget.delete(key)
+      }
+    }
+    const snapshot = this.takeActiveOriginTargets(previousCorpusId)
+    const removal = this.trackPending(
+      this.drainAndRemoveInvalidatedCorpora(barrierGen, snapshot, previousCorpusId, options)
+    )
     return { previousCorpusId, nextCorpusId, removal }
   }
 
@@ -1329,8 +1538,15 @@ export class WorkspaceCorpusManager {
   async dispose(options?: WorkspaceCorpusRequestOptions): Promise<void> {
     this.cancelDebounceTimer()
     this.disposed = true
+    const barrierGen = ++this.invalidationGeneration
     this.excerpts.clear()
-    await this.trackPending(this.removeActiveCorpusIds(undefined, options))
+    this.lastSyncedDigestByTarget.clear()
+    this.lastCommittedGenerationByTarget.clear()
+    this.backoffByOrigin.clear()
+    const snapshot = this.takeActiveOriginTargets(undefined)
+    await this.trackPending(
+      this.drainAndRemoveInvalidatedCorpora(barrierGen, snapshot, undefined, options)
+    )
     await this.awaitIdle()
   }
 }

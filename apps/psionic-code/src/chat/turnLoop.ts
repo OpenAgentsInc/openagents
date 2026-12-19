@@ -1583,6 +1583,7 @@ export function runMultiStepTurn(
                           fetchImpl: effectiveOptions.fetchImpl,
                           apiKey: activeEndpoint.apiKey,
                           extraHeaders: activeEndpoint.headers,
+                          signal: effectiveOptions.signal,
                           timeoutMs: 2_500
                         })
                         .catch(() => undefined)

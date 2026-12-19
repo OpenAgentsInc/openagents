@@ -84,7 +84,10 @@ export function isForbiddenCloudEndpointUrl(rawUrl: string): boolean {
   } catch {
     return false
   }
-  const host = parsed.hostname.toLowerCase()
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, "")
+  if (host.length === 0) {
+    return false
+  }
   if (FORBIDDEN_CLOUD_HOST_HASHES.has(sha256Hex(host))) {
     return true
   }

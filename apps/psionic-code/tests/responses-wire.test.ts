@@ -19,7 +19,11 @@ import {
   type ChatMessage
 } from "../src/chat/provider.ts"
 import { ChatSession } from "../src/chat/session.ts"
-import { CloudEndpointBlockedError } from "../src/runtime/localInferenceGuard.ts"
+import { isCloudFeatureEnabled } from "../src/features.ts"
+import {
+  CloudEndpointBlockedError,
+  isForbiddenCloudEndpointUrl
+} from "../src/runtime/localInferenceGuard.ts"
 import { createDefaultWorkspaceTools, type ToolWireDefinition } from "../src/tools/workspaceTools.ts"
 
 const tempDirs: Array<string> = []
@@ -137,7 +141,7 @@ describe("/v1/responses pure wire serializer & SSE state machine", () => {
     expect(payload.store).toBe(false)
     expect(payload.stream).toBe(true)
     expect(payload.include).toEqual(["reasoning.encrypted_content"])
-    expect(payload.instructions).toBe("Static rules\nWorkspace: /repo")
+    expect(payload.instructions).toBe("Static rules\n\nWorkspace: /repo")
     expect(payload.parallel_tool_calls).toBe(true)
     expect(payload.reasoning).toEqual({ effort: "high", summary: "auto" })
     expect(payload.tools).toEqual([
@@ -902,5 +906,42 @@ describe("/v1/responses pure wire serializer & SSE state machine", () => {
       })
     ).rejects.toBeInstanceOf(CloudEndpointBlockedError)
     expect(networkCalls).toBe(0)
+
+    // Trailing-dot & path-prefixed forbidden cloud endpoints are caught with zero network calls in both profiles
+    const forbiddenCloudUrls = [
+      `https://${["api", "openai", "com"].join(".")}/v1`,
+      `https://${["api", "openai", "com"].join(".")}./v1`,
+      `https://${["api", "anthropic", "com"].join(".")}/v1`,
+      `https://${["openagents", "com"].join(".")}/api/v1`,
+      `https://${["staging", "openagents", "com"].join(".")}/api/v1`,
+      `https://${["openrouter", "ai"].join(".")}/api/v1`,
+      `https://${["api", "fireworks", "ai"].join(".")}/inference/v1`,
+      `https://${["opencode", "ai"].join(".")}/inference/v1`
+    ]
+    for (const cloudUrl of forbiddenCloudUrls) {
+      expect(isForbiddenCloudEndpointUrl(cloudUrl)).toBe(true)
+      let leakedCalls = 0
+      if (!isCloudFeatureEnabled()) {
+        await expect(
+          probeServerInfoEndpoints(cloudUrl, {
+            apiKey: "sk-secret-must-never-leak",
+            fetchImpl: async () => {
+              leakedCalls += 1
+              return new Response("{}", { status: 200 })
+            }
+          })
+        ).rejects.toBeInstanceOf(CloudEndpointBlockedError)
+      } else {
+        const res = await probeServerInfoEndpoints(cloudUrl, {
+          apiKey: "sk-secret-must-never-leak",
+          fetchImpl: async () => {
+            leakedCalls += 1
+            return new Response("{}", { status: 200 })
+          }
+        })
+        expect(res).toBeUndefined()
+      }
+      expect(leakedCalls).toBe(0)
+    }
   })
 })

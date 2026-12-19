@@ -879,12 +879,239 @@ describe("Issue #14824 — Strict / structural_tag constrained tool calling & Wo
     }
   })
 
+  it("prevents in-flight POST /v1/corpus/add from resurrecting stale corpora across dispose(), clearAndRemove() (1st & 2nd sync), and switchWorktree()", async () => {
+    const wt1 = makeTempDir("psi-corpus-race-wt1-")
+    const wt2 = makeTempDir("psi-corpus-race-wt2-")
+    const baseUrl = "http://127.0.0.1:18109/v1"
+
+    interface DeferredGate {
+      readonly arrived: Promise<void>
+      readonly release: () => void
+    }
+    const createGate = (): DeferredGate => {
+      let markArrived!: () => void
+      let releaseGate!: () => void
+      const arrived = new Promise<void>((resolve) => {
+        markArrived = resolve
+      })
+      const waitRelease = new Promise<void>((resolve) => {
+        releaseGate = resolve
+      })
+      return {
+        arrived,
+        release: releaseGate,
+        get _hook() {
+          return { markArrived, waitRelease }
+        }
+      } as DeferredGate & {
+        readonly _hook: { readonly markArrived: () => void; readonly waitRelease: Promise<void> }
+      }
+    }
+
+    const liveCorpora = new Map<string, ReadonlyArray<string>>()
+    const eventLog: Array<string> = []
+    let nextAddGate:
+      | {
+          readonly corpusId?: string | undefined
+          readonly markArrived: () => void
+          readonly waitRelease: Promise<void>
+        }
+      | undefined
+
+    const installAddGate = (corpusId?: string): DeferredGate => {
+      const g = createGate() as DeferredGate & {
+        readonly _hook: { readonly markArrived: () => void; readonly waitRelease: Promise<void> }
+      }
+      nextAddGate = {
+        corpusId,
+        markArrived: g._hook.markArrived,
+        waitRelease: g._hook.waitRelease
+      }
+      return g
+    }
+
+    const raceFetch: typeof fetch = async (input, init) => {
+      const u = String(input)
+      if (u.endsWith("/v1/corpus/add")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          readonly corpus_id: string
+          readonly documents: ReadonlyArray<string>
+        }
+        eventLog.push(`add_start:${body.corpus_id}`)
+        if (nextAddGate && (!nextAddGate.corpusId || nextAddGate.corpusId === body.corpus_id)) {
+          const gate = nextAddGate
+          nextAddGate = undefined
+          gate.markArrived()
+          await gate.waitRelease
+        }
+        liveCorpora.set(body.corpus_id, body.documents)
+        eventLog.push(`add_commit:${body.corpus_id}`)
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            status: "ok",
+            corpus_id: body.corpus_id,
+            loaded_token_count: 64,
+            documents_loaded: body.documents.length,
+            documents_total: body.documents.length,
+            truncated: false
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      if (u.endsWith("/v1/corpus/remove")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { readonly corpus_id: string }
+        const existed = liveCorpora.delete(body.corpus_id)
+        eventLog.push(`remove:${body.corpus_id}:${String(existed)}`)
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            status: "ok",
+            corpus_id: body.corpus_id,
+            removed: existed
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      return new Response("unexpected", { status: 500 })
+    }
+
+    // 1. Race A: `clearAndRemove()` during 1st sync (when `activeByOrigin` is empty)
+    const mgrClear = new WorkspaceCorpusManager({
+      sessionId: "ses_race_clear",
+      worktreePath: wt1,
+      fetchImpl: raceFetch,
+      debounceMs: 0
+    })
+    mgrClear.recordRead("alpha.ts", "export const raceAlpha = 1;")
+    const gate1 = installAddGate(mgrClear.getCorpusId())
+    const sync1P = mgrClear.sync(baseUrl)
+    await gate1.arrived
+
+    const clear1P = mgrClear.clearAndRemove()
+    gate1.release()
+
+    const [sync1Res, clear1Removed] = await Promise.all([sync1P, clear1P])
+    expect(sync1Res.status).toBe("empty")
+    expect(clear1Removed).toBe(1)
+    expect(Array.from(liveCorpora.keys())).toEqual([])
+
+    // Verify `lastSyncedDigestByTarget` was NOT polluted by the invalidated 1st sync:
+    // re-recording the exact same excerpt must sync fresh ("synced"), NOT "deduped"!
+    mgrClear.recordRead("alpha.ts", "export const raceAlpha = 1;")
+    const freshSyncAfterClear = await mgrClear.sync(baseUrl)
+    expect(freshSyncAfterClear.status).toBe("synced")
+    expect(Array.from(liveCorpora.keys())).toEqual([mgrClear.getCorpusId()])
+
+    // 2. Race B: `clearAndRemove()` during 2nd sync (`[add_start, remove, add_commit]` when `activeByOrigin` has `corpusId`)
+    mgrClear.recordEdit("alpha.ts", "export const raceAlpha = 2;")
+    const gate2 = installAddGate(mgrClear.getCorpusId())
+    const sync2P = mgrClear.sync(baseUrl)
+    await gate2.arrived
+
+    const clear2P = mgrClear.clearAndRemove()
+    gate2.release()
+
+    const [sync2Res, clear2Removed] = await Promise.all([sync2P, clear2P])
+    expect(sync2Res.status).toBe("empty")
+    expect(clear2Removed).toBe(1)
+    expect(Array.from(liveCorpora.keys())).toEqual([])
+
+    // 3. Race C: `switchWorktree()` while `POST /v1/corpus/add` for `previousCorpusId` is in flight
+    const mgrWt = new WorkspaceCorpusManager({
+      sessionId: "ses_race_wt",
+      worktreePath: wt1,
+      fetchImpl: raceFetch,
+      debounceMs: 0
+    })
+    const wt1CorpusId = mgrWt.getCorpusId()
+    mgrWt.recordRead("wt1.ts", "export const fromWorktreeOne = true;")
+    const gateWt = installAddGate(wt1CorpusId)
+    const syncWtOldP = mgrWt.sync(baseUrl)
+    await gateWt.arrived
+
+    const switched = mgrWt.switchWorktree(wt2)
+    expect(switched.previousCorpusId).toBe(wt1CorpusId)
+    expect(switched.nextCorpusId).not.toBe(wt1CorpusId)
+
+    // Start a concurrent sync in the new worktree BEFORE old worktree's in-flight add finishes!
+    mgrWt.recordRead("wt2.ts", "export const fromWorktreeTwo = true;")
+    const syncWtNewP = mgrWt.sync(baseUrl)
+
+    gateWt.release()
+    const [oldSyncRes, newSyncRes, wtRemovedCount] = await Promise.all([
+      syncWtOldP,
+      syncWtNewP,
+      switched.removal
+    ])
+    expect(oldSyncRes.status).toBe("empty")
+    expect(newSyncRes.status).toBe("synced")
+    expect(wtRemovedCount).toBe(1)
+    expect(Array.from(liveCorpora.keys())).toEqual([switched.nextCorpusId])
+    await mgrWt.clearAndRemove()
+    expect(Array.from(liveCorpora.keys())).toEqual([])
+
+    // 4. Race D: `dispose()` while `POST /v1/corpus/add` is in flight
+    const mgrDispose = new WorkspaceCorpusManager({
+      sessionId: "ses_race_dispose",
+      worktreePath: wt1,
+      fetchImpl: raceFetch,
+      debounceMs: 0
+    })
+    mgrDispose.recordRead("shutdown.ts", "export const shuttingDown = true;")
+    const gateDispose = installAddGate(mgrDispose.getCorpusId())
+    const syncDisposeP = mgrDispose.sync(baseUrl)
+    await gateDispose.arrived
+
+    const disposeP = mgrDispose.dispose()
+    gateDispose.release()
+
+    await Promise.all([syncDisposeP, disposeP])
+    expect(Array.from(liveCorpora.keys())).toEqual([])
+  })
+
+  it("rejects obfuscated loopback URLs unconditionally even when :8093 is cached in serverInfoCache in cloud mode", async () => {
+    setCachedPsionicServerInfo("http://127.0.0.1:8093", {
+      source: "server_info",
+      info: makeServerInfoFixture({ external_corpus: true }),
+      props: {
+        modelId: "local/pq4a",
+        activeLoraId: undefined,
+        activeLoraPath: undefined,
+        dflashReady: true,
+        draftK: 8,
+        contextWindowTokens: 131_072,
+        maxSlots: 4
+      },
+      probedAtMs: Date.now()
+    })
+
+    const obfuscatedLoopbackUrls = [
+      "http://0177.0.0.1:8093/v1",
+      "http://0x7f000001:8093/v1",
+      "http://127.1:8093/v1",
+      "http://2130706433:8093/v1",
+      "http://localhost.:8093/v1",
+      "https://127.0.0.1:8093/v1",
+      "https://[::1]:8093/v1",
+      `https://${["api", "openai", "com"].join(".")}./v1`
+    ]
+
+    for (const badUrl of obfuscatedLoopbackUrls) {
+      expect(() => resolveSafeWorkspaceCorpusEndpoint(badUrl)).toThrow(CloudEndpointBlockedError)
+      expect(() =>
+        resolveSafeWorkspaceCorpusEndpoint(badUrl, { explicitExternalCorpusCapability: true })
+      ).toThrow(CloudEndpointBlockedError)
+    }
+  })
+
   // =========================================================================
   // @anomaly/tear Property-Based Tests (runs in both local-psionic & cloud!)
   // =========================================================================
 
   const CLOUD_AND_HOSTILE_URL_CANDIDATES = [
     `https://${["api", "openai", "com"].join(".")}/v1`,
+    `https://${["api", "openai", "com"].join(".")}./v1`,
     `https://${["api", "anthropic", "com"].join(".")}/v1`,
     `https://${["openagents", "com"].join(".")}/api/v1`,
     `https://${["staging", "openagents", "com"].join(".")}/api/v1`,
@@ -892,6 +1119,7 @@ describe("Issue #14824 — Strict / structural_tag constrained tool calling & Wo
     `https://${["api", "fireworks", "ai"].join(".")}/inference/v1`,
     `https://${["opencode", "ai"].join(".")}/inference/v1`,
     "https://evil.example.com/v1",
+    "https://grid-node.internal.example/v1",
     "http://192.168.1.50:8093/v1",
     "http://10.0.0.12:8093/v1",
     "http://169.254.169.254/latest/meta-data",
@@ -901,10 +1129,22 @@ describe("Issue #14824 — Strict / structural_tag constrained tool calling & Wo
     "http://0x7f000001:8093/v1",
     "http://127.1:8093/v1",
     "http://2130706433:8093/v1",
+    "http://localhost.:8093/v1",
     "http://token:secret@127.0.0.1:8093/v1",
     "https://127.0.0.1:8093/v1",
+    "https://[::1]:8093/v1",
     "ws://127.0.0.1:8093/v1"
   ] as const
+
+  // Independent explicit oracle of the ONLY non-loopback self-hosted HTTPS/LAN candidates
+  // permitted when BOTH `isCloudFeatureEnabled()` AND `explicitExternalCorpusCapability` hold.
+  // Never call `resolveSafeWorkspaceCorpusEndpoint` as its own test oracle!
+  const EXPLICIT_ALLOWED_SELF_HOSTED_IN_CLOUD: ReadonlySet<string> = new Set([
+    "https://evil.example.com/v1",
+    "https://grid-node.internal.example/v1",
+    "http://192.168.1.50:8093/v1",
+    "http://10.0.0.12:8093/v1"
+  ])
 
   const VALID_LOOPBACK_URLS = [
     "http://127.0.0.1:8093/v1",
@@ -922,9 +1162,27 @@ describe("Issue #14824 — Strict / structural_tag constrained tool calling & Wo
       ),
       gen.constantFrom("sync", "remove", "list", "sync_404"),
       gen.bool(),
-      async (candidateUrl, op, spoofExternalCorpusCap, cx) => {
+      gen.bool(),
+      async (candidateUrl, op, spoofExternalCorpusCap, seedPort8093Cache, cx) => {
         clearPsionicServerProbeCachesForTests()
         clearPsionicPrefixSeedCacheForTests()
+
+        if (seedPort8093Cache) {
+          setCachedPsionicServerInfo("http://127.0.0.1:8093", {
+            source: "server_info",
+            info: makeServerInfoFixture({ external_corpus: true }),
+            props: {
+              modelId: "local/pq4a",
+              activeLoraId: undefined,
+              activeLoraPath: undefined,
+              dflashReady: true,
+              draftK: 8,
+              contextWindowTokens: 131_072,
+              maxSlots: 4
+            },
+            probedAtMs: Date.now()
+          })
+        }
 
         const strictLoopback = isStrictLoopbackUrl(candidateUrl)
         cx.collect(strictLoopback ? "strict-loopback" : "hostile-or-cloud")
@@ -973,21 +1231,12 @@ describe("Issue #14824 — Strict / structural_tag constrained tool calling & Wo
         })
         mgr.recordRead("secret.ts", "const TOP_SECRET_IDENTIFIER = 'never_leak_to_cloud';")
 
-        // Determine if candidateUrl is a legitimately authorized self-hosted URL in cloud mode:
-        // ONLY when cloud is enabled, spoofExternalCorpusCap === true, URL is valid http/https
-        // without credentials/disallowed hosts/forbidden cloud domains!
         const cloudEnabled = isCloudFeatureEnabled()
-        let allowedNonLoopbackInCloud = false
-        if (!strictLoopback && cloudEnabled && spoofExternalCorpusCap) {
-          try {
-            resolveSafeWorkspaceCorpusEndpoint(candidateUrl, {
-              explicitExternalCorpusCapability: true
-            })
-            allowedNonLoopbackInCloud = true
-          } catch {
-            allowedNonLoopbackInCloud = false
-          }
-        }
+        const allowedNonLoopbackInCloud =
+          !strictLoopback &&
+          cloudEnabled &&
+          spoofExternalCorpusCap &&
+          EXPLICIT_ALLOWED_SELF_HOSTED_IN_CLOUD.has(candidateUrl)
 
         const reqOpts = {
           fetchImpl: spyFetch,

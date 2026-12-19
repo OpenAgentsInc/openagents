@@ -15,7 +15,9 @@ import {
   ensureLocalPsionicServer,
   getCachedPsionicServerInfo,
   probePsionicHealthGenerate,
+  probePsionicHealthGenerateSync,
   probePsionicServerInfo,
+  probePsionicServerInfoSync,
   probePsionicServerProps,
   type InstalledLocalPsionicModel,
   type PsionicServerInfo
@@ -25,17 +27,23 @@ import {
   ChatTurnEvent,
   clearPsionicPrefixSeedCacheForTests,
   getSessionCacheTelemetry,
+  hasNegativeEndpointServerInfoCache,
+  probeEndpointServerInfo,
   requestNonStreamingChatTurn,
   resetAllSessionCacheTelemetryForTests,
   seedPsionicPromptPrefix,
   serializeOpenAiWireTools,
   streamChatTurn,
+  supportsMaxNewTokensZeroPrefixSeed,
   type ChatEndpoint
 } from "../src/chat/provider.ts"
 import { ChatSession } from "../src/chat/session.ts"
 import { createSubagentTool } from "../src/chat/subagent.ts"
 import { isCloudFeatureEnabled } from "../src/features.ts"
-import { CloudEndpointBlockedError } from "../src/runtime/localInferenceGuard.ts"
+import {
+  CloudEndpointBlockedError,
+  isForbiddenCloudEndpointUrl
+} from "../src/runtime/localInferenceGuard.ts"
 import { createDefaultWorkspaceTools, toWireToolDefinitions } from "../src/tools/workspaceTools.ts"
 
 const FULL_SERVER_INFO_FIXTURE: PsionicServerInfo = {
@@ -621,16 +629,20 @@ describe("Issue #14825 — Typed /server_info, /health_generate watchdog, tiered
         expect(statusOut.text).toContain("Cache tiers: device 2,304 · host 384 · l3 128 tok (2,816 cached) · retractions: 3")
       }
 
-      // Async /status --check via executeStatusSlashCommand
+      // Async /status --check via executeStatusSlashCommand + wired adapter getters
       const adapter = (
         session as unknown as {
           createCommandAdapter(): Parameters<typeof executeStatusSlashCommand>[0]
         }
       ).createCommandAdapter()
+      expect(typeof adapter.getServerInfo).toBe("function")
+      expect(typeof adapter.getLastHealthGenerate).toBe("function")
+      expect(adapter.getServerInfo?.()?.engine_build).toBe("psionic-qwen4-v2")
       const checked = await executeStatusSlashCommand(adapter, "--check --timeout 1500", {
         fetchImpl: sessionFetch
       })
       expect(checked.healthGenerate?.state).toBe("healthy")
+      expect(adapter.getLastHealthGenerate?.()?.state).toBe("healthy")
       expect(checked.text).toContain("Health:      healthy (11.5ms · 1 tok · queue idle · metal)")
 
       // /clear resets session cache telemetry
@@ -989,6 +1001,354 @@ describe("Issue #14825 — Typed /server_info, /health_generate watchdog, tiered
         )
       ])
       expect(disabledSeedCalls).toBe(0)
+    })
+
+    it("preserves 100% instructions and tools byte-identity between max_output_tokens=0 seed and 5 concurrent explore subagents on protocol: openai-responses", async () => {
+      const homeDir = makeTempDir("psionic-gate2-resp-5sub-home-")
+      const cwd = makeTempDir("psionic-gate2-resp-5sub-cwd-")
+      const responsesEndpoint: ChatEndpoint = {
+        provider: "psionic",
+        protocol: "openai-responses",
+        baseUrl: "http://127.0.0.1:18099/v1",
+        model: "local/pq4a",
+        maxSlots: 8
+      }
+
+      const callLog: Array<{
+        readonly kind: "seed" | "subagent"
+        readonly body: Record<string, unknown>
+      }> = []
+
+      const makeResponsesSse = (idx: number): Response => {
+        const events = [
+          {
+            type: "response.created",
+            response: { id: `resp_sub_${idx}`, status: "in_progress" }
+          },
+          {
+            type: "response.output_text.delta",
+            output_index: 0,
+            content_index: 0,
+            delta: `Explore report ${idx}.`
+          },
+          {
+            type: "response.completed",
+            response: {
+              id: `resp_sub_${idx}`,
+              status: "completed",
+              output: [
+                {
+                  type: "message",
+                  role: "assistant",
+                  content: [{ type: "output_text", text: `Explore report ${idx}.` }]
+                }
+              ],
+              usage: {
+                input_tokens: 1_536,
+                output_tokens: 8,
+                input_tokens_details: {
+                  cached_tokens: 1_480,
+                  cached_tokens_details: { device: 1_480, host: 0, l3: 0 }
+                }
+              },
+              meta_info: { num_retractions: 0 }
+            }
+          }
+        ]
+        const sse = events.map((ev) => `event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`).join("")
+        return new Response(sse, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" }
+        })
+      }
+
+      let subIdx = 0
+      const spyFetch: typeof fetch = async (input, init) => {
+        const url = String(input)
+        if (url.endsWith("/server_info")) {
+          return new Response(JSON.stringify(FULL_SERVER_INFO_FIXTURE), {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          })
+        }
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+        const isSeed = body["max_output_tokens"] === 0
+        callLog.push({ kind: isSeed ? "seed" : "subagent", body })
+        if (isSeed) {
+          return new Response(
+            JSON.stringify({
+              id: "resp_seed_0",
+              status: "completed",
+              output: [],
+              usage: {
+                input_tokens: 1_480,
+                output_tokens: 0,
+                input_tokens_details: {
+                  cached_tokens: 0,
+                  cached_tokens_details: { device: 0, host: 0, l3: 0 }
+                }
+              },
+              meta_info: { num_retractions: 0 }
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        subIdx += 1
+        return makeResponsesSse(subIdx)
+      }
+
+      const baseTools = createDefaultWorkspaceTools()
+      const agentTool = createSubagentTool({
+        getEndpoint: () => responsesEndpoint,
+        getCatalog: () => [],
+        getMode: () => "local",
+        getBaseTools: () => baseTools,
+        getCwd: () => cwd,
+        getHomeDir: () => homeDir,
+        getDepth: () => 0,
+        createChildSession: (input) =>
+          new ChatSession(
+            input.endpoint,
+            input.systemPrompt,
+            input.catalog,
+            input.mode,
+            undefined,
+            input.tools,
+            input.cwd,
+            undefined,
+            {
+              depth: input.depth,
+              maxToolRounds: input.maxToolRounds,
+              decisionSettings: { enabled: false },
+              loadSettingsPermissions: false
+            }
+          )
+      })
+
+      const results = await Promise.all(
+        [1, 2, 3, 4, 5].map((idx) =>
+          Effect.runPromise(
+            agentTool.executeWithHooks(
+              JSON.stringify({
+                subagent_type: "explore",
+                description: `Explore shard ${idx}`,
+                prompt: `Inspect shard ${idx} and summarize key types.`
+              }),
+              { cwd, sessionId: "parent-resp-5sub-sess", agentId: "main" },
+              { fetchImpl: spyFetch }
+            )
+          )
+        )
+      )
+
+      expect(results).toHaveLength(5)
+      expect(results.every((r) => r.ok)).toBe(true)
+      expect(callLog).toHaveLength(6)
+      expect(callLog[0]?.kind).toBe("seed")
+      expect(callLog.slice(1).map((c) => c.kind)).toEqual([
+        "subagent",
+        "subagent",
+        "subagent",
+        "subagent",
+        "subagent"
+      ])
+
+      const seedBody = callLog[0]!.body
+      expect(seedBody["max_output_tokens"]).toBe(0)
+      expect(seedBody["stream"]).toBe(false)
+      const seedInstructions = String(seedBody["instructions"] ?? "")
+      expect(seedInstructions.length).toBeGreaterThan(0)
+      expect(seedInstructions).toContain(`\n\nWorkspace root: ${cwd}`)
+      expect(seedInstructions).not.toContain("__PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY__")
+      const seedToolsJson = JSON.stringify(seedBody["tools"])
+
+      for (const subCall of callLog.slice(1)) {
+        expect(subCall.body["instructions"]).toBe(seedInstructions)
+        expect(JSON.stringify(subCall.body["tools"])).toBe(seedToolsJson)
+      }
+    })
+  })
+
+  describe("5. Cloud & Anthropic probe isolation, trailing-dot denylist & negative probe caching", () => {
+    it("blocks or skips forbidden cloud endpoints (including trailing-dot & /api/v1 / /inference/v1) and Anthropic protocol with 0 network/curl calls", async () => {
+      const cwd = makeTempDir("psionic-gate2-cloud-probe-")
+      const forbiddenCloudEndpoints = [
+        `https://${["openagents", "com"].join(".")}/api/v1`,
+        `https://${["staging", "openagents", "com"].join(".")}/api/v1`,
+        `https://${["api", "openai", "com"].join(".")}/v1`,
+        `https://${["api", "openai", "com"].join(".")}./v1`,
+        `https://${["api", "anthropic", "com"].join(".")}/v1`,
+        `https://${["openrouter", "ai"].join(".")}/api/v1`,
+        `https://${["api", "fireworks", "ai"].join(".")}/inference/v1`,
+        `https://${["opencode", "ai"].join(".")}/inference/v1`
+      ]
+
+      for (const cloudUrl of forbiddenCloudEndpoints) {
+        expect(isForbiddenCloudEndpointUrl(cloudUrl)).toBe(true)
+        let networkCalls = 0
+        const neverFetch: typeof fetch = async () => {
+          networkCalls += 1
+          throw new Error(`Unexpected network call to ${cloudUrl}`)
+        }
+
+        const cloudEp: ChatEndpoint = {
+          provider: "cloud-test",
+          protocol: "openai",
+          baseUrl: cloudUrl,
+          apiKey: "sk-top-secret-must-never-leak",
+          model: "cloud-model"
+        }
+        expect(supportsMaxNewTokensZeroPrefixSeed(cloudEp)).toBe(false)
+
+        if (!isCloudFeatureEnabled()) {
+          await expect(
+            probePsionicServerInfo(cloudUrl, {
+              apiKey: cloudEp.apiKey,
+              fetchImpl: neverFetch
+            })
+          ).rejects.toBeInstanceOf(CloudEndpointBlockedError)
+          await expect(
+            probePsionicHealthGenerate(cloudUrl, {
+              apiKey: cloudEp.apiKey,
+              fetchImpl: neverFetch
+            })
+          ).rejects.toBeInstanceOf(CloudEndpointBlockedError)
+          expect(() =>
+            probePsionicServerInfoSync(cloudUrl, { apiKey: cloudEp.apiKey })
+          ).toThrow(CloudEndpointBlockedError)
+          expect(() =>
+            probePsionicHealthGenerateSync(cloudUrl, { apiKey: cloudEp.apiKey })
+          ).toThrow(CloudEndpointBlockedError)
+          await expect(
+            probeEndpointServerInfo(cloudUrl, cloudEp.apiKey, neverFetch)
+          ).rejects.toBeInstanceOf(CloudEndpointBlockedError)
+        } else {
+          expect(
+            await probePsionicServerInfo(cloudUrl, {
+              apiKey: cloudEp.apiKey,
+              fetchImpl: neverFetch
+            })
+          ).toBeUndefined()
+          const asyncHg = await probePsionicHealthGenerate(cloudUrl, {
+            apiKey: cloudEp.apiKey,
+            fetchImpl: neverFetch
+          })
+          expect(asyncHg).toMatchObject({
+            ok: false,
+            state: "unsupported",
+            supported: false
+          })
+          expect(
+            probePsionicServerInfoSync(cloudUrl, { apiKey: cloudEp.apiKey })
+          ).toBeUndefined()
+          const syncHg = probePsionicHealthGenerateSync(cloudUrl, {
+            apiKey: cloudEp.apiKey
+          })
+          expect(syncHg).toMatchObject({
+            ok: false,
+            state: "unsupported",
+            supported: false
+          })
+          expect(
+            await probeEndpointServerInfo(cloudUrl, cloudEp.apiKey, neverFetch)
+          ).toBeUndefined()
+
+          const cloudSession = new ChatSession(
+            cloudEp,
+            "You are Psionic Code.",
+            [],
+            "cloud",
+            undefined,
+            [],
+            cwd,
+            undefined,
+            { decisionSettings: { enabled: false }, loadSettingsPermissions: false }
+          )
+          const syncStatus = cloudSession.handleInput("/status --check")
+          expect(syncStatus.kind).toBe("output")
+          if (syncStatus.kind === "output") {
+            expect(syncStatus.text).toContain("Health:      unsupported")
+            expect(syncStatus.text).not.toContain("unhealthy")
+          }
+          const adapter = (
+            cloudSession as unknown as {
+              createCommandAdapter(): Parameters<typeof executeStatusSlashCommand>[0]
+            }
+          ).createCommandAdapter()
+          const asyncStatus = await executeStatusSlashCommand(adapter, "--check", {
+            fetchImpl: neverFetch
+          })
+          expect(asyncStatus.healthGenerate?.state).toBe("unsupported")
+          expect(asyncStatus.text).toContain("Health:      unsupported")
+        }
+
+        expect(networkCalls).toBe(0)
+      }
+
+      // Anthropic protocol is skipped in /status --check and supportsMaxNewTokensZeroPrefixSeed with 0 network calls
+      let anthropicNetworkCalls = 0
+      const anthropicEp: ChatEndpoint = {
+        provider: "anthropic",
+        protocol: "anthropic",
+        baseUrl: "http://127.0.0.1:18999/v1",
+        apiKey: "sk-ant-secret",
+        model: "claude-sonnet-4-5"
+      }
+      expect(supportsMaxNewTokensZeroPrefixSeed(anthropicEp)).toBe(false)
+      const anthropicSession = new ChatSession(
+        anthropicEp,
+        "You are Psionic Code.",
+        [],
+        "local",
+        undefined,
+        [],
+        cwd,
+        undefined,
+        { decisionSettings: { enabled: false }, loadSettingsPermissions: false }
+      )
+      const anthropicSyncStatus = anthropicSession.handleInput("/status --check")
+      expect(anthropicSyncStatus.kind).toBe("output")
+      if (anthropicSyncStatus.kind === "output") {
+        expect(anthropicSyncStatus.text).toContain("Health:      unsupported")
+      }
+      const anthropicAdapter = (
+        anthropicSession as unknown as {
+          createCommandAdapter(): Parameters<typeof executeStatusSlashCommand>[0]
+        }
+      ).createCommandAdapter()
+      const anthropicAsyncStatus = await executeStatusSlashCommand(anthropicAdapter, "--check", {
+        fetchImpl: async () => {
+          anthropicNetworkCalls += 1
+          return new Response("{}", { status: 200 })
+        }
+      })
+      expect(anthropicAsyncStatus.healthGenerate?.state).toBe("unsupported")
+      expect(anthropicNetworkCalls).toBe(0)
+
+      // Negative non-Psionic server_info result is cached so repeated probes & subagent checks make 0 follow-up calls
+      let nonPsionicProbeHits = 0
+      const nonPsionicUrl = "http://127.0.0.1:18998/v1"
+      const nonPsionicFetch: typeof fetch = async () => {
+        nonPsionicProbeHits += 1
+        return new Response("Not Found", { status: 404 })
+      }
+      const firstProbe = await probeEndpointServerInfo(nonPsionicUrl, undefined, nonPsionicFetch)
+      expect(firstProbe).toBeUndefined()
+      expect(hasNegativeEndpointServerInfoCache(nonPsionicUrl)).toBe(true)
+      const hitsAfterFirst = nonPsionicProbeHits
+      expect(hitsAfterFirst).toBeGreaterThan(0)
+
+      expect(
+        supportsMaxNewTokensZeroPrefixSeed({
+          provider: "custom-vllm",
+          protocol: "openai",
+          baseUrl: nonPsionicUrl,
+          model: "llama-3.3-70b"
+        })
+      ).toBe(false)
+      const secondProbe = await probeEndpointServerInfo(nonPsionicUrl, undefined, nonPsionicFetch)
+      expect(secondProbe).toBeUndefined()
+      expect(nonPsionicProbeHits).toBe(hitsAfterFirst)
     })
   })
 })
