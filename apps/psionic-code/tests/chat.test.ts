@@ -1834,6 +1834,378 @@ describe("Issue #14739 — Episodic Mid-Turn Auto-Compaction & Context Budget Tr
     const done = events.find((e) => e._tag === "Done")
     expect(done?._tag === "Done" && done.text).toBe("All 18 rounds completed cleanly.")
   })
+
+  it("Issue #14866: compactMidTurnMessages pins the active turn's real user prompt (never obsolete Turn-1 or synthetic user notices) and archives prior turns in the ledger", () => {
+    const systemMsg: import("../src/chat/provider.ts").ChatMessage = {
+      role: "system",
+      content: "STATIC_SYSTEM_PREFIX"
+    }
+    const turnOnePrompt = "tell me if Psionic Code has any support for plan components"
+    const turnTwoPrompt = "implement #14856: add plan viewer modal and tests"
+
+    const multiTurnMessages: Array<import("../src/chat/provider.ts").ChatMessage> = [
+      systemMsg,
+      { role: "user", content: turnOnePrompt },
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "t1_c1", name: "read", arguments: '{"path":"src/tui/plan.ts"}' }]
+      },
+      {
+        role: "tool",
+        toolCallId: "t1_c1",
+        toolName: "read",
+        content: `src/tui/plan.ts (lines 1-80 of 80)\n${"turn1_payload\n".repeat(80)}`
+      },
+      { role: "assistant", content: "Yes, Psionic Code renders plans via PlanModal." },
+      // Active Turn 2 user prompt wrapped with pre-turn system-reminder
+      {
+        role: "user",
+        content: `<system-reminder>\nActive branch: main\n</system-reminder>\n\n${turnTwoPrompt}`
+      }
+    ]
+
+    for (let r = 1; r <= 12; r += 1) {
+      multiTurnMessages.push(
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: `t2_c${r}`, name: "read", arguments: `{"path":"src/file_${r}.ts"}` }]
+        },
+        {
+          role: "tool",
+          toolCallId: `t2_c${r}`,
+          toolName: "read",
+          content: `src/file_${r}.ts (lines 1-200 of 400)\n${`turn2_round_${r}_data\n`.repeat(100)}`
+        }
+      )
+      if (r === 3) {
+        // Inject synthetic user messages mid-turn to ensure they are NEVER pinned as active prompt
+        multiTurnMessages.push(
+          {
+            role: "user",
+            content: "<post_compaction_restoration mode=\"auto\">Restored workspace files</post_compaction_restoration>"
+          },
+          {
+            role: "user",
+            content: "<task_notifications>\n<task id=\"bg1\">done</task>\n</task_notifications>"
+          }
+        )
+      }
+    }
+
+    // 1. Both with explicit activeUserPrompt and without it, Turn 2's prompt is pinned at index 0
+    for (const activeUserPrompt of [turnTwoPrompt, undefined]) {
+      const res = compactMidTurnMessages(multiTurnMessages, {
+        keepRecentRounds: 4,
+        ...(activeUserPrompt !== undefined ? { activeUserPrompt } : {})
+      })
+      expect(res.compacted).toBe(true)
+      expect(res.compactedMessages[0]?.role).toBe("user")
+      expect(res.compactedMessages[0]?.content).toContain(turnTwoPrompt)
+      expect(res.compactedMessages[0]?.content).not.toContain(turnOnePrompt)
+      expect(res.ledger).toContain("Prior user turns:")
+      expect(res.ledger).toContain(turnOnePrompt)
+      expect(res.ledger).not.toContain("post_compaction_restoration")
+      expect(res.ledger).not.toContain("task_notifications")
+      expect(res.keptRecentRounds).toBe(4)
+
+      // Subsequent mid-turn compaction preserves both the pinned Turn 2 prompt and Prior user turns
+      const nextRoundMsgs: Array<import("../src/chat/provider.ts").ChatMessage> = [
+        systemMsg,
+        ...res.compactedMessages
+      ]
+      for (let r = 13; r <= 18; r += 1) {
+        nextRoundMsgs.push(
+          {
+            role: "assistant",
+            content: "",
+            toolCalls: [{ id: `t2_c${r}`, name: "read", arguments: `{"path":"src/file_${r}.ts"}` }]
+          },
+          {
+            role: "tool",
+            toolCallId: `t2_c${r}`,
+            toolName: "read",
+            content: `src/file_${r}.ts (lines 1-200 of 400)\n${`turn2_round_${r}_data\n`.repeat(100)}`
+          }
+        )
+      }
+      const res2 = compactMidTurnMessages(nextRoundMsgs, {
+        keepRecentRounds: 4,
+        ...(activeUserPrompt !== undefined ? { activeUserPrompt } : {})
+      })
+      expect(res2.compacted).toBe(true)
+      expect(res2.compactedMessages[0]?.role).toBe("user")
+      expect(res2.compactedMessages[0]?.content).toContain(turnTwoPrompt)
+      expect(res2.compactedMessages[0]?.content).not.toContain("Earlier rounds compacted")
+      expect(res2.ledger).toContain("Prior user turns:")
+      expect(res2.ledger).toContain(turnOnePrompt)
+    }
+
+    // 2. Active user prompt already inside the kept tail window: do not duplicate it, keep chronological order
+    const tailActiveMessages: Array<import("../src/chat/provider.ts").ChatMessage> = [
+      systemMsg,
+      { role: "user", content: turnOnePrompt }
+    ]
+    for (let r = 1; r <= 10; r += 1) {
+      tailActiveMessages.push(
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: `t1_r${r}`, name: "read", arguments: `{"path":"src/old_${r}.ts"}` }]
+        },
+        {
+          role: "tool",
+          toolCallId: `t1_r${r}`,
+          toolName: "read",
+          content: `src/old_${r}.ts\n${`old_data_${r}\n`.repeat(100)}`
+        }
+      )
+    }
+    tailActiveMessages.push(
+      { role: "assistant", content: "Done with turn 1." },
+      { role: "user", content: turnTwoPrompt },
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "t2_r1", name: "read", arguments: '{"path":"src/new_1.ts"}' }]
+      },
+      {
+        role: "tool",
+        toolCallId: "t2_r1",
+        toolName: "read",
+        content: "src/new_1.ts\nNEW_TAIL_CONTENT"
+      }
+    )
+    const tailRes = compactMidTurnMessages(tailActiveMessages, {
+      keepRecentRounds: 4,
+      activeUserPrompt: turnTwoPrompt
+    })
+    expect(tailRes.compacted).toBe(true)
+    const matchingActiveUsers = tailRes.compactedMessages.filter(
+      (m) => m.role === "user" && m.content.includes(turnTwoPrompt)
+    )
+    expect(matchingActiveUsers).toHaveLength(1)
+    expect(tailRes.compactedMessages[0]?.content).toBe(turnOnePrompt)
+    expect(tailRes.compactedMessages.some((m) => m.content.includes("NEW_TAIL_CONTENT"))).toBe(true)
+
+    // 3. Explicit activeUserPrompt fallback when prior compaction replaced history with <compacted_context>
+    const postOverflowMessages: Array<import("../src/chat/provider.ts").ChatMessage> = [
+      systemMsg,
+      { role: "user", content: "<compacted_context>Earlier session summary</compacted_context>" }
+    ]
+    for (let r = 1; r <= 8; r += 1) {
+      postOverflowMessages.push(
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: `ov_r${r}`, name: "read", arguments: `{"path":"src/ov_${r}.ts"}` }]
+        },
+        {
+          role: "tool",
+          toolCallId: `ov_r${r}`,
+          toolName: "read",
+          content: `src/ov_${r}.ts\n${`ov_data_${r}\n`.repeat(100)}`
+        }
+      )
+    }
+    const ovRes = compactMidTurnMessages(postOverflowMessages, {
+      keepRecentRounds: 3,
+      activeUserPrompt: turnTwoPrompt
+    })
+    expect(ovRes.compacted).toBe(true)
+    expect(ovRes.compactedMessages[0]?.role).toBe("user")
+    expect(ovRes.compactedMessages[0]?.content).toBe(turnTwoPrompt)
+  })
+
+  it("Issue #14866: ChatSession multi-turn mid-turn compaction keeps Turn 2 prompt pinned instead of reviving Turn 1", async () => {
+    const endpoint: ChatEndpoint = {
+      provider: "psionic-pq4a",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:8093/v1",
+      model: "local/pq4a"
+    }
+
+    const fakeReadTool = {
+      name: "read",
+      description: "Read file",
+      origin: "builtin" as const,
+      parameters: {
+        type: "object" as const,
+        properties: { path: { type: "string" as const, description: "path" } },
+        required: ["path"]
+      },
+      readOnly: true,
+      concurrencySafe: true,
+      destructive: false,
+      isEnabled: () => true,
+      isReadOnly: () => true,
+      isConcurrencySafe: () => true,
+      isDestructive: () => false,
+      summarizeArgs: (raw: string) => raw.slice(0, 48),
+      executeRaw: (raw: string) => {
+        const parsed = JSON.parse(raw) as { path: string }
+        return Effect.succeed({
+          ok: true,
+          preview: "250 lines",
+          content: `${parsed.path} (lines 1-250 of 1000)\n${`bulky_payload_${parsed.path}_`.repeat(170)}`
+        })
+      }
+    }
+
+    const TURN_1_PROMPT = "TURN_1_QUESTION_ABOUT_PLAN_COMPONENTS"
+    const TURN_2_PROMPT = "TURN_2_IMPLEMENT_ISSUE_14866_FIX"
+    const CONTEXT_BUDGET = 12_000
+    const HIGH_WATER_TOKENS = Math.floor(CONTEXT_BUDGET * MID_TURN_COMPACT_HIGH_WATER_RATIO)
+
+    const session = new ChatSession(
+      endpoint,
+      "IMMUTABLE_SYSTEM_PREFIX_14866",
+      [],
+      "local",
+      undefined,
+      [fakeReadTool],
+      "/tmp",
+      undefined,
+      {
+        enableSubagents: false,
+        enableMemory: false,
+        contextWindowTokens: CONTEXT_BUDGET,
+        decisionSettings: { enabled: false },
+        speculativeCompaction: { enabled: false },
+        midTurnCompaction: {
+          enabled: true,
+          highWaterRatio: MID_TURN_COMPACT_HIGH_WATER_RATIO,
+          keepRecentRounds: 3,
+          cooldownRounds: 6
+        }
+      }
+    )
+
+    // Turn 1: one tool call + final answer
+    let t1Step = 0
+    await Effect.runPromise(
+      Stream.runCollect(
+        session.streamTurn(TURN_1_PROMPT, {
+          fetchImpl: async () => {
+            t1Step += 1
+            if (t1Step === 1) {
+              return createMockSseResponse([
+                `data: ${JSON.stringify({
+                  choices: [
+                    {
+                      delta: {
+                        tool_calls: [
+                          {
+                            index: 0,
+                            id: "turn1_call_1",
+                            type: "function",
+                            function: { name: "read", arguments: '{"path":"/app/turn1_plan.ts"}' }
+                          }
+                        ]
+                      },
+                      finish_reason: "tool_calls"
+                    }
+                  ],
+                  usage: { prompt_tokens: 900, completion_tokens: 30 }
+                })}`,
+                "data: [DONE]"
+              ])
+            }
+            return createMockSseResponse([
+              `data: ${JSON.stringify({
+                choices: [{ delta: { content: "Turn 1 answer: plan components are in PlanModal." }, finish_reason: "stop" }],
+                usage: { prompt_tokens: 1500, completion_tokens: 30 }
+              })}`,
+              "data: [DONE]"
+            ])
+          }
+        })
+      )
+    )
+
+    // Turn 2: multi-round work that crosses high-water mark and triggers mid-turn compaction
+    const capturedTurn2Reqs: Array<
+      ReadonlyArray<{ readonly role: string; readonly content?: string | null }>
+    > = []
+    let t2Step = 0
+    const turn2Events = Array.from(
+      await Effect.runPromise(
+        Stream.runCollect(
+          session.streamTurn(TURN_2_PROMPT, {
+            fetchImpl: async (_input, init) => {
+              const body = JSON.parse(String(init?.body ?? "{}")) as {
+                readonly messages?: ReadonlyArray<{
+                  readonly role: string
+                  readonly content?: string | null
+                }>
+              }
+              if (Array.isArray(body.messages)) {
+                capturedTurn2Reqs.push(body.messages)
+              }
+              t2Step += 1
+              if (t2Step <= 9) {
+                return createMockSseResponse([
+                  `data: ${JSON.stringify({
+                    choices: [
+                      {
+                        delta: {
+                          tool_calls: [
+                            {
+                              index: 0,
+                              id: `turn2_call_${t2Step}`,
+                              type: "function",
+                              function: {
+                                name: "read",
+                                arguments: JSON.stringify({ path: `/app/turn2_file_${t2Step}.ts` })
+                              }
+                            }
+                          ]
+                        },
+                        finish_reason: "tool_calls"
+                      }
+                    ],
+                    usage: {
+                      prompt_tokens: t2Step >= 7 ? HIGH_WATER_TOKENS + 500 : 2000 + t2Step * 600,
+                      completion_tokens: 30
+                    }
+                  })}`,
+                  "data: [DONE]"
+                ])
+              }
+              return createMockSseResponse([
+                `data: ${JSON.stringify({
+                  choices: [{ delta: { content: "Turn 2 complete." }, finish_reason: "stop" }],
+                  usage: { prompt_tokens: 3500, completion_tokens: 20 }
+                })}`,
+                "data: [DONE]"
+              ])
+            }
+          })
+        )
+      )
+    )
+
+    const midTurnNotice = turn2Events.find(
+      (e) => e._tag === "SystemOneNotice" && e.component === "mid_turn_compact"
+    )
+    expect(midTurnNotice).toBeDefined()
+
+    // Find the first request right after mid-turn compaction (has <mid_turn_compacted_ledger>)
+    const postCompactReq = capturedTurn2Reqs.find((msgs) =>
+      msgs.some((m) => typeof m.content === "string" && m.content.includes("<mid_turn_compacted_ledger>"))
+    )
+    expect(postCompactReq).toBeDefined()
+    expect(postCompactReq![0]?.role).toBe("system")
+    // Critical #14866 invariant: pinned user prompt at index 1 MUST be Turn 2, NOT Turn 1!
+    expect(postCompactReq![1]?.role).toBe("user")
+    expect(postCompactReq![1]?.content).toContain(TURN_2_PROMPT)
+    expect(postCompactReq![1]?.content).not.toContain(TURN_1_PROMPT)
+    // And Turn 1 is preserved in the ledger's Prior user turns section
+    expect(postCompactReq![2]?.role).toBe("assistant")
+    expect(postCompactReq![2]?.content).toContain("<mid_turn_compacted_ledger>")
+    expect(postCompactReq![2]?.content).toContain(TURN_1_PROMPT)
+  })
 })
 
 describe("Issue #14741 — Multimodal Image Serialization & Compaction", () => {

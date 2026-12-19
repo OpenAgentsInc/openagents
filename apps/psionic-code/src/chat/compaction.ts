@@ -1478,12 +1478,78 @@ function looksLikeToolFailure(toolOutput: string): boolean {
   )
 }
 
+const MID_TURN_SYNTHETIC_WRAPPER_TAGS = [
+  "system-reminder",
+  "task_notifications",
+  "task-notification",
+  "hook_context",
+  "session_start_hook_context",
+  "background-result",
+  "thinking_cap_carry_forward"
+] as const
+
+const MID_TURN_SYNTHETIC_USER_PREFIXES = [
+  "Earlier rounds compacted into the ledger above.",
+  "<post_compaction_restoration",
+  "<compacted_context",
+  "<conversation-checkpoint",
+  "<mid_turn_compacted_ledger",
+  "<invoked_skills",
+  "[Receipt Grounding Check (FaithCheck)]",
+  "[ToolPulse:",
+  "[PMCoder",
+  "[Container Checkpoint]",
+  "[Progress Check]",
+  "Duplicate tool call loop detected.",
+  "Configured round limit reached for this turn.",
+  "Tool calls are disabled for this final response.",
+  "Your previous response stream was interrupted",
+  "Your previous response was empty",
+  "Your previous response emitted a malformed",
+  "Your previous response hit the output token limit.",
+  "No workspace files have been written or edited yet.",
+  "The user already told you to make these changes.",
+  "Workspace instructions (AGENTS.md) explicitly require committing and pushing"
+] as const
+
+function extractSubstantiveUserPromptText(content: string): string {
+  let remaining = content.trim()
+  while (remaining.length > 0) {
+    let stripped = false
+    for (const tag of MID_TURN_SYNTHETIC_WRAPPER_TAGS) {
+      if (
+        remaining.startsWith(`<${tag}>`) ||
+        remaining.startsWith(`<${tag} `) ||
+        remaining.startsWith(`<${tag}\n`)
+      ) {
+        const closeTag = `</${tag}>`
+        const closeIdx = remaining.indexOf(closeTag)
+        if (closeIdx >= 0) {
+          remaining = remaining.slice(closeIdx + closeTag.length).trim()
+          stripped = true
+          break
+        }
+      }
+    }
+    if (!stripped) break
+  }
+  return remaining
+}
+
+function isSyntheticMidTurnUserMessage(msg: ChatMessage): boolean {
+  if (msg.role !== "user") return false
+  const substantive = extractSubstantiveUserPromptText(msg.content)
+  if (substantive.length === 0) return true
+  return MID_TURN_SYNTHETIC_USER_PREFIXES.some((prefix) => substantive.startsWith(prefix))
+}
+
 function mergePriorMidTurnLedger(
   content: string,
   filesRead: Map<string, Set<string>>,
   filesEdited: Map<string, number>,
   spillRefs: Set<string>,
-  commandsRun: Array<string>
+  commandsRun: Array<string>,
+  priorUserTurns: Array<string>
 ): void {
   const start = content.indexOf(MID_TURN_LEDGER_OPEN_TAG)
   const end = content.indexOf(MID_TURN_LEDGER_CLOSE_TAG)
@@ -1492,9 +1558,13 @@ function mergePriorMidTurnLedger(
   for (const ref of extractSpillLogReferences(body)) {
     spillRefs.add(ref)
   }
-  let section: "none" | "read" | "edited" | "commands" | "spills" = "none"
+  let section: "none" | "prior_users" | "read" | "edited" | "commands" | "spills" = "none"
   for (const rawLine of body.split(/\r?\n/)) {
     const line = rawLine.trim()
+    if (line.startsWith("Prior user turns:")) {
+      section = "prior_users"
+      continue
+    }
     if (line.startsWith("Files read:")) {
       section = "read"
       continue
@@ -1517,7 +1587,11 @@ function mergePriorMidTurnLedger(
     }
     if (!line.startsWith("- ")) continue
     const item = line.slice(2).trim()
-    if (section === "read") {
+    if (section === "prior_users") {
+      if (item.length > 0 && priorUserTurns[priorUserTurns.length - 1] !== item) {
+        priorUserTurns.push(item)
+      }
+    } else if (section === "read") {
       const m = item.match(/^(.+?)\s+\(lines?\s+([^)]+)\)$/)
       if (m && m[1] && m[2]) {
         const set = filesRead.get(m[1]) ?? new Set<string>()
@@ -1546,13 +1620,15 @@ function mergePriorMidTurnLedger(
 }
 
 /**
- * Episodic mid-turn auto-compaction (`#14739`, `LAW-TB-002`, `LAW-TB-004`):
+ * Episodic mid-turn auto-compaction (`#14739`, `#14866`, `LAW-TB-002`, `LAW-TB-004`):
  * - Pins `turnMessages[0]` (immutable system prompt) verbatim to preserve KV prefix cache.
- * - Pins Turn-1 user prompt verbatim (task instruction + Step-0 summary).
+ * - Pins the active turn's real user prompt verbatim (never an obsolete Turn-1 prompt in
+ *   multi-turn sessions, and never a synthetic harness continuation/restoration message).
  * - Pins the most recent `keepRecentRounds` (default `6`) assistant/tool rounds verbatim.
  * - Collapses older middle rounds (`rounds 1 .. N - keepRecentRounds`) into a deterministic
- *   compact ledger preserving files read (with line ranges), files edited/written (with counts),
- *   commands run (with exit codes & one-line summaries), and `/tmp/oa-out-N.log` references.
+ *   compact ledger preserving prior user turns, files read (with line ranges), files
+ *   edited/written (with counts), commands run (with exit codes & one-line summaries), and
+ *   `/tmp/oa-out-N.log` references.
  */
 export function compactMidTurnMessages(
   turnMessages: ReadonlyArray<ChatMessage>,
@@ -1560,6 +1636,7 @@ export function compactMidTurnMessages(
     readonly keepRecentRounds?: number | undefined
     readonly editCountsByFile?: Readonly<Record<string, number>> | undefined
     readonly reportedBeforeTokens?: number | undefined
+    readonly activeUserPrompt?: string | undefined
   } = {}
 ): MidTurnCompactionResult {
   const systemMsg = turnMessages[0]
@@ -1594,9 +1671,27 @@ export function compactMidTurnMessages(
         )
       : estimateTurnPromptTokensConservative(turnMessages)
 
-  const pinUserIdx = nonSystem.findIndex((m) => m.role === "user")
   const keepRecentRounds = Math.max(1, Math.floor(options.keepRecentRounds ?? MID_TURN_COMPACT_KEEP_RECENT_ROUNDS))
-  if (pinUserIdx < 0) {
+  const groups = groupAtomicMessages(nonSystem)
+  const toolRoundIndices: Array<number> = []
+  const allUserGroupIndices: Array<number> = []
+  const realUserGroupIndices: Array<number> = []
+  for (let i = 0; i < groups.length; i += 1) {
+    const group = groups[i]!
+    const first = group[0]
+    if (!first) continue
+    if (first.role === "assistant" && first.toolCalls && first.toolCalls.length > 0) {
+      toolRoundIndices.push(i)
+    } else if (group.length === 1 && first.role === "user") {
+      allUserGroupIndices.push(i)
+      if (!isSyntheticMidTurnUserMessage(first)) {
+        realUserGroupIndices.push(i)
+      }
+    }
+  }
+
+  const trimmedActivePrompt = (options.activeUserPrompt ?? "").trim()
+  if (allUserGroupIndices.length === 0 && trimmedActivePrompt.length === 0) {
     return {
       compacted: false,
       reason: "insufficient_rounds",
@@ -1612,17 +1707,6 @@ export function compactMidTurnMessages(
       filesRead: [],
       filesEdited: [],
       spillLogRefs: []
-    }
-  }
-
-  const pinnedTurnOneUser = nonSystem[pinUserIdx]!
-  const afterTurnOne = nonSystem.slice(pinUserIdx + 1)
-  const groups = groupAtomicMessages(afterTurnOne)
-  const toolRoundIndices: Array<number> = []
-  for (let i = 0; i < groups.length; i += 1) {
-    const first = groups[i]![0]
-    if (first && first.role === "assistant" && first.toolCalls && first.toolCalls.length > 0) {
-      toolRoundIndices.push(i)
     }
   }
 
@@ -1646,18 +1730,69 @@ export function compactMidTurnMessages(
   }
 
   const cutGroupIdx = toolRoundIndices[toolRoundIndices.length - keepRecentRounds]!
-  const middleGroups = groups.slice(0, cutGroupIdx)
   const recentGroups = groups.slice(cutGroupIdx)
-  const middleMessages: Array<ChatMessage> = [
-    ...nonSystem.slice(0, pinUserIdx),
-    ...middleGroups.flat()
-  ]
   const recentMessages: Array<ChatMessage> = recentGroups.flat()
+
+  let activeUserGroupIdx: number | undefined
+  if (trimmedActivePrompt.length > 0) {
+    for (let j = realUserGroupIndices.length - 1; j >= 0; j -= 1) {
+      const idx = realUserGroupIndices[j]!
+      const substantive = extractSubstantiveUserPromptText(groups[idx]![0]!.content)
+      if (substantive === trimmedActivePrompt || substantive.includes(trimmedActivePrompt)) {
+        activeUserGroupIdx = idx
+        break
+      }
+    }
+  } else if (realUserGroupIndices.length > 0) {
+    activeUserGroupIdx = realUserGroupIndices[realUserGroupIndices.length - 1]!
+  } else if (allUserGroupIndices.length > 0) {
+    activeUserGroupIdx = allUserGroupIndices[allUserGroupIndices.length - 1]!
+  }
+
+  let pinnedGroupIdx = -1
+  let pinnedUser: ChatMessage | undefined
+  if (activeUserGroupIdx !== undefined && activeUserGroupIdx < cutGroupIdx) {
+    pinnedGroupIdx = activeUserGroupIdx
+    pinnedUser = groups[activeUserGroupIdx]![0]!
+  } else if (activeUserGroupIdx !== undefined && activeUserGroupIdx >= cutGroupIdx) {
+    // Active turn's user prompt is already preserved verbatim inside `recentGroups`.
+    // Pin the latest real user prompt strictly before `cutGroupIdx` (if any) so chronological
+    // order stays intact without duplicating the active user prompt.
+    let priorAnchorIdx = -1
+    for (let j = realUserGroupIndices.length - 1; j >= 0; j -= 1) {
+      if (realUserGroupIndices[j]! < cutGroupIdx) {
+        priorAnchorIdx = realUserGroupIndices[j]!
+        break
+      }
+    }
+    if (priorAnchorIdx < 0) {
+      for (let j = allUserGroupIndices.length - 1; j >= 0; j -= 1) {
+        if (allUserGroupIndices[j]! < cutGroupIdx) {
+          priorAnchorIdx = allUserGroupIndices[j]!
+          break
+        }
+      }
+    }
+    if (priorAnchorIdx >= 0) {
+      pinnedGroupIdx = priorAnchorIdx
+      pinnedUser = groups[priorAnchorIdx]![0]!
+    }
+  } else if (trimmedActivePrompt.length > 0) {
+    pinnedUser = { role: "user", content: trimmedActivePrompt }
+  }
+
+  const middleGroups: Array<ReadonlyArray<ChatMessage>> = []
+  for (let i = 0; i < cutGroupIdx; i += 1) {
+    if (i === pinnedGroupIdx) continue
+    middleGroups.push(groups[i]!)
+  }
+  const middleMessages: Array<ChatMessage> = middleGroups.flat()
 
   const filesRead = new Map<string, Set<string>>()
   const filesEdited = new Map<string, number>()
   const spillRefs = new Set<string>()
   const commandsRun: Array<string> = []
+  const priorUserTurns: Array<string> = []
   const searches: Array<string> = []
   const proseNotes: Array<string> = []
   let archivedToolOutputs = 0
@@ -1665,7 +1800,7 @@ export function compactMidTurnMessages(
 
   for (const msg of middleMessages) {
     if (msg.content.includes(MID_TURN_LEDGER_OPEN_TAG)) {
-      mergePriorMidTurnLedger(msg.content, filesRead, filesEdited, spillRefs, commandsRun)
+      mergePriorMidTurnLedger(msg.content, filesRead, filesEdited, spillRefs, commandsRun, priorUserTurns)
     }
     for (const ref of extractSpillLogReferences(msg.content)) {
       spillRefs.add(ref)
@@ -1749,6 +1884,16 @@ export function compactMidTurnMessages(
       if (head.content.trim().length >= 40 && !head.content.includes(MID_TURN_LEDGER_OPEN_TAG)) {
         proseNotes.push(head.content.replace(/\s+/g, " ").trim().slice(0, 160))
       }
+    } else if (head.role === "user") {
+      if (!isSyntheticMidTurnUserMessage(head)) {
+        const summary = extractSubstantiveUserPromptText(head.content)
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 180)
+        if (summary.length > 0 && priorUserTurns[priorUserTurns.length - 1] !== summary) {
+          priorUserTurns.push(summary)
+        }
+      }
     } else if (head.role === "tool") {
       archivedToolOutputs += 1
     }
@@ -1775,8 +1920,14 @@ export function compactMidTurnMessages(
 
   const ledgerLines: Array<string> = [
     MID_TURN_LEDGER_OPEN_TAG,
-    `Archived ${archivedRounds} earlier tool round${archivedRounds === 1 ? "" : "s"} (${archivedToolOutputs} tool output${archivedToolOutputs === 1 ? "" : "s"}); pinned system prompt, Turn-1 instruction, and last ${keepRecentRounds} rounds verbatim.`
+    `Archived ${archivedRounds} earlier tool round${archivedRounds === 1 ? "" : "s"} (${archivedToolOutputs} tool output${archivedToolOutputs === 1 ? "" : "s"}); pinned system prompt, active user prompt, and last ${keepRecentRounds} rounds verbatim.`
   ]
+  if (priorUserTurns.length > 0) {
+    ledgerLines.push("Prior user turns:")
+    for (const item of priorUserTurns.slice(-8)) {
+      ledgerLines.push(`- ${item}`)
+    }
+  }
   if (filesEditedList.length > 0) {
     ledgerLines.push("Files edited/written:")
     for (const item of filesEditedList.slice(0, 24)) {
@@ -1834,21 +1985,27 @@ export function compactMidTurnMessages(
     content: "Earlier rounds compacted into the ledger above. Continue directly from the preserved state and recent rounds."
   }
 
-  const compactedTurnOneUser =
-    pinnedTurnOneUser.images && pinnedTurnOneUser.images.length > 0
-      ? stripImagesOutsideActiveWindow([pinnedTurnOneUser], {
-          maxRecentMessages: 0,
-          maxActiveImages: 0,
-          reason: "compacted"
-        })[0]!
-      : pinnedTurnOneUser
-
-  const rawNonSystem: Array<ChatMessage> = [
-    compactedTurnOneUser,
-    ledgerAssistantMsg,
-    continuationUserMsg,
-    ...recentMessages
-  ]
+  const rawNonSystem: Array<ChatMessage> =
+    pinnedUser !== undefined
+      ? [
+          pinnedUser.images && pinnedUser.images.length > 0
+            ? stripImagesOutsideActiveWindow([pinnedUser], {
+                maxRecentMessages: 0,
+                maxActiveImages: 0,
+                reason: "compacted"
+              })[0]!
+            : pinnedUser,
+          ledgerAssistantMsg,
+          continuationUserMsg,
+          ...recentMessages
+        ]
+      : [
+          {
+            role: "user",
+            content: `${ledgerText}\n\nEarlier rounds compacted into the ledger above. Continue directly from the preserved state and recent rounds.`
+          },
+          ...recentMessages
+        ]
   const repairedNonSystem = repairToolPairInvariants(rawNonSystem)
   const afterTokens = estimateTurnPromptTokensConservative([systemMsg, ...repairedNonSystem])
 

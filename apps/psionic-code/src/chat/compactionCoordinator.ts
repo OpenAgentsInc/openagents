@@ -667,7 +667,8 @@ export function runMidTurnCompaction(
     const candidate = compactMidTurnMessages(turn.turnMessages, {
       keepRecentRounds: input.keepRecentRounds,
       editCountsByFile: input.editCountsByFile,
-      reportedBeforeTokens: input.reportedBeforeTokens
+      reportedBeforeTokens: input.reportedBeforeTokens,
+      activeUserPrompt: turn.userPrompt
     })
     if (!candidate.compacted) {
       return { compacted: false }
