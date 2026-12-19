@@ -13,6 +13,8 @@ import type {
   HostShellSandboxBackend,
   WrappedShellInvocationReceipt
 } from "../../sandbox/hostShellSandbox.ts"
+import type { LastHopCredentialProxyHandle } from "../../sandbox/lastHopCredentialProxy.ts"
+import type { SecretVault } from "../../sandbox/secretScrubber.ts"
 import type { ShellOutputWatchdog } from "../../sandbox/shellOutputWatchdog.ts"
 import type { FileStateCache } from "../fileStateCache.ts"
 import { inlineNonRecursiveJsonSchemaDefs } from "../inlineJsonSchema.ts"
@@ -84,6 +86,7 @@ export interface HostShellSandboxAuditReceipt {
   readonly receipt: WrappedShellInvocationReceipt
   readonly status: HostShellSandboxStatus
   readonly hostSandboxPolicy?: HostSandboxPolicy | undefined
+  readonly sandboxNetworkPolicy?: SandboxNetworkPolicy | undefined
   readonly dangerouslyDisableSandbox: boolean
   readonly auditNote?: string | undefined
   readonly watchdogTriggered: boolean
@@ -102,10 +105,24 @@ export interface WorkspaceToolSandboxOptions {
   readonly hostSandboxPolicy?: HostSandboxPolicy | undefined
   /** Tiered network confinement policy (`"default"` or `"isolated"`). */
   readonly sandboxNetworkPolicy?: SandboxNetworkPolicy | undefined
+  /** Alias for `sandboxNetworkPolicy` (`"default"` or `"isolated"`). */
+  readonly sandboxNetwork?: SandboxNetworkPolicy | undefined
   /** True only when an explicit one-shot `PermissionService` owner approval authorized `dangerouslyDisableSandbox`. */
   readonly allowAuditedBypass?: boolean | undefined
-  /** Enforce `GIT_CONFIG_NOSYSTEM=1` inside child `git` shim for untrusted workspaces. */
+  /** Enforce `GIT_CONFIG_NOSYSTEM=1` inside child `git` shim and default `sandboxNetwork` to `"isolated"` for untrusted workspaces. */
   readonly untrustedWorkspace?: boolean | undefined
+  /** Mark invocation as running inside `WebCloudSandbox` (defaults `sandboxNetwork` to `"isolated"`). */
+  readonly webCloudSandbox?: boolean | undefined
+  /** Active `LastHopCredentialProxy` instance providing zero-plaintext-secret child env and loopback forwarding. */
+  readonly lastHopProxy?: LastHopCredentialProxyHandle | undefined
+  /** Explicit loopback TCP port of `LastHopCredentialProxy` (`127.0.0.1:<port>`). */
+  readonly lastHopProxyPort?: number | undefined
+  /** Explicit Unix domain socket path of `LastHopCredentialProxy` (`<sessionScopedTmpDir>/lasthop.sock`). */
+  readonly lastHopUnixSocket?: string | undefined
+  /** Explicit `0o444` ephemeral CA PEM bundle path (`lasthop-ca.pem`) for loopback `CONNECT` TLS termination. */
+  readonly lastHopCaCertPath?: string | undefined
+  /** Session-scoped RAM secret vault exporting `⟦secret:<sessionNonce>:<name>⟧` placeholders into child `env`. */
+  readonly secretVault?: SecretVault | undefined
   /** Optional override path for the `0o600` TOFU SHA-256 binary pin store (`binary-pins.json`). */
   readonly pinsFilePath?: string | undefined
   /** Optional one-shot approval token file path authorizing a single destructive `git` operation. */

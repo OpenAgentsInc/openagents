@@ -4,6 +4,11 @@
  * - `webfetch` with SSRF host checks, bounded timeout, and HTML-to-Markdown conversion
  */
 import dns from "node:dns/promises"
+import { encodePlaceholderHeaderValue } from "@openagentsinc/agent/sandbox/lastHopCredentialProxy.ts"
+import {
+  createStreamingSecretMask,
+  type SecretVault
+} from "@openagentsinc/agent/sandbox/secretScrubber.ts"
 import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
@@ -638,6 +643,15 @@ export interface CreateWebFetchToolOptions {
   ) | undefined
   /** Opt-in override to blindly follow cross-host redirects (default `false`). */
   readonly allowCrossHostRedirects?: boolean | undefined
+  /** Optional `LastHopCredentialProxy` loopback URL (`http://127.0.0.1:<port>`) for zero-plaintext-secret forwarding. */
+  readonly lastHopProxyUrl?: string | (() => string | undefined) | undefined
+  /** Optional `SessionNonceSecretVault` whose `⟦secret:<nonce>:<name>⟧` placeholders are substituted at the last hop. */
+  readonly secretVault?: SecretVault | undefined
+  /** Optional child-safe request headers (e.g. `Authorization: Bearer ⟦secret:<nonce>:<name>⟧`). */
+  readonly defaultHeaders?:
+    | Readonly<Record<string, string>>
+    | (() => Readonly<Record<string, string>>)
+    | undefined
 }
 
 const defaultWebFetchLookup: WebFetchDnsLookup = (hostname) =>
@@ -839,18 +853,59 @@ export function createWebFetchTool(
               content: "Invalid `webfetch` arguments. Expected `{ url: string, prompt?: string }`."
             }
           }
-          const initialCheck = await validateWebFetchUrlTarget(decoded.value.url, lookupImpl)
-          if (!initialCheck.ok) {
-            return initialCheck
+          const resolvedProxyBaseUrl = (
+            (typeof options.lastHopProxyUrl === "function"
+              ? options.lastHopProxyUrl()
+              : options.lastHopProxyUrl) ?? context?.sandbox?.lastHopProxy?.baseUrl
+          )?.trim()
+          const activeVault =
+            options.secretVault ??
+            context?.sandbox?.secretVault ??
+            context?.sandbox?.lastHopProxy?.vault
+
+          let initialUrl: URL
+          if (resolvedProxyBaseUrl && !options.lookupImpl) {
+            let parsedCandidate: URL
+            try {
+              parsedCandidate = new URL(decoded.value.url.trim())
+            } catch {
+              return {
+                ok: false,
+                preview: "malformed url",
+                content: `Invalid URL: '${decoded.value.url}'.`
+              }
+            }
+            if (parsedCandidate.protocol !== "http:" && parsedCandidate.protocol !== "https:") {
+              return {
+                ok: false,
+                preview: "unsupported protocol",
+                content: `Blocked protocol '${parsedCandidate.protocol}'. Only http:// and https:// are allowed.`
+              }
+            }
+            if (parsedCandidate.username.length > 0 || parsedCandidate.password.length > 0) {
+              return {
+                ok: false,
+                preview: "credentials in url blocked",
+                content: "Blocked URL containing embedded userinfo credentials."
+              }
+            }
+            initialUrl = parsedCandidate
+          } else {
+            const initialCheck = await validateWebFetchUrlTarget(decoded.value.url, lookupImpl)
+            if (!initialCheck.ok) {
+              return initialCheck
+            }
+            initialUrl = initialCheck.url
           }
+
           const maxChars = Math.max(
             500,
             Math.min(12_000, Math.round(decoded.value.max_chars ?? 8_000))
           )
           const extractionPrompt = decoded.value.prompt?.trim()
-          const cacheKey = normalizeWebFetchCacheKey(initialCheck.url.toString())
+          const cacheKey = normalizeWebFetchCacheKey(initialUrl.toString())
 
-          let finalUrl = initialCheck.url.toString()
+          let finalUrl = initialUrl.toString()
           let status = 200
           let contentType = "text/plain"
           let readable: string
@@ -864,18 +919,37 @@ export function createWebFetchTool(
             readable = cachedEntry.readableContent
             fromCache = true
           } else {
-            let currentUrl = initialCheck.url
+            let currentUrl = initialUrl
             let res: Response | undefined
+            const rawExtraHeaders =
+              typeof options.defaultHeaders === "function"
+                ? options.defaultHeaders()
+                : (options.defaultHeaders ?? {})
+            const extraHeaders: Record<string, string> = {}
+            for (const [hk, hv] of Object.entries(rawExtraHeaders)) {
+              extraHeaders[hk] = encodePlaceholderHeaderValue(hv)
+            }
             for (let hop = 0; hop <= maxRedirects; hop += 1) {
               const reqSignal = context?.signal
                 ? AbortSignal.any([context.signal, AbortSignal.timeout(15_000)])
                 : AbortSignal.timeout(15_000)
-              res = await fetchImpl(currentUrl.toString(), {
+              const fetchTargetUrl = resolvedProxyBaseUrl
+                ? `${resolvedProxyBaseUrl.replace(/\/+$/, "")}/${currentUrl.toString()}`
+                : currentUrl.toString()
+              res = await fetchImpl(fetchTargetUrl, {
                 method: "GET",
                 redirect: "manual",
                 headers: {
                   "user-agent": "PsionicCode/0.2",
-                  accept: "text/markdown, text/html, text/plain, application/json;q=0.9"
+                  accept: "text/markdown, text/html, text/plain, application/json;q=0.9",
+                  ...extraHeaders,
+                  ...(resolvedProxyBaseUrl
+                    ? {
+                        "x-psionic-target-url": encodePlaceholderHeaderValue(
+                          currentUrl.toString()
+                        )
+                      }
+                    : {})
                 },
                 signal: reqSignal
               })
@@ -950,7 +1024,19 @@ export function createWebFetchTool(
             finalUrl = currentUrl.toString()
             status = res.status
             contentType = (res.headers.get("content-type") ?? "").toLowerCase()
-            const rawBody = await res.text()
+            let rawBody = await res.text()
+            if (activeVault && !activeVault.isDisposed() && rawBody.length > 0) {
+              const rawSecrets = activeVault.getScrubEntries().map((e) => e.secretValue)
+              if (rawSecrets.length > 0) {
+                const bodyMask = createStreamingSecretMask(rawSecrets, {
+                  includeBuiltinPatterns: false,
+                  learnKeyValueTokens: false,
+                  detectEncodedSecrets: true,
+                  replacement: "[REDACTED]"
+                })
+                rawBody = `${bodyMask.push(rawBody)}${bodyMask.flush()}`
+              }
+            }
             readable = contentType.includes("text/html")
               ? htmlToReadableMarkdown(rawBody)
               : rawBody.trim()

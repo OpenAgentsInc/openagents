@@ -3,6 +3,7 @@
  * Adapted from `anomalyco/opencode` (`packages/cli/src/framework/runtime.ts` @ `611984b651`, MIT).
  */
 import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
 import * as Command from "effect/cli/Command"
 import { PrintLogs } from "./commands.ts"
 import type { Spec } from "./spec.ts"
@@ -51,6 +52,14 @@ export function provide(node: Spec.Any, registered: ReadonlyArray<LazyHandler>):
   const spec = found
     ? node.spec.pipe(Command.withHandler((input) => Effect.gen(function* () {
         if (yield* PrintLogs) { process.env["PSIONIC_DEBUG_TO_STDERR"] = "1"; if (!process.env["PSIONIC_DEBUG"]) process.env["PSIONIC_DEBUG"] = "*" }
+        const rec = input as Record<string, unknown> | null
+        const rawSandboxNet = rec !== null && typeof rec === "object" ? rec["sandboxNet"] : undefined
+        if (Option.isOption(rawSandboxNet) && Option.isSome(rawSandboxNet)) {
+          const netVal = String(rawSandboxNet.value).trim().toLowerCase()
+          if (netVal === "isolated" || netVal === "default") {
+            process.env["PSIONIC_SANDBOX_NET"] = netVal
+          }
+        }
         return yield* (yield* Effect.promise(found.load)).default(input)
       })))
     : node.spec

@@ -31,7 +31,11 @@ import {
   refreshMcpOAuthAccessToken,
   type DiscoveredMcpOAuthConfig
 } from "@openagentsinc/agent/mcp/mcpGatewayHelpers.ts"
+import {
+  SessionMcpHost
+} from "@openagentsinc/agent/mcp/sessionMcpHost.ts"
 import type {
+  ManagedMcpServerRecord,
   McpConnectResult,
   McpElicitationAction,
   McpElicitationHandler,
@@ -51,8 +55,11 @@ import type {
   McpToolAnnotations,
   McpToolSchema,
   ReadMcpResourceOptions,
+  ScopedMcpGatewayBinding,
   StoredMcpOAuthGrant
 } from "@openagentsinc/agent/mcp/mcpTypes.ts"
+import type { LastHopDnsLookup } from "@openagentsinc/agent/sandbox/lastHopCredentialProxy.ts"
+import type { SecretVault } from "@openagentsinc/agent/sandbox/secretScrubber.ts"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
@@ -679,6 +686,7 @@ class StdioMcpConnection implements McpTransportConnection {
       readonly baseEnv?: Readonly<Record<string, string | undefined>> | undefined
       readonly scrubEnv?: boolean | undefined
       readonly envAllowlist?: ReadonlyArray<string> | undefined
+      readonly secretVault?: SecretVault | undefined
       readonly onServerRequest?: McpServerRequestHandler | undefined
     }
   ) {
@@ -692,6 +700,27 @@ class StdioMcpConnection implements McpTransportConnection {
       envAllowlist: envOptions?.envAllowlist,
       extraEnv: explicitEnv
     })
+    const vault = envOptions?.secretVault
+    if (vault && !vault.isDisposed()) {
+      for (const [k, placeholder] of Object.entries(vault.buildPlaceholderEnv())) {
+        if (childEnv[k] === undefined) {
+          childEnv[k] = placeholder
+        }
+      }
+      const scrubEntries = vault.getScrubEntries()
+      for (const [envKey, envVal] of Object.entries(childEnv)) {
+        if (typeof envVal !== "string" || envVal.length === 0) continue
+        let nextVal = envVal
+        for (const item of scrubEntries) {
+          if (item.secretValue.length > 0 && nextVal.includes(item.secretValue)) {
+            nextVal = nextVal.split(item.secretValue).join(item.placeholder)
+          }
+        }
+        if (nextVal !== envVal) {
+          childEnv[envKey] = nextVal
+        }
+      }
+    }
 
     this.child = spawn(command, [...args], {
       cwd,
@@ -1183,6 +1212,18 @@ export interface McpManagerOptions {
   readonly elicitationHandler?: McpElicitationHandler | undefined
   /** Directory where large binary/text MCP resource blobs are spilled to disk. */
   readonly blobSpillDir?: string | undefined
+  /** Logical session ID used when issuing `/mcp/up/<serverId>` loopback bearer bindings. */
+  readonly sessionId?: string | undefined
+  /** Optional RAM-only `SessionNonceSecretVault` ensuring zero plaintext secrets in child MCP env/headers. */
+  readonly secretVault?: SecretVault | undefined
+  /**
+   * Route Streamable HTTP MCP servers through `SessionMcpHost` `/mcp/up/<serverId>` using an
+   * `Effect.Deferred`-revoked opaque `oa_mcp_<48-hex>` loopback bearer token (`0` upstream
+   * bearer tokens or secret headers in transport client memory).
+   */
+  readonly loopbackBroker?: SessionMcpHost | boolean | undefined
+  readonly loopbackBrokerLookupImpl?: LastHopDnsLookup | undefined
+  readonly loopbackBrokerAllowedPrivateIpsForTests?: ReadonlyArray<string> | undefined
 }
 
 export class McpManager {
@@ -1207,6 +1248,13 @@ export class McpManager {
   private strictMcpConfig: boolean
   private elicitationHandler?: McpElicitationHandler | undefined
   private readonly blobSpillDir?: string | undefined
+  private readonly sessionId: string
+  private readonly secretVault?: SecretVault | undefined
+  private readonly loopbackBrokerOption?: SessionMcpHost | boolean | undefined
+  private readonly loopbackBrokerLookupImpl?: LastHopDnsLookup | undefined
+  private readonly loopbackBrokerAllowedPrivateIpsForTests?: ReadonlyArray<string> | undefined
+  private ownedLoopbackHost: SessionMcpHost | undefined
+  private activeLoopbackBinding: ScopedMcpGatewayBinding | undefined
   private readonly states = new Map<string, McpServerState>()
   private readonly connections = new Map<string, McpTransportConnection>()
   private readonly reconnectAttempts = new Map<string, number>()
@@ -1241,6 +1289,11 @@ export class McpManager {
     this.strictMcpConfig = options.strictMcpConfig === true
     this.elicitationHandler = options.elicitationHandler
     this.blobSpillDir = options.blobSpillDir
+    this.sessionId = options.sessionId?.trim() || `psionic_mcp_${crypto.randomBytes(6).toString("hex")}`
+    this.secretVault = options.secretVault
+    this.loopbackBrokerOption = options.loopbackBroker
+    this.loopbackBrokerLookupImpl = options.loopbackBrokerLookupImpl
+    this.loopbackBrokerAllowedPrivateIpsForTests = options.loopbackBrokerAllowedPrivateIpsForTests
     this.refreshDiscovery()
   }
 
@@ -1469,7 +1522,158 @@ export class McpManager {
     })
   }
 
-  private createHttpConnection(key: string, state: McpServerState, url: string): HttpMcpConnection {
+  getLoopbackBrokerBinding(): ScopedMcpGatewayBinding | undefined {
+    return this.activeLoopbackBinding
+  }
+
+  revokeLoopbackBrokerBinding(): number {
+    const host =
+      this.loopbackBrokerOption instanceof SessionMcpHost
+        ? this.loopbackBrokerOption
+        : this.ownedLoopbackHost
+    if (!host || !this.activeLoopbackBinding) return 0
+    const credId = this.activeLoopbackBinding.credentialId
+    this.activeLoopbackBinding = undefined
+    return host.revokeScopedMcpBinding(credId)
+  }
+
+  async closeLoopbackBroker(): Promise<void> {
+    this.revokeLoopbackBrokerBinding()
+    const owned = this.ownedLoopbackHost
+    this.ownedLoopbackHost = undefined
+    if (owned) {
+      await owned.close()
+    }
+  }
+
+  private async ensureLoopbackBrokerEndpoint(
+    key: string,
+    _state: McpServerState
+  ): Promise<{ readonly gatewayUrl: string; readonly bearerToken: string } | undefined> {
+    if (!this.loopbackBrokerOption) return undefined
+    let host: SessionMcpHost
+    if (this.loopbackBrokerOption instanceof SessionMcpHost) {
+      host = this.loopbackBrokerOption
+      if (host.getPort() <= 0) {
+        await host.start()
+      }
+    } else {
+      if (!this.ownedLoopbackHost) {
+        this.ownedLoopbackHost = new SessionMcpHost({
+          hostBackend: {
+            listAgents: () => [],
+            spawnAgent: async () => ({ error: "disabled" }),
+            sendMessage: async () => ({ error: "disabled" }),
+            listPeers: () => [],
+            readLedger: () => ({ entries: [] })
+          } as unknown as ConstructorParameters<typeof SessionMcpHost>[0]["hostBackend"],
+          getWorkspaceDir: () => this.cwd,
+          getManagedServers: (): ReadonlyArray<ManagedMcpServerRecord> => {
+            const out: Array<ManagedMcpServerRecord> = []
+            for (const [k, st] of this.states) {
+              if ((st.spec.transport === "http" || st.spec.unsupported === "sse") && st.spec.url) {
+                const storedGrant = getStoredMcpOAuthGrant(this.homeDir, k, st.spec.url)
+                out.push({
+                  id: k,
+                  name: st.spec.name,
+                  displayName: st.spec.name,
+                  transport: st.spec.transport === "http" ? "http" : "sse",
+                  url: st.spec.url,
+                  enabled: !st.spec.disabled,
+                  hasAccessToken: Boolean(storedGrant?.accessToken),
+                  createdAtMs: 0,
+                  updatedAtMs: 0
+                })
+              }
+            }
+            return out
+          },
+          getExcludedServerIdsForRepo: () => new Set<string>(),
+          getAccessTokenForServer: async (serverId) => {
+            const st = this.states.get(serverId)
+            const targetUrl = st?.spec.url
+            const stored = getStoredMcpOAuthGrant(this.homeDir, serverId, targetUrl)
+            if (!stored) return null
+            if (isMcpOAuthGrantExpired(stored) && stored.refreshToken) {
+              try {
+                const refreshed = await refreshMcpOAuthGrant(stored, {
+                  homeDir: this.homeDir,
+                  fetchImpl: this.fetchImpl
+                })
+                return refreshed.accessToken
+              } catch {
+                return stored.accessToken
+              }
+            }
+            return stored.accessToken
+          },
+          refreshAccessTokenForServer: async (serverId) => {
+            const st = this.states.get(serverId)
+            const stored = getStoredMcpOAuthGrant(this.homeDir, serverId, st?.spec.url)
+            if (!stored?.refreshToken) return null
+            try {
+              const refreshed = await refreshMcpOAuthGrant(stored, {
+                homeDir: this.homeDir,
+                fetchImpl: this.fetchImpl
+              })
+              return refreshed.accessToken
+            } catch {
+              return null
+            }
+          },
+          getSecretHeadersForServer: (serverId) => {
+            const st = this.states.get(serverId)
+            if (!st?.spec.headers) return undefined
+            const pairs = resolveEnvPairs(st.spec.headers, this.env)
+            return pairs.length > 0 ? Object.fromEntries(pairs) : undefined
+          },
+          homeDir: this.homeDir,
+          env: this.env,
+          fetchImpl: this.fetchImpl,
+          secretVault: this.secretVault,
+          lookupImpl: this.loopbackBrokerLookupImpl,
+          allowedPrivateIpsForTests: this.loopbackBrokerAllowedPrivateIpsForTests
+        })
+      }
+      host = this.ownedLoopbackHost
+      if (host.getPort() <= 0) {
+        await host.start()
+      }
+    }
+
+    if (!this.activeLoopbackBinding) {
+      this.activeLoopbackBinding = host.issueScopedMcpGatewayBinding({
+        sessionId: this.sessionId,
+        harness: "psionic-code",
+        repoRoot: this.cwd
+      })
+    }
+
+    return {
+      gatewayUrl: `http://127.0.0.1:${host.getPort()}/mcp/up/${encodeURIComponent(key)}`,
+      bearerToken: this.activeLoopbackBinding.bearerToken
+    }
+  }
+
+  private async createHttpConnection(
+    key: string,
+    state: McpServerState,
+    url: string
+  ): Promise<HttpMcpConnection> {
+    const brokered = await this.ensureLoopbackBrokerEndpoint(key, state)
+    if (brokered) {
+      // Loopback `/mcp/up/<serverId>` bearer broker: HttpMcpConnection holds ONLY the
+      // Deferred-revoked `oa_mcp_<48-hex>` loopback credential (`0` upstream tokens/headers).
+      return new HttpMcpConnection(
+        brokered.gatewayUrl,
+        [["authorization", `Bearer ${brokered.bearerToken}`]],
+        {
+          fetchImpl: fetch,
+          retryBaseDelayMs: this.retryBaseDelayMs,
+          onServerRequest: this.buildServerRequestHandler(state.spec.name)
+        }
+      )
+    }
     const headerPairs = resolveEnvPairs(state.spec.headers, this.env)
     return new HttpMcpConnection(url, headerPairs, {
       fetchImpl: this.fetchImpl,
@@ -1545,13 +1749,14 @@ export class McpManager {
         baseEnv: this.env,
         scrubEnv: this.scrubEnv,
         envAllowlist: this.envAllowlist,
+        secretVault: this.secretVault,
         onServerRequest: this.buildServerRequestHandler(state.spec.name)
       })
     } else if (
       (state.spec.transport === "http" || state.spec.unsupported === "sse") &&
       state.spec.url
     ) {
-      conn = this.createHttpConnection(key, state, state.spec.url)
+      conn = await this.createHttpConnection(key, state, state.spec.url)
     } else {
       state.status = "error"
       state.error = "Unsupported or incomplete MCP transport configuration"
@@ -2024,6 +2229,11 @@ export class McpManager {
       conn.close()
       this.connections.delete(key)
     }
+    const host =
+      this.loopbackBrokerOption instanceof SessionMcpHost
+        ? this.loopbackBrokerOption
+        : this.ownedLoopbackHost
+    host?.revokeServerRelays(key)
     this.reconnectAttempts.delete(key)
     const state = this.states.get(key)
     if (state) {
@@ -2040,6 +2250,7 @@ export class McpManager {
   }
 
   disconnectAll(): void {
+    this.revokeLoopbackBrokerBinding()
     for (const [key, conn] of this.connections) {
       conn.close()
       this.connections.delete(key)

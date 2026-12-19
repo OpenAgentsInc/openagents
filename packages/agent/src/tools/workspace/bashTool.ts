@@ -8,7 +8,8 @@ import {
   computeSecurityAuditEventDigest,
   HOST_SANDBOX_AUDITED_OFF_EVENT,
   type EngineSecurityAuditEvent,
-  type HostSandboxPolicy
+  type HostSandboxPolicy,
+  type SandboxNetworkPolicy
 } from "../../psionic-engine/PermissionService.ts"
 import { BinaryPinDriftError } from "../../sandbox/binaryPins.ts"
 import {
@@ -20,6 +21,7 @@ import {
   wrapShellCreateBeforeInvocation
 } from "../../sandbox/hostShellSandbox.ts"
 import { scrubSubprocessEnv } from "../../sandbox/secretScrub.ts"
+import { createStreamingSecretMask } from "../../sandbox/secretScrubber.ts"
 import { ShellOutputWatchdog } from "../../sandbox/shellOutputWatchdog.ts"
 import { resolveOpenAgentsSessionsRoot } from "../../sessionArtifacts.ts"
 import {
@@ -151,9 +153,20 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
     const sandboxOpts = ctx.sandbox
     const hostSandboxPolicy: HostSandboxPolicy =
       sandboxOpts?.hostSandboxPolicy ?? "enforced"
+    const envSandboxNet =
+      process.env["PSIONIC_SANDBOX_NET"]?.trim().toLowerCase() ??
+      process.env["OA_SANDBOX_NETWORK"]?.trim().toLowerCase()
+    const effectiveSandboxNetwork: SandboxNetworkPolicy =
+      sandboxOpts?.sandboxNetwork ??
+      sandboxOpts?.sandboxNetworkPolicy ??
+      (sandboxOpts?.untrustedWorkspace === true ||
+      sandboxOpts?.webCloudSandbox === true ||
+      envSandboxNet === "isolated"
+        ? "isolated"
+        : "default")
     const requestedBypass = input.dangerouslyDisableSandbox === true
-    // Unsandboxed / full-access only when `ctx.sandbox === undefined` and `OA_ENABLE_HOST_SANDBOX`
-    // is unset, or when explicitly set to `hostSandboxPolicy: "audited_off"` / `enabled: false`.
+    // Unsandboxed / full-access only when `ctx.sandbox === undefined` and `OA_ENABLE_HOST_SANDBOX` /
+    // `PSIONIC_SANDBOX_NET=isolated` is unset, or when explicitly set to `hostSandboxPolicy: "audited_off"` / `enabled: false`.
     // Ambient `OA_DISABLE_HOST_SANDBOX` env can NEVER silently disable Seatbelt / bwrap.
     const defaultEnabled =
       hostSandboxPolicy === "audited_off"
@@ -162,7 +175,7 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
           ? sandboxOpts.enabled
           : sandboxOpts !== undefined
             ? true
-            : process.env["OA_ENABLE_HOST_SANDBOX"] === "1"
+            : process.env["OA_ENABLE_HOST_SANDBOX"] === "1" || envSandboxNet === "isolated"
 
     const bypassAuthorized =
       hostSandboxPolicy === "audited_off" || sandboxOpts?.allowAuditedBypass === true
@@ -191,9 +204,7 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
             ? "Host OS shell sandbox disabled via PermissionService hostSandboxPolicy='audited_off'"
             : "Host OS shell sandbox bypassed via audited dangerouslyDisableSandbox=true grant",
         hostSandboxPolicy: "audited_off",
-        ...(sandboxOpts.sandboxNetworkPolicy
-          ? { sandboxNetworkPolicy: sandboxOpts.sandboxNetworkPolicy }
-          : {})
+        sandboxNetworkPolicy: effectiveSandboxNetwork
       }
       sandboxOpts.onSecurityAuditEvent({
         ...baseEvent,
@@ -232,6 +243,33 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
         ...(ctx.extraEnv ?? {})
       }
     })
+
+    const activeProxy = sandboxOpts?.lastHopProxy
+    const activeVault = sandboxOpts?.secretVault ?? activeProxy?.vault
+    if (activeProxy && !activeProxy.vault.isDisposed()) {
+      for (const [k, v] of Object.entries(activeProxy.buildChildEnv())) {
+        childEnv[k] = v
+      }
+    } else if (activeVault && !activeVault.isDisposed()) {
+      for (const [k, v] of Object.entries(activeVault.buildPlaceholderEnv())) {
+        childEnv[k] = v
+      }
+    }
+    if (activeVault && !activeVault.isDisposed()) {
+      const scrubEntries = activeVault.getScrubEntries()
+      for (const [envKey, envVal] of Object.entries(childEnv)) {
+        if (typeof envVal !== "string" || envVal.length === 0) continue
+        let replaced = envVal
+        for (const item of scrubEntries) {
+          if (item.secretValue.length > 0 && replaced.includes(item.secretValue)) {
+            replaced = replaced.split(item.secretValue).join(item.placeholder)
+          }
+        }
+        if (replaced !== envVal) {
+          childEnv[envKey] = replaced
+        }
+      }
+    }
 
     const invocation: {
       command: string
@@ -296,6 +334,13 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
       ...(pwdFilePath ? [path.dirname(pwdFilePath)] : [])
     ]
 
+    const effectiveLastHopPort = sandboxOpts?.lastHopProxyPort ?? activeProxy?.port
+    const effectiveLastHopUnixSocket =
+      sandboxOpts?.lastHopUnixSocket ??
+      activeProxy?.boundUnixSocketPath ??
+      activeProxy?.unixSocketPath
+    const effectiveLastHopCaCertPath = sandboxOpts?.lastHopCaCertPath ?? activeProxy?.caCertPath
+
     let receipt
     try {
       receipt = wrapShellCreateBeforeInvocation(invocation, {
@@ -313,6 +358,14 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
         sandboxExecPath: sandboxOpts?.sandboxExecPath,
         bwrapPath: sandboxOpts?.bwrapPath,
         untrustedWorkspace: sandboxOpts?.untrustedWorkspace,
+        sandboxNetwork: effectiveSandboxNetwork,
+        ...(effectiveLastHopPort !== undefined ? { lastHopProxyPort: effectiveLastHopPort } : {}),
+        ...(effectiveLastHopUnixSocket !== undefined
+          ? { lastHopUnixSocket: effectiveLastHopUnixSocket }
+          : {}),
+        ...(effectiveLastHopCaCertPath !== undefined
+          ? { lastHopCaCertPath: effectiveLastHopCaCertPath }
+          : {}),
         pinsFilePath: sandboxOpts?.pinsFilePath,
         destructiveGitApprovalTokenFile: sandboxOpts?.destructiveGitApprovalTokenFile,
         onBinaryPinDrift: sandboxOpts?.onBinaryPinDrift
@@ -354,9 +407,11 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
             ? "Host OS shell sandbox unavailable on this platform (backend=unsupported)."
             : undefined
 
-    const sandboxTempFiles = [receipt.pidFilePath, receipt.profilePath].filter(
-      (f): f is string => typeof f === "string" && f.length > 0
-    )
+    const sandboxTempFiles = [
+      receipt.pidFilePath,
+      receipt.profilePath,
+      ...(receipt.extraCleanupPaths ?? [])
+    ].filter((f): f is string => typeof f === "string" && f.length > 0)
 
     if (input.run_in_background === true) {
       if (!ctx.backgroundBash) {
@@ -389,6 +444,7 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
         receipt,
         status: effectiveStatus,
         hostSandboxPolicy,
+        sandboxNetworkPolicy: effectiveSandboxNetwork,
         dangerouslyDisableSandbox: requestedBypass,
         ...(auditNote !== undefined ? { auditNote } : {}),
         watchdogTriggered: false,
@@ -494,6 +550,7 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
           receipt,
           status: effectiveStatus,
           hostSandboxPolicy,
+          sandboxNetworkPolicy: effectiveSandboxNetwork,
           dangerouslyDisableSandbox: requestedBypass,
           ...(auditNote !== undefined ? { auditNote } : {}),
           watchdogTriggered: false,
@@ -544,6 +601,7 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
         receipt,
         status: effectiveStatus,
         hostSandboxPolicy,
+        sandboxNetworkPolicy: effectiveSandboxNetwork,
         dangerouslyDisableSandbox: requestedBypass,
         ...(auditNote !== undefined ? { auditNote } : {}),
         watchdogTriggered,
@@ -553,9 +611,23 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
       }
       sandboxOpts?.onReceipt?.(sandboxAudit)
 
-      const combined = [res.stdout.trimEnd(), res.stderr.trimEnd()]
+      const rawCombined = [res.stdout.trimEnd(), res.stderr.trimEnd()]
         .filter((s) => s.length > 0)
         .join("\n")
+      const combined =
+        activeVault && !activeVault.isDisposed() && rawCombined.length > 0
+          ? (() => {
+              const vaultSecrets = activeVault.getScrubEntries().map((e) => e.secretValue)
+              if (vaultSecrets.length === 0) return rawCombined
+              const outMask = createStreamingSecretMask(vaultSecrets, {
+                includeBuiltinPatterns: false,
+                learnKeyValueTokens: false,
+                detectEncodedSecrets: true,
+                replacement: "[REDACTED]"
+              })
+              return `${outMask.push(rawCombined)}${outMask.flush()}`
+            })()
+          : rawCombined
 
       const trailingNotes: Array<string> = []
       if (requestedBypass && auditNote) {
@@ -692,6 +764,7 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
             outFilePath,
             receipt.pidFilePath,
             receipt.profilePath,
+            ...(receipt.extraCleanupPaths ?? []),
             pwdFilePath,
             ...(pwdFilePath ? [`${pwdFilePath}.part`] : []),
             fallbackPwdDir

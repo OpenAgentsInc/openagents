@@ -26,6 +26,8 @@ export const DEFAULT_MAX_SHELL_OUTPUT_BYTES = 2 * 1024 * 1024 * 1024 // 2 GiB
 
 export type HostShellSandboxBackend = "macos_seatbelt" | "linux_bwrap" | "unsupported"
 
+export type SandboxNetworkTier = "default" | "isolated"
+
 export interface GitSandboxLayout {
   readonly kind: "git_repo" | "git_worktree" | "git_subdir" | "non_git"
   readonly canonicalCwd: string
@@ -49,6 +51,10 @@ export interface BuildHostSandboxProfileInput {
   readonly allowedWriteDirs?: ReadonlyArray<string> | undefined
   readonly deniedWriteDirs?: ReadonlyArray<string> | undefined
   readonly homeDir?: string | undefined
+  readonly sandboxNetwork?: SandboxNetworkTier | undefined
+  readonly lastHopProxyPort?: number | undefined
+  readonly lastHopUnixSocket?: string | undefined
+  readonly extraAllowedUnixSocketDirs?: ReadonlyArray<string> | undefined
 }
 
 export interface WrapShellInvocationOptions {
@@ -65,6 +71,10 @@ export interface WrapShellInvocationOptions {
   readonly sandboxExecPath?: string | undefined
   readonly bwrapPath?: string | undefined
   readonly untrustedWorkspace?: boolean | undefined
+  readonly sandboxNetwork?: SandboxNetworkTier | undefined
+  readonly lastHopProxyPort?: number | undefined
+  readonly lastHopUnixSocket?: string | undefined
+  readonly lastHopCaCertPath?: string | undefined
   readonly pinsFilePath?: string | undefined
   readonly destructiveGitApprovalTokenFile?: string | undefined
   readonly onBinaryPinDrift?: ((error: BinaryPinDriftError) => void) | undefined
@@ -75,8 +85,10 @@ export interface WrappedShellInvocationReceipt {
   readonly backend: HostShellSandboxBackend
   readonly canonicalCwd: string
   readonly sessionScopedTmpDir: string
+  readonly sandboxNetwork?: SandboxNetworkTier | undefined
   readonly pidFilePath?: string | undefined
   readonly profilePath?: string | undefined
+  readonly extraCleanupPaths?: ReadonlyArray<string> | undefined
   readonly shimDir?: string | undefined
   readonly gitShimPath?: string | undefined
   readonly rmShimPath?: string | undefined
@@ -377,6 +389,11 @@ export const resolveGitLayoutForSandbox = (rawCwd: string): GitSandboxLayout =>
 const escapeSbplString = (val: string): string =>
   val.replace(/\\/g, "\\\\").replace(/"/g, '\\"')
 
+const escapeSbplRegexPath = (val: string): string => {
+  const regexEscaped = val.replace(/[.^$+?*()[\]{}|\\]/g, "\\$&")
+  return escapeSbplString(regexEscaped)
+}
+
 const isSubpathOrSame = (
   childPath: string,
   parentPath: string,
@@ -392,6 +409,7 @@ export const buildSensitiveReadDenyPathsEffect = (
   rawHomeDir = os.homedir()
 ): Effect.Effect<ReadonlyArray<string>, never, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
     const pathSvc = yield* Path.Path
     const home = yield* resolveCanonicalSandboxPathEffect(rawHomeDir)
     const rawCandidates = [
@@ -399,6 +417,15 @@ export const buildSensitiveReadDenyPathsEffect = (
       pathSvc.join(home, ".aws"),
       pathSvc.join(home, ".gnupg"),
       pathSvc.join(home, ".config", "gcloud"),
+      pathSvc.join(home, ".config", "gh"),
+      pathSvc.join(home, ".config", "glab-cli"),
+      pathSvc.join(home, ".npmrc"),
+      pathSvc.join(home, ".pypirc"),
+      pathSvc.join(home, ".netrc"),
+      pathSvc.join(home, ".docker", "config.json"),
+      pathSvc.join(home, ".kube"),
+      pathSvc.join(home, ".cargo", "credentials"),
+      pathSvc.join(home, ".cargo", "credentials.toml"),
       pathSvc.join(home, "Desktop"),
       pathSvc.join(home, "Documents"),
       pathSvc.join(home, "Downloads"),
@@ -409,10 +436,59 @@ export const buildSensitiveReadDenyPathsEffect = (
       pathSvc.join(home, "Library", "Mail"),
       pathSvc.join(home, "Library", "Safari")
     ]
-    const candidates: Array<string> = []
-    for (const c of rawCandidates) {
-      candidates.push(yield* resolveCanonicalSandboxPathEffect(c))
+
+    // Expand wildcard credential globs (`~/.cargo/credentials*` and `~/.openagents/*/credentials*`)
+    const cargoDir = pathSvc.join(home, ".cargo")
+    if (yield* fsExists(fileSys, cargoDir)) {
+      const cargoEntries = yield* fileSys
+        .readDirectory(cargoDir)
+        .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>))
+      for (const entry of cargoEntries) {
+        if (entry.toLowerCase().startsWith("credentials")) {
+          rawCandidates.push(pathSvc.join(cargoDir, entry))
+        }
+      }
     }
+
+    const oaDir = pathSvc.join(home, ".openagents")
+    if (yield* fsExists(fileSys, oaDir)) {
+      const oaTopEntries = yield* fileSys
+        .readDirectory(oaDir)
+        .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>))
+      for (const topEntry of oaTopEntries) {
+        const topFull = pathSvc.join(oaDir, topEntry)
+        if (topEntry.toLowerCase().startsWith("credentials")) {
+          rawCandidates.push(topFull)
+        }
+        const stOpt = yield* fileSys.stat(topFull).pipe(Effect.option)
+        if (Option.isSome(stOpt) && stOpt.value.type === "Directory") {
+          const subEntries = yield* fileSys
+            .readDirectory(topFull)
+            .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>))
+          for (const subEntry of subEntries) {
+            if (subEntry.toLowerCase().startsWith("credentials")) {
+              rawCandidates.push(pathSvc.join(topFull, subEntry))
+            }
+          }
+        }
+      }
+    }
+
+    const seen = new Set<string>()
+    const candidates: Array<string> = []
+    const pushCandidate = (candidatePath: string): void => {
+      if (!seen.has(candidatePath)) {
+        seen.add(candidatePath)
+        candidates.push(candidatePath)
+      }
+    }
+
+    for (const c of rawCandidates) {
+      pushCandidate(c)
+      const resolved = yield* resolveCanonicalSandboxPathEffect(c)
+      pushCandidate(resolved)
+    }
+
     return candidates.filter((denied) => !isSubpathOrSame(canonicalWorkspaceRoot, denied, pathSvc.sep))
   })
 
@@ -515,6 +591,7 @@ export const buildDarwinSeatbeltProfileEffect = (
     const pathSvc = yield* Path.Path
     const ws = yield* resolveCanonicalSandboxPathEffect(input.canonicalWorkspaceRoot)
     const stmp = yield* resolveCanonicalSandboxPathEffect(input.sessionScopedTmpDir)
+    const home = yield* resolveCanonicalSandboxPathEffect(input.homeDir ?? os.homedir())
     const readDenies = yield* buildSensitiveReadDenyPathsEffect(ws, input.homeDir)
     const writeAllows = new Set<string>([ws, stmp])
     if (input.gitLayout.gitDir) writeAllows.add(input.gitLayout.gitDir)
@@ -533,12 +610,55 @@ export const buildDarwinSeatbeltProfileEffect = (
 
     const lines: Array<string> = ["(version 1)", "(allow default)"]
 
-    if (readDenies.length > 0) {
+    const readDenyRegexes: Array<string> = []
+    const cargoRoot = pathSvc.join(home, ".cargo")
+    if (!isSubpathOrSame(ws, cargoRoot, pathSvc.sep)) {
+      readDenyRegexes.push(`^${escapeSbplRegexPath(home)}/\\.cargo/credentials[^/]*(/.*)?$`)
+    }
+    const oaRoot = pathSvc.join(home, ".openagents")
+    if (!isSubpathOrSame(ws, oaRoot, pathSvc.sep)) {
+      readDenyRegexes.push(
+        `^${escapeSbplRegexPath(home)}/\\.openagents/[^/]+/credentials[^/]*(/.*)?$`
+      )
+      readDenyRegexes.push(`^${escapeSbplRegexPath(home)}/\\.openagents/credentials[^/]*(/.*)?$`)
+    }
+
+    if (readDenies.length > 0 || readDenyRegexes.length > 0) {
       lines.push("(deny file-read*")
       for (const p of readDenies) {
         lines.push(`  (subpath "${escapeSbplString(p)}")`)
       }
+      for (const rx of readDenyRegexes) {
+        lines.push(`  (regex #"${rx}")`)
+      }
       lines.push(")")
+    }
+
+    if (input.sandboxNetwork === "isolated") {
+      lines.push("(deny network-outbound)")
+      if (
+        typeof input.lastHopProxyPort === "number" &&
+        Number.isInteger(input.lastHopProxyPort) &&
+        input.lastHopProxyPort > 0 &&
+        input.lastHopProxyPort <= 65535
+      ) {
+        lines.push(`(allow network-outbound (remote ip "localhost:${input.lastHopProxyPort}"))`)
+      }
+      const unixSocketSubpaths = new Set<string>([stmp])
+      for (const extraSockDir of input.extraAllowedUnixSocketDirs ?? []) {
+        if (extraSockDir.trim().length > 0) {
+          unixSocketSubpaths.add(yield* resolveCanonicalSandboxPathEffect(extraSockDir))
+        }
+      }
+      if (input.lastHopUnixSocket && input.lastHopUnixSocket.trim().length > 0) {
+        const resolvedSock = yield* resolveCanonicalSandboxPathEffect(input.lastHopUnixSocket)
+        unixSocketSubpaths.add(pathSvc.dirname(resolvedSock))
+      }
+      for (const sockDir of unixSocketSubpaths) {
+        lines.push(
+          `(allow network-outbound (remote unix-socket (subpath "${escapeSbplString(sockDir)}")))`
+        )
+      }
     }
 
     lines.push("(deny file-write*)")
@@ -591,10 +711,14 @@ export const buildLinuxBubblewrapArgsEffect = (
 ): Effect.Effect<ReadonlyArray<string>, never, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function*() {
     const fileSys = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
     const ws = yield* resolveCanonicalSandboxPathEffect(input.canonicalWorkspaceRoot)
     const stmp = yield* resolveCanonicalSandboxPathEffect(input.sessionScopedTmpDir)
-    const args: Array<string> = [
-      "--die-with-parent",
+    const args: Array<string> = ["--die-with-parent"]
+    if (input.sandboxNetwork === "isolated") {
+      args.push("--unshare-net")
+    }
+    args.push(
       "--ro-bind",
       "/",
       "/",
@@ -602,13 +726,24 @@ export const buildLinuxBubblewrapArgsEffect = (
       "/dev",
       "--proc",
       "/proc"
-    ]
+    )
 
     const writeAllows = new Set<string>([ws, stmp])
     if (input.gitLayout.gitDir) writeAllows.add(input.gitLayout.gitDir)
     if (input.gitLayout.commonGitDir) writeAllows.add(input.gitLayout.commonGitDir)
     for (const extra of input.allowedWriteDirs ?? []) {
       if (extra.trim().length > 0) writeAllows.add(yield* resolveCanonicalSandboxPathEffect(extra))
+    }
+    if (input.sandboxNetwork === "isolated") {
+      for (const extraSockDir of input.extraAllowedUnixSocketDirs ?? []) {
+        if (extraSockDir.trim().length > 0) {
+          writeAllows.add(yield* resolveCanonicalSandboxPathEffect(extraSockDir))
+        }
+      }
+      if (input.lastHopUnixSocket && input.lastHopUnixSocket.trim().length > 0) {
+        const resolvedSock = yield* resolveCanonicalSandboxPathEffect(input.lastHopUnixSocket)
+        writeAllows.add(pathSvc.dirname(resolvedSock))
+      }
     }
     for (const writable of writeAllows) {
       if (yield* fsExists(fileSys, writable)) {
@@ -621,8 +756,13 @@ export const buildLinuxBubblewrapArgsEffect = (
         Effect.tapError((err) => Effect.sync(() => recordNonFatalError("hostShellSandbox", err))),
         Effect.option
       )
-      if (Option.isSome(stOpt) && stOpt.value.type === "Directory") {
-        args.push("--tmpfs", readDeny)
+      if (Option.isSome(stOpt)) {
+        if (stOpt.value.type === "Directory") {
+          args.push("--tmpfs", readDeny)
+        } else {
+          // Regular file or symlink-to-file (`stat` follows symlinks): mask with `/dev/null` (`A6`)
+          args.push("--ro-bind", "/dev/null", readDeny)
+        }
       }
     }
 
@@ -1696,8 +1836,11 @@ export const wrapShellCreateBeforeInvocationEffect = (
 
     const maxBytes = opts.maxShellOutputBytes ?? DEFAULT_MAX_SHELL_OUTPUT_BYTES
     const ulimitBlocks = Math.max(2048, Math.ceil(maxBytes / 512))
+    const effectiveSandboxNetwork: SandboxNetworkTier =
+      opts.sandboxNetwork ?? (opts.untrustedWorkspace === true ? "isolated" : "default")
 
     let profilePath: string | undefined
+    const extraCleanupPaths: Array<string> = []
     if (backend === "macos_seatbelt") {
       const sbpl = yield* buildDarwinSeatbeltProfileEffect({
         canonicalWorkspaceRoot,
@@ -1706,7 +1849,10 @@ export const wrapShellCreateBeforeInvocationEffect = (
         shimDir: shims.canonicalShimDir,
         allowedWriteDirs: allowedWriteResolved,
         deniedWriteDirs: opts.extraDeniedWriteDirs,
-        homeDir: canonicalHome
+        homeDir: canonicalHome,
+        sandboxNetwork: effectiveSandboxNetwork,
+        lastHopProxyPort: opts.lastHopProxyPort,
+        lastHopUnixSocket: opts.lastHopUnixSocket
       })
       profilePath = pathSvc.join(profileDir, `${callTag}.sb`)
       yield* fileSys.writeFileString(profilePath, sbpl)
@@ -1718,6 +1864,78 @@ export const wrapShellCreateBeforeInvocationEffect = (
         pinnedBwrapReal ??
         (yield* findLinuxBwrapExecutableEffect(opts.bwrapPath, childPathEnv, excludeShimDirs)) ??
         "/usr/bin/bwrap"
+
+      let effectiveInnerShell = realShell
+      if (
+        effectiveSandboxNetwork === "isolated" &&
+        typeof opts.lastHopProxyPort === "number" &&
+        opts.lastHopProxyPort > 0 &&
+        opts.lastHopUnixSocket &&
+        opts.lastHopUnixSocket.trim().length > 0
+      ) {
+        const resolvedSock = yield* resolveCanonicalSandboxPathEffect(opts.lastHopUnixSocket)
+        const bridgeScriptPath = pathSvc.join(profileDir, `${callTag}-lasthop-bridge.cjs`)
+        const innerShellPath = pathSvc.join(profileDir, `${callTag}-bwrap-inner.sh`)
+        const bridgeJs = [
+          `"use strict";`,
+          `const net = require("node:net");`,
+          `const { spawn } = require("node:child_process");`,
+          `const port = Number(process.argv[2]);`,
+          `const sockPath = process.argv[3];`,
+          `const shellBin = process.argv[4];`,
+          `const shellArgs = process.argv.slice(5);`,
+          `const srv = net.createServer((client) => {`,
+          `  const upstream = net.createConnection(sockPath);`,
+          `  client.pipe(upstream);`,
+          `  upstream.pipe(client);`,
+          `  client.on("error", () => upstream.destroy());`,
+          `  upstream.on("error", () => client.destroy());`,
+          `});`,
+          `srv.unref();`,
+          `srv.listen(port, "127.0.0.1", () => {`,
+          `  const child = spawn(shellBin, shellArgs, { stdio: "inherit" });`,
+          `  child.on("exit", (code, sig) => {`,
+          `    try { srv.close(); } catch {}`,
+          `    if (sig) { process.kill(process.pid, sig); } else { process.exit(code ?? 1); }`,
+          `  });`,
+          `  child.on("error", () => { try { srv.close(); } catch {} process.exit(126); });`,
+          `});`,
+          `srv.on("error", () => {`,
+          `  const child = spawn(shellBin, shellArgs, { stdio: "inherit" });`,
+          `  child.on("exit", (code) => process.exit(code ?? 1));`,
+          `});`
+        ].join("\n")
+        yield* fileSys.writeFileString(bridgeScriptPath, `${bridgeJs}\n`, { mode: 0o644 })
+
+        const pinnedSocatPath = socatPin?.record.realpath ?? ""
+        const innerSh = [
+          "#!/bin/sh",
+          `REAL_SHELL=${shLiteral(realShell)}`,
+          `BRIDGE_PORT=${shLiteral(String(opts.lastHopProxyPort))}`,
+          `BRIDGE_SOCK=${shLiteral(resolvedSock)}`,
+          `BRIDGE_JS=${shLiteral(bridgeScriptPath)}`,
+          `PINNED_SOCAT=${shLiteral(pinnedSocatPath)}`,
+          "/sbin/ip link set lo up 2>/dev/null || /usr/sbin/ip link set lo up 2>/dev/null || /bin/ip link set lo up 2>/dev/null || /sbin/ifconfig lo up 2>/dev/null || true",
+          'if command -v node >/dev/null 2>&1; then',
+          '  exec node "$BRIDGE_JS" "$BRIDGE_PORT" "$BRIDGE_SOCK" "$REAL_SHELL" "$@"',
+          'elif [ -n "$PINNED_SOCAT" ] && [ -x "$PINNED_SOCAT" ]; then',
+          '  "$PINNED_SOCAT" "TCP-LISTEN:${BRIDGE_PORT},bind=127.0.0.1,reuseaddr,fork" "UNIX-CONNECT:${BRIDGE_SOCK}" >/dev/null 2>&1 &',
+          "  _oa_socat_pid=$!",
+          '  trap \'kill "$_oa_socat_pid" 2>/dev/null || true\' EXIT INT TERM',
+          '  "$REAL_SHELL" "$@"',
+          "  _oa_rc=$?",
+          '  kill "$_oa_socat_pid" 2>/dev/null || true',
+          '  exit "$_oa_rc"',
+          "fi",
+          'exec "$REAL_SHELL" "$@"',
+          ""
+        ].join("\n")
+        yield* fileSys.writeFileString(innerShellPath, innerSh, { mode: 0o755 })
+        yield* chmodMode(innerShellPath, 0o755)
+        extraCleanupPaths.push(bridgeScriptPath, innerShellPath)
+        effectiveInnerShell = innerShellPath
+      }
+
       const bwrapArgs = yield* buildLinuxBubblewrapArgsEffect(
         {
           canonicalWorkspaceRoot,
@@ -1726,9 +1944,12 @@ export const wrapShellCreateBeforeInvocationEffect = (
           shimDir: shims.canonicalShimDir,
           allowedWriteDirs: allowedWriteResolved,
           deniedWriteDirs: opts.extraDeniedWriteDirs,
-          homeDir: canonicalHome
+          homeDir: canonicalHome,
+          sandboxNetwork: effectiveSandboxNetwork,
+          lastHopProxyPort: opts.lastHopProxyPort,
+          lastHopUnixSocket: opts.lastHopUnixSocket
         },
-        realShell
+        effectiveInnerShell
       )
       const runnerPath = pathSvc.join(profileDir, `${callTag}-bwrap.sh`)
       const quoted = [bwrapBin, ...bwrapArgs]
@@ -1742,10 +1963,38 @@ export const wrapShellCreateBeforeInvocationEffect = (
       invocation.env["OA_SANDBOX_BWRAP_RUNNER"] = runnerPath
     }
 
+    if (
+      typeof opts.lastHopProxyPort === "number" &&
+      Number.isInteger(opts.lastHopProxyPort) &&
+      opts.lastHopProxyPort > 0
+    ) {
+      const proxyUrl = `http://127.0.0.1:${opts.lastHopProxyPort}`
+      invocation.env["HTTP_PROXY"] = invocation.env["HTTP_PROXY"] ?? proxyUrl
+      invocation.env["HTTPS_PROXY"] = invocation.env["HTTPS_PROXY"] ?? proxyUrl
+      invocation.env["http_proxy"] = invocation.env["http_proxy"] ?? proxyUrl
+      invocation.env["https_proxy"] = invocation.env["https_proxy"] ?? proxyUrl
+      invocation.env["NO_PROXY"] = invocation.env["NO_PROXY"] ?? "127.0.0.1,localhost,::1"
+      invocation.env["no_proxy"] = invocation.env["no_proxy"] ?? "127.0.0.1,localhost,::1"
+    }
+    if (opts.lastHopCaCertPath && opts.lastHopCaCertPath.trim().length > 0) {
+      const resolvedCa = yield* resolveCanonicalSandboxPathEffect(opts.lastHopCaCertPath)
+      invocation.env["CURL_CA_BUNDLE"] = resolvedCa
+      invocation.env["SSL_CERT_FILE"] = resolvedCa
+      invocation.env["NODE_EXTRA_CA_CERTS"] = resolvedCa
+      invocation.env["GIT_SSL_CAINFO"] = resolvedCa
+      invocation.env["REQUESTS_CA_BUNDLE"] = resolvedCa
+    }
+    if (opts.lastHopUnixSocket && opts.lastHopUnixSocket.trim().length > 0) {
+      invocation.env["OA_LASTHOP_UNIX_SOCKET"] = yield* resolveCanonicalSandboxPathEffect(
+        opts.lastHopUnixSocket
+      )
+    }
+
     invocation.cwd = canonicalCwd
     invocation.shell = launcherPath
     invocation.env["PATH"] = prependShimDirToPath(shims.canonicalShimDir, invocation.env["PATH"])
     invocation.env["OA_SANDBOX_BACKEND"] = backend
+    invocation.env["OA_SANDBOX_NETWORK"] = effectiveSandboxNetwork
     invocation.env["OA_SANDBOX_REAL_SHELL"] = realShell
     invocation.env["OA_SANDBOX_PID_FILE"] = pidFilePath
     if (opts.enforcePosixUlimit) {
@@ -1763,12 +2012,14 @@ export const wrapShellCreateBeforeInvocationEffect = (
       backend,
       canonicalCwd,
       sessionScopedTmpDir: canonicalTmp,
+      sandboxNetwork: effectiveSandboxNetwork,
       pidFilePath,
       shimDir: shims.canonicalShimDir,
       gitShimPath: shims.gitShimPath,
       rmShimPath: shims.rmShimPath,
       pinnedBinaries,
-      ...(profilePath ? { profilePath } : {})
+      ...(profilePath ? { profilePath } : {}),
+      ...(extraCleanupPaths.length > 0 ? { extraCleanupPaths } : {})
     }
   })
 

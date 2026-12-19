@@ -185,6 +185,12 @@ export const SharedFlags = {
     throw new Error("--tmux or --tmux=classic")
   }, errMsg), Flag.withDescription("Launch worktree session in a tmux pane"), Flag.optional),
   trustWorkspace: isWorkspaceTrustFeatureEnabled() ? trustFlag : trustFlag.pipe(Flag.withHidden),
+  sandboxNet: choiceOpt(
+    "sandbox-net",
+    new Set<"default" | "isolated">(["default", "isolated"]),
+    "default or isolated",
+    "Sandbox outbound network policy: default or isolated"
+  ),
   experimentalMistral5Nano: CliFlag.boolOpt(
     "experimental-mistral-5-nano",
     "Enable Mistral 5 Nano (NemoChonk) local model option (enabled by default; retained for compatibility)"

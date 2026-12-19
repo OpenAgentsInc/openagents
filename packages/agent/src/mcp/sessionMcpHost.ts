@@ -17,7 +17,16 @@ import {
   RECURSIVE_DELEGATION_BLOCKED_MCP_TOOLS,
   type HostControlMcpBackend
 } from "./hostControlMcpTools.ts"
-import { scrubSplitEgressText } from "../sandbox/secretScrubber.ts"
+import {
+  createStreamingSecretMask,
+  scrubSplitEgressText,
+  SecretVault,
+  SecretVaultBoundaryError
+} from "../sandbox/secretScrubber.ts"
+import {
+  resolveAndPinSafeTargetIp,
+  type LastHopDnsLookup
+} from "../sandbox/lastHopCredentialProxy.ts"
 import { expandPureEnvReference, isPureEnvReference } from "./localMcpDiscovery.ts"
 import {
   admitMcpGatewayRoute,
@@ -106,6 +115,9 @@ export interface SessionMcpHostOptions {
   readonly homeDir?: string | undefined
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
   readonly fetchImpl?: typeof fetch | undefined
+  readonly secretVault?: SecretVault | undefined
+  readonly lookupImpl?: LastHopDnsLookup | undefined
+  readonly allowedPrivateIpsForTests?: ReadonlyArray<string> | undefined
 }
 
 const asObj = (val: unknown): Record<string, unknown> | null =>
@@ -765,10 +777,28 @@ export class SessionMcpHost {
     srv: ManagedMcpServerRecord,
     req: http.IncomingMessage,
     accessToken: string | null,
-    verifiedSessionId: string | undefined
+    verifiedSessionId: string | undefined,
+    upstreamHostname: string,
+    injectedSecretsOut: Array<string>
   ): Record<string, string> {
     const envSource = this.opts.env ?? process.env
+    const vault = this.opts.secretVault
     const outgoing: Record<string, string> = {}
+
+    const resolveHeaderSecret = (val: string, recordAsSecret: boolean): string => {
+      const next =
+        vault && !vault.isDisposed() && vault.extractReferencedSecretNames(val).length > 0
+          ? vault.substituteForApprovedHost(val, upstreamHostname)
+          : val
+      if (recordAsSecret && next.trim().length >= 6) {
+        injectedSecretsOut.push(next.trim())
+        const strippedBearer = next.trim().replace(/^Bearer\s+/i, "").trim()
+        if (strippedBearer.length >= 6 && strippedBearer !== next.trim()) {
+          injectedSecretsOut.push(strippedBearer)
+        }
+      }
+      return next
+    }
 
     if (srv.headers) {
       for (const [rawName, rawVal] of Object.entries(srv.headers)) {
@@ -778,10 +808,10 @@ export class SessionMcpHost {
         if (isPureEnvReference(rawVal)) {
           const expanded = expandPureEnvReference(rawVal, envSource)
           if (expanded !== undefined) {
-            outgoing[cleanName] = expanded
+            outgoing[cleanName] = resolveHeaderSecret(expanded, true)
           }
         } else if (rawVal.length > 0) {
-          outgoing[cleanName] = rawVal
+          outgoing[cleanName] = resolveHeaderSecret(rawVal, cleanName.toLowerCase() === "authorization")
         }
       }
     }
@@ -792,7 +822,7 @@ export class SessionMcpHost {
         const cleanName = rawName.trim()
         if (!cleanName || !rawVal) continue
         if (accessToken && cleanName.toLowerCase() === "authorization") continue
-        outgoing[cleanName] = rawVal
+        outgoing[cleanName] = resolveHeaderSecret(rawVal, true)
       }
     }
 
@@ -809,6 +839,7 @@ export class SessionMcpHost {
     }
 
     if (accessToken) {
+      injectedSecretsOut.push(accessToken)
       outgoing["authorization"] = `Bearer ${accessToken}`
     }
 
@@ -946,6 +977,21 @@ export class SessionMcpHost {
       return
     }
 
+    if (safeUpstreamUrl && !isLoopbackHostname(safeUpstreamUrl.hostname)) {
+      const ssrfCheck = await resolveAndPinSafeTargetIp(safeUpstreamUrl.hostname, {
+        lookupImpl: this.opts.lookupImpl,
+        allowedPrivateIpsForTests: this.opts.allowedPrivateIpsForTests
+      })
+      if (!ssrfCheck.ok) {
+        sendJson(403, {
+          error: "mcp_ssrf_blocked",
+          serverId: srv.id,
+          message: ssrfCheck.reason
+        })
+        return
+      }
+    }
+
     const rawReqSession = req.headers[MCP_SESSION_ID_HEADER]
     const reqSessionId = (Array.isArray(rawReqSession) ? rawReqSession[0] : rawReqSession)?.trim()
     if (reqSessionId) {
@@ -1027,8 +1073,21 @@ export class SessionMcpHost {
 
     const doFetch = this.opts.fetchImpl ?? fetch
     try {
+      const injectedSecrets: Array<string> = []
+      if (this.opts.secretVault && !this.opts.secretVault.isDisposed()) {
+        for (const item of this.opts.secretVault.getScrubEntries()) {
+          injectedSecrets.push(item.secretValue)
+        }
+      }
       const sendUpstream = async (tokenToUse: string | null) => {
-        const headers = this.buildLastHopUpstreamHeaders(srv, req, tokenToUse, reqSessionId)
+        const headers = this.buildLastHopUpstreamHeaders(
+          srv,
+          req,
+          tokenToUse,
+          reqSessionId,
+          safeUpstreamUrl!.hostname,
+          injectedSecrets
+        )
         return await doFetch(safeUpstreamUrl!.toString(), {
           method,
           headers,
@@ -1038,7 +1097,20 @@ export class SessionMcpHost {
         })
       }
 
-      let upstreamRes = await sendUpstream(accessToken)
+      let upstreamRes: Response
+      try {
+        upstreamRes = await sendUpstream(accessToken)
+      } catch (headerErr) {
+        if (headerErr instanceof SecretVaultBoundaryError) {
+          sendJson(403, {
+            error: "mcp_secret_boundary_denied",
+            serverId: srv.id,
+            message: headerErr.message
+          })
+          return
+        }
+        throw headerErr
+      }
 
       if (
         upstreamRes.status === 401 &&
@@ -1115,12 +1187,35 @@ export class SessionMcpHost {
       }
 
       const reader = upstreamRes.body.getReader()
+      const streamMask =
+        injectedSecrets.length > 0
+          ? createStreamingSecretMask(injectedSecrets, {
+              includeBuiltinPatterns: false,
+              learnKeyValueTokens: false,
+              detectEncodedSecrets: true,
+              replacement: "[REDACTED]",
+              flushAtWhitespace: true
+            })
+          : undefined
       try {
         while (!abortController.signal.aborted && !res.writableEnded) {
           const { done, value } = await reader.read()
           if (done) break
           if (value && value.byteLength > 0 && !res.writableEnded) {
-            res.write(Buffer.from(value))
+            if (streamMask) {
+              const safeText = streamMask.push(value)
+              if (safeText.length > 0) {
+                res.write(safeText)
+              }
+            } else {
+              res.write(Buffer.from(value))
+            }
+          }
+        }
+        if (streamMask && !res.writableEnded) {
+          const tail = streamMask.flush()
+          if (tail.length > 0) {
+            res.write(tail)
           }
         }
         if (!res.writableEnded) {

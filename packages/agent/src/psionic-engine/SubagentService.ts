@@ -14,6 +14,7 @@
  *
  * Pure local core — zero cloud imports, zero interior `Effect.runPromise`, zero `new Promise`.
  */
+import os from "node:os"
 import path from "node:path"
 import { makeLocationNode } from "@openagentsinc/shared/effect"
 import * as Context from "effect/Context"
@@ -30,7 +31,8 @@ import {
   type CreateWorkspaceToolsOptions,
   type WorkspaceTool,
   type WorkspaceToolContext,
-  type WorkspaceToolOutput
+  type WorkspaceToolOutput,
+  type WorkspaceToolSandboxOptions
 } from "../tools/workspaceTools.ts"
 import { makeAgentId, type EngineChatMessage, type EngineUsage } from "./contracts.ts"
 import {
@@ -39,7 +41,8 @@ import {
   PermissionServiceNode,
   type EngineApprovalDecision,
   type EngineApprovalRequest,
-  type EnginePermissionMode
+  type EnginePermissionMode,
+  type SandboxNetworkPolicy
 } from "./PermissionService.ts"
 import {
   InferenceProviderRegistry,
@@ -49,6 +52,15 @@ import { TaskRuntimeService, TaskRuntimeNode } from "./TaskRuntimeService.ts"
 import { TurnLoopService, TurnLoopServiceNode } from "./TurnLoopService.ts"
 
 export type SubagentArchetype = "explore" | "plan" | "verify" | "general" | (string & {})
+
+export function resolveSubagentSandboxNetworkPolicy(
+  agent: SubagentArchetype
+): SandboxNetworkPolicy {
+  const normalized = agent.trim().toLowerCase()
+  return normalized === "verify" || normalized === "plan" ? "isolated" : "default"
+}
+
+const DEFAULT_SUBAGENT_SESSIONS_ROOT = path.join(os.tmpdir(), "psionic-subagent-sessions")
 
 export const VERIFY_SUBAGENT_ALLOWED_TOOLS = ["read", "grep", "glob", "list", "bash"] as const
 const VERIFY_ALLOWED_TOOL_SET: ReadonlySet<string> = new Set(VERIFY_SUBAGENT_ALLOWED_TOOLS)
@@ -623,7 +635,15 @@ export function wrapToolsForVerifyArchetype(
             }
             const res = yield* tool.executeRaw(rawArgs, {
               ...ctx,
-              persistBashCwd: false
+              persistBashCwd: false,
+              sandbox: {
+                sessionsRoot: DEFAULT_SUBAGENT_SESSIONS_ROOT,
+                ...ctx.sandbox,
+                sandboxNetworkPolicy:
+                  ctx.sandbox?.sandboxNetworkPolicy ??
+                  ctx.sandbox?.sandboxNetwork ??
+                  "isolated"
+              }
             })
             hooks?.onBashCheckExecuted?.(parsed.command, res)
             return res
@@ -644,7 +664,15 @@ export function createVerifySubagentTools(
   const { onReadToolExecuted, onBashCheckExecuted, onMutationBlocked, ...workspaceOpts } = options
   const base = createWorkspaceTools({
     ...workspaceOpts,
-    readOnly: false
+    readOnly: false,
+    sandbox: {
+      sessionsRoot: DEFAULT_SUBAGENT_SESSIONS_ROOT,
+      ...workspaceOpts.sandbox,
+      sandboxNetworkPolicy:
+        workspaceOpts.sandbox?.sandboxNetworkPolicy ??
+        workspaceOpts.sandbox?.sandboxNetwork ??
+        "isolated"
+    }
   })
   return wrapToolsForVerifyArchetype(base, {
     onReadToolExecuted,
@@ -693,6 +721,7 @@ export interface RunSubagentInput {
   readonly headers?: Readonly<Record<string, string>> | undefined
   readonly reasoningEffort?: string | undefined
   readonly permissionFloor?: EnginePermissionMode | undefined
+  readonly sandbox?: WorkspaceToolSandboxOptions | undefined
   readonly tools?: ReadonlyArray<WorkspaceTool> | undefined
   readonly maxRounds?: number | undefined
   readonly runInBackground?: boolean | undefined
@@ -779,6 +808,18 @@ export const makeSubagentService = Effect.fn("PsionicEngine.SubagentService.make
       const isVerifyProfile = normalizedAgent === "verify"
       const isReadOnlyProfile =
         normalizedAgent === "explore" || normalizedAgent === "plan"
+      const defaultNetworkPolicy = resolveSubagentSandboxNetworkPolicy(input.agent)
+      const effectiveChildSandbox: WorkspaceToolSandboxOptions | undefined =
+        defaultNetworkPolicy === "isolated"
+          ? {
+              sessionsRoot: DEFAULT_SUBAGENT_SESSIONS_ROOT,
+              ...input.sandbox,
+              sandboxNetworkPolicy:
+                input.sandbox?.sandboxNetworkPolicy ??
+                input.sandbox?.sandboxNetwork ??
+                "isolated"
+            }
+          : input.sandbox
       let verifierReadCount = 0
       let verifierBashCheckCount = 0
       let blockedMutationAttempts = 0
@@ -793,14 +834,32 @@ export const makeSubagentService = Effect.fn("PsionicEngine.SubagentService.make
           blockedMutationAttempts += 1
         }
       }
-      const childTools = isVerifyProfile
+      const rawChildTools = isVerifyProfile
         ? input.tools
           ? wrapToolsForVerifyArchetype(input.tools, verifyHooks)
-          : createVerifySubagentTools(verifyHooks)
+          : createVerifySubagentTools({
+              ...verifyHooks,
+              ...(effectiveChildSandbox ? { sandbox: effectiveChildSandbox } : {})
+            })
         : (input.tools ??
           createWorkspaceTools({
-            readOnly: isReadOnlyProfile
+            readOnly: isReadOnlyProfile,
+            ...(effectiveChildSandbox ? { sandbox: effectiveChildSandbox } : {})
           }))
+      const childTools =
+        effectiveChildSandbox !== undefined && input.tools !== undefined
+          ? rawChildTools.map((t) => ({
+              ...t,
+              executeRaw: (rawArgs: string, ctx: WorkspaceToolContext) =>
+                t.executeRaw(rawArgs, {
+                  ...ctx,
+                  sandbox: {
+                    ...effectiveChildSandbox,
+                    ...ctx.sandbox
+                  }
+                })
+            }))
+          : rawChildTools
       const effectiveFloor = enforceEnginePermissionFloor(
         parentPermissions.getMode(),
         input.permissionFloor

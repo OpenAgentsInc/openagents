@@ -15,6 +15,13 @@ import * as Schema from "effect/Schema"
 import { extractToolInputJsonSchema } from "../../dynamicTools.ts"
 import { resolveOpenAgentsSessionsRoot, resolveSessionTerminalsDir } from "../../sessionArtifacts.ts"
 import {
+  encodePlaceholderHeaderValue,
+  type LastHopCredentialProxyHandle
+} from "../../sandbox/lastHopCredentialProxy.ts"
+import { scrubSubprocessEnv } from "../../sandbox/secretScrub.ts"
+import { createStreamingSecretMask, type SecretVault } from "../../sandbox/secretScrubber.ts"
+import type { SandboxNetworkPolicy } from "../PermissionService.ts"
+import {
   createWorkspaceTools,
   detectImageMediaType,
   type WorkspaceTool
@@ -535,6 +542,9 @@ export interface DesktopBuiltInToolsBridge {
     query: string
   ) => Effect.Effect<{ readonly providerID: string; readonly results: ReadonlyArray<WebSearch.Result> }, Error>
   readonly fetchImpl: typeof fetch
+  readonly lastHopProxy?: LastHopCredentialProxyHandle | undefined
+  readonly secretVault?: SecretVault | undefined
+  readonly sandboxNetworkPolicy?: SandboxNetworkPolicy | undefined
   readonly emitEvent: (ev: BackendBusEvent) => void
   readonly forms: Map<string, PendingFormSlot>
   readonly runSubagentCall: (input: {
@@ -568,12 +578,27 @@ function executeTaskRuntimeShellCommand(
         ? Math.min(600_000, Math.floor(rawArgs["timeout"]))
         : 120_000
     const shellBin = process.platform === "win32" ? "cmd.exe" : (process.env["SHELL"] || "/bin/zsh")
+    const scrubbedBaseEnv = scrubSubprocessEnv(process.env, {
+      scrubEnv: true,
+      extraEnv: { SSH_CONNECTION: "1" }
+    })
+    const activeProxy = bridge.lastHopProxy
+    const activeVault = bridge.secretVault ?? activeProxy?.vault
+    if (activeProxy && !activeProxy.vault.isDisposed()) {
+      for (const [k, v] of Object.entries(activeProxy.buildChildEnv())) {
+        scrubbedBaseEnv[k] = v
+      }
+    } else if (activeVault && !activeVault.isDisposed()) {
+      for (const [k, v] of Object.entries(activeVault.buildPlaceholderEnv())) {
+        scrubbedBaseEnv[k] = v
+      }
+    }
     const invocation: ShellBeforeCreateEvent = {
       command,
       cwd,
       timeout: timeoutMs,
       shell: shellBin,
-      env: { ...process.env, SSH_CONNECTION: "1" }
+      env: scrubbedBaseEnv
     }
     yield* bridge.runBeforeShellHooks(invocation)
     const childEnv = Object.fromEntries(
@@ -695,8 +720,11 @@ function executeTaskRuntimeShellCommand(
     }
 
     const wsBash = createWorkspaceTools({ confineWorkspace: false }).find((t) => t.name === "bash")!
+    const hasSandboxBinding = Boolean(
+      activeProxy || activeVault || bridge.sandboxNetworkPolicy !== undefined
+    )
     const res = yield* wsBash.executeRaw(
-      JSON.stringify({ command: invocation.command, timeout: timeoutMs }),
+      JSON.stringify({ command: invocation.command, timeoutMs }),
       {
         cwd: invocation.cwd,
         sessionId: sessionID,
@@ -704,6 +732,17 @@ function executeTaskRuntimeShellCommand(
         confineWorkspace: false,
         extraEnv: childEnv,
         shellOverride: invocation.shell,
+        ...(hasSandboxBinding
+          ? {
+              sandbox: {
+                ...(bridge.sandboxNetworkPolicy
+                  ? { sandboxNetworkPolicy: bridge.sandboxNetworkPolicy }
+                  : {}),
+                ...(activeProxy ? { lastHopProxy: activeProxy } : {}),
+                ...(activeVault ? { secretVault: activeVault } : {})
+              }
+            }
+          : {}),
         ...(signal ? { signal } : {})
       }
     )
@@ -1054,8 +1093,31 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
         Effect.tryPromise({
           try: async () => {
             const url = pickStr(asRec(inp), "url")
-            const resp = await bridge.fetchImpl(url, { signal: getAbortSignal(ctx) ?? AbortSignal.timeout(15_000) })
-            const text = await resp.text()
+            const reqSig = getAbortSignal(ctx) ?? AbortSignal.timeout(15_000)
+            const proxy = bridge.lastHopProxy
+            const resp = proxy
+              ? await bridge.fetchImpl(`${proxy.baseUrl.replace(/\/+$/, "")}/${encodeURI(url)}`, {
+                  headers: { "x-psionic-target-url": encodePlaceholderHeaderValue(url) },
+                  signal: reqSig
+                })
+              : await bridge.fetchImpl(url, { signal: reqSig })
+            let text = await resp.text()
+            const activeVault = bridge.secretVault ?? proxy?.vault
+            if (activeVault && !activeVault.isDisposed() && text.length > 0) {
+              const rawSecrets = activeVault.getScrubEntries().map((e) => e.secretValue)
+              if (rawSecrets.length > 0) {
+                const mask = createStreamingSecretMask(rawSecrets, {
+                  includeBuiltinPatterns: false,
+                  learnKeyValueTokens: false,
+                  detectEncodedSecrets: true,
+                  replacement: "[REDACTED]"
+                })
+                text = `${mask.push(text)}${mask.flush()}`
+              }
+            }
+            if (!resp.ok) {
+              throw new Error(`HTTP ${resp.status}: ${text.slice(0, 300)}`)
+            }
             return { content: [{ type: "text" as const, text: text.slice(0, 64_000) }] }
           },
           catch: (e) => new Tool.Error({ message: e instanceof Error ? e.message : String(e) })

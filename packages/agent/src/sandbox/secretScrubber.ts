@@ -1162,6 +1162,15 @@ export class SecretVaultBoundaryError extends Error {
   }
 }
 
+export interface SecretVaultEntryMetadata {
+  readonly name: string
+  readonly placeholder: string
+  readonly anglePlaceholder: string
+  readonly bracketPlaceholder: string
+  readonly allowedHosts?: ReadonlyArray<string> | undefined
+  readonly allowedCommands?: ReadonlyArray<string> | undefined
+}
+
 interface StoredVaultEntry {
   readonly name: string
   readonly valueBytes: Buffer
@@ -1207,14 +1216,22 @@ function extractHostnameCandidate(urlOrHost: string): string | undefined {
   return hostPort.length > 0 ? hostPort : undefined
 }
 
-function hostnameMatchesAllowlist(
+export function hostnameMatchesSecretAllowlist(
   hostname: string,
   allowedHosts: ReadonlyArray<string>
 ): boolean {
-  const cleanHost = hostname.trim().toLowerCase().replace(/\.$/, "")
+  const cleanHost = hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.$/, "")
   if (cleanHost.length === 0) return false
   for (const rawAllowed of allowedHosts) {
-    const allowed = rawAllowed.trim().toLowerCase().replace(/\.$/, "")
+    const allowed = rawAllowed
+      .trim()
+      .toLowerCase()
+      .replace(/^\[|\]$/g, "")
+      .replace(/\.$/, "")
     if (allowed.length === 0) continue
     if (allowed.startsWith("*.")) {
       const baseDomain = allowed.slice(2)
@@ -1227,6 +1244,8 @@ function hostnameMatchesAllowlist(
   }
   return false
 }
+
+const hostnameMatchesAllowlist = hostnameMatchesSecretAllowlist
 
 const EMBEDDED_URL_RE = /\bhttps?:\/\/[^\s"'`<>)\]]+/gi
 const TRANSPARENT_CMD_WRAPPERS = new Set(["env", "command", "nohup", "nice", "time"])
@@ -1407,6 +1426,96 @@ export class SecretVault {
   hasSecret(name: string): boolean {
     if (this.disposed) return false
     return this.entriesByName.has(sanitizeSecretName(name))
+  }
+
+  getSecretMetadata(name: string): SecretVaultEntryMetadata | undefined {
+    if (this.disposed) return undefined
+    const entry = this.entriesByName.get(sanitizeSecretName(name))
+    if (!entry) return undefined
+    return {
+      name: entry.name,
+      placeholder: entry.preferredPlaceholder,
+      anglePlaceholder: entry.anglePlaceholder,
+      bracketPlaceholder: entry.bracketPlaceholder,
+      ...(entry.allowedHosts ? { allowedHosts: [...entry.allowedHosts] } : {}),
+      ...(entry.allowedCommands ? { allowedCommands: [...entry.allowedCommands] } : {})
+    }
+  }
+
+  listSecretMetadata(): ReadonlyArray<SecretVaultEntryMetadata> {
+    if (this.disposed) return []
+    const out: Array<SecretVaultEntryMetadata> = []
+    for (const entry of this.entriesByName.values()) {
+      out.push({
+        name: entry.name,
+        placeholder: entry.preferredPlaceholder,
+        anglePlaceholder: entry.anglePlaceholder,
+        bracketPlaceholder: entry.bracketPlaceholder,
+        ...(entry.allowedHosts ? { allowedHosts: [...entry.allowedHosts] } : {}),
+        ...(entry.allowedCommands ? { allowedCommands: [...entry.allowedCommands] } : {})
+      })
+    }
+    return out
+  }
+
+  getAllAllowedHosts(): ReadonlyArray<string> {
+    if (this.disposed) return []
+    const seen = new Set<string>()
+    for (const entry of this.entriesByName.values()) {
+      for (const host of entry.allowedHosts ?? []) {
+        if (host.length > 0) {
+          seen.add(host)
+        }
+      }
+    }
+    return [...seen]
+  }
+
+  /**
+   * Returns a child-safe `{ [SECRET_NAME]: placeholder }` map containing `0` plaintext secret bytes.
+   */
+  buildPlaceholderEnv(): Record<string, string> {
+    this.assertNotDisposed()
+    const out: Record<string, string> = {}
+    for (const entry of this.entriesByName.values()) {
+      out[entry.name] = entry.preferredPlaceholder
+    }
+    return out
+  }
+
+  /**
+   * Finds all registered secret names referenced via this vault's session-nonce placeholders in `input`.
+   */
+  extractReferencedSecretNames(input: string): ReadonlyArray<string> {
+    if (this.disposed || this.entriesByName.size === 0 || input.length === 0) {
+      return []
+    }
+    const nonce = this.nonceBuf.toString("utf8")
+    const escapedNonce = nonce.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    const scanRe = new RegExp(
+      `⟦secret:${escapedNonce}:([A-Za-z0-9_.-]+)⟧|<SECRET:([A-Za-z0-9_.-]+):${escapedNonce}>`,
+      "g"
+    )
+    const found: Array<string> = []
+    let match = scanRe.exec(input)
+    while (match !== null) {
+      const name = match[1] ?? match[2] ?? ""
+      if (name.length > 0 && this.entriesByName.has(name) && !found.includes(name)) {
+        found.push(name)
+      }
+      match = scanRe.exec(input)
+    }
+    return found
+  }
+
+  /**
+   * Single-pass secret substitution strictly authorized for an outbound HTTP/HTTPS `targetHost`.
+   * Rejects with `SecretVaultBoundaryError` if any referenced secret lacks `allowedHosts` or does
+   * not approve `targetHost`.
+   */
+  substituteForApprovedHost(input: string, targetHost: string): string {
+    this.assertNotDisposed()
+    return this.restoreStringSinglePass(input, { targetUrlOrHost: targetHost }, true)
   }
 
   /**
