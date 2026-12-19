@@ -2504,10 +2504,13 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
             parameters: t.parameters,
             origin: t.origin
           })),
-          skills: ctx.getSkills().map((s) => ({
-            name: s.name,
-            description: s.description
-          })),
+          skills: ctx
+            .getSkills()
+            .filter((s) => s.enabled !== false)
+            .map((s) => ({
+              name: s.name,
+              description: s.description
+            })),
           messages: ctx.getEstimatedContextTokens()
         })
     return {
@@ -3074,6 +3077,7 @@ export class CommandRegistry {
   private readonly entries: Array<RegisteredCommand> = []
   private readonly byKey = new Map<string, RegisteredCommand>()
   private readonly knownNames = new Set<string>()
+  private readonly disabledSkillNames = new Map<string, string>()
   private readonly modalHandlers = new Map<string, CommandModalDispatcher>()
 
   constructor(options: {
@@ -3130,21 +3134,42 @@ export class CommandRegistry {
       })
     }
 
-    for (const skill of options.skills ?? []) {
+    this.registerSkills(options.skills ?? [])
+  }
+
+  private registerSkills(skills: ReadonlyArray<DiscoveredSkillEntry>): void {
+    for (const skill of skills) {
       if (skill.userInvocable === false) continue
       const key = skill.name.toLowerCase()
       if (this.byKey.has(key)) continue
+      if (skill.enabled === false) {
+        if (!this.disabledSkillNames.has(key)) {
+          this.disabledSkillNames.set(key, skill.name)
+        }
+        continue
+      }
+      this.disabledSkillNames.delete(key)
       const scopeTag = `skill:${skill.scope}`
       const forkSuffix = skill.context === "fork" ? " · fork" : ""
+      const summary = skill.description || skill.sidecar?.interface?.shortDescription || skill.name
       this.register({
         descriptor: {
           name: skill.name,
           kind: "prompt",
-          description: `${(skill.description || skill.name).slice(0, 64)} [${scopeTag}${forkSuffix}]`,
+          description: `${summary.slice(0, 64)} [${scopeTag}${forkSuffix}]`,
           argumentHint: skill.argumentHint ?? "[prompt]"
         },
         source: "skill",
         execute: (args, _raw, ctx) => {
+          const liveDisabled =
+            skill.enabled === false ||
+            ctx.getSkills?.().find((s) => s.name.toLowerCase() === key)?.enabled === false
+          if (liveDisabled) {
+            return {
+              kind: "output",
+              text: `Skill '/${skill.name}' is disabled in settings. Run /skills to enable it.`
+            }
+          }
           const body = readSkillBody(skill)
           const expanded = expandSkillPrompt(skill, args)
           if (!expanded || !body) {
@@ -3164,6 +3189,27 @@ export class CommandRegistry {
         }
       })
     }
+  }
+
+  /**
+   * Atomically refresh registered slash skills in-place (excluding `enabled === false`
+   * skills from slash registration & autocomplete while tracking disabled names for
+   * clear user feedback) without restarting the session.
+   */
+  setSkills(skills: ReadonlyArray<DiscoveredSkillEntry>): void {
+    const retained = this.entries.filter((entry) => entry.source !== "skill")
+    this.entries.length = 0
+    this.byKey.clear()
+    this.knownNames.clear()
+    this.disabledSkillNames.clear()
+    for (const entry of retained) {
+      this.register(entry)
+    }
+    this.registerSkills(skills)
+  }
+
+  isSkillDisabled(name: string): boolean {
+    return this.disabledSkillNames.has(name.trim().toLowerCase())
   }
 
   private register(entry: RegisteredCommand): void {
@@ -3271,6 +3317,17 @@ export class CommandRegistry {
     }
     const entry = this.resolve(parsed.name)
     if (!entry) {
+      const disabledSkillName =
+        this.disabledSkillNames.get(parsed.name) ??
+        ctx
+          .getSkills?.()
+          .find((s) => s.name.toLowerCase() === parsed.name && s.enabled === false)?.name
+      if (disabledSkillName) {
+        return {
+          kind: "output",
+          text: `Skill '/${disabledSkillName}' is disabled in settings. Run /skills to enable it.`
+        }
+      }
       return {
         kind: "output",
         text: `Unknown command '/${parsed.name}'. Type /help for available commands.`

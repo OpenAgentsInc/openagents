@@ -20,7 +20,13 @@ import type { ChatSession } from "../chat/session.ts"
 import { listSavedSessions, loadSavedSession, type LoadedSession, type SavedSessionSummary } from "../chat/transcript.ts"
 import { HOOK_EVENT_NAMES, type HookConfigSource, type HookDefinition } from "../hooks/schema.ts"
 import type { McpManager } from "../mcp/client.ts"
-import { resolveUserSettingsPath, updateSettingsFileSync } from "../runtime/settingsCascade.ts"
+import {
+  loadSettingsCascade,
+  resolveUserSettingsPath,
+  updateSettingsFileSync,
+  writeSkillEnableRuleSync,
+  type SettingsCascadeResult
+} from "../runtime/settingsCascade.ts"
 import type { AskUserQuestionRequest, AskUserQuestionResponse } from "../tools/askUserQuestionTool.ts"
 import { ALLOWED_SESSION_COLORS, type SessionAccentColor } from "../tools/configTool.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
@@ -175,6 +181,7 @@ interface ChatSessionRc09Seam {
   removePermissionRule?: ((rule: Pick<PermissionRule, "toolName" | "behavior" | "pattern">) => boolean) | undefined
   removeDirectory?: ((dirPath: string) => boolean) | undefined
   reloadCustomAgentProfiles?: (() => ReadonlyArray<CustomAgentProfile>) | undefined
+  reloadSkills?: (() => ReadonlyArray<import("../skills/discovery.ts").DiscoveredSkillEntry>) | undefined
 }
 
 /** Canonical Wave 3 + P3 modal IDs supported by `chatApp.ts` modal dispatch. */
@@ -1588,9 +1595,70 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
       case "skills": {
         const mod = loadModalModuleSync("skills")
         if (!mod) return false
+        const seam = session as unknown as ChatSessionRc09Seam | undefined
+
+        const collectAllDiscoveredSkills = (
+          cascade: SettingsCascadeResult
+        ): ReadonlyArray<import("../skills/discovery.ts").DiscoveredSkillEntry> => {
+          const effectiveSettings =
+            cascade.skillsLayers.length > 0 ? cascade.skillsLayers : cascade.settings.skills
+          const discovered = mod.discoverSkillsForModal(cwd, {
+            homeDir,
+            settings: effectiveSettings
+          })
+          const seenNames = new Set(discovered.map((s) => s.name.toLowerCase()))
+          const extraSessionSkills: Array<import("../skills/discovery.ts").DiscoveredSkillEntry> = []
+          for (const entry of session?.getSkills?.() ?? []) {
+            const key = entry.name.toLowerCase()
+            if (seenNames.has(key)) continue
+            seenNames.add(key)
+            const enabled = mod.resolveSkillEnabled(entry, effectiveSettings, { homeDir })
+            extraSessionSkills.push({ ...entry, enabled })
+          }
+          return extraSessionSkills.length > 0 ? [...discovered, ...extraSessionSkills] : discovered
+        }
+
+        const initialCascade =
+          session?.getSettingsCascade?.() ?? loadSettingsCascade({ cwd, homeDir })
+        const initialAllSkills = collectAllDiscoveredSkills(initialCascade)
+        session?.getCommandRegistry?.().setSkills(initialAllSkills)
+
         const { descriptor } = mod.createSkillsModalDescriptor({
-          skills: (session?.getSkills() ?? []).map((entry) => mod.discoveredSkillToModalItem(entry)),
+          skills: initialAllSkills.map((entry) => mod.discoveredSkillToModalItem(entry)),
+          onChange: redraw,
+          onToggleSkill: (toggledItem, nextEnabled, scope) => {
+            const writeRes = writeSkillEnableRuleSync(
+              { name: toggledItem.name, enabled: nextEnabled },
+              { scope, cwd, homeDir }
+            )
+            const refreshedCascade =
+              session?.reloadSettingsCascade?.() ?? loadSettingsCascade({ cwd, homeDir })
+            seam?.reloadSkills?.()
+            const nextAllSkills = collectAllDiscoveredSkills(refreshedCascade)
+            session?.getCommandRegistry?.().setSkills(nextAllSkills)
+            const nextModalItems = nextAllSkills.map((entry) =>
+              mod.discoveredSkillToModalItem(entry)
+            )
+            const resolved = nextModalItems.find(
+              (s) => s.name.toLowerCase() === toggledItem.name.toLowerCase()
+            )
+            const effectiveEnabled = resolved ? resolved.enabled !== false : nextEnabled
+            const notice =
+              effectiveEnabled !== nextEnabled
+                ? `Saved to ${scope} (${writeRes.filePath}), but /${toggledItem.name} remains [${effectiveEnabled ? "on" : "off"}] due to a higher-precedence settings layer.`
+                : `/${toggledItem.name} ${nextEnabled ? "enabled [on]" : "disabled [off]"} in ${scope} (${writeRes.filePath}).`
+            deps.onUpdateChrome?.()
+            deps.onNotice?.(notice)
+            redraw()
+            return {
+              ok: true,
+              filePath: writeRes.filePath,
+              skills: nextModalItems,
+              notice
+            }
+          },
           onInvoke: (skill, args) => {
+            if (skill.enabled === false) return
             const suffix = args.trim().length > 0 ? ` ${args.trim()}` : " "
             deps.onInsertPrompt?.(`/${skill.name.replace(/^\/+/, "")}${suffix}`, false)
           },

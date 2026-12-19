@@ -11,6 +11,14 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import {
+  expandHomePrefix,
+  resolveSkillEnabled,
+  type SkillEnableRule,
+  type SkillsSettings
+} from "@openagentsinc/agent/skills/index.ts"
+import * as Data from "effect/Data"
+import * as Effect from "effect/Effect"
 import type { AgentPermissionMode } from "../chat/permissions.ts"
 import { parsePermissionRulesFromSettingsJson, type PermissionRule } from "../chat/permissions.ts"
 import type {
@@ -27,6 +35,8 @@ import {
   withFileLockSync,
   type FileLockOptions
 } from "./trust.ts"
+
+export { resolveSkillEnabled, type SkillEnableRule, type SkillsSettings }
 
 export const CURRENT_SETTINGS_SCHEMA_VERSION = 2
 
@@ -135,6 +145,7 @@ export interface PsionicSettings {
   readonly managedPolicy?: Readonly<Record<string, unknown>> | undefined
   readonly hooks?: Readonly<Record<string, unknown>> | undefined
   readonly network?: SettingsNetworkBlock | undefined
+  readonly skills?: SkillsSettings | undefined
   readonly [key: string]: unknown
 }
 
@@ -198,6 +209,7 @@ export interface LoadSettingsCascadeOptions {
 
 export interface SettingsCascadeResult {
   readonly settings: PsionicSettings
+  readonly skillsLayers: ReadonlyArray<SkillsSettings>
   readonly layers: ReadonlyArray<SettingsLayerEntry>
   readonly warnings: ReadonlyArray<SettingsWarning>
   readonly permissionRules: ReadonlyArray<PermissionRule>
@@ -547,6 +559,180 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
+function normalizeSkillEnableRuleEntry(raw: unknown): SkillEnableRule | undefined {
+  if (!isPlainObject(raw) || typeof raw["enabled"] !== "boolean") {
+    return undefined
+  }
+  const name =
+    typeof raw["name"] === "string" && raw["name"].trim().length > 0
+      ? raw["name"].trim()
+      : undefined
+  const rulePath =
+    typeof raw["path"] === "string" && raw["path"].trim().length > 0
+      ? raw["path"].trim()
+      : undefined
+  if (name === undefined && rulePath === undefined) {
+    return undefined
+  }
+  return {
+    ...(name !== undefined ? { name } : {}),
+    ...(rulePath !== undefined ? { path: rulePath } : {}),
+    enabled: raw["enabled"]
+  }
+}
+
+function dedupeStringsExact(items: ReadonlyArray<string>): ReadonlyArray<string> {
+  const seen = new Set<string>()
+  const out: Array<string> = []
+  for (const raw of items) {
+    const trimmed = raw.trim()
+    if (trimmed.length === 0 || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    out.push(trimmed)
+  }
+  return out
+}
+
+function dedupeStringsCaseInsensitive(items: ReadonlyArray<string>): ReadonlyArray<string> {
+  const seen = new Set<string>()
+  const out: Array<string> = []
+  for (const raw of items) {
+    const trimmed = raw.trim()
+    if (trimmed.length === 0) continue
+    const key = trimmed.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(trimmed)
+  }
+  return out
+}
+
+/**
+ * Parse and validate a raw `skills` settings block into a clean `SkillsSettings` object.
+ * Invalid field types, non-positive `maxContextTokens`, and selector-less rules are ignored.
+ */
+export function parseSkillsSettings(raw: unknown): SkillsSettings | undefined {
+  if (!isPlainObject(raw)) {
+    return undefined
+  }
+
+  let bundled: { readonly enabled?: boolean | undefined } | undefined
+  if (isPlainObject(raw["bundled"]) && typeof raw["bundled"]["enabled"] === "boolean") {
+    bundled = { enabled: raw["bundled"]["enabled"] }
+  }
+
+  const rawMax = raw["maxContextTokens"]
+  const maxContextTokens =
+    typeof rawMax === "number" && Number.isSafeInteger(rawMax) && rawMax > 0
+      ? rawMax
+      : undefined
+
+  let extraDirs: ReadonlyArray<string> | undefined
+  if (Array.isArray(raw["extraDirs"])) {
+    extraDirs = dedupeStringsExact(
+      raw["extraDirs"].filter((item): item is string => typeof item === "string")
+    )
+  }
+
+  let rules: ReadonlyArray<SkillEnableRule> | undefined
+  if (Array.isArray(raw["rules"])) {
+    const parsedRules: Array<SkillEnableRule> = []
+    for (const entry of raw["rules"]) {
+      const normalized = normalizeSkillEnableRuleEntry(entry)
+      if (normalized) {
+        parsedRules.push(normalized)
+      }
+    }
+    rules = parsedRules
+  }
+
+  let required: ReadonlyArray<string> | undefined
+  if (Array.isArray(raw["required"])) {
+    required = dedupeStringsCaseInsensitive(
+      raw["required"].filter((item): item is string => typeof item === "string")
+    )
+  }
+
+  if (
+    bundled === undefined &&
+    maxContextTokens === undefined &&
+    extraDirs === undefined &&
+    rules === undefined &&
+    required === undefined
+  ) {
+    return undefined
+  }
+
+  return {
+    ...(bundled !== undefined ? { bundled } : {}),
+    ...(maxContextTokens !== undefined ? { maxContextTokens } : {}),
+    ...(extraDirs !== undefined ? { extraDirs } : {}),
+    ...(rules !== undefined ? { rules } : {}),
+    ...(required !== undefined ? { required } : {})
+  }
+}
+
+/**
+ * Merge two `SkillsSettings` layers (`lower < higher`):
+ * - `bundled.enabled`: higher-precedence layer wins when defined
+ * - `maxContextTokens`: higher-precedence positive integer wins when defined
+ * - `extraDirs`: deduplicated union in layer order
+ * - `rules`: ordered concatenation across layers (`[...lowerRules, ...higherRules]`)
+ * - `required`: case-insensitively deduplicated union in layer order
+ */
+export function mergeSkillsSettings(
+  lower: SkillsSettings | undefined,
+  higher: SkillsSettings | undefined
+): SkillsSettings | undefined {
+  if (!lower && !higher) return undefined
+  if (!lower) return higher
+  if (!higher) return lower
+
+  const bundledEnabled =
+    typeof higher.bundled?.enabled === "boolean"
+      ? higher.bundled.enabled
+      : typeof lower.bundled?.enabled === "boolean"
+        ? lower.bundled.enabled
+        : undefined
+  const bundled = bundledEnabled !== undefined ? { enabled: bundledEnabled } : undefined
+
+  const maxContextTokens =
+    higher.maxContextTokens !== undefined ? higher.maxContextTokens : lower.maxContextTokens
+
+  const extraDirs =
+    lower.extraDirs !== undefined || higher.extraDirs !== undefined
+      ? dedupeStringsExact([...(lower.extraDirs ?? []), ...(higher.extraDirs ?? [])])
+      : undefined
+
+  const rules =
+    lower.rules !== undefined || higher.rules !== undefined
+      ? [...(lower.rules ?? []), ...(higher.rules ?? [])]
+      : undefined
+
+  const required =
+    lower.required !== undefined || higher.required !== undefined
+      ? dedupeStringsCaseInsensitive([...(lower.required ?? []), ...(higher.required ?? [])])
+      : undefined
+
+  if (
+    bundled === undefined &&
+    maxContextTokens === undefined &&
+    extraDirs === undefined &&
+    rules === undefined &&
+    required === undefined
+  ) {
+    return undefined
+  }
+
+  return {
+    ...(bundled !== undefined ? { bundled } : {}),
+    ...(maxContextTokens !== undefined ? { maxContextTokens } : {}),
+    ...(extraDirs !== undefined ? { extraDirs } : {}),
+    ...(rules !== undefined ? { rules } : {}),
+    ...(required !== undefined ? { required } : {})
+  }
+}
+
 function clonePlainValue(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(clonePlainValue)
@@ -717,6 +903,17 @@ export function deepMergeSettings(
       result[key] = mergedPerms
       continue
     }
+    if (key === "skills") {
+      const lowerSkills = parseSkillsSettings(result["skills"])
+      const higherSkills = parseSkillsSettings(value)
+      const mergedSkills = mergeSkillsSettings(lowerSkills, higherSkills)
+      if (mergedSkills !== undefined) {
+        result["skills"] = mergedSkills
+      } else {
+        delete result["skills"]
+      }
+      continue
+    }
     if (isPlainObject(result[key]) && isPlainObject(value)) {
       result[key] = deepMergeSettings(result[key] as Record<string, unknown>, value)
     } else {
@@ -883,10 +1080,24 @@ export function loadSettingsCascade(options: LoadSettingsCascadeOptions): Settin
   })
 
   let merged: Record<string, unknown> = { schemaVersion: CURRENT_SETTINGS_SCHEMA_VERSION }
+  const skillsLayers: Array<SkillsSettings> = []
   const layers: Array<SettingsLayerEntry> = []
   const warnings: Array<SettingsWarning> = []
   const permissionRules: Array<PermissionRule> = []
   const activeFiles: Array<string> = []
+
+  const normalizeLayerSkills = (rawLayer: Record<string, unknown>): Record<string, unknown> => {
+    if (!("skills" in rawLayer)) return rawLayer
+    const parsedSkills = parseSkillsSettings(rawLayer["skills"])
+    const copy: Record<string, unknown> = { ...rawLayer }
+    if (parsedSkills !== undefined) {
+      copy["skills"] = parsedSkills
+      skillsLayers.push(parsedSkills)
+    } else {
+      delete copy["skills"]
+    }
+    return copy
+  }
 
   const processFileLayer = (
     layerName: "user" | "project" | "local" | "managed",
@@ -946,6 +1157,7 @@ export function loadSettingsCascade(options: LoadSettingsCascadeOptions): Settin
         layerSettings = sanitized.sanitized
         warnings.push(...sanitized.warnings)
       }
+      layerSettings = normalizeLayerSkills(layerSettings)
 
       if (readRes.rawText) {
         permissionRules.push(
@@ -1001,16 +1213,17 @@ export function loadSettingsCascade(options: LoadSettingsCascadeOptions): Settin
     if (!spec.trim().startsWith("{")) {
       activeFiles.push(resolvedFilePath)
     }
+    const normalizedExtraSettings = normalizeLayerSkills(readRes.settings)
     permissionRules.push(
-      ...parsePermissionRulesFromSettingsJson(JSON.stringify(readRes.settings), "cli")
+      ...parsePermissionRulesFromSettingsJson(JSON.stringify(normalizedExtraSettings), "cli")
     )
-    merged = deepMergeSettings(merged, readRes.settings)
+    merged = deepMergeSettings(merged, normalizedExtraSettings)
     layers.push({
       layer: "cliFlags",
       filePath: resolvedFilePath,
       loaded: true,
       migrated: readRes.migrated,
-      settings: readRes.settings as PsionicSettings
+      settings: normalizedExtraSettings as PsionicSettings
     })
   }
 
@@ -1088,14 +1301,15 @@ export function loadSettingsCascade(options: LoadSettingsCascadeOptions): Settin
   }
 
   if (Object.keys(mergedCliFlagsBase).length > 0) {
-    merged = deepMergeSettings(merged, mergedCliFlagsBase)
+    const normalizedCliFlags = normalizeLayerSkills(mergedCliFlagsBase)
+    merged = deepMergeSettings(merged, normalizedCliFlags)
     permissionRules.push(
-      ...parsePermissionRulesFromSettingsJson(JSON.stringify(mergedCliFlagsBase), "cli")
+      ...parsePermissionRulesFromSettingsJson(JSON.stringify(normalizedCliFlags), "cli")
     )
     layers.push({
       layer: "cliFlags",
       loaded: true,
-      settings: mergedCliFlagsBase as PsionicSettings
+      settings: normalizedCliFlags as PsionicSettings
     })
   }
 
@@ -1104,6 +1318,7 @@ export function loadSettingsCascade(options: LoadSettingsCascadeOptions): Settin
 
   return {
     settings: merged as PsionicSettings,
+    skillsLayers,
     layers,
     warnings,
     permissionRules,
@@ -1183,6 +1398,308 @@ export function updateSettingsFile(
     },
     options
   )
+}
+
+export interface WriteSkillEnableRuleOptions extends FileLockOptions {
+  readonly scope?: SettingSourceName | undefined
+  readonly cwd?: string | undefined
+  readonly homeDir?: string | undefined
+  readonly configDir?: string | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly filePath?: string | undefined
+}
+
+export interface WriteSkillEnableRuleResult extends UpdateSettingsFileResult {
+  readonly scope: SettingSourceName
+  readonly rule: SkillEnableRule
+  readonly rules: ReadonlyArray<SkillEnableRule>
+}
+
+function canonicalizeFilesystemPathWithNearestAncestor(rawPath: string): string {
+  const resolved = path.resolve(rawPath)
+  try {
+    return fs.realpathSync(resolved)
+  } catch {
+    const tailSegments: Array<string> = []
+    let current = resolved
+    while (true) {
+      const parent = path.dirname(current)
+      if (parent === current) {
+        return resolved
+      }
+      tailSegments.unshift(path.basename(current))
+      current = parent
+      try {
+        const realAncestor = fs.realpathSync(current)
+        return path.join(realAncestor, ...tailSegments)
+      } catch {
+        // Keep walking up to the nearest existing ancestor
+      }
+    }
+  }
+}
+
+/**
+ * Canonicalize a skill rule `path` selector (`<bundled>:...`, `~/...`, `SKILL.md` file or
+ * skill directory, and symlinks) to a deterministic canonical skill base path.
+ */
+export function canonicalizeSkillRulePath(
+  rawPath: string,
+  homeDir?: string | undefined
+): string {
+  let stripped = rawPath.trim()
+  if (stripped.startsWith("skill:///")) {
+    stripped = stripped.slice("skill://".length)
+  } else if (stripped.startsWith("file:///")) {
+    stripped = stripped.slice("file://".length)
+  }
+
+  if (stripped.startsWith("<bundled>:") || stripped.startsWith("bundled://")) {
+    let clean = stripped.replace(/\\/g, "/").replace(/\/+$/, "")
+    if (clean.toLowerCase().endsWith("/skill.md")) {
+      clean = clean.slice(0, -"/skill.md".length)
+    }
+    return clean.toLowerCase()
+  }
+
+  const expanded = expandHomePrefix(stripped, homeDir)
+  const withoutTrailing =
+    expanded.length > 1 ? expanded.replace(/[\\/]+$/, "") : expanded
+  const canonical = canonicalizeFilesystemPathWithNearestAncestor(withoutTrailing)
+  if (path.basename(canonical).toLowerCase() === "skill.md") {
+    return path.dirname(canonical)
+  }
+  return canonical
+}
+
+function computeSkillRuleSelectorKey(
+  rule: SkillEnableRule,
+  homeDir?: string | undefined
+): string | undefined {
+  const cleanName = typeof rule.name === "string" ? rule.name.trim().toLowerCase() : ""
+  const cleanPath =
+    typeof rule.path === "string" && rule.path.trim().length > 0
+      ? canonicalizeSkillRulePath(rule.path, homeDir)
+      : ""
+  if (cleanName.length === 0 && cleanPath.length === 0) {
+    return undefined
+  }
+  return `name:${cleanName}|path:${cleanPath}`
+}
+
+function normalizeSkillRuleForWrite(
+  rule: SkillEnableRule,
+  homeDir?: string | undefined
+): SkillEnableRule {
+  const cleanName =
+    typeof rule.name === "string" && rule.name.trim().length > 0
+      ? rule.name.trim()
+      : undefined
+  const canonicalPath =
+    typeof rule.path === "string" && rule.path.trim().length > 0
+      ? canonicalizeSkillRulePath(rule.path, homeDir)
+      : undefined
+  if (cleanName === undefined && canonicalPath === undefined) {
+    throw new Error("SkillEnableRule requires a non-empty 'name' or 'path' selector.")
+  }
+  return {
+    ...(cleanName !== undefined ? { name: cleanName } : {}),
+    ...(canonicalPath !== undefined ? { path: canonicalPath } : {}),
+    enabled: Boolean(rule.enabled)
+  }
+}
+
+/**
+ * Resolve the target JSON settings file path for `scope: "user" | "project" | "local"`:
+ * - `user`: `<configDir>/settings.json` (`~/.openagents/psionic-code/settings.json` by default)
+ * - `project`: `<cwd>/.openagents/settings.json` (or existing `<cwd>/.psionic/settings.json` if only `.psionic` exists)
+ * - `local`: `<cwd>/.openagents/settings.local.json` (or existing `<cwd>/.psionic/settings.local.json` if only `.psionic` exists)
+ */
+export function resolveSkillSettingsFilePath(
+  scope: SettingSourceName,
+  options: {
+    readonly cwd?: string | undefined
+    readonly homeDir?: string | undefined
+    readonly configDir?: string | undefined
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
+    readonly filePath?: string | undefined
+  } = {}
+): string {
+  if (options.filePath && options.filePath.trim().length > 0) {
+    return path.resolve(options.filePath.trim())
+  }
+  if (scope === "user") {
+    return resolveUserSettingsPath(options.homeDir, {
+      env: options.env,
+      configDir: options.configDir
+    })
+  }
+  const cwd = path.resolve(options.cwd ?? process.cwd())
+  const fileName = scope === "project" ? "settings.json" : "settings.local.json"
+  const openAgentsPath = path.join(cwd, ".openagents", fileName)
+  const psionicPath = path.join(cwd, ".psionic", fileName)
+  if (!fs.existsSync(openAgentsPath) && fs.existsSync(psionicPath)) {
+    return psionicPath
+  }
+  return openAgentsPath
+}
+
+/**
+ * Pure helper that updates or appends `rule` inside `existingRules`, replacing any
+ * redundant prior entries with the exact same canonical `(name, path)` selector so
+ * repeated toggles are idempotent and never grow the array unboundedly.
+ */
+export function upsertSkillEnableRule(
+  existingRules: ReadonlyArray<unknown>,
+  rule: SkillEnableRule,
+  options: { readonly homeDir?: string | undefined } = {}
+): {
+  readonly normalizedRule: SkillEnableRule
+  readonly rules: ReadonlyArray<SkillEnableRule>
+} {
+  const normalizedRule = normalizeSkillRuleForWrite(rule, options.homeDir)
+  const targetSelectorKey = computeSkillRuleSelectorKey(normalizedRule, options.homeDir)!
+  const nextRules: Array<SkillEnableRule> = []
+
+  for (const rawEntry of existingRules) {
+    const parsed = normalizeSkillEnableRuleEntry(rawEntry)
+    if (!parsed) continue
+    const entryKey = computeSkillRuleSelectorKey(parsed, options.homeDir)
+    if (!entryKey || entryKey === targetSelectorKey) {
+      continue
+    }
+    nextRules.push(parsed)
+  }
+
+  nextRules.push(normalizedRule)
+  return {
+    normalizedRule,
+    rules: nextRules
+  }
+}
+
+function applySkillRuleUpdateToSettingsObject(
+  current: Record<string, unknown>,
+  rule: SkillEnableRule,
+  homeDir?: string | undefined
+): {
+  readonly nextSettings: Record<string, unknown>
+  readonly normalizedRule: SkillEnableRule
+  readonly rules: ReadonlyArray<SkillEnableRule>
+} {
+  const existingSkills = isPlainObject(current["skills"])
+    ? { ...(clonePlainValue(current["skills"]) as Record<string, unknown>) }
+    : {}
+  const existingRules = Array.isArray(existingSkills["rules"])
+    ? (existingSkills["rules"] as ReadonlyArray<unknown>)
+    : []
+  const { normalizedRule, rules } = upsertSkillEnableRule(existingRules, rule, { homeDir })
+  existingSkills["rules"] = rules
+  return {
+    nextSettings: {
+      ...current,
+      skills: existingSkills
+    },
+    normalizedRule,
+    rules
+  }
+}
+
+/**
+ * Atomically persist a `SkillEnableRule` to `user`, `project`, or `local` settings
+ * synchronously under an `O_EXCL` file lock with `.bak` backup rotation, corrupt-JSON
+ * recovery, self-write echo suppression, and full preservation of unrelated keys.
+ */
+export function writeSkillEnableRuleSync(
+  rule: SkillEnableRule,
+  options: WriteSkillEnableRuleOptions = {}
+): WriteSkillEnableRuleResult {
+  const scope: SettingSourceName = options.scope ?? "local"
+  const filePath = resolveSkillSettingsFilePath(scope, options)
+  let normalizedOut: SkillEnableRule | undefined
+  let rulesOut: ReadonlyArray<SkillEnableRule> = []
+
+  const updateRes = updateSettingsFileSync(
+    filePath,
+    (current) => {
+      const applied = applySkillRuleUpdateToSettingsObject(current, rule, options.homeDir)
+      normalizedOut = applied.normalizedRule
+      rulesOut = applied.rules
+      return applied.nextSettings
+    },
+    {
+      layer: scope,
+      timeoutMs: options.timeoutMs,
+      staleLockMs: options.staleLockMs,
+      retryDelayMs: options.retryDelayMs
+    }
+  )
+
+  return {
+    ...updateRes,
+    scope,
+    rule: normalizedOut ?? normalizeSkillRuleForWrite(rule, options.homeDir),
+    rules: rulesOut
+  }
+}
+
+/**
+ * Async `O_EXCL` lockfile-protected variant of `writeSkillEnableRuleSync` safe for
+ * concurrent `Promise.all` read-modify-write callers on the same settings file.
+ */
+export async function writeSkillEnableRule(
+  rule: SkillEnableRule,
+  options: WriteSkillEnableRuleOptions = {}
+): Promise<WriteSkillEnableRuleResult> {
+  const scope: SettingSourceName = options.scope ?? "local"
+  const filePath = resolveSkillSettingsFilePath(scope, options)
+  let normalizedOut: SkillEnableRule | undefined
+  let rulesOut: ReadonlyArray<SkillEnableRule> = []
+
+  const updateRes = await updateSettingsFile(
+    filePath,
+    (current) => {
+      const applied = applySkillRuleUpdateToSettingsObject(current, rule, options.homeDir)
+      normalizedOut = applied.normalizedRule
+      rulesOut = applied.rules
+      return applied.nextSettings
+    },
+    {
+      layer: scope,
+      timeoutMs: options.timeoutMs,
+      staleLockMs: options.staleLockMs,
+      retryDelayMs: options.retryDelayMs
+    }
+  )
+
+  return {
+    ...updateRes,
+    scope,
+    rule: normalizedOut ?? normalizeSkillRuleForWrite(rule, options.homeDir),
+    rules: rulesOut
+  }
+}
+
+export class SkillRulePersistenceError extends Data.TaggedError("SkillRulePersistenceError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
+
+/**
+ * Effect-wrapped atomic persistence helper for `writeSkillEnableRule`.
+ */
+export function writeSkillEnableRuleEffect(
+  rule: SkillEnableRule,
+  options: WriteSkillEnableRuleOptions = {}
+): Effect.Effect<WriteSkillEnableRuleResult, SkillRulePersistenceError> {
+  return Effect.tryPromise({
+    try: () => writeSkillEnableRule(rule, options),
+    catch: (cause) =>
+      new SkillRulePersistenceError({
+        message: cause instanceof Error ? cause.message : String(cause),
+        cause
+      })
+  })
 }
 
 export interface WatchSettingsCascadeOptions extends LoadSettingsCascadeOptions {
