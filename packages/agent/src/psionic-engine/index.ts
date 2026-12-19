@@ -1,7 +1,7 @@
 /**
  * `PsionicEngine` Effect v4 `Context.Service` + `LayerNode` core (`#14899`).
  *
- * Pure local core (`0` cloud, WorkOS, Fireworks, SubQ, Convex, or OTLP imports).
+ * Pure local core (`0` hosted auth, third-party provider, or external telemetry imports).
  * Optional hosted/telemetry/remote capabilities plug in via `LayerNode.replace(...)` on
  * `InferenceProviderRegistryNode`, `TelemetrySinkNode`, `RemoteBridgeSinkNode`,
  * `HookRunnerNode`, and `PermissionServiceNode`.

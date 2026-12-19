@@ -14,7 +14,7 @@
  *   preemption when a foreground user turn begins.
  * - `ModelRetry` transient HTTP `503`/`529`/network retry schedule.
  *
- * Pure local core — zero cloud URLs, WorkOS, Convex, OTLP, or third-party provider literals.
+ * Pure local core — zero cloud URLs, hosted auth, or third-party provider literals.
  */
 import * as Cause from "effect/Cause"
 import * as Duration from "effect/Duration"

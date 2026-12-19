@@ -112,5 +112,9 @@ export const cloudCapabilities: CloudCapabilities = {
       action: `rsi.${options.verb}`,
       error: "Cloud RSI actions are not included in Psionic Code v0.2 (local Psionic build)."
     }
+  },
+
+  createEngineProviderRegistry() {
+    return undefined
   }
 }

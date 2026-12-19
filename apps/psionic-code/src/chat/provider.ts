@@ -3,10 +3,16 @@
  * Local PQ4A (`:8093`) runs natively in `v0.2`; cloud/Anthropic wire lives behind `#capabilities/cloud`.
  */
 import os from "node:os"
+import { setTimeout as delayTimerMs } from "node:timers/promises"
+import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
+import * as FiberSet from "effect/FiberSet"
 import * as Option from "effect/Option"
+import * as Scheduler from "effect/Scheduler"
 import * as Schema from "effect/Schema"
+import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import * as Sse from "effect/encoding/Sse"
 import * as ModelRetry from "@openagentsinc/agent/providers/modelRetry.ts"
@@ -3685,6 +3691,27 @@ type AmbientEffectRunner = <A, E>(
   options?: { readonly signal?: AbortSignal | undefined }
 ) => Promise<A>
 
+function makeContextBoundRunner(context: Context.Context<never>): AmbientEffectRunner {
+  return <A, E>(
+    effect: Effect.Effect<A, E>,
+    options?: { readonly signal?: AbortSignal | undefined }
+  ): Promise<A> => {
+    const scope = Scope.makeUnsafe()
+    const runner = Effect.runSyncWith(context)(
+      Effect.provideService(
+        FiberSet.makeRuntimePromise<never, A, E>().pipe(Scope.provide(scope)),
+        Scheduler.PreventSchedulerYield,
+        true
+      )
+    )
+    return runner(effect, options?.signal ? { signal: options.signal } : undefined).finally(() => {
+      Effect.runForkWith(context)(Scope.close(scope, Exit.void))
+    })
+  }
+}
+
+const defaultAmbientRunner: AmbientEffectRunner = makeContextBoundRunner(Context.empty())
+
 function sleepAbortable(
   ms: number,
   signal: AbortSignal,
@@ -4175,7 +4202,7 @@ async function* iterateSseEvents(
   fetchImpl: typeof fetch,
   retryOptions?: ProviderRetryOptions | undefined,
   sessionId?: string | undefined,
-  runEffect: AmbientEffectRunner = Effect.runPromise,
+  runEffect: AmbientEffectRunner = defaultAmbientRunner,
   recoveryMode?: ProviderRecoveryMode | undefined,
   extraSpecOptions?: BuildProviderRequestSpecExtraOptions | undefined
 ): AsyncGenerator<ChatTurnEvent> {
@@ -5331,8 +5358,7 @@ export function streamChatTurn(
   }
   return Stream.unwrap(
     Effect.map(Effect.context<never>(), (context) => {
-      const runWithContext = Effect.runPromiseWith(context)
-      const runEffect: AmbientEffectRunner = (eff, opts) => runWithContext(eff, opts)
+      const runEffect = makeContextBoundRunner(context)
       const controller = new AbortController()
       if (options.signal) {
         if (options.signal.aborted) controller.abort()
@@ -5373,7 +5399,6 @@ export function streamChatTurn(
 }
 
 interface PendingPrewarmDebounce {
-  readonly timer: ReturnType<typeof setTimeout>
   readonly cancel: () => void
 }
 const prewarmTimers = new Map<string, PendingPrewarmDebounce>()
@@ -5459,7 +5484,7 @@ function noteActiveAgentToolStreamEnd(endpointKey: string): void {
   existing.waiters.clear()
 }
 
-export function waitForActiveAgentToolStreamEnd(
+export async function waitForActiveAgentToolStreamEnd(
   baseUrl: string,
   options: {
     readonly maxWaitMs?: number | undefined
@@ -5469,23 +5494,23 @@ export function waitForActiveAgentToolStreamEnd(
   const key = normalizePsionicProbeCacheKey(baseUrl)
   const bucket = activeAgentToolStreams.get(key)
   if (!bucket || bucket.count <= 0 || options.signal?.aborted) {
-    return Promise.resolve()
+    return
   }
   const maxWaitMs = Math.max(50, Math.min(5_000, Math.floor(options.maxWaitMs ?? 2_500)))
-  return new Promise<void>((resolve) => {
-    let settled = false
-    const finish = (): void => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      bucket.waiters.delete(finish)
-      options.signal?.removeEventListener("abort", finish)
-      resolve()
-    }
-    const timer = setTimeout(finish, maxWaitMs)
-    bucket.waiters.add(finish)
-    options.signal?.addEventListener("abort", finish, { once: true })
-  })
+  const waitAbort = new AbortController()
+  const onDone = (): void => {
+    if (!waitAbort.signal.aborted) waitAbort.abort()
+  }
+  bucket.waiters.add(onDone)
+  options.signal?.addEventListener("abort", onDone, { once: true })
+  try {
+    await delayTimerMs(maxWaitMs, undefined, { signal: waitAbort.signal })
+  } catch {
+    // Aborted early when active stream ended or caller signal fired
+  } finally {
+    bucket.waiters.delete(onDone)
+    options.signal?.removeEventListener("abort", onDone)
+  }
 }
 
 export function isPsionicPrefixWarmed(
@@ -5750,24 +5775,23 @@ export async function prewarmPsionicQwen4Prefix(
     existing.cancel()
   }
   if (debounceMs > 0) {
-    const cancelled = await new Promise<boolean>((resolve) => {
-      let settled = false
-      const timer = setTimeout(() => {
-        if (settled) return
-        settled = true
-        if (prewarmTimers.get(baseKey)?.timer === timer) prewarmTimers.delete(baseKey)
-        resolve(false)
-      }, debounceMs)
-      prewarmTimers.set(baseKey, {
-        timer,
-        cancel: () => {
-          if (settled) return
-          settled = true
-          clearTimeout(timer)
-          resolve(true)
-        }
-      })
-    })
+    const debounceAbort = new AbortController()
+    const entry: PendingPrewarmDebounce = {
+      cancel: () => {
+        if (!debounceAbort.signal.aborted) debounceAbort.abort()
+      }
+    }
+    prewarmTimers.set(baseKey, entry)
+    let cancelled = false
+    try {
+      await delayTimerMs(debounceMs, undefined, { signal: debounceAbort.signal })
+    } catch {
+      cancelled = true
+    } finally {
+      if (prewarmTimers.get(baseKey) === entry) {
+        prewarmTimers.delete(baseKey)
+      }
+    }
     if (cancelled) return
   }
 

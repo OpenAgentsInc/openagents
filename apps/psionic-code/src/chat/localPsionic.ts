@@ -9,6 +9,7 @@
  */
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { createHash } from "node:crypto"
+import { setTimeout as delayMs } from "node:timers/promises"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -2005,15 +2006,11 @@ async function stopExistingPsionicOnPort(
     if (!anyAlive && !(await isServerHealthy(port, fetchImpl))) {
       removePidFile()
       if (process.platform === "linux" && pids.size > 0) {
-        await new Promise<void>((resolve) => {
-          setTimeout(resolve, 250)
-        })
+        await delayMs(250)
       }
       return
     }
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 100)
-    })
+    await delayMs(100)
   }
 
   let sentSigkill = false
@@ -2035,16 +2032,12 @@ async function stopExistingPsionicOnPort(
       if (!anyAlive && !(await isServerHealthy(port, fetchImpl))) {
         break
       }
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, 100)
-      })
+      await delayMs(100)
     }
     // Give `nvidia.ko` / OS page-table unmapping a brief window to finish reclaiming
     // multi-GiB VRAM & mmap regions after SIGKILL teardown.
     if (process.platform === "linux") {
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, 400)
-      })
+      await delayMs(400)
     }
   }
   removePidFile()
@@ -2562,9 +2555,7 @@ export async function ensureLocalPsionicServer(
           options.onProgress?.(
             `Waiting for kernel GPU memory reclaim before retrying ${displayLabel} (${gpuMemRetries}/${maxGpuMemRetries})…`
           )
-          await new Promise<void>((resolve) => {
-            setTimeout(resolve, 900)
-          })
+          await delayMs(900)
           planIdx -= 1
           exitedEarly = true
           break
@@ -2595,9 +2586,7 @@ export async function ensureLocalPsionicServer(
         child.unref()
         return baseUrl
       }
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, 250)
-      })
+      await delayMs(250)
     }
 
     if (exitedEarly) {

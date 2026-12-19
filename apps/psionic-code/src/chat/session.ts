@@ -796,6 +796,9 @@ export class ChatSession {
         true
       )
     )
+    const baseProviderRegistry = cloudCapabilities.createEngineProviderRegistry({
+      ...(this.hookFetchImpl !== undefined ? { fetchImpl: this.hookFetchImpl } : {})
+    })
     const engineLayer = compilePsionicEngineLayer({
       sessionId: this.getSessionId(),
       inferenceProvider: {
@@ -824,6 +827,9 @@ export class ChatSession {
                 })
             )
           ),
+        ...(baseProviderRegistry?.streamRound !== undefined
+          ? { streamRound: baseProviderRegistry.streamRound }
+          : {}),
         prewarmPrefix: (req) =>
           Effect.promise(() =>
             prewarmPsionicQwen4Prefix(
@@ -837,6 +843,9 @@ export class ChatSession {
               []
             )
           ).pipe(Effect.asVoid),
+        ...(baseProviderRegistry?.seedPrefix !== undefined
+          ? { seedPrefix: baseProviderRegistry.seedPrefix }
+          : {}),
         abortPrewarm: (baseUrl) =>
           Effect.sync(() => {
             abortInFlightPsionicPrewarm(baseUrl)

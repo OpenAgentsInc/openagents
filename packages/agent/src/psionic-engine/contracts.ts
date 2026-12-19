@@ -2,7 +2,7 @@
  * Pure Effect v4 domain contracts, branded IDs, canonical message/event schemas,
  * and tool-pair / abort-commit invariants for `PsionicEngine` (`#14899`).
  *
- * Pure local core — zero cloud URLs, WorkOS, Convex, OTLP, or third-party provider literals.
+ * Pure local core — zero cloud URLs, hosted auth, or third-party provider literals.
  */
 import * as Schema from "effect/Schema"
 

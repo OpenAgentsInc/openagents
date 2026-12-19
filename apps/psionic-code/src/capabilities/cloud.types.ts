@@ -4,6 +4,9 @@
  * Resolved to `cloud.disabled.ts` under default (v0.2 `local-psionic`) conditions
  * and `cloud.live.ts` under `--conditions=psionic-cloud` (v0.3+ / `test:cloud`).
  */
+import type {
+  InferenceProviderRegistryShape
+} from "@openagentsinc/agent/psionic-engine/index.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import type { ReasoningEffortProfile } from "../chat/preferences.ts"
 import type {
@@ -188,4 +191,7 @@ export interface CloudCapabilities {
   readonly invokeRsiCloudAction: (
     options: InvokeOpenAgentsRsiActionOptions
   ) => Promise<InvokeOpenAgentsRsiActionResult>
+  readonly createEngineProviderRegistry: (options?: {
+    readonly fetchImpl?: typeof fetch | undefined
+  }) => InferenceProviderRegistryShape | undefined
 }

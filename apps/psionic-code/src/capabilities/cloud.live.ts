@@ -2,6 +2,7 @@
  * Live `#capabilities/cloud` adapter resolved under `--conditions=psionic-cloud`
  * (v0.3+ cloud builds and `test:cloud`).
  */
+import { makeCloudProvidersRegistry } from "@openagentsinc/agent/psionic-engine/layers/cloudProvidersLayer.ts"
 import { loadValidOpenAgentsAuth, type OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import {
   OPENCODE_CURATED_MODELS,
@@ -444,5 +445,12 @@ export const cloudCapabilities: CloudCapabilities = {
 
   invokeRsiCloudAction(options) {
     return invokeOpenAgentsRsiAction(options)
+  },
+
+  createEngineProviderRegistry(options) {
+    return makeCloudProvidersRegistry({
+      ...(options?.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
+      refreshAccessToken: (fetchFn) => cloudCapabilities.refreshOpenAgentsAccessToken(fetchFn)
+    })
   }
 }
