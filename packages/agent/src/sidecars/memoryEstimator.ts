@@ -124,6 +124,10 @@ export interface MemoryFitHardwareInput {
   readonly workingSetMB: number;
   readonly systemRamMB: number;
   readonly unifiedMemory: boolean;
+  readonly deviceName?: string | undefined;
+  readonly smMajor?: number | undefined;
+  readonly smMinor?: number | undefined;
+  readonly integratedGpu?: boolean | undefined;
 }
 
 export interface MemoryFitEvaluation {
@@ -134,7 +138,34 @@ export interface MemoryFitEvaluation {
   readonly displayMarginGiB: number;
   readonly headroomGiB: number;
   readonly hostFits: boolean;
+  readonly unifiedMemory: boolean;
+  readonly recommendCpuLayerOffload: boolean;
   readonly reason: string;
+}
+
+/**
+ * Detects whether a `MemoryFitHardwareInput` shares a single unified physical memory pool
+ * between CPU and GPU (Apple Silicon Metal, NVIDIA `GB10` / DGX Spark `sm_121`, `GB200`/`GH200`,
+ * or integrated CUDA SoCs). Unified memory systems must never double-count `systemRamMB + vramTotalMB`
+ * or recommend CPU layer offload to "save" shared RAM.
+ */
+export function isUnifiedMemoryHardware(hw: MemoryFitHardwareInput): boolean {
+  if (hw.backend === "metal" || hw.unifiedMemory) {
+    return true;
+  }
+  if (hw.backend !== "cuda") {
+    return false;
+  }
+  if (hw.smMajor === 12 && hw.smMinor === 1) {
+    return true;
+  }
+  if (/\b(?:gb10|dgx\s*spark|gb200|gh200|grace\s*(?:blackwell|hopper))\b/i.test(hw.deviceName ?? "")) {
+    return true;
+  }
+  if (hw.integratedGpu === true && (hw.smMajor ?? 0) >= 8) {
+    return true;
+  }
+  return false;
 }
 
 // Qwen4-35B-A3B (`qwen4exp`) canonical defaults when called from catalog metadata without full GGUF KV inspection:
@@ -432,16 +463,24 @@ export function evaluateMemoryFit(
       displayMarginGiB: 0,
       headroomGiB: -estimate.totalDeviceGiB,
       hostFits: false,
+      unifiedMemory: false,
+      recommendCpuLayerOffload: false,
       reason: "No supported Metal or CUDA GPU backend detected.",
     };
   }
 
-  const systemRamGiB = hw.systemRamMB > 0 ? hw.systemRamMB / 1024 : 0;
+  const effectiveUnified = isUnifiedMemoryHardware(hw);
+  const systemRamGiB =
+    hw.systemRamMB > 0
+      ? hw.systemRamMB / 1024
+      : effectiveUnified && hw.vramTotalMB > 0
+        ? hw.vramTotalMB / 1024
+        : 0;
   // Host checkpoint buffers are anonymous RAM allocations; PLE uses demand-paged file mmap.
   const hostFits =
     systemRamGiB <= 0 || estimate.hostCheckpointGiB <= systemRamGiB * 0.85;
 
-  if (hw.backend === "cuda" && !hw.unifiedMemory) {
+  if (hw.backend === "cuda" && !effectiveUnified) {
     const vramTotalGiB = Math.max(0, hw.vramTotalMB / 1024);
     const displayMarginGiB = vramTotalGiB > 0 ? Math.max(0.25, 0.03 * vramTotalGiB) : 0;
     const capacityCeilingGiB = Math.max(0, vramTotalGiB - displayMarginGiB);
@@ -458,6 +497,8 @@ export function evaluateMemoryFit(
         displayMarginGiB,
         headroomGiB,
         hostFits,
+        unifiedMemory: false,
+        recommendCpuLayerOffload: false,
         reason: !hostFits
           ? `Host checkpoint state (${estimate.hostCheckpointGiB.toFixed(2)} GiB) exceeds available host RAM (${systemRamGiB.toFixed(1)} GiB).`
           : `Requires ${estimate.totalDeviceGiB.toFixed(2)} GiB GPU memory, exceeding ${capacityCeilingGiB.toFixed(2)} GiB usable capacity (${vramTotalGiB.toFixed(1)} GiB VRAM minus ${displayMarginGiB.toFixed(2)} GiB display reserve).`,
@@ -473,6 +514,8 @@ export function evaluateMemoryFit(
         displayMarginGiB,
         headroomGiB,
         hostFits,
+        unifiedMemory: false,
+        recommendCpuLayerOffload: false,
         reason: `Requires ${estimate.totalDeviceGiB.toFixed(2)} GiB GPU memory; hardware supports ${capacityCeilingGiB.toFixed(2)} GiB, but other processes leave only ${usableDeviceGiB.toFixed(2)} GiB free right now.`,
       };
     }
@@ -485,24 +528,37 @@ export function evaluateMemoryFit(
       displayMarginGiB,
       headroomGiB,
       hostFits: true,
+      unifiedMemory: false,
+      recommendCpuLayerOffload: false,
       reason: `Fits in CUDA VRAM (${estimate.totalDeviceGiB.toFixed(2)} GiB / ${usableDeviceGiB.toFixed(2)} GiB usable, +${headroomGiB.toFixed(2)} GiB headroom).`,
     };
   }
 
   // Unified memory path: Apple Silicon Metal or unified-memory CUDA SoCs (`GB10`, `GB200`, Tegra).
+  // On GB10 (`cuMemGetInfo`), `vramTotalMB` often mirrors total physical `systemRamMB`; reserve
+  // 25% OS/host working-set margin (`0.75 * systemRamGiB`) just like Apple Silicon instead of
+  // treating 100% of shared LPDDR5x as dedicated VRAM or double-counting `systemRamMB + vramTotalMB`.
+  const vramMirrorsSystemRam =
+    hw.systemRamMB > 0 && hw.vramTotalMB >= hw.systemRamMB * 0.9;
+  const hasExplicitSubPoolVram =
+    hw.workingSetMB <= 0 && hw.vramTotalMB > 0 && !vramMirrorsSystemRam;
   const workingSetGiB =
     hw.workingSetMB > 0
       ? hw.workingSetMB / 1024
-      : hw.vramTotalMB > 0
+      : hasExplicitSubPoolVram
         ? hw.vramTotalMB / 1024
         : systemRamGiB * 0.75;
   const displayMarginGiB =
     hw.workingSetMB > 0
       ? 0
-      : hw.backend === "cuda" && workingSetGiB > 0
-        ? Math.max(0.25, 0.03 * workingSetGiB)
-        : 0;
-  const capacityCeilingGiB = Math.max(0, workingSetGiB - displayMarginGiB);
+      : vramMirrorsSystemRam
+        ? Math.max(0, systemRamGiB - workingSetGiB)
+        : hw.backend === "cuda" && workingSetGiB > 0 && hasExplicitSubPoolVram
+          ? Math.max(0.25, 0.03 * workingSetGiB)
+          : 0;
+  const capacityCeilingGiB = hasExplicitSubPoolVram
+    ? Math.max(0, workingSetGiB - displayMarginGiB)
+    : Math.max(0, workingSetGiB);
   const freeUnifiedGiB =
     hw.backend === "cuda" && hw.vramFreeMB > 0 ? hw.vramFreeMB / 1024 : capacityCeilingGiB;
   const usableDeviceGiB = Math.max(0, Math.min(capacityCeilingGiB, freeUnifiedGiB));
@@ -521,6 +577,8 @@ export function evaluateMemoryFit(
       displayMarginGiB,
       headroomGiB,
       hostFits: hostFits && unifiedSystemFits,
+      unifiedMemory: true,
+      recommendCpuLayerOffload: false,
       reason: `Requires ${estimate.totalDeviceGiB.toFixed(2)} GiB unified GPU working set, exceeding ${capacityCeilingGiB.toFixed(2)} GiB ceiling.`,
     };
   }
@@ -534,6 +592,8 @@ export function evaluateMemoryFit(
       displayMarginGiB,
       headroomGiB,
       hostFits: true,
+      unifiedMemory: true,
+      recommendCpuLayerOffload: false,
       reason: `Requires ${estimate.totalDeviceGiB.toFixed(2)} GiB unified memory; ${usableDeviceGiB.toFixed(2)} GiB currently free (${capacityCeilingGiB.toFixed(2)} GiB ceiling).`,
     };
   }
@@ -546,6 +606,8 @@ export function evaluateMemoryFit(
     displayMarginGiB,
     headroomGiB,
     hostFits: true,
+    unifiedMemory: true,
+    recommendCpuLayerOffload: false,
     reason: `Fits in unified GPU working set (${estimate.totalDeviceGiB.toFixed(2)} GiB / ${usableDeviceGiB.toFixed(2)} GiB usable, +${headroomGiB.toFixed(2)} GiB headroom).`,
   };
 }

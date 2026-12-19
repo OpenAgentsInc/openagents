@@ -79,6 +79,10 @@ export interface PsionicSupervisorOptions {
   stopTimeoutMs?: number;
   /** Optional prefix args before server flags (e.g. for running a Node mock script in tests). */
   spawnCommand?: { command: string; prefixArgs?: readonly string[] };
+  /** When true (default), binds spawned sidecars to `parentPid ?? process.pid` via `--parent-pid` when supported. */
+  bindToParentProcess?: boolean;
+  parentPid?: number | null;
+  probeBinaryHelp?: (binaryPath: string) => Promise<string | undefined>;
 }
 
 export const DEFAULT_INKLING_PORT = 18794;
@@ -176,6 +180,9 @@ export class PsionicProcessSupervisor extends EffectPubSubEmitter {
       stopTimeoutMs: opts.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS,
       pidFilePath: this.pidFilePath,
       portFilePath: this.portFilePath,
+      bindToParentProcess: opts.bindToParentProcess,
+      parentPid: opts.parentPid,
+      probeBinaryHelp: opts.probeBinaryHelp,
     });
   }
 

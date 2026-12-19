@@ -20,6 +20,7 @@ import {
   type StartedServerProcess
 } from "@openagentsinc/agent/server/index.ts"
 import type { SessionLogEntry, SessionSummaryInfo } from "@openagentsinc/agent/protocol/index.ts"
+import { acquireLocalPsionicParentBinding } from "../chat/localPsionic.ts"
 import type { AgentPermissionMode, ToolApprovalRequest } from "../chat/permissions.ts"
 import type { ChatEndpoint, ChatTurnEvent } from "../chat/provider.ts"
 import type { ChatSessionOptions } from "../chat/session.ts"
@@ -180,6 +181,7 @@ export class PsionicDaemonServer {
   private readonly serviceFile: string
   private scope: Scope.Closeable | undefined
   private started: StartedServerProcess | undefined
+  private releaseParentBinding: (() => void) | undefined
 
   constructor(options: PsionicDaemonServerOptions = {}) {
     this.options = options
@@ -229,6 +231,7 @@ export class PsionicDaemonServer {
     }
 
     const scope = Effect.runSync(Scope.make())
+    const releaseBinding = acquireLocalPsionicParentBinding()
     try {
       const driver = makeChatSessionDriver({
         fetchImpl: this.options.fetchImpl,
@@ -250,6 +253,7 @@ export class PsionicDaemonServer {
       )
       this.scope = scope
       this.started = proc
+      this.releaseParentBinding = releaseBinding
       return {
         schemaVersion: DAEMON_SCHEMA_VERSION,
         pid: proc.registration.pid,
@@ -261,6 +265,7 @@ export class PsionicDaemonServer {
         startedAt: proc.registration.startedAt
       }
     } catch (err) {
+      releaseBinding()
       await Effect.runPromise(Scope.close(scope, Exit.void))
       throw err
     }
@@ -274,8 +279,11 @@ export class PsionicDaemonServer {
   async stop(): Promise<void> {
     const proc = this.started
     const scope = this.scope
+    const releaseBinding = this.releaseParentBinding
     this.started = undefined
     this.scope = undefined
+    this.releaseParentBinding = undefined
+    releaseBinding?.()
     if (proc) {
       await Effect.runPromise(proc.stop.pipe(Effect.ignore))
     }

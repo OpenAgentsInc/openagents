@@ -100,6 +100,10 @@ export interface PsionicHardwarePolicy {
   kvCacheMode?: Qwen4KvCacheMode;
   /** Estimated steady GPU working-set bytes including KV cache + 30 MiB BF16 GDN state (0 MiB PLE VRAM, 0 MiB steady mmproj). */
   estimatedTotalGpuBytes?: number;
+  /** True when CPU and GPU share a single unified physical memory pool (Apple Silicon Metal or NVIDIA GB10/GB200). */
+  unifiedMemoryPool?: boolean;
+  /** Always false on unified memory so callers never offload layers to CPU to "save" shared RAM. */
+  recommendCpuLayerOffload?: boolean;
 }
 
 export type HardwarePolicyVariantInput = Pick<
@@ -336,12 +340,61 @@ export function formatQwen4PleMemorySplit(input: {
   return `~${gpuGB} GB GPU + ${pleGB} GB disk-mapped n-gram table`;
 }
 
+/**
+ * Detects NVIDIA unified-memory SoC / Superchip architectures (`GB10` / DGX Spark `sm_121`,
+ * `GB200` / `GH200` Grace Blackwell/Hopper, and integrated `CU_DEVICE_ATTRIBUTE_INTEGRATED`
+ * CUDA GPUs with SM >= 8.0) where CPU and GPU share a single LPDDR5x/HBM unified memory pool.
+ */
+export function isNvidiaUnifiedMemoryDevice(input: {
+  readonly vendor?: string | undefined;
+  readonly name?: string | undefined;
+  readonly smMajor?: number | undefined;
+  readonly smMinor?: number | undefined;
+  readonly memoryType?: string | undefined;
+  readonly integratedIgpu?: boolean | undefined;
+}): boolean {
+  if (input.vendor !== undefined && input.vendor !== "nvidia") {
+    return false;
+  }
+  if (input.memoryType === "unified") {
+    return true;
+  }
+  if (input.smMajor === 12 && input.smMinor === 1) {
+    return true;
+  }
+  const name = input.name ?? "";
+  if (/\b(?:gb10|dgx\s*spark|gb200|gh200|grace\s*(?:blackwell|hopper))\b/i.test(name)) {
+    return true;
+  }
+  if (input.integratedIgpu === true && (input.smMajor ?? 0) >= 8) {
+    return true;
+  }
+  return false;
+}
+
+function selectEligibleDevices(
+  devices: ReadonlyArray<PsionicGpuDevice> | undefined,
+): ReadonlyArray<PsionicGpuDevice> {
+  return (devices ?? []).filter(
+    (d) => !d.integratedIgpu || (d.vendor === "nvidia" && isNvidiaUnifiedMemoryDevice(d)),
+  );
+}
+
 function isUnifiedCudaReport(
   report: PsionicHardwareReport,
   primaryCudaDevice: PsionicGpuDevice | null,
 ): boolean {
   if (report.backend !== "cuda") return false;
-  if (report.unifiedMemory || primaryCudaDevice?.memoryType === "unified") {
+  if (
+    report.unifiedMemory ||
+    (primaryCudaDevice !== null && isNvidiaUnifiedMemoryDevice(primaryCudaDevice)) ||
+    isNvidiaUnifiedMemoryDevice({
+      vendor: "nvidia",
+      name: report.deviceName,
+      smMajor: report.smMajor,
+      smMinor: report.smMinor,
+    })
+  ) {
     return true;
   }
   return (
@@ -366,8 +419,8 @@ export function computeUsableDeviceBytes(report: PsionicHardwareReport): {
   readonly uncontendedCapBytes: number;
   readonly isUnifiedCuda: boolean;
 } {
-  const nonIgpuDevices = (report.devices ?? []).filter((d) => !d.integratedIgpu);
-  const primaryCudaDevice = nonIgpuDevices.find((d) => d.vendor === "nvidia") ?? null;
+  const eligibleDevices = selectEligibleDevices(report.devices);
+  const primaryCudaDevice = eligibleDevices.find((d) => d.vendor === "nvidia") ?? null;
 
   if (report.platform === "darwin") {
     if (report.arch !== "arm64") {
@@ -404,18 +457,29 @@ export function computeUsableDeviceBytes(report: PsionicHardwareReport): {
     const unified = isUnifiedCudaReport(report, primaryCudaDevice);
     if (unified) {
       const sysRamMB =
-        report.systemRamMB > 0 ? report.systemRamMB : Math.max(0, report.systemRamGB * 1024);
+        report.systemRamMB > 0
+          ? report.systemRamMB
+          : report.systemRamGB > 0
+            ? report.systemRamGB * 1024
+            : Math.max(0, report.gpuVramTotalMB);
       const wsMB =
         report.workingSetMB > 0 ? report.workingSetMB : Math.round(sysRamMB * 0.75);
       const totalBytes = Math.max(0, sysRamMB * MIB);
-      const usableDeviceBytes = Math.max(0, wsMB * MIB);
-      const displayMarginBytes = Math.max(0, totalBytes - usableDeviceBytes);
+      const uncontendedCapBytes = Math.max(0, wsMB * MIB);
+      const reportedFreeBytes =
+        report.gpuVramFreeMB > 0
+          ? Math.min(totalBytes, report.gpuVramFreeMB * MIB)
+          : primaryCudaDevice !== null && primaryCudaDevice.vramFreeMB > 0
+            ? Math.min(totalBytes, primaryCudaDevice.vramFreeMB * MIB)
+            : uncontendedCapBytes;
+      const usableDeviceBytes = Math.max(0, Math.min(uncontendedCapBytes, reportedFreeBytes));
+      const displayMarginBytes = Math.max(0, totalBytes - uncontendedCapBytes);
       return {
         usableDeviceBytes,
         displayMarginBytes,
         vramTotalBytes: totalBytes,
         vramFreeBytes: usableDeviceBytes,
-        uncontendedCapBytes: usableDeviceBytes,
+        uncontendedCapBytes,
         isUnifiedCuda: true,
       };
     }
@@ -490,7 +554,7 @@ export function evaluateHardwarePolicy(
   };
 
   const budget = computeUsableDeviceBytes(report);
-  const nonIgpuDevices = (report.devices ?? []).filter((d) => !d.integratedIgpu);
+  const nonIgpuDevices = selectEligibleDevices(report.devices);
   const primaryCudaDevice = nonIgpuDevices.find((d) => d.vendor === "nvidia") ?? null;
 
   if (report.platform === "darwin") {
@@ -587,6 +651,8 @@ export function evaluateHardwarePolicy(
       usableDeviceBytes: budget.usableDeviceBytes,
       displayMarginBytes: budget.displayMarginBytes,
       diagnosticCode: null,
+      unifiedMemoryPool: true,
+      recommendCpuLayerOffload: false,
       ...pleMeta,
       ...(qwen4Est
         ? {
@@ -644,7 +710,13 @@ export function evaluateHardwarePolicy(
 
     if (budget.isUnifiedCuda) {
       const sysRamMB =
-        report.systemRamMB > 0 ? report.systemRamMB : Math.max(0, report.systemRamGB * 1024);
+        report.systemRamMB > 0
+          ? report.systemRamMB
+          : report.systemRamGB > 0
+            ? report.systemRamGB * 1024
+            : Math.max(0, report.gpuVramTotalMB);
+      const effectiveSystemRamGB =
+        report.systemRamGB > 0 ? report.systemRamGB : Math.round(sysRamMB / 1024);
       const effectiveWorkingSetMB =
         report.workingSetMB > 0 ? report.workingSetMB : Math.round(sysRamMB * 0.75);
       const effectiveUnifiedGB = Math.round(effectiveWorkingSetMB / 1024);
@@ -657,7 +729,7 @@ export function evaluateHardwarePolicy(
         effectiveUnifiedGB < minCudaVramGB ||
         (effectiveSteadyResidentBytes !== undefined &&
           effectiveSteadyResidentBytes > 0 &&
-          effectiveSteadyResidentBytes > budget.usableDeviceBytes)
+          effectiveSteadyResidentBytes > budget.uncontendedCapBytes)
       ) {
         const neededLabel =
           gpuResidentGiB > minCudaVramGB
@@ -668,10 +740,12 @@ export function evaluateHardwarePolicy(
           supported: false,
           temporarilyBlocked: false,
           recommendedCtx: 8192,
-          reason: `${label} requires at least ${neededLabel} unified CUDA working set (detected ${effectiveUnifiedGB} GB working set on ${report.systemRamGB} GB ${gpuName}).`,
+          reason: `${label} requires at least ${neededLabel} unified CUDA working set (detected ${effectiveUnifiedGB} GB working set on ${effectiveSystemRamGB} GB ${gpuName}).`,
           usableDeviceBytes: budget.usableDeviceBytes,
           displayMarginBytes: budget.displayMarginBytes,
           diagnosticCode: null,
+          unifiedMemoryPool: true,
+          recommendCpuLayerOffload: false,
           ...pleMeta,
         };
       }
@@ -683,14 +757,14 @@ export function evaluateHardwarePolicy(
       const recommendedCtx: PsionicRecommendedCtx = isQwen4
         ? recommendQwen4ContextTokens(
             "cuda",
-            report.systemRamGB,
+            effectiveSystemRamGB,
             effectiveUnifiedGB,
             report.recommendedCtx,
             unifiedCtxOpts,
           )
         : recommendContextTokens(
             "cuda",
-            report.systemRamGB,
+            effectiveSystemRamGB,
             effectiveUnifiedGB,
             report.recommendedCtx,
           );
@@ -704,6 +778,35 @@ export function evaluateHardwarePolicy(
           })
         : null;
 
+      if (
+        effectiveSteadyResidentBytes !== undefined &&
+        effectiveSteadyResidentBytes > 0 &&
+        budget.usableDeviceBytes < effectiveSteadyResidentBytes
+      ) {
+        const freeNowGB = (budget.usableDeviceBytes / GIB).toFixed(1);
+        const deficitBytes = Math.max(1, effectiveSteadyResidentBytes - budget.usableDeviceBytes);
+        const freeNeededGB = Math.max(0.1, Math.ceil((deficitBytes / GIB) * 10) / 10).toFixed(1);
+        return {
+          verdict: "LM_HW_VRAM_CONTENTION",
+          supported: true,
+          temporarilyBlocked: true,
+          recommendedCtx,
+          reason: `${gpuName} unified memory currently has only ${freeNowGB} GB free of ${effectiveUnifiedGB} GB working set. Close other memory-heavy apps to free at least ${freeNeededGB} GB before starting ${label}.`,
+          usableDeviceBytes: budget.usableDeviceBytes,
+          displayMarginBytes: budget.displayMarginBytes,
+          diagnosticCode: null,
+          unifiedMemoryPool: true,
+          recommendCpuLayerOffload: false,
+          ...pleMeta,
+          ...(qwen4Est
+            ? {
+                kvCacheMode: qwen4Est.kvMode,
+                estimatedTotalGpuBytes: qwen4Est.totalGpuBytes,
+              }
+            : {}),
+        };
+      }
+
       const pleSummary =
         variant?.gpuResidentBytes && variant.pleMmapBytes
           ? `, ${(variant.gpuResidentBytes / GIB).toFixed(1)} GiB GPU + ${(variant.pleMmapBytes / GIB).toFixed(1)} GiB PLE mmap`
@@ -714,10 +817,12 @@ export function evaluateHardwarePolicy(
         supported: true,
         temporarilyBlocked: false,
         recommendedCtx,
-        reason: `NVIDIA CUDA unified memory ready (${gpuName}, ${report.systemRamGB} GB unified memory, ${effectiveUnifiedGB} GB working set${pleSummary}).`,
+        reason: `NVIDIA CUDA unified memory ready (${gpuName}, ${effectiveSystemRamGB} GB unified memory, ${effectiveUnifiedGB} GB working set${pleSummary}).`,
         usableDeviceBytes: budget.usableDeviceBytes,
         displayMarginBytes: budget.displayMarginBytes,
         diagnosticCode: null,
+        unifiedMemoryPool: true,
+        recommendCpuLayerOffload: false,
         ...pleMeta,
         ...(qwen4Est
           ? {

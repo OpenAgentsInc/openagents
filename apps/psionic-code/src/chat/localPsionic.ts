@@ -1945,6 +1945,32 @@ function supportsFlagViaServerInfo(
   return undefined
 }
 
+export interface BuildLocalPsionicLaunchPlanOptions {
+  readonly bindToParentProcess?: boolean | undefined
+  readonly parentPid?: number | undefined
+}
+
+let activeParentProcessBindingCount = 0
+
+/**
+ * Acquires process-lifetime `--parent-pid <process.pid>` binding for newly spawned local
+ * Psionic sidecars (`psi acp` and `PsionicDaemonServer`), while keeping standalone interactive
+ * `psi` TUI sessions detached (`false`) by default so `:8093` stays warm across restarts.
+ */
+export function acquireLocalPsionicParentBinding(): () => void {
+  activeParentProcessBindingCount += 1
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    activeParentProcessBindingCount = Math.max(0, activeParentProcessBindingCount - 1)
+  }
+}
+
+export function isLocalPsionicParentBindingActive(): boolean {
+  return activeParentProcessBindingCount > 0
+}
+
 /**
  * Build ordered, deduplicated CLI argument plans for `psionic-qwen4-serve` so
  * newer binaries get DFlash2 + single-slot max speed (inferred from typed `/server_info`
@@ -1954,13 +1980,24 @@ export function buildLocalPsionicLaunchPlans(
   spec: InstalledLocalPsionicModel,
   resolvedLoraPath: string | undefined,
   helpText?: string | undefined,
-  serverInfo?: PsionicServerInfo | undefined
+  serverInfo?: PsionicServerInfo | undefined,
+  options?: BuildLocalPsionicLaunchPlanOptions | undefined
 ): ReadonlyArray<LocalPsionicLaunchPlan> {
   const supports = (flag: string): boolean => {
     const fromInfo = supportsFlagViaServerInfo(flag, serverInfo)
     if (fromInfo !== undefined) return fromInfo
     return helpText === undefined || helpText.includes(flag)
   }
+  const effectiveParentPid = options?.parentPid ?? process.pid
+  const shouldPassParentPid =
+    options?.bindToParentProcess === true &&
+    Number.isInteger(effectiveParentPid) &&
+    effectiveParentPid > 0 &&
+    supports("--parent-pid")
+  const parentPidArgs = shouldPassParentPid ? ["--parent-pid", String(effectiveParentPid)] : []
+  const bareIncludesParentPid =
+    shouldPassParentPid && typeof helpText === "string" && helpText.includes("--parent-pid")
+
   const baseArgs: Array<string> = [
     "--model",
     spec.modelPath,
@@ -1976,6 +2013,15 @@ export function buildLocalPsionicLaunchPlans(
   if (spec.kind === "nemochonk") {
     const args = [...baseArgs]
     if (supports("--model-id")) args.push("--model-id", spec.id)
+    if (parentPidArgs.length > 0) args.push(...parentPidArgs)
+    if (parentPidArgs.length > 0 && !bareIncludesParentPid) {
+      const fallback = [...baseArgs]
+      if (supports("--model-id")) fallback.push("--model-id", spec.id)
+      return [
+        { label: "optimal", args },
+        { label: "bare", args: fallback }
+      ]
+    }
     return [{ label: "optimal", args }]
   }
 
@@ -1990,6 +2036,7 @@ export function buildLocalPsionicLaunchPlans(
   if (spec.mmprojPath && supports("--mmproj")) optimal.push("--mmproj", spec.mmprojPath)
   if (resolvedLoraPath && supports("--lora")) optimal.push("--lora", resolvedLoraPath)
   if (supports("--auto-prefix-cache")) optimal.push("--auto-prefix-cache")
+  if (parentPidArgs.length > 0) optimal.push(...parentPidArgs)
   candidates.push({ label: "optimal", args: optimal })
 
   // Compatibility plan: drop `--dflash2` and `--max-slots` (older psionic-qwen4-serve
@@ -1999,15 +2046,20 @@ export function buildLocalPsionicLaunchPlans(
   if (spec.mmprojPath && supports("--mmproj")) compat.push("--mmproj", spec.mmprojPath)
   if (resolvedLoraPath && supports("--lora")) compat.push("--lora", resolvedLoraPath)
   if (supports("--auto-prefix-cache")) compat.push("--auto-prefix-cache")
+  if (parentPidArgs.length > 0) compat.push(...parentPidArgs)
   candidates.push({ label: "compat", args: compat })
 
   // Minimal core plan: model + kernels + LoRA only.
   const minimal = [...baseArgs]
   if (resolvedLoraPath && supports("--lora")) minimal.push("--lora", resolvedLoraPath)
+  if (parentPidArgs.length > 0) minimal.push(...parentPidArgs)
   candidates.push({ label: "minimal", args: minimal })
 
-  // Bare fallback: model + kernels only.
-  candidates.push({ label: "bare", args: [...baseArgs] })
+  // Bare fallback: model + kernels only (plus --parent-pid when explicitly verified via --help).
+  candidates.push({
+    label: "bare",
+    args: bareIncludesParentPid ? [...baseArgs, ...parentPidArgs] : [...baseArgs]
+  })
 
   const deduped: Array<LocalPsionicLaunchPlan> = []
   const seen = new Set<string>()
@@ -2101,6 +2153,8 @@ export async function ensureLocalPsionicServer(
     readonly probeBinaryHelp?:
       | ((binaryPath: string) => Promise<string | undefined>)
       | undefined
+    readonly bindToParentProcess?: boolean | undefined
+    readonly parentPid?: number | undefined
   } = {}
 ): Promise<string> {
   const fetchImpl = options.fetchImpl ?? fetch
@@ -2108,6 +2162,9 @@ export async function ensureLocalPsionicServer(
   const baseUrl = `http://127.0.0.1:${spec.port}/v1`
   const stopExisting = options.stopExistingOnPort ?? stopExistingPsionicOnPort
   const readHelpText = options.probeBinaryHelp ?? probeBinaryHelpText
+  const bindToParentProcess =
+    options.bindToParentProcess ?? isLocalPsionicParentBindingActive()
+  const parentPid = options.parentPid ?? process.pid
   const binKey = binaryFingerprintKey(spec.binaryPath)
   let discoveredModernInfo: PsionicServerInfo | undefined = binaryServerInfoCache.get(binKey)
 
@@ -2192,9 +2249,12 @@ export async function ensureLocalPsionicServer(
   }
 
   // Only fall back to legacy `--help` scraping when no live/cached `#1272` `/server_info`
-  // is available yet (cold boot of unprobed binary or older sidecar predating `#1272`).
+  // is available yet, OR when `bindToParentProcess` requires verifying `--parent-pid`
+  // capability on `#1272` binaries that may predate AC-04 (`#14852`).
   let helpText =
-    discoveredModernInfo !== undefined ? undefined : await readHelpText(spec.binaryPath)
+    discoveredModernInfo !== undefined && !bindToParentProcess
+      ? undefined
+      : await readHelpText(spec.binaryPath)
 
   // If the resolved `psionic-qwen4-serve` lives in `~/.openagents/bin/` (not the bundled npm
   // platform package) and predates `--dflash2`, force-upgrade `~/.openagents/bin/` from the
@@ -2227,7 +2287,8 @@ export async function ensureLocalPsionicServer(
     spec,
     resolvedLoraPath,
     helpText,
-    discoveredModernInfo
+    discoveredModernInfo,
+    { bindToParentProcess, parentPid }
   )
 
   const logDir = path.join(homeDir, ".openagents", "psionic-code", "logs")
@@ -2268,7 +2329,7 @@ export async function ensureLocalPsionicServer(
     let spawnError: Error | undefined
     try {
       child = spawn(spec.binaryPath, plan.args, {
-        detached: true,
+        detached: !bindToParentProcess,
         stdio: ["ignore", "ignore", logFd],
         env: spawnEnv
       })

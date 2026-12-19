@@ -32,6 +32,7 @@ import {
   type AcpTransport
 } from "@openagentsinc/effect-acp"
 import type { DecisionGateSettings } from "../chat/decisionGate.ts"
+import { acquireLocalPsionicParentBinding } from "../chat/localPsionic.ts"
 import {
   parseAgentPermissionMode,
   type AgentPermissionMode,
@@ -285,6 +286,11 @@ export const createPsionicAcpServer = (
       serverOptions: { driver }
     }).pipe(Effect.orDie)
 
+    const releaseParentBinding =
+      "fetchHandle" in connection && connection.fetchHandle !== undefined
+        ? acquireLocalPsionicParentBinding()
+        : undefined
+
     const client = connection.client
     const trackedSessionIds = new Set<string>()
     const activeTurnAborts = new Map<string, AbortController>()
@@ -336,6 +342,7 @@ export const createPsionicAcpServer = (
     })
 
     const cleanupSessions = Effect.gen(function* () {
+      releaseParentBinding?.()
       for (const id of [...trackedSessionIds]) {
         activeTurnAborts.get(id)?.abort()
         yield* client.removeSession(id).pipe(Effect.ignore)

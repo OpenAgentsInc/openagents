@@ -9,11 +9,12 @@
  * (`psionic-ergo-metal`), `Qwen4LocalSupervisor` (`psionic-qwen4-serve`), and
  * `TranscribeLocalSupervisor` (`cohere-transcribe`).
  */
-import { spawn, type ChildProcess } from "node:child_process"
+import { execFile as nodeExecFile, spawn, type ChildProcess } from "node:child_process"
 import fs from "node:fs"
 import fsp from "node:fs/promises"
 import net from "node:net"
 import path from "node:path"
+import { promisify } from "node:util"
 import { Context, Deferred, Duration, Effect, Layer, ManagedRuntime, Option, Ref, type Scope } from "effect"
 import {
   SidecarEarlyExitError,
@@ -57,6 +58,13 @@ export interface HttpSidecarSupervisorOptions<THealth> {
   readonly stopTimeoutMs?: number | undefined
   readonly pidFilePath?: string | null | undefined
   readonly portFilePath?: string | null | undefined
+  /**
+   * When true (default), automatically appends `--parent-pid <parentPid>` when spawning
+   * sidecar binaries whose `--help` output advertises `--parent-pid`.
+   */
+  readonly bindToParentProcess?: boolean | undefined
+  readonly parentPid?: number | null | undefined
+  readonly probeBinaryHelp?: ((binaryPath: string) => Promise<string | undefined>) | undefined
 }
 
 export interface HttpSidecarSpawnSpec {
@@ -67,6 +75,8 @@ export interface HttpSidecarSpawnSpec {
   readonly runDir?: string | undefined
   readonly env?: NodeJS.ProcessEnv | undefined
   readonly logTailLines?: number | undefined
+  readonly bindToParentProcess?: boolean | undefined
+  readonly parentPid?: number | null | undefined
   readonly onSpawned?: ((child: ChildProcess) => void) | undefined
   readonly onLogLine?: ((line: string) => void) | undefined
   readonly onExitAfterReady?:
@@ -86,6 +96,94 @@ export function parseValidPort(raw: string | undefined | null): number | null {
   const n = Number.parseInt(raw.trim(), 10)
   if (!Number.isInteger(n) || n < 1 || n > 65535) return null
   return n
+}
+
+const execFileAsync = promisify(nodeExecFile)
+const sidecarBinaryHelpCache = new Map<string, string | undefined>()
+
+const RUNTIME_INTERPRETER_BASENAMES = new Set([
+  "node",
+  "node.exe",
+  "bun",
+  "bun.exe",
+  "deno",
+  "deno.exe",
+  "sh",
+  "bash",
+  "zsh",
+  "dash",
+  "cmd",
+  "cmd.exe",
+  "powershell",
+  "powershell.exe",
+  "pwsh",
+  "pwsh.exe",
+  "python",
+  "python3",
+  "python.exe"
+])
+
+function isRuntimeInterpreterCommand(command: string): boolean {
+  if (command === process.execPath) return true
+  const base = path.basename(command).toLowerCase()
+  return RUNTIME_INTERPRETER_BASENAMES.has(base)
+}
+
+export async function probeSidecarBinaryHelpText(
+  binaryPath: string
+): Promise<string | undefined> {
+  if (!binaryPath || isRuntimeInterpreterCommand(binaryPath)) {
+    return undefined
+  }
+  let cacheKey = binaryPath
+  try {
+    const st = fs.statSync(binaryPath)
+    if (!st.isFile()) return undefined
+    cacheKey = `${binaryPath}:${st.mtimeMs}:${st.size}`
+  } catch {
+    if (path.isAbsolute(binaryPath) || binaryPath.includes("/") || binaryPath.includes("\\")) {
+      return undefined
+    }
+  }
+  if (sidecarBinaryHelpCache.has(cacheKey)) {
+    return sidecarBinaryHelpCache.get(cacheKey)
+  }
+
+  let helpText: string | undefined
+  try {
+    const res = await execFileAsync(binaryPath, ["--help"], {
+      timeout: 2_000,
+      maxBuffer: 256 * 1024,
+      windowsHide: true
+    })
+    const combined = `${res.stdout ?? ""}\n${res.stderr ?? ""}`.trim()
+    helpText = combined.length > 0 ? combined : undefined
+  } catch (err) {
+    const e = err as { readonly stdout?: string | Buffer; readonly stderr?: string | Buffer }
+    const out = typeof e.stdout === "string" ? e.stdout : (e.stdout?.toString("utf8") ?? "")
+    const errOut = typeof e.stderr === "string" ? e.stderr : (e.stderr?.toString("utf8") ?? "")
+    const combined = `${out}\n${errOut}`.trim()
+    helpText = combined.length > 0 ? combined : undefined
+  }
+  if (sidecarBinaryHelpCache.size >= 128) {
+    const oldest = sidecarBinaryHelpCache.keys().next().value
+    if (oldest !== undefined) sidecarBinaryHelpCache.delete(oldest)
+  }
+  sidecarBinaryHelpCache.set(cacheKey, helpText)
+  return helpText
+}
+
+export async function sidecarBinarySupportsFlag(
+  binaryPath: string,
+  flag: string,
+  probeHelp: (binaryPath: string) => Promise<string | undefined> = probeSidecarBinaryHelpText
+): Promise<boolean> {
+  const help = await probeHelp(binaryPath)
+  return typeof help === "string" && help.includes(flag)
+}
+
+function argsAlreadyIncludeParentPid(args: ReadonlyArray<string>): boolean {
+  return args.some((arg) => arg === "--parent-pid" || arg.startsWith("--parent-pid="))
 }
 
 export function isProcessAlive(pid: number): boolean {
@@ -322,6 +420,9 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
   const stopTimeoutMs = opts.stopTimeoutMs ?? 3_000
   const pidFilePath = opts.pidFilePath ?? null
   const portFilePath = opts.portFilePath ?? null
+  const defaultBindToParent = opts.bindToParentProcess ?? true
+  const defaultParentPid = opts.parentPid ?? null
+  const probeHelpFn = opts.probeBinaryHelp ?? probeSidecarBinaryHelpText
 
   const stateRef = yield* Ref.make<SupervisorMutableState>({
     child: null,
@@ -513,6 +614,24 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
         })
     })
 
+    let effectiveArgs: ReadonlyArray<string> = spec.args
+    const shouldBindParent = spec.bindToParentProcess ?? defaultBindToParent
+    const candidateParentPid = spec.parentPid ?? defaultParentPid ?? process.pid
+    if (
+      shouldBindParent &&
+      Number.isInteger(candidateParentPid) &&
+      candidateParentPid > 0 &&
+      !argsAlreadyIncludeParentPid(spec.args)
+    ) {
+      const supportsParentPid = yield* Effect.tryPromise({
+        try: () => sidecarBinarySupportsFlag(spec.command, "--parent-pid", probeHelpFn),
+        catch: () => false
+      }).pipe(Effect.catch(() => Effect.succeed(false)))
+      if (supportsParentPid) {
+        effectiveArgs = [...spec.args, "--parent-pid", String(candidateParentPid)]
+      }
+    }
+
     let child: ChildProcess
     let logStream: fs.WriteStream | null = null
     const recentOutputLines: Array<string> = []
@@ -533,7 +652,7 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
       logStream.on("error", () => {})
       child = yield* Effect.try({
         try: () =>
-          spawn(spec.command, [...spec.args], {
+          spawn(spec.command, [...effectiveArgs], {
             stdio: ["ignore", "pipe", "pipe"],
             windowsHide: true,
             ...(spec.env ? { env: spec.env } : {})
@@ -608,7 +727,7 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
       })
       child = yield* Effect.try({
         try: () =>
-          spawn(spec.command, [...spec.args], {
+          spawn(spec.command, [...effectiveArgs], {
             stdio: ["ignore", logFd, logFd],
             windowsHide: true,
             ...(spec.env ? { env: spec.env } : {})
