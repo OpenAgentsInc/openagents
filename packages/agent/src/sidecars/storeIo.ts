@@ -32,7 +32,8 @@ export type ExpectedGgufArchitecture =
   | "inkling2_loop"
   | "qwen4exp"
   | "nemotron_decision"
-  | "nemochonk";
+  | "nemochonk"
+  | "muse-glimmer";
 
 /**
  * Validates a GGUF v3 checkpoint (magic `"GGUF"`, version 3, `general.architecture` matching
@@ -112,6 +113,9 @@ export async function validateGGUFHeader(
       if (expectedArch === "qwen4exp" && info.architecture !== "qwen4exp") {
         return `${baseName} is not a Qwen4 35B-A3B checkpoint (expected GGUF v3 architecture 'qwen4exp', got '${info.architecture ?? "unknown"}').`;
       }
+      if (expectedArch === "muse-glimmer" && info.architecture !== "muse-glimmer") {
+        return `${baseName} is not a Muse Glimmer 1.5 checkpoint (expected GGUF v3 architecture 'muse-glimmer', got '${info.architecture ?? "unknown"}').`;
+      }
       if (expectedArch === "inkling2_loop" && info.architecture !== "inkling2_loop") {
         return `${baseName} is not an Inkling 2 Mini checkpoint (expected GGUF v3 architecture 'inkling2_loop', got '${info.architecture ?? "unknown"}').`;
       }
@@ -131,6 +135,13 @@ export async function validateGGUFHeader(
     if (expectedArch === "qwen4exp") {
       if (!head.includes(Buffer.from("qwen4exp", "utf8"))) {
         return `${baseName} is not a Qwen4 35B-A3B checkpoint (expected GGUF v3 architecture 'qwen4exp').`;
+      }
+      return null;
+    }
+
+    if (expectedArch === "muse-glimmer") {
+      if (!head.includes(Buffer.from("muse-glimmer", "utf8"))) {
+        return `${baseName} is not a Muse Glimmer 1.5 checkpoint (expected GGUF v3 architecture 'muse-glimmer').`;
       }
       return null;
     }
@@ -156,6 +167,7 @@ export function expectedArchitectureForVariant(
   if (family === "qwen4-35b-a3b") return "qwen4exp";
   if (family === "nemotron-3.5-decision-8b") return "nemotron_decision";
   if (family === "mistral-5-nano") return "nemochonk";
+  if (family === "muse-glimmer-1.5") return "muse-glimmer";
   return "inkling2_loop";
 }
 

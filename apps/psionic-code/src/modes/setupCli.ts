@@ -29,6 +29,7 @@ import { type PsionicHardwareSelectionReport } from "@openagentsinc/agent/sideca
 import { probeHardware } from "@openagentsinc/agent/sidecars/hardware.ts"
 import {
   MISTRAL_5_NANO_MODEL_PACK,
+  MUSE_GLIMMER_1_5_MODEL_PACK,
   PQ4A_MODEL_PACK,
   buildPlannedPack,
   formatGiB,
@@ -37,7 +38,10 @@ import {
 } from "@openagentsinc/agent/sidecars/modelPacks.ts"
 import { resolveSharedQwen4Paths } from "@openagentsinc/agent/sidecars/qwen4LocalPaths.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
-import { isExperimentalMistral5NanoEnabled } from "../features.ts"
+import {
+  isExperimentalMistral5NanoEnabled,
+  isExperimentalMuseGlimmerEnabled
+} from "../features.ts"
 import {
   applyTerminalFullBleedBackground,
   restoreTerminalDefaultBackgroundSync
@@ -234,7 +238,7 @@ export type OnboardingWizardModelChoice =
   | {
       readonly kind: "local"
       readonly id: string
-      readonly modelId: "local/pq4a" | "local/mistral-5-nano"
+      readonly modelId: "local/pq4a" | "local/mistral-5-nano" | "local/muse-glimmer-1.5"
       readonly label: string
       readonly detail: string
       readonly tagline?: string | undefined
@@ -276,7 +280,11 @@ export type OnboardingWizardResult =
       readonly theme: ThemePreferenceName
       readonly planned: PlannedLocalModelPack
       readonly plannedPacks?: ReadonlyArray<PlannedLocalModelPack> | undefined
-      readonly primaryModelId?: "local/pq4a" | "local/mistral-5-nano" | undefined
+      readonly primaryModelId?:
+        | "local/pq4a"
+        | "local/mistral-5-nano"
+        | "local/muse-glimmer-1.5"
+        | undefined
       readonly includeDecision: boolean
       readonly decisionPack?: PlannedLocalModelPack | undefined
     }
@@ -647,7 +655,9 @@ async function installPlannedPack(
           ? "local/pq4a"
           : planned.pack.id === "mistral-5-nano"
             ? "local/mistral-5-nano"
-            : "local/pq4a"
+            : planned.pack.id === "muse-glimmer-1.5"
+              ? "local/muse-glimmer-1.5"
+              : "local/pq4a"
       saveStoredPreferences(
         {
           mode: cloudCapabilities.cloudEnabled ? "auto" : "local",
@@ -827,6 +837,10 @@ function planFirstRunPq4aPack(hw: PsionicHardwareSelectionReport): FirstRunLocal
   const base = PQ4A_MODEL_PACK.selectBaseVariant(hw)
   const nanoBase = MISTRAL_5_NANO_MODEL_PACK.selectBaseVariant(hw)
   const nanoPlanned = nanoBase ? buildPlannedPack(MISTRAL_5_NANO_MODEL_PACK, nanoBase) : undefined
+  const glimmerBase = MUSE_GLIMMER_1_5_MODEL_PACK.selectBaseVariant(hw)
+  const glimmerPlanned = glimmerBase
+    ? buildPlannedPack(MUSE_GLIMMER_1_5_MODEL_PACK, glimmerBase)
+    : undefined
   if (!base) {
     return {
       tier: "cloud-only",
@@ -845,7 +859,10 @@ function planFirstRunPq4aPack(hw: PsionicHardwareSelectionReport): FirstRunLocal
   return {
     tier: "pq4a-ready",
     primary: planned,
-    alternatives: nanoPlanned ? [nanoPlanned] : [],
+    alternatives: [
+      ...(nanoPlanned ? [nanoPlanned] : []),
+      ...(glimmerPlanned ? [glimmerPlanned] : [])
+    ],
     summary: `PQ4A 1217 (${base.quantization} + DFlash2 · ${formatGiB(planned.totalBytes)})`
   }
 }
@@ -894,6 +911,31 @@ export function buildOnboardingModelChoices(
           "95B total / 7B active Shortcut MoE · 32 Gated DeltaProduct + 8 Sparse MQA · 262K Tekken v15",
         sourcesLabel: "Hugging Face CDN (4 safetensors shards)",
         planned: altNano,
+        includeDecision: false
+      })
+    }
+
+    const altGlimmer =
+      rec.alternatives.find((a) => a.pack.id === MUSE_GLIMMER_1_5_MODEL_PACK.id) ??
+      (hardware
+        ? (() => {
+            const gb = MUSE_GLIMMER_1_5_MODEL_PACK.selectBaseVariant(hardware)
+            return gb ? buildPlannedPack(MUSE_GLIMMER_1_5_MODEL_PACK, gb) : undefined
+          })()
+        : undefined)
+    if (altGlimmer && isExperimentalMuseGlimmerEnabled(env)) {
+      const glimmerAccelLabel =
+        hardware?.platform === "linux" ? "NVIDIA CUDA" : "Apple Metal 4"
+      choices.push({
+        kind: "local",
+        id: altGlimmer.pack.id,
+        modelId: "local/muse-glimmer-1.5",
+        label: "Muse Glimmer 1.5 (Meta 30B + DFlash2)",
+        detail: `${altGlimmer.baseVariant.quantization} · ${formatGiB(altGlimmer.totalBytes)} · ${glimmerAccelLabel} · $0`,
+        tagline:
+          "30B Dense [SWA-2048×3, Global]×13 · DFlash-2 B=16 speculative drafter · 201K ATEM",
+        sourcesLabel: "Hugging Face CDN (GGUF + DFlash-2 + MMPROJ)",
+        planned: altGlimmer,
         includeDecision: false
       })
     }
@@ -1735,7 +1777,9 @@ export async function runFirstRunOnboarding(
           wizardResult.primaryModelId ??
           (wizardResult.planned.pack.id === "mistral-5-nano"
             ? "local/mistral-5-nano"
-            : "local/pq4a")
+            : wizardResult.planned.pack.id === "muse-glimmer-1.5"
+              ? "local/muse-glimmer-1.5"
+              : "local/pq4a")
         saveStoredPreferences(
           {
             mode: cloudCapabilities.cloudEnabled ? "auto" : "local",
@@ -1884,7 +1928,7 @@ export async function runModelsCli(options: {
     }
     writeOut(
       "\nManage interactively inside Psionic Code with `/models`, or via CLI:\n" +
-        "  psionic-code models [list|check|upgrade|install <pq4a|mistral-5-nano|all>|unload [id]|delete <id>]\n"
+        "  psionic-code models [list|check|upgrade|install <pq4a|mistral-5-nano|muse-glimmer-1.5|all>|unload [id]|delete <id>]\n"
     )
     return 0
   }
@@ -1926,6 +1970,17 @@ export async function runModelsCli(options: {
       await unloadManagedLocalModel("local/mistral-5-nano", { homeDir })
       writeOut("Unloaded local/mistral-5-nano (:8095).\n")
     }
+    if (
+      target === "all" ||
+      target === "muse-glimmer-1.5" ||
+      target === "local/muse-glimmer-1.5" ||
+      target === "muse-glimmer" ||
+      target === "glimmer-1.5" ||
+      target === "glimmer"
+    ) {
+      await unloadManagedLocalModel("local/muse-glimmer-1.5", { homeDir })
+      writeOut("Unloaded local/muse-glimmer-1.5 (:8096).\n")
+    }
     return 0
   }
 
@@ -1936,9 +1991,17 @@ export async function runModelsCli(options: {
         ? "local/pq4a"
         : target === "mistral-5-nano" || target === "local/mistral-5-nano" || target === "nemochonk"
           ? "local/mistral-5-nano"
-          : undefined
+          : target === "muse-glimmer-1.5" ||
+              target === "local/muse-glimmer-1.5" ||
+              target === "muse-glimmer" ||
+              target === "glimmer-1.5" ||
+              target === "glimmer"
+            ? "local/muse-glimmer-1.5"
+            : undefined
     if (!modelId) {
-      writeErr("Specify model to delete: `psionic-code models delete <pq4a|mistral-5-nano>`.\n")
+      writeErr(
+        "Specify model to delete: `psionic-code models delete <pq4a|mistral-5-nano|muse-glimmer-1.5>`.\n"
+      )
       return 2
     }
     const res = await deleteManagedLocalModel(modelId, { homeDir })
@@ -1955,9 +2018,16 @@ export async function runModelsCli(options: {
       targetId === "local/mistral-5-nano" ||
       targetId === "nemochonk" ||
       targetId === "all"
-    if (!wantsPq4a && !wantsNano) {
+    const wantsGlimmer =
+      targetId === "muse-glimmer-1.5" ||
+      targetId === "local/muse-glimmer-1.5" ||
+      targetId === "muse-glimmer" ||
+      targetId === "glimmer-1.5" ||
+      targetId === "glimmer" ||
+      targetId === "all"
+    if (!wantsPq4a && !wantsNano && !wantsGlimmer) {
       writeErr(
-        `Model pack '${options.packId}' is not supported in Psionic Code v0.2. Supported packs: 'pq4a', 'mistral-5-nano', 'all'.\n`
+        `Model pack '${options.packId}' is not supported in Psionic Code v0.2. Supported packs: 'pq4a', 'mistral-5-nano', 'muse-glimmer-1.5', 'all'.\n`
       )
       return 2
     }
@@ -1983,6 +2053,16 @@ export async function runModelsCli(options: {
       }
       plannedList.push(buildPlannedPack(MISTRAL_5_NANO_MODEL_PACK, nanoBase))
     }
+    if (wantsGlimmer) {
+      const glimmerBase = MUSE_GLIMMER_1_5_MODEL_PACK.selectBaseVariant(hw)
+      if (!glimmerBase) {
+        writeErr(
+          `Host hardware (${formatHardwareLine(hw)}) does not meet minimum memory/disk requirements for '${MUSE_GLIMMER_1_5_MODEL_PACK.id}' (requires >= 24 GB Apple Silicon Mac or >= 20 GB NVIDIA CUDA + >= 24 GB RAM, plus sufficient free disk).\n`
+        )
+        return 1
+      }
+      plannedList.push(buildPlannedPack(MUSE_GLIMMER_1_5_MODEL_PACK, glimmerBase))
+    }
     for (const planned of plannedList) {
       const ok = await installPlannedPack(planned, {
         homeDir,
@@ -1999,7 +2079,7 @@ export async function runModelsCli(options: {
   }
 
   writeErr(
-    `Unknown models subcommand '${action}'. Usage: psionic-code models [list|check|upgrade|install <pq4a|mistral-5-nano|all>|unload|delete]\n`
+    `Unknown models subcommand '${action}'. Usage: psionic-code models [list|check|upgrade|install <pq4a|mistral-5-nano|muse-glimmer-1.5|all>|unload|delete]\n`
   )
   return 2
 }

@@ -256,6 +256,9 @@ export function resolveActiveModelLabel(
   if (endpoint.provider === "psionic-nemochonk" || endpoint.model === "local/mistral-5-nano") {
     return "Mistral 5 Nano — NemoChonk 95B-A7B MoE on local Apple Silicon Metal"
   }
+  if (endpoint.provider === "psionic-glimmer" || endpoint.model === "local/muse-glimmer-1.5") {
+    return "Muse Glimmer 1.5 — Meta 30B Dense + DFlash-2 B=16 on local Apple Silicon Metal"
+  }
   return undefined
 }
 

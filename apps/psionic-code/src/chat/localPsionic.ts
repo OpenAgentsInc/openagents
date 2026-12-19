@@ -31,7 +31,11 @@ import type { PlannedLocalModelPack } from "@openagentsinc/agent/sidecars/modelP
 import { resolveSharedQwen4Paths } from "@openagentsinc/agent/sidecars/qwen4LocalPaths.ts"
 import { PsionicModelStore, type PsionicDownloadProgress } from "@openagentsinc/agent/sidecars/store.ts"
 import { resolveSwarmBinaryPath } from "@openagentsinc/agent/sidecars/swarmSeedManager.ts"
-import { isCloudFeatureEnabled, isExperimentalMistral5NanoEnabled } from "../features.ts"
+import {
+  isCloudFeatureEnabled,
+  isExperimentalMistral5NanoEnabled,
+  isExperimentalMuseGlimmerEnabled
+} from "../features.ts"
 import {
   CloudEndpointBlockedError,
   assertLocalPsionicEndpointUrl,
@@ -144,7 +148,7 @@ export interface InstalledLocalPsionicModel {
   readonly loraDownloadUrl?: string | undefined
   readonly loraSha256?: string | undefined
   readonly port: number
-  readonly kind: "pq4a" | "nemochonk"
+  readonly kind: "pq4a" | "nemochonk" | "glimmer"
 }
 
 export const PsionicActiveBackendSchema = Schema.Literals(["metal", "cuda", "tpu", "cpu"])
@@ -341,6 +345,7 @@ export function localPsionicProviderName(kind: InstalledLocalPsionicModel["kind"
   return Match.value(kind).pipe(
     Match.when("pq4a", () => "psionic-pq4a"),
     Match.when("nemochonk", () => "psionic-nemochonk"),
+    Match.when("glimmer", () => "psionic-glimmer"),
     Match.exhaustive
   )
 }
@@ -448,6 +453,69 @@ export function discoverInstalledLocalPsionicModels(
         loraInstalled: true,
         port: 8095,
         kind: "nemochonk"
+      })
+    }
+  }
+
+  if (isExperimentalMuseGlimmerEnabled(env)) {
+    const glimmerDir = path.join(modelsDir, "muse-glimmer-1.5")
+    const glimmerBase = existingFile(
+      path.join(glimmerDir, "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")
+    )
+    const glimmerDflash = existingFile(
+      path.join(glimmerDir, "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")
+    )
+    const glimmerMmproj = existingFile(
+      path.join(glimmerDir, "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf")
+    )
+    let glimmerHasPartFiles = false
+    try {
+      glimmerHasPartFiles = fs.readdirSync(glimmerDir).some((entry) => entry.endsWith(".part"))
+    } catch {
+      glimmerHasPartFiles = false
+    }
+    const glimmerBinName =
+      process.platform === "win32" ? "psionic-glimmer-serve.exe" : "psionic-glimmer-serve"
+    const glimmerSearchDirs = [...bundledBinDirs, path.join(homeDir, ".openagents", "bin")]
+    const glimmerBin = resolveExecutableInDirs(glimmerBinName, glimmerSearchDirs)
+    if (glimmerBin && isExecutableFile(glimmerBin) && glimmerBase && !glimmerHasPartFiles) {
+      const kernelNames =
+        process.platform === "darwin"
+          ? ["glimmer-kernels.metal", "glimmer-kernels-cuda.ptxb", "glimmer-kernels-cuda.cu"]
+          : ["glimmer-kernels-cuda.ptxb", "glimmer-kernels-cuda.cu", "glimmer-kernels.metal"]
+      const kernelDirs = [path.dirname(glimmerBin), path.join(homeDir, ".openagents", "bin")]
+      let glimmerKernels: string | undefined
+      for (const kn of kernelNames) {
+        for (const kd of kernelDirs) {
+          const hit = existingFile(path.join(kd, kn))
+          if (hit) {
+            glimmerKernels = hit
+            break
+          }
+        }
+        if (glimmerKernels) break
+      }
+      const glimmerBackend =
+        process.platform === "linux"
+          ? "Local CUDA"
+          : process.platform === "win32"
+            ? "Local GPU"
+            : "Local Metal"
+      found.push({
+        id: "local/muse-glimmer-1.5",
+        label: glimmerDflash
+          ? `Muse Glimmer 1.5 — 30B + DFlash2 (${glimmerBackend})`
+          : `Muse Glimmer 1.5 — 30B (${glimmerBackend})`,
+        binaryPath: glimmerBin,
+        kernelsPath: glimmerKernels,
+        modelPath: glimmerBase,
+        mtpPath: undefined,
+        dflashDir: glimmerDflash,
+        mmprojPath: glimmerMmproj,
+        loraPath: undefined,
+        loraInstalled: true,
+        port: 8096,
+        kind: "glimmer"
       })
     }
   }
@@ -1873,6 +1941,7 @@ async function stopExistingPsionicOnPort(
       if (
         cmdline.includes("psionic-qwen4-serve") ||
         cmdline.includes("psionic-nemochonk-serve") ||
+        cmdline.includes("psionic-glimmer-serve") ||
         cmdline.includes("psionic-inkling-serve")
       ) {
         pids.add(pid)
@@ -2134,6 +2203,17 @@ export function buildLocalPsionicLaunchPlans(
     return [{ label: "optimal", args }]
   }
 
+  if (spec.kind === "glimmer") {
+    const args = [...baseArgs]
+    if (spec.dflashDir && supports("--dflash2")) {
+      args.push("--dflash2", spec.dflashDir)
+    }
+    if (supports("--max-slots")) args.push("--max-slots", "1")
+    if (supports("--auto-prefix-cache")) args.push("--auto-prefix-cache")
+    if (supports("--model-id")) args.push("--model-id", spec.id)
+    return [{ label: "optimal", args }]
+  }
+
   const candidates: Array<LocalPsionicLaunchPlan> = []
   const optimal = [...baseArgs]
   if (spec.dflashDir && supports("--dflash2")) {
@@ -2327,12 +2407,15 @@ export async function ensureLocalPsionicServer(
   }
 
   // Only one >=4 GiB local GPU/Metal model may hold VRAM or `/tmp/psionic-metal-heavy.lock` at once (#14688).
-  // Stop any sibling local Psionic server on the other port before booting `spec`.
-  const siblingPort = spec.port === 8093 ? 8095 : spec.port === 8095 ? 8093 : undefined
-  if (siblingPort !== undefined && (await isServerHealthy(siblingPort, fetchImpl))) {
-    const slotLabel = process.platform === "darwin" ? "Metal slot" : "GPU memory"
-    options.onProgress?.(`Stopping sibling local Psionic server on port ${siblingPort} to free ${slotLabel}…`)
-    await stopExisting(siblingPort, homeDir, fetchImpl)
+  // Stop any sibling local Psionic server on other ports before booting `spec`.
+  for (const siblingPort of [8093, 8095, 8096]) {
+    if (siblingPort !== spec.port && (await isServerHealthy(siblingPort, fetchImpl))) {
+      const slotLabel = process.platform === "darwin" ? "Metal slot" : "GPU memory"
+      options.onProgress?.(
+        `Stopping sibling local Psionic server on port ${siblingPort} to free ${slotLabel}…`
+      )
+      await stopExisting(siblingPort, homeDir, fetchImpl)
+    }
   }
 
   const resolvedLoraPath = spec.loraPath
@@ -2535,7 +2618,11 @@ export async function stopLocalPsionicServerOnPort(
   fetchImpl: typeof fetch = fetch
 ): Promise<void> {
   for (const [key, child] of managedChildren.entries()) {
-    if ((port === 8093 && key === "local/pq4a") || (port === 8095 && key === "local/mistral-5-nano")) {
+    if (
+      (port === 8093 && key === "local/pq4a") ||
+      (port === 8095 && key === "local/mistral-5-nano") ||
+      (port === 8096 && key === "local/muse-glimmer-1.5")
+    ) {
       if (child.exitCode === null) {
         try {
           child.kill("SIGTERM")

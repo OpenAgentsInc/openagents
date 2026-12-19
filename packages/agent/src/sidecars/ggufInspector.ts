@@ -284,12 +284,18 @@ export function extractTemplateSignals(chatTemplate: string | null | undefined):
   const sha256 = crypto.createHash("sha256").update(chatTemplate, "utf8").digest("hex");
   const supportsTools =
     chatTemplate.includes("<tool_call>") ||
+    chatTemplate.includes("<atem:function_calls>") ||
     chatTemplate.includes("tool_calls") ||
     /\btools\b/.test(chatTemplate);
 
   let thinkingMode: GgufThinkingMode = "none";
-  if (chatTemplate.includes("enable_thinking")) {
+  if (
+    chatTemplate.includes("enable_thinking") ||
+    (chatTemplate.includes("Reasoning strength:") && chatTemplate.includes("reasoning_effort"))
+  ) {
     thinkingMode = "enable_thinking";
+  } else if (chatTemplate.includes("Reasoning strength:") || chatTemplate.includes("to=self")) {
+    thinkingMode = "always";
   } else if (chatTemplate.includes("<think>") || chatTemplate.includes("<|thought|>")) {
     const unconditionalPromptThink =
       /add_generation_prompt[\s\S]{0,400}(?:<think>|<\|thought\|>)/.test(chatTemplate) ||

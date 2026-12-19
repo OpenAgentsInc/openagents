@@ -998,9 +998,11 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
         const initialModelId: import("../chat/modelManager.ts").ManagedModelId | undefined =
           argTarget.includes("mistral") || argTarget.includes("nemochonk")
             ? "local/mistral-5-nano"
-            : argTarget.includes("pq4a")
-              ? "local/pq4a"
-              : undefined
+            : argTarget.includes("glimmer") || argTarget.includes("muse")
+              ? "local/muse-glimmer-1.5"
+              : argTarget.includes("pq4a")
+                ? "local/pq4a"
+                : undefined
 
         let unsubscribeUpdates: (() => void) | undefined
         const refreshCatalogInto = async (

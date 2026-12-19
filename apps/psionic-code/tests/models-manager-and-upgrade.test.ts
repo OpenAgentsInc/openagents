@@ -114,19 +114,26 @@ describe("PQ4A 1217 (v35_L11_24), Unified /models Manager & Multi-Base-Model Onb
       const noLiveServerFetch: typeof fetch = async () =>
         new Response("offline", { status: 503 })
 
-      // Both PQ4A (default) and Mistral 5 Nano (selectable) are listed in /models without extra flags
+      // PQ4A (default), Mistral 5 Nano, and Muse Glimmer 1.5 are listed in /models without extra flags
       const snap1 = await inspectLocalModelsCatalog({
         homeDir: tmpHome,
         env: {},
         fetchImpl: noLiveServerFetch,
         probeHardwareFn: async () => makeMac128()
       })
-      expect(snap1.models.map((m) => m.id)).toEqual(["local/pq4a", "local/mistral-5-nano"])
+      expect(snap1.models.map((m) => m.id)).toEqual([
+        "local/pq4a",
+        "local/mistral-5-nano",
+        "local/muse-glimmer-1.5"
+      ])
 
-      // Explicit opt-out env hides Mistral 5 Nano
+      // Explicit opt-out env hides Mistral 5 Nano and Muse Glimmer 1.5 independently
       const snapOptOut = await inspectLocalModelsCatalog({
         homeDir: tmpHome,
-        env: { PSIONIC_EXPERIMENTAL_MISTRAL_5_NANO: "0" },
+        env: {
+          PSIONIC_EXPERIMENTAL_MISTRAL_5_NANO: "0",
+          PSIONIC_EXPERIMENTAL_MUSE_GLIMMER: "0"
+        },
         fetchImpl: noLiveServerFetch,
         probeHardwareFn: async () => makeMac128()
       })
@@ -299,19 +306,22 @@ describe("PQ4A 1217 (v35_L11_24), Unified /models Manager & Multi-Base-Model Onb
         supportsOsc94: true
       })
     })
-    // Explicit opt-out env hides Mistral 5 Nano
+    // Explicit opt-out env hides Mistral 5 Nano and Muse Glimmer 1.5
     const optOutWiz = new OnboardingWizardController({
       hardware: hw,
       recommendation: rec,
       terminalReport: report,
-      env: { PSIONIC_EXPERIMENTAL_MISTRAL_5_NANO: "0" },
+      env: {
+        PSIONIC_EXPERIMENTAL_MISTRAL_5_NANO: "0",
+        PSIONIC_EXPERIMENTAL_MUSE_GLIMMER: "0"
+      },
       cloudEnabled: false
     })
     optOutWiz.handleKey(key("return", "\r"))
     optOutWiz.handleKey(key("return", "\r"))
     expect(optOutWiz.getState().modelChoices.map((c) => c.id)).toEqual(["pq4a"])
 
-    // Without flags, PQ4A is the checked default and Mistral 5 Nano is listed as a selectable alternative
+    // Without flags, PQ4A is the checked default and Mistral 5 Nano + Muse Glimmer 1.5 are selectable alternatives
     const wiz = new OnboardingWizardController({
       hardware: hw,
       recommendation: rec,
@@ -322,16 +332,28 @@ describe("PQ4A 1217 (v35_L11_24), Unified /models Manager & Multi-Base-Model Onb
     wiz.handleKey(key("return", "\r"))
     wiz.handleKey(key("return", "\r"))
     expect(wiz.getState().step).toBe("model")
-    expect(wiz.getState().modelChoices.map((c) => c.id)).toEqual(["pq4a", "mistral-5-nano"])
+    expect(wiz.getState().modelChoices.map((c) => c.id)).toEqual([
+      "pq4a",
+      "mistral-5-nano",
+      "muse-glimmer-1.5"
+    ])
     expect(wiz.getState().checkedModelIds).toEqual(["pq4a"])
 
-    // Press 'a' to select all local base models, then Enter to install both
+    // Press 'a' to select all local base models, then Enter to install all
     wiz.handleKey(key("a"))
-    expect(wiz.getState().checkedModelIds).toEqual(["pq4a", "mistral-5-nano"])
+    expect(wiz.getState().checkedModelIds).toEqual([
+      "pq4a",
+      "mistral-5-nano",
+      "muse-glimmer-1.5"
+    ])
     const done = wiz.handleKey(key("return", "\r"))
     expect("close" in done && done.close).toBe(true)
     if ("result" in done && done.result?.action === "install-local") {
-      expect(done.result.plannedPacks?.map((p) => p.pack.id)).toEqual(["pq4a", "mistral-5-nano"])
+      expect(done.result.plannedPacks?.map((p) => p.pack.id)).toEqual([
+        "pq4a",
+        "mistral-5-nano",
+        "muse-glimmer-1.5"
+      ])
       expect(done.result.primaryModelId).toBe("local/pq4a")
     } else {
       throw new Error("Expected install-local result")

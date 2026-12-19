@@ -23,7 +23,10 @@ import {
   assertLocalPsionicEndpointUrl,
   isForbiddenCloudEndpointUrl
 } from "../runtime/localInferenceGuard.ts"
-import { isExperimentalMistral5NanoEnabled } from "../features.ts"
+import {
+  isExperimentalMistral5NanoEnabled,
+  isExperimentalMuseGlimmerEnabled
+} from "../features.ts"
 import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import {
   discoverInstalledLocalPsionicModels,
@@ -159,8 +162,16 @@ export function isLocalPsionicNemochonkEndpoint(endpoint: { readonly provider: s
   return endpoint.provider === "psionic-nemochonk"
 }
 
+export function isLocalPsionicGlimmerEndpoint(endpoint: { readonly provider: string }): boolean {
+  return endpoint.provider === "psionic-glimmer"
+}
+
 export function isLocalPsionicMetalEndpoint(endpoint: { readonly provider: string }): boolean {
-  return isLocalPsionicQwen4Endpoint(endpoint) || isLocalPsionicNemochonkEndpoint(endpoint)
+  return (
+    isLocalPsionicQwen4Endpoint(endpoint) ||
+    isLocalPsionicNemochonkEndpoint(endpoint) ||
+    isLocalPsionicGlimmerEndpoint(endpoint)
+  )
 }
 
 /** Returns concurrent slot cap for local Psionic Metal servers (`1` default unless `/props` > 1). */
@@ -531,6 +542,17 @@ const MISTRAL_5_NANO_ALLOWED_LOCAL_MODEL_IDS = new Set([
   "local/psionic-nemochonk"
 ])
 
+const MUSE_GLIMMER_ALLOWED_LOCAL_MODEL_IDS = new Set([
+  "local/muse-glimmer-1.5",
+  "muse-glimmer-1.5",
+  "muse-glimmer-15",
+  "muse-glimmer",
+  "glimmer-1.5",
+  "glimmer",
+  "local/glimmer",
+  "local/psionic-glimmer"
+])
+
 /**
  * Returns `true` when `modelId` identifies local PQ4A (Qwen4-35B-A3B + PQ4A surgical LoRA + DFlash2).
  */
@@ -548,10 +570,22 @@ export function isSupportedLocalMistral5NanoModel(modelId: string): boolean {
 }
 
 /**
- * Returns `true` when `modelId` identifies a supported local Psionic model (`local/pq4a` or `local/mistral-5-nano`).
+ * Returns `true` when `modelId` identifies local Meta Muse Glimmer 1.5 (30B + DFlash-2 B=16 on Apple Metal).
+ */
+export function isSupportedLocalMuseGlimmerModel(modelId: string): boolean {
+  const normalized = modelId.trim().toLowerCase()
+  return MUSE_GLIMMER_ALLOWED_LOCAL_MODEL_IDS.has(normalized)
+}
+
+/**
+ * Returns `true` when `modelId` identifies a supported local Psionic model (`local/pq4a`, `local/mistral-5-nano`, or `local/muse-glimmer-1.5`).
  */
 export function isSupportedLocalModel(modelId: string): boolean {
-  return isSupportedLocalPq4aModel(modelId) || isSupportedLocalMistral5NanoModel(modelId)
+  return (
+    isSupportedLocalPq4aModel(modelId) ||
+    isSupportedLocalMistral5NanoModel(modelId) ||
+    isSupportedLocalMuseGlimmerModel(modelId)
+  )
 }
 
 const FLAGSHIP_PSIONIC_PROBES: ReadonlyArray<{
@@ -584,6 +618,23 @@ const FLAGSHIP_PSIONIC_PROBES: ReadonlyArray<{
       "nemochonk-nano",
       "local/nemochonk-nano",
       "local/psionic-nemochonk"
+    ]
+  },
+  {
+    id: "local/muse-glimmer-1.5",
+    label: "Muse Glimmer 1.5 — 30B + DFlash2 (Local)",
+    provider: "psionic-glimmer",
+    port: 8096,
+    baseUrl: "http://127.0.0.1:8096/v1",
+    aliases: [
+      "local/muse-glimmer-1.5",
+      "muse-glimmer-1.5",
+      "muse-glimmer-15",
+      "muse-glimmer",
+      "glimmer-1.5",
+      "glimmer",
+      "local/glimmer",
+      "local/psionic-glimmer"
     ]
   }
 ]
@@ -1046,9 +1097,11 @@ export function isPubliclyVisibleModelOption(model: {
   return (
     lower === "local/pq4a" ||
     lower === "local/mistral-5-nano" ||
+    lower === "local/muse-glimmer-1.5" ||
     lower === OPENAGENTS_HELIUM_MODEL_ID ||
     isSupportedLocalPq4aModel(lower) ||
-    isSupportedLocalMistral5NanoModel(lower)
+    isSupportedLocalMistral5NanoModel(lower) ||
+    isSupportedLocalMuseGlimmerModel(lower)
   )
 }
 
@@ -1074,9 +1127,11 @@ export async function discoverAvailableModelsDetailed(
   const catalog: Array<AvailableModelOption> = []
 
   if (includeLocal) {
-    const activeProbes = isExperimentalMistral5NanoEnabled(env)
-      ? FLAGSHIP_PSIONIC_PROBES
-      : FLAGSHIP_PSIONIC_PROBES.filter((probe) => probe.id !== "local/mistral-5-nano")
+    const activeProbes = FLAGSHIP_PSIONIC_PROBES.filter((probe) => {
+      if (probe.id === "local/mistral-5-nano") return isExperimentalMistral5NanoEnabled(env)
+      if (probe.id === "local/muse-glimmer-1.5") return isExperimentalMuseGlimmerEnabled(env)
+      return true
+    })
     const flagshipResults = await Promise.all(
       activeProbes.map(async (probe) => {
         const models = await probeOpenAiModels(probe.baseUrl, undefined, fetchImpl, 900)
@@ -1149,7 +1204,17 @@ export async function discoverAvailableModelsDetailed(
               "local/nemochonk-nano",
               "local/psionic-nemochonk"
             ]
-          : ["pq4a-local", "local/psionic-pq4a", "local/psionic-qwen4-abliterated", "pq4a", "qwen4-35b-a3b"]
+          : spec.kind === "glimmer"
+            ? [
+                "muse-glimmer-1.5",
+                "muse-glimmer-15",
+                "muse-glimmer",
+                "glimmer-1.5",
+                "glimmer",
+                "local/glimmer",
+                "local/psionic-glimmer"
+              ]
+            : ["pq4a-local", "local/psionic-pq4a", "local/psionic-qwen4-abliterated", "pq4a", "qwen4-35b-a3b"]
       catalog.push({
         id: spec.id,
         label: spec.label,
@@ -1161,13 +1226,15 @@ export async function discoverAvailableModelsDetailed(
         localPsionic: spec
       })
     }
-    // Keep PQ4A ordered first (#1 default) ahead of Mistral 5 Nano (#2 selectable)
+    // Keep PQ4A ordered first (#1 default) ahead of Mistral 5 Nano (#2) and Muse Glimmer 1.5 (#3)
     // regardless of which local sidecar happens to be booted right now.
     const pq4aIdx = catalog.findIndex((c) => c.id === "local/pq4a")
-    const nanoIdx = catalog.findIndex((c) => c.id === "local/mistral-5-nano")
-    if (pq4aIdx > nanoIdx && nanoIdx >= 0) {
+    const firstSiblingIdx = catalog.findIndex(
+      (c) => c.id === "local/mistral-5-nano" || c.id === "local/muse-glimmer-1.5"
+    )
+    if (pq4aIdx > firstSiblingIdx && firstSiblingIdx >= 0) {
       const [pq4aOpt] = catalog.splice(pq4aIdx, 1)
-      if (pq4aOpt) catalog.splice(nanoIdx, 0, pq4aOpt)
+      if (pq4aOpt) catalog.splice(firstSiblingIdx, 0, pq4aOpt)
     }
     if (cloudCapabilities.cloudEnabled && isOpenAgentsFullCatalogAdmin(cloudAuth)) {
       catalog.push(...(await cloudCapabilities.probeThirdPartyLocalServers(fetchImpl, probeOpenAiModels)))
@@ -1208,7 +1275,8 @@ export function withDownloadableLocalModelsForPicker(
         m.id.trim().toLowerCase() === canonicalId ||
         (m.provider === provider && m.baseUrl === `http://127.0.0.1:${port}/v1`) ||
         (canonicalId === "local/pq4a" && isSupportedLocalPq4aModel(m.id)) ||
-        (canonicalId === "local/mistral-5-nano" && isSupportedLocalMistral5NanoModel(m.id))
+        (canonicalId === "local/mistral-5-nano" && isSupportedLocalMistral5NanoModel(m.id)) ||
+        (canonicalId === "local/muse-glimmer-1.5" && isSupportedLocalMuseGlimmerModel(m.id))
     )
 
   if (!hasLocalEntry("local/pq4a", 8093, "psionic-pq4a")) {
@@ -1278,6 +1346,57 @@ export function withDownloadableLocalModelsForPicker(
           "nemochonk-nano",
           "local/nemochonk-nano",
           "local/psionic-nemochonk"
+        ]
+      })
+    }
+  }
+
+  if (
+    isExperimentalMuseGlimmerEnabled(env) &&
+    !hasLocalEntry("local/muse-glimmer-1.5", 8096, "psionic-glimmer")
+  ) {
+    const installedGlimmer = installedSpecs.find((s) => s.id === "local/muse-glimmer-1.5")
+    const glimmerBackend =
+      process.platform === "linux"
+        ? "Local CUDA"
+        : process.platform === "win32"
+          ? "Local GPU"
+          : "Local Metal"
+    if (installedGlimmer) {
+      out.push({
+        id: "local/muse-glimmer-1.5",
+        label: installedGlimmer.label,
+        provider: "psionic-glimmer",
+        protocol: "openai",
+        baseUrl: "http://127.0.0.1:8096/v1",
+        status: "local-installed",
+        aliases: [
+          "muse-glimmer-1.5",
+          "muse-glimmer-15",
+          "muse-glimmer",
+          "glimmer-1.5",
+          "glimmer",
+          "local/glimmer",
+          "local/psionic-glimmer"
+        ],
+        localPsionic: installedGlimmer
+      })
+    } else {
+      out.push({
+        id: "local/muse-glimmer-1.5",
+        label: `Muse Glimmer 1.5 — 30B + DFlash2 (${glimmerBackend} · download in /models)`,
+        provider: "psionic-glimmer",
+        protocol: "openai",
+        baseUrl: "http://127.0.0.1:8096/v1",
+        status: "not-installed",
+        aliases: [
+          "muse-glimmer-1.5",
+          "muse-glimmer-15",
+          "muse-glimmer",
+          "glimmer-1.5",
+          "glimmer",
+          "local/glimmer",
+          "local/psionic-glimmer"
         ]
       })
     }
@@ -1398,17 +1517,18 @@ export const resolveChatSelection = (
               ? "local/pq4a"
               : matched.localPsionic.kind === "nemochonk"
                 ? "local/mistral-5-nano"
-                : (liveModels[0]?.id ?? matched.id)
+                : matched.localPsionic.kind === "glimmer"
+                  ? "local/muse-glimmer-1.5"
+                  : (liveModels[0]?.id ?? matched.id)
           const provider = localPsionicProviderName(matched.localPsionic.kind)
           const installedById = new Map(
             discoverInstalledLocalPsionicModels(homeDir, env as NodeJS.ProcessEnv).map((s) => [s.id, s])
           )
-          const siblingId =
-            matched.localPsionic.kind === "pq4a"
-              ? "local/mistral-5-nano"
-              : matched.localPsionic.kind === "nemochonk"
-                ? "local/pq4a"
-                : undefined
+          const siblingIds = new Set(
+            ["local/pq4a", "local/mistral-5-nano", "local/muse-glimmer-1.5"].filter(
+              (id) => id !== liveId
+            )
+          )
           const updatedCatalog = catalog.map((item) => {
             if (item.id === matched.id) {
               return {
@@ -1419,8 +1539,8 @@ export const resolveChatSelection = (
                 aliases: [...(item.aliases ?? []), matched.id]
               }
             }
-            if (siblingId && item.id === siblingId && item.status === "live") {
-              const siblingSpec = item.localPsionic ?? installedById.get(siblingId)
+            if (siblingIds.has(item.id) && item.status === "live") {
+              const siblingSpec = item.localPsionic ?? installedById.get(item.id)
               if (siblingSpec) {
                 return {
                   ...item,
@@ -1445,7 +1565,7 @@ export const resolveChatSelection = (
       if (preferredModel) {
         if (!cloudCapabilities.cloudEnabled && explicitModel && !isSupportedLocalModel(explicitModel)) {
           throw new ChatProviderError({
-            message: `Model '${explicitModel}' is not supported in Psionic Code v0.2. Supported local models: 'local/pq4a', 'local/mistral-5-nano'.`
+            message: `Model '${explicitModel}' is not supported in Psionic Code v0.2. Supported local models: 'local/pq4a', 'local/mistral-5-nano', 'local/muse-glimmer-1.5'.`
           })
         }
         const matched = matchCatalogModel(catalog, preferredModel)
@@ -1528,13 +1648,22 @@ export const resolveChatEndpoint = (
       readEnv(env, "OA_PSIONIC_ERGO_URL")
     const requestedModel = (options.model ?? readEnv(env, "PSIONIC_MODEL"))?.trim().toLowerCase()
     const wantsMistral5Nano = requestedModel !== undefined && isSupportedLocalMistral5NanoModel(requestedModel)
+    const wantsMuseGlimmer = requestedModel !== undefined && isSupportedLocalMuseGlimmerModel(requestedModel)
     const wantsPq4a = requestedModel === undefined || isSupportedLocalPq4aModel(requestedModel)
-    if (explicitUrl || (!wantsPq4a && !wantsMistral5Nano)) {
+    if (explicitUrl || (!wantsPq4a && !wantsMistral5Nano && !wantsMuseGlimmer)) {
       return resolveChatSelection(options).pipe(Effect.map((selection) => selection.endpoint))
     }
-    const fastPort = wantsMistral5Nano ? 8095 : 8093
-    const fastProvider = wantsMistral5Nano ? "psionic-nemochonk" : "psionic-pq4a"
-    const fastModel = wantsMistral5Nano ? "local/mistral-5-nano" : "local/pq4a"
+    const fastPort = wantsMistral5Nano ? 8095 : wantsMuseGlimmer ? 8096 : 8093
+    const fastProvider = wantsMistral5Nano
+      ? "psionic-nemochonk"
+      : wantsMuseGlimmer
+        ? "psionic-glimmer"
+        : "psionic-pq4a"
+    const fastModel = wantsMistral5Nano
+      ? "local/mistral-5-nano"
+      : wantsMuseGlimmer
+        ? "local/muse-glimmer-1.5"
+        : "local/pq4a"
     const fetchImpl = options.fetchImpl ?? fetch
     return Effect.tryPromise({
       try: async (): Promise<ChatEndpoint | undefined> => {
@@ -3641,7 +3770,8 @@ export function buildProviderRequestSpec(
 
   const isLocalQwen4 = isLocalPsionicQwen4Endpoint(endpoint)
   const isLocalNemochonk = isLocalPsionicNemochonkEndpoint(endpoint)
-  const isLocalMetal = isLocalQwen4 || isLocalNemochonk
+  const isLocalGlimmer = isLocalPsionicGlimmerEndpoint(endpoint)
+  const isLocalMetal = isLocalQwen4 || isLocalNemochonk || isLocalGlimmer
   const isDeepSeek = endpoint.model.toLowerCase().includes("deepseek")
   const effectiveStructuralTag =
     extraOptions?.structuralTag !== undefined &&
@@ -3682,7 +3812,13 @@ export function buildProviderRequestSpec(
           : reasoningEffort === "xhigh"
             ? "max"
             : "high"
-        : cloudCapabilities.resolveCloudOpenAiReasoningEffort(
+        : isLocalGlimmer
+          ? (reasoningEffort ?? DEFAULT_REASONING_EFFORT) === "auto"
+            ? "medium"
+            : reasoningEffort === "off"
+              ? "low"
+              : (reasoningEffort ?? DEFAULT_REASONING_EFFORT)
+          : cloudCapabilities.resolveCloudOpenAiReasoningEffort(
             normalizedBaseUrl,
             isDeepSeek,
             reasoningEffort
@@ -3851,6 +3987,16 @@ export function buildProviderRequestSpec(
         : wireEffort === "xhigh"
           ? "max"
           : "high"
+  } else if (isLocalGlimmer) {
+    // Greedy (temp=0) unlocks lossless DFlash-2 B=16 speculative decoding on Muse Glimmer 1.5;
+    // keep `reasoning_effort` deterministic so ATEM's system-prompt `Reasoning strength: N.`
+    // preserves 100% KV + SWA ring + DFlash-2 prefix cache across multi-round tool turns.
+    openAiPayload.cache_prompt = recoveryMode === "fresh-prefill" ? false : true
+    openAiPayload.temperature = recoveryMode !== undefined ? 0.35 : 0
+    openAiPayload.top_p = 0.95
+    const wireEffort = reasoningEffort ?? DEFAULT_REASONING_EFFORT
+    openAiPayload.reasoning_effort =
+      wireEffort === "auto" ? "medium" : wireEffort === "off" ? "low" : wireEffort
   } else {
     const cloudEffort = cloudCapabilities.resolveCloudOpenAiReasoningEffort(
       normalizedBaseUrl,

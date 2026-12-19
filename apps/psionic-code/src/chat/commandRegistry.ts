@@ -41,6 +41,7 @@ import {
 } from "../contracts/command.ts"
 import {
   isExperimentalMistral5NanoEnabled,
+  isExperimentalMuseGlimmerEnabled,
   isWorkspaceTrustFeatureEnabled
 } from "../features.ts"
 import {
@@ -153,6 +154,7 @@ import {
   isPubliclyVisibleModelOption,
   isSupportedLocalMistral5NanoModel,
   isSupportedLocalModel,
+  isSupportedLocalMuseGlimmerModel,
   matchCatalogModel,
   optionToEndpoint,
   resolveKnownCloudModel,
@@ -1050,12 +1052,24 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
         text: "Mistral 5 Nano ('local/mistral-5-nano') is disabled by environment configuration."
       }
     }
-    if (!cloudCapabilities.cloudEnabled && !isSupportedLocalModel(args)) {
+    if (isSupportedLocalMuseGlimmerModel(args) && !isExperimentalMuseGlimmerEnabled()) {
       return {
         kind: "output",
-        text: isExperimentalMistral5NanoEnabled()
-          ? `Model '${args}' is not supported in Psionic Code v0.2. Supported local models: 'local/pq4a', 'local/mistral-5-nano'.`
-          : `Model '${args}' is not supported in Psionic Code v0.2. Supported local model: 'local/pq4a'.`
+        text: "Muse Glimmer 1.5 ('local/muse-glimmer-1.5') is disabled by environment configuration."
+      }
+    }
+    if (!cloudCapabilities.cloudEnabled && !isSupportedLocalModel(args)) {
+      const supported = [
+        "'local/pq4a'",
+        ...(isExperimentalMistral5NanoEnabled() ? ["'local/mistral-5-nano'"] : []),
+        ...(isExperimentalMuseGlimmerEnabled() ? ["'local/muse-glimmer-1.5'"] : [])
+      ]
+      return {
+        kind: "output",
+        text:
+          supported.length > 1
+            ? `Model '${args}' is not supported in Psionic Code v0.2. Supported local models: ${supported.join(", ")}.`
+            : `Model '${args}' is not supported in Psionic Code v0.2. Supported local model: 'local/pq4a'.`
       }
     }
     const matched = matchCatalogModel(ctx.getCatalog(), args)
@@ -1122,7 +1136,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       if (!isOpenAgentsFullCatalogAdmin(cloudAuth) && !isPubliclyVisibleModelOption(knownCloud)) {
         return {
           kind: "output",
-          text: `Model '${args}' is not available for this account. Available models: local/pq4a, local/mistral-5-nano, google/gemini-helium.`
+          text: `Model '${args}' is not available for this account. Available models: local/pq4a, local/mistral-5-nano, local/muse-glimmer-1.5, google/gemini-helium.`
         }
       }
       if (cloudAuth) {
@@ -1157,7 +1171,9 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     if (isSupportedLocalModel(args) && ctx.getCatalog().length > 0) {
       const canonicalTarget = isSupportedLocalMistral5NanoModel(args)
         ? "local/mistral-5-nano"
-        : "local/pq4a"
+        : isSupportedLocalMuseGlimmerModel(args)
+          ? "local/muse-glimmer-1.5"
+          : "local/pq4a"
       const diskInstalled = discoverInstalledLocalPsionicModels().find(
         (spec) => spec.id === canonicalTarget
       )

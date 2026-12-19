@@ -1,0 +1,263 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import * as Effect from "effect/Effect"
+import { describe, expect, it } from "vitest"
+import {
+  MUSE_GLIMMER_1_5_COMPANIONS,
+  MUSE_GLIMMER_1_5_DFLASH2_COMPANION,
+  MUSE_GLIMMER_1_5_MMPROJ_COMPANION,
+  MUSE_GLIMMER_1_5_MODEL_DIR_NAME,
+  MUSE_GLIMMER_1_5_Q4K_VARIANT
+} from "@openagentsinc/agent/sidecars/catalog.ts"
+import { extractTemplateSignals } from "@openagentsinc/agent/sidecars/ggufInspector.ts"
+import {
+  MUSE_GLIMMER_1_5_MODEL_PACK,
+  getLocalModelPack
+} from "@openagentsinc/agent/sidecars/modelPacks.ts"
+import {
+  buildLocalPsionicLaunchPlans,
+  discoverInstalledLocalPsionicModels,
+  localPsionicProviderName
+} from "../src/chat/localPsionic.ts"
+import { inspectLocalModelsCatalog } from "../src/chat/modelManager.ts"
+import {
+  buildProviderRequestSpec,
+  isLocalPsionicGlimmerEndpoint,
+  isLocalPsionicMetalEndpoint,
+  isSupportedLocalModel,
+  isSupportedLocalMuseGlimmerModel,
+  resolveChatSelection,
+  resolveLocalEndpointSlotLimit,
+  type ChatEndpoint
+} from "../src/chat/provider.ts"
+import { LOCAL_PSIONIC_SERVING_PORTS } from "../src/modes/doctorCli.ts"
+import { isLocalPricingProvider } from "../src/telemetry/costLedger.ts"
+import { formatEndpointBackend, formatModelDisplayName } from "../src/tui/layout.ts"
+
+describe("Meta Muse Glimmer 1.5 (30B + DFlash-2 B=16) local Psionic integration", () => {
+  it("recognizes Muse Glimmer 1.5 aliases, provider classification, $0 pricing, and TUI display labels", () => {
+    expect(isSupportedLocalMuseGlimmerModel("local/muse-glimmer-1.5")).toBe(true)
+    expect(isSupportedLocalMuseGlimmerModel("muse-glimmer-1.5")).toBe(true)
+    expect(isSupportedLocalMuseGlimmerModel("muse-glimmer")).toBe(true)
+    expect(isSupportedLocalMuseGlimmerModel("glimmer-1.5")).toBe(true)
+    expect(isSupportedLocalMuseGlimmerModel("glimmer")).toBe(true)
+    expect(isSupportedLocalModel("local/muse-glimmer-1.5")).toBe(true)
+
+    expect(localPsionicProviderName("glimmer")).toBe("psionic-glimmer")
+    expect(isLocalPsionicGlimmerEndpoint({ provider: "psionic-glimmer" })).toBe(true)
+    expect(isLocalPsionicMetalEndpoint({ provider: "psionic-glimmer" })).toBe(true)
+    expect(resolveLocalEndpointSlotLimit({ provider: "psionic-glimmer" })).toBe(1)
+    expect(isLocalPricingProvider("psionic-glimmer")).toBe(true)
+
+    expect(
+      formatModelDisplayName({ model: "local/muse-glimmer-1.5", provider: "psionic-glimmer" })
+    ).toBe("Muse Glimmer 1.5")
+    expect(
+      formatEndpointBackend({ model: "local/muse-glimmer-1.5", provider: "psionic-glimmer" })
+    ).toBe(
+      process.platform === "linux"
+        ? "Local CUDA"
+        : process.platform === "win32"
+          ? "Local GPU"
+          : "Local Metal"
+    )
+    expect(getLocalModelPack("glimmer")?.id).toBe("muse-glimmer-1.5")
+    expect(getLocalModelPack("local/muse-glimmer-1.5")?.engineBinary).toBe("psionic-glimmer-serve")
+    expect(MUSE_GLIMMER_1_5_COMPANIONS).toHaveLength(2)
+    expect(MUSE_GLIMMER_1_5_DFLASH2_COMPANION.expectedBytes).toBe(1_883_980_192)
+    expect(MUSE_GLIMMER_1_5_MMPROJ_COMPANION.expectedBytes).toBe(1_664_293_760)
+  })
+
+  it("detects ATEM <atem:function_calls> and Reasoning strength signals in GGUF chat_template", () => {
+    const sampleAtemTemplate =
+      "{%- set eff = reasoning_effort | default('medium') -%}" +
+      "<|start|>system<|message|>Reasoning strength: {{ eff }}.<|eot|>" +
+      "<|start|>assistant to=self<|message|>plan<|eot|>" +
+      "<|start|>assistant to=read_file<|message|><atem:function_calls>{\"path\":\"a.ts\"}</atem:function_calls><|eot|>"
+    const signals = extractTemplateSignals(sampleAtemTemplate)
+    expect(signals.supportsTools).toBe(true)
+    expect(signals.thinkingMode).toBe("enable_thinking")
+
+    const fixedStrengthSignals = extractTemplateSignals(
+      "<|start|>system<|message|>Reasoning strength: 32.<|eot|>"
+    )
+    expect(fixedStrengthSignals.thinkingMode).toBe("always")
+  })
+
+  it("validates hardware pack gating (>= 24 GB Apple Silicon RAM or >= 20 GB Linux CUDA VRAM)", () => {
+    const mac32 = MUSE_GLIMMER_1_5_MODEL_PACK.selectBaseVariant({
+      platform: "darwin",
+      arch: "arm64",
+      backend: "metal",
+      systemRamGB: 32,
+      systemRamMB: 32_768,
+      workingSetMB: 24_576,
+      gpuVramTotalGB: 0,
+      gpuVramTotalMB: 0,
+      gpuVramFreeMB: 0,
+      freeDiskBytes: 80 * 1024 ** 3,
+      unifiedMemory: true
+    })
+    expect(mac32?.id).toBe(MUSE_GLIMMER_1_5_Q4K_VARIANT.id)
+
+    const mac16 = MUSE_GLIMMER_1_5_MODEL_PACK.selectBaseVariant({
+      platform: "darwin",
+      arch: "arm64",
+      backend: "metal",
+      systemRamGB: 16,
+      systemRamMB: 16_384,
+      workingSetMB: 12_288,
+      gpuVramTotalGB: 0,
+      gpuVramTotalMB: 0,
+      gpuVramFreeMB: 0,
+      freeDiskBytes: 80 * 1024 ** 3,
+      unifiedMemory: true
+    })
+    expect(mac16).toBeNull()
+  })
+
+  it("discovers installed psionic-glimmer-serve + Muse Glimmer 1.5 GGUF + DFlash-2 and builds launch plan", async () => {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "oa-glimmer-test-"))
+    try {
+      const modelDir = path.join(tmpHome, ".openagents", "models", MUSE_GLIMMER_1_5_MODEL_DIR_NAME)
+      const binDir = path.join(tmpHome, ".openagents", "bin")
+      fs.mkdirSync(modelDir, { recursive: true })
+      fs.mkdirSync(binDir, { recursive: true })
+
+      const basePath = path.join(modelDir, MUSE_GLIMMER_1_5_Q4K_VARIANT.fileName)
+      const dflashPath = path.join(modelDir, MUSE_GLIMMER_1_5_DFLASH2_COMPANION.fileName)
+      const mmprojPath = path.join(modelDir, MUSE_GLIMMER_1_5_MMPROJ_COMPANION.fileName)
+      fs.writeFileSync(basePath, "gguf-base")
+      fs.writeFileSync(dflashPath, "gguf-dflash")
+      fs.writeFileSync(mmprojPath, "gguf-mmproj")
+
+      const binPath = path.join(
+        binDir,
+        process.platform === "win32" ? "psionic-glimmer-serve.exe" : "psionic-glimmer-serve"
+      )
+      const kernelsPath = path.join(binDir, "glimmer-kernels.metal")
+      fs.writeFileSync(binPath, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+      fs.writeFileSync(kernelsPath, "// metal kernels\n")
+
+      expect(
+        discoverInstalledLocalPsionicModels(tmpHome, {
+          PSIONIC_EXPERIMENTAL_MUSE_GLIMMER: "0"
+        }).some((m) => m.id === "local/muse-glimmer-1.5")
+      ).toBe(false)
+
+      const discovered = discoverInstalledLocalPsionicModels(tmpHome, {})
+      const glimmer = discovered.find((m) => m.id === "local/muse-glimmer-1.5")
+      expect(glimmer).toBeDefined()
+      expect(glimmer?.kind).toBe("glimmer")
+      expect(glimmer?.port).toBe(8096)
+      expect(glimmer?.dflashDir).toBe(dflashPath)
+      expect(glimmer?.mmprojPath).toBe(mmprojPath)
+
+      const plans = buildLocalPsionicLaunchPlans(glimmer!, undefined)
+      expect(plans).toHaveLength(1)
+      expect(plans[0]?.args).toEqual([
+        "--model",
+        basePath,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8096",
+        "--kernels",
+        kernelsPath,
+        "--dflash2",
+        dflashPath,
+        "--max-slots",
+        "1",
+        "--auto-prefix-cache",
+        "--model-id",
+        "local/muse-glimmer-1.5"
+      ])
+
+      const snap = await inspectLocalModelsCatalog({
+        homeDir: tmpHome,
+        env: {},
+        fetchImpl: async () => new Response("offline", { status: 503 })
+      })
+      expect(snap.models.find((m) => m.id === "local/muse-glimmer-1.5")?.port).toBe(8096)
+      expect(LOCAL_PSIONIC_SERVING_PORTS.some((p) => p.port === 8096 && p.provider === "psionic-glimmer")).toBe(
+        true
+      )
+    } finally {
+      fs.rmSync(tmpHome, { recursive: true, force: true })
+    }
+  })
+
+  it("sets greedy temp=0, cache_prompt=true, and deterministic reasoning_effort while preserving reasoning_content", async () => {
+    const endpoint: ChatEndpoint = {
+      provider: "psionic-glimmer",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:8096/v1",
+      model: "local/muse-glimmer-1.5"
+    }
+    const spec = buildProviderRequestSpec(
+      endpoint,
+      [
+        { role: "system", content: "You are Psionic Code." },
+        { role: "user", content: "Inspect package.json" },
+        {
+          role: "assistant",
+          content: "Reading package.json.",
+          reasoningContent: "Call read tool on package.json",
+          toolCalls: [{ id: "call_1", name: "read", arguments: '{"filePath":"package.json"}' }]
+        },
+        {
+          role: "tool",
+          toolCallId: "call_1",
+          toolName: "read",
+          content: '{"name":"openagents"}'
+        }
+      ],
+      [],
+      undefined,
+      "auto",
+      undefined,
+      true
+    )
+    const body = JSON.parse(spec.body) as Record<string, unknown>
+    expect(body["temperature"]).toBe(0)
+    expect(body["top_p"]).toBe(0.95)
+    expect(body["cache_prompt"]).toBe(true)
+    expect(body["reasoning_effort"]).toBe("medium")
+    const msgs = body["messages"] as Array<Record<string, unknown>>
+    const assistantMsg = msgs.find((m) => m["role"] === "assistant")
+    expect(assistantMsg?.["reasoning_content"]).toBe("Call read tool on package.json")
+
+    // Verify PQ4A stays #1 default even if :8096 is live alongside :8093
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "oa-glimmer-order-"))
+    try {
+      const resolved = await Effect.runPromise(
+        resolveChatSelection({
+          mode: "local",
+          homeDir: tmpHome,
+          env: {},
+          fetchImpl: async (input) => {
+            const u = String(input)
+            if (u === "http://127.0.0.1:8096/v1/models") {
+              return new Response(
+                JSON.stringify({ data: [{ id: "local/muse-glimmer-1.5", name: "Muse Glimmer 1.5" }] }),
+                { status: 200, headers: { "content-type": "application/json" } }
+              )
+            }
+            if (u === "http://127.0.0.1:8093/v1/models") {
+              return new Response(
+                JSON.stringify({ data: [{ id: "local/pq4a", name: "PQ4A" }] }),
+                { status: 200, headers: { "content-type": "application/json" } }
+              )
+            }
+            return new Response("offline", { status: 503 })
+          }
+        })
+      )
+      expect(resolved.endpoint.model).toBe("local/pq4a")
+      expect(resolved.catalog.map((m) => m.id)).toEqual(["local/pq4a", "local/muse-glimmer-1.5"])
+    } finally {
+      fs.rmSync(tmpHome, { recursive: true, force: true })
+    }
+  })
+})

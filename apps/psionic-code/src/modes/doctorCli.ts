@@ -114,6 +114,13 @@ export const LOCAL_PSIONIC_SERVING_PORTS: ReadonlyArray<LocalPsionicPortSpec> = 
     port: 8095,
     baseUrl: "http://127.0.0.1:8095",
     expectedBinaryName: "psionic-nemochonk-serve"
+  },
+  {
+    name: "Muse Glimmer 1.5",
+    provider: "psionic-glimmer",
+    port: 8096,
+    baseUrl: "http://127.0.0.1:8096",
+    expectedBinaryName: "psionic-glimmer-serve"
   }
 ]
 

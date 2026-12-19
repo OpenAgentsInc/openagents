@@ -22,15 +22,23 @@ import {
   MISTRAL_5_NANO_MODEL_DIR_NAME,
   MISTRAL_5_NANO_MXFP4_SHARDS,
   MISTRAL_5_NANO_MXFP4_VARIANT,
+  MUSE_GLIMMER_1_5_COMPANIONS,
+  MUSE_GLIMMER_1_5_DFLASH2_COMPANION,
+  MUSE_GLIMMER_1_5_MODEL_DIR_NAME,
+  MUSE_GLIMMER_1_5_Q4K_VARIANT,
   QWEN4_DFLASH2_COMPANION,
   QWEN4_MODEL_DIR_NAME,
   QWEN4_PQ4A_LORA_COMPANION,
   type PsionicHardwareSelectionReport
 } from "@openagentsinc/agent/sidecars/catalog.ts"
 import { probeHardware } from "@openagentsinc/agent/sidecars/hardware.ts"
-import { isExperimentalMistral5NanoEnabled } from "../features.ts"
+import {
+  isExperimentalMistral5NanoEnabled,
+  isExperimentalMuseGlimmerEnabled
+} from "../features.ts"
 import {
   MISTRAL_5_NANO_MODEL_PACK,
+  MUSE_GLIMMER_1_5_MODEL_PACK,
   PQ4A_MODEL_PACK,
   buildPlannedPack,
   formatGiB,
@@ -55,7 +63,7 @@ import {
 import { readStoredPreferences, saveStoredPreferences } from "./preferences.ts"
 import type { ChatEndpoint } from "./provider.ts"
 
-export type ManagedModelId = "local/pq4a" | "local/mistral-5-nano"
+export type ManagedModelId = "local/pq4a" | "local/mistral-5-nano" | "local/muse-glimmer-1.5"
 
 export type ManagedModelLifecycleState =
   | "loaded"
@@ -104,7 +112,7 @@ export interface ManagedModelDiskView {
 
 export interface ManagedLocalModelEntry {
   readonly id: ManagedModelId
-  readonly packId: "pq4a" | "mistral-5-nano"
+  readonly packId: "pq4a" | "mistral-5-nano" | "muse-glimmer-1.5"
   readonly displayName: string
   readonly shortName: string
   readonly architectureSummary: string
@@ -226,9 +234,10 @@ export async function inspectLocalModelsCatalog(options: {
     ? await options.probeHardwareFn()
     : await probeHardware({ homeDir, env })
 
-  const [pq4aProps, nemoProps] = await Promise.all([
+  const [pq4aProps, nemoProps, glimmerProps] = await Promise.all([
     probePsionicServerProps(8093, fetchImpl, 350),
-    probePsionicServerProps(8095, fetchImpl, 350)
+    probePsionicServerProps(8095, fetchImpl, 350),
+    probePsionicServerProps(8096, fetchImpl, 350)
   ])
 
   const prefs = readStoredPreferences(homeDir)
@@ -438,11 +447,115 @@ export async function inspectLocalModelsCatalog(options: {
     ...(nemoJob ? { activeDownload: nemoJob } : {})
   }
 
+  // 3. Inspect Meta Muse Glimmer 1.5 (30B Q4_K + DFlash-2 B=16 + MMPROJ)
+  const glimmerDir = path.join(modelsRoot, MUSE_GLIMMER_1_5_MODEL_DIR_NAME)
+  const glimmerWalk = walkDirectoryBytes(glimmerDir)
+  const glimmerExpectedBytes =
+    MUSE_GLIMMER_1_5_Q4K_VARIANT.expectedBytes +
+    MUSE_GLIMMER_1_5_COMPANIONS.reduce((s, c) => s + c.expectedBytes, 0)
+  const glimmerBinName =
+    process.platform === "win32" ? "psionic-glimmer-serve.exe" : "psionic-glimmer-serve"
+  const glimmerBin = resolveExecutableInDirs(glimmerBinName, [
+    ...bundledBinDirs,
+    path.join(homeDir, ".openagents", "bin")
+  ])
+
+  let glimmerBaseReady = false
+  let glimmerDflashReady = false
+  try {
+    const stBase = fs.statSync(path.join(glimmerDir, MUSE_GLIMMER_1_5_Q4K_VARIANT.fileName))
+    glimmerBaseReady = stBase.isFile() && stBase.size === MUSE_GLIMMER_1_5_Q4K_VARIANT.expectedBytes
+  } catch {
+    glimmerBaseReady = false
+  }
+  try {
+    const stDflash = fs.statSync(path.join(glimmerDir, MUSE_GLIMMER_1_5_DFLASH2_COMPANION.fileName))
+    glimmerDflashReady =
+      stDflash.isFile() && stDflash.size === MUSE_GLIMMER_1_5_DFLASH2_COMPANION.expectedBytes
+  } catch {
+    glimmerDflashReady = false
+  }
+  const glimmerComplete = glimmerBaseReady && glimmerWalk.partFiles.length === 0
+  const glimmerLoaded = glimmerProps !== undefined
+  const glimmerJob = activeJobs.get("local/muse-glimmer-1.5")?.snapshot
+
+  const glimmerState: ManagedModelLifecycleState =
+    glimmerJob && (glimmerJob.phase === "downloading" || glimmerJob.phase === "verifying")
+      ? "downloading"
+      : glimmerLoaded
+        ? "loaded"
+        : glimmerComplete
+          ? "installed"
+          : glimmerWalk.totalBytes > 0 || glimmerWalk.partFiles.length > 0
+            ? "partial"
+            : "not-installed"
+
+  const glimmerMacOk =
+    hw.platform === "darwin" &&
+    hw.arch === "arm64" &&
+    hw.systemRamGB >= MUSE_GLIMMER_1_5_Q4K_VARIANT.minRamGB
+  const glimmerLinuxCudaOk =
+    hw.platform === "linux" &&
+    hw.arch === "x64" &&
+    hw.systemRamGB >= MUSE_GLIMMER_1_5_Q4K_VARIANT.minRamGB &&
+    hw.gpuVramTotalGB >= MUSE_GLIMMER_1_5_Q4K_VARIANT.minVramGB
+  const glimmerHardwareOk = glimmerMacOk || glimmerLinuxCudaOk
+
+  const glimmerEntry: ManagedLocalModelEntry = {
+    id: "local/muse-glimmer-1.5",
+    packId: "muse-glimmer-1.5",
+    displayName: "Muse Glimmer 1.5 — Meta 30B + DFlash2",
+    shortName: "Muse Glimmer 1.5",
+    architectureSummary: "30B Dense [SWA-2048×3, Global]×13 Q4_K + DFlash-2 B=16",
+    port: 8096,
+    provider: "psionic-glimmer",
+    state: glimmerState,
+    isActiveInSession:
+      activeLower === "local/muse-glimmer-1.5" ||
+      activeLower === "muse-glimmer-1.5" ||
+      activeLower === "muse-glimmer" ||
+      activeLower === "glimmer-1.5" ||
+      activeLower === "glimmer",
+    binaryReady: Boolean(glimmerBin),
+    loadedProps: glimmerProps,
+    disk: {
+      dirPath: glimmerDir,
+      onDiskBytes: glimmerWalk.totalBytes,
+      expectedBytes: Math.max(glimmerWalk.totalBytes, glimmerExpectedBytes),
+      partialBytes: glimmerState === "partial" ? glimmerWalk.totalBytes : glimmerWalk.partBytes,
+      partFileCount: glimmerWalk.partFiles.length,
+      shardSummary: glimmerComplete
+        ? `Q4_K GGUF verified (${MUSE_GLIMMER_1_5_Q4K_VARIANT.fileName})`
+        : glimmerState === "partial"
+          ? `${formatGiB(glimmerWalk.totalBytes)} / ${formatGiB(glimmerExpectedBytes)} on disk (resumable)`
+          : `Q4_K GGUF + DFlash-2 (${formatGiB(glimmerExpectedBytes)})`,
+      companionSummary: glimmerDflashReady
+        ? "DFlash2 B=16 ready · 201K ATEM"
+        : `DFlash2 B=16 (${formatGiB(MUSE_GLIMMER_1_5_DFLASH2_COMPANION.expectedBytes)})`
+    },
+    hardwareFit: glimmerHardwareOk
+      ? {
+          compatible: true,
+          summary: glimmerLinuxCudaOk
+            ? `Fits ${hw.gpuVramTotalGB} GB CUDA + ${hw.systemRamGB} GB RAM (${formatGiB(glimmerExpectedBytes)})`
+            : `Fits ${hw.systemRamGB} GB Apple Metal (${formatGiB(glimmerExpectedBytes)})`
+        }
+      : {
+          compatible: false,
+          summary: "Requires >= 24 GB Apple Silicon Mac or >= 20 GB NVIDIA CUDA + >= 24 GB RAM"
+        },
+    ...(glimmerJob ? { activeDownload: glimmerJob } : {})
+  }
+
   return {
     hardware: hw,
     hardwareSummary: formatHardwareSummaryLine(hw),
     freeDiskBytes: hw.freeDiskBytes,
-    models: isExperimentalMistral5NanoEnabled(env) ? [pq4aEntry, nemoEntry] : [pq4aEntry]
+    models: [
+      pq4aEntry,
+      ...(isExperimentalMistral5NanoEnabled(env) ? [nemoEntry] : []),
+      ...(isExperimentalMuseGlimmerEnabled(env) ? [glimmerEntry] : [])
+    ]
   }
 }
 
@@ -681,11 +794,22 @@ export function startBackgroundModelPackDownload(
     targetId: modelId,
     kind: "pack",
     phase: "downloading",
-    itemLabel: modelId === "local/mistral-5-nano" ? "Mistral 5 Nano" : "PQ4A 1217 + DFlash2",
+    itemLabel:
+      modelId === "local/mistral-5-nano"
+        ? "Mistral 5 Nano"
+        : modelId === "local/muse-glimmer-1.5"
+          ? "Muse Glimmer 1.5 + DFlash2"
+          : "PQ4A 1217 + DFlash2",
     itemIndex: 1,
     itemTotal: 1,
     downloadedBytes: 0,
-    totalBytes: modelId === "local/mistral-5-nano" ? MISTRAL_5_NANO_MXFP4_VARIANT.expectedBytes : 36_300_000_000,
+    totalBytes:
+      modelId === "local/mistral-5-nano"
+        ? MISTRAL_5_NANO_MXFP4_VARIANT.expectedBytes
+        : modelId === "local/muse-glimmer-1.5"
+          ? MUSE_GLIMMER_1_5_Q4K_VARIANT.expectedBytes +
+            MUSE_GLIMMER_1_5_COMPANIONS.reduce((s, c) => s + c.expectedBytes, 0)
+          : 36_300_000_000,
     bytesPerSec: 0
   }
 
@@ -695,6 +819,8 @@ export function startBackgroundModelPackDownload(
       let planned: PlannedLocalModelPack
       if (modelId === "local/mistral-5-nano") {
         planned = buildPlannedPack(MISTRAL_5_NANO_MODEL_PACK, MISTRAL_5_NANO_MXFP4_VARIANT)
+      } else if (modelId === "local/muse-glimmer-1.5") {
+        planned = buildPlannedPack(MUSE_GLIMMER_1_5_MODEL_PACK, MUSE_GLIMMER_1_5_Q4K_VARIANT)
       } else {
         const base =
           PQ4A_MODEL_PACK.selectBaseVariant(hw) ??
@@ -814,8 +940,11 @@ export async function loadManagedLocalModel(
     )
   }
 
-  const siblingPort = spec.port === 8093 ? 8095 : 8093
-  await stopLocalPsionicServerOnPort(siblingPort, homeDir, fetchImpl)
+  for (const siblingPort of [8093, 8095, 8096]) {
+    if (siblingPort !== spec.port) {
+      await stopLocalPsionicServerOnPort(siblingPort, homeDir, fetchImpl)
+    }
+  }
   if (options.forceRestart) {
     await stopLocalPsionicServerOnPort(spec.port, homeDir, fetchImpl)
   }
@@ -844,7 +973,12 @@ export async function unloadManagedLocalModel(
     readonly fetchImpl?: typeof fetch | undefined
   } = {}
 ): Promise<void> {
-  const port = modelId === "local/mistral-5-nano" ? 8095 : 8093
+  const port =
+    modelId === "local/mistral-5-nano"
+      ? 8095
+      : modelId === "local/muse-glimmer-1.5"
+        ? 8096
+        : 8093
   await stopLocalPsionicServerOnPort(port, options.homeDir ?? os.homedir(), options.fetchImpl ?? fetch)
 }
 
@@ -859,7 +993,11 @@ export async function deleteManagedLocalModel(
   pauseBackgroundModelDownload(modelId)
   await unloadManagedLocalModel(modelId, options)
   const dirName =
-    modelId === "local/mistral-5-nano" ? MISTRAL_5_NANO_MODEL_DIR_NAME : QWEN4_MODEL_DIR_NAME
+    modelId === "local/mistral-5-nano"
+      ? MISTRAL_5_NANO_MODEL_DIR_NAME
+      : modelId === "local/muse-glimmer-1.5"
+        ? MUSE_GLIMMER_1_5_MODEL_DIR_NAME
+        : QWEN4_MODEL_DIR_NAME
   const targetDir = path.join(homeDir, ".openagents", "models", dirName)
   await fsp.rm(targetDir, { recursive: true, force: true })
   return { deletedDir: targetDir }
@@ -890,7 +1028,11 @@ export async function redownloadManagedLocalModel(
   }
 
   const dirName =
-    modelId === "local/mistral-5-nano" ? MISTRAL_5_NANO_MODEL_DIR_NAME : QWEN4_MODEL_DIR_NAME
+    modelId === "local/mistral-5-nano"
+      ? MISTRAL_5_NANO_MODEL_DIR_NAME
+      : modelId === "local/muse-glimmer-1.5"
+        ? MUSE_GLIMMER_1_5_MODEL_DIR_NAME
+        : QWEN4_MODEL_DIR_NAME
   const targetDir = path.join(homeDir, ".openagents", "models", dirName)
 
   if (modelId === "local/pq4a") {

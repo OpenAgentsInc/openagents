@@ -1094,7 +1094,9 @@ export class PsionicModelStore extends EffectPubSubEmitter {
             ? "safetensors"
             : variantArch === "qwen4exp"
               ? "qwen4"
-              : "inkling2";
+              : variantArch === "muse-glimmer"
+                ? "raw"
+                : "inkling2";
 
     await this.downloadUrlToPartFile({
       id: variant.id,

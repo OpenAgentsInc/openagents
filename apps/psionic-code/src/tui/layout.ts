@@ -147,6 +147,15 @@ export function formatModelDisplayName(
   if (lower === "local/mistral-5-nano" || lower === "mistral-5-nano" || lower === "nemochonk-nano") {
     return "Mistral 5 Nano"
   }
+  if (
+    lower === "local/muse-glimmer-1.5" ||
+    lower === "muse-glimmer-1.5" ||
+    lower === "muse-glimmer" ||
+    lower === "glimmer-1.5" ||
+    lower === "glimmer"
+  ) {
+    return "Muse Glimmer 1.5"
+  }
   if (lower === "openagents/pq4a-confidential" || lower === "pq4a-confidential") {
     return "PQ4A Confidential"
   }
@@ -210,6 +219,7 @@ export function formatEndpointBackend(
   const provider = endpoint.provider.trim().toLowerCase()
   if (
     provider === "psionic-nemochonk" ||
+    provider === "psionic-glimmer" ||
     provider === "psionic-pq4a" ||
     provider === "psionic-qwen4" ||
     provider === "psionic-local"

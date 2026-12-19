@@ -68,7 +68,9 @@ export const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
     ],
     optionalNativeFiles: [
       "psionic-nemochonk-serve",
-      "nemochonk-kernels.metal"
+      "nemochonk-kernels.metal",
+      "psionic-glimmer-serve",
+      "glimmer-kernels.metal"
     ]
   },
   {

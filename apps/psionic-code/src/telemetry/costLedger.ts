@@ -34,6 +34,7 @@ const LOCAL_PROVIDERS = new Set([
   "psionic-local",
   "psionic-pq4a",
   "psionic-nemochonk",
+  "psionic-glimmer",
   "psionic-qwen4",
   "psionic-inkling",
   "psionic-ergo",

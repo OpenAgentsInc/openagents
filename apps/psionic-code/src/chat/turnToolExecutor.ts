@@ -38,6 +38,7 @@ import {
 } from "./permissions.ts"
 import {
   ChatTurnEvent,
+  isLocalPsionicGlimmerEndpoint,
   isLocalPsionicNemochonkEndpoint,
   isLocalPsionicQwen4Endpoint,
   isSingleSlotLocalEndpoint,
@@ -1367,7 +1368,10 @@ export function processToolBatchResults(
               host.decisionStore
             )
             if (escDecision.action === "escalate_effort_inplace") {
-              if (!isLocalPsionicNemochonkEndpoint(input.activeTurnEndpoint)) {
+              if (
+                !isLocalPsionicNemochonkEndpoint(input.activeTurnEndpoint) &&
+                !isLocalPsionicGlimmerEndpoint(input.activeTurnEndpoint)
+              ) {
                 const cur = host.getReasoningEffort()
                 if (cur !== "high" && cur !== "xhigh") {
                   host.setReasoningEffortRaw("high")

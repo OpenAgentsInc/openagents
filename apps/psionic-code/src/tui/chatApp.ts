@@ -2092,8 +2092,17 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       if (await handleOutputActionOverlays(action)) return
       if (action.switchedEndpoint) {
         const sw = action.switchedEndpoint
-        if (sw.provider === "psionic-pq4a" || sw.provider === "psionic-nemochonk") {
-          const targetPort = sw.provider === "psionic-nemochonk" ? 8095 : 8093
+        if (
+          sw.provider === "psionic-pq4a" ||
+          sw.provider === "psionic-nemochonk" ||
+          sw.provider === "psionic-glimmer"
+        ) {
+          const targetPort =
+            sw.provider === "psionic-nemochonk"
+              ? 8095
+              : sw.provider === "psionic-glimmer"
+                ? 8096
+                : 8093
           let healthy = false
           try {
             const hRes = await fetch(`http://127.0.0.1:${targetPort}/health`, {

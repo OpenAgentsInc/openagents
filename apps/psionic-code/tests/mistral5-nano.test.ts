@@ -221,14 +221,14 @@ describe("Mistral 5 Nano (NemoChonk) local Metal/CUDA integration", () => {
       })
       expect(pickerLive.items.map((i) => i.title)).toEqual(
         cloudCapabilities.cloudEnabled
-          ? ["PQ4A", "Mistral 5 Nano", "Gemini Helium"]
-          : ["PQ4A", "Mistral 5 Nano"]
+          ? ["PQ4A", "Mistral 5 Nano", "Muse Glimmer 1.5", "Gemini Helium"]
+          : ["PQ4A", "Mistral 5 Nano", "Muse Glimmer 1.5"]
       )
       expect(pickerLive.items[0]?.active).toBe(true)
       expect(pickerLive.items[1]?.active).toBe(false)
 
-      // 2. When only PQ4A is running and Mistral 5 Nano weights are not yet downloaded,
-      //    /model still shows Mistral 5 Nano with badge 'download' so it's always discoverable/selectable
+      // 2. When only PQ4A is running and Mistral 5 Nano / Muse Glimmer 1.5 weights are not yet downloaded,
+      //    /model still shows them with badge 'download' so they are always discoverable/selectable
       const pq4aOnlyCatalog = resolved.catalog.filter((m) => m.id === "local/pq4a")
       const pickerUninstalled = createModelPickerState({
         models: withDownloadableLocalModelsForPicker(pq4aOnlyCatalog, { homeDir: tmpHome, env: {} }),
@@ -236,10 +236,11 @@ describe("Mistral 5 Nano (NemoChonk) local Metal/CUDA integration", () => {
       })
       expect(pickerUninstalled.items.map((i) => i.title)).toEqual(
         cloudCapabilities.cloudEnabled
-          ? ["PQ4A", "Mistral 5 Nano", "Gemini Helium"]
-          : ["PQ4A", "Mistral 5 Nano"]
+          ? ["PQ4A", "Mistral 5 Nano", "Muse Glimmer 1.5", "Gemini Helium"]
+          : ["PQ4A", "Mistral 5 Nano", "Muse Glimmer 1.5"]
       )
       expect(pickerUninstalled.items[1]?.badge).toBe("download")
+      expect(pickerUninstalled.items[2]?.badge).toBe("download")
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true })
     }
@@ -255,6 +256,6 @@ describe("Mistral 5 Nano (NemoChonk) local Metal/CUDA integration", () => {
     expect(isTransientGpuMemoryFailure(1, "CUDA_ERROR_OUT_OF_MEMORY")).toBe(true)
     expect(isTransientGpuMemoryFailure(2, "Usage: psionic-qwen4-serve --model ...")).toBe(false)
     expect(isTransientGpuMemoryFailure(0, "insufficient GPU VRAM")).toBe(false)
-    expect(LOCAL_PSIONIC_SERVING_PORTS.map((p) => p.port)).toEqual([8093, 8095])
+    expect(LOCAL_PSIONIC_SERVING_PORTS.map((p) => p.port)).toEqual([8093, 8095, 8096])
   })
 })

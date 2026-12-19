@@ -13,6 +13,9 @@ import {
   MISTRAL_5_NANO_MXFP4_VARIANT,
   MISTRAL_5_NANO_PARAMS_COMPANION,
   MISTRAL_5_NANO_TOKENIZER_COMPANION,
+  MUSE_GLIMMER_1_5_DFLASH2_COMPANION,
+  MUSE_GLIMMER_1_5_MMPROJ_COMPANION,
+  MUSE_GLIMMER_1_5_Q4K_VARIANT,
   NEMOTRON_3_5_DECISION_8B_BF16_VARIANT,
   NEMOTRON_DECISION_CONFIG_COMPANION,
   NEMOTRON_DECISION_MODEL_CATALOG,
@@ -43,6 +46,7 @@ export interface LocalModelPack {
   readonly engineBinary:
     | "psionic-qwen4-serve"
     | "psionic-nemochonk-serve"
+    | "psionic-glimmer-serve"
     | "psionic-inkling-serve"
     | "psionic-decision-serve";
   readonly cloudEquivalentModelId: string;
@@ -203,9 +207,43 @@ export const MISTRAL_5_NANO_MODEL_PACK: LocalModelPack = {
   },
 };
 
+export const MUSE_GLIMMER_1_5_MODEL_PACK: LocalModelPack = {
+  id: "muse-glimmer-1.5",
+  displayName: "Muse Glimmer 1.5 — 30B + DFlash2",
+  shortName: "Muse Glimmer 1.5",
+  tagline: "Meta 30B Dense Hybrid SWA/Global QAD INT4 + DFlash2 B=16 speculative drafter ($0.00)",
+  defaultRecommended: false,
+  engineBinary: "psionic-glimmer-serve",
+  cloudEquivalentModelId: "local/muse-glimmer-1.5",
+  requiredCompanionIds: [MUSE_GLIMMER_1_5_DFLASH2_COMPANION.id],
+  defaultCompanionIds: [],
+  optionalCompanionIds: [MUSE_GLIMMER_1_5_MMPROJ_COMPANION.id],
+  selectBaseVariant: (hw) => {
+    const totalBytes =
+      MUSE_GLIMMER_1_5_Q4K_VARIANT.expectedBytes +
+      MUSE_GLIMMER_1_5_DFLASH2_COMPANION.expectedBytes;
+    const diskOk =
+      hw.freeDiskBytes <= 0 ||
+      hw.freeDiskBytes >= totalBytes + FIRST_RUN_DISK_HEADROOM_BYTES;
+    if (!diskOk) return null;
+    if (hw.platform === "darwin" && hw.arch === "arm64") {
+      return hw.systemRamGB >= MUSE_GLIMMER_1_5_Q4K_VARIANT.minRamGB
+        ? MUSE_GLIMMER_1_5_Q4K_VARIANT
+        : null;
+    }
+    if (hw.platform === "linux") {
+      return hw.gpuVramTotalGB >= MUSE_GLIMMER_1_5_Q4K_VARIANT.minVramGB
+        ? MUSE_GLIMMER_1_5_Q4K_VARIANT
+        : null;
+    }
+    return null;
+  },
+};
+
 export const LOCAL_MODEL_PACKS: readonly LocalModelPack[] = [
   PQ4A_MODEL_PACK,
   MISTRAL_5_NANO_MODEL_PACK,
+  MUSE_GLIMMER_1_5_MODEL_PACK,
   NEMOTRON_DECISION_8B_MODEL_PACK,
   INKLING_2_MINI_MODEL_PACK,
 ];
@@ -223,6 +261,16 @@ export function getLocalModelPack(id: string): LocalModelPack | undefined {
     lower === "nemochonk-nano"
   ) {
     return MISTRAL_5_NANO_MODEL_PACK;
+  }
+  if (
+    lower === "local/muse-glimmer-1.5" ||
+    lower === "muse-glimmer-1.5" ||
+    lower === "muse-glimmer" ||
+    lower === "glimmer-1.5" ||
+    lower === "glimmer" ||
+    lower === "local/glimmer"
+  ) {
+    return MUSE_GLIMMER_1_5_MODEL_PACK;
   }
   if (
     lower === "local/nemotron-3.5-decision-8b" ||

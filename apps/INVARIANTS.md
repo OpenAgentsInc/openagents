@@ -1,6 +1,6 @@
 # Invariants — apps/INVARIANTS.md
 
-> Scope: Psionic Code, Desktop, Web & sandbox worker (10 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Psionic Code, Desktop, Web & sandbox worker (11 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
 ## Session-history readers treat foreign conversations as bounded inert data
 
@@ -74,3 +74,10 @@ Checks: `pnpm --dir packages/shared exec vitest run tests/trace-broker.test.ts`,
 - **Dual-profile zero-cloud-leakage `WorkspaceCorpusManager` (`apps/psionic-code/src/chat/workspaceCorpusManager.ts`).** Bounded (`<= 64 KiB` / `<= 32k` tokens), SHA-256-deduplicated `read`/`grep`/`edit`/`write` excerpts and `git diff` hunks sync to `POST /v1/corpus/add` under session/worktree-scoped `psicode-<worktreeHash>-<sessionIdSlice>` IDs, remove cleanly via `POST /v1/corpus/remove` on `/clear`, worktree switch, and shutdown, back off exponentially on `409 corpus_load_in_progress`, and enforce `assertLocalPsionicEndpointUrl`, `isForbiddenCloudEndpointUrl`, and `isStrictLoopbackUrl` (never falling back to `/v1/workspace-context` on `404` for non-loopback URLs) across both `local-psionic` (v0.2) and `cloud` (v0.3) profiles.
 
 Checks: `pnpm --dir apps/psionic-code exec vitest run --config vitest.local.config.ts tests/strict-tools-and-corpus.test.ts`, `pnpm --dir apps/psionic-code exec vitest run --config vitest.cloud.config.ts tests/strict-tools-and-corpus.test.ts`, `pnpm --dir apps/psionic-code verify:purity`, and `pnpm --dir apps/psionic-code verify:cloud`.
+
+## Local Meta Muse Glimmer 1.5 (`local/muse-glimmer-1.5`) enforces 3-way single-slot Metal handoff, `#1` PQ4A default ordering, and constant-effort ATEM prefix caching (`#14847`)
+
+- **3-port single-slot Metal/GPU handoff (`#14688`, `#14847`).** `ensureLocalPsionicServer` and `loadManagedLocalModel` stop any healthy sibling server across `[8093, 8095, 8096].filter(p => p !== spec.port)` before booting `local/pq4a` (`:8093`), `local/mistral-5-nano` (`:8095`), or `local/muse-glimmer-1.5` (`:8096`), and `resolveChatSelection` keeps `local/pq4a` ordered `#1` by default regardless of which sibling sidecar is warm.
+- **Constant ATEM `reasoning_effort` across multi-round tool turns.** Because Muse Glimmer 1.5's ATEM `chat_template.jinja` renders `Reasoning strength: <N>.` inside `<|start|>system`, `turnLoop.ts` and `turnToolExecutor.ts` hold `effectiveEffort` constant across rounds (`auto -> "medium"`, `off -> "low"`) and replay `reasoning_content` verbatim so the target KV + SWA ring + DFlash-2 `B=16` prefix cache remains 100% intact across tool rounds.
+
+Checks: `pnpm --dir apps/psionic-code exec vitest run --config vitest.local.config.ts tests/muse-glimmer-15.test.ts` and `pnpm --dir apps/psionic-code exec vitest run --config vitest.cloud.config.ts tests/muse-glimmer-15.test.ts`.

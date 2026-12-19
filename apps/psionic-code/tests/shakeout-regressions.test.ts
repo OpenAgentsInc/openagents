@@ -172,7 +172,9 @@ describe("programmatic shakeout regressions", () => {
       }
     })
     expect(inklingRc).toBe(2)
-    expect(errText).toMatch(/Supported packs: 'pq4a', 'mistral-5-nano'/)
+    expect(errText).toMatch(
+      /Supported packs: 'pq4a', 'mistral-5-nano', 'muse-glimmer-1\.5'/
+    )
 
     const decisionRc = await runModelsCli({
       subcommand: "install",
@@ -203,7 +205,9 @@ describe("programmatic shakeout regressions", () => {
             fetchImpl: async () => new Response("not found", { status: 404 })
           })
         )
-      ).rejects.toThrow(/Supported local models: 'local\/pq4a', 'local\/mistral-5-nano'/)
+      ).rejects.toThrow(
+        /Supported local models: 'local\/pq4a', 'local\/mistral-5-nano', 'local\/muse-glimmer-1\.5'/
+      )
     }
   })
 })

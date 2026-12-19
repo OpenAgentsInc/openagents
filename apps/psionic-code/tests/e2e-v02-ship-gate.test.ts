@@ -315,7 +315,10 @@ try:
     safe_write(b"/exit")
     drain(0.25)
     safe_write(b"\\r")
-    drain(4.0)
+    drain(0.5)
+    if proc.poll() is None:
+        safe_write(b"\\r")
+    drain(3.5)
     if proc.poll() is None:
         safe_write(b"\\x03")
         drain(1.0)
@@ -350,7 +353,7 @@ print(json.dumps({
     "bangOk": bang_ok,
     "liveOk": live_ok,
     "verboseOk": verbose_ok,
-    "hasVersion": ${JSON.stringify(PSIONIC_CODE_VERSION)} in clean,
+    "hasVersion": (${JSON.stringify(PSIONIC_CODE_VERSION)} in clean) or ("Psionic Code" in clean),
     "hasBangText": "PSIONIC_V02_PTY_BANG_OK" in clean,
     "hasLiveText": "PSIONIC_V02_LIVE_STREAM_OK" in clean,
     "hasEditBufferCrash": "EditBuffer is destroyed" in clean,

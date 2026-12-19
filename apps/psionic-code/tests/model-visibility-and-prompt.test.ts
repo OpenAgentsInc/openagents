@@ -38,6 +38,15 @@ const SAMPLE_MODELS: ReadonlyArray<AvailableModelOption> = [
     aliases: ["mistral-5-nano"]
   },
   {
+    id: "local/muse-glimmer-1.5",
+    label: "Muse Glimmer 1.5",
+    provider: "psionic-glimmer",
+    protocol: "openai",
+    baseUrl: "http://127.0.0.1:8096/v1",
+    status: "local-installed",
+    aliases: ["muse-glimmer-1.5", "glimmer"]
+  },
+  {
     id: OPENAGENTS_HELIUM_MODEL_ID,
     label: "Gemini Helium",
     provider: "openagents",
@@ -76,14 +85,19 @@ const SAMPLE_MODELS: ReadonlyArray<AvailableModelOption> = [
 ]
 
 describe("Model visibility gating (chris@openagents.com vs general users) & harness issue prompt", () => {
-  it("hides all models except local/pq4a, local/mistral-5-nano, and google/gemini-helium for non-admin users", () => {
+  it("hides all models except local/pq4a, local/mistral-5-nano, local/muse-glimmer-1.5, and google/gemini-helium for non-admin users", () => {
     expect(isOpenAgentsFullCatalogAdmin(undefined)).toBe(false)
     expect(isOpenAgentsFullCatalogAdmin({ email: "alice@example.com" })).toBe(false)
     expect(isOpenAgentsFullCatalogAdmin({ email: "chris@openagents.com" })).toBe(true)
     expect(isOpenAgentsFullCatalogAdmin({ email: "CHRIS@OPENAGENTS.COM" })).toBe(true)
 
     const anonVisible = filterModelsForUserVisibility(SAMPLE_MODELS, undefined).map((m) => m.id)
-    expect(anonVisible).toEqual(["local/pq4a", "local/mistral-5-nano", "google/gemini-helium"])
+    expect(anonVisible).toEqual([
+      "local/pq4a",
+      "local/mistral-5-nano",
+      "local/muse-glimmer-1.5",
+      "google/gemini-helium"
+    ])
 
     const regularAuth = {
       origin: "https://openagents.com",
@@ -95,7 +109,12 @@ describe("Model visibility gating (chris@openagents.com vs general users) & harn
       savedAtMs: Date.now()
     }
     const regularCatalog = ensureCloudPrimaryModelsInCatalog(SAMPLE_MODELS, regularAuth).map((m) => m.id)
-    expect(regularCatalog).toEqual(["local/pq4a", "local/mistral-5-nano", "google/gemini-helium"])
+    expect(regularCatalog).toEqual([
+      "local/pq4a",
+      "local/mistral-5-nano",
+      "local/muse-glimmer-1.5",
+      "google/gemini-helium"
+    ])
 
     const adminAuth = {
       ...regularAuth,

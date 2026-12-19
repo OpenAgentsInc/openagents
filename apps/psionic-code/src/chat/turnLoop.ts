@@ -51,6 +51,7 @@ import {
   ChatTurnEvent,
   getCachedEndpointServerInfo,
   isInterruptedStreamError,
+  isLocalPsionicGlimmerEndpoint,
   isLocalPsionicMetalEndpoint,
   isLocalPsionicNemochonkEndpoint,
   isLocalPsionicQwen4Endpoint,
@@ -679,6 +680,7 @@ export function runMultiStepTurn(
       )
       const isLocalQwen4 = isLocalPsionicQwen4Endpoint(activeTurnEndpoint)
       const isLocalNemochonk = isLocalPsionicNemochonkEndpoint(activeTurnEndpoint)
+      const isLocalGlimmer = isLocalPsionicGlimmerEndpoint(activeTurnEndpoint)
       const isContainerBound = host.getContainerBinding() !== null
       const baseReasoningEffort = host.getReasoningEffort()
       const roundElapsedFraction =
@@ -691,7 +693,15 @@ export function runMultiStepTurn(
           baseReasoningEffort === "auto"
           ? "low"
           : baseReasoningEffort
-        : baseReasoningEffort === "off"
+        : isLocalGlimmer
+          ? // Muse Glimmer 1.5 ATEM places `Reasoning strength: N.` inside `<|start|>system`; keep
+            // effort constant across rounds so the KV + SWA ring + DFlash-2 prefix cache stays 100% hot!
+            baseReasoningEffort === "auto"
+            ? "medium"
+            : baseReasoningEffort === "off"
+              ? "low"
+              : baseReasoningEffort
+          : baseReasoningEffort === "off"
           ? "off"
           : retryEffortOverride
             ? retryEffortOverride

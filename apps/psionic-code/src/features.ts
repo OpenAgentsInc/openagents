@@ -103,6 +103,25 @@ export function isExperimentalMistral5NanoEnabled(
   return true
 }
 
+/**
+ * Feature gate for Meta Muse Glimmer 1.5 (`local/muse-glimmer-1.5`).
+ * Enabled by default (`true`) across `/model`, `/models`, `psionic-code models`,
+ * and first-run onboarding; can be explicitly opted out via
+ * `PSIONIC_EXPERIMENTAL_MUSE_GLIMMER=0` or `PSIONIC_FEATURE_MUSE_GLIMMER=0`.
+ */
+export function isExperimentalMuseGlimmerEnabled(
+  env: Readonly<Record<string, string | undefined>> = process.env
+): boolean {
+  const raw = (
+    env["PSIONIC_EXPERIMENTAL_MUSE_GLIMMER"] ??
+    env["PSIONIC_FEATURE_MUSE_GLIMMER"]
+  )
+    ?.trim()
+    .toLowerCase()
+  if (raw === "0" || raw === "false" || raw === "no") return false
+  return true
+}
+
 export function isDelegatesFeatureEnabled(): boolean {
   return typeof __PSIONIC_FEATURE_DELEGATES__ !== "undefined" && __PSIONIC_FEATURE_DELEGATES__ === true
 }
