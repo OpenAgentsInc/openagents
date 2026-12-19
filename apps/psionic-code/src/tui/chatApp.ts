@@ -684,6 +684,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     else if (overlayPickers.getResumePickerState()) overlayPickers.refreshResumePicker()
     else if (overlayPickers.getActivePickerState() || transcriptSearch.isActive()) overlayPickers.refreshInteractiveOverlay()
     transcript.syncScrollOverlays()
+    transcript.refreshThinkingHeaders(width)
     chrome.refreshAgentPanel()
     refreshPromptQueueBar()
     chrome.updateChrome()

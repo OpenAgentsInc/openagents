@@ -744,4 +744,110 @@ describe("Wave 1F — Markdown OSC 8 Links, Narrow Table Fallback, XML Strip & T
     })
     expect(out).toContain("THINKING_CLICK_TOGGLE_OK")
   })
+
+  it("renders inline thinking headlines on the collapsible header line during streaming, finalize, click toggle, and resize (Bun/OpenTUI)", () => {
+    const pkgDir = path.resolve(import.meta.dirname, "..")
+    const headerScript = `
+      import { createTestRenderer } from "@opentui/core/testing"
+      import {
+        PSIONIC_DARK_THEME,
+        THINKING_CHEVRON_CLOSED,
+        THINKING_CHEVRON_OPEN,
+        createPsionicThinkingBlock,
+        createPsionicThinkingSyntaxStyle
+      } from "./src/index.ts"
+
+      const setup = await createTestRenderer({ width: 140, height: 24 })
+      try {
+        const { renderer, mockMouse } = setup
+        const thinkingSyntax = createPsionicThinkingSyntaxStyle(renderer.nativeScene, PSIONIC_DARK_THEME)
+        const block = createPsionicThinkingBlock(renderer, thinkingSyntax, PSIONIC_DARK_THEME, {
+          idPrefix: "think-headers",
+          initialOpen: false,
+          streaming: true,
+          elapsedMs: 12_000,
+          liveTimerIntervalMs: 0,
+          animationFrameMs: 0
+        })
+        renderer.root.add(block.box)
+        await setup.renderOnce()
+
+        // Stream thinking markdown containing Gemini-style bold section headlines
+        const trace = [
+          "**Analyzing Investigation Threads**",
+          "",
+          "Mapped out the investigations folder.",
+          "",
+          "**Scrutinizing Script Oracle**",
+          "",
+          "Reviewed the 250-line spec.",
+          "",
+          "**Exploring Protocol Discrepancies**",
+          "",
+          "Cross-referenced antigravity-acp."
+        ].join("\\n")
+        block.setContent(trace)
+        await setup.renderOnce()
+
+        const collapsedFrame = setup.captureCharFrame()
+        const expectedInline = "· Thinking… 12s: Analyzing Investigation Threads, Scrutinizing Script Oracle, Exploring Protocol Discrepancies " + THINKING_CHEVRON_CLOSED
+        if (!collapsedFrame.includes(expectedInline)) {
+          throw new Error("Expected inline thinking headers on collapsed single line:\\n" + collapsedFrame)
+        }
+        if (collapsedFrame.includes("Mapped out the investigations folder.")) {
+          throw new Error("Collapsed thinking body must remain hidden")
+        }
+
+        // Click header to expand: headlines remain on the header line with open chevron + body becomes visible
+        await mockMouse.click(block.header.x + 2, block.header.y)
+        await setup.renderOnce()
+        const expandedFrame = setup.captureCharFrame()
+        if (!block.isOpen() || !expandedFrame.includes(THINKING_CHEVRON_OPEN) || !expandedFrame.includes("Mapped out the investigations folder.")) {
+          throw new Error("Clicking header with inline headlines must expand thinking body:\\n" + expandedFrame)
+        }
+
+        // Finalize keeps headlines inline after Thought duration
+        block.finalize(12_000)
+        await setup.renderOnce()
+        const finalizedFrame = setup.captureCharFrame()
+        if (!finalizedFrame.includes("· Thought for 12s: Analyzing Investigation Threads, Scrutinizing Script Oracle, Exploring Protocol Discrepancies " + THINKING_CHEVRON_OPEN)) {
+          throw new Error("Expected inline thinking headers after finalize:\\n" + finalizedFrame)
+        }
+
+        // Narrow resize truncates inline headers with ellipsis while keeping chevron visible
+        const textOf = (node) =>
+          typeof node.content === "string"
+            ? node.content
+            : (node.content?.chunks ?? []).map((c) => c.text).join("")
+        block.refreshHeader(64)
+        await setup.renderOnce()
+        const headerText = textOf(block.header)
+        if (headerText.length > 64 || !headerText.endsWith("… " + THINKING_CHEVRON_OPEN)) {
+          throw new Error("Expected width-constrained header with trailing chevron, got: " + headerText)
+        }
+        const resizedFrame = setup.captureCharFrame()
+        if (!resizedFrame.includes(headerText)) {
+          throw new Error("Expected resized frame to contain truncated header:\\n" + resizedFrame)
+        }
+
+        // Click again collapses back cleanly
+        await mockMouse.click(block.header.x + 2, block.header.y)
+        await setup.renderOnce()
+        if (block.isOpen() || setup.captureCharFrame().includes("Mapped out the investigations folder.")) {
+          throw new Error("Second click on header must collapse thinking body")
+        }
+
+        block.dispose()
+        console.log("THINKING_INLINE_HEADERS_OK")
+      } finally {
+        setup.renderer.destroy()
+      }
+    `
+    const out = execFileSync("bun", ["-e", headerScript], {
+      cwd: pkgDir,
+      encoding: "utf8",
+      timeout: 20_000
+    })
+    expect(out).toContain("THINKING_INLINE_HEADERS_OK")
+  })
 })

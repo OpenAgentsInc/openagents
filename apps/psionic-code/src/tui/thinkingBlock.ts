@@ -38,6 +38,12 @@ const STRAY_THINKING_PREFIX_RE = /^\s*(?:t?urn:\s*)?<{1,2}(?:think|thinking|thou
 const STRAY_THINKING_PROTOCOL_TAG_RE =
   /<{1,2}\/?(?:think|thinking|thought|antml:thinking|tool_call|function|parameter)\b[^>]*>|<function=[^\s>]+/gi
 
+const MAX_THINKING_HEADER_LENGTH = 80
+const FENCE_RE = /^\s{0,3}(`{3,}|~{3,})/
+const ATX_HEADING_RE = /^#{1,6}\s+(.+?)\s*#*$/
+const STANDALONE_BOLD_ASTERISK_RE = /^\*\*(.+?)\*\*\s*:?$/
+const STANDALONE_BOLD_UNDERSCORE_RE = /^__(.+?)__\s*:?$/
+
 export function sanitizeThinkingDisplayContent(text: string): string {
   let out = text
   if (STRAY_THINKING_PREFIX_RE.test(out)) {
@@ -46,6 +52,94 @@ export function sanitizeThinkingDisplayContent(text: string): string {
   if (!STRAY_THINKING_PROTOCOL_TAG_RE.test(out)) return out
   STRAY_THINKING_PROTOCOL_TAG_RE.lastIndex = 0
   return out.replace(STRAY_THINKING_PROTOCOL_TAG_RE, "").replace(/\n{3,}/g, "\n\n")
+}
+
+function cleanThinkingHeaderText(raw: string): string {
+  return raw
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/__(.+?)__/g, "$1")
+    .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s),.:;!?]|$)/g, "$1$2")
+    .replace(/(^|[\s(])_([^_\n]+)_(?=[\s),.:;!?]|$)/g, "$1$2")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[:.]+$/, "")
+    .trim()
+}
+
+/**
+ * Extracts standalone section headlines from a thinking trace (e.g. Gemini's
+ * `**Analyzing Investigation Threads**` headers or Markdown `#` headings),
+ * ignoring inline bold text in prose and lines inside fenced code blocks.
+ */
+export function extractThinkingHeaders(markdown: string): ReadonlyArray<string> {
+  const sanitized = sanitizeThinkingDisplayContent(markdown)
+  if (sanitized.trim().length === 0) return []
+
+  const headers: Array<string> = []
+  let activeFenceChar: string | undefined
+  let activeFenceLen = 0
+
+  for (const rawLine of sanitized.split(/\r?\n/)) {
+    const fenceMatch = rawLine.match(FENCE_RE)
+    if (fenceMatch) {
+      const marker = fenceMatch[1]!
+      const char = marker[0]!
+      if (activeFenceChar === undefined) {
+        activeFenceChar = char
+        activeFenceLen = marker.length
+      } else if (char === activeFenceChar && marker.length >= activeFenceLen && rawLine.trim() === marker) {
+        activeFenceChar = undefined
+        activeFenceLen = 0
+      }
+      continue
+    }
+    if (activeFenceChar !== undefined) continue
+
+    const trimmed = rawLine.trim()
+    if (trimmed.length === 0) continue
+
+    let candidate: string | undefined
+    let isAtxHeading = false
+
+    const atxMatch = trimmed.match(ATX_HEADING_RE)
+    if (atxMatch?.[1]) {
+      candidate = atxMatch[1]
+      isAtxHeading = true
+    } else {
+      const boldAsterisk = trimmed.match(STANDALONE_BOLD_ASTERISK_RE)
+      if (boldAsterisk?.[1] && !boldAsterisk[1].includes("**")) {
+        candidate = boldAsterisk[1]
+      } else {
+        const boldUnderscore = trimmed.match(STANDALONE_BOLD_UNDERSCORE_RE)
+        if (boldUnderscore?.[1] && !boldUnderscore[1].includes("__")) {
+          candidate = boldUnderscore[1]
+        }
+      }
+    }
+
+    if (!candidate) continue
+
+    const cleaned = cleanThinkingHeaderText(candidate)
+    if (cleaned.length < 2 || !/[a-zA-Z0-9]/.test(cleaned)) continue
+    if (cleaned.length > MAX_THINKING_HEADER_LENGTH) continue
+    if (!isAtxHeading && /[.!?]\s+\S/.test(cleaned)) continue
+
+    const prev = headers[headers.length - 1]
+    if (prev !== undefined && prev.toLowerCase() === cleaned.toLowerCase()) continue
+    headers.push(cleaned)
+  }
+
+  return headers
+}
+
+function headersEqual(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
 }
 
 /**
@@ -136,6 +230,8 @@ export function formatThinkingHeaderLabel(options: {
   readonly elapsedMs?: number | undefined
   readonly reasoningTokens?: number | undefined
   readonly redacted?: boolean | undefined
+  readonly headers?: ReadonlyArray<string> | undefined
+  readonly maxWidth?: number | undefined
 }): string {
   const hasElapsed =
     options.elapsedMs !== undefined && Number.isFinite(options.elapsedMs) && options.elapsedMs > 0
@@ -160,14 +256,58 @@ export function formatThinkingHeaderLabel(options: {
   }
 
   const chevron = options.open ? THINKING_CHEVRON_OPEN : THINKING_CHEVRON_CLOSED
+  const cleanHeaders = (options.headers ?? [])
+    .map((header) => header.trim())
+    .filter((header) => header.length > 0)
+
+  let prefix: string
   if (!options.finalized) {
     const elapsedPart = hasElapsed ? ` ${formatDurationHuman(options.elapsedMs!)}` : ""
-    return `${PSIONIC_GLYPHS.thinking} Thinking…${elapsedPart}${tokenPart} ${chevron}`
+    prefix =
+      cleanHeaders.length > 0 && !hasElapsed && !hasTokens
+        ? `${PSIONIC_GLYPHS.thinking} Thinking`
+        : `${PSIONIC_GLYPHS.thinking} Thinking…${elapsedPart}${tokenPart}`
+  } else if (hasElapsed) {
+    prefix = `${PSIONIC_GLYPHS.thinking} Thought for ${formatDurationHuman(options.elapsedMs!)}${tokenPart}`
+  } else {
+    prefix = `${PSIONIC_GLYPHS.thinking} Thought${tokenPart}`
   }
-  if (hasElapsed) {
-    return `${PSIONIC_GLYPHS.thinking} Thought for ${formatDurationHuman(options.elapsedMs!)}${tokenPart} ${chevron}`
+
+  const suffix = ` ${chevron}`
+  if (cleanHeaders.length === 0) {
+    return `${prefix}${suffix}`
   }
-  return `${PSIONIC_GLYPHS.thinking} Thought${tokenPart} ${chevron}`
+
+  const joined = cleanHeaders.join(", ")
+  const full = `${prefix}: ${joined}${suffix}`
+  const maxWidth =
+    options.maxWidth !== undefined && Number.isFinite(options.maxWidth) && options.maxWidth > 0
+      ? Math.floor(options.maxWidth)
+      : undefined
+  if (maxWidth === undefined || full.length <= maxWidth) {
+    return full
+  }
+
+  const availableForSummary = maxWidth - prefix.length - 2 - suffix.length
+  if (availableForSummary < 4) {
+    return `${prefix}${suffix}`
+  }
+
+  const sliceBudget = availableForSummary - 1
+  const rawSlice = joined.slice(0, sliceBudget)
+  const nextChar = joined[sliceBudget]
+  let trimmed = rawSlice
+  if (nextChar !== undefined && !/[\s,]/.test(nextChar)) {
+    const lastSpace = rawSlice.lastIndexOf(" ")
+    if (lastSpace >= Math.floor(sliceBudget * 0.6)) {
+      trimmed = rawSlice.slice(0, lastSpace)
+    }
+  }
+  const clipped = trimmed.replace(/[\s,;:-]+$/, "")
+  if (clipped.length === 0) {
+    return `${prefix}${suffix}`
+  }
+  return `${prefix}: ${clipped}…${suffix}`
 }
 
 export interface ThinkingBlockOptions {
@@ -202,6 +342,8 @@ export interface ThinkingBlockHandle {
   readonly isRedacted: () => boolean
   readonly getElapsedMs: () => number | undefined
   readonly getReasoningTokens: () => number | undefined
+  readonly getHeaders: () => ReadonlyArray<string>
+  readonly refreshHeader: (maxWidth?: number) => void
   readonly setContent: (markdown: string, reasoningTokens?: number) => void
   readonly setReasoningTokens: (tokens: number | undefined) => void
   readonly setFocused: (focused: boolean) => void
@@ -236,6 +378,7 @@ export function createPsionicThinkingBlock(
   let disposed = false
   let focused = true
   let currentContent = redacted ? "" : sanitizeThinkingDisplayContent(options.content ?? "")
+  let currentHeaders: ReadonlyArray<string> = redacted ? [] : extractThinkingHeaders(currentContent)
   const startedAt = options.startedAt ?? clock()
 
   let animTimer: ReturnType<typeof setTimeout> | undefined
@@ -269,6 +412,11 @@ export function createPsionicThinkingBlock(
     paddingRight: 1
   })
 
+  const initialMaxWidth =
+    typeof renderer.width === "number" && renderer.width > 0
+      ? Math.max(20, Math.floor(renderer.width) - 4)
+      : undefined
+
   const header = new TextRenderable(renderer, {
     ...(options.idPrefix ? { id: `${options.idPrefix}-header` } : {}),
     content: formatThinkingHeaderLabel({
@@ -276,12 +424,15 @@ export function createPsionicThinkingBlock(
       open,
       elapsedMs,
       reasoningTokens,
-      redacted
+      redacted,
+      headers: currentHeaders,
+      maxWidth: initialMaxWidth
     }),
     fg: theme.text.muted,
     attributes: TextAttributes.ITALIC,
     width: "100%",
-    height: 1
+    height: 1,
+    truncate: true
   })
 
   const bodyWrap = new BoxRenderable(renderer, {
@@ -316,14 +467,32 @@ export function createPsionicThinkingBlock(
     return false
   }
 
-  const syncHeader = (): void => {
+  const resolveHeaderMaxWidth = (overrideWidth?: number): number | undefined => {
+    if (overrideWidth !== undefined && Number.isFinite(overrideWidth) && overrideWidth > 0) {
+      return Math.max(20, Math.floor(overrideWidth))
+    }
+    const rendererCols =
+      typeof renderer.width === "number" && renderer.width > 0 ? Math.floor(renderer.width) : 0
+    const measuredHeader =
+      typeof header.width === "number" && header.width > 0 ? Math.floor(header.width) : 0
+    if (measuredHeader > 0 && rendererCols > 0) {
+      return Math.max(20, Math.min(measuredHeader, rendererCols - 4))
+    }
+    if (measuredHeader > 0) return Math.max(20, measuredHeader)
+    if (rendererCols > 0) return Math.max(20, rendererCols - 4)
+    return undefined
+  }
+
+  const syncHeader = (overrideWidth?: number): void => {
     if (!ensureAlive()) return
     header.content = formatThinkingHeaderLabel({
       finalized,
       open,
       elapsedMs,
       reasoningTokens,
-      redacted
+      redacted,
+      headers: currentHeaders,
+      maxWidth: resolveHeaderMaxWidth(overrideWidth)
     })
   }
 
@@ -481,12 +650,21 @@ export function createPsionicThinkingBlock(
     const cleanMarkdown = sanitizeThinkingDisplayContent(nextMarkdown)
     currentContent = cleanMarkdown
     markdown.content = cleanMarkdown
+    const nextHeaders = extractThinkingHeaders(cleanMarkdown)
+    const headersChanged = !headersEqual(currentHeaders, nextHeaders)
+    if (headersChanged) {
+      currentHeaders = nextHeaders
+    }
+    let shouldSyncHeader = headersChanged
     if (nextTokens !== undefined) {
       explicitTokens = true
       reasoningTokens = nextTokens
-      syncHeader()
+      shouldSyncHeader = true
     } else if (!explicitTokens && autoEstimateTokens) {
       reasoningTokens = estimateReasoningTokens(cleanMarkdown)
+      shouldSyncHeader = true
+    }
+    if (shouldSyncHeader) {
       syncHeader()
     }
   }
@@ -513,6 +691,7 @@ export function createPsionicThinkingBlock(
         currentContent = sanitizeThinkingDisplayContent(currentContent).trim()
         markdown.content = currentContent
       }
+      currentHeaders = extractThinkingHeaders(currentContent)
     }
     if (nextReasoningTokens !== undefined) {
       explicitTokens = true
@@ -540,6 +719,10 @@ export function createPsionicThinkingBlock(
     isRedacted: () => redacted,
     getElapsedMs: () => elapsedMs,
     getReasoningTokens: () => reasoningTokens,
+    getHeaders: () => currentHeaders,
+    refreshHeader: (maxWidth?: number) => {
+      syncHeader(maxWidth)
+    },
     setContent,
     setReasoningTokens,
     setFocused,

@@ -12,6 +12,7 @@ import {
   createPsionicMarkdownNodeRenderer,
   createPsionicTableOptions,
   estimateThinkingBodyLines,
+  extractThinkingHeaders,
   formatThinkingHeaderLabel,
   isClosedCodeFence,
   normalizeCodeLanguage,
@@ -90,6 +91,99 @@ describe("Psionic Code Markdown helpers", () => {
     expect(formatThinkingHeaderLabel({ finalized: true, open: false })).toBe(
       `· Thought ${THINKING_CHEVRON_CLOSED}`
     )
+  })
+
+  it("extracts standalone thinking headlines and formats them inline after Thinking/Thought on one line", () => {
+    const sample = [
+      "**Analyzing Investigation Threads**",
+      "",
+      "I've mapped out the `investigations/` folder including **42-gemini-4-thinking-ui**.",
+      "",
+      "**Scrutinizing `Script Oracle`:**",
+      "```python",
+      "# Python comment inside code fence should be ignored",
+      "**Not a header inside code**",
+      "```",
+      "",
+      "## Exploring Protocol Discrepancies",
+      "Checked **inline** bold and **Note:** prefix should not become headers.",
+      "- **List bold item**",
+      "",
+      "**Synthesizing Antt and Ref-Twin Kernels**",
+      "**Synthesizing Antt and Ref-Twin Kernels**",
+      "",
+      "**Unclosed streaming bold header"
+    ].join("\n")
+
+    const headers = extractThinkingHeaders(sample)
+    expect(headers).toEqual([
+      "Analyzing Investigation Threads",
+      "Scrutinizing Script Oracle",
+      "Exploring Protocol Discrepancies",
+      "Synthesizing Antt and Ref-Twin Kernels"
+    ])
+
+    expect(
+      formatThinkingHeaderLabel({
+        finalized: false,
+        open: false,
+        headers: ["Analyzing Investigation Threads", "Scrutinizing Script Oracle"]
+      })
+    ).toBe(`· Thinking: Analyzing Investigation Threads, Scrutinizing Script Oracle ${THINKING_CHEVRON_CLOSED}`)
+
+    expect(
+      formatThinkingHeaderLabel({
+        finalized: false,
+        open: true,
+        elapsedMs: 12_000,
+        headers: ["Analyzing Investigation Threads", "Scrutinizing Script Oracle"]
+      })
+    ).toBe(`· Thinking… 12s: Analyzing Investigation Threads, Scrutinizing Script Oracle ${THINKING_CHEVRON_OPEN}`)
+
+    expect(
+      formatThinkingHeaderLabel({
+        finalized: true,
+        open: false,
+        elapsedMs: 1_900,
+        headers
+      })
+    ).toBe(
+      `· Thought for 1.9s: Analyzing Investigation Threads, Scrutinizing Script Oracle, Exploring Protocol Discrepancies, Synthesizing Antt and Ref-Twin Kernels ${THINKING_CHEVRON_CLOSED}`
+    )
+
+    // Width-aware truncation keeps the collapse chevron visible on the same line
+    const narrow = formatThinkingHeaderLabel({
+      finalized: true,
+      open: false,
+      elapsedMs: 12_000,
+      headers,
+      maxWidth: 72
+    })
+    expect(narrow.length).toBeLessThanOrEqual(72)
+    expect(narrow.startsWith("· Thought for 12s: Analyzing Investigation Threads")).toBe(true)
+    expect(narrow.endsWith(`… ${THINKING_CHEVRON_CLOSED}`)).toBe(true)
+
+    // Tiny width falls back cleanly to the base label without dropping the chevron
+    expect(
+      formatThinkingHeaderLabel({
+        finalized: true,
+        open: false,
+        elapsedMs: 12_000,
+        headers,
+        maxWidth: 22
+      })
+    ).toBe(`· Thought for 12s ${THINKING_CHEVRON_CLOSED}`)
+
+    // Redacted thinking blocks never expose headers
+    expect(
+      formatThinkingHeaderLabel({
+        finalized: true,
+        open: false,
+        elapsedMs: 2_400,
+        redacted: true,
+        headers
+      })
+    ).toBe("· Thought (redacted · 2.4s)")
   })
 
   it("strips partial trailing closing fences while streaming without touching real code lines", () => {

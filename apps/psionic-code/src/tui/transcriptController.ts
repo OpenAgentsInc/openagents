@@ -794,6 +794,7 @@ export interface TranscriptController {
   readonly setTerminalFocused: (focused: boolean) => void
   readonly buildToolRenderContext: () => ToolRenderContext
   readonly syncScrollOverlays: () => void
+  readonly refreshThinkingHeaders: (width?: number) => void
   readonly jumpTranscriptToBottom: () => void
   readonly checkTranscriptScrollVirtualization: () => void
   readonly appendWelcomeHeader: () => void
@@ -2077,7 +2078,16 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
       }
     },
     setTerminalFocused: (focused) => { terminalFocused = focused; activeFlushScheduler?.setTerminalFocused(focused) },
-    buildToolRenderContext, syncScrollOverlays, jumpTranscriptToBottom, checkTranscriptScrollVirtualization,
+    buildToolRenderContext, syncScrollOverlays,
+    refreshThinkingHeaders: (width?: number) => {
+      pruneDestroyedThinkingBlocks()
+      const maxWidth =
+        width !== undefined && Number.isFinite(width) && width > 0
+          ? Math.max(20, Math.floor(width) - 4)
+          : undefined
+      for (const block of thinkingBlocks) block.refreshHeader(maxWidth)
+    },
+    jumpTranscriptToBottom, checkTranscriptScrollVirtualization,
     appendWelcomeHeader, createNoticeNode, appendNotice, createMarkdownBlockNode, appendMarkdownBlock,
     appendUserMessage, appendDiffBlock, createTBenchProgressCallbacks, buildStaticTurnBox,
     replayRestoredSession, rebuildTranscriptFromSession, clearForNewSession, beginLiveTurn,
