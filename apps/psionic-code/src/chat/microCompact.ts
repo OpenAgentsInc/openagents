@@ -31,8 +31,11 @@ export const DEFAULT_MICROCOMPACT_KEEP_RECENT_ROUNDS = 2
 export const DEFAULT_MICROCOMPACT_MIN_CHARS = 1_200
 export const DEFAULT_SUPERSEDED_READ_MIN_CHARS = 320
 export const DEFAULT_MICROCOMPACT_IDLE_TTL_MS = 5 * 60 * 1_000
+export const DEFAULT_MICROCOMPACT_CACHE_TTL_MS = DEFAULT_MICROCOMPACT_IDLE_TTL_MS
 export const DEFAULT_MICROCOMPACT_PRESSURE_RATIO = 0.55
+export const DEFAULT_WARM_CACHE_HIGH_WATER_RATIO = 0.75
 export const DEFAULT_MICROCOMPACT_MIN_SAVED_TOKENS = 1_000
+export const DEFAULT_WARM_CACHE_MIN_SAVINGS_TOKENS = 4_000
 export const DEFAULT_CACHE_EDIT_CLEAR_AT_LEAST_TOKENS = 4_000
 
 export const DEFAULT_MICROCOMPACT_ELIGIBLE_TOOLS: ReadonlySet<string> = new Set([
@@ -63,6 +66,39 @@ export const DEFAULT_MICROCOMPACT_EXCLUDED_TOOLS: ReadonlySet<string> = new Set(
 
 export type MicroCompactMode = "sticky_only" | "idle_ttl" | "pressure" | "force"
 
+export interface FileStateCacheDisarmTarget {
+  delete(filePath: string): boolean
+  peek?(filePath: string): { readonly lastOp?: "read" | "write" | "edit" | undefined } | undefined
+}
+
+/**
+ * Disarm stale `FileStateCache` read-freshness entries for file paths whose `read` tool
+ * outputs were evicted by `microCompact` (`qwen-code` `#4239` parity).
+ */
+export function disarmEvictedReadCacheEntries(
+  cache: FileStateCacheDisarmTarget,
+  evictedReadPaths: ReadonlyArray<string>,
+  cwd?: string
+): ReadonlyArray<string> {
+  if (evictedReadPaths.length === 0) return []
+  const disarmed: Array<string> = []
+  const seen = new Set<string>()
+  for (const rawPath of evictedReadPaths) {
+    const candidates = [
+      rawPath,
+      ...(cwd && !path.isAbsolute(rawPath) ? [path.resolve(cwd, rawPath)] : [])
+    ]
+    for (const candidate of candidates) {
+      if (!candidate || seen.has(candidate)) continue
+      seen.add(candidate)
+      if (cache.delete(candidate)) {
+        disarmed.push(candidate)
+      }
+    }
+  }
+  return disarmed
+}
+
 export interface MicroCompactOptions {
   /** Compaction mode controlling whether new tool outputs may be aged out this turn. */
   readonly mode?: MicroCompactMode | undefined
@@ -74,18 +110,34 @@ export interface MicroCompactOptions {
   readonly minCharsToCompact?: number | undefined
   /** Minimum estimated token savings required before mutating prefix in `pressure` mode. */
   readonly minSavedTokens?: number | undefined
+  /** Alias for `minSavedTokens` used by warm-cache disarming (`default 4,000` when warm-cache guard is active). */
+  readonly minSavingsTokens?: number | undefined
   /** Optional custom allowlist of tool names eligible for microcompaction. */
   readonly eligibleTools?: ReadonlySet<string> | undefined
   /** Stateful sticky-stub store preserving byte-identical stubs across turns. */
   readonly state?: MicroCompactState | undefined
-  /** Timestamp (`Date.now()`) used when updating state metadata. */
+  /** Timestamp (`Date.now()`) used when updating state metadata and checking prompt-cache TTL. */
   readonly nowMs?: number | undefined
+  /** Timestamp (`ms`) of the previous turn used to protect warm prompt/KV prefix caches. */
+  readonly lastTurnAtMs?: number | undefined
+  /** Prompt/KV cache TTL in ms (default `300,000` = 5 min). */
+  readonly cacheTtlMs?: number | undefined
+  /** Effective model context window tokens; enables `< highWaterRatio` warm-cache prefix disarming when paired with `lastTurnAtMs` or `disarmWarmCache`. */
+  readonly contextWindowTokens?: number | undefined
+  /** Optional observed/estimated current context occupancy tokens (defaults to `beforeTokens`). */
+  readonly currentContextTokens?: number | undefined
+  /** Context occupancy high-water ratio (default `0.75`) above which warm-cache protection yields to batch stubbing. */
+  readonly highWaterRatio?: number | undefined
+  /** Explicitly enable/disable warm-cache prefix disarming & single-pass batching. */
+  readonly disarmWarmCache?: boolean | undefined
+  /** Optional `FileStateCache` automatically disarmed for newly evicted `read` file paths. */
+  readonly fileStateCache?: FileStateCacheDisarmTarget | undefined
   /** Optional workspace root used to canonicalize relative vs absolute file paths for superseded-read detection. */
   readonly cwd?: string | undefined
   /**
    * Immediately elide earlier `read` outputs superseded later in the conversation/turn by an
    * `edit`/`write` or an overlapping `read` on the same file, even in `sticky_only` mode before
-   * the 55% pressure threshold (default `true`).
+   * the 55% pressure threshold (default `true`, unless `disarmWarmCache` holds a warm prefix below high-water).
    */
   readonly elideSupersededReads?: boolean | undefined
   /** Minimum character length for superseded-read elision (default `320`). */
@@ -109,8 +161,12 @@ export interface MicroCompactResult {
   readonly mode: MicroCompactMode
   /** Whether any NEW tool outputs (not already sticky in `state`) were compacted this call. */
   readonly mutatedPrefix: boolean
+  /** True when warm prompt/KV cache protection suppressed speculative middle-message mutations. */
+  readonly disarmedByWarmCache: boolean
   readonly newlyCompactedIds: ReadonlyArray<string>
   readonly supersededReadIds: ReadonlyArray<string>
+  /** Normalized file paths whose `read` tool outputs were evicted from visible context this pass. */
+  readonly evictedReadPaths: ReadonlyArray<string>
   readonly replayedStickyIds: ReadonlyArray<string>
   readonly keptRecentToolIds: ReadonlyArray<string>
   readonly beforeTokens: number
@@ -122,9 +178,13 @@ export interface MicroCompactTriggerInput {
   readonly currentTokens: number
   readonly contextWindowTokens: number
   readonly lastTurnCompletedAtMs?: number | undefined
+  readonly lastTurnAtMs?: number | undefined
   readonly nowMs?: number | undefined
   readonly idleTtlMs?: number | undefined
+  readonly cacheTtlMs?: number | undefined
   readonly pressureTriggerRatio?: number | undefined
+  readonly highWaterRatio?: number | undefined
+  readonly warmCacheGuard?: boolean | undefined
 }
 
 export interface MicroCompactTriggerDecision {
@@ -142,19 +202,29 @@ export function decideMicroCompactMode(
   input: MicroCompactTriggerInput
 ): MicroCompactTriggerDecision {
   const nowMs = input.nowMs ?? Date.now()
-  const idleTtlMs = Math.max(0, input.idleTtlMs ?? DEFAULT_MICROCOMPACT_IDLE_TTL_MS)
+  const idleTtlMs = Math.max(
+    0,
+    input.cacheTtlMs ?? input.idleTtlMs ?? DEFAULT_MICROCOMPACT_IDLE_TTL_MS
+  )
+  const useWarmCacheDefaults = input.warmCacheGuard === true || input.highWaterRatio !== undefined
   const pressureRatio = Math.min(
     0.95,
-    Math.max(0.1, input.pressureTriggerRatio ?? DEFAULT_MICROCOMPACT_PRESSURE_RATIO)
+    Math.max(
+      0.1,
+      input.highWaterRatio ??
+        input.pressureTriggerRatio ??
+        (useWarmCacheDefaults
+          ? DEFAULT_WARM_CACHE_HIGH_WATER_RATIO
+          : DEFAULT_MICROCOMPACT_PRESSURE_RATIO)
+    )
   )
   const safeWindow = Math.max(1, input.contextWindowTokens)
   const usageRatio = input.currentTokens / safeWindow
-  const idleMs =
-    input.lastTurnCompletedAtMs !== undefined
-      ? Math.max(0, nowMs - input.lastTurnCompletedAtMs)
-      : 0
+  const lastTurnMs = input.lastTurnAtMs ?? input.lastTurnCompletedAtMs
+  const idleMs = lastTurnMs !== undefined ? Math.max(0, nowMs - lastTurnMs) : 0
 
-  if (input.lastTurnCompletedAtMs !== undefined && idleMs >= idleTtlMs) {
+  const ttlExpired = useWarmCacheDefaults ? idleMs > idleTtlMs : idleMs >= idleTtlMs
+  if (lastTurnMs !== undefined && ttlExpired) {
     return {
       mode: "idle_ttl",
       reason: `KV cache idle TTL exceeded (${Math.round(idleMs / 1000)}s >= ${Math.round(idleTtlMs / 1000)}s)`,
@@ -184,6 +254,7 @@ export function decideMicroCompactMode(
  */
 export class MicroCompactState {
   private readonly stubs = new Map<string, MicroCompactEntryRecord>()
+  private readonly _evictedReadPaths = new Set<string>()
   private _lastTurnCompletedAtMs: number | undefined
   private _totalTokensSaved = 0
 
@@ -219,6 +290,24 @@ export class MicroCompactState {
     this.stubs.set(record.toolCallId, record)
   }
 
+  recordEvictedReadPaths(paths: Iterable<string>): void {
+    for (const p of paths) {
+      if (p.trim().length > 0) {
+        this._evictedReadPaths.add(p)
+      }
+    }
+  }
+
+  evictedReadPaths(): ReadonlyArray<string> {
+    return [...this._evictedReadPaths]
+  }
+
+  consumeEvictedReadPaths(): ReadonlyArray<string> {
+    const out = [...this._evictedReadPaths]
+    this._evictedReadPaths.clear()
+    return out
+  }
+
   clearedToolCallIds(): ReadonlyArray<string> {
     return [...this.stubs.keys()]
   }
@@ -229,6 +318,7 @@ export class MicroCompactState {
 
   clear(): void {
     this.stubs.clear()
+    this._evictedReadPaths.clear()
     this._totalTokensSaved = 0
   }
 
@@ -241,6 +331,9 @@ export class MicroCompactState {
     const copy = new MicroCompactState()
     for (const [id, rec] of this.stubs) {
       copy.stubs.set(id, { ...rec })
+    }
+    for (const p of this._evictedReadPaths) {
+      copy._evictedReadPaths.add(p)
     }
     copy._totalTokensSaved = this._totalTokensSaved
     copy._lastTurnCompletedAtMs = this._lastTurnCompletedAtMs
@@ -592,16 +685,68 @@ export function microCompactMessages(
   messages: ReadonlyArray<ChatMessage>,
   options: MicroCompactOptions = {}
 ): MicroCompactResult {
-  const mode: MicroCompactMode = options.mode ?? "pressure"
   const beforeTokens = estimateHistoryTokens(messages)
+  const nowMs = options.nowMs ?? Date.now()
+  const state = options.state
+
+  // Resolve warm prompt/KV cache protection when caller supplies cache timestamps/window or `disarmWarmCache`
+  const warmCacheGuardRequested =
+    options.disarmWarmCache === true ||
+    (options.disarmWarmCache !== false &&
+      (options.lastTurnAtMs !== undefined ||
+        (options.contextWindowTokens !== undefined &&
+          state?.lastTurnCompletedAtMs !== undefined)))
+
+  const effectiveLastTurnMs = options.lastTurnAtMs ?? state?.lastTurnCompletedAtMs
+  const cacheTtlMs = Math.max(
+    0,
+    Math.floor(options.cacheTtlMs ?? DEFAULT_MICROCOMPACT_CACHE_TTL_MS)
+  )
+  const isCacheWarm =
+    warmCacheGuardRequested &&
+    effectiveLastTurnMs !== undefined &&
+    Math.max(0, nowMs - effectiveLastTurnMs) <= cacheTtlMs
+  const cacheExpired =
+    warmCacheGuardRequested &&
+    effectiveLastTurnMs !== undefined &&
+    Math.max(0, nowMs - effectiveLastTurnMs) > cacheTtlMs
+
+  const highWaterRatio = Math.min(
+    0.98,
+    Math.max(0.1, options.highWaterRatio ?? DEFAULT_WARM_CACHE_HIGH_WATER_RATIO)
+  )
+  const effectiveContextTokens = options.currentContextTokens ?? beforeTokens
+  const occupancyRatio =
+    options.contextWindowTokens !== undefined && options.contextWindowTokens > 0
+      ? effectiveContextTokens / options.contextWindowTokens
+      : undefined
+  const highWaterCrossed = occupancyRatio !== undefined && occupancyRatio >= highWaterRatio
+
+  let mode: MicroCompactMode
+  if (options.mode !== undefined) {
+    mode = options.mode
+  } else if (warmCacheGuardRequested) {
+    if (cacheExpired) {
+      mode = "idle_ttl"
+    } else if (highWaterCrossed) {
+      mode = "pressure"
+    } else {
+      mode = "sticky_only"
+    }
+  } else {
+    mode = "pressure"
+  }
+
   if (messages.length === 0) {
     return {
       messages,
       changed: false,
       mode,
       mutatedPrefix: false,
+      disarmedByWarmCache: false,
       newlyCompactedIds: [],
       supersededReadIds: [],
+      evictedReadPaths: [],
       replayedStickyIds: [],
       keptRecentToolIds: [],
       beforeTokens: 0,
@@ -610,13 +755,20 @@ export function microCompactMessages(
     }
   }
 
-  const keepRecentTools = Math.max(
-    0,
-    Math.floor(options.keepRecentToolResults ?? DEFAULT_MICROCOMPACT_KEEP_RECENT_TOOLS)
-  )
   const keepRecentRounds = Math.max(
     0,
     Math.floor(options.keepRecentRounds ?? DEFAULT_MICROCOMPACT_KEEP_RECENT_ROUNDS)
+  )
+  // When warm-cache guard triggers a batch pass (`cacheExpired` or `highWaterCrossed`) and caller did not
+  // pin `keepRecentToolResults`, align `keepRecentTools` to `keepRecentRounds` so older tool outputs are
+  // stubbed together in ONE clean pass rather than trickling 1 message per turn!
+  const defaultKeepRecentTools =
+    warmCacheGuardRequested && (cacheExpired || highWaterCrossed)
+      ? Math.min(DEFAULT_MICROCOMPACT_KEEP_RECENT_TOOLS, keepRecentRounds)
+      : DEFAULT_MICROCOMPACT_KEEP_RECENT_TOOLS
+  const keepRecentTools = Math.max(
+    0,
+    Math.floor(options.keepRecentToolResults ?? defaultKeepRecentTools)
   )
   const minChars = Math.max(
     128,
@@ -626,13 +778,17 @@ export function microCompactMessages(
     128,
     Math.floor(options.supersededReadMinChars ?? DEFAULT_SUPERSEDED_READ_MIN_CHARS)
   )
-  const elideSupersededReads = options.elideSupersededReads !== false
+  const disarmedByWarmCache =
+    mode !== "force" && isCacheWarm && !highWaterCrossed
+  const elideSupersededReads = options.elideSupersededReads !== false && !disarmedByWarmCache
+  const defaultMinSavings =
+    warmCacheGuardRequested && !cacheExpired && !highWaterCrossed
+      ? DEFAULT_WARM_CACHE_MIN_SAVINGS_TOKENS
+      : DEFAULT_MICROCOMPACT_MIN_SAVED_TOKENS
   const minSavedTokens = Math.max(
     0,
-    Math.floor(options.minSavedTokens ?? DEFAULT_MICROCOMPACT_MIN_SAVED_TOKENS)
+    Math.floor(options.minSavingsTokens ?? options.minSavedTokens ?? defaultMinSavings)
   )
-  const nowMs = options.nowMs ?? Date.now()
-  const state = options.state
 
   // Index paired ChatToolCall by toolCallId for target extraction
   const toolCallById = new Map<string, ChatToolCall>()
@@ -689,12 +845,43 @@ export function microCompactMessages(
     readonly toolCallId: string
     readonly toolName: string
     readonly target?: string | undefined
+    readonly normalizedReadPath?: string | undefined
+    readonly readRange?: { readonly startLine: number; readonly endLine: number } | undefined
     readonly originalChars: number
     readonly stubContent: string
     readonly savedTokens: number
     readonly isDuplicateId: boolean
     readonly isSupersededRead: boolean
   }> = []
+
+  const resolveEffectiveReadMeta = (
+    msg: ChatMessage,
+    pairedCall: ChatToolCall | undefined
+  ): {
+    readonly normalizedReadPath?: string | undefined
+    readonly readRange?: { readonly startLine: number; readonly endLine: number } | undefined
+  } => {
+    const unwrapped = unwrapMicroCompactToolCall(pairedCall)
+    const rawTool =
+      (msg.toolName === "call_dynamic_tool" ? unwrapped.effectiveToolName : msg.toolName) ??
+      unwrapped.effectiveToolName ??
+      ""
+    const cleanTool = rawTool.trim().toLowerCase()
+    if (
+      cleanTool !== "read" &&
+      cleanTool !== "read_file" &&
+      cleanTool !== "read_pdf" &&
+      cleanTool !== "notebook_read"
+    ) {
+      return {}
+    }
+    const normPath = normalizeMicroCompactFilePath(extractRawFilePathFromCall(pairedCall), options.cwd)
+    if (!normPath) return {}
+    return {
+      normalizedReadPath: normPath,
+      readRange: parseReadLineRange(pairedCall)
+    }
+  }
 
   for (const idx of compactableIndices) {
     const msg = messages[idx]!
@@ -721,6 +908,7 @@ export function microCompactMessages(
       continue
     }
 
+    if (disarmedByWarmCache) continue
     if (!isSupersededRead) {
       if (mode === "sticky_only") continue
       if (isProtectedRecent) continue
@@ -732,10 +920,11 @@ export function microCompactMessages(
     const effectiveMinChars = isSupersededRead ? Math.min(minChars, supersededMinChars) : minChars
     if (baseContent.length < effectiveMinChars && !hasImages) continue
 
+    const pairedCall = msg.toolCallId ? toolCallById.get(msg.toolCallId) : undefined
     const { stub: rawStub, target } = buildMicroCompactStub({
       toolName: msg.toolName ?? "tool",
       content: baseContent,
-      pairedCall: msg.toolCallId ? toolCallById.get(msg.toolCallId) : undefined,
+      pairedCall,
       imageCount: msg.images?.length,
       supersededBy: supersededInfo?.supersededBy
     })
@@ -747,11 +936,19 @@ export function microCompactMessages(
     const stubTok = estimateMessageTokens(stubMsg)
     if (stubTok >= origTok) continue
 
+    const readMeta = !isFailedToolResultContent(msg.content)
+      ? resolveEffectiveReadMeta(msg, pairedCall)
+      : {}
+
     candidateReplacements.push({
       index: idx,
       toolCallId: callId,
       toolName: msg.toolName ?? "tool",
       ...(target !== undefined ? { target } : {}),
+      ...(readMeta.normalizedReadPath !== undefined
+        ? { normalizedReadPath: readMeta.normalizedReadPath }
+        : {}),
+      ...(readMeta.readRange !== undefined ? { readRange: readMeta.readRange } : {}),
       originalChars: msg.content.length,
       stubContent: stub,
       savedTokens: origTok - stubTok,
@@ -763,11 +960,20 @@ export function microCompactMessages(
   const normalCandidates = candidateReplacements.filter((c) => !c.isSupersededRead)
   const projectedNormalSavings = normalCandidates.reduce((acc, c) => acc + c.savedTokens, 0)
   const shouldApplyNormal =
+    !disarmedByWarmCache &&
     normalCandidates.length > 0 &&
-    (mode === "force" || mode === "idle_ttl" || projectedNormalSavings >= minSavedTokens)
+    (mode === "force" ||
+      mode === "idle_ttl" ||
+      highWaterCrossed ||
+      projectedNormalSavings >= minSavedTokens)
 
   const newlyCompactedIds: Array<string> = []
   const supersededReadIds: Array<string> = []
+  const compactedReadCandidates: Array<{
+    readonly path: string
+    readonly startLine: number
+    readonly endLine: number
+  }> = []
   for (const rep of candidateReplacements) {
     if (!rep.isSupersededRead && !shouldApplyNormal) continue
     const orig = nextMessages[rep.index]!
@@ -776,6 +982,13 @@ export function microCompactMessages(
     newlyCompactedIds.push(rep.toolCallId)
     if (rep.isSupersededRead) {
       supersededReadIds.push(rep.toolCallId)
+    }
+    if (rep.normalizedReadPath && rep.readRange) {
+      compactedReadCandidates.push({
+        path: rep.normalizedReadPath,
+        startLine: rep.readRange.startLine,
+        endLine: rep.readRange.endLine
+      })
     }
     if (!rep.isDuplicateId) {
       state?.recordStub({
@@ -795,13 +1008,52 @@ export function microCompactMessages(
   const finalMessages = changed ? nextMessages : messages
   const afterTokens = changed ? estimateHistoryTokens(finalMessages) : beforeTokens
 
+  // Compute evicted `read` file paths whose compacted line ranges are NOT fully covered by a
+  // remaining un-compacted successful `read` in `finalMessages` (`qwen-code` `#4239` parity).
+  const survivingReadsByPath = new Map<
+    string,
+    Array<{ readonly startLine: number; readonly endLine: number }>
+  >()
+  if (compactedReadCandidates.length > 0) {
+    for (const msg of finalMessages) {
+      if (msg.role !== "tool") continue
+      if (isMicroCompactedMessage(msg) || isFailedToolResultContent(msg.content)) continue
+      const pairedCall = msg.toolCallId ? toolCallById.get(msg.toolCallId) : undefined
+      const meta = resolveEffectiveReadMeta(msg, pairedCall)
+      if (!meta.normalizedReadPath || !meta.readRange) continue
+      const list = survivingReadsByPath.get(meta.normalizedReadPath) ?? []
+      list.push(meta.readRange)
+      survivingReadsByPath.set(meta.normalizedReadPath, list)
+    }
+  }
+
+  const evictedReadSet = new Set<string>()
+  for (const cand of compactedReadCandidates) {
+    const surviving = survivingReadsByPath.get(cand.path) ?? []
+    const fullyCovered = surviving.some(
+      (s) => s.startLine <= cand.startLine && s.endLine >= cand.endLine
+    )
+    if (!fullyCovered) {
+      evictedReadSet.add(cand.path)
+    }
+  }
+  const evictedReadPaths = [...evictedReadSet]
+  if (evictedReadPaths.length > 0) {
+    state?.recordEvictedReadPaths(evictedReadPaths)
+    if (options.fileStateCache) {
+      disarmEvictedReadCacheEntries(options.fileStateCache, evictedReadPaths, options.cwd)
+    }
+  }
+
   return {
     messages: finalMessages,
     changed,
     mode,
     mutatedPrefix: newlyCompactedIds.length > 0,
+    disarmedByWarmCache,
     newlyCompactedIds,
     supersededReadIds,
+    evictedReadPaths,
     replayedStickyIds,
     keptRecentToolIds,
     beforeTokens,

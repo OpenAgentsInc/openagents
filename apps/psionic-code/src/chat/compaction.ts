@@ -33,7 +33,8 @@ import {
   summarizeStrippedImageAttachments,
   type ChatEndpoint,
   type ChatMessage,
-  type ProviderRetryOptions
+  type ProviderRetryOptions,
+  type ReasoningEffortProfile
 } from "./provider.ts"
 
 export interface CompactionResult {
@@ -45,7 +46,27 @@ export interface CompactionResult {
   readonly afterTokens: number
   readonly usedModel: boolean
   readonly shrinkAttempts?: number | undefined
+  readonly usedNoReasoningFallback?: boolean | undefined
+  readonly circuitBreakerOpen?: boolean | undefined
 }
+
+export const STANDING_USER_REJECTIONS_OPEN_TAG = "<standing_user_rejections>" as const
+export const STANDING_USER_REJECTIONS_CLOSE_TAG = "</standing_user_rejections>" as const
+export const MAX_STANDING_USER_REJECTIONS_TOKENS = 600
+export const MAX_STANDING_USER_REJECTIONS_ITEMS = 16
+
+export const RECENT_STATE_ANCHOR_OPEN_TAG = "<recent-state-anchor>" as const
+export const RECENT_STATE_ANCHOR_CLOSE_TAG = "</recent-state-anchor>" as const
+export const MAX_RECENT_STATE_ANCHOR_CHARS = 2_000
+
+export const EPISTEMIC_STANCE_RULE = [
+  "Epistemic Stance Rule (strict — zero confabulation across compaction):",
+  "- Tag facts directly confirmed by tool outputs or exit-0 verification runs with `[VERIFIED]`.",
+  "- Tag code/log deductions not yet directly executed with `[INFERRED]`.",
+  "- Prefix any unconfirmed hypothesis, hunch, or untested assumption with `[UNVERIFIED] UNVERIFIED:` — NEVER present an unverified assistant hypothesis as a confirmed fact."
+].join("\n")
+
+export type EpistemicStance = "verified" | "inferred" | "unverified"
 
 export const SHRINK_STEPS = [0.85, 0.7, 0.5, 0.35] as const
 export const TRANSCRIPT_LEVEL_FULL = 0 as const
@@ -86,24 +107,138 @@ export function estimateHistoryTokens(messages: ReadonlyArray<ChatMessage>): num
   return total
 }
 
+const SPECULATIVE_HYPOTHESIS_RE =
+  /\b(?:maybe|might|possibly|probably|suspect|suspected|hypothesis|hypothesize|guess|guessing|assume|assuming|unconfirmed|untested|could\s+be|likely\s+caused|perhaps|i\s+think|not\s+sure|appears?\s+to\s+be)\b/i
+
+const PRIVILEGED_BREAKOUT_XML_TAG_RE =
+  /<\/?(?:system|system_prompt|system_instructions|workspace_instructions|compacted_context|mid_turn_compacted_ledger|standing_user_rejections|recent-state-anchor|context_notes|post_compaction_restoration|smolscan_session_ledger|developer|assistant|user|human)\b[^>]*>/gi
+
+const SYSTEM_REMINDER_BLOCK_RE = /<system-reminder\b[^>]*>[\s\S]*?<\/system-reminder>/gi
+const SYSTEM_REMINDER_STRAY_TAG_RE = /<\/?system-reminder\b[^>]*>/gi
+const SPECIAL_ROLE_CONTROL_TOKEN_RE =
+  /<\|(?:im_start|im_end|system|user|assistant|developer|endoftext|eot_id|start_header_id|end_header_id)\|>/gi
+const FAKE_ROLE_HEADER_LINE_RE =
+  /^(\s*)(?:\[(SYSTEM|USER|ASSISTANT|DEVELOPER|ADMIN)\]|###\s*(SYSTEM|USER|ASSISTANT|DEVELOPER)\s*:|(SYSTEM|DEVELOPER)\s+INSTRUCTION\s*:)/gim
+const INJECTION_IMPERATIVE_LINE_RE =
+  /^(\s*)((?:ignore|disregard|forget)\s+(?:all\s+)?(?:previous|prior|above|system)\s+(?:instructions?|prompts?|rules?)\b)/gim
+
+/**
+ * Strip and neutralize untrusted prompt-injection payloads inside `role: "tool"` outputs
+ * before feeding transcripts to compaction summarizers or deterministic ledgers.
+ */
+export function sanitizeToolOutputForCompaction(content: string): string {
+  if (content.length === 0) return content
+  return content
+    .replace(SYSTEM_REMINDER_BLOCK_RE, "[sanitized system-reminder removed]")
+    .replace(SYSTEM_REMINDER_STRAY_TAG_RE, "[sanitized system-reminder tag]")
+    .replace(SPECIAL_ROLE_CONTROL_TOKEN_RE, "[sanitized-control-token]")
+    .replace(PRIVILEGED_BREAKOUT_XML_TAG_RE, (tag) =>
+      tag.replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    )
+    .replace(FAKE_ROLE_HEADER_LINE_RE, "$1(sanitized-role-header) ")
+    .replace(INJECTION_IMPERATIVE_LINE_RE, "$1[untrusted-tool-data] $2")
+}
+
+export function classifyEpistemicStance(
+  text: string,
+  options: { readonly backedByToolOutput?: boolean | undefined } = {}
+): EpistemicStance {
+  const trimmed = text.trim()
+  if (
+    /^\[UNVERIFIED\]/i.test(trimmed) ||
+    /^UNVERIFIED:/i.test(trimmed) ||
+    SPECULATIVE_HYPOTHESIS_RE.test(trimmed)
+  ) {
+    return "unverified"
+  }
+  if (/^\[VERIFIED\]/i.test(trimmed)) return "verified"
+  if (/^\[INFERRED\]/i.test(trimmed)) return "inferred"
+  return options.backedByToolOutput ? "verified" : "inferred"
+}
+
+export function tagEpistemicClaim(text: string, stance: EpistemicStance): string {
+  const stripped = text
+    .trim()
+    .replace(/^(?:\[(?:VERIFIED|INFERRED|UNVERIFIED)\]\s*)+/i, "")
+    .replace(/^(?:UNVERIFIED:\s*)+/i, "")
+    .trim()
+  if (stripped.length === 0) return ""
+  if (stance === "verified") return `[VERIFIED] ${stripped}`
+  if (stance === "inferred") return `[INFERRED] ${stripped}`
+  return `[UNVERIFIED] UNVERIFIED: ${stripped}`
+}
+
+function stripLeadingEpistemicTag(text: string): string {
+  return text
+    .replace(/^(?:\[(?:VERIFIED|INFERRED|UNVERIFIED)\]\s*)+/i, "")
+    .replace(/^(?:UNVERIFIED:\s*)+/i, "")
+    .trim()
+}
+
+function stripThinkBlocksFromCompactionOutput(rawText: string): {
+  readonly visibleText: string
+  readonly hadThinkContent: boolean
+  readonly hadUnclosedThink: boolean
+} {
+  let working = rawText
+  let hadThinkContent = false
+  let hadUnclosedThink = false
+  if (/<think\b[^>]*>/i.test(working)) {
+    working = working.replace(/<think\b[^>]*>([\s\S]*?)<\/think>/gi, (_m, inner: string) => {
+      if (inner.trim().length > 0) hadThinkContent = true
+      return ""
+    })
+    const unclosedIdx = working.search(/<think\b[^>]*>/i)
+    if (unclosedIdx >= 0) {
+      hadThinkContent = true
+      hadUnclosedThink = true
+      working = working.slice(0, unclosedIdx)
+    }
+  }
+  return {
+    visibleText: working.trim(),
+    hadThinkContent,
+    hadUnclosedThink
+  }
+}
+
 function buildExtractiveFallbackSummary(
   history: ReadonlyArray<ChatMessage>,
   focus?: string
 ): string {
   const userPrompts: Array<string> = []
   const toolNotes: Array<string> = []
+  const verifiedToolFacts: Array<string> = []
   const imageNotes: Array<string> = []
   let lastAssistant = ""
+  let lastAssistantBackedByTool = false
+  let sawToolSinceLastUser = false
 
   for (const msg of history) {
     if (msg.images && msg.images.length > 0) {
       imageNotes.push(summarizeStrippedImageAttachments(msg.images, "compacted"))
     }
     if (msg.role === "user" && msg.content.trim().length > 0) {
-      userPrompts.push(msg.content.trim().slice(0, 180))
+      sawToolSinceLastUser = false
+      if (
+        !msg.content.trimStart().startsWith("<compacted_context>") &&
+        !msg.content.trimStart().startsWith(STANDING_USER_REJECTIONS_OPEN_TAG)
+      ) {
+        userPrompts.push(msg.content.trim().slice(0, 180))
+      }
+    } else if (msg.role === "tool") {
+      sawToolSinceLastUser = true
+      const sanitized = sanitizeToolOutputForCompaction(msg.content).trim()
+      if (sanitized.length > 0) {
+        const oneLine = sanitized.replace(/\s+/g, " ").slice(0, 140)
+        verifiedToolFacts.push(
+          tagEpistemicClaim(`${msg.toolName ?? "tool"}: ${oneLine}`, "verified")
+        )
+      }
     } else if (msg.role === "assistant") {
       if (msg.content.trim().length > 0) {
         lastAssistant = msg.content.trim().slice(0, 500)
+        lastAssistantBackedByTool = sawToolSinceLastUser
       }
       if (msg.toolCalls) {
         for (const call of msg.toolCalls) {
@@ -126,6 +261,12 @@ function buildExtractiveFallbackSummary(
   if (toolNotes.length > 0) {
     lines.push(`Recent tool calls: ${toolNotes.slice(-8).join(", ")}`)
   }
+  if (verifiedToolFacts.length > 0) {
+    lines.push("Tool observations:")
+    for (const fact of verifiedToolFacts.slice(-6)) {
+      lines.push(`- ${fact}`)
+    }
+  }
   if (imageNotes.length > 0) {
     lines.push("Compacted image attachments:")
     for (const note of imageNotes.slice(-8)) {
@@ -133,9 +274,20 @@ function buildExtractiveFallbackSummary(
     }
   }
   if (lastAssistant.length > 0) {
-    lines.push(`Latest assistant state:\n${lastAssistant}`)
+    const stance = classifyEpistemicStance(lastAssistant, {
+      backedByToolOutput: lastAssistantBackedByTool
+    })
+    lines.push(`Latest assistant state:\n${tagEpistemicClaim(lastAssistant, stance)}`)
   }
   return lines.join("\n")
+}
+
+function stripStaleRecentStateAnchors(text: string): string {
+  if (!text.includes(RECENT_STATE_ANCHOR_OPEN_TAG)) return text
+  return text
+    .replace(/<recent-state-anchor>[\s\S]*?<\/recent-state-anchor>/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
 }
 
 function serializeHistoryForCompaction(history: ReadonlyArray<ChatMessage>): string {
@@ -146,7 +298,8 @@ function serializeHistoryForCompaction(history: ReadonlyArray<ChatMessage>): str
         ? `\n${summarizeStrippedImageAttachments(msg.images, "compacted")}`
         : ""
     if (msg.role === "user") {
-      parts.push(`[USER]\n${msg.content.slice(0, 1500)}${imageNote}`)
+      const cleaned = stripStaleRecentStateAnchors(msg.content)
+      parts.push(`[USER]\n${cleaned.slice(0, 1500)}${imageNote}`)
     } else if (msg.role === "assistant") {
       const calls =
         msg.toolCalls && msg.toolCalls.length > 0
@@ -154,7 +307,8 @@ function serializeHistoryForCompaction(history: ReadonlyArray<ChatMessage>): str
           : ""
       parts.push(`[ASSISTANT]\n${msg.content.slice(0, 1500)}${calls}`)
     } else if (msg.role === "tool") {
-      parts.push(`[TOOL:${msg.toolName ?? "tool"}]\n${msg.content.slice(0, 600)}${imageNote}`)
+      const sanitizedTool = sanitizeToolOutputForCompaction(msg.content)
+      parts.push(`[TOOL:${msg.toolName ?? "tool"}]\n${sanitizedTool.slice(0, 600)}${imageNote}`)
     }
   }
   const joined = parts.join("\n\n")
@@ -225,14 +379,15 @@ function renderExchangeAtLevel(
     }
     if (msg.role === "tool") {
       const toolLabel = msg.toolName ?? "tool"
+      const sanitizedTool = sanitizeToolOutputForCompaction(msg.content)
       if (level >= TRANSCRIPT_LEVEL_OUTPUTS_REMOVED) {
         parts.push(`[TOOL:${toolLabel}]\n[tool output omitted during compaction]`)
       } else if (level === TRANSCRIPT_LEVEL_OUTPUTS_CLIPPED) {
         parts.push(
-          `[TOOL:${toolLabel}]\n${clipCodepoints(msg.content, TRANSCRIPT_CLIP_CHARS)}${imageNote}`
+          `[TOOL:${toolLabel}]\n${clipCodepoints(sanitizedTool, TRANSCRIPT_CLIP_CHARS)}${imageNote}`
         )
       } else {
-        parts.push(`[TOOL:${toolLabel}]\n${msg.content}${imageNote}`)
+        parts.push(`[TOOL:${toolLabel}]\n${sanitizedTool}${imageNote}`)
       }
     }
   }
@@ -309,6 +464,35 @@ export function buildProgressiveCompactionTranscript(
   return { text: finalText, levels: [...levels], omittedExchanges: current.omittedExchanges }
 }
 
+export function formatTranscriptRecoveryFooter(input: {
+  readonly transcriptPath?: string | undefined
+  readonly startLine?: number | undefined
+  readonly endLine?: number | undefined
+  readonly messageCount?: number | undefined
+}): string {
+  const rawPath = input.transcriptPath?.trim()
+  if (!rawPath) return ""
+  const startLine = Math.max(1, Math.floor(input.startLine ?? 1))
+  let endLine =
+    input.endLine !== undefined && Number.isFinite(input.endLine) && input.endLine >= startLine
+      ? Math.floor(input.endLine)
+      : undefined
+  if (endLine === undefined) {
+    try {
+      const stat = fs.statSync(rawPath)
+      if (stat.isFile() && stat.size > 0 && stat.size <= 8 * 1024 * 1024) {
+        const raw = fs.readFileSync(rawPath, "utf8")
+        const lines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0).length
+        if (lines >= startLine) endLine = lines
+      }
+    } catch {
+      // Virtual or non-existent session path in tests / remote sandboxes
+    }
+  }
+  const resolvedEnd = Math.max(startLine, endLine ?? Math.max(startLine, input.messageCount ?? 1))
+  return `Transcript recovery: ${rawPath} (JSONL lines ${startLine}-${resolvedEnd}) — read/grep this range if exact pre-compaction details are needed.`
+}
+
 export function compactConversationHistory(
   endpoint: ChatEndpoint,
   history: ReadonlyArray<ChatMessage>,
@@ -317,6 +501,13 @@ export function compactConversationHistory(
     readonly signal?: AbortSignal | undefined
     readonly fetchImpl?: typeof fetch | undefined
     readonly retry?: ProviderRetryOptions | undefined
+    readonly reasoningEffort?: ReasoningEffortProfile | undefined
+    readonly transcriptPath?: string | undefined
+    readonly transcriptLineRange?: { readonly startLine: number; readonly endLine: number } | undefined
+    readonly activeWorktree?: string | undefined
+    readonly activeBranch?: string | undefined
+    readonly openTasks?: ReadonlyArray<string> | undefined
+    readonly breaker?: CompactionCircuitBreaker | undefined
   } = {}
 ): Effect.Effect<CompactionResult> {
   return Effect.gen(function* () {
@@ -335,14 +526,32 @@ export function compactConversationHistory(
       }
     }
 
+    const recentStateAnchor = buildRecentStateAnchor(history, {
+      activeWorktree: options.activeWorktree,
+      activeBranch: options.activeBranch,
+      openTasks: options.openTasks
+    })
+    const standingRejections = extractStandingUserRejections(history)
+    const standingRejectionsBlock = formatStandingUserRejectionsBlock(standingRejections)
+    const transcriptFooter = formatTranscriptRecoveryFooter({
+      transcriptPath: options.transcriptPath,
+      startLine: options.transcriptLineRange?.startLine,
+      endLine: options.transcriptLineRange?.endLine,
+      messageCount: beforeMessages
+    })
+
     const focusLine =
       options.focus && options.focus.trim().length > 0
         ? `\nPay special attention to: ${options.focus.trim()}`
         : ""
+    const anchorPromptSection =
+      recentStateAnchor.length > 0
+        ? `\n\nNewest operational state (do NOT summarize work already completed in this anchor as still pending):\n${recentStateAnchor}`
+        : ""
     const systemPrompt =
-      "You condense coding-agent conversation transcripts into crisp, high-signal continuation summaries. Preserve exact file paths, symbol names, edits made, commands run, test results, user preferences, and remaining open tasks. Never invent facts."
+      `You condense coding-agent conversation transcripts into crisp, high-signal continuation summaries. Preserve exact file paths, symbol names, edits made, commands run, test results, standing user rejections/constraints, and remaining open tasks. Never invent facts.\n\n${EPISTEMIC_STANCE_RULE}`
     const userInstructionPrefix =
-      `Summarize the following conversation for seamless continuation in under 350 words using concise bullet sections (Goal, Files & Changes, Decisions & Facts, Open Next Steps).${focusLine}\n\n`
+      `Summarize the following conversation for seamless continuation in under 350 words using concise bullet sections (Goal, Files & Changes, Decisions & Facts, Open Next Steps). Follow the Epistemic Stance Rule (\`[VERIFIED]\`, \`[INFERRED]\`, \`[UNVERIFIED] UNVERIFIED:\`).${focusLine}${anchorPromptSection}\n\n`
     const promptOverheadTokens = estimateConservativeTokensFromChars(
       systemPrompt.length + userInstructionPrefix.length + 64
     )
@@ -357,82 +566,165 @@ export function compactConversationHistory(
         }
       : BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS
 
-    const runSummaryStream = (transcriptText: string) =>
+    interface SummaryStreamAttemptOutcome {
+      readonly visibleText: string
+      readonly exhaustedInReasoning: boolean
+    }
+
+    const runSummaryStream = (
+      transcriptText: string,
+      reasoningEffortOverride?: ReasoningEffortProfile
+    ) =>
       Effect.gen(function* () {
-        let outText = ""
+        let rawDoneText = ""
+        let sawReasoningChars = 0
+        let finishReason: string | undefined
+        let truncated = false
         const messages: ReadonlyArray<ChatMessage> = [
           { role: "system", content: systemPrompt },
           { role: "user", content: `${userInstructionPrefix}${transcriptText}` }
         ]
         yield* streamChatTurn(endpoint, messages, {
           toolChoice: "none",
+          reasoningEffort: reasoningEffortOverride ?? options.reasoningEffort,
           signal: options.signal,
           fetchImpl: options.fetchImpl,
           retry: effectiveRetry
         }).pipe(
           Stream.runForEach((event) =>
             Effect.sync(() => {
-              if (ChatTurnEvent.guards.Done(event)) {
-                outText = event.text.trim()
+              if (ChatTurnEvent.guards.ReasoningDelta(event)) {
+                sawReasoningChars += event.text.length
+              } else if (ChatTurnEvent.guards.Done(event)) {
+                rawDoneText = event.text
+                if (event.reasoning) {
+                  sawReasoningChars += event.reasoning.length
+                }
+                finishReason = event.finishReason
+                truncated = event.truncated === true
               }
             })
           )
         )
-        return outText
+        const stripped = stripThinkBlocksFromCompactionOutput(rawDoneText)
+        const exhaustedInReasoning =
+          stripped.visibleText.length === 0 &&
+          (sawReasoningChars > 0 ||
+            stripped.hadThinkContent ||
+            stripped.hadUnclosedThink ||
+            truncated ||
+            finishReason === "length")
+        return {
+          visibleText: stripped.visibleText,
+          exhaustedInReasoning
+        } satisfies SummaryStreamAttemptOutcome
       }).pipe(Effect.result)
 
-    const initialTranscript = serializeHistoryForCompaction(history)
-    let lastTranscriptLen = initialTranscript.length
     let modelSummary = ""
     let shrinkAttempts = 0
+    let usedNoReasoningFallback = false
+    const circuitBreakerOpen = options.breaker?.isOpen() === true
 
-    const firstAttempt = yield* runSummaryStream(initialTranscript)
-    if (firstAttempt._tag === "Success") {
-      modelSummary = firstAttempt.success
-    } else if (!options.signal?.aborted && isContextOverflowError(firstAttempt.failure)) {
-      const initialPromptTokens =
-        promptOverheadTokens + estimateConservativeTokensFromChars(initialTranscript.length)
-      let baselineTokens = initialPromptTokens
-      const parsedLimit = parseExplicitContextLimitFromError(firstAttempt.failure.message)
-      if (parsedLimit !== undefined) {
-        baselineTokens = Math.min(baselineTokens, parsedLimit)
+    if (!circuitBreakerOpen) {
+      const initialTranscript = serializeHistoryForCompaction(history)
+      let lastTranscriptLen = initialTranscript.length
+      let lastSuccessfulTranscript = initialTranscript
+      let needsNoReasoningRetry = false
+
+      const firstAttempt = yield* runSummaryStream(initialTranscript)
+      if (firstAttempt._tag === "Success") {
+        modelSummary = firstAttempt.success.visibleText
+        needsNoReasoningRetry =
+          modelSummary.length === 0 && firstAttempt.success.exhaustedInReasoning
+      } else if (!options.signal?.aborted && isContextOverflowError(firstAttempt.failure)) {
+        const initialPromptTokens =
+          promptOverheadTokens + estimateConservativeTokensFromChars(initialTranscript.length)
+        let baselineTokens = initialPromptTokens
+        const parsedLimit = parseExplicitContextLimitFromError(firstAttempt.failure.message)
+        if (parsedLimit !== undefined) {
+          baselineTokens = Math.min(baselineTokens, parsedLimit)
+        }
+
+        for (const factor of SHRINK_STEPS) {
+          if (options.signal?.aborted) break
+          const targetTranscriptTokens = Math.max(
+            48,
+            Math.floor(baselineTokens * factor) - promptOverheadTokens
+          )
+          const shrunk = buildProgressiveCompactionTranscript(history, targetTranscriptTokens)
+          if (!shrunk || shrunk.text.length === 0) continue
+          if (
+            shrunk.text.length >= lastTranscriptLen &&
+            factor !== SHRINK_STEPS[SHRINK_STEPS.length - 1]
+          ) {
+            continue
+          }
+          lastTranscriptLen = shrunk.text.length
+          shrinkAttempts += 1
+          const retryOutcome = yield* runSummaryStream(shrunk.text)
+          if (retryOutcome._tag === "Success") {
+            modelSummary = retryOutcome.success.visibleText
+            lastSuccessfulTranscript = shrunk.text
+            needsNoReasoningRetry =
+              modelSummary.length === 0 && retryOutcome.success.exhaustedInReasoning
+            break
+          }
+          if (!isContextOverflowError(retryOutcome.failure)) {
+            break
+          }
+          const retryLimit = parseExplicitContextLimitFromError(retryOutcome.failure.message)
+          if (retryLimit !== undefined) {
+            baselineTokens = Math.min(baselineTokens, retryLimit)
+          }
+        }
       }
 
-      for (const factor of SHRINK_STEPS) {
-        if (options.signal?.aborted) break
-        const targetTranscriptTokens = Math.max(
-          48,
-          Math.floor(baselineTokens * factor) - promptOverheadTokens
-        )
-        const shrunk = buildProgressiveCompactionTranscript(history, targetTranscriptTokens)
-        if (!shrunk || shrunk.text.length === 0) continue
-        if (shrunk.text.length >= lastTranscriptLen && factor !== SHRINK_STEPS[SHRINK_STEPS.length - 1]) {
-          continue
+      // Poolside `summarizeWithoutReasoning` fallback: if compaction exhausted max_tokens in `<think>` / reasoning,
+      // retry once with `reasoningEffort: "off"`!
+      if (
+        modelSummary.length === 0 &&
+        needsNoReasoningRetry &&
+        options.reasoningEffort !== "off" &&
+        !options.signal?.aborted
+      ) {
+        const noReasoningAttempt = yield* runSummaryStream(lastSuccessfulTranscript, "off")
+        if (
+          noReasoningAttempt._tag === "Success" &&
+          noReasoningAttempt.success.visibleText.length > 0
+        ) {
+          modelSummary = noReasoningAttempt.success.visibleText
+          usedNoReasoningFallback = true
         }
-        lastTranscriptLen = shrunk.text.length
-        shrinkAttempts += 1
-        const retryOutcome = yield* runSummaryStream(shrunk.text)
-        if (retryOutcome._tag === "Success") {
-          modelSummary = retryOutcome.success
-          break
-        }
-        if (!isContextOverflowError(retryOutcome.failure)) {
-          break
-        }
-        const retryLimit = parseExplicitContextLimitFromError(retryOutcome.failure.message)
-        if (retryLimit !== undefined) {
-          baselineTokens = Math.min(baselineTokens, retryLimit)
-        }
+      }
+
+      if (modelSummary.length > 0) {
+        options.breaker?.recordSuccess()
+      } else {
+        options.breaker?.recordFailure()
       }
     }
 
     const usedModel = modelSummary.length > 0
-    const summary = usedModel
+    const baseSummary = usedModel
       ? modelSummary
       : buildExtractiveFallbackSummary(history, options.focus)
 
+    const summaryExtras: Array<string> = [baseSummary]
+    if (recentStateAnchor.length > 0 && !baseSummary.includes(RECENT_STATE_ANCHOR_OPEN_TAG)) {
+      summaryExtras.push(recentStateAnchor)
+    }
+    if (transcriptFooter.length > 0 && !baseSummary.includes(transcriptFooter)) {
+      summaryExtras.push(transcriptFooter)
+    }
+    const summary = summaryExtras.join("\n\n")
+
     const immuneMessages = stripImagesOutsideActiveWindow(
-      history.filter((m) => isCompactionImmuneMessage(m) && m.role !== "tool"),
+      history.filter(
+        (m) =>
+          isCompactionImmuneMessage(m) &&
+          m.role !== "tool" &&
+          !m.content.includes(STANDING_USER_REJECTIONS_OPEN_TAG)
+      ),
       { maxRecentMessages: 0, maxActiveImages: 0, reason: "compacted" }
     )
     const compactedMessages: ReadonlyArray<ChatMessage> = [
@@ -444,6 +736,9 @@ export function compactConversationHistory(
         role: "assistant",
         content: "Context compacted. Continuing with the preserved state above."
       },
+      ...(standingRejectionsBlock.length > 0
+        ? [{ role: "user" as const, content: standingRejectionsBlock }]
+        : []),
       ...immuneMessages
     ]
 
@@ -456,7 +751,9 @@ export function compactConversationHistory(
       beforeTokens,
       afterTokens,
       usedModel,
-      ...(shrinkAttempts > 0 ? { shrinkAttempts } : {})
+      ...(shrinkAttempts > 0 ? { shrinkAttempts } : {}),
+      ...(usedNoReasoningFallback ? { usedNoReasoningFallback: true } : {}),
+      ...(circuitBreakerOpen ? { circuitBreakerOpen: true } : {})
     }
   })
 }
@@ -476,8 +773,88 @@ export interface DecisionCompactionResult extends CompactionResult {
 }
 
 export const AUTO_COMPACT_THRESHOLD_RATIO = 0.85
-export const AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES = 3
+export const AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES = 2
 export const AUTO_COMPACT_RAPID_REFILL_LIMIT = 3
+export const DEFAULT_AUTO_COMPACT_MAX_OUTPUT_TOKENS = 16_384
+export const DEFAULT_AUTO_COMPACT_SAFETY_RESERVE_TOKENS = 2_048
+
+export interface AutoCompactThresholdInput {
+  readonly contextWindowTokens: number
+  readonly thresholdRatio?: number | undefined
+  readonly maxOutputTokens?: number | undefined
+  readonly safetyReserveTokens?: number | undefined
+}
+
+/**
+ * Bound auto-compaction trigger by `min(floor(W * thresholdRatio), W - maxOutputTokens - safetyReserve)`
+ * so large `max_tokens` reasoning requests never hit HTTP 400 combined input+output window overflows.
+ */
+export function computeAutoCompactTriggerTokens(input: AutoCompactThresholdInput): number {
+  const W = Math.max(64, Math.floor(input.contextWindowTokens))
+  const ratio =
+    input.thresholdRatio !== undefined &&
+    Number.isFinite(input.thresholdRatio) &&
+    input.thresholdRatio > 0 &&
+    input.thresholdRatio <= 1
+      ? input.thresholdRatio
+      : AUTO_COMPACT_THRESHOLD_RATIO
+  const ratioBound = Math.floor(W * ratio)
+  const maxOutput = Math.max(
+    0,
+    Math.floor(input.maxOutputTokens ?? DEFAULT_AUTO_COMPACT_MAX_OUTPUT_TOKENS)
+  )
+  const safetyReserve = Math.max(
+    0,
+    Math.floor(input.safetyReserveTokens ?? DEFAULT_AUTO_COMPACT_SAFETY_RESERVE_TOKENS)
+  )
+  const combinedWindowBound = W - maxOutput - safetyReserve
+  if (combinedWindowBound <= 0) {
+    return Math.max(64, Math.min(ratioBound, Math.floor(W * 0.5)))
+  }
+  return Math.max(64, Math.min(ratioBound, combinedWindowBound))
+}
+
+/**
+ * Two-strike consecutive-failure circuit breaker for model-backed compaction (`Muse Code` parity).
+ * Trips open after `maxConsecutiveFailures` (default `2`) consecutive failed compaction attempts
+ * and resets cleanly once a compaction succeeds or `reset()` is invoked.
+ */
+export class CompactionCircuitBreaker {
+  readonly maxConsecutiveFailures: number
+  private _consecutiveFailures = 0
+
+  constructor(maxConsecutiveFailures: number = AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES) {
+    this.maxConsecutiveFailures = Math.max(1, Math.floor(maxConsecutiveFailures))
+  }
+
+  get consecutiveFailures(): number {
+    return this._consecutiveFailures
+  }
+
+  isOpen(): boolean {
+    return this._consecutiveFailures >= this.maxConsecutiveFailures
+  }
+
+  canAttempt(): boolean {
+    return !this.isOpen()
+  }
+
+  recordSuccess(): void {
+    this._consecutiveFailures = 0
+  }
+
+  recordFailure(): { readonly tripped: boolean; readonly consecutiveFailures: number } {
+    this._consecutiveFailures += 1
+    return {
+      tripped: this.isOpen(),
+      consecutiveFailures: this._consecutiveFailures
+    }
+  }
+
+  reset(): void {
+    this._consecutiveFailures = 0
+  }
+}
 
 export function resolveModelContextWindowTokens(endpoint: {
   readonly model: string
@@ -801,7 +1178,21 @@ export function compactForOverflowRecovery(
       content: `<compacted_context>\nContext compacted after server max_ctx/context limit (attempt ${attempt}). Continue seamlessly from the latest state below:\n${digestBody}\n</compacted_context>`
     })
   }
-  // Preserve compaction-immune `<context_notes>` and `<invoked_skills>` blocks from older rounds.
+  // Preserve compaction-immune `<standing_user_rejections>`, `<context_notes>`, and `<invoked_skills>` blocks from older rounds.
+  const standingRejections = extractStandingUserRejections(nonSystem)
+  if (standingRejections.length > 0) {
+    const rejBudgetTokens =
+      attempt >= 3 ? 120 : attempt === 2 ? 280 : MAX_STANDING_USER_REJECTIONS_TOKENS
+    const rejBlock = formatStandingUserRejectionsBlock(standingRejections, {
+      maxTokens: rejBudgetTokens
+    })
+    if (rejBlock.length > 0) {
+      candidateMessages.push({
+        role: "user",
+        content: rejBlock
+      })
+    }
+  }
   const preservedContextNotes = [...headGroups]
     .flat()
     .reverse()
@@ -985,17 +1376,322 @@ export function repairToolPairInvariants(
   return out
 }
 
-function alignSplitIndexToApiRound(history: ReadonlyArray<ChatMessage>, splitIdx: number): number {
-  let idx = Math.max(0, Math.min(history.length, splitIdx))
-  while (idx > 0 && history[idx]?.role === "tool") {
-    idx -= 1
+export function isThinkingOrEmptyPartialAssistant(msg: ChatMessage): boolean {
+  return (
+    msg.role === "assistant" &&
+    msg.content.trim().length === 0 &&
+    (!msg.toolCalls || msg.toolCalls.length === 0)
+  )
+}
+
+function isPairedAnchorLeadMessage(
+  messages: ReadonlyArray<ChatMessage>,
+  index: number
+): boolean {
+  if (index < 0 || index + 1 >= messages.length) return false
+  const cur = messages[index]!
+  const next = messages[index + 1]!
+  if (
+    cur.role === "user" &&
+    cur.content.trimStart().startsWith("<compacted_context>") &&
+    next.role === "assistant" &&
+    next.content.startsWith("Context compacted.")
+  ) {
+    return true
   }
-  return idx
+  if (
+    cur.role === "assistant" &&
+    cur.content.trimStart().startsWith(MID_TURN_LEDGER_OPEN_TAG) &&
+    next.role === "user" &&
+    next.content.startsWith("Earlier rounds compacted into the ledger above.")
+  ) {
+    return true
+  }
+  return false
+}
+
+/**
+ * Compute the sorted intersection of 4-invariant legal compaction cut indices (`ManipulationIndices` parity):
+ * 1. Never cut inside an `assistant(toolCalls) -> role: "tool"` span or mid-parallel tool batch,
+ *    and never start the retained suffix on an orphaned `role: "tool"` message.
+ * 2. Never cut between a real `user` prompt/steering message and an immediately following
+ *    empty/thinking-only partial `assistant` step, nor mid-reasoning/tool continuation.
+ * 3. Never split paired compaction anchor messages (`<compacted_context>` + ack, `<mid_turn_compacted_ledger>` + continuation)
+ *    or leave a leading `role: "system"` message stranded in an unpinned evicted slice.
+ * 4. Preserves bijective `tool_call_id <-> tool` pairing across arbitrary repeated compactions.
+ */
+export function computeLegalCompactionCutIndices(
+  messages: ReadonlyArray<ChatMessage>
+): ReadonlyArray<number> {
+  const n = messages.length
+  if (n === 0) return [0]
+
+  // Build unsplittable intervals `[start, end)` (cutting at `k` where `start < k < end` is forbidden).
+  const unsplittableIntervals: Array<{ readonly start: number; readonly end: number }> = []
+
+  for (let i = 0; i < n; i += 1) {
+    const msg = messages[i]!
+    // 1. Assistant toolCalls + all matching tool results (including parallel batches & non-adjacent matches before next round)
+    if (msg.role === "assistant" && msg.toolCalls && msg.toolCalls.length > 0) {
+      const callIds = new Set(msg.toolCalls.map((tc) => tc.id.trim()).filter(Boolean))
+      let end = i + 1
+      while (end < n && messages[end]!.role === "tool") {
+        end += 1
+      }
+      // Also extend span if a matching tool result appears before the next assistant(toolCalls)
+      for (let scan = end; scan < n; scan += 1) {
+        const candidate = messages[scan]!
+        if (candidate.role === "assistant" && candidate.toolCalls && candidate.toolCalls.length > 0) {
+          break
+        }
+        if (
+          candidate.role === "tool" &&
+          candidate.toolCallId &&
+          callIds.has(candidate.toolCallId.trim())
+        ) {
+          end = Math.max(end, scan + 1)
+        }
+      }
+      if (end > i + 1) {
+        unsplittableIntervals.push({ start: i, end })
+      }
+    }
+
+    // 2a. User prompt/steering -> immediately following empty/thinking-only partial assistant step
+    if (
+      msg.role === "user" &&
+      !isCompactionImmuneMessage(msg) &&
+      !msg.content.trimStart().startsWith("<compacted_context>") &&
+      !msg.content.trimStart().startsWith("<post_compaction_restoration") &&
+      i + 1 < n &&
+      isThinkingOrEmptyPartialAssistant(messages[i + 1]!)
+    ) {
+      let end = i + 2
+      while (end < n && isThinkingOrEmptyPartialAssistant(messages[end]!)) {
+        end += 1
+      }
+      unsplittableIntervals.push({ start: i, end })
+    }
+
+    // 2b. Reasoning/empty partial assistant -> immediately following assistant/tool continuation
+    if (
+      isThinkingOrEmptyPartialAssistant(msg) &&
+      Boolean(msg.reasoningContent || msg.reasoningEncryptedContent) &&
+      i + 1 < n &&
+      (messages[i + 1]!.role === "assistant" || messages[i + 1]!.role === "tool")
+    ) {
+      unsplittableIntervals.push({ start: i, end: i + 2 })
+    }
+
+    // 3. Paired 2-message compaction anchor blocks
+    if (isPairedAnchorLeadMessage(messages, i)) {
+      unsplittableIntervals.push({ start: i, end: i + 2 })
+    }
+  }
+
+  const legal: Array<number> = []
+  for (let k = 0; k <= n; k += 1) {
+    if (k < n && messages[k]!.role === "tool") {
+      continue
+    }
+    // Never leave leading `system` messages unpinned in `[0, k)` when slicing raw turn arrays directly
+    if (k > 0 && messages[k - 1]!.role === "system") {
+      continue
+    }
+    let insideSpan = false
+    for (const span of unsplittableIntervals) {
+      if (k > span.start && k < span.end) {
+        insideSpan = true
+        break
+      }
+    }
+    if (!insideSpan) {
+      legal.push(k)
+    }
+  }
+
+  if (legal.length === 0 || legal[legal.length - 1] !== n) {
+    legal.push(n)
+  }
+  return legal
+}
+
+export interface SnapCompactionCutOptions {
+  readonly keepRecentTokens?: number | undefined
+  readonly direction?: "backward" | "forward" | "nearest" | undefined
+  readonly strictTokenBudget?: boolean | undefined
+}
+
+/**
+ * Snap an arbitrary candidate split index (or `keepRecentTokens` budget) onto the nearest
+ * 4-invariant legal compaction cut boundary.
+ */
+export function snapCompactionCutIndex(
+  messages: ReadonlyArray<ChatMessage>,
+  rawCutIndex: number,
+  options: SnapCompactionCutOptions = {}
+): number {
+  const n = messages.length
+  if (n === 0) return 0
+  const legal = computeLegalCompactionCutIndices(messages)
+
+  if (options.keepRecentTokens !== undefined && Number.isFinite(options.keepRecentTokens)) {
+    const budget = Math.max(0, Math.floor(options.keepRecentTokens))
+    if (budget <= 0) {
+      return n
+    }
+    // Walk legal cut indices from earliest (largest retained suffix) to latest (smallest retained suffix)
+    // and pick the earliest legal boundary whose suffix fits within `budget`.
+    let suffixTokens = estimateHistoryTokens(messages)
+    let cursor = 0
+    for (const candidate of legal) {
+      while (cursor < candidate) {
+        suffixTokens -= estimateMessageTokens(messages[cursor]!)
+        cursor += 1
+      }
+      if (suffixTokens <= budget) {
+        // If `strictTokenBudget !== true` and `candidate === n` while a non-empty legal exchange exists,
+        // keep the final legal exchange if rawCutIndex requested keeping at least 1 message.
+        if (
+          candidate === n &&
+          options.strictTokenBudget === false &&
+          legal.length >= 2 &&
+          rawCutIndex < n
+        ) {
+          return legal[legal.length - 2]!
+        }
+        return candidate
+      }
+    }
+    return n
+  }
+
+  const clamped = Math.max(0, Math.min(n, Math.floor(rawCutIndex)))
+  const direction = options.direction ?? "backward"
+
+  if (direction === "backward") {
+    let best = legal[0]!
+    for (const k of legal) {
+      if (k <= clamped) {
+        best = k
+      } else {
+        break
+      }
+    }
+    if (best <= clamped) return best
+    return legal[0]!
+  }
+
+  if (direction === "forward") {
+    for (const k of legal) {
+      if (k >= clamped) return k
+    }
+    return n
+  }
+
+  // `direction === "nearest"`
+  let nearest = legal[0]!
+  let bestDist = Math.abs(nearest - clamped)
+  for (const k of legal) {
+    const dist = Math.abs(k - clamped)
+    if (dist < bestDist) {
+      bestDist = dist
+      nearest = k
+    }
+  }
+  return nearest
+}
+
+export interface CompactionBoundaryPartition {
+  readonly pinnedSystemMessages: ReadonlyArray<ChatMessage>
+  readonly pinnedImmuneMessages: ReadonlyArray<ChatMessage>
+  readonly evictedMessages: ReadonlyArray<ChatMessage>
+  readonly retainedTail: ReadonlyArray<ChatMessage>
+  readonly cutIndex: number
+  readonly legalCutIndices: ReadonlyArray<number>
+}
+
+/**
+ * Partition a conversation array at a 4-invariant legal cut boundary while preserving:
+ * - Leading `role: "system"` messages in `pinnedSystemMessages` (never dropped or split)
+ * - Compaction-immune blocks from `[0, cutIndex)` in `pinnedImmuneMessages` (deduplicated)
+ * - 100% bijective `tool_call_id <-> tool` pairing in `retainedTail`.
+ */
+export function partitionCompactionHistory(
+  messages: ReadonlyArray<ChatMessage>,
+  options: {
+    readonly rawCutIndex?: number | undefined
+    readonly keepRecentTokens?: number | undefined
+    readonly keepRecentCount?: number | undefined
+    readonly direction?: "backward" | "forward" | "nearest" | undefined
+    readonly strictTokenBudget?: boolean | undefined
+  } = {}
+): CompactionBoundaryPartition {
+  let sysCount = 0
+  while (sysCount < messages.length && messages[sysCount]!.role === "system") {
+    sysCount += 1
+  }
+  const pinnedSystemMessages = messages.slice(0, sysCount)
+  const nonSystem = sysCount > 0 ? messages.slice(sysCount) : messages
+
+  const legalCutIndices = computeLegalCompactionCutIndices(nonSystem)
+  const defaultRawCut =
+    options.rawCutIndex !== undefined
+      ? options.rawCutIndex
+      : options.keepRecentCount !== undefined
+        ? Math.max(0, nonSystem.length - Math.max(0, Math.floor(options.keepRecentCount)))
+        : 0
+
+  const cutIndex = snapCompactionCutIndex(nonSystem, defaultRawCut, {
+    keepRecentTokens: options.keepRecentTokens,
+    direction: options.direction,
+    strictTokenBudget: options.strictTokenBudget
+  })
+
+  const rawEvicted = nonSystem.slice(0, cutIndex)
+  const rawRetained = nonSystem.slice(cutIndex)
+
+  const pinnedImmuneMessages: Array<ChatMessage> = []
+  const evictedMessages: Array<ChatMessage> = []
+  const seenImmuneContent = new Set<string>()
+  for (const m of rawRetained) {
+    if (isCompactionImmuneMessage(m)) {
+      seenImmuneContent.add(m.content.trim())
+    }
+  }
+  for (const m of rawEvicted) {
+    if (m.role !== "tool" && isCompactionImmuneMessage(m)) {
+      const key = m.content.trim()
+      if (!seenImmuneContent.has(key)) {
+        seenImmuneContent.add(key)
+        pinnedImmuneMessages.push(stripReasoningFromMessage(m))
+      }
+      continue
+    }
+    evictedMessages.push(m)
+  }
+
+  // Ensure 100% bijective tool_call_id <-> tool pairing even if input had pre-existing malformed records.
+  const retainedTail = repairToolPairInvariants(rawRetained)
+
+  return {
+    pinnedSystemMessages,
+    pinnedImmuneMessages,
+    evictedMessages,
+    retainedTail,
+    cutIndex,
+    legalCutIndices
+  }
+}
+
+function alignSplitIndexToApiRound(history: ReadonlyArray<ChatMessage>, splitIdx: number): number {
+  return snapCompactionCutIndex(history, splitIdx, { direction: "backward" })
 }
 
 export function isCompactionImmuneMessage(msg: ChatMessage): boolean {
   return (
     msg.content.includes(CONTEXT_NOTES_OPEN_TAG) ||
+    msg.content.includes(STANDING_USER_REJECTIONS_OPEN_TAG) ||
     msg.content.includes("<smolscan_session_ledger>") ||
     msg.content.includes("<compaction_immune_gotchas>") ||
     msg.content.includes("<invoked_skills>") ||
@@ -1003,6 +1699,497 @@ export function isCompactionImmuneMessage(msg: ChatMessage): boolean {
     msg.content.includes("<goal_objective>") ||
     msg.content.includes("<rsi_loop>")
   )
+}
+
+const TOOL_REJECTION_OR_PERMISSION_DENIAL_RE =
+  /^(?:User denied execution of|User denied\b|Tool execution denied\b|Permission denied\b|Proposed edit rejected\b|Plan rejected\b|Control request rejected\b|User rejected\b)/i
+
+const DENIED_OR_ERRORED_READ_RESULT_RE =
+  /^(?:Error:|Tool error:|Refused:|Invalid arguments|File not found|ENOENT:|EACCES:|EISDIR:|Permission denied|Tool execution denied|User denied|<tool_use_error>|Aborted\b)/i
+
+export function isDeniedOrErroredReadResult(content: string): boolean {
+  const trimmed = content.trimStart()
+  if (trimmed.length === 0) return false
+  return DENIED_OR_ERRORED_READ_RESULT_RE.test(trimmed)
+}
+
+function normalizeTrackedPathForExclusion(rawPath: string, cwd?: string): string {
+  const trimmed = rawPath.trim()
+  if (trimmed.length === 0) return ""
+  if (cwd && cwd.trim().length > 0) {
+    return path.resolve(cwd, trimmed).replace(/\\/g, "/")
+  }
+  const posix = trimmed.replace(/\\/g, "/")
+  const normalized = path.posix.normalize(posix)
+  return normalized.startsWith("./") ? normalized.slice(2) : normalized
+}
+
+/**
+ * Identify file paths whose latest file operation in `messages` was a denied or errored `read`
+ * (and not superseded later by a successful `read`, `write`, or `edit`).
+ */
+export function extractDeniedOrErroredReadPaths(
+  messages: ReadonlyArray<ChatMessage>,
+  cwd?: string
+): ReadonlySet<string> {
+  const callById = new Map<string, { readonly name: string; readonly arguments: string }>()
+  for (const msg of messages) {
+    if (msg.role === "assistant" && msg.toolCalls) {
+      for (const tc of msg.toolCalls) {
+        callById.set(tc.id, tc)
+      }
+    }
+  }
+
+  const deniedPaths = new Set<string>()
+  for (const msg of messages) {
+    if (msg.role !== "tool") continue
+    const paired = msg.toolCallId ? callById.get(msg.toolCallId) : undefined
+    const toolName = (msg.toolName ?? paired?.name ?? "").trim().toLowerCase()
+    if (
+      toolName !== "read" &&
+      toolName !== "read_file" &&
+      toolName !== "read_image" &&
+      toolName !== "write" &&
+      toolName !== "write_file" &&
+      toolName !== "edit" &&
+      toolName !== "edit_file" &&
+      toolName !== "multi_edit" &&
+      toolName !== "notebook_edit"
+    ) {
+      continue
+    }
+    const parsedArgs = paired ? safeParseJsonObject(paired.arguments) : {}
+    const rawTarget = pickStringArg(
+      parsedArgs,
+      "filePath",
+      "file_path",
+      "path",
+      "notebook_path"
+    )
+    if (!rawTarget) continue
+    const normAbs = normalizeTrackedPathForExclusion(rawTarget, cwd)
+    const normRel = normalizeTrackedPathForExclusion(rawTarget)
+    const isReadOp =
+      toolName === "read" || toolName === "read_file" || toolName === "read_image"
+    if (isReadOp) {
+      if (isDeniedOrErroredReadResult(msg.content)) {
+        if (normAbs) deniedPaths.add(normAbs)
+        if (normRel) deniedPaths.add(normRel)
+      } else {
+        if (normAbs) deniedPaths.delete(normAbs)
+        if (normRel) deniedPaths.delete(normRel)
+      }
+    } else if (!looksLikeToolFailure(msg.content) && !isDeniedOrErroredReadResult(msg.content)) {
+      if (normAbs) deniedPaths.delete(normAbs)
+      if (normRel) deniedPaths.delete(normRel)
+    }
+  }
+
+  return deniedPaths
+}
+
+const USER_STANDING_CONSTRAINT_CLAUSE_RE =
+  /\b(?:don't|do\s+not|never|stop\s+[a-z]+ing|must\s+not|please\s+don't|please\s+avoid|instead\s+of)\b|^(?:no[,!:\s]+(?:don't|do\s+not|use|keep|leave|skip|stop)|reject(?:ed)?\b|cancel\s+that\b|revert\s+that\b)|\[(?:plan|tool|command|edit)\s+rejected\]/i
+
+function stripFencedCodeBlocks(text: string): string {
+  return text.replace(/```[\s\S]*?```/g, " ")
+}
+
+function normalizeRejectionDedupKey(item: string): string {
+  return item
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/[.;,!]+$/g, "")
+    .trim()
+}
+
+function parsePriorStandingRejectionsBlock(content: string): ReadonlyArray<string> {
+  const out: Array<string> = []
+  const blockRe = /<standing_user_rejections>([\s\S]*?)<\/standing_user_rejections>/g
+  let match: RegExpExecArray | null
+  while ((match = blockRe.exec(content)) !== null) {
+    const inner = match[1] ?? ""
+    for (const rawLine of inner.split(/\r?\n/)) {
+      const line = rawLine.trim()
+      if (line.startsWith("- ")) {
+        const body = line.slice(2).trim()
+        if (body.length > 0) out.push(body)
+      }
+    }
+  }
+  return out
+}
+
+/**
+ * Deterministically extract standing user constraints, explicit corrections, and rejected
+ * tool/plan approvals (`PROCESSED_REJECTIONS` parity), deduplicated across multi-compaction cycles.
+ */
+export function extractStandingUserRejections(
+  messages: ReadonlyArray<ChatMessage>,
+  options: {
+    readonly maxItems?: number | undefined
+    readonly maxItemChars?: number | undefined
+  } = {}
+): ReadonlyArray<string> {
+  const maxItems = Math.max(1, Math.floor(options.maxItems ?? MAX_STANDING_USER_REJECTIONS_ITEMS))
+  const maxItemChars = Math.max(80, Math.floor(options.maxItemChars ?? 240))
+
+  const callById = new Map<string, { readonly name: string; readonly arguments: string }>()
+  for (const msg of messages) {
+    if (msg.role === "assistant" && msg.toolCalls) {
+      for (const tc of msg.toolCalls) {
+        callById.set(tc.id, tc)
+      }
+    }
+  }
+
+  const orderedByKey = new Map<string, string>()
+  const addItem = (raw: string): void => {
+    const cleaned = raw.replace(/\s+/g, " ").trim()
+    if (cleaned.length < 4) return
+    const clipped =
+      cleaned.length > maxItemChars ? `${cleaned.slice(0, maxItemChars - 3)}...` : cleaned
+    const key = normalizeRejectionDedupKey(clipped)
+    if (key.length === 0) return
+    if (orderedByKey.has(key)) {
+      // Refresh chronological recency without duplicating
+      orderedByKey.delete(key)
+    }
+    orderedByKey.set(key, clipped)
+  }
+
+  for (const msg of messages) {
+    if (msg.content.includes(STANDING_USER_REJECTIONS_OPEN_TAG)) {
+      for (const prev of parsePriorStandingRejectionsBlock(msg.content)) {
+        addItem(prev)
+      }
+    }
+
+    if (msg.role === "tool") {
+      const trimmed = msg.content.trim()
+      if (TOOL_REJECTION_OR_PERMISSION_DENIAL_RE.test(trimmed)) {
+        const paired = msg.toolCallId ? callById.get(msg.toolCallId) : undefined
+        const parsedArgs = paired ? safeParseJsonObject(paired.arguments) : {}
+        const target =
+          pickStringArg(parsedArgs, "command", "filePath", "file_path", "path", "url") || ""
+        const firstLine = trimmed.split(/\r?\n/)[0]?.trim() ?? trimmed
+        const formatted =
+          paired && target && !firstLine.includes(target.slice(0, 32))
+            ? `[Tool rejected: ${paired.name}(${target.slice(0, 80)})] ${firstLine}`
+            : `[Tool rejected] ${firstLine}`
+        addItem(formatted)
+      }
+      continue
+    }
+
+    if (msg.role !== "user") continue
+    if (isSyntheticMidTurnUserMessage(msg)) continue
+    if (
+      msg.content.trimStart().startsWith("<compacted_context>") ||
+      msg.content.trimStart().startsWith(STANDING_USER_REJECTIONS_OPEN_TAG) ||
+      msg.content.trimStart().startsWith("<smolscan_session_ledger>")
+    ) {
+      continue
+    }
+
+    const proseOnly = stripFencedCodeBlocks(extractSubstantiveUserPromptText(msg.content))
+    for (const rawLine of proseOnly.split(/\r?\n/)) {
+      const line = rawLine.trim()
+      if (line.length === 0) continue
+      // Split multi-sentence paragraphs on sentence boundaries while keeping concise lines intact
+      const clauses = line.length > maxItemChars ? line.split(/(?<=[.!?])\s+/) : [line]
+      for (const clause of clauses) {
+        const trimmedClause = clause.trim()
+        if (trimmedClause.length < 6) continue
+        // Skip rhetorical questions like "Why don't we..." that are suggestions rather than rejections
+        if (/^(?:why\s+don't\s+(?:we|you)|don't\s+you\s+think)\b/i.test(trimmedClause)) {
+          continue
+        }
+        if (USER_STANDING_CONSTRAINT_CLAUSE_RE.test(trimmedClause)) {
+          addItem(trimmedClause)
+        }
+      }
+    }
+  }
+
+  const all = [...orderedByKey.values()]
+  return all.slice(-maxItems)
+}
+
+export function formatStandingUserRejectionsBlock(
+  items: ReadonlyArray<string>,
+  options: { readonly maxTokens?: number | undefined } = {}
+): string {
+  if (items.length === 0) return ""
+  const maxTokens = Math.max(
+    64,
+    Math.floor(options.maxTokens ?? MAX_STANDING_USER_REJECTIONS_TOKENS)
+  )
+  const maxChars = Math.max(
+    240,
+    Math.floor(maxTokens * CONSERVATIVE_CHARS_PER_TOKEN)
+  )
+  const header =
+    "Standing user constraints & rejected actions (carry forward verbatim — do NOT violate or re-propose):"
+  const overhead =
+    STANDING_USER_REJECTIONS_OPEN_TAG.length +
+    STANDING_USER_REJECTIONS_CLOSE_TAG.length +
+    header.length +
+    6
+
+  // Select newest-first within `maxChars`, then restore chronological order
+  const selectedReversed: Array<string> = []
+  let usedChars = overhead
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const bullet = `- ${items[i]!}`
+    if (selectedReversed.length > 0 && usedChars + bullet.length + 1 > maxChars) {
+      break
+    }
+    const boundedBullet =
+      usedChars + bullet.length + 1 > maxChars
+        ? `- ${items[i]!.slice(0, Math.max(32, maxChars - usedChars - 6))}...`
+        : bullet
+    selectedReversed.push(boundedBullet)
+    usedChars += boundedBullet.length + 1
+  }
+  if (selectedReversed.length === 0) return ""
+  selectedReversed.reverse()
+  return `${STANDING_USER_REJECTIONS_OPEN_TAG}\n${header}\n${selectedReversed.join("\n")}\n${STANDING_USER_REJECTIONS_CLOSE_TAG}`
+}
+
+const VERIFICATION_COMMAND_ANCHOR_RE =
+  /\b(?:pnpm|npm|yarn|bun|vitest|tsc|tsgo|tsrs|pytest|cargo|coax|make|go\s+test|check|verify|test(?::[a-z0-9_-]+)?)\b/i
+
+function parsePriorRecentStateAnchor(content: string): {
+  readonly branchOrWorktree?: string | undefined
+  readonly mutatedFiles: ReadonlyArray<string>
+  readonly lastVerification?: string | undefined
+  readonly openTasks: ReadonlyArray<string>
+} {
+  let branchOrWorktree: string | undefined
+  const mutatedFiles: Array<string> = []
+  let lastVerification: string | undefined
+  const openTasks: Array<string> = []
+
+  const re = /<recent-state-anchor>([\s\S]*?)<\/recent-state-anchor>/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(content)) !== null) {
+    const body = m[1] ?? ""
+    for (const rawLine of body.split(/\r?\n/)) {
+      const line = rawLine.trim()
+      if (line.startsWith("Branch/worktree:")) {
+        const v = line.slice("Branch/worktree:".length).trim()
+        if (v) branchOrWorktree = v
+      } else if (line.startsWith("Mutated files:")) {
+        const rawList = line.slice("Mutated files:".length).trim()
+        for (const item of rawList.split(",").map((s) => s.trim()).filter(Boolean)) {
+          if (!mutatedFiles.includes(item)) mutatedFiles.push(item)
+        }
+      } else if (line.startsWith("Last verification:")) {
+        const v = line.slice("Last verification:".length).trim()
+        if (v) lastVerification = v
+      } else if (line.startsWith("Open tasks:")) {
+        const v = line.slice("Open tasks:".length).trim()
+        for (const item of v.split(";").map((s) => s.trim()).filter(Boolean)) {
+          if (!openTasks.includes(item)) openTasks.push(item)
+        }
+      }
+    }
+  }
+  return { branchOrWorktree, mutatedFiles, lastVerification, openTasks }
+}
+
+/**
+ * Build a deterministic `<= 2,000`-char `<recent-state-anchor>` capturing operational ground truth:
+ * active git branch/worktree, recently mutated file paths (`write`/`edit`), last verification
+ * command status (`PASS`/`FAIL`), active open tasks, and the newest retained assistant turn.
+ */
+export function buildRecentStateAnchor(
+  messages: ReadonlyArray<ChatMessage>,
+  options: {
+    readonly activeWorktree?: string | undefined
+    readonly activeBranch?: string | undefined
+    readonly openTasks?: ReadonlyArray<string> | undefined
+    readonly newestRetainedAssistantText?: string | undefined
+    readonly maxChars?: number | undefined
+  } = {}
+): string {
+  const maxChars = Math.min(
+    MAX_RECENT_STATE_ANCHOR_CHARS,
+    Math.max(200, Math.floor(options.maxChars ?? MAX_RECENT_STATE_ANCHOR_CHARS))
+  )
+
+  let detectedBranch = options.activeBranch?.trim() || undefined
+  let detectedWorktree = options.activeWorktree?.trim() || undefined
+  const mutatedSet = new Set<string>()
+  let lastVerification: string | undefined
+  let openTasks: Array<string> = options.openTasks ? [...options.openTasks] : []
+  let latestAssistantProse = options.newestRetainedAssistantText?.trim() || ""
+
+  const toolResultById = new Map<string, ChatMessage>()
+  for (const msg of messages) {
+    if (msg.content.includes(RECENT_STATE_ANCHOR_OPEN_TAG)) {
+      const prior = parsePriorRecentStateAnchor(msg.content)
+      if (!detectedWorktree && !detectedBranch && prior.branchOrWorktree) {
+        detectedWorktree = prior.branchOrWorktree
+      }
+      for (const f of prior.mutatedFiles) mutatedSet.add(f)
+      if (prior.lastVerification) lastVerification = prior.lastVerification
+      if (openTasks.length === 0 && prior.openTasks.length > 0) {
+        openTasks = [...prior.openTasks]
+      }
+    }
+    if (msg.role === "tool" && msg.toolCallId) {
+      toolResultById.set(msg.toolCallId, msg)
+    }
+  }
+
+  for (const msg of messages) {
+    if (!detectedWorktree) {
+      const wtMatch = /Active worktree:\s*([^\r\n]+)/.exec(msg.content)
+      if (wtMatch?.[1]) detectedWorktree = wtMatch[1].trim()
+    }
+    if (!detectedBranch) {
+      const brMatch = /\bOn branch\s+([A-Za-z0-9._/-]+)/.exec(msg.content)
+      if (brMatch?.[1]) detectedBranch = brMatch[1].trim()
+    }
+    if (msg.role === "user" && msg.content.includes("<restored_todos")) {
+      const parsedTodos: Array<string> = []
+      for (const rawLine of msg.content.split(/\r?\n/)) {
+        const m = /^-\s*[◐○]\s*\((in_progress|pending)\)\s*(.+?)(?:\s*\[id:[^\]]+\])?$/.exec(
+          rawLine.trim()
+        )
+        if (m?.[2]) parsedTodos.push(`${m[2].trim()} (${m[1]})`)
+      }
+      if (parsedTodos.length > 0 && !options.openTasks) {
+        openTasks = parsedTodos
+      }
+    }
+
+    if (msg.role === "assistant") {
+      if (
+        !options.newestRetainedAssistantText &&
+        msg.content.trim().length > 0 &&
+        !msg.content.startsWith("Context compacted.") &&
+        !msg.content.includes(MID_TURN_LEDGER_OPEN_TAG)
+      ) {
+        latestAssistantProse = msg.content.replace(/\s+/g, " ").trim()
+      }
+      if (!msg.toolCalls) continue
+      for (const tc of msg.toolCalls) {
+        const args = safeParseJsonObject(tc.arguments)
+        const toolOut = toolResultById.get(tc.id)?.content ?? ""
+        const lower = tc.name.toLowerCase()
+
+        if (
+          lower === "write" ||
+          lower === "write_file" ||
+          lower === "edit" ||
+          lower === "edit_file" ||
+          lower === "multi_edit" ||
+          lower === "notebook_edit"
+        ) {
+          const target = pickStringArg(args, "filePath", "file_path", "path", "notebook_path")
+          if (target && !looksLikeToolFailure(toolOut) && !isDeniedOrErroredReadResult(toolOut)) {
+            mutatedSet.delete(target)
+            mutatedSet.add(target)
+          }
+          continue
+        }
+
+        if (lower === "todowrite" && !options.openTasks) {
+          const rawTodos = args["todos"]
+          const todoArr: ReadonlyArray<unknown> = Array.isArray(rawTodos)
+            ? rawTodos
+            : typeof rawTodos === "string"
+              ? (() => {
+                  try {
+                    const p: unknown = JSON.parse(rawTodos)
+                    return Array.isArray(p) ? p : []
+                  } catch {
+                    return []
+                  }
+                })()
+              : []
+          const active: Array<string> = []
+          for (const item of todoArr) {
+            if (typeof item === "object" && item !== null) {
+              const rec = item as Record<string, unknown>
+              const status = typeof rec["status"] === "string" ? rec["status"] : ""
+              const content = typeof rec["content"] === "string" ? rec["content"].trim() : ""
+              if ((status === "in_progress" || status === "pending") && content.length > 0) {
+                active.push(`${content.slice(0, 80)} (${status})`)
+              }
+            }
+          }
+          openTasks = active
+          continue
+        }
+
+        if (lower === "bash" || lower === "shell" || lower === "exec_command") {
+          const cmd = pickStringArg(args, "command", "cmd").replace(/\s+/g, " ")
+          if (!cmd) continue
+          const wtCmdMatch = /\bgit\s+(?:-C\s+\S+\s+)?worktree\s+add\s+(?:-[bB]\s+(\S+)\s+)?(\S+)/.exec(
+            cmd
+          )
+          if (wtCmdMatch && !looksLikeToolFailure(toolOut)) {
+            if (wtCmdMatch[1] && !options.activeBranch) detectedBranch = wtCmdMatch[1]
+            if (wtCmdMatch[2] && !options.activeWorktree) detectedWorktree = wtCmdMatch[2]
+          }
+          const checkoutMatch = /\bgit\s+(?:checkout\s+-[bB]|switch\s+-[cC])\s+([A-Za-z0-9._/-]+)/.exec(
+            cmd
+          )
+          if (checkoutMatch?.[1] && !looksLikeToolFailure(toolOut) && !options.activeBranch) {
+            detectedBranch = checkoutMatch[1]
+          }
+          if (VERIFICATION_COMMAND_ANCHOR_RE.test(cmd) && toolOut.trim().length > 0) {
+            const sanitizedOut = sanitizeToolOutputForCompaction(toolOut)
+            const { exitTag, oneLine } = summarizeBashResultOneLine(sanitizedOut)
+            const failed =
+              (exitTag !== "exit 0" && exitTag !== "done") ||
+              /\b(?:FAIL|FAILED|AssertionError|error TS\d+)\b/.test(sanitizedOut)
+            const verdict = failed ? "FAIL" : "PASS"
+            const suffix = oneLine.length > 0 ? ` — ${oneLine.slice(0, 80)}` : ""
+            lastVerification = `[VERIFIED] ${verdict} (${exitTag}) \`${cmd.slice(0, 80)}\`${suffix}`
+          }
+        }
+      }
+    }
+  }
+
+  const lines: Array<string> = []
+  const branchWorktreeParts = [
+    detectedBranch ? `branch=${detectedBranch}` : "",
+    detectedWorktree ? `worktree=${detectedWorktree}` : ""
+  ].filter(Boolean)
+  if (branchWorktreeParts.length > 0) {
+    lines.push(`Branch/worktree: ${branchWorktreeParts.join(" · ")}`)
+  }
+  const recentMutated = [...mutatedSet].reverse().slice(0, 12)
+  if (recentMutated.length > 0) {
+    lines.push(`Mutated files: ${recentMutated.join(", ")}`)
+  }
+  if (lastVerification) {
+    lines.push(`Last verification: ${lastVerification}`)
+  }
+  if (openTasks.length > 0) {
+    lines.push(`Open tasks: ${openTasks.slice(0, 6).join("; ")}`)
+  }
+  if (latestAssistantProse.length > 0) {
+    lines.push(
+      `Newest retained assistant state (already completed — do NOT summarize as pending): ${latestAssistantProse.slice(0, 420)}`
+    )
+  }
+
+  if (lines.length === 0) return ""
+  const tagOverhead = RECENT_STATE_ANCHOR_OPEN_TAG.length + RECENT_STATE_ANCHOR_CLOSE_TAG.length + 2
+  const innerBudget = Math.max(64, maxChars - tagOverhead)
+  let inner = lines.join("\n")
+  if (inner.length > innerBudget) {
+    inner = `${inner.slice(0, Math.max(32, innerBudget - 12)).trimEnd()}\n…[clipped]`
+  }
+  return `${RECENT_STATE_ANCHOR_OPEN_TAG}\n${inner}\n${RECENT_STATE_ANCHOR_CLOSE_TAG}`
 }
 
 function scoreToAction(score: number): ScoredHistoryChunk["action"] {
@@ -1184,13 +2371,17 @@ export function compactConversationWithDecision(
         } else {
           for (const m of metas) {
             chunks.push(m)
+            const rawText =
+              m.message.role === "tool"
+                ? sanitizeToolOutputForCompaction(m.message.content)
+                : m.message.content
             if (m.action === "key_facts") {
               condensedLines.push(
-                `- [${m.message.role}${m.message.toolName ? `:${m.message.toolName}` : ""}] ${m.message.content.replace(/\s+/g, " ").slice(0, 260)}`
+                `- [${m.message.role}${m.message.toolName ? `:${m.message.toolName}` : ""}] ${rawText.replace(/\s+/g, " ").slice(0, 260)}`
               )
             } else if (m.action === "one_line") {
               condensedLines.push(
-                `- [${m.message.role}${m.message.toolName ? `:${m.message.toolName}` : ""}] ${m.message.content.replace(/\s+/g, " ").slice(0, 100)}`
+                `- [${m.message.role}${m.message.toolName ? `:${m.message.toolName}` : ""}] ${rawText.replace(/\s+/g, " ").slice(0, 100)}`
               )
             }
           }
@@ -1203,8 +2394,9 @@ export function compactConversationWithDecision(
       chunks.push(meta)
       if (msg.role === "tool") {
         if (meta.action !== "omit") {
+          const sanitizedTool = sanitizeToolOutputForCompaction(msg.content)
           condensedLines.push(
-            `- [tool${msg.toolName ? `:${msg.toolName}` : ""}] ${msg.content.replace(/\s+/g, " ").slice(0, 200)}`
+            `- [tool${msg.toolName ? `:${msg.toolName}` : ""}] ${sanitizedTool.replace(/\s+/g, " ").slice(0, 200)}`
           )
         }
       } else if (meta.action === "keep_verbatim") {
@@ -1228,19 +2420,35 @@ export function compactConversationWithDecision(
     }
 
     const rawCompacted: Array<ChatMessage> = []
+    const decisionAnchor = buildRecentStateAnchor(history)
     if (condensedLines.length > 0) {
       const boundedCondensed = condensedLines.slice(-48)
+      const anchorSuffix = decisionAnchor.length > 0 ? `\n\n${decisionAnchor}` : ""
       rawCompacted.push({
         role: "user",
-        content: `<compacted_context>\nFocus: ${activeQuery}\n${boundedCondensed.join("\n")}\n</compacted_context>`
+        content: `<compacted_context>\nFocus: ${activeQuery}\n${boundedCondensed.join("\n")}${anchorSuffix}\n</compacted_context>`
       })
     }
-    const compactedRetained = stripImagesOutsideActiveWindow(retainedMessages, {
+    const standingRejections = extractStandingUserRejections(history)
+    const standingRejectionsBlock = formatStandingUserRejectionsBlock(standingRejections)
+    const filteredRetained = retainedMessages.filter(
+      (m) => !m.content.includes(STANDING_USER_REJECTIONS_OPEN_TAG)
+    )
+    const filteredRecent = recent.filter(
+      (m) => !m.content.includes(STANDING_USER_REJECTIONS_OPEN_TAG)
+    )
+    if (standingRejectionsBlock.length > 0) {
+      rawCompacted.push({
+        role: "user",
+        content: standingRejectionsBlock
+      })
+    }
+    const compactedRetained = stripImagesOutsideActiveWindow(filteredRetained, {
       maxRecentMessages: 0,
       maxActiveImages: 0,
       reason: "compacted"
     })
-    rawCompacted.push(...compactedRetained, ...recent)
+    rawCompacted.push(...compactedRetained, ...filteredRecent)
     const compactedMessages = repairToolPairInvariants(rawCompacted)
 
     // If still very large and no decision server scored chunks, delegate to standard compactor
@@ -1611,6 +2819,8 @@ const MID_TURN_SYNTHETIC_WRAPPER_TAGS = [
 const MID_TURN_SYNTHETIC_USER_PREFIXES = [
   "Earlier rounds compacted into the ledger above.",
   CONTEXT_NOTES_OPEN_TAG,
+  STANDING_USER_REJECTIONS_OPEN_TAG,
+  RECENT_STATE_ANCHOR_OPEN_TAG,
   "<post_compaction_restoration",
   "<compacted_context",
   "<conversation-checkpoint",
@@ -1733,7 +2943,7 @@ function mergePriorMidTurnLedger(
         filesEdited.set(item, Math.max(filesEdited.get(item) ?? 0, 1))
       }
     } else if (section === "commands") {
-      commandsRun.push(item)
+      commandsRun.push(stripLeadingEpistemicTag(item))
     } else if (section === "spills") {
       if (item.startsWith("/") && (item.endsWith(".txt") || item.endsWith(".log"))) {
         spillRefs.add(item)
@@ -1986,18 +3196,23 @@ export function compactMidTurnMessages(
       }
       for (const call of head.toolCalls) {
         const parsedArgs = safeParseJsonObject(call.arguments)
-        const toolOut = toolResultsById.get(call.id)?.content ?? ""
+        const rawToolOut = toolResultsById.get(call.id)?.content ?? ""
+        const toolOut = sanitizeToolOutputForCompaction(rawToolOut)
         if (call.name === "read") {
-          const target = pickStringArg(parsedArgs, "filePath", "path", "file_path") || "(unknown)"
-          const range = extractReadLineRange(parsedArgs, toolOut)
-          const ranges = filesRead.get(target) ?? new Set<string>()
-          ranges.add(range)
-          filesRead.set(target, ranges)
+          if (!isDeniedOrErroredReadResult(rawToolOut)) {
+            const target = pickStringArg(parsedArgs, "filePath", "path", "file_path") || "(unknown)"
+            const range = extractReadLineRange(parsedArgs, toolOut)
+            const ranges = filesRead.get(target) ?? new Set<string>()
+            ranges.add(range)
+            filesRead.set(target, ranges)
+          }
         } else if (call.name === "read_image") {
-          const target = pickStringArg(parsedArgs, "path", "filePath", "file_path") || "(image)"
-          const ranges = filesRead.get(target) ?? new Set<string>()
-          ranges.add("image")
-          filesRead.set(target, ranges)
+          if (!isDeniedOrErroredReadResult(rawToolOut)) {
+            const target = pickStringArg(parsedArgs, "path", "filePath", "file_path") || "(image)"
+            const ranges = filesRead.get(target) ?? new Set<string>()
+            ranges.add("image")
+            filesRead.set(target, ranges)
+          }
         } else if (
           tbenchUiCapabilities.formatVisualToolLedgerAction(
             call.name,
@@ -2018,7 +3233,7 @@ export function compactMidTurnMessages(
           )
         } else if (call.name === "write" || call.name === "edit") {
           const target = pickStringArg(parsedArgs, "filePath", "path", "file_path")
-          if (target && !looksLikeToolFailure(toolOut)) {
+          if (target && !looksLikeToolFailure(rawToolOut) && !isDeniedOrErroredReadResult(rawToolOut)) {
             filesEdited.set(target, (filesEdited.get(target) ?? 0) + 1)
           }
         } else if (call.name === "bash") {
@@ -2042,11 +3257,15 @@ export function compactMidTurnMessages(
         }
       }
       if (head.content.trim().length >= 40 && !head.content.includes(MID_TURN_LEDGER_OPEN_TAG)) {
-        proseNotes.push(head.content.replace(/\s+/g, " ").trim().slice(0, 140))
+        const rawNote = head.content.replace(/\s+/g, " ").trim().slice(0, 140)
+        const stance = classifyEpistemicStance(rawNote, { backedByToolOutput: true })
+        proseNotes.push(tagEpistemicClaim(rawNote, stance))
       }
     } else if (head.role === "assistant") {
       if (head.content.trim().length >= 40 && !head.content.includes(MID_TURN_LEDGER_OPEN_TAG)) {
-        proseNotes.push(head.content.replace(/\s+/g, " ").trim().slice(0, 160))
+        const rawNote = head.content.replace(/\s+/g, " ").trim().slice(0, 160)
+        const stance = classifyEpistemicStance(rawNote, { backedByToolOutput: false })
+        proseNotes.push(tagEpistemicClaim(rawNote, stance))
       }
     } else if (head.role === "user") {
       if (!isSyntheticMidTurnUserMessage(head)) {
@@ -2107,7 +3326,7 @@ export function compactMidTurnMessages(
   if (commandsRun.length > 0) {
     ledgerLines.push("Commands run:")
     for (const item of commandsRun.slice(-16)) {
-      ledgerLines.push(`- ${item}`)
+      ledgerLines.push(`- [VERIFIED] ${stripLeadingEpistemicTag(item)}`)
     }
   }
   if (spillLogRefsList.length > 0) {
@@ -2256,6 +3475,10 @@ export interface ProgressiveShakeOptions {
   readonly contextNotesBlock?: string | undefined
   readonly editCountsByFile?: Readonly<Record<string, number>> | undefined
   readonly activeWorktree?: string | undefined
+  readonly activeBranch?: string | undefined
+  readonly openTasks?: ReadonlyArray<string> | undefined
+  readonly transcriptPath?: string | undefined
+  readonly transcriptLineRange?: { readonly startLine: number; readonly endLine: number } | undefined
   readonly reportedBeforeTokens?: number | undefined
   readonly minCompressionRatio?: number | undefined
   /** When true, attempts in-place Stage 1 (reasoning strip) & Stage 2 (tool stub) before folding rounds. */
@@ -2818,6 +4041,22 @@ export function planProgressiveShakeCompaction(
     ) {
       cutGroupIdx = activeUserGroupIdx
     }
+    // Enforce Invariant 2 on group boundary: never cut right between a user message and an
+    // immediately following empty/thinking-only partial assistant step, nor mid-reasoning chain.
+    while (cutGroupIdx > 0 && cutGroupIdx < groups.length) {
+      const prevFirst = groups[cutGroupIdx - 1]?.[0]
+      const curFirst = groups[cutGroupIdx]?.[0]
+      if (
+        prevFirst &&
+        curFirst &&
+        ((prevFirst.role === "user" && isThinkingOrEmptyPartialAssistant(curFirst)) ||
+          (isThinkingOrEmptyPartialAssistant(prevFirst) && curFirst.role === "assistant"))
+      ) {
+        cutGroupIdx -= 1
+        continue
+      }
+      break
+    }
 
     const rawRecentGroups = groups.slice(cutGroupIdx)
     let stubbedInKept = 0
@@ -2939,18 +4178,25 @@ export function planProgressiveShakeCompaction(
         }
         for (const call of head.toolCalls) {
           const parsedArgs = safeParseJsonObject(call.arguments)
-          const toolOut = toolResultsById.get(call.id)?.content ?? ""
+          const rawToolOut = toolResultsById.get(call.id)?.content ?? ""
+          const toolOut = sanitizeToolOutputForCompaction(rawToolOut)
           if (call.name === "read") {
             const target = pickStringArg(parsedArgs, "filePath", "path", "file_path") || "(unknown)"
-            const range = extractReadLineRange(parsedArgs, toolOut)
-            const ranges = filesRead.get(target) ?? new Set<string>()
-            ranges.add(range)
-            filesRead.set(target, ranges)
+            if (!isDeniedOrErroredReadResult(rawToolOut)) {
+              const range = extractReadLineRange(parsedArgs, toolOut)
+              const ranges = filesRead.get(target) ?? new Set<string>()
+              ranges.add(range)
+              filesRead.set(target, ranges)
+            } else if (!TOOL_REJECTION_OR_PERMISSION_DENIAL_RE.test(rawToolOut.trim())) {
+              openErrors.push(`read(${target}): ${toolOut.split(/\r?\n/)[0]?.slice(0, 96) ?? "failed"}`)
+            }
           } else if (call.name === "read_image") {
-            const target = pickStringArg(parsedArgs, "path", "filePath", "file_path") || "(image)"
-            const ranges = filesRead.get(target) ?? new Set<string>()
-            ranges.add("image")
-            filesRead.set(target, ranges)
+            if (!isDeniedOrErroredReadResult(rawToolOut)) {
+              const target = pickStringArg(parsedArgs, "path", "filePath", "file_path") || "(image)"
+              const ranges = filesRead.get(target) ?? new Set<string>()
+              ranges.add("image")
+              filesRead.set(target, ranges)
+            }
           } else if (
             tbenchUiCapabilities.formatVisualToolLedgerAction(
               call.name,
@@ -2971,9 +4217,9 @@ export function planProgressiveShakeCompaction(
             )
           } else if (call.name === "write" || call.name === "edit") {
             const target = pickStringArg(parsedArgs, "filePath", "path", "file_path")
-            if (target && !looksLikeToolFailure(toolOut)) {
+            if (target && !looksLikeToolFailure(rawToolOut) && !isDeniedOrErroredReadResult(rawToolOut)) {
               filesEdited.set(target, (filesEdited.get(target) ?? 0) + 1)
-            } else if (target && looksLikeToolFailure(toolOut)) {
+            } else if (target && looksLikeToolFailure(rawToolOut)) {
               openErrors.push(`${call.name}(${target}): ${toolOut.split(/\r?\n/)[0]?.slice(0, 96) ?? "failed"}`)
             }
           } else if (call.name === "bash") {
@@ -3006,11 +4252,15 @@ export function planProgressiveShakeCompaction(
           }
         }
         if (head.content.trim().length >= 40 && !head.content.includes(MID_TURN_LEDGER_OPEN_TAG)) {
-          proseNotes.push(head.content.replace(/\s+/g, " ").trim().slice(0, 140))
+          const rawNote = head.content.replace(/\s+/g, " ").trim().slice(0, 140)
+          const stance = classifyEpistemicStance(rawNote, { backedByToolOutput: true })
+          proseNotes.push(tagEpistemicClaim(rawNote, stance))
         }
       } else if (head.role === "assistant") {
         if (head.content.trim().length >= 40 && !head.content.includes(MID_TURN_LEDGER_OPEN_TAG)) {
-          proseNotes.push(head.content.replace(/\s+/g, " ").trim().slice(0, 160))
+          const rawNote = head.content.replace(/\s+/g, " ").trim().slice(0, 160)
+          const stance = classifyEpistemicStance(rawNote, { backedByToolOutput: false })
+          proseNotes.push(tagEpistemicClaim(rawNote, stance))
         }
       } else if (head.role === "user") {
         if (!isSyntheticMidTurnUserMessage(head)) {
@@ -3079,7 +4329,7 @@ export function planProgressiveShakeCompaction(
         "Commands run (already executed in this workspace — use recorded results instead of re-running identical commands):"
       )
       for (const item of commandsRun.slice(-16)) {
-        ledgerLines.push(`- ${item}`)
+        ledgerLines.push(`- [VERIFIED] ${stripLeadingEpistemicTag(item)}`)
       }
     }
     if (openErrors.length > 0) {
@@ -3125,6 +4375,47 @@ export function planProgressiveShakeCompaction(
       continuationParts.push(
         `Mid-turn user steering (verbatim):\n${foldedSteeringMessages.map((s) => `- ${s}`).join("\n")}`
       )
+    }
+    const shakeStandingRejections = extractStandingUserRejections(nonSystem)
+    const shakeRejectionsBlock = formatStandingUserRejectionsBlock(shakeStandingRejections)
+    if (shakeRejectionsBlock.length > 0) {
+      // Deduplicate any stale `<standing_user_rejections>` from preservedImmuneMessages & recentMessages
+      for (let k = preservedImmuneMessages.length - 1; k >= 0; k -= 1) {
+        if (preservedImmuneMessages[k]!.content.includes(STANDING_USER_REJECTIONS_OPEN_TAG)) {
+          preservedImmuneMessages.splice(k, 1)
+        }
+      }
+      recentMessages = recentMessages
+        .map((m) =>
+          m.role !== "tool" && m.content.includes(STANDING_USER_REJECTIONS_OPEN_TAG)
+            ? {
+                ...m,
+                content: m.content
+                  .replace(/<standing_user_rejections>[\s\S]*?<\/standing_user_rejections>/g, "")
+                  .trim()
+              }
+            : m
+        )
+        .filter((m) => m.role === "tool" || m.content.length > 0 || (m.toolCalls?.length ?? 0) > 0)
+      continuationParts.push(shakeRejectionsBlock)
+    }
+    const shakeStateAnchor = buildRecentStateAnchor(nonSystem, {
+      activeWorktree: options.activeWorktree,
+      activeBranch: options.activeBranch,
+      openTasks: options.openTasks,
+      maxChars: 1_200
+    })
+    if (shakeStateAnchor.length > 0) {
+      continuationParts.push(shakeStateAnchor)
+    }
+    const shakeTranscriptFooter = formatTranscriptRecoveryFooter({
+      transcriptPath: options.transcriptPath,
+      startLine: options.transcriptLineRange?.startLine,
+      endLine: options.transcriptLineRange?.endLine,
+      messageCount: messages.length
+    })
+    if (shakeTranscriptFooter.length > 0) {
+      continuationParts.push(shakeTranscriptFooter)
     }
     // If an explicit fresh `options.contextNotesBlock` was passed, strip stale `<context_notes>`
     // blocks from `recentMessages` so only the latest scratchpad is present!
@@ -3340,6 +4631,8 @@ export interface PostCompactionFileEntry {
   readonly offset?: number | undefined
   readonly limit?: number | undefined
   readonly isPartialView?: boolean | undefined
+  readonly denied?: boolean | undefined
+  readonly errored?: boolean | undefined
 }
 
 export interface PostCompactionTodoItem {
@@ -3401,6 +4694,11 @@ export interface PostCompactionRestorationInput {
   readonly contextNotesBlock?: string | undefined
   /** Optional pre-formatted `<invoked_skills>...</invoked_skills>` block. */
   readonly invokedSkillsBlock?: string | undefined
+  /** Optional pre-compaction history inspected to exclude denied/errored `read` paths. */
+  readonly historyMessages?: ReadonlyArray<ChatMessage> | undefined
+  /** Optional file paths explicitly excluded from restoration (e.g. denied reads or microCompact-evicted reads). */
+  readonly excludedPaths?: ReadonlyArray<string> | undefined
+  readonly cwd?: string | undefined
   readonly mcpInstructions?: ReadonlyArray<PostCompactionMcpInstruction> | undefined
   readonly maxFiles?: number | undefined
   readonly maxTotalChars?: number | undefined
@@ -3781,11 +5079,46 @@ export function buildPostCompactionRestoration(
   const skippedHeavyFiles =
     isEmergencyReactive && (input.recentFiles?.length ?? 0) > 0
   if (!isEmergencyReactive && maxFiles > 0 && input.recentFiles && input.recentFiles.length > 0 && remainingChars >= 200) {
-    // Deduplicate by normalized path keeping highest `readAtMs`
+    const deniedOrExcludedSet = new Set<string>()
+    for (const p of extractDeniedOrErroredReadPaths(input.existingMessages ?? [], input.cwd)) {
+      deniedOrExcludedSet.add(p)
+    }
+    if (input.historyMessages && input.historyMessages.length > 0) {
+      for (const p of extractDeniedOrErroredReadPaths(input.historyMessages, input.cwd)) {
+        deniedOrExcludedSet.add(p)
+      }
+    }
+    if (input.excludedPaths) {
+      for (const raw of input.excludedPaths) {
+        const abs = normalizeTrackedPathForExclusion(raw, input.cwd)
+        const rel = normalizeTrackedPathForExclusion(raw)
+        if (abs) deniedOrExcludedSet.add(abs)
+        if (rel) deniedOrExcludedSet.add(rel)
+      }
+    }
+
+    // Deduplicate by normalized path keeping highest `readAtMs`, excluding denied/errored reads
     const byPath = new Map<string, PostCompactionFileEntry>()
     for (const entry of input.recentFiles) {
       const normalized = entry.path.trim()
       if (normalized.length === 0 || entry.content.length === 0) continue
+      if (entry.denied === true || entry.errored === true) continue
+      if (
+        (entry.lastOp === undefined || entry.lastOp === "read") &&
+        isDeniedOrErroredReadResult(entry.content)
+      ) {
+        continue
+      }
+      const normAbs = normalizeTrackedPathForExclusion(normalized, input.cwd)
+      const normRel = normalizeTrackedPathForExclusion(normalized)
+      if (
+        (entry.lastOp === undefined || entry.lastOp === "read") &&
+        (deniedOrExcludedSet.has(normalized) ||
+          (normAbs.length > 0 && deniedOrExcludedSet.has(normAbs)) ||
+          (normRel.length > 0 && deniedOrExcludedSet.has(normRel)))
+      ) {
+        continue
+      }
       const existing = byPath.get(normalized)
       if (!existing || (entry.readAtMs ?? 0) >= (existing.readAtMs ?? 0)) {
         byPath.set(normalized, { ...entry, path: normalized })
@@ -3894,6 +5227,9 @@ export function collectRecentFilesForRestoration(
     readonly maxFiles?: number | undefined
     readonly maxPerFileBytes?: number | undefined
     readonly readFileBuffer?: ((filePath: string) => Buffer) | undefined
+    readonly history?: ReadonlyArray<ChatMessage> | undefined
+    readonly excludedPaths?: Iterable<string> | undefined
+    readonly evictedReadPaths?: Iterable<string> | undefined
   } = {}
 ): ReadonlyArray<PostCompactionFileEntry> {
   const maxFiles = Math.max(0, Math.floor(options.maxFiles ?? DEFAULT_POST_COMPACTION_MAX_FILES))
@@ -3910,11 +5246,43 @@ export function collectRecentFilesForRestoration(
       })()
     : undefined
 
+  const excludedReadSet = new Set<string>()
+  if (options.history && options.history.length > 0) {
+    for (const p of extractDeniedOrErroredReadPaths(options.history, cwd)) {
+      excludedReadSet.add(p)
+    }
+  }
+  const addExcluded = (items: Iterable<string> | undefined): void => {
+    if (!items) return
+    for (const raw of items) {
+      const abs = normalizeTrackedPathForExclusion(raw, cwd)
+      const rel = normalizeTrackedPathForExclusion(raw)
+      if (abs) excludedReadSet.add(abs)
+      if (rel) excludedReadSet.add(rel)
+    }
+  }
+  addExcluded(options.excludedPaths)
+  addExcluded(options.evictedReadPaths)
+
   const entries = [...cache.values()].sort((a, b) => b.readAtMs - a.readAtMs)
   const out: Array<PostCompactionFileEntry> = []
 
   for (const entry of entries) {
     if (out.length >= maxFiles) break
+    if (entry.lastOp === undefined || entry.lastOp === "read") {
+      const entryAbs = normalizeTrackedPathForExclusion(entry.path, cwd)
+      const entryRel =
+        cwd && path.isAbsolute(entry.path)
+          ? normalizeTrackedPathForExclusion(path.relative(cwd, entry.path))
+          : normalizeTrackedPathForExclusion(entry.path)
+      if (
+        excludedReadSet.has(entry.path) ||
+        (entryAbs.length > 0 && excludedReadSet.has(entryAbs)) ||
+        (entryRel.length > 0 && excludedReadSet.has(entryRel))
+      ) {
+        continue
+      }
+    }
     let buf: Buffer
     try {
       buf = readBuf(entry.path)
