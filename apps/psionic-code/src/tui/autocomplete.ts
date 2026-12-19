@@ -1,8 +1,9 @@
 /**
  * Layer 7 — Interactive `/` slash command palette (with fixed-width popup metadata &
- * progressive argument hints) and cursor-relative `@file` / `@dir/` / `@agent` /
+ * progressive argument hints), cursor-relative `@file` / `@dir/` / `@agent` /
  * `@mcp-resource` fuzzy autocomplete (with quoted spaces, Unicode paths, `.ignore`/
- * `.rgignore` filtering, `.git/index` mtime invalidation, and LCP Tab completion).
+ * `.rgignore` filtering, `.git/index` mtime invalidation, and LCP Tab completion),
+ * and CS-03 inline `$skill` fuzzy autocomplete with disambiguated `skill://` insertion.
  */
 import { execFile } from "node:child_process"
 import fs from "node:fs"
@@ -15,6 +16,7 @@ import { tbenchUiCapabilities } from "#capabilities/tbench-ui"
 import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import { BUILTIN_COMMANDS, type CommandDescriptor } from "../contracts/command.ts"
 import type { AvailableModelOption } from "../chat/provider.ts"
+import { formatSkillMentionInsertion, toSkillMentionUri } from "../skills/mentions.ts"
 import { PSIONIC_GLYPHS } from "./layout.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
 
@@ -40,7 +42,13 @@ function toSlashCommandDescriptor(cmd: CommandDescriptor): SlashCommandDescripto
 export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<SlashCommandDescriptor> =
   BUILTIN_COMMANDS.map(toSlashCommandDescriptor)
 
-export type AutocompleteItemKind = "slash" | "file" | "directory" | "agent" | "mcp-resource"
+export type AutocompleteItemKind =
+  | "slash"
+  | "file"
+  | "directory"
+  | "agent"
+  | "mcp-resource"
+  | "skill"
 
 export interface AutocompleteItem {
   readonly kind: AutocompleteItemKind
@@ -54,6 +62,7 @@ export interface AutocompleteItem {
   readonly matchedAlias?: string | undefined
   readonly category?: string | undefined
   readonly isHint?: boolean | undefined
+  readonly skillKey?: string | undefined
 }
 
 export interface AgentAutocompleteOption {
@@ -68,6 +77,29 @@ export interface McpResourceAutocompleteOption {
   readonly name?: string | undefined
   readonly description?: string | undefined
   readonly mimeType?: string | undefined
+}
+
+export interface SkillAutocompleteSidecarInterface {
+  readonly displayName?: string | undefined
+  readonly shortDescription?: string | undefined
+}
+
+export interface SkillAutocompleteSidecar {
+  readonly interface?: SkillAutocompleteSidecarInterface | undefined
+}
+
+export interface SkillAutocompleteOption {
+  readonly name: string
+  readonly description?: string | undefined
+  readonly skillPath: string
+  readonly realPath?: string | undefined
+  readonly scope?: "workspace" | "global" | string | undefined
+  readonly source?: "workspace" | "admin" | "global" | "plugin" | "bundled" | string | undefined
+  readonly enabled?: boolean | undefined
+  readonly userInvocable?: boolean | undefined
+  readonly argumentHint?: string | undefined
+  readonly context?: "inline" | "fork" | string | undefined
+  readonly sidecar?: SkillAutocompleteSidecar | undefined
 }
 
 export interface ProgressiveArgHint {
@@ -627,6 +659,515 @@ export function extractAtMentionAtCursor(
   return undefined
 }
 
+// ============================================================================
+// CS-03 Cursor-Relative `$skill` Trigger Detection, Fuzzy Ranking & MRU History
+// ============================================================================
+
+export interface SkillMentionMatch {
+  readonly query: string
+  readonly replaceStart: number
+  readonly replaceEnd: number
+}
+
+const ALLOWED_SKILL_PREFIX_PUNCT = new Set<string>(["(", "[", "{", '"', "'", ",", ";", ":"])
+const DISALLOWED_SKILL_SUFFIX_CHARS = new Set<string>([
+  "/",
+  "\\",
+  "=",
+  "(",
+  "$",
+  "@",
+  "`",
+  "{",
+  "["
+])
+const SKILL_FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/
+const SKILL_FENCE_CLOSE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
+const SKILL_BLOCKQUOTE_LINE_RE = /^\s*>/
+const SKILL_BLANK_LINE_RE = /^[ \t]*$/
+const ALL_CAPS_ENV_QUERY_RE = /^[A-Z][A-Z0-9_]+$/
+const BLOCKED_SHELL_ENV_NAMES = new Set<string>([
+  "ARGUMENTS",
+  "HOME",
+  "PATH",
+  "USER",
+  "PWD",
+  "SHELL",
+  "TMPDIR",
+  "TERM",
+  "LANG",
+  "EDITOR",
+  "NODE_OPTIONS",
+  "SSH_CONNECTION"
+])
+
+interface SkillInputLineSpan {
+  readonly content: string
+  readonly startOffset: number
+  readonly endOffset: number
+}
+
+function splitSkillInputLines(text: string): ReadonlyArray<SkillInputLineSpan> {
+  const lines: Array<SkillInputLineSpan> = []
+  let lineStart = 0
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === "\n") {
+      const hasCr = i > lineStart && text[i - 1] === "\r"
+      const lineEnd = hasCr ? i - 1 : i
+      lines.push({
+        content: text.slice(lineStart, lineEnd),
+        startOffset: lineStart,
+        endOffset: lineEnd
+      })
+      lineStart = i + 1
+    }
+  }
+  lines.push({
+    content: text.slice(lineStart),
+    startOffset: lineStart,
+    endOffset: text.length
+  })
+  return lines
+}
+
+function isEscapedAt(text: string, boundStart: number, index: number): boolean {
+  let backslashes = 0
+  let p = index - 1
+  while (p >= boundStart && text[p] === "\\") {
+    backslashes += 1
+    p -= 1
+  }
+  return backslashes % 2 === 1
+}
+
+function isAllowedSkillTriggerPrefix(prev: string | undefined): boolean {
+  if (prev === undefined) return true
+  if (/\s/.test(prev)) return true
+  return ALLOWED_SKILL_PREFIX_PUNCT.has(prev)
+}
+
+function isCurrencyOrNumericQuery(query: string): boolean {
+  if (query.length === 0 || !/^[0-9]/.test(query)) return false
+  if (/^\d+(?:[.,_]\d*)*(?:[kmgtb]i?b?|[kmb]|e\d*)?$/i.test(query)) return true
+  if (/^0[xob][0-9a-f_]*$/i.test(query)) return true
+  return false
+}
+
+function isCursorInsideInlineCodeSpan(
+  text: string,
+  paraStart: number,
+  paraEnd: number,
+  cursor: number
+): boolean {
+  let i = paraStart
+  while (i < cursor) {
+    if (text[i] === "`" && !isEscapedAt(text, paraStart, i)) {
+      let tickEnd = i
+      while (tickEnd < paraEnd && text[tickEnd] === "`") {
+        tickEnd += 1
+      }
+      if (cursor <= tickEnd) {
+        return true
+      }
+      const tickLen = tickEnd - i
+      let search = tickEnd
+      let closingEnd = -1
+      while (search < paraEnd) {
+        if (text[search] === "`") {
+          let runEnd = search
+          while (runEnd < paraEnd && text[runEnd] === "`") {
+            runEnd += 1
+          }
+          if (runEnd - search === tickLen) {
+            closingEnd = runEnd
+            break
+          }
+          search = runEnd
+          continue
+        }
+        search += 1
+      }
+      if (closingEnd === -1 || cursor < closingEnd) {
+        return true
+      }
+      i = closingEnd
+      continue
+    }
+    i += 1
+  }
+  return false
+}
+
+/**
+ * Extracts a cursor-relative `$query` skill mention trigger while rejecting
+ * `!bash` escapes, fenced code blocks, inline backtick spans, Markdown `>`
+ * blockquotes, `${...}`, `$(...)`, escaped `\$`, and currency/numeric literals.
+ */
+export function extractSkillMentionAtCursor(
+  inputText: string,
+  cursorOffset: number = inputText.length
+): SkillMentionMatch | undefined {
+  if (inputText.length === 0 || inputText.startsWith("!")) {
+    return undefined
+  }
+
+  let clampedCursor = Math.max(0, Math.min(inputText.length, cursorOffset))
+  const lines = splitSkillInputLines(inputText)
+  let cursorLineIdx = lines.length - 1
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!
+    const nextStart = i + 1 < lines.length ? lines[i + 1]!.startOffset : inputText.length + 1
+    if (clampedCursor >= line.startOffset && clampedCursor < nextStart) {
+      cursorLineIdx = i
+      if (clampedCursor > line.endOffset) {
+        clampedCursor = line.endOffset
+      }
+      break
+    }
+  }
+
+  let openFence: { readonly char: string; readonly length: number } | undefined
+  let paraStart: number | undefined
+
+  for (let idx = 0; idx <= cursorLineIdx; idx += 1) {
+    const line = lines[idx]!
+    if (openFence !== undefined) {
+      if (idx === cursorLineIdx) {
+        return undefined
+      }
+      const closeMatch = SKILL_FENCE_CLOSE_RE.exec(line.content)
+      if (
+        closeMatch?.[1] !== undefined &&
+        closeMatch[1][0] === openFence.char &&
+        closeMatch[1].length >= openFence.length
+      ) {
+        openFence = undefined
+      }
+      paraStart = undefined
+      continue
+    }
+
+    if (SKILL_BLOCKQUOTE_LINE_RE.test(line.content)) {
+      if (idx === cursorLineIdx) {
+        return undefined
+      }
+      paraStart = undefined
+      continue
+    }
+
+    const fenceMatch = SKILL_FENCE_OPEN_RE.exec(line.content)
+    if (fenceMatch?.[1] !== undefined) {
+      const fenceRun = fenceMatch[1]
+      const fenceChar = fenceRun[0]!
+      const infoString = fenceMatch[2] ?? ""
+      if (fenceChar !== "`" || !infoString.includes("`")) {
+        if (idx === cursorLineIdx) {
+          return undefined
+        }
+        openFence = { char: fenceChar, length: fenceRun.length }
+        paraStart = undefined
+        continue
+      }
+    }
+
+    if (SKILL_BLANK_LINE_RE.test(line.content)) {
+      paraStart = undefined
+      continue
+    }
+
+    if (paraStart === undefined) {
+      paraStart = line.startOffset
+    }
+  }
+
+  const cursorLine = lines[cursorLineIdx]!
+  const effectiveParaStart = paraStart ?? cursorLine.startOffset
+  let effectiveParaEnd = cursorLine.endOffset
+  for (let idx = cursorLineIdx + 1; idx < lines.length; idx += 1) {
+    const line = lines[idx]!
+    if (SKILL_BLANK_LINE_RE.test(line.content) || SKILL_BLOCKQUOTE_LINE_RE.test(line.content)) {
+      break
+    }
+    const fenceMatch = SKILL_FENCE_OPEN_RE.exec(line.content)
+    if (fenceMatch?.[1] !== undefined) {
+      const fenceChar = fenceMatch[1][0]!
+      const infoString = fenceMatch[2] ?? ""
+      if (fenceChar !== "`" || !infoString.includes("`")) {
+        break
+      }
+    }
+    effectiveParaEnd = line.endOffset
+  }
+
+  if (isCursorInsideInlineCodeSpan(inputText, effectiveParaStart, effectiveParaEnd, clampedCursor)) {
+    return undefined
+  }
+
+  for (let pos = clampedCursor - 1; pos >= cursorLine.startOffset; pos -= 1) {
+    const ch = inputText[pos]!
+    if (ch === "$") {
+      const prev = pos > 0 ? inputText[pos - 1] : undefined
+      if (!isAllowedSkillTriggerPrefix(prev) || isEscapedAt(inputText, cursorLine.startOffset, pos)) {
+        return undefined
+      }
+
+      const query = inputText.slice(pos + 1, clampedCursor)
+      if (query.length > 0 && !/^[A-Za-z0-9]/.test(query[0]!)) {
+        return undefined
+      }
+      if (isCurrencyOrNumericQuery(query)) {
+        return undefined
+      }
+
+      let tokenEnd = clampedCursor
+      while (tokenEnd < cursorLine.endOffset && /[A-Za-z0-9._-]/.test(inputText[tokenEnd]!)) {
+        tokenEnd += 1
+      }
+
+      // Check comma-grouped currency numbers right after cursor (e.g. `$1|,000.50`)
+      let numericProbeEnd = tokenEnd
+      while (
+        numericProbeEnd < cursorLine.endOffset &&
+        inputText[numericProbeEnd] === "," &&
+        numericProbeEnd > pos + 1 &&
+        /[0-9]/.test(inputText[numericProbeEnd - 1]!) &&
+        numericProbeEnd + 1 < cursorLine.endOffset &&
+        /[0-9]/.test(inputText[numericProbeEnd + 1]!)
+      ) {
+        numericProbeEnd += 1
+        while (
+          numericProbeEnd < cursorLine.endOffset &&
+          /[0-9._]/.test(inputText[numericProbeEnd]!)
+        ) {
+          numericProbeEnd += 1
+        }
+      }
+      const fullTokenBody = inputText.slice(pos + 1, numericProbeEnd)
+      if (fullTokenBody.length > 0 && isCurrencyOrNumericQuery(fullTokenBody)) {
+        return undefined
+      }
+
+      if (
+        tokenEnd < cursorLine.endOffset &&
+        DISALLOWED_SKILL_SUFFIX_CHARS.has(inputText[tokenEnd]!)
+      ) {
+        return undefined
+      }
+      if (prev === "[" && inputText.slice(tokenEnd, tokenEnd + 2) === "](") {
+        return undefined
+      }
+
+      return {
+        query,
+        replaceStart: pos,
+        replaceEnd: tokenEnd
+      }
+    }
+
+    if (/[A-Za-z0-9._-]/.test(ch)) {
+      continue
+    }
+    return undefined
+  }
+
+  return undefined
+}
+
+function normalizeSkillSelectionEntry(raw: string): string {
+  let trimmed = raw.trim()
+  if (trimmed.length === 0) return ""
+  if (trimmed.startsWith("skill-item:")) {
+    trimmed = trimmed.slice("skill-item:".length).trim()
+  } else if (trimmed.startsWith("skill:") && !trimmed.startsWith("skill://")) {
+    trimmed = trimmed.slice("skill:".length).trim()
+  }
+  if (trimmed.startsWith("$") && !trimmed.includes("/") && !trimmed.includes(":")) {
+    trimmed = trimmed.slice(1).trim()
+  }
+  if (trimmed.includes("/") || trimmed.startsWith("<bundled>:") || trimmed.startsWith("bundled://") || trimmed.startsWith("skill://")) {
+    return toSkillMentionUri(trimmed).toLowerCase()
+  }
+  return trimmed.toLowerCase()
+}
+
+export class SkillSelectionHistory {
+  private readonly maxEntries: number
+  private entries: Array<string> = []
+
+  constructor(maxEntries: number = 32) {
+    this.maxEntries = Math.max(1, Math.floor(maxEntries))
+  }
+
+  recordSkillSelection(skillIdOrPath: string): void {
+    const normalized = normalizeSkillSelectionEntry(skillIdOrPath)
+    if (normalized.length === 0) return
+    this.entries = [
+      normalized,
+      ...this.entries.filter((entry) => entry !== normalized)
+    ].slice(0, this.maxEntries)
+  }
+
+  getRecentSelections(): ReadonlyArray<string> {
+    return this.entries
+  }
+
+  clear(): void {
+    this.entries = []
+  }
+}
+
+export function formatSkillSourceBadge(skill: SkillAutocompleteOption): string {
+  const rawSource = (skill.source ?? skill.scope ?? "workspace").trim() || "workspace"
+  const forkSuffix = skill.context === "fork" ? ":fork" : ""
+  return `[${rawSource}${forkSuffix}]`
+}
+
+function hasWordSegmentPrefix(candidate: string, lowerQuery: string): boolean {
+  const segments = candidate.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+  for (let i = 0; i < segments.length; i += 1) {
+    if (segments[i]!.startsWith(lowerQuery)) return true
+  }
+  return false
+}
+
+function orderedSubsequenceScore(lowerCandidate: string, lowerQuery: string): number {
+  if (lowerQuery.length < 2 || lowerCandidate.length === 0) return 0
+  let qi = 0
+  let firstMatch = -1
+  let lastMatch = -1
+  for (let ci = 0; ci < lowerCandidate.length && qi < lowerQuery.length; ci += 1) {
+    if (lowerCandidate[ci] === lowerQuery[qi]) {
+      if (firstMatch === -1) firstMatch = ci
+      lastMatch = ci
+      qi += 1
+    }
+  }
+  if (qi < lowerQuery.length || firstMatch === -1 || lastMatch === -1) return 0
+  const span = Math.max(1, lastMatch - firstMatch + 1)
+  const compactness = lowerQuery.length / span
+  return Math.round(compactness * 4 * 10) / 10
+}
+
+function scoreSkillAutocompleteOption(skill: SkillAutocompleteOption, query: string): number {
+  if (query.length === 0) return 10
+
+  const name = skill.name.trim()
+  const lowerName = name.toLowerCase()
+  const displayName = skill.sidecar?.interface?.displayName?.trim()
+  const lowerDisplay =
+    displayName !== undefined && displayName.length > 0 ? displayName.toLowerCase() : undefined
+  const summary = (skill.sidecar?.interface?.shortDescription ?? skill.description ?? "").trim()
+  const lowerSummary = summary.toLowerCase()
+  const lowerQuery = query.toLowerCase()
+
+  // Guard 2+ char ALL_CAPS env-var tokens (`$HOME`, `$PATH`, `$API_KEY`) from hijacking shell vars
+  if (ALL_CAPS_ENV_QUERY_RE.test(query)) {
+    if (BLOCKED_SHELL_ENV_NAMES.has(query)) {
+      return lowerName === lowerQuery ? 120 : 0
+    }
+    if (lowerName === lowerQuery) return 120
+    if (lowerName.startsWith(lowerQuery)) return 105
+    if (lowerDisplay !== undefined && lowerDisplay === lowerQuery) return 98
+    if (lowerDisplay !== undefined && lowerDisplay.startsWith(lowerQuery)) return 90
+    return 0
+  }
+
+  // Tier 1: Exact / prefix on `skill.name`
+  if (lowerName === lowerQuery) return 120
+  if (lowerName.startsWith(lowerQuery)) return 105
+
+  // Tier 2: Exact / prefix on `sidecar.interface.displayName`
+  if (lowerDisplay !== undefined) {
+    if (lowerDisplay === lowerQuery) return 98
+    if (lowerDisplay.startsWith(lowerQuery)) return 90
+  }
+
+  // Tier 3: Word-boundary / substring match on `name` or `displayName`
+  if (hasWordSegmentPrefix(name, lowerQuery)) return 82
+  if (matchBoundaryInitials(name, lowerQuery)) return 76
+  const nameIdx = lowerName.indexOf(lowerQuery)
+  if (nameIdx > 0) return 72 - Math.min(8, nameIdx * 0.5)
+
+  if (lowerDisplay !== undefined && displayName !== undefined) {
+    if (hasWordSegmentPrefix(displayName, lowerQuery)) return 68
+    if (matchBoundaryInitials(displayName, lowerQuery)) return 64
+    const dispIdx = lowerDisplay.indexOf(lowerQuery)
+    if (dispIdx > 0) return 60 - Math.min(6, dispIdx * 0.3)
+  }
+
+  // Tier 4: Fuzzy subsequence on `name` (or `displayName`)
+  const subseqName = orderedSubsequenceScore(lowerName, lowerQuery)
+  if (subseqName > 0) return 42 + subseqName
+
+  if (lowerDisplay !== undefined) {
+    const subseqDisplay = orderedSubsequenceScore(lowerDisplay, lowerQuery)
+    if (subseqDisplay > 0) return 36 + subseqDisplay * 0.5
+  }
+
+  // Tier 5: Match on `shortDescription` / `description`
+  if (lowerSummary.length > 0 && lowerQuery.length >= 2) {
+    if (lowerSummary.startsWith(lowerQuery)) return 28
+    if (hasWordSegmentPrefix(summary, lowerQuery)) return 24
+    const descIdx = lowerSummary.indexOf(lowerQuery)
+    if (descIdx >= 0) return 20
+  }
+
+  return 0
+}
+
+function computeSkillRecencyBoost(
+  skill: SkillAutocompleteOption,
+  normalizedRecent: ReadonlyArray<string>,
+  hasQuery: boolean
+): number {
+  if (normalizedRecent.length === 0) return 0
+  const uriKey = toSkillMentionUri(skill.skillPath).toLowerCase()
+  const pathKey = skill.skillPath.trim().toLowerCase()
+  const realKey = skill.realPath ? toSkillMentionUri(skill.realPath).toLowerCase() : undefined
+  const nameKey = skill.name.trim().toLowerCase()
+
+  for (let i = 0; i < normalizedRecent.length; i += 1) {
+    const entry = normalizedRecent[i]!
+    const matched =
+      entry === uriKey ||
+      entry === pathKey ||
+      (realKey !== undefined && entry === realKey) ||
+      entry === nameKey
+    if (matched) {
+      if (!hasQuery) {
+        return Math.max(5, 50 - i)
+      }
+      return Math.max(0.5, 4 - i * 0.5)
+    }
+  }
+  return 0
+}
+
+function formatSkillAutocompleteDetail(skill: SkillAutocompleteOption): string {
+  const badge = formatSkillSourceBadge(skill)
+  const name = skill.name.trim()
+  const rawDisplay = skill.sidecar?.interface?.displayName?.trim()
+  const distinctDisplay =
+    rawDisplay !== undefined && rawDisplay.length > 0 && rawDisplay.toLowerCase() !== name.toLowerCase()
+      ? rawDisplay
+      : undefined
+  const rawSummary = (skill.sidecar?.interface?.shortDescription ?? skill.description ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+  const summary = rawSummary.length > 96 ? `${rawSummary.slice(0, 93)}…` : rawSummary
+
+  if (distinctDisplay !== undefined && summary.length > 0) {
+    return `${badge} ${distinctDisplay} · ${summary}`
+  }
+  if (distinctDisplay !== undefined) {
+    return `${badge} ${distinctDisplay}`
+  }
+  if (summary.length > 0) {
+    return `${badge} ${summary}`
+  }
+  return badge
+}
+
 export function computeLongestCommonPrefix(candidates: ReadonlyArray<string>): string {
   if (candidates.length === 0) return ""
   let prefix = candidates[0]!
@@ -684,7 +1225,7 @@ export function applyAutocompleteTabLcp(
   const sameSpan = usable.every(
     (item) => item.replaceStart === first.replaceStart && item.replaceEnd === first.replaceEnd
   )
-  if (sameSpan) {
+  if (sameSpan && first.kind !== "skill") {
     const typed = inputText.slice(first.replaceStart, first.replaceEnd)
     const strippedReplacements = usable.map((item) => item.replacement.trimEnd())
     const lcp = computeLongestCommonPrefix(strippedReplacements)
@@ -842,6 +1383,8 @@ export function computeAutocompleteItems(
     readonly includeDirectories?: boolean | undefined
     readonly agents?: ReadonlyArray<AgentAutocompleteOption> | undefined
     readonly mcpResources?: ReadonlyArray<McpResourceAutocompleteOption> | undefined
+    readonly skills?: ReadonlyArray<SkillAutocompleteOption> | undefined
+    readonly recentSkillSelections?: ReadonlyArray<string> | undefined
     readonly recentCommands?: ReadonlyArray<string> | undefined
     readonly tbenchTasks?: ReadonlyArray<ComposerTBenchTaskOption> | undefined
     readonly models?: ReadonlyArray<AvailableModelOption> | undefined
@@ -1153,6 +1696,73 @@ export function computeAutocompleteItems(
     if (candidates.length > 0) {
       candidates.sort((a, b) => b.score - a.score || a.sortKey.length - b.sortKey.length || a.sortKey.localeCompare(b.sortKey))
       return candidates.slice(0, limit).map((c) => c.item)
+    }
+  }
+
+  // Mode 2b: Cursor-relative `$` inline skill mention (`$skill-name` / `[$skill](skill:///...)`)
+  if (options.skills && options.skills.length > 0) {
+    const skillMention = extractSkillMentionAtCursor(inputText, cursorOffset)
+    if (skillMention) {
+      const enabledSkills = options.skills.filter(
+        (skill) =>
+          skill.enabled !== false &&
+          skill.userInvocable !== false &&
+          skill.name.trim().length > 0
+      )
+      if (enabledSkills.length > 0) {
+        const normalizedRecent = (options.recentSkillSelections ?? [])
+          .map(normalizeSkillSelectionEntry)
+          .filter((entry) => entry.length > 0)
+        const hasQuery = skillMention.query.length > 0
+        const scoredSkills: Array<{
+          readonly score: number
+          readonly recency: number
+          readonly index: number
+          readonly skill: SkillAutocompleteOption
+        }> = []
+
+        for (let i = 0; i < enabledSkills.length; i += 1) {
+          const skill = enabledSkills[i]!
+          const baseScore = scoreSkillAutocompleteOption(skill, skillMention.query)
+          if (baseScore <= 0) continue
+          const recency = computeSkillRecencyBoost(skill, normalizedRecent, hasQuery)
+          scoredSkills.push({
+            score: baseScore + recency,
+            recency,
+            index: i,
+            skill
+          })
+        }
+
+        if (scoredSkills.length > 0) {
+          scoredSkills.sort(
+            (a, b) =>
+              b.score - a.score ||
+              b.recency - a.recency ||
+              (hasQuery
+                ? a.skill.name.length - b.skill.name.length ||
+                  a.skill.name.localeCompare(b.skill.name) ||
+                  a.index - b.index
+                : a.index - b.index)
+          )
+          return scoredSkills.slice(0, limit).map(({ skill }) => {
+            const name = skill.name.trim()
+            const uriKey = toSkillMentionUri(skill.skillPath)
+            const argHint = skill.argumentHint?.trim()
+            return {
+              kind: "skill" as const,
+              id: `skill-item:${uriKey}`,
+              skillKey: uriKey,
+              label: argHint && argHint.length > 0 ? `$${name} ${argHint}` : `$${name}`,
+              detail: formatSkillAutocompleteDetail(skill),
+              replacement: formatSkillMentionInsertion(skill, enabledSkills),
+              replaceStart: skillMention.replaceStart,
+              replaceEnd: skillMention.replaceEnd,
+              submitImmediately: false
+            }
+          })
+        }
+      }
     }
   }
 

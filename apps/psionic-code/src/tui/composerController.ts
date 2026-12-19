@@ -20,10 +20,10 @@ import type { ChatSession } from "../chat/session.ts"
 import type { McpManager } from "../mcp/client.ts"
 import type { ApprovalQueueController } from "./approvalPanel.ts"
 import {
-  BUILTIN_SLASH_COMMANDS, WorkspaceFileIndex, applyAutocompleteItem, applyAutocompleteTabLcp,
+  BUILTIN_SLASH_COMMANDS, SkillSelectionHistory, WorkspaceFileIndex, applyAutocompleteItem, applyAutocompleteTabLcp,
   computeAutocompleteItems, computeProgressiveArgHint, preserveAutocompleteSelection,
   renderAutocompletePopup, type AgentAutocompleteOption, type AutocompleteItem,
-  type McpResourceAutocompleteOption
+  type McpResourceAutocompleteOption, type SkillAutocompleteOption
 } from "./autocomplete.ts"
 import { buildAgentAutocompleteOptions, resolveSessionColorBorderToken } from "./chromeHelpers.ts"
 import {
@@ -291,6 +291,7 @@ export interface ComposerControllerDeps {
   readonly isTurnActive: () => boolean
   readonly getActiveAbort: () => AbortController | undefined
   readonly getTBenchAutocompleteTasks: () => ReadonlyArray<ComposerTBenchTaskOption>
+  readonly getSkills?: (() => ReadonlyArray<SkillAutocompleteOption>) | undefined
   readonly getResumePickerState: () => ResumePickerState | undefined
   readonly getActivePickerState: () => InteractivePickerState<unknown> | undefined
   readonly getViewingSubagentId: () => string | undefined
@@ -351,6 +352,7 @@ export interface ComposerController {
   readonly imageRegistry: ImageAttachmentRegistry
   readonly promptHistory: PromptHistoryController
   readonly workspaceFileIndex: WorkspaceFileIndex
+  readonly skillSelectionHistory: SkillSelectionHistory
   readonly keymapDispatcher: KeymapDispatcher
   readonly ensureKeymapReady: () => KeymapDispatcher
   readonly ghostController: GhostSuggestionController
@@ -394,6 +396,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     ...(deps.homeDir ? { homeDir: deps.homeDir } : {})
   })
   const workspaceFileIndex = new WorkspaceFileIndex(effectiveCwd)
+  const skillSelectionHistory = new SkillSelectionHistory()
   if (deps.warmWorkspaceIndex !== false) {
     void workspaceFileIndex.warmAsync()
   }
@@ -421,6 +424,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
   let autocompleteIndex = 0
   let pendingHistoryText: string | undefined
   let suppressUndoRecord = false
+  let suppressAutocompleteOnSet = false
   let lastCtrlCAt = 0
   let lastSubmittedPromptSnapshot: SubmittedPromptSnapshot | undefined
 
@@ -491,6 +495,10 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     const commands = session ? session.getSlashCommandDescriptors() : BUILTIN_SLASH_COMMANDS
     const ep = session?.getEndpoint()
     const hasAt = text.includes("@")
+    const hasDollar = text.includes("$")
+    const skills = hasDollar
+      ? (deps.getSkills ? deps.getSkills() : session?.getSkills())
+      : undefined
     const next = computeAutocompleteItems(text, {
       cursorOffset: input.cursorOffset, commands,
       workspaceFiles: hasAt
@@ -499,6 +507,8 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
       includeDirectories: true,
       agents: hasAt ? collectAgentAutocompleteOptions() : undefined,
       mcpResources: hasAt ? collectMcpResourceAutocompleteOptions() : undefined,
+      skills,
+      recentSkillSelections: hasDollar ? skillSelectionHistory.getRecentSelections() : undefined,
       tbenchTasks: deps.getTBenchAutocompleteTasks(),
       models: session?.getCatalog(),
       activeModel: ep ? { id: ep.model, baseUrl: ep.baseUrl } : undefined
@@ -544,11 +554,21 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
 
   const setComposerText = (nextText: string, cursorOffset?: number): void => {
     if (deps.isClosing()) return
+    const needsPostCursorRefresh = cursorOffset !== undefined
     suppressUndoRecord = true
-    input.setText(nextText)
-    if (cursorOffset !== undefined) input.cursorOffset = Math.max(0, Math.min(nextText.length, cursorOffset))
-    else input.gotoBufferEnd()
-    suppressUndoRecord = false
+    suppressAutocompleteOnSet = needsPostCursorRefresh
+    try {
+      input.setText(nextText)
+      if (cursorOffset !== undefined) input.cursorOffset = Math.max(0, Math.min(nextText.length, cursorOffset))
+      else input.gotoBufferEnd()
+    } finally {
+      suppressAutocompleteOnSet = false
+      suppressUndoRecord = false
+    }
+    if (needsPostCursorRefresh && pendingHistoryText === undefined) {
+      ghostController.updateInput(input.plainText, input.cursorOffset)
+      refreshAutocomplete()
+    }
     deps.getApprovalQueue().setComposerText(input.plainText)
     syncComposerVisualState()
   }
@@ -581,7 +601,14 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
       const selected = autocompleteItems[autocompleteIndex]
       if (selected && !selected.isHint) {
         const nextText = applyAutocompleteItem(input.plainText, selected)
-        const alreadyExact = nextText.trim() === input.plainText.trim()
+        const nextCursor = selected.replaceStart + selected.replacement.length
+        const alreadyExact =
+          selected.kind !== "skill" && nextText.trim() === input.plainText.trim()
+        if (selected.kind === "skill") {
+          skillSelectionHistory.recordSkillSelection(
+            selected.skillKey ?? selected.id ?? selected.label
+          )
+        }
         closeAutocomplete()
         if (selected.submitImmediately || alreadyExact) {
           const toRun = alreadyExact ? input.plainText : nextText
@@ -594,7 +621,8 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
           renderer.requestRender()
           void deps.runPrompt(toRun, { delivery })
         } else {
-          setComposerText(nextText)
+          recordUndoForce()
+          setComposerText(nextText, nextCursor)
           approvalQueue.setComposerText(nextText)
           renderer.requestRender()
         }
@@ -671,8 +699,10 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     approvalQueue.recordComposerKeystroke()
     pendingHistoryText = undefined
     promptHistory.resetCursor()
-    ghostController.updateInput(input.plainText, input.cursorOffset)
-    refreshAutocomplete()
+    if (!suppressAutocompleteOnSet) {
+      ghostController.updateInput(input.plainText, input.cursorOffset)
+      refreshAutocomplete()
+    }
     parkImeCursor()
     renderer.requestRender()
   }
@@ -1225,6 +1255,11 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
         const lcp = applyAutocompleteTabLcp(input.plainText, autocompleteItems, autocompleteIndex)
         if (lcp.applied) {
           recordUndoForce()
+          if (lcp.exactItem?.kind === "skill") {
+            skillSelectionHistory.recordSkillSelection(
+              lcp.exactItem.skillKey ?? lcp.exactItem.id ?? lcp.exactItem.label
+            )
+          }
           if (lcp.lcpExpanded || lcp.exactItem?.kind === "directory") { setComposerText(lcp.text, lcp.cursor); refreshAutocomplete() }
           else { closeAutocomplete(); setComposerText(lcp.text, lcp.cursor) }
           renderer.requestRender()
@@ -1380,7 +1415,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
   }
 
   return {
-    pasteRegistry, imageRegistry, promptHistory, workspaceFileIndex,
+    pasteRegistry, imageRegistry, promptHistory, workspaceFileIndex, skillSelectionHistory,
     get keymapDispatcher(): KeymapDispatcher {
       return ensureKeymapReady()
     },

@@ -102,6 +102,10 @@ export {
   type HudFooterSnapshot, type RetryCountdownSpec, type StalledRetryState
 } from "./chromeHelpers.ts"
 export {
+  SkillSelectionHistory, extractSkillMentionAtCursor, formatSkillSourceBadge,
+  type SkillAutocompleteOption, type SkillMentionMatch
+} from "./autocomplete.ts"
+export {
   applyBackslashEnterContinuation, computeImeCursorParkPosition, dispatchComposerKillRingKey,
   executeBashEscapeCommand, formatBashEscapeContextBlock, handleSelectionAwareCtrlC,
   isComposerAtFirstVisualRow, isComposerAtLastVisualRow,
@@ -1028,6 +1032,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     getSession: () => session, getTheme: () => theme, isClosing: () => closing,
     isTurnActive: () => turnGuard.isActive(), getActiveAbort: () => activeAbort,
     getTBenchAutocompleteTasks,
+    getSkills: () => session?.getSkills() ?? [],
     getResumePickerState: overlayPickers.getResumePickerState, getActivePickerState: overlayPickers.getActivePickerState,
     getViewingSubagentId: () => viewingSubagentId, getPanelSelectedIndex: () => panelSelectedIndex,
     setPanelSelectedIndex: (idx) => { panelSelectedIndex = idx },
@@ -1184,7 +1189,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       if (closing) return
       syncActiveViewport()
       if (modalCoordinator.isOpen()) modalCoordinator.renderTop(renderer, modalOverlayBox, theme)
-      else input.focus()
+      else { input.focus(); composer.refreshAutocomplete() }
       renderer.requestRender()
     }
   })
@@ -1439,6 +1444,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
       chrome.updateChrome(endpoint)
       chrome.stopSpinner()
+      composer.refreshAutocomplete()
       if (
         !options.bare &&
         !options.goal &&
