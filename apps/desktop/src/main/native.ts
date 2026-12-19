@@ -1,9 +1,14 @@
 // Firm reason: 6 (Electron native OS ergonomics: context menus, notifications, Finder reveal, diagnostics export).
-import { app, BrowserWindow, clipboard, dialog, Menu, Notification, shell } from "electron"
+import * as electronNs from "electron"
+import type { BrowserWindow } from "electron"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { isSmokeExitEnabled } from "./smoke/smokeEnv.ts"
+
+function getElectron(): Partial<typeof import("electron")> {
+  return electronNs as Partial<typeof import("electron")>
+}
 
 export function attachNativeContextMenu(win: BrowserWindow): void {
   win.webContents.on("context-menu", (_event, params) => {
@@ -35,7 +40,7 @@ export function attachNativeContextMenu(win: BrowserWindow): void {
             try {
               const parsed = new URL(params.linkURL)
               if (parsed.protocol === "https:" || parsed.protocol === "http:") {
-                void shell.openExternal(parsed.toString())
+                void getElectron().shell?.openExternal(parsed.toString())
               }
             } catch {
               // ignore invalid links
@@ -44,12 +49,12 @@ export function attachNativeContextMenu(win: BrowserWindow): void {
         },
         {
           label: "Copy Link Address",
-          click: () => clipboard.writeText(params.linkURL)
+          click: () => getElectron().clipboard?.writeText(params.linkURL)
         }
       )
     }
 
-    if (!app.isPackaged || import.meta.env.OA_CHANNEL === "dev") {
+    if (!getElectron().app?.isPackaged || import.meta.env.OA_CHANNEL === "dev") {
       if (items.length > 0) items.push({ type: "separator" })
       items.push({
         label: "Inspect Element",
@@ -58,7 +63,7 @@ export function attachNativeContextMenu(win: BrowserWindow): void {
     }
 
     if (items.length === 0) return
-    Menu.buildFromTemplate(items).popup({ window: win })
+    getElectron().Menu?.buildFromTemplate(items).popup({ window: win })
   })
 }
 
@@ -70,11 +75,12 @@ export function showBackgroundNotification(
 ): void {
   if (!enabled || isSmokeExitEnabled()) return
   if (win && !win.isDestroyed() && win.isFocused()) return
-  if (!Notification.isSupported()) return
+  const NotificationCtor = getElectron().Notification
+  if (!NotificationCtor?.isSupported()) return
 
   const cleanTitle = title.replace(/^OpenAgents\s+/i, "").trim() || title
   const normalizedBody = body.replace(/\s+/g, " ").trim()
-  const notification = new Notification({
+  const notification = new NotificationCtor({
     title: cleanTitle,
     body: normalizedBody.length > 80 ? `${normalizedBody.slice(0, 79).trimEnd()}…` : normalizedBody,
     silent: false
@@ -94,7 +100,7 @@ export function revealInFileManager(targetPath: string): boolean {
   if (!clean) return false
   try {
     if (!fs.existsSync(clean)) return false
-    shell.showItemInFolder(clean)
+    getElectron().shell?.showItemInFolder(clean)
     return true
   } catch {
     return false
@@ -131,10 +137,14 @@ export async function exportDiagnosticsBundle(
       filters: [{ name: "JSON", extensions: ["json"] }]
     }
 
+    const dialogMod = getElectron().dialog
+    if (!dialogMod) {
+      return { ok: false, canceled: true }
+    }
     const res =
       win && !win.isDestroyed()
-        ? await dialog.showSaveDialog(win, dialogOpts)
-        : await dialog.showSaveDialog(dialogOpts)
+        ? await dialogMod.showSaveDialog(win, dialogOpts)
+        : await dialogMod.showSaveDialog(dialogOpts)
 
     if (res.canceled || !res.filePath) {
       return { ok: false, canceled: true }
@@ -147,9 +157,9 @@ export async function exportDiagnosticsBundle(
     const payload = {
       exportedAt: new Date().toISOString(),
       app: {
-        name: app.getName(),
-        version: app.getVersion(),
-        isPackaged: app.isPackaged,
+        name: getElectron().app?.getName() ?? "OpenAgents",
+        version: getElectron().app?.getVersion() ?? "0.0.0",
+        isPackaged: getElectron().app?.isPackaged ?? false,
         channel: String(import.meta.env.OA_CHANNEL ?? "prod")
       },
       platform: {
@@ -164,7 +174,7 @@ export async function exportDiagnosticsBundle(
     }
     fs.writeFileSync(targetFilePath, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 })
     if (options?.reveal ?? interactive) {
-      shell.showItemInFolder(targetFilePath)
+      getElectron().shell?.showItemInFolder(targetFilePath)
     }
     return {
       ok: true,

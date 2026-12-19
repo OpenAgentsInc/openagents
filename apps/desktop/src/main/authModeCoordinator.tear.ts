@@ -34,12 +34,15 @@ export interface AuthCoordSnapshot {
   readonly hasSession: boolean
   readonly lastAuthState: string | null
   readonly billingTeamClearedOnSignOut: boolean
+  readonly signedOutWhileVerified: boolean
 }
 
 interface AuthRefState {
   verified: boolean
   localOnly: boolean
   hasKeychainSession: boolean
+  lastRoundStep: number
+  roundOps: string[]
 }
 
 const makeSession = (): DesktopAuthSession => ({
@@ -50,7 +53,7 @@ const makeSession = (): DesktopAuthSession => ({
   workosUserId: "user_jordan",
   accessToken: "oa_at_valid",
   refreshToken: "oa_rt_valid",
-  expiresAtMs: Date.now() + 3_600_000
+  expiresAtMs: 1_800_000_000_000
 })
 
 function createHarness(injectDropSessionBug: boolean) {
@@ -58,6 +61,7 @@ function createHarness(injectDropSessionBug: boolean) {
   let currentSession: DesktopAuthSession | null = null
   let billingTeamId: string | null = null
   let lastAuthState: string | null = null
+  let signedOutWhileVerified = false
   const events: Array<Record<string, unknown>> = []
 
   const windowBus: DesktopWindowBus = {
@@ -67,6 +71,9 @@ function createHarness(injectDropSessionBug: boolean) {
     pushEventToWeb: (ev) => {
       events.push(ev)
       if (ev["kind"] === "auth" && typeof ev["state"] === "string") {
+        if (ev["state"] === "signed_out" && rt.authVerified && currentSession !== null) {
+          signedOutWhileVerified = true
+        }
         lastAuthState = ev["state"]
       }
     },
@@ -128,10 +135,14 @@ function createHarness(injectDropSessionBug: boolean) {
       hasSession: () => currentSession !== null,
       refreshIfNeeded: async () => currentSession,
       verifySession: async () => currentSession,
-      verifyOrRefreshSessionWithStatus: async () => ({
-        session: currentSession,
-        offline: false
-      }),
+      verifyOrRefreshSessionWithStatus: async () => {
+        const snapshot = currentSession
+        await Promise.resolve()
+        return {
+          session: snapshot,
+          offline: false
+        }
+      },
       ensureValidSession: async () => currentSession,
       clearSession: () => {
         currentSession = null
@@ -176,7 +187,8 @@ function createHarness(injectDropSessionBug: boolean) {
     setBillingTeamId: (id: string | null) => {
       billingTeamId = id
     },
-    getLastAuthState: () => lastAuthState
+    getLastAuthState: () => lastAuthState,
+    getSignedOutWhileVerified: () => signedOutWhileVerified
   }
 }
 
@@ -232,77 +244,106 @@ const authCoordinatorHost = host<
     localOnlyMode: h.rt.localOnlyMode,
     hasSession: h.rt.authManager.currentSession !== null,
     lastAuthState: h.getLastAuthState(),
-    billingTeamClearedOnSignOut: h.rt.authVerified || h.getBillingTeamId() === null
+    billingTeamClearedOnSignOut: h.rt.authVerified || h.getBillingTeamId() === null,
+    signedOutWhileVerified: h.getSignedOutWhileVerified()
   }),
   close: () => {}
 })
 
 export default test<AuthCoordAction, AuthRefState, { coord: typeof authCoordinatorHost }>({
   id: "desktop-auth-mode-coordinator",
-  description: "AuthModeCoordinator",
+  description: "AuthModeCoordinator Local <-> Cloud toggles, recovery verification, and concurrent rounds",
   bug: "drop-session-on-exit-local",
-  maxSteps: 15,
+  maxSteps: 16,
+  concurrency: 2,
   hosts: { coord: authCoordinatorHost },
 
   state: () => ({
     verified: false,
     localOnly: false,
-    hasKeychainSession: false
+    hasKeychainSession: false,
+    lastRoundStep: -1,
+    roundOps: []
   }),
 
-  choices(): Choice<AuthCoordAction>[] {
+  choices(w): Choice<AuthCoordAction>[] {
+    if (!w.state.verified) {
+      return [
+        choice<AuthCoordAction>({ op: "sign_in" }, 4),
+        choice<AuthCoordAction>({ op: "verify_recovery" }, 3),
+        choice<AuthCoordAction>({ op: "enter_local_only" }, 2)
+      ]
+    }
     return [
-      choice<AuthCoordAction>({ op: "sign_in" }, 3),
       choice<AuthCoordAction>({ op: "enter_local_only" }, 4),
       choice<AuthCoordAction>({ op: "exit_local_only" }, 4),
-      choice<AuthCoordAction>({ op: "verify_recovery" }, 2),
+      choice<AuthCoordAction>({ op: "verify_recovery" }, 3),
       choice<AuthCoordAction>({ op: "logout" }, 2)
     ]
   },
 
   act(w, action) {
+    if (w.state.lastRoundStep !== w.step) {
+      w.state.lastRoundStep = w.step
+      w.state.roundOps = []
+    }
+    w.state.roundOps.push(action.op)
     w.hosts.coord.send(action)
   },
 
   reply(w, sent, rawReply) {
     const reply = rawReply as AuthCoordReply
+    const concurrent = w.state.roundOps.length > 1
+    const hasLogoutInRound = w.state.roundOps.includes("logout")
+    const hasSignInInRound = w.state.roundOps.includes("sign_in")
+
     if (sent.action.op === "sign_in") {
-      expect(reply.finalAuthState, "sign-in-state").toEqual("signed_in")
+      if (!concurrent) {
+        expect(reply.finalAuthState, "sign-in-state").toEqual("signed_in")
+      }
       w.state.verified = true
       w.state.localOnly = false
       w.state.hasKeychainSession = true
       return
     }
     if (sent.action.op === "enter_local_only") {
-      expect(reply.finalAuthState, "enter-local-only-state").toEqual("local_only")
+      if (!concurrent) {
+        expect(reply.finalAuthState, "enter-local-only-state").toEqual("local_only")
+      }
       w.state.localOnly = true
       return
     }
     if (sent.action.op === "exit_local_only") {
-      if (w.state.verified && w.state.hasKeychainSession) {
+      if (w.state.verified && w.state.hasKeychainSession && !hasLogoutInRound) {
         assert(
           !reply.emittedAuthStates.includes("signed_out"),
           "no-signed-out-on-exit-local",
           `REGRESSION: exit_local_only emitted signed_out for verified user (${reply.emittedAuthStates.join(",")})`
         )
-        expect(reply.finalAuthState, "restore-signed-in-on-exit-local").toEqual("signed_in")
+        if (!concurrent) {
+          expect(reply.finalAuthState, "restore-signed-in-on-exit-local").toEqual("signed_in")
+        }
       }
       w.state.localOnly = false
       return
     }
     if (sent.action.op === "verify_recovery") {
-      if (w.state.verified && w.state.hasKeychainSession) {
+      if (w.state.verified && w.state.hasKeychainSession && !hasLogoutInRound) {
         assert(
           !reply.emittedAuthStates.includes("signed_out"),
           "no-signed-out-on-verify-recovery",
           `verify_recovery emitted signed_out for verified user (${reply.emittedAuthStates.join(",")})`
         )
       }
-      w.state.localOnly = reply.finalAuthState === "local_only"
+      if (!hasSignInInRound) {
+        w.state.localOnly = reply.finalAuthState === "local_only"
+      }
       return
     }
     if (sent.action.op === "logout") {
-      expect(reply.finalAuthState, "logout-falls-back-local").toEqual("local_only")
+      if (!concurrent) {
+        expect(reply.finalAuthState, "logout-falls-back-local").toEqual("local_only")
+      }
       w.state.verified = false
       w.state.localOnly = true
       w.state.hasKeychainSession = false
@@ -311,16 +352,38 @@ export default test<AuthCoordAction, AuthRefState, { coord: typeof authCoordinat
 
   check(w) {
     const snap = w.snapshots.coord
+    const ops = w.state.roundOps
+
     assert(
-      snap.localOnlyMode === w.state.localOnly,
-      "local-only-mode-consistent",
-      `expected localOnlyMode=${w.state.localOnly}, got ${snap.localOnlyMode}`
+      !snap.signedOutWhileVerified,
+      "never-emit-signed-out-while-verified",
+      "AuthModeCoordinator emitted signed_out while a verified keychain session was active"
     )
     assert(
-      snap.authVerified === w.state.verified,
-      "auth-verified-consistent",
-      `expected authVerified=${w.state.verified}, got ${snap.authVerified}`
+      !snap.authVerified || snap.hasSession,
+      "verified-implies-session",
+      "authVerified=true must always have a keychain session"
     )
+    // Stale verify_recovery racing with sign_in MUST NEVER clobber authVerified!
+    if (ops.includes("sign_in") && !ops.includes("logout")) {
+      assert(
+        snap.authVerified && snap.hasSession,
+        "stale-verify-never-clobbers-sign-in",
+        `sign_in raced with [${ops.join(", ")}] and lost authVerified=${snap.authVerified}`
+      )
+    }
+    if (ops.length <= 1) {
+      assert(
+        snap.localOnlyMode === w.state.localOnly,
+        "local-only-mode-consistent",
+        `expected localOnlyMode=${w.state.localOnly}, got ${snap.localOnlyMode}`
+      )
+      assert(
+        snap.authVerified === w.state.verified,
+        "auth-verified-consistent",
+        `expected authVerified=${w.state.verified}, got ${snap.authVerified}`
+      )
+    }
     assert(
       snap.billingTeamClearedOnSignOut,
       "billing-team-cleared-on-sign-out",

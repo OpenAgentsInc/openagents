@@ -61,6 +61,7 @@ export function createAuthModeCoordinator(
   )
   let logoutInFlight = false
   let lastVerifyAtMs = 0
+  let authEpoch = 0
 
   const resolveRuntimeIfReady = (): DesktopRuntime | null =>
     deps.getRuntime ? deps.getRuntime() : deps.ensureRuntime()
@@ -167,6 +168,7 @@ export function createAuthModeCoordinator(
     opts?: { readonly hydrateJobs?: boolean }
   ): void => {
     const rt = deps.ensureRuntime()
+    authEpoch += 1
     lastVerifyAtMs = nowMs()
     rt.authVerified = true
     rt.localOnlyMode = false
@@ -244,6 +246,7 @@ export function createAuthModeCoordinator(
   }
 
   const exitLocalOnlyMode = (): void => {
+    if (logoutInFlight) return
     const rt = deps.ensureRuntime()
     rt.localOnlyMode = false
     if (rt.authVerified && rt.authManager.currentSession) {
@@ -273,16 +276,23 @@ export function createAuthModeCoordinator(
   const verifyAuthStateAsync = async (opts?: {
     readonly background?: boolean | undefined
   }): Promise<void> => {
+    if (logoutInFlight) return
     const rt = deps.ensureRuntime()
     if (rt.authCheckInFlight) return
     rt.authCheckInFlight = true
     const background = opts?.background === true
     const wasAlreadyVerified = rt.authVerified
     const prevAccountId = rt.authManager.currentSession?.accountId ?? ""
+    const verifyEpoch = authEpoch
     lastVerifyAtMs = nowMs()
     try {
       const { session: verified, offline } =
         await rt.authManager.verifyOrRefreshSessionWithStatus()
+      // Bail out if an authoritative sign-in (`activateVerifiedSession`) or logout (`performLogout`)
+      // superseded this in-flight verification while we awaited WorkOS/keychain.
+      if (logoutInFlight || authEpoch !== verifyEpoch) {
+        return
+      }
       if (verified) {
         if (background && wasAlreadyVerified && prevAccountId === verified.accountId) {
           rt.engine.setAccessToken(verified.accessToken)
@@ -317,6 +327,9 @@ export function createAuthModeCoordinator(
           recordNonFatalError("desktop/auth-coordinator", err, "offline-local-model-probe")
           return null
         })
+        if (authEpoch !== verifyEpoch) {
+          return
+        }
         const ergoLocalInstalled = rt.ergoLocal.resolvePaths().installed
         const qwen4LocalInstalled = rt.qwen4Local?.resolvePaths().installed ?? false
         const useLocalOffline = shouldEnterOfflineLocalOnlyMode({
@@ -388,6 +401,7 @@ export function createAuthModeCoordinator(
 
   const performLogout = async (): Promise<void> => {
     const rt = deps.ensureRuntime()
+    authEpoch += 1
     logoutInFlight = true
     try {
       rt.authVerified = false
@@ -410,6 +424,7 @@ export function createAuthModeCoordinator(
       rt.logger.info("auth", "Logged out")
       windowBus.focusWebInput()
     } finally {
+      authEpoch += 1
       logoutInFlight = false
     }
   }
