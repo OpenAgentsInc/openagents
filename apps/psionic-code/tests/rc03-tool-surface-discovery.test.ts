@@ -296,9 +296,9 @@ describe("RC-03 — Lean Tool-Surface Catalog, Deferred Built-In Discovery & Lex
         }
       }
     )
-    // When 0 MCP servers are connected, the built-in deferred pool is <= 30 tools
+    // When 0 MCP servers are connected, the built-in deferred pool is <= 40 tools
     const builtInOnlyPool = mergeDeferredToolCandidates(partition.dynamicCandidates, [])
-    expect(builtInOnlyPool.length).toBeLessThanOrEqual(30)
+    expect(builtInOnlyPool.length).toBeLessThanOrEqual(40)
 
     const getBuiltInMeta = createGetDynamicToolsMetaTool(() => builtInOnlyPool)
     const deferredPool = mergeDeferredToolCandidates(partition.dynamicCandidates, [mcpDocsTool])
@@ -330,7 +330,7 @@ describe("RC-03 — Lean Tool-Surface Catalog, Deferred Built-In Discovery & Lex
     expect(selectJson.tools[0]?.parameters.type).toBe("object")
     expect(selectJson.notFound).toEqual(["nonexistent_tool"])
 
-    // 2. Wildcard `"*"` and empty `{}` list ALL available deferred tool names + brief summaries when pool <= 30
+    // 2. Wildcard `"*"` and empty `{}` list ALL available deferred tool names + brief summaries when pool <= 40
     const wildcardRes = await Effect.runPromise(
       getBuiltInMeta.executeRaw(JSON.stringify({ query: "*" }), ctx)
     )

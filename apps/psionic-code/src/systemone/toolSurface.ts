@@ -1007,7 +1007,7 @@ const SEARCH_STOP_WORDS = new Set<string>([
   "that"
 ])
 
-const SMALL_DEFERRED_CATALOG_MAX = 30
+const SMALL_DEFERRED_CATALOG_MAX = 40
 const DEFAULT_CATALOG_MCP_LINE_CAP = 64
 
 /**
