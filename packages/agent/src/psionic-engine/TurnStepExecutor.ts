@@ -55,10 +55,12 @@ export interface RoundExecutorLike<TCall, TMeta, TResult, TEvent> {
   }>
   readonly abortBatch: (reason?: string) => void
   readonly discard: (reason?: string) => Promise<void>
+  readonly discardEffect?: ((reason?: string) => Effect.Effect<void>) | undefined
 }
 
 export interface SupervisedRoundToolRunner<TExecInput, TExecOutcome> {
   readonly invokeTool: (input: TExecInput) => Promise<TExecOutcome>
+  readonly invokeToolEffect: (input: TExecInput) => Effect.Effect<TExecOutcome>
   readonly waitForProgress: Effect.Effect<void>
   readonly notifyProgress: () => void
   readonly stopAllTools: (userInitiated: boolean) => Effect.Effect<void>
@@ -141,16 +143,23 @@ export const makeTurnStepExecutor = Effect.fn("PsionicEngine.TurnStepExecutor.ma
       progressGate.openUnsafe()
     }
 
-    const invokeTool = (input: TExecInput): Promise<TExecOutcome> => {
-      const cancel = makeCancel()
-      const eff = Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
-          const fiber = yield* Effect.sync(() =>
-            forkIntoSet(restore(options.executeEffect(input, cancel)))
-          )
-          activeRuns.push({ fiber, cancel })
-          return yield* Fiber.join(fiber)
-        }).pipe(
+    const invokeToolEffect = (input: TExecInput): Effect.Effect<TExecOutcome> =>
+      Effect.suspend(() => {
+        const cancel = makeCancel()
+        return Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            const fiber = yield* Effect.sync(() =>
+              forkIntoSet(restore(options.executeEffect(input, cancel)))
+            )
+            activeRuns.push({ fiber, cancel })
+            return yield* Fiber.join(fiber)
+          }).pipe(Effect.ensuring(Effect.sync(notifyProgress)))
+        )
+      })
+
+    const invokeTool = (input: TExecInput): Promise<TExecOutcome> =>
+      runIntoSetPromise(
+        invokeToolEffect(input).pipe(
           Effect.ensuring(
             Effect.sync(() => {
               queueMicrotask(() => {
@@ -160,8 +169,6 @@ export const makeTurnStepExecutor = Effect.fn("PsionicEngine.TurnStepExecutor.ma
           )
         )
       )
-      return runIntoSetPromise(eff)
-    }
 
     const waitForProgress: Effect.Effect<void> = Latch.await(progressGate).pipe(
       Effect.tap(() => progressGate.close)
@@ -189,6 +196,7 @@ export const makeTurnStepExecutor = Effect.fn("PsionicEngine.TurnStepExecutor.ma
 
     return {
       invokeTool,
+      invokeToolEffect,
       waitForProgress,
       notifyProgress,
       stopAllTools
@@ -239,7 +247,11 @@ export const makeTurnStepExecutor = Effect.fn("PsionicEngine.TurnStepExecutor.ma
             const isUser = input.userInterrupted()
             input.executor.abortBatch(isUser ? "turn_aborted" : "turn_interrupted")
             yield* input.runner.stopAllTools(isUser)
-            yield* Effect.promise(() => input.executor.discard("turn_interrupted"))
+            if (input.executor.discardEffect) {
+              yield* input.executor.discardEffect("turn_interrupted")
+            } else {
+              yield* Effect.promise(() => input.executor.discard("turn_interrupted"))
+            }
             drainAvailable()
             return yield* Effect.failCause(exit.cause)
           }

@@ -21,6 +21,7 @@ import path from "node:path"
 import { makeLocationNode } from "@openagentsinc/shared/effect"
 import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
+import * as Deferred from "effect/Deferred"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -443,15 +444,26 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
 
         // Mutable abort-commit state captured by LIFO Scope finalizer
         let turnCompletedNormally = false
+        let hitMaxRoundsStopCondition = false
         let inFlightPartialText = ""
         let inFlightPartialReasoning = ""
         let inFlightPartialToolCalls: Array<EngineToolCall> = []
+        const releaseTurnLoop = runner.enterTurnLoopSync(input.sessionId)
 
         yield* Scope.addFinalizerExit(turnScope, (exit) =>
           Effect.sync(() => {
-            if (turnCompletedNormally) return
             const wasInterrupted =
               Exit.hasInterrupts(exit) || Boolean(combinedSignal.aborted)
+            releaseTurnLoop(
+              wasInterrupted
+                ? "Aborted"
+                : hitMaxRoundsStopCondition
+                  ? "StopCondition"
+                  : turnCompletedNormally
+                    ? "Finished"
+                    : "Error"
+            )
+            if (turnCompletedNormally) return
             if (wasInterrupted) {
               const committed = buildEngineAbortedTurnHistoryCommit({
                 newHistoryEntries,
@@ -491,6 +503,37 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
           const totalTracker = yield* makeDeadlineTracker("total", input.timeout?.total)
           const stepTrackersByRound = new Map<number, DeadlineTracker>()
 
+          const drainAllSteersForRound = (targetRoundNumber: number) =>
+            Effect.gen(function* () {
+              let appendedCount = 0
+              const runnerSteers = yield* runner.drainPendingSteers(input.sessionId)
+              for (const rs of runnerSteers) {
+                const steerMsg: EngineChatMessage = {
+                  role: "user",
+                  content: rs.prompt,
+                  ...(rs.images && rs.images.length > 0 ? { images: rs.images } : {})
+                }
+                workingMessages.push(steerMsg)
+                newHistoryEntries.push(steerMsg)
+                rs.settleDelivered(targetRoundNumber)
+                appendedCount += 1
+              }
+              if (input.drainLiveSteers) {
+                const callbackSteers = yield* input.drainLiveSteers()
+                for (const cs of callbackSteers) {
+                  const steerMsg: EngineChatMessage = {
+                    role: "user",
+                    content: cs.prompt,
+                    ...(cs.images && cs.images.length > 0 ? { images: cs.images } : {})
+                  }
+                  workingMessages.push(steerMsg)
+                  newHistoryEntries.push(steerMsg)
+                  appendedCount += 1
+                }
+              }
+              return appendedCount
+            })
+
           const ownedWatchdog =
             input.shellWatchdog ??
             new ShellOutputWatchdog({
@@ -510,6 +553,9 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
 
           for (let round = 0; round < maxRounds; round += 1) {
             if (combinedSignal.aborted) break
+
+            // Deliver any steers already queued before this round begins
+            yield* drainAllSteersForRound(round + 1)
 
             let stepTracker = stepTrackersByRound.get(round)
             if (stepTracker === undefined && input.timeout?.step !== undefined) {
@@ -699,6 +745,17 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                           const isReadOnly = unwrapped.effectiveTool.isReadOnly
                             ? unwrapped.effectiveTool.isReadOnly(preHook.rawArgs)
                             : unwrapped.effectiveTool.readOnly
+                          const wrappedApproval =
+                            input.requestApproval !== undefined
+                              ? (req: EngineApprovalRequest) => {
+                                  const leaveApproval = runner.enterWaitingForApprovalSync(
+                                    input.sessionId
+                                  )
+                                  return input
+                                    .requestApproval!(req)
+                                    .pipe(Effect.ensuring(Effect.sync(leaveApproval)))
+                                }
+                              : undefined
                           const auth = yield* permissions.authorizeToolCall({
                             toolName: unwrapped.effectiveName,
                             isReadOnly,
@@ -707,7 +764,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                             cwd: input.cwd,
                             additionalDirs: input.additionalDirs,
                             confineWorkspace: input.confineWorkspace,
-                            requestApproval: input.requestApproval
+                            requestApproval: wrappedApproval
                           })
 
                           if (!auth.allowed) {
@@ -1242,7 +1299,10 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                   onLiveEvent: () => {
                     roundToolRunner.notifyProgress()
                   },
-                  execute: (execIn) => roundToolRunner.invokeTool(execIn),
+                  onProgress: () => {
+                    roundToolRunner.notifyProgress()
+                  },
+                  execute: (execIn) => roundToolRunner.invokeToolEffect(execIn),
                   makeStartEvent: ({ call, metadata }) =>
                     EngineTurnEvent.cases.ToolCallStart.make({
                       id: metadata.callId ?? makeToolCallId(call.id),
@@ -1314,6 +1374,36 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                   | undefined
                 const earlyRecords: Array<ExecutedEngineToolRecord> = []
 
+                // Per-round abort controller + pre-output steering interrupt gate (`#14925` / VAI-05)
+                const roundSamplingAbort = new AbortController()
+                const forwardCombinedAbort = (): void => {
+                  if (!roundSamplingAbort.signal.aborted) {
+                    roundSamplingAbort.abort(combinedSignal.reason ?? "turn_aborted")
+                  }
+                }
+                if (combinedSignal.aborted) {
+                  forwardCombinedAbort()
+                } else {
+                  combinedSignal.addEventListener("abort", forwardCombinedAbort, { once: true })
+                }
+                let hasEmittedRoundOutput = false
+                let preOutputSteerTriggered = false
+                const preOutputInterruptGate = Deferred.makeUnsafe<void>()
+                const unregisterPreOutput = runner.registerPreOutputInterruptSync(
+                  input.sessionId,
+                  () => {
+                    if (hasEmittedRoundOutput || combinedSignal.aborted) {
+                      return false
+                    }
+                    preOutputSteerTriggered = true
+                    if (!roundSamplingAbort.signal.aborted) {
+                      roundSamplingAbort.abort("steer_pre_output_restart")
+                    }
+                    Deferred.doneUnsafe(preOutputInterruptGate, Exit.void)
+                    return true
+                  }
+                )
+
                 const baseRoundStream = providers.streamRound
                   ? providers.streamRound({
                       sessionId: input.sessionId,
@@ -1329,7 +1419,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                       tools: wireTools,
                       reasoningEffort: constantEffort,
                       strictTools: input.strictTools,
-                      signal: combinedSignal,
+                      signal: roundSamplingAbort.signal,
                       fetchImpl: input.fetchImpl
                     })
                   : (providers.streamRaw({
@@ -1346,7 +1436,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                       tools: wireTools,
                       reasoningEffort: constantEffort,
                       strictTools: input.strictTools,
-                      signal: combinedSignal,
+                      signal: roundSamplingAbort.signal,
                       fetchImpl: input.fetchImpl
                     }) as Stream.Stream<ProviderRoundStreamEvent, PsionicProviderStreamError>)
 
@@ -1357,7 +1447,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                   totalTracker
                 })
 
-                const streamExit = yield* Stream.runForEach(roundStream, (ev) =>
+                const consumeRoundEffect = Stream.runForEach(roundStream, (ev) =>
                   Effect.sync(() => {
                     drainMidStreamEvents()
                     switch (ev._tag) {
@@ -1375,6 +1465,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                         )
                         break
                       case "ReasoningDelta":
+                        hasEmittedRoundOutput = true
                         inFlightPartialReasoning += ev.text
                         emitEventSync(
                           EngineTurnEvent.cases.ReasoningDelta.make({
@@ -1384,6 +1475,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                         )
                         break
                       case "Delta":
+                        hasEmittedRoundOutput = true
                         inFlightPartialText += ev.text
                         emitEventSync(
                           EngineTurnEvent.cases.Delta.make({
@@ -1393,6 +1485,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                         )
                         break
                       case "ToolCallDraft": {
+                        hasEmittedRoundOutput = true
                         const mappedId =
                           providerIdToUniqueId.get(ev.id) ??
                           allocateSessionUniqueToolCallId(
@@ -1412,6 +1505,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                         break
                       }
                       case "ToolCallReady": {
+                        hasEmittedRoundOutput = true
                         const uniqueCall = mapCallToUnique(
                           ev.call,
                           inFlightPartialToolCalls.length
@@ -1435,14 +1529,41 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                         break
                     }
                   })
-                ).pipe(Effect.exit)
+                ).pipe(Effect.as("completed" as const))
 
-                if (Exit.isFailure(streamExit)) {
+                const raceExit = yield* Effect.raceFirst(
+                  consumeRoundEffect,
+                  Deferred.await(preOutputInterruptGate).pipe(
+                    Effect.as("pre_output_steered" as const)
+                  )
+                ).pipe(
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      unregisterPreOutput()
+                      combinedSignal.removeEventListener("abort", forwardCombinedAbort)
+                    })
+                  ),
+                  Effect.exit
+                )
+
+                if (
+                  !combinedSignal.aborted &&
+                  !hasEmittedRoundOutput &&
+                  (preOutputSteerTriggered ||
+                    (Exit.isSuccess(raceExit) && raceExit.value === "pre_output_steered"))
+                ) {
+                  yield* executor.discardEffect("pre_output_steer_restart")
+                  return {
+                    kind: "pre_output_steer_restart" as const
+                  }
+                }
+
+                if (Exit.isFailure(raceExit)) {
                   // Cleanly discard any speculative read-only tools started during failed stream!
                   yield* executor.discardEffect("mid_stream_error")
                   return {
                     kind: "stream_error" as const,
-                    cause: streamExit.cause
+                    cause: raceExit.cause
                   }
                 }
 
@@ -1487,6 +1608,12 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                 }
               })
             )
+
+            if (roundResult.kind === "pre_output_steer_restart") {
+              yield* drainAllSteersForRound(round + 1)
+              round -= 1
+              continue
+            }
 
             if (roundResult.kind === "stream_error") {
               if (combinedSignal.aborted) break
@@ -1584,6 +1711,16 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
             inFlightPartialToolCalls = []
 
             if (roundResult.toolCalls.length === 0) {
+              // If mid-stream steers arrived after output already started, continue into Round N+1 when budget remains!
+              if (round + 1 < maxRounds) {
+                const postStreamSteers = yield* drainAllSteersForRound(round + 2)
+                if (postStreamSteers > 0) {
+                  continue
+                }
+              } else if (runner.pendingSteerCountSync(input.sessionId) > 0) {
+                hitMaxRoundsStopCondition = true
+              }
+
               // Check Stop hooks & mid-turn live steers before finishing
               const stopDecision = yield* hooks.runStop({
                 sessionId: input.sessionId,
@@ -1592,6 +1729,10 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                 cwd: input.cwd
               })
               if (stopDecision.continueWithPrompt) {
+                if (round + 1 >= maxRounds) {
+                  hitMaxRoundsStopCondition = true
+                  break
+                }
                 const contMsg: EngineChatMessage = {
                   role: "user",
                   content: stopDecision.continueWithPrompt
@@ -1628,17 +1769,10 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
             }
 
             // Drain any live steering prompts or newly completed background task notifications at round boundary!
-            if (input.drainLiveSteers) {
-              const steers = yield* input.drainLiveSteers()
-              for (const s of steers) {
-                const steerMsg: EngineChatMessage = {
-                  role: "user",
-                  content: s.prompt,
-                  ...(s.images && s.images.length > 0 ? { images: s.images } : {})
-                }
-                workingMessages.push(steerMsg)
-                newHistoryEntries.push(steerMsg)
-              }
+            if (round + 1 < maxRounds) {
+              yield* drainAllSteersForRound(round + 2)
+            } else {
+              hitMaxRoundsStopCondition = true
             }
             const midTurnTaskNotes = taskRuntime.drainPendingNotifications()
             if (midTurnTaskNotes.length > 0) {
@@ -1692,10 +1826,18 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
             Effect.matchCauseEffect({
               onFailure: (cause) =>
                 Effect.sync(() => {
+                  releaseTurnLoop(combinedSignal.aborted ? "Aborted" : "Error")
                   Queue.failCauseUnsafe(eventQueue, cause)
                 }),
               onSuccess: () =>
                 Effect.sync(() => {
+                  releaseTurnLoop(
+                    combinedSignal.aborted
+                      ? "Aborted"
+                      : hitMaxRoundsStopCondition
+                        ? "StopCondition"
+                        : "Finished"
+                  )
                   Queue.endUnsafe(eventQueue)
                 })
             })

@@ -835,3 +835,25 @@ export function buildEngineAbortedTurnHistoryCommit(
     vetoedPartialToolCalls: hasPartialTools
   }
 }
+
+export const SteeringNotDeliveredReason = Schema.Literals([
+  "Finished",
+  "StopCondition",
+  "WaitingForApproval",
+  "Superseded",
+  "Aborted",
+  "Error"
+])
+export type SteeringNotDeliveredReason = typeof SteeringNotDeliveredReason.Type
+
+export const SteeringOutcome = Schema.TaggedUnion({
+  Delivered: {
+    id: Schema.String,
+    roundNumber: Schema.Int
+  },
+  NotDelivered: {
+    id: Schema.String,
+    reason: SteeringNotDeliveredReason
+  }
+})
+export type SteeringOutcome = typeof SteeringOutcome.Type

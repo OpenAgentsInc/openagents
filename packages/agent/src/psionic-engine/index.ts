@@ -229,10 +229,14 @@ import {
   type EngineRoundUsageTelemetry,
   type EngineTelemetryMetric,
   type InferenceProviderRegistryShape,
+  type PendingSessionSteer,
+  type QueuePromptOptions,
   type QueuedSessionPrompt,
   type RemoteBridgeSinkShape,
   type SessionInterruptReason,
   type SessionRunnerShape,
+  type SteerPromptOptions,
+  type SteeringReceipt,
   type TelemetrySinkShape
 } from "./SessionRunner.ts"
 import {
@@ -677,6 +681,10 @@ export {
   type SessionRunnerShape,
   type SessionRuntimeState,
   type SessionRuntimeStatus,
+  type PendingSessionSteer,
+  type QueuePromptOptions,
+  type SteerPromptOptions,
+  type SteeringReceipt,
   type SpeculativeStepDecision,
   type SpeculativeStepInput,
   type SpillStageInput,

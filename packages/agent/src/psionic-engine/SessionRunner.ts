@@ -23,9 +23,12 @@ import * as Scheduler from "effect/Scheduler"
 import * as Semaphore from "effect/Semaphore"
 import * as Stream from "effect/Stream"
 import { PsionicProviderStreamError } from "./errors.ts"
-import type {
-  EngineChatMessage,
-  ProviderRoundStreamEvent
+import {
+  SteeringOutcome,
+  type EngineChatMessage,
+  type EngineImageAttachment,
+  type ProviderRoundStreamEvent,
+  type SteeringNotDeliveredReason
 } from "./contracts.ts"
 import { SessionEventBus, SessionEventBusNode } from "./SessionEventBus.ts"
 
@@ -218,9 +221,60 @@ export const RemoteBridgeSinkNode = makeGlobalNode({
 export type SessionInterruptReason = "user" | "timeout" | "teardown" | string
 
 export interface QueuedSessionPrompt {
+  readonly id?: string | undefined
   readonly prompt: string
   readonly enqueuedAt: number
+  readonly images?: ReadonlyArray<EngineImageAttachment> | undefined
   readonly metadata?: Readonly<Record<string, unknown>> | undefined
+  readonly settleDelivered?: ((roundNumber: number) => void) | undefined
+  readonly settleNotDelivered?: ((reason: SteeringNotDeliveredReason) => void) | undefined
+}
+
+export interface SteeringReceipt {
+  readonly id: string
+  readonly outcome: Deferred.Deferred<SteeringOutcome>
+  readonly awaitOutcome: Effect.Effect<SteeringOutcome>
+  readonly duplicate: boolean
+}
+
+export interface SteerPromptOptions {
+  readonly id?: string | undefined
+  /**
+   * When `true` (default `true`), interrupts an active model sampling round if no visible
+   * output (`Delta`, `ReasoningDelta`, `ToolCallDraft`, `ToolCallReady`) has arrived yet,
+   * appends the steered prompt, and restarts the same round without consuming `maxRounds`.
+   */
+  readonly interruptPreOutput?: boolean | undefined
+  /**
+   * When `true`, supersedes earlier undelivered mid-turn steers on this session, settling
+   * their receipts immediately with `NotDelivered({ id, reason: "Superseded" })`.
+   */
+  readonly supersedePending?: boolean | undefined
+  /**
+   * When `true`, rejects immediately with `NotDelivered({ id, reason: "WaitingForApproval" })`
+   * if the active turn is currently blocked awaiting interactive tool permission approval.
+   */
+  readonly rejectWhenWaitingForApproval?: boolean | undefined
+  readonly images?: ReadonlyArray<EngineImageAttachment> | undefined
+  readonly metadata?: Readonly<Record<string, unknown>> | undefined
+}
+
+export interface QueuePromptOptions {
+  readonly id?: string | undefined
+  readonly images?: ReadonlyArray<EngineImageAttachment> | undefined
+  readonly metadata?: Readonly<Record<string, unknown>> | undefined
+}
+
+export interface PendingSessionSteer {
+  readonly id: string
+  readonly prompt: string
+  readonly enqueuedAt: number
+  readonly interruptPreOutput: boolean
+  readonly images?: ReadonlyArray<EngineImageAttachment> | undefined
+  readonly metadata?: Readonly<Record<string, unknown>> | undefined
+  readonly outcome: Deferred.Deferred<SteeringOutcome>
+  readonly settleDelivered: (roundNumber: number) => void
+  readonly settleNotDelivered: (reason: SteeringNotDeliveredReason) => void
 }
 
 export interface ActiveSessionTurnSlot {
@@ -239,9 +293,16 @@ type DoorbellExecution = {
   interruptionReason?: SessionInterruptReason | undefined
 }
 
+const MAX_RETAINED_STEER_RECEIPTS_PER_SESSION = 512
+
 interface SessionQueueSlot {
   readonly semaphore: Semaphore.Semaphore
   readonly queuedPrompts: Array<QueuedSessionPrompt>
+  readonly pendingSteers: Array<PendingSessionSteer>
+  readonly receiptsById: Map<string, SteeringReceipt>
+  activeTurnLoops: number
+  waitingForApprovalCount: number
+  preOutputInterrupt?: (() => boolean) | undefined
   activeTurn?: {
     turnId?: string | undefined
     readonly abortController: AbortController
@@ -270,6 +331,32 @@ export interface SessionRunnerShape {
     prompt: string,
     metadata?: Readonly<Record<string, unknown>>
   ) => Effect.Effect<number>
+  readonly queuePrompt: (
+    sessionId: string,
+    prompt: string,
+    options?: QueuePromptOptions
+  ) => Effect.Effect<SteeringReceipt>
+  readonly steerPrompt: (
+    sessionId: string,
+    prompt: string,
+    options?: SteerPromptOptions
+  ) => Effect.Effect<SteeringReceipt>
+  readonly drainPendingSteers: (
+    sessionId: string
+  ) => Effect.Effect<ReadonlyArray<PendingSessionSteer>>
+  readonly pendingSteerCountSync: (sessionId: string) => number
+  readonly enterTurnLoopSync: (
+    sessionId: string
+  ) => (exitReason: SteeringNotDeliveredReason) => void
+  readonly registerPreOutputInterruptSync: (
+    sessionId: string,
+    trigger: () => boolean
+  ) => () => void
+  readonly enterWaitingForApprovalSync: (sessionId: string) => () => void
+  readonly settlePendingSteersSync: (
+    sessionId: string,
+    reason: SteeringNotDeliveredReason
+  ) => void
   readonly drainQueuedPrompts: (
     sessionId: string
   ) => Effect.Effect<ReadonlyArray<QueuedSessionPrompt>>
@@ -324,16 +411,119 @@ export const makeSessionRunner = Effect.fn("PsionicEngine.SessionRunner.make")(f
     Effect.provideService(Scheduler.PreventSchedulerYield, false)
   )
   const slots = new Map<string, SessionQueueSlot>()
+  let nextAutoSteerSeq = 0
 
   const getOrCreateSlot = (sessionId: string): SessionQueueSlot => {
     const existing = slots.get(sessionId)
     if (existing) return existing
     const created: SessionQueueSlot = {
       semaphore: Semaphore.makeUnsafe(1),
-      queuedPrompts: []
+      queuedPrompts: [],
+      pendingSteers: [],
+      receiptsById: new Map(),
+      activeTurnLoops: 0,
+      waitingForApprovalCount: 0
     }
     slots.set(sessionId, created)
     return created
+  }
+
+  const rememberReceipt = (slotState: SessionQueueSlot, receipt: SteeringReceipt): void => {
+    slotState.receiptsById.set(receipt.id, receipt)
+    while (slotState.receiptsById.size > MAX_RETAINED_STEER_RECEIPTS_PER_SESSION) {
+      const oldestKey = slotState.receiptsById.keys().next().value
+      if (oldestKey === undefined) break
+      const candidate = slotState.receiptsById.get(oldestKey)
+      if (candidate && Deferred.isDoneUnsafe(candidate.outcome)) {
+        slotState.receiptsById.delete(oldestKey)
+      } else {
+        break
+      }
+    }
+  }
+
+  const makeReceiptPair = (id: string) => {
+    const outcome = Deferred.makeUnsafe<SteeringOutcome>()
+    let settled = false
+    const settleDelivered = (roundNumber: number): void => {
+      if (settled) return
+      settled = true
+      Deferred.doneUnsafe(
+        outcome,
+        Exit.succeed(SteeringOutcome.cases.Delivered.make({ id, roundNumber }))
+      )
+    }
+    const settleNotDelivered = (reason: SteeringNotDeliveredReason): void => {
+      if (settled) return
+      settled = true
+      Deferred.doneUnsafe(
+        outcome,
+        Exit.succeed(SteeringOutcome.cases.NotDelivered.make({ id, reason }))
+      )
+    }
+    const receipt: SteeringReceipt = {
+      id,
+      outcome,
+      awaitOutcome: Deferred.await(outcome),
+      duplicate: false
+    }
+    return { outcome, receipt, settleDelivered, settleNotDelivered }
+  }
+
+  const settlePendingSteersSync = (
+    sessionId: string,
+    reason: SteeringNotDeliveredReason
+  ): void => {
+    const slotState = slots.get(sessionId)
+    if (!slotState || slotState.pendingSteers.length === 0) return
+    const drained = slotState.pendingSteers.splice(0, slotState.pendingSteers.length)
+    for (const s of drained) {
+      s.settleNotDelivered(reason)
+    }
+  }
+
+  const enterTurnLoopSync = (
+    sessionId: string
+  ): ((exitReason: SteeringNotDeliveredReason) => void) => {
+    const slotState = getOrCreateSlot(sessionId)
+    slotState.activeTurnLoops += 1
+    let exited = false
+    return (exitReason: SteeringNotDeliveredReason) => {
+      if (exited) return
+      exited = true
+      slotState.activeTurnLoops = Math.max(0, slotState.activeTurnLoops - 1)
+      if (slotState.activeTurnLoops === 0) {
+        const effectiveReason =
+          slotState.waitingForApprovalCount > 0 && exitReason === "Aborted"
+            ? "Aborted"
+            : exitReason
+        settlePendingSteersSync(sessionId, effectiveReason)
+      }
+    }
+  }
+
+  const registerPreOutputInterruptSync = (
+    sessionId: string,
+    trigger: () => boolean
+  ): (() => void) => {
+    const slotState = getOrCreateSlot(sessionId)
+    slotState.preOutputInterrupt = trigger
+    return () => {
+      if (slotState.preOutputInterrupt === trigger) {
+        slotState.preOutputInterrupt = undefined
+      }
+    }
+  }
+
+  const enterWaitingForApprovalSync = (sessionId: string): (() => void) => {
+    const slotState = getOrCreateSlot(sessionId)
+    slotState.waitingForApprovalCount += 1
+    let left = false
+    return () => {
+      if (left) return
+      left = true
+      slotState.waitingForApprovalCount = Math.max(0, slotState.waitingForApprovalCount - 1)
+    }
   }
 
   const acquireTurnSlot = Effect.fn("PsionicEngine.SessionRunner.acquireTurnSlot")(function* (
@@ -385,6 +575,12 @@ export const makeSessionRunner = Effect.fn("PsionicEngine.SessionRunner.make")(f
       }
       if (slotState.activeTurn === activeRecord) {
         slotState.activeTurn = undefined
+      }
+      if (slotState.activeTurnLoops === 0 && slotState.pendingSteers.length > 0) {
+        settlePendingSteersSync(
+          sessionId,
+          activeRecord.interruptionReason !== undefined ? "Aborted" : "Finished"
+        )
       }
       Deferred.doneUnsafe(done, Exit.void)
       return bus
@@ -508,12 +704,117 @@ export const makeSessionRunner = Effect.fn("PsionicEngine.SessionRunner.make")(f
     return slotState.queuedPrompts.length
   })
 
+  const queuePrompt = Effect.fn("PsionicEngine.SessionRunner.queuePrompt")(function* (
+    sessionId: string,
+    prompt: string,
+    options?: QueuePromptOptions
+  ) {
+    const slotState = getOrCreateSlot(sessionId)
+    nextAutoSteerSeq += 1
+    const id = options?.id ?? `queue_${sessionId}_${nextAutoSteerSeq}`
+    const existing = slotState.receiptsById.get(id)
+    if (existing !== undefined) {
+      return {
+        ...existing,
+        duplicate: true
+      } satisfies SteeringReceipt
+    }
+
+    const pair = makeReceiptPair(id)
+    rememberReceipt(slotState, pair.receipt)
+    slotState.queuedPrompts.push({
+      id,
+      prompt,
+      enqueuedAt: Date.now(),
+      ...(options?.images !== undefined ? { images: options.images } : {}),
+      ...(options?.metadata !== undefined ? { metadata: options.metadata } : {}),
+      settleDelivered: pair.settleDelivered,
+      settleNotDelivered: pair.settleNotDelivered
+    })
+    if (slotState.doorbell && !slotState.doorbell.stopping) {
+      slotState.doorbell.pendingWake = true
+    }
+    return pair.receipt
+  })
+
+  const steerPrompt = Effect.fn("PsionicEngine.SessionRunner.steerPrompt")(function* (
+    sessionId: string,
+    prompt: string,
+    options?: SteerPromptOptions
+  ) {
+    const slotState = getOrCreateSlot(sessionId)
+    nextAutoSteerSeq += 1
+    const id = options?.id ?? `steer_${sessionId}_${nextAutoSteerSeq}`
+    const existing = slotState.receiptsById.get(id)
+    if (existing !== undefined) {
+      return {
+        ...existing,
+        duplicate: true
+      } satisfies SteeringReceipt
+    }
+
+    const pair = makeReceiptPair(id)
+    rememberReceipt(slotState, pair.receipt)
+
+    const hasActiveTurn = slotState.activeTurn !== undefined || slotState.activeTurnLoops > 0
+    if (!hasActiveTurn) {
+      pair.settleNotDelivered("Finished")
+      return pair.receipt
+    }
+
+    if (
+      options?.rejectWhenWaitingForApproval === true &&
+      slotState.waitingForApprovalCount > 0
+    ) {
+      pair.settleNotDelivered("WaitingForApproval")
+      return pair.receipt
+    }
+
+    if (options?.supersedePending === true && slotState.pendingSteers.length > 0) {
+      const superseded = slotState.pendingSteers.splice(0, slotState.pendingSteers.length)
+      for (const s of superseded) {
+        s.settleNotDelivered("Superseded")
+      }
+    }
+
+    const interruptPreOutput = options?.interruptPreOutput !== false
+    slotState.pendingSteers.push({
+      id,
+      prompt,
+      enqueuedAt: Date.now(),
+      interruptPreOutput,
+      ...(options?.images !== undefined ? { images: options.images } : {}),
+      ...(options?.metadata !== undefined ? { metadata: options.metadata } : {}),
+      outcome: pair.outcome,
+      settleDelivered: pair.settleDelivered,
+      settleNotDelivered: pair.settleNotDelivered
+    })
+
+    if (interruptPreOutput && slotState.preOutputInterrupt !== undefined) {
+      slotState.preOutputInterrupt()
+    }
+
+    return pair.receipt
+  })
+
+  const drainPendingSteers = Effect.fn("PsionicEngine.SessionRunner.drainPendingSteers")(
+    function* (sessionId: string) {
+      const slotState = slots.get(sessionId)
+      if (!slotState || slotState.pendingSteers.length === 0) return []
+      return slotState.pendingSteers.splice(0, slotState.pendingSteers.length)
+    }
+  )
+
   const drainQueuedPrompts = Effect.fn("PsionicEngine.SessionRunner.drainQueuedPrompts")(function* (
     sessionId: string
   ) {
     const slotState = slots.get(sessionId)
     if (!slotState || slotState.queuedPrompts.length === 0) return []
-    return slotState.queuedPrompts.splice(0, slotState.queuedPrompts.length)
+    const drained = slotState.queuedPrompts.splice(0, slotState.queuedPrompts.length)
+    for (const item of drained) {
+      item.settleDelivered?.(1)
+    }
+    return drained
   })
 
   const interrupt = Effect.fn("PsionicEngine.SessionRunner.interrupt")(function* (
@@ -547,6 +848,16 @@ export const makeSessionRunner = Effect.fn("PsionicEngine.SessionRunner.make")(f
       doorbell.interruptionReason = reason
       if (doorbell.owner) {
         yield* Fiber.interrupt(doorbell.owner).pipe(Effect.ignore)
+      }
+    }
+
+    if (slotState.pendingSteers.length > 0) {
+      settlePendingSteersSync(sessionId, "Aborted")
+    }
+    if (slotState.queuedPrompts.length > 0) {
+      const abortedQueued = slotState.queuedPrompts.splice(0, slotState.queuedPrompts.length)
+      for (const q of abortedQueued) {
+        q.settleNotDelivered?.("Aborted")
       }
     }
 
@@ -629,6 +940,14 @@ export const makeSessionRunner = Effect.fn("PsionicEngine.SessionRunner.make")(f
     },
     acquireTurnSlot,
     enqueuePrompt,
+    queuePrompt,
+    steerPrompt,
+    drainPendingSteers,
+    pendingSteerCountSync: (sessionId) => slots.get(sessionId)?.pendingSteers.length ?? 0,
+    enterTurnLoopSync,
+    registerPreOutputInterruptSync,
+    enterWaitingForApprovalSync,
+    settlePendingSteersSync,
     drainQueuedPrompts,
     queuedPromptCountSync: (sessionId) => slots.get(sessionId)?.queuedPrompts.length ?? 0,
     runDoorbell,

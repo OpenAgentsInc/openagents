@@ -97,8 +97,11 @@ export interface StreamingToolExecutorOptions<
   readonly maxConcurrency?: number | undefined
   readonly turnSignal?: AbortSignal | undefined
   readonly runEffectPromise?: SupervisedEffectPromiseRunner | undefined
+  readonly forkSupervisedEffect?: ((effect: Effect.Effect<void>) => void) | undefined
   /** Optional synchronous wakeup hook invoked whenever `pendingLiveEvents` receives an event. */
   readonly onLiveEvent?: ((event: TEvent) => void) | undefined
+  /** Optional synchronous wakeup hook invoked whenever a tool entry settles or progress occurs. */
+  readonly onProgress?: (() => void) | undefined
   /**
    * Optional pre-dispatch speculative gate: when returning `false`, keeps a concurrency-safe
    * tool queued until `markStreamComplete()` (e.g. so TTSR rules evaluate before dispatch).
@@ -174,7 +177,9 @@ export class StreamingToolExecutor<
   private readonly batchAbortController: AbortController
   private readonly onTurnAbort: (() => void) | undefined
   private readonly runEffectPromise: SupervisedEffectPromiseRunner
+  private readonly forkSupervisedEffect: ((effect: Effect.Effect<void>) => void) | undefined
   private readonly onLiveEvent: ((event: TEvent) => void) | undefined
+  private readonly onProgress: (() => void) | undefined
   private readonly executeFn: StreamingToolExecutorOptions<TResult, TCall, TEvent>["execute"]
   private readonly makeCancelledOutcome: StreamingToolExecutorOptions<
     TResult,
@@ -221,7 +226,9 @@ export class StreamingToolExecutor<
     this.turnSignal = options.turnSignal
     this.batchAbortController = new AbortController()
     this.runEffectPromise = options.runEffectPromise ?? standaloneRunner
+    this.forkSupervisedEffect = options.forkSupervisedEffect
     this.onLiveEvent = options.onLiveEvent
+    this.onProgress = options.onProgress
     this.executeFn = options.execute
     this.makeCancelledOutcome = options.makeCancelledOutcome
     this.makeStartEvent = options.makeStartEvent
@@ -457,7 +464,17 @@ export class StreamingToolExecutor<
   }
 
   discardEffect(reason = "stream_discarded"): Effect.Effect<void> {
-    return Effect.promise(() => this.discard(reason))
+    return Effect.suspend(() => {
+      this.discarded = true
+      this.pendingLiveEvents.length = 0
+      this.abortBatch(reason)
+      if (this.inFlightPromises.size === 0) {
+        this.detachTurnListener()
+        this.notifyWaiters()
+        return Effect.void
+      }
+      return Effect.promise(() => this.discard(reason))
+    })
   }
 
   async discard(reason = "stream_discarded"): Promise<void> {
@@ -486,6 +503,11 @@ export class StreamingToolExecutor<
 
   private notifyWaiters(): void {
     this.progressLatch.openUnsafe()
+    try {
+      this.onProgress?.()
+    } catch {
+      // Never let progress listener throw disrupt scheduling
+    }
   }
 
   private cancelQueuedEntry(
@@ -618,23 +640,78 @@ export class StreamingToolExecutor<
       this.pushLiveEvent(progressEvent)
     }
 
+    const callInput: StreamingToolExecutionInput<TCall, TEvent> = {
+      call: entry.call,
+      index: entry.index,
+      metadata: entry.metadata,
+      signal: entry.toolAbortController.signal,
+      emitEvent,
+      emitLiveEvent,
+      emitProgress,
+      abortBatch: (reason) => this.abortBatch(reason),
+      cancelPending: (reason) => this.cancelPending(reason)
+    }
+
+    let maybeSyncResult:
+      | Promise<StreamingToolExecutionOutcome<TResult, TEvent>>
+      | Effect.Effect<StreamingToolExecutionOutcome<TResult, TEvent>>
+      | undefined
+    let syncThrew: unknown
+    let didSyncThrow = false
+    try {
+      maybeSyncResult = this.executeFn(callInput)
+    } catch (err) {
+      didSyncThrow = true
+      syncThrew = err
+    }
+
+    if (!didSyncThrow && Effect.isEffect(maybeSyncResult) && this.forkSupervisedEffect) {
+      this.forkSupervisedEffect(
+        maybeSyncResult.pipe(
+          Effect.matchCause({
+            onSuccess: (outcome) => {
+              if (outcome.events && outcome.events.length > 0) {
+                entry.resultEvents.push(...outcome.events)
+              }
+              entry.result = outcome.result
+              entry.status = "completed"
+            },
+            onFailure: (cause) => {
+              const fallbackOutcome = this.makeCancelledOutcome({
+                call: entry.call,
+                index: entry.index,
+                metadata: entry.metadata,
+                reason: String(cause)
+              })
+              if (fallbackOutcome.events && fallbackOutcome.events.length > 0) {
+                entry.resultEvents.push(...fallbackOutcome.events)
+              }
+              entry.result = fallbackOutcome.result
+              entry.status = "completed"
+            }
+          }),
+          Effect.ensuring(
+            Effect.sync(() => {
+              this.batchAbortController.signal.removeEventListener("abort", onBatchAbort)
+              this.activeInFlight = Math.max(0, this.activeInFlight - 1)
+              this.processQueue()
+              this.notifyWaiters()
+            })
+          )
+        )
+      )
+      return
+    }
+
     let taskPromise: Promise<void> | undefined
     taskPromise = (async () => {
       try {
-        const maybeEffect = this.executeFn({
-          call: entry.call,
-          index: entry.index,
-          metadata: entry.metadata,
-          signal: entry.toolAbortController.signal,
-          emitEvent,
-          emitLiveEvent,
-          emitProgress,
-          abortBatch: (reason) => this.abortBatch(reason),
-          cancelPending: (reason) => this.cancelPending(reason)
-        })
-        const outcome = Effect.isEffect(maybeEffect)
-          ? await this.runEffectPromise(maybeEffect)
-          : await maybeEffect
+        if (didSyncThrow) {
+          throw syncThrew
+        }
+        const outcome = Effect.isEffect(maybeSyncResult)
+          ? await this.runEffectPromise(maybeSyncResult)
+          : await maybeSyncResult!
         if (outcome.events && outcome.events.length > 0) {
           entry.resultEvents.push(...outcome.events)
         }
@@ -699,12 +776,20 @@ export const makeStreamingToolExecutorService = Effect.fn(
       const runEffectPromise = yield* FiberSet.runtimePromise(fiberSet)<never>().pipe(
         withoutParentSpan
       )
+      const forkIntoSet = yield* FiberSet.runtime(fiberSet)<never>().pipe(withoutParentSpan)
       const executor = new StreamingToolExecutor<TResult, TCall, TEvent>({
         ...options,
         runEffectPromise: <A, E>(eff: Effect.Effect<A, E>) =>
-          runEffectPromise(eff) as Promise<A>
+          runEffectPromise(eff) as Promise<A>,
+        forkSupervisedEffect: (eff) => {
+          forkIntoSet(eff)
+        }
       })
-      yield* Effect.addFinalizer(() => executor.discardEffect("scope_closed"))
+      yield* Effect.addFinalizer(() =>
+        FiberSet.clear(fiberSet).pipe(
+          Effect.andThen(executor.discardEffect("scope_closed"))
+        )
+      )
       return executor
     }
   )
