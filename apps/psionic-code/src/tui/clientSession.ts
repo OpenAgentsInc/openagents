@@ -366,6 +366,33 @@ export function handleClientSlashInput(
     }
     return { kind: "output", text: "Usage: /mode <local|cloud|auto>" }
   }
+  if (cmd === "bypass") {
+    const sub = arg.toLowerCase()
+    const current = state.getPermissionMode()
+    if (sub === "status") {
+      return {
+        kind: "output",
+        text: `Bypass permissions is ${current === "bypassPermissions" ? "ON" : "OFF"} (current permission mode: ${current}). Toggle with /bypass.`
+      }
+    }
+    const next: AgentPermissionMode =
+      sub === "off" || sub === "false" || sub === "disable" || sub === "0"
+        ? "ask"
+        : sub === "on" || sub === "true" || sub === "enable" || sub === "1"
+          ? "bypassPermissions"
+          : current === "bypassPermissions"
+            ? "ask"
+            : "bypassPermissions"
+    state.setPermissionMode(next)
+    return {
+      kind: "permission-changed",
+      mode: next,
+      text:
+        next === "bypassPermissions"
+          ? "Bypass permissions enabled (bypassPermissions)."
+          : `Bypass permissions disabled (permission mode: ${next}).`
+    }
+  }
   if (cmd === "permissions-mode" || cmd === "perm") {
     const pm = parseAgentPermissionMode(arg)
     if (pm) {
@@ -441,7 +468,7 @@ export function createUnconnectedSlashController(options: {
     baseUrl: "http://127.0.0.1:8093/v1",
     model: "none"
   }
-  let perm: AgentPermissionMode = "auto"
+  let perm: AgentPermissionMode = "bypassPermissions"
   let effort: ReasoningEffortProfile = options.reasoningEffort
   let persistent = false
   let coordinator = false
@@ -520,7 +547,7 @@ export async function connectTuiClientSession(
         protocol: options.endpoint.protocol,
         contextLimit: options.endpoint.contextLimit,
         systemPrompt: effectiveSystemPrompt,
-        permissionMode: options.permissionMode ?? "auto",
+        ...(options.permissionMode !== undefined ? { permissionMode: options.permissionMode } : {}),
         reasoningEffort: options.reasoningEffort
       })
     : await uiEffectRunner.run(
@@ -534,7 +561,7 @@ export async function connectTuiClientSession(
           protocol: options.endpoint.protocol,
           contextLimit: options.endpoint.contextLimit,
           systemPrompt: effectiveSystemPrompt,
-          permissionMode: options.permissionMode ?? "auto",
+          ...(options.permissionMode !== undefined ? { permissionMode: options.permissionMode } : {}),
           reasoningEffort: options.reasoningEffort
         })
       )
@@ -553,7 +580,7 @@ export async function connectTuiClientSession(
   let mode: ExecutionMode = options.mode
   let cloudAuth = options.cloudAuth
   let permissionMode: AgentPermissionMode =
-    parseAgentPermissionMode(createdSummary.permissionMode) ?? options.permissionMode ?? "auto"
+    parseAgentPermissionMode(createdSummary.permissionMode) ?? options.permissionMode ?? "bypassPermissions"
   const permissionRules: Array<PermissionRule> = []
   const additionalDirs: Array<string> = [...(options.additionalDirectories ?? [])]
   let reasoningEffort: ReasoningEffortProfile = options.reasoningEffort

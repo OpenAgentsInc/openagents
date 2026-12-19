@@ -762,7 +762,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     theme: activeThemePreference,
     screenMode: screenModePref,
     executionMode: session?.getMode() ?? activeMode,
-    permissionMode: session?.getPermissionMode() ?? "auto",
+    permissionMode: session?.getPermissionMode() ?? "bypassPermissions",
     reasoningEffort: session?.getReasoningEffort() ?? activeEffort,
     showThinking: transcript.getShowThinking()
   })

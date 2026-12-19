@@ -1742,7 +1742,7 @@ export interface ConfigModalValues {
 export const DEFAULT_CONFIG_MODAL_VALUES: ConfigModalValues = {
   theme: "dark",
   tuiScreenMode: "fullscreen",
-  permissionMode: "auto",
+  permissionMode: "bypassPermissions",
   reasoningEffort: "auto",
   verboseTranscript: false,
   showThinking: true,

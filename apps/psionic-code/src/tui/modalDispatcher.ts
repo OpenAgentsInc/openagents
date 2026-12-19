@@ -905,7 +905,7 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
           values: {
             theme: deps.getThemeName(),
             tuiScreenMode: deps.getScreenMode(),
-            permissionMode: session?.getPermissionMode() ?? cs?.permissionMode ?? "auto",
+            permissionMode: session?.getPermissionMode() ?? cs?.permissionMode ?? "bypassPermissions",
             reasoningEffort: session?.getReasoningEffort() ?? deps.getEffort(),
             verboseTranscript: deps.getVerboseTranscript?.() ?? Boolean(cs?.verboseTranscript ?? cs?.verbose ?? false),
             showThinking: deps.getShowThinking?.() ?? boolSetting("showThinking", true),

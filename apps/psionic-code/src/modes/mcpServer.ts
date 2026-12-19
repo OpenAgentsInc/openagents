@@ -141,7 +141,7 @@ export function createPsionicMcpServer(
   const cwd = options.cwd ?? process.cwd()
   const sessionId = options.sessionId ?? `mcp_${crypto.randomUUID()}`
   const fileStateCache = options.fileStateCache ?? new FileStateCache()
-  let permissionMode: AgentPermissionMode = options.permissionMode ?? "auto"
+  let permissionMode: AgentPermissionMode = options.permissionMode ?? "bypassPermissions"
   const trustedWorkspace =
     !isWorkspaceTrustFeatureEnabled() || (options.trustWorkspace ?? false)
   const persistedRules: ReadonlyArray<PermissionRule> =

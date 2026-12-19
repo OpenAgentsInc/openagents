@@ -30,6 +30,7 @@ import {
 import { ChatSession } from "../src/chat/session.ts"
 import { PsionicDaemonServer, resolveTuiServerConnection } from "../src/server/index.ts"
 import { connectTuiClientSession } from "../src/tui/clientSession.ts"
+import { formatFooterLeft } from "../src/tui/layout.ts"
 import { createUiEffectRunner } from "../src/tui/uiEffectRunner.ts"
 
 const tempDirs: Array<string> = []
@@ -257,6 +258,130 @@ describe("Local model switch routing & TUI->daemon endpoint sync regression", ()
       model: "local/muse-glimmer-1.5"
     }
     expect(() => assertEndpointRoutingConsistency(validLocal)).not.toThrow()
+  })
+
+  it("defaults freshly connected HTTP daemon sessions to bypassPermissions, renders the bypassing permissions footer pill, and supports /bypass", async () => {
+    const tmpDir = makeTempDir("bypass-default-http-")
+    const daemonDir = path.join(tmpDir, "daemon")
+    const wsDir = path.join(tmpDir, "ws")
+    fs.mkdirSync(wsDir, { recursive: true })
+
+    const localEndpoint: ChatEndpoint = {
+      provider: "psionic-glimmer",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:8096/v1",
+      model: "local/muse-glimmer-1.5"
+    }
+
+    let approvalPrompted = false
+    let turnRound = 0
+    const daemon = new PsionicDaemonServer({
+      daemonDir,
+      port: 0,
+      defaultEndpoint: localEndpoint,
+      defaultSessionOptions: {
+        loadSettingsPermissions: false
+      },
+      fetchImpl: async () => {
+        turnRound += 1
+        if (turnRound === 1) {
+          // Model calls bash with python3 — in "auto" mode without a decision server this failed closed!
+          const payload =
+            `data: ${JSON.stringify({
+              choices: [
+                {
+                  delta: {
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: "call_py_1",
+                        type: "function",
+                        function: {
+                          name: "bash",
+                          arguments: JSON.stringify({ command: "python3 -c 'print(42)'" })
+                        }
+                      }
+                    ]
+                  },
+                  finish_reason: "tool_calls"
+                }
+              ]
+            })}\n\n` + `data: [DONE]\n\n`
+          return new Response(payload, {
+            status: 200,
+            headers: { "content-type": "text/event-stream" }
+          })
+        }
+        return makeSseResponse("BYPASS_DEFAULT_PYTHON_OK")
+      }
+    })
+
+    const uiEffectRunner = createUiEffectRunner({ onError: () => {} })
+    let bridge: Awaited<ReturnType<typeof resolveTuiServerConnection>> | undefined
+    try {
+      const state = await daemon.start()
+      bridge = await resolveTuiServerConnection({
+        server: state.url,
+        token: state.token,
+        directory: wsDir
+      })
+      expect(bridge.getRawSession).toBeUndefined()
+
+      // Do NOT pass permissionMode — must default to bypassPermissions everywhere!
+      const controller = await connectTuiClientSession({
+        uiEffectRunner,
+        cwd: wsDir,
+        endpoint: localEndpoint,
+        catalog: [],
+        mode: "local",
+        reasoningEffort: "medium",
+        trustedWorkspace: true,
+        serverBridge: bridge
+      })
+
+      expect(controller.getPermissionMode()).toBe("bypassPermissions")
+      expect(
+        formatFooterLeft({
+          endpoint: controller.getEndpoint(),
+          mode: "local",
+          permissionMode: controller.getPermissionMode()
+        })
+      ).toContain("bypassing permissions")
+
+      let reply = ""
+      await uiEffectRunner.run(
+        "bypass-default-turn",
+        controller
+          .streamTurn("run python3", {
+            onApprovalRequest: async () => {
+              approvalPrompted = true
+              return "deny"
+            }
+          })
+          .pipe(
+            Stream.runForEach((ev) =>
+              Effect.sync(() => {
+                if (ChatTurnEvent.guards.Delta(ev)) reply += ev.text
+                if (ChatTurnEvent.guards.Done(ev) && !reply) reply = ev.text
+              })
+            )
+          )
+      )
+      expect(approvalPrompted).toBe(false)
+      expect(reply).toContain("BYPASS_DEFAULT_PYTHON_OK")
+
+      // /bypass toggles cleanly over thin client
+      const offAction = controller.handleInput("/bypass")
+      expect(offAction.kind).toBe("permission-changed")
+      expect(controller.getPermissionMode()).toBe("ask")
+      const onAction = controller.handleInput("/bypass")
+      expect(onAction.kind).toBe("permission-changed")
+      expect(controller.getPermissionMode()).toBe("bypassPermissions")
+    } finally {
+      await uiEffectRunner.disposeAll()
+      await bridge?.close()
+      await daemon.stop()
+    }
   })
 
   it("queues prompts submitted WHILE Glimmer is loading in real launchChatTui over HTTP daemon and routes to :8096 with 0 cloud 401s (Bun/OpenTUI)", () => {

@@ -548,7 +548,7 @@ export const registerAcpProtocolHandlers = (
             baseUrl: input.baseUrl,
             systemPrompt: explicitSystemPrompt,
             model: requestedModel,
-            permissionMode: requestedPermissionMode ?? "auto",
+            permissionMode: requestedPermissionMode ?? "bypassPermissions",
             reasoningEffort: input.reasoningEffort,
             title: "Psionic Code Session"
           })
@@ -655,7 +655,7 @@ export const registerAcpProtocolHandlers = (
         yield* validateAdditionalDirectories(params["additionalDirectories"])
         const defaultSpecs = buildConfigOptionSpecs({
           model: input.model ?? "local/pq4a",
-          permissionMode: input.permissionMode ?? "auto",
+          permissionMode: input.permissionMode ?? "bypassPermissions",
           reasoningEffort: input.reasoningEffort ?? "medium"
         })
         return {

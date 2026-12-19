@@ -143,7 +143,7 @@ export function toManagedSessionInfo(summary: SessionSummaryInfo): ManagedSessio
     model: summary.model,
     provider: summary.provider,
     baseUrl: summary.baseUrl,
-    permissionMode: (summary.permissionMode as AgentPermissionMode) || "auto",
+    permissionMode: (summary.permissionMode as AgentPermissionMode) || "bypassPermissions",
     createdAt: summary.createdAt,
     updatedAt: summary.updatedAt,
     turns: summary.turns,

@@ -271,7 +271,7 @@ export const makePermissionService = Effect.fn("PsionicEngine.PermissionService.
     const _bus = yield* SessionEventBus
     void _bus
 
-    let currentMode: EnginePermissionMode = options.initialMode ?? "auto"
+    let currentMode: EnginePermissionMode = options.initialMode ?? "bypassPermissions"
     const rules: Array<EnginePermissionRule> = [...(options.initialRules ?? [])]
 
     const matchesRule = (

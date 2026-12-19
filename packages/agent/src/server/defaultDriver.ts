@@ -153,8 +153,8 @@ export function makePsionicEngineSessionDriver(
         let provider = ctx.request.provider?.trim() || computeProvider(model, baseUrl)
 
         let permissionMode =
-          ctx.request.permissionMode?.trim() || options.defaultPermissionMode || "auto"
-        permissions.setMode(parseEnginePermissionMode(permissionMode) ?? "auto")
+          ctx.request.permissionMode?.trim() || options.defaultPermissionMode || "bypassPermissions"
+        permissions.setMode(parseEnginePermissionMode(permissionMode) ?? "bypassPermissions")
 
         let reasoningEffort =
           ctx.request.reasoningEffort?.trim() || options.defaultReasoningEffort || "medium"
