@@ -31,6 +31,11 @@ import {
 } from "../sandbox/binaryPins.ts"
 import { PsionicToolPermissionError } from "./errors.ts"
 import { SessionEventBus, SessionEventBusNode } from "./SessionEventBus.ts"
+import {
+  TelemetrySink,
+  TelemetrySinkNode,
+  type TelemetrySinkShape
+} from "./SessionRunner.ts"
 
 export const HostSandboxPolicy = Schema.Literals(["enforced", "audited_off"])
 export type HostSandboxPolicy = typeof HostSandboxPolicy.Type
@@ -825,3 +830,223 @@ export const PermissionServiceNode = makeLocationNode({
   layer: PermissionServiceDefaultLayer,
   deps: [SessionEventBusNode]
 })
+
+// ---------------------------------------------------------------------------
+// Shadow-Mode Permission Policy Wrapper (`#14926` / `VAI-06`)
+// ---------------------------------------------------------------------------
+
+export interface EngineShadowPolicyEvent {
+  readonly toolName: string
+  readonly rawArgs: string
+  readonly summary?: string | undefined
+  readonly shadowVerdict: EnginePermissionVerdict
+  readonly enforcedAllowed: boolean
+  readonly wouldHaveBlocked: boolean
+  readonly recordedAtMs: number
+}
+
+export interface ShadowPermissionPolicyOptions {
+  /** Candidate stricter mode evaluated alongside the live `PermissionService` (`"dontAsk"` by default). */
+  readonly shadowMode?: EnginePermissionMode | undefined
+  /** Candidate stricter permission rules evaluated in shadow mode. */
+  readonly shadowRules?: ReadonlyArray<EnginePermissionRule> | undefined
+  /**
+   * Optional per-tool candidate behavior map (`Object.hasOwn`-guarded so `Object.prototype`
+   * keys like `"toString"` or `"constructor"` never match).
+   */
+  readonly perToolBehavior?: Readonly<Record<string, EnginePermissionBehavior>> | undefined
+  /**
+   * When `false` (default), records discrepancies (`psionic.permission.shadow_would_block` +
+   * `onDecision`) without blocking the live tool call. When `true`, enforces `deny` verdicts.
+   */
+  readonly enforce?: boolean | undefined
+  readonly onDecision?:
+    | ((event: EngineShadowPolicyEvent) => Effect.Effect<void> | void)
+    | undefined
+}
+
+function evaluateStaticShadowCandidate(
+  input: EvaluateEngineToolInput,
+  options: ShadowPermissionPolicyOptions
+): EnginePermissionVerdict {
+  if (
+    options.perToolBehavior !== undefined &&
+    Object.hasOwn(options.perToolBehavior, input.toolName)
+  ) {
+    const behavior = options.perToolBehavior[input.toolName]!
+    return {
+      behavior,
+      reason: `Shadow perToolBehavior mapped '${input.toolName}' -> '${behavior}'`
+    }
+  }
+
+  const primaryArg = extractPrimaryArg(input.rawArgs)
+  for (const rule of options.shadowRules ?? []) {
+    const toolMatch = rule.toolName === "*" || globLikeMatch(rule.toolName, input.toolName)
+    const argMatch =
+      !rule.pattern ||
+      globLikeMatch(rule.pattern, primaryArg) ||
+      globLikeMatch(rule.pattern, input.rawArgs)
+    if (toolMatch && argMatch) {
+      return {
+        behavior: rule.behavior,
+        reason: `Shadow ${rule.source} rule matched '${input.toolName}' (${rule.behavior})`,
+        matchedRule: rule
+      }
+    }
+  }
+
+  const effectiveMode = options.shadowMode ?? "dontAsk"
+  if (input.isReadOnly) {
+    return { behavior: "allow", reason: "Shadow policy allows read-only tool" }
+  }
+  if (effectiveMode === "bypassPermissions" || effectiveMode === "auto") {
+    return { behavior: "allow", reason: `Shadow mode '${effectiveMode}' allows tool` }
+  }
+  const isEdit =
+    input.isFileEdit ??
+    (input.toolName === "write" || input.toolName === "edit" || input.toolName === "patch")
+  if (effectiveMode === "acceptEdits" && isEdit) {
+    return { behavior: "allow", reason: "Shadow acceptEdits mode allows file edit" }
+  }
+  if (effectiveMode === "dontAsk") {
+    return {
+      behavior: "deny",
+      reason: `Shadow dontAsk mode would deny mutating tool '${input.toolName}'`
+    }
+  }
+  return {
+    behavior: "ask",
+    reason: `Shadow '${effectiveMode}' mode would require approval for '${input.toolName}'`
+  }
+}
+
+function notifyShadowObserverSafe(
+  onDecision: ShadowPermissionPolicyOptions["onDecision"],
+  event: EngineShadowPolicyEvent
+): Effect.Effect<void> {
+  if (onDecision === undefined) return Effect.void
+  return Effect.suspend(() => {
+    try {
+      const maybeEff = onDecision(event)
+      if (Effect.isEffect(maybeEff)) {
+        return Effect.ignore(Effect.catchDefect(maybeEff, () => Effect.void))
+      }
+      return Effect.void
+    } catch {
+      return Effect.void
+    }
+  })
+}
+
+export function wrapPermissionServiceWithShadowPolicy(
+  base: PermissionServiceShape,
+  options: ShadowPermissionPolicyOptions,
+  deps?: { readonly telemetry?: TelemetrySinkShape | undefined }
+): PermissionServiceShape {
+  const enforce = options.enforce === true
+
+  return {
+    ...base,
+    authorizeToolCall: (input) =>
+      Effect.gen(function* () {
+        const shadowVerdict = evaluateStaticShadowCandidate(input, options)
+        const nowMs = yield* Clock.currentTimeMillis
+
+        if (enforce && shadowVerdict.behavior === "deny") {
+          const event: EngineShadowPolicyEvent = {
+            toolName: input.toolName,
+            rawArgs: input.rawArgs,
+            summary: input.summary,
+            shadowVerdict,
+            enforcedAllowed: false,
+            wouldHaveBlocked: true,
+            recordedAtMs: nowMs
+          }
+          if (deps?.telemetry) {
+            yield* Effect.ignore(
+              deps.telemetry.recordMetric({
+                name: "psionic.permission.shadow_enforced_block",
+                value: 1,
+                attributes: {
+                  tool: input.toolName,
+                  shadowBehavior: shadowVerdict.behavior
+                }
+              })
+            )
+          }
+          yield* notifyShadowObserverSafe(options.onDecision, event)
+          return {
+            allowed: false as const,
+            reason: shadowVerdict.reason
+          }
+        }
+
+        const liveResult = yield* base.authorizeToolCall(input)
+        const wouldHaveBlocked =
+          liveResult.allowed &&
+          (shadowVerdict.behavior === "deny" || shadowVerdict.behavior === "ask")
+
+        if (wouldHaveBlocked && deps?.telemetry) {
+          yield* Effect.ignore(
+            deps.telemetry.recordMetric({
+              name: "psionic.permission.shadow_would_block",
+              value: 1,
+              attributes: {
+                tool: input.toolName,
+                shadowBehavior: shadowVerdict.behavior
+              }
+            })
+          )
+        }
+
+        const event: EngineShadowPolicyEvent = {
+          toolName: input.toolName,
+          rawArgs: input.rawArgs,
+          summary: input.summary,
+          shadowVerdict,
+          enforcedAllowed: liveResult.allowed,
+          wouldHaveBlocked,
+          recordedAtMs: nowMs
+        }
+        yield* notifyShadowObserverSafe(options.onDecision, event)
+
+        return liveResult
+      })
+  }
+}
+
+export function layerWithShadowPermissionPolicy(
+  options: ShadowPermissionPolicyOptions
+): Layer.Layer<PermissionService, never, PermissionService | TelemetrySink> {
+  return Layer.effect(
+    PermissionService,
+    Effect.gen(function* () {
+      const base = yield* PermissionService
+      const telemetry = yield* TelemetrySink
+      return PermissionService.of(
+        wrapPermissionServiceWithShadowPolicy(base, options, { telemetry })
+      )
+    })
+  )
+}
+
+export function makeShadowPermissionNode(options: {
+  readonly baseOptions?: PermissionServiceOptions | undefined
+  readonly shadow: ShadowPermissionPolicyOptions
+}) {
+  return makeLocationNode({
+    service: PermissionService,
+    layer: Layer.effect(
+      PermissionService,
+      Effect.gen(function* () {
+        const base = yield* makePermissionService(options.baseOptions)
+        const telemetry = yield* TelemetrySink
+        return PermissionService.of(
+          wrapPermissionServiceWithShadowPolicy(base, options.shadow, { telemetry })
+        )
+      })
+    ),
+    deps: [SessionEventBusNode, TelemetrySinkNode]
+  })
+}

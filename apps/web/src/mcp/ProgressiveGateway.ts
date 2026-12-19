@@ -1,6 +1,7 @@
 import { Context, Data, Effect, Layer, Option, Schema, Stream } from "effect"
 import { McpServer, Tool, Toolkit } from "effect/ai"
 import {
+  CodeModeContinuationSigner,
   CodeModeExecutionManager,
   GatewayConnectorActionCardHintSchema,
   GatewayExecuteErrorSchema,
@@ -9,18 +10,27 @@ import {
   PausedElicitationSchema,
   PausedInvocationSchema,
   PendingInteractionSummarySchema,
+  resolveContinuationSignerFromEnvEffect,
+  type CodeModeContinuationSignerApi,
   type ExecutionStepOutcome,
   type GatewayResumeInput,
-  type PauseController
+  type PauseController,
+  type ResumeDecision
 } from "./CodeModeExecutions.ts"
+import { runCodeModeWithContinuation } from "./CodeModeContinuationRunner.ts"
 export {
+  canonicalJson,
+  CodeModeContinuationSigner,
   GatewayConnectorActionCardHintSchema,
   GatewayExecuteErrorSchema,
   GatewayExecutionStatusSchema,
   GatewayResumeInputSchema,
-  type GatewayResumeInput
+  makeCodeModeContinuationSigner,
+  type CodeModeContinuationPayload,
+  type CodeModeContinuationSignerApi,
+  type GatewayResumeInput,
+  type MakeCodeModeContinuationSignerOptions
 } from "./CodeModeExecutions.ts"
-import { runCodeModeProgram } from "./CodeModeRuntime.ts"
 import { AcpRegistryService } from "../server/AcpRegistryService.ts"
 import { AgentRuntimeStore } from "../server/AgentRuntimeStore.ts"
 import { Auth } from "../server/Auth.ts"
@@ -226,6 +236,8 @@ export const GatewayExecuteResultSchema = Schema.Struct({
   approvalUrl: Schema.optional(Schema.String),
   interactionId: Schema.optional(Schema.String),
   connectorActionCard: Schema.optional(GatewayConnectorActionCardHintSchema),
+  continuationToken: Schema.optional(Schema.String),
+  continuation_token: Schema.optional(Schema.String),
   reason: Schema.optional(Schema.String),
   pending: Schema.optional(Schema.Array(PendingInteractionSummarySchema))
 })
@@ -250,6 +262,8 @@ export const GatewayResumeResultSchema = Schema.Struct({
   approvalUrl: Schema.optional(Schema.String),
   interactionId: Schema.optional(Schema.String),
   connectorActionCard: Schema.optional(GatewayConnectorActionCardHintSchema),
+  continuationToken: Schema.optional(Schema.String),
+  continuation_token: Schema.optional(Schema.String),
   reason: Schema.optional(Schema.String),
   message: Schema.optional(Schema.String),
   pending: Schema.optional(Schema.Array(PendingInteractionSummarySchema))
@@ -585,6 +599,12 @@ export class ProgressiveGateway extends Context.Service<
       type ResumablePayload =
         | { readonly mode: "call"; readonly data: GatewayCallResult }
         | { readonly mode: "execute"; readonly data: GatewayExecuteResult }
+
+      const continuationSignerOpt = yield* Effect.serviceOption(CodeModeContinuationSigner)
+      const continuationSigner: CodeModeContinuationSignerApi =
+        continuationSignerOpt._tag === "Some"
+          ? continuationSignerOpt.value
+          : yield* resolveContinuationSignerFromEnvEffect
 
       const executionManager = new CodeModeExecutionManager<ResumablePayload>()
 
@@ -1299,162 +1319,48 @@ export class ProgressiveGateway extends Context.Service<
           )
 
           const { tools: catalog, unavailable } = yield* loadDynamicCatalog(account, input.project_id)
-          const callLog: Array<GatewayExecuteCallLog> = []
-          let callCount = 0
-
-          const step = yield* executionManager.runResumable(
-            account.accountId,
-            (pause) =>
-              runCodeModeProgram({
-                code,
-                timeoutMs,
-                maxSteps: input.max_steps,
-                dispatchTool: (path, rawArgs, _loc) =>
-                  Effect.gen(function*() {
-                    callCount += 1
-                    if (callCount > maxCalls) {
-                      return {
-                        ok: false as const,
+          const { step, callLog } = yield* runCodeModeWithContinuation<ResumablePayload>(
+            {
+              executionManager,
+              continuationSigner,
+              maxOutputBytes: PROGRESSIVE_GATEWAY_LIMITS.maxOutputBytes,
+              wrapExecuteData: (d) => ({
+                mode: "execute",
+                data: {
+                  ...d,
+                  callLog: [...d.callLog],
+                  unavailable: [...d.unavailable],
+                  ...(d.logs ? { logs: [...d.logs] } : {}),
+                  ...(d.error
+                    ? {
                         error: {
-                          code: "budget_exceeded",
-                          kind: "ToolCallLimitExceeded" as const,
-                          message: `BudgetExceeded: exceeded maxToolCalls (${maxCalls})`
+                          ...d.error,
+                          ...(d.error.suggestions ? { suggestions: [...d.error.suggestions] } : {})
                         }
                       }
-                    }
-                    const started = Date.now()
-                    if (path === "search") {
-                      const res = yield* searchImpl(account, {
-                        ...((rawArgs as Record<string, unknown>) ?? {}),
-                        ...(input.project_id ? { project_id: input.project_id } : {})
-                      }).pipe(Effect.result)
-                      if (res._tag === "Failure") {
-                        callLog.push({ path: "search", ok: false, durationMs: Date.now() - started, error: res.failure })
-                        return { ok: false as const, error: { code: "tool_error", kind: "ToolFailure" as const, message: res.failure } }
-                      }
-                      callLog.push({ path: "search", ok: true, durationMs: Date.now() - started })
-                      return { ok: true as const, value: res.success }
-                    }
-                    if (path === "describe" || path === "search.describe") {
-                      const res = yield* describeImpl(account, {
-                        paths: Array.isArray((rawArgs as { paths?: unknown })?.paths)
-                          ? ((rawArgs as { paths: Array<string> }).paths)
-                          : [],
-                        ...(input.project_id ? { project_id: input.project_id } : {})
-                      }).pipe(Effect.result)
-                      if (res._tag === "Failure") {
-                        callLog.push({ path: "describe", ok: false, durationMs: Date.now() - started, error: res.failure })
-                        return { ok: false as const, error: { code: "tool_error", kind: "ToolFailure" as const, message: res.failure } }
-                      }
-                      callLog.push({ path: "describe", ok: true, durationMs: Date.now() - started })
-                      return { ok: true as const, value: res.success }
-                    }
-                    if (path === "skills") {
-                      const res = yield* skillsImpl(account, {
-                        ...((rawArgs as Record<string, unknown>) ?? {}),
-                        ...(input.project_id ? { project_id: input.project_id } : {})
-                      }).pipe(Effect.result)
-                      if (res._tag === "Failure") {
-                        callLog.push({ path: "skills", ok: false, durationMs: Date.now() - started, error: res.failure })
-                        return { ok: false as const, error: { code: "tool_error", kind: "ToolFailure" as const, message: res.failure } }
-                      }
-                      callLog.push({ path: "skills", ok: true, durationMs: Date.now() - started })
-                      return { ok: true as const, value: res.success }
-                    }
-                    const outcome = yield* invokeSingleEntry(
-                      account,
-                      {
-                        path,
-                        input:
-                          rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)
-                            ? (rawArgs as Record<string, unknown>)
-                            : {}
-                      },
-                      input.project_id,
-                      catalog,
-                      {
-                        pause,
-                        requireApprovalForWrites: input.require_approval_for_writes
-                      }
-                    )
-                    callLog.push({
-                      path: outcome.path,
-                      ok: outcome.ok,
-                      durationMs: outcome.durationMs,
-                      ...(outcome.error ? { error: `${outcome.error.code}: ${outcome.error.message}` } : {})
-                    })
-                    if (!outcome.ok) {
-                      return {
-                        ok: false as const,
-                        error: {
-                          code: outcome.error?.code ?? "tool_error",
-                          kind:
-                            outcome.error?.code === "unknown_tool"
-                              ? ("UnknownTool" as const)
-                              : ("ToolFailure" as const),
-                          message: `${outcome.error?.code ?? "tool_error"}: ${outcome.error?.message ?? "Tool call failed"}`,
-                          ...(outcome.matches ? { suggestions: outcome.matches } : {})
-                        }
-                      }
-                    }
-                    return { ok: true as const, value: outcome.value }
-                  })
-              }).pipe(
-                Effect.map((runRes): ResumablePayload => {
-                  if (!runRes.ok) {
-                    return {
-                      mode: "execute",
-                      data: {
-                        ok: false,
-                        status: "completed",
-                        error: {
-                          code: runRes.diagnostic.code,
-                          kind: runRes.diagnostic.kind,
-                          message: runRes.diagnostic.message,
-                          ...(runRes.diagnostic.location ? { location: runRes.diagnostic.location } : {}),
-                          ...(runRes.diagnostic.suggestions ? { suggestions: [...runRes.diagnostic.suggestions] } : {})
-                        },
-                        ...(runRes.logs.length > 0 ? { logs: [...runRes.logs] } : {}),
-                        callLog,
-                        unavailable: [...unavailable]
-                      }
-                    }
-                  }
-                  const plain = toPlainJson(runRes.value ?? null)
-                  const serialized = JSON.stringify(plain) ?? "null"
-                  const outputBytes = Buffer.byteLength(serialized, "utf8")
-                  if (outputBytes > PROGRESSIVE_GATEWAY_LIMITS.maxOutputBytes) {
-                    const head = serialized.slice(0, PROGRESSIVE_GATEWAY_LIMITS.maxOutputBytes - 128)
-                    return {
-                      mode: "execute",
-                      data: {
-                        ok: true,
-                        status: "completed",
-                        value: `${head}… [truncated ${outputBytes} bytes to ${PROGRESSIVE_GATEWAY_LIMITS.maxOutputBytes} byte budget]`,
-                        truncated: true,
-                        outputBytes,
-                        ...(runRes.logs.length > 0 ? { logs: [...runRes.logs] } : {}),
-                        callLog,
-                        unavailable: [...unavailable]
-                      }
-                    }
-                  }
-                  return {
-                    mode: "execute",
-                    data: {
-                      ok: true,
-                      status: "completed",
-                      value: plain,
-                      truncated: false,
-                      outputBytes,
-                      ...(runRes.logs.length > 0 ? { logs: [...runRes.logs] } : {}),
-                      callLog,
-                      unavailable: [...unavailable]
-                    }
-                  }
+                    : {})
+                }
+              }),
+              searchImpl,
+              describeImpl,
+              skillsImpl,
+              invokeCatalogTool: (p) =>
+                invokeSingleEntry(p.account, { path: p.path, input: p.input }, p.projectId, catalog, {
+                  pause: p.pause,
+                  requireApprovalForWrites: p.requireApprovalForWrites
                 })
-              ),
-            input.approval_ttl_ms
+            },
+            {
+              account,
+              code,
+              projectId: input.project_id,
+              timeoutMs,
+              maxSteps: input.max_steps,
+              maxCalls,
+              requireApprovalForWrites: input.require_approval_for_writes,
+              approvalTtlMs: input.approval_ttl_ms,
+              unavailable
+            }
           )
 
           if (step.kind === "completed" && step.result.mode === "execute") {
@@ -1473,7 +1379,13 @@ export class ProgressiveGateway extends Context.Service<
               ...(step.pause.connectorActionCard
                 ? { connectorActionCard: step.pause.connectorActionCard }
                 : {}),
-              callLog,
+              ...(step.pause.continuationToken
+                ? {
+                    continuationToken: step.pause.continuationToken,
+                    continuation_token: step.pause.continuationToken
+                  }
+                : {}),
+              callLog: [...callLog],
               unavailable: [...unavailable]
             }
           }
@@ -1485,10 +1397,125 @@ export class ProgressiveGateway extends Context.Service<
                 : step.kind === "capacity-exceeded"
                   ? ("capacity-exceeded" as const)
                   : ("unavailable" as const),
-            callLog,
+            callLog: [...callLog],
             unavailable: [...unavailable]
           }
         }).pipe(withMcpSpan({ method: "gateway/execute" }))
+
+      const resumeFromSignedContinuation = (
+        account: McpAccountContext,
+        requestId: string,
+        decision: ResumeDecision,
+        continuationToken: string
+      ) =>
+        Effect.gen(function* () {
+          const verified = continuationSigner.verifyContinuation(continuationToken, {
+            accountId: account.accountId,
+            expectedRequestId: requestId,
+            consumeNonce: true
+          })
+          if (!verified.ok) {
+            return {
+              ok: false,
+              status: "unavailable" as const,
+              requestId: requestId.trim(),
+              reason: verified.reason,
+              message: verified.message,
+              pending: []
+            }
+          }
+          const p = verified.payload
+          const { tools: catalog, unavailable } = yield* loadDynamicCatalog(account, p.projectId)
+          const { step } = yield* runCodeModeWithContinuation<ResumablePayload>(
+            {
+              executionManager,
+              continuationSigner,
+              maxOutputBytes: PROGRESSIVE_GATEWAY_LIMITS.maxOutputBytes,
+              wrapExecuteData: (d) => ({
+                mode: "execute",
+                data: {
+                  ...d,
+                  callLog: [...d.callLog],
+                  unavailable: [...d.unavailable],
+                  ...(d.logs ? { logs: [...d.logs] } : {}),
+                  ...(d.error
+                    ? {
+                        error: {
+                          ...d.error,
+                          ...(d.error.suggestions ? { suggestions: [...d.error.suggestions] } : {})
+                        }
+                      }
+                    : {})
+                }
+              }),
+              searchImpl,
+              describeImpl,
+              skillsImpl,
+              invokeCatalogTool: (inv) =>
+                invokeSingleEntry(
+                  inv.account,
+                  { path: inv.path, input: inv.input },
+                  inv.projectId,
+                  catalog,
+                  {
+                    pause: inv.pause,
+                    requireApprovalForWrites: inv.requireApprovalForWrites
+                  }
+                )
+            },
+            {
+              account,
+              code: p.code,
+              projectId: p.projectId,
+              timeoutMs: p.timeoutMs,
+              maxSteps: p.maxSteps,
+              maxCalls: p.maxToolCalls,
+              requireApprovalForWrites: p.requireApprovalForWrites,
+              approvalTtlMs: Math.max(250, p.expiresAtMs - Date.now()),
+              unavailable,
+              replay: {
+                priorToolResults: p.priorToolResults,
+                preAnsweredDecisions: [...p.answeredDecisions, decision]
+              }
+            }
+          )
+          if (step.kind === "completed" && step.result.mode === "execute") {
+            return {
+              ...step.result.data,
+              status: "completed" as const,
+              mode: "execute" as const
+            }
+          }
+          if (step.kind === "paused") {
+            return {
+              ok: false,
+              status: step.pause.status,
+              requestId: step.pause.requestId,
+              expiresAt: step.pause.expiresAt,
+              invocation: step.pause.invocation,
+              elicitation: step.pause.elicitation,
+              ...(step.pause.approvalUrl ? { approvalUrl: step.pause.approvalUrl } : {}),
+              ...(step.pause.interactionId ? { interactionId: step.pause.interactionId } : {}),
+              ...(step.pause.connectorActionCard
+                ? { connectorActionCard: step.pause.connectorActionCard }
+                : {}),
+              ...(step.pause.continuationToken
+                ? {
+                    continuationToken: step.pause.continuationToken,
+                    continuation_token: step.pause.continuationToken
+                  }
+                : {})
+            }
+          }
+          return {
+            ok: false,
+            status: "unavailable" as const,
+            requestId: requestId.trim(),
+            reason: "ended" as const,
+            message: "Continuation replay did not complete.",
+            pending: []
+          }
+        })
 
       const resumeImpl = (account: McpAccountContext, input: GatewayResumeInput) =>
         Effect.gen(function*() {
@@ -1524,8 +1551,27 @@ export class ProgressiveGateway extends Context.Service<
               ...(step.pause.interactionId ? { interactionId: step.pause.interactionId } : {}),
               ...(step.pause.connectorActionCard
                 ? { connectorActionCard: step.pause.connectorActionCard }
+                : {}),
+              ...(step.pause.continuationToken
+                ? {
+                    continuationToken: step.pause.continuationToken,
+                    continuation_token: step.pause.continuationToken
+                  }
                 : {})
             }
+          }
+          if (
+            step.kind === "unavailable" &&
+            step.reason === "not-found" &&
+            input.continuation_token &&
+            input.continuation_token.trim().length > 0
+          ) {
+            return yield* resumeFromSignedContinuation(
+              account,
+              input.request_id,
+              input.decision,
+              input.continuation_token
+            )
           }
           if (step.kind === "busy") {
             return {

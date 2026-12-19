@@ -1,5 +1,5 @@
-import { randomBytes } from "node:crypto"
-import { Deferred, Effect, Fiber, Queue, Schema } from "effect"
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto"
+import { Config, Context, Deferred, Effect, Fiber, Layer, Option, Queue, Redacted, Schema } from "effect"
 
 /**
  * Effect-native suspended execution & interaction manager for ProgressiveGateway
@@ -76,7 +76,8 @@ export const GatewayExecuteErrorSchema = Schema.Struct({
 
 export const GatewayResumeInputSchema = Schema.Struct({
   request_id: Schema.String,
-  decision: ResumeDecisionSchema
+  decision: ResumeDecisionSchema,
+  continuation_token: Schema.optional(Schema.String)
 })
 export type GatewayResumeInput = typeof GatewayResumeInputSchema.Type
 
@@ -102,6 +103,7 @@ export interface PausedInteractionEvent {
     readonly detail: string
     readonly mountId?: string | undefined
   } | undefined
+  readonly continuationToken?: string | undefined
 }
 
 export type ResumeUnavailableReason =
@@ -255,7 +257,12 @@ export class CodeModeExecutionManager<TResult> {
   runResumable(
     accountId: string,
     body: (pause: PauseController) => Effect.Effect<TResult>,
-    ttlMs?: number
+    ttlMs?: number,
+    options?: {
+      readonly mintContinuationToken?:
+        | ((pause: Omit<PausedInteractionEvent, "continuationToken">) => string | undefined)
+        | undefined
+    }
   ): Effect.Effect<ExecutionStepOutcome<TResult>> {
     const self = this
     return Effect.gen(function*() {
@@ -306,7 +313,7 @@ export class CodeModeExecutionManager<TResult> {
           }
           self.pending.set(requestId, entry)
 
-          const event: PausedInteractionEvent = {
+          const baseEvent: Omit<PausedInteractionEvent, "continuationToken"> = {
             status,
             requestId,
             expiresAt,
@@ -316,6 +323,11 @@ export class CodeModeExecutionManager<TResult> {
             ...(extras?.interactionId ? { interactionId: extras.interactionId } : {}),
             ...(extras?.connectorActionCard ? { connectorActionCard: extras.connectorActionCard } : {})
           }
+          const mintedToken = options?.mintContinuationToken?.(baseEvent)
+          const event: PausedInteractionEvent =
+            mintedToken !== undefined
+              ? { ...baseEvent, continuationToken: mintedToken }
+              : baseEvent
           yield* Queue.offer(pauseQueue, event)
 
           const waited = yield* Deferred.await(decisionDeferred).pipe(
@@ -487,5 +499,343 @@ export class CodeModeExecutionManager<TResult> {
         )
       )
     })
+  }
+}
+
+// ---------------------------------------------------------------------------
+// `Redacted`-Signed Code-Mode Continuations (`#14926` / `VAI-06`)
+// ---------------------------------------------------------------------------
+
+export const DEFAULT_CONTINUATION_CLOCK_SKEW_CEILING_MS = 60_000
+const MAX_CONSUMED_CONTINUATION_NONCES = 1_024
+
+function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+/**
+ * Recursive sorted-key canonical JSON serializer so HMAC-SHA256 digests are invariant
+ * to object property insertion order across JavaScript runtimes and workers.
+ */
+export function canonicalJson(value: unknown): string {
+  if (value === null || typeof value === "boolean" || typeof value === "string") {
+    return JSON.stringify(value)
+  }
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? JSON.stringify(value) : "null"
+  }
+  if (Array.isArray(value)) {
+    const items = value.map((item) => (item === undefined ? "null" : canonicalJson(item)))
+    return `[${items.join(",")}]`
+  }
+  if (isPlainJsonObject(value)) {
+    const sortedKeys = Object.keys(value).sort()
+    const pairs: Array<string> = []
+    for (const k of sortedKeys) {
+      const v = value[k]
+      if (v === undefined) continue
+      pairs.push(`${JSON.stringify(k)}:${canonicalJson(v)}`)
+    }
+    return `{${pairs.join(",")}}`
+  }
+  return "null"
+}
+
+export function computeCanonicalArgsDigest(rawArgs: unknown): string {
+  return createHash("sha256").update(canonicalJson(rawArgs ?? {})).digest("hex").slice(0, 32)
+}
+
+export const RecordedCodeModeToolStepSchema = Schema.Struct({
+  path: Schema.String,
+  argsDigest: Schema.String,
+  result: Schema.Union([
+    Schema.Struct({
+      ok: Schema.Literal(true),
+      value: Schema.Unknown
+    }),
+    Schema.Struct({
+      ok: Schema.Literal(false),
+      error: Schema.Struct({
+        code: Schema.String,
+        kind: Schema.Literals(["UnknownTool", "ToolFailure", "ToolCallLimitExceeded"]),
+        message: Schema.String,
+        suggestions: Schema.optional(Schema.Array(Schema.String))
+      })
+    })
+  ]),
+  callLogEntry: Schema.Struct({
+    path: Schema.String,
+    ok: Schema.Boolean,
+    durationMs: Schema.Number,
+    error: Schema.optional(Schema.String)
+  })
+})
+export type RecordedCodeModeToolStep = typeof RecordedCodeModeToolStepSchema.Type
+
+export const CodeModeContinuationPayloadSchema = Schema.Struct({
+  v: Schema.Literal(1),
+  nonce: Schema.String,
+  accountId: Schema.String,
+  requestId: Schema.String,
+  issuedAtMs: Schema.Number,
+  expiresAtMs: Schema.Number,
+  code: Schema.String,
+  projectId: Schema.optional(Schema.String),
+  timeoutMs: Schema.Number,
+  maxSteps: Schema.optional(Schema.Number),
+  maxToolCalls: Schema.Number,
+  requireApprovalForWrites: Schema.optional(Schema.Boolean),
+  pendingStatus: Schema.Literals(["approval-required", "input-required"]),
+  pendingPath: Schema.String,
+  pendingRequestState: Schema.optional(Schema.String),
+  priorToolResults: Schema.Array(RecordedCodeModeToolStepSchema),
+  answeredDecisions: Schema.Array(ResumeDecisionSchema)
+})
+export type CodeModeContinuationPayload = typeof CodeModeContinuationPayloadSchema.Type
+
+const decodeContinuationPayloadFromJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(CodeModeContinuationPayloadSchema)
+)
+
+export type SignCodeModeContinuationInput = Omit<
+  CodeModeContinuationPayload,
+  "v" | "nonce" | "issuedAtMs"
+>
+
+export type VerifyCodeModeContinuationResult =
+  | { readonly ok: true; readonly payload: CodeModeContinuationPayload }
+  | {
+      readonly ok: false
+      readonly reason: ResumeUnavailableReason
+      readonly message: string
+    }
+
+export interface CodeModeContinuationSignerApi {
+  readonly signContinuation: (input: SignCodeModeContinuationInput) => string
+  readonly verifyContinuation: (
+    token: string,
+    options: {
+      readonly accountId: string
+      readonly expectedRequestId: string
+      readonly consumeNonce?: boolean | undefined
+    }
+  ) => VerifyCodeModeContinuationResult
+}
+
+export interface MakeCodeModeContinuationSignerOptions {
+  readonly secret: Redacted.Redacted<string>
+  readonly secondarySecret?: Redacted.Redacted<string> | undefined
+  readonly now?: (() => number) | undefined
+  readonly clockSkewCeilingMs?: number | undefined
+}
+
+function computeContinuationHmacHex(
+  secret: Redacted.Redacted<string>,
+  canonicalBody: string
+): string {
+  return createHmac("sha256", Redacted.value(secret))
+    .update("openagents.codemode.continuation.v1:")
+    .update(canonicalBody)
+    .digest("hex")
+}
+
+function verifyHexHmacTimingSafe(expectedHex: string, candidateHex: string): boolean {
+  if (!/^[0-9a-f]{64}$/i.test(candidateHex) || expectedHex.length !== 64) {
+    return false
+  }
+  const expectedBuf = Buffer.from(expectedHex, "hex")
+  const candidateBuf = Buffer.from(candidateHex, "hex")
+  if (expectedBuf.length !== candidateBuf.length) {
+    return false
+  }
+  return timingSafeEqual(expectedBuf, candidateBuf)
+}
+
+export function makeCodeModeContinuationSigner(
+  options: MakeCodeModeContinuationSignerOptions
+): CodeModeContinuationSignerApi {
+  const now = options.now ?? (() => Date.now())
+  const skewCeilingMs = Math.max(
+    0,
+    options.clockSkewCeilingMs ?? DEFAULT_CONTINUATION_CLOCK_SKEW_CEILING_MS
+  )
+  const consumedNonces = new Map<string, number>()
+
+  const pruneConsumed = (currentMs: number): void => {
+    for (const [nonce, exp] of consumedNonces.entries()) {
+      if (exp <= currentMs) {
+        consumedNonces.delete(nonce)
+      }
+    }
+    while (consumedNonces.size > MAX_CONSUMED_CONTINUATION_NONCES) {
+      const oldest = consumedNonces.keys().next().value
+      if (oldest === undefined) break
+      consumedNonces.delete(oldest)
+    }
+  }
+
+  return {
+    signContinuation: (input) => {
+      const issuedAtMs = now()
+      const payload: CodeModeContinuationPayload = {
+        v: 1,
+        nonce: randomBytes(16).toString("hex"),
+        issuedAtMs,
+        ...input
+      }
+      const canonical = canonicalJson(payload)
+      const encodedPayload = Buffer.from(canonical, "utf8").toString("base64url")
+      const sigHex = computeContinuationHmacHex(options.secret, canonical)
+      return `cmct1.${encodedPayload}.${sigHex}`
+    },
+
+    verifyContinuation: (token, verifyOpts) => {
+      const trimmed = token.trim()
+      const parts = trimmed.split(".")
+      if (parts.length !== 3 || parts[0] !== "cmct1") {
+        return {
+          ok: false,
+          reason: "malformed",
+          message: "Malformed continuation_token envelope."
+        }
+      }
+
+      let rawJson: string
+      try {
+        rawJson = Buffer.from(parts[1]!, "base64url").toString("utf8")
+      } catch {
+        return {
+          ok: false,
+          reason: "malformed",
+          message: "Invalid base64url encoding in continuation_token."
+        }
+      }
+
+      const decoded = decodeContinuationPayloadFromJson(rawJson)
+      if (Option.isNone(decoded)) {
+        return {
+          ok: false,
+          reason: "malformed",
+          message: "Malformed continuation_token payload schema."
+        }
+      }
+
+      const payload = decoded.value
+      const canonical = canonicalJson(payload)
+      const candidateSig = parts[2]!
+      const primaryExpected = computeContinuationHmacHex(options.secret, canonical)
+      const validPrimary = verifyHexHmacTimingSafe(primaryExpected, candidateSig)
+      const validSecondary =
+        !validPrimary && options.secondarySecret !== undefined
+          ? verifyHexHmacTimingSafe(
+              computeContinuationHmacHex(options.secondarySecret, canonical),
+              candidateSig
+            )
+          : false
+
+      if (!validPrimary && !validSecondary) {
+        return {
+          ok: false,
+          reason: "malformed",
+          message: "Invalid continuation_token HMAC signature."
+        }
+      }
+
+      if (payload.requestId !== verifyOpts.expectedRequestId.trim()) {
+        return {
+          ok: false,
+          reason: "malformed",
+          message: `continuation_token request_id mismatch for '${verifyOpts.expectedRequestId}'.`
+        }
+      }
+
+      // Enforce strict cross-account isolation before revealing state or expiry
+      if (payload.accountId !== verifyOpts.accountId) {
+        return {
+          ok: false,
+          reason: "not-found",
+          message: `No active pending interaction '${verifyOpts.expectedRequestId}' found for this account.`
+        }
+      }
+
+      const currentMs = now()
+      if (payload.issuedAtMs > currentMs + skewCeilingMs) {
+        return {
+          ok: false,
+          reason: "malformed",
+          message: "Continuation token issuedAt exceeds clock skew ceiling."
+        }
+      }
+
+      if (payload.expiresAtMs <= currentMs) {
+        return {
+          ok: false,
+          reason: "expired",
+          message: `Interaction '${verifyOpts.expectedRequestId}' expired before resume.`
+        }
+      }
+
+      pruneConsumed(currentMs)
+      if (consumedNonces.has(payload.nonce)) {
+        return {
+          ok: false,
+          reason: "answered",
+          message: `Interaction '${verifyOpts.expectedRequestId}' has already been answered.`
+        }
+      }
+      if (verifyOpts.consumeNonce !== false) {
+        consumedNonces.set(payload.nonce, payload.expiresAtMs)
+      }
+
+      return { ok: true, payload }
+    }
+  }
+}
+
+const optNonEmptyRedacted = (
+  envName: string
+): Config.Config<Option.Option<Redacted.Redacted<string>>> =>
+  Config.option(Config.Redacted(envName)).pipe(
+    Config.map((opt) =>
+      Option.flatMap(opt, (r) => {
+        const trimmed = Redacted.value(r).trim()
+        return trimmed.length > 0 ? Option.some(Redacted.make(trimmed)) : Option.none()
+      })
+    )
+  )
+
+export const resolveContinuationSignerFromEnvEffect: Effect.Effect<CodeModeContinuationSignerApi> =
+  Effect.gen(function* () {
+    const explicitKey = yield* optNonEmptyRedacted("OA_CODE_MODE_CONTINUATION_KEY").pipe(
+      Effect.orElseSucceed(() => Option.none<Redacted.Redacted<string>>())
+    )
+    const fallbackSessionKey =
+      explicitKey._tag === "Some"
+        ? explicitKey
+        : yield* optNonEmptyRedacted("SESSION_SECRET").pipe(
+            Effect.orElseSucceed(() => Option.none<Redacted.Redacted<string>>())
+          )
+    const secret =
+      fallbackSessionKey._tag === "Some"
+        ? fallbackSessionKey.value
+        : Redacted.make(randomBytes(32).toString("hex"))
+    return makeCodeModeContinuationSigner({ secret })
+  })
+
+export class CodeModeContinuationSigner extends Context.Service<
+  CodeModeContinuationSigner,
+  CodeModeContinuationSignerApi
+>()("openagents/mcp/CodeModeContinuationSigner") {
+  static readonly layer = Layer.effect(
+    CodeModeContinuationSigner,
+    resolveContinuationSignerFromEnvEffect
+  )
+
+  static makeLayer(
+    options: MakeCodeModeContinuationSignerOptions
+  ): Layer.Layer<CodeModeContinuationSigner> {
+    return Layer.sync(CodeModeContinuationSigner, () =>
+      makeCodeModeContinuationSigner(options)
+    )
   }
 }

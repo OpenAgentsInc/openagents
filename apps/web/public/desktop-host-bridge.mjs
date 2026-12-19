@@ -2,6 +2,7 @@
 // Firm reason: 6 (Bundled standalone desktop-host-bridge daemon from strict TypeScript source, #14322).
 import nodePath from "node:path";
 import fsp from "node:fs/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
@@ -5711,13 +5712,13 @@ var CurrentRedactedNames = Reference("effect/http/UrlParams/CurrentRedactedNames
 	"X-Goog-Signature"
 ] });
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/annotations.js
-function resolve$2(ast) {
+function resolve$1(ast) {
 	return ast.checks ? ast.checks[ast.checks.length - 1].annotations : ast.annotations;
 }
 var SENTINELS_ANNOTATION_KEY = "~sentinels";
 var CONSTRUCTOR_ANNOTATION_KEY = "~constructor";
 var getExpected = memoize((ast) => {
-	const identifier = resolve$2(ast)?.identifier;
+	const identifier = resolve$1(ast)?.identifier;
 	if (typeof identifier === "string") return identifier;
 	return ast.getExpected(getExpected);
 });
@@ -7630,8 +7631,8 @@ function compile(ast, compile, compileField, base, specialize) {
 var invalid = Symbol();
 var cache = new WeakMap();
 var compilerAdaptersEnabled = false;
-var decodeChild = (ast) => compilerAdaptersEnabled ? lazyParser(resolve$1, ast, "parser") : resolve$1(ast).parser;
-var makeChild = (ast) => compilerAdaptersEnabled ? lazyParser(resolve$1, ast, "makeEffect") : resolve$1(ast).makeEffect;
+var decodeChild = (ast) => compilerAdaptersEnabled ? lazyParser(resolve, ast, "parser") : resolve(ast).parser;
+var makeChild = (ast) => compilerAdaptersEnabled ? lazyParser(resolve, ast, "makeEffect") : resolve(ast).makeEffect;
 var makeField = (ast) => compileField(ast, makeChild);
 var InterpretedEntry = class {
 	ast;
@@ -7654,7 +7655,7 @@ function lazyParser(resolve, ast, operation) {
 	let parser;
 	return (input, options) => (parser ??= entry[operation])(input, options);
 }
-function resolve$1(ast) {
+function resolve(ast) {
 	const cached = cache.get(ast);
 	if (cached !== void 0) return cached;
 	const entry = new InterpretedEntry(ast);
@@ -7665,7 +7666,7 @@ function resolve$1(ast) {
 function makeEffect(schema) {
 	const ast = schema.ast;
 	let entry;
-	return (input, options) => constructEffect(entry ??= resolve$1(toType(ast)), input, constructorParseOptions(options));
+	return (input, options) => constructEffect(entry ??= resolve(toType(ast)), input, constructorParseOptions(options));
 }
 function makeOption(schema) {
 	const parser = makeEffect(schema);
@@ -7733,7 +7734,7 @@ function throwConstructorDefect(error) {
 }
 function makeConstructorSync(ast) {
 	let entry;
-	return (input, options) => constructSync(entry ??= resolve$1(ast), input, options);
+	return (input, options) => constructSync(entry ??= resolve(ast), input, options);
 }
 function constructorParseOptions(options) {
 	return options?.disableChecks ? {
@@ -7758,7 +7759,7 @@ function constructSync(entry, input, options) {
 	}
 	return runSync(constructEffect(entry, input, parseOptions), constructorDefectMessage);
 }
-var normalCompiler = (ast) => resolve$1(ast).parser;
+var normalCompiler = (ast) => resolve(ast).parser;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/make.js
 var TypeId$19 = "~effect/Schema/Schema";
 var RebuildOptions = Symbol();
@@ -8383,375 +8384,6 @@ var make$7 = (impl) => Path.of({
 		return relative === ".." || relative.startsWith(`..${impl.sep}`) || impl.isAbsolute(relative) ? none() : some(candidate);
 	}
 });
-function normalizeStringPosix(path, allowAboveRoot) {
-	let res = "";
-	let lastSegmentLength = 0;
-	let lastSlash = -1;
-	let dots = 0;
-	let code;
-	for (let i = 0; i <= path.length; ++i) {
-		if (i < path.length) code = path.charCodeAt(i);
-		else if (code === 47) break;
-		else code = 47;
-		if (code === 47) {
-			if (lastSlash === i - 1 || dots === 1) {} else if (lastSlash !== i - 1 && dots === 2) {
-				if (res.length < 2 || lastSegmentLength !== 2 || res.charCodeAt(res.length - 1) !== 46 || res.charCodeAt(res.length - 2) !== 46) {
-					if (res.length > 2) {
-						const lastSlashIndex = res.lastIndexOf("/");
-						if (lastSlashIndex !== res.length - 1) {
-							if (lastSlashIndex === -1) {
-								res = "";
-								lastSegmentLength = 0;
-							} else {
-								res = res.slice(0, lastSlashIndex);
-								lastSegmentLength = res.length - 1 - res.lastIndexOf("/");
-							}
-							lastSlash = i;
-							dots = 0;
-							continue;
-						}
-					} else if (res.length === 2 || res.length === 1) {
-						res = "";
-						lastSegmentLength = 0;
-						lastSlash = i;
-						dots = 0;
-						continue;
-					}
-				}
-				if (allowAboveRoot) {
-					if (res.length > 0) res += "/..";
-					else res = "..";
-					lastSegmentLength = 2;
-				}
-			} else {
-				if (res.length > 0) res += "/" + path.slice(lastSlash + 1, i);
-				else res = path.slice(lastSlash + 1, i);
-				lastSegmentLength = i - lastSlash - 1;
-			}
-			lastSlash = i;
-			dots = 0;
-		} else if (code === 46 && dots !== -1) ++dots;
-		else dots = -1;
-	}
-	return res;
-}
-function formatExt(ext) {
-	if (!ext) return "";
-	return ext.startsWith(".") ? ext : `.${ext}`;
-}
-function _format(sep, pathObject) {
-	const dir = pathObject.dir || pathObject.root;
-	const base = pathObject.base || (pathObject.name || "") + formatExt(pathObject.ext);
-	if (!dir) return base;
-	if (dir === pathObject.root) return dir + base;
-	return dir + sep + base;
-}
-function fromFileUrl(url) {
-	if (url.protocol !== "file:") return fail$4(new BadArgument({
-		module: "Path",
-		method: "fromFileUrl",
-		description: "URL must be of scheme file"
-	}));
-	else if (url.hostname !== "") return fail$4(new BadArgument({
-		module: "Path",
-		method: "fromFileUrl",
-		description: "Invalid file URL host"
-	}));
-	const pathname = url.pathname;
-	for (let n = 0; n < pathname.length; n++) if (pathname[n] === "%") {
-		const third = pathname.codePointAt(n + 2) | 32;
-		if (pathname[n + 1] === "2" && third === 102) return fail$4(new BadArgument({
-			module: "Path",
-			method: "fromFileUrl",
-			description: "must not include encoded / characters"
-		}));
-	}
-	return try_({
-		try: () => decodeURIComponent(pathname),
-		catch: (cause) => new BadArgument({
-			module: "Path",
-			method: "fromFileUrl",
-			cause
-		})
-	});
-}
-var resolve = function resolve() {
-	let resolvedPath = "";
-	let resolvedAbsolute = false;
-	let cwd = void 0;
-	for (let i = arguments.length - 1; i >= -1 && !resolvedAbsolute; i--) {
-		let path;
-		if (i >= 0) path = arguments[i];
-		else {
-			const process = globalThis.process;
-			if (cwd === void 0 && "process" in globalThis && typeof process === "object" && process !== null && typeof process.cwd === "function") cwd = process.cwd();
-			path = cwd;
-		}
-		if (path.length === 0) continue;
-		resolvedPath = path + "/" + resolvedPath;
-		resolvedAbsolute = path.charCodeAt(0) === 47;
-	}
-	resolvedPath = normalizeStringPosix(resolvedPath, !resolvedAbsolute);
-	if (resolvedAbsolute) {
-		if (resolvedPath.length > 0) return "/" + resolvedPath;
-		else return "/";
-	} else if (resolvedPath.length > 0) return resolvedPath;
-	else return ".";
-};
-var CHAR_FORWARD_SLASH = 47;
-function toFileUrl(filepath) {
-	const outURL = new URL("file://");
-	let resolved = resolve(filepath);
-	if (filepath.charCodeAt(filepath.length - 1) === CHAR_FORWARD_SLASH && resolved[resolved.length - 1] !== "/") resolved += "/";
-	outURL.pathname = encodePathChars(resolved);
-	return succeed$1(outURL);
-}
-var percentRegExp = /%/g;
-var backslashRegExp = /\\/g;
-var newlineRegExp = /\n/g;
-var carriageReturnRegExp = /\r/g;
-var tabRegExp = /\t/g;
-function encodePathChars(filepath) {
-	if (filepath.includes("%")) filepath = filepath.replace(percentRegExp, "%25");
-	if (filepath.includes("\\")) filepath = filepath.replace(backslashRegExp, "%5C");
-	if (filepath.includes("\n")) filepath = filepath.replace(newlineRegExp, "%0A");
-	if (filepath.includes("\r")) filepath = filepath.replace(carriageReturnRegExp, "%0D");
-	if (filepath.includes("	")) filepath = filepath.replace(tabRegExp, "%09");
-	return filepath;
-}
-var posixImpl = make$7({
-	resolve,
-	normalize(path) {
-		if (path.length === 0) return ".";
-		const isAbsolute = path.charCodeAt(0) === 47;
-		const trailingSeparator = path.charCodeAt(path.length - 1) === 47;
-		path = normalizeStringPosix(path, !isAbsolute);
-		if (path.length === 0 && !isAbsolute) path = ".";
-		if (path.length > 0 && trailingSeparator) path += "/";
-		if (isAbsolute) return "/" + path;
-		return path;
-	},
-	isAbsolute(path) {
-		return path.length > 0 && path.charCodeAt(0) === 47;
-	},
-	join() {
-		if (arguments.length === 0) return ".";
-		let joined;
-		for (let i = 0; i < arguments.length; ++i) {
-			const arg = arguments[i];
-			if (arg.length > 0) {
-				if (joined === void 0) joined = arg;
-				else joined += "/" + arg;
-			}
-		}
-		if (joined === void 0) return ".";
-		return posixImpl.normalize(joined);
-	},
-	relative(from, to) {
-		if (from === to) return "";
-		from = posixImpl.resolve(from);
-		to = posixImpl.resolve(to);
-		if (from === to) return "";
-		let fromStart = 1;
-		for (; fromStart < from.length; ++fromStart) if (from.charCodeAt(fromStart) !== 47) break;
-		const fromEnd = from.length;
-		const fromLen = fromEnd - fromStart;
-		let toStart = 1;
-		for (; toStart < to.length; ++toStart) if (to.charCodeAt(toStart) !== 47) break;
-		const toLen = to.length - toStart;
-		const length = fromLen < toLen ? fromLen : toLen;
-		let lastCommonSep = -1;
-		let i = 0;
-		for (; i <= length; ++i) {
-			if (i === length) {
-				if (toLen > length) {
-					if (to.charCodeAt(toStart + i) === 47) return to.slice(toStart + i + 1);
-					else if (i === 0) return to.slice(toStart + i);
-				} else if (fromLen > length) {
-					if (from.charCodeAt(fromStart + i) === 47) lastCommonSep = i;
-					else if (i === 0) lastCommonSep = 0;
-				}
-				break;
-			}
-			const fromCode = from.charCodeAt(fromStart + i);
-			if (fromCode !== to.charCodeAt(toStart + i)) break;
-			else if (fromCode === 47) lastCommonSep = i;
-		}
-		let out = "";
-		for (i = fromStart + lastCommonSep + 1; i <= fromEnd; ++i) if (i === fromEnd || from.charCodeAt(i) === 47) {
-			if (out.length === 0) out += "..";
-			else out += "/..";
-		}
-		if (out.length > 0) return out + to.slice(toStart + lastCommonSep);
-		else {
-			toStart += lastCommonSep;
-			if (to.charCodeAt(toStart) === 47) ++toStart;
-			return to.slice(toStart);
-		}
-	},
-	dirname(path) {
-		if (path.length === 0) return ".";
-		let code = path.charCodeAt(0);
-		const hasRoot = code === 47;
-		let end = -1;
-		let matchedSlash = true;
-		for (let i = path.length - 1; i >= 1; --i) {
-			code = path.charCodeAt(i);
-			if (code === 47) {
-				if (!matchedSlash) {
-					end = i;
-					break;
-				}
-			} else matchedSlash = false;
-		}
-		if (end === -1) return hasRoot ? "/" : ".";
-		if (hasRoot && end === 1) return "//";
-		return path.slice(0, end);
-	},
-	basename(path, ext) {
-		let start = 0;
-		let end = -1;
-		let matchedSlash = true;
-		let i;
-		if (ext !== void 0 && ext.length > 0 && ext.length <= path.length) {
-			if (ext.length === path.length && ext === path) return "";
-			let extIdx = ext.length - 1;
-			let firstNonSlashEnd = -1;
-			for (i = path.length - 1; i >= 0; --i) {
-				const code = path.charCodeAt(i);
-				if (code === 47) {
-					if (!matchedSlash) {
-						start = i + 1;
-						break;
-					}
-				} else {
-					if (firstNonSlashEnd === -1) {
-						matchedSlash = false;
-						firstNonSlashEnd = i + 1;
-					}
-					if (extIdx >= 0) {
-						if (code === ext.charCodeAt(extIdx)) {
-							if (--extIdx === -1) end = i;
-						} else {
-							extIdx = -1;
-							end = firstNonSlashEnd;
-						}
-					}
-				}
-			}
-			if (start === end) end = firstNonSlashEnd;
-			else if (end === -1) end = path.length;
-			return path.slice(start, end);
-		} else {
-			for (i = path.length - 1; i >= 0; --i) if (path.charCodeAt(i) === 47) {
-				if (!matchedSlash) {
-					start = i + 1;
-					break;
-				}
-			} else if (end === -1) {
-				matchedSlash = false;
-				end = i + 1;
-			}
-			if (end === -1) return "";
-			return path.slice(start, end);
-		}
-	},
-	extname(path) {
-		let startDot = -1;
-		let startPart = 0;
-		let end = -1;
-		let matchedSlash = true;
-		let preDotState = 0;
-		for (let i = path.length - 1; i >= 0; --i) {
-			const code = path.charCodeAt(i);
-			if (code === 47) {
-				if (!matchedSlash) {
-					startPart = i + 1;
-					break;
-				}
-				continue;
-			}
-			if (end === -1) {
-				matchedSlash = false;
-				end = i + 1;
-			}
-			if (code === 46) {
-				if (startDot === -1) startDot = i;
-				else if (preDotState !== 1) preDotState = 1;
-			} else if (startDot !== -1) preDotState = -1;
-		}
-		if (startDot === -1 || end === -1 || preDotState === 0 || preDotState === 1 && startDot === end - 1 && startDot === startPart + 1) return "";
-		return path.slice(startDot, end);
-	},
-	format: function format(pathObject) {
-		if (pathObject === null || typeof pathObject !== "object") throw new TypeError("The \"pathObject\" argument must be of type Object. Received type " + typeof pathObject);
-		return _format("/", pathObject);
-	},
-	parse(path) {
-		const ret = {
-			root: "",
-			dir: "",
-			base: "",
-			ext: "",
-			name: ""
-		};
-		if (path.length === 0) return ret;
-		let code = path.charCodeAt(0);
-		const isAbsolute = code === 47;
-		let start;
-		if (isAbsolute) {
-			ret.root = "/";
-			start = 1;
-		} else start = 0;
-		let startDot = -1;
-		let startPart = 0;
-		let end = -1;
-		let matchedSlash = true;
-		let i = path.length - 1;
-		let preDotState = 0;
-		for (; i >= start; --i) {
-			code = path.charCodeAt(i);
-			if (code === 47) {
-				if (!matchedSlash) {
-					startPart = i + 1;
-					break;
-				}
-				continue;
-			}
-			if (end === -1) {
-				matchedSlash = false;
-				end = i + 1;
-			}
-			if (code === 46) {
-				if (startDot === -1) startDot = i;
-				else if (preDotState !== 1) preDotState = 1;
-			} else if (startDot !== -1) preDotState = -1;
-		}
-		if (startDot === -1 || end === -1 || preDotState === 0 || preDotState === 1 && startDot === end - 1 && startDot === startPart + 1) {
-			if (end !== -1) {
-				if (startPart === 0 && isAbsolute) ret.base = ret.name = path.slice(1, end);
-				else ret.base = ret.name = path.slice(startPart, end);
-			}
-		} else {
-			if (startPart === 0 && isAbsolute) {
-				ret.name = path.slice(1, startDot);
-				ret.base = path.slice(1, end);
-			} else {
-				ret.name = path.slice(startPart, startDot);
-				ret.base = path.slice(startPart, end);
-			}
-			ret.ext = path.slice(startDot, end);
-		}
-		if (startPart > 0) ret.dir = path.slice(0, startPart - 1);
-		else if (isAbsolute) ret.dir = "/";
-		return ret;
-	},
-	sep: "/",
-	fromFileUrl,
-	toFileUrl,
-	toNamespacedPath: identity
-});
-var layer$1 = succeed$2(Path)(posixImpl);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/ConfigProvider.js
 function makeValue(value) {
 	return {
@@ -9961,7 +9593,7 @@ var makeFileInfo = (type, sizeBytes, mtimeMs = Date.now()) => ({
 	blksize: none(),
 	blocks: none()
 });
-var desktopBridgeRuntime = make$3(mergeAll(mergeAll(succeed$2(FileSystem, makeNoop({
+var nodeFileSystem = makeNoop({
 	exists: (p) => promise(() => fsp.access(p).then(() => true).catch(() => false)),
 	readFile: (p) => tryPromise({
 		try: async () => new Uint8Array(await fsp.readFile(p)),
@@ -10014,7 +9646,30 @@ var desktopBridgeRuntime = make$3(mergeAll(mergeAll(succeed$2(FileSystem, makeNo
 		},
 		catch: (cause) => toSystemError("stat", p, cause)
 	})
-})), layer$1), layer));
+});
+var makeNodePathService = (impl, windows) => make$7({
+	...impl,
+	fromFileUrl: (url) => try_({
+		try: () => fileURLToPath(url, windows === void 0 ? void 0 : { windows }),
+		catch: (cause) => new BadArgument({
+			module: "Path",
+			method: "fromFileUrl",
+			cause
+		})
+	}),
+	toFileUrl: (p) => try_({
+		try: () => pathToFileURL(p, windows === void 0 ? void 0 : { windows }),
+		catch: (cause) => new BadArgument({
+			module: "Path",
+			method: "toFileUrl",
+			cause
+		})
+	})
+});
+var NodePathLayer = succeed$2(Path, makeNodePathService(nodePath));
+succeed$2(Path, makeNodePathService(nodePath.posix, false));
+succeed$2(Path, makeNodePathService(nodePath.win32, true));
+var desktopBridgeRuntime = make$3(mergeAll(mergeAll(succeed$2(FileSystem, nodeFileSystem), NodePathLayer), layer));
 decodeUnknownOption(fromJsonString(Record(String$2, Unknown)));
 var isNonFatalDebugEnabled = () => {
 	try {
@@ -10199,7 +9854,7 @@ var SyncCompatPersistenceLayer = mergeAll(succeed$2(FileSystem, makeNoop({
 		try: () => syncReadBytes(p).toString("utf8"),
 		catch: (c) => toSyncFsError("readFileString", p, c)
 	})
-})), layer$1);
+})), NodePathLayer);
 var runSyncWithPersistence = (effect) => runSync$1(effect.pipe(provide$1(SyncCompatPersistenceLayer)));
 var infoMtimeMs = (info) => isSome(info.mtime) ? info.mtime.value.getTime() : 0;
 var DESKTOP_CHATS_DEFAULT_MAX_CHARS = 12e3;

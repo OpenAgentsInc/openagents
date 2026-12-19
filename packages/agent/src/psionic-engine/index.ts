@@ -162,6 +162,11 @@ import {
   type StreamingThinkTagSplitter
 } from "./InferenceMiddleware.ts"
 import {
+  deriveDurableSpanId,
+  deriveDurableTraceId,
+  redactToolDefinitionsForTelemetry
+} from "./DurableTelemetry.ts"
+import {
   EnginePermissionBehavior,
   EnginePermissionMode,
   EnginePermissionRuleSource,
@@ -172,17 +177,22 @@ import {
   enginePermissionModeRank,
   isEnginePathWithinRoots,
   isProtectedEngineWritePath,
+  layerWithShadowPermissionPolicy,
   makePermissionService,
+  makeShadowPermissionNode,
   parseEnginePermissionMode,
+  wrapPermissionServiceWithShadowPolicy,
   type AuthorizeEngineToolInput,
   type AuthorizeEngineToolResult,
   type EngineApprovalDecision,
   type EngineApprovalRequest,
   type EnginePermissionRule,
   type EnginePermissionVerdict,
+  type EngineShadowPolicyEvent,
   type EvaluateEngineToolInput,
   type PermissionServiceOptions,
-  type PermissionServiceShape
+  type PermissionServiceShape,
+  type ShadowPermissionPolicyOptions
 } from "./PermissionService.ts"
 import {
   LocalPsionicProviderLayer,
@@ -748,6 +758,14 @@ export {
   type SimulatedInferenceProviderScript,
   type SimulatedInferenceRound,
   type StreamingThinkTagSplitter,
+  deriveDurableSpanId,
+  deriveDurableTraceId,
+  redactToolDefinitionsForTelemetry,
+  layerWithShadowPermissionPolicy,
+  makeShadowPermissionNode,
+  wrapPermissionServiceWithShadowPolicy,
+  type EngineShadowPolicyEvent,
+  type ShadowPermissionPolicyOptions,
   type UpdateGoalInput,
   type UpdateGoalResult,
   type UserPromptHookPayload,
@@ -808,6 +826,7 @@ export interface CompilePsionicEngineOptions {
   readonly onForegroundChange?: ((hasForeground: boolean) => void) | undefined
   readonly initialPermissionMode?: EnginePermissionMode | undefined
   readonly initialPermissionRules?: ReadonlyArray<EnginePermissionRule> | undefined
+  readonly shadowPermissionPolicy?: ShadowPermissionPolicyOptions | undefined
   readonly goalOptions?: GoalServiceOptions | undefined
   readonly inferenceProvider?: InferenceProviderRegistryShape | undefined
   readonly inferenceMiddlewares?: ReadonlyArray<InferenceMiddleware> | undefined
@@ -878,7 +897,19 @@ export function compilePsionicEngineLayer(
     )
   }
 
-  if (options.initialPermissionMode || options.initialPermissionRules) {
+  if (options.shadowPermissionPolicy) {
+    replacements.push(
+      PermissionServiceNode.replace(
+        makeShadowPermissionNode({
+          baseOptions: {
+            initialMode: options.initialPermissionMode,
+            initialRules: options.initialPermissionRules
+          },
+          shadow: options.shadowPermissionPolicy
+        })
+      )
+    )
+  } else if (options.initialPermissionMode || options.initialPermissionRules) {
     replacements.push(
       PermissionServiceNode.replace(
         makeLocationNode({

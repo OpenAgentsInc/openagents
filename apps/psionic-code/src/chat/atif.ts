@@ -27,6 +27,11 @@ import path from "node:path"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import {
+  deriveDurableSpanId,
+  deriveDurableTraceId,
+  redactToolDefinitionsForTelemetry
+} from "@openagentsinc/agent/psionic-engine/DurableTelemetry.ts"
+import {
   computeSecurityAuditEventDigest,
   HOST_SANDBOX_AUDITED_OFF_EVENT,
   type EngineSecurityAuditEvent,
@@ -212,6 +217,8 @@ export interface BuildAtifDocumentOptions {
   readonly hostSandboxOffReason?: string | undefined
   readonly sandboxNetworkPolicy?: SandboxNetworkPolicy | undefined
   readonly securityEvents?: ReadonlyArray<EngineSecurityAuditEvent | AtifSecurityEvent> | undefined
+  /** Optional active tool descriptors exported into `com.openagents.trace` with auth/secret fields scrubbed (`#14926`). */
+  readonly toolDefinitions?: ReadonlyArray<unknown> | undefined
 }
 
 export interface ExportSessionOptions extends BuildAtifDocumentOptions {
@@ -2016,12 +2023,17 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
         exporter: ATIF_AGENT_NAME,
         exported_at: exportedAt.toISOString(),
         source_harness: "openagents",
+        durable_trace_id: deriveDurableTraceId(options.sessionId),
+        durable_root_span_id: deriveDurableSpanId(options.sessionId, "trajectory"),
         cwd: options.cwd,
         ...(gitBranch ? { git_branch: gitBranch } : {}),
         directive,
         started_at: createdAt,
         ended_at: exportedAt.toISOString(),
-        state
+        state,
+        ...(options.toolDefinitions && options.toolDefinitions.length > 0
+          ? { tool_definitions: redactToolDefinitionsForTelemetry(options.toolDefinitions) }
+          : {})
       },
       ...(Object.keys(psionicExt).length > 0 ? { [ATIF_EXT_PSIONIC_CODE]: psionicExt } : {}),
       ...(securityExtObj ? { [ATIF_EXT_OPENAGENTS_SECURITY]: securityExtObj } : {}),
