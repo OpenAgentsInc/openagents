@@ -152,6 +152,17 @@ export function resolveExplicitCloudSelectionImpl(input: {
   })
 }
 
+export const GEMINI_SKIP_THOUGHT_SIGNATURE_VALIDATOR = "skip_thought_signature_validator" as const
+
+const CloudToolArgsObjectJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+const decodeCloudToolArgsObject = Schema.decodeUnknownOption(CloudToolArgsObjectJson)
+
+function legalizeCloudToolCallArguments(rawArgs: string): string {
+  const trimmed = rawArgs.trim()
+  if (trimmed.length === 0) return "{}"
+  return Option.isSome(decodeCloudToolArgsObject(trimmed)) ? rawArgs : "{}"
+}
+
 export function isVisionCapableEndpointImpl(
   endpoint: Pick<ChatEndpoint, "model"> & {
     readonly provider?: string | undefined
@@ -177,6 +188,7 @@ export function isVisionCapableEndpointImpl(
     modelLow.includes("gemini") ||
     modelLow.includes("neon") ||
     modelLow.includes("carbon") ||
+    modelLow.includes("helium") ||
     modelLow.includes("claude") ||
     providerLow === "anthropic" ||
     /(?:^|\/)(?:gpt-4o|gpt-4\.1|gpt-5|o3|o4)/.test(modelLow)
@@ -189,10 +201,22 @@ function shouldReplayVisionThoughtSignature(
   isGeminiTarget: boolean,
   targetModelId: string
 ): signature is string {
-  if (!isGeminiTarget || !signature) return false
+  if (!isGeminiTarget || !signature || signature === GEMINI_SKIP_THOUGHT_SIGNATURE_VALIDATOR) {
+    return false
+  }
   if (!signatureModelId) return true
   const normalizedSigModel = normalizeThoughtSignatureModelId(signatureModelId)
   return !normalizedSigModel || !targetModelId || normalizedSigModel === targetModelId
+}
+
+function hasForeignModelLineage(message: ChatMessage, targetModelId: string): boolean {
+  if (!targetModelId) return false
+  const rawSourceModel =
+    message.thoughtSignatureModelId ??
+    message.toolCalls?.find((tc) => Boolean(tc.thoughtSignatureModelId))?.thoughtSignatureModelId
+  if (!rawSourceModel) return false
+  const normalizedSource = normalizeThoughtSignatureModelId(rawSourceModel)
+  return normalizedSource.length > 0 && normalizedSource !== targetModelId
 }
 
 export function serializeVisionOpenAiMessagesImpl(
@@ -204,9 +228,18 @@ export function serializeVisionOpenAiMessagesImpl(
   },
   multimodalOptions?: SerializeMultimodalOptions
 ): ReadonlyArray<object> {
+  const canonicalEndpointModel = targetEndpoint
+    ? (resolveKnownCloudModel(targetEndpoint.model)?.id ?? targetEndpoint.model)
+    : ""
   const isGeminiTarget =
-    targetEndpoint !== undefined && isGeminiThoughtSignatureEndpoint(targetEndpoint)
-  const targetModelId = targetEndpoint ? normalizeThoughtSignatureModelId(targetEndpoint.model) : ""
+    targetEndpoint !== undefined &&
+    isGeminiThoughtSignatureEndpoint({
+      model: canonicalEndpointModel,
+      baseUrl: targetEndpoint.baseUrl
+    })
+  const targetModelId = canonicalEndpointModel
+    ? normalizeThoughtSignatureModelId(canonicalEndpointModel)
+    : ""
   const preparedMessages = stripImagesOutsideActiveWindow(messages, {
     maxRecentMessages:
       multimodalOptions?.maxActiveImageMessages ?? DEFAULT_ACTIVE_IMAGE_WINDOW_MESSAGES,
@@ -240,31 +273,49 @@ export function serializeVisionOpenAiMessagesImpl(
       flushPendingToolImages()
     }
     if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
-      const wireToolCalls = m.toolCalls.map((tc) => ({
-        id: tc.id,
-        type: "function" as const,
-        function: { name: tc.name, arguments: tc.arguments },
-        ...(shouldReplayVisionThoughtSignature(
+      const hasMatchingMsgSig = shouldReplayVisionThoughtSignature(
+        m.thoughtSignature,
+        m.thoughtSignatureModelId,
+        isGeminiTarget,
+        targetModelId
+      )
+      const isForeignRoute = hasForeignModelLineage(m, targetModelId)
+      const allowReasoningReplay =
+        preserveReasoning && !isGeminiTarget && !isForeignRoute && Boolean(m.reasoningContent)
+
+      const wireToolCalls = m.toolCalls.map((tc, idx) => {
+        const hasMatchingTcSig = shouldReplayVisionThoughtSignature(
           tc.thoughtSignature,
           tc.thoughtSignatureModelId,
           isGeminiTarget,
           targetModelId
         )
-          ? { extra_content: { google: { thought_signature: tc.thoughtSignature } } }
-          : {})
-      }))
+        const resolvedTcSignature = hasMatchingTcSig
+          ? tc.thoughtSignature
+          : idx === 0 && isGeminiTarget
+            ? hasMatchingMsgSig
+              ? m.thoughtSignature
+              : GEMINI_SKIP_THOUGHT_SIGNATURE_VALIDATOR
+            : undefined
+        return {
+          id: tc.id,
+          type: "function" as const,
+          function: {
+            name: tc.name,
+            arguments: legalizeCloudToolCallArguments(tc.arguments)
+          },
+          ...(resolvedTcSignature !== undefined
+            ? { extra_content: { google: { thought_signature: resolvedTcSignature } } }
+            : {})
+        }
+      })
       out.push({
         role: "assistant",
         content: m.content.length > 0 ? m.content : null,
-        ...(preserveReasoning && m.reasoningContent
+        ...(allowReasoningReplay && m.reasoningContent
           ? { reasoning_content: m.reasoningContent }
           : {}),
-        ...(shouldReplayVisionThoughtSignature(
-          m.thoughtSignature,
-          m.thoughtSignatureModelId,
-          isGeminiTarget,
-          targetModelId
-        )
+        ...(hasMatchingMsgSig
           ? { extra_content: { google: { thought_signature: m.thoughtSignature } } }
           : {}),
         tool_calls: wireToolCalls
@@ -272,7 +323,9 @@ export function serializeVisionOpenAiMessagesImpl(
       continue
     }
     if (m.role === "assistant") {
-      const hasReasoning = preserveReasoning && Boolean(m.reasoningContent)
+      const isForeignRoute = hasForeignModelLineage(m, targetModelId)
+      const hasReasoning =
+        preserveReasoning && !isGeminiTarget && !isForeignRoute && Boolean(m.reasoningContent)
       const hasSig = shouldReplayVisionThoughtSignature(
         m.thoughtSignature,
         m.thoughtSignatureModelId,

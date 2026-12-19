@@ -1407,11 +1407,17 @@ describe("Psionic Code subagent delegation", () => {
       "sig_neon_abc123=="
     )
 
-    // Switched to Carbon -> strips foreign Neon signature
+    // Switched to Carbon -> strips foreign Neon signature; in cloud builds, providerCloud injects skip_thought_signature_validator (#14902)
     const carbonWire = serializeOpenAiMessages(messages, false, carbonEndpoint) as Array<{
-      tool_calls?: Array<{ extra_content?: unknown }>
+      tool_calls?: Array<{ extra_content?: { google?: { thought_signature?: string } } }>
     }>
-    expect(carbonWire[1]?.tool_calls?.[0]?.extra_content).toBeUndefined()
+    if (isCloudFeatureEnabled()) {
+      expect(carbonWire[1]?.tool_calls?.[0]?.extra_content).toEqual({
+        google: { thought_signature: "skip_thought_signature_validator" }
+      })
+    } else {
+      expect(carbonWire[1]?.tool_calls?.[0]?.extra_content).toBeUndefined()
+    }
 
     // Switched to Local PQ4A -> strips Google extra_content completely
     const pq4aWire = serializeOpenAiMessages(messages, true, pq4aEndpoint) as Array<{

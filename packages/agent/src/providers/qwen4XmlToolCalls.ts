@@ -8,7 +8,8 @@
  * are cleanly normalized into structured OpenAI `tool_calls` with JSON-Schema-aware argument typing.
  */
 
-import { Option, Schema } from "effect"
+import * as Option from "effect/Option"
+import * as Schema from "effect/Schema"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 const UnknownJsonSchema = Schema.fromJsonString(Schema.Unknown)
@@ -40,6 +41,61 @@ export interface ParseQwen4XmlToolCallsResult {
 
 const TOOL_CALL_OPEN_TAG = "<tool_call>"
 const TOOL_CALL_CLOSE_TAG = "</tool_call>"
+const FUNCTION_CLOSE_TAG = "</function>"
+const PARAMETER_CLOSE_TAG = "</parameter>"
+const VALID_TOOL_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.:-]*$/
+const BARE_FUNCTION_OPEN_AT_START_RE = /^<function\s*=\s*(?:"([^">\s]+)"|'([^'>\s]+)'|([^"'<>=\s]+))\s*>/
+const PARAMETER_OPEN_RE =
+  /<parameter(?:\s*=\s*(?:"([^">\s]+)"|'([^'>\s]+)'|([^"'<>=\s]+))|\s+name\s*=\s*(?:"([^">\s]+)"|'([^'>\s]+)'))\s*>/g
+const EXAMPLE_OPEN_AT_START_RE = /^<examples?(?:\s[^>]*)?>/i
+const EXAMPLE_CLOSE_AT_START_RE = /^<\/examples?\s*>/i
+const THINK_OPEN_AT_START_RE = /^<{1,2}(?:think|thinking)\s*>/i
+const THINK_CLOSE_AT_START_RE = /^<\/(?:think|thinking)\s*>/i
+const TRAILING_ORPHAN_THINK_LINE_RE = /\r?\n[ ]{0,3}<\/(?:think|thinking)[ \t]*>[ \t\r\n]*$/i
+const STANDALONE_ORPHAN_THINK_RE = /^[ ]{0,3}<\/(?:think|thinking)[ \t]*>[ \t\r\n]*$/i
+
+/**
+ * Maximum fraction of visible non-`<think>` message characters that may consist of surrounding
+ * prose before XML tool-call recovery is vetoed (`qwen-code` `xml-tool-call-fallback.ts:1037–1049`).
+ */
+export const QWEN4_XML_PROSE_DOMINANCE_MAX_RATIO = 0.8
+
+const XML_ENTITY_RE = /&(?:lt|gt|quot|apos|amp|#39|#x27|#34|#x22|#60|#x3c|#62|#x3e|#38|#x26);/gi
+
+/**
+ * Single-pass XML entity decoder for `<parameter=...>` values (`#14902`, `qwen-code/02`).
+ * Decodes `&lt;`, `&gt;`, `&quot;`, `&apos;` (`&#39;`), and `&amp;` in one pass after
+ * `<parameter>` tag boundaries are extracted so `&amp;lt;` becomes `&lt;` (never double-decoded).
+ */
+export const decodeQwen4XmlEntities = (value: string): string => {
+  if (!value.includes("&")) return value
+  return value.replace(XML_ENTITY_RE, (entity) => {
+    switch (entity.toLowerCase()) {
+      case "&lt;":
+      case "&#60;":
+      case "&#x3c;":
+        return "<"
+      case "&gt;":
+      case "&#62;":
+      case "&#x3e;":
+        return ">"
+      case "&quot;":
+      case "&#34;":
+      case "&#x22;":
+        return '"'
+      case "&apos;":
+      case "&#39;":
+      case "&#x27;":
+        return "'"
+      case "&amp;":
+      case "&#38;":
+      case "&#x26;":
+        return "&"
+      default:
+        return entity
+    }
+  })
+}
 
 const normalizeSchemaType = (rawType: unknown): Qwen4ParamPrimitiveType | undefined => {
   if (typeof rawType === "string") {
@@ -107,8 +163,9 @@ export const coerceQwen4XmlParameterValue = (
   expectedType?: Qwen4ParamPrimitiveType | undefined
 ): unknown => {
   // Qwen4 Jinja templates wrap parameter values with a single newline after `<parameter=KEY>`
-  // and before `</parameter>`. Strip at most one framing newline on each side to preserve multiline code indentation.
-  const unframed = rawValue.replace(/^\r?\n/, "").replace(/\r?\n$/, "")
+  // and before `</parameter>`. Strip at most one framing newline on each side before XML entity
+  // decoding so multiline indentation and XML-escaped `<`/`&`/`"`/`'` survive byte-accurately.
+  const unframed = decodeQwen4XmlEntities(rawValue.replace(/^\r?\n/, "").replace(/\r?\n$/, ""))
   if (expectedType === "string") {
     return unframed
   }
@@ -152,34 +209,151 @@ export const coerceQwen4XmlParameterValue = (
   return unframed
 }
 
-const parseSingleToolCallInner = (
-  inner: string,
+interface ParsedFunctionBodyResult {
+  readonly args: Record<string, unknown>
+  readonly valid: boolean
+}
+
+const parseFunctionParametersBody = (
+  fnBody: string,
+  paramSchema: ReadonlyMap<string, Qwen4ParamPrimitiveType> | undefined,
+  requireCleanOuterWhitespace: boolean
+): ParsedFunctionBodyResult => {
+  const args: Record<string, unknown> = {}
+  const seenKeys = new Set<string>()
+  let cursor = 0
+  PARAMETER_OPEN_RE.lastIndex = 0
+
+  while (cursor < fnBody.length) {
+    PARAMETER_OPEN_RE.lastIndex = cursor
+    const openMatch = PARAMETER_OPEN_RE.exec(fnBody)
+    if (openMatch === null) {
+      if (requireCleanOuterWhitespace && fnBody.slice(cursor).trim().length > 0) {
+        return { args, valid: false }
+      }
+      break
+    }
+    if (requireCleanOuterWhitespace && fnBody.slice(cursor, openMatch.index).trim().length > 0) {
+      return { args, valid: false }
+    }
+    const rawKey =
+      openMatch[1] ?? openMatch[2] ?? openMatch[3] ?? openMatch[4] ?? openMatch[5] ?? ""
+    const key = rawKey.trim()
+    const valStart = openMatch.index + openMatch[0].length
+    const closeIdx = fnBody.indexOf(PARAMETER_CLOSE_TAG, valStart)
+    if (closeIdx === -1) {
+      return { args, valid: false }
+    }
+    if (key.length === 0 || seenKeys.has(key)) {
+      return { args, valid: false }
+    }
+    seenKeys.add(key)
+    const rawVal = fnBody.slice(valStart, closeIdx)
+    args[key] = coerceQwen4XmlParameterValue(rawVal, paramSchema?.get(key))
+    cursor = closeIdx + PARAMETER_CLOSE_TAG.length
+  }
+
+  return { args, valid: true }
+}
+
+/**
+ * Finds the end of a `<function=NAME>...</function>` block starting at `startIdx`, advancing past
+ * `<parameter=...>...</parameter>` values first so literal `</function>` substrings inside edited
+ * file contents never prematurely terminate the outer function call.
+ */
+const matchBareFunctionAt = (
+  source: string,
+  startIdx: number,
   id: string,
   toolParamTypes?: Qwen4ToolParamSchemaMap | undefined
-): ParsedQwen4XmlToolCall | null => {
-  const fnMatch =
-    /<function\s*=\s*"?([^">\s]+)"?\s*>([\s\S]*?)<\/function>/.exec(inner) ??
-    /<function\s*=\s*"?([^">\s]+)"?\s*>([\s\S]*)$/.exec(inner)
-  if (fnMatch) {
-    const fnName = (fnMatch[1] ?? "").trim()
-    if (fnName.length === 0) return null
-    const fnBody = fnMatch[2] ?? ""
-    const paramSchema = toolParamTypes?.get(fnName)
-    const args: Record<string, unknown> = {}
-    const paramRegex = /<parameter\s*=\s*"?([^">\s]+)"?\s*>([\s\S]*?)<\/parameter>/g
-    let pMatch: RegExpExecArray | null
-    while ((pMatch = paramRegex.exec(fnBody)) !== null) {
-      const key = (pMatch[1] ?? "").trim()
-      if (key.length === 0) continue
-      const val = pMatch[2] ?? ""
-      args[key] = coerceQwen4XmlParameterValue(val, paramSchema?.get(key))
+): { readonly call: ParsedQwen4XmlToolCall; readonly endIdx: number } | null => {
+  if (source[startIdx] !== "<") return null
+  const headSlice = source.slice(startIdx, Math.min(source.length, startIdx + 256))
+  const openMatch = BARE_FUNCTION_OPEN_AT_START_RE.exec(headSlice)
+  if (!openMatch) return null
+  const fnName = (openMatch[1] ?? openMatch[2] ?? openMatch[3] ?? "").trim()
+  if (!VALID_TOOL_NAME_RE.test(fnName)) return null
+
+  const bodyStart = startIdx + openMatch[0].length
+  let scanPos = bodyStart
+  while (scanPos < source.length) {
+    const nextCloseFn = source.indexOf(FUNCTION_CLOSE_TAG, scanPos)
+    if (nextCloseFn === -1) return null
+    PARAMETER_OPEN_RE.lastIndex = scanPos
+    const nextParamOpen = PARAMETER_OPEN_RE.exec(source)
+    if (nextParamOpen !== null && nextParamOpen.index < nextCloseFn) {
+      const afterParamOpen = nextParamOpen.index + nextParamOpen[0].length
+      const paramClose = source.indexOf(PARAMETER_CLOSE_TAG, afterParamOpen)
+      if (paramClose === -1) return null
+      scanPos = paramClose + PARAMETER_CLOSE_TAG.length
+      continue
     }
+    const fnBody = source.slice(bodyStart, nextCloseFn)
+    const parsedBody = parseFunctionParametersBody(fnBody, toolParamTypes?.get(fnName), true)
+    if (!parsedBody.valid) return null
     return {
-      id,
-      name: fnName,
-      argumentsJson: JSON.stringify(args)
+      call: {
+        id,
+        name: fnName,
+        argumentsJson: JSON.stringify(parsedBody.args)
+      },
+      endIdx: nextCloseFn + FUNCTION_CLOSE_TAG.length
     }
   }
+
+  if (source.startsWith(FUNCTION_CLOSE_TAG, bodyStart)) {
+    return {
+      call: { id, name: fnName, argumentsJson: "{}" },
+      endIdx: bodyStart + FUNCTION_CLOSE_TAG.length
+    }
+  }
+  return null
+}
+
+const parseToolCallWrapperInner = (
+  inner: string,
+  baseIndex: number,
+  toolParamTypes?: Qwen4ToolParamSchemaMap | undefined
+): ReadonlyArray<ParsedQwen4XmlToolCall> | null => {
+  const calls: Array<ParsedQwen4XmlToolCall> = []
+  let pos = 0
+  while (pos < inner.length) {
+    while (pos < inner.length && /\s/.test(inner[pos]!)) pos += 1
+    if (pos >= inner.length) break
+    const matched = matchBareFunctionAt(
+      inner,
+      pos,
+      `call_qwen4_${baseIndex + calls.length + 1}`,
+      toolParamTypes
+    )
+    if (matched !== null) {
+      calls.push(matched.call)
+      pos = matched.endIdx
+      continue
+    }
+    if (calls.length === 0) {
+      const openMatch = BARE_FUNCTION_OPEN_AT_START_RE.exec(inner.slice(pos, Math.min(inner.length, pos + 256)))
+      if (openMatch) {
+        const fnName = (openMatch[1] ?? openMatch[2] ?? openMatch[3] ?? "").trim()
+        if (VALID_TOOL_NAME_RE.test(fnName)) {
+          const fnBody = inner.slice(pos + openMatch[0].length)
+          const parsedBody = parseFunctionParametersBody(fnBody, toolParamTypes?.get(fnName), true)
+          if (parsedBody.valid) {
+            return [
+              {
+                id: `call_qwen4_${baseIndex + 1}`,
+                name: fnName,
+                argumentsJson: JSON.stringify(parsedBody.args)
+              }
+            ]
+          }
+        }
+      }
+    }
+    calls.length = 0
+    break
+  }
+  if (calls.length > 0) return calls
 
   const trimmed = inner.trim()
   if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
@@ -187,15 +361,17 @@ const parseSingleToolCallInner = (
     if (Option.isSome(parsedOpt)) {
       const rec = parsedOpt.value
       const fnName = typeof rec["name"] === "string" ? rec["name"].trim() : ""
-      if (fnName.length > 0) {
+      if (VALID_TOOL_NAME_RE.test(fnName)) {
         const rawArgs = rec["arguments"] ?? rec["parameters"] ?? {}
         const argumentsJson =
           typeof rawArgs === "string" ? rawArgs : JSON.stringify(rawArgs ?? {})
-        return {
-          id,
-          name: fnName,
-          argumentsJson
-        }
+        return [
+          {
+            id: `call_qwen4_${baseIndex + 1}`,
+            name: fnName,
+            argumentsJson
+          }
+        ]
       }
     }
   }
@@ -203,56 +379,437 @@ const parseSingleToolCallInner = (
   return null
 }
 
+const findLineEnd = (text: string, from: number): number => {
+  const nl = text.indexOf("\n", from)
+  return nl === -1 ? text.length : nl
+}
+
+const scanCommonMarkFenceSpanEnd = (text: string, lineStart: number): number | null => {
+  let p = lineStart
+  let indent = 0
+  while (p < text.length && text[p] === " " && indent < 4) {
+    p += 1
+    indent += 1
+  }
+  if (indent >= 4 || p >= text.length) return null
+  const fenceChar = text[p]!
+  if (fenceChar !== "`" && fenceChar !== "~") return null
+  let fenceLen = 0
+  while (p + fenceLen < text.length && text[p + fenceLen] === fenceChar) {
+    fenceLen += 1
+  }
+  if (fenceLen < 3) return null
+  const openLineEnd = findLineEnd(text, p + fenceLen)
+  const infoStr = text.slice(p + fenceLen, openLineEnd)
+  if (fenceChar === "`" && infoStr.includes("`")) {
+    return null
+  }
+
+  let curLineStart = openLineEnd < text.length ? openLineEnd + 1 : text.length
+  while (curLineStart < text.length) {
+    const curLineEnd = findLineEnd(text, curLineStart)
+    let cp = curLineStart
+    let cIndent = 0
+    while (cp < curLineEnd && text[cp] === " " && cIndent < 4) {
+      cp += 1
+      cIndent += 1
+    }
+    if (cIndent < 4 && cp < curLineEnd && text[cp] === fenceChar) {
+      let closeLen = 0
+      while (cp + closeLen < curLineEnd && text[cp + closeLen] === fenceChar) {
+        closeLen += 1
+      }
+      if (closeLen >= fenceLen) {
+        const rest = text.slice(cp + closeLen, curLineEnd)
+        if (/^[ \t]*\r?$/.test(rest)) {
+          return curLineEnd < text.length ? curLineEnd + 1 : curLineEnd
+        }
+      }
+    }
+    curLineStart = curLineEnd < text.length ? curLineEnd + 1 : text.length
+  }
+  return text.length
+}
+
+const scanHtmlCommentEnd = (text: string, start: number): number | null => {
+  if (!text.startsWith("<!--", start)) return null
+  if (text.startsWith("<!-->", start)) return start + 5
+  if (text.startsWith("<!--->", start)) return start + 6
+  const closeIdx = text.indexOf("-->", start + 4)
+  return closeIdx === -1 ? text.length : closeIdx + 3
+}
+
+const scanExampleBlockEnd = (text: string, start: number): number | null => {
+  const openMatch = EXAMPLE_OPEN_AT_START_RE.exec(text.slice(start, Math.min(text.length, start + 128)))
+  if (!openMatch) return null
+  let depth = 1
+  let pos = start + openMatch[0].length
+  while (pos < text.length && depth > 0) {
+    const nextLt = text.indexOf("<", pos)
+    if (nextLt === -1) return text.length
+    const slice = text.slice(nextLt, Math.min(text.length, nextLt + 128))
+    const closeM = EXAMPLE_CLOSE_AT_START_RE.exec(slice)
+    if (closeM) {
+      depth -= 1
+      pos = nextLt + closeM[0].length
+      if (depth === 0) return pos
+      continue
+    }
+    const nestedM = EXAMPLE_OPEN_AT_START_RE.exec(slice)
+    if (nestedM) {
+      depth += 1
+      pos = nextLt + nestedM[0].length
+      continue
+    }
+    pos = nextLt + 1
+  }
+  return text.length
+}
+
+const scanInlineCodeSpanEnd = (text: string, start: number): number | null => {
+  if (text[start] !== "`") return null
+  let tickLen = 0
+  while (start + tickLen < text.length && text[start + tickLen] === "`") {
+    tickLen += 1
+  }
+  let pos = start + tickLen
+  while (pos < text.length) {
+    if (text[pos] === "\n" || text[pos] === "\r") {
+      const blankMatch = /^\r?\n[ \t]*\r?\n/.exec(text.slice(pos, Math.min(text.length, pos + 64)))
+      if (blankMatch) return null
+      pos += 1
+      continue
+    }
+    if (text[pos] === "`") {
+      let run = 0
+      while (pos + run < text.length && text[pos + run] === "`") {
+        run += 1
+      }
+      if (run === tickLen) {
+        return pos + run
+      }
+      pos += run
+      continue
+    }
+    pos += 1
+  }
+  return null
+}
+
+interface ProtectedSpan {
+  readonly start: number
+  readonly end: number
+}
+
+const computeProtectedDocumentationSpans = (text: string): ReadonlyArray<ProtectedSpan> => {
+  const spans: Array<ProtectedSpan> = []
+  let i = 0
+  while (i < text.length) {
+    if (i === 0 || text[i - 1] === "\n") {
+      const fenceEnd = scanCommonMarkFenceSpanEnd(text, i)
+      if (fenceEnd !== null) {
+        spans.push({ start: i, end: fenceEnd })
+        i = fenceEnd
+        continue
+      }
+    }
+    const ch = text[i]!
+    if (ch === "`") {
+      const inlineEnd = scanInlineCodeSpanEnd(text, i)
+      if (inlineEnd !== null) {
+        spans.push({ start: i, end: inlineEnd })
+        i = inlineEnd
+        continue
+      }
+      let skipTicks = 1
+      while (i + skipTicks < text.length && text[i + skipTicks] === "`") skipTicks += 1
+      i += skipTicks
+      continue
+    }
+    if (ch === "<") {
+      const commentEnd = scanHtmlCommentEnd(text, i)
+      if (commentEnd !== null) {
+        spans.push({ start: i, end: commentEnd })
+        i = commentEnd
+        continue
+      }
+      const exampleEnd = scanExampleBlockEnd(text, i)
+      if (exampleEnd !== null) {
+        spans.push({ start: i, end: exampleEnd })
+        i = exampleEnd
+        continue
+      }
+    }
+    i += 1
+  }
+  return spans
+}
+
+const isIndexInsideSpans = (idx: number, spans: ReadonlyArray<ProtectedSpan>): boolean => {
+  let lo = 0
+  let hi = spans.length - 1
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1
+    const span = spans[mid]!
+    if (idx < span.start) {
+      hi = mid - 1
+    } else if (idx >= span.end) {
+      lo = mid + 1
+    } else {
+      return true
+    }
+  }
+  return false
+}
+
+const hasUnclosedThinkBeforeIndex = (
+  text: string,
+  limitIdx: number,
+  protectedSpans: ReadonlyArray<ProtectedSpan>
+): boolean => {
+  let thinkOpen = false
+  let pos = 0
+  while (pos < limitIdx) {
+    const lt = text.indexOf("<", pos)
+    if (lt === -1 || lt >= limitIdx) break
+    if (isIndexInsideSpans(lt, protectedSpans)) {
+      pos = lt + 1
+      continue
+    }
+    const windowSlice = text.slice(lt, Math.min(limitIdx, lt + 24))
+    const openM = THINK_OPEN_AT_START_RE.exec(windowSlice)
+    if (openM) {
+      thinkOpen = true
+      pos = lt + openM[0].length
+      continue
+    }
+    const closeM = THINK_CLOSE_AT_START_RE.exec(windowSlice)
+    if (closeM) {
+      thinkOpen = false
+      pos = lt + closeM[0].length
+      continue
+    }
+    pos = lt + 1
+  }
+  return thinkOpen
+}
+
 /**
- * Parses all Qwen4 `<tool_call>...</tool_call>` blocks in `rawContent` and strips only valid
- * tool-call blocks from the visible assistant content.
+ * Strips a trailing orphan `\n</think>` / `\n</thinking>` closing tag (or standalone `</think>`)
+ * emitted outside code fences/comments/`<example>` blocks when Qwen chat templates open `<think>`
+ * in the prompt prefix (`#14902`, `qwen-code` `trailing-thinking-tag-filter.ts`).
+ */
+export const stripTrailingOrphanQwen4ThinkClose = (
+  text: string,
+  precomputedSpans?: ReadonlyArray<ProtectedSpan> | undefined
+): string => {
+  if (!text.includes("</")) return text
+  const trailingMatch = TRAILING_ORPHAN_THINK_LINE_RE.exec(text)
+  if (trailingMatch) {
+    const spans = precomputedSpans ?? computeProtectedDocumentationSpans(text)
+    const tagLtIdx = text.indexOf("<", trailingMatch.index)
+    if (
+      tagLtIdx !== -1 &&
+      !isIndexInsideSpans(tagLtIdx, spans) &&
+      !hasUnclosedThinkBeforeIndex(text, tagLtIdx, spans)
+    ) {
+      return text.slice(0, trailingMatch.index)
+    }
+    return text
+  }
+  if (STANDALONE_ORPHAN_THINK_RE.test(text)) {
+    const spans = precomputedSpans ?? computeProtectedDocumentationSpans(text)
+    const tagLtIdx = text.indexOf("<")
+    if (tagLtIdx !== -1 && !isIndexInsideSpans(tagLtIdx, spans)) {
+      return ""
+    }
+  }
+  return text
+}
+
+const measureVisibleNonThinkLength = (text: string): number => {
+  if (!text.includes("<")) return text.length
+  return text.replace(/<{1,2}(?:think|thinking)>[\s\S]*?<\/(?:think|thinking)>/gi, "").length
+}
+
+const findMatchingToolCallCloseIdx = (
+  source: string,
+  afterOpenTagIdx: number
+): number => {
+  let scanPos = afterOpenTagIdx
+  while (scanPos < source.length) {
+    const nextCloseTool = source.indexOf(TOOL_CALL_CLOSE_TAG, scanPos)
+    if (nextCloseTool === -1) return -1
+    PARAMETER_OPEN_RE.lastIndex = scanPos
+    const nextParamOpen = PARAMETER_OPEN_RE.exec(source)
+    if (nextParamOpen !== null && nextParamOpen.index < nextCloseTool) {
+      const paramClose = source.indexOf(
+        PARAMETER_CLOSE_TAG,
+        nextParamOpen.index + nextParamOpen[0].length
+      )
+      if (paramClose !== -1 && paramClose + PARAMETER_CLOSE_TAG.length > nextCloseTool) {
+        scanPos = paramClose + PARAMETER_CLOSE_TAG.length
+        continue
+      }
+    }
+    return nextCloseTool
+  }
+  return -1
+}
+
+/**
+ * Parses Qwen4 `<tool_call>...</tool_call>` and bare `<function=NAME>...</function>` blocks in
+ * `rawContent` while:
+ * - Ignoring documentation markup inside Markdown code fences (`` ``` `` / `~~~`), inline code spans,
+ *   HTML comments (`<!-- ... -->`), and `<example>...</example>` blocks.
+ * - Decoding XML entities (`&lt;`, `&gt;`, `&quot;`, `&apos;`/`&#39;`, `&amp;`) inside parameter values.
+ * - Vetoing extraction when surrounding visible prose exceeds `80%` of visible message length.
+ * - Stripping trailing orphan `\n</think>` tags outside code fences.
  */
 export const parsePsionicQwen4XmlToolCalls = (
   rawContent: string,
   toolParamTypes?: Qwen4ToolParamSchemaMap | undefined,
   startIndex = 0
 ): ParseQwen4XmlToolCallsResult => {
-  if (!rawContent.includes(TOOL_CALL_OPEN_TAG)) {
+  const hasPotentialXml =
+    rawContent.includes(TOOL_CALL_OPEN_TAG) ||
+    rawContent.includes("<function") ||
+    rawContent.includes("</")
+  if (!hasPotentialXml) {
     return { toolCalls: [], cleanedContent: rawContent, mutated: false }
   }
 
   const toolCalls: Array<ParsedQwen4XmlToolCall> = []
   let keptParts = ""
-  let cursor = 0
+  let claimedToolChars = 0
+  let i = 0
 
-  while (cursor < rawContent.length) {
-    const openIdx = rawContent.indexOf(TOOL_CALL_OPEN_TAG, cursor)
-    if (openIdx === -1) {
-      keptParts += rawContent.slice(cursor)
-      break
-    }
-    const closeIdx = rawContent.indexOf(TOOL_CALL_CLOSE_TAG, openIdx + TOOL_CALL_OPEN_TAG.length)
-    if (closeIdx === -1) {
-      keptParts += rawContent.slice(cursor)
-      break
+  while (i < rawContent.length) {
+    if (i === 0 || rawContent[i - 1] === "\n") {
+      const fenceEnd = scanCommonMarkFenceSpanEnd(rawContent, i)
+      if (fenceEnd !== null) {
+        keptParts += rawContent.slice(i, fenceEnd)
+        i = fenceEnd
+        continue
+      }
     }
 
-    const prefix = rawContent.slice(cursor, openIdx)
-    const inner = rawContent.slice(openIdx + TOOL_CALL_OPEN_TAG.length, closeIdx)
-    const parsedCall = parseSingleToolCallInner(
-      inner,
-      `call_qwen4_${startIndex + toolCalls.length + 1}`,
-      toolParamTypes
-    )
-    if (parsedCall !== null) {
-      keptParts += prefix
-      toolCalls.push(parsedCall)
-    } else {
-      keptParts += rawContent.slice(cursor, closeIdx + TOOL_CALL_CLOSE_TAG.length)
+    const ch = rawContent[i]!
+    if (ch === "`") {
+      const inlineEnd = scanInlineCodeSpanEnd(rawContent, i)
+      if (inlineEnd !== null) {
+        keptParts += rawContent.slice(i, inlineEnd)
+        i = inlineEnd
+        continue
+      }
+      let tickRun = 1
+      while (i + tickRun < rawContent.length && rawContent[i + tickRun] === "`") tickRun += 1
+      keptParts += rawContent.slice(i, i + tickRun)
+      i += tickRun
+      continue
     }
-    cursor = closeIdx + TOOL_CALL_CLOSE_TAG.length
+
+    if (ch === "<") {
+      const commentEnd = scanHtmlCommentEnd(rawContent, i)
+      if (commentEnd !== null) {
+        keptParts += rawContent.slice(i, commentEnd)
+        i = commentEnd
+        continue
+      }
+      const exampleEnd = scanExampleBlockEnd(rawContent, i)
+      if (exampleEnd !== null) {
+        keptParts += rawContent.slice(i, exampleEnd)
+        i = exampleEnd
+        continue
+      }
+      const thinkOpenM = THINK_OPEN_AT_START_RE.exec(
+        rawContent.slice(i, Math.min(rawContent.length, i + 24))
+      )
+      if (thinkOpenM) {
+        const afterThinkOpen = i + thinkOpenM[0].length
+        const closeRe = /<\/(?:think|thinking)\s*>/gi
+        closeRe.lastIndex = afterThinkOpen
+        const closeThinkM = closeRe.exec(rawContent)
+        const thinkEnd =
+          closeThinkM !== null ? closeThinkM.index + closeThinkM[0].length : rawContent.length
+        keptParts += rawContent.slice(i, thinkEnd)
+        i = thinkEnd
+        continue
+      }
+
+      if (rawContent.startsWith(TOOL_CALL_OPEN_TAG, i)) {
+        const afterOpen = i + TOOL_CALL_OPEN_TAG.length
+        const closeIdx = findMatchingToolCallCloseIdx(rawContent, afterOpen)
+        if (closeIdx !== -1) {
+          const inner = rawContent.slice(afterOpen, closeIdx)
+          const parsedCalls = parseToolCallWrapperInner(
+            inner,
+            startIndex + toolCalls.length,
+            toolParamTypes
+          )
+          const endIdx = closeIdx + TOOL_CALL_CLOSE_TAG.length
+          if (parsedCalls !== null && parsedCalls.length > 0) {
+            toolCalls.push(...parsedCalls)
+            claimedToolChars += endIdx - i
+            i = endIdx
+            continue
+          }
+        }
+      } else if (rawContent.startsWith("<function", i)) {
+        const bareMatched = matchBareFunctionAt(
+          rawContent,
+          i,
+          `call_qwen4_${startIndex + toolCalls.length + 1}`,
+          toolParamTypes
+        )
+        if (bareMatched !== null) {
+          toolCalls.push(bareMatched.call)
+          claimedToolChars += bareMatched.endIdx - i
+          i = bareMatched.endIdx
+          continue
+        }
+      }
+    }
+
+    let nextSig = i + 1
+    while (nextSig < rawContent.length) {
+      const c = rawContent[nextSig]!
+      if (c === "\n" || c === "`" || c === "<") break
+      nextSig += 1
+    }
+    keptParts += rawContent.slice(i, nextSig)
+    i = nextSig
   }
 
   if (toolCalls.length === 0) {
+    const strippedOrphan = stripTrailingOrphanQwen4ThinkClose(rawContent)
+    if (strippedOrphan !== rawContent) {
+      return {
+        toolCalls: [],
+        cleanedContent: strippedOrphan,
+        mutated: true
+      }
+    }
     return { toolCalls: [], cleanedContent: rawContent, mutated: false }
   }
 
-  const cleanedContent = keptParts.trim().length === 0 ? "" : keptParts.replace(/\s+$/, "")
+  const strippedKept = stripTrailingOrphanQwen4ThinkClose(keptParts)
+  const visibleProseChars = measureVisibleNonThinkLength(strippedKept)
+  const totalVisibleChars = visibleProseChars + claimedToolChars
+  if (
+    totalVisibleChars > 0 &&
+    visibleProseChars / totalVisibleChars > QWEN4_XML_PROSE_DOMINANCE_MAX_RATIO
+  ) {
+    const strippedFull = stripTrailingOrphanQwen4ThinkClose(rawContent)
+    return {
+      toolCalls: [],
+      cleanedContent: strippedFull,
+      mutated: strippedFull !== rawContent
+    }
+  }
+
+  const cleanedContent =
+    strippedKept.trim().length === 0 ? "" : strippedKept.replace(/\s+$/, "")
   return {
     toolCalls,
     cleanedContent,
@@ -262,7 +819,8 @@ export const parsePsionicQwen4XmlToolCalls = (
 
 /**
  * Normalizes a non-streaming OpenAI Chat Completion JSON payload if `choices[i].message.content`
- * contains raw Qwen4 `<tool_call>` XML blocks and `message.tool_calls` is absent/empty.
+ * contains raw Qwen4 `<tool_call>` or bare `<function=...>` XML blocks (or trailing orphan `</think>`)
+ * and `message.tool_calls` is absent/empty.
  */
 export const normalizePsionicQwen4ChatCompletionPayload = (
   payload: Record<string, unknown>,
@@ -285,18 +843,36 @@ export const normalizePsionicQwen4ChatCompletionPayload = (
       return choice
     }
     const msgRec = msg as Record<string, unknown>
-    if (Array.isArray(msgRec["tool_calls"]) && msgRec["tool_calls"].length > 0) {
+    const content = msgRec["content"]
+    if (typeof content !== "string") {
       return choice
     }
-    const content = msgRec["content"]
-    if (typeof content !== "string" || !content.includes(TOOL_CALL_OPEN_TAG)) {
-      return choice
+    if (Array.isArray(msgRec["tool_calls"]) && msgRec["tool_calls"].length > 0) {
+      const cleanedExisting = stripTrailingOrphanQwen4ThinkClose(content)
+      if (cleanedExisting === content) return choice
+      anyMutated = true
+      return {
+        ...choiceRec,
+        message: {
+          ...msgRec,
+          content: cleanedExisting.length > 0 ? cleanedExisting : null
+        }
+      }
     }
     const parsed = parsePsionicQwen4XmlToolCalls(content, toolParamTypes, callOffset)
     if (!parsed.mutated) {
       return choice
     }
     anyMutated = true
+    if (parsed.toolCalls.length === 0) {
+      return {
+        ...choiceRec,
+        message: {
+          ...msgRec,
+          content: parsed.cleanedContent
+        }
+      }
+    }
     callOffset += parsed.toolCalls.length
     const finish = choiceRec["finish_reason"]
     const nextFinish =
@@ -333,14 +909,74 @@ export const normalizePsionicQwen4ChatCompletionPayload = (
   }
 }
 
-const findPartialOpenTagSuffixLength = (text: string): number => {
-  const maxCheck = Math.min(text.length, TOOL_CALL_OPEN_TAG.length - 1)
-  for (let len = maxCheck; len >= 1; len--) {
-    if (text.endsWith(TOOL_CALL_OPEN_TAG.slice(0, len))) {
-      return len
+const STREAM_HOLDBACK_PREFIX_PATTERNS: ReadonlyArray<string> = [
+  "<tool_call>",
+  "<function=",
+  "<parameter=",
+  "<!--",
+  "<example>",
+  "<examples>",
+  "<think>",
+  "<<think>",
+  "<thinking>",
+  "<<thinking>",
+  "</think>",
+  "</thinking>"
+]
+
+const findStreamingHoldbackSuffixLength = (
+  text: string,
+  allowLineStartOrphanThink: boolean
+): number => {
+  let holdLen = 0
+
+  const completeTrailingThink = TRAILING_ORPHAN_THINK_LINE_RE.exec(text)
+  if (completeTrailingThink) {
+    holdLen = Math.max(holdLen, text.length - completeTrailingThink.index)
+  } else if (allowLineStartOrphanThink && STANDALONE_ORPHAN_THINK_RE.test(text)) {
+    holdLen = Math.max(holdLen, text.length)
+  } else {
+    const partialNewlineThink = /\r?\n[ ]{0,3}(?:<(?:\/(?:t(?:h(?:i(?:n(?:k(?:i(?:n(?:g)?)?)?)?[ \t]*)?)?)?)?)?)?$/i.exec(
+      text
+    )
+    if (partialNewlineThink && partialNewlineThink[0].includes("<")) {
+      holdLen = Math.max(holdLen, partialNewlineThink[0].length)
+    } else if (
+      allowLineStartOrphanThink &&
+      /^[ ]{0,3}<(?:\/(?:t(?:h(?:i(?:n(?:k(?:i(?:n(?:g)?)?)?)?[ \t]*)?)?)?)?)?$/i.test(text)
+    ) {
+      holdLen = Math.max(holdLen, text.length)
     }
   }
-  return 0
+
+  const lastLt = text.lastIndexOf("<")
+  if (lastLt !== -1 && text.length - lastLt <= 256) {
+    const tailFromLt = text.slice(lastLt)
+    if (!tailFromLt.includes(">") && !tailFromLt.includes("\n")) {
+      if (
+        /^<function(?:\s*=\s*(?:"[^"]*|'[^']*|[A-Za-z0-9_.:-]*)?)?$/i.test(tailFromLt) ||
+        /^<parameter(?:\s*=\s*(?:"[^"]*|'[^']*|[A-Za-z0-9_.:-]*)?|\s+n(?:a(?:m(?:e(?:\s*=\s*(?:"[^"]*|'[^']*)?)?)?)?)?)?$/i.test(
+          tailFromLt
+        ) ||
+        /^<examples?(?:\s+[^>]*)?$/i.test(tailFromLt)
+      ) {
+        holdLen = Math.max(holdLen, text.length - lastLt)
+      }
+    }
+  }
+
+  const lower = text.toLowerCase()
+  for (const tag of STREAM_HOLDBACK_PREFIX_PATTERNS) {
+    const maxCheck = Math.min(lower.length, tag.length - 1)
+    for (let len = maxCheck; len > holdLen; len--) {
+      if (lower.endsWith(tag.slice(0, len))) {
+        holdLen = len
+        break
+      }
+    }
+  }
+
+  return holdLen
 }
 
 export interface PsionicQwen4SseStatus {
@@ -363,6 +999,7 @@ export interface Qwen4XmlToolCallStreamNormalizer {
   readonly emittedXmlToolCallsCount: () => number
   readonly hasPendingContent: () => boolean
   readonly isInXmlToolCall: () => boolean
+  readonly observePassthrough: (text: string) => void
   readonly markNativeToolCalls: () => string
   readonly push: (
     contentDelta: string,
@@ -372,84 +1009,531 @@ export interface Qwen4XmlToolCallStreamNormalizer {
 }
 
 /**
- * Stateful streaming normalizer that buffers partial `<tool_call>` prefixes across arbitrary
- * SSE chunk boundaries and extracts `<tool_call>\n<function=...>...</tool_call>` blocks into
- * structured tool calls with JSON-Schema-aware parameter coercion (`#14338`, `#14780`).
+ * Stateful streaming normalizer that buffers partial `<tool_call>` / `<function=...>` / `<parameter=...>`
+ * and trailing `\n</think>` prefixes across arbitrary SSE chunk boundaries, respects Markdown code
+ * fences / inline code spans / HTML comments / `<example>` blocks and the `>80%` prose-dominance
+ * guard, and extracts structured tool calls with JSON-Schema-aware parameter coercion (`#14338`, `#14780`, `#14902`).
  */
 export const createQwen4XmlToolCallStreamNormalizer = (
   toolParamTypes?: Qwen4ToolParamSchemaMap | undefined
 ): Qwen4XmlToolCallStreamNormalizer => {
   let pendingContent = ""
-  let inXmlToolCall = false
+  let activeXmlMode: "none" | "tool_call" | "bare_function" = "none"
   let nativeToolCallsSeen = false
   let emittedCount = 0
+
+  let activeFence: { readonly char: "`" | "~"; readonly len: number } | null = null
+  let inHtmlComment = false
+  let exampleDepth = 0
+  let inThinkBlock = false
+  let openInlineTicks = 0
+  let curLineBuffer = ""
+  let emittedVisibleProseChars = 0
+
+  const isInsideProtectedContext = (): boolean =>
+    activeFence !== null || inHtmlComment || exampleDepth > 0 || inThinkBlock
+
+  const finalizeCompletedLineForFence = (lineWithoutLf: string): void => {
+    const clean = lineWithoutLf.endsWith("\r") ? lineWithoutLf.slice(0, -1) : lineWithoutLf
+    let p = 0
+    let indent = 0
+    while (p < clean.length && clean[p] === " " && indent < 4) {
+      p += 1
+      indent += 1
+    }
+    if (indent >= 4 || p >= clean.length) return
+    const ch = clean[p]!
+    if (ch !== "`" && ch !== "~") return
+    let run = 0
+    while (p + run < clean.length && clean[p + run] === ch) run += 1
+    if (run < 3) return
+    const rest = clean.slice(p + run)
+    if (activeFence === null) {
+      if (ch === "`" && rest.includes("`")) return
+      activeFence = { char: ch, len: run }
+      openInlineTicks = 0
+    } else if (activeFence.char === ch && run >= activeFence.len && /^[ \t]*$/.test(rest)) {
+      activeFence = null
+      openInlineTicks = 0
+    }
+  }
+
+  const recordEmittedSafeText = (chunk: string): void => {
+    if (chunk.length === 0) return
+    let i = 0
+    while (i < chunk.length) {
+      const ch = chunk[i]!
+      if (ch === "\n") {
+        if (!inHtmlComment && exampleDepth === 0 && !inThinkBlock) {
+          const prevWasEmpty = curLineBuffer.trim().length === 0
+          finalizeCompletedLineForFence(curLineBuffer)
+          if (prevWasEmpty && activeFence === null) {
+            openInlineTicks = 0
+          }
+        }
+        curLineBuffer = ""
+        if (!inThinkBlock) emittedVisibleProseChars += 1
+        i += 1
+        continue
+      }
+
+      if (activeFence !== null) {
+        curLineBuffer += ch
+        emittedVisibleProseChars += 1
+        i += 1
+        continue
+      }
+
+      if (inHtmlComment) {
+        if (chunk.startsWith("-->", i)) {
+          inHtmlComment = false
+          curLineBuffer += "-->"
+          emittedVisibleProseChars += 3
+          i += 3
+          continue
+        }
+        curLineBuffer += ch
+        emittedVisibleProseChars += 1
+        i += 1
+        continue
+      }
+
+      if (ch === "`" && exampleDepth === 0 && !inThinkBlock) {
+        let run = 0
+        while (i + run < chunk.length && chunk[i + run] === "`") run += 1
+        const linePrefixBeforeTicks = curLineBuffer
+        curLineBuffer += "`".repeat(run)
+        const restOfLineInChunk = chunk.slice(i + run, findLineEnd(chunk, i + run))
+        const looksLikeLineStartFence =
+          run >= 3 && /^[ ]{0,3}$/.test(linePrefixBeforeTicks) && !restOfLineInChunk.includes("`")
+        if (!looksLikeLineStartFence) {
+          if (openInlineTicks === 0) {
+            openInlineTicks = run
+          } else if (openInlineTicks === run) {
+            openInlineTicks = 0
+          }
+        }
+        emittedVisibleProseChars += run
+        i += run
+        continue
+      }
+
+      if (ch === "<" && openInlineTicks === 0) {
+        const rest = chunk.slice(i, Math.min(chunk.length, i + 128))
+        if (!inThinkBlock && exampleDepth === 0) {
+          if (rest.startsWith("<!-->")) {
+            curLineBuffer += "<!-->"
+            emittedVisibleProseChars += 5
+            i += 5
+            continue
+          }
+          if (rest.startsWith("<!--->")) {
+            curLineBuffer += "<!--->"
+            emittedVisibleProseChars += 6
+            i += 6
+            continue
+          }
+          if (rest.startsWith("<!--")) {
+            inHtmlComment = true
+            curLineBuffer += "<!--"
+            emittedVisibleProseChars += 4
+            i += 4
+            continue
+          }
+        }
+        if (!inThinkBlock) {
+          const exClose = EXAMPLE_CLOSE_AT_START_RE.exec(rest)
+          if (exClose && exampleDepth > 0) {
+            exampleDepth -= 1
+            curLineBuffer += exClose[0]
+            emittedVisibleProseChars += exClose[0].length
+            i += exClose[0].length
+            continue
+          }
+          const exOpen = EXAMPLE_OPEN_AT_START_RE.exec(rest)
+          if (exOpen) {
+            exampleDepth += 1
+            curLineBuffer += exOpen[0]
+            emittedVisibleProseChars += exOpen[0].length
+            i += exOpen[0].length
+            continue
+          }
+        }
+        if (exampleDepth === 0) {
+          const thOpen = THINK_OPEN_AT_START_RE.exec(rest)
+          if (thOpen) {
+            inThinkBlock = true
+            curLineBuffer += thOpen[0]
+            i += thOpen[0].length
+            continue
+          }
+          const thClose = THINK_CLOSE_AT_START_RE.exec(rest)
+          if (thClose) {
+            inThinkBlock = false
+            curLineBuffer += thClose[0]
+            i += thClose[0].length
+            continue
+          }
+        }
+      }
+
+      curLineBuffer += ch
+      if (!inThinkBlock) {
+        emittedVisibleProseChars += 1
+      }
+      i += 1
+    }
+  }
+
+  const isAtLineStartForOrphanThink = (): boolean =>
+    !isInsideProtectedContext() && openInlineTicks === 0 && /^[ ]{0,3}$/.test(curLineBuffer)
+
+  const lineOpenFencePreview = (): boolean => {
+    const trimmedIndent = curLineBuffer.replace(/^[ ]{0,3}/, "")
+    return /^(?:`{3,}[^`]*|~{3,}.*)$/.test(trimmedIndent)
+  }
+
+  const shouldVetoForProseDominance = (
+    localPrefixProseChars: number,
+    claimedBlockChars: number
+  ): boolean => {
+    const totalProse = emittedVisibleProseChars + localPrefixProseChars
+    const totalVisible = totalProse + claimedBlockChars
+    return totalVisible > 0 && totalProse / totalVisible > QWEN4_XML_PROSE_DOMINANCE_MAX_RATIO
+  }
 
   const drainPendingContent = (forceFlushAll: boolean): Qwen4XmlToolCallStreamDrainResult => {
     let safeText = ""
     const extractedCalls: Array<ParsedQwen4XmlToolCall> = []
 
+    const appendSafe = (piece: string): void => {
+      if (piece.length === 0) return
+      recordEmittedSafeText(piece)
+      safeText += piece
+    }
+
     while (pendingContent.length > 0) {
-      if (!inXmlToolCall) {
-        const openIdx = pendingContent.indexOf(TOOL_CALL_OPEN_TAG)
-        if (openIdx !== -1) {
-          safeText += pendingContent.slice(0, openIdx)
-          pendingContent = pendingContent.slice(openIdx)
-          inXmlToolCall = true
+      if (openInlineTicks > 0 && activeXmlMode === "none") {
+        const blankMatch = /\r?\n[ \t]*\r?\n/.exec(pendingContent)
+        const searchEnd = blankMatch ? blankMatch.index : pendingContent.length
+        let pos = 0
+        let closedAt = -1
+        while (pos < searchEnd) {
+          if (pendingContent[pos] === "`") {
+            let run = 0
+            while (pos + run < pendingContent.length && pendingContent[pos + run] === "`") run += 1
+            if (run === openInlineTicks) {
+              closedAt = pos + run
+              break
+            }
+            pos += run
+            continue
+          }
+          pos += 1
+        }
+        if (closedAt !== -1) {
+          appendSafe(pendingContent.slice(0, closedAt))
+          pendingContent = pendingContent.slice(closedAt)
           continue
         }
-        if (forceFlushAll) {
-          safeText += pendingContent
-          pendingContent = ""
-          break
+        if (blankMatch || forceFlushAll) {
+          openInlineTicks = 0
+          continue
         }
-        const holdLen = findPartialOpenTagSuffixLength(pendingContent)
-        if (holdLen > 0) {
-          safeText += pendingContent.slice(0, pendingContent.length - holdLen)
-          pendingContent = pendingContent.slice(pendingContent.length - holdLen)
-        } else {
-          safeText += pendingContent
+        if (!pendingContent.includes("<")) {
+          appendSafe(pendingContent)
           pendingContent = ""
         }
         break
       }
 
-      const closeIdx = pendingContent.indexOf(TOOL_CALL_CLOSE_TAG)
-      if (closeIdx !== -1) {
-        const block = pendingContent.slice(0, closeIdx + TOOL_CALL_CLOSE_TAG.length)
-        pendingContent = pendingContent.slice(closeIdx + TOOL_CALL_CLOSE_TAG.length)
-        inXmlToolCall = false
-        const parsed = parsePsionicQwen4XmlToolCalls(
-          block,
-          toolParamTypes,
-          emittedCount + extractedCalls.length
+      if (activeXmlMode === "none") {
+        let scanIdx = 0
+        let foundToolStart = -1
+        let foundMode: "tool_call" | "bare_function" = "tool_call"
+        let incompleteBareHeaderAt = -1
+
+        while (scanIdx < pendingContent.length) {
+          const atStartOfLine =
+            (scanIdx === 0 && curLineBuffer.length === 0) ||
+            (scanIdx > 0 && pendingContent[scanIdx - 1] === "\n")
+
+          if (!isInsideProtectedContext() && !lineOpenFencePreview() && atStartOfLine) {
+            const fenceEnd = scanCommonMarkFenceSpanEnd(pendingContent, scanIdx)
+            if (fenceEnd !== null) {
+              if (fenceEnd === pendingContent.length && !forceFlushAll) {
+                break
+              }
+              scanIdx = fenceEnd
+              continue
+            }
+          }
+
+          if (isInsideProtectedContext() || lineOpenFencePreview()) {
+            const nlIdx = pendingContent.indexOf("\n", scanIdx)
+            const gtIdx = pendingContent.indexOf(">", scanIdx)
+            const stopCandidates = [nlIdx, gtIdx].filter((v) => v !== -1)
+            const stepEnd =
+              stopCandidates.length > 0 ? Math.min(...stopCandidates) + 1 : pendingContent.length
+            if (scanIdx > 0) {
+              appendSafe(pendingContent.slice(0, stepEnd))
+            } else {
+              appendSafe(pendingContent.slice(0, stepEnd))
+            }
+            pendingContent = pendingContent.slice(stepEnd)
+            scanIdx = 0
+            continue
+          }
+
+          const ch = pendingContent[scanIdx]!
+          if (ch === "`") {
+            const inlineEnd = scanInlineCodeSpanEnd(pendingContent, scanIdx)
+            if (inlineEnd !== null) {
+              scanIdx = inlineEnd
+              continue
+            }
+            if (!forceFlushAll && !/\r?\n[ \t]*\r?\n/.test(pendingContent.slice(scanIdx))) {
+              if (pendingContent.indexOf("<", scanIdx) !== -1) {
+                if (scanIdx > 0) {
+                  appendSafe(pendingContent.slice(0, scanIdx))
+                  pendingContent = pendingContent.slice(scanIdx)
+                }
+                scanIdx = pendingContent.length
+                break
+              }
+            }
+            let tickRun = 1
+            while (
+              scanIdx + tickRun < pendingContent.length &&
+              pendingContent[scanIdx + tickRun] === "`"
+            ) {
+              tickRun += 1
+            }
+            scanIdx += tickRun
+            continue
+          }
+
+          if (ch === "<") {
+            const commentEnd = scanHtmlCommentEnd(pendingContent, scanIdx)
+            if (commentEnd !== null) {
+              if (commentEnd === pendingContent.length && !forceFlushAll) break
+              scanIdx = commentEnd
+              continue
+            }
+            const exampleEnd = scanExampleBlockEnd(pendingContent, scanIdx)
+            if (exampleEnd !== null) {
+              if (exampleEnd === pendingContent.length && !forceFlushAll) break
+              scanIdx = exampleEnd
+              continue
+            }
+            const thinkOpen = THINK_OPEN_AT_START_RE.exec(
+              pendingContent.slice(scanIdx, Math.min(pendingContent.length, scanIdx + 24))
+            )
+            if (thinkOpen) {
+              const closeRe = /<\/(?:think|thinking)\s*>/gi
+              closeRe.lastIndex = scanIdx + thinkOpen[0].length
+              const closeM = closeRe.exec(pendingContent)
+              if (closeM) {
+                scanIdx = closeM.index + closeM[0].length
+                continue
+              }
+              if (!forceFlushAll) break
+              scanIdx = pendingContent.length
+              continue
+            }
+
+            if (pendingContent.startsWith(TOOL_CALL_OPEN_TAG, scanIdx)) {
+              foundToolStart = scanIdx
+              foundMode = "tool_call"
+              break
+            }
+            if (pendingContent.startsWith("<function", scanIdx)) {
+              const slice = pendingContent.slice(
+                scanIdx,
+                Math.min(pendingContent.length, scanIdx + 256)
+              )
+              const bareOpen = BARE_FUNCTION_OPEN_AT_START_RE.exec(slice)
+              if (bareOpen) {
+                const candidateName = (bareOpen[1] ?? bareOpen[2] ?? bareOpen[3] ?? "").trim()
+                if (VALID_TOOL_NAME_RE.test(candidateName)) {
+                  foundToolStart = scanIdx
+                  foundMode = "bare_function"
+                  break
+                }
+              } else if (
+                !forceFlushAll &&
+                !slice.includes(">") &&
+                !slice.includes("\n") &&
+                /^<function(?:\s*=\s*(?:"[^"]*|'[^']*|[A-Za-z0-9_.:-]*)?)?$/i.test(slice)
+              ) {
+                incompleteBareHeaderAt = scanIdx
+                break
+              }
+            }
+          }
+
+          scanIdx += 1
+        }
+
+        if (foundToolStart !== -1) {
+          if (foundToolStart > 0) {
+            appendSafe(pendingContent.slice(0, foundToolStart))
+            pendingContent = pendingContent.slice(foundToolStart)
+          }
+          activeXmlMode = foundMode
+          continue
+        }
+
+        if (incompleteBareHeaderAt !== -1) {
+          if (incompleteBareHeaderAt > 0) {
+            appendSafe(pendingContent.slice(0, incompleteBareHeaderAt))
+            pendingContent = pendingContent.slice(incompleteBareHeaderAt)
+          }
+          break
+        }
+
+        if (forceFlushAll) {
+          let finalOut = pendingContent
+          pendingContent = ""
+          if (!isInsideProtectedContext() && !lineOpenFencePreview()) {
+            const allowStandalone = isAtLineStartForOrphanThink()
+            if (TRAILING_ORPHAN_THINK_LINE_RE.test(finalOut)) {
+              finalOut = stripTrailingOrphanQwen4ThinkClose(finalOut)
+            } else if (allowStandalone && STANDALONE_ORPHAN_THINK_RE.test(finalOut)) {
+              finalOut = ""
+            }
+          }
+          appendSafe(finalOut)
+          break
+        }
+
+        if (isInsideProtectedContext() || lineOpenFencePreview()) {
+          appendSafe(pendingContent)
+          pendingContent = ""
+          break
+        }
+
+        const holdLen = findStreamingHoldbackSuffixLength(
+          pendingContent,
+          isAtLineStartForOrphanThink()
         )
-        if (parsed.mutated) {
-          extractedCalls.push(...parsed.toolCalls)
-          if (parsed.cleanedContent.length > 0) {
-            safeText += parsed.cleanedContent
+        if (holdLen > 0) {
+          const emitLen = pendingContent.length - holdLen
+          if (emitLen > 0) {
+            appendSafe(pendingContent.slice(0, emitLen))
+            pendingContent = pendingContent.slice(emitLen)
           }
         } else {
-          safeText += block
+          appendSafe(pendingContent)
+          pendingContent = ""
+        }
+        break
+      }
+
+      if (activeXmlMode === "tool_call") {
+        const closeIdx = findMatchingToolCallCloseIdx(pendingContent, TOOL_CALL_OPEN_TAG.length)
+        if (closeIdx !== -1) {
+          const blockEnd = closeIdx + TOOL_CALL_CLOSE_TAG.length
+          const block = pendingContent.slice(0, blockEnd)
+          pendingContent = pendingContent.slice(blockEnd)
+          activeXmlMode = "none"
+
+          if (shouldVetoForProseDominance(0, block.length)) {
+            appendSafe(block)
+            continue
+          }
+          const inner = block.slice(TOOL_CALL_OPEN_TAG.length, closeIdx)
+          const parsedCalls = parseToolCallWrapperInner(
+            inner,
+            emittedCount + extractedCalls.length,
+            toolParamTypes
+          )
+          if (parsedCalls !== null && parsedCalls.length > 0) {
+            extractedCalls.push(...parsedCalls)
+          } else {
+            appendSafe(block)
+          }
+          continue
+        }
+
+        if (forceFlushAll) {
+          const block = pendingContent
+          pendingContent = ""
+          activeXmlMode = "none"
+          if (!shouldVetoForProseDominance(0, block.length)) {
+            const parsed = parsePsionicQwen4XmlToolCalls(
+              block,
+              toolParamTypes,
+              emittedCount + extractedCalls.length
+            )
+            if (parsed.toolCalls.length > 0) {
+              extractedCalls.push(...parsed.toolCalls)
+              if (parsed.cleanedContent.length > 0) {
+                appendSafe(parsed.cleanedContent)
+              }
+              continue
+            }
+          }
+          appendSafe(stripTrailingOrphanQwen4ThinkClose(block))
+        }
+        break
+      }
+
+      const bareOpen = BARE_FUNCTION_OPEN_AT_START_RE.exec(
+        pendingContent.slice(0, Math.min(pendingContent.length, 256))
+      )
+      if (!bareOpen) {
+        activeXmlMode = "none"
+        continue
+      }
+      const matchedBare = matchBareFunctionAt(
+        pendingContent,
+        0,
+        `call_qwen4_${emittedCount + extractedCalls.length + 1}`,
+        toolParamTypes
+      )
+      if (matchedBare !== null) {
+        const block = pendingContent.slice(0, matchedBare.endIdx)
+        pendingContent = pendingContent.slice(matchedBare.endIdx)
+        activeXmlMode = "none"
+        if (shouldVetoForProseDominance(0, block.length)) {
+          appendSafe(block)
+        } else {
+          extractedCalls.push(matchedBare.call)
         }
         continue
       }
-
-      if (forceFlushAll) {
-        const parsed = parsePsionicQwen4XmlToolCalls(
-          pendingContent,
-          toolParamTypes,
-          emittedCount + extractedCalls.length
-        )
-        if (parsed.mutated) {
-          extractedCalls.push(...parsed.toolCalls)
-          if (parsed.cleanedContent.length > 0) {
-            safeText += parsed.cleanedContent
-          }
-        } else {
-          safeText += pendingContent
+      let scanAfterOpen = bareOpen[0].length
+      let definiteFailureEnd = -1
+      while (scanAfterOpen < pendingContent.length) {
+        const nextCloseFn = pendingContent.indexOf(FUNCTION_CLOSE_TAG, scanAfterOpen)
+        if (nextCloseFn === -1) break
+        PARAMETER_OPEN_RE.lastIndex = scanAfterOpen
+        const nextParam = PARAMETER_OPEN_RE.exec(pendingContent)
+        if (nextParam !== null && nextParam.index < nextCloseFn) {
+          const pClose = pendingContent.indexOf(
+            PARAMETER_CLOSE_TAG,
+            nextParam.index + nextParam[0].length
+          )
+          if (pClose === -1) break
+          scanAfterOpen = pClose + PARAMETER_CLOSE_TAG.length
+          continue
         }
+        definiteFailureEnd = nextCloseFn + FUNCTION_CLOSE_TAG.length
+        break
+      }
+      if (definiteFailureEnd !== -1) {
+        const invalidBlock = pendingContent.slice(0, definiteFailureEnd)
+        pendingContent = pendingContent.slice(definiteFailureEnd)
+        activeXmlMode = "none"
+        appendSafe(invalidBlock)
+        continue
+      }
+      if (forceFlushAll) {
+        const rest = pendingContent
         pendingContent = ""
-        inXmlToolCall = false
+        activeXmlMode = "none"
+        appendSafe(stripTrailingOrphanQwen4ThinkClose(rest))
       }
       break
     }
@@ -462,13 +1546,18 @@ export const createQwen4XmlToolCallStreamNormalizer = (
     sawNativeToolCalls: () => nativeToolCallsSeen,
     emittedXmlToolCallsCount: () => emittedCount,
     hasPendingContent: () => pendingContent.length > 0,
-    isInXmlToolCall: () => inXmlToolCall,
+    isInXmlToolCall: () => activeXmlMode !== "none",
+    observePassthrough: (text: string) => {
+      if (!nativeToolCallsSeen && text.length > 0) {
+        recordEmittedSafeText(text)
+      }
+    },
     markNativeToolCalls: () => {
       nativeToolCallsSeen = true
       if (pendingContent.length === 0) return ""
       const text = pendingContent
       pendingContent = ""
-      inXmlToolCall = false
+      activeXmlMode = "none"
       return text
     },
     push: (contentDelta: string, forceFlushAll = false) => {
@@ -478,9 +1567,11 @@ export const createQwen4XmlToolCallStreamNormalizer = (
       if (
         !forceFlushAll &&
         pendingContent.length === 0 &&
-        !inXmlToolCall &&
+        activeXmlMode === "none" &&
+        openInlineTicks === 0 &&
         !contentDelta.includes("<")
       ) {
+        recordEmittedSafeText(contentDelta)
         return { safeText: contentDelta, extractedCalls: [] }
       }
       if (contentDelta.length > 0) {
@@ -776,6 +1867,9 @@ export const wrapPsionicQwen4ResponseForToolCalls = (
       streamNormalizer.emittedXmlToolCallsCount() === 0 &&
       (!hasContentString || !contentChunk.includes("<"))
     ) {
+      if (hasContentString && contentChunk.length > 0) {
+        streamNormalizer.observePassthrough(contentChunk)
+      }
       return `${rawBlock}\n\n`
     }
 
