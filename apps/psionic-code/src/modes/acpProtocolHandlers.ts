@@ -6,6 +6,7 @@
  */
 import crypto from "node:crypto"
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
@@ -153,12 +154,24 @@ function extractSystemPromptParam(
   return fallback
 }
 
+function expandTildePath(rawPath: string): string {
+  const trimmed = rawPath.trim()
+  const home = os.homedir().trim()
+  if (home.length > 0) {
+    if (trimmed === "~") return path.resolve(home)
+    if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+      return path.join(path.resolve(home), trimmed.slice(2))
+    }
+  }
+  return trimmed
+}
+
 function validateDirectoryPath(
   rawPath: string,
   label = "Working directory"
 ): Effect.Effect<string, AcpError> {
   return Effect.suspend(() => {
-    const resolved = path.resolve(rawPath)
+    const resolved = path.resolve(expandTildePath(rawPath))
     let stat: fs.Stats
     try {
       stat = fs.statSync(resolved)

@@ -3,6 +3,7 @@
  * Layer 8 — Declarative `effect/cli` entrypoint for Psionic Code.
  * Adapted from `anomalyco/opencode` (`packages/cli/src/index.ts` @ `611984b651`, MIT).
  */
+import os from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
@@ -119,7 +120,15 @@ async function ensureNetworkGuards(): Promise<void> {
 async function prepareSessionContext(parsed: ParsedCliArgs, headless: boolean) {
   const { readPsionicEnvOverrides, setActiveCliSettingsContext } = await import("./runtime/settingsCascade.ts")
   const envOverrides = readPsionicEnvOverrides(process.env)
-  let effectiveCwd = parsed.cwd ?? process.cwd()
+  const expandCliHome = (p: string): string => {
+    const t = p.trim()
+    const home = os.homedir().trim()
+    if (home.length > 0 && (t === "~" || t.startsWith("~/") || t.startsWith("~\\"))) {
+      return t === "~" ? path.resolve(home) : path.join(path.resolve(home), t.slice(2))
+    }
+    return t
+  }
+  let effectiveCwd = parsed.cwd ? path.resolve(expandCliHome(parsed.cwd)) : process.cwd()
   if (parsed.worktree !== undefined) {
     const wt = (await import("./chat/worktreeIsolation.ts")).createIsolatedWorktree({ parentCwd: effectiveCwd, subagentId: typeof parsed.worktree === "string" ? parsed.worktree : "cli-session" })
     if (!wt.ok) { process.stderr.write(`${wt.error}\n`); return { ok: false as const, code: 2 } }

@@ -6,6 +6,8 @@
  * `src/chat/subagent.ts`, `src/chat/turnSnapshots.ts`, `src/runtime/taskRuntime.ts`,
  * `src/server/*`, or `@openagentsinc/agent/psionic-engine`.
  */
+import fs from "node:fs"
+import path from "node:path"
 import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
@@ -82,7 +84,7 @@ import {
 import { runDoctorChecks, type DoctorReport } from "../modes/doctorCli.ts"
 import { discoverOutputStyles, findOutputStyle, type OutputStyleDefinition } from "../outputStyles/loader.ts"
 import { loadSettingsCascade, type SettingsCascadeResult, type SettingsWarning } from "../runtime/settingsCascade.ts"
-import { discoverSkills, type DiscoveredSkillEntry } from "../skills/discovery.ts"
+import { discoverSkills, expandHomePrefix, type DiscoveredSkillEntry } from "../skills/discovery.ts"
 import { buildDefaultPolicyManifest, type PolicyManifest } from "../systemone/manifest.ts"
 import type { SessionAccentColor } from "../tools/configTool.ts"
 import { TaskDagStore } from "../tools/taskDagTools.ts"
@@ -197,6 +199,14 @@ export function handleClientSlashInput(
     readonly setCoordinatorMode: (v: boolean) => void
     readonly goalStore: GoalStore
     readonly todoStore?: TodoStore | undefined
+    readonly cwd?: string | undefined
+    readonly getAdditionalDirs?: (() => ReadonlyArray<string>) | undefined
+    readonly addDirectory?: ((dirPath: string) => {
+      readonly ok: boolean
+      readonly path?: string | undefined
+      readonly alreadyAdded?: boolean | undefined
+      readonly error?: string | undefined
+    }) | undefined
     readonly commands: ReadonlyArray<CommandDescriptor>
   }
 ): SlashActionResult {
@@ -451,6 +461,38 @@ export function handleClientSlashInput(
       prompt: `Pursue and verify the following thread goal until every requirement is proven complete, then call \`update_goal({ status: "complete" })\`:\n\n<goal_objective>\n${created.objective}\n</goal_objective>`
     }
   }
+  if (cmd === "add-dir") {
+    const baseCwd = state.cwd ?? process.cwd()
+    if (!arg) {
+      const dirs = state.getAdditionalDirs?.() ?? []
+      if (dirs.length === 0) {
+        return {
+          kind: "output",
+          text: `Primary workspace: ${baseCwd}\nAdditional directories: (none)\nUsage: /add-dir <directory-path>`
+        }
+      }
+      return {
+        kind: "output",
+        text: [
+          `Primary workspace: ${baseCwd}`,
+          `Additional directories (${dirs.length}):`,
+          ...dirs.map((d) => `  • ${d}`),
+          "Usage: /add-dir <directory-path>"
+        ].join("\n")
+      }
+    }
+    if (!state.addDirectory) {
+      return { kind: "output", text: "Adding secondary workspace directories is not available in this session." }
+    }
+    const res = state.addDirectory(arg)
+    if (!res.ok) {
+      return { kind: "output", text: res.error ?? `Failed to add directory '${arg}'.` }
+    }
+    if (res.alreadyAdded) {
+      return { kind: "output", text: `Directory already authorized: ${res.path}` }
+    }
+    return { kind: "output", text: `Authorized additional workspace directory: ${res.path}` }
+  }
   if (cmd === "bench" || cmd === "tbench") {
     return { kind: "tbench", rawCommand: raw }
   }
@@ -490,6 +532,7 @@ export function createUnconnectedSlashController(options: {
         setCoordinatorMode: (v) => { coordinator = v },
         goalStore,
         todoStore,
+        cwd: options.cwd,
         commands: BUILTIN_COMMANDS
       })
   }
@@ -878,6 +921,41 @@ export async function connectTuiClientSession(
         )
     })
 
+  const resolveAndAddDirectory = (
+    dirPath: string
+  ): {
+    readonly ok: boolean
+    readonly path?: string | undefined
+    readonly alreadyAdded?: boolean | undefined
+    readonly error?: string | undefined
+  } => {
+    const trimmed = dirPath.trim()
+    if (trimmed.length === 0) return { ok: false, error: "Directory path must not be empty." }
+    const resolved = path.resolve(cwd, expandHomePrefix(trimmed))
+    let canonical = resolved
+    try {
+      const stat = fs.statSync(resolved)
+      if (!stat.isDirectory()) return { ok: false, error: `Not a directory: ${resolved}` }
+      canonical = fs.realpathSync(resolved)
+    } catch {
+      return { ok: false, error: `Directory does not exist or is unreadable: ${resolved}` }
+    }
+    const alreadyAdded = additionalDirs.includes(canonical)
+    if (!alreadyAdded) additionalDirs.push(canonical)
+    const rawHost = getRawHost()
+    if (rawHost?.addDirectory) {
+      rawHost.addDirectory(canonical)
+    } else if (!alreadyAdded) {
+      uiEffectRunner.runFireAndForget(
+        "tui.addDirectory",
+        client
+          .executeCommand(serverSessionId, { command: `/add-dir ${canonical}` })
+          .pipe(Effect.ignore)
+      )
+    }
+    return { ok: true, path: canonical, alreadyAdded }
+  }
+
   const controller: TuiSessionController = {
     getSessionId: () => sessionId,
     getTranscriptSessionId: () => String(sessionId),
@@ -939,8 +1017,7 @@ export async function connectTuiClientSession(
     },
     getAdditionalDirs: () => getRawHost()?.getAdditionalDirs?.() ?? additionalDirs,
     addDirectory: (dirPath) => {
-      if (!additionalDirs.includes(dirPath)) additionalDirs.push(dirPath)
-      getRawHost()?.addDirectory?.(dirPath)
+      resolveAndAddDirectory(dirPath)
     },
     getReasoningEffort: () => reasoningEffort,
     setReasoningEffort: (eff) => {
@@ -1121,6 +1198,9 @@ export async function connectTuiClientSession(
         setCoordinatorMode: (v) => { coordinatorMode = v },
         goalStore,
         todoStore,
+        cwd,
+        getAdditionalDirs: () => controller.getAdditionalDirs(),
+        addDirectory: (dirPath) => resolveAndAddDirectory(dirPath),
         commands: BUILTIN_COMMANDS
       })
     },

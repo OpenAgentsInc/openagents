@@ -24,6 +24,7 @@ import type { TaskRuntime } from "../runtime/taskRuntime.ts"
 import {
   SKILL_LIST_TOOL_NAME,
   createSkillTool,
+  expandHomePrefix,
   expandSkillPrompt,
   isSkillTool,
   matchesSkillPaths,
@@ -235,7 +236,7 @@ export function dedupePermissionRules(
 export function canonicalizeDirForSession(cwd: string, rawDir: string): string | undefined {
   const trimmed = rawDir.trim()
   if (trimmed.length === 0) return undefined
-  const resolved = path.resolve(cwd, trimmed)
+  const resolved = path.resolve(cwd, expandHomePrefix(trimmed))
   try {
     return fs.realpathSync(resolved)
   } catch {
@@ -1230,7 +1231,7 @@ export function addSessionDirectory(
 } {
   const trimmed = dirPath.trim()
   if (trimmed.length === 0) return { ok: false, error: "Directory path must not be empty." }
-  const resolved = path.resolve(cwd, trimmed)
+  const resolved = path.resolve(cwd, expandHomePrefix(trimmed))
   let canonical = resolved
   try {
     const stat = fs.statSync(resolved)
@@ -1251,7 +1252,7 @@ export function removeSessionDirectory(
 ): boolean {
   const trimmed = dirPath.trim()
   if (trimmed.length === 0) return false
-  const resolved = path.resolve(cwd, trimmed)
+  const resolved = path.resolve(cwd, expandHomePrefix(trimmed))
   const canonical = canonicalizeDirForSession(cwd, trimmed)
   let removed = false
   for (let idx = additionalDirs.length - 1; idx >= 0; idx -= 1) {
