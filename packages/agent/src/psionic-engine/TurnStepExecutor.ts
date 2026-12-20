@@ -28,6 +28,10 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
+import {
+  classifyEngineInterruptSource,
+  type EngineInterruptSource
+} from "./HookRunnerService.ts"
 import { SessionEventBus, SessionEventBusNode } from "./SessionEventBus.ts"
 import {
   makeCancel,
@@ -88,6 +92,8 @@ export interface RunSerializedTurnStreamInput<TEvent, TError> {
         readonly exit: Exit.Exit<unknown, unknown>
         readonly interrupted: boolean
         readonly signalAborted: boolean
+        readonly interruptReason?: string | undefined
+        readonly interruptSource?: EngineInterruptSource | undefined
       }) => Effect.Effect<void>)
     | undefined
 }
@@ -153,7 +159,14 @@ export const makeTurnStepExecutor = Effect.fn("PsionicEngine.TurnStepExecutor.ma
             )
             activeRuns.push({ fiber, cancel })
             return yield* Fiber.join(fiber)
-          }).pipe(Effect.ensuring(Effect.sync(notifyProgress)))
+          }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                notifyProgress()
+                queueMicrotask(notifyProgress)
+              })
+            )
+          )
         )
       })
 
@@ -288,11 +301,27 @@ export const makeTurnStepExecutor = Effect.fn("PsionicEngine.TurnStepExecutor.ma
                 acquired.slot.cancel.trigger()
                 acquired.slot.abortController.abort("interrupted")
               }
+              const slotReason = acquired.slot.getInterruptionReason()
+              const rawReason =
+                slotReason ??
+                (input.signal?.aborted && input.signal.reason !== undefined
+                  ? String(input.signal.reason)
+                  : combinedSignal.aborted
+                    ? String(combinedSignal.reason ?? "aborted")
+                    : Exit.hasInterrupts(exit)
+                      ? "interrupted"
+                      : undefined)
               if (input.onTurnExit) {
                 yield* input.onTurnExit({
                   exit,
                   interrupted: wasInterrupted,
-                  signalAborted: Boolean(combinedSignal.aborted)
+                  signalAborted: Boolean(combinedSignal.aborted),
+                  ...(wasInterrupted && rawReason !== undefined
+                    ? {
+                        interruptReason: rawReason,
+                        interruptSource: classifyEngineInterruptSource(rawReason)
+                      }
+                    : {})
                 })
               }
               if (wasInterrupted) {

@@ -15,15 +15,31 @@ import * as Layer from "effect/Layer"
 import { PsionicHookBlockedError } from "./errors.ts"
 import { SessionEventBus, SessionEventBusNode } from "./SessionEventBus.ts"
 
-export type EngineHookPhase =
-  | "UserPromptSubmit"
-  | "PreToolUse"
-  | "PostToolUse"
-  | "PreCompact"
-  | "PostCompact"
-  | "Stop"
-  | "SubagentStart"
-  | "SubagentStop"
+export const ENGINE_HOOK_PHASES = [
+  "UserPromptSubmit",
+  "PreToolUse",
+  "PostToolUse",
+  "PreSkillShellCommand",
+  "Interrupt",
+  "PreCompact",
+  "PostCompact",
+  "Stop",
+  "SubagentStart",
+  "SubagentStop"
+] as const
+
+export type EngineHookPhase = (typeof ENGINE_HOOK_PHASES)[number]
+
+export type EngineInterruptSource = "escape" | "ctrl_c" | "abort" | "steer" | "interrupt"
+
+export function classifyEngineInterruptSource(rawReason: unknown): EngineInterruptSource {
+  const text = typeof rawReason === "string" ? rawReason.trim() : String(rawReason ?? "").trim()
+  if (/esc(?:ape)?/i.test(text)) return "escape"
+  if (/sigint|ctrl[-_\s]?c/i.test(text)) return "ctrl_c"
+  if (/steer/i.test(text)) return "steer"
+  if (/abort|cancel/i.test(text)) return "abort"
+  return "interrupt"
+}
 
 export interface UserPromptHookPayload {
   readonly sessionId: string
@@ -82,6 +98,37 @@ export interface StopHookResult {
   readonly continueWithPrompt?: string | undefined
 }
 
+export interface PreSkillShellCommandHookPayload {
+  readonly sessionId: string
+  readonly turnId?: string | undefined
+  readonly skillName: string
+  readonly skillPath: string
+  readonly skillSource?: string | undefined
+  readonly command: string
+  readonly cwd: string
+}
+
+export interface PreSkillShellCommandHookResult {
+  readonly decision?: "allow" | "deny" | "ask" | undefined
+  readonly reason?: string | undefined
+  readonly updatedCommand?: string | undefined
+  readonly additionalContext?: string | undefined
+}
+
+export interface InterruptHookPayload {
+  readonly sessionId: string
+  readonly turnId?: string | undefined
+  readonly turn?: number | undefined
+  readonly round?: number | undefined
+  readonly reason: string
+  readonly source: EngineInterruptSource
+  readonly cwd: string
+}
+
+export interface InterruptHookResult {
+  readonly additionalContext?: string | undefined
+}
+
 export interface EngineHookInterceptor {
   readonly id: string
   readonly onUserPromptSubmit?:
@@ -92,6 +139,12 @@ export interface EngineHookInterceptor {
     | undefined
   readonly onPostToolUse?:
     | ((payload: PostToolUseHookPayload) => Effect.Effect<PostToolUseHookResult>)
+    | undefined
+  readonly onPreSkillShellCommand?:
+    | ((payload: PreSkillShellCommandHookPayload) => Effect.Effect<PreSkillShellCommandHookResult>)
+    | undefined
+  readonly onInterrupt?:
+    | ((payload: InterruptHookPayload) => Effect.Effect<InterruptHookResult>)
     | undefined
   readonly onStop?:
     | ((payload: StopHookPayload) => Effect.Effect<StopHookResult>)
@@ -116,6 +169,19 @@ export interface HookRunnerServiceShape {
     payload: PostToolUseHookPayload
   ) => Effect.Effect<{
     readonly content: string
+    readonly contextNotes: ReadonlyArray<string>
+  }>
+  readonly runPreSkillShellCommand: (
+    payload: PreSkillShellCommandHookPayload
+  ) => Effect.Effect<{
+    readonly decision?: "allow" | "deny" | "ask" | undefined
+    readonly reason?: string | undefined
+    readonly command: string
+    readonly contextNotes: ReadonlyArray<string>
+  }>
+  readonly runInterrupt: (
+    payload: InterruptHookPayload
+  ) => Effect.Effect<{
     readonly contextNotes: ReadonlyArray<string>
   }>
   readonly runStop: (
@@ -230,6 +296,81 @@ export const makeHookRunnerService = Effect.fn("PsionicEngine.HookRunnerService.
       return { content, contextNotes }
     })
 
+    const runPreSkillShellCommand = Effect.fn(
+      "PsionicEngine.HookRunnerService.runPreSkillShellCommand"
+    )(function* (payload: PreSkillShellCommandHookPayload) {
+      let command = payload.command
+      let decision: "allow" | "deny" | "ask" | undefined
+      let reason: string | undefined
+      const contextNotes: Array<string> = []
+
+      for (const hook of [...interceptors]) {
+        if (!hook.onPreSkillShellCommand) continue
+        const res = yield* hook.onPreSkillShellCommand({ ...payload, command })
+        if (res.updatedCommand !== undefined && res.updatedCommand.trim().length > 0) {
+          command = res.updatedCommand
+        }
+        if (res.additionalContext && res.additionalContext.trim().length > 0) {
+          contextNotes.push(res.additionalContext.trim())
+        }
+        if (res.decision === "deny") {
+          decision = "deny"
+          reason = res.reason ?? `Denied by PreSkillShellCommand hook '${hook.id}'`
+          break
+        }
+        if (res.decision === "ask" && decision !== "deny") {
+          decision = "ask"
+          reason = res.reason
+        } else if (res.decision === "allow" && decision === undefined) {
+          decision = "allow"
+          reason = res.reason
+        }
+      }
+
+      yield* bus.publish({
+        sessionId: payload.sessionId,
+        kind: "turn.event",
+        ...(payload.turnId !== undefined ? { turnId: payload.turnId } : {}),
+        payload: {
+          hookPhase: "PreSkillShellCommand",
+          skillName: payload.skillName,
+          decision: decision ?? "allow"
+        }
+      })
+
+      return {
+        ...(decision !== undefined ? { decision } : {}),
+        ...(reason !== undefined ? { reason } : {}),
+        command,
+        contextNotes
+      }
+    })
+
+    const runInterrupt = Effect.fn("PsionicEngine.HookRunnerService.runInterrupt")(function* (
+      payload: InterruptHookPayload
+    ) {
+      const contextNotes: Array<string> = []
+      for (const hook of [...interceptors]) {
+        if (!hook.onInterrupt) continue
+        const res = yield* hook.onInterrupt(payload)
+        if (res.additionalContext && res.additionalContext.trim().length > 0) {
+          contextNotes.push(res.additionalContext.trim())
+        }
+      }
+      yield* bus.publish({
+        sessionId: payload.sessionId,
+        kind: "turn.event",
+        ...(payload.turnId !== undefined ? { turnId: payload.turnId } : {}),
+        payload: {
+          hookPhase: "Interrupt",
+          source: payload.source,
+          reason: payload.reason,
+          notesCount: contextNotes.length
+        }
+      })
+      return { contextNotes }
+    })
+
     const runStop = Effect.fn("PsionicEngine.HookRunnerService.runStop")(function* (
       payload: StopHookPayload
     ) {
@@ -249,6 +390,8 @@ export const makeHookRunnerService = Effect.fn("PsionicEngine.HookRunnerService.
       runUserPromptSubmit,
       runPreToolUse,
       runPostToolUse,
+      runPreSkillShellCommand,
+      runInterrupt,
       runStop
     })
   }

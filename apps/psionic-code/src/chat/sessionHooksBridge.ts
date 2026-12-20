@@ -3,6 +3,15 @@
  * Nemotron safety / worktree confinement arbitration for `ChatSession`.
  */
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
+import {
+  evaluateProvenanceTaintGate,
+  type ProvenanceEscalationSink,
+  type ToolPipelineShape
+} from "@openagentsinc/agent/psionic-engine/ToolPipeline.ts"
+import type {
+  ProvenanceTaggedMessageLike,
+  TurnProvenanceWindow
+} from "@openagentsinc/agent/psionic-engine/TurnContextBuilder.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 import { checkShellDeletionRecoverability } from "@openagentsinc/agent/tools/workspace/gitRecovery.ts"
 import * as Effect from "effect/Effect"
@@ -15,6 +24,7 @@ import {
   type HookDefinition,
   type HookDispatchResult,
   type HookEventPayload,
+  type HookInterruptSource,
   type HookReloadResult,
   type HookRunner
 } from "../hooks/index.ts"
@@ -146,6 +156,17 @@ export interface AuthorizeToolTargetDeps {
   readonly systemPrompt?: string | undefined
   readonly forceTtsrApprovalKeys?: ReadonlySet<string> | undefined
   readonly onTtsrTrigger?: ((event: PersistedTtsrTriggerEvent) => void) | undefined
+  readonly toolPipeline?: ToolPipelineShape | undefined
+  readonly provenanceMessages?: ReadonlyArray<ProvenanceTaggedMessageLike> | undefined
+  readonly provenanceWindow?: TurnProvenanceWindow | undefined
+  readonly verifySubagentOriginAgainstUserPrompt?:
+    | ((info: {
+        readonly sink: ProvenanceEscalationSink
+        readonly toolName: string
+        readonly rawArgs: string
+        readonly immutableUserPrompt: string
+      }) => boolean)
+    | undefined
   readonly evaluateToolPermission: (
     toolName: string,
     opts: {
@@ -162,6 +183,15 @@ export interface AuthorizeToolTargetDeps {
     }
   ) => boolean
   readonly addSessionAllowRule: (toolName: string, pattern?: string) => void
+}
+
+const ACTIVE_SESSION_HOOKS_BRIDGES = new Map<string, SessionHooksBridge>()
+
+export function getActiveSessionHooksBridge(
+  sessionId: string | undefined
+): SessionHooksBridge | undefined {
+  if (!sessionId) return undefined
+  return ACTIVE_SESSION_HOOKS_BRIDGES.get(sessionId)
 }
 
 export class SessionHooksBridge {
@@ -194,6 +224,10 @@ export class SessionHooksBridge {
     this.getStats = deps.getStats
     this.forkBackgroundEffect = deps.forkBackgroundEffect
     this.flushBackgroundEffects = deps.flushBackgroundEffects
+    const initialSessionId = deps.getSessionId()
+    if (initialSessionId) {
+      ACTIVE_SESSION_HOOKS_BRIDGES.set(initialSessionId, this)
+    }
   }
 
   buildBaseFields(turnId?: TurnId) {
@@ -294,6 +328,10 @@ export class SessionHooksBridge {
       readonly signal?: AbortSignal | undefined
     } = {}
   ): Effect.Effect<HookDispatchResult> {
+    const sid = this.getSessionId()
+    if (sid && ACTIVE_SESSION_HOOKS_BRIDGES.get(sid) === this) {
+      ACTIVE_SESSION_HOOKS_BRIDGES.delete(sid)
+    }
     const stats = this.getStats()
     return this.dispatch(
       {
@@ -309,6 +347,10 @@ export class SessionHooksBridge {
   }
 
   scheduleSessionDispose(): void {
+    const sid = this.getSessionId()
+    if (sid && ACTIVE_SESSION_HOOKS_BRIDGES.get(sid) === this) {
+      ACTIVE_SESSION_HOOKS_BRIDGES.delete(sid)
+    }
     const stats = this.getStats()
     this.scheduleBackground({
       ...this.buildBaseFields(),
@@ -688,6 +730,69 @@ export class SessionHooksBridge {
       durationMs
     })
   }
+
+  emitPreSkillShellCommand(
+    input: {
+      readonly turnId?: TurnId | undefined
+      readonly skillName: string
+      readonly skillPath: string
+      readonly skillSource?: string | undefined
+      readonly command: string
+    },
+    overrides: HookDispatchOverrides = {}
+  ): Effect.Effect<HookDispatchResult> {
+    return this.dispatch(
+      {
+        ...this.buildBaseFields(input.turnId),
+        event: "PreSkillShellCommand",
+        skillName: input.skillName,
+        skillPath: input.skillPath,
+        ...(input.skillSource !== undefined ? { skillSource: input.skillSource } : {}),
+        command: input.command
+      },
+      overrides
+    )
+  }
+
+  emitInterrupt(
+    input: {
+      readonly turnId?: TurnId | undefined
+      readonly turn?: number | undefined
+      readonly round?: number | undefined
+      readonly reason: string
+      readonly source: HookInterruptSource
+    },
+    overrides: HookDispatchOverrides = {}
+  ): Effect.Effect<HookDispatchResult> {
+    return this.dispatch(
+      {
+        ...this.buildBaseFields(input.turnId),
+        event: "Interrupt",
+        ...(input.turn !== undefined ? { turn: input.turn } : {}),
+        ...(input.round !== undefined ? { round: input.round } : {}),
+        reason: input.reason,
+        source: input.source
+      },
+      overrides
+    )
+  }
+
+  scheduleInterrupt(input: {
+    readonly turnId?: TurnId | undefined
+    readonly turn?: number | undefined
+    readonly round?: number | undefined
+    readonly reason: string
+    readonly source: HookInterruptSource
+  }): void {
+    this.scheduleBackground({
+      ...this.buildBaseFields(input.turnId),
+      event: "Interrupt",
+      ...(input.turn !== undefined ? { turn: input.turn } : {}),
+      ...(input.round !== undefined ? { round: input.round } : {}),
+      reason: input.reason,
+      source: input.source
+    })
+  }
 }
 
 export function authorizeToolTarget(
@@ -824,7 +929,27 @@ export function authorizeToolTarget(
       rawArgs: currentRawArgs,
       parsedInput: currentInput
     })
-    const permDecision: PermissionDecision =
+    const taintGateFn = deps.toolPipeline?.evaluateProvenanceTaintGate ?? evaluateProvenanceTaintGate
+    const taintVerdict =
+      deps.provenanceMessages !== undefined || deps.provenanceWindow !== undefined
+        ? taintGateFn({
+            toolName: target.effectiveName,
+            rawArgs: currentRawArgs,
+            cwd: deps.cwd,
+            permissionMode: deps.permissionMode,
+            ...(deps.provenanceMessages !== undefined ? { messages: deps.provenanceMessages } : {}),
+            ...(deps.provenanceWindow !== undefined
+              ? { provenanceWindow: deps.provenanceWindow }
+              : {}),
+            ...(deps.verifySubagentOriginAgainstUserPrompt !== undefined
+              ? {
+                  verifySubagentOriginAgainstUserPrompt:
+                    deps.verifySubagentOriginAgainstUserPrompt
+                }
+              : {})
+          })
+        : ({ escalated: false, behavior: "allow", tainted: false } as const)
+    const ttsrEscalatedPermDecision: PermissionDecision =
       rawPermDecision.behavior === "allow" &&
       deps.onApprovalRequest !== undefined &&
       (deps.forceTtsrApprovalKeys?.has(`${target.effectiveName}:${currentRawArgs}`) ||
@@ -837,6 +962,15 @@ export function authorizeToolTarget(
             }
           }
         : rawPermDecision
+    const permDecision: PermissionDecision =
+      taintVerdict.escalated && ttsrEscalatedPermDecision.behavior !== "deny"
+        ? {
+            behavior: taintVerdict.behavior,
+            reason: PermissionDecisionReason.cases.SafetyCheck.make({
+              check: taintVerdict.reason
+            })
+          }
+        : ttsrEscalatedPermDecision
 
     const isMutatingCall = isMutatingToolName(target.effectiveName, inputReadOnly)
 
@@ -1078,7 +1212,8 @@ export function authorizeToolTarget(
         decision.kind === "allow-session" &&
         !appliedExplicitAllowRule &&
         worktreeCheck.safe &&
-        !isExplicitAskRule
+        !isExplicitAskRule &&
+        !taintVerdict.escalated
       ) {
         deps.addSessionAllowRule(target.effectiveName)
       } else if (decision.kind === "deny") {

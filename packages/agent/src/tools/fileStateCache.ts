@@ -11,11 +11,14 @@ import path from "node:path"
 
 export const DEFAULT_FILE_STATE_MAX_ENTRIES = 100
 export const DEFAULT_FILE_STATE_MAX_BYTES = 25 * 1024 * 1024 // 25 MiB
+export const MAX_FILE_STATE_TEXT_SNAPSHOT_BYTES = 512 * 1024
 
 export type FileStateLastOp = "read" | "write" | "edit"
 
 export interface FileStateEntry {
   readonly path: string
+  readonly dev?: number | undefined
+  readonly ino?: number | undefined
   readonly mtimeMs: number
   readonly size: number
   readonly offset: number | undefined
@@ -35,6 +38,8 @@ export interface FileStateCacheOptions {
 
 export interface RecordReadInput {
   readonly path: string
+  readonly dev?: number | undefined
+  readonly ino?: number | undefined
   readonly mtimeMs: number
   readonly size: number
   readonly offset: number | undefined
@@ -48,6 +53,8 @@ export interface RecordReadInput {
 
 export interface RecordWriteInput {
   readonly path: string
+  readonly dev?: number | undefined
+  readonly ino?: number | undefined
   readonly mtimeMs: number
   readonly size: number
   readonly contentHash: string
@@ -106,6 +113,7 @@ export class FileStateCache {
   readonly maxEntries: number
   readonly maxBytes: number
   private readonly entries = new Map<string, FileStateEntry>()
+  private readonly textSnapshots = new Map<string, string>()
   private _totalBytes = 0
 
   constructor(options: FileStateCacheOptions = {}) {
@@ -188,6 +196,8 @@ export class FileStateCache {
   recordRead(input: RecordReadInput): FileStateEntry {
     return this.set({
       path: input.path,
+      ...(input.dev !== undefined && input.dev > 0 ? { dev: input.dev } : {}),
+      ...(input.ino !== undefined && input.ino > 0 ? { ino: input.ino } : {}),
       mtimeMs: input.mtimeMs,
       size: input.size,
       offset: input.offset,
@@ -204,6 +214,8 @@ export class FileStateCache {
   recordWrite(input: RecordWriteInput): FileStateEntry {
     return this.set({
       path: input.path,
+      ...(input.dev !== undefined && input.dev > 0 ? { dev: input.dev } : {}),
+      ...(input.ino !== undefined && input.ino > 0 ? { ino: input.ino } : {}),
       mtimeMs: input.mtimeMs,
       size: input.size,
       offset: undefined,
@@ -217,9 +229,38 @@ export class FileStateCache {
     })
   }
 
+  recordTextSnapshot(filePath: string, content: Buffer | string): void {
+    const key = normalizeFileStatePath(filePath)
+    if (Buffer.isBuffer(content)) {
+      if (content.byteLength > MAX_FILE_STATE_TEXT_SNAPSHOT_BYTES) return
+      const probeLen = Math.min(content.byteLength, 4096)
+      for (let i = 0; i < probeLen; i += 1) {
+        if (content[i] === 0) return
+      }
+      const decoded = content.toString("utf8")
+      const clean = decoded.charCodeAt(0) === 0xfeff ? decoded.slice(1) : decoded
+      this.textSnapshots.delete(key)
+      this.textSnapshots.set(key, clean)
+    } else {
+      if (Buffer.byteLength(content, "utf8") > MAX_FILE_STATE_TEXT_SNAPSHOT_BYTES) return
+      const clean = content.charCodeAt(0) === 0xfeff ? content.slice(1) : content
+      this.textSnapshots.delete(key)
+      this.textSnapshots.set(key, clean)
+    }
+    while (this.textSnapshots.size > this.maxEntries) {
+      const oldest = this.textSnapshots.keys().next().value
+      if (oldest === undefined) break
+      this.textSnapshots.delete(oldest)
+    }
+  }
+
+  getTextSnapshot(filePath: string): string | undefined {
+    return this.textSnapshots.get(normalizeFileStatePath(filePath))
+  }
+
   /**
    * Check whether a target file has been read in this session and still matches its
-   * cached `mtimeMs`, `size`, and SHA-256 `contentHash` on disk.
+   * cached `(dev, ino, mtimeMs, size)` and SHA-256 `contentHash` on disk.
    */
   checkFreshness(
     filePath: string,
@@ -237,6 +278,20 @@ export class FileStateCache {
         status: "stale",
         entry: cached,
         reason: `size changed (${cached.size} -> ${stat.size} bytes)`
+      }
+    }
+    if (cached.dev !== undefined && cached.dev > 0 && stat.dev > 0 && stat.dev !== cached.dev) {
+      return {
+        status: "stale",
+        entry: cached,
+        reason: `device changed (${cached.dev} -> ${stat.dev})`
+      }
+    }
+    if (cached.ino !== undefined && cached.ino > 0 && stat.ino > 0 && stat.ino !== cached.ino) {
+      return {
+        status: "stale",
+        entry: cached,
+        reason: `inode changed (${cached.ino} -> ${stat.ino})`
       }
     }
     if (stat.mtimeMs !== cached.mtimeMs) {
@@ -260,7 +315,7 @@ export class FileStateCache {
 
   /**
    * Return `true` when `filePath` exists in the cache from a prior `read` with identical
-   * `(offset, limit)` and unmodified disk `mtimeMs`, `size`, and `contentHash`.
+   * `(offset, limit)` and unmodified disk `(dev, ino, mtimeMs, size)` and `contentHash`.
    */
   isUnchangedRead(
     filePath: string,
@@ -274,6 +329,12 @@ export class FileStateCache {
     if (cached.lastOp !== "read") return false
     if (cached.offset !== offset || cached.limit !== limit) return false
     if (cached.size !== diskStat.size) return false
+    if (cached.dev !== undefined && cached.dev > 0 && diskStat.dev > 0 && cached.dev !== diskStat.dev) {
+      return false
+    }
+    if (cached.ino !== undefined && cached.ino > 0 && diskStat.ino > 0 && cached.ino !== diskStat.ino) {
+      return false
+    }
     if (cached.mtimeMs !== diskStat.mtimeMs) return false
     return cached.contentHash === contentHash
   }
@@ -289,6 +350,12 @@ export class FileStateCache {
     try {
       const stat = fs.statSync(key)
       if (stat.size !== cached.size || stat.mtimeMs !== cached.mtimeMs) {
+        return true
+      }
+      if (cached.dev !== undefined && cached.dev > 0 && stat.dev > 0 && stat.dev !== cached.dev) {
+        return true
+      }
+      if (cached.ino !== undefined && cached.ino > 0 && stat.ino > 0 && stat.ino !== cached.ino) {
         return true
       }
       const currentHash = computeFileContentHash(fs.readFileSync(key))
@@ -319,6 +386,8 @@ export class FileStateCache {
       this.set({
         ...existing,
         path: key,
+        ...(stat.dev > 0 ? { dev: stat.dev } : { dev: undefined }),
+        ...(stat.ino > 0 ? { ino: stat.ino } : { ino: undefined }),
         mtimeMs: stat.mtimeMs,
         size: stat.size,
         contentHash: hash,
@@ -326,6 +395,7 @@ export class FileStateCache {
         readAtMs: Date.now(),
         ...(contentMatches ? {} : { offset: undefined, limit: undefined, isPartialView: false, lastOp: "write" })
       })
+      this.recordTextSnapshot(key, buf)
     } catch {
       this.delete(key)
     }
@@ -333,6 +403,7 @@ export class FileStateCache {
 
   delete(filePath: string): boolean {
     const key = normalizeFileStatePath(filePath)
+    this.textSnapshots.delete(key)
     const existing = this.entries.get(key)
     if (!existing) return false
     this._totalBytes = Math.max(0, this._totalBytes - existing.byteLength)
@@ -342,6 +413,7 @@ export class FileStateCache {
 
   clear(): void {
     this.entries.clear()
+    this.textSnapshots.clear()
     this._totalBytes = 0
   }
 
@@ -358,6 +430,9 @@ export class FileStateCache {
       copy.entries.set(key, { ...entry })
       copy._totalBytes += entry.byteLength
     }
+    for (const [key, snap] of this.textSnapshots) {
+      copy.textSnapshots.set(key, snap)
+    }
     return copy
   }
 
@@ -366,10 +441,14 @@ export class FileStateCache {
    */
   restoreFrom(snapshot: FileStateCache): void {
     this.entries.clear()
+    this.textSnapshots.clear()
     this._totalBytes = 0
     for (const [key, entry] of snapshot.entries) {
       this.entries.set(key, { ...entry })
       this._totalBytes += entry.byteLength
+    }
+    for (const [key, snap] of snapshot.textSnapshots) {
+      this.textSnapshots.set(key, snap)
     }
     this.evictIfNeeded()
   }
@@ -391,6 +470,7 @@ export class FileStateCache {
       if (oldestKey === undefined) break
       const oldest = this.entries.get(oldestKey)
       this.entries.delete(oldestKey)
+      this.textSnapshots.delete(oldestKey)
       if (oldest) {
         this._totalBytes = Math.max(0, this._totalBytes - oldest.byteLength)
       }

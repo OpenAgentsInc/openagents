@@ -264,8 +264,8 @@ export const REWIND_USAGE = [
   "  /undo                    Alias for /rewind (also supports git checkpoint IDs)"
 ].join("\n")
 
-function sanitizeSessionSegment(sessionId: string): string {
-  const cleaned = sessionId.trim().replace(/[^a-zA-Z0-9._-]+/g, "-")
+function sanitizeSessionSegment(sessionId: string | undefined): string {
+  const cleaned = (sessionId ?? "").trim().replace(/[^a-zA-Z0-9._-]+/g, "-")
   return cleaned.length > 0 ? cleaned : "psionic-session"
 }
 
@@ -644,6 +644,111 @@ export class TurnSnapshotStore<TMessage = EngineChatMessage> {
     this.pruneBlobStoreIfNeeded()
     this.persistManifest()
     return true
+  }
+
+  /**
+   * Immediately captures and persists a reversible content-addressed `0o600` pre-overwrite
+   * blob snapshot BEFORE `write` / `edit` / `patch` / `notebook_edit` mutates an existing file
+   * (including uncommitted or untracked dirty files in or outside Git repositories).
+   *
+   * Idempotent within a turn: if `filePath` was already snapshotted earlier in `turn`,
+   * preserves and returns the earliest pre-tool snapshot.
+   */
+  capturePreOverwriteSnapshot(
+    turn: number,
+    filePath: string,
+    preloaded?: {
+      readonly stat?: fs.Stats | undefined
+      readonly buffer?: Buffer | undefined
+    }
+  ): FilePreEditSnapshot | undefined {
+    const canonicalPath = normalizeFileStatePath(filePath)
+    let snap = this.findInternalTurn(turn)
+    if (snap?.files.has(canonicalPath)) {
+      return snap.files.get(canonicalPath)
+    }
+    if (!fs.existsSync(canonicalPath)) {
+      return undefined
+    }
+    try {
+      const stat = preloaded?.stat ?? fs.statSync(canonicalPath)
+      if (!stat.isFile() || stat.size > this.maxBlobBytes) {
+        return undefined
+      }
+      const buffer = preloaded?.buffer ?? fs.readFileSync(canonicalPath)
+      const contentHash = computeFileContentHash(buffer)
+      const capturedAt = new Date().toISOString()
+      if (!snap) {
+        this.beginTurn({
+          turn,
+          historyLengthBefore: 0,
+          turnsBefore: Math.max(0, turn - 1),
+          transcriptHeadUuid: null,
+          promptPreview: ""
+        })
+        snap = this.findInternalTurn(turn)
+      }
+      if (!snap) return undefined
+      const committed = this.commitPreEditSnapshot(turn, {
+        filePath: canonicalPath,
+        existed: true,
+        contentHash,
+        mode: stat.mode & 0o777,
+        size: stat.size,
+        capturedAt,
+        buffer
+      })
+      return committed ? snap.files.get(canonicalPath) : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * Atomically restores exact pre-tool bytes for a single snapshotted file on `turn`
+   * (used for mid-turn failure recovery as well as `/rewind`).
+   */
+  restorePreOverwriteSnapshot(
+    turn: number,
+    filePath: string,
+    fileStateCache?: FileStateCache
+  ): boolean {
+    const canonicalPath = normalizeFileStatePath(filePath)
+    const snap = this.findInternalTurn(turn)
+    const fileSnap = snap?.files.get(canonicalPath)
+    if (!fileSnap) return false
+    if (!fileSnap.existed) {
+      try {
+        if (fs.existsSync(canonicalPath)) {
+          fs.rmSync(canonicalPath, { force: true })
+        }
+        fileStateCache?.delete(canonicalPath)
+        return true
+      } catch {
+        return false
+      }
+    }
+    if (!fileSnap.contentHash) return false
+    const blobPath = this.resolveBlobPath(fileSnap.contentHash)
+    if (!fs.existsSync(blobPath)) return false
+    try {
+      const content = fs.readFileSync(blobPath)
+      fs.mkdirSync(path.dirname(canonicalPath), { recursive: true })
+      const tmpPath = `${canonicalPath}.${process.pid}.${randomBytes(4).toString("hex")}.restore.tmp`
+      fs.writeFileSync(tmpPath, content)
+      if (fileSnap.mode !== undefined) {
+        try {
+          fs.chmodSync(tmpPath, fileSnap.mode)
+        } catch {
+          // Best-effort mode restore
+        }
+      }
+      fs.renameSync(tmpPath, canonicalPath)
+      fileStateCache?.syncRestoredFile(canonicalPath)
+      return true
+    } catch {
+      return false
+    }
   }
 
   rewind(options: {

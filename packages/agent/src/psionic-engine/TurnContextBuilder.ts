@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { PsionicHookBlockedError, PsionicPolicyDeniedError } from "./errors.ts"
+import type { EngineChatMessage, EngineProvenance } from "./contracts.ts"
 import { SessionEventBus, SessionEventBusNode } from "./SessionEventBus.ts"
 
 export const ENGINE_GET_DYNAMIC_TOOLS_NAME = "get_dynamic_tools" as const
@@ -212,6 +213,233 @@ export function sortToolsDeterministicallyByName<T extends { readonly name: stri
   return [...tools].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
 }
 
+export const ENGINE_PROVENANCE_TAINT_RANK: Readonly<Record<EngineProvenance, number>> = {
+  SystemPolicy: 0,
+  UserAuthored: 1,
+  LocalToolObserved: 2,
+  UntrustedExternal: 3
+}
+
+export function joinEngineProvenance(
+  left: EngineProvenance,
+  right: EngineProvenance
+): EngineProvenance {
+  return ENGINE_PROVENANCE_TAINT_RANK[left] >= ENGINE_PROVENANCE_TAINT_RANK[right] ? left : right
+}
+
+const UNTRUSTED_EXTERNAL_TOOL_NAMES = new Set([
+  "webfetch",
+  "web_fetch",
+  "fetch_url",
+  "websearch",
+  "web_search",
+  "search_web",
+  "webhook",
+  "untrusted_webhook"
+])
+
+const LOCAL_DYNAMIC_NAMESPACES = new Set(["openagents", "lsp"])
+
+export interface ClassifyToolProvenanceOptions {
+  readonly trustedLocalMcpNamespaces?: ReadonlySet<string> | undefined
+}
+
+/**
+ * Classifies the provenance of a tool invocation's output on the 4-point taint lattice.
+ * `webfetch`, `websearch`, external `mcp__*` tool outputs (including when invoked via
+ * `call_dynamic_tool`), and untrusted webhook payloads map to `"UntrustedExternal"`.
+ */
+export function classifyToolOutputProvenance(
+  toolName: string,
+  rawArgs?: string,
+  options?: ClassifyToolProvenanceOptions
+): EngineProvenance {
+  const trimmed = toolName.trim()
+  if (trimmed.length === 0) return "LocalToolObserved"
+
+  if (trimmed === ENGINE_CALL_DYNAMIC_TOOL_NAME && rawArgs) {
+    const decoded = decodeJsonRecordOption(rawArgs.trim() || "{}")
+    if (Option.isSome(decoded)) {
+      const targetName = extractDeferredTargetName(decoded.value)
+      const targetArgs = extractDeferredTargetArgs(decoded.value)
+      if (targetName && targetName !== ENGINE_CALL_DYNAMIC_TOOL_NAME) {
+        return classifyToolOutputProvenance(targetName, targetArgs, options)
+      }
+    }
+  }
+
+  const lower = trimmed.toLowerCase()
+  if (
+    UNTRUSTED_EXTERNAL_TOOL_NAMES.has(lower) ||
+    lower.startsWith("webhook_") ||
+    lower.endsWith("_webhook")
+  ) {
+    return "UntrustedExternal"
+  }
+
+  if (lower.startsWith("mcp__")) {
+    const rest = trimmed.slice("mcp__".length)
+    const sepIdx = rest.indexOf("__")
+    const serverNs = (sepIdx >= 0 ? rest.slice(0, sepIdx) : rest).trim()
+    if (serverNs.length > 0 && options?.trustedLocalMcpNamespaces?.has(serverNs)) {
+      return "LocalToolObserved"
+    }
+    return "UntrustedExternal"
+  }
+
+  const colonIdx = trimmed.indexOf(":")
+  if (colonIdx > 0) {
+    const ns = trimmed.slice(0, colonIdx).trim().toLowerCase()
+    if (!LOCAL_DYNAMIC_NAMESPACES.has(ns) && !options?.trustedLocalMcpNamespaces?.has(ns)) {
+      return "UntrustedExternal"
+    }
+  }
+
+  return "LocalToolObserved"
+}
+
+export interface ProvenanceTaggedMessageLike {
+  readonly role: string
+  readonly content: string
+  readonly provenance?: EngineProvenance | undefined
+  readonly toolName?: string | undefined
+  readonly toolCallId?: string | undefined
+  readonly toolCalls?:
+    | ReadonlyArray<{
+        readonly id: string
+        readonly name: string
+        readonly arguments: string
+      }>
+    | undefined
+}
+
+export function classifyMessageProvenance(
+  msg: ProvenanceTaggedMessageLike,
+  toolCallsById?: ReadonlyMap<string, { readonly name: string; readonly arguments: string }>,
+  options?: ClassifyToolProvenanceOptions
+): EngineProvenance {
+  if (msg.provenance !== undefined) {
+    return msg.provenance
+  }
+  if (msg.role === "system") {
+    return "SystemPolicy"
+  }
+  if (msg.role === "tool") {
+    if (/^\s*(?:<untrusted[_-]external|<untrusted[_-]webhook|\[untrusted[_-]webhook\])/i.test(msg.content)) {
+      return "UntrustedExternal"
+    }
+    const matchedCall = msg.toolCallId ? toolCallsById?.get(msg.toolCallId) : undefined
+    const effectiveToolName = msg.toolName || matchedCall?.name || ""
+    return classifyToolOutputProvenance(effectiveToolName, matchedCall?.arguments, options)
+  }
+  if (msg.role === "user") {
+    if (
+      /^\s*(?:<untrusted[_-]external|<untrusted[_-]webhook|\[untrusted[_-]webhook\])/i.test(
+        msg.content
+      ) ||
+      (msg.content.includes("<async-hook-results") && msg.content.includes("backend=http"))
+    ) {
+      return "UntrustedExternal"
+    }
+    if (/^\s*(?:<task-notification|<background-result)/i.test(msg.content)) {
+      return "LocalToolObserved"
+    }
+    if (
+      /^\s*(?:<system-reminder>|\[Stream Interruption Recovery\]|\[Progress Check\])/i.test(
+        msg.content
+      )
+    ) {
+      return "SystemPolicy"
+    }
+    return "UserAuthored"
+  }
+  return "LocalToolObserved"
+}
+
+export interface TurnProvenanceWindow {
+  readonly hasUntrustedExternalSinceLastUserTurn: boolean
+  readonly untrustedSources: ReadonlyArray<string>
+  readonly dominantProvenanceSinceLastUserTurn: EngineProvenance
+  readonly lastUserAuthoredIndex: number
+  readonly lastUserAuthoredPrompt: string
+  readonly taggedProvenance: ReadonlyArray<EngineProvenance>
+}
+
+export function computeTurnProvenanceWindow(
+  messages: ReadonlyArray<ProvenanceTaggedMessageLike>,
+  options?: ClassifyToolProvenanceOptions
+): TurnProvenanceWindow {
+  const toolCallsById = new Map<string, { readonly name: string; readonly arguments: string }>()
+  for (const msg of messages) {
+    if (msg.role === "assistant" && msg.toolCalls) {
+      for (const tc of msg.toolCalls) {
+        if (tc.id) {
+          toolCallsById.set(tc.id, { name: tc.name, arguments: tc.arguments })
+        }
+      }
+    }
+  }
+
+  const taggedProvenance: Array<EngineProvenance> = []
+  let lastUserAuthoredIndex = -1
+  let lastUserAuthoredPrompt = ""
+
+  for (let i = 0; i < messages.length; i += 1) {
+    const msg = messages[i]!
+    const prov = classifyMessageProvenance(msg, toolCallsById, options)
+    taggedProvenance.push(prov)
+    if (prov === "UserAuthored") {
+      lastUserAuthoredIndex = i
+      lastUserAuthoredPrompt = msg.content
+    }
+  }
+
+  let dominant: EngineProvenance =
+    lastUserAuthoredIndex >= 0 ? "UserAuthored" : "SystemPolicy"
+  const untrustedSources: Array<string> = []
+  const seenSources = new Set<string>()
+
+  for (let k = lastUserAuthoredIndex + 1; k < messages.length; k += 1) {
+    const msg = messages[k]!
+    const prov = taggedProvenance[k]!
+    dominant = joinEngineProvenance(dominant, prov)
+    if (prov === "UntrustedExternal") {
+      const matchedCall = msg.toolCallId ? toolCallsById.get(msg.toolCallId) : undefined
+      let label = msg.toolName || matchedCall?.name || (msg.role === "user" ? "untrusted_webhook" : "external_input")
+      if (label === ENGINE_CALL_DYNAMIC_TOOL_NAME && matchedCall?.arguments) {
+        const decoded = decodeJsonRecordOption(matchedCall.arguments.trim() || "{}")
+        if (Option.isSome(decoded)) {
+          label = extractDeferredTargetName(decoded.value) ?? label
+        }
+      }
+      if (!seenSources.has(label)) {
+        seenSources.add(label)
+        untrustedSources.push(label)
+      }
+    }
+  }
+
+  return {
+    hasUntrustedExternalSinceLastUserTurn: untrustedSources.length > 0,
+    untrustedSources,
+    dominantProvenanceSinceLastUserTurn: dominant,
+    lastUserAuthoredIndex,
+    lastUserAuthoredPrompt,
+    taggedProvenance
+  }
+}
+
+export function tagEngineMessagesWithProvenance<T extends EngineChatMessage>(
+  messages: ReadonlyArray<T>,
+  options?: ClassifyToolProvenanceOptions
+): ReadonlyArray<T> {
+  const window = computeTurnProvenanceWindow(messages, options)
+  return messages.map((msg, idx) => {
+    const prov = window.taggedProvenance[idx]!
+    return msg.provenance === prov ? msg : { ...msg, provenance: prov }
+  })
+}
+
 export interface PrepareTurnContextInput<TPrepared> {
   readonly sessionId: string
   readonly turnId: string
@@ -226,6 +454,11 @@ export interface PrepareTurnContextInput<TPrepared> {
 export interface TurnContextBuilderShape {
   readonly unwrapToolTarget: typeof unwrapEffectiveToolTarget
   readonly sortToolsByName: typeof sortToolsDeterministicallyByName
+  readonly joinProvenance: typeof joinEngineProvenance
+  readonly classifyToolOutputProvenance: typeof classifyToolOutputProvenance
+  readonly classifyMessageProvenance: typeof classifyMessageProvenance
+  readonly computeTurnProvenanceWindow: typeof computeTurnProvenanceWindow
+  readonly tagMessagesWithProvenance: typeof tagEngineMessagesWithProvenance
   readonly prepareTurnContext: <TPrepared>(
     input: PrepareTurnContextInput<TPrepared>
   ) => Effect.Effect<TPrepared, PsionicPolicyDeniedError | PsionicHookBlockedError>
@@ -278,6 +511,11 @@ export const makeTurnContextBuilder = Effect.fn("PsionicEngine.TurnContextBuilde
     return TurnContextBuilder.of({
       unwrapToolTarget: unwrapEffectiveToolTarget,
       sortToolsByName: sortToolsDeterministicallyByName,
+      joinProvenance: joinEngineProvenance,
+      classifyToolOutputProvenance,
+      classifyMessageProvenance,
+      computeTurnProvenanceWindow,
+      tagMessagesWithProvenance: tagEngineMessagesWithProvenance,
       prepareTurnContext
     })
   }

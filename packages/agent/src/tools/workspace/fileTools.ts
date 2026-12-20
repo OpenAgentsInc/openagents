@@ -1340,6 +1340,7 @@ function getSessionFallbackTracker(ctx: {
 
 function recordFileSnapshot(cache: FileStateCache, resolvedPath: string, rawBuf: Buffer): void {
   if (rawBuf.byteLength > MAX_SNAPSHOT_BYTES || !isUtf8(rawBuf)) return
+  cache.recordTextSnapshot(resolvedPath, splitUtf8Bom(utf8BodyDecoder.decode(rawBuf)).text)
   let map = cacheTextSnapshots.get(cache)
   if (!map) {
     map = new Map()
@@ -1356,10 +1357,13 @@ function recordFileSnapshot(cache: FileStateCache, resolvedPath: string, rawBuf:
 }
 
 function getRecordedFileSnapshot(cache: FileStateCache, resolvedPath: string): string | undefined {
-  return cacheTextSnapshots.get(cache)?.get(normalizeFileStatePath(resolvedPath))
+  return (
+    cache.getTextSnapshot(resolvedPath) ??
+    cacheTextSnapshots.get(cache)?.get(normalizeFileStatePath(resolvedPath))
+  )
 }
 
-function formatExternalMutationNote(
+export function formatExternalMutationNote(
   displayPath: string,
   reason: string,
   previousSnapshot: string | undefined,
@@ -1515,6 +1519,8 @@ async function readSingleTargetFile(
   const body = truncateOutput(numbered.join("\n"), perFileMaxBytes)
   activeTracker.recordRead({
     path: resolved,
+    dev: stat.dev > 0 ? stat.dev : undefined,
+    ino: stat.ino > 0 ? stat.ino : undefined,
     mtimeMs: stat.mtimeMs,
     size: stat.size,
     offset: start,
@@ -1866,26 +1872,28 @@ export const writeTool: WorkspaceTool = makeWorkspaceTool({
         const existingBuf = fs.readFileSync(resolved)
         preserveExistingBom = hasUtf8Bom(existingBuf)
         if (ctx.fileStateCache) {
-          const freshness = ctx.fileStateCache.checkFreshness(resolved, existingStat, existingBuf)
-          if (freshness.status === "unread") {
-            return {
-              content: `Error: File must be read before editing; call read first on '${rawPath}' before overwriting an existing file.`,
-              preview: "read required before write",
-              ok: false
+          if (existingStat.size > 0 || ctx.fileStateCache.has(resolved)) {
+            const freshness = ctx.fileStateCache.checkFreshness(resolved, existingStat, existingBuf)
+            if (freshness.status === "unread") {
+              return {
+                content: `Error: File must be read before editing; call read first on '${rawPath}' before overwriting an existing file.\n[READ_HINT] Call read({"filePath": ${JSON.stringify(rawPath)}}) first to inspect existing contents (${formatByteSize(existingStat.size)}) before overwriting.`,
+                preview: "read required before write",
+                ok: false
+              }
             }
-          }
-          if (freshness.status === "stale") {
-            const prevSnap = getRecordedFileSnapshot(ctx.fileStateCache, resolved)
-            const extNote = formatExternalMutationNote(
-              displayPath,
-              freshness.reason,
-              prevSnap,
-              existingBuf
-            )
-            return {
-              content: `Error: File modified on disk since last read; re-read before editing '${rawPath}' (${freshness.reason}).\n${extNote}`,
-              preview: "file modified on disk",
-              ok: false
+            if (freshness.status === "stale") {
+              const prevSnap = getRecordedFileSnapshot(ctx.fileStateCache, resolved)
+              const extNote = formatExternalMutationNote(
+                displayPath,
+                freshness.reason,
+                prevSnap,
+                existingBuf
+              )
+              return {
+                content: `Error: File modified on disk since last read; re-read before editing '${rawPath}' (${freshness.reason}).\n${extNote}\n[READ_HINT] Call read({"filePath": ${JSON.stringify(rawPath)}}) to refresh the latest disk state before overwriting.`,
+                preview: "file modified on disk",
+                ok: false
+              }
             }
           }
         } else {
@@ -1911,6 +1919,8 @@ export const writeTool: WorkspaceTool = makeWorkspaceTool({
       const postStat = fs.statSync(resolved)
       activeTracker.recordWrite({
         path: resolved,
+        dev: postStat.dev > 0 ? postStat.dev : undefined,
+        ino: postStat.ino > 0 ? postStat.ino : undefined,
         mtimeMs: postStat.mtimeMs,
         size: postStat.size,
         contentHash: computeFileContentHash(postBuf),
@@ -2117,6 +2127,8 @@ export const editTool: WorkspaceTool = makeWorkspaceTool({
               refreshedSuffix = `\n\n${win.snippet}`
               ctx.fileStateCache.recordRead({
                 path: resolved,
+                dev: stat.dev > 0 ? stat.dev : undefined,
+                ino: stat.ino > 0 ? stat.ino : undefined,
                 mtimeMs: stat.mtimeMs,
                 size: stat.size,
                 offset: win.startLine,
@@ -2130,16 +2142,20 @@ export const editTool: WorkspaceTool = makeWorkspaceTool({
               recordFileSnapshot(ctx.fileStateCache, resolved, rawBuf)
             }
           }
+          const readHint =
+            refreshedSuffix.length > 0
+              ? refreshedSuffix
+              : `\n[READ_HINT] Call read({"filePath": ${JSON.stringify(rawPath)}}) first to inspect '${rel}' (${formatByteSize(stat.size)}).`
           if (freshness.status === "unread") {
             return {
-              content: `Error: File must be read before editing; call read first on '${rawPath}'.${refreshedSuffix}`,
+              content: `Error: File must be read before editing; call read first on '${rawPath}'.${readHint}`,
               preview: "read required before edit",
               ok: false
             }
           }
           const extNote = formatExternalMutationNote(rel, freshness.reason, prevSnap, rawBuf)
           return {
-            content: `Error: File modified on disk since last read; re-read before editing '${rawPath}' (${freshness.reason}).\n${extNote}${refreshedSuffix}`,
+            content: `Error: File modified on disk since last read; re-read before editing '${rawPath}' (${freshness.reason}).\n${extNote}${readHint}`,
             preview: "file modified on disk",
             ok: false
           }
@@ -2195,6 +2211,8 @@ export const editTool: WorkspaceTool = makeWorkspaceTool({
           hashlineRes.content.length === 0 ? 0 : hashlineRes.content.split(/\r?\n/).length
         activeTracker.recordWrite({
           path: resolved,
+          dev: postStat.dev > 0 ? postStat.dev : undefined,
+          ino: postStat.ino > 0 ? postStat.ino : undefined,
           mtimeMs: postStat.mtimeMs,
           size: postStat.size,
           contentHash: computeFileContentHash(postBuf),
@@ -2303,6 +2321,8 @@ export const editTool: WorkspaceTool = makeWorkspaceTool({
       const lineCount = replacedBody.length === 0 ? 0 : replacedBody.split(/\r?\n/).length
       activeTracker.recordWrite({
         path: resolved,
+        dev: postStat.dev > 0 ? postStat.dev : undefined,
+        ino: postStat.ino > 0 ? postStat.ino : undefined,
         mtimeMs: postStat.mtimeMs,
         size: postStat.size,
         contentHash: computeFileContentHash(postBuf),

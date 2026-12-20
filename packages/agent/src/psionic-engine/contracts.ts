@@ -201,9 +201,18 @@ export const EngineImageAttachment = Schema.Struct({
 export type EngineChatRole = "system" | "user" | "assistant" | "tool"
 export const EngineChatRole = Schema.Literals(["system", "user", "assistant", "tool"])
 
+export const EngineProvenance = Schema.Literals([
+  "UserAuthored",
+  "SystemPolicy",
+  "LocalToolObserved",
+  "UntrustedExternal"
+])
+export type EngineProvenance = typeof EngineProvenance.Type
+
 export interface EngineChatMessage {
   readonly role: EngineChatRole
   readonly content: string
+  readonly provenance?: EngineProvenance | undefined
   readonly toolCalls?: ReadonlyArray<EngineToolCall> | undefined
   readonly toolCallId?: string | undefined
   readonly toolName?: string | undefined
@@ -219,6 +228,7 @@ export interface EngineChatMessage {
 export const EngineChatMessage = Schema.Struct({
   role: EngineChatRole,
   content: Schema.String,
+  provenance: Schema.optional(EngineProvenance),
   toolCalls: Schema.optional(Schema.Array(EngineToolCall)),
   toolCallId: Schema.optional(Schema.String),
   toolName: Schema.optional(Schema.String),

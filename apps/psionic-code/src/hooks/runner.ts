@@ -32,14 +32,17 @@ import {
   composeHookDecisions,
   dryRunHooks,
   formatHookDryRunReport,
+  isStandardHookDefinition,
   matchesHookSpec,
-  parseHookDefinitionsFromSettingsJson,
+  parseAllHookDefinitionsFromSettingsJson,
+  type AnyHookDefinition,
   type ComposedHookDecision,
   type HookConfigSource,
   type HookDefinition,
   type HookDryRunEntry,
   type HookDryRunReport,
   type HookDryRunSkipReason,
+  type HookEventName,
   type HookEventPayload,
   type HookExecutionResult,
   type HookOutput
@@ -106,7 +109,7 @@ export function clampAgentHookMaxTurns(raw?: number): number {
   return Math.max(1, Math.min(MAX_AGENT_HOOK_TURNS, Math.floor(raw)))
 }
 
-function getHookDisplayName(hook: HookDefinition, index?: number): string {
+function getHookDisplayName(hook: AnyHookDefinition, index?: number): string {
   if (hook.name && hook.name.trim().length > 0) {
     return hook.name.trim()
   }
@@ -204,7 +207,7 @@ function parseHookOutputJson(rawText: string):
 }
 
 function makeFailureResult(
-  hook: HookDefinition,
+  hook: AnyHookDefinition,
   hookName: string,
   durationMs: number,
   error: string,
@@ -282,7 +285,7 @@ export function buildSanitizedHookHeaders(
 // ---------------------------------------------------------------------------
 
 export interface AgentHookExecutorInput {
-  readonly hook: HookDefinition
+  readonly hook: AnyHookDefinition
   readonly hookName: string
   readonly prompt: string
   readonly model: string
@@ -320,7 +323,7 @@ export interface HookRuntimeContext {
 }
 
 function buildCommandEnv(
-  hook: HookDefinition,
+  hook: AnyHookDefinition,
   payload: HookEventPayload,
   baseEnv: Readonly<Record<string, string | undefined>>
 ): Record<string, string> {
@@ -346,7 +349,7 @@ function buildCommandEnv(
 }
 
 export function executeCommandHook(
-  hook: HookDefinition,
+  hook: AnyHookDefinition,
   payload: HookEventPayload,
   context: HookRuntimeContext,
   hookIndex?: number
@@ -555,6 +558,7 @@ export function executeCommandHook(
               ? { systemMessage: parsed.systemMessage }
               : {}),
             ...(out.updatedInput !== undefined ? { updatedInput: out.updatedInput } : {}),
+            ...(out.updatedCommand !== undefined ? { updatedCommand: out.updatedCommand } : {}),
             ...(out.updatedToolOutput !== undefined
               ? { updatedToolOutput: out.updatedToolOutput }
               : {}),
@@ -617,7 +621,7 @@ export function executeCommandHook(
 // ---------------------------------------------------------------------------
 
 export function executeHttpHook(
-  hook: HookDefinition,
+  hook: AnyHookDefinition,
   payload: HookEventPayload,
   context: HookRuntimeContext,
   hookIndex?: number
@@ -738,6 +742,7 @@ export function executeHttpHook(
           ? { systemMessage: parsed.systemMessage }
           : {}),
         ...(out.updatedInput !== undefined ? { updatedInput: out.updatedInput } : {}),
+        ...(out.updatedCommand !== undefined ? { updatedCommand: out.updatedCommand } : {}),
         ...(out.updatedToolOutput !== undefined
           ? { updatedToolOutput: out.updatedToolOutput }
           : {}),
@@ -807,7 +812,7 @@ function extractPromptLlmText(rawBody: string): string {
 }
 
 export function executePromptHook(
-  hook: HookDefinition,
+  hook: AnyHookDefinition,
   payload: HookEventPayload,
   context: HookRuntimeContext,
   hookIndex?: number
@@ -902,6 +907,7 @@ export function executePromptHook(
         ...(parsed.systemMessage !== undefined
           ? { systemMessage: parsed.systemMessage }
           : {}),
+        ...(out.updatedCommand !== undefined ? { updatedCommand: out.updatedCommand } : {}),
         ...(out.continue !== undefined ? { continue: out.continue } : {})
       }
     } catch (err) {
@@ -980,7 +986,7 @@ function parseAgentLlmResponse(rawBody: string): {
 }
 
 export function executeAgentHook(
-  hook: HookDefinition,
+  hook: AnyHookDefinition,
   payload: HookEventPayload,
   context: HookRuntimeContext,
   hookIndex?: number
@@ -1075,6 +1081,7 @@ export function executeAgentHook(
             : {}),
           ...(systemMessage !== undefined ? { systemMessage } : {}),
           ...(out.updatedInput !== undefined ? { updatedInput: out.updatedInput } : {}),
+          ...(out.updatedCommand !== undefined ? { updatedCommand: out.updatedCommand } : {}),
           ...(out.updatedToolOutput !== undefined
             ? { updatedToolOutput: out.updatedToolOutput }
             : {}),
@@ -1253,6 +1260,7 @@ export function executeAgentHook(
           ? { systemMessage: parsed.systemMessage }
           : {}),
         ...(out.updatedInput !== undefined ? { updatedInput: out.updatedInput } : {}),
+        ...(out.updatedCommand !== undefined ? { updatedCommand: out.updatedCommand } : {}),
         ...(out.updatedToolOutput !== undefined
           ? { updatedToolOutput: out.updatedToolOutput }
           : {}),
@@ -1270,7 +1278,7 @@ export function executeAgentHook(
 }
 
 export function executeHookDefinition(
-  hook: HookDefinition,
+  hook: AnyHookDefinition,
   payload: HookEventPayload,
   context: HookRuntimeContext,
   hookIndex?: number
@@ -1299,7 +1307,7 @@ export interface LoadPersistedHooksOptions {
 }
 
 export interface LoadedPersistedHooks {
-  readonly hooks: ReadonlyArray<HookDefinition>
+  readonly hooks: ReadonlyArray<AnyHookDefinition>
   readonly loadedFiles: ReadonlyArray<string>
 }
 
@@ -1341,13 +1349,13 @@ export function loadPersistedHookDefinitions(
     )
   }
 
-  const hooks: Array<HookDefinition> = []
+  const hooks: Array<AnyHookDefinition> = []
   const loadedFiles: Array<string> = []
   for (const entry of sources) {
     try {
       if (!fs.existsSync(entry.filePath)) continue
       const raw = fs.readFileSync(entry.filePath, "utf8")
-      const parsed = parseHookDefinitionsFromSettingsJson(raw, entry.source)
+      const parsed = parseAllHookDefinitionsFromSettingsJson(raw, entry.source)
       if (parsed.length > 0) {
         hooks.push(...parsed)
         loadedFiles.push(entry.filePath)
@@ -1362,8 +1370,8 @@ export function loadPersistedHookDefinitions(
 export interface HookRunnerOptions {
   readonly cwd: string
   readonly homeDir?: string | undefined
-  readonly sessionHooks?: ReadonlyArray<HookDefinition> | undefined
-  readonly managedHooks?: ReadonlyArray<HookDefinition> | undefined
+  readonly sessionHooks?: ReadonlyArray<AnyHookDefinition> | undefined
+  readonly managedHooks?: ReadonlyArray<AnyHookDefinition> | undefined
   readonly allowManagedHooksOnly?: boolean | undefined
   readonly loadSettingsHooks?: boolean | undefined
   readonly trustWorkspaceHooks?: boolean | undefined
@@ -1460,8 +1468,8 @@ export function formatAsyncHookSystemReminder(
 export class HookRunner {
   private readonly cwd: string
   private readonly homeDir: string | undefined
-  private readonly sessionHooks: ReadonlyArray<HookDefinition>
-  private managedHooks: ReadonlyArray<HookDefinition>
+  private readonly sessionHooks: ReadonlyArray<AnyHookDefinition>
+  private managedHooks: ReadonlyArray<AnyHookDefinition>
   private allowManagedHooksOnly: boolean
   private readonly loadSettingsHooks: boolean
   private readonly trustWorkspaceHooks: boolean
@@ -1474,6 +1482,7 @@ export class HookRunner {
   private readonly ownsAsyncRegistry: boolean
 
   private snapshot: ReadonlyArray<HookDefinition> = Object.freeze([])
+  private allSnapshot: ReadonlyArray<AnyHookDefinition> = Object.freeze([])
   private loadedFiles: ReadonlyArray<string> = Object.freeze([])
   private snapshotVersion = 0
   private capturedAt = new Date().toISOString()
@@ -1511,16 +1520,17 @@ export class HookRunner {
   }
 
   private captureSnapshot(): HookReloadResult {
-    const previousCount = this.snapshot.length
+    const previousCount = this.allSnapshot.length
     if (this.allowManagedHooksOnly) {
-      this.snapshot = Object.freeze([...this.managedHooks])
+      this.allSnapshot = Object.freeze([...this.managedHooks])
+      this.snapshot = Object.freeze(this.allSnapshot.filter(isStandardHookDefinition))
       this.loadedFiles = Object.freeze([])
       this.snapshotVersion += 1
       this.capturedAt = new Date().toISOString()
       return {
         version: this.snapshotVersion,
         previousCount,
-        nextCount: this.snapshot.length,
+        nextCount: this.allSnapshot.length,
         loadedFiles: this.loadedFiles,
         capturedAt: this.capturedAt
       }
@@ -1534,13 +1544,14 @@ export class HookRunner {
         })
       : { hooks: [], loadedFiles: [] }
 
-    const combined: Array<HookDefinition> = [
+    const combined: Array<AnyHookDefinition> = [
       ...this.managedHooks,
       ...this.sessionHooks,
       ...persisted.hooks.map((h) => Object.freeze({ ...h }))
     ]
 
-    this.snapshot = Object.freeze(combined)
+    this.allSnapshot = Object.freeze(combined)
+    this.snapshot = Object.freeze(combined.filter(isStandardHookDefinition))
     this.loadedFiles = Object.freeze([...persisted.loadedFiles])
     this.snapshotVersion += 1
     this.capturedAt = new Date().toISOString()
@@ -1548,7 +1559,7 @@ export class HookRunner {
     return {
       version: this.snapshotVersion,
       previousCount,
-      nextCount: this.snapshot.length,
+      nextCount: this.allSnapshot.length,
       loadedFiles: this.loadedFiles,
       capturedAt: this.capturedAt
     }
@@ -1577,6 +1588,10 @@ export class HookRunner {
     return this.snapshot
   }
 
+  getAllHooksSnapshot(): ReadonlyArray<AnyHookDefinition> {
+    return this.allSnapshot
+  }
+
   getSnapshotVersion(): number {
     return this.snapshotVersion
   }
@@ -1594,7 +1609,7 @@ export class HookRunner {
   }
 
   hasHooksForEvent(event: HookEventPayload["event"]): boolean {
-    return this.snapshot.some((h) => h.event === event)
+    return this.allSnapshot.some((h) => h.event === event)
   }
 
   getAsyncRegistry(): AsyncHookRegistry {
@@ -1623,7 +1638,7 @@ export class HookRunner {
   }
 
   dryRun(payload: HookEventPayload): HookDryRunReport {
-    return dryRunHooks(this.snapshot, payload)
+    return dryRunHooks(this.allSnapshot, payload)
   }
 
   private recordReceipts(results: ReadonlyArray<HookExecutionResult>): void {
@@ -1646,9 +1661,9 @@ export class HookRunner {
       readonly agentTools?: ReadonlyArray<WorkspaceTool> | undefined
     } = {}
   ): Effect.Effect<HookDispatchResult> {
-    const currentSnapshot = this.snapshot
-    const syncMatched: Array<{ readonly hook: HookDefinition; readonly index: number }> = []
-    const asyncMatched: Array<{ readonly hook: HookDefinition; readonly index: number }> = []
+    const currentSnapshot = this.allSnapshot
+    const syncMatched: Array<{ readonly hook: AnyHookDefinition; readonly index: number }> = []
+    const asyncMatched: Array<{ readonly hook: AnyHookDefinition; readonly index: number }> = []
     for (let i = 0; i < currentSnapshot.length; i += 1) {
       const hook = currentSnapshot[i]!
       if (matchesHookSpec(hook, payload)) {
@@ -1689,7 +1704,7 @@ export class HookRunner {
         const hookName = getHookDisplayName(hook, index)
         const handle = self.asyncRegistry.startEffect(ctx, {
           hookName,
-          event: hook.event,
+          event: hook.event as HookEventName,
           backend: hook.type,
           callerSignal: overrides.signal,
           executeEffect: (signal) =>
@@ -1735,17 +1750,17 @@ export class HookRunner {
 
   formatStatus(): string {
     const lines: Array<string> = [
-      `Hooks snapshot: v${this.snapshotVersion} (${this.snapshot.length} active hook${this.snapshot.length === 1 ? "" : "s"}, captured ${this.capturedAt})`,
+      `Hooks snapshot: v${this.snapshotVersion} (${this.allSnapshot.length} active hook${this.allSnapshot.length === 1 ? "" : "s"}, captured ${this.capturedAt})`,
       `Workspace hooks trusted: ${this.trustWorkspaceHooks ? "yes" : "no"}`
     ]
     if (this.loadedFiles.length > 0) {
       lines.push(`Loaded settings files: ${this.loadedFiles.join(", ")}`)
     }
-    if (this.snapshot.length === 0) {
+    if (this.allSnapshot.length === 0) {
       lines.push("Active hooks: (none)")
     } else {
       lines.push("Active hooks:")
-      for (const h of this.snapshot.slice(0, 25)) {
+      for (const h of this.allSnapshot.slice(0, 25)) {
         const matcherPart = h.matcher ? ` matcher=${h.matcher}` : ""
         const ifPart =
           h.if !== undefined
@@ -1756,8 +1771,8 @@ export class HookRunner {
         const label = h.name ? `${h.name} ` : ""
         lines.push(`  • [${h.source ?? "session"}] ${h.event} (${h.type}) ${label}${matcherPart}${ifPart}${asyncPart}${failPart}`.replace(/\s+/g, " ").replace(" •", "  •"))
       }
-      if (this.snapshot.length > 25) {
-        lines.push(`  … (+${this.snapshot.length - 25} more)`)
+      if (this.allSnapshot.length > 25) {
+        lines.push(`  … (+${this.allSnapshot.length - 25} more)`)
       }
     }
     const inFlightAsync = this.asyncRegistry.getInFlightCount()

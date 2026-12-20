@@ -52,6 +52,19 @@ export type HookEventName = typeof HookEventName.Type
 export const HookEvent = HookEventName
 export type HookEvent = HookEventName
 
+export const SECURITY_BOUNDARY_HOOK_EVENT_NAMES = [
+  "PreSkillShellCommand",
+  "Interrupt"
+] as const
+
+export const ALL_HOOK_EVENT_NAMES = [
+  ...HOOK_EVENT_NAMES,
+  ...SECURITY_BOUNDARY_HOOK_EVENT_NAMES
+] as const
+
+export const EngineHookEventName = Schema.Literals(ALL_HOOK_EVENT_NAMES)
+export type EngineHookEventName = typeof EngineHookEventName.Type
+
 export const HookBackendType = Schema.Literals(["command", "http", "prompt", "agent"])
 export type HookBackendType = typeof HookBackendType.Type
 
@@ -401,6 +414,35 @@ export const ElicitationPayloadSchema = Schema.Struct({
 })
 export type ElicitationPayload = typeof ElicitationPayloadSchema.Type
 
+export const HookInterruptSource = Schema.Literals([
+  "escape",
+  "ctrl_c",
+  "abort",
+  "steer",
+  "interrupt"
+])
+export type HookInterruptSource = typeof HookInterruptSource.Type
+
+export const PreSkillShellCommandPayloadSchema = Schema.Struct({
+  ...HookBaseFields,
+  event: Schema.Literal("PreSkillShellCommand"),
+  skillName: Schema.NonEmptyString,
+  skillPath: Schema.NonEmptyString,
+  skillSource: Schema.optionalKey(Schema.String),
+  command: Schema.NonEmptyString
+})
+export type PreSkillShellCommandPayload = typeof PreSkillShellCommandPayloadSchema.Type
+
+export const InterruptPayloadSchema = Schema.Struct({
+  ...HookBaseFields,
+  event: Schema.Literal("Interrupt"),
+  turn: Schema.optionalKey(Schema.Number),
+  round: Schema.optionalKey(Schema.Number),
+  reason: Schema.String,
+  source: HookInterruptSource
+})
+export type InterruptPayload = typeof InterruptPayloadSchema.Type
+
 export const HookEventPayloadSchema = Schema.Union([
   SessionStartPayloadSchema,
   SessionEndPayloadSchema,
@@ -428,7 +470,9 @@ export const HookEventPayloadSchema = Schema.Union([
   NotificationPayloadSchema,
   StopFailurePayloadSchema,
   SetupPayloadSchema,
-  ElicitationPayloadSchema
+  ElicitationPayloadSchema,
+  PreSkillShellCommandPayloadSchema,
+  InterruptPayloadSchema
 ])
 export type HookEventPayload = typeof HookEventPayloadSchema.Type
 
@@ -441,6 +485,7 @@ export const HookOutputSchema = Schema.Struct({
   reason: Schema.optionalKey(Schema.String),
   additionalContext: Schema.optionalKey(Schema.String),
   updatedInput: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  updatedCommand: Schema.optionalKey(Schema.String),
   updatedToolOutput: Schema.optionalKey(Schema.String),
   continue: Schema.optionalKey(Schema.Boolean)
 })
@@ -479,6 +524,31 @@ export const HookDefinitionSchema = Schema.Struct({
 })
 export type HookDefinition = typeof HookDefinitionSchema.Type
 
+export const AnyHookDefinitionSchema = Schema.Struct({
+  name: Schema.optionalKey(Schema.String),
+  event: EngineHookEventName,
+  type: HookBackendType,
+  matcher: Schema.optionalKey(Schema.String),
+  if: Schema.optionalKey(HookIfSpecSchema),
+  command: Schema.optionalKey(Schema.String),
+  url: Schema.optionalKey(Schema.String),
+  headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  envAllowlist: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  prompt: Schema.optionalKey(Schema.String),
+  model: Schema.optionalKey(Schema.String),
+  timeoutMs: Schema.optionalKey(Schema.Number),
+  onFailure: Schema.optionalKey(HookFailurePolicy),
+  async: Schema.optionalKey(Schema.Boolean),
+  maxTurns: Schema.optionalKey(Schema.Number),
+  tools: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  source: Schema.optionalKey(HookConfigSource)
+})
+export type AnyHookDefinition = typeof AnyHookDefinitionSchema.Type
+
+export function isStandardHookDefinition(hook: AnyHookDefinition): hook is HookDefinition {
+  return VALID_HOOK_EVENTS.has(hook.event)
+}
+
 const HookEntryWithoutEventSchema = Schema.Struct({
   name: Schema.optionalKey(Schema.String),
   type: HookBackendType,
@@ -516,7 +586,18 @@ const SettingsHooksSchema = Schema.Struct({
 
 const SettingsHooksFromJson = Schema.fromJsonString(SettingsHooksSchema)
 
+const SettingsAllHooksSchema = Schema.Struct({
+  hooks: Schema.optionalKey(
+    Schema.Union([
+      Schema.Array(AnyHookDefinitionSchema),
+      Schema.Record(Schema.String, Schema.Array(HookEventListItemSchema))
+    ])
+  )
+})
+const SettingsAllHooksFromJson = Schema.fromJsonString(SettingsAllHooksSchema)
+
 const VALID_HOOK_EVENTS = new Set<string>(HOOK_EVENT_NAMES)
+const VALID_ALL_HOOK_EVENTS = new Set<string>(ALL_HOOK_EVENT_NAMES)
 
 function isHookMatcherGroup(
   item: typeof HookEventListItemSchema.Type
@@ -553,6 +634,64 @@ export function parseHookDefinitionsFromSettingsJson(
   for (const [eventKey, entries] of Object.entries(rawHooks)) {
     if (!VALID_HOOK_EVENTS.has(eventKey)) continue
     const event = eventKey as HookEventName
+    for (const entry of entries) {
+      if (isHookMatcherGroup(entry)) {
+        for (const inner of entry.hooks) {
+          result.push({
+            ...inner,
+            event,
+            ...(inner.matcher !== undefined
+              ? { matcher: inner.matcher }
+              : entry.matcher !== undefined
+                ? { matcher: entry.matcher }
+                : {}),
+            ...(inner.if !== undefined
+              ? { if: inner.if }
+              : entry.if !== undefined
+                ? { if: entry.if }
+                : {}),
+            source
+          })
+        }
+      } else {
+        result.push({
+          ...entry,
+          event,
+          source
+        })
+      }
+    }
+  }
+  return result
+}
+
+/**
+ * Parse all hook definitions from a `settings.json` document, including
+ * security-boundary events (`PreSkillShellCommand`, `Interrupt`).
+ */
+export function parseAllHookDefinitionsFromSettingsJson(
+  rawJson: string,
+  source: HookConfigSource
+): ReadonlyArray<AnyHookDefinition> {
+  const decoded = Schema.decodeOption(SettingsAllHooksFromJson)(rawJson)
+  if (Option.isNone(decoded) || !decoded.value.hooks) return []
+
+  const rawHooks = decoded.value.hooks
+  const result: Array<AnyHookDefinition> = []
+
+  if (Array.isArray(rawHooks)) {
+    for (const def of rawHooks) {
+      result.push({
+        ...def,
+        source: def.source ?? source
+      })
+    }
+    return result
+  }
+
+  for (const [eventKey, entries] of Object.entries(rawHooks)) {
+    if (!VALID_ALL_HOOK_EVENTS.has(eventKey)) continue
+    const event = eventKey as EngineHookEventName
     for (const entry of entries) {
       if (isHookMatcherGroup(entry)) {
         for (const inner of entry.hooks) {
@@ -710,6 +849,10 @@ export function extractSubjectForEvent(payload: HookEventPayload): string | unde
       return payload.stage
     case "Elicitation":
       return payload.serverName
+    case "PreSkillShellCommand":
+      return payload.skillName
+    case "Interrupt":
+      return payload.source
     default:
       return undefined
   }
@@ -744,6 +887,17 @@ function extractToolInputRecord(
       }
       return { inputObj: parsed, rawArgs: payload.rawArgs, toolName: payload.toolName }
     }
+    case "PreSkillShellCommand":
+      return {
+        inputObj: {
+          command: payload.command,
+          skillName: payload.skillName,
+          skillPath: payload.skillPath,
+          ...(payload.skillSource !== undefined ? { skillSource: payload.skillSource } : {})
+        },
+        rawArgs: payload.command,
+        toolName: payload.skillName
+      }
     default:
       return { inputObj: undefined, rawArgs: undefined, toolName: undefined }
   }
@@ -975,6 +1129,17 @@ export function matchHookIfCondition(
           matchValueWithGlobOrSubstring(effective, payload.message) ||
           matchValueWithGlobOrSubstring(effective, payload.mode)
         )
+      case "PreSkillShellCommand":
+        return (
+          matchValueWithGlobOrSubstring(effective, payload.command) ||
+          matchValueWithGlobOrSubstring(effective, payload.skillName) ||
+          matchValueWithGlobOrSubstring(effective, payload.skillPath)
+        )
+      case "Interrupt":
+        return (
+          matchValueWithGlobOrSubstring(effective, payload.reason) ||
+          matchValueWithGlobOrSubstring(effective, payload.source)
+        )
       default:
         return false
     }
@@ -987,7 +1152,7 @@ export function matchHookIfCondition(
  * Return true iff `hook` subscribes to `payload.event` and satisfies both
  * `hook.matcher` and `hook.if`.
  */
-export function matchesHookSpec(hook: HookDefinition, payload: HookEventPayload): boolean {
+export function matchesHookSpec(hook: AnyHookDefinition, payload: HookEventPayload): boolean {
   if (hook.event !== payload.event) return false
   const subject = extractSubjectForEvent(payload)
   if (hook.matcher !== undefined && hook.matcher.trim().length > 0 && hook.matcher.trim() !== "*") {
@@ -1009,7 +1174,7 @@ export function matchesHookSpec(hook: HookDefinition, payload: HookEventPayload)
 
 export interface HookExecutionResult {
   readonly hookName: string
-  readonly event: HookEventName
+  readonly event: EngineHookEventName
   readonly backend: HookBackendType
   readonly ok: boolean
   readonly durationMs: number
@@ -1017,6 +1182,7 @@ export interface HookExecutionResult {
   readonly reason?: string | undefined
   readonly additionalContext?: string | undefined
   readonly updatedInput?: Record<string, unknown> | undefined
+  readonly updatedCommand?: string | undefined
   readonly updatedToolOutput?: string | undefined
   readonly continue?: boolean | undefined
   readonly exitCode?: number | undefined
@@ -1034,6 +1200,7 @@ export interface ComposedHookDecision {
   readonly reason?: string | undefined
   readonly additionalContext?: string | undefined
   readonly updatedInput?: Record<string, unknown> | undefined
+  readonly updatedCommand?: string | undefined
   readonly updatedToolOutput?: string | undefined
   readonly continue: boolean
   readonly blockingErrors: ReadonlyArray<string>
@@ -1062,6 +1229,7 @@ export function composeHookDecisions(
   let winningReason: string | undefined
   const contexts: Array<string> = []
   let mergedInput: Record<string, unknown> | undefined
+  let finalCommand: string | undefined
   let finalOutput: string | undefined
   let shouldContinue = true
   const blockingErrors: Array<string> = []
@@ -1089,6 +1257,12 @@ export function composeHookDecisions(
     if (res.updatedInput !== undefined) {
       mergedInput =
         mergedInput !== undefined ? { ...mergedInput, ...res.updatedInput } : { ...res.updatedInput }
+      if (typeof res.updatedInput["command"] === "string" && res.updatedInput["command"].trim().length > 0) {
+        finalCommand = res.updatedInput["command"]
+      }
+    }
+    if (res.updatedCommand !== undefined && res.updatedCommand.trim().length > 0) {
+      finalCommand = res.updatedCommand
     }
     if (res.updatedToolOutput !== undefined) {
       finalOutput = res.updatedToolOutput
@@ -1104,6 +1278,7 @@ export function composeHookDecisions(
     ...(winningReason !== undefined ? { reason: winningReason } : {}),
     ...(contexts.length > 0 ? { additionalContext: contexts.join("\n\n") } : {}),
     ...(mergedInput !== undefined ? { updatedInput: mergedInput } : {}),
+    ...(finalCommand !== undefined ? { updatedCommand: finalCommand } : {}),
     ...(finalOutput !== undefined ? { updatedToolOutput: finalOutput } : {}),
     continue: shouldContinue,
     blockingErrors
@@ -1304,7 +1479,7 @@ export type HookDryRunSkipReason =
 export interface HookDryRunEntry {
   readonly index: number
   readonly hookName: string
-  readonly event: HookEventName
+  readonly event: EngineHookEventName
   readonly backend: HookBackendType
   readonly source: HookConfigSource
   readonly matched: boolean
@@ -1318,7 +1493,7 @@ export interface HookDryRunEntry {
 }
 
 export interface HookDryRunReport {
-  readonly event: HookEventName
+  readonly event: EngineHookEventName
   readonly subject?: string | undefined
   readonly totalHooks: number
   readonly matchedCount: number
@@ -1340,7 +1515,7 @@ function clampDryRunAgentMaxTurns(raw: number | undefined): number {
   return Math.max(1, Math.min(20, Math.floor(raw)))
 }
 
-function summarizeDryRunHookTarget(hook: HookDefinition): {
+function summarizeDryRunHookTarget(hook: AnyHookDefinition): {
   readonly summary: string
   readonly validationError?: string | undefined
 } {
@@ -1390,7 +1565,7 @@ function summarizeDryRunHookTarget(hook: HookDefinition): {
 }
 
 export function dryRunHooks(
-  hooks: ReadonlyArray<HookDefinition>,
+  hooks: ReadonlyArray<AnyHookDefinition>,
   payload: HookEventPayload
 ): HookDryRunReport {
   const subject = extractSubjectForEvent(payload)

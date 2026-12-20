@@ -7,14 +7,19 @@
  * - Stage D: Context-scaled `CatalogDelta` session tracker & compaction snapshot sync/reset
  * - Stage E: Host-verified `trustedSkills` permission provenance & `read`/`bash` implicit tracking
  */
+import { spawnSync } from "node:child_process"
+import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { HookRunnerService } from "@openagentsinc/agent/psionic-engine/HookRunnerService.ts"
 import {
   createSkillsWatcher,
   type SkillsChangedEvent,
   type SkillsWatcher
 } from "@openagentsinc/agent/skills/index.ts"
+import { checkShellDeletionRecoverability } from "@openagentsinc/agent/tools/workspace/gitRecovery.ts"
 import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
 import type { McpManager } from "../mcp/client.ts"
 import {
   resolveTrustedSkillProvenance,
@@ -32,8 +37,6 @@ import {
 } from "../skills/catalogDelta.ts"
 import {
   discoverSkillsWithReport,
-  expandSkillContent,
-  expandSkillPrompt,
   readSkillBody,
   type DiscoveredSkillEntry,
   type InvokedSkillRecord,
@@ -62,10 +65,22 @@ import {
   type UserSkillMention
 } from "../skills/mentions.ts"
 import type { AskUserQuestionHandler } from "../tools/askUserQuestionTool.ts"
+import {
+  evaluateAgentToolPermission,
+  parsePermissionRuleSpec,
+  type PermissionRule
+} from "./permissions.ts"
 import { ChatTurnEvent, type ChatMessage } from "./provider.ts"
+import {
+  getActiveSessionHooksBridge,
+  type SessionHooksBridge
+} from "./sessionHooksBridge.ts"
 
 export const DEFAULT_SESSION_SKILLS_WATCHER_DEBOUNCE_MS = 100
 export const MAX_SESSION_SKILL_INVOCATION_EVENTS = 256
+const DEFAULT_SKILL_PREPROCESS_TIMEOUT_MS = 5_000
+const MAX_SKILL_PREPROCESS_TIMEOUT_MS = 15_000
+const MAX_SKILL_PREPROCESS_OUTPUT_CHARS = 4_000
 
 export interface CascadeAwareSkillsDiscovery {
   readonly allDiscoveredSkills: ReadonlyArray<DiscoveredSkillEntry>
@@ -264,6 +279,342 @@ export function extractLeadingSlashSkillInvocation(
   return { skill: matched, args }
 }
 
+export interface SkillShellSafetyEvaluation {
+  readonly allowed: boolean
+  readonly reason?: string | undefined
+}
+
+function collectCascadePermissionRules(cascade: SettingsCascadeResult | undefined): ReadonlyArray<PermissionRule> {
+  const perms = cascade?.settings.permissions
+  if (!perms) return []
+  const rules: Array<PermissionRule> = []
+  for (const spec of perms.deny ?? []) {
+    const parsed = parsePermissionRuleSpec(spec, "deny", "projectSettings")
+    if (parsed) rules.push(parsed)
+  }
+  for (const spec of perms.ask ?? []) {
+    const parsed = parsePermissionRuleSpec(spec, "ask", "projectSettings")
+    if (parsed) rules.push(parsed)
+  }
+  for (const spec of perms.allow ?? []) {
+    const parsed = parsePermissionRuleSpec(spec, "allow", "projectSettings")
+    if (parsed) rules.push(parsed)
+  }
+  return rules
+}
+
+/**
+ * Layer 4 shell safety gate for `!` inline shell expansions inside `SKILL.md`.
+ * Blocks destructive git operations, unrecoverable deletions (`rm -rf`, `unlink`, `find -delete`),
+ * protected config/hook writes (`.git/hooks`, `.openagents/settings.json`), credential reads,
+ * and explicit `deny`/`ask` permission rules BEFORE spawning a shell process.
+ */
+export function evaluateSkillShellCommandSafety(
+  command: string,
+  options: {
+    readonly cwd: string
+    readonly rules?: ReadonlyArray<PermissionRule> | undefined
+  }
+): SkillShellSafetyEvaluation {
+  const trimmed = command.trim()
+  if (trimmed.length === 0) return { allowed: true }
+
+  const permDecision = evaluateAgentToolPermission({
+    toolName: "bash",
+    isReadOnly: false,
+    mode: "auto",
+    rules: options.rules ?? [],
+    rawArgs: JSON.stringify({ command: trimmed }),
+    input: { command: trimmed },
+    cwd: options.cwd,
+    confineWorkspace: process.env["OA_AGENT_CONFINE_CWD"] === "1"
+  })
+  if (permDecision.behavior !== "allow") {
+    const reason =
+      permDecision.reason._tag === "SafetyCheck"
+        ? permDecision.reason.check
+        : permDecision.reason._tag === "Rule"
+          ? `permission ${permDecision.reason.rule.behavior} rule (${permDecision.reason.rule.toolName}${permDecision.reason.rule.pattern ? `:${permDecision.reason.rule.pattern}` : ""})`
+          : permDecision.reason._tag === "WorkingDir"
+            ? `workspace confinement (${permDecision.reason.path})`
+            : `permission policy (${permDecision.behavior})`
+    return { allowed: false, reason }
+  }
+
+  const recovery = checkShellDeletionRecoverability(trimmed, options.cwd)
+  if (recovery.unrecoverableFiles.length > 0 && recovery.summaryReason) {
+    return { allowed: false, reason: recovery.summaryReason }
+  }
+
+  return { allowed: true }
+}
+
+function resolveSkillDirForExpansion(skillPath: string): string {
+  if (skillPath.startsWith("<bundled>:") || skillPath.startsWith("bundled://")) {
+    return path.posix.dirname(skillPath)
+  }
+  return path.dirname(skillPath)
+}
+
+function tokenizeSkillArgsForExpansion(rawArgs: string): ReadonlyArray<string> {
+  const trimmed = rawArgs.trim()
+  if (trimmed.length === 0) return []
+  const tokens: Array<string> = []
+  let current = ""
+  let inSingle = false
+  let inDouble = false
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i]!
+    if (ch === "\\" && inDouble && i + 1 < trimmed.length) {
+      current += trimmed[i + 1]!
+      i += 1
+      continue
+    }
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle
+      continue
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble
+      continue
+    }
+    if (!inSingle && !inDouble && /\s/.test(ch)) {
+      if (current.length > 0) {
+        tokens.push(current)
+        current = ""
+      }
+      continue
+    }
+    current += ch
+  }
+  if (current.length > 0) {
+    tokens.push(current)
+  }
+  return tokens
+}
+
+function spawnApprovedSkillInlineCommand(
+  command: string,
+  opts: {
+    readonly cwd: string
+    readonly skillDir: string
+    readonly timeoutMs: number
+  }
+): string {
+  const shellBin = process.platform === "win32" ? "cmd.exe" : "/bin/sh"
+  const shellArgs = process.platform === "win32" ? ["/d", "/s", "/c", command] : ["-c", command]
+  const res = spawnSync(shellBin, shellArgs, {
+    cwd: opts.cwd,
+    timeout: opts.timeoutMs,
+    maxBuffer: 256 * 1024,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      SSH_CONNECTION: "1",
+      PSIONIC_SKILL_DIR: opts.skillDir,
+      CLAUDE_SKILL_DIR: opts.skillDir
+    }
+  })
+
+  if (res.error) {
+    return `[command error: ${res.error.message}]`
+  }
+  const stdout = (res.stdout ?? "").trim()
+  const stderr = (res.stderr ?? "").trim()
+  if (res.status !== 0) {
+    const detail = stderr || stdout || `exit ${String(res.status)}`
+    return `[command failed: ${detail.slice(0, 200)}]`
+  }
+  return stdout.length > MAX_SKILL_PREPROCESS_OUTPUT_CHARS
+    ? `${stdout.slice(0, MAX_SKILL_PREPROCESS_OUTPUT_CHARS)}\n…[truncated command output]`
+    : stdout
+}
+
+export interface ExpandSkillWithHooksOptions {
+  readonly sessionId: string
+  readonly cwd: string
+  readonly trustedWorkspace: boolean
+  readonly commandTimeoutMs?: number | undefined
+  readonly rules?: ReadonlyArray<PermissionRule> | undefined
+  readonly hooks?: SessionHooksBridge | undefined
+}
+
+/**
+ * Expand a `SKILL.md` body while gating every `!` shell-command directive through
+ * `PreSkillShellCommand` hooks AND non-bypassable Layer 4 shell safety prior to spawn.
+ */
+export function expandSkillContentWithHooksEffect(
+  skill: DiscoveredSkillEntry,
+  rawArgs: string,
+  options: ExpandSkillWithHooksOptions
+): Effect.Effect<string | undefined> {
+  return Effect.gen(function* () {
+    const clipped = readSkillBody(skill)
+    if (!clipped) return undefined
+
+    const fmMatch = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(clipped)
+    const frontmatterPrefix = fmMatch ? clipped.slice(0, fmMatch[0].length) : ""
+    const rawBody = fmMatch ? clipped.slice(fmMatch[0].length) : clipped
+
+    const skillDir = resolveSkillDirForExpansion(skill.skillPath)
+    const isVirtual =
+      skill.skillPath.startsWith("<bundled>:") || skill.skillPath.startsWith("bundled://")
+
+    let out = rawBody.replace(
+      /\$\{(?:PSIONIC_SKILL_DIR|CLAUDE_SKILL_DIR)\}/g,
+      () => skillDir
+    )
+
+    // Trust-gated `!`command`` preprocessing runs BEFORE user `$ARGUMENTS` substitution,
+    // gated through `PreSkillShellCommand` hooks + Layer 4 shell safety prior to spawn.
+    if (options.trustedWorkspace === true && out.includes("!`")) {
+      const timeoutMs = Math.max(
+        100,
+        Math.min(
+          Math.floor(options.commandTimeoutMs ?? DEFAULT_SKILL_PREPROCESS_TIMEOUT_MS),
+          MAX_SKILL_PREPROCESS_TIMEOUT_MS
+        )
+      )
+      const execCwd =
+        options.cwd && options.cwd.trim().length > 0
+          ? options.cwd
+          : !isVirtual && fs.existsSync(skillDir)
+            ? skillDir
+            : process.cwd()
+
+      const engineHookRunnerOpt = yield* Effect.serviceOption(HookRunnerService)
+      const sessionHooks = options.hooks ?? getActiveSessionHooksBridge(options.sessionId)
+      const inlineRegex = /(?<![\\`])!`([^`\r\n]+)`(?!`)/g
+      const matches = [...out.matchAll(inlineRegex)]
+
+      if (matches.length > 0) {
+        let cursor = 0
+        let rebuilt = ""
+        for (const match of matches) {
+          const matchIndex = match.index ?? 0
+          const fullToken = match[0]
+          const rawCmd = (match[1] ?? "").trim()
+          rebuilt += out.slice(cursor, matchIndex)
+          cursor = matchIndex + fullToken.length
+
+          if (rawCmd.length === 0) {
+            continue
+          }
+
+          let effectiveCommand = rawCmd
+          let blockedReason: string | undefined
+
+          // 1. Engine `HookRunnerService.runPreSkillShellCommand` (if present in Effect context)
+          if (Option.isSome(engineHookRunnerOpt)) {
+            const engineRes = yield* engineHookRunnerOpt.value.runPreSkillShellCommand({
+              sessionId: options.sessionId,
+              skillName: skill.name,
+              skillPath: skill.skillPath,
+              ...(skill.source !== undefined ? { skillSource: skill.source } : {}),
+              command: effectiveCommand,
+              cwd: execCwd
+            })
+            if (engineRes.decision === "deny" || engineRes.decision === "ask") {
+              blockedReason =
+                engineRes.reason ??
+                `Blocked by PreSkillShellCommand hook`
+            } else if (engineRes.command.trim().length > 0) {
+              effectiveCommand = engineRes.command.trim()
+            }
+          }
+
+          // 2. Session `HookRunner` (`SessionHooksBridge.emitPreSkillShellCommand`)
+          if (blockedReason === undefined && sessionHooks) {
+            const bridgeRes = yield* sessionHooks.emitPreSkillShellCommand({
+              skillName: skill.name,
+              skillPath: skill.skillPath,
+              ...(skill.source !== undefined ? { skillSource: skill.source } : {}),
+              command: effectiveCommand
+            })
+            if (
+              bridgeRes.composed.decision === "deny" ||
+              bridgeRes.composed.decision === "ask" ||
+              bridgeRes.composed.decision === "defer" ||
+              !bridgeRes.composed.continue
+            ) {
+              blockedReason =
+                bridgeRes.composed.reason ??
+                `Blocked by PreSkillShellCommand hook (${bridgeRes.composed.decidedByHook ?? "PreSkillShellCommand"})`
+            } else if (
+              bridgeRes.composed.updatedCommand !== undefined &&
+              bridgeRes.composed.updatedCommand.trim().length > 0
+            ) {
+              effectiveCommand = bridgeRes.composed.updatedCommand.trim()
+            }
+          }
+
+          // 3. Non-bypassable Layer 4 shell safety check on effectiveCommand prior to spawn
+          if (blockedReason === undefined) {
+            const safety = evaluateSkillShellCommandSafety(effectiveCommand, {
+              cwd: execCwd,
+              rules: options.rules
+            })
+            if (!safety.allowed) {
+              blockedReason = `Blocked by Layer 4 shell safety: ${safety.reason ?? "unsafe command"}`
+            }
+          }
+
+          if (blockedReason !== undefined) {
+            rebuilt += `[skill command blocked: ${blockedReason}]`
+          } else {
+            rebuilt += spawnApprovedSkillInlineCommand(effectiveCommand, {
+              cwd: execCwd,
+              skillDir,
+              timeoutMs
+            })
+          }
+        }
+        rebuilt += out.slice(cursor)
+        out = rebuilt
+      }
+    }
+
+    const trimmedArgs = rawArgs.trim()
+    const tokens = tokenizeSkillArgsForExpansion(trimmedArgs)
+    out = out.replace(
+      /\$ARGUMENTS\[(\d+)\]|\$\{ARGUMENTS\}|\$ARGUMENTS\b|\$(\d+)\b/g,
+      (fullMatch, bracketIdx?: string, positionalIdx?: string) => {
+        if (bracketIdx !== undefined) {
+          const idx = Number(bracketIdx)
+          return Number.isInteger(idx) && idx >= 0 ? (tokens[idx] ?? "") : fullMatch
+        }
+        if (positionalIdx !== undefined) {
+          const idx = Number(positionalIdx)
+          if (!Number.isInteger(idx) || idx < 0) return fullMatch
+          if (idx < 10 || idx < tokens.length) {
+            return tokens[idx] ?? ""
+          }
+          return fullMatch
+        }
+        return trimmedArgs
+      }
+    )
+
+    return `${frontmatterPrefix}${out}`
+  })
+}
+
+export function expandSkillPromptWithHooksEffect(
+  skill: DiscoveredSkillEntry,
+  rawArgs: string,
+  options: ExpandSkillWithHooksOptions
+): Effect.Effect<string | undefined> {
+  return Effect.gen(function* () {
+    const expandedContent = yield* expandSkillContentWithHooksEffect(skill, rawArgs, options)
+    if (!expandedContent) return undefined
+    const taskPart =
+      rawArgs.trim().length > 0
+        ? `User request: ${rawArgs.trim()}`
+        : `Follow the '${skill.name}' skill instructions for the current workspace.`
+    return `<skill name="${skill.name}" path="${skill.skillPath}">\n${expandedContent}\n</skill>\n\n${taskPart}`
+  })
+}
+
 export interface TurnSkillsPreFlightResult {
   readonly cancelled: boolean
   readonly cancelMessage?: string | undefined
@@ -308,6 +659,7 @@ export function runTurnSkillsPreFlight(deps: {
     readonly content: string
     readonly preview: string
   }>
+  readonly hooks?: SessionHooksBridge | undefined
 }): Effect.Effect<TurnSkillsPreFlightResult> {
   return Effect.gen(function* () {
     const notices: Array<ChatTurnEvent> = []
@@ -443,13 +795,22 @@ export function runTurnSkillsPreFlight(deps: {
       )
     }
 
+    const cascadeRules = collectCascadePermissionRules(deps.cascade)
+
     // Stage C.3 — Direct leading `/skill-name` expansion when submitted directly to `streamTurn`
     if (directSlash) {
       const body = readSkillBody(directSlash.skill)
-      const expanded = expandSkillPrompt(directSlash.skill, directSlash.args, {
-        trustedWorkspace: deps.trustedWorkspace,
-        cwd: deps.cwd
-      })
+      const expanded = yield* expandSkillPromptWithHooksEffect(
+        directSlash.skill,
+        directSlash.args,
+        {
+          sessionId: deps.sessionId,
+          cwd: deps.cwd,
+          trustedWorkspace: deps.trustedWorkspace,
+          rules: cascadeRules,
+          hooks: deps.hooks
+        }
+      )
       if (body && expanded) {
         deps.recordInvokedSkill(directSlash.skill, body, "slash", undefined, {
           invocationKind: "explicit",
@@ -469,10 +830,14 @@ export function runTurnSkillsPreFlight(deps: {
     // Stage C.4 — Expand deduplicated inline `$skill` / `[$skill](skill:///...)` & structured mentions
     for (const item of mentionResolution.resolved) {
       const skill = item.skill
-      const expandedBody = expandSkillContent(skill, "", {
+      const rawExpanded = yield* expandSkillContentWithHooksEffect(skill, "", {
+        sessionId: deps.sessionId,
+        cwd: deps.cwd,
         trustedWorkspace: deps.trustedWorkspace,
-        cwd: deps.cwd
-      })?.trim()
+        rules: cascadeRules,
+        hooks: deps.hooks
+      })
+      const expandedBody = rawExpanded?.trim()
       if (!expandedBody || expandedBody.length === 0) continue
 
       deps.recordInvokedSkill(skill, expandedBody, "mention", undefined, {

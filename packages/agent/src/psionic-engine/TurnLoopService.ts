@@ -75,7 +75,11 @@ import {
   type DeadlineTracker,
   type TurnTimeoutPolicy
 } from "../providers/streamTimeout.ts"
-import { HookRunnerService, HookRunnerNode } from "./HookRunnerService.ts"
+import {
+  classifyEngineInterruptSource,
+  HookRunnerService,
+  HookRunnerNode
+} from "./HookRunnerService.ts"
 import {
   PermissionService,
   PermissionServiceNode,
@@ -102,7 +106,12 @@ import {
   TaskRuntimeService,
   TaskRuntimeNode
 } from "./TaskRuntimeService.ts"
-import { ToolPipeline, ToolPipelineNode } from "./ToolPipeline.ts"
+import {
+  ToolPipeline,
+  ToolPipelineNode,
+  type ProvenanceEscalationSink,
+  type VerifyFilePreconditionAndSnapshotResult
+} from "./ToolPipeline.ts"
 import {
   sortToolsDeterministicallyByName,
   TurnContextBuilder,
@@ -167,6 +176,14 @@ export interface EngineTurnExecutionInput {
     | ((input: string | URL | Request, init?: RequestInit) => Promise<Response>)
     | undefined
   readonly commitPartialOnAbort?: boolean | undefined
+  readonly verifySubagentOriginAgainstUserPrompt?:
+    | ((info: {
+        readonly sink: ProvenanceEscalationSink
+        readonly toolName: string
+        readonly rawArgs: string
+        readonly immutableUserPrompt: string
+      }) => boolean)
+    | undefined
   /** Set `false` when caller (`SessionHost`) already holds `SessionRunner.acquireTurnSlot`. */
   readonly acquireSlot?: boolean | undefined
 }
@@ -416,6 +433,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
         const userMsg: EngineChatMessage = {
           role: "user",
           content: effectiveUserPrompt,
+          provenance: "UserAuthored",
           ...(input.images && input.images.length > 0 ? { images: input.images } : {})
         }
         const workingMessages: Array<EngineChatMessage> = [...baseHistory, userMsg]
@@ -446,43 +464,77 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
         // Mutable abort-commit state captured by LIFO Scope finalizer
         let turnCompletedNormally = false
         let hitMaxRoundsStopCondition = false
+        let interruptHookDispatched = false
+        let activeRoundIndex = 0
         let inFlightPartialText = ""
         let inFlightPartialReasoning = ""
         let inFlightPartialToolCalls: Array<EngineToolCall> = []
         const releaseTurnLoop = runner.enterTurnLoopSync(input.sessionId)
 
-        yield* Scope.addFinalizerExit(turnScope, (exit) =>
-          Effect.sync(() => {
-            const wasInterrupted =
-              Exit.hasInterrupts(exit) || Boolean(combinedSignal.aborted)
-            releaseTurnLoop(
-              wasInterrupted
-                ? "Aborted"
-                : hitMaxRoundsStopCondition
-                  ? "StopCondition"
-                  : turnCompletedNormally
-                    ? "Finished"
-                    : "Error"
-            )
-            if (turnCompletedNormally) return
-            if (wasInterrupted) {
-              const committed = buildEngineAbortedTurnHistoryCommit({
-                newHistoryEntries,
-                partialText: inFlightPartialText,
-                partialReasoning: inFlightPartialReasoning,
-                partialToolCalls: inFlightPartialToolCalls,
-                commitPartialText: input.commitPartialOnAbort
+        const fireTurnInterruptHookOnce = (rawReason: unknown) =>
+          Effect.gen(function* () {
+            if (interruptHookDispatched || turnCompletedNormally) return
+            interruptHookDispatched = true
+            const reasonStr =
+              typeof rawReason === "string" && rawReason.trim().length > 0
+                ? rawReason.trim()
+                : "interrupted"
+            yield* hooks
+              .runInterrupt({
+                sessionId: input.sessionId,
+                turnId,
+                turn: input.turnNumber,
+                round: activeRoundIndex + 1,
+                reason: reasonStr,
+                source: classifyEngineInterruptSource(rawReason),
+                cwd: input.cwd
               })
-              if (committed.committedMessages.length > 0) {
-                input.onHistoryCommitted([...baseHistory, ...committed.committedMessages])
-                snapshots.finishTurn(input.turnNumber)
+              .pipe(Effect.catchCause(() => Effect.void))
+          })
+
+        yield* Scope.addFinalizerExit(turnScope, (exit) =>
+          Effect.uninterruptible(
+            Effect.gen(function* () {
+              const wasInterrupted =
+                Exit.hasInterrupts(exit) || Boolean(combinedSignal.aborted)
+              if (wasInterrupted && !turnCompletedNormally) {
+                yield* fireTurnInterruptHookOnce(
+                  input.signal?.aborted && input.signal.reason !== undefined
+                    ? input.signal.reason
+                    : combinedSignal.aborted
+                      ? combinedSignal.reason
+                      : "interrupted"
+                )
+              }
+              releaseTurnLoop(
+                wasInterrupted
+                  ? "Aborted"
+                  : hitMaxRoundsStopCondition
+                    ? "StopCondition"
+                    : turnCompletedNormally
+                      ? "Finished"
+                      : "Error"
+              )
+              if (turnCompletedNormally) return
+              if (wasInterrupted) {
+                const committed = buildEngineAbortedTurnHistoryCommit({
+                  newHistoryEntries,
+                  partialText: inFlightPartialText,
+                  partialReasoning: inFlightPartialReasoning,
+                  partialToolCalls: inFlightPartialToolCalls,
+                  commitPartialText: input.commitPartialOnAbort
+                })
+                if (committed.committedMessages.length > 0) {
+                  input.onHistoryCommitted([...baseHistory, ...committed.committedMessages])
+                  snapshots.finishTurn(input.turnNumber)
+                } else {
+                  snapshots.discardIfEmptyAndUncommitted(input.turnNumber)
+                }
               } else {
                 snapshots.discardIfEmptyAndUncommitted(input.turnNumber)
               }
-            } else {
-              snapshots.discardIfEmptyAndUncommitted(input.turnNumber)
-            }
-          })
+            })
+          )
         )
 
         const eventQueue = yield* Queue.unbounded<EngineTurnEvent, EngineTurnError | Cause.Done>()
@@ -513,7 +565,10 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
           const totalTracker = yield* makeDeadlineTracker("total", input.timeout?.total)
           const stepTrackersByRound = new Map<number, DeadlineTracker>()
 
-          const drainAllSteersForRound = (targetRoundNumber: number) =>
+          const drainAllSteersForRound = (
+            targetRoundNumber: number,
+            opts?: { readonly suppressInterrupt?: boolean | undefined }
+          ) =>
             Effect.gen(function* () {
               let appendedCount = 0
               const runnerSteers = yield* runner.drainPendingSteers(input.sessionId)
@@ -521,6 +576,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                 const steerMsg: EngineChatMessage = {
                   role: "user",
                   content: rs.prompt,
+                  provenance: "UserAuthored",
                   ...(rs.images && rs.images.length > 0 ? { images: rs.images } : {})
                 }
                 workingMessages.push(steerMsg)
@@ -534,11 +590,30 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                   const steerMsg: EngineChatMessage = {
                     role: "user",
                     content: cs.prompt,
+                    provenance: "UserAuthored",
                     ...(cs.images && cs.images.length > 0 ? { images: cs.images } : {})
                   }
                   workingMessages.push(steerMsg)
                   newHistoryEntries.push(steerMsg)
                   appendedCount += 1
+                }
+              }
+              if (appendedCount > 0 && completedRounds > 0 && !opts?.suppressInterrupt) {
+                const steerInterrupt = yield* hooks.runInterrupt({
+                  sessionId: input.sessionId,
+                  turnId,
+                  turn: input.turnNumber,
+                  round: targetRoundNumber,
+                  reason: "mid-turn live steering preemption",
+                  source: "steer",
+                  cwd: input.cwd
+                })
+                if (steerInterrupt.contextNotes.length > 0) {
+                  workingMessages.push({
+                    role: "user",
+                    content: steerInterrupt.contextNotes.join("\n\n"),
+                    provenance: "SystemPolicy"
+                  })
                 }
               }
               return appendedCount
@@ -562,6 +637,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
           )
 
           for (let round = 0; round < maxRounds; round += 1) {
+            activeRoundIndex = round
             if (combinedSignal.aborted) break
 
             // Deliver any steers already queued before this round begins
@@ -688,7 +764,14 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                         : unwrapped.effectiveRawArgs
 
                     return yield* toolPipeline.runStages<
-                      { readonly rawArgs: string; readonly feedbackNote?: string | undefined },
+                      {
+                        readonly rawArgs: string
+                        readonly feedbackNote?: string | undefined
+                        readonly precondition: Extract<
+                          VerifyFilePreconditionAndSnapshotResult,
+                          { readonly allowed: true }
+                        >
+                      },
                       {
                         readonly output: WorkspaceToolOutput
                         readonly fileDiff?: EngineFileDiff | undefined
@@ -766,10 +849,148 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                                     .pipe(Effect.ensuring(Effect.sync(leaveApproval)))
                                 }
                               : undefined
-                          const auth = yield* permissions.authorizeToolCall({
+
+                          // 1. Evaluate base PermissionService rules first so explicit `deny` rules ALWAYS win immediately
+                          const baseEval = permissions.evaluate({
                             toolName: unwrapped.effectiveName,
                             isReadOnly,
                             rawArgs: preHook.rawArgs,
+                            cwd: input.cwd,
+                            additionalDirs: input.additionalDirs,
+                            confineWorkspace: input.confineWorkspace
+                          })
+                          let candidateRawArgs = preHook.rawArgs
+                          let combinedFeedbackNote: string | undefined
+
+                          if (baseEval.behavior !== "deny") {
+                            // 2. Provenance Taint Gate (`PBD-06`): even under `bypassPermissions`,
+                            // require explicit `"ask"` confirmation before high-privilege escalation
+                            // sinks when `UntrustedExternal` content entered `TurnContext` since the
+                            // last `UserAuthored` turn!
+                            const taintVerdict = toolPipeline.evaluateProvenanceTaintGate({
+                              toolName: unwrapped.effectiveName,
+                              rawArgs: candidateRawArgs,
+                              cwd: input.cwd,
+                              permissionMode: permissions.getMode(),
+                              messages: workingMessages,
+                              verifySubagentOriginAgainstUserPrompt:
+                                input.verifySubagentOriginAgainstUserPrompt
+                            })
+                            if (taintVerdict.escalated && baseEval.behavior === "allow") {
+                              if (taintVerdict.behavior === "deny" || !wrappedApproval) {
+                                execIn.cancelPending("permission_denied")
+                                const rawTaintDeny = `Permission denied: ${taintVerdict.reason}${!wrappedApproval && taintVerdict.behavior === "ask" ? " (no interactive approval handler available)" : ""}`
+                                const unifiedTaintDeny = toolPipeline.normalizeUnifiedToolOutcome({
+                                  content: rawTaintDeny,
+                                  preview: "permission denied",
+                                  ok: false,
+                                  ...(input.scrubToolOutput !== undefined
+                                    ? {
+                                        scrub: (src) =>
+                                          input.scrubToolOutput!(unwrapped.effectiveName, src)
+                                      }
+                                    : {})
+                                })
+                                const deniedOut: WorkspaceToolOutput = {
+                                  ok: false,
+                                  preview: unifiedTaintDeny.scrubbedPreview,
+                                  content: unifiedTaintDeny.modelContent
+                                }
+                                return {
+                                  allowed: false as const,
+                                  deniedOutcome: {
+                                    result: {
+                                      call: execIn.call,
+                                      output: deniedOut,
+                                      messageContent: unifiedTaintDeny.modelContent,
+                                      mutated: false
+                                    },
+                                    events: [
+                                      EngineTurnEvent.cases.ToolCallResult.make({
+                                        id: callId,
+                                        turnId,
+                                        name: unwrapped.effectiveName,
+                                        ok: false,
+                                        preview: unifiedTaintDeny.scrubbedPreview,
+                                        content: unifiedTaintDeny.uiContent,
+                                        rawArgs: candidateRawArgs
+                                      })
+                                    ]
+                                  }
+                                }
+                              }
+
+                              const taintDecision = yield* wrappedApproval({
+                                toolName: unwrapped.effectiveName,
+                                summary: unwrapped.effectiveSummary,
+                                rawArgs: candidateRawArgs,
+                                reason: taintVerdict.reason,
+                                kind: "permission"
+                              })
+                              if (taintDecision.switchToMode) {
+                                permissions.setMode(taintDecision.switchToMode)
+                              }
+                              if (
+                                taintDecision.kind !== "allow" &&
+                                taintDecision.kind !== "allow-session"
+                              ) {
+                                execIn.cancelPending("permission_denied")
+                                const fb = taintDecision.feedback?.trim()
+                                  ? `User denied ${unwrapped.effectiveName} with feedback: ${taintDecision.feedback.trim()}`
+                                  : undefined
+                                const rawTaintUserDeny = `Permission denied: ${fb ?? `User denied tainted escalation '${unwrapped.effectiveName}'`}`
+                                const unifiedUserDeny = toolPipeline.normalizeUnifiedToolOutcome({
+                                  content: rawTaintUserDeny,
+                                  preview: "permission denied",
+                                  ok: false,
+                                  ...(input.scrubToolOutput !== undefined
+                                    ? {
+                                        scrub: (src) =>
+                                          input.scrubToolOutput!(unwrapped.effectiveName, src)
+                                      }
+                                    : {})
+                                })
+                                const deniedOut: WorkspaceToolOutput = {
+                                  ok: false,
+                                  preview: unifiedUserDeny.scrubbedPreview,
+                                  content: unifiedUserDeny.modelContent
+                                }
+                                return {
+                                  allowed: false as const,
+                                  deniedOutcome: {
+                                    result: {
+                                      call: execIn.call,
+                                      output: deniedOut,
+                                      messageContent: unifiedUserDeny.modelContent,
+                                      mutated: false
+                                    },
+                                    events: [
+                                      EngineTurnEvent.cases.ToolCallResult.make({
+                                        id: callId,
+                                        turnId,
+                                        name: unwrapped.effectiveName,
+                                        ok: false,
+                                        preview: unifiedUserDeny.scrubbedPreview,
+                                        content: unifiedUserDeny.uiContent,
+                                        rawArgs: candidateRawArgs
+                                      })
+                                    ]
+                                  }
+                                }
+                              }
+                              if (taintDecision.updatedInput !== undefined) {
+                                candidateRawArgs = JSON.stringify(taintDecision.updatedInput)
+                              }
+                              if (taintDecision.feedback?.trim()) {
+                                combinedFeedbackNote = `User approved ${unwrapped.effectiveName} with guidance: ${taintDecision.feedback.trim()}`
+                              }
+                            }
+                          }
+
+                          const auth = yield* permissions.authorizeToolCall({
+                            toolName: unwrapped.effectiveName,
+                            isReadOnly,
+                            rawArgs: candidateRawArgs,
                             summary: unwrapped.effectiveSummary,
                             cwd: input.cwd,
                             additionalDirs: input.additionalDirs,
@@ -813,37 +1034,88 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                                     ok: false,
                                     preview: unifiedPermDeny.scrubbedPreview,
                                     content: unifiedPermDeny.uiContent,
-                                    rawArgs: preHook.rawArgs
+                                    rawArgs: candidateRawArgs
                                   })
                                 ]
                               }
                             }
                           }
 
+                          // 3. Deterministic `read-before-edit` & dirty-file pre-overwrite snapshot (`PBD-06`)
+                          const precondition = toolPipeline.verifyFilePreconditionAndSnapshot({
+                            toolName: unwrapped.effectiveName,
+                            rawArgs: auth.effectiveRawArgs,
+                            cwd: input.cwd,
+                            turnNumber: input.turnNumber,
+                            fileStateCache,
+                            turnSnapshots: snapshots,
+                            additionalDirs: input.additionalDirs,
+                            confineWorkspace: input.confineWorkspace
+                          })
+                          if (!precondition.allowed) {
+                            const unifiedPrecondFail = toolPipeline.normalizeUnifiedToolOutcome({
+                              content: precondition.message,
+                              preview: precondition.preview,
+                              ok: false,
+                              ...(input.scrubToolOutput !== undefined
+                                ? {
+                                    scrub: (src) =>
+                                      input.scrubToolOutput!(unwrapped.effectiveName, src)
+                                  }
+                                : {})
+                            })
+                            const failOut: WorkspaceToolOutput = {
+                              ok: false,
+                              preview: unifiedPrecondFail.scrubbedPreview,
+                              content: unifiedPrecondFail.modelContent
+                            }
+                            return {
+                              allowed: false as const,
+                              deniedOutcome: {
+                                result: {
+                                  call: execIn.call,
+                                  output: failOut,
+                                  messageContent: unifiedPrecondFail.modelContent,
+                                  mutated: false
+                                },
+                                events: [
+                                  EngineTurnEvent.cases.ToolCallResult.make({
+                                    id: callId,
+                                    turnId,
+                                    name: unwrapped.effectiveName,
+                                    ok: false,
+                                    preview: unifiedPrecondFail.scrubbedPreview,
+                                    content: unifiedPrecondFail.uiContent,
+                                    rawArgs: auth.effectiveRawArgs
+                                  })
+                                ]
+                              }
+                            }
+                          }
+
+                          const finalFeedbackNote = auth.feedbackNote ?? combinedFeedbackNote
                           return {
                             allowed: true as const,
                             auth: {
                               rawArgs: auth.effectiveRawArgs,
-                              ...(auth.feedbackNote !== undefined
-                                ? { feedbackNote: auth.feedbackNote }
+                              precondition,
+                              ...(finalFeedbackNote !== undefined
+                                ? { feedbackNote: finalFeedbackNote }
                                 : {})
                             }
                           }
                         }),
                       execute: (auth) =>
                         Effect.gen(function* () {
-                          const mutatedPath = extractMutatedFilePath(
-                            unwrapped.effectiveName,
-                            auth.rawArgs,
-                            input.cwd
-                          )
-                          const pendingSnap = mutatedPath
-                            ? snapshots.preparePreEditSnapshot(input.turnNumber, mutatedPath)
-                            : undefined
-                          const preEditText =
-                            pendingSnap?.existed && pendingSnap.buffer
-                              ? pendingSnap.buffer.toString("utf8")
-                              : undefined
+                          const mutatedPath =
+                            auth.precondition.resolvedPath ??
+                            extractMutatedFilePath(
+                              unwrapped.effectiveName,
+                              auth.rawArgs,
+                              input.cwd
+                            )
+                          const pendingNewSnap = auth.precondition.pendingNewFileSnapshot
+                          const preEditText = auth.precondition.preEditText
 
                           // Live 75ms stdout tail + 1Hz silent-command heartbeat for `bash`
                           let bashTailFilePath: string | undefined
@@ -1143,8 +1415,8 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
 
                           let fileDiff: EngineFileDiff | undefined
                           if (normalizedOut.ok && mutatedPath) {
-                            if (pendingSnap) {
-                              snapshots.commitPreEditSnapshot(input.turnNumber, pendingSnap)
+                            if (pendingNewSnap) {
+                              snapshots.commitPreEditSnapshot(input.turnNumber, pendingNewSnap)
                             }
                             let postText: string | undefined
                             try {
@@ -1691,7 +1963,23 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
             )
 
             if (roundResult.kind === "pre_output_steer_restart") {
-              yield* drainAllSteersForRound(round + 1)
+              const steerInterrupt = yield* hooks.runInterrupt({
+                sessionId: input.sessionId,
+                turnId,
+                turn: input.turnNumber,
+                round: round + 1,
+                reason: "steer_pre_output_restart",
+                source: "steer",
+                cwd: input.cwd
+              })
+              yield* drainAllSteersForRound(round + 1, { suppressInterrupt: true })
+              if (steerInterrupt.contextNotes.length > 0) {
+                workingMessages.push({
+                  role: "user",
+                  content: steerInterrupt.contextNotes.join("\n\n"),
+                  provenance: "SystemPolicy"
+                })
+              }
               round -= 1
               continue
             }
@@ -1730,7 +2018,8 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                 streamInterruptionRetries += 1
                 workingMessages.push({
                   role: "user",
-                  content: STREAM_INTERRUPTION_NUDGE
+                  content: STREAM_INTERRUPTION_NUDGE,
+                  provenance: "SystemPolicy"
                 })
                 round -= 1
                 continue
@@ -1821,6 +2110,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
             const assistantMsg: EngineChatMessage = {
               role: "assistant",
               content: assistantText,
+              provenance: "LocalToolObserved",
               ...(assistantReasoning.length > 0 ? { reasoningContent: assistantReasoning } : {}),
               ...(done?.reasoningId !== undefined ? { reasoningId: done.reasoningId } : {}),
               ...(done?.reasoningEncryptedContent !== undefined
@@ -1864,7 +2154,8 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                 }
                 const contMsg: EngineChatMessage = {
                   role: "user",
-                  content: stopDecision.continueWithPrompt
+                  content: stopDecision.continueWithPrompt,
+                  provenance: "SystemPolicy"
                 }
                 workingMessages.push(contMsg)
                 newHistoryEntries.push(contMsg)
@@ -1891,6 +2182,10 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                 toolCallId: rec.call.id,
                 toolName: rec.call.name,
                 content: rec.messageContent,
+                provenance: contextBuilder.classifyToolOutputProvenance(
+                  rec.call.name,
+                  rec.call.arguments
+                ),
                 ...(convertedImages ? { images: convertedImages } : {})
               }
               workingMessages.push(toolMsg)
@@ -1907,11 +2202,16 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
             if (midTurnTaskNotes.length > 0) {
               const noteMsg: EngineChatMessage = {
                 role: "user",
-                content: formatTaskNotificationsBlock(midTurnTaskNotes)
+                content: formatTaskNotificationsBlock(midTurnTaskNotes),
+                provenance: "LocalToolObserved"
               }
               workingMessages.push(noteMsg)
               newHistoryEntries.push(noteMsg)
             }
+          }
+
+          if (combinedSignal.aborted) {
+            yield* fireTurnInterruptHookOnce(combinedSignal.reason ?? "aborted")
           }
 
           if (!combinedSignal.aborted) {
@@ -1988,12 +2288,20 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
           executeLoop.pipe(
             Effect.matchCauseEffect({
               onFailure: (cause) =>
-                Effect.sync(() => {
+                Effect.gen(function* () {
+                  if (combinedSignal.aborted || Cause.hasInterruptsOnly(cause)) {
+                    yield* fireTurnInterruptHookOnce(
+                      combinedSignal.aborted ? combinedSignal.reason : "interrupted"
+                    )
+                  }
                   releaseTurnLoop(combinedSignal.aborted ? "Aborted" : "Error")
                   Queue.failCauseUnsafe(eventQueue, cause)
                 }),
               onSuccess: () =>
-                Effect.sync(() => {
+                Effect.gen(function* () {
+                  if (combinedSignal.aborted) {
+                    yield* fireTurnInterruptHookOnce(combinedSignal.reason ?? "aborted")
+                  }
                   releaseTurnLoop(
                     combinedSignal.aborted
                       ? "Aborted"

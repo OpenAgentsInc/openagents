@@ -144,6 +144,9 @@ export function classifyToolCallForExecutor(
         readonly parsedInput?: unknown
       }
     ) => PermissionDecision
+    readonly isTaintedEscalationSink?:
+      | ((toolName: string, rawArgs: string) => boolean)
+      | undefined
   }
 ): StreamingToolMetadata {
   const callId = makeToolCallId(
@@ -198,7 +201,10 @@ export function classifyToolCallForExecutor(
       worktreeRoot: deps.worktreeRoot,
       readOnlyMode: false
     }).safe
-  const requiresApproval = permDecision.behavior === "ask" || worktreeUnsafe
+  const taintedEscalation = Boolean(
+    deps.isTaintedEscalationSink?.(permTarget.effectiveName, permTarget.effectiveRawArgs)
+  )
+  const requiresApproval = permDecision.behavior === "ask" || worktreeUnsafe || taintedEscalation
   const concurrencySafe = toolConcurrencySafe && !requiresApproval
   const isForkSubagent =
     permTarget.effectiveName === AGENT_TOOL_NAME &&
@@ -659,6 +665,7 @@ export function executeSingleToolCall(
     let preEditTextContent: string | undefined
     let preEditExisted = false
     let resolvedMutatedTargetPath: string | undefined
+    let filePreconditionBlockedOutput: WorkspaceToolOutput | undefined
     if (
       deps.containerBinding === null &&
       deps.depth === 0 &&
@@ -680,49 +687,32 @@ export function executeSingleToolCall(
       deps.containerBinding === null &&
       (permTarget.effectiveName === "write" ||
         permTarget.effectiveName === "edit" ||
+        permTarget.effectiveName === "patch" ||
         permTarget.effectiveName === NOTEBOOK_EDIT_TOOL_NAME)
     ) {
-      const targetPath = extractToolFilePath(executedEffectiveRawArgs)
-      if (targetPath) {
-        try {
-          const resolvedTarget = resolveToolPath(
-            callToolContext.cwd,
-            targetPath,
-            process.env["OA_AGENT_CONFINE_CWD"] === "1",
-            deps.getAdditionalDirs()
-          )
-          resolvedMutatedTargetPath = resolvedTarget
-          if (deps.depth === 0) {
-            pendingTurnSnapshot = deps.turnSnapshots.preparePreEditSnapshot(
-              deps.turnNumber,
-              resolvedTarget
-            )
-          }
-          if (pendingTurnSnapshot) {
-            preEditExisted = pendingTurnSnapshot.existed
-            const snapBuf = pendingTurnSnapshot.buffer
-            if (
-              snapBuf &&
-              snapBuf.byteLength <= 512 * 1024 &&
-              !snapBuf.subarray(0, Math.min(snapBuf.byteLength, 8_192)).includes(0)
-            ) {
-              preEditTextContent = snapBuf.toString("utf8")
-            }
-          } else if (fs.existsSync(resolvedTarget)) {
-            const stat = fs.statSync(resolvedTarget)
-            if (stat.isFile()) {
-              preEditExisted = true
-              if (stat.size <= 512 * 1024) {
-                const rawBuf = fs.readFileSync(resolvedTarget)
-                if (!rawBuf.subarray(0, Math.min(rawBuf.byteLength, 8_192)).includes(0)) {
-                  preEditTextContent = rawBuf.toString("utf8")
-                }
-              }
-            }
-          }
-        } catch {
-          // Path errors are reported directly by the tool
+      const precond = deps.toolPipeline.verifyFilePreconditionAndSnapshot({
+        toolName: permTarget.effectiveName,
+        rawArgs: executedEffectiveRawArgs,
+        cwd: callToolContext.cwd,
+        turnNumber: deps.turnNumber,
+        fileStateCache: deps.fileStateCache,
+        turnSnapshots: deps.depth === 0 ? deps.turnSnapshots : undefined,
+        additionalDirs: deps.getAdditionalDirs(),
+        confineWorkspace: process.env["OA_AGENT_CONFINE_CWD"] === "1",
+        enableHashlines: callToolContext.enableHashlines
+      })
+      if (!precond.allowed) {
+        resolvedMutatedTargetPath = precond.resolvedPath
+        filePreconditionBlockedOutput = {
+          ok: false,
+          preview: precond.preview,
+          content: precond.message
         }
+      } else {
+        resolvedMutatedTargetPath = precond.resolvedPath
+        preEditExisted = precond.existedBefore === true
+        pendingTurnSnapshot = precond.pendingNewFileSnapshot
+        preEditTextContent = precond.preEditText
       }
     }
 
@@ -868,7 +858,9 @@ export function executeSingleToolCall(
     const roundForkSnapshot = deps.getRoundForkSnapshot()
     let output: WorkspaceToolOutput
     try {
-      output = isSubagentTool(permTarget.effectiveTool)
+      output = filePreconditionBlockedOutput
+        ? filePreconditionBlockedOutput
+        : isSubagentTool(permTarget.effectiveTool)
         ? yield* permTarget.effectiveTool.executeWithHooks(
             executedEffectiveRawArgs,
             executionToolContext,
@@ -945,6 +937,42 @@ export function executeSingleToolCall(
                             preview: innerAuth.preview,
                             content: innerAuth.content
                           }
+                        }
+                        if (deps.containerBinding === null) {
+                          const innerPrecond =
+                            deps.toolPipeline.verifyFilePreconditionAndSnapshot({
+                              toolName: innerTool.name,
+                              rawArgs: innerAuth.effectiveRawArgs,
+                              cwd: innerCtx.cwd,
+                              turnNumber: deps.turnNumber,
+                              fileStateCache: innerCtx.fileStateCache ?? deps.fileStateCache,
+                              turnSnapshots: deps.depth === 0 ? deps.turnSnapshots : undefined,
+                              additionalDirs: deps.getAdditionalDirs(),
+                              confineWorkspace: process.env["OA_AGENT_CONFINE_CWD"] === "1",
+                              enableHashlines: innerCtx.enableHashlines
+                            })
+                          if (!innerPrecond.allowed) {
+                            return {
+                              ok: false,
+                              preview: innerPrecond.preview,
+                              content: innerPrecond.message
+                            }
+                          }
+                          const innerOut = yield* innerTool.executeRaw(
+                            innerAuth.effectiveRawArgs,
+                            innerCtx
+                          )
+                          if (
+                            innerPrecond.pendingNewFileSnapshot &&
+                            innerOut.ok &&
+                            innerOut.mutated
+                          ) {
+                            deps.turnSnapshots.commitPreEditSnapshot(
+                              deps.turnNumber,
+                              innerPrecond.pendingNewFileSnapshot
+                            )
+                          }
+                          return innerOut
                         }
                         return yield* innerTool.executeRaw(innerAuth.effectiveRawArgs, innerCtx)
                       })

@@ -4,16 +4,19 @@
  * SystemOne routing/briefing integration, and aborted-turn history commit.
  */
 import {
+  HookRunnerService,
   SessionEventBus,
   SessionRunner,
   ToolPipeline,
   TurnContextBuilder,
   TurnStepExecutor,
+  classifyEngineInterruptSource,
   type PsionicEngineServices
 } from "@openagentsinc/agent/psionic-engine/index.ts"
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
 import { forwardPsionicQwen4WorkspaceContext } from "@openagentsinc/agent/providers/qwen4WorkspaceContext.ts"
 import * as Effect from "effect/Effect"
+import * as Fiber from "effect/Fiber"
 import * as Match from "effect/Match"
 import * as Queue from "effect/Queue"
 import * as Stream from "effect/Stream"
@@ -278,20 +281,71 @@ export function runMultiStepTurn(
       const stepExecutor = yield* TurnStepExecutor
       const contextBuilder = yield* TurnContextBuilder
       const toolPipeline = yield* ToolPipeline
+      const engineHooks = yield* HookRunnerService
       const eventBus = yield* SessionEventBus
       const runner = yield* SessionRunner
       const sessionId = host.getSessionId()
 
       let activeCleanupFn: ((signalAborted: boolean) => void) | undefined
+      let activeTurnIdForInterrupt: ReturnType<typeof formatTurnId> | undefined
+      let activeTurnNumberForInterrupt = 0
+      let activeRoundForInterrupt = 0
+      let turnCompletedNormally = false
+      let abortInterruptHookFired = false
+      const pendingSteerInterruptFibers: Array<Fiber.Fiber<unknown, unknown>> = []
 
       return stepExecutor.runSerializedTurnStream<ChatTurnEvent, ChatProviderError>({
         sessionId,
         signal: options.signal,
         onTurnExit: (exitInfo) =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
             const cleaned = activeCleanupFn
             activeCleanupFn = undefined
             cleaned?.(exitInfo.signalAborted || exitInfo.interrupted)
+
+            if (pendingSteerInterruptFibers.length > 0) {
+              const fibers = pendingSteerInterruptFibers.splice(0, pendingSteerInterruptFibers.length)
+              yield* Fiber.awaitAll(fibers)
+            }
+
+            if (
+              !turnCompletedNormally &&
+              !abortInterruptHookFired &&
+              (exitInfo.interrupted || exitInfo.signalAborted || Boolean(options.signal?.aborted))
+            ) {
+              abortInterruptHookFired = true
+              const rawReason =
+                options.signal?.aborted && options.signal.reason !== undefined
+                  ? String(options.signal.reason)
+                  : (exitInfo.interruptReason ?? "turn interrupted")
+              const reasonText = rawReason.trim().length > 0 ? rawReason.trim() : "turn interrupted"
+              const source =
+                options.signal?.aborted && options.signal.reason !== undefined
+                  ? classifyEngineInterruptSource(rawReason)
+                  : (exitInfo.interruptSource ?? classifyEngineInterruptSource(rawReason))
+              yield* engineHooks.runInterrupt({
+                sessionId,
+                ...(activeTurnIdForInterrupt !== undefined ? { turnId: activeTurnIdForInterrupt } : {}),
+                ...(activeTurnNumberForInterrupt > 0 ? { turn: activeTurnNumberForInterrupt } : {}),
+                round: activeRoundForInterrupt,
+                reason: reasonText,
+                source,
+                cwd: host.getCwd()
+              })
+              yield* host.hooks.emitInterrupt(
+                {
+                  ...(activeTurnIdForInterrupt !== undefined ? { turnId: activeTurnIdForInterrupt } : {}),
+                  ...(activeTurnNumberForInterrupt > 0 ? { turn: activeTurnNumberForInterrupt } : {}),
+                  round: activeRoundForInterrupt,
+                  reason: reasonText,
+                  source
+                },
+                {
+                  endpoint: host.getEndpoint(),
+                  fetchImpl: options.fetchImpl
+                }
+              )
+            }
           }),
         buildStream: ({ slot, combinedSignal }) =>
           Stream.unwrap(
@@ -305,6 +359,8 @@ export function runMultiStepTurn(
               ]
               const turnNumber = host.getTurns() + 1
               const turnId = formatTurnId(sessionId, turnNumber)
+              activeTurnIdForInterrupt = turnId
+              activeTurnNumberForInterrupt = turnNumber
               slot.setTurnId(turnId)
               const skillsPreFlight = yield* host.runSkillsTurnPreFlight({
                 userPrompt,
@@ -391,10 +447,44 @@ export function runMultiStepTurn(
                   : new LiveSteeringChannel(effectiveOptions.liveSteering, 0)
                 : undefined
 
+              const turnAmbientContext = yield* Effect.context<never>()
+              const forkTurnEffect = Effect.runForkWith(turnAmbientContext)
+
               const commitConsumedSteeringMessages = (
                 consumed: ReadonlyArray<ConsumedLiveSteeringMessage>
               ): void => {
                 if (consumed.length === 0) return
+                const steerRound = consumed[0]?.consumedAtRound ?? activeRoundForInterrupt
+                const steerFiber = forkTurnEffect(
+                  Effect.all(
+                    [
+                      engineHooks.runInterrupt({
+                        sessionId,
+                        turnId,
+                        turn: turnNumber,
+                        round: steerRound,
+                        reason: "mid-turn live steering preemption",
+                        source: "steer",
+                        cwd: host.getCwd()
+                      }),
+                      host.hooks.emitInterrupt(
+                        {
+                          turnId,
+                          turn: turnNumber,
+                          round: steerRound,
+                          reason: "mid-turn live steering preemption",
+                          source: "steer"
+                        },
+                        {
+                          endpoint: host.getEndpoint(),
+                          fetchImpl: effectiveOptions.fetchImpl
+                        }
+                      )
+                    ],
+                    { discard: true }
+                  )
+                )
+                pendingSteerInterruptFibers.push(steerFiber)
                 const activeTranscript = host.getTranscript()
                 for (const msg of consumed) {
                   const chatMsg: ChatMessage =
@@ -624,6 +714,7 @@ export function runMultiStepTurn(
     readonly thoughtSignatureModelId?: string | undefined
     readonly schedulePostTurnWork: boolean
   }): ChatTurnEvent => {
+    turnCompletedNormally = true
     const hasVisibleReply = doneInput.finalText.trim().length > 0
     const assistantEntry: ChatMessage = {
       role: "assistant",
@@ -851,6 +942,7 @@ export function runMultiStepTurn(
       let roundDecisionEndpoint: DecisionEndpoint | undefined
       let roundForkSnapshot: PsionicParentForkSnapshot | undefined
       let roundCommitted = false
+      activeRoundForInterrupt = round
       const roundExecutedCalls = new Set<string>()
       const roundExhaustiveUnfilteredGreps = new Map<string, string>()
 
@@ -863,7 +955,15 @@ export function runMultiStepTurn(
           deferredCandidatePool,
           activeTurnEndpoint,
           worktreeRoot: host.worktreeRoot,
-          evaluateToolPermission: host.evaluateToolPermission
+          evaluateToolPermission: host.evaluateToolPermission,
+          isTaintedEscalationSink: (toolName, rawArgs) =>
+            toolPipeline.evaluateProvenanceTaintGate({
+              toolName,
+              rawArgs,
+              cwd: decisionCwd,
+              permissionMode: currentPermMode,
+              messages: turnMessages
+            }).escalated
         })
 
       let roundTtsrForceApprovalKeys: ReadonlySet<string> | undefined
@@ -928,6 +1028,8 @@ export function runMultiStepTurn(
               round,
               systemPrompt: currentRoundSystemPrompt,
               forceTtsrApprovalKeys: roundTtsrForceApprovalKeys,
+              toolPipeline,
+              provenanceMessages: turnMessages,
               onTtsrTrigger: (ev) => {
                 host.getTranscript()?.recordTtsrTrigger?.({
                   turn: turnNumber,
