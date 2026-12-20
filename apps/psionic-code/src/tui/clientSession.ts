@@ -288,6 +288,7 @@ export function handleClientSlashInput(
   if (cmd === "hooks") return { kind: "output", text: "", openModal: "hooks" }
   if (cmd === "agents") return { kind: "output", text: "", openModal: "agents" }
   if (cmd === "skills") return { kind: "output", text: "", openModal: "skills" }
+  if (cmd === "wallet") return { kind: "output", text: "", openModal: "wallet", modalArgs: arg }
   if (cmd === "memory") return { kind: "output", text: "", openModal: "memory" }
   if (cmd === "team") return { kind: "output", text: "", openModal: "team" }
   if (cmd === "permissions") return { kind: "output", text: "", openModal: "permissions" }

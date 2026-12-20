@@ -36,6 +36,7 @@ export const CommandModalId = Schema.Literals([
   "hooks",
   "agents",
   "skills",
+  "wallet",
   "memory",
   "team",
   "export",
@@ -286,6 +287,14 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     description: "List discovered skills and custom slash commands",
     submitImmediately: true,
     modal: "skills"
+  },
+  {
+    name: "wallet",
+    kind: "local",
+    description: "Open Bitcoin / Lightning / Spark wallet (send, receive, withdraw, policy)",
+    argumentHint: "[overview|receive|send|history|policy]",
+    submitImmediately: true,
+    modal: "wallet"
   },
   {
     name: "output-style",

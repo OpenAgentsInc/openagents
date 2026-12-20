@@ -1,0 +1,30 @@
+{
+  "name": "@openagentsinc/wallet",
+  "version": "0.1.0",
+  "description": "Self-custodial Bitcoin, Lightning, and Spark wallet core (Breez Spark SDK + BIP-39/NIP-06 custody + SpendPolicy) for Psionic Code and OpenAgents.",
+  "license": "SEE LICENSE IN LICENSE",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*.ts": "./src/*.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "check": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --config vitest.config.ts"
+  },
+  "dependencies": {
+    "@breeztech/breez-sdk-spark": "0.29.0",
+    "@effect/platform-node": "catalog:effect",
+    "@openagentsinc/shared": "workspace:*",
+    "effect": "catalog:effect"
+  },
+  "devDependencies": {
+    "@anomaly/tear": "catalog:",
+    "@effect/vitest": "catalog:effect",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

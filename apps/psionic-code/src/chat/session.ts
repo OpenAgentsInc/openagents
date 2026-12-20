@@ -1031,6 +1031,7 @@ export class ChatSession {
       hookFetchImpl: this.hookFetchImpl,
       hookLookupImpl: this.hookLookupImpl,
       getActiveTurnFetchImpl: () => this.activeTurnFetchImpl,
+      getActiveTurnApprovalHandler: () => this.activeTurnApprovalHandler,
       getEndpoint: () => this.endpoint,
       getCloudAuth: () => this.cloudAuth,
       getCwd: () => this.cwd,

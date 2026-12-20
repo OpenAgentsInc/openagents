@@ -79,6 +79,7 @@
     "@openagentsinc/agent": "workspace:*",
     "@openagentsinc/effect-acp": "workspace:*",
     "@openagentsinc/shared": "workspace:*",
+    "@openagentsinc/wallet": "workspace:*",
     "@opentui/core": "0.9.18",
     "@opentui/keymap": "0.9.18",
     "effect": "catalog:effect"

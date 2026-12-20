@@ -474,6 +474,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         void composer?.workspaceFileIndex.warmAsync()
         void hydrateTBenchAutocompleteTasksAsync()
         warmHighlighter().catch(() => {})
+        void hydrateWalletFooterBadgeAsync()
       }, 50)
       postFrameWarmupTimer.unref?.()
     }
@@ -491,7 +492,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   const {
     shell, viewportBox, scrollBox, subagentScrollBox, resumePickerBox, overlayPickerBox, modalOverlayBox,
     stickyPromptBar, stickyPromptText, jumpToBottomBar, jumpToBottomText, toastSlotBox, transcriptViewportBox,
-    activityText, inputBox, promptGlyph, input, footerBar, footerLeftText, footerRightText,
+    activityText, inputBox, promptGlyph, input, footerBar, footerLeftText, footerRightText, footerWalletText,
     statusLineBox, agentPanelBox, autocompleteBox, queueBarBox, approvalPanelBox, todoStripBox
   } = createTuiShellLayout(renderer, theme, activeMode, DEFAULT_COMPOSER_PLACEHOLDER)
   const viewportSlot = new RenderSlot<Renderable, BoxRenderable>(viewportBox, { destroyOnEvict: false })
@@ -568,7 +569,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   })
 
   const chrome = createChromeController({
-    renderer, shell, inputBox, input, promptGlyph, activityText, footerBar, footerLeftText, footerRightText,
+    renderer, shell, inputBox, input, promptGlyph, activityText, footerBar, footerLeftText, footerRightText, footerWalletText,
     statusLineBox, agentPanelBox, toastSlotBox, terminalColorDepth, mcpManager, workspaceTrustEnabled,
     isClosing: () => closing,
     isTurnActive: () => turnGuard.isActive(),
@@ -602,6 +603,46 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     },
     getWelcomeRefs: () => ({ subtitleText: welcomeSubtitleText, cardModelText: welcomeCardModelText, cardEndpointText: welcomeCardEndpointText })
   })
+
+  footerWalletText.onMouseDown = () => {
+    if (closing) return
+    void wave3Modals.openModalAsync("wallet")
+  }
+  let unsubscribeWalletRuntime: (() => void) | undefined
+  const hydrateWalletFooterBadgeAsync = async (): Promise<void> => {
+    try {
+      const [{ getPsionicWalletRuntime }, { formatWalletRailBadge }] = await Promise.all([
+        import("../wallet/walletRuntime.ts"),
+        import("@openagentsinc/wallet")
+      ])
+      if (closing) return
+      const rt = getPsionicWalletRuntime()
+      unsubscribeWalletRuntime?.()
+      unsubscribeWalletRuntime = rt.subscribe((snapshot) => {
+        if (closing) return
+        chrome.setWalletBalanceText(
+          formatWalletRailBadge({
+            balanceSats: snapshot.balanceSats,
+            initialized: snapshot.initialized,
+            syncing: snapshot.loading
+          })
+        )
+      })
+      const initialSnap = rt.getSnapshot()
+      chrome.setWalletBalanceText(
+        formatWalletRailBadge({
+          balanceSats: initialSnap.balanceSats,
+          initialized: initialSnap.initialized,
+          syncing: initialSnap.loading
+        })
+      )
+      if (rt.getSnapshot().initialized) {
+        await rt.refresh().catch(() => {})
+      }
+    } catch {
+      // Wallet badge degrades gracefully to ₿ 0 sats when runtime is unavailable.
+    }
+  }
 
   let overlayPickersRef: ReturnType<typeof createOverlayPickerController> | undefined
   let baseTranscriptRef: ReturnType<typeof createTranscriptController> | undefined
@@ -1328,6 +1369,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (!isInjectedRenderer) process.off("SIGCONT", onSigContResume)
     removeSignalHandlers?.()
     removeSignalHandlers = undefined
+    unsubscribeWalletRuntime?.()
+    unsubscribeWalletRuntime = undefined
     if (typingGuardRefreshTimer) { clearTimeout(typingGuardRefreshTimer); typingGuardRefreshTimer = undefined }
     approvalQueue.denyAllPending("Session exited")
     modalCoordinator.clear()

@@ -642,6 +642,7 @@ export interface ChromeControllerDeps {
   readonly footerBar: BoxRenderable
   readonly footerLeftText: TextRenderable
   readonly footerRightText: TextRenderable
+  readonly footerWalletText?: TextRenderable | undefined
   readonly statusLineBox: BoxRenderable
   readonly agentPanelBox: BoxRenderable
   readonly toastSlotBox: BoxRenderable
@@ -692,6 +693,7 @@ export interface ChromeController {
   readonly isSpinnerRunning: () => boolean
   readonly getVisibleSubagents: () => ReadonlyArray<SubagentRecordView>
   readonly getFooterRightText: () => string
+  readonly setWalletBalanceText: (badgeText: string) => void
   readonly refreshAgentPanel: () => void
   readonly updateChrome: (endpoint?: ChatEndpoint) => void
   readonly applyThemeTokensLive: (
@@ -1130,6 +1132,9 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     deps.input.selectionFg = selColors.selectionFg
     deps.footerLeftText.fg = nextTokens.text.muted
     deps.footerRightText.fg = nextTokens.text.muted
+    if (deps.footerWalletText) {
+      deps.footerWalletText.fg = nextTokens.text.accent
+    }
     renderToastSlot(toastQueue.getSnapshot())
     deps.onThemeApplied()
     refreshAgentPanel()
@@ -1150,6 +1155,12 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     statusLineController = undefined
   }
 
+  const setWalletBalanceText = (badgeText: string): void => {
+    if (deps.isClosing() || !deps.footerWalletText) return
+    deps.footerWalletText.content = badgeText
+    renderer.requestRender()
+  }
+
   return {
     toastQueue,
     stalledRetryTracker,
@@ -1162,6 +1173,7 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     isSpinnerRunning: () => spinnerTimer !== undefined,
     getVisibleSubagents,
     getFooterRightText,
+    setWalletBalanceText,
     refreshAgentPanel,
     updateChrome,
     applyThemeTokensLive,
@@ -1191,6 +1203,7 @@ export interface TuiShellLayout {
   readonly footerBar: BoxRenderable
   readonly footerLeftText: TextRenderable
   readonly footerRightText: TextRenderable
+  readonly footerWalletText: TextRenderable
   readonly statusLineBox: BoxRenderable
   readonly agentPanelBox: BoxRenderable
   readonly autocompleteBox: BoxRenderable
@@ -1244,9 +1257,13 @@ export function createTuiShellLayout(
 
   const footerBar = new BoxRenderable(renderer, { id: "psionic-footer", width: "100%", height: 1, flexDirection: "row", justifyContent: "space-between", paddingLeft: 2, paddingRight: 2 })
   const footerLeftText = new TextRenderable(renderer, { id: "psionic-footer-left", content: formatFooterLeft({ mode: activeMode }), fg: theme.text.muted, truncate: true, flexShrink: 1, height: 1 })
+  const footerRightGroup = new BoxRenderable(renderer, { id: "psionic-footer-right-group", flexDirection: "row", gap: 2, flexShrink: 0, height: 1 })
   const footerRightText = new TextRenderable(renderer, { id: "psionic-footer-right", content: formatFooterRight(false), fg: theme.text.muted, flexShrink: 0, height: 1 })
+  const footerWalletText = new TextRenderable(renderer, { id: "psionic-footer-wallet", content: "₿ 0 sats", fg: theme.text.accent, flexShrink: 0, height: 1, selectable: false })
+  footerRightGroup.add(footerRightText)
+  footerRightGroup.add(footerWalletText)
   footerBar.add(footerLeftText)
-  footerBar.add(footerRightText)
+  footerBar.add(footerRightGroup)
 
   const statusLineBox = new BoxRenderable(renderer, { id: "psionic-status-line", width: "100%", flexDirection: "row", paddingLeft: 2, paddingRight: 2 })
   const agentPanelBox = new BoxRenderable(renderer, { id: "psionic-agent-panel", width: "100%", flexDirection: "column", paddingLeft: 1, paddingRight: 1 })
@@ -1265,7 +1282,7 @@ export function createTuiShellLayout(
   return {
     shell, viewportBox, scrollBox, subagentScrollBox, resumePickerBox, overlayPickerBox, modalOverlayBox,
     stickyPromptBar, stickyPromptText, jumpToBottomBar, jumpToBottomText, toastSlotBox, transcriptViewportBox,
-    activityText, inputBox, promptGlyph, input, footerBar, footerLeftText, footerRightText,
+    activityText, inputBox, promptGlyph, input, footerBar, footerLeftText, footerRightText, footerWalletText,
     statusLineBox, agentPanelBox, autocompleteBox, queueBarBox, approvalPanelBox, todoStripBox
   }
 }

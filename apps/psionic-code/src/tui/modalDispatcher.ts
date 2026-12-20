@@ -62,6 +62,7 @@ import type {
   BypassPermissionsDialogState, InvalidSettingsDialogState,
   MCPServerMultiselectState, WorktreeExitDialogState
 } from "./modals/safetyGuards.ts"
+import type { WalletModalState } from "./modals/walletModal.ts"
 import type { SkillsModalState } from "./modals/skillsModal.ts"
 import type { TeamMemberView, TeamModalState } from "./modals/teamModal.ts"
 import type { QuestionModalState } from "./questionModal.ts"
@@ -92,6 +93,7 @@ interface LazyModalModuleMap {
   modelsManager: typeof import("./modals/modelsManagerModal.ts")
   safetyGuards: typeof import("./modals/safetyGuards.ts")
   skills: typeof import("./modals/skillsModal.ts")
+  wallet: typeof import("./modals/walletModal.ts")
   team: typeof import("./modals/teamModal.ts")
   permissions: typeof import("./permissionsModal.ts")
   question: typeof import("./questionModal.ts")
@@ -127,6 +129,7 @@ const LAZY_MODAL_ASYNC_LOADERS: { readonly [K in LazyModalKey]: () => Promise<La
   modelsManager: () => import("./modals/modelsManagerModal.ts"),
   safetyGuards: () => import("./modals/safetyGuards.ts"),
   skills: () => import("./modals/skillsModal.ts"),
+  wallet: () => import("./modals/walletModal.ts"),
   team: () => import("./modals/teamModal.ts"),
   permissions: () => import("./permissionsModal.ts"),
   question: () => import("./questionModal.ts"),
@@ -188,7 +191,7 @@ interface ChatSessionRc09Seam {
 export const WAVE3_MODAL_IDS = [
   "config", "status", "usage", "model", "models", "model-upgrade", "permissions", "tasks", "diff", "copy",
   "resume", "context", "doctor", "help", "shortcuts", "keybindings",
-  "btw", "mcp", "hooks", "agents", "skills", "memory", "team", "export",
+  "btw", "mcp", "hooks", "agents", "skills", "wallet", "memory", "team", "export",
   "stats", "terminal-setup", "search", "history-search", "theme", "output-style",
   "color", "rewind", "bypass-permissions", "invalid-settings", "mcp-multiselect", "worktree-exit"
 ] as const
@@ -312,6 +315,12 @@ function renderModalByKind(
       const mod = loadModalModuleSync("skills")
       if (!mod) { void loadModalModule("skills"); return false }
       mod.renderSkillsModal(renderer, container, theme, state as SkillsModalState)
+      return true
+    }
+    case "wallet-modal": {
+      const mod = loadModalModuleSync("wallet")
+      if (!mod) { void loadModalModule("wallet"); return false }
+      mod.renderWalletModal(renderer, container, theme, state as WalletModalState)
       return true
     }
     case "memory-modal": {
@@ -731,6 +740,7 @@ function modalIdToLazyKey(id: string): LazyModalKey | undefined {
     case "hooks": return "hooks"
     case "agents": return "agents"
     case "skills": return "skills"
+    case "wallet": return "wallet"
     case "memory": return "memory"
     case "models": return "modelsManager"
     case "model-upgrade": return "modelUpgrade"
@@ -1666,6 +1676,218 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
           onClose: redraw
         })
         pushWithRedraw(descriptor, (r, c, th) => mod.renderSkillsModal(r, c, th, descriptor.getState()))
+        return true
+      }
+
+      case "wallet": {
+        const mod = loadModalModuleSync("wallet")
+        if (!mod) return false
+        const rawTab = (modalOpts.args ?? "").trim().toLowerCase()
+        const initialTab =
+          rawTab === "receive" || rawTab === "send" || rawTab === "history" || rawTab === "policy"
+            ? rawTab
+            : "overview"
+        let runtimeRef: ReturnType<typeof import("../wallet/walletRuntime.ts").getPsionicWalletRuntime> | undefined
+        let unsubscribe: (() => void) | undefined
+        const initialState = mod.createWalletModalState(
+          {
+            initialized: false,
+            connected: false,
+            network: "mainnet",
+            balanceSats: 0,
+            sparkAddress: null,
+            npub: null,
+            pubkeyHex: null,
+            storageBackend: null,
+            lastSyncedAtMs: null,
+            storageDir: "",
+            loading: true,
+            policy: {
+              autoApproveMaxSats: 0,
+              maxSingleSendSats: 50_000,
+              dailySpendLimitSats: 100_000,
+              allowOnchainWithdraw: true
+            },
+            spentLast24hSats: 0,
+            remainingDailySats: 100_000
+          },
+          initialTab
+        )
+        const ensureRuntime = async () => {
+          if (!runtimeRef) {
+            const walletMod = await import("../wallet/walletRuntime.ts")
+            runtimeRef = walletMod.getPsionicWalletRuntime()
+          }
+          return runtimeRef
+        }
+        const { descriptor, updateState } = mod.createWalletModalDescriptor({
+          initialState,
+          onChange: redraw,
+          onClose: () => {
+            unsubscribe?.()
+            unsubscribe = undefined
+            redraw()
+          },
+          onAction: (action, setState) => {
+            void (async () => {
+              try {
+                const rt = await ensureRuntime()
+                if (action.type === "refresh") {
+                  const snapshot = await rt.refresh()
+                  setState((prev) => ({ ...prev, snapshot, busyMessage: undefined, errorMessage: undefined }))
+                  return
+                }
+                if (action.type === "init_create") {
+                  const created = await rt.createWallet()
+                  setState((prev) => ({
+                    ...prev,
+                    snapshot: created.snapshot,
+                    revealedMnemonic: created.mnemonic,
+                    busyMessage: undefined,
+                    statusMessage: "Wallet created! Back up the 12-word recovery phrase above.",
+                    errorMessage: undefined
+                  }))
+                  return
+                }
+                if (action.type === "init_import") {
+                  const snapshot = await rt.importWallet(action.mnemonic)
+                  setState((prev) => ({
+                    ...prev,
+                    snapshot,
+                    busyMessage: undefined,
+                    statusMessage: "Wallet imported and connected.",
+                    errorMessage: undefined
+                  }))
+                  return
+                }
+                if (action.type === "reveal_mnemonic") {
+                  const mnemonic = await rt.revealMnemonic()
+                  setState((prev) => ({
+                    ...prev,
+                    revealedMnemonic: mnemonic,
+                    busyMessage: undefined,
+                    statusMessage: "Recovery phrase revealed. Press [b] again to hide.",
+                    errorMessage: undefined
+                  }))
+                  return
+                }
+                if (action.type === "claim_deposits") {
+                  const res = await rt.claimDeposits()
+                  setState((prev) => ({
+                    ...prev,
+                    snapshot: rt.getSnapshot(),
+                    busyMessage: undefined,
+                    statusMessage: `Claimed ${res.claimed.length} deposit(s) (+${res.claimedSats.toLocaleString("en-US")} sats).`,
+                    errorMessage: undefined
+                  }))
+                  return
+                }
+                if (action.type === "receive") {
+                  const res = await rt.receive({
+                    method: action.method,
+                    amountSats: action.amountSats,
+                    description: action.description
+                  })
+                  setState((prev) => ({
+                    ...prev,
+                    lastReceive: res,
+                    busyMessage: undefined,
+                    statusMessage: `Ready to receive via ${action.method}. Press [y] to copy.`,
+                    errorMessage: undefined
+                  }))
+                  return
+                }
+                if (action.type === "copy") {
+                  copyToClipboardUnified(action.text)
+                  setState((prev) => ({
+                    ...prev,
+                    statusMessage: `Copied ${action.label} to clipboard.`,
+                    errorMessage: undefined
+                  }))
+                  return
+                }
+                if (action.type === "prepare_send") {
+                  const quote = await rt.prepareSend({
+                    destination: action.destination,
+                    amountSats: action.amountSats
+                  })
+                  setState((prev) => ({
+                    ...prev,
+                    pendingQuote: quote,
+                    busyMessage: undefined,
+                    statusMessage: `Quote ready (fee ${quote.feeSats.toLocaleString("en-US")} sats). Press [Enter] to confirm send.`,
+                    errorMessage: undefined
+                  }))
+                  return
+                }
+                if (action.type === "execute_send") {
+                  const receipt = await rt.send({
+                    destination: action.destination,
+                    amountSats: action.amountSats,
+                    comment: action.memo
+                  })
+                  setState((prev) => ({
+                    ...prev,
+                    snapshot: rt.getSnapshot(),
+                    pendingQuote: undefined,
+                    lastSend: receipt,
+                    sendDestinationDraft: "",
+                    sendAmountDraft: "",
+                    sendMemoDraft: "",
+                    busyMessage: undefined,
+                    statusMessage: `Sent ₿ ${receipt.amountSats.toLocaleString("en-US")} sats (fee ${receipt.feeSats.toLocaleString("en-US")} sats).`,
+                    errorMessage: undefined
+                  }))
+                  return
+                }
+                if (action.type === "load_history") {
+                  const payments = await rt.listPayments(25)
+                  setState((prev) => ({
+                    ...prev,
+                    payments,
+                    busyMessage: undefined,
+                    errorMessage: undefined
+                  }))
+                  return
+                }
+                if (action.type === "update_policy") {
+                  const nextPolicy = rt.updatePolicy(action.patch)
+                  setState((prev) => ({
+                    ...prev,
+                    snapshot: { ...prev.snapshot, policy: nextPolicy },
+                    busyMessage: undefined,
+                    statusMessage: "Agent spend policy updated.",
+                    errorMessage: undefined
+                  }))
+                  return
+                }
+              } catch (err) {
+                const msg = err instanceof Error ? err.message : String(err)
+                setState((prev) => ({ ...prev, busyMessage: undefined, errorMessage: msg }))
+              }
+            })()
+          }
+        })
+        pushWithRedraw(descriptor, (r, c, th) => mod.renderWalletModal(r, c, th, descriptor.getState()))
+        void (async () => {
+          try {
+            const rt = await ensureRuntime()
+            unsubscribe = rt.subscribe((snapshot) => {
+              updateState((prev) => ({ ...prev, snapshot }))
+            })
+            const snapshot = await rt.refresh()
+            const payments = initialTab === "history" && snapshot.initialized ? await rt.listPayments(25).catch(() => []) : []
+            updateState((prev) => ({
+              ...prev,
+              snapshot,
+              payments: payments.length > 0 ? payments : prev.payments,
+              busyMessage: undefined
+            }))
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err)
+            updateState((prev) => ({ ...prev, busyMessage: undefined, errorMessage: msg }))
+          }
+        })()
         return true
       }
 

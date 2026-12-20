@@ -91,6 +91,11 @@ export const DEFERRED_BUILTIN_TOOL_NAMES = [
   "task_update",
   "team_create",
   "team_delete",
+  "wallet_balance",
+  "wallet_claim_deposits",
+  "wallet_history",
+  "wallet_receive",
+  "wallet_send",
   "workflow"
 ] as const
 const DEFERRED_META_TOOL_SET = new Set<string>([

@@ -329,9 +329,7 @@ export function formatFooterRight(isStreaming: boolean, options: FooterRightOpti
     return "↑/↓ select · enter view · x stop/clear · esc back"
   }
   if (isStreaming) {
-    return options.hasSubagents
-      ? "↓ agents · enter steer · opt+enter queue · esc interrupt"
-      : "enter steer · opt+enter queue · esc interrupt"
+    return options.hasSubagents ? "↓ agents · esc interrupt" : "esc interrupt"
   }
   if (options.viewingSubagent) {
     return "↓ main · esc back"

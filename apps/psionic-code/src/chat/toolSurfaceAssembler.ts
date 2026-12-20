@@ -75,6 +75,11 @@ import {
   createImageGenWorkspaceTool,
   GENERATE_IMAGE_TOOL_NAME
 } from "../tools/imageGenTool.ts"
+import {
+  createWalletWorkspaceTools,
+  WALLET_BALANCE_TOOL_NAME
+} from "../tools/walletTools.ts"
+import { getPsionicWalletRuntime } from "../wallet/walletRuntime.ts"
 import { createLspTool, LSP_TOOL_NAME, SessionLspBridge } from "../tools/lspTools.ts"
 import {
   createMcpResourceTools,
@@ -406,6 +411,7 @@ export interface CreateStaticExtraBuiltinsDeps {
   readonly hookFetchImpl: typeof fetch | undefined
   readonly hookLookupImpl: WebFetchDnsLookup | undefined
   readonly getActiveTurnFetchImpl: () => typeof fetch | undefined
+  readonly getActiveTurnApprovalHandler?: (() => StructuredToolApprovalHandler | undefined) | undefined
   readonly getEndpoint: () => ChatEndpoint
   readonly getCloudAuth: () => OpenAgentsStoredAuth | undefined
   readonly getCwd: () => string
@@ -817,6 +823,30 @@ export function createStaticExtraBuiltins(
         getCloudAuth: deps.getCloudAuth,
         getHomeDir: () => deps.homeDir,
         getFetchImpl: () => deps.getActiveTurnFetchImpl() ?? deps.hookFetchImpl
+      })
+    )
+  }
+  if (!hasTool(WALLET_BALANCE_TOOL_NAME)) {
+    extraBuiltins.push(
+      ...createWalletWorkspaceTools({
+        getRuntime: () => getPsionicWalletRuntime(),
+        requestSpendApproval: async (req) => {
+          const handler = toLegacyToolApprovalHandler(deps.getActiveTurnApprovalHandler?.())
+          if (!handler) return false
+          const decision = await handler({
+            toolName: "wallet_send",
+            summary: `Send ₿ ${req.amountSats.toLocaleString("en-US")} sats (+${req.feeSats.toLocaleString("en-US")} sats fee) via ${req.method} to ${req.destination.slice(0, 48)}`,
+            rawArgs: JSON.stringify({
+              destination: req.destination,
+              amountSats: req.amountSats,
+              feeSats: req.feeSats,
+              method: req.method,
+              memo: req.memo
+            }),
+            reason: req.reason
+          })
+          return decision === "allow" || decision === "allow-session"
+        }
       })
     )
   }

@@ -315,16 +315,18 @@ Psionic Code ships 5 standalone Bun-compiled binaries (`darwin-arm64`, `darwin-x
    - `wallet history [--limit N]` — recent sends/receives with payment hash, preimage, fee, status.
    - `wallet deposits` / `wallet claim <txid:vout>` / `wallet refund <txid:vout> <btc-addr>` — manage on-chain BTC deposits cleanly.
    - `wallet backup [--format nip-vault]` — export encrypted `openagents.wallet-backup.v1` JCS blob (using `nostr-effect/nip44`, or interactive TTY recovery verification).
-2. **Interactive TUI Slash Commands:**
-   - `/wallet` (concise status summary: balance, `npub`, Spark address, remaining daily spend cap)
-   - `/wallet receive [sats] [memo]`
-   - `/wallet send <invoice-or-address> [sats]` (triggers interactive approval modal before signing)
-   - `/wallet history`
+2. **Interactive TUI Under-Rail Balance & `/wallet` Screen:**
+   - **Under-rail sats balance indicator:** Replace the duplicate `"enter steer · opt+enter queue"` hint in the right slot under the composer rail (`apps/psionic-code/src/tui/layout.ts` `footerRightText`, which duplicated `BUSY_COMPOSER_PLACEHOLDER` inside the composer input box) with a compact clickable Bitcoin sats balance badge (`₿ 12,500 sats` / `₿ 0 sats` / `₿ wallet` when uninitialized).
+   - **Click or `/wallet` to open the interactive Wallet modal (`apps/psionic-code/src/tui/modals/walletModal.ts`):** Clicking directly on the under-rail sats badge (`onMouseDown`) or running `/wallet` opens the full tabbed Wallet screen (`Overview | Receive | Send | History | Policy`), supporting:
+     - Wallet initialization / 12-word mnemonic import & backup view, instant cached balance display + live Spark sync
+     - **Receive:** BOLT11 Lightning invoice (with amount + memo), Spark address, and Bitcoin on-chain deposit address (`bc1...`) with one-key clipboard copy
+     - **Send / Withdraw:** BOLT11 Lightning invoice, Lightning Address / LNURL-pay, Spark address, and **Bitcoin on-chain withdrawals** (`bc1...` / `1...` / `3...`) with confirmation speed selector (`fast | medium | slow`), live fee quote preview (`prepareSendPayment`) before confirmation, and deterministic idempotency
+     - **History & Deposits:** Scrollable transaction list (Lightning, Spark, On-chain Deposits & Withdrawals) plus unclaimed on-chain deposit claiming
+     - **Policy:** User-configurable agentic spend guardrails (`autoApproveMaxSats`, `maxSingleSendSats`, `dailySpendLimitSats`, `allowOnchainWithdraw`)
+   - **Headless / inline slash subcommands:** `/wallet`, `/wallet balance`, `/wallet receive [lightning|spark|onchain] [sats] [memo]`, `/wallet send <destination> [sats]`, `/wallet history`, `/wallet init`.
 3. **Agent Tools (Dynamic Tool Catalog, Strict Spend Policy):**
-   - **Read-only (`auto`-safe):** `wallet_status`, `wallet_receive`, `wallet_history`, `wallet_prepare_send` (quote-only, zero funds moved).
-   - **Mutating (`wallet_send`):** Always checks `SpendPolicy`:
-     - Default policy: `enabled: false` for autonomous spend until explicitly configured by the user (or interactive approval required for every spend), plus hard `maxPerTxSats`, `maxDailySats`, `maxFeeSats` / `maxFeeBps`, and invoice-hash idempotency (preventing double-pay on LLM retries!).
-     - Emits structured receipts matching `protocols/proto/coax-native/wallet-rpc-v1.json`.
+   - **Read-only (`auto`-safe):** `wallet_balance`, `wallet_receive`, `wallet_history`, `wallet_claim_deposits` (and `wallet_send` with `dry_run: true` for quote-only fee preview, zero funds moved).
+   - **Mutating (`wallet_send`):** Always enforces `SpendPolicy` (`maxSingleSendSats`, `dailySpendLimitSats`, `allowOnchainWithdraw`, deterministic idempotency) and requires interactive human approval when `amountSats > autoApproveMaxSats` (default `0` sats = always ask!), refreshing the TUI under-rail balance immediately upon settlement.
 
 ---
 
@@ -344,5 +346,11 @@ Psionic Code ships 5 standalone Bun-compiled binaries (`darwin-arm64`, `darwin-x
    - Implement `bunSqliteStorage.ts` + lazy WASM asset loading for `apps/psionic-code/scripts/build-npm.ts`.
    - Wire CLI `psionic-code wallet ...`, TUI `/wallet`, policy-gated agent tools, `LocalSignerPort`, and `scrubBip39MnemonicsInText` into Psionic Code.
    - Verify `pnpm --dir apps/psionic-code check && pnpm --dir apps/psionic-code test:local && pnpm --dir apps/psionic-code test:cloud && pnpm --dir apps/psionic-code verify:purity`.
-4. **Phase 4 — Real End-to-End Regtest & Compiled Binary Verification (Done = Real Thing Works):**
-   - Run real Breez SDK `0.32.0` regtest flow from a **compiled `psionic-code` binary** (`wallet init` → `wallet status` → `wallet receive` → fund/pay → `wallet history` → `wallet send` → verify `nostr-effect` NIP-06 `npub` matches same entropy) before declaring the wallet shipped.
+4. **Phase 4 — Psionic Code Terminal UI Wiring (Under-Rail Sats Balance + `/wallet` Modal):**
+   - Replace the duplicate `"enter steer · opt+enter queue"` footer right-slot text under the composer rail with a clickable `₿ <amount> sats` balance badge (`footerRightText` / `walletBalanceText` with `onMouseDown` → open `/wallet`).
+   - Ship the tabbed `/wallet` interactive TUI modal (`Overview | Receive | Send | History | Policy`) wired through `modalDispatcher.ts` and `commandRegistry.ts` supporting Lightning invoices, Spark addresses, and on-chain Bitcoin deposits & withdrawals (`fast`/`medium`/`slow` fee quotes + explicit send confirmation).
+   - Keep Frame #1 startup latency unaffected by reading cached `~/.openagents/wallet/state.json` synchronously on boot and lazy-syncing Breez Spark in the background.
+5. **Phase 5 — Programmatic Agentic Chat Wallet Tools (`wallet_balance`, `wallet_receive`, `wallet_send`, `wallet_history`, `wallet_claim_deposits`):**
+   - Register deferred built-in wallet tools in `toolSurfaceAssembler.ts` + `systemone/toolSurface.ts` + `tui/renderers/` with `SpendPolicy` guardrails and interactive approval gating for money-moving `wallet_send` calls, refreshing the TUI under-rail sats badge immediately after settlement.
+6. **Phase 6 — Real End-to-End Verification (Done = Real Thing Works):**
+   - Verify real Breez Spark SDK wallet creation, Spark/on-chain address & BOLT11 generation, policy enforcement, TUI under-rail sats badge & click-to-open `/wallet` modal flows, and programmatic agent tool execution across `packages/wallet` and `apps/psionic-code`.

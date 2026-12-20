@@ -19,6 +19,8 @@ import { tbenchCapabilities } from "#capabilities/tbench"
 import { traceSellerCapabilities } from "#capabilities/trace-seller"
 import type { SessionDelegationHost } from "../capabilities/delegates.types.ts"
 import type { SessionTraceSellerHost } from "../capabilities/traceSeller.types.ts"
+import { formatSatsNumber } from "@openagentsinc/wallet"
+import { getPsionicWalletRuntime } from "../wallet/walletRuntime.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import {
   formatCustomAgentProfilesSection,
@@ -3127,6 +3129,51 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     return {
       kind: "output",
       text: `Invalid color '${target}'. Allowed: ${ALLOWED_SESSION_COLORS.join(", ")}.`
+    }
+  },
+
+  wallet: (args) => {
+    const tokens = args.trim().split(/\s+/).filter(Boolean)
+    const sub = (tokens[0] ?? "").toLowerCase()
+    const snap = getPsionicWalletRuntime().getSnapshot()
+    const balLine = `Bitcoin Spark Wallet · ₿ ${formatSatsNumber(snap.balanceSats)} sats (${snap.network})`
+
+    if (sub === "balance" || sub === "status") {
+      const lines = [
+        balLine,
+        `Status: ${snap.initialized ? (snap.connected ? "Connected" : "Initialized (syncing)") : "Not initialized"}`,
+        ...(snap.sparkAddress ? [`Spark address: ${snap.sparkAddress}`] : []),
+        ...(snap.npub ? [`Identity (npub): ${snap.npub}`] : []),
+        `Storage: ${snap.storageBackend ?? "not initialized"} (${snap.storageDir})`,
+        `Agent policy: auto-approve <= ${formatSatsNumber(snap.policy.autoApproveMaxSats)} sats · max send ${formatSatsNumber(snap.policy.maxSingleSendSats)} sats · 24h limit ${formatSatsNumber(snap.policy.dailySpendLimitSats)} sats (remaining ${formatSatsNumber(snap.remainingDailySats)} sats)`
+      ]
+      return {
+        kind: "output",
+        text: lines.join("\n")
+      }
+    }
+
+    const tabMap: Record<string, "overview" | "receive" | "send" | "history" | "policy"> = {
+      overview: "overview",
+      receive: "receive",
+      recv: "receive",
+      invoice: "receive",
+      send: "send",
+      pay: "send",
+      withdraw: "send",
+      history: "history",
+      tx: "history",
+      txs: "history",
+      policy: "policy",
+      limits: "policy",
+      settings: "policy"
+    }
+    const initialTab = tabMap[sub] ?? "overview"
+    return {
+      kind: "output",
+      text: `${balLine} — opening /wallet (${initialTab}).`,
+      openModal: "wallet",
+      modalPayload: { initialTab }
     }
   },
 

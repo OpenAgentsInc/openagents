@@ -1154,8 +1154,10 @@ describe("Immediate Enter Steer vs Option+Enter Queue", () => {
     expect(keymap.dispatch({ name: "return" }).handled).toBe(false)
 
     const busyFooter = formatFooterRight(true)
-    expect(busyFooter).toContain("enter steer")
-    expect(busyFooter).toContain("opt+enter queue")
+    // Steer/queue hints live once inside BUSY_COMPOSER_PLACEHOLDER; the under-rail
+    // footer reserves that slot for the Bitcoin balance badge + `esc interrupt`.
+    expect(busyFooter).not.toContain("enter steer")
+    expect(busyFooter).not.toContain("opt+enter queue")
     expect(busyFooter).toContain("esc interrupt")
   })
 

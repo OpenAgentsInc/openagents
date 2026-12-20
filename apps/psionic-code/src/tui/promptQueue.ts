@@ -543,6 +543,7 @@ const ALWAYS_SAFE_NO_ARG_COMMANDS = new Set([
   "doctor",
   "files",
   "skills",
+  "wallet",
   "tools",
   "log",
   "transcript",
