@@ -2,6 +2,17 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.4.1-rc.2] - 2026-12-20
+
+### Fixed & Changed (`rc`)
+- **Unlimited Round & Continuation Ceilings by Default + Full CLI / Env / `settings.json` Configurability (`stallWatchdog.ts`, `sessionTypes.ts`, `settingsCascade.ts`, `commands.ts`, `packages/agent`):**
+  - Changed `DEFAULT_LEVEL3_MAX_UNSTEERED_ROUNDS` (`60` → `Infinity`), `DEFAULT_MAX_ENGINE_ROUNDS` (`64` → `Infinity`), `DEFAULT_MAX_GOAL_CONTINUATIONS` (`16` → `Infinity`), and subagent/`clientSession` continuation defaults to `Number.POSITIVE_INFINITY` so active multi-file turns, subagents, `/goal`, `/rsi`, and `/persistent` runs never pause prematurely on arbitrary round ceilings.
+  - Reset `StallWatchdog` `midTurnCompactions` and Level 1 reason cooldowns whenever a genuine file mutation (`edit`, `write`, mutating `bash`) occurs, and added `--max-rounds <N|infinite|0>`, `--max-continuations <N|infinite|0>`, `PSIONIC_MAX_TOOL_ROUNDS`, `PSIONIC_MAX_UNSTEERED_ROUNDS`, `PSIONIC_MAX_CONTINUATIONS`, `PSIONIC_STALL_WATCHDOG`, `PSIONIC_STALL_WATCHDOG_PAUSE`, and `settings.json` (`maxToolRounds`, `stallWatchdog.{enabled,pauseOnStall,maxUnsteeredRounds}`) overrides.
+- **Live Turn-1 Warmup & Prompt-Reading Status UX (`provider.ts`, `localPsionic.ts`, `chatApp.ts`):**
+  - Deduplicated in-flight local system-prompt prewarms (`45s` cold budget on `Muse Glimmer 1.5`), surfaced live `1s` warmup progress (`Warming Muse Glimmer 1.5 system prompt · XX% (13.9k tokens)`) in both the idle TUI spinner and pre-header Turn-1 wait, replaced `Prefilling prompt · X / X tok (99%)` with plain-English prompt-reading stages (`Loading prompt · 15.0k tokens…` → `Reading prompt · 27%` → immediate `Thinking…`), staged cold-boot sidecar status messages, and silenced healthy/busy `/health_generate` (`heartbeat unstuck`) transcript noise.
+- **Engine Verification Receipts, Symlink Taint & Connector Docs (`packages/agent`, `apps/psionic-code`):**
+  - Hardened PBD Round-2 verification receipts, dangling symlink taint propagation, and built-in vs custom MCP catalog guidance.
+
 ## [0.2.2] - 2026-12-18
 
 ### Added, Fixed & General Availability (`latest`)
