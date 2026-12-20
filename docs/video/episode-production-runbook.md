@@ -183,7 +183,7 @@ Do **not** rely on raw spelling for protocol terms — `gemini-2.5-pro-tts` will
 
 ### Optional: Talking-Head Video Generation Prompt for Sarah
 
-To upgrade Sarah's speaker slot from the static Darklit studio portrait + reactive EQ bars to a lip-synced video (Veo / Kling / HeyGen / Hedra), pass Sarah's reference portrait + her WAV segments with:
+To upgrade Sarah's speaker slot from the static Darklit B&W portrait + reactive EQ bars to a lip-synced video, always start from the canonical `Sarah.png` (or `sarah-canonical-bw.png` for Darklit monochrome) + her normalized `48 kHz` WAV segments. Per `4e8ff27cb4^:docs/sarah/sarah-direction.json`, **Pruna (`p-video-avatar`)** is the owner-validated lip-sync engine (**avoid Kling**, which distorted Sarah's mouth in A/B playback tests). For general video-gen tools, use:
 
 > Static medium close-up portrait shot of the woman from the reference image speaking calmly and directly into the lens against a pure matte `#000000` black studio backdrop. Soft directional key light from the upper left, monochrome high-contrast 35mm documentary look matching the reference frame exactly. Subtle, natural head micro-movements, steady eye contact, restrained composed facial expressions of a senior systems engineer explaining technical architecture — no exaggerated hand gestures, no camera movement, no background objects or color shift, vertical `496×618` framing (portrait aspect ~`4:5`).
 
@@ -193,13 +193,14 @@ To upgrade Sarah's speaker slot from the static Darklit studio portrait + reacti
 
 Single-threaded Chromium `Page.captureScreenshot` runs at ~10 fps (~9.5 min for a 3-minute Part 2). Always shard across **4 parallel headless Chromium workers** (~2.5–3 min total):
 
-1. **Build `part2-stage-reel.mp4` (`1286×870 @ 30 fps`):** Concat/loop Storybook, `/wallet` modal, and live NIP-SOV TUI clips to match the exact `start..end` beat timestamps from `part2-narration.json`.
-2. **Generate an ambient bed (`part2-bed.wav`):** Subtle low-level Darklit harmonic drone (`~-36 dB`) matching `part2-voice-master.wav` duration.
-3. **Render 4 parallel chunks (`part2-chunk-{0..3}.mp4`):**
+1. **Derive every beat boundary dynamically from `part2-narration.json` (`SEG_BY_ID`):** Never hardcode beat timestamps in the renderer — compute `B.s2..B.sN` directly from each segment's aligned `start` timestamp so any clip re-synth or `1.15×` tempo pass keeps stage footage, top rails, chime hits, speaker cards, and quote/ledger overlays locked to the exact millisecond.
+2. **Build `part2-stage-reel.mp4` (`1286×870 @ 30 fps`):** Concat/loop Storybook, `/wallet` modal, and live NIP-SOV TUI clips to match the dynamic `B.s2..B.sN` beat windows.
+3. **Generate an ambient bed (`part2-bed.wav`):** Subtle low-level Darklit harmonic drone (`~-36 dB`) matching `part2-voice-master.wav` duration.
+4. **Render 4 parallel chunks (`part2-chunk-{0..3}.mp4`):**
    - Split `[0..TOTAL_FRAMES)` into 4 contiguous ranges `[startF, endF)`.
    - Each worker launches its own isolated Chromium `--user-data-dir`, seeks `window.__SEEK__(f / 30)` to render the transparent `1920×1080` RGBA overlay (`Emulation.setDefaultBackgroundColorOverride` alpha `0`), and pipes PNG frames directly into `ffmpeg` (`alphamerge` rounded stage mask + `overlay=53:66` + `overlay=0:0`, `-c:v h264_videotoolbox -b:v 12M -allow_sw 1 -pix_fmt yuv420p`).
    - Always pass **`-nostdin`** to every `ffmpeg` process so loops/subprocesses never hang on stdin.
-4. **Concat chunks, mix audio, append end card → `~/Desktop/<ep>/<ep>-part2-draft.mp4`:**
+5. **Concat chunks, mix audio, append end card → `~/Desktop/<ep>/<ep>-part2-draft.mp4`:**
    ```sh
    # Lossless video concat + voice/bed mix
    ffmpeg -nostdin -y -loglevel error \
@@ -216,7 +217,7 @@ Single-threaded Chromium `Page.captureScreenshot` runs at ~10 fps (~9.5 min for 
      -c:a aac -ar 48000 -ac 2 -b:a 192k -movflags +faststart \
      ~/Desktop/<ep>/<ep>-part2-draft.mp4
    ```
-5. **Stitch Part 1 + Part 2 → `~/Desktop/<ep>/<ep>-full-draft.mp4`:**
+6. **Stitch Part 1 + Part 2 → `~/Desktop/<ep>/<ep>-full-draft.mp4`:**
    - Pillar-box Part 1 cleanly onto `1920×1080` `#000000` with a `0.4 s` fade out at `PART1_DURATION - 0.5`, and fade Part 2 in over `0.3 s`:
    ```sh
    ffmpeg -nostdin -y -loglevel error \
@@ -243,9 +244,10 @@ Never deliver a draft without passing all 4 checks:
    - Zero text clipping or border collisions (keep long GitHub log URLs at `≤ 15 px` `Psionic Mono`).
    - Clean quote wrapping with breathing room inside every card.
    - Solid right-hand WebGL terminal scrollbars (zero dashed DOM artifacts).
-   - Accurate brand/protocol spelling in visible captions.
+   - Canonical `Sarah.png` face verified in the Darklit B&W speaker card (never an unrelated synthetic face).
+   - Accurate brand/protocol spelling and rail framing (`Bitcoin sats over Spark`, `Bitcoin · Spark L2`, never `Spark satoshis`) across cards, top rails, and captions.
    - Clean end card badge padding and `"Learn more at openagents.com"` copy.
-3. **Audio & visual seam check on `<ep>-full-draft.mp4`:** Extract a 10-second MP3 (`-ss <P1_DUR - 4> -t 10`) plus PNG stills just before and after the splice, listen to the MP3, and confirm smooth volume parity, zero clicks, and natural handoff pacing.
+3. **Audio pronunciation & seam check directly on `<ep>-full-draft.mp4`:** Extract a 10-second MP3 across the Part 1 → Part 2 splice (`-ss <P1_DUR - 4> -t 10`) **plus** short MP3 spot-checks around every `Nostr` (`"NAH-ster"`), `FROSTR` (`"FRAH-ster"`), and `sats` line in the final muxed file; listen to them directly to confirm volume parity, zero clicks, natural handoff pacing, and zero pronunciation regressions.
 4. **Hygiene:** Remove any temporary git worktrees (`git worktree remove --force ...`) and verify `git status` is clean with zero media or secret files committed.
 
 ---
