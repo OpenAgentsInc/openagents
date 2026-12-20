@@ -2,6 +2,19 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.5.0-rc.4] - 2026-12-20
+
+### Release Candidate (`rc` — `latest` remains `0.4.2` GA)
+- **Turn-0 Wire Prefix Freeze, Resume Transcript Replay & Warm MicroCompact Guard (`3db2891a1b`):**
+  - Freezes Turn-0 wire prefixes across turns, replays the canonical transcript prefix cleanly on `/resume`, and disarms warm `microCompact` read elision to preserve KV-cache continuity.
+- **12-Layer Paste Sanitizer, String-Only MCP Bridge, Secret-Input Guard & Virtualized Myers Diffs (`91cf3cebab`):**
+  - Ships the 12-layer paste sanitizer across TUI/UI surfaces, string-only MCP bridge hardening, secret-input share guard, and virtualized Myers diff rendering.
+- **Hardened ModWorker 256 MiB / Batch Hooks, `bashTool` Shims & Plugin Signatures (`0d39987d3a`):**
+  - Hardens out-of-thread `ModWorker` memory limits (`256 MiB`) and batch hooks, strengthens `bashTool` shims, and enforces plugin signature verification.
+- **RC4 Release-Gate Fixes (`bashTool.ts`, `TaskRuntimeService.ts`, `compaction.ts`):**
+  - Unseals `0o500` session `shims/` directories when backgrounded or promoted bash tasks exit so session directories clean up without `ENOTEMPTY` / `EACCES`.
+  - Restores missing post-compaction `<invoked_skills>` entries even when an earlier `<context-delta>` already included a subset of invoked skills.
+
 ## [0.5.0-rc.3] - 2026-12-20
 
 ### Release Candidate (`rc` — `latest` remains `0.4.2` GA)

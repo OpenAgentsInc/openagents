@@ -948,8 +948,10 @@ describe("Wave 3 — Full Skills Turn-Pipeline Integration & E2E Verification (#
     expect(
       mcpManager.listServers().find((s) => s.spec.name === "demo-mcp")?.status
     ).toBe("connected")
-    const sysPromptAfterConnect = messageText(installCaptured[0]!.body.messages[0]?.content)
-    expect(sysPromptAfterConnect).toContain("mcp__demo-mcp__ping_status")
+    const requestTextAfterConnect = installCaptured[0]!.body.messages
+      .map((m) => messageText(m.content))
+      .join("\n")
+    expect(requestTextAfterConnect).toContain("mcp__demo-mcp__ping_status")
   })
 
   it("7. tracks implicit `read`/`bash` skill invocations + sanitized telemetry and enforces `trustedSkills` provenance boundaries without relaxing destructive-command blocks (#14878)", async () => {

@@ -487,7 +487,10 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
         timeoutMs: timeout,
         rawCommand: input.command,
         mutated,
-        cleanupFilesOnExit: sandboxTempFiles
+        cleanupFilesOnExit: [
+          ...sandboxTempFiles,
+          ...(receipt.shimDir && sandboxOpts?.keepShimDirSealed !== true ? [receipt.shimDir] : [])
+        ]
       })
       const bgAudit: HostShellSandboxAuditReceipt = {
         receipt,
@@ -581,7 +584,8 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
             getPid: () => childPid,
             cleanupFilesOnExit: [
               ...sandboxTempFiles,
-              ...(pwdFilePath ? [pwdFilePath, `${pwdFilePath}.part`] : [])
+              ...(pwdFilePath ? [pwdFilePath, `${pwdFilePath}.part`] : []),
+              ...(trackedShimDir && sandboxOpts?.keepShimDirSealed !== true ? [trackedShimDir] : [])
             ],
             promote: (target) => {
               promotedTarget = target

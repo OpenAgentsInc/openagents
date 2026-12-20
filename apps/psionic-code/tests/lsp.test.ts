@@ -567,7 +567,11 @@ describe("Psionic Code LSP tool & passive post-edit diagnostics (#14750)", () =>
           })
         )
       )
-      expect(seenWireToolNames[1]).toContain("lsp")
+      expect(
+        seenWireToolNames[1]?.includes("lsp") ||
+          (seenWireToolNames[1]?.includes("call_dynamic_tool") &&
+            session.getTools().some((t) => t.name === "lsp"))
+      ).toBe(true)
       expect(session.getLspBridge().isInitialized()).toBe(true)
 
       const firstToolMsg = seenToolResults.find((m) => m.startsWith("call_edit_err:"))

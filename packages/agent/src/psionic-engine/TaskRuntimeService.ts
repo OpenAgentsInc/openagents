@@ -16,6 +16,7 @@ import { spawn } from "node:child_process"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
+import { unsealSessionShimDirForCleanup } from "../sandbox/hostShellSandbox.ts"
 import {
   makeLocationNode,
   withoutParentSpan
@@ -591,7 +592,11 @@ export class TaskRuntime {
       for (const f of input.cleanupFilesOnExit) {
         if (!f) continue
         try {
-          fs.rmSync(f, { force: true })
+          if (f.endsWith(`${path.sep}shims`)) {
+            unsealSessionShimDirForCleanup(f)
+          } else {
+            fs.rmSync(f, { force: true })
+          }
         } catch {
           // Best-effort cleanup
         }
@@ -771,7 +776,11 @@ export class TaskRuntime {
       for (const f of input.cleanupFilesOnExit) {
         if (!f) continue
         try {
-          fs.rmSync(f, { force: true })
+          if (f.endsWith(`${path.sep}shims`)) {
+            unsealSessionShimDirForCleanup(f)
+          } else {
+            fs.rmSync(f, { force: true })
+          }
         } catch {
           // Best-effort cleanup
         }

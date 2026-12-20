@@ -4857,8 +4857,21 @@ function formatRestoredInvokedSkillsBlock(
   maxChars: number
 ): { readonly block: string; readonly count: number } {
   if (maxChars <= 0) return { block: "", count: 0 }
+  const existingInvokedSkillContents = (input.existingMessages ?? [])
+    .filter((m) => m.content.includes("<invoked_skills>"))
+    .map((m) => m.content)
+    .join("\n")
+  const hasAnyInvokedSkillsTag = existingInvokedSkillContents.length > 0
+  const skills = input.invokedSkills ?? []
   const alreadyPresent =
-    input.existingMessages?.some((m) => m.content.includes("<invoked_skills>")) ?? false
+    hasAnyInvokedSkillsTag &&
+    (skills.length > 0
+      ? skills.every((s) =>
+          existingInvokedSkillContents.includes(`name="${escapeXmlAttr(s.name)}"`)
+        )
+      : input.invokedSkillsBlock !== undefined
+        ? existingInvokedSkillContents.includes(input.invokedSkillsBlock.trim())
+        : true)
   if (alreadyPresent) return { block: "", count: 0 }
 
   if (input.invokedSkillsBlock && input.invokedSkillsBlock.trim().length > 0) {
@@ -4880,7 +4893,6 @@ function formatRestoredInvokedSkillsBlock(
     }
   }
 
-  const skills = input.invokedSkills ?? []
   if (skills.length === 0) return { block: "", count: 0 }
 
   const seen = new Set<string>()
