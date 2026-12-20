@@ -15,7 +15,7 @@ Every command, layout measurement, voice setting, and QA gate below was battle-t
   - Semantic accents: `#4ADE80` (live/verified/Alice), `#93C5FD` (Bob/commands/rail values), `#F59E0B` (Carol/red-team/warnings).
   - Ring/circle bullets (`○` / `●`) only — zero `■` bullets, zero ALL-CAPS chrome labels.
 - **Standard end card (`4.0 s`):** Pure `#000000` background, top badge `○ Psionic Code · Free & local` (minimum pill width `376 px` so `"local"` never pinches), headline **`Learn more at openagents.com`** (never `"Download at openagents.com"` — npm is the install channel), and terminal pill **`$ npx psionic-code@latest`**.
-- **Real evidence only:** Never fabricate Nostr event IDs, Spark balances, or terminal output. Route 100% of Google/Gemini inference through `https://openagents.com/api/v1` (never direct Google API keys).
+- **Real evidence & accurate rail terminology:** Never fabricate Nostr event IDs, balances, or terminal output. Always describe payments and balances as **Bitcoin sats** with **Spark as the Layer-2 rail** (e.g., *"Bitcoin sats over Spark"*, *"Bitcoin · Spark L2"*) — never *"Spark satoshis"*. Route 100% of Google/Gemini inference through `https://openagents.com/api/v1` (never direct Google API keys).
 - **File boundaries:** Keep raw Loom downloads, transcripts, `.cast` files, and rendered MP4 drafts under `~/Desktop/<episode>/` (and intermediate scratch scripts/chunks in your agent scratch directory). **Never commit raw video, audio, or secret files to Git.**
 
 ### Master Canvas Geometry (`1920×1080 @ 30 fps`)
@@ -126,35 +126,59 @@ Capture two complementary clips:
 
 ## 5. Phase 4 — Sarah Spokesperson & Multi-Voice Narration
 
+### Canonical Sarah Face (Never Generate an Unrelated Face)
+
+Sarah already has an established public identity (`4e8ff27cb4^:docs/sarah/sarah-direction.json`, archived master still at `~/.openagents/sarah-mvp/2026-11-23-real/Sarah.png`, `1456×816`). **Every Sarah visual — static Darklit B&W portrait or lip-synced video — MUST derive from that canonical `Sarah.png`.**
+
+To produce the Darklit high-contrast monochrome portrait crop (`980×1236`, `2×` retina for the `490×618` speaker card):
+
+```sh
+ffmpeg -nostdin -y -loglevel error \
+  -i ~/.openagents/sarah-mvp/2026-11-23-real/Sarah.png \
+  -vf "crop=647:816:404:0,scale=980:1236:flags=lanczos,format=gray,eq=contrast=1.18:brightness=-0.04:gamma=0.95,vignette=PI/4.5,format=rgb24" \
+  sarah-canonical-bw.png
+```
+
 ### Canonical Voice Cast (`gemini-2.5-pro-tts`)
 
-| Speaker | Persona / Source | Gemini TTS Voice | Visual Slot |
+| Speaker | Persona / Source | Gemini TTS Voice | Pacing (`atempo`) | Visual Slot |
+| --- | --- | --- | --- | --- |
+| **Sarah** | `SARAH_CANONICAL_SOUL` (`packages/voice/src/sarahSoul.ts`) | `Sulafat` (`apps/web/src/client/app/subscriptions.ts`) | `1.00` | Canonical `Sarah.png` Darklit B&W crop (`490×618`) or Pruna lip-sync |
+| **Alice** | Protocol Architect · NIP-SOV | `Aoede` | `1.15` (brisk) | 2-of-3 FROST orbital card (`#4ADE80`) |
+| **Bob** | Cryptography Builder · NIP-SOV | `Charon` | `1.15` (brisk) | 2-of-3 FROST orbital card (`#93C5FD`) |
+| **Carol** | Red-Team Auditor · NIP-SOV | `Kore` | `1.15` (brisk) | 2-of-3 FROST orbital card (`#F59E0B`) |
+
+### Phonetic TTS Table (Mandatory for `gemini-2.5-pro-tts`)
+
+Do **not** rely on raw spelling for protocol terms — `gemini-2.5-pro-tts` will otherwise say *"know-str"* / *"nostril"* for `Nostr`, spell out *"F-R-O-S-T-R"*, or spell out *"S-A-T-s"*. Substitute these phonetics in **`input.text` only** (never in on-screen cards or captions), and normalize back in `part2-narration.json`:
+
+| Canonical Term | TTS `input.text` | Explicit `input.prompt` Rule | Caption Output |
 | --- | --- | --- | --- |
-| **Sarah** | `SARAH_CANONICAL_SOUL` (`packages/voice/src/sarahSoul.ts`) | `Sulafat` (`apps/web/src/client/app/subscriptions.ts`) | Darklit monochrome studio portrait (`496×618`) or lip-synced video |
-| **Alice** | Protocol Architect · NIP-SOV | `Aoede` | 2-of-3 FROST orbital card (`#4ADE80`) |
-| **Bob** | Cryptography Builder · NIP-SOV | `Charon` | 2-of-3 FROST orbital card (`#93C5FD`) |
-| **Carol** | Red-Team Auditor · NIP-SOV | `Kore` | 2-of-3 FROST orbital card (`#F59E0B`) |
+| `Nostr` | `Nahster` | `Pronounce 'Nahster' as 'NAH-ster' (rhymes with 'foster', NEVER 'know-ster' and NEVER 'nostril')` | `Nostr` |
+| `FROSTR` | `Frahster` | `Pronounce 'Frahster' as one word 'FRAH-ster' (rhymes with 'foster', NEVER spell out letters)` | `FROSTR` |
+| `sats` | `sats` | `Pronounce 'sats' as one syllable rhyming with 'cats' (NEVER spell out S-A-T-s)` | `sats` |
+| `Psionic` | `Psionic` | `Pronounce 'Psionic' as 'sigh-on-ic'` | `Psionic` |
+| `NIP-SOV` | `NIP-SOV` | `Pronounce 'NIP-SOV' as 'nip sov'` | `NIP-SOV` |
 
 ### Synthesis, Alignment & Mandatory Audio/Caption QA
 
-1. **Synthesize per-beat WAVs (`48 kHz LINEAR16`)** via `https://texttospeech.googleapis.com/v1/text:synthesize` (`modelName: "gemini-2.5-pro-tts"`).
-   - **Always include explicit pronunciation guidance in `input.prompt`:**
-     > `Pronounce 'Psionic' as 'sigh-on-ic', 'Nostr' as 'nah-ster', and 'NIP-SOV' as 'nip sov'.`
-2. **Trim & normalize every clip to `-16.0 LUFS`:**
+1. **Synthesize per-beat WAVs (`48 kHz LINEAR16`)** via `https://texttospeech.googleapis.com/v1/text:synthesize` (`modelName: "gemini-2.5-pro-tts"`) using the phonetic table above and brisk conversational prompts for Alice, Bob, and Carol.
+2. **Trim, tempo-tighten (trio = `atempo=1.15`), & normalize every clip to `-16.0 LUFS`:**
    ```sh
    ffmpeg -nostdin -y -loglevel error -i raw.wav \
-     -af "silenceremove=start_periods=1:start_silence=0.05:start_threshold=-45dB,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_rates=48000:channel_layouts=stereo" \
+     -af "silenceremove=start_periods=1:start_silence=0.05:start_threshold=-45dB,atempo=<1.0_or_1.15>,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_rates=48000:channel_layouts=stereo" \
      -c:a pcm_s16le norm.wav
    ```
-3. **Align word timestamps** per segment with `chirp_3`, stitch with `0.25 s` opening breath and `0.45–0.60 s` inter-beat pauses into `part2-voice-master.wav`, and write `part2-narration.json`.
+3. **Align word timestamps** per segment with `chirp_3`, stitch with `0.25 s` opening breath and `0.40–0.55 s` inter-beat pauses into `part2-voice-master.wav`, and write `part2-narration.json`.
 4. **Mandatory pre-render audio & caption check (never skip):**
-   - **Listen to every clip** (especially clips containing `"Psionic Code"` and `"NIP-SOV"`). If `gemini-2.5-pro-tts` glitches on a single word, re-synthesize **only that one clip** and re-mux `part2-voice-master.wav`.
+   - **Listen to every clip** (`read_file` on short MP3 encodes) before rendering video. Verify `"NAH-ster"`, `"FRAH-ster"`, `"sats"`, `"sigh-on-ic"`, and `"nip sov"`. Re-synth only any individual clip that glitches.
    - **Normalize `chirp_3` ASR brand spellings** across `part2-narration.json` before rendering frames:
-     - `Open Agents` → `OpenAgents`
+     - `Open Agents` → `OpenAgents`, `slash wallet` → `/wallet`
      - `Ionic code` / `Sionic code` / `Cybarian code` / `Psionic code` → `Psionic Code`
      - `anti-gravity` → `Antigravity`
-     - `Noster` → `Nostr`
-     - `NIPSov` / `NIP sov` / `Nips Sov` / `NIP-04` → `NIP-SOV`
+     - `Nahster` / `Noster` / `Naster` / `Nostril` → `Nostr`
+     - `Frahster` / `Froster` / `Foster` → `FROSTR`
+     - `NIPSov` / `NIP sov` / `Nips Sov` / `Nips off` / `NIP-04` → `NIP-SOV`
      - `NIP 90` → `NIP-90`, `BIP 39` → `BIP-39`, `main net` → `mainnet`, `frost` → `FROST`, `SATs` → `sats`, `log number one` → `Log #001`
 
 ### Optional: Talking-Head Video Generation Prompt for Sarah
@@ -234,7 +258,7 @@ Never deliver a draft without passing all 4 checks:
 | Storybook story clips on left when zoomed | `#storybook-root` defaults to `width: 100%` | Set `root.style.width = "fit-content"; root.style.maxWidth = "720px"` and flexbox-center on `#000000` |
 | `gcloud auth print-access-token` fails | Missing service account config dir | Prefix with `CLOUDSDK_CONFIG=~/work/.secrets/gcloud-sa-config` |
 | `psionic-code@rc wallet send` exits code `2` | Interactive fee-quote confirmation guard | Pass `--yes` after reviewing the 0-sat Spark quote |
-| `gemini-2.5-pro-tts` mispronounces `"Psionic"` or `"NIP-SOV"` | No phonetic hint in TTS `prompt` | Add `Pronounce 'Psionic' as 'sigh-on-ic', 'Nostr' as 'nah-ster', and 'NIP-SOV' as 'nip sov'` and re-synth only the affected clip |
+| `gemini-2.5-pro-tts` says *"know-str"*, *"nostril"*, *"F-R-O-S-T-R"*, or *"S-A-T-s"* | Raw protocol spelling without phonetic hints | Use `Nahster` / `Frahster` in `input.text`, include the phonetic table rules in `input.prompt`, and listen to every clip before rendering |
 | Captions display `"Noster"`, `"anti-gravity"`, `"NIP-04"` | Raw `chirp_3` ASR output | Run the brand-term normalization pass over `part2-narration.json` before rendering |
 | `ffmpeg` hangs inside a shell `for` loop | Reading loop stdin | Always pass `-nostdin` to `ffmpeg` |
 | Full stitch times out under single `timeout 720` | Single-threaded Chromium capture ate ~10 min | Shard rendering across 4 parallel Chromium workers (~3 min) and run stitch with `-hwaccel videotoolbox` |
