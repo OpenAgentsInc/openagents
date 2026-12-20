@@ -8,9 +8,15 @@ import {
   deriveNip06AgentIdentity,
   generateBip39Mnemonic12,
   normalizeMnemonicPhrase,
+  scrubBip39MnemonicsInText,
   validateBip39Mnemonic
 } from "./bip39Nip06.ts"
 import { WalletCustodyError } from "./errors.ts"
+
+function formatCustodyErrorDetail(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error)
+  return scrubBip39MnemonicsInText(raw).text
+}
 
 export const WALLET_KEYCHAIN_SERVICE = "openagents.wallet"
 export const WALLET_KEYCHAIN_ACCOUNT = "primary-mnemonic"
@@ -351,7 +357,7 @@ function buildSeedMaterial(
     catch: (error) =>
       new WalletCustodyError({
         code: "invalid_mnemonic",
-        message: error instanceof Error ? error.message : String(error)
+        message: formatCustodyErrorDetail(error)
       })
   })
 }
@@ -392,7 +398,7 @@ export function readExistingWalletSeed(
       catch: (error) =>
         new WalletCustodyError({
           code: "seed_decrypt_failed",
-          message: `Failed to decrypt wallet seed (${paths.encryptedSeedPath}): ${error instanceof Error ? error.message : String(error)}`
+          message: `Failed to decrypt wallet seed (${paths.encryptedSeedPath}): ${formatCustodyErrorDetail(error)}`
         })
     })
     if (encResult.found) {
@@ -435,7 +441,7 @@ export function readExistingWalletSeed(
         catch: (error) =>
           new WalletCustodyError({
             code: "seed_decrypt_failed",
-            message: `Failed to decrypt legacy trace-seller wallet seed (${paths.legacyTraceSellerEncryptedSeedPath}): ${error instanceof Error ? error.message : String(error)}`
+            message: `Failed to decrypt legacy trace-seller wallet seed (${paths.legacyTraceSellerEncryptedSeedPath}): ${formatCustodyErrorDetail(error)}`
           })
       })
       if (legacyTraceSellerEnc.found) {
@@ -528,7 +534,7 @@ export function loadOrCreateWalletSeed(
         catch: (error) =>
           new WalletCustodyError({
             code: "seed_write_failed",
-            message: `Failed to persist encrypted wallet seed file: ${error instanceof Error ? error.message : String(error)}`
+            message: `Failed to persist encrypted wallet seed file: ${formatCustodyErrorDetail(error)}`
           })
       })
       removeFileIfPresent(paths.legacyPlaintextSeedPath)
@@ -590,7 +596,7 @@ export function importWalletSeed(
         catch: (error) =>
           new WalletCustodyError({
             code: "seed_write_failed",
-            message: `Failed to persist imported encrypted seed: ${error instanceof Error ? error.message : String(error)}`
+            message: `Failed to persist imported encrypted seed: ${formatCustodyErrorDetail(error)}`
           })
       })
       removeFileIfPresent(paths.legacyPlaintextSeedPath)

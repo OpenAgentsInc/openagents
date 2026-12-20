@@ -551,12 +551,26 @@ describe("@openagentsinc/wallet BIP-39 / NIP-06 custody (#14938)", () => {
     }
   })
 
-  it("scrubs BIP-39 mnemonics from error messages even without the literal word 'mnemonic'", () => {
+  it("scrubs BIP-39 mnemonics from error messages even without the literal word 'mnemonic'", async () => {
     const phrase =
       "leader monkey parrot ring guide accident before fence cannon height naive bean"
     const scrubbed = normalizeErrorMessage(new Error(`RPC failed with payload ${phrase} at line 9`))
     expect(scrubbed).not.toContain("leader monkey parrot")
     expect(scrubbed).toContain("[REDACTED:bip39_mnemonic]")
+
+    const dir = makeTempDir()
+    fs.writeFileSync(
+      path.join(dir, "seed-v1.enc"),
+      JSON.stringify({ version: phrase }),
+      { mode: 0o600 }
+    )
+    const exit = await Effect.runPromise(
+      Effect.exit(readExistingWalletSeed({ walletDir: dir, allowKeychain: false }))
+    )
+    expect(Exit.isFailure(exit)).toBe(true)
+    const rendered = String(exit)
+    expect(rendered).not.toContain("leader monkey parrot")
+    expect(rendered).toContain("[REDACTED:bip39_mnemonic]")
   })
 })
 
