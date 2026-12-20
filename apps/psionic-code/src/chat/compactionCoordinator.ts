@@ -79,7 +79,11 @@ import {
   type CompactionDriverMode,
   type SmolscanMarkCaller
 } from "./smolscanCompaction.ts"
-import type { PsionicSpeculativeCompactionController } from "./speculativeCompaction.ts"
+import {
+  CACHE_TTL_1H_MS,
+  computeCompactionPrefixDigest,
+  type PsionicSpeculativeCompactionController
+} from "./speculativeCompaction.ts"
 import { resolveSpillDirectory } from "./toolOutputSpill.ts"
 import type { CompactionTrigger, LoadedSession, SessionTranscriptWriter } from "./transcript.ts"
 import type { RewindMode, RewindSelector, TurnRewindResult, TurnSnapshotStore } from "./turnSnapshots.ts"
@@ -1185,6 +1189,8 @@ export function evaluateRoundCompactionPlan(
     readonly lastMidTurnCompactRound: number
     readonly midTurnCompactsThisTurn: number
     readonly autoCompactsThisTurn: number
+    readonly fetchImpl?: typeof fetch | undefined
+    readonly signal?: AbortSignal | undefined
   }
 ): RoundCompactionPlan {
   const configuredContextWindow =
@@ -1266,7 +1272,11 @@ export function evaluateRoundCompactionPlan(
       cwd: host.getCwd(),
       pinnedUserGoal: host.goalStore.getGoal()?.objective ?? input.userPrompt,
       singleSlotLocal: isSingleSlotLocalEndpoint(input.activeTurnEndpoint),
-      foregroundTurnActive: true
+      foregroundTurnActive: true,
+      fileStateCache: host.fileStateCache,
+      endpoint: input.activeTurnEndpoint,
+      fetchImpl: input.fetchImpl,
+      signal: input.signal
     })
     if (
       specOutcome.action === "committed_cutover" &&
@@ -1292,9 +1302,31 @@ export function evaluateRoundCompactionPlan(
   }
 }
 
+function resolveEndpointWarmCacheTtlMs(
+  endpoint: ChatEndpoint,
+  configuredDefaultMs: number
+): number {
+  const headerEntries = Object.entries(endpoint.headers ?? {})
+  for (const [key, val] of headerEntries) {
+    const lowerKey = key.toLowerCase()
+    const lowerVal = val.toLowerCase()
+    if (
+      (lowerKey.includes("cache") || lowerKey.includes("beta")) &&
+      (lowerVal.includes("1h") || lowerVal.includes("3600") || lowerVal.includes("extended-cache-ttl"))
+    ) {
+      return CACHE_TTL_1H_MS
+    }
+  }
+  return configuredDefaultMs
+}
+
 export function updatePostTurnSpeculativeCompaction(
   host: CompactionHostState,
-  activeTurnEndpoint: ChatEndpoint
+  activeTurnEndpoint: ChatEndpoint,
+  options: {
+    readonly fetchImpl?: typeof fetch | undefined
+    readonly onPostTurnIdleArmed?: (() => void) | undefined
+  } = {}
 ): void {
   const history = host.getHistory()
   if (!host.speculativeCompaction.enabled || history.length < 2) return
@@ -1318,10 +1350,57 @@ export function updatePostTurnSpeculativeCompaction(
       cwd: host.getCwd(),
       pinnedUserGoal: host.goalStore.getGoal()?.objective,
       singleSlotLocal: isSingleSlotLocalEndpoint(activeTurnEndpoint),
-      foregroundTurnActive: slotBusy
+      foregroundTurnActive: slotBusy,
+      fileStateCache: host.fileStateCache,
+      endpoint: activeTurnEndpoint,
+      fetchImpl: options.fetchImpl
     })
   } else {
     host.speculativeCompaction.validatePrefixOrDiscard(host.workspaceSessionId, history)
+  }
+
+  const idleCompactor = host.speculativeCompaction.idleCompactor
+  if (idleCompactor.enabled && postTurnTokens >= idleCompactor.minPromptTokens) {
+    const snapshotHistory = [...history]
+    const expectedDigest = computeCompactionPrefixDigest(snapshotHistory, snapshotHistory.length)
+    const cacheTtlMs = resolveEndpointWarmCacheTtlMs(
+      activeTurnEndpoint,
+      idleCompactor.defaultCacheTtlMs
+    )
+    const armRes = idleCompactor.armAfterTurn({
+      sessionId: host.workspaceSessionId,
+      estimatedPromptTokens: postTurnTokens,
+      cacheTtlMs,
+      runWarmCompaction: async () => {
+        const liveHistory = host.getHistory()
+        if (
+          liveHistory.length !== snapshotHistory.length ||
+          computeCompactionPrefixDigest(liveHistory, liveHistory.length) !== expectedDigest
+        ) {
+          return
+        }
+        const compactedOpt = await Effect.runPromise(
+          compactConversationHistory(activeTurnEndpoint, snapshotHistory, {
+            focus: host.goalStore.getGoal()?.objective,
+            fetchImpl: options.fetchImpl
+          }).pipe(Effect.option)
+        )
+        if (Option.isNone(compactedOpt)) return
+        const compacted = compactedOpt.value
+        if (compacted.afterTokens >= compacted.beforeTokens) return
+        const latestHistory = host.getHistory()
+        if (
+          latestHistory.length !== snapshotHistory.length ||
+          computeCompactionPrefixDigest(latestHistory, latestHistory.length) !== expectedDigest
+        ) {
+          return
+        }
+        applyManualCompaction(host, compacted, { trigger: "auto" })
+      }
+    })
+    if (armRes.armed) {
+      options.onPostTurnIdleArmed?.()
+    }
   }
 }
 

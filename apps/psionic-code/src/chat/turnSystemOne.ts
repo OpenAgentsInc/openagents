@@ -19,12 +19,14 @@ import {
 } from "../systemone/verification.ts"
 import type { DecisionAuditStore, DecisionGateSettings } from "./decisionGate.ts"
 import {
+  persistHarvestedGotchaToMemory,
   prefetchRelevantMemories,
   scheduleBackgroundConsolidation,
   scheduleTurnMemoryExtraction,
   scheduleTurnMemoryExtractionWithLocalLlm,
   type MemoryPrefetchHandle
 } from "../memory/index.ts"
+import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import { formatTaskNotificationsBlock } from "../runtime/taskRuntime.ts"
 import { harvestGotchaCandidate, runBackgroundDiffRiskReview } from "../systemone/background.ts"
 import type {
@@ -212,12 +214,35 @@ export function schedulePostTurnBackgroundTasks(
               : undefined
           if (gotcha) {
             appendOutput(`Gotcha candidate:\n${gotcha.markdownEntry}\n`)
+            if (host.memoryStore.enabled && !host.skipAutoMemory()) {
+              persistHarvestedGotchaToMemory(host.memoryStore, gotcha, {
+                sessionId: host.workspaceSessionId,
+                turnNumber: input.turnNumber
+              })
+            }
           }
           return {
             ok: true,
             suppressNotification: !review.flagged && gotcha === undefined
           }
         })
+    })
+  } else if (
+    host.depth === 0 &&
+    input.hadMutationThisTurn &&
+    input.hadToolErrorThisTurn &&
+    input.lastToolErrorSummary.length > 0 &&
+    host.memoryStore.enabled &&
+    !host.skipAutoMemory()
+  ) {
+    const gotcha = harvestGotchaCandidate({
+      failureSummary: input.lastToolErrorSummary,
+      fixSummary: input.finalText.slice(0, 180) || "Resolved via workspace edits",
+      targetFiles: [...input.editedFiles]
+    })
+    persistHarvestedGotchaToMemory(host.memoryStore, gotcha, {
+      sessionId: host.workspaceSessionId,
+      turnNumber: input.turnNumber
     })
   }
   if (host.enableMemoryExtraction && !host.skipAutoMemory() && !host.taskRuntime.isDisposed()) {
@@ -254,8 +279,15 @@ export function schedulePostTurnBackgroundTasks(
         host.memoryConsolidator.recordSessionActivity(host.workspaceSessionId)
       }
       if (host.memoryConsolidator.isEligibleForConsolidation()) {
+        const consolidationLocalLlm =
+          host.localLlmMemoryCaller !== undefined
+            ? { callLocalLlm: host.localLlmMemoryCaller, retryOptions: host.getBackgroundRetryOptions() }
+            : host.enableLocalLlmMemory && isStrictLoopbackUrl(host.getEndpoint().baseUrl)
+              ? { endpoint: host.getEndpoint(), retryOptions: host.getBackgroundRetryOptions() }
+              : undefined
         scheduleBackgroundConsolidation(host.taskRuntime, host.memoryConsolidator, {
-          ownerAgentId: host.agentId
+          ownerAgentId: host.agentId,
+          ...(consolidationLocalLlm !== undefined ? { localLlm: consolidationLocalLlm } : {})
         })
       }
     } catch {
@@ -1148,6 +1180,7 @@ export function initializeTurnContext(
 ): InitializedTurnContext {
   const { turnNumber, turnId, userPrompt, options } = input
   const rawPromptForTranscript = input.rawUserPromptForTranscript ?? userPrompt
+  host.compactionHost.speculativeCompaction.notifyTurnStarted()
   host.setActiveTurnId(turnId)
   host.setActiveTurnFetchImpl(options.fetchImpl)
   host.persistSessionTitleIfNeeded()

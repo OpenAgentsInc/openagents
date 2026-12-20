@@ -24,6 +24,7 @@ import { tbenchCapabilities } from "#capabilities/tbench"
 import { formatTurnId, makeToolCallId } from "../contracts/ids.ts"
 import type { ToolExecutionContext } from "../contracts/tool.ts"
 import { formatTaskNotificationsBlock } from "../runtime/taskRuntime.ts"
+import { resolveTurnMemoryPrefetchSection } from "../memory/index.ts"
 import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import type { VerifyJudgeDedupState } from "../systemone/containerTactics.ts"
 import { attachConcurrentTurnMonitor } from "../systemone/monitor.ts"
@@ -782,7 +783,9 @@ export function runMultiStepTurn(
       host.turnSnapshots.finishTurn(turnNumber)
     }
     if (doneInput.schedulePostTurnWork) {
-      updatePostTurnSpeculativeCompaction(host.compactionHost, activeTurnEndpoint)
+      updatePostTurnSpeculativeCompaction(host.compactionHost, activeTurnEndpoint, {
+        fetchImpl: effectiveOptions.fetchImpl
+      })
     }
     if (sawUsage) {
       host.addTokenUsage(totalInput, totalOutput, sawCachedInput ? totalCachedInput : undefined)
@@ -885,7 +888,9 @@ export function runMultiStepTurn(
       charsAtLastUsageReport,
       lastMidTurnCompactRound,
       midTurnCompactsThisTurn,
-      autoCompactsThisTurn
+      autoCompactsThisTurn,
+      fetchImpl: effectiveOptions.fetchImpl,
+      signal: effectiveOptions.signal
     })
 
     const executeRoundBody = (): Stream.Stream<ChatTurnEvent, ChatProviderError> =>
@@ -2981,6 +2986,17 @@ export function runMultiStepTurn(
             content: `${newHistoryEntries[0].content}${hookSuffix}`
           }
         }
+      }
+
+      const prefetchedMemorySection = yield* Effect.promise(() =>
+        resolveTurnMemoryPrefetchSection(memoryPrefetch, {
+          query: userPrompt,
+          budgetMs: 50,
+          memoryStore: host.memoryStore
+        })
+      )
+      if (prefetchedMemorySection.length > 0) {
+        appendSuffixToCurrentUserTurn(prefetchedMemorySection)
       }
 
       const leadingNotices: Array<ChatTurnEvent> = []

@@ -37,6 +37,7 @@ export interface SpeculativeCompactionSnapshot {
   readonly snapshotCount: number
   readonly snapshotPrefixDigest: string
   readonly baseSummary: string
+  readonly encryptedCompactionItems?: ReadonlyArray<Record<string, unknown>> | undefined
   readonly pinnedUserGoal: string
   readonly userConstraints: ReadonlyArray<string>
   readonly computeDurationMs: number
@@ -53,6 +54,13 @@ interface InFlightSpeculativeJob {
   readonly promise: Promise<SpeculativeCompactionSnapshot | null>
 }
 
+export type SpeculativeSummarizeResult =
+  | string
+  | {
+      readonly summary: string
+      readonly encryptedCompactionItems?: ReadonlyArray<Record<string, unknown>> | undefined
+    }
+
 export interface SpeculativeCompactionConfig {
   readonly startRatio?: number | undefined
   readonly persistRatio?: number | undefined
@@ -63,7 +71,7 @@ export interface SpeculativeCompactionConfig {
    */
   readonly minGrowthTokensAfterCompaction?: number | undefined
   /**
-   * Optional custom async summarizer (used by LLM-assisted compaction or deterministic latency tests).
+   * Optional custom async summarizer (used by LLM-assisted compaction, provider compact endpoints, or tests).
    */
   readonly summarizeAsync?:
     | ((input: {
@@ -75,7 +83,7 @@ export interface SpeculativeCompactionConfig {
         readonly pinnedUserGoal?: string | undefined
         readonly pinnedUserConstraints?: ReadonlyArray<string> | undefined
         readonly initialDirtyPaths?: ReadonlySet<string> | ReadonlyArray<string> | undefined
-      }) => Promise<string>)
+      }) => Promise<SpeculativeSummarizeResult>)
     | undefined
 }
 
@@ -83,7 +91,11 @@ export interface EvaluateSpeculativeStepInput<M extends object = Record<string, 
   readonly sessionId: string
   readonly messages: ReadonlyArray<M>
   readonly toCompactable: (messages: ReadonlyArray<M>) => ReadonlyArray<CompactableMessage>
-  readonly buildCheckpointMessage: (checkpointText: string, templateMsg?: M | undefined) => M
+  readonly buildCheckpointMessage: (
+    checkpointText: string,
+    templateMsg?: M | undefined,
+    encryptedCompactionItems?: ReadonlyArray<Record<string, unknown>> | undefined
+  ) => M
   readonly estimatedPromptTokens: number
   readonly contextWindowTokens: number
   readonly cwd: string
@@ -121,6 +133,7 @@ export type SpeculativeStepOutcome<M extends object = Record<string, unknown>> =
       readonly messages: Array<M>
       readonly summary: string
       readonly wrappedCheckpoint: string
+      readonly encryptedCompactionItems?: ReadonlyArray<Record<string, unknown>> | undefined
       readonly snapshotCount: number
       readonly snapshotPrefixDigest: string
       readonly preservedTailCount: number
@@ -405,7 +418,11 @@ export class SpeculativeCompactionOrchestrator {
         ].join("\n")
 
         const tailMessages = input.messages.slice(completed.snapshotCount)
-        const checkpointMsg = input.buildCheckpointMessage(wrappedCheckpoint, input.messages[0])
+        const checkpointMsg = input.buildCheckpointMessage(
+          wrappedCheckpoint,
+          input.messages[0],
+          completed.encryptedCompactionItems
+        )
         const nextMessages: Array<M> = [checkpointMsg, ...tailMessages]
         const cutoverDurationMs = Math.max(0, Math.round((performance.now() - t0) * 100) / 100)
 
@@ -422,6 +439,9 @@ export class SpeculativeCompactionOrchestrator {
           messages: nextMessages,
           summary: finalized.summary,
           wrappedCheckpoint,
+          ...(completed.encryptedCompactionItems !== undefined
+            ? { encryptedCompactionItems: completed.encryptedCompactionItems }
+            : {}),
           snapshotCount: completed.snapshotCount,
           snapshotPrefixDigest: completed.snapshotPrefixDigest,
           preservedTailCount: tailMessages.length,
@@ -490,13 +510,14 @@ export class SpeculativeCompactionOrchestrator {
             input.pinnedUserConstraints
           )
           let baseSummary: string
+          let encryptedCompactionItems: ReadonlyArray<Record<string, unknown>> | undefined
           if (this.summarizeAsyncOpt) {
             const compactionPrompt = buildRoleProvenanceCompactionPrompt({
               messages: compactable,
               pinnedUserGoal: input.pinnedUserGoal,
               pinnedUserConstraints: constraints
             })
-            baseSummary = await this.summarizeAsyncOpt({
+            const rawResult = await this.summarizeAsyncOpt({
               sessionId: input.sessionId,
               compactableMessages: compactable,
               compactionPrompt,
@@ -506,6 +527,12 @@ export class SpeculativeCompactionOrchestrator {
               pinnedUserConstraints: constraints,
               initialDirtyPaths: input.initialDirtyPaths
             })
+            if (typeof rawResult === "string") {
+              baseSummary = rawResult
+            } else {
+              baseSummary = rawResult.summary
+              encryptedCompactionItems = rawResult.encryptedCompactionItems
+            }
             // Guarantee verbatim user goal & security constraints survive even if an async LLM summarizer drops them
             if (
               constraints.length > 0 &&
@@ -542,6 +569,7 @@ export class SpeculativeCompactionOrchestrator {
             snapshotCount,
             snapshotPrefixDigest,
             baseSummary,
+            ...(encryptedCompactionItems !== undefined ? { encryptedCompactionItems } : {}),
             pinnedUserGoal: input.pinnedUserGoal ?? "",
             userConstraints: constraints,
             computeDurationMs,

@@ -35,6 +35,10 @@ import {
   type LocalLlmMemoryCaller,
   type MemoryFactMetadataRecord
 } from "./extraction.ts"
+import {
+  detectAndWriteRecurringWorkflowSkillDrafts,
+  type SynthesizedSkillDraft
+} from "./skillDrafts.ts"
 
 export const CONSOLIDATE_LOCK_FILENAME = ".consolidate-lock"
 export const CONSOLIDATION_STATE_FILENAME = "consolidation-state.json"
@@ -98,6 +102,7 @@ export interface ConsolidationRunSummary {
   readonly keptCount: number
   readonly llmMergedCount?: number | undefined
   readonly llmStrategy?: ConsolidationLlmStrategy | undefined
+  readonly skillDraftsCount?: number | undefined
 }
 
 export interface ConsolidationWatermark {
@@ -132,6 +137,11 @@ export type AcquireConsolidationLockResult =
 export interface MemoryConsolidatorOptions {
   readonly memoryStore: PsionicMemoryStore
   readonly memoryDir?: string | undefined
+  readonly homeDir?: string | undefined
+  readonly pluginStudioDraftsDir?: string | undefined
+  readonly minPatternSessions?: number | undefined
+  readonly enableSkillDrafts?: boolean | undefined
+  readonly periodicIntervalMs?: number | undefined
   readonly minIntervalMs?: number | undefined
   readonly minSessions?: number | undefined
   readonly staleLockMs?: number | undefined
@@ -166,6 +176,7 @@ export interface ConsolidationRunResult {
   readonly llmMergedKeys?: ReadonlyArray<string> | undefined
   readonly llmStrategy?: ConsolidationLlmStrategy | undefined
   readonly llmError?: string | undefined
+  readonly skillDrafts?: ReadonlyArray<SynthesizedSkillDraft> | undefined
   readonly watermark: ConsolidationWatermark
 }
 
@@ -417,6 +428,10 @@ export class MemoryConsolidator {
   readonly minSessions: number
   readonly staleLockMs: number
   readonly staleFactMaxAgeMs: number
+  private readonly homeDir?: string | undefined
+  private readonly pluginStudioDraftsDir?: string | undefined
+  private readonly minPatternSessions?: number | undefined
+  private readonly enableSkillDrafts: boolean
   private readonly now: () => number
   private readonly isPidAlive: (pid: number) => boolean
   private readonly localLlm?: LocalLlmConsolidationOptions | undefined
@@ -424,6 +439,10 @@ export class MemoryConsolidator {
   constructor(options: MemoryConsolidatorOptions) {
     this.memoryStore = options.memoryStore
     this.memoryDir = path.resolve(options.memoryDir ?? options.memoryStore.memoryDir)
+    this.homeDir = options.homeDir
+    this.pluginStudioDraftsDir = options.pluginStudioDraftsDir
+    this.minPatternSessions = options.minPatternSessions
+    this.enableSkillDrafts = options.enableSkillDrafts !== false
     this.minIntervalMs = Math.max(0, options.minIntervalMs ?? DEFAULT_CONSOLIDATION_MIN_INTERVAL_MS)
     this.minSessions = Math.max(1, Math.floor(options.minSessions ?? DEFAULT_CONSOLIDATION_MIN_SESSIONS))
     this.staleLockMs = Math.max(100, options.staleLockMs ?? DEFAULT_CONSOLIDATION_STALE_LOCK_MS)
@@ -762,6 +781,19 @@ export class MemoryConsolidator {
         writeMemoryMetadataMap(this.memoryDir, cleanedMetadata)
       }
 
+      const skillDrafts: ReadonlyArray<SynthesizedSkillDraft> = this.enableSkillDrafts
+        ? detectAndWriteRecurringWorkflowSkillDrafts({
+            facts: survivingFacts,
+            metadataMap: cleanedMetadata,
+            observedSessionIds: watermark.observedSessionIds,
+            memoryDir: this.memoryDir,
+            homeDir: this.homeDir,
+            draftsRootDir: this.pluginStudioDraftsDir,
+            minPatternSessions: this.minPatternSessions,
+            nowMs
+          })
+        : []
+
       const summary: ConsolidationRunSummary = {
         orientedFacts: activeFacts.length,
         gatheredMetadata: Object.keys(metadataMap).length,
@@ -771,7 +803,8 @@ export class MemoryConsolidator {
         prunedStaleCount: prunedKeys.length,
         keptCount: survivingFacts.length,
         ...(llmMergedKeys.length > 0 ? { llmMergedCount: llmMergedKeys.length } : {}),
-        ...(effectiveLocalLlm ? { llmStrategy } : {})
+        ...(effectiveLocalLlm ? { llmStrategy } : {}),
+        ...(skillDrafts.length > 0 ? { skillDraftsCount: skillDrafts.length } : {})
       }
 
       const nextWatermark: ConsolidationWatermark = {
@@ -794,6 +827,7 @@ export class MemoryConsolidator {
         ...(llmMergedKeys.length > 0 ? { llmMergedKeys } : {}),
         ...(effectiveLocalLlm ? { llmStrategy } : {}),
         ...(llmError !== undefined ? { llmError } : {}),
+        ...(skillDrafts.length > 0 ? { skillDrafts } : {}),
         watermark: nextWatermark
       }
     } finally {
@@ -1032,6 +1066,7 @@ export interface PeriodicConsolidationSchedulerOptions {
   readonly intervalMs?: number | undefined
   readonly runOptions?: ConsolidationRunOptions | undefined
   readonly onRun?: ((result: ConsolidationRunResult) => void) | undefined
+  readonly shouldStop?: (() => boolean) | undefined
 }
 
 export interface PeriodicConsolidationScheduler {
@@ -1055,6 +1090,10 @@ export function createPeriodicConsolidationScheduler(
   const triggerNow = async (
     override?: ConsolidationRunOptions
   ): Promise<ConsolidationRunResult | undefined> => {
+    if (options.shouldStop?.()) {
+      dispose()
+      return undefined
+    }
     if (disposed || inFlight) return undefined
     const merged: ConsolidationRunOptions = { ...options.runOptions, ...override }
     if (!merged.force && !options.consolidator.isEligibleForConsolidation(merged.nowMs)) {
@@ -1079,13 +1118,15 @@ export function createPeriodicConsolidationScheduler(
   }, intervalMs)
   timer.unref?.()
 
+  const dispose = (): void => {
+    if (disposed) return
+    disposed = true
+    clearInterval(timer)
+  }
+
   return {
     triggerNow,
     isDisposed: () => disposed,
-    dispose: () => {
-      if (disposed) return
-      disposed = true
-      clearInterval(timer)
-    }
+    dispose
   }
 }

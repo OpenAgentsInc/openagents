@@ -52,6 +52,29 @@ export interface VerifiedMemoryFact {
   readonly priorValues: ReadonlyArray<string>
   readonly projectRoot?: string | undefined
   readonly sessionId?: string | undefined
+  readonly recordedAt?: string | undefined
+  readonly lastSeq?: number | undefined
+  readonly topic?: string | undefined
+  readonly salience?: number | undefined
+  readonly hasTopicPayload?: boolean | undefined
+}
+
+export interface VerifiedMemoryTopicRecord {
+  readonly scope: MemoryScope
+  readonly key: string
+  readonly topic: string
+  readonly summary: string
+  readonly content: string
+  readonly version: number
+  readonly updatedAt: string
+  readonly projectRoot?: string | undefined
+  readonly sessionId?: string | undefined
+}
+
+export interface VerifiedMemoryRecallMatch {
+  readonly fact: VerifiedMemoryFact
+  readonly score: number
+  readonly topicRecord?: VerifiedMemoryTopicRecord | undefined
 }
 
 export interface MemoryVerifyResult {
@@ -74,17 +97,22 @@ export interface MemoryMutationReceipt {
 
 export const MEMORY_GENESIS_HASH = "0".repeat(64)
 export const MAX_ACTIVE_MEMORY_BYTES = 8192
+export const MAX_ACTIVE_MEMORY_INDEX_LINES = 200
+export const MAX_INLINE_POINTER_SUMMARY_CHARS = 160
+export const STAGE2_TOPIC_SPILL_CHAR_THRESHOLD = 180
+const MAX_STAGE2_TOPIC_CONTENT_CHARS = 32_768
 
 const SECRET_PATTERNS: ReadonlyArray<{ readonly label: string; readonly re: RegExp }> = [
   { label: "OpenAI/API key", re: /\bsk-(?:live-|test-|proj-|ant-)?[A-Za-z0-9_-]{16,}\b/ },
   { label: "Stripe/secret key", re: /\bsk_(?:live|test)_[A-Za-z0-9]{16,}\b/ },
-  { label: "AWS access key", re: /\bAKIA[0-9A-Z]{16}\b/ },
-  { label: "GitHub token", re: /\b(?:ghp|gho|ghs|ghu)_[A-Za-z0-9]{20,}\b/ },
+  { label: "AWS access key", re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
+  { label: "GitHub token", re: /\b(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{20,}\b/ },
   { label: "GitHub fine-grained token", re: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/ },
   { label: "Slack token", re: /\bxox[bpaors]-[A-Za-z0-9-]{12,}\b/ },
   { label: "Nostr private key", re: /\bnsec1[02-9ac-hj-np-z]{20,}\b/ },
-  { label: "OpenAgents access/agent token", re: /\boa_(?:at|agent|rt|sk)_[A-Za-z0-9._-]{12,}\b/ },
+  { label: "OpenAgents access/agent token", re: /\boa_(?:live|test|at|agent|rt|sk)_[A-Za-z0-9._-]{10,}\b/ },
   { label: "Bearer token", re: /\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*/i },
+  { label: "JWT token", re: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/ },
   { label: "PEM private key", re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/ }
 ]
 
@@ -141,6 +169,49 @@ export const sanitizeMemoryKey = (raw: string): string => {
     return ""
   }
   return clean
+}
+
+export const sanitizeMemoryTopic = (raw: string | undefined, fallbackKey: string): string => {
+  const candidate = (raw && raw.trim().length > 0 ? raw : fallbackKey.split(/[_:.-]/)[0] || fallbackKey)
+    .trim()
+    .toLowerCase()
+    .replace(/^topic\//, "")
+    .replace(/[^a-z0-9_-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 48)
+  return candidate.length > 0 ? candidate : "general"
+}
+
+export const summarizePointerLine = (
+  raw: string,
+  maxChars: number = MAX_INLINE_POINTER_SUMMARY_CHARS
+): string => {
+  const firstMeaningful =
+    raw
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^[-*#>+\s]+/, "").trim())
+      .find((l) => l.length > 0) ?? ""
+  const collapsed = (firstMeaningful || raw).replace(/\s+/g, " ").trim()
+  if (collapsed.length <= maxChars) return collapsed
+  return `${collapsed.slice(0, Math.max(24, maxChars - 1)).trimEnd()}…`
+}
+
+const extractEmbeddedTopicRef = (value: string): string | undefined => {
+  const m = /\[topic\/([a-z0-9_-]+)\]/i.exec(value)
+  return m?.[1]?.toLowerCase()
+}
+
+const computeFactSalience = (input: {
+  readonly scope: MemoryScope
+  readonly version: number
+  readonly conflict: boolean
+  readonly hasTopicPayload: boolean
+}): number => {
+  let score = input.scope === "project" ? 0.6 : input.scope === "user" ? 0.58 : 0.42
+  score += Math.min(0.28, Math.max(0, input.version - 1) * 0.08)
+  if (input.conflict) score += 0.2
+  if (input.hasTopicPayload) score += 0.06
+  return Math.min(1, Math.round(score * 1000) / 1000)
 }
 
 const canonicalProjectRoot = (raw?: string | undefined): string | undefined => {
@@ -324,6 +395,147 @@ export class VerifiedMemoryLedger {
     fs.renameSync(tmpPath, this.logPath)
   }
 
+  private get topicsDir(): string {
+    return path.join(path.dirname(this.logPath), "topics")
+  }
+
+  private topicFilePath(scope: MemoryScope, key: string): string {
+    const ledgerStem = path
+      .basename(this.logPath, path.extname(this.logPath))
+      .replace(/[^A-Za-z0-9._-]/g, "_")
+      .slice(0, 48)
+    const safeKey = key.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 96)
+    return path.join(this.topicsDir, `${ledgerStem}__${scope}__${safeKey}.json`)
+  }
+
+  private topicFieldAad(scope: MemoryScope, key: string): string {
+    return `memory/topics\0${scope}\0${key}`
+  }
+
+  private writeStage2TopicAtomic(record: VerifiedMemoryTopicRecord): void {
+    fs.mkdirSync(this.topicsDir, { recursive: true, mode: 0o700 })
+    const filePath = this.topicFilePath(record.scope, record.key)
+    const aad = this.topicFieldAad(record.scope, record.key)
+    const encKey = this.localEncryptionKey
+    const stored: VerifiedMemoryTopicRecord = encKey
+      ? {
+          ...record,
+          topic: sealLocalField(encKey, aad, record.topic),
+          summary: sealLocalField(encKey, aad, record.summary),
+          content: sealLocalField(encKey, aad, record.content),
+          ...(record.projectRoot !== undefined
+            ? { projectRoot: sealLocalField(encKey, aad, record.projectRoot) }
+            : {}),
+          ...(record.sessionId !== undefined
+            ? { sessionId: sealLocalField(encKey, aad, record.sessionId) }
+            : {})
+        }
+      : record
+    const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`
+    fs.writeFileSync(tmpPath, `${JSON.stringify(stored, null, 2)}\n`, {
+      encoding: "utf8",
+      mode: 0o600
+    })
+    fs.renameSync(tmpPath, filePath)
+  }
+
+  private readStage2Topic(scope: MemoryScope, key: string): VerifiedMemoryTopicRecord | undefined {
+    const filePath = this.topicFilePath(scope, key)
+    if (!fs.existsSync(filePath)) return undefined
+    try {
+      const raw = fs.readFileSync(filePath, "utf8")
+      const parsed: unknown = JSON.parse(raw)
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined
+      const rec = parsed as Record<string, unknown>
+      if (typeof rec["content"] !== "string" || typeof rec["topic"] !== "string") return undefined
+      const aad = this.topicFieldAad(scope, key)
+      const content = this.openStoredField(rec["content"], aad)
+      if (content === "[FORGOTTEN]") return undefined
+      const topic = this.openStoredField(rec["topic"], aad)
+      const summary =
+        typeof rec["summary"] === "string"
+          ? this.openStoredField(rec["summary"], aad)
+          : summarizePointerLine(content)
+      const projectRoot =
+        typeof rec["projectRoot"] === "string" && rec["projectRoot"].length > 0
+          ? this.openStoredField(rec["projectRoot"], aad)
+          : undefined
+      const sessionId =
+        typeof rec["sessionId"] === "string" && rec["sessionId"].length > 0
+          ? this.openStoredField(rec["sessionId"], aad)
+          : undefined
+      return {
+        scope,
+        key,
+        topic,
+        summary,
+        content,
+        version: Number(rec["version"] ?? 1),
+        updatedAt: String(rec["updatedAt"] ?? ""),
+        ...(projectRoot ? { projectRoot } : {}),
+        ...(sessionId ? { sessionId } : {})
+      }
+    } catch {
+      return undefined
+    }
+  }
+
+  private scrubStage2Topic(scope: MemoryScope, key: string): void {
+    const filePath = this.topicFilePath(scope, key)
+    if (!fs.existsSync(filePath)) return
+    try {
+      const len = Math.max(64, fs.statSync(filePath).size)
+      fs.writeFileSync(filePath, "0".repeat(len), { encoding: "utf8", mode: 0o600 })
+      fs.unlinkSync(filePath)
+    } catch {
+      // Best-effort zero-overwrite + unlink
+    }
+  }
+
+  private lintAndPrepareStage1Value(input: {
+    readonly scope: MemoryScope
+    readonly key: string
+    readonly rawValue: string
+    readonly topic?: string | undefined
+    readonly version: number
+    readonly recordedAt: string
+    readonly projectRoot?: string | undefined
+    readonly sessionId?: string | undefined
+  }): { readonly stage1Value: string; readonly spilledToStage2: boolean; readonly topic: string } {
+    const resolvedTopic = sanitizeMemoryTopic(input.topic, input.key)
+    const isMultiline = /\r|\n/.test(input.rawValue)
+    const isOversized = input.rawValue.length > STAGE2_TOPIC_SPILL_CHAR_THRESHOLD
+    const shouldPersistStage2 = isMultiline || isOversized || Boolean(input.topic?.trim())
+    const summary = summarizePointerLine(input.rawValue, MAX_INLINE_POINTER_SUMMARY_CHARS - 20)
+    if (shouldPersistStage2) {
+      this.writeStage2TopicAtomic({
+        scope: input.scope,
+        key: input.key,
+        topic: resolvedTopic,
+        summary,
+        content: input.rawValue.slice(0, MAX_STAGE2_TOPIC_CONTENT_CHARS),
+        version: input.version,
+        updatedAt: input.recordedAt,
+        ...(input.projectRoot ? { projectRoot: input.projectRoot } : {}),
+        ...(input.sessionId ? { sessionId: input.sessionId } : {})
+      })
+    }
+    if (isMultiline || isOversized) {
+      const suffix = `[topic/${resolvedTopic}]`
+      const cleanSummary = summary.includes("[topic/") ? summary : `${summary} ${suffix}`
+      return {
+        stage1Value: cleanSummary.slice(0, MAX_INLINE_POINTER_SUMMARY_CHARS),
+        spilledToStage2: true,
+        topic: resolvedTopic
+      }
+    }
+    return {
+      stage1Value: input.rawValue.replace(/\s+/g, " ").trim().slice(0, STAGE2_TOPIC_SPILL_CHAR_THRESHOLD),
+      spilledToStage2: shouldPersistStage2,
+      topic: resolvedTopic
+    }
+  }
+
   private projectFacts(
     events: ReadonlyArray<VerifiedMemoryEvent>,
     opts?: { readonly projectRoot?: string | undefined; readonly sessionId?: string | undefined }
@@ -344,6 +556,14 @@ export class VerifiedMemoryLedger {
         continue
       }
       const prev = map.get(mapKey)
+      const embeddedTopic = extractEmbeddedTopicRef(ev.value)
+      const topicFileExists = fs.existsSync(this.topicFilePath(ev.scope, ev.key))
+      const hasTopicFile = embeddedTopic !== undefined || topicFileExists
+      const storedTopic =
+        embeddedTopic === undefined && topicFileExists
+          ? this.readStage2Topic(ev.scope, ev.key)?.topic
+          : undefined
+      const resolvedTopic = embeddedTopic ?? storedTopic ?? sanitizeMemoryTopic(undefined, ev.key)
       if (!prev) {
         map.set(mapKey, {
           key: ev.key,
@@ -353,11 +573,22 @@ export class VerifiedMemoryLedger {
           conflict: false,
           priorValues: [],
           projectRoot: ev.projectRoot,
-          sessionId: ev.sessionId
+          sessionId: ev.sessionId,
+          recordedAt: ev.recordedAt,
+          lastSeq: ev.seq,
+          topic: resolvedTopic,
+          salience: computeFactSalience({
+            scope: ev.scope,
+            version: ev.version,
+            conflict: false,
+            hasTopicPayload: hasTopicFile
+          }),
+          hasTopicPayload: hasTopicFile
         })
       } else {
         const isConflict = ev.op === "remember" && prev.value !== ev.value
         const resolved = ev.op === "revise" && ev.reason === "resolve"
+        const nextConflict = resolved ? false : isConflict || prev.conflict
         const priorValues =
           isConflict || (!resolved && prev.value !== ev.value)
             ? [...prev.priorValues.slice(-3), prev.value]
@@ -369,10 +600,20 @@ export class VerifiedMemoryLedger {
           scope: ev.scope,
           value: ev.value,
           version: ev.version,
-          conflict: resolved ? false : isConflict || prev.conflict,
+          conflict: nextConflict,
           priorValues,
           projectRoot: ev.projectRoot ?? prev.projectRoot,
-          sessionId: ev.sessionId ?? prev.sessionId
+          sessionId: ev.sessionId ?? prev.sessionId,
+          recordedAt: ev.recordedAt,
+          lastSeq: ev.seq,
+          topic: embeddedTopic ?? prev.topic ?? resolvedTopic,
+          salience: computeFactSalience({
+            scope: ev.scope,
+            version: ev.version,
+            conflict: nextConflict,
+            hasTopicPayload: hasTopicFile || Boolean(prev.hasTopicPayload)
+          }),
+          hasTopicPayload: hasTopicFile || Boolean(prev.hasTopicPayload)
         })
       }
     }
@@ -382,17 +623,18 @@ export class VerifiedMemoryLedger {
   remember(input: {
     readonly key: string
     readonly value: string
+    readonly topic?: string | undefined
     readonly scope?: MemoryScope | undefined
     readonly projectRoot?: string | undefined
     readonly sessionId?: string | undefined
   }): MemoryMutationReceipt {
     const scope: MemoryScope = input.scope ?? "project"
     const key = sanitizeMemoryKey(input.key)
-    const value = input.value.trim()
-    if (!key || !value) {
+    const rawValue = input.value.trim()
+    if (!key || !rawValue) {
       return { ok: false, op: "remember", key: input.key, scope, version: 0, conflict: false, error: "Memory key and value are required." }
     }
-    const secretHit = detectSecretInMemoryText(`${key} ${value}`)
+    const secretHit = detectSecretInMemoryText(`${key} ${input.topic ?? ""} ${rawValue}`)
     if (secretHit) {
       return {
         ok: false,
@@ -411,20 +653,31 @@ export class VerifiedMemoryLedger {
     const facts = this.projectFacts(loaded.events, { projectRoot: input.projectRoot, sessionId: input.sessionId })
     const existing = facts.get(`${scope}:${key}`)
     const version = (existing?.version ?? 0) + 1
-    const conflict = Boolean(existing && existing.value !== value)
-    const prevHash = loaded.events.length > 0 ? loaded.events[loaded.events.length - 1]!.hash : MEMORY_GENESIS_HASH
+    const recordedAt = new Date().toISOString()
     const rootNorm = canonicalProjectRoot(input.projectRoot)
+    const linted = this.lintAndPrepareStage1Value({
+      scope,
+      key,
+      rawValue,
+      topic: input.topic,
+      version,
+      recordedAt,
+      ...(scope === "project" && rootNorm ? { projectRoot: rootNorm } : {}),
+      ...(scope === "session" && input.sessionId ? { sessionId: input.sessionId } : {})
+    })
+    const conflict = Boolean(existing && existing.value !== linted.stage1Value)
+    const prevHash = loaded.events.length > 0 ? loaded.events[loaded.events.length - 1]!.hash : MEMORY_GENESIS_HASH
     const body: Omit<VerifiedMemoryEvent, "hash"> = {
       seq: loaded.events.length + 1,
       prevHash,
       op: "remember",
       scope,
       key,
-      value: value.slice(0, 1024),
+      value: linted.stage1Value,
       version,
       ...(scope === "project" && rootNorm ? { projectRoot: rootNorm } : {}),
       ...(scope === "session" && input.sessionId ? { sessionId: input.sessionId } : {}),
-      recordedAt: new Date().toISOString()
+      recordedAt
     }
     const hash = computeMemoryEventHash(body)
     const nextEvents = [...loaded.events, { ...body, hash }]
@@ -435,6 +688,7 @@ export class VerifiedMemoryLedger {
   revise(input: {
     readonly key: string
     readonly value: string
+    readonly topic?: string | undefined
     readonly reason?: MemoryReviseReason | undefined
     readonly scope?: MemoryScope | undefined
     readonly projectRoot?: string | undefined
@@ -442,12 +696,12 @@ export class VerifiedMemoryLedger {
   }): MemoryMutationReceipt {
     const scope: MemoryScope = input.scope ?? "project"
     const key = sanitizeMemoryKey(input.key)
-    const value = input.value.trim()
+    const rawValue = input.value.trim()
     const reason: MemoryReviseReason = input.reason ?? "update"
-    if (!key || !value) {
+    if (!key || !rawValue) {
       return { ok: false, op: "revise", key: input.key, scope, version: 0, conflict: false, error: "Memory key and value are required." }
     }
-    const secretHit = detectSecretInMemoryText(`${key} ${value}`)
+    const secretHit = detectSecretInMemoryText(`${key} ${input.topic ?? ""} ${rawValue}`)
     if (secretHit) {
       return {
         ok: false,
@@ -466,20 +720,31 @@ export class VerifiedMemoryLedger {
     const facts = this.projectFacts(loaded.events, { projectRoot: input.projectRoot, sessionId: input.sessionId })
     const existing = facts.get(`${scope}:${key}`)
     const version = (existing?.version ?? 0) + 1
-    const prevHash = loaded.events.length > 0 ? loaded.events[loaded.events.length - 1]!.hash : MEMORY_GENESIS_HASH
+    const recordedAt = new Date().toISOString()
     const rootNorm = canonicalProjectRoot(input.projectRoot)
+    const linted = this.lintAndPrepareStage1Value({
+      scope,
+      key,
+      rawValue,
+      topic: input.topic,
+      version,
+      recordedAt,
+      ...(scope === "project" && rootNorm ? { projectRoot: rootNorm } : {}),
+      ...(scope === "session" && input.sessionId ? { sessionId: input.sessionId } : {})
+    })
+    const prevHash = loaded.events.length > 0 ? loaded.events[loaded.events.length - 1]!.hash : MEMORY_GENESIS_HASH
     const body: Omit<VerifiedMemoryEvent, "hash"> = {
       seq: loaded.events.length + 1,
       prevHash,
       op: "revise",
       scope,
       key,
-      value: value.slice(0, 1024),
+      value: linted.stage1Value,
       version,
       reason,
       ...(scope === "project" && rootNorm ? { projectRoot: rootNorm } : {}),
       ...(scope === "session" && input.sessionId ? { sessionId: input.sessionId } : {}),
-      recordedAt: new Date().toISOString()
+      recordedAt
     }
     const hash = computeMemoryEventHash(body)
     const nextEvents = [...loaded.events, { ...body, hash }]
@@ -545,6 +810,7 @@ export class VerifiedMemoryLedger {
     const tombHash = computeMemoryEventHash(tombBody)
     rebuilt.push({ ...tombBody, hash: tombHash })
     this.persistEventsAtomic(rebuilt)
+    this.scrubStage2Topic(scope, key)
     return { ok: true, op: "forget", key, scope, version: maxVer + 1, hash: tombHash, conflict: false }
   }
 
@@ -594,26 +860,144 @@ export class VerifiedMemoryLedger {
     return { ok: true, matches: scored }
   }
 
+  recallTopic(
+    keyOrTopic: string,
+    opts?: {
+      readonly scope?: MemoryScope | undefined
+      readonly projectRoot?: string | undefined
+      readonly sessionId?: string | undefined
+    }
+  ): {
+    readonly ok: boolean
+    readonly entries: ReadonlyArray<VerifiedMemoryTopicRecord>
+    readonly facts: ReadonlyArray<VerifiedMemoryFact>
+    readonly error?: string | undefined
+  } {
+    const listed = this.listActiveFacts(opts)
+    if (!listed.ok) return { ok: false, entries: [], facts: [], error: listed.error }
+    const needle = keyOrTopic.trim().toLowerCase().replace(/^topic\//, "")
+    if (!needle) return { ok: true, entries: [], facts: [] }
+    const matchedFacts: Array<VerifiedMemoryFact> = []
+    const entries: Array<VerifiedMemoryTopicRecord> = []
+    for (const fact of listed.facts) {
+      if (opts?.scope && fact.scope !== opts.scope) continue
+      const topicRec = this.readStage2Topic(fact.scope, fact.key)
+      const factTopic = (topicRec?.topic ?? fact.topic ?? sanitizeMemoryTopic(undefined, fact.key)).toLowerCase()
+      const keyLower = fact.key.toLowerCase()
+      if (
+        keyLower === needle ||
+        factTopic === needle ||
+        keyLower.includes(needle) ||
+        factTopic.includes(needle)
+      ) {
+        matchedFacts.push(fact)
+        if (topicRec) {
+          entries.push(topicRec)
+        } else {
+          entries.push({
+            scope: fact.scope,
+            key: fact.key,
+            topic: factTopic,
+            summary: summarizePointerLine(fact.value),
+            content: fact.value,
+            version: fact.version,
+            updatedAt: fact.recordedAt ?? "",
+            ...(fact.projectRoot ? { projectRoot: fact.projectRoot } : {}),
+            ...(fact.sessionId ? { sessionId: fact.sessionId } : {})
+          })
+        }
+      }
+    }
+    return { ok: true, entries, facts: matchedFacts }
+  }
+
+  searchRelevantMemories(
+    query: string,
+    opts?: {
+      readonly projectRoot?: string | undefined
+      readonly sessionId?: string | undefined
+      readonly limit?: number | undefined
+    }
+  ): {
+    readonly ok: boolean
+    readonly matches: ReadonlyArray<VerifiedMemoryRecallMatch>
+    readonly error?: string | undefined
+  } {
+    const listed = this.listActiveFacts(opts)
+    if (!listed.ok) return { ok: false, matches: [], error: listed.error }
+    const tokens = query
+      .toLowerCase()
+      .split(/[^a-z0-9_.-]+/)
+      .filter((t) => t.length >= 2)
+    const limit = Math.max(1, Math.min(20, opts?.limit ?? 10))
+    const maxSeq = Math.max(1, ...listed.facts.map((f) => f.lastSeq ?? 1))
+    const scored: Array<VerifiedMemoryRecallMatch> = []
+    for (const fact of listed.facts) {
+      const topicRecord = this.readStage2Topic(fact.scope, fact.key)
+      const hay = `${fact.key} ${fact.topic ?? ""} ${fact.value} ${topicRecord?.content ?? ""}`.toLowerCase()
+      let lexical = 0
+      for (const tok of tokens) {
+        if (fact.key.toLowerCase().includes(tok)) lexical += 3
+        else if ((fact.topic ?? "").toLowerCase().includes(tok)) lexical += 2
+        else if (hay.includes(tok)) lexical += 1
+      }
+      if (tokens.length > 0 && lexical === 0) continue
+      const recency = (fact.lastSeq ?? 1) / maxSeq
+      const salience = fact.salience ?? 0.5
+      const score = Math.round((lexical + salience * 0.6 + recency * 0.4) * 1000) / 1000
+      scored.push({
+        fact,
+        score,
+        ...(topicRecord ? { topicRecord } : {})
+      })
+    }
+    scored.sort((a, b) => b.score - a.score || (b.fact.lastSeq ?? 0) - (a.fact.lastSeq ?? 0))
+    return { ok: true, matches: scored.slice(0, limit) }
+  }
+
   /**
-   * Builds the non-evictable `# Active Verified Memory Facts` system section (bounded to
-   * `maxBytes`, default 8 KiB) that survives every compaction alongside `MWW_PINNED`.
-   * Fails closed (returns empty string) on tampered chains.
+   * Builds the Stage-1 write-linted (`<= 200` lines), salience + recency ranked pointer index
+   * (`# Active Verified Memory Facts`, bounded to `maxBytes` and `<= 200` lines, never dumping
+   * raw multi-KB or multiline blobs inline). Fails closed (returns empty string) on tampered chains.
    */
   buildActiveMemorySection(opts?: {
     readonly projectRoot?: string | undefined
     readonly sessionId?: string | undefined
     readonly maxBytes?: number | undefined
+    readonly maxLines?: number | undefined
   }): string {
     const listed = this.listActiveFacts(opts)
     if (!listed.ok || listed.facts.length === 0) return ""
     const cap = Math.max(256, Math.min(MAX_ACTIVE_MEMORY_BYTES, opts?.maxBytes ?? MAX_ACTIVE_MEMORY_BYTES))
+    const maxLines = Math.max(
+      2,
+      Math.min(MAX_ACTIVE_MEMORY_INDEX_LINES, Math.floor(opts?.maxLines ?? MAX_ACTIVE_MEMORY_INDEX_LINES))
+    )
+    const maxSeq = Math.max(1, ...listed.facts.map((f) => f.lastSeq ?? 1))
+    const ranked = [...listed.facts].sort((a, b) => {
+      const rankA = (a.salience ?? 0.5) * 0.6 + ((a.lastSeq ?? 1) / maxSeq) * 0.4
+      const rankB = (b.salience ?? 0.5) * 0.6 + ((b.lastSeq ?? 1) / maxSeq) * 0.4
+      if (Math.abs(rankB - rankA) > 1e-6) return rankB - rankA
+      if ((b.lastSeq ?? 0) !== (a.lastSeq ?? 0)) return (b.lastSeq ?? 0) - (a.lastSeq ?? 0)
+      return a.key.localeCompare(b.key)
+    })
+
     const lines: Array<string> = ["# Active Verified Memory Facts"]
     let used = lines[0]!.length + 1
-    for (const fact of listed.facts) {
+    for (const fact of ranked) {
+      if (lines.length >= maxLines) break
+      const oneLineSummary = summarizePointerLine(fact.value, MAX_INLINE_POINTER_SUMMARY_CHARS)
+      const topicRef = fact.topic ?? sanitizeMemoryTopic(undefined, fact.key)
+      const pointerPart = /\[topic\/[a-z0-9_-]+\]/i.test(oneLineSummary)
+        ? oneLineSummary
+        : `${oneLineSummary} — [topic/${topicRef}]`
       const conflictTag = fact.conflict
-        ? ` [CONFLICT with prior: ${fact.priorValues.slice(-2).join(" | ")} — call memory_revise(reason="resolve") once confirmed]`
+        ? ` [CONFLICT with prior: ${fact.priorValues
+            .slice(-2)
+            .map((v) => summarizePointerLine(v, 48))
+            .join(" | ")} — call memory_revise(reason="resolve") once confirmed]`
         : ""
-      const line = `- [${fact.scope}] ${fact.key} (v${fact.version}): ${fact.value}${conflictTag}`
+      const line = `- [${fact.scope}] ${fact.key} (v${fact.version}): ${pointerPart}${conflictTag}`
       if (used + line.length + 1 > cap) break
       lines.push(line)
       used += line.length + 1

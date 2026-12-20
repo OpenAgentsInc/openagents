@@ -29,10 +29,12 @@ import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
 import type { HookDefinition, HookReloadResult } from "../hooks/index.ts"
 import type { McpManager } from "../mcp/client.ts"
 import {
+  createPeriodicConsolidationScheduler,
   MemoryConsolidator,
   type LegacyMemoryEntry,
   type LocalLlmMemoryCaller,
-  type MemoryConsolidatorOptions
+  type MemoryConsolidatorOptions,
+  type PeriodicConsolidationScheduler
 } from "../memory/index.ts"
 import type { DoctorReport, RunDoctorChecksOptions } from "../modes/doctorCli.ts"
 import type { OutputStyleDefinition } from "../outputStyles/loader.ts"
@@ -1499,8 +1501,17 @@ export function initSessionCoreStores(deps: {
     homeDir,
     enabled: depth === 0 && sessionOptions?.enableMemory !== false
   })
+  const derivedConsolidationLocalLlm =
+    sessionOptions?.memoryConsolidationOptions?.localLlm ??
+    (sessionOptions?.localLlmMemoryCaller !== undefined
+      ? { callLocalLlm: sessionOptions.localLlmMemoryCaller }
+      : undefined)
   const memoryConsolidator = new MemoryConsolidator({
     memoryStore,
+    ...(homeDir !== undefined ? { homeDir } : {}),
+    ...(derivedConsolidationLocalLlm !== undefined
+      ? { localLlm: derivedConsolidationLocalLlm }
+      : {}),
     ...sessionOptions?.memoryConsolidationOptions
   })
   const cronScheduler = new CronScheduler({
@@ -1513,6 +1524,28 @@ export function initSessionCoreStores(deps: {
   const speculativeCompaction = new PsionicSpeculativeCompactionController(
     sessionOptions?.speculativeCompaction
   )
+  speculativeCompaction.idleCompactor.setOnArmed(() => {
+    void cronScheduler.evaluatePreWakeupWarmCache()
+  })
+  cronScheduler.setPreWakeupWarmCacheCheck((event) =>
+    speculativeCompaction.idleCompactor.evaluatePreCronWakeup(event)
+  )
+  cronScheduler.onDispose(() => {
+    speculativeCompaction.dispose()
+  })
+  const periodicConsolidationScheduler: PeriodicConsolidationScheduler | undefined =
+    memoryStore.enabled && depth === 0 && sessionOptions?.enableMemoryConsolidation !== false
+      ? createPeriodicConsolidationScheduler({
+          consolidator: memoryConsolidator,
+          intervalMs: sessionOptions?.memoryConsolidationOptions?.periodicIntervalMs,
+          shouldStop: () => taskRuntime.isDisposed()
+        })
+      : undefined
+  if (periodicConsolidationScheduler) {
+    cronScheduler.onDispose(() => {
+      periodicConsolidationScheduler.dispose()
+    })
+  }
   const persistGoal = depth === 0 && sessionOptions?.persistGoal !== false && transcript !== undefined
   const goalStore =
     sessionOptions?.goalStore ??
@@ -1605,6 +1638,7 @@ export function initSessionCoreStores(deps: {
     todoStore,
     memoryStore,
     memoryConsolidator,
+    periodicConsolidationScheduler,
     cronScheduler,
     sleepWakeupBus,
     speculativeCompaction,

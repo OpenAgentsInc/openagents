@@ -150,6 +150,14 @@ export type AcquireCronLeaseResult =
       readonly completed?: boolean | undefined
     }
 
+export interface PreWakeupWarmCacheCheckEvent {
+  readonly sessionId: string
+  readonly nowMs: number
+  readonly earliestNextFireAtMs: number
+  readonly gapMs: number
+  readonly tasks: ReadonlyArray<ScheduledCronTask>
+}
+
 export interface CronSchedulerOptions {
   readonly cwd: string
   readonly sessionId: string
@@ -161,6 +169,9 @@ export interface CronSchedulerOptions {
   readonly now?: (() => number) | undefined
   readonly isPidAlive?: ((pid: number) => boolean) | undefined
   readonly onFire?: ((event: CronFireEvent) => void | Promise<void>) | undefined
+  readonly onPreWakeupWarmCacheCheck?:
+    | ((event: PreWakeupWarmCacheCheckEvent) => unknown)
+    | undefined
 }
 
 function parseFieldAtom(
@@ -658,6 +669,10 @@ export class CronScheduler {
   private readonly onFire: ((event: CronFireEvent) => void | Promise<void>) | undefined
 
   private readonly sessionTasks = new Map<string, ScheduledCronTask>()
+  private readonly disposeHooks = new Set<() => void>()
+  private preWakeupWarmCacheCheck:
+    | ((event: PreWakeupWarmCacheCheckEvent) => unknown)
+    | undefined
   private missedTasks: Array<MissedCronTaskRecord> = []
   private timer: ReturnType<typeof setInterval> | undefined
   private disposed = false
@@ -677,8 +692,60 @@ export class CronScheduler {
     this.now = options.now ?? (() => Date.now())
     this.isPidAlive = options.isPidAlive ?? isProcessAlive
     this.onFire = options.onFire
+    this.preWakeupWarmCacheCheck = options.onPreWakeupWarmCacheCheck
 
     this.checkMissedTasks(this.now())
+  }
+
+  onDispose(cleanup: () => void): () => void {
+    if (this.disposed) {
+      try {
+        cleanup()
+      } catch {
+        // Ignore cleanup errors on already-disposed scheduler
+      }
+      return () => {}
+    }
+    this.disposeHooks.add(cleanup)
+    return () => {
+      this.disposeHooks.delete(cleanup)
+    }
+  }
+
+  setPreWakeupWarmCacheCheck(
+    hook: ((event: PreWakeupWarmCacheCheckEvent) => unknown) | undefined
+  ): void {
+    this.preWakeupWarmCacheCheck = hook
+  }
+
+  getNextWakeupTime(nowMs: number = this.now()): number | undefined {
+    let earliest: number | undefined
+    for (const task of this.listTasks()) {
+      if (!task.enabled) continue
+      if (task.nextFireAtMs < nowMs) continue
+      if (earliest === undefined || task.nextFireAtMs < earliest) {
+        earliest = task.nextFireAtMs
+      }
+    }
+    return earliest
+  }
+
+  async evaluatePreWakeupWarmCache(nowMs: number = this.now()): Promise<boolean> {
+    if (this.disposed || !this.preWakeupWarmCacheCheck) return false
+    const tasks = this.listTasks().filter((t) => t.enabled && t.nextFireAtMs >= nowMs)
+    if (tasks.length === 0) return false
+    let earliest = tasks[0]!.nextFireAtMs
+    for (const task of tasks) {
+      if (task.nextFireAtMs < earliest) earliest = task.nextFireAtMs
+    }
+    await this.preWakeupWarmCacheCheck({
+      sessionId: this.sessionId,
+      nowMs,
+      earliestNextFireAtMs: earliest,
+      gapMs: Math.max(0, earliest - nowMs),
+      tasks
+    })
+    return true
   }
 
   private mutateDurableTasks<T>(fn: (tasks: Array<ScheduledCronTask>) => T): T {
@@ -729,6 +796,10 @@ export class CronScheduler {
       })
     } else {
       this.sessionTasks.set(task.id, task)
+    }
+
+    if (task.enabled && this.preWakeupWarmCacheCheck) {
+      void this.evaluatePreWakeupWarmCache(nowMs)
     }
 
     return task
@@ -938,6 +1009,10 @@ export class CronScheduler {
       }
     }
 
+    if (fired.length > 0 && this.preWakeupWarmCacheCheck) {
+      await this.evaluatePreWakeupWarmCache(nowMs)
+    }
+
     return fired
   }
 
@@ -956,9 +1031,23 @@ export class CronScheduler {
     }
   }
 
+  isDisposed(): boolean {
+    return this.disposed
+  }
+
   dispose(): void {
+    if (this.disposed) return
     this.disposed = true
     this.stop()
+    const hooks = [...this.disposeHooks]
+    this.disposeHooks.clear()
+    for (const fn of hooks) {
+      try {
+        fn()
+      } catch {
+        // Ignore cleanup hook errors
+      }
+    }
   }
 
   formatMissedTasksNotice(): string {
