@@ -6,11 +6,15 @@ import {
   restoreGitCheckpoint,
   saveGitCheckpoint
 } from "@openagentsinc/agent"
-import type { DesktopGitIdeMethod } from "@openagentsinc/shared/electron-bridge.ts"
+import {
+  validateIdeGitDiffAllParams,
+  type DesktopGitExtendedIdeMethod
+} from "../../shared/ipc.ts"
 import {
   commitGitChanges,
   createGitWorktree,
   discardGitFile,
+  getGitDiffAll,
   getGitFileDiff,
   initGitRepository,
   listGitWorktreesAndBranches,
@@ -22,9 +26,10 @@ import {
 } from "../ide/git.ts"
 import type { IdeInvokeContext } from "./ipcTypes.ts"
 
-const GIT_METHODS = new Set<DesktopGitIdeMethod>([
+const GIT_METHODS = new Set<DesktopGitExtendedIdeMethod>([
   "ideGitStatus",
   "ideGitDiff",
+  "ideGitDiffAll",
   "ideGitStage",
   "ideGitUnstage",
   "ideGitStageAll",
@@ -42,13 +47,13 @@ const GIT_METHODS = new Set<DesktopGitIdeMethod>([
   "ideGitCheckpointDelete"
 ])
 
-export function isGitIdeMethod(method: string): method is DesktopGitIdeMethod {
-  return GIT_METHODS.has(method as DesktopGitIdeMethod)
+export function isGitIdeMethod(method: string): method is DesktopGitExtendedIdeMethod {
+  return GIT_METHODS.has(method as DesktopGitExtendedIdeMethod)
 }
 
 export async function handleGitIdeInvoke(
   ctx: IdeInvokeContext,
-  method: DesktopGitIdeMethod,
+  method: DesktopGitExtendedIdeMethod,
   params: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
   const rt = ctx.ensureRuntime()
@@ -63,6 +68,11 @@ export async function handleGitIdeInvoke(
       const filePath = typeof params["path"] === "string" ? params["path"] : ""
       const mode = params["mode"] === "staged" ? "staged" : "working"
       return await getGitFileDiff(rt.activeCwd, filePath, mode)
+    }
+
+    case "ideGitDiffAll": {
+      const { mode } = validateIdeGitDiffAllParams(params)
+      return await getGitDiffAll(rt.activeCwd, { mode })
     }
 
     case "ideGitStage": {

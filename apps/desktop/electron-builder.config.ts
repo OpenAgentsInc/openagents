@@ -294,7 +294,10 @@ function getBase(appId: string, channel: DesktopChannel): Configuration {
     electronFuses: {
       enableCookieEncryption: true,
       runAsNode: false,
+      enableNodeOptionsEnvironmentVariable: false,
       enableNodeCliInspectArguments: channel === "beta",
+      enableEmbeddedAsarIntegrityValidation: true,
+      onlyLoadAppFromAsar: true,
       resetAdHocDarwinSignature: !process.env["CSC_NAME"]
     },
     afterPack: async (context) => {

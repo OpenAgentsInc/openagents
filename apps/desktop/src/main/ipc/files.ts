@@ -77,9 +77,21 @@ export async function handleFilesIdeInvoke(
       const appId =
         typeof params["appId"] === "string" ? params["appId"] : rt.prefs.preferredEditor
       const relPath = typeof params["relPath"] === "string" ? params["relPath"] : ""
+      const line =
+        typeof params["line"] === "number" && Number.isFinite(params["line"])
+          ? params["line"]
+          : undefined
+      const column =
+        typeof params["column"] === "number" && Number.isFinite(params["column"])
+          ? params["column"]
+          : undefined
       const abs = relPath ? await resolveWorkspaceAbsolutePath(rt.activeCwd, relPath) : rt.activeCwd
       if (!abs) return { ok: false, error: "Path not found in workspace." }
-      return openPathInExternalApp(appId, abs)
+      return openPathInExternalApp(appId, abs, {
+        ...(line !== undefined ? { line } : {}),
+        ...(column !== undefined ? { column } : {}),
+        workspaceRoot: rt.activeCwd
+      })
     }
 
     case "idePickFolder": {

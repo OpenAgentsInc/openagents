@@ -268,6 +268,200 @@ export async function getGitFileDiff(
   }
 }
 
+export const MAX_GIT_DIFF_ALL_CONCURRENCY = 6
+
+function unquoteGitHeaderPath(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed.startsWith('"') || !trimmed.endsWith('"')) {
+    return trimmed
+  }
+  const inner = trimmed.slice(1, -1)
+  const bytes: Array<number> = []
+  let i = 0
+  while (i < inner.length) {
+    if (inner[i] === "\\" && i + 1 < inner.length) {
+      const next = inner[i + 1]!
+      if (next >= "0" && next <= "7") {
+        const oct = inner.slice(i + 1, i + 4).match(/^[0-7]{1,3}/)?.[0] ?? next
+        bytes.push(Number.parseInt(oct, 8) & 0xff)
+        i += 1 + oct.length
+        continue
+      }
+      const escMap: Record<string, number> = {
+        n: 0x0a,
+        r: 0x0d,
+        t: 0x09,
+        '"': 0x22,
+        "\\": 0x5c
+      }
+      bytes.push(escMap[next] ?? next.charCodeAt(0))
+      i += 2
+      continue
+    }
+    for (const b of Buffer.from(inner[i]!, "utf8")) bytes.push(b)
+    i += 1
+  }
+  return Buffer.from(bytes).toString("utf8")
+}
+
+export function parseUnifiedMultiFileDiff(rawDiff: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (!rawDiff.trim()) return out
+  const normalized = rawDiff.startsWith("diff --git ") ? `\n${rawDiff}` : rawDiff
+  const parts = normalized.split("\ndiff --git ")
+  for (let idx = 1; idx < parts.length; idx++) {
+    const chunk = `diff --git ${parts[idx]!}`
+    const lines = chunk.split("\n")
+    let relPath = ""
+    let plusPath = ""
+    let minusPath = ""
+    for (let k = 1; k < lines.length; k++) {
+      const line = lines[k]!
+      if (line.startsWith("@@ ")) break
+      if (line.startsWith("rename to ")) {
+        relPath = unquoteGitHeaderPath(line.slice("rename to ".length))
+        break
+      }
+      if (line.startsWith("+++ ") && line !== "+++ /dev/null") {
+        const rawPlus = unquoteGitHeaderPath(line.slice(4))
+        plusPath = rawPlus.startsWith("b/") ? rawPlus.slice(2) : rawPlus
+      } else if (line.startsWith("--- ") && line !== "--- /dev/null") {
+        const rawMinus = unquoteGitHeaderPath(line.slice(4))
+        minusPath = rawMinus.startsWith("a/") ? rawMinus.slice(2) : rawMinus
+      }
+    }
+    if (!relPath) relPath = plusPath || minusPath
+    if (!relPath) {
+      const headerRest = lines[0]!.slice("diff --git ".length)
+      const m = /^"?a\/(.+?)"?\s+"?b\/(.+?)"?$/.exec(headerRest)
+      if (m?.[2]) relPath = m[2]
+    }
+    if (!relPath) continue
+    const trimmedPatch = chunk.replace(/\n+$/, "\n")
+    out[relPath] =
+      trimmedPatch.length > MAX_DIFF_CHARS
+        ? `${trimmedPatch.slice(0, MAX_DIFF_CHARS)}\n... (diff truncated)`
+        : trimmedPatch
+  }
+  return out
+}
+
+async function runBoundedConcurrency<T>(
+  items: ReadonlyArray<T>,
+  limit: number,
+  worker: (item: T) => Promise<void>
+): Promise<void> {
+  const cap = Math.max(1, Math.min(MAX_GIT_DIFF_ALL_CONCURRENCY, Math.floor(limit)))
+  let cursor = 0
+  const runners = Array.from({ length: Math.min(cap, items.length) }, async () => {
+    while (cursor < items.length) {
+      const idx = cursor++
+      await worker(items[idx]!)
+    }
+  })
+  await Promise.all(runners)
+}
+
+export async function getGitDiffAll(
+  cwd: string,
+  options?: {
+    readonly mode?: "working" | "staged" | undefined
+    readonly maxConcurrency?: number | undefined
+    readonly runGitImpl?: typeof runGit | undefined
+    readonly readUntrackedPatchImpl?: ((absRoot: string, relPath: string) => Promise<string | null>) | undefined
+  }
+): Promise<{ readonly ok: boolean; readonly diffs: Record<string, string> }> {
+  const mode = options?.mode ?? "working"
+  const execGit = options?.runGitImpl ?? runGit
+
+  if (mode === "staged") {
+    const stagedRes = await execGit(cwd, ["--no-optional-locks", "diff", "--cached", "--no-color"])
+    return {
+      ok: true,
+      diffs: stagedRes.ok ? parseUnifiedMultiFileDiff(stagedRes.stdout) : {}
+    }
+  }
+
+  const [unstagedRes, stagedRes, statusRes] = await Promise.all([
+    execGit(cwd, ["--no-optional-locks", "diff", "--no-color"]),
+    execGit(cwd, ["--no-optional-locks", "diff", "--cached", "--no-color"]),
+    execGit(cwd, ["--no-optional-locks", "status", "--porcelain=v1", "-z", "-unormal"])
+  ])
+
+  const diffs: Record<string, string> = {
+    ...(stagedRes.ok ? parseUnifiedMultiFileDiff(stagedRes.stdout) : {}),
+    ...(unstagedRes.ok ? parseUnifiedMultiFileDiff(unstagedRes.stdout) : {})
+  }
+
+  const untrackedPaths: Array<string> = []
+  if (statusRes.ok && statusRes.stdout) {
+    const tokens = statusRes.stdout.split("\0")
+    for (let i = 0; i < tokens.length && untrackedPaths.length < MAX_REVIEW_FILES; i++) {
+      const entry = tokens[i]
+      if (!entry || entry.length < 3) continue
+      const x = entry[0]!
+      const y = entry[1]!
+      if (x === "R" || x === "C") {
+        i += 1
+        continue
+      }
+      if (x === "?" && y === "?") {
+        const rel = entry.slice(3)
+        if (rel && !rel.endsWith("/") && !(rel in diffs)) {
+          untrackedPaths.push(rel)
+        }
+      }
+    }
+  }
+
+  if (untrackedPaths.length > 0) {
+    let canonRoot: string | null = null
+    try {
+      canonRoot = await fs.promises.realpath(path.resolve(cwd))
+    } catch {
+      canonRoot = null
+    }
+    const defaultSynthesize = async (rootReal: string, rel: string): Promise<string | null> => {
+      try {
+        const canonFile = await fs.promises.realpath(path.resolve(rootReal, rel))
+        if (!canonFile.startsWith(rootReal + path.sep)) return null
+        const stat = await fs.promises.stat(canonFile)
+        if (!stat.isFile() || stat.size > MAX_UNTRACKED_LINECOUNT_BYTES) return null
+        const text = await fs.promises.readFile(canonFile, "utf8")
+        if (text.includes("\0")) return null
+        const lines = text.split("\n")
+        const patch = [
+          `diff --git a/${rel} b/${rel}`,
+          "new file mode 100644",
+          "--- /dev/null",
+          `+++ b/${rel}`,
+          `@@ -0,0 +1,${lines.length} @@`,
+          ...lines.map((l) => `+${l}`)
+        ].join("\n")
+        return patch.length > MAX_DIFF_CHARS
+          ? `${patch.slice(0, MAX_DIFF_CHARS)}\n... (diff truncated)`
+          : patch
+      } catch {
+        return null
+      }
+    }
+    const synthFn = options?.readUntrackedPatchImpl ?? defaultSynthesize
+    if (canonRoot || options?.readUntrackedPatchImpl) {
+      const rootArg = canonRoot ?? path.resolve(cwd)
+      await runBoundedConcurrency(
+        untrackedPaths,
+        options?.maxConcurrency ?? MAX_GIT_DIFF_ALL_CONCURRENCY,
+        async (rel) => {
+          const patch = await synthFn(rootArg, rel)
+          if (patch) diffs[rel] = patch
+        }
+      )
+    }
+  }
+
+  return { ok: true, diffs }
+}
+
 export async function stageGitFile(cwd: string, relPath: string): Promise<{ readonly ok: boolean; readonly error?: string }> {
   const res = await runGit(cwd, ["add", "--", relPath])
   return res.ok ? { ok: true } : { ok: false, error: res.stderr.trim() || "git add failed" }

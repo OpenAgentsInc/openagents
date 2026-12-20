@@ -9,12 +9,34 @@
  * - Versioned `v1..vN` snapshots and `Preview | Code` source inspection
  */
 import { buildThemedBaseStyleTag, DARKLIT_TOKENS } from "@openagentsinc/ui/tokens"
+import * as electronNs from "electron"
 import { protocol } from "electron"
+import { randomBytes } from "node:crypto"
 import fs from "node:fs"
 import { Worker } from "node:worker_threads"
 import { ARTIFACT_HOST, ARTIFACT_PROTOCOL } from "../../shared/ipc.ts"
+import {
+  buildTerminatedMcpAppDocument,
+  getSharedDesktopMcpAppRegistry
+} from "../mcp/mcpAppProtocol.ts"
 import { verifyArtifactFrameProcessIsolation } from "../security/artifactFrameAndTls.ts"
 import { RENDERER_HOST, RENDERER_PROTOCOL } from "../windows/scheme.ts"
+import {
+  buildArtifactBootstrapScript,
+  buildArtifactWorkerHelpersJs,
+  sanitizeUntrustedArtifactHtml,
+  stampArtifactScriptNonces
+} from "./artifactScrubber.ts"
+
+export {
+  buildArtifactBootstrapScript,
+  sanitizeUntrustedArtifactHtml,
+  stampArtifactScriptNonces
+}
+
+export const ARTIFACT_CONNECTION_ALLOWLIST_HEADER = "Connection-Allowlist" as const
+export const ARTIFACT_ZERO_NETWORK_ALLOWLIST = "()" as const
+export const ARTIFACT_REFERRER_POLICY = "no-referrer" as const
 
 export type DesktopArtifactKind = "html" | "svg" | "mermaid" | "markdown" | "code"
 
@@ -25,6 +47,7 @@ export interface DesktopArtifactVersion {
   readonly language?: string | undefined
   readonly rawSource: string
   readonly rewrittenHtml: string
+  readonly cspNonce: string
   readonly createdAtMs: number
 }
 
@@ -34,12 +57,27 @@ export interface DesktopArtifactRecord {
   readonly versions: ReadonlyArray<DesktopArtifactVersion>
 }
 
+export interface ArtifactProtocolFrameMetadata {
+  readonly frameProcessId?: number | null | undefined
+  readonly appPageProcessId?: number | null | undefined
+  readonly workspaceDir?: string | undefined
+  readonly artifactSubpath?: string | undefined
+}
+
+/** Generates a 128-bit (16-byte) CSPRNG base64 CSP nonce per artifact render. */
+export const generateArtifactCspNonce = (): string => randomBytes(16).toString("base64")
+
 export const buildArtifactSandboxCsp = (options?: {
   readonly forMeta?: boolean | undefined
+  readonly nonce?: string | undefined
 }): string => {
+  const nonce =
+    options?.nonce && options.nonce.trim().length > 0
+      ? options.nonce.trim()
+      : generateArtifactCspNonce()
   const directives: Array<string> = [
     "default-src 'none'",
-    "script-src 'unsafe-inline'",
+    `script-src 'nonce-${nonce}'`,
     "style-src 'unsafe-inline'",
     "img-src data: blob:",
     "font-src data:",
@@ -124,23 +162,17 @@ function renderOfflineMermaidSvg(source) {
     svgEdges + svgNodes + "</svg>";
 }
 
-function stripDangerousConstructsStreaming(rawHtml) {
-  let out = String(rawHtml || "");
-  // Strip any attacker-supplied <meta http-equiv="Content-Security-Policy" ...>, <base>, <object>, <embed>, <applet>, <iframe>
-  out = out.replace(/<meta\\b[^>]*http-equiv\\s*=\\s*["']?content-security-policy["']?[^>]*>/gi, "");
-  out = out.replace(/<base\\b[^>]*>/gi, "");
-  out = out.replace(/<(?:object|embed|applet|iframe|frame|frameset)\\b[\\s\\S]*?<\\/(?:object|embed|applet|iframe|frame|frameset)>/gi, "");
-  out = out.replace(/<(?:object|embed|applet|iframe|frame|frameset)\\b[^>]*\\/?>/gi, "");
-  // Strip external <script src="..."> tags and external <link rel="stylesheet" href="http..."> tags
-  out = out.replace(/<script\\b[^>]*\\bsrc\\s*=\\s*["']?(?:https?:|\\/\\/|openagents:|file:)[^>]*>[\\s\\S]*?<\\/script>/gi, "");
-  out = out.replace(/<link\\b[^>]*\\bhref\\s*=\\s*["']?(?:https?:|\\/\\/|openagents:|file:)[^>]*>/gi, "");
-  return out;
-}
+${buildArtifactWorkerHelpersJs()}
 
-function rewritePayload({ kind, title, rawSource, cspMeta }) {
+function rewritePayload({ kind, title, rawSource, cspMeta, cspNonce }) {
   const safeTitle = escapeHtml(title || "Artifact Preview");
-  const metaTag = '<meta charset="utf-8" /><meta http-equiv="Content-Security-Policy" content="' + escapeHtml(cspMeta) + '" />';
-  const lockBootstrap = '<script>(function(){try{Object.defineProperty(window,"electron",{value:undefined,configurable:false,writable:false});Object.defineProperty(window,"OpenAgentsDesktop",{value:undefined,configurable:false,writable:false});}catch(_){}})();<\\/script>';
+  const safeNonce = escapeHtml(cspNonce || "");
+  const metaTag =
+    '<meta charset="utf-8" />' +
+    '<meta http-equiv="Content-Security-Policy" content="' + escapeHtml(cspMeta) + '" />' +
+    '<meta http-equiv="Connection-Allowlist" content="()" />' +
+    '<meta name="referrer" content="no-referrer" />';
+  const lockBootstrap = '<script nonce="' + safeNonce + '">' + ARTIFACT_TAINT_BOOTSTRAP_BODY + "<\\/script>";
   // Documents we write in full (SVG, Mermaid, source views): the page never scrolls or bounces, body is the one scroller.
   const chromeStyle = ${JSON.stringify(buildThemedBaseStyleTag({ bodyPadding: "16px", fixedViewport: true }))};
   // A fragment we wrap may carry its own scripts, so it keeps document scrolling. Black ground, no bounce.
@@ -160,8 +192,8 @@ function rewritePayload({ kind, title, rawSource, cspMeta }) {
     return "<!DOCTYPE html><html><head>" + metaTag + "<title>" + safeTitle + "</title>" + chromeStyle + lockBootstrap + "</head><body><pre><code>" + escapeHtml(rawSource) + "</code></pre></body></html>";
   }
 
-  // Interactive HTML artifact
-  const sanitized = stripDangerousConstructsStreaming(rawSource);
+  // Interactive HTML artifact: 12-pass quote/entity-aware scrub + CSPRNG nonce stamp on surviving inline <script> tags
+  const sanitized = stampArtifactScriptNonces(stripDangerousConstructsStreaming(rawSource), cspNonce);
   const headInjection = metaTag + frameBackdrop + lockBootstrap;
   if (/<head\\b[^>]*>/i.test(sanitized)) {
     return sanitized.replace(/<head\\b[^>]*>/i, (m) => m + headInjection);
@@ -231,12 +263,15 @@ export class OffThreadArtifactRewriter {
     readonly kind: DesktopArtifactKind
     readonly title: string
     readonly rawSource: string
+    readonly nonce?: string | undefined
     readonly timeoutMs?: number | undefined
   }): Promise<string> {
     const worker = this.ensureWorker()
     const id = this.nextReqId++
     const timeoutMs = Math.max(200, input.timeoutMs ?? 5_000)
-    const cspMeta = buildArtifactSandboxCsp({ forMeta: true })
+    const cspNonce =
+      input.nonce && input.nonce.trim().length > 0 ? input.nonce.trim() : generateArtifactCspNonce()
+    const cspMeta = buildArtifactSandboxCsp({ forMeta: true, nonce: cspNonce })
     return await new Promise<string>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
@@ -248,7 +283,8 @@ export class OffThreadArtifactRewriter {
         kind: input.kind,
         title: input.title,
         rawSource: input.rawSource,
-        cspMeta
+        cspMeta,
+        cspNonce
       })
     })
   }
@@ -295,10 +331,12 @@ export class DesktopArtifactStore {
     readonly previewUrl: string
   }> {
     const id = this.normalizeArtifactId(input.id)
+    const cspNonce = generateArtifactCspNonce()
     const rewrittenHtml = await this.rewriter.rewrite({
       kind: input.kind,
       title: input.title,
-      rawSource: input.rawSource
+      rawSource: input.rawSource,
+      nonce: cspNonce
     })
     const list = this.records.get(id) ?? []
     const versionNum = list.length + 1
@@ -309,6 +347,7 @@ export class DesktopArtifactStore {
       ...(input.language ? { language: input.language } : {}),
       rawSource: input.rawSource,
       rewrittenHtml,
+      cspNonce,
       createdAtMs: Date.now()
     }
     list.push(snap)
@@ -366,9 +405,42 @@ export const getSharedDesktopArtifactStore = (): DesktopArtifactStore => {
   return sharedArtifactStore
 }
 
+function resolveLiveArtifactFrameMetadata(
+  requestUrl: string
+): ArtifactProtocolFrameMetadata | undefined {
+  const bw = (electronNs as Partial<typeof import("electron")>).BrowserWindow
+  if (typeof bw?.getAllWindows !== "function") return undefined
+  try {
+    for (const win of bw.getAllWindows()) {
+      if (!win || win.isDestroyed()) continue
+      const mf = win.webContents?.mainFrame as
+        | {
+            readonly processId?: number
+            readonly framesInSubtree?: ReadonlyArray<{
+              readonly url?: string
+              readonly processId?: number
+            }>
+          }
+        | undefined
+      const hostPid = mf?.processId
+      if (typeof hostPid !== "number" || hostPid <= 0) continue
+      for (const frame of mf?.framesInSubtree ?? []) {
+        if (!frame || frame === mf) continue
+        if (frame.url === requestUrl && typeof frame.processId === "number" && frame.processId > 0) {
+          return { frameProcessId: frame.processId, appPageProcessId: hostPid }
+        }
+      }
+    }
+  } catch {
+    // ignore in non-Electron test harnesses
+  }
+  return undefined
+}
+
 export const serveArtifactProtocolRequest = (
   requestUrl: string,
-  store: DesktopArtifactStore = getSharedDesktopArtifactStore()
+  store: DesktopArtifactStore = getSharedDesktopArtifactStore(),
+  frameMeta?: ArtifactProtocolFrameMetadata | undefined
 ): Response => {
   let url: URL
   try {
@@ -385,6 +457,51 @@ export const serveArtifactProtocolRequest = (
   if (!rawId) {
     return new Response("Missing artifact ID", { status: 404 })
   }
+
+  const resolvedFrameMeta = frameMeta ?? resolveLiveArtifactFrameMetadata(requestUrl)
+  if (
+    resolvedFrameMeta &&
+    (resolvedFrameMeta.frameProcessId !== undefined ||
+      resolvedFrameMeta.appPageProcessId !== undefined)
+  ) {
+    const verdict = verifyArtifactFrameProcessIsolation({
+      frameProcessId: resolvedFrameMeta.frameProcessId,
+      appPageProcessId: resolvedFrameMeta.appPageProcessId ?? -1,
+      ...(resolvedFrameMeta.workspaceDir !== undefined
+        ? { workspaceDir: resolvedFrameMeta.workspaceDir }
+        : {}),
+      ...(resolvedFrameMeta.artifactSubpath !== undefined
+        ? { artifactSubpath: resolvedFrameMeta.artifactSubpath }
+        : {})
+    })
+    if (!verdict.ok) {
+      return new Response(verdict.reason, {
+        status: 403,
+        headers: new Headers({
+          "Content-Type": "text/plain; charset=utf-8",
+          [ARTIFACT_CONNECTION_ALLOWLIST_HEADER]: ARTIFACT_ZERO_NETWORK_ALLOWLIST,
+          "Referrer-Policy": ARTIFACT_REFERRER_POLICY,
+          "Cache-Control": "no-store"
+        })
+      })
+    }
+  }
+
+  if (getSharedDesktopMcpAppRegistry().isUrlQuarantined(requestUrl)) {
+    return new Response(buildTerminatedMcpAppDocument("artifact_quarantined"), {
+      status: 200,
+      headers: new Headers({
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+        [ARTIFACT_CONNECTION_ALLOWLIST_HEADER]: ARTIFACT_ZERO_NETWORK_ALLOWLIST,
+        "Referrer-Policy": ARTIFACT_REFERRER_POLICY,
+        "X-Content-Type-Options": "nosniff",
+        "X-MCP-App-Terminated": "1",
+        "Cache-Control": "no-store"
+      })
+    })
+  }
+
   const vParam = url.searchParams.get("v")
   const requestedVer = vParam ? Number.parseInt(vParam, 10) : undefined
   const hit = store.getVersion(rawId, requestedVer)
@@ -395,7 +512,9 @@ export const serveArtifactProtocolRequest = (
   const wantSource = url.searchParams.get("view") === "source"
   const headers = new Headers({
     "Content-Type": wantSource ? "text/plain; charset=utf-8" : "text/html; charset=utf-8",
-    "Content-Security-Policy": buildArtifactSandboxCsp({ forMeta: false }),
+    "Content-Security-Policy": buildArtifactSandboxCsp({ forMeta: false, nonce: hit.cspNonce }),
+    [ARTIFACT_CONNECTION_ALLOWLIST_HEADER]: ARTIFACT_ZERO_NETWORK_ALLOWLIST,
+    "Referrer-Policy": ARTIFACT_REFERRER_POLICY,
     "X-Content-Type-Options": "nosniff",
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Resource-Policy": "cross-origin",
@@ -422,21 +541,33 @@ export const serveWorkspaceContextArtifactRequest = async (opts: {
     artifactSubpath: opts.artifactSubpath
   })
   if (!verdict.ok) {
-    return new Response(verdict.reason, { status: 403 })
+    return new Response(verdict.reason, {
+      status: 403,
+      headers: new Headers({
+        "Content-Type": "text/plain; charset=utf-8",
+        [ARTIFACT_CONNECTION_ALLOWLIST_HEADER]: ARTIFACT_ZERO_NETWORK_ALLOWLIST,
+        "Referrer-Policy": ARTIFACT_REFERRER_POLICY,
+        "Cache-Control": "no-store"
+      })
+    })
   }
   const rawHtml = fs.readFileSync(verdict.canonicalFilePath, "utf8")
   const rw = opts.rewriter ?? new OffThreadArtifactRewriter()
+  const cspNonce = generateArtifactCspNonce()
   try {
     const rewrittenHtml = await rw.rewrite({
       kind: "html",
       title: "Artifact Preview",
-      rawSource: rawHtml
+      rawSource: rawHtml,
+      nonce: cspNonce
     })
     return new Response(rewrittenHtml, {
       status: 200,
       headers: new Headers({
         "Content-Type": "text/html; charset=utf-8",
-        "Content-Security-Policy": buildArtifactSandboxCsp({ forMeta: false }),
+        "Content-Security-Policy": buildArtifactSandboxCsp({ forMeta: false, nonce: cspNonce }),
+        [ARTIFACT_CONNECTION_ALLOWLIST_HEADER]: ARTIFACT_ZERO_NETWORK_ALLOWLIST,
+        "Referrer-Policy": ARTIFACT_REFERRER_POLICY,
         "X-Content-Type-Options": "nosniff",
         "Cross-Origin-Opener-Policy": "same-origin",
         "Cross-Origin-Resource-Policy": "cross-origin",
@@ -454,5 +585,15 @@ export const registerArtifactProtocol = (
   store: DesktopArtifactStore = getSharedDesktopArtifactStore()
 ): void => {
   if (protocol.isProtocolHandled(ARTIFACT_PROTOCOL)) return
-  protocol.handle(ARTIFACT_PROTOCOL, (request) => serveArtifactProtocolRequest(request.url, store))
+  protocol.handle(ARTIFACT_PROTOCOL, (request) => {
+    const reqWithFrame = request as Request & Partial<ArtifactProtocolFrameMetadata>
+    const explicitMeta =
+      reqWithFrame.frameProcessId !== undefined || reqWithFrame.appPageProcessId !== undefined
+        ? {
+            frameProcessId: reqWithFrame.frameProcessId,
+            appPageProcessId: reqWithFrame.appPageProcessId
+          }
+        : undefined
+    return serveArtifactProtocolRequest(request.url, store, explicitMeta)
+  })
 }

@@ -86,12 +86,12 @@ describe("Desktop Artifact & MCP UI Isolation, Worker PTY/Shell-Path & 5-Invaria
       expect(v2.version.rewrittenHtml).not.toContain("<base")
       expect(v2.version.rewrittenHtml).not.toContain("https://evil.example/steal.js")
       expect(v2.version.rewrittenHtml).toContain("connect-src &#x27;none&#x27;".replace("&#x27;", "'") ? "connect-src 'none'" : "connect-src")
-      expect(v2.version.rewrittenHtml).toContain('Object.defineProperty(window,"electron"')
+      expect(v2.version.rewrittenHtml).toContain("OpenAgentsDesktop")
 
       const resV1 = serveArtifactProtocolRequest("oa-artifact://preview/arch-diagram?v=1", store)
       expect(resV1.status).toBe(200)
       expect(resV1.headers.get("Content-Security-Policy")).toBe(
-        buildArtifactSandboxCsp({ forMeta: false })
+        buildArtifactSandboxCsp({ forMeta: false, nonce: v1.version.cspNonce })
       )
       expect(await resV1.text()).toContain("<svg")
 

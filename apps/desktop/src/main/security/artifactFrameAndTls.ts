@@ -20,8 +20,8 @@ export const MAX_CDP_PREVIEW_SNAPSHOT_BYTES = 20 * 1024 // 20 KB
 export function verifyArtifactFrameProcessIsolation(opts: {
   readonly frameProcessId: number | null | undefined
   readonly appPageProcessId: number
-  readonly workspaceDir: string
-  readonly artifactSubpath: string
+  readonly workspaceDir?: string | undefined
+  readonly artifactSubpath?: string | undefined
 }): { readonly ok: true; readonly canonicalFilePath: string } | { readonly ok: false; readonly reason: string } {
   if (
     typeof opts.frameProcessId !== "number" ||
@@ -30,11 +30,26 @@ export function verifyArtifactFrameProcessIsolation(opts: {
   ) {
     return { ok: false, reason: "Missing valid out-of-process frame processId." }
   }
+  if (
+    typeof opts.appPageProcessId !== "number" ||
+    !Number.isFinite(opts.appPageProcessId) ||
+    opts.appPageProcessId <= 0
+  ) {
+    return { ok: false, reason: "Missing valid host appPageProcessId." }
+  }
   if (opts.frameProcessId === opts.appPageProcessId) {
     return {
       ok: false,
       reason: "Refusing to serve HTML artifact in same renderer OS process as OpenAgents app page."
     }
+  }
+
+  if (opts.workspaceDir === undefined && opts.artifactSubpath === undefined) {
+    return { ok: true, canonicalFilePath: "" }
+  }
+
+  if (!opts.workspaceDir || !opts.artifactSubpath) {
+    return { ok: false, reason: "Artifact file does not exist." }
   }
 
   const artifactsRoot = path.join(path.resolve(opts.workspaceDir), ".context", "artifacts")

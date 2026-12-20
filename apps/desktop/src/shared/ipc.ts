@@ -144,8 +144,12 @@ export const OA_IPC = {
   SYSTEM_SUSPEND: "oa:desktop:system-suspend",
   SYSTEM_RESUME: "oa:desktop:system-resume",
   MCP_APP_BRIDGE_INIT: "oa:desktop:mcp-app-bridge-init",
-  MCP_APP_TERMINATED: "oa:desktop:mcp-app-terminated"
+  MCP_APP_TERMINATED: "oa:desktop:mcp-app-terminated",
+  MCP_APP_GRANT_SUBFRAME_GESTURE: "oa:desktop:mcp-app-grant-subframe-gesture",
+  REGISTER_INLINE_MCP_APP_HTML: "oa:desktop:register-inline-mcp-app-html"
 } as const
+
+export type DesktopGitExtendedIdeMethod = DesktopGitIdeMethod | "ideGitDiffAll"
 
 export interface DesktopInitialState {
   readonly os: DesktopOsName
@@ -964,6 +968,116 @@ export interface DesktopMcpAppTerminatedEvent {
   readonly quarantined: boolean
   readonly uiState: string
   readonly terminatedAtMs: number
+}
+
+export const RegisterInlineMcpAppHtmlRequestSchema = Schema.Struct({
+  namespace: Schema.optional(Schema.String),
+  panelId: Schema.optional(Schema.String),
+  id: Schema.optional(Schema.String),
+  title: Schema.optional(Schema.String),
+  html: Schema.optional(Schema.String),
+  htmlBody: Schema.optional(Schema.String),
+  resourceUri: Schema.optional(Schema.String),
+  surfaces: Schema.optional(Schema.Array(McpAppDisplayModeSchema)),
+  defaultDisplayMode: Schema.optional(McpAppDisplayModeSchema)
+})
+
+export interface DesktopRegisterInlineMcpAppHtmlParams {
+  readonly namespace?: string | undefined
+  readonly panelId?: string | undefined
+  readonly id?: string | undefined
+  readonly title?: string | undefined
+  readonly html?: string | undefined
+  readonly htmlBody?: string | undefined
+  readonly resourceUri?: string | undefined
+  readonly surfaces?: ReadonlyArray<McpAppDisplayMode> | undefined
+  readonly defaultDisplayMode?: McpAppDisplayMode | undefined
+}
+
+export interface DesktopRegisterInlineMcpAppHtmlResult {
+  readonly ok: boolean
+  readonly url?: string | undefined
+  readonly frameUrl?: string | undefined
+  readonly namespace?: string | undefined
+  readonly panelId?: string | undefined
+  readonly error?: string | undefined
+  readonly reason?: string | undefined
+}
+
+export interface ValidatedRegisterInlineMcpAppHtmlRequest {
+  readonly namespace: string
+  readonly panelId?: string | undefined
+  readonly title: string
+  readonly htmlBody: string
+  readonly resourceUri?: string | undefined
+  readonly surfaces?: ReadonlyArray<McpAppDisplayMode> | undefined
+  readonly defaultDisplayMode?: McpAppDisplayMode | undefined
+}
+
+export const MAX_INLINE_MCP_APP_HTML_BYTES = 4 * 1024 * 1024
+
+export const validateRegisterInlineMcpAppHtmlRequest = (
+  raw: unknown
+):
+  | { readonly ok: true; readonly value: ValidatedRegisterInlineMcpAppHtmlRequest }
+  | { readonly ok: false; readonly error: string } => {
+  const decoded = Schema.decodeUnknownOption(RegisterInlineMcpAppHtmlRequestSchema)(raw)
+  if (decoded._tag === "None") {
+    return { ok: false, error: "Invalid inline MCP App registration payload." }
+  }
+  const val = decoded.value
+  const htmlSource = val.htmlBody ?? val.html
+  if (typeof htmlSource !== "string" || htmlSource.trim().length === 0) {
+    return { ok: false, error: "Inline MCP App html content must be a non-empty string." }
+  }
+  if (utf8ByteLength(htmlSource) > MAX_INLINE_MCP_APP_HTML_BYTES) {
+    return { ok: false, error: "Inline MCP App html exceeds 4 MiB ceiling." }
+  }
+  const namespace = (val.namespace?.trim() || "inline").slice(0, 64)
+  const rawPanelId = (val.panelId?.trim() || val.id?.trim() || "").slice(0, 96)
+  const title = (val.title?.trim() || `${namespace}/${rawPanelId || "panel"}`).slice(0, 160)
+  return {
+    ok: true,
+    value: {
+      namespace,
+      ...(rawPanelId ? { panelId: rawPanelId } : {}),
+      title,
+      htmlBody: htmlSource,
+      ...(val.resourceUri?.trim() ? { resourceUri: val.resourceUri.trim() } : {}),
+      ...(val.surfaces && val.surfaces.length > 0 ? { surfaces: val.surfaces } : {}),
+      ...(val.defaultDisplayMode ? { defaultDisplayMode: val.defaultDisplayMode } : {})
+    }
+  }
+}
+
+export const GrantMcpSubframeGestureObjectSchema = Schema.Struct({
+  appId: Schema.optional(Schema.String),
+  frameUrl: Schema.optional(Schema.String)
+})
+
+export const validateGrantMcpSubframeGestureRequest = (
+  raw: unknown
+): { readonly appId: string } | null => {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim()
+    return trimmed.length > 0 && trimmed.length <= 512 ? { appId: trimmed } : null
+  }
+  const decoded = Schema.decodeUnknownOption(GrantMcpSubframeGestureObjectSchema)(raw)
+  if (decoded._tag === "None") return null
+  const candidate = (decoded.value.appId ?? decoded.value.frameUrl ?? "").trim()
+  return candidate.length > 0 && candidate.length <= 512 ? { appId: candidate } : null
+}
+
+export const IdeGitDiffAllParamsSchema = Schema.Struct({
+  mode: Schema.optional(Schema.Literals(["working", "staged"]))
+})
+
+export const validateIdeGitDiffAllParams = (
+  raw: unknown
+): { readonly mode: "working" | "staged" } => {
+  const decoded = Schema.decodeUnknownOption(IdeGitDiffAllParamsSchema)(raw ?? {})
+  if (decoded._tag === "None") return { mode: "working" }
+  return { mode: decoded.value.mode ?? "working" }
 }
 
 export const validateMcpAppBridgeInitRequest = (

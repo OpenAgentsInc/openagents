@@ -22,13 +22,20 @@ import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { fileURLToPath } from "node:url"
 import {
   OA_IPC,
+  validateGrantMcpSubframeGestureRequest,
   validateMcpAppBridgeInitRequest,
+  validateRegisterInlineMcpAppHtmlRequest,
   validateThemeChangePayload,
   validateTrafficLightPositionPayload,
+  type DesktopRegisterInlineMcpAppHtmlResult,
   type McpAppFrameProcessIdentity
 } from "../../shared/ipc.ts"
 import { registerArtifactProtocol } from "../artifacts/artifactProtocol.ts"
-import { registerMcpAppProtocol } from "../mcp/mcpAppProtocol.ts"
+import {
+  DesktopMcpAppRegistry,
+  getSharedDesktopMcpAppRegistry,
+  registerMcpAppProtocol
+} from "../mcp/mcpAppProtocol.ts"
 import {
   DesktopMcpAppWatchdog,
   findMatchingMcpSubframe,
@@ -225,6 +232,54 @@ export function handleMcpAppBridgeInitIpc(
     displayMode: outcome.displayMode,
     availableDisplayModes: outcome.availableDisplayModes
   }
+}
+
+export const EARLY_WINDOW_READY_TO_SHOW_FALLBACK_MS = 300
+
+export function handleRegisterInlineMcpAppHtmlIpc(
+  event: McpBridgeInitIpcEventLike | null | undefined,
+  raw: unknown,
+  registry: DesktopMcpAppRegistry = getSharedDesktopMcpAppRegistry()
+): DesktopRegisterInlineMcpAppHtmlResult {
+  if (!isTrustedIpcSender(event as Parameters<typeof isTrustedIpcSender>[0])) {
+    return {
+      ok: false,
+      error: "Untrusted host sender.",
+      reason: "untrusted_host_sender"
+    }
+  }
+  const validated = validateRegisterInlineMcpAppHtmlRequest(raw)
+  if (!validated.ok) {
+    return {
+      ok: false,
+      error: validated.error,
+      reason: "invalid_payload"
+    }
+  }
+  const registered = registry.registerInlineHtml(validated.value)
+  return {
+    ok: true,
+    url: registered.url,
+    frameUrl: registered.url,
+    namespace: registered.namespace,
+    panelId: registered.panelId
+  }
+}
+
+export function handleGrantMcpSubframeGestureIpc(
+  event: McpBridgeInitIpcEventLike | null | undefined,
+  raw: unknown,
+  watchdog: DesktopMcpAppWatchdog = getSharedDesktopMcpAppWatchdog()
+): { readonly ok: boolean } {
+  if (!isTrustedIpcSender(event as Parameters<typeof isTrustedIpcSender>[0])) {
+    return { ok: false }
+  }
+  const validated = validateGrantMcpSubframeGestureRequest(raw)
+  if (!validated) {
+    return { ok: false }
+  }
+  watchdog.grantSubframeGesture(validated.appId)
+  return { ok: true }
 }
 
 function resolveIconPath(mainDir: string): string {
@@ -440,6 +495,14 @@ function registerShellIpcHandlers(): void {
     handleMcpAppBridgeInitIpc(event, raw)
   )
 
+  ipcMain.handle(OA_IPC.REGISTER_INLINE_MCP_APP_HTML, (event, raw: unknown) =>
+    handleRegisterInlineMcpAppHtmlIpc(event, raw)
+  )
+
+  ipcMain.handle(OA_IPC.MCP_APP_GRANT_SUBFRAME_GESTURE, (event, raw: unknown) =>
+    handleGrantMcpSubframeGestureIpc(event, raw)
+  )
+
   ipcMain.on(OA_IPC.PERFORM_HAPTIC, (event, type: unknown) => {
     if (!isTrustedIpcSender(event)) return
     defaultDesktopHaptics.perform(type)
@@ -496,8 +559,6 @@ export function createAppBrowserWindow(options?: CreateAppBrowserWindowOptions):
   const icon = nativeImage.createFromPath(iconPath)
 
   const smokeMode = isSmokeExitEnabled()
-  const deferReveal =
-    smokeMode || (kind === "primary" && process.platform === "win32" && state.isMaximized)
   const bootstrapState = buildDesktopBootstrapState()
   const x =
     state.x !== undefined ? (kind === "additional" ? state.x + offsetPx : state.x) : undefined
@@ -511,7 +572,8 @@ export function createAppBrowserWindow(options?: CreateAppBrowserWindowOptions):
     height: options?.height ?? state.height,
     minWidth: 680,
     minHeight: 500,
-    show: !deferReveal,
+    show: false,
+    paintWhenInitiallyHidden: true,
     autoHideMenuBar: true,
     title: options?.title ?? "OpenAgents",
     backgroundColor: bootstrapState.theme.backgroundColor,
@@ -523,17 +585,42 @@ export function createAppBrowserWindow(options?: CreateAppBrowserWindowOptions):
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      spellcheck: true,
-      ...(smokeMode ? { paintWhenInitiallyHidden: true } : {})
+      spellcheck: true
     }
   })
 
-  if (kind === "primary") {
-    if (state.isMaximized && !smokeMode) {
-      win.maximize()
-      if (deferReveal) win.show()
+  let revealed = false
+  let revealFallbackTimer: ReturnType<typeof setTimeout> | null = null
+  const clearRevealFallbackTimer = () => {
+    if (revealFallbackTimer !== null) {
+      clearTimeout(revealFallbackTimer)
+      revealFallbackTimer = null
     }
+  }
+  const revealWindowAtomically = () => {
+    if (revealed) return
+    revealed = true
+    clearRevealFallbackTimer()
+    if (smokeMode || win.isDestroyed()) return
+    if (kind === "primary" && state.isMaximized && typeof win.maximize === "function") {
+      win.maximize()
+    }
+    if (typeof win.show === "function") {
+      win.show()
+    }
+  }
+
+  if (kind === "primary") {
     manageWindowState(win, (next) => store.saveWindowState(next))
+  }
+
+  if (!smokeMode) {
+    win.once("ready-to-show", revealWindowAtomically)
+    revealFallbackTimer = setTimeout(
+      revealWindowAtomically,
+      EARLY_WINDOW_READY_TO_SHOW_FALLBACK_MS
+    )
+    revealFallbackTimer.unref?.()
   }
 
   applyColorThemeToBrowserWindow(win, bootstrapState.theme.id, bootstrapState.theme)
@@ -557,6 +644,7 @@ export function createAppBrowserWindow(options?: CreateAppBrowserWindowOptions):
 
   createdWindows.add(win)
   win.once("closed", () => {
+    clearRevealFallbackTimer()
     detachMcpWatchdog()
     createdWindows.delete(win)
     if (earlyWindow === win) {

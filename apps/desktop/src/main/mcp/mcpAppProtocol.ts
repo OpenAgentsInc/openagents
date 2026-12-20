@@ -24,9 +24,12 @@ import {
   type LibraryRevisionRecord
 } from "@openagentsinc/shared/pro-work-and-surfaces.ts"
 import { buildThemedBaseStyleTag } from "@openagentsinc/ui/tokens"
+import { randomBytes } from "node:crypto"
 import { Effect, Schema } from "effect"
 import { protocol } from "electron"
 import {
+  ARTIFACT_HOST,
+  ARTIFACT_PROTOCOL,
   isOutOfProcessMcpFrame,
   MAX_MCP_APP_POSTMESSAGE_BYTES,
   MCP_APP_HOST,
@@ -523,6 +526,35 @@ export class DesktopMcpAppRegistry {
     return `${MCP_APP_PROTOCOL}://${MCP_APP_HOST}/${k}`
   }
 
+  registerInlineHtml(input: {
+    readonly namespace?: string | undefined
+    readonly panelId?: string | undefined
+    readonly title?: string | undefined
+    readonly htmlBody: string
+    readonly resourceUri?: string | undefined
+    readonly surfaces?: ReadonlyArray<McpAppDisplayMode> | undefined
+    readonly defaultDisplayMode?: McpAppDisplayMode | undefined
+  }): {
+    readonly url: string
+    readonly namespace: string
+    readonly panelId: string
+  } {
+    const rawNs = (input.namespace?.trim() || "inline").toLowerCase().replace(/[^a-z0-9._-]/g, "_")
+    const namespace = rawNs || "inline"
+    const rawId = input.panelId?.trim().replace(/[^a-zA-Z0-9._-]/g, "_")
+    const panelId = rawId && rawId.length > 0 ? rawId : `panel_${randomBytes(8).toString("hex")}`
+    const url = this.registerPanel({
+      namespace,
+      panelId,
+      title: input.title?.trim() || `${namespace}/${panelId}`,
+      htmlBody: input.htmlBody,
+      ...(input.resourceUri ? { resourceUri: input.resourceUri } : {}),
+      ...(input.surfaces ? { surfaces: input.surfaces } : {}),
+      ...(input.defaultDisplayMode ? { defaultDisplayMode: input.defaultDisplayMode } : {})
+    })
+    return { url, namespace, panelId }
+  }
+
   registerSurfaceRevision(rev: LibraryRevisionRecord): string {
     return this.registerPanel({
       namespace: "pro-surface",
@@ -553,6 +585,25 @@ export class DesktopMcpAppRegistry {
     return record
   }
 
+  private resolveSyntheticQuarantineKey(frameUrl: string): string | null {
+    const trimmed = frameUrl.trim()
+    if (trimmed.startsWith("ui://")) {
+      return `ui/${trimmed.slice("ui://".length).replace(/[^a-zA-Z0-9._-]/g, "_")}`
+    }
+    try {
+      const u = new URL(trimmed)
+      if (u.protocol === `${ARTIFACT_PROTOCOL}:` && u.host === ARTIFACT_HOST) {
+        const artifactId = decodeURIComponent(u.pathname.replace(/^\/+/, "").replace(/\/+$/, ""))
+          .trim()
+          .replace(/[^a-zA-Z0-9._-]/g, "_")
+        if (artifactId) return `artifact/${artifactId}`
+      }
+    } catch {
+      // ignore invalid URL
+    }
+    return null
+  }
+
   quarantineByUrl(
     frameUrl: string,
     reason: string,
@@ -562,12 +613,11 @@ export class DesktopMcpAppRegistry {
     if (parsed) {
       return this.quarantinePanel(parsed.namespace, parsed.panelId, reason, nowMs)
     }
-    const trimmed = frameUrl.trim()
-    if (!trimmed.startsWith("ui://")) return null
-    const syntheticKey = `ui/${trimmed.slice("ui://".length).replace(/[^a-zA-Z0-9._-]/g, "_")}`
+    const syntheticKey = this.resolveSyntheticQuarantineKey(frameUrl)
+    if (!syntheticKey) return null
     const record: QuarantinedMcpPanelRecord = {
       key: syntheticKey,
-      frameUrl: trimmed,
+      frameUrl: frameUrl.trim(),
       reason,
       quarantinedAtMs: nowMs
     }
@@ -588,9 +638,8 @@ export class DesktopMcpAppRegistry {
     if (parsed) {
       return this.isPanelQuarantined(parsed.namespace, parsed.panelId)
     }
-    const trimmed = frameUrl.trim()
-    if (!trimmed.startsWith("ui://")) return false
-    const syntheticKey = `ui/${trimmed.slice("ui://".length).replace(/[^a-zA-Z0-9._-]/g, "_")}`
+    const syntheticKey = this.resolveSyntheticQuarantineKey(frameUrl)
+    if (!syntheticKey) return false
     return this.quarantined.has(syntheticKey)
   }
 

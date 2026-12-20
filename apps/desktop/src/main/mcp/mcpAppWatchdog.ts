@@ -4,6 +4,8 @@ import { Duration, Effect, Schema } from "effect"
 import * as electronNs from "electron"
 import type { BrowserWindow } from "electron"
 import {
+  ARTIFACT_HOST,
+  ARTIFACT_PROTOCOL,
   isOutOfProcessMcpFrame,
   MCP_APP_HOST,
   MCP_APP_PROTOCOL,
@@ -23,12 +25,14 @@ import {
 
 export const DEFAULT_FOCUS_THEFT_WINDOW_MS = 500
 export const DEFAULT_MAX_UNSOLICITED_FOCUS_STEALS = 3
+export const DEFAULT_MAX_UNACTIVATED_GUEST_KEYSTROKES = 4
 export const DEFAULT_USER_GESTURE_GRACE_MS = 250
 export const DEFAULT_HEARTBEAT_STALL_MS = 5_000
 
 export const McpAppWatchdogReasonSchema = Schema.Literals([
   "unauthorized_navigation",
   "focus_theft_loop",
+  "unactivated_keystroke_capture",
   "renderer_unresponsive",
   "renderer_gone",
   "oop_violation"
@@ -142,10 +146,32 @@ export const isAllowedMcpAppNavigationUrl = (rawUrl: string): boolean => {
   return url.protocol === `${MCP_APP_PROTOCOL}:` && url.host === MCP_APP_HOST
 }
 
+export const isAllowedArtifactNavigationUrl = (rawUrl: string): boolean => {
+  let url: URL
+  try {
+    url = new URL(rawUrl)
+  } catch {
+    return false
+  }
+  if (url.protocol !== `${ARTIFACT_PROTOCOL}:` || url.host !== ARTIFACT_HOST) {
+    return false
+  }
+  const segments = url.pathname
+    .split("/")
+    .map((segment) => decodeURIComponent(segment.trim()))
+    .filter(Boolean)
+  if (segments.length === 0) return false
+  return !segments.some((segment) => segment === "." || segment === "..")
+}
+
 export const isMcpAppSourceUrl = (rawUrl: string | null | undefined): boolean => {
   if (!rawUrl) return false
   const trimmed = rawUrl.trim().toLowerCase()
-  return trimmed.startsWith(`${MCP_APP_PROTOCOL}://`) || trimmed.startsWith("ui://")
+  return (
+    trimmed.startsWith(`${MCP_APP_PROTOCOL}://`) ||
+    trimmed.startsWith("ui://") ||
+    trimmed.startsWith(`${ARTIFACT_PROTOCOL}://`)
+  )
 }
 
 export interface WatchdogFrameLike {
@@ -237,7 +263,11 @@ export const findMatchingMcpSubframe = (
     const matches = subframes.filter((f) => typeof f.url === "string" && sameMcpPanelTarget(f.url, target))
     return matches.length === 1 ? matches[0]! : matches[0] ?? null
   }
-  return subframes.length === 1 ? subframes[0]! : null
+  const mcpOnly = subframes.filter((f) => {
+    const u = f.url?.trim().toLowerCase() ?? ""
+    return u.startsWith(`${MCP_APP_PROTOCOL}://`) || u.startsWith("ui://")
+  })
+  return mcpOnly.length === 1 ? mcpOnly[0]! : null
 }
 
 export interface DesktopMcpAppWatchdogOptions {
@@ -248,6 +278,7 @@ export interface DesktopMcpAppWatchdogOptions {
   readonly getLiveHostOsPids?: (() => Iterable<number>) | undefined
   readonly focusWindowMs?: number | undefined
   readonly maxUnsolicitedFocusSteals?: number | undefined
+  readonly maxUnactivatedGuestKeystrokes?: number | undefined
   readonly userGestureGraceMs?: number | undefined
   readonly onTerminated?: ((record: McpAppTerminationRecord) => void) | undefined
 }
@@ -261,7 +292,25 @@ const deriveAppIdFromUrl = (frameUrl: string, fallback = "mcp-app"): string => {
   if (trimmed.startsWith("ui://")) {
     return trimmed.slice("ui://".length) || fallback
   }
+  try {
+    const u = new URL(trimmed)
+    if (u.protocol === `${ARTIFACT_PROTOCOL}:` && u.host === ARTIFACT_HOST) {
+      const id = decodeURIComponent(u.pathname.replace(/^\/+/, "").replace(/\/+$/, "")).trim()
+      if (id) return `artifact/${id}`
+    }
+  } catch {
+    // ignore non-URL appId strings
+  }
   return fallback
+}
+
+const normalizeWatchdogAppId = (appIdOrUrl: string): string => {
+  const trimmed = appIdOrUrl.trim()
+  if (!trimmed) return "mcp-app"
+  if (isMcpAppSourceUrl(trimmed)) {
+    return deriveAppIdFromUrl(trimmed, trimmed)
+  }
+  return trimmed
 }
 
 export class DesktopMcpAppWatchdog {
@@ -272,10 +321,13 @@ export class DesktopMcpAppWatchdog {
   private readonly getLiveHostOsPids: () => Iterable<number>
   private readonly focusWindowMs: number
   private readonly maxUnsolicitedFocusSteals: number
+  private readonly maxUnactivatedGuestKeystrokes: number
   private readonly userGestureGraceMs: number
   private readonly onTerminated?: ((record: McpAppTerminationRecord) => void) | undefined
 
   private readonly focusStealTimestamps = new Map<string, Array<number>>()
+  private readonly unactivatedKeystrokeCounts = new Map<string, number>()
+  private readonly pointerActivatedApps = new Set<string>()
   private readonly lastUserGestureMs = new Map<string, number>()
   private readonly lastHeartbeatMs = new Map<string, number>()
   private readonly terminationLog: Array<McpAppTerminationRecord> = []
@@ -290,6 +342,8 @@ export class DesktopMcpAppWatchdog {
     this.focusWindowMs = options?.focusWindowMs ?? DEFAULT_FOCUS_THEFT_WINDOW_MS
     this.maxUnsolicitedFocusSteals =
       options?.maxUnsolicitedFocusSteals ?? DEFAULT_MAX_UNSOLICITED_FOCUS_STEALS
+    this.maxUnactivatedGuestKeystrokes =
+      options?.maxUnactivatedGuestKeystrokes ?? DEFAULT_MAX_UNACTIVATED_GUEST_KEYSTROKES
     this.userGestureGraceMs = options?.userGestureGraceMs ?? DEFAULT_USER_GESTURE_GRACE_MS
     this.onTerminated = options?.onTerminated
   }
@@ -299,20 +353,40 @@ export class DesktopMcpAppWatchdog {
   }
 
   isAppTerminated(appId: string): boolean {
-    return this.terminatedAppIds.has(appId)
+    return this.terminatedAppIds.has(normalizeWatchdogAppId(appId))
+  }
+
+  hasRecentUserGesture(appId: string, nowMs = this.now()): boolean {
+    const id = normalizeWatchdogAppId(appId)
+    const lastGesture = this.lastUserGestureMs.get(id)
+    return lastGesture !== undefined && nowMs - lastGesture <= this.userGestureGraceMs
   }
 
   markUserGesture(appId: string, timestampMs = this.now()): void {
-    this.lastUserGestureMs.set(appId, timestampMs)
-    this.focusStealTimestamps.delete(appId)
+    const id = normalizeWatchdogAppId(appId)
+    this.lastUserGestureMs.set(id, timestampMs)
+    this.focusStealTimestamps.delete(id)
+    this.unactivatedKeystrokeCounts.delete(id)
+    this.pointerActivatedApps.add(id)
+  }
+
+  grantSubframeGesture(appIdOrFrameUrl: string, timestampMs = this.now()): void {
+    this.markUserGesture(appIdOrFrameUrl, timestampMs)
+  }
+
+  revokeSubframeGesture(appIdOrFrameUrl: string): void {
+    const id = normalizeWatchdogAppId(appIdOrFrameUrl)
+    this.pointerActivatedApps.delete(id)
   }
 
   recordHeartbeat(appId: string, timestampMs = this.now()): void {
-    this.lastHeartbeatMs.set(appId, timestampMs)
+    this.lastHeartbeatMs.set(normalizeWatchdogAppId(appId), timestampMs)
   }
 
   reset(): void {
     this.focusStealTimestamps.clear()
+    this.unactivatedKeystrokeCounts.clear()
+    this.pointerActivatedApps.clear()
     this.lastUserGestureMs.clear()
     this.lastHeartbeatMs.clear()
     this.terminationLog.length = 0
@@ -390,8 +464,11 @@ export class DesktopMcpAppWatchdog {
       }
     }
 
-    this.terminatedAppIds.add(input.appId)
-    this.focusStealTimestamps.delete(input.appId)
+    const normalizedId = normalizeWatchdogAppId(input.appId)
+    this.terminatedAppIds.add(normalizedId)
+    this.focusStealTimestamps.delete(normalizedId)
+    this.unactivatedKeystrokeCounts.delete(normalizedId)
+    this.pointerActivatedApps.delete(normalizedId)
 
     const record: McpAppTerminationRecord = {
       appId: input.appId,
@@ -488,11 +565,18 @@ export class DesktopMcpAppWatchdog {
     if (!isMcpAppSourceUrl(input.sourceFrameUrl)) {
       return { allowed: true, terminated: null }
     }
-    const appId = input.appId ?? deriveAppIdFromUrl(input.sourceFrameUrl)
+    const appId = normalizeWatchdogAppId(input.appId ?? deriveAppIdFromUrl(input.sourceFrameUrl))
+    const sourceIsArtifact = input.sourceFrameUrl
+      .trim()
+      .toLowerCase()
+      .startsWith(`${ARTIFACT_PROTOCOL}://`)
+    const allowedTarget = sourceIsArtifact
+      ? isAllowedArtifactNavigationUrl(input.targetUrl)
+      : isAllowedMcpAppNavigationUrl(input.targetUrl)
     if (
       !this.isAppTerminated(appId) &&
       !this.registry.isUrlQuarantined(input.sourceFrameUrl) &&
-      isAllowedMcpAppNavigationUrl(input.targetUrl) &&
+      allowedTarget &&
       !this.registry.isUrlQuarantined(input.targetUrl)
     ) {
       return { allowed: true, terminated: null }
@@ -567,6 +651,59 @@ export class DesktopMcpAppWatchdog {
       hostOsPid: input.hostOsPid,
       reason: "focus_theft_loop",
       detail: "Guest focus theft loop.",
+      forceCrash: input.forceCrash,
+      notifyHost: input.notifyHost
+    })
+  }
+
+  /**
+   * Unactivated-guest-keystroke tripwire: if an MCP/artifact subframe receives `> 4` keystrokes
+   * (`keyDown`) while `userInitiated === false` (no recent explicit pointer gesture on that guest
+   * frame), immediately triggers OS `SIGKILL` + quarantine (`reason: "unactivated_keystroke_capture"`).
+   */
+  recordGuestKeystrokeEvent(input: {
+    readonly appId?: string | undefined
+    readonly frameUrl: string
+    readonly userInitiated?: boolean | undefined
+    readonly guestOsPid?: number | null | undefined
+    readonly frameProcessId?: number | null | undefined
+    readonly hostProcessId?: number | null | undefined
+    readonly hostOsPid?: number | null | undefined
+    readonly restoreHostFocus?: (() => void) | undefined
+    readonly forceCrash?: (() => void) | undefined
+    readonly notifyHost?: ((record: McpAppTerminationRecord) => void) | undefined
+  }): McpAppTerminationRecord | null {
+    const appId = normalizeWatchdogAppId(input.appId ?? deriveAppIdFromUrl(input.frameUrl))
+    if (this.isAppTerminated(appId)) {
+      return null
+    }
+    const nowMs = this.now()
+    const activated =
+      input.userInitiated === true ||
+      (input.userInitiated === undefined &&
+        (this.pointerActivatedApps.has(appId) || this.hasRecentUserGesture(appId, nowMs)))
+    if (activated) {
+      this.unactivatedKeystrokeCounts.delete(appId)
+      return null
+    }
+
+    const nextCount = (this.unactivatedKeystrokeCounts.get(appId) ?? 0) + 1
+    this.unactivatedKeystrokeCounts.set(appId, nextCount)
+    if (nextCount <= this.maxUnactivatedGuestKeystrokes) {
+      return null
+    }
+
+    this.unactivatedKeystrokeCounts.delete(appId)
+    input.restoreHostFocus?.()
+    return this.terminateGuest({
+      appId,
+      frameUrl: input.frameUrl,
+      guestOsPid: input.guestOsPid,
+      frameProcessId: input.frameProcessId,
+      hostProcessId: input.hostProcessId,
+      hostOsPid: input.hostOsPid,
+      reason: "unactivated_keystroke_capture",
+      detail: "Guest frame captured > 4 keystrokes without explicit pointer activation.",
       forceCrash: input.forceCrash,
       notifyHost: input.notifyHost
     })
@@ -823,10 +960,36 @@ export class DesktopMcpAppWatchdog {
       })
     }
 
+    const onGuestInputEvent = (...args: Array<unknown>) => {
+      const ev = (args[1] ?? args[0]) as { type?: string } | undefined
+      if (ev?.type === "mouseDown" || ev?.type === "gestureTap") {
+        this.grantSubframeGesture(appId, this.now())
+        return
+      }
+      if (ev?.type === "keyDown") {
+        this.recordGuestKeystrokeEvent({
+          appId,
+          frameUrl: meta.frameUrl,
+          guestOsPid: resolveGuestOsPid(),
+          frameProcessId: resolveFramePid(),
+          hostProcessId: resolveHostPid(),
+          hostOsPid: resolveHostOsPid(),
+          restoreHostFocus: () => {
+            if (meta.hostWindow && !meta.hostWindow.isDestroyed()) {
+              meta.hostWindow.focus?.()
+            }
+          },
+          forceCrash,
+          notifyHost
+        })
+      }
+    }
+
     guest.on("will-navigate", onWillNavigate)
     guest.on("will-frame-navigate", onWillFrameNavigate)
     guest.on("focus", onFocus)
     guest.on("blur", onBlur)
+    guest.on("input-event", onGuestInputEvent)
     guest.on("unresponsive", onUnresponsive)
 
     return () => {
@@ -834,6 +997,7 @@ export class DesktopMcpAppWatchdog {
       guest.removeListener?.("will-frame-navigate", onWillFrameNavigate)
       guest.removeListener?.("focus", onFocus)
       guest.removeListener?.("blur", onBlur)
+      guest.removeListener?.("input-event", onGuestInputEvent)
       guest.removeListener?.("unresponsive", onUnresponsive)
     }
   }
@@ -864,7 +1028,7 @@ export class DesktopMcpAppWatchdog {
         readonly osProcessId: number | null
       }
     >()
-    let lastWindowUserGestureMs: number | null = null
+    let handledKeyDownInBeforeInput = false
 
     const resolveHostProcessId = (): number | null => {
       const mfPid = wc.mainFrame?.processId
@@ -905,23 +1069,86 @@ export class DesktopMcpAppWatchdog {
       wc.send(OA_IPC.MCP_APP_TERMINATED, record)
     }
 
-    const onBeforeInputEvent = () => {
-      lastWindowUserGestureMs = this.now()
-      for (const f of syncSubtreeFrames()) {
-        if (f.url) {
-          this.markUserGesture(deriveAppIdFromUrl(f.url), lastWindowUserGestureMs)
+    const recordSubframeKeyDown = (explicitFrame?: WatchdogFrameLike | null): boolean => {
+      syncSubtreeFrames()
+      const candidate = explicitFrame ?? wc.focusedFrame ?? null
+      if (!candidate || candidate === wc.mainFrame) return false
+      const frameUrl = candidate.url?.trim() ?? ""
+      if (!isMcpAppSourceUrl(frameUrl)) return false
+      rememberSubframe(candidate)
+      const appId = deriveAppIdFromUrl(frameUrl)
+      const nowMs = this.now()
+      const userInitiated =
+        this.pointerActivatedApps.has(normalizeWatchdogAppId(appId)) ||
+        this.hasRecentUserGesture(appId, nowMs)
+      this.recordGuestKeystrokeEvent({
+        appId,
+        frameUrl,
+        userInitiated,
+        guestOsPid: candidate.osProcessId ?? null,
+        frameProcessId: candidate.processId ?? null,
+        hostProcessId: resolveHostProcessId(),
+        hostOsPid: resolveHostOsPid(),
+        restoreHostFocus: () => {
+          if (!win.isDestroyed()) {
+            win.focus?.()
+          }
+        },
+        notifyHost
+      })
+      return true
+    }
+
+    const onBeforeInputEvent = (...args: Array<unknown>) => {
+      // Never mark user gestures on keyboard events (`before-input-event` / `rawKeyDown`),
+      // preventing host-window typing from disarming the subframe focus-theft detector.
+      const input = (args[1] ?? args[0]) as
+        | { type?: string; frame?: WatchdogFrameLike | null }
+        | undefined
+      if (input?.type === "keyDown") {
+        if (recordSubframeKeyDown(input.frame)) {
+          handledKeyDownInBeforeInput = true
+          queueMicrotask(() => {
+            handledKeyDownInBeforeInput = false
+          })
         }
       }
     }
 
     const onInputEvent = (...args: Array<unknown>) => {
-      const ev = (args[1] ?? args[0]) as { type?: string } | undefined
-      if (
-        ev?.type === "mouseDown" ||
-        ev?.type === "rawKeyDown" ||
-        ev?.type === "gestureTap"
-      ) {
-        onBeforeInputEvent()
+      const ev = (args[1] ?? args[0]) as
+        | {
+            type?: string
+            frame?: WatchdogFrameLike | null
+            targetFrame?: WatchdogFrameLike | null
+            frameUrl?: string
+          }
+        | undefined
+      if (ev?.type === "rawKeyDown" || ev?.type === "keyUp") {
+        handledKeyDownInBeforeInput = false
+        return
+      }
+      if (ev?.type === "mouseDown" || ev?.type === "gestureTap") {
+        const targetFrame = ev.frame ?? ev.targetFrame ?? null
+        if (targetFrame === wc.mainFrame) {
+          for (const id of trackedSubframes.keys()) {
+            this.revokeSubframeGesture(id)
+          }
+          return
+        }
+        const targetUrl = (targetFrame?.url ?? ev.frameUrl ?? "").trim()
+        if (targetUrl && isMcpAppSourceUrl(targetUrl)) {
+          if (targetFrame) rememberSubframe(targetFrame)
+          this.grantSubframeGesture(targetUrl, this.now())
+        }
+        return
+      }
+      if (ev?.type === "keyDown") {
+        if (handledKeyDownInBeforeInput) {
+          handledKeyDownInBeforeInput = false
+          return
+        }
+        recordSubframeKeyDown(ev.frame ?? ev.targetFrame)
       }
     }
 
@@ -966,17 +1193,27 @@ export class DesktopMcpAppWatchdog {
     ) => {
       syncSubtreeFrames()
       const candidate = explicitFrame ?? wc.focusedFrame ?? null
-      if (!candidate || candidate === wc.mainFrame) return
+      if (!candidate || candidate === wc.mainFrame) {
+        if (candidate === wc.mainFrame) {
+          for (const id of trackedSubframes.keys()) {
+            this.revokeSubframeGesture(id)
+          }
+        }
+        return
+      }
       const frameUrl = candidate.url?.trim() ?? ""
       if (!isMcpAppSourceUrl(frameUrl)) return
       rememberSubframe(candidate)
 
+      const appId = deriveAppIdFromUrl(frameUrl)
       const nowMs = this.now()
-      const userInitiated =
-        lastWindowUserGestureMs !== null &&
-        nowMs - lastWindowUserGestureMs <= this.userGestureGraceMs
+      const userInitiated = this.hasRecentUserGesture(appId, nowMs)
+      if (!userInitiated) {
+        this.revokeSubframeGesture(appId)
+      }
 
       this.recordGuestFocusEvent({
+        appId,
         frameUrl,
         kind,
         userInitiated,

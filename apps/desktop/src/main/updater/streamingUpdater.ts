@@ -2,9 +2,11 @@
 import { spawn } from "node:child_process"
 import { createPublicKey, verify as cryptoVerify } from "node:crypto"
 import fsNode from "node:fs"
+import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
 import { PassThrough } from "node:stream"
+import { fileURLToPath } from "node:url"
 import { Data, Duration, Effect, ManagedRuntime, Stream } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
@@ -132,10 +134,69 @@ const writeStreamChunkEffect = (passThrough: PassThrough, chunk: Uint8Array): Ef
     })
   })
 
+export interface UtilityProcessChildLike {
+  readonly stdout?: NodeJS.ReadableStream | null | undefined
+  readonly stderr?: NodeJS.ReadableStream | null | undefined
+  readonly on?: (event: string, listener: (...args: Array<unknown>) => void) => unknown
+  readonly once: (event: string, listener: (...args: Array<unknown>) => void) => unknown
+  readonly kill?: (() => boolean) | undefined
+}
+
+export interface UtilityProcessApiLike {
+  readonly fork: (
+    modulePath: string,
+    args?: Array<string>,
+    options?: {
+      readonly stdio?: "pipe" | "ignore" | Array<"pipe" | "ignore" | "inherit"> | undefined
+      readonly serviceName?: string | undefined
+      readonly env?: Record<string, string | undefined> | undefined
+      readonly execArgv?: Array<string> | undefined
+    }
+  ) => UtilityProcessChildLike
+}
+
+export function resolveStreamingUpdaterWorkerPath(
+  baseUrl: string = import.meta.url,
+  existsSyncImpl: (filePath: string) => boolean = fsNode.existsSync
+): { readonly workerPath: string; readonly isTypeScript: boolean } | null {
+  for (const [candidate, isTypeScript] of [
+    ["./streamingUpdateWorker.js", false],
+    ["./streamingUpdateWorker.mjs", false],
+    ["./streamingUpdateWorker.ts", true]
+  ] as const) {
+    try {
+      const candidatePath = fileURLToPath(new URL(candidate, baseUrl))
+      if (existsSyncImpl(candidatePath)) {
+        return { workerPath: candidatePath, isTypeScript }
+      }
+    } catch {
+      // continue
+    }
+  }
+  return null
+}
+
+function getElectronUtilityProcess(): UtilityProcessApiLike | undefined {
+  if (typeof process === "undefined" || !process.versions || !("electron" in process.versions)) {
+    return undefined
+  }
+  try {
+    const req = createRequire(import.meta.url)
+    const mod = req("electron") as Partial<typeof import("electron")> | undefined
+    if (mod && typeof mod === "object" && typeof mod.utilityProcess?.fork === "function") {
+      return mod.utilityProcess as unknown as UtilityProcessApiLike
+    }
+  } catch {
+    // ignore outside Electron main process
+  }
+  return undefined
+}
+
 export async function downloadAndUnpackAppUpdate(
   req: StreamingUpdateDownloadRequest & {
     readonly fsImpl?: RawFsPromises | undefined
     readonly runInSubprocess?: boolean | undefined
+    readonly utilityProcessImpl?: UtilityProcessApiLike | null | undefined
   }
 ): Promise<StreamingUpdateDownloadResult> {
   const fsImpl = req.fsImpl ?? resolveOriginalFsPromises()
@@ -228,93 +289,111 @@ export async function downloadAndUnpackAppUpdate(
 }
 
 async function runDownloadUnpackSubprocess(
-  req: StreamingUpdateDownloadRequest
+  req: StreamingUpdateDownloadRequest & {
+    readonly fsImpl?: RawFsPromises | undefined
+    readonly utilityProcessImpl?: UtilityProcessApiLike | null | undefined
+  }
 ): Promise<StreamingUpdateDownloadResult> {
-  // Spawn an isolated utility/Node child (`ELECTRON_RUN_AS_NODE=1`) to stream fetch +
-  // gunzip + tar extraction via original-fs off the Electron main thread.
-  const workerTmpDir = fsNode.mkdtempSync(path.join(os.tmpdir(), "oa-upd-worker-"))
-  const workerScriptPath = path.join(workerTmpDir, "unpack-worker.mjs")
-  const archiveModuleUrl = new URL("./streamingArchive.ts", import.meta.url).href
-  const canImportTsDirectly = archiveModuleUrl.endsWith(".js") || process.execArgv.some((a) => a.includes("tsx") || a.includes("vite"))
+  const utilityProc =
+    req.utilityProcessImpl === null
+      ? undefined
+      : (req.utilityProcessImpl ?? getElectronUtilityProcess())
+  const resolvedWorker = resolveStreamingUpdaterWorkerPath()
 
-  if (!canImportTsDirectly) {
-    fsNode.rmSync(workerTmpDir, { recursive: true, force: true })
+  if (!utilityProc || typeof utilityProc.fork !== "function" || !resolvedWorker) {
     return downloadAndUnpackAppUpdate({ ...req, runInSubprocess: false })
   }
 
-  fsNode.writeFileSync(
-    workerScriptPath,
-    `import path from "node:path";
-import { Readable } from "node:stream";
-import { resolveOriginalFsPromises, streamVerifyAndUnpackTarGz } from ${JSON.stringify(archiveModuleUrl)};
-const cfg = JSON.parse(process.argv[2]);
-const resp = await fetch(cfg.archiveUrl, { redirect: "follow" });
-if (!resp.ok || !resp.body) throw new Error("HTTP " + resp.status);
-const len = Number.parseInt(resp.headers.get("content-length") || "", 10) || null;
-const dest = path.join(path.resolve(cfg.stagingDir), "app");
-const res = await streamVerifyAndUnpackTarGz({
-  source: Readable.fromWeb(resp.body),
-  destinationDir: dest,
-  expectedSha256Hex: cfg.expectedSha256Hex,
-  stripComponents: cfg.stripComponents ?? 1,
-  fsImpl: resolveOriginalFsPromises(),
-  onProgress: ({ downloadedBytes }) => {
-    process.stdout.write("PROGRESS=" + JSON.stringify({ downloadedBytes, contentLength: len }) + "\\n");
-  }
-});
-process.stdout.write("DONE=" + JSON.stringify({ extractedAppDir: dest, ...res }) + "\\n");
-`,
-    { mode: 0o600 }
-  )
+  // Strip ELECTRON_RUN_AS_NODE and NODE_OPTIONS so FuseV1-hardened Electron utilityProcess
+  // forks cleanly without relying on disabled Node CLI/env fuses.
+  const childEnv: Record<string, string | undefined> = { ...process.env }
+  delete childEnv["ELECTRON_RUN_AS_NODE"]
+  delete childEnv["NODE_OPTIONS"]
 
-  try {
-    return await new Promise<StreamingUpdateDownloadResult>((resolve, reject) => {
-      const child = spawn(
-        process.execPath,
-        [
-          workerScriptPath,
-          JSON.stringify({
-            archiveUrl: req.archiveUrl,
-            stagingDir: req.stagingDir,
-            expectedSha256Hex: req.expectedSha256Hex,
-            stripComponents: req.stripComponents ?? 1
-          })
-        ],
-        {
-          stdio: ["ignore", "pipe", "pipe"],
-          windowsHide: true,
-          env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }
-        }
-      )
-      let buf = ""
-      let stderr = ""
-      let doneResult: StreamingUpdateDownloadResult | null = null
-      child.stdout.on("data", (chunk: Buffer) => {
-        buf += chunk.toString("utf8")
-        const lines = buf.split("\n")
-        buf = lines.pop() ?? ""
-        for (const line of lines) {
-          if (line.startsWith("PROGRESS=")) {
-            try {
-              req.onProgress?.(JSON.parse(line.slice("PROGRESS=".length)))
-            } catch (err) { recordNonFatalError("desktop/streaming-updater", err, "parse-progress-line") }
-          } else if (line.startsWith("DONE=")) {
-            doneResult = JSON.parse(line.slice("DONE=".length)) as StreamingUpdateDownloadResult
-          }
-        }
-      })
-      child.stderr.on("data", (chunk: Buffer) => {
-        stderr += chunk.toString("utf8")
-      })
-      child.once("error", reject)
-      child.once("exit", (code) => {
-        if (code === 0 && doneResult) resolve(doneResult)
-        else reject(new Error(`Streaming update worker exited with code ${code}: ${stderr.trim()}`))
-      })
+  const serializedConfig = JSON.stringify({
+    archiveUrl: req.archiveUrl,
+    stagingDir: req.stagingDir,
+    expectedSha256Hex: req.expectedSha256Hex,
+    stripComponents: req.stripComponents ?? 1
+  })
+
+  return await new Promise<StreamingUpdateDownloadResult>((resolve, reject) => {
+    const child = utilityProc.fork(resolvedWorker.workerPath, [serializedConfig], {
+      stdio: "pipe",
+      serviceName: "OpenAgents Streaming Updater",
+      env: childEnv,
+      ...(resolvedWorker.isTypeScript ? { execArgv: ["--experimental-strip-types"] } : {})
     })
-  } finally {
-    fsNode.rmSync(workerTmpDir, { recursive: true, force: true })
-  }
+
+    let buf = ""
+    let stderr = ""
+    let doneResult: StreamingUpdateDownloadResult | null = null
+    let workerErrMessage = ""
+    let settled = false
+
+    const settleResolve = (res: StreamingUpdateDownloadResult) => {
+      if (settled) return
+      settled = true
+      resolve(res)
+    }
+    const settleReject = (err: Error) => {
+      if (settled) return
+      settled = true
+      reject(err)
+    }
+
+    child.on?.("message", (raw: unknown) => {
+      const msg = raw as {
+        readonly type?: string
+        readonly progress?: { readonly downloadedBytes: number; readonly contentLength: number | null }
+        readonly result?: StreamingUpdateDownloadResult
+        readonly error?: string
+      }
+      if (msg?.type === "progress" && msg.progress) {
+        req.onProgress?.(msg.progress)
+      } else if (msg?.type === "done" && msg.result) {
+        doneResult = msg.result
+      } else if (msg?.type === "error" && typeof msg.error === "string") {
+        workerErrMessage = msg.error
+      }
+    })
+
+    child.stdout?.on("data", (chunk: Buffer | string) => {
+      buf += typeof chunk === "string" ? chunk : chunk.toString("utf8")
+      const lines = buf.split("\n")
+      buf = lines.pop() ?? ""
+      for (const line of lines) {
+        if (line.startsWith("PROGRESS=")) {
+          try {
+            req.onProgress?.(JSON.parse(line.slice("PROGRESS=".length)))
+          } catch (err) {
+            recordNonFatalError("desktop/streaming-updater", err, "parse-progress-line")
+          }
+        } else if (line.startsWith("DONE=")) {
+          doneResult = JSON.parse(line.slice("DONE=".length)) as StreamingUpdateDownloadResult
+        }
+      }
+    })
+
+    child.stderr?.on("data", (chunk: Buffer | string) => {
+      stderr += typeof chunk === "string" ? chunk : chunk.toString("utf8")
+    })
+
+    child.once("error", (err: unknown) => {
+      settleReject(err instanceof Error ? err : new Error(String(err)))
+    })
+
+    child.once("exit", (code: unknown) => {
+      if (code === 0 && doneResult) {
+        settleResolve(doneResult)
+      } else {
+        const detail = (workerErrMessage || stderr).trim()
+        settleReject(
+          new Error(`Streaming update utilityProcess exited with code ${String(code)}: ${detail}`)
+        )
+      }
+    })
+  })
 }
 
 /**

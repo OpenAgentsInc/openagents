@@ -18,6 +18,8 @@ import {
   type DesktopMcpAppBridgeInitParams,
   type DesktopMcpAppBridgeInitResult,
   type DesktopMcpAppTerminatedEvent,
+  type DesktopRegisterInlineMcpAppHtmlParams,
+  type DesktopRegisterInlineMcpAppHtmlResult,
   type DesktopRpcPayload
 } from "../shared/ipc.ts"
 import { GENERATED_DARKLIT_TOKENS } from "../shared/generatedDarklitTokens.ts"
@@ -74,6 +76,12 @@ export interface DesktopMcpAppPreloadSurface {
   readonly initMcpAppBridge: (
     params: DesktopMcpAppBridgeInitParams
   ) => Promise<DesktopMcpAppBridgeInitResult>
+  readonly registerInlineMcpAppHtml: (
+    params: DesktopRegisterInlineMcpAppHtmlParams
+  ) => Promise<DesktopRegisterInlineMcpAppHtmlResult>
+  readonly grantMcpSubframeGesture: (
+    appId: string
+  ) => Promise<{ readonly ok: boolean }>
   readonly onMcpAppTerminated: (
     listener: (record: DesktopMcpAppTerminatedEvent) => void
   ) => () => void
@@ -93,6 +101,15 @@ export function createDesktopMcpAppPreloadSurface(ipc: {
   return {
     initMcpAppBridge: (params: DesktopMcpAppBridgeInitParams) =>
       ipc.invoke(OA_IPC.MCP_APP_BRIDGE_INIT, params) as Promise<DesktopMcpAppBridgeInitResult>,
+    registerInlineMcpAppHtml: (params: DesktopRegisterInlineMcpAppHtmlParams) =>
+      ipc.invoke(
+        OA_IPC.REGISTER_INLINE_MCP_APP_HTML,
+        params
+      ) as Promise<DesktopRegisterInlineMcpAppHtmlResult>,
+    grantMcpSubframeGesture: (appId: string) =>
+      ipc.invoke(OA_IPC.MCP_APP_GRANT_SUBFRAME_GESTURE, appId) as Promise<{
+        readonly ok: boolean
+      }>,
     onMcpAppTerminated: (listener) => {
       const wrapped = (_ev: Electron.IpcRendererEvent, data: DesktopMcpAppTerminatedEvent) =>
         listener(data)
@@ -201,6 +218,8 @@ if (trustedBootstrap) {
       onEvent: (listener) => subscribe<unknown>(OA_IPC.IDE_EVENT, listener)
     },
     initMcpAppBridge: mcpAppSurface.initMcpAppBridge,
+    registerInlineMcpAppHtml: mcpAppSurface.registerInlineMcpAppHtml,
+    grantMcpSubframeGesture: mcpAppSurface.grantMcpSubframeGesture,
     onMcpAppTerminated: mcpAppSurface.onMcpAppTerminated
   }
 
