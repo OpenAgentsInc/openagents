@@ -492,28 +492,184 @@ const utf8ByteLength = (raw: string): number =>
 
 /**
  * Decodes an incoming `window.postMessage` JSON-RPC frame from an MCP App guest iframe.
- * Accepts both stringified JSON-RPC 2.0 (`oa-mcp-app://` parity) and structured object
- * frames while enforcing a strict `<= 256 KiB` UTF-8 payload ceiling.
+ * Strictly requires UTF-8 stringified JSON-RPC 2.0 (`typeof raw === "string"`) within the
+ * `<= 256 KiB` (`262,144`-byte) bridge ceiling; structured-clone objects are rejected.
  */
 export const parseMcpAppBridgeMessage = (raw: unknown): McpAppBridgeMessage | null => {
+  if (typeof raw !== "string") return null
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) return null
+  if (utf8ByteLength(raw) > MAX_MCP_APP_BRIDGE_BYTES) return null
+  const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(McpAppBridgeRequestSchema))(raw)
+  return decoded._tag === "Some" ? decoded.value : null
+}
+
+const decodeHtmlEntitiesPreserveSpaces = (raw: string): string =>
+  raw
+    .replace(
+      /&(?:#x([0-9a-fA-F]{1,6})|#0*([0-9]{1,7})|([a-zA-Z]+));?/g,
+      (full, hex?: string, dec?: string, named?: string) => {
+        if (hex !== undefined || dec !== undefined) {
+          const cp = hex !== undefined ? Number.parseInt(hex, 16) : Number.parseInt(dec ?? "0", 10)
+          if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10ffff) return ""
+          try {
+            return String.fromCodePoint(cp)
+          } catch {
+            return ""
+          }
+        }
+        const key = (named ?? "").toLowerCase()
+        return NAMED_HTML_ENTITIES[key] ?? full
+      }
+    )
+    .trim()
+
+const CREDENTIAL_AUTOCOMPLETE_TOKENS: ReadonlySet<string> = new Set([
+  "current-password",
+  "new-password",
+  "one-time-code",
+  "cc-number",
+  "cc-csc"
+])
+
+const CREDENTIAL_FIELD_IDENT_RE =
+  /(?:^|[^a-z0-9])(?:api[-_.\s]?key|secret[-_.\s]?(?:key|token)|access[-_.\s]?token|auth[-_.\s]?token|bearer[-_.\s]?token|private[-_.\s]?key|client[-_.\s]?secret|passphrase|password|one[-_.\s]?time[-_.\s]?code)(?:$|[^a-z0-9])/i
+
+const parseElementAttributes = (attrSlice: string): ReadonlyArray<readonly [string, string]> => {
+  const attrs: Array<readonly [string, string]> = []
+  let i = 0
+  const n = attrSlice.length
+  while (i < n) {
+    while (i < n && /[\s/]/.test(attrSlice[i]!)) i += 1
+    if (i >= n) break
+    const nameStart = i
+    while (i < n && !/[\s=/>]/.test(attrSlice[i]!)) i += 1
+    const attrName = decodeHtmlAttrNormalized(attrSlice.slice(nameStart, i))
+    while (i < n && /\s/.test(attrSlice[i]!)) i += 1
+    let attrVal = ""
+    if (i < n && attrSlice[i] === "=") {
+      i += 1
+      while (i < n && /\s/.test(attrSlice[i]!)) i += 1
+      if (i < n && (attrSlice[i] === '"' || attrSlice[i] === "'")) {
+        const q = attrSlice[i]!
+        i += 1
+        const vStart = i
+        while (i < n && attrSlice[i] !== q) i += 1
+        attrVal = decodeHtmlEntitiesPreserveSpaces(attrSlice.slice(vStart, i))
+        if (i < n && attrSlice[i] === q) i += 1
+      } else {
+        const vStart = i
+        while (i < n && !/[\s/>]/.test(attrSlice[i]!)) i += 1
+        attrVal = decodeHtmlEntitiesPreserveSpaces(attrSlice.slice(vStart, i))
+      }
+    }
+    if (attrName.length > 0) {
+      attrs.push([attrName, attrVal])
+    }
+  }
+  return attrs
+}
+
+/**
+ * Detects credential, password, OTP, or API-key `<input>` / `<textarea>` controls inside
+ * guest HTML so hosts can set `data-share-edit="poisoned"` and block share/export.
+ */
+export const detectCredentialInputHtml = (html: string): boolean => {
+  if (!html || html.length === 0) return false
+  let i = 0
+  while (i < html.length) {
+    const lt = html.indexOf("<", i)
+    if (lt < 0) break
+    if (html.startsWith("<!--", lt)) {
+      i = findCommentCloseEnd(html, lt)
+      continue
+    }
+    const nextCh = html[lt + 1]
+    if (!nextCh || !/[A-Za-z]/.test(nextCh)) {
+      i = lt + 1
+      continue
+    }
+    let nameEnd = lt + 1
+    while (nameEnd < html.length && /[A-Za-z0-9-]/.test(html[nameEnd]!)) nameEnd += 1
+    const tagName = html.slice(lt + 1, nameEnd).toLowerCase()
+    const boundary = findHtmlTagBoundary(html, nameEnd)
+    const endExclusive = boundary.kind === "gt" ? boundary.index + 1 : html.length
+
+    if (tagName === "input" || tagName === "textarea") {
+      const attrs = parseElementAttributes(html.slice(nameEnd, boundary.kind === "eof" ? html.length : boundary.index))
+      for (const [k, v] of attrs) {
+        const normVal = v.trim().toLowerCase()
+        if (tagName === "input" && k === "type" && normVal === "password") {
+          return true
+        }
+        if (k === "autocomplete") {
+          const tokens = normVal.split(/\s+/).filter(Boolean)
+          if (tokens.some((tok) => CREDENTIAL_AUTOCOMPLETE_TOKENS.has(tok))) {
+            return true
+          }
+        }
+        if (
+          k === "name" ||
+          k === "id" ||
+          k === "placeholder" ||
+          k === "aria-label" ||
+          k === "data-secret"
+        ) {
+          if (
+            CREDENTIAL_FIELD_IDENT_RE.test(v) ||
+            normVal === "secret" ||
+            normVal === "apikey" ||
+            /^sk-[a-z0-9_-]{3,}/i.test(v.trim())
+          ) {
+            return true
+          }
+        }
+      }
+    } else if (tagName === "script" && boundary.kind === "gt") {
+      const closeEnd = findRawTextCloseEnd(html, endExclusive, "script")
+      const scriptBody = html.slice(endExclusive, closeEnd)
+      if (
+        /\.type\s*=\s*["'`]password["'`]/i.test(scriptBody) ||
+        /setAttribute\s*\(\s*["'`]type["'`]\s*,\s*["'`]password["'`]\s*\)/i.test(scriptBody)
+      ) {
+        return true
+      }
+      i = closeEnd
+      continue
+    }
+
+    i = boundary.kind === "lt" ? boundary.index : endExclusive
+  }
+  return false
+}
+
+export const SECRET_INPUT_TAINT_MESSAGE_TYPE = "oa:secret-input-taint" as const
+
+/**
+ * Matches guest `{ type: "oa:secret-input-taint" }` (or stringified JSON equivalent)
+ * `postMessage` notifications signaling dynamic credential `<input>` insertion.
+ */
+export const isSecretInputTaintMessage = (raw: unknown): boolean => {
   if (typeof raw === "string") {
-    const trimmed = raw.trim()
-    if (trimmed.length === 0) return null
-    if (utf8ByteLength(raw) > MAX_MCP_APP_BRIDGE_BYTES) return null
-    const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(McpAppBridgeRequestSchema))(raw)
-    return decoded._tag === "Some" ? decoded.value : null
+    if (raw.length === 0 || raw.length > 4096 || !raw.includes("secret-input-taint")) {
+      return false
+    }
+    try {
+      const parsed: unknown = JSON.parse(raw)
+      return isSecretInputTaintMessage(parsed)
+    } catch {
+      return false
+    }
   }
   if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
-    try {
-      const serialized = JSON.stringify(raw)
-      if (utf8ByteLength(serialized) > MAX_MCP_APP_BRIDGE_BYTES) return null
-    } catch {
-      return null
-    }
-    const decoded = Schema.decodeUnknownOption(McpAppBridgeRequestSchema)(raw)
-    return decoded._tag === "Some" ? decoded.value : null
+    const rec = raw as Record<string, unknown>
+    return (
+      rec["type"] === SECRET_INPUT_TAINT_MESSAGE_TYPE ||
+      rec["method"] === "oa/secret-input-taint" ||
+      rec["method"] === SECRET_INPUT_TAINT_MESSAGE_TYPE
+    )
   }
-  return null
+  return false
 }
 
 /**
@@ -586,18 +742,21 @@ const CONTROL_PLANE_STATUS_APP_HTML = `<!doctype html>
     <p id="status" class="meta">Connected to OpenAgents Control Plane (MCP 2026-07-28)</p>
   </div>
   <script>
-    window.parent.postMessage({ jsonrpc: "2.0", id: "init-1", method: "ui/initialize", params: { protocolVersion: "2026-07-28", appInfo: { name: "openagents-status", version: "2.0.0" } } }, "*");
+    window.parent.postMessage(JSON.stringify({ jsonrpc: "2.0", id: "init-1", method: "ui/initialize", params: { protocolVersion: "2026-07-28", appInfo: { name: "openagents-status", version: "2.0.0" } } }), "*");
     window.addEventListener("message", (event) => {
-      const msg = event.data;
+      let msg = event.data;
+      if (typeof msg === "string") {
+        try { msg = JSON.parse(msg); } catch { return; }
+      }
       if (!msg || typeof msg !== "object") return;
       if (msg.id === "init-1" && msg.result) {
-        window.parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} }, "*");
-        window.parent.postMessage({ jsonrpc: "2.0", method: "ui/size-changed", params: { height: document.body.scrollHeight + 16 } }, "*");
+        window.parent.postMessage(JSON.stringify({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} }), "*");
+        window.parent.postMessage(JSON.stringify({ jsonrpc: "2.0", method: "ui/size-changed", params: { height: document.body.scrollHeight + 16 } }), "*");
       }
       if (msg.method === "ui/notifications/tool-result" && msg.params) {
         const el = document.getElementById("status");
         if (el) el.textContent = JSON.stringify(msg.params, null, 2);
-        window.parent.postMessage({ jsonrpc: "2.0", method: "ui/size-changed", params: { height: Math.min(480, document.body.scrollHeight + 16) } }, "*");
+        window.parent.postMessage(JSON.stringify({ jsonrpc: "2.0", method: "ui/size-changed", params: { height: Math.min(480, document.body.scrollHeight + 16) } }), "*");
       }
     });
   </script>

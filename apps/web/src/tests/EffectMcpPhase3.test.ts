@@ -220,12 +220,22 @@ describe("Phase 3: MCP 2026-07-28 Full Extensions (Elicitation, Apps, Events, M2
     assert.include(prepared, 'http-equiv="Content-Security-Policy"')
     assert.include(prepared, "https://api.openagents.com")
 
-    const bridgeMsg = parseMcpAppBridgeMessage({
-      jsonrpc: "2.0",
-      id: "init-1",
-      method: "ui/initialize",
-      params: { protocolVersion: "2026-07-28" }
-    })
+    assert.isNull(
+      parseMcpAppBridgeMessage({
+        jsonrpc: "2.0",
+        id: "init-1",
+        method: "ui/initialize",
+        params: { protocolVersion: "2026-07-28" }
+      })
+    )
+    const bridgeMsg = parseMcpAppBridgeMessage(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: "init-1",
+        method: "ui/initialize",
+        params: { protocolVersion: "2026-07-28" }
+      })
+    )
     assert.isNotNull(bridgeMsg)
     const initResp = buildMcpAppInitializeResponse("init-1", { theme: "dark" })
     assert.strictEqual(initResp.result.protocolVersion, "2026-07-28")

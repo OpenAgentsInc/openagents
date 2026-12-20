@@ -1,10 +1,11 @@
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
+import { tokenizeCodeBlock } from "@openagentsinc/shared/syntax.ts"
 import { parseDelimitedText } from "@openagentsinc/shared/workspace.ts"
 import { Alert } from "./Alert.ts"
 import { CopyButton } from "./Button.ts"
-import { middleTruncateFilePath, renderHighlightedCodeLine } from "./DiffView.ts"
+import { middleTruncateFilePath, renderSyntaxTokens } from "./DiffView.ts"
 import { Icon } from "./Icon.ts"
 import { MarkdownView } from "./Markdown.ts"
 
@@ -456,32 +457,39 @@ export const FileEditor = Html.component({
                       )
                     ),
                     h.div.class("oa-file-code-body").children(
-                      ...codeLines.map((line, idx) => {
-                        const isMatch =
-                          findLower.length > 0 && line.toLowerCase().includes(findLower)
-                        return h.div
-                          .key(`fl-${idx}`)
-                          .class("oa-file-code-line")
-                          .attrs({ "data-match": isMatch ? "true" : undefined })
-                          .children(
-                            h.button
-                              .class("oa-file-code-ln")
-                              .attrs({
-                                type: "button",
-                                title: `Mention @${props.path}:L${idx + 1} in composer`,
-                                "aria-label": `Mention line ${idx + 1}`
-                              })
-                              .on("click", () =>
-                                FileEditorMessage.ClickedMentionLine({ line: idx + 1 })
+                      ...(() => {
+                        const highlightCap = 8_000
+                        const blockTokens = tokenizeCodeBlock(
+                          codeLines.slice(0, highlightCap).join("\n"),
+                          langHint
+                        )
+                        return codeLines.map((line, idx) => {
+                          const isMatch =
+                            findLower.length > 0 && line.toLowerCase().includes(findLower)
+                          return h.div
+                            .key(`fl-${idx}`)
+                            .class("oa-file-code-line")
+                            .attrs({ "data-match": isMatch ? "true" : undefined })
+                            .children(
+                              h.button
+                                .class("oa-file-code-ln")
+                                .attrs({
+                                  type: "button",
+                                  title: `Mention @${props.path}:L${idx + 1} in composer`,
+                                  "aria-label": `Mention line ${idx + 1}`
+                                })
+                                .on("click", () =>
+                                  FileEditorMessage.ClickedMentionLine({ line: idx + 1 })
+                                )
+                                .children(String(idx + 1)),
+                              h.span.class("oa-file-code-text").children(
+                                ...(idx < blockTokens.length
+                                  ? renderSyntaxTokens(h, blockTokens[idx]!)
+                                  : [line])
                               )
-                              .children(String(idx + 1)),
-                            h.span.class("oa-file-code-text").children(
-                              ...(idx < 1500
-                                ? renderHighlightedCodeLine(h, line, langHint)
-                                : [line])
                             )
-                          )
-                      })
+                        })
+                      })()
                     )
                   )
               })()

@@ -1709,35 +1709,6 @@
     line-height: 17px;
   }
 
-  .oa-chat-info-diff-code {
-    display: flex;
-    flex-direction: column;
-    padding: 6px 0;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    line-height: 18px;
-  }
-
-  .oa-chat-info-diff-line {
-    padding: 0 10px;
-    white-space: pre;
-    color: var(--oa-ink-body);
-  }
-
-  .oa-chat-info-diff-line[data-line-kind="add"] {
-    color: var(--oa-sem-ok);
-    background: rgba(74, 222, 128, 0.08);
-  }
-
-  .oa-chat-info-diff-line[data-line-kind="del"] {
-    color: var(--oa-sem-alert);
-    background: rgba(240, 100, 88, 0.08);
-  }
-
-  .oa-chat-info-diff-line[data-line-kind="hunk"] {
-    color: var(--oa-sem-info);
-  }
-
   .oa-chat-info-file-code {
     margin: 0;
     padding: 10px;

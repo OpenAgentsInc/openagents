@@ -4,6 +4,8 @@ import type { ParsedDiffLine } from "../diffLines.ts"
 export const DEFAULT_VIRTUAL_DIFF_ROW_HEIGHT_PX = 20
 export const DEFAULT_VIRTUAL_DIFF_OVERSCAN_ROWS = 24
 export const VIRTUAL_DIFF_ACTIVATION_THRESHOLD = 600
+export const DIFF_PANEL_TOTAL_ROWS_VIRTUAL_THRESHOLD = 1_200
+export const DIFF_PANEL_MULTI_FILE_ROW_THRESHOLD = 200
 export const LOCAL_PR_STATUS_REFRESH_INTERVAL_MS = 30_000
 
 export interface VirtualizedDiffWindow<T = ParsedDiffLine> {

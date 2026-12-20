@@ -1,5 +1,6 @@
 import type { Html } from "effect/ui/html"
 import { Button } from "../Button.ts"
+import { DiffView } from "../DiffView.ts"
 import { Icon, type IconName } from "../Icon.ts"
 import { LoadingIndicator } from "../Indicator.ts"
 import { RingGlyph, type RingGlyphOptions } from "../RingGlyph.ts"
@@ -171,21 +172,12 @@ const ringForWorkItem = (item: ChatInfoWorkItem<unknown>): RingGlyphOptions => {
   }
 }
 
-const classifyDiffLine = (line: string): "add" | "del" | "hunk" | "ctx" => {
-  if (line.startsWith("@@")) return "hunk"
-  if (line.startsWith("+") && !line.startsWith("+++")) return "add"
-  if (line.startsWith("-") && !line.startsWith("---")) return "del"
-  return "ctx"
-}
-
 const renderInlinePreview = <Msg>(
   h: Html.H<Msg>,
   preview: ChatInfoInlinePreview<Msg>
 ) => {
-  const diffLines =
-    preview.mode === "diff" && typeof preview.patch === "string" && preview.patch.length > 0
-      ? preview.patch.split("\n")
-      : null
+  const hasDiffPatch =
+    preview.mode === "diff" && typeof preview.patch === "string" && preview.patch.trim().length > 0
   const hasStats =
     typeof preview.additions === "number" || typeof preview.deletions === "number"
 
@@ -260,19 +252,16 @@ const renderInlinePreview = <Msg>(
                     RingGlyph(h, { state: "semantic", tone: "alert", size: 10, decorative: true }),
                     h.span(preview.error)
                   )
-              : diffLines !== null
-                ? h.div
-                    .class("oa-chat-info-diff-code")
-                    .attrs({ "data-testid": "chat-info-diff-lines" })
-                    .children(
-                      ...diffLines.map((line, idx) =>
-                        h.div
-                          .key(`dl-${idx}`)
-                          .class("oa-chat-info-diff-line")
-                          .attrs({ "data-line-kind": classifyDiffLine(line) })
-                          .children(line.length > 0 ? line : " ")
-                      )
-                    )
+              : hasDiffPatch
+                ? DiffView(h, {
+                    path: preview.path,
+                    additions: preview.additions ?? 0,
+                    deletions: preview.deletions ?? 0,
+                    patch: preview.patch!,
+                    showHeader: false,
+                    keyPrefix: `chat-info-diff-${preview.path}`,
+                    testId: "chat-info-diff-lines"
+                  })
                 : typeof preview.content === "string" && preview.content.length > 0
                   ? h.pre
                       .class("oa-chat-info-file-code")

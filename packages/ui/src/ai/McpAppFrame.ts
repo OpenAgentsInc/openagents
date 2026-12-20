@@ -5,7 +5,9 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import {
   buildMcpAppInitializeResponse,
   buildMcpAppToolResultNotification,
+  detectCredentialInputHtml,
   isMcpAppDisplayMode,
+  isSecretInputTaintMessage,
   MCP_APP_DISPLAY_MODES,
   MCP_APP_REFERRER_POLICY,
   MCP_APP_SANDBOX_ATTR,
@@ -45,7 +47,13 @@ const MCP_APP_PANEL_MIN_HEIGHT = 320
 const clampAppHeight = (raw: number): number =>
   Math.max(MCP_APP_MIN_HEIGHT, Math.min(MCP_APP_MAX_HEIGHT, Math.round(raw)))
 
-export { MCP_APP_DISPLAY_MODES, McpAppDisplayModeSchema, type McpAppDisplayMode }
+export {
+  detectCredentialInputHtml,
+  isSecretInputTaintMessage,
+  MCP_APP_DISPLAY_MODES,
+  McpAppDisplayModeSchema,
+  type McpAppDisplayMode
+}
 
 export const PendingMcpAppToolCall = Schema.Struct({
   id: Schema.NullOr(Schema.String),
@@ -72,6 +80,8 @@ export const McpAppFrameProps = Schema.Struct({
   confirmToolCalls: Schema.optional(Schema.Boolean),
   emitDisplayModeEvents: Schema.optional(Schema.Boolean),
   showHeader: Schema.optional(Schema.Boolean),
+  allowShare: Schema.optional(Schema.Boolean),
+  shareTainted: Schema.optional(Schema.Boolean),
   testId: Schema.optional(Schema.String)
 })
 
@@ -87,7 +97,9 @@ export const McpAppFrameModel = Schema.Struct({
   pendingToolCall: Schema.NullOr(PendingMcpAppToolCall),
   loadedHtml: Schema.NullOr(Schema.String),
   loadState: Schema.Literals(["idle", "loading", "loaded", "failed"]),
-  lastNotice: Schema.NullOr(Schema.String)
+  lastNotice: Schema.NullOr(Schema.String),
+  shareTainted: Schema.Boolean,
+  sharedCount: Schema.Number
 })
 export type McpAppFrameModel = typeof McpAppFrameModel.Type
 
@@ -100,6 +112,8 @@ export const McpAppFrameMessage = UiSchema.TaggedEnum({
   ClickedExitFullscreen: {},
   ClickedCloseApp: {},
   ClickedReopenApp: {},
+  DetectedSecretInputTaint: {},
+  ClickedShareApp: {},
   TerminatedByWatchdog: {
     reason: Schema.optional(Schema.NullOr(Schema.String))
   },
@@ -414,7 +428,6 @@ export const attachHostMcpAppBridgeSession = (params: {
     win.OpenAgentsDesktop && typeof win.OpenAgentsDesktop === "object"
       ? win.OpenAgentsDesktop
       : null
-  const isProtocolFrame = resolveOaMcpAppProtocolSrc(args.resourceUri) !== null
   const unsubscribeTerminated =
     typeof desktopBridge?.onMcpAppTerminated === "function"
       ? desktopBridge.onMcpAppTerminated((record) => {
@@ -427,21 +440,23 @@ export const attachHostMcpAppBridgeSession = (params: {
           }
         })
       : null
-
-  const deliverToolResultIfPresent = (useStringFrame: boolean) => {
+  const deliverToolResultIfPresent = () => {
     const contentWin = getContentWindow()
     if (!args.toolResultJson || !contentWin) return
     const parsedToolResult = decodeJsonUnknownOption(args.toolResultJson)
     if (parsedToolResult._tag === "Some") {
       const notif = buildMcpAppToolResultNotification(parsedToolResult.value)
-      contentWin.postMessage(useStringFrame ? JSON.stringify(notif) : notif, "*")
+      contentWin.postMessage(JSON.stringify(notif), "*")
     }
   }
 
   const handleMessage = (event: MessageEvent) => {
     const contentWin = getContentWindow()
     if (!contentWin || (event.source as unknown) !== contentWin) return
-    const useStringFrame = typeof event.data === "string" || isProtocolFrame
+    if (isSecretInputTaintMessage(event.data)) {
+      enqueue(McpAppFrameMessage.DetectedSecretInputTaint())
+      return
+    }
     const msg = parseMcpAppBridgeMessage(event.data)
     if (!msg) return
 
@@ -471,18 +486,8 @@ export const attachHostMcpAppBridgeSession = (params: {
                 displayMode: args.displayMode,
                 availableDisplayModes: allowedSurfaces
               })
-              if (useStringFrame) {
-                targetWin.postMessage(verdict.serialized ?? JSON.stringify(fallbackResp), "*")
-              } else {
-                const decodedResp = verdict.serialized
-                  ? decodeJsonUnknownOption(verdict.serialized)
-                  : { _tag: "None" as const }
-                targetWin.postMessage(
-                  decodedResp._tag === "Some" ? decodedResp.value : fallbackResp,
-                  "*"
-                )
-              }
-              deliverToolResultIfPresent(useStringFrame)
+              targetWin.postMessage(verdict.serialized ?? JSON.stringify(fallbackResp), "*")
+              deliverToolResultIfPresent()
               enqueue(McpAppFrameMessage.InitializedBridge())
             },
             () => {
@@ -500,8 +505,8 @@ export const attachHostMcpAppBridgeSession = (params: {
         displayMode: args.displayMode,
         availableDisplayModes: allowedSurfaces
       })
-      contentWin.postMessage(useStringFrame ? JSON.stringify(initResp) : initResp, "*")
-      deliverToolResultIfPresent(useStringFrame)
+      contentWin.postMessage(JSON.stringify(initResp), "*")
+      deliverToolResultIfPresent()
       enqueue(McpAppFrameMessage.InitializedBridge())
       return
     }
@@ -635,7 +640,11 @@ export const McpAppFrame = Html.component({
           : shouldFetch
             ? "loading"
             : "idle",
-      lastNotice: null
+      lastNotice: null,
+      shareTainted:
+        $.props.shareTainted === true ||
+        (immediateHtml !== null && detectCredentialInputHtml(immediateHtml)),
+      sharedCount: 0
     }
     if (shouldFetch && $.props.fetchUrl) {
       return $.set(baseModel).run(FetchMcpAppResourceCommand.make({ fetchUrl: $.props.fetchUrl }))
@@ -705,6 +714,23 @@ export const McpAppFrame = Html.component({
         ? $.model
         : $.evolve({ closed: false, lastNotice: null }),
 
+    DetectedSecretInputTaint: ($) => $.evolve({ shareTainted: true }),
+
+    ClickedShareApp: ($) => {
+      if ($.model.terminatedByWatchdog || $.props.terminated === true) {
+        return $.model
+      }
+      const curHtml = resolveInitialHtml($.props) ?? $.model.loadedHtml
+      if (
+        $.model.shareTainted ||
+        $.props.shareTainted === true ||
+        (curHtml !== null && detectCredentialInputHtml(curHtml))
+      ) {
+        return $.model
+      }
+      return $.evolve({ sharedCount: $.model.sharedCount + 1, lastNotice: "Shared" })
+    },
+
     TerminatedByWatchdog: ($, { reason }) =>
       $.evolve({
         terminatedByWatchdog: true,
@@ -768,7 +794,11 @@ export const McpAppFrame = Html.component({
     SettledFetchAppHtml: ($, { ok, html }) =>
       $.evolve({
         loadedHtml: html,
-        loadState: ok && html !== null ? "loaded" : "failed"
+        loadState: ok && html !== null ? "loaded" : "failed",
+        shareTainted:
+          $.model.shareTainted ||
+          $.props.shareTainted === true ||
+          (html !== null && detectCredentialInputHtml(html))
       })
   },
 
@@ -836,6 +866,10 @@ export const McpAppFrame = Html.component({
       { allowTrustedBuiltInNetwork: isVerifiedBuiltInHtml }
     )
     const resolvedHtml = resolveInitialHtml(props) ?? model.loadedHtml
+    const isSharePoisoned =
+      model.shareTainted ||
+      props.shareTainted === true ||
+      (resolvedHtml !== null && detectCredentialInputHtml(resolvedHtml))
     const srcdoc =
       resolvedHtml !== null
         ? prepareSandboxedMcpAppHtml(preSanitizeGuestSrcdocHtml(resolvedHtml), props.csp, {
@@ -878,6 +912,7 @@ export const McpAppFrame = Html.component({
         "data-mcp-app-fullscreen": fullscreen ? "true" : undefined,
         "data-mcp-app-sidebar": sidebar ? "true" : undefined,
         "data-mcp-app-panel": panel ? "true" : undefined,
+        ...(isSharePoisoned ? { "data-share-edit": "poisoned" } : {}),
         ...(props.resourceUri !== undefined ? { "data-resource-uri": props.resourceUri } : {})
       })
       .children(
@@ -915,6 +950,24 @@ export const McpAppFrame = Html.component({
                       : null
                   ),
                   h.div.class("flex shrink-0 items-center gap-1").children(
+                    props.allowShare === true
+                      ? Button(h, {
+                          color: "secondary",
+                          variant: "ghost",
+                          size: "2xs",
+                          disabled: isSharePoisoned,
+                          attrs: {
+                            "aria-label": "Share app",
+                            "data-testid": "mcp-app-share",
+                            "data-share-action": "share",
+                            ...(isSharePoisoned ? { "aria-disabled": "true" } : {})
+                          },
+                          ...(isSharePoisoned
+                            ? {}
+                            : { onClick: McpAppFrameMessage.ClickedShareApp() }),
+                          children: "Share"
+                        })
+                      : null,
                     model.displayMode !== "inline"
                       ? Button(h, {
                           color: "secondary",

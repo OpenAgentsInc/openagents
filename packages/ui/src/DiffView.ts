@@ -2,7 +2,11 @@ import { Mount, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import {
+  INITIAL_SYNTAX_LEXER_STATE,
+  tokenizeCodeBlock,
   tokenizeCodeLine,
+  tokenizeCodeLineStateful,
+  type SyntaxLexerState,
   type SyntaxToken,
   type SyntaxTokenKind
 } from "@openagentsinc/shared/syntax.ts"
@@ -19,21 +23,43 @@ import {
 import { CopyButton } from "./Button.ts"
 import {
   buildSplitDiffRows,
+  buildSplitDiffRowsFromLines,
+  computeMyersWordDiff,
+  computeWordLevelDiff,
   middleTruncateFilePath,
   parseUnifiedDiffLines,
+  tokenizeForWordDiff,
+  WORD_DIFF_MAX_EDIT_RATIO,
   type ParsedDiffLine,
-  type SplitDiffRow
+  type SplitDiffRow,
+  type WordDiffSegment,
+  type WordDiffSpan,
+  type WordLevelDiffResult
 } from "./diffLines.ts"
 import { Icon } from "./Icon.ts"
 import { MoreMenu } from "./Menu.ts"
-import { computeVirtualizedDiffWindow } from "./workbench/virtualizedDiff.ts"
+import type { UiSlot } from "./types.ts"
+import {
+  computeVirtualizedDiffWindow,
+  DEFAULT_VIRTUAL_DIFF_ROW_HEIGHT_PX,
+  DIFF_PANEL_MULTI_FILE_ROW_THRESHOLD,
+  DIFF_PANEL_TOTAL_ROWS_VIRTUAL_THRESHOLD,
+  VIRTUAL_DIFF_ACTIVATION_THRESHOLD
+} from "./workbench/virtualizedDiff.ts"
 
 export {
   buildSplitDiffRows,
+  computeMyersWordDiff,
+  computeWordLevelDiff,
   middleTruncateFilePath,
   parseUnifiedDiffLines,
+  tokenizeForWordDiff,
+  WORD_DIFF_MAX_EDIT_RATIO,
   type ParsedDiffLine,
-  type SplitDiffRow
+  type SplitDiffRow,
+  type WordDiffSegment,
+  type WordDiffSpan,
+  type WordLevelDiffResult
 }
 
 const renderMiddleTruncatedPath = <Msg>(
@@ -58,9 +84,31 @@ const renderMiddleTruncatedPath = <Msg>(
     )
 }
 
-// ---- Canonical Darklit Syntax Highlighter (from @openagentsinc/shared/syntax) ----
+export {
+  tokenizeCodeBlock,
+  tokenizeCodeLine,
+  tokenizeCodeLineStateful,
+  type SyntaxLexerState,
+  type SyntaxToken,
+  type SyntaxTokenKind
+}
 
-export { tokenizeCodeLine, type SyntaxToken, type SyntaxTokenKind }
+export const renderSyntaxTokens = <Msg>(
+  h: Html.H<Msg>,
+  tokens: ReadonlyArray<SyntaxToken>,
+  keyPrefix = "t"
+) => {
+  if (tokens.length === 0) return [""]
+  return tokens.map((tok, idx) =>
+    tok.kind === "plain"
+      ? tok.text
+      : h.span
+          .key(`${keyPrefix}-${idx}`)
+          .class(`oa-syn-${tok.kind}`)
+          .attrs({ "data-token": tok.kind })
+          .children(tok.text)
+  )
+}
 
 export const renderHighlightedCodeLine = <Msg>(
   h: Html.H<Msg>,
@@ -68,35 +116,263 @@ export const renderHighlightedCodeLine = <Msg>(
   languageHint?: string
 ) => {
   if (code.length === 0) return [""]
-  const tokens = tokenizeCodeLine(code, languageHint)
-  return tokens.map((tok, idx) =>
-    tok.kind === "plain"
-      ? tok.text
-      : h.span
-          .key(`t-${idx}`)
-          .class(`oa-syn-${tok.kind}`)
-          .attrs({ "data-token": tok.kind })
-          .children(tok.text)
-  )
+  return renderSyntaxTokens(h, tokenizeCodeLine(code, languageHint))
+}
+
+const sliceSyntaxTokensRange = (
+  tokens: ReadonlyArray<SyntaxToken>,
+  rangeStart: number,
+  rangeEnd: number
+): ReadonlyArray<SyntaxToken> => {
+  if (rangeEnd <= rangeStart) return []
+  const out: Array<SyntaxToken> = []
+  let pos = 0
+  for (const tok of tokens) {
+    const tokEnd = pos + tok.text.length
+    if (tokEnd > rangeStart && pos < rangeEnd) {
+      const s = Math.max(0, rangeStart - pos)
+      const e = Math.min(tok.text.length, rangeEnd - pos)
+      if (e > s) {
+        out.push({ kind: tok.kind, text: tok.text.slice(s, e) })
+      }
+    }
+    pos = tokEnd
+    if (pos >= rangeEnd) break
+  }
+  return out
+}
+
+const renderSyntaxTokensWithWordSpans = <Msg>(
+  h: Html.H<Msg>,
+  tokens: ReadonlyArray<SyntaxToken>,
+  spans: ReadonlyArray<WordDiffSpan> | undefined,
+  kind: "add" | "del"
+) => {
+  if (!spans || spans.length === 0) {
+    return renderSyntaxTokens(h, tokens)
+  }
+  const totalLen = tokens.reduce((acc, t) => acc + t.text.length, 0)
+  if (totalLen === 0) return [""]
+  const nodes: Array<UiSlot<Msg>> = []
+  let cursor = 0
+  let segIdx = 0
+  for (const span of spans) {
+    const start = Math.max(cursor, Math.min(totalLen, span.start))
+    const end = Math.max(start, Math.min(totalLen, span.end))
+    if (start > cursor) {
+      const plainSlice = sliceSyntaxTokensRange(tokens, cursor, start)
+      nodes.push(...renderSyntaxTokens(h, plainSlice, `u${segIdx}`))
+      segIdx += 1
+    }
+    if (end > start) {
+      const changedSlice = sliceSyntaxTokensRange(tokens, start, end)
+      nodes.push(
+        h.span
+          .key(`wd-${segIdx}`)
+          .class(kind === "add" ? "oa-diff-word-add" : "oa-diff-word-del")
+          .attrs({ "data-word-diff": kind })
+          .children(...renderSyntaxTokens(h, changedSlice, `w${segIdx}`))
+      )
+      segIdx += 1
+    }
+    cursor = end
+  }
+  if (cursor < totalLen) {
+    const tailSlice = sliceSyntaxTokensRange(tokens, cursor, totalLen)
+    nodes.push(...renderSyntaxTokens(h, tailSlice, `u${segIdx}`))
+  }
+  return nodes
+}
+
+const precomputeDiffSyntaxTokens = (
+  lines: ReadonlyArray<ParsedDiffLine>,
+  filePath?: string
+): ReadonlyMap<ParsedDiffLine, ReadonlyArray<SyntaxToken>> => {
+  const tokenMap = new Map<ParsedDiffLine, ReadonlyArray<SyntaxToken>>()
+  let oldState: SyntaxLexerState = INITIAL_SYNTAX_LEXER_STATE
+  let newState: SyntaxLexerState = INITIAL_SYNTAX_LEXER_STATE
+
+  for (const line of lines) {
+    if (line.kind === "hunk" || line.kind === "meta" || line.text.length === 0) {
+      oldState = INITIAL_SYNTAX_LEXER_STATE
+      newState = INITIAL_SYNTAX_LEXER_STATE
+      continue
+    }
+    const first = line.text[0]!
+    const body =
+      first === "+" || first === "-" || first === " " ? line.text.slice(1) : line.text
+    if (line.kind === "del") {
+      const res = tokenizeCodeLineStateful(body, filePath, oldState)
+      oldState = res.nextState
+      tokenMap.set(line, res.tokens)
+    } else if (line.kind === "add") {
+      const res = tokenizeCodeLineStateful(body, filePath, newState)
+      newState = res.nextState
+      tokenMap.set(line, res.tokens)
+    } else {
+      const resNew = tokenizeCodeLineStateful(body, filePath, newState)
+      oldState =
+        oldState.mode === newState.mode
+          ? resNew.nextState
+          : tokenizeCodeLineStateful(body, filePath, oldState).nextState
+      newState = resNew.nextState
+      tokenMap.set(line, resNew.tokens)
+    }
+  }
+  return tokenMap
 }
 
 const renderHighlightedDiffLine = <Msg>(
   h: Html.H<Msg>,
   line: ParsedDiffLine,
-  filePath?: string
+  filePath?: string,
+  precomputed?: ReadonlyMap<ParsedDiffLine, ReadonlyArray<SyntaxToken>>
 ) => {
   if (line.kind === "hunk" || line.kind === "meta" || line.text.length === 0) {
     return [line.text]
   }
   const first = line.text[0]!
-  if (first === "+" || first === "-" || first === " ") {
+  const hasPrefix = first === "+" || first === "-" || first === " "
+  const body = hasPrefix ? line.text.slice(1) : line.text
+  const tokens = precomputed?.get(line) ?? tokenizeCodeLine(body, filePath)
+  const wordSpans =
+    line.kind === "add"
+      ? line.addedSpans
+      : line.kind === "del"
+        ? line.removedSpans
+        : undefined
+  const renderedBody =
+    line.kind === "add" || line.kind === "del"
+      ? renderSyntaxTokensWithWordSpans(h, tokens, wordSpans, line.kind)
+      : renderSyntaxTokens(h, tokens)
+
+  if (hasPrefix) {
     return [
       h.span.key("pfx").class("oa-diff-prefix").children(first),
-      ...renderHighlightedCodeLine(h, line.text.slice(1), filePath)
+      ...renderedBody
     ]
   }
-  return renderHighlightedCodeLine(h, line.text, filePath)
+  return renderedBody
 }
+
+const AttachDiffScrollViewport = Mount.makeStream(
+  "diff-view/ScrollViewport",
+  {},
+  (node: HTMLElement) =>
+    Stream.callback<{ readonly scrollTopPx: number; readonly viewportHeightPx: number }>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const emitViewport = () => {
+            Queue.offerUnsafe(queue, {
+              scrollTopPx: Math.max(0, Math.round(node.scrollTop || 0)),
+              viewportHeightPx: Math.max(160, Math.round(node.clientHeight || 480))
+            })
+          }
+          node.addEventListener("scroll", emitViewport, { passive: true })
+          return () => node.removeEventListener("scroll", emitViewport)
+        }),
+        (cleanup) => Effect.sync(cleanup)
+      )
+    )
+)
+
+const VirtualDiffBodyProps = Schema.Struct({
+  path: Schema.String,
+  patch: Schema.String,
+  scrollTopPx: Schema.optional(Schema.Number),
+  viewportHeightPx: Schema.optional(Schema.Number)
+})
+
+const VirtualDiffBodyModel = Schema.Struct({
+  scrollTopPx: Schema.NullOr(Schema.Number),
+  viewportHeightPx: Schema.NullOr(Schema.Number)
+})
+
+const VirtualDiffBodyMsg = UiSchema.TaggedEnum({
+  ScrolledViewport: { scrollTopPx: Schema.Number, viewportHeightPx: Schema.Number }
+})
+
+const VirtualizedDiffViewBody = Html.component({
+  name: "VirtualizedDiffViewBody",
+  props: VirtualDiffBodyProps,
+  model: VirtualDiffBodyModel,
+  message: VirtualDiffBodyMsg,
+  restore: false
+}).make({
+  init: () => ({ scrollTopPx: null, viewportHeightPx: null }),
+  update: {
+    ScrolledViewport: ($, { scrollTopPx, viewportHeightPx }) =>
+      $.evolve({ scrollTopPx, viewportHeightPx })
+  },
+  view: (h, model) => {
+    const props = h.props
+    const lines = parseUnifiedDiffLines(props.patch)
+    const tokenMap = precomputeDiffSyntaxTokens(lines, props.path)
+    const windowed = computeVirtualizedDiffWindow({
+      rows: lines,
+      scrollTopPx: model.scrollTopPx ?? props.scrollTopPx ?? 0,
+      viewportHeightPx: model.viewportHeightPx ?? props.viewportHeightPx ?? 800
+    })
+
+    return h.div
+      .class("oa-diff-body")
+      .attrs({ "data-testid": "diff-scroll-viewport", "data-words": "skip" })
+      .onMount(
+        AttachDiffScrollViewport().pipe(
+          Mount.map((v) => VirtualDiffBodyMsg.ScrolledViewport(v))
+        )
+      )
+      .children(
+        ...(windowed.virtualized
+          ? [
+              h.div
+                .key("virt-banner")
+                .class("px-2.5 py-1 text-xs text-secondary")
+                .attrs({ "data-testid": "diff-virtualized-banner" })
+                .children(
+                  `Lines ${windowed.startIndex + 1}–${windowed.endIndex} of ${windowed.totalRows}`
+                )
+            ]
+          : []),
+        windowed.topSpacerPx > 0
+          ? h.div
+              .key("virt-top-spacer")
+              .class("oa-diff-virtual-spacer")
+              .attrs({
+                "aria-hidden": "true",
+                "data-testid": "diff-virtual-top-spacer",
+                "data-spacer-px": String(windowed.topSpacerPx)
+              })
+              .style({ height: `${windowed.topSpacerPx}px` })
+          : null,
+        ...windowed.visibleRows.map((line, relIdx) => {
+          const absIdx = windowed.startIndex + relIdx
+          return h.div
+            .key(`${absIdx}-${line.kind}`)
+            .class("oa-diff-line")
+            .attrs({ "data-kind": line.kind, "data-row-index": String(absIdx) })
+            .children(
+              h.span.class("oa-diff-ln").children(line.oldNum !== null ? String(line.oldNum) : ""),
+              h.span.class("oa-diff-ln").children(line.newNum !== null ? String(line.newNum) : ""),
+              h.span
+                .class("oa-diff-code")
+                .children(...renderHighlightedDiffLine(h, line, props.path, tokenMap))
+            )
+        }),
+        windowed.bottomSpacerPx > 0
+          ? h.div
+              .key("virt-bottom-spacer")
+              .class("oa-diff-virtual-spacer")
+              .attrs({
+                "aria-hidden": "true",
+                "data-testid": "diff-virtual-bottom-spacer",
+                "data-spacer-px": String(windowed.bottomSpacerPx)
+              })
+              .style({ height: `${windowed.bottomSpacerPx}px` })
+          : null
+      )
+  }
+})
 
 /**
  * A file's change as tabular `+N −N` text, each behind a 2px semantic bar.
@@ -123,6 +399,7 @@ export interface DiffViewOptions {
   readonly additions: number
   readonly deletions: number
   readonly patch: string
+  readonly showHeader?: boolean | undefined
   readonly scrollTopPx?: number | undefined
   readonly viewportHeightPx?: number | undefined
   readonly keyPrefix?: string | undefined
@@ -131,69 +408,77 @@ export interface DiffViewOptions {
 
 export const DiffView = <Msg>(h: Html.H<Msg>, options: DiffViewOptions) => {
   const lines = parseUnifiedDiffLines(options.patch)
-  const windowed = computeVirtualizedDiffWindow({
-    rows: lines,
-    scrollTopPx: options.scrollTopPx ?? 0,
-    viewportHeightPx: options.viewportHeightPx ?? 800
-  })
+  const isVirtualized = lines.length > VIRTUAL_DIFF_ACTIVATION_THRESHOLD
   const copyKey = options.keyPrefix ? `${options.keyPrefix}-copy` : `diff-copy-${options.path}`
+  const bodyKey = options.keyPrefix ? `${options.keyPrefix}-body` : `diff-body-${options.path}`
+  const showHeader = options.showHeader !== false
+
   return h.div
     .class("oa-diff")
     .attrs({ "data-testid": options.testId })
     .children(
-      h.div.class("oa-diff-header").children(
-        h.div.class("oa-diff-path").children(
-          Icon(h, { name: "file-text", size: 14, className: "shrink-0" }),
-          renderMiddleTruncatedPath(h, options.path)
-        ),
-        h.div.class("oa-diff-stats").children(
-          ...renderDiffCounts(h, options),
-          CopyButton(h, {
-            key: copyKey,
-            props: {
-              copyValue: options.patch,
-              size: "2xs",
-              variant: "ghost",
-              color: "secondary",
-              uniform: true,
-              ariaLabel: `Copy diff for ${options.path}`
-            }
-          })
-        )
-      ),
-      h.div.class("oa-diff-body").children(
-        ...(lines.length === 0
-          ? [
-              h.div
-                .key("empty-hunks")
-                .class("px-2.5 py-2 text-xs text-tertiary")
-                .children("No changes.")
-            ]
-          : [
-              ...(windowed.virtualized
-                ? [
+      showHeader
+        ? h.div.class("oa-diff-header").children(
+            h.div.class("oa-diff-path").children(
+              Icon(h, { name: "file-text", size: 14, className: "shrink-0" }),
+              renderMiddleTruncatedPath(h, options.path)
+            ),
+            h.div.class("oa-diff-stats").children(
+              ...renderDiffCounts(h, options),
+              CopyButton(h, {
+                key: copyKey,
+                props: {
+                  copyValue: options.patch,
+                  size: "2xs",
+                  variant: "ghost",
+                  color: "secondary",
+                  uniform: true,
+                  ariaLabel: `Copy diff for ${options.path}`
+                }
+              })
+            )
+          )
+        : null,
+      lines.length === 0
+        ? h.div.class("oa-diff-body").children(
+            h.div
+              .key("empty-hunks")
+              .class("px-2.5 py-2 text-xs text-tertiary")
+              .children("No changes.")
+          )
+        : isVirtualized
+          ? VirtualizedDiffViewBody(h, {
+              key: bodyKey,
+              props: {
+                path: options.path,
+                patch: options.patch,
+                ...(options.scrollTopPx !== undefined ? { scrollTopPx: options.scrollTopPx } : {}),
+                ...(options.viewportHeightPx !== undefined
+                  ? { viewportHeightPx: options.viewportHeightPx }
+                  : {})
+              }
+            })
+          : (() => {
+              const tokenMap = precomputeDiffSyntaxTokens(lines, options.path)
+              return h.div
+                .class("oa-diff-body")
+                .attrs({ "data-words": "skip" })
+                .children(
+                  ...lines.map((line, idx) =>
                     h.div
-                      .key("virt-banner")
-                      .class("px-2.5 py-1 text-xs text-secondary")
-                      .attrs({ "data-testid": "diff-virtualized-banner" })
+                      .key(`${idx}-${line.kind}`)
+                      .class("oa-diff-line")
+                      .attrs({ "data-kind": line.kind })
                       .children(
-                        `Lines ${windowed.startIndex + 1}–${windowed.endIndex} of ${windowed.totalRows}`
+                        h.span.class("oa-diff-ln").children(line.oldNum !== null ? String(line.oldNum) : ""),
+                        h.span.class("oa-diff-ln").children(line.newNum !== null ? String(line.newNum) : ""),
+                        h.span
+                          .class("oa-diff-code")
+                          .children(...renderHighlightedDiffLine(h, line, options.path, tokenMap))
                       )
-                  ]
-                : []),
-              ...windowed.visibleRows.map((line, idx) =>
-                h.div
-                  .key(`${windowed.startIndex + idx}-${line.kind}`)
-                  .class("oa-diff-line")
-                  .attrs({ "data-kind": line.kind })
-                  .children(
-                    h.span.class("oa-diff-ln").children(line.oldNum !== null ? String(line.oldNum) : ""),
-                    h.span.class("oa-diff-ln").children(line.newNum !== null ? String(line.newNum) : ""),
-                    h.span.class("oa-diff-code").children(...renderHighlightedDiffLine(h, line, options.path))
                   )
-              )
-            ])
-      )
+                )
+            })()
     )
 }
 
@@ -256,7 +541,9 @@ const DiffPanelModel = Schema.Struct({
   collapsedPaths: Schema.Array(Schema.String),
   draftComment: Schema.NullOr(DiffCommentDraftSchema),
   savedComments: Schema.Array(DiffReviewCommentChip),
-  nextCommentSeq: Schema.Number
+  nextCommentSeq: Schema.Number,
+  scrollTopByPath: Schema.Record(Schema.String, Schema.Number),
+  viewportHeightByPath: Schema.Record(Schema.String, Schema.Number)
 })
 
 const DiffPanelMessage = UiSchema.TaggedEnum({
@@ -274,6 +561,11 @@ const DiffPanelMessage = UiSchema.TaggedEnum({
   SteppedFind: { delta: Schema.Number },
   ToggledFileCollapse: { path: Schema.String },
   ToggledAllCollapse: { allPaths: Schema.Array(Schema.String) },
+  ScrolledFileDiff: {
+    path: Schema.String,
+    scrollTopPx: Schema.Number,
+    viewportHeightPx: Schema.Number
+  },
   ClickedDiffLine: {
     path: Schema.String,
     lineNum: Schema.Number,
@@ -363,7 +655,9 @@ export const DiffPanel = Html.component({
     collapsedPaths: [],
     draftComment: null,
     savedComments: [],
-    nextCommentSeq: 1
+    nextCommentSeq: 1,
+    scrollTopByPath: {},
+    viewportHeightByPath: {}
   }),
   update: {
     SelectedSource: ($, { source }) =>
@@ -392,11 +686,31 @@ export const DiffPanel = Html.component({
       const visibleFiles = $.model.hideTests
         ? $.props.files.filter((f) => !isTestFilePath(f.path))
         : $.props.files
-      const total = collectFindMatches(visibleFiles, $.model.findQuery).length
+      const found = collectFindMatches(visibleFiles, $.model.findQuery)
+      const total = found.length
       if (total === 0) return $.evolve({ activeMatchIdx: 0 })
       const next = ($.model.activeMatchIdx + delta + total) % total
-      return $.evolve({ activeMatchIdx: next })
+      const target = found[next]
+      const targetScroll = target
+        ? Math.max(0, target.lineIdx * DEFAULT_VIRTUAL_DIFF_ROW_HEIGHT_PX - 120)
+        : 0
+      return $.evolve({
+        activeMatchIdx: next,
+        ...(target
+          ? {
+              scrollTopByPath: {
+                ...$.model.scrollTopByPath,
+                [target.path]: targetScroll
+              }
+            }
+          : {})
+      })
     },
+    ScrolledFileDiff: ($, { path, scrollTopPx, viewportHeightPx }) =>
+      $.evolve({
+        scrollTopByPath: { ...$.model.scrollTopByPath, [path]: scrollTopPx },
+        viewportHeightByPath: { ...$.model.viewportHeightByPath, [path]: viewportHeightPx }
+      }),
     ToggledFileCollapse: ($, { path }) => {
       const exists = $.model.collapsedPaths.includes(path)
       return $.evolve({
@@ -828,247 +1142,404 @@ export const DiffPanel = Html.component({
                       : "No changes."
                 )
             : h.div.class("oa-diff-files").children(
-                ...visibleFiles.map((file, fileIdx) => {
-                  const collapsed = model.collapsedPaths.includes(file.path)
-                  const draft = model.draftComment
-                  const draftOnFile = draft !== null && draft.path === file.path
-                  const lines = parseUnifiedDiffLines(file.patch)
-                  const splitRows = model.layout === "split" ? buildSplitDiffRows(file.patch) : []
+                ...(() => {
+                  const parsedFiles = visibleFiles.map((file) => ({
+                    file,
+                    lines: parseUnifiedDiffLines(file.patch)
+                  }))
+                  const totalPanelRows = parsedFiles.reduce((s, f) => s + f.lines.length, 0)
+                  const panelThreshold =
+                    totalPanelRows > DIFF_PANEL_TOTAL_ROWS_VIRTUAL_THRESHOLD &&
+                    parsedFiles.length > 1
+                      ? DIFF_PANEL_MULTI_FILE_ROW_THRESHOLD
+                      : VIRTUAL_DIFF_ACTIVATION_THRESHOLD
 
-                  return h.div
-                    .key(`${fileIdx}-${file.path}`)
-                    .class("oa-diff")
-                    .attrs({ "data-testid": "diff-file-card", "data-file-path": file.path })
-                    .children(
-                      h.div.class("oa-diff-header").children(
-                        h.button
-                          .class("oa-diff-path oa-diff-path-btn")
-                          .attrs({
-                            type: "button",
-                            "aria-expanded": collapsed ? "false" : "true",
-                            title: file.path
-                          })
-                          .on("click", () =>
-                            DiffPanelMessage.ToggledFileCollapse({ path: file.path })
-                          )
-                          .children(
-                            Icon(h, {
-                              name: collapsed ? "chevron-right" : "chevron-down",
-                              size: 14,
-                              className: "shrink-0 text-tertiary"
-                            }),
-                            renderMiddleTruncatedPath(h, file.path)
-                          ),
-                        h.div.class("oa-diff-stats").children(
-                          ...renderDiffCounts(h, file),
+                  return parsedFiles.map(({ file, lines }, fileIdx) => {
+                    const collapsed = model.collapsedPaths.includes(file.path)
+                    const draft = model.draftComment
+                    const draftOnFile = draft !== null && draft.path === file.path
+                    const tokenMap = !collapsed
+                      ? precomputeDiffSyntaxTokens(lines, file.path)
+                      : undefined
+                    const splitRows =
+                      !collapsed && model.layout === "split"
+                        ? buildSplitDiffRowsFromLines(lines)
+                        : []
+                    const scrollTopPx = model.scrollTopByPath[file.path] ?? 0
+                    const viewportHeightPx = model.viewportHeightByPath[file.path] ?? 480
+                    const unifiedWindow = !collapsed && model.layout === "unified"
+                      ? computeVirtualizedDiffWindow({
+                          rows: lines,
+                          scrollTopPx,
+                          viewportHeightPx,
+                          thresholdRows: panelThreshold
+                        })
+                      : null
+                    const splitWindow = !collapsed && model.layout === "split"
+                      ? computeVirtualizedDiffWindow({
+                          rows: splitRows,
+                          scrollTopPx,
+                          viewportHeightPx,
+                          thresholdRows: panelThreshold
+                        })
+                      : null
+
+                    return h.div
+                      .key(`${fileIdx}-${file.path}`)
+                      .class("oa-diff")
+                      .attrs({ "data-testid": "diff-file-card", "data-file-path": file.path })
+                      .children(
+                        h.div.class("oa-diff-header").children(
                           h.button
-                            .class("oa-diff-ctrl-icon-btn")
+                            .class("oa-diff-path oa-diff-path-btn")
                             .attrs({
                               type: "button",
-                              "aria-label": `Open ${file.path}`,
-                              "data-testid": "diff-open-file-btn"
+                              "aria-expanded": collapsed ? "false" : "true",
+                              title: file.path
                             })
-                            .on("click", () => DiffPanelMessage.ClickedOpenFile({ path: file.path }))
-                            .children(Icon(h, { name: "file-code", size: 14 })),
-                          CopyButton(h, {
-                            key: `dp-copy-${fileIdx}-${file.path}`,
-                            props: {
-                              copyValue: file.patch,
-                              size: "2xs",
-                              variant: "ghost",
-                              color: "secondary",
-                              uniform: true,
-                              ariaLabel: `Copy diff for ${file.path}`
-                            }
-                          })
-                        )
-                      ),
-
-                      !collapsed
-                        ? model.layout === "unified"
-                          ? h.div.class("oa-diff-body").children(
-                              ...(lines.length === 0
-                                ? [
-                                    h.div
-                                      .key("empty-hunks")
-                                      .class("px-2.5 py-2 text-xs text-tertiary")
-                                      .children("No line changes.")
-                                  ]
-                                : lines.flatMap((line, idx) => {
-                                    const lineNum = line.newNum ?? line.oldNum
-                                    const side: "old" | "new" =
-                                      line.kind === "del" ? "old" : "new"
-                                    const selectable =
-                                      lineNum !== null &&
-                                      (line.kind === "add" || line.kind === "del" || line.kind === "ctx")
-                                    const isSelected =
-                                      draftOnFile &&
-                                      selectable &&
-                                      draft.side === side &&
-                                      lineNum >= draft.startLine &&
-                                      lineNum <= draft.endLine
-                                    const mKey = `${file.path}:${idx}`
-                                    const isMatch = matchKeySet.has(mKey)
-                                    const isActiveMatch = activeMatchKey === mKey
-                                    const showDraftHere =
-                                      draftOnFile &&
-                                      selectable &&
-                                      draft.side === side &&
-                                      lineNum === draft.endLine
-
-                                    return [
-                                      h.div
-                                        .key(`u-${idx}-${line.kind}`)
-                                        .class("oa-diff-line oa-diff-line-interactive")
-                                        .attrs({
-                                          "data-kind": line.kind,
-                                          "data-selected": isSelected ? "true" : undefined,
-                                          "data-match": isMatch ? "true" : undefined,
-                                          "data-active-match": isActiveMatch ? "true" : undefined,
-                                          "data-line-num": lineNum !== null ? String(lineNum) : undefined,
-                                          "data-testid": selectable ? "diff-line-selectable" : undefined
-                                        })
-                                        .on("click", (ev) =>
-                                          selectable
-                                            ? DiffPanelMessage.ClickedDiffLine({
-                                                path: file.path,
-                                                lineNum,
-                                                side,
-                                                shift: ev.shift,
-                                                snippet: line.text
-                                              })
-                                            : undefined
-                                        )
-                                        .children(
-                                          h.span.class("oa-diff-ln").children(line.oldNum !== null ? String(line.oldNum) : ""),
-                                          h.span.class("oa-diff-ln").children(line.newNum !== null ? String(line.newNum) : ""),
-                                          h.span.class("oa-diff-code").children(...renderHighlightedDiffLine(h, line, file.path))
-                                        ),
-                                      ...renderSavedCommentsAtLine(file.path, lineNum, side),
-                                      showDraftHere ? renderDraftEditor(file.path) : null
-                                    ]
-                                  }))
+                            .on("click", () =>
+                              DiffPanelMessage.ToggledFileCollapse({ path: file.path })
                             )
-                          : h.div
-                              .class("oa-diff-body oa-diff-split-body")
-                              .attrs({ "data-testid": "diff-split-view" })
-                              .children(
-                                ...(splitRows.length === 0
-                                  ? [
-                                      h.div
-                                        .key("empty-split-hunks")
-                                        .class("px-2.5 py-2 text-xs text-tertiary")
-                                        .children("No line changes.")
-                                    ]
-                                  : splitRows.flatMap((row, rIdx) => {
-                                      if (row.kind === "hunk" || row.kind === "meta") {
-                                        return [
-                                          h.div
-                                            .key(`sh-${rIdx}`)
-                                            .class("oa-diff-line oa-diff-split-full")
-                                            .attrs({ "data-kind": row.kind })
-                                            .children(
-                                              h.span.class("oa-diff-code").children(row.text ?? "")
-                                            )
-                                        ]
-                                      }
-                                      const left = row.left
-                                      const right = row.right
-                                      const leftNum = left?.oldNum ?? null
-                                      const rightNum = right?.newNum ?? null
-                                      const showDraftLeft =
-                                        draftOnFile &&
-                                        draft.side === "old" &&
-                                        leftNum !== null &&
-                                        leftNum === draft.endLine
-                                      const showDraftRight =
-                                        draftOnFile &&
-                                        draft.side === "new" &&
-                                        rightNum !== null &&
-                                        rightNum === draft.endLine
-                                      const needle = model.findOpen ? model.findQuery.trim().toLowerCase() : ""
-                                      const leftMatch =
-                                        needle.length > 0 && (left?.text.toLowerCase().includes(needle) ?? false)
-                                      const rightMatch =
-                                        needle.length > 0 && (right?.text.toLowerCase().includes(needle) ?? false)
+                            .children(
+                              Icon(h, {
+                                name: collapsed ? "chevron-right" : "chevron-down",
+                                size: 14,
+                                className: "shrink-0 text-tertiary"
+                              }),
+                              renderMiddleTruncatedPath(h, file.path)
+                            ),
+                          h.div.class("oa-diff-stats").children(
+                            ...renderDiffCounts(h, file),
+                            h.button
+                              .class("oa-diff-ctrl-icon-btn")
+                              .attrs({
+                                type: "button",
+                                "aria-label": `Open ${file.path}`,
+                                "data-testid": "diff-open-file-btn"
+                              })
+                              .on("click", () => DiffPanelMessage.ClickedOpenFile({ path: file.path }))
+                              .children(Icon(h, { name: "file-code", size: 14 })),
+                            CopyButton(h, {
+                              key: `dp-copy-${fileIdx}-${file.path}`,
+                              props: {
+                                copyValue: file.patch,
+                                size: "2xs",
+                                variant: "ghost",
+                                color: "secondary",
+                                uniform: true,
+                                ariaLabel: `Copy diff for ${file.path}`
+                              }
+                            })
+                          )
+                        ),
 
-                                      return [
+                        !collapsed
+                          ? model.layout === "unified" && unifiedWindow !== null
+                            ? h.div
+                                .class("oa-diff-body")
+                                .attrs({ "data-testid": "diff-file-body", "data-words": "skip" })
+                                .onMount(
+                                  AttachDiffScrollViewport().pipe(
+                                    Mount.map((v) =>
+                                      DiffPanelMessage.ScrolledFileDiff({
+                                        path: file.path,
+                                        scrollTopPx: v.scrollTopPx,
+                                        viewportHeightPx: v.viewportHeightPx
+                                      })
+                                    )
+                                  )
+                                )
+                                .children(
+                                  ...(lines.length === 0
+                                    ? [
                                         h.div
-                                          .key(`sr-${rIdx}`)
-                                          .class("oa-diff-split-row")
-                                          .children(
-                                            h.div
-                                              .class("oa-diff-split-cell")
-                                              .attrs({
-                                                "data-kind": left?.kind ?? "empty",
-                                                "data-match": leftMatch ? "true" : undefined,
-                                                "data-selected":
-                                                  draftOnFile &&
-                                                  draft.side === "old" &&
-                                                  leftNum !== null &&
-                                                  leftNum >= draft.startLine &&
-                                                  leftNum <= draft.endLine
-                                                    ? "true"
-                                                    : undefined
-                                              })
-                                              .on("click", (ev) =>
-                                                left && leftNum !== null
-                                                  ? DiffPanelMessage.ClickedDiffLine({
-                                                      path: file.path,
-                                                      lineNum: leftNum,
-                                                      side: "old",
-                                                      shift: ev.shift,
-                                                      snippet: left.text
-                                                    })
-                                                  : undefined
-                                              )
-                                              .children(
-                                                h.span.class("oa-diff-ln").children(leftNum !== null ? String(leftNum) : ""),
-                                                h.span.class("oa-diff-code").children(
-                                                  ...(left ? renderHighlightedDiffLine(h, left, file.path) : [""])
-                                                )
-                                              ),
-                                            h.div
-                                              .class("oa-diff-split-cell")
-                                              .attrs({
-                                                "data-kind": right?.kind ?? "empty",
-                                                "data-match": rightMatch ? "true" : undefined,
-                                                "data-selected":
-                                                  draftOnFile &&
-                                                  draft.side === "new" &&
-                                                  rightNum !== null &&
-                                                  rightNum >= draft.startLine &&
-                                                  rightNum <= draft.endLine
-                                                    ? "true"
-                                                    : undefined
-                                              })
-                                              .on("click", (ev) =>
-                                                right && rightNum !== null
-                                                  ? DiffPanelMessage.ClickedDiffLine({
-                                                      path: file.path,
-                                                      lineNum: rightNum,
-                                                      side: "new",
-                                                      shift: ev.shift,
-                                                      snippet: right.text
-                                                    })
-                                                  : undefined
-                                              )
-                                              .children(
-                                                h.span.class("oa-diff-ln").children(rightNum !== null ? String(rightNum) : ""),
-                                                h.span.class("oa-diff-code").children(
-                                                  ...(right ? renderHighlightedDiffLine(h, right, file.path) : [""])
-                                                )
-                                              )
-                                          ),
-                                        ...renderSavedCommentsAtLine(file.path, leftNum, "old"),
-                                        ...renderSavedCommentsAtLine(file.path, rightNum, "new"),
-                                        showDraftLeft || showDraftRight ? renderDraftEditor(file.path) : null
+                                          .key("empty-hunks")
+                                          .class("px-2.5 py-2 text-xs text-tertiary")
+                                          .children("No line changes.")
                                       ]
-                                    }))
-                              )
-                        : null
-                    )
-                })
+                                    : [
+                                        unifiedWindow.topSpacerPx > 0
+                                          ? h.div
+                                              .key("u-top-spacer")
+                                              .class("oa-diff-virtual-spacer")
+                                              .attrs({
+                                                "aria-hidden": "true",
+                                                "data-testid": "diff-virtual-top-spacer",
+                                                "data-spacer-px": String(unifiedWindow.topSpacerPx)
+                                              })
+                                              .style({ height: `${unifiedWindow.topSpacerPx}px` })
+                                          : null,
+                                        ...unifiedWindow.visibleRows.flatMap((line, relIdx) => {
+                                          const idx = unifiedWindow.startIndex + relIdx
+                                          const lineNum = line.newNum ?? line.oldNum
+                                          const side: "old" | "new" =
+                                            line.kind === "del" ? "old" : "new"
+                                          const selectable =
+                                            lineNum !== null &&
+                                            (line.kind === "add" ||
+                                              line.kind === "del" ||
+                                              line.kind === "ctx")
+                                          const isSelected =
+                                            draftOnFile &&
+                                            selectable &&
+                                            draft.side === side &&
+                                            lineNum >= draft.startLine &&
+                                            lineNum <= draft.endLine
+                                          const mKey = `${file.path}:${idx}`
+                                          const isMatch = matchKeySet.has(mKey)
+                                          const isActiveMatch = activeMatchKey === mKey
+                                          const showDraftHere =
+                                            draftOnFile &&
+                                            selectable &&
+                                            draft.side === side &&
+                                            lineNum === draft.endLine
+
+                                          return [
+                                            h.div
+                                              .key(`u-${idx}-${line.kind}`)
+                                              .class("oa-diff-line oa-diff-line-interactive")
+                                              .attrs({
+                                                "data-kind": line.kind,
+                                                "data-selected": isSelected ? "true" : undefined,
+                                                "data-match": isMatch ? "true" : undefined,
+                                                "data-active-match": isActiveMatch ? "true" : undefined,
+                                                "data-line-num":
+                                                  lineNum !== null ? String(lineNum) : undefined,
+                                                "data-testid": selectable
+                                                  ? "diff-line-selectable"
+                                                  : undefined
+                                              })
+                                              .on("click", (ev) =>
+                                                selectable
+                                                  ? DiffPanelMessage.ClickedDiffLine({
+                                                      path: file.path,
+                                                      lineNum,
+                                                      side,
+                                                      shift: ev.shift,
+                                                      snippet: line.text
+                                                    })
+                                                  : undefined
+                                              )
+                                              .children(
+                                                h.span
+                                                  .class("oa-diff-ln")
+                                                  .children(
+                                                    line.oldNum !== null ? String(line.oldNum) : ""
+                                                  ),
+                                                h.span
+                                                  .class("oa-diff-ln")
+                                                  .children(
+                                                    line.newNum !== null ? String(line.newNum) : ""
+                                                  ),
+                                                h.span
+                                                  .class("oa-diff-code")
+                                                  .children(
+                                                    ...renderHighlightedDiffLine(
+                                                      h,
+                                                      line,
+                                                      file.path,
+                                                      tokenMap
+                                                    )
+                                                  )
+                                              ),
+                                            ...renderSavedCommentsAtLine(file.path, lineNum, side),
+                                            showDraftHere ? renderDraftEditor(file.path) : null
+                                          ]
+                                        }),
+                                        unifiedWindow.bottomSpacerPx > 0
+                                          ? h.div
+                                              .key("u-bottom-spacer")
+                                              .class("oa-diff-virtual-spacer")
+                                              .attrs({
+                                                "aria-hidden": "true",
+                                                "data-testid": "diff-virtual-bottom-spacer",
+                                                "data-spacer-px": String(unifiedWindow.bottomSpacerPx)
+                                              })
+                                              .style({ height: `${unifiedWindow.bottomSpacerPx}px` })
+                                          : null
+                                      ])
+                                )
+                            : h.div
+                                .class("oa-diff-body oa-diff-split-body")
+                                .attrs({ "data-testid": "diff-split-view", "data-words": "skip" })
+                                .onMount(
+                                  AttachDiffScrollViewport().pipe(
+                                    Mount.map((v) =>
+                                      DiffPanelMessage.ScrolledFileDiff({
+                                        path: file.path,
+                                        scrollTopPx: v.scrollTopPx,
+                                        viewportHeightPx: v.viewportHeightPx
+                                      })
+                                    )
+                                  )
+                                )
+                                .children(
+                                  ...(splitRows.length === 0 || splitWindow === null
+                                    ? [
+                                        h.div
+                                          .key("empty-split-hunks")
+                                          .class("px-2.5 py-2 text-xs text-tertiary")
+                                          .children("No line changes.")
+                                      ]
+                                    : [
+                                        splitWindow.topSpacerPx > 0
+                                          ? h.div
+                                              .key("s-top-spacer")
+                                              .class("oa-diff-virtual-spacer")
+                                              .attrs({
+                                                "aria-hidden": "true",
+                                                "data-testid": "diff-virtual-top-spacer",
+                                                "data-spacer-px": String(splitWindow.topSpacerPx)
+                                              })
+                                              .style({ height: `${splitWindow.topSpacerPx}px` })
+                                          : null,
+                                        ...splitWindow.visibleRows.flatMap((row, relIdx) => {
+                                          const rIdx = splitWindow.startIndex + relIdx
+                                          if (row.kind === "hunk" || row.kind === "meta") {
+                                            return [
+                                              h.div
+                                                .key(`sh-${rIdx}`)
+                                                .class("oa-diff-line oa-diff-split-full")
+                                                .attrs({ "data-kind": row.kind })
+                                                .children(
+                                                  h.span.class("oa-diff-code").children(row.text ?? "")
+                                                )
+                                            ]
+                                          }
+                                          const left = row.left
+                                          const right = row.right
+                                          const leftNum = left?.oldNum ?? null
+                                          const rightNum = right?.newNum ?? null
+                                          const showDraftLeft =
+                                            draftOnFile &&
+                                            draft.side === "old" &&
+                                            leftNum !== null &&
+                                            leftNum === draft.endLine
+                                          const showDraftRight =
+                                            draftOnFile &&
+                                            draft.side === "new" &&
+                                            rightNum !== null &&
+                                            rightNum === draft.endLine
+                                          const needle = model.findOpen
+                                            ? model.findQuery.trim().toLowerCase()
+                                            : ""
+                                          const leftMatch =
+                                            needle.length > 0 &&
+                                            (left?.text.toLowerCase().includes(needle) ?? false)
+                                          const rightMatch =
+                                            needle.length > 0 &&
+                                            (right?.text.toLowerCase().includes(needle) ?? false)
+
+                                          return [
+                                            h.div
+                                              .key(`sr-${rIdx}`)
+                                              .class("oa-diff-split-row")
+                                              .children(
+                                                h.div
+                                                  .class("oa-diff-split-cell")
+                                                  .attrs({
+                                                    "data-kind": left?.kind ?? "empty",
+                                                    "data-match": leftMatch ? "true" : undefined,
+                                                    "data-selected":
+                                                      draftOnFile &&
+                                                      draft.side === "old" &&
+                                                      leftNum !== null &&
+                                                      leftNum >= draft.startLine &&
+                                                      leftNum <= draft.endLine
+                                                        ? "true"
+                                                        : undefined
+                                                  })
+                                                  .on("click", (ev) =>
+                                                    left && leftNum !== null
+                                                      ? DiffPanelMessage.ClickedDiffLine({
+                                                          path: file.path,
+                                                          lineNum: leftNum,
+                                                          side: "old",
+                                                          shift: ev.shift,
+                                                          snippet: left.text
+                                                        })
+                                                      : undefined
+                                                  )
+                                                  .children(
+                                                    h.span
+                                                      .class("oa-diff-ln")
+                                                      .children(leftNum !== null ? String(leftNum) : ""),
+                                                    h.span.class("oa-diff-code").children(
+                                                      ...(left
+                                                        ? renderHighlightedDiffLine(
+                                                            h,
+                                                            left,
+                                                            file.path,
+                                                            tokenMap
+                                                          )
+                                                        : [""])
+                                                    )
+                                                  ),
+                                                h.div
+                                                  .class("oa-diff-split-cell")
+                                                  .attrs({
+                                                    "data-kind": right?.kind ?? "empty",
+                                                    "data-match": rightMatch ? "true" : undefined,
+                                                    "data-selected":
+                                                      draftOnFile &&
+                                                      draft.side === "new" &&
+                                                      rightNum !== null &&
+                                                      rightNum >= draft.startLine &&
+                                                      rightNum <= draft.endLine
+                                                        ? "true"
+                                                        : undefined
+                                                  })
+                                                  .on("click", (ev) =>
+                                                    right && rightNum !== null
+                                                      ? DiffPanelMessage.ClickedDiffLine({
+                                                          path: file.path,
+                                                          lineNum: rightNum,
+                                                          side: "new",
+                                                          shift: ev.shift,
+                                                          snippet: right.text
+                                                        })
+                                                      : undefined
+                                                  )
+                                                  .children(
+                                                    h.span
+                                                      .class("oa-diff-ln")
+                                                      .children(rightNum !== null ? String(rightNum) : ""),
+                                                    h.span.class("oa-diff-code").children(
+                                                      ...(right
+                                                        ? renderHighlightedDiffLine(
+                                                            h,
+                                                            right,
+                                                            file.path,
+                                                            tokenMap
+                                                          )
+                                                        : [""])
+                                                    )
+                                                  )
+                                              ),
+                                            ...renderSavedCommentsAtLine(file.path, leftNum, "old"),
+                                            ...renderSavedCommentsAtLine(file.path, rightNum, "new"),
+                                            showDraftLeft || showDraftRight
+                                              ? renderDraftEditor(file.path)
+                                              : null
+                                          ]
+                                        }),
+                                        splitWindow.bottomSpacerPx > 0
+                                          ? h.div
+                                              .key("s-bottom-spacer")
+                                              .class("oa-diff-virtual-spacer")
+                                              .attrs({
+                                                "aria-hidden": "true",
+                                                "data-testid": "diff-virtual-bottom-spacer",
+                                                "data-spacer-px": String(splitWindow.bottomSpacerPx)
+                                              })
+                                              .style({ height: `${splitWindow.bottomSpacerPx}px` })
+                                          : null
+                                      ])
+                                )
+                          : null
+                      )
+                  })
+                })()
               )
       )
   }

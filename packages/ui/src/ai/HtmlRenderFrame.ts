@@ -7,10 +7,17 @@ import {
   prepareMonochromeHtmlRenderDocument
 } from "@openagentsinc/shared/preview.ts"
 import { HtmlRenderArtifactSchema } from "@openagentsinc/shared/preview-schema.ts"
+import {
+  detectCredentialInputHtml,
+  isSecretInputTaintMessage,
+  MAX_MCP_APP_BRIDGE_BYTES
+} from "@openagentsinc/shared/mcp-apps.ts"
 import { Button } from "../Button.ts"
 import { Dialog } from "../Dialog.ts"
 import { Icon } from "../Icon.ts"
 import { Card } from "../Surface.ts"
+
+export { detectCredentialInputHtml, isSecretInputTaintMessage }
 
 /**
  * Pure `@effect/ui` monochrome inline host frame for verified `html_render`
@@ -29,6 +36,8 @@ import { Card } from "../Surface.ts"
 export const HtmlRenderFrameProps = Schema.Struct({
   artifact: HtmlRenderArtifactSchema,
   theme: Schema.optional(Schema.Literals(["dark", "light"])),
+  allowShare: Schema.optional(Schema.Boolean),
+  shareTainted: Schema.optional(Schema.Boolean),
   testId: Schema.optional(Schema.String)
 })
 export type HtmlRenderFrameProps = typeof HtmlRenderFrameProps.Type
@@ -36,12 +45,16 @@ export type HtmlRenderFrameProps = typeof HtmlRenderFrameProps.Type
 const HtmlRenderFrameModel = Schema.Struct({
   height: Schema.Number,
   fullscreenOpen: Schema.Boolean,
-  zoomPercent: Schema.Number
+  zoomPercent: Schema.Number,
+  shareTainted: Schema.Boolean,
+  sharedCount: Schema.Number
 })
 
-const HtmlRenderFrameMessage = UiSchema.TaggedEnum({
+export const HtmlRenderFrameMessage = UiSchema.TaggedEnum({
   ChangedHeight: { height: Schema.Number },
   ReceivedOpenLink: { url: Schema.String },
+  DetectedSecretInputTaint: {},
+  ClickedShare: {},
   OpenedFullscreen: {},
   ClosedFullscreen: {},
   ZoomedIn: {},
@@ -61,8 +74,17 @@ const ZOOM_STEP = 25
 const parseBridgeEvent = (
   raw: unknown
 ): { readonly method: string; readonly params: Record<string, unknown> } | null => {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
-  const rec = raw as Record<string, unknown>
+  let candidate: unknown = raw
+  if (typeof raw === "string") {
+    if (new TextEncoder().encode(raw).byteLength > MAX_MCP_APP_BRIDGE_BYTES) return null
+    try {
+      candidate = JSON.parse(raw)
+    } catch {
+      return null
+    }
+  }
+  if (typeof candidate !== "object" || candidate === null || Array.isArray(candidate)) return null
+  const rec = candidate as Record<string, unknown>
   if (rec["jsonrpc"] !== "2.0" || typeof rec["method"] !== "string") return null
   const params =
     typeof rec["params"] === "object" && rec["params"] !== null && !Array.isArray(rec["params"])
@@ -81,6 +103,10 @@ const HostHtmlRenderBridge = Mount.makeStream(
           if (typeof window === "undefined") return null
           const handleMessage = (event: MessageEvent) => {
             if (!node.contentWindow || event.source !== node.contentWindow) return
+            if (isSecretInputTaintMessage(event.data)) {
+              Queue.offerUnsafe(queue, HtmlRenderFrameMessage.DetectedSecretInputTaint())
+              return
+            }
             const msg = parseBridgeEvent(event.data)
             if (!msg) return
 
@@ -133,13 +159,27 @@ export const HtmlRenderFrame = Html.component({
   init: ({ props }) => ({
     height: clampHtmlRenderHeight(props.artifact.height || HTML_RENDER_DEFAULT_HEIGHT),
     fullscreenOpen: false,
-    zoomPercent: 100
+    zoomPercent: 100,
+    shareTainted:
+      props.shareTainted === true || detectCredentialInputHtml(props.artifact.html),
+    sharedCount: 0
   }),
   update: {
     ChangedHeight: ($, { height }) =>
       $.evolve({ height: clampHtmlRenderHeight(height) }),
     ReceivedOpenLink: ($, { url }) =>
       $.emit(HtmlRenderFrameEvents.RequestedOpenLink({ url })),
+    DetectedSecretInputTaint: ($) => $.evolve({ shareTainted: true }),
+    ClickedShare: ($) => {
+      if (
+        $.model.shareTainted ||
+        $.props.shareTainted === true ||
+        detectCredentialInputHtml($.props.artifact.html)
+      ) {
+        return $.model
+      }
+      return $.evolve({ sharedCount: $.model.sharedCount + 1 })
+    },
     OpenedFullscreen: ($) => $.evolve({ fullscreenOpen: true }),
     ClosedFullscreen: ($) => $.evolve({ fullscreenOpen: false }),
     ZoomedIn: ($) =>
@@ -154,6 +194,10 @@ export const HtmlRenderFrame = Html.component({
     const theme = props.theme ?? "dark"
     const srcdoc = prepareMonochromeHtmlRenderDocument(artifact.html, { theme })
     const scale = model.zoomPercent / 100
+    const isSharePoisoned =
+      model.shareTainted ||
+      props.shareTainted === true ||
+      detectCredentialInputHtml(artifact.html)
 
     return Card(h, {
       elevation: "surface",
@@ -161,7 +205,8 @@ export const HtmlRenderFrame = Html.component({
     })
       .attrs({
         "data-testid": props.testId ?? "html-render-frame",
-        "data-render-id": artifact.id
+        "data-render-id": artifact.id,
+        ...(isSharePoisoned ? { "data-share-edit": "poisoned" } : {})
       })
       .children(
         h.div
@@ -188,20 +233,40 @@ export const HtmlRenderFrame = Html.component({
                   .children(`${artifact.consoleErrors.length} err`)
                 : null
             ),
-            Button(h, {
-              color: "secondary",
-              variant: "ghost",
-              size: "2xs",
-              attrs: {
-                "aria-label": `Open ${artifact.title} full screen`,
-                "data-testid": "html-render-fullscreen-btn"
-              },
-              onClick: HtmlRenderFrameMessage.OpenedFullscreen(),
-              children: [
-                Icon(h, { name: "maximize-2", size: 14 }),
-                h.span("Expand")
-              ]
-            })
+            h.div.class("flex shrink-0 items-center gap-1").children(
+              props.allowShare === true
+                ? Button(h, {
+                    color: "secondary",
+                    variant: "ghost",
+                    size: "2xs",
+                    disabled: isSharePoisoned,
+                    attrs: {
+                      "aria-label": `Share ${artifact.title}`,
+                      "data-testid": "html-render-share-btn",
+                      "data-share-action": "share",
+                      ...(isSharePoisoned ? { "aria-disabled": "true" } : {})
+                    },
+                    ...(isSharePoisoned
+                      ? {}
+                      : { onClick: HtmlRenderFrameMessage.ClickedShare() }),
+                    children: "Share"
+                  })
+                : null,
+              Button(h, {
+                color: "secondary",
+                variant: "ghost",
+                size: "2xs",
+                attrs: {
+                  "aria-label": `Open ${artifact.title} full screen`,
+                  "data-testid": "html-render-fullscreen-btn"
+                },
+                onClick: HtmlRenderFrameMessage.OpenedFullscreen(),
+                children: [
+                  Icon(h, { name: "maximize-2", size: 14 }),
+                  h.span("Expand")
+                ]
+              })
+            )
           ),
 
         h.iframe

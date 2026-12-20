@@ -1,4 +1,31 @@
 import { classifyAttachmentFile } from "@openagentsinc/shared/composer.ts"
+import {
+  generatePasteFenceNonce4,
+  isSafeForPasteAutoLink,
+  neutralizeOpenAngleBreakouts,
+  PASTE_AUTOLINK_MAX_CHARS,
+  runTwelveLayerPasteSanitizer,
+  sanitizePasteAntiForgery,
+  stepBijectiveHtmlEntities,
+  stripForgedChipHtml,
+  stripTagPlaneBidiAndZeroWidth,
+  UNICODE_16_OPEN_ANGLE_CODEPOINTS,
+  wrapNonceFencedPaste
+} from "@openagentsinc/shared/pasteAntiForgery.ts"
+
+export {
+  generatePasteFenceNonce4,
+  isSafeForPasteAutoLink,
+  neutralizeOpenAngleBreakouts,
+  PASTE_AUTOLINK_MAX_CHARS,
+  runTwelveLayerPasteSanitizer,
+  sanitizePasteAntiForgery,
+  stepBijectiveHtmlEntities,
+  stripForgedChipHtml,
+  stripTagPlaneBidiAndZeroWidth,
+  UNICODE_16_OPEN_ANGLE_CODEPOINTS,
+  wrapNonceFencedPaste
+}
 
 /**
  * Engine-agnostic paste sanitization, IDE code-paste detection, tabular paste
@@ -8,14 +35,6 @@ import { classifyAttachmentFile } from "@openagentsinc/shared/composer.ts"
 
 // Exotic Unicode line/paragraph/vertical separators normalized to standard whitespace
 const EXOTIC_LINE_SEPARATORS_RE = /[\v\f\u0085\u2028\u2029]/g
-
-// Invisible / bidi override / tag-block spoofing characters stripped from pasted text
-// (U+00AD soft hyphen, U+034F CGJ, U+061C Arabic letter mark, U+180E MVS,
-//  U+200B-U+200F ZWSP/ZWNJ/ZWJ/LRM/RLM, U+202A-U+202E bidi embeddings/overrides,
-//  U+2060-U+2069 word joiner & bidi isolates, U+FEFF BOM/ZWNBSP,
-//  U+E0000-U+E007F Unicode Tags block used in prompt-injection smuggling).
-const HIDDEN_SPOOF_CHARS_RE =
-  /[\u00AD\u034F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]|\uDB40[\uDC00-\uDC7F]/g
 
 export interface SanitizeHiddenResult {
   readonly text: string
@@ -34,14 +53,11 @@ export const stripHiddenCharacters = (input: string): SanitizeHiddenResult => {
   }
   const normalized = normalizeExoticLineSeparators(input)
   const normalizedSeparators = normalized !== input
-  let removedCount = 0
-  const cleaned = normalized.replace(HIDDEN_SPOOF_CHARS_RE, () => {
-    removedCount += 1
-    return ""
-  })
+  const stripped = stripTagPlaneBidiAndZeroWidth(normalized)
+  const breakoutSafe = neutralizeOpenAngleBreakouts(stripped.text)
   return {
-    text: cleaned,
-    removedCount,
+    text: breakoutSafe.text,
+    removedCount: stripped.removedCount,
     normalizedSeparators
   }
 }
@@ -95,7 +111,7 @@ export interface InlineCodePasteDecisionInput {
 }
 
 /**
- * Mirrors Claude Desktop's `pasteCodeIntoSentence` rule:
+ * Inline code-in-sentence paste rule:
  * Single-line non-prose code from VS Code / Cursor / JetBrains pasted mid-sentence
  * wraps in an inline code span unless it replaces the whole paragraph, sits inside
  * existing code, has unbalanced backticks before cursor, contains backticks, or is

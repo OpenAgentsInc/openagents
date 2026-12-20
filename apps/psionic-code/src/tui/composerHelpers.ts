@@ -17,6 +17,18 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
+import {
+  PASTE_LARGE_PROMOTION_CHAR_THRESHOLD,
+  runTwelveLayerPasteSanitizer,
+  sanitizePasteAntiForgery,
+  wrapNonceFencedPaste
+} from "@openagentsinc/shared/pasteAntiForgery.ts"
+export {
+  PASTE_LARGE_PROMOTION_CHAR_THRESHOLD,
+  runTwelveLayerPasteSanitizer,
+  sanitizePasteAntiForgery,
+  wrapNonceFencedPaste
+}
 import type { ChatImageAttachment } from "../chat/provider.ts"
 
 const execFileAsync = promisify(execFile)
@@ -194,16 +206,8 @@ export function deletePillForward(
 export const PASTE_COLLAPSE_CHAR_THRESHOLD = 800
 export const PASTE_COLLAPSE_LINE_THRESHOLD = 2
 
-// Strips ANSI CSI, OSC, and single-ESC terminal sequences from pasted text
-const ANSI_ESCAPE_REGEX =
-  // eslint-disable-next-line no-control-regex
-  /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-Z\\-_]/g
-
 export function normalizePastedText(raw: string): string {
-  return raw
-    .replace(ANSI_ESCAPE_REGEX, "")
-    .replace(/\r\n/g, "\n")
-    .replace(/\r/g, "\n")
+  return sanitizePasteAntiForgery(raw, { stripAnsi: true })
 }
 
 export function resolvePasteCacheDir(homeDir: string = os.homedir()): string {
@@ -252,6 +256,13 @@ export interface StoredPasteEntry {
   readonly lineCount: number
   readonly charCount: number
   readonly hash?: string | undefined
+  readonly hadSpoofingOrBreakout?: boolean | undefined
+}
+
+export interface PasteExpandOptions {
+  readonly nonceFence?: boolean | "auto" | undefined
+  readonly idHex4?: string | undefined
+  readonly autoFenceCharThreshold?: number | undefined
 }
 
 export interface PasteCacheRef {
@@ -319,6 +330,7 @@ export class PasteRegistry {
   private readonly maxChars: number
   private readonly maxLines: number
   private readonly cacheDir?: string | undefined
+  private readonly defaultNonceFence: boolean | "auto"
 
   constructor(options?: {
     readonly maxChars?: number | undefined
@@ -326,9 +338,11 @@ export class PasteRegistry {
     readonly cacheDir?: string | undefined
     readonly persistToDisk?: boolean | undefined
     readonly homeDir?: string | undefined
+    readonly nonceFence?: boolean | "auto" | undefined
   }) {
     this.maxChars = options?.maxChars ?? PASTE_COLLAPSE_CHAR_THRESHOLD
     this.maxLines = options?.maxLines ?? PASTE_COLLAPSE_LINE_THRESHOLD
+    this.defaultNonceFence = options?.nonceFence ?? "auto"
     if (options?.cacheDir) {
       this.cacheDir = options.cacheDir
     } else if (options?.persistToDisk) {
@@ -337,7 +351,8 @@ export class PasteRegistry {
   }
 
   registerPaste(rawText: string): RegisterPasteResult {
-    const normalized = normalizePastedText(rawText)
+    const report = runTwelveLayerPasteSanitizer(rawText, undefined, { stripAnsi: true })
+    const normalized = report.cleanedBody
     if (
       !shouldCollapsePaste(normalized, {
         maxChars: this.maxChars,
@@ -360,7 +375,8 @@ export class PasteRegistry {
       content: normalized,
       lineCount,
       charCount: normalized.length,
-      hash
+      hash,
+      hadSpoofingOrBreakout: report.hadSpoofingOrBreakout
     }
     this.entries.set(id, entry)
     return {
@@ -387,11 +403,24 @@ export class PasteRegistry {
    * Single-pass offset-spliced expansion (immune to nested `[Pasted text #N]` strings
    * occurring inside already-expanded paste bodies).
    */
-  expandText(composerText: string): string {
-    return this.expandTextWithMap(composerText).expanded
+  expandText(composerText: string, options?: PasteExpandOptions): string {
+    return this.expandTextWithMap(composerText, options).expanded
   }
 
-  expandTextWithMap(composerText: string): {
+  expandTextFenced(
+    composerText: string,
+    options?: { readonly idHex4?: string | undefined }
+  ): string {
+    return this.expandTextWithMap(composerText, {
+      nonceFence: true,
+      idHex4: options?.idHex4
+    }).expanded
+  }
+
+  expandTextWithMap(
+    composerText: string,
+    options?: PasteExpandOptions
+  ): {
     readonly expanded: string
     readonly usedEntries: ReadonlyArray<StoredPasteEntry>
   } {
@@ -402,6 +431,8 @@ export class PasteRegistry {
     if (spans.length === 0) {
       return { expanded: composerText, usedEntries: [] }
     }
+    const fenceMode = options?.nonceFence ?? this.defaultNonceFence
+    const autoThreshold = options?.autoFenceCharThreshold ?? PASTE_LARGE_PROMOTION_CHAR_THRESHOLD
     let out = ""
     let cursor = 0
     const used: Array<StoredPasteEntry> = []
@@ -410,7 +441,17 @@ export class PasteRegistry {
       const stored = this.entries.get(span.id)
       out += composerText.slice(cursor, span.start)
       if (stored) {
-        out += stored.content
+        const sanitized = runTwelveLayerPasteSanitizer(stored.content, options?.idHex4, {
+          source: `paste-${stored.id}`,
+          stripAnsi: true
+        })
+        const shouldWrap =
+          fenceMode === true ||
+          (fenceMode === "auto" &&
+            (sanitized.cleanedBody.length > autoThreshold ||
+              stored.hadSpoofingOrBreakout === true ||
+              sanitized.hadSpoofingOrBreakout))
+        out += shouldWrap ? sanitized.nonceFencedPayload : sanitized.cleanedBody
         if (!seenIds.has(stored.id)) {
           seenIds.add(stored.id)
           used.push(stored)
@@ -546,15 +587,18 @@ export class PasteRegistry {
   ): number {
     let restored = 0
     for (const ref of refs) {
-      const content = readPasteCache(ref.hash, cacheDir)
-      if (content === undefined) continue
+      const rawContent = readPasteCache(ref.hash, cacheDir)
+      if (rawContent === undefined) continue
+      const report = runTwelveLayerPasteSanitizer(rawContent, undefined, { stripAnsi: true })
+      const content = report.cleanedBody
       this.entries.set(ref.id, {
         id: ref.id,
         token: ref.token,
         content,
-        lineCount: ref.lineCount,
-        charCount: ref.charCount,
-        hash: ref.hash
+        lineCount: countPasteLines(content),
+        charCount: content.length,
+        hash: ref.hash,
+        hadSpoofingOrBreakout: report.hadSpoofingOrBreakout
       })
       if (ref.id >= this.nextId) {
         this.nextId = ref.id + 1
@@ -1682,7 +1726,7 @@ export function openInExternalEditor(
     `psionic-draft-${crypto.randomBytes(6).toString("hex")}.md`
   )
   const expandedPayload = options.pasteRegistry
-    ? options.pasteRegistry.expandTextWithMap(initialText)
+    ? options.pasteRegistry.expandTextWithMap(initialText, { nonceFence: false })
     : { expanded: initialText, usedEntries: [] }
   const textWritten = expandedPayload.expanded
 

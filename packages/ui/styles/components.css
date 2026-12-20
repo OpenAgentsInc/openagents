@@ -3316,6 +3316,23 @@
     user-select: none;
   }
 
+  .oa-diff-word-add {
+    background-color: var(--oa-diff-added-text);
+    color: var(--oa-ink-primary);
+  }
+
+  .oa-diff-word-del {
+    background-color: var(--oa-diff-removed-text);
+    color: var(--oa-ink-primary);
+  }
+
+  .oa-diff-virtual-spacer {
+    display: block;
+    width: 100%;
+    flex-shrink: 0;
+    pointer-events: none;
+  }
+
   /* Darklit semantic syntax highlighting (CodeBlock, Markdown, DiffView, FileEditor, Composer) */
   .oa-syn-keyword {
     color: var(--oa-syn-keyword);
@@ -3615,6 +3632,8 @@
     border-top: 1px solid var(--oa-hairline-subtle);
     border-radius: 0;
     background: transparent;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 240px;
   }
 
   .oa-diff-files > .oa-diff > .oa-diff-header {

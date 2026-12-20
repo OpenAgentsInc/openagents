@@ -117,6 +117,14 @@ export {
 export * from "./pq-zk-membership.ts"
 export * from "./mesh.ts"
 export * from "./image-generation.ts"
+export * from "./pasteAntiForgery.ts"
+export {
+  detectCredentialInputHtml,
+  isSecretInputTaintMessage,
+  MAX_MCP_APP_BRIDGE_BYTES,
+  parseMcpAppBridgeMessage,
+  SECRET_INPUT_TAINT_MESSAGE_TYPE
+} from "./mcp-apps.ts"
 export {
   EffectFlock,
   LayerNode,

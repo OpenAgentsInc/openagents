@@ -1,5 +1,5 @@
 import type { Html } from "effect/ui/html"
-import { formatCodeLanguageLabel, tokenizeCodeLine } from "@openagentsinc/shared/syntax.ts"
+import { formatCodeLanguageLabel, tokenizeCodeBlock } from "@openagentsinc/shared/syntax.ts"
 import { CopyButton } from "./Button.ts"
 import {
   tokenizeCodeLines,
@@ -79,9 +79,9 @@ export const CodeBlock = <Msg>(h: Html.H<Msg>, options: CodeBlockOptions) => {
               )
             )
           : h.code.children(
-              ...options.code.split("\n").map((line, lineIdx, all) =>
+              ...tokenizeCodeBlock(options.code, options.language).map((lineTokens, lineIdx, all) =>
                 h.span.children(
-                  ...tokenizeCodeLine(line, options.language).map((tok) =>
+                  ...lineTokens.map((tok) =>
                     tok.kind === "plain"
                       ? tok.text
                       : h.span.class(`oa-syn-${tok.kind}`).children(tok.text)

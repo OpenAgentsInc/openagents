@@ -485,29 +485,96 @@ const tokenizeHttpLine = (code: string): ReadonlyArray<SyntaxToken> => {
   return [{ kind: "plain", text: code }]
 }
 
+export const SYNTAX_MAX_LINE_CHARS = 4_096
+
+export type SyntaxMultilineMode =
+  | "normal"
+  | "block_comment"
+  | "template_string"
+  | "triple_double"
+  | "triple_single"
+
+export interface SyntaxLexerState {
+  readonly mode: SyntaxMultilineMode
+}
+
+export const INITIAL_SYNTAX_LEXER_STATE: SyntaxLexerState = { mode: "normal" }
+
 /**
- * Lossless single-pass tokenizer for Darklit syntax highlighting across
- * `DiffView`, `FileEditor`, `CodeBlock`, `MarkdownView`, `OAComposer`, and
- * server-rendered `/docs/*` pages.
+ * Stateful line tokenizer tracking multi-line `/* ... *\/` block comments,
+ * `` `...` `` template strings, and Python/TOML `"""..."""` / `'''...'''`
+ * triple-quoted strings across line boundaries while preserving the lossless
+ * concatenation invariant (`tokens.map(t => t.text).join("") === code`).
  */
-export const tokenizeCodeLine = (
+export const tokenizeCodeLineStateful = (
   code: string,
-  languageHint?: string
-): ReadonlyArray<SyntaxToken> => {
-  if (code.length === 0) return []
-  if (code.length > 1000) return [{ kind: "plain", text: code }]
+  languageHint?: string,
+  state: SyntaxLexerState = INITIAL_SYNTAX_LEXER_STATE
+): {
+  readonly tokens: ReadonlyArray<SyntaxToken>
+  readonly nextState: SyntaxLexerState
+} => {
+  if (code.length === 0) return { tokens: [], nextState: state }
+  if (code.length > SYNTAX_MAX_LINE_CHARS) {
+    return {
+      tokens: [{ kind: state.mode === "block_comment" ? "comment" : state.mode !== "normal" ? "string" : "plain", text: code }],
+      nextState: state
+    }
+  }
 
   const mode = resolveLanguageMode(languageHint)
-  if (mode.plainText) return [{ kind: "plain", text: code }]
-  if (mode.shell) return tokenizeShellLine(code)
-  if (mode.http) return tokenizeHttpLine(code)
+  if (mode.plainText) return { tokens: [{ kind: "plain", text: code }], nextState: INITIAL_SYNTAX_LEXER_STATE }
+  if (mode.shell) return { tokens: tokenizeShellLine(code), nextState: INITIAL_SYNTAX_LEXER_STATE }
+  if (mode.http) return { tokens: tokenizeHttpLine(code), nextState: INITIAL_SYNTAX_LEXER_STATE }
 
   const out: Array<SyntaxToken> = []
   let i = 0
   const len = code.length
+  let curMode: SyntaxMultilineMode = state.mode
+
+  // Resume active multi-line construct at start of line
+  if (curMode === "block_comment") {
+    const end = code.indexOf("*/")
+    if (end < 0) {
+      return { tokens: [{ kind: "comment", text: code }], nextState: { mode: "block_comment" } }
+    }
+    pushToken(out, "comment", code.slice(0, end + 2))
+    i = end + 2
+    curMode = "normal"
+  } else if (curMode === "template_string") {
+    let j = 0
+    let closed = false
+    while (j < len) {
+      if (code[j] === "\\" && j + 1 < len) {
+        j += 2
+        continue
+      }
+      if (code[j] === "`") {
+        j += 1
+        closed = true
+        break
+      }
+      j += 1
+    }
+    pushToken(out, "string", code.slice(0, j))
+    if (!closed) {
+      return { tokens: out, nextState: { mode: "template_string" } }
+    }
+    i = j
+    curMode = "normal"
+  } else if (curMode === "triple_double" || curMode === "triple_single") {
+    const delim = curMode === "triple_double" ? '"""' : "'''"
+    const end = code.indexOf(delim)
+    if (end < 0) {
+      return { tokens: [{ kind: "string", text: code }], nextState: { mode: curMode } }
+    }
+    pushToken(out, "string", code.slice(0, end + 3))
+    i = end + 3
+    curMode = "normal"
+  }
 
   // YAML key highlighting (e.g. `  steps:` or `  - name: value`)
-  if (mode.yamlKey) {
+  if (i === 0 && mode.yamlKey) {
     const keyMatch = /^(\s*(?:-\s+)?)([A-Za-z0-9_.-]+)(\s*:)/.exec(code)
     if (keyMatch) {
       pushToken(out, "plain", keyMatch[1]!)
@@ -521,14 +588,18 @@ export const tokenizeCodeLine = (
     const ch = code[i]!
     const next = i + 1 < len ? code[i + 1]! : ""
 
-    // Line / block comments
+    // Line / block comments (slash + SQL `/* ... */`)
     if (mode.slash && ch === "/" && next === "/") {
       pushToken(out, "comment", code.slice(i))
       break
     }
-    if (mode.slash && ch === "/" && next === "*") {
+    if ((mode.slash || mode.dash) && ch === "/" && next === "*") {
       const end = code.indexOf("*/", i + 2)
-      const sliceEnd = end >= 0 ? end + 2 : len
+      if (end < 0) {
+        pushToken(out, "comment", code.slice(i))
+        return { tokens: out, nextState: { mode: "block_comment" } }
+      }
+      const sliceEnd = end + 2
       pushToken(out, "comment", code.slice(i, sliceEnd))
       i = sliceEnd
       continue
@@ -542,10 +613,27 @@ export const tokenizeCodeLine = (
       break
     }
 
+    // Python / TOML triple-quoted strings (`"""..."""`, `'''...'''`)
+    if (mode.hash && (ch === '"' || ch === "'") && code.slice(i, i + 3) === ch.repeat(3)) {
+      const delim = ch.repeat(3)
+      const end = code.indexOf(delim, i + 3)
+      if (end < 0) {
+        pushToken(out, "string", code.slice(i))
+        return {
+          tokens: out,
+          nextState: { mode: ch === '"' ? "triple_double" : "triple_single" }
+        }
+      }
+      pushToken(out, "string", code.slice(i, end + 3))
+      i = end + 3
+      continue
+    }
+
     // String literals ("...", '...', `...`)
     if (ch === '"' || ch === "'" || ch === "`") {
       const quote = ch
       let j = i + 1
+      let closed = false
       while (j < len) {
         if (code[j] === "\\" && j + 1 < len) {
           j += 2
@@ -553,9 +641,14 @@ export const tokenizeCodeLine = (
         }
         if (code[j] === quote) {
           j += 1
+          closed = true
           break
         }
         j += 1
+      }
+      if (!closed && quote === "`" && mode.slash && !mode.json) {
+        pushToken(out, "string", code.slice(i))
+        return { tokens: out, nextState: { mode: "template_string" } }
       }
       // In JSON, a double-quoted string immediately followed by `:` is an object property key
       let k = j
@@ -649,6 +742,37 @@ export const tokenizeCodeLine = (
     i += 1
   }
 
+  return { tokens: out, nextState: INITIAL_SYNTAX_LEXER_STATE }
+}
+
+/**
+ * Lossless single-line tokenizer for Darklit syntax highlighting across
+ * `DiffView`, `FileEditor`, `CodeBlock`, `MarkdownView`, `OAComposer`, and
+ * server-rendered `/docs/*` pages.
+ */
+export const tokenizeCodeLine = (
+  code: string,
+  languageHint?: string
+): ReadonlyArray<SyntaxToken> =>
+  tokenizeCodeLineStateful(code, languageHint, INITIAL_SYNTAX_LEXER_STATE).tokens
+
+/**
+ * Multi-line block tokenizer carrying `SyntaxLexerState` (`/* ... *\/`,
+ * `` `...` ``, `"""..."""`) across lines so block comments and multi-line
+ * template literals highlight accurately on every line.
+ */
+export const tokenizeCodeBlock = (
+  code: string,
+  languageHint?: string
+): ReadonlyArray<ReadonlyArray<SyntaxToken>> => {
+  const lines = code.split("\n")
+  const out: Array<ReadonlyArray<SyntaxToken>> = new Array(lines.length)
+  let state = INITIAL_SYNTAX_LEXER_STATE
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const res = tokenizeCodeLineStateful(lines[idx]!, languageHint, state)
+    out[idx] = res.tokens
+    state = res.nextState
+  }
   return out
 }
 
@@ -665,10 +789,9 @@ const escapeHtml = (input: string): string =>
  */
 export const highlightCodeToHtml = (code: string, languageHint?: string): string => {
   if (code.length === 0) return ""
-  return code
-    .split("\n")
-    .map((line) =>
-      tokenizeCodeLine(line, languageHint)
+  return tokenizeCodeBlock(code, languageHint)
+    .map((tokens) =>
+      tokens
         .map((tok) =>
           tok.kind === "plain"
             ? escapeHtml(tok.text)

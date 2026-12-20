@@ -1,6 +1,18 @@
 import { Option, Schema } from "effect"
 import { recordNonFatalError } from "./error-format.ts"
 import {
+  PASTE_LARGE_PROMOTION_CHAR_THRESHOLD,
+  runTwelveLayerPasteSanitizer,
+  sanitizePasteAntiForgery,
+  wrapNonceFencedPaste
+} from "./pasteAntiForgery.ts"
+export {
+  PASTE_LARGE_PROMOTION_CHAR_THRESHOLD,
+  runTwelveLayerPasteSanitizer,
+  sanitizePasteAntiForgery,
+  wrapNonceFencedPaste
+}
+import {
   BUILTIN_SLASH_COMMANDS,
   ComposerSlashCommandName,
   type ComposerSlashCommandDef
@@ -962,12 +974,21 @@ export const stepPromptHistory = (input: {
 
 // ---- Structured worker prompt enrichment for chips + extracted file attachments ----
 
+const escapeComposerXmlAttr = (raw: string): string =>
+  sanitizePasteAntiForgery(raw)
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/"/g, "'")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .trim()
+
 export const buildTaskWithComposerContext = (input: {
   readonly prompt: string
   readonly contextChips?: ReadonlyArray<ContextChipRecord> | undefined
   readonly fileAttachments?: ReadonlyArray<FileAttachmentRef> | undefined
+  readonly pasteNonceHex4?: string | undefined
 }): string => {
-  const basePrompt = input.prompt.trim()
+  const basePrompt = sanitizePasteAntiForgery(input.prompt).trim()
   const chips = input.contextChips ?? []
   const files = (input.fileAttachments ?? []).filter((f) => f.status !== "error")
 
@@ -1029,17 +1050,40 @@ export const buildTaskWithComposerContext = (input: {
     )
   }
 
+  const pastedChips = chips.filter(
+    (c) => c.kind === "attachment" && c.meta?.["source"] === "pasted-text"
+  )
+  if (pastedChips.length > 0) {
+    const pastedSections = pastedChips
+      .map((c) => {
+        const rawPaste = (c.meta?.["text"] ?? c.meta?.["pastedText"] ?? c.detail ?? "").trim()
+        if (rawPaste.length === 0) return null
+        return wrapNonceFencedPaste(rawPaste, {
+          idHex4: input.pasteNonceHex4,
+          source: c.label || "pasted-text"
+        })
+      })
+      .filter((s): s is string => s !== null)
+    if (pastedSections.length > 0) {
+      contextBlocks.push(`[Attached Pasted Text]\n${pastedSections.join("\n\n")}`)
+    }
+  }
+
   const webReaderChips = chips.filter((c) => c.meta?.["source"] === "web-reader")
   if (webReaderChips.length > 0) {
     contextBlocks.push(
       `[Attached Web Sources — Untrusted External Content]\n${webReaderChips
         .map((c) => {
-          const url = c.meta?.["url"] ?? c.detail ?? c.refId ?? ""
-          const origin = c.meta?.["origin"] ?? ""
-          const title = c.meta?.["title"] ?? c.label
-          const fetchedAt = c.meta?.["fetchedAtMs"] ?? ""
-          const body = (c.meta?.["text"] ?? c.meta?.["excerpt"] ?? "").trim().slice(0, 12_000)
-          return `<untrusted_web_source title="${title.replace(/"/g, "'")}" url="${url}" origin="${origin}" fetched_at_ms="${fetchedAt}">\n${body}\n</untrusted_web_source>`
+          const url = escapeComposerXmlAttr(c.meta?.["url"] ?? c.detail ?? c.refId ?? "")
+          const origin = escapeComposerXmlAttr(c.meta?.["origin"] ?? "")
+          const title = escapeComposerXmlAttr(c.meta?.["title"] ?? c.label)
+          const fetchedAt = escapeComposerXmlAttr(c.meta?.["fetchedAtMs"] ?? "")
+          const rawBody = (c.meta?.["text"] ?? c.meta?.["excerpt"] ?? "").trim().slice(0, 12_000)
+          const fencedBody = wrapNonceFencedPaste(rawBody, {
+            idHex4: input.pasteNonceHex4,
+            source: origin || url || "web-reader"
+          })
+          return `<untrusted_web_source title="${title}" url="${url}" origin="${origin}" fetched_at_ms="${fetchedAt}">\n${fencedBody}\n</untrusted_web_source>`
         })
         .join("\n\n")}`
     )
@@ -1111,15 +1155,22 @@ export const buildTaskWithComposerContext = (input: {
       remainingBudget -= slice.length
       const suffix =
         slice.length < text.length || f.truncated ? "\n[Truncated]" : ""
-      fileSections.push(`${header}\n${slice}${suffix}`)
+      const fencedSlice = wrapNonceFencedPaste(slice, {
+        idHex4: input.pasteNonceHex4,
+        source: f.name
+      })
+      fileSections.push(`${header}\n${fencedSlice}${suffix}`)
     }
     contextBlocks.push(`[Attached Documents]\n${fileSections.join("\n\n")}`)
   }
 
   if (contextBlocks.length === 0) return basePrompt
+  const safeBlocks = contextBlocks.map((block) =>
+    block.replace(/<\s*\/?\s*attached_context\b/gi, (m) => `<\\${m.slice(1)}`)
+  )
   const effectivePrompt =
     basePrompt.length > 0 ? basePrompt : "Analyze the attached files and context."
-  return `${effectivePrompt}\n\n<attached_context>\n${contextBlocks.join("\n\n")}\n</attached_context>`
+  return `${effectivePrompt}\n\n<attached_context>\n${safeBlocks.join("\n\n")}\n</attached_context>`
 }
 
 // ---- Compact Event Serialization for Queued Turns & Composer Context ----
