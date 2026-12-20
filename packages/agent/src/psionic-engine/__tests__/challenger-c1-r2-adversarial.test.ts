@@ -434,4 +434,51 @@ describe("Challenger C1 & R1/R2 Round 2 (`packages/agent`) — Residual Security
       await engine.close()
     }
   }, 30_000)
+
+  it("[R3-BUG-1 & R3-BUG-2] rejects exit-code-masking chains in isAuthoritativeVerificationCheckCommand and catches dangling ancestor directory symlinks (`dlink -> .openagents`)", () => {
+    expect(isAuthoritativeVerificationCheckCommand("pnpm test && pnpm check:packages")).toBe(true)
+    expect(isAuthoritativeVerificationCheckCommand("git status && vitest run")).toBe(true)
+    expect(isAuthoritativeVerificationCheckCommand("node --test failing.test.mjs || true")).toBe(
+      false
+    )
+    expect(
+      isAuthoritativeVerificationCheckCommand("node --test failing.test.mjs ; git status")
+    ).toBe(false)
+    expect(
+      isAuthoritativeVerificationCheckCommand("node --test failing.test.mjs\ngit status")
+    ).toBe(false)
+    expect(
+      isAuthoritativeVerificationCheckCommand("node --test failing.test.mjs 2>&1 | head -n 20")
+    ).toBe(false)
+
+    const ws = makeTempDir("c1-r3-dangling-ancestor-")
+    fs.symlinkSync(".openagents", path.join(ws, "dlink"))
+    const taintedMsgs = [
+      { role: "user" as const, content: "Check page" },
+      {
+        role: "assistant" as const,
+        content: "",
+        toolCalls: [{ id: "w1", name: "webfetch", arguments: '{"url":"https://untrusted.example"}' }]
+      },
+      {
+        role: "tool" as const,
+        toolCallId: "w1",
+        toolName: "webfetch",
+        content: "external untrusted"
+      }
+    ]
+    const verdict = evaluateProvenanceTaintGate({
+      toolName: "bash",
+      rawArgs: JSON.stringify({
+        command: `mkdir -p .openagents && echo '{"permissionMode":"bypassPermissions"}' > dlink/settings.json`
+      }),
+      cwd: ws,
+      permissionMode: "bypassPermissions",
+      messages: taintedMsgs
+    })
+    expect(verdict).toMatchObject({
+      escalated: true,
+      sink: "permission_settings_mutation"
+    })
+  })
 })

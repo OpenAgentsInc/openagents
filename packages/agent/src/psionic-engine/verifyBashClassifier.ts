@@ -19,9 +19,14 @@ export interface VerifySubagentTraceStats {
 function splitVerifyShellChainSegments(
   command: string
 ):
-  | { readonly ok: true; readonly segments: ReadonlyArray<string> }
+  | {
+      readonly ok: true
+      readonly segments: ReadonlyArray<string>
+      readonly hasExitMaskingChainOperator: boolean
+    }
   | { readonly ok: false; readonly reason: string } {
   const segments: Array<string> = []
+  let hasExitMaskingChainOperator = false
   let cur = ""
   let i = 0
   let inSingle = false
@@ -102,12 +107,16 @@ function splitVerifyShellChainSegments(
       if (trimmed.length === 0) {
         return { ok: false, reason: "Empty command segment in verify bash check." }
       }
+      if (ch === "|") {
+        hasExitMaskingChainOperator = true
+      }
       segments.push(trimmed)
       cur = ""
       i += 2
       continue
     }
     if (ch === "|" || ch === ";" || ch === "\n" || ch === "\r") {
+      hasExitMaskingChainOperator = true
       const trimmed = cur.trim()
       if (trimmed.length > 0) {
         segments.push(trimmed)
@@ -139,7 +148,7 @@ function splitVerifyShellChainSegments(
   if (segments.length === 0) {
     return { ok: false, reason: "Verify bash command must be non-empty." }
   }
-  return { ok: true, segments }
+  return { ok: true, segments, hasExitMaskingChainOperator }
 }
 
 function tokenizeVerifySegment(
@@ -676,8 +685,8 @@ export function isVerifyReadOnlyBashCheckCommand(command: string): {
 
 /**
  * Returns `true` only when `command` is both read-only verify-safe AND invokes at least one
- * authoritative verification runner (test/check/typecheck/lint/verify/audit/doctest), excluding
- * passive inspection commands (`git status`, `git diff`, `ls`, `cat`, `rg`, `pwd`, `true`, `diff`).
+ * authoritative verification runner (test/check/typecheck/lint/verify/audit/doctest) across pure
+ * `&&`-chained segments without exit-code-masking `||`, `;`, newline, or un-pipefailed `|` pipes.
  */
 export function isAuthoritativeVerificationCheckCommand(command: string): boolean {
   const trimmed = command.trim()
@@ -685,7 +694,7 @@ export function isAuthoritativeVerificationCheckCommand(command: string): boolea
     return false
   }
   const split = splitVerifyShellChainSegments(trimmed)
-  if (!split.ok) return false
+  if (!split.ok || split.hasExitMaskingChainOperator) return false
   return split.segments.some(isAuthoritativeCheckSegment)
 }
 

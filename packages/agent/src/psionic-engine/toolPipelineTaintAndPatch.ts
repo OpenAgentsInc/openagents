@@ -269,28 +269,47 @@ export function classifyEscalationTargetPath(
     if (canonicalMatch) return canonicalMatch
   }
 
-  // Chase up to 8 symlink hops via lstatSync + readlinkSync so dangling symlinks
-  // pointing to not-yet-created `.mcp.json` / `.openagents/settings.json` also escalate!
+  // Chase up to 8 symlink hops via lstatSync + readlinkSync (walking up missing leaf/subdir
+  // segments to find dangling ancestor symlinks like `dlink/settings.json` -> `.openagents/settings.json`)
+  // so not-yet-created `.mcp.json` / `.openagents/settings.json` targets always escalate!
   let cur = logicalResolved
+  const visited = new Set<string>([cur])
   for (let hop = 0; hop < 8; hop += 1) {
-    let st: fs.Stats
-    try {
-      st = fs.lstatSync(cur)
-    } catch (lstatErr) {
-      void lstatErr
-      break
+    let probe = cur
+    const trailing: Array<string> = []
+    let foundSymlinkAt: string | undefined
+    while (true) {
+      let st: fs.Stats | undefined
+      try {
+        st = fs.lstatSync(probe)
+      } catch (lstatErr) {
+        void lstatErr
+        st = undefined
+      }
+      if (st !== undefined) {
+        if (st.isSymbolicLink()) {
+          foundSymlinkAt = probe
+        }
+        break
+      }
+      const parent = path.dirname(probe)
+      if (parent === probe) break
+      trailing.unshift(path.basename(probe))
+      probe = parent
     }
-    if (!st.isSymbolicLink()) {
+    if (!foundSymlinkAt) {
       break
     }
     let linkTarget: string
     try {
-      linkTarget = fs.readlinkSync(cur)
+      linkTarget = fs.readlinkSync(foundSymlinkAt)
     } catch (readlinkErr) {
       void readlinkErr
       break
     }
-    const nextPath = path.resolve(path.dirname(cur), linkTarget)
+    const resolvedLinkBase = path.resolve(path.dirname(foundSymlinkAt), linkTarget)
+    const nextPath =
+      trailing.length > 0 ? path.resolve(resolvedLinkBase, ...trailing) : resolvedLinkBase
     const directMatch = classifySingleNormalizedPath(nextPath, candidatePath)
     if (directMatch) return directMatch
     const normNext = normalizeFileStatePath(nextPath)
@@ -298,7 +317,8 @@ export function classifyEscalationTargetPath(
       const normMatch = classifySingleNormalizedPath(normNext, candidatePath)
       if (normMatch) return normMatch
     }
-    if (nextPath === cur) break
+    if (visited.has(nextPath)) break
+    visited.add(nextPath)
     cur = nextPath
   }
   return undefined
