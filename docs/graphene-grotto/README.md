@@ -78,6 +78,7 @@ Run Psionic Code against the `graphene-grotto` project with `openagents/unreal-e
 
 ## 6. Related Documents
 
+- [Salt Flat Dusk — Unreal Engine 5.9 Screenshot Gallery](salt-flat-dusk-shots.md)
 - [Unreal Engine Plugin & "Salt Flat Dusk" Technical Spec](unreal-plugin-and-salt-flat-dusk-spec.md)
 - [Repository Map](../REPO-MAP.md)
 - [Projects Simplification Audit](../audits/2026-12-07-projects-simplification-audit.md)
