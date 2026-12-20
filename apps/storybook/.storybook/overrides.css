@@ -1,0 +1,149 @@
+/* Darklit v2 Preview & Docs stylesheet for @openagentsinc/storybook. */
+@import "@ui-sdk/core/layer.css";
+@import "@openagentsinc/ui/styles/layers.css";
+@import "tailwindcss";
+@import "@ui-sdk/core/web.css" layer(components);
+@source "../../../packages/ui/src";
+@import "@openagentsinc/ui/styles/index.css";
+@import "@openagentsinc/ui/styles/experimental.css";
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+.sb-show-main,
+.sb-main-padded,
+.sb-main-centered,
+#storybook-root,
+#storybook-docs,
+.sbdocs,
+.sbdocs-wrapper,
+.sbdocs-content {
+  background: var(--oa-void, #000000) !important;
+  color: var(--oa-ink-body, #a1a1a6);
+  font-family: var(--font-sans) !important;
+  overscroll-behavior: none;
+}
+
+/* Strip stock Storybook loaders and shadows across Canvas and Docs */
+.sb-loader,
+.sb-preparing-story,
+.sb-preparing-docs {
+  display: none !important;
+}
+
+.sbdocs *,
+.docblock-argstable *,
+.docblock-source *,
+.sbdocs-preview {
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+
+.sbdocs-preview,
+.docblock-source,
+.docblock-argstable {
+  background: var(--oa-surface-0, #09090b) !important;
+  border: 1px solid var(--oa-hairline, rgba(255, 255, 255, 0.08)) !important;
+  border-radius: 12px !important;
+}
+
+.docblock-argstable th,
+.docblock-argstable td,
+.sbdocs label,
+.sbdocs button,
+.sbdocs select,
+.sbdocs input,
+.sbdocs textarea {
+  font-family: var(--font-sans) !important;
+  font-size: 13px !important;
+  text-transform: none !important;
+  letter-spacing: normal !important;
+}
+
+.docblock-source code,
+.docblock-source pre,
+.sbdocs code,
+.sbdocs pre {
+  font-family: var(--font-mono) !important;
+  font-size: 12.5px !important;
+  line-height: 20px !important;
+}
+
+/* Ground simulation */
+html[data-oa-ground="void"],
+html[data-oa-ground="void"] body,
+.oa-sb-stage[data-ground="void"] {
+  background: var(--oa-void, #000000) !important;
+}
+
+.oa-sb-stage[data-ground="surface-0"] {
+  background: var(--oa-surface-0, #09090b) !important;
+}
+
+.oa-sb-stage[data-ground="surface-1"] {
+  background: var(--oa-surface-1, #0e0e11) !important;
+}
+
+/* Viewport frame constraints matching /library (.oa-lib-scroll > .oa-lib-frame) */
+.sb-show-main.sb-main-centered {
+  display: block !important;
+  padding: 24px !important;
+}
+
+#storybook-root {
+  width: 100%;
+  min-height: calc(100vh - 48px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.oa-sb-frame {
+  width: 100%;
+  margin: 0 auto;
+  border: 0 !important;
+}
+
+.oa-sb-frame[data-viewport="390"] {
+  width: 390px;
+  max-width: 100%;
+  border: 1px solid var(--oa-hairline-subtle, rgba(255, 255, 255, 0.05)) !important;
+}
+
+.oa-sb-frame[data-viewport="768"] {
+  width: 768px;
+  max-width: 100%;
+  border: 1px solid var(--oa-hairline-subtle, rgba(255, 255, 255, 0.05)) !important;
+}
+
+.oa-sb-frame[data-viewport="1440"] {
+  width: 100%;
+  max-width: 1440px;
+}
+
+.oa-sb-stage {
+  width: 100%;
+  padding: 24px;
+  border-radius: 12px;
+}
+
+.oa-sb-stage[data-layout="fill"] {
+  display: block;
+  width: 100%;
+  min-height: 360px;
+}
+
+/* Reduced-motion toolbar simulation */
+html[data-oa-reduced-motion="true"] *,
+html[data-oa-reduced-motion="true"] *::before,
+html[data-oa-reduced-motion="true"] *::after,
+.oa-sb-stage[data-reduced-motion="true"] *,
+.oa-sb-stage[data-reduced-motion="true"] *::before,
+.oa-sb-stage[data-reduced-motion="true"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+}

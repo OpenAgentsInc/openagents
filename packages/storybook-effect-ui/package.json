@@ -1,0 +1,76 @@
+{
+  "name": "@openagentsinc/storybook-effect-ui",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE",
+  "private": true,
+  "type": "module",
+  "description": "Native Effect v4 (effect/ui) Storybook WebRenderer, Vite framework, Schema Controls enhancer, and defineStories indexer.",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "development": "./src/index.ts",
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./preset": {
+      "types": "./dist/types/preset.d.ts",
+      "import": "./dist/preset.js",
+      "default": "./dist/preset.js"
+    },
+    "./entry-preview": {
+      "development": "./src/entry-preview.ts",
+      "types": "./dist/types/entry-preview.d.ts",
+      "import": "./dist/entry-preview.js",
+      "default": "./dist/entry-preview.js"
+    },
+    "./entry-preview-docs": {
+      "development": "./src/entry-preview-docs.ts",
+      "types": "./dist/types/entry-preview-docs.d.ts",
+      "import": "./dist/entry-preview-docs.js",
+      "default": "./dist/entry-preview-docs.js"
+    },
+    "./portable-stories": {
+      "development": "./src/portable-stories.ts",
+      "types": "./dist/types/portable-stories.d.ts",
+      "import": "./dist/portable-stories.js",
+      "default": "./dist/portable-stories.js"
+    },
+    "./define-stories-runtime": {
+      "development": "./src/defineStoriesRuntime.ts",
+      "types": "./dist/types/defineStoriesRuntime.d.ts",
+      "import": "./dist/defineStoriesRuntime.js",
+      "default": "./dist/defineStoriesRuntime.js"
+    },
+    "./events": {
+      "development": "./src/events.ts",
+      "types": "./dist/types/events.d.ts",
+      "import": "./dist/events.js",
+      "default": "./dist/events.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "clean": "node -e \"import('node:fs').then(fs=>fs.rmSync('dist',{recursive:true,force:true}))\"",
+    "check": "tsc --noEmit -p tsconfig.json",
+    "build": "pnpm run clean && vp build --config vite.config.ts && tsc -p tsconfig.build.json",
+    "test": "pnpm run build && vitest run --config vitest.config.ts"
+  },
+  "dependencies": {
+    "@openagentsinc/ui": "workspace:*",
+    "@storybook/builder-vite": "8.6.14",
+    "effect": "catalog:effect",
+    "storybook": "8.6.14",
+    "typescript": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "happy-dom": "^21.0.0",
+    "vite": "catalog:",
+    "vite-plus": "catalog:",
+    "vitest": "catalog:"
+  }
+}

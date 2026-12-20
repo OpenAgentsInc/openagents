@@ -1,0 +1,32 @@
+{
+  "name": "@openagentsinc/storybook",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE",
+  "private": true,
+  "type": "module",
+  "description": "Darklit v2 Effect UI component workbench and documentation portal.",
+  "scripts": {
+    "dev": "STORYBOOK_DISABLE_TELEMETRY=1 SSH_CONNECTION=1 storybook dev -p 6006 --no-open",
+    "build": "STORYBOOK_DISABLE_TELEMETRY=1 CI=1 SSH_CONNECTION=1 storybook build -o storybook-static",
+    "check": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@openagentsinc/storybook-effect-ui": "workspace:*",
+    "@openagentsinc/ui": "workspace:*",
+    "@storybook/addon-a11y": "8.6.14",
+    "@storybook/addon-essentials": "8.6.14",
+    "@storybook/blocks": "8.6.14",
+    "@storybook/builder-vite": "8.6.14",
+    "@tailwindcss/vite": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "^19.0.0",
+    "@ui-sdk/core": "0.1.0-beta.24",
+    "effect": "catalog:effect",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "storybook": "8.6.14",
+    "tailwindcss": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  }
+}

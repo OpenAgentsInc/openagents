@@ -1,0 +1,20 @@
+import { Meta } from "@storybook/blocks"
+
+<Meta title="Overview/Darklit System" />
+
+# OpenAgents Darklit (`v2`)
+
+The interface in the limit is a black void (`#000000`), one ring (`○`), and almost no words.
+
+## Architecture
+
+- **One story format (`defineStories`)**: Every `*.stories.ts` file under `packages/ui/src/` drives both the embedded `/library` route in `apps/web` (with sub-second `HtmlServer.renderToHtml` and `HtmlPlay` checks) and this Storybook workbench via `@openagentsinc/storybook-effect-ui`.
+- **Stateful Effect UI (`effect/ui/html`)**: Stories mount through `BrowserHost.mountEffect` inside a closeable Effect `Scope`. Editing Controls patches `props` in-place via `root.setProps` without resetting internal `Html.component` `Model` state, running fibers, focus, or open popovers.
+- **Darklit governance**: Use the toolbar chips (`390` · `768` · `1440`, `void` · `surface-0` · `surface-1`, `normal` · `reduced`) and the **Effect MVU**, **Darklit Lint**, and **Accessibility** panels below the canvas to inspect `Model` updates, `slowPhases` budgets (`4ms` update / `16ms` view & flush), resolved `--oa-*` tokens, and live word ceilings.
+
+## Catalog Groups
+
+- **Foundations** — Color, Type (`Psionic Sans` & `Psionic Mono`), Space & radius, Motion, Icons, Ring grammar, Copy budgets, Blueprints.
+- **Primitives** — `RingGlyph`, `InlinePair`, `Row`, `GlyphTile`, `ValueChip`, `Button`, `Input`, `Popover`, `Menu`, `Select`, `InspectorCard`.
+- **Patterns** — `Sidebar`, `ConnectorTree`, `ExecutionRail`, `OAComposer`, `PresenceOrb`, `SplineGraph`, `DataflowGraph`, `DiffView`.
+- **Screens** — Full-screen Darklit fixtures verified at `390px` and `1440px`.

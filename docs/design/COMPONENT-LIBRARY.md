@@ -4,40 +4,26 @@
 **Status:** Decision and specification. The library isn't built yet. It is phase 2 of the [transition roadmap](2026-12-07-TRANSITION-ROADMAP.md).
 **Companion:** [DESIGN-BIBLE.md](DESIGN-BIBLE.md) holds the rules. This document holds the tool, the catalog, and the specification of every component.
 
-## 1. Decision: build our own library, not Storybook
+## 1. Architecture: one `defineStories` format across `/library` and `@openagentsinc/storybook-effect-ui`
 
-**We extend the existing in-repo showcase into a full component library. We don't adopt Storybook.**
+**One colocated `defineStories` file per component drives both the in-app `/library` route and the Darklit Storybook workbench (`apps/storybook`), while keeping `@openagentsinc/ui` free of Storybook and React dependencies.**
 
 ### 1.1 What exists today
 
-- `packages/ui/src/showcase/` holds five pages (3,970 lines): `UiShowcase`, `UiComposerPage`, `UiDesktopKitPage`, `UiSidebarShowcase`, `UiMultiplayerRoomShowcase`.
-- The web app routes to them (`SettingsAndOverlaysSlice.ts:33-36,360-371`), so they run inside the real shell with the real theme code.
-- Two test files already drive them: `apps/web/src/tests/UiDesignSystem.test.ts` and `DesktopKitUi.play.test.ts`, using `HtmlPlay`, `HtmlLocator` and `ssr` from `effect/ui/html/testing`.
-- Every primitive is either a function `(h, options) => node` (for example `Badge`) or an `Html.component` with a typed props schema, model and messages (for example `UiShowcase`).
+- `packages/ui/src/**/*.stories.ts` holds 135+ colocated `defineStories` modules (`Foundations`, `Primitives`, `Patterns`, `Screens`), collected by `packages/ui/src/library/registry.ts` and verified in Vitest via `HtmlServer.renderToHtml` and `HtmlPlay`.
+- `apps/web` mounts `LibraryShell` at `/library` inside the live product shell with zero extra dependencies in `packages/ui/package.json`.
+- `packages/storybook-effect-ui` (`@openagentsinc/storybook-effect-ui`) and `apps/storybook` (`@openagentsinc/storybook`) consume the same `packages/ui/src/**/*.stories.ts` files unmodified alongside `.mdx` guides, interactive `Schema` Controls, MVU state/phase telemetry, Darklit word-budget linting, and `@storybook/addon-a11y`.
 
-The gaps: one page mixes about 40 components, there is no page per component, no control panel, no state matrix, no written spec beside the example, no visual snapshot, and no public URL.
+### 1.2 How `/library` and `@openagentsinc/storybook-effect-ui` complement each other
 
-### 1.2 Comparison
-
-| Criterion | Storybook | Our own library |
+| Criterion | In-app `/library` (`@openagentsinc/ui/library`) | `@openagentsinc/storybook-effect-ui` + `apps/storybook` |
 |---|---|---|
-| Renders our components | No renderer exists for `effect/ui`. The HTML renderer accepts a DOM node, so each story needs a wrapper that starts an Effect runtime and mounts the component. | Native. Stories are `effect/ui` views. |
-| Controls | Generated from React props or written by hand as `argTypes`. Our `Schema` props and option interfaces don't map across. | Generated from `Schema` for components. A small control spec for function primitives. |
-| Interaction tests | Its own `play` functions and test runner. We would keep two harnesses. | `HtmlPlay`, which we already use. |
-| Theme, tokens, fonts | Loaded a second time in a preview frame. The frame can drift from the app. | The app's own theme code and CSS. What the library shows is what ships. |
-| Dependencies | A second toolchain beside ours, with its own manager UI, builder and addon versions to keep current. | None new. Vite and Vitest are already here. |
-| The library's own look | Storybook's chrome. It can be themed, not rebuilt. | Built from our primitives on `#000000`. The library is the first product surface that is 100% compliant, and a test of the system. |
-| Docs beside examples | MDX docs pages. Good. | Markdown spec blocks rendered by our `Markdown` primitive. |
-| Accessibility checks, viewport and theme switches | Mature addons. This is Storybook's real advantage. | We build three small things: a viewport frame, a theme switch, and an axe run in tests. |
-| Visual regression | Through a paid service or a separate runner. | A headless screenshot per story, compared in CI. We already capture screens headlessly. |
-| Agents writing stories | A separate format to learn. | The same view code agents already write. |
-| Cost to start | Low for a React project. High here, because of the adapter. | About one week on top of the existing showcase. |
-
-**Why this is firm.** The usual reason to pick Storybook is that it already understands your component model. It doesn't understand ours. We would pay for an adapter, a second runtime and a second test harness to get a shell we would then want to restyle. The showcase, the routes and the play tests already exist.
-
-**What would change the decision.** If the kit moved to a framework Storybook supports natively, or if outside contributors needed a familiar tool more than we need fidelity, revisit it.
-
-*Note: this comparison rests on general knowledge of Storybook's HTML and web-component renderers and wasn't checked against its current release. The decisive facts are in our repository: the component model, the existing showcase, and the existing test harness.*
+| Renders `effect/ui` | Native `LibraryShell` (`effect/ui/html`) inside `apps/web` and `HtmlServer.renderToHtml` in Vitest. | Native `EffectUiRenderer` mounting view functions and `Html.component` trees via `BrowserHost.mountEffect(..., { head: false, key })`. |
+| Live Control edits | `LibraryShell` updates args in its `Model` and re-renders `renderStory`. | `renderToCanvas` calls `root.setProps(...)` in-place when `forceRemount` is `false`, preserving internal `Html.component` `Model` state, active fibers, focus, and open popovers; story switches close the mount `Scope` via `Scope.close(scope, Exit.void)`. |
+| Controls derivation | `control.*` descriptors and `control.fromSchema` over `Schema.Struct`. | `effectSchemaArgTypesEnhancer` introspects `Html.component` `definition.props.fields` (`SchemaAST`) and `defineStories` controls at runtime with zero build-time docgen. |
+| Story authoring | `export default defineStories({...})` beside each component. | Zero rewrite: `defineStoriesIndexer` (`experimental_indexers` + Vite pre-transform) compiles every `defineStories` module into CSF stories, `Matrix` grids, and autodocs. |
+| Bundle boundary | Zero third-party workbench dependencies in `@openagentsinc/ui`. | Hosted in `apps/storybook` so `packages/ui/package.json` and all `@openagentsinc/ui` entrypoints remain 100% pure (`bundle-boundaries.test.ts`). |
+| Look and governance | Built from Darklit primitives on `#000000`. | Darklit Manager and Preview (`#000000` `--oa-void`, `Psionic Sans` / `Psionic Mono`, `1px` hairlines, zero shadows, pruned stock chrome) plus `addon-effect-mvu`, `addon-darklit-lint` (`countStoryWords` vs `budget.words` + resolved `--oa-*` tokens), and `@storybook/addon-a11y`. |
 
 ### 1.3 What we take from Storybook
 

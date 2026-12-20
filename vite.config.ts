@@ -27,6 +27,7 @@ const sharedIgnorePatterns = [
   "**/dist/**",
   "**/out/**",
   "**/build/**",
+  "**/storybook-static/**",
   "**/_generated/**",
   "**/Generated/**",
   "**/.shots/**",
