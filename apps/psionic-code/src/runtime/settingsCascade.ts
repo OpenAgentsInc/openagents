@@ -46,12 +46,23 @@ export type SettingSourceName = "user" | "project" | "local"
 
 export const ALL_SETTING_SOURCES: ReadonlyArray<SettingSourceName> = ["user", "project", "local"]
 
+export interface SettingsStallWatchdogBlock {
+  readonly enabled?: boolean | undefined
+  readonly maxUnsteeredRounds?: number | "infinite" | "unlimited" | null | undefined
+  readonly pauseOnStall?: boolean | undefined
+}
+
 export interface PsionicEnvOverrides {
   readonly configDir?: string | undefined
   readonly model?: string | undefined
   readonly fallbackModel?: string | undefined
   readonly effortLevel?: ReasoningEffortProfile | undefined
   readonly apiTimeoutMs?: number | undefined
+  readonly maxToolRounds?: number | "infinite" | undefined
+  readonly maxUnsteeredRounds?: number | "infinite" | undefined
+  readonly maxContinuations?: number | "infinite" | undefined
+  readonly stallWatchdogEnabled?: boolean | undefined
+  readonly stallWatchdogPauseOnStall?: boolean | undefined
   readonly autoCompact?: boolean | undefined
   readonly autoMemory?: boolean | undefined
   readonly enableLocalLlmMemory?: boolean | undefined
@@ -115,6 +126,10 @@ export interface PsionicSettings {
   readonly theme?: PreferenceThemeName | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly apiTimeoutMs?: number | undefined
+  readonly maxToolRounds?: number | "infinite" | "unlimited" | null | undefined
+  readonly maxUnsteeredRounds?: number | "infinite" | "unlimited" | null | undefined
+  readonly maxContinuations?: number | "infinite" | "unlimited" | null | undefined
+  readonly stallWatchdog?: SettingsStallWatchdogBlock | undefined
   readonly permissionMode?: AgentPermissionMode | undefined
   readonly permissions?: SettingsPermissionsBlock | undefined
   readonly tools?: ReadonlyArray<string> | undefined
@@ -261,11 +276,25 @@ function parsePositiveIntEnvValue(raw: string | undefined): number | undefined {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined
 }
 
+function parseRoundCeilingEnvValue(raw: string | undefined): number | "infinite" | undefined {
+  if (!raw) return undefined
+  const lower = raw.trim().toLowerCase()
+  if (!lower) return undefined
+  if (lower === "0" || lower === "infinite" || lower === "unlimited" || lower === "inf" || lower === "none") {
+    return "infinite"
+  }
+  if (/^\d+$/.test(lower)) {
+    const parsed = Number.parseInt(lower, 10)
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined
+  }
+  return undefined
+}
+
 function parseBooleanEnvValue(raw: string | undefined): boolean | undefined {
   if (!raw) return undefined
   const lower = raw.trim().toLowerCase()
-  if (lower === "1" || lower === "true") return true
-  if (lower === "0" || lower === "false") return false
+  if (lower === "1" || lower === "true" || lower === "on") return true
+  if (lower === "0" || lower === "false" || lower === "off") return false
   return undefined
 }
 
@@ -289,6 +318,11 @@ export function readPsionicEnvOverrides(
   const rawFallbackModel = env["PSIONIC_FALLBACK_MODEL"]?.trim()
   const effortLevel = parseEffortEnvValue(env["PSIONIC_EFFORT_LEVEL"])
   const apiTimeoutMs = parsePositiveIntEnvValue(env["PSIONIC_API_TIMEOUT_MS"])
+  const maxToolRounds = parseRoundCeilingEnvValue(env["PSIONIC_MAX_TOOL_ROUNDS"])
+  const maxUnsteeredRounds = parseRoundCeilingEnvValue(env["PSIONIC_MAX_UNSTEERED_ROUNDS"])
+  const maxContinuations = parseRoundCeilingEnvValue(env["PSIONIC_MAX_CONTINUATIONS"])
+  const stallWatchdogEnabled = parseBooleanEnvValue(env["PSIONIC_STALL_WATCHDOG"])
+  const stallWatchdogPauseOnStall = parseBooleanEnvValue(env["PSIONIC_STALL_WATCHDOG_PAUSE"])
   const disableAutoCompact = parseBooleanEnvValue(env["PSIONIC_DISABLE_AUTO_COMPACT"]) === true
   const disableAutoMemory = parseBooleanEnvValue(env["PSIONIC_DISABLE_AUTO_MEMORY"]) === true
   const enableLocalLlmMemory = parseBooleanEnvValue(env["PSIONIC_AUTO_MEMORY_LLM"])
@@ -312,6 +346,11 @@ export function readPsionicEnvOverrides(
       : {}),
     ...(effortLevel !== undefined ? { effortLevel } : {}),
     ...(apiTimeoutMs !== undefined ? { apiTimeoutMs } : {}),
+    ...(maxToolRounds !== undefined ? { maxToolRounds } : {}),
+    ...(maxUnsteeredRounds !== undefined ? { maxUnsteeredRounds } : {}),
+    ...(maxContinuations !== undefined ? { maxContinuations } : {}),
+    ...(stallWatchdogEnabled !== undefined ? { stallWatchdogEnabled } : {}),
+    ...(stallWatchdogPauseOnStall !== undefined ? { stallWatchdogPauseOnStall } : {}),
     ...(autoCompact !== undefined ? { autoCompact } : {}),
     ...(autoMemory !== undefined ? { autoMemory } : {}),
     ...(enableLocalLlmMemory !== undefined ? { enableLocalLlmMemory } : {}),
@@ -1235,6 +1274,32 @@ export function loadSettingsCascade(options: LoadSettingsCascadeOptions): Settin
   }
   if (envOverrides.effortLevel !== undefined) envPatch["reasoningEffort"] = envOverrides.effortLevel
   if (envOverrides.apiTimeoutMs !== undefined) envPatch["apiTimeoutMs"] = envOverrides.apiTimeoutMs
+  if (envOverrides.maxToolRounds !== undefined) {
+    envPatch["maxToolRounds"] = envOverrides.maxToolRounds
+  }
+  if (envOverrides.maxUnsteeredRounds !== undefined) {
+    envPatch["maxUnsteeredRounds"] = envOverrides.maxUnsteeredRounds
+  }
+  if (envOverrides.maxContinuations !== undefined) {
+    envPatch["maxContinuations"] = envOverrides.maxContinuations
+  }
+  if (
+    envOverrides.stallWatchdogEnabled !== undefined ||
+    envOverrides.stallWatchdogPauseOnStall !== undefined ||
+    envOverrides.maxUnsteeredRounds !== undefined
+  ) {
+    envPatch["stallWatchdog"] = {
+      ...(envOverrides.stallWatchdogEnabled !== undefined
+        ? { enabled: envOverrides.stallWatchdogEnabled }
+        : {}),
+      ...(envOverrides.stallWatchdogPauseOnStall !== undefined
+        ? { pauseOnStall: envOverrides.stallWatchdogPauseOnStall }
+        : {}),
+      ...(envOverrides.maxUnsteeredRounds !== undefined
+        ? { maxUnsteeredRounds: envOverrides.maxUnsteeredRounds }
+        : {})
+    }
+  }
   if (envOverrides.autoCompact !== undefined) envPatch["autoCompact"] = envOverrides.autoCompact
   if (envOverrides.autoMemory !== undefined) envPatch["autoMemory"] = envOverrides.autoMemory
   if (envOverrides.enableLocalLlmMemory !== undefined) {

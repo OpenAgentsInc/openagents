@@ -67,7 +67,7 @@ import {
   isVerifyReadOnlyBashCheckCommand
 } from "./verifyBashClassifier.ts"
 
-export const DEFAULT_MAX_ENGINE_ROUNDS = 64
+export const DEFAULT_MAX_ENGINE_ROUNDS = Number.POSITIVE_INFINITY
 export const DEFAULT_ENGINE_SPILL_CHAR_LIMIT = 40_000
 
 export interface EngineSteerItem {

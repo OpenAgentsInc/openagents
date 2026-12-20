@@ -91,7 +91,10 @@ import type { CommandSessionAdapter } from "./commandRegistry.ts"
 import type { MidTurnCompactionOptions } from "./compaction.ts"
 import type { CompactionHostState } from "./compactionCoordinator.ts"
 import type { EditAutoRepairCaller } from "./editAutoRepair.ts"
-import type { StallWatchdogOptions } from "./stallWatchdog.ts"
+import {
+  normalizeConfiguredRoundCeiling,
+  type StallWatchdogOptions
+} from "./stallWatchdog.ts"
 import type { TtsrCoordinatorOptions } from "./ttsrRules.ts"
 import type { ContextBreakdownReport } from "./contextBreakdown.ts"
 import {
@@ -1624,11 +1627,33 @@ export function initSessionCoreStores(deps: {
       sessionOptions?.scrubEnv ??
       !(cascadedSettings.allowAllEnvVars === true || cascadedSettings.scrubSubprocessEnv === false),
     envAllowlist: sessionOptions?.envAllowlist ?? cascadedSettings.envAllowlist,
-    maxToolRounds:
-      sessionOptions?.maxToolRounds !== undefined &&
-      Number.isFinite(sessionOptions.maxToolRounds) &&
-      sessionOptions.maxToolRounds > 0
-        ? Math.round(sessionOptions.maxToolRounds)
-        : Number.POSITIVE_INFINITY
+    maxToolRounds: normalizeConfiguredRoundCeiling(
+      sessionOptions?.maxToolRounds ?? cascadedSettings.maxToolRounds,
+      Number.POSITIVE_INFINITY
+    ),
+    maxGoalContinuations: normalizeConfiguredRoundCeiling(
+      sessionOptions?.maxGoalContinuations ?? cascadedSettings.maxContinuations,
+      Number.POSITIVE_INFINITY
+    ),
+    stallWatchdogOptions:
+      sessionOptions?.stallWatchdog !== undefined ||
+      cascadedSettings.stallWatchdog !== undefined ||
+      cascadedSettings.maxUnsteeredRounds !== undefined
+        ? {
+            ...(cascadedSettings.maxUnsteeredRounds !== undefined
+              ? { level3MaxUnsteeredRounds: cascadedSettings.maxUnsteeredRounds }
+              : {}),
+            ...(cascadedSettings.stallWatchdog?.enabled !== undefined
+              ? { enabled: cascadedSettings.stallWatchdog.enabled }
+              : {}),
+            ...(cascadedSettings.stallWatchdog?.maxUnsteeredRounds !== undefined
+              ? { level3MaxUnsteeredRounds: cascadedSettings.stallWatchdog.maxUnsteeredRounds }
+              : {}),
+            ...(cascadedSettings.stallWatchdog?.pauseOnStall !== undefined
+              ? { pauseOnStall: cascadedSettings.stallWatchdog.pauseOnStall }
+              : {}),
+            ...sessionOptions?.stallWatchdog
+          }
+        : undefined
   }
 }

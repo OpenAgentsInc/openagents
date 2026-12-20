@@ -38,6 +38,14 @@
       "out": "apps/psionic-code/tests/tear/compaction-shake.dst.ts"
     },
     {
+      "id": "post-edit-level1-cooldown-reset",
+      "kind": "property",
+      "file": "apps/psionic-code/tests/tear/stall-watchdog.tear.ts",
+      "token": "tpbt1_VFBCVAEBiNG5fHetNF0HAAEHAAAAAAABBwAAAAAABAcAAAAAAAAHAAAAAAABBwAAAAAAAAcAAAAAAAEHAAAAAChr9s0",
+      "test": "omp04-stall-watchdog",
+      "out": "apps/psionic-code/tests/tear/stall-watchdog-cooldown.dst.ts"
+    },
+    {
       "id": "psionic-prompt-cache-compact-verbose-read-sync",
       "kind": "property",
       "file": "apps/psionic-code/tests/tear/prompt-cache-stability.tear.ts",

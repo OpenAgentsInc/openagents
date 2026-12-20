@@ -11,7 +11,7 @@ import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 
-export const DEFAULT_MAX_GOAL_CONTINUATIONS = 16
+export const DEFAULT_MAX_GOAL_CONTINUATIONS = Number.POSITIVE_INFINITY
 export const DEFAULT_MAX_UNCHANGED_GOAL_SNAPSHOTS = 3
 export const MIN_CONSECUTIVE_BLOCKER_TURNS = 3
 export const MAX_CONSECUTIVE_EMPTY_GOAL_TURNS = 2

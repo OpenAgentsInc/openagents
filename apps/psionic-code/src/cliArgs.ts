@@ -108,7 +108,7 @@ export interface ParsedCliArgs {
   readonly exportSelector?: string | undefined; readonly exportOutput?: string | undefined; readonly exportFormat?: ExportFormat | undefined; readonly exportRedact?: boolean | undefined; readonly exportForce?: boolean | undefined; readonly exportUpgrade?: string | undefined
   readonly themeName?: PreferenceThemeName | undefined; readonly tuiScreenMode?: PreferenceTuiScreenMode | undefined
   readonly goal?: string | undefined; readonly goalBudget?: number | undefined; readonly rsi?: string | undefined; readonly rsiBench?: string | undefined; readonly rsiCapUsdMicros?: number | undefined; readonly rsiCloud?: boolean | undefined
-  readonly maxContinuations?: number | undefined; readonly persistent?: boolean | undefined; readonly coordinator?: boolean | undefined; readonly policyPath?: string | undefined
+  readonly maxRounds?: number | undefined; readonly maxContinuations?: number | undefined; readonly persistent?: boolean | undefined; readonly coordinator?: boolean | undefined; readonly policyPath?: string | undefined
   readonly mcpServers?: ReadonlyArray<string> | undefined; readonly mcpConfigs?: ReadonlyArray<string> | undefined; readonly strictMcpConfig?: boolean | undefined; readonly addDirs?: ReadonlyArray<string> | undefined
   readonly agentsJson?: string | undefined; readonly agents?: Readonly<Record<string, unknown>> | undefined; readonly agent?: string | undefined
   readonly settingsArgs?: ReadonlyArray<string> | undefined; readonly settingSources?: ReadonlyArray<SettingSourceName> | undefined
@@ -152,7 +152,7 @@ export function extractSharedCliArgs(shared: SharedConfigInput): Omit<ParsedCliA
     exportRedact: shared.noRedact ? false : undefined, exportForce: shared.force ? true : undefined, exportUpgrade: opt(shared.upgradeAtif),
     themeName: opt(shared.theme), tuiScreenMode: shared.classic ? "classic" : shared.fullscreen ? "fullscreen" : undefined,
     goal, goalBudget: opt(shared.goalBudget), rsi, rsiBench: opt(shared.rsiBench), rsiCapUsdMicros: opt(shared.rsiCap), rsiCloud: opt(shared.rsiCloud),
-    maxContinuations: opt(shared.maxContinuations), persistent: goal !== undefined || rsi !== undefined ? true : opt(shared.persistent),
+    maxRounds: opt(shared.maxRounds), maxContinuations: opt(shared.maxContinuations), persistent: goal !== undefined || rsi !== undefined ? true : opt(shared.persistent),
     coordinator: opt(shared.coordinator), policyPath: opt(shared.policy),
     mcpServers: nonEmptyComma(shared.mcp), mcpConfigs: shared.mcpConfig.length > 0 ? [...shared.mcpConfig] : undefined, strictMcpConfig: opt(shared.strictMcpConfig),
     addDirs: nonEmptyComma(shared.addDir), agentsJson: agentsEntry?.raw, agents: agentsEntry?.parsed, agent: opt(shared.agent),
@@ -286,7 +286,10 @@ export function buildCliSettingsContext(
     ["appendSystemPrompt", options.resolvedAppendSystemPrompt ?? parsed.appendSystemPrompt],
     ["additionalDirectories", parsed.addDirs ? [...parsed.addDirs] : undefined],
     ["agent", parsed.agent], ["agents", parsed.agents], ["verbose", parsed.verbose],
-    ["verboseTranscript", parsed.verbose === true ? true : undefined], ["debug", parsed.debug], ["debugFile", parsed.debugFile]
+    ["verboseTranscript", parsed.verbose === true ? true : undefined], ["debug", parsed.debug], ["debugFile", parsed.debugFile],
+    ["maxToolRounds", parsed.maxRounds === Number.POSITIVE_INFINITY ? "infinite" : parsed.maxRounds],
+    ["maxUnsteeredRounds", parsed.maxRounds === Number.POSITIVE_INFINITY ? "infinite" : parsed.maxRounds],
+    ["maxContinuations", parsed.maxContinuations === Number.POSITIVE_INFINITY ? "infinite" : parsed.maxContinuations]
   ]
   for (const [k, v] of pairs) if (v !== undefined) cliFlags[k] = v
   return {

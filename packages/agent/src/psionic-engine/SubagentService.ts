@@ -475,7 +475,7 @@ export const makeSubagentService = Effect.fn("PsionicEngine.SubagentService.make
         headers: input.headers,
         systemPrompt,
         reasoningEffort: input.reasoningEffort,
-        maxRounds: input.maxRounds ?? 24,
+        maxRounds: input.maxRounds ?? Number.POSITIVE_INFINITY,
         history: childHistory,
         onHistoryCommitted: (next) => {
           childHistory = next

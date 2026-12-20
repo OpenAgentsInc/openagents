@@ -8,7 +8,16 @@ import { cloudCapabilities } from "#capabilities/cloud"
 import { BUILTIN_COMMAND_HANDLERS } from "../src/chat/commandRegistry.ts"
 import { ChatTurnEvent, type ChatEndpoint } from "../src/chat/provider.ts"
 import { ChatSession } from "../src/chat/session.ts"
-import { StallWatchdog, normalizeTimeoutTarget } from "../src/chat/stallWatchdog.ts"
+import {
+  DEFAULT_LEVEL3_MAX_UNSTEERED_ROUNDS,
+  StallWatchdog,
+  normalizeConfiguredRoundCeiling,
+  normalizeTimeoutTarget
+} from "../src/chat/stallWatchdog.ts"
+import { DEFAULT_MAX_GOAL_CONTINUATIONS } from "../src/chat/goalMode.ts"
+import { parseCliArgs, buildCliSettingsContext } from "../src/cliArgs.ts"
+import { readPsionicEnvOverrides, loadSettingsCascade } from "../src/runtime/settingsCascade.ts"
+import { DEFAULT_MAX_ENGINE_ROUNDS } from "@openagentsinc/agent/psionic-engine/index.ts"
 import { createSessionTranscript, parseSessionFile } from "../src/chat/transcript.ts"
 import {
   computeLineHash,
@@ -627,5 +636,112 @@ describe("Stall-Triggered Advisor Watchdog & Runaway-Turn Circuit Breaker (#1488
       prompt:
         "Continue from the previous checkpoint with a fresh watchdog budget: narrow to auth.test.ts"
     })
+  })
+
+  it("defaults all round/continuation ceilings to Infinity (never stopping at 60 unsteered rounds or across 8+ edit-interleaved compactions) while honoring CLI/env/settings overrides", async () => {
+    expect(DEFAULT_LEVEL3_MAX_UNSTEERED_ROUNDS).toBe(Number.POSITIVE_INFINITY)
+    expect(DEFAULT_MAX_ENGINE_ROUNDS).toBe(Number.POSITIVE_INFINITY)
+    expect(DEFAULT_MAX_GOAL_CONTINUATIONS).toBe(Number.POSITIVE_INFINITY)
+    expect(normalizeConfiguredRoundCeiling(undefined)).toBe(Number.POSITIVE_INFINITY)
+    expect(normalizeConfiguredRoundCeiling(null)).toBe(Number.POSITIVE_INFINITY)
+    expect(normalizeConfiguredRoundCeiling(0)).toBe(Number.POSITIVE_INFINITY)
+    expect(normalizeConfiguredRoundCeiling("infinite")).toBe(Number.POSITIVE_INFINITY)
+    expect(normalizeConfiguredRoundCeiling("unlimited")).toBe(Number.POSITIVE_INFINITY)
+    expect(normalizeConfiguredRoundCeiling(120)).toBe(120)
+
+    // 1. Run 85 unsteered rounds + 8 mid-turn compactions with forward file edits -> NEVER pauses!
+    const defaultWatchdog = new StallWatchdog()
+    for (let r = 0; r < 85; r += 1) {
+      if (r > 0 && r % 10 === 0) {
+        defaultWatchdog.recordCompaction()
+      }
+      const decision = await defaultWatchdog.evaluateRound({
+        round: r,
+        userGoal: "Implement full multi-package feature without stopping",
+        results: [
+          {
+            effectiveName: "edit",
+            effectiveRawArgs: JSON.stringify({ filePath: `src/mod_${r % 5}.ts` }),
+            summary: `src/mod_${r % 5}.ts`,
+            ok: true,
+            deduped: false,
+            mutated: true,
+            preview: "1 replacement",
+            content: "Applied edit.",
+            durationMs: 8
+          }
+        ],
+        mode: "local",
+        activeEndpoint: mockLocalEndpoint
+      })
+      expect(decision.action).toBe("none")
+    }
+    expect(defaultWatchdog.snapshot(85).unsteeredRounds).toBe(85)
+    expect(defaultWatchdog.snapshot(85).midTurnCompactions).toBe(0)
+
+    // 2. pauseOnStall: false prevents Level 3 pause even on 4 consecutive dedup blocks
+    const nonPausingWatchdog = new StallWatchdog({ pauseOnStall: false })
+    for (let r = 0; r < 6; r += 1) {
+      const dec = await nonPausingWatchdog.evaluateRound({
+        round: r,
+        userGoal: "keep going",
+        results: [
+          {
+            effectiveName: "grep",
+            effectiveRawArgs: '{"pattern":"dup"}',
+            summary: "dup",
+            ok: false,
+            deduped: true,
+            mutated: false,
+            preview: "dup",
+            content: "Duplicate tool call blocked",
+            durationMs: 1
+          }
+        ],
+        mode: "local",
+        activeEndpoint: mockLocalEndpoint
+      })
+      expect(dec.action).not.toBe("pause")
+    }
+
+    // 3. Explicit CLI flags (--max-rounds, --max-continuations) & env overrides (PSIONIC_*)
+    const parsedInf = parseCliArgs(["--max-rounds", "infinite", "--max-continuations", "0", "-p", "go"])
+    expect(parsedInf.maxRounds).toBe(Number.POSITIVE_INFINITY)
+    expect(parsedInf.maxContinuations).toBe(Number.POSITIVE_INFINITY)
+
+    const parsedFinite = parseCliArgs(["--max-rounds", "250", "--max-continuations", "500", "-p", "go"])
+    expect(parsedFinite.maxRounds).toBe(250)
+    expect(parsedFinite.maxContinuations).toBe(500)
+    const cliCtx = buildCliSettingsContext(parsedFinite, { env: {} })
+    expect(cliCtx.cliFlags?.maxToolRounds).toBe(250)
+    expect(cliCtx.cliFlags?.maxUnsteeredRounds).toBe(250)
+    expect(cliCtx.cliFlags?.maxContinuations).toBe(500)
+
+    const envOverrides = readPsionicEnvOverrides({
+      PSIONIC_MAX_TOOL_ROUNDS: "infinite",
+      PSIONIC_MAX_UNSTEERED_ROUNDS: "150",
+      PSIONIC_STALL_WATCHDOG: "0",
+      PSIONIC_STALL_WATCHDOG_PAUSE: "false"
+    })
+    expect(envOverrides.maxToolRounds).toBe("infinite")
+    expect(envOverrides.maxUnsteeredRounds).toBe(150)
+    expect(envOverrides.stallWatchdogEnabled).toBe(false)
+    expect(envOverrides.stallWatchdogPauseOnStall).toBe(false)
+
+    const ws = makeTempDir("psionic-watchdog-settings-")
+    const cfgDir = path.join(ws, "cfg")
+    fs.mkdirSync(cfgDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(cfgDir, "settings.json"),
+      JSON.stringify({
+        maxToolRounds: "infinite",
+        stallWatchdog: { enabled: false, pauseOnStall: false, maxUnsteeredRounds: null }
+      }),
+      "utf8"
+    )
+    const resolved = loadSettingsCascade({ cwd: ws, configDir: cfgDir, env: {} })
+    expect(resolved.settings.maxToolRounds).toBe("infinite")
+    expect(resolved.settings.stallWatchdog?.enabled).toBe(false)
+    expect(resolved.settings.stallWatchdog?.pauseOnStall).toBe(false)
   })
 })

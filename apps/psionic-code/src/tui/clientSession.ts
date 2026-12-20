@@ -1471,7 +1471,7 @@ export async function connectTuiClientSession(
         if (updatedGoal.status !== "active") {
           return { kind: "stop", reason: `Goal ${updatedGoal.status}.` }
         }
-        const maxCont = options.maxGoalContinuations ?? 20
+        const maxCont = options.maxGoalContinuations ?? Number.POSITIVE_INFINITY
         if (updatedGoal.continuationTurns >= maxCont) {
           goalStore.setStatus("paused")
           return {
@@ -1517,7 +1517,7 @@ export async function connectTuiClientSession(
         if (updatedRsi.status !== "active") {
           return { kind: "stop", reason: `RSI loop ${updatedRsi.status}.` }
         }
-        const maxCont = options.maxGoalContinuations ?? 20
+        const maxCont = options.maxGoalContinuations ?? Number.POSITIVE_INFINITY
         if (updatedRsi.continuationTurns >= maxCont) {
           rsiStore.setStatus("paused")
           return {
@@ -1534,7 +1534,8 @@ export async function connectTuiClientSession(
       if (delta.wasInterrupted) {
         return { kind: "stop", reason: "Turn interrupted." }
       }
-      if (persistentMode && persistentFollowUpTurns < 3) {
+      const maxPersistCont = options.maxGoalContinuations ?? Number.POSITIVE_INFINITY
+      if (persistentMode && persistentFollowUpTurns < maxPersistCont) {
         const openTodos = todoStore
           .list()
           .filter((t) => t.status === "pending" || t.status === "in_progress")

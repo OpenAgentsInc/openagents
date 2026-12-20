@@ -45,7 +45,8 @@ Usage:
 | `--rsi-bench CMD` | Reproducible benchmark command for `--rsi` |
 | `--rsi-cap USD` | Monthly Cloud USD credit cap for `--rsi` (e.g. `$25` or `40`) |
 | `--rsi-cloud` | Onboard and run `--rsi` against OpenAgents Cloud RSI-as-a-Service |
-| `--max-continuations N` | Maximum automatic continuation turns for `--goal` / `--rsi` / `--persistent` (`1..200`, default `16`) |
+| `--max-rounds N\|infinite` | Maximum tool rounds per turn (`0` or `infinite` = unlimited; default `infinite`) |
+| `--max-continuations N\|infinite` | Maximum automatic continuation turns for `--goal` / `--rsi` / `--persistent` (`0` or `infinite` = unlimited; default `infinite`) |
 | `--persistent` | Start session in persistent mode (`/persistent`) |
 | `--theme dark\|light\|none` | Terminal color theme preset (also respects `PSIONIC_THEME` and `NO_COLOR`) |
 | `--resume [id\|file.atif.jsonl]` | Resume latest/specific saved session or import an `.atif.jsonl`, `.atif-e.jsonl`, or `.atif.json` trajectory |

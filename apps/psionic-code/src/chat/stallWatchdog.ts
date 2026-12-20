@@ -13,8 +13,10 @@
  *   advisor diagnosis (`<= 15s`, `<= 800` output tokens) strictly via OpenAgents API
  *   (`buildOpenAgentsCloudEndpoint` -> `${origin}/api/v1`); in `--local` mode, synthesizes
  *   a zero-network structured local self-critique from the 10-call deterministic ledger.
- * - **Level 3 (Hard Runaway Guardrail):** `midTurnCompactions >= 5`, `rounds >= 60` without
- *   user steering, or `consecutiveDedupBlocks >= 4`. Cleanly pauses the turn (`forcedSynthesis: false`)
+ * - **Level 3 (Hard Runaway Guardrail):** `midTurnCompactions >= 5` (without file edits),
+ *   `consecutiveDedupBlocks >= 4`, or an optional user-configured `level3MaxUnsteeredRounds`
+ *   (defaults to `Infinity` / unlimited so active coding turns NEVER stop prematurely).
+ *   Cleanly pauses the turn (`forcedSynthesis: false`) unless `pauseOnStall: false` is set,
  *   with a structured Markdown checkpoint report; resets cleanly on user steering or `/continue`.
  */
 import * as Option from "effect/Option"
@@ -44,10 +46,31 @@ export const DEFAULT_LEVEL1_DECODER_RETRACTIONS = 2
 export const DEFAULT_LEVEL1_DECODER_EOS_FALLBACKS = 2
 export const DEFAULT_LEVEL2_ROUNDS_SINCE_PROGRESS = 20
 export const DEFAULT_LEVEL3_MID_TURN_COMPACTIONS = 5
-export const DEFAULT_LEVEL3_MAX_UNSTEERED_ROUNDS = 60
+export const DEFAULT_LEVEL3_MAX_UNSTEERED_ROUNDS = Number.POSITIVE_INFINITY
 export const DEFAULT_LEVEL3_CONSECUTIVE_DEDUP_BLOCKS = 4
 export const DEFAULT_LEVEL3_DECODER_RETRACTIONS = 6
 export const DEFAULT_LEVEL3_DECODER_EOS_FALLBACKS = 4
+
+export type ConfigurableRoundLimit = number | "infinite" | "unlimited" | null | undefined
+
+export function normalizeConfiguredRoundCeiling(
+  raw: ConfigurableRoundLimit,
+  defaultCeiling: number = Number.POSITIVE_INFINITY
+): number {
+  if (raw === undefined) return defaultCeiling
+  if (raw === null) return Number.POSITIVE_INFINITY
+  if (typeof raw === "string") {
+    const lower = raw.trim().toLowerCase()
+    if (lower === "infinite" || lower === "unlimited" || lower === "inf" || lower === "none" || lower === "0") {
+      return Number.POSITIVE_INFINITY
+    }
+    const parsed = Number(lower)
+    if (Number.isFinite(parsed) && parsed >= 1) return Math.floor(parsed)
+    return Number.POSITIVE_INFINITY
+  }
+  if (!Number.isFinite(raw) || raw <= 0) return Number.POSITIVE_INFINITY
+  return Math.floor(raw)
+}
 export const MAX_ADVISOR_TIMEOUT_MS = 15_000
 export const MAX_ADVISOR_OUTPUT_TOKENS = 800
 const MAX_LEDGER_ENTRIES = 10
@@ -116,10 +139,12 @@ export interface StallWatchdogOptions {
   readonly level1DecoderEosFallbacks?: number | undefined
   readonly level2RoundsSinceProgress?: number | undefined
   readonly level3MidTurnCompactions?: number | undefined
-  readonly level3MaxUnsteeredRounds?: number | undefined
+  readonly level3MaxUnsteeredRounds?: ConfigurableRoundLimit
+  readonly maxUnsteeredRounds?: ConfigurableRoundLimit
   readonly level3ConsecutiveDedupBlocks?: number | undefined
   readonly level3DecoderRetractions?: number | undefined
   readonly level3DecoderEosFallbacks?: number | undefined
+  readonly pauseOnStall?: boolean | undefined
   readonly enableCloudAdvisor?: boolean | undefined
   readonly advisorTimeoutMs?: number | undefined
   readonly advisorCaller?: StallWatchdogAdvisorCaller | undefined
@@ -424,6 +449,7 @@ export class StallWatchdog {
   private readonly level3ConsecutiveDedupBlocks: number
   private readonly level3DecoderRetractions: number
   private readonly level3DecoderEosFallbacks: number
+  private readonly pauseOnStall: boolean
   private readonly enableCloudAdvisor: boolean
   private readonly advisorTimeoutMs: number
   private readonly advisorCaller: StallWatchdogAdvisorCaller | undefined
@@ -476,14 +502,17 @@ export class StallWatchdog {
       options.level2RoundsSinceProgress ?? DEFAULT_LEVEL2_ROUNDS_SINCE_PROGRESS
     this.level3MidTurnCompactions =
       options.level3MidTurnCompactions ?? DEFAULT_LEVEL3_MID_TURN_COMPACTIONS
-    this.level3MaxUnsteeredRounds =
-      options.level3MaxUnsteeredRounds ?? DEFAULT_LEVEL3_MAX_UNSTEERED_ROUNDS
+    this.level3MaxUnsteeredRounds = normalizeConfiguredRoundCeiling(
+      options.level3MaxUnsteeredRounds ?? options.maxUnsteeredRounds,
+      DEFAULT_LEVEL3_MAX_UNSTEERED_ROUNDS
+    )
     this.level3ConsecutiveDedupBlocks =
       options.level3ConsecutiveDedupBlocks ?? DEFAULT_LEVEL3_CONSECUTIVE_DEDUP_BLOCKS
     this.level3DecoderRetractions =
       options.level3DecoderRetractions ?? DEFAULT_LEVEL3_DECODER_RETRACTIONS
     this.level3DecoderEosFallbacks =
       options.level3DecoderEosFallbacks ?? DEFAULT_LEVEL3_DECODER_EOS_FALLBACKS
+    this.pauseOnStall = options.pauseOnStall !== false
     this.enableCloudAdvisor = options.enableCloudAdvisor !== false
     this.advisorTimeoutMs = Math.min(
       MAX_ADVISOR_TIMEOUT_MS,
@@ -760,13 +789,16 @@ export class StallWatchdog {
     }
 
     if (roundMutatedFile) {
-      // Any genuine file mutation lifts quarantined retry blocks and resets error/dedup streaks
+      // Any genuine file mutation lifts quarantined retry blocks and resets error/dedup/compaction streaks
       this.quarantinedSignatures.clear()
       this.quarantinedTimeoutTargets.clear()
       this.timeoutCountsByTarget.clear()
       this.repeatedTimeoutTarget = 0
+      this.midTurnCompactions = 0
       this.decoderRetractions = 0
       this.decoderEosFallbacks = 0
+      this.firedLevel1Reasons.clear()
+      this.lastLevel1Round = -10
     }
 
     if (roundDedupCount > 0) {
@@ -805,7 +837,7 @@ export class StallWatchdog {
                 ? "unsteered_round_ceiling"
                 : undefined
 
-    if (level3Reason !== undefined) {
+    if (level3Reason !== undefined && this.pauseOnStall) {
       const checkpointReport = this.formatLevel3CheckpointReport(round + 1, level3Reason)
       const statusSummary = `Stall watchdog paused turn (Level 3: ${level3Reason.replaceAll("_", " ")})`
       return {
@@ -1068,12 +1100,15 @@ export class StallWatchdog {
     const failingLine = this.lastFailureSignature
       ? `\`${this.lastFailureSignature.slice(0, 160)}\`${this.lastFailureDetail ? ` — ${this.lastFailureDetail}` : ""}`
       : "No single failing command recorded (budget ceiling reached)"
+    const budgetLabel = Number.isFinite(this.level3MaxUnsteeredRounds)
+      ? `another ${this.level3MaxUnsteeredRounds}-round budget`
+      : "a fresh watchdog budget"
     const nextStep =
       reason === "consecutive_dedup_blocks"
         ? "Provide a specific constraint or target file, or run `/continue` to resume with a fresh watchdog budget."
         : reason === "mid_turn_compactions"
           ? "Break the remaining work into a focused follow-up prompt (or run `/continue` to proceed on the narrowed scope)."
-          : "Review the checkpoint above and reply with steering guidance or `/continue` to grant another 60-round budget."
+          : `Review the checkpoint above and reply with steering guidance or \`/continue\` to grant ${budgetLabel}.`
 
     return [
       `### Watchdog Checkpoint — Turn Paused (${reasonLabel})`,

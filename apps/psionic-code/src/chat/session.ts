@@ -194,7 +194,7 @@ import type {
   DecisionAuditStore,
   DecisionGateSettings
 } from "./decisionGate.ts"
-import { DEFAULT_MAX_GOAL_CONTINUATIONS, type GoalStore } from "./goalMode.ts"
+import type { GoalStore } from "./goalMode.ts"
 import { NestedInstructionTracker, type DiscoveredInstructionFile } from "./instructions.ts"
 import type { PsionicMemoryStore } from "./memoryStore.ts"
 import { MicroCompactState, type MicroCompactResult } from "./microCompact.ts"
@@ -579,7 +579,6 @@ export class ChatSession {
     this.localLlmMemoryCaller = sessionOptions?.localLlmMemoryCaller
     this.enableEditAutoRepair = sessionOptions?.enableEditAutoRepair
     this.editAutoRepairCaller = sessionOptions?.editAutoRepairCaller
-    this.stallWatchdogOptions = sessionOptions?.stallWatchdog
     this.ttsrOptions = sessionOptions?.ttsr
     this.sessionColor = sessionOptions?.sessionColor ?? "default"
     this.prefersReducedMotion =
@@ -592,8 +591,6 @@ export class ChatSession {
     this.mode = cloudCapabilities.cloudEnabled ? mode : "local"
     this.reasoningEffort = sessionOptions?.reasoningEffort ?? DEFAULT_REASONING_EFFORT
     this.persistentMode = sessionOptions?.persistentMode === true
-    this.maxGoalContinuations =
-      sessionOptions?.maxGoalContinuations ?? DEFAULT_MAX_GOAL_CONTINUATIONS
     const normalizedSubagent = sessionOptions?.subagentModel?.trim()
     this.subagentModel =
       normalizedSubagent &&
@@ -637,6 +634,8 @@ export class ChatSession {
     this.fileStateCache = stores.fileStateCache
     this.turnSnapshots = stores.turnSnapshots
     this.maxToolRounds = stores.maxToolRounds
+    this.maxGoalContinuations = stores.maxGoalContinuations
+    this.stallWatchdogOptions = stores.stallWatchdogOptions
     this.contextWindowTokensOverride = sessionOptions?.contextWindowTokens
     this.subagents = new SubagentRegistry()
     this.coordinatorMode = this.depth === 0 && sessionOptions?.coordinatorMode === true

@@ -152,7 +152,20 @@ export const SharedFlags = {
   }, "Token budget for --goal / --rsi (e.g. 200k, 1m)"),
   rsi: CliFlag.trimmedOpt("rsi", "Start an autonomous local RSI loop"),
   rsiBench: CliFlag.trimmedOpt("rsi-bench", "Reproducible benchmark command for --rsi"),
-  maxContinuations: intOpt("max-continuations", (n) => n >= 1 && n <= 200, "integer 1..200", "Max automatic continuation turns (default: 16)"),
+  maxRounds: CliFlag.parsedOpt("max-rounds", (raw) => {
+    const l = raw.trim().toLowerCase()
+    if (l === "0" || l === "infinite" || l === "unlimited" || l === "inf") return Number.POSITIVE_INFINITY
+    const n = Number(l)
+    if (!Number.isSafeInteger(n) || n < 1) throw new Error("positive integer >= 1, 0, or infinite")
+    return n
+  }, "Max tool rounds per turn (0 or infinite = unlimited; default: infinite)"),
+  maxContinuations: CliFlag.parsedOpt("max-continuations", (raw) => {
+    const l = raw.trim().toLowerCase()
+    if (l === "0" || l === "infinite" || l === "unlimited" || l === "inf") return Number.POSITIVE_INFINITY
+    const n = Number(l)
+    if (!Number.isSafeInteger(n) || n < 1) throw new Error("positive integer >= 1, 0, or infinite")
+    return n
+  }, "Max automatic continuation turns (0 or infinite = unlimited; default: infinite)"),
   persistent: CliFlag.boolOpt("persistent", "Start session in persistent mode"),
   coordinator: CliFlag.boolOpt("coordinator", "Start session in Coordinator Mode"),
   policy: CliFlag.rawOpt("policy", "Load a custom System One PolicyManifest JSON file"),

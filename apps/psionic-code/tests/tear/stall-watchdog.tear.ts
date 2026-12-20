@@ -371,6 +371,7 @@ export default test<
       w.state.consecutiveDedupBlocks += 1
     } else if (action.op === "healthyEdit") {
       w.state.consecutiveDedupBlocks = 0
+      w.state.midTurnCompactions = 0
       w.state.vitestTimeoutsSinceEdit = 0
     } else if (action.op === "vitestTimeout") {
       w.state.vitestTimeoutsSinceEdit += 1
