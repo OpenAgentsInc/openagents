@@ -42,6 +42,7 @@ import {
   type InvokedSkillRecord,
   type InvokedSkillSource
 } from "../skills/discovery.ts"
+import { isForeignOrPluginSkill } from "../skills/roots.ts"
 import {
   buildSkillInvocationTelemetryEvent,
   detectImplicitSkillInvocationsForToolCall,
@@ -467,7 +468,12 @@ export function expandSkillContentWithHooksEffect(
 
     // Trust-gated `!`command`` preprocessing runs BEFORE user `$ARGUMENTS` substitution,
     // gated through `PreSkillShellCommand` hooks + Layer 4 shell safety prior to spawn.
-    if (options.trustedWorkspace === true && out.includes("!`")) {
+    // Plugin skills and foreign dot-directory skills NEVER execute inline `!`command`` (`R3` #1, `C2-07`).
+    if (
+      options.trustedWorkspace === true &&
+      !isForeignOrPluginSkill(skill) &&
+      out.includes("!`")
+    ) {
       const timeoutMs = Math.max(
         100,
         Math.min(

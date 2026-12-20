@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "openagents.nostr.nip-ext.v1",
+  "description": "NIP-EXT v1 extension release manifest (kind:3184) and push curation/revocation status record (kind:3185) written in canonical RFC 8785 JCS (#14928, #14933).",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "kind",
+        "recordKind",
+        "eventId",
+        "pubkey",
+        "created_at",
+        "dTag",
+        "pluginId",
+        "version",
+        "trustTier",
+        "releaseDigest",
+        "manifestDigest",
+        "blossomUrls",
+        "bep52InfohashV2",
+        "nip35EventId",
+        "signatureEd25519"
+      ],
+      "properties": {
+        "schema": { "const": "openagents.nostr.nip-ext.v1" },
+        "kind": { "const": 3184 },
+        "recordKind": { "const": "extension_manifest" },
+        "eventId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "pubkey": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "created_at": { "type": "integer", "minimum": 1 },
+        "dTag": { "type": "string", "minLength": 1 },
+        "pluginId": { "type": "string", "pattern": "^[a-z0-9-]+/[a-z0-9-]+$" },
+        "version": { "type": "string", "minLength": 5 },
+        "trustTier": {
+          "type": "string",
+          "enum": ["data", "declarative", "sandboxed-mod", "first-party-effect"]
+        },
+        "releaseDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "manifestDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "blossomUrls": { "type": "array", "items": { "type": "string" } },
+        "bep52InfohashV2": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "nip35EventId": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "signatureEd25519": { "type": ["string", "null"], "pattern": "^[0-9a-f]{128}$" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "kind",
+        "recordKind",
+        "eventId",
+        "pubkey",
+        "created_at",
+        "pluginId",
+        "releaseDigest",
+        "status",
+        "reason",
+        "authorityRole",
+        "policySlug"
+      ],
+      "properties": {
+        "schema": { "const": "openagents.nostr.nip-ext.v1" },
+        "kind": { "const": 3185 },
+        "recordKind": { "const": "extension_status" },
+        "eventId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "pubkey": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "created_at": { "type": "integer", "minimum": 1 },
+        "pluginId": { "type": "string", "pattern": "^[a-z0-9-]+/[a-z0-9-]+$" },
+        "releaseDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "status": { "type": "string", "enum": ["active", "quarantined", "revoked"] },
+        "reason": { "type": "string", "minLength": 1 },
+        "authorityRole": { "type": "string", "enum": ["author", "curator"] },
+        "policySlug": { "type": ["string", "null"] }
+      }
+    }
+  ]
+}

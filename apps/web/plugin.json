@@ -1,25 +1,35 @@
 {
-  "$schema": "https://agent-plugins.org/schemas/v1/plugin.schema.json",
-  "name": "openagents",
+  "$schema": "https://agent-plugins.org/schemas/v2/openagents-plugin-v2.json",
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "openagents/control-plane",
+  "namespace": "openagents",
+  "name": "control-plane",
   "version": "1.0.0",
   "description": "Connect AI coding agents to OpenAgents cloud sandboxes, multi-repo Projects v2, connected desktop workstations, and the MCP 2026-07-28 control plane.",
   "homepage": "https://openagents.com/",
   "repository": "https://github.com/OpenAgentsInc/openagents",
   "license": "LicenseRef-MITNC-1.0",
-  "mcpServers": {
-    "openagents": {
-      "type": "streamable-http",
-      "url": "https://openagents.com/mcp"
-    },
-    "openagents-gateway": {
-      "type": "streamable-http",
-      "url": "https://openagents.com/mcp/gateway"
-    }
-  },
-  "skills": [
-    {
-      "name": "openagents",
-      "url": "https://openagents.com/.well-known/agent-skills/openagents/SKILL.md"
-    }
-  ]
+  "trustTier": "declarative",
+  "startupEstimatedTokens": 120,
+  "capabilities": {
+    "skills": [
+      {
+        "id": "openagents",
+        "path": ".well-known/agent-skills/openagents/SKILL.md",
+        "estimatedTokens": 120
+      }
+    ],
+    "mcpServers": [
+      {
+        "id": "openagents",
+        "transport": "http",
+        "sha256": "93f7a6a0b11afb01e7e3a7ce7b4a65f248637d35d08a689183be86910a1d2e54"
+      },
+      {
+        "id": "openagents-gateway",
+        "transport": "http",
+        "sha256": "3754b819e58702f03b7293f2b73275734ea7af07768d4176aff7c9dfe1f8c18e"
+      }
+    ]
+  }
 }

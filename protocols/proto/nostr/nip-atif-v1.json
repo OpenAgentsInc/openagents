@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "openagents.nostr.nip-atif.v1",
+  "description": "NIP-ATIF v1 sanitized trajectory distillation lineage record (kind:3198) attributing trace contributors in plugin royalty graphs (#14933).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "kind",
+    "eventId",
+    "pubkey",
+    "created_at",
+    "trajectoryId",
+    "atifVersion",
+    "artifactDigest",
+    "stepsDigest",
+    "contributorPubkey",
+    "doNotCaptureStripped",
+    "secretsScrubbed",
+    "pathsAnonymized",
+    "distilledPluginId",
+    "distilledReleaseDigest",
+    "derivation"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.nostr.nip-atif.v1" },
+    "kind": { "const": 3198 },
+    "eventId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "pubkey": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "created_at": { "type": "integer", "minimum": 1 },
+    "trajectoryId": { "type": "string", "minLength": 1 },
+    "atifVersion": { "type": "string", "enum": ["ATIF-v2.0", "ATIF-v1.8"] },
+    "artifactDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "stepsDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "contributorPubkey": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "doNotCaptureStripped": { "const": true },
+    "secretsScrubbed": { "const": true },
+    "pathsAnonymized": { "const": true },
+    "distilledPluginId": { "type": ["string", "null"], "pattern": "^[a-z0-9-]+/[a-z0-9-]+$" },
+    "distilledReleaseDigest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "derivation": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "sourceDigest"],
+          "properties": {
+            "kind": { "type": "string", "enum": ["redacted", "truncated", "converted"] },
+            "sourceDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+          }
+        }
+      ]
+    }
+  }
+}

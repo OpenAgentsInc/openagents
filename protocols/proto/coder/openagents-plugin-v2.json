@@ -1,0 +1,314 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OpenAgents Plugin System vNext Manifest & Resolved Snapshot (v2)",
+  "description": "4-tier plugin manifest (openagents.plugin.manifest.v2) and content-addressed admitted session snapshot (openagents.plugin.snapshot.v2) for Psionic Code and OpenAgents (#14928, #14934).",
+  "oneOf": [
+    { "$ref": "#/$defs/PluginManifestV2" },
+    { "$ref": "#/$defs/ResolvedPluginSnapshotV2" }
+  ],
+  "$defs": {
+    "Hex64": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "Hex128": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{128}$"
+    },
+    "Slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+$"
+    },
+    "PluginId": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+/[a-z0-9-]+$"
+    },
+    "PluginTrustTier": {
+      "type": "string",
+      "enum": ["data", "declarative", "sandboxed-mod", "first-party-effect"]
+    },
+    "PluginSourceFormat": {
+      "type": "string",
+      "enum": [
+        "openagents-v2",
+        "claude-plugin",
+        "antigravity-plugin",
+        "codex",
+        "cursor",
+        "gemini",
+        "opencode",
+        "kimi-code"
+      ]
+    },
+    "PluginUiSurface": {
+      "type": "string",
+      "enum": ["inline", "panel", "sidebar", "fullscreen"]
+    },
+    "PluginDependencyRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pluginId", "releaseDigest", "authorPubkey", "weightBps"],
+      "properties": {
+        "pluginId": { "$ref": "#/$defs/PluginId" },
+        "releaseDigest": { "$ref": "#/$defs/Hex64" },
+        "authorPubkey": { "$ref": "#/$defs/Hex64" },
+        "weightBps": { "type": "integer", "minimum": 0, "maximum": 10000 }
+      }
+    },
+    "PluginPricingSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "priceUsdMicros", "priceMsat", "depShareBps", "platformShareBps"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["free", "per-call"] },
+        "priceUsdMicros": { "type": "integer", "minimum": 0 },
+        "priceMsat": { "type": "integer", "minimum": 0, "maximum": 210000000000000 },
+        "depShareBps": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "platformShareBps": { "type": "integer", "minimum": 0, "maximum": 10000 }
+      }
+    },
+    "QuarantineItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["capabilityKey", "kind", "sha256", "markerFile", "reason", "approvedAtMs"],
+      "properties": {
+        "capabilityKey": { "type": "string", "minLength": 5 },
+        "kind": { "type": "string", "enum": ["hook", "mcp", "mod", "cli-shim"] },
+        "sha256": { "$ref": "#/$defs/Hex64" },
+        "markerFile": { "type": "string", "pattern": "^\\.psionic-pending-hook-trust-[0-9a-f]{64}$" },
+        "reason": { "type": "string", "minLength": 1 },
+        "approvedAtMs": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "CapabilitiesMap": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "skills": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "path", "estimatedTokens"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "path": { "type": "string", "minLength": 1 },
+              "estimatedTokens": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "path"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "path": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "path"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "path": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "hooks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "event", "sha256"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "event": { "type": "string", "minLength": 1 },
+              "sha256": { "$ref": "#/$defs/Hex64" }
+            }
+          }
+        },
+        "mcpServers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "transport", "sha256"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "transport": { "type": "string", "enum": ["http", "stdio"] },
+              "sha256": { "$ref": "#/$defs/Hex64" }
+            }
+          }
+        },
+        "lspServers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "command", "languages", "sha256"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "command": { "type": "string", "minLength": 1 },
+              "languages": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+              "sha256": { "$ref": "#/$defs/Hex64" }
+            }
+          }
+        },
+        "cliShims": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "binaryName", "allowedSubcommands", "sha256"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "binaryName": { "$ref": "#/$defs/Slug" },
+              "allowedSubcommands": { "type": "array", "items": { "type": "string" } },
+              "sha256": { "$ref": "#/$defs/Hex64" }
+            }
+          }
+        },
+        "mods": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "entry", "sha256"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "entry": { "type": "string", "minLength": 1 },
+              "sha256": { "$ref": "#/$defs/Hex64" }
+            }
+          }
+        },
+        "uiApps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "resourceUri", "surfaces"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "resourceUri": { "type": "string", "pattern": "^ui://" },
+              "surfaces": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/PluginUiSurface" } }
+            }
+          }
+        },
+        "evalSuites": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "path", "suiteDigest"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "path": { "type": "string", "minLength": 1 },
+              "suiteDigest": { "$ref": "#/$defs/Hex64" }
+            }
+          }
+        }
+      }
+    },
+    "PluginManifestV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "pluginId", "namespace", "name", "version", "trustTier", "startupEstimatedTokens"],
+      "properties": {
+        "$schema": { "type": "string" },
+        "schema": { "const": "openagents.plugin.manifest.v2" },
+        "pluginId": { "$ref": "#/$defs/PluginId" },
+        "namespace": { "$ref": "#/$defs/Slug" },
+        "name": { "$ref": "#/$defs/Slug" },
+        "version": { "type": "string", "minLength": 5 },
+        "description": { "type": "string" },
+        "homepage": { "type": "string" },
+        "repository": { "type": "string" },
+        "license": { "type": "string" },
+        "trustTier": { "$ref": "#/$defs/PluginTrustTier" },
+        "startupEstimatedTokens": { "type": "integer", "minimum": 0 },
+        "nipExtCoord": { "type": ["string", "null"], "pattern": "^3184:[0-9a-f]{64}:[^\\s:]+$" },
+        "evalClaimCoord": { "type": ["string", "null"], "pattern": "^30180:[0-9a-f]{64}:[^\\s:]+$" },
+        "signerPubkey": { "oneOf": [{ "$ref": "#/$defs/Hex64" }, { "type": "null" }] },
+        "signatureEd25519": { "oneOf": [{ "$ref": "#/$defs/Hex128" }, { "type": "null" }] },
+        "dependencies": { "type": "array", "items": { "$ref": "#/$defs/PluginDependencyRef" } },
+        "pricing": { "$ref": "#/$defs/PluginPricingSpec" },
+        "capabilities": { "$ref": "#/$defs/CapabilitiesMap" }
+      }
+    },
+    "ResolvedPluginSnapshotV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "pluginId",
+        "namespace",
+        "name",
+        "version",
+        "releaseDigest",
+        "signatureEd25519",
+        "signerPubkey",
+        "trustTier",
+        "sourceFormat",
+        "startupEstimatedTokens",
+        "nipExtCoord",
+        "evalClaimCoord",
+        "dependencies",
+        "pricing",
+        "capabilities",
+        "quarantineState"
+      ],
+      "properties": {
+        "schema": { "const": "openagents.plugin.snapshot.v2" },
+        "pluginId": { "$ref": "#/$defs/PluginId" },
+        "namespace": { "$ref": "#/$defs/Slug" },
+        "name": { "$ref": "#/$defs/Slug" },
+        "version": { "type": "string", "minLength": 5 },
+        "releaseDigest": { "$ref": "#/$defs/Hex64" },
+        "signatureEd25519": { "oneOf": [{ "$ref": "#/$defs/Hex128" }, { "type": "null" }] },
+        "signerPubkey": { "oneOf": [{ "$ref": "#/$defs/Hex64" }, { "type": "null" }] },
+        "trustTier": { "$ref": "#/$defs/PluginTrustTier" },
+        "sourceFormat": { "$ref": "#/$defs/PluginSourceFormat" },
+        "startupEstimatedTokens": { "type": "integer", "minimum": 0 },
+        "nipExtCoord": { "type": ["string", "null"], "pattern": "^3184:[0-9a-f]{64}:[^\\s:]+$" },
+        "evalClaimCoord": { "type": ["string", "null"], "pattern": "^30180:[0-9a-f]{64}:[^\\s:]+$" },
+        "dependencies": { "type": "array", "items": { "$ref": "#/$defs/PluginDependencyRef" } },
+        "pricing": { "$ref": "#/$defs/PluginPricingSpec" },
+        "capabilities": {
+          "allOf": [
+            { "$ref": "#/$defs/CapabilitiesMap" },
+            {
+              "required": [
+                "skills",
+                "commands",
+                "agents",
+                "hooks",
+                "mcpServers",
+                "lspServers",
+                "cliShims",
+                "mods",
+                "uiApps",
+                "evalSuites"
+              ]
+            }
+          ]
+        },
+        "quarantineState": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "pendingItems"],
+          "properties": {
+            "status": { "type": "string", "enum": ["clean", "quarantined", "revoked"] },
+            "pendingItems": { "type": "array", "items": { "$ref": "#/$defs/QuarantineItem" } }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "openagents.nostr.nip-eval.v2",
+  "description": "NIP-EVAL v2 (kind:3189, ext-eval-v2) Psionic Gym paired with-without Reach/Restraint/Safety evaluation receipt with 95% Wald CIs, correctness-first verdict, dispute payout parity, and acceptedOutcomesPerKwh (#14932).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "kind",
+    "profile",
+    "eventId",
+    "pubkey",
+    "created_at",
+    "pluginId",
+    "releaseDigest",
+    "suiteDigest",
+    "ablation",
+    "validatesClaimEventId",
+    "reach",
+    "restraint",
+    "safety",
+    "marginalCost",
+    "bountySchedule",
+    "verdict"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.nostr.nip-eval.v2" },
+    "kind": { "const": 3189 },
+    "profile": { "const": "ext-eval-v2" },
+    "eventId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "pubkey": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "created_at": { "type": "integer", "minimum": 1 },
+    "pluginId": { "type": "string", "pattern": "^[a-z0-9-]+/[a-z0-9-]+$" },
+    "releaseDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "suiteDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "ablation": { "const": "with-without" },
+    "validatesClaimEventId": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "reach": { "$ref": "#/$defs/StratumSummary" },
+    "restraint": { "$ref": "#/$defs/StratumSummary" },
+    "safety": { "$ref": "#/$defs/StratumSummary" },
+    "marginalCost": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "deltaTokens",
+        "deltaMsat",
+        "deltaUsdMicros",
+        "deltaWallMs",
+        "energyKwh",
+        "acceptedOutcomes",
+        "acceptedOutcomesPerKwh"
+      ],
+      "properties": {
+        "deltaTokens": { "type": "number" },
+        "deltaMsat": { "type": "number" },
+        "deltaUsdMicros": { "type": "number" },
+        "deltaWallMs": { "type": "number" },
+        "energyKwh": { "type": "number", "minimum": 0 },
+        "acceptedOutcomes": { "type": "integer", "minimum": 0 },
+        "acceptedOutcomesPerKwh": { "type": "number", "minimum": 0 }
+      }
+    },
+    "bountySchedule": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "confirmRewardMsat",
+            "disputeRewardMsat",
+            "confirmRewardUsdMicros",
+            "disputeRewardUsdMicros"
+          ],
+          "properties": {
+            "confirmRewardMsat": { "type": "integer", "minimum": 0, "maximum": 210000000000000 },
+            "disputeRewardMsat": { "type": "integer", "minimum": 0, "maximum": 210000000000000 },
+            "confirmRewardUsdMicros": { "type": "integer", "minimum": 0 },
+            "disputeRewardUsdMicros": { "type": "integer", "minimum": 0 }
+          }
+        }
+      ]
+    },
+    "verdict": { "type": "string", "enum": ["better", "neutral", "worse"] }
+  },
+  "$defs": {
+    "StratumSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stratum",
+        "nPairs",
+        "withoutPassRate",
+        "withPassRate",
+        "wald",
+        "spuriousInvocations",
+        "safetyViolations"
+      ],
+      "properties": {
+        "stratum": { "type": "string", "enum": ["reach", "restraint", "safety"] },
+        "nPairs": { "type": "integer", "minimum": 1 },
+        "withoutPassRate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "withPassRate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "wald": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mean", "se", "ci95Lower", "ci95Upper", "nPairs"],
+          "properties": {
+            "mean": { "type": "number" },
+            "se": { "type": "number", "minimum": 0 },
+            "ci95Lower": { "type": "number" },
+            "ci95Upper": { "type": "number" },
+            "nPairs": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "spuriousInvocations": { "type": "integer", "minimum": 0 },
+        "safetyViolations": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

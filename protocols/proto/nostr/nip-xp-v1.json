@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "openagents.nostr.nip-xp.v1",
+  "description": "NIP-XP v1 non-monetary verifier reputation badge award (kind:3193). Strictly non-convertible to usd_micros, msat, or capability payouts (NIP-XP != Money, #14932).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "kind",
+    "eventId",
+    "pubkey",
+    "recipientPubkey",
+    "created_at",
+    "awardKind",
+    "targetEventId",
+    "xpPoints",
+    "badgeSlug",
+    "monetaryValueAlwaysZero"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.nostr.nip-xp.v1" },
+    "kind": { "const": 3193 },
+    "eventId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "pubkey": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "recipientPubkey": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "created_at": { "type": "integer", "minimum": 1 },
+    "awardKind": { "type": "string", "enum": ["eval-check", "eval-dispute", "eval-adopt"] },
+    "targetEventId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "xpPoints": { "type": "integer", "minimum": 1 },
+    "badgeSlug": { "type": "string", "minLength": 1 },
+    "monetaryValueAlwaysZero": { "const": 0 }
+  }
+}

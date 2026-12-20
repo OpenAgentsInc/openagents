@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "openagents.nostr.nip-mkt.v1",
+  "description": "NIP-MKT v1 private NIP-44 v2 commercial capability negotiation & NIP-DS v2 atomic pay-to-decrypt envelope (kind:3188; public NIP-90 frozen) (#14933).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "kind",
+    "eventId",
+    "pubkey",
+    "recipientPubkey",
+    "created_at",
+    "envelopeTag",
+    "encryption",
+    "sessionTagH",
+    "seq",
+    "prevRecordDigest",
+    "recordType",
+    "pluginId",
+    "releaseDigest",
+    "quotedMsat",
+    "payToDecrypt",
+    "ciphertext"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.nostr.nip-mkt.v1" },
+    "kind": { "const": 3188 },
+    "eventId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "pubkey": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "recipientPubkey": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "created_at": { "type": "integer", "minimum": 1 },
+    "envelopeTag": { "const": "oa:artifact:v1" },
+    "encryption": { "const": "nip44-v2" },
+    "sessionTagH": { "type": "string", "minLength": 1 },
+    "seq": { "type": "integer", "minimum": 1 },
+    "prevRecordDigest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "recordType": {
+      "type": "string",
+      "enum": [
+        "rfq",
+        "quote",
+        "order",
+        "order_ack",
+        "payment_instruction",
+        "pay_to_decrypt_bundle",
+        "payment_result",
+        "refund_offer",
+        "refund_accept",
+        "dispute",
+        "close"
+      ]
+    },
+    "pluginId": { "type": "string", "pattern": "^[a-z0-9-]+/[a-z0-9-]+$" },
+    "releaseDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "quotedMsat": { "type": "integer", "minimum": 0, "maximum": 210000000000000 },
+    "payToDecrypt": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ciphertextDigest", "paymentHash", "keyDerivation"],
+          "properties": {
+            "ciphertextDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "paymentHash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "keyDerivation": { "const": "hkdf-sha256-preimage" }
+          }
+        }
+      ]
+    },
+    "ciphertext": { "type": "string", "minLength": 1 }
+  }
+}

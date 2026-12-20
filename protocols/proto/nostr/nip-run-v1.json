@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "openagents.nostr.nip-run.v1",
+  "description": "NIP-RUN v1 immutable session capability admission pin and independent trainer check attestation (kind:3187) (#14928, #14932).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "kind",
+    "recordType",
+    "eventId",
+    "pubkey",
+    "created_at",
+    "sessionId",
+    "prevDigest",
+    "admittedPlugins",
+    "evalCheck"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.nostr.nip-run.v1" },
+    "kind": { "const": 3187 },
+    "recordType": { "type": "string", "enum": ["session_admit", "eval_check"] },
+    "eventId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "pubkey": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "created_at": { "type": "integer", "minimum": 1 },
+    "sessionId": { "type": "string", "minLength": 1 },
+    "prevDigest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "admittedPlugins": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["pluginId", "releaseDigest", "trustTier"],
+        "properties": {
+          "pluginId": { "type": "string", "pattern": "^[a-z0-9-]+/[a-z0-9-]+$" },
+          "releaseDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "trustTier": {
+            "type": "string",
+            "enum": ["data", "declarative", "sandboxed-mod", "first-party-effect"]
+          }
+        }
+      }
+    },
+    "evalCheck": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "claimEventId",
+            "releaseDigest",
+            "suiteDigest",
+            "verdict",
+            "reproducedReachDelta"
+          ],
+          "properties": {
+            "claimEventId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "releaseDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "suiteDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "verdict": { "type": "string", "enum": ["better", "neutral", "worse"] },
+            "reproducedReachDelta": { "type": "number" }
+          }
+        }
+      ]
+    }
+  }
+}

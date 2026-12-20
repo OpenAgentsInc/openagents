@@ -86,6 +86,7 @@ export {
   type SealOa3eOptions
 } from "./e2ee-v3.ts"
 export * from "./openagents-mode.ts"
+export * from "./plugin-vnext.ts"
 export * from "./tb-sprt-calibration.ts"
 export * from "./test-time-capabilities.ts"
 export * from "./openagents-handoff.ts"

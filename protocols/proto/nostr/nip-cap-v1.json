@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "openagents.nostr.nip-cap.v1",
+  "description": "NIP-CAP v1 addressable capability claim & pricing declaration (kind:30180) pinned to a verified NIP-EXT release digest and NIP-EVAL receipt (#14932).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "kind",
+    "eventId",
+    "pubkey",
+    "created_at",
+    "dTag",
+    "pluginId",
+    "releaseDigest",
+    "trustTier",
+    "nipExtEventId",
+    "evalReceiptEventId",
+    "suiteDigest",
+    "pricing",
+    "x402Supported",
+    "nipMktSupported"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.nostr.nip-cap.v1" },
+    "kind": { "const": 30180 },
+    "eventId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "pubkey": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "created_at": { "type": "integer", "minimum": 1 },
+    "dTag": { "type": "string", "minLength": 1 },
+    "pluginId": { "type": "string", "pattern": "^[a-z0-9-]+/[a-z0-9-]+$" },
+    "releaseDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "trustTier": {
+      "type": "string",
+      "enum": ["data", "declarative", "sandboxed-mod", "first-party-effect"]
+    },
+    "nipExtEventId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "evalReceiptEventId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "suiteDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "pricing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "priceUsdMicros", "priceMsat", "depShareBps", "platformShareBps"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["free", "per-call"] },
+        "priceUsdMicros": { "type": "integer", "minimum": 0 },
+        "priceMsat": { "type": "integer", "minimum": 0, "maximum": 210000000000000 },
+        "depShareBps": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "platformShareBps": { "type": "integer", "minimum": 0, "maximum": 10000 }
+      }
+    },
+    "x402Supported": { "type": "boolean" },
+    "nipMktSupported": { "type": "boolean" }
+  }
+}

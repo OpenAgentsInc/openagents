@@ -1573,10 +1573,7 @@ export const resolveRsiConfidentialityModelPolicy = (
   }
 }
 
-// ---------------------------------------------------------------------------
 // Statistical, Economic & Autonomous Shift Policy Helpers (`rsi-shift-policy.ts`)
-// ---------------------------------------------------------------------------
-
 export const selectRsiNextLever = selectNextRsiLever
 export const evaluateRsiCanarySprt = evaluateRsiSprtAbort
 export * from "./rsi-shift-policy.ts"

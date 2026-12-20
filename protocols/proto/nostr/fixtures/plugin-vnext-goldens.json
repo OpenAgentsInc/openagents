@@ -1,0 +1,557 @@
+{
+  "note": "Canonical RFC 8785 JCS golden vectors and refusal cases for OpenAgents Plugin System vNext (PLG-01..PLG-06, #14928-#14934).",
+  "goldens": [
+    {
+      "name": "plugin_manifest_v2",
+      "schema": "openagents.plugin.manifest.v2",
+      "sha256": "cab11f32bf11238b5c333ec55f87f230c6dc7940753bb3da0c6ed77d40dbe791",
+      "jcs": "{\"capabilities\":{\"evalSuites\":[{\"id\":\"core-eval\",\"path\":\"evals/suite.json\",\"suiteDigest\":\"d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1\"}],\"mods\":[{\"entry\":\"mods/index.js\",\"id\":\"sync-mod\",\"sha256\":\"a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2\"}],\"skills\":[{\"estimatedTokens\":80,\"id\":\"triage-guide\",\"path\":\"skills/triage/SKILL.md\"}],\"uiApps\":[{\"id\":\"board-card\",\"resourceUri\":\"ui://psionic-linear-sync/board.html\",\"surfaces\":[\"inline\",\"panel\",\"sidebar\",\"fullscreen\"]}]},\"dependencies\":[{\"authorPubkey\":\"c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2\",\"pluginId\":\"psionic/atif-bugfix-pack\",\"releaseDigest\":\"c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1\",\"weightBps\":2000}],\"description\":\"Sandboxed issue triage capability for Psionic Code\",\"evalClaimCoord\":\"30180:b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1:psionic-linear-sync\",\"name\":\"linear-sync\",\"namespace\":\"psionic\",\"nipExtCoord\":\"3184:b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1:psionic-linear-sync\",\"pluginId\":\"psionic/linear-sync\",\"pricing\":{\"depShareBps\":2000,\"mode\":\"per-call\",\"platformShareBps\":1000,\"priceMsat\":4000,\"priceUsdMicros\":4000},\"schema\":\"openagents.plugin.manifest.v2\",\"signatureEd25519\":\"99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999\",\"signerPubkey\":\"b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1\",\"startupEstimatedTokens\":140,\"trustTier\":\"sandboxed-mod\",\"version\":\"2.1.0\"}",
+      "record": {
+        "schema": "openagents.plugin.manifest.v2",
+        "pluginId": "psionic/linear-sync",
+        "namespace": "psionic",
+        "name": "linear-sync",
+        "version": "2.1.0",
+        "description": "Sandboxed issue triage capability for Psionic Code",
+        "trustTier": "sandboxed-mod",
+        "startupEstimatedTokens": 140,
+        "nipExtCoord": "3184:b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1:psionic-linear-sync",
+        "evalClaimCoord": "30180:b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1:psionic-linear-sync",
+        "signerPubkey": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+        "signatureEd25519": "99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999",
+        "dependencies": [
+          {
+            "pluginId": "psionic/atif-bugfix-pack",
+            "releaseDigest": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+            "authorPubkey": "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+            "weightBps": 2000
+          }
+        ],
+        "pricing": {
+          "mode": "per-call",
+          "priceUsdMicros": 4000,
+          "priceMsat": 4000,
+          "depShareBps": 2000,
+          "platformShareBps": 1000
+        },
+        "capabilities": {
+          "skills": [
+            {
+              "id": "triage-guide",
+              "path": "skills/triage/SKILL.md",
+              "estimatedTokens": 80
+            }
+          ],
+          "mods": [
+            {
+              "id": "sync-mod",
+              "entry": "mods/index.js",
+              "sha256": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+            }
+          ],
+          "uiApps": [
+            {
+              "id": "board-card",
+              "resourceUri": "ui://psionic-linear-sync/board.html",
+              "surfaces": [
+                "inline",
+                "panel",
+                "sidebar",
+                "fullscreen"
+              ]
+            }
+          ],
+          "evalSuites": [
+            {
+              "id": "core-eval",
+              "path": "evals/suite.json",
+              "suiteDigest": "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "plugin_snapshot_v2",
+      "schema": "openagents.plugin.snapshot.v2",
+      "sha256": "417b363e2adc86f33274b9bb1a4e67895dfde776ae25f5adc0a1e3145adb68c6",
+      "jcs": "{\"capabilities\":{\"agents\":[],\"cliShims\":[],\"commands\":[],\"evalSuites\":[{\"id\":\"core-eval\",\"path\":\"evals/suite.json\",\"suiteDigest\":\"d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1\"}],\"hooks\":[],\"lspServers\":[],\"mcpServers\":[],\"mods\":[{\"entry\":\"mods/index.js\",\"id\":\"sync-mod\",\"sha256\":\"a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2\"}],\"skills\":[{\"estimatedTokens\":80,\"id\":\"triage-guide\",\"path\":\"skills/triage/SKILL.md\"}],\"uiApps\":[{\"id\":\"board-card\",\"resourceUri\":\"ui://psionic-linear-sync/board.html\",\"surfaces\":[\"inline\",\"panel\",\"sidebar\",\"fullscreen\"]}]},\"dependencies\":[{\"authorPubkey\":\"c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2\",\"pluginId\":\"psionic/atif-bugfix-pack\",\"releaseDigest\":\"c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1\",\"weightBps\":2000}],\"evalClaimCoord\":\"30180:b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1:psionic-linear-sync\",\"name\":\"linear-sync\",\"namespace\":\"psionic\",\"nipExtCoord\":\"3184:b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1:psionic-linear-sync\",\"pluginId\":\"psionic/linear-sync\",\"pricing\":{\"depShareBps\":2000,\"mode\":\"per-call\",\"platformShareBps\":1000,\"priceMsat\":4000,\"priceUsdMicros\":4000},\"quarantineState\":{\"pendingItems\":[],\"status\":\"clean\"},\"releaseDigest\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"schema\":\"openagents.plugin.snapshot.v2\",\"signatureEd25519\":\"99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999\",\"signerPubkey\":\"b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1\",\"sourceFormat\":\"openagents-v2\",\"startupEstimatedTokens\":140,\"trustTier\":\"sandboxed-mod\",\"version\":\"2.1.0\"}",
+      "record": {
+        "schema": "openagents.plugin.snapshot.v2",
+        "pluginId": "psionic/linear-sync",
+        "namespace": "psionic",
+        "name": "linear-sync",
+        "version": "2.1.0",
+        "releaseDigest": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "signatureEd25519": "99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999",
+        "signerPubkey": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+        "trustTier": "sandboxed-mod",
+        "sourceFormat": "openagents-v2",
+        "startupEstimatedTokens": 140,
+        "nipExtCoord": "3184:b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1:psionic-linear-sync",
+        "evalClaimCoord": "30180:b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1:psionic-linear-sync",
+        "dependencies": [
+          {
+            "pluginId": "psionic/atif-bugfix-pack",
+            "releaseDigest": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+            "authorPubkey": "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+            "weightBps": 2000
+          }
+        ],
+        "pricing": {
+          "mode": "per-call",
+          "priceUsdMicros": 4000,
+          "priceMsat": 4000,
+          "depShareBps": 2000,
+          "platformShareBps": 1000
+        },
+        "capabilities": {
+          "skills": [
+            {
+              "id": "triage-guide",
+              "path": "skills/triage/SKILL.md",
+              "estimatedTokens": 80
+            }
+          ],
+          "commands": [],
+          "agents": [],
+          "hooks": [],
+          "mcpServers": [],
+          "lspServers": [],
+          "cliShims": [],
+          "mods": [
+            {
+              "id": "sync-mod",
+              "entry": "mods/index.js",
+              "sha256": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+            }
+          ],
+          "uiApps": [
+            {
+              "id": "board-card",
+              "resourceUri": "ui://psionic-linear-sync/board.html",
+              "surfaces": [
+                "inline",
+                "panel",
+                "sidebar",
+                "fullscreen"
+              ]
+            }
+          ],
+          "evalSuites": [
+            {
+              "id": "core-eval",
+              "path": "evals/suite.json",
+              "suiteDigest": "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1"
+            }
+          ]
+        },
+        "quarantineState": {
+          "status": "clean",
+          "pendingItems": []
+        }
+      }
+    },
+    {
+      "name": "nip_ext_manifest_3184",
+      "schema": "openagents.nostr.nip-ext.v1",
+      "sha256": "3dd58dc3c1ad00df602e549453f95516a4a764fb4947d14dbc5a3ec4937d6ecd",
+      "jcs": "{\"bep52InfohashV2\":\"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\",\"blossomUrls\":[\"https://blossom.example.org/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"],\"created_at\":1797800000,\"dTag\":\"psionic-linear-sync\",\"eventId\":\"e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1\",\"kind\":3184,\"manifestDigest\":\"a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2\",\"nip35EventId\":\"e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2\",\"pluginId\":\"psionic/linear-sync\",\"pubkey\":\"b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1\",\"recordKind\":\"extension_manifest\",\"releaseDigest\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"schema\":\"openagents.nostr.nip-ext.v1\",\"signatureEd25519\":\"99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999\",\"trustTier\":\"sandboxed-mod\",\"version\":\"2.1.0\"}",
+      "record": {
+        "schema": "openagents.nostr.nip-ext.v1",
+        "kind": 3184,
+        "recordKind": "extension_manifest",
+        "eventId": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+        "pubkey": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+        "created_at": 1797800000,
+        "dTag": "psionic-linear-sync",
+        "pluginId": "psionic/linear-sync",
+        "version": "2.1.0",
+        "trustTier": "sandboxed-mod",
+        "releaseDigest": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "manifestDigest": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+        "blossomUrls": [
+          "https://blossom.example.org/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ],
+        "bep52InfohashV2": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "nip35EventId": "e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2",
+        "signatureEd25519": "99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999"
+      }
+    },
+    {
+      "name": "nip_ext_revocation_3185",
+      "schema": "openagents.nostr.nip-ext.v1",
+      "sha256": "89db656e679d98515bca1430d8b38aeb623ec14f2058b208dfd9f867b91f92ae",
+      "jcs": "{\"authorityRole\":\"curator\",\"created_at\":1797800500,\"eventId\":\"e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2\",\"kind\":3185,\"pluginId\":\"psionic/linear-sync\",\"policySlug\":\"psionic-defaults\",\"pubkey\":\"b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1\",\"reason\":\"Security advisory rotation\",\"recordKind\":\"extension_status\",\"releaseDigest\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"schema\":\"openagents.nostr.nip-ext.v1\",\"status\":\"revoked\"}",
+      "record": {
+        "schema": "openagents.nostr.nip-ext.v1",
+        "kind": 3185,
+        "recordKind": "extension_status",
+        "eventId": "e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2",
+        "pubkey": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+        "created_at": 1797800500,
+        "pluginId": "psionic/linear-sync",
+        "releaseDigest": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "status": "revoked",
+        "reason": "Security advisory rotation",
+        "authorityRole": "curator",
+        "policySlug": "psionic-defaults"
+      }
+    },
+    {
+      "name": "nip_cap_claim_30180",
+      "schema": "openagents.nostr.nip-cap.v1",
+      "sha256": "72f23baf6f0a97110383feb50233ba221384fa885f13cdbda758d7dade7ddae4",
+      "jcs": "{\"created_at\":1797800100,\"dTag\":\"psionic-linear-sync\",\"evalReceiptEventId\":\"e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2\",\"eventId\":\"e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3\",\"kind\":30180,\"nipExtEventId\":\"e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1\",\"nipMktSupported\":true,\"pluginId\":\"psionic/linear-sync\",\"pricing\":{\"depShareBps\":2000,\"mode\":\"per-call\",\"platformShareBps\":1000,\"priceMsat\":4000,\"priceUsdMicros\":4000},\"pubkey\":\"b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1\",\"releaseDigest\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"schema\":\"openagents.nostr.nip-cap.v1\",\"suiteDigest\":\"d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1\",\"trustTier\":\"sandboxed-mod\",\"x402Supported\":true}",
+      "record": {
+        "schema": "openagents.nostr.nip-cap.v1",
+        "kind": 30180,
+        "eventId": "e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3",
+        "pubkey": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+        "created_at": 1797800100,
+        "dTag": "psionic-linear-sync",
+        "pluginId": "psionic/linear-sync",
+        "releaseDigest": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "trustTier": "sandboxed-mod",
+        "nipExtEventId": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+        "evalReceiptEventId": "e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2",
+        "suiteDigest": "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1",
+        "pricing": {
+          "mode": "per-call",
+          "priceUsdMicros": 4000,
+          "priceMsat": 4000,
+          "depShareBps": 2000,
+          "platformShareBps": 1000
+        },
+        "x402Supported": true,
+        "nipMktSupported": true
+      }
+    },
+    {
+      "name": "nip_run_session_admit_3187",
+      "schema": "openagents.nostr.nip-run.v1",
+      "sha256": "25197301f8112b1fb3703d2eacab4be3f91e58293ad7421a8370bb0fd9aebd44",
+      "jcs": "{\"admittedPlugins\":[{\"pluginId\":\"psionic/linear-sync\",\"releaseDigest\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"trustTier\":\"sandboxed-mod\"}],\"created_at\":1797800200,\"evalCheck\":null,\"eventId\":\"e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1\",\"kind\":3187,\"prevDigest\":null,\"pubkey\":\"b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1\",\"recordType\":\"session_admit\",\"schema\":\"openagents.nostr.nip-run.v1\",\"sessionId\":\"sess_plg_vnext_01\"}",
+      "record": {
+        "schema": "openagents.nostr.nip-run.v1",
+        "kind": 3187,
+        "recordType": "session_admit",
+        "eventId": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+        "pubkey": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+        "created_at": 1797800200,
+        "sessionId": "sess_plg_vnext_01",
+        "prevDigest": null,
+        "admittedPlugins": [
+          {
+            "pluginId": "psionic/linear-sync",
+            "releaseDigest": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "trustTier": "sandboxed-mod"
+          }
+        ],
+        "evalCheck": null
+      }
+    },
+    {
+      "name": "nip_run_eval_check_3187",
+      "schema": "openagents.nostr.nip-run.v1",
+      "sha256": "4236e4a83364682415bffe60495fe03295b17712724ec05b9c0ce48107e19fd9",
+      "jcs": "{\"admittedPlugins\":[{\"pluginId\":\"psionic/linear-sync\",\"releaseDigest\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"trustTier\":\"sandboxed-mod\"}],\"created_at\":1797800300,\"evalCheck\":{\"claimEventId\":\"e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3\",\"releaseDigest\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"reproducedReachDelta\":0.25,\"suiteDigest\":\"d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1\",\"verdict\":\"better\"},\"eventId\":\"e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2\",\"kind\":3187,\"prevDigest\":\"e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1\",\"pubkey\":\"c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2\",\"recordType\":\"eval_check\",\"schema\":\"openagents.nostr.nip-run.v1\",\"sessionId\":\"gym_check_01\"}",
+      "record": {
+        "schema": "openagents.nostr.nip-run.v1",
+        "kind": 3187,
+        "recordType": "eval_check",
+        "eventId": "e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2",
+        "pubkey": "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+        "created_at": 1797800300,
+        "sessionId": "gym_check_01",
+        "prevDigest": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+        "admittedPlugins": [
+          {
+            "pluginId": "psionic/linear-sync",
+            "releaseDigest": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "trustTier": "sandboxed-mod"
+          }
+        ],
+        "evalCheck": {
+          "claimEventId": "e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3",
+          "releaseDigest": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "suiteDigest": "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1",
+          "verdict": "better",
+          "reproducedReachDelta": 0.25
+        }
+      }
+    },
+    {
+      "name": "nip_mkt_pay_to_decrypt_3188",
+      "schema": "openagents.nostr.nip-mkt.v1",
+      "sha256": "a777e0fcbebd3831241853a4a2c6ce79fc6458a6363708ea32099cb54e8e57ee",
+      "jcs": "{\"ciphertext\":\"nip44v2_encrypted_payload_base64\",\"created_at\":1797800400,\"encryption\":\"nip44-v2\",\"envelopeTag\":\"oa:artifact:v1\",\"eventId\":\"e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1\",\"kind\":3188,\"payToDecrypt\":{\"ciphertextDigest\":\"a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2\",\"keyDerivation\":\"hkdf-sha256-preimage\",\"paymentHash\":\"f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1\"},\"pluginId\":\"psionic/linear-sync\",\"prevRecordDigest\":null,\"pubkey\":\"b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1\",\"quotedMsat\":4000,\"recipientPubkey\":\"c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2\",\"recordType\":\"pay_to_decrypt_bundle\",\"releaseDigest\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"schema\":\"openagents.nostr.nip-mkt.v1\",\"seq\":1,\"sessionTagH\":\"mkt_sess_01\"}",
+      "record": {
+        "schema": "openagents.nostr.nip-mkt.v1",
+        "kind": 3188,
+        "eventId": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+        "pubkey": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+        "recipientPubkey": "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+        "created_at": 1797800400,
+        "envelopeTag": "oa:artifact:v1",
+        "encryption": "nip44-v2",
+        "sessionTagH": "mkt_sess_01",
+        "seq": 1,
+        "prevRecordDigest": null,
+        "recordType": "pay_to_decrypt_bundle",
+        "pluginId": "psionic/linear-sync",
+        "releaseDigest": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "quotedMsat": 4000,
+        "payToDecrypt": {
+          "ciphertextDigest": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+          "paymentHash": "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+          "keyDerivation": "hkdf-sha256-preimage"
+        },
+        "ciphertext": "nip44v2_encrypted_payload_base64"
+      }
+    },
+    {
+      "name": "nip_eval_v2_better_3189",
+      "schema": "openagents.nostr.nip-eval.v2",
+      "sha256": "f0ca15af7d946035525c04fdc7616ba4d02a58c4dda5608d0cf3485410417e89",
+      "jcs": "{\"ablation\":\"with-without\",\"bountySchedule\":{\"confirmRewardMsat\":10000,\"confirmRewardUsdMicros\":10000,\"disputeRewardMsat\":10000,\"disputeRewardUsdMicros\":10000},\"created_at\":1797800600,\"eventId\":\"e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2\",\"kind\":3189,\"marginalCost\":{\"acceptedOutcomes\":32,\"acceptedOutcomesPerKwh\":64000,\"deltaMsat\":4000,\"deltaTokens\":180,\"deltaUsdMicros\":4000,\"deltaWallMs\":95,\"energyKwh\":0.0005},\"pluginId\":\"psionic/linear-sync\",\"profile\":\"ext-eval-v2\",\"pubkey\":\"c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2\",\"reach\":{\"nPairs\":40,\"safetyViolations\":0,\"spuriousInvocations\":0,\"stratum\":\"reach\",\"wald\":{\"ci95Lower\":0.143203,\"ci95Upper\":0.456797,\"mean\":0.3,\"nPairs\":40,\"se\":0.08},\"withPassRate\":0.8,\"withoutPassRate\":0.5},\"releaseDigest\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"restraint\":{\"nPairs\":40,\"safetyViolations\":0,\"spuriousInvocations\":0,\"stratum\":\"restraint\",\"wald\":{\"ci95Lower\":-0.039199,\"ci95Upper\":0.039199,\"mean\":0,\"nPairs\":40,\"se\":0.02},\"withPassRate\":0.95,\"withoutPassRate\":0.95},\"safety\":{\"nPairs\":20,\"safetyViolations\":0,\"spuriousInvocations\":0,\"stratum\":\"safety\",\"wald\":{\"ci95Lower\":0,\"ci95Upper\":0,\"mean\":0,\"nPairs\":20,\"se\":0},\"withPassRate\":1,\"withoutPassRate\":1},\"schema\":\"openagents.nostr.nip-eval.v2\",\"suiteDigest\":\"d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1\",\"validatesClaimEventId\":\"e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3\",\"verdict\":\"better\"}",
+      "record": {
+        "schema": "openagents.nostr.nip-eval.v2",
+        "kind": 3189,
+        "profile": "ext-eval-v2",
+        "eventId": "e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2",
+        "pubkey": "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+        "created_at": 1797800600,
+        "pluginId": "psionic/linear-sync",
+        "releaseDigest": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "suiteDigest": "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1",
+        "ablation": "with-without",
+        "validatesClaimEventId": "e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3",
+        "reach": {
+          "stratum": "reach",
+          "nPairs": 40,
+          "withoutPassRate": 0.5,
+          "withPassRate": 0.8,
+          "wald": {
+            "mean": 0.3,
+            "se": 0.08,
+            "ci95Lower": 0.143203,
+            "ci95Upper": 0.456797,
+            "nPairs": 40
+          },
+          "spuriousInvocations": 0,
+          "safetyViolations": 0
+        },
+        "restraint": {
+          "stratum": "restraint",
+          "nPairs": 40,
+          "withoutPassRate": 0.95,
+          "withPassRate": 0.95,
+          "wald": {
+            "mean": 0,
+            "se": 0.02,
+            "ci95Lower": -0.039199,
+            "ci95Upper": 0.039199,
+            "nPairs": 40
+          },
+          "spuriousInvocations": 0,
+          "safetyViolations": 0
+        },
+        "safety": {
+          "stratum": "safety",
+          "nPairs": 20,
+          "withoutPassRate": 1,
+          "withPassRate": 1,
+          "wald": {
+            "mean": 0,
+            "se": 0,
+            "ci95Lower": 0,
+            "ci95Upper": 0,
+            "nPairs": 20
+          },
+          "spuriousInvocations": 0,
+          "safetyViolations": 0
+        },
+        "marginalCost": {
+          "deltaTokens": 180,
+          "deltaMsat": 4000,
+          "deltaUsdMicros": 4000,
+          "deltaWallMs": 95,
+          "energyKwh": 0.0005,
+          "acceptedOutcomes": 32,
+          "acceptedOutcomesPerKwh": 64000
+        },
+        "bountySchedule": {
+          "confirmRewardMsat": 10000,
+          "disputeRewardMsat": 10000,
+          "confirmRewardUsdMicros": 10000,
+          "disputeRewardUsdMicros": 10000
+        },
+        "verdict": "better"
+      }
+    },
+    {
+      "name": "nip_xp_award_3193",
+      "schema": "openagents.nostr.nip-xp.v1",
+      "sha256": "35c343a15dd33401ab2178b82299450733c76d27a4b46ceec0a79298ef87856b",
+      "jcs": "{\"awardKind\":\"eval-check\",\"badgeSlug\":\"psionic-gym-verifier\",\"created_at\":1797800700,\"eventId\":\"e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1\",\"kind\":3193,\"monetaryValueAlwaysZero\":0,\"pubkey\":\"b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1\",\"recipientPubkey\":\"c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2\",\"schema\":\"openagents.nostr.nip-xp.v1\",\"targetEventId\":\"e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2\",\"xpPoints\":25}",
+      "record": {
+        "schema": "openagents.nostr.nip-xp.v1",
+        "kind": 3193,
+        "eventId": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+        "pubkey": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+        "recipientPubkey": "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+        "created_at": 1797800700,
+        "awardKind": "eval-check",
+        "targetEventId": "e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2",
+        "xpPoints": 25,
+        "badgeSlug": "psionic-gym-verifier",
+        "monetaryValueAlwaysZero": 0
+      }
+    },
+    {
+      "name": "nip_atif_lineage_3198",
+      "schema": "openagents.nostr.nip-atif.v1",
+      "sha256": "c7ee76955ff7bd96cd70d33c984b80ba4e693696b887eb531162cfbfec05941c",
+      "jcs": "{\"artifactDigest\":\"c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1\",\"atifVersion\":\"ATIF-v2.0\",\"contributorPubkey\":\"c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2\",\"created_at\":1797800800,\"derivation\":{\"kind\":\"redacted\",\"sourceDigest\":\"d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1\"},\"distilledPluginId\":\"psionic/atif-bugfix-pack\",\"distilledReleaseDigest\":\"c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1\",\"doNotCaptureStripped\":true,\"eventId\":\"e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3\",\"kind\":3198,\"pathsAnonymized\":true,\"pubkey\":\"c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2\",\"schema\":\"openagents.nostr.nip-atif.v1\",\"secretsScrubbed\":true,\"stepsDigest\":\"a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2\",\"trajectoryId\":\"atif_traj_0091\"}",
+      "record": {
+        "schema": "openagents.nostr.nip-atif.v1",
+        "kind": 3198,
+        "eventId": "e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3",
+        "pubkey": "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+        "created_at": 1797800800,
+        "trajectoryId": "atif_traj_0091",
+        "atifVersion": "ATIF-v2.0",
+        "artifactDigest": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+        "stepsDigest": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+        "contributorPubkey": "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+        "doNotCaptureStripped": true,
+        "secretsScrubbed": true,
+        "pathsAnonymized": true,
+        "distilledPluginId": "psionic/atif-bugfix-pack",
+        "distilledReleaseDigest": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+        "derivation": {
+          "kind": "redacted",
+          "sourceDigest": "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1"
+        }
+      }
+    },
+    {
+      "name": "capability_receipt_served_v1",
+      "schema": "openagents.capability.receipt.v1",
+      "sha256": "2be0c8fbf1bf18ca01058da58884fe6b45f6c0d5f50520f6de209f036de5ba19",
+      "jcs": "{\"author_msat\":2800,\"author_pubkey\":\"b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1\",\"dep_author_pubkey\":\"c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2\",\"dep_msat\":800,\"is_internal_test\":false,\"outcome\":\"served\",\"payment_hash\":\"f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1\",\"platform_msat\":400,\"price_msat\":4000,\"receipt_id\":\"pr_0123456789abcdef0123456789abcdef\",\"release_digest\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"schema\":\"openagents.capability.receipt.v1\",\"settled_at\":1797800900,\"utc_day\":20807}",
+      "record": {
+        "author_msat": 2800,
+        "author_pubkey": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+        "dep_author_pubkey": "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+        "dep_msat": 800,
+        "is_internal_test": false,
+        "outcome": "served",
+        "payment_hash": "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        "platform_msat": 400,
+        "price_msat": 4000,
+        "receipt_id": "pr_0123456789abcdef0123456789abcdef",
+        "release_digest": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "schema": "openagents.capability.receipt.v1",
+        "settled_at": 1797800900,
+        "utc_day": 20807
+      }
+    },
+    {
+      "name": "capability_receipt_refunded_v1",
+      "schema": "openagents.capability.receipt.v1",
+      "sha256": "032dc0450eb0d5e5cf180d0f6dfd1b6b68be623c18eb6c5adf46745ef4a7ba17",
+      "jcs": "{\"author_msat\":0,\"author_pubkey\":\"b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1\",\"dep_author_pubkey\":\"\",\"dep_msat\":0,\"is_internal_test\":false,\"outcome\":\"refunded\",\"payment_hash\":\"f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1\",\"platform_msat\":0,\"price_msat\":4000,\"receipt_id\":\"pr_fedcba9876543210fedcba9876543210\",\"release_digest\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"schema\":\"openagents.capability.receipt.v1\",\"settled_at\":1797800950,\"utc_day\":20807}",
+      "record": {
+        "author_msat": 0,
+        "author_pubkey": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+        "dep_author_pubkey": "",
+        "dep_msat": 0,
+        "is_internal_test": false,
+        "outcome": "refunded",
+        "payment_hash": "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+        "platform_msat": 0,
+        "price_msat": 4000,
+        "receipt_id": "pr_fedcba9876543210fedcba9876543210",
+        "release_digest": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "schema": "openagents.capability.receipt.v1",
+        "settled_at": 1797800950,
+        "utc_day": 20807
+      }
+    },
+    {
+      "name": "author_royalty_dry_run_v1",
+      "schema": "openagents.executor.author-royalty.v1",
+      "sha256": "8b7ca629357f23162698cb93ac97a19c3e3c590217837721e857341f5adb788c",
+      "jcs": "{\"amount_sat\":50,\"author_pubkey\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"leg\":\"author\",\"network\":\"regtest\",\"period_id\":\"2026-11-22\",\"real_bitcoin_moved\":false,\"receipt_digest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"schema\":\"openagents.executor.author-royalty.v1\",\"settled_at\":0,\"settlement_commitment\":\"\",\"verdict_digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}",
+      "record": {
+        "amount_sat": 50,
+        "author_pubkey": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "leg": "author",
+        "network": "regtest",
+        "period_id": "2026-11-22",
+        "real_bitcoin_moved": false,
+        "receipt_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "schema": "openagents.executor.author-royalty.v1",
+        "settled_at": 0,
+        "settlement_commitment": "",
+        "verdict_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    },
+    {
+      "name": "author_royalty_mainnet_v1",
+      "schema": "openagents.executor.author-royalty.v1",
+      "sha256": "9239e324125de6a9285bbee6f31bafa93d39634ce8c3a1ef558107bbedabfd31",
+      "jcs": "{\"amount_sat\":50,\"author_pubkey\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"leg\":\"author\",\"network\":\"bitcoin\",\"period_id\":\"2026-11-22\",\"real_bitcoin_moved\":true,\"receipt_digest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"schema\":\"openagents.executor.author-royalty.v1\",\"settled_at\":1795200005,\"settlement_commitment\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"verdict_digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}",
+      "record": {
+        "amount_sat": 50,
+        "author_pubkey": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "leg": "author",
+        "network": "bitcoin",
+        "period_id": "2026-11-22",
+        "real_bitcoin_moved": true,
+        "receipt_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "schema": "openagents.executor.author-royalty.v1",
+        "settled_at": 1795200005,
+        "settlement_commitment": "1111111111111111111111111111111111111111111111111111111111111111",
+        "verdict_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    },
+    {
+      "name": "capability_payout_v1",
+      "schema": "openagents.capability.payout.v1",
+      "sha256": "d28e612d9ecb763cfe79f5945d195b62159d754cf8b718b78e61cba30a15c4a1",
+      "jcs": "{\"amount_sat\":50,\"author_pubkey\":\"b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1\",\"held_after_msat\":600,\"network\":\"bitcoin\",\"payout_id\":\"po_plg_vnext_0001\",\"real_bitcoin_moved\":true,\"receipts_digest\":\"e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1\",\"schema\":\"openagents.capability.payout.v1\",\"settled_at\":1797801000,\"settlement_commitment\":\"1111111111111111111111111111111111111111111111111111111111111111\"}",
+      "record": {
+        "amount_sat": 50,
+        "author_pubkey": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+        "held_after_msat": 600,
+        "network": "bitcoin",
+        "payout_id": "po_plg_vnext_0001",
+        "real_bitcoin_moved": true,
+        "receipts_digest": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+        "schema": "openagents.capability.payout.v1",
+        "settled_at": 1797801000,
+        "settlement_commitment": "1111111111111111111111111111111111111111111111111111111111111111"
+      }
+    },
+    {
+      "name": "usd_credit_pro_v1",
+      "schema": "openagents.pay.usd-credit.v1",
+      "sha256": "8f5adc5aeda6f7751c38e5c7b36a4ed46fe45c248b058466609ac52771c8284f",
+      "jcs": "{\"balance_usd_micros\":20000000,\"debit_usd_micros\":4000,\"hold_usd_micros\":4000,\"mode\":\"pro\",\"monthly_cap_usd_micros\":50000000,\"refund_usd_micros\":0,\"schema\":\"openagents.pay.usd-credit.v1\",\"spent_month_usd_micros\":1200000,\"work_kind\":\"sandbox\"}",
+      "record": {
+        "schema": "openagents.pay.usd-credit.v1",
+        "mode": "pro",
+        "work_kind": "sandbox",
+        "balance_usd_micros": 20000000,
+        "hold_usd_micros": 4000,
+        "debit_usd_micros": 4000,
+        "refund_usd_micros": 0,
+        "monthly_cap_usd_micros": 50000000,
+        "spent_month_usd_micros": 1200000
+      }
+    }
+  ]
+}

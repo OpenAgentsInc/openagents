@@ -10,11 +10,14 @@
 import fs from "node:fs"
 import path from "node:path"
 import { safeRealpathSync, type SkillMetadata } from "@openagentsinc/agent/skills/index.ts"
+import { parseBoundedYamlFrontmatter } from "../plugins/foreignAdapters.ts"
+import { scanSkillMarkdown } from "../plugins/skillScan.ts"
 import {
   getCuratedBundledSkillContent,
   getCuratedBundledSkillResource,
   getCuratedBundledSkillResources
 } from "./bundled/index.ts"
+import { isForeignOrPluginSkill } from "./roots.ts"
 
 export const SUPPORTING_RESOURCE_DIRS = ["references", "scripts", "assets"] as const
 export type SupportingResourceCategory = (typeof SUPPORTING_RESOURCE_DIRS)[number]
@@ -77,7 +80,9 @@ const KNOWN_BINARY_MIME_BY_EXT: Readonly<Record<string, string>> = {
   ".db": "application/octet-stream"
 }
 
-export type SkillEntryRef = Pick<SkillMetadata<unknown>, "name" | "skillPath" | "source">
+export type SkillEntryRef = Pick<SkillMetadata<unknown>, "name" | "skillPath" | "source"> & {
+  readonly sourceDir?: string | undefined
+}
 
 export interface ListSkillResourcesOptions {
   readonly maxEntries?: number | undefined
@@ -708,7 +713,8 @@ export function readPaginatedSkillMarkdown(
     }
   }
 
-  if (rawBuf.toString("utf8").trim().length === 0) {
+  const rawText = rawBuf.toString("utf8")
+  if (rawText.trim().length === 0) {
     return {
       ok: false,
       code: "not_found",
@@ -717,7 +723,33 @@ export function readPaginatedSkillMarkdown(
     }
   }
 
-  const page = paginateSkillBuffer(rawBuf, options)
+  try {
+    parseBoundedYamlFrontmatter(rawText, { filePath: skill.skillPath })
+  } catch (err) {
+    return {
+      ok: false,
+      code: "resource_too_large",
+      skillRoot,
+      message: err instanceof Error ? err.message : String(err)
+    }
+  }
+
+  const enforceUntrustedGuard = isForeignOrPluginSkill(skill)
+  const scanned = scanSkillMarkdown(rawText, {
+    skillPath: skill.skillPath,
+    enforceGuardHeuristics: enforceUntrustedGuard
+  })
+  if (enforceUntrustedGuard && !scanned.passed) {
+    return {
+      ok: false,
+      code: "read_error",
+      skillRoot,
+      message: `Skill '${skill.name}' failed SkillScan security validation.`
+    }
+  }
+
+  const sanitizedBuf = Buffer.from(scanned.normalizedText, "utf8")
+  const page = paginateSkillBuffer(sanitizedBuf, options)
   if (!page.ok) {
     return {
       ok: false,
@@ -976,7 +1008,25 @@ export function readSkillResource(
       offset += chunkRead
     }
     const finalBuf = offset === stat.size ? fullBuf : fullBuf.subarray(0, offset)
-    const page = paginateSkillBuffer(finalBuf, options)
+    const enforceUntrustedGuard = isForeignOrPluginSkill(skill)
+    let pageSourceBuf: Buffer = finalBuf
+    if (enforceUntrustedGuard) {
+      const scannedRes = scanSkillMarkdown(finalBuf.toString("utf8"), {
+        skillPath: targetReal,
+        enforceGuardHeuristics: true
+      })
+      if (!scannedRes.passed) {
+        return {
+          ok: false,
+          code: "read_error",
+          resourcePath: normalizedPath,
+          skillRoot: skillDirReal,
+          message: `Skill resource '${normalizedPath}' failed SkillScan security validation.`
+        }
+      }
+      pageSourceBuf = Buffer.from(scannedRes.normalizedText, "utf8")
+    }
+    const page = paginateSkillBuffer(pageSourceBuf, options)
     if (!page.ok) {
       return {
         ok: false,

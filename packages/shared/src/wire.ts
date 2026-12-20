@@ -17,11 +17,22 @@ import {
   McpMessageElicitationField
 } from "./mcp-chat-extract.ts"
 import {
+  CapabilityProvenanceItemSchema,
+  sanitizeCapabilityProvenanceItem,
+  type CapabilityProvenanceItem
+} from "./plugin-vnext.ts"
+import {
   classifyProviderUsageLimit,
   type ProviderUsageLimit
 } from "./provider-adapter-core.ts"
 
-export { McpMessageApp, McpMessageElicitation, McpMessageElicitationField }
+export {
+  CapabilityProvenanceItemSchema,
+  McpMessageApp,
+  McpMessageElicitation,
+  McpMessageElicitationField,
+  type CapabilityProvenanceItem
+}
 
 export const WorkerStatus = Schema.Literals([
   "starting",
@@ -280,6 +291,7 @@ export const ChatMessage = Schema.Struct({
   activity: Schema.optional(Schema.Array(ActivityItem)),
   mcpElicitations: Schema.optional(Schema.Array(McpMessageElicitation)),
   mcpApps: Schema.optional(Schema.Array(McpMessageApp)),
+  capabilityProvenance: Schema.optional(Schema.Array(CapabilityProvenanceItemSchema)),
   startedAtMs: Schema.optional(Schema.Number),
   durationMs: Schema.optional(Schema.Number),
   model: Schema.optional(Schema.String),
@@ -473,6 +485,7 @@ export type WorkerEvent =
     readonly text: string
     readonly resetAtMs?: number | undefined
     readonly usageLimit?: ProviderUsageLimit | undefined
+    readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
   }
   | { readonly kind: "stream_rollover"; readonly reason?: string | undefined }
   | {
@@ -524,6 +537,21 @@ const parseOptions = (v: unknown): ReadonlyArray<string> => {
     return v.split("\n").map((s) => s.trim()).filter((s) => s.length > 0)
   }
   return []
+}
+
+const decodeWireCapabilityProvenance = (
+  raw: unknown
+): ReadonlyArray<CapabilityProvenanceItem> | undefined => {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined
+  const decodeItem = Schema.decodeUnknownOption(CapabilityProvenanceItemSchema)
+  const out: Array<CapabilityProvenanceItem> = []
+  for (const candidate of raw) {
+    const parsed = decodeItem(candidate)
+    if (Option.isSome(parsed)) {
+      out.push(sanitizeCapabilityProvenanceItem(parsed.value))
+    }
+  }
+  return out.length > 0 ? out : undefined
 }
 
 export const parseWorkerLine = (raw: string): WorkerEvent | null => {
@@ -686,12 +714,16 @@ export const parseWorkerLine = (raw: string): WorkerEvent | null => {
             }) ?? undefined
           : undefined
       const effectiveResetAtMs = classifiedLimit?.resetAtMs ?? rawResetAt
+      const capabilityProvenance = decodeWireCapabilityProvenance(
+        obj["capabilityProvenance"] ?? obj["capability_provenance"]
+      )
       return {
         kind: "ended",
         ending,
         text,
         ...(effectiveResetAtMs !== undefined ? { resetAtMs: effectiveResetAtMs } : {}),
-        ...(classifiedLimit !== undefined ? { usageLimit: classifiedLimit } : {})
+        ...(classifiedLimit !== undefined ? { usageLimit: classifiedLimit } : {}),
+        ...(capabilityProvenance !== undefined ? { capabilityProvenance } : {})
       }
     }
     case "stream_rollover": {

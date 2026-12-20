@@ -65,7 +65,19 @@ import {
   parseHookDefinitionsFromSettingsJson,
   type HookDefinition
 } from "../hooks/schema.ts"
+import { resolveConfinedPathInsideRoot } from "../plugins/blobStore.ts"
+import { parseBoundedYamlFrontmatter } from "../plugins/foreignAdapters.ts"
+import { RESERVED_FIRST_PARTY_NAMESPACES } from "../plugins/namespaceResolver.ts"
+import {
+  buildReconciledPluginCommands,
+  buildReconciledPluginSkillRoots,
+  reconcilePlugins,
+  type ReconciledPluginCatalog
+} from "../plugins/reconciler.ts"
+import { scanSkillMarkdown } from "../plugins/skillScan.ts"
+import { verifyWorkspaceGitPointerIntegrity } from "../plugins/trustStore.ts"
 import type { SlashCommandDescriptor } from "../tui/autocomplete.ts"
+import { FOREIGN_COMMAND_SUBDIRS, isForeignOrPluginSkill } from "./roots.ts"
 import {
   BUNDLED_SKILL_NAMES,
   getCuratedBundledSkillContent,
@@ -174,10 +186,14 @@ export type {
   SkillsSettings
 }
 
+export type SkillPrecedenceTier = SkillSource
 export type DiscoveredSkillEntry = SharedDiscoveredSkillEntry<HookDefinition>
 export type SkillMetadata = SharedSkillMetadata<HookDefinition>
 export type SkillDiscoveryResult = SharedSkillDiscoveryResult<HookDefinition>
-export type DiscoverSkillsOptions = SharedDiscoverSkillsOptions<HookDefinition>
+export interface DiscoverSkillsOptions extends SharedDiscoverSkillsOptions<HookDefinition> {
+  readonly pluginsRootDir?: string | undefined
+  readonly reconciledPluginCatalog?: ReconciledPluginCatalog | undefined
+}
 export type ParseSkillFileMeta = SharedParseSkillFileMeta<HookDefinition>
 
 export const DEFAULT_SKILL_LIST_BUDGET_CHARS = 6_000
@@ -190,10 +206,23 @@ const MAX_SKILL_PREPROCESS_OUTPUT_CHARS = 4_000
 const COMMAND_SUBDIRS = [
   path.join(".psionic", "commands"),
   path.join(".openagents", "commands"),
-  path.join(".claude", "commands"),
   path.join(".agents", "commands"),
-  path.join(".opencode", "commands")
+  ...FOREIGN_COMMAND_SUBDIRS
 ] as const
+
+const PROTECTED_BUILTIN_SLASH_NAMES = new Set<string>([
+  ...BUNDLED_SKILL_NAMES,
+  "help",
+  "clear",
+  "compact",
+  "model",
+  "mcp",
+  "plugins",
+  "plugin-studio",
+  "skills",
+  "agents",
+  "permissions"
+])
 
 export interface DiscoveredCustomCommand {
   readonly name: string
@@ -233,26 +262,184 @@ export function parseSkillFile(
   skillMdPath: string,
   meta: ParseSkillFileMeta
 ): DiscoveredSkillEntry | undefined {
+  // Enforce Stage-1 64 KiB YAML frontmatter cap before parsing
+  try {
+    const raw = fs.readFileSync(skillMdPath, "utf8")
+    parseBoundedYamlFrontmatter(raw, { filePath: skillMdPath })
+  } catch (err) {
+    meta.warnings?.push({
+      code: "SKILL_FRONTMATTER_CAP_EXCEEDED",
+      message: `Rejected '${skillMdPath}': ${err instanceof Error ? err.message : String(err)}`,
+      skillPath: skillMdPath
+    })
+    return undefined
+  }
+  const effectiveSource = meta.source ?? meta.scope
   return sharedParseSkillFile<HookDefinition>(skillMdPath, {
     ...meta,
-    parseHooks: meta.parseHooks ?? parseSkillFrontmatterHooks
+    // Plugin-tier skills are strictly Tier-0 data (`0` inline hook execution)
+    parseHooks:
+      effectiveSource === "plugin"
+        ? undefined
+        : meta.parseHooks ?? parseSkillFrontmatterHooks
   })
 }
 
 /**
  * Structured skill discovery returning deduplicated skills (with `enabled` and
  * `sidecar` attached), non-fatal diagnostics (`warnings`), and active `roots`.
+ *
+ * Enforces `CPL-08` 2-way `.git` worktree pointer check and wires reconciled
+ * `SkillPrecedenceTier = "plugin"` (`PluginSkillRootInput`) roots automatically.
  */
 export function discoverSkillsWithReport(
   cwd: string,
   options: DiscoverSkillsOptions = {}
 ): SkillDiscoveryResult {
-  return sharedDiscoverSkillsWithReport<HookDefinition>(cwd, {
+  const gitCheck =
+    cwd.trim().length > 0
+      ? verifyWorkspaceGitPointerIntegrity(cwd, { homeDir: options.homeDir })
+      : { ok: true as const, kind: "no-git" as const }
+  const effectiveCwd = gitCheck.ok ? cwd : ""
+
+  let activeCatalog: ReconciledPluginCatalog | undefined = options.reconciledPluginCatalog
+  let mergedPluginRoots: Array<string | PluginSkillRootInput> = [
+    ...(options.pluginRoots ?? [])
+  ]
+  if (activeCatalog) {
+    mergedPluginRoots = [
+      ...mergedPluginRoots,
+      ...buildReconciledPluginSkillRoots(activeCatalog)
+    ]
+  } else if (options.pluginsRootDir) {
+    try {
+      activeCatalog = reconcilePlugins({
+        cwd: effectiveCwd,
+        homeDir: options.homeDir,
+        pluginsRootDir: options.pluginsRootDir
+      })
+      mergedPluginRoots = [
+        ...mergedPluginRoots,
+        ...buildReconciledPluginSkillRoots(activeCatalog)
+      ]
+    } catch {
+      // Non-fatal if plugin store cannot be read
+    }
+  } else if (options.homeDir) {
+    const defaultPluginsDir = path.join(path.resolve(options.homeDir), ".openagents", "plugins")
+    if (fs.existsSync(path.join(defaultPluginsDir, "trust-ledger.json"))) {
+      try {
+        activeCatalog = reconcilePlugins({
+          cwd: effectiveCwd,
+          homeDir: options.homeDir,
+          pluginsRootDir: defaultPluginsDir
+        })
+        mergedPluginRoots = [
+          ...mergedPluginRoots,
+          ...buildReconciledPluginSkillRoots(activeCatalog)
+        ]
+      } catch {
+        // Non-fatal
+      }
+    }
+  }
+
+  const baseResult = sharedDiscoverSkillsWithReport<HookDefinition>(effectiveCwd, {
     includeBundled: true,
     bundledSkills: getCuratedBundledSkills(),
     parseHooks: parseSkillFrontmatterHooks,
-    ...options
+    ...options,
+    ...(mergedPluginRoots.length > 0 ? { pluginRoots: mergedPluginRoots } : {})
   })
+
+  // Post-validate every discovered disk skill (`C2-04` 64 KiB YAML cap, `C2-05` strip inline
+  // `hooks` on plugin/foreign skills, `SkillScan` guard check, and built-in anti-shadowing)!
+  const extraWarnings: Array<SkillDiagnostic> = []
+  if (!gitCheck.ok) {
+    extraWarnings.push({
+      code: "GIT_WORKTREE_POINTER_FORGED",
+      message:
+        gitCheck.message ??
+        `Skipped workspace skills due to forged '.git' pointer (${gitCheck.reason ?? "forged"}).`
+    })
+  }
+
+  const sanitizedSkills: Array<DiscoveredSkillEntry> = []
+  const bundledByName = new Map<string, DiscoveredSkillEntry>()
+  if (options.includeBundled !== false) {
+    for (const b of options.bundledSkills ?? getCuratedBundledSkills()) {
+      bundledByName.set(b.name.toLowerCase(), b)
+    }
+  }
+
+  for (const skill of baseResult.skills) {
+    if (isBundledVirtualSkill(skill)) {
+      sanitizedSkills.push(skill)
+      continue
+    }
+
+    let rawContent: string
+    try {
+      rawContent = fs.readFileSync(skill.skillPath, "utf8")
+      parseBoundedYamlFrontmatter(rawContent, { filePath: skill.skillPath })
+    } catch (err) {
+      extraWarnings.push({
+        code: "SKILL_FRONTMATTER_CAP_EXCEEDED",
+        message: `Rejected '${skill.skillPath}': ${err instanceof Error ? err.message : String(err)}`,
+        skillPath: skill.skillPath
+      })
+      continue
+    }
+
+    const isUntrustedSource = isForeignOrPluginSkill(skill)
+    if (isUntrustedSource) {
+      const scan = scanSkillMarkdown(rawContent, {
+        skillPath: skill.skillPath,
+        enforceGuardHeuristics: true
+      })
+      if (!scan.passed) {
+        extraWarnings.push({
+          code: "SKILL_SCAN_REJECTED",
+          message: `Rejected untrusted skill '${skill.name}' at '${skill.skillPath}' due to SkillScan finding.`,
+          skillPath: skill.skillPath
+        })
+        continue
+      }
+
+      // Block third-party plugin skills from shadowing built-in bundled skills (`verify`, `debug`, etc.)
+      const lowerName = skill.name.trim().toLowerCase()
+      const ns = skill.pluginId?.split("/")[0] ?? ""
+      if (
+        skill.source === "plugin" &&
+        PROTECTED_BUILTIN_SLASH_NAMES.has(lowerName) &&
+        !RESERVED_FIRST_PARTY_NAMESPACES.has(ns)
+      ) {
+        extraWarnings.push({
+          code: "BUILTIN_SKILL_SHADOW_BLOCKED",
+          message: `Blocked third-party plugin skill '${skill.pluginId ?? "plugin"}:${skill.name}' from shadowing built-in '${lowerName}'.`,
+          skillPath: skill.skillPath
+        })
+        const fallbackBundled = bundledByName.get(lowerName)
+        if (fallbackBundled) {
+          sanitizedSkills.push(fallbackBundled)
+        }
+        continue
+      }
+
+      // Strip inline `hooks` / `rawHooks` on all plugin and foreign skills (`C2-05`)
+      const { hooks: _hooks, rawHooks: _rawHooks, ...strippedSkill } = skill
+      sanitizedSkills.push(strippedSkill)
+      continue
+    }
+
+    sanitizedSkills.push(skill)
+  }
+
+  return {
+    skills: sanitizedSkills,
+    warnings: [...extraWarnings, ...baseResult.warnings],
+    roots: baseResult.roots
+  }
 }
 
 export function discoverAllSkills(
@@ -284,6 +471,8 @@ export function discoverCustomSlashCommands(
   cwd: string,
   options: {
     readonly homeDir?: string | undefined
+    readonly pluginsRootDir?: string | undefined
+    readonly reconciledPluginCatalog?: ReconciledPluginCatalog | undefined
   } = {}
 ): ReadonlyArray<DiscoveredCustomCommand> {
   const results: Array<DiscoveredCustomCommand> = []
@@ -291,65 +480,144 @@ export function discoverCustomSlashCommands(
   const seenRealPaths = new Set<string>()
   const scannedBaseDirs = new Set<string>()
 
+  const registerCommandFile = (
+    fullPath: string,
+    cmdName: string,
+    scope: "workspace" | "global",
+    enforceGuard: boolean
+  ): void => {
+    if (cmdName.length === 0 || seen.has(cmdName)) return
+    const real = safeRealpathSync(fullPath)
+    if (seenRealPaths.has(real)) return
+    try {
+      const content = fs.readFileSync(fullPath, "utf8").trim()
+      const { frontmatter, body } = parseBoundedYamlFrontmatter(content, {
+        filePath: fullPath
+      })
+      const scanned = scanSkillMarkdown(body, {
+        skillPath: fullPath,
+        enforceGuardHeuristics: enforceGuard
+      })
+      if (enforceGuard && !scanned.passed) return
+      const firstLine =
+        normalizeFrontmatterString(frontmatter["description"]) ??
+        scanned.normalizedText
+          .split("\n")
+          .map((l) => l.replace(/^#+\s*/, "").trim())
+          .find((l) => l.length > 0 && !l.startsWith("---")) ??
+        `Run custom command /${cmdName}`
+      const argumentHint =
+        normalizeFrontmatterString(frontmatter["argument-hint"]) ??
+        normalizeFrontmatterString(frontmatter["argumentHint"])
+      seen.add(cmdName)
+      seenRealPaths.add(real)
+      results.push({
+        name: cmdName,
+        description: firstLine.slice(0, 72),
+        filePath: fullPath,
+        scope,
+        ...(argumentHint !== undefined ? { argumentHint } : {})
+      })
+    } catch {
+      // Skip unreadable or oversized frontmatter files
+    }
+  }
+
   const scan = (baseDir: string, scope: "workspace" | "global"): void => {
     const realBase = safeRealpathSync(baseDir)
     if (scannedBaseDirs.has(realBase)) return
     scannedBaseDirs.add(realBase)
 
     for (const relSub of COMMAND_SUBDIRS) {
-      const root = path.join(baseDir, relSub)
+      const confinedRoot = resolveConfinedPathInsideRoot(realBase, relSub)
+      if (!confinedRoot.ok || !confinedRoot.isDirectory) continue
+      const isForeignDir = FOREIGN_COMMAND_SUBDIRS.includes(relSub)
       let entries: Array<fs.Dirent>
       try {
-        entries = fs.readdirSync(root, { withFileTypes: true })
+        entries = fs.readdirSync(confinedRoot.realPath, { withFileTypes: true })
       } catch {
         continue
       }
       entries.sort((a, b) => a.name.localeCompare(b.name))
       for (const entry of entries) {
         if ((!entry.isFile() && !entry.isSymbolicLink()) || !entry.name.endsWith(".md")) continue
-        const fullPath = path.join(root, entry.name)
-        const real = safeRealpathSync(fullPath)
-        if (seenRealPaths.has(real)) continue
+        const confinedFile = resolveConfinedPathInsideRoot(confinedRoot.realPath, entry.name)
+        if (!confinedFile.ok || !confinedFile.isFile) continue
         const cmdName = entry.name.slice(0, -3).trim().toLowerCase()
-        if (cmdName.length === 0 || seen.has(cmdName)) continue
-        try {
-          const content = fs.readFileSync(fullPath, "utf8").trim()
-          const { frontmatter, body } = parseYamlFrontmatter(content)
-          const firstLine =
-            normalizeFrontmatterString(frontmatter["description"]) ??
-            body
-              .split("\n")
-              .map((l) => l.replace(/^#+\s*/, "").trim())
-              .find((l) => l.length > 0 && !l.startsWith("---")) ??
-            `Run custom command /${cmdName}`
-          const argumentHint =
-            normalizeFrontmatterString(frontmatter["argument-hint"]) ??
-            normalizeFrontmatterString(frontmatter["argumentHint"])
-          seen.add(cmdName)
-          seenRealPaths.add(real)
-          results.push({
-            name: cmdName,
-            description: firstLine.slice(0, 72),
-            filePath: fullPath,
-            scope,
-            ...(argumentHint !== undefined ? { argumentHint } : {})
-          })
-        } catch {
-          // Skip unreadable files
-        }
+        if (isForeignDir && PROTECTED_BUILTIN_SLASH_NAMES.has(cmdName)) continue
+        registerCommandFile(
+          path.join(baseDir, relSub, entry.name),
+          cmdName,
+          scope,
+          isForeignDir
+        )
       }
     }
   }
 
   if (cwd.trim().length > 0) {
-    for (const dir of collectAncestorDirsToProjectRoot(cwd, { homeDir: options.homeDir })) {
-      scan(dir, "workspace")
+    const gitCheck = verifyWorkspaceGitPointerIntegrity(cwd, { homeDir: options.homeDir })
+    if (gitCheck.ok) {
+      for (const dir of collectAncestorDirsToProjectRoot(cwd, { homeDir: options.homeDir })) {
+        scan(dir, "workspace")
+      }
     }
   }
   const home = options.homeDir ?? os.homedir()
   if (home && home.trim().length > 0) {
     scan(path.resolve(home), "global")
   }
+
+  // Wire reconciled active plugin `capabilities.commands` (`R3` #4)
+  let pluginCatalog = options.reconciledPluginCatalog
+  if (!pluginCatalog) {
+    const candidatePluginsRoot =
+      options.pluginsRootDir ??
+      (home && home.trim().length > 0
+        ? path.join(path.resolve(home), ".openagents", "plugins")
+        : undefined)
+    if (
+      candidatePluginsRoot &&
+      (options.pluginsRootDir !== undefined ||
+        fs.existsSync(path.join(candidatePluginsRoot, "trust-ledger.json")))
+    ) {
+      try {
+        pluginCatalog = reconcilePlugins({
+          cwd,
+          homeDir: options.homeDir,
+          pluginsRootDir: candidatePluginsRoot
+        })
+      } catch {
+        // Non-fatal
+      }
+    }
+  }
+  if (pluginCatalog) {
+    for (const pluginCmd of buildReconciledPluginCommands(pluginCatalog)) {
+      const ns = pluginCmd.pluginId.split("/")[0] ?? ""
+      if (
+        pluginCmd.isBareWinner &&
+        (!PROTECTED_BUILTIN_SLASH_NAMES.has(pluginCmd.commandId) ||
+          RESERVED_FIRST_PARTY_NAMESPACES.has(ns))
+      ) {
+        registerCommandFile(pluginCmd.filePath, pluginCmd.commandId, "global", true)
+      }
+      // Also expose qualified `<pluginId>:<commandId>` when bare name collided!
+      const qualified = `${pluginCmd.pluginId}:${pluginCmd.commandId}`
+      if (!seen.has(pluginCmd.commandId) || !pluginCmd.isBareWinner) {
+        if (!seen.has(qualified)) {
+          seen.add(qualified)
+          results.push({
+            name: qualified,
+            description: `Plugin command (${pluginCmd.pluginId})`,
+            filePath: pluginCmd.filePath,
+            scope: "global"
+          })
+        }
+      }
+    }
+  }
+
   return results
 }
 
@@ -363,8 +631,14 @@ export function expandCustomCommandPrompt(
         ? command.inlinePrompt.trim()
         : fs.readFileSync(command.filePath, "utf8").trim()
     if (raw.length === 0) return undefined
-    const { body, hasFrontmatter } = parseYamlFrontmatter(raw)
-    const effective = (hasFrontmatter ? body : raw).trim()
+    const { body, hasFrontmatter } = parseBoundedYamlFrontmatter(raw, {
+      filePath: command.filePath
+    })
+    const scanned = scanSkillMarkdown((hasFrontmatter ? body : raw).trim(), {
+      skillPath: command.filePath,
+      enforceGuardHeuristics: false
+    })
+    const effective = scanned.normalizedText.trim()
     if (effective.length === 0) return undefined
     if (effective.includes("$ARGUMENTS")) {
       return effective.replaceAll("$ARGUMENTS", rawArgs.trim())
@@ -385,9 +659,24 @@ export function readSkillBody(skill: DiscoveredSkillEntry): string | undefined {
         ? bundled.trim()
         : fs.readFileSync(skill.skillPath, "utf8").trim()
     if (raw.length === 0) return undefined
-    return raw.length > MAX_SKILL_BODY_CHARS
-      ? `${raw.slice(0, MAX_SKILL_BODY_CHARS)}\n…[truncated skill instructions]`
-      : raw
+    // Run SkillScan NFKC + zero-width/bidi/tag strip + `${user_config.*}` scrub before prompt assembly
+    const scanned =
+      bundled !== undefined
+        ? raw
+        : scanSkillMarkdown(raw, {
+            skillPath: skill.skillPath,
+            enforceGuardHeuristics: skill.source === "plugin"
+          }).normalizedText
+    if (
+      bundled === undefined &&
+      skill.source === "plugin" &&
+      !scanSkillMarkdown(raw, { skillPath: skill.skillPath }).passed
+    ) {
+      return undefined
+    }
+    return scanned.length > MAX_SKILL_BODY_CHARS
+      ? `${scanned.slice(0, MAX_SKILL_BODY_CHARS)}\n…[truncated skill instructions]`
+      : scanned
   } catch {
     return undefined
   }
@@ -508,7 +797,12 @@ function interpolateSkillTemplateBody(
 
   // 2. Trust-gated `!`command`` preprocessing runs BEFORE user argument substitution
   // so untrusted `$ARGUMENTS` / `$0..$N` can never inject shell commands.
-  if (options.trustedWorkspace === true && out.includes("!`")) {
+  // Plugin-tier skills and foreign dot-directory skills NEVER execute inline `!`command`` (`R3` #1, `C2-07`).
+  if (
+    options.trustedWorkspace === true &&
+    !isForeignOrPluginSkill(skill) &&
+    out.includes("!`")
+  ) {
     const timeoutMs = Math.max(
       100,
       Math.min(

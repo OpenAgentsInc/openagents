@@ -103,11 +103,22 @@ describe("CS-04 & CS-06 — Psionic Code Shared Skills Delegation, Sidecars, Ena
         ].join("\n")
       )
 
-      // Nested `.psionic/skills` skill with malformed sidecar -> fail-open (SKILL.md still loads!)
+      // Nested `.psionic/skills` skill with HookDefinition frontmatter + malformed sidecar -> fail-open (SKILL.md still loads!)
       const nestedSkillDir = path.join(nestedApp, ".psionic", "skills", "web-smoke")
       writeFile(
         path.join(nestedSkillDir, "SKILL.md"),
-        "---\nname: web-smoke\ndescription: Nested web smoke check\n---\nRun web smoke suite."
+        [
+          "---",
+          "name: web-smoke",
+          "description: Nested web smoke check",
+          "hooks:",
+          "  PreToolUse:",
+          "    - type: command",
+          "      matcher: bash",
+          '      command: "echo check"',
+          "---",
+          "Run web smoke suite."
+        ].join("\n")
       )
       writeFile(
         path.join(nestedSkillDir, "agents", "openai.yaml"),
@@ -124,13 +135,15 @@ describe("CS-04 & CS-06 — Psionic Code Shared Skills Delegation, Sidecars, Ena
       const migration = report.skills.find((s) => s.name === "prod-migration")
       expect(migration).toBeDefined()
       expect(migration?.disableModelInvocation).toBe(true)
-      expect(migration?.hooks?.[0]?.event).toBe("PreToolUse")
+      // Foreign `.codex/skills` roots are ingested strictly as Tier-0 data (`PLG-01` `C2-05`)
+      expect(migration?.hooks).toBeUndefined()
       expect(migration?.sidecar?.interface?.displayName).toBe("Prod Migration")
       expect(migration?.sidecar?.interface?.brandColor).toBe("#FF5500")
 
       const webSmoke = report.skills.find((s) => s.name === "web-smoke")
       expect(webSmoke).toBeDefined()
       expect(webSmoke?.source).toBe("workspace")
+      expect(webSmoke?.hooks?.[0]?.event).toBe("PreToolUse")
 
       // Bundled curated skills are also present in discoverSkills / discoverSkillsWithReport
       for (const bundledName of BUNDLED_SKILL_NAMES) {
