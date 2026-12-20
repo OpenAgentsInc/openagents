@@ -445,4 +445,15 @@ export const start = Effect.fn("ServerProcess.start")(function* (
   } satisfies StartedServerProcess
 })
 
-export * as ServerProcess from "./serverProcess.ts"
+export const ServerProcess = {
+  SERVICE_SCHEMA_VERSION,
+  DEFAULT_MAX_REQUEST_BODY_BYTES,
+  ServiceRegistrationSchema,
+  resolveDefaultPsionicServiceDir,
+  resolveServiceFilePath,
+  readServiceRegistrationSync,
+  writeServiceRegistrationAtomicSync,
+  writeServiceRegistrationLocked,
+  removeServiceRegistrationIfOwnedSync,
+  start
+} as const

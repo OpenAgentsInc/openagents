@@ -20,9 +20,26 @@ import type {
   WebSearch
 } from "../../engine/pluginContract.ts"
 import * as Context from "effect/Context"
+import * as Data from "effect/Data"
 import type * as Deferred from "effect/Deferred"
 import type * as Effect from "effect/Effect"
 import type * as Stream from "effect/Stream"
+
+export class DesktopPluginHostError extends Data.TaggedError("DesktopPluginHostError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
+
+export const desktopHostError = (message: string, cause?: unknown): DesktopPluginHostError =>
+  new DesktopPluginHostError({ message, ...(cause !== undefined ? { cause } : {}) })
+
+export const toDesktopHostError = (err: unknown): DesktopPluginHostError =>
+  err instanceof DesktopPluginHostError
+    ? err
+    : desktopHostError(
+        err instanceof Error ? err.message : String((err as { message?: unknown })?.message ?? err),
+        err
+      )
 
 export interface BackendLocationInput {
   readonly directory: string

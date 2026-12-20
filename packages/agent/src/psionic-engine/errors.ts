@@ -3,6 +3,7 @@
  *
  * Pure local core — zero cloud, remote, or third-party provider imports.
  */
+import * as Data from "effect/Data"
 import * as Schema from "effect/Schema"
 
 export class PsionicSessionClosedError extends Schema.TaggedError<PsionicSessionClosedError>()(
@@ -104,6 +105,19 @@ export class PsionicStreamTimeoutError extends Schema.TaggedError<PsionicStreamT
     message: Schema.String
   }
 ) {}
+
+export class PsionicTransportCauseError extends Data.TaggedError("PsionicEngine.TransportCauseError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
+
+export const toTransportCauseError = (cause: unknown): PsionicTransportCauseError =>
+  cause instanceof PsionicTransportCauseError
+    ? cause
+    : new PsionicTransportCauseError({
+        message: cause instanceof Error ? cause.message : String(cause),
+        cause
+      })
 
 export type PsionicEngineError =
   | PsionicSessionClosedError

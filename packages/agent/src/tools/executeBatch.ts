@@ -1,25 +1,69 @@
-// Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception #14167/#14190/#14815)
-/**
- * Canonical Programmatic Multi-Tool Batching (`execute_batch`, #14268 / #14753 / #14780 / #14815).
- *
- * Pure `node:vm` + Effect v4 implementation shared across Psionic Code
- * (`createExecuteBatchWorkspaceTool`, `executeBatchProgram`) and OpenAgents Desktop
- * (`buildExecuteBatchTool`):
- * - Zero external sandbox dependencies;
- * - Hard `<= 120_000 ms` CPU + async wall-clock execution timeout (`background` mode disabled);
- * - Unified `BATCH_DISALLOWED_TOOL_NAMES` (`RC-02`) excluding interactive, plan, worktree,
- *   delegation, and synthetic tools from inner batch execution;
- * - No `Bun.*`, `Deno.*`, `fs`, `process`, `Buffer`, `eval`, or `Function` globals — every
- *   file and MCP call routes through the host's audited inner tool gate.
- */
-import nodeModule from "node:module"
+// Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception #14167/#14190/#14815 & PLG-03 #14930 consolidated V.Taint preflight, Tier>=3 hook guard & RollbackToolRegistry)
 import vm from "node:vm"
 import { Context, Data, Duration, Effect, Option, Schema } from "effect"
-
-const runBatchBoundary = Effect.runPromiseWith(Context.empty())
 import { Tool } from "../engine/pluginContract.ts"
 import type { ToolSpillBudget } from "../harness/systemPrompt.ts"
 import type { OaHarnessDiagnostics } from "../harness/types.ts"
+import type { ModWorkerSupervisor } from "../plugin/modWorker.ts"
+import { rewriteDynamicImportExpressions } from "../plugin/vmHardening.ts"
+import {
+  createRollbackToolRegistry,
+  formatRollbackReportBlock,
+  type RollbackReport,
+  type RollbackToolRegistry,
+  type RollbackTransaction,
+  type ToolCompensateFn
+} from "../plugin/rollbackRegistry.ts"
+import {
+  BATCH_DISALLOWED_TOOL_NAMES,
+  buildConsolidatedBatchPreflightCard,
+  clampExecuteBatchTimeoutMs,
+  classifyBatchError,
+  computeSessionStoreBytes,
+  createBatchSessionStore,
+  createTaintValue,
+  decodeAndCanonicalizeArgs,
+  decodeBatchJsonOption,
+  dryRunPreflightBatchProgram,
+  EXECUTE_BATCH_DEFAULT_TIMEOUT_MS,
+  EXECUTE_BATCH_MAX_TIMEOUT_MS,
+  EXECUTE_BATCH_MAX_TOOL_CALLS,
+  EXECUTE_BATCH_MIN_TIMEOUT_MS,
+  EXECUTE_BATCH_PREFLIGHT_TIMEOUT_MS,
+  EXECUTE_BATCH_TOOL_NAME,
+  extractSpendFromArgsOrSpec,
+  extractToolInputJsonSchema,
+  formatBatchSuccessText,
+  hasTier3OrHigherMatchingHook,
+  inferToolSpecReadOnly,
+  isCodeModeEnvEnabled,
+  isTaintedSymbol,
+  isTaintedValue,
+  parseInnerContentAsJson,
+  preflightBatchScript,
+  PreflightScopeExpansionError,
+  resolveBatchHookTierRank,
+  splitMcpNamespace,
+  stripBatchTypeScriptSyntax,
+  TAINT_SENTINEL,
+  unwrapExecuteBatchRawInput,
+  unwrapExecuteBatchRawJsonArgs,
+  validateExecuteBatchCode,
+  verifyLiveBatchCallWithinPreflightBounds,
+  VM_HARDEN_REALM_SNIPPET,
+  type BatchActiveHookDescriptor,
+  type BatchConsolidatedApprovalDecision,
+  type BatchConsolidatedPreflightApprover,
+  type BatchHookTierSpec,
+  type BatchPreflightCall,
+  type BatchPreflightResult,
+  type BatchPreflightValidationDecision,
+  type BatchPreflightValidator,
+  type BatchSessionStore,
+  type BatchToolPricingHint,
+  type ConsolidatedBatchPreflightCard,
+  type StripBatchTypeScriptResult
+} from "./executeBatchPreflight.ts"
 import type {
   DynamicToolEntry,
   DynamicToolRegistryLike,
@@ -28,218 +72,64 @@ import type {
   WorkspaceToolOutput
 } from "./workspace/types.ts"
 
+export {
+  BATCH_DISALLOWED_TOOL_NAMES,
+  buildConsolidatedBatchPreflightCard,
+  clampExecuteBatchTimeoutMs,
+  createBatchSessionStore,
+  createTaintValue,
+  dryRunPreflightBatchProgram,
+  EXECUTE_BATCH_DEFAULT_TIMEOUT_MS,
+  EXECUTE_BATCH_MAX_TIMEOUT_MS,
+  EXECUTE_BATCH_MAX_TOOL_CALLS,
+  EXECUTE_BATCH_MIN_TIMEOUT_MS,
+  EXECUTE_BATCH_PREFLIGHT_TIMEOUT_MS,
+  EXECUTE_BATCH_TOOL_NAME,
+  hasTier3OrHigherMatchingHook,
+  isCodeModeEnvEnabled,
+  isTaintedSymbol,
+  isTaintedValue,
+  parseInnerContentAsJson,
+  preflightBatchScript,
+  PreflightScopeExpansionError,
+  resolveBatchHookTierRank,
+  splitMcpNamespace,
+  stripBatchTypeScriptSyntax,
+  TAINT_SENTINEL,
+  validateExecuteBatchCode,
+  type BatchActiveHookDescriptor,
+  type BatchConsolidatedApprovalDecision,
+  type BatchConsolidatedPreflightApprover,
+  type BatchHookTierSpec,
+  type BatchPreflightCall,
+  type BatchPreflightResult,
+  type BatchPreflightValidationDecision,
+  type BatchPreflightValidator,
+  type BatchSessionStore,
+  type BatchToolPricingHint,
+  type ConsolidatedBatchPreflightCard,
+  type StripBatchTypeScriptResult
+}
+
+const runBatchBoundary = Effect.runPromiseWith(Context.empty())
+
 export class ExecuteBatchToolError extends Data.TaggedError("ExecuteBatchToolError")<{
   readonly message: string
 }> {}
 
-const extractToolInputJsonSchema = (rawInput: unknown): Record<string, unknown> => {
-  if (rawInput === undefined || rawInput === null) {
-    return { type: "object", properties: {}, additionalProperties: false }
-  }
-  if (Schema.isSchema(rawInput)) {
-    try {
-      const doc = Schema.toJsonSchemaDocument(rawInput as Schema.Top, {
-        onExcessProperty: "error"
-      })
-      if (Object.keys(doc.definitions).length === 0) {
-        return doc.schema as unknown as Record<string, unknown>
-      }
-      return {
-        ...(doc.schema as unknown as Record<string, unknown>),
-        $defs: doc.definitions
-      }
-    } catch {
-      return { type: "object", additionalProperties: true }
-    }
-  }
-  if (typeof rawInput === "object" && !Array.isArray(rawInput)) {
-    const rec = rawInput as Record<string, unknown>
-    if ("~standard" in rec) {
-      try {
-        const std = rec["~standard"] as Record<string, unknown>
-        const js = std["jsonSchema"] as
-          | Record<string, (opts: { target: string }) => Record<string, unknown>>
-          | undefined
-        if (typeof js?.["input"] === "function") {
-          return js["input"]({ target: "draft-2020-12" })
-        }
-      } catch {
-        // Fall through to generic object schema.
-      }
-      return { type: "object", additionalProperties: true }
-    }
-    return rec
-  }
-  return { type: "object", additionalProperties: true }
-}
-
-export const EXECUTE_BATCH_TOOL_NAME = "execute_batch"
-export const EXECUTE_BATCH_DEFAULT_TIMEOUT_MS = 60_000
-export const EXECUTE_BATCH_MIN_TIMEOUT_MS = 50
-export const EXECUTE_BATCH_MAX_TIMEOUT_MS = 120_000
-export const EXECUTE_BATCH_MAX_TOOL_CALLS = 64
 export const EXECUTE_BATCH_MAX_CHECKPOINTS = 64
 export const EXECUTE_BATCH_MAX_SESSION_STORE_BYTES = 1_048_576
-export const EXECUTE_BATCH_PREFLIGHT_TIMEOUT_MS = 50
 export const EXECUTE_BATCH_MAX_CONSECUTIVE_IDENTICAL_CALLS = 3
 export const EXECUTE_BATCH_SEQUENTIAL_READ_WARN_THRESHOLD = 5
 export const EXECUTE_BATCH_SPILL_THRESHOLD_CHARS = 12_000
 export const EXECUTE_BATCH_SPILL_THRESHOLD_LINES = 600
 const MAX_CAPTURED_BATCH_LOGS = 200
 
-const JsonFromStringSchema = Schema.fromJsonString(Schema.Json)
-const decodeJsonFromStringOption = Schema.decodeUnknownOption(JsonFromStringSchema)
-
 export const EXECUTE_BATCH_SPILL_BUDGET: ToolSpillBudget = {
   thresholdChars: EXECUTE_BATCH_SPILL_THRESHOLD_CHARS,
   thresholdLines: EXECUTE_BATCH_SPILL_THRESHOLD_LINES,
   targetChars: EXECUTE_BATCH_SPILL_THRESHOLD_CHARS,
   targetLines: 500
-}
-
-export const BATCH_DISALLOWED_TOOL_NAMES: ReadonlySet<string> = new Set([
-  EXECUTE_BATCH_TOOL_NAME,
-  "execute",
-  "agent",
-  "subagent",
-  "get_dynamic_tools",
-  "call_dynamic_tool",
-  "todowrite",
-  "question",
-  "ask_user_question",
-  "enter_plan_mode",
-  "exit_plan_mode",
-  "enter_worktree",
-  "exit_worktree",
-  "synthetic_output",
-  "ack_notification"
-])
-
-const CODE_FENCE_WRAPPER_RE = /^\s*```(?:javascript|js|typescript|ts)?\s*\r?\n([\s\S]*?)\r?\n```\s*$/i
-const FORBIDDEN_HOST_GLOBAL_RE = /\b(?:Bun|Deno)\s*\./
-const FORBIDDEN_TIMER_POLL_RE =
-  /\b(?:setTimeout|setInterval)\s*\(|\bAtomics\s*\.\s*(?:wait|waitAsync)\s*\(/
-
-const maskJsCommentsAndStrings = (src: string): string =>
-  src.replace(
-    /\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|`(?:\\.|[^`\\])*`/g,
-    (m) => m.replace(/[^\r\n]/g, " ")
-  )
-
-type NodeStripTypeScriptTypesFn = (
-  code: string,
-  options?: { readonly mode?: "strip" }
-) => string
-
-const getNodeStripTypeScriptTypes = (): NodeStripTypeScriptTypesFn | undefined => {
-  const candidate = (
-    nodeModule as unknown as { readonly stripTypeScriptTypes?: unknown }
-  ).stripTypeScriptTypes
-  return typeof candidate === "function" ? (candidate as NodeStripTypeScriptTypesFn) : undefined
-}
-
-const TS_WRAPPER_PREFIX = "async function __oa_batch__() {\n"
-const TS_WRAPPER_SUFFIX = "\n}"
-
-export type StripBatchTypeScriptResult =
-  | { readonly ok: true; readonly code: string }
-  | {
-      readonly ok: false
-      readonly errorKind: "ValidationError" | "SyntaxError"
-      readonly error: string
-    }
-
-export const stripBatchTypeScriptSyntax = (code: string): StripBatchTypeScriptResult => {
-  const stripFn = getNodeStripTypeScriptTypes()
-  if (!stripFn) {
-    return { ok: true, code }
-  }
-  const wrapped = `${TS_WRAPPER_PREFIX}${code}${TS_WRAPPER_SUFFIX}`
-  try {
-    const strippedWrapped = stripFn(wrapped, { mode: "strip" })
-    const inner = strippedWrapped.slice(
-      TS_WRAPPER_PREFIX.length,
-      strippedWrapped.length - TS_WRAPPER_SUFFIX.length
-    )
-    return { ok: true, code: inner }
-  } catch (err) {
-    const errCode =
-      err && typeof err === "object" && typeof (err as { readonly code?: unknown }).code === "string"
-        ? (err as { readonly code: string }).code
-        : ""
-    const rawMsg = err instanceof Error ? err.message : String(err)
-    if (errCode === "ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX") {
-      return {
-        ok: false,
-        errorKind: "ValidationError",
-        error: `Unsupported non-erasable TypeScript syntax in execute_batch (enum, namespace, and parameter properties are disallowed in strip-only mode): ${rawMsg}`
-      }
-    }
-    return {
-      ok: false,
-      errorKind: "SyntaxError",
-      error: rawMsg
-    }
-  }
-}
-
-export const clampExecuteBatchTimeoutMs = (rawTimeoutMs?: number | undefined): number => {
-  if (typeof rawTimeoutMs !== "number" || !Number.isFinite(rawTimeoutMs)) {
-    return EXECUTE_BATCH_DEFAULT_TIMEOUT_MS
-  }
-  return Math.max(
-    EXECUTE_BATCH_MIN_TIMEOUT_MS,
-    Math.min(EXECUTE_BATCH_MAX_TIMEOUT_MS, Math.floor(rawTimeoutMs))
-  )
-}
-
-export const validateExecuteBatchCode = (
-  rawCode: unknown,
-  rawBackground?: unknown
-): { readonly ok: true; readonly code: string } | { readonly ok: false; readonly error: string } => {
-  if (rawBackground === true) {
-    return {
-      ok: false,
-      error:
-        "Refused: `background: true` is disabled on `openagents.execute_batch`. Batch programs run synchronously within the hard <= 120000ms timeout."
-    }
-  }
-  if (typeof rawCode !== "string") {
-    return { ok: false, error: "`code` must be a non-empty JavaScript string." }
-  }
-  const fenceMatch = CODE_FENCE_WRAPPER_RE.exec(rawCode)
-  const unwrapped = (fenceMatch ? fenceMatch[1]! : rawCode).trim()
-  if (unwrapped.length === 0) {
-    return { ok: false, error: "`code` must be a non-empty JavaScript string." }
-  }
-  const masked = maskJsCommentsAndStrings(unwrapped)
-  if (FORBIDDEN_HOST_GLOBAL_RE.test(masked)) {
-    return {
-      ok: false,
-      error:
-        "Refused: direct `Bun.*` / `Deno.*` host APIs are disabled in `openagents.execute_batch` so every file and MCP call passes through OpenAgents permission, TCC, lock, and receipt hooks. Invoke `await tools.read(...)`, `await tools.grep(...)`, or `await tools.<namespace>.<tool>(...)` instead."
-    }
-  }
-  if (FORBIDDEN_TIMER_POLL_RE.test(masked)) {
-    return {
-      ok: false,
-      error:
-        "Refused: sleep, timer, and busy-wait polling (`setTimeout`, `setInterval`, `Atomics.wait`) are disabled in `openagents.execute_batch`. Perform bounded direct `await tools.*(...)` calls and return immediately."
-    }
-  }
-  return { ok: true, code: unwrapped }
-}
-
-export function parseInnerContentAsJson(content: string): Schema.Json {
-  const trimmed = content.trim()
-  if (trimmed.length === 0) return ""
-  if (
-    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
-    (trimmed.startsWith("[") && trimmed.endsWith("]"))
-  ) {
-    return Option.getOrElse(decodeJsonFromStringOption(trimmed), () => content)
-  }
-  return content
 }
 
 export const parseInnerToolOutputForCodeMode = (result: Tool.Result): Schema.Json => {
@@ -267,133 +157,30 @@ export interface BatchCheckpoint {
   readonly toolCallsAtCheckpoint: number
 }
 
-export interface BatchSessionStore {
-  get(key: string): string | undefined
-  set(key: string, jsonValue: string): void
-  delete(key: string): boolean
-  entries(): IterableIterator<[string, string]>
-}
-
-export const createBatchSessionStore = (): BatchSessionStore => new Map<string, string>()
-
-export const TAINT_SENTINEL = "__OA_TAINT__"
-export const isTaintedSymbol: unique symbol = Symbol("oa.taint")
-const MAX_TAINT_ITERATOR_DEPTH = 3
-const MAX_TAINT_CALLBACK_DEPTH = 6
-
-export const createTaintValue = (depth = 0): unknown => {
-  const cappedDepth = Math.min(depth, MAX_TAINT_CALLBACK_DEPTH + 1)
-  function taintCallable(): unknown {
-    return createTaintValue(cappedDepth + 1)
-  }
-  const proxy: unknown = new Proxy(taintCallable, {
-    apply() {
-      return createTaintValue(cappedDepth + 1)
-    },
-    construct() {
-      return createTaintValue(cappedDepth + 1) as object
-    },
-    get(_target, prop) {
-      if (prop === isTaintedSymbol) return true
-      if (prop === "then") return undefined
-      if (prop === "toJSON") return () => TAINT_SENTINEL
-      if (prop === "toString" || prop === "valueOf") return () => TAINT_SENTINEL
-      if (prop === Symbol.toPrimitive) {
-        return (hint?: string) => (hint === "number" ? 0 : TAINT_SENTINEL)
-      }
-      if (prop === Symbol.iterator) {
-        return function* () {
-          if (cappedDepth <= MAX_TAINT_ITERATOR_DEPTH) {
-            yield createTaintValue(cappedDepth + 1)
-          }
-        }
-      }
-      if (prop === "length" || prop === "size") {
-        return cappedDepth <= MAX_TAINT_ITERATOR_DEPTH ? 1 : 0
-      }
-      if (prop === "map" || prop === "filter" || prop === "flatMap") {
-        if (cappedDepth > MAX_TAINT_CALLBACK_DEPTH) {
-          return () => []
-        }
-        return (fn?: unknown, thisArg?: unknown) => {
-          const item = createTaintValue(cappedDepth + 1)
-          if (typeof fn !== "function") return [item]
-          if (prop === "filter") {
-            const keep = (fn as (v: unknown, idx: number, arr: unknown[]) => unknown).call(
-              thisArg,
-              item,
-              0,
-              [item]
-            )
-            return keep ? [item] : []
-          }
-          const mapped = (fn as (v: unknown, idx: number, arr: unknown[]) => unknown).call(
-            thisArg,
-            item,
-            0,
-            [item]
-          )
-          return prop === "flatMap" && Array.isArray(mapped) ? mapped : [mapped]
-        }
-      }
-      if (prop === "forEach") {
-        return (fn?: unknown, thisArg?: unknown) => {
-          if (cappedDepth <= MAX_TAINT_CALLBACK_DEPTH && typeof fn === "function") {
-            const item = createTaintValue(cappedDepth + 1)
-            ;(fn as (v: unknown, idx: number, arr: unknown[]) => void).call(thisArg, item, 0, [
-              item
-            ])
-          }
-        }
-      }
-      return createTaintValue(cappedDepth + 1)
-    }
-  })
-  return proxy
-}
-
-export const isTaintedValue = (value: unknown, seen: Set<unknown> = new Set()): boolean => {
-  if (value === null || value === undefined) return false
-  if (typeof value === "string") return value.includes(TAINT_SENTINEL)
-  if (typeof value !== "object" && typeof value !== "function") return false
-  if ((value as Record<symbol, unknown>)[isTaintedSymbol] === true) return true
-  if (seen.has(value)) return false
-  seen.add(value)
-  if (Array.isArray(value)) {
-    return value.some((item) => isTaintedValue(item, seen))
-  }
-  return Object.values(value as Record<string, unknown>).some((v) => isTaintedValue(v, seen))
-}
-
-export interface BatchPreflightCall {
-  readonly toolKey: string
-  readonly name: string
-  readonly namespace: string
-  readonly args: unknown
-  readonly tainted: boolean
-}
-
-export interface BatchPreflightResult {
-  readonly completed: boolean
-  readonly calls: ReadonlyArray<BatchPreflightCall>
-  readonly abortedError?: string | undefined
-}
-
-export type BatchPreflightValidationDecision =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly reason: string }
-
-export type BatchPreflightValidator = (
-  call: BatchPreflightCall
-) => BatchPreflightValidationDecision | Effect.Effect<BatchPreflightValidationDecision>
-
 export interface BatchProgramToolSpec {
   readonly name: string
   readonly namespace?: string | undefined
   readonly description: string
   readonly inputSchema: Record<string, unknown>
   readonly readOnly?: boolean | undefined
+  readonly pricing?: BatchToolPricingHint | undefined
+  readonly allowedHosts?: ReadonlyArray<string> | undefined
   readonly execute: (args: unknown) => Effect.Effect<Schema.Json, string>
+  /**
+   * Optional inner fast-path executor used ONLY when zero `Tier >= 3` (`Workspace`/`User`/`Admin`)
+   * hooks match this tool (`#14930` admin-hook bypass prevention).
+   */
+  readonly fastPathExecute?: ((args: unknown) => Effect.Effect<Schema.Json, string>) | undefined
+  /**
+   * Explicit full `ToolPipeline` + hook-chain executor invoked whenever any `Tier >= 3` hook
+   * matches this tool (falls back to `execute` when omitted).
+   */
+  readonly fullPipelineExecute?: ((args: unknown) => Effect.Effect<Schema.Json, string>) | undefined
+  /**
+   * Optional compensating undo handler invoked in strict LIFO reverse order if a subsequent
+   * step in the batch fails (`RollbackToolRegistry`, `#14930`).
+   */
+  readonly compensate?: ToolCompensateFn<unknown, Schema.Json> | undefined
 }
 
 export interface ExecuteBatchProgramInput {
@@ -406,6 +193,13 @@ export interface ExecuteBatchProgramInput {
   readonly sessionStore?: BatchSessionStore | undefined
   readonly preflightValidator?: BatchPreflightValidator | undefined
   readonly preflightTimeoutMs?: number | undefined
+  readonly enableConsolidatedPreflight?: boolean | undefined
+  readonly consolidatedPreflightApprover?: BatchConsolidatedPreflightApprover | undefined
+  readonly enforcePreflightScopeBounds?: boolean | undefined
+  readonly activeHooks?: ReadonlyArray<BatchActiveHookDescriptor> | undefined
+  readonly rollbackRegistry?: RollbackToolRegistry | undefined
+  readonly workspaceCheckpointDir?: string | undefined
+  readonly modWorker?: ModWorkerSupervisor | undefined
   readonly tools: ReadonlyArray<BatchProgramToolSpec>
 }
 
@@ -418,6 +212,8 @@ export type ExecuteBatchProgramOutcome =
       readonly toolsInvoked: ReadonlyArray<string>
       readonly checkpoints: ReadonlyArray<BatchCheckpoint>
       readonly warnings: ReadonlyArray<string>
+      readonly preflightCard?: ConsolidatedBatchPreflightCard | undefined
+      readonly fullPipelineRoutedCalls?: ReadonlyArray<string> | undefined
     }
   | {
       readonly ok: false
@@ -427,248 +223,135 @@ export type ExecuteBatchProgramOutcome =
       readonly toolsInvoked: ReadonlyArray<string>
       readonly checkpoints: ReadonlyArray<BatchCheckpoint>
       readonly warnings: ReadonlyArray<string>
+      readonly preflightCard?: ConsolidatedBatchPreflightCard | undefined
+      readonly fullPipelineRoutedCalls?: ReadonlyArray<string> | undefined
+      readonly rollbackReport?: RollbackReport | undefined
     }
 
-const VM_HARDEN_REALM_SNIPPET = `
-  for (const blockedGlobal of ["WebAssembly", "SharedArrayBuffer", "Atomics"]) {
-    try {
-      Object.defineProperty(globalThis, blockedGlobal, {
-        value: undefined,
-        writable: false,
-        configurable: false,
-        enumerable: false
-      });
-    } catch {}
-  }
-  const OrigArrayBuffer = globalThis.ArrayBuffer;
-  if (typeof OrigArrayBuffer === "function") {
-    const GuardedArrayBuffer = new Proxy(OrigArrayBuffer, {
-      construct(target, argList, newTarget) {
-        const opts = argList[1];
-        if (opts !== undefined && opts !== null && typeof opts === "object" && "maxByteLength" in opts) {
-          throw new RangeError("Resizable ArrayBuffer (maxByteLength) is disabled in execute_batch.");
-        }
-        return Reflect.construct(target, [argList[0]], newTarget === GuardedArrayBuffer ? target : newTarget);
-      }
-    });
-    Object.defineProperty(globalThis, "ArrayBuffer", {
-      value: GuardedArrayBuffer,
-      writable: false,
-      configurable: false
-    });
-  }
-  const refuseTimer = (fnName) => () => {
-    const err = new Error("Refused: '" + fnName + "' polling/sleep is disabled in execute_batch.");
-    err.name = "ValidationError";
-    throw err;
-  };
-  Object.defineProperty(globalThis, "setTimeout", { value: refuseTimer("setTimeout"), writable: false, configurable: false });
-  Object.defineProperty(globalThis, "setInterval", { value: refuseTimer("setInterval"), writable: false, configurable: false });
-`
-
-const DRY_RUN_BOOTSTRAP_SOURCE = `(function(recordCall, specJson, sessionLoad, maxCalls) {
+const VM_BOOTSTRAP_SOURCE = `(function(scheduleHostCall, scheduleHostCheckpoint, hostLog, hostStore, hostLoad, specJson) {
+  "use strict";
   ${VM_HARDEN_REALM_SNIPPET}
-  const specList = JSON.parse(specJson);
-  const taintBrand = Symbol("oa.vm.taint");
-  const makeTaint = (depth) => {
-    const d = Math.min(depth, 7);
-    function taintFn() { return makeTaint(d + 1); }
-    return new Proxy(taintFn, {
-      apply() { return makeTaint(d + 1); },
-      construct() { return makeTaint(d + 1); },
-      get(_t, prop) {
-        if (prop === taintBrand) return true;
-        if (prop === "then") return undefined;
-        if (prop === "toJSON" || prop === "toString" || prop === "valueOf") return () => "__OA_TAINT__";
-        if (prop === Symbol.toPrimitive) return (hint) => (hint === "number" ? 0 : "__OA_TAINT__");
-        if (prop === Symbol.iterator) {
-          return function* () { if (d <= 3) yield makeTaint(d + 1); };
-        }
-        if (prop === "length" || prop === "size") return d <= 3 ? 1 : 0;
-        if (prop === "map" || prop === "filter" || prop === "flatMap") {
-          if (d > 6) return () => [];
-          return (fn, thisArg) => {
-            const item = makeTaint(d + 1);
-            if (typeof fn !== "function") return [item];
-            if (prop === "filter") return fn.call(thisArg, item, 0, [item]) ? [item] : [];
-            const mapped = fn.call(thisArg, item, 0, [item]);
-            return prop === "flatMap" && Array.isArray(mapped) ? mapped : [mapped];
-          };
-        }
-        if (prop === "forEach") {
-          return (fn, thisArg) => {
-            if (d <= 6 && typeof fn === "function") fn.call(thisArg, makeTaint(d + 1), 0, []);
-          };
-        }
-        return makeTaint(d + 1);
-      }
-    });
-  };
-  const checkTainted = (val, seen) => {
-    if (val === null || val === undefined) return false;
-    if (typeof val === "string") return val.includes("__OA_TAINT__");
-    if (typeof val !== "object" && typeof val !== "function") return false;
-    if (val[taintBrand] === true) return true;
-    if (seen.has(val)) return false;
-    seen.add(val);
-    if (Array.isArray(val)) return val.some((x) => checkTainted(x, seen));
-    return Object.values(val).some((x) => checkTainted(x, seen));
-  };
-  let seenCalls = 0;
-  const makeUnknownProxy = (scopeLabel, target, knownNames) =>
-    new Proxy(target, {
-      get(obj, prop) {
-        if (typeof prop !== "string" || prop in obj || prop === "then") return obj[prop];
-        return async () => {
-          const hint = knownNames.length > 0 ? " Available: " + knownNames.join(", ") : "";
-          const err = new Error("Unknown batch tool '" + scopeLabel + prop + "'." + hint);
-          err.name = "UnknownToolError";
-          throw err;
-        };
-      }
-    });
-  const rootTools = Object.create(null);
-  const nsMap = Object.create(null);
-  for (let i = 0; i < specList.length; i++) {
-    const s = specList[i];
-    const invoke = async (args) => {
-      if (seenCalls >= maxCalls) {
-        const err = new Error("Exceeded maximum preflight tool call limit.");
-        err.name = "ToolCallLimitExceeded";
-        throw err;
-      }
-      seenCalls += 1;
-      const tainted = checkTainted(args, new Set());
-      let jsonArgs = "{}";
-      try {
-        const raw = args === undefined ? "{}" : JSON.stringify(args);
-        jsonArgs = raw === undefined ? "{}" : raw;
-      } catch {
-        jsonArgs = "{}";
-      }
-      recordCall(s.key, s.name, s.namespace, jsonArgs, tainted || jsonArgs.includes("__OA_TAINT__"));
-      return makeTaint(0);
-    };
-    if (s.namespace) {
-      if (!nsMap[s.namespace]) nsMap[s.namespace] = Object.create(null);
-      nsMap[s.namespace][s.name] = invoke;
-    } else {
-      rootTools[s.name] = invoke;
-    }
-  }
-  for (const ns of Object.keys(nsMap)) {
-    rootTools[ns] = makeUnknownProxy("tools." + ns + ".", Object.freeze(nsMap[ns]), Object.keys(nsMap[ns]));
-  }
-  globalThis.tools = makeUnknownProxy("tools.", Object.freeze(rootTools), Object.keys(rootTools));
-  globalThis.search = async (query) => {
-    const q = typeof query === "string" ? query.trim().toLowerCase() : "";
-    return specList
-      .filter((s) => !q || s.key.toLowerCase().includes(q) || s.description.toLowerCase().includes(q))
-      .map((s) => ({ tool: s.key, description: s.description }));
-  };
-  globalThis.checkpoint = (_label, summary) => summary;
-  globalThis.store = (_key, value) => value;
-  globalThis.load = (key) => {
-    const raw = sessionLoad(String(key));
-    return raw === undefined ? undefined : JSON.parse(raw);
-  };
-  globalThis.console = Object.freeze({ log: () => {}, info: () => {}, warn: () => {}, error: () => {} });
-})`
-
-const VM_BOOTSTRAP_SOURCE = `(function(scheduleHostCall, hostLog, hostCheckpoint, hostStore, hostLoad, specJson) {
-  ${VM_HARDEN_REALM_SNIPPET}
-  const specList = JSON.parse(specJson);
+  const specList = jsonParse(specJson);
   const deliveryQueue = [];
   const makeUnknownProxy = (scopeLabel, target, knownNames) =>
-    new Proxy(target, {
+    new ProxyCtor(target, {
       get(obj, prop) {
         if (typeof prop !== "string" || prop in obj || prop === "then") {
           return obj[prop];
         }
         return async () => {
           const hint = knownNames.length > 0 ? " Available: " + knownNames.join(", ") : "";
-          const err = new Error("Unknown batch tool '" + scopeLabel + prop + "'." + hint);
+          const err = new ErrorCtor("Unknown batch tool '" + scopeLabel + prop + "'." + hint);
           err.name = "UnknownToolError";
           throw err;
         };
       }
     });
 
-  const rootTools = Object.create(null);
-  const nsMap = Object.create(null);
+  const rootTools = objCreate(null);
+  const nsMap = objCreate(null);
   for (let i = 0; i < specList.length; i++) {
     const s = specList[i];
     const invoke = async (args) => {
-      const payload = args === undefined ? "{}" : JSON.stringify(args);
-      const rawRes = await new Promise((resolve) => {
+      const payload = args === undefined ? "{}" : jsonStringify(args);
+      const rawRes = await new OrigPromise((resolve) => {
         scheduleHostCall(s.key, payload === undefined ? "{}" : payload, resolve);
       });
-      const parsed = JSON.parse(rawRes);
+      const parsed = jsonParse(rawRes);
       if (!parsed.ok) {
-        const err = new Error(parsed.message);
+        const err = new ErrorCtor(parsed.message);
         err.name = parsed.kind || "ToolExecutionError";
         throw err;
       }
       return parsed.value;
     };
     if (s.namespace) {
-      if (!nsMap[s.namespace]) nsMap[s.namespace] = Object.create(null);
+      if (!nsMap[s.namespace]) nsMap[s.namespace] = objCreate(null);
       nsMap[s.namespace][s.name] = invoke;
     } else {
       rootTools[s.name] = invoke;
     }
   }
-  for (const ns of Object.keys(nsMap)) {
-    const frozenNs = Object.freeze(nsMap[ns]);
-    rootTools[ns] = makeUnknownProxy("tools." + ns + ".", frozenNs, Object.keys(nsMap[ns]));
+  for (const ns of objKeys(nsMap)) {
+    const frozenNs = objFreeze(nsMap[ns]);
+    rootTools[ns] = makeUnknownProxy("tools." + ns + ".", frozenNs, objKeys(nsMap[ns]));
   }
-  const frozenRoot = Object.freeze(rootTools);
-  globalThis.tools = makeUnknownProxy("tools.", frozenRoot, Object.keys(rootTools));
-  globalThis.search = async (query) => {
-    const q = typeof query === "string" ? query.trim().toLowerCase() : "";
-    return specList
-      .filter((s) => !q || s.key.toLowerCase().includes(q) || s.description.toLowerCase().includes(q))
-      .map((s) => ({ tool: s.key, description: s.description }));
-  };
-  globalThis.checkpoint = (label, summary) => {
-    if (typeof label !== "string" || label.trim().length === 0) {
-      throw new TypeError("checkpoint(label, summary?) requires a non-empty string label.");
-    }
-    const serialized = summary === undefined ? "" : (JSON.stringify(summary) ?? "");
-    hostCheckpoint(label.trim(), serialized);
-    return summary;
-  };
-  globalThis.store = (key, value) => {
-    if (typeof key !== "string" || key.trim().length === 0) {
-      throw new TypeError("store(key, value) requires a non-empty string key.");
-    }
-    const serialized = JSON.stringify(value === undefined ? null : value);
-    if (serialized === undefined) {
-      throw new TypeError("store(key, value) requires a JSON-serializable value.");
-    }
-    const storeRes = JSON.parse(hostStore(key, serialized));
-    if (!storeRes.ok) {
-      const err = new RangeError(storeRes.message);
-      err.name = "SessionStoreQuotaExceeded";
-      throw err;
-    }
-    return value;
-  };
-  globalThis.load = (key) => {
-    if (typeof key !== "string" || key.trim().length === 0) return undefined;
-    const raw = hostLoad(key);
-    return raw === undefined ? undefined : JSON.parse(raw);
-  };
-  const fmt = (args) =>
-    args.map((a) => (typeof a === "string" ? a : JSON.stringify(a) ?? String(a))).join(" ");
-  globalThis.console = Object.freeze({
-    log: (...a) => hostLog(fmt(a)),
-    info: (...a) => hostLog(fmt(a)),
-    warn: (...a) => hostLog("[warn] " + fmt(a)),
-    error: (...a) => hostLog("[error] " + fmt(a))
+  const frozenRoot = objFreeze(rootTools);
+  objDefineProperty(globalThis, "tools", {
+    value: makeUnknownProxy("tools.", frozenRoot, objKeys(rootTools)),
+    writable: false,
+    configurable: false
   });
-  Object.defineProperty(globalThis, "__oaDrainDeliveries", {
+  objDefineProperty(globalThis, "search", {
+    value: async (query) => {
+      const q = typeof query === "string" ? query.trim().toLowerCase() : "";
+      return specList
+        .filter((s) => !q || s.key.toLowerCase().includes(q) || s.description.toLowerCase().includes(q))
+        .map((s) => ({ tool: s.key, description: s.description }));
+    },
+    writable: false,
+    configurable: false
+  });
+  const runCheckpoint = (label, summary) => {
+    if (typeof label !== "string" || label.trim().length === 0) {
+      throw new TypeErrorCtor("checkpoint(label, summary?) requires a non-empty string label.");
+    }
+    const serialized = summary === undefined ? "" : (jsonStringify(summary) ?? "");
+    return new OrigPromise((resolve) => {
+      scheduleHostCheckpoint(label.trim(), serialized, () => resolve(summary));
+    });
+  };
+  objDefineProperty(globalThis, "checkpoint", { value: runCheckpoint, writable: false, configurable: false });
+  objDefineProperty(globalThis, "code", { value: objFreeze({ checkpoint: runCheckpoint }), writable: false, configurable: false });
+  objDefineProperty(globalThis, "store", {
+    value: (key, value) => {
+      if (typeof key !== "string" || key.trim().length === 0) {
+        throw new TypeErrorCtor("store(key, value) requires a non-empty string key.");
+      }
+      const serialized = jsonStringify(value === undefined ? null : value);
+      if (serialized === undefined) {
+        throw new TypeErrorCtor("store(key, value) requires a JSON-serializable value.");
+      }
+      const storeRes = jsonParse(hostStore(key, serialized));
+      if (!storeRes.ok) {
+        const err = new RangeErrorCtor(storeRes.message);
+        err.name = "SessionStoreQuotaExceeded";
+        throw err;
+      }
+      return value;
+    },
+    writable: false,
+    configurable: false
+  });
+  objDefineProperty(globalThis, "load", {
+    value: (key) => {
+      if (typeof key !== "string" || key.trim().length === 0) return undefined;
+      const raw = hostLoad(key);
+      return raw === undefined ? undefined : jsonParse(raw);
+    },
+    writable: false,
+    configurable: false
+  });
+  const fmt = (args) =>
+    args.map((a) => (typeof a === "string" ? a : jsonStringify(a) ?? StringFn(a))).join(" ");
+  objDefineProperty(globalThis, "console", {
+    value: objFreeze({
+      log: (...a) => hostLog(fmt(a)),
+      info: (...a) => hostLog(fmt(a)),
+      warn: (...a) => hostLog("[warn] " + fmt(a)),
+      error: (...a) => hostLog("[error] " + fmt(a))
+    }),
+    writable: false,
+    configurable: false
+  });
+  let pendingStart = null;
+  objDefineProperty(globalThis, "__oaDrainDeliveries", {
     value: () => {
+      if (pendingStart !== null) {
+        const startFn = pendingStart;
+        pendingStart = null;
+        startFn();
+      }
       while (deliveryQueue.length > 0) {
         const next = deliveryQueue.shift();
         next.cb(next.rawRes);
@@ -678,127 +361,28 @@ const VM_BOOTSTRAP_SOURCE = `(function(scheduleHostCall, hostLog, hostCheckpoint
     configurable: false,
     enumerable: false
   });
-  return (cb, rawRes) => {
-    deliveryQueue.push({ cb, rawRes });
-  };
-})`
-
-const isVmTimeoutError = (err: unknown): boolean => {
-  if (!err || typeof err !== "object") return false
-  const code = (err as { readonly code?: unknown }).code
-  if (code === "ERR_SCRIPT_EXECUTION_TIMEOUT") return true
-  const msg = err instanceof Error ? err.message : String(err)
-  return msg.includes("Script execution timed out")
-}
-
-const classifyBatchError = (err: unknown): { readonly kind: string; readonly message: string } => {
-  if (isVmTimeoutError(err)) {
-    return { kind: "TimeoutExceeded", message: "Script execution timed out." }
-  }
-  if (err && typeof err === "object") {
-    const rawName =
-      typeof (err as { readonly name?: unknown }).name === "string"
-        ? (err as { readonly name: string }).name
-        : ""
-    const rawMsg =
-      typeof (err as { readonly message?: unknown }).message === "string"
-        ? (err as { readonly message: string }).message
-        : String(err)
-    if (
-      rawName === "ToolCallLimitExceeded" ||
-      rawName === "ToolExecutionError" ||
-      rawName === "UnknownToolError" ||
-      rawName === "PollingLoopDetected" ||
-      rawName === "PreflightPolicyError" ||
-      rawName === "SessionStoreQuotaExceeded" ||
-      rawName === "ValidationError" ||
-      rawName === "SyntaxError" ||
-      rawName === "EvalError"
-    ) {
-      return { kind: rawName, message: rawMsg }
+  return objFreeze({
+    enqueueDelivery: (cb, rawRes) => {
+      deliveryQueue.push({ cb, rawRes });
+    },
+    rejectDynamicImport,
+    armRunner: (runnerFn, onDone) => {
+      pendingStart = () => {
+        runnerFn(
+          (v) => onDone(true, v),
+          (e) => onDone(false, e)
+        );
+      };
     }
-    return { kind: rawName || "RuntimeError", message: rawMsg }
-  }
-  return { kind: "RuntimeError", message: String(err) }
-}
-
-const KNOWN_READ_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
-  "read",
-  "read_file",
-  "read_pdf",
-  "grep",
-  "glob",
-  "ls",
-  "list",
-  "search",
-  "find",
-  "status",
-  "get",
-  "hover",
-  "definition",
-  "references",
-  "symbols",
-  "diagnostics"
-])
-
-const inferToolSpecReadOnly = (spec: BatchProgramToolSpec): boolean => {
-  if (typeof spec.readOnly === "boolean") return spec.readOnly
-  if (spec.namespace === "lsp") return true
-  return KNOWN_READ_ONLY_TOOL_NAMES.has(spec.name)
-}
-
-const canonicalizeJsonValue = (val: unknown): unknown => {
-  if (val === null || typeof val !== "object") return val
-  if (Array.isArray(val)) return val.map(canonicalizeJsonValue)
-  const rec = val as Record<string, unknown>
-  const sortedKeys = Object.keys(rec).sort()
-  const out: Record<string, unknown> = {}
-  for (const k of sortedKeys) {
-    out[k] = canonicalizeJsonValue(rec[k])
-  }
-  return out
-}
-
-const decodeAndCanonicalizeArgs = (
-  jsonArgs: string
-): { readonly parsed: unknown; readonly canonical: string } => {
-  if (!jsonArgs || jsonArgs.trim().length === 0) {
-    return { parsed: {}, canonical: "{}" }
-  }
-  const decoded = decodeJsonFromStringOption(jsonArgs)
-  if (Option.isNone(decoded)) {
-    return { parsed: {}, canonical: "{}" }
-  }
-  const parsed = decoded.value
-  const canonical = JSON.stringify(canonicalizeJsonValue(parsed)) ?? "{}"
-  return { parsed, canonical }
-}
-
-const computeSessionStoreBytes = (
-  store: BatchSessionStore,
-  nextKey: string,
-  nextJsonVal: string
-): number => {
-  let total = Buffer.byteLength(nextKey, "utf8") + Buffer.byteLength(nextJsonVal, "utf8")
-  for (const [k, v] of store.entries()) {
-    if (k === nextKey) continue
-    total += Buffer.byteLength(k, "utf8") + Buffer.byteLength(v, "utf8")
-  }
-  return total
-}
-
-const formatBatchSuccessText = (value: unknown, logs: ReadonlyArray<string>): string => {
-  const valStr =
-    typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? String(value))
-  const logsBlock = logs.length > 0 ? `Logs:\n${logs.join("\n")}` : ""
-  return [valStr, logsBlock].filter((s) => s.length > 0).join("\n\n")
-}
+  });
+})`
 
 export const formatBatchFailureText = (
   kind: string,
   message: string,
   admittedCalls: ReadonlyArray<string>,
-  checkpoints: ReadonlyArray<BatchCheckpoint> = []
+  checkpoints: ReadonlyArray<BatchCheckpoint> = [],
+  rollbackReport?: RollbackReport | undefined
 ): string => {
   const checkpointsNote =
     checkpoints.length > 0
@@ -814,131 +398,17 @@ export const formatBatchFailureText = (
     admittedCalls.length > 0
       ? `\nAdmitted inner tool calls before failure: ${admittedCalls.length} (${admittedCalls.join(", ")}).`
       : ""
-  return `[execute_batch ${kind}] ${message}${checkpointsNote}${completedNote}`
+  const rollbackNote =
+    rollbackReport &&
+    (rollbackReport.compensatedCalls.length > 0 ||
+      rollbackReport.restoredFiles.length > 0 ||
+      rollbackReport.unrollableSteps.length > 0)
+      ? `\n${formatRollbackReportBlock(rollbackReport)}`
+      : ""
+  return `[execute_batch ${kind}] ${message}${checkpointsNote}${completedNote}${rollbackNote}`
 }
 
-export const dryRunPreflightBatchProgram = (
-  input: Pick<
-    ExecuteBatchProgramInput,
-    | "code"
-    | "background"
-    | "tools"
-    | "maxToolCalls"
-    | "sessionStore"
-    | "preflightTimeoutMs"
-  >
-): Effect.Effect<BatchPreflightResult> =>
-  Effect.gen(function* () {
-    const validated = validateExecuteBatchCode(input.code, input.background)
-    if (!validated.ok) {
-      return { completed: false, calls: [], abortedError: validated.error }
-    }
-    const stripped = stripBatchTypeScriptSyntax(validated.code)
-    if (!stripped.ok) {
-      return { completed: false, calls: [], abortedError: stripped.error }
-    }
-
-    const preflightTimeoutMs = Math.max(
-      10,
-      Math.min(500, Math.floor(input.preflightTimeoutMs ?? EXECUTE_BATCH_PREFLIGHT_TIMEOUT_MS))
-    )
-    const maxCalls = Math.max(
-      1,
-      Math.min(
-        EXECUTE_BATCH_MAX_TOOL_CALLS,
-        Math.floor(input.maxToolCalls ?? EXECUTE_BATCH_MAX_TOOL_CALLS)
-      )
-    )
-
-    let preflightScript: vm.Script
-    try {
-      preflightScript = new vm.Script(`(async () => {\n${stripped.code}\n})()`, {
-        filename: "execute_batch_preflight.js",
-        lineOffset: -1
-      })
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      return { completed: false, calls: [], abortedError: msg }
-    }
-
-    const serializableSpecs: Array<{
-      readonly key: string
-      readonly name: string
-      readonly namespace: string
-      readonly description: string
-    }> = []
-    for (const spec of input.tools) {
-      if (BATCH_DISALLOWED_TOOL_NAMES.has(spec.name)) continue
-      const ns = spec.namespace?.trim() ?? ""
-      const key = ns.length > 0 ? `${ns}.${spec.name}` : spec.name
-      serializableSpecs.push({
-        key,
-        name: spec.name,
-        namespace: ns,
-        description: spec.description
-      })
-    }
-
-    const calls: Array<BatchPreflightCall> = []
-    const recordCall = (
-      toolKey: string,
-      name: string,
-      namespace: string,
-      jsonArgs: string,
-      tainted: boolean
-    ): void => {
-      const { parsed } = decodeAndCanonicalizeArgs(jsonArgs)
-      calls.push({
-        toolKey,
-        name,
-        namespace,
-        args: parsed,
-        tainted: tainted || isTaintedValue(parsed)
-      })
-    }
-
-    const sessionLoad = (key: string): string | undefined => input.sessionStore?.get(key)
-
-    const ctx = vm.createContext(Object.create(null), {
-      codeGeneration: { strings: false, wasm: false }
-    })
-    const bootstrapFn = new vm.Script(DRY_RUN_BOOTSTRAP_SOURCE).runInContext(ctx) as (
-      rec: typeof recordCall,
-      specJson: string,
-      loadFn: typeof sessionLoad,
-      limit: number
-    ) => void
-    bootstrapFn(recordCall, JSON.stringify(serializableSpecs), sessionLoad, maxCalls)
-
-    const dryRunAttempt = yield* Effect.tryPromise({
-      try: async () => {
-        const rawPromise = preflightScript.runInContext(ctx, { timeout: preflightTimeoutMs })
-        await Promise.resolve(rawPromise)
-      },
-      catch: (err) => (err instanceof Error ? err.message : String(err))
-    }).pipe(Effect.result, Effect.timeoutOption(Duration.millis(preflightTimeoutMs)))
-
-    if (dryRunAttempt._tag === "None") {
-      return {
-        completed: false,
-        calls,
-        abortedError: `Preflight dry-run timed out after ${preflightTimeoutMs}ms.`
-      }
-    }
-    if (dryRunAttempt.value._tag === "Failure") {
-      return {
-        completed: false,
-        calls,
-        abortedError: dryRunAttempt.value.failure
-      }
-    }
-    return { completed: true, calls }
-  })
-
-export const preflightBatchScript = dryRunPreflightBatchProgram
-
 const DRAIN_DELIVERIES_SCRIPT = new vm.Script("__oaDrainDeliveries()")
-const ENTRY_INVOKE_SCRIPT = new vm.Script("__oaStartBatch()")
 
 export const executeBatchProgram = (
   input: ExecuteBatchProgramInput
@@ -946,7 +416,7 @@ export const executeBatchProgram = (
   Effect.gen(function* () {
     const validated = validateExecuteBatchCode(input.code, input.background)
     if (!validated.ok) {
-      const out: ExecuteBatchProgramOutcome = {
+      return {
         ok: false,
         text: validated.error,
         errorKind: "ValidationError",
@@ -955,12 +425,11 @@ export const executeBatchProgram = (
         checkpoints: [],
         warnings: []
       }
-      return out
     }
 
     const stripped = stripBatchTypeScriptSyntax(validated.code)
     if (!stripped.ok) {
-      const out: ExecuteBatchProgramOutcome = {
+      return {
         ok: false,
         text: formatBatchFailureText(stripped.errorKind, stripped.error, [], []),
         errorKind: stripped.errorKind,
@@ -969,7 +438,6 @@ export const executeBatchProgram = (
         checkpoints: [],
         warnings: []
       }
-      return out
     }
 
     const timeoutMs = clampExecuteBatchTimeoutMs(input.timeoutMs)
@@ -991,18 +459,26 @@ export const executeBatchProgram = (
       )
     )
 
+    let vmRejectDynamicImport: (() => Promise<never>) | null = null
     let userFactoryScript: vm.Script
     try {
+      const safeBatchCode = rewriteDynamicImportExpressions(stripped.code)
       userFactoryScript = new vm.Script(
-        `(function(onOk, onErr) { (async () => {\n${stripped.code}\n})().then(onOk, onErr); })`,
+        `(function(onOk, onErr) { (async () => {\n${safeBatchCode}\n})().then(onOk, onErr); })`,
         {
           filename: "execute_batch.js",
-          lineOffset: -1
+          lineOffset: -1,
+          importModuleDynamically: () => {
+            if (vmRejectDynamicImport) {
+              return vmRejectDynamicImport()
+            }
+            return Promise.reject(new EvalError("Dynamic import() is disabled in execute_batch."))
+          }
         }
       )
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      const out: ExecuteBatchProgramOutcome = {
+      return {
         ok: false,
         text: formatBatchFailureText("SyntaxError", msg, [], []),
         errorKind: "SyntaxError",
@@ -1011,26 +487,58 @@ export const executeBatchProgram = (
         checkpoints: [],
         warnings: []
       }
-      return out
     }
 
-    if (input.preflightValidator) {
+    const enforceScopeBounds =
+      input.enforcePreflightScopeBounds ??
+      Boolean(input.consolidatedPreflightApprover || input.enableConsolidatedPreflight)
+
+    const shouldRunPreflight = Boolean(
+      input.preflightValidator ||
+        input.consolidatedPreflightApprover ||
+        input.enableConsolidatedPreflight ||
+        enforceScopeBounds
+    )
+
+    let preflightCard: ConsolidatedBatchPreflightCard | undefined
+    if (shouldRunPreflight) {
       const preflight = yield* dryRunPreflightBatchProgram(input)
-      for (const call of preflight.calls) {
-        if (call.tainted) continue
-        const rawDecision = input.preflightValidator(call)
-        const decision = Effect.isEffect(rawDecision) ? yield* rawDecision : rawDecision
-        if (!decision.ok) {
-          const out: ExecuteBatchProgramOutcome = {
+      preflightCard = buildConsolidatedBatchPreflightCard(preflight, input.tools)
+
+      if (input.preflightValidator) {
+        for (const call of preflight.calls) {
+          if (call.tainted) continue
+          const rawDecision = input.preflightValidator(call)
+          const decision = Effect.isEffect(rawDecision) ? yield* rawDecision : rawDecision
+          if (!decision.ok) {
+            return {
+              ok: false,
+              text: formatBatchFailureText("PreflightPolicyError", decision.reason, [], []),
+              errorKind: "PreflightPolicyError",
+              toolCallsCount: 0,
+              toolsInvoked: [],
+              checkpoints: [],
+              warnings: [],
+              preflightCard
+            }
+          }
+        }
+      }
+
+      if (input.consolidatedPreflightApprover) {
+        const rawApproval = input.consolidatedPreflightApprover(preflightCard)
+        const approval = Effect.isEffect(rawApproval) ? yield* rawApproval : rawApproval
+        if (!approval.approved) {
+          return {
             ok: false,
-            text: formatBatchFailureText("PreflightPolicyError", decision.reason, [], []),
+            text: formatBatchFailureText("PreflightPolicyError", approval.reason, [], []),
             errorKind: "PreflightPolicyError",
             toolCallsCount: 0,
             toolsInvoked: [],
             checkpoints: [],
-            warnings: []
+            warnings: [],
+            preflightCard
           }
-          return out
         }
       }
     }
@@ -1042,6 +550,13 @@ export const executeBatchProgram = (
       readonly namespace: string
       readonly description: string
     }> = []
+
+    const hasInlineCompensators = input.tools.some((t) => typeof t.compensate === "function")
+    const effectiveRollbackRegistry: RollbackToolRegistry | undefined =
+      input.rollbackRegistry ??
+      (hasInlineCompensators || input.workspaceCheckpointDir !== undefined
+        ? createRollbackToolRegistry()
+        : undefined)
 
     for (const spec of input.tools) {
       if (BATCH_DISALLOWED_TOOL_NAMES.has(spec.name)) continue
@@ -1056,8 +571,19 @@ export const executeBatchProgram = (
       })
     }
 
+    const rollbackTx: RollbackTransaction | undefined = effectiveRollbackRegistry
+      ? yield* effectiveRollbackRegistry
+          .beginTransactionEffect({
+            ...(input.workspaceCheckpointDir !== undefined
+              ? { workspaceDir: input.workspaceCheckpointDir }
+              : {})
+          })
+          .pipe(Effect.orElseSucceed(() => undefined))
+      : undefined
+
     const sessionStore = input.sessionStore ?? createBatchSessionStore()
     const admittedCalls: Array<string> = []
+    const fullPipelineRoutedCalls: Array<string> = []
     const checkpoints: Array<BatchCheckpoint> = []
     const logs: Array<string> = []
     const warnings: Array<string> = []
@@ -1070,6 +596,11 @@ export const executeBatchProgram = (
     let sequentialReadOnlyStreak = 0
     let maxSequentialReadOnlyStreak = 0
     let usedCpuMs = 0
+    let cumulativeSpendMsat = 0
+    let cumulativeSpendUsdMicros = 0
+    let failedStepIndex: number | null = null
+    let lastInnerFailureKind: string | null = null
+    let pendingCheckpointChain: Promise<void> = Promise.resolve()
 
     const getRemainingCpuSliceMs = (): number => Math.max(5, Math.ceil(cpuBudgetMs - usedCpuMs))
 
@@ -1079,17 +610,33 @@ export const executeBatchProgram = (
       }
     }
 
-    const hostCheckpoint = (label: string, summaryJson: string): void => {
-      if (checkpoints.length >= EXECUTE_BATCH_MAX_CHECKPOINTS) return
-      const summaryVal =
-        summaryJson.length > 0
-          ? Option.getOrUndefined(decodeJsonFromStringOption(summaryJson))
-          : undefined
-      checkpoints.push({
-        label,
-        ...(summaryVal !== undefined ? { summary: summaryVal } : {}),
-        toolCallsAtCheckpoint: admittedCalls.length
-      })
+    const recordAndCaptureCheckpointAsync = (
+      label: string,
+      summaryJson: string
+    ): Promise<void> => {
+      if (checkpoints.length < EXECUTE_BATCH_MAX_CHECKPOINTS) {
+        const summaryVal =
+          summaryJson.length > 0
+            ? Option.getOrUndefined(decodeBatchJsonOption(summaryJson))
+            : undefined
+        checkpoints.push({
+          label,
+          ...(summaryVal !== undefined ? { summary: summaryVal } : {}),
+          toolCallsAtCheckpoint: admittedCalls.length
+        })
+      }
+      if (rollbackTx) {
+        const next = pendingCheckpointChain.then(() =>
+          runBatchBoundary(
+            rollbackTx
+              .captureCheckpointEffect(label)
+              .pipe(Effect.asVoid, Effect.orElseSucceed(() => undefined))
+          )
+        )
+        pendingCheckpointChain = next
+        return next
+      }
+      return pendingCheckpointChain
     }
 
     const hostStore = (key: string, serializedValue: string): string => {
@@ -1107,7 +654,9 @@ export const executeBatchProgram = (
     const hostLoad = (key: string): string | undefined => sessionStore.get(key)
 
     const runHostCall = async (key: string, jsonArgs: string): Promise<string> => {
+      await pendingCheckpointChain
       if (abortController.signal.aborted) {
+        lastInnerFailureKind = "TimeoutExceeded"
         return JSON.stringify({
           ok: false,
           kind: "TimeoutExceeded",
@@ -1116,6 +665,7 @@ export const executeBatchProgram = (
       }
       const spec = dispatchMap.get(key)
       if (!spec) {
+        lastInnerFailureKind = "UnknownToolError"
         return JSON.stringify({
           ok: false,
           kind: "UnknownToolError",
@@ -1133,6 +683,7 @@ export const executeBatchProgram = (
       }
 
       if (consecutiveIdenticalCount >= maxConsecutiveIdentical) {
+        lastInnerFailureKind = "PollingLoopDetected"
         return JSON.stringify({
           ok: false,
           kind: "PollingLoopDetected",
@@ -1141,6 +692,7 @@ export const executeBatchProgram = (
       }
 
       if (admittedCalls.length >= maxToolCalls) {
+        lastInnerFailureKind = "ToolCallLimitExceeded"
         return JSON.stringify({
           ok: false,
           kind: "ToolCallLimitExceeded",
@@ -1148,10 +700,37 @@ export const executeBatchProgram = (
         })
       }
 
+      // Enforce consolidated preflight scope & spend bounds when active (#14930)
+      if (preflightCard && enforceScopeBounds) {
+        const callSpend = extractSpendFromArgsOrSpec(parsedArgs, spec)
+        const nextMsat = cumulativeSpendMsat + callSpend.msat
+        const nextUsd = cumulativeSpendUsdMicros + callSpend.usdMicros
+        const scopeErr = verifyLiveBatchCallWithinPreflightBounds({
+          card: preflightCard,
+          toolKey: key,
+          spec,
+          liveArgs: parsedArgs,
+          cumulativeMsatAfterCall: nextMsat,
+          cumulativeUsdMicrosAfterCall: nextUsd
+        })
+        if (scopeErr) {
+          failedStepIndex = admittedCalls.length
+          lastInnerFailureKind = "PreflightPolicyError"
+          return JSON.stringify({
+            ok: false,
+            kind: "PreflightPolicyError",
+            message: scopeErr.message
+          })
+        }
+        cumulativeSpendMsat = nextMsat
+        cumulativeSpendUsdMicros = nextUsd
+      }
+
+      const isReadOnly = inferToolSpecReadOnly(spec)
       if (inFlightCalls > 0) {
         sawConcurrentCalls = true
         sequentialReadOnlyStreak = 0
-      } else if (inferToolSpecReadOnly(spec)) {
+      } else if (isReadOnly) {
         sequentialReadOnlyStreak += 1
         if (sequentialReadOnlyStreak > maxSequentialReadOnlyStreak) {
           maxSequentialReadOnlyStreak = sequentialReadOnlyStreak
@@ -1160,26 +739,176 @@ export const executeBatchProgram = (
         sequentialReadOnlyStreak = 0
       }
 
+      const stepIdx = admittedCalls.length
       admittedCalls.push(key)
       inFlightCalls += 1
+
+      // Admin-Hook (`Tier >= 3`) fast-path bypass block (#14930):
+      // Disable `fastPathExecute` whenever any Workspace/User/Admin hook matches this inner tool!
+      const tier3HookMatched = hasTier3OrHigherMatchingHook(
+        key,
+        spec.name,
+        spec.namespace?.trim() ?? "",
+        input.activeHooks
+      )
+      if (tier3HookMatched) {
+        fullPipelineRoutedCalls.push(key)
+      }
+      const chosenExecutor = tier3HookMatched
+        ? (spec.fullPipelineExecute ?? spec.execute)
+        : (spec.fastPathExecute ?? spec.execute)
+
       try {
-        const exit = await runBatchBoundary(spec.execute(parsedArgs ?? {}).pipe(Effect.result), {
+        const exit = await runBatchBoundary(chosenExecutor(parsedArgs ?? {}).pipe(Effect.result), {
           signal: abortController.signal
         })
         if (exit._tag === "Failure") {
+          failedStepIndex = stepIdx
+          lastInnerFailureKind = "ToolExecutionError"
           return JSON.stringify({
             ok: false,
             kind: "ToolExecutionError",
             message: String(exit.failure)
           })
         }
+        const outValue = exit.success ?? null
+        if (rollbackTx) {
+          rollbackTx.recordForwardStep({
+            stepIndex: stepIdx,
+            toolKey: key,
+            args: parsedArgs ?? {},
+            forwardResult: outValue,
+            readOnly: isReadOnly,
+            ...(spec.compensate ? { inlineCompensate: spec.compensate } : {})
+          })
+        }
         return JSON.stringify({
           ok: true,
-          value: exit.success ?? null
+          value: outValue
         })
       } finally {
         inFlightCalls = Math.max(0, inFlightCalls - 1)
       }
+    }
+
+    const emitSequentialReadWarningIfNeeded = (): void => {
+      if (
+        maxSequentialReadOnlyStreak >= EXECUTE_BATCH_SEQUENTIAL_READ_WARN_THRESHOLD &&
+        !sawConcurrentCalls
+      ) {
+        const hint = `[hint] Detected ${maxSequentialReadOnlyStreak} sequential read-only tool calls without concurrency; wrap independent reads in \`await Promise.all([...])\` or \`await Promise.allSettled([...])\` to reduce batch latency.`
+        warnings.push(hint)
+        hostLog(hint)
+      }
+    }
+
+    const buildFailedOutcome = (
+      kind: string,
+      msg: string,
+      rollbackReport?: RollbackReport
+    ): ExecuteBatchProgramOutcome => ({
+      ok: false,
+      text: formatBatchFailureText(kind, msg, admittedCalls, checkpoints, rollbackReport),
+      errorKind: kind,
+      toolCallsCount: admittedCalls.length,
+      toolsInvoked: [...admittedCalls],
+      checkpoints: [...checkpoints],
+      warnings: [...warnings],
+      ...(preflightCard ? { preflightCard } : {}),
+      ...(fullPipelineRoutedCalls.length > 0
+        ? { fullPipelineRoutedCalls: [...fullPipelineRoutedCalls] }
+        : {}),
+      ...(rollbackReport ? { rollbackReport } : {})
+    })
+
+    const buildSuccessOutcome = (val: unknown): ExecuteBatchProgramOutcome => ({
+      ok: true,
+      text: formatBatchSuccessText(val, logs),
+      value: val,
+      toolCallsCount: admittedCalls.length,
+      toolsInvoked: [...admittedCalls],
+      checkpoints: [...checkpoints],
+      warnings: [...warnings],
+      ...(preflightCard ? { preflightCard } : {}),
+      ...(fullPipelineRoutedCalls.length > 0
+        ? { fullPipelineRoutedCalls: [...fullPipelineRoutedCalls] }
+        : {})
+    })
+
+    // Optional out-of-main-thread `modWorker` execution backend (#14930)
+    if (input.modWorker) {
+      const workerExit = yield* input.modWorker
+        .evalBatchProgramInWorkerEffect({
+          code: stripped.code,
+          batchTools: serializableSpecs,
+          initialStoreEntries: Array.from(sessionStore.entries()),
+          maxStoreBytes: EXECUTE_BATCH_MAX_SESSION_STORE_BYTES,
+          onBatchToolCall: async (toolKey, payload) => {
+            const rawJson = await runHostCall(toolKey, JSON.stringify(payload ?? {}))
+            const decoded = Option.getOrUndefined(decodeBatchJsonOption(rawJson))
+            if (decoded && typeof decoded === "object" && !Array.isArray(decoded)) {
+              const rec = decoded as Record<string, unknown>
+              return {
+                ok: rec["ok"] === true,
+                value: rec["value"],
+                ...(typeof rec["kind"] === "string" ? { kind: rec["kind"] } : {}),
+                ...(typeof rec["message"] === "string" ? { message: rec["message"] } : {})
+              }
+            }
+            return { ok: false, kind: "ToolExecutionError", message: rawJson }
+          },
+          onBatchCheckpoint: async (label, summaryJson) => {
+            await recordAndCaptureCheckpointAsync(label, summaryJson)
+          },
+          onLogsAndStore: (workerLogs, workerStoreEntries) => {
+            for (const line of workerLogs) {
+              hostLog(line)
+            }
+            for (const [existingKey] of Array.from(sessionStore.entries())) {
+              sessionStore.delete(existingKey)
+            }
+            for (const [k, v] of workerStoreEntries) {
+              sessionStore.set(k, v)
+            }
+          }
+        })
+        .pipe(
+          Effect.ensuring(Effect.sync(() => abortController.abort())),
+          Effect.result,
+          Effect.timeoutOption(Duration.millis(timeoutMs))
+        )
+
+      yield* Effect.promise(() => pendingCheckpointChain)
+      emitSequentialReadWarningIfNeeded()
+
+      if (workerExit._tag === "None") {
+        const msg = `Batch execution exceeded hard timeout of ${timeoutMs}ms (max ${EXECUTE_BATCH_MAX_TIMEOUT_MS}ms).`
+        const rollbackReport = rollbackTx
+          ? yield* rollbackTx.unwindEffect(failedStepIndex ?? admittedCalls.length, msg)
+          : undefined
+        return buildFailedOutcome("TimeoutExceeded", msg, rollbackReport)
+      }
+      if (workerExit.value._tag === "Failure") {
+        const err = workerExit.value.failure
+        const resolvedKind =
+          err._tag === "ModWorkerError"
+            ? err.code === "syntax_error"
+              ? "SyntaxError"
+              : err.message.includes("Session store quota exceeded")
+                ? "SessionStoreQuotaExceeded"
+                : err.message.includes("Unknown batch tool")
+                  ? "UnknownToolError"
+                  : (lastInnerFailureKind ?? err._tag)
+            : err._tag
+        const rollbackReport = rollbackTx
+          ? yield* rollbackTx.unwindEffect(
+              failedStepIndex ?? Math.max(0, admittedCalls.length - 1),
+              err.message
+            )
+          : undefined
+        return buildFailedOutcome(resolvedKind, err.message, rollbackReport)
+      }
+      return buildSuccessOutcome(workerExit.value.success.value)
     }
 
     const ctx = vm.createContext(Object.create(null), {
@@ -1187,173 +916,152 @@ export const executeBatchProgram = (
       microtaskMode: "afterEvaluate"
     })
 
-    let settleBatch: ((outcome: { readonly ok: true; readonly val: unknown } | { readonly ok: false; readonly err: unknown }) => void) | null = null
+    let settleBatch:
+      | ((
+          outcome:
+            | { readonly ok: true; readonly val: unknown }
+            | { readonly ok: false; readonly err: unknown }
+        ) => void)
+      | null = null
 
-    const enqueueDelivery = (new vm.Script(VM_BOOTSTRAP_SOURCE).runInContext(ctx) as (
+    const deliverCallbackToVm = (cb: (raw: string) => void, rawRes: string): void => {
+      if (abortController.signal.aborted) return
+      if (usedCpuMs >= cpuBudgetMs) {
+        settleBatch?.({
+          ok: false,
+          err: Object.assign(new Error("Script CPU budget exceeded."), {
+            code: "ERR_SCRIPT_EXECUTION_TIMEOUT"
+          })
+        })
+        return
+      }
+      vmBootstrap.enqueueDelivery(cb, rawRes)
+      const t0 = performance.now()
+      try {
+        DRAIN_DELIVERIES_SCRIPT.runInContext(ctx, { timeout: getRemainingCpuSliceMs() })
+        usedCpuMs += performance.now() - t0
+      } catch (err) {
+        usedCpuMs += performance.now() - t0
+        settleBatch?.({ ok: false, err })
+      }
+    }
+
+    const vmBootstrap = (new vm.Script(VM_BOOTSTRAP_SOURCE).runInContext(ctx) as (
       scheduleCall: (key: string, payload: string, resolve: (raw: string) => void) => void,
+      scheduleCheckpoint: (label: string, summaryJson: string, done: () => void) => void,
       log: typeof hostLog,
-      checkpointFn: typeof hostCheckpoint,
       storeFn: typeof hostStore,
       loadFn: typeof hostLoad,
       specJson: string
-    ) => (cb: (raw: string) => void, rawRes: string) => void)(
+    ) => {
+      readonly enqueueDelivery: (cb: (raw: string) => void, rawRes: string) => void
+      readonly rejectDynamicImport: () => Promise<never>
+      readonly armRunner: (
+        runnerFn: (onOk: (val: unknown) => void, onErr: (err: unknown) => void) => void,
+        onDone: (ok: boolean, valOrErr: unknown) => void
+      ) => void
+    })(
       (key, payload, resolve) => {
         void runHostCall(key, payload).then(
-          (rawRes) => {
-            if (abortController.signal.aborted) return
-            if (usedCpuMs >= cpuBudgetMs) {
-              settleBatch?.({
-                ok: false,
-                err: Object.assign(new Error("Script CPU budget exceeded."), {
-                  code: "ERR_SCRIPT_EXECUTION_TIMEOUT"
-                })
-              })
-              return
-            }
-            enqueueDelivery(resolve, rawRes)
-            const t0 = performance.now()
-            try {
-              DRAIN_DELIVERIES_SCRIPT.runInContext(ctx, { timeout: getRemainingCpuSliceMs() })
-              usedCpuMs += performance.now() - t0
-            } catch (err) {
-              usedCpuMs += performance.now() - t0
-              settleBatch?.({ ok: false, err })
-            }
-          },
-          (err) => {
-            settleBatch?.({ ok: false, err })
-          }
+          (rawRes) => deliverCallbackToVm(resolve, rawRes),
+          (err) => settleBatch?.({ ok: false, err })
+        )
+      },
+      (label, summaryJson, done) => {
+        void recordAndCaptureCheckpointAsync(label, summaryJson).then(
+          () => deliverCallbackToVm(() => done(), "ok"),
+          (err) => settleBatch?.({ ok: false, err })
         )
       },
       hostLog,
-      hostCheckpoint,
       hostStore,
       hostLoad,
       JSON.stringify(serializableSpecs)
     )
+    vmRejectDynamicImport = vmBootstrap.rejectDynamicImport
 
-    const runEffect = Effect.tryPromise({
-      try: async () => {
-        const rawVal = await new Promise<unknown>((resolve, reject) => {
-          let settled = false
-          settleBatch = (outcome) => {
-            if (settled) return
-            settled = true
-            if (outcome.ok) {
-              resolve(outcome.val)
-            } else {
-              reject(outcome.err)
-            }
+    const runEffect = Effect.callback<unknown, { readonly kind: string; readonly message: string }>(
+      (resume) => {
+        let settled = false
+        settleBatch = (outcome) => {
+          if (settled) return
+          settled = true
+          if (!outcome.ok) {
+            resume(Effect.fail(classifyBatchError(outcome.err)))
+            return
           }
+          const rawVal = outcome.val
+          if (
+            rawVal === undefined ||
+            rawVal === null ||
+            typeof rawVal === "string" ||
+            typeof rawVal === "number" ||
+            typeof rawVal === "boolean"
+          ) {
+            resume(Effect.succeed(rawVal))
+            return
+          }
+          const serialized = JSON.stringify(rawVal)
+          if (serialized === undefined) {
+            resume(Effect.succeed(undefined))
+            return
+          }
+          resume(Effect.succeed(Option.getOrUndefined(decodeBatchJsonOption(serialized))))
+        }
+
+        try {
+          const t0 = performance.now()
           const runnerFn = userFactoryScript.runInContext(ctx, {
             timeout: getRemainingCpuSliceMs()
           }) as (onOk: (val: unknown) => void, onErr: (err: unknown) => void) => void
-          Object.defineProperty(ctx, "__oaStartBatch", {
-            value: () =>
-              runnerFn(
-                (v) => settleBatch?.({ ok: true, val: v }),
-                (e) => settleBatch?.({ ok: false, err: e })
-              ),
-            writable: false,
-            configurable: true,
-            enumerable: false
+          vmBootstrap.armRunner(runnerFn, (ok, valOrErr) => {
+            if (ok) {
+              settleBatch?.({ ok: true, val: valOrErr })
+            } else {
+              settleBatch?.({ ok: false, err: valOrErr })
+            }
           })
-          const t0 = performance.now()
-          try {
-            ENTRY_INVOKE_SCRIPT.runInContext(ctx, { timeout: getRemainingCpuSliceMs() })
-            usedCpuMs += performance.now() - t0
-          } catch (err) {
-            usedCpuMs += performance.now() - t0
-            settleBatch({ ok: false, err })
-          }
-        })
-        if (
-          rawVal === undefined ||
-          rawVal === null ||
-          typeof rawVal === "string" ||
-          typeof rawVal === "number" ||
-          typeof rawVal === "boolean"
-        ) {
-          return rawVal
+          DRAIN_DELIVERIES_SCRIPT.runInContext(ctx, { timeout: getRemainingCpuSliceMs() })
+          usedCpuMs += performance.now() - t0
+        } catch (err) {
+          settleBatch({ ok: false, err })
         }
-        const serialized = JSON.stringify(rawVal)
-        if (serialized === undefined) return undefined
-        return Option.getOrUndefined(decodeJsonFromStringOption(serialized))
-      },
-      catch: (err) => classifyBatchError(err)
-    }).pipe(
+      }
+    ).pipe(
       Effect.ensuring(Effect.sync(() => abortController.abort())),
       Effect.result,
       Effect.timeoutOption(Duration.millis(timeoutMs))
     )
 
     const timed = yield* runEffect
-    if (
-      maxSequentialReadOnlyStreak >= EXECUTE_BATCH_SEQUENTIAL_READ_WARN_THRESHOLD &&
-      !sawConcurrentCalls
-    ) {
-      const hint = `[hint] Detected ${maxSequentialReadOnlyStreak} sequential read-only tool calls without concurrency; wrap independent reads in \`await Promise.all([...])\` or \`await Promise.allSettled([...])\` to reduce batch latency.`
-      warnings.push(hint)
-      hostLog(hint)
-    }
+    yield* Effect.promise(() => pendingCheckpointChain)
+    emitSequentialReadWarningIfNeeded()
 
     if (timed._tag === "None") {
       abortController.abort()
       const msg = `Batch execution exceeded hard timeout of ${timeoutMs}ms (max ${EXECUTE_BATCH_MAX_TIMEOUT_MS}ms).`
-      const out: ExecuteBatchProgramOutcome = {
-        ok: false,
-        text: formatBatchFailureText("TimeoutExceeded", msg, admittedCalls, checkpoints),
-        errorKind: "TimeoutExceeded",
-        toolCallsCount: admittedCalls.length,
-        toolsInvoked: [...admittedCalls],
-        checkpoints: [...checkpoints],
-        warnings: [...warnings]
-      }
-      return out
+      const rollbackReport = rollbackTx
+        ? yield* rollbackTx.unwindEffect(failedStepIndex ?? admittedCalls.length, msg)
+        : undefined
+      return buildFailedOutcome("TimeoutExceeded", msg, rollbackReport)
     }
 
     const res = timed.value
     if (res._tag === "Failure") {
-      if (res.failure.kind === "TimeoutExceeded") {
-        const msg = `Batch execution exceeded hard timeout of ${timeoutMs}ms (max ${EXECUTE_BATCH_MAX_TIMEOUT_MS}ms).`
-        const out: ExecuteBatchProgramOutcome = {
-          ok: false,
-          text: formatBatchFailureText("TimeoutExceeded", msg, admittedCalls, checkpoints),
-          errorKind: "TimeoutExceeded",
-          toolCallsCount: admittedCalls.length,
-          toolsInvoked: [...admittedCalls],
-          checkpoints: [...checkpoints],
-          warnings: [...warnings]
-        }
-        return out
-      }
-      const out: ExecuteBatchProgramOutcome = {
-        ok: false,
-        text: formatBatchFailureText(
-          res.failure.kind,
-          res.failure.message,
-          admittedCalls,
-          checkpoints
-        ),
-        errorKind: res.failure.kind,
-        toolCallsCount: admittedCalls.length,
-        toolsInvoked: [...admittedCalls],
-        checkpoints: [...checkpoints],
-        warnings: [...warnings]
-      }
-      return out
+      const effectiveMsg =
+        res.failure.kind === "TimeoutExceeded"
+          ? `Batch execution exceeded hard timeout of ${timeoutMs}ms (max ${EXECUTE_BATCH_MAX_TIMEOUT_MS}ms).`
+          : res.failure.message
+      const rollbackReport = rollbackTx
+        ? yield* rollbackTx.unwindEffect(
+            failedStepIndex ?? Math.max(0, admittedCalls.length - 1),
+            effectiveMsg
+          )
+        : undefined
+      return buildFailedOutcome(res.failure.kind, effectiveMsg, rollbackReport)
     }
 
-    const out: ExecuteBatchProgramOutcome = {
-      ok: true,
-      text: formatBatchSuccessText(res.success, logs),
-      value: res.success,
-      toolCallsCount: admittedCalls.length,
-      toolsInvoked: [...admittedCalls],
-      checkpoints: [...checkpoints],
-      warnings: [...warnings]
-    }
-    return out
+    return buildSuccessOutcome(res.success)
   })
 
 export interface BuildExecuteBatchToolDeps {
@@ -1364,6 +1072,13 @@ export interface BuildExecuteBatchToolDeps {
   readonly suppressOpenCodeSessionSearch: boolean
   readonly isPsionicSession: (sessionID: string) => boolean
   readonly diagnostics: OaHarnessDiagnostics
+  readonly activeHooks?: ReadonlyArray<BatchActiveHookDescriptor> | undefined
+  readonly rollbackRegistry?: RollbackToolRegistry | undefined
+  readonly workspaceCheckpointDir?: string | undefined
+  readonly enableConsolidatedPreflight?: boolean | undefined
+  readonly consolidatedPreflightApprover?: BatchConsolidatedPreflightApprover | undefined
+  readonly enforcePreflightScopeBounds?: boolean | undefined
+  readonly modWorker?: ModWorkerSupervisor | undefined
   readonly invokeAuditedInnerTool: (opts: {
     readonly sessionID: string
     readonly targetId: string
@@ -1387,16 +1102,23 @@ export const buildExecuteBatchTool = (deps: BuildExecuteBatchToolDeps): Tool.Inf
   name: EXECUTE_BATCH_TOOL_NAME,
   options: { codemode: false },
   description: EXECUTE_BATCH_DESCRIPTION,
-  input: Schema.Struct({
-    code: Schema.String.annotate({
-      description:
-        "Plain JavaScript batch program (no markdown fences) calling `await tools.<namespace>.<tool>(args)` and returning a compact summary."
-    }),
-    timeoutMs: Schema.optional(Schema.Number).annotate({
-      description:
-        "Optional wall-clock timeout in milliseconds (clamped to [50, 120000], default 60000)."
-    })
-  }),
+  input: {
+    type: "object",
+    properties: {
+      code: {
+        type: "string",
+        description:
+          "Plain JavaScript batch program (no markdown fences) calling `await tools.<namespace>.<tool>(args)` and returning a compact summary."
+      },
+      timeoutMs: {
+        type: "number",
+        description:
+          "Optional wall-clock timeout in milliseconds (clamped to [50, 120000], default 60000)."
+      }
+    },
+    required: ["code"],
+    additionalProperties: false
+  } as unknown as Tool.Info["input"],
   execute: (rawInput: unknown, toolCtx) =>
     Effect.gen(function* () {
       const sid = String(toolCtx.sessionID)
@@ -1406,10 +1128,7 @@ export const buildExecuteBatchTool = (deps: BuildExecuteBatchToolDeps): Tool.Inf
             "Refused: `openagents.execute_batch` is strictly disabled on <= 32K local Psionic profiles."
         })
       }
-      const inpRec =
-        typeof rawInput === "object" && rawInput !== null && !Array.isArray(rawInput)
-          ? (rawInput as Record<string, unknown>)
-          : {}
+      const inpRec = unwrapExecuteBatchRawInput(rawInput)
       const validated = validateExecuteBatchCode(inpRec["code"], inpRec["background"])
       if (!validated.ok) {
         return yield* new Tool.Error({ message: validated.error })
@@ -1483,10 +1202,29 @@ export const buildExecuteBatchTool = (deps: BuildExecuteBatchToolDeps): Tool.Inf
 
       deps.diagnostics.programmaticBatchCalls += 1
 
+      const effectiveWorkspaceCheckpointDir =
+        deps.workspaceCheckpointDir ??
+        (deps.rollbackRegistry && toolCtx.directory ? toolCtx.directory : undefined)
+
       const outcome = yield* executeBatchProgram({
         code: validated.code,
         timeoutMs,
         maxToolCalls: EXECUTE_BATCH_MAX_TOOL_CALLS,
+        ...(deps.activeHooks ? { activeHooks: deps.activeHooks } : {}),
+        ...(deps.rollbackRegistry ? { rollbackRegistry: deps.rollbackRegistry } : {}),
+        ...(effectiveWorkspaceCheckpointDir
+          ? { workspaceCheckpointDir: effectiveWorkspaceCheckpointDir }
+          : {}),
+        ...(deps.enableConsolidatedPreflight !== undefined
+          ? { enableConsolidatedPreflight: deps.enableConsolidatedPreflight }
+          : {}),
+        ...(deps.consolidatedPreflightApprover
+          ? { consolidatedPreflightApprover: deps.consolidatedPreflightApprover }
+          : {}),
+        ...(deps.enforcePreflightScopeBounds !== undefined
+          ? { enforcePreflightScopeBounds: deps.enforcePreflightScopeBounds }
+          : {}),
+        ...(deps.modWorker ? { modWorker: deps.modWorker } : {}),
         tools: specs
       })
 
@@ -1498,7 +1236,8 @@ export const buildExecuteBatchTool = (deps: BuildExecuteBatchToolDeps): Tool.Inf
         content: [{ type: "text" as const, text: outcome.text }],
         metadata: {
           batchToolCalls: outcome.toolCallsCount,
-          toolsInvoked: outcome.toolsInvoked
+          toolsInvoked: outcome.toolsInvoked,
+          ...(outcome.preflightCard ? { preflightSummary: outcome.preflightCard.summaryText } : {})
         }
       }
     })
@@ -1513,13 +1252,6 @@ const ExecuteBatchArgsJson = Schema.fromJsonString(
     background: Schema.optionalKey(Schema.Boolean)
   })
 )
-
-export function isCodeModeEnvEnabled(
-  env: Readonly<Record<string, string | undefined>> = process.env
-): boolean {
-  const raw = (env["OA_ENABLE_CODE_MODE"] ?? "").trim().toLowerCase()
-  return raw === "1" || raw === "true" || raw === "yes" || raw === "on"
-}
 
 export type ExecuteBatchInnerToolInvoker = (input: {
   readonly tool: WorkspaceTool
@@ -1549,26 +1281,17 @@ export interface CreateExecuteBatchToolOptions {
   readonly isEnabled: () => boolean
   readonly getAvailableTools: () => ReadonlyArray<WorkspaceTool>
   readonly defaultInvokeInnerTool: ExecuteBatchInnerToolInvoker
+  readonly fastPathInvokeInnerTool?: ExecuteBatchInnerToolInvoker | undefined
+  readonly getActiveHooks?: (() => ReadonlyArray<BatchActiveHookDescriptor>) | undefined
+  readonly enableConsolidatedPreflight?: boolean | undefined
+  readonly consolidatedPreflightApprover?: BatchConsolidatedPreflightApprover | undefined
+  readonly enforcePreflightScopeBounds?: boolean | undefined
+  readonly rollbackRegistry?: RollbackToolRegistry | undefined
+  readonly workspaceCheckpointDir?: string | undefined
+  readonly modWorker?: ModWorkerSupervisor | undefined
   readonly maxToolCalls?: number | undefined
   readonly sessionStore?: BatchSessionStore | undefined
   readonly preflightValidator?: BatchPreflightValidator | undefined
-}
-
-export function splitMcpNamespace(toolName: string): {
-  readonly namespace?: string | undefined
-  readonly name: string
-} {
-  if (toolName.startsWith("mcp__")) {
-    const rest = toolName.slice(5)
-    const sep = rest.indexOf("__")
-    if (sep > 0) {
-      return {
-        namespace: rest.slice(0, sep),
-        name: rest.slice(sep + 2)
-      }
-    }
-  }
-  return { name: toolName }
 }
 
 export function createExecuteBatchWorkspaceTool(
@@ -1598,7 +1321,8 @@ export function createExecuteBatchWorkspaceTool(
         }
       }
 
-      const decoded = Schema.decodeOption(ExecuteBatchArgsJson)(rawArgs.trim() || "{}")
+      const normalizedRawArgs = unwrapExecuteBatchRawJsonArgs(rawArgs)
+      const decoded = Schema.decodeOption(ExecuteBatchArgsJson)(normalizedRawArgs)
       if (Option.isNone(decoded)) {
         return {
           ok: false,
@@ -1622,37 +1346,47 @@ export function createExecuteBatchWorkspaceTool(
       const availableTools = options.getAvailableTools()
       let anyInnerMutated = false
 
+      const makeToolExecutor =
+        (invoker: ExecuteBatchInnerToolInvoker, tool: WorkspaceTool) =>
+        (args: unknown): Effect.Effect<Schema.Json, string> => {
+          const innerRawArgs =
+            typeof args === "string"
+              ? args
+              : JSON.stringify(args && typeof args === "object" ? args : {})
+          return invoker({ tool, rawArgs: innerRawArgs, context }).pipe(
+            Effect.flatMap((res) => {
+              if (res.mutated) {
+                anyInnerMutated = true
+              }
+              if (!res.ok) {
+                return Effect.fail(res.content || `${tool.name} failed`)
+              }
+              return Effect.succeed(parseInnerContentAsJson(res.content))
+            })
+          )
+        }
+
       const specs: Array<BatchProgramToolSpec> = []
       for (const tool of availableTools) {
         if (!tool.isEnabled() || BATCH_DISALLOWED_TOOL_NAMES.has(tool.name)) continue
         const target = splitMcpNamespace(tool.name)
         if (BATCH_DISALLOWED_TOOL_NAMES.has(target.name)) continue
+        const fullPipelineExec = makeToolExecutor(invokeInnerTool, tool)
         specs.push({
           name: target.name,
           ...(target.namespace ? { namespace: target.namespace } : {}),
           description: tool.description,
           inputSchema: tool.parameters as unknown as Record<string, unknown>,
           readOnly: tool.isReadOnly(),
-          execute: (args) => {
-            const innerRawArgs =
-              typeof args === "string"
-                ? args
-                : JSON.stringify(args && typeof args === "object" ? args : {})
-            return invokeInnerTool({ tool, rawArgs: innerRawArgs, context }).pipe(
-              Effect.flatMap((res) => {
-                if (res.mutated) {
-                  anyInnerMutated = true
-                }
-                if (!res.ok) {
-                  return Effect.fail(res.content || `${tool.name} failed`)
-                }
-                return Effect.succeed(parseInnerContentAsJson(res.content))
-              })
-            )
-          }
+          execute: fullPipelineExec,
+          fullPipelineExecute: fullPipelineExec,
+          ...(options.fastPathInvokeInnerTool
+            ? { fastPathExecute: makeToolExecutor(options.fastPathInvokeInnerTool, tool) }
+            : {})
         })
       }
 
+      const activeHooks = options.getActiveHooks?.()
       const outcome = yield* executeBatchProgram({
         code: validated.code,
         background: input.background,
@@ -1660,6 +1394,21 @@ export function createExecuteBatchWorkspaceTool(
         maxToolCalls,
         sessionStore,
         ...(options.preflightValidator ? { preflightValidator: options.preflightValidator } : {}),
+        ...(options.enableConsolidatedPreflight !== undefined
+          ? { enableConsolidatedPreflight: options.enableConsolidatedPreflight }
+          : {}),
+        ...(options.consolidatedPreflightApprover
+          ? { consolidatedPreflightApprover: options.consolidatedPreflightApprover }
+          : {}),
+        ...(options.enforcePreflightScopeBounds !== undefined
+          ? { enforcePreflightScopeBounds: options.enforcePreflightScopeBounds }
+          : {}),
+        ...(activeHooks ? { activeHooks } : {}),
+        ...(options.rollbackRegistry ? { rollbackRegistry: options.rollbackRegistry } : {}),
+        ...(options.workspaceCheckpointDir
+          ? { workspaceCheckpointDir: options.workspaceCheckpointDir }
+          : {}),
+        ...(options.modWorker ? { modWorker: options.modWorker } : {}),
         tools: specs
       })
 
@@ -1708,7 +1457,7 @@ export function createExecuteBatchWorkspaceTool(
     isConcurrencySafe: () => false,
     isDestructive: () => false,
     summarizeArgs: (raw) => {
-      const decoded = Schema.decodeOption(ExecuteBatchArgsJson)(raw.trim() || "{}")
+      const decoded = Schema.decodeOption(ExecuteBatchArgsJson)(unwrapExecuteBatchRawJsonArgs(raw))
       if (Option.isNone(decoded)) return ""
       const firstLine = decoded.value.code.trim().split("\n")[0] ?? ""
       return firstLine.slice(0, 60)

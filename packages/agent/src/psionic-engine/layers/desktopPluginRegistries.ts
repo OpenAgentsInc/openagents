@@ -19,10 +19,12 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Scope from "effect/Scope"
 import type * as Stream from "effect/Stream"
-import type {
-  BackendBusEvent,
-  PendingPermissionSlot,
-  PsionicRuntimeBackend
+import {
+  desktopHostError,
+  toDesktopHostError,
+  type BackendBusEvent,
+  type PendingPermissionSlot,
+  type PsionicRuntimeBackend
 } from "./desktopPluginTypes.ts"
 
 export type ProviderEditorType = Parameters<Parameters<Plugin.Context["provider"]["transform"]>[0]>[0]
@@ -445,7 +447,10 @@ export function createWebSearchHostState(fetchImpl: typeof fetch = globalThis.fe
             time: {}
           }))
         },
-        catch: (err) => err
+        catch: (err): WebSearch.Request =>
+          typeof err === "object" && err !== null && (err as { _tag?: unknown })._tag === "WebSearch.Request"
+            ? (err as WebSearch.Request)
+            : { _tag: "WebSearch.Request", cause: err }
       })
   })
   const providers = new Map<string, WebSearchDefinitionEntry>()
@@ -539,14 +544,14 @@ export function executeWebSearchQuery(
       explicitProviderId?.trim() ||
       state.defaultProviderId ||
       (state.providers.has("openagents") ? "openagents" : [...state.providers.keys()][0])
-    if (!providerId) return yield* Effect.fail(new Error("No web search provider is registered."))
+    if (!providerId) return yield* Effect.fail(desktopHostError("No web search provider is registered."))
     const provider = state.providers.get(providerId)
-    if (!provider) return yield* Effect.fail(new Error(`Web search provider "${providerId}" not found.`))
+    if (!provider) return yield* Effect.fail(desktopHostError(`Web search provider "${providerId}" not found.`))
     const results = yield* provider.execute({ query } as WebSearch.ProviderInput).pipe(
-      Effect.mapError((err) => (err instanceof Error ? err : new Error(String((err as { message?: unknown })?.message ?? err)))),
+      Effect.mapError(toDesktopHostError),
       Effect.timeoutOrElse({
         duration: Duration.seconds(20),
-        orElse: () => Effect.fail(new Error(`Web search provider "${providerId}" timed out.`))
+        orElse: () => Effect.fail(desktopHostError(`Web search provider "${providerId}" timed out.`))
       })
     )
     return { data: { providerID: providerId, results } }
@@ -573,23 +578,23 @@ function mcpRpcPostEffect(
         body: JSON.stringify({ jsonrpc: "2.0", id: `${method}-${Date.now()}`, method, params }),
         signal: AbortSignal.timeout(timeoutMs)
       })
-      if (!resp.ok) throw new Error(`MCP HTTP ${resp.status} from ${url}`)
-      const raw = await resp.text()
-      for (const line of raw.split("\n")) {
-        const candidate = line.startsWith("data:") ? line.slice(5).trim() : line.trim()
-        if (!candidate.startsWith("{")) continue
-        const parsed = JSON.parse(candidate) as Record<string, unknown>
-        if (parsed["error"]) {
-          const errObj = parsed["error"] as Record<string, unknown>
-          throw new Error(String(errObj["message"] ?? "MCP RPC error"))
+        if (!resp.ok) throw desktopHostError(`MCP HTTP ${resp.status} from ${url}`)
+        const raw = await resp.text()
+        for (const line of raw.split("\n")) {
+          const candidate = line.startsWith("data:") ? line.slice(5).trim() : line.trim()
+          if (!candidate.startsWith("{")) continue
+          const parsed = JSON.parse(candidate) as Record<string, unknown>
+          if (parsed["error"]) {
+            const errObj = parsed["error"] as Record<string, unknown>
+            throw desktopHostError(String(errObj["message"] ?? "MCP RPC error"))
+          }
+          if (parsed["result"] && typeof parsed["result"] === "object") {
+            return parsed["result"] as Record<string, unknown>
+          }
         }
-        if (parsed["result"] && typeof parsed["result"] === "object") {
-          return parsed["result"] as Record<string, unknown>
-        }
-      }
-      return {}
-    },
-    catch: (err) => (err instanceof Error ? err : new Error(String(err)))
+        return {}
+      },
+      catch: toDesktopHostError
   })
 }
 
@@ -706,7 +711,7 @@ export function createMcpClientHost(fetchImpl: typeof fetch = globalThis.fetch):
     connectServer: (name, onReloadTools) =>
       Effect.gen(function* () {
         const entry = servers.get(name.trim())
-        if (!entry) return yield* Effect.fail(new Error(`MCP server "${name}" not found.`))
+        if (!entry) return yield* Effect.fail(desktopHostError(`MCP server "${name}" not found.`))
         yield* connectEntry(entry, onReloadTools)
       }),
     disconnectServer: (name, onReloadTools) =>
@@ -781,7 +786,7 @@ export function evaluateAndAssertPermissionEffect(
     const finalMsg = (evaluation as unknown as { message?: string }).message ?? ""
     if (finalEffect === "allow") return
     if (finalEffect === "deny") {
-      return yield* Effect.fail(new Error(finalMsg || `Permission denied for action "${input.action}".`))
+      return yield* Effect.fail(desktopHostError(finalMsg || `Permission denied for action "${input.action}".`))
     }
 
     const reqId = String(PermissionSchema.ID.create())
@@ -811,7 +816,7 @@ export function evaluateAndAssertPermissionEffect(
     const reply = yield* Deferred.await(deferred)
     if (reply.decision === "reject") {
       return yield* Effect.fail(
-        new Error(reply.message?.trim() || `User rejected permission for "${input.action}".`)
+        desktopHostError(reply.message?.trim() || `User rejected permission for "${input.action}".`)
       )
     }
   })

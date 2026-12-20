@@ -537,4 +537,4 @@ export const resolve = Effect.fn("ServerConnection.resolve")(function* (
   } satisfies ResolvedServerConnection
 })
 
-export * as ServerConnection from "./serverConnection.ts"
+export const ServerConnection = { compareSemver, resolve } as const

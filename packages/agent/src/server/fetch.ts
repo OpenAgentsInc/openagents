@@ -405,4 +405,11 @@ export const make = (
 ): Effect.Effect<(request: Request) => Promise<Response>, never, Scope.Scope> =>
   makeWithContext(options).pipe(Effect.map((built) => built.handler))
 
-export * as ServerFetch from "./fetch.ts"
+export const ServerFetch = {
+  DEFAULT_HEARTBEAT_INTERVAL_MS,
+  makeServerAuthMiddlewareLayer,
+  makeDirectoryMiddlewareLayer,
+  makePsionicRoutesLayer,
+  makeWithContext,
+  make
+} as const

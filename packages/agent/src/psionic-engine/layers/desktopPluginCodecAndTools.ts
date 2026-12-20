@@ -36,17 +36,41 @@ import {
   extractPatchTargetPaths,
   type ShellBeforeCreateEvent
 } from "./desktopPluginRegistries.ts"
-import type {
-  BackendBusEvent,
-  PendingFormSlot,
-  StoredSessionItem,
-  StoredToolPart,
-  TrackedJobEntry,
-  TrackedShellProcess
+import {
+  desktopHostError,
+  type BackendBusEvent,
+  type PendingFormSlot,
+  type StoredSessionItem,
+  type StoredToolPart,
+  type TrackedJobEntry,
+  type TrackedShellProcess
 } from "./desktopPluginTypes.ts"
 
 const asRec = (v: unknown): Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
+
+const unwrapToolInputRec = (v: unknown): Record<string, unknown> => {
+  const outer = asRec(v)
+  const keys = Object.keys(outer)
+  if (
+    keys.length <= 3 &&
+    (typeof outer["name"] === "string" || typeof outer["toolName"] === "string") &&
+    outer["arguments"] !== undefined
+  ) {
+    const inner = outer["arguments"]
+    if (typeof inner === "string") {
+      try {
+        return asRec(JSON.parse(inner))
+      } catch {
+        return outer
+      }
+    }
+    if (typeof inner === "object" && inner !== null && !Array.isArray(inner)) {
+      return inner as Record<string, unknown>
+    }
+  }
+  return outer
+}
 
 const pickStr = (rec: Record<string, unknown>, ...keys: ReadonlyArray<string>): string => {
   for (const k of keys) {
@@ -572,7 +596,7 @@ function executeTaskRuntimeShellCommand(
   return Effect.gen(function* () {
     const command = pickStr(rawArgs, "command", "cmd")
     if (!command) {
-      return yield* Effect.fail(new Error("shell: command is required"))
+      return yield* Effect.fail(desktopHostError("shell: command is required"))
     }
     const baseCwd = bridge.getSessionCwd(sessionID)
     const workdirRaw = pickStr(rawArgs, "workdir", "cwd")
@@ -776,7 +800,7 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
     Effect.gen(function* () {
       const sid = String(toolCtx.sessionID)
       const cwd = bridge.getSessionCwd(sid)
-      const { args, resources } = normalizeArgs(asRec(rawInput), cwd)
+      const { args, resources } = normalizeArgs(unwrapToolInputRec(rawInput), cwd)
       yield* bridge
         .assertPermission({ sessionID: sid, action: permAction, resources })
         .pipe(Effect.mapError((e) => new Tool.Error({ message: e.message })))
@@ -826,7 +850,7 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
     execute: (rawInput: unknown, toolCtx) =>
       Effect.gen(function* () {
         const sid = String(toolCtx.sessionID)
-        const rec = asRec(rawInput)
+        const rec = unwrapToolInputRec(rawInput)
         const cmd = pickStr(rec, "command", "cmd")
         yield* bridge
           .assertPermission({ sessionID: sid, action: "shell", resources: [cmd || "*"] })
@@ -858,7 +882,7 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
         Effect.gen(function* () {
           const sid = String(ctx.sessionID)
           const cwd = bridge.getSessionCwd(sid)
-          const rec = asRec(inp)
+          const rec = unwrapToolInputRec(inp)
           const p = pickStr(rec, "filePath", "path", "file_path")
           const abs = p ? (path.isAbsolute(p) ? p : path.resolve(cwd, p)) : cwd
           const start =
@@ -1005,7 +1029,7 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
         Effect.gen(function* () {
           const sid = String(ctx.sessionID)
           const cwd = bridge.getSessionCwd(sid)
-          const patchText = pickStr(asRec(inp), "patchText", "patch", "diff")
+          const patchText = pickStr(unwrapToolInputRec(inp), "patchText", "patch", "diff")
           const targets = extractPatchTargetPaths(patchText).map((p) => (path.isAbsolute(p) ? p : path.resolve(cwd, p)))
           yield* bridge
             .assertPermission({ sessionID: sid, action: "patch", resources: targets.length > 0 ? targets : [cwd] })
@@ -1119,7 +1143,9 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
       } as unknown as Tool.Info["input"],
       execute: (inp, ctx) =>
         Effect.sync(() => {
-          const raw = Array.isArray(asRec(inp)["todos"]) ? (asRec(inp)["todos"] as Array<Record<string, unknown>>) : []
+          const raw = Array.isArray(unwrapToolInputRec(inp)["todos"])
+            ? (unwrapToolInputRec(inp)["todos"] as Array<Record<string, unknown>>)
+            : []
           const normalized = raw.map((t) => ({
             content: String(t["content"] ?? ""),
             status: String(t["status"] ?? "pending")
@@ -1151,7 +1177,7 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
       execute: (inp, ctx) =>
         Effect.tryPromise({
           try: async () => {
-            const url = pickStr(asRec(inp), "url")
+            const url = pickStr(unwrapToolInputRec(inp), "url")
             const reqSig = getAbortSignal(ctx) ?? AbortSignal.timeout(15_000)
             const proxy = bridge.lastHopProxy
             const resp = proxy
@@ -1193,7 +1219,7 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
       } as unknown as Tool.Info["input"],
       execute: (inp) =>
         Effect.gen(function* () {
-          const query = pickStr(asRec(inp), "query")
+          const query = pickStr(unwrapToolInputRec(inp), "query")
           const out = yield* bridge
             .queryWebSearch(query)
             .pipe(Effect.mapError((e) => new Tool.Error({ message: e.message })))
@@ -1218,7 +1244,7 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
       execute: (inp, ctx) =>
         Effect.gen(function* () {
           const sid = String(ctx.sessionID)
-          const rec = asRec(inp)
+          const rec = unwrapToolInputRec(inp)
           const questions = Array.isArray(rec["questions"]) ? (rec["questions"] as Array<Record<string, unknown>>) : []
           const formId = String(Form.ID.create())
           const fields = questions.map((q, idx) => ({
@@ -1272,7 +1298,7 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
       } as unknown as Tool.Info["input"],
       execute: (inp, ctx) =>
         Effect.gen(function* () {
-          const rec = asRec(inp)
+          const rec = unwrapToolInputRec(inp)
           const agentName = pickStr(rec, "agent") || "general"
           const agentLower = agentName.toLowerCase()
           const defaultBg = agentLower !== "explore" && agentLower !== "past_chat"

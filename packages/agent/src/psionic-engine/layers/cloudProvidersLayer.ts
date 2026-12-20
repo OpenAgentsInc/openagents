@@ -29,6 +29,7 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Queue from "effect/Queue"
 import * as Stream from "effect/Stream"
+import { PsionicTransportCauseError, toTransportCauseError } from "../errors.ts"
 import {
   applyVertexThinkingConfig,
   createVertexThoughtSseTransformStream,
@@ -446,12 +447,12 @@ export function makeCloudProvidersRegistry(
                 body: outboundBody,
                 ...(request.signal ? { signal: request.signal } : {})
               }),
-            catch: (err) => err
+            catch: toTransportCauseError
           }).pipe(Effect.result)
 
           if (fetchResult._tag === "Failure") {
             if (request.signal?.aborted) return Stream.empty
-            const netCause = classifyNetworkRetryCause(fetchResult.failure)
+            const netCause = classifyNetworkRetryCause(fetchResult.failure.cause)
             const certFailed = isCertificateFailure(netCause.reason)
             if (attempt < maxRetries && netCause.isRetryable && !certFailed) {
               attempt += 1
@@ -1091,19 +1092,19 @@ export function makeCloudProvidersRegistry(
             while (true) {
               const stepOpt = yield* Effect.tryPromise({
                 try: () => reader.read(),
-                catch: (err) => err
+                catch: toTransportCauseError
               }).pipe(Effect.timeoutOption(Duration.millis(idleTimeoutMs)))
 
               if (Option.isNone(stepOpt)) {
                 timedOutIdle = true
                 streamAbort.abort("idle_timeout")
-                return yield* Effect.fail(new Error("idle_timeout"))
+                return yield* Effect.fail(new PsionicTransportCauseError({ message: "idle_timeout" }))
               }
               const step = stepOpt.value
               if (step.done) break
               const text = decoder.decode(step.value, { stream: true }).replaceAll("\r\n", "\n")
               if (protocol === "anthropic") {
-                yield* Effect.try({ try: () => sseParser.feed(text), catch: (err) => err })
+                yield* Effect.try({ try: () => sseParser.feed(text), catch: toTransportCauseError })
               } else {
                 lineBuf += text
                 let nl = lineBuf.indexOf("\n")
@@ -1115,7 +1116,7 @@ export function makeCloudProvidersRegistry(
                   } else {
                     yield* Effect.try({
                       try: () => sseParser.feed(`${line}\n`),
-                      catch: (err) => err
+                      catch: toTransportCauseError
                     })
                   }
                   nl = lineBuf.indexOf("\n")
@@ -1127,7 +1128,7 @@ export function makeCloudProvidersRegistry(
               if (protocol === "anthropic") {
                 yield* Effect.try({
                   try: () => sseParser.feed(remainingDecoded),
-                  catch: (err) => err
+                  catch: toTransportCauseError
                 })
               } else {
                 lineBuf += remainingDecoded
@@ -1136,16 +1137,16 @@ export function makeCloudProvidersRegistry(
             if (protocol !== "anthropic" && lineBuf.length > 0) {
               if (lineBuf.startsWith(":")) {
                 handleSseCommentLine(lineBuf)
-                yield* Effect.try({ try: () => sseParser.feed("\n"), catch: (err) => err })
+                yield* Effect.try({ try: () => sseParser.feed("\n"), catch: toTransportCauseError })
               } else {
                 const tailLine = lineBuf
                 yield* Effect.try({
                   try: () => sseParser.feed(`${tailLine}\n\n`),
-                  catch: (err) => err
+                  catch: toTransportCauseError
                 })
               }
             } else {
-              yield* Effect.try({ try: () => sseParser.feed("\n\n"), catch: (err) => err })
+              yield* Effect.try({ try: () => sseParser.feed("\n\n"), catch: toTransportCauseError })
             }
 
             const finalCalls: Array<EngineToolCall> = []

@@ -28,6 +28,7 @@ import {
   DEFAULT_NEON_MODEL_ID,
   isConfidentialQwen4ModelId
 } from "../../../neonProviderPlugin.ts"
+import { toTransportCauseError } from "../../errors.ts"
 import { PsionicPolicyDeniedError } from "../../index.ts"
 
 export const DEFAULT_CLOUD_CONTEXT_LIMIT_TOKENS = 1_000_000
@@ -359,7 +360,7 @@ const readServiceAccountKeyEffect = (
   if (!filePath || filePath.trim().length === 0) return Effect.succeed(null)
   return Effect.tryPromise({
     try: () => fsp.readFile(filePath, "utf8"),
-    catch: (err) => err
+    catch: toTransportCauseError
   }).pipe(
     Effect.flatMap((raw) => {
       const decoded = decodeJsonRecordOption(raw)
@@ -381,7 +382,7 @@ const readServiceAccountKeyEffect = (
       return Effect.succeed(null)
     }),
     Effect.catch((err) => {
-      recordNonFatalError("webCloudSandbox", err, "readServiceAccountKey")
+      recordNonFatalError("webCloudSandbox", err.cause ?? err, "readServiceAccountKey")
       return Effect.succeed(null)
     })
   )

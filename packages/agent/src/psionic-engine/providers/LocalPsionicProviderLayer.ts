@@ -59,7 +59,7 @@ import {
   type EngineTurnMetrics,
   type EngineUsage
 } from "../contracts.ts"
-import { PsionicProviderStreamError } from "../errors.ts"
+import { PsionicProviderStreamError, PsionicTransportCauseError, toTransportCauseError } from "../errors.ts"
 import {
   InferenceProviderRegistry,
   type EngineInferenceStreamRequest,
@@ -216,12 +216,12 @@ export function makeLocalPsionicProviderRegistry(
                 body: JSON.stringify(requestBody),
                 ...(request.signal ? { signal: request.signal } : {})
               }),
-            catch: (err) => err
+            catch: toTransportCauseError
           }).pipe(Effect.result)
 
           if (fetchResult._tag === "Failure") {
             if (request.signal?.aborted) return Stream.empty
-            const netCause = classifyNetworkRetryCause(fetchResult.failure)
+            const netCause = classifyNetworkRetryCause(fetchResult.failure.cause)
             const certFailed = isCertificateFailure(netCause.reason)
             if (attempt < maxRetries && netCause.isRetryable && !certFailed) {
               attempt += 1
@@ -870,13 +870,13 @@ export function makeLocalPsionicProviderRegistry(
             while (true) {
               const stepOpt = yield* Effect.tryPromise({
                 try: () => reader.read(),
-                catch: (err) => err
+                catch: toTransportCauseError
               }).pipe(Effect.timeoutOption(Duration.millis(idleTimeoutMs)))
 
               if (Option.isNone(stepOpt)) {
                 timedOutIdle = true
                 streamAbort.abort("idle_timeout")
-                return yield* Effect.fail(new Error("idle_timeout"))
+                return yield* Effect.fail(new PsionicTransportCauseError({ message: "idle_timeout" }))
               }
               const step = stepOpt.value
               if (step.done) break
@@ -890,33 +890,25 @@ export function makeLocalPsionicProviderRegistry(
                   // Intercept `: oa-status ...` & `: oa-decoder ...` ahead of Sse.makeParser!
                   handleSseCommentLine(line)
                 } else {
-                  const feedResult = yield* Effect.try({
-                    try: () => sseParser.feed(`${line}\n`),
-                    catch: (err) => err
-                  })
+                  const feedResult = yield* Effect.try({ try: () => sseParser.feed(`${line}\n`), catch: toTransportCauseError })
                   void feedResult
                 }
                 nl = lineBuf.indexOf("\n")
               }
             }
             const remainingDecoded = decoder.decode().replaceAll("\r\n", "\n")
-            if (remainingDecoded.length > 0) {
-              lineBuf += remainingDecoded
-            }
+            if (remainingDecoded.length > 0) lineBuf += remainingDecoded
 
             if (lineBuf.length > 0) {
               if (lineBuf.startsWith(":")) {
                 handleSseCommentLine(lineBuf)
-                yield* Effect.try({ try: () => sseParser.feed("\n"), catch: (err) => err })
+                yield* Effect.try({ try: () => sseParser.feed("\n"), catch: toTransportCauseError })
               } else {
                 const tailLine = lineBuf
-                yield* Effect.try({
-                  try: () => sseParser.feed(`${tailLine}\n\n`),
-                  catch: (err) => err
-                })
+                yield* Effect.try({ try: () => sseParser.feed(`${tailLine}\n\n`), catch: toTransportCauseError })
               }
             } else {
-              yield* Effect.try({ try: () => sseParser.feed("\n"), catch: (err) => err })
+              yield* Effect.try({ try: () => sseParser.feed("\n"), catch: toTransportCauseError })
             }
 
             // Flush trailing XML & <think> buffers ONLY on legacy v1 fallback streams!
@@ -1157,15 +1149,9 @@ export function makeLocalPsionicProviderRegistry(
       try: () =>
         executeFetch(targetUrl, {
           method: "POST",
-          headers: {
-            "content-type": "application/json",
-            ...(req.headers ?? {})
-          },
+          headers: { "content-type": "application/json", ...(req.headers ?? {}) },
           body: JSON.stringify({
-            model: req.model,
-            stream: false,
-            max_tokens: 0,
-            max_new_tokens: 0,
+            model: req.model, stream: false, max_tokens: 0, max_new_tokens: 0,
             messages: serializeLocalChatMessages(req.messages ?? [], req.systemPrompt),
             ...(wireTools ? { tools: wireTools, parallel_tool_calls: true } : {})
           }),
@@ -1174,13 +1160,7 @@ export function makeLocalPsionicProviderRegistry(
       catch: () => undefined
     }).pipe(
       Effect.ignore,
-      Effect.ensuring(
-        Effect.sync(() => {
-          if (inFlightPrewarms.get(key) === ctrl) {
-            inFlightPrewarms.delete(key)
-          }
-        })
-      )
+      Effect.ensuring(Effect.sync(() => { if (inFlightPrewarms.get(key) === ctrl) inFlightPrewarms.delete(key) }))
     )
   })
 

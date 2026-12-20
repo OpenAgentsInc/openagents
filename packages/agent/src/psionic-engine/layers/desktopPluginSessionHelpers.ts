@@ -59,6 +59,7 @@ import {
   type PluginHostRegistries
 } from "./desktopPluginRegistries.ts"
 import {
+  toDesktopHostError,
   type BackendBusEvent,
   type BackendSessionInfo,
   type BackendSessionPromptFile,
@@ -217,13 +218,7 @@ export function runSessionHooksEffect(
     const hooks = registries.sessionHooks.get(stage) ?? []
     for (const h of hooks) {
       if (h.providerID && providerID && h.providerID !== providerID) continue
-      yield* h.fn(event).pipe(
-        Effect.mapError((err) =>
-          err instanceof Error
-            ? err
-            : new Error(String((err as { message?: unknown })?.message ?? err))
-        )
-      )
+      yield* h.fn(event).pipe(Effect.mapError(toDesktopHostError))
     }
   })
 }
@@ -1036,7 +1031,7 @@ export function makeSessionInferenceRegistry(
               const activeReq = httpReqEv["request"] as Request
               const rawResp = yield* Effect.tryPromise({
                 try: () => fetchImpl(activeReq),
-                catch: (e) => e
+                catch: toDesktopHostError
               })
               const httpRespEv: Record<string, unknown> = {
                 sessionID: sid,
@@ -1100,7 +1095,7 @@ export function makeSessionInferenceRegistry(
                       )
                     }
                   }),
-                catch: (e) => e
+                catch: toDesktopHostError
               })
             }).pipe(Effect.result)
 

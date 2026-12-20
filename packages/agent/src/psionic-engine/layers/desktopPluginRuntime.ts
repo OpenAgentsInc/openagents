@@ -64,7 +64,9 @@ import {
   type PluginHostRegistries
 } from "./desktopPluginRegistries.ts"
 import {
+  desktopHostError,
   PsionicBackendService,
+  toDesktopHostError,
   type BackendBusEvent,
   type BackendSessionCreateInput,
   type BackendSessionInfo,
@@ -480,7 +482,7 @@ function executeSessionTurnOnPsionicEngine(
                   yield* runSessionHooksEffect(deps.registries, "http.request", tReqEv, tProviderID)
                   const rawResp = yield* Effect.tryPromise({
                     try: () => deps.fetchImpl(tReqEv["request"] as Request),
-                    catch: (e) => e
+                    catch: toDesktopHostError
                   })
                   const tRespEv: Record<string, unknown> = {
                     sessionID: sid,
@@ -939,7 +941,7 @@ export function makeDesktopPluginRuntimeLayer(
             Effect.gen(function* () {
               const sid = String(inp.sessionID)
               const s = sessions.get(sid)
-              if (!s) return yield* Effect.fail(new Error(`Session "${sid}" not found.`))
+              if (!s) return yield* Effect.fail(desktopHostError(`Session "${sid}" not found.`))
               if (inp.delivery !== "queue" && s.runner.isActiveSync(sid)) {
                 yield* s.runner.interrupt(sid, "user").pipe(Effect.ignore)
                 yield* s.runner.awaitIdle(sid).pipe(Effect.ignore)
@@ -1003,13 +1005,13 @@ export function makeDesktopPluginRuntimeLayer(
             }),
           compact: (inp) => {
             const s = sessions.get(String(inp.sessionID))
-            if (!s) return Effect.fail(new Error(`Session "${String(inp.sessionID)}" not found.`))
+            if (!s) return Effect.fail(desktopHostError(`Session "${String(inp.sessionID)}" not found.`))
             return compactManagedSessionEffect(s, registries, catalogBridge)
           },
           fork: (inp) =>
             Effect.gen(function* () {
               const parent = sessions.get(String(inp.sessionID))
-              if (!parent) return yield* Effect.fail(new Error(`Session "${String(inp.sessionID)}" not found.`))
+              if (!parent) return yield* Effect.fail(desktopHostError(`Session "${String(inp.sessionID)}" not found.`))
               const forked = yield* createManagedSessionEffect({
                 createReq: {
                   location: { directory: parent.info.directory },
@@ -1077,7 +1079,7 @@ export function makeDesktopPluginRuntimeLayer(
               Effect.gen(function* () {
                 const fid = String(inp.formID)
                 const slot = pendingForms.get(fid)
-                if (!slot) return yield* Effect.fail(new Error(`Form "${fid}" not found.`))
+                if (!slot) return yield* Effect.fail(desktopHostError(`Form "${fid}" not found.`))
                 pendingForms.delete(fid)
                 yield* Deferred.succeed(slot.deferred, { kind: "replied", answer: inp.answer })
                 emitEvent({
@@ -1089,7 +1091,7 @@ export function makeDesktopPluginRuntimeLayer(
               Effect.gen(function* () {
                 const fid = String(inp.formID)
                 const slot = pendingForms.get(fid)
-                if (!slot) return yield* Effect.fail(new Error(`Form "${fid}" not found.`))
+                if (!slot) return yield* Effect.fail(desktopHostError(`Form "${fid}" not found.`))
                 pendingForms.delete(fid)
                 yield* Deferred.succeed(slot.deferred, { kind: "cancelled", message: inp.message })
                 emitEvent({
@@ -1118,7 +1120,7 @@ export function makeDesktopPluginRuntimeLayer(
             Effect.gen(function* () {
               const rid = String(inp.requestID)
               const slot = pendingPermissions.get(rid)
-              if (!slot) return yield* Effect.fail(new Error(`Permission request "${rid}" not found.`))
+              if (!slot) return yield* Effect.fail(desktopHostError(`Permission request "${rid}" not found.`))
               pendingPermissions.delete(rid)
               if (inp.decision === "always") {
                 for (const res of slot.save) {

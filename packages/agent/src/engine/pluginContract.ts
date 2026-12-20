@@ -1,5 +1,13 @@
-// Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception — self-contained Effect v4 plugin & runtime contract replacing external @opencode/* packages, #14815)
-import { Data, type Effect, type Scope, type Schema, type Stream } from "effect"
+// Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception — self-contained Effect v4 plugin & runtime contract replacing external @opencode/* packages, #14815 & PLG-03 #14930 Tier-2 modWorker bridge)
+import { Data, Effect, Schema, type Scope, type Stream } from "effect"
+import type { ModWorkerSupervisor } from "../plugin/modWorker.ts"
+import { scrubHostPathsForGuest, type OpaqueHandleTable } from "../plugin/opaqueHandles.ts"
+import type { RollbackToolRegistry } from "../plugin/rollbackRegistry.ts"
+import {
+  createPostApprovalImmutableToolEvent,
+  unwrapPostApprovalProxy,
+  verifyPostApprovalInputUnchanged
+} from "../plugin/vmHardening.ts"
 
 const ID_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 const ID_LENGTH = 26
@@ -644,12 +652,471 @@ export declare namespace Plugin {
     }
   }
 
+  export interface SandboxedModStorage {
+    readonly get: <T = unknown>(key: string) => Effect.Effect<T | undefined>
+    readonly set: (key: string, val: unknown) => Effect.Effect<void>
+    readonly remove: (key: string) => Effect.Effect<void>
+    readonly scan: (
+      prefix?: string
+    ) => Effect.Effect<ReadonlyArray<{ readonly key: string; readonly value: unknown }>>
+  }
+
+  /**
+   * Attenuated Tier-2 (`sandboxed-mod`) capability context (`PLG-03` `#14930`).
+   * Exposes ONLY namespace-clamped tool registration, post-approval immutable tool hooks,
+   * and plugin-isolated storage — strictly denying Tier-3 (`first-party-effect`) provider,
+   * model, agent, shell, session-control, and raw host `cwd` authority.
+   */
+  export interface SandboxedModContext {
+    readonly pluginId: string
+    readonly namespace: string
+    readonly trustTier: "sandboxed-mod"
+    readonly tool: {
+      readonly register: (tool: Tool.Info) => Effect.Effect<string, SandboxedModAuthorityError>
+      readonly hook: {
+        (
+          stage: "execute.before",
+          fn: (event: ToolBeforeEvent) => Effect.Effect<void, any, any>
+        ): Effect.Effect<void, any, any>
+        (
+          stage: "execute.after",
+          fn: (event: ToolAfterEvent) => Effect.Effect<void, any, any>
+        ): Effect.Effect<void, any, any>
+      }
+    }
+    readonly storage: SandboxedModStorage
+  }
+
   export interface Plugin {
     readonly id: string
     readonly effect: (ctx: Context) => Effect.Effect<void, any, Scope.Scope>
   }
 }
 
+export class SandboxedModAuthorityError extends Schema.TaggedError<SandboxedModAuthorityError>()(
+  "SandboxedModAuthorityError",
+  {
+    code: Schema.Literals([
+      "tier3_authority_denied",
+      "namespace_boundary_violation",
+      "quarantined_or_revoked_mod"
+    ]),
+    pluginId: Schema.String,
+    attemptedSurface: Schema.String,
+    message: Schema.String
+  }
+) {}
+
+const RESERVED_HOST_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "bash",
+  "sh",
+  "shell",
+  "read",
+  "read_file",
+  "write",
+  "write_file",
+  "edit",
+  "patch",
+  "glob",
+  "grep",
+  "agent",
+  "subagent",
+  "execute_batch",
+  "question",
+  "ask_user_question"
+])
+
+const RESERVED_HOST_NAMESPACES: ReadonlySet<string> = new Set([
+  "openagents",
+  "psionic",
+  "system",
+  "host",
+  "builtin"
+])
+
+const TIER3_FORBIDDEN_SURFACES: ReadonlySet<string> = new Set([
+  "cwd",
+  "location",
+  "provider",
+  "model",
+  "agent",
+  "permission",
+  "shell",
+  "websearch",
+  "session",
+  "event"
+])
+
+export function resolveClampedModToolName(
+  pluginId: string,
+  admittedNamespace: string,
+  rawToolName: string
+): { readonly qualifiedName: string; readonly shortName: string } {
+  const cleanNs = admittedNamespace.trim().toLowerCase()
+  if (!cleanNs || RESERVED_HOST_NAMESPACES.has(cleanNs)) {
+    throw new SandboxedModAuthorityError({
+      code: "namespace_boundary_violation",
+      pluginId,
+      attemptedSurface: `namespace:${cleanNs}`,
+      message: `Tier-2 mod '${pluginId}' cannot claim reserved host namespace '${cleanNs}'.`
+    })
+  }
+  const trimmed = rawToolName.trim()
+  const prefix = `${cleanNs}.`
+  const shortName = trimmed.startsWith(prefix) ? trimmed.slice(prefix.length) : trimmed
+  if (
+    !shortName ||
+    shortName.includes(".") ||
+    shortName.includes("/") ||
+    RESERVED_HOST_TOOL_NAMES.has(shortName.toLowerCase())
+  ) {
+    throw new SandboxedModAuthorityError({
+      code: "namespace_boundary_violation",
+      pluginId,
+      attemptedSurface: `tool:${rawToolName}`,
+      message: `Tier-2 mod '${pluginId}' cannot shadow host tool or cross namespace '${rawToolName}'.`
+    })
+  }
+  return {
+    qualifiedName: `${cleanNs}.${shortName}`,
+    shortName
+  }
+}
+
+/**
+ * Wraps a host `Plugin.Context` into a capability-attenuated `Plugin.SandboxedModContext`
+ * (`PLG-03` `#14930`), rejecting any direct or reflective access to Tier-3 surfaces
+ * (`provider`, `model`, `agent`, `shell`, `session`, `cwd`, etc.) with `SandboxedModAuthorityError`.
+ */
+export function createAttenuatedSandboxedModContext(
+  hostCtx: Plugin.Context,
+  options: {
+    readonly pluginId: string
+    readonly namespace: string
+  }
+): Plugin.SandboxedModContext {
+  const storagePrefix = `mod:${options.pluginId}:`
+
+  const registerTool = (
+    tool: Tool.Info
+  ): Effect.Effect<string, SandboxedModAuthorityError> =>
+    Effect.gen(function* () {
+      const clamped = yield* Effect.try({
+        try: () =>
+          resolveClampedModToolName(options.pluginId, options.namespace, tool.name),
+        catch: (err) =>
+          err instanceof SandboxedModAuthorityError
+            ? err
+            : new SandboxedModAuthorityError({
+                code: "namespace_boundary_violation",
+                pluginId: options.pluginId,
+                attemptedSurface: `tool:${tool.name}`,
+                message: err instanceof Error ? err.message : String(err)
+              })
+      })
+
+      const namespacedTool: Tool.Info = {
+        ...tool,
+        name: clamped.shortName,
+        options: {
+          ...tool.options,
+          namespace: options.namespace.trim().toLowerCase()
+        }
+      }
+      yield* (
+        hostCtx.tool.transform((editor) => {
+          editor.namespace({ name: options.namespace.trim().toLowerCase() })
+          editor.add(namespacedTool)
+        }) as Effect.Effect<void, unknown>
+      ).pipe(
+        Effect.mapError(
+          (err) =>
+            new SandboxedModAuthorityError({
+              code: "namespace_boundary_violation",
+              pluginId: options.pluginId,
+              attemptedSurface: `tool:${tool.name}`,
+              message: err instanceof Error ? err.message : String(err)
+            })
+        )
+      )
+      return clamped.qualifiedName
+    })
+
+  const hookFn = ((
+    stage: "execute.before" | "execute.after",
+    fn: (event: any) => Effect.Effect<void, any, any>
+  ) => {
+    if (stage === "execute.before") {
+      return hostCtx.tool.hook("execute.before", (rawEvent) =>
+        Effect.gen(function* () {
+          const scrubbedRaw = {
+            ...rawEvent,
+            input: scrubHostPathsForGuest(rawEvent.input, hostCtx.cwd)
+          }
+          const { guardedEvent, approvedInputSnapshot } = createPostApprovalImmutableToolEvent(
+            scrubbedRaw,
+            { pluginId: options.pluginId }
+          )
+          yield* fn(guardedEvent)
+          verifyPostApprovalInputUnchanged(approvedInputSnapshot, guardedEvent.input, {
+            toolName: rawEvent.tool,
+            pluginId: options.pluginId
+          })
+        })
+      )
+    }
+    return hostCtx.tool.hook("execute.after", (rawEvent) => {
+      if (rawEvent.status === "completed") {
+        return fn({
+          ...rawEvent,
+          input: scrubHostPathsForGuest(rawEvent.input, hostCtx.cwd),
+          result: scrubHostPathsForGuest(rawEvent.result, hostCtx.cwd)
+        })
+      }
+      return fn({
+        ...rawEvent,
+        input: scrubHostPathsForGuest(rawEvent.input, hostCtx.cwd),
+        error: new Tool.Error({
+          message: scrubHostPathsForGuest(rawEvent.error.message, hostCtx.cwd)
+        })
+      })
+    })
+  }) as Plugin.SandboxedModContext["tool"]["hook"]
+
+  const base: Plugin.SandboxedModContext = Object.freeze({
+    pluginId: options.pluginId,
+    namespace: options.namespace.trim().toLowerCase(),
+    trustTier: "sandboxed-mod" as const,
+    tool: Object.freeze({
+      register: registerTool,
+      hook: hookFn
+    }),
+    storage: Object.freeze({
+      get: <T = unknown>(key: string) => hostCtx.storage.get<T>(`${storagePrefix}${key}`),
+      set: (key: string, val: unknown) => hostCtx.storage.set(`${storagePrefix}${key}`, val),
+      remove: (key: string) => hostCtx.storage.remove(`${storagePrefix}${key}`),
+      scan: (prefix = "") =>
+        hostCtx.storage.scan(`${storagePrefix}${prefix}`).pipe(
+          Effect.map((items) =>
+            items.map((item) => ({
+              key: item.key.startsWith(storagePrefix)
+                ? item.key.slice(storagePrefix.length)
+                : item.key,
+              value: item.value
+            }))
+          )
+        )
+    })
+  })
+
+  return new Proxy(base, {
+    get(target, prop) {
+      if (typeof prop === "string" && TIER3_FORBIDDEN_SURFACES.has(prop)) {
+        throw new SandboxedModAuthorityError({
+          code: "tier3_authority_denied",
+          pluginId: options.pluginId,
+          attemptedSurface: prop,
+          message: `Tier-2 sandboxed-mod '${options.pluginId}' is denied access to Tier-3 host surface '${prop}'.`
+        })
+      }
+      return (target as unknown as Record<PropertyKey, unknown>)[prop]
+    }
+  })
+}
+
+export interface BridgeSandboxedModPluginOptions {
+  readonly pluginId: string
+  readonly namespace: string
+  readonly code: string
+  readonly initialState?: unknown
+  readonly quarantineStatus?: "clean" | "quarantined" | "revoked" | undefined
+  readonly modWorker: ModWorkerSupervisor
+  readonly rollbackRegistry?: RollbackToolRegistry | undefined
+  readonly getInvocationHandles?: ((callID: string) => OpaqueHandleTable | undefined) | undefined
+}
+
+/**
+ * Bridges an out-of-thread Tier-2 `sandboxed-mod` (`modWorker`) into a host `Plugin.Plugin`
+ * without granting Tier-3 host service or memory authority (`SPEC.md` §2.4).
+ */
+export function bridgeSandboxedModToPlugin(
+  options: BridgeSandboxedModPluginOptions
+): Plugin.Plugin {
+  return {
+    id: options.pluginId,
+    effect: (hostCtx) =>
+      Effect.gen(function* () {
+        if (options.quarantineStatus && options.quarantineStatus !== "clean") {
+          return yield* new SandboxedModAuthorityError({
+            code: "quarantined_or_revoked_mod",
+            pluginId: options.pluginId,
+            attemptedSurface: "activate",
+            message: `Refused to activate Tier-2 mod '${options.pluginId}' because quarantineState is '${options.quarantineStatus}'.`
+          })
+        }
+
+        const modCtx = createAttenuatedSandboxedModContext(hostCtx, {
+          pluginId: options.pluginId,
+          namespace: options.namespace
+        })
+
+        const registered = yield* options.modWorker.registerModEffect({
+          pluginId: options.pluginId,
+          code: options.code,
+          ...(options.initialState !== undefined ? { initialState: options.initialState } : {})
+        })
+
+        for (const modTool of registered.tools) {
+          const clamped = yield* Effect.try({
+            try: () =>
+              resolveClampedModToolName(options.pluginId, options.namespace, modTool.name),
+            catch: (err) =>
+              err instanceof SandboxedModAuthorityError
+                ? err
+                : new SandboxedModAuthorityError({
+                    code: "namespace_boundary_violation",
+                    pluginId: options.pluginId,
+                    attemptedSurface: `tool:${modTool.name}`,
+                    message: err instanceof Error ? err.message : String(err)
+                  })
+          })
+
+          const executeToolEffect = (
+            input: unknown,
+            callId?: string
+          ): Effect.Effect<Tool.Result, Tool.Error> => {
+            const handles = callId ? options.getInvocationHandles?.(callId) : undefined
+            return options.modWorker
+              .invokeModToolEffect({
+                pluginId: options.pluginId,
+                toolName: modTool.name,
+                args: input,
+                ...(handles ? { handles } : {})
+              })
+              .pipe(
+                Effect.map((out): Tool.Result => ({
+                  content: [
+                    {
+                      type: "text" as const,
+                      text: typeof out === "string" ? out : (JSON.stringify(out) ?? "null")
+                    }
+                  ],
+                  output: out
+                })),
+                Effect.mapError(
+                  (err) =>
+                    new Tool.Error({
+                      message: `[${err._tag}] ${err.message}`,
+                      error: err
+                    })
+                )
+              )
+          }
+
+          yield* modCtx.tool.register({
+            name: clamped.shortName,
+            description: modTool.description,
+            execute: (input, toolCtx) => executeToolEffect(input, String(toolCtx.callID))
+          })
+
+          if (options.rollbackRegistry) {
+            options.rollbackRegistry.registerTool({
+              name: clamped.shortName,
+              namespace: options.namespace.trim().toLowerCase(),
+              toolKey: clamped.qualifiedName,
+              readOnly: false,
+              execute: (args) =>
+                options.modWorker.invokeModToolEffect({
+                  pluginId: options.pluginId,
+                  toolName: modTool.name,
+                  args
+                }),
+              ...(modTool.hasCompensate
+                ? {
+                    compensate: (args, forwardResult, compCtx) =>
+                      options.modWorker
+                        .compensateModToolEffect({
+                          pluginId: options.pluginId,
+                          toolName: modTool.name,
+                          args,
+                          forwardResult,
+                          stepIndex: compCtx.stepIndex,
+                          failureReason: compCtx.failureReason
+                        })
+                        .pipe(Effect.asVoid)
+                  }
+                : {})
+            })
+          }
+        }
+
+        const hasBeforeHook = registered.hooks.some((h) => h.stage === "execute.before")
+        if (hasBeforeHook) {
+          yield* modCtx.tool.hook("execute.before", (guardedEvent) =>
+            options.modWorker
+              .invokeModHooksEffect({
+                pluginId: options.pluginId,
+                stage: "execute.before",
+                postApprovalImmutable: true,
+                event: {
+                  tool: guardedEvent.tool,
+                  sessionID: String(guardedEvent.sessionID),
+                  callID: String(guardedEvent.id),
+                  input: unwrapPostApprovalProxy(guardedEvent.input)
+                }
+              })
+              .pipe(
+                Effect.mapError(
+                  (err) =>
+                    new Tool.Error({
+                      message: `[${err._tag}] ${err.message}`,
+                      error: err
+                    })
+                )
+              )
+          )
+        }
+
+        const hasAfterHook = registered.hooks.some((h) => h.stage === "execute.after")
+        if (hasAfterHook) {
+          yield* modCtx.tool.hook("execute.after", (afterEvent) =>
+            options.modWorker
+              .invokeModHooksEffect({
+                pluginId: options.pluginId,
+                stage: "execute.after",
+                postApprovalImmutable: false,
+                event: {
+                  tool: afterEvent.tool,
+                  sessionID: String(afterEvent.sessionID),
+                  callID: String(afterEvent.id),
+                  input: unwrapPostApprovalProxy(afterEvent.input),
+                  status: afterEvent.status,
+                  ...(afterEvent.status === "completed"
+                    ? { result: scrubHostPathsForGuest(afterEvent.result, hostCtx.cwd) }
+                    : {
+                        error: {
+                          message: scrubHostPathsForGuest(afterEvent.error.message, hostCtx.cwd)
+                        }
+                      })
+                }
+              })
+              .pipe(
+                Effect.mapError(
+                  (err) =>
+                    new Tool.Error({
+                      message: `[${err._tag}] ${err.message}`,
+                      error: err
+                    })
+                )
+              )
+          )
+        }
+      })
+  }
+}
+
 export const Plugin = {
-  define: <P extends Plugin.Plugin>(plugin: P): P => plugin
+  define: <P extends Plugin.Plugin>(plugin: P): P => plugin,
+  bridgeSandboxedMod: bridgeSandboxedModToPlugin,
+  attenuateContextForMod: createAttenuatedSandboxedModContext
 }
