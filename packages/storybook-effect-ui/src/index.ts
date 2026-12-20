@@ -49,14 +49,10 @@ export {
   type SchemaStructLike
 } from "./schemaArgTypes.ts"
 
-export {
-  defineStoriesIndexer,
-  defineStoriesVitePlugin,
-  type DefineStoriesVitePluginOptions,
-  type ParsedDefineStoriesFile,
-  type ParsedDefineStoryEntry,
-  parseDefineStoriesSource,
-  transformDefineStoriesModule
+export type {
+  DefineStoriesVitePluginOptions,
+  ParsedDefineStoriesFile,
+  ParsedDefineStoryEntry
 } from "./defineStoriesIndexer.ts"
 
 export {

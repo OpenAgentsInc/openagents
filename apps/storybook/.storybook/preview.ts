@@ -26,7 +26,20 @@ const preview: Preview = {
     },
     options: {
       storySort: {
-        order: ["Overview", "Foundations", "Primitives", "Patterns", "Screens", "Terminal"]
+        order: [
+          "Overview",
+          "Foundations",
+          "Primitives",
+          "Platform UI",
+          "Patterns",
+          "Workbench",
+          "Canvases & Viewers",
+          "Screens",
+          "Product Screens",
+          "Terminal",
+          "Codex TUI",
+          "Claude Code TUI"
+        ]
       }
     }
   }

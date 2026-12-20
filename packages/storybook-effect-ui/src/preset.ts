@@ -2,7 +2,19 @@ import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import type { Indexer, Options, PresetProperty } from "storybook/internal/types"
 import type { InlineConfig } from "vite"
-import { defineStoriesIndexer, defineStoriesVitePlugin } from "./defineStoriesIndexer.ts"
+import {
+  defineStoriesIndexer,
+  defineStoriesVitePlugin,
+  parseDefineStoriesSource,
+  transformDefineStoriesModule
+} from "./defineStoriesIndexer.ts"
+
+export {
+  defineStoriesIndexer,
+  defineStoriesVitePlugin,
+  parseDefineStoriesSource,
+  transformDefineStoriesModule
+}
 import type { EffectUiFrameworkOptions } from "./types.ts"
 
 declare const require: NodeJS.Require | undefined

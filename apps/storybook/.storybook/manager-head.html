@@ -63,6 +63,25 @@
     display: none !important;
   }
 
+  /* Enforce Psionic Sans & Psionic Mono across 100% of Storybook Manager Emotion nodes */
+  body *:not(code):not(pre):not(kbd):not(samp):not(code *):not(pre *):not(.oa-mgr-code):not(.oa-mgr-code *):not(.oa-mgr-mono-value):not([class*="prismjs"]):not([class*="prismjs"] *) {
+    font-family: var(--font-sans) !important;
+  }
+
+  code,
+  code *,
+  pre,
+  pre *,
+  kbd,
+  samp,
+  .oa-mgr-code,
+  .oa-mgr-code *,
+  .oa-mgr-mono-value,
+  [class*="prismjs"],
+  [class*="prismjs"] * {
+    font-family: var(--font-mono) !important;
+  }
+
   /* Enforce >= 12px and zero uppercase across Manager sidebar, tabs, and headers */
   .sidebar-subheading,
   .sidebar-item,

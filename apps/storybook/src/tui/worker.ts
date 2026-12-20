@@ -101,8 +101,8 @@ const mountSceneSession = async (
   })
   await setup.renderOnce()
 
-  const defaultBg = hexToRgbaTuple(theme.surface.ground)
-  const defaultFg = hexToRgbaTuple(theme.text.primary)
+  const defaultBg = hexToRgbaTuple(mountedResult?.defaultBgHex ?? theme.surface.ground)
+  const defaultFg = hexToRgbaTuple(mountedResult?.defaultFgHex ?? theme.text.primary)
 
   const session: ActiveSession = {
     sessionId,

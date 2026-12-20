@@ -1,4 +1,8 @@
 import type { TuiSceneDefinition } from "./workerTypes.ts"
+import { claudeCatalogAScenes } from "./scenes/claudeCatalogA.ts"
+import { claudeCatalogBScenes } from "./scenes/claudeCatalogB.ts"
+import { codexCatalogAScenes } from "./scenes/codexCatalogA.ts"
+import { codexCatalogBScenes } from "./scenes/codexCatalogB.ts"
 import { managementAndSafetyModalScenes } from "./scenes/managementAndSafetyModals.ts"
 import { pickersAndSearchModalScenes } from "./scenes/pickersAndSearchModals.ts"
 import { shellAndTranscriptScenes } from "./scenes/shellAndTranscript.ts"
@@ -6,7 +10,11 @@ import { shellAndTranscriptScenes } from "./scenes/shellAndTranscript.ts"
 export const ALL_TUI_SCENES: ReadonlyArray<TuiSceneDefinition<Record<string, unknown>>> = [
   ...shellAndTranscriptScenes,
   ...pickersAndSearchModalScenes,
-  ...managementAndSafetyModalScenes
+  ...managementAndSafetyModalScenes,
+  ...codexCatalogAScenes,
+  ...codexCatalogBScenes,
+  ...claudeCatalogAScenes,
+  ...claudeCatalogBScenes
 ]
 
 export const TUI_SCENE_MAP: ReadonlyMap<string, TuiSceneDefinition<Record<string, unknown>>> =

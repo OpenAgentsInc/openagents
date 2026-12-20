@@ -27,10 +27,10 @@ const makeClientSessionId = (sceneId: string): string =>
 const callTuiRpc = async (req: TuiRpcRequest): Promise<TuiRpcSceneResponse | null> => {
   if (typeof fetch !== "function") return null
   try {
-    const res = await fetch("/__oa_tui/rpc", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(req)
+    const encoded = encodeURIComponent(JSON.stringify(req))
+    const res = await fetch(`/__oa_tui/rpc?q=${encoded}`, {
+      method: "GET",
+      headers: { accept: "application/json" }
     })
     if (!res.ok) return null
     const contentType = res.headers.get("content-type") ?? ""
@@ -278,13 +278,22 @@ export const makeTuiStoryTarget = (
   component: TuiSceneStage,
   propsFromArgs: (storyArgs) => {
     const merged = options.fixedArgs ? { ...storyArgs, ...options.fixedArgs } : storyArgs
+    const rawClaudeTheme = merged["claudeTheme"]
+    const rawCodexTheme = merged["codexTheme"]
     const rawTheme = merged["theme"]
     return {
       sceneId,
       title: options.title,
       interactive: options.interactive ?? false,
       showCursor: options.showCursor ?? false,
-      themeLabel: typeof rawTheme === "string" ? rawTheme : "darklit",
+      themeLabel:
+        typeof rawClaudeTheme === "string"
+          ? rawClaudeTheme
+          : typeof rawCodexTheme === "string"
+            ? rawCodexTheme
+            : typeof rawTheme === "string"
+              ? rawTheme
+              : "darklit",
       argsJson: JSON.stringify(merged)
     }
   }

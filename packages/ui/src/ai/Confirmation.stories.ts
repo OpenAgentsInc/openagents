@@ -6,7 +6,7 @@ import { Item, ItemActions, ItemContent, ItemMedia, ItemTitle } from "./Confirma
 export default defineStories({
   group: "Patterns",
   title: "Item",
-  covers: ["ItemActions", "ItemContent", "ItemMedia", "ItemTitle"],
+  covers: ["ItemActions", "ItemContent", "ItemDescription", "ItemMedia", "ItemTitle"],
   spec: "COMPONENT-LIBRARY.md#43-row",
   status: "deprecated",
   tokens: ["--oa-hairline", "--oa-radius-card"],

@@ -181,17 +181,34 @@ export const openTuiStorybookPlugin = (): Plugin => {
       })
 
       server.middlewares.use("/__oa_tui/rpc", async (req: IncomingMessage, res: ServerResponse) => {
-        if (req.method !== "POST") {
-          res.statusCode = 405
-          res.setHeader("content-type", "application/json")
-          res.end(JSON.stringify({ ok: false, error: "Method not allowed" }))
-          return
-        }
         try {
-          const body = (await readJsonBody(req)) as unknown as TuiRpcRequest
+          let body: TuiRpcRequest | null = null
+          if (req.method === "GET") {
+            const rawUrl = req.url ?? ""
+            const qIdx = rawUrl.indexOf("?")
+            const params = new URLSearchParams(qIdx >= 0 ? rawUrl.slice(qIdx + 1) : "")
+            const encoded = params.get("q")
+            if (encoded) {
+              body = JSON.parse(encoded) as TuiRpcRequest
+            }
+          } else if (req.method === "POST") {
+            body = (await readJsonBody(req)) as unknown as TuiRpcRequest
+          } else {
+            res.statusCode = 405
+            res.setHeader("content-type", "application/json")
+            res.end(JSON.stringify({ ok: false, error: "Method not allowed" }))
+            return
+          }
+          if (body === null) {
+            res.statusCode = 400
+            res.setHeader("content-type", "application/json")
+            res.end(JSON.stringify({ ok: false, error: "Missing RPC payload" }))
+            return
+          }
           const result = await client.request<TuiRpcSceneResponse>(body)
           res.statusCode = 200
           res.setHeader("content-type", "application/json")
+          res.setHeader("cache-control", "no-store")
           res.end(JSON.stringify(result))
         } catch (err) {
           res.statusCode = 500

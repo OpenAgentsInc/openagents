@@ -21,6 +21,8 @@ export interface TuiMountedScene {
   readonly dispose?: () => void
   readonly onKey?: (input: TuiSceneKeyInput) => void | Promise<void>
   readonly onRowClick?: (row: number, button: number) => void | Promise<void>
+  readonly defaultFgHex?: string | undefined
+  readonly defaultBgHex?: string | undefined
 }
 
 export interface TuiSceneMountContext<TArgs extends Record<string, unknown> = Record<string, unknown>> {

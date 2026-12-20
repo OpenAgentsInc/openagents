@@ -8,11 +8,10 @@ import RingGlyphStoryFile from "../../ui/src/RingGlyph.stories.ts"
 import { describe, expect, it, vi } from "vitest"
 import { countStoryWords as stageCountStoryWords } from "../src/darklitStage.ts"
 import {
-  createCsfFromStoryFile,
   defineStoriesIndexer,
-  renderToCanvas,
   transformDefineStoriesModule
-} from "../src/index.ts"
+} from "../src/defineStoriesIndexer.ts"
+import { createCsfFromStoryFile, renderToCanvas } from "../src/index.ts"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const uiSrcDir = path.resolve(here, "../../ui/src")

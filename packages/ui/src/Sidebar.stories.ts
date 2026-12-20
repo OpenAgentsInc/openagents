@@ -1,6 +1,19 @@
 import { control, defineStories } from "./library/story.ts"
 import { MoreMenu } from "./Menu.ts"
-import { Sidebar, SidebarProfileRow, SidebarTeamSwitcher, type SidebarThreadState } from "./Sidebar.ts"
+import {
+  ServiceRail,
+  ServiceRailButton,
+  Sidebar,
+  SidebarAccountMenu,
+  SidebarBackdrop,
+  SidebarGroup,
+  SidebarIconButton,
+  SidebarPrimaryAction,
+  SidebarProfileRow,
+  SidebarSessionRow,
+  SidebarTeamSwitcher,
+  type SidebarThreadState
+} from "./Sidebar.ts"
 
 const titles: ReadonlyArray<readonly [string, string, SidebarThreadState]> = [
   ["fix-login", "Fix login", "working"],
@@ -13,7 +26,18 @@ const titles: ReadonlyArray<readonly [string, string, SidebarThreadState]> = [
 export default defineStories({
   group: "Patterns",
   title: "Sidebar",
-  covers: ["SidebarProfileRow", "SidebarTeamSwitcher"],
+  covers: [
+    "ServiceRail",
+    "ServiceRailButton",
+    "SidebarAccountMenu",
+    "SidebarBackdrop",
+    "SidebarGroup",
+    "SidebarIconButton",
+    "SidebarPrimaryAction",
+    "SidebarProfileRow",
+    "SidebarSessionRow",
+    "SidebarTeamSwitcher"
+  ],
   spec: "COMPONENT-LIBRARY.md#419-sidebar",
   status: "stable",
   tokens: [
@@ -133,6 +157,108 @@ export default defineStories({
     },
     Empty: { args: { list: "empty" }, budget: { words: 10 } },
     Loading: { args: { list: "loading" }, budget: { words: 10 } },
+    RailAndRows: {
+      render: (h, _args, ctx) =>
+        h.div.style({ display: "flex", height: "320px", position: "relative" }).children(
+          ServiceRail(h, {
+            testId: "story-service-rail",
+            top: [
+              ServiceRailButton(h, {
+                icon: "message-square",
+                label: "Chat",
+                active: true,
+                testId: "story-rail-chat",
+                onClick: ctx.action("Rail", "chat")
+              }),
+              ServiceRailButton(h, {
+                icon: "layers",
+                label: "Projects",
+                href: "/projects"
+              })
+            ],
+            bottom: [
+              ServiceRailButton(h, {
+                icon: "sliders",
+                label: "Settings",
+                onClick: ctx.action("Rail", "settings")
+              })
+            ]
+          }),
+          h.div.style({ width: "220px", padding: "8px" }).children(
+            h.ul.attrs({ "data-slot": "sidebar-menu" }).children(
+              SidebarPrimaryAction(h, {
+                icon: "plus",
+                label: "New chat",
+                shortcut: "N",
+                testId: "story-primary-action",
+                onClick: ctx.action("New")
+              })
+            ),
+            SidebarGroup(h, {
+              key: "recent",
+              label: "Recent",
+              count: 2,
+              collapsed: false,
+              onToggle: ctx.action("ToggleGroup", "recent"),
+              actionsAlwaysVisible: true,
+              actions: [
+                SidebarIconButton(h, {
+                  icon: "filter",
+                  size: "xs",
+                  label: "Filter sessions",
+                  testId: "story-sidebar-filter",
+                  onClick: ctx.action("Filter")
+                })
+              ],
+              children: [
+                SidebarSessionRow(h, {
+                  key: "fix-login",
+                  title: "Fix login",
+                  meta: "2m",
+                  state: "running",
+                  active: true,
+                  testId: "story-session-fix-login",
+                  onSelect: ctx.action("Selected", "fix-login")
+                }),
+                SidebarSessionRow(h, {
+                  key: "ship-docs",
+                  title: "Ship docs",
+                  meta: "1h",
+                  unread: true,
+                  testId: "story-session-ship-docs",
+                  onSelect: ctx.action("Selected", "ship-docs")
+                })
+              ]
+            })
+          ),
+          h.div.style({ position: "relative", width: "36px", height: "36px" }).children(
+            SidebarBackdrop(h, {
+              testId: "story-sidebar-backdrop",
+              onClose: ctx.action("CloseBackdrop")
+            })
+          )
+        ),
+      budget: { words: 18 }
+    },
+    AccountMenu: {
+      render: (h, args, ctx) =>
+        h.div.style({ width: "240px" }).children(
+          SidebarAccountMenu(h, {
+            key: `${ctx.key}-account`,
+            props: {
+              userLabel: "Ada",
+              initials: "Ad",
+              creditsBadge: args.credits,
+              testId: "story-account-menu"
+            },
+            onEmit: {
+              Picked: ({ action }) => ctx.action("Picked", action),
+              PickedWorkspace: ({ workspaceId }) => ctx.action("Workspace", workspaceId ?? "personal")
+            }
+          })
+        ),
+      budget: { words: 20 }
+    },
     Matrix: { matrix: { list: "*", places: "*" } }
   },
   // New, 3 places, 5 two-word titles, 2 menu items per row (hidden until
