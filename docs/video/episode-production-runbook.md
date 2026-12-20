@@ -143,10 +143,18 @@ ffmpeg -nostdin -y -loglevel error \
 
 | Speaker | Persona / Source | Gemini TTS Voice | Pacing (`atempo`) | Visual Slot |
 | --- | --- | --- | --- | --- |
-| **Sarah** | `SARAH_CANONICAL_SOUL` (`packages/voice/src/sarahSoul.ts`) | `Sulafat` (`apps/web/src/client/app/subscriptions.ts`) | `1.00` | Canonical `Sarah.png` Darklit B&W crop (`490×618`) or Pruna lip-sync |
+| **Sarah** | `SARAH_CANONICAL_SOUL` (`packages/voice/src/sarahSoul.ts`) + `sarah-direction.json` | `Sulafat` (`speakingRate: 0.98`) | `1.00` | Canonical `Sarah.png` Darklit B&W crop (`490×618`) or Pruna lip-sync |
 | **Alice** | Protocol Architect · NIP-SOV | `Aoede` | `1.15` (brisk) | 2-of-3 FROST orbital card (`#4ADE80`) |
 | **Bob** | Cryptography Builder · NIP-SOV | `Charon` | `1.15` (brisk) | 2-of-3 FROST orbital card (`#93C5FD`) |
 | **Carol** | Red-Team Auditor · NIP-SOV | `Kore` | `1.15` (brisk) | 2-of-3 FROST orbital card (`#F59E0B`) |
+
+### Canonical Sarah `Sulafat` Acting Prompt (`4e8ff27cb4^:docs/sarah/sarah-direction.json`)
+
+Always pass the exact canonical `voice_anchor` + `voice_prompt` + `speakingRate: 0.98` to `gemini-2.5-pro-tts` `Sulafat` (generic prompts shift `Sulafat`'s timbre older/drier than canonical Sarah):
+
+> `A woman's voice, distinctly feminine and never masculine. Speak as a sharp, poised, warmly confident woman in her late twenties addressing a close collaborator directly on camera. Grounded, level opening with zero exaggerated upward lilt or cheesy presenter voice. Natural conversational cadence, genuine warmth and spark, crisp consonants, brisk clean pacing with natural breaths; never robotic, never flat.`
+
+Also remember to always include **mobile (`apps/ios/`)** when listing OpenAgents surfaces (**web, desktop, mobile, and terminal**).
 
 ### Phonetic TTS Table (Mandatory for `gemini-2.5-pro-tts`)
 
@@ -156,7 +164,7 @@ Do **not** rely on raw spelling for protocol terms — `gemini-2.5-pro-tts` will
 | --- | --- | --- | --- |
 | `Nostr` | `Nahster` | `Pronounce 'Nahster' as 'NAH-ster' (rhymes with 'foster', NEVER 'know-ster' and NEVER 'nostril')` | `Nostr` |
 | `FROSTR` | `Frahster` | `Pronounce 'Frahster' as one word 'FRAH-ster' (rhymes with 'foster', NEVER spell out letters)` | `FROSTR` |
-| `sats` | `sats` | `Pronounce 'sats' as one syllable rhyming with 'cats' (NEVER spell out S-A-T-s)` | `sats` |
+| `sats` | `satts` | `Pronounce 'satts' as one syllable rhyming with 'cats' (NEVER spell out S-A-T-s)` | `sats` |
 | `Psionic` | `Psionic` | `Pronounce 'Psionic' as 'sigh-on-ic'` | `Psionic` |
 | `NIP-SOV` | `NIP-SOV` | `Pronounce 'NIP-SOV' as 'nip sov'` | `NIP-SOV` |
 
@@ -194,6 +202,7 @@ To upgrade Sarah's speaker slot from the static Darklit B&W portrait + reactive 
 Single-threaded Chromium `Page.captureScreenshot` runs at ~10 fps (~9.5 min for a 3-minute Part 2). Always shard across **4 parallel headless Chromium workers** (~2.5–3 min total):
 
 1. **Derive every beat boundary dynamically from `part2-narration.json` (`SEG_BY_ID`):** Never hardcode beat timestamps in the renderer — compute `B.s2..B.sN` directly from each segment's aligned `start` timestamp so any clip re-synth or `1.15×` tempo pass keeps stage footage, top rails, chime hits, speaker cards, and quote/ledger overlays locked to the exact millisecond.
+2. **Zero-flicker `#000000` transition veils across stage cuts:** Never fade an 80% scrim back to `0` *before* the stage reel cuts (doing so briefly flashes the outgoing stage footage full-bright right before the cut). Instead, fade overlay text out cleanly while ramping the scrim smoothly from `0.80` → `1.00` `#000000` into `B.s2`, dissolve `#000000` → `0.00` over `0.26 s` after `B.s2`, and apply a `±0.18 s` `#000000` dip across every subsequent stage cut (`B.s3`, `B.s4`).
 2. **Build `part2-stage-reel.mp4` (`1286×870 @ 30 fps`):** Concat/loop Storybook, `/wallet` modal, and live NIP-SOV TUI clips to match the dynamic `B.s2..B.sN` beat windows.
 3. **Generate an ambient bed (`part2-bed.wav`):** Subtle low-level Darklit harmonic drone (`~-36 dB`) matching `part2-voice-master.wav` duration.
 4. **Render 4 parallel chunks (`part2-chunk-{0..3}.mp4`):**
@@ -263,4 +272,5 @@ Never deliver a draft without passing all 4 checks:
 | `gemini-2.5-pro-tts` says *"know-str"*, *"nostril"*, *"F-R-O-S-T-R"*, or *"S-A-T-s"* | Raw protocol spelling without phonetic hints | Use `Nahster` / `Frahster` in `input.text`, include the phonetic table rules in `input.prompt`, and listen to every clip before rendering |
 | Captions display `"Noster"`, `"anti-gravity"`, `"NIP-04"` | Raw `chirp_3` ASR output | Run the brand-term normalization pass over `part2-narration.json` before rendering |
 | `ffmpeg` hangs inside a shell `for` loop | Reading loop stdin | Always pass `-nostdin` to `ffmpeg` |
+| Brief full-bright flash of outgoing stage right before a cut | 80% scrim faded out before `B.s2` stage switch | Ramp scrim `0.80 → 1.00` `#000000` into the cut, fade text only, dissolve out over `0.26 s` after cut, and add `±0.18 s` `#000000` dips at `B.s3`/`B.s4` |
 | Full stitch times out under single `timeout 720` | Single-threaded Chromium capture ate ~10 min | Shard rendering across 4 parallel Chromium workers (~3 min) and run stitch with `-hwaccel videotoolbox` |
