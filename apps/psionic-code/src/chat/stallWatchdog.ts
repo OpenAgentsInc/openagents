@@ -102,6 +102,8 @@ export interface StallWatchdogDecoderTelemetry {
   readonly numRetractions?: number | undefined
   readonly jumpForwardTokens?: number | undefined
   readonly eosFallback?: boolean | undefined
+  readonly finishReason?: string | undefined
+  readonly stopDetail?: string | undefined
 }
 
 export interface StallWatchdogLedgerEntry {
@@ -627,7 +629,11 @@ export class StallWatchdog {
       }
     }
 
-    if (telemetry.eosFallback === true) {
+    const isEosFallback =
+      telemetry.eosFallback === true ||
+      telemetry.finishReason === "grammar_eos_fallback" ||
+      telemetry.stopDetail === "grammar_eos_fallback"
+    if (isEosFallback) {
       this.decoderEosFallbacks += 1
       const sig = "decoder_eos_fallback"
       const detail = `Grammar mask exhausted all finite candidates (eos_fallback=true, jump_forward_tokens=${telemetry.jumpForwardTokens ?? 0})`

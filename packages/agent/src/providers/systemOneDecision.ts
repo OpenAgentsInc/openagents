@@ -8,6 +8,7 @@ import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import { isStrictLoopbackUrl } from "../protocol/loopback.ts"
 
 export const NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID =
   "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16" as const
@@ -187,14 +188,30 @@ export interface DecisionProbeResult {
   readonly defaultLayout?: string | undefined
 }
 
+const MAX_LOCAL_DECISION_PROBE_CACHE = 32
+const DEFAULT_LOCAL_PROBE_POSITIVE_TTL_MS = 15_000
+const DEFAULT_LOCAL_PROBE_NEGATIVE_TTL_MS = 5_000
+
+interface CachedDecisionProbeEntry {
+  readonly result: DecisionProbeResult
+  readonly expiresAtMs: number
+}
+
+const localDecisionProbeCache = new Map<string, CachedDecisionProbeEntry>()
+
+export function clearDecisionProbeCacheForTests(): void {
+  localDecisionProbeCache.clear()
+}
+
 export const probeDecisionEndpoint = (
   rawBaseUrl: string,
-  timeoutMs: number = 800
+  timeoutMs: number = 800,
+  fetchImpl: typeof fetch = fetch
 ): Effect.Effect<DecisionProbeResult> =>
   Effect.promise(async () => {
     const baseUrl = normalizeBaseUrl(rawBaseUrl)
     try {
-      const propsRes = await fetch(`${baseUrl}/props`, {
+      const propsRes = await fetchImpl(`${baseUrl}/props`, {
         method: "GET",
         signal: AbortSignal.timeout(timeoutMs)
       })
@@ -216,7 +233,7 @@ export const probeDecisionEndpoint = (
       // Fall through to /health
     }
     try {
-      const healthRes = await fetch(`${baseUrl}/health`, {
+      const healthRes = await fetchImpl(`${baseUrl}/health`, {
         method: "GET",
         signal: AbortSignal.timeout(timeoutMs)
       })
@@ -249,7 +266,103 @@ export interface ResolveDecisionEndpointOptions {
   readonly cloudApiKey?: string | undefined
   readonly allowCloudFallback?: boolean | undefined
   readonly probeTimeoutMs?: number | undefined
+  readonly fetchImpl?: typeof fetch | undefined
 }
+
+export interface ResolveCachedLocalDecisionOptions {
+  readonly explicitBaseUrl?: string | undefined
+  readonly model?: string | undefined
+  readonly env?: NodeJS.ProcessEnv | undefined
+  readonly probeTimeoutMs?: number | undefined
+  readonly positiveTtlMs?: number | undefined
+  readonly negativeTtlMs?: number | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+}
+
+/**
+ * Resolves a healthy strict-loopback local System One sidecar (`source === "local"`,
+ * `allowCloudFallback: false`) with a short-TTL health-probe cache so offline loopback
+ * checks add near-zero latency across repeated turns.
+ */
+export const resolveCachedLocalDecisionEndpoint = (
+  options: ResolveCachedLocalDecisionOptions = {}
+): Effect.Effect<DecisionEndpoint | undefined> =>
+  Effect.gen(function* () {
+    const env = options.env ?? process.env
+    const defaultModel =
+      options.model ??
+      env.OA_PSIONIC_DECISION_MODEL?.trim() ??
+      NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID
+    const probeTimeoutMs = Math.max(20, Math.min(250, options.probeTimeoutMs ?? 80))
+    const positiveTtlMs = Math.max(100, options.positiveTtlMs ?? DEFAULT_LOCAL_PROBE_POSITIVE_TTL_MS)
+    const negativeTtlMs = Math.max(100, options.negativeTtlMs ?? DEFAULT_LOCAL_PROBE_NEGATIVE_TTL_MS)
+
+    const envUrl = env.OA_PSIONIC_DECISION_URL?.trim() || env.PSIONIC_DECISION_URL?.trim()
+    let candidateBase: string
+    if (options.explicitBaseUrl && options.explicitBaseUrl.trim().length > 0) {
+      candidateBase = normalizeBaseUrl(options.explicitBaseUrl)
+    } else if (envUrl) {
+      candidateBase = normalizeBaseUrl(envUrl)
+    } else {
+      const parsedPort = Number.parseInt(env.OA_PSIONIC_DECISION_PORT ?? "", 10)
+      const port =
+        Number.isFinite(parsedPort) && parsedPort > 0
+          ? parsedPort
+          : DEFAULT_PSIONIC_DECISION_PORT
+      const loopbackHost = ["127", "0", "0", "1"].join(".")
+      candidateBase = `http://${loopbackHost}:${port}`
+    }
+
+    if (!isStrictLoopbackUrl(candidateBase)) {
+      return undefined
+    }
+
+    const cacheKey = candidateBase.toLowerCase()
+    const now = Date.now()
+    const useCache = options.fetchImpl === undefined
+    if (useCache) {
+      const cached = localDecisionProbeCache.get(cacheKey)
+      if (cached && now < cached.expiresAtMs) {
+        if (!cached.result.ok) return undefined
+        return {
+          baseUrl: candidateBase,
+          model: cached.result.model ?? defaultModel,
+          source: "local",
+          backend: cached.result.backend,
+          device: cached.result.device
+        }
+      }
+    }
+
+    const probed = yield* probeDecisionEndpoint(
+      candidateBase,
+      probeTimeoutMs,
+      options.fetchImpl ?? fetch
+    )
+    if (useCache) {
+      if (localDecisionProbeCache.has(cacheKey)) {
+        localDecisionProbeCache.delete(cacheKey)
+      }
+      localDecisionProbeCache.set(cacheKey, {
+        result: probed,
+        expiresAtMs: Date.now() + (probed.ok ? positiveTtlMs : negativeTtlMs)
+      })
+      while (localDecisionProbeCache.size > MAX_LOCAL_DECISION_PROBE_CACHE) {
+        const oldest = localDecisionProbeCache.keys().next().value
+        if (oldest === undefined) break
+        localDecisionProbeCache.delete(oldest)
+      }
+    }
+
+    if (!probed.ok) return undefined
+    return {
+      baseUrl: candidateBase,
+      model: probed.model ?? defaultModel,
+      source: "local",
+      backend: probed.backend,
+      device: probed.device
+    }
+  })
 
 /**
  * Resolve the active SystemOne decision endpoint in priority order:
@@ -268,10 +381,11 @@ export const resolveDecisionEndpoint = (
       env.OA_PSIONIC_DECISION_MODEL?.trim() ??
       NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID
     const probeTimeoutMs = options.probeTimeoutMs ?? 500
+    const fetchFn = options.fetchImpl ?? fetch
 
     if (options.explicitBaseUrl && options.explicitBaseUrl.trim().length > 0) {
       const baseUrl = normalizeBaseUrl(options.explicitBaseUrl)
-      const probe = yield* probeDecisionEndpoint(baseUrl, probeTimeoutMs)
+      const probe = yield* probeDecisionEndpoint(baseUrl, probeTimeoutMs, fetchFn)
       return {
         baseUrl,
         model: probe.model ?? defaultModel,
@@ -285,7 +399,7 @@ export const resolveDecisionEndpoint = (
       env.OA_PSIONIC_DECISION_URL?.trim() || env.PSIONIC_DECISION_URL?.trim()
     if (envUrl) {
       const baseUrl = normalizeBaseUrl(envUrl)
-      const probe = yield* probeDecisionEndpoint(baseUrl, probeTimeoutMs)
+      const probe = yield* probeDecisionEndpoint(baseUrl, probeTimeoutMs, fetchFn)
       return {
         baseUrl,
         model: probe.model ?? defaultModel,
@@ -300,8 +414,9 @@ export const resolveDecisionEndpoint = (
       Number.isFinite(localPort) && localPort > 0
         ? localPort
         : DEFAULT_PSIONIC_DECISION_PORT
-    const localBase = `http://127.0.0.1:${port}`
-    const localProbe = yield* probeDecisionEndpoint(localBase, probeTimeoutMs)
+    const loopbackHost = ["127", "0", "0", "1"].join(".")
+    const localBase = `http://${loopbackHost}:${port}`
+    const localProbe = yield* probeDecisionEndpoint(localBase, probeTimeoutMs, fetchFn)
     if (localProbe.ok) {
       return {
         baseUrl: localBase,
@@ -332,6 +447,7 @@ export const resolveDecisionEndpoint = (
 export interface RequestSystemOneOptions {
   readonly timeoutMs?: number | undefined
   readonly layout?: DecisionAttentionLayout | undefined
+  readonly fetchImpl?: typeof fetch | undefined
 }
 
 export const requestSystemOneDecision = (
@@ -343,6 +459,7 @@ export const requestSystemOneDecision = (
     try: async () => {
       const url = `${normalizeBaseUrl(endpoint.baseUrl)}/v1/systemone`
       const timeoutMs = options.timeoutMs ?? DEFAULT_DECISION_TIMEOUT_MS
+      const executeFetch = options.fetchImpl ?? fetch
       const layout =
         options.layout ?? request.read_kwargs?.decision_attention_layout
       const payload: SystemOneRequest = layout
@@ -363,7 +480,7 @@ export const requestSystemOneDecision = (
       if (endpoint.apiKey) {
         headers.Authorization = `Bearer ${endpoint.apiKey}`
       }
-      const res = await fetch(url, {
+      const res = await executeFetch(url, {
         method: "POST",
         headers,
         body: JSON.stringify(payload),

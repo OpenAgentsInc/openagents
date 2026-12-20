@@ -24,12 +24,15 @@ import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { cloudCapabilities } from "#capabilities/cloud"
 import {
+  clearDecisionProbeCacheForTests,
   DEFAULT_DECISION_TIMEOUT_MS,
+  DEFAULT_PSIONIC_DECISION_PORT,
   DecisionAttentionLayout,
   NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID,
   isChoiceAnswer,
   isNoulAnswer,
   requestSystemOneDecision,
+  resolveCachedLocalDecisionEndpoint,
   resolveDecisionEndpoint,
   type DecisionEndpoint
 } from "@openagentsinc/agent/providers/systemOneDecision.ts"
@@ -74,6 +77,12 @@ export type DecisionAuditReceipt = typeof DecisionAuditReceipt.Type
 
 export interface DecisionGateSettings {
   readonly enabled: boolean
+  /**
+   * Automatically resolve & query a healthy local loopback System One sidecar (`source === "local"`,
+   * `allowCloudFallback: false`) for `< 200ms` p95 `Jev`/`Olmicro` capability shortlisting when
+   * `>= 1` admitted plugins or deferred capabilities exist (`true` by default unless disabled).
+   */
+  readonly autoLocalShortlist?: boolean | undefined
   readonly layout: DecisionAttentionLayout
   readonly explicitBaseUrl?: string | undefined
   readonly model?: string | undefined
@@ -83,9 +92,70 @@ export interface DecisionGateSettings {
 
 export const DEFAULT_DECISION_GATE_SETTINGS: DecisionGateSettings = {
   enabled: false,
+  autoLocalShortlist: true,
   layout: "state_sees_no_questions",
   timeoutMs: DEFAULT_DECISION_TIMEOUT_MS,
   allowCloudFallback: false
+}
+
+export function resolveInitialDecisionGateSettings(
+  overrides: Partial<DecisionGateSettings> | undefined,
+  options: { readonly cloudEnabled: boolean }
+): DecisionGateSettings {
+  const autoLocalShortlist =
+    overrides?.autoLocalShortlist !== undefined
+      ? overrides.autoLocalShortlist
+      : overrides?.enabled === false
+        ? false
+        : DEFAULT_DECISION_GATE_SETTINGS.autoLocalShortlist
+  return {
+    ...DEFAULT_DECISION_GATE_SETTINGS,
+    ...overrides,
+    autoLocalShortlist,
+    ...(options.cloudEnabled ? {} : { allowCloudFallback: false })
+  }
+}
+
+export function applyDecisionGateSettingsPatch(
+  current: DecisionGateSettings,
+  patch: Partial<DecisionGateSettings>
+): DecisionGateSettings {
+  const autoLocalShortlist =
+    patch.autoLocalShortlist !== undefined
+      ? patch.autoLocalShortlist
+      : patch.enabled === false
+        ? false
+        : patch.enabled === true
+          ? true
+          : current.autoLocalShortlist
+  return {
+    ...current,
+    ...patch,
+    autoLocalShortlist
+  }
+}
+
+export { clearDecisionProbeCacheForTests }
+
+export function isAutoLocalShortlistEnabled(
+  settings: DecisionGateSettings,
+  env: NodeJS.ProcessEnv = process.env
+): boolean {
+  const rawEnv = (
+    env["PSIONIC_AUTO_LOCAL_SHORTLIST"] ?? env["OA_PSIONIC_AUTO_LOCAL_SHORTLIST"]
+  )
+    ?.trim()
+    .toLowerCase()
+  if (rawEnv === "0" || rawEnv === "false" || rawEnv === "off" || rawEnv === "no") {
+    return false
+  }
+  if (rawEnv === "1" || rawEnv === "true" || rawEnv === "on" || rawEnv === "yes") {
+    return true
+  }
+  if (settings.autoLocalShortlist !== undefined) {
+    return settings.autoLocalShortlist === true
+  }
+  return settings.enabled === true
 }
 
 export class DecisionAuditStore {
@@ -655,6 +725,7 @@ export const resolveActiveDecisionEndpoint = (
     readonly env?: NodeJS.ProcessEnv | undefined
     readonly cloudOrigin?: string | undefined
     readonly cloudApiKey?: string | undefined
+    readonly fetchImpl?: typeof fetch | undefined
   } = {}
 ): Effect.Effect<DecisionEndpoint | undefined> => {
   if (!settings.enabled) return Effect.undefined
@@ -668,7 +739,34 @@ export const resolveActiveDecisionEndpoint = (
     env: options.env,
     cloudOrigin: options.cloudOrigin,
     cloudApiKey: options.cloudApiKey,
-    allowCloudFallback: settings.allowCloudFallback
+    allowCloudFallback: settings.allowCloudFallback,
+    fetchImpl: options.fetchImpl
+  })
+}
+
+/**
+ * Resolves a healthy local loopback System One sidecar (`source === "local"`,
+ * `allowCloudFallback: false`, short-TTL cached health probe) strictly for `< 200ms` p95
+ * `Jev`/`Olmicro` capability shortlisting when `>= 1` plugins/deferred capabilities exist.
+ * Never issues cloud requests (`0` cloud calls on stock single-turn runs).
+ */
+export const resolveLocalShortlistDecisionEndpoint = (
+  settings: DecisionGateSettings,
+  options: {
+    readonly env?: NodeJS.ProcessEnv | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+    readonly probeTimeoutMs?: number | undefined
+  } = {}
+): Effect.Effect<DecisionEndpoint | undefined> => {
+  if (!settings.enabled && !isAutoLocalShortlistEnabled(settings, options.env)) {
+    return Effect.undefined
+  }
+  return resolveCachedLocalDecisionEndpoint({
+    explicitBaseUrl: settings.explicitBaseUrl,
+    model: settings.model,
+    env: options.env,
+    probeTimeoutMs: options.probeTimeoutMs,
+    fetchImpl: options.fetchImpl
   })
 }
 
@@ -1266,7 +1364,7 @@ export function formatDecisionStatus(
     `Layout: ${layoutLabel}`,
     endpoint
       ? `Endpoint: ${endpoint.baseUrl} (${endpoint.source}${endpoint.backend ? ` · ${endpoint.backend}` : ""}${endpoint.device ? ` · ${endpoint.device}` : ""})`
-      : "Endpoint: none reachable (using deterministic fallback; start psionic-decision-serve on :8094 or set OA_PSIONIC_DECISION_URL)",
+      : `Endpoint: none reachable (using deterministic fallback; start local System One sidecar on :${DEFAULT_PSIONIC_DECISION_PORT} or set OA_PSIONIC_DECISION_URL)`,
     `Model: ${settings.model ?? endpoint?.model ?? NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID}`,
     `Receipts recorded: ${receipts.length}`
   ]

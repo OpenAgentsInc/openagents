@@ -39,6 +39,25 @@ import { tryReuseLocalModelBlob } from "@openagentsinc/agent/sidecars/modelCache
 import type { PlannedLocalModelPack } from "@openagentsinc/agent/sidecars/modelPacks.ts"
 import { resolveSharedQwen4Paths } from "@openagentsinc/agent/sidecars/qwen4LocalPaths.ts"
 import { PsionicModelStore, type PsionicDownloadProgress } from "@openagentsinc/agent/sidecars/store.ts"
+import {
+  clearLocalPsionicCapabilityCachesForTests,
+  setCachedLocalPsionicServerCapabilities
+} from "@openagentsinc/agent/psionic-engine/providers/localPsionicWireHelpers.ts"
+import {
+  auditSidecarConfinement,
+  SIDECAR_CONFINEMENT_CONTRACT,
+  extractPsionicSidecarConfinement,
+  formatBytesHumanCompact,
+  formatPsionicResidencySummary,
+  formatPsionicSandboxSummary,
+  isStrictSidecarConfinementEnabled,
+  isValidTrustManifestSha256,
+  supportsPsionicWireV2FromServerInfo,
+  type PsionicServerSandboxInfo,
+  type SidecarConfinementAuditOptions,
+  type SidecarConfinementAuditResult,
+  type SidecarConfinementVerdict
+} from "./sidecarConfinement.ts"
 import { resolveSwarmBinaryPath } from "@openagentsinc/agent/sidecars/swarmSeedManager.ts"
 import {
   isCloudFeatureEnabled,
@@ -208,7 +227,8 @@ export const PsionicCapabilitiesSchema = Schema.Struct({
   health_generate: Schema.optionalKey(Schema.Boolean),
   tiered_cache_telemetry: Schema.optionalKey(Schema.Boolean),
   vision: Schema.optionalKey(Schema.Boolean),
-  speculative_decoding: Schema.optionalKey(Schema.Boolean)
+  speculative_decoding: Schema.optionalKey(Schema.Boolean),
+  psionic_wire_v2: Schema.optionalKey(Schema.Boolean)
 })
 export interface PsionicCapabilities
   extends Schema.Schema.Type<typeof PsionicCapabilitiesSchema> {}
@@ -289,6 +309,10 @@ export const PsionicServerInfoSchema = Schema.Struct({
   kernel_cache_hit: Schema.optionalKey(Schema.Boolean),
   compile_ms: Schema.optionalKey(Schema.Number),
   kernel_cache_timeout_fallbacks: Schema.optionalKey(Schema.Number),
+  psionic_wire_versions: Schema.optionalKey(Schema.Array(Schema.Number)),
+  confined: Schema.optionalKey(Schema.Boolean),
+  mechanism: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  trust_manifest_sha256: Schema.optionalKey(Schema.NullOr(Schema.String)),
   sandbox: Schema.optionalKey(Schema.NullOr(PsionicSandboxSchema)),
   default_generation_settings: Schema.optionalKey(
     Schema.NullOr(PsionicDefaultGenerationSettingsSchema)
@@ -338,10 +362,20 @@ export interface PsionicHealthGenerateResult {
   readonly checkedAtMs: number
 }
 
-export interface PsionicServerSandboxInfo {
-  readonly confined: boolean
-  readonly mechanism: string
-  readonly trustManifestSha256: string | null
+export {
+  auditSidecarConfinement,
+  SIDECAR_CONFINEMENT_CONTRACT,
+  extractPsionicSidecarConfinement,
+  formatBytesHumanCompact,
+  formatPsionicResidencySummary,
+  formatPsionicSandboxSummary,
+  isStrictSidecarConfinementEnabled,
+  isValidTrustManifestSha256,
+  supportsPsionicWireV2FromServerInfo,
+  type PsionicServerSandboxInfo,
+  type SidecarConfinementAuditOptions,
+  type SidecarConfinementAuditResult,
+  type SidecarConfinementVerdict
 }
 
 export interface PsionicServerProps {
@@ -361,78 +395,7 @@ export interface PsionicServerProps {
   readonly compileMs?: number | undefined
   readonly kernelCacheTimeoutFallbacks?: number | undefined
   readonly sandbox?: PsionicServerSandboxInfo | undefined
-}
-
-export function formatBytesHumanCompact(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B"
-  const gib = 1024 ** 3
-  const mib = 1024 * 1024
-  const kib = 1024
-  if (bytes >= gib) return `${(bytes / gib).toFixed(2)} GiB`
-  if (bytes >= mib) return `${(bytes / mib).toFixed(1)} MiB`
-  if (bytes >= kib) return `${(bytes / kib).toFixed(1)} KiB`
-  return `${Math.round(bytes)} B`
-}
-
-export function formatPsionicSandboxSummary(
-  info: PsionicServerInfo | undefined
-): string | undefined {
-  const sb = info?.sandbox
-  if (!sb || typeof sb.confined !== "boolean") return undefined
-  const mech =
-    typeof sb.mechanism === "string" && sb.mechanism.trim().length > 0
-      ? sb.mechanism.trim()
-      : "none"
-  if (sb.confined) {
-    return mech !== "none" ? `confined:${mech}` : "confined"
-  }
-  return mech !== "none" ? `unconfined:${mech}` : "unconfined"
-}
-
-/**
- * Formats zero-sudo self-reported unified-memory / GPU residency (`gpu_resident_bytes`,
- * `host_anon_bytes`, `peak_footprint_bytes`), active-batch (`in_flight_requests`, `draining`),
- * and kernel sandbox confinement (`sandbox`) telemetry for `psionic-code doctor` and `/status`
- * (`#14881`, `SYB-06`/`SYB-07`/`PBD-08`).
- */
-export function formatPsionicResidencySummary(
-  info: PsionicServerInfo | undefined
-): string | undefined {
-  if (!info) return undefined
-  const parts: Array<string> = []
-  if (typeof info.gpu_resident_bytes === "number" && Number.isFinite(info.gpu_resident_bytes)) {
-    parts.push(`gpu ${formatBytesHumanCompact(info.gpu_resident_bytes)}`)
-  }
-  if (typeof info.host_anon_bytes === "number" && Number.isFinite(info.host_anon_bytes)) {
-    parts.push(`host anon ${formatBytesHumanCompact(info.host_anon_bytes)}`)
-  }
-  if (typeof info.peak_footprint_bytes === "number" && Number.isFinite(info.peak_footprint_bytes)) {
-    parts.push(`peak ${formatBytesHumanCompact(info.peak_footprint_bytes)}`)
-  }
-  if (typeof info.in_flight_requests === "number" && Number.isFinite(info.in_flight_requests)) {
-    parts.push(`in-flight ${Math.max(0, Math.trunc(info.in_flight_requests))}`)
-  }
-  if (info.draining === true) {
-    parts.push("draining")
-  }
-  if (typeof info.kernel_cache_hit === "boolean") {
-    parts.push(info.kernel_cache_hit ? "kernel-cache hit" : "kernel-cache cold")
-  }
-  if (typeof info.compile_ms === "number" && Number.isFinite(info.compile_ms) && info.compile_ms > 0) {
-    parts.push(`compile ${Math.round(info.compile_ms)}ms`)
-  }
-  if (
-    typeof info.kernel_cache_timeout_fallbacks === "number" &&
-    Number.isFinite(info.kernel_cache_timeout_fallbacks) &&
-    info.kernel_cache_timeout_fallbacks > 0
-  ) {
-    parts.push(`cache-timeout-fallbacks ${Math.trunc(info.kernel_cache_timeout_fallbacks)}`)
-  }
-  const sandboxSummary = formatPsionicSandboxSummary(info)
-  if (sandboxSummary) {
-    parts.push(sandboxSummary)
-  }
-  return parts.length > 0 ? parts.join(" · ") : undefined
+  readonly psionicWireVersions?: ReadonlyArray<number> | undefined
 }
 
 export interface PsionicProbedServerInfo {
@@ -855,12 +818,21 @@ export function setCachedPsionicServerInfo(
   baseUrlOrPort: string | number,
   probed: PsionicProbedServerInfo
 ): void {
-  setBoundedMapEntry(
-    serverInfoCache,
-    normalizePsionicProbeCacheKey(baseUrlOrPort),
-    probed,
-    MAX_PROBE_CACHE_ENTRIES
-  )
+  const key = normalizePsionicProbeCacheKey(baseUrlOrPort)
+  setBoundedMapEntry(serverInfoCache, key, probed, MAX_PROBE_CACHE_ENTRIES)
+  const caps = probed.info.capabilities
+  const wireVersions = probed.info.psionic_wire_versions
+  if (
+    caps?.strict_tools !== undefined ||
+    caps?.structural_tag !== undefined ||
+    wireVersions !== undefined
+  ) {
+    setCachedLocalPsionicServerCapabilities(key, {
+      ...(caps?.strict_tools !== undefined ? { strictTools: caps.strict_tools } : {}),
+      ...(caps?.structural_tag !== undefined ? { structuralTag: caps.structural_tag } : {}),
+      ...(wireVersions !== undefined ? { psionicWireVersions: wireVersions } : {})
+    })
+  }
 }
 
 export function getCachedPsionicHealthGenerate(
@@ -873,6 +845,7 @@ export function clearPsionicServerProbeCachesForTests(): void {
   serverInfoCache.clear()
   healthGenerateCache.clear()
   binaryServerInfoCache.clear()
+  clearLocalPsionicCapabilityCachesForTests()
 }
 
 export function decodePsionicServerInfoText(text: string): PsionicServerInfo | undefined {
@@ -936,22 +909,11 @@ function buildServerPropsFromInfo(
     rawTimeoutFallbacks >= 0
       ? Math.trunc(rawTimeoutFallbacks)
       : undefined
-  const rawSandbox = primary?.sandbox ?? fallbackHealth?.sandbox
-  const sandbox: PsionicServerSandboxInfo | undefined =
-    rawSandbox && typeof rawSandbox.confined === "boolean"
-      ? {
-          confined: rawSandbox.confined,
-          mechanism:
-            typeof rawSandbox.mechanism === "string" && rawSandbox.mechanism.trim().length > 0
-              ? rawSandbox.mechanism.trim()
-              : "none",
-          trustManifestSha256:
-            typeof rawSandbox.trust_manifest_sha256 === "string" &&
-            rawSandbox.trust_manifest_sha256.trim().length > 0
-              ? rawSandbox.trust_manifest_sha256.trim()
-              : null
-        }
-      : undefined
+  const sandbox =
+    extractPsionicSidecarConfinement(primary) ??
+    extractPsionicSidecarConfinement(fallbackHealth)
+  const psionicWireVersions =
+    primary?.psionic_wire_versions ?? fallbackHealth?.psionic_wire_versions
   return {
     modelId:
       (primary?.model_id ??
@@ -975,7 +937,8 @@ function buildServerPropsFromInfo(
     ...(kernelCacheHit !== undefined ? { kernelCacheHit } : {}),
     ...(compileMs !== undefined ? { compileMs } : {}),
     ...(kernelCacheTimeoutFallbacks !== undefined ? { kernelCacheTimeoutFallbacks } : {}),
-    ...(sandbox !== undefined ? { sandbox } : {})
+    ...(sandbox !== undefined ? { sandbox } : {}),
+    ...(psionicWireVersions !== undefined ? { psionicWireVersions } : {})
   }
 }
 

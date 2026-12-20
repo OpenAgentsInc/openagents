@@ -23,6 +23,7 @@ import {
 } from "../chat/instructions.ts"
 import { resolveBundledPsionicBinDirs } from "@openagentsinc/agent/sidecars/binaryResolver.ts"
 import {
+  auditSidecarConfinement,
   discoverInstalledLocalPsionicModels,
   formatPsionicResidencySummary,
   isEphemeralTempPath,
@@ -31,7 +32,8 @@ import {
   probePsionicServerInfo,
   type ListeningProcessInfo,
   type LocalPsionicProcessProbeDeps,
-  type PsionicServerInfo
+  type PsionicServerInfo,
+  type SidecarConfinementAuditResult
 } from "../chat/localPsionic.ts"
 import type { McpServerState } from "../mcp/client.ts"
 import { resolveDefaultManagedSettingsDir } from "../policy/managedPolicy.ts"
@@ -153,6 +155,7 @@ export interface RunDoctorChecksOptions {
   readonly processProbeDeps?:
     | Pick<LocalPsionicProcessProbeDeps, "existsSync" | "realpathSync" | "platform" | "tmpDir">
     | undefined
+  readonly strictConfinement?: boolean | undefined
 }
 
 async function defaultExecImpl(
@@ -364,6 +367,8 @@ async function checkPsionicServingPorts(
       | Pick<LocalPsionicProcessProbeDeps, "existsSync" | "realpathSync" | "platform" | "tmpDir">
       | undefined
     readonly allowDefaultProcessProbe: boolean
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
+    readonly strictConfinement?: boolean | undefined
   }
 ): Promise<DoctorCheckResult> {
   const startedAt = Date.now()
@@ -453,7 +458,18 @@ async function checkPsionicServingPorts(
 
   if (live.length > 0) {
     const staleLive = live.filter((p) => p.staleReason !== undefined)
-    const liveSummary = live
+    const liveWithConfinement = live.map((p) => ({
+      ...p,
+      confinement: auditSidecarConfinement(p.serverInfo, {
+        port: p.spec.port,
+        providerName: p.spec.provider,
+        expectedBinaryName: p.spec.expectedBinaryName,
+        strictConfinement: options.strictConfinement,
+        env: options.env
+      })
+    }))
+    const confinementWarnings = liveWithConfinement.filter((p) => p.confinement.status === "warn")
+    const liveSummary = liveWithConfinement
       .map((p) => {
         const modelsPart = p.modelIds.length > 0 ? ` [${p.modelIds.slice(0, 2).join(", ")}]` : ""
         const resSummary = formatPsionicResidencySummary(p.serverInfo)
@@ -462,7 +478,7 @@ async function checkPsionicServingPorts(
       })
       .join(", ")
     const detailLines: Array<string> = []
-    for (const p of live) {
+    for (const p of liveWithConfinement) {
       if (p.proc !== undefined) {
         const base = `:${p.spec.port} PID ${p.proc.pid} → ${p.proc.executablePath}`
         detailLines.push(p.staleDetail ? `${base} (WARNING: ${p.staleDetail})` : base)
@@ -498,24 +514,14 @@ async function checkPsionicServingPorts(
         }
         detailLines.push(`:${p.spec.port} residency: ${kvParts.join(" · ")}`)
       }
-      if (p.serverInfo?.sandbox && typeof p.serverInfo.sandbox.confined === "boolean") {
-        const mech =
-          typeof p.serverInfo.sandbox.mechanism === "string" &&
-          p.serverInfo.sandbox.mechanism.trim().length > 0
-            ? p.serverInfo.sandbox.mechanism.trim()
-            : "none"
-        const trustSha =
-          typeof p.serverInfo.sandbox.trust_manifest_sha256 === "string" &&
-          p.serverInfo.sandbox.trust_manifest_sha256.trim().length > 0
-            ? p.serverInfo.sandbox.trust_manifest_sha256.trim()
-            : "null"
-        detailLines.push(
-          `:${p.spec.port} sandbox: confined=${String(p.serverInfo.sandbox.confined)} · mechanism=${mech} · trust_manifest_sha256=${trustSha}`
-        )
+      if (p.confinement.detailLine) {
+        detailLines.push(p.confinement.detailLine)
       }
     }
 
-    const buildPortMetadata = (p: (typeof live)[number]) => ({
+    const buildPortMetadata = (
+      p: (typeof liveWithConfinement)[number]
+    ): Record<string, unknown> => ({
       port: p.spec.port,
       provider: p.spec.provider,
       models: p.modelIds,
@@ -542,23 +548,16 @@ async function checkPsionicServingPorts(
             )
           }
         : {}),
-      ...(p.serverInfo?.sandbox && typeof p.serverInfo.sandbox.confined === "boolean"
+      ...(p.confinement.confined !== null
         ? {
             sandbox: {
-              confined: p.serverInfo.sandbox.confined,
-              mechanism:
-                typeof p.serverInfo.sandbox.mechanism === "string" &&
-                p.serverInfo.sandbox.mechanism.trim().length > 0
-                  ? p.serverInfo.sandbox.mechanism.trim()
-                  : "none",
-              trustManifestSha256:
-                typeof p.serverInfo.sandbox.trust_manifest_sha256 === "string" &&
-                p.serverInfo.sandbox.trust_manifest_sha256.trim().length > 0
-                  ? p.serverInfo.sandbox.trust_manifest_sha256.trim()
-                  : null
+              confined: p.confinement.confined,
+              mechanism: p.confinement.mechanism,
+              trustManifestSha256: p.confinement.trustManifestSha256
             }
           }
-        : {})
+        : {}),
+      confinement: p.confinement satisfies SidecarConfinementAuditResult
     })
 
     if (staleLive.length > 0) {
@@ -579,7 +578,24 @@ async function checkPsionicServingPorts(
           : `Stop stale server${pidHint} on :${firstStale.spec.port} and relaunch from ~/.openagents/bin/${firstStale.spec.expectedBinaryName}.`,
         durationMs,
         metadata: {
-          livePorts: live.map(buildPortMetadata)
+          livePorts: liveWithConfinement.map(buildPortMetadata)
+        }
+      }
+    }
+
+    if (confinementWarnings.length > 0) {
+      const firstWarn = confinementWarnings[0]!.confinement
+      return {
+        id: "psionic-ports",
+        title: "Local Psionic Loopback Servers",
+        category: "runtime",
+        status: "warn",
+        summary: `${live.length} live local server(s) (${liveSummary}) — ${firstWarn.warningReason ?? "unconfined sidecar"}`,
+        detail: detailLines.join("\n"),
+        ...(firstWarn.remediation ? { fix: firstWarn.remediation } : {}),
+        durationMs,
+        metadata: {
+          livePorts: liveWithConfinement.map(buildPortMetadata)
         }
       }
     }
@@ -593,7 +609,7 @@ async function checkPsionicServingPorts(
       ...(detailLines.length > 0 ? { detail: detailLines.join("\n") } : {}),
       durationMs,
       metadata: {
-        livePorts: live.map(buildPortMetadata)
+        livePorts: liveWithConfinement.map(buildPortMetadata)
       }
     }
   }
@@ -1065,7 +1081,9 @@ export async function runDoctorChecks(
       expectedBinaryPathsByPort,
       probeListeningProcess: options.probeListeningProcess,
       processProbeDeps: options.processProbeDeps,
-      allowDefaultProcessProbe: options.fetchImpl === undefined
+      allowDefaultProcessProbe: options.fetchImpl === undefined,
+      env,
+      strictConfinement: options.strictConfinement
     }),
     checkRipgrep(cwd, execImpl, execTimeoutMs),
     checkGit(cwd, execImpl, execTimeoutMs)

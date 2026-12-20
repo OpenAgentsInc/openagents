@@ -44,6 +44,8 @@ import {
 } from "@openagentsinc/agent/providers/systemOneDecision.ts"
 import {
   DEFAULT_DECISION_GATE_SETTINGS,
+  isAutoLocalShortlistEnabled,
+  resolveLocalShortlistDecisionEndpoint,
   type DecisionAuditReceipt,
   type DecisionAuditStore,
   type DecisionGateSettings
@@ -670,6 +672,8 @@ export const routeTurnCapabilityShortlist = (
   decisionEndpoint: DecisionEndpoint | undefined,
   input: RankTurnCapabilitiesInput & {
     readonly budgetMs?: number | undefined
+    readonly env?: NodeJS.ProcessEnv | undefined
+    readonly fetchImpl?: typeof fetch | undefined
   },
   settings: DecisionGateSettings = DEFAULT_DECISION_GATE_SETTINGS,
   store?: DecisionAuditStore
@@ -733,12 +737,32 @@ export const routeTurnCapabilityShortlist = (
       }
     }
 
-    if (
-      deterministic.suppressedByRestraint ||
-      deterministic.shortlisted.length === 0 ||
-      !settings.enabled ||
-      !decisionEndpoint
-    ) {
+    if (deterministic.suppressedByRestraint || deterministic.shortlisted.length === 0) {
+      return buildFinalDecision(deterministic.shortlisted, true, "jev-bm25-fallback")
+    }
+
+    const autoLocalAllowed = isAutoLocalShortlistEnabled(settings, input.env)
+    let effectiveEndpoint: DecisionEndpoint | undefined
+    if (decisionEndpoint) {
+      if (
+        settings.enabled ||
+        (decisionEndpoint.source === "local" && autoLocalAllowed)
+      ) {
+        effectiveEndpoint = decisionEndpoint
+      }
+    } else if (settings.enabled || autoLocalAllowed) {
+      const remainingForProbeMs = Math.max(
+        20,
+        Math.min(80, Math.floor((totalBudgetMs - (performance.now() - startedMs)) / 3))
+      )
+      effectiveEndpoint = yield* resolveLocalShortlistDecisionEndpoint(settings, {
+        env: input.env,
+        fetchImpl: input.fetchImpl,
+        probeTimeoutMs: remainingForProbeMs
+      })
+    }
+
+    if (!effectiveEndpoint) {
       return buildFinalDecision(deterministic.shortlisted, true, "jev-bm25-fallback")
     }
 
@@ -759,9 +783,9 @@ export const routeTurnCapabilityShortlist = (
     }
 
     const sidecarOut = yield* requestSystemOneDecision(
-      decisionEndpoint,
+      effectiveEndpoint,
       {
-        model: settings.model ?? decisionEndpoint.model,
+        model: settings.model ?? effectiveEndpoint.model,
         state: {
           user_request: input.userPrompt.slice(0, 1_200),
           candidates: topCandidates.map((entry, idx) => ({
@@ -775,7 +799,11 @@ export const routeTurnCapabilityShortlist = (
         },
         questions
       },
-      { timeoutMs: sidecarDeadlineMs, layout: "state_sees_no_questions" }
+      {
+        timeoutMs: sidecarDeadlineMs,
+        layout: "state_sees_no_questions",
+        fetchImpl: input.fetchImpl
+      }
     ).pipe(
       Effect.timeoutOption(Duration.millis(sidecarDeadlineMs)),
       Effect.catch(() => Effect.succeed(Option.none()))
@@ -794,8 +822,10 @@ export const routeTurnCapabilityShortlist = (
       const ans = res.answers[`cap_${i}`]
       const prob = isNoulAnswer(ans) ? ans.noul : item.lexicalScore
       const blendedScore =
-        Math.round((item.lexicalScore * 0.45 + prob * 0.55 + item.evalLiftBonus - item.tokenPenalty) * 10_000) /
-        10_000
+        Math.round(
+          (item.lexicalScore * 0.45 + prob * 0.55 + item.evalLiftBonus - item.tokenPenalty) *
+            10_000
+        ) / 10_000
       if (blendedScore >= restraintThr) {
         reranked.push({
           ...item,
@@ -808,6 +838,6 @@ export const routeTurnCapabilityShortlist = (
     return buildFinalDecision(
       reranked,
       false,
-      res.model ?? settings.model ?? decisionEndpoint.model ?? NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID
+      res.model ?? settings.model ?? effectiveEndpoint.model ?? NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID
     )
   })

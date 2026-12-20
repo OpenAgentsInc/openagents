@@ -1,7 +1,7 @@
 {
   "apps/psionic-code/src/chat/atif.ts": 2810,
   "apps/psionic-code/src/chat/commandRegistry.ts": 3590,
-  "apps/psionic-code/src/chat/localPsionic.ts": 3246,
+  "apps/psionic-code/src/chat/localPsionic.ts": 3239,
   "apps/psionic-code/src/contracts/permission.ts": 3451,
   "apps/psionic-code/src/modes/setupCli.ts": 2085,
   "apps/psionic-code/src/systemone/toolSurface.ts": 2048,
@@ -12,7 +12,6 @@
   "apps/psionic-code/src/tui/interactivePickers.ts": 2833,
   "apps/psionic-code/src/tui/modalDispatcher.ts": 2625,
   "apps/psionic-code/src/tui/transcriptController.ts": 2203,
-  "packages/agent/src/providers/qwen4XmlToolCalls.ts": 2114,
   "packages/agent/src/sidecars/modelQualification.ts": 2255,
   "packages/agent/src/tbench/tbenchRuntime.ts": 2730
 }

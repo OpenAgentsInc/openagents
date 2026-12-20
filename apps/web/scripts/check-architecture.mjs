@@ -988,7 +988,6 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "packages/shared/src/rsi-service.ts": 1582,
   "apps/web/confect/accounts.impl.ts": 1621,
   "apps/web/src/server/CreditLedgerService.ts": 1576,
-  "packages/agent/src/providers/qwen4XmlToolCalls.ts": 2114,
   "packages/agent/src/sidecars/catalog.ts": 1544,
   "packages/agent/src/sidecars/modelQualification.ts": 2255,
   "packages/agent/src/skills/watcher.ts": 1661,

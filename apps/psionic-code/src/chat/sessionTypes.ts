@@ -104,8 +104,8 @@ import {
 import type { TtsrCoordinatorOptions } from "./ttsrRules.ts"
 import type { ContextBreakdownReport } from "./contextBreakdown.ts"
 import {
-  DEFAULT_DECISION_GATE_SETTINGS,
   DecisionAuditStore,
+  resolveInitialDecisionGateSettings,
   type DecisionGateSettings
 } from "./decisionGate.ts"
 import { GoalStore, type ThreadGoal } from "./goalMode.ts"
@@ -1552,11 +1552,9 @@ export function initSessionCoreStores(deps: {
     new GoalStore({ sessionId: workspaceSessionId, homeDir, persist: persistGoal })
   const rsiStore = new RsiLoopStore({ sessionId: workspaceSessionId, homeDir, persist: persistGoal })
   const decisionStore = new DecisionAuditStore(128, sessionOptions?.policyManifest)
-  const decisionSettings: DecisionGateSettings = {
-    ...DEFAULT_DECISION_GATE_SETTINGS,
-    ...sessionOptions?.decisionSettings,
-    ...(cloudCapabilities.cloudEnabled ? {} : { allowCloudFallback: false })
-  }
+  const decisionSettings = resolveInitialDecisionGateSettings(sessionOptions?.decisionSettings, {
+    cloudEnabled: cloudCapabilities.cloudEnabled
+  })
   const containerTacticProfile =
     sessionOptions?.containerTacticProfile ??
     tbenchCapabilities.parseContainerTacticProfile(

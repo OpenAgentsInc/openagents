@@ -41,10 +41,10 @@ function repairPartialJsonObjectString(raw: string): string {
   const trimmed = raw.trim()
   return trimmed.length > 0 ? trimmed : "{}"
 }
+import { parsePsionicQwen4SseStatusLine } from "../../providers/qwen4SseStatus.ts"
 import {
   createQwen4XmlToolCallStreamNormalizer,
   extractQwen4ToolParamTypes,
-  parsePsionicQwen4SseStatusLine,
   parsePsionicQwen4XmlToolCalls
 } from "../../providers/qwen4XmlToolCalls.ts"
 import {
@@ -67,18 +67,47 @@ import {
   type InferenceProviderRegistryShape
 } from "../SessionRunner.ts"
 import {
+  clearLocalPsionicCapabilityCachesForTests,
+  extractCapabilitiesFromServerInfoBody,
   extractUsageFromOpenAiPayload,
+  getCachedLocalPsionicServerCapabilities,
+  isLocalStrictToolsRejected,
+  isStrictEligibleLocalToolDefinition,
+  isStrictOrStructuralTagHttp400,
+  isValidLocalStructuralTagSpec,
   makeLocalThinkTagSplitter,
+  markLocalStrictToolsUnsupported,
+  probeLocalPsionicServerCapabilities,
+  resolveEffectiveLocalConstrainedDecoding,
   serializeLocalChatMessages,
   serializeLocalOpenAiWireTools,
-  serializeLocalResponsesPayload
+  serializeLocalResponsesPayload,
+  setCachedLocalPsionicServerCapabilities,
+  type LocalPsionicInferenceStreamRequest,
+  type LocalPsionicServerCapabilities,
+  type LocalStructuralTagSpec,
+  type LocalStructuralTagStructure
 } from "./localPsionicWireHelpers.ts"
 
 export {
+  clearLocalPsionicCapabilityCachesForTests,
+  extractCapabilitiesFromServerInfoBody,
+  getCachedLocalPsionicServerCapabilities,
+  isLocalStrictToolsRejected,
+  isStrictEligibleLocalToolDefinition,
+  isValidLocalStructuralTagSpec,
   makeLocalThinkTagSplitter,
+  markLocalStrictToolsUnsupported,
+  probeLocalPsionicServerCapabilities,
+  resolveEffectiveLocalConstrainedDecoding,
   serializeLocalChatMessages,
   serializeLocalOpenAiWireTools,
-  serializeLocalResponsesPayload
+  serializeLocalResponsesPayload,
+  setCachedLocalPsionicServerCapabilities,
+  type LocalPsionicInferenceStreamRequest,
+  type LocalPsionicServerCapabilities,
+  type LocalStructuralTagSpec,
+  type LocalStructuralTagStructure
 }
 
 export interface LocalPsionicProviderOptions {
@@ -92,6 +121,12 @@ export interface LocalPsionicProviderOptions {
   readonly maxRetries?: number | undefined
   /** Idle SSE watchdog timeout in ms (reset on every byte and `: oa-status ` heartbeat; `120_000` by default). */
   readonly idleTimeoutMs?: number | undefined
+  /** Automatically probe & cache `GET /server_info` capabilities on first uncached request (`false` by default). */
+  readonly probeServerInfo?: boolean | undefined
+  /** Optional synchronous capability resolver overriding cached `/server_info` state. */
+  readonly resolveServerCapabilities?:
+    | ((baseUrl: string) => LocalPsionicServerCapabilities | undefined)
+    | undefined
 }
 
 function normalizeEndpointPath(baseUrl: string, protocol: "openai" | "openai-responses"): string {
@@ -167,25 +202,72 @@ export function makeLocalPsionicProviderRegistry(
         const targetUrl = normalizeEndpointPath(request.baseUrl, protocol)
         const executeFetch = request.fetchImpl ?? options.fetchImpl ?? globalThis.fetch
         const typedMessages = request.messages as ReadonlyArray<EngineChatMessage>
-
-        const wireTools = serializeLocalOpenAiWireTools(request.tools, request.strictTools)
-        const requestBody =
-          protocol === "openai-responses"
-            ? serializeLocalResponsesPayload(request, typedMessages)
-            : {
-                model: request.model,
-                stream: true,
-                stream_options: { include_usage: true },
-                messages: serializeLocalChatMessages(typedMessages, request.systemPrompt),
-                ...(wireTools && wireTools.length > 0
-                  ? { tools: wireTools, parallel_tool_calls: true }
-                  : {}),
-                ...(request.reasoningEffort ? { reasoning_effort: request.reasoningEffort } : {}),
-                ...(request.maxTokens !== undefined ? { max_tokens: request.maxTokens } : {}),
-                ...(request.temperature !== undefined ? { temperature: request.temperature } : {})
-              }
+        const typedReq = request as LocalPsionicInferenceStreamRequest
 
         const rawReqHeaders = request.headers ?? {}
+        if (
+          options.probeServerInfo === true &&
+          getCachedLocalPsionicServerCapabilities(request.baseUrl) === undefined
+        ) {
+          yield* probeLocalPsionicServerCapabilities(request.baseUrl, {
+            strictLoopback,
+            fetchImpl: executeFetch,
+            headers: rawReqHeaders
+          })
+        }
+
+        const resolvedCaps =
+          options.resolveServerCapabilities?.(request.baseUrl) ??
+          getCachedLocalPsionicServerCapabilities(request.baseUrl)
+        const initialConstrained = resolveEffectiveLocalConstrainedDecoding(
+          {
+            baseUrl: request.baseUrl,
+            protocol,
+            strictTools: request.strictTools,
+            structuralTag: typedReq.structuralTag
+          },
+          { capabilities: resolvedCaps }
+        )
+        let activeStrictTools = initialConstrained.strictTools
+        let activeStructuralTag = initialConstrained.structuralTag
+        let retriedWithoutStrict = false
+
+        const buildRequestBody = (): {
+          readonly wireTools: ReadonlyArray<Record<string, unknown>> | undefined
+          readonly body: Record<string, unknown>
+        } => {
+          const currentWireTools = serializeLocalOpenAiWireTools(request.tools, activeStrictTools)
+          if (protocol === "openai-responses") {
+            return {
+              wireTools: currentWireTools,
+              body: serializeLocalResponsesPayload(typedReq, typedMessages, {
+                strictTools: activeStrictTools,
+                structuralTag: activeStructuralTag
+              })
+            }
+          }
+          return {
+            wireTools: currentWireTools,
+            body: {
+              model: request.model,
+              stream: true,
+              stream_options: { include_usage: true },
+              messages: serializeLocalChatMessages(typedMessages, request.systemPrompt),
+              ...(currentWireTools && currentWireTools.length > 0
+                ? { tools: currentWireTools, parallel_tool_calls: true }
+                : {}),
+              ...(activeStructuralTag !== undefined
+                ? { structural_tag: activeStructuralTag }
+                : {}),
+              ...(request.reasoningEffort ? { reasoning_effort: request.reasoningEffort } : {}),
+              ...(request.maxTokens !== undefined ? { max_tokens: request.maxTokens } : {}),
+              ...(request.temperature !== undefined ? { temperature: request.temperature } : {})
+            }
+          }
+        }
+
+        let { wireTools, body: requestBody } = buildRequestBody()
+
         const hasExplicitWireHeader = Object.keys(rawReqHeaders).some(
           (k) => k.toLowerCase() === "x-psionic-wire"
         )
@@ -248,6 +330,21 @@ export function makeLocalPsionicProviderRegistry(
             try: () => candidate.text(),
             catch: () => ""
           }).pipe(Effect.orElseSucceed(() => ""))
+          if (
+            candidate.status === 400 &&
+            !retriedWithoutStrict &&
+            (activeStrictTools || activeStructuralTag !== undefined) &&
+            isStrictOrStructuralTagHttp400(errText)
+          ) {
+            retriedWithoutStrict = true
+            markLocalStrictToolsUnsupported(request.baseUrl)
+            activeStrictTools = false
+            activeStructuralTag = undefined
+            const rebuilt = buildRequestBody()
+            wireTools = rebuilt.wireTools
+            requestBody = rebuilt.body
+            continue
+          }
           const httpCause = classifyHttpRetryCause({
             status: candidate.status,
             message: errText,
@@ -338,12 +435,21 @@ export function makeLocalPsionicProviderRegistry(
             }
           }
           const usage = extractUsageFromOpenAiPayload(parsedJson)
-          const stopDetail =
+          const finishReasonVal =
+            typeof firstChoice["finish_reason"] === "string"
+              ? firstChoice["finish_reason"]
+              : undefined
+          const rawStopDetail =
             typeof firstChoice["stop_detail"] === "string"
               ? firstChoice["stop_detail"]
               : typeof parsedJson["stop_detail"] === "string"
                 ? parsedJson["stop_detail"]
                 : undefined
+          const isEosFallbackJson =
+            rawStopDetail === "grammar_eos_fallback" ||
+            finishReasonVal === "grammar_eos_fallback"
+          const stopDetail =
+            rawStopDetail ?? (isEosFallbackJson ? "grammar_eos_fallback" : undefined)
           const totalMs = Math.max(1, performance.now() - startedAtMs)
           const singleEvents: Array<ProviderRoundStreamEvent> = []
           if (rawReasoning.length > 0) {
@@ -359,10 +465,6 @@ export function makeLocalPsionicProviderRegistry(
           for (const tc of toolCalls) {
             singleEvents.push(ProviderRoundStreamEvent.cases.ToolCallReady.make({ call: tc }))
           }
-          const finishReasonVal =
-            typeof firstChoice["finish_reason"] === "string"
-              ? firstChoice["finish_reason"]
-              : undefined
           singleEvents.push(
             ProviderRoundStreamEvent.cases.Done.make({
               text: cleanedContent,
@@ -377,7 +479,7 @@ export function makeLocalPsionicProviderRegistry(
                 ...(usage?.numRetractions !== undefined
                   ? { numRetractions: usage.numRetractions }
                   : {}),
-                ...(stopDetail === "grammar_eos_fallback" ? { eosFallback: true } : {})
+                ...(isEosFallbackJson ? { eosFallback: true } : {})
               },
               ...(finishReasonVal !== undefined ? { finishReason: finishReasonVal } : {})
             })
@@ -613,6 +715,16 @@ export function makeLocalPsionicProviderRegistry(
               finishReason = typeof resp["status"] === "string" ? resp["status"] : "completed"
               if (typeof resp["stop_detail"] === "string" && resp["stop_detail"].length > 0) {
                 stopDetail = resp["stop_detail"]
+              } else if (finishReason === "grammar_eos_fallback") {
+                stopDetail = "grammar_eos_fallback"
+              }
+              const incompleteDetails = resp["incomplete_details"]
+              if (
+                typeof incompleteDetails === "object" &&
+                incompleteDetails !== null &&
+                (incompleteDetails as Record<string, unknown>)["reason"] === "grammar_eos_fallback"
+              ) {
+                stopDetail = "grammar_eos_fallback"
               }
             }
             return
@@ -704,7 +816,11 @@ export function makeLocalPsionicProviderRegistry(
               }
             }
           }
-          if (finishReason === "tool_calls" || finishReason === "stop") {
+          if (
+            finishReason === "tool_calls" ||
+            finishReason === "stop" ||
+            finishReason === "grammar_eos_fallback"
+          ) {
             flushCompletedPriorTools()
           }
         }
@@ -803,7 +919,11 @@ export function makeLocalPsionicProviderRegistry(
               break
             }
             case "harness": {
-              if (frame.action === "gdn_rollback" || frame.retracted_tokens > 0) {
+              if (
+                frame.action === "gdn_rollback" ||
+                frame.action === "loop_detected" ||
+                frame.retracted_tokens > 0
+              ) {
                 decoderRetractions += 1
               }
               decoderRetractedTokens += Math.max(0, frame.retracted_tokens)
@@ -994,9 +1114,15 @@ export function makeLocalPsionicProviderRegistry(
                 ? { ...latestUsage, numRetractions: effectiveNumRetractions }
                 : { inputTokens: 0, outputTokens: 0, numRetractions: effectiveNumRetractions }
             }
-            if (stopDetail === "grammar_eos_fallback" && !eosFallbackTriggered) {
+            if (
+              (stopDetail === "grammar_eos_fallback" || finishReason === "grammar_eos_fallback") &&
+              !eosFallbackTriggered
+            ) {
               eosFallbackTriggered = true
               sawGrammarMetrics = true
+            }
+            if (eosFallbackTriggered && stopDetail === undefined) {
+              stopDetail = "grammar_eos_fallback"
             }
 
             const totalMs = Math.max(1, performance.now() - startedAtMs)
@@ -1104,7 +1230,15 @@ export function makeLocalPsionicProviderRegistry(
     const prewarmUrl = trimmed.endsWith("/v1")
       ? `${trimmed}/prefix/prewarm`
       : `${trimmed}/v1/prefix/prewarm`
-    const wireTools = serializeLocalOpenAiWireTools(req.tools, req.strictTools)
+    const prewarmConstrained = resolveEffectiveLocalConstrainedDecoding(
+      { baseUrl: req.baseUrl, strictTools: req.strictTools },
+      {
+        capabilities:
+          options.resolveServerCapabilities?.(req.baseUrl) ??
+          getCachedLocalPsionicServerCapabilities(req.baseUrl)
+      }
+    )
+    const wireTools = serializeLocalOpenAiWireTools(req.tools, prewarmConstrained.strictTools)
 
     yield* Effect.tryPromise({
       try: () =>
@@ -1143,7 +1277,15 @@ export function makeLocalPsionicProviderRegistry(
     inFlightPrewarms.set(key, ctrl)
     const executeFetch = req.fetchImpl ?? options.fetchImpl ?? globalThis.fetch
     const targetUrl = normalizeEndpointPath(req.baseUrl, "openai")
-    const wireTools = serializeLocalOpenAiWireTools(req.tools, req.strictTools)
+    const seedConstrained = resolveEffectiveLocalConstrainedDecoding(
+      { baseUrl: req.baseUrl, strictTools: req.strictTools },
+      {
+        capabilities:
+          options.resolveServerCapabilities?.(req.baseUrl) ??
+          getCachedLocalPsionicServerCapabilities(req.baseUrl)
+      }
+    )
+    const wireTools = serializeLocalOpenAiWireTools(req.tools, seedConstrained.strictTools)
 
     yield* Effect.tryPromise({
       try: () =>

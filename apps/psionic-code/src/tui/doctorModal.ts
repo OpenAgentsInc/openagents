@@ -19,6 +19,10 @@ import {
   type CliRenderer
 } from "@opentui/core"
 import {
+  SIDECAR_CONFINEMENT_CONTRACT,
+  type SidecarConfinementAuditResult
+} from "../chat/sidecarConfinement.ts"
+import {
   formatDoctorReport,
   runDoctorChecks,
   type DoctorCheckResult,
@@ -127,14 +131,40 @@ export function getDoctorStatusColor(
   }
 }
 
+export function extractDoctorSidecarConfinementBadge(
+  check: DoctorCheckResult
+): string | undefined {
+  if (check.id !== "psionic-ports" || !check.metadata) return undefined
+  const livePorts = check.metadata["livePorts"]
+  if (!Array.isArray(livePorts) || livePorts.length === 0) return undefined
+  const badges: Array<string> = []
+  for (const item of livePorts) {
+    if (typeof item !== "object" || item === null) continue
+    const rec = item as Record<string, unknown>
+    const conf = rec["confinement"] as Partial<SidecarConfinementAuditResult> | undefined
+    if (conf && conf.badge && conf.badge !== "unreported") {
+      badges.push(`${SIDECAR_CONFINEMENT_CONTRACT} ${conf.badge}`)
+    }
+  }
+  return badges.length > 0 ? badges.join(", ") : undefined
+}
+
 export function createDoctorModalState(
   options: CreateDoctorModalOptions
 ): DoctorModalState {
   const filter = options.initialFilter ?? "all"
   const visibleChecks = filterDoctorChecks(options.initialReport.checks, filter)
-  const expandedIds = options.expandFailedByDefault
-    ? options.initialReport.checks.filter((c) => c.status === "fail").map((c) => c.id)
-    : []
+  const autoExpandedIds = new Set<string>(
+    options.expandFailedByDefault
+      ? options.initialReport.checks.filter((c) => c.status === "fail").map((c) => c.id)
+      : []
+  )
+  for (const check of options.initialReport.checks) {
+    if (check.id === "psionic-ports" && check.status === "warn" && check.fix) {
+      autoExpandedIds.add(check.id)
+    }
+  }
+  const expandedIds = [...autoExpandedIds]
 
   return {
     report: options.initialReport,
@@ -544,12 +574,14 @@ export function renderDoctorModal(
       const pointer = isSelected ? `${PSIONIC_GLYPHS.pointer} ` : "  "
       const hasMore = Boolean(check.detail || check.fix)
       const caret = hasMore ? (isExpanded ? "▾ " : "▸ ") : "  "
+      const confinementBadge = extractDoctorSidecarConfinementBadge(check)
+      const badgeSuffix = confinementBadge ? ` [${confinementBadge}]` : ""
 
       container.add(
         new TextRenderable(renderer, {
           content: isSelected
-            ? t`${fg(theme.text.accent)(pointer)}${bold(fg(statusColor)(glyph))} ${fg(theme.text.muted)(caret)}${bold(fg(theme.text.primary)(check.title))} ${fg(theme.text.subtle)(`[${check.category} · ${check.durationMs}ms]`)} ${fg(theme.text.secondary)(`— ${check.summary}`)}`
-            : t`${fg(theme.text.muted)(pointer)}${fg(statusColor)(glyph)} ${fg(theme.text.subtle)(caret)}${fg(theme.text.primary)(check.title)} ${fg(theme.text.subtle)(`[${check.category}]`)} ${fg(theme.text.muted)(`— ${check.summary}`)}`,
+            ? t`${fg(theme.text.accent)(pointer)}${bold(fg(statusColor)(glyph))} ${fg(theme.text.muted)(caret)}${bold(fg(theme.text.primary)(check.title))} ${fg(theme.text.subtle)(`[${check.category} · ${check.durationMs}ms]${badgeSuffix}`)} ${fg(theme.text.secondary)(`— ${check.summary}`)}`
+            : t`${fg(theme.text.muted)(pointer)}${fg(statusColor)(glyph)} ${fg(theme.text.subtle)(caret)}${fg(theme.text.primary)(check.title)} ${fg(theme.text.subtle)(`[${check.category}]${badgeSuffix}`)} ${fg(theme.text.muted)(`— ${check.summary}`)}`,
           width: "100%",
           height: 1,
           truncate: true

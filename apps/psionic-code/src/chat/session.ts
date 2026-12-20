@@ -194,11 +194,7 @@ import {
   type ContextNotesEntry
 } from "./contextNotes.ts"
 import { formatContextBreakdownText, type ContextBreakdownReport } from "./contextBreakdown.ts"
-import type {
-  DecisionAuditReceipt,
-  DecisionAuditStore,
-  DecisionGateSettings
-} from "./decisionGate.ts"
+import { applyDecisionGateSettingsPatch, type DecisionAuditReceipt, type DecisionAuditStore, type DecisionGateSettings } from "./decisionGate.ts"
 import type { GoalStore } from "./goalMode.ts"
 import { NestedInstructionTracker, type DiscoveredInstructionFile } from "./instructions.ts"
 import type { PsionicMemoryStore } from "./memoryStore.ts"
@@ -2125,7 +2121,7 @@ export class ChatSession {
     return this.containerTacticProfile
   }
   setDecisionSettings(patch: Partial<DecisionGateSettings>): DecisionGateSettings {
-    this.decisionSettings = { ...this.decisionSettings, ...patch }
+    this.decisionSettings = applyDecisionGateSettingsPatch(this.decisionSettings, patch)
     if (patch.explicitBaseUrl !== undefined) this.lastDecisionEndpoint = undefined
     return this.decisionSettings
   }

@@ -834,9 +834,12 @@ export const buildTurnCapabilityShortlistBriefing = (
           readonly parameters?: object | undefined
         }>
       | undefined
+    readonly extraCandidates?: ReadonlyArray<import("./router.ts").CapabilityCatalogCandidate> | undefined
     readonly evalReceipts?: ReadonlyArray<NipEvalReceiptV2> | undefined
     readonly budgetMs?: number | undefined
     readonly maxTokens?: number | undefined
+    readonly env?: NodeJS.ProcessEnv | undefined
+    readonly fetchImpl?: typeof fetch | undefined
   },
   settings: DecisionGateSettings = DEFAULT_DECISION_GATE_SETTINGS,
   store?: DecisionAuditStore
@@ -848,9 +851,12 @@ export const buildTurnCapabilityShortlistBriefing = (
       admittedPlugins: input.admittedPlugins,
       skills: input.skills?.map((s) => ({ name: s.name, description: s.description })),
       mcpTools: input.mcpTools,
+      extraCandidates: input.extraCandidates,
       evalReceipts: input.evalReceipts,
       budgetMs: input.budgetMs,
-      maxTokens: input.maxTokens ?? CAPABILITY_SHORTLIST_MAX_TOKENS
+      maxTokens: input.maxTokens ?? CAPABILITY_SHORTLIST_MAX_TOKENS,
+      env: input.env,
+      fetchImpl: input.fetchImpl
     },
     settings,
     store

@@ -46,7 +46,7 @@ import {
   isCertificateFailure
 } from "../../providers/modelRetry.ts"
 import { repairPartialJsonObject } from "../../providers/partialJson.ts"
-import { parsePsionicQwen4SseStatusLine } from "../../providers/qwen4XmlToolCalls.ts"
+import { parsePsionicQwen4SseStatusLine } from "../../providers/qwen4SseStatus.ts"
 import {
   InferenceProviderRegistry,
   InferenceProviderRegistryNode,
@@ -1025,7 +1025,11 @@ export function makeCloudProvidersRegistry(
               break
             }
             case "harness": {
-              if (frame.action === "gdn_rollback" || frame.retracted_tokens > 0) {
+              if (
+                frame.action === "gdn_rollback" ||
+                frame.action === "loop_detected" ||
+                frame.retracted_tokens > 0
+              ) {
                 decoderRetractions += 1
               }
               decoderRetractedTokens += Math.max(0, frame.retracted_tokens)
@@ -1184,9 +1188,15 @@ export function makeCloudProvidersRegistry(
                 ? { ...latestUsage, numRetractions: effectiveNumRetractions }
                 : { inputTokens: 0, outputTokens: 0, numRetractions: effectiveNumRetractions }
             }
-            if (stopDetail === "grammar_eos_fallback" && !eosFallbackTriggered) {
+            if (
+              (stopDetail === "grammar_eos_fallback" || finishReason === "grammar_eos_fallback") &&
+              !eosFallbackTriggered
+            ) {
               eosFallbackTriggered = true
               sawGrammarMetrics = true
+            }
+            if (eosFallbackTriggered && stopDetail === undefined) {
+              stopDetail = "grammar_eos_fallback"
             }
 
             const totalMs = Math.max(1, performance.now() - startedAtMs)
