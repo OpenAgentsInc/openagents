@@ -2,6 +2,20 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.4.1] - 2026-12-20
+
+### Added, Fixed & General Availability (`latest`)
+- **Promotes Psionic Code `v0.4.1` to npm `latest` Across All 5 Platforms (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`):**
+  - Rolls up all `0.4.1-rc.1` / `0.4.1-rc.2` improvements (unlimited default round & continuation ceilings, live Turn-1 warmup & prompt-reading UX, PBD Round-2 engine verification receipts & symlink taint hardening, Breez Spark Bitcoin/Lightning `/wallet` & under-rail balance badge) together with the Issue `#14936` TUI paste & subagent stability fixes.
+- **Composer Bracketed Paste Focus Recovery & Focus Self-Healing (`composerController.ts`, `chatApp.ts`, `#14936`):**
+  - Added a renderer-level fallback bracketed-paste handler (`onFallbackRendererPaste`) so pasting text/images/paths into the TUI composer always succeeds even if the textarea lost focus (e.g. after scrolling, clicking transcript rows, or terminal resize), while strictly preserving modal paste isolation when any modal or picker is open.
+  - Restored composer focus automatically on transcript scroll/click (when no selection is being dragged) and on terminal focus-in events.
+- **Subagent Stall Detection, Watchdog Deadlines & Cancellation Controls (`subagent.ts`, `sessionDriver.ts`, `clientSession.ts`, `layout.ts`, `subagentView.ts`, `sessionView.ts`, `#14936`):**
+  - Added per-round streaming idle watchdog (`5m`) and total wall-clock deadline (`15m`) with `AbortSignal` propagation into provider streaming, tracked `lastActivityAtMs` on running subagents, surfaced `stalled · idle Xm` badges in the Agents rail after `120s` of inactivity with clickable stop controls, and always displayed the `Ctrl+X stop` hint in the active subagent view banner.
+  - Added `Shift+Up/Down/Left/Right` agent view cycling alongside `Alt+arrows` so macOS Option/Terminal.app users can navigate subagent views reliably.
+- **TUI Footer Hints & Markdown LaTeX Rendering (`chromeHelpers.ts`, `renderers/latex/markdown.ts`, `#14936`):**
+  - Removed non-existent `Shift+Tab` / `Ctrl+B` footer shortcut hints and rendered LaTeX `\neq` / `\ne` as Unicode `≠` in markdown output.
+
 ## [0.4.1-rc.2] - 2026-12-20
 
 ### Fixed & Changed (`rc`)

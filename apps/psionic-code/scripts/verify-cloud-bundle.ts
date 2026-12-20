@@ -167,7 +167,8 @@ export function verifyCloudBundle(opts?: { readonly outDir?: string | undefined 
       }
 
       // Hard <0.5 Gate: while PKG_JSON.version < 0.5.0, ZERO bytes and ZERO CLI/slash
-      // surfaces of v0.5+ Trace Seller / Data Broker / Spark wallet may ship in v0.3 or v0.4!
+      // surfaces of v0.5+ Trace Seller / Data Broker may ship in v0.3 or v0.4!
+      // (Note: standalone Breez Spark wallet `@openagentsinc/wallet` shipped in v0.4.1.)
       if (!isPsionicVersionAtLeast05(PKG_JSON.version)) {
         const forbiddenV05Strings = [
           "trace_seller_sell",
@@ -175,7 +176,6 @@ export function verifyCloudBundle(opts?: { readonly outDir?: string | undefined 
           "TraceSaleAgreementV1",
           "sell-traces",
           "/api/v1/data-broker",
-          "breez_sdk_spark",
           "psionic-trace-seller-0.4.0",
           "psionic-trace-seller-0.5.0"
         ]
