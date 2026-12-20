@@ -312,29 +312,32 @@ export const makeTurnStepExecutor = Effect.fn("PsionicEngine.TurnStepExecutor.ma
                       ? "interrupted"
                       : undefined)
               if (input.onTurnExit) {
-                yield* input.onTurnExit({
-                  exit,
-                  interrupted: wasInterrupted,
-                  signalAborted: Boolean(combinedSignal.aborted),
-                  ...(wasInterrupted && rawReason !== undefined
-                    ? {
-                        interruptReason: rawReason,
-                        interruptSource: classifyEngineInterruptSource(rawReason)
-                      }
-                    : {})
-                })
+                yield* input
+                  .onTurnExit({
+                    exit,
+                    interrupted: wasInterrupted,
+                    signalAborted: Boolean(combinedSignal.aborted),
+                    ...(wasInterrupted && rawReason !== undefined
+                      ? {
+                          interruptReason: rawReason,
+                          interruptSource: classifyEngineInterruptSource(rawReason)
+                        }
+                      : {})
+                  })
+                  .pipe(Effect.catchCause(() => Effect.void))
               }
               if (wasInterrupted) {
-                yield* bus.publish({
-                  sessionId: input.sessionId,
-                  kind: "turn.aborted",
-                  payload: {
-                    reason: acquired.slot.getInterruptionReason() ?? "interrupted"
-                  }
-                })
+                yield* bus
+                  .publish({
+                    sessionId: input.sessionId,
+                    kind: "turn.aborted",
+                    payload: {
+                      reason: acquired.slot.getInterruptionReason() ?? "interrupted"
+                    }
+                  })
+                  .pipe(Effect.catchCause(() => Effect.void))
               }
-              yield* acquired.release
-            })
+            }).pipe(Effect.ensuring(acquired.release))
           )
         )
 

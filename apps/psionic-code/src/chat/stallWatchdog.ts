@@ -514,6 +514,16 @@ export class StallWatchdog {
     }
   }
 
+  hasReachedDecoderThreshold(): boolean {
+    if (!this.enabled) return false
+    return (
+      this.decoderRetractions >= this.level1DecoderRetractions ||
+      this.decoderEosFallbacks >= this.level1DecoderEosFallbacks ||
+      this.decoderRetractions >= this.level3DecoderRetractions ||
+      this.decoderEosFallbacks >= this.level3DecoderEosFallbacks
+    )
+  }
+
   recordCompaction(): void {
     if (!this.enabled) return
     this.midTurnCompactions += 1

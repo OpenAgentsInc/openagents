@@ -185,7 +185,19 @@ export interface AuthorizeToolTargetDeps {
   readonly addSessionAllowRule: (toolName: string, pattern?: string) => void
 }
 
+const MAX_ACTIVE_SESSION_HOOKS_BRIDGES = 64
 const ACTIVE_SESSION_HOOKS_BRIDGES = new Map<string, SessionHooksBridge>()
+
+function registerActiveHooksBridge(sessionId: string, bridge: SessionHooksBridge): void {
+  if (!sessionId) return
+  ACTIVE_SESSION_HOOKS_BRIDGES.delete(sessionId)
+  ACTIVE_SESSION_HOOKS_BRIDGES.set(sessionId, bridge)
+  while (ACTIVE_SESSION_HOOKS_BRIDGES.size > MAX_ACTIVE_SESSION_HOOKS_BRIDGES) {
+    const oldest = ACTIVE_SESSION_HOOKS_BRIDGES.keys().next().value
+    if (oldest === undefined) break
+    ACTIVE_SESSION_HOOKS_BRIDGES.delete(oldest)
+  }
+}
 
 export function getActiveSessionHooksBridge(
   sessionId: string | undefined
@@ -211,6 +223,7 @@ export class SessionHooksBridge {
   private readonly forkBackgroundEffect: <A, E>(label: string, effect: Effect.Effect<A, E>) => void
   private readonly flushBackgroundEffects: () => Promise<void>
   private sessionStartHookFired = false
+  private registeredSessionId: string | undefined
 
   constructor(deps: SessionHooksBridgeDeps) {
     this.hookRunner = deps.hookRunner
@@ -224,10 +237,36 @@ export class SessionHooksBridge {
     this.getStats = deps.getStats
     this.forkBackgroundEffect = deps.forkBackgroundEffect
     this.flushBackgroundEffects = deps.flushBackgroundEffects
-    const initialSessionId = deps.getSessionId()
-    if (initialSessionId) {
-      ACTIVE_SESSION_HOOKS_BRIDGES.set(initialSessionId, this)
+    this.syncSessionIdRegistration()
+  }
+
+  syncSessionIdRegistration(): void {
+    const currentId = this.getSessionId()
+    if (
+      this.registeredSessionId &&
+      this.registeredSessionId !== currentId &&
+      ACTIVE_SESSION_HOOKS_BRIDGES.get(this.registeredSessionId) === this
+    ) {
+      ACTIVE_SESSION_HOOKS_BRIDGES.delete(this.registeredSessionId)
     }
+    this.registeredSessionId = currentId
+    if (currentId) {
+      registerActiveHooksBridge(currentId, this)
+    }
+  }
+
+  unregisterBridge(): void {
+    if (
+      this.registeredSessionId &&
+      ACTIVE_SESSION_HOOKS_BRIDGES.get(this.registeredSessionId) === this
+    ) {
+      ACTIVE_SESSION_HOOKS_BRIDGES.delete(this.registeredSessionId)
+    }
+    const currentId = this.getSessionId()
+    if (currentId && ACTIVE_SESSION_HOOKS_BRIDGES.get(currentId) === this) {
+      ACTIVE_SESSION_HOOKS_BRIDGES.delete(currentId)
+    }
+    this.registeredSessionId = undefined
   }
 
   buildBaseFields(turnId?: TurnId) {
@@ -347,10 +386,7 @@ export class SessionHooksBridge {
   }
 
   scheduleSessionDispose(): void {
-    const sid = this.getSessionId()
-    if (sid && ACTIVE_SESSION_HOOKS_BRIDGES.get(sid) === this) {
-      ACTIVE_SESSION_HOOKS_BRIDGES.delete(sid)
-    }
+    this.unregisterBridge()
     const stats = this.getStats()
     this.scheduleBackground({
       ...this.buildBaseFields(),

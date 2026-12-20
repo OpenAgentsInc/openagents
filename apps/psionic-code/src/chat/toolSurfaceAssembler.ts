@@ -40,7 +40,6 @@ import {
   SKILL_LIST_TOOL_NAME,
   createSkillTool,
   expandHomePrefix,
-  expandSkillPrompt,
   isSkillTool,
   matchesSkillPaths,
   readSkillBody,
@@ -150,6 +149,11 @@ import {
 import { createRsiTools, type RsiLoopStore } from "./rsiMode.ts"
 import type { SubagentSessionFactoryInput, SubagentWorkspaceTool } from "./subagent.ts"
 import { toLegacyToolApprovalHandler, type ChatSessionOptions } from "./sessionTypes.ts"
+import {
+  expandSkillContentWithHooksEffect,
+  expandSkillPromptWithHooksEffect
+} from "./turnSkillsPipeline.ts"
+import type { SessionHooksBridge } from "./sessionHooksBridge.ts"
 import type { HookDefinition } from "../hooks/index.ts"
 
 export interface ResolvedPermissionTarget {
@@ -494,12 +498,17 @@ function runSessionReadOnlyVerifySubagent(
     const verifyTools = createVerifySubagentTools({
       confineWorkspace: true,
       allowedRoots: () => deps.getAdditionalDirs(),
-      sandbox: buildWatchdogOptionsForToolContext({
-        homeDir: deps.homeDir,
-        additionalDirs: deps.getAdditionalDirs(),
-        maxOutputBytes: undefined,
-        watchdog: verifyWatchdog
-      }),
+      sandbox: {
+        ...buildWatchdogOptionsForToolContext({
+          homeDir: deps.homeDir,
+          additionalDirs: deps.getAdditionalDirs(),
+          maxOutputBytes: undefined,
+          watchdog: verifyWatchdog,
+          forceSandboxEnabled: true
+        }),
+        enabled: true,
+        sandboxNetworkPolicy: "isolated"
+      },
       onReadToolExecuted: () => {
         verifierReadCount += 1
       },
@@ -797,6 +806,9 @@ export function createStaticExtraBuiltins(
 export function buildSessionSkillTool(deps: {
   readonly allowAutoSkillTool: boolean
   readonly getSkills: () => ReadonlyArray<DiscoveredSkillEntry>
+  readonly trustedWorkspace?: boolean | (() => boolean) | undefined
+  readonly hooks?: SessionHooksBridge | undefined
+  readonly getPermissionRules?: (() => ReadonlyArray<PermissionRule>) | undefined
   readonly onSkillInvoked: (
     skill: DiscoveredSkillEntry,
     body: string,
@@ -810,9 +822,30 @@ export function buildSessionSkillTool(deps: {
   }>
 }): SkillWorkspaceTool | undefined {
   if (!deps.allowAutoSkillTool || deps.getSkills().length === 0) return undefined
+  const resolveTrusted = (): boolean =>
+    typeof deps.trustedWorkspace === "function"
+      ? deps.trustedWorkspace()
+      : deps.trustedWorkspace === true
   return createSkillTool(deps.getSkills, {
+    trustedWorkspace: deps.trustedWorkspace,
     onSkillInvoked: deps.onSkillInvoked,
-    executeForkedSkill: deps.executeForkedSkill
+    executeForkedSkill: deps.executeForkedSkill,
+    expandSkillPromptWithHooks: (skill, args, ctx) =>
+      expandSkillPromptWithHooksEffect(skill, args, {
+        sessionId: ctx.sessionId,
+        cwd: ctx.cwd,
+        trustedWorkspace: resolveTrusted(),
+        rules: deps.getPermissionRules?.(),
+        hooks: deps.hooks
+      }),
+    expandSkillContentWithHooks: (skill, args, ctx) =>
+      expandSkillContentWithHooksEffect(skill, args, {
+        sessionId: ctx.sessionId,
+        cwd: ctx.cwd,
+        trustedWorkspace: resolveTrusted(),
+        rules: deps.getPermissionRules?.(),
+        hooks: deps.hooks
+      })
   })
 }
 
@@ -1103,12 +1136,26 @@ export function buildWatchdogOptionsForToolContext(deps: {
   readonly additionalDirs: ReadonlyArray<string>
   readonly maxOutputBytes: number | undefined
   readonly watchdog: ShellOutputWatchdog
+  readonly untrustedWorkspace?: boolean | undefined
+  readonly forceSandboxEnabled?: boolean | undefined
 }): WorkspaceToolSandboxOptions {
   const sessionsRoot = deps.homeDir
     ? path.join(deps.homeDir, ".openagents", "sessions")
     : undefined
+  const envSandboxNet =
+    process.env["PSIONIC_SANDBOX_NET"]?.trim() ||
+    process.env["OA_SANDBOX_NETWORK"]?.trim()
+  const enableSandbox =
+    deps.forceSandboxEnabled === true ||
+    deps.untrustedWorkspace === true ||
+    envSandboxNet === "isolated" ||
+    process.env["OA_ENABLE_HOST_SANDBOX"] === "1"
   return {
-    enabled: false,
+    enabled: enableSandbox,
+    ...(deps.untrustedWorkspace === true ? { untrustedWorkspace: true } : {}),
+    ...(deps.untrustedWorkspace === true || envSandboxNet === "isolated"
+      ? { sandboxNetworkPolicy: "isolated" as const }
+      : {}),
     ...(deps.maxOutputBytes !== undefined ? { maxOutputBytes: deps.maxOutputBytes } : {}),
     ...(sessionsRoot !== undefined ? { sessionsRoot } : {}),
     ...(deps.homeDir !== undefined ? { homeDir: deps.homeDir } : {}),
@@ -1132,6 +1179,8 @@ export interface BuildWorkspaceToolContextDeps {
   readonly fileStateCache: FileStateCache
   readonly scrubEnv: boolean
   readonly envAllowlist: ReadonlyArray<string> | undefined
+  readonly untrustedWorkspace?: boolean | undefined
+  readonly forceSandboxEnabled?: boolean | undefined
   readonly taskRuntime: TaskRuntime
   readonly onBashCwdChange: (nextCwd: string, previousCwd: string) => void
 }
@@ -1157,7 +1206,9 @@ export function buildWorkspaceToolContext(
       homeDir: deps.homeDir,
       additionalDirs: deps.getAdditionalDirs(),
       maxOutputBytes: deps.maxOutputBytes,
-      watchdog
+      watchdog,
+      untrustedWorkspace: deps.untrustedWorkspace,
+      forceSandboxEnabled: deps.forceSandboxEnabled
     }),
     fileStateCache: deps.fileStateCache,
     scrubEnv: deps.scrubEnv,
@@ -1225,6 +1276,8 @@ export function buildManagedChildSessionOptions(
   parent: {
     readonly contentReplacementState: import("./toolOutputSpill.ts").ContentReplacementState
     readonly fileStateCache: FileStateCache
+    readonly turnSnapshots: import("./turnSnapshots.ts").TurnSnapshotStore
+    readonly goalStore: GoalStore
     readonly spillBaseTmpDir: string | undefined
     readonly lspBridge: SessionLspBridge
     readonly permissionRules: ReadonlyArray<PermissionRule>
@@ -1242,6 +1295,9 @@ export function buildManagedChildSessionOptions(
     readonly engineAmbientContext?: import("effect/Context").Context<never> | undefined
   }
 ): ChatSessionOptions {
+  const shareWorkspaceSnapshots = input.worktreeRoot === undefined
+  const forceSubagentSandbox =
+    input.subagentType === "verify" || input.subagentType === "plan"
   return {
     depth: input.depth,
     maxToolRounds: input.maxToolRounds,
@@ -1250,6 +1306,13 @@ export function buildManagedChildSessionOptions(
     contentReplacementState: parent.contentReplacementState.clone(),
     fileStateCache:
       input.subagentType === "fork" ? parent.fileStateCache.clone() : new FileStateCache(),
+    ...(shareWorkspaceSnapshots
+      ? {
+          turnSnapshots: parent.turnSnapshots,
+          goalStore: parent.goalStore
+        }
+      : {}),
+    ...(forceSubagentSandbox ? { agentRole: input.subagentType } : {}),
     spillBaseTmpDir: parent.spillBaseTmpDir,
     lspBridge: parent.lspBridge,
     permissionMode: input.permissionMode,
@@ -1365,6 +1428,9 @@ export function runForkedSkillForSession(deps: {
   readonly scrubEnv: boolean
   readonly envAllowlist: ReadonlyArray<string> | undefined
   readonly trustedWorkspace?: boolean | undefined
+  readonly preExpandedPrompt?: string | undefined
+  readonly hooks?: SessionHooksBridge | undefined
+  readonly rules?: ReadonlyArray<PermissionRule> | undefined
   readonly invocationSource?: "slash" | "mention" | undefined
   readonly recordInvokedSkill: (
     skill: DiscoveredSkillEntry,
@@ -1383,59 +1449,67 @@ export function runForkedSkillForSession(deps: {
   readonly preview: string
   readonly mutated?: boolean | undefined
 }> {
-  const hit = deps.skills.find(
-    (s) => s.name.toLowerCase() === deps.skillName.trim().toLowerCase()
-  )
-  if (!hit) {
-    return Effect.succeed({
-      ok: false,
-      preview: "skill not found",
-      content: `Skill '${deps.skillName}' not found.`
+  return Effect.gen(function* () {
+    const hit = deps.skills.find(
+      (s) => s.name.toLowerCase() === deps.skillName.trim().toLowerCase()
+    )
+    if (!hit) {
+      return {
+        ok: false,
+        preview: "skill not found",
+        content: `Skill '${deps.skillName}' not found.`
+      }
+    }
+    const body = readSkillBody(hit)
+    const expanded =
+      deps.preExpandedPrompt ??
+      (yield* expandSkillPromptWithHooksEffect(hit, deps.args, {
+        sessionId: deps.sessionId,
+        cwd: deps.cwd,
+        trustedWorkspace: deps.trustedWorkspace === true,
+        rules: deps.rules,
+        hooks: deps.hooks
+      }))
+    if (!body || !expanded) {
+      return {
+        ok: false,
+        preview: "read failed",
+        content: `Failed to read skill '${hit.name}' at ${hit.skillPath}.`
+      }
+    }
+    deps.recordInvokedSkill(hit, body, deps.invocationSource ?? "slash")
+    const context: WorkspaceToolContext = {
+      cwd: deps.cwd,
+      sessionId: deps.sessionId,
+      agentId: deps.agentId,
+      model: deps.endpoint.model,
+      provider: deps.endpoint.provider,
+      mode: deps.mode,
+      endpointBaseUrl: deps.endpoint.baseUrl,
+      allowedRoots: () => deps.additionalDirs,
+      signal: deps.options.signal,
+      sandbox: buildWatchdogOptionsForToolContext({
+        homeDir: deps.homeDir,
+        additionalDirs: deps.additionalDirs,
+        maxOutputBytes: deps.maxOutputBytes,
+        watchdog: deps.watchdog,
+        untrustedWorkspace: deps.trustedWorkspace === false
+      }),
+      fileStateCache: deps.fileStateCache,
+      scrubEnv: deps.scrubEnv,
+      envAllowlist: deps.envAllowlist
+    }
+    return yield* executeForkedSkillInputForSession(deps.subagentTool, {
+      skill: hit,
+      args: deps.args,
+      expandedPrompt: expanded,
+      body,
+      context,
+      signal: deps.options.signal,
+      fetchImpl: deps.options.fetchImpl,
+      onApprovalRequest: toLegacyToolApprovalHandler(deps.options.onApprovalRequest),
+      onProgress: deps.options.onProgress
     })
-  }
-  const body = readSkillBody(hit)
-  const expanded = expandSkillPrompt(hit, deps.args, {
-    trustedWorkspace: deps.trustedWorkspace,
-    cwd: deps.cwd
-  })
-  if (!body || !expanded) {
-    return Effect.succeed({
-      ok: false,
-      preview: "read failed",
-      content: `Failed to read skill '${hit.name}' at ${hit.skillPath}.`
-    })
-  }
-  deps.recordInvokedSkill(hit, body, deps.invocationSource ?? "slash")
-  const context: WorkspaceToolContext = {
-    cwd: deps.cwd,
-    sessionId: deps.sessionId,
-    agentId: deps.agentId,
-    model: deps.endpoint.model,
-    provider: deps.endpoint.provider,
-    mode: deps.mode,
-    endpointBaseUrl: deps.endpoint.baseUrl,
-    allowedRoots: () => deps.additionalDirs,
-    signal: deps.options.signal,
-    sandbox: buildWatchdogOptionsForToolContext({
-      homeDir: deps.homeDir,
-      additionalDirs: deps.additionalDirs,
-      maxOutputBytes: deps.maxOutputBytes,
-      watchdog: deps.watchdog
-    }),
-    fileStateCache: deps.fileStateCache,
-    scrubEnv: deps.scrubEnv,
-    envAllowlist: deps.envAllowlist
-  }
-  return executeForkedSkillInputForSession(deps.subagentTool, {
-    skill: hit,
-    args: deps.args,
-    expandedPrompt: expanded,
-    body,
-    context,
-    signal: deps.options.signal,
-    fetchImpl: deps.options.fetchImpl,
-    onApprovalRequest: toLegacyToolApprovalHandler(deps.options.onApprovalRequest),
-    onProgress: deps.options.onProgress
   })
 }
 

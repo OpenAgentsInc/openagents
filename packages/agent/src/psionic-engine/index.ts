@@ -333,8 +333,10 @@ import {
   ToolPipelineNode,
   detectHighPrivilegeEscalationSink,
   evaluateProvenanceTaintGate,
+  extractPatchOperations,
   verifyFilePreconditionAndSnapshot,
   type EvaluateProvenanceTaintGateInput,
+  type ExtractedPatchOperation,
   type NormalizedUnifiedToolOutcome,
   type NormalizeUnifiedToolOutcomeInput,
   type PreparedToolCallRepair,
@@ -571,6 +573,7 @@ export {
   engineMessagesToCompactable,
   enginePermissionModeRank,
   evaluateProvenanceTaintGate,
+  extractPatchOperations,
   fenceQuotedText,
   fenceUntrustedBlock,
   fenceUntrustedText,
@@ -668,6 +671,7 @@ export {
   type EngineTurnExecutionResult,
   type EvaluateEngineToolInput,
   type EvaluateProvenanceTaintGateInput,
+  type ExtractedPatchOperation,
   type FencedUntrustedBlock,
   type FenceUntrustedOptions,
   type FileDiffStat,
@@ -1027,5 +1031,5 @@ export function compilePsionicEngineLayer(
   if (options.replacements && options.replacements.length > 0) {
     replacements.push(...options.replacements)
   }
-  return LayerNode.compile(PsionicEngineGraph, { replacements })
+  return Layer.fresh(LayerNode.compile(PsionicEngineGraph, { replacements }))
 }

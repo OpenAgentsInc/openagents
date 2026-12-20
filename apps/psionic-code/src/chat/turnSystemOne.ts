@@ -1014,7 +1014,13 @@ export function finalizeAbortedTurnCleanup(
         transcriptRecordedToolCallIds: input.transcriptRecordedToolCallIds
       })
     }
+    if (host.depth === 0) {
+      host.turnSnapshots.finishTurn(input.turnNumber)
+    }
   } else {
+    if (host.depth === 0) {
+      host.turnSnapshots.discardIfEmptyAndUncommitted(input.turnNumber)
+    }
     const partial =
       abortedCommit.preservedPartialAssistant && abortedCommit.committedMessages.length > 0
         ? [...host.getHistory(), ...abortedCommit.committedMessages]
@@ -1145,8 +1151,17 @@ export function initializeTurnContext(
 
   const initialUserMsg: ChatMessage =
     options.images && options.images.length > 0
-      ? { role: "user", content: initialUserPromptForModel, images: [...options.images] }
-      : { role: "user", content: initialUserPromptForModel }
+      ? {
+          role: "user",
+          content: initialUserPromptForModel,
+          provenance: "UserAuthored",
+          images: [...options.images]
+        }
+      : {
+          role: "user",
+          content: initialUserPromptForModel,
+          provenance: "UserAuthored"
+        }
   let historyForTurn: ReadonlyArray<ChatMessage> = host.getHistory()
   if (host.microCompactEnabled && historyForTurn.length > 0) {
     const mcDecision = decideMicroCompactMode({

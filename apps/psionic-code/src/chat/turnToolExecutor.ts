@@ -3,7 +3,13 @@
  * capture, and aborted-turn transcript persistence.
  */
 import fs from "node:fs"
-import type { ToolPipelineShape } from "@openagentsinc/agent/psionic-engine/index.ts"
+import path from "node:path"
+import {
+  classifyToolOutputProvenance,
+  isVerifyReadOnlyBashCheckCommand,
+  type ProvenanceTaggedMessageLike,
+  type ToolPipelineShape
+} from "@openagentsinc/agent/psionic-engine/index.ts"
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 import { extractShellDeletionTargets } from "@openagentsinc/agent/tools/workspace/gitRecovery.ts"
@@ -93,6 +99,7 @@ import {
   type PersistedToolDiffMetadata
 } from "./transcript.ts"
 import type { PendingPreEditSnapshot, TurnSnapshotStore } from "./turnSnapshots.ts"
+import type { GoalStore } from "./goalMode.ts"
 import { checkWorktreeToolConfinement } from "./worktreeIsolation.ts"
 
 export const REPEATED_TOOL_BLOCK_THRESHOLD = 2
@@ -117,6 +124,7 @@ export interface ExecutedToolCallRecord {
   readonly grepZeroMatchQuery?: string | undefined
   readonly images?: ReadonlyArray<WorkspaceToolImageAttachment> | undefined
   readonly diff?: PersistedToolDiffMetadata | undefined
+  readonly taintedUntrustedExternal?: boolean | undefined
 }
 
 export interface RepeatedToolCallEntry {
@@ -254,6 +262,7 @@ export interface ExecuteSingleToolCallDeps {
   readonly getAdditionalDirs: () => ReadonlyArray<string>
   readonly fileStateCache: FileStateCache
   readonly turnSnapshots: TurnSnapshotStore
+  readonly goalStore?: GoalStore | undefined
   readonly lspBridge: SessionLspBridge
   readonly nestedInstructionTracker: NestedInstructionTracker
   readonly turnAttachmentTracker: TurnAttachmentTracker
@@ -660,15 +669,21 @@ export function executeSingleToolCall(
               arguments: executedEffectiveInput
             })
 
+    const effectiveSnapshotTurn =
+      deps.depth === 0
+        ? deps.turnNumber
+        : deps.turnSnapshots.getLatestTurnNumber() || deps.turnNumber
     let pendingTurnSnapshot: PendingPreEditSnapshot | undefined
+    let pendingTurnSnapshots: ReadonlyArray<PendingPreEditSnapshot> | undefined
     const pendingBashSnapshots: Array<PendingPreEditSnapshot> = []
     let preEditTextContent: string | undefined
     let preEditExisted = false
     let resolvedMutatedTargetPath: string | undefined
+    let resolvedMutatedTargetPaths: ReadonlyArray<string> | undefined
     let filePreconditionBlockedOutput: WorkspaceToolOutput | undefined
+    let batchTaintedUntrustedExternal = false
     if (
       deps.containerBinding === null &&
-      deps.depth === 0 &&
       permTarget.effectiveName === "bash"
     ) {
       const bashCmd =
@@ -678,7 +693,7 @@ export function executeSingleToolCall(
       if (bashCmd) {
         const deletionAnalysis = extractShellDeletionTargets(bashCmd, callToolContext.cwd)
         for (const targetFile of deletionAnalysis.snapshotTargets) {
-          const snap = deps.turnSnapshots.preparePreEditSnapshot(deps.turnNumber, targetFile)
+          const snap = deps.turnSnapshots.preparePreEditSnapshot(effectiveSnapshotTurn, targetFile)
           if (snap) pendingBashSnapshots.push(snap)
         }
       }
@@ -694,9 +709,9 @@ export function executeSingleToolCall(
         toolName: permTarget.effectiveName,
         rawArgs: executedEffectiveRawArgs,
         cwd: callToolContext.cwd,
-        turnNumber: deps.turnNumber,
+        turnNumber: effectiveSnapshotTurn,
         fileStateCache: deps.fileStateCache,
-        turnSnapshots: deps.depth === 0 ? deps.turnSnapshots : undefined,
+        turnSnapshots: deps.turnSnapshots,
         additionalDirs: deps.getAdditionalDirs(),
         confineWorkspace: process.env["OA_AGENT_CONFINE_CWD"] === "1",
         enableHashlines: callToolContext.enableHashlines
@@ -710,8 +725,10 @@ export function executeSingleToolCall(
         }
       } else {
         resolvedMutatedTargetPath = precond.resolvedPath
+        resolvedMutatedTargetPaths = precond.resolvedPaths
         preEditExisted = precond.existedBefore === true
         pendingTurnSnapshot = precond.pendingNewFileSnapshot
+        pendingTurnSnapshots = precond.pendingNewFileSnapshots
         preEditTextContent = precond.preEditText
       }
     }
@@ -915,68 +932,135 @@ export function executeSingleToolCall(
                   }
                 )
               : isExecuteBatchTool(permTarget.effectiveTool)
-                ? yield* permTarget.effectiveTool.executeWithGate(
-                    executedEffectiveRawArgs,
-                    executionToolContext,
-                    ({ tool: innerTool, rawArgs: innerRawArgs, context: innerCtx }) =>
-                      Effect.gen(function* () {
-                        const innerSummary = innerTool.summarizeArgs(innerRawArgs)
-                        const innerAuth = yield* authorizeToolTarget(
-                          {
-                            effectiveTool: innerTool,
-                            effectiveName: innerTool.name,
-                            effectiveSummary: innerSummary,
-                            effectiveRawArgs: innerRawArgs
-                          },
-                          innerCtx,
-                          deps.getAuthorizeDeps()
-                        )
-                        if (!innerAuth.allowed) {
-                          return {
-                            ok: false,
-                            preview: innerAuth.preview,
-                            content: innerAuth.content
+                ? yield* (() => {
+                    const batchTool = permTarget.effectiveTool
+                    const baseAuthDeps = deps.getAuthorizeDeps()
+                    const liveBatchProvenance: Array<ProvenanceTaggedMessageLike> = [
+                      ...(baseAuthDeps.provenanceMessages ?? [])
+                    ]
+                    return batchTool.executeWithGate(
+                      executedEffectiveRawArgs,
+                      executionToolContext,
+                      ({ tool: innerTool, rawArgs: innerRawArgs, context: innerCtx }) =>
+                        Effect.gen(function* () {
+                          const innerSummary = innerTool.summarizeArgs(innerRawArgs)
+                          const innerAuthDeps: AuthorizeToolTargetDeps = {
+                            ...deps.getAuthorizeDeps(),
+                            provenanceMessages: liveBatchProvenance
                           }
-                        }
-                        if (deps.containerBinding === null) {
-                          const innerPrecond =
-                            deps.toolPipeline.verifyFilePreconditionAndSnapshot({
-                              toolName: innerTool.name,
-                              rawArgs: innerAuth.effectiveRawArgs,
-                              cwd: innerCtx.cwd,
-                              turnNumber: deps.turnNumber,
-                              fileStateCache: innerCtx.fileStateCache ?? deps.fileStateCache,
-                              turnSnapshots: deps.depth === 0 ? deps.turnSnapshots : undefined,
-                              additionalDirs: deps.getAdditionalDirs(),
-                              confineWorkspace: process.env["OA_AGENT_CONFINE_CWD"] === "1",
-                              enableHashlines: innerCtx.enableHashlines
-                            })
-                          if (!innerPrecond.allowed) {
+                          const innerAuth = yield* authorizeToolTarget(
+                            {
+                              effectiveTool: innerTool,
+                              effectiveName: innerTool.name,
+                              effectiveSummary: innerSummary,
+                              effectiveRawArgs: innerRawArgs
+                            },
+                            innerCtx,
+                            innerAuthDeps
+                          )
+                          if (!innerAuth.allowed) {
                             return {
                               ok: false,
-                              preview: innerPrecond.preview,
-                              content: innerPrecond.message
+                              preview: innerAuth.preview,
+                              content: innerAuth.content
                             }
+                          }
+                          const markInnerProvenanceAndGoal = (
+                            innerOut: WorkspaceToolOutput,
+                            resolvedPaths?: ReadonlyArray<string>
+                          ): void => {
+                            if (
+                              classifyToolOutputProvenance(
+                                innerTool.name,
+                                innerAuth.effectiveRawArgs
+                              ) === "UntrustedExternal"
+                            ) {
+                              batchTaintedUntrustedExternal = true
+                              liveBatchProvenance.push({
+                                role: "tool",
+                                toolCallId: "batch_inner_untrusted",
+                                toolName: innerTool.name,
+                                content: innerOut.content,
+                                provenance: "UntrustedExternal"
+                              })
+                            }
+                            if (deps.goalStore && innerOut.ok) {
+                              if (innerOut.mutated && resolvedPaths && resolvedPaths.length > 0) {
+                                for (const mp of resolvedPaths) {
+                                  const rel = path.relative(innerCtx.cwd, mp)
+                                  deps.goalStore.recordFileMutation(
+                                    rel.startsWith("..") ? mp : rel
+                                  )
+                                }
+                              } else if (innerTool.name === "bash") {
+                                const cmd = extractBashCommandFromRawArgs(
+                                  innerAuth.effectiveRawArgs
+                                )
+                                if (cmd && isVerifyReadOnlyBashCheckCommand(cmd)) {
+                                  deps.goalStore.recordCheckReceipt({
+                                    command: cmd,
+                                    cwd: innerCtx.cwd,
+                                    output: {
+                                      ok: true,
+                                      exitCode: 0,
+                                      stdout: innerOut.content,
+                                      stderr: ""
+                                    }
+                                  })
+                                }
+                              }
+                            }
+                          }
+                          if (deps.containerBinding === null) {
+                            const innerPrecond =
+                              deps.toolPipeline.verifyFilePreconditionAndSnapshot({
+                                toolName: innerTool.name,
+                                rawArgs: innerAuth.effectiveRawArgs,
+                                cwd: innerCtx.cwd,
+                                turnNumber: effectiveSnapshotTurn,
+                                fileStateCache: innerCtx.fileStateCache ?? deps.fileStateCache,
+                                turnSnapshots: deps.turnSnapshots,
+                                additionalDirs: deps.getAdditionalDirs(),
+                                confineWorkspace: process.env["OA_AGENT_CONFINE_CWD"] === "1",
+                                enableHashlines: innerCtx.enableHashlines
+                              })
+                            if (!innerPrecond.allowed) {
+                              return {
+                                ok: false,
+                                preview: innerPrecond.preview,
+                                content: innerPrecond.message
+                              }
+                            }
+                            const innerOut = yield* innerTool.executeRaw(
+                              innerAuth.effectiveRawArgs,
+                              innerCtx
+                            )
+                            const innerPendingSnaps =
+                              innerPrecond.pendingNewFileSnapshots ??
+                              (innerPrecond.pendingNewFileSnapshot
+                                ? [innerPrecond.pendingNewFileSnapshot]
+                                : [])
+                            if (innerPendingSnaps.length > 0 && innerOut.ok && innerOut.mutated) {
+                              for (const s of innerPendingSnaps) {
+                                deps.turnSnapshots.commitPreEditSnapshot(effectiveSnapshotTurn, s)
+                              }
+                            }
+                            markInnerProvenanceAndGoal(
+                              innerOut,
+                              innerPrecond.resolvedPaths ??
+                                (innerPrecond.resolvedPath ? [innerPrecond.resolvedPath] : undefined)
+                            )
+                            return innerOut
                           }
                           const innerOut = yield* innerTool.executeRaw(
                             innerAuth.effectiveRawArgs,
                             innerCtx
                           )
-                          if (
-                            innerPrecond.pendingNewFileSnapshot &&
-                            innerOut.ok &&
-                            innerOut.mutated
-                          ) {
-                            deps.turnSnapshots.commitPreEditSnapshot(
-                              deps.turnNumber,
-                              innerPrecond.pendingNewFileSnapshot
-                            )
-                          }
+                          markInnerProvenanceAndGoal(innerOut)
                           return innerOut
-                        }
-                        return yield* innerTool.executeRaw(innerAuth.effectiveRawArgs, innerCtx)
-                      })
-                  )
+                        })
+                    )
+                  })()
                 : permTarget.effectiveTool !== resolvedTool
                   ? yield* permTarget.effectiveTool.executeRaw(
                       executedEffectiveRawArgs,
@@ -1021,12 +1105,44 @@ export function executeSingleToolCall(
       })
     }
 
-    if (pendingTurnSnapshot && output.ok && output.mutated) {
-      deps.turnSnapshots.commitPreEditSnapshot(deps.turnNumber, pendingTurnSnapshot)
+    const allPendingTurnSnapshots =
+      pendingTurnSnapshots ?? (pendingTurnSnapshot ? [pendingTurnSnapshot] : [])
+    if (allPendingTurnSnapshots.length > 0 && output.ok && output.mutated) {
+      for (const snap of allPendingTurnSnapshots) {
+        deps.turnSnapshots.commitPreEditSnapshot(effectiveSnapshotTurn, snap)
+      }
     }
     if (pendingBashSnapshots.length > 0) {
       for (const snap of pendingBashSnapshots) {
-        deps.turnSnapshots.commitPreEditSnapshot(deps.turnNumber, snap)
+        deps.turnSnapshots.commitPreEditSnapshot(effectiveSnapshotTurn, snap)
+      }
+    }
+    if (deps.goalStore && output.ok) {
+      const mutatedTargets =
+        resolvedMutatedTargetPaths ??
+        (resolvedMutatedTargetPath ? [resolvedMutatedTargetPath] : [])
+      if (output.mutated && mutatedTargets.length > 0) {
+        for (const mp of mutatedTargets) {
+          const rel = path.relative(callToolContext.cwd, mp)
+          deps.goalStore.recordFileMutation(rel.startsWith("..") ? mp : rel)
+        }
+      } else if (permTarget.effectiveName === "bash") {
+        const bashCmdForGoal =
+          typeof executedEffectiveInput["command"] === "string"
+            ? executedEffectiveInput["command"]
+            : extractBashCommandFromRawArgs(executedEffectiveRawArgs)
+        if (bashCmdForGoal && isVerifyReadOnlyBashCheckCommand(bashCmdForGoal)) {
+          deps.goalStore.recordCheckReceipt({
+            command: bashCmdForGoal,
+            cwd: callToolContext.cwd,
+            output: {
+              ok: true,
+              exitCode: 0,
+              stdout: output.content,
+              stderr: ""
+            }
+          })
+        }
       }
     }
 
@@ -1343,7 +1459,8 @@ export function executeSingleToolCall(
         ...(effectiveRawOutput !== undefined ? { rawOutput: effectiveRawOutput } : {}),
         ...(grepZeroMatchQuery !== undefined ? { grepZeroMatchQuery } : {}),
         ...(output.images && output.images.length > 0 ? { images: output.images } : {}),
-        ...(persistedDiff !== undefined ? { diff: persistedDiff } : {})
+        ...(persistedDiff !== undefined ? { diff: persistedDiff } : {}),
+        ...(batchTaintedUntrustedExternal ? { taintedUntrustedExternal: true } : {})
       }
     }
   })
@@ -1641,6 +1758,7 @@ export function processToolBatchResults(
         content: resultContent,
         toolCallId: r.call.id,
         toolName: r.call.name,
+        ...(r.taintedUntrustedExternal ? { provenance: "UntrustedExternal" } : {}),
         ...(toolMsgImages ? { images: toolMsgImages } : {})
       }
       input.turnMessages.push(toolMsg)

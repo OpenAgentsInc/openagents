@@ -1498,10 +1498,9 @@ describe("Psionic Code subagent delegation", () => {
       )
 
       const verifyNames = selectSubagentTools(base, "verify", dyn).map((t) => t.name)
-      expect(verifyNames).toContain("bash")
-      expect(verifyNames).toContain("read")
-      expect(verifyNames).toContain("mcp__demo__read_item")
-      expect(verifyNames).toContain("mcp__demo__mutate_item")
+      expect([...verifyNames].sort()).toEqual(["bash", "glob", "grep", "list", "read"])
+      expect(verifyNames).not.toContain("mcp__demo__read_item")
+      expect(verifyNames).not.toContain("mcp__demo__mutate_item")
       expect(verifyNames).not.toContain("write")
       expect(verifyNames).not.toContain("edit")
 

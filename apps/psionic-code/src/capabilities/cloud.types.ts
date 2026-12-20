@@ -118,6 +118,11 @@ export interface CloudCapabilities {
     fetchImpl: typeof fetch
   ) => Promise<string | undefined>
   readonly isOpenCodeInferenceUrl: (normalizedBaseUrl: string) => boolean
+  readonly isApprovedOpenAgentsPsionicCloudUrl: (rawUrl: string) => boolean
+  readonly applyCloudPsionicWireHeaders: (
+    headers: Headers,
+    endpoint: Pick<ChatEndpoint, "provider" | "protocol" | "baseUrl">
+  ) => void
   readonly buildOpenAgentsCloudEndpoint: (
     cloudAuth: OpenAgentsStoredAuth,
     modelId: string,

@@ -105,6 +105,20 @@ export interface SkillToolOptions {
   readonly executeForkedSkill?:
     | ((input: SkillForkInvocationInput) => Effect.Effect<WorkspaceToolOutput>)
     | undefined
+  readonly expandSkillPromptWithHooks?:
+    | ((
+        skill: DiscoveredSkillEntry,
+        args: string,
+        ctx: WorkspaceToolContext
+      ) => Effect.Effect<string | undefined>)
+    | undefined
+  readonly expandSkillContentWithHooks?:
+    | ((
+        skill: DiscoveredSkillEntry,
+        args: string,
+        ctx: WorkspaceToolContext
+      ) => Effect.Effect<string | undefined>)
+    | undefined
   readonly budgetChars?: number | undefined
   readonly maxPageBytes?: number | undefined
   readonly trustedWorkspace?: boolean | (() => boolean) | undefined
@@ -593,21 +607,27 @@ export function createSkillTool(
           })
         }
         options.onSkillInvoked?.(hit, clipped, "tool")
-        const expandedPrompt =
-          expandSkillPrompt(hit, userArgs, {
-            trustedWorkspace: resolveTrustedWorkspace(),
-            cwd: context.cwd
-          }) ?? `<skill name="${escapeXmlAttr(hit.name)}" path="${escapeXmlAttr(hit.skillPath)}">\n${clipped}\n</skill>`
-        return options.executeForkedSkill({
-          skill: hit,
-          args: userArgs,
-          expandedPrompt,
-          body: clipped,
-          context,
-          signal: hooks.signal,
-          fetchImpl: hooks.fetchImpl,
-          onApprovalRequest: hooks.onApprovalRequest,
-          onProgress: hooks.onProgress
+        return Effect.gen(function* () {
+          const gatedExpanded = options.expandSkillPromptWithHooks
+            ? yield* options.expandSkillPromptWithHooks(hit, userArgs, context)
+            : expandSkillPrompt(hit, userArgs, {
+                trustedWorkspace: false,
+                cwd: context.cwd
+              })
+          const expandedPrompt =
+            gatedExpanded ??
+            `<skill name="${escapeXmlAttr(hit.name)}" path="${escapeXmlAttr(hit.skillPath)}">\n${clipped}\n</skill>`
+          return yield* options.executeForkedSkill!({
+            skill: hit,
+            args: userArgs,
+            expandedPrompt,
+            body: clipped,
+            context,
+            signal: hooks.signal,
+            fetchImpl: hooks.fetchImpl,
+            onApprovalRequest: hooks.onApprovalRequest,
+            onProgress: hooks.onProgress
+          })
         })
       }
 
@@ -645,6 +665,25 @@ export function createSkillTool(
         )
       }
       trailingBlocks.push("</skill>")
+
+      if (
+        md.byteOffset === 0 &&
+        !md.hasMore &&
+        resolveTrustedWorkspace() &&
+        md.content.includes("!`") &&
+        options.expandSkillContentWithHooks
+      ) {
+        return Effect.gen(function* () {
+          const expandedPage =
+            (yield* options.expandSkillContentWithHooks!(hit, userArgs, context)) ?? md.content
+          const sep = expandedPage.endsWith("\n") ? "" : "\n"
+          return {
+            ok: true,
+            preview: `${expandedPage.split("\n").length} lines`,
+            content: `${openTag}\n${expandedPage}${sep}${trailingBlocks.join("\n")}`
+          }
+        })
+      }
 
       const separator = md.content.endsWith("\n") ? "" : "\n"
       return Effect.succeed({

@@ -635,7 +635,9 @@ export class HooksModalController {
       editor: {
         mode: "edit",
         editingIndex: globalIndex,
-        event: hook.event,
+        event: (HOOK_EVENT_NAMES as ReadonlyArray<string>).includes(hook.event)
+          ? (hook.event as HookEventName)
+          : "PreToolUse",
         name: hook.name ?? "",
         type: hook.type,
         matcher: hook.matcher ?? "",

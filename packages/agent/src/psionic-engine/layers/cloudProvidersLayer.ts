@@ -759,18 +759,26 @@ export function makeCloudProvidersRegistry(
                     ? item["arguments"]
                     : "{}"
                 const repaired = isCustom ? rawArgs : repairPartialJsonObjectString(rawArgs)
-                const idx =
+                let idx =
                   typeof payload["output_index"] === "number"
                     ? payload["output_index"]
                     : toolAccumulators.size
+                for (const [existingIdx, existingAcc] of toolAccumulators.entries()) {
+                  if (existingAcc.id === callId) {
+                    idx = existingIdx
+                    break
+                  }
+                }
                 const existingAtIdx = toolAccumulators.get(idx)
+                if (existingAtIdx?.authenticated) {
+                  return
+                }
                 toolAccumulators.set(idx, {
                   id: callId,
                   name,
-                  arguments: existingAtIdx?.authenticated ? existingAtIdx.arguments : repaired,
+                  arguments: repaired,
                   callType: isCustom ? "custom" : "function",
-                  emittedReady: true,
-                  ...(existingAtIdx?.authenticated ? { authenticated: true } : {})
+                  emittedReady: true
                 })
                 if (!readyToolIds.has(callId) && !emittedToolIndices.has(idx)) {
                   readyToolIds.add(callId)
@@ -1141,9 +1149,11 @@ export function makeCloudProvidersRegistry(
             }
 
             const finalCalls: Array<EngineToolCall> = []
+            const seenFinalCallIds = new Set<string>()
             for (const idx of [...toolAccumulators.keys()].sort((a, b) => a - b)) {
               const acc = toolAccumulators.get(idx)!
-              if (!acc.name) continue
+              if (!acc.name || seenFinalCallIds.has(acc.id)) continue
+              seenFinalCallIds.add(acc.id)
               const repairedArgs =
                 acc.callType === "custom"
                   ? acc.arguments

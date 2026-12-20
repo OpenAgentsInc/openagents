@@ -235,7 +235,19 @@ const UNTRUSTED_EXTERNAL_TOOL_NAMES = new Set([
   "web_search",
   "search_web",
   "webhook",
-  "untrusted_webhook"
+  "untrusted_webhook",
+  "read_mcp_resource",
+  "list_mcp_resources",
+  "mcp_gateway",
+  "github_get_issue",
+  "github_list_issues",
+  "github_get_pull_request",
+  "github_list_pull_requests",
+  "github_view_file",
+  "github_view_folder",
+  "github_get_repo",
+  "github_list_repos",
+  "github_search_code"
 ])
 
 const LOCAL_DYNAMIC_NAMESPACES = new Set(["openagents", "lsp"])
@@ -271,6 +283,7 @@ export function classifyToolOutputProvenance(
   const lower = trimmed.toLowerCase()
   if (
     UNTRUSTED_EXTERNAL_TOOL_NAMES.has(lower) ||
+    lower.startsWith("github_") ||
     lower.startsWith("webhook_") ||
     lower.endsWith("_webhook")
   ) {
@@ -345,7 +358,7 @@ export function classifyMessageProvenance(
       return "LocalToolObserved"
     }
     if (
-      /^\s*(?:<system-reminder>|\[Stream Interruption Recovery\]|\[Progress Check\])/i.test(
+      /^\s*(?:<system-reminder>|<ttsr-|<stop-hook|<hook-context|<async-hook-results|\[Stream Interruption Recovery\]|\[Progress Check\]|\[Tool-call recovery\]|\[Execution Integrity\]|\[Stall Watchdog|\[Goal |\[Recovery\]|\[Continuation\]|Continue from where you left off\b|Your previous response ended mid-sentence\b)/i.test(
         msg.content
       )
     ) {

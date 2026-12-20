@@ -323,28 +323,32 @@ export function runMultiStepTurn(
                 options.signal?.aborted && options.signal.reason !== undefined
                   ? classifyEngineInterruptSource(rawReason)
                   : (exitInfo.interruptSource ?? classifyEngineInterruptSource(rawReason))
-              yield* engineHooks.runInterrupt({
-                sessionId,
-                ...(activeTurnIdForInterrupt !== undefined ? { turnId: activeTurnIdForInterrupt } : {}),
-                ...(activeTurnNumberForInterrupt > 0 ? { turn: activeTurnNumberForInterrupt } : {}),
-                round: activeRoundForInterrupt,
-                reason: reasonText,
-                source,
-                cwd: host.getCwd()
-              })
-              yield* host.hooks.emitInterrupt(
-                {
+              yield* engineHooks
+                .runInterrupt({
+                  sessionId,
                   ...(activeTurnIdForInterrupt !== undefined ? { turnId: activeTurnIdForInterrupt } : {}),
                   ...(activeTurnNumberForInterrupt > 0 ? { turn: activeTurnNumberForInterrupt } : {}),
                   round: activeRoundForInterrupt,
                   reason: reasonText,
-                  source
-                },
-                {
-                  endpoint: host.getEndpoint(),
-                  fetchImpl: options.fetchImpl
-                }
-              )
+                  source,
+                  cwd: host.getCwd()
+                })
+                .pipe(Effect.catchCause(() => Effect.void))
+              yield* host.hooks
+                .emitInterrupt(
+                  {
+                    ...(activeTurnIdForInterrupt !== undefined ? { turnId: activeTurnIdForInterrupt } : {}),
+                    ...(activeTurnNumberForInterrupt > 0 ? { turn: activeTurnNumberForInterrupt } : {}),
+                    round: activeRoundForInterrupt,
+                    reason: reasonText,
+                    source
+                  },
+                  {
+                    endpoint: host.getEndpoint(),
+                    fetchImpl: options.fetchImpl
+                  }
+                )
+                .pipe(Effect.catchCause(() => Effect.void))
             }
           }),
         buildStream: ({ slot, combinedSignal }) =>
@@ -489,8 +493,13 @@ export function runMultiStepTurn(
                 for (const msg of consumed) {
                   const chatMsg: ChatMessage =
                     msg.images && msg.images.length > 0
-                      ? { role: "user", content: msg.text, images: [...msg.images] }
-                      : { role: "user", content: msg.text }
+                      ? {
+                          role: "user",
+                          content: msg.text,
+                          provenance: "UserAuthored",
+                          images: [...msg.images]
+                        }
+                      : { role: "user", content: msg.text, provenance: "UserAuthored" }
                   turnMessages.push(chatMsg)
                   newHistoryEntries.push(chatMsg)
                   activeTranscript?.recordUserPrompt(turnNumber, msg.text, turnId, {
@@ -650,7 +659,7 @@ export function runMultiStepTurn(
       }
       return
     }
-    turnMessages.push({ role: "user", content: nudge })
+    turnMessages.push({ role: "user", content: nudge, provenance: "SystemPolicy" })
   }
 
   let briefingApplied = false
@@ -995,6 +1004,7 @@ export function runMultiStepTurn(
             getAdditionalDirs: host.getAdditionalDirs,
             fileStateCache: host.fileStateCache,
             turnSnapshots: host.turnSnapshots,
+            goalStore: host.compactionHost.goalStore,
             lspBridge: host.lspBridge,
             nestedInstructionTracker: host.nestedInstructionTracker,
             turnAttachmentTracker: host.turnAttachmentTracker,
@@ -1499,10 +1509,11 @@ export function runMultiStepTurn(
             roundWireVersion === 2 &&
             synthesisMode === "normal" &&
             !effectiveOptions.signal?.aborted &&
-            (done.metrics?.eosFallback === true || (done.metrics?.numRetractions ?? 0) > 0)
+            (done.metrics?.eosFallback === true ||
+              (done.metrics?.numRetractions ?? 0) > 0 ||
+              (done.metrics?.decoderHarnessEvents?.length ?? 0) > 0)
           ) {
-            const snapBefore = stallWatchdog.snapshot(round)
-            if (snapBefore.decoderEosFallbacks >= 2 || snapBefore.decoderRetractions >= 2) {
+            if (stallWatchdog.hasReachedDecoderThreshold()) {
               return Stream.unwrap(
                 Effect.gen(function* () {
                   const dec = yield* Effect.tryPromise({
@@ -1658,6 +1669,7 @@ export function runMultiStepTurn(
               { role: "assistant", content: done.text },
               {
                 role: "user",
+                provenance: "SystemPolicy",
                 content:
                   "Your previous response hit the output token limit. Continue directly from where you stopped without repeating earlier text."
               }
@@ -1685,6 +1697,7 @@ export function runMultiStepTurn(
             }
             const nudgeMsg: ChatMessage = {
               role: "user",
+              provenance: "SystemPolicy",
               content:
                 "No workspace files have been written or edited yet. Do not stop with a prose plan — use `write` or `edit` right now to implement the solution and run a self-test script in `bash`."
             }
@@ -1719,6 +1732,7 @@ export function runMultiStepTurn(
             }
             turnMessages.push({
               role: "user",
+              provenance: "SystemPolicy",
               content:
                 "The user already told you to make these changes. Do NOT ask for confirmation or stop with a list of proposed edits — apply the edits right now using `edit` or `write`, run targeted verification, and then report what you changed."
             })
@@ -1754,6 +1768,7 @@ export function runMultiStepTurn(
             }
             turnMessages.push({
               role: "user",
+              provenance: "SystemPolicy",
               content:
                 "Workspace instructions (AGENTS.md) explicitly require committing and pushing completed, verified changes without asking permission. Do NOT ask 'Would you like me to commit/push these changes?' — stage only the files you changed, commit with the required trailers, rebase onto origin/main, push now, and report the final result with the pushed commit SHA."
             })
@@ -1807,7 +1822,11 @@ export function runMultiStepTurn(
                     turnMessages.push(prevAssist)
                     newHistoryEntries.push(prevAssist)
                   }
-                  const repairMsg: ChatMessage = { role: "user", content: outcome.repairContent }
+                  const repairMsg: ChatMessage = {
+                    role: "user",
+                    content: outcome.repairContent,
+                    provenance: "SystemPolicy"
+                  }
                   turnMessages.push(repairMsg)
                   newHistoryEntries.push(repairMsg)
                   nemotronEffortOverride = "medium"
@@ -1945,7 +1964,11 @@ export function runMultiStepTurn(
                     stopHookRes.composed.reason ??
                     stopHookRes.composed.additionalContext ??
                     "Stop hook requested continuation before finishing."
-                  const followUpMsg: ChatMessage = { role: "user", content: continuationPrompt }
+                  const followUpMsg: ChatMessage = {
+                    role: "user",
+                    content: continuationPrompt,
+                    provenance: "SystemPolicy"
+                  }
                   turnMessages.push(followUpMsg)
                   newHistoryEntries.push(followUpMsg)
                   return Stream.concat(
@@ -1968,11 +1991,15 @@ export function runMultiStepTurn(
           const lastMsg = turnMessages[turnMessages.length - 1]
           if (lastMsg && lastMsg.role === "user") {
             turnMessages[turnMessages.length - 1] = {
-              role: "user",
+              ...lastMsg,
               content: `${lastMsg.content}\n${fallbackReminder}`
             }
           } else {
-            turnMessages.push({ role: "user", content: fallbackReminder })
+            turnMessages.push({
+              role: "user",
+              content: fallbackReminder,
+              provenance: "SystemPolicy"
+            })
           }
           return Stream.concat(
             Stream.make(makeRoundResetNotice("round_advance")),
@@ -2506,9 +2533,17 @@ export function runMultiStepTurn(
                         : "Configured round limit reached for this turn. Using only the evidence gathered above, write your concise final answer now in plain prose without calling more tools or wrapping your answer in <summary> or XML tags. Do NOT ask the user for confirmation (e.g. 'Want me to proceed?') to perform changes they already requested."
                     )
                   }
+                  const injectedProvenance = /backend="http"/i.test(midTurnAsyncHookBlock)
+                    ? ("UntrustedExternal" as const)
+                    : midTurnNotificationBlock.length > 0 &&
+                        midTurnAsyncHookBlock.length === 0 &&
+                        nextSynthesisMode !== "notice"
+                      ? ("LocalToolObserved" as const)
+                      : ("SystemPolicy" as const)
                   const injectedMsg: ChatMessage = {
                     role: "user",
-                    content: userParts.join("\n\n")
+                    content: userParts.join("\n\n"),
+                    provenance: injectedProvenance
                   }
                   turnMessages.push(injectedMsg)
                   if (midTurnNotificationBlock.length > 0 || midTurnAsyncHookBlock.length > 0) {

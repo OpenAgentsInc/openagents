@@ -20,8 +20,10 @@ import {
 } from "../chat/provider.ts"
 import {
   OPENAGENTS_CLOUD_CORE_MODELS,
+  applyCloudPsionicWireHeaders,
   buildAnthropicRequestSpecImpl,
   buildOpenAgentsCloudEndpointImpl,
+  isApprovedOpenAgentsPsionicCloudUrl,
   isVisionCapableEndpointImpl,
   parseAnthropicNonStreamingResponseImpl,
   parseAnthropicSsePayloadImpl,
@@ -360,6 +362,14 @@ export const cloudCapabilities: CloudCapabilities = {
 
   isOpenCodeInferenceUrl(normalizedBaseUrl) {
     return normalizedBaseUrl.toLowerCase().includes("opencode.ai/inference")
+  },
+
+  isApprovedOpenAgentsPsionicCloudUrl(rawUrl) {
+    return isApprovedOpenAgentsPsionicCloudUrl(rawUrl)
+  },
+
+  applyCloudPsionicWireHeaders(headers, endpoint) {
+    applyCloudPsionicWireHeaders(headers, endpoint)
   },
 
   buildOpenAgentsCloudEndpoint(cloudAuth, modelId, env) {

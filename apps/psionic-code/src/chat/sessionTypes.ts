@@ -896,6 +896,8 @@ export interface ChatSessionOptions {
   readonly watchdogPollIntervalMs?: number | undefined
   readonly watchdog?: ShellOutputWatchdog | undefined
   readonly fileStateCache?: FileStateCache | undefined
+  readonly turnSnapshots?: TurnSnapshotStore | undefined
+  readonly goalStore?: GoalStore | undefined
   readonly snapshotDir?: string | undefined
   readonly speculativeCompaction?: PsionicSpeculativeCompactionOptions | undefined
   readonly midTurnCompaction?: MidTurnCompactionOptions | undefined
@@ -1435,11 +1437,13 @@ export function initSessionCoreStores(deps: {
   const contentReplacementState =
     sessionOptions?.contentReplacementState ?? new ContentReplacementState()
   const fileStateCache = sessionOptions?.fileStateCache ?? new FileStateCache()
-  const turnSnapshots = new TurnSnapshotStore({
-    sessionId: spillSessionId,
-    homeDir,
-    snapshotDir: sessionOptions?.snapshotDir
-  })
+  const turnSnapshots =
+    sessionOptions?.turnSnapshots ??
+    new TurnSnapshotStore({
+      sessionId: spillSessionId,
+      homeDir,
+      snapshotDir: sessionOptions?.snapshotDir
+    })
   const taskRuntime =
     sessionOptions?.taskRuntime ??
     new TaskRuntime({
@@ -1475,7 +1479,9 @@ export function initSessionCoreStores(deps: {
     sessionOptions?.speculativeCompaction
   )
   const persistGoal = depth === 0 && sessionOptions?.persistGoal !== false && transcript !== undefined
-  const goalStore = new GoalStore({ sessionId: workspaceSessionId, homeDir, persist: persistGoal })
+  const goalStore =
+    sessionOptions?.goalStore ??
+    new GoalStore({ sessionId: workspaceSessionId, homeDir, persist: persistGoal })
   const rsiStore = new RsiLoopStore({ sessionId: workspaceSessionId, homeDir, persist: persistGoal })
   const decisionStore = new DecisionAuditStore(128, sessionOptions?.policyManifest)
   const decisionSettings: DecisionGateSettings = {

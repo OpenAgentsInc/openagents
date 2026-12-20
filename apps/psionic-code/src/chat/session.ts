@@ -550,6 +550,7 @@ export class ChatSession {
   private readonly engineBus: SessionEventBusShape
   private readonly runEngineEffectPromise: <A, E>(eff: Effect.Effect<A, E>) => Promise<A>
   private engineScopeClosed = false
+  private readonly agentRole: string | undefined
 
   constructor(
     endpoint: ChatEndpoint,
@@ -630,6 +631,7 @@ export class ChatSession {
     this.workspaceSessionId = stores.workspaceSessionId
     this.spillSessionId = stores.spillSessionId
     this.agentId = stores.agentId
+    this.agentRole = sessionOptions?.agentRole?.trim() || undefined
     this.spillBaseTmpDir = sessionOptions?.spillBaseTmpDir
     this.contentReplacementState = stores.contentReplacementState
     this.fileStateCache = stores.fileStateCache
@@ -1076,6 +1078,8 @@ export class ChatSession {
         buildManagedChildSessionOptions(input, {
           contentReplacementState: this.contentReplacementState,
           fileStateCache: this.fileStateCache,
+          turnSnapshots: this.turnSnapshots,
+          goalStore: this.goalStore,
           spillBaseTmpDir: this.spillBaseTmpDir,
           lspBridge: this.lspBridge,
           permissionRules: this.getPermissionRules(),
@@ -1320,6 +1324,7 @@ export class ChatSession {
           enterprisePolicy: this.enterprisePolicy,
           mcpManager: this.mcpManager,
           askUserQuestionHandler: this.askUserQuestionHandler,
+          hooks: this.hooks,
           drainPendingSlashSkills: () => {
             const drained = [...this.pendingSlashSkills.values()]
             this.pendingSlashSkills.clear()
@@ -1337,7 +1342,7 @@ export class ChatSession {
           recordInvokedSkill: (skill, content, source, matchedPath, meta) =>
             this.recordInvokedSkill(skill, content, source, matchedPath, meta),
           canRunForkedSkill: () => this.subagentTool !== undefined,
-          runForkedSkillMention: (skill, args) =>
+          runForkedSkillMention: (skill, args, preExpandedPrompt) =>
             runForkedSkillForSession({
               skillName: skill.name,
               args,
@@ -1356,6 +1361,9 @@ export class ChatSession {
               scrubEnv: this.scrubEnvEnabled,
               envAllowlist: this.envAllowlist,
               trustedWorkspace: this.workspaceTrusted,
+              preExpandedPrompt,
+              hooks: this.hooks,
+              rules: this.getPermissionRules(),
               invocationSource: "mention",
               recordInvokedSkill: (s, body, src) => this.recordInvokedSkill(s, body, src),
               options: {
@@ -1429,6 +1437,9 @@ export class ChatSession {
     const skillTool = buildSessionSkillTool({
       allowAutoSkillTool: this.allowAutoSkillTool,
       getSkills: () => this.allDiscoveredSkills,
+      trustedWorkspace: () => this.workspaceTrusted,
+      hooks: this.hooks,
+      getPermissionRules: () => this.getPermissionRules(),
       onSkillInvoked: (skill, body, source) => this.recordInvokedSkill(skill, body, source),
       executeForkedSkill: (input) => executeForkedSkillInputForSession(this.subagentTool, input)
     })
@@ -1666,6 +1677,7 @@ export class ChatSession {
     return this.workspaceCorpus.dispose()
   }
   async disposeTasks(): Promise<void> {
+    this.hooks.unregisterBridge()
     this.disposeSettingsWatcher()
     this.disposeSkillHotReloadWatcher()
     await this.workspaceCorpus.dispose()
@@ -2078,6 +2090,8 @@ export class ChatSession {
       scrubEnv: this.scrubEnvEnabled,
       envAllowlist: this.envAllowlist,
       trustedWorkspace: this.workspaceTrusted,
+      hooks: this.hooks,
+      rules: this.getPermissionRules(),
       recordInvokedSkill: (skill, body, source) => this.recordInvokedSkill(skill, body, source),
       options
     })
@@ -2784,6 +2798,7 @@ export class ChatSession {
     this.fileStateCache.clear()
     if (nextTranscript) {
       this.transcript = nextTranscript
+      this.hooks.syncSessionIdRegistration()
       this.contextNotesStore.setPersistCallback((entry) => {
         this.transcript?.recordContextNotes?.(entry)
       })
@@ -2797,6 +2812,7 @@ export class ChatSession {
 
   forkToTranscript(nextTranscript: SessionTranscriptWriter | undefined): void {
     this.transcript = nextTranscript
+    this.hooks.syncSessionIdRegistration()
     this.contextNotesStore.setPersistCallback(
       nextTranscript
         ? (entry) => {
@@ -2929,6 +2945,9 @@ export class ChatSession {
       fileStateCache: this.fileStateCache,
       scrubEnv: this.scrubEnvEnabled,
       envAllowlist: this.envAllowlist,
+      untrustedWorkspace: !this.workspaceTrusted,
+      forceSandboxEnabled:
+        this.agentRole === "verify" || this.agentRole === "plan",
       taskRuntime: this.taskRuntime,
       onBashCwdChange: (nextCwd, previousCwd) => {
         this.sessionBashCwd = nextCwd

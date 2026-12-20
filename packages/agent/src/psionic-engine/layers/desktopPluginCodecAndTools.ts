@@ -22,6 +22,10 @@ import { scrubSubprocessEnv } from "../../sandbox/secretScrub.ts"
 import { createStreamingSecretMask, type SecretVault } from "../../sandbox/secretScrubber.ts"
 import type { SandboxNetworkPolicy } from "../PermissionService.ts"
 import {
+  computeFileContentHash,
+  type FileStateCache
+} from "../../tools/fileStateCache.ts"
+import {
   createWorkspaceTools,
   detectImageMediaType,
   type WorkspaceTool
@@ -521,6 +525,7 @@ export async function consumeOpenAiChatResponse(
 export interface DesktopBuiltInToolsBridge {
   readonly getSessionCwd: (sessionID: string) => string
   readonly getSessionTaskRuntime: (sessionID: string) => TaskRuntime | undefined
+  readonly getSessionFileStateCache?: ((sessionID: string) => FileStateCache | undefined) | undefined
   readonly sessionsDir?: string | undefined
   readonly assertPermission: (input: {
     readonly sessionID: string
@@ -747,7 +752,7 @@ function executeTaskRuntimeShellCommand(
       }
     )
     return {
-      text: res.content,
+      text: res.rawOutput ?? res.content,
       metadata: { exit: res.ok ? 0 : 1, timeout: /^timed out/i.test(res.preview) }
     }
   })
@@ -778,12 +783,16 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
       const wsTool = wsByName.get(wsName)
       if (!wsTool) return yield* new Tool.Error({ message: `Workspace tool "${wsName}" unavailable.` })
       const sig = getAbortSignal(toolCtx)
+      const sessionCache = bridge.getSessionFileStateCache?.(sid)
       const res = yield* wsTool
         .executeRaw(JSON.stringify(args), {
           cwd,
           sessionId: sid,
           agentId: String(toolCtx.agent ?? "coding"),
           confineWorkspace: false,
+          ...(sessionCache && wsName === "read"
+            ? { fileStateCache: sessionCache }
+            : {}),
           ...(sig ? { signal: sig } : {})
         })
         .pipe(
@@ -792,6 +801,11 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
           )
         )
       if (!res.ok) return yield* new Tool.Error({ message: res.content })
+      if (sessionCache && (wsName === "write" || wsName === "edit")) {
+        for (const target of resources) {
+          sessionCache.syncRestoredFile(target)
+        }
+      }
       return { content: [{ type: "text" as const, text: res.content }] }
     })
 
@@ -868,6 +882,23 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
                 const totalLines = allLines.length
                 const startIdx = Math.min(totalLines, start - 1)
                 const endIdx = Math.min(totalLines, startIdx + maxLines)
+                const sessionCache = bridge.getSessionFileStateCache?.(sid)
+                if (sessionCache) {
+                  sessionCache.recordRead({
+                    path: abs,
+                    ...(st.dev > 0 ? { dev: st.dev } : {}),
+                    ...(st.ino > 0 ? { ino: st.ino } : {}),
+                    mtimeMs: st.mtimeMs,
+                    size: st.size,
+                    offset: startIdx + 1,
+                    limit: maxLines,
+                    isPartialView: startIdx > 0 || endIdx < totalLines,
+                    contentHash: computeFileContentHash(rawBuf),
+                    byteLength: rawBuf.byteLength,
+                    lineCount: totalLines
+                  })
+                  sessionCache.recordTextSnapshot(abs, rawBuf)
+                }
                 const rel = path.relative(cwd, abs)
                 const display = !rel.startsWith("..") && !path.isAbsolute(rel) && rel.length > 0 ? rel : path.basename(abs)
                 const width = String(Math.max(1, endIdx)).length
@@ -983,6 +1014,34 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
             try: () => applySimpleV4aPatch(cwd, patchText),
             catch: (e) => new Tool.Error({ message: e instanceof Error ? e.message : String(e) })
           })
+          const sessionCache = bridge.getSessionFileStateCache?.(sid)
+          if (sessionCache) {
+            for (const target of targets) {
+              try {
+                if (fs.existsSync(target)) {
+                  const st = fs.statSync(target)
+                  if (st.isFile()) {
+                    const buf = fs.readFileSync(target)
+                    sessionCache.recordWrite({
+                      path: target,
+                      ...(st.dev > 0 ? { dev: st.dev } : {}),
+                      ...(st.ino > 0 ? { ino: st.ino } : {}),
+                      mtimeMs: st.mtimeMs,
+                      size: st.size,
+                      contentHash: computeFileContentHash(buf),
+                      byteLength: buf.byteLength,
+                      lastOp: "edit"
+                    })
+                    sessionCache.recordTextSnapshot(target, buf)
+                  }
+                } else {
+                  sessionCache.delete(target)
+                }
+              } catch (syncErr) {
+                void syncErr
+              }
+            }
+          }
           return { content: [{ type: "text" as const, text: summary }] }
         })
     },

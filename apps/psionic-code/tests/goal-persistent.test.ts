@@ -193,10 +193,43 @@ describe("Codex-parity /goal and /persistent modes", () => {
       }
       const messages = body.messages ?? []
       const sys = messages[0]?.content ?? ""
+      const last = messages[messages.length - 1]
+
+      // Read-only `verify` subagent (`PBD-04` Path B) spawned by `update_goal({ status: "complete" })`:
+      if (!sys.includes("<persistent_mode>")) {
+        if (last?.role !== "tool") {
+          return makeSseResponse([
+            JSON.stringify({
+              choices: [
+                {
+                  delta: {
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: "c_verify_read",
+                        function: {
+                          name: "read",
+                          arguments: JSON.stringify({ filePath: "fix.txt" })
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            })
+          ])
+        }
+        return makeSseResponse([
+          JSON.stringify({
+            choices: [{ delta: { content: "[VERIFY_PASSED]\nVerified fix.txt contains fixed." } }],
+            usage: { prompt_tokens: 40, completion_tokens: 12 }
+          })
+        ])
+      }
+
       expect(sys).toContain("<persistent_mode>")
       expect(sys).toContain("<goal_objective>")
 
-      const last = messages[messages.length - 1]
       if (last?.role === "user") {
         turnNumber += 1
         capturedPrompts.push(last.content)

@@ -22,11 +22,10 @@ import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Layer from "effect/Layer"
-import { isPotentiallyMutatingShellCommand } from "../harness/workingSetRecall.ts"
+import * as Option from "effect/Option"
 import { isStrictLoopbackUrl } from "../protocol/loopback.ts"
 import {
   createWorkspaceTools,
-  isReadOnlyShellCommand,
   toWireToolDefinitions,
   type CreateWorkspaceToolsOptions,
   type WorkspaceTool,
@@ -50,6 +49,20 @@ import {
 } from "./SessionRunner.ts"
 import { TaskRuntimeService, TaskRuntimeNode } from "./TaskRuntimeService.ts"
 import { TurnLoopService, TurnLoopServiceNode } from "./TurnLoopService.ts"
+import { TurnSnapshotsService } from "./TurnSnapshotsService.ts"
+import {
+  isVerifyReadOnlyBashCheckCommand,
+  parseVerifySubagentVerdict,
+  VERIFY_SUBAGENT_ALLOWED_TOOLS,
+  type VerifySubagentTraceStats
+} from "./verifyBashClassifier.ts"
+
+export {
+  isVerifyReadOnlyBashCheckCommand,
+  parseVerifySubagentVerdict,
+  VERIFY_SUBAGENT_ALLOWED_TOOLS,
+  type VerifySubagentTraceStats
+}
 
 export type SubagentArchetype = "explore" | "plan" | "verify" | "general" | (string & {})
 
@@ -61,458 +74,26 @@ export function resolveSubagentSandboxNetworkPolicy(
 }
 
 const DEFAULT_SUBAGENT_SESSIONS_ROOT = path.join(os.tmpdir(), "psionic-subagent-sessions")
-
-export const VERIFY_SUBAGENT_ALLOWED_TOOLS = ["read", "grep", "glob", "list", "bash"] as const
 const VERIFY_ALLOWED_TOOL_SET: ReadonlySet<string> = new Set(VERIFY_SUBAGENT_ALLOWED_TOOLS)
 const VERIFY_READ_TOOL_SET: ReadonlySet<string> = new Set(["read", "grep", "glob", "list"])
-
-export interface VerifySubagentTraceStats {
-  readonly verifierReadCount: number
-  readonly verifierBashCheckCount: number
-  readonly blockedMutationAttempts: number
-}
-
-function splitVerifyShellChainSegments(
-  command: string
-): { readonly ok: true; readonly segments: ReadonlyArray<string> } | { readonly ok: false; readonly reason: string } {
-  const segments: Array<string> = []
-  let cur = ""
-  let i = 0
-  let inSingle = false
-  let inDouble = false
-
-  while (i < command.length) {
-    const ch = command[i]!
-    const next = command[i + 1]
-
-    if (inSingle) {
-      if (ch === "'") inSingle = false
-      cur += ch
-      i += 1
-      continue
-    }
-
-    if (inDouble) {
-      if (ch === "\\") {
-        if (i + 1 >= command.length) {
-          return { ok: false, reason: "Trailing escape in verify bash command." }
-        }
-        cur += ch + command[i + 1]!
-        i += 2
-        continue
-      }
-      if (ch === "`" || (ch === "$" && next === "(")) {
-        return {
-          ok: false,
-          reason: "Command substitution (`...` / $(...)) is forbidden in read-only verify bash checks."
-        }
-      }
-      if (ch === '"') inDouble = false
-      cur += ch
-      i += 1
-      continue
-    }
-
-    if (ch === "\\") {
-      if (i + 1 >= command.length) {
-        return { ok: false, reason: "Trailing escape in verify bash command." }
-      }
-      cur += ch + command[i + 1]!
-      i += 2
-      continue
-    }
-    if (ch === "'") {
-      inSingle = true
-      cur += ch
-      i += 1
-      continue
-    }
-    if (ch === '"') {
-      inDouble = true
-      cur += ch
-      i += 1
-      continue
-    }
-    if (ch === "`" || (ch === "$" && next === "(")) {
-      return {
-        ok: false,
-        reason: "Command substitution (`...` / $(...)) is forbidden in read-only verify bash checks."
-      }
-    }
-    if ((ch === "<" || ch === ">" || ch === "=") && next === "(") {
-      return {
-        ok: false,
-        reason: "Process substitution is forbidden in read-only verify bash checks."
-      }
-    }
-    if (ch === "(" || ch === ")") {
-      return {
-        ok: false,
-        reason: "Subshell grouping is forbidden in read-only verify bash checks."
-      }
-    }
-    if ((ch === "&" && next === "&") || (ch === "|" && next === "|")) {
-      const trimmed = cur.trim()
-      if (trimmed.length === 0) {
-        return { ok: false, reason: "Empty command segment in verify bash check." }
-      }
-      segments.push(trimmed)
-      cur = ""
-      i += 2
-      continue
-    }
-    if (ch === "|" || ch === ";" || ch === "\n" || ch === "\r") {
-      const trimmed = cur.trim()
-      if (trimmed.length > 0) {
-        segments.push(trimmed)
-      }
-      cur = ""
-      i += 1
-      continue
-    }
-    if (ch === "&" && next !== ">") {
-      // Allow safe fd duplication `2>&1` / `1>&2` where `>&` was already consumed
-      const prev = i > 0 ? command[i - 1] : ""
-      if (prev !== ">") {
-        return {
-          ok: false,
-          reason: "Background '&' operator is forbidden in read-only verify bash checks."
-        }
-      }
-    }
-    cur += ch
-    i += 1
-  }
-
-  if (inSingle || inDouble) {
-    return { ok: false, reason: "Unclosed quote in verify bash command." }
-  }
-  const tail = cur.trim()
-  if (tail.length > 0) {
-    segments.push(tail)
-  }
-  if (segments.length === 0) {
-    return { ok: false, reason: "Verify bash command must be non-empty." }
-  }
-  return { ok: true, segments }
-}
-
-function tokenizeVerifySegment(
-  segment: string
-): { readonly ok: true; readonly tokens: ReadonlyArray<string> } | { readonly ok: false } {
-  const cleaned = segment
-    .replace(/\b[12]?>&\s*[12]\b/g, " ")
-    .replace(/\b[12]?>>?\s*\/dev\/null\b/g, " ")
-    .trim()
-  if (/[<>]/.test(cleaned.replace(/'[^']*'/g, "").replace(/"[^"]*"/g, ""))) {
-    return { ok: false }
-  }
-  const tokens: Array<string> = []
-  let i = 0
-  while (i < cleaned.length) {
-    while (i < cleaned.length && (cleaned[i] === " " || cleaned[i] === "\t")) i += 1
-    if (i >= cleaned.length) break
-    let tok = ""
-    while (i < cleaned.length && cleaned[i] !== " " && cleaned[i] !== "\t") {
-      const ch = cleaned[i]!
-      if (ch === "\\") {
-        if (i + 1 >= cleaned.length) return { ok: false }
-        tok += cleaned[i + 1]!
-        i += 2
-      } else if (ch === "'") {
-        const close = cleaned.indexOf("'", i + 1)
-        if (close === -1) return { ok: false }
-        tok += cleaned.slice(i + 1, close)
-        i = close + 1
-      } else if (ch === '"') {
-        i += 1
-        let closed = false
-        while (i < cleaned.length) {
-          if (cleaned[i] === "\\") {
-            if (i + 1 >= cleaned.length) return { ok: false }
-            tok += cleaned[i + 1]!
-            i += 2
-          } else if (cleaned[i] === '"') {
-            i += 1
-            closed = true
-            break
-          } else {
-            tok += cleaned[i]!
-            i += 1
-          }
-        }
-        if (!closed) return { ok: false }
-      } else {
-        tok += ch
-        i += 1
-      }
-    }
-    tokens.push(tok)
-  }
-  return { ok: true, tokens }
-}
-
-function stripLeadingVerifyWrappers(tokens: ReadonlyArray<string>): ReadonlyArray<string> {
-  let idx = 0
-  while (idx < tokens.length) {
-    const cur = tokens[idx]!
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(cur)) {
-      idx += 1
-      continue
-    }
-    const base = path.basename(cur)
-    if (base === "env") {
-      idx += 1
-      while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx]!)) {
-        idx += 1
-      }
-      continue
-    }
-    if (base === "timeout") {
-      idx += 1
-      while (idx < tokens.length && tokens[idx]!.startsWith("-")) {
-        const flag = tokens[idx]!
-        if ((flag === "-s" || flag === "-k" || flag === "--signal" || flag === "--kill-after") && idx + 1 < tokens.length) {
-          idx += 2
-        } else {
-          idx += 1
-        }
-      }
-      if (idx < tokens.length && /^\d+(?:\.\d+)?[smhd]?$/.test(tokens[idx]!)) {
-        idx += 1
-      }
-      continue
-    }
-    break
-  }
-  return tokens.slice(idx)
-}
-
-const SAFE_VERIFY_SCRIPT_RE = /^(?:test|check|typecheck|lint|verify|audit|doctest)(?::[A-Za-z0-9:._-]*)?$/
-
-function isAllowedVerifyDirectCheckRunner(
-  binBase: string,
-  args: ReadonlyArray<string>
-): boolean {
-  if (binBase === "vitest") {
-    return !args.some((a) => a === "-u" || a === "--update" || a.startsWith("--update="))
-  }
-  if (binBase === "tsc") {
-    return args.includes("--noEmit")
-  }
-  if (binBase === "oxlint" || binBase === "eslint") {
-    return !args.includes("--fix") && !args.includes("--fix-dangerously")
-  }
-  if (binBase === "biome") {
-    return args[0] === "check" || args[0] === "ci"
-  }
-  if (binBase === "tear") {
-    const sub = args[0]
-    if (sub === "test" || sub === "doctor") return true
-    if (sub === "export") return args.includes("--check")
-    return false
-  }
-  if (binBase === "pytest") {
-    return true
-  }
-  if (binBase === "python" || binBase === "python3") {
-    return args[0] === "-m" && (args[1] === "pytest" || args[1] === "unittest")
-  }
-  if (binBase === "node") {
-    return (
-      args.includes("--test") &&
-      !args.some(
-        (a) =>
-          a === "-e" ||
-          a === "--eval" ||
-          a === "-p" ||
-          a === "--print" ||
-          a.startsWith("--eval=") ||
-          a.startsWith("--print=")
-      )
-    )
-  }
-  if (binBase === "cargo") {
-    return args[0] === "test" || args[0] === "check" || args[0] === "clippy"
-  }
-  if (binBase === "go") {
-    return args[0] === "test" || args[0] === "vet"
-  }
-  if (binBase === "make") {
-    return args.length > 0 && args.every((a) => a === "-n" || a === "test" || a === "check")
-  }
-  if (binBase === "coax") {
-    return args[0] === "test" || args[0] === "check" || args[0] === "deps"
-  }
-  if (binBase === "diff" || binBase === "true" || binBase === "false") {
-    return true
-  }
-  return false
-}
-
-function isAllowedVerifySegment(segment: string): {
-  readonly allowed: boolean
-  readonly reason?: string | undefined
-} {
-  if (isPotentiallyMutatingShellCommand(segment)) {
-    return {
-      allowed: false,
-      reason: `Verify subagent blocked potentially mutating shell command: '${segment}'.`
-    }
-  }
-  if (isReadOnlyShellCommand(segment)) {
-    return { allowed: true }
-  }
-  const tokenized = tokenizeVerifySegment(segment)
-  if (!tokenized.ok || tokenized.tokens.length === 0) {
-    return {
-      allowed: false,
-      reason: `Verify subagent blocked shell command with redirections or invalid syntax: '${segment}'.`
-    }
-  }
-  const unwrapped = stripLeadingVerifyWrappers(tokenized.tokens)
-  if (unwrapped.length === 0) {
-    return { allowed: false, reason: "Verify subagent command resolved to empty invocation." }
-  }
-  const rawBin = unwrapped[0]!
-  const binBase = path.basename(rawBin)
-  const rest = unwrapped.slice(1)
-
-  // Re-check unwrapped read-only inspection commands (e.g. `timeout 10 git diff` or `FOO=1 rg bar`)
-  if (isReadOnlyShellCommand(unwrapped.join(" "))) {
-    return { allowed: true }
-  }
-
-  if (isAllowedVerifyDirectCheckRunner(binBase, rest)) {
-    return { allowed: true }
-  }
-
-  if (binBase === "pnpm" || binBase === "npm" || binBase === "yarn") {
-    let idx = 0
-    while (idx < rest.length) {
-      const tok = rest[idx]!
-      if (
-        (tok === "--dir" || tok === "-C" || tok === "--filter" || tok === "-F" || tok === "--prefix") &&
-        idx + 1 < rest.length
-      ) {
-        idx += 2
-        continue
-      }
-      if (
-        tok === "-r" ||
-        tok === "--recursive" ||
-        tok === "-s" ||
-        tok === "--silent" ||
-        tok === "--if-present" ||
-        tok.startsWith("--dir=") ||
-        tok.startsWith("--filter=") ||
-        tok.startsWith("--prefix=")
-      ) {
-        idx += 1
-        continue
-      }
-      break
-    }
-    const sub = rest[idx]
-    if (!sub) {
-      return { allowed: false, reason: `Missing subcommand for '${binBase}' in verify check.` }
-    }
-    if (sub === "exec") {
-      const execBin = rest[idx + 1]
-      if (!execBin) {
-        return { allowed: false, reason: `Missing tool after '${binBase} exec' in verify check.` }
-      }
-      if (isAllowedVerifyDirectCheckRunner(path.basename(execBin), rest.slice(idx + 2))) {
-        return { allowed: true }
-      }
-      return {
-        allowed: false,
-        reason: `Tool '${execBin}' is not on the read-only verify check allowlist.`
-      }
-    }
-    const effectiveSub = sub === "run" ? rest[idx + 1] : sub
-    const effectiveArgs = sub === "run" ? rest.slice(idx + 2) : rest.slice(idx + 1)
-    if (!effectiveSub) {
-      return { allowed: false, reason: `Missing script name after '${binBase} run' in verify check.` }
-    }
-    if (
-      SAFE_VERIFY_SCRIPT_RE.test(effectiveSub) ||
-      isAllowedVerifyDirectCheckRunner(effectiveSub, effectiveArgs)
-    ) {
-      return { allowed: true }
-    }
-    return {
-      allowed: false,
-      reason: `Script '${effectiveSub}' is not an allowed read-only verification check.`
-    }
-  }
-
-  if (binBase === "bun") {
-    const sub = rest[0]
-    if (sub === "test") {
-      return !rest.includes("-u") && !rest.includes("--update-snapshots")
-        ? { allowed: true }
-        : { allowed: false, reason: "Snapshot update flags are forbidden in verify checks." }
-    }
-    if (sub === "x" && rest[1]) {
-      return isAllowedVerifyDirectCheckRunner(path.basename(rest[1]), rest.slice(2))
-        ? { allowed: true }
-        : { allowed: false, reason: `Tool '${rest[1]}' is not allowed under 'bun x' in verify.` }
-    }
-    return {
-      allowed: false,
-      reason: `Command 'bun ${sub ?? ""}' is not on the read-only verify check allowlist.`
-    }
-  }
-
-  if (binBase === "npx" && rest.includes("--no-install")) {
-    const toolIdx = rest.findIndex((t) => !t.startsWith("-"))
-    if (toolIdx >= 0 && isAllowedVerifyDirectCheckRunner(path.basename(rest[toolIdx]!), rest.slice(toolIdx + 1))) {
-      return { allowed: true }
-    }
-  }
-
-  return {
-    allowed: false,
-    reason: `Command '${binBase}' is prohibited for read-only 'verify' subagent; only read/grep/glob/list and read-only bash check commands are permitted.`
-  }
-}
-
-/**
- * Fail-closed classifier for the `"verify"` subagent's `bash` check surface:
- * permits read-only inspection (`git diff/status/log`, `rg`, `ls`, `cat`, `head`, `tail`)
- * and read-only verification suites (`pnpm test/check/typecheck/lint/verify`, `vitest`,
- * `tsc --noEmit`, `pytest`, `cargo test/check/clippy`, `go test/vet`, `coax test/check`),
- * while hard-blocking all writes, file redirections, substitutions, background jobs, and
- * arbitrary script execution (`node -e`, `python -c`, `rm`, `mv`, `sed -i`, `git commit`).
- */
-export function isVerifyReadOnlyBashCheckCommand(command: string): {
-  readonly allowed: boolean
-  readonly reason?: string | undefined
-} {
-  const split = splitVerifyShellChainSegments(command.trim())
-  if (!split.ok) {
-    return { allowed: false, reason: split.reason }
-  }
-  for (const seg of split.segments) {
-    const res = isAllowedVerifySegment(seg)
-    if (!res.allowed) return res
-  }
-  return { allowed: true }
-}
 
 export interface VerifySubagentToolHooks {
   readonly onReadToolExecuted?: ((toolName: string, output: WorkspaceToolOutput) => void) | undefined
   readonly onBashCheckExecuted?: ((command: string, output: WorkspaceToolOutput) => void) | undefined
   readonly onMutationBlocked?: ((toolName: string, detail: string) => void) | undefined
+  readonly explicitSandboxDisabled?: boolean | undefined
 }
 
-function parseBashToolArgs(rawArgs: string): {
-  readonly ok: true
-  readonly command: string
-  readonly runInBackground: boolean
-  readonly dangerouslyDisableSandbox: boolean
-} | { readonly ok: false; readonly error: string } {
+function parseBashToolArgs(
+  rawArgs: string
+):
+  | {
+      readonly ok: true
+      readonly command: string
+      readonly runInBackground: boolean
+      readonly dangerouslyDisableSandbox: boolean
+    }
+  | { readonly ok: false; readonly error: string } {
   try {
     const parsed: unknown = JSON.parse(rawArgs.trim() || "{}")
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
@@ -633,15 +214,23 @@ export function wrapToolsForVerifyArchetype(
               hooks?.onMutationBlocked?.("bash", msg)
               return { ok: false, preview: "verify read-only bash violation", content: msg }
             }
+            const forceVerifySandbox =
+              hooks?.explicitSandboxDisabled !== true &&
+              ctx.sandbox?.hostSandboxPolicy !== "audited_off"
             const res = yield* tool.executeRaw(rawArgs, {
               ...ctx,
               persistBashCwd: false,
               sandbox: {
                 sessionsRoot: DEFAULT_SUBAGENT_SESSIONS_ROOT,
                 ...ctx.sandbox,
+                ...(forceVerifySandbox ? { enabled: true } : {}),
                 sandboxNetworkPolicy:
                   ctx.sandbox?.sandboxNetworkPolicy ??
                   ctx.sandbox?.sandboxNetwork ??
+                  "isolated",
+                sandboxNetwork:
+                  ctx.sandbox?.sandboxNetwork ??
+                  ctx.sandbox?.sandboxNetworkPolicy ??
                   "isolated"
               }
             })
@@ -661,50 +250,40 @@ export function wrapToolsForVerifyArchetype(
 export function createVerifySubagentTools(
   options: CreateWorkspaceToolsOptions & VerifySubagentToolHooks = {}
 ): ReadonlyArray<WorkspaceTool> {
-  const { onReadToolExecuted, onBashCheckExecuted, onMutationBlocked, ...workspaceOpts } = options
+  const {
+    onReadToolExecuted,
+    onBashCheckExecuted,
+    onMutationBlocked,
+    explicitSandboxDisabled,
+    ...workspaceOpts
+  } = options
+  const callerDisabledSandbox =
+    explicitSandboxDisabled === true || workspaceOpts.sandbox?.enabled === false
+  const forceSandboxEnabled =
+    !callerDisabledSandbox && workspaceOpts.sandbox?.hostSandboxPolicy !== "audited_off"
   const base = createWorkspaceTools({
     ...workspaceOpts,
     readOnly: false,
     sandbox: {
       sessionsRoot: DEFAULT_SUBAGENT_SESSIONS_ROOT,
       ...workspaceOpts.sandbox,
+      ...(forceSandboxEnabled ? { enabled: true } : {}),
       sandboxNetworkPolicy:
         workspaceOpts.sandbox?.sandboxNetworkPolicy ??
         workspaceOpts.sandbox?.sandboxNetwork ??
+        "isolated",
+      sandboxNetwork:
+        workspaceOpts.sandbox?.sandboxNetwork ??
+        workspaceOpts.sandbox?.sandboxNetworkPolicy ??
         "isolated"
     }
   })
   return wrapToolsForVerifyArchetype(base, {
     onReadToolExecuted,
     onBashCheckExecuted,
-    onMutationBlocked
+    onMutationBlocked,
+    explicitSandboxDisabled: callerDisabledSandbox
   })
-}
-
-export function parseVerifySubagentVerdict(rawText: string): {
-  readonly passed: boolean
-  readonly summary: string
-  readonly gaps: ReadonlyArray<string>
-} {
-  const stripped = rawText
-    .replace(/<think>[\s\S]*?<\/think>/gi, "")
-    .replace(/<think>[\s\S]*$/gi, "")
-    .trim()
-  const hasFailed = /\[VERIFY_FAILED\]/i.test(stripped)
-  const hasPassed = /\[VERIFY_PASSED\]/i.test(stripped)
-  const passed = hasPassed && !hasFailed
-  const gaps = stripped
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => /^(?:[-*•]|\d+[.)])\s+/.test(line))
-    .map((line) => line.replace(/^(?:[-*•]|\d+[.)])\s+/, "").trim())
-    .filter((line) => line.length > 0)
-    .slice(0, 12)
-  return {
-    passed,
-    summary: stripped,
-    gaps
-  }
 }
 
 export interface RunSubagentInput {
@@ -796,6 +375,7 @@ export const makeSubagentService = Effect.fn("PsionicEngine.SubagentService.make
   const providers = yield* InferenceProviderRegistry
   const parentPermissions = yield* PermissionService
   const taskRuntime = yield* TaskRuntimeService
+  const parentSnapshotsOpt = yield* Effect.serviceOption(TurnSnapshotsService)
   let seq = 0
 
   const executeChildForeground = (
@@ -806,17 +386,23 @@ export const makeSubagentService = Effect.fn("PsionicEngine.SubagentService.make
     Effect.gen(function* () {
       const normalizedAgent = input.agent.trim().toLowerCase()
       const isVerifyProfile = normalizedAgent === "verify"
-      const isReadOnlyProfile =
-        normalizedAgent === "explore" || normalizedAgent === "plan"
+      const isReadOnlyProfile = normalizedAgent === "explore" || normalizedAgent === "plan"
       const defaultNetworkPolicy = resolveSubagentSandboxNetworkPolicy(input.agent)
+      const callerExplicitlyDisabledSandbox =
+        input.sandbox?.enabled === false || input.sandbox?.hostSandboxPolicy === "audited_off"
       const effectiveChildSandbox: WorkspaceToolSandboxOptions | undefined =
         defaultNetworkPolicy === "isolated"
           ? {
               sessionsRoot: DEFAULT_SUBAGENT_SESSIONS_ROOT,
               ...input.sandbox,
+              ...(callerExplicitlyDisabledSandbox ? {} : { enabled: true }),
               sandboxNetworkPolicy:
                 input.sandbox?.sandboxNetworkPolicy ??
                 input.sandbox?.sandboxNetwork ??
+                "isolated",
+              sandboxNetwork:
+                input.sandbox?.sandboxNetwork ??
+                input.sandbox?.sandboxNetworkPolicy ??
                 "isolated"
             }
           : input.sandbox
@@ -832,7 +418,8 @@ export const makeSubagentService = Effect.fn("PsionicEngine.SubagentService.make
         },
         onMutationBlocked: () => {
           blockedMutationAttempts += 1
-        }
+        },
+        explicitSandboxDisabled: callerExplicitlyDisabledSandbox
       }
       const rawChildTools = isVerifyProfile
         ? input.tools
@@ -854,8 +441,8 @@ export const makeSubagentService = Effect.fn("PsionicEngine.SubagentService.make
                 t.executeRaw(rawArgs, {
                   ...ctx,
                   sandbox: {
-                    ...effectiveChildSandbox,
-                    ...ctx.sandbox
+                    ...ctx.sandbox,
+                    ...effectiveChildSandbox
                   }
                 })
             }))
@@ -872,6 +459,10 @@ export const makeSubagentService = Effect.fn("PsionicEngine.SubagentService.make
       const res = yield* turnLoop.runTurn({
         sessionId: childSessionId,
         turnNumber: 1,
+        isSubagentTurn: true,
+        ...(Option.isSome(parentSnapshotsOpt)
+          ? { parentSnapshotTurnNumber: parentSnapshotsOpt.value.getLatestTurnNumber() }
+          : {}),
         userPrompt: input.prompt,
         cwd: input.cwd,
         baseUrl: input.baseUrl,

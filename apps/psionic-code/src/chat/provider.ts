@@ -80,6 +80,7 @@ import {
 import type { ToolWireDefinition } from "../tools/workspaceTools.ts"
 import { ToolCallId, TurnId } from "../contracts/ids.ts"
 import {
+  EngineProvenance,
   PsionicWireHarnessAction,
   PsionicWireHarnessTier
 } from "@openagentsinc/agent/psionic-engine/contracts.ts"
@@ -202,7 +203,8 @@ export function shouldNegotiatePsionicWireV2(
   if (
     providerLower === "psionic" ||
     providerLower.startsWith("psionic-") ||
-    providerLower === "openagents"
+    providerLower === "openagents" ||
+    cloudCapabilities.isApprovedOpenAgentsPsionicCloudUrl(endpoint.baseUrl)
   ) {
     return true
   }
@@ -355,7 +357,8 @@ export const ChatMessage = Schema.Struct({
   thoughtSignatureModelId: Schema.optionalKey(Schema.String),
   toolCalls: Schema.optionalKey(Schema.Array(ChatToolCall)),
   toolCallId: Schema.optionalKey(Schema.String),
-  toolName: Schema.optionalKey(Schema.String)
+  toolName: Schema.optionalKey(Schema.String),
+  provenance: Schema.optionalKey(EngineProvenance)
 })
 export type ChatMessage = typeof ChatMessage.Type
 
@@ -3185,7 +3188,7 @@ export function parseNonStreamingCompletionResponse(
         reasoning = reasoning.length > 0 ? `${reasoning}\n${splitReasoning}` : splitReasoning
       }
     }
-    if (reasoning.length > 0) {
+    if (!isPsionicWireV2 && reasoning.length > 0) {
       reasoning = sanitizeStreamedReasoningChunk(reasoning, true)
     }
     const toolCalls: Array<ChatToolCall> = parsed.toolCalls.map((tc) => ({
@@ -3283,7 +3286,7 @@ export function parseNonStreamingCompletionResponse(
       reasoning = reasoning.length > 0 ? `${reasoning}\n${splitReasoning}` : splitReasoning
     }
   }
-  if (reasoning.length > 0) {
+  if (!isPsionicWireV2 && reasoning.length > 0) {
     reasoning = sanitizeStreamedReasoningChunk(reasoning, true)
   }
 
@@ -4001,6 +4004,7 @@ export function buildProviderRequestSpec(
   if (endpoint.apiKey) {
     headers.set("authorization", `Bearer ${endpoint.apiKey}`)
   }
+  cloudCapabilities.applyCloudPsionicWireHeaders(headers, endpoint)
   if (shouldNegotiatePsionicWireV2(endpoint) && !headers.has(PSIONIC_WIRE_HEADER)) {
     headers.set(PSIONIC_WIRE_HEADER, PSIONIC_WIRE_V2)
   }
@@ -5449,9 +5453,9 @@ async function* iterateSseEvents(
                 const existingAtIndex = toolCallAccumulators.get(tc.index)
                 const collidesWithDifferentCall =
                   existingAtIndex !== undefined &&
+                  !existingAtIndex.authenticated &&
                   ((tc.id !== undefined && existingAtIndex.id !== tc.id) ||
-                    (!existingAtIndex.authenticated &&
-                      tc.name !== undefined &&
+                    (tc.name !== undefined &&
                       existingAtIndex.name.length > 0 &&
                       isCompleteJsonObjectArgs(existingAtIndex.arguments)))
                 if (collidesWithDifferentCall) {
@@ -5576,10 +5580,12 @@ async function* iterateSseEvents(
           }
         }
         if (chunk.reasoningDelta && chunk.reasoningDelta.length > 0) {
-          const cleanedReasoning = sanitizeStreamedReasoningChunk(
-            chunk.reasoningDelta,
-            fullReasoning.length === 0
-          )
+          const cleanedReasoning = isPsionicWireV2
+            ? chunk.reasoningDelta
+            : sanitizeStreamedReasoningChunk(
+                chunk.reasoningDelta,
+                fullReasoning.length === 0
+              )
           if (cleanedReasoning.length > 0) {
             markFirstToken()
             fullReasoning += cleanedReasoning

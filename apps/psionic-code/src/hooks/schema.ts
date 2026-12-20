@@ -505,7 +505,7 @@ export type HookIfSpec = typeof HookIfSpecSchema.Type
 
 export const HookDefinitionSchema = Schema.Struct({
   name: Schema.optionalKey(Schema.String),
-  event: HookEventName,
+  event: EngineHookEventName,
   type: HookBackendType,
   matcher: Schema.optionalKey(Schema.String),
   if: Schema.optionalKey(HookIfSpecSchema),
@@ -575,17 +575,6 @@ const HookMatcherGroupSchema = Schema.Struct({
 
 const HookEventListItemSchema = Schema.Union([HookMatcherGroupSchema, HookEntryWithoutEventSchema])
 
-const SettingsHooksSchema = Schema.Struct({
-  hooks: Schema.optionalKey(
-    Schema.Union([
-      Schema.Array(HookDefinitionSchema),
-      Schema.Record(Schema.String, Schema.Array(HookEventListItemSchema))
-    ])
-  )
-})
-
-const SettingsHooksFromJson = Schema.fromJsonString(SettingsHooksSchema)
-
 const SettingsAllHooksSchema = Schema.Struct({
   hooks: Schema.optionalKey(
     Schema.Union([
@@ -615,7 +604,7 @@ export function parseHookDefinitionsFromSettingsJson(
   rawJson: string,
   source: HookConfigSource
 ): ReadonlyArray<HookDefinition> {
-  const decoded = Schema.decodeOption(SettingsHooksFromJson)(rawJson)
+  const decoded = Schema.decodeOption(SettingsAllHooksFromJson)(rawJson)
   if (Option.isNone(decoded) || !decoded.value.hooks) return []
 
   const rawHooks = decoded.value.hooks
@@ -632,8 +621,8 @@ export function parseHookDefinitionsFromSettingsJson(
   }
 
   for (const [eventKey, entries] of Object.entries(rawHooks)) {
-    if (!VALID_HOOK_EVENTS.has(eventKey)) continue
-    const event = eventKey as HookEventName
+    if (!VALID_ALL_HOOK_EVENTS.has(eventKey)) continue
+    const event = eventKey as EngineHookEventName
     for (const entry of entries) {
       if (isHookMatcherGroup(entry)) {
         for (const inner of entry.hooks) {

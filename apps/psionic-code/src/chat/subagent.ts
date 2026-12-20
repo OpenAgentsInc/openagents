@@ -22,6 +22,7 @@ import {
   buildVerifySubagentSystemPrompt,
   isForkChildSession
 } from "@openagentsinc/agent/harness/subagentArchetypes.ts"
+import { wrapToolsForVerifyArchetype } from "@openagentsinc/agent/psionic-engine/SubagentService.ts"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -516,11 +517,7 @@ export function selectSubagentTools(
     filtered = Match.value(subagentType).pipe(
       Match.when("general", () => combined),
       Match.when("fork", () => combined),
-      Match.when("verify", () =>
-        combined.filter(
-          (tool) => tool.name !== "write" && tool.name !== "edit" && tool.name !== "patch"
-        )
-      ),
+      Match.when("verify", () => wrapToolsForVerifyArchetype(combined)),
       Match.when("explore", () => combined.filter((tool) => tool.readOnly)),
       Match.when("plan", () => combined.filter((tool) => tool.readOnly)),
       Match.when("past_chat", () => combined.filter((tool) => tool.readOnly)),

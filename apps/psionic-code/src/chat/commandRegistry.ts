@@ -3288,8 +3288,10 @@ export class CommandRegistry {
             }
           }
           const body = readSkillBody(skill)
+          // Never execute `!` inline shell commands synchronously inside `commandRegistry` without
+          // `PreSkillShellCommand` + Layer 4 shell safety; defer `!` expansion to Effect preflight / `runForkedSkill`.
           const expanded = expandSkillPrompt(skill, args, {
-            trustedWorkspace: ctx.isWorkspaceTrusted(),
+            trustedWorkspace: false,
             cwd: ctx.cwd
           })
           if (!expanded || !body) {

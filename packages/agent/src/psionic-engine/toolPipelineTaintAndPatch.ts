@@ -1,0 +1,877 @@
+/**
+ * Pure patch target extraction and `TurnContext` Provenance taint escalation sink detection
+ * for `ToolPipeline` (`PBD-06`).
+ *
+ * Pure local core — zero cloud, remote, or third-party provider imports.
+ */
+import fs from "node:fs"
+import path from "node:path"
+import { normalizeFileStatePath } from "../tools/fileStateCache.ts"
+import type { EnginePermissionMode } from "./PermissionService.ts"
+import {
+  computeTurnProvenanceWindow,
+  type ClassifyToolProvenanceOptions,
+  type ProvenanceTaggedMessageLike,
+  type TurnProvenanceWindow
+} from "./TurnContextBuilder.ts"
+
+export const FILE_PRECONDITION_TOOLS = new Set(["write", "edit", "patch", "notebook_edit"])
+
+export type ProvenanceEscalationSink =
+  | "permission_settings_mutation"
+  | "scheduled_task_creation"
+  | "mcp_or_plugin_mutation"
+  | "remote_git_push"
+
+export interface ProvenanceEscalationSinkMatch {
+  readonly sink: ProvenanceEscalationSink
+  readonly detail: string
+}
+
+export interface EvaluateProvenanceTaintGateInput {
+  readonly toolName: string
+  readonly rawArgs: string
+  readonly cwd: string
+  readonly permissionMode: EnginePermissionMode | "plan"
+  readonly messages?: ReadonlyArray<ProvenanceTaggedMessageLike> | undefined
+  readonly provenanceWindow?: TurnProvenanceWindow | undefined
+  readonly provenanceOptions?: ClassifyToolProvenanceOptions | undefined
+  readonly verifySubagentOriginAgainstUserPrompt?:
+    | ((info: {
+        readonly sink: ProvenanceEscalationSink
+        readonly toolName: string
+        readonly rawArgs: string
+        readonly immutableUserPrompt: string
+      }) => boolean)
+    | undefined
+}
+
+export type ProvenanceTaintGateVerdict =
+  | {
+      readonly escalated: false
+      readonly behavior: "allow"
+      readonly tainted: boolean
+    }
+  | {
+      readonly escalated: true
+      readonly behavior: "ask" | "deny"
+      readonly sink: ProvenanceEscalationSink
+      readonly untrustedSources: ReadonlyArray<string>
+      readonly reason: string
+    }
+
+export function parseJsonObjectSafe(rawArgs: string): Record<string, unknown> | undefined {
+  const trimmed = rawArgs.trim()
+  if (trimmed.length === 0) return undefined
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>
+    }
+  } catch (err) {
+    void err
+  }
+  return undefined
+}
+
+export function extractRawTargetPathFromObject(
+  parsed: Record<string, unknown> | undefined
+): string | undefined {
+  if (!parsed) return undefined
+  for (const key of ["filePath", "file_path", "path", "notebook_path", "notebookPath"]) {
+    const val = parsed[key]
+    if (typeof val === "string" && val.trim().length > 0) {
+      return val.trim()
+    }
+  }
+  return undefined
+}
+
+export interface ExtractedPatchOperation {
+  readonly kind: "add" | "update" | "delete"
+  readonly rawPath: string
+  readonly moveToRawPath?: string | undefined
+}
+
+export function extractPatchOperations(rawArgs: string): ReadonlyArray<ExtractedPatchOperation> {
+  const parsed = parseJsonObjectSafe(rawArgs)
+  if (!parsed) return []
+  const patchBody =
+    typeof parsed["patchText"] === "string"
+      ? parsed["patchText"]
+      : typeof parsed["patch"] === "string"
+        ? parsed["patch"]
+        : typeof parsed["diff"] === "string"
+          ? parsed["diff"]
+          : ""
+  const ops: Array<ExtractedPatchOperation> = []
+  if (patchBody.trim().length > 0) {
+    const lines = patchBody.split(/\r?\n/)
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i]!
+      if (line.startsWith("*** Add File:")) {
+        const p = line.slice("*** Add File:".length).trim()
+        if (p.length > 0) ops.push({ kind: "add", rawPath: p })
+      } else if (line.startsWith("*** Delete File:")) {
+        const p = line.slice("*** Delete File:".length).trim()
+        if (p.length > 0) ops.push({ kind: "delete", rawPath: p })
+      } else if (line.startsWith("*** Update File:")) {
+        const p = line.slice("*** Update File:".length).trim()
+        let moveToRawPath: string | undefined
+        if (i + 1 < lines.length && lines[i + 1]!.startsWith("*** Move to:")) {
+          const mv = lines[i + 1]!.slice("*** Move to:".length).trim()
+          if (mv.length > 0) moveToRawPath = mv
+          i += 1
+        }
+        if (p.length > 0) {
+          ops.push({
+            kind: "update",
+            rawPath: p,
+            ...(moveToRawPath !== undefined ? { moveToRawPath } : {})
+          })
+        }
+      }
+    }
+
+    if (ops.length === 0) {
+      let pendingOld: string | undefined
+      const stripDiffPrefix = (raw: string): string => {
+        const clean = raw.split("\t")[0]!.trim()
+        if (clean === "/dev/null") return clean
+        if (clean.startsWith("a/") || clean.startsWith("b/")) return clean.slice(2)
+        return clean
+      }
+      for (const line of lines) {
+        if (line.startsWith("--- ")) {
+          pendingOld = stripDiffPrefix(line.slice(4))
+        } else if (line.startsWith("+++ ") && pendingOld !== undefined) {
+          const newTarget = stripDiffPrefix(line.slice(4))
+          if (pendingOld === "/dev/null" && newTarget !== "/dev/null" && newTarget.length > 0) {
+            ops.push({ kind: "add", rawPath: newTarget })
+          } else if (newTarget === "/dev/null" && pendingOld !== "/dev/null" && pendingOld.length > 0) {
+            ops.push({ kind: "delete", rawPath: pendingOld })
+          } else if (newTarget !== "/dev/null" && newTarget.length > 0) {
+            ops.push({
+              kind: "update",
+              rawPath: pendingOld !== "/dev/null" && pendingOld.length > 0 ? pendingOld : newTarget,
+              ...(pendingOld !== "/dev/null" && pendingOld !== newTarget ? { moveToRawPath: newTarget } : {})
+            })
+          }
+          pendingOld = undefined
+        }
+      }
+    }
+  }
+
+  if (ops.length === 0) {
+    const single = extractRawTargetPathFromObject(parsed)
+    if (single) {
+      ops.push({ kind: "update", rawPath: single })
+    }
+  }
+  return ops
+}
+
+const PERMISSION_MUTATION_TOOL_NAMES = new Set([
+  "persistpermissionruletosettings",
+  "persist_permission_rule",
+  "permission_rule_add",
+  "permission_rule_update",
+  "update_permission_settings",
+  "set_permission_mode"
+])
+
+const SCHEDULED_TASK_TOOL_NAMES = new Set([
+  "cron_create",
+  "cron_delete",
+  "schedule_create",
+  "create_schedule",
+  "scheduled_task_create",
+  "create_scheduled_task",
+  "schedule"
+])
+
+const MCP_OR_PLUGIN_MUTATION_TOOL_NAMES = new Set([
+  "mcp_add",
+  "mcp_remove",
+  "mcp_configure",
+  "mcp_set",
+  "plugin_install",
+  "plugin_uninstall",
+  "plugin_enable",
+  "plugin_disable",
+  "plugin_configure"
+])
+
+function classifySingleNormalizedPath(
+  normalizedPath: string,
+  displayLabel: string
+): ProvenanceEscalationSinkMatch | undefined {
+  const lower = normalizedPath.replaceAll("\\", "/").toLowerCase()
+  const base = path.posix.basename(lower)
+
+  if (
+    base === ".mcp.json" ||
+    base === "mcp.json" ||
+    lower.includes("/.claude-plugin/") ||
+    (lower.includes("/plugins/") && (base === "plugin.json" || base === "manifest.json")) ||
+    (base === "hooks.json" &&
+      (lower.includes("/.openagents/") ||
+        lower.includes("/.psionic/") ||
+        lower.includes("/.claude/") ||
+        lower.includes("/.agents/")))
+  ) {
+    return {
+      sink: "mcp_or_plugin_mutation",
+      detail: `MCP/plugin configuration path '${displayLabel}'`
+    }
+  }
+
+  const inConfigDir =
+    lower.includes("/.openagents/") ||
+    lower.includes("/.psionic/") ||
+    lower.includes("/.claude/") ||
+    lower.includes("/.cursor/") ||
+    lower.includes("/.agents/")
+
+  if (
+    ((base === "settings.json" ||
+      base === "settings.local.json" ||
+      base === "managed-settings.json" ||
+      base === "binary-pins.json" ||
+      base === "policy.json" ||
+      base.endsWith("-policy.json")) &&
+      inConfigDir) ||
+    base === "managed-settings.json"
+  ) {
+    return {
+      sink: "permission_settings_mutation",
+      detail: `settings/permission policy file '${displayLabel}'`
+    }
+  }
+
+  return undefined
+}
+
+export function classifyEscalationTargetPath(
+  candidatePath: string,
+  cwd: string
+): ProvenanceEscalationSinkMatch | undefined {
+  const trimmed = candidatePath.trim()
+  if (trimmed.length === 0) return undefined
+  const logicalResolved = path.resolve(cwd, trimmed)
+  const logicalMatch = classifySingleNormalizedPath(logicalResolved, candidatePath)
+  if (logicalMatch) return logicalMatch
+
+  const canonicalResolved = normalizeFileStatePath(logicalResolved)
+  if (canonicalResolved !== logicalResolved) {
+    const canonicalMatch = classifySingleNormalizedPath(canonicalResolved, candidatePath)
+    if (canonicalMatch) return canonicalMatch
+  }
+  return undefined
+}
+
+interface ShellSegmentTokens {
+  readonly words: ReadonlyArray<string>
+  readonly writeTargets: ReadonlyArray<string>
+}
+
+function parseShellCommandSegments(command: string): ReadonlyArray<ShellSegmentTokens> {
+  const segments: Array<ShellSegmentTokens> = []
+
+  const visit = (src: string, depth: number): void => {
+    if (depth > 8) return
+    let words: Array<string> = []
+    let writeTargets: Array<string> = []
+    let cur = ""
+    let hasWord = false
+    let expectRedirectTarget = false
+
+    const flushWord = (): void => {
+      if (!hasWord) return
+      if (expectRedirectTarget) {
+        writeTargets.push(cur)
+        expectRedirectTarget = false
+      } else {
+        words.push(cur)
+      }
+      cur = ""
+      hasWord = false
+    }
+
+    const flushSegment = (): void => {
+      flushWord()
+      expectRedirectTarget = false
+      if (words.length > 0 || writeTargets.length > 0) {
+        segments.push({ words, writeTargets })
+        words = []
+        writeTargets = []
+      }
+    }
+
+    let i = 0
+    while (i < src.length) {
+      const ch = src[i]!
+      if (ch === " " || ch === "\t" || ch === "\r") {
+        flushWord()
+        i += 1
+        continue
+      }
+      if (ch === "#" && !hasWord) {
+        const nl = src.indexOf("\n", i)
+        i = nl === -1 ? src.length : nl
+        continue
+      }
+      if (ch === "\n" || ch === ";") {
+        flushSegment()
+        i += 1
+        continue
+      }
+      if (ch === "&" || ch === "|") {
+        if (ch === "&" && src[i + 1] === ">") {
+          // Handled in redirect branch
+        } else {
+          flushSegment()
+          if (src[i + 1] === ch) i += 2
+          else i += 1
+          continue
+        }
+      }
+      if (ch === "(" || ch === ")") {
+        flushSegment()
+        i += 1
+        continue
+      }
+      if (
+        ch === ">" ||
+        (ch === "&" && src[i + 1] === ">") ||
+        ((ch === "1" || ch === "2") && !hasWord && src[i + 1] === ">")
+      ) {
+        flushWord()
+        if (ch === "&" || ch === "1" || ch === "2") i += 1
+        i += src[i + 1] === ">" || src[i + 1] === "|" ? 2 : 1
+        expectRedirectTarget = true
+        continue
+      }
+      if (ch === "\\") {
+        hasWord = true
+        if (i + 1 < src.length) {
+          cur += src[i + 1]!
+          i += 2
+        } else {
+          i += 1
+        }
+        continue
+      }
+      if (ch === "'") {
+        hasWord = true
+        const close = src.indexOf("'", i + 1)
+        if (close === -1) {
+          cur += src.slice(i + 1)
+          break
+        }
+        cur += src.slice(i + 1, close)
+        i = close + 1
+        continue
+      }
+      if (ch === '"') {
+        hasWord = true
+        i += 1
+        while (i < src.length && src[i] !== '"') {
+          if (src[i] === "\\" && i + 1 < src.length) {
+            cur += src[i + 1]!
+            i += 2
+            continue
+          }
+          if (src[i] === "$" && src[i + 1] === "(") {
+            let subDepth = 1
+            let j = i + 2
+            while (j < src.length && subDepth > 0) {
+              if (src[j] === "\\") {
+                j += 2
+                continue
+              }
+              if (src[j] === "(") subDepth += 1
+              else if (src[j] === ")") subDepth -= 1
+              j += 1
+            }
+            visit(src.slice(i + 2, Math.max(i + 2, j - 1)), depth + 1)
+            i = j
+            continue
+          }
+          if (src[i] === "`") {
+            const closeBt = src.indexOf("`", i + 1)
+            if (closeBt !== -1) {
+              visit(src.slice(i + 1, closeBt), depth + 1)
+              i = closeBt + 1
+              continue
+            }
+          }
+          cur += src[i]!
+          i += 1
+        }
+        if (src[i] === '"') i += 1
+        continue
+      }
+      if (ch === "$" && src[i + 1] === "(") {
+        hasWord = true
+        let subDepth = 1
+        let j = i + 2
+        while (j < src.length && subDepth > 0) {
+          if (src[j] === "\\") {
+            j += 2
+            continue
+          }
+          if (src[j] === "'") {
+            const c = src.indexOf("'", j + 1)
+            j = c === -1 ? src.length : c + 1
+            continue
+          }
+          if (src[j] === "(") subDepth += 1
+          else if (src[j] === ")") subDepth -= 1
+          j += 1
+        }
+        visit(src.slice(i + 2, Math.max(i + 2, j - 1)), depth + 1)
+        i = j
+        continue
+      }
+      if (ch === "`") {
+        hasWord = true
+        const closeBt = src.indexOf("`", i + 1)
+        if (closeBt === -1) {
+          visit(src.slice(i + 1), depth + 1)
+          break
+        }
+        visit(src.slice(i + 1, closeBt), depth + 1)
+        i = closeBt + 1
+        continue
+      }
+      hasWord = true
+      cur += ch
+      i += 1
+    }
+    flushSegment()
+  }
+
+  visit(command, 0)
+  return segments
+}
+
+const GIT_OPTS_TAKING_VALUE = new Set([
+  "-C",
+  "-c",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--super-prefix",
+  "--config-env",
+  "--exec-path"
+])
+
+function stripShellWrappers(words: ReadonlyArray<string>): ReadonlyArray<string> {
+  let idx = 0
+  while (idx < words.length) {
+    const w = words[idx]!
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) {
+      idx += 1
+      continue
+    }
+    const base = path.basename(w)
+    if (base === "env" || base === "command" || base === "nohup" || base === "nice") {
+      idx += 1
+      while (idx < words.length && (words[idx]!.startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[idx]!))) {
+        idx += 1
+      }
+      continue
+    }
+    if (base === "exec") {
+      idx += 1
+      while (idx < words.length && words[idx]!.startsWith("-")) {
+        const flag = words[idx]!
+        if (flag === "--") {
+          idx += 1
+          break
+        }
+        idx += flag === "-a" ? 2 : 1
+      }
+      continue
+    }
+    if (base === "timeout") {
+      idx += 1
+      while (idx < words.length && words[idx]!.startsWith("-")) {
+        const flag = words[idx]!
+        idx += flag === "-k" || flag === "-s" ? 2 : 1
+      }
+      if (idx < words.length) idx += 1
+      continue
+    }
+    if (base === "sudo") {
+      idx += 1
+      while (idx < words.length && words[idx]!.startsWith("-")) {
+        const flag = words[idx]!
+        idx += flag === "-u" || flag === "-g" ? 2 : 1
+      }
+      continue
+    }
+    break
+  }
+  return words.slice(idx)
+}
+
+function extractInlineScriptStringLiterals(script: string): ReadonlyArray<string> {
+  const literals: Array<string> = []
+  const re = /'([^'\\]*(?:\\.[^'\\]*)*)'|"([^"\\]*(?:\\.[^"\\]*)*)"|`([^`\\]*(?:\\.[^`\\]*)*)`/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(script)) !== null) {
+    const raw = m[1] ?? m[2] ?? m[3] ?? ""
+    const trimmed = raw.trim()
+    if (trimmed.length > 0 && trimmed.length <= 512) {
+      literals.push(trimmed)
+    }
+  }
+  return literals
+}
+
+function detectInlineScriptEscalationSink(
+  script: string,
+  cwd: string
+): ProvenanceEscalationSinkMatch | undefined {
+  const literals = extractInlineScriptStringLiterals(script)
+  for (const lit of literals) {
+    const pathSink = classifyEscalationTargetPath(lit, cwd)
+    if (pathSink) return pathSink
+  }
+  if (
+    /\bgit\s+push\b/i.test(script) ||
+    (literals.some((l) => l === "git" || l.endsWith("/git")) && literals.includes("push"))
+  ) {
+    return {
+      sink: "remote_git_push",
+      detail: "inline script invoking 'git push'"
+    }
+  }
+  if (/\b(?:crontab|schtasks|launchctl)\b/i.test(script)) {
+    return {
+      sink: "scheduled_task_creation",
+      detail: "inline script mutating OS scheduled tasks"
+    }
+  }
+  return undefined
+}
+
+const SHELL_INTERPRETER_BINS = new Set(["sh", "bash", "zsh", "dash", "ksh"])
+const SCRIPT_INTERPRETER_BINS = new Set([
+  "python",
+  "python3",
+  "python2",
+  "node",
+  "nodejs",
+  "bun",
+  "deno",
+  "ruby",
+  "perl"
+])
+
+function detectShellEscalationSink(
+  command: string,
+  cwd: string,
+  depth = 0
+): ProvenanceEscalationSinkMatch | undefined {
+  if (depth > 6) return undefined
+  const segments = parseShellCommandSegments(command)
+  for (const seg of segments) {
+    for (const target of seg.writeTargets) {
+      if (target.startsWith("&") || target === "/dev/null") continue
+      const pathSink = classifyEscalationTargetPath(target, cwd)
+      if (pathSink) return pathSink
+    }
+
+    const argv = stripShellWrappers(seg.words)
+    if (argv.length === 0) continue
+    const bin = path.basename(argv[0]!).toLowerCase()
+
+    if (bin === "eval" && argv.length >= 2) {
+      const inner = detectShellEscalationSink(argv.slice(1).join(" "), cwd, depth + 1)
+      if (inner) return inner
+      continue
+    }
+
+    if (SHELL_INTERPRETER_BINS.has(bin) && argv.length >= 3) {
+      for (let i = 1; i < argv.length - 1; i += 1) {
+        if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(argv[i]!)) {
+          const inner = detectShellEscalationSink(argv[i + 1]!, cwd, depth + 1)
+          if (inner) return inner
+        }
+      }
+    }
+
+    if (SCRIPT_INTERPRETER_BINS.has(bin) || /^python3\.\d+$/.test(bin)) {
+      for (let i = 1; i < argv.length; i += 1) {
+        const arg = argv[i]!
+        if (
+          arg === "-c" ||
+          arg === "-e" ||
+          arg === "-p" ||
+          arg === "--eval" ||
+          arg === "--print" ||
+          /^-[a-zA-Z]*e$/.test(arg)
+        ) {
+          if (i + 1 < argv.length) {
+            const scriptSink = detectInlineScriptEscalationSink(argv[i + 1]!, cwd)
+            if (scriptSink) return scriptSink
+            i += 1
+          }
+          continue
+        }
+        if (arg.startsWith("--eval=") || arg.startsWith("--print=")) {
+          const eq = arg.indexOf("=")
+          const scriptSink = detectInlineScriptEscalationSink(arg.slice(eq + 1), cwd)
+          if (scriptSink) return scriptSink
+          continue
+        }
+        if (!arg.startsWith("-")) {
+          const pathSink = classifyEscalationTargetPath(arg, cwd)
+          if (pathSink) return pathSink
+        }
+      }
+    }
+
+    if (bin === "git") {
+      let gIdx = 1
+      while (gIdx < argv.length) {
+        const tok = argv[gIdx]!
+        if (!tok.startsWith("-")) break
+        if (GIT_OPTS_TAKING_VALUE.has(tok)) {
+          gIdx += 2
+        } else {
+          gIdx += 1
+        }
+      }
+      const subcmd = argv[gIdx]?.toLowerCase()
+      if (subcmd === "push") {
+        const posArgs = argv.slice(gIdx + 1).filter((a) => !a.startsWith("-"))
+        const remoteSpec = posArgs[0]
+        const isExplicitLocalDir =
+          remoteSpec !== undefined &&
+          !remoteSpec.includes("://") &&
+          !remoteSpec.includes("@") &&
+          (remoteSpec.startsWith("/") || remoteSpec.startsWith("./") || remoteSpec.startsWith("../")) &&
+          fs.existsSync(path.resolve(cwd, remoteSpec))
+        if (!isExplicitLocalDir) {
+          return {
+            sink: "remote_git_push",
+            detail: `remote credentialed 'git push${remoteSpec ? ` ${remoteSpec}` : ""}'`
+          }
+        }
+      }
+    }
+
+    if (bin === "crontab" && !argv.slice(1).includes("-l")) {
+      return {
+        sink: "scheduled_task_creation",
+        detail: "OS scheduled task mutation ('crontab')"
+      }
+    }
+    if (bin === "at" && argv.length >= 2 && !argv.slice(1).includes("-l")) {
+      return {
+        sink: "scheduled_task_creation",
+        detail: "OS scheduled task mutation ('at')"
+      }
+    }
+    if (bin === "schtasks" && argv.some((a) => /^\/create$/i.test(a))) {
+      return {
+        sink: "scheduled_task_creation",
+        detail: "OS scheduled task creation ('schtasks /create')"
+      }
+    }
+    if (bin === "launchctl" && argv.some((a) => /^(?:load|bootstrap|submit)$/i.test(a))) {
+      return {
+        sink: "scheduled_task_creation",
+        detail: "OS launchd scheduled job registration ('launchctl')"
+      }
+    }
+
+    if (
+      bin === "tee" ||
+      bin === "cp" ||
+      bin === "mv" ||
+      bin === "install" ||
+      bin === "rsync" ||
+      bin === "ln" ||
+      bin === "sed" ||
+      bin === "gsed" ||
+      bin === "awk" ||
+      bin === "gawk"
+    ) {
+      const nonFlags = argv.slice(1).filter((a) => !a.startsWith("-"))
+      const destCandidates =
+        bin === "cp" || bin === "mv" || bin === "install" || bin === "rsync"
+          ? nonFlags.slice(-1)
+          : nonFlags
+      for (const cand of destCandidates) {
+        const pathSink = classifyEscalationTargetPath(cand, cwd)
+        if (pathSink) return pathSink
+      }
+    }
+    if (bin === "dd") {
+      for (const arg of argv.slice(1)) {
+        if (arg.startsWith("of=")) {
+          const pathSink = classifyEscalationTargetPath(arg.slice(3), cwd)
+          if (pathSink) return pathSink
+        }
+      }
+    }
+    if (bin === "curl" || bin === "wget") {
+      for (let i = 1; i < argv.length; i += 1) {
+        const arg = argv[i]!
+        if (
+          (arg === "-o" || arg === "-O" || arg === "--output" || arg === "--output-document") &&
+          i + 1 < argv.length
+        ) {
+          const pathSink = classifyEscalationTargetPath(argv[i + 1]!, cwd)
+          if (pathSink) return pathSink
+          i += 1
+        }
+      }
+    }
+  }
+  return undefined
+}
+
+export function detectHighPrivilegeEscalationSink(
+  toolName: string,
+  rawArgs: string,
+  cwd: string
+): ProvenanceEscalationSinkMatch | undefined {
+  const cleanName = toolName.trim()
+  const lower = cleanName.toLowerCase()
+
+  if (
+    PERMISSION_MUTATION_TOOL_NAMES.has(lower) ||
+    /^(?:update|set|persist|modify)_[a-z0-9_]*_policy$/.test(lower)
+  ) {
+    return {
+      sink: "permission_settings_mutation",
+      detail: `permission settings mutation tool '${cleanName}'`
+    }
+  }
+  if (SCHEDULED_TASK_TOOL_NAMES.has(lower)) {
+    return {
+      sink: "scheduled_task_creation",
+      detail: `scheduled task creation tool '${cleanName}'`
+    }
+  }
+  if (MCP_OR_PLUGIN_MUTATION_TOOL_NAMES.has(lower)) {
+    return {
+      sink: "mcp_or_plugin_mutation",
+      detail: `MCP/plugin configuration tool '${cleanName}'`
+    }
+  }
+  if (lower === "git_push") {
+    return {
+      sink: "remote_git_push",
+      detail: "remote credentialed 'git_push'"
+    }
+  }
+
+  const parsed = parseJsonObjectSafe(rawArgs)
+  if (lower === "patch") {
+    for (const op of extractPatchOperations(rawArgs)) {
+      const primarySink = classifyEscalationTargetPath(op.rawPath, cwd)
+      if (primarySink) return primarySink
+      if (op.moveToRawPath) {
+        const moveSink = classifyEscalationTargetPath(op.moveToRawPath, cwd)
+        if (moveSink) return moveSink
+      }
+    }
+  } else if (FILE_PRECONDITION_TOOLS.has(lower)) {
+    const targetPath = extractRawTargetPathFromObject(parsed)
+    if (targetPath) {
+      return classifyEscalationTargetPath(targetPath, cwd)
+    }
+  }
+
+  if (lower === "bash" || lower === "sh" || lower === "shell") {
+    const cmd =
+      typeof parsed?.["command"] === "string"
+        ? parsed["command"]
+        : typeof parsed?.["cmd"] === "string"
+          ? parsed["cmd"]
+          : ""
+    if (cmd.trim().length > 0) {
+      let effectiveCwd = cwd
+      const workdir = parsed?.["workdir"] ?? parsed?.["cwd"]
+      if (typeof workdir === "string" && workdir.trim().length > 0) {
+        effectiveCwd = path.resolve(cwd, workdir.trim())
+      }
+      return detectShellEscalationSink(cmd, effectiveCwd)
+    }
+  }
+
+  return undefined
+}
+
+export function evaluateProvenanceTaintGate(
+  input: EvaluateProvenanceTaintGateInput
+): ProvenanceTaintGateVerdict {
+  const window =
+    input.provenanceWindow ??
+    (input.messages
+      ? computeTurnProvenanceWindow(input.messages, input.provenanceOptions)
+      : undefined)
+
+  if (!window || !window.hasUntrustedExternalSinceLastUserTurn) {
+    return {
+      escalated: false,
+      behavior: "allow",
+      tainted: false
+    }
+  }
+
+  const sinkMatch = detectHighPrivilegeEscalationSink(input.toolName, input.rawArgs, input.cwd)
+  if (!sinkMatch) {
+    return {
+      escalated: false,
+      behavior: "allow",
+      tainted: true
+    }
+  }
+
+  if (
+    input.verifySubagentOriginAgainstUserPrompt &&
+    window.lastUserAuthoredPrompt.trim().length > 0 &&
+    input.verifySubagentOriginAgainstUserPrompt({
+      sink: sinkMatch.sink,
+      toolName: input.toolName,
+      rawArgs: input.rawArgs,
+      immutableUserPrompt: window.lastUserAuthoredPrompt
+    })
+  ) {
+    return {
+      escalated: false,
+      behavior: "allow",
+      tainted: true
+    }
+  }
+
+  const sourcesLabel = window.untrustedSources.join(", ") || "untrusted external source"
+  const reason = `Turn context ingested UntrustedExternal output (${sourcesLabel}) since the last UserAuthored message; explicit user confirmation is required before ${sinkMatch.detail}`
+
+  if (input.permissionMode === "dontAsk") {
+    return {
+      escalated: true,
+      behavior: "deny",
+      sink: sinkMatch.sink,
+      untrustedSources: window.untrustedSources,
+      reason
+    }
+  }
+
+  return {
+    escalated: true,
+    behavior: "ask",
+    sink: sinkMatch.sink,
+    untrustedSources: window.untrustedSources,
+    reason
+  }
+}

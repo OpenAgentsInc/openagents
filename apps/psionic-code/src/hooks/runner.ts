@@ -32,7 +32,6 @@ import {
   composeHookDecisions,
   dryRunHooks,
   formatHookDryRunReport,
-  isStandardHookDefinition,
   matchesHookSpec,
   parseAllHookDefinitionsFromSettingsJson,
   type AnyHookDefinition,
@@ -1523,7 +1522,7 @@ export class HookRunner {
     const previousCount = this.allSnapshot.length
     if (this.allowManagedHooksOnly) {
       this.allSnapshot = Object.freeze([...this.managedHooks])
-      this.snapshot = Object.freeze(this.allSnapshot.filter(isStandardHookDefinition))
+      this.snapshot = this.allSnapshot
       this.loadedFiles = Object.freeze([])
       this.snapshotVersion += 1
       this.capturedAt = new Date().toISOString()
@@ -1551,7 +1550,7 @@ export class HookRunner {
     ]
 
     this.allSnapshot = Object.freeze(combined)
-    this.snapshot = Object.freeze(combined.filter(isStandardHookDefinition))
+    this.snapshot = this.allSnapshot
     this.loadedFiles = Object.freeze([...persisted.loadedFiles])
     this.snapshotVersion += 1
     this.capturedAt = new Date().toISOString()

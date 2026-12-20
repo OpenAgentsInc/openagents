@@ -18,7 +18,7 @@ import { readStoredPreferences, type PreferenceTuiScreenMode, type ReasoningEffo
 import { withDownloadableLocalModelsForPicker } from "../chat/provider.ts"
 import { listSavedSessions, loadSavedSession, type LoadedSession, type SavedSessionSummary } from "../chat/transcript.ts"
 import type { TuiSessionController } from "../contracts/sessionView.ts"
-import { HOOK_EVENT_NAMES, type HookConfigSource, type HookDefinition } from "../hooks/schema.ts"
+import { ALL_HOOK_EVENT_NAMES, type HookConfigSource, type HookDefinition } from "../hooks/schema.ts"
 import type { McpManager } from "../mcp/client.ts"
 import {
   loadSettingsCascade,
@@ -507,7 +507,7 @@ function serializeHooksForScopeMap(
 ): Record<string, ReadonlyArray<Record<string, unknown>>> {
   const byEvent: Record<string, Array<Record<string, unknown>>> = {}
   for (const hook of hooks) {
-    if (!HOOK_EVENT_NAMES.includes(hook.event)) continue
+    if (!(ALL_HOOK_EVENT_NAMES as ReadonlyArray<string>).includes(hook.event)) continue
     const entry: Record<string, unknown> = { type: hook.type }
     for (const k of [
       "name", "matcher", "if", "command", "url", "headers", "envAllowlist",

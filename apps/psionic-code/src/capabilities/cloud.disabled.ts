@@ -52,6 +52,14 @@ export const cloudCapabilities: CloudCapabilities = {
     return false
   },
 
+  isApprovedOpenAgentsPsionicCloudUrl() {
+    return false
+  },
+
+  applyCloudPsionicWireHeaders() {
+    // no-op in local-psionic v0.2
+  },
+
   buildOpenAgentsCloudEndpoint() {
     throw new Error(
       "Cloud endpoints are not included in Psionic Code v0.2 (local Psionic build)."

@@ -490,6 +490,7 @@ export function expandSkillContentWithHooksEffect(
       if (matches.length > 0) {
         let cursor = 0
         let rebuilt = ""
+        const collectedContextNotes: Array<string> = []
         for (const match of matches) {
           const matchIndex = match.index ?? 0
           const fullToken = match[0]
@@ -514,6 +515,9 @@ export function expandSkillContentWithHooksEffect(
               command: effectiveCommand,
               cwd: execCwd
             })
+            if (engineRes.contextNotes.length > 0) {
+              collectedContextNotes.push(...engineRes.contextNotes)
+            }
             if (engineRes.decision === "deny" || engineRes.decision === "ask") {
               blockedReason =
                 engineRes.reason ??
@@ -531,6 +535,12 @@ export function expandSkillContentWithHooksEffect(
               ...(skill.source !== undefined ? { skillSource: skill.source } : {}),
               command: effectiveCommand
             })
+            if (
+              bridgeRes.composed.additionalContext &&
+              bridgeRes.composed.additionalContext.trim().length > 0
+            ) {
+              collectedContextNotes.push(bridgeRes.composed.additionalContext.trim())
+            }
             if (
               bridgeRes.composed.decision === "deny" ||
               bridgeRes.composed.decision === "ask" ||
@@ -570,6 +580,9 @@ export function expandSkillContentWithHooksEffect(
           }
         }
         rebuilt += out.slice(cursor)
+        if (collectedContextNotes.length > 0) {
+          rebuilt = `${rebuilt}\n\n${collectedContextNotes.join("\n\n")}`
+        }
         out = rebuilt
       }
     }
@@ -653,7 +666,8 @@ export function runTurnSkillsPreFlight(deps: {
   readonly canRunForkedSkill: () => boolean
   readonly runForkedSkillMention: (
     skill: DiscoveredSkillEntry,
-    args: string
+    args: string,
+    preExpandedPrompt?: string | undefined
   ) => Effect.Effect<{
     readonly ok: boolean
     readonly content: string
@@ -797,6 +811,31 @@ export function runTurnSkillsPreFlight(deps: {
 
     const cascadeRules = collectCascadePermissionRules(deps.cascade)
 
+    // Stage C.2b — Gate any interactive `/skill` invocations (`queuedSlashSkills`) whose prompt
+    // deferred `!` inline shell command expansion until Effect preflight (`PreSkillShellCommand` + Layer 4).
+    if (queuedSlashSkills.length > 0 && effectiveUserPrompt.includes("!`")) {
+      for (const slashSkill of queuedSlashSkills) {
+        const escapedName = slashSkill.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+        const blockRe = new RegExp(
+          `<skill name="${escapedName}"[^>]*>[\\s\\S]*?<\\/skill>`
+        )
+        if (!blockRe.test(effectiveUserPrompt)) continue
+        const gatedBody = yield* expandSkillContentWithHooksEffect(slashSkill, "", {
+          sessionId: deps.sessionId,
+          cwd: deps.cwd,
+          trustedWorkspace: deps.trustedWorkspace,
+          rules: cascadeRules,
+          hooks: deps.hooks
+        })
+        if (gatedBody) {
+          effectiveUserPrompt = effectiveUserPrompt.replace(
+            blockRe,
+            `<skill name="${slashSkill.name}" path="${slashSkill.skillPath}">\n${gatedBody}\n</skill>`
+          )
+        }
+      }
+    }
+
     // Stage C.3 — Direct leading `/skill-name` expansion when submitted directly to `streamTurn`
     if (directSlash) {
       const body = readSkillBody(directSlash.skill)
@@ -817,7 +856,11 @@ export function runTurnSkillsPreFlight(deps: {
           trigger: "slash"
         })
         if (directSlash.skill.context === "fork" && deps.canRunForkedSkill()) {
-          const forkRes = yield* deps.runForkedSkillMention(directSlash.skill, directSlash.args)
+          const forkRes = yield* deps.runForkedSkillMention(
+            directSlash.skill,
+            directSlash.args,
+            expanded
+          )
           preTurnSkillBlocks.push(
             `<skill name="${directSlash.skill.name}" path="${directSlash.skill.skillPath}" context="fork">\n${forkRes.content}\n</skill>`
           )
@@ -846,7 +889,12 @@ export function runTurnSkillsPreFlight(deps: {
       })
 
       if (skill.context === "fork" && deps.canRunForkedSkill()) {
-        const forkRes = yield* deps.runForkedSkillMention(skill, deps.userPrompt)
+        const preExpandedForkPrompt = `<skill name="${skill.name}" path="${skill.skillPath}">\n${expandedBody}\n</skill>\n\nUser request: ${deps.userPrompt.trim()}`
+        const forkRes = yield* deps.runForkedSkillMention(
+          skill,
+          deps.userPrompt,
+          preExpandedForkPrompt
+        )
         preTurnSkillBlocks.push(
           `<skill name="${skill.name}" path="${skill.skillPath}" context="fork">\n${forkRes.content}\n</skill>`
         )

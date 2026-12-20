@@ -78,7 +78,8 @@ export function normalizeFileStatePath(filePath: string): string {
   const resolved = path.resolve(filePath)
   try {
     return fs.realpathSync(resolved)
-  } catch {
+  } catch (err) {
+    void err
     // Path does not exist yet (or cannot be realpath'd directly): resolve deepest existing ancestor.
     const trailingSegments: Array<string> = []
     let cursor = resolved
@@ -92,8 +93,8 @@ export function normalizeFileStatePath(filePath: string): string {
       try {
         const ancestorReal = fs.realpathSync(cursor)
         return path.join(ancestorReal, ...trailingSegments)
-      } catch {
-        // Keep walking up
+      } catch (ancErr) {
+        void ancErr
       }
     }
   }
@@ -114,6 +115,7 @@ export class FileStateCache {
   readonly maxBytes: number
   private readonly entries = new Map<string, FileStateEntry>()
   private readonly textSnapshots = new Map<string, string>()
+  private readonly virtualReads = new Map<string, number>()
   private _totalBytes = 0
 
   constructor(options: FileStateCacheOptions = {}) {
@@ -158,6 +160,26 @@ export class FileStateCache {
   has(filePath: string): boolean {
     const key = normalizeFileStatePath(filePath)
     return this.entries.has(key)
+  }
+
+  /**
+   * Record a virtual/remote read stamp for files read via an isolated guest VM (`vsock`),
+   * remote cloud sandbox, or plugin interceptor where the host filesystem does not hold
+   * the authoritative file bytes.
+   */
+  recordVirtualRead(filePath: string, readAtMs = Date.now()): void {
+    const key = normalizeFileStatePath(filePath)
+    this.virtualReads.delete(key)
+    this.virtualReads.set(key, readAtMs)
+    while (this.virtualReads.size > this.maxEntries) {
+      const oldest = this.virtualReads.keys().next().value
+      if (oldest === undefined) break
+      this.virtualReads.delete(oldest)
+    }
+  }
+
+  hasVirtualRead(filePath: string): boolean {
+    return this.virtualReads.has(normalizeFileStatePath(filePath))
   }
 
   /**
@@ -404,8 +426,9 @@ export class FileStateCache {
   delete(filePath: string): boolean {
     const key = normalizeFileStatePath(filePath)
     this.textSnapshots.delete(key)
+    const hadVirtual = this.virtualReads.delete(key)
     const existing = this.entries.get(key)
-    if (!existing) return false
+    if (!existing) return hadVirtual
     this._totalBytes = Math.max(0, this._totalBytes - existing.byteLength)
     this.entries.delete(key)
     return true
@@ -414,6 +437,7 @@ export class FileStateCache {
   clear(): void {
     this.entries.clear()
     this.textSnapshots.clear()
+    this.virtualReads.clear()
     this._totalBytes = 0
   }
 
@@ -433,6 +457,9 @@ export class FileStateCache {
     for (const [key, snap] of this.textSnapshots) {
       copy.textSnapshots.set(key, snap)
     }
+    for (const [key, readAt] of this.virtualReads) {
+      copy.virtualReads.set(key, readAt)
+    }
     return copy
   }
 
@@ -442,6 +469,7 @@ export class FileStateCache {
   restoreFrom(snapshot: FileStateCache): void {
     this.entries.clear()
     this.textSnapshots.clear()
+    this.virtualReads.clear()
     this._totalBytes = 0
     for (const [key, entry] of snapshot.entries) {
       this.entries.set(key, { ...entry })
@@ -449,6 +477,9 @@ export class FileStateCache {
     }
     for (const [key, snap] of snapshot.textSnapshots) {
       this.textSnapshots.set(key, snap)
+    }
+    for (const [key, readAt] of snapshot.virtualReads) {
+      this.virtualReads.set(key, readAt)
     }
     this.evictIfNeeded()
   }

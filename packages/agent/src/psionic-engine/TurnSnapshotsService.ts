@@ -474,6 +474,11 @@ export class TurnSnapshotStore<TMessage = EngineChatMessage> {
     return this.snapshots.length
   }
 
+  getLatestTurnNumber(): number {
+    const latest = this.snapshots[this.snapshots.length - 1]
+    return latest ? latest.turn : 1
+  }
+
   listTurns(): ReadonlyArray<TurnSnapshotSummary> {
     return this.snapshots.map((snap) => ({
       id: snap.id,
@@ -516,9 +521,36 @@ export class TurnSnapshotStore<TMessage = EngineChatMessage> {
     readonly promptPreview: string
     readonly fileStateCacheBefore?: FileStateCache | undefined
   }): TurnSnapshotSummary {
-    const existingIdx = this.snapshots.findIndex((s) => s.turn === input.turn && !s.committed)
-    if (existingIdx >= 0) {
-      this.snapshots.splice(existingIdx, 1)
+    let carriedFiles: Map<string, FilePreEditSnapshot> | undefined
+    let carriedHistoryBefore: ReadonlyArray<TMessage> | undefined
+    let carriedHistoryLengthBefore: number | undefined
+    let carriedTurnsBefore: number | undefined
+    let carriedFileStateCacheBefore: FileStateCache | undefined
+
+    for (let i = this.snapshots.length - 1; i >= 0; i -= 1) {
+      const s = this.snapshots[i]!
+      if (s.committed) continue
+      if (s.turn === input.turn) {
+        this.snapshots.splice(i, 1)
+        if (s.files.size > 0) {
+          if (!carriedFiles) {
+            carriedFiles = new Map(s.files)
+          } else {
+            for (const [fp, snap] of s.files) {
+              carriedFiles.set(fp, snap)
+            }
+          }
+          carriedHistoryBefore = s.historyBefore ?? carriedHistoryBefore
+          carriedHistoryLengthBefore = s.historyLengthBefore
+          carriedTurnsBefore = s.turnsBefore
+          carriedFileStateCacheBefore = s.fileStateCacheBefore ?? carriedFileStateCacheBefore
+        }
+      } else if (s.files.size > 0) {
+        // Seal prior failed turn's pre-overwrite file blobs so `/rewind` never loses dirty files.
+        s.committed = true
+      } else {
+        this.snapshots.splice(i, 1)
+      }
     }
 
     const preview = input.promptPreview.replace(/\s+/g, " ").trim().slice(0, 80)
@@ -526,17 +558,20 @@ export class TurnSnapshotStore<TMessage = EngineChatMessage> {
       id: `turn-${input.turn}`,
       turn: input.turn,
       transcriptHeadUuid: input.transcriptHeadUuid,
-      historyLengthBefore: input.historyLengthBefore,
-      historyBefore: input.historyBefore,
-      turnsBefore: input.turnsBefore,
+      historyLengthBefore: carriedHistoryLengthBefore ?? input.historyLengthBefore,
+      historyBefore: carriedHistoryBefore ?? input.historyBefore,
+      turnsBefore: carriedTurnsBefore ?? input.turnsBefore,
       promptPreview: preview,
       startedAt: new Date().toISOString(),
       committed: false,
-      files: new Map(),
-      fileStateCacheBefore: input.fileStateCacheBefore
+      files: carriedFiles ?? new Map(),
+      fileStateCacheBefore: carriedFileStateCacheBefore ?? input.fileStateCacheBefore
     }
     this.snapshots.push(entry)
     this.evictExcessTurns()
+    if (carriedFiles && carriedFiles.size > 0) {
+      this.persistManifest()
+    }
 
     return {
       id: entry.id,
@@ -547,7 +582,7 @@ export class TurnSnapshotStore<TMessage = EngineChatMessage> {
       promptPreview: entry.promptPreview,
       startedAt: entry.startedAt,
       committed: entry.committed,
-      files: {}
+      files: Object.fromEntries(entry.files.entries())
     }
   }
 
