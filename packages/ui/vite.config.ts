@@ -23,6 +23,7 @@ export default {
         workbench: path.resolve(here, "src/workbench/index.ts"),
         "desktop-kit": path.resolve(here, "src/desktop-kit/index.ts"),
         voice: path.resolve(here, "src/voice/index.ts"),
+        wallet: path.resolve(here, "src/wallet/index.ts"),
         showcase: path.resolve(here, "src/showcase/index.ts"),
         experimental: path.resolve(here, "src/experimental/index.ts")
       },

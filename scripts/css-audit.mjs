@@ -77,6 +77,7 @@ export const SHEET_TIER = {
   "voice-funnel.css": "components",
   "desktop-kit.css": "components",
   "ide-workbench.css": "components",
+  "wallet.css": "components",
   "sidebar.css": "shell",
   "darklit-shell-nav.css": "shell",
   "app-shell.css": "shell",

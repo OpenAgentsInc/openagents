@@ -26,6 +26,7 @@
 @import "./oa-composer.css";
 @import "./ide-workbench.css";
 @import "./voice-funnel.css";
+@import "./wallet.css";
 
 /* 5. Shell */
 @import "./sidebar.css";

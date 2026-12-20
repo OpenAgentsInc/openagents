@@ -42,6 +42,7 @@
 @import "./ide-workbench.css";
 @import "./voice-funnel.css";
 @import "./desktop-kit.css";
+@import "./wallet.css";
 
 /* 5. Shell */
 @import "./sidebar.css";

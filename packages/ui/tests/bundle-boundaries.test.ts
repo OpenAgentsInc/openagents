@@ -90,6 +90,7 @@ describe("@openagentsinc/ui package & bundle boundaries", () => {
       "src/workbench/index.ts",
       "src/desktop-kit/index.ts",
       "src/voice/index.ts",
+      "src/wallet/index.ts",
       "src/RsiLoopPrimitives.ts"
     ]
     for (const rel of entries) {
@@ -145,7 +146,8 @@ describe("@openagentsinc/ui package & bundle boundaries", () => {
       "ide-workbench.css",
       "app-shell.css",
       "desktop-kit.css",
-      "desktop-chrome.css"
+      "desktop-chrome.css",
+      "wallet.css"
     ]
     for (const file of layeredFiles) {
       const css = fs.readFileSync(path.join(stylesRoot, file), "utf8")
@@ -175,10 +177,10 @@ describe("@openagentsinc/ui package & bundle boundaries", () => {
     expect(violations).toEqual([])
   })
 
-  it("enforces zero raw HTML controls (h.button/input/textarea/select) in ai/, desktop-kit/, and workbench/", () => {
+  it("enforces zero raw HTML controls (h.button/input/textarea/select) in ai/, desktop-kit/, voice/, wallet/, and workbench/", () => {
     const rawControlRe = /\bh\.(button|input|textarea|select)\b/
     const violations: Array<string> = []
-    for (const sub of ["ai", "desktop-kit", "voice", "workbench"]) {
+    for (const sub of ["ai", "desktop-kit", "voice", "wallet", "workbench"]) {
       const dir = path.join(srcRoot, sub)
       if (!fs.existsSync(dir)) continue
       for (const file of collectTsFiles(dir)) {
@@ -192,5 +194,24 @@ describe("@openagentsinc/ui package & bundle boundaries", () => {
       }
     }
     expect(violations, "use primitives/ controls instead of raw h.button/input/textarea/select").toEqual([])
+  })
+
+  it("enforces zero @openagentsinc/wallet or node:* imports in packages/ui/src/wallet/", () => {
+    const walletDir = path.join(srcRoot, "wallet")
+    const violations: Array<string> = []
+    for (const file of collectTsFiles(walletDir)) {
+      const source = fs.readFileSync(file, "utf8")
+      for (const spec of extractStaticImports(source)) {
+        if (
+          spec === "@openagentsinc/wallet" ||
+          spec.startsWith("@openagentsinc/wallet/") ||
+          spec.startsWith("@breeztech/") ||
+          spec.startsWith("node:")
+        ) {
+          violations.push(`${path.relative(pkgRoot, file)} -> ${spec}`)
+        }
+      }
+    }
+    expect(violations, "packages/ui/src/wallet must stay 100% browser- and SSR-safe").toEqual([])
   })
 })

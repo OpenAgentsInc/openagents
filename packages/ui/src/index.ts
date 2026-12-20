@@ -61,6 +61,7 @@ export * from "./workbench/ThreadInboxSidebar.ts"
 export * from "./desktop-kit/index.ts"
 export * from "./dom/index.ts"
 export * from "./voice/index.ts"
+export * from "./wallet/index.ts"
 export * from "./slots/SlotRegistry.ts"
 // Darklit primitives (#14429). Keep this block together.
 export * from "./WordBudget.ts"

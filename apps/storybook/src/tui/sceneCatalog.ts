@@ -6,11 +6,13 @@ import { codexCatalogBScenes } from "./scenes/codexCatalogB.ts"
 import { managementAndSafetyModalScenes } from "./scenes/managementAndSafetyModals.ts"
 import { pickersAndSearchModalScenes } from "./scenes/pickersAndSearchModals.ts"
 import { shellAndTranscriptScenes } from "./scenes/shellAndTranscript.ts"
+import { walletModalScenes } from "./scenes/walletModalScene.ts"
 
 export const ALL_TUI_SCENES: ReadonlyArray<TuiSceneDefinition<Record<string, unknown>>> = [
   ...shellAndTranscriptScenes,
   ...pickersAndSearchModalScenes,
   ...managementAndSafetyModalScenes,
+  ...walletModalScenes,
   ...codexCatalogAScenes,
   ...codexCatalogBScenes,
   ...claudeCatalogAScenes,
