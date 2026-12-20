@@ -34,6 +34,111 @@ import {
   type ToolStatusBadge
 } from "./renderShared.ts"
 
+interface DerivedAgentMeta {
+  readonly toolUses: number
+  readonly tokens?: number | undefined
+  readonly durationMs?: number | undefined
+  readonly model?: string | undefined
+  readonly effort?: string | undefined
+  readonly prompt?: string | undefined
+  readonly response?: string | undefined
+  readonly liveActivity?: string | undefined
+}
+
+function parseIntegerTokenCount(raw: string | undefined): number | undefined {
+  if (!raw) return undefined
+  const digits = raw.replaceAll(",", "").trim()
+  if (!/^\d+$/.test(digits)) return undefined
+  const parsed = Number.parseInt(digits, 10)
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined
+}
+
+function deriveAgentMetaFromInput(
+  input: ToolRenderInput,
+  args: Readonly<Record<string, unknown>>,
+  agentType: string
+): DerivedAgentMeta {
+  const tree = input.agentTree
+  let toolUses = tree?.toolUses
+  let tokens = tree?.tokens
+  let durationMs = input.durationMs ?? input.elapsedMs
+  let model = tree?.model
+  let effort = tree?.effort
+  const prompt = tree?.prompt ?? readStringArg(args, ["prompt"])
+  let response = tree?.response
+
+  const rawOutput = readRawToolOutput(input)
+  if (rawOutput) {
+    const tagMatch = /<subagent_result\b([^>]*)>([\s\S]*?)<\/subagent_result>/i.exec(rawOutput)
+    if (tagMatch) {
+      const attrs = tagMatch[1] ?? ""
+      const readAttr = (attrName: string): string | undefined => {
+        const m = new RegExp(`\\b${attrName}="([^"]*)"`, "i").exec(attrs)
+        return m?.[1]?.trim() || undefined
+      }
+      if (toolUses === undefined) {
+        toolUses = parseIntegerTokenCount(readAttr("tools"))
+      }
+      if (tokens === undefined) {
+        tokens = parseIntegerTokenCount(readAttr("tokens"))
+      }
+      if (durationMs === undefined) {
+        durationMs = parseIntegerTokenCount(readAttr("duration_ms"))
+      }
+      if (!model) {
+        model = readAttr("model")
+      }
+      if (!effort) {
+        effort = readAttr("reasoning_effort")
+      }
+      if (!response) {
+        const inner = (tagMatch[2] ?? "").trim()
+        if (inner.length > 0) response = inner
+      }
+    }
+  }
+
+  if (input.preview) {
+    if (toolUses === undefined) {
+      const m = /\b(\d+)\s+tools?\b/i.exec(input.preview)
+      toolUses = parseIntegerTokenCount(m?.[1])
+    }
+    if (tokens === undefined) {
+      const m = /\b([\d,]+)\s+tok(?:ens?)?\b/i.exec(input.preview)
+      tokens = parseIntegerTokenCount(m?.[1])
+    }
+  }
+
+  let liveActivity: string | undefined
+  const progress = input.progressDetail?.trim()
+  if (progress && progress.length > 0) {
+    if (toolUses === undefined) {
+      const m = /\b(\d+)\s+tools?\b/i.exec(progress)
+      toolUses = parseIntegerTokenCount(m?.[1])
+    }
+    if (input.state === "running") {
+      const stripped = progress
+        .replace(/^\d+\s+tools?\s*·\s*/i, "")
+        .replace(new RegExp(`^${agentType.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*·\\s*`, "i"), "")
+        .trim()
+      if (stripped.length > 0) {
+        liveActivity = truncateText(stripped, 64)
+      }
+    }
+  }
+
+  return {
+    toolUses: toolUses ?? 0,
+    ...(tokens !== undefined ? { tokens } : {}),
+    ...(durationMs !== undefined ? { durationMs } : {}),
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
+    ...(prompt ? { prompt } : {}),
+    ...(response ? { response } : {}),
+    ...(liveActivity ? { liveActivity } : {})
+  }
+}
+
 /** Inline `Agent` / Subagent `├─`/`└─` tree renderer (`S3-26`). */
 export function renderAgentTool(input: ToolRenderInput, ctx: ToolRenderContext): ToolRenderPlan {
   const args = parseToolArgsObject(input)
@@ -42,6 +147,7 @@ export function renderAgentTool(input: ToolRenderInput, ctx: ToolRenderContext):
     tree?.agentType ??
     readStringArg(args, ["subagent_type", "agentType", "type", "role"]) ??
     "agent"
+  const derived = deriveAgentMetaFromInput(input, args, agentType)
   const description =
     tree?.label ??
     readStringArg(args, ["description", "name", "task"]) ??
@@ -56,30 +162,33 @@ export function renderAgentTool(input: ToolRenderInput, ctx: ToolRenderContext):
         ? "warning"
         : "info"
   const typeBadge: ToolStatusBadge = {
-    label: tree?.model ? `${agentType} · ${tree.model}` : agentType,
+    label: derived.model ? `${agentType} · ${derived.model}` : agentType,
     tone: badgeTone
   }
 
   const lines: Array<ToolRenderLine> = []
   const metaParts: Array<string> = []
-  const uses = tree?.toolUses ?? 0
+  const uses = derived.toolUses
   metaParts.push(`${uses} ${uses === 1 ? "tool use" : "tool uses"}`)
-  if (tree?.tokens !== undefined) {
-    metaParts.push(`${formatCompactTokens(tree.tokens)} tokens`)
+  if (derived.tokens !== undefined) {
+    metaParts.push(`${formatCompactTokens(derived.tokens)} tokens`)
   }
-  const dur = input.durationMs ?? input.elapsedMs
+  const dur = derived.durationMs
   if (dur !== undefined) {
     metaParts.push(formatCompactDuration(dur))
   }
-  if (tree?.effort) {
-    metaParts.push(`effort:${tree.effort}`)
+  if (derived.effort) {
+    metaParts.push(`effort:${derived.effort}`)
+  }
+  if (derived.liveActivity) {
+    metaParts.push(derived.liveActivity)
   }
 
   const recent = (tree?.recentTools ?? []).slice(-3)
   const hasVerbosePromptOrResponse =
     ctx.verbose &&
-    ((tree?.prompt && tree.prompt.trim().length > 0) ||
-      (tree?.response && tree.response.trim().length > 0))
+    ((derived.prompt && derived.prompt.trim().length > 0) ||
+      (derived.response && derived.response.trim().length > 0))
 
   const hasSubItems = recent.length > 0 || hasVerbosePromptOrResponse
   lines.push(
@@ -90,13 +199,14 @@ export function renderAgentTool(input: ToolRenderInput, ctx: ToolRenderContext):
       {
         styled: new StyledText([
           bold(fg(ctx.theme.text.primary)(`${uses} ${uses === 1 ? "tool use" : "tool uses"}`)),
-          ...(tree?.tokens !== undefined
-            ? [fg(ctx.theme.text.muted)(` · ${formatCompactTokens(tree.tokens)} tokens`)]
+          ...(derived.tokens !== undefined
+            ? [fg(ctx.theme.text.muted)(` · ${formatCompactTokens(derived.tokens)} tokens`)]
             : []),
           ...(dur !== undefined
             ? [fg(ctx.theme.text.muted)(` · ${formatCompactDuration(dur)}`)]
             : []),
-          ...(tree?.effort ? [dim(fg(ctx.theme.text.subtle)(` · ${tree.effort}`))] : [])
+          ...(derived.effort ? [dim(fg(ctx.theme.text.subtle)(` · ${derived.effort}`))] : []),
+          ...(derived.liveActivity ? [fg(ctx.theme.text.accent)(` · ${derived.liveActivity}`)] : [])
         ])
       }
     )
@@ -120,24 +230,24 @@ export function renderAgentTool(input: ToolRenderInput, ctx: ToolRenderContext):
     lines.push(makeLine(branch, `${friendly}${childArg}${childTiming}`, tone))
   })
 
-  if (ctx.verbose && tree?.prompt && tree.prompt.trim().length > 0) {
-    const promptLines = splitNonTrailingLines(tree.prompt).slice(0, 40)
+  if (ctx.verbose && derived.prompt && derived.prompt.trim().length > 0) {
+    const promptLines = splitNonTrailingLines(derived.prompt).slice(0, 40)
     promptLines.forEach((pLine, idx) => {
-      const branch = idx === promptLines.length - 1 && !tree.response ? "  └─ " : "  ├─ "
+      const branch = idx === promptLines.length - 1 && !derived.response ? "  └─ " : "  ├─ "
       lines.push(makeLine(branch, idx === 0 ? `Prompt: ${pLine}` : pLine, "muted"))
     })
   }
 
   let truncated = 0
-  if (ctx.verbose && tree?.response && tree.response.trim().length > 0) {
-    const respLines = splitNonTrailingLines(tree.response)
+  if (ctx.verbose && derived.response && derived.response.trim().length > 0) {
+    const respLines = splitNonTrailingLines(derived.response)
     const shown = respLines.slice(0, MAX_VERBOSE_OUTPUT_LINES)
     shown.forEach((rLine, idx) => {
       const branch = idx === shown.length - 1 ? "  └─ " : "  ├─ "
       lines.push(makeLine(branch, rLine, "secondary"))
     })
     truncated = Math.max(0, respLines.length - shown.length)
-  } else if (!ctx.verbose && (tree?.response || tree?.prompt) && !hasSubItems) {
+  } else if (!ctx.verbose && (derived.response || derived.prompt) && !hasSubItems && input.state !== "running") {
     lines.push(
       makeLine("  └─ ", "(ctrl+o to expand prompt & response)", "muted", {
         isTruncationHint: true

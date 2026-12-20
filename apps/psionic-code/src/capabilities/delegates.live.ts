@@ -27,8 +27,19 @@ import {
   type SubagentHarnessSessionHandle,
   type SubagentHarnessTarget
 } from "../chat/subagentHarnesses.ts"
-import { matchCatalogModel, optionToEndpoint, type ChatTurnEvent } from "../chat/provider.ts"
-import { resolveSubagentReasoningEffort } from "../chat/subagent.ts"
+import {
+  isSupportedLocalModel,
+  matchCatalogModel,
+  optionToEndpoint,
+  resolveKnownCloudModel,
+  type ChatTurnEvent
+} from "../chat/provider.ts"
+import {
+  formatLocalCrossModelDelegationError,
+  isLocalSubagentEndpoint,
+  isSameLocalSubagentModel,
+  resolveSubagentReasoningEffort
+} from "../chat/subagent.ts"
 import { createPsionicCloudHarnessAdapter } from "../chat/harnesses/psionicCloudHarness.ts"
 import {
   createAntigravityHarnessController,
@@ -108,6 +119,58 @@ export function isFallbackEligibleTurnFailure(err: unknown): boolean {
   return false
 }
 
+function buildActiveLocalPsionicAvailability(
+  options: CreateSessionDelegationHostOptions
+): SubagentHarnessAvailability {
+  const ep = options.getEndpoint()
+  const catalog = options.getCatalog()
+  const parentIsLocal = isLocalSubagentEndpoint(ep)
+  if (parentIsLocal) {
+    const matched = matchCatalogModel(catalog, ep.model)
+    const activeEntry = {
+      id: ep.model,
+      label: matched?.label ?? ep.model,
+      aliases: matched?.aliases ? [...matched.aliases] : []
+    }
+    return {
+      harness: "psionic-local",
+      displayName: "Local Psionic",
+      ready: true,
+      billingSource: "local-free",
+      models: [activeEntry],
+      statusSummary: `$0.00 · ${ep.model} (${ep.provider})`
+    }
+  }
+  const liveLocalModels = catalog
+    .filter(
+      (m) =>
+        m.status === "live" &&
+        isLocalSubagentEndpoint({
+          provider: m.provider,
+          model: m.id,
+          baseUrl: m.baseUrl,
+          status: m.status
+        })
+    )
+    .map((m) => ({
+      id: m.id,
+      label: m.label,
+      aliases: [...(m.aliases ?? [])]
+    }))
+  const models =
+    liveLocalModels.length > 0
+      ? liveLocalModels
+      : [{ id: ep.model, label: ep.model, aliases: [] }]
+  return {
+    harness: "psionic-local",
+    displayName: "Local Psionic",
+    ready: true,
+    billingSource: "local-free",
+    models,
+    statusSummary: `$0.00 · ${models[0]!.id} (${ep.provider})`
+  }
+}
+
 function createLocalPsionicAdapter(
   options: CreateSessionDelegationHostOptions,
   getActiveDispatchRequest: () => SessionDelegationDispatchRequest | undefined
@@ -116,30 +179,7 @@ function createLocalPsionicAdapter(
     id: "psionic-local",
     displayName: "Local Psionic",
     billingSource: "local-free",
-    probeAvailability: () =>
-      Effect.sync(() => {
-        const ep = options.getEndpoint()
-        const catalog = options.getCatalog()
-        const localModels = catalog
-          .filter((m) => m.status === "live" || m.provider.startsWith("psionic-"))
-          .map((m) => ({
-            id: m.id,
-            label: m.label,
-            aliases: [...(m.aliases ?? [])]
-          }))
-        const models =
-          localModels.length > 0
-            ? localModels
-            : [{ id: ep.model, label: ep.model, aliases: ["pq4a", "local"] }]
-        return {
-          harness: "psionic-local",
-          displayName: "Local Psionic",
-          ready: true,
-          billingSource: "local-free",
-          models,
-          statusSummary: `$0.00 · ${ep.model} (${ep.provider})`
-        } satisfies SubagentHarnessAvailability
-      }),
+    probeAvailability: () => Effect.sync(() => buildActiveLocalPsionicAvailability(options)),
     createSession: (input: SubagentHarnessDispatchInput) =>
       Effect.gen(function* () {
         const activeReq = getActiveDispatchRequest()
@@ -154,9 +194,37 @@ function createLocalPsionicAdapter(
         }
         const parentEndpoint = options.getEndpoint()
         const catalog = options.getCatalog()
+        const parentIsLocal = isLocalSubagentEndpoint(parentEndpoint)
         let resolvedEndpoint = parentEndpoint
         const requestedModel = input.target.model?.trim()
-        if (requestedModel && requestedModel.length > 0 && requestedModel !== "inherit") {
+        const explicitRequested =
+          activeReq.requestedModel?.trim() || input.customProfile?.model?.trim() || ""
+
+        if (parentIsLocal) {
+          // Local models must NEVER delegate to a different local model (users normally only
+          // have one local model loaded in memory). Explicit cross-local overrides fail fast,
+          // while stale policy defaults (e.g. saved `local/pq4a`) inherit the active local model.
+          if (
+            explicitRequested.length > 0 &&
+            explicitRequested.toLowerCase() !== "inherit"
+          ) {
+            const matchedExplicit = matchCatalogModel(catalog, explicitRequested)
+            if (!isSameLocalSubagentModel(explicitRequested, parentEndpoint, matchedExplicit)) {
+              return yield* Effect.fail(
+                new SubagentHarnessError({
+                  harness: "psionic-local",
+                  code: "policy_denied",
+                  retryable: false,
+                  message: formatLocalCrossModelDelegationError(
+                    parentEndpoint.model,
+                    matchedExplicit?.id ?? explicitRequested
+                  )
+                })
+              )
+            }
+          }
+          resolvedEndpoint = parentEndpoint
+        } else if (requestedModel && requestedModel.length > 0 && requestedModel.toLowerCase() !== "inherit") {
           const matched = matchCatalogModel(catalog, requestedModel)
           if (matched && matched.status !== "local-installed" && matched.status !== "not-installed") {
             resolvedEndpoint = optionToEndpoint(matched)
@@ -205,14 +273,7 @@ function makeSessionDelegationHost(
 
   let currentDispatchReq: SessionDelegationDispatchRequest | undefined
   let cachedAvailabilities: ReadonlyArray<SubagentHarnessAvailability> = [
-    {
-      harness: "psionic-local",
-      displayName: "Local Psionic",
-      ready: true,
-      billingSource: "local-free",
-      models: [{ id: options.getEndpoint().model, label: options.getEndpoint().model, aliases: ["pq4a"] }],
-      statusSummary: `$0.00 · ${options.getEndpoint().model}`
-    }
+    buildActiveLocalPsionicAvailability(options)
   ]
   let sessionSpentUsd = 0
   let hasConfirmedPaidInSession = false
@@ -298,9 +359,18 @@ function makeSessionDelegationHost(
     getPolicyTools: () => policyTools,
     formatPromptSection: () => {
       if (options.getDepth() > 0) return ""
+      const liveLocal = buildActiveLocalPsionicAvailability(options)
+      const hasLocal = cachedAvailabilities.some(
+        (a) => a.harness.trim().toLowerCase() === "psionic-local"
+      )
+      const freshAvailabilities = hasLocal
+        ? cachedAvailabilities.map((a) =>
+            a.harness.trim().toLowerCase() === "psionic-local" ? liveLocal : a
+          )
+        : [liveLocal, ...cachedAvailabilities]
       return formatDelegationPolicyPromptSection({
         snapshot: store.getEffective(),
-        availabilities: cachedAvailabilities,
+        availabilities: freshAvailabilities,
         sessionSpentUsd,
         advisorHint
       })
@@ -328,22 +398,82 @@ function makeSessionDelegationHost(
       Effect.gen(function* () {
         const snapshot = store.getEffective()
         const parentEndpoint = options.getEndpoint()
+        const catalog = options.getCatalog()
+        const parentIsLocal = isLocalSubagentEndpoint(parentEndpoint)
+        const explicitRequestedModel =
+          request.requestedModel?.trim() || request.customProfile?.model?.trim() || ""
+        const explicitRequestedHarness =
+          request.requestedHarness?.trim().toLowerCase() ||
+          request.customProfile?.harness?.trim().toLowerCase() ||
+          ""
+
+        // Disallow a local model from delegating subagents to a different local model
+        // (users normally only keep 1 local model in memory).
+        if (
+          parentIsLocal &&
+          explicitRequestedModel.length > 0 &&
+          explicitRequestedModel.toLowerCase() !== "inherit"
+        ) {
+          const matchedExplicit = matchCatalogModel(catalog, explicitRequestedModel)
+          const explicitLower = explicitRequestedModel.toLowerCase()
+          const isExplicitCloudModel =
+            resolveKnownCloudModel(explicitRequestedModel) !== undefined ||
+            (matchedExplicit !== undefined &&
+              !isLocalSubagentEndpoint({
+                provider: matchedExplicit.provider,
+                model: matchedExplicit.id,
+                status: matchedExplicit.status
+              }))
+          const targetsLocalHarness =
+            explicitRequestedHarness === "" ||
+            explicitRequestedHarness === "auto" ||
+            explicitRequestedHarness === "psionic-local" ||
+            explicitRequestedHarness === "local"
+          const isExplicitLocalTarget =
+            isSupportedLocalModel(explicitRequestedModel) ||
+            explicitLower.startsWith("local/") ||
+            explicitLower.startsWith("psionic/") ||
+            (matchedExplicit !== undefined &&
+              isLocalSubagentEndpoint({
+                provider: matchedExplicit.provider,
+                model: matchedExplicit.id,
+                status: matchedExplicit.status
+              })) ||
+            (targetsLocalHarness && !isExplicitCloudModel)
+          if (
+            isExplicitLocalTarget &&
+            !isSameLocalSubagentModel(explicitRequestedModel, parentEndpoint, matchedExplicit)
+          ) {
+            return {
+              ok: false as const,
+              error: formatLocalCrossModelDelegationError(
+                parentEndpoint.model,
+                matchedExplicit?.id ?? explicitRequestedModel
+              )
+            }
+          }
+        }
+
         // When no user/project/session delegation policy has been customized yet AND the parent
         // session is ALREADY running on OpenAgents Cloud (explicit `--cloud` / cloud parent model),
         // preserve seamless OpenAgents Cloud subagent model selection (`neon`/`carbon`) without
-        // blocking on local-first defaults. Local PQ4A parents remain strictly fail-closed
+        // blocking on local-first defaults. Local parents remain strictly fail-closed
         // (`allowPaidCredits: false`, `allowExternalHarness: false`) until the user opts in.
         const parentIsAlreadyCloud =
           parentEndpoint.provider === "openagents" || options.getMode() === "cloud"
+        const requestedCloudModel =
+          typeof request.requestedModel === "string" &&
+          request.requestedModel.trim().length > 0 &&
+          request.requestedModel.trim().toLowerCase() !== "inherit" &&
+          (resolveKnownCloudModel(request.requestedModel.trim()) !== undefined ||
+            matchCatalogModel(catalog, request.requestedModel.trim())?.provider === "openagents")
         const explicitLegacyCloudModelRequest =
           snapshot.activeScope === "default" &&
           options.getCloudAuth() !== undefined &&
           options.getMode() !== "local" &&
           request.requestedHarness === undefined &&
           request.tier === undefined &&
-          typeof request.requestedModel === "string" &&
-          request.requestedModel.trim().length > 0 &&
-          request.requestedModel.trim().toLowerCase() !== "inherit"
+          requestedCloudModel
         const effectivePolicy =
           snapshot.activeScope === "default" && (parentIsAlreadyCloud || explicitLegacyCloudModelRequest)
             ? {
@@ -365,7 +495,7 @@ function makeSessionDelegationHost(
                       harness: "psionic-cloud" as const,
                       model: parentIsAlreadyCloud ? parentEndpoint.model : "google/gemini-4-neon"
                     },
-                    { harness: "psionic-local" as const, model: parentEndpoint.model }
+                    { harness: "psionic-local" as const, model: "inherit" }
                   ]
                 },
                 guardrails: {
@@ -381,14 +511,7 @@ function makeSessionDelegationHost(
 
         const availabilities: ReadonlyArray<SubagentHarnessAvailability> = isDefaultCloudBypass
           ? [
-              {
-                harness: "psionic-local",
-                displayName: "Local Psionic",
-                ready: true,
-                billingSource: "local-free",
-                models: [{ id: parentEndpoint.model, label: parentEndpoint.model, aliases: ["pq4a"] }],
-                statusSummary: `$0.00 · ${parentEndpoint.model}`
-              },
+              buildActiveLocalPsionicAvailability(options),
               {
                 harness: "psionic-cloud",
                 displayName: "Psionic Cloud (Neon)",

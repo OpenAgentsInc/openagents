@@ -214,6 +214,7 @@ import {
   isLocalPsionicGlimmerEndpoint,
   isLocalPsionicQwen4Endpoint,
   matchCatalogModel,
+  resolveKnownCloudModel,
   optionToEndpoint,
   prewarmPsionicQwen4Prefix,
   resolveCanonicalLocalPsionicEndpoint,
@@ -269,6 +270,8 @@ import type {
 } from "./speculativeCompaction.ts"
 import {
   SubagentRegistry,
+  isLocalSubagentEndpoint,
+  isSameLocalSubagentModel,
   type SubagentSessionFactoryInput,
   type SubagentWorkspaceTool
 } from "./subagent.ts"
@@ -2390,6 +2393,18 @@ export class ChatSession {
     const prev = this.endpoint.model
     const baseUrlChanged = this.endpoint.baseUrl !== endpoint.baseUrl
     this.endpoint = endpoint
+    // If switching to a local model while a different local subagent override was configured,
+    // clear it back to inherit so local sessions never delegate to another local model.
+    if (
+      this.subagentModel !== undefined &&
+      isLocalSubagentEndpoint(endpoint) &&
+      resolveKnownCloudModel(this.subagentModel) === undefined
+    ) {
+      const matchedSub = matchCatalogModel(this.catalog, this.subagentModel)
+      if (!isSameLocalSubagentModel(this.subagentModel, endpoint, matchedSub)) {
+        this.subagentModel = undefined
+      }
+    }
     if (cloudCapabilities.cloudEnabled && endpoint.provider === "openagents" && this.mode === "local") {
       this.mode = "auto"
     }

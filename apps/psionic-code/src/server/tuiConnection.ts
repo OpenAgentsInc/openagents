@@ -67,7 +67,13 @@ export async function resolveTuiServerConnection(
         options.autostart ??
         (options.standalone === true || serverUrl !== undefined ? false : true)
       const serviceFile = getDaemonStateFilePath(options.daemonDir ?? resolveDefaultDaemonDir())
-      const driver = makeChatSessionDriver(options)
+      const driver = makeChatSessionDriver({
+        ...options,
+        defaultSessionOptions: {
+          headless: false,
+          ...options.defaultSessionOptions
+        }
+      })
 
       const resolved = yield* ServerConnection.resolve({
         server: serverUrl,
@@ -149,7 +155,8 @@ export function createTuiServerBridge(
           contextLimit: input.contextLimit,
           systemPrompt: input.systemPrompt,
           permissionMode: input.permissionMode,
-          reasoningEffort: input.reasoningEffort
+          reasoningEffort: input.reasoningEffort,
+          headless: false
         })
       ),
     close: async () => {

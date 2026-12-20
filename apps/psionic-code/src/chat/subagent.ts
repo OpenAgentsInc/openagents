@@ -67,10 +67,16 @@ import {
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
   ReasoningEffortProfile,
   buildOpenAgentsCloudEndpoint,
+  isLocalOnlyModelEndpoint,
   isLocalPsionicMetalEndpoint,
+  isSupportedLocalMistral5NanoModel,
+  isSupportedLocalModel,
+  isSupportedLocalMuseGlimmerModel,
+  isSupportedLocalPq4aModel,
   matchCatalogModel,
   optionToEndpoint,
   probeEndpointServerInfo,
+  resolveCanonicalLocalPsionicEndpoint,
   resolveKnownCloudModel,
   resolveLocalEndpointSlotLimit,
   seedPsionicPromptPrefix,
@@ -799,6 +805,71 @@ export interface ResolveSubagentEndpointOptions {
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
 }
 
+const LOCAL_SUBAGENT_PROVIDERS = new Set([
+  "psionic",
+  "psionic-local",
+  "local",
+  "ollama",
+  "lmstudio",
+  "llama-cpp",
+  "mlx"
+])
+
+export function isLocalSubagentEndpoint(
+  endpoint: Pick<ChatEndpoint, "provider" | "model"> & {
+    readonly baseUrl?: string | undefined
+    readonly status?: AvailableModelOption["status"] | undefined
+  }
+): boolean {
+  if (endpoint.status === "cloud") return false
+  const providerLower = endpoint.provider.trim().toLowerCase()
+  if (providerLower === "openagents" || providerLower === "psionic-cloud") {
+    return false
+  }
+  if (
+    isLocalOnlyModelEndpoint(endpoint) ||
+    isSupportedLocalModel(endpoint.model) ||
+    LOCAL_SUBAGENT_PROVIDERS.has(providerLower) ||
+    providerLower.startsWith("psionic-")
+  ) {
+    return true
+  }
+  return false
+}
+
+export function canonicalLocalModelKey(modelId: string): string {
+  const trimmed = modelId.trim()
+  if (isSupportedLocalPq4aModel(trimmed)) return "local/pq4a"
+  if (isSupportedLocalMistral5NanoModel(trimmed)) return "local/mistral-5-nano"
+  if (isSupportedLocalMuseGlimmerModel(trimmed)) return "local/muse-glimmer-1.5"
+  return trimmed.toLowerCase()
+}
+
+export function isSameLocalSubagentModel(
+  requestedModel: string,
+  parentEndpoint: Pick<ChatEndpoint, "provider" | "model">,
+  matched?: Pick<AvailableModelOption, "id" | "provider">
+): boolean {
+  const trimmed = requestedModel.trim()
+  if (trimmed.length === 0 || trimmed.toLowerCase() === "inherit") return true
+  const parentKey = canonicalLocalModelKey(parentEndpoint.model)
+  if (canonicalLocalModelKey(trimmed) === parentKey) return true
+  if (matched && canonicalLocalModelKey(matched.id) === parentKey) return true
+  const canonical = resolveCanonicalLocalPsionicEndpoint(trimmed)
+  if (canonical && canonicalLocalModelKey(canonical.model) === parentKey) return true
+  return false
+}
+
+export function formatLocalCrossModelDelegationError(
+  parentModel: string,
+  requestedModel: string
+): string {
+  return (
+    `Local model '${parentModel}' cannot delegate subagents to a different local model '${requestedModel}' ` +
+    `(only one local model is kept in memory). Omit 'model' or pass 'inherit' to use '${parentModel}'.`
+  )
+}
+
 export function resolveSubagentEndpoint(
   requestedModel: string | undefined,
   parentEndpoint: ChatEndpoint,
@@ -821,8 +892,20 @@ export function resolveSubagentEndpoint(
   if (!trimmed) {
     return { ok: true, endpoint: parentEndpoint }
   }
+  const parentIsLocal = isLocalSubagentEndpoint(parentEndpoint)
   const matched = matchCatalogModel(catalog, trimmed)
   if (matched) {
+    if (parentIsLocal) {
+      if (isSameLocalSubagentModel(trimmed, parentEndpoint, matched)) {
+        return { ok: true, endpoint: parentEndpoint }
+      }
+      if (isLocalSubagentEndpoint({ provider: matched.provider, model: matched.id, status: matched.status })) {
+        return {
+          ok: false,
+          error: formatLocalCrossModelDelegationError(parentEndpoint.model, matched.id)
+        }
+      }
+    }
     if (matched.status === "local-installed" || matched.status === "not-installed") {
       return {
         ok: false,
@@ -867,6 +950,15 @@ export function resolveSubagentEndpoint(
         options.mode === "local"
           ? `Subagent model '${knownCloud.id}' (${knownCloud.label}) is an OpenAgents Cloud model and unavailable in --local mode. Switch mode with /mode auto or /mode cloud.`
           : `Subagent model '${knownCloud.id}' (${knownCloud.label}) requires OpenAgents Cloud login. Run /login (or \`psi login\`) to use Helium, Neon, or Carbon via OpenAgents Cloud.`
+    }
+  }
+  if (parentIsLocal) {
+    if (isSameLocalSubagentModel(trimmed, parentEndpoint)) {
+      return { ok: true, endpoint: parentEndpoint }
+    }
+    return {
+      ok: false,
+      error: formatLocalCrossModelDelegationError(parentEndpoint.model, trimmed)
     }
   }
   if (trimmed === parentEndpoint.model) {
@@ -2616,8 +2708,8 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         model: {
           type: "string",
           description: cloudCapabilities.cloudEnabled
-            ? "Optional model override from the active catalog or OpenAgents Cloud (e.g. 'helium' / 'google/gemini-helium', 'neon' / 'google/gemini-4-neon', 'carbon' / 'google/gemini-4-carbon', 'inherit', or any catalog model ID). Omit to use the configured default subagent model or inherit the parent model."
-            : "Optional local Psionic model override from the active catalog (e.g. 'local/pq4a', 'local/psionic-inkling-2-mini', 'inherit'). Omit to use the configured default subagent model or inherit the parent model."
+            ? "Optional model override for cloud sessions or explicit cloud escalation (e.g. 'helium' / 'google/gemini-helium', 'neon' / 'google/gemini-4-neon', 'carbon' / 'google/gemini-4-carbon', 'inherit'). Local sessions must omit 'model' or pass 'inherit' for local subagents — delegating from one local model to a different local model is disallowed."
+            : "Optional model parameter ('inherit' or omit to use the active local model). Delegating from one local model to a different local model is disallowed."
         },
         reasoning_effort: {
           type: "string",

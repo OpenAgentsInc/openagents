@@ -124,12 +124,12 @@ const DelegationPolicyHistoryJson = Schema.fromJsonString(DelegationPolicyHistor
 export const DEFAULT_DELEGATION_POLICY: DelegationPolicy = {
   version: 1,
   statement:
-    "Use local PQ4A for all subagents by default. Do not spend cloud credits or spawn external harnesses until the user explicitly opts in.",
+    "Use the active local model for all subagents by default. Do not spend cloud credits or spawn external harnesses until the user explicitly opts in.",
   defaults: {
-    easyHarness: { harness: "psionic-local", model: "local/pq4a" },
-    standardHarness: { harness: "psionic-local", model: "local/pq4a" },
-    escalateHarness: { harness: "psionic-local", model: "local/pq4a" },
-    fallbackChain: [{ harness: "psionic-local", model: "local/pq4a" }]
+    easyHarness: { harness: "psionic-local", model: "inherit" },
+    standardHarness: { harness: "psionic-local", model: "inherit" },
+    escalateHarness: { harness: "psionic-local", model: "inherit" },
+    fallbackChain: [{ harness: "psionic-local", model: "inherit" }]
   },
   guardrails: {
     allowPaidCredits: false,
@@ -311,7 +311,7 @@ export function applyManagedDelegationCeiling(
   const disallowed = new Set((ceiling.disallowedHarnesses ?? []).map((h) => h.trim().toLowerCase()))
   const filterTarget = (target: SubagentHarnessTarget): SubagentHarnessTarget =>
     disallowed.has(target.harness.trim().toLowerCase())
-      ? { harness: "psionic-local", model: "local/pq4a" }
+      ? { harness: "psionic-local", model: "inherit" }
       : target
 
   const nextAllowPaid =
@@ -336,7 +336,7 @@ export function applyManagedDelegationCeiling(
   const fallbackChain =
     filteredFallback.length > 0
       ? filteredFallback
-      : [{ harness: "psionic-local", model: "local/pq4a" }]
+      : [{ harness: "psionic-local", model: "inherit" }]
 
   return {
     ...policy,
@@ -658,7 +658,7 @@ export function formatDelegationPolicyPromptSection(input: {
             : `NOT READY · ${a.unavailableReason ?? a.statusSummary}`
           return `- ${a.harness}${models}: ${state}`
         })
-      : ["- psionic-local (local/pq4a): READY · $0.00"]
+      : ["- psionic-local (inherit active local model): READY · $0.00"]
 
   const lines = [
     `<delegation_policy scope="${activeScope}" revision="${policy.revision}">`,
@@ -675,6 +675,7 @@ export function formatDelegationPolicyPromptSection(input: {
     "Routing rules:",
     '- Use `agent({ description, prompt, tier?: "easy" | "standard" | "escalate", harness?: "auto" | "psionic-local" | "psionic-cloud" | "antigravity-acp", model?, reasoning_effort?, isolation?, resume? })`.',
     '- Honor the user statement above: use `tier: "easy"` for straightforward lookups/small edits and `tier: "escalate"` for complex multi-file architecture, deep debugging, or stalled local attempts.',
+    "- Local sessions must inherit the active local model for local subagents (omit `model` or pass `inherit`) — never request a different local model.",
     "- Never select a harness marked NOT READY. When the user expresses or changes how they want subagents delegated, call `update_delegation_policy`.",
     "</delegation_policy>"
   ]

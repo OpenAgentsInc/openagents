@@ -34,7 +34,15 @@ import type {
 export const MAX_SCAN_DEPTH = 4
 export const MAX_SKILLS_DIRS_PER_ROOT = 2_000
 
-const IGNORED_SCAN_DIR_NAMES = new Set([".git", "node_modules"])
+const IGNORED_SCAN_DIR_NAMES = new Set([
+  ".git",
+  "node_modules",
+  ".trash",
+  ".Trash",
+  ".cache",
+  ".tmp",
+  "__pycache__"
+])
 
 // ---------------------------------------------------------------------------
 // Glob Matching for Conditional `paths:` Activation

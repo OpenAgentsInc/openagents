@@ -776,6 +776,10 @@ export function runMultiStepTurn(
     if (sawUsage) {
       host.addTokenUsage(totalInput, totalOutput, sawCachedInput ? totalCachedInput : undefined)
     }
+    const observedContextTokens =
+      lastReportedPromptTokens !== undefined && lastReportedPromptTokens > 0
+        ? lastReportedPromptTokens + Math.max(0, totalOutput)
+        : 0
     const usage: ChatUsage | undefined = sawUsage
       ? {
           inputTokens: totalInput,
@@ -790,7 +794,8 @@ export function runMultiStepTurn(
                 }
               }
             : {}),
-          ...(sawRetractions ? { numRetractions: totalRetractions } : {})
+          ...(sawRetractions ? { numRetractions: totalRetractions } : {}),
+          ...(observedContextTokens > 0 ? { contextTokens: observedContextTokens } : {})
         }
       : undefined
     const finalDone = {

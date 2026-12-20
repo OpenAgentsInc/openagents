@@ -616,7 +616,8 @@ export async function connectTuiClientSession(
           contextLimit: options.endpoint.contextLimit,
           systemPrompt: effectiveSystemPrompt,
           ...(options.permissionMode !== undefined ? { permissionMode: options.permissionMode } : {}),
-          reasoningEffort: options.reasoningEffort
+          reasoningEffort: options.reasoningEffort,
+          headless: false
         })
       )
 
@@ -654,6 +655,8 @@ export async function connectTuiClientSession(
   let totalInputTokens = createdSummary.totalInputTokens
   let totalOutputTokens = createdSummary.totalOutputTokens
   let cachedInputTokens = 0
+  let lastObservedContextTokens: number | undefined =
+    createdSummary.totalInputTokens > 0 ? createdSummary.totalInputTokens : undefined
   let history: Array<ChatMessage> = []
   let turnSnapshotsCache: Array<TurnSnapshotSummary> = []
   let lastDoctorReport: DoctorReport | undefined
@@ -1132,7 +1135,10 @@ export async function connectTuiClientSession(
       if (typeof rawEst === "number") return rawEst
       let chars = (effectiveSystemPrompt?.length ?? 0) + 64
       for (const m of history) chars += m.content.length + 24
-      return Math.ceil(chars / 4)
+      const charEst = Math.ceil(chars / 4)
+      return lastObservedContextTokens !== undefined
+        ? Math.max(lastObservedContextTokens, charEst)
+        : charEst
     },
     getEffectiveContextWindowTokens: () =>
       getRawHost()?.getEffectiveContextWindowTokens?.() ?? resolveModelContextWindowTokens(endpoint),
@@ -1211,6 +1217,8 @@ export async function connectTuiClientSession(
         turnsCount = 0
         totalInputTokens = 0
         totalOutputTokens = 0
+        cachedInputTokens = 0
+        lastObservedContextTokens = undefined
         todoStore.clear()
         uiEffectRunner.runFireAndForget(
           "tui.clearSession",
@@ -1418,10 +1426,18 @@ export async function connectTuiClientSession(
                       turnsCount += 1
                       const u = rawEv["usage"] as Record<string, any> | undefined
                       if (u) {
-                        totalInputTokens += Number(u["inputTokens"] ?? 0)
-                        totalOutputTokens += Number(u["outputTokens"] ?? 0)
+                        const turnIn = Number(u["inputTokens"] ?? 0)
+                        const turnOut = Number(u["outputTokens"] ?? 0)
+                        totalInputTokens += turnIn
+                        totalOutputTokens += turnOut
                         if (u["cachedInputTokens"]) {
                           cachedInputTokens += Number(u["cachedInputTokens"])
+                        }
+                        const ctxTok = Number(u["contextTokens"] ?? 0)
+                        if (Number.isFinite(ctxTok) && ctxTok > 0) {
+                          lastObservedContextTokens = ctxTok
+                        } else if (Number.isFinite(turnIn) && turnIn > 0) {
+                          lastObservedContextTokens = turnIn + Math.max(0, turnOut)
                         }
                       }
                     } else if (tag === "StatusUpdate" || tag === "CompactionEvent") {
@@ -1640,11 +1656,17 @@ export async function connectTuiClientSession(
         .pipe(
           Effect.map((res) => {
             const d = res.data ?? {}
+            const afterTokens = typeof d["afterTokens"] === "number" ? d["afterTokens"] : 0
+            if (afterTokens > 0) {
+              lastObservedContextTokens = afterTokens
+            } else {
+              lastObservedContextTokens = undefined
+            }
             return {
               beforeMessages: typeof d["beforeMessages"] === "number" ? d["beforeMessages"] : history.length,
               afterMessages: typeof d["afterMessages"] === "number" ? d["afterMessages"] : Math.min(2, history.length),
               beforeTokens: typeof d["beforeTokens"] === "number" ? d["beforeTokens"] : 0,
-              afterTokens: typeof d["afterTokens"] === "number" ? d["afterTokens"] : 0,
+              afterTokens,
               summary: res.output || "Compacted conversation history.",
               usedModel: Boolean(d["usedModel"])
             }
@@ -1699,6 +1721,7 @@ export async function connectTuiClientSession(
       sessionId = makeSessionId(writer?.sessionId ?? loaded.summary.sessionId)
       history = [...loaded.history]
       turnsCount = loaded.summary.turns
+      lastObservedContextTokens = undefined
       if (!getRawHost()?.getTodoStore?.()) {
         suppressTodoPersist = true
         try {

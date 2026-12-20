@@ -1687,7 +1687,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
             `Default subagent model: ${ctx.getSubagentModel() ?? `inherit (${ep.model})`}`,
             cloudCapabilities.cloudEnabled
               ? "Usage: /agents model <neon | carbon | model-id | inherit>"
-              : "Usage: /agents model <local-model-id | inherit>"
+              : "Usage: /agents model inherit (local sessions inherit the active local model)"
           ].join("\n")
         }
       }
@@ -1775,7 +1775,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       ...(cloudCapabilities.cloudEnabled ? [cloudLine] : []),
       cloudCapabilities.cloudEnabled
         ? "Configure with: /agents model <neon|carbon|id|inherit>  ·  /agents effort <off|low|medium|high|xhigh|auto|inherit>"
-        : "Configure with: /agents model <local-model-id|inherit>  ·  /agents effort <off|low|medium|high|xhigh|auto|inherit>"
+        : "Configure with: /agents model inherit  ·  /agents effort <off|low|medium|high|xhigh|auto|inherit>"
     )
     return {
       kind: "output",

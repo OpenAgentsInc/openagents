@@ -139,6 +139,7 @@ export interface CreateSessionRequest {
   readonly systemPrompt?: string | undefined
   readonly permissionMode?: string | undefined
   readonly reasoningEffort?: string | undefined
+  readonly headless?: boolean | undefined
   readonly maxEventBufferSize?: number | undefined
 }
 
@@ -155,6 +156,7 @@ export const CreateSessionRequest = Schema.Struct({
   systemPrompt: Schema.optional(Schema.String),
   permissionMode: Schema.optional(Schema.String),
   reasoningEffort: Schema.optional(Schema.String),
+  headless: Schema.optional(Schema.Boolean),
   maxEventBufferSize: Schema.optional(Schema.Int)
 })
 

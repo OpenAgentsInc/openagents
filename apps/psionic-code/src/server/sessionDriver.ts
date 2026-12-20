@@ -302,8 +302,8 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
             homeDir: effectiveHomeDir,
             decisionSettings: options.decisionSettings,
             trustedWorkspace: trustGate.trusted,
-            headless: true,
             ...options.defaultSessionOptions,
+            headless: ctx.request.headless ?? options.defaultSessionOptions?.headless ?? true,
             ...(requestedPerm !== undefined ? { permissionMode: requestedPerm } : {}),
             ...(ctx.request.title?.trim() && !options.defaultSessionOptions?.sessionName
               ? { sessionName: ctx.request.title.trim() }

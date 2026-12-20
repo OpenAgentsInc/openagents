@@ -384,7 +384,8 @@ export const ChatUsage = Schema.Struct({
   outputTokens: Schema.Number,
   cachedInputTokens: Schema.optionalKey(Schema.Number),
   cachedTokensDetails: Schema.optionalKey(CachedTokensDetails),
-  numRetractions: Schema.optionalKey(Schema.Number)
+  numRetractions: Schema.optionalKey(Schema.Number),
+  contextTokens: Schema.optionalKey(Schema.Number)
 })
 export type ChatUsage = typeof ChatUsage.Type
 

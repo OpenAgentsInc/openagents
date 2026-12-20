@@ -787,11 +787,41 @@ export function makeDesktopPluginRuntimeLayer(
           Effect.gen(function* () {
             const parent = sessions.get(inp.parentSessionID)
             const parentCwd = parent?.info.directory ?? options.cwd
-            const slash = inp.model?.indexOf("/") ?? -1
+            const parentModel = parent?.info.model ?? registries.defaultModelRef
+            const isLocalModelRef = (ref: { readonly providerID: string; readonly id: string }): boolean => {
+              const p = ref.providerID.trim().toLowerCase()
+              const id = ref.id.trim().toLowerCase()
+              if (p === "openagents" || p === "psionic-cloud") return false
+              if (p === "local" || p === "psionic-local" || p === "ollama" || p === "lmstudio") return true
+              if (p.startsWith("psionic-")) return true
+              if (p === "psionic") return !id.startsWith("ergo") || id.includes("local")
+              return id.startsWith("local/")
+            }
+            const rawRequestedModel = inp.model?.trim()
+            const slash = rawRequestedModel?.indexOf("/") ?? -1
             const modelRef =
-              inp.model && slash > 0
-                ? { providerID: inp.model.slice(0, slash), id: inp.model.slice(slash + 1) }
-                : parent?.info.model ?? registries.defaultModelRef
+              rawRequestedModel && rawRequestedModel.toLowerCase() !== "inherit"
+                ? slash > 0
+                  ? {
+                      providerID: rawRequestedModel.slice(0, slash),
+                      id: rawRequestedModel.slice(slash + 1)
+                    }
+                  : { providerID: parentModel.providerID, id: rawRequestedModel }
+                : parentModel
+            if (
+              rawRequestedModel &&
+              rawRequestedModel.toLowerCase() !== "inherit" &&
+              isLocalModelRef(parentModel) &&
+              isLocalModelRef(modelRef) &&
+              (modelRef.providerID.trim().toLowerCase() !== parentModel.providerID.trim().toLowerCase() ||
+                modelRef.id.trim().toLowerCase() !== parentModel.id.trim().toLowerCase())
+            ) {
+              return yield* Effect.fail(
+                new Error(
+                  `Local model '${parentModel.providerID}/${parentModel.id}' cannot delegate subagents to a different local model '${rawRequestedModel}' (only one local model is kept in memory). Omit 'model' or pass 'inherit' to use the active local model.`
+                )
+              )
+            }
             let child = inp.sessionID ? sessions.get(inp.sessionID) : undefined
             if (!child) {
               const createdInfo = yield* backendRef.sessions.create({

@@ -1010,7 +1010,17 @@ export class SkillsWatcher {
           const entries = fs.readdirSync(realRoot, { withFileTypes: true })
           for (const entry of entries) {
             if (watchSpecsMap.size >= this.maxWatchers) break
-            if (entry.name === ".git" || entry.name === "node_modules") continue
+            if (
+              entry.name === ".git" ||
+              entry.name === "node_modules" ||
+              entry.name === ".trash" ||
+              entry.name === ".Trash" ||
+              entry.name === ".cache" ||
+              entry.name === ".tmp" ||
+              entry.name === "__pycache__"
+            ) {
+              continue
+            }
             if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
             const childDir = path.join(realRoot, entry.name)
             try {

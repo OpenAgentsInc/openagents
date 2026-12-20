@@ -1170,6 +1170,16 @@ function collectCandidateSkillWatchRoots(
   return [...roots]
 }
 
+const IGNORED_WATCH_DIR_NAMES = new Set([
+  ".git",
+  "node_modules",
+  ".trash",
+  ".Trash",
+  ".cache",
+  ".tmp",
+  "__pycache__"
+])
+
 function collectSkillWatchDirs(roots: ReadonlyArray<string>): ReadonlyArray<string> {
   const dirs = new Set<string>()
   for (const root of roots) {
@@ -1177,6 +1187,7 @@ function collectSkillWatchDirs(roots: ReadonlyArray<string>): ReadonlyArray<stri
     try {
       const entries = fs.readdirSync(root, { withFileTypes: true })
       for (const entry of entries) {
+        if (IGNORED_WATCH_DIR_NAMES.has(entry.name)) continue
         if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
         const child = path.join(root, entry.name)
         try {

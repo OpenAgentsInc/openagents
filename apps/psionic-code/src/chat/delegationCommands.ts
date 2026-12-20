@@ -176,7 +176,7 @@ export function executeDelegationSlashCommandEffect(
               ...(mentionsAntigravity
                 ? [{ harness: "psionic-cloud" as const, model: "google/gemini-4-neon", effort: "high" as const }]
                 : []),
-              { harness: "psionic-local" as const, model: "local/pq4a" }
+              { harness: "psionic-local" as const, model: "inherit" }
             ]
           },
           guardrails: {
@@ -206,7 +206,7 @@ export function executeDelegationSlashCommandEffect(
       const harness = normalizeHarnessTargetAlias(rawTarget)
       const target =
         harness === "psionic-local"
-          ? { harness: "psionic-local" as const, model: "local/pq4a" }
+          ? { harness: "psionic-local" as const, model: "inherit" }
           : harness === "psionic-cloud"
             ? { harness: "psionic-cloud" as const, model: "google/gemini-4-neon", effort: "high" as const }
             : harness === "antigravity-acp"
@@ -224,7 +224,7 @@ export function executeDelegationSlashCommandEffect(
                 : harness === "psionic-cloud"
                   ? [{ harness: "antigravity-acp" as const, model: "gemini-4-neon", effort: "high" as const }]
                   : []),
-              { harness: "psionic-local" as const, model: "local/pq4a" }
+              { harness: "psionic-local" as const, model: "inherit" }
             ]
           },
           guardrails: {

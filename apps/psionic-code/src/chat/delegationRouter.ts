@@ -26,6 +26,7 @@ import {
   type StructuredToolApprovalHandler
 } from "./permissions.ts"
 import type { ReasoningEffortProfile } from "./preferences.ts"
+import { isSupportedLocalModel } from "./provider.ts"
 import {
   isExternalSubagentHarness,
   isPaidSubagentBilling,
@@ -118,6 +119,7 @@ function isKnownLocalModel(model: string | undefined): boolean {
   const lower = model.trim().toLowerCase()
   return (
     lower === "pq4a" ||
+    isSupportedLocalModel(lower) ||
     LOCAL_MODEL_PREFIXES.some((p) => lower.startsWith(p))
   )
 }
@@ -263,7 +265,7 @@ export function buildCandidateHarnessChain(
   }
 
   // Always keep psionic-local as a final local-safe fallback if it wasn't already listed.
-  pushUnique({ harness: "psionic-local", model: "local/pq4a" })
+  pushUnique({ harness: "psionic-local", model: "inherit" })
 
   return out
 }
