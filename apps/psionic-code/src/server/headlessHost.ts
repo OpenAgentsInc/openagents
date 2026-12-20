@@ -61,6 +61,7 @@ import {
   type HookExecutionResult
 } from "../hooks/schema.ts"
 import { McpManager } from "../mcp/client.ts"
+import { listAutoConnectablePluginMcpServerNames } from "../plugins/mcpLoader.ts"
 import type { TaskState } from "../runtime/taskRuntime.ts"
 import {
   SIGNAL_EXIT_CODES,
@@ -1281,12 +1282,19 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       : undefined
     let pendingBenchAutoVerify = false
 
+    const autoPluginMcpServers: ReadonlyArray<string> =
+      options.mcpServers === false
+        ? []
+        : listAutoConnectablePluginMcpServerNames(
+            session.getPluginRuntime().getAdmittedEntries(),
+            { homeDir: options.homeDir }
+          )
     const requestedMcpServers: ReadonlyArray<string> =
       options.mcpServers === true
         ? ["all"]
         : Array.isArray(options.mcpServers)
           ? options.mcpServers.map((s) => s.trim()).filter((s) => s.length > 0)
-          : []
+          : autoPluginMcpServers
     const mcpManager =
       options.mcpManager ??
       (requestedMcpServers.length > 0

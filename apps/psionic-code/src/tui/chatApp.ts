@@ -49,7 +49,7 @@ import {
 } from "../chat/transcript.ts"
 import type { SubagentRecordView, TuiSessionController } from "../contracts/sessionView.ts"
 import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
-import type { McpElicitationHandler, McpElicitationRequest, McpManager } from "../mcp/client.ts"
+import type { McpElicitationHandler, McpElicitationRequest, McpManager, PluginMcpServerRegistration } from "../mcp/client.ts"
 import { ensureLoopbackNoProxy } from "../runtime/network.ts"
 import {
   ShutdownCoordinator,
@@ -282,6 +282,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   let realMcpManager: McpManager | undefined
   let pendingElicitationHandler: McpElicitationHandler | undefined
   let pendingWorkspaceTrusted: boolean | undefined
+  let pendingPluginMcpRegistrations: ReadonlyArray<PluginMcpServerRegistration> | undefined
   const ensureMcpManager = async (): Promise<McpManager> => {
     if (realMcpManager) return realMcpManager
     const resolvedMcpOpts =
@@ -302,6 +303,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         : {})
     })
     if (pendingElicitationHandler) realMcpManager.setElicitationHandler(pendingElicitationHandler)
+    if (pendingPluginMcpRegistrations) realMcpManager.syncPluginMcpServers(pendingPluginMcpRegistrations)
     return realMcpManager
   }
   const mcpManager = new Proxy({} as McpManager, {
@@ -317,6 +319,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
       if (prop === "setWorkspaceTrusted") {
         return (trusted: boolean) => { pendingWorkspaceTrusted = trusted }
+      }
+      if (prop === "syncPluginMcpServers") {
+        return (regs: ReadonlyArray<PluginMcpServerRegistration>) => {
+          pendingPluginMcpRegistrations = regs
+          return []
+        }
       }
       if (prop === "disconnectAll" || prop === "refreshDiscovery" || prop === "setTaskRuntime") {
         return () => {}

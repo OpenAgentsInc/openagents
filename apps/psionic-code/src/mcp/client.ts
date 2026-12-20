@@ -543,6 +543,15 @@ export class McpManager {
     this.refreshDiscovery()
     return this.states.get(serverKey)!
   }
+  syncPluginMcpServers(registrations: ReadonlyArray<PluginMcpServerRegistration>): ReadonlyArray<McpServerState> {
+    this.pluginRegistrations.clear()
+    for (const reg of registrations) {
+      const serverKey = normalizeServerKey(reg.spec.name)
+      this.pluginRegistrations.set(serverKey, reg)
+      if (reg.accountProfile) this.pluginAccountProfiles.set(reg.pluginId.trim().toLowerCase(), reg.accountProfile)
+    }
+    return this.refreshDiscovery()
+  }
   updatePluginMcpSnapshot(pluginId: string, snapshot: ResolvedPluginSnapshot, grant?: PluginGrantRecord): void {
     const cleanPlugin = pluginId.trim().toLowerCase()
     for (const [k, reg] of this.pluginRegistrations) {

@@ -282,6 +282,7 @@ import {
   PluginSessionRuntime,
   type StudioWorkflowCommandOutcome
 } from "../plugins/sessionRuntime.ts"
+import { extractPluginMcpRegistrations } from "../plugins/mcpLoader.ts"
 import type {
   CapabilityProvenanceItem,
   ResolvedPluginSnapshot
@@ -808,8 +809,16 @@ export class ChatSession {
         if (this.hookRunner) {
           this.hookRunner.setAdmittedPlugins(entries)
         }
+        if (this.mcpManager && typeof this.mcpManager.syncPluginMcpServers === "function") {
+          this.mcpManager.syncPluginMcpServers(extractPluginMcpRegistrations(entries))
+        }
       }
     })
+    if (this.mcpManager && typeof this.mcpManager.syncPluginMcpServers === "function") {
+      this.mcpManager.syncPluginMcpServers(
+        extractPluginMcpRegistrations(this.pluginRuntime.getAdmittedEntries())
+      )
+    }
     this.hookRunner = new HookRunner({
       cwd: this.cwd,
       homeDir: this.homeDir,
@@ -2225,6 +2234,11 @@ export class ChatSession {
         allowManagedMcpServersOnly: true,
         managedMcpServerNames: [...extractManagedMcpServerNames(this.enterprisePolicy)]
       })
+    }
+    if (manager && typeof manager.syncPluginMcpServers === "function") {
+      manager.syncPluginMcpServers(
+        extractPluginMcpRegistrations(this.pluginRuntime.getAdmittedEntries())
+      )
     }
     this.rebuildTools()
   }
