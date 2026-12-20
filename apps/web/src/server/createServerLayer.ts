@@ -94,6 +94,7 @@ import { StatusTelemetryServiceLive } from "./StatusTelemetryService.ts"
 import { StripeCreditsRoutes } from "./routes/stripeCreditsRoutes.ts"
 import { VoiceClusterRoutes } from "./routes/voiceClusterRoutes.ts"
 import { EmbeddingsRoutes } from "./routes/embeddingsRoutes.ts"
+import { ImageGenerationRoutes } from "./routes/imageGenerationRoutes.ts"
 import { GatewayV1Routes } from "./routes/gatewayV1Routes.ts"
 import { SyncPromoteRoutes } from "./routes/syncPromoteRoutes.ts"
 import { NostrIdentityRoutes } from "./routes/nostrIdentityRoutes.ts"
@@ -595,6 +596,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     StripeCreditsRoutes,
     VoiceClusterRoutes,
     EmbeddingsRoutes,
+    ImageGenerationRoutes,
     GatewayV1Routes,
     SyncPromoteRoutes,
     ComposerRoutes,

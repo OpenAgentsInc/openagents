@@ -575,6 +575,15 @@ export const formatToolCommandLabel = (name: string, input: Record<string, unkno
     const url = str("url")
     return { command: url ? `WebFetch ${url}` : "WebFetch", filePath: "" }
   }
+  if (name === "generate_image") {
+    const outPath = str("output_path") || fp
+    const prompt = str("prompt")
+    const target = outPath || (prompt ? `"${prompt.slice(0, 48)}"` : "")
+    return {
+      command: target ? `GenerateImage ${target}` : "GenerateImage",
+      filePath: outPath
+    }
+  }
   const summary = fp || str("query") || str("url") || str("description")
   return { command: summary ? `${name} ${summary}` : name, filePath: fp }
 }

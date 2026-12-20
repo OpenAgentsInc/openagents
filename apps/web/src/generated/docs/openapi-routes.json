@@ -1,5 +1,5 @@
 {
-  "routeCount": 306,
+  "routeCount": 310,
   "tags": [
     {
       "name": "Auth",
@@ -27,7 +27,7 @@
     },
     {
       "name": "Inference & Mesh",
-      "count": 19
+      "count": 20
     },
     {
       "name": "Memory",
@@ -35,11 +35,11 @@
     },
     {
       "name": "Platform",
-      "count": 73
+      "count": 75
     },
     {
       "name": "Platform v1",
-      "count": 3
+      "count": 4
     },
     {
       "name": "Projects",
@@ -1026,6 +1026,14 @@
       "tag": "Inference & Mesh",
       "summary": "Model Mesh OpenAI-compatible FP8 + Matryoshka embeddings endpoint with dual-queue isolation and --zdr enforcement",
       "source": "apps/web/src/server/routes/embeddingsRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/mesh/v1/images/generations",
+      "authScope": "authenticated",
+      "tag": "Inference & Mesh",
+      "summary": "Generate images via the OpenAgents Mesh v1 alias",
+      "source": "apps/web/src/server/routes/imageGenerationRoutes.ts"
     },
     {
       "method": "DELETE",
@@ -2108,6 +2116,22 @@
       "source": "apps/web/src/server/routes/embeddingsRoutes.ts"
     },
     {
+      "method": "GET",
+      "path": "/api/v1/images/artifacts/{encodedKey}",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Stream a private account-scoped generated image artifact when response_format='url' was requested",
+      "source": "apps/web/src/server/routes/imageGenerationRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/images/generations",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Generate or edit images via Vertex AI Imagen 4 & Gemini Image billed to OpenAgents USD cloud credits",
+      "source": "apps/web/src/server/routes/imageGenerationRoutes.ts"
+    },
+    {
       "method": "POST",
       "path": "/api/v1/inference",
       "authScope": "authenticated",
@@ -2522,6 +2546,14 @@
       "tag": "Platform v1",
       "summary": "Explicitly promote selected Local Agent Q thread messages and QSymbolicStateLedger to OpenAgents Cloud with secret scrubbing and USD spend-cap admission",
       "source": "apps/web/src/server/routes/openagentsHandoffRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "authScope": "authenticated",
+      "tag": "Platform v1",
+      "summary": "OpenAI-compatible /v1/images/generations alias billed to OpenAgents USD cloud credits",
+      "source": "apps/web/src/server/routes/imageGenerationRoutes.ts"
     }
   ]
 }

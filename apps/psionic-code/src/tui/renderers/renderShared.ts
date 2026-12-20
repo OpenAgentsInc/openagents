@@ -648,6 +648,7 @@ export function getFriendlyToolName(rawName: string): string {
   if (lower === "agent" || lower === "subagent") return "Agent"
   if (lower === "webfetch" || lower === "web_fetch") return "WebFetch"
   if (lower === "websearch" || lower === "web_search") return "WebSearch"
+  if (lower === "generate_image" || lower === "generateimage") return "GenerateImage"
   if (lower === "lsp" || lower.startsWith("lsp_")) return "LSP"
   if (lower === "ask_user_question") return "AskUserQuestion"
   if (lower === "notebook_read" || lower === "notebookread") return "NotebookRead"

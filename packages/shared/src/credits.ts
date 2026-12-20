@@ -4,6 +4,12 @@
  * All v1.0 UI and API credit figures are denominated strictly in USD micros
  * (`1 USD = 1_000_000 micros`; `$10.00 = 10_000_000 micros`).
  */
+import {
+  DEFAULT_IMAGE_GENERATION_MODEL,
+  IMAGE_GENERATION_MODELS,
+  resolveImageGenerationModel,
+  resolveImageSizeTier
+} from "./image-generation.ts"
 
 export const USD_MICROS_PER_DOLLAR = 1_000_000
 export const HELIUM_FREE_MODEL_ID = "google/gemini-helium" as const
@@ -810,4 +816,120 @@ export interface AccountUsageSummarySnapshot {
 
 export interface NetworkUsageSummarySnapshot extends AccountUsageSummarySnapshot {
   readonly activeAccounts: number
+}
+
+export interface ImageModelRateMicros {
+  /** Optional 512px per-image cost in integer USD micros (`1 USD = 1_000_000`). */
+  readonly perImage512?: number | undefined
+  /** Default (1K / 2K) per-image cost in integer USD micros (`1 USD = 1_000_000`). */
+  readonly perImage: number
+  /** Optional 4K / high-resolution per-image cost in integer USD micros. */
+  readonly perImage4k?: number | undefined
+}
+
+export const IMAGE_MODEL_RATES_USD_MICROS: Readonly<Record<string, ImageModelRateMicros>> = (() => {
+  const table: Record<string, ImageModelRateMicros> = {}
+  for (const spec of IMAGE_GENERATION_MODELS) {
+    const rate: ImageModelRateMicros = {
+      ...(spec.perImage512Micros !== undefined ? { perImage512: spec.perImage512Micros } : {}),
+      perImage: spec.perImageMicros,
+      ...(spec.perImage4kMicros !== undefined ? { perImage4k: spec.perImage4kMicros } : {})
+    }
+    table[spec.id] = rate
+    table[spec.upstreamModel] = rate
+    for (const alias of spec.aliases) {
+      table[alias] = rate
+    }
+  }
+  return table
+})()
+
+export const DEFAULT_IMAGE_GENERATION_RATE_USD_MICROS = 40_000 as const // $0.04 / image
+
+export interface ImagePricingSizeOptions {
+  readonly imageSize?: string | null | undefined
+  readonly size?: string | null | undefined
+  readonly quality?: string | null | undefined
+}
+
+export const resolveImageGenerationRateMicros = (
+  model?: string | null,
+  options?: ImagePricingSizeOptions
+): number => {
+  const spec =
+    resolveImageGenerationModel(model) ??
+    resolveImageGenerationModel(DEFAULT_IMAGE_GENERATION_MODEL)
+  if (!spec) return DEFAULT_IMAGE_GENERATION_RATE_USD_MICROS
+  const tier = resolveImageSizeTier(options)
+  if (tier === "4K" && spec.perImage4kMicros !== undefined) {
+    return Math.max(0, Math.trunc(spec.perImage4kMicros))
+  }
+  if (tier === "512" && spec.perImage512Micros !== undefined) {
+    return Math.max(0, Math.trunc(spec.perImage512Micros))
+  }
+  return Math.max(0, Math.trunc(spec.perImageMicros))
+}
+
+export const resolveImageGenerationReferenceRateMicros = (
+  model?: string | null,
+  options?: ImagePricingSizeOptions
+): number => {
+  const spec =
+    resolveImageGenerationModel(model) ??
+    resolveImageGenerationModel(DEFAULT_IMAGE_GENERATION_MODEL)
+  if (!spec) return DEFAULT_IMAGE_GENERATION_RATE_USD_MICROS
+  const tier = resolveImageSizeTier(options)
+  if (tier === "4K" && spec.referencePerImage4kMicros !== undefined) {
+    return Math.max(0, Math.trunc(spec.referencePerImage4kMicros))
+  }
+  if (tier === "512" && spec.referencePerImage512Micros !== undefined) {
+    return Math.max(0, Math.trunc(spec.referencePerImage512Micros))
+  }
+  return Math.max(0, Math.trunc(spec.referencePerImageMicros))
+}
+
+/**
+ * Deterministic integer USD-micros cost for image generation (`1 USD = 1_000_000 micros`).
+ * Fail-closed: non-positive or non-finite image counts cost `0` micros; valid positive counts
+ * return `unitRateMicros * Math.trunc(imageCount)` with zero floating-point drift.
+ */
+export const computeImageGenerationCostMicros = (input: {
+  readonly model?: string | null | undefined
+  readonly imageCount: number
+  readonly imageSize?: string | null | undefined
+  readonly size?: string | null | undefined
+  readonly quality?: string | null | undefined
+}): number => {
+  const count = Number.isFinite(input.imageCount) ? Math.max(0, Math.trunc(input.imageCount)) : 0
+  if (count <= 0) return 0
+  const unitMicros = resolveImageGenerationRateMicros(input.model, {
+    imageSize: input.imageSize,
+    size: input.size,
+    quality: input.quality
+  })
+  return unitMicros * count
+}
+
+/**
+ * Pre-flight upper-bound USD-micros cost estimate used for fail-closed balance admission
+ * before dispatching an image generation request to an upstream provider.
+ */
+export const computeImageGenerationMaxCostMicros = (input: {
+  readonly model?: string | null | undefined
+  readonly n?: number | null | undefined
+  readonly imageSize?: string | null | undefined
+  readonly size?: string | null | undefined
+  readonly quality?: string | null | undefined
+}): number => {
+  const requestedN =
+    input.n !== undefined && input.n !== null && Number.isFinite(input.n)
+      ? Math.max(1, Math.trunc(input.n))
+      : 1
+  return computeImageGenerationCostMicros({
+    model: input.model,
+    imageCount: requestedN,
+    imageSize: input.imageSize,
+    size: input.size,
+    quality: input.quality
+  })
 }

@@ -70,6 +70,7 @@ export const FORBIDDEN_MODULE_PATTERNS: readonly string[] = [
   "src/proxy/",
   "src/telemetry/otel.ts",
   "src/chat/customProviders.ts",
+  "src/chat/imageGenCloud.ts",
   "src/chat/rsiCloud.ts",
   "src/capabilities/cloud.live.ts",
   "src/capabilities/delegates.live.ts",

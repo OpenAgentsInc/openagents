@@ -715,7 +715,9 @@ export const GATEWAY_V1_ROUTE_AUTH_SPECS = {
   createKeyTaskBudget: { method: "POST", path: "/api/v1/keys/:keyId/task-budgets", authScope: "authenticated", summary: "Create a per-task USD micro-budget for an autonomous agent run" },
   getKeyTaskBudget: { method: "GET", path: "/api/v1/keys/:keyId/task-budgets/:budgetId", authScope: "authenticated", summary: "Inspect a single per-task USD micro-budget" },
   patchKeyTaskBudget: { method: "PATCH", path: "/api/v1/keys/:keyId/task-budgets/:budgetId", authScope: "authenticated", summary: "Update label or USD cap of an open per-task budget" },
-  closeKeyTaskBudget: { method: "POST", path: "/api/v1/keys/:keyId/task-budgets/:budgetId/close", authScope: "authenticated", summary: "Close a per-task USD budget to prevent further inference holds" }
+  closeKeyTaskBudget: { method: "POST", path: "/api/v1/keys/:keyId/task-budgets/:budgetId/close", authScope: "authenticated", summary: "Close a per-task USD budget to prevent further inference holds" },
+  imagesGenerations: { method: "POST", path: "/api/v1/images/generations", authScope: "authenticated", summary: "Generate or edit images via Vertex AI Imagen 4 & Gemini Image billed to OpenAgents USD cloud credits" },
+  openAiImagesGenerations: { method: "POST", path: "/v1/images/generations", authScope: "authenticated", summary: "OpenAI-compatible /v1/images/generations alias billed to OpenAgents USD cloud credits" }
 } as const satisfies Record<string, DeclaredRouteSpec>
 
 export const GATEWAY_V1_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
@@ -775,6 +777,7 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "gatewayV1Routes",
   "githubAuthRoutes",
   "handoffRoutes",
+  "imageGenerationRoutes",
   "inferenceRoutes",
   "memoryChatInternalRoutes",
   "meshRoutes",

@@ -115,6 +115,7 @@ export {
 } from "./pq-mls-team.ts"
 export * from "./pq-zk-membership.ts"
 export * from "./mesh.ts"
+export * from "./image-generation.ts"
 export {
   EffectFlock,
   LayerNode,

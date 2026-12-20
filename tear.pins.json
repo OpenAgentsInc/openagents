@@ -63,6 +63,13 @@
       "test": "shared-sqlite-and-doc-storage-gates",
       "title": "shared-db-gates-lost-update-guard",
       "out": "packages/shared/tests/sqliteStorageGate.dst.test.ts"
+    },
+    {
+      "id": "web-image-generation-concurrent-idempotency",
+      "kind": "property",
+      "file": "apps/web/src/tests/tear/imageGenerationBilling.tear.ts",
+      "token": "tpbt1_VFBCVAEBnqaWqJWAnGEHAAAGAAAAAQACAAAABgAAAAEAAgAAAAYAAAACAQIAAAYAAAAGAAAAAgECAAAGAAAABgAAAAIBAgAABgAAAAYAAAACAQIAAAYAQAIGAAAAAgECAAIGAAELcnVudGltZTphcHABBQEGAgIxMgIxM31p__g",
+      "out": "apps/web/src/tests/tear/imageGenerationBilling.dst.ts"
     }
   ]
 }

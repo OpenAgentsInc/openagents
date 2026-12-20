@@ -26,6 +26,7 @@ import {
 } from "./renderShared.ts"
 import { renderBashTool, renderSearchTool } from "./shellRenderers.ts"
 import {
+  renderGenerateImageTool,
   renderLspTool,
   renderMcpTool,
   renderWebFetchTool,
@@ -172,6 +173,7 @@ export function createDefaultToolRendererRegistry(): ToolRendererRegistry {
     .register(["agent", "subagent"], renderAgentTool)
     .register(["webfetch", "web_fetch"], renderWebFetchTool)
     .register(["websearch", "web_search"], renderWebSearchTool)
+    .register(["generate_image", "generateimage"], renderGenerateImageTool)
     .register(["list_mcp_resources", "read_mcp_resource"], renderMcpTool)
     .registerPrefix("mcp__", renderMcpTool)
     .registerPrefix("mcp:", renderMcpTool)

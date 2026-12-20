@@ -123,7 +123,19 @@ const signServiceAccountJwt = (sa: VertexServiceAccount, nowSec: number): string
   return `${unsigned}.${signature}`
 }
 
-const mintVertexAccessToken = async (
+export const resolveVertexProjectId = (
+  env: Readonly<Record<string, string | undefined>>
+): string => {
+  const sa = loadVertexServiceAccount(env)
+  return (
+    env["OA_VERTEX_PROJECT"] ??
+    env["GOOGLE_CLOUD_PROJECT"] ??
+    sa?.project_id ??
+    ""
+  ).trim()
+}
+
+export const mintVertexAccessToken = async (
   env: Readonly<Record<string, string | undefined>>,
   fetchImpl: typeof fetch,
   forceRefresh: boolean

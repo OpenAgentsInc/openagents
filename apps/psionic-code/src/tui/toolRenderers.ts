@@ -109,6 +109,7 @@ export {
 } from "./renderers/agentAndTaskRenderers.ts"
 
 export {
+  renderGenerateImageTool,
   renderLspTool,
   renderMcpTool,
   renderWebFetchTool,

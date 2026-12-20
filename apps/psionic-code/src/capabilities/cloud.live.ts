@@ -32,6 +32,7 @@ import {
   serializeAnthropicSystemBlocksImpl,
   serializeVisionOpenAiMessagesImpl
 } from "../chat/providerCloud.ts"
+import { invokeCloudGenerateImage } from "../chat/imageGenCloud.ts"
 import { createRsiCloudTool, invokeOpenAgentsRsiAction } from "../chat/rsiCloud.ts"
 import { RemoteControlBridge } from "../remote/remoteControl.ts"
 import { isForbiddenCloudEndpointUrl } from "../runtime/localInferenceGuard.ts"
@@ -452,5 +453,9 @@ export const cloudCapabilities: CloudCapabilities = {
       ...(options?.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
       refreshAccessToken: (fetchFn) => cloudCapabilities.refreshOpenAgentsAccessToken(fetchFn)
     })
+  },
+
+  generateImage(input) {
+    return invokeCloudGenerateImage(input)
   }
 }

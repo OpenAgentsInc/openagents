@@ -116,5 +116,14 @@ export const cloudCapabilities: CloudCapabilities = {
 
   createEngineProviderRegistry() {
     return undefined
+  },
+
+  async generateImage() {
+    return {
+      ok: false,
+      code: "cloud_disabled",
+      error:
+        "Cloud image generation is not included in local-only mode. Run a cloud-enabled Psionic Code build and authenticate to generate images."
+    }
   }
 }

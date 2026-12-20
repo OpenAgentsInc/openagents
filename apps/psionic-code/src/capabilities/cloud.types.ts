@@ -194,4 +194,49 @@ export interface CloudCapabilities {
   readonly createEngineProviderRegistry: (options?: {
     readonly fetchImpl?: typeof fetch | undefined
   }) => InferenceProviderRegistryShape | undefined
+  readonly generateImage: (input: CloudGenerateImageInput) => Promise<CloudGenerateImageResult>
 }
+
+export interface CloudGenerateImageInput {
+  readonly prompt: string
+  readonly model?: string | undefined
+  readonly aspectRatio?: "1:1" | "3:4" | "4:3" | "9:16" | "16:9" | undefined
+  readonly size?: "512" | "1K" | "2K" | "4K" | undefined
+  readonly count?: number | undefined
+  readonly referenceImages?:
+    | ReadonlyArray<{
+        readonly data: string
+        readonly mimeType: "image/png" | "image/jpeg" | "image/webp"
+      }>
+    | undefined
+  readonly cloudAuth?: OpenAgentsStoredAuth | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly homeDir?: string | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly signal?: AbortSignal | undefined
+  readonly timeoutMs?: number | undefined
+}
+
+export type CloudGenerateImageResult =
+  | {
+      readonly ok: true
+      readonly model: string
+      readonly images: ReadonlyArray<{
+        readonly b64Json: string
+        readonly mimeType: "image/png" | "image/jpeg" | "image/webp"
+        readonly revisedPrompt?: string | undefined
+      }>
+      readonly costUsdMicros: number
+      readonly costUsd: string
+      readonly balanceUsdMicros?: number | undefined
+      readonly balanceUsd?: string | undefined
+      readonly requestId?: string | undefined
+    }
+  | {
+      readonly ok: false
+      readonly status?: number | undefined
+      readonly code: string
+      readonly error: string
+      readonly requiredUsdMicros?: number | undefined
+      readonly balanceUsdMicros?: number | undefined
+    }

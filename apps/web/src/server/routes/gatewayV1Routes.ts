@@ -137,6 +137,13 @@ export const buildGatewayOpenApiSpec = (): Record<string, unknown> => ({
       }
     },
     "/embeddings": { post: { summary: "Create vector embeddings" } },
+    "/images/generations": {
+      post: {
+        summary: "Generate or edit images billed to OpenAgents USD cloud credits (OpenAI-compatible)",
+        description:
+          "Supports Google Imagen 4 Fast/Standard/Ultra and Gemini 2.5 Flash / 3 Pro Image via Vertex AI with fail-closed prepaid USD credit admission, per-image micro-USD metering, reference_images editing, and X-OpenAgents-ZDR isolation."
+      }
+    },
     "/models": { get: { summary: "List live models, USD rates, reference list discounts, ZDR, and Merkle roots (public)" } },
     "/models/supply": { get: { summary: "Preflight supply count under price ceiling, ZDR, and quantization filters" } },
     "/pricing/changes": { get: { summary: "Poll RFC 3339 pricing change feed with SHA-256 pricing_version" } },

@@ -56,12 +56,30 @@ const formatCatalogModelWire = (m: GatewayCatalogModel): Record<string, unknown>
     input_per_million: formatPerMillionUsd6(m.inputPerMillionMicros),
     output_per_million: formatPerMillionUsd6(m.outputPerMillionMicros),
     cache_read_input_per_million: formatPerMillionUsd6(m.cacheReadPerMillionMicros),
-    cache_write_input_per_million: formatPerMillionUsd6(m.cacheWritePerMillionMicros)
+    cache_write_input_per_million: formatPerMillionUsd6(m.cacheWritePerMillionMicros),
+    ...(m.perImage512Micros !== undefined
+      ? { per_image_512: formatUsdMicrosFixed6(m.perImage512Micros) }
+      : {}),
+    ...(m.perImageMicros !== undefined
+      ? { per_image: formatUsdMicrosFixed6(m.perImageMicros) }
+      : {}),
+    ...(m.perImage4kMicros !== undefined
+      ? { per_image_4k: formatUsdMicrosFixed6(m.perImage4kMicros) }
+      : {})
   },
   reference_pricing: {
     currency: "USD",
     input_per_million: formatPerMillionUsd6(m.referenceInputPerMillionMicros),
-    output_per_million: formatPerMillionUsd6(m.referenceOutputPerMillionMicros)
+    output_per_million: formatPerMillionUsd6(m.referenceOutputPerMillionMicros),
+    ...(m.referencePerImage512Micros !== undefined
+      ? { per_image_512: formatUsdMicrosFixed6(m.referencePerImage512Micros) }
+      : {}),
+    ...(m.referencePerImageMicros !== undefined
+      ? { per_image: formatUsdMicrosFixed6(m.referencePerImageMicros) }
+      : {}),
+    ...(m.referencePerImage4kMicros !== undefined
+      ? { per_image_4k: formatUsdMicrosFixed6(m.referencePerImage4kMicros) }
+      : {})
   },
   capabilities: {
     vision: m.supportsVision,

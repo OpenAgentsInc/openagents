@@ -478,3 +478,103 @@ export function renderLspTool(input: ToolRenderInput, ctx: ToolRenderContext): T
     truncatedLineCount: truncated
   })
 }
+
+/** `GenerateImage` renderer (`#14911`). */
+export function renderGenerateImageTool(
+  input: ToolRenderInput,
+  ctx: ToolRenderContext
+): ToolRenderPlan {
+  const args = parseToolArgsObject(input)
+  const prompt = readStringArg(args, ["prompt"]) ?? ""
+  const outputPath = readStringArg(args, ["output_path", "path"])
+  const model = readStringArg(args, ["model"])
+  const aspectRatio = readStringArg(args, ["aspect_ratio"])
+  const size = readStringArg(args, ["size", "image_size"])
+  const count = readNumberArg(args, ["count", "n"])
+
+  const metaBits: Array<string> = []
+  if (model) metaBits.push(model.replace(/^google\//, ""))
+  if (aspectRatio) metaBits.push(aspectRatio)
+  if (size) metaBits.push(size)
+  if (count !== undefined && count > 1) metaBits.push(`×${count}`)
+
+  const headerPrimary = outputPath || (prompt ? `"${truncateText(prompt, 48)}"` : input.summary ?? "image")
+  const argSummary =
+    metaBits.length > 0 ? `${headerPrimary} (${metaBits.join(" · ")})` : headerPrimary
+
+  const headerLinkUrl =
+    ctx.enableLinks !== false && outputPath ? buildFileLinkUrl(outputPath, ctx.cwd) : undefined
+
+  if (input.state === "running") {
+    const progress =
+      input.progressDetail ??
+      `Generating ${count && count > 1 ? `${count} images` : "image"}${model ? ` with ${model}` : ""}…`
+    return finalizePlan(input, ctx, {
+      displayName: "GenerateImage",
+      argSummary: truncateText(argSummary, 88),
+      headerLinkUrl,
+      lines: [makeLine(PSIONIC_GLYPHS.resultConnector, progress, "muted")]
+    })
+  }
+
+  const pending = buildPendingStateLines(input, "Generating image…")
+  if (pending) {
+    return finalizePlan(input, ctx, {
+      displayName: "GenerateImage",
+      argSummary: truncateText(argSummary, 88),
+      headerLinkUrl,
+      lines: pending
+    })
+  }
+
+  const timing =
+    input.durationMs !== undefined ? ` · ${formatCompactDuration(input.durationMs)}` : ""
+  const isError = input.outcome === "error" || input.state === "error"
+  const bodyLines = splitNonTrailingLines(input.fullOutput)
+
+  if (isError) {
+    const errHeadline = bodyLines[0] ?? input.preview ?? "Image generation failed"
+    const rest = bodyLines.slice(1, MAX_COLLAPSED_OUTPUT_LINES)
+    return finalizePlan(input, ctx, {
+      displayName: "GenerateImage",
+      argSummary: truncateText(argSummary, 88),
+      headerLinkUrl,
+      lines: [
+        makeLine(PSIONIC_GLYPHS.resultConnector, `${errHeadline}${timing}`, "error"),
+        ...rest.map((l) => makeLine("     ", l, "error"))
+      ]
+    })
+  }
+
+  const lines: Array<ToolRenderLine> = []
+  const headline = bodyLines[0] ?? input.preview ?? "Generated image"
+  lines.push(
+    makeLine(PSIONIC_GLYPHS.resultConnector, `${headline}${timing}`, "secondary", {
+      styled: new StyledText([
+        fg(ctx.theme.feedback.success)(headline),
+        ...(timing ? [fg(ctx.theme.text.muted)(timing)] : [])
+      ])
+    })
+  )
+
+  const cap = ctx.verbose ? MAX_VERBOSE_OUTPUT_LINES : MAX_COLLAPSED_OUTPUT_LINES
+  const detailLines = bodyLines.slice(1)
+  const shown = detailLines.slice(0, cap)
+  for (const line of shown) {
+    lines.push(makeLine("     ", line, "secondary"))
+  }
+  const hidden = Math.max(0, detailLines.length - shown.length)
+  if (hidden > 0) {
+    lines.push(
+      makeLine("     ", formatTruncationHint(hidden), "muted", { isTruncationHint: true })
+    )
+  }
+
+  return finalizePlan(input, ctx, {
+    displayName: "GenerateImage",
+    argSummary: truncateText(argSummary, 88),
+    headerLinkUrl,
+    lines,
+    truncatedLineCount: hidden
+  })
+}

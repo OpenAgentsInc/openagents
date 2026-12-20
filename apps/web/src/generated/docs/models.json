@@ -1,5 +1,5 @@
 {
-  "modelCount": 15,
+  "modelCount": 20,
   "models": [
     {
       "id": "openagents/pq4a-confidential",
@@ -105,6 +105,41 @@
       "label": "Gemini 3.8 Flash",
       "minTier": "private",
       "contextWindow": 1048576
+    },
+    {
+      "id": "google/imagen-4.0-fast-generate-001",
+      "upstreamModel": "imagen-4.0-fast-generate-001",
+      "label": "Imagen 4 Fast (Image Generation)",
+      "minTier": "private",
+      "contextWindow": 4000
+    },
+    {
+      "id": "google/imagen-4.0-generate-001",
+      "upstreamModel": "imagen-4.0-generate-001",
+      "label": "Imagen 4 (Image Generation)",
+      "minTier": "private",
+      "contextWindow": 4000
+    },
+    {
+      "id": "google/imagen-4.0-ultra-generate-001",
+      "upstreamModel": "imagen-4.0-ultra-generate-001",
+      "label": "Imagen 4 Ultra (Image Generation)",
+      "minTier": "private",
+      "contextWindow": 4000
+    },
+    {
+      "id": "google/gemini-2.5-flash-image",
+      "upstreamModel": "gemini-2.5-flash-image",
+      "label": "Gemini 2.5 Flash Image (Image Generation)",
+      "minTier": "private",
+      "contextWindow": 32768
+    },
+    {
+      "id": "google/gemini-3-pro-image-preview",
+      "upstreamModel": "gemini-3-pro-image-preview",
+      "label": "Gemini 3 Pro Image (Image Generation)",
+      "minTier": "private",
+      "contextWindow": 65536
     }
   ],
   "psionicQwen4Flags": [

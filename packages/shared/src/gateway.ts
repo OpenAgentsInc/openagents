@@ -7,6 +7,7 @@
  * Mirrors the `#authority` pricing and budget invariants in `runtime/pay/usd-credit-policy.coax`.
  */
 import * as Schema from "effect/Schema"
+import { IMAGE_GENERATION_MODELS } from "./image-generation.ts"
 import type { GatewayPromptCacheMode } from "./mesh.ts"
 
 // ---------------------------------------------------------------------------
@@ -77,7 +78,7 @@ export interface GatewayCatalogModel {
   readonly upstreamModel: string
   readonly providerName: string
   readonly label: string
-  readonly modelType: "text" | "embedding" | "transcription" | "speech"
+  readonly modelType: "text" | "embedding" | "transcription" | "speech" | "image"
   readonly endpoint: string
   readonly supportedEndpoints: ReadonlyArray<string>
   readonly aliases: ReadonlyArray<string>
@@ -95,6 +96,18 @@ export interface GatewayCatalogModel {
   readonly referenceInputPerMillionMicros: number
   /** Published official/reference list rate in USD micros per 1M output tokens */
   readonly referenceOutputPerMillionMicros: number
+  /** Optional 512px live rate in USD micros per generated image (for `modelType: "image"`) */
+  readonly perImage512Micros?: number | undefined
+  /** Optional 512px reference list rate in USD micros per generated image */
+  readonly referencePerImage512Micros?: number | undefined
+  /** OpenAgents live rate in USD micros per generated image (for `modelType: "image"`) */
+  readonly perImageMicros?: number | undefined
+  /** Published official/reference list rate in USD micros per generated image */
+  readonly referencePerImageMicros?: number | undefined
+  /** Optional 4K / high-resolution live rate in USD micros per generated image */
+  readonly perImage4kMicros?: number | undefined
+  /** Optional 4K / high-resolution reference list rate in USD micros per generated image */
+  readonly referencePerImage4kMicros?: number | undefined
   /** Hardware-attested ZDR availability (`AtLevel 4` Plane 0 / Plane 1 TEE / TEE Pylons) */
   readonly zdr: boolean
   readonly zdrRoute: GatewayZdrRouteKind
@@ -837,7 +850,54 @@ export const GATEWAY_MODEL_CATALOG: ReadonlyArray<GatewayCatalogModel> = [
     supportsTools: true,
     byokSupported: false,
     updatedAtIso: CATALOG_UPDATED_ISO
-  }
+  },
+  ...IMAGE_GENERATION_MODELS.map(
+    (spec): GatewayCatalogModel => ({
+      id: spec.id,
+      upstreamModel: spec.upstreamModel,
+      providerName: spec.providerName,
+      label: `${spec.label} (Image Generation)`,
+      modelType: "image",
+      endpoint: "/api/v1/images/generations",
+      supportedEndpoints: ["/api/v1/images/generations"],
+      aliases: spec.aliases,
+      contextLength: spec.supportsReferenceImages
+        ? spec.supports4k
+          ? 65_536
+          : 32_768
+        : 4_000,
+      maxOutputTokens: 0,
+      inputPerMillionMicros: 0,
+      outputPerMillionMicros: 0,
+      cacheReadPerMillionMicros: 0,
+      cacheWritePerMillionMicros: 0,
+      referenceInputPerMillionMicros: 0,
+      referenceOutputPerMillionMicros: 0,
+      ...(spec.perImage512Micros !== undefined ? { perImage512Micros: spec.perImage512Micros } : {}),
+      ...(spec.referencePerImage512Micros !== undefined
+        ? { referencePerImage512Micros: spec.referencePerImage512Micros }
+        : {}),
+      perImageMicros: spec.perImageMicros,
+      referencePerImageMicros: spec.referencePerImageMicros,
+      ...(spec.perImage4kMicros !== undefined ? { perImage4kMicros: spec.perImage4kMicros } : {}),
+      ...(spec.referencePerImage4kMicros !== undefined
+        ? { referencePerImage4kMicros: spec.referencePerImage4kMicros }
+        : {}),
+      zdr: false,
+      zdrRoute: "rail_only",
+      atLevel: 2,
+      verifiedQuantizations: ["bf16"],
+      modelMerkleRoot: null,
+      promptCacheVerified: false,
+      planes: [4],
+      supportsVision: spec.supportsReferenceImages,
+      supportsReasoning: spec.supports4k,
+      supportsStreaming: false,
+      supportsTools: false,
+      byokSupported: false,
+      updatedAtIso: CATALOG_UPDATED_ISO
+    })
+  )
 ]
 
 const MODEL_BY_LOWER_ID: ReadonlyMap<string, GatewayCatalogModel> = (() => {
@@ -882,6 +942,15 @@ export const computeDiscountBps = (listRate: number, offerRate: number): number 
 }
 
 export const computeModelDiscountPercent = (model: GatewayCatalogModel): number => {
+  if (
+    model.perImageMicros !== undefined &&
+    model.referencePerImageMicros !== undefined &&
+    model.referencePerImageMicros > 0
+  ) {
+    const imgBps = computeDiscountBps(model.referencePerImageMicros, model.perImageMicros)
+    const safeBps = imgBps < 0 ? 0 : imgBps
+    return Number((safeBps / 100).toFixed(2))
+  }
   const inBps = computeDiscountBps(model.referenceInputPerMillionMicros, model.inputPerMillionMicros)
   const outBps = computeDiscountBps(
     model.referenceOutputPerMillionMicros,

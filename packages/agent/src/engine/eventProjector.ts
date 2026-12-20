@@ -368,8 +368,8 @@ export function handleOpenCodeEvent(
           typeof rawInput["arguments"] === "object" && rawInput["arguments"] !== null
             ? (rawInput["arguments"] as Record<string, unknown>)
             : rawInput
-        if (dynToolName === "subagent") {
-          tracked = { ...tracked, name: "subagent" }
+        if (dynToolName === "subagent" || dynToolName === "generate_image") {
+          tracked = { ...tracked, name: dynToolName }
           input = dynArgs
         } else if (dynToolName.length > 0) {
           const innerFormatted = formatToolCommandLabel(dynToolName, dynArgs)
@@ -421,6 +421,28 @@ export function handleOpenCodeEvent(
         break
       }
       if (id.length > 0) trackedTools.set(id, tracked)
+      if (tracked.name === "generate_image") {
+        const jobId = `img_${id || tracked.ticket}`
+        const prompt = typeof input["prompt"] === "string" ? input["prompt"].trim() : ""
+        const model = typeof input["model"] === "string" ? input["model"].trim() : ""
+        const outPath =
+          (typeof input["output_path"] === "string" && input["output_path"].trim()) ||
+          tracked.filePath ||
+          ""
+        const bgJob = upsertBackgroundJob(ctx, jobId, {
+          sessionId: sessionID || (ctx.activeSessionId ?? ""),
+          conversationId: convId || ctx.activeConversationId,
+          kind: "image",
+          status: "running",
+          title: prompt.length > 0 ? prompt.slice(0, 80) : "Image generation",
+          cwd: ctx.sessionCwd.get(sessionID) ?? ctx.cwd,
+          ...(outPath.length > 0 ? { path: outPath } : {}),
+          ...(model.length > 0 ? { model } : {}),
+          startedAtMs: tracked.startedAtMs,
+          endedAtMs: null
+        })
+        emitBackgroundJobUpdate(ctx, bgJob)
+      }
       if (
         tracked.name !== "read" &&
         !(tracked.name === "ack_notification" && ctx.autonomousSessions.has(sessionID))
@@ -568,6 +590,39 @@ export function handleOpenCodeEvent(
           })
           emitBackgroundJobUpdate(ctx, bgJob)
           void refreshShellJobMetadataAndTail(ctx, bgJob.id).catch(() => undefined)
+        } else if (name === "generate_image") {
+          const jobId = `img_${id || tracked?.ticket || 0}`
+          const metaPath =
+            (typeof meta?.["path"] === "string" && meta["path"].trim()) ||
+            (typeof meta?.["outputPath"] === "string" && meta["outputPath"].trim()) ||
+            ""
+          const parsedLinePath = (() => {
+            const m = /^- ([^\s(]+)\s+\(image\//m.exec(output)
+            return m ? m[1]!.trim() : ""
+          })()
+          const parsedModel = (() => {
+            const m = /^Generated \d+ images? with (\S+)/m.exec(output)
+            return m ? m[1]!.trim() : ""
+          })()
+          const resolvedPath = metaPath || parsedLinePath || tracked?.filePath || ""
+          const resolvedModel =
+            (typeof meta?.["model"] === "string" && meta["model"].trim()) || parsedModel
+          const firstLine = output.split("\n")[0]?.trim() ?? ""
+          const bgJob = upsertBackgroundJob(ctx, jobId, {
+            sessionId: sessionID || (ctx.activeSessionId ?? ""),
+            conversationId: convId || ctx.activeConversationId,
+            kind: "image",
+            status: "completed",
+            cwd: ctx.sessionCwd.get(sessionID) ?? ctx.cwd,
+            ...(resolvedPath.length > 0 ? { path: resolvedPath } : {}),
+            ...(resolvedModel.length > 0 ? { model: resolvedModel } : {}),
+            output,
+            outputPreview: firstLine.slice(0, 160),
+            outputBytes: Buffer.byteLength(output, "utf8"),
+            startedAtMs: tracked?.startedAtMs ?? now,
+            endedAtMs: now
+          })
+          emitBackgroundJobUpdate(ctx, bgJob)
         }
         ctx.emit({
           kind: "command",
@@ -619,6 +674,24 @@ export function handleOpenCodeEvent(
           ...convField
         })
       } else {
+        if (name === "generate_image") {
+          const jobId = `img_${id || tracked?.ticket || 0}`
+          const failText = contentOut || errMsg
+          const bgJob = upsertBackgroundJob(ctx, jobId, {
+            sessionId: sessionID || (ctx.activeSessionId ?? ""),
+            conversationId: convId || ctx.activeConversationId,
+            kind: "image",
+            status: "failed",
+            cwd: ctx.sessionCwd.get(sessionID) ?? ctx.cwd,
+            ...(tracked?.filePath ? { path: tracked.filePath } : {}),
+            output: failText,
+            outputPreview: failText.slice(0, 160),
+            outputBytes: Buffer.byteLength(failText, "utf8"),
+            startedAtMs: tracked?.startedAtMs ?? now,
+            endedAtMs: now
+          })
+          emitBackgroundJobUpdate(ctx, bgJob)
+        }
         ctx.emit({
           kind: "command",
           command: tracked?.command || name,

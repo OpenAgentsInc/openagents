@@ -71,6 +71,10 @@ import {
   type TodoStore,
   type WebFetchDnsLookup
 } from "../tools/extraTools.ts"
+import {
+  createImageGenWorkspaceTool,
+  GENERATE_IMAGE_TOOL_NAME
+} from "../tools/imageGenTool.ts"
 import { createLspTool, LSP_TOOL_NAME, SessionLspBridge } from "../tools/lspTools.ts"
 import {
   createMcpResourceTools,
@@ -193,7 +197,14 @@ export function parseJsonArgsStrict(
 export function extractToolFilePath(rawArgs: string): string | undefined {
   const parsed = parseJsonArgsStrict(rawArgs)
   if (!parsed.ok) return undefined
-  for (const key of ["filePath", "path", "file_path", "notebook_path", "notebookPath"]) {
+  for (const key of [
+    "filePath",
+    "path",
+    "file_path",
+    "output_path",
+    "notebook_path",
+    "notebookPath"
+  ]) {
     const val = parsed.value[key]
     if (typeof val === "string" && val.trim().length > 0) {
       return val.trim()
@@ -768,6 +779,15 @@ export function createStaticExtraBuiltins(
         store: deps.rsiStore,
         getCloudAuth: deps.getCloudAuth,
         getCwd: deps.getCwd
+      })
+    )
+  }
+  if (!hasTool(GENERATE_IMAGE_TOOL_NAME)) {
+    extraBuiltins.push(
+      createImageGenWorkspaceTool({
+        getCloudAuth: deps.getCloudAuth,
+        getHomeDir: () => deps.homeDir,
+        getFetchImpl: () => deps.getActiveTurnFetchImpl() ?? deps.hookFetchImpl
       })
     )
   }

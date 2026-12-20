@@ -144,7 +144,12 @@ export const MESH_SUPPORTED_MODELS: ReadonlyArray<MeshSupportedModel> = [
   { id: "google/gemini-helium", upstreamModel: "google/gemini-helium", label: "Gemini Helium", minTier: "private", contextWindow: 1_048_576 },
   { id: "google/gemini-4-hydrogen", upstreamModel: "google/gemini-4-hydrogen", label: "Gemini 4 Hydrogen", minTier: "private", contextWindow: 1_048_576 },
   { id: "google/gemini-4-argon", upstreamModel: "google/gemini-4-argon", label: "Gemini 4 Argon", minTier: "private", contextWindow: 1_048_576 },
-  { id: "google/gemini-3.8-flash", upstreamModel: "google/gemini-3.8-flash", label: "Gemini 3.8 Flash", minTier: "private", contextWindow: 1_048_576 }
+  { id: "google/gemini-3.8-flash", upstreamModel: "google/gemini-3.8-flash", label: "Gemini 3.8 Flash", minTier: "private", contextWindow: 1_048_576 },
+  { id: "google/imagen-4.0-fast-generate-001", upstreamModel: "imagen-4.0-fast-generate-001", label: "Imagen 4 Fast (Image Generation)", minTier: "private", contextWindow: 4_000 },
+  { id: "google/imagen-4.0-generate-001", upstreamModel: "imagen-4.0-generate-001", label: "Imagen 4 (Image Generation)", minTier: "private", contextWindow: 4_000 },
+  { id: "google/imagen-4.0-ultra-generate-001", upstreamModel: "imagen-4.0-ultra-generate-001", label: "Imagen 4 Ultra (Image Generation)", minTier: "private", contextWindow: 4_000 },
+  { id: "google/gemini-2.5-flash-image", upstreamModel: "gemini-2.5-flash-image", label: "Gemini 2.5 Flash Image (Image Generation)", minTier: "private", contextWindow: 32_768 },
+  { id: "google/gemini-3-pro-image-preview", upstreamModel: "gemini-3-pro-image-preview", label: "Gemini 3 Pro Image (Image Generation)", minTier: "private", contextWindow: 65_536 }
 ]
 
 const CANONICAL_4PLANE_CLOUD_BACKENDS: ReadonlyArray<MeshHostedPylon> = [

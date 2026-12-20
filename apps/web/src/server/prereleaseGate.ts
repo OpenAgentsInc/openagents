@@ -326,6 +326,7 @@ export const isApiConsoleApiPath = (pathname: string): boolean => {
     p === "/api/mesh/api-keys" ||
     p.startsWith("/api/mesh/api-keys/") ||
     p === "/api/mesh/v1/chat/completions" ||
+    p === "/api/mesh/v1/images/generations" ||
     p === "/api/billing/profile" ||
     p === "/api/billing/history" ||
     p === "/api/billing/portal" ||
@@ -349,6 +350,8 @@ export const isApiConsoleApiPath = (pathname: string): boolean => {
     p === "/api/v1/responses" ||
     p.startsWith("/api/v1/responses/") ||
     p === "/api/v1/embeddings" ||
+    p === "/api/v1/images/generations" ||
+    p.startsWith("/api/v1/images/artifacts/") ||
     p === "/api/v1/inference" ||
     p === "/api/v1/models" ||
     p.startsWith("/api/v1/models/") ||

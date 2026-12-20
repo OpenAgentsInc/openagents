@@ -70,6 +70,7 @@ export const DEFERRED_BUILTIN_TOOL_NAMES = [
   "cron_list",
   "enter_worktree",
   "exit_worktree",
+  "generate_image",
   "list_agents",
   "list_mcp_resources",
   "lsp",
