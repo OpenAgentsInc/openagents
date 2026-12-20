@@ -15,6 +15,7 @@ import {
   type LiveSteeringQueue
 } from "../chat/liveSteering.ts"
 import type { ChatImageAttachment } from "../chat/provider.ts"
+import type { StoredPasteEntry } from "./composerHelpers.ts"
 import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
 
@@ -305,6 +306,7 @@ export class SteerController implements LiveSteeringQueue {
 export interface QueuedPromptMetadata {
   readonly displayUserText?: string | undefined
   readonly images?: ReadonlyArray<ChatImageAttachment> | undefined
+  readonly pastes?: ReadonlyArray<StoredPasteEntry> | undefined
 }
 
 export interface QueuedPrompt {
@@ -314,6 +316,7 @@ export interface QueuedPrompt {
   readonly enqueuedAt: number
   readonly displayUserText?: string | undefined
   readonly images?: ReadonlyArray<ChatImageAttachment> | undefined
+  readonly pastes?: ReadonlyArray<StoredPasteEntry> | undefined
 }
 
 export interface PoppedEditablePrompts {
@@ -321,6 +324,7 @@ export interface PoppedEditablePrompts {
   readonly combinedText: string
   readonly combinedDisplayText: string
   readonly images: ReadonlyArray<ChatImageAttachment>
+  readonly pastes: ReadonlyArray<StoredPasteEntry>
 }
 
 interface InternalQueuedPrompt extends QueuedPrompt {
@@ -352,7 +356,8 @@ function toPublicQueuedPrompt(entry: InternalQueuedPrompt): QueuedPrompt {
     priority: entry.priority,
     enqueuedAt: entry.enqueuedAt,
     ...(entry.displayUserText !== undefined ? { displayUserText: entry.displayUserText } : {}),
-    ...(entry.images !== undefined && entry.images.length > 0 ? { images: [...entry.images] } : {})
+    ...(entry.images !== undefined && entry.images.length > 0 ? { images: [...entry.images] } : {}),
+    ...(entry.pastes !== undefined && entry.pastes.length > 0 ? { pastes: [...entry.pastes] } : {})
   }
 }
 
@@ -387,6 +392,8 @@ export class PromptQueue {
     const trimmed = text.trim()
     const images =
       metadata?.images && metadata.images.length > 0 ? [...metadata.images] : undefined
+    const pastes =
+      metadata?.pastes && metadata.pastes.length > 0 ? [...metadata.pastes] : undefined
     if (trimmed.length === 0 && !images) return undefined
     const displayUserText =
       metadata?.displayUserText !== undefined && metadata.displayUserText.trim().length > 0
@@ -400,7 +407,8 @@ export class PromptQueue {
       enqueuedAt: this.now(),
       seq: this.nextSeq,
       ...(displayUserText !== undefined ? { displayUserText } : {}),
-      ...(images !== undefined ? { images } : {})
+      ...(images !== undefined ? { images } : {}),
+      ...(pastes !== undefined ? { pastes } : {})
     }
     this.items.push(entry)
     return toPublicQueuedPrompt(entry)
@@ -460,9 +468,13 @@ export class PromptQueue {
     const ordered = this.list()
     this.items.length = 0
     const images: Array<ChatImageAttachment> = []
+    const pastes: Array<StoredPasteEntry> = []
     for (const item of ordered) {
       if (item.images) {
         images.push(...item.images)
+      }
+      if (item.pastes) {
+        pastes.push(...item.pastes)
       }
     }
     return {
@@ -472,7 +484,8 @@ export class PromptQueue {
         .map((item) => item.displayUserText ?? item.text)
         .filter((t) => t.length > 0)
         .join("\n"),
-      images
+      images,
+      pastes
     }
   }
 

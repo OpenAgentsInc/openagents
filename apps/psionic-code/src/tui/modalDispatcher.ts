@@ -11,7 +11,7 @@ import * as path from "node:path"
 import type { BoxRenderable, CliRenderer, Renderable } from "@opentui/core"
 import type { CustomAgentProfile } from "../agents/customProfiles.ts"
 import type { MailboxMessage } from "../agents/mailbox.ts"
-import type { PromptHistoryRecord } from "../chat/history.ts"
+import type { PromptHistoryPasteRef, PromptHistoryRecord } from "../chat/history.ts"
 import type { PermissionRule } from "../chat/permissions.ts"
 import { ensureCloudPrimaryModelsInCatalog } from "../chat/primaryModelCycle.ts"
 import { readStoredPreferences, type PreferenceTuiScreenMode, type ReasoningEffortProfile } from "../chat/preferences.ts"
@@ -733,7 +733,7 @@ export interface Wave3ModalDispatcherDeps {
     | undefined
   readonly onUpdateChrome?: (() => void) | undefined
   readonly onNotice?: ((text: string) => void) | undefined
-  readonly onInsertPrompt?: ((text: string, submit?: boolean) => void) | undefined
+  readonly onInsertPrompt?: ((text: string, submit?: boolean, pastedContents?: ReadonlyArray<PromptHistoryPasteRef>) => void) | undefined
   readonly onRedraw?: (() => void) | undefined
 }
 
@@ -2121,7 +2121,7 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
         if (!mod) return false
         const controller = mod.createHistorySearchModal({
           records: deps.getPromptHistoryRecords?.() ?? [], initialQuery: modalOpts.args ?? "",
-          onAccept: (res) => deps.onInsertPrompt?.(res.text, res.acceptMode === "submit"),
+          onAccept: (res) => deps.onInsertPrompt?.(res.text, res.acceptMode === "submit", res.entry.pastedContents),
           onChange: redraw, onClose: redraw
         })
         const descriptor = controller.toOverlayDescriptor()

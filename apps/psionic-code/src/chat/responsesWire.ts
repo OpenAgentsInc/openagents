@@ -71,6 +71,9 @@ export interface ResponsesWireImageLike {
   readonly mediaType: string
   readonly dataBase64: string
   readonly label?: string | undefined
+  readonly sourcePath?: string | undefined
+  readonly width?: number | undefined
+  readonly height?: number | undefined
 }
 
 export interface ResponsesWireToolCallLike {
@@ -618,6 +621,23 @@ export function serializeResponsesInput(
           parts.push({ type: "input_text", text: m.content })
         }
         for (const img of m.images) {
+          const hasPath = typeof img.sourcePath === "string" && img.sourcePath.trim().length > 0
+          const hasDims =
+            typeof img.width === "number" &&
+            img.width > 0 &&
+            typeof img.height === "number" &&
+            img.height > 0
+          if (hasPath || hasDims) {
+            const labelPrefix = img.label && img.label.trim().length > 0 ? `${img.label.trim()} ` : ""
+            const dimsText = hasDims ? `${Math.round(img.width!)}x${Math.round(img.height!)}` : ""
+            const metaText =
+              hasPath && hasDims
+                ? `[${labelPrefix}Image source: ${img.sourcePath!.trim()} (${dimsText})]`
+                : hasPath
+                  ? `[${labelPrefix}Image source: ${img.sourcePath!.trim()}]`
+                  : `[${labelPrefix}Image dimensions: ${dimsText}]`
+            parts.push({ type: "input_text", text: metaText })
+          }
           parts.push({
             type: "input_image",
             image_url: `data:${img.mediaType};base64,${img.dataBase64}`,

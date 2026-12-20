@@ -67,7 +67,7 @@ import {
   isThemePreferenceName, parseRetryCountdownNotice, resolveEffectiveReducedMotion
 } from "./chromeHelpers.ts"
 import { DEFAULT_COMPOSER_PLACEHOLDER, createComposerController, executeBashEscapeCommand } from "./composerController.ts"
-import { openInExternalEditor } from "./composerHelpers.ts"
+import { openInExternalEditor, type StoredPasteEntry } from "./composerHelpers.ts"
 import { TranscriptSearchController, type ConfigItemPayload, type ConfigSettingKey } from "./interactivePickers.ts"
 import { formatDisplayPath, formatDurationHuman, formatTurnMetrics, getComposerChromeStyle, stripBashEscapePrefix } from "./layout.ts"
 import { prepareMarkdownForDisplay } from "./markdown.ts"
@@ -254,6 +254,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   let collapsedReadGroupsEnabled = true
   let diffContextLinesSetting = 3
   let showTokenSpeedSetting = true
+  let osc8HyperlinksEnabled = true
   let cachedGitBranch: string | undefined
   let cachedRecentSessions: ReadonlyArray<SavedSessionSummary> = []
   let activeTurnReceivedFirstToken = false
@@ -715,6 +716,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     getReducedMotion: () => effectiveReducedMotion,
     getCollapsedReadGroups: () => collapsedReadGroupsEnabled,
     getShowTokenSpeed: () => showTokenSpeedSetting,
+    getStoredImagePath: (id) => composer?.imageRegistry.getStoredImagePath(id),
+    getOsc8HyperlinksEnabled: () => osc8HyperlinksEnabled,
     emitToScrollbackIfSplitFooter: () => {},
     buildWelcomeNode: () => {
       const built = buildWelcomeHeaderRenderable({
@@ -903,6 +906,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       : openExistingSessionTranscript(loaded.summary.filePath, loaded.summary.sessionId)
     session.restoreLoadedSession(loaded, writer)
     todoOverlay.bindStore(session.getTodoStore())
+    composer?.bindSession(
+      session.getSessionId(),
+      [
+        ...loaded.history.filter((m) => m.role === "user").map((m) => m.content),
+        ...loaded.restoredTurns.map((t) => t.prompt)
+      ]
+    )
     transcript.replayRestoredSession(loaded)
     chrome.refreshAgentPanel()
   }
@@ -1327,6 +1337,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       if (typeof changes["collapsedReadGroups"] === "boolean") { collapsedReadGroupsEnabled = changes["collapsedReadGroups"]; needsTranscriptRemount = true; settingsPatch["collapsedReadGroups"] = collapsedReadGroupsEnabled }
       if (typeof changes["diffContextLines"] === "number") { diffContextLinesSetting = changes["diffContextLines"]; settingsPatch["diffContextLines"] = diffContextLinesSetting }
       if (typeof changes["showTokenSpeed"] === "boolean") { showTokenSpeedSetting = changes["showTokenSpeed"]; needsTranscriptRemount = true; settingsPatch["showTokenSpeed"] = showTokenSpeedSetting }
+      if (typeof changes["osc8Hyperlinks"] === "boolean") { osc8HyperlinksEnabled = changes["osc8Hyperlinks"]; needsTranscriptRemount = true }
       if (typeof changes["swarmSeeding"] === "boolean") { prefsPatch["swarmSeeding"] = changes["swarmSeeding"]; settingsPatch["swarmSeeding"] = changes["swarmSeeding"] }
       for (const k of ["autoCompact", "autoCompactThresholdPct", "mouseCapture", "osc8Hyperlinks", "desktopNotifications", "notificationChannel", "tabProgressBar", "dynamicWindowTitle"] as const) {
         if (changes[k] !== undefined) settingsPatch[k] = changes[k]
@@ -1346,10 +1357,27 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       chrome.updateChrome()
     },
     onNotice: (text) => transcript.appendNotice(text, theme.feedback.info),
-    onInsertPrompt: (text, submit) => {
-      composer.setComposerText(text)
-      if (submit) void runPrompt(text)
-      else { input.focus(); renderer.requestRender() }
+    onInsertPrompt: (text, submit, pastedContents) => {
+      if (pastedContents && pastedContents.length > 0) {
+        composer.restoreHistoryRecord(text, pastedContents)
+      } else {
+        composer.setComposerText(text)
+      }
+      if (submit) {
+        const expanded = composer.pasteRegistry.expandText(text)
+        const display = composer.pasteRegistry.expandTextForDisplay(text)
+        const images = composer.imageRegistry.extractReferencedAttachments(text)
+        composer.pasteRegistry.clear()
+        composer.imageRegistry.clear()
+        composer.setComposerText("")
+        void runPrompt(expanded, {
+          displayUserText: display,
+          images: images.length > 0 ? images : undefined
+        })
+      } else {
+        input.focus()
+        renderer.requestRender()
+      }
     },
     onRedraw: () => {
       if (closing) return
@@ -1688,10 +1716,18 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           session.restoreLoadedSession(loaded, writer)
           todoOverlay.bindStore(session.getTodoStore())
           transcript.replayRestoredSession(loaded)
+          composer.bindSession(
+            session.getSessionId(),
+            [
+              ...loaded.history.filter((m) => m.role === "user").map((m) => m.content),
+              ...loaded.restoredTurns.map((t) => t.prompt)
+            ]
+          )
         } else if (!atifFile && options.resume) {
           transcript.appendNotice(`No saved session matched '${options.resume}' for ${process.cwd()}. Started a fresh session.`, theme.feedback.warning)
         }
       }
+      composer.bindSession(session.getSessionId())
 
       chrome.updateChrome(endpoint)
       const activeBootPrewarm = !isInjectedRenderer ? getActivePsionicPrewarm(endpoint.baseUrl) : undefined
@@ -2331,6 +2367,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     opts?: {
       readonly displayUserText?: string | false | undefined
       readonly images?: ReadonlyArray<ChatImageAttachment> | undefined
+      readonly pastes?: ReadonlyArray<StoredPasteEntry> | undefined
       readonly priority?: PromptQueuePriority | undefined
       readonly delivery?: PromptDeliveryMode | undefined
     }
@@ -2344,7 +2381,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       if (delivery === "queue") {
         promptQueue.enqueue(trimmed, opts?.priority ?? "next", {
           displayUserText: typeof opts?.displayUserText === "string" ? opts.displayUserText : undefined,
-          images: opts?.images
+          images: opts?.images,
+          pastes: opts?.pastes
         })
         refreshPromptQueueBar()
         return

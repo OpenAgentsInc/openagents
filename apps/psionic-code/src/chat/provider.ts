@@ -339,9 +339,42 @@ export type ChatToolCall = typeof ChatToolCall.Type
 export const ChatImageAttachment = Schema.Struct({
   mediaType: Schema.NonEmptyString,
   dataBase64: Schema.NonEmptyString,
-  label: Schema.optionalKey(Schema.String)
+  label: Schema.optionalKey(Schema.String),
+  sourcePath: Schema.optionalKey(Schema.String),
+  width: Schema.optionalKey(Schema.Number),
+  height: Schema.optionalKey(Schema.Number)
 })
 export type ChatImageAttachment = typeof ChatImageAttachment.Type
+
+/**
+ * Formats optional disk path & pixel dimension metadata for an image attachment
+ * so the model can reference or manipulate the image file via CLI tools.
+ */
+export function formatImageAttachmentMetadata(
+  img: {
+    readonly label?: string | undefined
+    readonly sourcePath?: string | undefined
+    readonly width?: number | undefined
+    readonly height?: number | undefined
+  }
+): string | undefined {
+  const hasPath = typeof img.sourcePath === "string" && img.sourcePath.trim().length > 0
+  const hasDims =
+    typeof img.width === "number" &&
+    img.width > 0 &&
+    typeof img.height === "number" &&
+    img.height > 0
+  if (!hasPath && !hasDims) return undefined
+  const labelPrefix = img.label && img.label.trim().length > 0 ? `${img.label.trim()} ` : ""
+  const dimsText = hasDims ? `${Math.round(img.width!)}x${Math.round(img.height!)}` : ""
+  if (hasPath && hasDims) {
+    return `[${labelPrefix}Image source: ${img.sourcePath!.trim()} (${dimsText})]`
+  }
+  if (hasPath) {
+    return `[${labelPrefix}Image source: ${img.sourcePath!.trim()}]`
+  }
+  return `[${labelPrefix}Image dimensions: ${dimsText}]`
+}
 
 export const ChatRole = Schema.Literals(["system", "user", "assistant", "tool"])
 export type ChatRole = typeof ChatRole.Type

@@ -6,13 +6,13 @@
  */
 import { spawn } from "node:child_process"
 import {
-  BoxRenderable, TextRenderable, fg, t,
+  BoxRenderable, RGBA, SyntaxStyle, TextRenderable, fg, t,
   type CliRenderer, type PasteEvent, type Renderable,
   type ScrollBoxRenderable, type TextareaRenderable
 } from "@opentui/core"
 import type { ComposerTBenchTaskOption } from "@openagentsinc/shared/composer-tbench.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
-import { PromptHistoryController } from "../chat/history.ts"
+import { PromptHistoryController, type PromptHistoryPasteRef } from "../chat/history.ts"
 import { formatPermissionModeLabel, nextPermissionMode } from "../chat/permissions.ts"
 import { saveStoredPreferences } from "../chat/preferences.ts"
 import type { ChatImageAttachment } from "../chat/provider.ts"
@@ -28,10 +28,13 @@ import {
 import { buildAgentAutocompleteOptions, resolveSessionColorBorderToken } from "./chromeHelpers.ts"
 import {
   ComposerKillRing, ComposerUndoStack, DEFAULT_UNDO_DEBOUNCE_MS, ImageAttachmentRegistry,
-  PasteRegistry, PromptStash, ReverseHistorySearch, deletePillBackward, deletePillForward,
-  findPillAtOffset, handleComposerPaste, openInExternalEditor, snapCursorOutOfPills,
+  PasteRegistry, PromptStash, ReverseHistorySearch, TRUNCATED_INPUT_CHAR_THRESHOLD,
+  cleanupOldImageCaches, computeNextAttachmentIdFromTexts, deletePillBackward, deletePillForward,
+  findComposerPillSpans, findPillAtOffset, formatComposerAttachmentBadge, handleComposerPaste,
+  openInExternalEditor, snapCursorOutOfPills, snapOffsetOutOfPill,
   type ComposerImageAttachment, type StoredPasteEntry
 } from "./composerHelpers.ts"
+import { measureCellWidth } from "./renderers/latex/cellWidth.ts"
 import { GhostSuggestionController } from "./ghostSuggestions.ts"
 import {
   keyEventToPickerInput, type InteractivePickerState, type TranscriptSearchController
@@ -266,7 +269,7 @@ export function computeImeCursorParkPosition(input: {
 }
 
 export interface SubmittedPromptSnapshot {
-  readonly expanded: string; readonly raw: string
+  readonly expanded: string; readonly raw: string; readonly historyDisplay: string
   readonly pastes: ReadonlyArray<StoredPasteEntry>; readonly images: ReadonlyArray<ComposerImageAttachment>
 }
 
@@ -336,6 +339,7 @@ export interface ComposerControllerDeps {
     opts?: {
       readonly displayUserText?: string | false | undefined
       readonly images?: ReadonlyArray<ChatImageAttachment> | undefined
+      readonly pastes?: ReadonlyArray<StoredPasteEntry> | undefined
       readonly delivery?: PromptDeliveryMode | undefined
     }
   ) => Promise<void>
@@ -362,6 +366,8 @@ export interface ComposerController {
   readonly clearLastSubmittedPromptSnapshot: () => void
   readonly restorePreTtftSnapshot: () => boolean
   readonly setComposerText: (nextText: string, cursorOffset?: number) => void
+  readonly restoreHistoryRecord: (text: string, pastedContents?: ReadonlyArray<PromptHistoryPasteRef>) => void
+  readonly bindSession: (sessionId: string, resumedTexts?: ReadonlyArray<string>) => void
   readonly syncComposerVisualState: () => void
   readonly closeAutocomplete: () => void
   readonly refreshAutocomplete: () => void
@@ -384,8 +390,16 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
   const { renderer, input, inputBox, promptGlyph, autocompleteBox } = deps
   const effectiveCwd = deps.cwd ?? process.cwd()
   const nowFn = deps.now ?? Date.now
-  const pasteRegistry = new PasteRegistry()
-  const imageRegistry = new ImageAttachmentRegistry()
+  const persistAttachments = deps.persistPromptHistory !== false
+  const pasteRegistry = new PasteRegistry({
+    persistToDisk: persistAttachments,
+    ...(deps.homeDir ? { homeDir: deps.homeDir } : {})
+  })
+  const imageRegistry = new ImageAttachmentRegistry({
+    persistToDisk: persistAttachments,
+    ...(deps.homeDir ? { homeDir: deps.homeDir } : {}),
+    sessionId: deps.getSession()?.getSessionId()
+  })
   const promptStash = new PromptStash()
   const killRing = new ComposerKillRing()
   const undoStack = new ComposerUndoStack({ debounceMs: DEFAULT_UNDO_DEBOUNCE_MS })
@@ -425,10 +439,105 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
   let autocompleteIndex = 0
   let autocompleteUserNavigated = false
   let pendingHistoryText: string | undefined
+  let savedHistoryDraftAttachments:
+    | { readonly pastes: ReadonlyArray<StoredPasteEntry>; readonly images: ReadonlyArray<ComposerImageAttachment> }
+    | undefined
   let suppressUndoRecord = false
   let suppressAutocompleteOnSet = false
+  let suppressPruneOnSet = false
   let lastCtrlCAt = 0
   let lastSubmittedPromptSnapshot: SubmittedPromptSnapshot | undefined
+  let pillSyntaxStyle: SyntaxStyle | undefined
+  let pillSyntaxThemeKey = ""
+
+  const ensurePillSyntaxStyle = (theme: PsionicThemeTokens | undefined): SyntaxStyle | undefined => {
+    const owner = (renderer as unknown as { readonly nativeScene?: unknown }).nativeScene
+    if (!owner) return undefined
+    const warning = theme?.feedback?.warning ?? "#fbbf24"
+    const accent = theme?.text?.accent ?? "#60a5fa"
+    const userMessage = theme?.surface?.userMessage ?? "#1f1f24"
+    const ground = theme?.surface?.ground ?? "#000000"
+    const key = `${warning}|${accent}|${userMessage}|${ground}`
+    if (pillSyntaxStyle && pillSyntaxThemeKey === key) return pillSyntaxStyle
+    pillSyntaxStyle?.destroy()
+    pillSyntaxThemeKey = key
+    pillSyntaxStyle = SyntaxStyle.fromStyles(
+      {
+        pastePill: {
+          fg: RGBA.fromHex(warning),
+          bg: RGBA.fromHex(userMessage),
+          bold: true
+        },
+        imagePill: {
+          fg: RGBA.fromHex(accent),
+          bg: RGBA.fromHex(userMessage),
+          bold: true
+        },
+        selectedPill: {
+          fg: RGBA.fromHex(ground),
+          bg: RGBA.fromHex(accent),
+          bold: true
+        }
+      },
+      renderer.nativeScene
+    )
+    input.syntaxStyle = pillSyntaxStyle
+    return pillSyntaxStyle
+  }
+
+  const syncComposerPillDecorations = (): void => {
+    if (deps.isClosing()) return
+    const text = input.plainText
+    const spans = findComposerPillSpans(text)
+    const badge = formatComposerAttachmentBadge(spans.length)
+    inputBox.titleAlignment = "right"
+    inputBox.title = badge
+    if (typeof input.clearAllHighlights !== "function" || typeof input.addHighlight !== "function") {
+      return
+    }
+    const theme = deps.getTheme()
+    const style = ensurePillSyntaxStyle(theme)
+    if (!style) return
+    if (input.syntaxStyle !== style) input.syntaxStyle = style
+    input.clearAllHighlights()
+    if (spans.length === 0) return
+
+    const pasteStyleId = style.getStyleId("pastePill")
+    const imageStyleId = style.getStyleId("imagePill")
+    const selectedStyleId = style.getStyleId("selectedPill")
+    const cursorOffset = input.cursorOffset
+    const lines = text.split("\n")
+    const lineStarts: Array<number> = []
+    let acc = 0
+    for (const line of lines) {
+      lineStarts.push(acc)
+      acc += line.length + 1
+    }
+
+    for (const span of spans) {
+      let lineIdx = 0
+      for (let i = lineStarts.length - 1; i >= 0; i -= 1) {
+        if (span.start >= lineStarts[i]!) {
+          lineIdx = i
+          break
+        }
+      }
+      const lineText = lines[lineIdx] ?? ""
+      const localStart = Math.max(0, span.start - (lineStarts[lineIdx] ?? 0))
+      const localEnd = Math.min(lineText.length, localStart + (span.end - span.start))
+      const colStart = measureCellWidth(lineText.slice(0, localStart))
+      const colEnd = colStart + measureCellWidth(lineText.slice(localStart, localEnd))
+      const isSelected = cursorOffset === span.start
+      const styleId = isSelected
+        ? selectedStyleId
+        : span.kind === "image"
+          ? imageStyleId
+          : pasteStyleId
+      if (styleId !== null && colEnd > colStart) {
+        input.addHighlight(lineIdx, { start: colStart, end: colEnd, styleId, priority: 10 })
+      }
+    }
+  }
 
   const recordUndoForce = (): void => {
     undoStack.recordDebounced(input.plainText, input.cursorOffset, { pasteRegistry, imageRegistry, force: true })
@@ -557,6 +666,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
       }
     }
     deps.footerRightText.content = deps.getFooterRightText()
+    syncComposerPillDecorations()
     renderer.requestRender()
   }
 
@@ -565,20 +675,48 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     const needsPostCursorRefresh = cursorOffset !== undefined
     suppressUndoRecord = true
     suppressAutocompleteOnSet = needsPostCursorRefresh
+    suppressPruneOnSet = true
     try {
       input.setText(nextText)
       if (cursorOffset !== undefined) input.cursorOffset = Math.max(0, Math.min(nextText.length, cursorOffset))
       else input.gotoBufferEnd()
     } finally {
+      suppressPruneOnSet = false
       suppressAutocompleteOnSet = false
       suppressUndoRecord = false
     }
+    pasteRegistry.pruneUnreferenced(input.plainText)
+    imageRegistry.pruneUnreferenced(input.plainText)
     if (needsPostCursorRefresh && pendingHistoryText === undefined) {
       ghostController.updateInput(input.plainText, input.cursorOffset)
       refreshAutocomplete()
     }
     deps.getApprovalQueue().setComposerText(input.plainText)
     syncComposerVisualState()
+  }
+
+  const restoreHistoryRecord = (
+    text: string,
+    pastedContents?: ReadonlyArray<PromptHistoryPasteRef>
+  ): void => {
+    pasteRegistry.clear()
+    imageRegistry.clear()
+    if (pastedContents && pastedContents.length > 0) {
+      pasteRegistry.restoreFromCacheRefs(pastedContents)
+    }
+    setComposerText(text)
+  }
+
+  const bindSession = (sessionId: string, resumedTexts?: ReadonlyArray<string>): void => {
+    imageRegistry.setSessionId(sessionId)
+    if (persistAttachments) {
+      void cleanupOldImageCaches(sessionId, deps.homeDir)
+    }
+    if (resumedTexts && resumedTexts.length > 0) {
+      const nextMinId = computeNextAttachmentIdFromTexts(resumedTexts)
+      pasteRegistry.seedNextId(nextMinId)
+      imageRegistry.seedNextId(nextMinId)
+    }
   }
 
   const restoreAutoStashedDraft = (): void => {
@@ -646,9 +784,21 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     const expandedPrompt = pasteRegistry.expandText(rawValue)
     const displayPrompt = pasteRegistry.expandTextForDisplay(rawValue)
     const attachedImages = imageRegistry.extractReferencedAttachments(rawValue)
-    promptHistory.push(expandedPrompt, { mode: isBashEscape ? "bash" : undefined })
+    const pasteRefs = pasteRegistry.extractCacheRefs(rawValue)
+    const historyDisplay = pasteRefs.length > 0 ? rawValue : expandedPrompt
+    promptHistory.push(historyDisplay, {
+      mode: isBashEscape ? "bash" : undefined,
+      ...(pasteRefs.length > 0 ? { pastedContents: pasteRefs } : {})
+    })
+    savedHistoryDraftAttachments = undefined
     if (!isBashEscape && (delivery === "steer" || !deps.isTurnActive())) {
-      lastSubmittedPromptSnapshot = { expanded: expandedPrompt, raw: rawValue, pastes: pastesSnap, images: imagesSnap }
+      lastSubmittedPromptSnapshot = {
+        expanded: expandedPrompt,
+        raw: rawValue,
+        historyDisplay,
+        pastes: pastesSnap,
+        images: imagesSnap
+      }
     } else if (isBashEscape) {
       lastSubmittedPromptSnapshot = undefined
     }
@@ -659,9 +809,12 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     restoreAutoStashedDraft()
     renderer.requestRender()
     if (isBashEscape) { void deps.executeBashEscapePrompt(expandedPrompt); return }
+    const queueOrDisplayText =
+      deps.isTurnActive() && delivery === "queue" && pastesSnap.length > 0 ? rawValue : displayPrompt
     void deps.runPrompt(expandedPrompt, {
-      displayUserText: displayPrompt,
+      displayUserText: queueOrDisplayText,
       images: attachedImages.length > 0 ? attachedImages : undefined,
+      pastes: pastesSnap.length > 0 ? pastesSnap : undefined,
       delivery
     })
   }
@@ -694,6 +847,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
       }
       recordUndoForce()
       input.insertText(result.textToInsert)
+      syncComposerPillDecorations()
       if (result.kind === "image") {
         const first = result.attachments[0]
         deps.pushToast({
@@ -722,9 +876,25 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
 
   input.onContentChange = () => {
     if (deps.isClosing()) return
+    if (!suppressPruneOnSet) {
+      const currentText = input.plainText
+      if (
+        currentText.length > TRUNCATED_INPUT_CHAR_THRESHOLD &&
+        !pasteRegistry.hasTokens(currentText)
+      ) {
+        const truncated = pasteRegistry.maybeTruncateLargeInput(currentText)
+        if (truncated.truncated) {
+          setComposerText(truncated.text, truncated.text.length)
+          return
+        }
+      }
+      pasteRegistry.pruneUnreferenced(currentText)
+      imageRegistry.pruneUnreferenced(currentText)
+    }
     const approvalQueue = deps.getApprovalQueue()
     if (!suppressUndoRecord) undoStack.recordDebounced(input.plainText, input.cursorOffset, { pasteRegistry, imageRegistry })
     if (activeComposerMode !== detectComposerMode(input.plainText)) { syncComposerVisualState(); deps.updateChrome() }
+    else { syncComposerPillDecorations() }
     approvalQueue.setComposerText(input.plainText)
     if (pendingHistoryText !== undefined && input.plainText === pendingHistoryText) {
       pendingHistoryText = undefined
@@ -734,6 +904,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     }
     approvalQueue.recordComposerKeystroke()
     pendingHistoryText = undefined
+    savedHistoryDraftAttachments = undefined
     promptHistory.resetCursor()
     if (!suppressAutocompleteOnSet) {
       ghostController.updateInput(input.plainText, input.cursorOffset)
@@ -763,13 +934,22 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
       deps.setPanelSelectedIndex(undefined); deps.refreshAgentPanel(); input.focus()
     }
     if (event && typeof event.button === "number" && event.button !== 0) return
-    if (pasteRegistry.list().length === 0) return
     queueMicrotask(() => {
       if (deps.isClosing()) return
-      const res = pasteRegistry.toggleInlinePasteAtOffset(input.plainText, input.cursorOffset)
-      if (!res.toggled) return
-      recordUndoForce()
-      setComposerText(res.nextText, res.nextCursor)
+      if (pasteRegistry.list().length > 0) {
+        const res = pasteRegistry.toggleInlinePasteAtOffset(input.plainText, input.cursorOffset)
+        if (res.toggled) {
+          recordUndoForce()
+          setComposerText(res.nextText, res.nextCursor)
+          renderer.requestRender()
+          return
+        }
+      }
+      const snapped = snapOffsetOutOfPill(input.plainText, input.cursorOffset, "nearest")
+      if (snapped !== input.cursorOffset) {
+        input.cursorOffset = snapped
+      }
+      syncComposerPillDecorations()
       renderer.requestRender()
     })
   }
@@ -955,6 +1135,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
           recordUndoForce()
           const prefix = input.plainText.length > 0 && !input.plainText.endsWith(" ") ? " " : ""
           input.insertText(`${prefix}${res.attachment.token} `)
+          syncComposerPillDecorations()
           deps.pushToast({ key: "paste-image", tier: "success", message: `Attached ${res.attachment.token} (${Math.max(1, Math.round(res.attachment.byteLength / 1024))} KB)` })
         } else {
           deps.pushToast({ key: "paste-image-err", tier: "info", message: res.reason })
@@ -1352,6 +1533,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
         if (findPillAtOffset(input.plainText, targetOffset)) {
           ctx.consume()
           input.cursorOffset = snapCursorOutOfPills(input.plainText, targetOffset, dir)
+          syncComposerPillDecorations()
           renderer.requestRender(); return
         }
       }
@@ -1406,26 +1588,78 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
           if (popped) {
             ctx.consume()
             const restoredText = popped.displayUserText ?? popped.text
+            if (popped.pastes && popped.pastes.length > 0) {
+              pasteRegistry.restoreSnapshot(popped.pastes)
+            }
             if (popped.images && popped.images.length > 0) {
               imageRegistry.restoreSnapshot(popped.images.map((img, i) => {
                 const idMatch = /\[Image #(\d+)\]/.exec(img.label ?? "")
                 const id = idMatch && idMatch[1] ? Number.parseInt(idMatch[1], 10) : i + 1
-                return { id, token: img.label ?? `[Image #${id}]`, mediaType: img.mediaType, dataBase64: img.dataBase64, byteLength: Math.floor((img.dataBase64.length * 3) / 4), source: "queue" }
+                return {
+                  id,
+                  token: img.label ?? `[Image #${id}]`,
+                  mediaType: img.mediaType,
+                  dataBase64: img.dataBase64,
+                  byteLength: Math.floor((img.dataBase64.length * 3) / 4),
+                  source: "queue",
+                  ...(img.sourcePath ? { sourcePath: img.sourcePath } : {}),
+                  ...(img.width !== undefined ? { width: img.width } : {}),
+                  ...(img.height !== undefined ? { height: img.height } : {})
+                }
               }))
             }
             pendingHistoryText = restoredText; setComposerText(restoredText); approvalQueue.setComposerText(restoredText)
             closeAutocomplete(); deps.refreshPromptQueueBar(); renderer.requestRender(); return
           }
         }
-        const previous = promptHistory.previous(input.plainText)
-        if (previous !== undefined) {
-          ctx.consume(); pendingHistoryText = previous; setComposerText(previous); closeAutocomplete(); renderer.requestRender(); return
+        const wasBrowsing = promptHistory.isBrowsing()
+        const prevRecord = promptHistory.previousRecord(input.plainText)
+        if (prevRecord !== undefined) {
+          ctx.consume()
+          if (!wasBrowsing) {
+            savedHistoryDraftAttachments = {
+              pastes: pasteRegistry.snapshot(),
+              images: imageRegistry.snapshot()
+            }
+          }
+          pasteRegistry.clear()
+          imageRegistry.clear()
+          if (prevRecord.pastedContents && prevRecord.pastedContents.length > 0) {
+            pasteRegistry.restoreFromCacheRefs(prevRecord.pastedContents)
+          }
+          pendingHistoryText = prevRecord.display
+          setComposerText(prevRecord.display)
+          closeAutocomplete()
+          renderer.requestRender()
+          return
         }
       } else if (isHistoryDown && isComposerAtLastVisualRow(input)) {
         if (promptHistory.isBrowsing()) {
-          const nextEntry = promptHistory.next()
+          const nextEntry = promptHistory.nextRecord()
           if (nextEntry !== undefined) {
-            ctx.consume(); pendingHistoryText = nextEntry; setComposerText(nextEntry); closeAutocomplete(); renderer.requestRender(); return
+            ctx.consume()
+            if (typeof nextEntry === "string") {
+              pasteRegistry.clear()
+              imageRegistry.clear()
+              if (savedHistoryDraftAttachments) {
+                pasteRegistry.restoreSnapshot(savedHistoryDraftAttachments.pastes)
+                imageRegistry.restoreSnapshot(savedHistoryDraftAttachments.images)
+                savedHistoryDraftAttachments = undefined
+              }
+              pendingHistoryText = nextEntry
+              setComposerText(nextEntry)
+            } else {
+              pasteRegistry.clear()
+              imageRegistry.clear()
+              if (nextEntry.pastedContents && nextEntry.pastedContents.length > 0) {
+                pasteRegistry.restoreFromCacheRefs(nextEntry.pastedContents)
+              }
+              pendingHistoryText = nextEntry.display
+              setComposerText(nextEntry.display)
+            }
+            closeAutocomplete()
+            renderer.requestRender()
+            return
           }
         }
         const visibleSubagents = deps.getVisibleSubagents()
@@ -1463,6 +1697,22 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
       } else {
         ctx.consume()
       }
+      return
+    }
+    const navKey = key.name
+    if (
+      navKey === "left" || navKey === "right" || navKey === "up" || navKey === "down" ||
+      navKey === "home" || navKey === "end"
+    ) {
+      queueMicrotask(() => {
+        if (deps.isClosing()) return
+        const snapped = snapOffsetOutOfPill(input.plainText, input.cursorOffset, "nearest")
+        if (snapped !== input.cursorOffset) {
+          input.cursorOffset = snapped
+        }
+        syncComposerPillDecorations()
+        renderer.requestRender()
+      })
     }
   })
 
@@ -1491,15 +1741,17 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     clearLastSubmittedPromptSnapshot: () => { lastSubmittedPromptSnapshot = undefined },
     restorePreTtftSnapshot: () => {
       if (!lastSubmittedPromptSnapshot || input.plainText.trim().length > 0) return false
-      promptHistory.removeLastIfMatches(lastSubmittedPromptSnapshot.expanded)
+      promptHistory.removeLastIfMatches(lastSubmittedPromptSnapshot.historyDisplay)
       pasteRegistry.restoreSnapshot(lastSubmittedPromptSnapshot.pastes)
       imageRegistry.restoreSnapshot(lastSubmittedPromptSnapshot.images)
       setComposerText(lastSubmittedPromptSnapshot.raw)
       lastSubmittedPromptSnapshot = undefined
       return true
     },
-    setComposerText, syncComposerVisualState, closeAutocomplete, refreshAutocomplete, parkImeCursor,
+    setComposerText, restoreHistoryRecord, bindSession, syncComposerVisualState, closeAutocomplete, refreshAutocomplete, parkImeCursor,
     dispose: () => {
+      pillSyntaxStyle?.destroy()
+      pillSyntaxStyle = undefined
       renderer.keyInput.off("paste", onFallbackRendererPaste)
       if (earlyRawInputHandler) {
         try { renderer.removeInputHandler(earlyRawInputHandler) } catch { /* ignore */ }

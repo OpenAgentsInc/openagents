@@ -48,7 +48,7 @@ export interface ComposerPillSpan {
 }
 
 const COMBINED_PILL_REGEX =
-  /\[Pasted text #(\d+)(?: \(\d+ lines?\)| \+\d+ lines?)?\]|\[Image #(\d+)\]/g
+  /\[(?:Pasted text|\.\.\.Truncated text) #(\d+)(?: \(\d+ lines?\)| \+\d+ lines?(?:\.\.\.)?)?\]|\[Image #(\d+)\]/g
 
 export function findComposerPillSpans(text: string): ReadonlyArray<ComposerPillSpan> {
   if (text.length === 0) return []
@@ -78,6 +78,50 @@ export function findComposerPillSpans(text: string): ReadonlyArray<ComposerPillS
     }
   }
   return spans
+}
+
+/**
+ * Computes the next non-colliding attachment ID above the highest `[Image #N]`,
+ * `[Pasted text #N ...]`, or `[...Truncated text #N ...]` reference found in `texts`
+ * (used on session `--continue` / `--resume`).
+ */
+export function computeNextAttachmentIdFromTexts(texts: ReadonlyArray<string>): number {
+  let maxId = 0
+  for (const text of texts) {
+    for (const span of findComposerPillSpans(text)) {
+      if (span.id > maxId) maxId = span.id
+    }
+  }
+  return maxId + 1
+}
+
+/**
+ * Formats the composer top-border attachment badge (`1 ATTACHMENT` / `N ATTACHMENTS`)
+ * or `undefined` when no attachment pills are active.
+ */
+export function formatComposerAttachmentBadge(count: number): string | undefined {
+  if (!Number.isFinite(count) || count <= 0) return undefined
+  const n = Math.floor(count)
+  return n === 1 ? " 1 ATTACHMENT " : ` ${n} ATTACHMENTS `
+}
+
+/**
+ * If `offset` lands strictly inside a pill token, snaps it to `pill.start`, `pill.end`,
+ * or the nearer boundary so word kills, Up/Down movement, and clicks never leave the
+ * cursor inside an atomic pill.
+ */
+export function snapOffsetOutOfPill(
+  text: string,
+  offset: number,
+  toward: "start" | "end" | "nearest" = "nearest"
+): number {
+  const clamped = Math.max(0, Math.min(text.length, offset))
+  const pill = findPillAtOffset(text, clamped)
+  if (!pill) return clamped
+  if (toward === "start") return pill.start
+  if (toward === "end") return pill.end
+  const mid = (pill.start + pill.end) / 2
+  return clamped < mid ? pill.start : pill.end
 }
 
 export function findPillAtOffset(
@@ -140,8 +184,11 @@ export function snapCursorOutOfPills(
 }
 
 /**
- * Atomic Backspace over pills: if `cursor` is immediately after or inside a pill,
- * deletes the entire pill token in one keypress.
+ * Atomic Backspace over pills:
+ * - If `cursor` is at `pill.start` (selected/inverted pill state), deletes the selected
+ *   pill forward (and a single trailing space if present) in one keypress.
+ * - If `cursor` is immediately after or inside a pill (`start < cursor <= end`), deletes
+ *   the entire pill token in one keypress.
  */
 export function deletePillBackward(
   text: string,
@@ -152,8 +199,18 @@ export function deletePillBackward(
   readonly deletedPill?: ComposerPillSpan | undefined
 } {
   const clamped = Math.max(0, Math.min(text.length, cursor))
-  if (clamped === 0) return { text, cursor: 0 }
   const spans = findComposerPillSpans(text)
+  for (const span of spans) {
+    if (clamped === span.start) {
+      const end = text[span.end] === " " ? span.end + 1 : span.end
+      return {
+        text: `${text.slice(0, span.start)}${text.slice(end)}`,
+        cursor: span.start,
+        deletedPill: span
+      }
+    }
+  }
+  if (clamped === 0) return { text, cursor: 0 }
   for (const span of spans) {
     if (clamped > span.start && clamped <= span.end) {
       return {
@@ -279,7 +336,16 @@ export interface RegisterPasteResult {
   readonly entry?: StoredPasteEntry | undefined
 }
 
-const PASTE_TOKEN_REGEX = /\[Pasted text #(\d+) \(\d+ lines?\)\]/g
+const PASTE_TOKEN_REGEX =
+  /\[(?:Pasted text|\.\.\.Truncated text) #(\d+)(?: \(\d+ lines?\)| \+\d+ lines?(?:\.\.\.)?)?\]/g
+
+export const TRUNCATED_INPUT_CHAR_THRESHOLD = 10_000
+export const TRUNCATED_INPUT_PREVIEW_CHARS = 1_000
+
+export function formatTruncatedTextToken(id: number, numLines: number): string {
+  const lines = Math.max(1, numLines)
+  return `[...Truncated text #${id} +${lines} ${lines === 1 ? "line" : "lines"}...]`
+}
 
 export function countPasteLines(text: string): number {
   if (text.length === 0) return 0
@@ -625,6 +691,65 @@ export class PasteRegistry {
     return pruned
   }
 
+  /**
+   * Auto-collapses huge programmatic / non-paste composer inputs (`> 10,000` chars)
+   * into a 500-char head + `[...Truncated text #N +M lines...]` + 500-char tail while
+   * storing the hidden middle so submission expands the complete prompt losslessly.
+   */
+  maybeTruncateLargeInput(
+    text: string,
+    options?: {
+      readonly threshold?: number | undefined
+      readonly previewChars?: number | undefined
+    }
+  ): {
+    readonly truncated: boolean
+    readonly text: string
+    readonly entry?: StoredPasteEntry | undefined
+  } {
+    const threshold = options?.threshold ?? TRUNCATED_INPUT_CHAR_THRESHOLD
+    const previewChars = options?.previewChars ?? TRUNCATED_INPUT_PREVIEW_CHARS
+    if (text.length <= threshold || this.hasTokens(text)) {
+      return { truncated: false, text }
+    }
+    const startLen = Math.floor(previewChars / 2)
+    const endLen = Math.floor(previewChars / 2)
+    if (startLen + endLen >= text.length) {
+      return { truncated: false, text }
+    }
+    const startText = text.slice(0, startLen)
+    const endText = text.slice(-endLen)
+    const hiddenBody = text.slice(startLen, -endLen)
+    const id = this.nextId
+    this.nextId += 1
+    const lineCount = countPasteLines(hiddenBody)
+    const token = formatTruncatedTextToken(id, lineCount)
+    const hash = this.cacheDir
+      ? writePasteCache(hiddenBody, this.cacheDir)
+      : computePasteHash(hiddenBody)
+    const entry: StoredPasteEntry = {
+      id,
+      token,
+      content: hiddenBody,
+      lineCount,
+      charCount: hiddenBody.length,
+      hash
+    }
+    this.entries.set(id, entry)
+    return {
+      truncated: true,
+      text: `${startText}${token}${endText}`,
+      entry
+    }
+  }
+
+  /** Seed `nextId` above IDs seen in resumed session transcripts to prevent collisions. */
+  seedNextId(minNextId: number): void {
+    if (Number.isFinite(minNextId) && minNextId > this.nextId) {
+      this.nextId = Math.floor(minNextId)
+    }
+  }
+
   snapshot(): ReadonlyArray<StoredPasteEntry> {
     return [...this.entries.values()]
   }
@@ -660,6 +785,7 @@ export interface RawClipboardImage {
   readonly mediaType: string
   readonly data: Uint8Array
   readonly source?: string | undefined
+  readonly sourcePath?: string | undefined
   readonly width?: number | undefined
   readonly height?: number | undefined
   readonly downsampled?: boolean | undefined
@@ -679,9 +805,89 @@ export interface ComposerImageAttachment {
   readonly dataBase64: string
   readonly byteLength: number
   readonly source: string
+  readonly sourcePath?: string | undefined
+  readonly cachedPath?: string | undefined
   readonly width?: number | undefined
   readonly height?: number | undefined
   readonly downsampled?: boolean | undefined
+}
+
+const IMAGE_CACHE_DIR_NAME = "image-cache"
+const MAX_STORED_IMAGE_PATHS = 200
+
+function sanitizeSessionCacheSegment(sessionId: string): string {
+  const cleaned = sessionId.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 96)
+  return cleaned.length > 0 ? cleaned : "default"
+}
+
+export function resolveImageCacheRootDir(homeDir: string = os.homedir()): string {
+  return path.join(homeDir, ".openagents", "psionic-code", IMAGE_CACHE_DIR_NAME)
+}
+
+export function resolveImageCacheDir(
+  sessionId: string,
+  homeDir: string = os.homedir()
+): string {
+  return path.join(resolveImageCacheRootDir(homeDir), sanitizeSessionCacheSegment(sessionId))
+}
+
+function imageMediaTypeToExt(mediaType: string): string {
+  const lower = mediaType.toLowerCase()
+  if (lower.includes("jpeg") || lower.includes("jpg")) return "jpg"
+  if (lower.includes("gif")) return "gif"
+  if (lower.includes("webp")) return "webp"
+  if (lower.includes("bmp")) return "bmp"
+  return "png"
+}
+
+/**
+ * Persists an image attachment under `~/.openagents/psionic-code/image-cache/<sessionId>/<id>.<ext>`
+ * with `0o600` permissions so both OSC-8 hyperlinks and model CLI tools can access it on disk.
+ */
+export function persistImageToSessionCache(
+  id: number,
+  bytes: Uint8Array,
+  mediaType: string,
+  sessionId: string,
+  options?: { readonly homeDir?: string | undefined; readonly cacheDir?: string | undefined }
+): string | undefined {
+  const dir = options?.cacheDir ?? resolveImageCacheDir(sessionId, options?.homeDir)
+  const filePath = path.join(dir, `${id}.${imageMediaTypeToExt(mediaType)}`)
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+    fs.writeFileSync(filePath, bytes, { mode: 0o600 })
+    return filePath
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Best-effort cleanup of old session directories under `image-cache/`, keeping only
+ * `currentSessionId`.
+ */
+export async function cleanupOldImageCaches(
+  currentSessionId: string,
+  homeDir: string = os.homedir()
+): Promise<number> {
+  const rootDir = resolveImageCacheRootDir(homeDir)
+  const keepName = sanitizeSessionCacheSegment(currentSessionId)
+  let removed = 0
+  try {
+    const entries = await fs.promises.readdir(rootDir, { withFileTypes: true })
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name === keepName) continue
+      try {
+        await fs.promises.rm(path.join(rootDir, entry.name), { recursive: true, force: true })
+        removed += 1
+      } catch {
+        // ignore per-directory cleanup errors
+      }
+    }
+  } catch {
+    // rootDir does not exist yet
+  }
+  return removed
 }
 
 export type PasteImageResult =
@@ -1135,15 +1341,57 @@ export async function readSystemClipboardImage(
 export class ImageAttachmentRegistry {
   private nextId = 1
   private readonly attachments = new Map<number, ComposerImageAttachment>()
+  private readonly storedPaths = new Map<number, string>()
   private readonly reader: ClipboardImageReader
   private readonly resizer?: ImageResizer | undefined
+  private readonly persistToDisk: boolean
+  private readonly homeDir?: string | undefined
+  private readonly cacheDirOverride?: string | undefined
+  private sessionId: string
 
   constructor(options?: {
     readonly reader?: ClipboardImageReader | undefined
     readonly resizer?: ImageResizer | undefined
+    readonly persistToDisk?: boolean | undefined
+    readonly homeDir?: string | undefined
+    readonly cacheDir?: string | undefined
+    readonly sessionId?: string | undefined
   }) {
     this.reader = options?.reader ?? (() => readSystemClipboardImage())
     this.resizer = options?.resizer
+    this.persistToDisk = Boolean(options?.persistToDisk || options?.cacheDir)
+    this.homeDir = options?.homeDir
+    this.cacheDirOverride = options?.cacheDir
+    this.sessionId = options?.sessionId ?? `session-${process.pid}`
+  }
+
+  private rememberStoredPath(id: number, filePath: string): void {
+    if (this.storedPaths.has(id)) {
+      this.storedPaths.delete(id)
+    } else if (this.storedPaths.size >= MAX_STORED_IMAGE_PATHS) {
+      const oldest = this.storedPaths.keys().next().value
+      if (oldest !== undefined) this.storedPaths.delete(oldest)
+    }
+    this.storedPaths.set(id, filePath)
+  }
+
+  setSessionId(sessionId: string): void {
+    if (sessionId.trim().length > 0) {
+      this.sessionId = sessionId.trim()
+    }
+  }
+
+  seedNextId(minNextId: number): void {
+    if (Number.isFinite(minNextId) && minNextId > this.nextId) {
+      this.nextId = Math.floor(minNextId)
+    }
+  }
+
+  getStoredImagePath(id: number): string | undefined {
+    const active = this.attachments.get(id)
+    if (active?.cachedPath) return active.cachedPath
+    if (active?.sourcePath) return active.sourcePath
+    return this.storedPaths.get(id)
   }
 
   registerImage(raw: RawClipboardImage): ComposerImageAttachment {
@@ -1155,6 +1403,16 @@ export class ImageAttachmentRegistry {
       raw.width !== undefined && raw.height !== undefined
         ? { width: raw.width, height: raw.height }
         : getImageDimensions(raw.data)
+    const cachedPath = this.persistToDisk
+      ? persistImageToSessionCache(id, raw.data, mediaType, this.sessionId, {
+          homeDir: this.homeDir,
+          cacheDir: this.cacheDirOverride
+        })
+      : undefined
+    const effectivePath = raw.sourcePath ?? cachedPath
+    if (effectivePath) {
+      this.rememberStoredPath(id, effectivePath)
+    }
     const attachment: ComposerImageAttachment = {
       id,
       token,
@@ -1162,6 +1420,8 @@ export class ImageAttachmentRegistry {
       dataBase64: Buffer.from(raw.data).toString("base64"),
       byteLength: raw.data.byteLength,
       source: raw.source ?? "clipboard",
+      ...(raw.sourcePath ? { sourcePath: raw.sourcePath } : {}),
+      ...(cachedPath ? { cachedPath } : {}),
       ...(dims ? { width: dims.width, height: dims.height } : {}),
       ...(raw.downsampled ? { downsampled: true } : {})
     }
@@ -1216,7 +1476,8 @@ export class ImageAttachmentRegistry {
       const raw: RawClipboardImage = {
         mediaType,
         data: bytes,
-        source: `file:${path.basename(filePath)}`
+        source: `file:${path.basename(filePath)}`,
+        sourcePath: path.resolve(filePath)
       }
       const prepared =
         options?.downsample === false
@@ -1254,10 +1515,14 @@ export class ImageAttachmentRegistry {
       const att = this.attachments.get(id)
       if (att) {
         seen.add(id)
+        const diskPath = att.sourcePath ?? att.cachedPath
         result.push({
           mediaType: att.mediaType,
           dataBase64: att.dataBase64,
-          label: att.token
+          label: att.token,
+          ...(diskPath ? { sourcePath: diskPath } : {}),
+          ...(att.width !== undefined ? { width: att.width } : {}),
+          ...(att.height !== undefined ? { height: att.height } : {})
         })
       }
     }
@@ -1289,6 +1554,10 @@ export class ImageAttachmentRegistry {
     this.attachments.clear()
     for (const entry of entries) {
       this.attachments.set(entry.id, entry)
+      const storedPath = entry.sourcePath ?? entry.cachedPath
+      if (storedPath) {
+        this.rememberStoredPath(entry.id, storedPath)
+      }
       if (entry.id >= this.nextId) {
         this.nextId = entry.id + 1
       }
@@ -1570,6 +1839,96 @@ export async function handleComposerPaste(
       textToInsert: `${parts.join(" ")} `,
       files: dragged,
       attachments
+    }
+  }
+
+  // 2b. macOS vanished temporary screenshot path fallback -> read image from clipboard
+  if (
+    process.platform === "darwin" &&
+    /\/TemporaryItems\/.*screencaptureui.*\/Screenshot/i.test(rawPastedText)
+  ) {
+    const clip = await options.imageRegistry.pasteFromClipboard()
+    if (clip.ok) {
+      return {
+        kind: "image",
+        textToInsert: `${clip.attachment.token} `,
+        attachments: [clip.attachment]
+      }
+    }
+  }
+
+  // 2c. Mixed paste containing existing image file path(s) alongside non-image text
+  const mixedTokens = splitDraggedPathTokens(rawPastedText)
+  if (mixedTokens.length > 1) {
+    const cwd = options.cwd ?? process.cwd()
+    const existsFn =
+      options.existsSync ??
+      ((p: string) => {
+        try {
+          return fs.existsSync(p)
+        } catch {
+          return false
+        }
+      })
+    const isFileFn =
+      options.isFileSync ??
+      ((p: string) => {
+        try {
+          return fs.statSync(p).isFile()
+        } catch {
+          return false
+        }
+      })
+    const mixedFiles: Array<DraggedFileEntry> = []
+    const mixedAttachments: Array<ComposerImageAttachment> = []
+    const nonImageTokens: Array<string> = []
+    const imageTokens: Array<string> = []
+    for (const rawToken of mixedTokens) {
+      const unescaped = unescapeDraggedPath(rawToken)
+      const looksLikePath =
+        unescaped.startsWith("/") ||
+        unescaped.startsWith("~/") ||
+        unescaped.startsWith("./") ||
+        unescaped.startsWith("../") ||
+        /^[A-Za-z]:\\/.test(unescaped)
+      if (looksLikePath && isImageFilePath(unescaped)) {
+        const expanded = unescaped.startsWith("~/")
+          ? path.join(os.homedir(), unescaped.slice(2))
+          : path.isAbsolute(unescaped)
+            ? unescaped
+            : path.resolve(cwd, unescaped)
+        const existing = resolveWithMacOsScreenshotFallback(expanded, existsFn)
+        if (existing && isFileFn(existing)) {
+          const attached = await options.imageRegistry.attachImageFile(existing)
+          if (attached.ok) {
+            const rel = path.relative(cwd, existing)
+            const insideCwd = rel.length > 0 && !rel.startsWith("..") && !path.isAbsolute(rel)
+            mixedFiles.push({
+              rawToken,
+              resolvedPath: existing,
+              displayPath: insideCwd ? rel : existing,
+              isImage: true
+            })
+            mixedAttachments.push(attached.attachment)
+            imageTokens.push(attached.attachment.token)
+            continue
+          }
+        }
+      }
+      nonImageTokens.push(rawToken)
+    }
+    if (mixedAttachments.length > 0) {
+      const remainder = nonImageTokens.join(" ").trim()
+      const textToInsert =
+        remainder.length > 0
+          ? `${imageTokens.join(" ")} ${remainder}`
+          : `${imageTokens.join(" ")} `
+      return {
+        kind: "files",
+        textToInsert,
+        files: mixedFiles,
+        attachments: mixedAttachments
+      }
     }
   }
 
@@ -1878,13 +2237,14 @@ export class ComposerKillRing {
     }
   }
 
-  /** `Ctrl+W` / `Alt+Backspace`: kill previous word backwards from cursor. */
+  /** `Ctrl+W` / `Alt+Backspace`: kill previous word backwards from cursor (atomic over pills). */
   killWordBackward(bufferText: string, cursor: number): KillRingEditResult {
     const pos = Math.max(0, Math.min(bufferText.length, cursor))
     if (pos <= 0) return { text: bufferText, cursor: 0, killedOrYanked: "" }
     let start = pos
     while (start > 0 && /\s/.test(bufferText[start - 1]!)) start -= 1
     while (start > 0 && !/\s/.test(bufferText[start - 1]!)) start -= 1
+    start = snapOffsetOutOfPill(bufferText, start, "start")
     const killed = bufferText.slice(start, pos)
     this.kill(killed, "prepend")
     return {
@@ -1894,13 +2254,14 @@ export class ComposerKillRing {
     }
   }
 
-  /** `Alt+D`: kill next word forward from cursor. */
+  /** `Alt+D`: kill next word forward from cursor (atomic over pills). */
   killWordForward(bufferText: string, cursor: number): KillRingEditResult {
     const pos = Math.max(0, Math.min(bufferText.length, cursor))
     if (pos >= bufferText.length) return { text: bufferText, cursor: pos, killedOrYanked: "" }
     let end = pos
     while (end < bufferText.length && /\s/.test(bufferText[end]!)) end += 1
     while (end < bufferText.length && !/\s/.test(bufferText[end]!)) end += 1
+    end = snapOffsetOutOfPill(bufferText, end, "end")
     const killed = bufferText.slice(pos, end)
     this.kill(killed, "append")
     return {

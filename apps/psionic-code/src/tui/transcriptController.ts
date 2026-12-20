@@ -4,10 +4,12 @@
  * extracted from `chatApp.ts`.
  */
 import * as fs from "node:fs"
+import { pathToFileURL } from "node:url"
 import {
-  BoxRenderable, ScrollBoxRenderable, TextRenderable, bold, fg, t,
+  BoxRenderable, ScrollBoxRenderable, StyledText, TextRenderable, bg, bold, fg, link, t,
   type CliRenderer, type MarkdownRenderable, type Renderable, type SyntaxStyle
 } from "@opentui/core"
+import type { TextChunk } from "@opentui/core"
 import type { TBenchProgressCallbacks } from "@openagentsinc/agent/tbench/tbenchTypes.ts"
 import type { ChatMessage, ChatTurnMetrics } from "../chat/provider.ts"
 import type { TuiSessionController } from "../contracts/sessionView.ts"
@@ -18,6 +20,7 @@ import {
 } from "../chat/transcript.ts"
 import { makeToolCallId } from "../contracts/ids.ts"
 import { formatJumpToBottomLabel, formatStickyPromptText, openExternalLinkSafe } from "./chromeHelpers.ts"
+import { findComposerPillSpans } from "./composerHelpers.ts"
 import {
   buildInlineDiffFromPersistedDiff, buildStructuredInlineDiffFromToolArgs,
   createDiffBlockRenderable, type ClassifiedDiffLine
@@ -749,6 +752,8 @@ export interface TranscriptControllerDeps {
   readonly getReducedMotion: () => boolean
   readonly getCollapsedReadGroups: () => boolean
   readonly getShowTokenSpeed: () => boolean
+  readonly getStoredImagePath?: ((id: number) => string | undefined) | undefined
+  readonly getOsc8HyperlinksEnabled?: (() => boolean) | undefined
   readonly emitToScrollbackIfSplitFooter: (createSnapshot: () => BoxRenderable) => void
   readonly buildWelcomeNode: () => BoxRenderable
   readonly onWelcomeUnmounted: () => void
@@ -1325,7 +1330,35 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
       paddingLeft: 1, paddingRight: 1, flexDirection: "row", alignItems: "flex-start"
     })
     row.add(new TextRenderable(renderer, { content: PSIONIC_GLYPHS.pointer, fg: theme.text.subtle, width: 2, flexShrink: 0, height: 1, selectable: false }))
-    row.add(new TextRenderable(renderer, { content: displayText, fg: theme.text.userPrompt, flexGrow: 1, wrapMode: "word" }))
+    const spans = findComposerPillSpans(displayText)
+    if (spans.length === 0) {
+      row.add(new TextRenderable(renderer, { content: displayText, fg: theme.text.userPrompt, flexGrow: 1, wrapMode: "word" }))
+      return row
+    }
+    const osc8Enabled = deps.getOsc8HyperlinksEnabled?.() ?? true
+    const chunks: Array<TextChunk> = []
+    let cursor = 0
+    for (const span of spans) {
+      if (span.start > cursor) {
+        chunks.push(fg(theme.text.userPrompt)(displayText.slice(cursor, span.start)))
+      }
+      if (span.kind === "image") {
+        const pillChunk = bold(fg(theme.text.accent)(bg(theme.surface.inlineCode)(span.token)))
+        const imagePath = deps.getStoredImagePath?.(span.id)
+        if (osc8Enabled && imagePath) {
+          chunks.push(link(pathToFileURL(imagePath).href)(pillChunk))
+        } else {
+          chunks.push(pillChunk)
+        }
+      } else {
+        chunks.push(bold(fg(theme.feedback.warning)(bg(theme.surface.inlineCode)(span.token))))
+      }
+      cursor = span.end
+    }
+    if (cursor < displayText.length) {
+      chunks.push(fg(theme.text.userPrompt)(displayText.slice(cursor)))
+    }
+    row.add(new TextRenderable(renderer, { content: new StyledText(chunks), fg: theme.text.userPrompt, flexGrow: 1, wrapMode: "word" }))
     return row
   }
 

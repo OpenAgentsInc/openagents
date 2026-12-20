@@ -19,6 +19,7 @@ import {
   ChatProviderError,
   DEFAULT_ACTIVE_IMAGE_WINDOW_MESSAGES,
   DEFAULT_MAX_ACTIVE_IMAGES,
+  formatImageAttachmentMetadata,
   isGeminiThoughtSignatureEndpoint,
   optionToEndpoint,
   resolveKnownCloudModel,
@@ -390,6 +391,10 @@ export function serializeVisionOpenAiMessagesImpl(
           parts.push({ type: "text", text: m.content })
         }
         for (const img of m.images ?? []) {
+          const meta = formatImageAttachmentMetadata(img)
+          if (meta) {
+            parts.push({ type: "text", text: meta })
+          }
           parts.push({
             type: "image_url",
             image_url: { url: `data:${img.mediaType};base64,${img.dataBase64}` }
@@ -707,6 +712,10 @@ export function serializeAnthropicMessagesImpl(
     const userBlocks: Array<AnthropicContentBlock> = []
     if (m.images && m.images.length > 0) {
       for (const img of m.images) {
+        const meta = formatImageAttachmentMetadata(img)
+        if (meta) {
+          userBlocks.push({ type: "text", text: meta })
+        }
         userBlocks.push({
           type: "image",
           source: { type: "base64", media_type: img.mediaType, data: img.dataBase64 }
