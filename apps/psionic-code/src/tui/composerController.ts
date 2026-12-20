@@ -666,7 +666,24 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     })
   }
 
-  input.onPaste = (event: PasteEvent) => {
+  const canComposerHoldFocus = (): boolean => {
+    if (deps.isClosing()) return false
+    if (
+      deps.modalCoordinator.isOpen() ||
+      deps.getResumePickerState() !== undefined ||
+      deps.getActivePickerState() !== undefined ||
+      deps.transcriptSearch.isActive()
+    ) {
+      return false
+    }
+    if (deps.getPanelSelectedIndex() !== undefined) return false
+    if (deps.getFocusedTranscriptBlockId?.() !== undefined) return false
+    const approvalQueue = deps.getApprovalQueue()
+    if (approvalQueue.hasPending() && approvalQueue.isPanelFocused()) return false
+    return true
+  }
+
+  const applyComposerPasteEvent = (event: PasteEvent): void => {
     const decoded = new TextDecoder().decode(event.bytes)
     event.preventDefault()
     void handleComposerPaste(decoded, { pasteRegistry, imageRegistry, cwd: process.cwd() }).then((result) => {
@@ -691,6 +708,17 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
       renderer.requestRender()
     })
   }
+
+  input.onPaste = (event: PasteEvent) => {
+    applyComposerPasteEvent(event)
+  }
+
+  const onFallbackRendererPaste = (event: PasteEvent): void => {
+    if (event.defaultPrevented || !canComposerHoldFocus()) return
+    if (!input.focused) input.focus()
+    applyComposerPasteEvent(event)
+  }
+  renderer.keyInput.on("paste", onFallbackRendererPaste)
 
   input.onContentChange = () => {
     if (deps.isClosing()) return
@@ -828,8 +856,19 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     }
     if (command === "subagent.stopOrDismiss" && panelSelectedIndex !== undefined && panelSelectedIndex >= 1) {
       const target = visibleSubagents[panelSelectedIndex - 1]
-      if (target && target.id !== deps.getViewingSubagentId()) {
-        if (session?.getSubagentRegistry().stopOrDismiss(target.id) === "dismissed") {
+      if (target) {
+        const isViewingTarget = target.id === deps.getViewingSubagentId()
+        const outcome = session?.getSubagentRegistry().stopOrDismiss(target.id)
+        if (outcome === "stopped") {
+          deps.pushToast({
+            key: `subagent-stop-${target.id}`,
+            tier: "info",
+            message: `Stopped ${target.subagentType}: ${target.purposeSummary ?? target.description}`
+          })
+        } else if (outcome === "dismissed") {
+          if (isViewingTarget) {
+            deps.setViewedSubagent(undefined, { keepPanelSelection: true })
+          }
           const remaining = deps.getVisibleSubagents().length
           const nextIdx = remaining === 0 ? undefined : Math.min(panelSelectedIndex, remaining)
           deps.setPanelSelectedIndex(nextIdx)
@@ -1247,6 +1286,22 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
       }
     }
 
+    if (!input.focused && canComposerHoldFocus()) {
+      const isComposerFocusKey =
+        (!key.ctrl && !key.meta && Boolean(key.sequence) && key.sequence.length >= 1 && key.sequence >= " ") ||
+        key.name === "backspace" ||
+        key.name === "delete" ||
+        key.name === "return" ||
+        key.name === "kpenter" ||
+        key.name === "left" ||
+        key.name === "right" ||
+        key.name === "home" ||
+        key.name === "end"
+      if (isComposerFocusKey) {
+        input.focus()
+      }
+    }
+
     const currentMode = keymapDispatcher.mode.current()
     const panelSelectedIndex = deps.getPanelSelectedIndex()
 
@@ -1445,6 +1500,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     },
     setComposerText, syncComposerVisualState, closeAutocomplete, refreshAutocomplete, parkImeCursor,
     dispose: () => {
+      renderer.keyInput.off("paste", onFallbackRendererPaste)
       if (earlyRawInputHandler) {
         try { renderer.removeInputHandler(earlyRawInputHandler) } catch { /* ignore */ }
         earlyRawInputHandler = undefined

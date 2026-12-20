@@ -762,7 +762,33 @@ export async function connectTuiClientSession(
     hasRunning: () =>
       getRawHost()?.getSubagentRegistry?.()?.hasRunning() ??
       [...subagentRecords.values()].some((r) => !r.dismissed && r.status === "running"),
-    stopOrDismiss: (id) => getRawHost()?.getSubagentRegistry?.()?.stopOrDismiss(id) ?? "none",
+    stopOrDismiss: (id) => {
+      const hostRegistry = getRawHost()?.getSubagentRegistry?.()
+      if (hostRegistry) {
+        return hostRegistry.stopOrDismiss(id)
+      }
+      const key = String(id).trim()
+      const record = subagentRecords.get(key)
+      if (!record) return "missing"
+      if (record.status === "running") {
+        record.status = "stopped"
+        record.endTime = Date.now()
+        record.activitySummary = undefined
+        record.progressSummary = "Stopped"
+        for (const fn of subagentListeners) fn()
+        const targetId = record.taskId ? String(record.taskId) : String(record.id)
+        Effect.runFork(
+          client.stopTask(serverSessionId, targetId).pipe(
+            Effect.tap(() => Effect.sync(() => refreshTasksFromServer())),
+            Effect.ignore
+          )
+        )
+        return "stopped"
+      }
+      record.dismissed = true
+      for (const fn of subagentListeners) fn()
+      return "dismissed"
+    },
     clearAll: () => {
       getRawHost()?.getSubagentRegistry?.()?.clearAll()
       subagentRecords.clear()

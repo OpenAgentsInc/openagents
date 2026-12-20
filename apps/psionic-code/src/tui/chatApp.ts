@@ -952,6 +952,16 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       const chromeStyle = getComposerChromeStyle(mode, theme, { focused: !turnGuard.isActive() })
       input.placeholder = mode === "bash" ? chromeStyle.placeholder : DEFAULT_COMPOSER_PLACEHOLDER
     }
+    if (
+      !hasModal &&
+      !hasResume &&
+      !hasOverlay &&
+      panelSelectedIndex === undefined &&
+      !(approvalQueue?.hasPending() && approvalQueue.isPanelFocused()) &&
+      !input.focused
+    ) {
+      input.focus()
+    }
     todoOverlay.sync()
     splitFooter.syncStickyFooter()
   }
@@ -993,6 +1003,16 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       if (!isInjectedRenderer) {
         applyTerminalFullBleedBackground(theme.surface.ground)
         stderrInterceptor.install()
+      }
+      if (
+        !modalCoordinator.isOpen() &&
+        !overlayPickers.getResumePickerState() &&
+        !overlayPickers.getActivePickerState() &&
+        !transcriptSearch.isActive() &&
+        panelSelectedIndex === undefined &&
+        !(approvalQueue?.hasPending() && approvalQueue.isPanelFocused())
+      ) {
+        input.focus()
       }
       renderer.requestRender()
     }

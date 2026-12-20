@@ -180,6 +180,7 @@ export interface SubagentRecord {
   readonly permissionMode?: AgentPermissionMode | undefined
   readonly forkMode?: ForkContextMode | undefined
   readonly startTime: number
+  lastActivityAt?: number | undefined
   readonly dispatchSequence?: number | undefined
   endTime?: number | undefined
   status: SubagentStatus
@@ -194,6 +195,7 @@ export interface SubagentRecord {
   worktreePath?: string | undefined
   worktreeRemoved?: boolean | undefined
   abortController: AbortController
+  onStop?: (() => void) | undefined
   readonly session: SubagentSessionLike
   /** Resolved endpoint targeted by this subagent (used for single-slot local serialization). */
   readonly endpoint?: ChatEndpoint | undefined
@@ -269,6 +271,13 @@ export class SubagentRegistry {
       record.activitySummary = undefined
       record.progressSummary = "Stopped"
       record.abortController.abort()
+      const onStop = record.onStop
+      record.onStop = undefined
+      try {
+        onStop?.()
+      } catch {
+        // Ignore cleanup callback failures after aborting the subagent
+      }
       this.notify()
       return "stopped"
     }
@@ -302,6 +311,7 @@ export class SubagentRegistry {
     const record: SubagentRecord = {
       ...input,
       id: makeAgentId(input.id),
+      lastActivityAt: input.lastActivityAt ?? input.startTime,
       purposeSummary: input.purposeSummary ?? condensePurposeSummary(input.description, input.prompt),
       toolCount: 0,
       tokenCount: 0,
@@ -1326,6 +1336,7 @@ function streamIntoSubagentRecord(
     let hasAiSummary = false
     const toolPrefix = (): string => (turnTools > 0 ? `${formatToolCount(turnTools)} · ` : "")
     const emitProgress = (detail: string, instantActivity?: string): void => {
+      record.lastActivityAt = Date.now()
       record.progressSummary = detail
       if (instantActivity !== undefined && !hasAiSummary) {
         record.activitySummary = instantActivity
@@ -1377,6 +1388,7 @@ function streamIntoSubagentRecord(
           signal: childAbort.signal,
           fetchImpl: hooks.fetchImpl,
           onUpdate: (update) => {
+            record.lastActivityAt = Date.now()
             if (update.purpose) {
               record.purposeSummary = update.purpose
             }
@@ -1402,6 +1414,7 @@ function streamIntoSubagentRecord(
       .pipe(
         Stream.runForEach((event) =>
           Effect.sync(() => {
+            record.lastActivityAt = Date.now()
             ChatTurnEvent.match(event, {
               ReasoningDelta: ({ text }) => {
                 if (!activeThinking) {
@@ -1589,6 +1602,20 @@ function streamIntoSubagentRecord(
       }
     }
 
+    if (childAbort.signal.aborted || (record.status as SubagentStatus) === "stopped") {
+      record.status = "stopped"
+      record.progressSummary = "Stopped"
+      notify(true)
+      return {
+        ok: false,
+        error: "Subagent stopped by user.",
+        finalText,
+        mutated,
+        turnTools,
+        turnTokens
+      }
+    }
+
     record.status = "completed"
     record.progressSummary = record.description
     notify(true)
@@ -1607,6 +1634,21 @@ function streamIntoSubagentRecord(
         releaseSlot = undefined
         if (hooks.signal) {
           hooks.signal.removeEventListener("abort", onParentAbort)
+        }
+        if (record.status === "running") {
+          for (const entry of record.entries) {
+            if (entry.kind === "thinking" && !entry.finalized) {
+              entry.elapsedMs = Math.max(0, Date.now() - entry.startedAt)
+              entry.finalized = true
+            } else if (entry.kind === "reply" && entry.streaming) {
+              entry.streaming = false
+            }
+          }
+          record.endTime = record.endTime ?? Date.now()
+          record.activitySummary = undefined
+          record.status = childAbort.signal.aborted ? "stopped" : "failed"
+          record.progressSummary = childAbort.signal.aborted ? "Stopped" : "Interrupted"
+          registry?.notify()
         }
       })
     )
@@ -2328,13 +2370,29 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             content: "Error: background subagent execution is not configured in this session."
           }
         }
+        let stoppingFromTask = false
+        let stoppingFromRecord = false
         const task = deps.taskRuntime.launchEffectTask({
           kind: "local_agent",
           label: `${subagentType}: ${args.description}`,
           ownerAgentId: _context.agentId,
           subagentId,
           onStop: () => {
-            record.abortController.abort()
+            if (stoppingFromRecord) return
+            stoppingFromTask = true
+            try {
+              if (deps.registry) {
+                deps.registry.stopOrDismiss(subagentId)
+              } else {
+                record.status = "stopped"
+                record.endTime = Date.now()
+                record.activitySummary = undefined
+                record.progressSummary = "Stopped"
+                record.abortController.abort()
+              }
+            } finally {
+              stoppingFromTask = false
+            }
           },
           run: ({ appendOutput, signal }) =>
             Effect.gen(function* () {
@@ -2364,6 +2422,16 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             })
         })
         record.taskId = task.id
+        const runtimeForStop = deps.taskRuntime
+        record.onStop = () => {
+          if (stoppingFromTask) return
+          stoppingFromRecord = true
+          try {
+            Effect.runFork(runtimeForStop.stopTask(task.id).pipe(Effect.ignore))
+          } finally {
+            stoppingFromRecord = false
+          }
+        }
         deps.registry?.notify()
         return {
           ok: true,

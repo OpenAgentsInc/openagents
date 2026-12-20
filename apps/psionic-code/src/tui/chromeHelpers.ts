@@ -1220,8 +1220,14 @@ export function createTuiShellLayout(
 ): TuiShellLayout {
   const shell = new BoxRenderable(renderer, { id: "psionic-shell", width: "100%", height: "100%", flexDirection: "column", backgroundColor: theme.surface.ground })
   const viewportBox = new BoxRenderable(renderer, { id: "psionic-viewport", flexGrow: 1, width: "100%", flexDirection: "column" })
-  const scrollBox = new ScrollBoxRenderable(renderer, { id: "psionic-transcript", flexGrow: 1, width: "100%", stickyScroll: true, stickyStart: "bottom", scrollY: true, flexDirection: "column", gap: 1, paddingTop: 1, paddingBottom: 1 })
-  const subagentScrollBox = new ScrollBoxRenderable(renderer, { id: "psionic-subagent-transcript", flexGrow: 1, width: "100%", stickyScroll: true, stickyStart: "bottom", scrollY: true, flexDirection: "column", paddingTop: 1, paddingBottom: 1 })
+  const disableBarFocus = (box: ScrollBoxRenderable): void => {
+    ;(box.verticalScrollBar as unknown as { focusable: boolean }).focusable = false
+    ;(box.horizontalScrollBar as unknown as { focusable: boolean }).focusable = false
+  }
+  const scrollBox = new ScrollBoxRenderable(renderer, { id: "psionic-transcript", flexGrow: 1, width: "100%", focusable: false, stickyScroll: true, stickyStart: "bottom", scrollY: true, flexDirection: "column", gap: 1, paddingTop: 1, paddingBottom: 1 })
+  disableBarFocus(scrollBox)
+  const subagentScrollBox = new ScrollBoxRenderable(renderer, { id: "psionic-subagent-transcript", flexGrow: 1, width: "100%", focusable: false, stickyScroll: true, stickyStart: "bottom", scrollY: true, flexDirection: "column", paddingTop: 1, paddingBottom: 1 })
+  disableBarFocus(subagentScrollBox)
   const resumePickerBox = new BoxRenderable(renderer, { id: "psionic-resume-picker", flexGrow: 1, width: "100%", flexDirection: "column", paddingLeft: 1, paddingRight: 1 })
   const overlayPickerBox = new BoxRenderable(renderer, { id: "psionic-overlay-picker", flexGrow: 1, width: "100%", flexDirection: "column", paddingLeft: 1, paddingRight: 1 })
   const modalOverlayBox = new BoxRenderable(renderer, { id: "psionic-modal-overlay", flexGrow: 1, width: "100%", flexDirection: "column", paddingLeft: 1, paddingRight: 1 })

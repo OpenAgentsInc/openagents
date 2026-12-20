@@ -415,6 +415,24 @@ function truncateLineEnd(text: string, maxLen: number): string {
   return `${text.slice(0, maxLen - 1)}…`
 }
 
+export const SUBAGENT_STALLED_IDLE_MS = 45_000
+
+export function getSubagentIdleMs(
+  record: { readonly status: string; readonly startTime: number; readonly lastActivityAt?: number | undefined },
+  now: number
+): number {
+  if (record.status !== "running") return 0
+  const anchor = record.lastActivityAt ?? record.startTime
+  return Math.max(0, now - anchor)
+}
+
+export function isSubagentStalled(
+  record: { readonly status: string; readonly startTime: number; readonly lastActivityAt?: number | undefined },
+  now: number
+): boolean {
+  return record.status === "running" && getSubagentIdleMs(record, now) >= SUBAGENT_STALLED_IDLE_MS
+}
+
 export function formatSubagentPanelLine(options: {
   readonly subagentType: string
   readonly description: string
@@ -424,6 +442,8 @@ export function formatSubagentPanelLine(options: {
   readonly estimatedUsd?: number | undefined
   readonly reasoningEffort?: string | undefined
   readonly isRunning: boolean
+  readonly isStalled?: boolean | undefined
+  readonly idleMs?: number | undefined
   readonly elapsedMs: number
   readonly tokenCount: number
   readonly isSelected: boolean
@@ -440,7 +460,9 @@ export function formatSubagentPanelLine(options: {
       ? ` · ${PSIONIC_GLYPHS.arrowDown} ${options.tokenCount.toLocaleString("en-US")} tokens`
       : ""
   const hint =
-    options.isSelected && !options.isViewed ? ` · x to ${options.isRunning ? "stop" : "clear"}` : ""
+    options.isSelected && (options.isRunning || !options.isViewed)
+      ? ` · x to ${options.isRunning ? "stop" : "clear"}`
+      : ""
   const rightModel = formatSubagentModelBadge(options.model, options.reasoningEffort, {
     harness: options.harness,
     estimatedUsd: options.estimatedUsd
@@ -455,7 +477,11 @@ export function formatSubagentPanelLine(options: {
   const available = Math.max(8, options.maxWidth - leftFixed - rightTotal - gapWidth)
 
   const rawPurpose = options.description.replace(/\s+/g, " ").trim()
-  const rawActivity = (options.activity ?? "").replace(/\s+/g, " ").trim()
+  const stalledActivity =
+    options.isRunning && options.isStalled
+      ? `stalled · idle ${formatPanelDuration(options.idleMs ?? SUBAGENT_STALLED_IDLE_MS)}`
+      : undefined
+  const rawActivity = (stalledActivity ?? options.activity ?? "").replace(/\s+/g, " ").trim()
   const showDistinctActivity =
     rawActivity.length > 0 && rawActivity.toLowerCase() !== rawPurpose.toLowerCase()
 

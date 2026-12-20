@@ -461,11 +461,19 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
               .getTaskRuntime()
               .stopTask(taskID)
               .pipe(
-                Effect.map((res) => ({
-                  ok: res.ok,
-                  ...(res.task !== undefined ? { task: toTaskSummary(res.task) } : {}),
-                  ...(res.error !== undefined ? { error: res.error } : {})
-                }))
+                Effect.map((res) => {
+                  if (!res.ok) {
+                    const subagentOutcome = session.getSubagentRegistry().stopOrDismiss(taskID)
+                    if (subagentOutcome === "stopped" || subagentOutcome === "dismissed") {
+                      return { ok: true }
+                    }
+                  }
+                  return {
+                    ok: res.ok,
+                    ...(res.task !== undefined ? { task: toTaskSummary(res.task) } : {}),
+                    ...(res.error !== undefined ? { error: res.error } : {})
+                  }
+                })
               ),
           executeCommand: (req) =>
             Effect.gen(function* () {

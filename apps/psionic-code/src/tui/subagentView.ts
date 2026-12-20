@@ -26,7 +26,9 @@ import {
   formatMainPanelLine,
   formatPanelDuration,
   formatSubagentModelBadge,
-  formatSubagentPanelLine
+  formatSubagentPanelLine,
+  getSubagentIdleMs,
+  isSubagentStalled
 } from "./layout.ts"
 import { createPsionicMarkdownRenderable } from "./markdown.ts"
 import { createPsionicThinkingBlock } from "./thinkingBlock.ts"
@@ -236,6 +238,8 @@ export function renderSubagentPanel(
         : record.progressSummary
       : undefined
 
+    const idleMs = getSubagentIdleMs(record, now)
+    const isStalled = isSubagentStalled(record, now)
     const parts = formatSubagentPanelLine({
       subagentType: record.subagentType,
       description: persistentPurpose,
@@ -245,6 +249,8 @@ export function renderSubagentPanel(
       estimatedUsd: record.estimatedUsd,
       reasoningEffort: record.reasoningEffort,
       isRunning,
+      isStalled,
+      idleMs,
       elapsedMs,
       tokenCount: record.tokenCount,
       isSelected,
@@ -257,7 +263,9 @@ export function renderSubagentPanel(
 
     const prefixColor = fade(isSelected ? theme.text.accent : theme.text.muted)
     let rawBulletColor = theme.text.muted
-    if (isViewed || isSelected) {
+    if (isStalled) {
+      rawBulletColor = theme.feedback.warning
+    } else if (isViewed || isSelected) {
       rawBulletColor = theme.text.primary
     } else if (isRunning) {
       rawBulletColor = theme.text.accent
@@ -268,14 +276,22 @@ export function renderSubagentPanel(
       isSelected || isViewed || isRunning ? theme.text.primary : theme.text.secondary
     )
     const activitySepColor = fade(theme.text.subtle)
-    const activityColor = fade(isSelected || isViewed ? theme.text.secondary : theme.text.muted)
+    const activityColor = fade(
+      isStalled
+        ? theme.feedback.warning
+        : isSelected || isViewed
+          ? theme.text.secondary
+          : theme.text.muted
+    )
     const nameStyled = bold(fg(nameColor)(parts.namePart))
     const purposeStyled = isViewed
       ? bold(fg(purposeColor)(parts.purpose))
       : fg(purposeColor)(parts.purpose)
     const modelColor = fade(isSelected || isViewed ? theme.text.primary : theme.text.secondary)
     const modelSepColor = fade(theme.text.subtle)
-    const suffixColor = fade(isRunning ? theme.text.accent : theme.text.muted)
+    const suffixColor = fade(
+      isStalled ? theme.feedback.warning : isRunning ? theme.text.accent : theme.text.muted
+    )
     const hintColor = fade(theme.text.muted)
 
     const row = new BoxRenderable(renderer, {
@@ -588,7 +604,11 @@ function createOpenTuiSubagentNodeFactory(
       headerBox.add(metaText)
 
       const update = (record: SubagentRecord, now: number): void => {
-        const badge = statusBadgeForSubagent(record.status, theme)
+        const stalled = isSubagentStalled(record, now)
+        const idleMs = getSubagentIdleMs(record, now)
+        const badge = stalled
+          ? { label: `Stalled (idle ${formatPanelDuration(idleMs)})`, color: theme.feedback.warning }
+          : statusBadgeForSubagent(record.status, theme)
         const elapsedMs =
           record.status === "running"
             ? Math.max(0, now - record.startTime)

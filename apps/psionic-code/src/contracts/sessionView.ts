@@ -141,6 +141,7 @@ export interface SubagentRecordView {
   readonly permissionMode?: AgentPermissionMode | undefined
   readonly forkMode?: ForkContextMode | undefined
   readonly startTime: number
+  lastActivityAt?: number | undefined
   readonly dispatchSequence?: number | undefined
   endTime?: number | undefined
   status: SubagentStatus

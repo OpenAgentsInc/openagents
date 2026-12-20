@@ -88,6 +88,7 @@ export function createLatexCodeBlockRenderer(
       height: frame.layout.height,
       flexShrink: 0,
       marginTop: 1,
+      focusable: false,
       scrollX: true,
       scrollY: false,
       onMouseScroll(event) {
@@ -99,6 +100,8 @@ export function createLatexCodeBlockRenderer(
     // The setters opt out of automatic scrollbar visibility; constructor options do not.
     viewport.horizontalScrollBar.visible = false
     viewport.verticalScrollBar.visible = false
+    ;(viewport.horizontalScrollBar as unknown as { focusable: boolean }).focusable = false
+    ;(viewport.verticalScrollBar as unknown as { focusable: boolean }).focusable = false
     viewport.add(formula)
     if (key) {
       lastGood.set(key, frame)
