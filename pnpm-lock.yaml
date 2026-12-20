@@ -646,14 +646,17 @@ importers:
   packages/trace-seller:
     dependencies:
       '@breeztech/breez-sdk-spark':
-        specifier: 0.29.0
-        version: 0.29.0
+        specifier: 0.32.0
+        version: 0.32.0
       '@effect/platform-node':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
       '@openagentsinc/shared':
         specifier: workspace:*
         version: link:../shared
+      '@openagentsinc/wallet':
+        specifier: workspace:*
+        version: link:../wallet
       effect:
         specifier: 4.2.0
         version: 4.2.0
@@ -748,8 +751,8 @@ importers:
   packages/wallet:
     dependencies:
       '@breeztech/breez-sdk-spark':
-        specifier: 0.29.0
-        version: 0.29.0
+        specifier: 0.32.0
+        version: 0.32.0
       '@effect/platform-node':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
@@ -930,8 +933,8 @@ packages:
   '@blazediff/core@1.10.0':
     resolution: {integrity: sha512-AOQff0zgR7cGsZL+4E7hVkmujoPUpm0J9xzWGWZj5wCjd3gmxESXAPfKyuzs93VdpQNFhHlBhfOjrcZ+XTERtQ==}
 
-  '@breeztech/breez-sdk-spark@0.29.0':
-    resolution: {integrity: sha512-7KOTVQstmWqZVhUOgLoSvwWT6SB2gV4hCdgZQ05ldMvyVrxKq1nJg8YdGhgM7SpuQ12i+1IwIJcPiHbFKFBCCg==}
+  '@breeztech/breez-sdk-spark@0.32.0':
+    resolution: {integrity: sha512-mxMDGE+/4dUEhOKlBzX1VymKy5zgI4mNUnkNAPpZ8s6yMLbZMbhZzopo+w8ZxSWYdSy2FqJ0C/U06pErE0mrqQ==}
     engines: {node: '>=22'}
 
   '@cloudflare/oxlint-config@0.2.0':
@@ -4805,7 +4808,7 @@ snapshots:
 
   '@blazediff/core@1.10.0': {}
 
-  '@breeztech/breez-sdk-spark@0.29.0': {}
+  '@breeztech/breez-sdk-spark@0.32.0': {}
 
   '@cloudflare/oxlint-config@0.2.0(oxlint@1.97.0(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)))(tsrs@7.1.0-rc.1)(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3))':
     dependencies:

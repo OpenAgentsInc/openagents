@@ -1,21 +1,38 @@
 export {
   deriveNip06AgentIdentity,
+  entropyToMnemonic,
+  entropyToMnemonic12,
   generateBip39Mnemonic12,
+  generateBip39Mnemonic24,
+  mnemonicToEntropy,
+  mnemonicToSeedBytes,
   normalizeMnemonicPhrase,
   scrubBip39MnemonicsInText,
   validateBip39Mnemonic,
   type Nip06AgentIdentity
 } from "./bip39Nip06.ts"
 
+export { BIP39_ENGLISH_WORDS, BIP39_WORD_TO_INDEX } from "./bip39Words.ts"
+
 export {
+  buildSecurityAddGenericPasswordStdin,
+  deleteMacKeychainSecret,
+  ENCRYPTED_SEED_ENVELOPE_VERSION,
   hasInitializedWalletSeedSync,
   importWalletSeed,
   loadOrCreateWalletSeed,
+  openMnemonicEnvelope,
   readExistingWalletSeed,
+  readMacKeychainSecret,
   resolveWalletNetwork,
   resolveWalletPaths,
+  sealMnemonicEnvelope,
+  SPARK_KEYCHAIN_ACCOUNT,
+  SPARK_KEYCHAIN_SERVICE,
   WALLET_KEYCHAIN_ACCOUNT,
   WALLET_KEYCHAIN_SERVICE,
+  writeMacKeychainSecret,
+  type EncryptedSeedEnvelopeV1,
   type WalletCustodyOptions,
   type WalletPaths,
   type WalletSeedMaterial
@@ -43,7 +60,14 @@ export {
   type WalletDestinationKind
 } from "./format.ts"
 
-export { installBetterSqliteNodeCompat } from "./nodeSqliteCompat.ts"
+export {
+  BetterSqlite3OnNodeSqlite,
+  installBetterSqliteNodeCompat,
+  installBreezWasmTimerHygiene,
+  registerBreezSdkConnection,
+  unregisterBreezSdkConnection,
+  type NodeSqliteCompatOptions
+} from "./nodeSqliteCompat.ts"
 
 export {
   computeSpentLast24hSats,
@@ -59,17 +83,27 @@ export {
   type WalletCachedState,
   type WalletPolicyFile,
   type WalletSpendPolicy,
-  type WalletSpendRecord
+  type WalletSpendRecord,
+  type WalletSpendRecordStatus
 } from "./policy.ts"
 
 export {
+  buildBitcoinOnlySparkConfig,
   createSparkWalletClient,
+  DEFAULT_BREEZ_SPARK_API_KEY,
+  extractSdkErrorKind,
+  isRetryableSdkError,
   makeSparkWalletLive,
+  normalizeErrorMessage,
   SparkWallet,
+  type BreezSdkInstance,
+  type BreezSdkModule,
   type OnchainConfirmationSpeed,
+  type SparkConfigOptions,
   type SparkWalletApi,
   type SparkWalletRuntimeOptions,
   type WalletActionSource,
+  type WalletClaimDepositResult,
   type WalletConfig,
   type WalletOnchainFeeQuote,
   type WalletPaymentItem,

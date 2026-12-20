@@ -218,13 +218,10 @@ describe("@openagentsinc/trace-seller v0.4+ plugin & embedded Spark wallet", () 
 
   it("loads @breeztech/breez-sdk-spark/nodejs via node:sqlite shim and strips non-Bitcoin fields", async () => {
     const sdkMod = await loadBreezSparkNodeModule({ forceInMemorySqlite: true })
-    expect(typeof sdkMod["defaultConfig"]).toBe("function")
-    expect(typeof sdkMod["connect"]).toBe("function")
+    expect(typeof sdkMod.defaultConfig).toBe("function")
+    expect(typeof sdkMod.connect).toBe("function")
 
-    const defaultCfgFn = sdkMod["defaultConfig"] as (
-      net: "mainnet" | "regtest"
-    ) => Record<string, unknown>
-    const bitcoinCfg = buildBitcoinOnlySparkConfig(defaultCfgFn, {
+    const bitcoinCfg = buildBitcoinOnlySparkConfig(sdkMod.defaultConfig, {
       network: "regtest"
     })
     expect(bitcoinCfg.network).toBe("regtest")

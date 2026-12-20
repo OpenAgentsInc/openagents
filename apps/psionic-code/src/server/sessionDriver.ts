@@ -3,11 +3,13 @@
  * wiring `/background` (`Ctrl+B` promotion), `/tasks` list/stop, `/command`, `/snapshot`,
  * `hasForegroundTask`, and `runningBackgroundBashCount` with zero `Effect.runPromise` escapes.
  */
+import fs from "node:fs"
 import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import {
   InvalidRequestError,
+  type SessionSummaryInfo,
   type SessionTaskOutputDeltaInfo,
   type SessionTaskSummary
 } from "@openagentsinc/agent/protocol/index.ts"
@@ -44,6 +46,14 @@ import {
 } from "../chat/provider.ts"
 import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import { ChatSession, type ChatSessionOptions } from "../chat/session.ts"
+import {
+  createSessionTranscript,
+  listSavedSessions,
+  loadSavedSession,
+  openExistingSessionTranscript,
+  resolveSessionsDir,
+  type SessionTranscriptWriter
+} from "../chat/transcript.ts"
 import type { TaskState } from "../runtime/taskRuntime.ts"
 import { resolveWorkspaceTrustGate } from "../runtime/trust.ts"
 import { createDefaultWorkspaceTools, type WorkspaceTool } from "../tools/workspaceTools.ts"
@@ -62,6 +72,9 @@ export type DaemonSessionFactory = (
 
 export interface ChatSessionDriverOptions {
   readonly homeDir?: string | undefined
+  readonly sessionsDir?: string | undefined
+  readonly persistSession?: boolean | undefined
+  readonly noSessionPersistence?: boolean | undefined
   readonly mode?: ExecutionMode | undefined
   readonly baseUrl?: string | undefined
   readonly model?: string | undefined
@@ -120,6 +133,21 @@ function isLocalPsionicProvider(raw: string | undefined): boolean {
   )
 }
 
+function isTranscriptPersistenceEnabled(options: ChatSessionDriverOptions): boolean {
+  return (
+    options.persistSession !== false &&
+    options.noSessionPersistence !== true &&
+    process.env["PSIONIC_NO_SESSION_PERSISTENCE"] !== "1"
+  )
+}
+
+function sanitizeTranscriptSessionId(raw: string): string {
+  return raw
+    .trim()
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/^\.+/, "")
+}
+
 export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): PsionicSessionDriver {
   return {
     createSession: (ctx: CreateSessionDriverContext) =>
@@ -133,7 +161,12 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
             ? parseAgentPermissionMode(ctx.request.permissionMode)
             : undefined) ?? options.permissionMode
 
+        const effectiveHomeDir = options.homeDir ?? options.defaultSessionOptions?.homeDir
+        const effectiveSessionsDir = options.sessionsDir
+        const persistEnabled = isTranscriptPersistenceEnabled(options)
+
         let session: ChatSession
+        let transcript: SessionTranscriptWriter | undefined
         if (options.sessionFactory) {
           session = yield* Effect.tryPromise({
             try: () =>
@@ -266,12 +299,54 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
 
           const mergedOpts: ChatSessionOptions = {
             reasoningEffort: effort,
-            homeDir: options.homeDir,
+            homeDir: effectiveHomeDir,
             decisionSettings: options.decisionSettings,
             trustedWorkspace: trustGate.trusted,
             headless: true,
             ...options.defaultSessionOptions,
-            ...(requestedPerm !== undefined ? { permissionMode: requestedPerm } : {})
+            ...(requestedPerm !== undefined ? { permissionMode: requestedPerm } : {}),
+            ...(ctx.request.title?.trim() && !options.defaultSessionOptions?.sessionName
+              ? { sessionName: ctx.request.title.trim() }
+              : {})
+          }
+
+          const resumeTarget = ctx.request.resumeSessionID?.trim()
+          const loadedSession =
+            resumeTarget && resumeTarget.length > 0
+              ? loadSavedSession(resumeTarget, {
+                  cwd,
+                  homeDir: effectiveHomeDir,
+                  sessionsDir: effectiveSessionsDir
+                })
+              : undefined
+
+          if (persistEnabled) {
+            if (loadedSession) {
+              transcript = openExistingSessionTranscript(
+                loadedSession.summary.filePath,
+                loadedSession.summary.sessionId
+              )
+            } else {
+              const targetDir = effectiveSessionsDir
+                ? path.resolve(effectiveSessionsDir)
+                : resolveSessionsDir(effectiveHomeDir)
+              const sanitizedId = sanitizeTranscriptSessionId(ctx.sessionID)
+              const existingPath =
+                ctx.respawnCount > 0 && sanitizedId.length > 0
+                  ? path.join(targetDir, `${sanitizedId}.jsonl`)
+                  : undefined
+              transcript =
+                existingPath && fs.existsSync(existingPath)
+                  ? openExistingSessionTranscript(existingPath, sanitizedId)
+                  : createSessionTranscript({
+                      cwd,
+                      endpoint,
+                      homeDir: effectiveHomeDir,
+                      sessionsDir: effectiveSessionsDir,
+                      sessionId: ctx.sessionID,
+                      enabled: true
+                    })
+            }
           }
 
           session = new ChatSession(
@@ -282,9 +357,21 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
             cloudAuth,
             tools,
             cwd,
-            undefined,
+            transcript,
             mergedOpts
           )
+
+          if (loadedSession) {
+            session.restoreLoadedSession(loadedSession, transcript)
+          }
+        }
+
+        const flushTranscriptSync = (): void => {
+          try {
+            transcript?.flushSync()
+          } catch {
+            // Best-effort transcript flush
+          }
         }
 
         if (requestedPerm !== undefined) {
@@ -382,6 +469,7 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
           getTitle: () => title,
           setTitle: (next) => {
             title = next
+            session.setSessionName?.(next)
           },
           getModel: () => session.getEndpoint().model,
           setModel: (next) => {
@@ -589,6 +677,7 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                     if (activeTurnCtx === turnCtx) {
                       activeTurnCtx = undefined
                     }
+                    flushTranscriptSync()
                   })
                 )
               )
@@ -624,6 +713,7 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
               Effect.ignore,
               Effect.andThen(
                 Effect.sync(() => {
+                  flushTranscriptSync()
                   try {
                     session.disposeLsp()
                   } catch {
@@ -635,6 +725,48 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
           raw: session
         }
         return instance
-      })
+      }),
+    ...(!options.sessionFactory
+      ? {
+          listPersistedSessions: (directory?: string) =>
+            Effect.sync((): ReadonlyArray<SessionSummaryInfo> => {
+              if (!isTranscriptPersistenceEnabled(options)) {
+                return []
+              }
+              const effectiveHomeDir = options.homeDir ?? options.defaultSessionOptions?.homeDir
+              const saved = listSavedSessions({
+                ...(directory ? { cwd: path.resolve(directory) } : {}),
+                homeDir: effectiveHomeDir,
+                sessionsDir: options.sessionsDir,
+                limit: 100
+              })
+              return saved.map(
+                (item): SessionSummaryInfo => ({
+                  id: String(item.sessionId),
+                  title:
+                    item.sessionName ??
+                    (item.firstPrompt.trim().slice(0, 64) || "Psionic Code Session"),
+                  status: "idle",
+                  cwd: item.cwd,
+                  model: item.model,
+                  provider: item.provider,
+                  baseUrl: "",
+                  permissionMode: "default",
+                  createdAt: item.startedAt,
+                  updatedAt: item.updatedAt,
+                  turns: Math.max(0, Math.floor(item.turns)),
+                  respawnCount: 0,
+                  latestSeq: 0,
+                  oldestBufferedSeq: 0,
+                  bufferedEventCount: 0,
+                  subscriberCount: 0,
+                  totalInputTokens: Math.max(0, Math.floor(item.totalTokens)),
+                  totalOutputTokens: 0,
+                  pendingApprovals: []
+                })
+              )
+            }).pipe(Effect.orElseSucceed((): ReadonlyArray<SessionSummaryInfo> => []))
+        }
+      : {})
   }
 }

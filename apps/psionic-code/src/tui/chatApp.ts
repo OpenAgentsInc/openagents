@@ -20,6 +20,7 @@ import {
   getTreeSitterClient,
   setRenderLibPath,
   type CliRenderer,
+  type PasteEvent,
   type Renderable,
   type TextRenderable
 } from "@opentui/core"
@@ -606,20 +607,45 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   })
 
   let unsubscribeWalletRuntime: (() => void) | undefined
+  let walletDaemonAttachedUrl: string | undefined
   if (typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__) {
     footerWalletText.onMouseDown = () => {
       if (closing || !walletCapabilities.walletEnabled) return
       void wave3Modals.openModalAsync("wallet")
     }
   }
-  const hydrateWalletFooterBadgeAsync = async (): Promise<void> => {
+  const hydrateWalletFooterBadgeAsync = async (opts?: {
+    readonly allowLiveSync?: boolean | undefined
+  }): Promise<void> => {
     if (typeof __PSIONIC_FEATURE_WALLET__ === "undefined" || !__PSIONIC_FEATURE_WALLET__) {
       return
     }
     try {
-      const unsub = await walletCapabilities.hydrateFooterBadge((badge) => {
-        if (!closing) chrome.setWalletBalanceText(badge)
-      })
+      const bridgeWithUrl = activeServerBridge as
+        | (ClientServerBridgeLike & { readonly url?: string | undefined })
+        | undefined
+      if (
+        bridgeWithUrl &&
+        bridgeWithUrl.inProcess === false &&
+        typeof bridgeWithUrl.url === "string" &&
+        bridgeWithUrl.url.length > 0 &&
+        walletDaemonAttachedUrl !== bridgeWithUrl.url
+      ) {
+        const attached = await walletCapabilities.attachDaemonClient({ url: bridgeWithUrl.url })
+        if (attached) {
+          walletDaemonAttachedUrl = bridgeWithUrl.url
+        }
+      }
+      const skipLiveSync =
+        opts?.allowLiveSync === true
+          ? false
+          : !activeServerBridge && Boolean(options.resolveServerBridge)
+      const unsub = await walletCapabilities.hydrateFooterBadge(
+        (badge) => {
+          if (!closing) chrome.setWalletBalanceText(badge)
+        },
+        { skipLiveSync }
+      )
       if (closing) {
         unsub()
         return
@@ -1068,6 +1094,17 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
   }
 
+  const onModalRendererPaste = (event: PasteEvent): void => {
+    if (closing || event.defaultPrevented || !modalCoordinator.isOpen()) return
+    const decoded = new TextDecoder().decode(event.bytes)
+    const outcome = modalCoordinator.dispatchPaste(decoded)
+    if (outcome.handled) {
+      event.preventDefault()
+      rerenderTopModalIfOpen()
+    }
+  }
+  renderer.keyInput.on("paste", onModalRendererPaste)
+
   mcpManager.setElicitationHandler(async (request: McpElicitationRequest) => {
     const { createMcpElicitationHandler, renderElicitationModal } = await import("./elicitationModal.ts")
     const handler = createMcpElicitationHandler({
@@ -1376,8 +1413,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (!isInjectedRenderer) process.off("SIGCONT", onSigContResume)
     removeSignalHandlers?.()
     removeSignalHandlers = undefined
+    renderer.keyInput.off("paste", onModalRendererPaste)
     unsubscribeWalletRuntime?.()
     unsubscribeWalletRuntime = undefined
+    if (typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__) {
+      walletCapabilities.detachDaemonClient()
+    }
     if (typingGuardRefreshTimer) { clearTimeout(typingGuardRefreshTimer); typingGuardRefreshTimer = undefined }
     approvalQueue.denyAllPending("Session exited")
     modalCoordinator.clear()
@@ -1567,6 +1608,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         if (!activeServerBridge && options.resolveServerBridge) {
           activeServerBridge = await options.resolveServerBridge()
         }
+        void hydrateWalletFooterBadgeAsync({ allowLiveSync: true })
         const persistEnabled = options.noSessionPersistence !== true && process.env["PSIONIC_NO_SESSION_PERSISTENCE"] !== "1"
         const transcriptWriter = createSessionTranscript({ cwd: process.cwd(), endpoint, sessionId: options.sessionId, enabled: persistEnabled })
         session = await connectTuiClientSession({

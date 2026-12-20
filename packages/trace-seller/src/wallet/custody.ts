@@ -1,9 +1,14 @@
-import { execFile } from "node:child_process"
-import crypto from "node:crypto"
 import fsp from "node:fs/promises"
-import os from "node:os"
 import path from "node:path"
-import { promisify } from "node:util"
+import {
+  openMnemonicEnvelope,
+  readMacKeychainSecret,
+  sealMnemonicEnvelope,
+  SPARK_KEYCHAIN_ACCOUNT,
+  SPARK_KEYCHAIN_SERVICE,
+  writeMacKeychainSecret,
+  type EncryptedSeedEnvelopeV1
+} from "@openagentsinc/wallet/custody.ts"
 import { Context, Effect, Layer } from "effect"
 import { TraceSellerSeedCustodyError } from "../errors.ts"
 import {
@@ -14,18 +19,12 @@ import {
   type Nip06AgentIdentity
 } from "./bip39Nip06.ts"
 
-const execFileAsync = promisify(execFile)
-
-export const SPARK_KEYCHAIN_SERVICE = "com.openagents.app.spark" as const
-export const SPARK_KEYCHAIN_ACCOUNT = "seed-v1" as const
-
-export interface EncryptedSeedEnvelopeV1 {
-  readonly version: "openagents.wallet-seed-enc.v1"
-  readonly kdf: "scrypt"
-  readonly saltHex: string
-  readonly ivHex: string
-  readonly tagHex: string
-  readonly ciphertextHex: string
+export {
+  openMnemonicEnvelope,
+  sealMnemonicEnvelope,
+  SPARK_KEYCHAIN_ACCOUNT,
+  SPARK_KEYCHAIN_SERVICE,
+  type EncryptedSeedEnvelopeV1
 }
 
 export interface SeedCustodyShape {
@@ -44,106 +43,15 @@ export interface DiskSeedCustodyOptions {
   readonly useMacKeychain?: boolean | undefined
 }
 
-const deriveWrappingKey = (salt: Buffer, passphrase?: string): Buffer => {
-  const secretMaterial =
-    passphrase && passphrase.length > 0
-      ? `oa-seed-passphrase:${passphrase}`
-      : `oa-seed-host:${os.hostname()}:${os.userInfo().username}:openagents.spark.v1`
-  return crypto.scryptSync(secretMaterial, salt, 32)
+const tryReadMacKeychainSeed = (): string | null => {
+  const raw = readMacKeychainSecret(SPARK_KEYCHAIN_SERVICE, SPARK_KEYCHAIN_ACCOUNT)
+  if (!raw) return null
+  const normalized = normalizeMnemonicPhrase(raw)
+  return validateBip39Mnemonic(normalized) ? normalized : null
 }
 
-export const sealMnemonicEnvelope = (
-  mnemonic: string,
-  passphrase?: string
-): EncryptedSeedEnvelopeV1 => {
-  const salt = crypto.randomBytes(16)
-  const iv = crypto.randomBytes(12)
-  const key = deriveWrappingKey(salt, passphrase)
-  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv)
-  cipher.setAAD(Buffer.from("openagents.wallet-seed-enc.v1", "utf8"))
-  const ciphertext = Buffer.concat([cipher.update(mnemonic, "utf8"), cipher.final()])
-  const tag = cipher.getAuthTag()
-  key.fill(0)
-  return {
-    version: "openagents.wallet-seed-enc.v1",
-    kdf: "scrypt",
-    saltHex: salt.toString("hex"),
-    ivHex: iv.toString("hex"),
-    tagHex: tag.toString("hex"),
-    ciphertextHex: ciphertext.toString("hex")
-  }
-}
-
-export const openMnemonicEnvelope = (
-  envelope: EncryptedSeedEnvelopeV1,
-  passphrase?: string
-): string => {
-  if (envelope.version !== "openagents.wallet-seed-enc.v1") {
-    throw new Error(`Unsupported encrypted seed envelope version: ${String(envelope.version)}`)
-  }
-  const salt = Buffer.from(envelope.saltHex, "hex")
-  const iv = Buffer.from(envelope.ivHex, "hex")
-  const tag = Buffer.from(envelope.tagHex, "hex")
-  const ciphertext = Buffer.from(envelope.ciphertextHex, "hex")
-  const key = deriveWrappingKey(salt, passphrase)
-  try {
-    const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv)
-    decipher.setAAD(Buffer.from("openagents.wallet-seed-enc.v1", "utf8"))
-    decipher.setAuthTag(tag)
-    const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8")
-    const normalized = normalizeMnemonicPhrase(plain)
-    if (!validateBip39Mnemonic(normalized)) {
-      throw new Error("Decrypted wallet seed failed BIP-39 validation.")
-    }
-    return normalized
-  } finally {
-    key.fill(0)
-  }
-}
-
-const tryReadMacKeychainSeed = async (): Promise<string | null> => {
-  if (process.platform !== "darwin") return null
-  try {
-    const { stdout } = await execFileAsync(
-      "security",
-      [
-        "find-generic-password",
-        "-s",
-        SPARK_KEYCHAIN_SERVICE,
-        "-a",
-        SPARK_KEYCHAIN_ACCOUNT,
-        "-w"
-      ],
-      { encoding: "utf8", timeout: 5_000 }
-    )
-    const normalized = normalizeMnemonicPhrase(stdout)
-    return validateBip39Mnemonic(normalized) ? normalized : null
-  } catch {
-    return null
-  }
-}
-
-const tryAddMacKeychainSeed = async (mnemonic: string): Promise<boolean> => {
-  if (process.platform !== "darwin") return false
-  try {
-    await execFileAsync(
-      "security",
-      [
-        "add-generic-password",
-        "-s",
-        SPARK_KEYCHAIN_SERVICE,
-        "-a",
-        SPARK_KEYCHAIN_ACCOUNT,
-        "-w",
-        mnemonic
-      ],
-      { encoding: "utf8", timeout: 5_000 }
-    )
-    return true
-  } catch {
-    return false
-  }
-}
+const tryAddMacKeychainSeed = (mnemonic: string): boolean =>
+  writeMacKeychainSecret(SPARK_KEYCHAIN_SERVICE, SPARK_KEYCHAIN_ACCOUNT, mnemonic)
 
 export const makeDiskSeedCustodyLayer = (
   options: DiskSeedCustodyOptions
@@ -155,7 +63,7 @@ export const makeDiskSeedCustodyLayer = (
 
     const readExistingAsync = async (): Promise<string | null> => {
       if (useKeychain) {
-        const fromKc = await tryReadMacKeychainSeed()
+        const fromKc = tryReadMacKeychainSeed()
         if (fromKc) return fromKc
       }
       let raw: string
@@ -175,7 +83,7 @@ export const makeDiskSeedCustodyLayer = (
       if (existing) return existing
 
       const fresh = generateBip39Mnemonic12()
-      if (useKeychain && (await tryAddMacKeychainSeed(fresh))) {
+      if (useKeychain && tryAddMacKeychainSeed(fresh)) {
         return fresh
       }
       await fsp.mkdir(options.traceSellerDir, { recursive: true, mode: 0o700 })
@@ -198,7 +106,7 @@ export const makeDiskSeedCustodyLayer = (
       hasExistingSeed: Effect.fn("SeedCustody.hasExistingSeed")(function* () {
         return yield* Effect.tryPromise({
           try: async () => {
-            if (useKeychain && (await tryReadMacKeychainSeed())) return true
+            if (useKeychain && tryReadMacKeychainSeed()) return true
             try {
               await fsp.access(encFilePath)
               return true

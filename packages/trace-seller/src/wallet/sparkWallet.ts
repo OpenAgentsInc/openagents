@@ -2,8 +2,17 @@ import crypto from "node:crypto"
 import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import type * as BreezSdkTypes from "@breeztech/breez-sdk-spark"
 import { sha256Hex } from "@openagentsinc/shared/sha256.ts"
 import { normalizeSparkTransferId } from "@openagentsinc/shared/trace-broker.ts"
+import {
+  buildBitcoinOnlySparkConfig,
+  DEFAULT_BREEZ_SPARK_API_KEY,
+  extractSdkErrorKind,
+  isRetryableSdkError,
+  normalizeErrorMessage,
+  type SparkConfigOptions
+} from "@openagentsinc/wallet/sparkWallet.ts"
 import { Context, Effect, Layer } from "effect"
 import {
   TraceSellerSeedCustodyError,
@@ -11,62 +20,27 @@ import {
   TraceSellerWalletOutcomeUnknownError
 } from "../errors.ts"
 import { SeedCustody } from "./custody.ts"
-import { installBetterSqliteNodeCompat } from "./nodeSqliteCompat.ts"
+import {
+  installBetterSqliteNodeCompat,
+  registerBreezSdkConnection,
+  unregisterBreezSdkConnection
+} from "./nodeSqliteCompat.ts"
 
-/**
- * Owner-authorized Breez Spark X.509 client certificate (`AGENTS.md` Secrets exception).
- */
-export const DEFAULT_BREEZ_SPARK_API_KEY =
-  "MIIBfjCCATCgAwIBAgIHPYzgGw0A+zAFBgMrZXAwEDEOMAwGA1UEAxMFQnJlZXowHhcNMjQxMTI0MjIxOTMzWhcNMzQxMTIyMjIxOTMzWjA3MRkwFwYDVQQKExBPcGVuQWdlbnRzLCBJbmMuMRowGAYDVQQDExFDaHJpc3RvcGhlciBEYXZpZDAqMAUGAytlcAMhANCD9cvfIDwcoiDKKYdT9BunHLS2/OuKzV8NS0SzqV13o4GBMH8wDgYDVR0PAQH/BAQDAgWgMAwGA1UdEwEB/wQCMAAwHQYDVR0OBBYEFNo5o+5ea0sNMlW/75VgGJCv2AcJMB8GA1UdIwQYMBaAFN6q1pJW843ndJIW/Ey2ILJrKJhrMB8GA1UdEQQYMBaBFGNocmlzQG9wZW5hZ2VudHMuY29tMAUGAytlcANBABvQIfNsop0kGIk0bgO/2kPum5B5lv6pYaSBXz73G1RV+eZj/wuW88lNQoGwVER+rA9+kWWTaR/dpdi8AFwjxw0="
+export {
+  buildBitcoinOnlySparkConfig,
+  DEFAULT_BREEZ_SPARK_API_KEY,
+  type SparkConfigOptions
+}
 
 export type SparkWalletNetwork = "bitcoin" | "regtest"
 
-export interface SanitizedSparkConfig extends Record<string, unknown> {
-  readonly network: "mainnet" | "regtest"
-  apiKey?: string
-  preferSparkOverLightning: boolean
-  lnurlDomain?: string
-  crossChainConfig?: undefined
-  stableBalanceConfig?: undefined
-  realTimeSyncServerUrl?: undefined
-}
-
-export interface SparkConfigOptions {
-  readonly network: SparkWalletNetwork
-  readonly apiKey?: string | undefined
-  readonly preferSparkOverLightning?: boolean | undefined
-  readonly lnurlDomain?: string | undefined
-}
-
-/**
- * Strips non-Bitcoin cross-chain/stablecoin fields unconditionally per `AGENTS.md`.
- */
-export const buildBitcoinOnlySparkConfig = (
-  baseFactory: (network: "mainnet" | "regtest") => Record<string, unknown>,
-  options: SparkConfigOptions
-): SanitizedSparkConfig => {
-  const sdkNet: "mainnet" | "regtest" = options.network === "bitcoin" ? "mainnet" : "regtest"
-  const raw = { ...baseFactory(sdkNet) }
-  delete raw["crossChainConfig"]
-  delete raw["stableBalanceConfig"]
-  delete raw["realTimeSyncServerUrl"]
-
-  const apiKey = options.apiKey?.trim() || undefined
-  if (apiKey) {
-    raw["apiKey"] = apiKey
-  }
-  raw["preferSparkOverLightning"] = options.preferSparkOverLightning ?? false
-  if (options.lnurlDomain) {
-    raw["lnurlDomain"] = options.lnurlDomain
-  }
-  return raw as SanitizedSparkConfig
-}
+export type SanitizedSparkConfig = BreezSdkTypes.Config
 
 export const loadBreezSparkNodeModule = async (opts?: {
-  readonly forceInMemorySqlite?: boolean
-}): Promise<Record<string, unknown>> => {
+  readonly forceInMemorySqlite?: boolean | undefined
+}): Promise<typeof import("@breeztech/breez-sdk-spark")> => {
   installBetterSqliteNodeCompat({ forceInMemory: opts?.forceInMemorySqlite })
-  return (await import("@breeztech/breez-sdk-spark/nodejs")) as unknown as Record<string, unknown>
+  return await import("@breeztech/breez-sdk-spark")
 }
 
 export interface SparkWalletStatus {
@@ -120,50 +94,26 @@ export class SparkWalletService extends Context.Service<
   SparkWalletServiceShape
 >()("@openagentsinc/trace-seller/SparkWalletService") {}
 
-interface BreezSdkInstance {
-  getInfo: (req: Record<string, unknown>) => Promise<{
-    balanceSats?: number | bigint
-    identityPubkey?: string
-  }>
-  syncWallet: (req: Record<string, unknown>) => Promise<unknown>
-  receivePayment: (req: Record<string, unknown>) => Promise<{
-    paymentRequest: string
-    fee?: number | bigint
-    feeSats?: number | bigint
-  }>
-  parse: (input: string) => Promise<Record<string, unknown>>
-  prepareSendPayment: (req: Record<string, unknown>) => Promise<Record<string, unknown>>
-  sendPayment: (req: Record<string, unknown>) => Promise<{
-    payment: {
-      id: string
-      status: string
-      amount: number | bigint
-      fees: number | bigint
-      details?: {
-        htlcDetails?: { paymentHash?: string; preimage?: string }
-      }
-    }
-  }>
-  disconnect: () => Promise<void>
-}
-
-interface BreezSdkModule {
-  defaultConfig: (network: "mainnet" | "regtest") => Record<string, unknown>
-  defaultServerConfig?: (network: "mainnet" | "regtest") => Record<string, unknown>
-  connect: (req: {
-    config: Record<string, unknown>
-    seed: { type: "mnemonic"; mnemonic: string }
-    storageDir: string
-  }) => Promise<BreezSdkInstance>
-}
-
 const toNum = (v: unknown, fallback = 0): number => {
   if (typeof v === "number" && Number.isFinite(v)) return v
   if (typeof v === "bigint") return Number(v)
   return fallback
 }
 
-const isDefinitelyNotSentError = (msg: string): boolean => {
+const isDefinitelyNotSentError = (error: unknown, msg: string): boolean => {
+  const kind = extractSdkErrorKind(error)
+  if (
+    kind === "insufficientFunds" ||
+    kind === "invalidInput" ||
+    kind === "invalidUuid" ||
+    kind === "crossChainDisabled" ||
+    kind === "crossChainRouteUnavailable"
+  ) {
+    return true
+  }
+  if (kind === "networkError") {
+    return false
+  }
   const lower = msg.toLowerCase()
   return (
     lower.includes("insufficient") ||
@@ -200,48 +150,58 @@ export const makeBreezSparkWalletLayer = (
         options.storageDir ??
         path.join(os.homedir(), ".openagents", "trace-seller", "spark", options.network)
 
-      installBetterSqliteNodeCompat({ forceInMemory: options.forceInMemorySqlite })
-
       const breez = yield* Effect.tryPromise({
-        try: async () =>
-          (await import("@breeztech/breez-sdk-spark/nodejs")) as unknown as BreezSdkModule,
+        try: () => loadBreezSparkNodeModule({ forceInMemorySqlite: options.forceInMemorySqlite }),
         catch: (err) =>
           new TraceSellerWalletError({
             code: "sdk_import_failed",
-            message: `Failed to import @breeztech/breez-sdk-spark/nodejs: ${err instanceof Error ? err.message : String(err)}`,
+            message: `Failed to import @breeztech/breez-sdk-spark: ${normalizeErrorMessage(err)}`,
             retryable: false
           })
       })
 
       const factory =
-        options.serverMode && breez.defaultServerConfig
+        options.serverMode && typeof breez.defaultServerConfig === "function"
           ? breez.defaultServerConfig
           : breez.defaultConfig
       const config = buildBitcoinOnlySparkConfig(factory, {
         network: options.network,
-        apiKey: options.apiKey?.trim() || process.env["BREEZ_API_KEY"] || DEFAULT_BREEZ_SPARK_API_KEY
+        apiKey: options.apiKey?.trim() || process.env["BREEZ_API_KEY"] || DEFAULT_BREEZ_SPARK_API_KEY,
+        preferSparkOverLightning: false
       })
 
       const sdk = yield* Effect.acquireRelease(
         Effect.tryPromise({
           try: async () => {
             await fsp.mkdir(storageDir, { recursive: true, mode: 0o700 })
-            return await breez.connect({
-              config,
-              seed: { type: "mnemonic", mnemonic },
-              storageDir
-            })
+            registerBreezSdkConnection()
+            try {
+              return await breez.connect({
+                config,
+                seed: { type: "mnemonic", mnemonic },
+                storageDir
+              })
+            } catch (connectErr) {
+              unregisterBreezSdkConnection()
+              throw connectErr
+            }
           },
           catch: (err) =>
             new TraceSellerWalletError({
               code: "sdk_connect_failed",
-              message: `Breez Spark SDK connect failed: ${err instanceof Error ? err.message : String(err)}`,
-              retryable: true
+              message: `Breez Spark SDK connect failed: ${normalizeErrorMessage(err)}`,
+              retryable: isRetryableSdkError(err, true)
             })
         }),
         (instance) =>
           Effect.tryPromise({
-            try: () => instance.disconnect(),
+            try: async () => {
+              try {
+                await instance.disconnect()
+              } finally {
+                unregisterBreezSdkConnection()
+              }
+            },
             catch: () => undefined
           }).pipe(Effect.ignore)
       )
@@ -255,8 +215,8 @@ export const makeBreezSparkWalletLayer = (
             catch: (err) =>
               new TraceSellerWalletError({
                 code: "get_balance_failed",
-                message: err instanceof Error ? err.message : String(err),
-                retryable: true
+                message: normalizeErrorMessage(err),
+                retryable: isRetryableSdkError(err, true)
               })
           })
           const sparkAddr = yield* Effect.tryPromise({
@@ -281,8 +241,8 @@ export const makeBreezSparkWalletLayer = (
             catch: (err) =>
               new TraceSellerWalletError({
                 code: "sync_failed",
-                message: err instanceof Error ? err.message : String(err),
-                retryable: true
+                message: normalizeErrorMessage(err),
+                retryable: isRetryableSdkError(err, true)
               })
           })
         }),
@@ -301,28 +261,25 @@ export const makeBreezSparkWalletLayer = (
                 const recv = await sdk.receivePayment({
                   paymentMethod: {
                     type: "bolt11Invoice",
-                    description: memo,
+                    description: { type: "memo", memo },
                     amountSats
                   }
                 })
                 const parsed = await sdk.parse(recv.paymentRequest)
-                const details = parsed["details"] as Record<string, unknown> | undefined
-                const rawHash =
-                  (typeof details?.["paymentHash"] === "string" ? details["paymentHash"] : undefined) ??
-                  (typeof parsed["paymentHash"] === "string" ? (parsed["paymentHash"] as string) : undefined)
+                const rawHash = parsed.type === "bolt11Invoice" ? parsed.paymentHash : undefined
                 const paymentHash = (rawHash ?? sha256Hex(recv.paymentRequest)).toLowerCase()
                 return {
                   bolt11: recv.paymentRequest,
                   paymentHash,
                   amountSats,
-                  feeSats: toNum(recv.feeSats ?? recv.fee)
+                  feeSats: toNum(recv.fee)
                 }
               },
               catch: (err) =>
                 new TraceSellerWalletError({
                   code: "create_invoice_failed",
-                  message: err instanceof Error ? err.message : String(err),
-                  retryable: true
+                  message: normalizeErrorMessage(err),
+                  retryable: isRetryableSdkError(err, true)
                 })
             })
           }
@@ -340,8 +297,8 @@ export const makeBreezSparkWalletLayer = (
               catch: (err) =>
                 new TraceSellerWalletError({
                   code: "prepare_withdraw_failed",
-                  message: err instanceof Error ? err.message : String(err),
-                  retryable: false
+                  message: normalizeErrorMessage(err),
+                  retryable: isRetryableSdkError(err, false)
                 })
             })
 
@@ -351,7 +308,11 @@ export const makeBreezSparkWalletLayer = (
                   prepareResponse: prepared,
                   idempotencyKey: idempotencyUuid
                 })
-                const htlc = sent.payment.details?.htlcDetails
+                const details = sent.payment.details
+                const htlc =
+                  details?.type === "lightning" || details?.type === "spark"
+                    ? details.htlcDetails
+                    : undefined
                 return {
                   paymentId: sent.payment.id,
                   idempotencyUuid,
@@ -366,8 +327,8 @@ export const makeBreezSparkWalletLayer = (
                 }
               },
               catch: (err) => {
-                const msg = err instanceof Error ? err.message : String(err)
-                if (isDefinitelyNotSentError(msg)) {
+                const msg = normalizeErrorMessage(err)
+                if (isDefinitelyNotSentError(err, msg)) {
                   return new TraceSellerWalletError({
                     code: "withdraw_rejected",
                     message: msg,

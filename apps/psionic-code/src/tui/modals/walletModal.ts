@@ -20,7 +20,9 @@ import {
   type CliRenderer
 } from "@opentui/core"
 import {
+  DEFAULT_WALLET_SPEND_POLICY,
   formatSatsNumber,
+  type OnchainConfirmationSpeed,
   type WalletPaymentItem,
   type WalletSendQuote,
   type WalletReceiveMethod,
@@ -74,6 +76,7 @@ export interface WalletModalState {
   readonly sendDestinationDraft: string
   readonly sendAmountDraft: string
   readonly sendMemoDraft: string
+  readonly confirmationSpeed: OnchainConfirmationSpeed
   readonly pendingQuote?: WalletSendQuote | undefined
   readonly lastSend?: WalletSendResult | undefined
   // Feedback
@@ -100,12 +103,16 @@ export type WalletModalAction =
       readonly type: "prepare_send"
       readonly destination: string
       readonly amountSats?: number | undefined
+      readonly confirmationSpeed?: OnchainConfirmationSpeed | undefined
     }
   | {
       readonly type: "execute_send"
       readonly destination: string
       readonly amountSats?: number | undefined
       readonly memo?: string | undefined
+      readonly confirmationSpeed?: OnchainConfirmationSpeed | undefined
+      readonly maxApprovedTotalSats?: number | undefined
+      readonly maxApprovedFeeSats?: number | undefined
     }
   | { readonly type: "load_history" }
   | { readonly type: "update_policy"; readonly patch: Partial<WalletSpendPolicy> }
@@ -141,6 +148,35 @@ function parseOptionalPositiveSats(raw: string): number | undefined {
   return Math.floor(parsed)
 }
 
+const CONFIRMATION_SPEED_ORDER: readonly OnchainConfirmationSpeed[] = ["medium", "fast", "slow"]
+
+export function cycleConfirmationSpeed(
+  current: OnchainConfirmationSpeed
+): OnchainConfirmationSpeed {
+  const idx = CONFIRMATION_SPEED_ORDER.indexOf(current)
+  return CONFIRMATION_SPEED_ORDER[(idx + 1) % CONFIRMATION_SPEED_ORDER.length]!
+}
+
+export function createInitialWalletModalSnapshot(): WalletRuntimeSnapshot {
+  const policy: WalletSpendPolicy = { ...DEFAULT_WALLET_SPEND_POLICY }
+  return {
+    initialized: false,
+    connected: false,
+    network: "mainnet",
+    balanceSats: 0,
+    sparkAddress: null,
+    npub: null,
+    pubkeyHex: null,
+    storageBackend: null,
+    lastSyncedAtMs: null,
+    storageDir: "",
+    loading: true,
+    policy,
+    spentLast24hSats: 0,
+    remainingDailySats: policy.dailySpendLimitSats
+  }
+}
+
 export function createWalletModalState(
   snapshot: WalletRuntimeSnapshot,
   initialTab: WalletModalTabId = "overview"
@@ -157,7 +193,8 @@ export function createWalletModalState(
     receiveMemoDraft: "",
     sendDestinationDraft: "",
     sendAmountDraft: "",
-    sendMemoDraft: ""
+    sendMemoDraft: "",
+    confirmationSpeed: "medium"
   }
 }
 
@@ -171,8 +208,12 @@ export interface WalletModalDescriptorOptions {
   readonly onClose?: (() => void) | undefined
 }
 
+export type WalletModalDescriptor = ModalOverlayDescriptor<WalletModalState, void> & {
+  readonly handlePaste: (text: string) => ModalKeyResult<void>
+}
+
 export function createWalletModalDescriptor(options: WalletModalDescriptorOptions): {
-  readonly descriptor: ModalOverlayDescriptor<WalletModalState, void>
+  readonly descriptor: WalletModalDescriptor
   readonly updateState: (updater: (prev: WalletModalState) => WalletModalState) => void
 } {
   let current = options.initialState
@@ -181,7 +222,7 @@ export function createWalletModalDescriptor(options: WalletModalDescriptorOption
     options.onChange()
   }
 
-  const descriptor: ModalOverlayDescriptor<WalletModalState, void> = {
+  const descriptor: WalletModalDescriptor = {
     id: "wallet-modal",
     kind: "wallet-modal",
     title: "Bitcoin Wallet (Spark)",
@@ -196,6 +237,14 @@ export function createWalletModalDescriptor(options: WalletModalDescriptorOption
       }
       return reduced.result
     },
+    handlePaste: (text: string): ModalKeyResult<void> => {
+      const reduced = reduceWalletModalPaste(current, text)
+      current = reduced.state
+      if (reduced.action && reduced.action.type !== "close") {
+        options.onAction(reduced.action, updateState)
+      }
+      return reduced.result
+    },
     onClose: () => {
       options.onClose?.()
     }
@@ -204,7 +253,98 @@ export function createWalletModalDescriptor(options: WalletModalDescriptorOption
   return { descriptor, updateState }
 }
 
-function appendInputChar(current: string, key: ModalKeyInput, numericOnly = false): string {
+const ANSI_ESCAPE_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g
+
+export function sanitizePastedWalletInput(
+  rawText: string,
+  field: Exclude<WalletActiveInputField, "none">
+): string {
+  const withoutAnsi = rawText.replace(ANSI_ESCAPE_RE, "")
+  if (field === "receive_amount" || field === "send_amount") {
+    return withoutAnsi.replace(/[^0-9]/g, "")
+  }
+  if (field === "send_destination") {
+    return withoutAnsi.replace(/[\s\r\n\t]+/g, "").replace(/[\x00-\x1f\x7f]/g, "")
+  }
+  const normalized = withoutAnsi
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/[\x00-\x1f\x7f]/g, "")
+  if (field === "import_mnemonic") {
+    return normalized.replace(/\s+/g, " ")
+  }
+  return normalized
+}
+
+export function reduceWalletModalPaste(
+  state: WalletModalState,
+  rawText: string
+): WalletModalKeyReduction {
+  if (state.activeInput === "none") {
+    return { state, result: { handled: false } }
+  }
+  const field = state.activeInput
+  const sanitized = sanitizePastedWalletInput(rawText, field)
+  if (!sanitized) {
+    return { state, result: { handled: true, redraw: false } }
+  }
+  if (field === "import_mnemonic") {
+    const joined =
+      state.importMnemonicDraft.length > 0 &&
+      !state.importMnemonicDraft.endsWith(" ") &&
+      !sanitized.startsWith(" ")
+        ? `${state.importMnemonicDraft}${sanitized}`
+        : `${state.importMnemonicDraft}${state.importMnemonicDraft.length === 0 ? sanitized.trimStart() : sanitized}`
+    return {
+      state: { ...state, importMnemonicDraft: joined, errorMessage: undefined },
+      result: { handled: true, redraw: true }
+    }
+  }
+  if (field === "receive_amount") {
+    return {
+      state: { ...state, receiveAmountDraft: `${state.receiveAmountDraft}${sanitized}`, errorMessage: undefined },
+      result: { handled: true, redraw: true }
+    }
+  }
+  if (field === "receive_memo") {
+    return {
+      state: { ...state, receiveMemoDraft: `${state.receiveMemoDraft}${sanitized}`, errorMessage: undefined },
+      result: { handled: true, redraw: true }
+    }
+  }
+  if (field === "send_destination") {
+    return {
+      state: {
+        ...state,
+        sendDestinationDraft: `${state.sendDestinationDraft}${sanitized}`,
+        pendingQuote: undefined,
+        errorMessage: undefined
+      },
+      result: { handled: true, redraw: true }
+    }
+  }
+  if (field === "send_amount") {
+    return {
+      state: {
+        ...state,
+        sendAmountDraft: `${state.sendAmountDraft}${sanitized}`,
+        pendingQuote: undefined,
+        errorMessage: undefined
+      },
+      result: { handled: true, redraw: true }
+    }
+  }
+  return {
+    state: { ...state, sendMemoDraft: `${state.sendMemoDraft}${sanitized}`, errorMessage: undefined },
+    result: { handled: true, redraw: true }
+  }
+}
+
+function appendInputChar(
+  current: string,
+  key: ModalKeyInput,
+  field: Exclude<WalletActiveInputField, "none">
+): string {
+  const numericOnly = field === "receive_amount" || field === "send_amount"
   const name = key.name ?? ""
   if (name === "backspace") {
     return current.slice(0, -1)
@@ -214,14 +354,9 @@ function appendInputChar(current: string, key: ModalKeyInput, numericOnly = fals
   }
   const ch = key.sequence ?? (name.length === 1 ? name : "")
   if (!ch || key.ctrl || key.meta) return current
-  if (ch === "\r" || ch === "\n" || ch === "\t") return current
-  if (numericOnly) {
-    const digits = ch.replace(/[^0-9]/g, "")
-    return digits ? `${current}${digits}` : current
-  }
-  // Filter non-printable control chars
-  const printable = ch.replace(/[\x00-\x1f\x7f]/g, "")
-  return printable ? `${current}${printable}` : current
+  if (ch.length === 1 && (ch === "\r" || ch === "\n" || ch === "\t")) return current
+  const sanitized = sanitizePastedWalletInput(ch, field)
+  return sanitized ? `${current}${sanitized}` : current
 }
 
 export function reduceWalletModalKey(
@@ -262,19 +397,19 @@ export function reduceWalletModalKey(
     const field = state.activeInput
     if (field === "import_mnemonic") {
       return {
-        state: { ...state, importMnemonicDraft: appendInputChar(state.importMnemonicDraft, key) },
+        state: { ...state, importMnemonicDraft: appendInputChar(state.importMnemonicDraft, key, field) },
         result: { handled: true, redraw: true }
       }
     }
     if (field === "receive_amount") {
       return {
-        state: { ...state, receiveAmountDraft: appendInputChar(state.receiveAmountDraft, key, true) },
+        state: { ...state, receiveAmountDraft: appendInputChar(state.receiveAmountDraft, key, field) },
         result: { handled: true, redraw: true }
       }
     }
     if (field === "receive_memo") {
       return {
-        state: { ...state, receiveMemoDraft: appendInputChar(state.receiveMemoDraft, key) },
+        state: { ...state, receiveMemoDraft: appendInputChar(state.receiveMemoDraft, key, field) },
         result: { handled: true, redraw: true }
       }
     }
@@ -282,7 +417,7 @@ export function reduceWalletModalKey(
       return {
         state: {
           ...state,
-          sendDestinationDraft: appendInputChar(state.sendDestinationDraft, key),
+          sendDestinationDraft: appendInputChar(state.sendDestinationDraft, key, field),
           pendingQuote: undefined
         },
         result: { handled: true, redraw: true }
@@ -292,7 +427,7 @@ export function reduceWalletModalKey(
       return {
         state: {
           ...state,
-          sendAmountDraft: appendInputChar(state.sendAmountDraft, key, true),
+          sendAmountDraft: appendInputChar(state.sendAmountDraft, key, field),
           pendingQuote: undefined
         },
         result: { handled: true, redraw: true }
@@ -300,7 +435,7 @@ export function reduceWalletModalKey(
     }
     if (field === "send_memo") {
       return {
-        state: { ...state, sendMemoDraft: appendInputChar(state.sendMemoDraft, key) },
+        state: { ...state, sendMemoDraft: appendInputChar(state.sendMemoDraft, key, field) },
         result: { handled: true, redraw: true }
       }
     }
@@ -442,6 +577,18 @@ export function reduceWalletModalKey(
     if (name === "m") {
       return { state: { ...state, activeInput: "send_memo" }, result: { handled: true, redraw: true } }
     }
+    if (name === "s") {
+      const nextSpeed = cycleConfirmationSpeed(state.confirmationSpeed)
+      return {
+        state: {
+          ...state,
+          confirmationSpeed: nextSpeed,
+          pendingQuote: undefined,
+          statusMessage: `On-chain confirmation speed: ${nextSpeed}.`
+        },
+        result: { handled: true, redraw: true }
+      }
+    }
     if (name === "x") {
       return {
         state: {
@@ -468,7 +615,12 @@ export function reduceWalletModalKey(
         return {
           state: { ...state, busyMessage: "Quoting payment fees...", errorMessage: undefined },
           result: { handled: true, redraw: true },
-          action: { type: "prepare_send", destination, amountSats }
+          action: {
+            type: "prepare_send",
+            destination,
+            amountSats,
+            confirmationSpeed: state.confirmationSpeed
+          }
         }
       }
       return {
@@ -477,8 +629,11 @@ export function reduceWalletModalKey(
         action: {
           type: "execute_send",
           destination,
-          amountSats,
-          memo: state.sendMemoDraft.trim() || undefined
+          amountSats: amountSats ?? state.pendingQuote.amountSats,
+          memo: state.sendMemoDraft.trim() || undefined,
+          confirmationSpeed: state.confirmationSpeed,
+          maxApprovedTotalSats: state.pendingQuote.totalSats,
+          maxApprovedFeeSats: state.pendingQuote.feeSats
         }
       }
     }
@@ -569,6 +724,7 @@ function getFooterHints(state: WalletModalState): ReadonlyArray<ModalActionHint>
       { key: "t", label: "destination" },
       { key: "a", label: "amount" },
       { key: "m", label: "memo" },
+      { key: "s", label: `speed (${state.confirmationSpeed})` },
       { key: "Enter", label: state.pendingQuote ? "confirm & send" : "quote fee" }
     )
   } else if (state.activeTab === "history") {
@@ -607,9 +763,10 @@ export function renderWalletModal(
   })
 
   // Header row
+  const custodyLabel = state.snapshot.storageBackend ?? "not initialized"
   const headerText = new TextRenderable(renderer, {
     id: "psionic-wallet-header",
-    content: t`${bold(fg(theme.text.primary)("Bitcoin Wallet (Spark)"))}  ${bold(fg(theme.text.accent)(formatWalletRailBadge(state.snapshot.balanceSats)))}  ${fg(theme.text.muted)(`${state.snapshot.network} · ${state.snapshot.storageBackend}`)}`,
+    content: t`${bold(fg(theme.text.primary)("Bitcoin Wallet (Spark)"))}  ${bold(fg(theme.text.accent)(formatWalletRailBadge(state.snapshot.balanceSats)))}  ${fg(theme.text.muted)(`${state.snapshot.network} · ${custodyLabel}`)}`,
     width: "100%"
   })
   root.add(headerText)
@@ -656,7 +813,7 @@ export function renderWalletModal(
       }
     } else {
       addLine("wallet-ov-bal", `Balance:           ${formatWalletRailBadge(state.snapshot.balanceSats)}`, theme.text.primary)
-      addLine("wallet-ov-net", `Network / Custody: ${state.snapshot.network} · ${state.snapshot.storageBackend}`, theme.text.muted)
+      addLine("wallet-ov-net", `Network / Custody: ${state.snapshot.network} · ${custodyLabel}`, theme.text.muted)
       if (state.snapshot.sparkAddress) {
         addLine("wallet-ov-spark", `Spark Address:     ${state.snapshot.sparkAddress}`, theme.text.secondary)
       }
@@ -726,13 +883,26 @@ export function renderWalletModal(
       `Memo        [m]: ${state.sendMemoDraft || "(optional)"}${memoCursor}`,
       state.activeInput === "send_memo" ? theme.text.accent : theme.text.secondary
     )
+    addLine(
+      "wallet-send-speed",
+      `Speed       [s]: ${state.confirmationSpeed} (on-chain: medium → fast → slow)`,
+      theme.text.secondary
+    )
     if (state.pendingQuote) {
       addLine("wallet-send-q-sp", "")
       addLine(
         "wallet-send-q",
-        `Quote Ready (${state.pendingQuote.destinationKind}): Send ${formatWalletRailBadge(state.pendingQuote.amountSats)} + fee ${formatWalletRailBadge(state.pendingQuote.feeSats)}`,
+        `Quote Ready (${state.pendingQuote.destinationKind}): Send ${formatWalletRailBadge(state.pendingQuote.amountSats)} + fee ${formatWalletRailBadge(state.pendingQuote.feeSats)} = total ${formatWalletRailBadge(state.pendingQuote.totalSats)}`,
         theme.feedback.warning
       )
+      if (state.pendingQuote.onchainFeeQuote) {
+        const fq = state.pendingQuote.onchainFeeQuote
+        addLine(
+          "wallet-send-q-tiers",
+          `On-chain fee tiers (${state.confirmationSpeed}): fast ${formatSatsNumber(fq.fastSats)} · medium ${formatSatsNumber(fq.mediumSats)} · slow ${formatSatsNumber(fq.slowSats)} sats`,
+          theme.text.secondary
+        )
+      }
       addLine("wallet-send-q2", "Press [Enter] to confirm & broadcast, or [Esc] to cancel.", theme.text.accent)
     } else if (state.lastSend) {
       addLine("wallet-send-ok-sp", "")

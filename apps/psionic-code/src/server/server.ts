@@ -31,6 +31,7 @@ import {
   type StartedServerProcess
 } from "@openagentsinc/agent/server/index.ts"
 import { PSIONIC_DIRECTORY_HEADER, type SessionLogEntry, type SessionSummaryInfo } from "@openagentsinc/agent/protocol/index.ts"
+import { walletCapabilities } from "#capabilities/wallet"
 import type { AgentPermissionMode, ToolApprovalRequest } from "../chat/permissions.ts"
 import type { ChatEndpoint, ChatTurnEvent } from "../chat/provider.ts"
 import type { ChatSessionOptions } from "../chat/session.ts"
@@ -355,7 +356,17 @@ export class PsionicDaemonServer {
           serviceFile: self.serviceFile,
           defaultDirectory: defaultCwd,
           driver,
-          fallbackWebHandler: (req) => self.handleSkillsWebRequest(req, defaultCwd)
+          fallbackWebHandler: async (req) => {
+            if (
+              typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" &&
+              __PSIONIC_FEATURE_WALLET__ &&
+              walletCapabilities.walletEnabled
+            ) {
+              const walletRes = await walletCapabilities.handleDaemonRequest(req)
+              if (walletRes !== null) return walletRes
+            }
+            return self.handleSkillsWebRequest(req, defaultCwd)
+          }
         }).pipe(
           Scope.provide(scope),
           Effect.onError(() =>

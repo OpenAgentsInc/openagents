@@ -8,6 +8,91 @@ export interface NodeSqliteCompatOptions {
 
 let installed = false
 let forceInMemoryGlobal = false
+let wasmTimerHygieneInstalled = false
+let activeBreezConnections = 0
+const trackedBreezTimers = new Set<ReturnType<typeof setTimeout>>()
+
+/**
+ * Tracks fire-and-forget `globalThis.setTimeout` handles created inside
+ * `@breeztech/breez-sdk-spark`'s `tokio_with_wasm` glue (`__wbg_setTimeout_*`,
+ * which discards the returned timer handle and never calls `clearTimeout` on
+ * `sdk.disconnect()`). While at least one SDK connection is active, timers
+ * remain ref'd normally; once all SDK connections disconnect (or if a timer is
+ * scheduled after disconnect), the leaked handles are `.unref()`'d so Node
+ * exits naturally without hanging for 60–150s or needing `process.exit(0)`.
+ */
+export const installBreezWasmTimerHygiene = (): void => {
+  if (wasmTimerHygieneInstalled) return
+  wasmTimerHygieneInstalled = true
+
+  const origSetTimeout = globalThis.setTimeout
+  const origClearTimeout = globalThis.clearTimeout
+
+  const wrappedSetTimeout = function patchedBreezSetTimeout(
+    callback: (...args: ReadonlyArray<unknown>) => void,
+    delay?: number,
+    ...args: ReadonlyArray<unknown>
+  ): ReturnType<typeof setTimeout> {
+    let handle!: ReturnType<typeof setTimeout>
+    const wrappedCallback = (...cbArgs: ReadonlyArray<unknown>): void => {
+      trackedBreezTimers.delete(handle)
+      callback(...cbArgs)
+    }
+    const typedOrigSetTimeout = origSetTimeout as (
+      fn: (...cbArgs: ReadonlyArray<unknown>) => void,
+      ms?: number,
+      ...rest: ReadonlyArray<unknown>
+    ) => ReturnType<typeof setTimeout>
+    handle = typedOrigSetTimeout(wrappedCallback, delay, ...args)
+    const stack = new Error().stack
+    if (stack && stack.includes("breez_sdk_spark_wasm")) {
+      if (activeBreezConnections <= 0) {
+        if (typeof (handle as { unref?: () => void }).unref === "function") {
+          ;(handle as { unref: () => void }).unref()
+        }
+      } else {
+        trackedBreezTimers.add(handle)
+      }
+    }
+    return handle
+  }
+
+  // Preserve symbols such as `util.promisify.custom` on `globalThis.setTimeout`.
+  for (const sym of Object.getOwnPropertySymbols(origSetTimeout)) {
+    const desc = Object.getOwnPropertyDescriptor(origSetTimeout, sym)
+    if (desc) {
+      Object.defineProperty(wrappedSetTimeout, sym, desc)
+    }
+  }
+
+  const wrappedClearTimeout = function patchedBreezClearTimeout(
+    id: ReturnType<typeof setTimeout> | string | number | undefined
+  ): void {
+    if (id !== undefined) {
+      trackedBreezTimers.delete(id as ReturnType<typeof setTimeout>)
+    }
+    origClearTimeout.call(globalThis, id as ReturnType<typeof setTimeout>)
+  }
+
+  globalThis.setTimeout = wrappedSetTimeout as unknown as typeof setTimeout
+  globalThis.clearTimeout = wrappedClearTimeout as unknown as typeof clearTimeout
+}
+
+export const registerBreezSdkConnection = (): void => {
+  activeBreezConnections += 1
+}
+
+export const unregisterBreezSdkConnection = (): void => {
+  activeBreezConnections = Math.max(0, activeBreezConnections - 1)
+  if (activeBreezConnections === 0) {
+    for (const handle of trackedBreezTimers) {
+      if (typeof (handle as { unref?: () => void }).unref === "function") {
+        ;(handle as { unref: () => void }).unref()
+      }
+    }
+    trackedBreezTimers.clear()
+  }
+}
 
 const isPlainParamObject = (v: unknown): v is Record<string, unknown> => {
   if (typeof v !== "object" || v === null) return false
@@ -51,9 +136,22 @@ export class BetterSqlite3OnNodeSqlite {
     return this
   }
 
-  pragma(expr: string): unknown {
-    this.db.exec(`PRAGMA ${expr}`)
-    return undefined
+  pragma(expr: string, opts?: { readonly simple?: boolean | undefined }): unknown {
+    const sql = `PRAGMA ${expr}`
+    try {
+      const stmt = this.db.prepare(sql)
+      const rows = stmt.all() as Array<Record<string, unknown>>
+      if (opts?.simple === true) {
+        const first = rows[0]
+        if (!first) return undefined
+        const values = Object.values(first)
+        return values.length > 0 ? values[0] : undefined
+      }
+      return rows.map((row) => ({ ...row }))
+    } catch {
+      this.db.exec(sql)
+      return opts?.simple === true ? undefined : []
+    }
   }
 
   prepare(sql: string): PreparedStatementLike {
@@ -164,6 +262,7 @@ export const installBetterSqliteNodeCompat = (opts?: NodeSqliteCompatOptions): v
   if (opts?.forceInMemory !== undefined) {
     forceInMemoryGlobal = opts.forceInMemory
   }
+  installBreezWasmTimerHygiene()
   if (installed) return
   installed = true
 

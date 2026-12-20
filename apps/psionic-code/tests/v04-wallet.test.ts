@@ -1,9 +1,16 @@
-import { describe, expect, it } from "vitest"
+import { spawnSync } from "node:child_process"
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as path from "node:path"
+import { fileURLToPath } from "node:url"
+import { afterEach, describe, expect, it } from "vitest"
 import { Effect } from "effect"
 import {
   DEFAULT_WALLET_SPEND_POLICY,
   evaluateSpendPolicy,
   formatWalletRailBadge,
+  writeCachedWalletStateSync,
+  type OnchainConfirmationSpeed,
   type WalletPaymentItem,
   type WalletReceiveResult,
   type WalletSendQuote,
@@ -16,18 +23,31 @@ import {
   createWalletWorkspaceTools,
   type WalletSendApprovalRequest
 } from "../src/tools/walletTools.ts"
-import type {
-  ClaimAllDepositsSummary,
-  PsionicWalletRuntime,
-  WalletRuntimeSnapshot
+import {
+  createDaemonProxiedWalletRuntime,
+  createPsionicWalletRuntime,
+  setPsionicWalletRuntimeForTesting,
+  type ClaimAllDepositsSummary,
+  type PsionicWalletRuntime,
+  type WalletRuntimeSendOptions,
+  type WalletRuntimeSnapshot
 } from "../src/wallet/walletRuntime.ts"
 import { BUILTIN_COMMANDS } from "../src/contracts/command.ts"
+import { PsionicDaemonClient } from "../src/server/client.ts"
+import { PsionicDaemonServer } from "../src/server/server.ts"
 import { handleClientSlashInput } from "../src/tui/clientSession.ts"
 import { formatFooterRight } from "../src/tui/layout.ts"
+import { createChatAppModalCoordinator } from "../src/tui/modalDispatcher.ts"
 import {
+  createInitialWalletModalSnapshot,
+  createWalletModalDescriptor,
   createWalletModalState,
-  reduceWalletModalKey
+  reduceWalletModalKey,
+  reduceWalletModalPaste
 } from "../src/tui/modals/walletModal.ts"
+
+const THIS_DIR = path.dirname(fileURLToPath(import.meta.url))
+const APP_DIR = path.resolve(THIS_DIR, "..")
 
 function createStubWalletRuntime(overrides?: {
   balanceSats?: number
@@ -35,7 +55,12 @@ function createStubWalletRuntime(overrides?: {
   policy?: Partial<WalletSpendPolicy>
 }): {
   runtime: PsionicWalletRuntime
-  sentCalls: Array<{ destination: string; amountSats?: number }>
+  sentCalls: Array<WalletRuntimeSendOptions>
+  preparedCalls: Array<{
+    destination: string
+    amountSats?: number | undefined
+    confirmationSpeed?: OnchainConfirmationSpeed | undefined
+  }>
 } {
   let balanceSats = overrides?.balanceSats ?? 25_000
   let initialized = overrides?.initialized ?? true
@@ -43,7 +68,12 @@ function createStubWalletRuntime(overrides?: {
     ...DEFAULT_WALLET_SPEND_POLICY,
     ...(overrides?.policy ?? {})
   }
-  const sentCalls: Array<{ destination: string; amountSats?: number }> = []
+  const sentCalls: Array<WalletRuntimeSendOptions> = []
+  const preparedCalls: Array<{
+    destination: string
+    amountSats?: number | undefined
+    confirmationSpeed?: OnchainConfirmationSpeed | undefined
+  }> = []
   const listeners = new Set<(snap: WalletRuntimeSnapshot) => void>()
 
   const getSnapshot = (): WalletRuntimeSnapshot => ({
@@ -63,6 +93,13 @@ function createStubWalletRuntime(overrides?: {
     storageDir: "/tmp/psionic-wallet-test"
   })
 
+  const emit = (): void => {
+    const snap = getSnapshot()
+    for (const listener of [...listeners]) {
+      listener(snap)
+    }
+  }
+
   const runtime: PsionicWalletRuntime = {
     getSnapshot,
     subscribe: (listener) => {
@@ -75,6 +112,7 @@ function createStubWalletRuntime(overrides?: {
     refresh: async () => getSnapshot(),
     createWallet: async () => {
       initialized = true
+      emit()
       return {
         snapshot: getSnapshot(),
         mnemonic: "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
@@ -83,6 +121,7 @@ function createStubWalletRuntime(overrides?: {
     },
     importWallet: async () => {
       initialized = true
+      emit()
       return getSnapshot()
     },
     revealMnemonic: async () =>
@@ -99,9 +138,25 @@ function createStubWalletRuntime(overrides?: {
       amountSats: request.amountSats
     }),
     prepareSend: async (options): Promise<WalletSendQuote> => {
+      preparedCalls.push({
+        destination: options.destination,
+        amountSats: options.amountSats,
+        confirmationSpeed: options.confirmationSpeed
+      })
       const amount = options.amountSats ?? 1_500
       const isOnchain = options.destination.startsWith("bc1")
       const destinationKind = isOnchain ? "bitcoin_onchain" : "bolt11"
+      const speed = options.confirmationSpeed ?? "medium"
+      const onchainFeeQuote = isOnchain
+        ? { fastSats: 900, mediumSats: 450, slowSats: 200 }
+        : undefined
+      const feeSats = onchainFeeQuote
+        ? speed === "fast"
+          ? onchainFeeQuote.fastSats
+          : speed === "slow"
+            ? onchainFeeQuote.slowSats
+            : onchainFeeQuote.mediumSats
+        : 5
       const policyEvaluation = await Effect.runPromise(
         evaluateSpendPolicy({
           policyFile: { schemaVersion: 1, policy, ledger: [] },
@@ -114,9 +169,10 @@ function createStubWalletRuntime(overrides?: {
         destination: options.destination,
         destinationKind,
         amountSats: amount,
-        feeSats: 5,
-        totalSats: amount + 5,
+        feeSats,
+        totalSats: amount + feeSats,
         isOnchain,
+        ...(isOnchain ? { confirmationSpeed: speed, onchainFeeQuote } : {}),
         policyEvaluation
       }
     },
@@ -125,13 +181,35 @@ function createStubWalletRuntime(overrides?: {
       if (amount > policy.maxSingleSendSats) {
         throw new Error(`Exceeds per-transaction limit (${policy.maxSingleSendSats} sats)`)
       }
-      sentCalls.push({ destination: options.destination, amountSats: amount })
-      balanceSats = Math.max(0, balanceSats - amount - 5)
+      const feeSats = options.destination.startsWith("bc1")
+        ? options.confirmationSpeed === "fast"
+          ? 900
+          : options.confirmationSpeed === "slow"
+            ? 200
+            : 450
+        : 5
+      if (
+        options.maxApprovedFeeSats !== undefined &&
+        feeSats > options.maxApprovedFeeSats
+      ) {
+        throw new Error(`Fee ${feeSats} exceeds maxApprovedFeeSats ${options.maxApprovedFeeSats}`)
+      }
+      if (
+        options.maxApprovedTotalSats !== undefined &&
+        amount + feeSats > options.maxApprovedTotalSats
+      ) {
+        throw new Error(
+          `Total ${amount + feeSats} exceeds maxApprovedTotalSats ${options.maxApprovedTotalSats}`
+        )
+      }
+      sentCalls.push({ ...options, amountSats: amount })
+      balanceSats = Math.max(0, balanceSats - amount - feeSats)
+      emit()
       return {
         paymentId: "pay_test_001",
         destinationKind: options.destination.startsWith("bc1") ? "bitcoin_onchain" : "bolt11",
         amountSats: amount,
-        feeSats: 5,
+        feeSats,
         status: "completed",
         idempotencyKey: options.idempotencyKey ?? "idem_test_001",
         balanceAfterSats: balanceSats
@@ -165,13 +243,18 @@ function createStubWalletRuntime(overrides?: {
     getPolicy: () => policy,
     updatePolicy: (patch) => {
       policy = { ...policy, ...patch }
+      emit()
       return policy
     },
     disconnect: async () => {}
   }
 
-  return { runtime, sentCalls }
+  return { runtime, sentCalls, preparedCalls }
 }
+
+afterEach(() => {
+  setPsionicWalletRuntimeForTesting(undefined)
+})
 
 describe("Psionic Code Bitcoin/Spark wallet integration", () => {
   it("registers /wallet slash command and routes /wallet input to the wallet modal", () => {
@@ -206,7 +289,7 @@ describe("Psionic Code Bitcoin/Spark wallet integration", () => {
     expect(formatWalletRailBadge({ initialized: true, balanceSats: 2_500_000 })).toBe("₿ 2,500,000 sats")
   })
 
-  it("executes all 5 agentic wallet tools with spend-policy enforcement and approval gating", async () => {
+  it("executes all 5 agentic wallet tools with spend-policy enforcement, approval gating, and quote ceiling pinning", async () => {
     const { runtime, sentCalls } = createStubWalletRuntime({
       balanceSats: 25_000,
       policy: {
@@ -262,9 +345,10 @@ describe("Psionic Code Bitcoin/Spark wallet integration", () => {
       )
     )
     expect(quoteOut.ok).toBe(true)
+    expect(quoteOut.preview).toContain("505 total")
     expect(sentCalls).toHaveLength(0)
 
-    // 4. wallet_send below autoApproveMaxSats sends without prompting
+    // 4. wallet_send below autoApproveMaxSats sends without prompting and pins quote ceilings
     const autoOut = await Effect.runPromise(
       byName.get("wallet_send")!.executeRaw(
         JSON.stringify({ destination: "lnbc10u1p0testinvoice", amount_sats: 500 }),
@@ -273,9 +357,11 @@ describe("Psionic Code Bitcoin/Spark wallet integration", () => {
     )
     expect(autoOut.ok).toBe(true)
     expect(sentCalls).toHaveLength(1)
+    expect(sentCalls[0]?.maxApprovedTotalSats).toBe(505)
+    expect(sentCalls[0]?.maxApprovedFeeSats).toBe(5)
     expect(approvalRequests).toHaveLength(0)
 
-    // 5. wallet_send above autoApproveMaxSats invokes approval callback (denied -> blocked)
+    // 5. wallet_send above autoApproveMaxSats invokes approval callback with totalSats (denied -> blocked)
     approveNext = false
     const deniedOut = await Effect.runPromise(
       byName.get("wallet_send")!.executeRaw(
@@ -285,9 +371,11 @@ describe("Psionic Code Bitcoin/Spark wallet integration", () => {
     )
     expect(deniedOut.ok).toBe(false)
     expect(approvalRequests).toHaveLength(1)
+    expect(approvalRequests[0]?.totalSats).toBe(5_005)
+    expect(approvalRequests[0]?.reason).toContain("5005")
     expect(sentCalls).toHaveLength(1)
 
-    // 6. wallet_send above autoApproveMaxSats approved -> broadcasts
+    // 6. wallet_send above autoApproveMaxSats approved -> broadcasts with pinned quote ceilings
     approveNext = true
     const approvedOut = await Effect.runPromise(
       byName.get("wallet_send")!.executeRaw(
@@ -298,6 +386,8 @@ describe("Psionic Code Bitcoin/Spark wallet integration", () => {
     expect(approvedOut.ok).toBe(true)
     expect(approvalRequests).toHaveLength(2)
     expect(sentCalls).toHaveLength(2)
+    expect(sentCalls[1]?.maxApprovedTotalSats).toBe(5_005)
+    expect(sentCalls[1]?.maxApprovedFeeSats).toBe(5)
 
     // 7. wallet_history
     const histOut = await Effect.runPromise(byName.get("wallet_history")!.executeRaw("{}", toolCtx))
@@ -312,10 +402,18 @@ describe("Psionic Code Bitcoin/Spark wallet integration", () => {
     expect(claimOut.content).toContain("claim_001")
   })
 
-  it("cycles /wallet modal tabs and handles escape cleanly", () => {
+  it("uses DEFAULT_WALLET_SPEND_POLICY for initial modal snapshot and cycles tabs cleanly", () => {
+    const initialSnap = createInitialWalletModalSnapshot()
+    expect(initialSnap.policy).toEqual(DEFAULT_WALLET_SPEND_POLICY)
+    expect(initialSnap.policy.maxSingleSendSats).toBe(100_000)
+    expect(initialSnap.policy.dailySpendLimitSats).toBe(250_000)
+    expect(initialSnap.remainingDailySats).toBe(250_000)
+    expect(initialSnap.storageBackend).toBeNull()
+
     const { runtime } = createStubWalletRuntime({ balanceSats: 42_000 })
     const initial = createWalletModalState(runtime.getSnapshot(), "overview")
     expect(initial.activeTab).toBe("overview")
+    expect(initial.confirmationSpeed).toBe("medium")
 
     const afterTab = reduceWalletModalKey(initial, {
       name: "tab",
@@ -334,5 +432,370 @@ describe("Psionic Code Bitcoin/Spark wallet integration", () => {
       shift: false
     })
     expect(afterEsc.result).toEqual({ handled: true, close: true })
+  })
+
+  it("supports pasting 300-char wrapped BOLT11 invoices, 12-word mnemonics, amounts, and memos via modal coordinator", () => {
+    const { runtime } = createStubWalletRuntime({ initialized: false, balanceSats: 0 })
+    const longBolt11 = `lnbc1500n1p${"q".repeat(295)}`
+    const wrappedBolt11 = `${longBolt11.slice(0, 100)}\n  ${longBolt11.slice(100, 200)}\r\n${longBolt11.slice(200)}`
+    const mnemonic12 =
+      "abandon abandon abandon abandon\nabandon abandon abandon abandon\tabandon abandon abandon about"
+
+    // Test paste into import_mnemonic
+    let state = createWalletModalState(runtime.getSnapshot(), "overview")
+    state = reduceWalletModalKey(state, {
+      name: "i",
+      sequence: "i",
+      ctrl: false,
+      meta: false,
+      shift: false
+    }).state
+    expect(state.activeInput).toBe("import_mnemonic")
+    const pastedMnemonic = reduceWalletModalPaste(state, mnemonic12)
+    expect(pastedMnemonic.result.handled).toBe(true)
+    expect(pastedMnemonic.state.importMnemonicDraft).toBe(
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+    )
+
+    // Test paste into receive_amount (digits only) & receive_memo
+    let recState = createWalletModalState(runtime.getSnapshot(), "receive")
+    recState = { ...recState, activeInput: "receive_amount" }
+    recState = reduceWalletModalPaste(recState, "12,500 sats\n").state
+    expect(recState.receiveAmountDraft).toBe("12500")
+    recState = { ...recState, activeInput: "receive_memo" }
+    recState = reduceWalletModalPaste(recState, "coffee\norder").state
+    expect(recState.receiveMemoDraft).toBe("coffee order")
+
+    // Test paste via ChatAppModalCoordinator.dispatchPaste into send_destination (300-char BOLT11)
+    const coord = createChatAppModalCoordinator()
+    const { descriptor } = createWalletModalDescriptor({
+      initialState: {
+        ...createWalletModalState(runtime.getSnapshot(), "send"),
+        activeInput: "send_destination"
+      },
+      onChange: () => {},
+      onAction: () => {}
+    })
+    coord.pushDescriptor(descriptor)
+    const pasteOutcome = coord.dispatchPaste(wrappedBolt11)
+    expect(pasteOutcome.handled).toBe(true)
+    expect(descriptor.getState().sendDestinationDraft).toBe(longBolt11)
+    expect(descriptor.getState().sendDestinationDraft.length).toBe(longBolt11.length)
+  })
+
+  it("cycles [s] confirmationSpeed on Send tab, resets pendingQuote on change, and pins quote ceilings on execute_send", async () => {
+    const { runtime } = createStubWalletRuntime({ balanceSats: 100_000 })
+    let state = createWalletModalState(runtime.getSnapshot(), "send")
+    state = {
+      ...state,
+      sendDestinationDraft: "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh",
+      sendAmountDraft: "10000"
+    }
+
+    // Default speed is medium -> [s] -> fast -> [s] -> slow -> [s] -> medium
+    expect(state.confirmationSpeed).toBe("medium")
+    const rFast = reduceWalletModalKey(state, {
+      name: "s",
+      sequence: "s",
+      ctrl: false,
+      meta: false,
+      shift: false
+    })
+    expect(rFast.state.confirmationSpeed).toBe("fast")
+
+    // Quote with fast speed
+    const prep = reduceWalletModalKey(rFast.state, {
+      name: "return",
+      sequence: "\r",
+      ctrl: false,
+      meta: false,
+      shift: false
+    })
+    expect(prep.action).toEqual({
+      type: "prepare_send",
+      destination: "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh",
+      amountSats: 10_000,
+      confirmationSpeed: "fast"
+    })
+
+    const quote = await runtime.prepareSend({
+      destination: "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh",
+      amountSats: 10_000,
+      confirmationSpeed: "fast",
+      source: "user_tui"
+    })
+    const quotedState = { ...prep.state, pendingQuote: quote, busyMessage: undefined }
+
+    // Confirming execute_send pins confirmationSpeed + maxApprovedTotalSats + maxApprovedFeeSats
+    const exec = reduceWalletModalKey(quotedState, {
+      name: "return",
+      sequence: "\r",
+      ctrl: false,
+      meta: false,
+      shift: false
+    })
+    expect(exec.action).toEqual({
+      type: "execute_send",
+      destination: "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh",
+      amountSats: 10_000,
+      memo: undefined,
+      confirmationSpeed: "fast",
+      maxApprovedTotalSats: 10_900,
+      maxApprovedFeeSats: 900
+    })
+
+    // Pressing [s] while pendingQuote is present cycles to slow AND resets pendingQuote
+    const rSlow = reduceWalletModalKey(quotedState, {
+      name: "s",
+      sequence: "s",
+      ctrl: false,
+      meta: false,
+      shift: false
+    })
+    expect(rSlow.state.confirmationSpeed).toBe("slow")
+    expect(rSlow.state.pendingQuote).toBeUndefined()
+
+    const rMed = reduceWalletModalKey(rSlow.state, {
+      name: "s",
+      sequence: "s",
+      ctrl: false,
+      meta: false,
+      shift: false
+    })
+    expect(rMed.state.confirmationSpeed).toBe("medium")
+  })
+
+  it("renders uninitialized wallet modal without 'null' and renders 3-tier on-chain fee quote in OpenTUI", () => {
+    const script = `
+      import { BoxRenderable } from "@opentui/core"
+      import { createTestRenderer } from "@opentui/core/testing"
+      import {
+        createInitialWalletModalSnapshot,
+        createWalletModalState,
+        renderWalletModal
+      } from "./src/tui/modals/walletModal.ts"
+      import { PSIONIC_DARK_THEME } from "./src/tui/theme.ts"
+
+      const setup = await createTestRenderer({ width: 110, height: 26 })
+      try {
+        const container = new BoxRenderable(setup.renderer, { width: "100%", flexDirection: "column" })
+        setup.renderer.root.add(container)
+
+        // 1. Uninitialized overview: must show "not initialized" and NEVER "null"
+        const uninitSnap = createInitialWalletModalSnapshot()
+        const uninitState = createWalletModalState(uninitSnap, "overview")
+        renderWalletModal(setup.renderer, container, PSIONIC_DARK_THEME, uninitState)
+        await setup.renderOnce()
+        const uninitFrame = setup.captureCharFrame()
+        if (uninitFrame.includes("null")) {
+          throw new Error("Uninitialized wallet modal leaked 'null':\\n" + uninitFrame)
+        }
+        if (!uninitFrame.includes("not initialized")) {
+          throw new Error("Uninitialized wallet modal missing 'not initialized':\\n" + uninitFrame)
+        }
+
+        // 2. Send tab with 3-tier onchainFeeQuote
+        for (const child of [...container.getChildren()]) {
+          container.remove(child)
+          child.destroyRecursively()
+        }
+        const sendState = {
+          ...createWalletModalState({ ...uninitSnap, initialized: true, storageBackend: "file", balanceSats: 50_000 }, "send"),
+          sendDestinationDraft: "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh",
+          sendAmountDraft: "10000",
+          confirmationSpeed: "fast",
+          pendingQuote: {
+            destination: "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh",
+            destinationKind: "bitcoin_onchain",
+            amountSats: 10_000,
+            feeSats: 900,
+            totalSats: 10_900,
+            isOnchain: true,
+            confirmationSpeed: "fast",
+            onchainFeeQuote: { fastSats: 900, mediumSats: 450, slowSats: 200 },
+            policyEvaluation: {
+              allowed: true,
+              requiresInteractiveApproval: false,
+              policy: uninitSnap.policy,
+              spentLast24hSats: 0,
+              remainingDailySats: 250_000
+            }
+          }
+        }
+        renderWalletModal(setup.renderer, container, PSIONIC_DARK_THEME, sendState)
+        await setup.renderOnce()
+        const sendFrame = setup.captureCharFrame()
+        for (const needle of ["Speed", "fast 900", "medium 450", "slow 200", "10,900"]) {
+          if (!sendFrame.includes(needle)) {
+            throw new Error("Send tab frame missing '" + needle + "':\\n" + sendFrame)
+          }
+        }
+      } finally {
+        setup.renderer.destroy()
+      }
+    `
+    const res = spawnSync("bun", ["-e", script], {
+      cwd: APP_DIR,
+      encoding: "utf8",
+      timeout: 20_000
+    })
+    expect(res.status, `stderr:\n${res.stderr}\nstdout:\n${res.stdout}`).toBe(0)
+  })
+
+  it("watches state.json on disk inside createPsionicWalletRuntime so external balance updates sync without SQLite", async () => {
+    const tmpWalletDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-wallet-watch-"))
+    try {
+      const statePath = path.join(tmpWalletDir, "state.json")
+      writeCachedWalletStateSync(statePath, {
+        schemaVersion: 1,
+        initialized: true,
+        network: "mainnet",
+        balanceSats: 12_000,
+        sparkAddress: "spark1watchtest",
+        npub: "npub1watchtest",
+        pubkeyHex: "11".repeat(32),
+        storageBackend: "file",
+        lastSyncedAtMs: 1_700_000_000_000
+      })
+
+      const rt = createPsionicWalletRuntime({
+        config: { walletDir: tmpWalletDir, network: "mainnet", allowKeychain: false },
+        stateWatchPollMs: 40
+      })
+      expect(rt.getSnapshot().balanceSats).toBe(12_000)
+
+      const seenBalances: number[] = []
+      const unsub = rt.subscribe((snap) => {
+        seenBalances.push(snap.balanceSats)
+      })
+
+      writeCachedWalletStateSync(statePath, {
+        schemaVersion: 1,
+        initialized: true,
+        network: "mainnet",
+        balanceSats: 9_500,
+        sparkAddress: "spark1watchtest",
+        npub: "npub1watchtest",
+        pubkeyHex: "11".repeat(32),
+        storageBackend: "file",
+        lastSyncedAtMs: 1_700_000_005_000
+      })
+
+      const deadline = Date.now() + 2_000
+      while (!seenBalances.includes(9_500) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 25))
+      }
+      expect(seenBalances).toContain(9_500)
+      expect(rt.getSnapshot().balanceSats).toBe(9_500)
+
+      unsub()
+      await rt.disconnect()
+    } finally {
+      fs.rmSync(tmpWalletDir, { recursive: true, force: true })
+    }
+  })
+
+  it("roundtrips wallet endpoints over PsionicDaemonServer and live-syncs TUI proxy badge on daemon agent sends", async () => {
+    const tmpDaemonDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-wallet-daemon-"))
+    const { runtime: daemonRuntime, sentCalls, preparedCalls } = createStubWalletRuntime({
+      balanceSats: 30_000,
+      policy: {
+        autoApproveMaxSats: 5_000,
+        maxSingleSendSats: 100_000,
+        dailySpendLimitSats: 250_000
+      }
+    })
+    setPsionicWalletRuntimeForTesting(daemonRuntime)
+
+    const server = new PsionicDaemonServer({
+      daemonDir: tmpDaemonDir,
+      port: 0,
+      watchSkillsFs: false
+    })
+    const started = await server.start()
+    try {
+      // Unauthenticated request must be rejected with 401
+      const unauth = await fetch(`${started.url}/api/wallet/status`)
+      expect(unauth.status).toBe(401)
+
+      const client = new PsionicDaemonClient({ url: started.url, token: started.token })
+      const initialStatus = await client.getWalletStatus()
+      expect(initialStatus.balanceSats).toBe(30_000)
+
+      const proxied = createDaemonProxiedWalletRuntime(client, {
+        initialSnapshot: initialStatus,
+        pollFallbackMs: 0
+      })
+      const observedBalances: number[] = []
+      const unsub = proxied.subscribe((snap) => {
+        observedBalances.push(snap.balanceSats)
+      })
+
+      // Give SSE subscription a moment to connect
+      await new Promise((r) => setTimeout(r, 100))
+
+      // 1. Proxy prepareSend + send with confirmationSpeed + quote ceilings
+      const quote = await proxied.prepareSend({
+        destination: "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh",
+        amountSats: 4_000,
+        confirmationSpeed: "fast"
+      })
+      expect(quote.feeSats).toBe(900)
+      expect(quote.totalSats).toBe(4_900)
+      expect(preparedCalls[0]?.confirmationSpeed).toBe("fast")
+
+      const receipt = await proxied.send({
+        destination: "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh",
+        amountSats: 4_000,
+        confirmationSpeed: "fast",
+        maxApprovedTotalSats: quote.totalSats,
+        maxApprovedFeeSats: quote.feeSats
+      })
+      expect(receipt.balanceAfterSats).toBe(25_100)
+      expect(sentCalls[0]?.maxApprovedTotalSats).toBe(4_900)
+      expect(sentCalls[0]?.maxApprovedFeeSats).toBe(900)
+
+      // 2. Agent wallet_send executing directly inside daemon pushes live SSE update to TUI proxy!
+      const tools = createWalletWorkspaceTools({ getRuntime: () => daemonRuntime })
+      const sendTool = tools.find((t) => t.name === "wallet_send")!
+      const agentOut = await Effect.runPromise(
+        sendTool.executeRaw(
+          JSON.stringify({ destination: "lnbc10u1p0testinvoice", amount_sats: 1_000 }),
+          { cwd: "/tmp", sessionId: "daemon-agent-test" } as Parameters<typeof sendTool.executeRaw>[1]
+        )
+      )
+      expect(agentOut.ok).toBe(true)
+
+      const deadline = Date.now() + 2_000
+      while (!observedBalances.includes(24_095) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 25))
+      }
+      expect(observedBalances).toContain(24_095)
+      expect(proxied.getSnapshot().balanceSats).toBe(24_095)
+      expect(proxied.getBadgeText()).toBe("₿ 24,095 sats")
+
+      // 3. Receive, listPayments, claimDeposits, and updatePolicy roundtrip through daemon
+      const recv = await proxied.receive({ method: "lightning", amountSats: 500 })
+      expect(recv.paymentRequest).toBe("lnbc10u1p0testinvoice")
+
+      const payments = await proxied.listPayments(10)
+      expect(payments).toHaveLength(1)
+
+      const claimed = await proxied.claimDeposits()
+      expect(claimed.claimedSats).toBe(5_000)
+
+      proxied.updatePolicy({ autoApproveMaxSats: 2_500 })
+      const polDeadline = Date.now() + 2_000
+      while (daemonRuntime.getPolicy().autoApproveMaxSats !== 2_500 && Date.now() < polDeadline) {
+        await new Promise((r) => setTimeout(r, 25))
+      }
+      expect(daemonRuntime.getPolicy().autoApproveMaxSats).toBe(2_500)
+
+      unsub()
+      await proxied.disconnect()
+    } finally {
+      await server.stop()
+      fs.rmSync(tmpDaemonDir, { recursive: true, force: true })
+    }
   })
 })

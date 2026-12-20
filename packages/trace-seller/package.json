@@ -18,9 +18,10 @@
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
-    "@breeztech/breez-sdk-spark": "0.29.0",
+    "@breeztech/breez-sdk-spark": "0.32.0",
     "@effect/platform-node": "catalog:effect",
     "@openagentsinc/shared": "workspace:*",
+    "@openagentsinc/wallet": "workspace:*",
     "effect": "catalog:effect"
   },
   "devDependencies": {

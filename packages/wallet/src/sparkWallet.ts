@@ -1,7 +1,14 @@
 import * as crypto from "node:crypto"
 import * as fs from "node:fs"
-import { Context, Effect, Layer } from "effect"
+import type * as BreezSdkTypes from "@breeztech/breez-sdk-spark"
+import { Context, Effect, Layer, Semaphore } from "effect"
 import {
+  normalizeMnemonicPhrase,
+  scrubBip39MnemonicsInText,
+  validateBip39Mnemonic
+} from "./bip39Nip06.ts"
+import {
+  hasInitializedWalletSeedSync,
   importWalletSeed,
   loadOrCreateWalletSeed,
   readExistingWalletSeed,
@@ -14,6 +21,7 @@ import {
 import {
   WalletCustodyError,
   WalletOutcomeUnknownError,
+  WalletPolicyError,
   WalletSdkError,
   WalletValidationError,
   type WalletError
@@ -23,7 +31,11 @@ import {
   truncateMiddle,
   type WalletDestinationKind
 } from "./format.ts"
-import { installBetterSqliteNodeCompat } from "./nodeSqliteCompat.ts"
+import {
+  installBetterSqliteNodeCompat,
+  registerBreezSdkConnection,
+  unregisterBreezSdkConnection
+} from "./nodeSqliteCompat.ts"
 import {
   computeSpentLast24hSats,
   evaluateSpendPolicy,
@@ -38,7 +50,7 @@ import {
 } from "./policy.ts"
 
 export type WalletReceiveMethod = "lightning" | "spark" | "onchain"
-export type OnchainConfirmationSpeed = "fast" | "medium" | "slow"
+export type OnchainConfirmationSpeed = BreezSdkTypes.OnchainConfirmationSpeed
 export type WalletActionSource = "user_tui" | "agent_tool" | "cli"
 
 export interface WalletStatus {
@@ -99,6 +111,16 @@ export interface WalletSendQuote {
 
 export interface WalletSendRequest extends WalletSendPrepareRequest {
   readonly idempotencyKey?: string | undefined
+  /**
+   * Optional quote pin: reject with `WalletPolicyError({ code: "quote_exceeded" })`
+   * before broadcast if the live prepared `amountSats + feeSats` exceeds this bound.
+   */
+  readonly maxApprovedTotalSats?: number | undefined
+  /**
+   * Optional quote pin: reject with `WalletPolicyError({ code: "quote_exceeded" })`
+   * before broadcast if the live prepared `feeSats` exceeds this bound.
+   */
+  readonly maxApprovedFeeSats?: number | undefined
 }
 
 export interface WalletSendResult {
@@ -131,120 +153,84 @@ export interface WalletUnclaimedDeposit {
   readonly claimError?: string | undefined
 }
 
+export interface WalletClaimDepositResult {
+  readonly paymentId: string
+  readonly amountSats: number
+  readonly feeSats: number
+  readonly outcome?: "settled" | "submitted" | undefined
+}
+
 export interface WalletConfig extends WalletCustodyOptions {
   readonly apiKey?: string | undefined
 }
 
 // ---------------------------------------------------------------------------
-// Breez SDK dynamic shape (loaded lazily so Frame #1 startup stays <1ms)
+// Breez Spark SDK 0.32.0 typed surface (lazy-loaded so Frame #1 stays <1ms)
 // ---------------------------------------------------------------------------
 
-interface BreezSdkLike {
-  getInfo(req: { ensureSynced?: boolean }): Promise<{ balanceSats: number }>
-  syncWallet(req: Record<string, never>): Promise<unknown>
-  receivePayment(req: {
-    paymentMethod:
-      | { type: "bolt11Invoice"; description: string; amountSats?: number }
-      | { type: "sparkAddress" }
-      | { type: "sparkInvoice"; amount?: bigint; description?: string }
-      | { type: "bitcoinAddress" }
-  }): Promise<{ paymentRequest: string; fee: bigint | number }>
-  parse(input: string): Promise<{ type: string; [key: string]: unknown }>
-  prepareSendPayment(req: {
-    paymentRequest: string
-    amount?: bigint
-  }): Promise<{
-    paymentMethod: {
-      type: string
-      feeQuote?: {
-        speedFast: { userFeeSat: number; l1BroadcastFeeSat: number }
-        speedMedium: { userFeeSat: number; l1BroadcastFeeSat: number }
-        speedSlow: { userFeeSat: number; l1BroadcastFeeSat: number }
-      }
-      lightningFeeSats?: number
-      sparkTransferFeeSats?: number
-      fee?: number | bigint
-    }
-    amount: bigint
-  }>
-  sendPayment(req: {
-    prepareResponse: unknown
-    options?: Record<string, unknown>
-    idempotencyKey?: string
-  }): Promise<{
-    payment: {
-      id: string
-      status: string
-      amount: bigint
-      fees: bigint
-      details?: Record<string, unknown>
-    }
-  }>
-  prepareLnurlPay(req: {
-    amountSats: number
-    payRequest: unknown
-    comment?: string
-  }): Promise<{
-    amountSats: number
-    feeSats: number
-  }>
-  lnurlPay(req: {
-    prepareResponse: unknown
-    idempotencyKey?: string
-  }): Promise<{
-    payment: {
-      id: string
-      status: string
-      amount: bigint
-      fees: bigint
-      details?: Record<string, unknown>
-    }
-  }>
-  listPayments(req: {
-    offset?: number
-    limit?: number
-  }): Promise<{
-    payments: Array<{
-      id: string
-      paymentType: string
-      status: string
-      amount: bigint
-      fees: bigint
-      timestamp: number
-      method: string
-      details?: Record<string, unknown>
-    }>
-  }>
-  listUnclaimedDeposits(req: Record<string, never>): Promise<{
-    deposits: Array<{
-      txid: string
-      vout: number
-      amountSats: number
-      claimError?: { type: string; [key: string]: unknown }
-    }>
-  }>
-  claimDeposit(req: {
-    txid: string
-    vout: number
-    maxFee?: { type: "fixed"; amount: number } | { type: "networkRecommended"; leewaySatPerVbyte: number }
-  }): Promise<{
-    payment: {
-      id: string
-      amount: bigint
-      fees: bigint
-      status: string
-    }
-  }>
-  disconnect(): Promise<void>
+export type BreezSdkInstance = Pick<
+  BreezSdkTypes.BreezSdk,
+  | "getInfo"
+  | "syncWallet"
+  | "receivePayment"
+  | "parse"
+  | "prepareSendPayment"
+  | "sendPayment"
+  | "prepareLnurlPay"
+  | "lnurlPay"
+  | "listPayments"
+  | "listUnclaimedDeposits"
+  | "claimDeposit"
+  | "disconnect"
+>
+
+export interface BreezSdkModule {
+  readonly defaultConfig: (network: BreezSdkTypes.Network) => BreezSdkTypes.Config
+  readonly defaultServerConfig?: ((network: BreezSdkTypes.Network) => BreezSdkTypes.Config) | undefined
+  readonly connect: (request: BreezSdkTypes.ConnectRequest) => Promise<BreezSdkInstance>
 }
 
-interface BreezModuleLike {
-  defaultConfig(network: "mainnet" | "regtest"): Record<string, unknown>
-  connect(req: {
-    config: Record<string, unknown>
-    seed: { type: "mnemonic"; mnemonic: string }
-    storageDir: string
-  }): Promise<BreezSdkLike>
+export interface SparkConfigOptions {
+  readonly network: "mainnet" | "regtest" | "bitcoin"
+  readonly apiKey?: string | undefined
+  readonly preferSparkOverLightning?: boolean | undefined
+  readonly lnurlDomain?: string | undefined
+}
+
+/**
+ * Strips non-Bitcoin cross-chain/stablecoin fields unconditionally per `AGENTS.md`
+ * (Bitcoin-only wallet — no stablecoins, tokens, EVM, Solana, or cross-chain rails).
+ */
+export function buildBitcoinOnlySparkConfig<T extends object = BreezSdkTypes.Config>(
+  baseFactory: (network: "mainnet" | "regtest") => T,
+  options: SparkConfigOptions
+): T {
+  const sdkNet: "mainnet" | "regtest" =
+    options.network === "regtest" ? "regtest" : "mainnet"
+  const raw: Record<string, unknown> = { ...(baseFactory(sdkNet) as Record<string, unknown>) }
+  delete raw["crossChainConfig"]
+  delete raw["stableBalanceConfig"]
+  delete raw["realTimeSyncServerUrl"]
+
+  const tokenOpt = raw["tokenOptimizationConfig"]
+  if (typeof tokenOpt === "object" && tokenOpt !== null) {
+    raw["tokenOptimizationConfig"] = {
+      ...(tokenOpt as Record<string, unknown>),
+      autoEnabled: false
+    }
+  }
+
+  const apiKey = options.apiKey?.trim() || undefined
+  if (apiKey) {
+    raw["apiKey"] = apiKey
+  }
+  if (options.preferSparkOverLightning !== undefined) {
+    raw["preferSparkOverLightning"] = options.preferSparkOverLightning
+  }
+  if (options.lnurlDomain) {
+    raw["lnurlDomain"] = options.lnurlDomain
+  }
+  return raw as T
 }
 
 function toNumberSats(value: bigint | number | undefined | null): number {
@@ -258,17 +244,17 @@ function toNumberSats(value: bigint | number | undefined | null): number {
   return 0
 }
 
-function mapPaymentStatus(raw: string): "completed" | "pending" | "failed" {
-  const lower = raw.toLowerCase()
+function mapPaymentStatus(raw: BreezSdkTypes.PaymentStatus | string): "completed" | "pending" | "failed" {
+  const lower = String(raw).toLowerCase()
   if (lower === "completed" || lower === "succeeded") return "completed"
   if (lower === "failed") return "failed"
   return "pending"
 }
 
 function mapPaymentMethod(
-  raw: string
+  raw: BreezSdkTypes.PaymentMethod | string
 ): "lightning" | "spark" | "onchain" | "deposit" | "withdraw" | "unknown" {
-  const lower = raw.toLowerCase()
+  const lower = String(raw).toLowerCase()
   if (lower === "lightning") return "lightning"
   if (lower === "spark") return "spark"
   if (lower === "deposit") return "deposit"
@@ -277,42 +263,110 @@ function mapPaymentMethod(
   return "unknown"
 }
 
-function extractPaymentDescription(details: Record<string, unknown> | undefined): string | undefined {
+function extractPaymentDescription(details: BreezSdkTypes.PaymentDetails | undefined): string | undefined {
   if (!details) return undefined
-  if (typeof details.description === "string" && details.description.length > 0) {
-    return details.description
+  switch (details.type) {
+    case "lightning":
+      if (details.description && details.description.length > 0) return details.description
+      if (details.lnurlPayInfo?.comment && details.lnurlPayInfo.comment.length > 0) {
+        return details.lnurlPayInfo.comment
+      }
+      if (
+        details.lnurlReceiveMetadata?.senderComment &&
+        details.lnurlReceiveMetadata.senderComment.length > 0
+      ) {
+        return details.lnurlReceiveMetadata.senderComment
+      }
+      return undefined
+    case "spark":
+    case "token":
+      if (details.invoiceDetails?.description && details.invoiceDetails.description.length > 0) {
+        return details.invoiceDetails.description
+      }
+      return undefined
+    case "withdraw":
+    case "deposit":
+      return undefined
   }
-  const invoiceDetails = details.invoiceDetails as Record<string, unknown> | undefined
-  if (invoiceDetails && typeof invoiceDetails.description === "string" && invoiceDetails.description.length > 0) {
-    return invoiceDetails.description
+}
+
+function extractPaymentTxId(details: BreezSdkTypes.PaymentDetails | undefined): string | undefined {
+  if (!details) return undefined
+  switch (details.type) {
+    case "withdraw":
+    case "deposit":
+      return details.txId.length > 0 ? details.txId : undefined
+    case "lightning":
+      return details.htlcDetails.paymentHash.length > 0 ? details.htlcDetails.paymentHash : undefined
+    case "spark":
+      return details.htlcDetails?.paymentHash && details.htlcDetails.paymentHash.length > 0
+        ? details.htlcDetails.paymentHash
+        : undefined
+    case "token":
+      return details.txHash.length > 0 ? details.txHash : undefined
   }
-  const lnurlMetadata = details.lnurlPayInfo as Record<string, unknown> | undefined
-  if (lnurlMetadata && typeof lnurlMetadata.comment === "string" && lnurlMetadata.comment.length > 0) {
-    return lnurlMetadata.comment
+}
+
+const RETRYABLE_SDK_ERROR_KINDS: ReadonlySet<BreezSdkTypes.SdkErrorKind> = new Set([
+  "networkError",
+  "chainServiceError",
+  "sparkError",
+  "depositClaimInProgress",
+  "optimizationAlreadyRunning",
+  "optimizationCancelled"
+])
+
+const NON_RETRYABLE_SDK_ERROR_KINDS: ReadonlySet<BreezSdkTypes.SdkErrorKind> = new Set([
+  "insufficientFunds",
+  "invalidUuid",
+  "invalidInput",
+  "conversionAmountOutOfRange",
+  "crossChainAmountOutOfRange",
+  "crossChainRouteUnavailable",
+  "crossChainDisabled",
+  "maxDepositClaimFeeExceeded",
+  "missingUtxo",
+  "depositTooSmall",
+  "refundReplacementFeeTooLow",
+  "lnurlError",
+  "signer",
+  "insufficientCpfpFunds",
+  "tokenAllowance",
+  "storageError"
+])
+
+export function extractSdkErrorKind(error: unknown): BreezSdkTypes.SdkErrorKind | undefined {
+  if (typeof error === "object" && error !== null && "kind" in error) {
+    const kind = (error as { readonly kind?: unknown }).kind
+    if (typeof kind === "string" && kind.length > 0) {
+      return kind as BreezSdkTypes.SdkErrorKind
+    }
   }
   return undefined
 }
 
-function extractPaymentTxId(details: Record<string, unknown> | undefined): string | undefined {
-  if (!details) return undefined
-  if (typeof details.txId === "string" && details.txId.length > 0) return details.txId
-  if (typeof details.txid === "string" && details.txid.length > 0) return details.txid
-  if (typeof details.paymentHash === "string" && details.paymentHash.length > 0) {
-    return details.paymentHash
+export function isRetryableSdkError(error: unknown, fallbackRetryable: boolean): boolean {
+  const kind = extractSdkErrorKind(error)
+  if (kind !== undefined) {
+    if (RETRYABLE_SDK_ERROR_KINDS.has(kind)) return true
+    if (NON_RETRYABLE_SDK_ERROR_KINDS.has(kind)) return false
   }
-  return undefined
+  return fallbackRetryable
 }
 
-function normalizeErrorMessage(error: unknown): string {
+export function normalizeErrorMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error)
-  // Guard against any accidental mnemonic word sequence leakage
-  if (/\b([a-z]{3,8}\s+){11,23}[a-z]{3,8}\b/.test(raw) && raw.toLowerCase().includes("mnemonic")) {
-    return "Wallet SDK error (sensitive material redacted)."
-  }
-  return raw
+  return scrubBip39MnemonicsInText(raw).text
 }
 
-function isAmbiguousTransportError(message: string): boolean {
+function isAmbiguousTransportError(error: unknown, message: string): boolean {
+  const kind = extractSdkErrorKind(error)
+  if (kind === "networkError") {
+    return true
+  }
+  if (kind !== undefined && NON_RETRYABLE_SDK_ERROR_KINDS.has(kind)) {
+    return false
+  }
   const lower = message.toLowerCase()
   return (
     lower.includes("timeout") ||
@@ -321,6 +375,15 @@ function isAmbiguousTransportError(message: string): boolean {
     lower.includes("socket hang up") ||
     lower.includes("network")
   )
+}
+
+function mapSdkErrorCode(baseCode: string, error: unknown): string {
+  const kind = extractSdkErrorKind(error)
+  if (kind === "networkError") return "breez_network_error"
+  if (kind === "insufficientFunds") return "insufficient_funds"
+  if (kind === "invalidInput") return "invalid_input"
+  if (kind === "invalidUuid") return "invalid_idempotency_key"
+  return baseCode
 }
 
 /**
@@ -348,16 +411,29 @@ export interface SparkWalletApi {
   readonly paths: WalletPaths
   readonly getCachedStatus: () => WalletStatus
   readonly getStatus: (opts?: { readonly sync?: boolean | undefined }) => Effect.Effect<WalletStatus, WalletError>
-  readonly initWallet: () => Effect.Effect<{ readonly status: WalletStatus; readonly mnemonic: string; readonly newlyCreated: boolean }, WalletError>
-  readonly importMnemonic: (mnemonic: string, opts?: { readonly force?: boolean | undefined }) => Effect.Effect<WalletStatus, WalletError>
+  readonly initWallet: () => Effect.Effect<
+    { readonly status: WalletStatus; readonly mnemonic: string; readonly newlyCreated: boolean },
+    WalletError
+  >
+  readonly importMnemonic: (
+    mnemonic: string,
+    opts?: { readonly force?: boolean | undefined }
+  ) => Effect.Effect<WalletStatus, WalletError>
   readonly revealMnemonic: () => Effect.Effect<string, WalletError>
   readonly syncBalance: () => Effect.Effect<WalletStatus, WalletError>
   readonly receive: (req: WalletReceiveRequest) => Effect.Effect<WalletReceiveResult, WalletError>
   readonly prepareSend: (req: WalletSendPrepareRequest) => Effect.Effect<WalletSendQuote, WalletError>
   readonly send: (req: WalletSendRequest) => Effect.Effect<WalletSendResult, WalletError>
-  readonly listPayments: (opts?: { readonly limit?: number | undefined; readonly offset?: number | undefined }) => Effect.Effect<ReadonlyArray<WalletPaymentItem>, WalletError>
+  readonly listPayments: (opts?: {
+    readonly limit?: number | undefined
+    readonly offset?: number | undefined
+  }) => Effect.Effect<ReadonlyArray<WalletPaymentItem>, WalletError>
   readonly listUnclaimedDeposits: () => Effect.Effect<ReadonlyArray<WalletUnclaimedDeposit>, WalletError>
-  readonly claimDeposit: (req: { readonly txid: string; readonly vout: number; readonly maxFeeSats?: number | undefined }) => Effect.Effect<{ readonly paymentId: string; readonly amountSats: number; readonly feeSats: number }, WalletError>
+  readonly claimDeposit: (req: {
+    readonly txid: string
+    readonly vout: number
+    readonly maxFeeSats?: number | undefined
+  }) => Effect.Effect<WalletClaimDepositResult, WalletError>
   readonly getPolicy: () => WalletSpendPolicy
   readonly updatePolicy: (patch: Partial<WalletSpendPolicy>) => WalletSpendPolicy
   readonly disconnect: () => Effect.Effect<void>
@@ -373,25 +449,59 @@ export class SparkWallet extends Context.Service<SparkWallet, SparkWalletApi>()(
 
 export interface SparkWalletRuntimeOptions extends WalletConfig {
   /**
-   * Optional injected SDK loader for testing with a stubbed Breez SDK
+   * Optional injected SDK loader for testing with a typed Breez SDK stub
    * without touching live network sockets.
    */
-  readonly loadSdkModule?: (() => Promise<BreezModuleLike>) | undefined
+  readonly loadSdkModule?: (() => Promise<BreezSdkModule>) | undefined
+  /**
+   * Optional deterministic clock source (defaults to `Date.now`).
+   */
+  readonly now?: (() => number) | undefined
 }
 
-async function defaultLoadBreezModule(): Promise<BreezModuleLike> {
+async function defaultLoadBreezModule(): Promise<BreezSdkModule> {
   installBetterSqliteNodeCompat()
-  const mod = (await import("@breeztech/breez-sdk-spark")) as unknown as BreezModuleLike
-  return mod
+  return await import("@breeztech/breez-sdk-spark")
 }
+
+type PreparedSendPlan =
+  | {
+      readonly mode: "lnurl"
+      readonly destinationKind: WalletDestinationKind
+      readonly isOnchain: false
+      readonly amountSats: number
+      readonly feeSats: number
+      readonly onchainFeeQuote?: undefined
+      readonly confirmationSpeed?: undefined
+      readonly description?: string | undefined
+      readonly prepareResponse: BreezSdkTypes.PrepareLnurlPayResponse
+      readonly sendOptions?: undefined
+    }
+  | {
+      readonly mode: "direct"
+      readonly destinationKind: WalletDestinationKind
+      readonly isOnchain: boolean
+      readonly amountSats: number
+      readonly feeSats: number
+      readonly onchainFeeQuote?: WalletOnchainFeeQuote | undefined
+      readonly confirmationSpeed?: OnchainConfirmationSpeed | undefined
+      readonly description?: string | undefined
+      readonly prepareResponse: BreezSdkTypes.PrepareSendPaymentResponse
+      readonly sendOptions?: BreezSdkTypes.SendPaymentOptions | undefined
+    }
 
 export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {}): SparkWalletApi {
-  const network = options.network ?? resolveWalletNetwork(options.env)
-  const paths = resolveWalletPaths({ ...options, network })
+  const effectiveEnv = options.env ?? process.env
+  const network = options.network ?? resolveWalletNetwork(effectiveEnv)
+  const paths = resolveWalletPaths({ ...options, env: effectiveEnv, network })
   const loadSdkModule = options.loadSdkModule ?? defaultLoadBreezModule
+  const now = options.now ?? (() => Date.now())
+  const sendSemaphore = Semaphore.makeUnsafe(1)
 
-  let connectedSdk: BreezSdkLike | null = null
-  let connectPromise: Promise<BreezSdkLike> | null = null
+  let connectedSdk: BreezSdkInstance | null = null
+  let connectPromise: Promise<BreezSdkInstance> | null = null
+  let trackedRealConnection = false
+  let disconnectEpoch = 0
   let cachedSeed: WalletSeedMaterial | null = null
   let cachedSparkAddress: string | null = null
   let lastBalanceSats: number | null = null
@@ -406,16 +516,20 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
     lastSyncedAtMs = initialCache.lastSyncedAtMs
   }
 
-  function persistStateCache(seed: WalletSeedMaterial | null, balanceSats: number, sparkAddress: string | null): void {
+  function persistStateCache(
+    seed: WalletSeedMaterial | null,
+    balanceSats: number,
+    sparkAddress: string | null
+  ): void {
     const state: WalletCachedState = {
       schemaVersion: 1,
       initialized: seed !== null,
       network,
       balanceSats: Math.max(0, Math.floor(balanceSats)),
       sparkAddress,
-      npub: seed?.npub ?? initialCache?.npub ?? null,
-      pubkeyHex: seed?.pubkeyHex ?? initialCache?.pubkeyHex ?? null,
-      storageBackend: seed?.storageBackend ?? initialCache?.storageBackend ?? null,
+      npub: seed?.npub ?? null,
+      pubkeyHex: seed?.pubkeyHex ?? null,
+      storageBackend: seed?.storageBackend ?? null,
       lastSyncedAtMs
     }
     try {
@@ -426,17 +540,23 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
   }
 
   function buildStatusSnapshot(connected: boolean): WalletStatus {
+    const env = options.env ?? process.env
     const policyFile = readWalletPolicyFileSync(paths.policyPath)
-    const spentLast24hSats = computeSpentLast24hSats(policyFile.ledger, Date.now(), "agent_tool")
+    const spentLast24hSats = computeSpentLast24hSats(policyFile.ledger, now(), "agent_tool")
     const remainingDailySats = Math.max(0, policyFile.policy.dailySpendLimitSats - spentLast24hSats)
     const diskCache = readCachedWalletStateSync(paths.statePath)
     const networkCache = diskCache && diskCache.network === network ? diskCache : null
 
+    const hasEnvSeed = Boolean(
+      env.OPENAGENTS_WALLET_MNEMONIC?.trim() || env.OA_WALLET_MNEMONIC?.trim()
+    )
     const initialized =
       cachedSeed !== null ||
       diskCache?.initialized === true ||
-      fs.existsSync(paths.seedPath) ||
-      Boolean(options.env?.OPENAGENTS_WALLET_MNEMONIC || process.env.OPENAGENTS_WALLET_MNEMONIC)
+      hasEnvSeed ||
+      fs.existsSync(paths.encryptedSeedPath) ||
+      fs.existsSync(paths.legacyPlaintextSeedPath) ||
+      hasInitializedWalletSeedSync({ ...options, env, network })
 
     return {
       initialized,
@@ -454,9 +574,45 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
     }
   }
 
+  async function disconnectInternal(): Promise<void> {
+    disconnectEpoch += 1
+    const inFlight = connectPromise
+    connectPromise = null
+    const existing = connectedSdk
+    connectedSdk = null
+
+    if (inFlight) {
+      try {
+        const sdk = await inFlight
+        if (sdk !== existing) {
+          try {
+            await sdk.disconnect()
+          } catch {
+            // Ignore shutdown errors
+          }
+        }
+      } catch {
+        // Ignore connect errors during disconnect
+      }
+    }
+
+    if (existing) {
+      try {
+        await existing.disconnect()
+      } catch {
+        // Ignore shutdown errors
+      }
+    }
+
+    if (trackedRealConnection) {
+      trackedRealConnection = false
+      unregisterBreezSdkConnection()
+    }
+  }
+
   function ensureConnected(
     seed: WalletSeedMaterial
-  ): Effect.Effect<BreezSdkLike, WalletSdkError> {
+  ): Effect.Effect<BreezSdkInstance, WalletSdkError> {
     if (connectedSdk) {
       return Effect.succeed(connectedSdk)
     }
@@ -464,32 +620,57 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
       try: async () => {
         if (connectedSdk) return connectedSdk
         if (!connectPromise) {
-          connectPromise = (async () => {
+          const connectEpoch = disconnectEpoch
+          const isRealModule = loadSdkModule === defaultLoadBreezModule
+          const pending = (async () => {
             fs.mkdirSync(paths.storageDir, { recursive: true, mode: 0o700 })
             const mod = await loadSdkModule()
-            const config = mod.defaultConfig(network)
-            const apiKey = resolveBreezApiKey(options)
-            if (apiKey) {
-              config.apiKey = apiKey
+            if (isRealModule && !trackedRealConnection) {
+              trackedRealConnection = true
+              registerBreezSdkConnection()
             }
-            const sdk = await mod.connect({
-              config,
-              seed: { type: "mnemonic", mnemonic: seed.mnemonic },
-              storageDir: paths.storageDir
+            const config = buildBitcoinOnlySparkConfig(mod.defaultConfig, {
+              network,
+              apiKey: resolveBreezApiKey({ ...options, env: effectiveEnv })
             })
+            let sdk: BreezSdkInstance
+            try {
+              sdk = await mod.connect({
+                config,
+                seed: { type: "mnemonic", mnemonic: seed.mnemonic },
+                storageDir: paths.storageDir
+              })
+            } catch (connectErr) {
+              if (trackedRealConnection) {
+                trackedRealConnection = false
+                unregisterBreezSdkConnection()
+              }
+              throw connectErr
+            }
+            if (disconnectEpoch !== connectEpoch) {
+              await sdk.disconnect().catch(() => {})
+              if (trackedRealConnection) {
+                trackedRealConnection = false
+                unregisterBreezSdkConnection()
+              }
+              throw new Error("Wallet disconnected while connection was in flight.")
+            }
             connectedSdk = sdk
             return sdk
           })().finally(() => {
-            connectPromise = null
+            if (connectPromise === pending) {
+              connectPromise = null
+            }
           })
+          connectPromise = pending
         }
         return await connectPromise
       },
       catch: (error) =>
         new WalletSdkError({
-          code: "breez_connect_failed",
+          code: mapSdkErrorCode("breez_connect_failed", error),
           message: `Failed to connect Breez Spark SDK: ${normalizeErrorMessage(error)}`,
-          retryable: true
+          retryable: isRetryableSdkError(error, true)
         })
     })
   }
@@ -497,7 +678,7 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
   function requireExistingSeed(): Effect.Effect<WalletSeedMaterial, WalletCustodyError> {
     if (cachedSeed) return Effect.succeed(cachedSeed)
     return Effect.gen(function* () {
-      const found = yield* readExistingWalletSeed({ ...options, network })
+      const found = yield* readExistingWalletSeed({ ...options, env: effectiveEnv, network })
       if (!found) {
         return yield* Effect.fail(
           new WalletCustodyError({
@@ -513,7 +694,7 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
   }
 
   function refreshFromSdk(
-    sdk: BreezSdkLike,
+    sdk: BreezSdkInstance,
     seed: WalletSeedMaterial,
     ensureSynced: boolean
   ): Effect.Effect<WalletStatus, WalletSdkError> {
@@ -529,7 +710,7 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
         const info = await sdk.getInfo({ ensureSynced })
         const balanceSats = toNumberSats(info.balanceSats)
         lastBalanceSats = balanceSats
-        lastSyncedAtMs = Date.now()
+        lastSyncedAtMs = now()
         if (!cachedSparkAddress) {
           try {
             const addr = await sdk.receivePayment({ paymentMethod: { type: "sparkAddress" } })
@@ -545,37 +726,25 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
       },
       catch: (error) =>
         new WalletSdkError({
-          code: "breez_sync_failed",
+          code: mapSdkErrorCode("breez_sync_failed", error),
           message: `Failed to sync Spark wallet: ${normalizeErrorMessage(error)}`,
-          retryable: true
+          retryable: isRetryableSdkError(error, true)
         })
     })
   }
 
   async function resolveSendPreparation(
-    sdk: BreezSdkLike,
+    sdk: BreezSdkInstance,
     req: WalletSendPrepareRequest
-  ): Promise<{
-    readonly mode: "direct" | "lnurl"
-    readonly destinationKind: WalletDestinationKind
-    readonly isOnchain: boolean
-    readonly amountSats: number
-    readonly feeSats: number
-    readonly onchainFeeQuote?: WalletOnchainFeeQuote | undefined
-    readonly confirmationSpeed?: OnchainConfirmationSpeed | undefined
-    readonly description?: string | undefined
-    readonly prepareResponse: unknown
-    readonly sendOptions?: Record<string, unknown> | undefined
-  }> {
+  ): Promise<PreparedSendPlan> {
     const trimmed = req.destination.trim()
     const classified = classifyWalletDestination(trimmed)
     const parsed = await sdk.parse(trimmed)
-    const parsedType = String(parsed.type ?? "")
 
     // LNURL-Pay or Lightning Address
-    if (parsedType === "lightningAddress" || parsedType === "lnurlPay") {
-      const payRequest =
-        parsedType === "lightningAddress" ? parsed.payRequest : parsed
+    if (parsed.type === "lightningAddress" || parsed.type === "lnurlPay") {
+      const payRequest: BreezSdkTypes.LnurlPayRequestDetails =
+        parsed.type === "lightningAddress" ? parsed.payRequest : parsed
       const amountSats = req.amountSats ? Math.floor(req.amountSats) : 0
       if (amountSats <= 0) {
         throw new WalletValidationError({
@@ -584,13 +753,13 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
         })
       }
       const prep = await sdk.prepareLnurlPay({
-        amountSats,
+        amount: BigInt(amountSats),
         payRequest,
         ...(req.comment ? { comment: req.comment } : {})
       })
       return {
         mode: "lnurl",
-        destinationKind: parsedType === "lightningAddress" ? "lightning_address" : "lnurl",
+        destinationKind: parsed.type === "lightningAddress" ? "lightning_address" : "lnurl",
         isOnchain: false,
         amountSats: toNumberSats(prep.amountSats),
         feeSats: toNumberSats(prep.feeSats),
@@ -599,10 +768,17 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
       }
     }
 
+    if (parsed.type === "crossChainAddress") {
+      throw new WalletValidationError({
+        code: "unsupported_asset",
+        message: "Cross-chain and non-Bitcoin destinations are not supported."
+      })
+    }
+
     // Direct sendPayment: BOLT11, Spark address, Spark invoice, Bitcoin on-chain, BIP-21
     const needsAmount =
-      parsedType === "bitcoinAddress" ||
-      parsedType === "sparkAddress" ||
+      parsed.type === "bitcoinAddress" ||
+      parsed.type === "sparkAddress" ||
       classified === "bitcoin_onchain" ||
       classified === "spark_address"
 
@@ -614,75 +790,112 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
     }
 
     const prep = await sdk.prepareSendPayment({
-      paymentRequest: trimmed,
-      ...(req.amountSats && req.amountSats > 0 ? { amount: BigInt(Math.floor(req.amountSats)) } : {})
+      paymentRequest: { type: "input", input: trimmed },
+      ...(req.amountSats && req.amountSats > 0
+        ? { amount: BigInt(Math.floor(req.amountSats)) }
+        : {})
     })
 
     const pm = prep.paymentMethod
     const amountSats = toNumberSats(prep.amount)
 
-    if (pm.type === "bitcoinAddress") {
-      const speed: OnchainConfirmationSpeed = req.confirmationSpeed ?? "medium"
-      const fq = pm.feeQuote
-      const fastSats = fq ? toNumberSats(fq.speedFast.userFeeSat + fq.speedFast.l1BroadcastFeeSat) : 0
-      const mediumSats = fq
-        ? toNumberSats(fq.speedMedium.userFeeSat + fq.speedMedium.l1BroadcastFeeSat)
-        : 0
-      const slowSats = fq ? toNumberSats(fq.speedSlow.userFeeSat + fq.speedSlow.l1BroadcastFeeSat) : 0
-      const feeSats = speed === "fast" ? fastSats : speed === "slow" ? slowSats : mediumSats
+    switch (pm.type) {
+      case "bitcoinAddress": {
+        const speed: OnchainConfirmationSpeed = req.confirmationSpeed ?? "medium"
+        const fq = pm.feeQuote
+        const fastSats = toNumberSats(fq.speedFast.userFeeSat + fq.speedFast.l1BroadcastFeeSat)
+        const mediumSats = toNumberSats(
+          fq.speedMedium.userFeeSat + fq.speedMedium.l1BroadcastFeeSat
+        )
+        const slowSats = toNumberSats(fq.speedSlow.userFeeSat + fq.speedSlow.l1BroadcastFeeSat)
+        const feeSats = speed === "fast" ? fastSats : speed === "slow" ? slowSats : mediumSats
 
-      return {
-        mode: "direct",
-        destinationKind: "bitcoin_onchain",
-        isOnchain: true,
-        amountSats,
-        feeSats,
-        confirmationSpeed: speed,
-        onchainFeeQuote: { fastSats, mediumSats, slowSats },
-        prepareResponse: prep,
-        sendOptions: {
-          type: "bitcoinAddress",
-          confirmationSpeed: speed
+        return {
+          mode: "direct",
+          destinationKind: "bitcoin_onchain",
+          isOnchain: true,
+          amountSats,
+          feeSats,
+          confirmationSpeed: speed,
+          onchainFeeQuote: { fastSats, mediumSats, slowSats },
+          prepareResponse: prep,
+          sendOptions: {
+            type: "bitcoinAddress",
+            confirmationSpeed: speed
+          }
         }
       }
-    }
 
-    if (pm.type === "bolt11Invoice") {
-      const feeSats = toNumberSats(pm.lightningFeeSats ?? pm.sparkTransferFeeSats ?? 0)
-      return {
-        mode: "direct",
-        destinationKind: "bolt11",
-        isOnchain: false,
-        amountSats,
-        feeSats,
-        prepareResponse: prep,
-        sendOptions: {
-          type: "bolt11Invoice",
-          preferSpark: false
+      case "bolt11Invoice": {
+        const feeSats = toNumberSats(pm.lightningFeeSats ?? pm.sparkTransferFeeSats ?? 0)
+        return {
+          mode: "direct",
+          destinationKind: "bolt11",
+          isOnchain: false,
+          amountSats,
+          feeSats,
+          description: pm.invoiceDetails.description,
+          prepareResponse: prep,
+          sendOptions: {
+            type: "bolt11Invoice",
+            preferSpark: false
+          }
         }
       }
-    }
 
-    if (pm.type === "sparkAddress" || pm.type === "sparkInvoice") {
-      const feeSats = toNumberSats(pm.fee ?? 0)
-      return {
-        mode: "direct",
-        destinationKind: pm.type === "sparkInvoice" ? "spark_invoice" : "spark_address",
-        isOnchain: false,
-        amountSats,
-        feeSats,
-        prepareResponse: prep
+      case "sparkAddress": {
+        if (pm.tokenIdentifier) {
+          throw new WalletValidationError({
+            code: "unsupported_asset",
+            message: "Token transfers are not supported in Bitcoin-only wallet mode."
+          })
+        }
+        return {
+          mode: "direct",
+          destinationKind: "spark_address",
+          isOnchain: false,
+          amountSats,
+          feeSats: toNumberSats(pm.fee),
+          prepareResponse: prep
+        }
       }
-    }
 
-    return {
-      mode: "direct",
-      destinationKind: classified,
-      isOnchain: classified === "bitcoin_onchain",
-      amountSats,
-      feeSats: toNumberSats(pm.fee ?? pm.lightningFeeSats ?? 0),
-      prepareResponse: prep
+      case "sparkInvoice": {
+        if (pm.tokenIdentifier) {
+          throw new WalletValidationError({
+            code: "unsupported_asset",
+            message: "Token invoices are not supported in Bitcoin-only wallet mode."
+          })
+        }
+        return {
+          mode: "direct",
+          destinationKind: "spark_invoice",
+          isOnchain: false,
+          amountSats,
+          feeSats: toNumberSats(pm.fee),
+          description: pm.sparkInvoiceDetails.description,
+          prepareResponse: prep
+        }
+      }
+
+      case "crossChainAddress":
+        throw new WalletValidationError({
+          code: "unsupported_asset",
+          message: "Cross-chain and non-Bitcoin transfers are not supported."
+        })
     }
+  }
+
+  function resolveSpendRecordKind(prepared: PreparedSendPlan): "lightning" | "spark" | "onchain" | "lnurl" {
+    if (prepared.isOnchain) return "onchain"
+    if (prepared.mode === "lnurl") return "lnurl"
+    if (
+      prepared.destinationKind === "spark_address" ||
+      prepared.destinationKind === "spark_invoice"
+    ) {
+      return "spark"
+    }
+    return "lightning"
   }
 
   return {
@@ -692,13 +905,19 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
 
     getStatus: (opts) =>
       Effect.gen(function* () {
-        const existing = cachedSeed ?? (yield* readExistingWalletSeed({ ...options, network }))
+        const existing =
+          cachedSeed ??
+          (yield* readExistingWalletSeed({ ...options, env: effectiveEnv, network }))
         if (!existing) {
           return buildStatusSnapshot(false)
         }
         cachedSeed = existing
         if (opts?.sync === false && !connectedSdk) {
-          persistStateCache(existing, lastBalanceSats ?? initialCache?.balanceSats ?? 0, cachedSparkAddress)
+          persistStateCache(
+            existing,
+            lastBalanceSats ?? initialCache?.balanceSats ?? 0,
+            cachedSparkAddress
+          )
           return buildStatusSnapshot(false)
         }
         const sdk = yield* ensureConnected(existing)
@@ -707,7 +926,7 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
 
     initWallet: () =>
       Effect.gen(function* () {
-        const seed = yield* loadOrCreateWalletSeed({ ...options, network })
+        const seed = yield* loadOrCreateWalletSeed({ ...options, env: effectiveEnv, network })
         cachedSeed = seed
         const sdk = yield* ensureConnected(seed)
         const status = yield* refreshFromSdk(sdk, seed, true)
@@ -720,24 +939,63 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
 
     importMnemonic: (mnemonic, opts) =>
       Effect.gen(function* () {
-        if (connectedSdk) {
-          yield* Effect.promise(() => connectedSdk!.disconnect().catch(() => {}))
-          connectedSdk = null
+        // 1. Validate mnemonic & force flag BEFORE disconnecting or clearing any state!
+        const normalized = normalizeMnemonicPhrase(mnemonic)
+        if (!validateBip39Mnemonic(normalized)) {
+          return yield* Effect.fail(
+            new WalletCustodyError({
+              code: "invalid_mnemonic",
+              message: "Invalid BIP-39 mnemonic. Enter 12 or 24 valid English BIP-39 words."
+            })
+          )
         }
+
+        const existing = yield* readExistingWalletSeed({
+          ...options,
+          env: effectiveEnv,
+          network
+        })
+        if (existing !== null && !opts?.force) {
+          return yield* Effect.fail(
+            new WalletCustodyError({
+              code: "wallet_already_exists",
+              message:
+                "A wallet is already initialized. Pass force=true only after backing up your existing recovery phrase."
+            })
+          )
+        }
+
+        // 2. Disconnect old SDK cleanly (including any in-flight connection)
+        yield* Effect.promise(() => disconnectInternal())
+
+        // 3. Rotate/wipe network SQLite storageDir so the new seed starts clean
+        if (existing !== null || fs.existsSync(paths.storageDir)) {
+          fs.rmSync(paths.storageDir, { recursive: true, force: true })
+          fs.mkdirSync(paths.storageDir, { recursive: true, mode: 0o700 })
+        }
+
+        // 4. Clear in-memory cached state
         cachedSparkAddress = null
         lastBalanceSats = null
-        const seed = yield* importWalletSeed(mnemonic, {
+        lastSyncedAtMs = null
+        cachedSeed = null
+
+        // 5. Persist new seed (Keychain or encrypted seed-v1.enc) and fresh state cache
+        const seed = yield* importWalletSeed(normalized, {
           ...options,
+          env: effectiveEnv,
           network,
           force: opts?.force
         })
         cachedSeed = seed
+        persistStateCache(seed, 0, null)
+
+        // 6. Connect new SDK and sync
         const sdk = yield* ensureConnected(seed)
         return yield* refreshFromSdk(sdk, seed, true)
       }),
 
-    revealMnemonic: () =>
-      Effect.map(requireExistingSeed(), (seed) => seed.mnemonic),
+    revealMnemonic: () => Effect.map(requireExistingSeed(), (seed) => seed.mnemonic),
 
     syncBalance: () =>
       Effect.gen(function* () {
@@ -752,7 +1010,10 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
         const sdk = yield* ensureConnected(seed)
 
         if (req.method === "lightning") {
-          if (req.amountSats !== undefined && (!Number.isFinite(req.amountSats) || req.amountSats <= 0)) {
+          if (
+            req.amountSats !== undefined &&
+            (!Number.isFinite(req.amountSats) || req.amountSats <= 0)
+          ) {
             return yield* Effect.fail(
               new WalletValidationError({
                 code: "invalid_amount",
@@ -765,15 +1026,18 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
               sdk.receivePayment({
                 paymentMethod: {
                   type: "bolt11Invoice",
-                  description: req.description?.trim() || "Psionic Code Lightning Invoice",
+                  description: {
+                    type: "memo",
+                    memo: req.description?.trim() || "Psionic Code Lightning Invoice"
+                  },
                   ...(req.amountSats !== undefined ? { amountSats: Math.floor(req.amountSats) } : {})
                 }
               }),
             catch: (error) =>
               new WalletSdkError({
-                code: "receive_lightning_failed",
+                code: mapSdkErrorCode("receive_lightning_failed", error),
                 message: `Failed to create Lightning invoice: ${normalizeErrorMessage(error)}`,
-                retryable: true
+                retryable: isRetryableSdkError(error, true)
               })
           })
           return {
@@ -801,9 +1065,9 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
                   }),
             catch: (error) =>
               new WalletSdkError({
-                code: "receive_spark_failed",
+                code: mapSdkErrorCode("receive_spark_failed", error),
                 message: `Failed to generate Spark address/invoice: ${normalizeErrorMessage(error)}`,
-                retryable: true
+                retryable: isRetryableSdkError(error, true)
               })
           })
           if (!req.amountSats && resp.paymentRequest) {
@@ -827,9 +1091,9 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
             }),
           catch: (error) =>
             new WalletSdkError({
-              code: "receive_onchain_failed",
+              code: mapSdkErrorCode("receive_onchain_failed", error),
               message: `Failed to generate Bitcoin on-chain deposit address: ${normalizeErrorMessage(error)}`,
-              retryable: true
+              retryable: isRetryableSdkError(error, true)
             })
         })
         return {
@@ -845,7 +1109,8 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
           return yield* Effect.fail(
             new WalletValidationError({
               code: "empty_destination",
-              message: "Enter a Lightning invoice, Lightning Address, Spark address, or Bitcoin on-chain address."
+              message:
+                "Enter a Lightning invoice, Lightning Address, Spark address, or Bitcoin on-chain address."
             })
           )
         }
@@ -857,9 +1122,9 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
           catch: (error): WalletError => {
             if (error instanceof WalletValidationError) return error
             return new WalletSdkError({
-              code: "prepare_send_failed",
+              code: mapSdkErrorCode("prepare_send_failed", error),
               message: `Failed to prepare payment: ${normalizeErrorMessage(error)}`,
-              retryable: true
+              retryable: isRetryableSdkError(error, true)
             })
           }
         })
@@ -868,8 +1133,10 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
         const policyEvaluation = yield* evaluateSpendPolicy({
           policyFile,
           amountSats: prepared.amountSats,
+          feeSats: prepared.feeSats,
           isOnchain: prepared.isOnchain,
-          source: req.source
+          source: req.source,
+          nowMs: now()
         })
 
         return {
@@ -887,106 +1154,150 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
       }),
 
     send: (req) =>
-      Effect.gen(function* () {
-        if (!req.destination || req.destination.trim().length === 0) {
-          return yield* Effect.fail(
-            new WalletValidationError({
-              code: "empty_destination",
-              message: "Payment destination is required."
-            })
-          )
-        }
-        const seed = yield* requireExistingSeed()
-        const sdk = yield* ensureConnected(seed)
-
-        const prepared = yield* Effect.tryPromise({
-          try: () => resolveSendPreparation(sdk, req),
-          catch: (error): WalletError => {
-            if (error instanceof WalletValidationError) return error
-            return new WalletSdkError({
-              code: "prepare_send_failed",
-              message: `Failed to prepare payment: ${normalizeErrorMessage(error)}`,
-              retryable: true
-            })
+      sendSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          if (!req.destination || req.destination.trim().length === 0) {
+            return yield* Effect.fail(
+              new WalletValidationError({
+                code: "empty_destination",
+                message: "Payment destination is required."
+              })
+            )
           }
-        })
+          const seed = yield* requireExistingSeed()
+          const sdk = yield* ensureConnected(seed)
 
-        const policyFile = readWalletPolicyFileSync(paths.policyPath)
-        yield* evaluateSpendPolicy({
-          policyFile,
-          amountSats: prepared.amountSats,
-          isOnchain: prepared.isOnchain,
-          source: req.source
-        })
+          const prepared = yield* Effect.tryPromise({
+            try: () => resolveSendPreparation(sdk, req),
+            catch: (error): WalletError => {
+              if (error instanceof WalletValidationError) return error
+              return new WalletSdkError({
+                code: mapSdkErrorCode("prepare_send_failed", error),
+                message: `Failed to prepare payment: ${normalizeErrorMessage(error)}`,
+                retryable: isRetryableSdkError(error, true)
+              })
+            }
+          })
 
-        const idempotencyKey = req.idempotencyKey?.trim() || crypto.randomUUID()
+          // Quote pinning check before broadcast
+          const liveTotalSats = prepared.amountSats + prepared.feeSats
+          if (req.maxApprovedFeeSats !== undefined && prepared.feeSats > req.maxApprovedFeeSats) {
+            return yield* Effect.fail(
+              new WalletPolicyError({
+                code: "quote_exceeded",
+                message: `Prepared fee (${prepared.feeSats.toLocaleString("en-US")} sats) exceeds approved max fee (${req.maxApprovedFeeSats.toLocaleString("en-US")} sats).`,
+                requestedSats: prepared.feeSats,
+                limitSats: req.maxApprovedFeeSats
+              })
+            )
+          }
+          if (
+            req.maxApprovedTotalSats !== undefined &&
+            liveTotalSats > req.maxApprovedTotalSats
+          ) {
+            return yield* Effect.fail(
+              new WalletPolicyError({
+                code: "quote_exceeded",
+                message: `Prepared total (${liveTotalSats.toLocaleString("en-US")} sats) exceeds approved max total (${req.maxApprovedTotalSats.toLocaleString("en-US")} sats).`,
+                requestedSats: liveTotalSats,
+                limitSats: req.maxApprovedTotalSats
+              })
+            )
+          }
 
-        const sent = yield* Effect.tryPromise({
-          try: async () => {
-            if (prepared.mode === "lnurl") {
-              return await sdk.lnurlPay({
+          const idempotencyKey = req.idempotencyKey?.trim() || crypto.randomUUID()
+          const policyFile = readWalletPolicyFileSync(paths.policyPath)
+          yield* evaluateSpendPolicy({
+            policyFile,
+            amountSats: prepared.amountSats,
+            feeSats: prepared.feeSats,
+            isOnchain: prepared.isOnchain,
+            source: req.source,
+            nowMs: now(),
+            idempotencyUuid: idempotencyKey
+          })
+
+          const recordKind = resolveSpendRecordKind(prepared)
+          const destinationPreview = truncateMiddle(req.destination.trim(), 16, 10)
+
+          const sent = yield* Effect.tryPromise({
+            try: async () => {
+              if (prepared.mode === "lnurl") {
+                return await sdk.lnurlPay({
+                  prepareResponse: prepared.prepareResponse,
+                  idempotencyKey
+                })
+              }
+              return await sdk.sendPayment({
                 prepareResponse: prepared.prepareResponse,
+                ...(prepared.sendOptions ? { options: prepared.sendOptions } : {}),
                 idempotencyKey
               })
-            }
-            return await sdk.sendPayment({
-              prepareResponse: prepared.prepareResponse,
-              ...(prepared.sendOptions ? { options: prepared.sendOptions } : {}),
-              idempotencyKey
-            })
-          },
-          catch: (error): WalletError => {
-            const msg = normalizeErrorMessage(error)
-            if (isAmbiguousTransportError(msg)) {
-              return new WalletOutcomeUnknownError({
-                idempotencyUuid: idempotencyKey,
-                message: `Payment outcome uncertain due to network interruption (idempotencyKey=${idempotencyKey}). Check wallet history before retrying.`
+            },
+            catch: (error): WalletError => {
+              const msg = normalizeErrorMessage(error)
+              if (isAmbiguousTransportError(error, msg)) {
+                // Record pending/ambiguous reservation immediately so concurrent or subsequent
+                // sends cannot exceed dailySpendLimitSats while outcome is uncertain.
+                try {
+                  recordWalletSpendSync(paths.policyPath, {
+                    idempotencyUuid: idempotencyKey,
+                    amountSats: prepared.amountSats,
+                    feeSats: prepared.feeSats,
+                    kind: recordKind,
+                    destinationPreview,
+                    timestampMs: now(),
+                    source: req.source,
+                    status: "pending_unknown"
+                  })
+                } catch {
+                  // Never mask WalletOutcomeUnknownError if policy file write fails
+                }
+                return new WalletOutcomeUnknownError({
+                  idempotencyUuid: idempotencyKey,
+                  message: `Payment outcome uncertain due to network interruption (idempotencyKey=${idempotencyKey}). Check wallet history before retrying.`
+                })
+              }
+              return new WalletSdkError({
+                code: mapSdkErrorCode("send_payment_failed", error),
+                message: `Payment failed: ${msg}`,
+                retryable: isRetryableSdkError(error, false)
               })
             }
-            return new WalletSdkError({
-              code: "send_payment_failed",
-              message: `Payment failed: ${msg}`,
-              retryable: false
-            })
+          })
+
+          const amountSats = toNumberSats(sent.payment.amount) || prepared.amountSats
+          const feeSats = toNumberSats(sent.payment.fees) || prepared.feeSats
+
+          recordWalletSpendSync(paths.policyPath, {
+            idempotencyUuid: idempotencyKey,
+            amountSats,
+            feeSats,
+            kind: recordKind,
+            destinationPreview,
+            timestampMs: now(),
+            source: req.source,
+            status: "settled"
+          })
+
+          // Refresh balance right after send so TUI under-rail sats badge updates immediately
+          const afterStatus = yield* Effect.catch(refreshFromSdk(sdk, seed, false), () =>
+            Effect.succeed(buildStatusSnapshot(true))
+          )
+
+          const txId = extractPaymentTxId(sent.payment.details)
+          return {
+            paymentId: sent.payment.id,
+            idempotencyKey,
+            status: mapPaymentStatus(sent.payment.status),
+            destinationKind: prepared.destinationKind,
+            amountSats,
+            feeSats,
+            balanceAfterSats: afterStatus.balanceSats,
+            ...(txId !== undefined ? { txId } : {})
           }
         })
-
-        const amountSats = toNumberSats(sent.payment.amount) || prepared.amountSats
-        const feeSats = toNumberSats(sent.payment.fees) || prepared.feeSats
-
-        recordWalletSpendSync(paths.policyPath, {
-          idempotencyUuid: idempotencyKey,
-          amountSats,
-          feeSats,
-          kind: prepared.isOnchain
-            ? "onchain"
-            : prepared.mode === "lnurl"
-              ? "lnurl"
-              : prepared.destinationKind === "spark_address" || prepared.destinationKind === "spark_invoice"
-                ? "spark"
-                : "lightning",
-          destinationPreview: truncateMiddle(req.destination.trim(), 16, 10),
-          timestampMs: Date.now(),
-          source: req.source
-        })
-
-        // Refresh balance right after send so TUI under-rail sats badge updates immediately
-        const afterStatus = yield* Effect.catch(refreshFromSdk(sdk, seed, false), () =>
-          Effect.succeed(buildStatusSnapshot(true))
-        )
-
-        const txId = extractPaymentTxId(sent.payment.details)
-        return {
-          paymentId: sent.payment.id,
-          idempotencyKey,
-          status: mapPaymentStatus(sent.payment.status),
-          destinationKind: prepared.destinationKind,
-          amountSats,
-          feeSats,
-          balanceAfterSats: afterStatus.balanceSats,
-          ...(txId !== undefined ? { txId } : {})
-        }
-      }),
+      ),
 
     listPayments: (opts) =>
       Effect.gen(function* () {
@@ -1000,14 +1311,14 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
             }),
           catch: (error) =>
             new WalletSdkError({
-              code: "list_payments_failed",
+              code: mapSdkErrorCode("list_payments_failed", error),
               message: `Failed to list wallet payments: ${normalizeErrorMessage(error)}`,
-              retryable: true
+              retryable: isRetryableSdkError(error, true)
             })
         })
         return resp.payments.map((p): WalletPaymentItem => ({
           id: p.id,
-          direction: String(p.paymentType).toLowerCase() === "send" ? "send" : "receive",
+          direction: p.paymentType === "send" ? "send" : "receive",
           status: mapPaymentStatus(p.status),
           amountSats: toNumberSats(p.amount),
           feeSats: toNumberSats(p.fees),
@@ -1026,9 +1337,9 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
           try: () => sdk.listUnclaimedDeposits({}),
           catch: (error) =>
             new WalletSdkError({
-              code: "list_deposits_failed",
+              code: mapSdkErrorCode("list_deposits_failed", error),
               message: `Failed to list unclaimed deposits: ${normalizeErrorMessage(error)}`,
-              retryable: true
+              retryable: isRetryableSdkError(error, true)
             })
         })
         return resp.deposits.map((d): WalletUnclaimedDeposit => ({
@@ -1048,23 +1359,67 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
             sdk.claimDeposit({
               txid: req.txid,
               vout: req.vout,
-              maxFee:
-                req.maxFeeSats !== undefined
-                  ? { type: "fixed", amount: Math.max(0, Math.floor(req.maxFeeSats)) }
-                  : { type: "networkRecommended", leewaySatPerVbyte: 2 }
+              maxFee: {
+                onchain:
+                  req.maxFeeSats !== undefined
+                    ? { type: "fixed", amount: Math.max(0, Math.floor(req.maxFeeSats)) }
+                    : { type: "networkRecommended", leewaySatPerVbyte: 2 }
+              }
             }),
           catch: (error) =>
             new WalletSdkError({
-              code: "claim_deposit_failed",
+              code: mapSdkErrorCode("claim_deposit_failed", error),
               message: `Failed to claim on-chain deposit: ${normalizeErrorMessage(error)}`,
-              retryable: true
+              retryable: isRetryableSdkError(error, true)
             })
         })
+
+        const outcome = resp.outcome
+        if (outcome.type === "deferred") {
+          const reason = outcome.reason
+          if (reason.type === "maxFeeExceeded") {
+            return yield* Effect.fail(
+              new WalletSdkError({
+                code: "claim_deposit_max_fee_exceeded",
+                message: `Deposit claim deferred: required fee (${reason.requiredFeeSats} sats) exceeds maxFee (${reason.maxFeeSats} sats).`,
+                retryable: false
+              })
+            )
+          }
+          if (reason.type === "noEarlyClaimAvailable") {
+            return yield* Effect.fail(
+              new WalletSdkError({
+                code: "claim_deposit_deferred",
+                message: "Deposit claim deferred: waiting for additional on-chain confirmations.",
+                retryable: true
+              })
+            )
+          }
+          return yield* Effect.fail(
+            new WalletSdkError({
+              code: "claim_deposit_deferred",
+              message: `Deposit claim deferred by provider: ${normalizeErrorMessage(reason.message)}`,
+              retryable: true
+            })
+          )
+        }
+
         yield* Effect.ignore(refreshFromSdk(sdk, seed, false))
+
+        if (outcome.type === "submitted") {
+          return {
+            paymentId: `submitted:${req.txid}:${req.vout}`,
+            amountSats: 0,
+            feeSats: 0,
+            outcome: "submitted" as const
+          }
+        }
+
         return {
-          paymentId: resp.payment.id,
-          amountSats: toNumberSats(resp.payment.amount),
-          feeSats: toNumberSats(resp.payment.fees)
+          paymentId: outcome.payment.id,
+          amountSats: toNumberSats(outcome.payment.amount),
+          feeSats: toNumberSats(outcome.payment.fees),
+          outcome: "settled" as const
         }
       }),
 
@@ -1072,22 +1427,13 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
 
     updatePolicy: (patch) => saveWalletSpendPolicySync(paths.policyPath, patch),
 
-    disconnect: () =>
-      Effect.promise(async () => {
-        if (connectedSdk) {
-          const sdk = connectedSdk
-          connectedSdk = null
-          try {
-            await sdk.disconnect()
-          } catch {
-            // Ignore shutdown errors
-          }
-        }
-      })
+    disconnect: () => Effect.promise(() => disconnectInternal())
   }
 }
 
-export function makeSparkWalletLive(options: SparkWalletRuntimeOptions = {}): Layer.Layer<SparkWallet> {
+export function makeSparkWalletLive(
+  options: SparkWalletRuntimeOptions = {}
+): Layer.Layer<SparkWallet> {
   return Layer.effect(
     SparkWallet,
     Effect.acquireRelease(

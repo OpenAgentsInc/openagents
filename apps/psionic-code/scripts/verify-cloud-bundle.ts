@@ -32,7 +32,7 @@ export interface CloudSmokeCheck {
 export interface CloudBundleReceipt {
   readonly ok: boolean
   readonly version: string
-  readonly profile: "cloud"
+  readonly profile: "cloud" | "v05-cloud"
   readonly generatedAt: string
   readonly hostBinary: string | null
   readonly checks: ReadonlyArray<CloudSmokeCheck>
@@ -48,7 +48,8 @@ function findHostBinary(outDir: string): string | null {
 function runHostBin(
   binPath: string,
   args: ReadonlyArray<string>,
-  homeDir: string
+  homeDir: string,
+  extraEnv?: Readonly<Record<string, string>>
 ): { readonly status: number | null; readonly stdout: string; readonly stderr: string } {
   const res = spawnSync(binPath, [...args], {
     encoding: "utf8",
@@ -57,7 +58,8 @@ function runHostBin(
       ...process.env,
       HOME: homeDir,
       PSIONIC_CODE_NO_AUTO_START_LOCAL: "1",
-      SSH_CONNECTION: "1"
+      SSH_CONNECTION: "1",
+      ...(extraEnv ?? {})
     }
   })
   return {
@@ -67,8 +69,13 @@ function runHostBin(
   }
 }
 
-export function verifyCloudBundle(opts?: { readonly outDir?: string | undefined }): CloudBundleReceipt {
+export function verifyCloudBundle(opts?: {
+  readonly outDir?: string | undefined
+  readonly profile?: "cloud" | "v05-cloud" | undefined
+}): CloudBundleReceipt {
   const outDir = opts?.outDir ?? path.join(APP_DIR, "dist", "npm")
+  const profile: "cloud" | "v05-cloud" = opts?.profile === "v05-cloud" ? "v05-cloud" : "cloud"
+  const expectWallet = profile === "v05-cloud" || isPsionicVersionAtLeast05(PKG_JSON.version)
   const hostBinary = findHostBinary(outDir)
   const checks: CloudSmokeCheck[] = []
 
@@ -166,9 +173,11 @@ export function verifyCloudBundle(opts?: { readonly outDir?: string | undefined 
         fs.rmSync(trustProbeDir, { recursive: true, force: true })
       }
 
-      // Hard <0.5 Gate: while PKG_JSON.version < 0.5.0, ZERO bytes and ZERO CLI/slash
-      // surfaces of v0.5+ Trace Seller / Data Broker / Spark wallet may ship in v0.3 or v0.4!
-      if (!isPsionicVersionAtLeast05(PKG_JSON.version)) {
+      // Hard <0.5 Gate: while PKG_JSON.version < 0.5.0 (and not explicitly building v05-cloud),
+      // ZERO bytes and ZERO CLI/slash surfaces of v0.5+ Trace Seller / Data Broker / Spark wallet
+      // may ship in v0.3 or v0.4!
+      const stagedBreezDir = path.join(path.dirname(hostBinary), "breez-sdk-spark")
+      if (!expectWallet) {
         const forbiddenV05Strings = [
           "trace_seller_sell",
           "spark_wallet_withdraw",
@@ -192,11 +201,11 @@ export function verifyCloudBundle(opts?: { readonly outDir?: string | undefined 
         )
         checks.push({
           name: "pre-v05-zero-trace-seller-bytes",
-          passed: leakedInBinary.length === 0,
+          passed: leakedInBinary.length === 0 && !fs.existsSync(stagedBreezDir),
           detail:
-            leakedInBinary.length === 0
+            leakedInBinary.length === 0 && !fs.existsSync(stagedBreezDir)
               ? `0/${forbiddenV05Strings.length} v0.5 trace-seller/wallet tokens present in compiled v${PKG_JSON.version} binary`
-              : `LEAKED in v${PKG_JSON.version} binary: ${leakedInBinary.join(", ")}`
+              : `LEAKED in v${PKG_JSON.version} binary: ${[...leakedInBinary, ...(fs.existsSync(stagedBreezDir) ? ["bin/breez-sdk-spark/"] : [])].join(", ")}`
         })
 
         const leakedInHelp =
@@ -209,6 +218,40 @@ export function verifyCloudBundle(opts?: { readonly outDir?: string | undefined 
           passed: !leakedInHelp,
           detail: `cli_trace_seller=${String(help.stdout.includes("trace-seller"))} slash_trace_seller=${String(helpCombined.includes("/trace-seller"))} slash_sell_traces=${String(helpCombined.includes("/sell-traces"))} slash_wallet=${String(helpCombined.includes("/wallet"))}`
         })
+      } else {
+        const requiredBreezFiles = [
+          "index.js",
+          "breez_sdk_spark_wasm.js",
+          "breez_sdk_spark_wasm_bg.wasm",
+          path.join("storage", "index.cjs"),
+          path.join("tree-store", "index.cjs")
+        ]
+        const missingBreezFiles = requiredBreezFiles.filter(
+          (rel) => !fs.existsSync(path.join(stagedBreezDir, rel))
+        )
+        checks.push({
+          name: "v05-wallet-wasm-and-sqlite-staged",
+          passed: missingBreezFiles.length === 0,
+          detail:
+            missingBreezFiles.length === 0
+              ? `staged ${requiredBreezFiles.length}/${requiredBreezFiles.length} Breez Spark SDK WASM/SQLite runtime files under bin/breez-sdk-spark/`
+              : `missing under bin/breez-sdk-spark/: ${missingBreezFiles.join(", ")}`
+        })
+
+        const walletEnv = isPsionicVersionAtLeast05(PKG_JSON.version)
+          ? undefined
+          : { PSIONIC_V05_VERSION_OVERRIDE: "0.5.0-rc.1" }
+        const walletStatus = runHostBin(hostBinary, ["--local", "-p", "/wallet status"], tmpHome, walletEnv)
+        const walletOut = `${walletStatus.stdout}\n${walletStatus.stderr}`
+        const walletOk =
+          walletStatus.status === 0 &&
+          walletOut.includes("Bitcoin Spark Wallet") &&
+          !walletOut.includes("null")
+        checks.push({
+          name: "v05-wallet-slash-command-smoke",
+          passed: walletOk,
+          detail: `exit=${String(walletStatus.status)} snippet=${walletOut.trim().slice(0, 140)}`
+        })
       }
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true })
@@ -219,7 +262,7 @@ export function verifyCloudBundle(opts?: { readonly outDir?: string | undefined 
   const receipt: CloudBundleReceipt = {
     ok,
     version: PKG_JSON.version,
-    profile: "cloud",
+    profile,
     generatedAt: new Date().toISOString(),
     hostBinary,
     checks
@@ -235,7 +278,10 @@ if (import.meta.main) {
   const argv = process.argv.slice(2)
   const outIdx = argv.indexOf("--out-dir")
   const explicitOutDir = outIdx >= 0 && argv[outIdx + 1] ? path.resolve(argv[outIdx + 1]!) : undefined
-  const receipt = verifyCloudBundle({ outDir: explicitOutDir })
+  const profIdx = argv.indexOf("--profile")
+  const explicitProfile =
+    profIdx >= 0 && argv[profIdx + 1] === "v05-cloud" ? ("v05-cloud" as const) : ("cloud" as const)
+  const receipt = verifyCloudBundle({ outDir: explicitOutDir, profile: explicitProfile })
   const passedCount = receipt.checks.filter((c) => c.passed).length
   console.log(
     `[verify-cloud-bundle] version=${receipt.version} profile=${receipt.profile} ok=${String(receipt.ok)} (${passedCount}/${receipt.checks.length} checks)`

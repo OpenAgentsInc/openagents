@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process"
+import * as crypto from "node:crypto"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -6,21 +7,40 @@ import { Effect } from "effect"
 import {
   deriveNip06AgentIdentity,
   generateBip39Mnemonic12,
+  normalizeMnemonicPhrase,
   validateBip39Mnemonic
 } from "./bip39Nip06.ts"
 import { WalletCustodyError } from "./errors.ts"
 
 export const WALLET_KEYCHAIN_SERVICE = "openagents.wallet"
 export const WALLET_KEYCHAIN_ACCOUNT = "primary-mnemonic"
+export const SPARK_KEYCHAIN_SERVICE = "com.openagents.app.spark" as const
+export const SPARK_KEYCHAIN_ACCOUNT = "seed-v1" as const
 const LEGACY_TRACE_SELLER_KEYCHAIN_SERVICE = "openagents.trace-seller.wallet"
 const LEGACY_TRACE_SELLER_KEYCHAIN_ACCOUNT = "spark-mnemonic"
+
+export const ENCRYPTED_SEED_ENVELOPE_VERSION = "openagents.wallet-seed-enc.v1" as const
+
+export interface EncryptedSeedEnvelopeV1 {
+  readonly version: typeof ENCRYPTED_SEED_ENVELOPE_VERSION
+  readonly kdf: "scrypt"
+  readonly saltHex: string
+  readonly ivHex: string
+  readonly tagHex: string
+  readonly ciphertextHex: string
+}
 
 export interface WalletPaths {
   readonly walletDir: string
   readonly storageDir: string
+  /** Canonical encrypted seed envelope path (`seed-v1.enc`). */
   readonly seedPath: string
+  readonly encryptedSeedPath: string
+  /** Legacy plaintext seed file (`seed.mnemonic`), read-only for migration and removed on write. */
+  readonly legacyPlaintextSeedPath: string
   readonly statePath: string
   readonly policyPath: string
+  readonly legacyTraceSellerEncryptedSeedPath: string
   readonly legacyTraceSellerSeedPath: string
 }
 
@@ -39,6 +59,71 @@ export interface WalletCustodyOptions {
   readonly network?: "mainnet" | "regtest" | undefined
   readonly env?: NodeJS.ProcessEnv | undefined
   readonly allowKeychain?: boolean | undefined
+  readonly passphrase?: string | undefined
+}
+
+const deriveWrappingKey = (salt: Buffer, passphrase?: string): Buffer => {
+  const secretMaterial =
+    passphrase && passphrase.length > 0
+      ? `oa-seed-passphrase:${passphrase}`
+      : `oa-seed-host:${os.hostname()}:${os.userInfo().username}:openagents.spark.v1`
+  return crypto.scryptSync(secretMaterial, salt, 32)
+}
+
+export const sealMnemonicEnvelope = (
+  mnemonic: string,
+  passphrase?: string
+): EncryptedSeedEnvelopeV1 => {
+  const normalized = normalizeMnemonicPhrase(mnemonic)
+  if (!validateBip39Mnemonic(normalized)) {
+    throw new Error("Cannot encrypt invalid BIP-39 mnemonic phrase.")
+  }
+  const salt = crypto.randomBytes(16)
+  const iv = crypto.randomBytes(12)
+  const key = deriveWrappingKey(salt, passphrase)
+  try {
+    const cipher = crypto.createCipheriv("aes-256-gcm", key, iv)
+    cipher.setAAD(Buffer.from(ENCRYPTED_SEED_ENVELOPE_VERSION, "utf8"))
+    const ciphertext = Buffer.concat([cipher.update(normalized, "utf8"), cipher.final()])
+    const tag = cipher.getAuthTag()
+    return {
+      version: ENCRYPTED_SEED_ENVELOPE_VERSION,
+      kdf: "scrypt",
+      saltHex: salt.toString("hex"),
+      ivHex: iv.toString("hex"),
+      tagHex: tag.toString("hex"),
+      ciphertextHex: ciphertext.toString("hex")
+    }
+  } finally {
+    key.fill(0)
+  }
+}
+
+export const openMnemonicEnvelope = (
+  envelope: EncryptedSeedEnvelopeV1,
+  passphrase?: string
+): string => {
+  if (envelope.version !== ENCRYPTED_SEED_ENVELOPE_VERSION) {
+    throw new Error(`Unsupported encrypted seed envelope version: ${String(envelope.version)}`)
+  }
+  const salt = Buffer.from(envelope.saltHex, "hex")
+  const iv = Buffer.from(envelope.ivHex, "hex")
+  const tag = Buffer.from(envelope.tagHex, "hex")
+  const ciphertext = Buffer.from(envelope.ciphertextHex, "hex")
+  const key = deriveWrappingKey(salt, passphrase)
+  try {
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv)
+    decipher.setAAD(Buffer.from(ENCRYPTED_SEED_ENVELOPE_VERSION, "utf8"))
+    decipher.setAuthTag(tag)
+    const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8")
+    const normalized = normalizeMnemonicPhrase(plain)
+    if (!validateBip39Mnemonic(normalized)) {
+      throw new Error("Decrypted wallet seed failed BIP-39 validation.")
+    }
+    return normalized
+  } finally {
+    key.fill(0)
+  }
 }
 
 export function resolveWalletPaths(options: WalletCustodyOptions = {}): WalletPaths {
@@ -52,12 +137,22 @@ export function resolveWalletPaths(options: WalletCustodyOptions = {}): WalletPa
       ? path.resolve(explicitDir)
       : path.join(homeDir, ".openagents", "wallet")
 
+  const encryptedSeedPath = path.join(walletDir, "seed-v1.enc")
+
   return {
     walletDir,
     storageDir: path.join(walletDir, `spark-${network}`),
-    seedPath: path.join(walletDir, "seed.mnemonic"),
+    seedPath: encryptedSeedPath,
+    encryptedSeedPath,
+    legacyPlaintextSeedPath: path.join(walletDir, "seed.mnemonic"),
     statePath: path.join(walletDir, "state.json"),
     policyPath: path.join(walletDir, "policy.json"),
+    legacyTraceSellerEncryptedSeedPath: path.join(
+      homeDir,
+      ".openagents",
+      "trace-seller",
+      "wallet-seed.enc"
+    ),
     legacyTraceSellerSeedPath: path.join(
       homeDir,
       ".openagents",
@@ -75,15 +170,23 @@ export function resolveWalletNetwork(
   return raw === "regtest" ? "regtest" : "mainnet"
 }
 
+function isIsolatedDirectory(options: WalletCustodyOptions): boolean {
+  const env = options.env ?? process.env
+  if (options.walletDir !== undefined || env.OPENAGENTS_WALLET_DIR || env.OA_WALLET_DIR) {
+    return true
+  }
+  if (options.homeDir !== undefined && path.resolve(options.homeDir) !== path.resolve(os.homedir())) {
+    return true
+  }
+  return false
+}
+
 function shouldUseMacKeychain(options: WalletCustodyOptions): boolean {
   const env = options.env ?? process.env
   if (options.allowKeychain === false) return false
-  if (options.walletDir !== undefined || env.OPENAGENTS_WALLET_DIR || env.OA_WALLET_DIR) {
-    // Explicit isolated directory (e.g. tests or multi-wallet profiles) uses file custody
+  if (isIsolatedDirectory(options)) {
+    // Explicit isolated directory (e.g. tests or multi-wallet profiles) uses encrypted file custody
     // so it never collides with the user's primary macOS Keychain slot.
-    return false
-  }
-  if (options.homeDir !== undefined && path.resolve(options.homeDir) !== path.resolve(os.homedir())) {
     return false
   }
   if (process.platform !== "darwin") return false
@@ -93,7 +196,31 @@ function shouldUseMacKeychain(options: WalletCustodyOptions): boolean {
   return true
 }
 
-function readMacKeychainSecret(service: string, account: string): string | null {
+function escapeSecurityInteractiveArg(value: string): string {
+  if (/[\r\n\0]/.test(value)) {
+    throw new Error("Keychain interactive argument cannot contain CR, LF, or NUL bytes.")
+  }
+  const escaped = value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')
+  return `"${escaped}"`
+}
+
+/**
+ * Formats an `add-generic-password` command line for `/usr/bin/security -i` stdin so
+ * ZERO secret bytes ever appear on process `argv`.
+ */
+export function buildSecurityAddGenericPasswordStdin(
+  service: string,
+  account: string,
+  secret: string
+): string {
+  if (!service || !account) {
+    throw new Error("Keychain service and account names must be non-empty.")
+  }
+  return `add-generic-password -U -s ${escapeSecurityInteractiveArg(service)} -a ${escapeSecurityInteractiveArg(account)} -w ${escapeSecurityInteractiveArg(secret)}\n`
+}
+
+export function readMacKeychainSecret(service: string, account: string): string | null {
+  if (process.platform !== "darwin") return null
   try {
     const out = execFileSync(
       "/usr/bin/security",
@@ -107,20 +234,35 @@ function readMacKeychainSecret(service: string, account: string): string | null 
   }
 }
 
-function writeMacKeychainSecret(service: string, account: string, secret: string): boolean {
+export function writeMacKeychainSecret(service: string, account: string, secret: string): boolean {
+  if (process.platform !== "darwin") return false
   try {
-    execFileSync(
-      "/usr/bin/security",
-      ["add-generic-password", "-U", "-s", service, "-a", account, "-w", secret],
-      { stdio: ["ignore", "ignore", "ignore"], timeout: 3_000 }
-    )
+    const stdinPayload = buildSecurityAddGenericPasswordStdin(service, account, secret)
+    execFileSync("/usr/bin/security", ["-i"], {
+      input: stdinPayload,
+      stdio: ["pipe", "ignore", "pipe"],
+      timeout: 5_000
+    })
     return true
   } catch {
     return false
   }
 }
 
-function readSeedFile(seedPath: string): string | null {
+export function deleteMacKeychainSecret(service: string, account: string): boolean {
+  if (process.platform !== "darwin") return false
+  try {
+    execFileSync("/usr/bin/security", ["delete-generic-password", "-s", service, "-a", account], {
+      stdio: ["ignore", "ignore", "ignore"],
+      timeout: 3_000
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
+function readPlaintextSeedFile(seedPath: string): string | null {
   try {
     const content = fs.readFileSync(seedPath, "utf8").trim()
     return content.length > 0 ? content : null
@@ -129,22 +271,57 @@ function readSeedFile(seedPath: string): string | null {
   }
 }
 
-function writeSeedFile(seedPath: string, mnemonic: string): void {
-  const dir = path.dirname(seedPath)
+function readEncryptedSeedFile(
+  encPath: string,
+  passphrase?: string
+): { readonly found: false } | { readonly found: true; readonly mnemonic: string } {
+  let raw: string
+  try {
+    raw = fs.readFileSync(encPath, "utf8")
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code
+    if (code === "ENOENT") return { found: false }
+    throw error
+  }
+  const parsed = JSON.parse(raw) as EncryptedSeedEnvelopeV1
+  const mnemonic = openMnemonicEnvelope(parsed, passphrase)
+  return { found: true, mnemonic }
+}
+
+let seedWriteSeq = 0
+
+function writeEncryptedSeedFile(encPath: string, mnemonic: string, passphrase?: string): void {
+  const dir = path.dirname(encPath)
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
   try {
     fs.chmodSync(dir, 0o700)
   } catch {
     // Ignore on filesystems without POSIX chmod
   }
-  const tmpPath = `${seedPath}.${process.pid}.${Date.now()}.tmp`
-  fs.writeFileSync(tmpPath, `${mnemonic.trim()}\n`, { mode: 0o600 })
-  fs.renameSync(tmpPath, seedPath)
+  const envelope = sealMnemonicEnvelope(mnemonic, passphrase)
+  const tmpPath = `${encPath}.${process.pid}.${Date.now()}.${++seedWriteSeq}.tmp`
+  fs.writeFileSync(tmpPath, `${JSON.stringify(envelope, null, 2)}\n`, { mode: 0o600 })
+  fs.renameSync(tmpPath, encPath)
   try {
-    fs.chmodSync(seedPath, 0o600)
+    fs.chmodSync(encPath, 0o600)
   } catch {
     // Ignore
   }
+}
+
+function removeFileIfPresent(filePath: string): void {
+  try {
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath)
+    }
+  } catch {
+    // Non-fatal cleanup
+  }
+}
+
+function resolvePassphrase(options: WalletCustodyOptions): string | undefined {
+  const env = options.env ?? process.env
+  return options.passphrase ?? env.OA_WALLET_PASSPHRASE
 }
 
 function buildSeedMaterial(
@@ -155,9 +332,11 @@ function buildSeedMaterial(
 ): Effect.Effect<WalletSeedMaterial, WalletCustodyError> {
   return Effect.try({
     try: () => {
-      const normalized = mnemonic.trim().replace(/\s+/g, " ")
+      const normalized = normalizeMnemonicPhrase(mnemonic)
       if (!validateBip39Mnemonic(normalized)) {
-        throw new Error("Invalid BIP-39 mnemonic (must be valid 12 or 24 English words with valid checksum).")
+        throw new Error(
+          "Invalid BIP-39 mnemonic (must be valid 12 or 24 English words with valid checksum)."
+        )
       }
       const keypair = deriveNip06AgentIdentity(normalized)
       return {
@@ -181,53 +360,101 @@ function buildSeedMaterial(
  * Read an already-initialized wallet seed without creating a new one.
  * Checks:
  *   1. `OPENAGENTS_WALLET_MNEMONIC` / `OA_WALLET_MNEMONIC` env override
- *   2. macOS Keychain (`openagents.wallet`) when enabled
- *   3. `~/.openagents/wallet/seed.mnemonic` (`0600`)
- *   4. Legacy `~/.openagents/trace-seller/wallet/seed.mnemonic` or Keychain fallback (read-only migration)
+ *   2. macOS Keychain (`openagents.wallet` / `primary-mnemonic`) when enabled
+ *   3. Encrypted envelope `~/.openagents/wallet/seed-v1.enc` (`0600`, AES-256-GCM)
+ *   4. Backward-compat plaintext `~/.openagents/wallet/seed.mnemonic`
+ *   5. Legacy Spark / Trace Seller Keychain (`com.openagents.app.spark` / `seed-v1`,
+ *      `openagents.trace-seller.wallet` / `spark-mnemonic`) and legacy files
  */
 export function readExistingWalletSeed(
   options: WalletCustodyOptions = {}
 ): Effect.Effect<WalletSeedMaterial | null, WalletCustodyError> {
   const env = options.env ?? process.env
   const paths = resolveWalletPaths(options)
+  const passphrase = resolvePassphrase(options)
 
-  const envMnemonic =
-    env.OPENAGENTS_WALLET_MNEMONIC?.trim() || env.OA_WALLET_MNEMONIC?.trim()
+  const envMnemonic = env.OPENAGENTS_WALLET_MNEMONIC?.trim() || env.OA_WALLET_MNEMONIC?.trim()
   if (envMnemonic && envMnemonic.length > 0) {
-    return buildSeedMaterial(envMnemonic, "env", paths.seedPath, false)
+    return buildSeedMaterial(envMnemonic, "env", paths.encryptedSeedPath, false)
   }
 
   const useKeychain = shouldUseMacKeychain(options)
   if (useKeychain) {
     const kc = readMacKeychainSecret(WALLET_KEYCHAIN_SERVICE, WALLET_KEYCHAIN_ACCOUNT)
     if (kc) {
-      return buildSeedMaterial(kc, "keychain", paths.seedPath, false)
+      return buildSeedMaterial(kc, "keychain", paths.encryptedSeedPath, false)
     }
   }
 
-  const fileMnemonic = readSeedFile(paths.seedPath)
-  if (fileMnemonic) {
-    return buildSeedMaterial(fileMnemonic, "file", paths.seedPath, false)
-  }
+  return Effect.gen(function* () {
+    const encResult = yield* Effect.try({
+      try: () => readEncryptedSeedFile(paths.encryptedSeedPath, passphrase),
+      catch: (error) =>
+        new WalletCustodyError({
+          code: "seed_decrypt_failed",
+          message: `Failed to decrypt wallet seed (${paths.encryptedSeedPath}): ${error instanceof Error ? error.message : String(error)}`
+        })
+    })
+    if (encResult.found) {
+      return yield* buildSeedMaterial(encResult.mnemonic, "file", paths.encryptedSeedPath, false)
+    }
 
-  // Transparent migration from existing trace-seller wallet if present in default home
-  if (!options.walletDir && !env.OPENAGENTS_WALLET_DIR && !env.OA_WALLET_DIR) {
-    if (useKeychain) {
-      const legacyKc = readMacKeychainSecret(
-        LEGACY_TRACE_SELLER_KEYCHAIN_SERVICE,
-        LEGACY_TRACE_SELLER_KEYCHAIN_ACCOUNT
+    const legacyPlaintext = readPlaintextSeedFile(paths.legacyPlaintextSeedPath)
+    if (legacyPlaintext) {
+      return yield* buildSeedMaterial(
+        legacyPlaintext,
+        "file",
+        paths.legacyPlaintextSeedPath,
+        false
       )
-      if (legacyKc) {
-        return buildSeedMaterial(legacyKc, "keychain", paths.seedPath, false)
+    }
+
+    // Transparent migration from existing Spark / trace-seller wallet when using default home
+    if (!isIsolatedDirectory(options)) {
+      if (useKeychain) {
+        const legacySparkKc = readMacKeychainSecret(SPARK_KEYCHAIN_SERVICE, SPARK_KEYCHAIN_ACCOUNT)
+        if (legacySparkKc) {
+          return yield* buildSeedMaterial(legacySparkKc, "keychain", paths.encryptedSeedPath, false)
+        }
+        const legacyTraceSellerKc = readMacKeychainSecret(
+          LEGACY_TRACE_SELLER_KEYCHAIN_SERVICE,
+          LEGACY_TRACE_SELLER_KEYCHAIN_ACCOUNT
+        )
+        if (legacyTraceSellerKc) {
+          return yield* buildSeedMaterial(
+            legacyTraceSellerKc,
+            "keychain",
+            paths.encryptedSeedPath,
+            false
+          )
+        }
+      }
+
+      const legacyTraceSellerEnc = yield* Effect.try({
+        try: () => readEncryptedSeedFile(paths.legacyTraceSellerEncryptedSeedPath, passphrase),
+        catch: (error) =>
+          new WalletCustodyError({
+            code: "seed_decrypt_failed",
+            message: `Failed to decrypt legacy trace-seller wallet seed (${paths.legacyTraceSellerEncryptedSeedPath}): ${error instanceof Error ? error.message : String(error)}`
+          })
+      })
+      if (legacyTraceSellerEnc.found) {
+        return yield* buildSeedMaterial(
+          legacyTraceSellerEnc.mnemonic,
+          "file",
+          paths.legacyTraceSellerEncryptedSeedPath,
+          false
+        )
+      }
+
+      const legacyFile = readPlaintextSeedFile(paths.legacyTraceSellerSeedPath)
+      if (legacyFile) {
+        return yield* buildSeedMaterial(legacyFile, "file", paths.legacyTraceSellerSeedPath, false)
       }
     }
-    const legacyFile = readSeedFile(paths.legacyTraceSellerSeedPath)
-    if (legacyFile) {
-      return buildSeedMaterial(legacyFile, "file", paths.legacyTraceSellerSeedPath, false)
-    }
-  }
 
-  return Effect.succeed(null)
+    return null
+  })
 }
 
 export function hasInitializedWalletSeedSync(options: WalletCustodyOptions = {}): boolean {
@@ -236,27 +463,33 @@ export function hasInitializedWalletSeedSync(options: WalletCustodyOptions = {})
   if (env.OPENAGENTS_WALLET_MNEMONIC?.trim() || env.OA_WALLET_MNEMONIC?.trim()) {
     return true
   }
-  if (fs.existsSync(paths.seedPath)) return true
-  if (
-    !options.walletDir &&
-    !env.OPENAGENTS_WALLET_DIR &&
-    !env.OA_WALLET_DIR &&
-    fs.existsSync(paths.legacyTraceSellerSeedPath)
-  ) {
+  if (fs.existsSync(paths.encryptedSeedPath) || fs.existsSync(paths.legacyPlaintextSeedPath)) {
     return true
+  }
+  if (!isIsolatedDirectory(options)) {
+    if (
+      fs.existsSync(paths.legacyTraceSellerEncryptedSeedPath) ||
+      fs.existsSync(paths.legacyTraceSellerSeedPath)
+    ) {
+      return true
+    }
   }
   if (shouldUseMacKeychain(options)) {
     if (readMacKeychainSecret(WALLET_KEYCHAIN_SERVICE, WALLET_KEYCHAIN_ACCOUNT)) {
       return true
     }
-    if (
-      !options.walletDir &&
-      readMacKeychainSecret(
-        LEGACY_TRACE_SELLER_KEYCHAIN_SERVICE,
-        LEGACY_TRACE_SELLER_KEYCHAIN_ACCOUNT
-      )
-    ) {
-      return true
+    if (!isIsolatedDirectory(options)) {
+      if (readMacKeychainSecret(SPARK_KEYCHAIN_SERVICE, SPARK_KEYCHAIN_ACCOUNT)) {
+        return true
+      }
+      if (
+        readMacKeychainSecret(
+          LEGACY_TRACE_SELLER_KEYCHAIN_SERVICE,
+          LEGACY_TRACE_SELLER_KEYCHAIN_ACCOUNT
+        )
+      ) {
+        return true
+      }
     }
   }
   return false
@@ -264,6 +497,8 @@ export function hasInitializedWalletSeedSync(options: WalletCustodyOptions = {})
 
 /**
  * Load an existing wallet seed or generate and persist a fresh 12-word BIP-39 mnemonic.
+ * Never writes plaintext `seed.mnemonic`; persists to macOS Keychain (via stdin) or
+ * AES-256-GCM `seed-v1.enc` (`0600`).
  */
 export function loadOrCreateWalletSeed(
   options: WalletCustodyOptions = {}
@@ -275,40 +510,46 @@ export function loadOrCreateWalletSeed(
     }
 
     const paths = resolveWalletPaths(options)
+    const passphrase = resolvePassphrase(options)
     const mnemonic = generateBip39Mnemonic12()
     const useKeychain = shouldUseMacKeychain(options)
 
     let storageBackend: "keychain" | "file" = "file"
-    if (useKeychain && writeMacKeychainSecret(WALLET_KEYCHAIN_SERVICE, WALLET_KEYCHAIN_ACCOUNT, mnemonic)) {
+    if (
+      useKeychain &&
+      writeMacKeychainSecret(WALLET_KEYCHAIN_SERVICE, WALLET_KEYCHAIN_ACCOUNT, mnemonic)
+    ) {
       storageBackend = "keychain"
-      // Also ensure walletDir exists with 0700 for state/policy/spark storage
       fs.mkdirSync(paths.walletDir, { recursive: true, mode: 0o700 })
+      removeFileIfPresent(paths.legacyPlaintextSeedPath)
     } else {
       yield* Effect.try({
-        try: () => writeSeedFile(paths.seedPath, mnemonic),
+        try: () => writeEncryptedSeedFile(paths.encryptedSeedPath, mnemonic, passphrase),
         catch: (error) =>
           new WalletCustodyError({
             code: "seed_write_failed",
-            message: `Failed to persist wallet seed file: ${error instanceof Error ? error.message : String(error)}`
+            message: `Failed to persist encrypted wallet seed file: ${error instanceof Error ? error.message : String(error)}`
           })
       })
+      removeFileIfPresent(paths.legacyPlaintextSeedPath)
       storageBackend = "file"
     }
 
-    return yield* buildSeedMaterial(mnemonic, storageBackend, paths.seedPath, true)
+    return yield* buildSeedMaterial(mnemonic, storageBackend, paths.encryptedSeedPath, true)
   })
 }
 
 /**
  * Import a user-supplied 12- or 24-word BIP-39 mnemonic.
  * Refuses to overwrite an already-initialized wallet unless `force: true`.
+ * Never writes plaintext `seed.mnemonic` and removes any stale plaintext file once persisted.
  */
 export function importWalletSeed(
   mnemonic: string,
   options: WalletCustodyOptions & { readonly force?: boolean | undefined } = {}
 ): Effect.Effect<WalletSeedMaterial, WalletCustodyError> {
   return Effect.gen(function* () {
-    const normalized = mnemonic.trim().replace(/\s+/g, " ")
+    const normalized = normalizeMnemonicPhrase(mnemonic)
     if (!validateBip39Mnemonic(normalized)) {
       return yield* Effect.fail(
         new WalletCustodyError({
@@ -323,34 +564,39 @@ export function importWalletSeed(
       return yield* Effect.fail(
         new WalletCustodyError({
           code: "wallet_already_exists",
-          message: "A wallet is already initialized. Pass force=true only after backing up your existing recovery phrase."
+          message:
+            "A wallet is already initialized. Pass force=true only after backing up your existing recovery phrase."
         })
       )
     }
 
     const paths = resolveWalletPaths(options)
+    const passphrase = resolvePassphrase(options)
     const useKeychain = shouldUseMacKeychain(options)
     let storageBackend: "keychain" | "file" = "file"
 
-    if (useKeychain && writeMacKeychainSecret(WALLET_KEYCHAIN_SERVICE, WALLET_KEYCHAIN_ACCOUNT, normalized)) {
+    if (
+      useKeychain &&
+      writeMacKeychainSecret(WALLET_KEYCHAIN_SERVICE, WALLET_KEYCHAIN_ACCOUNT, normalized)
+    ) {
       storageBackend = "keychain"
       fs.mkdirSync(paths.walletDir, { recursive: true, mode: 0o700 })
-      // If a plaintext seed file existed before, keep storage consistent
-      if (fs.existsSync(paths.seedPath)) {
-        writeSeedFile(paths.seedPath, normalized)
-      }
+      // Keep storage consistent: remove stale plaintext and encrypted fallback files once Keychain holds the new seed.
+      removeFileIfPresent(paths.legacyPlaintextSeedPath)
+      removeFileIfPresent(paths.encryptedSeedPath)
     } else {
       yield* Effect.try({
-        try: () => writeSeedFile(paths.seedPath, normalized),
+        try: () => writeEncryptedSeedFile(paths.encryptedSeedPath, normalized, passphrase),
         catch: (error) =>
           new WalletCustodyError({
             code: "seed_write_failed",
-            message: `Failed to persist imported seed: ${error instanceof Error ? error.message : String(error)}`
+            message: `Failed to persist imported encrypted seed: ${error instanceof Error ? error.message : String(error)}`
           })
       })
+      removeFileIfPresent(paths.legacyPlaintextSeedPath)
       storageBackend = "file"
     }
 
-    return yield* buildSeedMaterial(normalized, storageBackend, paths.seedPath, true)
+    return yield* buildSeedMaterial(normalized, storageBackend, paths.encryptedSeedPath, true)
   })
 }

@@ -22,6 +22,7 @@ import {
 } from "@openagentsinc/effect-acp"
 import type { ToolApprovalDecision } from "../chat/permissions.ts"
 import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts"
+import type { WalletRuntimeSnapshot } from "../wallet/walletRuntime.ts"
 import {
   PsionicDaemonServer,
   readDaemonStateFile,
@@ -65,6 +66,12 @@ export interface AttachStreamHandle extends AsyncIterable<DaemonSessionEvent> {
 }
 
 export interface SkillsEventStreamHandle extends AsyncIterable<DaemonSkillsChangedEvent> {
+  readonly ready: Promise<void>
+  readonly disconnect: () => void
+  readonly closed: Promise<void>
+}
+
+export interface WalletEventStreamHandle {
   readonly ready: Promise<void>
   readonly disconnect: () => void
   readonly closed: Promise<void>
@@ -352,6 +359,173 @@ export class PsionicDaemonClient {
       input,
       Schema.decodeUnknownSync(SkillsExtraRootsSetResponseSchema)
     )
+  }
+
+  async getWalletStatus(
+    options: { readonly sync?: boolean | undefined } = {}
+  ): Promise<WalletRuntimeSnapshot> {
+    if (typeof __PSIONIC_FEATURE_WALLET__ === "undefined" || !__PSIONIC_FEATURE_WALLET__) {
+      throw new DaemonClientError("Wallet endpoints are disabled in this build.", 404)
+    }
+    const qs = options.sync ? "?sync=true" : ""
+    const res = await this.fetchImpl(`${this.url}/api/wallet/status${qs}`, {
+      method: "GET",
+      headers: this.buildAuthHeaders({ accept: "application/json" })
+    })
+    const text = await res.text()
+    if (!res.ok) {
+      let msg = `Daemon request '/api/wallet/status' failed with status ${res.status}`
+      try {
+        const parsed = JSON.parse(text) as { message?: unknown }
+        if (typeof parsed.message === "string" && parsed.message.length > 0) msg = parsed.message
+      } catch {
+        if (text.trim().length > 0) msg = text.trim()
+      }
+      throw new DaemonClientError(msg, res.status)
+    }
+    return JSON.parse(text) as WalletRuntimeSnapshot
+  }
+
+  async runWalletAction<T = unknown>(
+    action: string,
+    payload: Record<string, unknown> = {}
+  ): Promise<T> {
+    if (typeof __PSIONIC_FEATURE_WALLET__ === "undefined" || !__PSIONIC_FEATURE_WALLET__) {
+      throw new DaemonClientError("Wallet endpoints are disabled in this build.", 404)
+    }
+    const res = await this.fetchImpl(`${this.url}/api/wallet/action`, {
+      method: "POST",
+      headers: this.buildAuthHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify({ action, payload })
+    })
+    const text = await res.text()
+    if (!res.ok) {
+      let msg = `Daemon wallet action '${action}' failed with status ${res.status}`
+      try {
+        const parsed = JSON.parse(text) as { message?: unknown }
+        if (typeof parsed.message === "string" && parsed.message.length > 0) msg = parsed.message
+      } catch {
+        if (text.trim().length > 0) msg = text.trim()
+      }
+      throw new DaemonClientError(msg, res.status)
+    }
+    return (text.trim().length > 0 ? JSON.parse(text) : {}) as T
+  }
+
+  subscribeWalletEvents(
+    options: {
+      readonly signal?: AbortSignal | undefined
+      readonly onSnapshot?: ((snapshot: WalletRuntimeSnapshot) => void) | undefined
+    } = {}
+  ): WalletEventStreamHandle {
+    if (typeof __PSIONIC_FEATURE_WALLET__ === "undefined" || !__PSIONIC_FEATURE_WALLET__) {
+      return {
+        ready: Promise.resolve(),
+        disconnect: () => {},
+        closed: Promise.resolve()
+      }
+    }
+    const abortCtrl = new AbortController()
+    let ended = false
+    let resolveClosed!: () => void
+    let resolveReady!: () => void
+    let rejectReady!: (err: unknown) => void
+    let readySettled = false
+
+    const closed = new Promise<void>((resolve) => {
+      resolveClosed = resolve
+    })
+    const ready = new Promise<void>((resolve, reject) => {
+      resolveReady = resolve
+      rejectReady = reject
+    })
+    // Prevent unhandled rejections if callers don't explicitly await `ready`.
+    ready.catch(() => {})
+
+    const markReady = (): void => {
+      if (readySettled) return
+      readySettled = true
+      resolveReady()
+    }
+    const failReady = (err: Error): void => {
+      if (readySettled) return
+      readySettled = true
+      rejectReady(err)
+    }
+    const finish = (err?: Error): void => {
+      if (ended) return
+      ended = true
+      if (err) failReady(err)
+      else markReady()
+      resolveClosed()
+    }
+    const disconnect = (): void => {
+      if (!abortCtrl.signal.aborted) abortCtrl.abort()
+      finish()
+    }
+
+    if (options.signal?.aborted) {
+      finish()
+    } else {
+      options.signal?.addEventListener("abort", disconnect, { once: true })
+      void (async () => {
+        const res = await this.fetchImpl(`${this.url}/api/wallet/events`, {
+          method: "GET",
+          headers: this.buildAuthHeaders({ accept: "text/event-stream" }),
+          signal: abortCtrl.signal
+        })
+        if (!res.ok || !res.body) {
+          throw new DaemonClientError(
+            `Failed to subscribe to /api/wallet/events (status ${res.status})`,
+            res.status
+          )
+        }
+        markReady()
+        const reader = res.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ""
+        try {
+          for (;;) {
+            const step = await reader.read()
+            if (step.done || ended) break
+            buffer += decoder.decode(step.value, { stream: true })
+            let sepIdx = buffer.indexOf("\n\n")
+            while (sepIdx !== -1) {
+              const rawFrame = buffer.slice(0, sepIdx)
+              buffer = buffer.slice(sepIdx + 2)
+              sepIdx = buffer.indexOf("\n\n")
+              const dataLines: Array<string> = []
+              for (const line of rawFrame.split("\n")) {
+                if (line.startsWith("data:")) {
+                  dataLines.push(line.slice(5).trimStart())
+                }
+              }
+              if (dataLines.length === 0) continue
+              try {
+                const parsed = JSON.parse(dataLines.join("\n")) as WalletRuntimeSnapshot
+                if (parsed && typeof parsed.balanceSats === "number") {
+                  options.onSnapshot?.(parsed)
+                }
+              } catch {
+                // Ignore malformed or keep-alive frames
+              }
+            }
+          }
+          finish()
+        } finally {
+          void reader.cancel().catch(() => undefined)
+        }
+      })()
+        .catch((err) => {
+          if (abortCtrl.signal.aborted) finish()
+          else finish(err instanceof Error ? err : new Error(String(err)))
+        })
+        .finally(() => {
+          options.signal?.removeEventListener("abort", disconnect)
+        })
+    }
+
+    return { ready, disconnect, closed }
   }
 
   subscribeSkillsChanged(

@@ -256,6 +256,17 @@ export function writeChecksumsManifest(
 
 export type NpmBuildProfile = "local-psionic" | "dev" | "cloud" | "v04-cloud" | "v05-cloud"
 
+export function isWalletEnabledForProfile(
+  profile: NpmBuildProfile,
+  version: string = PKG_JSON.version
+): boolean {
+  if (profile === "v05-cloud") return true
+  if (profile === "cloud" || profile === "v04-cloud") {
+    return isPsionicVersionAtLeast05(version)
+  }
+  return false
+}
+
 export function buildProfileCompileArgs(profile: NpmBuildProfile): readonly string[] {
   // Workspace Trust is strictly opt-in via runtime `PSIONIC_FEATURE_WORKSPACE_TRUST=1` across ALL build profiles.
   const workspaceTrustDefine = "__PSIONIC_FEATURE_WORKSPACE_TRUST__=false"
@@ -264,15 +275,15 @@ export function buildProfileCompileArgs(profile: NpmBuildProfile): readonly stri
       profile === "v05-cloud" ||
       profile === "v04-cloud" ||
       isPsionicVersionAtLeast05(PKG_JSON.version)
-    const enableV05Wallet =
-      profile === "v05-cloud" ||
-      isPsionicVersionAtLeast05(PKG_JSON.version)
+    const enableV05Wallet = isWalletEnabledForProfile(profile, PKG_JSON.version)
     return [
       "--conditions=psionic-cloud",
       "--conditions=psionic-delegates",
       "--conditions=psionic-dev-tbench",
       ...(enableV05TraceSeller ? ["--conditions=psionic-trace-seller"] : []),
-      ...(enableV05Wallet ? ["--conditions=psionic-wallet"] : []),
+      ...(enableV05Wallet
+        ? ["--conditions=psionic-wallet", "--external", "@breeztech/breez-sdk-spark"]
+        : []),
       "--define",
       '__PSIONIC_BUILD_PROFILE__="cloud"',
       "--define",
@@ -469,6 +480,72 @@ function copyIfPresent(src: string, dest: string, executable: boolean): boolean 
  * (`libopentui.dylib`, `libopentui.so`, or `opentui.dll`) so compiled standalone binaries
  * never need `node_modules/@opentui` at runtime.
  */
+function resolveBreezSdkNodejsDir(): string {
+  const walletPkgJson = path.resolve(APP_DIR, "..", "..", "packages", "wallet", "package.json")
+  const candidateRoots: Array<string> = []
+  if (fs.existsSync(walletPkgJson)) {
+    try {
+      const walletReq = createRequire(fs.realpathSync(walletPkgJson))
+      const breezPkgJson = walletReq.resolve("@breeztech/breez-sdk-spark/package.json")
+      candidateRoots.push(path.join(path.dirname(breezPkgJson), "nodejs"))
+    } catch {
+      // Fall through to direct candidate paths
+    }
+  }
+  candidateRoots.push(
+    path.resolve(APP_DIR, "..", "..", "packages", "wallet", "node_modules", "@breeztech", "breez-sdk-spark", "nodejs"),
+    path.join(APP_DIR, "node_modules", "@breeztech", "breez-sdk-spark", "nodejs"),
+    path.resolve(APP_DIR, "..", "..", "node_modules", "@breeztech", "breez-sdk-spark", "nodejs")
+  )
+  for (const dir of candidateRoots) {
+    if (
+      fs.existsSync(path.join(dir, "breez_sdk_spark_wasm_bg.wasm")) &&
+      fs.existsSync(path.join(dir, "index.js")) &&
+      fs.existsSync(path.join(dir, "storage", "index.cjs")) &&
+      fs.existsSync(path.join(dir, "tree-store", "index.cjs"))
+    ) {
+      return dir
+    }
+  }
+  throw new Error(
+    `[build-npm] could not locate @breeztech/breez-sdk-spark/nodejs (WASM + SQLite storage) for v0.5+ wallet packaging.`
+  )
+}
+
+function stageBreezSdkSparkRuntime(targetBinDir: string): void {
+  const srcNodejs = resolveBreezSdkNodejsDir()
+  const destDir = path.join(targetBinDir, "breez-sdk-spark")
+  fs.rmSync(destDir, { recursive: true, force: true })
+  fs.mkdirSync(destDir, { recursive: true })
+
+  for (const file of [
+    "index.js",
+    "index.mjs",
+    "package.json",
+    "breez_sdk_spark_wasm.js",
+    "breez_sdk_spark_wasm_bg.wasm"
+  ]) {
+    const src = path.join(srcNodejs, file)
+    if (!fs.existsSync(src)) {
+      throw new Error(`[build-npm] missing required Breez Spark SDK file: ${src}`)
+    }
+    fs.copyFileSync(src, path.join(destDir, file))
+  }
+
+  for (const subdir of ["storage", "tree-store"] as const) {
+    const srcSub = path.join(srcNodejs, subdir)
+    const destSub = path.join(destDir, subdir)
+    fs.mkdirSync(destSub, { recursive: true })
+    for (const file of ["index.cjs", "errors.cjs", "migrations.cjs", "package.json"]) {
+      const src = path.join(srcSub, file)
+      if (!fs.existsSync(src)) {
+        throw new Error(`[build-npm] missing required Breez Spark SDK ${subdir} file: ${src}`)
+      }
+      fs.copyFileSync(src, path.join(destSub, file))
+    }
+  }
+}
+
 function resolveOpenTuiNativeLib(spec: PlatformTargetSpec): string {
   const corePkgJsonPath = path.join(APP_DIR, "node_modules", "@opentui", "core", "package.json")
   if (fs.existsSync(corePkgJsonPath)) {
@@ -647,6 +724,12 @@ function buildPlatformPackage(
     fs.chmodSync(opentuiLibDest, 0o755)
   }
   staged.push(spec.opentuiLibFile)
+
+  // Stage @breeztech/breez-sdk-spark WASM + SQLite runtime strictly in v0.5+ wallet builds.
+  if (isWalletEnabledForProfile(profile, version)) {
+    stageBreezSdkSparkRuntime(targetBinDir)
+    staged.push("breez-sdk-spark/")
+  }
 
   const requiredSet = new Set(spec.nativeFiles)
   for (const file of [...spec.nativeFiles, ...spec.optionalNativeFiles]) {
@@ -870,9 +953,14 @@ if (isDirectExecution) {
     console.log(
       `[build-npm] wrote verified purity receipt: ${path.join(opts.outDir, "purity-receipt.json")}`
     )
-  } else if (opts.profile === "cloud") {
-    console.log(`[build-npm] running v0.3 unified Local+Cloud bundle verification gate…`)
-    const receipt = verifyCloudBundle({ outDir: opts.outDir })
+  } else if (opts.profile === "cloud" || opts.profile === "v05-cloud") {
+    console.log(
+      `[build-npm] running ${opts.profile === "v05-cloud" ? "v0.5" : "v0.3"} unified Local+Cloud bundle verification gate…`
+    )
+    const receipt = verifyCloudBundle({
+      outDir: opts.outDir,
+      profile: opts.profile
+    })
     const passedCount = receipt.checks.filter((c) => c.passed).length
     console.log(
       `[build-npm] cloud gate: ${receipt.ok ? "PASS" : "FAIL"} (${passedCount}/${receipt.checks.length} smoke)`

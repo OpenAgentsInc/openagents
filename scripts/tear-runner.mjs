@@ -43,7 +43,8 @@ export const MODEL_SUITES = [
   "apps/psionic-code/tests/tear/shutdown-coordinator.tear.ts",
   "apps/psionic-code/tests/tear/compaction-shake.tear.ts",
   "apps/psionic-code/tests/tear/stall-watchdog.tear.ts",
-  "packages/agent/src/psionic-engine/__tests__/goalVerificationGate.tear.ts"
+  "packages/agent/src/psionic-engine/__tests__/goalVerificationGate.tear.ts",
+  "packages/wallet/tests/wallet.tear.ts"
 ]
 
 /** Multi-host process system tests (`*.system.ts`). */

@@ -21,20 +21,30 @@ export const normalizeMnemonicPhrase = (mnemonic: string): string =>
     .filter((w) => w.length > 0)
     .join(" ")
 
-export const entropyToMnemonic12 = (entropy16: Uint8Array): string => {
-  if (entropy16.byteLength !== 16) {
-    throw new Error(`Expected 16 bytes of entropy for 12-word BIP-39 mnemonic, got ${entropy16.byteLength}.`)
+export const entropyToMnemonic = (entropy: Uint8Array): string => {
+  const byteLength = entropy.byteLength
+  if (
+    byteLength !== 16 &&
+    byteLength !== 20 &&
+    byteLength !== 24 &&
+    byteLength !== 28 &&
+    byteLength !== 32
+  ) {
+    throw new Error(
+      `Expected 16, 20, 24, 28, or 32 bytes of entropy for BIP-39 mnemonic, got ${byteLength}.`
+    )
   }
-  const hash = crypto.createHash("sha256").update(entropy16).digest()
+  const hash = crypto.createHash("sha256").update(entropy).digest()
   let bits = ""
-  for (const byte of entropy16) {
+  for (const byte of entropy) {
     bits += byte.toString(2).padStart(8, "0")
   }
-  // 128 bits entropy -> 4 bits SHA-256 checksum = 132 bits = 12 * 11-bit words
-  bits += hash[0]!.toString(2).padStart(8, "0").slice(0, 4)
+  const checksumBitsLen = byteLength / 4
+  bits += hash[0]!.toString(2).padStart(8, "0").slice(0, checksumBitsLen)
 
+  const wordCount = bits.length / 11
   const words: Array<string> = []
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < wordCount; i++) {
     const idx = Number.parseInt(bits.slice(i * 11, (i + 1) * 11), 2)
     const word = BIP39_ENGLISH_WORDS[idx]
     if (!word) {
@@ -45,20 +55,34 @@ export const entropyToMnemonic12 = (entropy16: Uint8Array): string => {
   return words.join(" ")
 }
 
-export const generateBip39Mnemonic12 = (): string =>
-  entropyToMnemonic12(crypto.randomBytes(16))
+export const entropyToMnemonic12 = (entropy16: Uint8Array): string => {
+  if (entropy16.byteLength !== 16) {
+    throw new Error(`Expected 16 bytes of entropy for 12-word BIP-39 mnemonic, got ${entropy16.byteLength}.`)
+  }
+  return entropyToMnemonic(entropy16)
+}
 
-export const validateBip39Mnemonic = (rawMnemonic: string): boolean => {
+export const mnemonicToEntropy = (rawMnemonic: string): Buffer => {
   const normalized = normalizeMnemonicPhrase(rawMnemonic)
-  if (!normalized) return false
+  if (!normalized) {
+    throw new Error("Invalid BIP-39 mnemonic phrase (empty).")
+  }
   const words = normalized.split(" ")
-  if (words.length !== 12 && words.length !== 15 && words.length !== 18 && words.length !== 21 && words.length !== 24) {
-    return false
+  if (
+    words.length !== 12 &&
+    words.length !== 15 &&
+    words.length !== 18 &&
+    words.length !== 21 &&
+    words.length !== 24
+  ) {
+    throw new Error(`Invalid BIP-39 mnemonic word count: ${words.length}.`)
   }
   let bits = ""
   for (const w of words) {
     const idx = BIP39_WORD_TO_INDEX.get(w)
-    if (idx === undefined) return false
+    if (idx === undefined) {
+      throw new Error("Invalid BIP-39 mnemonic phrase (unknown word).")
+    }
     bits += idx.toString(2).padStart(11, "0")
   }
   const checksumBitsLen = words.length / 3
@@ -75,7 +99,25 @@ export const validateBip39Mnemonic = (rawMnemonic: string): boolean => {
     .padStart(8, "0")
     .slice(0, checksumBitsLen)
   const actualChecksumBits = bits.slice(entropyBitsLen)
-  return actualChecksumBits === expectedChecksumBits
+  if (actualChecksumBits !== expectedChecksumBits) {
+    throw new Error("Invalid BIP-39 mnemonic phrase (checksum mismatch).")
+  }
+  return entropyBytes
+}
+
+export const generateBip39Mnemonic12 = (): string =>
+  entropyToMnemonic(crypto.randomBytes(16))
+
+export const generateBip39Mnemonic24 = (): string =>
+  entropyToMnemonic(crypto.randomBytes(32))
+
+export const validateBip39Mnemonic = (rawMnemonic: string): boolean => {
+  try {
+    mnemonicToEntropy(rawMnemonic)
+    return true
+  } catch {
+    return false
+  }
 }
 
 export const mnemonicToSeedBytes = (rawMnemonic: string, passphrase = ""): Buffer => {

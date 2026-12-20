@@ -219,6 +219,7 @@ export interface ChatAppModalCoordinator {
     customRender?: ModalCustomRenderer | undefined
   ) => void
   readonly dispatchKey: (key: ModalKeyInput) => ModalKeyResult
+  readonly dispatchPaste: (text: string) => ModalKeyResult
   readonly notifyResize: (cols: number, rows: number) => void
   readonly renderTop: (renderer: CliRenderer, container: BoxRenderable, theme: PsionicThemeTokens) => boolean
   readonly clear: () => void
@@ -440,6 +441,23 @@ export function createChatAppModalCoordinator(options?: {
     dispatchKey(key: ModalKeyInput): ModalKeyResult {
       const outcome = stack.dispatchKey(key)
       pruneStaleRenderers()
+      if (outcome.handled) options?.onChange?.()
+      return outcome
+    },
+    dispatchPaste(text: string): ModalKeyResult {
+      const top = stack.top()
+      if (!top) return { handled: false }
+      const pasteable = top.descriptor as ModalOverlayDescriptor<unknown, unknown> & {
+        readonly handlePaste?: ((rawText: string) => ModalKeyResult) | undefined
+      }
+      if (typeof pasteable.handlePaste !== "function") {
+        return { handled: false }
+      }
+      const outcome = pasteable.handlePaste(text)
+      if (outcome.handled && outcome.close) {
+        stack.pop(outcome.result)
+        pruneStaleRenderers()
+      }
       if (outcome.handled) options?.onChange?.()
       return outcome
     },
@@ -1706,27 +1724,7 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
         let runtimeRef: import("../wallet/walletRuntime.ts").PsionicWalletRuntime | undefined
         let unsubscribe: (() => void) | undefined
         const initialState = mod.createWalletModalState(
-          {
-            initialized: false,
-            connected: false,
-            network: "mainnet",
-            balanceSats: 0,
-            sparkAddress: null,
-            npub: null,
-            pubkeyHex: null,
-            storageBackend: null,
-            lastSyncedAtMs: null,
-            storageDir: "",
-            loading: true,
-            policy: {
-              autoApproveMaxSats: 0,
-              maxSingleSendSats: 50_000,
-              dailySpendLimitSats: 100_000,
-              allowOnchainWithdraw: true
-            },
-            spentLast24hSats: 0,
-            remainingDailySats: 100_000
-          },
+          mod.createInitialWalletModalSnapshot(),
           initialTab
         )
         const ensureRuntime = async () => {
@@ -1828,13 +1826,14 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
                 if (action.type === "prepare_send") {
                   const quote = await rt.prepareSend({
                     destination: action.destination,
-                    amountSats: action.amountSats
+                    amountSats: action.amountSats,
+                    confirmationSpeed: action.confirmationSpeed
                   })
                   setState((prev) => ({
                     ...prev,
                     pendingQuote: quote,
                     busyMessage: undefined,
-                    statusMessage: `Quote ready (fee ${quote.feeSats.toLocaleString("en-US")} sats). Press [Enter] to confirm send.`,
+                    statusMessage: `Quote ready (total ${quote.totalSats.toLocaleString("en-US")} sats · fee ${quote.feeSats.toLocaleString("en-US")} sats). Press [Enter] to confirm send.`,
                     errorMessage: undefined
                   }))
                   return
@@ -1843,7 +1842,10 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
                   const receipt = await rt.send({
                     destination: action.destination,
                     amountSats: action.amountSats,
-                    comment: action.memo
+                    comment: action.memo,
+                    confirmationSpeed: action.confirmationSpeed,
+                    maxApprovedTotalSats: action.maxApprovedTotalSats,
+                    maxApprovedFeeSats: action.maxApprovedFeeSats
                   })
                   setState((prev) => ({
                     ...prev,

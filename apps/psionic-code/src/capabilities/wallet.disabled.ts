@@ -32,5 +32,17 @@ export const walletCapabilities: WalletCapabilities = {
 
   async getRuntime() {
     return undefined
+  },
+
+  async handleDaemonRequest() {
+    return null
+  },
+
+  async attachDaemonClient() {
+    return false
+  },
+
+  detachDaemonClient() {
+    // No-op when wallet feature is disabled.
   }
 }

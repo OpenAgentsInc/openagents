@@ -5,16 +5,16 @@ import { WalletPolicyError } from "./errors.ts"
 
 export interface WalletSpendPolicy {
   /**
-   * Maximum satoshi amount an agent tool (`wallet_send`) may spend without
-   * interactive user approval. Defaults to `0` (always require confirmation).
+   * Maximum satoshi total (`amountSats + feeSats`) an agent tool (`wallet_send`)
+   * may spend without interactive user approval. Defaults to `0` (always require confirmation).
    */
   readonly autoApproveMaxSats: number
   /**
-   * Hard maximum satoshis allowed in a single agentic send.
+   * Hard maximum satoshis (`amountSats + feeSats`) allowed in a single agentic send.
    */
   readonly maxSingleSendSats: number
   /**
-   * Rolling 24-hour satoshi spend cap for agentic sends.
+   * Rolling 24-hour satoshi spend cap (`amountSats + feeSats`) for agentic sends.
    */
   readonly dailySpendLimitSats: number
   /**
@@ -24,6 +24,8 @@ export interface WalletSpendPolicy {
   readonly allowOnchainWithdraw: boolean
 }
 
+export type WalletSpendRecordStatus = "settled" | "pending_unknown"
+
 export interface WalletSpendRecord {
   readonly idempotencyUuid: string
   readonly amountSats: number
@@ -32,6 +34,12 @@ export interface WalletSpendRecord {
   readonly destinationPreview: string
   readonly timestampMs: number
   readonly source: "user_tui" | "agent_tool" | "cli"
+  /**
+   * `"settled"` for confirmed spends, `"pending_unknown"` for ambiguous transport-timeout
+   * reservations that still count against the rolling 24h cap until reconciled by a retry
+   * with the same `idempotencyUuid`.
+   */
+  readonly status?: WalletSpendRecordStatus | undefined
 }
 
 export interface WalletPolicyFile {
@@ -97,16 +105,42 @@ export function readWalletPolicyFileSync(policyPath: string): WalletPolicyFile {
     const text = fs.readFileSync(policyPath, "utf8")
     const parsed = JSON.parse(text) as Partial<WalletPolicyFile>
     const policy = normalizeWalletSpendPolicy(parsed?.policy)
-    const ledger = Array.isArray(parsed?.ledger)
-      ? parsed.ledger.filter(
-          (entry): entry is WalletSpendRecord =>
-            Boolean(entry) &&
-            typeof entry.idempotencyUuid === "string" &&
-            typeof entry.amountSats === "number" &&
-            Number.isFinite(entry.amountSats) &&
-            typeof entry.timestampMs === "number"
-        )
-      : []
+    const ledger: Array<WalletSpendRecord> = []
+    if (Array.isArray(parsed?.ledger)) {
+      for (const entry of parsed.ledger) {
+        if (
+          entry &&
+          typeof entry.idempotencyUuid === "string" &&
+          typeof entry.amountSats === "number" &&
+          Number.isFinite(entry.amountSats) &&
+          typeof entry.timestampMs === "number" &&
+          Number.isFinite(entry.timestampMs)
+        ) {
+          ledger.push({
+            idempotencyUuid: entry.idempotencyUuid,
+            amountSats: sanitizePositiveInt(entry.amountSats, 0),
+            feeSats: sanitizePositiveInt(entry.feeSats, 0),
+            kind:
+              entry.kind === "lightning" ||
+              entry.kind === "spark" ||
+              entry.kind === "onchain" ||
+              entry.kind === "lnurl"
+                ? entry.kind
+                : "lightning",
+            destinationPreview:
+              typeof entry.destinationPreview === "string" ? entry.destinationPreview : "",
+            timestampMs: entry.timestampMs,
+            source:
+              entry.source === "user_tui" || entry.source === "agent_tool" || entry.source === "cli"
+                ? entry.source
+                : "agent_tool",
+            ...(entry.status === "settled" || entry.status === "pending_unknown"
+              ? { status: entry.status }
+              : {})
+          })
+        }
+      }
+    }
     return {
       schemaVersion: 1,
       policy,
@@ -121,6 +155,8 @@ export function readWalletPolicyFileSync(policyPath: string): WalletPolicyFile {
   }
 }
 
+let atomicWriteSeq = 0
+
 function writeJsonAtomicSync(filePath: string, data: unknown, mode = 0o600): void {
   const dir = path.dirname(filePath)
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -129,7 +165,7 @@ function writeJsonAtomicSync(filePath: string, data: unknown, mode = 0o600): voi
   } catch {
     // Ignore on platforms where chmod is unsupported
   }
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${++atomicWriteSeq}.tmp`
   fs.writeFileSync(tmpPath, `${JSON.stringify(data, null, 2)}\n`, { mode })
   fs.renameSync(tmpPath, filePath)
   try {
@@ -159,14 +195,25 @@ export function saveWalletSpendPolicySync(
 export function computeSpentLast24hSats(
   ledger: ReadonlyArray<WalletSpendRecord>,
   nowMs = Date.now(),
-  sourceFilter?: "agent_tool" | "all"
+  sourceFilter?: "agent_tool" | "all",
+  excludePendingIdempotencyUuid?: string
 ): number {
   const cutoff = nowMs - DAY_MS
   let total = 0
   for (const entry of ledger) {
     if (entry.timestampMs < cutoff) continue
     if (sourceFilter === "agent_tool" && entry.source !== "agent_tool") continue
-    total += Math.max(0, Math.floor(entry.amountSats))
+    if (
+      excludePendingIdempotencyUuid !== undefined &&
+      entry.status === "pending_unknown" &&
+      entry.idempotencyUuid === excludePendingIdempotencyUuid
+    ) {
+      // Same idempotencyUuid retry reconciles its own pending reservation rather than double-counting.
+      continue
+    }
+    const amt = sanitizePositiveInt(entry.amountSats, 0)
+    const fee = sanitizePositiveInt(entry.feeSats, 0)
+    total += amt + fee
   }
   return total
 }
@@ -176,10 +223,16 @@ export function recordWalletSpendSync(
   record: WalletSpendRecord
 ): WalletPolicyFile {
   const current = readWalletPolicyFileSync(policyPath)
+  const normalizedRecord: WalletSpendRecord = {
+    ...record,
+    amountSats: sanitizePositiveInt(record.amountSats, 0),
+    feeSats: sanitizePositiveInt(record.feeSats, 0),
+    status: record.status ?? "settled"
+  }
   const filtered = current.ledger.filter(
-    (item) => item.idempotencyUuid !== record.idempotencyUuid
+    (item) => item.idempotencyUuid !== normalizedRecord.idempotencyUuid
   )
-  const nextLedger = [...filtered, record].slice(-MAX_LEDGER_ENTRIES)
+  const nextLedger = [...filtered, normalizedRecord].slice(-MAX_LEDGER_ENTRIES)
   const next: WalletPolicyFile = {
     schemaVersion: 1,
     policy: current.policy,
@@ -198,13 +251,14 @@ export interface SpendPolicyEvaluation {
 }
 
 /**
- * Evaluate a proposed satoshi send against `WalletSpendPolicy` and the 24h ledger.
+ * Evaluate a proposed satoshi send (`totalSats = amountSats + feeSats`) against
+ * `WalletSpendPolicy` and the rolling 24h ledger (including pending ambiguous reservations).
  *
  * For `source === "agent_tool"`, enforces:
  * - `allowOnchainWithdraw` when `isOnchain === true`
- * - `amountSats <= maxSingleSendSats`
- * - `spentLast24hSats + amountSats <= dailySpendLimitSats`
- * - `requiresInteractiveApproval = amountSats > autoApproveMaxSats`
+ * - `totalSats <= maxSingleSendSats`
+ * - `spentLast24hSats + totalSats <= dailySpendLimitSats`
+ * - `requiresInteractiveApproval = totalSats > autoApproveMaxSats`
  *
  * For `source === "user_tui"` / `"cli"`, the human is explicitly driving the action,
  * so policy limits do not block manual withdrawals, though we still report telemetry.
@@ -212,14 +266,14 @@ export interface SpendPolicyEvaluation {
 export function evaluateSpendPolicy(input: {
   readonly policyFile: WalletPolicyFile
   readonly amountSats: number
+  readonly feeSats?: number | undefined
   readonly isOnchain: boolean
   readonly source: "user_tui" | "agent_tool" | "cli"
   readonly nowMs?: number | undefined
+  readonly idempotencyUuid?: string | undefined
 }): Effect.Effect<SpendPolicyEvaluation, WalletPolicyError> {
   const nowMs = input.nowMs ?? Date.now()
   const { policy, ledger } = input.policyFile
-  const spentLast24hSats = computeSpentLast24hSats(ledger, nowMs, "agent_tool")
-  const remainingDailySats = Math.max(0, policy.dailySpendLimitSats - spentLast24hSats)
 
   if (!Number.isFinite(input.amountSats) || input.amountSats < 0) {
     return Effect.fail(
@@ -231,6 +285,29 @@ export function evaluateSpendPolicy(input: {
     )
   }
 
+  const rawFee = input.feeSats ?? 0
+  if (!Number.isFinite(rawFee) || rawFee < 0) {
+    return Effect.fail(
+      new WalletPolicyError({
+        code: "invalid_amount",
+        message: `Invalid fee amount: ${String(rawFee)} sats.`,
+        requestedSats: 0
+      })
+    )
+  }
+
+  const amountSats = Math.floor(input.amountSats)
+  const feeSats = Math.floor(rawFee)
+  const totalSats = amountSats + feeSats
+
+  const spentLast24hSats = computeSpentLast24hSats(
+    ledger,
+    nowMs,
+    "agent_tool",
+    input.idempotencyUuid
+  )
+  const remainingDailySats = Math.max(0, policy.dailySpendLimitSats - spentLast24hSats)
+
   if (input.source === "agent_tool") {
     if (input.isOnchain && !policy.allowOnchainWithdraw) {
       return Effect.fail(
@@ -238,28 +315,28 @@ export function evaluateSpendPolicy(input: {
           code: "onchain_withdraw_disabled",
           message:
             "Agentic on-chain Bitcoin withdrawals are disabled by wallet spend policy. Enable `allowOnchainWithdraw` in /wallet → Policy or withdraw manually.",
-          requestedSats: input.amountSats
+          requestedSats: totalSats
         })
       )
     }
 
-    if (input.amountSats > policy.maxSingleSendSats) {
+    if (totalSats > policy.maxSingleSendSats) {
       return Effect.fail(
         new WalletPolicyError({
           code: "exceeds_single_send_limit",
-          message: `Requested ${input.amountSats.toLocaleString("en-US")} sats exceeds single-send limit of ${policy.maxSingleSendSats.toLocaleString("en-US")} sats. Update limits in /wallet → Policy.`,
-          requestedSats: input.amountSats,
+          message: `Requested ${totalSats.toLocaleString("en-US")} sats (${amountSats.toLocaleString("en-US")} + ${feeSats.toLocaleString("en-US")} fee) exceeds single-send limit of ${policy.maxSingleSendSats.toLocaleString("en-US")} sats. Update limits in /wallet → Policy.`,
+          requestedSats: totalSats,
           limitSats: policy.maxSingleSendSats
         })
       )
     }
 
-    if (spentLast24hSats + input.amountSats > policy.dailySpendLimitSats) {
+    if (spentLast24hSats + totalSats > policy.dailySpendLimitSats) {
       return Effect.fail(
         new WalletPolicyError({
           code: "exceeds_daily_spend_limit",
-          message: `Requested ${input.amountSats.toLocaleString("en-US")} sats would exceed the 24h spend limit (${spentLast24hSats.toLocaleString("en-US")} / ${policy.dailySpendLimitSats.toLocaleString("en-US")} sats used; ${remainingDailySats.toLocaleString("en-US")} sats remaining).`,
-          requestedSats: input.amountSats,
+          message: `Requested ${totalSats.toLocaleString("en-US")} sats (${amountSats.toLocaleString("en-US")} + ${feeSats.toLocaleString("en-US")} fee) would exceed the 24h spend limit (${spentLast24hSats.toLocaleString("en-US")} / ${policy.dailySpendLimitSats.toLocaleString("en-US")} sats used; ${remainingDailySats.toLocaleString("en-US")} sats remaining).`,
+          requestedSats: totalSats,
           limitSats: remainingDailySats
         })
       )
@@ -267,7 +344,7 @@ export function evaluateSpendPolicy(input: {
   }
 
   const requiresInteractiveApproval =
-    input.source === "agent_tool" && input.amountSats > policy.autoApproveMaxSats
+    input.source === "agent_tool" && totalSats > policy.autoApproveMaxSats
 
   return Effect.succeed({
     allowed: true,

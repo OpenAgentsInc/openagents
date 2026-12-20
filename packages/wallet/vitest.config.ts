@@ -8,7 +8,7 @@ export default defineConfig({
   root: here,
   test: {
     include: ["tests/**/*.test.ts", "src/**/*.test.ts"],
-    exclude: ["**/node_modules/**", "**/dist/**"],
+    exclude: ["**/node_modules/**", "**/dist/**", "**/*.dst.test.ts"],
     environment: "node"
   }
 })

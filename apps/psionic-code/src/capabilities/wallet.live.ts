@@ -8,7 +8,11 @@ import { formatSatsNumber, formatWalletRailBadge } from "@openagentsinc/wallet"
 import { isWalletFeatureEnabled } from "../features.ts"
 import { createWalletWorkspaceTools } from "../tools/walletTools.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
-import { getPsionicWalletRuntime } from "../wallet/walletRuntime.ts"
+import {
+  getPsionicWalletRuntime,
+  handleDaemonWalletHttpRequest,
+  setDaemonProxiedWalletRuntime
+} from "../wallet/walletRuntime.ts"
 import type { WalletCapabilities } from "./wallet.types.ts"
 
 function effectivePsionicVersion(): string {
@@ -93,7 +97,7 @@ export const walletCapabilities: WalletCapabilities = {
     })
   },
 
-  async hydrateFooterBadge(onBadgeText) {
+  async hydrateFooterBadge(onBadgeText, options) {
     if (!isWalletFeatureEnabled(effectivePsionicVersion())) return () => {}
     const rt = getPsionicWalletRuntime()
     const unsub = rt.subscribe((snapshot) => {
@@ -113,7 +117,7 @@ export const walletCapabilities: WalletCapabilities = {
         syncing: initialSnap.loading
       })
     )
-    if (rt.getSnapshot().initialized) {
+    if (!options?.skipLiveSync && rt.getSnapshot().initialized) {
       await rt.refresh().catch(() => {})
     }
     return unsub
@@ -127,5 +131,48 @@ export const walletCapabilities: WalletCapabilities = {
   async getRuntime() {
     if (!isWalletFeatureEnabled(effectivePsionicVersion())) return undefined
     return getPsionicWalletRuntime()
+  },
+
+  async handleDaemonRequest(request: Request) {
+    if (!isWalletFeatureEnabled(effectivePsionicVersion())) return null
+    return handleDaemonWalletHttpRequest(request)
+  },
+
+  async attachDaemonClient(options) {
+    if (!isWalletFeatureEnabled(effectivePsionicVersion())) return false
+    try {
+      const { PsionicDaemonClient } = await import("../server/client.ts")
+      const normalizedUrl = options.url.replace(/\/+$/, "")
+      let client: InstanceType<typeof PsionicDaemonClient> | undefined
+      if (options.token) {
+        client = new PsionicDaemonClient({ url: normalizedUrl, token: options.token })
+      } else {
+        const fromState = PsionicDaemonClient.fromStateFile(options.daemonDir)
+        if (fromState && fromState.url === normalizedUrl) {
+          client = fromState
+        } else {
+          client = new PsionicDaemonClient({ url: normalizedUrl })
+        }
+      }
+      const snap = await Promise.race([
+        client.getWalletStatus({ sync: false }),
+        new Promise<never>((_resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error("wallet status probe timed out")), 2_000)
+          timer.unref?.()
+        })
+      ])
+      if (snap && typeof snap === "object" && typeof snap.balanceSats === "number") {
+        setDaemonProxiedWalletRuntime(client, snap)
+        return true
+      }
+      return false
+    } catch {
+      return false
+    }
+  },
+
+  detachDaemonClient() {
+    if (!isWalletFeatureEnabled(effectivePsionicVersion())) return
+    setDaemonProxiedWalletRuntime(undefined)
   }
 }

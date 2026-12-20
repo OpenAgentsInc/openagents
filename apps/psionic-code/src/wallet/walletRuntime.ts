@@ -4,14 +4,27 @@
  * Keeps Frame #1 startup zero-latency:
  * - Reads synchronous cached wallet status on construction (zero WASM load).
  * - Lazily connects the Breez Spark SDK only when initialized or requested.
- * - Broadcasts live balance updates so the under-rail `₿ <amount> sats` badge
- *   and `/wallet` modal stay synchronized with agentic tool calls and manual
- *   sends/receives.
+ * - Watches `state.json` / `policy.json` on disk (with `fs.watch` + unref'd
+ *   polling fallback) so independent processes immediately see cached balance
+ *   updates without opening a competing Spark SQLite connection.
+ * - Provides `createDaemonProxiedWalletRuntime` so a TUI attached to a running
+ *   `PsionicDaemonServer` routes all wallet actions & live SSE balance updates
+ *   through the single daemon-owned Spark SQLite runtime (eliminating split-brain).
  */
+import * as fs from "node:fs"
+import { createRequire } from "node:module"
+import * as path from "node:path"
 import { Effect } from "effect"
 import {
+  computeSpentLast24hSats,
   createSparkWalletClient,
   formatWalletRailBadge,
+  installBetterSqliteNodeCompat,
+  normalizeWalletSpendPolicy,
+  readCachedWalletStateSync,
+  readWalletPolicyFileSync,
+  resolveWalletNetwork,
+  resolveWalletPaths,
   type OnchainConfirmationSpeed,
   type SparkWalletApi,
   type SparkWalletRuntimeOptions,
@@ -20,6 +33,7 @@ import {
   type WalletReceiveRequest,
   type WalletReceiveResult,
   type WalletSendQuote,
+  type WalletSendRequest,
   type WalletSendResult,
   type WalletSpendPolicy,
   type WalletStatus,
@@ -50,6 +64,17 @@ export interface ClaimAllDepositsSummary {
   readonly claimedSats: number
 }
 
+export interface WalletRuntimeSendOptions {
+  readonly destination: string
+  readonly amountSats?: number | undefined
+  readonly confirmationSpeed?: OnchainConfirmationSpeed | undefined
+  readonly comment?: string | undefined
+  readonly idempotencyKey?: string | undefined
+  readonly source?: WalletActionSource | undefined
+  readonly maxApprovedTotalSats?: number | undefined
+  readonly maxApprovedFeeSats?: number | undefined
+}
+
 export interface PsionicWalletRuntime {
   getSnapshot(): WalletRuntimeSnapshot
   subscribe(listener: WalletSnapshotListener): () => void
@@ -70,14 +95,7 @@ export interface PsionicWalletRuntime {
     readonly comment?: string | undefined
     readonly source?: WalletActionSource | undefined
   }): Promise<WalletSendQuote>
-  send(options: {
-    readonly destination: string
-    readonly amountSats?: number | undefined
-    readonly confirmationSpeed?: OnchainConfirmationSpeed | undefined
-    readonly comment?: string | undefined
-    readonly idempotencyKey?: string | undefined
-    readonly source?: WalletActionSource | undefined
-  }): Promise<WalletSendResult>
+  send(options: WalletRuntimeSendOptions): Promise<WalletSendResult>
   listPayments(limit?: number): Promise<ReadonlyArray<WalletPaymentItem>>
   listUnclaimedDeposits(): Promise<ReadonlyArray<WalletUnclaimedDeposit>>
   claimDeposits(): Promise<ClaimAllDepositsSummary>
@@ -86,13 +104,143 @@ export interface PsionicWalletRuntime {
   disconnect(): Promise<void>
 }
 
+export interface WalletDaemonEventStreamHandle {
+  readonly disconnect: () => void
+}
+
+export interface WalletDaemonClientLike {
+  getWalletStatus(options?: { readonly sync?: boolean | undefined }): Promise<WalletRuntimeSnapshot>
+  runWalletAction<T = unknown>(
+    action: string,
+    payload?: Record<string, unknown>
+  ): Promise<T>
+  subscribeWalletEvents?: (options?: {
+    readonly signal?: AbortSignal | undefined
+    readonly onSnapshot?: ((snapshot: WalletRuntimeSnapshot) => void) | undefined
+  }) => WalletDaemonEventStreamHandle
+}
+
+const DEFAULT_STATE_WATCH_POLL_MS = 1_500
+
+type BreezLoaderResult = NonNullable<SparkWalletRuntimeOptions["loadSdkModule"]> extends () => Promise<
+  infer M
+>
+  ? M
+  : unknown
+
+/**
+ * Locate a staged `@breeztech/breez-sdk-spark` Node/WASM/SQLite runtime shipped
+ * alongside a standalone `bun build --compile` v0.5.0+ executable.
+ *
+ * Compiled v0.5.0+ binaries externalize `@breeztech/breez-sdk-spark` and stage
+ * its `nodejs/` runtime (`index.js`, `breez_sdk_spark_wasm.js`,
+ * `breez_sdk_spark_wasm_bg.wasm`, `storage/`, `tree-store/`) inside
+ * `bin/breez-sdk-spark/` so `__dirname` resolves to a real on-disk directory
+ * and dynamic `require("./storage/index.cjs")` + `better-sqlite3` (`node:sqlite`
+ * compat) work on any end-user machine.
+ */
+export function resolveBundledBreezSdkEntryPath(): string | undefined {
+  const candidates: Array<string> = []
+  const bundledDir = process.env["OA_PSIONIC_BUNDLED_BIN_DIR"]?.trim()
+  if (bundledDir) {
+    candidates.push(path.join(bundledDir, "breez-sdk-spark", "index.js"))
+  }
+  if (process.execPath) {
+    candidates.push(path.join(path.dirname(process.execPath), "breez-sdk-spark", "index.js"))
+  }
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return candidate
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+  return undefined
+}
+
+function snapshotsDiffer(a: WalletRuntimeSnapshot, b: WalletRuntimeSnapshot): boolean {
+  return (
+    a.initialized !== b.initialized ||
+    a.connected !== b.connected ||
+    a.network !== b.network ||
+    a.balanceSats !== b.balanceSats ||
+    a.sparkAddress !== b.sparkAddress ||
+    a.npub !== b.npub ||
+    a.pubkeyHex !== b.pubkeyHex ||
+    a.storageBackend !== b.storageBackend ||
+    a.lastSyncedAtMs !== b.lastSyncedAtMs ||
+    a.spentLast24hSats !== b.spentLast24hSats ||
+    a.remainingDailySats !== b.remainingDailySats ||
+    a.loading !== b.loading ||
+    a.lastError !== b.lastError ||
+    a.policy.autoApproveMaxSats !== b.policy.autoApproveMaxSats ||
+    a.policy.maxSingleSendSats !== b.policy.maxSingleSendSats ||
+    a.policy.dailySpendLimitSats !== b.policy.dailySpendLimitSats ||
+    a.policy.allowOnchainWithdraw !== b.policy.allowOnchainWithdraw
+  )
+}
+
+function readDiskSnapshotOverlay(
+  current: WalletRuntimeSnapshot,
+  paths: { readonly statePath: string; readonly policyPath: string; readonly seedPath: string }
+): WalletRuntimeSnapshot | null {
+  try {
+    const diskState = readCachedWalletStateSync(paths.statePath)
+    const policyFile = readWalletPolicyFileSync(paths.policyPath)
+    const spentLast24hSats = computeSpentLast24hSats(policyFile.ledger, Date.now(), "agent_tool")
+    const remainingDailySats = Math.max(0, policyFile.policy.dailySpendLimitSats - spentLast24hSats)
+    const matchingCache = diskState && diskState.network === current.network ? diskState : null
+    const initialized =
+      matchingCache?.initialized ??
+      diskState?.initialized ??
+      (current.initialized || fs.existsSync(paths.seedPath))
+
+    const next: WalletRuntimeSnapshot = {
+      ...current,
+      initialized,
+      balanceSats: matchingCache ? matchingCache.balanceSats : current.balanceSats,
+      sparkAddress: matchingCache ? matchingCache.sparkAddress : current.sparkAddress,
+      npub: diskState ? diskState.npub : current.npub,
+      pubkeyHex: diskState ? diskState.pubkeyHex : current.pubkeyHex,
+      storageBackend: diskState ? diskState.storageBackend : current.storageBackend,
+      lastSyncedAtMs: matchingCache ? matchingCache.lastSyncedAtMs : current.lastSyncedAtMs,
+      policy: policyFile.policy,
+      spentLast24hSats,
+      remainingDailySats
+    }
+    return snapshotsDiffer(current, next) ? next : null
+  } catch {
+    return null
+  }
+}
+
 export function createPsionicWalletRuntime(options?: {
   readonly config?: SparkWalletRuntimeOptions | undefined
   readonly clientOverride?: SparkWalletApi | undefined
+  /** Override disk state.json poll interval in ms (`0` disables polling fallback). */
+  readonly stateWatchPollMs?: number | undefined
 }): PsionicWalletRuntime {
+  const bundledEntry = options?.config?.loadSdkModule
+    ? undefined
+    : resolveBundledBreezSdkEntryPath()
+  const effectiveConfig: SparkWalletRuntimeOptions = {
+    ...(options?.config ?? {}),
+    ...(bundledEntry
+      ? {
+          loadSdkModule: async () => {
+            installBetterSqliteNodeCompat()
+            const req = createRequire(bundledEntry)
+            return req(bundledEntry) as BreezLoaderResult
+          }
+        }
+      : {})
+  }
   const client: SparkWalletApi =
-    options?.clientOverride ?? createSparkWalletClient(options?.config)
+    options?.clientOverride ?? createSparkWalletClient(effectiveConfig)
   const listeners = new Set<WalletSnapshotListener>()
+  const pollMs = options?.stateWatchPollMs ?? DEFAULT_STATE_WATCH_POLL_MS
 
   const buildSnapshot = (
     status: WalletStatus,
@@ -105,10 +253,13 @@ export function createPsionicWalletRuntime(options?: {
   })
 
   let snapshot: WalletRuntimeSnapshot = buildSnapshot(client.getCachedStatus())
+  let fsWatcher: fs.FSWatcher | undefined
+  let pollTimer: ReturnType<typeof setInterval> | undefined
+  let disposed = false
 
   const emit = (next: WalletRuntimeSnapshot): WalletRuntimeSnapshot => {
     snapshot = next
-    for (const listener of listeners) {
+    for (const listener of [...listeners]) {
       try {
         listener(snapshot)
       } catch {
@@ -118,13 +269,85 @@ export function createPsionicWalletRuntime(options?: {
     return snapshot
   }
 
+  const syncFromDiskCache = (): void => {
+    if (disposed || snapshot.loading) return
+    const updated = readDiskSnapshotOverlay(snapshot, client.paths)
+    if (updated) {
+      emit(updated)
+    }
+  }
+
+  const attachFsWatcherIfDirExists = (): void => {
+    if (disposed || fsWatcher) return
+    const watchDir = client.paths.walletDir
+    try {
+      if (!fs.existsSync(watchDir)) return
+      const stateBase = path.basename(client.paths.statePath)
+      const policyBase = path.basename(client.paths.policyPath)
+      const watcher = fs.watch(watchDir, { persistent: false }, (_eventType, filename) => {
+        if (disposed) return
+        if (
+          filename === null ||
+          filename === undefined ||
+          String(filename) === stateBase ||
+          String(filename) === policyBase
+        ) {
+          syncFromDiskCache()
+        }
+      })
+      watcher.on("error", () => {
+        try {
+          watcher.close()
+        } catch {
+          // ignore
+        }
+        if (fsWatcher === watcher) fsWatcher = undefined
+      })
+      fsWatcher = watcher
+    } catch {
+      // fs.watch unavailable on this filesystem; unref'd polling fallback handles updates.
+    }
+  }
+
+  const startStateWatcher = (): void => {
+    if (disposed) return
+    attachFsWatcherIfDirExists()
+    if (!pollTimer && pollMs > 0) {
+      pollTimer = setInterval(() => {
+        if (!fsWatcher) attachFsWatcherIfDirExists()
+        syncFromDiskCache()
+      }, pollMs)
+      pollTimer.unref?.()
+    }
+  }
+
+  const stopStateWatcher = (): void => {
+    if (fsWatcher) {
+      try {
+        fsWatcher.close()
+      } catch {
+        // ignore
+      }
+      fsWatcher = undefined
+    }
+    if (pollTimer) {
+      clearInterval(pollTimer)
+      pollTimer = undefined
+    }
+  }
+
   return {
     getSnapshot: () => snapshot,
 
     subscribe(listener: WalletSnapshotListener): () => void {
+      disposed = false
       listeners.add(listener)
+      startStateWatcher()
       return () => {
         listeners.delete(listener)
+        if (listeners.size === 0) {
+          stopStateWatcher()
+        }
       }
     },
 
@@ -206,16 +429,24 @@ export function createPsionicWalletRuntime(options?: {
     },
 
     async send(req): Promise<WalletSendResult> {
-      const result = await Effect.runPromise(
-        client.send({
-          destination: req.destination,
-          amountSats: req.amountSats,
-          confirmationSpeed: req.confirmationSpeed,
-          comment: req.comment,
-          idempotencyKey: req.idempotencyKey,
-          source: req.source ?? "user_tui"
-        })
-      )
+      const sendReq: WalletSendRequest & {
+        readonly maxApprovedTotalSats?: number | undefined
+        readonly maxApprovedFeeSats?: number | undefined
+      } = {
+        destination: req.destination,
+        amountSats: req.amountSats,
+        confirmationSpeed: req.confirmationSpeed,
+        comment: req.comment,
+        idempotencyKey: req.idempotencyKey,
+        source: req.source ?? "user_tui",
+        ...(req.maxApprovedTotalSats !== undefined
+          ? { maxApprovedTotalSats: req.maxApprovedTotalSats }
+          : {}),
+        ...(req.maxApprovedFeeSats !== undefined
+          ? { maxApprovedFeeSats: req.maxApprovedFeeSats }
+          : {})
+      }
+      const result = await Effect.runPromise(client.send(sendReq))
       // Immediately update badge balance & daily spend from live status
       const cached = client.getCachedStatus()
       emit(
@@ -295,23 +526,575 @@ export function createPsionicWalletRuntime(options?: {
     },
 
     async disconnect(): Promise<void> {
+      disposed = true
+      stopStateWatcher()
       await Effect.runPromise(client.disconnect())
       emit({ ...snapshot, connected: false, loading: false })
     }
   }
 }
 
+function buildInitialProxySnapshot(
+  config?: SparkWalletRuntimeOptions
+): WalletRuntimeSnapshot {
+  const network = config?.network ?? resolveWalletNetwork(config?.env)
+  const paths = resolveWalletPaths({ ...config, network })
+  const diskState = readCachedWalletStateSync(paths.statePath)
+  const policyFile = readWalletPolicyFileSync(paths.policyPath)
+  const spentLast24hSats = computeSpentLast24hSats(policyFile.ledger, Date.now(), "agent_tool")
+  const remainingDailySats = Math.max(0, policyFile.policy.dailySpendLimitSats - spentLast24hSats)
+  const matchingCache = diskState && diskState.network === network ? diskState : null
+  const initialized =
+    matchingCache?.initialized === true ||
+    diskState?.initialized === true ||
+    fs.existsSync(paths.seedPath)
+  return {
+    initialized,
+    connected: false,
+    network,
+    balanceSats: matchingCache?.balanceSats ?? 0,
+    sparkAddress: matchingCache?.sparkAddress ?? null,
+    npub: diskState?.npub ?? null,
+    pubkeyHex: diskState?.pubkeyHex ?? null,
+    storageBackend: diskState?.storageBackend ?? null,
+    lastSyncedAtMs: matchingCache?.lastSyncedAtMs ?? null,
+    policy: policyFile.policy,
+    spentLast24hSats,
+    remainingDailySats,
+    loading: false,
+    storageDir: paths.storageDir
+  }
+}
+
+/**
+ * Create a lightweight `PsionicWalletRuntime` backed by a running
+ * `PsionicDaemonServer` over `/api/wallet/*`.
+ *
+ * Never opens a second Spark SQLite connection or loads Breez WASM in the TUI
+ * process; receives live balance updates from the daemon via SSE
+ * (`/api/wallet/events`) with an unref'd polling fallback.
+ */
+export function createDaemonProxiedWalletRuntime(
+  daemonClient: WalletDaemonClientLike,
+  options?: {
+    readonly initialSnapshot?: WalletRuntimeSnapshot | undefined
+    readonly config?: SparkWalletRuntimeOptions | undefined
+    readonly pollFallbackMs?: number | undefined
+  }
+): PsionicWalletRuntime {
+  const listeners = new Set<WalletSnapshotListener>()
+  let snapshot: WalletRuntimeSnapshot =
+    options?.initialSnapshot ?? buildInitialProxySnapshot(options?.config)
+  let eventStream: WalletDaemonEventStreamHandle | undefined
+  let pollTimer: ReturnType<typeof setInterval> | undefined
+  let disposed = false
+  const pollFallbackMs = options?.pollFallbackMs ?? 3_000
+
+  const emit = (next: WalletRuntimeSnapshot): WalletRuntimeSnapshot => {
+    snapshot = next
+    for (const listener of [...listeners]) {
+      try {
+        listener(snapshot)
+      } catch {
+        // Never allow subscriber failures to interrupt wallet updates.
+      }
+    }
+    return snapshot
+  }
+
+  const startLiveSync = (): void => {
+    if (disposed) return
+    if (!eventStream && typeof daemonClient.subscribeWalletEvents === "function") {
+      try {
+        eventStream = daemonClient.subscribeWalletEvents({
+          onSnapshot: (incoming) => {
+            if (disposed) return
+            if (snapshotsDiffer(snapshot, incoming)) {
+              emit(incoming)
+            }
+          }
+        })
+      } catch {
+        // Fallback polling below keeps badge synchronized if SSE fails.
+      }
+    }
+    if (!pollTimer && pollFallbackMs > 0) {
+      pollTimer = setInterval(() => {
+        if (disposed) return
+        void daemonClient
+          .getWalletStatus({ sync: false })
+          .then((incoming) => {
+            if (!disposed && snapshotsDiffer(snapshot, incoming)) {
+              emit(incoming)
+            }
+          })
+          .catch(() => {})
+      }, pollFallbackMs)
+      pollTimer.unref?.()
+    }
+  }
+
+  const stopLiveSync = (): void => {
+    if (eventStream) {
+      try {
+        eventStream.disconnect()
+      } catch {
+        // ignore
+      }
+      eventStream = undefined
+    }
+    if (pollTimer) {
+      clearInterval(pollTimer)
+      pollTimer = undefined
+    }
+  }
+
+  return {
+    getSnapshot: () => snapshot,
+
+    subscribe(listener: WalletSnapshotListener): () => void {
+      disposed = false
+      listeners.add(listener)
+      startLiveSync()
+      return () => {
+        listeners.delete(listener)
+        if (listeners.size === 0) {
+          stopLiveSync()
+        }
+      }
+    },
+
+    getBadgeText: () =>
+      formatWalletRailBadge({
+        balanceSats: snapshot.balanceSats,
+        initialized: snapshot.initialized,
+        syncing: snapshot.loading
+      }),
+
+    async refresh(): Promise<WalletRuntimeSnapshot> {
+      emit({ ...snapshot, loading: true, lastError: undefined })
+      try {
+        const res = await daemonClient.runWalletAction<{ readonly snapshot: WalletRuntimeSnapshot }>(
+          "refresh"
+        )
+        return emit({ ...res.snapshot, loading: false, lastError: undefined })
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        emit({ ...snapshot, loading: false, lastError: msg })
+        throw err
+      }
+    },
+
+    async createWallet(): Promise<{
+      readonly snapshot: WalletRuntimeSnapshot
+      readonly mnemonic: string
+      readonly newlyCreated: boolean
+    }> {
+      emit({ ...snapshot, loading: true, lastError: undefined })
+      try {
+        const res = await daemonClient.runWalletAction<{
+          readonly snapshot: WalletRuntimeSnapshot
+          readonly mnemonic: string
+          readonly newlyCreated: boolean
+        }>("create")
+        const next = emit({ ...res.snapshot, loading: false, lastError: undefined })
+        return { snapshot: next, mnemonic: res.mnemonic, newlyCreated: res.newlyCreated }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        emit({ ...snapshot, loading: false, lastError: msg })
+        throw err
+      }
+    },
+
+    async importWallet(mnemonic: string, force = true): Promise<WalletRuntimeSnapshot> {
+      emit({ ...snapshot, loading: true, lastError: undefined })
+      try {
+        const res = await daemonClient.runWalletAction<{ readonly snapshot: WalletRuntimeSnapshot }>(
+          "import",
+          { mnemonic, force }
+        )
+        return emit({ ...res.snapshot, loading: false, lastError: undefined })
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        emit({ ...snapshot, loading: false, lastError: msg })
+        throw err
+      }
+    },
+
+    async revealMnemonic(): Promise<string> {
+      const res = await daemonClient.runWalletAction<{ readonly mnemonic: string }>("reveal")
+      return res.mnemonic
+    },
+
+    async receive(request: WalletReceiveRequest): Promise<WalletReceiveResult> {
+      const res = await daemonClient.runWalletAction<{
+        readonly result: WalletReceiveResult
+        readonly snapshot?: WalletRuntimeSnapshot | undefined
+      }>("receive", {
+        method: request.method,
+        ...(request.amountSats !== undefined ? { amountSats: request.amountSats } : {}),
+        ...(request.description !== undefined ? { description: request.description } : {})
+      })
+      if (res.snapshot) emit(res.snapshot)
+      return res.result
+    },
+
+    async prepareSend(req): Promise<WalletSendQuote> {
+      const res = await daemonClient.runWalletAction<{ readonly quote: WalletSendQuote }>(
+        "prepare_send",
+        {
+          destination: req.destination,
+          ...(req.amountSats !== undefined ? { amountSats: req.amountSats } : {}),
+          ...(req.confirmationSpeed !== undefined
+            ? { confirmationSpeed: req.confirmationSpeed }
+            : {}),
+          ...(req.comment !== undefined ? { comment: req.comment } : {}),
+          source: req.source ?? "user_tui"
+        }
+      )
+      return res.quote
+    },
+
+    async send(req): Promise<WalletSendResult> {
+      const res = await daemonClient.runWalletAction<{
+        readonly result: WalletSendResult
+        readonly snapshot?: WalletRuntimeSnapshot | undefined
+      }>("send", {
+        destination: req.destination,
+        ...(req.amountSats !== undefined ? { amountSats: req.amountSats } : {}),
+        ...(req.confirmationSpeed !== undefined
+          ? { confirmationSpeed: req.confirmationSpeed }
+          : {}),
+        ...(req.comment !== undefined ? { comment: req.comment } : {}),
+        ...(req.idempotencyKey !== undefined ? { idempotencyKey: req.idempotencyKey } : {}),
+        ...(req.maxApprovedTotalSats !== undefined
+          ? { maxApprovedTotalSats: req.maxApprovedTotalSats }
+          : {}),
+        ...(req.maxApprovedFeeSats !== undefined
+          ? { maxApprovedFeeSats: req.maxApprovedFeeSats }
+          : {}),
+        source: req.source ?? "user_tui"
+      })
+      if (res.snapshot) {
+        emit(res.snapshot)
+      } else {
+        emit({ ...snapshot, balanceSats: res.result.balanceAfterSats })
+      }
+      return res.result
+    },
+
+    async listPayments(limit = 25): Promise<ReadonlyArray<WalletPaymentItem>> {
+      const res = await daemonClient.runWalletAction<{
+        readonly payments: ReadonlyArray<WalletPaymentItem>
+      }>("list_payments", { limit })
+      return res.payments
+    },
+
+    async listUnclaimedDeposits(): Promise<ReadonlyArray<WalletUnclaimedDeposit>> {
+      const res = await daemonClient.runWalletAction<{
+        readonly deposits: ReadonlyArray<WalletUnclaimedDeposit>
+      }>("list_unclaimed_deposits")
+      return res.deposits
+    },
+
+    async claimDeposits(): Promise<ClaimAllDepositsSummary> {
+      const res = await daemonClient.runWalletAction<{
+        readonly summary: ClaimAllDepositsSummary
+        readonly snapshot?: WalletRuntimeSnapshot | undefined
+      }>("claim_deposits")
+      if (res.snapshot) emit(res.snapshot)
+      return res.summary
+    },
+
+    getPolicy: () => snapshot.policy,
+
+    updatePolicy(patch: Partial<WalletSpendPolicy>): WalletSpendPolicy {
+      const optimistic = normalizeWalletSpendPolicy({ ...snapshot.policy, ...patch })
+      emit({
+        ...snapshot,
+        policy: optimistic,
+        remainingDailySats: Math.max(0, optimistic.dailySpendLimitSats - snapshot.spentLast24hSats)
+      })
+      void daemonClient
+        .runWalletAction<{
+          readonly policy: WalletSpendPolicy
+          readonly snapshot?: WalletRuntimeSnapshot | undefined
+        }>("update_policy", { patch })
+        .then((res) => {
+          if (disposed) return
+          if (res.snapshot) {
+            emit(res.snapshot)
+          } else {
+            emit({
+              ...snapshot,
+              policy: res.policy,
+              remainingDailySats: Math.max(
+                0,
+                res.policy.dailySpendLimitSats - snapshot.spentLast24hSats
+              )
+            })
+          }
+        })
+        .catch(() => {})
+      return optimistic
+    },
+
+    async disconnect(): Promise<void> {
+      disposed = true
+      stopLiveSync()
+      emit({ ...snapshot, connected: false, loading: false })
+    }
+  }
+}
+
+const walletSseEncoder = new TextEncoder()
+
+function walletJsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" }
+  })
+}
+
+/**
+ * HTTP/SSE request handler mounted inside `PsionicDaemonServer`'s authenticated
+ * `fallbackWebHandler` when `walletCapabilities.walletEnabled` is true (`>= 0.5.0`).
+ */
+export async function handleDaemonWalletHttpRequest(
+  request: Request,
+  resolveRuntime: () => PsionicWalletRuntime = getPsionicWalletRuntime
+): Promise<Response | null> {
+  const url = new URL(request.url, "http://127.0.0.1")
+  const pathname = url.pathname
+
+  if (pathname === "/api/wallet/status" && request.method === "GET") {
+    const rt = resolveRuntime()
+    const sync = url.searchParams.get("sync") === "true"
+    try {
+      const snap = sync ? await rt.refresh() : rt.getSnapshot()
+      return walletJsonResponse(snap, 200)
+    } catch (err) {
+      return walletJsonResponse(
+        { message: err instanceof Error ? err.message : String(err) },
+        500
+      )
+    }
+  }
+
+  if (pathname === "/api/wallet/events" && request.method === "GET") {
+    const rt = resolveRuntime()
+    let unsubscribe: (() => void) | undefined
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        let closed = false
+        const close = (): void => {
+          if (closed) return
+          closed = true
+          unsubscribe?.()
+          unsubscribe = undefined
+          try {
+            controller.close()
+          } catch {
+            // Already closed
+          }
+        }
+        const pushSnapshot = (snap: WalletRuntimeSnapshot): void => {
+          if (closed) return
+          try {
+            controller.enqueue(
+              walletSseEncoder.encode(`event: wallet/snapshot\ndata: ${JSON.stringify(snap)}\n\n`)
+            )
+          } catch {
+            close()
+          }
+        }
+        unsubscribe = rt.subscribe(pushSnapshot)
+        controller.enqueue(walletSseEncoder.encode(": connected\n\n"))
+        pushSnapshot(rt.getSnapshot())
+        request.signal.addEventListener("abort", close, { once: true })
+      },
+      cancel: () => {
+        unsubscribe?.()
+        unsubscribe = undefined
+      }
+    })
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache, no-transform",
+        "x-accel-buffering": "no"
+      }
+    })
+  }
+
+  if (pathname === "/api/wallet/action" && request.method === "POST") {
+    let rawBody: unknown
+    try {
+      rawBody = JSON.parse(await request.text())
+    } catch {
+      return walletJsonResponse({ message: "Malformed JSON body for /api/wallet/action" }, 400)
+    }
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return walletJsonResponse({ message: "Invalid /api/wallet/action payload" }, 400)
+    }
+    const body = rawBody as { readonly action?: unknown; readonly payload?: unknown }
+    const action = typeof body.action === "string" ? body.action.trim() : ""
+    const payload =
+      body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)
+        ? (body.payload as Record<string, unknown>)
+        : {}
+
+    const rt = resolveRuntime()
+    try {
+      switch (action) {
+        case "refresh": {
+          const snapshot = await rt.refresh()
+          return walletJsonResponse({ snapshot })
+        }
+        case "create": {
+          const created = await rt.createWallet()
+          return walletJsonResponse(created)
+        }
+        case "import": {
+          const mnemonic = typeof payload["mnemonic"] === "string" ? payload["mnemonic"] : ""
+          const force = payload["force"] !== false
+          const snapshot = await rt.importWallet(mnemonic, force)
+          return walletJsonResponse({ snapshot })
+        }
+        case "reveal": {
+          const mnemonic = await rt.revealMnemonic()
+          return walletJsonResponse({ mnemonic })
+        }
+        case "receive": {
+          const method = payload["method"] as WalletReceiveRequest["method"]
+          const amountSats =
+            typeof payload["amountSats"] === "number" ? payload["amountSats"] : undefined
+          const description =
+            typeof payload["description"] === "string" ? payload["description"] : undefined
+          const result = await rt.receive({ method, amountSats, description })
+          return walletJsonResponse({ result, snapshot: rt.getSnapshot() })
+        }
+        case "prepare_send": {
+          const quote = await rt.prepareSend({
+            destination: typeof payload["destination"] === "string" ? payload["destination"] : "",
+            amountSats:
+              typeof payload["amountSats"] === "number" ? payload["amountSats"] : undefined,
+            confirmationSpeed:
+              payload["confirmationSpeed"] === "fast" ||
+              payload["confirmationSpeed"] === "medium" ||
+              payload["confirmationSpeed"] === "slow"
+                ? payload["confirmationSpeed"]
+                : undefined,
+            comment: typeof payload["comment"] === "string" ? payload["comment"] : undefined,
+            source:
+              payload["source"] === "agent_tool" ||
+              payload["source"] === "cli" ||
+              payload["source"] === "user_tui"
+                ? payload["source"]
+                : "user_tui"
+          })
+          return walletJsonResponse({ quote })
+        }
+        case "send": {
+          const result = await rt.send({
+            destination: typeof payload["destination"] === "string" ? payload["destination"] : "",
+            amountSats:
+              typeof payload["amountSats"] === "number" ? payload["amountSats"] : undefined,
+            confirmationSpeed:
+              payload["confirmationSpeed"] === "fast" ||
+              payload["confirmationSpeed"] === "medium" ||
+              payload["confirmationSpeed"] === "slow"
+                ? payload["confirmationSpeed"]
+                : undefined,
+            comment: typeof payload["comment"] === "string" ? payload["comment"] : undefined,
+            idempotencyKey:
+              typeof payload["idempotencyKey"] === "string" ? payload["idempotencyKey"] : undefined,
+            maxApprovedTotalSats:
+              typeof payload["maxApprovedTotalSats"] === "number"
+                ? payload["maxApprovedTotalSats"]
+                : undefined,
+            maxApprovedFeeSats:
+              typeof payload["maxApprovedFeeSats"] === "number"
+                ? payload["maxApprovedFeeSats"]
+                : undefined,
+            source:
+              payload["source"] === "agent_tool" ||
+              payload["source"] === "cli" ||
+              payload["source"] === "user_tui"
+                ? payload["source"]
+                : "user_tui"
+          })
+          return walletJsonResponse({ result, snapshot: rt.getSnapshot() })
+        }
+        case "list_payments": {
+          const limit = typeof payload["limit"] === "number" ? payload["limit"] : 25
+          const payments = await rt.listPayments(limit)
+          return walletJsonResponse({ payments })
+        }
+        case "list_unclaimed_deposits": {
+          const deposits = await rt.listUnclaimedDeposits()
+          return walletJsonResponse({ deposits })
+        }
+        case "claim_deposits": {
+          const summary = await rt.claimDeposits()
+          return walletJsonResponse({ summary, snapshot: rt.getSnapshot() })
+        }
+        case "update_policy": {
+          const patch =
+            payload["patch"] &&
+            typeof payload["patch"] === "object" &&
+            !Array.isArray(payload["patch"])
+              ? (payload["patch"] as Partial<WalletSpendPolicy>)
+              : {}
+          const policy = rt.updatePolicy(patch)
+          return walletJsonResponse({ policy, snapshot: rt.getSnapshot() })
+        }
+        default:
+          return walletJsonResponse({ message: `Unknown wallet action '${action}'` }, 400)
+      }
+    } catch (err) {
+      return walletJsonResponse(
+        { message: err instanceof Error ? err.message : String(err) },
+        500
+      )
+    }
+  }
+
+  return null
+}
+
 let singletonRuntime: PsionicWalletRuntime | undefined
+let proxiedRuntime: PsionicWalletRuntime | undefined
 
 export function getPsionicWalletRuntime(): PsionicWalletRuntime {
+  if (proxiedRuntime) {
+    return proxiedRuntime
+  }
   if (!singletonRuntime) {
     singletonRuntime = createPsionicWalletRuntime()
   }
   return singletonRuntime
 }
 
+export function setDaemonProxiedWalletRuntime(
+  daemonClient: WalletDaemonClientLike | undefined,
+  initialSnapshot?: WalletRuntimeSnapshot
+): PsionicWalletRuntime {
+  const prev = proxiedRuntime
+  if (!daemonClient) {
+    proxiedRuntime = undefined
+    void prev?.disconnect().catch(() => {})
+    return getPsionicWalletRuntime()
+  }
+  proxiedRuntime = createDaemonProxiedWalletRuntime(daemonClient, { initialSnapshot })
+  void prev?.disconnect().catch(() => {})
+  return proxiedRuntime
+}
+
 export function setPsionicWalletRuntimeForTesting(
   runtime: PsionicWalletRuntime | undefined
 ): void {
+  proxiedRuntime = undefined
   singletonRuntime = runtime
 }

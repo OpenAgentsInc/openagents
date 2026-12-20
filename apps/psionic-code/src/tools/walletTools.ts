@@ -39,6 +39,7 @@ export interface WalletSendApprovalRequest {
   readonly destination: string
   readonly amountSats: number
   readonly feeSats: number
+  readonly totalSats?: number | undefined
   readonly method: string
   readonly memo?: string | undefined
   readonly reason: string
@@ -348,7 +349,7 @@ export function createWalletWorkspaceTools(
                 null,
                 2
               ),
-              preview: `Quote ₿ ${quote.amountSats} sats (+${quote.feeSats} fee) · ${decisionLabel}`
+              preview: `Quote ₿ ${quote.amountSats} sats (+${quote.feeSats} fee = ${quote.totalSats} total) · ${decisionLabel}`
             }
           }
 
@@ -360,22 +361,23 @@ export function createWalletWorkspaceTools(
                   {
                     status: "approval_required",
                     reason:
-                      `Payment (${quote.amountSats} sats) exceeds autoApproveMaxSats (${evalRes.policy.autoApproveMaxSats} sats) and no interactive approval handler is attached. Ask the user to approve via /wallet or raise autoApproveMaxSats.`,
+                      `Payment total ${quote.totalSats} sats (${quote.amountSats} sats + ${quote.feeSats} sats fee) exceeds autoApproveMaxSats (${evalRes.policy.autoApproveMaxSats} sats) and no interactive approval handler is attached. Ask the user to approve via /wallet or raise autoApproveMaxSats.`,
                     quote
                   },
                   null,
                   2
                 ),
-                preview: `Approval required for ₿ ${quote.amountSats} sats`
+                preview: `Approval required for ₿ ${quote.totalSats} sats total`
               }
             }
             const approved = await deps.requestSpendApproval({
               destination,
               amountSats: quote.amountSats,
               feeSats: quote.feeSats,
+              totalSats: quote.totalSats,
               method: quote.destinationKind,
               memo: comment,
-              reason: `Amount ${quote.amountSats} sats exceeds auto-approve cap (${evalRes.policy.autoApproveMaxSats} sats).`
+              reason: `Total ${quote.totalSats} sats (${quote.amountSats} sats + ${quote.feeSats} sats fee) exceeds auto-approve cap (${evalRes.policy.autoApproveMaxSats} sats).`
             })
             if (!approved) {
               return {
@@ -399,7 +401,9 @@ export function createWalletWorkspaceTools(
             amountSats: quote.amountSats,
             confirmationSpeed,
             comment,
-            source: "agent_tool"
+            source: "agent_tool",
+            maxApprovedTotalSats: quote.totalSats,
+            maxApprovedFeeSats: quote.feeSats
           })
           return {
             ok: true,

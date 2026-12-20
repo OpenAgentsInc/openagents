@@ -14,6 +14,7 @@ export interface WalletSendApprovalRequestInfo {
   readonly destination: string
   readonly amountSats: number
   readonly feeSats: number
+  readonly totalSats?: number | undefined
   readonly method: string
   readonly memo?: string | undefined
   readonly reason: string
@@ -34,7 +35,17 @@ export interface WalletCapabilities {
   createWorkspaceTools(deps: {
     readonly requestSpendApproval: (req: WalletSendApprovalRequestInfo) => Promise<boolean>
   }): ReadonlyArray<WorkspaceTool>
-  hydrateFooterBadge(onBadgeText: (badge: string) => void): Promise<() => void>
+  hydrateFooterBadge(
+    onBadgeText: (badge: string) => void,
+    options?: { readonly skipLiveSync?: boolean | undefined }
+  ): Promise<() => void>
   loadWalletModalModule(): Promise<unknown>
   getRuntime(): Promise<unknown>
+  handleDaemonRequest(request: Request): Promise<Response | null>
+  attachDaemonClient(options: {
+    readonly url: string
+    readonly token?: string | undefined
+    readonly daemonDir?: string | undefined
+  }): Promise<boolean>
+  detachDaemonClient(): void
 }
