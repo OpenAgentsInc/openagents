@@ -7,6 +7,7 @@
  */
 export * from "./index.ts"
 export * from "./auth/openagentsAuth.ts"
+export * from "./cloud/openagentsApi.ts"
 export * from "./chat/customProviders.ts"
 export * from "./chat/providerCloud.ts"
 export {
@@ -15,7 +16,9 @@ export {
   type InvokeOpenAgentsRsiActionResult
 } from "./chat/rsiCloud.ts"
 export * from "./modes/authCli.ts"
+export * from "./modes/cloudCli.ts"
 export * from "./modes/updateCli.ts"
+export * from "./tools/openagentsCloudTool.ts"
 export * from "./proxy/index.ts"
 export * from "./remote/index.ts"
 export * from "./telemetry/otel.ts"

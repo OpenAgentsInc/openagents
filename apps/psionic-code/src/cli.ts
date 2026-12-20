@@ -297,11 +297,12 @@ export const Handlers = Runtime.handlers(Commands, {
   ...(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
     ? {
         provider: routeHandler(["provider"], async (p) => { const res = (await import("./chat/customProviders.ts")).executeCustomProviderCommand(p.providerArgs ?? []); (res.ok ? process.stdout : process.stderr).write(`${res.output}\n`); return res.ok ? 0 : 2 }),
+        cloud: routeHandler(["cloud"], async (p) => (await import("./modes/cloudCli.ts")).runCloudCli(p.cloudArgs ?? [], { cwd: p.cwd }), false),
         login: routeHandler(["login"], async (p) => (await import("./modes/authCli.ts")).runLoginCli({ email: p.email, provider: p.oauthProvider, apiKey: p.apiKey, noBrowser: p.noBrowser })),
         logout: routeHandler(["logout"], async () => (await import("./modes/authCli.ts")).runLogoutCli()),
-        whoami: routeHandler(["whoami"], async () => (await import("./modes/authCli.ts")).runWhoamiCli())
+        whoami: routeHandler(["whoami"], async (p) => (await import("./modes/authCli.ts")).runWhoamiCli({ json: p.json }))
       }
-    : ({} as { readonly provider: DeadLoader; readonly login: DeadLoader; readonly logout: DeadLoader; readonly whoami: DeadLoader })),
+    : ({} as { readonly provider: DeadLoader; readonly cloud: DeadLoader; readonly login: DeadLoader; readonly logout: DeadLoader; readonly whoami: DeadLoader })),
   resume: routeHandler(["resume"], runChatOrPrint),
   export: routeHandler(["export"], async (p) => (await import("./modes/exportCli.ts")).runExportCli({ selector: p.exportSelector, outputPath: p.exportOutput, format: p.exportFormat, redact: p.exportRedact, force: p.exportForce, upgradePath: p.exportUpgrade, json: p.json })),
   "replay-policy": routeHandler(["replay-policy"], async (p) => {

@@ -36,6 +36,7 @@ import {
 } from "../chat/providerCloud.ts"
 import { invokeCloudGenerateImage } from "../chat/imageGenCloud.ts"
 import { createRsiCloudTool, invokeOpenAgentsRsiAction } from "../chat/rsiCloud.ts"
+import { createOpenAgentsCloudTool } from "../tools/openagentsCloudTool.ts"
 import { RemoteControlBridge } from "../remote/remoteControl.ts"
 import { isForbiddenCloudEndpointUrl } from "../runtime/localInferenceGuard.ts"
 import { LazyOtlpExporter } from "../telemetry/otel.ts"
@@ -452,6 +453,10 @@ export const cloudCapabilities: CloudCapabilities = {
 
   createRsiCloudTool(options) {
     return createRsiCloudTool(options)
+  },
+
+  createCloudApiTool(options) {
+    return createOpenAgentsCloudTool(options)
   },
 
   invokeRsiCloudAction(options) {

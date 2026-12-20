@@ -1,0 +1,366 @@
+/**
+ * Layer 8 — Standalone CLI subcommands for OpenAgents Cloud Control-Plane API (`psi cloud ...`, `#14942`).
+ *
+ * Subcommands:
+ *   psi cloud whoami [--json]
+ *   psi cloud status [--json]
+ *   psi cloud teams [--json]
+ *   psi cloud team <slug-or-id> [--json]
+ *   psi cloud envs [--json]
+ *   psi cloud env <name-or-id> [--json]
+ *   psi cloud hosts [--json]
+ *   psi cloud conversations [--limit N] [--json]
+ *   psi cloud use <team-slug-or-id> [--env <env-name-or-id>] [--json]
+ *   psi cloud unbind [--json]
+ *   psi cloud api <GET|POST|PATCH|PUT|DELETE> <path> [--data <json>] [--json]
+ */
+import * as Effect from "effect/Effect"
+import {
+  bindWorkspaceToCloudTeam,
+  callOpenAgentsApi,
+  clearWorkspaceCloudBinding,
+  fetchCloudStatusSummary,
+  getCloudEnvironment,
+  getCloudTeam,
+  listCloudConversations,
+  listCloudEnvironments,
+  listCloudHostEnvironments,
+  listCloudTeams,
+  type CloudApiClientOptions,
+  type CloudApiMethod
+} from "../cloud/openagentsApi.ts"
+
+const VALID_METHODS = new Set<CloudApiMethod>(["GET", "POST", "PATCH", "PUT", "DELETE"])
+
+export interface RunCloudCliOptions extends CloudApiClientOptions {
+  readonly cwd?: string | undefined
+  readonly stdout?: ((text: string) => void) | undefined
+  readonly stderr?: ((text: string) => void) | undefined
+}
+
+const CLOUD_HELP = `Usage: psi cloud <command> [options]
+
+Inspect and bind OpenAgents Cloud teams, environments, hosts, conversations, and APIs.
+
+Commands:
+  whoami [--json]                         Show signed-in account, GitHub login, and USD credits
+  status [--json]                         Show cloud login + current workspace .openagents/cloud.json binding
+  teams [--json]                          List teams accessible to your OpenAgents Cloud account
+  team <slug-or-id> [--json]              Inspect a team, its members, and its default environment
+  envs [--json]                           List sandbox environments and attached repositories
+  env <name-or-id> [--json]               Inspect a single sandbox environment and its repos
+  hosts [--json]                          List registered desktop/remote host environments
+  conversations [--limit N] [--json]      List recent OpenAgents Cloud conversations
+  use <team> [--env <env>] [--json]       Bind this workspace (.openagents/cloud.json) to a team & environment
+  unbind [--json]                         Remove .openagents/cloud.json workspace binding
+  api <METHOD> <path> [--data <json>]     Send an authenticated request to the OpenAgents API
+
+Examples:
+  psi cloud teams
+  psi cloud team graphene-grotto --json
+  psi cloud use graphene-grotto
+  psi cloud api GET /api/auth/me --json
+`
+
+interface ParsedFlags {
+  readonly positionals: ReadonlyArray<string>
+  readonly json: boolean
+  readonly envSelector?: string | undefined
+  readonly data?: string | undefined
+  readonly limit?: number | undefined
+}
+
+function parseCloudFlags(args: ReadonlyArray<string>): ParsedFlags {
+  const positionals: Array<string> = []
+  let json = false
+  let envSelector: string | undefined
+  let data: string | undefined
+  let limit: number | undefined
+
+  for (let i = 0; i < args.length; i += 1) {
+    const tok = args[i]!
+    if (tok === "--json") {
+      json = true
+    } else if (tok === "--env" && args[i + 1]) {
+      envSelector = args[++i]
+    } else if (tok.startsWith("--env=")) {
+      envSelector = tok.slice(6)
+    } else if ((tok === "--data" || tok === "-d") && args[i + 1]) {
+      data = args[++i]
+    } else if (tok.startsWith("--data=")) {
+      data = tok.slice(7)
+    } else if (tok === "--limit" && args[i + 1]) {
+      const n = Number(args[++i])
+      if (Number.isFinite(n) && n > 0) limit = Math.floor(n)
+    } else if (tok.startsWith("--limit=")) {
+      const n = Number(tok.slice(8))
+      if (Number.isFinite(n) && n > 0) limit = Math.floor(n)
+    } else if (tok === "--") {
+      positionals.push(...args.slice(i + 1))
+      break
+    } else {
+      positionals.push(tok)
+    }
+  }
+  return { positionals, json, envSelector, data, limit }
+}
+
+export async function runCloudCli(
+  argv: ReadonlyArray<string>,
+  options: RunCloudCliOptions = {}
+): Promise<number> {
+  const out = options.stdout ?? ((t: string) => process.stdout.write(t))
+  const err = options.stderr ?? ((t: string) => process.stderr.write(t))
+  const cwd = options.cwd ?? process.cwd()
+
+  const parsed = parseCloudFlags(argv)
+  const sub = parsed.positionals[0]?.trim().toLowerCase() ?? "help"
+  const rest = parsed.positionals.slice(1)
+
+  if (sub === "help" || sub === "--help" || sub === "-h") {
+    out(CLOUD_HELP)
+    return 0
+  }
+
+  const runEffect = async <A>(eff: Effect.Effect<A, { readonly code: string; readonly message: string; readonly status?: number | undefined }>): Promise<
+    { readonly ok: true; readonly value: A } | { readonly ok: false; readonly error: { readonly code: string; readonly message: string; readonly status?: number | undefined } }
+  > =>
+    Effect.runPromise(
+      eff.pipe(
+        Effect.match({
+          onSuccess: (value) => ({ ok: true as const, value }),
+          onFailure: (error) => ({ ok: false as const, error })
+        })
+      )
+    )
+
+  const emitError = (error: { readonly code: string; readonly message: string; readonly status?: number | undefined }): number => {
+    if (parsed.json) {
+      out(`${JSON.stringify({ ok: false, error }, null, 2)}\n`)
+    } else {
+      err(`OpenAgents Cloud error (${error.code}): ${error.message}\n`)
+    }
+    return 1
+  }
+
+  if (sub === "whoami" || sub === "status") {
+    const status = await fetchCloudStatusSummary(cwd, options)
+    if (parsed.json) {
+      out(`${JSON.stringify({ ok: status.whoami.loggedIn, ...status }, null, 2)}\n`)
+      return status.whoami.loggedIn ? 0 : 1
+    }
+    const w = status.whoami
+    if (!w.loggedIn) {
+      out(`Not logged in to ${w.origin}. Run 'psi login'.\n`)
+      return 1
+    }
+    const lines: Array<string> = [
+      `Origin:  ${w.origin}`,
+      `Account: ${w.email || w.label || w.accountId || "signed-in"}`,
+      ...(w.accountId ? [`ID:      ${w.accountId}`] : []),
+      ...(w.githubLogin ? [`GitHub:  ${w.githubLogin}`] : []),
+      ...(w.isAdmin ? [`Role:    admin`] : []),
+      ...(w.usdCredits !== undefined ? [`Credits: $${w.usdCredits.toFixed(2)}`] : [])
+    ]
+    if (sub === "status") {
+      if (status.binding) {
+        lines.push(`Team:    ${status.binding.teamName} (${status.binding.teamSlug} · ${status.binding.teamId})`)
+        if (status.binding.environmentId) {
+          lines.push(`Env:     ${status.binding.environmentName ?? status.binding.environmentId} (${status.binding.environmentId})`)
+        }
+        if (status.binding.repos.length > 0) {
+          lines.push(`Repos:   ${status.binding.repos.map((r) => r.slug).join(", ")}`)
+        }
+      } else {
+        lines.push(`Team:    (unbound — run 'psi cloud use <team-slug>')`)
+      }
+    }
+    out(`${lines.join("\n")}\n`)
+    return 0
+  }
+
+  if (sub === "teams") {
+    const res = await runEffect(listCloudTeams(options))
+    if (!res.ok) return emitError(res.error)
+    if (parsed.json) {
+      out(`${JSON.stringify({ ok: true, teams: res.value }, null, 2)}\n`)
+      return 0
+    }
+    if (res.value.length === 0) {
+      out("No OpenAgents teams found for this account.\n")
+      return 0
+    }
+    for (const t of res.value) {
+      out(`${t.slug.padEnd(20)} ${t.name} (${t.role ?? "member"}, ${t.plan ?? "free"}, id=${t.id})\n`)
+    }
+    return 0
+  }
+
+  if (sub === "team") {
+    const selector = rest[0]
+    if (!selector) {
+      err("Usage: psi cloud team <slug-or-id> [--json]\n")
+      return 2
+    }
+    const res = await runEffect(getCloudTeam(selector, options))
+    if (!res.ok) return emitError(res.error)
+    const { team, members } = res.value
+    if (parsed.json) {
+      out(`${JSON.stringify({ ok: true, ...res.value }, null, 2)}\n`)
+      return 0
+    }
+    const lines = [
+      `Team:        ${team.name} (${team.slug})`,
+      `ID:          ${team.id}`,
+      `Plan:        ${team.plan ?? "free"} (${team.visibility ?? "private"})`,
+      ...(team.description ? [`Description: ${team.description}`] : []),
+      ...(team.defaultEnvironmentId ? [`Default Env: ${team.defaultEnvironmentId}`] : []),
+      `Members (${members.length}): ${members.map((m) => `${m.email ?? m.displayName ?? m.accountId} [${m.role}]`).join(", ")}`
+    ]
+    out(`${lines.join("\n")}\n`)
+    return 0
+  }
+
+  if (sub === "envs" || sub === "environments") {
+    const res = await runEffect(listCloudEnvironments(options))
+    if (!res.ok) return emitError(res.error)
+    if (parsed.json) {
+      out(`${JSON.stringify({ ok: true, environments: res.value }, null, 2)}\n`)
+      return 0
+    }
+    if (res.value.length === 0) {
+      out("No sandbox environments found.\n")
+      return 0
+    }
+    for (const e of res.value) {
+      const repos = e.repos.length > 0 ? ` repos=[${e.repos.map((r) => r.slug).join(", ")}]` : ""
+      out(`${e.name.padEnd(20)} id=${e.id}${e.teamId ? ` team=${e.teamId}` : ""}${repos}\n`)
+    }
+    return 0
+  }
+
+  if (sub === "env" || sub === "environment") {
+    const selector = rest[0]
+    if (!selector) {
+      err("Usage: psi cloud env <name-or-id> [--json]\n")
+      return 2
+    }
+    const res = await runEffect(getCloudEnvironment(selector, options))
+    if (!res.ok) return emitError(res.error)
+    const e = res.value
+    if (parsed.json) {
+      out(`${JSON.stringify({ ok: true, environment: e }, null, 2)}\n`)
+      return 0
+    }
+    const lines = [
+      `Environment: ${e.name}`,
+      `ID:          ${e.id}`,
+      ...(e.teamId ? [`Team ID:     ${e.teamId}`] : []),
+      ...(e.image ? [`Image:       ${e.image}`] : []),
+      ...(e.description ? [`Description: ${e.description}`] : []),
+      `Repos (${e.repos.length}):  ${e.repos.length > 0 ? e.repos.map((r) => `${r.slug}@${r.ref ?? "main"}`).join(", ") : "(none)"}`
+    ]
+    out(`${lines.join("\n")}\n`)
+    return 0
+  }
+
+  if (sub === "hosts") {
+    const res = await runEffect(listCloudHostEnvironments(options))
+    if (!res.ok) return emitError(res.error)
+    if (parsed.json) {
+      out(`${JSON.stringify({ ok: true, hosts: res.value }, null, 2)}\n`)
+      return 0
+    }
+    if (res.value.length === 0) {
+      out("No registered desktop/remote hosts found.\n")
+      return 0
+    }
+    for (const h of res.value) {
+      out(`${h.online ? "ONLINE " : "offline"} ${h.display_name} (${h.os ?? "unknown"}, workspaces=${h.workspaces.length})\n`)
+    }
+    return 0
+  }
+
+  if (sub === "conversations" || sub === "sessions") {
+    const res = await runEffect(listCloudConversations({ limit: parsed.limit }, options))
+    if (!res.ok) return emitError(res.error)
+    if (parsed.json) {
+      out(`${JSON.stringify({ ok: true, conversations: res.value }, null, 2)}\n`)
+      return 0
+    }
+    if (res.value.length === 0) {
+      out("No cloud conversations found.\n")
+      return 0
+    }
+    for (const c of res.value) {
+      out(`${c.id}  ${c.title ?? "(untitled)"}${c.workspace ? `  [${c.workspace}]` : ""}\n`)
+    }
+    return 0
+  }
+
+  if (sub === "use") {
+    const teamSelector = rest[0]
+    if (!teamSelector) {
+      err("Usage: psi cloud use <team-slug-or-id> [--env <env-name-or-id>] [--json]\n")
+      return 2
+    }
+    const res = await runEffect(
+      bindWorkspaceToCloudTeam({ cwd, teamSelector, envSelector: parsed.envSelector }, options)
+    )
+    if (!res.ok) return emitError(res.error)
+    const { binding, filePath } = res.value
+    if (parsed.json) {
+      out(`${JSON.stringify({ ok: true, filePath, binding }, null, 2)}\n`)
+      return 0
+    }
+    out(
+      `Bound workspace to ${binding.teamName} (${binding.teamSlug})` +
+        (binding.environmentName ? ` · env: ${binding.environmentName}` : "") +
+        `\nSaved: ${filePath}\n`
+    )
+    return 0
+  }
+
+  if (sub === "unbind") {
+    const removed = clearWorkspaceCloudBinding(cwd)
+    if (parsed.json) {
+      out(`${JSON.stringify({ ok: true, removed }, null, 2)}\n`)
+      return 0
+    }
+    out(removed ? "Removed .openagents/cloud.json workspace binding.\n" : "No workspace cloud binding found.\n")
+    return 0
+  }
+
+  if (sub === "api") {
+    const rawMethod = (rest[0] ?? "").toUpperCase() as CloudApiMethod
+    const apiPath = rest[1]
+    if (!VALID_METHODS.has(rawMethod) || !apiPath) {
+      err("Usage: psi cloud api <GET|POST|PATCH|PUT|DELETE> <path> [--data <json>] [--json]\n")
+      return 2
+    }
+    let body: unknown = undefined
+    if (parsed.data !== undefined) {
+      try {
+        body = JSON.parse(parsed.data) as unknown
+      } catch {
+        body = parsed.data
+      }
+    }
+    const res = await runEffect(callOpenAgentsApi({ method: rawMethod, path: apiPath, body }, options))
+    if (!res.ok) return emitError(res.error)
+    if (parsed.json) {
+      out(`${JSON.stringify(res.value, null, 2)}\n`)
+    } else {
+      out(`HTTP ${res.value.status} ${res.value.method} ${res.value.path}\n`)
+      out(
+        typeof res.value.data === "string"
+          ? `${res.value.data}\n`
+          : `${JSON.stringify(res.value.data, null, 2)}\n`
+      )
+    }
+    return res.value.ok ? 0 : 1
+  }
+
+  err(`Unknown 'psi cloud' subcommand '${sub}'. Run 'psi cloud --help'.\n`)
+  return 2
+}

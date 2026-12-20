@@ -193,6 +193,13 @@ export interface CloudCapabilities {
     readonly getCloudAuth: () => OpenAgentsStoredAuth | undefined
     readonly getCwd: () => string
   }) => WorkspaceTool | undefined
+  readonly createCloudApiTool: (options: {
+    readonly getCloudAuth?: (() => OpenAgentsStoredAuth | undefined) | undefined
+    readonly getCwd: () => string
+    readonly getHomeDir?: (() => string | undefined) | undefined
+    readonly getFetchImpl?: (() => typeof fetch | undefined) | undefined
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  }) => WorkspaceTool | undefined
   readonly invokeRsiCloudAction: (
     options: InvokeOpenAgentsRsiActionOptions
   ) => Promise<InvokeOpenAgentsRsiActionResult>

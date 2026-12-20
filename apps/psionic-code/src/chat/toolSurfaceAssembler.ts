@@ -80,6 +80,7 @@ import {
   createImageGenWorkspaceTool,
   GENERATE_IMAGE_TOOL_NAME
 } from "../tools/imageGenTool.ts"
+import { cloudCapabilities } from "#capabilities/cloud"
 import { walletCapabilities } from "#capabilities/wallet"
 import { createLspTool, LSP_TOOL_NAME, SessionLspBridge } from "../tools/lspTools.ts"
 import {
@@ -833,6 +834,20 @@ export function createStaticExtraBuiltins(
         getFetchImpl: () => deps.getActiveTurnFetchImpl() ?? deps.hookFetchImpl
       })
     )
+  }
+  if (
+    typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" &&
+    __PSIONIC_FEATURE_CLOUD__ &&
+    cloudCapabilities.cloudEnabled &&
+    !hasTool("openagents_cloud")
+  ) {
+    const cloudApiTool = cloudCapabilities.createCloudApiTool({
+      getCloudAuth: deps.getCloudAuth,
+      getCwd: deps.getCwd,
+      getHomeDir: () => deps.homeDir,
+      getFetchImpl: () => deps.getActiveTurnFetchImpl() ?? deps.hookFetchImpl
+    })
+    if (cloudApiTool) extraBuiltins.push(cloudApiTool)
   }
   if (
     typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" &&

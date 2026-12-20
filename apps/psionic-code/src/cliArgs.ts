@@ -38,7 +38,7 @@ const opt = <A>(v: Option.Option<A> | undefined): A | undefined => (v !== undefi
 
 // Precomputed SHA-256 digests of gated subcommands (0 forbidden string literals in v0.2).
 const GATED_REMOTE_HASHES = new Set(["ff44dbfb2ed0caaa99a2305bc33c01cf624b989990527f9986d6f936545937b4", "012ca327c01e7262c66021221fe6acd46aedca059a727832eee9d6a1017d951f", "7581e0d493f6ab3fc525c4dce2a5f835c0399ebb3207d49e609cbccb2d902a42", "17f29b073143d8cd97b5bbe492bdeffec1c5fee55cc1fe2112c8b9335f8b6121"])
-const GATED_CLOUD_HASHES = new Set(["428821350e9691491f616b754cd8315fb86d797ab35d843479e732ef90665324", "00270cf63f93c307e7e9d2cc7e639fa50aca58eeb64be3266a798c9c19535219", "f25297859cf0a70af5c053a5464a5fa647a35ceee1d91397331903846d79ffc1", "5c4c1964340aca5b65393bbe9d3249cdd71be26665b3320ad694f034f2743283", "1e19bab29bc6432a45375515ae332f5fc9540db0100ac0b05c3ccb42923c189d"])
+const GATED_CLOUD_HASHES = new Set(["428821350e9691491f616b754cd8315fb86d797ab35d843479e732ef90665324", "00270cf63f93c307e7e9d2cc7e639fa50aca58eeb64be3266a798c9c19535219", "f25297859cf0a70af5c053a5464a5fa647a35ceee1d91397331903846d79ffc1", "5c4c1964340aca5b65393bbe9d3249cdd71be26665b3320ad694f034f2743283", "1e19bab29bc6432a45375515ae332f5fc9540db0100ac0b05c3ccb42923c189d", "56681010b753e1abe52c449d0aab291b28f1808a3a91b6baeaa726883baad4b0"])
 const GATED_UPDATER_HASH = "2937013f2181810606b2a799b05bda2849f3e369a20982a4138f0e0a55984ce4"
 
 const sha256LowerToken = (token: string | undefined): string | undefined => {
@@ -87,7 +87,7 @@ export interface CliResult { readonly exitCode: number; readonly stdout: string;
 export interface ParseCliArgsOptions { readonly stdinIsPiped?: boolean | undefined }
 export type CliMode =
   | "version" | "help" | "print" | "tui" | "acp" | "mcp-serve" | "mcp-cli" | "plugin" | "cap" | "completion" | "doctor"
-  | "login" | "logout" | "whoami" | "export" | "setup" | "models" | "provider" | "replay-policy" | "update"
+  | "login" | "logout" | "whoami" | "cloud" | "export" | "setup" | "models" | "provider" | "replay-policy" | "update"
   | "daemon" | "ps" | "attach" | "logs" | "stop" | "respawn" | "rm" | "self-hosted-runner" | "error"
 
 export interface ParsedCliArgs {
@@ -96,7 +96,7 @@ export interface ParsedCliArgs {
   readonly serverMode?: boolean | undefined; readonly serverUrl?: string | undefined; readonly standalone?: boolean | undefined; readonly daemonSubcommand?: "start" | "status" | "stop" | undefined; readonly daemonForeground?: boolean | undefined; readonly daemonStdioLease?: boolean | undefined
   readonly daemonSessionId?: string | undefined; readonly daemonDir?: string | undefined; readonly daemonPort?: number | undefined; readonly sinceSeq?: number | undefined; readonly logsLimit?: number | undefined
   readonly runnerCoordinatorUrl?: string | undefined; readonly runnerAuthToken?: string | undefined; readonly runnerMode?: RunnerExecutionMode | undefined; readonly runnerPollIntervalMs?: number | undefined; readonly runnerOnce?: boolean | undefined
-  readonly modelsSubcommand?: string | undefined; readonly modelsPackId?: string | undefined; readonly providerArgs?: ReadonlyArray<string> | undefined; readonly mcpCliArgs?: ReadonlyArray<string> | undefined; readonly pluginCliArgs?: ReadonlyArray<string> | undefined; readonly capCliArgs?: ReadonlyArray<string> | undefined; readonly completionArgs?: ReadonlyArray<string> | undefined
+  readonly modelsSubcommand?: string | undefined; readonly modelsPackId?: string | undefined; readonly providerArgs?: ReadonlyArray<string> | undefined; readonly cloudArgs?: ReadonlyArray<string> | undefined; readonly mcpCliArgs?: ReadonlyArray<string> | undefined; readonly pluginCliArgs?: ReadonlyArray<string> | undefined; readonly capCliArgs?: ReadonlyArray<string> | undefined; readonly completionArgs?: ReadonlyArray<string> | undefined
   readonly prompt?: string | undefined; readonly model?: string | undefined; readonly fallbackModel?: string | undefined; readonly subagentModel?: string | undefined; readonly baseUrl?: string | undefined
   readonly systemPrompt?: string | undefined; readonly appendSystemPrompt?: string | undefined; readonly systemPromptFile?: string | undefined; readonly appendSystemPromptFile?: string | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined; readonly subagentEffort?: ReasoningEffortProfile | "inherit" | undefined; readonly permissionMode?: AgentPermissionMode | undefined
@@ -188,6 +188,7 @@ export function resolveCapturedInvocation(captured: CapturedInvocation, options:
   }
   if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
     if (sub === "provider" || sub === "providers") return { ...base, mode: "provider", providerArgs: (input["args"] as ReadonlyArray<string> | undefined) ?? [] }
+    if (sub === "cloud") return { ...base, mode: "cloud", cloudArgs: (input["args"] as ReadonlyArray<string> | undefined) ?? [] }
     if (sub === "login" || sub === "logout" || sub === "whoami") return { ...base, mode: sub }
   }
   if (typeof __PSIONIC_FEATURE_UPDATER__ !== "undefined" && __PSIONIC_FEATURE_UPDATER__ && sub === "update") {

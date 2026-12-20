@@ -6,35 +6,41 @@
 
 ---
 
-## 1. OpenAgents Cloud Project Binding in Psionic Code
+## 1. OpenAgents Cloud Control-Plane Integration in Psionic Code (`#14942`)
 
-### 1.1 Existing Server Surface (`apps/web`)
-OpenAgents Cloud already stores projects in `TeamProjectStore` (`apps/web/src/server/TeamProjectStore.ts`) and exposes project-scoped MCP endpoints in `apps/web/src/mcp/GatewayRoutes.ts`:
-- `GET /api/projects` / `POST /api/projects` (project catalog and creation)
-- `GET /api/projects/:id/mcp/tools`
-- `GET /api/projects/:id/mcp/skills`
-- `GET /api/projects/:id/mcp/resource`
-- `POST /api/projects/:id/mcp/call`
-- `GET /api/projects/:id/mcp/connectors`
+### 1.1 Verified Live Server Surface (`https://openagents.com`)
+Live control-plane endpoints verified via `https://openagents.com/openapi.json`:
+- `GET /api/auth/me` (account principal, GitHub login, USD credits balance)
+- `GET /api/teams`, `POST /api/teams`, `GET /api/teams/:id` — live Team `graphene-grotto` (`2ba68830-1e66-4e8d-9c82-efca9a553d9a`, members `chris@openagents.com` + `kikidesignsfun@gmail.com`)
+- `GET /api/environments`, `GET /api/chat/environments/v1` — live Environment `a8edfb75-21a1-43ad-b466-1fcb789ab4b0` (`OpenAgentsInc/openagents`, `OpenAgentsInc/SPLICEBOTS`, `OpenAgentsInc/cakbags`)
+- `GET /api/v1/conversations`
+- `GET/POST /api/projects/:id/mcp/{connectors,tools,skills,resource,call}` *(standalone `GET/POST /api/projects` is not deployed on prod)*
 
-### 1.2 Minimal Psionic Code Client & CLI Addition (`apps/psionic-code`)
-All cloud project calls MUST live strictly behind the `#capabilities/cloud` seam (`apps/psionic-code/src/capabilities/cloud.live.ts` + disabled stub in `cloud.disabled.ts`) so `pnpm --dir apps/psionic-code verify:purity` stays green.
+### 1.2 Psionic Code Client, CLI & Agent Tool (`apps/psionic-code`)
+All cloud control-plane calls live strictly behind `#capabilities/cloud` / `__PSIONIC_FEATURE_CLOUD__` (`src/cloud/openagentsApi.ts`, `src/modes/cloudCli.ts`, `src/tools/openagentsCloudTool.ts`) so `pnpm --dir apps/psionic-code verify:purity` stays green.
 
-1. **Auth reuse:** Read the active bearer token (`oa_at_*` / `oa_live_*`) and origin (`https://openagents.com` or `OPENAGENTS_BASE_URL`) from `loadValidOpenAgentsAuth()` (`apps/psionic-code/src/auth/openagentsAuth.ts`). Never call direct Google/Gemini endpoints.
-2. **Workspace project binding file (`.openagents/project.json`):**
+1. **Auth reuse & host pinning:** Uses `loadValidOpenAgentsAuth()` (`~/.openagents/psionic-code/auth.json`) and rejects external URLs or `..` path traversal so bearer tokens can never leave the user’s OpenAgents Cloud origin.
+2. **Workspace cloud binding file (`.openagents/cloud.json`):**
    ```json
    {
      "origin": "https://openagents.com",
-     "projectId": "prj_...",
-     "slug": "graphene-grotto",
-     "teamId": "team_..."
+     "teamId": "2ba68830-1e66-4e8d-9c82-efca9a553d9a",
+     "teamSlug": "graphene-grotto",
+     "teamName": "Graphene Grotto",
+     "environmentId": "a8edfb75-21a1-43ad-b466-1fcb789ab4b0",
+     "environmentName": "Graphene Grotto",
+     "repos": [
+       { "slug": "OpenAgentsInc/openagents", "ref": "main", "dir": "openagents" },
+       { "slug": "OpenAgentsInc/SPLICEBOTS", "ref": "main", "dir": "SPLICEBOTS" },
+       { "slug": "OpenAgentsInc/cakbags", "ref": "main", "dir": "cakbags" }
+     ]
    }
    ```
-3. **CLI subcommands (`psi project`):**
-   - `psi project list [--json]` — lists projects accessible to the authenticated cloud account.
-   - `psi project use <slug-or-id>` — validates access and writes `.openagents/project.json` in the current workspace.
-   - `psi project status [--json]` — prints the bound project, active connectors, and attached MCP tools/skills.
-4. **Session hydration:** When `.openagents/project.json` (or `--project <slug>`) is present in cloud mode, Psionic Code injects the project’s instructions and registers its `/api/projects/:id/mcp/tools` into `toolSurfaceAssembler.ts`.
+3. **CLI subcommands (`psi cloud`):**
+   - `psi cloud whoami | status | teams | team <slug-or-id> | envs | env <name-or-id> | hosts | conversations [--limit N]`
+   - `psi cloud use <team-slug-or-id> [--env <env-name-or-id>]` / `psi cloud unbind`
+   - `psi cloud api <GET|POST|PATCH|PUT|DELETE> <path> [--data <json>]`
+4. **Agent tool (`openagents_cloud`):** Automatically registered in cloud-enabled Psionic Code sessions (`toolSurfaceAssembler.ts`) so agents can programmatically query teams, environments, hosts, conversations, workspace bindings, and any `/api/*` control-plane route.
 
 ---
 

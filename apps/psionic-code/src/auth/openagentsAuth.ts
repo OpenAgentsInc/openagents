@@ -78,11 +78,33 @@ const AuthTokenResponse = Schema.Struct({
 
 const AuthMeResponse = Schema.Struct({
   authenticated: Schema.optionalKey(Schema.Boolean),
+  signedIn: Schema.optionalKey(Schema.Boolean),
+  isAdmin: Schema.optionalKey(Schema.Boolean),
   account: Schema.optionalKey(Schema.String),
   accountId: Schema.optionalKey(Schema.String),
   email: Schema.optionalKey(Schema.String),
   label: Schema.optionalKey(Schema.String),
   usd_credits_micros: Schema.optionalKey(Schema.Number),
+  principal: Schema.optionalKey(
+    Schema.Struct({
+      accountId: Schema.optionalKey(Schema.String),
+      email: Schema.optionalKey(Schema.String),
+      label: Schema.optionalKey(Schema.String),
+      kind: Schema.optionalKey(Schema.String),
+      authMethod: Schema.optionalKey(Schema.String)
+    })
+  ),
+  credits: Schema.optionalKey(
+    Schema.Struct({
+      balanceUsdMicros: Schema.optionalKey(Schema.Number)
+    })
+  ),
+  github: Schema.optionalKey(
+    Schema.Struct({
+      connected: Schema.optionalKey(Schema.Boolean),
+      login: Schema.optionalKey(Schema.String)
+    })
+  ),
   user: Schema.optionalKey(
     Schema.Struct({
       id: Schema.optionalKey(Schema.String),
@@ -362,6 +384,9 @@ export interface OpenAgentsWhoamiResult {
   readonly label?: string | undefined
   readonly authKind?: OpenAgentsAuthKind | undefined
   readonly usdCredits?: number | undefined
+  readonly usdCreditsMicros?: number | undefined
+  readonly isAdmin?: boolean | undefined
+  readonly githubLogin?: string | undefined
 }
 
 /**
@@ -399,19 +424,22 @@ export async function fetchOpenAgentsWhoami(
     const decoded = Schema.decodeOption(AuthMeJson)(res.text)
     if (Option.isSome(decoded)) {
       const me = decoded.value
-      const email = me.user?.email ?? me.email ?? auth.email
-      const label = me.user?.label ?? me.label ?? auth.label
-      const accountId = me.account ?? me.accountId ?? auth.accountId
-      const usdCredits =
-        me.usd_credits_micros !== undefined ? me.usd_credits_micros / 1_000_000 : undefined
+      const email = me.principal?.email ?? me.user?.email ?? me.email ?? auth.email
+      const label = me.principal?.label ?? me.user?.label ?? me.label ?? auth.label
+      const accountId = me.principal?.accountId ?? me.account ?? me.accountId ?? auth.accountId
+      const usdCreditsMicros = me.credits?.balanceUsdMicros ?? me.usd_credits_micros
+      const usdCredits = usdCreditsMicros !== undefined ? usdCreditsMicros / 1_000_000 : undefined
       return {
-        loggedIn: me.authenticated !== false,
+        loggedIn: me.authenticated !== false && me.signedIn !== false,
         origin: auth.origin,
         accountId,
         email,
         label,
         authKind: auth.authKind,
-        usdCredits
+        usdCredits,
+        usdCreditsMicros,
+        isAdmin: me.isAdmin,
+        githubLogin: me.github?.connected ? me.github.login : undefined
       }
     }
   }

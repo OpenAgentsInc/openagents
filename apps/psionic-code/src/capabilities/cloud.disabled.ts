@@ -114,6 +114,10 @@ export const cloudCapabilities: CloudCapabilities = {
     return undefined
   },
 
+  createCloudApiTool() {
+    return undefined
+  },
+
   async invokeRsiCloudAction(options) {
     return {
       ok: false,

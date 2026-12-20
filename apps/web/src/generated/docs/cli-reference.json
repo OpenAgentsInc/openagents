@@ -8,7 +8,7 @@
       "install": "npm install -g psionic-code",
       "docsPath": "/docs/psionic-code",
       "summary": "Effect v4 terminal coding agent & ACP/MCP/session daemon with local PQ4A Metal and OpenAgents Cloud inference.",
-      "commandCount": 24,
+      "commandCount": 25,
       "commands": [
         {
           "name": "setup",
@@ -21,6 +21,10 @@
         {
           "name": "provider",
           "summary": "Manage custom providers"
+        },
+        {
+          "name": "cloud",
+          "summary": "Inspect and bind OpenAgents Cloud teams, environments, and APIs"
         },
         {
           "name": "login",

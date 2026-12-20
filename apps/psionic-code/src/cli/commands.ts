@@ -90,6 +90,7 @@ export function normalizeCliArgv(argv: ReadonlyArray<string>): ReadonlyArray<str
     return args
   }
   if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ && (first === "provider" || first === "providers")) return splitPassthroughTail([first], args.slice(1), false)
+  if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ && first === "cloud") return splitPassthroughTail(["cloud"], args.slice(1), true)
   if (first === "completion" || first === "completions") return splitPassthroughTail([first], args.slice(1), true)
   const isRunner = typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__ && first === "self-hosted-runner"
   const out: Array<string> = []
@@ -326,7 +327,13 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
     leafSub("setup", "Run local Psionic PQ4A first-run setup wizard"),
     Spec.make("models", { description: "List or install local PQ4A + DFlash2 model pack", params: { subcommand: Argument.String("action").pipe(Argument.optional), packId: Argument.String("pack").pipe(Argument.optional) } }),
     ...(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
-      ? [Spec.make("provider", { aliases: ["providers"], description: "Manage custom providers", params: { args: Argument.String("args").pipe(Argument.variadic()) } }), leafSub("login", "Log in to OpenAgents Cloud"), leafSub("logout", "Log out of OpenAgents Cloud"), leafSub("whoami", "Show logged-in OpenAgents account & credits")]
+      ? [
+          Spec.make("provider", { aliases: ["providers"], description: "Manage custom providers", params: { args: Argument.String("args").pipe(Argument.variadic()) } }),
+          Spec.make("cloud", { description: "Inspect and bind OpenAgents Cloud teams, environments, and APIs", params: { args: Argument.String("args").pipe(Argument.variadic()) } }),
+          leafSub("login", "Log in to OpenAgents Cloud"),
+          leafSub("logout", "Log out of OpenAgents Cloud"),
+          leafSub("whoami", "Show logged-in OpenAgents account & credits")
+        ]
       : []),
     Spec.make("resume", { description: "Resume a saved session or import an ATIF trajectory", params: { target: Argument.String("id").pipe(Argument.optional), prompt: Argument.String("prompt").pipe(Argument.variadic()) } }),
     Spec.make("export", { description: "Export a saved session as ATIF-v2.0 (--atif|--jsonl|--events|--md|--upgrade)", params: { selector: Argument.String("id").pipe(Argument.optional) } }),

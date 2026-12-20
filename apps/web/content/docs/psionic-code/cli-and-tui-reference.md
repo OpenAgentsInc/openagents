@@ -24,7 +24,8 @@ Usage:
   psi cap <list|schema|namespace fn>          Invoke or inspect admitted plugin capabilities
   psionic-code login [--email ADDR]           Log in to OpenAgents Cloud (browser or email code)
   psionic-code logout                         Log out of OpenAgents Cloud
-  psionic-code whoami                         Show logged-in OpenAgents account & credits
+  psionic-code whoami [--json]                Show logged-in OpenAgents account & credits
+  psi cloud <whoami|status|teams|team|envs|env|hosts|conversations|use|unbind|api>
   psionic-code -p "your prompt" [--json]      Run headless streaming chat turn
 ```
 
