@@ -61,6 +61,14 @@ export const CONNECTOR_CATEGORIES = [
   "Docs & notes"
 ] as const
 
+/**
+ * Curated built-in presets for general-purpose developer and workspace platforms.
+ *
+ * Third-party, regional, or domain-specific remote MCP servers do not belong in this
+ * built-in catalog — users can mount any compliant Streamable HTTP MCP endpoint
+ * (`https://`, or `http://localhost` for local development) with `oauth`, `bearer`,
+ * or `none` auth via the `custom-mcp` connector.
+ */
 export const CONNECTOR_CATALOG: ReadonlyArray<ConnectorCatalogEntry> = [
   {
     slug: "google-drive",

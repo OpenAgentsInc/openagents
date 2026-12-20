@@ -50,6 +50,13 @@ curl -i -X POST {{origin}}/mcp \
 
 `POST {{origin}}/mcp/gateway` — exposes `skills`, `search`, `describe`, `call`, and `execute` across mounted connectors.
 
+## Custom remote MCP connectors
+
+The built-in connector catalog (`CONNECTOR_CATALOG`) covers a curated set of general-purpose developer and workspace platforms. Any external Streamable HTTP MCP server can be mounted per project via the `custom-mcp` connector without a built-in catalog entry:
+
+- **URL policy:** `https://` is required for remote hosts (`http://localhost`, `127.0.0.1`, and `::1` are allowed for local development; embedded credentials and URL fragments are rejected).
+- **Auth modes:** Supports OAuth 2.1 (`oauth`), bearer token (`bearer`), and zero-auth public endpoints (`none`).
+
 ## Example
 
 ```sh

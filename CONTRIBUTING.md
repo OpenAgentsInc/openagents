@@ -122,6 +122,15 @@ Summarize:
 - What problem the change solves and which package, app, runtime module, or book chapter it updates.
 - The exact verification commands you ran (`scripts/check.sh`, `pnpm ...`) and their real outputs.
 
+## Built-in MCP connector catalog
+
+`CONNECTOR_CATALOG` in `packages/shared/src/project-connectors.ts` is reserved for a small
+curated set of general-purpose developer and workspace platforms. We do not accept pull
+requests adding third-party, regional, or domain-specific remote MCP servers to the
+built-in catalog. Users can connect any external Streamable HTTP MCP endpoint (`https://`,
+or `http://localhost` for local development) with OAuth 2.1, bearer token, or zero-auth
+(`none`) directly through the `custom-mcp` connector.
+
 ## Review
 
 An OpenAgents reviewer inspects fork pull requests from their diff
@@ -134,4 +143,6 @@ squash-merge. The commit on `main` preserves your authorship.
 This repository is licensed under the [MIT + NO CLAUDE License (`MITNC-1.0`)](LICENSE) (`LicenseRef-MITNC-1.0`). By
 opening a pull request, you agree that your contribution is licensed under the
 same terms. Do not contribute code you do not have the right to license under
-`MITNC-1.0`.
+`MITNC-1.0`. Per [AGENTS.md](AGENTS.md) and [LICENSE](LICENSE), pull requests or
+contributions authored, generated, or assisted by Anthropic models or agents are
+not accepted.
