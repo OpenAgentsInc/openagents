@@ -24,55 +24,42 @@ import {
 } from "./image-generation.ts"
 
 describe("image-generation shared contracts & credit pricing (#14909)", () => {
-  it("resolves canonical image model IDs and aliases deterministically", () => {
+  it("resolves canonical image model IDs and legacy Imagen 4 / Nano Banana aliases deterministically", () => {
     expect(resolveImageGenerationModel()?.id).toBe(DEFAULT_IMAGE_GENERATION_MODEL)
+    expect(DEFAULT_IMAGE_GENERATION_MODEL).toBe("google/gemini-3.1-flash-image")
     expect(resolveImageGenerationModel("imagen-4-fast")?.id).toBe(
-      "google/imagen-4.0-fast-generate-001"
+      "google/gemini-3.1-flash-lite-image"
     )
     expect(resolveImageGenerationModel("google/imagen-4-fast")?.id).toBe(
-      "google/imagen-4.0-fast-generate-001"
+      "google/gemini-3.1-flash-lite-image"
     )
-    expect(resolveImageGenerationModel("imagen-4")?.id).toBe("google/imagen-4.0-generate-001")
+    expect(resolveImageGenerationModel("imagen-4")?.id).toBe("google/gemini-3.1-flash-image")
     expect(resolveImageGenerationModel("google/imagen-4")?.id).toBe(
-      "google/imagen-4.0-generate-001"
+      "google/gemini-3.1-flash-image"
     )
-    expect(resolveImageGenerationModel("imagen-3")?.id).toBe("google/imagen-4.0-generate-001")
-    expect(resolveImageGenerationModel("imagen-4-ultra")?.id).toBe(
-      "google/imagen-4.0-ultra-generate-001"
-    )
+    expect(resolveImageGenerationModel("imagen-3")?.id).toBe("google/gemini-3.1-flash-image")
+    expect(resolveImageGenerationModel("imagen-4-ultra")?.id).toBe("google/gemini-3-pro-image")
     expect(resolveImageGenerationModel("nano-banana")?.id).toBe("google/gemini-2.5-flash-image")
-    expect(resolveImageGenerationModel("nano-banana-pro")?.id).toBe(
-      "google/gemini-3-pro-image-preview"
+    expect(resolveImageGenerationModel("nano-banana-2")?.id).toBe("google/gemini-3.1-flash-image")
+    expect(resolveImageGenerationModel("nano-banana-pro")?.id).toBe("google/gemini-3-pro-image")
+    expect(resolveImageGenerationModel("google/gemini-3-pro-image-preview")?.id).toBe(
+      "google/gemini-3-pro-image"
     )
-    expect(resolveImageGenerationModel("openagents/google/imagen-4.0-generate-001")?.id).toBe(
-      "google/imagen-4.0-generate-001"
+    expect(resolveImageGenerationModel("openagents/google/gemini-3.1-flash-image")?.id).toBe(
+      "google/gemini-3.1-flash-image"
     )
     expect(resolveImageGenerationModel("unknown/not-an-image-model")).toBeNull()
-    expect(isImageGenerationModel("google/imagen-4.0-fast-generate-001")).toBe(true)
+    expect(isImageGenerationModel("google/gemini-3.1-flash-lite-image")).toBe(true)
     expect(isImageGenerationModel("openai/gpt-5.4")).toBe(false)
   })
 
   it("computes exact integer USD-micros image costs across all models and sizes (512, 1K, 2K, 4K)", () => {
     expect(
       computeImageGenerationCostMicros({
-        model: "google/imagen-4.0-fast-generate-001",
+        model: "google/gemini-3.1-flash-lite-image",
         imageCount: 1
       })
-    ).toBe(20_000)
-
-    expect(
-      computeImageGenerationCostMicros({
-        model: "google/imagen-4.0-generate-001",
-        imageCount: 3
-      })
-    ).toBe(120_000)
-
-    expect(
-      computeImageGenerationCostMicros({
-        model: "google/imagen-4.0-ultra-generate-001",
-        imageCount: 2
-      })
-    ).toBe(120_000)
+    ).toBe(34_000)
 
     expect(
       computeImageGenerationCostMicros({
@@ -83,15 +70,39 @@ describe("image-generation shared contracts & credit pricing (#14909)", () => {
 
     expect(
       computeImageGenerationCostMicros({
-        model: "google/gemini-3-pro-image-preview",
+        model: "google/gemini-3.1-flash-image",
         imageCount: 2,
         imageSize: "512"
       })
-    ).toBe(134_000)
+    ).toBe(90_000)
 
     expect(
       computeImageGenerationCostMicros({
-        model: "google/gemini-3-pro-image-preview",
+        model: "google/gemini-3.1-flash-image",
+        imageCount: 3,
+        imageSize: "1K"
+      })
+    ).toBe(201_000)
+
+    expect(
+      computeImageGenerationCostMicros({
+        model: "google/gemini-3.1-flash-image",
+        imageCount: 2,
+        imageSize: "2K"
+      })
+    ).toBe(202_000)
+
+    expect(
+      computeImageGenerationCostMicros({
+        model: "google/gemini-3.1-flash-image",
+        imageCount: 2,
+        imageSize: "4K"
+      })
+    ).toBe(300_000)
+
+    expect(
+      computeImageGenerationCostMicros({
+        model: "google/gemini-3-pro-image",
         imageCount: 2,
         imageSize: "1K"
       })
@@ -99,7 +110,7 @@ describe("image-generation shared contracts & credit pricing (#14909)", () => {
 
     expect(
       computeImageGenerationCostMicros({
-        model: "google/gemini-3-pro-image-preview",
+        model: "google/gemini-3-pro-image",
         imageCount: 2,
         imageSize: "2K"
       })
@@ -107,7 +118,7 @@ describe("image-generation shared contracts & credit pricing (#14909)", () => {
 
     expect(
       computeImageGenerationCostMicros({
-        model: "google/gemini-3-pro-image-preview",
+        model: "google/gemini-3-pro-image",
         imageCount: 2,
         imageSize: "4K"
       })
@@ -127,8 +138,10 @@ describe("image-generation shared contracts & credit pricing (#14909)", () => {
     expect(computeImageGenerationCostMicros({ model: "imagen-4", imageCount: -2 })).toBe(0)
     expect(computeImageGenerationCostMicros({ model: "imagen-4", imageCount: Number.NaN })).toBe(0)
 
-    expect(computeImageGenerationMaxCostMicros({ model: "imagen-4-ultra", n: 4 })).toBe(240_000)
-    expect(computeImageGenerationMaxCostMicros({ model: "imagen-4-fast" })).toBe(20_000)
+    expect(
+      computeImageGenerationMaxCostMicros({ model: "google/gemini-3-pro-image", n: 4, imageSize: "4K" })
+    ).toBe(960_000)
+    expect(computeImageGenerationMaxCostMicros({ model: "imagen-4-fast" })).toBe(34_000)
 
     for (const id of IMAGE_GENERATION_MODEL_IDS) {
       expect(IMAGE_MODEL_RATES_USD_MICROS[id]).toBeDefined()
@@ -170,9 +183,11 @@ describe("image-generation shared contracts & credit pricing (#14909)", () => {
     }
 
     expect(findGatewayCatalogModel("imagen-4-fast")?.id).toBe(
-      "google/imagen-4.0-fast-generate-001"
+      "google/gemini-3.1-flash-lite-image"
     )
     expect(findGatewayCatalogModel("nano-banana")?.id).toBe("google/gemini-2.5-flash-image")
+    expect(findGatewayCatalogModel("nano-banana-2")?.id).toBe("google/gemini-3.1-flash-image")
+    expect(findGatewayCatalogModel("nano-banana-pro")?.id).toBe("google/gemini-3-pro-image")
   })
 
   it("decodes valid OpenAI-compatible image request and response payloads", () => {

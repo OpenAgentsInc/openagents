@@ -163,7 +163,13 @@ const buildSuffixedPath = (
   actualMime: "image/png" | "image/jpeg" | "image/webp"
 ): string => {
   const parsed = path.parse(baseAbsPath)
-  const desiredExt = parsed.ext.length > 0 ? parsed.ext : extForMime(actualMime)
+  const canonicalExt = extForMime(actualMime)
+  const lowerExt = parsed.ext.toLowerCase()
+  const matchesMime =
+    (actualMime === "image/png" && lowerExt === ".png") ||
+    (actualMime === "image/jpeg" && (lowerExt === ".jpg" || lowerExt === ".jpeg")) ||
+    (actualMime === "image/webp" && lowerExt === ".webp")
+  const desiredExt = matchesMime ? parsed.ext : canonicalExt
   if (total <= 1) {
     return path.join(parsed.dir, `${parsed.name}${desiredExt}`)
   }
@@ -336,7 +342,7 @@ export function createImageGenWorkspaceTool(options?: CreateImageGenToolOptions)
         model: {
           type: "string",
           description:
-            "Optional image model ID (e.g. 'google/imagen-4', 'google/imagen-4-fast', 'google/imagen-4-ultra', 'google/gemini-2.5-flash-image', 'google/gemini-3-pro-image-preview')."
+            "Optional image model ID (e.g. 'google/gemini-3.1-flash-image', 'google/gemini-3.1-flash-lite-image', 'google/gemini-2.5-flash-image', 'google/gemini-3-pro-image')."
         },
         aspect_ratio: {
           type: "string",

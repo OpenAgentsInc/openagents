@@ -104,6 +104,10 @@ export interface GatewayCatalogModel {
   readonly perImageMicros?: number | undefined
   /** Published official/reference list rate in USD micros per generated image */
   readonly referencePerImageMicros?: number | undefined
+  /** Optional 2K live rate in USD micros per generated image */
+  readonly perImage2kMicros?: number | undefined
+  /** Optional 2K reference list rate in USD micros per generated image */
+  readonly referencePerImage2kMicros?: number | undefined
   /** Optional 4K / high-resolution live rate in USD micros per generated image */
   readonly perImage4kMicros?: number | undefined
   /** Optional 4K / high-resolution reference list rate in USD micros per generated image */
@@ -879,6 +883,10 @@ export const GATEWAY_MODEL_CATALOG: ReadonlyArray<GatewayCatalogModel> = [
         : {}),
       perImageMicros: spec.perImageMicros,
       referencePerImageMicros: spec.referencePerImageMicros,
+      ...(spec.perImage2kMicros !== undefined ? { perImage2kMicros: spec.perImage2kMicros } : {}),
+      ...(spec.referencePerImage2kMicros !== undefined
+        ? { referencePerImage2kMicros: spec.referencePerImage2kMicros }
+        : {}),
       ...(spec.perImage4kMicros !== undefined ? { perImage4kMicros: spec.perImage4kMicros } : {}),
       ...(spec.referencePerImage4kMicros !== undefined
         ? { referencePerImage4kMicros: spec.referencePerImage4kMicros }

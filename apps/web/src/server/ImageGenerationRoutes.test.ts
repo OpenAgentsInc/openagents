@@ -126,7 +126,7 @@ describe("POST /api/v1/images/generations & ImageGenerationService (#14910)", ()
   it("enforces fail-closed 402 insufficient_credits BEFORE calling Vertex AI", async () => {
     const { handler, dispose, ledger, upstreamSpy, seedBalance } = await makeTestHarness()
     try {
-      // Seed $0.01 (10_000 micros), below imagen-4.0-fast ($0.02 = 20_000 micros)
+      // Seed $0.01 (10_000 micros), below gemini-3.1-flash-lite-image ($0.034 = 34_000 micros)
       await seedBalance(10_000)
 
       const res = await handler(
@@ -134,7 +134,7 @@ describe("POST /api/v1/images/generations & ImageGenerationService (#14910)", ()
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            model: "imagen-4.0-fast-generate-001",
+            model: "google/gemini-3.1-flash-lite-image",
             prompt: "a retro synthwave terminal"
           })
         })
@@ -148,7 +148,7 @@ describe("POST /api/v1/images/generations & ImageGenerationService (#14910)", ()
       }
       expect(body.code).toBe("insufficient_credits")
       expect(body.error.code).toBe("insufficient_credits")
-      expect(body.required_micros).toBe(20_000)
+      expect(body.required_micros).toBe(34_000)
       expect(body.balance_micros).toBe(10_000)
       expect(upstreamSpy).not.toHaveBeenCalled()
 
@@ -180,10 +180,10 @@ describe("POST /api/v1/images/generations & ImageGenerationService (#14910)", ()
 
       expect(res.status).toBe(200)
       expect(upstreamSpy).toHaveBeenCalledTimes(1)
-      expect(res.headers.get("x-oa-model")).toBe("google/imagen-4.0-fast-generate-001")
+      expect(res.headers.get("x-oa-model")).toBe("google/gemini-3.1-flash-lite-image")
       expect(res.headers.get("x-oa-images-generated")).toBe("2")
-      expect(res.headers.get("x-openagents-cost-micros")).toBe("40000")
-      expect(res.headers.get("x-openagents-balance-micros")).toBe("960000")
+      expect(res.headers.get("x-openagents-cost-micros")).toBe("68000")
+      expect(res.headers.get("x-openagents-balance-micros")).toBe("932000")
 
       const body = (await res.json()) as {
         model: string
@@ -204,24 +204,24 @@ describe("POST /api/v1/images/generations & ImageGenerationService (#14910)", ()
         request_id: string
       }
 
-      expect(body.model).toBe("google/imagen-4.0-fast-generate-001")
+      expect(body.model).toBe("google/gemini-3.1-flash-lite-image")
       expect(body.data).toHaveLength(2)
       expect(body.data[0]?.b64_json).toBe(ONE_PIXEL_PNG_B64)
       expect(body.data[0]?.mime_type).toBe("image/png")
       expect(body.usage.images_generated).toBe(2)
-      expect(body.usage.cost_micros).toBe(40_000)
-      expect(body.usage.cost_usd_micros).toBe(40_000)
-      expect(body.usage.cost_usd).toBe("0.040000")
-      expect(body.usage.balance_micros).toBe(960_000)
-      expect(body.billing.unit_price_usd_micros).toBe(20_000)
-      expect(body.billing.balance_usd_micros).toBe(960_000)
+      expect(body.usage.cost_micros).toBe(68_000)
+      expect(body.usage.cost_usd_micros).toBe(68_000)
+      expect(body.usage.cost_usd).toBe("0.068000")
+      expect(body.usage.balance_micros).toBe(932_000)
+      expect(body.billing.unit_price_usd_micros).toBe(34_000)
+      expect(body.billing.balance_usd_micros).toBe(932_000)
       expect(body.request_id.startsWith("req_")).toBe(true)
 
       const summary = await Effect.runPromise(ledger.getAccountSummary("acct_img_user"))
-      expect(summary.balanceUsdMicros).toBe(960_000)
+      expect(summary.balanceUsdMicros).toBe(932_000)
 
       const usageSummary = await Effect.runPromise(ledger.getUsageSummary("acct_img_user"))
-      expect(usageSummary.todayUsdMicros).toBe(40_000)
+      expect(usageSummary.todayUsdMicros).toBe(68_000)
       expect(usageSummary.lifetimeRequests).toBe(1)
 
       const receipts = (await Effect.runPromise(
@@ -230,13 +230,13 @@ describe("POST /api/v1/images/generations & ImageGenerationService (#14910)", ()
       expect(receipts.data).toHaveLength(1)
       expect(receipts.data[0]?.["endpoint"]).toBe("/api/v1/images/generations")
       expect(receipts.data[0]?.["status"]).toBe("settled")
-      expect(receipts.data[0]?.["billed_cost_usd"]).toBe("0.040000")
+      expect(receipts.data[0]?.["billed_cost_usd"]).toBe("0.068000")
     } finally {
       await dispose()
     }
   })
 
-  it("meters google/gemini-3-pro-image-preview at 4K tier ($0.24 = 240_000 micros) and supports reference_images editing", async () => {
+  it("meters google/gemini-3-pro-image (including -preview alias) at 4K tier ($0.24 = 240_000 micros) and supports reference_images editing", async () => {
     const { handler, dispose, ledger, upstreamSpy, seedBalance } = await makeTestHarness()
     try {
       await seedBalance(500_000) // $0.50
@@ -264,7 +264,7 @@ describe("POST /api/v1/images/generations & ImageGenerationService (#14910)", ()
         usage: { cost_usd_micros: number }
         billing: { resolution_tier: string; balance_usd_micros?: number }
       }
-      expect(body.model).toBe("google/gemini-3-pro-image-preview")
+      expect(body.model).toBe("google/gemini-3-pro-image")
       expect(body.usage.cost_usd_micros).toBe(240_000)
       expect(body.billing.resolution_tier).toBe("4K")
       expect(body.billing.balance_usd_micros).toBe(260_000)
@@ -272,21 +272,24 @@ describe("POST /api/v1/images/generations & ImageGenerationService (#14910)", ()
       const summary = await Effect.runPromise(ledger.getAccountSummary("acct_img_user"))
       expect(summary.balanceUsdMicros).toBe(260_000)
 
-      // Reject reference_images when explicitly targeting an Imagen model
+      // Reject > 4 reference_images fail-closed with 400
       const badRefRes = await handler(
         new Request("http://localhost/api/v1/images/generations", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            model: "google/imagen-4",
+            model: "google/gemini-3.1-flash-image",
             prompt: "edit this",
-            reference_images: [{ data: ONE_PIXEL_PNG_B64, mime_type: "image/png" }]
+            reference_images: Array.from({ length: 5 }, () => ({
+              data: ONE_PIXEL_PNG_B64,
+              mime_type: "image/png"
+            }))
           })
         })
       )
       expect(badRefRes.status).toBe(400)
       const badBody = (await badRefRes.json()) as { code: string }
-      expect(badBody.code).toBe("imagen_reference_images_unsupported")
+      expect(badBody.code).toBe("reference_images_max_count")
     } finally {
       await dispose()
     }
@@ -356,7 +359,7 @@ describe("POST /api/v1/images/generations & ImageGenerationService (#14910)", ()
   it("deduplicates retried Idempotency-Key requests without double-charging or double-calling Vertex", async () => {
     const { handler, dispose, ledger, upstreamSpy, seedBalance } = await makeTestHarness()
     try {
-      await seedBalance(40_000) // Exact budget for 1 Imagen 4 image ($0.04)
+      await seedBalance(67_000) // Exact budget for 1 default image ($0.067)
 
       const makeReq = () =>
         new Request("http://localhost/api/v1/images/generations", {
@@ -450,7 +453,7 @@ describe("POST /api/v1/images/generations & ImageGenerationService (#14910)", ()
 
       const ownerGet = await handler(new Request(artifactUrl, { method: "GET" }))
       expect(ownerGet.status).toBe(200)
-      expect(ownerGet.headers.get("content-type")).toBe("image/png")
+      expect(ownerGet.headers.get("content-type")).toBe("image/jpeg")
       const bytes = new Uint8Array(await ownerGet.arrayBuffer())
       expect(bytes).toEqual(ONE_PIXEL_PNG_BYTES)
 
@@ -467,26 +470,43 @@ describe("POST /api/v1/images/generations & ImageGenerationService (#14910)", ()
     }
   })
 
-  it("omits imageSize on Imagen 4 Fast and routes Vertex Imagen + Gemini Image OAuth2 requests cleanly", async () => {
+  it("omits imageSize on non-size-parameterized models and routes Vertex Gemini Image OAuth2 requests cleanly", async () => {
     const fastNorm = await Effect.runPromise(
       normalizeImageGenerationInput({
-        model: "google/imagen-4-fast",
+        model: "google/gemini-3.1-flash-lite-image",
         prompt: "test fast",
         imageSize: "2K"
       })
     )
-    const fastBody = buildVertexImagenPredictBody(fastNorm)
-    expect((fastBody["parameters"] as Record<string, unknown>)["imageSize"]).toBeUndefined()
+    const fastBody = buildVertexGeminiGenerateContentBody(fastNorm)
+    expect(
+      (
+        (fastBody["generationConfig"] as Record<string, unknown>)["imageConfig"] as Record<
+          string,
+          unknown
+        >
+      )["imageSize"]
+    ).toBeUndefined()
 
     const stdNorm = await Effect.runPromise(
       normalizeImageGenerationInput({
-        model: "google/imagen-4",
+        model: "google/gemini-3.1-flash-image",
         prompt: "test std",
         imageSize: "2K"
       })
     )
-    const stdBody = buildVertexImagenPredictBody(stdNorm)
-    expect((stdBody["parameters"] as Record<string, unknown>)["imageSize"]).toBe("2K")
+    const stdBody = buildVertexGeminiGenerateContentBody(stdNorm)
+    expect(
+      (
+        (stdBody["generationConfig"] as Record<string, unknown>)["imageConfig"] as Record<
+          string,
+          unknown
+        >
+      )["imageSize"]
+    ).toBe("2K")
+    // Also verify `:predict` payload builder for custom/publisher Imagen-protocol specs
+    const predictBody = buildVertexImagenPredictBody(stdNorm)
+    expect((predictBody["parameters"] as Record<string, unknown>)["imageSize"]).toBe("2K")
 
     const geminiNorm = await Effect.runPromise(
       normalizeImageGenerationInput({
@@ -494,7 +514,7 @@ describe("POST /api/v1/images/generations & ImageGenerationService (#14910)", ()
         referenceImages: [{ data: ONE_PIXEL_PNG_B64, mime_type: "image/png" }]
       })
     )
-    expect(geminiNorm.spec.id).toBe("google/gemini-2.5-flash-image")
+    expect(geminiNorm.spec.id).toBe("google/gemini-3.1-flash-image")
     const geminiBody = buildVertexGeminiGenerateContentBody(geminiNorm)
     expect(
       ((geminiBody["generationConfig"] as Record<string, unknown>)["responseModalities"] as string[])
@@ -503,11 +523,18 @@ describe("POST /api/v1/images/generations & ImageGenerationService (#14910)", ()
     const fakeFetch = vi.fn<typeof fetch>(async (input) => {
       const url = String(input)
       expect(url).toContain(
-        "https://us-central1-aiplatform.googleapis.com/v1/projects/test-vertex-project/locations/us-central1/publishers/google/models/imagen-4.0-fast-generate-001:predict"
+        "https://aiplatform.googleapis.com/v1/projects/test-vertex-project/locations/global/publishers/google/models/gemini-3.1-flash-lite-image:generateContent"
       )
       return new Response(
         JSON.stringify({
-          predictions: [{ bytesBase64Encoded: ONE_PIXEL_PNG_B64, mimeType: "image/png" }]
+          candidates: [
+            {
+              finishReason: "STOP",
+              content: {
+                parts: [{ inlineData: { data: ONE_PIXEL_PNG_B64, mimeType: "image/png" } }]
+              }
+            }
+          ]
         }),
         { status: 200, headers: { "content-type": "application/json" } }
       )
@@ -523,7 +550,7 @@ describe("POST /api/v1/images/generations & ImageGenerationService (#14910)", ()
     const res = await Effect.runPromise(
       executor({ normalized: fastNorm, signal: new AbortController().signal })
     )
-    expect(res.backendId).toBe("vertex-us-central1")
+    expect(res.backendId).toBe("vertex-global")
     expect(res.images).toHaveLength(1)
   })
 
@@ -533,17 +560,20 @@ describe("POST /api/v1/images/generations & ImageGenerationService (#14910)", ()
       const catalog = (await Effect.runPromise(
         gatewayV1.listCatalogModels({ type: "image" })
       )) as { data: ReadonlyArray<Record<string, unknown>> }
-      expect(catalog.data.length).toBe(5)
-      const imagenFast = catalog.data.find(
-        (m) => m["id"] === "google/imagen-4.0-fast-generate-001"
+      expect(catalog.data.length).toBe(4)
+      const flashLite = catalog.data.find(
+        (m) => m["id"] === "google/gemini-3.1-flash-lite-image"
       )
-      const geminiPro = catalog.data.find((m) => m["id"] === "google/gemini-3-pro-image-preview")
-      expect(imagenFast?.["type"]).toBe("image")
-      expect((imagenFast?.["pricing"] as Record<string, unknown>)?.["per_image"]).toBe("0.020000")
+      const flash31 = catalog.data.find((m) => m["id"] === "google/gemini-3.1-flash-image")
+      const geminiPro = catalog.data.find((m) => m["id"] === "google/gemini-3-pro-image")
+      expect(flashLite?.["type"]).toBe("image")
+      expect((flashLite?.["pricing"] as Record<string, unknown>)?.["per_image"]).toBe("0.034000")
+      expect(flash31?.["type"]).toBe("image")
+      expect((flash31?.["pricing"] as Record<string, unknown>)?.["per_image_512"]).toBe("0.045000")
+      expect((flash31?.["pricing"] as Record<string, unknown>)?.["per_image"]).toBe("0.067000")
+      expect((flash31?.["pricing"] as Record<string, unknown>)?.["per_image_2k"]).toBe("0.101000")
+      expect((flash31?.["pricing"] as Record<string, unknown>)?.["per_image_4k"]).toBe("0.150000")
       expect(geminiPro?.["type"]).toBe("image")
-      expect((geminiPro?.["pricing"] as Record<string, unknown>)?.["per_image_512"]).toBe(
-        "0.067000"
-      )
       expect((geminiPro?.["pricing"] as Record<string, unknown>)?.["per_image"]).toBe("0.134000")
       expect((geminiPro?.["pricing"] as Record<string, unknown>)?.["per_image_4k"]).toBe(
         "0.240000"

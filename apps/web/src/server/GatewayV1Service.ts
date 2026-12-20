@@ -63,6 +63,9 @@ const formatCatalogModelWire = (m: GatewayCatalogModel): Record<string, unknown>
     ...(m.perImageMicros !== undefined
       ? { per_image: formatUsdMicrosFixed6(m.perImageMicros) }
       : {}),
+    ...(m.perImage2kMicros !== undefined
+      ? { per_image_2k: formatUsdMicrosFixed6(m.perImage2kMicros) }
+      : {}),
     ...(m.perImage4kMicros !== undefined
       ? { per_image_4k: formatUsdMicrosFixed6(m.perImage4kMicros) }
       : {})
@@ -76,6 +79,9 @@ const formatCatalogModelWire = (m: GatewayCatalogModel): Record<string, unknown>
       : {}),
     ...(m.referencePerImageMicros !== undefined
       ? { per_image: formatUsdMicrosFixed6(m.referencePerImageMicros) }
+      : {}),
+    ...(m.referencePerImage2kMicros !== undefined
+      ? { per_image_2k: formatUsdMicrosFixed6(m.referencePerImage2kMicros) }
       : {}),
     ...(m.referencePerImage4kMicros !== undefined
       ? { per_image_4k: formatUsdMicrosFixed6(m.referencePerImage4kMicros) }

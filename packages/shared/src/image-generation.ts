@@ -13,17 +13,16 @@ import * as Schema from "effect/Schema"
 // ---------------------------------------------------------------------------
 
 export const IMAGE_GENERATION_MODEL_IDS = [
-  "google/imagen-4.0-fast-generate-001",
-  "google/imagen-4.0-generate-001",
-  "google/imagen-4.0-ultra-generate-001",
+  "google/gemini-3.1-flash-lite-image",
   "google/gemini-2.5-flash-image",
-  "google/gemini-3-pro-image-preview"
+  "google/gemini-3.1-flash-image",
+  "google/gemini-3-pro-image"
 ] as const
 
 export type ImageGenerationModelId = (typeof IMAGE_GENERATION_MODEL_IDS)[number]
 
 export const DEFAULT_IMAGE_GENERATION_MODEL: ImageGenerationModelId =
-  "google/imagen-4.0-generate-001"
+  "google/gemini-3.1-flash-image"
 
 export type ImageGenerationBackendProtocol =
   | "vertex-imagen-predict"
@@ -46,10 +45,14 @@ export interface ImageGenerationModelSpec {
   readonly perImage512Micros?: number | undefined
   /** Optional 512px reference list price per generated image in integer USD micros. */
   readonly referencePerImage512Micros?: number | undefined
-  /** Default (1K / 2K) price per generated image in integer USD micros (`1 USD = 1_000_000`). */
+  /** Default (1K) price per generated image in integer USD micros (`1 USD = 1_000_000`). */
   readonly perImageMicros: number
   /** Reference list price per generated image in integer USD micros. */
   readonly referencePerImageMicros: number
+  /** Optional 2K per-image price in integer USD micros (defaults to `perImageMicros` when unset). */
+  readonly perImage2kMicros?: number | undefined
+  /** Optional 2K reference list price in integer USD micros. */
+  readonly referencePerImage2kMicros?: number | undefined
   /** Optional 4K / high-resolution per-image price in integer USD micros. */
   readonly perImage4kMicros?: number | undefined
   /** Optional 4K / high-resolution reference list price in integer USD micros. */
@@ -63,70 +66,38 @@ export interface ImageGenerationModelSpec {
   readonly defaultMimeType: "image/png" | "image/jpeg" | "image/webp"
 }
 
+/**
+ * Verified against live Vertex AI Model Garden availability (Dec 2026):
+ * Google retired the `imagen-4.0-*-001` `:predict` publisher endpoints in August 2026 in favor
+ * of the GA Gemini Native Image / Nano Banana family (`gemini-3.1-flash-lite-image`,
+ * `gemini-2.5-flash-image`, `gemini-3.1-flash-image`, `gemini-3-pro-image`). Legacy `imagen-4*`
+ * and `gemini-3-pro-image-preview` aliases resolve transparently to their GA replacements.
+ */
 export const IMAGE_GENERATION_MODELS: ReadonlyArray<ImageGenerationModelSpec> = [
   {
-    id: "google/imagen-4.0-fast-generate-001",
-    upstreamModel: "imagen-4.0-fast-generate-001",
+    id: "google/gemini-3.1-flash-lite-image",
+    upstreamModel: "gemini-3.1-flash-lite-image",
     providerName: "Google",
-    label: "Imagen 4 Fast",
-    protocol: "vertex-imagen-predict",
-    defaultVertexLocation: "us-central1",
-    fallbackVertexLocation: "global",
-    aliases: ["imagen-4-fast", "imagen-4.0-fast-generate-001", "google/imagen-4-fast"],
-    perImageMicros: 20_000, // $0.02 / image
-    referencePerImageMicros: 20_000,
+    label: "Gemini 3.1 Flash-Lite Image",
+    protocol: "vertex-gemini-generate-content",
+    defaultVertexLocation: "global",
+    fallbackVertexLocation: "us-central1",
+    aliases: [
+      "gemini-3.1-flash-lite-image",
+      "imagen-4-fast",
+      "google/imagen-4-fast",
+      "imagen-4.0-fast-generate-001",
+      "google/imagen-4.0-fast-generate-001"
+    ],
+    perImageMicros: 34_000, // $0.034 / image
+    referencePerImageMicros: 34_000,
     maxImagesPerRequest: 4,
-    supportsNegativePrompt: true,
+    supportsNegativePrompt: false,
     supportsSeed: true,
-    supportsReferenceImages: false,
+    supportsReferenceImages: true,
     supportsImageSizeParam: false,
     supports4k: false,
-    defaultMimeType: "image/png"
-  },
-  {
-    id: "google/imagen-4.0-generate-001",
-    upstreamModel: "imagen-4.0-generate-001",
-    providerName: "Google",
-    label: "Imagen 4",
-    protocol: "vertex-imagen-predict",
-    defaultVertexLocation: "us-central1",
-    fallbackVertexLocation: "global",
-    aliases: [
-      "imagen-4",
-      "imagen-4.0-generate-001",
-      "google/imagen-4",
-      "imagen-3",
-      "imagen-3.0-generate-002",
-      "google/imagen-3.0-generate-002"
-    ],
-    perImageMicros: 40_000, // $0.04 / image
-    referencePerImageMicros: 40_000,
-    maxImagesPerRequest: 4,
-    supportsNegativePrompt: true,
-    supportsSeed: true,
-    supportsReferenceImages: false,
-    supportsImageSizeParam: true,
-    supports4k: false,
-    defaultMimeType: "image/png"
-  },
-  {
-    id: "google/imagen-4.0-ultra-generate-001",
-    upstreamModel: "imagen-4.0-ultra-generate-001",
-    providerName: "Google",
-    label: "Imagen 4 Ultra",
-    protocol: "vertex-imagen-predict",
-    defaultVertexLocation: "us-central1",
-    fallbackVertexLocation: "global",
-    aliases: ["imagen-4-ultra", "imagen-4.0-ultra-generate-001", "google/imagen-4-ultra"],
-    perImageMicros: 60_000, // $0.06 / image
-    referencePerImageMicros: 60_000,
-    maxImagesPerRequest: 4,
-    supportsNegativePrompt: true,
-    supportsSeed: true,
-    supportsReferenceImages: false,
-    supportsImageSizeParam: true,
-    supports4k: false,
-    defaultMimeType: "image/png"
+    defaultMimeType: "image/jpeg"
   },
   {
     id: "google/gemini-2.5-flash-image",
@@ -153,19 +124,68 @@ export const IMAGE_GENERATION_MODELS: ReadonlyArray<ImageGenerationModelSpec> = 
     defaultMimeType: "image/png"
   },
   {
-    id: "google/gemini-3-pro-image-preview",
-    upstreamModel: "gemini-3-pro-image-preview",
+    id: "google/gemini-3.1-flash-image",
+    upstreamModel: "gemini-3.1-flash-image",
+    providerName: "Google",
+    label: "Gemini 3.1 Flash Image",
+    protocol: "vertex-gemini-generate-content",
+    defaultVertexLocation: "global",
+    fallbackVertexLocation: "us-central1",
+    aliases: [
+      "gemini-3.1-flash-image",
+      "gemini-3.1-flash-image-preview",
+      "google/gemini-3.1-flash-image-preview",
+      "nano-banana-2",
+      "gemini-nano-banana-2.1",
+      "google/gemini-nano-banana-2.1",
+      "imagen-4",
+      "google/imagen-4",
+      "imagen-4.0-generate-001",
+      "google/imagen-4.0-generate-001",
+      "imagen-3",
+      "imagen-3.0-generate-002",
+      "google/imagen-3.0-generate-002"
+    ],
+    perImage512Micros: 45_000, // $0.045 / 512px image
+    referencePerImage512Micros: 45_000,
+    perImageMicros: 67_000, // $0.067 / 1K image
+    referencePerImageMicros: 67_000,
+    perImage2kMicros: 101_000, // $0.101 / 2K image
+    referencePerImage2kMicros: 101_000,
+    perImage4kMicros: 150_000, // $0.150 / 4K image
+    referencePerImage4kMicros: 150_000,
+    maxImagesPerRequest: 4,
+    supportsNegativePrompt: false,
+    supportsSeed: true,
+    supportsReferenceImages: true,
+    supportsImageSizeParam: true,
+    supports4k: true,
+    defaultMimeType: "image/png"
+  },
+  {
+    id: "google/gemini-3-pro-image",
+    upstreamModel: "gemini-3-pro-image",
     providerName: "Google",
     label: "Gemini 3 Pro Image",
     protocol: "vertex-gemini-generate-content",
     defaultVertexLocation: "global",
     fallbackVertexLocation: "us-central1",
-    aliases: ["gemini-3-pro-image-preview", "google/gemini-3-pro-image", "nano-banana-pro"],
-    perImage512Micros: 67_000, // $0.067 / 512px image
-    referencePerImage512Micros: 67_000,
+    aliases: [
+      "gemini-3-pro-image",
+      "gemini-3-pro-image-preview",
+      "google/gemini-3-pro-image-preview",
+      "nano-banana-pro",
+      "nano-banana-3",
+      "gemini-nano-banana-3",
+      "google/gemini-nano-banana-3",
+      "imagen-4-ultra",
+      "google/imagen-4-ultra",
+      "imagen-4.0-ultra-generate-001",
+      "google/imagen-4.0-ultra-generate-001"
+    ],
     perImageMicros: 134_000, // $0.134 / 1K-2K image
     referencePerImageMicros: 134_000,
-    perImage4kMicros: 240_000, // $0.24 / 4K image
+    perImage4kMicros: 240_000, // $0.240 / 4K image
     referencePerImage4kMicros: 240_000,
     maxImagesPerRequest: 4,
     supportsNegativePrompt: false,

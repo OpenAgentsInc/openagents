@@ -329,10 +329,8 @@ export const normalizeImageGenerationInput = (input: {
     }
 
     const explicitModel = input.model?.trim()
-    const defaultModelForReq =
-      rawRefs.length > 0 ? "google/gemini-2.5-flash-image" : DEFAULT_IMAGE_GENERATION_MODEL
     const targetModelKey =
-      explicitModel && explicitModel.length > 0 ? explicitModel : defaultModelForReq
+      explicitModel && explicitModel.length > 0 ? explicitModel : DEFAULT_IMAGE_GENERATION_MODEL
     const spec = resolveImageGenerationModel(targetModelKey)
     if (!spec) {
       return yield* new ImageGenerationInvalidRequest({
@@ -344,7 +342,7 @@ export const normalizeImageGenerationInput = (input: {
     if (rawRefs.length > 0 && !spec.supportsReferenceImages) {
       return yield* new ImageGenerationInvalidRequest({
         reason: "imagen_reference_images_unsupported",
-        message: `Model "${spec.id}" does not support reference_images editing; use "google/gemini-2.5-flash-image" or "google/gemini-3-pro-image-preview".`
+        message: `Model "${spec.id}" does not support reference_images editing; use "google/gemini-3.1-flash-image" or "google/gemini-3-pro-image".`
       })
     }
 
@@ -964,25 +962,11 @@ export const makeVertexImageGenerationUpstreamExecutor = (
         ImageGenerationError
       > =>
         Effect.gen(function* () {
-          let lastError: ImageGenerationError | null = null
+          let primaryFailure: ImageGenerationError | null = null
           for (let idx = 0; idx < locations.length; idx += 1) {
             const loc = locations[idx]!
             const hasFallback = idx + 1 < locations.length
             const callRes = yield* postSingleCall(loc, bodyObj)
-            if (
-              hasFallback &&
-              (callRes.res.status === 404 ||
-                callRes.res.status === 503 ||
-                callRes.res.status === 502)
-            ) {
-              yield* Effect.promise(() => cancelResponseBodySafely(callRes.res))
-              lastError = new ProviderUnavailable({
-                status: callRes.res.status,
-                code: "upstream_unavailable",
-                message: `Vertex location ${loc} returned HTTP ${callRes.res.status}.`
-              })
-              continue
-            }
             const rawText = yield* Effect.tryPromise({
               try: () => callRes.res.text(),
               catch: (err) =>
@@ -990,8 +974,17 @@ export const makeVertexImageGenerationUpstreamExecutor = (
                   message: err instanceof Error ? err.message : "Failed reading Vertex response."
                 })
             })
+            if (
+              hasFallback &&
+              (callRes.res.status === 404 ||
+                callRes.res.status === 503 ||
+                callRes.res.status === 502)
+            ) {
+              primaryFailure ??= mapUpstreamHttpError(callRes.res.status, rawText)
+              continue
+            }
             if (!callRes.res.ok) {
-              return yield* mapUpstreamHttpError(callRes.res.status, rawText)
+              return yield* (primaryFailure ?? mapUpstreamHttpError(callRes.res.status, rawText))
             }
             const decodedVertex = Schema.decodeUnknownOption(UnknownJsonStringSchema)(rawText)
             if (decodedVertex._tag === "None") {
@@ -1002,7 +995,7 @@ export const makeVertexImageGenerationUpstreamExecutor = (
             return { parsed: decodedVertex.value, location: loc }
           }
           return yield* (
-            lastError ??
+            primaryFailure ??
             new ProviderUnavailable({
               status: 502,
               code: "upstream_unavailable",

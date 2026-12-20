@@ -32,7 +32,7 @@ const ONE_PIXEL_PNG_BYTES = new Uint8Array(Buffer.from(ONE_PIXEL_PNG_B64, "base6
 
 const NOW_MS = 1_766_100_000_000
 const EXPIRES_MS = NOW_MS + 30 * 86_400_000
-const UNIT_COST_MICROS = 20_000 // google/imagen-4.0-fast-generate-001 = $0.02
+const UNIT_COST_MICROS = 34_000 // google/gemini-3.1-flash-lite-image = $0.034
 
 export type ImageBillingAction =
   | { readonly op: "topup"; readonly grantId: string; readonly amountMicros: number }

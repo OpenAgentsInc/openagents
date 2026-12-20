@@ -821,8 +821,10 @@ export interface NetworkUsageSummarySnapshot extends AccountUsageSummarySnapshot
 export interface ImageModelRateMicros {
   /** Optional 512px per-image cost in integer USD micros (`1 USD = 1_000_000`). */
   readonly perImage512?: number | undefined
-  /** Default (1K / 2K) per-image cost in integer USD micros (`1 USD = 1_000_000`). */
+  /** Default (1K) per-image cost in integer USD micros (`1 USD = 1_000_000`). */
   readonly perImage: number
+  /** Optional 2K per-image cost in integer USD micros. */
+  readonly perImage2k?: number | undefined
   /** Optional 4K / high-resolution per-image cost in integer USD micros. */
   readonly perImage4k?: number | undefined
 }
@@ -833,6 +835,7 @@ export const IMAGE_MODEL_RATES_USD_MICROS: Readonly<Record<string, ImageModelRat
     const rate: ImageModelRateMicros = {
       ...(spec.perImage512Micros !== undefined ? { perImage512: spec.perImage512Micros } : {}),
       perImage: spec.perImageMicros,
+      ...(spec.perImage2kMicros !== undefined ? { perImage2k: spec.perImage2kMicros } : {}),
       ...(spec.perImage4kMicros !== undefined ? { perImage4k: spec.perImage4kMicros } : {})
     }
     table[spec.id] = rate
@@ -844,7 +847,7 @@ export const IMAGE_MODEL_RATES_USD_MICROS: Readonly<Record<string, ImageModelRat
   return table
 })()
 
-export const DEFAULT_IMAGE_GENERATION_RATE_USD_MICROS = 40_000 as const // $0.04 / image
+export const DEFAULT_IMAGE_GENERATION_RATE_USD_MICROS = 67_000 as const // $0.067 / image (Gemini 3.1 Flash Image 1K)
 
 export interface ImagePricingSizeOptions {
   readonly imageSize?: string | null | undefined
@@ -864,6 +867,9 @@ export const resolveImageGenerationRateMicros = (
   if (tier === "4K" && spec.perImage4kMicros !== undefined) {
     return Math.max(0, Math.trunc(spec.perImage4kMicros))
   }
+  if (tier === "2K" && spec.perImage2kMicros !== undefined) {
+    return Math.max(0, Math.trunc(spec.perImage2kMicros))
+  }
   if (tier === "512" && spec.perImage512Micros !== undefined) {
     return Math.max(0, Math.trunc(spec.perImage512Micros))
   }
@@ -881,6 +887,9 @@ export const resolveImageGenerationReferenceRateMicros = (
   const tier = resolveImageSizeTier(options)
   if (tier === "4K" && spec.referencePerImage4kMicros !== undefined) {
     return Math.max(0, Math.trunc(spec.referencePerImage4kMicros))
+  }
+  if (tier === "2K" && spec.referencePerImage2kMicros !== undefined) {
+    return Math.max(0, Math.trunc(spec.referencePerImage2kMicros))
   }
   if (tier === "512" && spec.referencePerImage512Micros !== undefined) {
     return Math.max(0, Math.trunc(spec.referencePerImage512Micros))
