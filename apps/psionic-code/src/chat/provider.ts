@@ -1649,26 +1649,40 @@ export const resolveChatSelection = (
       const explicitModel = options.model ?? readEnv(env, "PSIONIC_MODEL")
       const preferredModel = explicitModel ?? savedPrefs?.model
 
+      const installedSpecsById = new Map(
+        discoverInstalledLocalPsionicModels(homeDir, env as NodeJS.ProcessEnv).map((s) => [s.id, s])
+      )
+
       const bootAndReturn = async (matched: AvailableModelOption): Promise<ResolvedChatSelection> => {
-        if (matched.localPsionic && matched.status === "local-installed") {
-          const baseUrl = await ensureLocalPsionicServer(matched.localPsionic, {
+        const localSpec =
+          matched.localPsionic ??
+          (options.fetchImpl === undefined &&
+          (matched.provider === "psionic-pq4a" ||
+            matched.provider === "psionic-nemochonk" ||
+            matched.provider === "psionic-glimmer")
+            ? installedSpecsById.get(matched.id)
+            : undefined)
+        const needsVerify =
+          localSpec !== undefined &&
+          (matched.status === "local-installed" ||
+            (options.fetchImpl === undefined && !verifiedLocalPsionicPorts.has(localSpec.port)))
+        if (localSpec && needsVerify) {
+          const baseUrl = await ensureLocalPsionicServer(localSpec, {
             onProgress: options.onProgress,
             fetchImpl,
             homeDir
           })
+          verifiedLocalPsionicPorts.add(localSpec.port)
           const liveModels = await probeOpenAiModels(baseUrl, undefined, fetchImpl, 2000)
           const liveId =
-            matched.localPsionic.kind === "pq4a"
+            localSpec.kind === "pq4a"
               ? "local/pq4a"
-              : matched.localPsionic.kind === "nemochonk"
+              : localSpec.kind === "nemochonk"
                 ? "local/mistral-5-nano"
-                : matched.localPsionic.kind === "glimmer"
+                : localSpec.kind === "glimmer"
                   ? "local/muse-glimmer-1.5"
                   : (liveModels[0]?.id ?? matched.id)
-          const provider = localPsionicProviderName(matched.localPsionic.kind)
-          const installedById = new Map(
-            discoverInstalledLocalPsionicModels(homeDir, env as NodeJS.ProcessEnv).map((s) => [s.id, s])
-          )
+          const provider = localPsionicProviderName(localSpec.kind)
           const siblingIds = new Set(
             ["local/pq4a", "local/mistral-5-nano", "local/muse-glimmer-1.5"].filter(
               (id) => id !== liveId
@@ -1685,7 +1699,7 @@ export const resolveChatSelection = (
               }
             }
             if (siblingIds.has(item.id) && item.status === "live") {
-              const siblingSpec = item.localPsionic ?? installedById.get(item.id)
+              const siblingSpec = item.localPsionic ?? installedSpecsById.get(item.id)
               if (siblingSpec) {
                 return {
                   ...item,
@@ -1739,7 +1753,7 @@ export const resolveChatSelection = (
         const runningPq4a = catalog.find(
           (m) => m.status === "live" && m.provider === "psionic-pq4a"
         )
-        if (runningPq4a) return { mode, cloudAuth, endpoint: optionToEndpoint(runningPq4a), catalog }
+        if (runningPq4a) return bootAndReturn(runningPq4a)
       }
       if (cloudCapabilities.cloudEnabled && mode !== "local") {
         const cloudDefault = cloudCapabilities.selectDefaultCloudCatalogEndpoint(catalog, mode)
@@ -1753,7 +1767,7 @@ export const resolveChatSelection = (
         const runningFlagship = catalog.find(
           (m) => m.status === "live" && m.provider.startsWith("psionic-") && m.provider !== "psionic-pylon"
         )
-        if (runningFlagship) return { mode, cloudAuth, endpoint: optionToEndpoint(runningFlagship), catalog }
+        if (runningFlagship) return bootAndReturn(runningFlagship)
       }
       const firstInstalled = catalog.find((m) => m.localPsionic !== undefined)
       if (firstInstalled) return bootAndReturn(firstInstalled)
@@ -1780,6 +1794,16 @@ export const resolveChatSelection = (
           })
   })
 
+const verifiedLocalPsionicPorts = new Set<number>()
+
+export function resetVerifiedLocalPsionicPortsForTest(): void {
+  verifiedLocalPsionicPorts.clear()
+}
+
+export function isLocalPsionicPortVerifiedForTest(port: number): boolean {
+  return verifiedLocalPsionicPorts.has(port)
+}
+
 export const resolveChatEndpoint = (
   options: ResolveEndpointOptions = {}
 ): Effect.Effect<ChatEndpoint, ChatProviderError> =>
@@ -1795,10 +1819,17 @@ export const resolveChatEndpoint = (
     const wantsMistral5Nano = requestedModel !== undefined && isSupportedLocalMistral5NanoModel(requestedModel)
     const wantsMuseGlimmer = requestedModel !== undefined && isSupportedLocalMuseGlimmerModel(requestedModel)
     const wantsPq4a = requestedModel === undefined || isSupportedLocalPq4aModel(requestedModel)
-    if (explicitUrl || (!wantsPq4a && !wantsMistral5Nano && !wantsMuseGlimmer)) {
+    const fastPort = wantsMistral5Nano ? 8095 : wantsMuseGlimmer ? 8096 : 8093
+    // On first resolution of a local Psionic port in a real process (`options.fetchImpl === undefined`),
+    // route through `resolveChatSelection` -> `ensureLocalPsionicServer` so any stale/upgraded/ephemeral
+    // sidecar binary left on `:8093`/`:8095`/`:8096` is automatically replaced before taking the fast `/props` shortcut.
+    if (
+      explicitUrl ||
+      (!wantsPq4a && !wantsMistral5Nano && !wantsMuseGlimmer) ||
+      (options.fetchImpl === undefined && !verifiedLocalPsionicPorts.has(fastPort))
+    ) {
       return resolveChatSelection(options).pipe(Effect.map((selection) => selection.endpoint))
     }
-    const fastPort = wantsMistral5Nano ? 8095 : wantsMuseGlimmer ? 8096 : 8093
     const fastProvider = wantsMistral5Nano
       ? "psionic-nemochonk"
       : wantsMuseGlimmer
@@ -4642,6 +4673,22 @@ async function* iterateSseEvents(
   }
 
   for (let totalAttempt = 0; ; totalAttempt += 1) {
+    if (totalAttempt === 0 && isLocalPsionicMetalEndpoint(endpoint)) {
+      const modelShort =
+        endpoint.model === "local/muse-glimmer-1.5"
+          ? "Muse Glimmer 1.5"
+          : endpoint.model === "local/mistral-5-nano"
+            ? "Mistral 5 Nano"
+            : endpoint.model === "local/pq4a"
+              ? "PQ4A"
+              : endpoint.model
+      yield ChatTurnEvent.cases.SystemOneNotice.make({
+        component: "engine_status",
+        summary: `Connecting to ${modelShort}…`,
+        latencyMs: 0,
+        fallback: false
+      })
+    }
     resetIdleTimer()
     ttftWatchdogSettled = false
     ttftWatchdogState.wedged = undefined
@@ -4823,7 +4870,10 @@ async function* iterateSseEvents(
       const nonStreamAttempt = await runNonStreamingFallback([endpoint])
       if (nonStreamAttempt) {
         signal.removeEventListener("abort", onParentAbort)
-        if (isLocalPsionicQwen4Endpoint(nonStreamAttempt.endpoint)) {
+        if (
+          isLocalPsionicQwen4Endpoint(nonStreamAttempt.endpoint) ||
+          isLocalPsionicGlimmerEndpoint(nonStreamAttempt.endpoint)
+        ) {
           markPsionicPrefixWarmed(
             nonStreamAttempt.endpoint.baseUrl,
             nonStreamAttempt.endpoint.model,
@@ -4942,6 +4992,8 @@ async function* iterateSseEvents(
     lastOutputLoopCheckLen = fullText.length
     return detectOutputRepetitionLoop(fullText)
   }
+  const pendingEngineStatusEvents: Array<ChatTurnEvent> = []
+  let lastPrefillNoticeSummary = ""
   const sseFramer = createPsionicSseFramer({
     provider: endpoint.provider,
     isAnthropic,
@@ -4962,6 +5014,46 @@ async function* iterateSseEvents(
       const rawTtft = rawFields["ttft_ms"] ?? rawFields["ttftMs"]
       if (typeof rawTtft === "number" && Number.isFinite(rawTtft) && rawTtft >= 0) {
         serverTtftMs = rawTtft
+      }
+      if (firstTokenAt === undefined) {
+        const phase = typeof rawFields["phase"] === "string" ? rawFields["phase"] : undefined
+        if (phase === "prefill") {
+          const done = typeof rawFields["done"] === "number" ? Math.max(0, Math.floor(rawFields["done"])) : undefined
+          const total = typeof rawFields["total"] === "number" ? Math.max(0, Math.floor(rawFields["total"])) : undefined
+          const cached = typeof rawFields["cached"] === "number" ? Math.max(0, Math.floor(rawFields["cached"])) : 0
+          let summary = "Prefilling prompt…"
+          if (total !== undefined && total > 0 && done !== undefined) {
+            const pct = Math.min(99, Math.max(0, Math.round((done / total) * 100)))
+            summary =
+              done === 0 && cached > 0
+                ? `Prefilling prompt · 0 / ${total.toLocaleString()} tok (${cached.toLocaleString()} cached)…`
+                : `Prefilling prompt · ${done.toLocaleString()} / ${total.toLocaleString()} tok (${pct}%)…`
+          }
+          if (summary !== lastPrefillNoticeSummary) {
+            lastPrefillNoticeSummary = summary
+            pendingEngineStatusEvents.push(
+              ChatTurnEvent.cases.SystemOneNotice.make({
+                component: "engine_status",
+                summary,
+                latencyMs: 0,
+                fallback: false
+              })
+            )
+          }
+        } else if (phase === "decode") {
+          const summary = "Generating response…"
+          if (summary !== lastPrefillNoticeSummary) {
+            lastPrefillNoticeSummary = summary
+            pendingEngineStatusEvents.push(
+              ChatTurnEvent.cases.SystemOneNotice.make({
+                component: "engine_status",
+                summary,
+                latencyMs: 0,
+                fallback: false
+              })
+            )
+          }
+        }
       }
     }
   })
@@ -5216,6 +5308,10 @@ async function* iterateSseEvents(
         : value
           ? sseFramer.push(decoder.decode(value, { stream: true }))
           : []
+      while (pendingEngineStatusEvents.length > 0) {
+        const stEv = pendingEngineStatusEvents.shift()
+        if (stEv !== undefined) yield stEv
+      }
 
       for (const dispatchedItem of dataPayloads) {
         if (dispatchedItem.kind === "oa_decoder") {

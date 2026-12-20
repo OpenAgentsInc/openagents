@@ -2253,6 +2253,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                   session!.setEndpoint(bootedEndpoint)
                 }
                 transcript.appendNotice(`Started & switched to ${booted.label} (${booted.baseUrl}).`, theme.feedback.success)
+                session!.prewarmPrefix()
                 chrome.updateChrome()
               },
               { errorPrefix: `Failed to boot local Psionic on :${targetPort}`, stopOnFinish: true }
@@ -2449,6 +2450,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           session.setEndpoint(bootedEndpoint)
         }
         transcript.appendNotice(`Started & switched to ${action.spec.label} (${booted.baseUrl}).`, theme.feedback.success)
+        session.prewarmPrefix()
         chrome.updateChrome()
       }, { errorPrefix: `Failed to boot ${action.spec.label}`, stopOnFinish: true })
       return
@@ -2591,7 +2593,55 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       chrome.stalledRetryTracker.startTurn(turnStartedAt)
       terminalTitle.setState("busy")
       tabProgress.setIndeterminate()
-      chrome.startSpinner(session.getGoalStore().getGoal()?.status === "active" ? "Pursuing goal…" : "Working…", true)
+      const activeEp = session.getEndpoint()
+      const isLocalTurnModel =
+        activeEp.provider === "psionic-qwen4" ||
+        activeEp.provider === "psionic-nemochonk" ||
+        activeEp.provider === "psionic-glimmer" ||
+        activeEp.model.startsWith("local/")
+      const initialVerb =
+        session.getGoalStore().getGoal()?.status === "active"
+          ? "Pursuing goal…"
+          : isLocalTurnModel
+            ? `Preparing ${activeEp.model === "local/muse-glimmer-1.5" ? "Muse Glimmer 1.5" : activeEp.model}…`
+            : "Working…"
+      chrome.startSpinner(initialVerb, true)
+
+      if (isLocalTurnModel && session.ensureLocalPsionicPort) {
+        const localPort =
+          activeEp.provider === "psionic-nemochonk" || activeEp.model === "local/mistral-5-nano"
+            ? 8095
+            : activeEp.provider === "psionic-glimmer" || activeEp.model === "local/muse-glimmer-1.5"
+              ? 8096
+              : 8093
+        let localHealthy = false
+        try {
+          const hRes = await fetch(`http://127.0.0.1:${localPort}/health`, {
+            signal: AbortSignal.timeout(400)
+          })
+          localHealthy = hRes.ok
+        } catch {
+          localHealthy = false
+        }
+        if (!localHealthy && !signal.aborted) {
+          chrome.updateSpinnerVerb(
+            `Starting ${activeEp.model === "local/muse-glimmer-1.5" ? "Muse Glimmer 1.5" : activeEp.model} engine…`
+          )
+          chrome.renderSpinnerFrame()
+          renderer.requestRender()
+          try {
+            await session.ensureLocalPsionicPort(localPort, {
+              onProgress: (msg) => {
+                chrome.updateSpinnerVerb(msg)
+                chrome.renderSpinnerFrame()
+                renderer.requestRender()
+              }
+            })
+          } catch {
+            // Fall through so streamTurn surfaces the structured provider error
+          }
+        }
+      }
 
       const liveTurn = transcript.beginLiveTurn(turnCounter, promptToSend)
       const toolRawArgsMap = new Map<string, string>()
@@ -2714,6 +2764,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                   },
                   SystemOneNotice: ({ component, summary }) => {
                     chrome.stalledRetryTracker.recordStreamActivity(Date.now())
+                    if (component === "engine_status") {
+                      if (summary.trim().length > 0) {
+                        chrome.updateSpinnerVerb(summary.trim())
+                        chrome.renderSpinnerFrame()
+                        chrome.updateChrome()
+                        renderer.requestRender()
+                      }
+                      return
+                    }
                     if (component === "round_discard") {
                       enteredResponse = false
                       draftToolCalls.clear()

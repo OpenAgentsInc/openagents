@@ -70,18 +70,18 @@ export interface PinnedPsionicReleaseAsset {
   readonly sha256: string
 }
 
-// Pinned to OpenAgentsInc/psionic v0.4.6 (matches PSIONIC_SIDECAR_RELEASE in @openagentsinc/agent; includes decision, inkling, qwen4, nemochonk, glimmer + .metal + .trust.json on darwin-arm64).
+// Pinned to OpenAgentsInc/psionic v0.4.8 (matches PSIONIC_SIDECAR_RELEASE in @openagentsinc/agent; includes decision, inkling, qwen4, nemochonk, glimmer + .metal + .trust.json on darwin-arm64).
 export const PINNED_PSIONIC_RELEASE: {
   readonly repo: string
   readonly tag: string
   readonly assets: Readonly<Record<string, PinnedPsionicReleaseAsset>>
 } = {
   repo: "OpenAgentsInc/psionic",
-  tag: "v0.4.6",
+  tag: "v0.4.8",
   assets: {
     "darwin-arm64": {
-      filename: "psionic-sidecar-v0.4.6-darwin-arm64.tar.gz",
-      sha256: "5998a1f1e86dfd4cca03fa0f63d5b23ed091b6e04c9cadcb68a2986bc0d2a084"
+      filename: "psionic-sidecar-v0.4.8-darwin-arm64.tar.gz",
+      sha256: "cfee3f3507a5fa446134fcd5b906aee1a4f2a2dec014b804654df35bfcfbe7e1"
     }
   }
 }

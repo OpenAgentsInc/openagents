@@ -2,6 +2,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import * as Effect from "effect/Effect"
+import * as Stream from "effect/Stream"
 import { describe, expect, it } from "vitest"
 import {
   MUSE_GLIMMER_1_5_COMPANIONS,
@@ -25,13 +26,18 @@ import {
   buildProviderRequestSpec,
   isLocalPsionicGlimmerEndpoint,
   isLocalPsionicMetalEndpoint,
+  isLocalPsionicPortVerifiedForTest,
   isSupportedLocalModel,
   isSupportedLocalMuseGlimmerModel,
   prewarmPsionicQwen4Prefix,
+  resetVerifiedLocalPsionicPortsForTest,
+  resolveChatEndpoint,
   resolveChatSelection,
   resolveLocalEndpointSlotLimit,
+  streamChatTurn,
   supportsMaxNewTokensZeroPrefixSeed,
-  type ChatEndpoint
+  type ChatEndpoint,
+  type ChatTurnEvent
 } from "../src/chat/provider.ts"
 import { WorkspaceCorpusManager } from "../src/chat/workspaceCorpusManager.ts"
 import { LOCAL_PSIONIC_SERVING_PORTS } from "../src/modes/doctorCli.ts"
@@ -371,5 +377,105 @@ describe("Meta Muse Glimmer 1.5 (30B + DFlash-2 B=16) local Psionic integration"
     } finally {
       fs.rmSync(tmpWs, { recursive: true, force: true })
     }
+  })
+
+  it("emits live engine_status prefill and decode progress events from : oa-status SSE heartbeats before first token", async () => {
+    const endpoint: ChatEndpoint = {
+      provider: "psionic-glimmer",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:8096/v1",
+      model: "local/muse-glimmer-1.5"
+    }
+    const encoder = new TextEncoder()
+    const sseStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(': oa-status {"phase":"prefill","done":0,"total":14993,"cached":0}\n\n')
+        )
+        controller.enqueue(
+          encoder.encode(': oa-status {"phase":"prefill","done":4096,"total":14993,"cached":0}\n\n')
+        )
+        controller.enqueue(
+          encoder.encode(': oa-status {"phase":"decode"}\n\n')
+        )
+        controller.enqueue(
+          encoder.encode(
+            'data: {"id":"chatcmpl-gl-1","choices":[{"index":0,"delta":{"content":"Ready."},"finish_reason":null}]}\n\n'
+          )
+        )
+        controller.enqueue(
+          encoder.encode(
+            ': oa-status {"phase":"done","decode_tps":138.4,"ttft_ms":310,"avg_accept":9.2}\n\n'
+          )
+        )
+        controller.enqueue(
+          encoder.encode(
+            'data: {"id":"chatcmpl-gl-1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":14993,"completion_tokens":256,"total_tokens":15249}}\n\n'
+          )
+        )
+        controller.enqueue(encoder.encode("data: [DONE]\n\n"))
+        controller.close()
+      }
+    })
+
+    const events: Array<ChatTurnEvent> = []
+    await Effect.runPromise(
+      streamChatTurn(
+        endpoint,
+        [{ role: "user", content: "who are you" }],
+        {
+          fetchImpl: async () =>
+            new Response(sseStream, {
+              status: 200,
+              headers: { "content-type": "text/event-stream" }
+            })
+        }
+      ).pipe(
+        Stream.runForEach((ev) =>
+          Effect.sync(() => {
+            events.push(ev)
+          })
+        )
+      )
+    )
+
+    const engineNotices = events.flatMap((ev) =>
+      ev._tag === "SystemOneNotice" && ev.component === "engine_status" ? [ev.summary] : []
+    )
+    expect(engineNotices[0]).toBe("Connecting to Muse Glimmer 1.5…")
+    expect(engineNotices.some((s) => s.includes("0 / 14,993 tok (0%)"))).toBe(true)
+    expect(engineNotices.some((s) => s.includes("4,096 / 14,993 tok (27%)"))).toBe(true)
+    expect(engineNotices.some((s) => s === "Generating response…")).toBe(true)
+    const doneEv = events.find((ev) => ev._tag === "Done")
+    expect(doneEv?._tag === "Done" ? doneEv.text : "").toBe("Ready.")
+    expect(doneEv?._tag === "Done" ? doneEv.metrics?.tokensPerSecond : undefined).toBe(138.4)
+  })
+
+  it("verifies local sidecar binary before enabling the fast :8096 /props endpoint shortcut", async () => {
+    resetVerifiedLocalPsionicPortsForTest()
+    expect(isLocalPsionicPortVerifiedForTest(8096)).toBe(false)
+    const ep = await Effect.runPromise(
+      resolveChatEndpoint({
+        mode: "local",
+        model: "local/muse-glimmer-1.5",
+        env: {},
+        fetchImpl: async (input) => {
+          const url = String(input)
+          if (url === "http://127.0.0.1:8096/props") {
+            return new Response(
+              JSON.stringify({
+                default_generation_settings: { n_ctx: 32768 },
+                total_slots: 1
+              }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          }
+          return new Response("offline", { status: 503 })
+        }
+      })
+    )
+    expect(ep.provider).toBe("psionic-glimmer")
+    expect(ep.baseUrl).toBe("http://127.0.0.1:8096/v1")
+    expect(ep.model).toBe("local/muse-glimmer-1.5")
   })
 })

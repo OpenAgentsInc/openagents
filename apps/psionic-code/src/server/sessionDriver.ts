@@ -297,6 +297,7 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
             session.setModel(reqModel)
           }
         }
+        session.prewarmPrefix(options.fetchImpl)
 
         const applySessionEndpointPatch = (patch: {
           readonly model?: string | undefined
@@ -314,6 +315,7 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
 
           if (!hasExplicitBaseUrl && !hasExplicitProvider) {
             session.setModel(nextModel)
+            session.prewarmPrefix(options.fetchImpl)
             return
           }
 
@@ -342,6 +344,7 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
               model: nextModel,
               ...(patch.contextLimit !== undefined ? { contextLimit: patch.contextLimit } : {})
             })
+            session.prewarmPrefix(options.fetchImpl)
             return
           }
 
@@ -381,7 +384,10 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
             title = next
           },
           getModel: () => session.getEndpoint().model,
-          setModel: (next) => session.setModel(next),
+          setModel: (next) => {
+            session.setModel(next)
+            session.prewarmPrefix(options.fetchImpl)
+          },
           setEndpoint: (patch) => applySessionEndpointPatch(patch),
           getProvider: () => session.getEndpoint().provider,
           getBaseUrl: () => session.getEndpoint().baseUrl,
@@ -463,9 +469,14 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
               ),
           executeCommand: (req) =>
             Effect.gen(function* () {
-              const rawCmd = req.command.trim().startsWith("/")
-                ? `${req.command.trim()}${req.args ? ` ${req.args}` : ""}`
-                : `/${req.command.trim()}${req.args ? ` ${req.args}` : ""}`
+              const trimmedCmd = req.command.trim()
+              if (trimmedCmd === "prewarm" || trimmedCmd === "/prewarm") {
+                session.prewarmPrefix(options.fetchImpl)
+                return { ok: true, kind: "prewarm", output: "" }
+              }
+              const rawCmd = trimmedCmd.startsWith("/")
+                ? `${trimmedCmd}${req.args ? ` ${req.args}` : ""}`
+                : `/${trimmedCmd}${req.args ? ` ${req.args}` : ""}`
               const action = session.handleInput(rawCmd)
               if (action.kind === "compact") {
                 const res = yield* session.compactHistoryWithDecision(action.focus, {

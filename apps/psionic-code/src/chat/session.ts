@@ -2905,7 +2905,10 @@ export class ChatSession {
         )
       }
     }
-    if (isLocalPsionicQwen4Endpoint(this.endpoint)) {
+    if (
+      isLocalPsionicQwen4Endpoint(this.endpoint) ||
+      isLocalPsionicGlimmerEndpoint(this.endpoint)
+    ) {
       abortInFlightPsionicPrewarm(this.endpoint.baseUrl)
     }
     const { visibleTools, dynamicToolCandidates, deferredCandidatePool, toolMap } =

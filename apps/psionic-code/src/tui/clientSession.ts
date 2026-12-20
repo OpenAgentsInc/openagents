@@ -1696,7 +1696,14 @@ export async function connectTuiClientSession(
       getRawHost()?.unbindContainer?.()
     },
     prewarmPrefix: () => {
-      getRawHost()?.prewarmPrefix?.()
+      const rawHost = getRawHost()
+      if (rawHost?.prewarmPrefix) {
+        rawHost.prewarmPrefix()
+        return
+      }
+      void Effect.runPromise(
+        client.executeCommand(serverSessionId, { command: "prewarm" }).pipe(Effect.ignore)
+      )
     },
     setAskUserQuestionHandler: (handler) => {
       getRawHost()?.setAskUserQuestionHandler?.(handler)
