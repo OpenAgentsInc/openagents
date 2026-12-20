@@ -30,6 +30,35 @@ body,
   overscroll-behavior: none;
 }
 
+/* Override @openagentsinc/ui globals.css `html, body { height: 100%; overflow: hidden; }`
+   so Storybook Docs (#storybook-docs) and tall Canvas stories (#storybook-root) scroll naturally. */
+html {
+  height: auto !important;
+  min-height: 100%;
+  overflow-x: auto !important;
+  overflow-y: auto !important;
+}
+
+body {
+  height: auto !important;
+  min-height: 100vh;
+  overflow: visible !important;
+}
+
+.sb-show-docs #storybook-root,
+#storybook-root[hidden],
+#storybook-docs[hidden] {
+  display: none !important;
+}
+
+#storybook-docs,
+.sbdocs,
+.sbdocs-wrapper,
+.sbdocs-content {
+  height: auto !important;
+  overflow: visible !important;
+}
+
 /* Strip stock Storybook loaders and shadows across Canvas and Docs */
 .sb-loader,
 .sb-preparing-story,
@@ -109,7 +138,7 @@ html[data-oa-ground="void"] body,
   padding: 24px !important;
 }
 
-#storybook-root {
+.sb-show-main #storybook-root {
   width: 100%;
   min-height: calc(100vh - 48px);
   display: flex;
