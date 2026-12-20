@@ -211,12 +211,20 @@ const parseAtLevel = (raw: unknown): FleetAtLevel => {
 }
 
 const parseModelFamily = (raw: unknown, modelStr: string): FleetModelFamily | undefined => {
-  if (raw === "qwen4" || raw === "inkling2_mini" || raw === "inkling2_mini_base") return raw
+  if (
+    raw === "qwen4" ||
+    raw === "inkling2_mini" ||
+    raw === "inkling2_mini_base" ||
+    raw === "muse_glimmer"
+  ) {
+    return raw
+  }
   const lower = modelStr.toLowerCase()
   if (lower.includes("inkling-2-mini-base") || lower.includes("inkling2_mini_base")) {
     return "inkling2_mini_base"
   }
   if (lower.includes("inkling")) return "inkling2_mini"
+  if (lower.includes("glimmer")) return "muse_glimmer"
   if (lower.includes("qwen4")) return "qwen4"
   return undefined
 }

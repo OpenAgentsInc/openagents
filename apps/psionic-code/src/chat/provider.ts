@@ -848,7 +848,17 @@ const KNOWN_CLOUD_MODEL_LOOKUP: ReadonlyArray<OpenAgentsCoreCloudModel> = [
   { id: OPENAGENTS_HELIUM_MODEL_ID, label: "Gemini Helium", aliases: ["helium", "gemini-helium", "openagents/helium"] },
   { id: OPENAGENTS_NEON_MODEL_ID, label: "Gemini 4 Neon", aliases: ["neon", "gemini-4-neon", "gemini-neon", "openagents/neon"] },
   { id: OPENAGENTS_CARBON_MODEL_ID, label: "Gemini 4 Carbon", aliases: ["carbon", "gemini-4-carbon", "gemini-carbon", "openagents/carbon"] },
-  { id: "openagents/pq4a", label: "PQ4A (TPU & Swarm)", aliases: ["openagents/psionic-qwen4", "psionic-qwen4"] }
+  { id: "openagents/pq4a", label: "PQ4A (TPU & Swarm)", aliases: ["openagents/psionic-qwen4", "psionic-qwen4"] },
+  {
+    id: "openagents/muse-glimmer-1.5",
+    label: "Muse Glimmer 1.5 (Blackwell NVFP4 & Confidential TEE)",
+    aliases: [
+      "openagents/muse-glimmer-1.5-confidential",
+      "openagents/muse-glimmer",
+      "openagents/glimmer-1.5",
+      "openagents/glimmer"
+    ]
+  }
 ]
 
 export function resolveKnownCloudModel(query: string): OpenAgentsCoreCloudModel | undefined {
@@ -2533,8 +2543,18 @@ export function stripSystemPromptDynamicBoundary(systemPrompt: string): string {
 
 export const DEFAULT_ACTIVE_IMAGE_WINDOW_MESSAGES = 8
 export const DEFAULT_MAX_ACTIVE_IMAGES = 4
+export function isLocalVisionCapableEndpoint(
+  endpoint: Pick<ChatEndpoint, "model"> & {
+    readonly provider?: string | undefined
+  }
+): boolean {
+  const providerLow = (endpoint.provider ?? "").trim().toLowerCase()
+  if (providerLow === "psionic-glimmer") return true
+  return isSupportedLocalMuseGlimmerModel(endpoint.model)
+}
+
 export const isVisionCapableEndpoint: typeof cloudCapabilities.isVisionCapableEndpoint = (ep) =>
-  cloudCapabilities.isVisionCapableEndpoint(ep)
+  isLocalVisionCapableEndpoint(ep) || cloudCapabilities.isVisionCapableEndpoint(ep)
 
 export function summarizeStrippedImageAttachments(
   images: ReadonlyArray<ChatImageAttachment>,
@@ -2645,14 +2665,122 @@ export function serializeOpenAiMessages(
     )
   }
 
+  const localVisionSupported =
+    targetEndpoint !== undefined && isLocalVisionCapableEndpoint(targetEndpoint)
   const isGeminiTarget =
     targetEndpoint !== undefined && isGeminiThoughtSignatureEndpoint(targetEndpoint)
   const targetModelId = targetEndpoint ? normalizeThoughtSignatureModelId(targetEndpoint.model) : ""
-  const preparedMessages = stripImagesOutsideActiveWindow(messages, {
-    maxRecentMessages: 0,
-    maxActiveImages: 0,
-    reason: "text_only_model"
-  })
+  const preparedMessages = stripImagesOutsideActiveWindow(
+    messages,
+    localVisionSupported
+      ? {
+          maxRecentMessages:
+            multimodalOptions?.maxActiveImageMessages ?? DEFAULT_ACTIVE_IMAGE_WINDOW_MESSAGES,
+          maxActiveImages: multimodalOptions?.maxActiveImages ?? DEFAULT_MAX_ACTIVE_IMAGES,
+          reason: "stale_window"
+        }
+      : {
+          maxRecentMessages: 0,
+          maxActiveImages: 0,
+          reason: "text_only_model"
+        }
+  )
+
+  if (localVisionSupported && preparedMessages.some((m) => m.images && m.images.length > 0)) {
+    const out: Array<object> = []
+    let pendingToolImages: Array<{ readonly toolName: string; readonly image: ChatImageAttachment }> =
+      []
+    const flushToolImages = (): void => {
+      if (pendingToolImages.length === 0) return
+      const parts: Array<object> = []
+      for (const entry of pendingToolImages) {
+        const label = entry.image.label?.trim() || entry.toolName
+        parts.push({ type: "text", text: `[Attached image from ${entry.toolName}: ${label}]` })
+        parts.push({
+          type: "image_url",
+          image_url: { url: `data:${entry.image.mediaType};base64,${entry.image.dataBase64}` }
+        })
+      }
+      out.push({ role: "user", content: parts })
+      pendingToolImages = []
+    }
+    for (const m of preparedMessages) {
+      if (m.role !== "tool" && m.role !== "user" && pendingToolImages.length > 0) {
+        flushToolImages()
+      }
+      if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
+        out.push({
+          role: "assistant",
+          content: m.content.length > 0 ? m.content : null,
+          ...(preserveReasoning && m.reasoningContent
+            ? { reasoning_content: m.reasoningContent }
+            : {}),
+          tool_calls: m.toolCalls.map((tc) => ({
+            id: tc.id,
+            type: "function" as const,
+            function: { name: tc.name, arguments: tc.arguments }
+          }))
+        })
+        continue
+      }
+      if (m.role === "assistant") {
+        const cleanedContent =
+          m.content.length >= 36 ? stripTrailingRepetitionLoop(m.content) : m.content
+        const contentWasPureLoop = m.content.trim().length > 0 && cleanedContent.trim().length === 0
+        const cleanedReasoning =
+          preserveReasoning && m.reasoningContent && !contentWasPureLoop
+            ? stripTrailingRepetitionLoop(m.reasoningContent)
+            : ""
+        const hasReasoning =
+          preserveReasoning &&
+          cleanedReasoning.trim().length > 0 &&
+          !detectReasoningRepetitionLoop(cleanedReasoning)
+        out.push({
+          role: "assistant",
+          content: contentWasPureLoop ? USER_INTERRUPTED_TURN_NOTE : cleanedContent,
+          ...(hasReasoning ? { reasoning_content: cleanedReasoning } : {})
+        })
+        continue
+      }
+      if (m.role === "tool") {
+        out.push({ role: "tool", tool_call_id: m.toolCallId ?? "call_0", content: m.content })
+        if (m.images && m.images.length > 0) {
+          for (const image of m.images) {
+            pendingToolImages.push({ toolName: m.toolName ?? "read", image })
+          }
+        }
+        continue
+      }
+      if (m.role === "system") {
+        out.push({ role: "system", content: stripSystemPromptDynamicBoundary(m.content) })
+        continue
+      }
+      if (m.role === "user" && ((m.images && m.images.length > 0) || pendingToolImages.length > 0)) {
+        const parts: Array<object> = []
+        for (const entry of pendingToolImages) {
+          const label = entry.image.label?.trim() || entry.toolName
+          parts.push({ type: "text", text: `[Attached image from ${entry.toolName}: ${label}]` })
+          parts.push({
+            type: "image_url",
+            image_url: { url: `data:${entry.image.mediaType};base64,${entry.image.dataBase64}` }
+          })
+        }
+        pendingToolImages = []
+        if (m.content.length > 0) parts.push({ type: "text", text: m.content })
+        for (const img of m.images ?? []) {
+          parts.push({
+            type: "image_url",
+            image_url: { url: `data:${img.mediaType};base64,${img.dataBase64}` }
+          })
+        }
+        out.push({ role: "user", content: parts })
+        continue
+      }
+      out.push({ role: m.role, content: m.content })
+    }
+    flushToolImages()
+    return out
+  }
 
   return preparedMessages.map((m): object => {
     if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
@@ -4059,8 +4187,7 @@ export function buildProviderRequestSpec(
       ? false
       : supportsStrictToolsEndpoint(endpoint, extraOptions)
   if (isResponses) {
-    const includeImages =
-      cloudCapabilities.cloudEnabled && isVisionCapableEndpoint(endpoint)
+    const includeImages = isVisionCapableEndpoint(endpoint)
     const preparedMessages = stripImagesOutsideActiveWindow(
       messages,
       includeImages
@@ -6041,7 +6168,9 @@ const PREWARM_COMPLETED_TTL_MS = 60_000
 
 export function formatLocalPsionicShortModelName(model: string): string {
   const trimmed = model.trim()
-  if (trimmed === "local/muse-glimmer-1.5") return "Muse Glimmer 1.5"
+  if (trimmed === "local/muse-glimmer-1.5" || trimmed === "openagents/muse-glimmer-1.5") {
+    return "Muse Glimmer 1.5"
+  }
   if (trimmed === "local/mistral-5-nano") return "Mistral 5 Nano"
   if (trimmed === "local/pq4a") return "PQ4A"
   return trimmed.startsWith("local/") ? trimmed.slice("local/".length) : trimmed

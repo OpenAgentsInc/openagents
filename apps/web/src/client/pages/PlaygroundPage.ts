@@ -77,7 +77,8 @@ const SIMPLE_DEC14_PLAYGROUND_MODEL_IDS = new Set<string>([
   "opencode/deepseek-v4.1-flash-ultra-fast",
   "opencode/deepseek-v4.1-flash-fast",
   "opencode/deepseek-v4.1-flash",
-  "openagents/inkling-2-mini-64k"
+  "openagents/inkling-2-mini-64k",
+  "openagents/muse-glimmer-1.5"
 ])
 
 const PLAYGROUND_MODEL_URL_ALIASES: Readonly<Record<string, string>> = {
@@ -112,7 +113,11 @@ const PLAYGROUND_MODEL_URL_ALIASES: Readonly<Record<string, string>> = {
   "flash-ultra": "opencode/deepseek-v4.1-flash-ultra-fast",
   "deepseek-v4.1-flash-fast": "opencode/deepseek-v4.1-flash-fast",
   "flash-fast": "opencode/deepseek-v4.1-flash-fast",
-  "inkling-2-mini-64k": "openagents/inkling-2-mini-64k"
+  "inkling-2-mini-64k": "openagents/inkling-2-mini-64k",
+  "muse-glimmer-1.5": "openagents/muse-glimmer-1.5",
+  "openagents/muse-glimmer-1.5-confidential": "openagents/muse-glimmer-1.5",
+  "confidential/muse-glimmer-1.5": "openagents/muse-glimmer-1.5",
+  "muse-glimmer": "openagents/muse-glimmer-1.5"
 }
 
 const buildSimpleDec14NavItems = (): PlaygroundProps["navItems"] => {

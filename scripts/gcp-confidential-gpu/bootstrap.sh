@@ -146,8 +146,8 @@ case "$PROFILE" in
 esac
 
 case "$ENGINE" in
-  qwen4|inkling|inkling-dual|co-resident|deepseek-maya) ;;
-  *) echo "ERROR: --engine must be qwen4, inkling, inkling-dual, co-resident, or deepseek-maya (got: $ENGINE)" >&2; exit 2 ;;
+  qwen4|inkling|inkling-dual|co-resident|deepseek-maya|glimmer) ;;
+  *) echo "ERROR: --engine must be qwen4, inkling, inkling-dual, co-resident, deepseek-maya, or glimmer (got: $ENGINE)" >&2; exit 2 ;;
 esac
 
 if [[ "$MODEL_VARIANT_EXPLICIT" != "1" ]]; then
@@ -162,6 +162,7 @@ if [[ "$MODEL_VARIANT_EXPLICIT" != "1" ]]; then
     inkling)           MODEL_VARIANT="inkling-mini" ;;
     inkling-dual)      MODEL_VARIANT="inkling-dual" ;;
     deepseek-maya)     MODEL_VARIANT="maya-s-1214" ;;
+    glimmer)           MODEL_VARIANT="glimmer-nvfp4" ;;
   esac
 fi
 
@@ -173,8 +174,8 @@ if [[ "$MODEL_VARIANT" == "blackwell-nvfp4" && "$DRAFT_K_EXPLICIT" != "1" ]]; th
 fi
 
 case "$MODEL_VARIANT" in
-  blackwell-nvfp4|q4km-v15|q4km|iq2xs|inkling-mini|inkling-base|inkling-dual|maya-s-1214) ;;
-  *) echo "ERROR: --model-variant must be blackwell-nvfp4, q4km-v15, q4km, iq2xs, inkling-mini, inkling-base, inkling-dual, or maya-s-1214 (got: $MODEL_VARIANT)" >&2; exit 2 ;;
+  blackwell-nvfp4|q4km-v15|q4km|iq2xs|inkling-mini|inkling-base|inkling-dual|maya-s-1214|glimmer-nvfp4|glimmer-fq4) ;;
+  *) echo "ERROR: --model-variant must be blackwell-nvfp4, q4km-v15, q4km, iq2xs, inkling-mini, inkling-base, inkling-dual, maya-s-1214, glimmer-nvfp4, or glimmer-fq4 (got: $MODEL_VARIANT)" >&2; exit 2 ;;
 esac
 
 # Validate engine + model-variant pairing
@@ -216,6 +217,7 @@ ENABLE_QWEN4="0"
 ENABLE_INKLING_MINI="0"
 ENABLE_INKLING_BASE="0"
 ENABLE_DEEPSEEK_MAYA="0"
+ENABLE_GLIMMER="0"
 case "$ENGINE" in
   qwen4)
     ENABLE_QWEN4="1"
@@ -224,6 +226,11 @@ case "$ENGINE" in
     ENABLE_DEEPSEEK_MAYA="1"
     [[ "$SERVE_PORT_EXPLICIT" != "1" ]] && SERVE_PORT="8094"
     [[ "$HTTPS_TOKEN_SECRET" == "oa-confidential-qwen4-token" ]] && HTTPS_TOKEN_SECRET="oa-confidential-deepseek-maya-token"
+    ;;
+  glimmer)
+    ENABLE_GLIMMER="1"
+    [[ "$SERVE_PORT_EXPLICIT" != "1" ]] && SERVE_PORT="8096"
+    [[ "$DRAFT_K_EXPLICIT" != "1" ]] && DRAFT_K="15"
     ;;
   inkling)
     if [[ "$MODEL_VARIANT" == "inkling-mini" ]]; then
@@ -287,10 +294,11 @@ if [[ "$MODE" == "remote" ]]; then
   fi
 
   gcloud compute scp "$0" "${INSTANCE_NAME}:/tmp/oa-conf-bootstrap.sh" \
-    --project="$PROJECT" --zone="$ZONE" --quiet
+    --project="$PROJECT" --zone="$ZONE" --tunnel-through-iap --quiet
   printf -v escaped_args '%q ' "${remote_args[@]}"
   exec gcloud compute ssh "$INSTANCE_NAME" \
     --project="$PROJECT" --zone="$ZONE" \
+    --tunnel-through-iap \
     --ssh-flag="-o StrictHostKeyChecking=no" \
     --ssh-flag="-o ServerAliveInterval=30" \
     --command="chmod +x /tmp/oa-conf-bootstrap.sh && bash /tmp/oa-conf-bootstrap.sh ${escaped_args}"
@@ -591,6 +599,35 @@ if [[ "$ENABLE_INKLING_BASE" == "1" ]]; then
   stage_inkling_model "Inkling-2-Mini-Base" "$INKLING_BASE_DIR" "0"
 fi
 
+if [[ "$ENABLE_GLIMMER" == "1" ]]; then
+  GLIMMER_TRUNK_DIR="${NVME_ROOT}/models/muse-glimmer-1.5-nvfp4"
+  GLIMMER_DFLASH_DIR="${NVME_ROOT}/models/muse-glimmer-1.5-nvfp4-assistant"
+  mkdir -p "$GLIMMER_TRUNK_DIR" "$GLIMMER_DFLASH_DIR"
+  pull_t0="$(date +%s)"
+  glimmer_gcs="gs://openagentsgemini-psionic-ergo-us/glimmer-1.5"
+  if gcloud storage ls "${glimmer_gcs}/nvfp4/model.safetensors.index.json" >/dev/null 2>&1 &&
+     gcloud storage ls "${glimmer_gcs}/nvfp4-assistant/model.safetensors" >/dev/null 2>&1; then
+    echo "[bootstrap] Pulling Muse Glimmer 1.5 NVFP4 + DFlash-2 from ${glimmer_gcs}..."
+    gcloud storage rsync -r -q "${glimmer_gcs}/nvfp4" "$GLIMMER_TRUNK_DIR"
+    gcloud storage rsync -r -q "${glimmer_gcs}/nvfp4-assistant" "$GLIMMER_DFLASH_DIR"
+  else
+    echo "[bootstrap] Downloading pinned Muse Glimmer 1.5 NVFP4 + DFlash-2 from Hugging Face and mirroring to ${glimmer_gcs}..."
+    rm -rf /tmp/hf-venv
+    python3 -m venv /tmp/hf-venv
+    /tmp/hf-venv/bin/pip install -q huggingface_hub
+    /tmp/hf-venv/bin/hf download meta-models/Muse-Glimmer-1.5-30B-NVFP4 \
+      --revision 10be8b0abc62ea899ac715f7d9ad29517b203604 \
+      --local-dir "$GLIMMER_TRUNK_DIR"
+    /tmp/hf-venv/bin/hf download meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant \
+      --revision 29586efd3008f8df8f0c6fd573ec283e3cd85e43 \
+      --local-dir "$GLIMMER_DFLASH_DIR"
+    rm -rf /tmp/hf-venv
+    gcloud storage rsync -r -q "$GLIMMER_TRUNK_DIR" "${glimmer_gcs}/nvfp4" || true
+    gcloud storage rsync -r -q "$GLIMMER_DFLASH_DIR" "${glimmer_gcs}/nvfp4-assistant" || true
+  fi
+  PULL_SEC=$(( $(date +%s) - pull_t0 ))
+fi
+
 LORA_ARG=""
 if [[ "$ENABLE_QWEN4" == "1" && -n "$LORA_GCS_DIR" && "$LORA_GCS_DIR" != "none" ]]; then
   mkdir -p "${NVME_ROOT}/models/lora/active"
@@ -648,6 +685,20 @@ if [[ "$NEED_INKLING_BUILD" == "1" && -n "$GCS_MIRROR_BUCKET" ]]; then
       echo "[bootstrap] Installed verified prebuilt sm_${CUDA_ARCH} Inkling Psionic + .ptxb (< 45s cold-start path)."
     fi
     rm -rf /tmp/oa-prebuilt-inkling
+  fi
+fi
+
+if [[ "$ENABLE_GLIMMER" == "1" ]]; then
+  bin_t0="$(date +%s)"
+  glimmer_bin_gcs="gs://openagentsgemini-psionic-ergo-us/glimmer-1.5/bin"
+  if gcloud storage ls "${glimmer_bin_gcs}/psionic-glimmer-serve" >/dev/null 2>&1; then
+    echo "[bootstrap] Pulling prebuilt psionic-glimmer-serve + glimmer-kernels-cuda.ptxb from ${glimmer_bin_gcs}..."
+    gcloud storage cp -q \
+      "${glimmer_bin_gcs}/psionic-glimmer-serve" \
+      "${glimmer_bin_gcs}/glimmer-kernels-cuda.ptxb" \
+      "${NVME_ROOT}/bin/"
+    chmod +x "${NVME_ROOT}/bin/psionic-glimmer-serve"
+    BIN_SEC=$(( $(date +%s) - bin_t0 ))
   fi
 fi
 
@@ -945,6 +996,42 @@ EOF
   HEALTH_TARGETS+=("psionic-inkling-base.service:${INKLING_BASE_PORT}:none")
 fi
 
+if [[ "$ENABLE_GLIMMER" == "1" ]]; then
+  sudo tee /etc/systemd/system/psionic-glimmer-conf.service >/dev/null <<EOF
+[Unit]
+Description=OpenAgents Confidential Psionic Muse Glimmer 1.5 NVFP4 + DFlash-2 Server (${PROFILE})
+After=network-online.target nvidia-cc-ready.service
+Wants=nvidia-cc-ready.service
+
+[Service]
+Type=simple
+User=${USER}
+Environment="PATH=${CUDA_DIR}/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Environment="LD_LIBRARY_PATH=${CUDA_DIR}/lib64:/usr/local/cuda/lib64"
+ExecStart=${NVME_ROOT}/bin/psionic-glimmer-serve \\
+  --model ${NVME_ROOT}/models/muse-glimmer-1.5-nvfp4 \\
+  --dflash ${NVME_ROOT}/models/muse-glimmer-1.5-nvfp4-assistant \\
+  --kernels ${NVME_ROOT}/bin/glimmer-kernels-cuda.ptxb \\
+  --model-id openagents/muse-glimmer-1.5 \\
+  --global-kv nvfp4 \\
+  --draft-k ${DRAFT_K} \\
+  --host 127.0.0.1 \\
+  --port ${SERVE_PORT} \\
+  --auto-prefix-cache \\
+  --zdr
+Restart=on-failure
+RestartSec=5
+LimitCORE=0
+LimitNOFILE=65536
+LimitMEMLOCK=infinity
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  STARTED_UNITS+=("psionic-glimmer-conf.service")
+  HEALTH_TARGETS+=("psionic-glimmer-conf.service:${SERVE_PORT}:openagents/muse-glimmer-1.5")
+fi
+
 ENGINE_T0="$(date +%s)"
 # Enforce OS-level production stop lock (openagents#14680) via systemd drop-in on every started serving unit.
 for unit in "${STARTED_UNITS[@]}"; do
@@ -992,7 +1079,7 @@ for target in "${HEALTH_TARGETS[@]}"; do
   fi
 done
 
-if [[ "$ENABLE_HTTPS" == "1" && ( "$ENABLE_QWEN4" == "1" || "$ENABLE_DEEPSEEK_MAYA" == "1" ) ]]; then
+if [[ "$ENABLE_HTTPS" == "1" && ( "$ENABLE_QWEN4" == "1" || "$ENABLE_DEEPSEEK_MAYA" == "1" || "$ENABLE_GLIMMER" == "1" ) ]]; then
   echo "[bootstrap] Configuring zero-log Caddy HTTPS gateway inside TEE..."
   if ! command -v caddy >/dev/null 2>&1; then
     sudo apt-get install -y -qq debian-keyring debian-archive-keyring apt-transport-https >/dev/null
@@ -1010,9 +1097,15 @@ if [[ "$ENABLE_HTTPS" == "1" && ( "$ENABLE_QWEN4" == "1" || "$ENABLE_DEEPSEEK_MA
     echo "ERROR: Empty token from Secret Manager secret ${HTTPS_TOKEN_SECRET}" >&2
     exit 1
   fi
+  drain_file="qwen4.drain"
+  drain_matcher="draining"
+  if [[ "$ENABLE_GLIMMER" == "1" ]]; then
+    drain_file="glimmer-${SERVE_PORT}.drain"
+    drain_matcher="draining_glimmer_${SERVE_PORT}"
+  fi
   sudo mkdir -p /etc/openagents
   sudo chmod 0755 /etc/openagents
-  sudo rm -f /etc/openagents/qwen4.drain
+  sudo rm -f "/etc/openagents/${drain_file}"
   umask 077
   sudo tee /etc/caddy/Caddyfile >/dev/null <<EOF
 {
@@ -1032,14 +1125,14 @@ ${dash_ip}.sslip.io {
 		header -Server
 		header X-OpenAgents-Served-Tier "confidential"
 		header X-OpenAgents-TEE "${tee_header}"
-		@draining {
+		@${drain_matcher} {
 			path /health /v1/chat/completions /v1/completions
 			file {
 				root /etc/openagents
-				try_files qwen4.drain
+				try_files ${drain_file}
 			}
 		}
-		handle @draining {
+		handle @${drain_matcher} {
 			header Content-Type "application/json"
 			respond \`{"status":"draining","code":"draining"}\` 503
 		}

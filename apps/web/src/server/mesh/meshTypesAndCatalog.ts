@@ -132,6 +132,7 @@ export interface MemoryMeshState {
 export const MESH_SUPPORTED_MODELS: ReadonlyArray<MeshSupportedModel> = [
   { id: "openagents/pq4a-confidential", upstreamModel: "qwen4-35b-a3b", label: "Confidential PQ4A (TEE)", minTier: "tee", contextWindow: 1_048_576 },
   { id: "openagents/pq4a", upstreamModel: "qwen4-35b-a3b", label: "PQ4A (TPU Fleet)", minTier: "private", contextWindow: 1_048_576 },
+  { id: "openagents/muse-glimmer-1.5", upstreamModel: "openagents/muse-glimmer-1.5", label: "Confidential Muse Glimmer 1.5 (Blackwell NVFP4 TEE)", minTier: "tee", contextWindow: 32_768 },
   { id: "openagents/psionic-deepseek-v41-1214", upstreamModel: "deepseek-v4.1-flash-1214", label: "DeepSeek V4.1 Flash 1214 (TPU Fleet)", minTier: "private", contextWindow: 1_048_576 },
   { id: "openagents/psionic-deepseek-v41-1214-uncensored", upstreamModel: "deepseek-v4.1-flash-1214", label: "DeepSeek V4.1 Flash 1214 Uncensored (TPU Fleet)", minTier: "private", contextWindow: 1_048_576 },
   { id: "openagents/inkling-2-mini-64k", upstreamModel: "inkling-2-mini-64k", label: "Inkling 2 Mini 64K", minTier: "private", contextWindow: 65_536 },
@@ -221,7 +222,9 @@ const projectFleetBackendToPylon = (backend: FleetBackendConfig): MeshHostedPylo
       ? ["openagents/inkling-2-mini-base"]
       : backend.modelFamily === "inkling2_mini"
         ? ["openagents/inkling-2-mini-64k", "openagents/inkling-2-mini-1m"]
-        : backend.modelFamily === "deepseek_v41_maya"
+        : backend.modelFamily === "muse_glimmer"
+          ? ["openagents/muse-glimmer-1.5", "openagents/muse-glimmer-1.5-confidential"]
+          : backend.modelFamily === "deepseek_v41_maya"
           ? [
               "openagents/psionic-deepseek-v41-1214-maya-confidential",
               "psionic-deepseek-v41-1214-maya-confidential",

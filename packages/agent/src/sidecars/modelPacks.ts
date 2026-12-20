@@ -214,7 +214,7 @@ export const MUSE_GLIMMER_1_5_MODEL_PACK: LocalModelPack = {
   tagline: "Meta 30B Dense Hybrid SWA/Global QAD INT4 + DFlash2 B=16 speculative drafter ($0.00)",
   defaultRecommended: false,
   engineBinary: "psionic-glimmer-serve",
-  cloudEquivalentModelId: "local/muse-glimmer-1.5",
+  cloudEquivalentModelId: "openagents/muse-glimmer-1.5",
   requiredCompanionIds: [MUSE_GLIMMER_1_5_DFLASH2_COMPANION.id],
   defaultCompanionIds: [],
   optionalCompanionIds: [MUSE_GLIMMER_1_5_MMPROJ_COMPANION.id],
@@ -264,6 +264,8 @@ export function getLocalModelPack(id: string): LocalModelPack | undefined {
   }
   if (
     lower === "local/muse-glimmer-1.5" ||
+    lower === "openagents/muse-glimmer-1.5" ||
+    lower === "openagents/muse-glimmer-1.5-confidential" ||
     lower === "muse-glimmer-1.5" ||
     lower === "muse-glimmer" ||
     lower === "glimmer-1.5" ||

@@ -1,5 +1,5 @@
 {
-  "modelCount": 20,
+  "modelCount": 21,
   "models": [
     {
       "id": "openagents/pq4a-confidential",
@@ -14,6 +14,13 @@
       "label": "PQ4A (TPU Fleet)",
       "minTier": "private",
       "contextWindow": 1048576
+    },
+    {
+      "id": "openagents/muse-glimmer-1.5",
+      "upstreamModel": "openagents/muse-glimmer-1.5",
+      "label": "Confidential Muse Glimmer 1.5 (Blackwell NVFP4 TEE)",
+      "minTier": "tee",
+      "contextWindow": 32768
     },
     {
       "id": "openagents/psionic-deepseek-v41-1214",

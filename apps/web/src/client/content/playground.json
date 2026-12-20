@@ -54,6 +54,19 @@
       "supportsReasoning": true
     },
     {
+      "id": "openagents/muse-glimmer-1.5",
+      "name": "openagents/muse-glimmer-1.5",
+      "source": "base",
+      "mode": "chat",
+      "provider": "Confidential Cloud",
+      "subtitle": "32K · Blackwell NVFP4",
+      "context": "32K",
+      "price": "$0.03 / $0.18",
+      "inputs": "Text · Image",
+      "speed": "DFlash-2 B=16",
+      "supportsReasoning": true
+    },
+    {
       "id": "openagents/psionic-deepseek-v41-1214-confidential",
       "name": "openagents/psionic-deepseek-v41-1214-confidential",
       "source": "base",

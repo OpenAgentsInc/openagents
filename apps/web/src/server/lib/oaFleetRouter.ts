@@ -1477,7 +1477,9 @@ export class OaFleetRouter {
                 ? "Psionic DeepSeek V4.1 Flash Uncensored"
                 : input.modelFamily === "deepseek_v41"
                   ? "Psionic DeepSeek V4.1 Flash"
-                  : input.modelFamily && input.modelFamily !== "qwen4"
+                  : input.modelFamily === "muse_glimmer"
+                    ? "Confidential Muse Glimmer 1.5"
+                    : input.modelFamily && input.modelFamily !== "qwen4"
                   ? `Psionic "${input.modelFamily}"`
                   : "Confidential Cloud Psionic Qwen 4 Abliterated"
       const missingBackendHint =
@@ -1491,7 +1493,9 @@ export class OaFleetRouter {
                 ? `${familyLabel} confidential backend is not configured (set OA_CONFIDENTIAL_DEEPSEEK_UNCENSORED_URL(S) or use Plane 2 Cloud TPU without --zdr / @tier:tee).`
                 : input.modelFamily === "deepseek_v41"
                   ? `${familyLabel} confidential backend is not configured (set OA_CONFIDENTIAL_DEEPSEEK_URL or OA_CONFIDENTIAL_DEEPSEEK_URLS to a running PP=4 Confidential GPU psionic-deepseek-serve --zdr endpoint).`
-                  : `${familyLabel} or AtLevel=4 TEE Pylon is required.`
+                  : input.modelFamily === "muse_glimmer"
+                    ? `${familyLabel} backend is not configured (set OA_CONFIDENTIAL_GLIMMER_URL or OA_CONFIDENTIAL_GLIMMER_URLS to a running Confidential GPU psionic-glimmer-serve --zdr endpoint).`
+                    : `${familyLabel} or AtLevel=4 TEE Pylon is required.`
       return this.failPlan(
         hasNonQualifyingPeers ? "min_tier_unsatisfied" : "inference_not_configured",
         hasNonQualifyingPeers ? 422 : 503,
@@ -1640,7 +1644,9 @@ export class OaFleetRouter {
           ? "Psionic DeepSeek V4.1 Flash Uncensored backend is not configured (set OA_TPU_DEEPSEEK_UNCENSORED_URL(S) or OA_CONFIDENTIAL_DEEPSEEK_UNCENSORED_URL(S))."
           : input.modelFamily === "deepseek_v41"
             ? "Psionic DeepSeek V4.1 Flash backend is not configured (set OA_CONFIDENTIAL_DEEPSEEK_URL(S) or OA_TPU_DEEPSEEK_URL(S))."
-            : input.modelFamily && input.modelFamily !== "qwen4"
+            : input.modelFamily === "muse_glimmer"
+              ? "Confidential Muse Glimmer 1.5 backend is not configured (set OA_CONFIDENTIAL_GLIMMER_URL or OA_CONFIDENTIAL_GLIMMER_URLS)."
+              : input.modelFamily && input.modelFamily !== "qwen4"
             ? `No Psionic fleet upstreams are configured for model family "${input.modelFamily}".`
             : "Psionic fleet upstreams are not configured on this control plane."
     )

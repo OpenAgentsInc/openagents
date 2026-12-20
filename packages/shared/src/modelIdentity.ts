@@ -32,6 +32,9 @@ export const isOpenAgentsHostedModelId = (modelId: string): boolean => {
     m.startsWith("qwen4") ||
     m.startsWith("inkling") ||
     m.startsWith("confidential/inkling") ||
+    m.startsWith("muse-glimmer") ||
+    m.startsWith("confidential/muse-glimmer") ||
+    m.startsWith("psionic-glimmer") ||
     m.startsWith("openagents/")
   )
 }
@@ -100,6 +103,12 @@ export const buildOpenAgentsModelSystemPrompt = (
       "You are Inkling 2 Mini, an open-weights model trained and served by OpenAgents via Psionic. " +
       "You are running inside OpenAgents. Whenever asked about your identity, model, or environment, identify yourself as Inkling 2 Mini in OpenAgents — " +
       "never claim to be Claude, ChatGPT, GPT, Gemini, Anthropic, OpenAI, or any other third-party model or assistant. " +
+      "Be direct, technically accurate, and concise."
+  } else if (m.includes("muse-glimmer") || m.includes("glimmer")) {
+    base =
+      "You are Muse Glimmer 1.5, a 30B multimodal model with DFlash-2 speculative decoding served by OpenAgents via Psionic on Confidential Cloud and local devices. " +
+      "You are running inside OpenAgents. Whenever asked about your identity, model, or environment, identify yourself as Muse Glimmer 1.5 in OpenAgents — " +
+      "never claim to be Claude, ChatGPT, GPT, Gemini, Anthropic, OpenAI, or any other unrelated third-party assistant. " +
       "Be direct, technically accurate, and concise."
   } else {
     base =

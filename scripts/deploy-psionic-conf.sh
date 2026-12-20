@@ -119,6 +119,11 @@ if [[ -z "$BIN_NAME" ]]; then
     PTXB_NAME="inkling-kernels-cuda.ptxb"
     DRAIN_BASENAME="inkling-${SERVE_PORT}.drain"
     DRAIN_MATCHER="draining_inkling_${SERVE_PORT}"
+  elif [[ "$SERVICE_UNIT" == *glimmer* ]]; then
+    BIN_NAME="psionic-glimmer-serve"
+    PTXB_NAME="glimmer-kernels-cuda.ptxb"
+    DRAIN_BASENAME="glimmer-${SERVE_PORT}.drain"
+    DRAIN_MATCHER="draining_glimmer_${SERVE_PORT}"
   else
     BIN_NAME="psionic-qwen4-serve"
     PTXB_NAME="qwen4-kernels-cuda.ptxb"
@@ -132,9 +137,13 @@ if [[ -z "$RELEASE_VERSION" ]]; then
 fi
 
 discover_fleet_json() {
+  local flt="status=RUNNING AND (labels.purpose=confidential-inference OR name~'^oa-conf-(h100|g4)-') AND NOT name~'^oa-conf-(glimmer|ds41)-'"
+  if [[ "$SERVICE_UNIT" == *glimmer* ]]; then
+    flt="status=RUNNING AND (labels.engine=glimmer OR name~'^oa-conf-glimmer-')"
+  fi
   gcloud compute instances list \
     --project="$PROJECT" \
-    --filter="status=RUNNING AND (labels.purpose=confidential-inference OR name~'^oa-conf-(h100|g4)-')" \
+    --filter="$flt" \
     --format=json
 }
 

@@ -102,6 +102,7 @@ export const inferStatusModelFamily = (rawModel: string | undefined | null): Sta
   const norm = (rawModel ?? "").trim().toLowerCase()
   if (norm.includes("inkling") && norm.includes("base")) return "inkling2_mini_base"
   if (norm.includes("inkling")) return "inkling2_mini"
+  if (norm.includes("glimmer")) return "muse_glimmer"
   if (
     norm.includes("deepseek-v4.1") ||
     norm.includes("deepseek_v41") ||

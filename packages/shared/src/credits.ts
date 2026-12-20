@@ -452,6 +452,27 @@ const MODEL_RATES: Readonly<Record<string, ModelMicrosRate>> = {
     outputPerMillion: 129_600,
     cachedInputPerMillion: 1_080
   },
+  // Confidential Muse Glimmer 1.5 (Blackwell NVFP4 + DFlash-2 B=16 TEE): $0.03 / $0.18 / $0.0015 per 1M
+  "openagents/muse-glimmer-1.5": {
+    inputPerMillion: 30_000,
+    outputPerMillion: 180_000,
+    cachedInputPerMillion: 1_500
+  },
+  "openagents/muse-glimmer-1.5-confidential": {
+    inputPerMillion: 30_000,
+    outputPerMillion: 180_000,
+    cachedInputPerMillion: 1_500
+  },
+  "muse-glimmer-1.5": {
+    inputPerMillion: 30_000,
+    outputPerMillion: 180_000,
+    cachedInputPerMillion: 1_500
+  },
+  "confidential/muse-glimmer-1.5": {
+    inputPerMillion: 30_000,
+    outputPerMillion: 180_000,
+    cachedInputPerMillion: 1_500
+  },
   // Inkling 2 Mini: free for launch
   "inkling-2-mini-64k": {
     inputPerMillion: 0,

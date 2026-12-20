@@ -207,6 +207,22 @@ export const resolveBaseModelFamily = (
       supportsVision: true
     }
   }
+  if (
+    clean === "openagents/muse-glimmer-1.5" ||
+    clean === "openagents/muse-glimmer-1.5-confidential" ||
+    clean === "muse-glimmer-1.5" ||
+    clean === "muse-glimmer" ||
+    clean === "psionic-glimmer"
+  ) {
+    return {
+      canonicalBaseModel: "openagents/muse-glimmer-1.5",
+      modelFamily: "muse_glimmer",
+      defaultMode: "chat",
+      maxCtxTokens: 32_768,
+      upstreamModel: "openagents/muse-glimmer-1.5",
+      supportsVision: true
+    }
+  }
   return null
 }
 

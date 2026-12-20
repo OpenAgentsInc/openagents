@@ -160,6 +160,23 @@ export const PSIONIC_DEEPSEEK_V41_UNCENSORED_MODEL_ID = "openagents/psionic-deep
 export const CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MODEL_ID = "openagents/psionic-deepseek-v41-1214-confidential" as const
 export const CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MAYA_MODEL_ID = "openagents/psionic-deepseek-v41-1214-maya-confidential" as const
 export const PSIONIC_DEEPSEEK_V41_UPSTREAM_MODEL = "deepseek-v4.1-flash-1214" as const
+export const MUSE_GLIMMER_1_5_MODEL_ID = "openagents/muse-glimmer-1.5" as const
+export const CONFIDENTIAL_MUSE_GLIMMER_1_5_MODEL_ID = "openagents/muse-glimmer-1.5-confidential" as const
+
+export const isMuseGlimmerModel = (model: string): boolean => {
+  const clean = model.trim().toLowerCase()
+  return (
+    clean === MUSE_GLIMMER_1_5_MODEL_ID ||
+    clean === CONFIDENTIAL_MUSE_GLIMMER_1_5_MODEL_ID ||
+    clean === "muse-glimmer-1.5" ||
+    clean === "muse-glimmer-1.5-confidential" ||
+    clean === "confidential/muse-glimmer-1.5" ||
+    clean === "openagents/muse-glimmer" ||
+    clean === "muse-glimmer" ||
+    clean === "openagents/glimmer-1.5" ||
+    clean === "openagents/glimmer"
+  )
+}
 
 export const isPsionicDeepseekUncensoredModel = (model: string): boolean => {
   const clean = model.trim().toLowerCase()
@@ -212,7 +229,8 @@ export const isConfidentialPsionicModel = (model: string): boolean => {
     clean === "confidential/pq4a" ||
     clean === "pq4a-tee" ||
     clean === "confidential/psionic-qwen4" ||
-    clean === "confidential/psionic-qwen4-35b-a3b"
+    clean === "confidential/psionic-qwen4-35b-a3b" ||
+    isMuseGlimmerModel(clean)
   )
 }
 
@@ -271,6 +289,7 @@ export const isPsionicFleetModel = (model: string): boolean => {
     isConfidentialPsionicModel(clean) ||
     isPsionicDeepseekModel(clean) ||
     isInklingModel(clean) ||
+    isMuseGlimmerModel(clean) ||
     isCheckpointModelSlug(clean) ||
     clean === PSIONIC_QWEN4_FLEET_MODEL_ID ||
     clean === "pq4a" ||
@@ -346,6 +365,15 @@ export const INFERENCE_MODEL_MAP: Readonly<Record<string, string>> = {
   "mesh-moa": PSIONIC_QWEN4_FLEET_MODEL_ID,
   "openagents/mesh-moa": PSIONIC_QWEN4_FLEET_MODEL_ID,
   "psionic/mesh-moa": PSIONIC_QWEN4_FLEET_MODEL_ID,
+  "openagents/muse-glimmer-1.5": MUSE_GLIMMER_1_5_MODEL_ID,
+  "openagents/muse-glimmer-1.5-confidential": MUSE_GLIMMER_1_5_MODEL_ID,
+  "muse-glimmer-1.5": MUSE_GLIMMER_1_5_MODEL_ID,
+  "muse-glimmer-1.5-confidential": MUSE_GLIMMER_1_5_MODEL_ID,
+  "confidential/muse-glimmer-1.5": MUSE_GLIMMER_1_5_MODEL_ID,
+  "openagents/muse-glimmer": MUSE_GLIMMER_1_5_MODEL_ID,
+  "muse-glimmer": MUSE_GLIMMER_1_5_MODEL_ID,
+  "openagents/glimmer-1.5": MUSE_GLIMMER_1_5_MODEL_ID,
+  "openagents/glimmer": MUSE_GLIMMER_1_5_MODEL_ID,
   "openagents/psionic-deepseek-v41-1214-confidential": CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MODEL_ID,
   "psionic-deepseek-v41-1214-confidential": CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MODEL_ID,
   "confidential/psionic-deepseek-v41-1214": CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MODEL_ID,
@@ -769,6 +797,28 @@ const resolveModelDescriptor = (input: {
       isFreeTier: false,
       forceZdr: false,
       supportsVision: false
+    }
+  }
+
+  if (mapped === MUSE_GLIMMER_1_5_MODEL_ID) {
+    if (input.endpointKind === "completions") {
+      return {
+        ok: false,
+        status: 400,
+        code: "unsupported_model",
+        error: `Model "${mapped}" does not support raw /api/v1/completions.`
+      }
+    }
+    return {
+      ok: true,
+      canonicalModel: MUSE_GLIMMER_1_5_MODEL_ID,
+      upstreamModelName: MUSE_GLIMMER_1_5_MODEL_ID,
+      modelFamily: "muse_glimmer",
+      maxCtxTokens: 32_768,
+      maxOutputTokens: 16_384,
+      isFreeTier: false,
+      forceZdr: true,
+      supportsVision: true
     }
   }
 

@@ -385,6 +385,42 @@
       }
     },
     {
+      "slug": "muse-glimmer-1.5",
+      "aliases": ["openagents/muse-glimmer-1.5", "openagents/muse-glimmer-1.5-confidential", "muse-glimmer", "local/muse-glimmer-1.5"],
+      "name": "Muse Glimmer 1.5",
+      "category": "Multimodal · Open weights",
+      "primaryId": "openagents/muse-glimmer-1.5",
+      "tagline": "Meta 30B hybrid SWA/global model with DFlash-2 B=16 speculative decoding and ViT-G/14 vision.",
+      "summary": "Runs on Confidential Cloud Blackwell NVFP4 (--zdr) via https://openagents.com/api/v1 and locally on Apple Metal 4 and NVIDIA CUDA ($0.00).",
+      "highlights": [
+        { "label": "Context", "value": "32K" },
+        { "label": "Drafting", "value": "DFlash-2 B=16" },
+        { "label": "Rate", "value": "$0.03 / $0.18" }
+      ],
+      "actions": [
+        { "label": "Try in Playground", "href": "/playground?model=openagents%2Fmuse-glimmer-1.5", "primary": true },
+        { "label": "Download Desktop", "href": "/download" }
+      ],
+      "specs": [
+        { "label": "Primary API ID", "value": "openagents/muse-glimmer-1.5", "mono": true },
+        { "label": "Local model ID", "value": "local/muse-glimmer-1.5", "mono": true },
+        { "label": "Architecture", "value": "30B dense (39 SWA-2048 + 13 global layers) + 5-layer DFlash-2 + ViT-G/14" },
+        { "label": "Context window", "value": "32,768 tokens with hybrid NVFP4 / FQ4 global KV" },
+        { "label": "License", "value": "Apache-2.0 weights; MITNC-1.0 runtime" }
+      ],
+      "usage": {
+        "language": "ts",
+        "code": "import OpenAI from \"openai\"\n\nconst client = new OpenAI({\n  baseURL: \"https://openagents.com/api/v1\",\n  apiKey: process.env.OPENAGENTS_API_KEY\n})\n\nconst res = await client.chat.completions.create({\n  model: \"openagents/muse-glimmer-1.5\",\n  messages: [\n    { role: \"user\", content: \"Implement FNV-1a 64-bit in C11.\" }\n  ]\n})\n\nconsole.log(res.choices[0]?.message.content)"
+      },
+      "variants": {
+        "columns": ["Variant", "Target", "Memory / Size", "Notes"],
+        "rows": [
+          ["openagents/muse-glimmer-1.5", "AMD SEV + RTX PRO 6000 CC", "Hosted", "Blackwell NVFP4 + DFlash-2 (--zdr)"],
+          ["local/muse-glimmer-1.5", "Local Mac / CUDA", "19.2 GB Q4_K / 16.0 GB INT4", "Metal 4 & CUDA + ViT-G/14 mmproj ($0.00)"]
+        ]
+      }
+    },
+    {
       "slug": "parakeet-tdt",
       "name": "Parakeet TDT 0.6B v3",
       "category": "Voice · On-device",

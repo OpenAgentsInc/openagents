@@ -84,14 +84,14 @@ if [[ "$PROVISIONING_MODEL" != "FLEX_START" && "$PROVISIONING_MODEL" != "SPOT" ]
 fi
 
 case "$ENGINE" in
-  qwen4|inkling|inkling-dual|co-resident|deepseek-maya) ;;
-  *) echo "ERROR: --engine must be qwen4, inkling, inkling-dual, co-resident, or deepseek-maya (got: $ENGINE)" >&2; exit 2 ;;
+  qwen4|inkling|inkling-dual|co-resident|deepseek-maya|glimmer) ;;
+  *) echo "ERROR: --engine must be qwen4, inkling, inkling-dual, co-resident, deepseek-maya, or glimmer (got: $ENGINE)" >&2; exit 2 ;;
 esac
 
 if [[ -n "$MODEL_VARIANT" ]]; then
   case "$MODEL_VARIANT" in
-    blackwell-nvfp4|q4km-v15|q4km|iq2xs|inkling-mini|inkling-base|inkling-dual|maya-s-1214) ;;
-    *) echo "ERROR: --model-variant must be blackwell-nvfp4, q4km-v15, q4km, iq2xs, inkling-mini, inkling-base, inkling-dual, or maya-s-1214 (got: $MODEL_VARIANT)" >&2; exit 2 ;;
+    blackwell-nvfp4|q4km-v15|q4km|iq2xs|inkling-mini|inkling-base|inkling-dual|maya-s-1214|glimmer-nvfp4|glimmer-fq4) ;;
+    *) echo "ERROR: --model-variant must be blackwell-nvfp4, q4km-v15, q4km, iq2xs, inkling-mini, inkling-base, inkling-dual, maya-s-1214, glimmer-nvfp4, or glimmer-fq4 (got: $MODEL_VARIANT)" >&2; exit 2 ;;
   esac
 fi
 
@@ -220,6 +220,7 @@ for attempt in 1 2 3 4 5; do
   if gcloud compute ssh "$INSTANCE_NAME" \
       --project="$PROJECT" \
       --zone="$WINNING_ZONE" \
+      --tunnel-through-iap \
       --ssh-flag="-o StrictHostKeyChecking=no" \
       --ssh-flag="-o ConnectTimeout=15" \
       --command='uname -a && (ls -la /dev/tdx* 2>/dev/null || true) && sudo dmesg | grep -i -E "tdx|sev|confidential" | head -n 8 && lspci | grep -i nvidia'; then

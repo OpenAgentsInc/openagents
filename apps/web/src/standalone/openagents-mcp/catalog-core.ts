@@ -112,7 +112,11 @@ const MCP_CORE_TOOLS: ReadonlyArray<McpToolDescriptor> = [
       type: "object",
       properties: {
         title: { type: "string", description: "Optional initial conversation title." },
-        model: { type: "string", description: "Optional model ID (defaults to account routing)." }
+        model: {
+          type: "string",
+          description:
+            "Optional model ID (e.g. google/gemini-4-neon, openagents/pq4a-confidential, openagents/muse-glimmer-1.5; defaults to account routing)."
+        }
       }
     },
     outputSchema: {
@@ -147,7 +151,8 @@ const MCP_CORE_TOOLS: ReadonlyArray<McpToolDescriptor> = [
         message: { type: "string", description: "The user prompt to send to the agent." },
         model: {
           type: "string",
-          description: "Optional model ID (defaults to google/gemini-4-neon)."
+          description:
+            "Optional model ID (e.g. google/gemini-4-neon, openagents/pq4a-confidential, openagents/muse-glimmer-1.5; defaults to google/gemini-4-neon)."
         },
         mode: {
           type: "string",

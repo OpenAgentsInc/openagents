@@ -63,7 +63,8 @@ export const MeshAnnouncePylonRequestSchema = Schema.Struct({
       "deepseek_v41_maya",
       "deepseek_v41_uncensored",
       "inkling2_mini",
-      "inkling2_mini_base"
+      "inkling2_mini_base",
+      "muse_glimmer"
     ])
   ),
   supportsCompletions: Schema.optional(Schema.Boolean),

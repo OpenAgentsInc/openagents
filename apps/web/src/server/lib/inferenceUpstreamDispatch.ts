@@ -88,6 +88,7 @@ export type FleetModelFamily =
   | "deepseek_v41_uncensored"
   | "inkling2_mini"
   | "inkling2_mini_base"
+  | "muse_glimmer"
 export const DEFAULT_FLEET_MODEL_FAMILY: FleetModelFamily = "qwen4"
 export type AsiaSupervisorMode = "TRAIN_PRIMARY" | "WAKING_SPILLOVER" | "SERVE_SPILLOVER"
 
@@ -154,6 +155,18 @@ export const parseFleetModelFamily = (raw: unknown): FleetModelFamily | undefine
     norm === "inkling_base"
   ) {
     return "inkling2_mini_base"
+  }
+  if (
+    norm === "muse_glimmer" ||
+    norm === "muse-glimmer" ||
+    norm === "muse-glimmer-1.5" ||
+    norm === "openagents/muse-glimmer-1.5" ||
+    norm === "openagents/muse-glimmer-1.5-confidential" ||
+    norm === "psionic-glimmer" ||
+    norm === "glimmer" ||
+    norm === "glimmer-1.5"
+  ) {
+    return "muse_glimmer"
   }
   return undefined
 }
@@ -684,7 +697,9 @@ export const parseFleetReplicaSpecs = (input: {
     let gpuProfile = input.defaultGpuProfile
     let modelFamily: FleetModelFamily = input.defaultModelFamily ?? DEFAULT_FLEET_MODEL_FAMILY
     let supportsCompletions = input.defaultSupportsCompletions ?? true
-    let supportsVision = input.defaultSupportsVision ?? (modelFamily === "inkling2_mini")
+    let supportsVision =
+      input.defaultSupportsVision ??
+      (modelFamily === "inkling2_mini" || modelFamily === "muse_glimmer")
     let supportsDynamicLora = input.defaultSupportsDynamicLora ?? true
 
     for (let s = 1; s < segments.length; s++) {
@@ -717,6 +732,11 @@ export const parseFleetReplicaSpecs = (input: {
             if (maxCtxTokens === undefined) maxCtxTokens = FLEET_INKLING_BASE_MAX_CTX_TOKENS
           } else if (parsedFam === "inkling2_mini") {
             supportsVision = true
+          } else if (parsedFam === "muse_glimmer") {
+            supportsVision = true
+            supportsCompletions = false
+            supportsDynamicLora = false
+            if (maxCtxTokens === undefined) maxCtxTokens = 32_768
           } else if (
             parsedFam === "deepseek_v41" ||
             parsedFam === "deepseek_v41_maya" ||
@@ -778,6 +798,7 @@ export const buildFleetBackendsFromEnv = (
   const confDeepseekUncensoredToken = (
     env["OA_CONFIDENTIAL_DEEPSEEK_UNCENSORED_TOKEN"] ?? confDeepseekToken
   ).trim()
+  const confGlimmerToken = (env["OA_CONFIDENTIAL_GLIMMER_TOKEN"] ?? confToken).trim()
   const tpuUsToken = (env["OA_TPU_US_TOKEN"] ?? env["OA_TPU_TOKEN"] ?? "").trim()
   const tpuAsiaToken = (env["OA_TPU_ASIA_TOKEN"] ?? env["OA_TPU_TOKEN"] ?? "").trim()
   const tpuDeepseekToken = (env["OA_TPU_DEEPSEEK_TOKEN"] ?? env["OA_TPU_TOKEN"] ?? "").trim()
@@ -835,6 +856,22 @@ export const buildFleetBackendsFromEnv = (
       defaultModelFamily: "deepseek_v41_maya",
       defaultSupportsCompletions: false,
       defaultSupportsVision: false,
+      defaultSupportsDynamicLora: false
+    }),
+    ...parseFleetReplicaSpecs({
+      rawList: env["OA_CONFIDENTIAL_GLIMMER_URLS"],
+      fallbackSingleUrl: env["OA_CONFIDENTIAL_GLIMMER_URL"],
+      tier: "tee_gpu",
+      defaultIdPrefix: "oa-conf-glimmer-g4-1",
+      defaultToken: confGlimmerToken,
+      defaultZone: "us-central1-b",
+      defaultMaxSlots: 8,
+      defaultMaxCtxTokens: 32_768,
+      defaultPrefillTps: 1_800,
+      defaultGpuProfile: "g4-sev",
+      defaultModelFamily: "muse_glimmer",
+      defaultSupportsCompletions: false,
+      defaultSupportsVision: true,
       defaultSupportsDynamicLora: false
     }),
     ...parseFleetReplicaSpecs({
@@ -911,6 +948,22 @@ export const buildFleetBackendsFromEnv = (
       defaultSupportsDynamicLora: false
     }),
     ...parseFleetReplicaSpecs({
+      rawList: env["OA_CONFIDENTIAL_GLIMMER_URLS"],
+      fallbackSingleUrl: env["OA_CONFIDENTIAL_GLIMMER_URL"],
+      tier: "tee_gpu",
+      defaultIdPrefix: "oa-conf-glimmer-g4-1",
+      defaultToken: confGlimmerToken,
+      defaultZone: "us-central1-b",
+      defaultMaxSlots: 8,
+      defaultMaxCtxTokens: 32_768,
+      defaultPrefillTps: 1_800,
+      defaultGpuProfile: "g4-sev",
+      defaultModelFamily: "muse_glimmer",
+      defaultSupportsCompletions: false,
+      defaultSupportsVision: true,
+      defaultSupportsDynamicLora: false
+    }),
+    ...parseFleetReplicaSpecs({
       rawList: env["PSIONIC_INKLING_FLEET_REPLICAS"] ?? env["OA_INKLING_FLEET_REPLICAS"],
       tier: "tee_gpu",
       defaultIdPrefix: "oa-inkling-replica",
@@ -970,6 +1023,22 @@ export const buildFleetBackendsFromEnv = (
       defaultModelFamily: "deepseek_v41_maya",
       defaultSupportsCompletions: false,
       defaultSupportsVision: false,
+      defaultSupportsDynamicLora: false
+    }),
+    ...parseFleetReplicaSpecs({
+      rawList: env["OA_CONFIDENTIAL_GLIMMER_URLS"],
+      fallbackSingleUrl: env["OA_CONFIDENTIAL_GLIMMER_URL"],
+      tier: "tee_gpu",
+      defaultIdPrefix: "oa-conf-glimmer-g4-1",
+      defaultToken: confGlimmerToken,
+      defaultZone: "us-central1-b",
+      defaultMaxSlots: 8,
+      defaultMaxCtxTokens: 32_768,
+      defaultPrefillTps: 1_800,
+      defaultGpuProfile: "g4-sev",
+      defaultModelFamily: "muse_glimmer",
+      defaultSupportsCompletions: false,
+      defaultSupportsVision: true,
       defaultSupportsDynamicLora: false
     }),
     ...parseFleetReplicaSpecs({

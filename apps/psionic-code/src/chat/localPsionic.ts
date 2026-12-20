@@ -618,6 +618,10 @@ export function discoverInstalledLocalPsionicModels(
     const glimmerMmproj = existingFile(
       path.join(glimmerDir, "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf")
     )
+    const glimmerLora =
+      existingFile(
+        path.join(glimmerDir, "psionic-glimmer-1.5-surgical-lora", "adapter_model.safetensors")
+      ) ?? existingFile(path.join(glimmerDir, "adapter_model.safetensors"))
     let glimmerHasPartFiles = false
     try {
       glimmerHasPartFiles = fs.readdirSync(glimmerDir).some((entry) => entry.endsWith(".part"))
@@ -663,7 +667,7 @@ export function discoverInstalledLocalPsionicModels(
         mtpPath: undefined,
         dflashDir: glimmerDflash,
         mmprojPath: glimmerMmproj,
-        loraPath: undefined,
+        loraPath: glimmerLora,
         loraInstalled: true,
         port: 8096,
         kind: "glimmer"
@@ -2371,12 +2375,15 @@ export function buildLocalPsionicLaunchPlans(
 
   if (spec.kind === "glimmer") {
     const args = [...baseArgs]
-    if (spec.dflashDir && supports("--dflash2")) {
-      args.push("--dflash2", spec.dflashDir)
+    if (spec.dflashDir && (supports("--dflash2") || supports("--dflash"))) {
+      args.push(supports("--dflash2") ? "--dflash2" : "--dflash", spec.dflashDir)
     }
+    if (spec.mmprojPath && supports("--mmproj")) args.push("--mmproj", spec.mmprojPath)
+    if (resolvedLoraPath && supports("--lora")) args.push("--lora", resolvedLoraPath)
     if (supports("--max-slots")) args.push("--max-slots", "1")
     if (supports("--auto-prefix-cache")) args.push("--auto-prefix-cache")
     if (supports("--model-id")) args.push("--model-id", spec.id)
+    if (parentPidArgs.length > 0) args.push(...parentPidArgs)
     return [{ label: "optimal", args }]
   }
 

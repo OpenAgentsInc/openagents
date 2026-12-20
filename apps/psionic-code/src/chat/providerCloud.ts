@@ -66,12 +66,23 @@ export const OPENAGENTS_CLOUD_CORE_MODELS: ReadonlyArray<OpenAgentsCoreCloudMode
     id: "openagents/pq4a",
     label: "PQ4A (TPU & Swarm)",
     aliases: ["openagents/psionic-qwen4", "psionic-qwen4"]
+  },
+  {
+    id: "openagents/muse-glimmer-1.5",
+    label: "Muse Glimmer 1.5 (Blackwell NVFP4 & Confidential TEE)",
+    aliases: [
+      "openagents/muse-glimmer-1.5-confidential",
+      "openagents/muse-glimmer",
+      "openagents/glimmer-1.5",
+      "openagents/glimmer"
+    ]
   }
 ]
 
 export const OPENAGENTS_PREFERRED_MODELS: ReadonlyArray<string> = [
   "openagents/pq4a",
   "openagents/pq4a-confidential",
+  "openagents/muse-glimmer-1.5",
   "openagents/psionic-deepseek-v41-1214",
   CLOUD_HELIUM_MODEL_ID,
   CLOUD_NEON_MODEL_ID,
@@ -202,6 +213,7 @@ export function isVisionCapableEndpointImpl(
   const providerLow = (endpoint.provider ?? "").trim().toLowerCase()
   if (modelLow.length === 0) return false
   if (/(?:^|[-_/:])(?:vl|vision|multimodal)(?:$|[-_/:])/.test(modelLow)) return true
+  if (modelLow.includes("glimmer")) return true
   if (
     modelLow.includes("pq4a") ||
     modelLow.includes("psionic-qwen") ||

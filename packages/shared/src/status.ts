@@ -47,6 +47,7 @@ export const STATUS_MODEL_FAMILIES = [
   "deepseek_v41_uncensored",
   "inkling2_mini",
   "inkling2_mini_base",
+  "muse_glimmer",
   "routed_external"
 ] as const
 export const StatusModelFamilySchema = Schema.Literals(STATUS_MODEL_FAMILIES)
@@ -59,6 +60,7 @@ export const STATUS_MODEL_LABELS: Readonly<Record<StatusModelFamily, string>> = 
   deepseek_v41_uncensored: "DeepSeek V4.1 Uncensored",
   inkling2_mini: "Inkling 2 Mini",
   inkling2_mini_base: "Inkling 2 Mini Base",
+  muse_glimmer: "Muse Glimmer 1.5",
   routed_external: "Routed Frontier"
 }
 

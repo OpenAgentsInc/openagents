@@ -29,6 +29,7 @@ import {
   isLocalPsionicPortVerifiedForTest,
   isSupportedLocalModel,
   isSupportedLocalMuseGlimmerModel,
+  isVisionCapableEndpoint,
   prewarmPsionicQwen4Prefix,
   resetVerifiedLocalPsionicPortsForTest,
   resolveChatEndpoint,
@@ -58,6 +59,12 @@ describe("Meta Muse Glimmer 1.5 (30B + DFlash-2 B=16) local Psionic integration"
     expect(isLocalPsionicMetalEndpoint({ provider: "psionic-glimmer" })).toBe(true)
     expect(resolveLocalEndpointSlotLimit({ provider: "psionic-glimmer" })).toBe(1)
     expect(isLocalPricingProvider("psionic-glimmer")).toBe(true)
+    expect(
+      isVisionCapableEndpoint({ provider: "psionic-glimmer", model: "local/muse-glimmer-1.5" })
+    ).toBe(true)
+    expect(
+      isVisionCapableEndpoint({ provider: "openagents", model: "openagents/muse-glimmer-1.5" })
+    ).toBe(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && Boolean(__PSIONIC_FEATURE_CLOUD__))
 
     expect(
       formatModelDisplayName({ model: "local/muse-glimmer-1.5", provider: "psionic-glimmer" })
@@ -176,6 +183,8 @@ describe("Meta Muse Glimmer 1.5 (30B + DFlash-2 B=16) local Psionic integration"
         kernelsPath,
         "--dflash2",
         dflashPath,
+        "--mmproj",
+        mmprojPath,
         "--max-slots",
         "1",
         "--auto-prefix-cache",
