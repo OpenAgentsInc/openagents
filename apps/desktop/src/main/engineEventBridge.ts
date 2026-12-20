@@ -9,7 +9,22 @@ import type { DesktopRuntime } from "./desktopRuntime.ts"
 import type { getDesktopLogger } from "./logging.ts"
 import { showBackgroundNotification } from "./native.ts"
 import { requestWindowAttention, setDesktopBadgeCount } from "./windows/attention.ts"
-import type { DesktopWindowBus } from "./windows/windowBus.ts"
+import {
+  DesktopStreamPortSession,
+  FrameDeltaCoalescer,
+  type DesktopWindowBus
+} from "./windows/windowBus.ts"
+
+export { DesktopStreamPortSession, FrameDeltaCoalescer }
+
+const COALESCIBLE_ENGINE_EVENT_KINDS = new Set([
+  "reply",
+  "text_delta",
+  "delta",
+  "reasoning",
+  "reasoning_delta",
+  "thinking"
+])
 
 export interface DesktopEngineEventBridgeDeps {
   readonly logger: ReturnType<typeof getDesktopLogger>
@@ -34,6 +49,7 @@ export function createDesktopEngineEventHandler(
 
     if (event.kind === "turn_started") {
       curRt.replyPreviewByConv.delete(event.conversationId || "__default__")
+      windowBus.flushCoalescedEvents?.()
       windowBus.pushEventToWeb(event as unknown as Record<string, unknown>)
       return
     }
@@ -51,6 +67,7 @@ export function createDesktopEngineEventHandler(
           preview
         )
       }
+      windowBus.flushCoalescedEvents?.()
       windowBus.pushEventToWeb(event as unknown as Record<string, unknown>)
       return
     }
@@ -65,6 +82,7 @@ export function createDesktopEngineEventHandler(
       curRt.pendingApprovalIds.add(event.id)
       setDesktopBadgeCount(curRt.pendingApprovalIds.size)
       requestWindowAttention(windowBus.primaryWindow())
+      windowBus.flushCoalescedEvents?.()
       windowBus.pushIdeEventToWeb({ kind: "permission_asked", request: event })
       showBackgroundNotification(
         windowBus.primaryWindow(),
@@ -78,6 +96,7 @@ export function createDesktopEngineEventHandler(
     if (event.kind === "permission_replied") {
       curRt.pendingApprovalIds.delete(event.id)
       setDesktopBadgeCount(curRt.pendingApprovalIds.size)
+      windowBus.flushCoalescedEvents?.()
       windowBus.pushIdeEventToWeb({
         kind: "permission_replied",
         id: event.id,
@@ -91,6 +110,7 @@ export function createDesktopEngineEventHandler(
       curRt.pendingQuestions?.set(event.id, event)
       setDesktopBadgeCount(curRt.pendingApprovalIds.size)
       requestWindowAttention(windowBus.primaryWindow())
+      windowBus.flushCoalescedEvents?.()
       windowBus.pushIdeEventToWeb({ kind: "question_asked", request: event })
       windowBus.pushEventToWeb(event as unknown as Record<string, unknown>)
       showBackgroundNotification(
@@ -105,6 +125,7 @@ export function createDesktopEngineEventHandler(
       curRt.pendingApprovalIds.delete(event.id)
       curRt.pendingQuestions?.delete(event.id)
       setDesktopBadgeCount(curRt.pendingApprovalIds.size)
+      windowBus.flushCoalescedEvents?.()
       windowBus.pushIdeEventToWeb({
         kind: "question_resolved",
         id: event.id,
@@ -159,6 +180,11 @@ export function createDesktopEngineEventHandler(
         windowBus.pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
       }
     }
+    if (COALESCIBLE_ENGINE_EVENT_KINDS.has(event.kind) && windowBus.pushCoalescedEventToWeb) {
+      windowBus.pushCoalescedEventToWeb(event as unknown as Record<string, unknown>)
+      return
+    }
+    windowBus.flushCoalescedEvents?.()
     windowBus.pushEventToWeb(event as unknown as Record<string, unknown>)
   }
 }
@@ -195,6 +221,19 @@ export function createPsionicDaemonServerEventHandler(deps: {
         }
       }
     }
+    const isDaemonPartDelta =
+      (event as { readonly type: string }).type === "message.part.delta" ||
+      (event.type === "session.log" &&
+        typeof (event.data as Record<string, unknown>)?.["type"] === "string" &&
+        (event.data as Record<string, unknown>)["type"] === "message.part.delta")
+    if (isDaemonPartDelta && deps.windowBus.pushCoalescedIdeEventToWeb) {
+      deps.windowBus.pushCoalescedIdeEventToWeb({
+        kind: "psionic_daemon_event",
+        event
+      })
+      return
+    }
+    deps.windowBus.flushCoalescedEvents?.()
     deps.windowBus.pushIdeEventToWeb({
       kind: "psionic_daemon_event",
       event

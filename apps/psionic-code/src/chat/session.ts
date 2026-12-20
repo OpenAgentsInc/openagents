@@ -153,6 +153,11 @@ import {
   type WorkspaceTool
 } from "../tools/workspaceTools.ts"
 import type { MainSessionWorktreeManager } from "../tools/worktreeTools.ts"
+import {
+  SessionCredentialVaultManager,
+  type SessionCredentialVaultOptions,
+  type SessionSecretSpec
+} from "../plugins/sessionCredentialVault.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import {
   TurnAttachmentTracker,
@@ -364,6 +369,12 @@ export {
   type ToolCallBatch
 } from "./toolOutputSpill.ts"
 
+export {
+  SessionCredentialVaultManager,
+  type SessionCredentialVaultOptions,
+  type SessionSecretSpec
+}
+
 export class ChatSession {
   private endpoint: ChatEndpoint
   private readonly explicitSystemPrompt: string | undefined
@@ -532,6 +543,10 @@ export class ChatSession {
   private readonly hookRunner: HookRunner
   private readonly hooks: SessionHooksBridge
   private readonly pluginRuntime: PluginSessionRuntime
+  private readonly credentialVault: SessionCredentialVaultManager
+  private projectedPluginModTools: ReadonlyArray<WorkspaceTool> = []
+  private pluginSubsystemsReady = false
+  private pluginSubsystemsInitPromise: Promise<void> | null = null
   private sessionEpoch = 0
   private readonly epochPinnedSurfaceCache: { current?: EpochPinnedSurfaceCache | undefined } = {}
   private turn0SentSystemPrompt: string | undefined = undefined
@@ -591,7 +606,13 @@ export class ChatSession {
     tools?: ReadonlyArray<WorkspaceTool>,
     cwd: string = process.cwd(),
     transcript?: SessionTranscriptWriter,
-    sessionOptions?: ChatSessionOptions & { readonly refreshSystemPrompt?: boolean | undefined }
+    sessionOptions?: ChatSessionOptions & {
+      readonly refreshSystemPrompt?: boolean | undefined
+      readonly credentialVault?:
+        | SessionCredentialVaultManager
+        | SessionCredentialVaultOptions
+        | undefined
+    }
   ) {
     this.endpoint = endpoint
     this.cwd = cwd
@@ -808,6 +829,13 @@ export class ChatSession {
         managedMcpServerNames: [...extractManagedMcpServerNames(this.enterprisePolicy)]
       })
     }
+    this.credentialVault =
+      sessionOptions?.credentialVault instanceof SessionCredentialVaultManager
+        ? sessionOptions.credentialVault
+        : new SessionCredentialVaultManager({
+            sessionId: stores.workspaceSessionId,
+            ...sessionOptions?.credentialVault
+          })
     this.pluginRuntime = new PluginSessionRuntime({
       sessionId: stores.workspaceSessionId,
       getCwd: () => this.cwd,
@@ -818,6 +846,9 @@ export class ChatSession {
       getPermissionMode: () => this.permissionMode,
       getConfiguredRules: () => this.configuredPermissionRules,
       onPluginsChanged: (entries) => {
+        this.pluginSubsystemsReady = false
+        this.pluginSubsystemsInitPromise = null
+        this.projectedPluginModTools = []
         if (this.hookRunner) {
           this.hookRunner.setAdmittedPlugins(entries)
         }
@@ -841,6 +872,11 @@ export class ChatSession {
       loadSettingsHooks: bareIsolation.skipHooks ? false : sessionOptions?.loadSettingsHooks,
       trustWorkspaceHooks: sessionOptions?.trustWorkspaceHooks ?? this.workspaceTrusted,
       admittedPlugins: this.pluginRuntime.getAdmittedEntries(),
+      modWorker: () => this.pluginRuntime.getModWorkerSupervisor(),
+      ensureModWorkerReady: async () => {
+        await this.ensurePluginRuntimeSubsystems()
+        return this.pluginRuntime.getModWorkerSupervisor()
+      },
       fetchImpl: this.hookFetchImpl,
       lookupImpl: this.hookLookupImpl,
       agentTools: this.baseTools
@@ -1239,7 +1275,10 @@ export class ChatSession {
       evaluateToolPermission: (toolName, opts) => this.evaluateToolPermission(toolName, opts),
       createChildSession: createManagedChildSession,
       delegationHost: this.delegationHost,
-      traceSellerHost: this.traceSellerHost
+      traceSellerHost: this.traceSellerHost,
+      modWorker: () => this.pluginRuntime.getModWorkerSupervisor(),
+      ensurePluginRuntimeReady: () => this.ensurePluginRuntimeSubsystems(),
+      credentialVault: this.credentialVault
     })
     this.teamManager = teamAndSubagents.teamManager
     this.subagentTool = teamAndSubagents.subagentTool
@@ -1731,12 +1770,21 @@ export class ChatSession {
     return this.speculativeCompaction.waitForInFlight(this.workspaceSessionId)
   }
 
+  private getCombinedDynamicTools(): ReadonlyArray<WorkspaceTool> {
+    if (this.projectedPluginModTools.length === 0) return this.dynamicTools
+    if (this.dynamicTools.length === 0) return this.projectedPluginModTools
+    const existing = new Set(this.dynamicTools.map((t) => t.name))
+    const extra = this.projectedPluginModTools.filter((t) => !existing.has(t.name))
+    return extra.length > 0 ? [...this.dynamicTools, ...extra] : this.dynamicTools
+  }
+
   getTools(): ReadonlyArray<WorkspaceTool> {
     const baseWithBatch =
       this.codeModeEnabled && this.executeBatchTool ? [...this.tools, this.executeBatchTool] : this.tools
     const containerExtras = getActiveContainerExtraTools(this.containerBinding, this.containerExtraSlots)
     const withContainerExtras = containerExtras.length > 0 ? [...baseWithBatch, ...containerExtras] : baseWithBatch
-    const combined = this.dynamicTools.length === 0 ? withContainerExtras : [...withContainerExtras, ...this.dynamicTools]
+    const dynTools = this.getCombinedDynamicTools()
+    const combined = dynTools.length === 0 ? withContainerExtras : [...withContainerExtras, ...dynTools]
     return assembleToolPool(combined, this.getBlanketDeniedToolNames(combined))
   }
 
@@ -1758,7 +1806,7 @@ export class ChatSession {
       executeBatchTool: this.executeBatchTool,
       containerBinding: this.containerBinding,
       containerExtraSlots: this.containerExtraSlots,
-      dynamicTools: this.dynamicTools,
+      dynamicTools: this.getCombinedDynamicTools(),
       activeProfile: this.getActiveAgentProfile(),
       getBlanketDeniedToolNames: (tools) => this.getBlanketDeniedToolNames(tools),
       toolSurfaceMode: this.toolSurfaceMode,
@@ -1874,6 +1922,7 @@ export class ChatSession {
     this.hooks.unregisterBridge()
     this.disposeSettingsWatcher()
     this.disposeSkillHotReloadWatcher()
+    await this.credentialVault.dispose()
     await this.pluginRuntime.disposeAsync()
     await this.hookRunner.dispose()
     await this.workspaceCorpus.dispose()
@@ -1890,6 +1939,7 @@ export class ChatSession {
   getLspBridge(): SessionLspBridge { return this.lspBridge }
   disposeLsp(): void {
     this.hooks.scheduleSessionDispose()
+    void this.credentialVault.dispose()
     this.pluginRuntime.disposeSync()
     void this.hookRunner.dispose()
     this.lspBridge.dispose()
@@ -3162,6 +3212,111 @@ export class ChatSession {
   }
 
   getPluginRuntime(): PluginSessionRuntime { return this.pluginRuntime }
+  getCredentialVault(): SessionCredentialVaultManager { return this.credentialVault }
+  registerSessionSecret(
+    name: string,
+    secretValue: string,
+    policy?: { readonly allowedHosts?: ReadonlyArray<string>; readonly allowedCommands?: ReadonlyArray<string> }
+  ): string {
+    return this.credentialVault.registerSecret(name, secretValue, policy)
+  }
+  mintInputPlaceholders(text: string): string {
+    return this.credentialVault.mintInputPlaceholders(text).text
+  }
+
+  async ensurePluginRuntimeSubsystems(): Promise<void> {
+    const admittedEntries = this.pluginRuntime.getAdmittedEntries()
+    const hasProxyWork = this.credentialVault.hasPendingProxyWork()
+    if (admittedEntries.length === 0 && !hasProxyWork) {
+      return
+    }
+    if (
+      (admittedEntries.length === 0 || this.pluginSubsystemsReady) &&
+      (!hasProxyWork || this.credentialVault.getLastHopProxy() !== undefined)
+    ) {
+      return
+    }
+    if (this.pluginSubsystemsInitPromise) {
+      return this.pluginSubsystemsInitPromise
+    }
+
+    this.pluginSubsystemsInitPromise = (async () => {
+      if (admittedEntries.length > 0 && !this.pluginSubsystemsReady) {
+        const capRegistry = await this.pluginRuntime.ensureModCapabilitiesLoaded()
+        await this.pluginRuntime.ensureCliShimBroker()
+        const projected: Array<WorkspaceTool> = []
+        for (const cap of capRegistry.listCapabilities()) {
+          const toolName = `mcp__${cap.namespace}__${cap.name}`
+          projected.push({
+            name: toolName,
+            description: cap.description || `Plugin mod capability ${cap.namespace}.${cap.name}`,
+            origin: "mcp",
+            parameters: {
+              type: "object",
+              properties:
+                typeof cap.inputJsonSchema["properties"] === "object" &&
+                cap.inputJsonSchema["properties"] !== null &&
+                !Array.isArray(cap.inputJsonSchema["properties"])
+                  ? (cap.inputJsonSchema["properties"] as Record<string, unknown>)
+                  : {},
+              required: Array.isArray(cap.inputJsonSchema["required"])
+                ? (cap.inputJsonSchema["required"] as Array<string>)
+                : []
+            } as WorkspaceTool["parameters"],
+            readOnly: cap.readOnly,
+            concurrencySafe: cap.readOnly,
+            destructive: false,
+            isEnabled: () => true,
+            isConcurrencySafe: () => cap.readOnly,
+            isReadOnly: () => cap.readOnly,
+            isDestructive: () => false,
+            summarizeArgs: (raw) => raw.slice(0, 64),
+            executeRaw: (rawArgs, ctx) =>
+              capRegistry
+                .invokeCliEffect({
+                  namespace: cap.namespace,
+                  name: cap.name,
+                  rawJsonArgs: rawArgs || "{}",
+                  cwd: ctx.cwd
+                })
+                .pipe(
+                  Effect.map((val) => {
+                    const serialized =
+                      typeof val === "string" ? val : (JSON.stringify(val) ?? "null")
+                    return this.credentialVault.scrubToolOutput({
+                      ok: true,
+                      preview: `${cap.namespace}.${cap.name} ok`,
+                      content: serialized
+                    })
+                  }),
+                  Effect.catch((err) =>
+                    Effect.succeed(
+                      this.credentialVault.scrubToolOutput({
+                        ok: false,
+                        preview: `${cap.namespace}.${cap.name} error`,
+                        content: err.message
+                      })
+                    )
+                  )
+                )
+          })
+        }
+        this.projectedPluginModTools = projected
+        if (projected.length > 0) {
+          this.epochPinnedSurfaceCache.current = undefined
+        }
+        this.pluginSubsystemsReady = true
+      }
+
+      if (hasProxyWork) {
+        await this.credentialVault.ensureLastHopProxy()
+      }
+    })().finally(() => {
+      this.pluginSubsystemsInitPromise = null
+    })
+
+    return this.pluginSubsystemsInitPromise
+  }
   getAdmittedPlugins(): ReadonlyArray<ResolvedPluginSnapshot> {
     return this.pluginRuntime.getAdmittedSnapshots()
   }
@@ -3245,52 +3400,91 @@ export class ChatSession {
     ) {
       abortInFlightPsionicPrewarm(this.endpoint.baseUrl)
     }
-    const { visibleTools, dynamicToolCandidates, deferredCandidatePool, toolMap } =
-      this.resolveTurnToolSurface()
-    const wireTools = this.resolveEffectiveTurnWireTools(visibleTools)
-    const toolContext = buildWorkspaceToolContext({
-      cwd: this.cwd,
-      sessionId: this.getSessionId(),
-      agentId: this.agentId,
-      endpoint: this.endpoint,
-      modelLabel: this.getActiveModelLabel(),
-      mode: this.mode,
-      signal: options.signal,
-      homeDir: this.homeDir,
-      getAdditionalDirs: () => this.additionalDirs,
-      maxOutputBytes: this.maxOutputBytes,
-      getWatchdog: () => this.getOrCreateShellOutputWatchdog(),
-      fileStateCache: this.fileStateCache,
-      scrubEnv: this.scrubEnvEnabled,
-      envAllowlist: this.envAllowlist,
-      untrustedWorkspace: !this.workspaceTrusted,
-      forceSandboxEnabled:
-        this.agentRole === "verify" || this.agentRole === "plan",
-      taskRuntime: this.taskRuntime,
-      onBashCwdChange: (nextCwd, previousCwd) => {
-        this.sessionBashCwd = nextCwd
-        this.hooks.scheduleCwdChanged(previousCwd, nextCwd, "bash")
-      }
-    })
-
-    this.activeTurnApprovalHandler = options.onApprovalRequest
-    return Stream.provideContext(
-      runMultiStepTurn(this.createTurnLoopHost(), {
-        userPrompt,
-        baseWireTools: wireTools,
-        dynamicToolCandidates,
-        deferredCandidatePool,
-        toolMap,
-        toolContext,
-        options
-      }),
-      this.engineContext
-    ).pipe(
-      Stream.ensuring(
-        Effect.sync(() => {
-          this.activeTurnApprovalHandler = undefined
-        })
+    const buildReadyTurnStream = (): Stream.Stream<ChatTurnEvent, ChatProviderError> => {
+      const effectiveUserPrompt = this.credentialVault.hasActiveSecrets()
+        ? this.credentialVault.mintInputPlaceholders(userPrompt).text
+        : userPrompt
+      const { visibleTools, dynamicToolCandidates, deferredCandidatePool, toolMap } =
+        this.resolveTurnToolSurface()
+      const wireTools = this.resolveEffectiveTurnWireTools(visibleTools)
+      const baseToolContext = buildWorkspaceToolContext({
+        cwd: this.cwd,
+        sessionId: this.getSessionId(),
+        agentId: this.agentId,
+        endpoint: this.endpoint,
+        modelLabel: this.getActiveModelLabel(),
+        mode: this.mode,
+        signal: options.signal,
+        homeDir: this.homeDir,
+        getAdditionalDirs: () => this.additionalDirs,
+        maxOutputBytes: this.maxOutputBytes,
+        getWatchdog: () => this.getOrCreateShellOutputWatchdog(),
+        fileStateCache: this.fileStateCache,
+        scrubEnv: this.scrubEnvEnabled,
+        envAllowlist: this.envAllowlist,
+        untrustedWorkspace: !this.workspaceTrusted,
+        forceSandboxEnabled:
+          this.agentRole === "verify" || this.agentRole === "plan",
+        taskRuntime: this.taskRuntime,
+        onBashCwdChange: (nextCwd, previousCwd) => {
+          this.sessionBashCwd = nextCwd
+          this.hooks.scheduleCwdChanged(previousCwd, nextCwd, "bash")
+        }
+      })
+      const cliBroker = this.pluginRuntime.getCliShimBroker()
+      const enrichedSandbox = this.credentialVault.enrichSandboxOptions(
+        cliBroker
+          ? {
+              ...baseToolContext.sandbox,
+              pluginShimDir: cliBroker.shimDir,
+              pluginShimUnixSocket: cliBroker.boundUnixSocketPath
+            }
+          : baseToolContext.sandbox
       )
+      const toolContext =
+        enrichedSandbox !== baseToolContext.sandbox
+          ? { ...baseToolContext, sandbox: enrichedSandbox }
+          : baseToolContext
+
+      this.activeTurnApprovalHandler = options.onApprovalRequest
+      return Stream.provideContext(
+        runMultiStepTurn(this.createTurnLoopHost(), {
+          userPrompt: effectiveUserPrompt,
+          baseWireTools: wireTools,
+          dynamicToolCandidates,
+          deferredCandidatePool,
+          toolMap,
+          toolContext,
+          options
+        }),
+        this.engineContext
+      ).pipe(
+        Stream.ensuring(
+          Effect.sync(() => {
+            this.activeTurnApprovalHandler = undefined
+          })
+        )
+      )
+    }
+
+    const needsAsyncRuntimeInit =
+      (this.pluginRuntime.getAdmittedEntries().length > 0 && !this.pluginSubsystemsReady) ||
+      (this.credentialVault.hasPendingProxyWork() &&
+        this.credentialVault.getLastHopProxy() === undefined)
+
+    if (!needsAsyncRuntimeInit) {
+      return buildReadyTurnStream()
+    }
+
+    return Stream.unwrap(
+      Effect.tryPromise({
+        try: () => this.ensurePluginRuntimeSubsystems(),
+        catch: (err) =>
+          new ChatProviderError({
+            message: err instanceof Error ? err.message : String(err),
+            provider: this.endpoint.provider
+          })
+      }).pipe(Effect.map(() => buildReadyTurnStream()))
     )
   }
 }

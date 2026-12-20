@@ -96,6 +96,8 @@ export const McpAppFrameModel = Schema.Struct({
   terminatedReason: Schema.NullOr(Schema.String),
   pendingToolCall: Schema.NullOr(PendingMcpAppToolCall),
   loadedHtml: Schema.NullOr(Schema.String),
+  registeredOopUrl: Schema.optional(Schema.NullOr(Schema.String)),
+  desktopOopPending: Schema.optional(Schema.Boolean),
   loadState: Schema.Literals(["idle", "loading", "loaded", "failed"]),
   lastNotice: Schema.NullOr(Schema.String),
   shareTainted: Schema.Boolean,
@@ -129,6 +131,10 @@ export const McpAppFrameMessage = UiSchema.TaggedEnum({
   SettledFetchAppHtml: {
     ok: Schema.Boolean,
     html: Schema.NullOr(Schema.String)
+  },
+  SettledDesktopOopRegistration: {
+    ok: Schema.Boolean,
+    url: Schema.NullOr(Schema.String)
   }
 })
 export type McpAppFrameMessage = typeof McpAppFrameMessage.Type
@@ -361,6 +367,25 @@ const preSanitizeGuestSrcdocHtml = (rawHtml: string): string => {
   return cur.replace(/</g, "&lt;")
 }
 
+export interface DesktopInlineMcpAppRegisterParams {
+  readonly namespace?: string | undefined
+  readonly panelId?: string | undefined
+  readonly title?: string | undefined
+  readonly html?: string | undefined
+  readonly htmlBody?: string | undefined
+  readonly resourceUri?: string | undefined
+  readonly surfaces?: ReadonlyArray<McpAppDisplayMode> | undefined
+  readonly defaultDisplayMode?: McpAppDisplayMode | undefined
+}
+
+export interface DesktopInlineMcpAppRegisterResult {
+  readonly ok: boolean
+  readonly url?: string | undefined
+  readonly frameUrl?: string | undefined
+  readonly error?: string | undefined
+  readonly reason?: string | undefined
+}
+
 export interface DesktopMcpBridgeGlobal {
   readonly initMcpAppBridge?: (params: {
     readonly requestId: string | number
@@ -371,6 +396,9 @@ export interface DesktopMcpBridgeGlobal {
     readonly serialized?: string | undefined
     readonly reason?: string | undefined
   }>
+  readonly registerInlineMcpAppHtml?: (
+    params: DesktopInlineMcpAppRegisterParams
+  ) => Promise<DesktopInlineMcpAppRegisterResult>
   readonly onMcpAppTerminated?: (
     listener: (record: {
       readonly appId?: string | undefined
@@ -394,6 +422,117 @@ export interface HostMcpAppWindowEnvLike {
 
 const getDefaultHostWindowEnv = (): HostMcpAppWindowEnvLike | null =>
   typeof window === "undefined" ? null : (window as unknown as HostMcpAppWindowEnvLike)
+
+const getDesktopInlineRegistrar = ():
+  | NonNullable<DesktopMcpBridgeGlobal["registerInlineMcpAppHtml"]>
+  | null => {
+  const fromGlobal = (globalThis as { readonly OpenAgentsDesktop?: DesktopMcpBridgeGlobal })
+    .OpenAgentsDesktop
+  if (typeof fromGlobal?.registerInlineMcpAppHtml === "function") {
+    return fromGlobal.registerInlineMcpAppHtml.bind(fromGlobal)
+  }
+  const winBridge = getDefaultHostWindowEnv()?.OpenAgentsDesktop
+  if (typeof winBridge?.registerInlineMcpAppHtml === "function") {
+    return winBridge.registerInlineMcpAppHtml.bind(winBridge)
+  }
+  return null
+}
+
+const sanitizeMcpSlug = (raw: string | undefined, fallback: string): string => {
+  if (!raw) return fallback
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64)
+  return cleaned.length > 0 ? cleaned : fallback
+}
+
+const deriveInlineOopIdentity = (props: {
+  readonly serverName?: string | undefined
+  readonly resourceUri?: string | undefined
+}): { readonly namespace: string; readonly panelId?: string | undefined } => {
+  const uri = props.resourceUri?.trim() ?? ""
+  if (uri.toLowerCase().startsWith("ui://")) {
+    const rest = uri.slice(5)
+    const parts = rest
+      .split("/")
+      .map((p) => p.trim())
+      .filter((p) => p.length > 0 && p !== "." && p !== "..")
+    if (parts.length >= 2) {
+      return {
+        namespace: sanitizeMcpSlug(parts[0], "inline"),
+        panelId: sanitizeMcpSlug(parts.slice(1).join("-"), "panel")
+      }
+    }
+    if (parts.length === 1) {
+      return { namespace: sanitizeMcpSlug(parts[0], "inline") }
+    }
+  }
+  return {
+    namespace: sanitizeMcpSlug(props.serverName, "inline")
+  }
+}
+
+const prepareInlineHtmlForHost = (
+  rawHtml: string,
+  props: McpAppFrameProps,
+  isBuiltInHtml: boolean
+): string => {
+  const enforceZeroNetwork = shouldEnforceZeroNetworkMcpApp(
+    {
+      resourceUri: props.resourceUri,
+      csp: props.csp,
+      zeroNetwork: props.zeroNetwork
+    },
+    { allowTrustedBuiltInNetwork: isBuiltInHtml }
+  )
+  return prepareSandboxedMcpAppHtml(preSanitizeGuestSrcdocHtml(rawHtml), props.csp, {
+    zeroNetwork: enforceZeroNetwork
+  })
+}
+
+const RegisterDesktopInlineMcpAppCommand = Command.make(
+  "openagents/RegisterDesktopInlineMcpApp",
+  {
+    args: {
+      namespace: Schema.String,
+      panelId: Schema.optional(Schema.String),
+      title: Schema.String,
+      html: Schema.String,
+      resourceUri: Schema.optional(Schema.String),
+      surfaces: Schema.optional(Schema.Array(McpAppDisplayModeSchema)),
+      defaultDisplayMode: McpAppDisplayModeSchema
+    },
+    mode: "switch"
+  },
+  (args) =>
+    Effect.tryPromise({
+      try: async () => {
+        const registrar = getDesktopInlineRegistrar()
+        if (!registrar) {
+          return McpAppFrameMessage.SettledDesktopOopRegistration({ ok: false, url: null })
+        }
+        const res = await registrar({
+          namespace: args.namespace,
+          ...(args.panelId !== undefined ? { panelId: args.panelId } : {}),
+          title: args.title,
+          html: args.html,
+          htmlBody: args.html,
+          ...(args.resourceUri !== undefined ? { resourceUri: args.resourceUri } : {}),
+          ...(args.surfaces !== undefined ? { surfaces: args.surfaces } : {}),
+          defaultDisplayMode: args.defaultDisplayMode
+        })
+        const validUrl = res.ok ? resolveOaMcpAppProtocolSrc(res.url ?? res.frameUrl) : null
+        return McpAppFrameMessage.SettledDesktopOopRegistration({
+          ok: validUrl !== null,
+          url: validUrl
+        })
+      },
+      catch: () => McpAppFrameMessage.SettledDesktopOopRegistration({ ok: false, url: null })
+    }).pipe(Effect.catch((fallback) => Effect.succeed(fallback)))
+)
 
 const matchesTerminatedTarget = (
   resourceUri: string | undefined,
@@ -617,6 +756,10 @@ export const McpAppFrame = Html.component({
 }).make({
   init: ($) => {
     const immediateHtml = resolveInitialHtml($.props)
+    const isBuiltInImmediate =
+      ($.props.html === undefined || $.props.html.trim().length === 0) && immediateHtml !== null
+    const shouldRegisterDesktopOop =
+      immediateHtml !== null && getDesktopInlineRegistrar() !== null
     const protocolSrc =
       immediateHtml === null ? resolveOaMcpAppProtocolSrc($.props.resourceUri) : null
     const shouldFetch =
@@ -634,8 +777,11 @@ export const McpAppFrame = Html.component({
       terminatedReason: $.props.terminatedReason ?? null,
       pendingToolCall: null,
       loadedHtml: null,
-      loadState:
-        immediateHtml !== null || protocolSrc !== null
+      registeredOopUrl: null,
+      desktopOopPending: shouldRegisterDesktopOop,
+      loadState: shouldRegisterDesktopOop
+        ? "loading"
+        : immediateHtml !== null || protocolSrc !== null
           ? "loaded"
           : shouldFetch
             ? "loading"
@@ -645,6 +791,21 @@ export const McpAppFrame = Html.component({
         $.props.shareTainted === true ||
         (immediateHtml !== null && detectCredentialInputHtml(immediateHtml)),
       sharedCount: 0
+    }
+    if (shouldRegisterDesktopOop && immediateHtml !== null) {
+      const id = deriveInlineOopIdentity($.props)
+      const preparedHtml = prepareInlineHtmlForHost(immediateHtml, $.props, isBuiltInImmediate)
+      return $.set(baseModel).run(
+        RegisterDesktopInlineMcpAppCommand.make({
+          namespace: id.namespace,
+          ...(id.panelId !== undefined ? { panelId: id.panelId } : {}),
+          title: $.props.title,
+          html: preparedHtml,
+          ...($.props.resourceUri !== undefined ? { resourceUri: $.props.resourceUri } : {}),
+          ...($.props.surfaces !== undefined ? { surfaces: [...$.props.surfaces] } : {}),
+          defaultDisplayMode: initialMode
+        })
+      )
     }
     if (shouldFetch && $.props.fetchUrl) {
       return $.set(baseModel).run(FetchMcpAppResourceCommand.make({ fetchUrl: $.props.fetchUrl }))
@@ -791,15 +952,48 @@ export const McpAppFrame = Html.component({
         ? $.model
         : $.emit(McpAppFrameEvents.SentAppMessage({ text })),
 
-    SettledFetchAppHtml: ($, { ok, html }) =>
-      $.evolve({
+    SettledFetchAppHtml: ($, { ok, html }) => {
+      const nextShareTainted =
+        $.model.shareTainted ||
+        $.props.shareTainted === true ||
+        (html !== null && detectCredentialInputHtml(html))
+      if (ok && html !== null && getDesktopInlineRegistrar() !== null) {
+        const id = deriveInlineOopIdentity($.props)
+        const preparedHtml = prepareInlineHtmlForHost(html, $.props, false)
+        return $.evolve({
+          loadedHtml: html,
+          registeredOopUrl: null,
+          desktopOopPending: true,
+          loadState: "loading",
+          shareTainted: nextShareTainted
+        }).run(
+          RegisterDesktopInlineMcpAppCommand.make({
+            namespace: id.namespace,
+            ...(id.panelId !== undefined ? { panelId: id.panelId } : {}),
+            title: $.props.title,
+            html: preparedHtml,
+            ...($.props.resourceUri !== undefined ? { resourceUri: $.props.resourceUri } : {}),
+            ...($.props.surfaces !== undefined ? { surfaces: [...$.props.surfaces] } : {}),
+            defaultDisplayMode: $.model.displayMode
+          })
+        )
+      }
+      return $.evolve({
         loadedHtml: html,
+        desktopOopPending: false,
         loadState: ok && html !== null ? "loaded" : "failed",
-        shareTainted:
-          $.model.shareTainted ||
-          $.props.shareTainted === true ||
-          (html !== null && detectCredentialInputHtml(html))
+        shareTainted: nextShareTainted
       })
+    },
+
+    SettledDesktopOopRegistration: ($, { ok, url }) => {
+      const hasFallbackHtml = resolveInitialHtml($.props) !== null || $.model.loadedHtml !== null
+      return $.evolve({
+        registeredOopUrl: ok && url !== null ? url : null,
+        desktopOopPending: false,
+        loadState: (ok && url !== null) || hasFallbackHtml ? "loaded" : "failed"
+      })
+    }
   },
 
   view: (h, model) => {
@@ -870,14 +1064,17 @@ export const McpAppFrame = Html.component({
       model.shareTainted ||
       props.shareTainted === true ||
       (resolvedHtml !== null && detectCredentialInputHtml(resolvedHtml))
+    const registeredOopSrc = model.registeredOopUrl ?? null
+    const pendingDesktopOop = model.desktopOopPending === true && registeredOopSrc === null
     const srcdoc =
-      resolvedHtml !== null
+      !pendingDesktopOop && registeredOopSrc === null && resolvedHtml !== null
         ? prepareSandboxedMcpAppHtml(preSanitizeGuestSrcdocHtml(resolvedHtml), props.csp, {
             zeroNetwork: enforceZeroNetwork
           })
         : null
     const protocolSrc =
-      srcdoc === null ? resolveOaMcpAppProtocolSrc(props.resourceUri) : null
+      registeredOopSrc ?? (srcdoc === null && !pendingDesktopOop ? resolveOaMcpAppProtocolSrc(props.resourceUri) : null)
+    const effectiveBridgeResourceUri = registeredOopSrc ?? props.resourceUri
 
     const fullscreen = model.displayMode === "fullscreen"
     const sidebar = model.displayMode === "sidebar"
@@ -1088,12 +1285,14 @@ export const McpAppFrame = Html.component({
                 title: props.title,
                 sandbox: MCP_APP_SANDBOX_ATTR,
                 referrerpolicy: MCP_APP_REFERRER_POLICY,
-                ...(srcdoc !== null ? { srcdoc } : { src: protocolSrc! })
+                ...(protocolSrc !== null ? { src: protocolSrc } : { srcdoc: srcdoc! })
               })
               .style(frameHeightStyle)
               .onMount(
                 HostMcpAppBridge({
-                  ...(props.resourceUri !== undefined ? { resourceUri: props.resourceUri } : {}),
+                  ...(effectiveBridgeResourceUri !== undefined
+                    ? { resourceUri: effectiveBridgeResourceUri }
+                    : {}),
                   displayMode: model.displayMode,
                   ...(props.surfaces !== undefined ? { surfaces: [...props.surfaces] } : {}),
                   ...(props.toolResultJson !== undefined

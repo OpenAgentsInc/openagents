@@ -1,23 +1,17 @@
-// Firm reason: 6 (Electron main-process workspace file tree, quick-open search, and safe file reader).
-import type { Dirent } from "node:fs"
+// Firm reason: 6 (Electron main-process workspace file tree, worker-thread quick-open search, and safe file reader).
 import fsPromises from "node:fs/promises"
 import path from "node:path"
+import {
+  DEFAULT_FILES_SEARCH_IGNORED_DIRS,
+  disposeFilesSearchWorker,
+  getFilesSearchWorkerStats,
+  searchWorkspaceFilesOffMainThread,
+  type FilesSearchWorkerStats
+} from "./filesSearchWorker.ts"
 
-const IGNORED_DIRS = new Set([
-  ".git",
-  "node_modules",
-  "dist",
-  "build",
-  "out",
-  "target",
-  ".next",
-  ".turbo",
-  ".cache",
-  ".svelte-kit",
-  ".parcel-cache",
-  "coverage",
-  "__pycache__"
-])
+export { disposeFilesSearchWorker, getFilesSearchWorkerStats, type FilesSearchWorkerStats }
+
+const IGNORED_DIRS = new Set(DEFAULT_FILES_SEARCH_IGNORED_DIRS)
 
 const MAX_DIR_ENTRIES = 400
 const MAX_READ_BYTES = 256 * 1024
@@ -114,41 +108,25 @@ export async function listWorkspaceDirectory(
 export async function searchWorkspaceFiles(
   rootDir: string,
   query: string,
-  limit = 60
+  limit = 60,
+  options?: {
+    readonly fuzzy?: boolean | undefined
+    readonly useWorker?: boolean | undefined
+    readonly maxVisited?: number | undefined
+    readonly maxDepth?: number | undefined
+  }
 ): Promise<ReadonlyArray<string>> {
   const target = await resolveContainedPath(rootDir, "")
   if (!target) return []
-
-  const needle = query.trim().toLowerCase()
-  const results: Array<string> = []
-  let visited = 0
-  const maxVisited = 2_000
-  const maxDepth = 6
-
-  const walk = async (dir: string, relPrefix: string, depth: number): Promise<void> => {
-    if (depth > maxDepth || visited >= maxVisited || results.length >= limit) return
-    let dirents: Array<Dirent>
-    try {
-      dirents = await fsPromises.readdir(dir, { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const entry of dirents) {
-      if (visited >= maxVisited || results.length >= limit) break
-      visited += 1
-      if (entry.name === ".DS_Store") continue
-      const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name
-      if (entry.isDirectory()) {
-        if (IGNORED_DIRS.has(entry.name)) continue
-        await walk(path.join(dir, entry.name), rel, depth + 1)
-      } else if (!needle || rel.toLowerCase().includes(needle)) {
-        results.push(rel)
-      }
-    }
-  }
-
-  await walk(target.abs, "", 0)
-  return results
+  return searchWorkspaceFilesOffMainThread({
+    rootAbsPath: target.abs,
+    query,
+    limit,
+    fuzzy: options?.fuzzy,
+    useWorker: options?.useWorker,
+    maxVisited: options?.maxVisited,
+    maxDepth: options?.maxDepth
+  })
 }
 
 export async function readWorkspaceFile(

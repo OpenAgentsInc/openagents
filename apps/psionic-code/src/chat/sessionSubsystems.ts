@@ -4,8 +4,10 @@
  * context breakdown, transcript search/fork formatting, and team/subagent tool wiring.
  */
 import path from "node:path"
+import type { ModWorkerSupervisor } from "@openagentsinc/agent/plugin/modWorker.ts"
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
+import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
 import { cloudCapabilities } from "#capabilities/cloud"
 import { delegatesCapabilities } from "#capabilities/delegates"
@@ -65,9 +67,13 @@ import {
 import type { TurnBriefingResult } from "../systemone/turnBriefing.ts"
 import {
   EXECUTE_BATCH_TOOL_NAME,
+  createBatchSessionStore,
   createExecuteBatchWorkspaceTool,
+  type CreateExecuteBatchToolOptions,
+  type ExecuteBatchInnerToolInvoker,
   type ExecuteBatchWorkspaceTool
 } from "../tools/executeBatchTool.ts"
+import type { SessionCredentialVaultManager } from "../plugins/sessionCredentialVault.ts"
 import type { TodoStore } from "../tools/extraTools.ts"
 import {
   TEAM_CREATE_TOOL_NAME,
@@ -1308,6 +1314,9 @@ export function createSessionTeamAndSubagentSubsystems(deps: {
   ) => import("./subagent.ts").SubagentSessionLike
   readonly delegationHost?: SessionDelegationHost | undefined
   readonly traceSellerHost?: SessionTraceSellerHost | undefined
+  readonly modWorker?: (() => ModWorkerSupervisor | undefined) | ModWorkerSupervisor | undefined
+  readonly ensurePluginRuntimeReady?: (() => Promise<void>) | undefined
+  readonly credentialVault?: SessionCredentialVaultManager | undefined
 }): {
   readonly teamManager: ImplicitTeamManager | undefined
   readonly subagentTool: SubagentWorkspaceTool | undefined
@@ -1513,23 +1522,109 @@ export function createSessionTeamAndSubagentSubsystems(deps: {
 
   const executeBatchTool =
     depth === 0 && !resolvedTools.some((t) => t.name === EXECUTE_BATCH_TOOL_NAME)
-      ? createExecuteBatchWorkspaceTool({
-          isEnabled: deps.isCodeModeEnabled,
-          getAvailableTools: deps.getTools,
-          maxToolCalls: sessionOptions?.codeModeMaxToolCalls,
-          defaultInvokeInnerTool: ({ tool, rawArgs, context }) =>
-            invokeAuditedInnerToolDirect(tool, rawArgs, context, {
-              coordinatorMode: deps.coordinatorMode,
-              containerBinding: deps.getContainerBinding(),
-              permissionMode: deps.getPermissionMode(),
-              cwd: deps.getCwd(),
-              worktreeRoot: deps.getWorktreeRoot(),
-              lastDecisionEndpoint: deps.getLastDecisionEndpoint(),
-              decisionSettings: deps.getDecisionSettings(),
-              decisionStore: deps.decisionStore,
-              evaluateToolPermission: deps.evaluateToolPermission
+      ? (() => {
+          const sharedSessionStore = createBatchSessionStore()
+          const resolveModWorker = (): ModWorkerSupervisor | undefined =>
+            typeof deps.modWorker === "function" ? deps.modWorker() : deps.modWorker
+          const wrapInnerInvoker = (
+            invoker: ExecuteBatchInnerToolInvoker
+          ): ExecuteBatchInnerToolInvoker => {
+            if (!deps.credentialVault) return invoker
+            const vaultMgr = deps.credentialVault
+            return ({ tool, rawArgs, context }) =>
+              Effect.gen(function* () {
+                if (vaultMgr.hasPendingProxyWork()) {
+                  yield* Effect.promise(() => vaultMgr.ensureLastHopProxy())
+                }
+                const prepared = vaultMgr.prepareOutboundToolArgs(tool.name, rawArgs)
+                if (!prepared.ok) {
+                  return {
+                    ok: false,
+                    preview: "secret boundary denied",
+                    content: prepared.error
+                  }
+                }
+                const enrichedContext =
+                  vaultMgr.hasActiveSecrets() || vaultMgr.getLastHopProxy() !== undefined
+                    ? {
+                        ...context,
+                        sandbox: vaultMgr.enrichSandboxOptions(context.sandbox)
+                      }
+                    : context
+                const rawOut = yield* invoker({
+                  tool,
+                  rawArgs: prepared.rawArgs,
+                  context: enrichedContext
+                })
+                return vaultMgr.scrubToolOutput(rawOut)
+              })
+          }
+          const sharedBatchOptions: CreateExecuteBatchToolOptions = {
+            isEnabled: deps.isCodeModeEnabled,
+            getAvailableTools: deps.getTools,
+            maxToolCalls: sessionOptions?.codeModeMaxToolCalls,
+            sessionStore: sharedSessionStore,
+            defaultInvokeInnerTool: wrapInnerInvoker(({ tool, rawArgs, context }) =>
+              invokeAuditedInnerToolDirect(tool, rawArgs, context, {
+                coordinatorMode: deps.coordinatorMode,
+                containerBinding: deps.getContainerBinding(),
+                permissionMode: deps.getPermissionMode(),
+                cwd: deps.getCwd(),
+                worktreeRoot: deps.getWorktreeRoot(),
+                lastDecisionEndpoint: deps.getLastDecisionEndpoint(),
+                decisionSettings: deps.getDecisionSettings(),
+                decisionStore: deps.decisionStore,
+                evaluateToolPermission: deps.evaluateToolPermission
+              })
+            )
+          }
+          const fallbackBatchTool = createExecuteBatchWorkspaceTool(sharedBatchOptions)
+          let cachedSupervisor: ModWorkerSupervisor | undefined
+          let cachedWorkerBatchTool: ExecuteBatchWorkspaceTool | undefined
+          const resolveActiveBatchTool = (): ExecuteBatchWorkspaceTool => {
+            const sup = resolveModWorker()
+            if (!sup) return fallbackBatchTool
+            if (sup !== cachedSupervisor || !cachedWorkerBatchTool) {
+              cachedSupervisor = sup
+              cachedWorkerBatchTool = createExecuteBatchWorkspaceTool({
+                ...sharedBatchOptions,
+                modWorker: sup
+              })
+            }
+            return cachedWorkerBatchTool
+          }
+          const wrapped = Object.defineProperties(
+            {},
+            Object.getOwnPropertyDescriptors(fallbackBatchTool)
+          ) as ExecuteBatchWorkspaceTool
+          const executeWithGate: ExecuteBatchWorkspaceTool["executeWithGate"] = (
+            rawArgs,
+            context,
+            invokeInnerTool
+          ) =>
+            Effect.gen(function* () {
+              if (deps.ensurePluginRuntimeReady) {
+                yield* Effect.promise(() => deps.ensurePluginRuntimeReady!())
+              }
+              const target = resolveActiveBatchTool()
+              const rawOut = yield* target.executeWithGate(
+                rawArgs,
+                context,
+                wrapInnerInvoker(invokeInnerTool)
+              )
+              return deps.credentialVault ? deps.credentialVault.scrubToolOutput(rawOut) : rawOut
             })
-        })
+          const executeRaw: ExecuteBatchWorkspaceTool["executeRaw"] = (rawArgs, context) =>
+            Effect.gen(function* () {
+              if (deps.ensurePluginRuntimeReady) {
+                yield* Effect.promise(() => deps.ensurePluginRuntimeReady!())
+              }
+              const target = resolveActiveBatchTool()
+              const rawOut = yield* target.executeRaw(rawArgs, context)
+              return deps.credentialVault ? deps.credentialVault.scrubToolOutput(rawOut) : rawOut
+            })
+          return Object.assign(wrapped, { executeWithGate, executeRaw })
+        })()
       : undefined
 
   return { teamManager, subagentTool, executeBatchTool }

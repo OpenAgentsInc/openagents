@@ -146,10 +146,36 @@ export const OA_IPC = {
   MCP_APP_BRIDGE_INIT: "oa:desktop:mcp-app-bridge-init",
   MCP_APP_TERMINATED: "oa:desktop:mcp-app-terminated",
   MCP_APP_GRANT_SUBFRAME_GESTURE: "oa:desktop:mcp-app-grant-subframe-gesture",
-  REGISTER_INLINE_MCP_APP_HTML: "oa:desktop:register-inline-mcp-app-html"
+  REGISTER_INLINE_MCP_APP_HTML: "oa:desktop:register-inline-mcp-app-html",
+  STREAM_PORT: "oa:desktop:stream-port"
 } as const
 
+export const DEFAULT_STREAM_COALESCE_MS = 16 as const
+export const DEFAULT_STREAM_HIGH_WATER_MARK = 64 as const
+export const DEFAULT_STREAM_LOW_WATER_MARK = 32 as const
+
 export type DesktopGitExtendedIdeMethod = DesktopGitIdeMethod | "ideGitDiffAll"
+export type DesktopFilesExtendedIdeMethod =
+  | DesktopFilesIdeMethod
+  | "ideLspHover"
+  | "ideLspDefinition"
+
+export interface DesktopStreamPortHandshake {
+  readonly streamId: string
+  readonly highWaterMark: number
+}
+
+export interface DesktopStreamFrame {
+  readonly type: "stream_frame"
+  readonly seq: number
+  readonly kind: "event" | "ide_event"
+  readonly payload: Record<string, unknown>
+  readonly coalescedCount?: number | undefined
+}
+
+export type DesktopStreamControlMessage =
+  | { readonly type: "ready" }
+  | { readonly type: "ack"; readonly seq: number }
 
 export interface DesktopInitialState {
   readonly os: DesktopOsName
@@ -1069,15 +1095,83 @@ export const validateGrantMcpSubframeGestureRequest = (
 }
 
 export const IdeGitDiffAllParamsSchema = Schema.Struct({
+  cwd: Schema.optional(Schema.String),
   mode: Schema.optional(Schema.Literals(["working", "staged"]))
 })
 
 export const validateIdeGitDiffAllParams = (
   raw: unknown
-): { readonly mode: "working" | "staged" } => {
+): { readonly mode: "working" | "staged"; readonly cwd?: string | undefined } => {
   const decoded = Schema.decodeUnknownOption(IdeGitDiffAllParamsSchema)(raw ?? {})
   if (decoded._tag === "None") return { mode: "working" }
-  return { mode: decoded.value.mode ?? "working" }
+  const cleanCwd = decoded.value.cwd?.trim()
+  return {
+    mode: decoded.value.mode ?? "working",
+    ...(cleanCwd ? { cwd: cleanCwd } : {})
+  }
+}
+
+export const DesktopStreamControlMessageSchema = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("ready") }),
+  Schema.Struct({
+    type: Schema.Literal("ack"),
+    seq: Schema.Finite
+  })
+])
+
+export const validateDesktopStreamControlMessage = (
+  raw: unknown
+): DesktopStreamControlMessage | null => {
+  const decoded = Schema.decodeUnknownOption(DesktopStreamControlMessageSchema)(raw)
+  if (decoded._tag === "None") return null
+  if (decoded.value.type === "ready") return { type: "ready" }
+  const seq = Math.trunc(decoded.value.seq)
+  return seq >= 0 ? { type: "ack", seq } : null
+}
+
+export const IdeLspQueryParamsSchema = Schema.Struct({
+  relPath: Schema.optional(Schema.String),
+  filePath: Schema.optional(Schema.String),
+  line: Schema.Finite,
+  character: Schema.optional(Schema.Finite),
+  column: Schema.optional(Schema.Finite),
+  symbol: Schema.optional(Schema.String)
+})
+
+export interface ValidatedIdeLspQueryParams {
+  readonly relPath: string
+  readonly line: number
+  readonly character?: number | undefined
+  readonly symbol?: string | undefined
+}
+
+export const validateIdeLspQueryParams = (
+  raw: unknown
+):
+  | { readonly ok: true; readonly value: ValidatedIdeLspQueryParams }
+  | { readonly ok: false; readonly error: string } => {
+  const decoded = Schema.decodeUnknownOption(IdeLspQueryParamsSchema)(raw)
+  if (decoded._tag === "None") {
+    return { ok: false, error: "Invalid LSP query parameters." }
+  }
+  const relPath = (decoded.value.relPath ?? decoded.value.filePath ?? "").trim()
+  if (!relPath || relPath.length > 1024 || /[\r\n\0]/.test(relPath)) {
+    return { ok: false, error: "Valid workspace relative file path is required." }
+  }
+  const line = Math.max(1, Math.trunc(decoded.value.line))
+  const rawChar = decoded.value.character ?? decoded.value.column
+  const character =
+    rawChar !== undefined && Number.isFinite(rawChar) ? Math.max(1, Math.trunc(rawChar)) : undefined
+  const symbol = decoded.value.symbol?.trim() || undefined
+  return {
+    ok: true,
+    value: {
+      relPath,
+      line,
+      ...(character !== undefined ? { character } : {}),
+      ...(symbol ? { symbol } : {})
+    }
+  }
 }
 
 export const validateMcpAppBridgeInitRequest = (

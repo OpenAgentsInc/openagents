@@ -105,6 +105,7 @@ import {
   createUnconnectedSlashController,
   type ClientServerBridgeLike
 } from "./clientSession.ts"
+import { PluginTuiSlotRegistry } from "./pluginSlots.ts"
 import { createUiEffectRunner, type UiEffectRunner } from "./uiEffectRunner.ts"
 
 export {
@@ -141,6 +142,7 @@ export {
   type PlannedStaticTurnSegment, type ReconstructedHistoryTurn, type StaticTurnPreToolStep, type StaticTurnSnapshot
 } from "./transcriptController.ts"
 export { createUiEffectRunner, type UiEffectErrorRecord, type UiEffectRunner, type UiEffectRunnerOptions } from "./uiEffectRunner.ts"
+export { MAX_TUI_SLOT_NODES, MAX_TUI_SLOT_SERIALIZED_BYTES, PluginTuiSlotRegistry } from "./pluginSlots.ts"
 
 export interface ChatTuiRuntimeHandle {
   readonly finishAndExit: () => Promise<void>
@@ -159,6 +161,7 @@ export interface ChatTuiRuntimeHandle {
   readonly modalCoordinator: ReturnType<typeof createChatAppModalCoordinator>
   readonly wave3Modals: Wave3ModalDispatcher
   readonly todoOverlay: TodoOverlayController
+  readonly pluginSlots: PluginTuiSlotRegistry
 }
 
 export interface LaunchChatTuiOptions {
@@ -199,6 +202,7 @@ export interface LaunchChatTuiOptions {
   readonly resolveServerBridge?: (() => Promise<ClientServerBridgeLike>) | undefined
   readonly bootLocalPsionicModel?: TuiSessionController["bootLocalPsionicModel"] | undefined
   readonly ensureLocalPsionicPort?: TuiSessionController["ensureLocalPsionicPort"] | undefined
+  readonly pluginSlots?: PluginTuiSlotRegistry | undefined
 }
 
 interface ChatSessionWave2BSeam {
@@ -507,6 +511,41 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     statusLineBox, agentPanelBox, autocompleteBox, queueBarBox, approvalPanelBox, todoStripBox
   } = createTuiShellLayout(renderer, theme, activeMode, DEFAULT_COMPOSER_PLACEHOLDER)
   const viewportSlot = new RenderSlot<Renderable, BoxRenderable>(viewportBox, { destroyOnEvict: false })
+  const pluginSlotBox = new BoxRenderable(renderer, {
+    id: "psionic-plugin-slots",
+    width: "100%",
+    visible: false,
+    flexDirection: "column",
+    paddingLeft: 2,
+    paddingRight: 2
+  })
+  const dockHost = (inputBox.parent as BoxRenderable | null | undefined) ?? shell
+  if (typeof dockHost.insertBefore === "function") {
+    dockHost.insertBefore(pluginSlotBox, inputBox)
+  } else {
+    dockHost.add(pluginSlotBox)
+  }
+  const pluginSlots = options.pluginSlots ?? new PluginTuiSlotRegistry()
+  pluginSlots.setModWorker(() => {
+    const runtimeSession = session as
+      | {
+          readonly getPluginRuntime?: () => {
+            readonly getModWorkerSupervisor?: () =>
+              | import("@openagentsinc/agent/plugin/modWorker.ts").ModWorkerSupervisor
+              | undefined
+          }
+        }
+      | undefined
+    return runtimeSession?.getPluginRuntime?.()?.getModWorkerSupervisor?.()
+  })
+  const syncPluginSlotBox = (): void => {
+    if (closing) return
+    const count = pluginSlots.renderAllSlots(renderer, pluginSlotBox, theme)
+    pluginSlotBox.visible = count > 0
+    renderer.requestRender()
+  }
+  const unsubscribePluginSlots = pluginSlots.subscribe(syncPluginSlotBox)
+  syncPluginSlotBox()
 
   let tbenchAutocompleteTasks: ReadonlyArray<ComposerTBenchTaskOption> = []
   let tbenchAutocompleteHydrated = false
@@ -607,6 +646,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       composer?.syncComposerVisualState()
       transcript.onThemeChanged()
       todoOverlay?.sync()
+      syncPluginSlotBox()
       if (modalCoordinator.isOpen()) modalCoordinator.renderTop(renderer, modalOverlayBox, theme)
       refreshPromptQueueBar()
       refreshApprovalPanel()
@@ -1452,6 +1492,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     renderer.keyInput.off("paste", onModalRendererPaste)
     unsubscribeWalletRuntime?.()
     unsubscribeWalletRuntime = undefined
+    unsubscribePluginSlots()
+    pluginSlots.clear()
     if (typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__) {
       walletCapabilities.detachDaemonClient()
     }
@@ -2312,6 +2354,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       chrome.startSpinner("Running Psionic Gym in isolated scratch…", false)
       try {
         const outcome = await session.runPluginStudioWorkflow(action.rawInput)
+        if (outcome.actionCardTuiNode !== undefined) {
+          try {
+            pluginSlots.mountSlot("plugin-studio", "action-card", outcome.actionCardTuiNode)
+          } catch {
+            // Ignore malformed studio card AST
+          }
+        } else if (outcome.kind === "confirmed") {
+          pluginSlots.unmountSlot("plugin-studio", "action-card")
+        }
         transcript.appendNotice(
           outcome.text,
           outcome.kind === "error" ? theme.feedback.error : theme.feedback.info
@@ -3232,7 +3283,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     uiEffectRunner,
     modalCoordinator,
     wave3Modals,
-    todoOverlay
+    todoOverlay,
+    pluginSlots
   })
 
   try {

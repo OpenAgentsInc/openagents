@@ -82,32 +82,71 @@ export const fetchIdeWorkspaceFile = async (path: string): Promise<WorkspaceFile
   }
 }
 
-/** The uncommitted changes of the thread's folder: the status, then one patch per file. */
+interface DirectDiffAllBridge {
+  readonly ideGitDiffAll?: ((params: { readonly cwd: string }) => Promise<unknown>) | undefined
+}
+
+const fetchAllWorkspaceDiffsBatched = async (cwd: string): Promise<IdeResult | null> => {
+  try {
+    const bridge = getAppIdeBridge() as (ReturnType<typeof getAppIdeBridge> & DirectDiffAllBridge) | null
+    const globalDesktop = (globalThis as { readonly OpenAgentsDesktop?: DirectDiffAllBridge })
+      .OpenAgentsDesktop
+    const directFn =
+      typeof bridge?.ideGitDiffAll === "function"
+        ? bridge.ideGitDiffAll.bind(bridge)
+        : typeof globalDesktop?.ideGitDiffAll === "function"
+          ? globalDesktop.ideGitDiffAll.bind(globalDesktop)
+          : null
+    const raw = directFn
+      ? record(await directFn({ cwd }))
+      : await invokeIdeWorkspace("ideGitDiffAll", { cwd })
+    if (!raw || raw["ok"] === false) return null
+    return record(raw["diffs"]) ?? record(raw["patches"])
+  } catch {
+    return null
+  }
+}
+
+/** The uncommitted changes of the thread's folder: the status, then batched patches (falling back per file). */
 export const fetchIdeWorkspaceDiff = async (): Promise<WorkspaceDiffResponse> => {
   const status = await invokeIdeWorkspace("ideGitStatus")
   const git = record(status["git"]) ?? {}
+  const cwd = text(git["cwd"])
   const changed = records(git["files"]).filter((file) => {
     const p = text(file["path"]).trim()
     return p.length > 0 && !p.endsWith("/") && file["isDirectory"] !== true
   })
-  const files = await Promise.all(
-    changed.map(async (file): Promise<WorkspaceDiffFile> => {
-      const path = text(file["path"])
-      const patch = await invokeIdeWorkspace("ideGitDiff", { path }).then(
-        (diff) => text(diff["patch"]),
-        () => ""
-      )
-      return {
-        path,
-        status: diffStatus(file["status"]),
-        additions: count(file["additions"]),
-        deletions: count(file["deletions"]),
-        patch
-      }
-    })
-  )
+  const batchedDiffs = changed.length > 0 ? await fetchAllWorkspaceDiffsBatched(cwd) : {}
+  const files =
+    batchedDiffs !== null
+      ? changed.map((file): WorkspaceDiffFile => {
+          const path = text(file["path"])
+          return {
+            path,
+            status: diffStatus(file["status"]),
+            additions: count(file["additions"]),
+            deletions: count(file["deletions"]),
+            patch: text(batchedDiffs[path])
+          }
+        })
+      : await Promise.all(
+          changed.map(async (file): Promise<WorkspaceDiffFile> => {
+            const path = text(file["path"])
+            const patch = await invokeIdeWorkspace("ideGitDiff", { path }).then(
+              (diff) => text(diff["patch"]),
+              () => ""
+            )
+            return {
+              path,
+              status: diffStatus(file["status"]),
+              additions: count(file["additions"]),
+              deletions: count(file["deletions"]),
+              patch
+            }
+          })
+        )
   return {
-    cwd: text(git["cwd"]),
+    cwd,
     isGitRepo: git["isGitRepo"] === true,
     branch: text(git["branch"]),
     clean: files.length === 0,
@@ -120,8 +159,24 @@ export const fetchIdeWorkspaceDiff = async (): Promise<WorkspaceDiffResponse> =>
 export const writeIdeWorkspaceFile = (path: string, content: string): Promise<IdeResult> =>
   invokeIdeWorkspace("ideWriteFile", { relPath: path, content })
 
-export const openIdeWorkspaceFile = (path: string): Promise<IdeResult> =>
-  invokeIdeWorkspace("ideOpenInApp", { relPath: path })
+export interface OpenIdeWorkspaceFileOptions {
+  readonly line?: number | undefined
+  readonly column?: number | undefined
+}
+
+export const openIdeWorkspaceFile = (
+  path: string,
+  options?: OpenIdeWorkspaceFileOptions
+): Promise<IdeResult> =>
+  invokeIdeWorkspace("ideOpenInApp", {
+    relPath: path,
+    ...(typeof options?.line === "number" && Number.isFinite(options.line)
+      ? { line: options.line }
+      : {}),
+    ...(typeof options?.column === "number" && Number.isFinite(options.column)
+      ? { column: options.column }
+      : {})
+  })
 
 /** The thread-view queries, answered by the IDE bridge. For the app shell. */
 export const IdeWorkspaceQueries = Layer.mergeAll(

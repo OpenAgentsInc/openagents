@@ -101,6 +101,10 @@ import {
 } from "./transcript.ts"
 import type { PendingPreEditSnapshot, TurnSnapshotStore } from "./turnSnapshots.ts"
 import type { GoalStore } from "./goalMode.ts"
+import {
+  resolveSessionCredentialVaultManager,
+  type SessionCredentialVaultManager
+} from "../plugins/sessionCredentialVault.ts"
 import { checkWorktreeToolConfinement } from "./worktreeIsolation.ts"
 
 export const REPEATED_TOOL_BLOCK_THRESHOLD = 2
@@ -292,6 +296,7 @@ export interface ExecuteSingleToolCallDeps {
     readonly toolCwd: string
   }) => void
   readonly recordToolCallResultMeta: (toolCallId: string, meta: RichToolCallResultMetadata) => void
+  readonly credentialVault?: SessionCredentialVaultManager | undefined
 }
 
 function makeFailureOutcome(input: {
@@ -348,10 +353,18 @@ export function executeSingleToolCall(
   const summary = metadata.summary ?? (tool ? tool.summarizeArgs(call.arguments) : "")
   const dedupeKey = `${call.name}:${canonicalizeToolArgs(call.name, call.arguments)}`
   const grepMeta = call.name === "grep" ? parseGrepMeta(call.arguments) : undefined
+  const activeVaultMgr =
+    deps.credentialVault ??
+    resolveSessionCredentialVaultManager(
+      deps.toolContext.sandbox?.secretVault ?? deps.toolContext.sandbox?.lastHopProxy?.vault
+    )
   const callToolContext: ToolExecutionContext & WorkspaceToolContext = {
     ...deps.toolContext,
     cwd: deps.getCwd(),
-    signal: toolSignal
+    signal: toolSignal,
+    ...(activeVaultMgr
+      ? { sandbox: activeVaultMgr.enrichSandboxOptions(deps.toolContext.sandbox) }
+      : {})
   }
 
   // Synchronous intra-turn dedupe check BEFORE yielding to Effect fibers so two
@@ -656,8 +669,38 @@ export function executeSingleToolCall(
       })
     }
 
-    const executedEffectiveRawArgs = authResult.effectiveRawArgs
-    const executedEffectiveInput = authResult.parsedInput
+    let executedEffectiveRawArgs = authResult.effectiveRawArgs
+    let executedEffectiveInput = authResult.parsedInput
+    if (activeVaultMgr && activeVaultMgr.hasActiveSecrets()) {
+      if (activeVaultMgr.hasPendingProxyWork()) {
+        yield* Effect.promise(() => activeVaultMgr.ensureLastHopProxy())
+      }
+      const preparedOutbound = activeVaultMgr.prepareOutboundToolArgs(
+        permTarget.effectiveName,
+        executedEffectiveRawArgs
+      )
+      if (!preparedOutbound.ok) {
+        const scrubbedErr = activeVaultMgr.scrubTextForLlm(preparedOutbound.error)
+        return makeFailureOutcome({
+          call,
+          callId,
+          turnId: deps.turnId,
+          summary,
+          preview: "secret boundary denied",
+          effectiveName: permTarget.effectiveName,
+          effectiveRawArgs: executedEffectiveRawArgs,
+          content: scrubbedErr,
+          started
+        })
+      }
+      if (preparedOutbound.rawArgs !== executedEffectiveRawArgs) {
+        executedEffectiveRawArgs = preparedOutbound.rawArgs
+        const reparsed = parseJsonArgsStrict(executedEffectiveRawArgs)
+        if (reparsed.ok) {
+          executedEffectiveInput = reparsed.value
+        }
+      }
+    }
     const executedSummary =
       permTarget.effectiveTool === resolvedTool ? authResult.effectiveSummary : summary
     const executedCallArgs =
@@ -826,7 +869,12 @@ export function executeSingleToolCall(
       }
     }
 
-    let executionToolContext: ToolExecutionContext = callToolContext
+    let executionToolContext: ToolExecutionContext = activeVaultMgr
+      ? {
+          ...callToolContext,
+          sandbox: activeVaultMgr.enrichSandboxOptions(callToolContext.sandbox)
+        }
+      : callToolContext
     if (permTarget.effectiveName === "bash") {
       bashHeartbeatTimer = setInterval(() => {
         flushBashOutputTail()
@@ -1109,6 +1157,10 @@ export function executeSingleToolCall(
         bashTailTimer = undefined
       }
       flushBashOutputTail()
+    }
+
+    if (activeVaultMgr && activeVaultMgr.hasActiveSecrets()) {
+      output = activeVaultMgr.scrubToolOutput(output)
     }
 
     if (permTarget.effectiveName === "bash" && bashProgressChunksEmitted === 0) {
@@ -1464,6 +1516,14 @@ export function executeSingleToolCall(
               : {})
           })
         : undefined
+    if (activeVaultMgr && activeVaultMgr.hasActiveSecrets()) {
+      content = activeVaultMgr.scrubTextForLlm(content)
+      effectivePreview = activeVaultMgr.scrubTextForLlm(effectivePreview)
+      if (effectiveRawOutput !== undefined) {
+        effectiveRawOutput = activeVaultMgr.scrubTextForLlm(effectiveRawOutput)
+      }
+    }
+
     const richMeta: RichToolCallResultMetadata =
       permTarget.effectiveName === "bash"
         ? {

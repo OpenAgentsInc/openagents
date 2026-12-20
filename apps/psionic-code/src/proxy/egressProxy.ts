@@ -18,7 +18,23 @@ import fs from "node:fs"
 import http from "node:http"
 import https from "node:https"
 import net from "node:net"
-import { scrubSubprocessEnv } from "../runtime/secretScrub.ts"
+import {
+  LastHopCredentialProxy,
+  startLastHopCredentialProxy,
+  type LastHopCredentialProxyHandle,
+  type LastHopCredentialProxyOptions
+} from "@openagentsinc/agent/sandbox/lastHopCredentialProxy.ts"
+import { SessionCredentialVaultManager } from "../plugins/sessionCredentialVault.ts"
+import { scrubSubprocessEnv, SessionNonceSecretVault } from "../runtime/secretScrub.ts"
+
+export {
+  LastHopCredentialProxy,
+  SessionCredentialVaultManager,
+  SessionNonceSecretVault,
+  startLastHopCredentialProxy,
+  type LastHopCredentialProxyHandle,
+  type LastHopCredentialProxyOptions
+}
 
 export const PROXY_PLACEHOLDER_PREFIX = "oa_proxy_placeholder_" as const
 
@@ -41,7 +57,7 @@ export interface EgressCredentialRule {
   readonly value: string
   /** Optional non-secret placeholder token exposed to child processes; auto-generated if omitted. */
   readonly placeholderToken?: string | undefined
-  /** Optional env var name set to the placeholder token in `buildChildProxyEnv()` (e.g. `"OPENAI_API_KEY"`). */
+  /** Optional env var name set to the placeholder token in `buildChildProxyEnv()` (e.g. `"UPSTREAM_API_KEY"`). */
   readonly envVarName?: string | undefined
   /**
    * When `true`, only injects the real credential if the request presented the matching
@@ -55,7 +71,8 @@ export interface ResolvedEgressCredentialRule {
   readonly hostPattern: string
   readonly headerName: string
   readonly headerNameLower: string
-  readonly value: string
+  readonly vaultKey: string
+  readonly vaultPlaceholder: string
   readonly placeholderToken: string
   readonly envVarName?: string | undefined
   readonly requirePlaceholder: boolean
@@ -74,8 +91,8 @@ export interface EgressProxyAuditEntry {
 
 export interface ZeroSecretEgressProxyOptions {
   /**
-   * Map from host pattern (`"api.openai.com"`, `"*.anthropic.com"`, `"127.0.0.1:8093"`, `"localhost"`)
-   * to upstream credential rule. Credentials stay strictly in parent memory.
+   * Map from host pattern (`"api.provider.example"`, `"*.provider.example"`, `"127.0.0.1:8093"`, `"localhost"`)
+   * to upstream credential rule. Credentials stay strictly in `SessionNonceSecretVault` RAM.
    */
   readonly credentials?:
     | ReadonlyMap<string, EgressCredentialRule>
@@ -203,8 +220,8 @@ function parseHostPortPattern(rawPattern: string): {
 
 /**
  * Match a `(targetHost, targetPort)` pair against an allowlist or credential host pattern.
- * Supports exact host (`"api.openai.com"`), host + port (`"127.0.0.1:8093"`),
- * and wildcard subdomain (`"*.openai.com"`, which matches `sub.openai.com` but NOT `evil-openai.com`).
+ * Supports exact host (`"api.provider.example"`), host + port (`"127.0.0.1:8093"`),
+ * and wildcard subdomain (`"*.provider.example"`, which matches `sub.provider.example` but NOT `evil-provider.example`).
  */
 export function matchesEgressHostPattern(
   targetHost: string,
@@ -284,7 +301,14 @@ function headerContainsPlaceholder(
   return headerValue.includes(placeholder)
 }
 
+/**
+ * @deprecated Use `SessionCredentialVaultManager` (`../plugins/sessionCredentialVault.ts`) or
+ * `startLastHopCredentialProxy` + `SessionNonceSecretVault` (`@openagentsinc/agent/sandbox/lastHopCredentialProxy.ts`)
+ * for live session credential forwarding (`#14948`). Retained as a thin `SessionNonceSecretVault`-backed
+ * compatibility wrapper for legacy callers.
+ */
 export class ZeroSecretEgressProxy {
+  private readonly vault = new SessionNonceSecretVault()
   private readonly credentials: Array<ResolvedEgressCredentialRule> = []
   private readonly allowedHosts: Array<string> = []
   private readonly configuredPort: number
@@ -314,13 +338,27 @@ export class ZeroSecretEgressProxy {
       }
     }
 
+    let idx = 0
     for (const [hostPattern, rule] of entries) {
       const placeholderToken = rule.placeholderToken?.trim() || generateProxyPlaceholderToken()
+      const parsedHost = parseHostPortPattern(hostPattern)
+      const vaultKey = `egress_rule_${idx}`
+      idx += 1
+      const vaultPlaceholder = this.vault.register(vaultKey, rule.value, {
+        ...(parsedHost ? { allowedHosts: [parsedHost.host] } : {})
+      })
+      const strippedBearer = rule.value.replace(/^Bearer\s+/i, "").trim()
+      if (strippedBearer.length >= 4 && strippedBearer !== rule.value) {
+        this.vault.register(`${vaultKey}_raw`, strippedBearer, {
+          ...(parsedHost ? { allowedHosts: [parsedHost.host] } : {})
+        })
+      }
       this.credentials.push({
         hostPattern,
         headerName: rule.headerName,
         headerNameLower: rule.headerName.toLowerCase(),
-        value: rule.value,
+        vaultKey,
+        vaultPlaceholder,
         placeholderToken,
         ...(rule.envVarName ? { envVarName: rule.envVarName } : {}),
         requirePlaceholder: rule.requirePlaceholder === true
@@ -358,6 +396,10 @@ export class ZeroSecretEgressProxy {
 
   isRunning(): boolean {
     return this.server !== undefined && this.boundPort !== undefined
+  }
+
+  getSecretVault(): SessionNonceSecretVault {
+    return this.vault
   }
 
   getPrimaryPlaceholderToken(): string | undefined {
@@ -417,16 +459,12 @@ export class ZeroSecretEgressProxy {
       ...(options.envAllowlist ? { envAllowlist: options.envAllowlist } : {})
     })
 
-    const secretValues = this.credentials
-      .map((rule) => rule.value)
-      .filter((v) => v.length > 0)
-    const strippedSecretValues = secretValues.map((v) =>
-      v.replace(/^Bearer\s+/i, "").trim()
+    const allSecretNeedles = new Set<string>(
+      this.vault
+        .getScrubEntries()
+        .map((entry) => entry.secretValue)
+        .filter((v) => v.length > 0)
     )
-    const allSecretNeedles = new Set<string>([
-      ...secretValues,
-      ...strippedSecretValues.filter((v) => v.length >= 4)
-    ])
 
     const containsAnySecret = (candidate: string): boolean => {
       for (const secret of allSecretNeedles) {
@@ -528,6 +566,9 @@ export class ZeroSecretEgressProxy {
     const server = this.server
     this.server = undefined
     this.boundPort = undefined
+    if (!this.vault.isDisposed()) {
+      this.vault.dispose()
+    }
     if (!server) return
 
     for (const socket of this.activeSockets) {
@@ -628,7 +669,11 @@ export class ZeroSecretEgressProxy {
           continue
         }
       }
-      forwardHeaders[rule.headerNameLower] = rule.value
+      const resolvedHeaderValue = this.vault.substituteForApprovedHost(
+        rule.vaultPlaceholder,
+        targetHost
+      )
+      forwardHeaders[rule.headerNameLower] = resolvedHeaderValue
       injectedHeaders.push(rule.headerName)
     }
 

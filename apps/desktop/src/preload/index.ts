@@ -20,7 +20,9 @@ import {
   type DesktopMcpAppTerminatedEvent,
   type DesktopRegisterInlineMcpAppHtmlParams,
   type DesktopRegisterInlineMcpAppHtmlResult,
-  type DesktopRpcPayload
+  type DesktopRpcPayload,
+  type DesktopStreamFrame,
+  type ValidatedIdeLspQueryParams
 } from "../shared/ipc.ts"
 import { GENERATED_DARKLIT_TOKENS } from "../shared/generatedDarklitTokens.ts"
 
@@ -121,6 +123,107 @@ export function createDesktopMcpAppPreloadSurface(ipc: {
   }
 }
 
+export interface PreloadTransferablePortLike {
+  onmessage?: ((ev: { readonly data: unknown }) => void) | null | undefined
+  readonly on?: ((event: "message", listener: (arg: unknown) => void) => unknown) | undefined
+  readonly postMessage: (message: unknown) => void
+  readonly start?: (() => void) | undefined
+  readonly close?: (() => void) | undefined
+}
+
+export function attachPreloadStreamPort(
+  ipc: {
+    readonly on: (
+      channel: string,
+      listener: (ev: { readonly ports?: ReadonlyArray<PreloadTransferablePortLike> }, meta: unknown) => void
+    ) => unknown
+    readonly removeListener: (
+      channel: string,
+      listener: (ev: { readonly ports?: ReadonlyArray<PreloadTransferablePortLike> }, meta: unknown) => void
+    ) => unknown
+  },
+  handlers: {
+    readonly onEvent: (payload: Record<string, unknown>) => void
+    readonly onIdeEvent: (payload: Record<string, unknown>) => void
+  }
+): () => void {
+  let activePort: PreloadTransferablePortLike | null = null
+
+  const handleIncomingRaw = (port: PreloadTransferablePortLike, raw: unknown): void => {
+    const data =
+      raw && typeof raw === "object" && "data" in raw && !("type" in raw)
+        ? (raw as { readonly data: unknown }).data
+        : raw
+    if (!data || typeof data !== "object") return
+    const frame = data as Partial<DesktopStreamFrame>
+    if (frame.type !== "stream_frame" || typeof frame.seq !== "number") return
+    if (frame.payload && typeof frame.payload === "object" && !Array.isArray(frame.payload)) {
+      if (frame.kind === "event") {
+        handlers.onEvent(frame.payload)
+      } else if (frame.kind === "ide_event") {
+        handlers.onIdeEvent(frame.payload)
+      }
+    }
+    try {
+      port.postMessage({ type: "ack", seq: frame.seq })
+    } catch {
+      // Ignore closed port ack
+    }
+  }
+
+  const onPortTransfer = (
+    ev: { readonly ports?: ReadonlyArray<PreloadTransferablePortLike> }
+  ): void => {
+    const port = ev.ports?.[0]
+    if (!port) return
+    if (activePort && activePort !== port) {
+      try {
+        activePort.close?.()
+      } catch {
+        // Ignore
+      }
+    }
+    activePort = port
+    if ("onmessage" in port || typeof port.on !== "function") {
+      port.onmessage = (msgEv) => {
+        handleIncomingRaw(port, msgEv.data)
+      }
+    } else {
+      port.on("message", (raw) => {
+        handleIncomingRaw(port, raw)
+      })
+    }
+    port.start?.()
+    port.postMessage({ type: "ready" })
+  }
+
+  ipc.on(OA_IPC.STREAM_PORT, onPortTransfer)
+  return () => {
+    ipc.removeListener(OA_IPC.STREAM_PORT, onPortTransfer)
+    if (activePort) {
+      try {
+        activePort.close?.()
+      } catch {
+        // Ignore
+      }
+      activePort = null
+    }
+  }
+}
+
+export interface DesktopExtendedPreloadSurface extends DesktopMcpAppPreloadSurface {
+  readonly ideGitDiffAll: (params?: {
+    readonly cwd?: string | undefined
+    readonly mode?: "working" | "staged" | undefined
+  }) => Promise<Record<string, unknown>>
+  readonly ideLspHover: (
+    params: ValidatedIdeLspQueryParams
+  ) => Promise<Record<string, unknown>>
+  readonly ideLspDefinition: (
+    params: ValidatedIdeLspQueryParams
+  ) => Promise<Record<string, unknown>>
+}
+
 const trustedBootstrap = resolveTrustedBootstrapState()
 
 if (trustedBootstrap) {
@@ -140,8 +243,22 @@ if (trustedBootstrap) {
   }
 
   const mcpAppSurface = createDesktopMcpAppPreloadSurface(ipcRenderer)
+  const agentEventListeners = new Set<(data: unknown) => void>()
+  const ideEventListeners = new Set<(data: unknown) => void>()
 
-  const openAgentsDesktop: OpenAgentsDesktopBridge & DesktopMcpAppPreloadSurface = {
+  attachPreloadStreamPort(
+    ipcRenderer as unknown as Parameters<typeof attachPreloadStreamPort>[0],
+    {
+      onEvent: (payload) => {
+        for (const fn of [...agentEventListeners]) fn(payload)
+      },
+      onIdeEvent: (payload) => {
+        for (const fn of [...ideEventListeners]) fn(payload)
+      }
+    }
+  )
+
+  const openAgentsDesktop: OpenAgentsDesktopBridge & DesktopExtendedPreloadSurface = {
     bridgeVersion: DESKTOP_BRIDGE_VERSION,
     initialState: trustedBootstrap,
     capabilities: {
@@ -206,7 +323,14 @@ if (trustedBootstrap) {
       postMessage: (payload: unknown) => {
         ipcRenderer.send(OA_IPC.MESSAGE, payload)
       },
-      onEvent: (listener) => subscribe<unknown>(OA_IPC.EVENT, listener),
+      onEvent: (listener) => {
+        agentEventListeners.add(listener)
+        const unsubIpc = subscribe<unknown>(OA_IPC.EVENT, listener)
+        return () => {
+          agentEventListeners.delete(listener)
+          unsubIpc()
+        }
+      },
       onAck: (listener) => subscribe<DesktopAckPayload>(OA_IPC.ACK, listener),
       onRpc: (listener) => subscribe<DesktopRpcPayload>(OA_IPC.RPC, listener)
     },
@@ -215,8 +339,33 @@ if (trustedBootstrap) {
         method: string,
         params?: Record<string, unknown>
       ): Promise<T> => ipcRenderer.invoke(OA_IPC.IDE_INVOKE, { method, params }) as Promise<T>,
-      onEvent: (listener) => subscribe<unknown>(OA_IPC.IDE_EVENT, listener)
+      onEvent: (listener) => {
+        ideEventListeners.add(listener)
+        const unsubIpc = subscribe<unknown>(OA_IPC.IDE_EVENT, listener)
+        return () => {
+          ideEventListeners.delete(listener)
+          unsubIpc()
+        }
+      }
     },
+    ideGitDiffAll: (params?: {
+      readonly cwd?: string | undefined
+      readonly mode?: "working" | "staged" | undefined
+    }) =>
+      ipcRenderer.invoke(OA_IPC.IDE_INVOKE, {
+        method: "ideGitDiffAll",
+        params
+      }) as Promise<Record<string, unknown>>,
+    ideLspHover: (params: ValidatedIdeLspQueryParams) =>
+      ipcRenderer.invoke(OA_IPC.IDE_INVOKE, {
+        method: "ideLspHover",
+        params
+      }) as Promise<Record<string, unknown>>,
+    ideLspDefinition: (params: ValidatedIdeLspQueryParams) =>
+      ipcRenderer.invoke(OA_IPC.IDE_INVOKE, {
+        method: "ideLspDefinition",
+        params
+      }) as Promise<Record<string, unknown>>,
     initMcpAppBridge: mcpAppSurface.initMcpAppBridge,
     registerInlineMcpAppHtml: mcpAppSurface.registerInlineMcpAppHtml,
     grantMcpSubframeGesture: mcpAppSurface.grantMcpSubframeGesture,

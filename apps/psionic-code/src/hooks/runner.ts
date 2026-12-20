@@ -5,6 +5,8 @@
  */
 import { spawn } from "node:child_process"
 import fs from "node:fs"
+import type { ModWorkerSupervisor } from "@openagentsinc/agent/plugin/modWorker.ts"
+import { normalizePluginCapabilities } from "@openagentsinc/shared/plugin-vnext.ts"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
@@ -998,6 +1000,12 @@ export interface HookRunnerOptions {
   readonly agentExecutor?: AgentHookExecutor | undefined
   readonly agentTools?: ReadonlyArray<WorkspaceTool> | undefined
   readonly asyncRegistry?: AsyncHookRegistry | undefined
+  readonly modWorker?:
+    | ModWorkerSupervisor
+    | (() => ModWorkerSupervisor | undefined)
+    | undefined
+  readonly ensureModWorkerReady?: (() => Promise<ModWorkerSupervisor | undefined>) | undefined
+  readonly postApprovalImmutableModHooks?: boolean | undefined
 }
 
 export interface HookReloadResult {
@@ -1069,6 +1077,12 @@ export class HookRunner {
   private readonly defaultEnv: Readonly<Record<string, string | undefined>> | undefined
   private readonly defaultAgentExecutor: AgentHookExecutor | undefined
   private defaultAgentTools: ReadonlyArray<WorkspaceTool> | undefined
+  private modWorkerSource:
+    | ModWorkerSupervisor
+    | (() => ModWorkerSupervisor | undefined)
+    | undefined
+  private ensureModWorkerReady: (() => Promise<ModWorkerSupervisor | undefined>) | undefined
+  private readonly postApprovalImmutableModHooks: boolean
   private readonly asyncRegistry: AsyncHookRegistry
   private readonly ownsAsyncRegistry: boolean
 
@@ -1099,6 +1113,9 @@ export class HookRunner {
     this.defaultEnv = options.env
     this.defaultAgentExecutor = options.agentExecutor
     this.defaultAgentTools = options.agentTools
+    this.modWorkerSource = options.modWorker
+    this.ensureModWorkerReady = options.ensureModWorkerReady
+    this.postApprovalImmutableModHooks = options.postApprovalImmutableModHooks !== false
     if (options.asyncRegistry) {
       this.asyncRegistry = options.asyncRegistry
       this.ownsAsyncRegistry = false
@@ -1156,6 +1173,42 @@ export class HookRunner {
     this.admittedPlugins = plugins
     return this.captureSnapshot()
   }
+  setModWorker(
+    modWorker: ModWorkerSupervisor | (() => ModWorkerSupervisor | undefined) | undefined,
+    ensureReady?: (() => Promise<ModWorkerSupervisor | undefined>) | undefined
+  ): void {
+    this.modWorkerSource = modWorker
+    if (ensureReady !== undefined) {
+      this.ensureModWorkerReady = ensureReady
+    }
+  }
+
+  getModWorker(): ModWorkerSupervisor | undefined {
+    return typeof this.modWorkerSource === "function"
+      ? this.modWorkerSource()
+      : this.modWorkerSource
+  }
+
+  private hasAdmittedPluginMods(): boolean {
+    if (!this.admittedPlugins || this.admittedPlugins.length === 0) return false
+    for (const item of this.admittedPlugins) {
+      if ("effectiveSnapshot" in item && item.blobDir !== null) {
+        if (normalizePluginCapabilities(item.effectiveSnapshot.capabilities).mods.length > 0) {
+          return true
+        }
+      }
+    }
+    return false
+  }
+
+  private isModHookEligibleEvent(event: HookEventPayload["event"]): boolean {
+    return (
+      event === "PreToolUse" ||
+      event === "PostToolUse" ||
+      event === "PostToolUseFailure"
+    )
+  }
+
   getHookOnlyCopies(): HookOnlyCopies | undefined { return this.externalHookCopies ?? this.ownedHookCopies }
   getQuarantinedHooks(): ReadonlyArray<QuarantinedHookRejection> { return this.quarantinedHooks }
   setAgentTools(tools: ReadonlyArray<WorkspaceTool>): void { this.defaultAgentTools = Object.freeze([...tools]) }
@@ -1166,7 +1219,14 @@ export class HookRunner {
   getCapturedAt(): string { return this.capturedAt }
   getLoadedFiles(): ReadonlyArray<string> { return this.loadedFiles }
   getRecentReceipts(): ReadonlyArray<HookExecutionResult> { return [...this.recentReceipts] }
-  hasHooksForEvent(event: HookEventPayload["event"]): boolean { return this.allSnapshot.some((h) => h.event === event) }
+  hasHooksForEvent(event: HookEventPayload["event"]): boolean {
+    if (this.allSnapshot.some((h) => h.event === event)) return true
+    if (this.isModHookEligibleEvent(event)) {
+      if (this.getModWorker() !== undefined) return true
+      if (this.ensureModWorkerReady !== undefined && this.hasAdmittedPluginMods()) return true
+    }
+    return false
+  }
   getAsyncRegistry(): AsyncHookRegistry { return this.asyncRegistry }
   drainAsyncHookResults(): ReadonlyArray<AsyncHookCompletion> { return this.asyncRegistry.drainCompleted() }
   drainAsyncHookAttachment(): string | undefined { return formatAsyncHookSystemReminder(this.asyncRegistry.drainCompleted()) }
@@ -1199,6 +1259,7 @@ export class HookRunner {
       readonly signal?: AbortSignal | undefined
       readonly agentExecutor?: AgentHookExecutor | undefined
       readonly agentTools?: ReadonlyArray<WorkspaceTool> | undefined
+      readonly postApprovalImmutable?: boolean | undefined
     } = {}
   ): Effect.Effect<HookDispatchResult> {
     const currentSnapshot = this.allSnapshot
@@ -1212,8 +1273,14 @@ export class HookRunner {
       }
     }
 
-    const totalMatched = syncMatched.length + asyncMatched.length
-    if (totalMatched === 0) return Effect.succeed({ matchedCount: 0, results: [], composed: EMPTY_COMPOSED_DECISION })
+    const shouldInvokeModWorker =
+      this.isModHookEligibleEvent(payload.event) &&
+      (this.getModWorker() !== undefined ||
+        (this.ensureModWorkerReady !== undefined && this.hasAdmittedPluginMods()))
+    const totalDeclarativeMatched = syncMatched.length + asyncMatched.length
+    if (totalDeclarativeMatched === 0 && !shouldInvokeModWorker) {
+      return Effect.succeed({ matchedCount: 0, results: [], composed: EMPTY_COMPOSED_DECISION })
+    }
 
     const runtimeContext: HookRuntimeContext = {
       cwd: this.cwd,
@@ -1246,15 +1313,101 @@ export class HookRunner {
         asyncHandles.push(handle)
       }
 
-      if (syncMatched.length === 0) {
-        return { matchedCount: totalMatched, results: [], composed: EMPTY_COMPOSED_DECISION, ...(asyncHandles.length > 0 ? { asyncHandles } : {}) }
+      const modResults: Array<HookExecutionResult> = []
+      if (shouldInvokeModWorker) {
+        let supervisor = self.getModWorker()
+        if (!supervisor && self.ensureModWorkerReady && self.hasAdmittedPluginMods()) {
+          supervisor = yield* Effect.promise(() => self.ensureModWorkerReady!())
+        }
+        if (
+          supervisor &&
+          (payload.event === "PreToolUse" ||
+            payload.event === "PostToolUse" ||
+            payload.event === "PostToolUseFailure")
+        ) {
+          const stage: "execute.before" | "execute.after" =
+            payload.event === "PreToolUse" ? "execute.before" : "execute.after"
+          const parsedRawInput = (() => {
+            if (payload.toolInput !== undefined) return payload.toolInput
+            try {
+              const parsed: unknown = JSON.parse(payload.rawArgs || "{}")
+              return typeof parsed === "object" && parsed !== null ? parsed : {}
+            } catch {
+              return {}
+            }
+          })()
+          const modStart = Date.now()
+          const modOutcome = yield* Effect.result(
+            supervisor.invokeModHooksEffect({
+              stage,
+              postApprovalImmutable:
+                stage === "execute.before" &&
+                (overrides.postApprovalImmutable ?? self.postApprovalImmutableModHooks),
+              event: {
+                tool: payload.toolName,
+                sessionID: payload.sessionId,
+                callID: payload.toolCallId ?? "call_0",
+                input: parsedRawInput,
+                ...(payload.event === "PostToolUse"
+                  ? { status: "completed" as const, result: payload.output }
+                  : payload.event === "PostToolUseFailure"
+                    ? { status: "error" as const, error: payload.error }
+                    : {})
+              }
+            })
+          )
+          const durationMs = Date.now() - modStart
+          if (modOutcome._tag === "Success") {
+            modResults.push({
+              hookName: `modWorker:${stage}`,
+              event: payload.event,
+              backend: "command",
+              source: "plugin",
+              subjectToolName: payload.toolName,
+              ok: true,
+              durationMs
+            })
+          } else {
+            const err = modOutcome.failure
+            const pluginId =
+              "pluginId" in err && typeof err.pluginId === "string" ? err.pluginId : undefined
+            const isSecurityViolation =
+              err._tag === "PostApprovalMutationError" ||
+              err._tag === "VmHardeningViolationError"
+            const reason = `[modWorker] ${err._tag}: ${err.message}`
+            modResults.push({
+              hookName: `modWorker:${stage}`,
+              event: payload.event,
+              backend: "command",
+              source: "plugin",
+              ...(pluginId !== undefined ? { pluginId } : {}),
+              subjectToolName: payload.toolName,
+              ok: false,
+              durationMs,
+              ...(isSecurityViolation ? { protectedWriteBlocked: true } : {}),
+              ...(stage === "execute.before"
+                ? { decision: "deny" as const, reason, continue: false }
+                : {}),
+              error: reason
+            })
+          }
+        }
       }
 
-      const results = yield* Effect.forEach(
-        syncMatched,
-        ({ hook, index }) => executeHookDefinition(hook, payload, runtimeContext, index),
-        { concurrency: 8 }
-      )
+      const syncResults =
+        syncMatched.length > 0
+          ? yield* Effect.forEach(
+              syncMatched,
+              ({ hook, index }) => executeHookDefinition(hook, payload, runtimeContext, index),
+              { concurrency: 8 }
+            )
+          : []
+
+      const results = [...modResults, ...syncResults]
+      const totalMatched = totalDeclarativeMatched + modResults.length
+      if (results.length === 0) {
+        return { matchedCount: totalMatched, results: [], composed: EMPTY_COMPOSED_DECISION, ...(asyncHandles.length > 0 ? { asyncHandles } : {}) }
+      }
       self.recordReceipts(results)
       return { matchedCount: totalMatched, results, composed: composeHookDecisions(results), ...(asyncHandles.length > 0 ? { asyncHandles } : {}) }
     })

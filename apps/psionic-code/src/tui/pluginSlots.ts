@@ -20,6 +20,8 @@ import {
   t,
   type CliRenderer
 } from "@opentui/core"
+import type { ModWorkerSupervisor } from "@openagentsinc/agent/plugin/modWorker.ts"
+import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { PSIONIC_GLYPHS } from "./layout.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
@@ -89,7 +91,8 @@ const SPACE_SET = new Set<string>(TUI_SPACE_TOKENS)
 const ALL_18_TOKEN_SET = new Set<string>(CLOSED_TUI_SEMANTIC_TOKENS)
 
 export const MAX_TUI_SLOT_DEPTH = 12 as const
-export const MAX_TUI_SLOT_NODES = 128 as const
+export const MAX_TUI_SLOT_NODES = 256 as const
+export const MAX_TUI_SLOT_SERIALIZED_BYTES = 65_536 as const
 export const MAX_TUI_TEXT_CHARS = 512 as const
 
 // ---------------------------------------------------------------------------
@@ -342,8 +345,41 @@ const CONTAINER_KEYS = new Set(["kind", "children", "gap", "padding", "bg", "bor
  * - Enforces Darklit v2 word budgets (`button <= 3` words, zero ALL-CAPS badges)
  * - Deep-freezes the resulting pure AST
  */
+export function measureTuiNodeSerializedBytes(raw: unknown): number {
+  let serialized: string | undefined
+  try {
+    serialized = JSON.stringify(raw)
+  } catch {
+    throw new TuiSlotValidationError({
+      reason: "non_serializable_payload",
+      path: "$",
+      message: "TuiNode payload could not be serialized to JSON."
+    })
+  }
+  return Buffer.byteLength(serialized ?? "", "utf8")
+}
+
+export function countTuiNodes(node: TuiNode): number {
+  if (node.kind === "row" || node.kind === "column") {
+    let sum = 1
+    for (const child of node.children) {
+      sum += countTuiNodes(child)
+    }
+    return sum
+  }
+  return 1
+}
+
 export function validateAndSanitizeTuiNode(raw: unknown): TuiNode {
   assertPlainClosureFreeValue(raw, "$", 0)
+  const rawBytes = measureTuiNodeSerializedBytes(raw)
+  if (rawBytes > MAX_TUI_SLOT_SERIALIZED_BYTES) {
+    throw new TuiSlotValidationError({
+      reason: "max_bytes_exceeded",
+      path: "$",
+      message: `TuiNode serialized size (${rawBytes} bytes) exceeds ${MAX_TUI_SLOT_SERIALIZED_BYTES}-byte (64 KiB) cap.`
+    })
+  }
   let totalNodes = 0
 
   const visit = (node: unknown, nodePath: string, depth: number): TuiNode => {
@@ -709,6 +745,7 @@ export function renderTuiNodeTree(
   root: TuiNode,
   options?: {
     readonly focusedActionId?: TuiActionId | undefined
+    readonly onAction?: ((actionId: TuiActionId) => void) | undefined
   }
 ): void {
   for (const child of [...container.getChildren()]) {
@@ -756,13 +793,19 @@ export function renderTuiNodeTree(
         )
         const labelText = node.loading ? `${node.label}…` : node.label
         const prefix = isFocused ? `${PSIONIC_GLYPHS.pointer} ` : ""
-        return new TextRenderable(renderer, {
+        const btn = new TextRenderable(renderer, {
           content: isFocused
             ? t`${bold(fg(fgColor)(`${prefix}[${labelText}]`))}`
             : `[${labelText}]`,
           fg: fgColor,
           height: 1
         })
+        if (options?.onAction) {
+          btn.onMouseDown = () => {
+            options.onAction?.(node.actionId)
+          }
+        }
+        return btn
       }
 
       case "row":
@@ -806,16 +849,47 @@ export interface RegisteredPluginSlot {
   readonly slotId: string
   readonly tree: TuiNode
   readonly actionIds: ReadonlyArray<TuiActionId>
+  readonly nodeCount: number
+  readonly serializedBytes: number
 }
 
 export class PluginTuiSlotRegistry {
   private readonly slots = new Map<string, RegisteredPluginSlot>()
+  private readonly listeners = new Set<() => void>()
   private readonly onAction: ((event: PluginSlotActionEvent) => void | Promise<void>) | undefined
+  private modWorkerSource:
+    | ModWorkerSupervisor
+    | (() => ModWorkerSupervisor | undefined)
+    | undefined
 
   constructor(options?: {
     readonly onAction?: ((event: PluginSlotActionEvent) => void | Promise<void>) | undefined
+    readonly modWorker?:
+      | ModWorkerSupervisor
+      | (() => ModWorkerSupervisor | undefined)
+      | undefined
   }) {
     this.onAction = options?.onAction
+    this.modWorkerSource = options?.modWorker
+  }
+
+  setModWorker(
+    modWorker: ModWorkerSupervisor | (() => ModWorkerSupervisor | undefined) | undefined
+  ): void {
+    this.modWorkerSource = modWorker
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  private emitChange(): void {
+    for (const listener of [...this.listeners]) {
+      listener()
+    }
   }
 
   mountSlot(pluginId: string, slotId: string, rawTree: unknown): RegisteredPluginSlot {
@@ -829,6 +903,15 @@ export class PluginTuiSlotRegistry {
       })
     }
     const tree = validateAndSanitizeTuiNode(rawTree)
+    const serializedBytes = measureTuiNodeSerializedBytes(tree)
+    if (serializedBytes > MAX_TUI_SLOT_SERIALIZED_BYTES) {
+      throw new TuiSlotValidationError({
+        reason: "max_bytes_exceeded",
+        path: "$",
+        message: `Sanitized TuiNode size (${serializedBytes} bytes) exceeds ${MAX_TUI_SLOT_SERIALIZED_BYTES}-byte (64 KiB) cap.`
+      })
+    }
+    const nodeCount = countTuiNodes(tree)
     const actionIds = collectTuiActionIds(tree)
     const key = `${cleanPlugin}::${cleanSlot}`
     const record: RegisteredPluginSlot = Object.freeze({
@@ -836,14 +919,19 @@ export class PluginTuiSlotRegistry {
       pluginId: cleanPlugin,
       slotId: cleanSlot,
       tree,
-      actionIds
+      actionIds,
+      nodeCount,
+      serializedBytes
     })
     this.slots.set(key, record)
+    this.emitChange()
     return record
   }
 
   unmountSlot(pluginId: string, slotId: string): boolean {
-    return this.slots.delete(`${pluginId.trim()}::${slotId.trim()}`)
+    const removed = this.slots.delete(`${pluginId.trim()}::${slotId.trim()}`)
+    if (removed) this.emitChange()
+    return removed
   }
 
   unmountPlugin(pluginId: string): number {
@@ -855,11 +943,97 @@ export class PluginTuiSlotRegistry {
         count += 1
       }
     }
+    if (count > 0) this.emitChange()
     return count
+  }
+
+  clear(): void {
+    if (this.slots.size === 0) return
+    this.slots.clear()
+    this.emitChange()
   }
 
   listSlots(): ReadonlyArray<RegisteredPluginSlot> {
     return [...this.slots.values()]
+  }
+
+  renderAllSlots(
+    renderer: CliRenderer,
+    container: BoxRenderable,
+    theme: PsionicThemeTokens
+  ): number {
+    for (const existing of [...container.getChildren()]) {
+      container.remove(existing)
+    }
+    const active = this.listSlots()
+    for (const slot of active) {
+      const slotBox = new BoxRenderable(renderer, {
+        width: "100%",
+        flexDirection: "column"
+      })
+      renderTuiNodeTree(renderer, slotBox, theme, slot.tree, {
+        onAction: (actionId) => {
+          this.dispatchAction(slot.pluginId, slot.slotId, actionId)
+        }
+      })
+      container.add(slotBox)
+    }
+    return active.length
+  }
+
+  async dispatchResolveToModWorker(event: PluginSlotActionEvent): Promise<unknown> {
+    const supervisor =
+      typeof this.modWorkerSource === "function" ? this.modWorkerSource() : this.modWorkerSource
+    if (!supervisor) return undefined
+    const args = { slotId: event.slotId, actionId: event.actionId }
+    const primary = await Effect.runPromise(
+      Effect.result(
+        supervisor.invokeModToolEffect({
+          pluginId: event.pluginId,
+          toolName: "ui.resolve",
+          args
+        })
+      )
+    )
+    let resolvedValue: unknown
+    if (primary._tag === "Success") {
+      resolvedValue = primary.success
+    } else if (
+      primary.failure._tag === "ModWorkerError" &&
+      primary.failure.message.includes("Unknown mod tool")
+    ) {
+      const fallback = await Effect.runPromise(
+        Effect.result(
+          supervisor.invokeModToolEffect({
+            pluginId: event.pluginId,
+            toolName: "__ui_resolve",
+            args
+          })
+        )
+      )
+      if (fallback._tag === "Success") {
+        resolvedValue = fallback.success
+      }
+    }
+    if (resolvedValue && typeof resolvedValue === "object" && !Array.isArray(resolvedValue)) {
+      const rec = resolvedValue as Record<string, unknown>
+      const nextTree =
+        rec["tree"] !== undefined
+          ? rec["tree"]
+          : typeof rec["kind"] === "string"
+            ? resolvedValue
+            : undefined
+      if (nextTree === null) {
+        this.unmountSlot(event.pluginId, event.slotId)
+      } else if (nextTree !== undefined) {
+        try {
+          this.mountSlot(event.pluginId, event.slotId, nextTree)
+        } catch {
+          // Ignore invalid slot update from guest mod
+        }
+      }
+    }
+    return resolvedValue
   }
 
   dispatchAction(
@@ -878,6 +1052,7 @@ export class PluginTuiSlotRegistry {
       actionId
     })
     void this.onAction?.(event)
+    void this.dispatchResolveToModWorker(event).catch(() => undefined)
     return { dispatched: true, event }
   }
 }
