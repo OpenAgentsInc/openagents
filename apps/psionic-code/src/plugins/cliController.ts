@@ -15,6 +15,10 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import {
+  acceptProgramBinaryPin,
+  listAcceptedProgramPins
+} from "@openagentsinc/agent/sandbox/binaryPins.ts"
 import * as Effect from "effect/Effect"
 import {
   evaluateCandidatePluginWithWithoutEffect,
@@ -53,6 +57,8 @@ export type PluginCliAction =
   | "enable"
   | "disable"
   | "approve"
+  | "accept-program"
+  | "list-programs"
   | "remove"
   | "validate"
   | "test"
@@ -86,6 +92,16 @@ export type ParsedPluginCliCommand =
   | {
       readonly action: "approve"
       readonly capabilityKey: string
+      readonly json: boolean
+    }
+  | {
+      readonly action: "accept-program"
+      readonly programName: string
+      readonly executablePath?: string | undefined
+      readonly json: boolean
+    }
+  | {
+      readonly action: "list-programs"
       readonly json: boolean
     }
   | {
@@ -123,6 +139,8 @@ export interface RunPluginCliOptions {
   readonly cwd?: string | undefined
   readonly homeDir?: string | undefined
   readonly pluginsRootDir?: string | undefined
+  readonly pinsFilePath?: string | undefined
+  readonly pathEnv?: string | undefined
   readonly trustedFirstPartySigners?: ReadonlySet<string> | undefined
   readonly requireSignatureForRemoteOrigin?: boolean | undefined
   readonly writeStdout?: ((chunk: string) => void) | undefined
@@ -152,6 +170,8 @@ export function formatPluginCliHelp(): string {
     "  enable <namespace/name>       Enable an installed plugin (--scope user|profile|admin|workspace)",
     "  disable <namespace/name>      Disable a plugin (--scope user|profile|admin|workspace)",
     "  approve <plugin:kind:id>      Approve a quarantined hook, MCP stdio server, shim, or mod",
+    "  accept-program <name> [path]  Pin or re-accept a host program SHA-256 digest in binary-pins.json",
+    "  list-programs                 List accepted custom program SHA-256 pins",
     "  remove <namespace/name>       Uninstall a plugin and prune unreferenced blobs",
     "  validate <dir>                Run Manifest v2, SkillScan, skills-guard-v19, and sandbox smoke checks",
     "  test <dir>                    Run contract assertions, HookOnlyCopies, and RollbackToolRegistry checks",
@@ -424,6 +444,31 @@ export function parsePluginCliArgs(argv: ReadonlyArray<string>): ParsedPluginCli
         targetPath,
         ablation: "with-without",
         ...(suitePath ? { suitePath } : {}),
+        json
+      }
+    }
+
+    case "accept-program": {
+      const programName = positional[0]?.trim() ?? ""
+      if (!programName) {
+        return {
+          action: "error",
+          message: "psi plugin accept-program requires '<name> [path]'.",
+          json
+        }
+      }
+      const executablePath = positional[1]?.trim() || undefined
+      return {
+        action: "accept-program",
+        programName,
+        ...(executablePath ? { executablePath } : {}),
+        json
+      }
+    }
+
+    case "list-programs": {
+      return {
+        action: "list-programs",
         json
       }
     }
@@ -870,6 +915,49 @@ export function runPluginCli(
           ...(options.evalOptions?.sequentialStopping ? { sequentialStopping: options.evalOptions.sequentialStopping } : {})
         })
         return emitEvalOutcome(report, parsed.json, writeOut, writeErr)
+      }
+
+      case "accept-program": {
+        const accepted = acceptProgramBinaryPin(parsed.programName, parsed.executablePath, {
+          cwd,
+          homeDir,
+          ...(options.pinsFilePath ? { pinsFilePath: options.pinsFilePath } : {}),
+          ...(options.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {})
+        })
+        if (parsed.json) {
+          emitJson({
+            ok: true,
+            programName: accepted.programName,
+            realpath: accepted.record.realpath,
+            sha256: accepted.record.sha256,
+            record: accepted.record
+          })
+        } else {
+          writeOut(
+            `Accepted program '${accepted.programName}' -> ${accepted.record.realpath} (sha256:${accepted.record.sha256.slice(0, 16)}…).\n`
+          )
+        }
+        return 0
+      }
+
+      case "list-programs": {
+        const programs = listAcceptedProgramPins({
+          homeDir,
+          ...(options.pinsFilePath ? { pinsFilePath: options.pinsFilePath } : {})
+        })
+        if (parsed.json) {
+          emitJson({ ok: true, programs })
+        } else if (programs.length === 0) {
+          writeOut("No custom programs pinned.\n")
+        } else {
+          writeOut(`Accepted programs (${programs.length}):\n`)
+          for (const entry of programs) {
+            writeOut(
+              `  ${entry.programName} -> ${entry.record.realpath} [sha256:${entry.record.sha256.slice(0, 16)}…]\n`
+            )
+          }
+        }
+        return 0
       }
     }
   } catch (err) {

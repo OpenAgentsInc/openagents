@@ -15,8 +15,10 @@
  * - Bounded per-request timeouts, bounded stderr capture, and clean `shutdown`/`exit` teardown.
  */
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
-import fs from "node:fs"
+import fsp from "node:fs/promises"
 import path from "node:path"
+import timers from "node:timers"
+import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import * as Effect from "effect/Effect"
 import {
@@ -33,347 +35,54 @@ import {
   type LspSymbolItem
 } from "../lspNamespace.ts"
 import { scrubSubprocessEnv } from "../sandbox/secretScrub.ts"
+import {
+  LSP_ERROR_CONTENT_MODIFIED,
+  LspFrameDecoder,
+  LspJsonRpcError,
+  SYMBOL_KIND_NAMES,
+  encodeLspFrame,
+  inferLspLanguageId,
+  type ExternalLspBackend,
+  type LspCallHierarchyIncomingCall,
+  type LspCallHierarchyItem,
+  type LspCallHierarchyOutgoingCall,
+  type LspDefinitionResult,
+  type LspDiagnosticsResult,
+  type LspHoverResult,
+  type LspImplementationResult,
+  type LspIncomingCallsResult,
+  type LspOutgoingCallsResult,
+  type LspPrepareCallHierarchyResult,
+  type LspRange,
+  type LspReferencesResult,
+  type LspSymbolsResult
+} from "./lspWireProtocol.ts"
 
-export interface LspDiagnosticsResult {
-  readonly diagnostics: ReadonlyArray<LspDiagnosticItem>
-  readonly totalCount: number
-  readonly truncated: boolean
-}
-
-export interface LspDefinitionResult {
-  readonly definitions: ReadonlyArray<LspDefinitionItem>
-}
-
-export interface LspReferencesResult {
-  readonly references: ReadonlyArray<LspReferenceItem>
-  readonly totalCount: number
-  readonly truncated: boolean
-}
-
-export interface LspSymbolsResult {
-  readonly symbols: ReadonlyArray<LspSymbolItem>
-}
-
-export interface LspRange {
-  readonly startLine: number
-  readonly startCharacter: number
-  readonly endLine: number
-  readonly endCharacter: number
-}
-
-export interface LspHoverResult {
-  readonly found: boolean
-  readonly contents: string
-  readonly range?: LspRange | undefined
-}
-
-export interface LspImplementationResult {
-  readonly implementations: ReadonlyArray<LspDefinitionItem>
-}
-
-export interface LspCallHierarchyItem {
-  readonly name: string
-  readonly kind: string
-  readonly kindNumber?: number | undefined
-  readonly detail?: string | undefined
-  readonly uri: string
-  readonly filePath: string
-  readonly range: LspRange
-  readonly selectionRange: LspRange
-  readonly data?: unknown | undefined
-}
-
-export interface LspPrepareCallHierarchyResult {
-  readonly items: ReadonlyArray<LspCallHierarchyItem>
-}
-
-export interface LspCallHierarchyIncomingCall {
-  readonly from: LspCallHierarchyItem
-  readonly fromRanges: ReadonlyArray<LspRange>
-}
-
-export interface LspIncomingCallsResult {
-  readonly calls: ReadonlyArray<LspCallHierarchyIncomingCall>
-}
-
-export interface LspCallHierarchyOutgoingCall {
-  readonly to: LspCallHierarchyItem
-  readonly fromRanges: ReadonlyArray<LspRange>
-}
-
-export interface LspOutgoingCallsResult {
-  readonly calls: ReadonlyArray<LspCallHierarchyOutgoingCall>
-}
-
-export interface ExternalLspBackend {
-  readonly id: string
-  readonly extensions: ReadonlyArray<string>
-  readonly command?: readonly [string, ...Array<string>] | undefined
-  readonly supportsFile: (filePath: string) => boolean
-  readonly diagnostics: (
-    cwd: string,
-    input: {
-      readonly paths?: ReadonlyArray<string> | undefined
-      readonly severity?: "error" | "warning" | undefined
-    }
-  ) => Effect.Effect<LspDiagnosticsResult, LspNamespaceError>
-  readonly definition?:
-    | ((
-        cwd: string,
-        input: {
-          readonly filePath: string
-          readonly line: number
-          readonly character?: number | undefined
-          readonly symbol?: string | undefined
-        }
-      ) => Effect.Effect<LspDefinitionResult, LspNamespaceError>)
-    | undefined
-  readonly references?:
-    | ((
-        cwd: string,
-        input: {
-          readonly filePath: string
-          readonly line: number
-          readonly character?: number | undefined
-          readonly symbol?: string | undefined
-          readonly includeDeclaration?: boolean | undefined
-          readonly maxResults?: number | undefined
-        }
-      ) => Effect.Effect<LspReferencesResult, LspNamespaceError>)
-    | undefined
-  readonly symbols?:
-    | ((
-        cwd: string,
-        input: {
-          readonly query?: string | undefined
-          readonly filePath?: string | undefined
-        }
-      ) => Effect.Effect<LspSymbolsResult, LspNamespaceError>)
-    | undefined
-  readonly hover?:
-    | ((
-        cwd: string,
-        input: {
-          readonly filePath: string
-          readonly line: number
-          readonly character?: number | undefined
-          readonly symbol?: string | undefined
-        }
-      ) => Effect.Effect<LspHoverResult, LspNamespaceError>)
-    | undefined
-  readonly goToImplementation?:
-    | ((
-        cwd: string,
-        input: {
-          readonly filePath: string
-          readonly line: number
-          readonly character?: number | undefined
-          readonly symbol?: string | undefined
-        }
-      ) => Effect.Effect<LspImplementationResult, LspNamespaceError>)
-    | undefined
-  readonly prepareCallHierarchy?:
-    | ((
-        cwd: string,
-        input: {
-          readonly filePath: string
-          readonly line: number
-          readonly character?: number | undefined
-          readonly symbol?: string | undefined
-        }
-      ) => Effect.Effect<LspPrepareCallHierarchyResult, LspNamespaceError>)
-    | undefined
-  readonly incomingCalls?:
-    | ((
-        cwd: string,
-        input: {
-          readonly item?: LspCallHierarchyItem | undefined
-          readonly filePath?: string | undefined
-          readonly line?: number | undefined
-          readonly character?: number | undefined
-          readonly symbol?: string | undefined
-        }
-      ) => Effect.Effect<LspIncomingCallsResult, LspNamespaceError>)
-    | undefined
-  readonly outgoingCalls?:
-    | ((
-        cwd: string,
-        input: {
-          readonly item?: LspCallHierarchyItem | undefined
-          readonly filePath?: string | undefined
-          readonly line?: number | undefined
-          readonly character?: number | undefined
-          readonly symbol?: string | undefined
-        }
-      ) => Effect.Effect<LspOutgoingCallsResult, LspNamespaceError>)
-    | undefined
-  readonly dispose: () => void
-}
+export * from "./lspWireProtocol.ts"
 
 const DEFAULT_LSP_TIMEOUT_MS = 15_000
 const DEFAULT_DIAGNOSTICS_WAIT_MS = 150
 const MAX_LSP_STDERR_CHARS = 4_096
 const DEFAULT_CONTENT_MODIFIED_RETRY_DELAYS_MS = [100, 250, 250] as const
 
-export const LSP_ERROR_CONTENT_MODIFIED = -32801 as const
-
-export class LspJsonRpcError extends Error {
-  readonly code: number
-  readonly data?: unknown
-
-  constructor(code: number, message: string, data?: unknown) {
-    super(message)
-    this.name = "LspJsonRpcError"
-    this.code = code
-    if (data !== undefined) {
-      this.data = data
-    }
-  }
-}
-
-const EXTENSION_LANGUAGE_IDS: Readonly<Record<string, string>> = {
-  ".rs": "rust",
-  ".py": "python",
-  ".pyi": "python",
-  ".go": "go",
-  ".c": "c",
-  ".h": "c",
-  ".cc": "cpp",
-  ".cpp": "cpp",
-  ".cxx": "cpp",
-  ".hpp": "cpp",
-  ".hh": "cpp",
-  ".ts": "typescript",
-  ".mts": "typescript",
-  ".cts": "typescript",
-  ".tsx": "typescriptreact",
-  ".js": "javascript",
-  ".mjs": "javascript",
-  ".cjs": "javascript",
-  ".jsx": "javascriptreact",
-  ".java": "java",
-  ".kt": "kotlin",
-  ".swift": "swift",
-  ".rb": "ruby",
-  ".zig": "zig",
-  ".lua": "lua",
-  ".sh": "shellscript",
-  ".json": "json",
-  ".yaml": "yaml",
-  ".yml": "yaml",
-  ".toml": "toml",
-  ".coax": "coax"
-}
-
-const SYMBOL_KIND_NAMES: Readonly<Record<number, string>> = {
-  1: "file",
-  2: "module",
-  3: "namespace",
-  4: "package",
-  5: "class",
-  6: "method",
-  7: "property",
-  8: "field",
-  9: "constructor",
-  10: "enum",
-  11: "interface",
-  12: "function",
-  13: "variable",
-  14: "constant",
-  15: "string",
-  16: "number",
-  17: "boolean",
-  18: "array",
-  19: "object",
-  20: "key",
-  21: "null",
-  22: "enumMember",
-  23: "struct",
-  24: "event",
-  25: "operator",
-  26: "typeParameter"
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-export function inferLspLanguageId(
-  filePath: string,
-  overrides?: Readonly<Record<string, string>>
-): string {
-  const ext = path.extname(filePath).toLowerCase()
-  if (overrides && overrides[ext]) return overrides[ext]!
-  return EXTENSION_LANGUAGE_IDS[ext] ?? "plaintext"
-}
-
-/**
- * Encode a JSON-RPC 2.0 message using LSP `Content-Length` byte framing.
- */
-export function encodeLspFrame(payload: unknown): Buffer {
-  const body = Buffer.from(JSON.stringify(payload), "utf8")
-  const header = Buffer.from(`Content-Length: ${body.byteLength}\r\n\r\n`, "ascii")
-  return Buffer.concat([header, body])
-}
-
-/**
- * Streaming byte-accurate `Content-Length` LSP frame decoder handling
- * partial chunks, coalesced frames, and multi-byte UTF-8 payloads.
- */
-export class LspFrameDecoder {
-  private buffer: Buffer = Buffer.alloc(0)
-
-  push(chunk: Buffer | Uint8Array): ReadonlyArray<unknown> {
-    const incoming = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-    this.buffer = this.buffer.byteLength === 0 ? incoming : Buffer.concat([this.buffer, incoming])
-    const messages: Array<unknown> = []
-
-    while (this.buffer.byteLength > 0) {
-      let sepIdx = this.buffer.indexOf("\r\n\r\n")
-      let sepLen = 4
-      if (sepIdx === -1) {
-        const lfIdx = this.buffer.indexOf("\n\n")
-        if (lfIdx === -1) break
-        sepIdx = lfIdx
-        sepLen = 2
-      }
-
-      const headerText = this.buffer.subarray(0, sepIdx).toString("ascii")
-      let contentLength: number | undefined
-      for (const line of headerText.split(/\r?\n/)) {
-        const match = /^content-length:\s*(\d+)\s*$/i.exec(line.trim())
-        if (match) {
-          contentLength = Number.parseInt(match[1]!, 10)
-          break
-        }
-      }
-
-      const bodyStart = sepIdx + sepLen
-      if (contentLength === undefined || !Number.isFinite(contentLength) || contentLength < 0) {
-        this.buffer = this.buffer.subarray(bodyStart)
-        continue
-      }
-
-      const bodyEnd = bodyStart + contentLength
-      if (this.buffer.byteLength < bodyEnd) {
-        break
-      }
-
-      const bodyText = this.buffer.subarray(bodyStart, bodyEnd).toString("utf8")
-      this.buffer = this.buffer.subarray(bodyEnd)
-      try {
-        messages.push(JSON.parse(bodyText))
-      } catch {
-        // Skip malformed JSON frame
+function promiseWithResolvers<T>(): {
+  readonly promise: Promise<T>
+  readonly resolve: (value: T | PromiseLike<T>) => void
+  readonly reject: (reason?: unknown) => void
+} {
+  return (
+    Promise as unknown as {
+      withResolvers<U>(): {
+        readonly promise: Promise<U>
+        readonly resolve: (value: U | PromiseLike<U>) => void
+        readonly reject: (reason?: unknown) => void
       }
     }
-
-    return messages
-  }
-
-  reset(): void {
-    this.buffer = Buffer.alloc(0)
-  }
+  ).withResolvers<T>()
 }
 
 export interface LspStdioClientOptions {
@@ -440,27 +149,29 @@ function toZeroBasedRange(range: LspRange): Record<string, unknown> {
   }
 }
 
-function readSnippetAtLine(absPath: string, oneBasedLine: number): string {
+async function readSnippetAtLine(absPath: string, oneBasedLine: number): Promise<string> {
   try {
-    const stat = fs.statSync(absPath)
+    const stat = await fsp.stat(absPath)
     if (stat.size > MAX_LSP_FILE_BYTES) return ""
-    const lines = fs.readFileSync(absPath, "utf8").split(/\r?\n/)
+    const raw = await fsp.readFile(absPath, "utf8")
+    const lines = raw.split(/\r?\n/)
     return (lines[oneBasedLine - 1] ?? "").trim()
-  } catch {
+  } catch (err) {
+    void err
     return ""
   }
 }
 
-function resolveZeroBasedPosition(
+async function resolveZeroBasedPosition(
   absPath: string,
   oneBasedLine: number,
   oneBasedCharacter?: number,
   symbol?: string
-): { readonly line: number; readonly character: number } {
+): Promise<{ readonly line: number; readonly character: number }> {
   const lineIdx = Math.max(0, Math.floor(oneBasedLine) - 1)
   if (symbol && symbol.trim().length > 0) {
     try {
-      const text = fs.readFileSync(absPath, "utf8")
+      const text = await fsp.readFile(absPath, "utf8")
       const lines = text.split(/\r?\n/)
       const lineText = lines[lineIdx] ?? ""
       const cleanSym = symbol.trim()
@@ -473,8 +184,8 @@ function resolveZeroBasedPosition(
       if (subIdx >= 0) {
         return { line: lineIdx, character: subIdx }
       }
-    } catch {
-      // Fall through to numeric character position
+    } catch (err) {
+      void err
     }
   }
   const charIdx = Math.max(0, Math.floor(oneBasedCharacter ?? 1) - 1)
@@ -517,7 +228,10 @@ function uriToCanonicalAndRelative(
   return { absPath, relPath, uri }
 }
 
-function parseLocationLikeList(raw: unknown, cwd: string): ReadonlyArray<LspDefinitionItem> {
+async function parseLocationLikeList(
+  raw: unknown,
+  cwd: string
+): Promise<ReadonlyArray<LspDefinitionItem>> {
   const entries = Array.isArray(raw) ? raw : isRecord(raw) ? [raw] : []
   const out: Array<LspDefinitionItem> = []
   for (const entry of entries) {
@@ -531,7 +245,7 @@ function parseLocationLikeList(raw: unknown, cwd: string): ReadonlyArray<LspDefi
         uri,
         startLine: range.startLine,
         endLine: range.endLine,
-        preview: readSnippetAtLine(absPath, range.startLine)
+        preview: await readSnippetAtLine(absPath, range.startLine)
       })
       continue
     }
@@ -544,7 +258,7 @@ function parseLocationLikeList(raw: unknown, cwd: string): ReadonlyArray<LspDefi
         uri,
         startLine: range.startLine,
         endLine: range.endLine,
-        preview: readSnippetAtLine(absPath, range.startLine)
+        preview: await readSnippetAtLine(absPath, range.startLine)
       })
     }
   }
@@ -644,8 +358,9 @@ export class LspStdioClient {
     this.closed = false
     this.decoder.reset()
 
+    const hostEnv = globalThis.process?.env ?? {}
     const childEnv: NodeJS.ProcessEnv = scrubSubprocessEnv(
-      this.options.baseEnv ?? process.env,
+      this.options.baseEnv ?? hostEnv,
       {
         scrubEnv: this.options.scrubEnv !== false,
         envAllowlist: this.options.envAllowlist,
@@ -749,25 +464,25 @@ export class LspStdioClient {
         ? { jsonrpc: "2.0", id, method, params }
         : { jsonrpc: "2.0", id, method }
 
-    return new Promise<unknown>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id)
-        reject(
-          new Error(
-            `LSP request '${method}' on '${this.options.id}' timed out after ${timeoutMs}ms`
-          )
+    const { promise, resolve, reject } = promiseWithResolvers<unknown>()
+    const timer = timers.setTimeout(() => {
+      this.pending.delete(id)
+      reject(
+        new Error(
+          `LSP request '${method}' on '${this.options.id}' timed out after ${timeoutMs}ms`
         )
-      }, timeoutMs)
-      timer.unref?.()
-      this.pending.set(id, { resolve, reject, timer })
-      try {
-        this.child!.stdin.write(encodeLspFrame(payload))
-      } catch (err) {
-        clearTimeout(timer)
-        this.pending.delete(id)
-        reject(err instanceof Error ? err : new Error(String(err)))
-      }
-    })
+      )
+    }, timeoutMs)
+    timer.unref?.()
+    this.pending.set(id, { resolve, reject, timer })
+    try {
+      this.child.stdin.write(encodeLspFrame(payload))
+    } catch (err) {
+      timers.clearTimeout(timer)
+      this.pending.delete(id)
+      reject(err instanceof Error ? err : new Error(String(err)))
+    }
+    return promise
   }
 
   private sendRawNotification(method: string, params?: unknown): void {
@@ -795,7 +510,7 @@ export class LspStdioClient {
       const numericId = typeof msg.id === "number" ? msg.id : Number.parseInt(msg.id, 10)
       const waiter = Number.isInteger(numericId) ? this.pending.get(numericId) : undefined
       if (!waiter) return
-      clearTimeout(waiter.timer)
+      timers.clearTimeout(waiter.timer)
       this.pending.delete(numericId)
       if (isRecord(msg.error)) {
         const code = typeof msg.error.code === "number" ? msg.error.code : -1
@@ -879,7 +594,7 @@ export class LspStdioClient {
     this.initialized = false
     this.startPromise = null
     for (const [id, waiter] of this.pending) {
-      clearTimeout(waiter.timer)
+      timers.clearTimeout(waiter.timer)
       waiter.reject(err)
       this.pending.delete(id)
     }
@@ -891,10 +606,7 @@ export class LspStdioClient {
 
   private async sleepBackoff(delayMs: number): Promise<void> {
     if (delayMs <= 0) return
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, delayMs)
-      timer.unref?.()
-    })
+    await delay(delayMs, undefined, { ref: false })
   }
 
   async request(method: string, params?: unknown, timeoutMs?: number): Promise<unknown> {
@@ -919,12 +631,10 @@ export class LspStdioClient {
           throw err
         }
         for (const docPath of [...this.openDocs.keys()]) {
-          if (fs.existsSync(docPath)) {
-            try {
-              await this.ensureDocumentSynced(docPath)
-            } catch {
-              // Ignore transient sync error during retry
-            }
+          try {
+            await this.ensureDocumentSynced(docPath)
+          } catch (syncErr) {
+            void syncErr
           }
         }
       }
@@ -938,11 +648,11 @@ export class LspStdioClient {
     await this.start()
     const canonical = normalizeToCanonicalAbsPath(absPath, this.options.cwd)
     const uri = pathToFileURL(canonical).href
-    const stat = fs.statSync(canonical)
+    const stat = await fsp.stat(canonical)
     if (stat.size > MAX_LSP_FILE_BYTES) {
       throw new Error(`File '${canonical}' exceeds MAX_LSP_FILE_BYTES (${MAX_LSP_FILE_BYTES}).`)
     }
-    const text = fs.readFileSync(canonical, "utf8")
+    const text = await fsp.readFile(canonical, "utf8")
     const existing = this.openDocs.get(canonical)
     if (!existing) {
       const languageId = inferLspLanguageId(canonical, this.options.languageIds)
@@ -976,20 +686,20 @@ export class LspStdioClient {
       return Promise.resolve()
     }
     if (this.diagnosticsWaitMs <= 0) return Promise.resolve()
-    return new Promise<void>((resolve) => {
-      let settled = false
-      const done = (): void => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        resolve()
-      }
-      const timer = setTimeout(done, this.diagnosticsWaitMs)
-      timer.unref?.()
-      const list = this.diagnosticWaiters.get(absPath) ?? []
-      list.push(done)
-      this.diagnosticWaiters.set(absPath, list)
-    })
+    const { promise, resolve } = promiseWithResolvers<void>()
+    let settled = false
+    const done = (): void => {
+      if (settled) return
+      settled = true
+      timers.clearTimeout(timer)
+      resolve()
+    }
+    const timer = timers.setTimeout(done, this.diagnosticsWaitMs)
+    timer.unref?.()
+    const list = this.diagnosticWaiters.get(absPath) ?? []
+    list.push(done)
+    this.diagnosticWaiters.set(absPath, list)
+    return promise
   }
 
   async diagnostics(input: {
@@ -1000,8 +710,13 @@ export class LspStdioClient {
     const targetPaths: Array<string> = []
     for (const raw of input.paths ?? []) {
       const canonical = normalizeToCanonicalAbsPath(raw, this.options.cwd)
-      if (!fs.existsSync(canonical)) continue
-      const stat = fs.statSync(canonical)
+      let stat: Awaited<ReturnType<typeof fsp.stat>> | undefined
+      try {
+        stat = await fsp.stat(canonical)
+      } catch (statErr) {
+        void statErr
+        continue
+      }
       if (stat.isFile()) {
         const beforeSync = Date.now()
         const { changed } = await this.ensureDocumentSynced(canonical)
@@ -1043,13 +758,18 @@ export class LspStdioClient {
   }): Promise<LspDefinitionResult> {
     const canonical = normalizeToCanonicalAbsPath(input.filePath, this.options.cwd)
     const { uri } = await this.ensureDocumentSynced(canonical)
-    const position = resolveZeroBasedPosition(canonical, input.line, input.character, input.symbol)
+    const position = await resolveZeroBasedPosition(
+      canonical,
+      input.line,
+      input.character,
+      input.symbol
+    )
     const raw = await this.request("textDocument/definition", {
       textDocument: { uri },
       position
     })
     return {
-      definitions: parseLocationLikeList(raw, this.options.cwd)
+      definitions: await parseLocationLikeList(raw, this.options.cwd)
     }
   }
 
@@ -1063,7 +783,12 @@ export class LspStdioClient {
   }): Promise<LspReferencesResult> {
     const canonical = normalizeToCanonicalAbsPath(input.filePath, this.options.cwd)
     const { uri } = await this.ensureDocumentSynced(canonical)
-    const position = resolveZeroBasedPosition(canonical, input.line, input.character, input.symbol)
+    const position = await resolveZeroBasedPosition(
+      canonical,
+      input.line,
+      input.character,
+      input.symbol
+    )
     const raw = await this.request("textDocument/references", {
       textDocument: { uri },
       position,
@@ -1081,7 +806,7 @@ export class LspStdioClient {
         line: range.startLine,
         character: range.startCharacter,
         isDefinition: false,
-        preview: readSnippetAtLine(absPath, range.startLine)
+        preview: await readSnippetAtLine(absPath, range.startLine)
       })
     }
     const cap = Math.max(
@@ -1180,7 +905,12 @@ export class LspStdioClient {
   }): Promise<LspHoverResult> {
     const canonical = normalizeToCanonicalAbsPath(input.filePath, this.options.cwd)
     const { uri } = await this.ensureDocumentSynced(canonical)
-    const position = resolveZeroBasedPosition(canonical, input.line, input.character, input.symbol)
+    const position = await resolveZeroBasedPosition(
+      canonical,
+      input.line,
+      input.character,
+      input.symbol
+    )
     const raw = await this.request("textDocument/hover", {
       textDocument: { uri },
       position
@@ -1205,13 +935,18 @@ export class LspStdioClient {
   }): Promise<LspImplementationResult> {
     const canonical = normalizeToCanonicalAbsPath(input.filePath, this.options.cwd)
     const { uri } = await this.ensureDocumentSynced(canonical)
-    const position = resolveZeroBasedPosition(canonical, input.line, input.character, input.symbol)
+    const position = await resolveZeroBasedPosition(
+      canonical,
+      input.line,
+      input.character,
+      input.symbol
+    )
     const raw = await this.request("textDocument/implementation", {
       textDocument: { uri },
       position
     })
     return {
-      implementations: parseLocationLikeList(raw, this.options.cwd)
+      implementations: await parseLocationLikeList(raw, this.options.cwd)
     }
   }
 
@@ -1223,7 +958,12 @@ export class LspStdioClient {
   }): Promise<LspPrepareCallHierarchyResult> {
     const canonical = normalizeToCanonicalAbsPath(input.filePath, this.options.cwd)
     const { uri } = await this.ensureDocumentSynced(canonical)
-    const position = resolveZeroBasedPosition(canonical, input.line, input.character, input.symbol)
+    const position = await resolveZeroBasedPosition(
+      canonical,
+      input.line,
+      input.character,
+      input.symbol
+    )
     const raw = await this.request("textDocument/prepareCallHierarchy", {
       textDocument: { uri },
       position
@@ -1353,13 +1093,13 @@ export class LspStdioClient {
       }
       try {
         child.kill("SIGTERM")
-        const killTimer = setTimeout(() => {
+        const killTimer = timers.setTimeout(() => {
           try {
             if (!child.killed && child.exitCode === null) {
               child.kill("SIGKILL")
             }
-          } catch {
-            // Already exited
+          } catch (killErr) {
+            void killErr
           }
         }, 500)
         killTimer.unref?.()

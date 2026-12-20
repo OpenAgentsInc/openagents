@@ -1,7 +1,13 @@
 import tailwindcss from "@tailwindcss/vite"
 import { resolve } from "node:path"
 import { defineConfig } from "vite"
+import {
+  analyzeBundleMultiChunkSccs,
+  verifyZeroMultiChunkSccsPlugin
+} from "./scripts/vite-chunk-scc-gate.ts"
 import { resolveBuildDefines } from "./vite.shared.ts"
+
+export { analyzeBundleMultiChunkSccs, verifyZeroMultiChunkSccsPlugin }
 
 export default defineConfig(({ command, mode }) => ({
   base: "./",
@@ -16,5 +22,5 @@ export default defineConfig(({ command, mode }) => ({
       }
     }
   },
-  plugins: [tailwindcss()]
+  plugins: [tailwindcss(), verifyZeroMultiChunkSccsPlugin()]
 }))

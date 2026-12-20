@@ -38,6 +38,7 @@ import {
   type NipExtStatusEventV1,
   type ResolvedPluginSnapshot
 } from "@openagentsinc/shared/plugin-vnext.ts"
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import * as Schema from "effect/Schema"
@@ -111,6 +112,18 @@ export interface ForceRemoveDeletedPluginsResult {
   readonly auditEntry: RevocationForensicAuditEntry
 }
 
+export interface RevocationFeedPollResponse {
+  readonly status: number
+  readonly etag?: string | null | undefined
+  readonly bodyText?: string | undefined
+  readonly events?: ReadonlyArray<SignedNostrEvent> | undefined
+}
+
+export type RevocationFeedFetcher = (input: {
+  readonly feedUrl: string
+  readonly ifNoneMatch?: string | undefined
+}) => Promise<RevocationFeedPollResponse>
+
 export interface PluginRevocationSubscriberOptions {
   readonly relayUrls?: ReadonlyArray<string> | undefined
   readonly webSocketFactory?: NostrFaceWebSocketFactory | undefined
@@ -121,7 +134,13 @@ export interface PluginRevocationSubscriberOptions {
   readonly onRemoveExecutableBlob?: RemoveExecutableBlobCallback | undefined
   readonly auditLogFilePath?: string | undefined
   readonly nowMs?: (() => number) | undefined
+  readonly revocationFeedUrl?: string | undefined
+  readonly revocationFetcher?: RevocationFeedFetcher | undefined
+  readonly pollIntervalMs?: number | undefined
 }
+
+const runRevocationBoundary = Effect.runPromiseWith(Context.empty())
+const DEFAULT_REVOCATION_POLL_INTERVAL_MS = 60_000
 
 /**
  * Helper to construct and BIP-340 sign a canonical `NIP-EXT` (`kind:3185`) status/revocation event.
@@ -440,6 +459,8 @@ export class PluginRevocationSubscriber {
     readonly ws: NostrFaceWebSocketLike
   }> = []
   private readonly queuedPushEvents: Array<SignedNostrEvent> = []
+  private pollTimer: ReturnType<typeof setInterval> | undefined
+  private pollInFlight = false
   private rejectedEventsCount = 0
   private started = false
 
@@ -548,7 +569,90 @@ export class PluginRevocationSubscriber {
     }
   }
 
+  /**
+   * Starts passive relay subscriptions and, when a `revocationFeedUrl` / `revocationFetcher`
+   * is configured, an `.unref()`'d background conditional-ETag revocation polling timer.
+   */
+  start(): void {
+    this.startPassiveRelaySubscriptions()
+    const hasFeed = Boolean(
+      this.options.revocationFetcher &&
+        (this.options.revocationFeedUrl?.trim() || "in-memory://revocation-feed")
+    )
+    if (hasFeed && this.pollTimer === undefined) {
+      const intervalMs = Math.max(
+        20,
+        Math.round(this.options.pollIntervalMs ?? DEFAULT_REVOCATION_POLL_INTERVAL_MS)
+      )
+      const timer = setInterval(() => {
+        void this.pollOnceAsync()
+      }, intervalMs)
+      timer.unref?.()
+      this.pollTimer = timer
+      void this.pollOnceAsync()
+    }
+  }
+
+  isRunning(): boolean {
+    return this.started || this.pollTimer !== undefined
+  }
+
+  hasActivePollTimer(): boolean {
+    return this.pollTimer !== undefined
+  }
+
+  async pollOnceAsync(): Promise<ReadonlyArray<ForceRemoveDeletedPluginsResult>> {
+    const fetcher = this.options.revocationFetcher
+    if (!fetcher || this.pollInFlight) return []
+    const feedUrl = this.options.revocationFeedUrl?.trim() || "in-memory://revocation-feed"
+    this.pollInFlight = true
+    try {
+      const prevEtag = this.etagByUrl.get(feedUrl)
+      const res = await fetcher({
+        feedUrl,
+        ...(prevEtag !== undefined ? { ifNoneMatch: prevEtag } : {})
+      })
+      if (res.status === 304 || res.status < 200 || res.status >= 300) {
+        return []
+      }
+      let rawEvents: ReadonlyArray<unknown> = res.events ?? []
+      if (rawEvents.length === 0 && typeof res.bodyText === "string" && res.bodyText.trim().length > 0) {
+        const parsed: unknown = JSON.parse(res.bodyText)
+        rawEvents = Array.isArray(parsed)
+          ? parsed
+          : typeof parsed === "object" &&
+              parsed !== null &&
+              Array.isArray((parsed as { readonly events?: unknown }).events)
+            ? (parsed as { readonly events: ReadonlyArray<unknown> }).events
+            : []
+      }
+      const applied: Array<ForceRemoveDeletedPluginsResult> = []
+      for (const rawEv of rawEvents) {
+        if (typeof rawEv !== "object" || rawEv === null) continue
+        const out = await runRevocationBoundary(
+          Effect.result(this.ingestSignedStatusEventEffect(rawEv as SignedNostrEvent))
+        )
+        if (out._tag === "Success" && out.success !== null) {
+          applied.push(out.success)
+        }
+      }
+      if (res.etag) {
+        this.etagByUrl.set(feedUrl, res.etag)
+      }
+      return applied
+    } catch (err) {
+      recordNonFatalError("revocationSubscriber.pollOnceAsync", err)
+      return []
+    } finally {
+      this.pollInFlight = false
+    }
+  }
+
   stop(): void {
+    if (this.pollTimer !== undefined) {
+      clearInterval(this.pollTimer)
+      this.pollTimer = undefined
+    }
     for (const { subId, ws } of this.activeSockets) {
       try {
         ws.send(JSON.stringify(["CLOSE", subId]))

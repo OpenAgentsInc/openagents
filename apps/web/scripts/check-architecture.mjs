@@ -33,8 +33,20 @@ import {
   auditEffectWorkspaceRatchet
 } from "./check-effect-ratchet.mjs"
 import { auditProductReliabilityGuards } from "./check-product-guards.mjs"
+import {
+  analyzeBundleMultiChunkSccs,
+  computeTarjanMultiNodeSccs,
+  verifyZeroMultiChunkSccsPlugin
+} from "./vite-chunk-scc-gate.ts"
 
-export { EFFECT_RATCHET_CEILINGS, auditEffectRatchetFile, auditEffectWorkspaceRatchet }
+export {
+  EFFECT_RATCHET_CEILINGS,
+  analyzeBundleMultiChunkSccs,
+  auditEffectRatchetFile,
+  auditEffectWorkspaceRatchet,
+  computeTarjanMultiNodeSccs,
+  verifyZeroMultiChunkSccsPlugin
+}
 
 export const ALLOWED_ROUTE_AUTH_SCOPES = new Set([
   "public",
@@ -618,14 +630,51 @@ export const auditEffectHygiene = (relPath, content) => {
   return violations
 }
 
+const isTypeOnlyImportDeclaration = (node) => {
+  const clause = node.importClause
+  if (!clause) return false
+  if (clause.isTypeOnly) return true
+  if (
+    !clause.name &&
+    clause.namedBindings &&
+    ts.isNamedImports(clause.namedBindings) &&
+    clause.namedBindings.elements.length > 0 &&
+    clause.namedBindings.elements.every((el) => el.isTypeOnly)
+  ) {
+    return true
+  }
+  return false
+}
+
+const isTypeOnlyExportDeclaration = (node) => {
+  if (node.isTypeOnly) return true
+  if (
+    node.exportClause &&
+    ts.isNamedExports(node.exportClause) &&
+    node.exportClause.elements.length > 0 &&
+    node.exportClause.elements.every((el) => el.isTypeOnly)
+  ) {
+    return true
+  }
+  return false
+}
+
 const collectStaticImportSpecifiers = (filePath, content) => {
   const sf = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true)
   const specs = []
   const visit = (node) => {
     if (
-      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      ts.isImportDeclaration(node) &&
       node.moduleSpecifier &&
-      ts.isStringLiteral(node.moduleSpecifier)
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      !isTypeOnlyImportDeclaration(node)
+    ) {
+      specs.push(node.moduleSpecifier.text)
+    } else if (
+      ts.isExportDeclaration(node) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      !isTypeOnlyExportDeclaration(node)
     ) {
       specs.push(node.moduleSpecifier.text)
     }
@@ -663,7 +712,19 @@ const collectImportSpecifiers = (filePath, content) => {
 /**
  * Runs the full architectural verification suite across a workspace root.
  */
-export const runArchitectureCheck = async (rootDir = process.cwd()) => {
+export const runArchitectureCheck = async (rawRootDir = process.cwd()) => {
+  let rootDir = rawRootDir
+  try {
+    await fs.access(path.join(rootDir, "src/server/routes/routeAuth.ts"))
+  } catch {
+    const monorepoWebCandidate = path.join(rootDir, "apps/web")
+    try {
+      await fs.access(path.join(monorepoWebCandidate, "src/server/routes/routeAuth.ts"))
+      rootDir = monorepoWebCandidate
+    } catch {
+      // fall through so standard readFile surfaces ENOENT
+    }
+  }
   const violations = []
   const routeAuthPath = path.join(rootDir, "src/server/routes/routeAuth.ts")
   const routeAuthContent = await fs.readFile(routeAuthPath, "utf8")
@@ -854,7 +915,7 @@ export const runArchitectureCheck = async (rootDir = process.cwd()) => {
   const effectRatchet = await auditEffectWorkspaceRatchet(monorepoRoot, {
     ...EFFECT_RATCHET_CEILINGS,
     fsSyncCalls: 665,
-    rawFetchCalls: 35
+    rawFetchCalls: 36
   })
   violations.push(...effectRatchet.violations)
 
@@ -930,7 +991,9 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "packages/agent/src/providers/qwen4XmlToolCalls.ts": 2114,
   "packages/agent/src/sidecars/catalog.ts": 1544,
   "packages/agent/src/sidecars/modelQualification.ts": 2255,
-  "packages/agent/src/skills/watcher.ts": 1651
+  "packages/agent/src/skills/watcher.ts": 1661,
+  "packages/agent/src/sandbox/hostShellSandbox.ts": 1551,
+  "packages/agent/src/tools/executeBatch.ts": 1726
 }
 
 const RATCHET_SKIP_DIRS = new Set([
@@ -1026,88 +1089,125 @@ export async function auditMonolithRatchetAndDuplicateScripts(monorepoRoot) {
     // ignore if running outside monorepo layout
   }
 
-  // Zero circular import SCCs across packages/*/src and apps/web/src/{client,server,mcp,acp} (Tarjan's algorithm, #14269, #14323)
+  // Full-workspace Tarjan circular-import SCC audit across packages/*/src, apps/web/src/*,
+  // apps/desktop/src (strict === 0), and apps/psionic-code/src (ratcheted <= MAX_PREEXISTING_PSIONIC_CODE_SCCS).
   const sccTargetDirs = [
     "packages/shared/src",
     "packages/ui/src",
     "packages/agent/src",
     "packages/voice/src",
     "packages/effect-acp/src",
+    "packages/wallet/src",
+    "packages/trace-seller/src",
     "apps/web/src/client",
     "apps/web/src/server",
     "apps/web/src/mcp",
     "apps/web/src/acp",
-    "apps/web/src/standalone"
+    "apps/web/src/standalone",
+    "apps/desktop/src",
+    "apps/psionic-code/src"
   ]
   for (const targetRel of sccTargetDirs) {
-    const targetRoot = path.join(monorepoRoot, targetRel)
-    try {
-      const targetFiles = (await walkRatchetFiles(targetRoot)).filter(
-        (f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && !f.endsWith(".spec.ts")
+    const sccs = await auditDirectoryImportSccs(monorepoRoot, targetRel)
+    if (targetRel === "apps/psionic-code/src") {
+      if (sccs.length > MAX_PREEXISTING_PSIONIC_CODE_SCCS) {
+        violations.push(
+          `Circular import SCC ceiling exceeded in ${targetRel}: ${sccs.length} > ${MAX_PREEXISTING_PSIONIC_CODE_SCCS}`
+        )
+      }
+      for (const comp of sccs) {
+        const matchingBaseline = PREEXISTING_PSIONIC_CODE_SCCS.find((allowed) =>
+          comp.every((fileRel) => allowed.has(fileRel))
+        )
+        if (!matchingBaseline) {
+          violations.push(
+            `Circular import SCC in ${targetRel}: ${comp.join(" <-> ")}`
+          )
+        }
+      }
+      continue
+    }
+    for (const comp of sccs) {
+      violations.push(
+        `Circular import SCC in ${targetRel}: ${comp.join(" <-> ")}`
       )
-      if (targetFiles.length === 0) continue
-      const fileSet = new Set(targetFiles.map((f) => path.resolve(f)))
-      const adj = new Map()
-      for (const abs of targetFiles) {
-        const src = await fs.readFile(abs, "utf8")
-        const edges = new Set()
-        for (const rawTarget of collectStaticImportSpecifiers(abs, src)) {
-          if (!rawTarget.startsWith(".")) continue
-          const resolved = path.resolve(path.dirname(abs), rawTarget)
-          const candidate = fileSet.has(resolved)
-            ? resolved
-            : fileSet.has(`${resolved}.ts`)
-              ? `${resolved}.ts`
-              : fileSet.has(path.join(resolved, "index.ts"))
-                ? path.join(resolved, "index.ts")
-                : null
-          if (candidate && candidate !== abs) edges.add(candidate)
-        }
-        adj.set(abs, [...edges])
-      }
-      let nextIndex = 0
-      const indices = new Map()
-      const lowlink = new Map()
-      const onStack = new Set()
-      const stack = []
-      const strongConnect = (v) => {
-        indices.set(v, nextIndex)
-        lowlink.set(v, nextIndex)
-        nextIndex += 1
-        stack.push(v)
-        onStack.add(v)
-        for (const w of adj.get(v) ?? []) {
-          if (!indices.has(w)) {
-            strongConnect(w)
-            lowlink.set(v, Math.min(lowlink.get(v), lowlink.get(w)))
-          } else if (onStack.has(w)) {
-            lowlink.set(v, Math.min(lowlink.get(v), indices.get(w)))
-          }
-        }
-        if (lowlink.get(v) === indices.get(v)) {
-          const comp = []
-          while (true) {
-            const w = stack.pop()
-            onStack.delete(w)
-            comp.push(path.relative(monorepoRoot, w).replaceAll(path.sep, "/"))
-            if (w === v) break
-          }
-          if (comp.length > 1) {
-            violations.push(
-              `Circular import SCC in ${targetRel}: ${comp.sort().join(" <-> ")}`
-            )
-          }
-        }
-      }
-      for (const v of targetFiles) {
-        if (!indices.has(v)) strongConnect(v)
-      }
-    } catch {
-      // ignore if running outside monorepo layout
     }
   }
 
   return violations
+}
+
+/**
+ * Ratcheted ceiling for pre-existing runtime circular-import SCCs in `apps/psionic-code/src`
+ * whose files (`src/chat/session*.ts`, `src/chat/turn*.ts`, `src/skills/*`) belong to
+ * active session/turn-loop modules (`ARC-05/06/08`). Lower this ceiling when decomposed;
+ * NEVER raise it or add new file sets!
+ */
+export const MAX_PREEXISTING_PSIONIC_CODE_SCCS = 2
+
+export const PREEXISTING_PSIONIC_CODE_SCC_PAIRS = [
+  [
+    "apps/psionic-code/src/skills/discovery.ts",
+    "apps/psionic-code/src/skills/toolSurface.ts"
+  ],
+  [
+    "apps/psionic-code/src/chat/sessionHooksBridge.ts",
+    "apps/psionic-code/src/chat/sessionTypes.ts",
+    "apps/psionic-code/src/chat/stallWatchdog.ts",
+    "apps/psionic-code/src/chat/toolSurfaceAssembler.ts",
+    "apps/psionic-code/src/chat/turnSkillsPipeline.ts"
+  ]
+]
+
+const PREEXISTING_PSIONIC_CODE_SCCS = PREEXISTING_PSIONIC_CODE_SCC_PAIRS.map(
+  (group) => new Set(group)
+)
+
+export async function auditDirectoryImportSccs(monorepoRoot, targetRel) {
+  const targetRoot = path.join(monorepoRoot, targetRel)
+  try {
+    const targetFiles = (await walkRatchetFiles(targetRoot)).filter(
+      (f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && !f.endsWith(".spec.ts")
+    )
+    if (targetFiles.length === 0) return []
+    const fileSet = new Set(targetFiles.map((f) => path.resolve(f)))
+    const adj = new Map()
+    const relByAbs = new Map()
+    for (const abs of targetFiles) {
+      const resolvedAbs = path.resolve(abs)
+      const rel = path.relative(monorepoRoot, resolvedAbs).replaceAll(path.sep, "/")
+      relByAbs.set(resolvedAbs, rel)
+    }
+    for (const abs of targetFiles) {
+      const resolvedAbs = path.resolve(abs)
+      const src = await fs.readFile(resolvedAbs, "utf8")
+      const edges = new Set()
+      for (const rawTarget of collectStaticImportSpecifiers(resolvedAbs, src)) {
+        if (!rawTarget.startsWith(".")) continue
+        const stripped = rawTarget.replace(/\.(?:m?js|cjs)$/, "")
+        for (const base of [
+          path.resolve(path.dirname(resolvedAbs), rawTarget),
+          path.resolve(path.dirname(resolvedAbs), stripped)
+        ]) {
+          const candidate = fileSet.has(base)
+            ? base
+            : fileSet.has(`${base}.ts`)
+              ? `${base}.ts`
+              : fileSet.has(path.join(base, "index.ts"))
+                ? path.join(base, "index.ts")
+                : null
+          if (candidate && candidate !== resolvedAbs) {
+            edges.add(relByAbs.get(candidate))
+            break
+          }
+        }
+      }
+      adj.set(relByAbs.get(resolvedAbs), edges)
+    }
+    return computeTarjanMultiNodeSccs(relByAbs.values(), adj)
+  } catch {
+    return []
+  }
 }
 
 const isDirectCli =

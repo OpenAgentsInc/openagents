@@ -22,7 +22,10 @@ import {
   type AdmittedCapabilityDefinition,
   type CapabilityProjectionRegistry
 } from "@openagentsinc/agent/plugin/opaqueHandles.ts"
-import { PluginRevocationSubscriber } from "@openagentsinc/agent/plugin/revocationSubscriber.ts"
+import {
+  PluginRevocationSubscriber,
+  type RevocationFeedFetcher
+} from "@openagentsinc/agent/plugin/revocationSubscriber.ts"
 import {
   startPluginCliShimBroker,
   type PluginCliShimBrokerHandle
@@ -71,6 +74,48 @@ export interface PluginSessionRuntimeOptions {
   readonly getPermissionMode: () => string
   readonly getConfiguredRules: () => ReadonlyArray<PermissionRule>
   readonly onPluginsChanged?: ((entries: ReadonlyArray<ReconciledPluginEntry>) => void) | undefined
+  readonly revocationFeedUrl?: string | undefined
+  readonly revocationFetcher?: RevocationFeedFetcher | undefined
+  readonly revocationRelayUrls?: ReadonlyArray<string> | undefined
+  readonly revocationPollIntervalMs?: number | undefined
+  readonly trustedCuratorPubkeys?: ReadonlyArray<string> | undefined
+}
+
+function isAllowedRevocationFeedUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol === "https:") return true
+    if (parsed.protocol === "http:") {
+      const host = parsed.hostname.toLowerCase()
+      return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]"
+    }
+    return false
+  } catch {
+    return false
+  }
+}
+
+function makeDefaultRevocationFeedFetcher(): RevocationFeedFetcher {
+  return async ({ feedUrl, ifNoneMatch }) => {
+    if (!isAllowedRevocationFeedUrl(feedUrl)) {
+      return { status: 400 }
+    }
+    const headers: Record<string, string> = { accept: "application/json" }
+    if (ifNoneMatch) {
+      headers["if-none-match"] = ifNoneMatch
+    }
+    const res = await fetch(feedUrl, { method: "GET", headers })
+    const etag = res.headers.get("etag")
+    if (res.status === 304) {
+      return { status: 304, ...(etag ? { etag } : {}) }
+    }
+    const bodyText = await res.text()
+    return {
+      status: res.status,
+      ...(etag ? { etag } : {}),
+      bodyText
+    }
+  }
 }
 
 export interface StudioWorkflowCommandOutcome {
@@ -105,11 +150,28 @@ export class PluginSessionRuntime {
       workspaceRoot: options.getCwd()
     })
     this.policyEngine = this.buildPolicyEngine()
+    const configuredFeedUrl =
+      options.revocationFeedUrl?.trim() ||
+      process.env["PSIONIC_PLUGIN_REVOCATION_URL"]?.trim() ||
+      undefined
+    const effectiveFetcher =
+      options.revocationFetcher ??
+      (configuredFeedUrl ? makeDefaultRevocationFeedFetcher() : undefined)
     this.revocationSubscriber = new PluginRevocationSubscriber({
+      ...(options.revocationRelayUrls ? { relayUrls: options.revocationRelayUrls } : {}),
+      ...(options.trustedCuratorPubkeys
+        ? { trustedCuratorPubkeys: options.trustedCuratorPubkeys }
+        : {}),
+      ...(configuredFeedUrl ? { revocationFeedUrl: configuredFeedUrl } : {}),
+      ...(effectiveFetcher ? { revocationFetcher: effectiveFetcher } : {}),
+      ...(options.revocationPollIntervalMs !== undefined
+        ? { pollIntervalMs: options.revocationPollIntervalMs }
+        : {}),
       onEvictPlugin: (pluginId) => {
         const cleanId = pluginId.trim().toLowerCase()
         this.evictedPluginIds.add(cleanId)
         this.cliShimBroker?.revokePluginShims(cleanId)
+        this.options.onPluginsChanged?.(this.getAdmittedEntries())
         if (this.modWorkerSupervisor) {
           return this.modWorkerSupervisor.evictPluginEffect(cleanId, "manual_revocation").pipe(
             Effect.asVoid
@@ -119,6 +181,13 @@ export class PluginSessionRuntime {
     })
     if (!options.skipPlugins) {
       this.reload()
+      if (
+        configuredFeedUrl !== undefined ||
+        options.revocationFetcher !== undefined ||
+        (options.revocationRelayUrls?.length ?? 0) > 0
+      ) {
+        this.revocationSubscriber.start()
+      }
     }
   }
 
@@ -150,6 +219,14 @@ export class PluginSessionRuntime {
         : {})
     })
     this.catalog = nextCatalog
+    for (const snap of nextCatalog.effectiveSnapshots) {
+      this.revocationSubscriber.registerPluginAuthority({
+        pluginId: snap.pluginId,
+        releaseDigest: snap.releaseDigest,
+        authorPubkey: snap.signerPubkey ?? "",
+        snapshot: snap
+      })
+    }
     const unblockedSnapshots = nextCatalog.effectiveSnapshots.filter(
       (snap) =>
         !this.evictedPluginIds.has(snap.pluginId.toLowerCase()) &&

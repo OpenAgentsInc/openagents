@@ -60,20 +60,23 @@ export const HostBinaryPinRecord = Schema.Struct({
 export interface HostBinaryPinsDocument {
   readonly schema: typeof BINARY_PINS_SCHEMA_VERSION
   readonly pins: Readonly<Partial<Record<PinnedHostBinaryName, HostBinaryPinRecord>>>
+  readonly programs?: Readonly<Record<string, HostBinaryPinRecord>> | undefined
 }
 
 export const BinaryPinDriftReason = Schema.Literals([
   "realpath_mismatch",
   "sha256_mismatch",
   "corrupt_pin_store",
-  "binary_missing"
+  "binary_missing",
+  "program_not_accepted",
+  "invalid_program_name"
 ])
 export type BinaryPinDriftReason = typeof BinaryPinDriftReason.Type
 
 export class BinaryPinDriftError extends Schema.TaggedError<BinaryPinDriftError>()(
   "BinaryPinDriftError",
   {
-    binaryName: PinnedHostBinaryName,
+    binaryName: Schema.NonEmptyString,
     reason: BinaryPinDriftReason,
     expectedRealpath: Schema.optionalKey(Schema.String),
     actualRealpath: Schema.optionalKey(Schema.String),
@@ -170,9 +173,13 @@ function isSameOrSubpath(childPath: string, parentPath: string): boolean {
   return childPath.startsWith(prefix)
 }
 
+function statBinaryFileSync(filePath: string): fs.Stats {
+  return fs.statSync(filePath)
+}
+
 function isExecutableRegularFile(filePath: string, platform: NodeJS.Platform): boolean {
   try {
-    const st = fs.statSync(filePath)
+    const st = statBinaryFileSync(filePath)
     if (!st.isFile()) return false
     if (platform === "win32") return true
     return (st.mode & 0o111) !== 0
@@ -190,17 +197,23 @@ function isValidSha256Hex(raw: string): boolean {
   return /^[0-9a-f]{64}$/i.test(raw)
 }
 
+const VALID_PROGRAM_NAME_RE = /^[A-Za-z0-9._+-]+$/
+
 function isPinnedBinaryName(key: string): key is PinnedHostBinaryName {
   return (PINNED_HOST_BINARY_NAMES as ReadonlyArray<string>).includes(key)
 }
 
-/**
- * Resolve a host binary candidate without shelling out to `which`, inspecting `$PATH`
- * in strict left-to-right order so any trojan prepended to `$PATH` is surfaced immediately
- * for pin verification while skipping OpenAgents-managed shim/launcher directories.
- */
-export function resolveHostBinaryCandidateSync(
-  binaryName: PinnedHostBinaryName,
+function isValidProgramPinName(name: string): boolean {
+  return (
+    name.length > 0 &&
+    name !== "." &&
+    name !== ".." &&
+    VALID_PROGRAM_NAME_RE.test(name)
+  )
+}
+
+function resolveNamedBinaryCandidateSync(
+  binaryName: string,
   options?: ResolveHostBinaryCandidateOptions
 ): ResolvedHostBinaryCandidate | undefined {
   const platform = options?.platform ?? process.platform
@@ -276,14 +289,26 @@ export function resolveHostBinaryCandidateSync(
   return undefined
 }
 
+/**
+ * Resolve a host binary candidate without shelling out to `which`, inspecting `$PATH`
+ * in strict left-to-right order so any trojan prepended to `$PATH` is surfaced immediately
+ * for pin verification while skipping OpenAgents-managed shim/launcher directories.
+ */
+export function resolveHostBinaryCandidateSync(
+  binaryName: PinnedHostBinaryName,
+  options?: ResolveHostBinaryCandidateOptions
+): ResolvedHostBinaryCandidate | undefined {
+  return resolveNamedBinaryCandidateSync(binaryName, options)
+}
+
 export function loadBinaryPinsDocumentSync(
   pinsFilePath: string,
-  forBinary: PinnedHostBinaryName = "git"
+  forBinary: string = "git"
 ): HostBinaryPinsDocument {
   const resolvedStorePath = path.resolve(pinsFilePath)
   let st: fs.Stats | undefined
   try {
-    st = fs.statSync(resolvedStorePath)
+    st = statBinaryFileSync(resolvedStorePath)
   } catch (err) {
     const code = (err as NodeJS.ErrnoException | null)?.code
     if (code === "ENOENT") {
@@ -387,9 +412,47 @@ export function loadBinaryPinsDocumentSync(
     }
   }
 
+  const validatedPrograms: Record<string, HostBinaryPinRecord> = {}
+  const rawPrograms = rec["programs"]
+  if (rawPrograms !== undefined) {
+    if (typeof rawPrograms !== "object" || rawPrograms === null || Array.isArray(rawPrograms)) {
+      throw new BinaryPinDriftError({
+        binaryName: forBinary,
+        reason: "corrupt_pin_store",
+        pinsFilePath: resolvedStorePath,
+        message: `Host binary pin store '${resolvedStorePath}' has invalid 'programs' map.`
+      })
+    }
+    for (const [k, v] of Object.entries(rawPrograms as Record<string, unknown>)) {
+      if (v === undefined) continue
+      if (!isValidProgramPinName(k)) {
+        throw new BinaryPinDriftError({
+          binaryName: forBinary,
+          reason: "corrupt_pin_store",
+          pinsFilePath: resolvedStorePath,
+          message: `Invalid custom program key '${k}' in '${resolvedStorePath}'.`
+        })
+      }
+      const decoded = decodePinRecordOption(v)
+      if (Option.isNone(decoded) || !isValidSha256Hex(decoded.value.sha256)) {
+        throw new BinaryPinDriftError({
+          binaryName: k,
+          reason: "corrupt_pin_store",
+          pinsFilePath: resolvedStorePath,
+          message: `Malformed program pin entry for '${k}' in '${resolvedStorePath}'.`
+        })
+      }
+      validatedPrograms[k] = {
+        ...decoded.value,
+        sha256: decoded.value.sha256.toLowerCase()
+      }
+    }
+  }
+
   const doc: HostBinaryPinsDocument = {
     schema: BINARY_PINS_SCHEMA_VERSION,
-    pins: validatedPins
+    pins: validatedPins,
+    ...(Object.keys(validatedPrograms).length > 0 ? { programs: validatedPrograms } : {})
   }
 
   pinsStoreMemoryCache.set(resolvedStorePath, {
@@ -416,12 +479,17 @@ function writeBinaryPinsDocumentSync(
   if (options?.mergeExisting !== false) {
     try {
       const diskDoc = loadBinaryPinsDocumentSync(resolvedStorePath)
+      const mergedPrograms = {
+        ...(diskDoc.programs ?? {}),
+        ...(doc.programs ?? {})
+      }
       mergedDoc = {
         schema: BINARY_PINS_SCHEMA_VERSION,
         pins: {
           ...diskDoc.pins,
           ...doc.pins
-        }
+        },
+        ...(Object.keys(mergedPrograms).length > 0 ? { programs: mergedPrograms } : {})
       }
     } catch (err) {
       recordNonFatalError("binaryPins.mergeExisting", err)
@@ -438,7 +506,7 @@ function writeBinaryPinsDocumentSync(
     if (process.platform !== "win32") {
       fs.chmodSync(resolvedStorePath, 0o600)
     }
-    const st = fs.statSync(resolvedStorePath)
+    const st = statBinaryFileSync(resolvedStorePath)
     pinsStoreMemoryCache.set(resolvedStorePath, {
       dev: st.dev,
       ino: st.ino,
@@ -486,7 +554,7 @@ export function verifyOrPinHostBinarySync(
     })
   }
 
-  const st = fs.statSync(candidate.realpath)
+  const st = statBinaryFileSync(candidate.realpath)
 
   if (!pinned) {
     const sha256 = computeFileSha256Sync(candidate.realpath)
@@ -641,7 +709,7 @@ export function repinHostBinarySync(
     })
   }
 
-  const st = fs.statSync(candidate.realpath)
+  const st = statBinaryFileSync(candidate.realpath)
   const sha256 = computeFileSha256Sync(candidate.realpath)
   const record: HostBinaryPinRecord = {
     realpath: candidate.realpath,
@@ -681,3 +749,318 @@ export const repinHostBinaryEffect = Effect.fn("Sandbox.BinaryPins.repinHostBina
           })
   })
 })
+
+export interface AcceptProgramBinaryPinOptions extends ResolveHostBinaryCandidateOptions {
+  readonly cwd?: string | undefined
+  readonly pinsFilePath?: string | undefined
+  readonly homeDir?: string | undefined
+  readonly nowIso?: string | undefined
+}
+
+export interface VerifyProgramBinaryPinOptions extends AcceptProgramBinaryPinOptions {
+  readonly allowMissing?: boolean | undefined
+  readonly requireExplicitAccept?: boolean | undefined
+}
+
+export interface ListAcceptedProgramPinsOptions {
+  readonly pinsFilePath?: string | undefined
+  readonly homeDir?: string | undefined
+  readonly includeSystemBinaries?: boolean | undefined
+}
+
+export interface AcceptedProgramPinEntry {
+  readonly programName: string
+  readonly candidatePath: string
+  readonly record: HostBinaryPinRecord
+}
+
+export interface ProgramBinaryVerificationResult {
+  readonly programName: string
+  readonly candidatePath: string
+  readonly record: HostBinaryPinRecord
+  readonly status: HostBinaryVerificationStatus
+  readonly rehashed: boolean
+  readonly elapsedMs: number
+}
+
+function normalizeCustomProgramNameOrThrow(programName: string, pinsFilePath: string): string {
+  const clean = programName.trim()
+  if (!isValidProgramPinName(clean)) {
+    throw new BinaryPinDriftError({
+      binaryName: clean || "<empty>",
+      reason: "invalid_program_name",
+      pinsFilePath,
+      message: `Invalid program name '${programName}'. Expected alphanumeric/._+- identifier without path separators.`
+    })
+  }
+  return clean
+}
+
+function resolveProgramBinaryCandidateSync(
+  programName: string,
+  executablePath?: string | undefined,
+  options?: AcceptProgramBinaryPinOptions
+): ResolvedHostBinaryCandidate | undefined {
+  const platform = options?.platform ?? process.platform
+  const explicit = executablePath?.trim() || options?.overridePath?.trim()
+  if (explicit && explicit.length > 0) {
+    const resolvedExplicit = options?.cwd ? path.resolve(options.cwd, explicit) : path.resolve(explicit)
+    if (!isExecutableRegularFile(resolvedExplicit, platform)) return undefined
+    const real = safeRealpathOrNull(resolvedExplicit)
+    return real ? { candidatePath: resolvedExplicit, realpath: real } : undefined
+  }
+  return resolveNamedBinaryCandidateSync(programName, options)
+}
+
+/**
+ * Explicitly accepts (pins or re-pins) a custom or built-in executable into the `0o600`
+ * `binary-pins.json` manifest (`SHA-256` + canonical `realpath` + `dev`/`ino`/`mtimeMs`/`ctimeMs`).
+ */
+export function acceptProgramBinaryPin(
+  programName: string,
+  executablePath?: string | undefined,
+  options?: AcceptProgramBinaryPinOptions
+): AcceptedProgramPinEntry {
+  const pinsFilePath = resolveEffectiveBinaryPinsPath(options)
+  const normalizedName = normalizeCustomProgramNameOrThrow(programName, pinsFilePath)
+  let store: HostBinaryPinsDocument = { schema: BINARY_PINS_SCHEMA_VERSION, pins: {} }
+  try {
+    store = loadBinaryPinsDocumentSync(pinsFilePath, normalizedName)
+  } catch (err) {
+    if (!(err instanceof BinaryPinDriftError) || err.reason !== "corrupt_pin_store") {
+      throw err
+    }
+  }
+
+  const candidate = resolveProgramBinaryCandidateSync(normalizedName, executablePath, options)
+  if (!candidate) {
+    throw new BinaryPinDriftError({
+      binaryName: normalizedName,
+      reason: "binary_missing",
+      pinsFilePath,
+      message: `Cannot accept program binary pin for '${normalizedName}': executable '${executablePath ?? normalizedName}' was not found or is not executable.`
+    })
+  }
+
+  const st = statBinaryFileSync(candidate.realpath)
+  const sha256 = computeFileSha256Sync(candidate.realpath)
+  const record: HostBinaryPinRecord = {
+    realpath: candidate.realpath,
+    dev: st.dev,
+    ino: st.ino,
+    size: st.size,
+    mtimeMs: st.mtimeMs,
+    ctimeMs: st.ctimeMs,
+    sha256,
+    pinnedAt: options?.nowIso ?? new Date().toISOString()
+  }
+
+  const nextPins = isPinnedBinaryName(normalizedName)
+    ? { ...store.pins, [normalizedName]: record }
+    : store.pins
+  const nextDoc: HostBinaryPinsDocument = {
+    schema: BINARY_PINS_SCHEMA_VERSION,
+    pins: nextPins,
+    programs: {
+      ...(store.programs ?? {}),
+      [normalizedName]: record
+    }
+  }
+  writeBinaryPinsDocumentSync(pinsFilePath, nextDoc)
+  return {
+    programName: normalizedName,
+    candidatePath: candidate.candidatePath,
+    record
+  }
+}
+
+/**
+ * Verifies a custom executable against the `0o600` TOFU pin store (`programs` map),
+ * pinning on first use (unless `requireExplicitAccept: true`) and refusing execution
+ * with `BinaryPinDriftError` on `realpath` or `SHA-256` digest drift until re-accepted
+ * via `acceptProgramBinaryPin` (`psi plugin accept-program <name> [path]`).
+ */
+export function verifyProgramBinaryPin(
+  programName: string,
+  executablePath?: string | undefined,
+  options?: VerifyProgramBinaryPinOptions
+): ProgramBinaryVerificationResult | undefined {
+  const t0 = performance.now()
+  const pinsFilePath = resolveEffectiveBinaryPinsPath(options)
+  const normalizedName = normalizeCustomProgramNameOrThrow(programName, pinsFilePath)
+  const store = loadBinaryPinsDocumentSync(pinsFilePath, normalizedName)
+  const pinned =
+    store.programs?.[normalizedName] ??
+    (isPinnedBinaryName(normalizedName) ? store.pins[normalizedName] : undefined)
+
+  const candidate = resolveProgramBinaryCandidateSync(normalizedName, executablePath, options)
+  if (!candidate) {
+    if (options?.allowMissing) return undefined
+    throw new BinaryPinDriftError({
+      binaryName: normalizedName,
+      reason: "binary_missing",
+      ...(pinned ? { expectedRealpath: pinned.realpath, expectedSha256: pinned.sha256 } : {}),
+      pinsFilePath,
+      message: `Program binary '${normalizedName}' could not be resolved.`
+    })
+  }
+
+  if (!pinned) {
+    if (options?.requireExplicitAccept) {
+      throw new BinaryPinDriftError({
+        binaryName: normalizedName,
+        reason: "program_not_accepted",
+        actualRealpath: candidate.realpath,
+        pinsFilePath,
+        message: `Program '${normalizedName}' ('${candidate.realpath}') has not been accepted yet. Run 'psi plugin accept-program ${normalizedName} ${candidate.realpath}'.`
+      })
+    }
+    const accepted = acceptProgramBinaryPin(normalizedName, executablePath, options)
+    return {
+      programName: normalizedName,
+      candidatePath: accepted.candidatePath,
+      record: accepted.record,
+      status: "pinned_tofu",
+      rehashed: true,
+      elapsedMs: performance.now() - t0
+    }
+  }
+
+  if (candidate.realpath !== pinned.realpath) {
+    throw new BinaryPinDriftError({
+      binaryName: normalizedName,
+      reason: "realpath_mismatch",
+      expectedRealpath: pinned.realpath,
+      actualRealpath: candidate.realpath,
+      expectedSha256: pinned.sha256,
+      pinsFilePath,
+      message: `Program '${normalizedName}' resolved to unexpected realpath '${candidate.realpath}' (pinned '${pinned.realpath}'). Refusing execution until re-accepted via 'psi plugin accept-program ${normalizedName} ${candidate.realpath}'.`
+    })
+  }
+
+  const st = statBinaryFileSync(candidate.realpath)
+  if (
+    st.dev === pinned.dev &&
+    st.ino === pinned.ino &&
+    st.size === pinned.size &&
+    st.mtimeMs === pinned.mtimeMs &&
+    st.ctimeMs === pinned.ctimeMs
+  ) {
+    return {
+      programName: normalizedName,
+      candidatePath: candidate.candidatePath,
+      record: pinned,
+      status: "verified_stat_cache",
+      rehashed: false,
+      elapsedMs: performance.now() - t0
+    }
+  }
+
+  const actualSha256 = computeFileSha256Sync(candidate.realpath)
+  if (actualSha256 !== pinned.sha256) {
+    throw new BinaryPinDriftError({
+      binaryName: normalizedName,
+      reason: "sha256_mismatch",
+      expectedRealpath: pinned.realpath,
+      actualRealpath: candidate.realpath,
+      expectedSha256: pinned.sha256,
+      actualSha256,
+      pinsFilePath,
+      message: `Program '${normalizedName}' at '${candidate.realpath}' failed SHA-256 pin verification (expected ${pinned.sha256}, got ${actualSha256}). Refusing execution until re-accepted via 'psi plugin accept-program ${normalizedName} ${candidate.realpath}'.`
+    })
+  }
+
+  const refreshed: HostBinaryPinRecord = {
+    realpath: candidate.realpath,
+    dev: st.dev,
+    ino: st.ino,
+    size: st.size,
+    mtimeMs: st.mtimeMs,
+    ctimeMs: st.ctimeMs,
+    sha256: actualSha256,
+    pinnedAt: pinned.pinnedAt
+  }
+  writeBinaryPinsDocumentSync(pinsFilePath, {
+    schema: BINARY_PINS_SCHEMA_VERSION,
+    pins: isPinnedBinaryName(normalizedName)
+      ? { ...store.pins, [normalizedName]: refreshed }
+      : store.pins,
+    programs: {
+      ...(store.programs ?? {}),
+      [normalizedName]: refreshed
+    }
+  })
+  return {
+    programName: normalizedName,
+    candidatePath: candidate.candidatePath,
+    record: refreshed,
+    status: "verified_rehashed",
+    rehashed: true,
+    elapsedMs: performance.now() - t0
+  }
+}
+
+export function listAcceptedProgramPins(
+  options?: ListAcceptedProgramPinsOptions
+): ReadonlyArray<AcceptedProgramPinEntry> {
+  const pinsFilePath = resolveEffectiveBinaryPinsPath(options)
+  const store = loadBinaryPinsDocumentSync(pinsFilePath)
+  const merged = new Map<string, HostBinaryPinRecord>()
+  if (options?.includeSystemBinaries) {
+    for (const [k, v] of Object.entries(store.pins)) {
+      if (v) merged.set(k, v)
+    }
+  }
+  for (const [k, v] of Object.entries(store.programs ?? {})) {
+    merged.set(k, v)
+  }
+  return [...merged.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([programName, record]) => ({
+      programName,
+      candidatePath: record.realpath,
+      record
+    }))
+}
+
+export const acceptProgramBinaryPinEffect = Effect.fn("Sandbox.BinaryPins.acceptProgramBinaryPin")(
+  function* (
+    programName: string,
+    executablePath?: string | undefined,
+    options?: AcceptProgramBinaryPinOptions
+  ) {
+    return yield* Effect.try({
+      try: () => acceptProgramBinaryPin(programName, executablePath, options),
+      catch: (err) =>
+        err instanceof BinaryPinDriftError
+          ? err
+          : new BinaryPinDriftError({
+              binaryName: programName || "<empty>",
+              reason: "corrupt_pin_store",
+              pinsFilePath: resolveEffectiveBinaryPinsPath(options),
+              message: err instanceof Error ? err.message : String(err)
+            })
+    })
+  }
+)
+
+export const verifyProgramBinaryPinEffect = Effect.fn("Sandbox.BinaryPins.verifyProgramBinaryPin")(
+  function* (
+    programName: string,
+    executablePath?: string | undefined,
+    options?: VerifyProgramBinaryPinOptions
+  ) {
+    return yield* Effect.try({
+      try: () => verifyProgramBinaryPin(programName, executablePath, options),
+      catch: (err) =>
+        err instanceof BinaryPinDriftError
+          ? err
+          : new BinaryPinDriftError({
+              binaryName: programName || "<empty>",
+              reason: "corrupt_pin_store",
+              pinsFilePath: resolveEffectiveBinaryPinsPath(options),
+              message: err instanceof Error ? err.message : String(err)
+            })
+    })
+  }
+)

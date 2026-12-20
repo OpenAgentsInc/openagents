@@ -401,25 +401,149 @@ function parseArgs(argv: readonly string[]): {
   return { outDir, binDir, pack, currentOnly, compress, emitChecksums, releaseBaseUrl, profile }
 }
 
-const META_SHIM_JS = `#!/usr/bin/env node
+export const POSIX_PSI_LAUNCHER_SH = `#!/bin/sh
+set -eu
+
+SOURCE="$0"
+while [ -L "$SOURCE" ]; do
+  LINK_DIR=$(CDPATH= cd -P -- "$(dirname -- "$SOURCE")" && pwd -P)
+  TARGET=$(readlink "$SOURCE")
+  case "$TARGET" in
+    /*) SOURCE="$TARGET" ;;
+    *) SOURCE="$LINK_DIR/$TARGET" ;;
+  esac
+done
+SCRIPT_DIR=$(CDPATH= cd -P -- "$(dirname -- "$SOURCE")" && pwd -P)
+PKG_DIR=$(CDPATH= cd -P -- "$SCRIPT_DIR/.." && pwd -P)
+
+if [ -n "\${OA_PSIONIC_NATIVE_BIN:-}" ] && [ -f "\${OA_PSIONIC_NATIVE_BIN}" ] && [ -x "\${OA_PSIONIC_NATIVE_BIN}" ]; then
+  OA_PSIONIC_BUNDLED_BIN_DIR=$(CDPATH= cd -P -- "$(dirname -- "$OA_PSIONIC_NATIVE_BIN")" && pwd -P)
+  export OA_PSIONIC_BUNDLED_BIN_DIR
+  exec "$OA_PSIONIC_NATIVE_BIN" "$@"
+fi
+
+UNAME_S=$(uname -s 2>/dev/null || echo "")
+UNAME_M=$(uname -m 2>/dev/null || echo "")
+OS_SLUG=""
+ARCH_SLUG=""
+case "$UNAME_S" in
+  Darwin) OS_SLUG="darwin" ;;
+  Linux) OS_SLUG="linux" ;;
+esac
+case "$UNAME_M" in
+  arm64|aarch64) ARCH_SLUG="arm64" ;;
+  x86_64|amd64) ARCH_SLUG="x64" ;;
+esac
+
+if [ -n "$OS_SLUG" ] && [ -n "$ARCH_SLUG" ]; then
+  SLUG="\${OS_SLUG}-\${ARCH_SLUG}"
+  for CAND in \\
+    "$PKG_DIR/../psionic-code-\${SLUG}/bin/psionic-code" \\
+    "$PKG_DIR/node_modules/@openagentsinc/psionic-code-\${SLUG}/bin/psionic-code" \\
+    "$PKG_DIR/../@openagentsinc/psionic-code-\${SLUG}/bin/psionic-code"
+  do
+    if [ -f "$CAND" ] && [ -x "$CAND" ]; then
+      OA_PSIONIC_BUNDLED_BIN_DIR=$(CDPATH= cd -P -- "$(dirname -- "$CAND")" && pwd -P)
+      export OA_PSIONIC_BUNDLED_BIN_DIR
+      exec "$CAND" "$@"
+    fi
+  done
+
+  SEARCH_DIR="$PKG_DIR"
+  while :; do
+    CAND="$SEARCH_DIR/node_modules/@openagentsinc/psionic-code-\${SLUG}/bin/psionic-code"
+    if [ -f "$CAND" ] && [ -x "$CAND" ]; then
+      OA_PSIONIC_BUNDLED_BIN_DIR=$(CDPATH= cd -P -- "$(dirname -- "$CAND")" && pwd -P)
+      export OA_PSIONIC_BUNDLED_BIN_DIR
+      exec "$CAND" "$@"
+    fi
+    PARENT_DIR=$(dirname -- "$SEARCH_DIR")
+    if [ "$PARENT_DIR" = "$SEARCH_DIR" ]; then
+      break
+    fi
+    SEARCH_DIR="$PARENT_DIR"
+  done
+fi
+
+exec node "$SCRIPT_DIR/psionic-code.js" "$@"
+`
+
+export const WINDOWS_PSI_CMD_LAUNCHER = [
+  "@ECHO off",
+  "SETLOCAL",
+  'SET "SCRIPT_DIR=%~dp0"',
+  'IF EXIST "%SCRIPT_DIR%..\\..\\psionic-code-win32-x64\\bin\\psionic-code.exe" (',
+  '  SET "OA_PSIONIC_BUNDLED_BIN_DIR=%SCRIPT_DIR%..\\..\\psionic-code-win32-x64\\bin"',
+  '  "%SCRIPT_DIR%..\\..\\psionic-code-win32-x64\\bin\\psionic-code.exe" %*',
+  "  EXIT /B %ERRORLEVEL%",
+  ")",
+  'IF EXIST "%SCRIPT_DIR%..\\node_modules\\@openagentsinc\\psionic-code-win32-x64\\bin\\psionic-code.exe" (',
+  '  SET "OA_PSIONIC_BUNDLED_BIN_DIR=%SCRIPT_DIR%..\\node_modules\\@openagentsinc\\psionic-code-win32-x64\\bin"',
+  '  "%SCRIPT_DIR%..\\node_modules\\@openagentsinc\\psionic-code-win32-x64\\bin\\psionic-code.exe" %*',
+  "  EXIT /B %ERRORLEVEL%",
+  ")",
+  'node "%SCRIPT_DIR%psionic-code.js" %*',
+  "EXIT /B %ERRORLEVEL%",
+  ""
+].join("\r\n")
+
+const WINDOWS_POSTINSTALL_MJS = `import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+if (process.platform === "win32") {
+  const binDir = path.dirname(fileURLToPath(import.meta.url));
+  const pkgDir = path.resolve(binDir, "..");
+  const jsRelFromBin = (dotBinDir) => path.relative(dotBinDir, path.join(binDir, "psionic-code.js")).split("/").join("\\\\");
+  const candidateDotBins = [
+    path.resolve(pkgDir, "..", ".bin"),
+    path.resolve(pkgDir, "..", "..", ".bin"),
+  ];
+  for (const dotBin of candidateDotBins) {
+    if (!fs.existsSync(dotBin)) continue;
+    const relJs = jsRelFromBin(dotBin);
+    const cmdBody = ["@ECHO off", "SETLOCAL", \`node "%~dp0\\\\\${relJs}" %*\`, "EXIT /B %ERRORLEVEL%", ""].join("\\r\\n");
+    for (const name of ["psi.cmd", "psionic-code.cmd"]) {
+      const target = path.join(dotBin, name);
+      if (fs.existsSync(target)) {
+        try { fs.writeFileSync(target, cmdBody, "utf8"); } catch {}
+      }
+    }
+  }
+}
+`
+
+export const META_SHIM_JS = `#!/usr/bin/env node
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
+const selfDir = path.dirname(fileURLToPath(import.meta.url));
 const slug = \`\${process.platform}-\${process.arch}\`;
 const pkgName = \`@openagentsinc/psionic-code-\${slug}\`;
 const binName = process.platform === "win32" ? "psionic-code.exe" : "psionic-code";
 
 let binDir = "";
 let binPath = "";
-try {
-  const pkgJsonPath = require.resolve(\`\${pkgName}/package.json\`);
-  binDir = path.join(path.dirname(pkgJsonPath), "bin");
-  binPath = path.join(binDir, binName);
-} catch {
-  // Handled below
+if (process.env.OA_PSIONIC_NATIVE_BIN && fs.existsSync(process.env.OA_PSIONIC_NATIVE_BIN)) {
+  binPath = process.env.OA_PSIONIC_NATIVE_BIN;
+  binDir = path.dirname(binPath);
+} else {
+  try {
+    const pkgJsonPath = require.resolve(\`\${pkgName}/package.json\`);
+    binDir = path.join(path.dirname(pkgJsonPath), "bin");
+    binPath = path.join(binDir, binName);
+  } catch {
+    const siblingBinDir = path.resolve(selfDir, "..", "..", \`psionic-code-\${slug}\`, "bin");
+    const siblingBin = path.join(siblingBinDir, binName);
+    if (fs.existsSync(siblingBin)) {
+      binDir = siblingBinDir;
+      binPath = siblingBin;
+    }
+  }
 }
 
 if (!binPath || !fs.existsSync(binPath)) {
@@ -688,6 +812,125 @@ function resolveNativeSidecarPath(
   return null
 }
 
+export const BUN_COMPILE_NO_ENV_OPTIONS_ARG = "--compile-exec-argv=--no-env-options" as const
+
+export function isBunBytecodeEnabled(
+  env: Readonly<Record<string, string | undefined>> = process.env
+): boolean {
+  return env["PSIONIC_BUN_BYTECODE"] !== "0"
+}
+
+export interface BuildBunCompileArgsOptions {
+  readonly bunTarget: string
+  readonly profile: NpmBuildProfile
+  readonly outExe: string
+  readonly entrypointPath?: string | undefined
+  readonly enableBytecode?: boolean | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+}
+
+export function buildBunCompileArgs(options: BuildBunCompileArgsOptions): readonly string[] {
+  const useBytecode =
+    options.enableBytecode ?? isBunBytecodeEnabled(options.env ?? process.env)
+  return [
+    "build",
+    "--compile",
+    ...(useBytecode ? ["--bytecode", "--format=esm"] : []),
+    BUN_COMPILE_NO_ENV_OPTIONS_ARG,
+    `--target=${options.bunTarget}`,
+    ...buildProfileCompileArgs(options.profile),
+    ...EXTERNAL_OPENTUI_NATIVE_PKGS.flatMap((pkg) => ["--external", pkg]),
+    options.entrypointPath ?? path.join(APP_DIR, "src", "cli.ts"),
+    "--outfile",
+    options.outExe
+  ]
+}
+
+export function isUnsupportedBunBytecodeError(err: unknown): boolean {
+  const rec = err as {
+    readonly message?: unknown
+    readonly stderr?: unknown
+    readonly stdout?: unknown
+  } | null
+  const toText = (v: unknown): string =>
+    Buffer.isBuffer(v) ? v.toString("utf8") : typeof v === "string" ? v : ""
+  const combined = `${toText(rec?.message)}\n${toText(rec?.stderr)}\n${toText(rec?.stdout)}`.toLowerCase()
+  if (!combined.includes("bytecode")) return false
+  return (
+    combined.includes("unsupported") ||
+    combined.includes("not supported") ||
+    combined.includes("cross-compil") ||
+    combined.includes("cannot") ||
+    combined.includes("failed") ||
+    combined.includes("target") ||
+    combined.includes("format")
+  )
+}
+
+export function runBunCompileWithBytecodeFallback(
+  options: BuildBunCompileArgsOptions & {
+    readonly cwd?: string | undefined
+    readonly hostBunTarget?: string | undefined
+    readonly execBun?: ((args: readonly string[]) => void) | undefined
+  }
+): {
+  readonly usedBytecode: boolean
+  readonly retriedWithoutBytecode: boolean
+  readonly args: readonly string[]
+} {
+  const cwd = options.cwd ?? APP_DIR
+  const hostTarget =
+    options.hostBunTarget ??
+    `bun-${process.platform === "win32" ? "windows" : process.platform}-${process.arch}`
+  const isCrossTarget = options.bunTarget !== hostTarget
+  const defaultExec = (args: readonly string[]): void => {
+    const out = execFileSync("bun", [...args], {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"]
+    })
+    if (out.byteLength > 0) {
+      process.stdout.write(out)
+    }
+  }
+  const execBun = options.execBun ?? defaultExec
+  const initialBytecode =
+    options.enableBytecode ?? isBunBytecodeEnabled(options.env ?? process.env)
+  const primaryArgs = buildBunCompileArgs({
+    ...options,
+    enableBytecode: initialBytecode
+  })
+
+  try {
+    execBun(primaryArgs)
+    return {
+      usedBytecode: initialBytecode,
+      retriedWithoutBytecode: false,
+      args: primaryArgs
+    }
+  } catch (err) {
+    if (!initialBytecode || (!isCrossTarget && !isUnsupportedBunBytecodeError(err))) {
+      const rec = err as { readonly stderr?: unknown; readonly stdout?: unknown } | null
+      if (Buffer.isBuffer(rec?.stdout) && rec.stdout.byteLength > 0) process.stdout.write(rec.stdout)
+      if (Buffer.isBuffer(rec?.stderr) && rec.stderr.byteLength > 0) process.stderr.write(rec.stderr)
+      throw err
+    }
+    fs.rmSync(options.outExe, { force: true })
+    console.warn(
+      `[build-npm] --bytecode unsupported on ${options.bunTarget}; retrying cleanly without --bytecode (preserving ${BUN_COMPILE_NO_ENV_OPTIONS_ARG})…`
+    )
+    const fallbackArgs = buildBunCompileArgs({
+      ...options,
+      enableBytecode: false
+    })
+    execBun(fallbackArgs)
+    return {
+      usedBytecode: false,
+      retriedWithoutBytecode: true,
+      args: fallbackArgs
+    }
+  }
+}
+
 function buildPlatformPackage(
   spec: PlatformTargetSpec,
   outDir: string,
@@ -702,17 +945,12 @@ function buildPlatformPackage(
 
   const outExe = path.join(targetBinDir, `psionic-code${spec.exeExt}`)
   const bunTarget = `bun-${spec.os === "win32" ? "windows" : spec.os}-${spec.cpu}`
-  const compileArgs = [
-    "build",
-    "--compile",
-    `--target=${bunTarget}`,
-    ...buildProfileCompileArgs(profile),
-    ...EXTERNAL_OPENTUI_NATIVE_PKGS.flatMap((pkg) => ["--external", pkg]),
-    path.join(APP_DIR, "src", "cli.ts"),
-    "--outfile",
-    outExe
-  ]
-  execFileSync("bun", compileArgs, { cwd: APP_DIR, stdio: "inherit" })
+  runBunCompileWithBytecodeFallback({
+    bunTarget,
+    profile,
+    outExe,
+    cwd: APP_DIR
+  })
 
   const staged: string[] = [`psionic-code${spec.exeExt}`]
 
@@ -773,14 +1011,29 @@ function buildPlatformPackage(
   return pkgDir
 }
 
-function buildMetaPackage(outDir: string, version: string): string {
+function stageCrossPlatformLauncherBins(targetBinDir: string, jsShimSource: string): void {
+  const shimJsPath = path.join(targetBinDir, "psionic-code.js")
+  fs.writeFileSync(shimJsPath, jsShimSource, { mode: 0o755 })
+  for (const posixName of ["psi", "psionic-code"] as const) {
+    const posixPath = path.join(targetBinDir, posixName)
+    fs.writeFileSync(posixPath, POSIX_PSI_LAUNCHER_SH, { mode: 0o755 })
+    if (process.platform !== "win32") {
+      fs.chmodSync(posixPath, 0o755)
+    }
+  }
+  for (const cmdName of ["psi.cmd", "psionic-code.cmd"] as const) {
+    fs.writeFileSync(path.join(targetBinDir, cmdName), WINDOWS_PSI_CMD_LAUNCHER, "utf8")
+  }
+  fs.writeFileSync(path.join(targetBinDir, "postinstall.mjs"), WINDOWS_POSTINSTALL_MJS, "utf8")
+}
+
+export function buildMetaPackage(outDir: string, version: string): string {
   const pkgDir = path.join(outDir, "scoped-psionic-code")
   const targetBinDir = path.join(pkgDir, "bin")
   fs.rmSync(pkgDir, { recursive: true, force: true })
   fs.mkdirSync(targetBinDir, { recursive: true })
 
-  const shimPath = path.join(targetBinDir, "psionic-code.js")
-  fs.writeFileSync(shimPath, META_SHIM_JS, { mode: 0o755 })
+  stageCrossPlatformLauncherBins(targetBinDir, META_SHIM_JS)
 
   const optionalDependencies: Record<string, string> = {}
   for (const spec of PLATFORM_TARGETS) {
@@ -796,11 +1049,16 @@ function buildMetaPackage(outDir: string, version: string): string {
     homepage: PKG_JSON.homepage ?? "https://openagents.com/psionic-code",
     ...(PKG_JSON.keywords ? { keywords: PKG_JSON.keywords } : {}),
     bin: {
-      "psionic-code": "./bin/psionic-code.js",
-      psi: "./bin/psionic-code.js"
+      "psionic-code": "./bin/psionic-code",
+      psi: "./bin/psi"
     },
     exports: {
+      "./bin/psi": "./bin/psi",
+      "./bin/psionic-code": "./bin/psionic-code",
       "./bin/psionic-code.js": "./bin/psionic-code.js"
+    },
+    scripts: {
+      postinstall: "node ./bin/postinstall.mjs"
     },
     files: ["bin/", "README.md", "LICENSE"],
     engines: {
@@ -825,14 +1083,13 @@ function buildMetaPackage(outDir: string, version: string): string {
   return pkgDir
 }
 
-function buildUnscopedAliasPackage(outDir: string, version: string): string {
+export function buildUnscopedAliasPackage(outDir: string, version: string): string {
   const pkgDir = path.join(outDir, "psionic-code")
   const targetBinDir = path.join(pkgDir, "bin")
   fs.rmSync(pkgDir, { recursive: true, force: true })
   fs.mkdirSync(targetBinDir, { recursive: true })
 
-  const shimPath = path.join(targetBinDir, "psionic-code.js")
-  fs.writeFileSync(shimPath, ALIAS_SHIM_JS, { mode: 0o755 })
+  stageCrossPlatformLauncherBins(targetBinDir, ALIAS_SHIM_JS)
 
   const pkgJson = {
     name: "psionic-code",
@@ -843,8 +1100,11 @@ function buildUnscopedAliasPackage(outDir: string, version: string): string {
     homepage: PKG_JSON.homepage ?? "https://openagents.com/psionic-code",
     ...(PKG_JSON.keywords ? { keywords: PKG_JSON.keywords } : {}),
     bin: {
-      "psionic-code": "./bin/psionic-code.js",
-      psi: "./bin/psionic-code.js"
+      "psionic-code": "./bin/psionic-code",
+      psi: "./bin/psi"
+    },
+    scripts: {
+      postinstall: "node ./bin/postinstall.mjs"
     },
     files: ["bin/", "README.md", "LICENSE"],
     engines: {

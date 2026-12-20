@@ -30,13 +30,43 @@ import {
 } from "@openagentsinc/shared/plugin-vnext.ts"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import type { HttpClient } from "effect/http"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
 import {
-  hostnameMatchesSecretAllowlist,
-  SessionNonceSecretVault,
-  type SecretVault
-} from "./secretScrubber.ts"
+  buildDpopBoundAuthHeaders,
+  type BrokerDpopProofResult,
+  type CreateBrokerDpopProofInput,
+  createDpopProof,
+  type DpopKeyPair,
+  type ExchangeBrokerIdJagInput,
+  exchangeSubjectTokenForIdJag,
+  generateDpopKeyPair,
+  ID_JAG_TOKEN_TYPE,
+  type OAuthEndpointSecurityError,
+  type OAuthExtensionError,
+  type OAuthExtensionTokenResult,
+  PluginBrokerDpopRegistry,
+  redeemIdJagForMcpToken,
+  runEnterpriseManagedAuth,
+  verifyDpopProof
+} from "./oauthDpopIdJag.ts"
+import { hostnameMatchesSecretAllowlist, SessionNonceSecretVault, type SecretVault } from "./secretScrubber.ts"
+
+export {
+  buildDpopBoundAuthHeaders,
+  type BrokerDpopProofResult,
+  type CreateBrokerDpopProofInput,
+  createDpopProof,
+  type DpopKeyPair,
+  type ExchangeBrokerIdJagInput,
+  exchangeSubjectTokenForIdJag,
+  generateDpopKeyPair,
+  ID_JAG_TOKEN_TYPE,
+  redeemIdJagForMcpToken,
+  runEnterpriseManagedAuth,
+  verifyDpopProof
+}
 
 export const PLUGIN_ACCOUNT_SWITCH_HEADERS = [
   "x-openagents-plugin-account",
@@ -842,13 +872,15 @@ export class X402TurnSpendTracker {
 
 export interface RegisterPluginAccountProfileInput {
   readonly pluginId: string
-  readonly profileId: string // e.g. "personal", "work"
+  readonly profileId: string
   readonly secretValue: string
-  readonly headerName?: string | undefined // default: "Authorization"
-  readonly headerPrefix?: string | undefined // default: "Bearer " for Authorization, "" otherwise
-  readonly targetHost?: string | undefined // optional per-host scoping within grant.allowedHosts
+  readonly headerName?: string | undefined
+  readonly headerPrefix?: string | undefined
+  readonly targetHost?: string | undefined
   readonly persistToKeychain?: boolean | undefined
   readonly setActive?: boolean | undefined
+  readonly dpopKeyPair?: DpopKeyPair | boolean | undefined
+  readonly dpopNonce?: string | undefined
 }
 
 export interface PluginAccountProfileMetadata {
@@ -858,6 +890,7 @@ export interface PluginAccountProfileMetadata {
   readonly placeholder: string
   readonly headerName: string
   readonly targetHost?: string | undefined
+  readonly dpopJkt?: string | undefined
   readonly active: boolean
 }
 
@@ -884,27 +917,26 @@ export interface PluginAccountBrokerShape {
   readonly revokePluginGrant: (pluginId: string) => void
   readonly getPluginGrant: (pluginId: string) => PluginGrantRecord | undefined
   readonly isPluginRevoked?: ((pluginId: string) => boolean) | undefined
-  readonly registerAccountProfileEffect: (
-    input: RegisterPluginAccountProfileInput
-  ) => Effect.Effect<PluginAccountProfileMetadata, PluginAccountBrokerError>
-  readonly switchActiveProfile: (
-    pluginId: string,
-    profileId: string,
-    targetHost?: string | undefined
-  ) => PluginAccountProfileMetadata
-  readonly getActiveProfileId: (
-    pluginId: string,
-    targetHost?: string | undefined
-  ) => string | undefined
+  readonly registerAccountProfileEffect: (input: RegisterPluginAccountProfileInput) => Effect.Effect<PluginAccountProfileMetadata, PluginAccountBrokerError>
+  readonly switchActiveProfile: (pluginId: string, profileId: string, targetHost?: string | undefined) => PluginAccountProfileMetadata
+  readonly getActiveProfileId: (pluginId: string, targetHost?: string | undefined) => string | undefined
   readonly listProfiles: (pluginId?: string | undefined) => ReadonlyArray<PluginAccountProfileMetadata>
   readonly resolveOutboundHeaders: (input: {
     readonly pluginId: string
     readonly targetHost: string
+    readonly method?: string | undefined
+    readonly targetUrl?: string | undefined
+    readonly dpopNonce?: string | undefined
+    readonly nowMs?: number | undefined
     readonly requestHeaders?: Readonly<Record<string, string | ReadonlyArray<string> | undefined>> | undefined
-  }) => {
-    readonly profileId: string
-    readonly injectedHeaders: Readonly<Record<string, string>>
-  }
+  }) => { readonly profileId: string; readonly injectedHeaders: Readonly<Record<string, string>> }
+  readonly getOrCreateDpopKeyPair: (pluginId: string, profileId: string) => DpopKeyPair
+  readonly createDpopProofForProfile: (input: CreateBrokerDpopProofInput) => BrokerDpopProofResult
+  readonly exchangeIdJagAccountProfileEffect: (input: ExchangeBrokerIdJagInput) => Effect.Effect<
+    { readonly profile: PluginAccountProfileMetadata; readonly token: OAuthExtensionTokenResult; readonly dpopJkt?: string | undefined },
+    PluginAccountBrokerError | OAuthExtensionError | OAuthEndpointSecurityError,
+    HttpClient.HttpClient
+  >
   readonly buildChildPlaceholderEnv: (pluginId: string) => Readonly<Record<string, string>>
   readonly getAllScrubSecrets: () => ReadonlyArray<string>
   readonly interceptX402Challenge: (input: {
@@ -947,6 +979,7 @@ export class PluginAccountBrokerService {
   private readonly profilesByPlugin = new Map<string, Map<string, StoredAccountProfile>>()
   private readonly activeProfileByPluginKey = new Map<string, string>()
   private readonly revokedPluginIds = new Set<string>()
+  private readonly dpopRegistry = new PluginBrokerDpopRegistry()
   private disposed = false
 
   constructor(options: PluginAccountBrokerOptions = {}) {
@@ -957,10 +990,7 @@ export class PluginAccountBrokerService {
 
   private assertNotDisposed(): void {
     if (this.disposed) {
-      throw new PluginAccountBrokerError({
-        code: "broker_disposed",
-        message: "PluginAccountBroker has been disposed and zeroed."
-      })
+      throw new PluginAccountBrokerError({ code: "broker_disposed", message: "PluginAccountBroker has been disposed and zeroed." })
     }
   }
 
@@ -975,13 +1005,10 @@ export class PluginAccountBrokerService {
     const validated = validatePluginGrantRecord(grant)
     this.revokedPluginIds.delete(validated.pluginId)
     this.spendTracker.setPluginGrant(validated)
-    // Sync `SecretVault` `allowedHosts` for all registered profiles of this plugin (`R5` #3b)
     const pluginMap = this.profilesByPlugin.get(validated.pluginId)
     if (pluginMap && !this.vault.isDisposed()) {
       for (const entry of pluginMap.values()) {
-        this.vault.register(entry.vaultSlotName, entry.secretBytes.toString("utf8"), {
-          allowedHosts: validated.allowedHosts
-        })
+        this.vault.register(entry.vaultSlotName, entry.secretBytes.toString("utf8"), { allowedHosts: validated.allowedHosts })
       }
     }
   }
@@ -990,11 +1017,10 @@ export class PluginAccountBrokerService {
     const cleanPlugin = pluginId.trim().toLowerCase()
     this.revokedPluginIds.add(cleanPlugin)
     this.spendTracker.revokePluginGrant(cleanPlugin)
+    this.dpopRegistry.clearPlugin(cleanPlugin)
     const pluginMap = this.profilesByPlugin.get(cleanPlugin)
     if (pluginMap && !this.vault.isDisposed()) {
-      for (const entry of pluginMap.values()) {
-        this.vault.unregister(entry.vaultSlotName)
-      }
+      for (const entry of pluginMap.values()) this.vault.unregister(entry.vaultSlotName)
     }
   }
 
@@ -1014,61 +1040,43 @@ export class PluginAccountBrokerService {
       self.assertNotDisposed()
       const cleanPlugin = input.pluginId.trim().toLowerCase()
       if (!isValidPluginId(cleanPlugin)) {
-        return yield* new PluginAccountBrokerError({
-          code: "invalid_plugin_id",
-          pluginId: input.pluginId,
-          message: `Invalid pluginId '${input.pluginId}'.`
-        })
+        return yield* new PluginAccountBrokerError({ code: "invalid_plugin_id", pluginId: input.pluginId, message: `Invalid pluginId '${input.pluginId}'.` })
       }
       const cleanProfile = input.profileId.trim().toLowerCase()
       if (!/^[a-z0-9._-]+$/.test(cleanProfile)) {
-        return yield* new PluginAccountBrokerError({
-          code: "invalid_profile_id",
-          pluginId: cleanPlugin,
-          profileId: input.profileId,
-          message: `Invalid profileId '${input.profileId}'.`
-        })
+        return yield* new PluginAccountBrokerError({ code: "invalid_profile_id", pluginId: cleanPlugin, profileId: input.profileId, message: `Invalid profileId '${input.profileId}'.` })
       }
 
+      const boundDpop =
+        input.dpopKeyPair === true
+          ? self.dpopRegistry.bind(cleanPlugin, cleanProfile, undefined, input.dpopNonce)
+          : input.dpopKeyPair && typeof input.dpopKeyPair === "object"
+            ? self.dpopRegistry.bind(cleanPlugin, cleanProfile, input.dpopKeyPair, input.dpopNonce)
+            : undefined
       const headerName = (input.headerName ?? "Authorization").trim() || "Authorization"
       const headerPrefix =
         input.headerPrefix ??
-        (headerName.toLowerCase() === "authorization" ? "Bearer " : "")
+        (headerName.toLowerCase() === "authorization" ? (boundDpop ? "DPoP " : "Bearer ") : "")
       const cleanHost = input.targetHost?.trim().toLowerCase()
       const grant = self.spendTracker.getPluginGrant(cleanPlugin)
-      const allowedHosts =
-        grant && grant.allowedHosts.length > 0
-          ? grant.allowedHosts
-          : cleanHost
-            ? [cleanHost]
-            : []
+      const allowedHosts = grant && grant.allowedHosts.length > 0 ? grant.allowedHosts : cleanHost ? [cleanHost] : []
 
       if (input.persistToKeychain !== false) {
         yield* storePluginSecretInKeychainEffect(
-          {
-            pluginId: cleanPlugin,
-            profileId: cleanProfile,
-            slotName: headerName.toLowerCase(),
-            secretValue: input.secretValue
-          },
+          { pluginId: cleanPlugin, profileId: cleanProfile, slotName: headerName.toLowerCase(), secretValue: input.secretValue },
           self.options
         )
       }
 
       const safeSlotName = `plg_${cleanPlugin.replace(/\//g, "_")}_${cleanProfile}_${headerName.toLowerCase().replace(/[^a-z0-9_]/g, "_")}`
-      const placeholder = self.vault.register(safeSlotName, input.secretValue, {
-        allowedHosts
-      })
+      const placeholder = self.vault.register(safeSlotName, input.secretValue, { allowedHosts })
 
       let pluginMap = self.profilesByPlugin.get(cleanPlugin)
       if (!pluginMap) {
         pluginMap = new Map()
         self.profilesByPlugin.set(cleanPlugin, pluginMap)
       }
-      const prev = pluginMap.get(cleanProfile)
-      if (prev) {
-        prev.secretBytes.fill(0)
-      }
+      pluginMap.get(cleanProfile)?.secretBytes.fill(0)
 
       const stored: StoredAccountProfile = {
         pluginId: cleanPlugin,
@@ -1085,22 +1093,20 @@ export class PluginAccountBrokerService {
       const scopeKey = self.makeActiveScopeKey(cleanPlugin, cleanHost)
       const shouldActivate =
         input.setActive === true ||
-        (!self.activeProfileByPluginKey.has(scopeKey) &&
-          !self.activeProfileByPluginKey.has(cleanPlugin))
+        (!self.activeProfileByPluginKey.has(scopeKey) && !self.activeProfileByPluginKey.has(cleanPlugin))
       if (shouldActivate) {
         self.activeProfileByPluginKey.set(scopeKey, cleanProfile)
         if (!cleanHost || !self.activeProfileByPluginKey.has(cleanPlugin)) {
           self.activeProfileByPluginKey.set(cleanPlugin, cleanProfile)
         }
       }
-
       return self.toMetadata(stored)
     })
   }
 
   private toMetadata(stored: StoredAccountProfile): PluginAccountProfileMetadata {
-    const active =
-      this.getActiveProfileId(stored.pluginId, stored.targetHost) === stored.profileId
+    const active = this.getActiveProfileId(stored.pluginId, stored.targetHost) === stored.profileId
+    const dpopEntry = this.dpopRegistry.get(stored.pluginId, stored.profileId)
     return {
       pluginId: stored.pluginId,
       profileId: stored.profileId,
@@ -1108,45 +1114,28 @@ export class PluginAccountBrokerService {
       placeholder: stored.placeholder,
       headerName: stored.headerName,
       ...(stored.targetHost !== undefined ? { targetHost: stored.targetHost } : {}),
+      ...(dpopEntry ? { dpopJkt: dpopEntry.keyPair.jkt } : {}),
       active
     }
   }
 
-  switchActiveProfile(
-    pluginId: string,
-    profileId: string,
-    targetHost?: string | undefined
-  ): PluginAccountProfileMetadata {
+  switchActiveProfile(pluginId: string, profileId: string, targetHost?: string | undefined): PluginAccountProfileMetadata {
     this.assertNotDisposed()
     const cleanPlugin = pluginId.trim().toLowerCase()
     const cleanProfile = profileId.trim().toLowerCase()
-    const pluginMap = this.profilesByPlugin.get(cleanPlugin)
-    const found = pluginMap?.get(cleanProfile)
+    const found = this.profilesByPlugin.get(cleanPlugin)?.get(cleanProfile)
     if (!found) {
-      throw new PluginAccountBrokerError({
-        code: "unknown_account_profile",
-        pluginId: cleanPlugin,
-        profileId: cleanProfile,
-        message: `Account profile '${cleanProfile}' is not registered for plugin '${cleanPlugin}'.`
-      })
+      throw new PluginAccountBrokerError({ code: "unknown_account_profile", pluginId: cleanPlugin, profileId: cleanProfile, message: `Account profile '${cleanProfile}' is not registered for plugin '${cleanPlugin}'.` })
     }
-    const scopeKey = this.makeActiveScopeKey(cleanPlugin, targetHost ?? found.targetHost)
-    this.activeProfileByPluginKey.set(scopeKey, cleanProfile)
-    if (!targetHost) {
-      this.activeProfileByPluginKey.set(cleanPlugin, cleanProfile)
-    }
+    this.activeProfileByPluginKey.set(this.makeActiveScopeKey(cleanPlugin, targetHost ?? found.targetHost), cleanProfile)
+    if (!targetHost) this.activeProfileByPluginKey.set(cleanPlugin, cleanProfile)
     return this.toMetadata(found)
   }
 
-  getActiveProfileId(
-    pluginId: string,
-    targetHost?: string | undefined
-  ): string | undefined {
+  getActiveProfileId(pluginId: string, targetHost?: string | undefined): string | undefined {
     const cleanPlugin = pluginId.trim().toLowerCase()
     if (targetHost) {
-      const hostScoped = this.activeProfileByPluginKey.get(
-        this.makeActiveScopeKey(cleanPlugin, targetHost)
-      )
+      const hostScoped = this.activeProfileByPluginKey.get(this.makeActiveScopeKey(cleanPlugin, targetHost))
       if (hostScoped) return hostScoped
     }
     return this.activeProfileByPluginKey.get(cleanPlugin)
@@ -1158,15 +1147,11 @@ export class PluginAccountBrokerService {
     if (pluginId) {
       const map = this.profilesByPlugin.get(pluginId.trim().toLowerCase())
       if (!map) return []
-      for (const entry of map.values()) {
-        out.push(this.toMetadata(entry))
-      }
+      for (const entry of map.values()) out.push(this.toMetadata(entry))
       return out
     }
     for (const map of this.profilesByPlugin.values()) {
-      for (const entry of map.values()) {
-        out.push(this.toMetadata(entry))
-      }
+      for (const entry of map.values()) out.push(this.toMetadata(entry))
     }
     return out
   }
@@ -1174,88 +1159,127 @@ export class PluginAccountBrokerService {
   resolveOutboundHeaders(input: {
     readonly pluginId: string
     readonly targetHost: string
-    readonly requestHeaders?:
-      | Readonly<Record<string, string | ReadonlyArray<string> | undefined>>
-      | undefined
-  }): {
-    readonly profileId: string
-    readonly injectedHeaders: Readonly<Record<string, string>>
-  } {
+    readonly method?: string | undefined
+    readonly targetUrl?: string | undefined
+    readonly dpopNonce?: string | undefined
+    readonly nowMs?: number | undefined
+    readonly requestHeaders?: Readonly<Record<string, string | ReadonlyArray<string> | undefined>> | undefined
+  }): { readonly profileId: string; readonly injectedHeaders: Readonly<Record<string, string>> } {
     this.assertNotDisposed()
     const cleanPlugin = input.pluginId.trim().toLowerCase()
-    const cleanHost = input.targetHost
-      .trim()
-      .toLowerCase()
-      .replace(/^\[|\]$/g, "")
-      .replace(/\.$/, "")
+    const cleanHost = input.targetHost.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "")
 
     const grant = this.spendTracker.getPluginGrant(cleanPlugin)
     if (!grant || !hostnameMatchesSecretAllowlist(cleanHost, grant.allowedHosts)) {
-      throw new PluginAccountBrokerError({
-        code: "host_not_granted",
-        pluginId: cleanPlugin,
-        message: `Target host '${cleanHost}' is not in PluginGrantRecord.allowedHosts for plugin '${cleanPlugin}'.`
-      })
+      throw new PluginAccountBrokerError({ code: "host_not_granted", pluginId: cleanPlugin, message: `Target host '${cleanHost}' is not in PluginGrantRecord.allowedHosts for plugin '${cleanPlugin}'.` })
     }
 
     const pluginMap = this.profilesByPlugin.get(cleanPlugin)
-    if (!pluginMap || pluginMap.size === 0) {
-      return { profileId: "none", injectedHeaders: {} }
-    }
+    if (!pluginMap || pluginMap.size === 0) return { profileId: "none", injectedHeaders: {} }
 
-    const requestedProfile = extractRequestedAccountProfileHeader(input.requestHeaders)
-    const selectedProfileId =
-      requestedProfile ?? this.getActiveProfileId(cleanPlugin, cleanHost)
-
-    if (!selectedProfileId) {
-      return { profileId: "none", injectedHeaders: {} }
-    }
+    const selectedProfileId = extractRequestedAccountProfileHeader(input.requestHeaders) ?? this.getActiveProfileId(cleanPlugin, cleanHost)
+    if (!selectedProfileId) return { profileId: "none", injectedHeaders: {} }
 
     const entry = pluginMap.get(selectedProfileId)
     if (!entry) {
-      throw new PluginAccountBrokerError({
-        code: "unknown_account_profile",
-        pluginId: cleanPlugin,
-        profileId: selectedProfileId,
-        message: `Requested account profile '${selectedProfileId}' is not registered for plugin '${cleanPlugin}'.`
-      })
+      throw new PluginAccountBrokerError({ code: "unknown_account_profile", pluginId: cleanPlugin, profileId: selectedProfileId, message: `Requested account profile '${selectedProfileId}' is not registered for plugin '${cleanPlugin}'.` })
     }
-
     if (entry.targetHost && !hostnameMatchesSecretAllowlist(cleanHost, [entry.targetHost])) {
-      throw new PluginAccountBrokerError({
-        code: "host_not_granted",
-        pluginId: cleanPlugin,
-        profileId: selectedProfileId,
-        message: `Account profile '${selectedProfileId}' is restricted to host '${entry.targetHost}' (got '${cleanHost}').`
-      })
+      throw new PluginAccountBrokerError({ code: "host_not_granted", pluginId: cleanPlugin, profileId: selectedProfileId, message: `Account profile '${selectedProfileId}' is restricted to host '${entry.targetHost}' (got '${cleanHost}').` })
     }
 
     const rawSecret = entry.secretBytes.toString("utf8")
-    return {
-      profileId: entry.profileId,
-      injectedHeaders: {
-        [entry.headerName]: `${entry.headerPrefix}${rawSecret}`
+    const dpopEntry = this.dpopRegistry.get(cleanPlugin, entry.profileId)
+    if (dpopEntry) {
+      const bound = buildDpopBoundAuthHeaders({
+        accessToken: rawSecret,
+        keyPair: dpopEntry.keyPair,
+        method: input.method ?? "POST",
+        url: input.targetUrl ?? `https://${cleanHost}/`,
+        nonce: input.dpopNonce ?? dpopEntry.nonce,
+        nowMs: input.nowMs
+      })
+      return {
+        profileId: entry.profileId,
+        injectedHeaders: {
+          [entry.headerName]: entry.headerName.toLowerCase() === "authorization" ? bound.Authorization : `${entry.headerPrefix}${rawSecret}`,
+          DPoP: bound.DPoP
+        }
       }
     }
+    return { profileId: entry.profileId, injectedHeaders: { [entry.headerName]: `${entry.headerPrefix}${rawSecret}` } }
   }
 
-  /**
-   * Returns child/mod-safe environment bindings containing `0` plaintext tokens — only active
-   * profile label and `SessionNonceSecretVault` placeholder token!
-   */
+  getOrCreateDpopKeyPair(pluginId: string, profileId: string): DpopKeyPair {
+    this.assertNotDisposed()
+    return this.dpopRegistry.bind(pluginId, profileId)
+  }
+
+  createDpopProofForProfile(input: CreateBrokerDpopProofInput): BrokerDpopProofResult {
+    this.assertNotDisposed()
+    const cleanPlugin = input.pluginId.trim().toLowerCase()
+    const selectedProfile = (input.profileId?.trim().toLowerCase() || this.getActiveProfileId(cleanPlugin)) ?? ""
+    const entry = this.profilesByPlugin.get(cleanPlugin)?.get(selectedProfile)
+    if (!entry) {
+      throw new PluginAccountBrokerError({ code: "unknown_account_profile", pluginId: cleanPlugin, ...(selectedProfile ? { profileId: selectedProfile } : {}), message: `No active account profile for plugin '${cleanPlugin}'.` })
+    }
+    const keyPair = this.dpopRegistry.bind(cleanPlugin, entry.profileId, undefined, input.nonce)
+    const dpopState = this.dpopRegistry.get(cleanPlugin, entry.profileId)
+    const rawSecret = entry.secretBytes.toString("utf8")
+    const headers = buildDpopBoundAuthHeaders({
+      accessToken: rawSecret,
+      keyPair,
+      method: input.method,
+      url: input.targetUrl,
+      nonce: input.nonce ?? dpopState?.nonce,
+      nowMs: input.nowMs
+    })
+    return { profileId: entry.profileId, jkt: keyPair.jkt, authorization: headers.Authorization, dpopProof: headers.DPoP }
+  }
+
+  readonly exchangeIdJagAccountProfileEffect = (
+    input: ExchangeBrokerIdJagInput
+  ): Effect.Effect<
+    { readonly profile: PluginAccountProfileMetadata; readonly token: OAuthExtensionTokenResult; readonly dpopJkt?: string | undefined },
+    PluginAccountBrokerError | OAuthExtensionError | OAuthEndpointSecurityError,
+    HttpClient.HttpClient
+  > => {
+    const self = this
+    return Effect.gen(function* () {
+      self.assertNotDisposed()
+      const dpopKeyPair =
+        input.bindDpop === true
+          ? self.dpopRegistry.bind(input.pluginId, input.profileId)
+          : input.bindDpop && typeof input.bindDpop === "object"
+            ? self.dpopRegistry.bind(input.pluginId, input.profileId, input.bindDpop)
+            : input.dpopKeyPair
+              ? self.dpopRegistry.bind(input.pluginId, input.profileId, input.dpopKeyPair)
+              : undefined
+      const token = yield* runEnterpriseManagedAuth({ ...input, dpopKeyPair })
+      const profile = yield* self.registerAccountProfileEffect({
+        pluginId: input.pluginId,
+        profileId: input.profileId,
+        secretValue: token.accessToken,
+        targetHost: input.targetHost ?? new URL(input.resourceUrl).hostname,
+        ...(dpopKeyPair ? { dpopKeyPair, headerPrefix: "DPoP " } : {}),
+        ...(token.dpopNonce ? { dpopNonce: token.dpopNonce } : {}),
+        persistToKeychain: input.persistToKeychain ?? false,
+        setActive: input.setActive ?? true
+      })
+      return { profile, token, ...(dpopKeyPair ? { dpopJkt: dpopKeyPair.jkt } : {}) }
+    })
+  }
+
   buildChildPlaceholderEnv(pluginId: string): Readonly<Record<string, string>> {
     this.assertNotDisposed()
     const cleanPlugin = pluginId.trim().toLowerCase()
     const activeId = this.getActiveProfileId(cleanPlugin)
-    const pluginMap = this.profilesByPlugin.get(cleanPlugin)
     const envPrefix = `OA_PLUGIN_${cleanPlugin.replace(/[^a-z0-9]/gi, "_").toUpperCase()}`
     const out: Record<string, string> = {}
     if (activeId) {
       out[`${envPrefix}_ACCOUNT`] = activeId
-      const activeEntry = pluginMap?.get(activeId)
-      if (activeEntry) {
-        out[`${envPrefix}_TOKEN`] = activeEntry.placeholder
-      }
+      const activeEntry = this.profilesByPlugin.get(cleanPlugin)?.get(activeId)
+      if (activeEntry) out[`${envPrefix}_TOKEN`] = activeEntry.placeholder
     }
     return out
   }
@@ -1264,16 +1288,12 @@ export class PluginAccountBrokerService {
     if (this.disposed) return []
     const secrets = new Set<string>()
     for (const item of this.vault.getScrubEntries()) {
-      if (item.secretValue.length > 0) {
-        secrets.add(item.secretValue)
-      }
+      if (item.secretValue.length > 0) secrets.add(item.secretValue)
     }
     for (const map of this.profilesByPlugin.values()) {
       for (const entry of map.values()) {
         const val = entry.secretBytes.toString("utf8")
-        if (val.length > 0) {
-          secrets.add(val)
-        }
+        if (val.length > 0) secrets.add(val)
       }
     }
     return [...secrets]
@@ -1290,19 +1310,15 @@ export class PluginAccountBrokerService {
     readonly clearingHandler?: CapabilityClearingHandler | undefined
   }): Promise<X402SettlementResult> {
     this.assertNotDisposed()
-    return this.spendTracker.evaluateAndSettleChallenge({
-      ...input,
-      clearingHandler: input.clearingHandler ?? this.options.clearingHandler
-    })
+    return this.spendTracker.evaluateAndSettleChallenge({ ...input, clearingHandler: input.clearingHandler ?? this.options.clearingHandler })
   }
 
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.dpopRegistry.clearAll()
     for (const map of this.profilesByPlugin.values()) {
-      for (const entry of map.values()) {
-        entry.secretBytes.fill(0)
-      }
+      for (const entry of map.values()) entry.secretBytes.fill(0)
       map.clear()
     }
     this.profilesByPlugin.clear()
@@ -1338,10 +1354,7 @@ export class ConnectorMultiAccountState {
   readonly spendTracker: X402TurnSpendTracker
   private readonly accountBroker: PluginAccountBrokerShape | undefined
   private readonly clearingHandler: CapabilityClearingHandler | undefined
-  private readonly profiles = new Map<
-    string,
-    Map<string, { readonly headerName: string; readonly secretBytes: Buffer }>
-  >()
+  private readonly profiles = new Map<string, Map<string, { readonly headerName: string; readonly secretBytes: Buffer }>>()
   private readonly activeProfile = new Map<string, string>()
 
   constructor(opts?: {
@@ -1349,8 +1362,7 @@ export class ConnectorMultiAccountState {
     readonly accountBroker?: PluginAccountBrokerShape | undefined
     readonly clearingHandler?: CapabilityClearingHandler | undefined
   }) {
-    this.spendTracker =
-      opts?.spendTracker ?? opts?.accountBroker?.spendTracker ?? new X402TurnSpendTracker()
+    this.spendTracker = opts?.spendTracker ?? opts?.accountBroker?.spendTracker ?? new X402TurnSpendTracker()
     this.accountBroker = opts?.accountBroker
     this.clearingHandler = opts?.clearingHandler
   }
@@ -1369,12 +1381,7 @@ export class ConnectorMultiAccountState {
   }): { readonly connectorId: string; readonly activeProfileId: string } {
     const cleanProfile = input.profileId.trim().toLowerCase()
     if (!/^[a-z0-9._-]+$/i.test(cleanProfile)) {
-      throw new PluginAccountBrokerError({
-        code: "invalid_profile_id",
-        pluginId: input.connectorId,
-        profileId: input.profileId,
-        message: `Invalid account profile '${input.profileId}'`
-      })
+      throw new PluginAccountBrokerError({ code: "invalid_profile_id", pluginId: input.connectorId, profileId: input.profileId, message: `Invalid account profile '${input.profileId}'` })
     }
     if (input.secretValue !== undefined && input.secretValue.length > 0) {
       let pMap = this.profiles.get(input.scopeKey)
@@ -1383,23 +1390,12 @@ export class ConnectorMultiAccountState {
         this.profiles.set(input.scopeKey, pMap)
       }
       pMap.get(cleanProfile)?.secretBytes.fill(0)
-      pMap.set(cleanProfile, {
-        headerName: (input.headerName ?? "Authorization").trim() || "Authorization",
-        secretBytes: Buffer.from(input.secretValue, "utf8")
-      })
-    } else {
-      const pMap = this.profiles.get(input.scopeKey)
-      if (!pMap?.has(cleanProfile)) {
-        if (!this.accountBroker) {
-          throw new PluginAccountBrokerError({
-            code: "unknown_account_profile",
-            pluginId: input.connectorId,
-            profileId: cleanProfile,
-            message: `Account profile '${cleanProfile}' is not registered on connector '${input.connectorId}'`
-          })
-        }
-        this.accountBroker.switchActiveProfile(input.connectorId, cleanProfile)
+      pMap.set(cleanProfile, { headerName: (input.headerName ?? "Authorization").trim() || "Authorization", secretBytes: Buffer.from(input.secretValue, "utf8") })
+    } else if (!this.profiles.get(input.scopeKey)?.has(cleanProfile)) {
+      if (!this.accountBroker) {
+        throw new PluginAccountBrokerError({ code: "unknown_account_profile", pluginId: input.connectorId, profileId: cleanProfile, message: `Account profile '${cleanProfile}' is not registered on connector '${input.connectorId}'` })
       }
+      this.accountBroker.switchActiveProfile(input.connectorId, cleanProfile)
     }
     this.activeProfile.set(input.scopeKey, cleanProfile)
     return { connectorId: input.connectorId, activeProfileId: cleanProfile }
@@ -1412,15 +1408,13 @@ export class ConnectorMultiAccountState {
     readonly baseHeaders: Record<string, string>
     readonly requestedProfileId?: string | undefined
   }): { readonly applied: boolean; readonly headers: Record<string, string> } {
-    const selected =
-      input.requestedProfileId?.trim().toLowerCase() || this.activeProfile.get(input.scopeKey)
+    const selected = input.requestedProfileId?.trim().toLowerCase() || this.activeProfile.get(input.scopeKey)
     if (!selected) return { applied: false, headers: input.baseHeaders }
 
     const pEntry = this.profiles.get(input.scopeKey)?.get(selected)
     if (pEntry) {
       const rawSecret = pEntry.secretBytes.toString("utf8")
-      input.baseHeaders[pEntry.headerName.toLowerCase()] =
-        pEntry.headerName.toLowerCase() === "authorization" ? `Bearer ${rawSecret}` : rawSecret
+      input.baseHeaders[pEntry.headerName.toLowerCase()] = pEntry.headerName.toLowerCase() === "authorization" ? `Bearer ${rawSecret}` : rawSecret
       return { applied: true, headers: input.baseHeaders }
     }
     if (this.accountBroker) {
@@ -1428,29 +1422,21 @@ export class ConnectorMultiAccountState {
       const resolved = this.accountBroker.resolveOutboundHeaders({
         pluginId: input.connectorId,
         targetHost,
+        targetUrl: input.connectorUrl,
         requestHeaders: { "x-openagents-plugin-account": selected }
       })
-      for (const [k, v] of Object.entries(resolved.injectedHeaders)) {
-        input.baseHeaders[k.toLowerCase()] = v
-      }
+      for (const [k, v] of Object.entries(resolved.injectedHeaders)) input.baseHeaders[k.toLowerCase()] = v
       return { applied: true, headers: input.baseHeaders }
     }
     if (input.requestedProfileId) {
-      throw new PluginAccountBrokerError({
-        code: "unknown_account_profile",
-        pluginId: input.connectorId,
-        profileId: selected,
-        message: `Account profile '${selected}' is not configured for connector '${input.connectorId}'`
-      })
+      throw new PluginAccountBrokerError({ code: "unknown_account_profile", pluginId: input.connectorId, profileId: selected, message: `Account profile '${selected}' is not configured for connector '${input.connectorId}'` })
     }
     return { applied: false, headers: input.baseHeaders }
   }
 
   collectSecrets(scopeKey: string, extras: ReadonlyArray<string | undefined>): ReadonlyArray<string> {
     const out = new Set<string>()
-    for (const ex of extras) {
-      if (ex && ex.length >= 6) out.add(ex)
-    }
+    for (const ex of extras) if (ex && ex.length >= 6) out.add(ex)
     const pMap = this.profiles.get(scopeKey)
     if (pMap) {
       for (const entry of pMap.values()) {
@@ -1459,9 +1445,7 @@ export class ConnectorMultiAccountState {
       }
     }
     if (this.accountBroker) {
-      for (const s of this.accountBroker.getAllScrubSecrets()) {
-        if (s.length >= 6) out.add(s)
-      }
+      for (const s of this.accountBroker.getAllScrubSecrets()) if (s.length >= 6) out.add(s)
     }
     return [...out]
   }
@@ -1476,10 +1460,7 @@ export class ConnectorMultiAccountState {
     readonly turnId?: string | undefined
   }): Promise<X402SettlementResult> {
     const quote = parseX402ChallengeQuote(input.responseHeaders, input.responseBody)
-    const requestDigest = crypto
-      .createHash("sha256")
-      .update(`${input.method}\0${input.targetUrl}\0${input.bodyText}`)
-      .digest("hex")
+    const requestDigest = crypto.createHash("sha256").update(`${input.method}\0${input.targetUrl}\0${input.bodyText}`).digest("hex")
     return this.spendTracker.evaluateAndSettleChallenge({
       pluginId: input.pluginId.toLowerCase(),
       requestDigest,
