@@ -396,6 +396,28 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   let viewingSubagentId: string | undefined
   let panelSelectedIndex: number | undefined
   let unsubscribeSubagents: (() => void) | undefined
+  let unsubscribePrewarm: (() => void) | undefined
+  let idlePrewarmDelayTimer: ReturnType<typeof setTimeout> | undefined
+  let idlePrewarmTickTimer: ReturnType<typeof setInterval> | undefined
+  let showingIdlePrewarmSpinner = false
+  const clearIdlePrewarmTimers = (stopIfOwned = false): void => {
+    if (idlePrewarmDelayTimer !== undefined) {
+      clearTimeout(idlePrewarmDelayTimer)
+      idlePrewarmDelayTimer = undefined
+    }
+    if (idlePrewarmTickTimer !== undefined) {
+      clearInterval(idlePrewarmTickTimer)
+      idlePrewarmTickTimer = undefined
+    }
+    if (stopIfOwned && showingIdlePrewarmSpinner) {
+      showingIdlePrewarmSpinner = false
+      if (!closing && activeTurnGeneration === undefined && activeBusyTaskLabel === undefined) {
+        chrome.stopSpinner()
+      }
+    } else if (!stopIfOwned) {
+      showingIdlePrewarmSpinner = false
+    }
+  }
   let appliedInitialResume = false
   let appliedInitialGoal = false
   let lastAutoCopiedSelection = ""
@@ -1329,6 +1351,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     subagentViewController.dispose()
     tabProgress.dispose()
     terminalTitle.dispose()
+    clearIdlePrewarmTimers(false)
+    unsubscribePrewarm?.()
+    unsubscribePrewarm = undefined
     unsubscribeSubagents?.()
     unsubscribeSubagents = undefined
     mcpManager.disconnectAll()
@@ -1355,7 +1380,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   // Paint immediately before loading `session.ts` or probing `:8093` (deferred paint-before-connect boot).
   transcript.appendWelcomeHeader()
-  chrome.startSpinner("Connecting…", false)
+  const initialBootVerb =
+    options.model === "local/muse-glimmer-1.5"
+      ? "Starting Muse Glimmer 1.5…"
+      : options.model === "local/mistral-5-nano"
+        ? "Starting Mistral 5 Nano…"
+        : options.model === "local/pq4a"
+          ? "Starting PQ4A…"
+          : "Starting…"
+  chrome.startSpinner(initialBootVerb, false)
   input.focus()
   profiler?.mark("tui-shell-mounted")
   renderer.requestRender()
@@ -1396,10 +1429,66 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   const refreshSelection = async (nextMode: ExecutionMode): Promise<void> => {
     if (closing) return
     activeMode = nextMode
-    const [{ resolveChatSelection }] = await Promise.all([
+    const [
+      {
+        resolveChatSelection,
+        formatActivePrewarmStatusSummary,
+        getActivePsionicPrewarm,
+        subscribePsionicPrewarmState
+      }
+    ] = await Promise.all([
       import("../chat/provider.ts"),
       ensureMcpManager()
     ])
+    if (!isInjectedRenderer && unsubscribePrewarm === undefined && !closing) {
+      const syncIdlePrewarmSpinner = (): void => {
+        if (closing || activeTurnGeneration !== undefined || activeBusyTaskLabel !== undefined) {
+          clearIdlePrewarmTimers(false)
+          return
+        }
+        const activeEp = session?.getEndpoint()
+        const active = activeEp ? getActivePsionicPrewarm(activeEp.baseUrl) : undefined
+        if (!active) {
+          clearIdlePrewarmTimers(true)
+          return
+        }
+        if (showingIdlePrewarmSpinner) {
+          chrome.startSpinner(formatActivePrewarmStatusSummary(active), false)
+          return
+        }
+        if (idlePrewarmDelayTimer !== undefined) return
+        idlePrewarmDelayTimer = setTimeout(() => {
+          idlePrewarmDelayTimer = undefined
+          if (closing || activeTurnGeneration !== undefined || activeBusyTaskLabel !== undefined) {
+            return
+          }
+          const latestEp = session?.getEndpoint()
+          const latest = latestEp ? getActivePsionicPrewarm(latestEp.baseUrl) : undefined
+          if (!latest) return
+          showingIdlePrewarmSpinner = true
+          chrome.startSpinner(formatActivePrewarmStatusSummary(latest), false)
+          if (idlePrewarmTickTimer !== undefined) clearInterval(idlePrewarmTickTimer)
+          idlePrewarmTickTimer = setInterval(() => {
+            if (closing || activeTurnGeneration !== undefined || activeBusyTaskLabel !== undefined) {
+              clearIdlePrewarmTimers(false)
+              return
+            }
+            const curEp = session?.getEndpoint()
+            const cur = curEp ? getActivePsionicPrewarm(curEp.baseUrl) : undefined
+            if (!cur) {
+              clearIdlePrewarmTimers(true)
+              return
+            }
+            chrome.startSpinner(formatActivePrewarmStatusSummary(cur), false)
+          }, 900)
+          idlePrewarmTickTimer.unref?.()
+        }, 180)
+        idlePrewarmDelayTimer.unref?.()
+      }
+      unsubscribePrewarm = subscribePsionicPrewarmState(() => {
+        syncIdlePrewarmSpinner()
+      })
+    }
     if (closing || uiEffectRunner.isDisposed()) return
     let resolved:
       | { readonly ok: true; readonly selection: Awaited<ReturnType<typeof resolveChatSelection>> extends Effect.Effect<infer A, unknown, unknown> ? A : never }
@@ -1505,7 +1594,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
 
       chrome.updateChrome(endpoint)
-      chrome.stopSpinner()
+      const activeBootPrewarm = !isInjectedRenderer ? getActivePsionicPrewarm(endpoint.baseUrl) : undefined
+      if (activeBootPrewarm) {
+        showingIdlePrewarmSpinner = true
+        chrome.startSpinner(formatActivePrewarmStatusSummary(activeBootPrewarm), false)
+      } else {
+        chrome.stopSpinner()
+      }
       composer.refreshAutocomplete()
       if (
         !options.bare &&
@@ -2229,8 +2324,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
             healthy = false
           }
           if (!healthy && session.ensureLocalPsionicPort) {
+            const portModelLabel =
+              targetPort === 8096
+                ? "Muse Glimmer 1.5"
+                : targetPort === 8095
+                  ? "Mistral 5 Nano"
+                  : "PQ4A"
             await runBusyTask(
-              `Booting local Psionic (${targetPort})…`,
+              `Starting ${portModelLabel}…`,
               async () => {
                 const booted = await session!.ensureLocalPsionicPort!(targetPort, { onProgress: chrome.updateSpinnerVerb })
                 if (!booted) return
@@ -2252,11 +2353,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                 ) {
                   session!.setEndpoint(bootedEndpoint)
                 }
-                transcript.appendNotice(`Started & switched to ${booted.label} (${booted.baseUrl}).`, theme.feedback.success)
+                const cleanLabel = booted.label.split(" · ")[0]?.trim() || booted.label
+                transcript.appendNotice(`Switched to ${cleanLabel}.`, theme.feedback.success)
                 session!.prewarmPrefix()
                 chrome.updateChrome()
               },
-              { errorPrefix: `Failed to boot local Psionic on :${targetPort}`, stopOnFinish: true }
+              { errorPrefix: `Failed to start ${portModelLabel}`, stopOnFinish: true }
             )
             return
           }
@@ -2599,12 +2701,21 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         activeEp.provider === "psionic-nemochonk" ||
         activeEp.provider === "psionic-glimmer" ||
         activeEp.model.startsWith("local/")
+      const localModelDisplay =
+        activeEp.model === "local/muse-glimmer-1.5"
+          ? "Muse Glimmer 1.5"
+          : activeEp.model === "local/mistral-5-nano"
+            ? "Mistral 5 Nano"
+            : activeEp.model === "local/pq4a"
+              ? "PQ4A"
+              : activeEp.model
       const initialVerb =
         session.getGoalStore().getGoal()?.status === "active"
           ? "Pursuing goal…"
           : isLocalTurnModel
-            ? `Preparing ${activeEp.model === "local/muse-glimmer-1.5" ? "Muse Glimmer 1.5" : activeEp.model}…`
+            ? `Preparing ${localModelDisplay}…`
             : "Working…"
+      clearIdlePrewarmTimers(false)
       chrome.startSpinner(initialVerb, true)
 
       if (isLocalTurnModel && session.ensureLocalPsionicPort) {
@@ -2624,9 +2735,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           localHealthy = false
         }
         if (!localHealthy && !signal.aborted) {
-          chrome.updateSpinnerVerb(
-            `Starting ${activeEp.model === "local/muse-glimmer-1.5" ? "Muse Glimmer 1.5" : activeEp.model} engine…`
-          )
+          chrome.updateSpinnerVerb(`Starting ${localModelDisplay}…`)
           chrome.renderSpinnerFrame()
           renderer.requestRender()
           try {
@@ -2762,9 +2871,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                     if (ext.name === "agent") chrome.updateSpinnerVerb(`Subagent · ${ext.detail}`)
                     renderer.requestRender()
                   },
-                  SystemOneNotice: ({ component, summary }) => {
+                  SystemOneNotice: ({ component, summary, fallback }) => {
                     chrome.stalledRetryTracker.recordStreamActivity(Date.now())
-                    if (component === "engine_status") {
+                    if (component === "engine_status" || (component === "health_generate" && !fallback)) {
                       if (summary.trim().length > 0) {
                         chrome.updateSpinnerVerb(summary.trim())
                         chrome.renderSpinnerFrame()

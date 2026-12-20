@@ -4447,7 +4447,12 @@ async function* iterateSseEvents(
   let activeExtraSpecOptions: BuildProviderRequestSpecExtraOptions | undefined = extraSpecOptions
   let consecutiveOverloads = 0
   let consecutiveNetworkErrors = 0
-  abortInFlightPsionicPrewarm(endpoint.baseUrl)
+  abortInFlightPsionicPrewarm(
+    endpoint.baseUrl,
+    isLocalPsionicMetalEndpoint(endpoint)
+      ? { preserveSameModelSingleSlot: endpoint.model }
+      : undefined
+  )
 
   const rebuildSpec = () =>
     buildProviderRequestSpec(
@@ -4542,12 +4547,17 @@ async function* iterateSseEvents(
           }
           if (res.state === "busy" || res.state === "healthy") {
             resetIdleTimer()
-            ttftWatchdogState.pendingNotice = ChatTurnEvent.cases.SystemOneNotice.make({
-              component: "health_generate",
-              summary: res.guidance,
-              latencyMs: Math.round(res.elapsedMs),
-              fallback: false
-            })
+            if (
+              lastPrefillNoticeSummary === "" &&
+              getActivePsionicPrewarm(endpoint.baseUrl) === undefined
+            ) {
+              ttftWatchdogState.pendingNotice = ChatTurnEvent.cases.SystemOneNotice.make({
+                component: "engine_status",
+                summary: `Processing large prompt on ${formatLocalPsionicShortModelName(endpoint.model)}…`,
+                latencyMs: Math.round(res.elapsedMs),
+                fallback: false
+              })
+            }
           }
         })
         .catch(() => {})
@@ -4677,18 +4687,18 @@ async function* iterateSseEvents(
   }
 
   for (let totalAttempt = 0; ; totalAttempt += 1) {
-    if (totalAttempt === 0 && isLocalPsionicMetalEndpoint(endpoint)) {
-      const modelShort =
-        endpoint.model === "local/muse-glimmer-1.5"
-          ? "Muse Glimmer 1.5"
-          : endpoint.model === "local/mistral-5-nano"
-            ? "Mistral 5 Nano"
-            : endpoint.model === "local/pq4a"
-              ? "PQ4A"
-              : endpoint.model
+    const isLocalMetal = isLocalPsionicMetalEndpoint(endpoint)
+    const modelShort = formatLocalPsionicShortModelName(endpoint.model)
+    let lastPreHeaderStatusSummary = ""
+    if (totalAttempt === 0 && isLocalMetal) {
+      const activePrewarm = getActivePsionicPrewarm(endpoint.baseUrl)
+      lastPreHeaderStatusSummary =
+        activePrewarm !== undefined
+          ? formatActivePrewarmStatusSummary(activePrewarm)
+          : `Preparing ${modelShort}…`
       yield ChatTurnEvent.cases.SystemOneNotice.make({
         component: "engine_status",
-        summary: `Connecting to ${modelShort}…`,
+        summary: lastPreHeaderStatusSummary,
         latencyMs: 0,
         fallback: false
       })
@@ -4698,12 +4708,71 @@ async function* iterateSseEvents(
     ttftWatchdogState.wedged = undefined
     armTtftWatchdog()
     try {
-      response = await fetchImpl(spec.url, {
-        method: "POST",
-        headers: spec.headers,
-        body: spec.body,
-        signal: requestAbort.signal
-      })
+      if (isLocalMetal) {
+        const fetchStartedAtMs = Date.now()
+        const fetchPromise = fetchImpl(spec.url, {
+          method: "POST",
+          headers: spec.headers,
+          body: spec.body,
+          signal: requestAbort.signal
+        })
+        fetchPromise.catch(() => {})
+        while (true) {
+          let tickTimer: ReturnType<typeof setTimeout> | undefined
+          const tickPromise = new Promise<{ readonly kind: "tick" }>((resolve) => {
+            tickTimer = setTimeout(() => resolve({ kind: "tick" }), 900)
+            tickTimer.unref?.()
+          })
+          let raced:
+            | { readonly kind: "response"; readonly response: Response }
+            | { readonly kind: "tick" }
+          try {
+            raced = await Promise.race([
+              fetchPromise.then((res) => ({ kind: "response" as const, response: res })),
+              tickPromise
+            ])
+          } finally {
+            if (tickTimer !== undefined) clearTimeout(tickTimer)
+          }
+          if (raced.kind === "response") {
+            response = raced.response
+            break
+          }
+          if (signal.aborted || requestAbort.signal.aborted) {
+            response = await fetchPromise
+            break
+          }
+          const preWatchdog = takePendingWatchdogNotice()
+          if (preWatchdog !== undefined) yield preWatchdog
+          const activePrewarm = getActivePsionicPrewarm(endpoint.baseUrl)
+          let nextSummary: string
+          if (activePrewarm !== undefined) {
+            nextSummary = formatActivePrewarmStatusSummary(activePrewarm)
+          } else {
+            const waitedSec = Math.floor((Date.now() - fetchStartedAtMs) / 1_000)
+            nextSummary =
+              waitedSec >= 4
+                ? `Waiting for ${modelShort} to finish active GPU task…`
+                : `Loading prompt into ${modelShort}…`
+          }
+          if (nextSummary !== lastPreHeaderStatusSummary) {
+            lastPreHeaderStatusSummary = nextSummary
+            yield ChatTurnEvent.cases.SystemOneNotice.make({
+              component: "engine_status",
+              summary: nextSummary,
+              latencyMs: 0,
+              fallback: false
+            })
+          }
+        }
+      } else {
+        response = await fetchImpl(spec.url, {
+          method: "POST",
+          headers: spec.headers,
+          body: spec.body,
+          signal: requestAbort.signal
+        })
+      }
     } catch (err) {
       if (idleTimer !== undefined) clearTimeout(idleTimer)
       clearTtftWatchdog()
@@ -5021,17 +5090,29 @@ async function* iterateSseEvents(
       }
       if (firstTokenAt === undefined) {
         const phase = typeof rawFields["phase"] === "string" ? rawFields["phase"] : undefined
+        const decodeVerb = reasoningEffort === "off" ? "Writing response…" : "Thinking…"
         if (phase === "prefill") {
           const done = typeof rawFields["done"] === "number" ? Math.max(0, Math.floor(rawFields["done"])) : undefined
           const total = typeof rawFields["total"] === "number" ? Math.max(0, Math.floor(rawFields["total"])) : undefined
           const cached = typeof rawFields["cached"] === "number" ? Math.max(0, Math.floor(rawFields["cached"])) : 0
-          let summary = "Prefilling prompt…"
+          let summary = "Reading prompt…"
           if (total !== undefined && total > 0 && done !== undefined) {
-            const pct = Math.min(99, Math.max(0, Math.round((done / total) * 100)))
-            summary =
-              done === 0 && cached > 0
-                ? `Prefilling prompt · 0 / ${total.toLocaleString()} tok (${cached.toLocaleString()} cached)…`
-                : `Prefilling prompt · ${done.toLocaleString()} / ${total.toLocaleString()} tok (${pct}%)…`
+            if (done >= total) {
+              summary = decodeVerb
+            } else if (total <= 768 && cached > 0) {
+              summary = `Reading prompt (${formatCompactStatusTokens(cached)} cached)…`
+            } else if (done === 0) {
+              summary =
+                cached > 0
+                  ? `Reading new context · ${formatCompactStatusTokens(total)} tokens (${formatCompactStatusTokens(cached)} cached)…`
+                  : `Loading prompt · ${formatCompactStatusTokens(total)} tokens…`
+            } else {
+              const pct = Math.min(99, Math.max(1, Math.round((done / total) * 100)))
+              summary =
+                cached > 0
+                  ? `Reading new context · ${pct}% (${formatCompactStatusTokens(done)} / ${formatCompactStatusTokens(total)} tokens, ${formatCompactStatusTokens(cached)} cached)`
+                  : `Reading prompt · ${pct}% (${formatCompactStatusTokens(done)} / ${formatCompactStatusTokens(total)} tokens)`
+            }
           }
           if (summary !== lastPrefillNoticeSummary) {
             lastPrefillNoticeSummary = summary
@@ -5045,7 +5126,7 @@ async function* iterateSseEvents(
             )
           }
         } else if (phase === "decode") {
-          const summary = "Generating response…"
+          const summary = decodeVerb
           if (summary !== lastPrefillNoticeSummary) {
             lastPrefillNoticeSummary = summary
             pendingEngineStatusEvents.push(
@@ -5903,11 +5984,95 @@ export function streamChatTurn(
 interface PendingPrewarmDebounce {
   readonly cancel: () => void
 }
+export interface ActivePsionicPrewarmSnapshot {
+  readonly baseUrl: string
+  readonly key: string
+  readonly model: string
+  readonly startedAtMs: number
+  readonly approxTokens: number
+  readonly expectedDurationMs: number
+}
+interface InFlightPsionicPrewarm extends ActivePsionicPrewarmSnapshot {
+  readonly promise: Promise<void>
+}
 const prewarmTimers = new Map<string, PendingPrewarmDebounce>()
 const prewarmControllers = new Map<string, AbortController>()
+const inFlightPrewarms = new Map<string, InFlightPsionicPrewarm>()
+const prewarmStateListeners = new Set<
+  (baseUrl: string, active: ActivePsionicPrewarmSnapshot | undefined) => void
+>()
 const completedPrewarmTtl = new Map<string, number>()
 const PREWARM_DEBOUNCE_MS = 350
 const PREWARM_COMPLETED_TTL_MS = 60_000
+
+export function formatLocalPsionicShortModelName(model: string): string {
+  const trimmed = model.trim()
+  if (trimmed === "local/muse-glimmer-1.5") return "Muse Glimmer 1.5"
+  if (trimmed === "local/mistral-5-nano") return "Mistral 5 Nano"
+  if (trimmed === "local/pq4a") return "PQ4A"
+  return trimmed.startsWith("local/") ? trimmed.slice("local/".length) : trimmed
+}
+
+export function formatCompactStatusTokens(tokens: number): string {
+  const safe = Math.max(0, Math.floor(tokens))
+  if (safe >= 1_000) {
+    return `${(safe / 1_000).toFixed(1)}k`
+  }
+  return String(safe)
+}
+
+export function formatActivePrewarmStatusSummary(
+  snap: ActivePsionicPrewarmSnapshot,
+  nowMs: number = Date.now()
+): string {
+  const modelShort = formatLocalPsionicShortModelName(snap.model)
+  const tokLabel = formatCompactStatusTokens(snap.approxTokens)
+  const elapsedMs = Math.max(0, nowMs - snap.startedAtMs)
+  if (elapsedMs < 700) {
+    return `Warming ${modelShort} system prompt (${tokLabel} tokens)…`
+  }
+  const rawPct = Math.round((elapsedMs / Math.max(1_000, snap.expectedDurationMs)) * 100)
+  if (rawPct >= 95) {
+    return `Finishing ${modelShort} system prompt warmup (${tokLabel} tokens)…`
+  }
+  const pct = Math.max(2, Math.min(94, rawPct))
+  return `Warming ${modelShort} system prompt · ${pct}% (${tokLabel} tokens)`
+}
+
+function notifyPrewarmStateListeners(
+  baseKey: string,
+  active: ActivePsionicPrewarmSnapshot | undefined
+): void {
+  for (const listener of prewarmStateListeners) {
+    try {
+      listener(baseKey, active)
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
+
+export function getActivePsionicPrewarm(baseUrl: string): ActivePsionicPrewarmSnapshot | undefined {
+  const active = inFlightPrewarms.get(normalizeBaseUrl(baseUrl))
+  if (!active) return undefined
+  return {
+    baseUrl: active.baseUrl,
+    key: active.key,
+    model: active.model,
+    startedAtMs: active.startedAtMs,
+    approxTokens: active.approxTokens,
+    expectedDurationMs: active.expectedDurationMs
+  }
+}
+
+export function subscribePsionicPrewarmState(
+  listener: (baseUrl: string, active: ActivePsionicPrewarmSnapshot | undefined) => void
+): () => void {
+  prewarmStateListeners.add(listener)
+  return () => {
+    prewarmStateListeners.delete(listener)
+  }
+}
 
 function resolveCanonicalPrewarmStrictTools(
   baseUrl: string,
@@ -5932,17 +6097,32 @@ function buildPsionicPrewarmKey(
   return `${normalizeBaseUrl(baseUrl)}|${model}|${stripSystemPromptDynamicBoundary(systemPrompt)}|${JSON.stringify(wireTools)}${effortSuffix}`
 }
 
-export function abortInFlightPsionicPrewarm(baseUrl: string): void {
+export function abortInFlightPsionicPrewarm(
+  baseUrl: string,
+  options?: { readonly preserveSameModelSingleSlot?: string | undefined }
+): void {
   const key = normalizeBaseUrl(baseUrl)
   const pending = prewarmTimers.get(key)
   if (pending !== undefined) {
     prewarmTimers.delete(key)
     pending.cancel()
   }
+  const active = inFlightPrewarms.get(key)
+  if (
+    options?.preserveSameModelSingleSlot !== undefined &&
+    active !== undefined &&
+    active.model === options.preserveSameModelSingleSlot
+  ) {
+    return
+  }
   const controller = prewarmControllers.get(key)
   if (controller !== undefined && !controller.signal.aborted) {
     controller.abort()
     prewarmControllers.delete(key)
+  }
+  if (active !== undefined) {
+    inFlightPrewarms.delete(key)
+    notifyPrewarmStateListeners(key, undefined)
   }
 }
 
@@ -6270,6 +6450,10 @@ export async function prewarmPsionicQwen4Prefix(
   for (const [k, exp] of completedPrewarmTtl) {
     if (now >= exp) completedPrewarmTtl.delete(k)
   }
+  const existingInFlight = inFlightPrewarms.get(baseKey)
+  if (existingInFlight?.key === key) {
+    return existingInFlight.promise
+  }
 
   const existing = prewarmTimers.get(baseKey)
   if (existing !== undefined) {
@@ -6297,37 +6481,75 @@ export async function prewarmPsionicQwen4Prefix(
     if (cancelled) return
   }
 
+  const postDebounceInFlight = inFlightPrewarms.get(baseKey)
+  if (postDebounceInFlight?.key === key) {
+    return postDebounceInFlight.promise
+  }
+  const freshExpiresAt = completedPrewarmTtl.get(key)
+  if (freshExpiresAt !== undefined && Date.now() < freshExpiresAt) {
+    return
+  }
+
   const strictTools = supportsStrictToolsEndpoint(endpoint, effectiveStrictOpts)
   const wireTools = serializeOpenAiWireTools(tools, { strictTools })
+  const wireToolsJson = JSON.stringify(wireTools)
+  const approxTokens = Math.max(
+    256,
+    Math.round((normalizedSystemPrompt.length + wireToolsJson.length) / 3.6)
+  )
+  const expectedDurationMs = isLocalGlimmer
+    ? Math.max(4_500, Math.round((approxTokens / 820) * 1_000))
+    : Math.max(1_500, Math.round((approxTokens / 3_500) * 1_000))
   const controller = new AbortController()
   prewarmControllers.set(baseKey, controller)
-  const timer = setTimeout(() => controller.abort(), 15_000)
-  try {
-    const res = await fetchImpl(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        model: endpoint.model,
-        system_only: isLocalGlimmer,
-        reasoning_effort: prewarmEffort,
-        messages: [{ role: "system", content: normalizedSystemPrompt }],
-        tools: wireTools
-      }),
-      signal: controller.signal
-    })
-    if (res.ok) {
-      markPsionicPrefixWarmed(
-        endpoint.baseUrl,
-        endpoint.model,
-        normalizedSystemPrompt,
-        tools,
-        effectiveStrictOpts
-      )
-    }
-  } catch {
-    // Best-effort prewarm only.
-  } finally {
-    clearTimeout(timer)
-    if (prewarmControllers.get(baseKey) === controller) prewarmControllers.delete(baseKey)
+  const timeoutMs = isLocalGlimmer ? 45_000 : 15_000
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  timer.unref?.()
+  const startedAtMs = Date.now()
+  const snapshot: ActivePsionicPrewarmSnapshot = {
+    baseUrl: baseKey,
+    key,
+    model: endpoint.model,
+    startedAtMs,
+    approxTokens,
+    expectedDurationMs
   }
+  let runPromise: Promise<void> | undefined
+  runPromise = (async () => {
+    try {
+      const res = await fetchImpl(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model: endpoint.model,
+          system_only: isLocalGlimmer,
+          reasoning_effort: prewarmEffort,
+          messages: [{ role: "system", content: normalizedSystemPrompt }],
+          tools: wireTools
+        }),
+        signal: controller.signal
+      })
+      if (res.ok) {
+        markPsionicPrefixWarmed(
+          endpoint.baseUrl,
+          endpoint.model,
+          normalizedSystemPrompt,
+          tools,
+          effectiveStrictOpts
+        )
+      }
+    } catch {
+      // Best-effort prewarm only.
+    } finally {
+      clearTimeout(timer)
+      if (prewarmControllers.get(baseKey) === controller) prewarmControllers.delete(baseKey)
+      if (runPromise !== undefined && inFlightPrewarms.get(baseKey)?.promise === runPromise) {
+        inFlightPrewarms.delete(baseKey)
+        notifyPrewarmStateListeners(baseKey, undefined)
+      }
+    }
+  })()
+  inFlightPrewarms.set(baseKey, { ...snapshot, promise: runPromise })
+  notifyPrewarmStateListeners(baseKey, snapshot)
+  await runPromise
 }

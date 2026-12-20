@@ -2488,6 +2488,8 @@ export async function ensureLocalPsionicServer(
     options.bindToParentProcess ?? isLocalPsionicParentBindingActive()
   const parentPid = options.parentPid ?? process.pid
   const binKey = binaryFingerprintKey(spec.binaryPath)
+  const shortModelLabel =
+    spec.label.split(" (")[0]?.split(" · ")[0]?.trim() || spec.label
   let discoveredModernInfo: PsionicServerInfo | undefined = binaryServerInfoCache.get(binKey)
 
   const initialProbed = await probePsionicServerInfo(spec.port, {
@@ -2517,7 +2519,9 @@ export async function ensureLocalPsionicServer(
       const reasonText =
         binaryAssessment.detail ?? `stale binary on port ${spec.port}`
       options.onProgress?.(
-        `Restarting local Psionic server on port ${spec.port} (${reasonText}) with ${spec.binaryPath}…`
+        reasonText.includes("ephemeral temp path")
+          ? `Restarting local Psionic server (${shortModelLabel} · ${reasonText})…`
+          : `Updating ${shortModelLabel} engine…`
       )
       await stopExisting(spec.port, homeDir, fetchImpl)
     } else {
@@ -2534,7 +2538,7 @@ export async function ensureLocalPsionicServer(
       if (propsMatchRequestedLora(probed?.props, spec.loraPath)) {
         return baseUrl
       }
-      options.onProgress?.(`Switching local Psionic server on port ${spec.port} to ${spec.label}…`)
+      options.onProgress?.(`Switching to ${shortModelLabel}…`)
       await stopExisting(spec.port, homeDir, fetchImpl)
     }
   }
@@ -2543,10 +2547,8 @@ export async function ensureLocalPsionicServer(
   // Stop any sibling local Psionic server on other ports before booting `spec`.
   for (const siblingPort of [8093, 8095, 8096]) {
     if (siblingPort !== spec.port && (await isServerHealthy(siblingPort, fetchImpl))) {
-      const slotLabel = process.platform === "darwin" ? "Metal slot" : "GPU memory"
-      options.onProgress?.(
-        `Stopping sibling local Psionic server on port ${siblingPort} to free ${slotLabel}…`
-      )
+      const slotLabel = process.platform === "darwin" ? "Metal memory" : "GPU memory"
+      options.onProgress?.(`Unloading previous model from ${slotLabel}…`)
       await stopExisting(siblingPort, homeDir, fetchImpl)
     }
   }
@@ -2640,10 +2642,10 @@ export async function ensureLocalPsionicServer(
 
     options.onProgress?.(
       planIdx === 0 && gpuMemRetries === 0
-        ? `Booting ${displayLabel} on 127.0.0.1:${spec.port}…`
+        ? `Starting ${shortModelLabel}…`
         : gpuMemRetries > 0
-          ? `Booting ${displayLabel} on 127.0.0.1:${spec.port} (GPU memory retry ${gpuMemRetries}/${maxGpuMemRetries})…`
-          : `Retrying ${displayLabel} in ${plan.label} mode on 127.0.0.1:${spec.port}…`
+          ? `Starting ${shortModelLabel} (GPU memory retry ${gpuMemRetries}/${maxGpuMemRetries})…`
+          : `Starting ${shortModelLabel} (${plan.label} mode)…`
     )
     const loraPoolMb = computeLoraPoolVramMb(resolvedLoraPath)
     const spawnEnv: NodeJS.ProcessEnv =
@@ -2676,6 +2678,9 @@ export async function ensureLocalPsionicServer(
     }
 
     let exitedEarly = false
+    const spawnStartedAt = Date.now()
+    let bootStage = 0
+    const gpuAccelLabel = process.platform === "darwin" ? "Metal" : "GPU"
     while (Date.now() < deadline) {
       if (spawnError) {
         managedChildren.delete(spec.id)
@@ -2693,7 +2698,7 @@ export async function ensureLocalPsionicServer(
         ) {
           gpuMemRetries += 1
           options.onProgress?.(
-            `Waiting for kernel GPU memory reclaim before retrying ${displayLabel} (${gpuMemRetries}/${maxGpuMemRetries})…`
+            `Reclaiming ${gpuAccelLabel} memory before retrying ${shortModelLabel} (${gpuMemRetries}/${maxGpuMemRetries})…`
           )
           await delayMs(900)
           planIdx -= 1
@@ -2725,6 +2730,18 @@ export async function ensureLocalPsionicServer(
         }
         child.unref()
         return baseUrl
+      }
+      const bootElapsedMs = Date.now() - spawnStartedAt
+      if (bootElapsedMs >= 5_500 && bootStage < 2) {
+        bootStage = 2
+        options.onProgress?.(
+          `Preparing ${shortModelLabel} ${gpuAccelLabel} kernels & KV cache…`
+        )
+      } else if (bootElapsedMs >= 1_500 && bootStage < 1) {
+        bootStage = 1
+        options.onProgress?.(
+          `Loading ${shortModelLabel} weights into ${gpuAccelLabel} memory…`
+        )
       }
       await delayMs(250)
     }

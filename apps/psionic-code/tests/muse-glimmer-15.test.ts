@@ -396,6 +396,9 @@ describe("Meta Muse Glimmer 1.5 (30B + DFlash-2 B=16) local Psionic integration"
           encoder.encode(': oa-status {"phase":"prefill","done":4096,"total":14993,"cached":0}\n\n')
         )
         controller.enqueue(
+          encoder.encode(': oa-status {"phase":"prefill","done":14993,"total":14993,"cached":0}\n\n')
+        )
+        controller.enqueue(
           encoder.encode(': oa-status {"phase":"decode"}\n\n')
         )
         controller.enqueue(
@@ -442,13 +445,129 @@ describe("Meta Muse Glimmer 1.5 (30B + DFlash-2 B=16) local Psionic integration"
     const engineNotices = events.flatMap((ev) =>
       ev._tag === "SystemOneNotice" && ev.component === "engine_status" ? [ev.summary] : []
     )
-    expect(engineNotices[0]).toBe("Connecting to Muse Glimmer 1.5…")
-    expect(engineNotices.some((s) => s.includes("0 / 14,993 tok (0%)"))).toBe(true)
-    expect(engineNotices.some((s) => s.includes("4,096 / 14,993 tok (27%)"))).toBe(true)
-    expect(engineNotices.some((s) => s === "Generating response…")).toBe(true)
+    expect(engineNotices[0]).toBe("Preparing Muse Glimmer 1.5…")
+    expect(engineNotices).toContain("Loading prompt · 15.0k tokens…")
+    expect(engineNotices).toContain("Reading prompt · 27% (4.1k / 15.0k tokens)")
+    expect(engineNotices).toContain("Thinking…")
+    expect(engineNotices.some((s) => s.includes("(99%)") && s.includes("15.0k / 15.0k"))).toBe(false)
     const doneEv = events.find((ev) => ev._tag === "Done")
     expect(doneEv?._tag === "Done" ? doneEv.text : "").toBe("Ready.")
     expect(doneEv?._tag === "Done" ? doneEv.metrics?.tokensPerSecond : undefined).toBe(138.4)
+  })
+
+  it("streams live system-prompt warmup progress while waiting on an in-flight :8096 prewarm and never dumps busy /health_generate text into transcript", async () => {
+    const endpoint: ChatEndpoint = {
+      provider: "psionic-glimmer",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:8096/v1",
+      model: "local/muse-glimmer-1.5"
+    }
+    let releasePrewarm!: () => void
+    const prewarmGate = new Promise<void>((resolve) => {
+      releasePrewarm = resolve
+    })
+    let prewarmCalls = 0
+    const systemText = "You are Psionic Code. ".repeat(400)
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input)
+      if (url === "http://127.0.0.1:8096/v1/prefix-prewarm") {
+        prewarmCalls += 1
+        await prewarmGate
+        return new Response(
+          JSON.stringify({ ok: true, warmed: true, prompt_tokens: 2400, cached_tokens: 0, prefix_slots: 1 }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      if (url.includes("/health_generate")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            status: "busy",
+            queue_state: "advancing",
+            elapsed_ms: 14
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      if (url === "http://127.0.0.1:8096/v1/chat/completions") {
+        // Simulate single-slot :8096 waiting on srv_mu until prewarm finishes
+        await prewarmGate
+        const encoder = new TextEncoder()
+        const sse = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode(': oa-status {"phase":"prefill","done":1115,"total":1115,"cached":13878}\n\n')
+            )
+            controller.enqueue(
+              encoder.encode(
+                'data: {"id":"chatcmpl-gl-2","choices":[{"index":0,"delta":{"content":"Hi!"},"finish_reason":null}]}\n\n'
+              )
+            )
+            controller.enqueue(
+              encoder.encode(
+                'data: {"id":"chatcmpl-gl-2","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'
+              )
+            )
+            controller.enqueue(encoder.encode("data: [DONE]\n\n"))
+            controller.close()
+          }
+        })
+        return new Response(sse, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" }
+        })
+      }
+      return new Response("not found", { status: 404 })
+    }
+
+    // Start two concurrent prewarms (like sessionDriver + chatApp) and verify deduplication
+    const p1 = prewarmPsionicQwen4Prefix(endpoint, systemText, [], mockFetch, 0, {
+      reasoningEffort: "high",
+      env: {}
+    })
+    const p2 = prewarmPsionicQwen4Prefix(endpoint, systemText, [], mockFetch, 0, {
+      reasoningEffort: "high",
+      env: {}
+    })
+    expect(prewarmCalls).toBe(1)
+
+    const releaseTimer = setTimeout(() => {
+      releasePrewarm()
+    }, 1_100)
+
+    const events: Array<ChatTurnEvent> = []
+    try {
+      await Effect.runPromise(
+        streamChatTurn(endpoint, [{ role: "user", content: "who the fuck r u" }], {
+          fetchImpl: mockFetch,
+          retry: { maxRetries: 0, ttftWatchdogMs: 40 }
+        }).pipe(
+          Stream.runForEach((ev) =>
+            Effect.sync(() => {
+              events.push(ev)
+            })
+          )
+        )
+      )
+      await Promise.all([p1, p2])
+    } finally {
+      clearTimeout(releaseTimer)
+    }
+
+    const engineNotices = events.flatMap((ev) =>
+      ev._tag === "SystemOneNotice" && ev.component === "engine_status" ? [ev.summary] : []
+    )
+    expect(engineNotices[0]).toContain("Warming Muse Glimmer 1.5 system prompt")
+    expect(engineNotices.some((s) => s.includes("Warming Muse Glimmer 1.5 system prompt ·"))).toBe(
+      true
+    )
+    expect(engineNotices).toContain("Thinking…")
+    expect(engineNotices.some((s) => s.includes("1,115 / 1,115"))).toBe(false)
+    // Healthy/busy TTFT watchdog must NEVER dump "heartbeat unstuck" into transcript notices
+    const transcriptHealthNotices = events.filter(
+      (ev) => ev._tag === "SystemOneNotice" && ev.component === "health_generate"
+    )
+    expect(transcriptHealthNotices).toHaveLength(0)
   })
 
   it("verifies local sidecar binary before enabling the fast :8096 /props endpoint shortcut", async () => {
