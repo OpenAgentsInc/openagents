@@ -32,7 +32,7 @@ import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import { ShellOutputWatchdog } from "../sandbox/shellOutputWatchdog.ts"
-import { FileStateCache } from "../tools/fileStateCache.ts"
+import { computeFileContentHash, FileStateCache } from "../tools/fileStateCache.ts"
 import {
   DEFAULT_BASH_TIMEOUT_MS,
   MAX_BASH_TIMEOUT_MS,
@@ -256,6 +256,31 @@ function resolveConfiguredBashTimeoutMs(rawArgs: string): number {
     // Ignore
   }
   return DEFAULT_BASH_TIMEOUT_MS
+}
+
+function extractReadFilePath(
+  toolName: string,
+  rawArgs: string,
+  cwd: string
+): string | undefined {
+  if (toolName !== "read") {
+    return undefined
+  }
+  try {
+    const parsed: unknown = JSON.parse(rawArgs)
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      const rec = parsed as Record<string, unknown>
+      for (const k of ["filePath", "file_path", "path"]) {
+        const val = rec[k]
+        if (typeof val === "string" && val.trim().length > 0) {
+          return path.resolve(cwd, val.trim())
+        }
+      }
+    }
+  } catch {
+    // Ignore
+  }
+  return undefined
 }
 
 function extractMutatedFilePath(
@@ -1414,6 +1439,35 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                           }
 
                           let fileDiff: EngineFileDiff | undefined
+                          const readTargetPath =
+                            normalizedOut.ok && unwrapped.effectiveName === "read"
+                              ? extractReadFilePath(unwrapped.effectiveName, auth.rawArgs, input.cwd)
+                              : undefined
+                          if (readTargetPath && !fileStateCache.has(readTargetPath)) {
+                            try {
+                              if (fs.existsSync(readTargetPath)) {
+                                const rStat = fs.statSync(readTargetPath)
+                                if (rStat.isFile()) {
+                                  const rBuf = fs.readFileSync(readTargetPath)
+                                  fileStateCache.recordRead({
+                                    path: readTargetPath,
+                                    dev: rStat.dev > 0 ? rStat.dev : undefined,
+                                    ino: rStat.ino > 0 ? rStat.ino : undefined,
+                                    mtimeMs: rStat.mtimeMs,
+                                    size: rStat.size,
+                                    offset: undefined,
+                                    limit: undefined,
+                                    isPartialView: false,
+                                    contentHash: computeFileContentHash(rBuf),
+                                    byteLength: rBuf.byteLength
+                                  })
+                                  fileStateCache.recordTextSnapshot(readTargetPath, rBuf)
+                                }
+                              }
+                            } catch {
+                              // Ignore if virtual/remote path is not mirrored on host
+                            }
+                          }
                           if (normalizedOut.ok && mutatedPath) {
                             if (pendingNewSnap) {
                               snapshots.commitPreEditSnapshot(input.turnNumber, pendingNewSnap)
@@ -1421,7 +1475,30 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                             let postText: string | undefined
                             try {
                               if (fs.existsSync(mutatedPath)) {
-                                postText = fs.readFileSync(mutatedPath, "utf8")
+                                const mStat = fs.statSync(mutatedPath)
+                                if (mStat.isFile()) {
+                                  const mBuf = fs.readFileSync(mutatedPath)
+                                  postText = mBuf.toString("utf8")
+                                  const check = fileStateCache.checkFreshness(
+                                    mutatedPath,
+                                    mStat,
+                                    mBuf
+                                  )
+                                  if (check.status !== "fresh") {
+                                    fileStateCache.recordWrite({
+                                      path: mutatedPath,
+                                      dev: mStat.dev > 0 ? mStat.dev : undefined,
+                                      ino: mStat.ino > 0 ? mStat.ino : undefined,
+                                      mtimeMs: mStat.mtimeMs,
+                                      size: mStat.size,
+                                      contentHash: computeFileContentHash(mBuf),
+                                      byteLength: mBuf.byteLength,
+                                      lastOp:
+                                        unwrapped.effectiveName === "edit" ? "edit" : "write"
+                                    })
+                                    fileStateCache.recordTextSnapshot(mutatedPath, mBuf)
+                                  }
+                                }
                               }
                             } catch {
                               postText = undefined

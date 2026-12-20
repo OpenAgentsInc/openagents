@@ -25,6 +25,7 @@ export interface DesktopSmokeEnv {
   readonly surgicalLora: boolean
   readonly surgicalLoraScreenshotDir: string | undefined
   readonly surgicalLoraSourcePath: string | undefined
+  readonly heliumCloud: boolean
 }
 
 let capturedSmokeEnv: DesktopSmokeEnv | null = null
@@ -67,7 +68,8 @@ const desktopSmokeEnvConfig: Config.Config<DesktopSmokeEnv> = Config.all({
   tbenchTask: smokeOptStr("OA_SMOKE_TBENCH_TASK"),
   surgicalLora: smokeFlag("OA_SMOKE_SURGICAL_LORA"),
   surgicalLoraScreenshotDir: smokeOptStr("OA_SMOKE_SURGICAL_LORA_SCREENSHOT_DIR"),
-  surgicalLoraSourcePath: smokeOptStr("OA_SMOKE_SURGICAL_LORA_SOURCE_PATH")
+  surgicalLoraSourcePath: smokeOptStr("OA_SMOKE_SURGICAL_LORA_SOURCE_PATH"),
+  heliumCloud: smokeFlag("OA_SMOKE_HELIUM_CLOUD")
 })
 
 function readSmokeEnvFrom(env: NodeJS.ProcessEnv): DesktopSmokeEnv {

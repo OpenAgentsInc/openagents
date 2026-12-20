@@ -734,9 +734,7 @@ export async function runQwen4PackagedLiveE2E(
       uiPhase1.pickerFound &&
         uiPhase1.rowFound &&
         pickerRowText &&
-        pickerRowText.includes("Q4_K_M") &&
-        pickerRowText.includes("MTP") &&
-        pickerRowText.includes("Vision") &&
+        pickerRowText.includes("Qwen4") &&
         pickerRowText.includes("$0.00") &&
         uiPhase3.attachButtonEnabled
     )

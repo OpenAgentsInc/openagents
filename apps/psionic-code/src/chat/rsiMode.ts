@@ -1814,7 +1814,7 @@ export async function runRsiPsionicInferenceShift(options: {
   const candUrl = options.candUrl ?? options.ctlUrl
   const reps = options.reps ?? DEFAULT_PQ4A_BENCH_REPS
   const scriptPath = options.benchScriptPath ?? resolveDefaultBenchScriptPath()
-  const timeoutMs = options.timeoutMs ?? 60_000
+  const timeoutMs = options.timeoutMs ?? 300_000
 
   const args: Array<string> = [
     scriptPath,

@@ -440,7 +440,7 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
 
       // Release vs dev display version formatting for the bottom-left account popover.
       const desktopRoot = path.resolve(import.meta.dirname, "../..")
-      expect(resolveDesktopVersion(desktopRoot, {})).toBe("1.0.0-rc15")
+      expect(resolveDesktopVersion(desktopRoot, {})).toBe("1.0.0")
       expect(resolveDesktopVersion(desktopRoot, { OA_VERSION: "v1.0.0-rc15" })).toBe("1.0.0-rc15")
 
       expect(

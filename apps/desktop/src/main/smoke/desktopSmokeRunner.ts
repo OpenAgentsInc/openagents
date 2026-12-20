@@ -1,6 +1,7 @@
 // Firm reason: 6 (Electron main packaged smoke check runner and Psionic sidecar evaluator for OA_SMOKE_EXIT=1).
 import { app, BrowserWindow } from "electron"
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type {
@@ -793,6 +794,171 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
           !ergoTurn2?.["err"]
       )
 
+    interface HeliumCloudSmokeResult {
+      readonly ok: boolean
+      readonly isAuthenticated: boolean
+      readonly authVerified: boolean
+      readonly pickerFound: boolean
+      readonly rowFound: boolean
+      readonly rowText?: string | null
+      readonly triggerTextAfter?: string | null
+      readonly replyText?: string | null
+      readonly footerText?: string | null
+      readonly lastObservedReply?: string | null
+      readonly err?: string | null
+    }
+    const heliumCloudRequired = smokeEnv.heliumCloud
+    let heliumCloudE2E: HeliumCloudSmokeResult | null = null
+    if (heliumCloudRequired) {
+      const authWaitUntil = Date.now() + 15_000
+      while (rt.authCheckInFlight && Date.now() < authWaitUntil) {
+        await new Promise((r) => setTimeout(r, 100))
+      }
+      if (!rt.authVerified && rt.authManager.isAuthenticated) {
+        await rt.authCoordinator.verifyAuthStateAsync()
+      }
+      const prevHeliumCwd = rt.activeCwd
+      const heliumWs = fs.mkdtempSync(path.join(os.tmpdir(), "oa-helium-smoke-ws-"))
+      rt.trustedCwds.add(heliumWs)
+      rt.activeCwd = heliumWs
+      rt.engine.setCwd(heliumWs)
+      rt.windowBus.pushCwdStateToWeb()
+      try {
+        const uiRes = (await win.webContents.executeJavaScript(
+          `(async () => {
+            const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+            const waitFor = async (pred, timeoutMs) => {
+              const until = Date.now() + timeoutMs;
+              while (Date.now() < until) {
+                const v = pred();
+                if (v) return v;
+                await sleep(100);
+              }
+              return null;
+            };
+            let trigger = await waitFor(
+              () =>
+                document.querySelector('[data-testid="oa-model-picker-trigger"]') ||
+                document.querySelector('[data-testid="app-model-trigger"]'),
+              6000
+            );
+            if (!trigger) {
+              return { ok: false, pickerFound: false, rowFound: false, err: "missing model picker trigger" };
+            }
+            if (trigger.getAttribute("data-testid") === "oa-model-picker-trigger") {
+              window.dispatchEvent(
+                new KeyboardEvent("keydown", { key: "'", metaKey: true, bubbles: true, cancelable: true })
+              );
+            } else {
+              trigger.click();
+            }
+            const heliumRow = await waitFor(
+              () => document.querySelector('[data-testid="model-picker-row-google/gemini-helium"]'),
+              5000
+            );
+            if (!heliumRow) {
+              return { ok: false, pickerFound: true, rowFound: false, err: "missing google/gemini-helium row" };
+            }
+            const rowText = heliumRow.textContent?.trim() || null;
+            heliumRow.click();
+            await sleep(300);
+            const triggerTextAfter =
+              document
+                .querySelector('[data-testid="oa-model-picker-trigger"], [data-testid="app-model-trigger"]')
+                ?.textContent?.trim() || null;
+            const prevReplies = document.querySelectorAll('[data-testid="app-reply"]').length;
+            const prevErrors = document.querySelectorAll('[data-testid="app-error"]').length;
+            const textarea = await waitFor(() => document.querySelector('[data-testid="app-input"]'), 4000);
+            if (!textarea) {
+              return { ok: false, pickerFound: true, rowFound: true, rowText, triggerTextAfter, err: "missing app-input" };
+            }
+            if (typeof textarea.focus === "function") textarea.focus();
+            const promptStr = "Reply with exact token DESKTOP_100_HELIUM_OK and nothing else.";
+            if (textarea.getAttribute("data-oa-editor") === "prosemirror") {
+              textarea.textContent = "";
+              textarea.dispatchEvent(
+                new InputEvent("beforeinput", {
+                  inputType: "insertText",
+                  data: promptStr,
+                  bubbles: true,
+                  cancelable: true
+                })
+              );
+              if (!textarea.textContent || textarea.textContent.trim().length === 0) {
+                textarea.textContent = promptStr;
+                textarea.dispatchEvent(new Event("input", { bubbles: true }));
+              }
+            } else {
+              const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+              if (textarea instanceof window.HTMLTextAreaElement && setter) setter.call(textarea, promptStr);
+              else textarea.value = promptStr;
+              textarea.dispatchEvent(new Event("input", { bubbles: true }));
+            }
+            await sleep(250);
+            const submitBtn = await waitFor(
+              () => document.querySelector('[data-testid="app-submit"]:not([disabled])'),
+              4000
+            );
+            if (submitBtn) submitBtn.click();
+            else {
+              textarea.dispatchEvent(
+                new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true })
+              );
+            }
+            let replyText = null;
+            let footerText = null;
+            let lastObservedReply = null;
+            let errText = null;
+            const until = Date.now() + 40000;
+            while (Date.now() < until) {
+              const busy = Boolean(document.querySelector('[data-testid="app-stop"]'));
+              const errs = Array.from(document.querySelectorAll('[data-testid="app-error"]'));
+              if (errs.length > prevErrors) {
+                const lastErrEl = errs[errs.length - 1];
+                errText = (lastErrEl?.getAttribute("title") || lastErrEl?.textContent || "").trim();
+                if (errText.length > 0) break;
+              }
+              const replies = Array.from(document.querySelectorAll('[data-testid="app-reply"]'));
+              const metrics = Array.from(document.querySelectorAll('[data-testid="app-msg-metrics"]'));
+              if (replies.length > prevReplies) {
+                const lastReply = replies[replies.length - 1]?.textContent?.trim() || "";
+                lastObservedReply = lastReply.slice(0, 240);
+                const lastMetrics = metrics[metrics.length - 1]?.textContent?.trim() || "";
+                if (!busy && lastReply.includes("DESKTOP_100_HELIUM_OK")) {
+                  replyText = lastReply.slice(0, 240);
+                  footerText = lastMetrics || null;
+                  break;
+                }
+              }
+              await sleep(150);
+            }
+            return {
+              ok: Boolean(replyText && replyText.includes("DESKTOP_100_HELIUM_OK") && !errText),
+              pickerFound: true,
+              rowFound: true,
+              rowText,
+              triggerTextAfter,
+              replyText,
+              footerText,
+              lastObservedReply,
+              err: errText
+            };
+          })()`
+        )) as Omit<HeliumCloudSmokeResult, "isAuthenticated" | "authVerified">
+        heliumCloudE2E = {
+          ...uiRes,
+          isAuthenticated: rt.authManager.isAuthenticated,
+          authVerified: rt.authVerified
+        }
+      } finally {
+        rt.activeCwd = prevHeliumCwd
+        rt.engine.setCwd(prevHeliumCwd)
+        rt.windowBus.pushCwdStateToWeb()
+        fs.rmSync(heliumWs, { recursive: true, force: true })
+      }
+    }
+    const heliumCloudOk = !heliumCloudRequired || Boolean(heliumCloudE2E?.ok === true)
+
     const qwen4SmokeRequired = smokeEnv.qwen4Local
     const qwen4LiveE2E = qwen4SmokeRequired
       ? await runQwen4PackagedLiveE2E(rt, win, {
@@ -879,6 +1045,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       domCheck.fireworksModelInModels &&
       psionicSmoke.ok &&
       ergoSmokeOk &&
+      heliumCloudOk &&
       qwen4SmokeOk &&
       swarmSmokeOk &&
       dictationSmokeOk &&
@@ -914,6 +1081,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
         fireworksE2E: domCheck.fireworksE2E,
         ergoLocalInModels: domCheck.ergoLocalInModels,
         ergoLocalE2E: domCheck.ergoLocalE2E,
+        heliumCloudE2E,
         qwen4LocalInModels: domCheck.qwen4LocalInModels,
         qwen4SnapshotPresent: domCheck.qwen4SnapshotPresent,
         qwen4SidecarBinaryPath: qwen4ResolvedPaths.binaryPath,

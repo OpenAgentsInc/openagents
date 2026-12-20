@@ -73,6 +73,11 @@ interface CliOptions {
   readonly admittedCapBytes?: number | undefined
 }
 
+function ensureOpenAiV1BaseUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/\/+$/, "")
+  return trimmed.endsWith("/v1") ? trimmed : `${trimmed}/v1`
+}
+
 function parseCliOptions(argv: ReadonlyArray<string>): CliOptions {
   const defaultBaseUrl = process.env["PQ4A_BENCH_URL"] ?? "http://127.0.0.1:8093/v1"
   let baseUrl = defaultBaseUrl
@@ -173,10 +178,11 @@ function parseCliOptions(argv: ReadonlyArray<string>): CliOptions {
     ledgerPath = path.join(os.homedir(), ".openagents", "psionic-code", "bench", "ledger.jsonl")
   }
 
+  const normalizedBase = ensureOpenAiV1BaseUrl(baseUrl)
   return {
-    baseUrl,
-    ctlUrl: ctlUrl ?? baseUrl,
-    candUrl: candUrl ?? baseUrl,
+    baseUrl: normalizedBase,
+    ctlUrl: ensureOpenAiV1BaseUrl(ctlUrl ?? normalizedBase),
+    candUrl: ensureOpenAiV1BaseUrl(candUrl ?? normalizedBase),
     cwd,
     reps,
     interleave,
