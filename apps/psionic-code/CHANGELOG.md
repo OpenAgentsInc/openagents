@@ -2,6 +2,17 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.5.0-rc.1] - 2026-12-20
+
+### Release Candidate (`rc` — `latest` remains `0.4.2` GA)
+- **Self-Custodial Bitcoin / Lightning / Spark Wallet Enabled via `0.5+` `#capabilities/wallet` Gate (`@openagentsinc/wallet`, `apps/psionic-code`, `#14937`–`#14940`):**
+  - Upgraded to `@breeztech/breez-sdk-spark@0.32.0` with strict real SDK TypeScript types, fixing `prepareSendPayment` (`PaymentRequest` union), `prepareLnurlPay` (`bigint` amount), `claimDeposit` (`maxFee: { onchain }` + `ClaimDepositOutcome`), `Bolt11InvoiceDescription`, `SdkError.kind` mapping, Bitcoin-only config sanitization, `node:sqlite` `pragma()` queries, and `tokio_with_wasm` clean exit timer hygiene.
+  - Hardened custody with `/usr/bin/security -i` stdin macOS Keychain writes (zero argv secret leakage), AES-256-GCM encrypted `seed-v1.enc` fallback + `com.openagents.app.spark`/`seed-v1` Trace Seller migration, `importMnemonic` validation-first & `spark-<network>` storage rotation, universal BIP-39 mnemonic error redaction, 128/256-bit `entropyToMnemonic`/`mnemonicToEntropy`, and full `packages/trace-seller` deduplication onto `@openagentsinc/wallet`.
+  - Hardened `SpendPolicy` to include `feeSats` in all caps & 24h rolling ledger, serialized `send()` via Effect `Semaphore(1)`, reserved `WalletOutcomeUnknownError` spends by `idempotencyKey`, pinned `maxApprovedTotalSats`/`maxApprovedFeeSats` across `wallet_send` and `/wallet`, and added Tear MBT + DST suites (`wallet.tear.ts`, `wallet.dst.test.ts`).
+  - Added authenticated Daemon↔TUI HTTP+SSE wallet proxy (`/api/wallet/{status,action,events}`) + `state.json` disk watcher so daemon-attached TUI sessions never split-brain SQLite and live-sync the clickable under-rail `₿ <amount> sats` badge; fixed `/wallet` modal uninitialized label, bracketed paste, `[s]` on-chain confirmation speed selector + 3-tier fee quote display, and compiled-binary `bin/breez-sdk-spark/` WASM/SQLite staging across all 5 npm targets (while keeping `< 0.5.0` and `local-psionic` purity gates strictly enforced).
+- **Daemon Session `.jsonl` Transcript Persistence (`sessionDriver.ts`, `#14941`):**
+  - Wired `SessionTranscriptWriter` and `listPersistedSessions` into `makeChatSessionDriver` so daemon-backed TUI sessions persist `.jsonl` transcripts under `~/.openagents/psionic-code/sessions/`, populate `transcriptHeadUuid`, and index into `.session-catalog.sqlite` / `/resume`.
+
 ## [0.4.2] - 2026-12-20
 
 ### General Availability (`latest`)
