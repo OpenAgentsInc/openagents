@@ -51,8 +51,19 @@ export const DEFAULT_SIDECAR_DRAIN_POLL_MS = 50 as const
 export const DEFAULT_SIDECAR_SIGTERM_TIMEOUT_MS = 5_000 as const
 
 /**
- * Zero-sudo self-reported unified-memory / GPU residency & active-batch drain telemetry
- * exposed by `psionic-*-serve` on `GET /health` and `GET /server_info` (`#14881`, `SYB-06`/`SYB-07`).
+ * Kernel-enforced post-weight-load self-confinement attestation exposed by
+ * `psionic-*-serve` under `/server_info.sandbox` (`PBD-08` / `psionic#1292`).
+ */
+export interface SidecarSandboxAttestation {
+  readonly confined: boolean
+  readonly mechanism: string
+  readonly trustManifestSha256: string | null
+}
+
+/**
+ * Zero-sudo self-reported unified-memory / GPU residency, active-batch drain,
+ * and kernel sandbox confinement telemetry exposed by `psionic-*-serve` on
+ * `GET /health` and `GET /server_info` (`#14881`, `SYB-06`/`SYB-07`/`PBD-08`).
  */
 export interface SidecarResidencyTelemetry {
   readonly inFlightRequests?: number | undefined
@@ -62,6 +73,8 @@ export interface SidecarResidencyTelemetry {
   readonly peakFootprintBytes?: number | undefined
   readonly kernelCacheHit?: boolean | undefined
   readonly compileMs?: number | undefined
+  readonly kernelCacheTimeoutFallbacks?: number | undefined
+  readonly sandbox?: SidecarSandboxAttestation | undefined
 }
 
 export type SidecarAbortOutcome =
@@ -433,9 +446,32 @@ export function extractSidecarInFlightRequests(body: unknown): number | undefine
     : undefined
 }
 
+export function extractSidecarSandboxAttestation(
+  rawSandbox: unknown
+): SidecarSandboxAttestation | undefined {
+  if (typeof rawSandbox !== "object" || rawSandbox === null || Array.isArray(rawSandbox)) {
+    return undefined
+  }
+  const sb = rawSandbox as Record<string, unknown>
+  if (typeof sb["confined"] !== "boolean") {
+    return undefined
+  }
+  const rawMech = sb["mechanism"]
+  const mechanism =
+    typeof rawMech === "string" && rawMech.trim().length > 0 ? rawMech.trim() : "none"
+  const rawSha = sb["trust_manifest_sha256"] ?? sb["trustManifestSha256"]
+  const trustManifestSha256 =
+    typeof rawSha === "string" && rawSha.trim().length > 0 ? rawSha.trim() : null
+  return {
+    confined: sb["confined"],
+    mechanism,
+    trustManifestSha256
+  }
+}
+
 /**
- * Extracts zero-sudo residency & drain telemetry from a `/health`, `/server_info`, or `/v1/abort`
- * JSON object. Returns `null` when none of the SYB-06/SYB-07 telemetry keys are present.
+ * Extracts zero-sudo residency, drain, & kernel sandbox confinement telemetry from a `/health`,
+ * `/server_info`, or `/v1/abort` JSON object. Returns `null` when none of the telemetry keys are present.
  */
 export function extractSidecarResidencyTelemetry(body: unknown): SidecarResidencyTelemetry | null {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return null
@@ -458,6 +494,12 @@ export function extractSidecarResidencyTelemetry(body: unknown): SidecarResidenc
         ? rec["kernelCacheHit"]
         : undefined
   const compileMs = readFiniteNonNegativeNumber(rec["compile_ms"] ?? rec["compileMs"])
+  const rawFallbacks = readFiniteNonNegativeNumber(
+    rec["kernel_cache_timeout_fallbacks"] ?? rec["kernelCacheTimeoutFallbacks"]
+  )
+  const kernelCacheTimeoutFallbacks =
+    rawFallbacks !== undefined ? Math.trunc(rawFallbacks) : undefined
+  const sandbox = extractSidecarSandboxAttestation(rec["sandbox"])
 
   if (
     inFlightRequests === undefined &&
@@ -466,7 +508,9 @@ export function extractSidecarResidencyTelemetry(body: unknown): SidecarResidenc
     hostAnonBytes === undefined &&
     peakFootprintBytes === undefined &&
     kernelCacheHit === undefined &&
-    compileMs === undefined
+    compileMs === undefined &&
+    kernelCacheTimeoutFallbacks === undefined &&
+    sandbox === undefined
   ) {
     return null
   }
@@ -478,7 +522,9 @@ export function extractSidecarResidencyTelemetry(body: unknown): SidecarResidenc
     ...(hostAnonBytes !== undefined ? { hostAnonBytes } : {}),
     ...(peakFootprintBytes !== undefined ? { peakFootprintBytes } : {}),
     ...(kernelCacheHit !== undefined ? { kernelCacheHit } : {}),
-    ...(compileMs !== undefined ? { compileMs } : {})
+    ...(compileMs !== undefined ? { compileMs } : {}),
+    ...(kernelCacheTimeoutFallbacks !== undefined ? { kernelCacheTimeoutFallbacks } : {}),
+    ...(sandbox !== undefined ? { sandbox } : {})
   }
 }
 
@@ -488,12 +534,17 @@ export function mergeSidecarResidencyTelemetry(
 ): SidecarResidencyTelemetry | null {
   if (!next) return prev
   if (!prev) return next
+  const mergedSandbox = next.sandbox ?? prev.sandbox
+  const mergedFallbacks =
+    next.kernelCacheTimeoutFallbacks ?? prev.kernelCacheTimeoutFallbacks
   return {
     ...prev,
     ...next,
     ...(prev.peakFootprintBytes !== undefined && next.peakFootprintBytes !== undefined
       ? { peakFootprintBytes: Math.max(prev.peakFootprintBytes, next.peakFootprintBytes) }
-      : {})
+      : {}),
+    ...(mergedFallbacks !== undefined ? { kernelCacheTimeoutFallbacks: mergedFallbacks } : {}),
+    ...(mergedSandbox !== undefined ? { sandbox: mergedSandbox } : {})
   }
 }
 

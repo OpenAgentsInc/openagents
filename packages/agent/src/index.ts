@@ -667,6 +667,7 @@ export {
   DEFAULT_SIDECAR_SIGTERM_TIMEOUT_MS,
   extractSidecarInFlightRequests,
   extractSidecarResidencyTelemetry,
+  extractSidecarSandboxAttestation,
   findFreeLocalPort,
   findFreeLocalPortEffect,
   gracefulStopSidecar,
@@ -698,7 +699,8 @@ export {
   type SidecarAbortOutcome,
   type SidecarAbortResult,
   type SidecarDiagnosticsSnapshot,
-  type SidecarResidencyTelemetry
+  type SidecarResidencyTelemetry,
+  type SidecarSandboxAttestation
 } from "./sidecars/HttpSidecarSupervisor.ts"
 export * from "./engine/agentRuntimeErrors.ts"
 export * from "./sidecars/psionicManager.ts"

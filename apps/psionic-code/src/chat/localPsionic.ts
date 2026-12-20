@@ -232,6 +232,13 @@ export const PsionicDefaultGenerationSettingsSchema = Schema.Struct({
 export interface PsionicDefaultGenerationSettings
   extends Schema.Schema.Type<typeof PsionicDefaultGenerationSettingsSchema> {}
 
+export const PsionicSandboxSchema = Schema.Struct({
+  confined: Schema.Boolean,
+  mechanism: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  trust_manifest_sha256: Schema.optionalKey(Schema.NullOr(Schema.String))
+})
+export interface PsionicSandboxWire extends Schema.Schema.Type<typeof PsionicSandboxSchema> {}
+
 export const PsionicServerInfoSchema = Schema.Struct({
   ok: Schema.optionalKey(Schema.Boolean),
   status: Schema.optionalKey(Schema.String),
@@ -281,6 +288,8 @@ export const PsionicServerInfoSchema = Schema.Struct({
   peak_footprint_bytes: Schema.optionalKey(Schema.Number),
   kernel_cache_hit: Schema.optionalKey(Schema.Boolean),
   compile_ms: Schema.optionalKey(Schema.Number),
+  kernel_cache_timeout_fallbacks: Schema.optionalKey(Schema.Number),
+  sandbox: Schema.optionalKey(Schema.NullOr(PsionicSandboxSchema)),
   default_generation_settings: Schema.optionalKey(
     Schema.NullOr(PsionicDefaultGenerationSettingsSchema)
   ),
@@ -329,6 +338,12 @@ export interface PsionicHealthGenerateResult {
   readonly checkedAtMs: number
 }
 
+export interface PsionicServerSandboxInfo {
+  readonly confined: boolean
+  readonly mechanism: string
+  readonly trustManifestSha256: string | null
+}
+
 export interface PsionicServerProps {
   readonly modelId: string | undefined
   readonly activeLoraId: string | undefined
@@ -344,6 +359,8 @@ export interface PsionicServerProps {
   readonly peakFootprintBytes?: number | undefined
   readonly kernelCacheHit?: boolean | undefined
   readonly compileMs?: number | undefined
+  readonly kernelCacheTimeoutFallbacks?: number | undefined
+  readonly sandbox?: PsionicServerSandboxInfo | undefined
 }
 
 export function formatBytesHumanCompact(bytes: number): string {
@@ -357,10 +374,26 @@ export function formatBytesHumanCompact(bytes: number): string {
   return `${Math.round(bytes)} B`
 }
 
+export function formatPsionicSandboxSummary(
+  info: PsionicServerInfo | undefined
+): string | undefined {
+  const sb = info?.sandbox
+  if (!sb || typeof sb.confined !== "boolean") return undefined
+  const mech =
+    typeof sb.mechanism === "string" && sb.mechanism.trim().length > 0
+      ? sb.mechanism.trim()
+      : "none"
+  if (sb.confined) {
+    return mech !== "none" ? `confined:${mech}` : "confined"
+  }
+  return mech !== "none" ? `unconfined:${mech}` : "unconfined"
+}
+
 /**
  * Formats zero-sudo self-reported unified-memory / GPU residency (`gpu_resident_bytes`,
- * `host_anon_bytes`, `peak_footprint_bytes`) and active-batch (`in_flight_requests`, `draining`)
- * telemetry for `psionic-code doctor` and `/status` (`#14881`, `SYB-06`/`SYB-07`).
+ * `host_anon_bytes`, `peak_footprint_bytes`), active-batch (`in_flight_requests`, `draining`),
+ * and kernel sandbox confinement (`sandbox`) telemetry for `psionic-code doctor` and `/status`
+ * (`#14881`, `SYB-06`/`SYB-07`/`PBD-08`).
  */
 export function formatPsionicResidencySummary(
   info: PsionicServerInfo | undefined
@@ -387,6 +420,17 @@ export function formatPsionicResidencySummary(
   }
   if (typeof info.compile_ms === "number" && Number.isFinite(info.compile_ms) && info.compile_ms > 0) {
     parts.push(`compile ${Math.round(info.compile_ms)}ms`)
+  }
+  if (
+    typeof info.kernel_cache_timeout_fallbacks === "number" &&
+    Number.isFinite(info.kernel_cache_timeout_fallbacks) &&
+    info.kernel_cache_timeout_fallbacks > 0
+  ) {
+    parts.push(`cache-timeout-fallbacks ${Math.trunc(info.kernel_cache_timeout_fallbacks)}`)
+  }
+  const sandboxSummary = formatPsionicSandboxSummary(info)
+  if (sandboxSummary) {
+    parts.push(sandboxSummary)
   }
   return parts.length > 0 ? parts.join(" · ") : undefined
 }
@@ -847,6 +891,30 @@ function buildServerPropsFromInfo(
   const kernelCacheHit =
     primary?.kernel_cache_hit ?? fallbackHealth?.kernel_cache_hit
   const compileMs = primary?.compile_ms ?? fallbackHealth?.compile_ms
+  const rawTimeoutFallbacks =
+    primary?.kernel_cache_timeout_fallbacks ?? fallbackHealth?.kernel_cache_timeout_fallbacks
+  const kernelCacheTimeoutFallbacks =
+    typeof rawTimeoutFallbacks === "number" &&
+    Number.isFinite(rawTimeoutFallbacks) &&
+    rawTimeoutFallbacks >= 0
+      ? Math.trunc(rawTimeoutFallbacks)
+      : undefined
+  const rawSandbox = primary?.sandbox ?? fallbackHealth?.sandbox
+  const sandbox: PsionicServerSandboxInfo | undefined =
+    rawSandbox && typeof rawSandbox.confined === "boolean"
+      ? {
+          confined: rawSandbox.confined,
+          mechanism:
+            typeof rawSandbox.mechanism === "string" && rawSandbox.mechanism.trim().length > 0
+              ? rawSandbox.mechanism.trim()
+              : "none",
+          trustManifestSha256:
+            typeof rawSandbox.trust_manifest_sha256 === "string" &&
+            rawSandbox.trust_manifest_sha256.trim().length > 0
+              ? rawSandbox.trust_manifest_sha256.trim()
+              : null
+        }
+      : undefined
   return {
     modelId:
       (primary?.model_id ??
@@ -868,7 +936,9 @@ function buildServerPropsFromInfo(
     ...(hostAnonBytes !== undefined ? { hostAnonBytes } : {}),
     ...(peakFootprintBytes !== undefined ? { peakFootprintBytes } : {}),
     ...(kernelCacheHit !== undefined ? { kernelCacheHit } : {}),
-    ...(compileMs !== undefined ? { compileMs } : {})
+    ...(compileMs !== undefined ? { compileMs } : {}),
+    ...(kernelCacheTimeoutFallbacks !== undefined ? { kernelCacheTimeoutFallbacks } : {}),
+    ...(sandbox !== undefined ? { sandbox } : {})
   }
 }
 

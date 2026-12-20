@@ -491,7 +491,27 @@ async function checkPsionicServingPorts(
         if (p.serverInfo.draining !== undefined) {
           kvParts.push(`draining=${String(p.serverInfo.draining)}`)
         }
+        if (p.serverInfo.kernel_cache_timeout_fallbacks !== undefined) {
+          kvParts.push(
+            `kernel_cache_timeout_fallbacks=${Math.max(0, Math.trunc(p.serverInfo.kernel_cache_timeout_fallbacks))}`
+          )
+        }
         detailLines.push(`:${p.spec.port} residency: ${kvParts.join(" · ")}`)
+      }
+      if (p.serverInfo?.sandbox && typeof p.serverInfo.sandbox.confined === "boolean") {
+        const mech =
+          typeof p.serverInfo.sandbox.mechanism === "string" &&
+          p.serverInfo.sandbox.mechanism.trim().length > 0
+            ? p.serverInfo.sandbox.mechanism.trim()
+            : "none"
+        const trustSha =
+          typeof p.serverInfo.sandbox.trust_manifest_sha256 === "string" &&
+          p.serverInfo.sandbox.trust_manifest_sha256.trim().length > 0
+            ? p.serverInfo.sandbox.trust_manifest_sha256.trim()
+            : "null"
+        detailLines.push(
+          `:${p.spec.port} sandbox: confined=${String(p.serverInfo.sandbox.confined)} · mechanism=${mech} · trust_manifest_sha256=${trustSha}`
+        )
       }
     }
 
@@ -513,7 +533,32 @@ async function checkPsionicServingPorts(
       ...(p.serverInfo?.in_flight_requests !== undefined
         ? { inFlightRequests: p.serverInfo.in_flight_requests }
         : {}),
-      ...(p.serverInfo?.draining !== undefined ? { draining: p.serverInfo.draining } : {})
+      ...(p.serverInfo?.draining !== undefined ? { draining: p.serverInfo.draining } : {}),
+      ...(p.serverInfo?.kernel_cache_timeout_fallbacks !== undefined
+        ? {
+            kernelCacheTimeoutFallbacks: Math.max(
+              0,
+              Math.trunc(p.serverInfo.kernel_cache_timeout_fallbacks)
+            )
+          }
+        : {}),
+      ...(p.serverInfo?.sandbox && typeof p.serverInfo.sandbox.confined === "boolean"
+        ? {
+            sandbox: {
+              confined: p.serverInfo.sandbox.confined,
+              mechanism:
+                typeof p.serverInfo.sandbox.mechanism === "string" &&
+                p.serverInfo.sandbox.mechanism.trim().length > 0
+                  ? p.serverInfo.sandbox.mechanism.trim()
+                  : "none",
+              trustManifestSha256:
+                typeof p.serverInfo.sandbox.trust_manifest_sha256 === "string" &&
+                p.serverInfo.sandbox.trust_manifest_sha256.trim().length > 0
+                  ? p.serverInfo.sandbox.trust_manifest_sha256.trim()
+                  : null
+            }
+          }
+        : {})
     })
 
     if (staleLive.length > 0) {

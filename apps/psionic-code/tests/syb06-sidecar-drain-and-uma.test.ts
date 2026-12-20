@@ -295,7 +295,13 @@ describe("SYB-06 (#14881) in Psionic Code: localPsionic drain, doctor & /status 
             host_anon_bytes: hostAnonBytes,
             peak_footprint_bytes: peakFootprintBytes,
             kernel_cache_hit: true,
-            compile_ms: 17
+            compile_ms: 17,
+            kernel_cache_timeout_fallbacks: 0,
+            sandbox: {
+              confined: true,
+              mechanism: "seatbelt",
+              trust_manifest_sha256: "a".repeat(64)
+            }
           }),
           { status: 200, headers: { "content-type": "application/json" } }
         )
@@ -312,6 +318,12 @@ describe("SYB-06 (#14881) in Psionic Code: localPsionic drain, doctor & /status 
     expect(probed?.props.peakFootprintBytes).toBe(peakFootprintBytes)
     expect(probed?.props.inFlightRequests).toBe(1)
     expect(probed?.props.draining).toBe(false)
+    expect(probed?.props.kernelCacheTimeoutFallbacks).toBe(0)
+    expect(probed?.props.sandbox).toEqual({
+      confined: true,
+      mechanism: "seatbelt",
+      trustManifestSha256: "a".repeat(64)
+    })
 
     // 1. psionic-code doctor (human + verbose + json)
     const report = await runDoctorChecks({
@@ -330,14 +342,20 @@ describe("SYB-06 (#14881) in Psionic Code: localPsionic drain, doctor & /status 
     expect(portsCheck?.summary).toContain("gpu 19.50 GiB")
     expect(portsCheck?.summary).toContain("host anon 1.25 GiB")
     expect(portsCheck?.summary).toContain("peak 21.25 GiB")
+    expect(portsCheck?.summary).toContain("confined:seatbelt")
     expect(portsCheck?.detail).toContain(`gpu_resident_bytes=${gpuResidentBytes}`)
     expect(portsCheck?.detail).toContain(`host_anon_bytes=${hostAnonBytes}`)
     expect(portsCheck?.detail).toContain(`peak_footprint_bytes=${peakFootprintBytes}`)
+    expect(portsCheck?.detail).toContain(
+      `sandbox: confined=true · mechanism=seatbelt · trust_manifest_sha256=${"a".repeat(64)}`
+    )
 
     const formattedDefault = formatDoctorReport(report)
     expect(formattedDefault).toContain("gpu 19.50 GiB · host anon 1.25 GiB · peak 21.25 GiB")
+    expect(formattedDefault).toContain("confined:seatbelt")
     const formattedVerbose = formatDoctorReport(report, { verbose: true })
     expect(formattedVerbose).toContain(`gpu_resident_bytes=${gpuResidentBytes}`)
+    expect(formattedVerbose).toContain("mechanism=seatbelt")
 
     // 2. /status formatting via ChatSession
     const ep: ChatEndpoint = {

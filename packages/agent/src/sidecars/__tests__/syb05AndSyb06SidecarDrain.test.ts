@@ -8,8 +8,12 @@ import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   HttpSidecarSupervisor,
+  extractSidecarResidencyTelemetry,
+  extractSidecarSandboxAttestation,
   findFreeLocalPort,
-  isProcessAlive
+  isProcessAlive,
+  mergeSidecarResidencyTelemetry,
+  probeSidecarResidency
 } from "../HttpSidecarSupervisor.ts"
 import {
   evaluateHardwarePolicy,
@@ -684,5 +688,98 @@ describe("SYB-05 (psionic#1285): P7 long_context_needle & P8 concurrent_full_kv_
     expect(liveFull.metrics.peakFootprintBytes).toBe(19.5 * GIB)
     expect(liveFull.badgeSummary).toContain("LongCtx")
     expect(liveFull.badgeSummary).toContain("Soak")
+  })
+
+  it("extracts and preserves /server_info.sandbox confinement attestation and kernel_cache_timeout_fallbacks across /health merges", async () => {
+    const trustSha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    const sb = extractSidecarSandboxAttestation({
+      confined: true,
+      mechanism: "seatbelt",
+      trust_manifest_sha256: trustSha
+    })
+    expect(sb).toEqual({
+      confined: true,
+      mechanism: "seatbelt",
+      trustManifestSha256: trustSha
+    })
+    expect(extractSidecarSandboxAttestation({ mechanism: "seatbelt" })).toBeUndefined()
+
+    const fromServerInfo = extractSidecarResidencyTelemetry({
+      in_flight_requests: 0,
+      draining: false,
+      gpu_resident_bytes: 2_147_483_648,
+      host_anon_bytes: 268_435_456,
+      peak_footprint_bytes: 2_415_919_104,
+      kernel_cache_hit: true,
+      compile_ms: 42.5,
+      kernel_cache_timeout_fallbacks: 1,
+      sandbox: {
+        confined: true,
+        mechanism: "landlock+seccomp-bpf",
+        trust_manifest_sha256: trustSha
+      }
+    })
+    expect(fromServerInfo?.kernelCacheTimeoutFallbacks).toBe(1)
+    expect(fromServerInfo?.sandbox).toEqual({
+      confined: true,
+      mechanism: "landlock+seccomp-bpf",
+      trustManifestSha256: trustSha
+    })
+
+    // Subsequent /health poll omits `sandbox`: merge must preserve previously probed sandbox attestation!
+    const fromHealth = extractSidecarResidencyTelemetry({
+      in_flight_requests: 1,
+      draining: false,
+      gpu_resident_bytes: 2_147_483_648,
+      host_anon_bytes: 300_000_000,
+      peak_footprint_bytes: 2_500_000_000
+    })
+    const merged = mergeSidecarResidencyTelemetry(fromServerInfo, fromHealth)
+    expect(merged?.inFlightRequests).toBe(1)
+    expect(merged?.peakFootprintBytes).toBe(2_500_000_000)
+    expect(merged?.kernelCacheTimeoutFallbacks).toBe(1)
+    expect(merged?.sandbox).toEqual({
+      confined: true,
+      mechanism: "landlock+seccomp-bpf",
+      trustManifestSha256: trustSha
+    })
+
+    // Live loopback /server_info probe
+    const srv = http.createServer((req, res) => {
+      if (req.url === "/server_info") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(
+          JSON.stringify({
+            status: "ok",
+            in_flight_requests: 0,
+            draining: false,
+            gpu_resident_bytes: 1_073_741_824,
+            host_anon_bytes: 134_217_728,
+            peak_footprint_bytes: 1_207_959_552,
+            kernel_cache_hit: true,
+            compile_ms: 12.4,
+            kernel_cache_timeout_fallbacks: 0,
+            sandbox: {
+              confined: true,
+              mechanism: "seatbelt",
+              trust_manifest_sha256: trustSha
+            }
+          })
+        )
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+    await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()))
+    cleanupServers.push(srv)
+    const port = (srv.address() as AddressInfo).port
+    const probed = await probeSidecarResidency(port)
+    expect(probed?.sandbox).toEqual({
+      confined: true,
+      mechanism: "seatbelt",
+      trustManifestSha256: trustSha
+    })
+    expect(probed?.kernelCacheTimeoutFallbacks).toBe(0)
   })
 })
