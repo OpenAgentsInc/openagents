@@ -86,7 +86,7 @@ export function writeCliDebugLog(category: string, message: string, options?: Wr
 export interface CliResult { readonly exitCode: number; readonly stdout: string; readonly stderr: string }
 export interface ParseCliArgsOptions { readonly stdinIsPiped?: boolean | undefined }
 export type CliMode =
-  | "version" | "help" | "print" | "tui" | "acp" | "mcp-serve" | "mcp-cli" | "completion" | "doctor"
+  | "version" | "help" | "print" | "tui" | "acp" | "mcp-serve" | "mcp-cli" | "plugin" | "cap" | "completion" | "doctor"
   | "login" | "logout" | "whoami" | "export" | "setup" | "models" | "provider" | "replay-policy" | "update"
   | "daemon" | "ps" | "attach" | "logs" | "stop" | "respawn" | "rm" | "self-hosted-runner" | "error"
 
@@ -96,7 +96,7 @@ export interface ParsedCliArgs {
   readonly serverMode?: boolean | undefined; readonly serverUrl?: string | undefined; readonly standalone?: boolean | undefined; readonly daemonSubcommand?: "start" | "status" | "stop" | undefined; readonly daemonForeground?: boolean | undefined; readonly daemonStdioLease?: boolean | undefined
   readonly daemonSessionId?: string | undefined; readonly daemonDir?: string | undefined; readonly daemonPort?: number | undefined; readonly sinceSeq?: number | undefined; readonly logsLimit?: number | undefined
   readonly runnerCoordinatorUrl?: string | undefined; readonly runnerAuthToken?: string | undefined; readonly runnerMode?: RunnerExecutionMode | undefined; readonly runnerPollIntervalMs?: number | undefined; readonly runnerOnce?: boolean | undefined
-  readonly modelsSubcommand?: string | undefined; readonly modelsPackId?: string | undefined; readonly providerArgs?: ReadonlyArray<string> | undefined; readonly mcpCliArgs?: ReadonlyArray<string> | undefined; readonly completionArgs?: ReadonlyArray<string> | undefined
+  readonly modelsSubcommand?: string | undefined; readonly modelsPackId?: string | undefined; readonly providerArgs?: ReadonlyArray<string> | undefined; readonly mcpCliArgs?: ReadonlyArray<string> | undefined; readonly pluginCliArgs?: ReadonlyArray<string> | undefined; readonly capCliArgs?: ReadonlyArray<string> | undefined; readonly completionArgs?: ReadonlyArray<string> | undefined
   readonly prompt?: string | undefined; readonly model?: string | undefined; readonly fallbackModel?: string | undefined; readonly subagentModel?: string | undefined; readonly baseUrl?: string | undefined
   readonly systemPrompt?: string | undefined; readonly appendSystemPrompt?: string | undefined; readonly systemPromptFile?: string | undefined; readonly appendSystemPromptFile?: string | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined; readonly subagentEffort?: ReasoningEffortProfile | "inherit" | undefined; readonly permissionMode?: AgentPermissionMode | undefined
@@ -198,6 +198,14 @@ export function resolveCapturedInvocation(captured: CapturedInvocation, options:
   if (sub === "export") return { ...base, mode: "export", exportSelector: opt(input["selector"] as Option.Option<string>), exportRedact: base.exportRedact ?? true, exportForce: base.exportForce ?? false }
   if (sub === "replay-policy") return { ...base, mode: "replay-policy", replayTracesPath: opt(input["traces"] as Option.Option<string>), exportLoraPath: opt(input["exportLora"] as Option.Option<string>), exportNipOptPath: opt(input["exportNipOpt"] as Option.Option<string>) }
   if (sub === "mcp") return subChild === "serve" ? { ...base, mode: "mcp-serve" } : { ...base, mode: "mcp-cli", mcpCliArgs: subChild ? [subChild, ...((input["args"] as ReadonlyArray<string> | undefined) ?? [])] : ["--help"] }
+  if (sub === "plugin" || sub === "plugins") {
+    const rawArgs = (input["args"] as ReadonlyArray<string> | undefined) ?? []
+    return { ...base, mode: "plugin", pluginCliArgs: subChild ? [subChild, ...rawArgs] : rawArgs.length > 0 ? [...rawArgs] : ["--help"] }
+  }
+  if (sub === "cap") {
+    const rawArgs = (input["args"] as ReadonlyArray<string> | undefined) ?? []
+    return { ...base, mode: "cap", capCliArgs: subChild ? [subChild, ...rawArgs] : rawArgs.length > 0 ? [...rawArgs] : ["--help"] }
+  }
   if (sub === "completion" || sub === "completions") return { ...base, mode: "completion", completionArgs: (input["args"] as ReadonlyArray<string> | undefined) ?? [] }
   if (sub === "daemon") return { ...base, mode: "daemon", daemonSubcommand: (subChild as "start" | "status" | "stop" | undefined) ?? "status", daemonForeground: Boolean(input["foreground"]) || undefined, daemonStdioLease: Boolean(input["stdioLease"]) || undefined }
   if (sub === "attach" || sub === "logs" || sub === "stop" || sub === "respawn" || sub === "rm") return { ...base, mode: sub, daemonSessionId: input["sessionId"] as string | undefined }
@@ -216,7 +224,7 @@ const plainHelpFormatter = CliOutput.defaultFormatter({ colors: false, inherited
 function buildCaptureTree(node: Spec.Any, prefix: ReadonlyArray<string>, onCapture: (c: CapturedInvocation) => void): Command.Command.Any {
   const cmdPath = [...prefix, node.name]
   const children = Object.values(node.commands)
-  const withCapture = prefix.length === 0 || node.name === "mcp" || children.length === 0
+  const withCapture = prefix.length === 0 || node.name === "mcp" || node.name === "plugin" || node.name === "cap" || children.length === 0
     ? node.spec.pipe(Command.withHandler((input) => Effect.gen(function* () {
         onCapture({ path: cmdPath, input: input as Record<string, unknown>, shared: prefix.length === 0 ? (input as SharedConfigInput) : yield* Commands.spec })
       })))
@@ -234,8 +242,10 @@ export function formatHelp(): string {
   let rendered = ""
   const tree = buildCaptureTree(Commands, [], () => {}).pipe(Command.withGlobalFlags([PrintLogs]))
   Effect.runSyncExit(Command.runWith(tree, { version: PSIONIC_CODE_VERSION, renderErrors: false })(["--help"]).pipe(
-    Effect.provide(CliOutput.layerPresenter({ present: (ev) => Effect.sync(() => { if (ev._tag === "Help") rendered = plainHelpFormatter.formatHelpDoc(ev.helpDoc) }) })),
-    Effect.provide(SyncCliBaseLayer)
+    Effect.provide(Layer.merge(
+      CliOutput.layerPresenter({ present: (ev) => Effect.sync(() => { if (ev._tag === "Help") rendered = plainHelpFormatter.formatHelpDoc(ev.helpDoc) }) }),
+      SyncCliBaseLayer
+    ))
   ) as Effect.Effect<void, unknown, never>)
   return (cachedHelpText = rendered)
 }
@@ -251,10 +261,12 @@ export function parseCliArgs(argv: ReadonlyArray<string>, options: ParseCliArgsO
   let errors: ReadonlyArray<CliError.CliError> | undefined
   const tree = buildCaptureTree(Commands, [], (item) => { captured = item }).pipe(Command.withGlobalFlags([PrintLogs]))
   const exit = Effect.runSyncExit(Command.runWith(tree, { version: PSIONIC_CODE_VERSION, renderErrors: true })(normalizeCliArgv(argv)).pipe(
-    Effect.provide(CliOutput.layerPresenter({ present: (ev) => Effect.sync(() => {
-      if (ev._tag === "Help") action = "help"; else if (ev._tag === "Version") action = "version"; else if (ev._tag === "InvalidInvocation") errors = ev.errors
-    }) })),
-    Effect.provide(SyncCliBaseLayer)
+    Effect.provide(Layer.merge(
+      CliOutput.layerPresenter({ present: (ev) => Effect.sync(() => {
+        if (ev._tag === "Help") action = "help"; else if (ev._tag === "Version") action = "version"; else if (ev._tag === "InvalidInvocation") errors = ev.errors
+      }) }),
+      SyncCliBaseLayer
+    ))
   ) as Effect.Effect<void, unknown, never>)
 
   if (action === "version") return simple("version")

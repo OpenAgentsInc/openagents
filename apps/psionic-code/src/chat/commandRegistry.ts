@@ -78,6 +78,10 @@ import {
   formatPolicyManifestSummary,
   formatPolicyTraceTable
 } from "../systemone/manifest.ts"
+import {
+  isPluginStudioWorkflowTrigger
+} from "../plugins/eval/studio.ts"
+import { runPluginCli } from "../plugins/cliController.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 import { ALLOWED_SESSION_COLORS, type SessionAccentColor } from "../tools/configTool.ts"
 import type { TaskDagStore } from "../tools/taskDagTools.ts"
@@ -698,6 +702,7 @@ export type SlashActionResult =
       readonly prompt: string
       readonly skill: DiscoveredSkillEntry
     }
+  | { readonly kind: "plugin-studio-draft"; readonly rawInput: string }
   | { readonly kind: "exit" }
   | { readonly kind: "prompt"; readonly prompt: string }
 
@@ -843,6 +848,16 @@ export interface CommandSessionAdapter {
   readonly getPrefersReducedMotion?: (() => boolean) | undefined
   readonly setPrefersReducedMotion?: ((enabled: boolean) => boolean) | undefined
   readonly getLegacyMemoryEntries?: (() => ReadonlyArray<LegacyMemoryEntry>) | undefined
+  readonly executePluginsCommand?:
+    | ((args: string) => {
+        readonly text: string
+        readonly openModal?: "plugins" | undefined
+        readonly modalArgs?: string | undefined
+      })
+    | undefined
+  readonly executeSyncStudioCommand?:
+    | ((args: string) => { readonly text: string } | undefined)
+    | undefined
   readonly clear: () => void
   readonly disposeLsp: () => void
 }
@@ -2483,6 +2498,48 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     }
   },
 
+  plugins: (args, _raw, ctx) => {
+    const trimmed = args.trim()
+    if (ctx.executePluginsCommand) {
+      const res = ctx.executePluginsCommand(trimmed)
+      return {
+        kind: "output",
+        text: res.text,
+        ...(res.openModal ? { openModal: res.openModal } : {}),
+        ...(res.modalArgs ? { modalArgs: res.modalArgs } : {})
+      }
+    }
+    const chunks: Array<string> = []
+    runPluginCli(
+      trimmed.length === 0 ? ["plugin", "list"] : ["plugin", ...trimmed.split(/\s+/).filter(Boolean)],
+      {
+        cwd: ctx.cwd,
+        ...(ctx.getHomeDir?.() ? { homeDir: ctx.getHomeDir() } : {}),
+        writeStdout: (c) => chunks.push(c),
+        writeStderr: (c) => chunks.push(c)
+      }
+    )
+    return {
+      kind: "output",
+      text: chunks.join("").trim() || "No plugins installed.",
+      ...(trimmed.length === 0 ? { openModal: "plugins" as const } : {})
+    }
+  },
+
+  "plugin-studio": (args, rawInput, ctx) => {
+    const syncOutcome = ctx.executeSyncStudioCommand?.(args)
+    if (syncOutcome) {
+      return {
+        kind: "output",
+        text: syncOutcome.text
+      }
+    }
+    return {
+      kind: "plugin-studio-draft",
+      rawInput: rawInput.trim() || `/plugin-studio ${args}`.trim()
+    }
+  },
+
   checkpoint: (args) => {
     const label = args.trim()
     return { kind: "checkpoint-save", label: label.length > 0 ? label : undefined }
@@ -3448,6 +3505,9 @@ export class CommandRegistry {
       knownCommandNames: this.knownNames
     })
     if (!parsed) {
+      if (isPluginStudioWorkflowTrigger(rawInput)) {
+        return { kind: "plugin-studio-draft", rawInput: rawInput.trim() }
+      }
       return { kind: "prompt", prompt: rawInput.trim() }
     }
     const entry = this.resolve(parsed.name)

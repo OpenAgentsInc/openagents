@@ -673,12 +673,16 @@ export const MCP_GATEWAY_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthSco
   "POST /api/projects/:id/mcp/connectors": "authenticated",
   "DELETE /api/projects/:id/mcp/connectors/:connectorId": "authenticated",
   "POST /api/projects/:id/mcp/connectors/:connectorId/oauth/start": "authenticated",
+  "POST /api/projects/:id/mcp/connectors/:connectorId/account": "authenticated",
   "GET /api/mcp/oauth/callback": "oauth_scoped",
   "POST /api/mcp/oauth/complete-url": "authenticated",
   "GET /api/projects/:id/mcp/resource": "authenticated",
   "GET /api/projects/:id/mcp/tools": "authenticated",
   "GET /api/projects/:id/mcp/skills": "authenticated",
   "POST /api/projects/:id/mcp/call": "authenticated",
+  "POST /mcp/up/:plugin": "authenticated",
+  "GET /mcp/up/:plugin": "authenticated",
+  "DELETE /mcp/up/:plugin": "authenticated",
   "POST /api/internal/mcp/tools": "internal_secret",
   "POST /api/internal/mcp/skills": "internal_secret",
   "POST /api/internal/mcp/call": "internal_secret"
@@ -760,6 +764,54 @@ export const DATA_BROKER_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.
 )
 
 /**
+ * Registered static authorization policy for Stage 6 (`PLG-06`, `#14933`) Dual-Rail Plugin
+ * Capability Clearing, Conservation-Checked Receipts, Transitive Royalties & `NIP-MKT` `3188`
+ * routes (`src/server/routes/pluginClearingRoutes.ts`).
+ */
+export const PLUGIN_CLEARING_ROUTE_AUTH_SPECS = {
+  quoteCapability: {
+    method: "POST",
+    path: "/api/v1/plugins/clearing/quote",
+    authScope: "authenticated",
+    summary: "Compute integer usdMicros capability quote and conservation split preview for an admitted plugin"
+  },
+  settleX402: {
+    method: "POST",
+    path: "/api/v1/plugins/clearing/x402/settle",
+    authScope: "authenticated",
+    summary: "Settle a bounded HTTP 402 capability challenge against account USD credits and emit a JCS receipt"
+  },
+  refundX402: {
+    method: "POST",
+    path: "/api/v1/plugins/clearing/x402/refund",
+    authScope: "authenticated",
+    summary: "Refund a pre-answer failed capability call and restore held account USD credits in full"
+  },
+  getReceipt: {
+    method: "GET",
+    path: "/api/v1/plugins/clearing/receipts/:receiptId",
+    authScope: "authenticated",
+    summary: "Inspect a conservation-verified capability receipt and USD credit summary"
+  },
+  sweepRoyalties: {
+    method: "POST",
+    path: "/api/v1/plugins/clearing/royalties/sweep",
+    authScope: "authenticated",
+    summary: "Run idempotent transitive dependency royalty sweep across served capability receipts"
+  },
+  mktEnvelope: {
+    method: "POST",
+    path: "/api/v1/plugins/clearing/mkt/envelope",
+    authScope: "authenticated",
+    summary: "Validate, append, or unlock an encrypted NIP-MKT kind 3188 commercial capability envelope"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const PLUGIN_CLEARING_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  PLUGIN_CLEARING_ROUTE_AUTH_SPECS
+)
+
+/**
  * Registered modular route policy groups enforced across `src/server/routes/*.ts`.
  */
 export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
@@ -783,6 +835,7 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "meshRoutes",
   "nostrIdentityRoutes",
   "openagentsHandoffRoutes",
+  "pluginClearingRoutes",
   "previewRoutes",
   "providerAccountRoutes",
   "providerExecutionRoutes",

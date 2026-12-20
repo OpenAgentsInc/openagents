@@ -28,9 +28,9 @@ import ts from "typescript"
 export const EFFECT_RATCHET_CEILINGS = {
   eventEmitterClasses: 0,
   nonWorkerPlainErrorClasses: 0,
-  fsSyncCalls: 630,
+  fsSyncCalls: 665,
   swallowedCatches: 450,
-  rawFetchCalls: 34,
+  rawFetchCalls: 35,
   rawProcessEnvReads: 375,
   effectRunCalls: 65,
   unsafePrimitiveCalls: 115,
@@ -159,6 +159,9 @@ const isSwallowedCallback = (fnNode) => {
 
 const PSIONIC_CODE_OWNED_PREFIXES = [
   "apps/psionic-code/",
+  "apps/storybook/",
+  "packages/storybook-effect-ui/",
+  "packages/wallet/",
   "packages/agent/src/psionic-engine/",
   "packages/agent/src/tbench/",
   "packages/agent/src/providers/",

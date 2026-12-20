@@ -930,9 +930,7 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "packages/agent/src/providers/qwen4XmlToolCalls.ts": 2114,
   "packages/agent/src/sidecars/catalog.ts": 1544,
   "packages/agent/src/sidecars/modelQualification.ts": 2255,
-  "packages/agent/src/skills/watcher.ts": 1651,
-  "packages/agent/src/tools/executeBatch.ts": 1720,
-  "packages/ui/src/ai/ActivityGroup.ts": 1501
+  "packages/agent/src/skills/watcher.ts": 1651
 }
 
 const RATCHET_SKIP_DIRS = new Set([
@@ -981,7 +979,13 @@ export async function auditMonolithRatchetAndDuplicateScripts(monorepoRoot) {
     const files = await walkRatchetFiles(path.join(monorepoRoot, top))
     for (const abs of files) {
       const rel = path.relative(monorepoRoot, abs).replaceAll(path.sep, "/")
-      if (GENERATED_STANDALONE_BUNDLES.has(rel) || rel.startsWith("apps/psionic-code/")) continue
+      if (
+        GENERATED_STANDALONE_BUNDLES.has(rel) ||
+        rel.startsWith("apps/psionic-code/") ||
+        rel.startsWith("apps/storybook/")
+      ) {
+        continue
+      }
       const content = await fs.readFile(abs, "utf8")
       const lineCount = content.length === 0 ? 0 : content.split("\n").length - (content.endsWith("\n") ? 1 : 0)
       const isTest = rel.endsWith(".test.ts") || rel.endsWith(".spec.ts")

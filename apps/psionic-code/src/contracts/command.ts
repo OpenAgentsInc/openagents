@@ -35,6 +35,7 @@ export const CommandModalId = Schema.Literals([
   "help",
   "shortcuts",
   "hooks",
+  "plugins",
   "agents",
   "skills",
   "wallet",
@@ -364,6 +365,21 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     argumentHint: "[status|reload]",
     submitImmediately: true,
     modal: "hooks"
+  },
+  {
+    name: "plugins",
+    kind: "local-tui",
+    description: "Open Plugins Control Center or manage 4-tier plugins, quarantine, and Psionic Gym",
+    argumentHint: "[list|inspect|install|enable|disable|approve|remove|validate|test|eval]",
+    aliases: ["plugin"],
+    submitImmediately: true,
+    modal: "plugins"
+  },
+  {
+    name: "plugin-studio",
+    kind: "local-tui",
+    description: "Draft, verify in Psionic Gym scratch, and confirm a workflow plugin (0 live writes until confirm)",
+    argumentHint: "[namespace/name] [--tier data|declarative|sandboxed-mod] <workflow> | confirm <digest> | discard | status"
   },
   ...(isWorkspaceTrustFeatureEnabled() ? ([TRUST_COMMAND_DESCRIPTOR] as const) : []),
   ...(cloudCapabilities.remoteEnabled

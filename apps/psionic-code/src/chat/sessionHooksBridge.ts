@@ -1428,6 +1428,9 @@ export function evaluateSessionToolPermission(deps: {
   readonly containerBinding: SessionContainerBinding | null
   readonly permissionRules: ReadonlyArray<PermissionRule>
   readonly trustedSkills?: ReadonlyArray<TrustedSkillProvenance> | undefined
+  readonly fiveTierPolicy?:
+    | import("./permissions.ts").EvaluateAgentToolPermissionOptions["fiveTierPolicy"]
+    | undefined
 }): PermissionDecision {
   const mode = toContractPermissionMode(deps.permissionMode)
   const decision = evaluateAgentToolPermission({
@@ -1437,6 +1440,7 @@ export function evaluateSessionToolPermission(deps: {
     rules: deps.permissionRules,
     rawArgs: deps.rawArgs,
     input: deps.parsedInput,
+    ...(deps.fiveTierPolicy ? { fiveTierPolicy: deps.fiveTierPolicy } : {}),
     ...(deps.containerBinding === null
       ? {
           cwd: deps.sessionBashCwd,

@@ -8,6 +8,7 @@
 import type * as Effect from "effect/Effect"
 import type * as Stream from "effect/Stream"
 import * as Schema from "effect/Schema"
+import type { CapabilityProvenanceItem } from "@openagentsinc/shared/plugin-vnext.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import type { CustomAgentProfile } from "../agents/customProfiles.ts"
 import type { ImplicitTeamManager } from "../agents/team.ts"
@@ -558,6 +559,12 @@ export interface TuiSessionController {
   }): void
   disposeLsp(): void
   disposeTasks(): Promise<void>
+  getLastTurnCapabilityProvenance?(): ReadonlyArray<CapabilityProvenanceItem>
+  runPluginStudioWorkflow?(rawInput: string): Promise<{
+    readonly kind: "drafted" | "confirmed" | "discarded" | "status" | "error"
+    readonly text: string
+    readonly actionCardTuiNode?: unknown | undefined
+  }>
 }
 
 const PURPOSE_TRAILING_GLUE_WORDS = new Set([

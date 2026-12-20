@@ -44,4 +44,12 @@ export const trimmedList = (name: string, desc: string, alias?: string) => {
   return (alias ? f.pipe(Flag.withAlias(alias)) : f).pipe(Flag.atMost(256))
 }
 
-export * as CliFlag from "./flag.ts"
+export const CliFlag = {
+  optionalValue,
+  boolOpt,
+  boolDef,
+  parsedOpt,
+  trimmedOpt,
+  rawOpt,
+  trimmedList
+} as const

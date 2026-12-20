@@ -20,6 +20,8 @@ Usage:
   psionic-code [options]                      Start interactive @opentui/core chat
   psionic-code resume [id|file.atif.jsonl]    Resume a saved session or import an ATIF trajectory
   psionic-code export [id] [options]          Export a saved session as ATIF-v2.0 (--atif|--jsonl|--events|--md|--upgrade)
+  psi plugin <list|inspect|install|enable|disable|approve|remove|validate|test|eval>
+  psi cap <list|schema|namespace fn>          Invoke or inspect admitted plugin capabilities
   psionic-code login [--email ADDR]           Log in to OpenAgents Cloud (browser or email code)
   psionic-code logout                         Log out of OpenAgents Cloud
   psionic-code whoami                         Show logged-in OpenAgents account & credits
@@ -113,6 +115,8 @@ Usage:
 | `/tools` | List active workspace and productivity tools |
 | `/todos` | Display current session `todowrite` checklist |
 | `/mcp [status\|connect\|disconnect\|refresh]` | Discover and manage `stdio` and Streamable `http` MCP servers |
+| `/plugins [list\|inspect\|install\|enable\|disable\|approve\|remove\|validate\|test\|eval]` | Open Plugins Control Center or manage 4-tier `openagents-plugin.json` v2 packages, quarantine, and Psionic Gym verification |
+| `/plugin-studio [<workflow> \| confirm <digest> \| discard \| status]` | Scaffold and verify a candidate plugin in `$TMPDIR` scratch with Psionic Gym (`0` live writes until `confirm <digest>`) |
 | `/skills` & `/<skill-name> [args]` | List or invoke discovered `SKILL.md` skills and custom Markdown commands |
 | `/status`, `/usage`, `/log` | Show active endpoint/goal/persistent state, token usage, or JSONL log path |
 | `/clear`, `/help`, `/exit` | Clear conversation, show help, or exit cleanly |

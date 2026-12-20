@@ -98,6 +98,7 @@ import { ImageGenerationRoutes } from "./routes/imageGenerationRoutes.ts"
 import { GatewayV1Routes } from "./routes/gatewayV1Routes.ts"
 import { SyncPromoteRoutes } from "./routes/syncPromoteRoutes.ts"
 import { NostrIdentityRoutes } from "./routes/nostrIdentityRoutes.ts"
+import { PluginClearingRoutes, PluginClearingService } from "./routes/pluginClearingRoutes.ts"
 import { ProviderAccountRoutes } from "./routes/providerAccountRoutes.ts"
 import { ProviderExecutionRoutes } from "./routes/providerExecutionRoutes.ts"
 import { RemoteRuntimeRoutes } from "./routes/remoteRuntimeRoutes.ts"
@@ -305,6 +306,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     GitPushHookGuard.layer,
     SecretProviderRegistryLive,
     MeshServiceLive,
+    PluginClearingService.layerFromEnv.pipe(Layer.provide(BaseStores)),
     StatusTelemetryServiceLive.pipe(
       Layer.provideMerge(Layer.mergeAll(BaseStores, MeshServiceLive))
     ),
@@ -593,6 +595,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     MemoryChatInternalRoutes,
     TraceRoutes,
     DataBrokerRoutes,
+    PluginClearingRoutes,
     StripeCreditsRoutes,
     VoiceClusterRoutes,
     EmbeddingsRoutes,

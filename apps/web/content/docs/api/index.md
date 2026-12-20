@@ -11,7 +11,7 @@ keywords: api, rest, openapi, versioning, rate limits, errors, problem+json, v1
 ---
 # OpenAgents REST API v1
 
-Programmatic access to model inference, conversations, sync, traces (`/api/v1/*`), projects, teams, environments, hosts, and memory.
+Programmatic access to model inference, conversations, sync, traces (`/api/v1/*`), upstream plugin MCP relays (`/mcp/up/:plugin`), projects, teams, environments, hosts, and memory.
 
 - OpenAPI 3.1: [`/openapi.json`]({{origin}}/openapi.json)
 - API Catalog: [`/.well-known/api-catalog`]({{origin}}/.well-known/api-catalog)

@@ -273,6 +273,18 @@ const routeHandler = (
   })
 
 const mcpSubHandler = (sub: string) => routeHandler(["mcp", sub], async (p) => (await import("./modes/mcpCli.ts")).runMcpCli(p.mcpCliArgs ?? [], { cwd: p.cwd }))
+const pluginSubHandler = (subPath: ReadonlyArray<string>) =>
+  routeHandler(subPath, async (p) => (await import("./plugins/cliController.ts")).runPluginCliAsync(p.pluginCliArgs ?? ["--help"], { cwd: p.cwd }), false)
+const capSubHandler = (subPath: ReadonlyArray<string>) =>
+  routeHandler(subPath, async (p) => {
+    let stdinText: string | undefined
+    if (process.stdin.isTTY !== true && ((p.capCliArgs ?? []).includes("--stdin") || (p.capCliArgs ?? []).includes("-"))) {
+      const chunks: Array<Buffer> = []
+      for await (const chunk of process.stdin) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)))
+      stdinText = Buffer.concat(chunks).toString("utf8")
+    }
+    return (await import("./plugins/capCli.ts")).runStandaloneCapCli(p.capCliArgs ?? ["--help"], { cwd: p.cwd, stdinText })
+  }, false)
 const daemonActionHandler = (subPath: ReadonlyArray<string>, action: "start" | "status" | "stop" | "ps" | "attach" | "logs" | "stop-session" | "respawn" | "rm") =>
   routeHandler(subPath, async (p) => (await import("./server/client.ts")).runDaemonCliCommand({ action, sessionId: p.daemonSessionId, daemonDir: p.daemonDir, port: p.daemonPort, sinceSeq: p.sinceSeq, limit: p.logsLimit, json: p.json, stdinLease: p.daemonStdioLease }))
 
@@ -318,6 +330,24 @@ export const Handlers = Runtime.handlers(Commands, {
     }),
     add: mcpSubHandler("add"), "add-json": mcpSubHandler("add-json"), remove: mcpSubHandler("remove"),
     list: mcpSubHandler("list"), get: mcpSubHandler("get"), "reset-project-choices": mcpSubHandler("reset-project-choices")
+  },
+  plugin: {
+    $: pluginSubHandler(["plugin"]),
+    list: pluginSubHandler(["plugin", "list"]),
+    inspect: pluginSubHandler(["plugin", "inspect"]),
+    install: pluginSubHandler(["plugin", "install"]),
+    enable: pluginSubHandler(["plugin", "enable"]),
+    disable: pluginSubHandler(["plugin", "disable"]),
+    approve: pluginSubHandler(["plugin", "approve"]),
+    remove: pluginSubHandler(["plugin", "remove"]),
+    validate: pluginSubHandler(["plugin", "validate"]),
+    test: pluginSubHandler(["plugin", "test"]),
+    eval: pluginSubHandler(["plugin", "eval"])
+  },
+  cap: {
+    $: capSubHandler(["cap"]),
+    list: capSubHandler(["cap", "list"]),
+    schema: capSubHandler(["cap", "schema"])
   },
   completion: routeHandler(["completion"], async (p) => (await import("./modes/completionCli.ts")).runCompletionCli(p.completionArgs ?? [], { cwd: p.cwd })),
   doctor: routeHandler(["doctor"], async (p) => { applyDebugAndRuntimeEnv(p); return (await import("./modes/doctorCli.ts")).runDoctorCli({ cwd: p.cwd, json: p.json, verbose: p.verbose, trustWorkspace: p.trustWorkspace }) }),

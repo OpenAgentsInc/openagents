@@ -17,6 +17,7 @@ Streamable HTTP MCP `2026-07-28` endpoints on `{{origin}}`, plus the standalone 
 
 - **Control Plane** — `POST {{origin}}/mcp` (OAuth 2.1) — [{{origin}}/mcp/server-card]({{origin}}/mcp/server-card)
 - **Gateway** — `POST {{origin}}/mcp/gateway` (OAuth 2.1) — [{{origin}}/mcp/gateway/server-card]({{origin}}/mcp/gateway/server-card)
+- **Upstream Plugin Relay** — `POST /mcp/up/{plugin}` (authenticated; guarded JSON-RPC framing, multi-account `X-OpenAgents-Plugin-Account` vault selection, and grant-bounded `x402` clearing)
 - **Local Desktop MCP** — `POST http://127.0.0.1:<port>/mcp/openagents` (discovered via `~/.openagents/desktop-control.json`)
 
 ## OAuth 2.1 discovery

@@ -11,6 +11,7 @@ import {
 } from "@openagentsinc/shared/trace-broker.ts"
 import { Context, Effect, Exit, Layer, Scope } from "effect"
 import { makeDataBrokerHttpClientLayer } from "./brokerClient.ts"
+import { TraceSellerInputError } from "./errors.ts"
 import { readTraceSellerConfig, resolveTraceSellerDir } from "./config.ts"
 import { startTraceSellerMcpStdioServer } from "./mcpServer.ts"
 import {
@@ -262,10 +263,10 @@ export const runTraceSellerCliArgs = async (
             })
             return JSON.stringify(paid, null, 2)
           }
-          return yield* Effect.fail(new Error(`Unknown wallet subcommand: ${walletSub}`))
+          return yield* Effect.fail(new TraceSellerInputError({ message: `Unknown wallet subcommand: ${walletSub}` }))
         }
         default:
-          return yield* Effect.fail(new Error(`Unknown trace-seller command: ${sub}`))
+          return yield* Effect.fail(new TraceSellerInputError({ message: `Unknown trace-seller command: ${sub}` }))
       }
     }).pipe(Effect.provide(layer))
   )

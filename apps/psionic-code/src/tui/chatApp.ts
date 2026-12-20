@@ -2260,6 +2260,26 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       chrome.updateChrome()
       return true
     }
+    if (action.kind === "plugin-studio-draft") {
+      if (!session?.runPluginStudioWorkflow) {
+        transcript.appendNotice("Plugin Studio requires an active local session.", theme.feedback.warning)
+        return true
+      }
+      chrome.startSpinner("Running Psionic Gym in isolated scratch…", false)
+      try {
+        const outcome = await session.runPluginStudioWorkflow(action.rawInput)
+        transcript.appendNotice(
+          outcome.text,
+          outcome.kind === "error" ? theme.feedback.error : theme.feedback.info
+        )
+      } finally {
+        chrome.stopSpinner()
+        chrome.updateChrome()
+        splitFooter.syncStickyFooter()
+        renderer.requestRender()
+      }
+      return true
+    }
     return false
   }
 
@@ -3050,6 +3070,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                     })
                     terminalTitle.setState("idle"); tabProgress.clear()
                     desktopNotifier.notifyTurnComplete(Date.now() - turnStartedAt)
+                    const turnProvenance = session?.getLastTurnCapabilityProvenance?.() ?? []
+                    if (turnProvenance.length > 0) {
+                      splitFooter.emitProvenancePills(turnProvenance)
+                    }
                     chrome.stopSpinner(); chrome.updateChrome()
                     void composer.ghostController.requestNextPrompt(
                       { lastUserPrompt: promptToSend, lastAssistantResponse: turnFinalText, editedFiles: turnEditedFiles, toolNames: turnToolNames, hadToolError },

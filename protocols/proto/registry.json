@@ -1862,8 +1862,17 @@
       "codec": "vendor/psionic/psionic/lib/peer/author-royalty-wire.coax",
       "check": "vendor/coax/coax/bin/coax test vendor/psionic/psionic/lib/peer/author-royalty-wire.coax",
       "step": "new",
+      "files": [
+        "packages/shared/src/plugin-vnext.ts",
+        "packages/shared/src/plugin-vnext-nostr.ts",
+        "packages/agent/src/clearing/authorRoyaltySweeper.ts"
+      ],
       "tests": [
-        "protocols/proto/psionic/author-royalty-v1.json"
+        "protocols/proto/psionic/author-royalty-v1.json",
+        "packages/shared/tests/plugin-vnext.test.ts",
+        "packages/shared/tests/plugin-vnext-acceptance.test.ts",
+        "packages/agent/src/clearing/__tests__/clearingAndSwarm.test.ts",
+        "packages/agent/src/__tests__/plgEpicAcceptance.test.ts"
       ],
       "note": "Append-only 3rd-leg module author royalty settlement receipt keyed by (receipt_digest, author) with Bitcoin-only networks and truthful real_bitcoin_moved reporting (#13961)."
     },
@@ -2554,6 +2563,274 @@
         "packages/trace-seller/tests/trace-seller.test.ts"
       ],
       "note": "AES-256-GCM + scrypt 0o600 local seed custody envelope (~/.openagents/trace-seller/wallet-seed.enc) for the unified BIP-39 / NIP-06 / Breez Spark wallet."
+    },
+    {
+      "id": "openagents.plugin.manifest.v2",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/openagents-plugin-v2.json",
+      "codec": "protocols/proto/coder/openagents-plugin-v2.json",
+      "check": "test -f protocols/proto/coder/openagents-plugin-v2.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/plugin-vnext.ts",
+        "packages/shared/src/plugin-vnext-nostr.ts",
+        "apps/psionic-code/src/plugins/manifest.ts",
+        "apps/psionic-code/src/plugins/reconciler.ts"
+      ],
+      "tests": [
+        "packages/shared/tests/plugin-vnext.test.ts",
+        "packages/shared/tests/plugin-vnext-acceptance.test.ts",
+        "apps/psionic-code/tests/plg-epic-acceptance.test.ts",
+        "protocols/proto/nostr/fixtures/plugin-vnext-goldens.json"
+      ],
+      "note": "OpenAgents Plugin System vNext 4-tier openagents-plugin.json v2 manifest contract (#14928, #14934)."
+    },
+    {
+      "id": "openagents.plugin.snapshot.v2",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/openagents-plugin-v2.json",
+      "codec": "protocols/proto/coder/openagents-plugin-v2.json",
+      "check": "test -f protocols/proto/coder/openagents-plugin-v2.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/plugin-vnext.ts",
+        "packages/shared/src/plugin-vnext-nostr.ts",
+        "apps/psionic-code/src/plugins/manifest.ts",
+        "apps/psionic-code/src/plugins/reconciler.ts",
+        "apps/psionic-code/src/plugins/trustStore.ts"
+      ],
+      "tests": [
+        "packages/shared/tests/plugin-vnext.test.ts",
+        "packages/shared/tests/plugin-vnext-acceptance.test.ts",
+        "apps/psionic-code/tests/plg-epic-acceptance.test.ts",
+        "protocols/proto/nostr/fixtures/plugin-vnext-goldens.json"
+      ],
+      "note": "Content-addressed admitted session ResolvedPluginSnapshot v2 contract with 10 capability slots and quarantine state (#14928, #14934)."
+    },
+    {
+      "id": "openagents.nostr.nip-ext.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/nostr/nip-ext-v1.json",
+      "codec": "protocols/proto/nostr/nip-ext-v1.json",
+      "check": "test -f protocols/proto/nostr/nip-ext-v1.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/plugin-vnext.ts",
+        "packages/shared/src/plugin-vnext-nostr.ts",
+        "packages/agent/src/plugin/swarmFetcher.ts",
+        "packages/agent/src/plugin/revocationSubscriber.ts"
+      ],
+      "tests": [
+        "packages/shared/tests/plugin-vnext.test.ts",
+        "packages/shared/tests/plugin-vnext-acceptance.test.ts",
+        "packages/agent/src/clearing/__tests__/clearingAndSwarm.test.ts",
+        "packages/agent/src/__tests__/plgEpicAcceptance.test.ts",
+        "protocols/proto/nostr/fixtures/plugin-vnext-goldens.json"
+      ],
+      "note": "NIP-EXT v1 extension release manifest (kind:3184) and push curation/revocation status record (kind:3185) (#14928, #14933)."
+    },
+    {
+      "id": "openagents.nostr.nip-cap.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/nostr/nip-cap-v1.json",
+      "codec": "protocols/proto/nostr/nip-cap-v1.json",
+      "check": "test -f protocols/proto/nostr/nip-cap-v1.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/plugin-vnext.ts",
+        "packages/shared/src/plugin-vnext-nostr.ts",
+        "packages/agent/src/plugin/opaqueHandles.ts"
+      ],
+      "tests": [
+        "packages/shared/tests/plugin-vnext.test.ts",
+        "packages/shared/tests/plugin-vnext-acceptance.test.ts",
+        "packages/agent/src/__tests__/plgEpicAcceptance.test.ts",
+        "protocols/proto/nostr/fixtures/plugin-vnext-goldens.json"
+      ],
+      "note": "NIP-CAP v1 addressable capability declaration and pricing head (kind:30180) (#14932)."
+    },
+    {
+      "id": "openagents.nostr.nip-run.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/nostr/nip-run-v1.json",
+      "codec": "protocols/proto/nostr/nip-run-v1.json",
+      "check": "test -f protocols/proto/nostr/nip-run-v1.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/plugin-vnext.ts",
+        "packages/shared/src/plugin-vnext-nostr.ts",
+        "apps/psionic-code/src/plugins/trustStore.ts",
+        "apps/psionic-code/src/plugins/eval/promotionGate.ts"
+      ],
+      "tests": [
+        "packages/shared/tests/plugin-vnext.test.ts",
+        "packages/shared/tests/plugin-vnext-acceptance.test.ts",
+        "apps/psionic-code/tests/plg-epic-acceptance.test.ts",
+        "protocols/proto/nostr/fixtures/plugin-vnext-goldens.json"
+      ],
+      "note": "NIP-RUN v1 immutable session capability admission pin and trainer check attestation (kind:3187) (#14928, #14932)."
+    },
+    {
+      "id": "openagents.nostr.nip-mkt.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/nostr/nip-mkt-v1.json",
+      "codec": "protocols/proto/nostr/nip-mkt-v1.json",
+      "check": "test -f protocols/proto/nostr/nip-mkt-v1.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/plugin-vnext.ts",
+        "packages/shared/src/plugin-vnext-nostr.ts",
+        "packages/agent/src/clearing/nipMktCodec.ts"
+      ],
+      "tests": [
+        "packages/shared/tests/plugin-vnext.test.ts",
+        "packages/shared/tests/plugin-vnext-acceptance.test.ts",
+        "packages/agent/src/clearing/__tests__/clearingAndSwarm.test.ts",
+        "packages/agent/src/__tests__/plgEpicAcceptance.test.ts",
+        "protocols/proto/nostr/fixtures/plugin-vnext-goldens.json"
+      ],
+      "note": "NIP-MKT v1 private NIP-44 v2 commercial capability settlement and pay-to-decrypt envelope (kind:3188; public NIP-90 frozen) (#14933)."
+    },
+    {
+      "id": "openagents.nostr.nip-eval.v2",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/nostr/nip-eval-v2.json",
+      "codec": "protocols/proto/nostr/nip-eval-v2.json",
+      "check": "test -f protocols/proto/nostr/nip-eval-v2.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/plugin-vnext.ts",
+        "packages/shared/src/plugin-vnext-nostr.ts",
+        "apps/psionic-code/src/plugins/eval/extEvalV2.ts",
+        "apps/psionic-code/src/plugins/eval/promotionGate.ts",
+        "apps/psionic-code/src/plugins/eval/runner.ts"
+      ],
+      "tests": [
+        "packages/shared/tests/plugin-vnext.test.ts",
+        "packages/shared/tests/plugin-vnext-acceptance.test.ts",
+        "apps/psionic-code/tests/plg-epic-acceptance.test.ts",
+        "protocols/proto/nostr/fixtures/plugin-vnext-goldens.json"
+      ],
+      "note": "NIP-EVAL v2 (kind:3189, ext-eval-v2) Psionic Gym Reach/Restraint/Safety evaluation receipt with 95% Wald CIs and dispute payout parity (#14932)."
+    },
+    {
+      "id": "openagents.nostr.nip-xp.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/nostr/nip-xp-v1.json",
+      "codec": "protocols/proto/nostr/nip-xp-v1.json",
+      "check": "test -f protocols/proto/nostr/nip-xp-v1.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/plugin-vnext.ts",
+        "packages/shared/src/plugin-vnext-nostr.ts",
+        "apps/psionic-code/src/plugins/eval/promotionGate.ts"
+      ],
+      "tests": [
+        "packages/shared/tests/plugin-vnext.test.ts",
+        "packages/shared/tests/plugin-vnext-acceptance.test.ts",
+        "apps/psionic-code/tests/plg-epic-acceptance.test.ts",
+        "protocols/proto/nostr/fixtures/plugin-vnext-goldens.json"
+      ],
+      "note": "NIP-XP v1 non-monetary verifier reputation badge award (kind:3193; strictly non-convertible to money) (#14932)."
+    },
+    {
+      "id": "openagents.nostr.nip-atif.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/nostr/nip-atif-v1.json",
+      "codec": "protocols/proto/nostr/nip-atif-v1.json",
+      "check": "test -f protocols/proto/nostr/nip-atif-v1.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/plugin-vnext.ts",
+        "packages/shared/src/plugin-vnext-nostr.ts",
+        "apps/psionic-code/src/capabilities/traceSeller.live.ts"
+      ],
+      "tests": [
+        "packages/shared/tests/plugin-vnext.test.ts",
+        "packages/shared/tests/plugin-vnext-acceptance.test.ts",
+        "apps/psionic-code/tests/plg-epic-acceptance.test.ts",
+        "protocols/proto/nostr/fixtures/plugin-vnext-goldens.json"
+      ],
+      "note": "NIP-ATIF v1 sanitized trajectory distillation lineage record (kind:3198) (#14933)."
+    },
+    {
+      "id": "openagents.capability.receipt.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coax-native/capability-receipt-v1.json",
+      "codec": "protocols/proto/coax-native/capability-receipt-v1.json",
+      "check": "test -f protocols/proto/coax-native/capability-receipt-v1.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/plugin-vnext.ts",
+        "packages/shared/src/plugin-vnext-nostr.ts",
+        "packages/agent/src/clearing/capabilityReceipt.ts",
+        "packages/agent/src/clearing/x402Broker.ts"
+      ],
+      "tests": [
+        "packages/shared/tests/plugin-vnext.test.ts",
+        "packages/shared/tests/plugin-vnext-acceptance.test.ts",
+        "packages/agent/src/clearing/__tests__/clearingAndSwarm.test.ts",
+        "packages/agent/src/__tests__/plgEpicAcceptance.test.ts",
+        "protocols/proto/nostr/fixtures/plugin-vnext-goldens.json"
+      ],
+      "note": "RFC 8785 JCS conservation-checked paid capability call receipt (#14060, #14933)."
+    },
+    {
+      "id": "openagents.capability.payout.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coax-native/capability-payout-v1.json",
+      "codec": "protocols/proto/coax-native/capability-payout-v1.json",
+      "check": "test -f protocols/proto/coax-native/capability-payout-v1.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/plugin-vnext.ts",
+        "packages/shared/src/plugin-vnext-nostr.ts",
+        "packages/agent/src/clearing/authorRoyaltySweeper.ts"
+      ],
+      "tests": [
+        "packages/shared/tests/plugin-vnext.test.ts",
+        "packages/shared/tests/plugin-vnext-acceptance.test.ts",
+        "packages/agent/src/clearing/__tests__/clearingAndSwarm.test.ts",
+        "packages/agent/src/__tests__/plgEpicAcceptance.test.ts",
+        "protocols/proto/nostr/fixtures/plugin-vnext-goldens.json"
+      ],
+      "note": "Idempotent author Lightning/Spark payout record with real_bitcoin_moved truth gate (#14060, #14933)."
+    },
+    {
+      "id": "openagents.pay.usd-credit.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/pay/usd-credit-v1.json",
+      "codec": "protocols/proto/pay/usd-credit-v1.json",
+      "check": "test -f protocols/proto/pay/usd-credit-v1.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/mode.ts",
+        "packages/shared/src/plugin-vnext.ts",
+        "packages/shared/src/plugin-vnext-nostr.ts",
+        "packages/agent/src/clearing/capabilityReceipt.ts",
+        "packages/agent/src/clearing/x402Broker.ts",
+        "apps/web/src/server/lib/swarmDualLedgerSettlement.ts"
+      ],
+      "tests": [
+        "packages/shared/tests/plugin-vnext.test.ts",
+        "packages/shared/tests/plugin-vnext-acceptance.test.ts",
+        "packages/agent/src/clearing/__tests__/clearingAndSwarm.test.ts",
+        "packages/agent/src/__tests__/plgEpicAcceptance.test.ts",
+        "protocols/proto/nostr/fixtures/plugin-vnext-goldens.json"
+      ],
+      "note": "Pure integer USD-micros credit admission, hold, debit, refund, and spend-cap contract across Pro surfaces (#14933)."
     }
   ]
 }

@@ -20,7 +20,8 @@
     "psionic"
   ],
   "bin": {
-    "psionic-code": "./src/cli.ts"
+    "psionic-code": "./src/cli.ts",
+    "psi": "./src/cli.ts"
   },
   "exports": {
     ".": "./src/index.ts",

@@ -1332,3 +1332,20 @@ export {
   type DesktopServerAttachmentOptions,
   type DesktopServerAttachmentSnapshot
 } from "./engine/psionicServerAttachment.ts"
+
+// Plugin System vNext (PLG-02..PLG-06) public modules
+export * from "./mcp/mcpWireGuard.ts"
+export * from "./sandbox/pluginAccountBroker.ts"
+export * from "./sandbox/pluginCliShim.ts"
+export * from "./plugin/modWorker.ts"
+export * from "./plugin/vmHardening.ts"
+export * from "./plugin/sabHangWatchdog.ts"
+export * from "./plugin/opaqueHandles.ts"
+export * from "./plugin/rollbackRegistry.ts"
+export * from "./plugin/dynamicCapabilityDisclosure.ts"
+export * from "./clearing/capabilityReceipt.ts"
+export * from "./clearing/authorRoyaltySweeper.ts"
+export * from "./clearing/x402Broker.ts"
+export * from "./clearing/nipMktCodec.ts"
+export * from "./plugin/swarmFetcher.ts"
+export * from "./plugin/revocationSubscriber.ts"

@@ -1,4 +1,6 @@
 import { timingSafeEqual } from "node:crypto"
+import { assertMcpWireJsonSafeEffect } from "@openagentsinc/agent/mcp/mcpWireGuard.ts"
+import { extractRequestedAccountProfileHeader } from "@openagentsinc/agent/sandbox/pluginAccountBroker.ts"
 import { Effect, Layer, Schema } from "effect"
 import { FetchHttpClient, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Auth, AuthError } from "../server/Auth.ts"
@@ -65,7 +67,14 @@ const CallToolBodySchema = Schema.Struct({
   // Used only for bridge-authenticated `/api/internal/mcp/call`
   accountId: Schema.optional(Schema.String),
   projectId: Schema.optional(Schema.String),
-  callerRole: Schema.optional(Schema.String)
+  callerRole: Schema.optional(Schema.String),
+  accountProfile: Schema.optional(Schema.String)
+})
+
+const SwitchConnectorAccountBodySchema = Schema.Struct({
+  profileId: Schema.String,
+  secretValue: Schema.optional(Schema.String),
+  headerName: Schema.optional(Schema.String)
 })
 
 const InternalToolsBodySchema = Schema.Struct({
@@ -144,9 +153,30 @@ const splitQualifiedTool = (
 const decodeBody = <A>(
   schema: Schema.Codec<A, unknown, never, never>,
   req: HttpServerRequest.HttpServerRequest
-): Effect.Effect<A, { readonly status: number; readonly message: string }> =>
-  req.json.pipe(
+): Effect.Effect<
+  A,
+  { readonly status: number; readonly message: string; readonly code?: string | undefined }
+> =>
+  req.text.pipe(
     Effect.mapError(() => ({ status: 400, message: "Invalid JSON request body" })),
+    Effect.flatMap((rawText) => {
+      if (rawText.trim().length === 0) {
+        return Effect.fail({ status: 400, message: "Invalid JSON request body" })
+      }
+      return assertMcpWireJsonSafeEffect(rawText).pipe(
+        Effect.mapError((err) => ({
+          status: 400,
+          code: err.reason,
+          message: err.message
+        }))
+      )
+    }),
+    Effect.flatMap((safeText) =>
+      Effect.try({
+        try: () => JSON.parse(safeText) as unknown,
+        catch: () => ({ status: 400, message: "Invalid JSON request body" })
+      })
+    ),
     Effect.flatMap((raw) =>
       Schema.decodeUnknownEffect(schema)(raw).pipe(
         Effect.mapError((err) => ({ status: 400, message: `Validation error: ${String(err)}` }))
@@ -293,6 +323,8 @@ export const McpGatewayRoutes = HttpRouter.addAll(
         opts.body.confirmationToken?.trim() ||
         headers["x-oa-confirmation-token"]?.trim() ||
         undefined
+      const requestedProfile =
+        opts.body.accountProfile?.trim() || extractRequestedAccountProfileHeader(headers)
 
       const invokeGateway = (idempotencyKey?: string | undefined) =>
         Effect.gen(function*() {
@@ -312,7 +344,9 @@ export const McpGatewayRoutes = HttpRouter.addAll(
             publicOrigin: opts.publicOrigin,
             timeoutMs: opts.body.timeoutMs,
             ...(callerRole ? { callerRole } : {}),
-            ...(idempotencyKey !== undefined ? { idempotencyKey } : {})
+            ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+            ...(requestedProfile ? { accountProfile: requestedProfile } : {}),
+            ...(turnId.length > 0 ? { turnId } : {})
           })
         })
 
@@ -361,6 +395,64 @@ export const McpGatewayRoutes = HttpRouter.addAll(
 
       return invokeGateway(explicitIdemKey)
     }
+
+    const handlePluginUpstreamRelay = (
+      req: HttpServerRequest.HttpServerRequest,
+      method: "GET" | "POST" | "DELETE"
+    ) =>
+      Effect.gen(function*() {
+        const headers = toLowercaseHeaders(req)
+        const url = new URL(req.url, "http://localhost")
+        let accountId = ""
+        if (verifySandboxBridgeToken(req)) {
+          accountId = (
+            headers["x-openagents-account-id"] ??
+            url.searchParams.get("accountId") ??
+            ""
+          ).trim()
+          if (accountId.length === 0) {
+            return yield* jsonResp(
+              { error: "accountId is required for bridge-authenticated /mcp/up/:plugin" },
+              400
+            )
+          }
+        } else {
+          const principal = yield* authenticate(req)
+          accountId = principal.accountId
+        }
+        const params = yield* HttpRouter.params
+        const pluginId = (params["plugin"] ?? "").trim()
+        if (pluginId.length === 0) {
+          return yield* jsonResp({ error: "Invalid plugin identifier" }, 400)
+        }
+        const projectId =
+          (
+            headers["x-openagents-project-id"] ??
+            url.searchParams.get("projectId") ??
+            "default"
+          ).trim() || "default"
+        const turnId = (
+          headers["x-openagents-turn-id"] ??
+          url.searchParams.get("turnId") ??
+          ""
+        ).trim()
+        const rawBody =
+          method === "POST" ? yield* req.text.pipe(Effect.orElseSucceed(() => "")) : undefined
+        const relayed = yield* gateway.relayPluginUpstream({
+          accountId,
+          projectId,
+          pluginId,
+          method,
+          ...(rawBody !== undefined ? { rawBody } : {}),
+          headers,
+          publicOrigin: resolveRequestOrigin(headers),
+          ...(turnId.length > 0 ? { turnId } : {})
+        })
+        return HttpServerResponse.text(relayed.body, {
+          status: relayed.status,
+          headers: relayed.headers
+        })
+      }).pipe(Effect.catch(mapGatewayRouteError))
 
     return [
       HttpRouter.route("GET", "/api/projects/:id/mcp/connectors", (req) =>
@@ -437,6 +529,28 @@ export const McpGatewayRoutes = HttpRouter.addAll(
           }
           const deleted = yield* vault.deleteConnector(principal.accountId, projectId, connectorId)
           return yield* jsonResp({ ok: deleted, connectorId }, deleted ? 200 : 404)
+        }).pipe(Effect.catch(mapGatewayRouteError))
+      ),
+
+      HttpRouter.route("POST", "/api/projects/:id/mcp/connectors/:connectorId/account", (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const params = yield* HttpRouter.params
+          const projectId = (params["id"] ?? "").trim()
+          const connectorId = (params["connectorId"] ?? "").trim()
+          if (projectId.length === 0 || connectorId.length === 0) {
+            return yield* jsonResp({ error: "Invalid project or connector id" }, 400)
+          }
+          const body = yield* decodeBody(SwitchConnectorAccountBodySchema, req)
+          const switched = yield* gateway.switchConnectorAccountProfile({
+            accountId: principal.accountId,
+            projectId,
+            connectorId,
+            profileId: body.profileId,
+            secretValue: body.secretValue,
+            headerName: body.headerName
+          })
+          return yield* jsonResp({ ok: true, ...switched }, 200)
         }).pipe(Effect.catch(mapGatewayRouteError))
       ),
 
@@ -784,7 +898,11 @@ export const McpGatewayRoutes = HttpRouter.addAll(
                 : 200
           return yield* jsonResp(outcome, status)
         }).pipe(Effect.catch(mapGatewayRouteError))
-      )
+      ),
+
+      HttpRouter.route("POST", "/mcp/up/:plugin", (req) => handlePluginUpstreamRelay(req, "POST")),
+      HttpRouter.route("GET", "/mcp/up/:plugin", (req) => handlePluginUpstreamRelay(req, "GET")),
+      HttpRouter.route("DELETE", "/mcp/up/:plugin", (req) => handlePluginUpstreamRelay(req, "DELETE"))
     ]
   })
 )

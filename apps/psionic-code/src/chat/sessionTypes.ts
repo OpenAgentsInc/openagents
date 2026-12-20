@@ -4,6 +4,10 @@
  * and `TurnLoopHost` contract.
  */
 import crypto from "node:crypto"
+import type {
+  CapabilityProvenanceItem,
+  ResolvedPluginSnapshot
+} from "@openagentsinc/shared/plugin-vnext.ts"
 import { canonicalizeToolCallInput } from "@openagentsinc/agent/harness/loopBreaker.ts"
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
 import type { createQwen4WorkspaceContextTracker } from "@openagentsinc/agent/providers/qwen4WorkspaceContext.ts"
@@ -1172,6 +1176,11 @@ export interface TurnLoopHost {
     readonly toolCwd: string
   }) => void
   readonly recordToolCallResultMeta: (toolCallId: string, meta: RichToolCallResultMetadata) => void
+  readonly getAdmittedPlugins?: (() => ReadonlyArray<ResolvedPluginSnapshot>) | undefined
+  readonly isInHistorySelectToolsEnabled?: (() => boolean) | undefined
+  readonly beginTurnProvenance?: (() => void) | undefined
+  readonly recordCapabilityProvenance?: ((item: CapabilityProvenanceItem) => void) | undefined
+  readonly finalizeTurnProvenance?: (() => ReadonlyArray<CapabilityProvenanceItem>) | undefined
   readonly contextNotesStore?: import("./contextNotes.ts").ContextNotesStore | undefined
   readonly consumeModelSwitchRecalibrationNotice?: (() => string | undefined) | undefined
   readonly runContainerHybridDiagnosis: (input: {
@@ -1291,6 +1300,12 @@ export interface SessionCommandAdapterTarget {
   getPrefersReducedMotion(): boolean
   setPrefersReducedMotion(enabled: boolean): boolean
   getLegacyMemoryEntries(): ReadonlyArray<LegacyMemoryEntry>
+  executePluginsCommand?(args: string): {
+    readonly text: string
+    readonly openModal?: "plugins" | undefined
+    readonly modalArgs?: string | undefined
+  }
+  executeSyncStudioCommand?(args: string): { readonly text: string } | undefined
   clear(): void
   disposeLsp(): void
 }
@@ -1426,6 +1441,12 @@ export function buildSessionCommandAdapter(
     getPrefersReducedMotion: () => session.getPrefersReducedMotion(),
     setPrefersReducedMotion: (enabled) => session.setPrefersReducedMotion(enabled),
     getLegacyMemoryEntries: () => session.getLegacyMemoryEntries(),
+    ...(session.executePluginsCommand
+      ? { executePluginsCommand: (args: string) => session.executePluginsCommand!(args) }
+      : {}),
+    ...(session.executeSyncStudioCommand
+      ? { executeSyncStudioCommand: (args: string) => session.executeSyncStudioCommand!(args) }
+      : {}),
     isHeadless: priv.isHeadless,
     clear: () => session.clear(),
     disposeLsp: () => session.disposeLsp()

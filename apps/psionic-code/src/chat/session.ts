@@ -218,11 +218,11 @@ import {
   prewarmPsionicQwen4Prefix,
   resolveCanonicalLocalPsionicEndpoint,
   streamChatTurn,
+  ChatTurnEvent,
   type AbortedTurnCommitResult,
   type AvailableModelOption,
   type ChatEndpoint,
   type ChatMessage,
-  type ChatTurnEvent,
   type ExecutionMode,
   type ProviderRetryNotice,
   type ProviderRetryOptions,
@@ -272,6 +272,17 @@ import {
   type SubagentSessionFactoryInput,
   type SubagentWorkspaceTool
 } from "./subagent.ts"
+import {
+  isPluginStudioWorkflowTrigger
+} from "../plugins/eval/studio.ts"
+import {
+  PluginSessionRuntime,
+  type StudioWorkflowCommandOutcome
+} from "../plugins/sessionRuntime.ts"
+import type {
+  CapabilityProvenanceItem,
+  ResolvedPluginSnapshot
+} from "@openagentsinc/shared/plugin-vnext.ts"
 import type { ContentReplacementState } from "./toolOutputSpill.ts"
 import {
   activateMatchingPathSkillsForSession,
@@ -297,6 +308,7 @@ import {
   runForkedSkillForSession,
   shouldAllowAutoSkillTool,
   type ContainerExtraToolSlots,
+  type EpochPinnedSurfaceCache,
   type TurnToolSurface
 } from "./toolSurfaceAssembler.ts"
 import type { CompactionTrigger, LoadedSession, SessionTranscriptWriter } from "./transcript.ts"
@@ -511,6 +523,9 @@ export class ChatSession {
   private readonly turnSnapshots: TurnSnapshotStore
   private readonly hookRunner: HookRunner
   private readonly hooks: SessionHooksBridge
+  private readonly pluginRuntime: PluginSessionRuntime
+  private sessionEpoch = 0
+  private readonly epochPinnedSurfaceCache: { current?: EpochPinnedSurfaceCache | undefined } = {}
   private readonly hookFetchImpl: typeof fetch | undefined
   private readonly hookLookupImpl: WebFetchDnsLookup | undefined
   private history: Array<ChatMessage> = []
@@ -777,14 +792,31 @@ export class ChatSession {
         managedMcpServerNames: [...extractManagedMcpServerNames(this.enterprisePolicy)]
       })
     }
+    this.pluginRuntime = new PluginSessionRuntime({
+      sessionId: stores.workspaceSessionId,
+      getCwd: () => this.cwd,
+      homeDir: this.homeDir,
+      workspaceTrusted: this.workspaceTrusted,
+      skipPlugins: this.depth > 0 || bareIsolation.enabled,
+      enterprisePolicy: this.enterprisePolicy,
+      getPermissionMode: () => this.permissionMode,
+      getConfiguredRules: () => this.configuredPermissionRules,
+      onPluginsChanged: (entries) => {
+        if (this.hookRunner) {
+          this.hookRunner.setAdmittedPlugins(entries)
+        }
+      }
+    })
     this.hookRunner = new HookRunner({
       cwd: this.cwd,
       homeDir: this.homeDir,
+      sessionId: stores.workspaceSessionId,
       sessionHooks: sessionOptions?.hooks,
       managedHooks: extractManagedHooks(this.enterprisePolicy),
       allowManagedHooksOnly: this.enterprisePolicy?.allowManagedHooksOnly === true,
       loadSettingsHooks: bareIsolation.skipHooks ? false : sessionOptions?.loadSettingsHooks,
       trustWorkspaceHooks: sessionOptions?.trustWorkspaceHooks ?? this.workspaceTrusted,
+      admittedPlugins: this.pluginRuntime.getAdmittedEntries(),
       fetchImpl: this.hookFetchImpl,
       lookupImpl: this.hookLookupImpl,
       agentTools: this.baseTools
@@ -1533,12 +1565,16 @@ export class ChatSession {
   getTranscriptSessionId(): SessionId | undefined { return this.transcript?.sessionId }
   getAgentId(): AgentId { return this.agentId }
   getActiveTurnId(): TurnId | undefined { return this.activeTurnId }
-  bindContainer(binding: SessionContainerBinding): void { this.containerBinding = binding }
+  bindContainer(binding: SessionContainerBinding): void {
+    this.containerBinding = binding
+    this.sessionEpoch += 1
+  }
   unbindContainer(): void {
     if (this.containerBinding) {
       tbenchCapabilities.resetContainerBashSpillCounter(this.containerBinding.containerName)
     }
     this.containerBinding = null
+    this.sessionEpoch += 1
   }
   getContainerBinding(): SessionContainerBinding | null { return this.containerBinding }
 
@@ -1559,7 +1595,10 @@ export class ChatSession {
   setCodeModeEnabled(enabled: boolean): boolean {
     const prev = this.codeModeEnabled
     this.codeModeEnabled = enabled
-    if (prev !== enabled) this.hooks.scheduleConfigChange("codeMode", String(prev), String(enabled), "session")
+    if (prev !== enabled) {
+      this.sessionEpoch += 1
+      this.hooks.scheduleConfigChange("codeMode", String(prev), String(enabled), "session")
+    }
     return this.codeModeEnabled
   }
 
@@ -1598,6 +1637,8 @@ export class ChatSession {
   }
 
   private resolveTurnToolSurface(): TurnToolSurface {
+    const admittedSnapshots = this.pluginRuntime.getAdmittedSnapshots()
+    const enableInHistorySelectTools = admittedSnapshots.length > 0
     return resolveTurnToolSurface({
       allAssembledTools: this.allAssembledTools,
       tools: this.tools,
@@ -1616,7 +1657,13 @@ export class ChatSession {
       endpoint: this.endpoint,
       depth: this.depth,
       permissionMode: this.permissionMode,
-      syntheticOutputTool: this.syntheticOutputTool
+      syntheticOutputTool: this.syntheticOutputTool,
+      sessionEpoch: this.toolSurfaceMode === "lean" ? this.sessionEpoch : undefined,
+      epochPinnedCache: this.epochPinnedSurfaceCache,
+      enableInHistorySelectTools,
+      capabilityBudget: this.pluginRuntime.capabilityBudget,
+      getAdmittedPlugins: () => this.pluginRuntime.getAdmittedSnapshots(),
+      onRecordProvenance: (item) => this.pluginRuntime.recordCapabilityProvenance(item)
     })
   }
 
@@ -1625,11 +1672,20 @@ export class ChatSession {
   setToolSurfaceMode(mode: ToolSurfaceMode): ToolSurfaceMode {
     const prev = this.toolSurfaceMode
     this.toolSurfaceMode = mode
-    if (prev !== mode) this.hooks.scheduleConfigChange("toolSurfaceMode", prev, mode, "session")
+    if (prev !== mode) {
+      this.sessionEpoch += 1
+      this.hooks.scheduleConfigChange("toolSurfaceMode", prev, mode, "session")
+    }
     return this.toolSurfaceMode
   }
   getPinnedGotchas(): ReadonlyArray<DiscoveredGotchaFile> { return this.pinnedGotchas }
-  setDynamicTools(tools: ReadonlyArray<WorkspaceTool>): void { this.dynamicTools = assembleToolPool(tools) }
+  setDynamicTools(tools: ReadonlyArray<WorkspaceTool>): void {
+    const prevEmpty = this.dynamicTools.length === 0 && this.allAssembledTools.length === this.tools.length
+    this.dynamicTools = assembleToolPool(tools)
+    if (prevEmpty && this.dynamicTools.length > 0 && !this.epochPinnedSurfaceCache.current?.visibleTools.some((t) => t.name === "get_dynamic_tools")) {
+      this.sessionEpoch += 1
+    }
+  }
   getCommandRegistry(): CommandRegistry { return this.commandRegistry }
   getSlashCommandDescriptors() { return this.commandRegistry.toAutocompleteDescriptors() }
   getDynamicSlashCommands() { return buildDynamicSlashDescriptors(this.skills, this.customCommands) }
@@ -1641,6 +1697,7 @@ export class ChatSession {
     const prev = this.coordinatorMode
     this.coordinatorMode = enabled
     if (prev !== enabled) {
+      this.sessionEpoch += 1
       this.hooks.scheduleConfigChange("coordinatorMode", String(prev), String(enabled), "session")
       this.teamManager?.mailbox.updateAgentStatusSync(this.agentId, this.getSessionId(), {
         role: enabled ? "coordinator" : "leader"
@@ -1686,6 +1743,8 @@ export class ChatSession {
     this.hooks.unregisterBridge()
     this.disposeSettingsWatcher()
     this.disposeSkillHotReloadWatcher()
+    await this.pluginRuntime.disposeAsync()
+    await this.hookRunner.dispose()
     await this.workspaceCorpus.dispose()
     await this.traceSellerHost?.dispose()
     await this.taskRuntime.dispose()
@@ -1700,6 +1759,8 @@ export class ChatSession {
   getLspBridge(): SessionLspBridge { return this.lspBridge }
   disposeLsp(): void {
     this.hooks.scheduleSessionDispose()
+    this.pluginRuntime.disposeSync()
+    void this.hookRunner.dispose()
     this.lspBridge.dispose()
     this.disposeSandboxWatchdog()
     this.disposeSettingsWatcher()
@@ -1800,8 +1861,10 @@ export class ChatSession {
     else if (s.scrubSubprocessEnv === true) this.scrubEnvEnabled = true
     this.skillsWatcher?.setExtraRoots(s.skills?.extraDirs ?? [], { emit: false })
     if (!this.settingsCascade.bareIsolation.enabled) {
+      this.pluginRuntime.reload()
       this.reloadSkills()
     }
+    this.sessionEpoch += 1
   }
 
   reloadSettingsCascade(): SettingsCascadeResult {
@@ -2036,6 +2099,11 @@ export class ChatSession {
       trigger: meta?.trigger ?? mapInvokedSourceToTelemetryTrigger(source)
     })
     appendBoundedSkillInvocationEvent(this.skillInvocationEvents, telemetryEvt)
+    this.pluginRuntime.recordCapabilityProvenance({
+      kind: "skill",
+      pillLabel: `skill:${skill.name}`,
+      capabilityId: skill.name
+    })
     this.otelExporter.recordMetric({
       name: "psionic_code.skill.invocation",
       value: 1,
@@ -2164,6 +2232,7 @@ export class ChatSession {
     const prevMode = this.permissionMode
     const nextMode = this.permissionModeFloor ? enforcePermissionFloor(this.permissionModeFloor, mode) : mode
     this.permissionMode = nextMode
+    this.pluginRuntime.getPolicyEngine().setMode(nextMode)
     if (nextMode !== "ask" && nextMode !== "manual") this.sessionAllowRules.length = 0
     if (prevMode !== nextMode) this.hooks.scheduleConfigChange("permissionMode", prevMode, nextMode, "session")
   }
@@ -2183,6 +2252,8 @@ export class ChatSession {
     if (this.enterprisePolicy?.allowManagedPermissionRulesOnly && rule.source !== "policy") return
     if (rule.source === "session") this.sessionAllowRules.push(rule)
     else this.configuredPermissionRules.push(rule)
+    this.pluginRuntime.syncPolicyEngine()
+    this.sessionEpoch += 1
     this.rebuildTools()
   }
 
@@ -2191,6 +2262,8 @@ export class ChatSession {
   ): boolean {
     const res = removeSessionPermissionRule(this.configuredPermissionRules, this.sessionAllowRules, rule)
     this.configuredPermissionRules = res.nextConfigured
+    this.pluginRuntime.syncPolicyEngine()
+    this.sessionEpoch += 1
     this.rebuildTools()
     return res.removed
   }
@@ -2232,7 +2305,8 @@ export class ChatSession {
       additionalDirs: this.additionalDirs,
       containerBinding: this.containerBinding,
       permissionRules: this.getPermissionRules(),
-      trustedSkills: this.getTrustedSkills()
+      trustedSkills: this.getTrustedSkills(),
+      fiveTierPolicy: this.pluginRuntime.getPolicyEngine()
     })
   }
 
@@ -2893,6 +2967,33 @@ export class ChatSession {
     return this.remoteSessionBridge ? this.remoteSessionBridge.stop() : makeInactiveRemoteControlStatus(this.getSessionId())
   }
 
+  getPluginRuntime(): PluginSessionRuntime { return this.pluginRuntime }
+  getAdmittedPlugins(): ReadonlyArray<ResolvedPluginSnapshot> {
+    return this.pluginRuntime.getAdmittedSnapshots()
+  }
+  isInHistorySelectToolsEnabled(): boolean {
+    return this.pluginRuntime.getAdmittedSnapshots().length > 0
+  }
+  beginTurnProvenance(): void { this.pluginRuntime.beginTurnProvenance() }
+  recordCapabilityProvenance(item: CapabilityProvenanceItem): void {
+    this.pluginRuntime.recordCapabilityProvenance(item)
+  }
+  finalizeTurnProvenance(): ReadonlyArray<CapabilityProvenanceItem> {
+    return this.pluginRuntime.finalizeTurnProvenance()
+  }
+  getLastTurnCapabilityProvenance(): ReadonlyArray<CapabilityProvenanceItem> {
+    return this.pluginRuntime.getLastTurnProvenance()
+  }
+  executePluginsCommand(args: string) {
+    return this.pluginRuntime.executePluginsSlashCommand(args)
+  }
+  executeSyncStudioCommand(args: string) {
+    return this.pluginRuntime.executeSyncStudioSlashCommand(args)
+  }
+  runPluginStudioWorkflow(rawInput: string): Promise<StudioWorkflowCommandOutcome> {
+    return this.pluginRuntime.runStudioDraftAsync(rawInput)
+  }
+
   handleInput(raw: string): SlashActionResult {
     return this.commandRegistry.dispatch(raw, this.createCommandAdapter())
   }
@@ -2901,6 +3002,23 @@ export class ChatSession {
     userPrompt: string,
     options: StreamTurnOptions = {}
   ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
+    if (this.depth === 0 && isPluginStudioWorkflowTrigger(userPrompt)) {
+      const turnId = `${this.getSessionId()}:turn_${this.turns + 1}` as TurnId
+      this.activeTurnId = turnId
+      return Stream.unwrap(
+        Effect.promise(() => this.pluginRuntime.runStudioDraftAsync(userPrompt)).pipe(
+          Effect.map((outcome) => {
+            this.turns += 1
+            this.pluginRuntime.beginTurnProvenance()
+            this.pluginRuntime.finalizeTurnProvenance()
+            return Stream.make(
+              ChatTurnEvent.cases.Delta.make({ text: outcome.text }),
+              ChatTurnEvent.cases.Done.make({ text: outcome.text, reasoning: "", turnId })
+            )
+          })
+        )
+      )
+    }
     if (this.enterprisePolicy) {
       const policyEval = this.evaluateEnterprisePolicy()
       if (!policyEval.allowed) {

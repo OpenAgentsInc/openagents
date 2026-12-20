@@ -779,12 +779,12 @@ function makeSessionDelegationHost(
         // (`getContainerBinding`, `getSystemPrompt`, `getTools`, `getToolSurfaceMode`, etc.)
         // while intercepting `streamTurn` and `runTurn` for Turn 1 lazy `fallbackChain` failover.
         const proxiedSession: DispatchedSubagentSession = new Proxy(wrappedSession, {
-          get(target, prop, receiver) {
+          get(target, prop) {
             if (prop === "streamTurn" || prop === "runTurn") {
-              return Reflect.get(target, prop, receiver)
+              return target[prop]
             }
             const inner = activeHandle.session as unknown as Record<PropertyKey, unknown>
-            const val = Reflect.get(inner, prop, inner)
+            const val = inner[prop]
             return typeof val === "function"
               ? (val as (...args: ReadonlyArray<unknown>) => unknown).bind(inner)
               : val

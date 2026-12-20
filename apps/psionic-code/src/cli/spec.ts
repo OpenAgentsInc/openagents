@@ -40,4 +40,8 @@ export function make<
   return { name, spec: buildSpec(name, true), commands, aliases: extra }
 }
 
-export * as Spec from "./spec.ts"
+export declare namespace Spec {
+  export { Node, Any, Children }
+}
+
+export const Spec = { make } as const

@@ -8,7 +8,7 @@
       "install": "npm install -g psionic-code",
       "docsPath": "/docs/psionic-code",
       "summary": "Effect v4 terminal coding agent & ACP/MCP/session daemon with local PQ4A Metal and OpenAgents Cloud inference.",
-      "commandCount": 22,
+      "commandCount": 24,
       "commands": [
         {
           "name": "setup",
@@ -53,6 +53,14 @@
         {
           "name": "mcp",
           "summary": "Manage MCP servers (mcp <add|add-json|remove|list|get|reset-project-choices> or serve)"
+        },
+        {
+          "name": "plugin",
+          "summary": "Manage 4-tier plugins, quarantine, and Psionic Gym verification"
+        },
+        {
+          "name": "cap",
+          "summary": "Invoke or inspect admitted plugin capabilities (cap <list|schema|namespace fn>)"
         },
         {
           "name": "completion",

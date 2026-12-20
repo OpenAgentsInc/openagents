@@ -2,6 +2,7 @@ import readline from "node:readline"
 import { format } from "node:util"
 import type { TraceAttribution, TraceVisibility } from "@openagentsinc/shared/trace-broker.ts"
 import { Effect } from "effect"
+import { TraceSellerInputError } from "./errors.ts"
 import type { TraceSellerOrchestratorShape } from "./service.ts"
 
 export interface McpToolSpec {
@@ -186,7 +187,7 @@ export const dispatchTraceSellerToolCall = (
         const quote = orchestrator.getCachedQuote(quoteId)
         if (!quote) {
           return yield* Effect.fail(
-            new Error(`Unknown or expired quoteId "${quoteId}". Run trace_seller_estimate first.`)
+            new TraceSellerInputError({ message: `Unknown or expired quoteId "${quoteId}". Run trace_seller_estimate first.` })
           )
         }
         const bundles = quote.perTraceOffers
@@ -206,7 +207,7 @@ export const dispatchTraceSellerToolCall = (
         return yield* orchestrator.walletWithdraw({ destination, amountSats, idempotencyKey })
       }
       default:
-        return yield* Effect.fail(new Error(`Unknown Trace Seller MCP tool: ${toolName}`))
+        return yield* Effect.fail(new TraceSellerInputError({ message: `Unknown Trace Seller MCP tool: ${toolName}` }))
     }
   })
 

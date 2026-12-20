@@ -44,7 +44,13 @@ export const MODEL_SUITES = [
   "apps/psionic-code/tests/tear/compaction-shake.tear.ts",
   "apps/psionic-code/tests/tear/stall-watchdog.tear.ts",
   "packages/agent/src/psionic-engine/__tests__/goalVerificationGate.tear.ts",
-  "packages/wallet/tests/wallet.tear.ts"
+  "packages/wallet/tests/wallet.tear.ts",
+  "apps/psionic-code/tests/pluginTrustQuarantine.tear.ts",
+  "packages/agent/src/sandbox/__tests__/mcpWireGuard.tear.ts",
+  "packages/agent/src/plugin/__tests__/modWorkerSabBlame.tear.ts",
+  "packages/agent/src/plugin/__tests__/kvCacheShortlist.tear.ts",
+  "apps/psionic-code/tests/psionicGymPromotion.tear.ts",
+  "packages/agent/src/clearing/__tests__/royaltyConservation.tear.ts"
 ]
 
 /** Multi-host process system tests (`*.system.ts`). */

@@ -1,5 +1,5 @@
 {
-  "routeCount": 310,
+  "routeCount": 317,
   "tags": [
     {
       "name": "Auth",
@@ -35,7 +35,7 @@
     },
     {
       "name": "Platform",
-      "count": 75
+      "count": 81
     },
     {
       "name": "Platform v1",
@@ -43,7 +43,7 @@
     },
     {
       "name": "Projects",
-      "count": 10
+      "count": 11
     },
     {
       "name": "Runtimes",
@@ -1196,6 +1196,14 @@
       "source": "apps/web/src/server/routes/routeAuth.ts"
     },
     {
+      "method": "POST",
+      "path": "/api/projects/{id}/mcp/connectors/{connectorId}/account",
+      "authScope": "authenticated",
+      "tag": "Projects",
+      "summary": "POST /api/projects/{id}/mcp/connectors/{connectorId}/account",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
       "method": "GET",
       "path": "/api/projects/{id}/mcp/connectors/{connectorId}/health",
       "authScope": "authenticated",
@@ -2217,6 +2225,54 @@
       "authScope": "public",
       "tag": "Platform",
       "summary": "Serve OpenAPI 3.1 machine-readable specification for https://openagents.com/api/v1",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/plugins/clearing/mkt/envelope",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Validate, append, or unlock an encrypted NIP-MKT kind 3188 commercial capability envelope",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/plugins/clearing/quote",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Compute integer usdMicros capability quote and conservation split preview for an admitted plugin",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/plugins/clearing/receipts/{receiptId}",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Inspect a conservation-verified capability receipt and USD credit summary",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/plugins/clearing/royalties/sweep",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Run idempotent transitive dependency royalty sweep across served capability receipts",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/plugins/clearing/x402/refund",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Refund a pre-answer failed capability call and restore held account USD credits in full",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/plugins/clearing/x402/settle",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Settle a bounded HTTP 402 capability challenge against account USD credits and emit a JCS receipt",
       "source": "apps/web/src/server/routes/routeAuth.ts"
     },
     {

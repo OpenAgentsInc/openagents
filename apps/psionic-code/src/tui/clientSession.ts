@@ -286,6 +286,10 @@ export function handleClientSlashInput(
   if (cmd === "context") return { kind: "output", text: "", openModal: "context" }
   if (cmd === "doctor") return { kind: "output", text: "", openModal: "doctor" }
   if (cmd === "hooks") return { kind: "output", text: "", openModal: "hooks" }
+  if (cmd === "plugins" || cmd === "plugin") return { kind: "output", text: "", openModal: "plugins", modalArgs: arg }
+  if (cmd === "plugin-studio") {
+    return { kind: "plugin-studio-draft", rawInput: raw.trim() }
+  }
   if (cmd === "agents") return { kind: "output", text: "", openModal: "agents" }
   if (cmd === "skills") return { kind: "output", text: "", openModal: "skills" }
   if (

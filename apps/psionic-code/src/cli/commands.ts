@@ -38,6 +38,14 @@ const PERM_MAP: Readonly<Record<string, AgentPermissionMode>> = {
 const EFFORT_SET = new Set<ReasoningEffortProfile>(["off", "low", "medium", "high", "xhigh", "auto"])
 const THEME_SET = new Set<PreferenceThemeName>(["dark", "light", "dark-daltonized", "light-daltonized", "dark-ansi", "light-ansi", "none", "auto"])
 const MCP_PASSTHROUGH = new Set(["add", "add-json", "remove", "list", "get", "reset-project-choices"])
+const PLUGIN_SUB_ALIAS: Readonly<Record<string, string>> = {
+  list: "list", ls: "list",
+  inspect: "inspect", get: "inspect", show: "inspect",
+  install: "install", add: "install",
+  enable: "enable", disable: "disable", approve: "approve",
+  remove: "remove", uninstall: "remove", rm: "remove",
+  validate: "validate", test: "test", eval: "eval"
+}
 
 function parseEffort(raw: string): ReasoningEffortProfile {
   const norm = (raw.trim().toLowerCase() === "max" ? "xhigh" : raw.trim().toLowerCase()) as ReasoningEffortProfile
@@ -65,6 +73,22 @@ function splitPassthroughTail(prefix: ReadonlyArray<string>, rest: ReadonlyArray
 export function normalizeCliArgv(argv: ReadonlyArray<string>): ReadonlyArray<string> {
   const args = argv[0] === "--" ? argv.slice(1) : argv, first = args[0]
   if (first === "mcp" && args[1] && MCP_PASSTHROUGH.has(args[1])) return splitPassthroughTail(["mcp", args[1]], args.slice(2), true)
+  if (first === "plugin" || first === "plugins") {
+    const rawSub = args[1]?.trim().toLowerCase() ?? ""
+    if (rawSub === "help") return ["plugin", "--help"]
+    const canonicalSub = PLUGIN_SUB_ALIAS[rawSub]
+    if (canonicalSub) return splitPassthroughTail(["plugin", canonicalSub], args.slice(2), true)
+    if (rawSub.length > 0 && !rawSub.startsWith("-")) return splitPassthroughTail(["plugin"], args.slice(1), true)
+    return ["plugin", ...args.slice(1)]
+  }
+  if (first === "cap") {
+    const rawSub = args[1]?.trim().toLowerCase() ?? ""
+    if (rawSub === "help") return ["cap", "--help"]
+    if (rawSub === "list" || rawSub === "ls") return splitPassthroughTail(["cap", "list"], args.slice(2), true)
+    if (rawSub === "schema") return splitPassthroughTail(["cap", "schema"], args.slice(2), true)
+    if (rawSub.length > 0 && rawSub !== "--help" && rawSub !== "-h") return splitPassthroughTail(["cap"], args.slice(1), true)
+    return args
+  }
   if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ && (first === "provider" || first === "providers")) return splitPassthroughTail([first], args.slice(1), false)
   if (first === "completion" || first === "completions") return splitPassthroughTail([first], args.slice(1), true)
   const isRunner = typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__ && first === "self-hosted-runner"
@@ -273,6 +297,22 @@ export const SharedFlags = {
 const mcpSub = <const Name extends string>(name: Name, description: string) => Spec.make(name, { description, params: { args: Argument.String("args").pipe(Argument.variadic()) } })
 const daemonSessionSub = <const Name extends string>(name: Name, description: string) => Spec.make(name, { description, params: { sessionId: Argument.String("session-id").pipe(Argument.withDescription("Managed daemon session ID")) } })
 const leafSub = <const Name extends string>(name: Name, description: string) => Spec.make(name, { description })
+const pluginSubcommands = [
+  mcpSub("list", "List installed and workspace-discovered plugins"),
+  mcpSub("inspect", "Inspect plugin manifest tier, token budget, and quarantine state"),
+  mcpSub("install", "Verify and unpack a plugin bundle into the local blob store"),
+  mcpSub("enable", "Enable an installed plugin for a configuration scope"),
+  mcpSub("disable", "Disable a plugin for a configuration scope"),
+  mcpSub("approve", "Approve a quarantined hook, MCP stdio server, shim, or mod"),
+  mcpSub("remove", "Uninstall a plugin and prune unreferenced blobs"),
+  mcpSub("validate", "Run Manifest v2, SkillScan, and sandbox smoke checks"),
+  mcpSub("test", "Run candidate plugin contract and rollback assertions"),
+  mcpSub("eval", "Run Psionic Gym paired with-without ablation benchmark")
+] as const
+const capSubcommands = [
+  mcpSub("list", "List admitted capability namespaces and function signatures"),
+  mcpSub("schema", "Print JSON Schema for an admitted capability")
+] as const
 
 export const Commands = Spec.make(PSIONIC_CODE_BIN, {
   description: `${PSIONIC_CODE_NAME} — Effect v4 terminal coding agent`,
@@ -293,6 +333,8 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
     Spec.make("replay-policy", { description: "Replay ATIF-v2.0 traces under a PolicyManifest ($0 executor)", params: { traces: CliFlag.rawOpt("traces", "Path to ATIF trace file or directory"), exportLora: CliFlag.rawOpt("export-lora", "Write calibration LoRA JSONL rows"), exportNipOpt: CliFlag.rawOpt("export-nip-opt", "Write signed NIP-OPT JSON record") } }),
     leafSub("acp", "Run bidirectional ACP JSON-RPC 2.0 server over stdio"),
     Spec.make("mcp", { description: "Manage MCP servers (mcp <add|add-json|remove|list|get|reset-project-choices> or serve)", commands: [leafSub("serve", "Run MCP stdio JSON-RPC 2.0 server exposing workspace tools"), mcpSub("add", "Register an MCP server"), mcpSub("add-json", "Register an MCP server from raw JSON"), mcpSub("remove", "Remove a configured MCP server"), mcpSub("list", "List configured MCP servers"), mcpSub("get", "Inspect a configured MCP server"), mcpSub("reset-project-choices", "Reset saved project MCP approval choices")] }),
+    Spec.make("plugin", { aliases: ["plugins"], description: "Manage 4-tier plugins, quarantine, and Psionic Gym verification", params: { args: Argument.String("args").pipe(Argument.variadic()) }, commands: pluginSubcommands }),
+    Spec.make("cap", { description: "Invoke or inspect admitted plugin capabilities (cap <list|schema|namespace fn>)", params: { args: Argument.String("args").pipe(Argument.variadic()) }, commands: capSubcommands }),
     Spec.make("completion", { aliases: ["completions"], description: "Generate shell completion scripts (completion <bash|zsh|fish>)", params: { args: Argument.String("shell").pipe(Argument.variadic()) } }),
     leafSub("doctor", "Run local Psionic runtime, tools, settings & MCP diagnostics"),
     ...(typeof __PSIONIC_FEATURE_UPDATER__ !== "undefined" && __PSIONIC_FEATURE_UPDATER__

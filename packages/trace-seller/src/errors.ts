@@ -62,6 +62,13 @@ export class TraceSellerVersionGateError extends Schema.TaggedError<TraceSellerV
   }
 ) {}
 
+export class TraceSellerInputError extends Schema.TaggedError<TraceSellerInputError>()(
+  "TraceSellerInputError",
+  {
+    message: Schema.String
+  }
+) {}
+
 export type TraceSellerError =
   | TraceSellerSeedCustodyError
   | TraceSellerWalletError
@@ -70,3 +77,4 @@ export type TraceSellerError =
   | TraceSellerTermsNotAcceptedError
   | TraceSellerBrokerError
   | TraceSellerVersionGateError
+  | TraceSellerInputError

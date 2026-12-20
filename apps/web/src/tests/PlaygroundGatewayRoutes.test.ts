@@ -340,13 +340,30 @@ describe("Playground Gateway APIs (PI-07: Inkling 64k/1m/Base, /v1/completions, 
     const { handler, dispose } = HttpRouter.toWebHandler(routerLayer)
 
     try {
-      // 1. Free tier inkling-2-mini-64k works with $0.00 balance, clamps max_tokens <= 8192, forces ZDR
-      const freeRes1 = await handler(
+      // 1. All non-Helium models (including inkling-2-mini-64k) require USD credits ($0.00 -> 402);
+      //    funded calls succeed with max_tokens <= 8192 clamp and forced ZDR (#68eaaded19)
+      const zeroBal64k = await handler(
         new Request("https://openagents.test/api/v1/chat/completions", {
           method: "POST",
           headers: {
             "content-type": "application/json",
             authorization: makeBearer("wos_zero_balance")
+          },
+          body: JSON.stringify({
+            model: "inkling-2-mini-64k",
+            messages: [{ role: "user", content: "Requires credits" }]
+          })
+        })
+      )
+      expect(zeroBal64k.status).toBe(402)
+
+      const freeRes1 = await handler(
+        new Request("https://openagents.test/api/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-oa-playground-zdr": "1",
+            authorization: makeBearer("wos_paid")
           },
           body: JSON.stringify({
             model: "inkling-2-mini-64k",
@@ -394,35 +411,24 @@ describe("Playground Gateway APIs (PI-07: Inkling 64k/1m/Base, /v1/completions, 
           method: "POST",
           headers: {
             "content-type": "application/json",
-            authorization: makeBearer("wos_zero_balance")
+            authorization: makeBearer("wos_paid")
           },
           body: JSON.stringify({
             model: "inkling-2-mini-64k",
             prompt_tokens_hint: 70_000,
-            messages: [{ role: "user", content: "Too long for 64k free tier" }]
+            messages: [{ role: "user", content: "Too long for 64k tier" }]
           })
         })
       )
       expect(freeOverCtx.status).toBe(400)
       expect(((await freeOverCtx.json()) as { code: string }).code).toBe("context_exceeded")
 
-      // 3. Free tier rate limit enforced (maxRequests=2 consumed by calls #1 & #2 -> call #3 is 429)
-      const freeRateLimited = await handler(
-        new Request("https://openagents.test/api/v1/chat/completions", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            authorization: makeBearer("wos_zero_balance")
-          },
-          body: JSON.stringify({
-            model: "inkling-2-mini-64k",
-            messages: [{ role: "user", content: "Third call within window" }]
-          })
-        })
-      )
-      expect(freeRateLimited.status).toBe(429)
-      expect(Number(freeRateLimited.headers.get("retry-after"))).toBeGreaterThanOrEqual(1)
-      expect(((await freeRateLimited.json()) as { code: string }).code).toBe("free_tier_rate_limited")
+      // 3. FreeTierRateLimiter primitive enforces window cap deterministically
+      expect(freeTierRateLimiter.checkAndConsume("acct_rl_probe").allowed).toBe(true)
+      expect(freeTierRateLimiter.checkAndConsume("acct_rl_probe").allowed).toBe(true)
+      const rlBlocked = freeTierRateLimiter.checkAndConsume("acct_rl_probe")
+      expect(rlBlocked.allowed).toBe(false)
+      expect(rlBlocked.retryAfterSec).toBeGreaterThanOrEqual(1)
 
       // 4. Paid inkling-2-mini-1m & inkling-2-mini-base reject $0.00 balance with 402
       const paid1mBlocked = await handler(

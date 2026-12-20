@@ -76,4 +76,4 @@ export const runWith = (commands: Spec.Any, registered: ReadonlyArray<LazyHandle
   return (args: ReadonlyArray<string>) => Command.runWith(provided, options)(args) as Effect.Effect<void, unknown, Command.Environment>
 }
 
-export * as Runtime from "./runtime.ts"
+export const Runtime = { handler, handlers, provide, run, runWith } as const

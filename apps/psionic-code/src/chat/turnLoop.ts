@@ -724,6 +724,17 @@ export function runMultiStepTurn(
     readonly schedulePostTurnWork: boolean
   }): ChatTurnEvent => {
     turnCompletedNormally = true
+    for (const callKey of executedCalls) {
+      const toolName = callKey.split(":", 1)[0] ?? callKey
+      if (toolName.startsWith("mcp__") || toolMap.get(toolName)?.origin === "mcp") {
+        host.recordCapabilityProvenance?.({
+          kind: "tool",
+          pillLabel: `tool:${toolName}`,
+          capabilityId: toolName
+        })
+      }
+    }
+    const capabilityProvenance = host.finalizeTurnProvenance?.()
     const hasVisibleReply = doneInput.finalText.trim().length > 0
     const assistantEntry: ChatMessage = {
       role: "assistant",
@@ -806,7 +817,8 @@ export function runMultiStepTurn(
         : {}),
       usage,
       metrics: latestMetrics,
-      harness: latestMetrics?.harness
+      harness: latestMetrics?.harness,
+      ...(capabilityProvenance ? { capabilityProvenance } : {})
     })
     if (doneInput.schedulePostTurnWork) {
       schedulePostTurnBackgroundTasks(host, {
@@ -2811,10 +2823,14 @@ export function runMultiStepTurn(
     host.getDecisionSettings().enabled &&
     (turnNumber === 1 || host.getHistory().length === 0)
   const shouldPrepareSystemOne = host.depth === 0
+  host.beginTurnProvenance?.()
 
   const turnStream: Stream.Stream<ChatTurnEvent, ChatProviderError> = shouldPrepareSystemOne
     ? Stream.unwrap(
         Effect.gen(function* () {
+          const admittedPlugins = host.getAdmittedPlugins?.()
+          const epochPinnedSnapshotA =
+            (admittedPlugins?.length ?? 0) > 0 || host.isInHistorySelectToolsEnabled?.() === true
           const prep = yield* prepareSystemOnePreTurn(host, {
             userPrompt,
             expandedPromptForModel: expanded.promptForModel,
@@ -2823,7 +2839,9 @@ export function runMultiStepTurn(
             dynamicToolCandidates,
             wireTools,
             turnMessages,
-            injectBriefingIntoTurn
+            injectBriefingIntoTurn,
+            admittedPlugins,
+            epochPinnedSnapshotA
           })
           if (prep.activeDecisionEndpoint) {
             activeDecisionEndpointForTurn = prep.activeDecisionEndpoint

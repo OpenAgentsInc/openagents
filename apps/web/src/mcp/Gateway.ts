@@ -1,6 +1,20 @@
 import { Clock, Context, Data, Duration, Effect, Layer, Schedule } from "effect"
 import { McpClient, McpClientError, McpProtocol, type McpSchema } from "effect/ai"
 import { HttpClient } from "effect/http"
+import { makeX402ClearingBroker } from "@openagentsinc/agent/clearing/x402Broker.ts"
+import {
+  ConnectorMultiAccountState,
+  extractRequestedAccountProfileHeader,
+  isPluginAccountSwitchHeader,
+  PluginAccountBrokerError,
+  type PluginAccountBrokerShape,
+  type X402TurnSpendTracker
+} from "@openagentsinc/agent/sandbox/pluginAccountBroker.ts"
+import { scrubMcpOutputAndErrorFrame } from "@openagentsinc/agent/sandbox/secretScrubber.ts"
+import type {
+  CapabilityClearingHandler,
+  PluginGrantRecord
+} from "@openagentsinc/shared/plugin-vnext.ts"
 import { isToolAllowedForMemberRole } from "@openagentsinc/shared/scoped-connectors.ts"
 import { McpCacheStore, type McpCacheHint } from "./CacheStore.ts"
 import {
@@ -8,6 +22,7 @@ import {
   type McpConnectorRecord,
   type VaultError
 } from "./CredentialVault.ts"
+import { executePluginUpstreamRelayEffect } from "./GatewayClearingHelpers.ts"
 import { McpOAuthClient, type McpOAuthClientError } from "./OAuthClient.ts"
 import { parseWwwAuthenticateBearer } from "./OAuthPolicy.ts"
 import {
@@ -17,28 +32,7 @@ import {
 import { withMcpSpan } from "./Telemetry.ts"
 
 /**
- * Pure Effect Project Connector `McpGateway` built directly on `effect@4.1.7` `McpClient`.
- *
- * Capabilities:
- *  - Auto-negotiates MCP `2026-07-28` first (`extensions: { skills: true }`), falling back
- *    to `2025-11-25` when `protocolPreference === "auto"` and a legacy server rejects `2026-07-28`.
- *  - Per-connector circuit breaker (`closed | open | half_open`) opening after 3 consecutive
- *    transport/timeout/5xx failures with cooldown and single-flight half-open health probe.
- *  - Bounded `Effect.Schedule` retry policy strictly scoped to idempotent read operations
- *    (`listTools`, `listSkills`, `readSkill`, and tools declaring `annotations.readOnlyHint === true`)
- *    — NEVER retrying mutating `callTool` invocations.
- *  - Strict `outputSchema` validation against `CallToolResult.structuredContent` so malformed
- *    remote tool output fails loudly with typed diagnostics instead of poisoning agent context.
- *  - Uses `client.listToolsWithCacheHint()` backed by `McpCacheStore` (strictly isolated by
- *    `(connectorUrl, accountId, "tools/list")` for `private` hints).
- *  - Integrates `McpOAuthClient` + `McpCredentialVault` for automatic Bearer auth, RFC 9728
- *    `401` discovery + single-flight refresh, AS issuer migration, and `403 insufficient_scope`
- *    step-up authorization challenges.
- *  - Preserves `2026-07-28` MRTR `McpClientError.InputRequiredError` (`inputRequests` +
- *    `requestState`) as a first-class typed outcome so Web/Desktop/Mobile/Sandbox callers can
- *    resume with `inputResponses`.
- *  - Supports deferred tool search (`query`) matching `OA_AGENT_MCP_DEFER` and SHA-256
- *    verified SEP-2640 Skills discovery & reads.
+ * Pure Effect Project Connector `McpGateway` (`effect@4.1.7` `McpClient` + `PLG-02` `/mcp/up` relay).
  */
 
 export class McpGatewayError extends Data.TaggedError("McpGatewayError")<{
@@ -78,6 +72,9 @@ export interface McpReadRetryConfig {
 export interface McpGatewayConfig {
   readonly circuitBreaker?: McpCircuitBreakerConfig | undefined
   readonly readRetry?: McpReadRetryConfig | undefined
+  readonly clearingHandler?: CapabilityClearingHandler | undefined
+  readonly spendTracker?: X402TurnSpendTracker | undefined
+  readonly accountBroker?: PluginAccountBrokerShape | undefined
 }
 
 export interface GatewayAuthRequiredOutcome {
@@ -156,6 +153,25 @@ export interface GatewayCallToolInput {
   readonly timeoutMs?: number | undefined
   readonly idempotencyKey?: string | undefined
   readonly callerRole?: string | undefined
+  readonly accountProfile?: string | undefined
+  readonly turnId?: string | undefined
+}
+
+export interface GatewayRelayPluginUpstreamInput {
+  readonly accountId: string
+  readonly projectId: string
+  readonly pluginId: string
+  readonly method: "GET" | "POST" | "DELETE"
+  readonly rawBody?: string | Uint8Array | undefined
+  readonly headers?: Readonly<Record<string, string | undefined>> | undefined
+  readonly publicOrigin: string
+  readonly turnId?: string | undefined
+}
+
+export interface GatewayRelayPluginUpstreamResult {
+  readonly status: number
+  readonly headers: Readonly<Record<string, string>>
+  readonly body: string
 }
 
 export interface McpGatewayApi {
@@ -215,6 +231,18 @@ export interface McpGatewayApi {
     readonly connectorId: string
     readonly publicOrigin: string
   }) => Effect.Effect<GatewayConnectorHealth, McpGatewayError>
+  readonly setPluginGrant: (grant: PluginGrantRecord) => Effect.Effect<void>
+  readonly switchConnectorAccountProfile: (options: {
+    readonly accountId: string
+    readonly projectId: string
+    readonly connectorId: string
+    readonly profileId: string
+    readonly secretValue?: string | undefined
+    readonly headerName?: string | undefined
+  }) => Effect.Effect<{ readonly connectorId: string; readonly activeProfileId: string }, McpGatewayError>
+  readonly relayPluginUpstream: (
+    input: GatewayRelayPluginUpstreamInput
+  ) => Effect.Effect<GatewayRelayPluginUpstreamResult, McpGatewayError>
 }
 
 interface CircuitBreakerEntry {
@@ -238,13 +266,9 @@ const DEFAULT_READ_MAX_DELAY_MS = 2_000
 const isHttpAuthChallenge = (
   err: unknown
 ): { readonly status: 401 | 403; readonly wwwAuthenticate?: string | undefined } | null => {
-  if (!McpClientError.isMcpClientError(err)) return null
-  if (err.reason._tag !== "HttpError") return null
+  if (!McpClientError.isMcpClientError(err) || err.reason._tag !== "HttpError") return null
   if (err.reason.status === 401 || err.reason.status === 403) {
-    return {
-      status: err.reason.status,
-      wwwAuthenticate: err.reason.wwwAuthenticate
-    }
+    return { status: err.reason.status, wwwAuthenticate: err.reason.wwwAuthenticate }
   }
   return null
 }
@@ -252,22 +276,14 @@ const isHttpAuthChallenge = (
 /**
  * Classifies transient transport / timeout / 5xx / 429 failures that are eligible for
  * bounded idempotent-read retries and count toward the per-connector circuit breaker.
- *
- * Client/protocol errors (`400`, `401`, `403`, `404`, `405`, `ValidationError`,
- * `ProtocolError`, `InputRequiredError`, `output_schema_violation`, `circuit_open`)
- * are NEVER treated as transient transport failures.
  */
 export const isTransientMcpFailure = (err: unknown): boolean => {
-  if (McpClientError.isMcpClientError(err)) {
-    const tag = err.reason._tag
-    if (tag === "TransportError" || tag === "TimeoutError" || tag === "ClosedError") {
-      return true
-    }
-    if (tag === "HttpError") {
-      const status = err.reason.status
-      return status >= 500 || status === 429 || status === 408
-    }
-    return false
+  if (!McpClientError.isMcpClientError(err)) return false
+  const tag = err.reason._tag
+  if (tag === "TransportError" || tag === "TimeoutError" || tag === "ClosedError") return true
+  if (tag === "HttpError") {
+    const status = err.reason.status
+    return status >= 500 || status === 429 || status === 408
   }
   return false
 }
@@ -290,8 +306,7 @@ const matchesToolQuery = (tool: GatewayToolDescriptor, query: string): boolean =
 const makeCircuitKey = (accountId: string, projectId: string, connectorId: string): string =>
   `${accountId.trim()}\0${projectId.trim()}\0${connectorId.trim()}`
 
-const isToolReadOnly = (tool: McpSchema.Tool): boolean =>
-  tool.annotations?.readOnlyHint === true
+const isToolReadOnly = (tool: McpSchema.Tool): boolean => tool.annotations?.readOnlyHint === true
 
 const mapToolToDescriptor = (
   connector: McpConnectorRecord,
@@ -321,26 +336,11 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
         const oauth = yield* McpOAuthClient
         const cache = yield* McpCacheStore
 
-        const failureThreshold = Math.max(
-          1,
-          Math.floor(config?.circuitBreaker?.failureThreshold ?? DEFAULT_CB_FAILURE_THRESHOLD)
-        )
-        const cooldownMs = Math.max(
-          100,
-          Math.floor(config?.circuitBreaker?.cooldownMs ?? DEFAULT_CB_COOLDOWN_MS)
-        )
-        const readMaxRetries = Math.max(
-          0,
-          Math.floor(config?.readRetry?.maxRetries ?? DEFAULT_READ_MAX_RETRIES)
-        )
-        const readBaseDelayMs = Math.max(
-          1,
-          Math.floor(config?.readRetry?.baseDelayMs ?? DEFAULT_READ_BASE_DELAY_MS)
-        )
-        const readMaxDelayMs = Math.max(
-          readBaseDelayMs,
-          Math.floor(config?.readRetry?.maxDelayMs ?? DEFAULT_READ_MAX_DELAY_MS)
-        )
+        const failureThreshold = Math.max(1, Math.floor(config?.circuitBreaker?.failureThreshold ?? DEFAULT_CB_FAILURE_THRESHOLD))
+        const cooldownMs = Math.max(100, Math.floor(config?.circuitBreaker?.cooldownMs ?? DEFAULT_CB_COOLDOWN_MS))
+        const readMaxRetries = Math.max(0, Math.floor(config?.readRetry?.maxRetries ?? DEFAULT_READ_MAX_RETRIES))
+        const readBaseDelayMs = Math.max(1, Math.floor(config?.readRetry?.baseDelayMs ?? DEFAULT_READ_BASE_DELAY_MS))
+        const readMaxDelayMs = Math.max(readBaseDelayMs, Math.floor(config?.readRetry?.maxDelayMs ?? DEFAULT_READ_MAX_DELAY_MS))
 
         const readRetrySchedule = Schedule.min([
           Schedule.exponential(Duration.millis(readBaseDelayMs)),
@@ -348,6 +348,55 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
         ])
 
         const breakers = new Map<string, CircuitBreakerEntry>()
+        const clearingHandler =
+          config?.clearingHandler ?? makeX402ClearingBroker({ mode: "pro" })
+        const multiAccount = new ConnectorMultiAccountState({
+          spendTracker: config?.spendTracker,
+          accountBroker: config?.accountBroker,
+          clearingHandler
+        })
+
+        const mapVaultToGateway =
+          (connectorId?: string | undefined) =>
+          (err: VaultError): McpGatewayError =>
+            new McpGatewayError({
+              ...(connectorId !== undefined ? { connectorId } : {}),
+              status: err.reason === "persistence" ? 503 : 500,
+              code: err.reason,
+              message: err.message
+            })
+
+        const loadRequiredConnector = (
+          accountId: string,
+          projectId: string,
+          connectorId: string,
+          requireEnabled = false
+        ): Effect.Effect<McpConnectorRecord, McpGatewayError> =>
+          Effect.gen(function*() {
+            const connector = yield* vault.getConnector(accountId, projectId, connectorId).pipe(Effect.mapError(mapVaultToGateway(connectorId)))
+            if (!connector) {
+              return yield* Effect.fail(new McpGatewayError({ connectorId, status: 404, code: "not_found", message: `MCP connector '${connectorId}' not found` }))
+            }
+            if (requireEnabled && !connector.enabled) {
+              return yield* Effect.fail(new McpGatewayError({ connectorId, status: 403, code: "disabled", message: `MCP connector '${connectorId}' is disabled` }))
+            }
+            return connector
+          })
+
+        const collectScrubSecretsForConnector = (
+          connector: McpConnectorRecord,
+          activeToken?: string | undefined
+        ): Effect.Effect<ReadonlyArray<string>> =>
+          Effect.gen(function*() {
+            const bearer =
+              connector.authMode === "bearer"
+                ? yield* vault
+                    .getConnectorBearerToken(connector)
+                    .pipe(Effect.orElseSucceed(() => undefined))
+                : undefined
+            const cKey = makeCircuitKey(connector.accountId, connector.projectId, connector.id)
+            return multiAccount.collectSecrets(cKey, [activeToken, bearer])
+          })
 
         const getOrCreateBreaker = (key: string): CircuitBreakerEntry => {
           let entry = breakers.get(key)
@@ -387,9 +436,7 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
           let nextProbeAtMs: number | undefined
           if (entry.state === "open" && entry.openedAtMs !== undefined) {
             nextProbeAtMs = entry.openedAtMs + cooldownMs
-            if (nowMs >= nextProbeAtMs) {
-              effectiveState = "half_open"
-            }
+            if (nowMs >= nextProbeAtMs) effectiveState = "half_open"
           }
           return {
             connectorId,
@@ -398,12 +445,8 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
             totalFailures: entry.totalFailures,
             totalSuccesses: entry.totalSuccesses,
             ...(entry.lastError !== undefined ? { lastError: entry.lastError } : {}),
-            ...(entry.lastFailureAtMs !== undefined
-              ? { lastFailureAtMs: entry.lastFailureAtMs }
-              : {}),
-            ...(entry.lastSuccessAtMs !== undefined
-              ? { lastSuccessAtMs: entry.lastSuccessAtMs }
-              : {}),
+            ...(entry.lastFailureAtMs !== undefined ? { lastFailureAtMs: entry.lastFailureAtMs } : {}),
+            ...(entry.lastSuccessAtMs !== undefined ? { lastSuccessAtMs: entry.lastSuccessAtMs } : {}),
             ...(entry.openedAtMs !== undefined ? { openedAtMs: entry.openedAtMs } : {}),
             ...(nextProbeAtMs !== undefined ? { nextProbeAtMs } : {})
           }
@@ -488,7 +531,6 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
           if (!isHalfOpenProbe) return
           const entry = breakers.get(key)
           if (!entry) return
-          // Remote server answered over HTTP (non-transport/non-5xx), so transport health recovered
           entry.state = "closed"
           entry.consecutiveFailures = 0
           entry.openedAtMs = undefined
@@ -506,20 +548,41 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
         const buildHeadersForConnector = (
           connector: McpConnectorRecord,
           accessToken?: string | undefined,
-          extraHeaders?: Readonly<Record<string, string>> | undefined
-        ): Effect.Effect<Record<string, string>, VaultError> =>
+          extraHeaders?: Readonly<Record<string, string>> | undefined,
+          requestedProfileId?: string | undefined
+        ): Effect.Effect<Record<string, string>, VaultError | McpGatewayError> =>
           Effect.gen(function*() {
-            const headers: Record<string, string> = {
-              ...connector.customHeaders,
-              ...(extraHeaders ?? {})
+            const headers: Record<string, string> = { ...connector.customHeaders }
+            for (const [hk, hv] of Object.entries(extraHeaders ?? {})) {
+              if (!isPluginAccountSwitchHeader(hk)) headers[hk] = hv
             }
+            const cKey = makeCircuitKey(connector.accountId, connector.projectId, connector.id)
+            const profileOutcome = yield* Effect.try({
+              try: () =>
+                multiAccount.applyProfileHeaders({
+                  scopeKey: cKey,
+                  connectorId: connector.id,
+                  connectorUrl: connector.url,
+                  baseHeaders: headers,
+                  requestedProfileId
+                }),
+              catch: (err) =>
+                new McpGatewayError({
+                  connectorId: connector.id,
+                  status: 403,
+                  code:
+                    err instanceof PluginAccountBrokerError && err.code === "unknown_account_profile"
+                      ? "unknown_account_profile"
+                      : "account_profile_denied",
+                  message: err instanceof Error ? err.message : String(err)
+                })
+            })
+            if (profileOutcome.applied) return headers
             if (accessToken && accessToken.length > 0) {
               headers["authorization"] = `Bearer ${accessToken}`
             } else if (connector.authMode === "bearer") {
               const bearer = yield* vault.getConnectorBearerToken(connector)
-              if (bearer) {
-                headers["authorization"] = `Bearer ${bearer}`
-              }
+              if (bearer) headers["authorization"] = `Bearer ${bearer}`
             }
             return headers
           })
@@ -547,9 +610,7 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
           readonly run: (client: McpClient.McpClient) => Effect.Effect<A, McpClientError.McpClientError>
         }): Effect.Effect<A, McpClientError.McpClientError> => {
           const runWithProtocol = (
-            protocol:
-              | typeof McpProtocol.v2026_07_28
-              | typeof McpProtocol.v2025_11_25
+            protocol: typeof McpProtocol.v2026_07_28 | typeof McpProtocol.v2025_11_25
           ) =>
             Effect.scoped(
               Effect.gen(function*() {
@@ -588,10 +649,6 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
           )
         }
 
-        /**
-         * Executes an operation against a connector with automatic OAuth 2.1 `401` discovery/refresh
-         * and `403 insufficient_scope` step-up handling.
-         */
         const executeWithOAuthRetry = <A>(options: {
           readonly connector: McpConnectorRecord
           readonly publicOrigin: string
@@ -604,19 +661,16 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
           McpClientError.McpClientError | McpGatewayError
         > =>
           Effect.gen(function*() {
+            const requestedProfile = extractRequestedAccountProfileHeader(options.extraHeaders)
             const initialToken = yield* resolveInitialAccessToken(options.connector)
             const initialHeaders = yield* buildHeadersForConnector(
               options.connector,
               initialToken,
-              options.extraHeaders
+              options.extraHeaders,
+              requestedProfile
             ).pipe(
-              Effect.mapError(
-                (err) =>
-                  new McpGatewayError({
-                    connectorId: options.connector.id,
-                    status: 500,
-                    message: err.message
-                  })
+              Effect.mapError((err) =>
+                err instanceof McpGatewayError ? err : mapVaultToGateway(options.connector.id)(err)
               )
             )
 
@@ -680,15 +734,11 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
             const retryHeaders = yield* buildHeadersForConnector(
               options.connector,
               tokenDecision.accessToken,
-              options.extraHeaders
+              options.extraHeaders,
+              requestedProfile
             ).pipe(
-              Effect.mapError(
-                (err) =>
-                  new McpGatewayError({
-                    connectorId: options.connector.id,
-                    status: 500,
-                    message: err.message
-                  })
+              Effect.mapError((err) =>
+                err instanceof McpGatewayError ? err : mapVaultToGateway(options.connector.id)(err)
               )
             )
 
@@ -747,11 +797,6 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
             return yield* Effect.fail(retryAttempt.failure)
           })
 
-        /**
-         * Wraps a remote MCP connector operation with:
-         *  1. Per-connector circuit breaker (`closed` / `open` / `half_open`)
-         *  2. Bounded `Effect.Schedule` retry ONLY when `idempotentRead === true` and not in a single-shot half-open probe
-         */
         const executeGuarded = <A>(options: {
           readonly connector: McpConnectorRecord
           readonly publicOrigin: string
@@ -804,83 +849,18 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
             return yield* Effect.fail(res.failure)
           })
 
-        const rawToolsCacheKeyFor = (connector: McpConnectorRecord) => ({
+        const toolsCacheKeyFor = (connector: McpConnectorRecord, raw = false) => ({
           serverUrl: connector.url,
           principalKey: `${connector.accountId}:${connector.projectId}`,
-          method: "tools/list:raw"
+          method: raw ? "tools/list:raw" : "tools/list"
         })
 
-        const listConnectorToolsInternal = (
+        const discoverAndCacheConnectorTools = (
           connector: McpConnectorRecord,
-          publicOrigin: string,
-          bypassCache: boolean
-        ): Effect.Effect<
-          | { readonly _tag: "Ok"; readonly tools: ReadonlyArray<GatewayToolDescriptor>; readonly fromCache: boolean }
-          | { readonly _tag: "AuthRequired"; readonly auth: GatewayAuthRequiredOutcome },
-          McpClientError.McpClientError | McpGatewayError
-        > =>
-          Effect.gen(function*() {
-            const cacheKey = {
-              serverUrl: connector.url,
-              principalKey: `${connector.accountId}:${connector.projectId}`,
-              method: "tools/list"
-            }
-            if (!bypassCache) {
-              const cached = yield* cache.get<ReadonlyArray<GatewayToolDescriptor>>(cacheKey)
-              if (cached !== undefined) {
-                return { _tag: "Ok" as const, tools: cached, fromCache: true }
-              }
-            }
-
-            const outcome = yield* executeGuarded({
-              connector,
-              publicOrigin,
-              idempotentRead: true,
-              run: (client) =>
-                client.listToolsWithCacheHint().pipe(
-                  Effect.map(({ tools, cacheHint }) => ({
-                    rawTools: tools,
-                    tools: tools.map((t) => mapToolToDescriptor(connector, t, client.protocolVersion)),
-                    cacheHint
-                  }))
-                )
-            })
-
-            if (outcome._tag === "AuthRequired") {
-              return outcome
-            }
-
-            const hint: McpCacheHint | undefined = outcome.value.cacheHint
-              ? {
-                  ttlMs: outcome.value.cacheHint.ttlMs,
-                  cacheScope: outcome.value.cacheHint.cacheScope
-                }
-              : undefined
-            yield* cache.set(cacheKey, outcome.value.tools, hint)
-            yield* cache.set(rawToolsCacheKeyFor(connector), outcome.value.rawTools, hint)
-            return { _tag: "Ok" as const, tools: outcome.value.tools, fromCache: false }
-          })
-
-        const resolveToolDescriptor = (
-          connector: McpConnectorRecord,
-          toolName: string,
           publicOrigin: string
-        ): Effect.Effect<
-          | { readonly _tag: "Found"; readonly tool: McpSchema.Tool }
-          | { readonly _tag: "AuthRequired"; readonly auth: GatewayAuthRequiredOutcome },
-          McpClientError.McpClientError | McpGatewayError
-        > =>
+        ) =>
           Effect.gen(function*() {
-            const rawCacheKey = rawToolsCacheKeyFor(connector)
-            const cachedRaw = yield* cache.get<ReadonlyArray<McpSchema.Tool>>(rawCacheKey)
-            if (cachedRaw !== undefined) {
-              const hit = cachedRaw.find((t) => t.name === toolName)
-              if (hit) {
-                return { _tag: "Found" as const, tool: hit }
-              }
-            }
-
-            const discovered = yield* executeGuarded({
+            const outcome = yield* executeGuarded({
               connector,
               publicOrigin,
               idempotentRead: true,
@@ -893,29 +873,58 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
                   }))
                 )
             })
-
-            if (discovered._tag === "AuthRequired") {
-              return discovered
-            }
-
-            const hint: McpCacheHint | undefined = discovered.value.cacheHint
-              ? {
-                  ttlMs: discovered.value.cacheHint.ttlMs,
-                  cacheScope: discovered.value.cacheHint.cacheScope
-                }
+            if (outcome._tag === "AuthRequired") return outcome
+            const hint: McpCacheHint | undefined = outcome.value.cacheHint
+              ? { ttlMs: outcome.value.cacheHint.ttlMs, cacheScope: outcome.value.cacheHint.cacheScope }
               : undefined
-            yield* cache.set(rawCacheKey, discovered.value.rawTools, hint)
-            yield* cache.set(
-              {
-                serverUrl: connector.url,
-                principalKey: `${connector.accountId}:${connector.projectId}`,
-                method: "tools/list"
-              },
-              discovered.value.descriptors,
-              hint
-            )
+            yield* cache.set(toolsCacheKeyFor(connector, false), outcome.value.descriptors, hint)
+            yield* cache.set(toolsCacheKeyFor(connector, true), outcome.value.rawTools, hint)
+            return { _tag: "Ok" as const, ...outcome.value }
+          })
 
-            const found = discovered.value.rawTools.find((t) => t.name === toolName)
+        const listConnectorToolsInternal = (
+          connector: McpConnectorRecord,
+          publicOrigin: string,
+          bypassCache: boolean
+        ): Effect.Effect<
+          | { readonly _tag: "Ok"; readonly tools: ReadonlyArray<GatewayToolDescriptor>; readonly fromCache: boolean }
+          | { readonly _tag: "AuthRequired"; readonly auth: GatewayAuthRequiredOutcome },
+          McpClientError.McpClientError | McpGatewayError
+        > =>
+          Effect.gen(function*() {
+            if (!bypassCache) {
+              const cached = yield* cache.get<ReadonlyArray<GatewayToolDescriptor>>(
+                toolsCacheKeyFor(connector, false)
+              )
+              if (cached !== undefined) {
+                return { _tag: "Ok" as const, tools: cached, fromCache: true }
+              }
+            }
+            const discovered = yield* discoverAndCacheConnectorTools(connector, publicOrigin)
+            if (discovered._tag === "AuthRequired") return discovered
+            return { _tag: "Ok" as const, tools: discovered.descriptors, fromCache: false }
+          })
+
+        const resolveToolDescriptor = (
+          connector: McpConnectorRecord,
+          toolName: string,
+          publicOrigin: string
+        ): Effect.Effect<
+          | { readonly _tag: "Found"; readonly tool: McpSchema.Tool }
+          | { readonly _tag: "AuthRequired"; readonly auth: GatewayAuthRequiredOutcome },
+          McpClientError.McpClientError | McpGatewayError
+        > =>
+          Effect.gen(function*() {
+            const cachedRaw = yield* cache.get<ReadonlyArray<McpSchema.Tool>>(
+              toolsCacheKeyFor(connector, true)
+            )
+            if (cachedRaw !== undefined) {
+              const hit = cachedRaw.find((t) => t.name === toolName)
+              if (hit) return { _tag: "Found" as const, tool: hit }
+            }
+            const discovered = yield* discoverAndCacheConnectorTools(connector, publicOrigin)
+            if (discovered._tag === "AuthRequired") return discovered
+            const found = discovered.rawTools.find((t) => t.name === toolName)
             if (!found) {
               return yield* Effect.fail(
                 new McpGatewayError({
@@ -928,16 +937,6 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
             }
             return { _tag: "Found" as const, tool: found }
           })
-
-        const mapVaultToGateway =
-          (connectorId?: string | undefined) =>
-          (err: VaultError): McpGatewayError =>
-            new McpGatewayError({
-              ...(connectorId !== undefined ? { connectorId } : {}),
-              status: err.reason === "persistence" ? 503 : 500,
-              code: err.reason,
-              message: err.message
-            })
 
         const loadTargetConnectors = (
           accountId: string,
@@ -1012,10 +1011,7 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
 
                 if (res._tag === "Failure") {
                   allFromCache = false
-                  errors.push({
-                    connectorId: connector.id,
-                    message: res.failure.message
-                  })
+                  errors.push({ connectorId: connector.id, message: res.failure.message })
                   continue
                 }
                 if (res.success._tag === "AuthRequired") {
@@ -1028,50 +1024,23 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
                   if (!isToolAllowedForMemberRole(connector.roleToolAllowlist, options.callerRole, t.name).allowed) {
                     continue
                   }
-                  if (!options.query || matchesToolQuery(t, options.query)) {
-                    tools.push(t)
-                  }
+                  if (!options.query || matchesToolQuery(t, options.query)) tools.push(t)
                 }
               }
 
-              return {
-                tools,
-                fromCache: allFromCache,
-                authRequired,
-                errors
-              }
+              return { tools, fromCache: allFromCache, authRequired, errors }
             }).pipe(
-              withMcpSpan({
-                method: "gateway/listProjectTools",
-                accountId: options.accountId
-              })
+              withMcpSpan({ method: "gateway/listProjectTools", accountId: options.accountId })
             ),
 
           callConnectorTool: (input) =>
             Effect.gen(function*() {
-              const connector = yield* vault
-                .getConnector(input.accountId, input.projectId, input.connectorId)
-                .pipe(Effect.mapError(mapVaultToGateway(input.connectorId)))
-              if (!connector) {
-                return yield* Effect.fail(
-                  new McpGatewayError({
-                    connectorId: input.connectorId,
-                    status: 404,
-                    code: "not_found",
-                    message: `MCP connector '${input.connectorId}' not found`
-                  })
-                )
-              }
-              if (!connector.enabled) {
-                return yield* Effect.fail(
-                  new McpGatewayError({
-                    connectorId: input.connectorId,
-                    status: 403,
-                    code: "disabled",
-                    message: `MCP connector '${input.connectorId}' is disabled`
-                  })
-                )
-              }
+              const connector = yield* loadRequiredConnector(
+                input.accountId,
+                input.projectId,
+                input.connectorId,
+                true
+              )
               const roleDecision = isToolAllowedForMemberRole(
                 connector.roleToolAllowlist,
                 input.callerRole,
@@ -1090,25 +1059,18 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
                 )
               }
 
-              // Step 1: Discover/resolve the tool descriptor (idempotent read, safely retriable).
               const resolved = yield* resolveToolDescriptor(
                 connector,
                 input.toolName,
                 input.publicOrigin
               ).pipe(Effect.mapError((err) => mapClientErrorToGateway(connector.id, err)))
 
-              if (resolved._tag === "AuthRequired") {
-                return resolved.auth
-              }
+              if (resolved._tag === "AuthRequired") return resolved.auth
               const tool = resolved.tool
               const readOnly = isToolReadOnly(tool)
 
-              // Pre-send JSON Schema validation on outbound tool arguments (#14528).
               if (input.requestState === undefined) {
-                const inputDiags = validateInputAgainstSchema(
-                  input.arguments,
-                  tool.inputSchema
-                )
+                const inputDiags = validateInputAgainstSchema(input.arguments, tool.inputSchema)
                 if (inputDiags.length > 0) {
                   return yield* Effect.fail(
                     new McpGatewayError({
@@ -1122,18 +1084,21 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
                 }
               }
 
-              // Step 2: Execute the tool call; ONLY retry if the tool explicitly declares `readOnlyHint === true`.
               const cleanIdempotencyKey =
                 typeof input.idempotencyKey === "string" && input.idempotencyKey.trim().length > 0
                   ? input.idempotencyKey.trim()
                   : undefined
+              const callExtraHeaders: Record<string, string> = {}
+              if (cleanIdempotencyKey !== undefined) callExtraHeaders["Idempotency-Key"] = cleanIdempotencyKey
+              if (input.accountProfile && input.accountProfile.trim().length > 0) {
+                callExtraHeaders["x-openagents-plugin-account"] = input.accountProfile.trim()
+              }
+
               const outcome = yield* executeGuarded({
                 connector,
                 publicOrigin: input.publicOrigin,
                 capabilities: input.capabilities,
-                ...(cleanIdempotencyKey !== undefined
-                  ? { extraHeaders: { "Idempotency-Key": cleanIdempotencyKey } }
-                  : {}),
+                ...(Object.keys(callExtraHeaders).length > 0 ? { extraHeaders: callExtraHeaders } : {}),
                 idempotentRead: readOnly,
                 run: (client) =>
                   client
@@ -1185,17 +1150,28 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
                     )
               }).pipe(Effect.mapError((err) => mapClientErrorToGateway(connector.id, err)))
 
-              if (outcome._tag === "AuthRequired") {
-                return outcome.auth
-              }
+              if (outcome._tag === "AuthRequired") return outcome.auth
 
-              // Step 3: Strictly validate `structuredContent` against `tool.outputSchema` when declared.
+              // Scrub plaintext + URL/Base64/Base64url/Hex secret variants on all results & `isError` frames.
+              const scrubList = yield* collectScrubSecretsForConnector(connector)
+              const scrubbedOutcome: GatewayCallToolOutcome =
+                outcome.value.status === "complete"
+                  ? {
+                      ...outcome.value,
+                      result: scrubMcpOutputAndErrorFrame(outcome.value.result, {
+                        secrets: scrubList,
+                        includeBuiltinPatterns: true,
+                        detectEncodedSecrets: true
+                      }).value
+                    }
+                  : outcome.value
+
               if (
-                outcome.value.status === "complete" &&
+                scrubbedOutcome.status === "complete" &&
                 tool.outputSchema !== undefined &&
-                outcome.value.result.isError !== true
+                scrubbedOutcome.result.isError !== true
               ) {
-                if (outcome.value.result.structuredContent === undefined) {
+                if (scrubbedOutcome.result.structuredContent === undefined) {
                   return yield* Effect.fail(
                     new McpGatewayError({
                       connectorId: connector.id,
@@ -1207,7 +1183,7 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
                   )
                 }
                 const diagnostics = validateOutputAgainstSchema(
-                  outcome.value.result.structuredContent,
+                  scrubbedOutcome.result.structuredContent,
                   tool.outputSchema
                 )
                 if (diagnostics.length > 0) {
@@ -1223,7 +1199,7 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
                 }
               }
 
-              return outcome.value
+              return scrubbedOutcome
             }).pipe(
               withMcpSpan({
                 method: "gateway/callConnectorTool",
@@ -1260,15 +1236,13 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
                   continue
                 }
                 for (const sk of res.success.value) {
-                  const fileCount =
-                    Array.isArray(sk.resources) ? sk.resources.length : 0
                   skills.push({
                     connectorId: connector.id,
                     connectorName: connector.name,
                     uri: sk.uri,
                     name: sk.frontmatter.name,
                     description: sk.frontmatter.description,
-                    fileCount
+                    fileCount: Array.isArray(sk.resources) ? sk.resources.length : 0
                   })
                 }
               }
@@ -1278,20 +1252,7 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
 
           readConnectorSkill: (options) =>
             Effect.gen(function*() {
-              const connector = yield* vault
-                .getConnector(options.accountId, options.projectId, options.connectorId)
-                .pipe(Effect.mapError(mapVaultToGateway(options.connectorId)))
-              if (!connector) {
-                return yield* Effect.fail(
-                  new McpGatewayError({
-                    connectorId: options.connectorId,
-                    status: 404,
-                    code: "not_found",
-                    message: `MCP connector '${options.connectorId}' not found`
-                  })
-                )
-              }
-
+              const connector = yield* loadRequiredConnector(options.accountId, options.projectId, options.connectorId)
               const res = yield* executeGuarded({
                 connector,
                 publicOrigin: options.publicOrigin,
@@ -1299,107 +1260,87 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
                 run: (client) =>
                   Effect.gen(function*() {
                     const skill = yield* client.getSkill({ uri: options.skillUri })
-                    const targetUri = options.fileUri ?? options.skillUri
-                    // Effect's readSkillResource enforces SHA-256 digest + byte size + YAML frontmatter check
-                    return yield* client.readSkillResource({ skill, uri: targetUri })
+                    return yield* client.readSkillResource({ skill, uri: options.fileUri ?? options.skillUri })
                   })
               }).pipe(Effect.mapError((err) => mapClientErrorToGateway(connector.id, err)))
-
-              if (res._tag === "AuthRequired") {
-                return res.auth
-              }
+              if (res._tag === "AuthRequired") return res.auth
               return { status: "ok" as const, contents: res.value.contents }
             }),
 
           readConnectorResource: (options) =>
             Effect.gen(function*() {
-              const connector = yield* vault
-                .getConnector(options.accountId, options.projectId, options.connectorId)
-                .pipe(Effect.mapError(mapVaultToGateway(options.connectorId)))
-              if (!connector) {
-                return yield* Effect.fail(
-                  new McpGatewayError({
-                    connectorId: options.connectorId,
-                    status: 404,
-                    code: "not_found",
-                    message: `MCP connector '${options.connectorId}' not found`
-                  })
-                )
-              }
-
+              const connector = yield* loadRequiredConnector(options.accountId, options.projectId, options.connectorId)
               const res = yield* executeGuarded({
                 connector,
                 publicOrigin: options.publicOrigin,
                 idempotentRead: true,
                 run: (client) => client.readResource({ uri: options.uri })
               }).pipe(Effect.mapError((err) => mapClientErrorToGateway(connector.id, err)))
-
-              if (res._tag === "AuthRequired") {
-                return res.auth
-              }
+              if (res._tag === "AuthRequired") return res.auth
               return { status: "ok" as const, contents: res.value.contents }
             }),
 
           getConnectorHealth: (accountId, projectId, connectorId) =>
             Effect.gen(function*() {
               const nowMs = yield* Clock.currentTimeMillis
-              return snapshotBreakerHealth(
-                makeCircuitKey(accountId, projectId, connectorId),
-                connectorId,
-                nowMs
-              )
+              return snapshotBreakerHealth(makeCircuitKey(accountId, projectId, connectorId), connectorId, nowMs)
             }),
 
           listProjectConnectorHealth: (accountId, projectId) =>
             Effect.gen(function*() {
               const nowMs = yield* Clock.currentTimeMillis
-              const views = yield* vault
-                .listConnectors(accountId, projectId)
-                .pipe(Effect.orElseSucceed(() => []))
-              return views.map((v) =>
-                snapshotBreakerHealth(makeCircuitKey(accountId, projectId, v.id), v.id, nowMs)
-              )
+              const views = yield* vault.listConnectors(accountId, projectId).pipe(Effect.orElseSucceed(() => []))
+              return views.map((v) => snapshotBreakerHealth(makeCircuitKey(accountId, projectId, v.id), v.id, nowMs))
             }),
 
           probeConnectorHealth: (options) =>
             Effect.gen(function*() {
-              const connector = yield* vault
-                .getConnector(options.accountId, options.projectId, options.connectorId)
-                .pipe(Effect.mapError(mapVaultToGateway(options.connectorId)))
-              if (!connector) {
-                return yield* Effect.fail(
-                  new McpGatewayError({
-                    connectorId: options.connectorId,
-                    status: 404,
-                    code: "not_found",
-                    message: `MCP connector '${options.connectorId}' not found`
-                  })
-                )
-              }
-              if (!connector.enabled) {
-                return yield* Effect.fail(
-                  new McpGatewayError({
-                    connectorId: options.connectorId,
-                    status: 403,
-                    code: "disabled",
-                    message: `MCP connector '${options.connectorId}' is disabled`
-                  })
-                )
-              }
-              // Single-shot probe (respects circuit breaker cooldown and transitions open -> half_open -> closed/open)
-              yield* executeGuarded({
-                connector,
-                publicOrigin: options.publicOrigin,
-                idempotentRead: false,
-                run: (client) => client.listTools()
-              }).pipe(Effect.result)
-
+              const connector = yield* loadRequiredConnector(options.accountId, options.projectId, options.connectorId, true)
+              yield* executeGuarded({ connector, publicOrigin: options.publicOrigin, idempotentRead: false, run: (client) => client.listTools() }).pipe(Effect.result)
               const nowMs = yield* Clock.currentTimeMillis
-              return snapshotBreakerHealth(
-                makeCircuitKey(options.accountId, options.projectId, options.connectorId),
-                options.connectorId,
-                nowMs
-              )
+              return snapshotBreakerHealth(makeCircuitKey(options.accountId, options.projectId, options.connectorId), options.connectorId, nowMs)
+            }),
+
+          setPluginGrant: (grant) =>
+            Effect.sync(() => {
+              multiAccount.setPluginGrant(grant)
+            }),
+
+          switchConnectorAccountProfile: (options) =>
+            Effect.try({
+              try: () =>
+                multiAccount.switchProfile({
+                  scopeKey: makeCircuitKey(options.accountId, options.projectId, options.connectorId),
+                  connectorId: options.connectorId,
+                  profileId: options.profileId,
+                  secretValue: options.secretValue,
+                  headerName: options.headerName
+                }),
+              catch: (err) =>
+                new McpGatewayError({
+                  connectorId: options.connectorId,
+                  status:
+                    err instanceof PluginAccountBrokerError && err.code === "invalid_profile_id"
+                      ? 400
+                      : 404,
+                  code: err instanceof PluginAccountBrokerError ? err.code : "unknown_account_profile",
+                  message: err instanceof Error ? err.message : String(err)
+                })
+            }),
+
+          relayPluginUpstream: (input) =>
+            executePluginUpstreamRelayEffect({
+              http,
+              multiAccount,
+              clearingHandler,
+              loadRequiredConnector,
+              resolveInitialAccessToken,
+              buildHeadersForConnector,
+              mapBuildHeadersError: (connectorId, err) =>
+                err instanceof McpGatewayError ? err : mapVaultToGateway(connectorId)(err),
+              collectScrubSecretsForConnector,
+              makeGatewayError: (opts) => new McpGatewayError(opts),
+              input
             })
         })
       })

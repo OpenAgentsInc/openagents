@@ -66,6 +66,7 @@ import type { WalletModalState } from "./modals/walletModal.ts"
 import { walletCapabilities } from "#capabilities/wallet"
 import type { SkillsModalState } from "./modals/skillsModal.ts"
 import type { TeamMemberView, TeamModalState } from "./modals/teamModal.ts"
+import type { PluginsControlCenterState } from "./pluginsControlCenter.ts"
 import type { QuestionModalState } from "./questionModal.ts"
 import type { ResumePickerState } from "./resumePicker.ts"
 import type { RewindModalState } from "./rewindModal.ts"
@@ -97,6 +98,7 @@ interface LazyModalModuleMap {
   wallet: typeof import("./modals/walletModal.ts") | undefined
   team: typeof import("./modals/teamModal.ts")
   permissions: typeof import("./permissionsModal.ts")
+  plugins: typeof import("./pluginsControlCenter.ts")
   question: typeof import("./questionModal.ts")
   resumePicker: typeof import("./resumePicker.ts")
   rewind: typeof import("./rewindModal.ts")
@@ -138,6 +140,7 @@ const LAZY_MODAL_ASYNC_LOADERS: { readonly [K in LazyModalKey]: () => Promise<La
       : Promise.resolve(undefined),
   team: () => import("./modals/teamModal.ts"),
   permissions: () => import("./permissionsModal.ts"),
+  plugins: () => import("./pluginsControlCenter.ts"),
   question: () => import("./questionModal.ts"),
   resumePicker: () => import("./resumePicker.ts"),
   rewind: () => import("./rewindModal.ts"),
@@ -197,7 +200,7 @@ interface ChatSessionRc09Seam {
 export const WAVE3_MODAL_IDS = [
   "config", "status", "usage", "model", "models", "model-upgrade", "permissions", "tasks", "diff", "copy",
   "resume", "context", "doctor", "help", "shortcuts", "keybindings",
-  "btw", "mcp", "hooks", "agents", "skills", "wallet", "memory", "team", "export",
+  "btw", "mcp", "plugins", "hooks", "agents", "skills", "wallet", "memory", "team", "export",
   "stats", "terminal-setup", "search", "history-search", "theme", "output-style",
   "color", "rewind", "bypass-permissions", "invalid-settings", "mcp-multiselect", "worktree-exit"
 ] as const
@@ -298,6 +301,12 @@ function renderModalByKind(
       const mod = loadModalModuleSync("mcp")
       if (!mod) { void loadModalModule("mcp"); return false }
       mod.renderMcpManagerModal(renderer, container, theme, state as McpManagerModalState)
+      return true
+    }
+    case "plugins": {
+      const mod = loadModalModuleSync("plugins")
+      if (!mod) { void loadModalModule("plugins"); return false }
+      mod.renderPluginsControlCenterModal(renderer, container, theme, state as PluginsControlCenterState)
       return true
     }
     case "mcp-elicitation": {
@@ -761,6 +770,7 @@ function modalIdToLazyKey(id: string): LazyModalKey | undefined {
     case "help": return "helpOverlay"
     case "btw": return "btw"
     case "mcp": return "mcp"
+    case "plugins": return "plugins"
     case "hooks": return "hooks"
     case "agents": return "agents"
     case "skills": return "skills"
@@ -1565,6 +1575,29 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
           onClose: () => { deps.onUpdateChrome?.(); redraw() }
         })
         pushWithRedraw(descriptor, (r, c, th) => mod.renderMcpManagerModal(r, c, th, descriptor.getState()))
+        return true
+      }
+
+      case "plugins": {
+        const mod = loadModalModuleSync("plugins")
+        if (!mod) return false
+        const initialPluginId = modalOpts.args?.trim() || undefined
+        const { descriptor } = mod.createPluginsControlCenterModalDescriptor({
+          cwd,
+          homeDir,
+          ...(initialPluginId ? { initialPluginId } : {}),
+          onChange: redraw,
+          onClose: (res) => {
+            if (res.mutated) {
+              session?.reloadSettingsCascade?.()
+              deps.onUpdateChrome?.()
+            }
+            redraw()
+          }
+        })
+        pushWithRedraw(descriptor, (r, c, th) =>
+          mod.renderPluginsControlCenterModal(r, c, th, descriptor.getState())
+        )
         return true
       }
 
