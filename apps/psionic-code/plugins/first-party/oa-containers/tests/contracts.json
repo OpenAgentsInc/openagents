@@ -1,0 +1,39 @@
+{
+  "assertions": [
+    {
+      "id": "logs-missing-service",
+      "toolName": "container_logs",
+      "args": {},
+      "expectError": true
+    },
+    {
+      "id": "logs-tail-ok",
+      "toolName": "container_logs",
+      "args": {
+        "service": "redis",
+        "tail": 25,
+        "inlineLogLines": ["[redis] ready to accept connections"]
+      },
+      "expectedSubset": {
+        "ok": true,
+        "service": "redis",
+        "tail": 25
+      }
+    },
+    {
+      "id": "vnc-invalid-action",
+      "toolName": "vnc_action",
+      "args": { "action": "exec_shell" },
+      "expectError": true
+    },
+    {
+      "id": "vnc-click-ok",
+      "toolName": "vnc_action",
+      "args": { "action": "click", "x": 128, "y": 96 },
+      "expectedSubset": {
+        "ok": true,
+        "action": "click"
+      }
+    }
+  ]
+}

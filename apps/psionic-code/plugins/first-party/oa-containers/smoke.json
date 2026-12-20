@@ -1,0 +1,22 @@
+{
+  "smoke_args": {
+    "container_logs": {
+      "service": "worker",
+      "tail": 50,
+      "inlineLogLines": ["[worker] ready on port 8080"]
+    },
+    "read_image": {
+      "path": "artifacts/plot.png",
+      "inlineImageMeta": "PNG 800x600"
+    },
+    "vnc_screenshot": {
+      "display": ":99",
+      "confirmCapture": true
+    },
+    "vnc_action": {
+      "action": "click",
+      "x": 320,
+      "y": 240
+    }
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/oa-notebooks",
+  "namespace": "psionic",
+  "name": "oa-notebooks",
+  "version": "1.0.0",
+  "description": "Jupyter .ipynb notebook cell reader and editor (notebook_read, notebook_edit, nbformat v4/v3, cell_id, MIME output summarization).",
+  "license": "MITNC-1.0",
+  "trustTier": "sandboxed-mod",
+  "startupEstimatedTokens": 280,
+  "pricing": {
+    "mode": "free",
+    "priceUsdMicros": 0,
+    "priceMsat": 0,
+    "depShareBps": 0,
+    "platformShareBps": 0
+  },
+  "capabilities": {
+    "skills": [
+      {
+        "id": "notebooks",
+        "path": "skills/notebooks/SKILL.md",
+        "estimatedTokens": 219
+      }
+    ],
+    "mods": [
+      {
+        "id": "notebooks-mod",
+        "entry": "mods/index.js",
+        "sha256": "f2757cf237b0628d585e430652ab513f9b7c20713af0565d07862771e49d07f7"
+      }
+    ],
+    "evalSuites": [
+      {
+        "id": "gym-v2",
+        "path": "eval/suite.json",
+        "suiteDigest": "2fcb52e02c6455df26d122435e58097721b8900fc22a2d211c88ddfd40c3d1f1"
+      }
+    ]
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "assertions": [
+    {
+      "id": "img-missing-prompt",
+      "toolName": "generate_image",
+      "args": {},
+      "expectError": true
+    },
+    {
+      "id": "img-bad-aspect",
+      "toolName": "generate_image",
+      "args": { "prompt": "test", "aspect_ratio": "21:9" },
+      "expectError": true
+    },
+    {
+      "id": "img-valid-16-9",
+      "toolName": "generate_image",
+      "args": {
+        "prompt": "Isometric server rack blueprint",
+        "aspect_ratio": "16:9",
+        "size": "2K",
+        "output_path": "public/rack.png"
+      },
+      "expectedSubset": {
+        "ok": true,
+        "aspectRatio": "16:9",
+        "size": "2K",
+        "outputPath": "public/rack.png"
+      }
+    }
+  ]
+}

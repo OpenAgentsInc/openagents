@@ -37,8 +37,10 @@ import type {
   TBenchTaskDescriptor,
   TBenchVerificationResult
 } from "@openagentsinc/agent/tbench/tbenchTypes.ts"
-import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
-import { execInContainer } from "../tools/containerTools.ts"
+import {
+  execDockerPipe as execInContainer,
+  type SessionContainerBinding
+} from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 
 export { parseTBenchSlashCommand, type ParsedTBenchSlashCommand, type ComposerTBenchTaskOption }
 

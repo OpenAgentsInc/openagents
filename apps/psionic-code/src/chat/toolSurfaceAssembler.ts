@@ -35,7 +35,9 @@ import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import type { AgentId, SessionId } from "../contracts/ids.ts"
 import { assembleToolPool, type ToolExecutionContext } from "../contracts/tool.ts"
 import type { McpManager } from "../mcp/client.ts"
+import type { PluginSessionRuntime } from "../plugins/sessionRuntime.ts"
 import type { CronScheduler } from "../runtime/scheduler.ts"
+import type { SleepWakeupBus } from "../runtime/sleepWakeupBus.ts"
 import type { TaskRuntime } from "../runtime/taskRuntime.ts"
 import {
   SKILL_LIST_TOOL_NAME,
@@ -76,34 +78,16 @@ import {
   type TodoStore,
   type WebFetchDnsLookup
 } from "../tools/extraTools.ts"
-import {
-  createImageGenWorkspaceTool,
-  GENERATE_IMAGE_TOOL_NAME
-} from "../tools/imageGenTool.ts"
+import type { CreateReadPdfToolOptions } from "@openagentsinc/agent/tools/readPdf.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
 import { walletCapabilities } from "#capabilities/wallet"
+import { buildAdmittedFirstPartySessionTools } from "../plugins/sessionRuntime.ts"
 import { createLspTool, LSP_TOOL_NAME, SessionLspBridge } from "../tools/lspTools.ts"
 import {
   createMcpResourceTools,
   LIST_MCP_RESOURCES_TOOL_NAME,
   READ_MCP_RESOURCE_TOOL_NAME
 } from "../tools/mcpResourceTools.ts"
-import {
-  createNotebookTools,
-  NOTEBOOK_EDIT_TOOL_NAME,
-  NOTEBOOK_READ_TOOL_NAME
-} from "../tools/notebookTool.ts"
-import {
-  createReadPdfWorkspaceTool,
-  READ_PDF_TOOL_NAME,
-  type CreateReadPdfToolOptions
-} from "../tools/pdfTool.ts"
-import {
-  createSchedulerTools,
-  CRON_CREATE_TOOL_NAME,
-  SLEEP_TOOL_NAME,
-  type SleepWakeupBus
-} from "../tools/schedulerTools.ts"
 import {
   createTaskDagTools,
   SYNTHETIC_OUTPUT_TOOL_NAME,
@@ -405,6 +389,7 @@ export interface CreateStaticExtraBuiltinsDeps {
   readonly depth: number
   readonly resolvedTools: ReadonlyArray<WorkspaceTool>
   readonly homeDir: string | undefined
+  readonly pluginRuntime?: PluginSessionRuntime | undefined
   readonly todoStore: TodoStore
   readonly taskDagStore: TaskDagStore
   readonly syntheticOutputTool: SyntheticOutputWorkspaceTool | undefined
@@ -676,9 +661,44 @@ function runSessionReadOnlyVerifySubagent(
 
 export function createStaticExtraBuiltins(
   deps: CreateStaticExtraBuiltinsDeps
-): Array<WorkspaceTool> {
+): {
+  readonly extraBuiltins: Array<WorkspaceTool>
+  readonly getAdmittedFirstPartyTools: () => ReadonlyArray<WorkspaceTool>
+} {
   const extraBuiltins: Array<WorkspaceTool> = []
-  if (deps.depth !== 0) return extraBuiltins
+  const getAdmittedFirstPartyTools = (): ReadonlyArray<WorkspaceTool> => {
+    const rt = deps.pluginRuntime
+    if (!rt || deps.depth !== 0) return []
+    return buildAdmittedFirstPartySessionTools({
+      getAdmittedSnapshots: () => rt.getAdmittedSnapshots(),
+      ensureModSupervisor: () => rt.ensureModSupervisor(),
+      withScopedHandleTable: (opts, use) => rt.withScopedHandleTable(opts, use),
+      registerSleepSignal: (id, sig) => rt.registerSleepSignal(id, sig),
+      takeExtractedPdfAttachments: (hid) => rt.takeExtractedPdfAttachments(hid),
+      credentialVault: rt.getCredentialVault(),
+      onRecordPluginToolProvenance: (pluginId, toolName, snap) =>
+        rt.recordCapabilityProvenance({
+          kind: "tool",
+          pillLabel: `tool:${pluginId}.${toolName}@${snap.releaseDigest.slice(0, 8)}`,
+          pluginId,
+          capabilityId: toolName,
+          shortDigest: snap.releaseDigest.slice(0, 8),
+          usdMicros: snap.pricing.priceUsdMicros
+        }),
+      fileStateCache: deps.fileStateCache,
+      getSessionBashCwd: deps.getSessionBashCwd,
+      getAdditionalDirs: deps.getAdditionalDirs,
+      readPdfOptions: deps.readPdfOptions,
+      getEndpointProvider: () => deps.getEndpoint().provider,
+      cronScheduler: deps.cronScheduler,
+      sleepWakeupBus: deps.sleepWakeupBus,
+      taskRuntime: deps.taskRuntime,
+      getCloudAuth: deps.getCloudAuth,
+      homeDir: deps.homeDir,
+      getFetchImpl: () => deps.getActiveTurnFetchImpl() ?? deps.hookFetchImpl
+    })
+  }
+  if (deps.depth !== 0) return { extraBuiltins, getAdmittedFirstPartyTools }
   const hasTool = (name: string): boolean => deps.resolvedTools.some((t) => t.name === name)
 
   if (!hasTool("todowrite")) {
@@ -740,14 +760,6 @@ export function createStaticExtraBuiltins(
       )
     )
   }
-  if (!hasTool(READ_PDF_TOOL_NAME)) {
-    extraBuiltins.push(
-      createReadPdfWorkspaceTool({
-        ...deps.readPdfOptions,
-        getProviderId: deps.readPdfOptions?.getProviderId ?? (() => deps.getEndpoint().provider)
-      })
-    )
-  }
   if (!hasTool(WEBSEARCH_TOOL_NAME)) {
     extraBuiltins.push(createWebSearchWorkspaceTool(deps.webSearchOptions))
   }
@@ -756,15 +768,6 @@ export function createStaticExtraBuiltins(
   }
   if (deps.syntheticOutputTool && !hasTool(SYNTHETIC_OUTPUT_TOOL_NAME)) {
     extraBuiltins.push(deps.syntheticOutputTool)
-  }
-  if (!hasTool(NOTEBOOK_READ_TOOL_NAME) && !hasTool(NOTEBOOK_EDIT_TOOL_NAME)) {
-    extraBuiltins.push(
-      ...createNotebookTools({
-        fileStateCache: deps.fileStateCache,
-        cwd: () => deps.getSessionBashCwd(),
-        allowedRoots: () => deps.getAdditionalDirs()
-      })
-    )
   }
   if (!hasTool(CONFIG_TOOL_NAME)) {
     extraBuiltins.push(
@@ -784,15 +787,6 @@ export function createStaticExtraBuiltins(
   }
   if (!hasTool(ENTER_WORKTREE_TOOL_NAME) && !hasTool(EXIT_WORKTREE_TOOL_NAME)) {
     extraBuiltins.push(...createWorktreeTools(deps.worktreeManager).tools)
-  }
-  if (!hasTool(CRON_CREATE_TOOL_NAME) && !hasTool(SLEEP_TOOL_NAME)) {
-    extraBuiltins.push(
-      ...createSchedulerTools({
-        scheduler: deps.cronScheduler,
-        wakeupBus: deps.sleepWakeupBus,
-        taskRuntime: deps.taskRuntime
-      })
-    )
   }
   if (!hasTool("get_goal")) {
     const getOutstandingBackgroundTasks = () =>
@@ -823,15 +817,6 @@ export function createStaticExtraBuiltins(
         store: deps.rsiStore,
         getCloudAuth: deps.getCloudAuth,
         getCwd: deps.getCwd
-      })
-    )
-  }
-  if (!hasTool(GENERATE_IMAGE_TOOL_NAME)) {
-    extraBuiltins.push(
-      createImageGenWorkspaceTool({
-        getCloudAuth: deps.getCloudAuth,
-        getHomeDir: () => deps.homeDir,
-        getFetchImpl: () => deps.getActiveTurnFetchImpl() ?? deps.hookFetchImpl
       })
     )
   }
@@ -877,7 +862,7 @@ export function createStaticExtraBuiltins(
       })
     )
   }
-  return extraBuiltins
+  return { extraBuiltins, getAdmittedFirstPartyTools }
 }
 
 export function buildSessionSkillTool(deps: {
@@ -1016,6 +1001,24 @@ export function assembleSessionTools(deps: {
     allAssembledTools: assembled,
     tools: filtered
   }
+}
+
+export function combineSessionDynamicAndPluginTools(
+  dynamicTools: ReadonlyArray<WorkspaceTool>,
+  projectedPluginModTools: ReadonlyArray<WorkspaceTool>,
+  firstPartyTools: ReadonlyArray<WorkspaceTool> = []
+): ReadonlyArray<WorkspaceTool> {
+  if (projectedPluginModTools.length === 0 && firstPartyTools.length === 0) {
+    return dynamicTools
+  }
+  const merged: Array<WorkspaceTool> = [...dynamicTools]
+  const seen = new Set(merged.map((t) => t.name))
+  for (const tool of [...firstPartyTools, ...projectedPluginModTools]) {
+    if (seen.has(tool.name)) continue
+    seen.add(tool.name)
+    merged.push(tool)
+  }
+  return merged
 }
 
 export function getActiveContainerExtraTools(

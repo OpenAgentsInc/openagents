@@ -32,7 +32,8 @@ import {
   EXECUTE_BATCH_TOOL_NAME,
   isCodeModeEnvEnabled
 } from "../src/tools/executeBatchTool.ts"
-import { READ_PDF_TOOL_NAME } from "../src/tools/pdfTool.ts"
+import { READ_PDF_TOOL_NAME } from "@openagentsinc/agent/tools/readPdf.ts"
+import { installDefaultFirstPartyPlugin } from "../src/plugins/defaultCatalog.ts"
 import {
   DEFAULT_WEBSEARCH_PREFERRED_ORDER,
   DEFAULT_WEBSEARCH_TOTAL_BUDGET_MS,
@@ -198,6 +199,7 @@ describe("Issue #14753 — P1 Agent Capability Wiring in Psionic Code", () => {
         "/tmp",
         undefined,
         {
+          homeDir: memDir,
           enableSubagents: false,
           enableMemory: false,
           memoryDir: memDir,
@@ -305,6 +307,7 @@ describe("Issue #14753 — P1 Agent Capability Wiring in Psionic Code", () => {
         "/tmp",
         undefined,
         {
+          homeDir: memDir,
           enableSubagents: false,
           enableMemory: false,
           memoryDir: memDir,
@@ -402,6 +405,7 @@ describe("Issue #14753 — P1 Agent Capability Wiring in Psionic Code", () => {
         repo,
         undefined,
         {
+          homeDir: memoryDir,
           enableSubagents: false,
           memoryDir,
           decisionSettings: { enabled: false }
@@ -460,6 +464,7 @@ describe("Issue #14753 — P1 Agent Capability Wiring in Psionic Code", () => {
         repo,
         undefined,
         {
+          homeDir: memoryDir,
           enableSubagents: false,
           memoryDir,
           decisionSettings: { enabled: false }
@@ -503,6 +508,7 @@ describe("Issue #14753 — P1 Agent Capability Wiring in Psionic Code", () => {
         repo,
         undefined,
         {
+          homeDir: memoryDir,
           enableSubagents: false,
           memoryDir,
           decisionSettings: { enabled: false }
@@ -522,7 +528,9 @@ describe("Issue #14753 — P1 Agent Capability Wiring in Psionic Code", () => {
   describe("3. read_pdf and websearch Tool Registration", () => {
     it("reads a minimal valid 2-page PDF with page range, search, and enforces size limits while keeping core wire schema lean", async () => {
       const dir = makeTempDir("psionic-pdf-")
+      const homeDir = makeTempDir("psionic-pdf-home-")
       const memDir = makeTempDir("psionic-pdf-mem-")
+      installDefaultFirstPartyPlugin("psionic/oa-pdf", { homeDir })
       const pdfPath = path.join(dir, "spec.pdf")
       const pdfBytes = buildMinimalTwoPagePdf()
       fs.writeFileSync(pdfPath, pdfBytes)
@@ -540,6 +548,7 @@ describe("Issue #14753 — P1 Agent Capability Wiring in Psionic Code", () => {
         dir,
         undefined,
         {
+          homeDir,
           enableSubagents: false,
           enableMemory: false,
           memoryDir: memDir,
@@ -588,6 +597,7 @@ describe("Issue #14753 — P1 Agent Capability Wiring in Psionic Code", () => {
         dir,
         undefined,
         {
+          homeDir,
           enableSubagents: false,
           enableMemory: false,
           memoryDir: memDir,
@@ -714,6 +724,7 @@ describe("Issue #14753 — P1 Agent Capability Wiring in Psionic Code", () => {
         "/tmp",
         undefined,
         {
+          homeDir: memDir,
           enableSubagents: false,
           enableMemory: false,
           memoryDir: memDir,
@@ -768,6 +779,7 @@ describe("Issue #14753 — P1 Agent Capability Wiring in Psionic Code", () => {
         "/tmp",
         undefined,
         {
+          homeDir: memDir,
           enableSubagents: false,
           enableMemory: false,
           memoryDir: memDir,
@@ -812,6 +824,7 @@ describe("Issue #14753 — P1 Agent Capability Wiring in Psionic Code", () => {
         repo,
         undefined,
         {
+          homeDir: memDir,
           enableSubagents: false,
           enableMemory: false,
           memoryDir: memDir,
@@ -889,6 +902,7 @@ describe("Issue #14753 — P1 Agent Capability Wiring in Psionic Code", () => {
         repo,
         undefined,
         {
+          homeDir: memDir,
           enableSubagents: false,
           enableMemory: false,
           memoryDir: memDir,
@@ -972,6 +986,7 @@ describe("Issue #14753 — P1 Agent Capability Wiring in Psionic Code", () => {
         repo,
         undefined,
         {
+          homeDir: memDir,
           enableSubagents: false,
           enableMemory: false,
           memoryDir: memDir,
@@ -1017,6 +1032,7 @@ describe("Issue #14753 — P1 Agent Capability Wiring in Psionic Code", () => {
         repo,
         undefined,
         {
+          homeDir: memDir,
           enableSubagents: false,
           enableMemory: false,
           memoryDir: memDir,
@@ -1047,6 +1063,7 @@ describe("Issue #14753 — P1 Agent Capability Wiring in Psionic Code", () => {
         repo,
         undefined,
         {
+          homeDir: memDir,
           enableSubagents: false,
           enableMemory: false,
           memoryDir: memDir,
@@ -1081,6 +1098,7 @@ describe("Issue #14753 — P1 Agent Capability Wiring in Psionic Code", () => {
         repo,
         undefined,
         {
+          homeDir: memDir,
           enableSubagents: false,
           enableMemory: false,
           memoryDir: memDir,

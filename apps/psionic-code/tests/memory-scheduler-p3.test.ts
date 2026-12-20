@@ -25,11 +25,10 @@ import {
   acquireCronLease,
   computeCronJitterMs,
   createDefaultWorkspaceTools,
-  createSchedulerTools,
-  createSleepTool,
   discoverWorkspaceInstructions,
   expandInstructionIncludes,
   extractTurnMemories,
+  installDefaultFirstPartyPlugin,
   nextCronFireTime,
   parseCronExpression,
   prefetchRelevantMemories,
@@ -42,6 +41,10 @@ import {
   type ChatEndpoint,
   type ChatTurnEvent
 } from "../src/index.ts"
+import {
+  createSchedulerTools,
+  createSleepTool
+} from "../plugins/first-party/oa-scheduler/src/index.ts"
 
 const tempDirs: Array<string> = []
 const runtimesToDispose: Array<TaskRuntime> = []
@@ -866,6 +869,7 @@ describe("Issue #14769 Pillar 3 — Local Cron Scheduler & Interruptible sleep T
     const fakeHome = makeTempDir("psionic-p3-cron-home-")
     const memDir = makeTempDir("psionic-p3-cron-mem-")
     fs.mkdirSync(path.join(repo, ".git"))
+    installDefaultFirstPartyPlugin("psionic/oa-scheduler", { homeDir: fakeHome })
 
     expect(BUILTIN_COMMANDS.some((c) => c.name === "cron")).toBe(true)
 

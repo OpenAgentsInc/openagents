@@ -142,8 +142,8 @@ import type { SessionAccentColor } from "../tools/configTool.ts"
 import { isCodeModeEnvEnabled, type ExecuteBatchWorkspaceTool } from "../tools/executeBatchTool.ts"
 import type { TodoStore, WebFetchDnsLookup } from "../tools/extraTools.ts"
 import { LSP_TOOL_NAME, SessionLspBridge } from "../tools/lspTools.ts"
-import type { CreateReadPdfToolOptions } from "../tools/pdfTool.ts"
-import type { SleepWakeupBus } from "../tools/schedulerTools.ts"
+import type { CreateReadPdfToolOptions } from "@openagentsinc/agent/tools/readPdf.ts"
+import type { SleepWakeupBus } from "../runtime/sleepWakeupBus.ts"
 import type { SyntheticOutputWorkspaceTool, TaskDagStore } from "../tools/taskDagTools.ts"
 import type { CreateWebSearchToolOptions } from "../tools/webSearchTool.ts"
 import {
@@ -303,6 +303,7 @@ import {
   buildSessionSkillTool,
   buildWorkspaceToolContext,
   canonicalizeDirForSession,
+  combineSessionDynamicAndPluginTools,
   computeActiveAgentPermissionRules,
   createSessionShellOutputWatchdog,
   createSessionWorktreeManager,
@@ -541,6 +542,7 @@ export class ChatSession {
   private readonly pluginRuntime: PluginSessionRuntime
   private readonly credentialVault: SessionCredentialVaultManager
   private projectedPluginModTools: ReadonlyArray<WorkspaceTool> = []
+  private readonly getFirstPartyPluginTools: () => ReadonlyArray<WorkspaceTool>
   private pluginSubsystemsReady = false
   private pluginSubsystemsInitPromise: Promise<void> | null = null
   private sessionEpoch = 0
@@ -610,7 +612,7 @@ export class ChatSession {
         | undefined
     }
   ) {
-    this.endpoint = endpoint
+    this.endpoint = endpoint ?? { provider: "psionic-pq4a", protocol: "openai", baseUrl: "http://127.0.0.1:8093/v1", model: "local/pq4a" }
     this.cwd = cwd
     this.sessionBashCwd = cwd
     this.refreshSystemPromptOnRestore = sessionOptions?.refreshSystemPrompt === true
@@ -841,6 +843,7 @@ export class ChatSession {
       enterprisePolicy: this.enterprisePolicy,
       getPermissionMode: () => this.permissionMode,
       getConfiguredRules: () => this.configuredPermissionRules,
+      credentialVault: this.credentialVault, cronScheduler: this.cronScheduler, sleepWakeupBus: this.sleepWakeupBus, taskRuntime: this.taskRuntime, readPdfOptions: sessionOptions?.readPdfOptions as CreateReadPdfToolOptions | undefined, getEndpointProvider: () => this.endpoint.provider,
       onPluginsChanged: (entries) => {
         this.pluginSubsystemsReady = false
         this.pluginSubsystemsInitPromise = null
@@ -1100,10 +1103,11 @@ export class ChatSession {
     this.allowAutoLspTool =
       this.depth === 0 && !resolvedTools.some((t) => t.name === LSP_TOOL_NAME)
 
-    const extraBuiltins = createStaticExtraBuiltins({
+    const { extraBuiltins, getAdmittedFirstPartyTools } = createStaticExtraBuiltins({
       depth: this.depth,
       resolvedTools,
       homeDir: this.homeDir,
+      pluginRuntime: this.pluginRuntime,
       todoStore: this.todoStore,
       taskDagStore: this.taskDagStore,
       syntheticOutputTool: this.syntheticOutputTool,
@@ -1143,6 +1147,7 @@ export class ChatSession {
         ? { runGoalVerifySubagent: sessionOptions.runGoalVerifySubagent }
         : {})
     })
+    this.getFirstPartyPluginTools = getAdmittedFirstPartyTools
 
     const explicitLeaderId = sessionOptions?.leaderAgentId?.trim()
     this.mailboxApprovalConfig =
@@ -1644,16 +1649,10 @@ export class ChatSession {
     })
   }
 
-  getFrozenSystemPrompt(): string | undefined {
-    return this.turn0SentSystemPrompt
-  }
+  getFrozenSystemPrompt(): string | undefined { return this.turn0SentSystemPrompt }
 
-  getFrozenInlineTools():
-    | ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]>
-    | undefined {
-    if (this.turn0SentInlineTools === undefined || this.turn0SentToolsEpoch !== this.sessionEpoch) {
-      return undefined
-    }
+  getFrozenInlineTools(): ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]> | undefined {
+    if (this.turn0SentInlineTools === undefined || this.turn0SentToolsEpoch !== this.sessionEpoch) return undefined
     return this.turn0SentInlineTools
   }
 
@@ -1767,11 +1766,7 @@ export class ChatSession {
   }
 
   private getCombinedDynamicTools(): ReadonlyArray<WorkspaceTool> {
-    if (this.projectedPluginModTools.length === 0) return this.dynamicTools
-    if (this.dynamicTools.length === 0) return this.projectedPluginModTools
-    const existing = new Set(this.dynamicTools.map((t) => t.name))
-    const extra = this.projectedPluginModTools.filter((t) => !existing.has(t.name))
-    return extra.length > 0 ? [...this.dynamicTools, ...extra] : this.dynamicTools
+    return combineSessionDynamicAndPluginTools(this.dynamicTools, this.projectedPluginModTools, this.getFirstPartyPluginTools())
   }
 
   getTools(): ReadonlyArray<WorkspaceTool> {
@@ -2569,7 +2564,7 @@ export class ChatSession {
     }
     const prev = this.endpoint.model
     const baseUrlChanged = this.endpoint.baseUrl !== endpoint.baseUrl
-    this.endpoint = endpoint
+    this.endpoint = endpoint ?? { provider: "psionic-pq4a", protocol: "openai", baseUrl: "http://127.0.0.1:8093/v1", model: "local/pq4a" }
     // If switching to a local model while a different local subagent override was configured,
     // clear it back to inherit so local sessions never delegate to another local model.
     if (
@@ -3242,6 +3237,7 @@ export class ChatSession {
         await this.pluginRuntime.ensureCliShimBroker()
         const projected: Array<WorkspaceTool> = []
         for (const cap of capRegistry.listCapabilities()) {
+          if (cap.pluginId.startsWith("psionic/oa-")) continue
           const toolName = `mcp__${cap.namespace}__${cap.name}`
           projected.push({
             name: toolName,

@@ -16,7 +16,7 @@ import {
   NOTEBOOK_EDIT_TOOL_NAME,
   NOTEBOOK_READ_TOOL_NAME,
   createNotebookTools
-} from "../src/tools/notebookTool.ts"
+} from "../plugins/first-party/oa-notebooks/src/index.ts"
 import { TaskDagStore, resolveTaskBoardDir } from "../src/tools/taskDagTools.ts"
 import {
   FileStateCache,

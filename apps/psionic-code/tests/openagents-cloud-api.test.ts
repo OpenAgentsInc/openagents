@@ -23,7 +23,7 @@ import {
 } from "../src/cloud/openagentsApi.ts"
 import { parseCliArgs } from "../src/cliArgs.ts"
 import { runCloudCli } from "../src/modes/cloudCli.ts"
-import { createOpenAgentsCloudTool } from "../src/tools/openagentsCloudTool.ts"
+import { createOpenAgentsCloudTool } from "../src/capabilities/openagentsCloudTool.ts"
 
 const TEST_AUTH: OpenAgentsStoredAuth = {
   origin: "https://openagents.com",

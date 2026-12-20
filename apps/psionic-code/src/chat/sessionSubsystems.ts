@@ -119,6 +119,7 @@ import {
   buildDefaultSystemPrompt,
   buildOpenAgentsCloudEndpoint,
   buildSessionRetryOptions,
+  isLocalPsionicMetalEndpoint,
   matchCatalogModel,
   optionToEndpoint,
   resolveKnownCloudModel,
@@ -316,6 +317,27 @@ function formatActiveContainerBindingPromptBlock(
   ].join("\n")
 }
 
+function filterIdleDefaultDelegationSection(
+  rawSection: string | undefined,
+  toolSurfaceMode: ToolSurfaceMode,
+  depth: number,
+  endpoint: ChatEndpoint
+): string | undefined {
+  if (!rawSection || rawSection.length === 0) return undefined
+  if (
+    toolSurfaceMode === "lean" &&
+    depth === 0 &&
+    !isLocalPsionicMetalEndpoint(endpoint) &&
+    rawSection.startsWith('<delegation_policy scope="default" revision="0">') &&
+    !rawSection.includes("Complexity advisor hint:") &&
+    rawSection.includes("($0.00") &&
+    !rawSection.includes("<trace_seller")
+  ) {
+    return undefined
+  }
+  return rawSection
+}
+
 export function buildSessionSystemPrompt(deps: {
   readonly explicitSystemPrompt: string | undefined
   readonly cwd: string
@@ -410,8 +432,14 @@ export function buildSessionSystemPrompt(deps: {
   if (deps.memoryPromptSectionSnapshot.length > 0) {
     sections.push(deps.memoryPromptSectionSnapshot)
   }
-  if (deps.delegationPromptSection && deps.delegationPromptSection.length > 0) {
-    sections.push(deps.delegationPromptSection)
+  const effectiveDelegationSection = filterIdleDefaultDelegationSection(
+    deps.delegationPromptSection,
+    deps.toolSurfaceMode,
+    deps.depth,
+    deps.endpoint
+  )
+  if (effectiveDelegationSection && effectiveDelegationSection.length > 0) {
+    sections.push(effectiveDelegationSection)
   }
   const catalogTools =
     deps.toolSurfaceMode === "lean" && deps.depth === 0
@@ -500,7 +528,13 @@ export function captureSessionContextDeltaSnapshot(deps: {
         ? buildActiveRsiSystemContext(activeRsi)
         : "",
     persistentModeBlock: deps.persistentMode ? buildPersistentModeInstructions() : "",
-    delegationBlock: deps.delegationPromptSection ?? "",
+    delegationBlock:
+      filterIdleDefaultDelegationSection(
+        deps.delegationPromptSection,
+        deps.toolSurfaceMode,
+        deps.depth,
+        deps.endpoint
+      ) ?? "",
     outputStyleBlock: formatOutputStyleBlock(deps.activeOutputStyleDefinition),
     verifiedMemoryBlock: deps.memoryPromptSectionSnapshot,
     workspaceInstructionsBlock: formatWorkspaceInstructionsBlock(deps.workspaceInstructions),

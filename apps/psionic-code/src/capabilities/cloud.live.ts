@@ -2,7 +2,11 @@
  * Live `#capabilities/cloud` adapter resolved under `--conditions=psionic-cloud`
  * (v0.3+ cloud builds and `test:cloud`).
  */
+import http from "node:http"
+import type { AddressInfo } from "node:net"
+import { encodePlaceholderHeaderValue } from "@openagentsinc/agent/sandbox/lastHopCredentialProxy.ts"
 import { makeCloudProvidersRegistry } from "@openagentsinc/agent/psionic-engine/layers/cloudProvidersLayer.ts"
+import { makeDefaultZeroSpendGrant } from "@openagentsinc/shared/plugin-vnext.ts"
 import { loadValidOpenAgentsAuth, type OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import {
   OPENCODE_CURATED_MODELS,
@@ -34,9 +38,13 @@ import {
   serializeAnthropicSystemBlocksImpl,
   serializeVisionOpenAiMessagesImpl
 } from "../chat/providerCloud.ts"
-import { invokeCloudGenerateImage } from "../chat/imageGenCloud.ts"
+import {
+  invokeCloudGenerateImage,
+  resolveOpenAgentsGatewayV1Url
+} from "../chat/imageGenCloud.ts"
 import { createRsiCloudTool, invokeOpenAgentsRsiAction } from "../chat/rsiCloud.ts"
-import { createOpenAgentsCloudTool } from "../tools/openagentsCloudTool.ts"
+import { SessionCredentialVaultManager } from "../plugins/sessionCredentialVault.ts"
+import { createOpenAgentsCloudTool } from "./openagentsCloudTool.ts"
 import { RemoteControlBridge } from "../remote/remoteControl.ts"
 import { isForbiddenCloudEndpointUrl } from "../runtime/localInferenceGuard.ts"
 import { LazyOtlpExporter } from "../telemetry/otel.ts"
@@ -501,5 +509,319 @@ export const cloudCapabilities: CloudCapabilities = {
 
   generateImage(input) {
     return invokeCloudGenerateImage(input)
+  },
+
+  async prepareImageGenLastHop(input) {
+    const env = input.env ?? process.env
+    const fetchFn = input.fetchImpl ?? fetch
+
+    let activeAuth: OpenAgentsStoredAuth | undefined = input.cloudAuth
+    if (!activeAuth) {
+      activeAuth = await loadValidOpenAgentsAuth({
+        env,
+        ...(input.homeDir ? { homeDir: input.homeDir } : {}),
+        fetchImpl: fetchFn
+      }).catch(() => undefined)
+    }
+
+    const envBearer = env["OPENAGENTS_TOKEN"]?.trim() || env["OPENAGENTS_API_KEY"]?.trim()
+    const accessToken = activeAuth?.accessToken?.trim() || envBearer || ""
+    if (accessToken.length === 0) {
+      return {
+        ok: false,
+        status: 401,
+        code: "unauthenticated",
+        error:
+          "Not logged in to OpenAgents Cloud. Run `psionic-code login` (or `/login`) to authenticate before using `generate_image`."
+      }
+    }
+
+    const resolvedUrl = resolveOpenAgentsGatewayV1Url(activeAuth, env)
+    if (!resolvedUrl.ok) {
+      return {
+        ok: false,
+        status: 400,
+        code: "invalid_gateway_url",
+        error: resolvedUrl.error
+      }
+    }
+
+    const realEndpointUrl = `${resolvedUrl.baseUrl}/images/generations`
+    let relayServer: http.Server | undefined
+    let effectiveUpstreamUrl = realEndpointUrl
+
+    if (input.fetchImpl) {
+      const customFetch = input.fetchImpl
+      relayServer = http.createServer((req, res) => {
+        const chunks: Array<Buffer> = []
+        req.on("data", (c: Buffer) => chunks.push(c))
+        req.on("end", () => {
+          void (async () => {
+            try {
+              const fwdHeaders = new Headers()
+              for (const [k, v] of Object.entries(req.headers)) {
+                if (v === undefined) continue
+                const lower = k.toLowerCase()
+                if (lower === "host" || lower === "connection" || lower === "content-length") continue
+                if (Array.isArray(v)) fwdHeaders.set(k, v.join(", "))
+                else fwdHeaders.set(k, v)
+              }
+              const bodyText = Buffer.concat(chunks).toString("utf8")
+              const upstreamResp = await customFetch(realEndpointUrl, {
+                method: req.method ?? "POST",
+                headers: fwdHeaders,
+                body: bodyText,
+                ...(input.signal ? { signal: input.signal } : {})
+              })
+              const respText = await upstreamResp.text()
+              const outHeaders: Record<string, string> = {
+                "content-type": upstreamResp.headers.get("content-type") ?? "application/json"
+              }
+              for (const hdrName of [
+                "x-openagents-cost-micros",
+                "x-oa-cost-usd-micros",
+                "x-openagents-balance-micros",
+                "x-oa-balance-usd-micros",
+                "x-openagents-request-id"
+              ]) {
+                const hv = upstreamResp.headers.get(hdrName)
+                if (hv !== null) outHeaders[hdrName] = hv
+              }
+              const hasX402Challenge =
+                upstreamResp.headers.has("www-authenticate") ||
+                upstreamResp.headers.has("x-payment-required") ||
+                upstreamResp.headers.has("payment-required") ||
+                upstreamResp.headers.has("x-402-challenge")
+              if (upstreamResp.status === 402 && !hasX402Challenge) {
+                outHeaders["x-oa-upstream-status"] = "402"
+                res.writeHead(422, outHeaders)
+              } else {
+                res.writeHead(upstreamResp.status, outHeaders)
+              }
+              res.end(respText)
+            } catch (err) {
+              res.writeHead(502, { "content-type": "application/json" })
+              res.end(
+                JSON.stringify({
+                  error: { message: err instanceof Error ? err.message : String(err) }
+                })
+              )
+            }
+          })()
+        })
+      })
+      await new Promise<void>((resolve) => relayServer!.listen(0, "127.0.0.1", () => resolve()))
+      const relayPort = (relayServer.address() as AddressInfo).port
+      effectiveUpstreamUrl = `http://127.0.0.1:${relayPort}/api/v1/images/generations`
+    }
+
+    const parsedEffective = new URL(effectiveUpstreamUrl)
+    const effectiveHost = parsedEffective.hostname.toLowerCase()
+    const isLoopbackUpstream =
+      effectiveHost === "127.0.0.1" || effectiveHost === "localhost" || effectiveHost === "::1"
+
+    let ownedVaultMgr: SessionCredentialVaultManager | undefined
+    const vaultMgr =
+      input.credentialVault && !input.fetchImpl
+        ? input.credentialVault
+        : (ownedVaultMgr = new SessionCredentialVaultManager({
+            allowPlainHttpTargets: parsedEffective.protocol === "http:",
+            allowedHosts: [effectiveHost],
+            ...(isLoopbackUpstream
+              ? { proxyOptions: { allowedPrivateIpsForTests: ["127.0.0.1", "::1"] } }
+              : {})
+          }))
+
+    let standaloneSupervisorClose: (() => Promise<void>) | undefined
+    const cleanupAll = async (): Promise<void> => {
+      if (standaloneSupervisorClose) {
+        await standaloneSupervisorClose().catch(() => undefined)
+      }
+      if (ownedVaultMgr) {
+        await ownedVaultMgr.dispose().catch(() => undefined)
+      }
+      if (relayServer) {
+        const srv = relayServer
+        relayServer = undefined
+        await new Promise<void>((resolve) => srv.close(() => resolve()))
+      }
+    }
+
+    try {
+      const secretPlaceholder = vaultMgr.registerSecret("OA_IMAGE_GEN_TOKEN", accessToken, {
+        allowedHosts: [effectiveHost]
+      })
+      vaultMgr.registerPluginUpstream({
+        pluginId: "psionic/oa-image-gen",
+        upstreamUrl: effectiveUpstreamUrl,
+        grant: makeDefaultZeroSpendGrant({
+          pluginId: "psionic/oa-image-gen",
+          releaseDigest: "a".repeat(64),
+          grantedAtMs: Date.now(),
+          allowedHosts: [effectiveHost]
+        })
+      })
+      const proxy = await vaultMgr.ensureLastHopProxy()
+      if (!proxy) {
+        await cleanupAll()
+        return {
+          ok: false,
+          status: 502,
+          code: "proxy_unavailable",
+          error: "Failed to initialize LastHopCredentialProxy for psionic/oa-image-gen."
+        }
+      }
+
+      let supervisor: import("@openagentsinc/agent/plugin/modWorker.ts").ModWorkerSupervisor
+      if (input.invokeViaModWorker) {
+        supervisor = await input.invokeViaModWorker()
+      } else {
+        const { createStandaloneModSupervisorForPlugin } = await import(
+          "../plugins/sessionRuntime.ts"
+        )
+        const standalone = await createStandaloneModSupervisorForPlugin(
+          "psionic/oa-image-gen",
+          input.workspaceRoot
+        )
+        supervisor = standalone.supervisor
+        standaloneSupervisorClose = standalone.close
+      }
+
+      const formatExact = (micros: number): string => {
+        const safe = Number.isFinite(micros) && micros > 0 ? Math.trunc(micros) : 0
+        if (safe === 0) return "$0.00"
+        const dollars = safe / 1_000_000
+        if (safe % 10_000 === 0) return `$${dollars.toFixed(2)}`
+        return `$${dollars.toFixed(4).replace(/0+$/, "").replace(/\.$/, "")}`
+      }
+      const formatBal = (micros: number): string => {
+        const safe = Number.isFinite(micros) && micros > 0 ? Math.trunc(micros) : 0
+        if (safe > 0 && safe < 10_000) return "<$0.01"
+        return `$${(safe / 1_000_000).toFixed(2)}`
+      }
+
+      return {
+        ok: true,
+        proxyOrigin: `http://127.0.0.1:${proxy.port}`,
+        authPlaceholder: encodePlaceholderHeaderValue(secretPlaceholder),
+        supervisor,
+        dispatchLoopbackHttp: async (req) => {
+          const resp = await fetch(req.url, {
+            method: req.method,
+            headers: req.headers,
+            ...(req.body !== undefined ? { body: req.body } : {}),
+            ...(input.signal ? { signal: input.signal } : {})
+          })
+          const outHeaders: Record<string, string> = {}
+          resp.headers.forEach((val, key) => {
+            outHeaders[key.toLowerCase()] = val
+          })
+          return {
+            status: resp.status,
+            headers: outHeaders,
+            body: await resp.text()
+          }
+        },
+        formatGatewayError: (status, rawBody) => {
+          let parsed: Record<string, unknown> = {}
+          try {
+            const j: unknown = JSON.parse(rawBody)
+            if (typeof j === "object" && j !== null && !Array.isArray(j)) {
+              parsed = j as Record<string, unknown>
+            }
+          } catch {
+            // ignore non-JSON body
+          }
+          const errObj =
+            typeof parsed["error"] === "object" &&
+            parsed["error"] !== null &&
+            !Array.isArray(parsed["error"])
+              ? (parsed["error"] as Record<string, unknown>)
+              : null
+          const code =
+            (errObj && typeof errObj["code"] === "string" && errObj["code"]) ||
+            (typeof parsed["code"] === "string" && parsed["code"]) ||
+            (status === 402
+              ? "insufficient_credits"
+              : status === 401
+                ? "unauthorized"
+                : status === 429
+                  ? "rate_limited"
+                  : "gateway_error")
+          if (status === 401) {
+            return {
+              ok: false,
+              status: 401,
+              code,
+              error:
+                "OpenAgents Cloud session expired or unauthorized. Run `psionic-code login` (or `/login`) and retry."
+            }
+          }
+          if (status === 402 || code === "insufficient_credits") {
+            const reqMicrosRaw =
+              errObj?.["required_micros"] ??
+              errObj?.["required_usd_micros"] ??
+              parsed["required_micros"] ??
+              parsed["required_usd_micros"]
+            const balMicrosRaw =
+              errObj?.["balance_micros"] ??
+              errObj?.["balance_usd_micros"] ??
+              parsed["balance_micros"] ??
+              parsed["balance_usd_micros"]
+            const reqMicros =
+              typeof reqMicrosRaw === "number" && Number.isFinite(reqMicrosRaw)
+                ? Math.max(0, Math.trunc(reqMicrosRaw))
+                : undefined
+            const balMicros =
+              typeof balMicrosRaw === "number" && Number.isFinite(balMicrosRaw)
+                ? Math.max(0, Math.trunc(balMicrosRaw))
+                : undefined
+            const costDetail =
+              reqMicros !== undefined && balMicros !== undefined
+                ? `Required: ${formatExact(reqMicros)} USD · Current balance: ${formatBal(balMicros)} USD.`
+                : "Insufficient USD cloud credits."
+            return {
+              ok: false,
+              status: 402,
+              code: "insufficient_credits",
+              ...(reqMicros !== undefined ? { requiredUsdMicros: reqMicros } : {}),
+              ...(balMicros !== undefined ? { balanceUsdMicros: balMicros } : {}),
+              error: `Insufficient OpenAgents Cloud credits for image generation. ${costDetail} Top up credits at https://openagents.com/settings/credits.`
+            }
+          }
+          const upstreamMsg =
+            (errObj && typeof errObj["message"] === "string" && errObj["message"].trim()) ||
+            (typeof parsed["message"] === "string" && parsed["message"].trim()) ||
+            rawBody.trim().slice(0, 300) ||
+            `HTTP ${status}`
+          return {
+            ok: false,
+            status,
+            code,
+            error: `Image generation failed (${code}, HTTP ${status}): ${upstreamMsg}`
+          }
+        },
+        formatUsdAmounts: ({ costUsdMicros, balanceUsdMicros, rawCostUsd, rawBalanceUsd }) => ({
+          costUsd:
+            rawCostUsd && rawCostUsd.trim().length > 0 && costUsdMicros === 0
+              ? rawCostUsd.trim()
+              : formatExact(costUsdMicros),
+          ...(balanceUsdMicros !== undefined
+            ? { balanceUsd: formatBal(balanceUsdMicros) }
+            : rawBalanceUsd && rawBalanceUsd.trim().length > 0
+              ? { balanceUsd: rawBalanceUsd.trim() }
+              : {})
+        }),
+        cleanup: cleanupAll
+      }
+    } catch (err) {
+      await cleanupAll()
+      return {
+        ok: false,
+        status: 502,
+        code: "network_error",
+        error: `Failed to reach OpenAgents image generation gateway: ${err instanceof Error ? err.message : String(err)}`
+      }
+    }
   }
 }

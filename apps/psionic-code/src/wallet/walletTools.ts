@@ -15,11 +15,11 @@ import {
 import type {
   WorkspaceTool,
   WorkspaceToolOutput
-} from "./workspaceTools.ts"
+} from "../tools/workspaceTools.ts"
 import {
   getPsionicWalletRuntime,
   type PsionicWalletRuntime
-} from "../wallet/walletRuntime.ts"
+} from "./walletRuntime.ts"
 
 export const WALLET_BALANCE_TOOL_NAME = "wallet_balance" as const
 export const WALLET_RECEIVE_TOOL_NAME = "wallet_receive" as const

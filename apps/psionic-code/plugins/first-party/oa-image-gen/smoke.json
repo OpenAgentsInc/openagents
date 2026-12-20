@@ -1,0 +1,10 @@
+{
+  "smoke_args": {
+    "generate_image": {
+      "prompt": "Minimalist monochrome geometric ring glyph on black ground",
+      "aspect_ratio": "16:9",
+      "size": "1K",
+      "output_path": "assets/hero.png"
+    }
+  }
+}

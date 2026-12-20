@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import type { CustomAgentProfile } from "../src/agents/customProfiles.ts"
 import { ChatTurnEvent, type AvailableModelOption, type ChatEndpoint } from "../src/chat/provider.ts"
 import { ChatSession } from "../src/chat/session.ts"
+import { installDefaultFirstPartyPlugin } from "../src/plugins/defaultCatalog.ts"
 import {
   createSessionTranscript,
   listSavedSessions,
@@ -126,7 +127,7 @@ describe("RC-09 ChatSession Hub Integration", () => {
             {
               id: "call_get_dyn",
               name: "get_dynamic_tools",
-              arguments: JSON.stringify({ query: "select:ask_user_question,notebook_read,enter_worktree" })
+              arguments: JSON.stringify({ query: "select:ask_user_question,enter_worktree,task_create" })
             }
           ])
         }
@@ -205,13 +206,12 @@ describe("RC-09 ChatSession Hub Integration", () => {
       expect(sysPrompt).toContain("- ask_user_question:")
       expect(sysPrompt).toContain("- enter_worktree:")
       expect(sysPrompt).toContain("- lsp:")
-      expect(sysPrompt).toContain("- notebook_read:")
-      expect(sysPrompt).toContain("- notebook_edit:")
       expect(sysPrompt).toContain("- task_output:")
       expect(sysPrompt).toContain("- task_create:")
       expect(sysPrompt).toContain("- workflow:")
-      expect(sysPrompt).toContain("- cron_create:")
       expect(sysPrompt).toContain("- config:")
+      expect(sysPrompt).not.toContain("- notebook_read:")
+      expect(sysPrompt).not.toContain("- cron_create:")
 
       const toolMessages = session.getHistory().filter((m) => m.role === "tool")
       expect(toolMessages.some((m) => m.content.includes("JSON"))).toBe(true)
@@ -221,6 +221,7 @@ describe("RC-09 ChatSession Hub Integration", () => {
       const cwd = makeTempDir("rc09-b01-unwrap-")
       const homeDir = makeTempDir("rc09-b01-unwrap-home-")
       const spillDir = makeTempDir("rc09-b01-spill-")
+      installDefaultFirstPartyPlugin("psionic/oa-notebooks", { homeDir })
 
       // Create a path-scoped skill and target TypeScript + notebook files
       const skillDir = path.join(cwd, ".openagents", "skills", "ts-style")
@@ -636,6 +637,7 @@ describe("RC-09 ChatSession Hub Integration", () => {
 
       const prevConfine = process.env["OA_AGENT_CONFINE_CWD"]
       process.env["OA_AGENT_CONFINE_CWD"] = "1"
+      installDefaultFirstPartyPlugin("psionic/oa-notebooks", { homeDir })
       try {
         const session = new ChatSession(
           TEST_ENDPOINT,

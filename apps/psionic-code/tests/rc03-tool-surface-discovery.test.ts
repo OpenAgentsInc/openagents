@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import type { ChatEndpoint } from "../src/chat/provider.ts"
 import { ChatSession } from "../src/chat/session.ts"
 import { McpManager } from "../src/mcp/client.ts"
+import { installDefaultFirstPartyPlugin } from "../src/plugins/defaultCatalog.ts"
 import {
   CALL_DYNAMIC_TOOL_NAME,
   DEFERRED_BUILTIN_TOOL_NAMES,
@@ -81,18 +82,25 @@ function makeMockTool(
   }
 }
 
-function buildRealSessionTools(cwd: string): ReadonlyArray<WorkspaceTool> {
+function buildRealSessionTools(
+  cwd: string,
+  options: { readonly installNotebooksPlugin?: boolean | undefined } = {}
+): ReadonlyArray<WorkspaceTool> {
   const ep: ChatEndpoint = {
     provider: "psionic-qwen4",
     protocol: "openai",
     baseUrl: "http://127.0.0.1:8093/v1",
     model: "qwen4-35b-a3b"
   }
-  const mcpManager = new McpManager({ cwd, homeDir: cwd })
+  const homeDir = makeTempDir("rc03-home-")
+  if (options.installNotebooksPlugin) {
+    installDefaultFirstPartyPlugin("psionic/oa-notebooks", { homeDir })
+  }
+  const mcpManager = new McpManager({ cwd, homeDir })
   const session = new ChatSession(ep, undefined, [], "local", undefined, undefined, cwd, undefined, {
     persistGoal: false,
     enableMemory: false,
-    homeDir: cwd,
+    homeDir,
     mcpManager
   })
   const syntheticOutput = createSyntheticOutputTool({
@@ -147,9 +155,6 @@ describe("RC-03 — Lean Tool-Surface Catalog, Deferred Built-In Discovery & Lex
       "exit_worktree",
       "lsp",
       "skill",
-      "notebook_read",
-      "notebook_edit",
-      "read_pdf",
       "task_output",
       "task_stop",
       "task_create",
@@ -157,10 +162,6 @@ describe("RC-03 — Lean Tool-Surface Catalog, Deferred Built-In Discovery & Lex
       "task_get",
       "task_list",
       "workflow",
-      "cron_create",
-      "cron_list",
-      "cron_delete",
-      "sleep",
       "send_message",
       "list_agents",
       "team_create",
@@ -173,6 +174,19 @@ describe("RC-03 — Lean Tool-Surface Catalog, Deferred Built-In Discovery & Lex
     for (const name of requiredDeferredBuiltIns) {
       expect(DEFERRED_BUILTIN_TOOL_NAMES).toContain(name)
       expect(deferredNames.has(name)).toBe(true)
+    }
+    for (const extracted of [
+      "notebook_read",
+      "notebook_edit",
+      "read_pdf",
+      "cron_create",
+      "cron_list",
+      "cron_delete",
+      "sleep",
+      "generate_image"
+    ]) {
+      expect(DEFERRED_BUILTIN_TOOL_NAMES).not.toContain(extracted)
+      expect(deferredNames.has(extracted)).toBe(false)
     }
   })
 
@@ -240,7 +254,7 @@ describe("RC-03 — Lean Tool-Surface Catalog, Deferred Built-In Discovery & Lex
 
   it("formats concise 1-line deterministic <dynamic_tool_catalog> entries without omitting non-MCP deferred built-ins or mangling .ipynb", () => {
     const cwd = makeTempDir("rc03-catalog-")
-    const allTools = buildRealSessionTools(cwd)
+    const allTools = buildRealSessionTools(cwd, { installNotebooksPlugin: true })
     const partition = partitionToolSurface(allTools, {
       surfaceMode: "lean",
       goalActive: false,
@@ -275,7 +289,7 @@ describe("RC-03 — Lean Tool-Surface Catalog, Deferred Built-In Discovery & Lex
 
   it("supports select:<name1>,<name2>, wildcard '*', and natural-language ranking (#1 accuracy) in createGetDynamicToolsMetaTool + invocation via createCallDynamicToolMetaTool", async () => {
     const cwd = makeTempDir("rc03-meta-tools-")
-    const allTools = buildRealSessionTools(cwd)
+    const allTools = buildRealSessionTools(cwd, { installNotebooksPlugin: true })
     const partition = partitionToolSurface(allTools, {
       surfaceMode: "lean",
       goalActive: false,
@@ -411,7 +425,7 @@ describe("RC-03 — Lean Tool-Surface Catalog, Deferred Built-In Discovery & Lex
 
   it("scores >= 0.78 on all 15 Wave-2/3 tools in lexicalToolMatchScore, selects past index 16 offline, and never false-triggers on unrelated prompts", async () => {
     const cwd = makeTempDir("rc03-lexical-")
-    const allTools = buildRealSessionTools(cwd)
+    const allTools = buildRealSessionTools(cwd, { installNotebooksPlugin: true })
     const byName = new Map(allTools.map((t) => [t.name, t]))
 
     const getTool = (name: string): WorkspaceTool => {
@@ -610,7 +624,16 @@ describe("RC-03 — Lean Tool-Surface Catalog, Deferred Built-In Discovery & Lex
       stableLocalSurface: true,
       depth: 0
     })
-    const sortedCandidates = mergeDeferredToolCandidates(partition.dynamicCandidates, [])
+    const earlyPoolPadding = [
+      makeMockTool("aa_custom_alpha", "Alpha helper."),
+      makeMockTool("ab_custom_beta", "Beta helper."),
+      makeMockTool("ac_custom_gamma", "Gamma helper."),
+      makeMockTool("ad_custom_delta", "Delta helper.")
+    ]
+    const sortedCandidates = mergeDeferredToolCandidates(
+      [...partition.dynamicCandidates, ...earlyPoolPadding],
+      []
+    )
     expect(sortedCandidates.findIndex((t) => t.name === "synthetic_output")).toBeGreaterThan(16)
     expect(sortedCandidates.findIndex((t) => t.name === "team_create")).toBeGreaterThan(16)
 

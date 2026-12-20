@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "psionic/oa-image-gen settings",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "defaultModel": {
+      "type": "string",
+      "default": "google/gemini-3.1-flash-image"
+    },
+    "defaultAspectRatio": {
+      "type": "string",
+      "enum": ["1:1", "3:4", "4:3", "9:16", "16:9"],
+      "default": "1:1"
+    },
+    "defaultSize": {
+      "type": "string",
+      "enum": ["512", "1K", "2K", "4K"],
+      "default": "1K"
+    }
+  }
+}

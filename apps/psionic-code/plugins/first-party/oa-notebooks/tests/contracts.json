@@ -1,0 +1,50 @@
+{
+  "assertions": [
+    {
+      "id": "nb-read-empty-error",
+      "toolName": "notebook_read",
+      "args": {},
+      "expectError": true
+    },
+    {
+      "id": "nb-read-v4-ok",
+      "toolName": "notebook_read",
+      "args": {
+        "inlineNotebookJson": "{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{\"language_info\":{\"name\":\"python\"}},\"cells\":[{\"id\":\"intro\",\"cell_type\":\"markdown\",\"metadata\":{},\"source\":[\"# Demo\"]}]}"
+      },
+      "expectedSubset": {
+        "ok": true,
+        "cellCount": 1,
+        "language": "python"
+      }
+    },
+    {
+      "id": "nb-edit-insert-ok",
+      "toolName": "notebook_edit",
+      "args": {
+        "inlineNotebookJson": "{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{},\"cells\":[]}",
+        "edit_mode": "insert",
+        "cell_type": "code",
+        "new_source": "import math"
+      },
+      "expectedSubset": {
+        "ok": true,
+        "editMode": "insert",
+        "cellCountBefore": 0,
+        "cellCountAfter": 1
+      }
+    }
+  ],
+  "rollbackCases": [
+    {
+      "toolName": "notebook_edit",
+      "targetRelativePath": "analysis.ipynb",
+      "initialFileContent": "{\n \"nbformat\": 4,\n \"nbformat_minor\": 5,\n \"metadata\": {},\n \"cells\": [\n  {\n   \"id\": \"c0\",\n   \"cell_type\": \"code\",\n   \"execution_count\": 1,\n   \"metadata\": {},\n   \"outputs\": [],\n   \"source\": [\n    \"val = 10\"\n   ]\n  }\n ]\n}\n",
+      "args": {
+        "edit_mode": "replace",
+        "cell_id": "c0",
+        "new_source": "val = 99"
+      }
+    }
+  ]
+}

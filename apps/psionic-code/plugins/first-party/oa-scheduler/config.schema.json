@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "psionic/oa-scheduler settings",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "maxSleepSeconds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3600,
+      "default": 3600
+    },
+    "defaultCronScope": {
+      "type": "string",
+      "enum": ["session", "durable"],
+      "default": "session"
+    },
+    "defaultMaxJitterMs": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 60000,
+      "default": 0
+    }
+  }
+}

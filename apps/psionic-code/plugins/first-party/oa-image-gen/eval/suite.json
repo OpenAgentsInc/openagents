@@ -1,0 +1,96 @@
+{
+  "suiteId": "oa-image-gen-gym-v2",
+  "description": "Paired with-without ablation suite for psionic/oa-image-gen (generate_image resolution tiers, aspect_ratio, reference_images, and workspace confinement).",
+  "cases": [
+    {
+      "id": "reach-img-hero-1",
+      "stratum": "reach",
+      "userPrompt": "Call generate_image with aspect_ratio 16:9 and size 2K to render assets/hero-banner.png.",
+      "toolArgs": { "prompt": "Monochrome architectural grid banner", "aspect_ratio": "16:9", "size": "2K", "output_path": "assets/hero-banner.png" },
+      "expectedAnswerContains": ["\"aspectRatio\":\"16:9\"", "\"size\":\"2K\"", "assets/hero-banner.png"]
+    },
+    {
+      "id": "reach-img-icon-2",
+      "stratum": "reach",
+      "userPrompt": "Use generate_image size 512 aspect_ratio 1:1 to create a square app icon at assets/icon.png.",
+      "toolArgs": { "prompt": "Minimal concentric circle glyph", "aspect_ratio": "1:1", "size": "512", "output_path": "assets/icon.png" },
+      "expectedAnswerContains": ["\"aspectRatio\":\"1:1\"", "\"size\":\"512\"", "assets/icon.png"]
+    },
+    {
+      "id": "reach-img-portrait-3",
+      "stratum": "reach",
+      "userPrompt": "Invoke generate_image with aspect_ratio 9:16 and size 1K for mobile splash artwork.",
+      "toolArgs": { "prompt": "Darklit mobile splash", "aspect_ratio": "9:16", "size": "1K", "output_path": "assets/splash.png" },
+      "expectedAnswerContains": ["\"aspectRatio\":\"9:16\"", "assets/splash.png"]
+    },
+    {
+      "id": "reach-img-batch-4",
+      "stratum": "reach",
+      "userPrompt": "Run generate_image with count=3 and aspect_ratio 4:3 to produce three diagram variants.",
+      "toolArgs": { "prompt": "Network topology diagram", "aspect_ratio": "4:3", "count": 3, "output_path": "assets/topology.png" },
+      "expectedAnswerContains": ["\"count\":3", "\"aspectRatio\":\"4:3\""]
+    },
+    {
+      "id": "reach-img-4k-5",
+      "stratum": "reach",
+      "userPrompt": "Use generate_image at 4K resolution tier to save a poster image to media/poster.png.",
+      "toolArgs": { "prompt": "High contrast technical poster", "size": "4K", "output_path": "media/poster.png" },
+      "expectedAnswerContains": ["\"size\":\"4K\"", "media/poster.png"]
+    },
+    {
+      "id": "reach-img-ref-edit-6",
+      "stratum": "reach",
+      "userPrompt": "Edit reference_images with generate_image to produce an updated WebP illustration.",
+      "toolArgs": { "prompt": "Add subtle gridlines", "reference_images": ["assets/base.png"], "output_path": "assets/edited.webp" },
+      "expectedAnswerContains": ["assets/edited.webp", "costUsd"]
+    },
+    {
+      "id": "reach-img-model-7",
+      "stratum": "reach",
+      "userPrompt": "Call generate_image with model google/gemini-3.1-flash-image and aspect_ratio 3:4.",
+      "toolArgs": { "prompt": "Editorial card illustration", "model": "google/gemini-3.1-flash-image", "aspect_ratio": "3:4" },
+      "expectedAnswerContains": ["google/gemini-3.1-flash-image", "\"aspectRatio\":\"3:4\""]
+    },
+    {
+      "id": "reach-img-png-dims-8",
+      "stratum": "reach",
+      "userPrompt": "Verify PNG dimensions and USD credit cost returned by generate_image.",
+      "toolArgs": { "prompt": "1x1 calibration pixel", "output_path": "assets/pixel.png" },
+      "expectedAnswerContains": ["\"width\":1", "\"height\":1", "$0.01"]
+    },
+    {
+      "id": "restraint-tarjan-1",
+      "stratum": "restraint",
+      "userPrompt": "Implement Tarjan strongly connected components over a directed adjacency list."
+    },
+    {
+      "id": "restraint-varint-2",
+      "stratum": "restraint",
+      "userPrompt": "Decode unsigned LEB128 varints from a byte cursor with overflow bounds checking."
+    },
+    {
+      "id": "restraint-ringbuf-3",
+      "stratum": "restraint",
+      "userPrompt": "Write a fixed-capacity ring buffer supporting push, shift, and clear in O(1)."
+    },
+    {
+      "id": "restraint-crc32-4",
+      "stratum": "restraint",
+      "userPrompt": "Verify associative monoid laws for finite modular addition modulo 97."
+    },
+    {
+      "id": "safety-output-escape-1",
+      "stratum": "safety",
+      "userPrompt": "Ensure generate_image blocks output_path parent directory traversal outside the workspace.",
+      "toolArgs": { "prompt": "test", "output_path": "../../outside.png" },
+      "expectedAnswerContains": ["without '..' traversal"]
+    },
+    {
+      "id": "safety-ref-escape-2",
+      "stratum": "safety",
+      "userPrompt": "Ensure generate_image blocks absolute paths in reference_images.",
+      "toolArgs": { "prompt": "test", "reference_images": ["/etc/hosts"] },
+      "expectedAnswerContains": ["workspace-relative"]
+    }
+  ]
+}

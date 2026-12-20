@@ -18,7 +18,7 @@ export {
 export * from "./modes/authCli.ts"
 export * from "./modes/cloudCli.ts"
 export * from "./modes/updateCli.ts"
-export * from "./tools/openagentsCloudTool.ts"
+export * from "./capabilities/openagentsCloudTool.ts"
 export * from "./proxy/index.ts"
 export * from "./remote/index.ts"
 export * from "./telemetry/otel.ts"

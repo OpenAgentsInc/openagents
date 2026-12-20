@@ -1,0 +1,41 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/oa-image-gen",
+  "namespace": "psionic",
+  "name": "oa-image-gen",
+  "version": "1.0.0",
+  "description": "Workspace PNG, JPEG, and WebP image generation and reference-image editing via generate_image with aspect_ratio and resolution tiers.",
+  "license": "MITNC-1.0",
+  "trustTier": "sandboxed-mod",
+  "startupEstimatedTokens": 274,
+  "pricing": {
+    "mode": "free",
+    "priceUsdMicros": 0,
+    "priceMsat": 0,
+    "depShareBps": 0,
+    "platformShareBps": 0
+  },
+  "capabilities": {
+    "skills": [
+      {
+        "id": "image-gen",
+        "path": "skills/image-gen/SKILL.md",
+        "estimatedTokens": 212
+      }
+    ],
+    "mods": [
+      {
+        "id": "image-gen-mod",
+        "entry": "mods/index.js",
+        "sha256": "65a3d22ee45fc92cde52df5a075c13033c432c3f689f1d5acc0fb6af0adcd16a"
+      }
+    ],
+    "evalSuites": [
+      {
+        "id": "gym-v2",
+        "path": "eval/suite.json",
+        "suiteDigest": "0631981db3f5571056e0f13dbd8267624d5ab9492d81e8c945ca2f1192940b1a"
+      }
+    ]
+  }
+}

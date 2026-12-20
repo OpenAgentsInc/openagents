@@ -1,0 +1,41 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/oa-pdf",
+  "namespace": "psionic",
+  "name": "oa-pdf",
+  "version": "1.0.0",
+  "description": "Bounded PDF document text and metadata reader (read_pdf, 1-indexed page ranges, pageCount info mode).",
+  "license": "MITNC-1.0",
+  "trustTier": "sandboxed-mod",
+  "startupEstimatedTokens": 214,
+  "pricing": {
+    "mode": "free",
+    "priceUsdMicros": 0,
+    "priceMsat": 0,
+    "depShareBps": 0,
+    "platformShareBps": 0
+  },
+  "capabilities": {
+    "skills": [
+      {
+        "id": "pdf-reader",
+        "path": "skills/pdf-reader/SKILL.md",
+        "estimatedTokens": 160
+      }
+    ],
+    "mods": [
+      {
+        "id": "pdf-mod",
+        "entry": "mods/index.js",
+        "sha256": "efab830825167c49c7d57e2a5085c04bd778f97f4143bdaacae31d5c50b5a12b"
+      }
+    ],
+    "evalSuites": [
+      {
+        "id": "gym-v2",
+        "path": "eval/suite.json",
+        "suiteDigest": "4eba459b7f7242d33ddd1f71e3017255c9506b9a9ebb9de0a743ea40ddddc1d3"
+      }
+    ]
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "smoke_args": {
+    "cron_create": {
+      "expression": "*/10 * * * *",
+      "prompt": "Check benchmark queue health",
+      "scope": "session"
+    },
+    "cron_list": {
+      "scope": "session"
+    },
+    "cron_delete": {
+      "id": "cron_demo_1"
+    },
+    "sleep": {
+      "seconds": 5,
+      "reason": "awaiting background build"
+    }
+  }
+}

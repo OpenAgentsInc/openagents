@@ -31,7 +31,10 @@ import {
   type DecisionEndpoint,
   type SystemOneQuestion
 } from "@openagentsinc/agent/providers/systemOneDecision.ts"
-import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
+import {
+  execDockerPipe as execInContainer,
+  type SessionContainerBinding
+} from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 import {
   DEFAULT_DECISION_GATE_SETTINGS,
   type DecisionAuditReceipt,
@@ -39,7 +42,6 @@ import {
   type DecisionGateSettings
 } from "../chat/decisionGate.ts"
 import type { ReasoningEffortProfile } from "../chat/provider.ts"
-import { execInContainer } from "../tools/containerTools.ts"
 
 export const ContainerTacticProfile = Schema.Literals([
   "off",

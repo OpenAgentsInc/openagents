@@ -7,7 +7,9 @@
 import type {
   InferenceProviderRegistryShape
 } from "@openagentsinc/agent/psionic-engine/index.ts"
+import type { ModWorkerSupervisor } from "@openagentsinc/agent/plugin/modWorker.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
+import type { SessionCredentialVaultManager } from "../plugins/sessionCredentialVault.ts"
 import type { ReasoningEffortProfile } from "../chat/preferences.ts"
 import type {
   AvailableModelOption,
@@ -207,7 +209,55 @@ export interface CloudCapabilities {
     readonly fetchImpl?: typeof fetch | undefined
   }) => InferenceProviderRegistryShape | undefined
   readonly generateImage: (input: CloudGenerateImageInput) => Promise<CloudGenerateImageResult>
+  readonly prepareImageGenLastHop: (
+    input: PrepareImageGenLastHopInput
+  ) => Promise<PrepareImageGenLastHopResult>
 }
+
+export interface PrepareImageGenLastHopInput {
+  readonly cloudAuth?: OpenAgentsStoredAuth | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly homeDir?: string | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly signal?: AbortSignal | undefined
+  readonly timeoutMs?: number | undefined
+  readonly workspaceRoot?: string | undefined
+  readonly credentialVault?: SessionCredentialVaultManager | undefined
+  readonly invokeViaModWorker?: (() => Promise<ModWorkerSupervisor>) | undefined
+}
+
+export type PrepareImageGenLastHopResult =
+  | {
+      readonly ok: true
+      readonly proxyOrigin: string
+      readonly authPlaceholder: string
+      readonly supervisor: ModWorkerSupervisor
+      readonly dispatchLoopbackHttp: (req: {
+        readonly url: string
+        readonly method: string
+        readonly headers: Readonly<Record<string, string>>
+        readonly body?: string | undefined
+      }) => Promise<{
+        readonly status: number
+        readonly headers: Readonly<Record<string, string>>
+        readonly body: string
+      }>
+      readonly formatGatewayError: (
+        status: number,
+        rawBody: string
+      ) => Extract<CloudGenerateImageResult, { readonly ok: false }>
+      readonly formatUsdAmounts: (input: {
+        readonly costUsdMicros: number
+        readonly balanceUsdMicros?: number | undefined
+        readonly rawCostUsd?: string | undefined
+        readonly rawBalanceUsd?: string | undefined
+      }) => {
+        readonly costUsd: string
+        readonly balanceUsd?: string | undefined
+      }
+      readonly cleanup: () => Promise<void>
+    }
+  | Extract<CloudGenerateImageResult, { readonly ok: false }>
 
 export interface CloudGenerateImageInput {
   readonly prompt: string

@@ -6,7 +6,7 @@
  */
 import { formatSatsNumber, formatWalletRailBadge } from "@openagentsinc/wallet"
 import { isWalletFeatureEnabled } from "../features.ts"
-import { createWalletWorkspaceTools } from "../tools/walletTools.ts"
+import { createWalletWorkspaceTools } from "../wallet/walletTools.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import {
   getPsionicWalletRuntime,

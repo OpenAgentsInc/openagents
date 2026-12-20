@@ -1,0 +1,41 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/oa-scheduler",
+  "namespace": "psionic",
+  "name": "oa-scheduler",
+  "version": "1.0.0",
+  "description": "5-field cron task scheduler (cron_create, cron_list, cron_delete) and interruptible zero-process sleep tool.",
+  "license": "MITNC-1.0",
+  "trustTier": "sandboxed-mod",
+  "startupEstimatedTokens": 251,
+  "pricing": {
+    "mode": "free",
+    "priceUsdMicros": 0,
+    "priceMsat": 0,
+    "depShareBps": 0,
+    "platformShareBps": 0
+  },
+  "capabilities": {
+    "skills": [
+      {
+        "id": "scheduler",
+        "path": "skills/scheduler/SKILL.md",
+        "estimatedTokens": 196
+      }
+    ],
+    "mods": [
+      {
+        "id": "scheduler-mod",
+        "entry": "mods/index.js",
+        "sha256": "087883bce39e5cc74dafd8d6475040e293c605232ee4cd6731deffa30647b0c4"
+      }
+    ],
+    "evalSuites": [
+      {
+        "id": "gym-v2",
+        "path": "eval/suite.json",
+        "suiteDigest": "bd2ee400e86ef8b52f63744c552869604d1b7273eff24490c21f91934d123436"
+      }
+    ]
+  }
+}

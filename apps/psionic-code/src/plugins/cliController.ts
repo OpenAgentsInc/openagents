@@ -21,6 +21,12 @@ import {
 } from "@openagentsinc/agent/sandbox/binaryPins.ts"
 import * as Effect from "effect/Effect"
 import {
+  buildUninstalledDefaultCatalogEntries,
+  installDefaultFirstPartyPlugin,
+  listDefaultFirstPartyCatalog,
+  resolveDefaultFirstPartyPluginDir
+} from "./defaultCatalog.ts"
+import {
   evaluateCandidatePluginWithWithoutEffect,
   evaluateCandidatePluginWithWithoutSync,
   testCandidatePluginEffect,
@@ -663,6 +669,8 @@ export function runPluginCli(
           homeDir,
           pluginsRootDir: options.pluginsRootDir
         })
+        const existingIds = new Set(catalog.entries.map((e) => e.snapshot.pluginId))
+        const availableDefaults = buildUninstalledDefaultCatalogEntries(existingIds)
         if (parsed.json) {
           emitJson({
             ok: true,
@@ -679,6 +687,17 @@ export function runPluginCli(
               startupEstimatedTokens: e.snapshot.startupEstimatedTokens,
               quarantineState: e.snapshot.quarantineState
             })),
+            defaultCatalog: availableDefaults.map((e) => ({
+              catalog: "psionic-defaults",
+              pluginId: e.snapshot.pluginId,
+              version: e.snapshot.version,
+              releaseDigest: e.snapshot.releaseDigest,
+              trustTier: e.snapshot.trustTier,
+              startupEstimatedTokens: e.snapshot.startupEstimatedTokens,
+              description:
+                listDefaultFirstPartyCatalog().find((d) => d.pluginId === e.snapshot.pluginId)
+                  ?.manifest.description ?? ""
+            })),
             blockedUninstalledWorkspacePlugins: catalog.blockedUninstalledWorkspacePlugins,
             warnings: catalog.warnings
           })
@@ -687,11 +706,16 @@ export function runPluginCli(
 
         if (catalog.entries.length === 0) {
           writeOut("No plugins installed or discovered.\n")
-          return 0
+        } else {
+          writeOut(`Plugins (${catalog.entries.length}):\n`)
+          for (const entry of catalog.entries) {
+            writeOut(`${formatEntrySummaryLine(entry)}\n`)
+          }
         }
-        writeOut(`Plugins (${catalog.entries.length}):\n`)
-        for (const entry of catalog.entries) {
-          writeOut(`${formatEntrySummaryLine(entry)}\n`)
+        if (availableDefaults.length > 0) {
+          writeOut(
+            `Available psionic-defaults (${availableDefaults.map((d) => d.snapshot.pluginId).join(", ")}) — install with 'psi plugin install <id> --enable'.\n`
+          )
         }
         return 0
       }
@@ -741,22 +765,31 @@ export function runPluginCli(
       }
 
       case "install": {
-        const resolvedSource = path.resolve(cwd, parsed.sourcePath)
-        const installed = installPluginFromDirectory(resolvedSource, {
-          homeDir,
-          pluginsRootDir: options.pluginsRootDir,
-          ...(parsed.origin !== undefined ? { origin: parsed.origin } : {}),
-          ...(parsed.allowUnsignedLocal !== undefined
-            ? { allowUnsignedLocal: parsed.allowUnsignedLocal }
-            : {}),
-          ...(options.trustedFirstPartySigners !== undefined
-            ? { trustedFirstPartySigners: options.trustedFirstPartySigners }
-            : {}),
-          ...(options.requireSignatureForRemoteOrigin !== undefined
-            ? { requireSignatureForRemoteOrigin: options.requireSignatureForRemoteOrigin }
-            : {})
-        })
-        if (parsed.enableAfterInstall) {
+        const bundledDefaultDir = !fs.existsSync(path.resolve(cwd, parsed.sourcePath))
+          ? resolveDefaultFirstPartyPluginDir(parsed.sourcePath)
+          : undefined
+        const installed = bundledDefaultDir
+          ? installDefaultFirstPartyPlugin(parsed.sourcePath, {
+              homeDir,
+              pluginsRootDir: options.pluginsRootDir,
+              enable: parsed.enableAfterInstall,
+              approveCapabilities: parsed.enableAfterInstall
+            })
+          : installPluginFromDirectory(path.resolve(cwd, parsed.sourcePath), {
+              homeDir,
+              pluginsRootDir: options.pluginsRootDir,
+              ...(parsed.origin !== undefined ? { origin: parsed.origin } : {}),
+              ...(parsed.allowUnsignedLocal !== undefined
+                ? { allowUnsignedLocal: parsed.allowUnsignedLocal }
+                : {}),
+              ...(options.trustedFirstPartySigners !== undefined
+                ? { trustedFirstPartySigners: options.trustedFirstPartySigners }
+                : {}),
+              ...(options.requireSignatureForRemoteOrigin !== undefined
+                ? { requireSignatureForRemoteOrigin: options.requireSignatureForRemoteOrigin }
+                : {})
+            })
+        if (!bundledDefaultDir && parsed.enableAfterInstall) {
           setHostPluginEnablement(
             {
               pluginId: installed.snapshot.pluginId,
@@ -887,19 +920,22 @@ export function runPluginCli(
       }
 
       case "validate": {
-        const resolvedTarget = path.resolve(cwd, parsed.targetPath)
+        const resolvedTarget =
+          resolveDefaultFirstPartyPluginDir(parsed.targetPath) ?? path.resolve(cwd, parsed.targetPath)
         const report = validateCandidatePluginSync(resolvedTarget, options.validateOptions)
         return emitValidateOutcome(report, parsed.json, writeOut, writeErr)
       }
 
       case "test": {
-        const resolvedTarget = path.resolve(cwd, parsed.targetPath)
+        const resolvedTarget =
+          resolveDefaultFirstPartyPluginDir(parsed.targetPath) ?? path.resolve(cwd, parsed.targetPath)
         const report = testCandidatePluginSync(resolvedTarget, options.testOptions)
         return emitTestOutcome(report, parsed.json, writeOut, writeErr)
       }
 
       case "eval": {
-        const resolvedTarget = path.resolve(cwd, parsed.targetPath)
+        const resolvedTarget =
+          resolveDefaultFirstPartyPluginDir(parsed.targetPath) ?? path.resolve(cwd, parsed.targetPath)
         const resolvedSuite = parsed.suitePath ? path.resolve(cwd, parsed.suitePath) : undefined
         const report = evaluateCandidatePluginWithWithoutSync(resolvedTarget, {
           ablation: parsed.ablation,
@@ -991,19 +1027,22 @@ export const runPluginCliEffect = (
     }
 
     if (parsed.action === "validate") {
-      const resolvedTarget = path.resolve(cwd, parsed.targetPath)
+      const resolvedTarget =
+        resolveDefaultFirstPartyPluginDir(parsed.targetPath) ?? path.resolve(cwd, parsed.targetPath)
       const report = yield* validateCandidatePluginEffect(resolvedTarget, options.validateOptions)
       return emitValidateOutcome(report, parsed.json, writeOut, writeErr)
     }
 
     if (parsed.action === "test") {
-      const resolvedTarget = path.resolve(cwd, parsed.targetPath)
+      const resolvedTarget =
+        resolveDefaultFirstPartyPluginDir(parsed.targetPath) ?? path.resolve(cwd, parsed.targetPath)
       const report = yield* testCandidatePluginEffect(resolvedTarget, options.testOptions)
       return emitTestOutcome(report, parsed.json, writeOut, writeErr)
     }
 
     if (parsed.action === "eval") {
-      const resolvedTarget = path.resolve(cwd, parsed.targetPath)
+      const resolvedTarget =
+        resolveDefaultFirstPartyPluginDir(parsed.targetPath) ?? path.resolve(cwd, parsed.targetPath)
       const resolvedSuite = parsed.suitePath ? path.resolve(cwd, parsed.suitePath) : undefined
       const evalExit = yield* Effect.result(
         evaluateCandidatePluginWithWithoutEffect(resolvedTarget, {

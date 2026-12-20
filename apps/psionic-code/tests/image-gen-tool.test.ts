@@ -14,7 +14,8 @@ import {
   GENERATE_IMAGE_TOOL_NAME,
   inspectImageDimensions,
   resolveConfinedWorkspacePath
-} from "../src/tools/imageGenTool.ts"
+} from "../plugins/first-party/oa-image-gen/src/index.ts"
+import { listDefaultFirstPartyCatalog } from "../src/plugins/defaultCatalog.ts"
 import { PSIONIC_DARK_THEME } from "../src/tui/theme.ts"
 import { renderToolCall } from "../src/tui/toolRenderers.ts"
 
@@ -47,8 +48,13 @@ const MOCK_AUTH: OpenAgentsStoredAuth = {
 }
 
 describe("generate_image tool, path guards, Cloud Credits UX, and TUI renderer (#14911)", () => {
-  it("registers generate_image in DEFERRED_BUILTIN_TOOL_NAMES and discovers it via get_dynamic_tools", async () => {
-    expect(DEFERRED_BUILTIN_TOOL_NAMES).toContain(GENERATE_IMAGE_TOOL_NAME)
+  it("extracts generate_image from DEFERRED_BUILTIN_TOOL_NAMES into psionic/oa-image-gen and discovers it via get_dynamic_tools", async () => {
+    expect(DEFERRED_BUILTIN_TOOL_NAMES).not.toContain(GENERATE_IMAGE_TOOL_NAME)
+    expect(
+      listDefaultFirstPartyCatalog().some(
+        (c) => c.pluginId === "psionic/oa-image-gen" && c.toolNames.includes(GENERATE_IMAGE_TOOL_NAME)
+      )
+    ).toBe(true)
     const tool = createImageGenWorkspaceTool()
     const metaTools = createDeferredDynamicTools(() => [tool])
     const getDynamicTools = metaTools.find((t) => t.name === "get_dynamic_tools")!

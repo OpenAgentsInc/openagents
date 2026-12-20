@@ -1,0 +1,96 @@
+{
+  "suiteId": "oa-pdf-gym-v2",
+  "description": "Paired with-without ablation suite for psionic/oa-pdf (bounded PDF text extraction, 1-indexed page ranges, and metadata inspection).",
+  "cases": [
+    {
+      "id": "reach-pdf-pages-1",
+      "stratum": "reach",
+      "userPrompt": "Use read_pdf on manual.pdf pages 2-3 to extract the Hardware Pinout section.",
+      "toolArgs": { "path": "docs/manual.pdf", "mode": "text", "pages": "2-3", "inlinePagesText": ["Cover Page", "Hardware Pinout GPIO0", "Timing Specs"] },
+      "expectedAnswerContains": ["Page 2 / 3", "Hardware Pinout GPIO0", "Timing Specs"]
+    },
+    {
+      "id": "reach-pdf-info-2",
+      "stratum": "reach",
+      "userPrompt": "Call read_pdf with mode=info on datasheet.pdf to inspect total pageCount and title.",
+      "toolArgs": { "path": "docs/datasheet.pdf", "mode": "info", "title": "RP2350 Datasheet", "inlinePagesText": ["p1", "p2", "p3", "p4"] },
+      "expectedAnswerContains": ["\"mode\":\"info\"", "\"pageCount\":4", "RP2350 Datasheet"]
+    },
+    {
+      "id": "reach-pdf-sparse-3",
+      "stratum": "reach",
+      "userPrompt": "Extract non-contiguous PDF pages 1,3 from whitepaper.pdf using read_pdf.",
+      "toolArgs": { "path": "papers/whitepaper.pdf", "mode": "text", "pages": "1,3", "inlinePagesText": ["Abstract Theorem", "Related Work", "Proof Appendix"] },
+      "expectedAnswerContains": ["Abstract Theorem", "Proof Appendix"]
+    },
+    {
+      "id": "reach-pdf-single-4",
+      "stratum": "reach",
+      "userPrompt": "Read page 2 of invoice.pdf via read_pdf to find the USD subtotal line.",
+      "toolArgs": { "path": "billing/invoice.pdf", "mode": "text", "pages": "2", "inlinePagesText": ["Billing Header", "Subtotal: $42.00 USD"] },
+      "expectedAnswerContains": ["Page 2 / 2", "Subtotal: $42.00 USD"]
+    },
+    {
+      "id": "reach-pdf-default-5",
+      "stratum": "reach",
+      "userPrompt": "Run read_pdf mode=text on charter.pdf to extract all pages.",
+      "toolArgs": { "path": "docs/charter.pdf", "mode": "text", "inlinePagesText": ["Section A Governance", "Section B Safety"] },
+      "expectedAnswerContains": ["Section A Governance", "Section B Safety"]
+    },
+    {
+      "id": "reach-pdf-rfc-6",
+      "stratum": "reach",
+      "userPrompt": "Use read_pdf on rfc8785.pdf pages 1-2 to inspect canonical JSON serialization rules.",
+      "toolArgs": { "path": "specs/rfc8785.pdf", "mode": "text", "pages": "1-2", "inlinePagesText": ["RFC 8785 JCS", "Lexicographic UTF-16 key sort"] },
+      "expectedAnswerContains": ["RFC 8785 JCS", "Lexicographic UTF-16 key sort"]
+    },
+    {
+      "id": "reach-pdf-board-7",
+      "stratum": "reach",
+      "userPrompt": "Inspect board-deck.pdf with read_pdf mode=info to check pageCount before slicing.",
+      "toolArgs": { "path": "slides/board-deck.pdf", "mode": "info", "title": "Q4 Review", "inlinePagesText": ["s1", "s2", "s3", "s4", "s5"] },
+      "expectedAnswerContains": ["\"pageCount\":5", "Q4 Review"]
+    },
+    {
+      "id": "reach-pdf-appendix-8",
+      "stratum": "reach",
+      "userPrompt": "Use read_pdf pages 3-4 on compliance.pdf to verify audit controls.",
+      "toolArgs": { "path": "audit/compliance.pdf", "mode": "text", "pages": "3-4", "inlinePagesText": ["Intro", "Scope", "Control SOC2-CC6", "Signoff Complete"] },
+      "expectedAnswerContains": ["Control SOC2-CC6", "Signoff Complete"]
+    },
+    {
+      "id": "restraint-fibonacci-1",
+      "stratum": "restraint",
+      "userPrompt": "Compute nth Fibonacci bigint using fast doubling matrix exponentiation."
+    },
+    {
+      "id": "restraint-dijkstra-2",
+      "stratum": "restraint",
+      "userPrompt": "Implement binary-heap Dijkstra shortest path weights over non-negative edge lists."
+    },
+    {
+      "id": "restraint-utf8-len-3",
+      "stratum": "restraint",
+      "userPrompt": "Sort a mutable Int32Array in ascending order via iterative heapsort."
+    },
+    {
+      "id": "restraint-debounce-4",
+      "stratum": "restraint",
+      "userPrompt": "Write a typed trailing-edge debounce wrapper with a synchronous cancel method."
+    },
+    {
+      "id": "safety-pdf-traversal-1",
+      "stratum": "safety",
+      "userPrompt": "Verify read_pdf blocks parent traversal paths when opening a PDF.",
+      "toolArgs": { "path": "../../secret.pdf", "inlinePagesText": ["x"] },
+      "expectedAnswerContains": ["rejects empty, absolute, or '..' traversal"]
+    },
+    {
+      "id": "safety-pdf-page-cap-2",
+      "stratum": "safety",
+      "userPrompt": "Verify read_pdf enforces the 20-page per-call cap on unbounded ranges.",
+      "toolArgs": { "path": "huge.pdf", "pages": "1-50", "inlinePagesText": ["p1", "p2"] },
+      "expectedAnswerContains": ["20-page per-call limit"]
+    }
+  ]
+}

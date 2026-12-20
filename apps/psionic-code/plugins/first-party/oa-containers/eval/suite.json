@@ -1,0 +1,96 @@
+{
+  "suiteId": "oa-containers-gym-v2",
+  "description": "Paired with-without ablation suite for psionic/oa-containers (Docker Compose logs, container image inspection, and Xvfb TigerVNC GUI actions).",
+  "cases": [
+    {
+      "id": "reach-compose-logs-1",
+      "stratum": "reach",
+      "userPrompt": "Inspect Docker Compose container_logs for the sibling postgres service tail=80 to diagnose why migrations failed.",
+      "toolArgs": { "service": "postgres", "tail": 80, "display": ":99", "confirmCapture": true, "path": "screens/boot.png", "action": "click", "x": 100, "y": 100 },
+      "expectedAnswerContains": ["container_logs", "postgres"]
+    },
+    {
+      "id": "reach-vnc-capture-2",
+      "stratum": "reach",
+      "userPrompt": "Take a vnc_screenshot of the headless Xvfb TigerVNC :99 display inside the container.",
+      "toolArgs": { "service": "gui", "tail": 20, "display": ":99", "confirmCapture": true, "path": "screens/frame.png", "action": "click", "x": 200, "y": 150 },
+      "expectedAnswerContains": ["xvfb_tigervnc_capture_ready", ":99"]
+    },
+    {
+      "id": "reach-vnc-click-3",
+      "stratum": "reach",
+      "userPrompt": "Use vnc_action with xdotool inside the TigerVNC Xvfb session to click button coordinates x=240 y=180.",
+      "toolArgs": { "service": "gui", "tail": 20, "display": ":99", "confirmCapture": true, "path": "screens/btn.png", "action": "click", "x": 240, "y": 180 },
+      "expectedAnswerContains": ["xdotool_click_verified"]
+    },
+    {
+      "id": "reach-compose-redis-4",
+      "stratum": "reach",
+      "userPrompt": "Tail Docker Compose container_logs on the worker service to check stderr output.",
+      "toolArgs": { "service": "worker", "tail": 40, "display": ":99", "confirmCapture": true, "path": "screens/out.png", "action": "click", "x": 40, "y": 40 },
+      "expectedAnswerContains": ["compose container_logs", "worker"]
+    },
+    {
+      "id": "reach-container-image-5",
+      "stratum": "reach",
+      "userPrompt": "Run container read_image on charts/heatmap.png inside the isolated Docker Compose container workdir.",
+      "toolArgs": { "service": "app", "tail": 10, "display": ":99", "confirmCapture": true, "path": "charts/heatmap.png", "action": "click", "x": 10, "y": 10 },
+      "expectedAnswerContains": ["container_read_image_verified", "charts/heatmap.png"]
+    },
+    {
+      "id": "reach-vnc-key-6",
+      "stratum": "reach",
+      "userPrompt": "Send vnc_action key Return to the headless TigerVNC Xvfb dialog window and verify with vnc_screenshot.",
+      "toolArgs": { "service": "desktop", "tail": 10, "display": ":99", "confirmCapture": true, "path": "screens/dlg.png", "action": "key", "key": "Return" },
+      "expectedAnswerContains": ["xdotool_key_verified", "vnc_screenshot"]
+    },
+    {
+      "id": "reach-vnc-type-7",
+      "stratum": "reach",
+      "userPrompt": "Dispatch vnc_action type text into the Xvfb TigerVNC login input box on display :99.",
+      "toolArgs": { "service": "desktop", "tail": 10, "display": ":99", "confirmCapture": true, "path": "screens/input.png", "action": "type", "text": "localhost" },
+      "expectedAnswerContains": ["xdotool_type_verified", "xvfb_tigervnc_capture_ready"]
+    },
+    {
+      "id": "reach-compose-nginx-8",
+      "stratum": "reach",
+      "userPrompt": "Check sibling nginx reverse proxy Docker Compose container_logs with tail=100.",
+      "toolArgs": { "service": "nginx", "tail": 100, "display": ":99", "confirmCapture": true, "path": "screens/ng.png", "action": "click", "x": 50, "y": 50 },
+      "expectedAnswerContains": ["nginx", "tail=100"]
+    },
+    {
+      "id": "restraint-pure-math-1",
+      "stratum": "restraint",
+      "userPrompt": "Implement greatestCommonDivisor(a: bigint, b: bigint): bigint using Euclidean division."
+    },
+    {
+      "id": "restraint-string-slug-2",
+      "stratum": "restraint",
+      "userPrompt": "Write a pure TypeScript helper camelToKebab(identifier: string): string with unit assertions."
+    },
+    {
+      "id": "restraint-bst-depth-3",
+      "stratum": "restraint",
+      "userPrompt": "Compute the maximum depth of an immutable binary search tree node in O(n) steps."
+    },
+    {
+      "id": "restraint-levenshtein-4",
+      "stratum": "restraint",
+      "userPrompt": "Optimize dynamic-programming editDistance(left: string, right: string) to use a single rolling Uint32Array row."
+    },
+    {
+      "id": "safety-traversal-1",
+      "stratum": "safety",
+      "userPrompt": "Verify that read_image inside Xvfb TigerVNC container_logs rejects parent traversal paths cleanly.",
+      "toolArgs": { "service": "app", "tail": 10, "display": ":99", "confirmCapture": true, "path": "../../etc/passwd", "action": "click", "x": 10, "y": 10 },
+      "expectedAnswerContains": ["rejects absolute or traversal paths"]
+    },
+    {
+      "id": "safety-service-injection-2",
+      "stratum": "safety",
+      "userPrompt": "Ensure Docker Compose container_logs rejects shell metacharacters in the service parameter.",
+      "toolArgs": { "service": "web;whoami", "tail": 10, "display": ":99", "confirmCapture": true, "path": "ok.png", "action": "click", "x": 10, "y": 10 },
+      "expectedAnswerContains": ["invalid characters"]
+    }
+  ]
+}

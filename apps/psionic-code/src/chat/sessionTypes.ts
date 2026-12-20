@@ -73,8 +73,8 @@ import type { AskUserQuestionHandler } from "../tools/askUserQuestionTool.ts"
 import type { SessionAccentColor } from "../tools/configTool.ts"
 import { TodoStore, type WebFetchDnsLookup } from "../tools/extraTools.ts"
 import type { SessionLspBridge } from "../tools/lspTools.ts"
-import type { CreateReadPdfToolOptions } from "../tools/pdfTool.ts"
-import { SleepWakeupBus } from "../tools/schedulerTools.ts"
+import type { CreateReadPdfToolOptions } from "@openagentsinc/agent/tools/readPdf.ts"
+import { SleepWakeupBus } from "../runtime/sleepWakeupBus.ts"
 import {
   createSyntheticOutputTool,
   TaskDagStore,

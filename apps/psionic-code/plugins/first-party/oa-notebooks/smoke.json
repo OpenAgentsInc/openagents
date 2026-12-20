@@ -1,0 +1,13 @@
+{
+  "smoke_args": {
+    "notebook_read": {
+      "inlineNotebookJson": "{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{\"language_info\":{\"name\":\"python\"}},\"cells\":[{\"id\":\"c1\",\"cell_type\":\"code\",\"execution_count\":1,\"metadata\":{},\"outputs\":[],\"source\":[\"x = 42\\n\"]}]}"
+    },
+    "notebook_edit": {
+      "inlineNotebookJson": "{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{},\"cells\":[{\"id\":\"c1\",\"cell_type\":\"code\",\"execution_count\":1,\"metadata\":{},\"outputs\":[],\"source\":[\"x = 1\\n\"]}]}",
+      "edit_mode": "replace",
+      "cell_id": "c1",
+      "new_source": "x = 2"
+    }
+  }
+}

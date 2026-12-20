@@ -1,0 +1,38 @@
+{
+  "assertions": [
+    {
+      "id": "cron-missing-expr",
+      "toolName": "cron_create",
+      "args": {},
+      "expectError": true
+    },
+    {
+      "id": "cron-bad-fields",
+      "toolName": "cron_create",
+      "args": { "expression": "99 99 * *", "prompt": "bad" },
+      "expectError": true
+    },
+    {
+      "id": "cron-valid-weekday",
+      "toolName": "cron_create",
+      "args": {
+        "expression": "0 9 * * 1-5",
+        "prompt": "Run morning digest",
+        "scope": "durable"
+      },
+      "expectedSubset": {
+        "ok": true,
+        "task": {
+          "expression": "0 9 * * 1-5",
+          "scope": "durable"
+        }
+      }
+    },
+    {
+      "id": "sleep-over-limit",
+      "toolName": "sleep",
+      "args": { "seconds": 7200 },
+      "expectError": true
+    }
+  ]
+}

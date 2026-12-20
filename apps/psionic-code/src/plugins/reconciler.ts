@@ -13,6 +13,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { fileURLToPath } from "node:url"
 import type { PluginSkillRootInput } from "@openagentsinc/agent/skills/index.ts"
 import * as Schema from "effect/Schema"
 import {
@@ -167,6 +168,44 @@ export interface InstallPluginResult {
   readonly sourceFormat: PluginSourceFormat
   readonly ignoredExecutableEntrypoints: ReadonlyArray<string>
   readonly warnings: ReadonlyArray<string>
+}
+
+const RECONCILER_DIR = path.dirname(fileURLToPath(import.meta.url))
+let cachedBundledFirstPartyDigests: ReadonlyMap<string, string> | undefined
+
+function isBundledFirstPartyReleaseDigest(pluginId: string, releaseDigest: string): boolean {
+  if (!cachedBundledFirstPartyDigests) {
+    const map = new Map<string, string>()
+    const rootCandidates = [
+      path.resolve(RECONCILER_DIR, "../../plugins/first-party"),
+      path.resolve(RECONCILER_DIR, "../plugins/first-party"),
+      path.resolve(process.cwd(), "apps/psionic-code/plugins/first-party"),
+      path.resolve(process.cwd(), "plugins/first-party")
+    ]
+    const root = rootCandidates.find((c) =>
+      fs.existsSync(path.join(c, "oa-notebooks", "openagents-plugin.json"))
+    )
+    if (root) {
+      for (const slug of [
+        "oa-image-gen",
+        "oa-notebooks",
+        "oa-pdf",
+        "oa-scheduler",
+        "oa-containers"
+      ]) {
+        const dir = path.join(root, slug)
+        if (fs.existsSync(path.join(dir, "openagents-plugin.json"))) {
+          try {
+            map.set(`psionic/${slug}`, computeDirectoryReleaseDigest(dir).releaseDigest)
+          } catch {
+            // ignore missing/incomplete bundle during partial dev checkouts
+          }
+        }
+      }
+    }
+    cachedBundledFirstPartyDigests = map
+  }
+  return cachedBundledFirstPartyDigests.get(pluginId) === releaseDigest
 }
 
 const DEFAULT_RESERVED_BUILTIN_NAMES: ReadonlySet<string> = new Set([
@@ -995,11 +1034,14 @@ export function reconcilePlugins(options: ReconcilePluginsOptions = {}): Reconci
       normalizedSigner !== null &&
       snapshot.signatureEd25519 !== null &&
       signerTrusted
+    const isVerifiedBundledFirstParty =
+      integrityCheck.ok &&
+      isBundledFirstPartyReleaseDigest(snapshot.pluginId, snapshot.releaseDigest)
     candidates.push({
       snapshot,
       discoveryScope,
       // Never derive `isFirstPartyTrusted` from self-declared `trustTier` (`C2-09`)!
-      isFirstPartyTrusted: isAdminEnabled || hasVerifiedFirstPartySig
+      isFirstPartyTrusted: isAdminEnabled || hasVerifiedFirstPartySig || isVerifiedBundledFirstParty
     })
     metaByPluginKey.set(`${snapshot.pluginId}@${snapshot.releaseDigest}`, {
       installed: true,

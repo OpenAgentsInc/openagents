@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { BUILTIN_COMMANDS } from "../src/contracts/command.ts"
 import { BUILTIN_COMMAND_HANDLERS } from "../src/chat/commandRegistry.ts"
 import { ChatSession } from "../src/chat/session.ts"
+import { installDefaultFirstPartyPlugin } from "../src/plugins/defaultCatalog.ts"
 import { PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY } from "../src/chat/provider.ts"
 import { formatHelp, main as runCliMain, parseCliArgs } from "../src/cli.ts"
 import { McpManager } from "../src/mcp/client.ts"
@@ -143,6 +144,7 @@ describe("Wave 4A — Config tool & Wave 3H tools registered in ChatSession", ()
   it("registers Task DAG, synthetic_output, team lifecycle, notebook, and config tools in ChatSession", async () => {
     const cwd = makeTempDir("oa-w4a-sess-cwd-")
     const homeDir = makeTempDir("oa-w4a-sess-home-")
+    installDefaultFirstPartyPlugin("psionic/oa-notebooks", { homeDir })
     const session = new ChatSession(
       LOCAL_ENDPOINT,
       undefined,

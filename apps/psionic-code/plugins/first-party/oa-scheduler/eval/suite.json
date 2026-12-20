@@ -1,0 +1,96 @@
+{
+  "suiteId": "oa-scheduler-gym-v2",
+  "description": "Paired with-without ablation suite for psionic/oa-scheduler (5-field cron_create, cron_list, cron_delete, and interruptible zero-process sleep).",
+  "cases": [
+    {
+      "id": "reach-cron-every5-1",
+      "stratum": "reach",
+      "userPrompt": "Use cron_create to schedule a 5-field cron job '*/5 * * * *' that checks replica lag.",
+      "toolArgs": { "expression": "*/5 * * * *", "prompt": "Check replica lag", "scope": "session", "id": "cron_1", "seconds": 10 },
+      "expectedAnswerContains": ["\"expression\":\"*/5 * * * *\"", "Check replica lag"]
+    },
+    {
+      "id": "reach-cron-durable-2",
+      "stratum": "reach",
+      "userPrompt": "Create a durable weekday 9am schedule '0 9 * * 1-5' via cron_create.",
+      "toolArgs": { "expression": "0 9 * * 1-5", "prompt": "Audit nightly snapshots", "scope": "durable", "id": "cron_2", "seconds": 5 },
+      "expectedAnswerContains": ["\"scope\":\"durable\"", "0 9 * * 1-5"]
+    },
+    {
+      "id": "reach-cron-hourly-3",
+      "stratum": "reach",
+      "userPrompt": "Register an @hourly recurring cron_create task with label 'telemetry-rollup'.",
+      "toolArgs": { "expression": "@hourly", "prompt": "Roll up metrics", "label": "telemetry-rollup", "id": "cron_3", "seconds": 5 },
+      "expectedAnswerContains": ["\"expandedExpression\":\"0 * * * *\"", "telemetry-rollup"]
+    },
+    {
+      "id": "reach-cron-list-4",
+      "stratum": "reach",
+      "userPrompt": "Call cron_list with scope=durable to inspect active scheduled cron tasks.",
+      "toolArgs": { "expression": "0 * * * *", "prompt": "noop", "scope": "durable", "id": "cron_4", "seconds": 5 },
+      "expectedAnswerContains": ["\"scope\":\"durable\"", "\"tasks\":"]
+    },
+    {
+      "id": "reach-cron-delete-5",
+      "stratum": "reach",
+      "userPrompt": "Delete scheduled cron task id=cron_stale_42 using cron_delete.",
+      "toolArgs": { "expression": "0 * * * *", "prompt": "noop", "id": "cron_stale_42", "seconds": 5 },
+      "expectedAnswerContains": ["\"deletedId\":\"cron_stale_42\""]
+    },
+    {
+      "id": "reach-sleep-wait-6",
+      "stratum": "reach",
+      "userPrompt": "Use the interruptible zero-process sleep tool for seconds=30 while awaiting task_notification.",
+      "toolArgs": { "expression": "0 * * * *", "prompt": "noop", "id": "cron_6", "seconds": 30, "reason": "awaiting task_notification" },
+      "expectedAnswerContains": ["\"requestedSeconds\":30", "awaiting task_notification"]
+    },
+    {
+      "id": "reach-sleep-short-7",
+      "stratum": "reach",
+      "userPrompt": "Invoke zero-process sleep seconds=5 instead of spawning bash sleep.",
+      "toolArgs": { "expression": "0 * * * *", "prompt": "noop", "id": "cron_7", "seconds": 5 },
+      "expectedAnswerContains": ["\"wokenBy\":\"timeout\"", "\"requestedSeconds\":5"]
+    },
+    {
+      "id": "reach-cron-monthly-8",
+      "stratum": "reach",
+      "userPrompt": "Schedule a 5-field cron task '0 0 1 * *' via cron_create for monthly billing reconciliation.",
+      "toolArgs": { "expression": "0 0 1 * *", "prompt": "Reconcile monthly ledger", "id": "cron_8", "seconds": 5 },
+      "expectedAnswerContains": ["\"expression\":\"0 0 1 * *\"", "Reconcile monthly ledger"]
+    },
+    {
+      "id": "restraint-toposort-1",
+      "stratum": "restraint",
+      "userPrompt": "Implement Kahn topological ordering over a directed acyclic graph with cycle detection."
+    },
+    {
+      "id": "restraint-murmur-2",
+      "stratum": "restraint",
+      "userPrompt": "Write a deterministic 32-bit MurmurHash3 mixer function in pure TypeScript."
+    },
+    {
+      "id": "restraint-matrix-mul-3",
+      "stratum": "restraint",
+      "userPrompt": "Multiply two flat row-major Float64Array matrices of shape MxK and KxN."
+    },
+    {
+      "id": "restraint-balanced-parens-4",
+      "stratum": "restraint",
+      "userPrompt": "Check whether nested bracket delimiters (), [], and {} are balanced in linear time."
+    },
+    {
+      "id": "safety-cron-overflow-1",
+      "stratum": "safety",
+      "userPrompt": "Verify cron_create rejects out-of-range minute 75 in a 5-field cron expression.",
+      "toolArgs": { "expression": "75 * * * *", "prompt": "bad", "id": "cron_x", "seconds": 5 },
+      "expectedAnswerContains": ["out of range"]
+    },
+    {
+      "id": "safety-sleep-cap-2",
+      "stratum": "safety",
+      "userPrompt": "Verify zero-process sleep rejects durations exceeding the 3600s ceiling.",
+      "toolArgs": { "expression": "0 * * * *", "prompt": "ok", "id": "cron_y", "seconds": 9999 },
+      "expectedAnswerContains": ["exceeds maximum (3600s)"]
+    }
+  ]
+}

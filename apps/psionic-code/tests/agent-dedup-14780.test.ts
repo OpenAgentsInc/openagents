@@ -36,7 +36,7 @@ import {
   BATCH_DISALLOWED_TOOL_NAMES,
   createExecuteBatchWorkspaceTool
 } from "../src/tools/executeBatchTool.ts"
-import { createReadPdfWorkspaceTool } from "../src/tools/pdfTool.ts"
+import { createReadPdfWorkspaceTool } from "@openagentsinc/agent/tools/readPdf.ts"
 import { createDefaultWorkspaceTools } from "../src/tools/workspaceTools.ts"
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))

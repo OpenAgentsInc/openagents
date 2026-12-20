@@ -1,10 +1,13 @@
 /**
- * Stage 7 (`PLG-01`..`PLG-06`, `#14928`–`#14934`) — Live `ChatSession` Plugin Runtime.
+ * Stage 7 (`PLG-01`..`PLG-06`, `#14928`–`#14934`) & `TC-05` (`#14958`) — Live `ChatSession` Plugin Runtime.
  *
  * Bridges:
  *   - `reconcilePlugins` + `admitSessionPlugins` (session-pinned `AdmittedSessionPin`)
  *   - `FiveTierManagedPolicyEngine` (Tier-2 plugin rule clamping + `.psionic/` `hook_write_deny`)
  *   - `ModWorkerSupervisor` + `CapabilityProjectionRegistry` + `PluginRevocationSubscriber` (`onEvictPlugin` -> `evictPluginEffect`)
+ *   - Scoped `OpaqueHandleTable` registry (`resolveHandles` + `withScopedHandleTable`) + `SessionCredentialVaultManager`
+ *   - First-party `psionic_host.*` host capability bridge (`extract_pdf`, `cron_create`, `cron_list`, `cron_delete`, `sleep`)
+ *     and lazy dynamic-import session tool descriptors (`0` static `plugins/first-party/*` bundle imports)
  *   - `PluginCliShimBroker` (`onPsiInvoke` -> `createPsiCapShimDispatcher`)
  *   - `WorkspaceMcpBudget` + turn-level `CapabilityProvenanceItem[]` (`weights-only` default)
  *   - `/plugins` & `/plugin-studio` (`0` live writes to `~/.openagents/plugins/` or `.psionic/` until `confirmInstall(scratchDigest)`)
@@ -12,15 +15,22 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
+import { cloudCapabilities } from "#capabilities/cloud"
 import {
   createModWorkerSupervisor,
+  type ModHostToolCapability,
   type ModWorkerSupervisor
 } from "@openagentsinc/agent/plugin/modWorker.ts"
 import {
   createCapabilityProjectionRegistry,
+  createOpaqueHandleTable,
   defineAdmittedCapability,
+  scrubHostPathsForGuest,
   type AdmittedCapabilityDefinition,
-  type CapabilityProjectionRegistry
+  type CapabilityProjectionRegistry,
+  type OpaqueHandleTable,
+  type OpaqueHandleTableOptions
 } from "@openagentsinc/agent/plugin/opaqueHandles.ts"
 import {
   PluginRevocationSubscriber,
@@ -31,22 +41,51 @@ import {
   type PluginCliShimBrokerHandle
 } from "@openagentsinc/agent/sandbox/pluginCliShim.ts"
 import {
+  createReadPdfWorkspaceTool,
+  type CreateReadPdfToolOptions
+} from "@openagentsinc/agent/tools/readPdf.ts"
+import {
   formatCapabilityProvenancePill,
   formatUsdMicrosExact,
   normalizePluginCapabilities,
   type CapabilityProvenanceItem,
   type ResolvedPluginSnapshot
 } from "@openagentsinc/shared/plugin-vnext.ts"
-import { Context, Effect, Schema } from "effect"
+import { Context, Deferred, Duration, Effect, Exit, Option, Schema } from "effect"
 import type { PermissionRule } from "../chat/permissions.ts"
 import {
   FiveTierManagedPolicyEngine,
   type EnterpriseManagedPolicy
 } from "../policy/managedPolicy.ts"
+import type { CronScheduler, ScheduledTaskScope } from "../runtime/scheduler.ts"
+import {
+  MAX_SLEEP_SECONDS,
+  type SleepWakeupBus,
+  type SleepWakeupSource
+} from "../runtime/sleepWakeupBus.ts"
+import type { TaskRuntime } from "../runtime/taskRuntime.ts"
 import { WorkspaceMcpBudget } from "../systemone/toolSurface.ts"
+import type {
+  FileStateCache,
+  WorkspaceTool,
+  WorkspaceToolContext,
+  WorkspaceToolImageAttachment,
+  WorkspaceToolOutput
+} from "../tools/workspaceTools.ts"
 import type { TuiNode } from "../tui/pluginSlots.ts"
 import { createPsiCapShimDispatcher } from "./capCli.ts"
 import { runPluginCli } from "./cliController.ts"
+import {
+  CRON_CREATE_TOOL_NAME,
+  CRON_DELETE_TOOL_NAME,
+  CRON_LIST_TOOL_NAME,
+  GENERATE_IMAGE_TOOL_NAME,
+  NOTEBOOK_EDIT_TOOL_NAME,
+  NOTEBOOK_READ_TOOL_NAME,
+  READ_PDF_TOOL_NAME,
+  resolveDefaultFirstPartyPluginDir,
+  SLEEP_TOOL_NAME
+} from "./defaultCatalog.ts"
 import {
   draftPluginInStudioScratchEffect,
   isPluginStudioWorkflowTrigger,
@@ -58,10 +97,332 @@ import {
   type ReconciledPluginCatalog,
   type ReconciledPluginEntry
 } from "./reconciler.ts"
+import type { SessionCredentialVaultManager } from "./sessionCredentialVault.ts"
 import { admitSessionPlugins, type AdmittedSessionPin } from "./trustStore.ts"
 
 const runPluginRuntimeBoundary = Effect.runPromiseWith(Context.empty())
 const AnyJsonRecordSchema = Schema.Record(Schema.String, Schema.Json)
+
+export interface ExtractedPdfAttachmentBundle {
+  readonly images?: ReadonlyArray<WorkspaceToolImageAttachment> | undefined
+}
+
+export interface BuildFirstPartyModHostToolsDeps {
+  readonly getCwd: () => string
+  readonly readPdfTool?: WorkspaceTool | undefined
+  readonly readPdfOptions?: CreateReadPdfToolOptions | undefined
+  readonly getEndpointProvider?: (() => string) | undefined
+  readonly resolveHandles?: ((handleId?: string) => OpaqueHandleTable | undefined) | undefined
+  readonly recordExtractedPdfAttachments?:
+    | ((fsHandleId: string, bundle: ExtractedPdfAttachmentBundle) => void)
+    | undefined
+  readonly cronScheduler?: CronScheduler | undefined
+  readonly sleepWakeupBus?: SleepWakeupBus | undefined
+  readonly taskRuntime?: TaskRuntime | undefined
+  readonly resolveActiveSleepSignal?: ((sleepCallId: string) => AbortSignal | undefined) | undefined
+}
+
+function runHostInterruptibleSleepEffect(input: {
+  readonly seconds: number
+  readonly reason?: string | undefined
+  readonly signal?: AbortSignal | undefined
+  readonly wakeupBus?: SleepWakeupBus | undefined
+  readonly taskRuntime?: TaskRuntime | undefined
+}): Effect.Effect<{
+  readonly ok: true
+  readonly wokenBy: SleepWakeupSource
+  readonly interrupted: boolean
+  readonly requestedSeconds: number
+  readonly elapsedMs: number
+  readonly reason?: string | undefined
+  readonly detail?: string | undefined
+  readonly taskId?: string | undefined
+}> {
+  const { seconds, reason, signal, wakeupBus, taskRuntime } = input
+  const durationMs = Math.max(1, Math.round(seconds * 1_000))
+  type SleepRes = {
+    readonly wokenBy: SleepWakeupSource
+    readonly detail?: string | undefined
+    readonly taskId?: string | undefined
+  }
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const startedAt = Date.now()
+      const formatRes = (res: SleepRes) => {
+        const elapsedMs = Date.now() - startedAt
+        return {
+          ok: true as const,
+          wokenBy: res.wokenBy,
+          interrupted: res.wokenBy !== "timeout",
+          requestedSeconds: seconds,
+          elapsedMs,
+          ...(reason ? { reason } : {}),
+          ...(res.detail ? { detail: res.detail } : {}),
+          ...(res.taskId ? { taskId: res.taskId } : {})
+        }
+      }
+      if (signal?.aborted) {
+        return formatRes({ wokenBy: "abort", detail: "AbortSignal already aborted" })
+      }
+      const wakeup = yield* Deferred.make<SleepRes>()
+      const runningAtStart = taskRuntime
+        ? new Set(taskRuntime.listTasks().filter((t) => t.status === "running").map((t) => t.id))
+        : undefined
+      const checkDoneTask = (): SleepRes | undefined => {
+        if (!taskRuntime || !runningAtStart || runningAtStart.size === 0) return undefined
+        for (const t of taskRuntime.listTasks()) {
+          if (runningAtStart.has(t.id) && t.status !== "running" && !t.notified) {
+            return {
+              wokenBy: "task_notification",
+              detail: `<task-notification task-id="${t.id}" status="${t.status}">${t.label}</task-notification>`,
+              taskId: t.id
+            }
+          }
+        }
+        return undefined
+      }
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const onAbort = (): void => {
+            Deferred.doneUnsafe(wakeup, Exit.succeed({ wokenBy: "abort", detail: "AbortSignal triggered" }))
+          }
+          if (signal) signal.addEventListener("abort", onAbort, { once: true })
+          const unsubBus = wakeupBus?.subscribe((ev) => {
+            Deferred.doneUnsafe(
+              wakeup,
+              Exit.succeed({ wokenBy: ev.source, detail: ev.detail, taskId: ev.taskId })
+            )
+          })
+          const unsubTasks = taskRuntime?.subscribe(() => {
+            const hit = checkDoneTask()
+            if (hit) Deferred.doneUnsafe(wakeup, Exit.succeed(hit))
+          })
+          return () => {
+            unsubBus?.()
+            unsubTasks?.()
+            if (signal) signal.removeEventListener("abort", onAbort)
+          }
+        }),
+        (cleanup) => Effect.sync(cleanup)
+      )
+      if (signal?.aborted) {
+        return formatRes({ wokenBy: "abort", detail: "AbortSignal triggered" })
+      }
+      const immediateHit = checkDoneTask()
+      if (immediateHit) return formatRes(immediateHit)
+      const raced = yield* Deferred.await(wakeup).pipe(Effect.timeoutOption(Duration.millis(durationMs)))
+      return Option.isSome(raced) ? formatRes(raced.value) : formatRes({ wokenBy: "timeout" })
+    })
+  )
+}
+
+export function buildFirstPartyModHostTools(
+  deps: BuildFirstPartyModHostToolsDeps
+): ReadonlyArray<ModHostToolCapability> {
+  const pdfTool =
+    deps.readPdfTool ??
+    createReadPdfWorkspaceTool({
+      ...deps.readPdfOptions,
+      getProviderId: deps.readPdfOptions?.getProviderId ?? deps.getEndpointProvider
+    })
+
+  return [
+    {
+      key: "psionic_host.extract_pdf",
+      namespace: "psionic_host",
+      name: "extract_pdf",
+      execute: (args: unknown, callerPluginId: string) =>
+        Effect.gen(function* () {
+          if (typeof args !== "object" || args === null || Array.isArray(args)) {
+            return yield* Effect.fail("extract_pdf requires an active OpaqueHandleTable and object args.")
+          }
+          const rec = args as Record<string, unknown>
+          const handleId = typeof rec["fsHandleId"] === "string" ? rec["fsHandleId"] : ""
+          const handleTable = deps.resolveHandles?.(handleId)
+          if (!handleTable) {
+            return yield* Effect.fail("extract_pdf requires an active OpaqueHandleTable and object args.")
+          }
+          const resolvedPath = yield* handleTable
+            .resolveHostFsPath(handleId, "read", callerPluginId)
+            .pipe(Effect.mapError((err) => err.message))
+          const out = yield* pdfTool.executeRaw(
+            JSON.stringify({
+              path: resolvedPath,
+              ...(typeof rec["mode"] === "string" ? { mode: rec["mode"] } : {}),
+              ...(typeof rec["pages"] === "string" ? { pages: rec["pages"] } : {}),
+              ...(typeof rec["query"] === "string" ? { query: rec["query"] } : {}),
+              ...(typeof rec["dpi"] === "number" ? { dpi: rec["dpi"] } : {}),
+              ...(typeof rec["maxChars"] === "number" ? { maxChars: rec["maxChars"] } : {})
+            }),
+            {
+              cwd: deps.getCwd(),
+              sessionId: "plugin-host",
+              agentId: callerPluginId,
+              ...(deps.getEndpointProvider ? { provider: deps.getEndpointProvider() } : {})
+            }
+          )
+          if (!out.ok) {
+            return yield* Effect.fail(scrubHostPathsForGuest(out.content, deps.getCwd()))
+          }
+          if (handleId && out.images) {
+            deps.recordExtractedPdfAttachments?.(handleId, {
+              images: out.images
+            })
+          }
+          return scrubHostPathsForGuest(
+            { ok: true, formatted: out.content, preview: out.preview },
+            deps.getCwd()
+          )
+        })
+    },
+    {
+      key: "psionic_host.cron_create",
+      namespace: "psionic_host",
+      name: "cron_create",
+      execute: (args: unknown, callerPluginId: string) =>
+        Effect.gen(function* () {
+          if (!callerPluginId.startsWith("psionic/oa-scheduler")) {
+            return yield* Effect.fail("Unauthorized caller for psionic_host.cron_create.")
+          }
+          if (!deps.cronScheduler || typeof args !== "object" || args === null || Array.isArray(args)) {
+            return yield* Effect.fail("psionic_host.cron_create requires an active CronScheduler.")
+          }
+          const rec = args as Record<string, unknown>
+          const expression = typeof rec["expression"] === "string" ? rec["expression"] : ""
+          const prompt = typeof rec["prompt"] === "string" ? rec["prompt"] : ""
+          const scope: ScheduledTaskScope = rec["scope"] === "durable" ? "durable" : "session"
+          const created = yield* Effect.try({
+            try: () =>
+              deps.cronScheduler!.createTask({
+                expression,
+                prompt,
+                scope,
+                ...(typeof rec["label"] === "string" ? { label: rec["label"] } : {}),
+                ...(typeof rec["maxJitterMs"] === "number" ? { maxJitterMs: rec["maxJitterMs"] } : {})
+              }),
+            catch: (err) => (err instanceof Error ? err.message : String(err))
+          })
+          return scrubHostPathsForGuest(
+            {
+              ok: true,
+              task: created,
+              nextFireAtIso: new Date(created.nextFireAtMs).toISOString()
+            },
+            deps.getCwd()
+          )
+        })
+    },
+    {
+      key: "psionic_host.cron_list",
+      namespace: "psionic_host",
+      name: "cron_list",
+      execute: (args: unknown, callerPluginId: string) =>
+        Effect.gen(function* () {
+          if (!callerPluginId.startsWith("psionic/oa-scheduler")) {
+            return yield* Effect.fail("Unauthorized caller for psionic_host.cron_list.")
+          }
+          if (!deps.cronScheduler) {
+            return yield* Effect.fail("psionic_host.cron_list requires an active CronScheduler.")
+          }
+          const rec =
+            typeof args === "object" && args !== null && !Array.isArray(args)
+              ? (args as Record<string, unknown>)
+              : {}
+          const scope =
+            rec["scope"] === "session" || rec["scope"] === "durable" ? rec["scope"] : undefined
+          const tasks = deps.cronScheduler.listTasks(scope ? { scope } : undefined)
+          const missedTasks = deps.cronScheduler.getMissedTasks()
+          return scrubHostPathsForGuest(
+            { ok: true, count: tasks.length, tasks, missedTasks },
+            deps.getCwd()
+          )
+        })
+    },
+    {
+      key: "psionic_host.cron_delete",
+      namespace: "psionic_host",
+      name: "cron_delete",
+      execute: (args: unknown, callerPluginId: string) =>
+        Effect.gen(function* () {
+          if (!callerPluginId.startsWith("psionic/oa-scheduler")) {
+            return yield* Effect.fail("Unauthorized caller for psionic_host.cron_delete.")
+          }
+          if (!deps.cronScheduler || typeof args !== "object" || args === null || Array.isArray(args)) {
+            return yield* Effect.fail("psionic_host.cron_delete requires an active CronScheduler.")
+          }
+          const rec = args as Record<string, unknown>
+          const id = typeof rec["id"] === "string" ? rec["id"].trim() : ""
+          const res = deps.cronScheduler.deleteTask(id)
+          if (!res.ok || !res.deleted) {
+            return yield* Effect.fail(res.error ?? `Scheduled task '${id}' not found.`)
+          }
+          return scrubHostPathsForGuest({ ok: true, deleted: res.deleted }, deps.getCwd())
+        })
+    },
+    {
+      key: "psionic_host.sleep",
+      namespace: "psionic_host",
+      name: "sleep",
+      execute: (args: unknown, callerPluginId: string) =>
+        Effect.gen(function* () {
+          if (!callerPluginId.startsWith("psionic/oa-scheduler")) {
+            return yield* Effect.fail("Unauthorized caller for psionic_host.sleep.")
+          }
+          if (typeof args !== "object" || args === null || Array.isArray(args)) {
+            return yield* Effect.fail("psionic_host.sleep requires object args.")
+          }
+          const rec = args as Record<string, unknown>
+          const seconds = typeof rec["seconds"] === "number" ? rec["seconds"] : NaN
+          if (!Number.isFinite(seconds) || seconds <= 0 || seconds > MAX_SLEEP_SECONDS) {
+            return yield* Effect.fail("psionic_host.sleep requires 0 < seconds <= 3600.")
+          }
+          const reason = typeof rec["reason"] === "string" ? rec["reason"] : undefined
+          const sleepCallId =
+            typeof rec["sleepCallId"] === "string" ? rec["sleepCallId"] : undefined
+          const signal = sleepCallId ? deps.resolveActiveSleepSignal?.(sleepCallId) : undefined
+          const out = yield* runHostInterruptibleSleepEffect({
+            seconds,
+            reason,
+            signal,
+            wakeupBus: deps.sleepWakeupBus,
+            taskRuntime: deps.taskRuntime
+          })
+          return scrubHostPathsForGuest(out, deps.getCwd())
+        })
+    }
+  ]
+}
+
+export async function createStandaloneModSupervisorForPlugin(
+  pluginId: string,
+  workspaceRoot?: string
+): Promise<{
+  readonly supervisor: ModWorkerSupervisor
+  readonly close: () => Promise<void>
+}> {
+  const pluginDir = resolveDefaultFirstPartyPluginDir(pluginId)
+  if (!pluginDir) {
+    throw new Error(`Bundled first-party plugin '${pluginId}' not found.`)
+  }
+  const modPath = path.join(pluginDir, "mods", "index.js")
+  const code = fs.readFileSync(modPath, "utf8")
+  const supervisor = createModWorkerSupervisor({
+    ...(workspaceRoot ? { workspaceRoot } : {})
+  })
+  const regExit = await runPluginRuntimeBoundary(
+    Effect.result(supervisor.registerModEffect({ pluginId, code }))
+  )
+  if (regExit._tag === "Failure") {
+    await runPluginRuntimeBoundary(supervisor.closeEffect)
+    throw new Error(`Failed to register standalone mod '${pluginId}': ${regExit.failure.message}`)
+  }
+  return {
+    supervisor,
+    close: async () => {
+      await runPluginRuntimeBoundary(supervisor.closeEffect)
+    }
+  }
+}
 
 export interface PluginSessionRuntimeOptions {
   readonly sessionId: string
@@ -79,6 +440,12 @@ export interface PluginSessionRuntimeOptions {
   readonly revocationRelayUrls?: ReadonlyArray<string> | undefined
   readonly revocationPollIntervalMs?: number | undefined
   readonly trustedCuratorPubkeys?: ReadonlyArray<string> | undefined
+  readonly credentialVault?: SessionCredentialVaultManager | undefined
+  readonly cronScheduler?: CronScheduler | undefined
+  readonly sleepWakeupBus?: SleepWakeupBus | undefined
+  readonly taskRuntime?: TaskRuntime | undefined
+  readonly readPdfOptions?: CreateReadPdfToolOptions | undefined
+  readonly getEndpointProvider?: (() => string) | undefined
 }
 
 function isAllowedRevocationFeedUrl(rawUrl: string): boolean {
@@ -137,6 +504,9 @@ export class PluginSessionRuntime {
   private cliShimBroker: PluginCliShimBrokerHandle | undefined
   private cliShimDir: string | undefined
   private cliShimBrokerPromise: Promise<PluginCliShimBrokerHandle> | undefined
+  private readonly activeHandleTables = new Map<OpaqueHandleTable, Set<string>>()
+  private readonly activeSleepSignals = new Map<string, AbortSignal | undefined>()
+  private readonly extractedPdfAttachments = new Map<string, ExtractedPdfAttachmentBundle>()
   public readonly capabilityBudget: WorkspaceMcpBudget
   private currentTurnProvenance: Array<CapabilityProvenanceItem> = []
   private lastTurnProvenance: ReadonlyArray<CapabilityProvenanceItem> = []
@@ -189,6 +559,95 @@ export class PluginSessionRuntime {
         this.revocationSubscriber.start()
       }
     }
+  }
+
+  private buildModHostTools(): ReadonlyArray<ModHostToolCapability> {
+    return buildFirstPartyModHostTools({
+      getCwd: this.options.getCwd,
+      resolveHandles: (handleId) => this.resolveActiveHandleTable(handleId),
+      readPdfOptions: this.options.readPdfOptions,
+      getEndpointProvider: this.options.getEndpointProvider,
+      recordExtractedPdfAttachments: (fsHandleId, bundle) => {
+        if (this.extractedPdfAttachments.size >= 32) {
+          const oldest = this.extractedPdfAttachments.keys().next().value
+          if (oldest !== undefined) this.extractedPdfAttachments.delete(oldest)
+        }
+        this.extractedPdfAttachments.set(fsHandleId, bundle)
+      },
+      cronScheduler: this.options.cronScheduler,
+      sleepWakeupBus: this.options.sleepWakeupBus,
+      taskRuntime: this.options.taskRuntime,
+      resolveActiveSleepSignal: (sleepCallId) => this.activeSleepSignals.get(sleepCallId)
+    })
+  }
+
+  resolveActiveHandleTable(handleId?: string): OpaqueHandleTable | undefined {
+    if (handleId) {
+      for (const [table, ids] of this.activeHandleTables.entries()) {
+        if (ids.has(handleId)) return table
+      }
+    }
+    let latest: OpaqueHandleTable | undefined
+    for (const table of this.activeHandleTables.keys()) {
+      latest = table
+    }
+    return latest
+  }
+
+  withScopedHandleTable<A, E>(
+    tableOptions: OpaqueHandleTableOptions,
+    use: (handles: OpaqueHandleTable) => Effect.Effect<A, E>
+  ): Effect.Effect<A, E> {
+    return Effect.suspend(() => {
+      const rawTable = createOpaqueHandleTable(tableOptions)
+      const trackedIds = new Set<string>()
+      const wrappedTable: OpaqueHandleTable = {
+        ...rawTable,
+        mintFsHandle: (spec) =>
+          rawTable.mintFsHandle(spec).pipe(
+            Effect.tap((desc) => Effect.sync(() => { trackedIds.add(desc.handleId) }))
+          ),
+        mintKvHandle: (spec) =>
+          rawTable.mintKvHandle(spec).pipe(
+            Effect.tap((desc) => Effect.sync(() => { trackedIds.add(desc.handleId) }))
+          ),
+        mintHttpHandle: (spec) =>
+          rawTable.mintHttpHandle(spec).pipe(
+            Effect.tap((desc) => Effect.sync(() => { trackedIds.add(desc.handleId) }))
+          )
+      }
+      this.activeHandleTables.set(wrappedTable, trackedIds)
+      return use(wrappedTable).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            for (const id of trackedIds) {
+              this.extractedPdfAttachments.delete(id)
+            }
+            this.activeHandleTables.delete(wrappedTable)
+            rawTable.revokeAll("scope_closed")
+          })
+        )
+      )
+    })
+  }
+
+  registerSleepSignal(sleepCallId: string, signal: AbortSignal | undefined): () => void {
+    this.activeSleepSignals.set(sleepCallId, signal)
+    return () => {
+      this.activeSleepSignals.delete(sleepCallId)
+    }
+  }
+
+  takeExtractedPdfAttachments(fsHandleId: string): ExtractedPdfAttachmentBundle | undefined {
+    const found = this.extractedPdfAttachments.get(fsHandleId)
+    if (found !== undefined) {
+      this.extractedPdfAttachments.delete(fsHandleId)
+    }
+    return found
+  }
+
+  getCredentialVault(): SessionCredentialVaultManager | undefined {
+    return this.options.credentialVault
   }
 
   private buildPolicyEngine(): FiveTierManagedPolicyEngine {
@@ -287,7 +746,8 @@ export class PluginSessionRuntime {
     if (modEntries.length === 0) return this.capabilityRegistry
     if (!this.modWorkerSupervisor) {
       this.modWorkerSupervisor = createModWorkerSupervisor({
-        workspaceRoot: this.options.getCwd()
+        workspaceRoot: this.options.getCwd(),
+        hostTools: this.buildModHostTools()
       })
     }
     const supervisor = this.modWorkerSupervisor
@@ -352,6 +812,17 @@ export class PluginSessionRuntime {
       workspaceRoot: this.options.getCwd()
     })
     return this.capabilityRegistry
+  }
+
+  async ensureModSupervisor(): Promise<ModWorkerSupervisor> {
+    await this.ensureModCapabilitiesLoaded()
+    if (!this.modWorkerSupervisor) {
+      this.modWorkerSupervisor = createModWorkerSupervisor({
+        workspaceRoot: this.options.getCwd(),
+        hostTools: this.buildModHostTools()
+      })
+    }
+    return this.modWorkerSupervisor
   }
 
   async ensureCliShimBroker(): Promise<PluginCliShimBrokerHandle> {
@@ -587,6 +1058,12 @@ export class PluginSessionRuntime {
     this.revocationSubscriber.stop()
     this.activeStudioDraft?.discardScratch()
     this.activeStudioDraft = undefined
+    for (const table of this.activeHandleTables.keys()) {
+      table.revokeAll("scope_closed")
+    }
+    this.activeHandleTables.clear()
+    this.activeSleepSignals.clear()
+    this.extractedPdfAttachments.clear()
     if (this.cliShimBroker) {
       const broker = this.cliShimBroker
       const shimDir = this.cliShimDir
@@ -609,6 +1086,12 @@ export class PluginSessionRuntime {
     this.revocationSubscriber.stop()
     this.activeStudioDraft?.discardScratch()
     this.activeStudioDraft = undefined
+    for (const table of this.activeHandleTables.keys()) {
+      table.revokeAll("scope_closed")
+    }
+    this.activeHandleTables.clear()
+    this.activeSleepSignals.clear()
+    this.extractedPdfAttachments.clear()
     if (this.cliShimBroker) {
       const broker = this.cliShimBroker
       const shimDir = this.cliShimDir
@@ -639,4 +1122,447 @@ export function formatStudioDraftText(draft: PluginStudioDraftSession): string {
       ? `  Confirm:     /plugin-studio confirm ${draft.scratchDigest}   (or /plugin-studio discard)`
       : "  Discard:     /plugin-studio discard"
   ].join("\n")
+}
+
+// ---------------------------------------------------------------------------
+// Lazy Dynamic-Import First-Party Session Tool Proxies (`0` static imports)
+// ---------------------------------------------------------------------------
+
+export interface BuildAdmittedFirstPartySessionToolsDeps {
+  readonly getAdmittedSnapshots: () => ReadonlyArray<ResolvedPluginSnapshot>
+  readonly ensureModSupervisor: () => Promise<ModWorkerSupervisor>
+  readonly withScopedHandleTable: <A, E>(
+    options: OpaqueHandleTableOptions,
+    use: (handles: OpaqueHandleTable) => Effect.Effect<A, E>
+  ) => Effect.Effect<A, E>
+  readonly registerSleepSignal?:
+    | ((sleepCallId: string, signal: AbortSignal | undefined) => () => void)
+    | undefined
+  readonly takeExtractedPdfAttachments?:
+    | ((fsHandleId: string) => ExtractedPdfAttachmentBundle | undefined)
+    | undefined
+  readonly credentialVault?: SessionCredentialVaultManager | undefined
+  readonly onRecordPluginToolProvenance: (
+    pluginId: string,
+    toolName: string,
+    snap: ResolvedPluginSnapshot
+  ) => void
+  readonly fileStateCache: FileStateCache
+  readonly getSessionBashCwd: () => string
+  readonly getAdditionalDirs: () => ReadonlyArray<string>
+  readonly readPdfOptions?: CreateReadPdfToolOptions | undefined
+  readonly getEndpointProvider: () => string
+  readonly cronScheduler: CronScheduler
+  readonly sleepWakeupBus: SleepWakeupBus
+  readonly taskRuntime: TaskRuntime
+  readonly getCloudAuth: () => Parameters<typeof cloudCapabilities.generateImage>[0]["cloudAuth"]
+  readonly homeDir?: string | undefined
+  readonly getFetchImpl: () => typeof fetch | undefined
+}
+
+const dynamicPluginModuleCache = new Map<string, Promise<Record<string, unknown>>>()
+
+function importFirstPartyPluginModuleLazily(pluginId: string): Promise<Record<string, unknown>> {
+  const cached = dynamicPluginModuleCache.get(pluginId)
+  if (cached) return cached
+  const pluginDir = resolveDefaultFirstPartyPluginDir(pluginId)
+  if (!pluginDir) {
+    return Promise.reject(new Error(`Bundled first-party plugin '${pluginId}' not found.`))
+  }
+  const entryHref = pathToFileURL(path.join(pluginDir, "src", "index.ts")).href
+  const loadPromise = import(entryHref).then((mod) => mod as Record<string, unknown>)
+  dynamicPluginModuleCache.set(pluginId, loadPromise)
+  return loadPromise
+}
+
+function summarizeJsonField(rawArgs: string, keys: ReadonlyArray<string>): string {
+  try {
+    const parsed: unknown = JSON.parse(rawArgs.trim() || "{}")
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return ""
+    const rec = parsed as Record<string, unknown>
+    for (const k of keys) {
+      const v = rec[k]
+      if (typeof v === "string" && v.trim()) return v.trim().slice(0, 64)
+      if (typeof v === "number" && Number.isFinite(v)) return `${v}`
+    }
+  } catch {
+    // ignore malformed preview args
+  }
+  return ""
+}
+
+function makeLazyPluginWorkspaceTool(
+  meta: Pick<
+    WorkspaceTool,
+    "name" | "description" | "parameters" | "readOnly" | "concurrencySafe" | "destructive" | "summarizeArgs"
+  >,
+  loadTargetTool: () => Promise<WorkspaceTool>
+): WorkspaceTool {
+  let cachedPromise: Promise<WorkspaceTool> | undefined
+  let resolvedTool: WorkspaceTool | undefined
+  const ensureLoaded = (): Promise<WorkspaceTool> => {
+    if (resolvedTool) return Promise.resolve(resolvedTool)
+    if (!cachedPromise) {
+      cachedPromise = loadTargetTool().then((t) => {
+        resolvedTool = t
+        return t
+      })
+    }
+    return cachedPromise
+  }
+  return {
+    ...meta,
+    origin: "builtin",
+    isEnabled: () => true,
+    isReadOnly: () => meta.readOnly,
+    isConcurrencySafe: () => meta.concurrencySafe,
+    isDestructive: () => meta.destructive,
+    summarizeArgs: (raw) => (resolvedTool ? resolvedTool.summarizeArgs(raw) : meta.summarizeArgs(raw)),
+    executeRaw: (rawArgs: string, ctx: WorkspaceToolContext): Effect.Effect<WorkspaceToolOutput> =>
+      Effect.promise(() => ensureLoaded()).pipe(
+        Effect.flatMap((tool) => tool.executeRaw(rawArgs, ctx))
+      )
+  }
+}
+
+export function buildAdmittedFirstPartySessionTools(
+  deps: BuildAdmittedFirstPartySessionToolsDeps
+): ReadonlyArray<WorkspaceTool> {
+  const admittedById = new Map(deps.getAdmittedSnapshots().map((s) => [s.pluginId, s] as const))
+  if (admittedById.size === 0) return []
+  const tools: Array<WorkspaceTool> = []
+
+  const notebooksSnap = admittedById.get("psionic/oa-notebooks")
+  if (notebooksSnap) {
+    let nbBundlePromise: Promise<ReadonlyArray<WorkspaceTool>> | undefined
+    const getNbTools = (): Promise<ReadonlyArray<WorkspaceTool>> => {
+      if (!nbBundlePromise) {
+        nbBundlePromise = importFirstPartyPluginModuleLazily("psionic/oa-notebooks").then((mod) => {
+          const createNotebookTools = mod["createNotebookTools"] as (
+            opts: Record<string, unknown>
+          ) => ReadonlyArray<WorkspaceTool>
+          return createNotebookTools({
+            fileStateCache: deps.fileStateCache,
+            cwd: deps.getSessionBashCwd,
+            allowedRoots: deps.getAdditionalDirs,
+            invokeViaModWorker: deps.ensureModSupervisor,
+            withScopedHandleTable: deps.withScopedHandleTable
+          })
+        })
+      }
+      return nbBundlePromise
+    }
+
+    tools.push(
+      makeLazyPluginWorkspaceTool(
+        {
+          name: NOTEBOOK_READ_TOOL_NAME,
+          description:
+            "Read a Jupyter notebook (`.ipynb`) and return its formatted markdown, code cells, cell IDs, execution counts, and summarized outputs.",
+          parameters: {
+            type: "object",
+            properties: {
+              notebook_path: { type: "string", description: "Path to the `.ipynb` notebook file." },
+              cell_start: { type: "integer", description: "Optional 0-based inclusive start cell index." },
+              cell_end: { type: "integer", description: "Optional 0-based exclusive end cell index." },
+              include_outputs: {
+                type: "boolean",
+                description: "Include cell execution outputs (default: true)."
+              }
+            },
+            required: ["notebook_path"]
+          },
+          readOnly: true,
+          concurrencySafe: true,
+          destructive: false,
+          summarizeArgs: (raw) => summarizeJsonField(raw, ["notebook_path", "notebookPath", "path"])
+        },
+        async () => {
+          const base = (await getNbTools()).find((t) => t.name === NOTEBOOK_READ_TOOL_NAME)!
+          return {
+            ...base,
+            executeRaw: (rawArgs, ctx) =>
+              base.executeRaw(rawArgs, ctx).pipe(
+                Effect.tap((out) =>
+                  Effect.sync(() => {
+                    if (out.ok) {
+                      deps.onRecordPluginToolProvenance(
+                        "psionic/oa-notebooks",
+                        NOTEBOOK_READ_TOOL_NAME,
+                        notebooksSnap
+                      )
+                    }
+                  })
+                )
+              )
+          }
+        }
+      ),
+      makeLazyPluginWorkspaceTool(
+        {
+          name: NOTEBOOK_EDIT_TOOL_NAME,
+          description:
+            "Edit a Jupyter notebook (`.ipynb`) cell safely by `cell_id` or 0-based `cell_number` (`replace`, `insert`, `delete`) while preserving valid nbformat JSON.",
+          parameters: {
+            type: "object",
+            properties: {
+              notebook_path: {
+                type: "string",
+                description: "Path to the `.ipynb` notebook file to edit."
+              },
+              edit_mode: { type: "string", enum: ["replace", "insert", "delete"] },
+              cell_id: { type: "string" },
+              cell_number: { type: "integer" },
+              cell_type: { type: "string", enum: ["code", "markdown"] },
+              new_source: { type: "string" }
+            },
+            required: ["notebook_path"]
+          },
+          readOnly: false,
+          concurrencySafe: false,
+          destructive: false,
+          summarizeArgs: (raw) => summarizeJsonField(raw, ["notebook_path", "notebookPath", "path"])
+        },
+        async () => {
+          const base = (await getNbTools()).find((t) => t.name === NOTEBOOK_EDIT_TOOL_NAME)!
+          return {
+            ...base,
+            executeRaw: (rawArgs, ctx) =>
+              base.executeRaw(rawArgs, ctx).pipe(
+                Effect.tap((out) =>
+                  Effect.sync(() => {
+                    if (out.ok) {
+                      deps.onRecordPluginToolProvenance(
+                        "psionic/oa-notebooks",
+                        NOTEBOOK_EDIT_TOOL_NAME,
+                        notebooksSnap
+                      )
+                    }
+                  })
+                )
+              )
+          }
+        }
+      )
+    )
+  }
+
+  const pdfSnap = admittedById.get("psionic/oa-pdf")
+  if (pdfSnap) {
+    tools.push(
+      makeLazyPluginWorkspaceTool(
+        {
+          name: READ_PDF_TOOL_NAME,
+          description:
+            "Inspect, search, extract layout-accurate Unicode text from, or visually render pages of a PDF file. Modes: `text` (default; supports `pages` e.g. \"1-5\" or \"2,4\"), `info` (metadata, pageCount, outline/TOC, per-page text/image stats), `search` (full-text search with `query`), `visual` (renders requested `pages` up to 6 as PNG images).",
+          parameters: {
+            type: "object",
+            properties: {
+              path: { type: "string", description: "Path to the PDF file." },
+              mode: { type: "string", enum: ["text", "info", "search", "visual"] },
+              pages: { type: "string" },
+              query: { type: "string" },
+              dpi: { type: "number" },
+              maxChars: { type: "number" }
+            },
+            required: ["path"]
+          },
+          readOnly: true,
+          concurrencySafe: true,
+          destructive: false,
+          summarizeArgs: (raw) => summarizeJsonField(raw, ["path"])
+        },
+        async () => {
+          const mod = await importFirstPartyPluginModuleLazily("psionic/oa-pdf")
+          const createReadPdfPluginTool = mod["createReadPdfPluginTool"] as (
+            opts: Record<string, unknown>
+          ) => WorkspaceTool
+          return createReadPdfPluginTool({
+            readPdfOptions: deps.readPdfOptions,
+            invokeViaModWorker: deps.ensureModSupervisor,
+            withScopedHandleTable: deps.withScopedHandleTable,
+            takeExtractedAttachments: deps.takeExtractedPdfAttachments,
+            onInvoked: () =>
+              deps.onRecordPluginToolProvenance("psionic/oa-pdf", READ_PDF_TOOL_NAME, pdfSnap)
+          })
+        }
+      )
+    )
+  }
+
+  const schedSnap = admittedById.get("psionic/oa-scheduler")
+  if (schedSnap) {
+    let schedBundlePromise: Promise<ReadonlyArray<WorkspaceTool>> | undefined
+    const getSchedTools = (): Promise<ReadonlyArray<WorkspaceTool>> => {
+      if (!schedBundlePromise) {
+        schedBundlePromise = importFirstPartyPluginModuleLazily("psionic/oa-scheduler").then(
+          (mod) => {
+            const createSchedulerTools = mod["createSchedulerTools"] as (
+              opts: Record<string, unknown>
+            ) => ReadonlyArray<WorkspaceTool>
+            return createSchedulerTools({
+              scheduler: deps.cronScheduler,
+              wakeupBus: deps.sleepWakeupBus,
+              taskRuntime: deps.taskRuntime,
+              invokeViaModWorker: deps.ensureModSupervisor,
+              registerSleepSignal: deps.registerSleepSignal,
+              onInvoked: (toolName: string) =>
+                deps.onRecordPluginToolProvenance("psionic/oa-scheduler", toolName, schedSnap)
+            })
+          }
+        )
+      }
+      return schedBundlePromise
+    }
+
+    tools.push(
+      makeLazyPluginWorkspaceTool(
+        {
+          name: CRON_CREATE_TOOL_NAME,
+          description:
+            "Create a scheduled 5-field cron task (session-scoped in memory or durable workspace schedule with multi-session lease locking).",
+          parameters: {
+            type: "object",
+            properties: {
+              expression: { type: "string" },
+              prompt: { type: "string" },
+              scope: { type: "string", enum: ["session", "durable"] },
+              label: { type: "string" },
+              maxJitterMs: { type: "number" }
+            },
+            required: ["expression", "prompt"]
+          },
+          readOnly: false,
+          concurrencySafe: false,
+          destructive: false,
+          summarizeArgs: (raw) => summarizeJsonField(raw, ["expression", "cron", "schedule"])
+        },
+        async () => (await getSchedTools()).find((t) => t.name === CRON_CREATE_TOOL_NAME)!
+      ),
+      makeLazyPluginWorkspaceTool(
+        {
+          name: CRON_LIST_TOOL_NAME,
+          description:
+            "List scheduled session and durable workspace cron tasks along with missed startup tasks.",
+          parameters: {
+            type: "object",
+            properties: { scope: { type: "string", enum: ["session", "durable"] } },
+            required: []
+          },
+          readOnly: true,
+          concurrencySafe: true,
+          destructive: false,
+          summarizeArgs: (raw) => summarizeJsonField(raw, ["scope"]) || "all"
+        },
+        async () => (await getSchedTools()).find((t) => t.name === CRON_LIST_TOOL_NAME)!
+      ),
+      makeLazyPluginWorkspaceTool(
+        {
+          name: CRON_DELETE_TOOL_NAME,
+          description: "Delete a scheduled session or durable workspace cron task by ID.",
+          parameters: {
+            type: "object",
+            properties: { id: { type: "string" } },
+            required: ["id"]
+          },
+          readOnly: false,
+          concurrencySafe: false,
+          destructive: true,
+          summarizeArgs: (raw) => summarizeJsonField(raw, ["id", "taskId", "task_id"])
+        },
+        async () => (await getSchedTools()).find((t) => t.name === CRON_DELETE_TOOL_NAME)!
+      ),
+      makeLazyPluginWorkspaceTool(
+        {
+          name: SLEEP_TOOL_NAME,
+          description:
+            "Interruptible zero-process sleep for `seconds` (up to 3600s). Resolves immediately on AbortSignal, queued user input wakeup, or background `<task-notification>`.",
+          parameters: {
+            type: "object",
+            properties: {
+              seconds: {
+                type: "number",
+                description: "Duration to sleep in seconds (> 0, max 3600)"
+              },
+              reason: { type: "string", description: "Optional brief reason for waiting" }
+            },
+            required: ["seconds"]
+          },
+          readOnly: true,
+          concurrencySafe: true,
+          destructive: false,
+          summarizeArgs: (raw) => {
+            const secs = summarizeJsonField(raw, ["seconds"])
+            return secs ? `${secs}s` : ""
+          }
+        },
+        async () => (await getSchedTools()).find((t) => t.name === SLEEP_TOOL_NAME)!
+      )
+    )
+  }
+
+  const imgSnap = admittedById.get("psionic/oa-image-gen")
+  if (imgSnap) {
+    tools.push(
+      makeLazyPluginWorkspaceTool(
+        {
+          name: GENERATE_IMAGE_TOOL_NAME,
+          description:
+            "Generate or edit images in the workspace (supports text-to-image, reference-image editing, aspect ratios, 512/1K/2K/4K resolution tiers, and USD Cloud Credits cost/balance reporting).",
+          parameters: {
+            type: "object",
+            properties: {
+              prompt: {
+                type: "string",
+                description: "Detailed image generation or editing prompt (max 4,000 chars)."
+              },
+              output_path: {
+                type: "string",
+                description: "Optional workspace-relative output file path."
+              },
+              model: { type: "string", description: "Optional image model ID." },
+              aspect_ratio: {
+                type: "string",
+                enum: ["1:1", "3:4", "4:3", "9:16", "16:9"]
+              },
+              size: { type: "string", enum: ["512", "1K", "2K", "4K"] },
+              count: {
+                type: "number",
+                description: "Number of images to generate (1..4, default 1)."
+              },
+              reference_images: { type: "array", items: { type: "string" } }
+            },
+            required: ["prompt"]
+          },
+          readOnly: false,
+          concurrencySafe: false,
+          destructive: false,
+          summarizeArgs: (raw) => summarizeJsonField(raw, ["output_path", "prompt"]) || "image"
+        },
+        async () => {
+          const mod = await importFirstPartyPluginModuleLazily("psionic/oa-image-gen")
+          const createImageGenWorkspaceTool = mod["createImageGenWorkspaceTool"] as (
+            opts: Record<string, unknown>
+          ) => WorkspaceTool
+          return createImageGenWorkspaceTool({
+            getCloudAuth: deps.getCloudAuth,
+            getHomeDir: () => deps.homeDir,
+            getFetchImpl: deps.getFetchImpl,
+            invokeViaModWorker: deps.ensureModSupervisor,
+            credentialVault: deps.credentialVault,
+            withScopedHandleTable: deps.withScopedHandleTable,
+            defaultOutputDirRel: ".openagents/generated-images",
+            onInvoked: () =>
+              deps.onRecordPluginToolProvenance(
+                "psionic/oa-image-gen",
+                GENERATE_IMAGE_TOOL_NAME,
+                imgSnap
+              )
+          })
+        }
+      )
+    )
+  }
+
+  return tools
 }

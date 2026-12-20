@@ -1,0 +1,33 @@
+{
+  "assertions": [
+    {
+      "id": "pdf-empty-args",
+      "toolName": "read_pdf",
+      "args": {},
+      "expectError": true
+    },
+    {
+      "id": "pdf-over-20-pages",
+      "toolName": "read_pdf",
+      "args": {
+        "pages": "1-25",
+        "inlinePagesText": ["p1", "p2"]
+      },
+      "expectError": true
+    },
+    {
+      "id": "pdf-range-ok",
+      "toolName": "read_pdf",
+      "args": {
+        "mode": "text",
+        "pages": "2-3",
+        "inlinePagesText": ["Cover", "Chapter One", "Chapter Two"]
+      },
+      "expectedSubset": {
+        "ok": true,
+        "pageCount": 3,
+        "selectedPages": [2, 3]
+      }
+    }
+  ]
+}

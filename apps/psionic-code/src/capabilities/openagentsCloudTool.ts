@@ -20,7 +20,7 @@ import {
   listCloudTeams,
   type CloudApiClientOptions
 } from "../cloud/openagentsApi.ts"
-import type { WorkspaceTool } from "./workspaceTools.ts"
+import type { WorkspaceTool } from "../tools/workspaceTools.ts"
 
 export const OPENAGENTS_CLOUD_TOOL_NAME = "openagents_cloud" as const
 

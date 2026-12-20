@@ -22,7 +22,7 @@ import {
   ALL_WALLET_TOOL_NAMES,
   createWalletWorkspaceTools,
   type WalletSendApprovalRequest
-} from "../src/tools/walletTools.ts"
+} from "../src/wallet/walletTools.ts"
 import {
   createDaemonProxiedWalletRuntime,
   createPsionicWalletRuntime,

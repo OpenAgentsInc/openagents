@@ -17,6 +17,11 @@ import {
   t,
   type CliRenderer
 } from "@opentui/core"
+import {
+  buildUninstalledDefaultCatalogEntries,
+  installDefaultFirstPartyPlugin,
+  resolveDefaultFirstPartyPluginDir
+} from "../plugins/defaultCatalog.ts"
 import { formatUsdMicrosExact, type QuarantineItem } from "../plugins/manifest.ts"
 import {
   approvePluginCapability,
@@ -50,6 +55,8 @@ export type PluginsControlCenterResult = {
 export interface PluginsControlCenterState {
   readonly view: PluginsControlCenterView
   readonly entries: ReadonlyArray<ReconciledPluginEntry>
+  readonly defaultCatalogEntries: ReadonlyArray<ReconciledPluginEntry>
+  readonly showDefaultCatalog: boolean
   readonly filteredEntries: ReadonlyArray<ReconciledPluginEntry>
   readonly searchQuery: string
   readonly searchMode: boolean
@@ -68,6 +75,7 @@ export interface PluginsControlCenterState {
 
 export interface CreatePluginsControlCenterOptions extends ReconcilePluginsOptions {
   readonly initialPluginId?: string | undefined
+  readonly includeDefaultCatalog?: boolean | undefined
   readonly maxVisibleRows?: number | undefined
   readonly loadCatalog?: (() => ReconciledPluginCatalog) | undefined
   readonly onToggleEnabled?: ((pluginId: string, enabled: boolean) => void) | undefined
@@ -82,6 +90,7 @@ const LIST_VIEW_HINTS: ReadonlyArray<ModalActionHint> = [
   { key: "Enter", label: "inspect", emphasized: true },
   { key: "/", label: "filter" },
   { key: "e", label: "toggle" },
+  { key: "c", label: "catalog" },
   { key: "a", label: "approve" },
   { key: "r", label: "refresh" },
   { key: "Esc", label: "close" }
@@ -207,15 +216,24 @@ export class PluginsControlCenterController {
   constructor(options: CreatePluginsControlCenterOptions = {}) {
     this.options = options
     const catalog = this.readCatalog()
+    const defaultCatalogEntries = buildUninstalledDefaultCatalogEntries(
+      new Set(catalog.entries.map((e) => e.snapshot.pluginId))
+    )
+    const showDefaultCatalog = options.includeDefaultCatalog === true
+    const visiblePool = showDefaultCatalog
+      ? [...catalog.entries, ...defaultCatalogEntries]
+      : catalog.entries
     const maxVisibleRows = Math.max(4, options.maxVisibleRows ?? 10)
     const initialEntry = options.initialPluginId
-      ? catalog.entries.find((e) => e.snapshot.pluginId === options.initialPluginId)
+      ? visiblePool.find((e) => e.snapshot.pluginId === options.initialPluginId)
       : undefined
 
     this.state = {
       view: initialEntry ? "plugin-detail" : "plugins",
       entries: catalog.entries,
-      filteredEntries: catalog.entries,
+      defaultCatalogEntries,
+      showDefaultCatalog,
+      filteredEntries: visiblePool,
       searchQuery: "",
       searchMode: false,
       selectedPluginIndex: 0,
@@ -252,18 +270,25 @@ export class PluginsControlCenterController {
 
   refresh(notice?: string): void {
     const catalog = this.readCatalog()
-    const filtered = filterEntries(catalog.entries, this.state.searchQuery)
+    const defaultCatalogEntries = buildUninstalledDefaultCatalogEntries(
+      new Set(catalog.entries.map((e) => e.snapshot.pluginId))
+    )
+    const visiblePool = this.state.showDefaultCatalog
+      ? [...catalog.entries, ...defaultCatalogEntries]
+      : catalog.entries
+    const filtered = filterEntries(visiblePool, this.state.searchQuery)
     const clampedIdx = Math.max(
       0,
       Math.min(this.state.selectedPluginIndex, Math.max(0, filtered.length - 1))
     )
     const activeEntry = this.state.activePluginId
-      ? catalog.entries.find((e) => e.snapshot.pluginId === this.state.activePluginId)
+      ? visiblePool.find((e) => e.snapshot.pluginId === this.state.activePluginId)
       : undefined
 
     this.state = {
       ...this.state,
       entries: catalog.entries,
+      defaultCatalogEntries,
       filteredEntries: filtered,
       selectedPluginIndex: clampedIdx,
       ...(this.state.view === "plugin-detail" && !activeEntry
@@ -293,14 +318,42 @@ export class PluginsControlCenterController {
 
   private getActiveEntry(): ReconciledPluginEntry | undefined {
     if (this.state.view === "plugin-detail" && this.state.activePluginId) {
-      return this.state.entries.find((e) => e.snapshot.pluginId === this.state.activePluginId)
+      return (
+        this.state.entries.find((e) => e.snapshot.pluginId === this.state.activePluginId) ??
+        this.state.defaultCatalogEntries.find(
+          (e) => e.snapshot.pluginId === this.state.activePluginId
+        )
+      )
     }
     return this.state.filteredEntries[this.state.selectedPluginIndex]
+  }
+
+  installDefaultCatalogPlugin(pluginId: string): void {
+    try {
+      const installed = installDefaultFirstPartyPlugin(pluginId, {
+        homeDir: this.options.homeDir,
+        pluginsRootDir: this.options.pluginsRootDir,
+        enable: true,
+        approveCapabilities: true
+      })
+      this.state = { ...this.state, mutated: true }
+      this.refresh(`Installed and enabled ${installed.snapshot.pluginId}.`)
+    } catch (err) {
+      this.state = {
+        ...this.state,
+        error: err instanceof Error ? err.message : String(err)
+      }
+      this.options.onChange?.()
+    }
   }
 
   private toggleEntryEnabled(entry: ReconciledPluginEntry | undefined): void {
     if (!entry) return
     if (!entry.installed) {
+      if (resolveDefaultFirstPartyPluginDir(entry.snapshot.pluginId)) {
+        this.installDefaultCatalogPlugin(entry.snapshot.pluginId)
+        return
+      }
       this.state = {
         ...this.state,
         error: `Install '${entry.snapshot.pluginId}' before enabling it.`
@@ -496,8 +549,17 @@ export class PluginsControlCenterController {
         }
         return { handled: true, redraw: true }
       }
-      if (!key.ctrl && !key.meta && seq === "e") {
+      if (!key.ctrl && !key.meta && (seq === "e" || seq === "i")) {
         this.toggleEntryEnabled(this.getActiveEntry())
+        return { handled: true, redraw: true }
+      }
+      if (!key.ctrl && !key.meta && seq === "c") {
+        this.state = { ...this.state, showDefaultCatalog: !this.state.showDefaultCatalog }
+        this.refresh(
+          this.state.showDefaultCatalog
+            ? "Showing psionic-defaults catalog."
+            : "Hiding uninstalled defaults."
+        )
         return { handled: true, redraw: true }
       }
       if (!key.ctrl && !key.meta && seq === "a") {

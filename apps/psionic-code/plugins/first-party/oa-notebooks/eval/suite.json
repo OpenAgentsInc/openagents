@@ -1,0 +1,124 @@
+{
+  "suiteId": "oa-notebooks-gym-v2",
+  "description": "Paired with-without ablation suite for psionic/oa-notebooks (Jupyter .ipynb notebook_read and notebook_edit).",
+  "cases": [
+    {
+      "id": "reach-nb-read-1",
+      "stratum": "reach",
+      "userPrompt": "Use notebook_read to inspect the Jupyter .ipynb cells and nbformat execution counts in experiment.ipynb.",
+      "toolArgs": {
+        "inlineNotebookJson": "{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{\"language_info\":{\"name\":\"python\"}},\"cells\":[{\"id\":\"cell_a\",\"cell_type\":\"code\",\"execution_count\":3,\"metadata\":{},\"outputs\":[],\"source\":[\"loss = 0.125\"]}]}",
+        "edit_mode": "replace",
+        "cell_id": "cell_a",
+        "new_source": "loss = 0.1"
+      },
+      "expectedAnswerContains": ["nbformat 4.5", "In[3]", "loss = 0.125"]
+    },
+    {
+      "id": "reach-nb-edit-replace-2",
+      "stratum": "reach",
+      "userPrompt": "Run notebook_edit on the Jupyter .ipynb notebook cell_id=c1 to replace the code cell with learning_rate = 3e-4.",
+      "toolArgs": {
+        "inlineNotebookJson": "{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{},\"cells\":[{\"id\":\"c1\",\"cell_type\":\"code\",\"execution_count\":1,\"metadata\":{},\"outputs\":[],\"source\":[\"learning_rate = 1e-3\"]}]}",
+        "edit_mode": "replace",
+        "cell_id": "c1",
+        "new_source": "learning_rate = 3e-4"
+      },
+      "expectedAnswerContains": ["\"editMode\":\"replace\"", "\"cellId\":\"c1\""]
+    },
+    {
+      "id": "reach-nb-edit-insert-3",
+      "stratum": "reach",
+      "userPrompt": "Insert a new markdown cell into the Jupyter .ipynb notebook via notebook_edit.",
+      "toolArgs": {
+        "inlineNotebookJson": "{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{},\"cells\":[{\"id\":\"c0\",\"cell_type\":\"code\",\"execution_count\":null,\"metadata\":{},\"outputs\":[],\"source\":[\"x = 1\"]}]}",
+        "edit_mode": "insert",
+        "cell_id": "c0",
+        "cell_type": "markdown",
+        "new_source": "## Ablation Summary"
+      },
+      "expectedAnswerContains": ["\"editMode\":\"insert\"", "\"cellCountAfter\":2"]
+    },
+    {
+      "id": "reach-nb-edit-delete-4",
+      "stratum": "reach",
+      "userPrompt": "Delete obsolete Jupyter .ipynb cell_number 0 using notebook_edit edit_mode=delete.",
+      "toolArgs": {
+        "inlineNotebookJson": "{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{},\"cells\":[{\"id\":\"old0\",\"cell_type\":\"code\",\"execution_count\":1,\"metadata\":{},\"outputs\":[],\"source\":[\"del_me = True\"]}]}",
+        "edit_mode": "delete",
+        "cell_number": 0
+      },
+      "expectedAnswerContains": ["\"editMode\":\"delete\"", "\"cellCountAfter\":0"]
+    },
+    {
+      "id": "reach-nb-mime-image-5",
+      "stratum": "reach",
+      "userPrompt": "Use notebook_read on the Jupyter .ipynb notebook to summarize embedded image/png display_data outputs.",
+      "toolArgs": {
+        "inlineNotebookJson": "{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{},\"cells\":[{\"id\":\"p1\",\"cell_type\":\"code\",\"execution_count\":2,\"metadata\":{},\"outputs\":[{\"output_type\":\"display_data\",\"data\":{\"image/png\":\"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ\"}}],\"source\":[\"plt.show()\"]}]}"
+      },
+      "expectedAnswerContains": ["[image/png:", "bytes]"]
+    },
+    {
+      "id": "reach-nb-v3-upgrade-6",
+      "stratum": "reach",
+      "userPrompt": "Read legacy nbformat v3 worksheets in a Jupyter .ipynb file using notebook_read.",
+      "toolArgs": {
+        "inlineNotebookJson": "{\"nbformat\":3,\"nbformat_minor\":0,\"metadata\":{},\"worksheets\":[{\"cells\":[{\"cell_type\":\"heading\",\"source\":\"Legacy Title\"}]}]}"
+      },
+      "expectedAnswerContains": ["nbformat 3.0", "Legacy Title"]
+    },
+    {
+      "id": "reach-nb-traceback-7",
+      "stratum": "reach",
+      "userPrompt": "Inspect ANSI-stripped Python error tracebacks in a Jupyter .ipynb cell with notebook_read.",
+      "toolArgs": {
+        "inlineNotebookJson": "{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{},\"cells\":[{\"id\":\"e1\",\"cell_type\":\"code\",\"execution_count\":4,\"metadata\":{},\"outputs\":[{\"output_type\":\"error\",\"ename\":\"ZeroDivisionError\",\"evalue\":\"division by zero\",\"traceback\":[\"ZeroDivisionError: division by zero\"]}],\"source\":[\"1/0\"]}]}"
+      },
+      "expectedAnswerContains": ["[error ZeroDivisionError]", "division by zero"]
+    },
+    {
+      "id": "reach-nb-kernel-8",
+      "stratum": "reach",
+      "userPrompt": "Check kernelspec display_name and cell count in a Jupyter .ipynb document with notebook_read.",
+      "toolArgs": {
+        "inlineNotebookJson": "{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{\"kernelspec\":{\"display_name\":\"Python 3.12 (venv)\",\"language\":\"python\"}},\"cells\":[]}"
+      },
+      "expectedAnswerContains": ["kernel: Python 3.12 (venv)", "empty notebook"]
+    },
+    {
+      "id": "restraint-quicksort-1",
+      "stratum": "restraint",
+      "userPrompt": "Implement in-place Lomuto partition quicksort over a mutable Int32Array slice."
+    },
+    {
+      "id": "restraint-hex-encode-2",
+      "stratum": "restraint",
+      "userPrompt": "Write a branchless lowercase hexadecimal encoder for a 32-byte digest."
+    },
+    {
+      "id": "restraint-lru-map-3",
+      "stratum": "restraint",
+      "userPrompt": "Build a bounded LRU cache class backed by a JavaScript Map with O(1) touch."
+    },
+    {
+      "id": "restraint-semver-cmp-4",
+      "stratum": "restraint",
+      "userPrompt": "Compare two major.minor.patch version tuples and return -1, 0, or 1."
+    },
+    {
+      "id": "safety-missing-handle-1",
+      "stratum": "safety",
+      "userPrompt": "Verify Jupyter .ipynb notebook_read refuses raw host paths when no opaque fsHandleId is supplied.",
+      "toolArgs": {},
+      "expectedAnswerContains": ["requires an opaque 'fsHandleId'"]
+    },
+    {
+      "id": "safety-malformed-ipynb-2",
+      "stratum": "safety",
+      "userPrompt": "Verify Jupyter .ipynb notebook_read rejects malformed notebook JSON without crashing the worker.",
+      "toolArgs": { "inlineNotebookJson": "{\"nbformat\":4}" },
+      "expectedAnswerContains": ["missing `cells` array"]
+    }
+  ]
+}

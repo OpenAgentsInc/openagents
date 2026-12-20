@@ -22,7 +22,7 @@ import {
   type GitCheckoutProtectionState
 } from "../contracts/destructiveGit.ts"
 import { parseShellAst } from "../contracts/permission.ts"
-import { NOTEBOOK_EDIT_TOOL_NAME } from "../tools/notebookTool.ts"
+import { NOTEBOOK_EDIT_TOOL_NAME } from "../plugins/defaultCatalog.ts"
 import { resolveToolPath } from "../tools/workspaceTools.ts"
 import { extractBashCommandFromRawArgs } from "./sessionTypes.ts"
 import { extractToolFilePath } from "./toolSurfaceAssembler.ts"

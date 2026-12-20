@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "psionic/oa-containers settings",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "defaultLogTail": {
+      "type": "integer",
+      "minimum": 10,
+      "maximum": 2000,
+      "default": 120
+    },
+    "maxSpillPreviewBytes": {
+      "type": "integer",
+      "minimum": 4096,
+      "maximum": 262144,
+      "default": 32768
+    },
+    "vncClickSettleMs": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 5000,
+      "default": 120
+    }
+  }
+}

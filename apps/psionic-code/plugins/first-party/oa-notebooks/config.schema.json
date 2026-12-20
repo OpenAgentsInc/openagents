@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "psionic/oa-notebooks settings",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "includeOutputsByDefault": {
+      "type": "boolean",
+      "default": true
+    },
+    "maxCellOutputChars": {
+      "type": "integer",
+      "minimum": 256,
+      "maximum": 32768,
+      "default": 4000
+    }
+  }
+}

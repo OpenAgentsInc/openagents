@@ -1,0 +1,41 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/oa-containers",
+  "namespace": "psionic",
+  "name": "oa-containers",
+  "version": "1.0.0",
+  "description": "Isolated Docker Compose container_logs, container read_image inspection, and headless Xvfb TigerVNC vnc_screenshot and vnc_action tools.",
+  "license": "MITNC-1.0",
+  "trustTier": "sandboxed-mod",
+  "startupEstimatedTokens": 313,
+  "pricing": {
+    "mode": "free",
+    "priceUsdMicros": 0,
+    "priceMsat": 0,
+    "depShareBps": 0,
+    "platformShareBps": 0
+  },
+  "capabilities": {
+    "skills": [
+      {
+        "id": "container-ops",
+        "path": "skills/container-ops/SKILL.md",
+        "estimatedTokens": 251
+      }
+    ],
+    "mods": [
+      {
+        "id": "containers-mod",
+        "entry": "mods/index.js",
+        "sha256": "3032b9b2a1de3009916c3ac45a03cf1a00c13def1176d574690349eee0975f7c"
+      }
+    ],
+    "evalSuites": [
+      {
+        "id": "gym-v2",
+        "path": "eval/suite.json",
+        "suiteDigest": "d09dba89fbd7fd349efdd3d3c487470603ee6b840a621b353e91231172f5878f"
+      }
+    ]
+  }
+}

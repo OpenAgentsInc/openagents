@@ -1,0 +1,10 @@
+{
+  "smoke_args": {
+    "read_pdf": {
+      "path": "docs/spec.pdf",
+      "mode": "text",
+      "pages": "1-2",
+      "inlinePagesText": ["Executive Summary", "Architecture Diagram"]
+    }
+  }
+}

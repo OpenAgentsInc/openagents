@@ -6,13 +6,24 @@ import { afterEach, describe, expect, it } from "vitest"
 import {
   NOTEBOOK_EDIT_TOOL_NAME,
   NOTEBOOK_READ_TOOL_NAME,
-  applyNotebookEdit,
+  applyNotebookEditContent,
   createNotebookTools,
   editNotebookCell,
   parseNotebook,
-  readNotebookFile
-} from "../src/tools/notebookTool.ts"
+  readNotebookContent,
+  type NotebookEditOperation
+} from "../plugins/first-party/oa-notebooks/src/index.ts"
 import type { WorkspaceTool, WorkspaceToolContext } from "../src/tools/workspaceTools.ts"
+
+function readNotebookFile(filePath: string) {
+  return readNotebookContent(fs.readFileSync(filePath, "utf8"), filePath)
+}
+
+function applyNotebookEdit(filePath: string, op: NotebookEditOperation) {
+  const { outcome, serialized } = applyNotebookEditContent(fs.readFileSync(filePath, "utf8"), op)
+  fs.writeFileSync(filePath, serialized, "utf8")
+  return outcome
+}
 
 const tempDirs: Array<string> = []
 
