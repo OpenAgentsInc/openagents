@@ -22,6 +22,15 @@ import type {
   ChatTurnEvent
 } from "../chat/provider.ts"
 import {
+  Oa3eSessionCipher,
+  type Oa3eEnvelope
+} from "./oa3eEnvelope.ts"
+import {
+  RemotePairingHostSession,
+  type RemotePairingDescriptor,
+  type RemotePeerHandshakeInit
+} from "./pairing.ts"
+import {
   ResilientRemoteBridge,
   type RemoteBridgeFrame,
   type RemoteBridgeStats,
@@ -308,6 +317,10 @@ export interface RemoteControlSessionLike {
 
 export interface RemoteControlBridgeOptions {
   readonly session: RemoteControlSessionLike
+  readonly relayUrl?: string | undefined
+  readonly enableOa3e?: boolean | undefined
+  readonly suppressIfComputerFocused?: boolean | undefined
+  readonly pairingCode?: string | undefined
   readonly transportOptions?: Omit<ResilientRemoteBridgeOptions, "sessionId"> | undefined
   readonly localApprovalHandler?: ToolApprovalHandler | undefined
   readonly fetchImpl?: typeof fetch | undefined
@@ -320,6 +333,12 @@ export interface RemoteControlStatus {
   readonly epoch: number
   readonly pendingApprovals: number
   readonly activeTurns: number
+  readonly pairingCode?: string | undefined
+  readonly pairingQrUri?: string | undefined
+  readonly keySuite?: "X25519+ML-KEM-768" | "X25519" | undefined
+  readonly oa3eEncrypted?: boolean | undefined
+  readonly relayUrl?: string | undefined
+  readonly suppressIfComputerFocused?: boolean | undefined
   readonly transport: RemoteBridgeStats
 }
 
@@ -348,6 +367,8 @@ function splitRemoteAttachments(attachments: ReadonlyArray<RemoteFileAttachment>
 
 export class RemoteControlBridge {
   readonly sessionId: string
+  readonly pairing: RemotePairingHostSession
+  readonly cipher: Oa3eSessionCipher
   readonly transport: ResilientRemoteBridge
   readonly approvalBroker: SingleWinnerApprovalBroker
 
@@ -355,6 +376,7 @@ export class RemoteControlBridge {
   private readonly localApprovalHandler?: ToolApprovalHandler | undefined
   private readonly fetchImpl?: typeof fetch | undefined
   private readonly approvalTimeoutMs?: number | undefined
+  private readonly enableOa3e: boolean
 
   private active = false
   private activeTurnCount = 0
@@ -367,11 +389,63 @@ export class RemoteControlBridge {
     this.localApprovalHandler = options.localApprovalHandler
     this.fetchImpl = options.fetchImpl
     this.approvalTimeoutMs = options.approvalTimeoutMs
+    this.enableOa3e = options.enableOa3e ?? true
+    const resolvedRelayUrl =
+      options.relayUrl ??
+      options.transportOptions?.relayUrl ??
+      options.transportOptions?.uploadUrl ??
+      (process.env["PSIONIC_REMOTE_CONTROL_URL"]?.trim() || undefined)
+    this.pairing = new RemotePairingHostSession({
+      sessionId: this.sessionId,
+      relayUrl: resolvedRelayUrl,
+      pairingCode: options.pairingCode
+    })
+    this.cipher =
+      options.transportOptions?.cipher ??
+      new Oa3eSessionCipher({
+        sessionId: this.sessionId,
+        sessionKey: this.pairing.getSessionKey(),
+        pqHybrid: this.pairing.descriptor.keySuite === "X25519+ML-KEM-768"
+      })
+    const suppressFocus =
+      options.suppressIfComputerFocused ??
+      options.transportOptions?.suppressIfComputerFocused ??
+      true
     this.transport = new ResilientRemoteBridge({
       sessionId: this.sessionId,
-      ...options.transportOptions
+      ...(resolvedRelayUrl ? { relayUrl: resolvedRelayUrl } : {}),
+      fetchImpl: options.fetchImpl,
+      ...options.transportOptions,
+      suppressIfComputerFocused: suppressFocus,
+      ...(this.enableOa3e ? { cipher: this.cipher } : {})
     })
     this.approvalBroker = new SingleWinnerApprovalBroker()
+  }
+
+  getPairingDescriptor(): RemotePairingDescriptor {
+    return this.pairing.descriptor
+  }
+
+  acceptPeerHandshake(peer: RemotePeerHandshakeInit): Buffer {
+    const derivedKey = this.pairing.acceptPeerHandshake(peer)
+    this.cipher.rotateKey(
+      derivedKey,
+      undefined,
+      Boolean(peer.mlKem768CiphertextBase64Url && this.pairing.descriptor.mlKem768PublicKeySpkiBase64Url)
+    )
+    return derivedKey
+  }
+
+  receiveEncryptedEnvelope(envelopeOrWire: Oa3eEnvelope | string | Uint8Array) {
+    return this.transport.receiveEncryptedEnvelope(envelopeOrWire)
+  }
+
+  recordDesktopFocusActivity(focused: boolean, nowMs: number = Date.now()): void {
+    this.transport.recordDesktopFocusActivity(focused, nowMs)
+  }
+
+  emitPresenceHeartbeat(nowMs: number = Date.now()): RemoteBridgeFrame {
+    return this.transport.emitPresenceHeartbeat(nowMs)
   }
 
   isActive(): boolean {
@@ -386,8 +460,12 @@ export class RemoteControlBridge {
     })
     this.transport.enqueueOutbound("event", {
       type: "remote_control_started",
-      sessionId: this.sessionId
+      sessionId: this.sessionId,
+      pairingCode: this.pairing.descriptor.pairingCode,
+      keySuite: this.pairing.descriptor.keySuite,
+      suppressIfComputerFocused: this.transport.suppressIfComputerFocused
     })
+    this.transport.emitPresenceHeartbeat()
     return this.getStatus()
   }
 
@@ -410,13 +488,20 @@ export class RemoteControlBridge {
   }
 
   getStatus(): RemoteControlStatus {
+    const stats = this.transport.getStats()
     return {
       active: this.active,
       sessionId: this.sessionId,
       epoch: this.transport.epoch,
       pendingApprovals: this.approvalBroker.listPending().length,
       activeTurns: this.activeTurnCount,
-      transport: this.transport.getStats()
+      pairingCode: this.pairing.descriptor.pairingCode,
+      pairingQrUri: this.pairing.descriptor.qrUri,
+      keySuite: this.pairing.descriptor.keySuite,
+      oa3eEncrypted: Boolean(stats.oa3eEncrypted),
+      ...(stats.relayUrl ? { relayUrl: stats.relayUrl } : {}),
+      suppressIfComputerFocused: stats.suppressIfComputerFocused ?? true,
+      transport: stats
     }
   }
 
@@ -425,6 +510,11 @@ export class RemoteControlBridge {
     return [
       `Remote Control: ${s.active ? "ACTIVE" : "OFF"}`,
       `Session:        ${s.sessionId}`,
+      `Pairing Code:   ${s.pairingCode}`,
+      `Pairing URI:    ${s.pairingQrUri}`,
+      `Encryption:     ${s.oa3eEncrypted ? `OA3E v3 (${s.keySuite} / AES-256-GCM + zstd>=512B)` : "plaintext"}`,
+      `Relay:          ${s.relayUrl ?? "local-buffer (set PSIONIC_REMOTE_CONTROL_URL for WS/HTTP relay)"}`,
+      `Focus Gate:     suppressIfComputerFocused=${s.suppressIfComputerFocused}`,
       `Epoch:          ${s.epoch}`,
       `Pending approvals: ${s.pendingApprovals}`,
       `Replay buffer:  ${s.transport.bufferedReplayCount} event(s) (lastAckedSeq=${s.transport.lastAckedSeq}, lastReceivedSeq=${s.transport.lastReceivedSeq})`

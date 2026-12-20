@@ -8,7 +8,13 @@ import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
-import { SARAH_CANONICAL_SOUL } from "@openagentsinc/voice"
+import {
+  EchoReferenceBargeInGuard,
+  SARAH_CANONICAL_SOUL,
+  StreamingTtsSynthesisQueue,
+  splitStreamingTtsSentences,
+  type EchoBargeInEvaluation
+} from "@openagentsinc/voice"
 import { getDesktopProcessEnv } from "./desktopEnvConfig.ts"
 import type { Qwen4LocalSupervisor } from "./psionic/qwen4-local.ts"
 import type { TranscribeLocalSupervisor } from "./psionic/transcribe-local.ts"
@@ -75,6 +81,16 @@ export interface SarahVoiceActionEvent {
   readonly targetView: string | null
 }
 
+export interface SarahVoiceAudioChunkEvent {
+  readonly index: number
+  readonly sentence: string
+  readonly audioPcm24kBase64: string
+  readonly sampleRateHz: number
+  readonly engine: string
+  readonly voice: string
+  readonly ttfaMs: number
+}
+
 export interface SarahVoiceTurnResult {
   readonly ok: boolean
   readonly error?: string
@@ -82,6 +98,7 @@ export interface SarahVoiceTurnResult {
   readonly reply: string
   readonly actions: ReadonlyArray<SarahVoiceActionEvent>
   readonly audioPcm24kBase64: string | null
+  readonly audioChunksPcm24kBase64?: ReadonlyArray<string> | undefined
   readonly sampleRateHz: number
   readonly sttEngine: string | null
   readonly sttLatencyMs: number | null
@@ -133,6 +150,21 @@ let cachedSnacPromise: Promise<{
 let activeVoicePreset: string = DEFAULT_DESKTOP_SARAH_VOICE
 let history: Array<{ role: "user" | "assistant"; content: string }> = []
 let activeAbort: AbortController | null = null
+let activeTtsQueue: StreamingTtsSynthesisQueue<{
+  pcm24k: Buffer
+  engine: string
+  voice: string
+  latencyMs: number
+}> | null = null
+const desktopBargeInGuard = new EchoReferenceBargeInGuard()
+
+export function recordDesktopSarahPlaybackRms(rms: number, nowMs?: number): void {
+  desktopBargeInGuard.recordPlaybackRms(rms, nowMs)
+}
+
+export function evaluateDesktopSarahBargeIn(micRms: number, nowMs?: number): EchoBargeInEvaluation {
+  return desktopBargeInGuard.evaluateMicFrame(micRms, nowMs)
+}
 
 async function pathExists(filePath: string): Promise<boolean> {
   try {
@@ -611,11 +643,17 @@ export function getDesktopSarahVoicePreset(): string {
 
 export function resetDesktopSarahSession(): void {
   history = []
+  activeTtsQueue?.cancel()
+  activeTtsQueue = null
+  desktopBargeInGuard.reset()
   activeAbort?.abort()
   activeAbort = null
 }
 
 export function interruptDesktopSarahTurn(): void {
+  activeTtsQueue?.cancel()
+  activeTtsQueue = null
+  desktopBargeInGuard.reset()
   activeAbort?.abort()
   activeAbort = null
 }
@@ -659,8 +697,11 @@ export async function runDesktopSarahTurn(opts: {
   readonly transcribeLocal?: TranscribeLocalSupervisor | null
   readonly envCtx: DesktopEnvToolContext
   readonly onActionUpdate?: (action: SarahVoiceActionEvent) => void
+  readonly onAudioChunk?: ((chunk: SarahVoiceAudioChunkEvent) => void) | undefined
 }): Promise<SarahVoiceTurnResult> {
   const tStart = performance.now()
+  activeTtsQueue?.cancel()
+  activeTtsQueue = null
   activeAbort?.abort()
   const controller = new AbortController()
   activeAbort = controller
@@ -827,23 +868,90 @@ export async function runDesktopSarahTurn(opts: {
     if (controller.signal.aborted) throw new Error("Turn interrupted")
 
     const presetToUse = opts.voicePreset || activeVoicePreset
-    const synth = await synthesizeDesktopSarahPcm24k(reply, presetToUse, controller.signal)
-    const ttfaMs = Math.round(performance.now() - tStart)
+    const sentences = splitStreamingTtsSentences(reply)
+    const tTtsStart = performance.now()
+    const synthesizedBuffers: Array<Buffer> = []
+    const audioChunksPcm24kBase64: Array<string> = []
+    let firstChunkTtfaMs: number | null = null
+    let resolvedEngine = "none"
+    let resolvedVoice = presetToUse
+    let scheduleCursorMs = Date.now()
+
+    const ttsQueue = new StreamingTtsSynthesisQueue<{
+      pcm24k: Buffer
+      engine: string
+      voice: string
+      latencyMs: number
+    }>({
+      synthesize: (sentence, _idx, queueSignal) => {
+        if (controller.signal.aborted || queueSignal.aborted) {
+          return Promise.reject(new Error("Turn interrupted"))
+        }
+        return synthesizeDesktopSarahPcm24k(sentence, presetToUse, controller.signal)
+      },
+      onChunkReady: ({ index, sentence, result }) => {
+        if (controller.signal.aborted) return
+        if (firstChunkTtfaMs === null) {
+          firstChunkTtfaMs = Math.round(performance.now() - tStart)
+        }
+        resolvedEngine = result.engine
+        resolvedVoice = result.voice
+        synthesizedBuffers.push(result.pcm24k)
+        const chunkB64 = result.pcm24k.toString("base64")
+        audioChunksPcm24kBase64.push(chunkB64)
+        scheduleCursorMs = desktopBargeInGuard.recordScheduledPcm16Base64(
+          chunkB64,
+          24_000,
+          Math.max(Date.now(), scheduleCursorMs)
+        )
+        opts.onAudioChunk?.({
+          index,
+          sentence,
+          audioPcm24kBase64: chunkB64,
+          sampleRateHz: 24000,
+          engine: result.engine,
+          voice: result.voice,
+          ttfaMs: firstChunkTtfaMs
+        })
+      }
+    })
+    activeTtsQueue = ttsQueue
+    const onAbortCancelQueue = (): void => {
+      ttsQueue.cancel()
+    }
+    controller.signal.addEventListener("abort", onAbortCancelQueue, { once: true })
+    try {
+      for (const sentence of sentences) {
+        ttsQueue.enqueueSentence(sentence)
+      }
+      await ttsQueue.drain()
+    } finally {
+      controller.signal.removeEventListener("abort", onAbortCancelQueue)
+      if (activeTtsQueue === ttsQueue) activeTtsQueue = null
+    }
+
+    if (controller.signal.aborted) throw new Error("Turn interrupted")
+
+    const combinedPcm =
+      synthesizedBuffers.length > 0 ? Buffer.concat(synthesizedBuffers) : Buffer.alloc(0)
+    const ttsLatencyMs = Math.round((performance.now() - tTtsStart) * 10) / 10
+    const ttfaMs = firstChunkTtfaMs ?? Math.round(performance.now() - tStart)
 
     return {
       ok: true,
       userText,
       reply,
       actions,
-      audioPcm24kBase64: synth.pcm24k.toString("base64"),
+      audioPcm24kBase64: combinedPcm.length > 0 ? combinedPcm.toString("base64") : null,
+      audioChunksPcm24kBase64,
       sampleRateHz: 24000,
       sttEngine,
       sttLatencyMs,
       llmModel: DEFAULT_DESKTOP_SARAH_MODEL,
       llmLatencyMs,
-      ttsEngine: synth.engine,
-      ttsVoice: synth.voice,
-      ttsLatencyMs: synth.latencyMs,
+      ttsEngine: resolvedEngine,
+      ttsVoice: resolvedVoice,
+      ttsLatencyMs,
       ttfaMs
     }
   } catch (err) {

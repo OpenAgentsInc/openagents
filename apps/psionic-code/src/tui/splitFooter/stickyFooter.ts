@@ -24,6 +24,11 @@ import {
   type CapabilityProvenanceItem
 } from "@openagentsinc/shared/plugin-vnext.ts"
 import {
+  defaultTuiVoiceRegistry,
+  formatTuiVoiceIndicator,
+  type TuiVoiceSessionState
+} from "../../modes/voiceCommands.ts"
+import {
   MAX_COMPOSER_LINES,
   MIN_COMPOSER_LINES,
   PSIONIC_GLYPHS,
@@ -60,6 +65,34 @@ export interface StickyFooterRefs {
  * Renders deterministic turn-level `CapabilityProvenanceItem[]` attribution pills
  * into a sticky-footer slot (`weights-only` | `skill:<id>@<digest>` | `tool:<id>@<digest> · $0.00`).
  */
+export function renderSplitFooterVoiceIndicator(
+  renderer: CliRenderer,
+  slotBox: BoxRenderable,
+  theme: PsionicThemeTokens,
+  voiceState?: Pick<TuiVoiceSessionState, "active" | "muted" | "speaking" | "mode"> | undefined
+): string {
+  for (const child of [...slotBox.getChildren()]) {
+    slotBox.remove(child)
+  }
+  const badge = formatTuiVoiceIndicator(voiceState ?? defaultTuiVoiceRegistry.getActiveState())
+  if (!badge) {
+    slotBox.visible = false
+    slotBox.height = 0
+    return ""
+  }
+  slotBox.visible = true
+  slotBox.height = 1
+  slotBox.add(
+    new TextRenderable(renderer, {
+      content: t`${fg(theme.text.accent)(badge)}`,
+      width: "100%",
+      height: 1,
+      truncate: true
+    })
+  )
+  return badge
+}
+
 export function renderSplitFooterProvenancePills(
   renderer: CliRenderer,
   slotBox: BoxRenderable,

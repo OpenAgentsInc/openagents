@@ -26,6 +26,11 @@ import {
   type CapabilityProvenanceItem
 } from "@openagentsinc/shared/plugin-vnext.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
+import {
+  defaultTuiVoiceRegistry,
+  formatTuiVoiceIndicator,
+  type TuiVoiceSessionState
+} from "../modes/voiceCommands.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
 
 export const DEFAULT_STATUS_LINE_DEBOUNCE_MS = 300
@@ -86,6 +91,13 @@ export interface StatusLineSessionSnapshot {
   }
   readonly capability_provenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
   readonly provenance_pills?: ReadonlyArray<string> | undefined
+  readonly voice?:
+    | {
+        readonly active: boolean
+        readonly mode: TuiVoiceSessionState["mode"]
+        readonly indicator: string
+      }
+    | undefined
 }
 
 export interface BuildStatusLineSnapshotInput {
@@ -117,6 +129,7 @@ export interface BuildStatusLineSnapshotInput {
   readonly permissionMode?: string | undefined
   readonly streaming?: boolean | undefined
   readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
+  readonly voiceState?: Pick<TuiVoiceSessionState, "active" | "muted" | "speaking" | "mode"> | undefined
 }
 
 export type StatusLineRunStatus =
@@ -291,7 +304,20 @@ export function buildStatusLineSnapshot(
             formatCapabilityProvenancePill(item)
           )
         }
-      : {})
+      : {}),
+    ...(() => {
+      const resolvedVoice =
+        input.voiceState ??
+        (input.sessionId ? defaultTuiVoiceRegistry.getState(input.sessionId) : defaultTuiVoiceRegistry.getActiveState())
+      if (!resolvedVoice?.active) return {}
+      return {
+        voice: {
+          active: true,
+          mode: resolvedVoice.mode,
+          indicator: formatTuiVoiceIndicator(resolvedVoice)
+        }
+      }
+    })()
   }
 }
 
@@ -870,6 +896,16 @@ export class StatusLineController {
   }
 }
 
+export function composeStatusLineWithVoiceIndicator(
+  line: string,
+  voiceState?: Pick<TuiVoiceSessionState, "active" | "muted" | "speaking" | "mode"> | undefined
+): string {
+  const activeVoice = voiceState ?? defaultTuiVoiceRegistry.getActiveState()
+  const indicator = formatTuiVoiceIndicator(activeVoice)
+  if (!indicator) return line
+  return line.length > 0 ? `${indicator} · ${line}` : indicator
+}
+
 /**
  * Render the 1-row `statusLine` HUD slot into `container` (hides cleanly when empty).
  */
@@ -877,19 +913,21 @@ export function renderStatusLineSlot(
   renderer: CliRenderer,
   container: BoxRenderable,
   theme: PsionicThemeTokens,
-  state: StatusLineState
+  state: StatusLineState,
+  voiceState?: Pick<TuiVoiceSessionState, "active" | "muted" | "speaking" | "mode"> | undefined
 ): void {
   for (const child of [...container.getChildren()]) {
     container.remove(child)
   }
 
-  if (state.line.length === 0) {
+  const combined = composeStatusLineWithVoiceIndicator(state.line, voiceState)
+  if (combined.length === 0) {
     return
   }
 
   container.add(
     new TextRenderable(renderer, {
-      content: state.line,
+      content: combined,
       fg: theme.text.secondary,
       width: "100%",
       height: 1,

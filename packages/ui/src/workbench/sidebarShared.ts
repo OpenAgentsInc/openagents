@@ -11,7 +11,23 @@ import type { UiSlot } from "../types.ts"
 
 export type InboxSidebarVariant = "card" | "slim" | "folder" | "hybrid" | "hybrid-folders"
 export type InboxShelfId = "pinned" | "working" | "snoozed" | "settled"
-export type InboxThreadStatus = "working" | "waiting" | "failed" | "done" | "idle"
+export type InboxThreadStatus =
+  | "working"
+  | "waiting"
+  | "ready_for_review"
+  | "review"
+  | "failed"
+  | "done"
+  | "idle"
+export type TriageInboxBucket = "needs_input" | "working" | "ready_for_review" | "idle"
+export type TriageFilterId = "all" | "needs_input" | "working" | "ready_for_review"
+
+export interface InboxTriageCounts {
+  readonly needs_input: number
+  readonly working: number
+  readonly ready_for_review: number
+  readonly idle: number
+}
 
 export type InboxRowTokenId =
   | "title"
@@ -54,7 +70,15 @@ export const InboxThreadSchema = Schema.Struct({
   environment: Schema.String,
   environmentKind: Schema.Literals(["local", "cloud"]),
   branch: Schema.NullOr(Schema.String),
-  status: Schema.Literals(["working", "waiting", "failed", "done", "idle"]),
+  status: Schema.Literals([
+    "working",
+    "waiting",
+    "ready_for_review",
+    "review",
+    "failed",
+    "done",
+    "idle"
+  ]),
   statusLabel: Schema.NullOr(Schema.String),
   timeAgo: Schema.String,
   providerLabel: Schema.String,
@@ -315,10 +339,48 @@ export const ringOptsFor = (status: InboxThreadStatus, active: boolean): RingGly
       return { state: "working", size: 10 }
     case "waiting":
       return { state: "semantic", tone: "warn", size: 10 }
+    case "ready_for_review":
+    case "review":
+      return { state: "semantic", tone: "ok", size: 10 }
     case "failed":
       return { state: "semantic", tone: "alert", size: 10 }
     default:
       return { state: active ? "active" : "idle", size: 10 }
+  }
+}
+
+export const resolveInboxTriageBucket = (
+  status: InboxThreadStatus,
+  explicitBucket?: TriageInboxBucket | undefined
+): TriageInboxBucket => {
+  if (explicitBucket !== undefined) return explicitBucket
+  if (status === "waiting" || status === "failed") return "needs_input"
+  if (status === "working") return "working"
+  if (status === "ready_for_review" || status === "review" || status === "done") {
+    return "ready_for_review"
+  }
+  return "idle"
+}
+
+export const computeInboxTriageCounts = <Msg, R = never>(
+  threads: ReadonlyArray<Pick<LiveInboxThreadItem<Msg, R>, "status" | "triageBucket">>
+): InboxTriageCounts => {
+  let needsInput = 0
+  let working = 0
+  let readyForReview = 0
+  let idle = 0
+  for (const thread of threads) {
+    const bucket = resolveInboxTriageBucket(thread.status, thread.triageBucket)
+    if (bucket === "needs_input") needsInput += 1
+    else if (bucket === "working") working += 1
+    else if (bucket === "ready_for_review") readyForReview += 1
+    else idle += 1
+  }
+  return {
+    needs_input: needsInput,
+    working,
+    ready_for_review: readyForReview,
+    idle
   }
 }
 
@@ -343,6 +405,7 @@ export interface LiveInboxThreadItem<Msg, R = never> {
   readonly current?: boolean | undefined
   readonly unread?: boolean | undefined
   readonly status: InboxThreadStatus
+  readonly triageBucket?: TriageInboxBucket | undefined
   readonly statusLabel?: string | null | undefined
   readonly shelf: InboxShelfId
   readonly timeAgo?: string | null | undefined
@@ -351,7 +414,10 @@ export interface LiveInboxThreadItem<Msg, R = never> {
   readonly environmentKind?: "local" | "cloud" | undefined
   readonly branch?: string | null | undefined
   readonly parentId?: string | null | undefined
+  readonly approvalToken?: string | null | undefined
   readonly onSelect: Msg
+  readonly onQuickApprove?: Msg | undefined
+  readonly onQuickReject?: Msg | undefined
   readonly onTogglePin?: Msg | undefined
   readonly onToggleSnooze?: Msg | undefined
   readonly onToggleSettle?: Msg | undefined
@@ -377,6 +443,9 @@ export interface RenderSidebarThreadListOptions<Msg, R = never> {
   readonly folders?: ReadonlyArray<LiveInboxFolderItem<Msg, R>> | undefined
   readonly collapsedShelves?: ReadonlyArray<string> | undefined
   readonly onToggleShelf?: ((shelf: InboxShelfId) => Msg) | undefined
+  readonly triageFilter?: TriageFilterId | undefined
+  readonly onSelectTriageFilter?: ((filter: TriageFilterId) => Msg) | undefined
+  readonly triageLabels?: Readonly<Record<string, string>> | undefined
   readonly emptyLabel?: string | undefined
   readonly testId?: string | undefined
 }
@@ -398,11 +467,13 @@ const renderLiveInboxRow = <Msg, R = never>(
         ? "warn"
         : item.status === "failed"
           ? "alert"
-          : item.status === "done"
+          : item.status === "ready_for_review" || item.status === "review" || item.status === "done"
             ? "done"
             : "muted"
 
   const hasActions =
+    item.onQuickApprove !== undefined ||
+    item.onQuickReject !== undefined ||
     item.onTogglePin !== undefined ||
     item.onToggleSnooze !== undefined ||
     item.onToggleSettle !== undefined ||
@@ -484,6 +555,32 @@ const renderLiveInboxRow = <Msg, R = never>(
                       : null,
                     hasActions
                       ? h.span.class("oa-inbox-status-actions").children(
+                          item.onQuickApprove !== undefined
+                            ? primitiveButton(h)
+                                .class("oa-inbox-row-action oa-inbox-row-action-approve")
+                                .attrs({
+                                  type: "button",
+                                  "aria-label": `Approve ${item.title}`,
+                                  title: "Approve",
+                                  "data-approval-token": item.approvalToken ?? undefined,
+                                  "data-testid": `sidebar-row-approve-${item.id}`
+                                })
+                                .on("click", item.onQuickApprove)
+                                .children(Icon(h, { name: "check", size: 14 }))
+                            : null,
+                          item.onQuickReject !== undefined
+                            ? primitiveButton(h)
+                                .class("oa-inbox-row-action oa-inbox-row-action-reject")
+                                .attrs({
+                                  type: "button",
+                                  "aria-label": `Reject ${item.title}`,
+                                  title: "Reject",
+                                  "data-approval-token": item.approvalToken ?? undefined,
+                                  "data-testid": `sidebar-row-reject-${item.id}`
+                                })
+                                .on("click", item.onQuickReject)
+                                .children(Icon(h, { name: "x", size: 14 }))
+                            : null,
                           item.onTogglePin !== undefined
                             ? primitiveButton(h)
                                 .class("oa-inbox-row-action")
@@ -566,6 +663,27 @@ export const renderSidebarThreadList = <Msg, R = never>(
 ) => {
   const collapsed = new Set(options.collapsedShelves ?? [])
   const folders = options.folders ?? []
+  const activeFilter = options.triageFilter ?? "all"
+  const showTriageBar =
+    options.onSelectTriageFilter !== undefined || options.triageFilter !== undefined
+  const allThreadsForCounts: Array<LiveInboxThreadItem<Msg, R>> = [
+    ...options.threads,
+    ...folders.flatMap((f) => f.threads)
+  ]
+  const triageCounts = computeInboxTriageCounts(allThreadsForCounts)
+  const matchesTriageFilter = (item: LiveInboxThreadItem<Msg, R>): boolean =>
+    activeFilter === "all" ||
+    resolveInboxTriageBucket(item.status, item.triageBucket) === activeFilter
+
+  const visibleThreads =
+    activeFilter === "all" ? options.threads : options.threads.filter(matchesTriageFilter)
+  const visibleFolders =
+    activeFilter === "all"
+      ? folders
+      : folders
+          .map((f) => ({ ...f, threads: f.threads.filter(matchesTriageFilter) }))
+          .filter((f) => f.threads.length > 0)
+
   const shelves: ReadonlyArray<readonly [InboxShelfId, string]> = [
     ["pinned", "Pinned"],
     ["working", "Threads"],
@@ -577,11 +695,59 @@ export const renderSidebarThreadList = <Msg, R = never>(
     .map(([id, label]) => ({
       id,
       label,
-      items: options.threads.filter((t) => t.shelf === id)
+      items: visibleThreads.filter((t) => t.shelf === id)
     }))
     .filter((s) => s.items.length > 0)
 
-  if (nonEmptyShelves.length === 0 && folders.length === 0) {
+  const labels = options.triageLabels
+  const triageTabs: ReadonlyArray<readonly [TriageFilterId, string, number]> = [
+    ["needs_input", labels?.["waiting_on_user"] ?? "Needs input", triageCounts.needs_input],
+    ["working", labels?.["working"] ?? "Working", triageCounts.working],
+    ["ready_for_review", labels?.["ready_for_review"] ?? "Ready for review", triageCounts.ready_for_review]
+  ]
+  const baseTestId = options.testId ?? "sidebar-thread-list"
+  const triageBar = showTriageBar
+    ? h.div
+        .key("inbox-triage-bar")
+        .class("oa-inbox-triage-bar")
+        .attrs({ role: "toolbar", "aria-label": "Triage filters", "data-testid": `${baseTestId}-triage-bar` })
+        .children(
+          ...triageTabs.map(([filterId, label, count]) => {
+            const selected = activeFilter === filterId
+            const nextFilter: TriageFilterId = selected ? "all" : filterId
+            return options.onSelectTriageFilter !== undefined
+              ? primitiveButton(h)
+                  .key(`triage-tab-${filterId}`)
+                  .class("oa-inbox-triage-pill")
+                  .attrs({
+                    type: "button",
+                    "aria-pressed": selected ? "true" : "false",
+                    "data-active": selected ? "true" : undefined,
+                    "data-triage-bucket": filterId,
+                    "data-testid": `${baseTestId}-triage-${filterId}`
+                  })
+                  .on("click", options.onSelectTriageFilter(nextFilter))
+                  .children(
+                    h.span.class("oa-inbox-triage-label").children(label),
+                    h.span.class("oa-inbox-shelf-count").children(String(count))
+                  )
+              : h.span
+                  .key(`triage-tab-${filterId}`)
+                  .class("oa-inbox-triage-pill")
+                  .attrs({
+                    "data-active": selected ? "true" : undefined,
+                    "data-triage-bucket": filterId,
+                    "data-testid": `${baseTestId}-triage-${filterId}`
+                  })
+                  .children(
+                    h.span.class("oa-inbox-triage-label").children(label),
+                    h.span.class("oa-inbox-shelf-count").children(String(count))
+                  )
+          })
+        )
+    : null
+
+  if (nonEmptyShelves.length === 0 && visibleFolders.length === 0 && !showTriageBar) {
     return h.div
       .class("oa-sr-only")
       .attrs({ role: "status", "data-testid": options.testId ? `${options.testId}-empty` : undefined })
@@ -621,11 +787,12 @@ export const renderSidebarThreadList = <Msg, R = never>(
 
   return h.div
     .class("oa-inbox-thread-list")
-    .attrs({ "data-testid": options.testId ?? "sidebar-thread-list" })
+    .attrs({ "data-testid": baseTestId })
     .children(
-      folders.length > 0
+      triageBar,
+      visibleFolders.length > 0
         ? h.div.key("inbox-folders").class("oa-inbox-folders").children(
-            ...folders.map((folder) =>
+            ...visibleFolders.map((folder) =>
               h.div
                 .key(`inbox-folder-${folder.id}`)
                 .class("oa-inbox-folder-block")

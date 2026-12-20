@@ -1,3 +1,5 @@
+export * from "./pairing.ts"
+export * from "./oa3eEnvelope.ts"
 export * from "./transport.ts"
 export * from "./remoteControl.ts"
 export * from "./runner.ts"

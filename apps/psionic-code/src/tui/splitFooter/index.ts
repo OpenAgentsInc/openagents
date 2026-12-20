@@ -25,6 +25,8 @@ export {
 } from "./scrollbackStream.ts"
 export {
   StickyFooterController,
+  renderSplitFooterProvenancePills,
+  renderSplitFooterVoiceIndicator,
   type StickyFooterRefs,
   type StickyFooterStateProbes
 } from "./stickyFooter.ts"

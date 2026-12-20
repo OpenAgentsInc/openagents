@@ -4,8 +4,129 @@ import { filterSidebarConversations } from "@openagentsinc/shared/workspace-flag
 import {
   formatSidebarRelativeAge,
   meaningfulWorkspaceName,
-  type LiveInboxThreadItem
+  type InboxThreadStatus,
+  type LiveInboxThreadItem,
+  type TriageInboxBucket
 } from "@openagentsinc/ui/workbench"
+import { TRIAGE_LABELS } from "../pages/projectUiShared.ts"
+
+export const DEFAULT_DESKTOP_FOCUS_SUPPRESSION_WINDOW_MS = 30_000
+
+export interface RemoteNotificationPresenceInput {
+  readonly suppressIfComputerFocused?: boolean | undefined
+  readonly desktopFocused?: boolean | undefined
+  readonly lastDesktopInputAtMs?: number | null | undefined
+  readonly nowMs?: number | undefined
+  readonly focusGraceWindowMs?: number | undefined
+}
+
+/**
+ * Presence gating for mobile/remote push alerts: when `suppressIfComputerFocused`
+ * is enabled and the user is actively focused/typing on desktop within `<= 30s`,
+ * duplicate remote push notifications are suppressed.
+ */
+export const shouldSuppressRemoteNotification = (
+  input: RemoteNotificationPresenceInput
+): boolean => {
+  if (input.suppressIfComputerFocused !== true) return false
+  if (input.desktopFocused === false) return false
+  const now = input.nowMs ?? Date.now()
+  const windowMs = Math.max(1_000, input.focusGraceWindowMs ?? DEFAULT_DESKTOP_FOCUS_SUPPRESSION_WINDOW_MS)
+  if (typeof input.lastDesktopInputAtMs === "number" && Number.isFinite(input.lastDesktopInputAtMs)) {
+    const elapsedMs = now - input.lastDesktopInputAtMs
+    return elapsedMs >= -5_000 && elapsedMs <= windowMs
+  }
+  return input.desktopFocused === true
+}
+
+export type TriageApprovalDecision = "approve" | "reject"
+export type TriageApprovalSource = "mobile" | "web" | "desktop"
+
+export interface TriageApprovalClaimResult {
+  readonly won: boolean
+  readonly token: string
+  readonly threadId: string
+  readonly decision: TriageApprovalDecision
+  readonly winnerSource: TriageApprovalSource
+  readonly reason?: "already_resolved" | undefined
+}
+
+/**
+ * Race-safe single-winner idempotency broker so tapping Approve/Reject on mobile/web
+ * or resolving on desktop settles each `(threadId, approvalToken)` once cleanly.
+ */
+export class SingleWinnerApprovalBroker {
+  private readonly settled = new Map<
+    string,
+    {
+      readonly threadId: string
+      readonly decision: TriageApprovalDecision
+      readonly winnerSource: TriageApprovalSource
+      readonly resolvedAtMs: number
+    }
+  >()
+
+  makeToken(threadId: string, approvalKey?: string | number | null): string {
+    const suffix =
+      approvalKey !== undefined && approvalKey !== null && String(approvalKey).trim().length > 0
+        ? String(approvalKey).trim()
+        : "latest"
+    return `apr:${threadId}:${suffix}`
+  }
+
+  claim(opts: {
+    readonly threadId: string
+    readonly token?: string | undefined
+    readonly decision: TriageApprovalDecision
+    readonly source: TriageApprovalSource
+    readonly nowMs?: number | undefined
+  }): TriageApprovalClaimResult {
+    const token = opts.token?.trim() || this.makeToken(opts.threadId)
+    const prior = this.settled.get(token)
+    if (prior) {
+      return {
+        won: false,
+        token,
+        threadId: opts.threadId,
+        decision: prior.decision,
+        winnerSource: prior.winnerSource,
+        reason: "already_resolved"
+      }
+    }
+    this.settled.set(token, {
+      threadId: opts.threadId,
+      decision: opts.decision,
+      winnerSource: opts.source,
+      resolvedAtMs: opts.nowMs ?? Date.now()
+    })
+    return {
+      won: true,
+      token,
+      threadId: opts.threadId,
+      decision: opts.decision,
+      winnerSource: opts.source
+    }
+  }
+
+  isSettled(token: string): boolean {
+    return this.settled.has(token)
+  }
+}
+
+export type TriageConversationSummary = ConversationSummary & {
+  readonly triageState?:
+    | "working"
+    | "waiting_on_user"
+    | "needs_input"
+    | "waiting"
+    | "ready_for_review"
+    | "review"
+    | "resolved"
+    | "idle"
+    | string
+    | undefined
+  readonly pendingApprovalId?: string | null | undefined
+}
 
 export interface SessionMetaContext {
   readonly projectsById: ReadonlyMap<string, string>
@@ -49,7 +170,7 @@ export const formatSessionMeta = (
 }
 
 export interface BuildWorkspaceSidebarThreadsOptions<Msg> {
-  readonly conversations: ReadonlyArray<ConversationSummary>
+  readonly conversations: ReadonlyArray<TriageConversationSummary>
   readonly projects: ReadonlyArray<{ readonly id: string; readonly name: string }>
   readonly nowMs: number
   readonly activeSessionId?: string | undefined
@@ -65,6 +186,8 @@ export interface BuildWorkspaceSidebarThreadsOptions<Msg> {
   readonly onTogglePin: (id: string, pinned: boolean) => Msg
   readonly onToggleSnooze: (id: string, snoozed: boolean) => Msg
   readonly onToggleSettle: (id: string, settled: boolean) => Msg
+  readonly onQuickApproveThread?: ((id: string, idempotencyToken: string) => Msg) | undefined
+  readonly onQuickRejectThread?: ((id: string, idempotencyToken: string) => Msg) | undefined
 }
 
 export const buildWorkspaceSidebarThreads = <Msg>(
@@ -92,7 +215,7 @@ export const buildWorkspaceSidebarThreads = <Msg>(
       ? true
       : matchesActiveTeam(opts.activeSessionTeamId)
 
-  const withOptimisticActive: ReadonlyArray<ConversationSummary> =
+  const withOptimisticActive: ReadonlyArray<TriageConversationSummary> =
     activeId.length > 0 &&
     activeMatchesTeam &&
     opts.activeSessionHasMessages === true &&
@@ -131,14 +254,53 @@ export const buildWorkspaceSidebarThreads = <Msg>(
         : isSnoozed
           ? ("snoozed" as const)
           : ("working" as const)
+    const rawTriage = (conv.triageState ?? "").trim().toLowerCase()
+    const hasBlockedQuestion =
+      (conv.blockedQuestion !== undefined && conv.blockedQuestion.trim().length > 0) ||
+      (conv.pendingApprovalId !== undefined &&
+        conv.pendingApprovalId !== null &&
+        conv.pendingApprovalId.trim().length > 0)
     const isWorking =
       isConversationRunning(conv, { nowMs: opts.nowMs }) ||
-      (isCurrent && opts.activeSessionRunning === true)
-    const status = isWorking
-      ? ("working" as const)
-      : conv.blockedQuestion !== undefined && conv.blockedQuestion.length > 0
-        ? ("waiting" as const)
-        : ("idle" as const)
+      (isCurrent && opts.activeSessionRunning === true) ||
+      rawTriage === "working"
+    const isNeedsInput =
+      !isWorking &&
+      (hasBlockedQuestion ||
+        rawTriage === "waiting_on_user" ||
+        rawTriage === "needs_input" ||
+        rawTriage === "waiting")
+    const summaryIndicatesReview =
+      !isSettled &&
+      !isSnoozed &&
+      typeof conv.triageSummary === "string" &&
+      /\bready[\s_-]+for[\s_-]+review\b/i.test(conv.triageSummary)
+    const isReadyForReview =
+      !isWorking &&
+      !isNeedsInput &&
+      (rawTriage === "ready_for_review" || rawTriage === "review" || summaryIndicatesReview)
+
+    const status: InboxThreadStatus = isWorking
+      ? "working"
+      : isNeedsInput
+        ? "waiting"
+        : isReadyForReview
+          ? "ready_for_review"
+          : "idle"
+    const triageBucket: TriageInboxBucket = isWorking
+      ? "working"
+      : isNeedsInput
+        ? "needs_input"
+        : isReadyForReview
+          ? "ready_for_review"
+          : "idle"
+    const statusLabel = isNeedsInput
+      ? TRIAGE_LABELS["waiting_on_user"]
+      : isReadyForReview
+        ? TRIAGE_LABELS["ready_for_review"]
+        : undefined
+    const approvalToken = `apr:${conv.id}:${conv.pendingApprovalId ?? conv.revision}`
+    const allowQuickApproval = isNeedsInput || isReadyForReview
     const environmentKind =
       conv.executionTarget === "desktop" ? ("local" as const) : ("cloud" as const)
     const environment = environmentKind === "local" ? "Local" : "Cloud"
@@ -151,6 +313,8 @@ export const buildWorkspaceSidebarThreads = <Msg>(
       ...(activeId.length > 0 ? { current: isCurrent } : {}),
       unread: !isCurrent && conv.unread === true,
       status,
+      triageBucket,
+      ...(statusLabel !== undefined ? { statusLabel } : {}),
       shelf,
       timeAgo: formatSidebarRelativeAge(conv.updatedAtMs, opts.nowMs),
       projectName,
@@ -158,7 +322,14 @@ export const buildWorkspaceSidebarThreads = <Msg>(
       environmentKind,
       branch: conv.branchName ?? null,
       parentId: conv.parentSessionId ?? null,
+      ...(allowQuickApproval ? { approvalToken } : {}),
       onSelect: opts.onSelect(conv.id),
+      ...(allowQuickApproval && opts.onQuickApproveThread
+        ? { onQuickApprove: opts.onQuickApproveThread(conv.id, approvalToken) }
+        : {}),
+      ...(allowQuickApproval && opts.onQuickRejectThread
+        ? { onQuickReject: opts.onQuickRejectThread(conv.id, approvalToken) }
+        : {}),
       onTogglePin: opts.onTogglePin(conv.id, conv.pinned),
       onToggleSnooze: opts.onToggleSnooze(conv.id, isSnoozed),
       onToggleSettle: opts.onToggleSettle(conv.id, isSettled),

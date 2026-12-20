@@ -52,6 +52,10 @@ import {
   type RunDoctorChecksOptions
 } from "../modes/doctorCli.ts"
 import {
+  VOICE_COMMAND_DESCRIPTOR,
+  executeVoiceSlashCommand
+} from "../modes/voiceCommands.ts"
+import {
   getDefaultKeybindingsTemplate,
   loadUserKeybindings,
   resolveKeybindingsFilePath
@@ -873,6 +877,54 @@ export interface RegisteredCommand {
   readonly descriptor: CommandDescriptor
   readonly source: "builtin" | "custom" | "skill"
   readonly execute: CommandHandler
+}
+
+const VOICE_COMMAND_HANDLER: CommandHandler = (args, _raw, ctx) => {
+  const { text } = executeVoiceSlashCommand(args, {
+    sessionId: ctx.getWorkspaceSessionId()
+  })
+  return {
+    kind: "output",
+    text
+  }
+}
+
+export function executeRemoteControlSlashCommand(
+  args: string,
+  ctx: Pick<
+    CommandSessionAdapter,
+    "formatRemoteControlStatus" | "startRemoteControl" | "stopRemoteControl"
+  >
+): SlashActionResult {
+  const sub = (args.trim().split(/\s+/)[0] ?? "status").toLowerCase()
+  if (sub === "" || sub === "status") {
+    return {
+      kind: "output",
+      text:
+        ctx.formatRemoteControlStatus?.() ??
+        "Remote Control: OFF (start with /remote-control start)"
+    }
+  }
+  if (sub === "start" || sub === "on" || sub === "enable" || sub === "pair" || sub === "qr") {
+    return {
+      kind: "output",
+      text:
+        ctx.startRemoteControl?.() ??
+        "Remote control bridge is not available in this session."
+    }
+  }
+  if (sub === "stop" || sub === "off" || sub === "disable") {
+    return {
+      kind: "output",
+      text:
+        ctx.stopRemoteControl?.() ??
+        "Remote control bridge is not available in this session."
+    }
+  }
+  return {
+    kind: "output",
+    text: "Usage: /remote-control [status|start|pair|stop]"
+  }
 }
 
 const TRUST_COMMAND_HANDLER: CommandHandler = (args, _raw, ctx) => {
@@ -3213,37 +3265,8 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
 
   ...(cloudCapabilities.remoteEnabled
     ? {
-        "remote-control": (args: string, _raw: string, ctx: CommandSessionAdapter): SlashActionResult => {
-          const sub = (args.trim().split(/\s+/)[0] ?? "status").toLowerCase()
-          if (sub === "" || sub === "status") {
-            return {
-              kind: "output",
-              text:
-                ctx.formatRemoteControlStatus?.() ??
-                "Remote Control: OFF (start with /remote-control start)"
-            }
-          }
-          if (sub === "start" || sub === "on" || sub === "enable") {
-            return {
-              kind: "output",
-              text:
-                ctx.startRemoteControl?.() ??
-                "Remote control bridge is not available in this session."
-            }
-          }
-          if (sub === "stop" || sub === "off" || sub === "disable") {
-            return {
-              kind: "output",
-              text:
-                ctx.stopRemoteControl?.() ??
-                "Remote control bridge is not available in this session."
-            }
-          }
-          return {
-            kind: "output",
-            text: "Usage: /remote-control [status|start|stop]"
-          }
-        }
+        "remote-control": (args: string, _raw: string, ctx: CommandSessionAdapter): SlashActionResult =>
+          executeRemoteControlSlashCommand(args, ctx)
       }
     : {})
 }
@@ -3282,7 +3305,8 @@ export class CommandRegistry {
     for (const descriptor of builtins) {
       const handler =
         BUILTIN_COMMAND_HANDLERS[descriptor.name] ??
-        (descriptor.name === "trust" ? TRUST_COMMAND_HANDLER : undefined)
+        (descriptor.name === "trust" ? TRUST_COMMAND_HANDLER : undefined) ??
+        (descriptor.name === "voice" ? VOICE_COMMAND_HANDLER : undefined)
       if (!handler) {
         throw new Error(`Missing built-in command handler for '/${descriptor.name}'`)
       }
@@ -3297,6 +3321,13 @@ export class CommandRegistry {
         descriptor: TRUST_COMMAND_DESCRIPTOR,
         source: "builtin",
         execute: TRUST_COMMAND_HANDLER
+      })
+    }
+    if (!options.builtins && !this.byKey.has("voice")) {
+      this.register({
+        descriptor: VOICE_COMMAND_DESCRIPTOR,
+        source: "builtin",
+        execute: VOICE_COMMAND_HANDLER
       })
     }
 

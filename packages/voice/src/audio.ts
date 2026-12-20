@@ -756,3 +756,6 @@ export function encodePcm16ChunksToWavBase64(
     byteLength: encoded.wavBytes.byteLength
   }
 }
+
+export * from "./echoReferenceGuard.ts"
+export * from "./streamingTts.ts"

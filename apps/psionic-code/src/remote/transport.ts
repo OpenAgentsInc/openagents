@@ -9,6 +9,17 @@
  * - Echo & duplicate deduplication by `eventId` (`id`) and `clientMessageId`
  */
 import crypto from "node:crypto"
+import type { Oa3eEnvelope, Oa3eSessionCipher } from "./oa3eEnvelope.ts"
+
+export interface RemoteWebSocketLike {
+  readonly readyState: number
+  send(data: string | Uint8Array): void
+  close(code?: number, reason?: string): void
+  onopen?: ((event: unknown) => void) | null
+  onmessage?: ((event: { readonly data: unknown }) => void) | null
+  onerror?: ((event: unknown) => void) | null
+  onclose?: ((event: unknown) => void) | null
+}
 
 export type RemoteBridgeFrameKind =
   | "event"
@@ -36,6 +47,7 @@ export interface RemoteBatchUploadPayload {
   readonly epoch: number
   readonly lastReceivedSeq: number
   readonly frames: ReadonlyArray<RemoteBridgeFrame>
+  readonly oa3eEnvelope?: Oa3eEnvelope | undefined
 }
 
 export interface RemoteBatchUploadResult {
@@ -60,11 +72,21 @@ export type RemoteReceiveFrameResult =
 
 export interface ResilientRemoteBridgeOptions {
   readonly sessionId: string
+  /** Configurable `ws://`, `wss://`, `http://`, or `https://` relay URL (falls back to `PSIONIC_REMOTE_CONTROL_URL`). */
+  readonly relayUrl?: string | undefined
   /** Optional HTTP endpoint for batched outbound uploads (`POST`). */
   readonly uploadUrl?: string | undefined
-  /** Optional bearer token for HTTP upload / SSE requests. */
+  /** Optional bearer token for HTTP upload / WebSocket relay requests. */
   readonly authToken?: string | undefined
-  /** Custom batch sender callback (takes precedence over HTTP `uploadUrl` when set). */
+  /** Optional `OA3E` v3 E2EE + `zstd` batch cipher. */
+  readonly cipher?: Oa3eSessionCipher | undefined
+  /** Injectable WebSocket factory for `ws://` / `wss://` relays. */
+  readonly webSocketFactory?:
+    | ((url: string, headers?: Record<string, string>) => RemoteWebSocketLike)
+    | undefined
+  /** Suppress mobile/remote push alerts when desktop has active focus/typing (`<= 30s`). */
+  readonly suppressIfComputerFocused?: boolean | undefined
+  /** Custom batch sender callback (takes precedence over HTTP/WS relay when set). */
   readonly sendBatch?:
     | ((batch: RemoteBatchUploadPayload) => Promise<RemoteBatchUploadResult> | RemoteBatchUploadResult)
     | undefined
@@ -85,6 +107,10 @@ export interface ResilientRemoteBridgeOptions {
 export interface RemoteBridgeStats {
   readonly sessionId: string
   readonly connected: boolean
+  readonly relayUrl?: string | undefined
+  readonly relayTransport?: "none" | "http" | "ws" | "custom" | undefined
+  readonly oa3eEncrypted?: boolean | undefined
+  readonly suppressIfComputerFocused?: boolean | undefined
   readonly currentEpoch: number
   readonly nextOutboundSeq: number
   readonly lastAckedSeq: number
@@ -157,8 +183,17 @@ export function parseWebSocketFrame(raw: string): RemoteBridgeFrame | undefined 
 
 export class ResilientRemoteBridge {
   readonly sessionId: string
+  readonly relayUrl?: string | undefined
+  readonly suppressIfComputerFocused: boolean
   private readonly uploadUrl?: string | undefined
   private readonly authToken?: string | undefined
+  private cipher?: Oa3eSessionCipher | undefined
+  private readonly webSocketFactory?:
+    | ((url: string, headers?: Record<string, string>) => RemoteWebSocketLike)
+    | undefined
+  private wsClient: RemoteWebSocketLike | undefined
+  private desktopFocused = false
+  private lastDesktopInputAtMs: number | null = null
   private readonly sendBatchImpl?:
     | ((batch: RemoteBatchUploadPayload) => Promise<RemoteBatchUploadResult> | RemoteBatchUploadResult)
     | undefined
@@ -193,8 +228,15 @@ export class ResilientRemoteBridge {
 
   constructor(options: ResilientRemoteBridgeOptions) {
     this.sessionId = options.sessionId
-    this.uploadUrl = options.uploadUrl
-    this.authToken = options.authToken
+    const envRelay = process.env["PSIONIC_REMOTE_CONTROL_URL"]?.trim() || undefined
+    const resolvedRelay = options.relayUrl?.trim() || options.uploadUrl?.trim() || envRelay
+    this.relayUrl = resolvedRelay
+    this.uploadUrl =
+      resolvedRelay && /^https?:\/\//i.test(resolvedRelay) ? resolvedRelay : options.uploadUrl
+    this.authToken = options.authToken ?? process.env["PSIONIC_REMOTE_CONTROL_TOKEN"]?.trim()
+    this.cipher = options.cipher
+    this.webSocketFactory = options.webSocketFactory
+    this.suppressIfComputerFocused = options.suppressIfComputerFocused ?? true
     this.sendBatchImpl = options.sendBatch
     this.fetchImpl = options.fetchImpl ?? fetch
     this.currentEpoch = Math.max(1, options.initialEpoch ?? 1)
@@ -231,10 +273,73 @@ export class ResilientRemoteBridge {
     }
   }
 
+  setCipher(cipher: Oa3eSessionCipher | undefined): void {
+    this.cipher = cipher
+  }
+
+  getCipher(): Oa3eSessionCipher | undefined {
+    return this.cipher
+  }
+
+  recordDesktopFocusActivity(focused: boolean, nowMs: number = Date.now()): void {
+    this.desktopFocused = focused
+    if (focused) {
+      this.lastDesktopInputAtMs = nowMs
+    }
+  }
+
+  shouldSuppressRemoteAlert(nowMs: number = Date.now(), graceMs = 30_000): boolean {
+    if (!this.suppressIfComputerFocused || !this.desktopFocused) return false
+    if (this.lastDesktopInputAtMs === null) return this.desktopFocused
+    const elapsed = nowMs - this.lastDesktopInputAtMs
+    return elapsed >= -5_000 && elapsed <= graceMs
+  }
+
+  emitPresenceHeartbeat(nowMs: number = Date.now()): RemoteBridgeFrame {
+    return this.enqueueOutbound("heartbeat", {
+      type: "desktop_presence_heartbeat",
+      suppressIfComputerFocused: this.suppressIfComputerFocused,
+      desktopFocused: this.desktopFocused,
+      lastDesktopInputAtMs: this.lastDesktopInputAtMs,
+      suppressRemoteNotification: this.shouldSuppressRemoteAlert(nowMs),
+      atMs: nowMs
+    })
+  }
+
+  receiveEncryptedEnvelope(envelopeOrWire: Oa3eEnvelope | string | Uint8Array): ReadonlyArray<RemoteReceiveFrameResult> {
+    if (!this.cipher) {
+      throw new Error("OA3E cipher is not configured on this transport.")
+    }
+    const decoded = this.cipher.openJson<RemoteBatchUploadPayload | RemoteBridgeFrame>(envelopeOrWire)
+    if (decoded && typeof decoded === "object" && "frames" in decoded && Array.isArray(decoded.frames)) {
+      return decoded.frames.map((frame) => this.receiveFrame(frame))
+    }
+    return [this.receiveFrame(decoded as RemoteBridgeFrame)]
+  }
+
+  private get isWsRelay(): boolean {
+    return Boolean(this.relayUrl && /^wss?:\/\//i.test(this.relayUrl))
+  }
+
+  private get hasRelaySink(): boolean {
+    return Boolean(this.sendBatchImpl || this.uploadUrl || this.isWsRelay)
+  }
+
   getStats(): RemoteBridgeStats {
+    const relayTransport = this.sendBatchImpl
+      ? "custom"
+      : this.isWsRelay
+        ? "ws"
+        : this.uploadUrl
+          ? "http"
+          : "none"
     return {
       sessionId: this.sessionId,
       connected: this.connected,
+      ...(this.relayUrl ? { relayUrl: this.relayUrl } : {}),
+      relayTransport,
+      oa3eEncrypted: Boolean(this.cipher),
+      suppressIfComputerFocused: this.suppressIfComputerFocused,
       currentEpoch: this.currentEpoch,
       nextOutboundSeq: this.nextOutboundSeq,
       lastAckedSeq: this.lastAckedSeq,
@@ -332,6 +437,14 @@ export class ResilientRemoteBridge {
     if (this.flushTimer) {
       clearTimeout(this.flushTimer)
       this.flushTimer = undefined
+    }
+    if (this.wsClient) {
+      try {
+        this.wsClient.close(1000, "disconnect")
+      } catch {
+        // ignore close failure
+      }
+      this.wsClient = undefined
     }
   }
 
@@ -477,7 +590,7 @@ export class ResilientRemoteBridge {
     if (!this.connected || this.pendingBatch.length === 0) {
       return true
     }
-    if (!this.sendBatchImpl && !this.uploadUrl) {
+    if (!this.hasRelaySink) {
       return true
     }
     if (this.flushInFlight) {
@@ -519,7 +632,7 @@ export class ResilientRemoteBridge {
 
   private scheduleFlush(): void {
     if (this.flushTimer || !this.connected) return
-    if (!this.sendBatchImpl && !this.uploadUrl) return
+    if (!this.hasRelaySink) return
     this.flushTimer = setTimeout(() => {
       this.flushTimer = undefined
       void this.flush()
@@ -527,24 +640,69 @@ export class ResilientRemoteBridge {
     this.flushTimer.unref()
   }
 
+  private ensureWebSocket(): RemoteWebSocketLike | undefined {
+    if (!this.isWsRelay || !this.relayUrl) return undefined
+    if (this.wsClient && this.wsClient.readyState <= 1) {
+      return this.wsClient
+    }
+    const headers: Record<string, string> = {}
+    if (this.authToken) {
+      headers["authorization"] = `Bearer ${this.authToken}`
+    }
+    const ws = this.webSocketFactory
+      ? this.webSocketFactory(this.relayUrl, headers)
+      : (new WebSocket(this.relayUrl) as unknown as RemoteWebSocketLike)
+    ws.onmessage = (ev) => {
+      try {
+        const raw = typeof ev.data === "string" ? ev.data : Buffer.from(ev.data as Uint8Array).toString("utf8")
+        const parsed = JSON.parse(raw) as Partial<Oa3eEnvelope> & Record<string, unknown>
+        if (parsed?.magic === "OA3E" && this.cipher) {
+          this.receiveEncryptedEnvelope(parsed as Oa3eEnvelope)
+        } else {
+          const frame = parseWebSocketFrame(raw)
+          if (frame) this.receiveFrame(frame)
+        }
+      } catch {
+        // ignore malformed inbound socket payload
+      }
+    }
+    this.wsClient = ws
+    return ws
+  }
+
   private async deliverBatch(payload: RemoteBatchUploadPayload): Promise<RemoteBatchUploadResult> {
     try {
+      const oa3eEnvelope = this.cipher ? this.cipher.sealJson(payload) : undefined
+      const enrichedPayload: RemoteBatchUploadPayload = oa3eEnvelope
+        ? { ...payload, oa3eEnvelope }
+        : payload
+
       if (this.sendBatchImpl) {
-        return await this.sendBatchImpl(payload)
+        return await this.sendBatchImpl(enrichedPayload)
+      }
+      if (this.isWsRelay) {
+        const ws = this.ensureWebSocket()
+        if (!ws) return { ok: false, error: "WebSocket unavailable" }
+        const wireText = oa3eEnvelope ? JSON.stringify(oa3eEnvelope) : JSON.stringify(payload)
+        ws.send(wireText)
+        const lastSeq = payload.frames[payload.frames.length - 1]?.seq
+        return { ok: true, ...(lastSeq !== undefined ? { ackedSeq: lastSeq } : {}) }
       }
       if (!this.uploadUrl) {
         return { ok: true }
       }
       const headers: Record<string, string> = {
-        "content-type": "application/json"
+        "content-type": "application/json",
+        ...(oa3eEnvelope ? { "x-oa-envelope": "OA3E/3" } : {})
       }
       if (this.authToken) {
         headers["authorization"] = `Bearer ${this.authToken}`
       }
+      const wireBody = oa3eEnvelope ? JSON.stringify(oa3eEnvelope) : JSON.stringify(payload)
       const response = await this.fetchImpl(this.uploadUrl, {
         method: "POST",
         headers,
-        body: JSON.stringify(payload)
+        body: wireBody
       })
       if (!response.ok) {
         return { ok: false, error: `HTTP ${response.status}` }

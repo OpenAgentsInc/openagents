@@ -296,9 +296,12 @@ export const PROJECT_SECTION = {
 } as const
 
 export const TRIAGE_LABELS: Readonly<Record<string, string>> = {
+  needs_input: "Needs input",
+  waiting_on_user: "Needs input",
+  waiting: "Needs input",
   working: "Working",
-  waiting_on_user: "Waiting",
-  ready_for_review: "Review",
+  ready_for_review: "Ready for review",
+  review: "Ready for review",
   resolved: "Resolved",
   idle: "Idle"
 }

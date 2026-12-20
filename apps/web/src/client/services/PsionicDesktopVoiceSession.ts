@@ -2,8 +2,15 @@ import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   BrowserAudioInput,
   BrowserAudioOutput,
+  EchoReferenceBargeInGuard,
+  StreamingTtsSentenceChunker,
+  StreamingTtsSynthesisQueue,
   encodePcm16ChunksToWavBytes,
+  type AudioInputAdapter,
+  type AudioOutputAdapter,
   type CompletedVoiceTurn,
+  type EchoBargeInEvaluation,
+  type EchoReferenceBargeInGuardOptions,
   type VoiceActionRecord,
   type VoiceActivityState,
   type VoiceConnectionStatus,
@@ -35,6 +42,7 @@ interface MainTurnResult {
     readonly targetView: string | null
   }>
   readonly audioPcm24kBase64?: string | null
+  readonly audioChunksPcm24kBase64?: ReadonlyArray<string> | undefined
   readonly sampleRateHz?: number
   readonly ttfaMs?: number | null
   readonly ttsVoice?: string
@@ -65,8 +73,16 @@ export class PsionicDesktopVoiceSession {
   private readonly onTurnCompleted: ((turn: CompletedVoiceTurn) => void) | undefined
 
   private readonly listeners = new Set<(snap: VoiceSessionSnapshot) => void>()
-  private input: BrowserAudioInput | null = null
-  private output: BrowserAudioOutput | null = null
+  private readonly customInputAdapter?: AudioInputAdapter | undefined
+  private readonly customOutputAdapter?: AudioOutputAdapter | undefined
+  readonly bargeInGuard: EchoReferenceBargeInGuard
+  private input: AudioInputAdapter | null = null
+  private output: AudioOutputAdapter | null = null
+  private activeTtsQueue: StreamingTtsSynthesisQueue<{
+    readonly audioPcm24kBase64: string
+    readonly sampleRateHz: number
+  }> | null = null
+  private playbackScheduleCursorMs = 0
 
   private status: VoiceConnectionStatus = "idle"
   private activity: VoiceActivityState = "idle"
@@ -86,7 +102,6 @@ export class PsionicDesktopVoiceSession {
   private speechChunks: Array<string> = []
   private inSpeech = false
   private silentChunkCount = 0
-  private bargeInLoudCount = 0
   private busy = false
   private disposed = false
   private turnSeq = 0
@@ -97,12 +112,18 @@ export class PsionicDesktopVoiceSession {
     readonly voiceName: string
     readonly thinkingLevel: VoiceThinkingLevel
     readonly onTurnCompleted?: ((turn: CompletedVoiceTurn) => void) | undefined
+    readonly bargeInOptions?: EchoReferenceBargeInGuardOptions | undefined
+    readonly audioInput?: AudioInputAdapter | undefined
+    readonly audioOutput?: AudioOutputAdapter | undefined
   }) {
     this.bridge = options.bridge
     this.model = options.model
     this.voiceName = options.voiceName
     this.thinkingLevel = options.thinkingLevel
     this.onTurnCompleted = options.onTurnCompleted
+    this.bargeInGuard = new EchoReferenceBargeInGuard(options.bargeInOptions)
+    this.customInputAdapter = options.audioInput
+    this.customOutputAdapter = options.audioOutput
   }
 
   subscribe(listener: (snap: VoiceSessionSnapshot) => void): () => void {
@@ -148,20 +169,24 @@ export class PsionicDesktopVoiceSession {
     this.error = null
     this.emit()
 
-    this.output = new BrowserAudioOutput({
-      onStateChange: (playing, level) => {
-        if (this.disposed) return
-        this.outputLevel = playing ? level : 0
-        if (playing) {
-          this.activity = "speaking"
-        } else if (!this.busy && this.status === "connected") {
-          this.activity = "listening"
+    this.output =
+      this.customOutputAdapter ??
+      new BrowserAudioOutput({
+        onStateChange: (playing, level) => {
+          if (this.disposed) return
+          this.outputLevel = playing ? level : 0
+          this.bargeInGuard.setPlaybackState(playing, level)
+          if (playing) {
+            this.activity = "speaking"
+          } else if (!this.busy && this.status === "connected") {
+            this.activity = "listening"
+          }
+          this.emit()
         }
-        this.emit()
-      }
-    })
+      })
 
-    this.input = new BrowserAudioInput({ targetSampleRate: 16_000, chunkMs: 100 })
+    this.input =
+      this.customInputAdapter ?? new BrowserAudioInput({ targetSampleRate: 16_000, chunkMs: 100 })
     try {
       await this.input.start({
         onLevel: (level) => {
@@ -193,6 +218,8 @@ export class PsionicDesktopVoiceSession {
     this.inSpeech = false
     this.speechChunks = []
     this.preRoll.length = 0
+    this.cancelStreamingTts()
+    this.bargeInGuard.reset()
     void this.bridge.invokeIde("voiceInterruptTurn").catch((err) => recordNonFatalError("psionic-voice-interrupt", err))
     if (this.input) {
       await this.input.stop().catch((err) => recordNonFatalError("psionic-voice-input-stop", err))
@@ -226,7 +253,10 @@ export class PsionicDesktopVoiceSession {
   }
 
   interrupt(): void {
+    this.cancelStreamingTts()
     this.output?.flush()
+    this.bargeInGuard.reset()
+    this.playbackScheduleCursorMs = 0
     void this.bridge.invokeIde("voiceInterruptTurn").catch((err) => recordNonFatalError("psionic-voice-interrupt", err))
     this.busy = false
     this.inSpeech = false
@@ -236,6 +266,92 @@ export class PsionicDesktopVoiceSession {
       this.activity = "listening"
     }
     this.emit()
+  }
+
+  private cancelStreamingTts(): void {
+    this.activeTtsQueue?.cancel()
+    this.activeTtsQueue = null
+  }
+
+  private enqueueTtsPcmChunk(pcm16Base64: string, sampleRateHz = 24_000, nowMs: number = Date.now()): void {
+    if (!pcm16Base64 || this.disposed) return
+    const startMs = Math.max(nowMs, this.playbackScheduleCursorMs)
+    this.playbackScheduleCursorMs = this.bargeInGuard.recordScheduledPcm16Base64(
+      pcm16Base64,
+      sampleRateHz,
+      startMs
+    )
+    this.activity = "speaking"
+    this.emit()
+    this.output?.enqueuePcm16Base64(pcm16Base64, sampleRateHz)
+  }
+
+  /**
+   * Stream assistant text deltas through `StreamingTtsSentenceChunker` +
+   * `StreamingTtsSynthesisQueue`: synthesizes and enqueues sentence 1 immediately
+   * while sentences 2..N synthesize in parallel, cancelling queued chunks on barge-in.
+   */
+  async streamAssistantDeltas(
+    deltas: Iterable<string> | AsyncIterable<string>,
+    synthesizeSentence?: (
+      sentence: string,
+      index: number,
+      signal: AbortSignal
+    ) => Promise<{ readonly audioPcm24kBase64: string; readonly sampleRateHz?: number | undefined }>
+  ): Promise<ReadonlyArray<string>> {
+    if (this.disposed || this.status !== "connected") return []
+    this.cancelStreamingTts()
+    const chunker = new StreamingTtsSentenceChunker()
+    const emittedSentences: Array<string> = []
+    const queue = new StreamingTtsSynthesisQueue<{
+      readonly audioPcm24kBase64: string
+      readonly sampleRateHz: number
+    }>({
+      synthesize: async (sentence, index, signal) => {
+        if (synthesizeSentence) {
+          const out = await synthesizeSentence(sentence, index, signal)
+          return {
+            audioPcm24kBase64: out.audioPcm24kBase64,
+            sampleRateHz: out.sampleRateHz ?? 24_000
+          }
+        }
+        const res = await this.bridge.invokeIde<MainTurnResult>("voiceSendTextTurn", {
+          text: sentence,
+          voicePreset: this.voiceName
+        })
+        return {
+          audioPcm24kBase64: res.audioPcm24kBase64 ?? "",
+          sampleRateHz: res.sampleRateHz ?? 24_000
+        }
+      },
+      onChunkReady: ({ result }) => {
+        if (queue.isCancelled() || this.disposed) return
+        if (result.audioPcm24kBase64) {
+          this.enqueueTtsPcmChunk(result.audioPcm24kBase64, result.sampleRateHz)
+        }
+      }
+    })
+    this.activeTtsQueue = queue
+
+    for await (const delta of deltas) {
+      if (queue.isCancelled() || this.disposed) break
+      const ready = chunker.pushDelta(delta)
+      for (const sentence of ready) {
+        emittedSentences.push(sentence)
+        queue.enqueueSentence(sentence)
+      }
+    }
+    if (!queue.isCancelled() && !this.disposed) {
+      for (const sentence of chunker.flush()) {
+        emittedSentences.push(sentence)
+        queue.enqueueSentence(sentence)
+      }
+      await queue.drain()
+    }
+    if (this.activeTtsQueue === queue) {
+      this.activeTtsQueue = null
+    }
+    return emittedSentences
   }
 
   sendText(text: string): boolean {
@@ -250,30 +366,36 @@ export class PsionicDesktopVoiceSession {
     return this.status === "connected"
   }
 
-  private handleMicChunk(pcm16Base64: string, rmsLevel: number): void {
-    if (this.disposed || this.muted || this.status !== "connected") return
+  processMicChunk(pcm16Base64: string, rmsLevel: number, nowMs: number = Date.now()): EchoBargeInEvaluation | null {
+    return this.handleMicChunk(pcm16Base64, rmsLevel, nowMs)
+  }
 
-    // Auto barge-in when user speaks clearly over Sarah's playback
+  private handleMicChunk(
+    pcm16Base64: string,
+    rmsLevel: number,
+    nowMs: number = Date.now()
+  ): EchoBargeInEvaluation | null {
+    if (this.disposed || this.muted || this.status !== "connected") return null
+
+    // Reverse-stream echo-referenced barge-in guard during active playback
     if (this.activity === "speaking") {
-      if (rmsLevel >= 0.05) {
-        this.bargeInLoudCount += 1
-        if (this.bargeInLoudCount >= 2) {
-          this.bargeInLoudCount = 0
-          this.output?.flush()
-          void this.bridge.invokeIde("voiceInterruptTurn").catch((err) => recordNonFatalError("psionic-voice-bargein", err))
-          this.activity = "listening"
-          this.inSpeech = true
-          this.silentChunkCount = 0
-          this.speechChunks = [...this.preRoll, pcm16Base64]
-          this.emit()
-        }
-      } else {
-        this.bargeInLoudCount = 0
+      const evalRes = this.bargeInGuard.evaluateMicFrame(rmsLevel, nowMs)
+      if (evalRes.shouldBargeIn) {
+        this.cancelStreamingTts()
+        this.output?.flush()
+        this.bargeInGuard.reset()
+        this.playbackScheduleCursorMs = 0
+        void this.bridge.invokeIde("voiceInterruptTurn").catch((err) => recordNonFatalError("psionic-voice-bargein", err))
+        this.activity = "listening"
+        this.inSpeech = true
+        this.silentChunkCount = 0
+        this.speechChunks = [...this.preRoll, pcm16Base64]
+        this.emit()
       }
-      return
+      return evalRes
     }
 
-    if (this.busy) return
+    if (this.busy) return null
 
     // Maintain 300ms pre-roll ring buffer
     this.preRoll.push(pcm16Base64)
@@ -290,7 +412,7 @@ export class PsionicDesktopVoiceSession {
         this.silentChunkCount = 0
         this.speechChunks = [...this.preRoll]
       }
-      return
+      return null
     }
 
     this.speechChunks.push(pcm16Base64)
@@ -303,6 +425,7 @@ export class PsionicDesktopVoiceSession {
     if (this.silentChunkCount >= SILENCE_CHUNKS_END || this.speechChunks.length >= MAX_UTTERANCE_CHUNKS) {
       this.flushUtterance()
     }
+    return null
   }
 
   private flushUtterance(): void {
@@ -408,10 +531,14 @@ export class PsionicDesktopVoiceSession {
       }
 
       this.busy = false
-      if (res.audioPcm24kBase64) {
-        this.activity = "speaking"
-        this.emit()
-        this.output?.enqueuePcm16Base64(res.audioPcm24kBase64, res.sampleRateHz ?? 24_000)
+      const chunks = res.audioChunksPcm24kBase64
+      if (chunks && chunks.length > 0) {
+        for (const chunkB64 of chunks) {
+          if (this.disposed || seq !== this.turnSeq) break
+          this.enqueueTtsPcmChunk(chunkB64, res.sampleRateHz ?? 24_000)
+        }
+      } else if (res.audioPcm24kBase64) {
+        this.enqueueTtsPcmChunk(res.audioPcm24kBase64, res.sampleRateHz ?? 24_000)
       } else {
         this.activity = "listening"
         this.emit()

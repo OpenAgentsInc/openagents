@@ -448,7 +448,36 @@ export const cloudCapabilities: CloudCapabilities = {
   },
 
   createRemoteSessionBridge(options) {
-    return new RemoteControlBridge(options)
+    const envRelayUrl = readEnv(process.env, "PSIONIC_REMOTE_CONTROL_URL")
+    const envAuthToken = readEnv(process.env, "PSIONIC_REMOTE_CONTROL_TOKEN")
+    const relayUrl =
+      options.relayUrl ??
+      options.transportOptions?.relayUrl ??
+      options.transportOptions?.uploadUrl ??
+      envRelayUrl
+    const authToken = options.transportOptions?.authToken ?? envAuthToken
+    const enableOa3e = options.enableOa3e ?? true
+    const suppressIfComputerFocused =
+      options.suppressIfComputerFocused ??
+      options.transportOptions?.suppressIfComputerFocused ??
+      true
+    return new RemoteControlBridge({
+      ...options,
+      ...(relayUrl !== undefined ? { relayUrl } : {}),
+      enableOa3e,
+      suppressIfComputerFocused,
+      transportOptions: {
+        ...options.transportOptions,
+        ...(relayUrl !== undefined
+          ? {
+              relayUrl,
+              ...(/^https?:\/\//i.test(relayUrl) ? { uploadUrl: relayUrl } : {})
+            }
+          : {}),
+        ...(authToken !== undefined ? { authToken } : {}),
+        suppressIfComputerFocused
+      }
+    })
   },
 
   createRsiCloudTool(options) {
