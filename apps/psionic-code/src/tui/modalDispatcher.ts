@@ -63,6 +63,7 @@ import type {
   MCPServerMultiselectState, WorktreeExitDialogState
 } from "./modals/safetyGuards.ts"
 import type { WalletModalState } from "./modals/walletModal.ts"
+import { walletCapabilities } from "#capabilities/wallet"
 import type { SkillsModalState } from "./modals/skillsModal.ts"
 import type { TeamMemberView, TeamModalState } from "./modals/teamModal.ts"
 import type { QuestionModalState } from "./questionModal.ts"
@@ -93,7 +94,7 @@ interface LazyModalModuleMap {
   modelsManager: typeof import("./modals/modelsManagerModal.ts")
   safetyGuards: typeof import("./modals/safetyGuards.ts")
   skills: typeof import("./modals/skillsModal.ts")
-  wallet: typeof import("./modals/walletModal.ts")
+  wallet: typeof import("./modals/walletModal.ts") | undefined
   team: typeof import("./modals/teamModal.ts")
   permissions: typeof import("./permissionsModal.ts")
   question: typeof import("./questionModal.ts")
@@ -129,7 +130,12 @@ const LAZY_MODAL_ASYNC_LOADERS: { readonly [K in LazyModalKey]: () => Promise<La
   modelsManager: () => import("./modals/modelsManagerModal.ts"),
   safetyGuards: () => import("./modals/safetyGuards.ts"),
   skills: () => import("./modals/skillsModal.ts"),
-  wallet: () => import("./modals/walletModal.ts"),
+  wallet: () =>
+    typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__
+      ? (walletCapabilities.loadWalletModalModule() as Promise<
+          typeof import("./modals/walletModal.ts") | undefined
+        >)
+      : Promise.resolve(undefined),
   team: () => import("./modals/teamModal.ts"),
   permissions: () => import("./permissionsModal.ts"),
   question: () => import("./questionModal.ts"),
@@ -1680,14 +1686,24 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
       }
 
       case "wallet": {
+        if (typeof __PSIONIC_FEATURE_WALLET__ === "undefined" || !__PSIONIC_FEATURE_WALLET__) {
+          return false
+        }
         const mod = loadModalModuleSync("wallet")
         if (!mod) return false
-        const rawTab = (modalOpts.args ?? "").trim().toLowerCase()
+        const payloadTab =
+          modalOpts.payload &&
+          typeof modalOpts.payload === "object" &&
+          "initialTab" in modalOpts.payload &&
+          typeof (modalOpts.payload as { readonly initialTab?: unknown }).initialTab === "string"
+            ? (modalOpts.payload as { readonly initialTab: string }).initialTab
+            : undefined
+        const rawTab = (payloadTab ?? modalOpts.args ?? "").trim().toLowerCase()
         const initialTab =
           rawTab === "receive" || rawTab === "send" || rawTab === "history" || rawTab === "policy"
             ? rawTab
             : "overview"
-        let runtimeRef: ReturnType<typeof import("../wallet/walletRuntime.ts").getPsionicWalletRuntime> | undefined
+        let runtimeRef: import("../wallet/walletRuntime.ts").PsionicWalletRuntime | undefined
         let unsubscribe: (() => void) | undefined
         const initialState = mod.createWalletModalState(
           {
@@ -1715,8 +1731,11 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
         )
         const ensureRuntime = async () => {
           if (!runtimeRef) {
-            const walletMod = await import("../wallet/walletRuntime.ts")
-            runtimeRef = walletMod.getPsionicWalletRuntime()
+            const rt = (await walletCapabilities.getRuntime()) as
+              | import("../wallet/walletRuntime.ts").PsionicWalletRuntime
+              | undefined
+            if (!rt) throw new Error("Wallet feature is disabled in this build.")
+            runtimeRef = rt
           }
           return runtimeRef
         }

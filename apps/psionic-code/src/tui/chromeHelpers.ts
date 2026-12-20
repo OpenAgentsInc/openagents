@@ -1265,9 +1265,20 @@ export function createTuiShellLayout(
   const footerLeftText = new TextRenderable(renderer, { id: "psionic-footer-left", content: formatFooterLeft({ mode: activeMode }), fg: theme.text.muted, truncate: true, flexShrink: 1, height: 1 })
   const footerRightGroup = new BoxRenderable(renderer, { id: "psionic-footer-right-group", flexDirection: "row", gap: 2, flexShrink: 0, height: 1 })
   const footerRightText = new TextRenderable(renderer, { id: "psionic-footer-right", content: formatFooterRight(false), fg: theme.text.muted, flexShrink: 0, height: 1 })
-  const footerWalletText = new TextRenderable(renderer, { id: "psionic-footer-wallet", content: "₿ 0 sats", fg: theme.text.accent, flexShrink: 0, height: 1, selectable: false })
+  const walletFeatureEnabled =
+    typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__
+  const footerWalletText = new TextRenderable(renderer, {
+    id: "psionic-footer-wallet",
+    content: walletFeatureEnabled ? "₿ 0 sats" : "",
+    fg: theme.text.accent,
+    flexShrink: 0,
+    height: 1,
+    selectable: false
+  })
   footerRightGroup.add(footerRightText)
-  footerRightGroup.add(footerWalletText)
+  if (walletFeatureEnabled) {
+    footerRightGroup.add(footerWalletText)
+  }
   footerBar.add(footerLeftText)
   footerBar.add(footerRightGroup)
 

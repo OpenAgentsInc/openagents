@@ -924,18 +924,31 @@ function bindTuiSessionStore(
       const trimmed = content.trim()
       if (trimmed.length === 0) return
       update((s) =>
-        updateTurnById(s, turnId, (turn) => ({
-          ...turn,
-          parts: [
-            ...turn.parts,
-            {
-              kind: "notice",
-              id: nextId(turnId, "notice"),
+        updateTurnById(s, turnId, (turn) => {
+          const lastIdx = turn.parts.length - 1
+          const lastPart = lastIdx >= 0 ? turn.parts[lastIdx] : undefined
+          if (lastPart && lastPart.kind === "notice") {
+            const nextParts = turn.parts.slice()
+            nextParts[lastIdx] = {
+              ...lastPart,
               content: trimmed,
               ...(color !== undefined ? { color } : {})
             }
-          ]
-        }))
+            return { ...turn, parts: nextParts }
+          }
+          return {
+            ...turn,
+            parts: [
+              ...turn.parts,
+              {
+                kind: "notice",
+                id: nextId(turnId, "notice"),
+                content: trimmed,
+                ...(color !== undefined ? { color } : {})
+              }
+            ]
+          }
+        })
       )
     },
 

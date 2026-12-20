@@ -2,11 +2,19 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.4.2] - 2026-12-20
+
+### General Availability (`latest`)
+- **Promotes Psionic Code `v0.4.2` to npm `latest` Across All 5 Platforms (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`):**
+  - Ships `Muse Glimmer 1.5` (`local/muse-glimmer-1.5`, `OpenAgentsInc/psionic` `v0.4.8`) alongside `PQ4A` (`local/pq4a`) and `Mistral 5 Nano` (`local/mistral-5-nano`) with `>100 tok/s` Apple M5 Metal 4 & NVIDIA CUDA speculative decode, plus all `#14936` TUI paste & subagent stability fixes.
+- **Single-Line In-Place Status Updates & Zero UI Notice Spam (`chatApp.ts`, `transcriptController.ts`, `sessionStore.ts`, `provider.ts`, `localPsionic.ts`):**
+  - Routes all live engine, warmup, compaction, TTSR, monitor, and non-error `/health_generate` status notices strictly to the single in-place bottom spinner line, deduplicates consecutive turn notice parts into a single in-place line (`1` node updated in-place, `0` stacked transcript lines), and streams live `1s` warmup & prompt-reading progress.
+- **Strict `0.5+` Feature Gate for Spark Bitcoin Wallet (`#capabilities/wallet`, `features.ts`, `build-npm.ts`, `verify-cloud-bundle.ts`):**
+  - Isolated `@openagentsinc/wallet`, `/wallet` modal, `wallet_*` tools, and under-rail sats badge behind `#capabilities/wallet` + `__PSIONIC_FEATURE_WALLET__` (`>= 0.5.0` only), mechanically verifying `0` wallet/Breez bytes and `0` `/wallet` commands in `v0.4.2` (superseding `0.4.1`).
+
 ## [0.4.1] - 2026-12-20
 
-### Added, Fixed & General Availability (`latest`)
-- **Promotes Psionic Code `v0.4.1` to npm `latest` Across All 5 Platforms (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`):**
-  - Rolls up all `0.4.1-rc.1` / `0.4.1-rc.2` improvements (unlimited default round & continuation ceilings, live Turn-1 warmup & prompt-reading UX, PBD Round-2 engine verification receipts & symlink taint hardening, Breez Spark Bitcoin/Lightning `/wallet` & under-rail balance badge) together with the Issue `#14936` TUI paste & subagent stability fixes.
+### Added & Fixed
 - **Composer Bracketed Paste Focus Recovery & Focus Self-Healing (`composerController.ts`, `chatApp.ts`, `#14936`):**
   - Added a renderer-level fallback bracketed-paste handler (`onFallbackRendererPaste`) so pasting text/images/paths into the TUI composer always succeeds even if the textarea lost focus (e.g. after scrolling, clicking transcript rows, or terminal resize), while strictly preserving modal paste isolation when any modal or picker is open.
   - Restored composer focus automatically on transcript scroll/click (when no selection is being dragged) and on terminal focus-in events.

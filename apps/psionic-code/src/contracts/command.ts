@@ -3,6 +3,7 @@
  */
 import fs from "node:fs"
 import * as Schema from "effect/Schema"
+import { walletCapabilities } from "#capabilities/wallet"
 import { cloudCapabilities } from "#capabilities/cloud"
 import { delegatesCapabilities } from "#capabilities/delegates"
 import { tbenchUiCapabilities } from "#capabilities/tbench-ui"
@@ -288,14 +289,9 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     submitImmediately: true,
     modal: "skills"
   },
-  {
-    name: "wallet",
-    kind: "local",
-    description: "Open Bitcoin / Lightning / Spark wallet (send, receive, withdraw, policy)",
-    argumentHint: "[overview|receive|send|history|policy]",
-    submitImmediately: true,
-    modal: "wallet"
-  },
+  ...(typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__
+    ? walletCapabilities.getBuiltinSlashCommands()
+    : []),
   {
     name: "output-style",
     kind: "local-tui",

@@ -340,9 +340,6 @@ importers:
       '@openagentsinc/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@openagentsinc/wallet':
-        specifier: workspace:*
-        version: link:../../packages/wallet
       '@opentui/core':
         specifier: 0.9.18
         version: 0.9.18(patch_hash=c9fbfc533004272adfe7cdefc02c033bdd3d93d4f9508426497518bcc6394460)(typescript@5.9.3)(web-tree-sitter@0.25.10)
@@ -362,6 +359,9 @@ importers:
       '@openagentsinc/trace-seller':
         specifier: workspace:*
         version: link:../../packages/trace-seller
+      '@openagentsinc/wallet':
+        specifier: workspace:*
+        version: link:../../packages/wallet
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4

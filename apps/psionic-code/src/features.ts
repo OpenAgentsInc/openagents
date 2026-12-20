@@ -22,6 +22,7 @@ declare global {
   const __PSIONIC_FEATURE_WORKSPACE_TRUST__: boolean | undefined
   const __PSIONIC_FEATURE_DELEGATES__: boolean | undefined
   const __PSIONIC_FEATURE_TRACE_SELLER__: boolean | undefined
+  const __PSIONIC_FEATURE_WALLET__: boolean | undefined
 }
 
 export interface PsionicFeatureFlags {
@@ -34,6 +35,7 @@ export interface PsionicFeatureFlags {
   readonly workspaceTrust: boolean
   readonly delegates: boolean
   readonly traceSeller: boolean
+  readonly wallet: boolean
 }
 
 export function getBuildProfile(): PsionicBuildProfile {
@@ -160,6 +162,22 @@ export function isTraceSellerFeatureEnabled(
   return version !== undefined ? isVersionAtLeast05(version) : true
 }
 
+export function isWalletFeatureEnabled(
+  version?: string,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): boolean {
+  if (
+    typeof __PSIONIC_FEATURE_WALLET__ === "undefined" ||
+    __PSIONIC_FEATURE_WALLET__ !== true
+  ) {
+    return false
+  }
+  if (env["PSIONIC_V05_PREVIEW"] === "1") {
+    return true
+  }
+  return version !== undefined ? isVersionAtLeast05(version) : true
+}
+
 export function getPsionicFeatureFlags(
   env: Readonly<Record<string, string | undefined>> = process.env
 ): PsionicFeatureFlags {
@@ -172,6 +190,7 @@ export function getPsionicFeatureFlags(
     devTbench: isDevTbenchFeatureEnabled(),
     workspaceTrust: isWorkspaceTrustFeatureEnabled(env),
     delegates: isDelegatesFeatureEnabled(),
-    traceSeller: isTraceSellerFeatureEnabled(undefined, env)
+    traceSeller: isTraceSellerFeatureEnabled(undefined, env),
+    wallet: isWalletFeatureEnabled(undefined, env)
   }
 }

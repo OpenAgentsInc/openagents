@@ -28,6 +28,7 @@ import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { cloudCapabilities } from "#capabilities/cloud"
 import { tbenchUiCapabilities } from "#capabilities/tbench-ui"
+import { walletCapabilities } from "#capabilities/wallet"
 import type { TBenchControllerLike } from "../capabilities/tbench.types.ts"
 import type { ComposerTBenchTaskOption } from "@openagentsinc/shared/composer-tbench.ts"
 import type { SlashActionResult } from "../chat/commandRegistry.ts"
@@ -604,43 +605,29 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     getWelcomeRefs: () => ({ subtitleText: welcomeSubtitleText, cardModelText: welcomeCardModelText, cardEndpointText: welcomeCardEndpointText })
   })
 
-  footerWalletText.onMouseDown = () => {
-    if (closing) return
-    void wave3Modals.openModalAsync("wallet")
-  }
   let unsubscribeWalletRuntime: (() => void) | undefined
+  if (typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__) {
+    footerWalletText.onMouseDown = () => {
+      if (closing || !walletCapabilities.walletEnabled) return
+      void wave3Modals.openModalAsync("wallet")
+    }
+  }
   const hydrateWalletFooterBadgeAsync = async (): Promise<void> => {
+    if (typeof __PSIONIC_FEATURE_WALLET__ === "undefined" || !__PSIONIC_FEATURE_WALLET__) {
+      return
+    }
     try {
-      const [{ getPsionicWalletRuntime }, { formatWalletRailBadge }] = await Promise.all([
-        import("../wallet/walletRuntime.ts"),
-        import("@openagentsinc/wallet")
-      ])
-      if (closing) return
-      const rt = getPsionicWalletRuntime()
-      unsubscribeWalletRuntime?.()
-      unsubscribeWalletRuntime = rt.subscribe((snapshot) => {
-        if (closing) return
-        chrome.setWalletBalanceText(
-          formatWalletRailBadge({
-            balanceSats: snapshot.balanceSats,
-            initialized: snapshot.initialized,
-            syncing: snapshot.loading
-          })
-        )
+      const unsub = await walletCapabilities.hydrateFooterBadge((badge) => {
+        if (!closing) chrome.setWalletBalanceText(badge)
       })
-      const initialSnap = rt.getSnapshot()
-      chrome.setWalletBalanceText(
-        formatWalletRailBadge({
-          balanceSats: initialSnap.balanceSats,
-          initialized: initialSnap.initialized,
-          syncing: initialSnap.loading
-        })
-      )
-      if (rt.getSnapshot().initialized) {
-        await rt.refresh().catch(() => {})
+      if (closing) {
+        unsub()
+        return
       }
+      unsubscribeWalletRuntime?.()
+      unsubscribeWalletRuntime = unsub
     } catch {
-      // Wallet badge degrades gracefully to ₿ 0 sats when runtime is unavailable.
+      // Wallet badge degrades gracefully when runtime is unavailable.
     }
   }
 
@@ -2936,15 +2923,6 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                   },
                   SystemOneNotice: ({ component, summary, fallback }) => {
                     chrome.stalledRetryTracker.recordStreamActivity(Date.now())
-                    if (component === "engine_status" || (component === "health_generate" && !fallback)) {
-                      if (summary.trim().length > 0) {
-                        chrome.updateSpinnerVerb(summary.trim())
-                        chrome.renderSpinnerFrame()
-                        chrome.updateChrome()
-                        renderer.requestRender()
-                      }
-                      return
-                    }
                     if (component === "round_discard") {
                       enteredResponse = false
                       draftToolCalls.clear()
@@ -2961,6 +2939,22 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                     }
                     const retrySpec = parseRetryCountdownNotice(summary)
                     if (retrySpec) { chrome.stalledRetryTracker.scheduleRetry(retrySpec); chrome.renderSpinnerFrame(); return }
+                    if (
+                      component === "engine_status" ||
+                      (!fallback &&
+                        (component === "health_generate" ||
+                          component === "compaction" ||
+                          component === "ttsr" ||
+                          component === "monitor"))
+                    ) {
+                      if (summary.trim().length > 0) {
+                        chrome.updateSpinnerVerb(summary.trim())
+                        chrome.renderSpinnerFrame()
+                        chrome.updateChrome()
+                        renderer.requestRender()
+                      }
+                      return
+                    }
                     if (summary.trim().length > 0) { liveTurn.appendTurnNotice(summary, theme.text.muted); renderer.requestRender() }
                   },
                   ToolCallResult: (ev) => {

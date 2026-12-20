@@ -1,6 +1,6 @@
 {
   "name": "@openagentsinc/psionic-code",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "module",
@@ -56,6 +56,10 @@
     "#capabilities/trace-seller": {
       "psionic-trace-seller": "./src/capabilities/traceSeller.live.ts",
       "default": "./src/capabilities/traceSeller.disabled.ts"
+    },
+    "#capabilities/wallet": {
+      "psionic-wallet": "./src/capabilities/wallet.live.ts",
+      "default": "./src/capabilities/wallet.disabled.ts"
     }
   },
   "scripts": {
@@ -79,7 +83,6 @@
     "@openagentsinc/agent": "workspace:*",
     "@openagentsinc/effect-acp": "workspace:*",
     "@openagentsinc/shared": "workspace:*",
-    "@openagentsinc/wallet": "workspace:*",
     "@opentui/core": "0.9.18",
     "@opentui/keymap": "0.9.18",
     "effect": "catalog:effect"
@@ -88,6 +91,7 @@
     "@anomaly/tear": "catalog:",
     "@effect/vitest": "catalog:effect",
     "@openagentsinc/trace-seller": "workspace:*",
+    "@openagentsinc/wallet": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"

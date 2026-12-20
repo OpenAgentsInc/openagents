@@ -1964,6 +1964,7 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
         liveMarkdown.streaming = false
       }
       thinkingBlock = undefined; replyBox = undefined; liveMarkdown = undefined
+      activeStepNoticeBox = undefined; activeStepNoticeText = undefined
       accumulated = ""; accumulatedReasoning = ""; currentRoundReasoningElapsedMs = undefined
       reasoningDirty = false; replyDirty = false; reasoningStartedAt = undefined; reasoningFinalized = false
       throughputTracker.pauseForTools(); lastMetricsAt = 0; metricsText.content = ""
@@ -1985,6 +1986,14 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
       } else {
         liveMarkdown = undefined
       }
+      if (activeStepNoticeBox) {
+        const prevNotice = activeStepNoticeBox
+        activeStepNoticeBox = undefined
+        activeStepNoticeText = undefined
+        evictChildFromContainer(turnContent, prevNotice)
+      } else {
+        activeStepNoticeText = undefined
+      }
       sessionStore.discardPendingRoundParts(turnItemId)
       accumulated = ""
       accumulatedReasoning = ""
@@ -1997,17 +2006,31 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
       metricsText.content = ""
     }
 
+    let activeStepNoticeBox: BoxRenderable | undefined
+    let activeStepNoticeText: TextRenderable | undefined
+
     return {
       turnItemId, turnBox, turnContent, metricsText, liveToolManager, preToolSteps, throughputTracker, streamFlushScheduler,
-      recordThinkingDelta: (delta) => sessionStore.appendThinkingDelta(turnItemId, delta),
-      recordProseDelta: (delta) => sessionStore.appendProseDelta(turnItemId, delta),
-      recordToolPart: (call) => sessionStore.upsertToolPart(turnItemId, call),
+      recordThinkingDelta: (delta) => { activeStepNoticeBox = undefined; activeStepNoticeText = undefined; sessionStore.appendThinkingDelta(turnItemId, delta) },
+      recordProseDelta: (delta) => { activeStepNoticeBox = undefined; activeStepNoticeText = undefined; sessionStore.appendProseDelta(turnItemId, delta) },
+      recordToolPart: (call) => { activeStepNoticeBox = undefined; activeStepNoticeText = undefined; sessionStore.upsertToolPart(turnItemId, call) },
       appendTurnNotice: (text, color) => {
         const trimmed = text.trim()
         if (trimmed.length > 0) {
+          const singleLine = trimmed.replace(/\s*\n+\s*/g, " · ")
           const resolvedColor = color ?? deps.getTheme().text.muted
-          sessionStore.appendNoticePart(turnItemId, trimmed, resolvedColor)
-          turnContent.add(createNoticeNode(trimmed, resolvedColor))
+          sessionStore.appendNoticePart(turnItemId, singleLine, resolvedColor)
+          if (activeStepNoticeText && activeStepNoticeBox && !activeStepNoticeBox.isDestroyed) {
+            activeStepNoticeText.content = singleLine
+            activeStepNoticeText.fg = resolvedColor
+          } else {
+            const box = new BoxRenderable(renderer, { width: "100%", flexDirection: "column", paddingLeft: 3, paddingRight: 1 })
+            const txt = new TextRenderable(renderer, { content: singleLine, fg: resolvedColor, width: "100%", wrapMode: "word" })
+            box.add(txt)
+            activeStepNoticeBox = box
+            activeStepNoticeText = txt
+            turnContent.add(box)
+          }
         }
       },
       getTurnParts: () => sessionStore.getTurn(turnItemId)?.parts ?? [],

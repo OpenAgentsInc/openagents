@@ -167,8 +167,7 @@ export function verifyCloudBundle(opts?: { readonly outDir?: string | undefined 
       }
 
       // Hard <0.5 Gate: while PKG_JSON.version < 0.5.0, ZERO bytes and ZERO CLI/slash
-      // surfaces of v0.5+ Trace Seller / Data Broker may ship in v0.3 or v0.4!
-      // (Note: standalone Breez Spark wallet `@openagentsinc/wallet` shipped in v0.4.1.)
+      // surfaces of v0.5+ Trace Seller / Data Broker / Spark wallet may ship in v0.3 or v0.4!
       if (!isPsionicVersionAtLeast05(PKG_JSON.version)) {
         const forbiddenV05Strings = [
           "trace_seller_sell",
@@ -176,6 +175,14 @@ export function verifyCloudBundle(opts?: { readonly outDir?: string | undefined 
           "TraceSaleAgreementV1",
           "sell-traces",
           "/api/v1/data-broker",
+          "breez_sdk_spark",
+          "@breeztech/breez-sdk-spark",
+          "wallet_send",
+          "wallet_receive",
+          "wallet_claim_deposits",
+          "PsionicWalletRuntime",
+          "Bitcoin Spark Wallet",
+          "₿ 0 sats",
           "psionic-trace-seller-0.4.0",
           "psionic-trace-seller-0.5.0"
         ]
@@ -188,18 +195,19 @@ export function verifyCloudBundle(opts?: { readonly outDir?: string | undefined 
           passed: leakedInBinary.length === 0,
           detail:
             leakedInBinary.length === 0
-              ? `0/${forbiddenV05Strings.length} v0.5 trace-seller tokens present in compiled v${PKG_JSON.version} binary`
+              ? `0/${forbiddenV05Strings.length} v0.5 trace-seller/wallet tokens present in compiled v${PKG_JSON.version} binary`
               : `LEAKED in v${PKG_JSON.version} binary: ${leakedInBinary.join(", ")}`
         })
 
         const leakedInHelp =
           help.stdout.includes("trace-seller") ||
           helpCombined.includes("/trace-seller") ||
-          helpCombined.includes("/sell-traces")
+          helpCombined.includes("/sell-traces") ||
+          helpCombined.includes("/wallet")
         checks.push({
           name: "pre-v05-zero-trace-seller-commands",
           passed: !leakedInHelp,
-          detail: `cli_trace_seller=${String(help.stdout.includes("trace-seller"))} slash_trace_seller=${String(helpCombined.includes("/trace-seller"))} slash_sell_traces=${String(helpCombined.includes("/sell-traces"))}`
+          detail: `cli_trace_seller=${String(help.stdout.includes("trace-seller"))} slash_trace_seller=${String(helpCombined.includes("/trace-seller"))} slash_sell_traces=${String(helpCombined.includes("/sell-traces"))} slash_wallet=${String(helpCombined.includes("/wallet"))}`
         })
       }
     } finally {

@@ -18,6 +18,8 @@ declare global {
   const __PSIONIC_FEATURE_DELEGATES__: boolean | undefined
   /** Strictly v0.5+ ONLY: opt-in Trace Seller plugin, Data Broker client & embedded Spark Bitcoin wallet. Always false in v0.2, v0.3, and v0.4. */
   const __PSIONIC_FEATURE_TRACE_SELLER__: boolean | undefined
+  /** Strictly v0.5+ ONLY: Breez Spark Bitcoin/Lightning wallet, /wallet modal, wallet_* tools, and under-rail sats badge. Always false in < 0.5.0. */
+  const __PSIONIC_FEATURE_WALLET__: boolean | undefined
 }
 
 export {}

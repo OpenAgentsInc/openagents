@@ -59,7 +59,9 @@ export const LOCAL_PSIONIC_DEFINE_ARGS: readonly string[] = [
   "--define",
   "__PSIONIC_FEATURE_DELEGATES__=false",
   "--define",
-  "__PSIONIC_FEATURE_TRACE_SELLER__=false"
+  "__PSIONIC_FEATURE_TRACE_SELLER__=false",
+  "--define",
+  "__PSIONIC_FEATURE_WALLET__=false"
 ]
 
 export const FORBIDDEN_MODULE_PATTERNS: readonly string[] = [
@@ -74,6 +76,11 @@ export const FORBIDDEN_MODULE_PATTERNS: readonly string[] = [
   "src/chat/rsiCloud.ts",
   "src/capabilities/cloud.live.ts",
   "src/capabilities/delegates.live.ts",
+  "src/capabilities/wallet.live.ts",
+  "src/wallet/",
+  "src/tools/walletTools.ts",
+  "src/tui/modals/walletModal.ts",
+  "packages/wallet/",
   "src/chat/delegationPolicy.ts",
   "src/chat/delegationRouter.ts",
   "src/chat/delegationCommands.ts",

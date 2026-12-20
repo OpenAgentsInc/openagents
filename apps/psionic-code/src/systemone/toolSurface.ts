@@ -91,11 +91,15 @@ export const DEFERRED_BUILTIN_TOOL_NAMES = [
   "task_update",
   "team_create",
   "team_delete",
-  "wallet_balance",
-  "wallet_claim_deposits",
-  "wallet_history",
-  "wallet_receive",
-  "wallet_send",
+  ...(typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__
+    ? ([
+        "wallet_balance",
+        "wallet_claim_deposits",
+        "wallet_history",
+        "wallet_receive",
+        "wallet_send"
+      ] as const)
+    : ([] as const)),
   "workflow"
 ] as const
 const DEFERRED_META_TOOL_SET = new Set<string>([

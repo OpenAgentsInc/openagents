@@ -543,7 +543,9 @@ const ALWAYS_SAFE_NO_ARG_COMMANDS = new Set([
   "doctor",
   "files",
   "skills",
-  "wallet",
+  ...(typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__
+    ? ["wallet"]
+    : []),
   "tools",
   "log",
   "transcript",

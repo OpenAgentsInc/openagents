@@ -75,11 +75,7 @@ import {
   createImageGenWorkspaceTool,
   GENERATE_IMAGE_TOOL_NAME
 } from "../tools/imageGenTool.ts"
-import {
-  createWalletWorkspaceTools,
-  WALLET_BALANCE_TOOL_NAME
-} from "../tools/walletTools.ts"
-import { getPsionicWalletRuntime } from "../wallet/walletRuntime.ts"
+import { walletCapabilities } from "#capabilities/wallet"
 import { createLspTool, LSP_TOOL_NAME, SessionLspBridge } from "../tools/lspTools.ts"
 import {
   createMcpResourceTools,
@@ -826,10 +822,14 @@ export function createStaticExtraBuiltins(
       })
     )
   }
-  if (!hasTool(WALLET_BALANCE_TOOL_NAME)) {
+  if (
+    typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" &&
+    __PSIONIC_FEATURE_WALLET__ &&
+    walletCapabilities.walletEnabled &&
+    !hasTool("wallet_balance")
+  ) {
     extraBuiltins.push(
-      ...createWalletWorkspaceTools({
-        getRuntime: () => getPsionicWalletRuntime(),
+      ...walletCapabilities.createWorkspaceTools({
         requestSpendApproval: async (req) => {
           const handler = toLegacyToolApprovalHandler(deps.getActiveTurnApprovalHandler?.())
           if (!handler) return false

@@ -264,11 +264,15 @@ export function buildProfileCompileArgs(profile: NpmBuildProfile): readonly stri
       profile === "v05-cloud" ||
       profile === "v04-cloud" ||
       isPsionicVersionAtLeast05(PKG_JSON.version)
+    const enableV05Wallet =
+      profile === "v05-cloud" ||
+      isPsionicVersionAtLeast05(PKG_JSON.version)
     return [
       "--conditions=psionic-cloud",
       "--conditions=psionic-delegates",
       "--conditions=psionic-dev-tbench",
       ...(enableV05TraceSeller ? ["--conditions=psionic-trace-seller"] : []),
+      ...(enableV05Wallet ? ["--conditions=psionic-wallet"] : []),
       "--define",
       '__PSIONIC_BUILD_PROFILE__="cloud"',
       "--define",
@@ -277,6 +281,8 @@ export function buildProfileCompileArgs(profile: NpmBuildProfile): readonly stri
       "__PSIONIC_FEATURE_DELEGATES__=true",
       "--define",
       `__PSIONIC_FEATURE_TRACE_SELLER__=${enableV05TraceSeller ? "true" : "false"}`,
+      "--define",
+      `__PSIONIC_FEATURE_WALLET__=${enableV05Wallet ? "true" : "false"}`,
       "--define",
       "__PSIONIC_FEATURE_REMOTE__=true",
       "--define",
@@ -298,6 +304,8 @@ export function buildProfileCompileArgs(profile: NpmBuildProfile): readonly stri
       "__PSIONIC_FEATURE_CLOUD__=false",
       "--define",
       "__PSIONIC_FEATURE_TRACE_SELLER__=false",
+      "--define",
+      "__PSIONIC_FEATURE_WALLET__=false",
       "--define",
       "__PSIONIC_FEATURE_REMOTE__=false",
       "--define",
