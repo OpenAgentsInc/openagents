@@ -197,6 +197,16 @@ export {
   type ModeS2SplitStageAssignment
 }
 import { runEnsureFreshFleetHealthEffect } from "./fleetHealthSwr.ts"
+import {
+  applyFleetBackendHealthSnapshot,
+  createFleetInflightTurnLease,
+  formatOpenPlaneMissingBackendMessage,
+  formatStrictTierFailureMessage,
+  makeFreshFleetBackendState,
+  pollFleetBackendsHealthOnce,
+  recordFleetBackendTurnOutcome,
+  registerBackendWarmLora
+} from "./oaFleetRouterRuntime.ts"
 
 const hashToUint32 = (input: string): number =>
   crypto.createHash("sha256").update(input).digest().readUInt32BE(0)
@@ -211,22 +221,6 @@ export interface OaFleetRouterOptions {
   readonly expectedModelMerkleRoot?: string | undefined
   readonly nowMs?: (() => number) | undefined
 }
-
-const makeFreshState = (maxSlots: number): FleetBackendRuntimeState => ({
-  healthy: true,
-  unhealthySinceMs: null,
-  consecutiveFailures: 0,
-  reportedActiveSlots: 0,
-  reportedMaxSlots: Math.max(1, maxSlots),
-  reportedQueueDepth: 0,
-  reportedP95TtftMs: 0,
-  wakingFromBackfill: false,
-  asiaServeReady: true,
-  warmLoras: new Set<string>(),
-  inflightPrefillTokens: 0,
-  inflightDecodeSlots: 0,
-  lastHealthCheckMs: 0
-})
 
 export class OaFleetRouter {
   private readonly backends: ReadonlyArray<FleetBackendConfig>
@@ -258,7 +252,7 @@ export class OaFleetRouter {
     this.nowMs = options.nowMs ?? (() => performance.timeOrigin + performance.now())
     const initialNow = this.nowMs()
     for (const b of this.backends) {
-      const st = makeFreshState(b.maxSlots)
+      const st = makeFreshFleetBackendState(b.maxSlots)
       st.lastHealthCheckMs = initialNow
       if (b.warmLoras && b.warmLoras.length > 0) st.warmLoras = new Set(b.warmLoras)
       if (b.modelFamily !== undefined) st.modelFamily = b.modelFamily
@@ -271,34 +265,10 @@ export class OaFleetRouter {
 
   /**
    * Registers a verified `behavioral-surgery-v1` `adapter_sha256` into `warmLoras` across
-   * matching dynamic-LoRA fleet backends (`PQ4A` `qwen4` or `DQ4A` `deepseek_v41`, `#14720`).
+   * matching dynamic-LoRA fleet backends (`PQ4A` `qwen4`, `DQ4A` `deepseek_v41`, or `PG15A` `muse_glimmer`, `#14720`).
    */
   registerWarmLora(adapterSha256: string, modelFamily?: string | undefined): ReadonlyArray<string> {
-    const cleanSha = adapterSha256.trim().toLowerCase()
-    if (!/^[0-9a-f]{64}$/.test(cleanSha) || cleanSha === "0".repeat(64)) {
-      return []
-    }
-    const wantDeepSeek =
-      modelFamily !== undefined &&
-      (modelFamily.toLowerCase().includes("deepseek") || modelFamily.toLowerCase().includes("dq4a"))
-    const updatedBackendIds: Array<string> = []
-    for (const b of this.backends) {
-      const st = this.states.get(b.id)
-      if (!st) continue
-      const supportsLora = (st.supportsDynamicLora ?? b.supportsDynamicLora) !== false
-      if (!supportsLora) continue
-      const backendFamily = (st.modelFamily ?? b.modelFamily ?? "").toLowerCase()
-      const familyMatches =
-        modelFamily === undefined ||
-        backendFamily.length === 0 ||
-        (wantDeepSeek
-          ? backendFamily.includes("deepseek") || backendFamily.includes("dq4a")
-          : backendFamily.includes("qwen4") || backendFamily.includes("pq4a"))
-      if (!familyMatches) continue
-      st.warmLoras.add(cleanSha)
-      updatedBackendIds.push(b.id)
-    }
-    return updatedBackendIds
+    return registerBackendWarmLora(this.backends, this.states, adapterSha256, modelFamily)
   }
 
   getBackendWarmLoras(backendId: string): ReadonlyArray<string> {
@@ -340,7 +310,7 @@ export class OaFleetRouter {
   ): FleetBackendRuntimeState {
     let st = this.states.get(backend.id)
     if (!st) {
-      st = makeFreshState(opts.maxSlots ?? backend.maxSlots)
+      st = makeFreshFleetBackendState(opts.maxSlots ?? backend.maxSlots)
       this.states.set(backend.id, st)
     }
     if (!opts.healthy) st.healthy = false
@@ -400,33 +370,7 @@ export class OaFleetRouter {
     const st = this.states.get(backendId)
     const cfg = this.backends.find((b) => b.id === backendId)
     if (!st || !cfg) return
-    st.lastHealthCheckMs = this.nowMs()
-    if (snapshot.healthy) {
-      st.healthy = true
-      st.unhealthySinceMs = null
-      st.consecutiveFailures = 0
-    } else {
-      st.consecutiveFailures += 1
-      if (st.consecutiveFailures >= 2 || cfg.tier === "tee_gpu") {
-        st.healthy = false
-        if (st.unhealthySinceMs === null) st.unhealthySinceMs = st.lastHealthCheckMs
-      }
-    }
-    if (snapshot.activeSlots !== undefined) st.reportedActiveSlots = snapshot.activeSlots
-    if (snapshot.maxSlots !== undefined) st.reportedMaxSlots = snapshot.maxSlots
-    if (snapshot.queueDepth !== undefined) st.reportedQueueDepth = snapshot.queueDepth
-    if (snapshot.p95TtftMs !== undefined) st.reportedP95TtftMs = snapshot.p95TtftMs
-    if (snapshot.wakingFromBackfill !== undefined) st.wakingFromBackfill = snapshot.wakingFromBackfill
-    if (snapshot.asiaServeReady !== undefined) st.asiaServeReady = snapshot.asiaServeReady
-    if (snapshot.warmLoras !== undefined) st.warmLoras = new Set(snapshot.warmLoras)
-    if (snapshot.modelFamily !== undefined) st.modelFamily = snapshot.modelFamily
-    if (snapshot.supportsCompletions !== undefined) {
-      st.supportsCompletions = snapshot.supportsCompletions
-    }
-    if (snapshot.supportsVision !== undefined) st.supportsVision = snapshot.supportsVision
-    if (snapshot.supportsDynamicLora !== undefined) {
-      st.supportsDynamicLora = snapshot.supportsDynamicLora
-    }
+    applyFleetBackendHealthSnapshot(st, cfg, snapshot, this.nowMs())
     this.recomputeSupervisorState(elapsedTickSec)
   }
 
@@ -542,7 +486,7 @@ export class OaFleetRouter {
         : null
 
     const scored = activePool.map((backend) => {
-      const st = this.states.get(backend.id) ?? makeFreshState(backend.maxSlots)
+      const st = this.states.get(backend.id) ?? makeFreshFleetBackendState(backend.maxSlots)
       const waitMs = this.computeWaitMs(backend, st, input.requestedLoraId)
       const zonePenaltyMs = input.preferredZone && backend.zone !== input.preferredZone ? 5 : 0
       const effectiveWaitMs = waitMs + zonePenaltyMs
@@ -1363,7 +1307,7 @@ export class OaFleetRouter {
         .map((st) => byId.get(st.pylonId))
         .filter((cfg): cfg is FleetBackendConfig => cfg !== undefined)
       const stageCandidates: Array<SelectedFleetCandidate> = stageConfigs.map((cfg, idx) => {
-        const st = this.states.get(cfg.id) ?? makeFreshState(cfg.maxSlots)
+        const st = this.states.get(cfg.id) ?? makeFreshFleetBackendState(cfg.maxSlots)
         const { servedTier, teeHeaderValue } = this.resolveServedTierAndHeader(
           cfg,
           input.effectiveMinTier
@@ -1466,44 +1410,10 @@ export class OaFleetRouter {
             this.backendMatchesCapabilities(b, input) &&
             (b.tier === "tpu_us" || b.tier === "tpu_asia")
         ) || swarmConfigs.length > 0
-      const familyLabel =
-        input.modelFamily === "inkling2_mini_base"
-          ? "Inkling 2 Mini Base"
-          : input.modelFamily === "inkling2_mini"
-            ? "Inkling 2 Mini"
-            : input.modelFamily === "deepseek_v41_maya"
-              ? "Confidential Psionic DeepSeek V4.1 Maya-S"
-              : input.modelFamily === "deepseek_v41_uncensored"
-                ? "Psionic DeepSeek V4.1 Flash Uncensored"
-                : input.modelFamily === "deepseek_v41"
-                  ? "Psionic DeepSeek V4.1 Flash"
-                  : input.modelFamily === "muse_glimmer"
-                    ? "Confidential Muse Glimmer 1.5"
-                    : input.modelFamily && input.modelFamily !== "qwen4"
-                  ? `Psionic "${input.modelFamily}"`
-                  : "Confidential Cloud Psionic Qwen 4 Abliterated"
-      const missingBackendHint =
-        input.modelFamily === "inkling2_mini_base"
-          ? `${familyLabel} backend is not configured (set PSIONIC_INKLING_BASE_URL or OA_INKLING_BASE_URL to a running psionic-inkling-serve --base-model endpoint).`
-          : input.modelFamily === "inkling2_mini"
-            ? `${familyLabel} backend is not configured (set PSIONIC_INKLING_URL / OA_INKLING_URL or PSIONIC_INKLING_MINI_URL / OA_INKLING_MINI_URL to a running psionic-inkling-serve endpoint).`
-            : input.modelFamily === "deepseek_v41_maya"
-              ? `${familyLabel} backend is not configured (set OA_CONFIDENTIAL_DEEPSEEK_MAYA_URL or OA_CONFIDENTIAL_DEEPSEEK_MAYA_URLS to a running Confidential GPU psionic-deepseek-serve --confidential-maya --zdr endpoint).`
-              : input.modelFamily === "deepseek_v41_uncensored"
-                ? `${familyLabel} confidential backend is not configured (set OA_CONFIDENTIAL_DEEPSEEK_UNCENSORED_URL(S) or use Plane 2 Cloud TPU without --zdr / @tier:tee).`
-                : input.modelFamily === "deepseek_v41"
-                  ? `${familyLabel} confidential backend is not configured (set OA_CONFIDENTIAL_DEEPSEEK_URL or OA_CONFIDENTIAL_DEEPSEEK_URLS to a running PP=4 Confidential GPU psionic-deepseek-serve --zdr endpoint).`
-                  : input.modelFamily === "muse_glimmer"
-                    ? `${familyLabel} backend is not configured (set OA_CONFIDENTIAL_GLIMMER_URL or OA_CONFIDENTIAL_GLIMMER_URLS to a running Confidential GPU psionic-glimmer-serve --zdr endpoint).`
-                    : `${familyLabel} or AtLevel=4 TEE Pylon is required.`
       return this.failPlan(
         hasNonQualifyingPeers ? "min_tier_unsatisfied" : "inference_not_configured",
         hasNonQualifyingPeers ? 422 : 503,
-        hasNonQualifyingPeers
-          ? input.modelFamily === "deepseek_v41" || input.modelFamily === "deepseek_v41_uncensored"
-            ? `${familyLabel} runs on Plane 2 Cloud TPU (non-TEE) and cannot satisfy --zdr or @tier:tee.`
-            : `${familyLabel} or AtLevel=4 TEE Pylon is required.`
-          : missingBackendHint
+        formatStrictTierFailureMessage(input.modelFamily, hasNonQualifyingPeers)
       )
     }
 
@@ -1638,81 +1548,30 @@ export class OaFleetRouter {
     return this.failPlan(
       "inference_not_configured",
       503,
-      input.modelFamily === "deepseek_v41_maya"
-        ? "Confidential Psionic DeepSeek V4.1 Maya-S backend is not configured (set OA_CONFIDENTIAL_DEEPSEEK_MAYA_URL or OA_CONFIDENTIAL_DEEPSEEK_MAYA_URLS)."
-        : input.modelFamily === "deepseek_v41_uncensored"
-          ? "Psionic DeepSeek V4.1 Flash Uncensored backend is not configured (set OA_TPU_DEEPSEEK_UNCENSORED_URL(S) or OA_CONFIDENTIAL_DEEPSEEK_UNCENSORED_URL(S))."
-          : input.modelFamily === "deepseek_v41"
-            ? "Psionic DeepSeek V4.1 Flash backend is not configured (set OA_CONFIDENTIAL_DEEPSEEK_URL(S) or OA_TPU_DEEPSEEK_URL(S))."
-            : input.modelFamily === "muse_glimmer"
-              ? "Confidential Muse Glimmer 1.5 backend is not configured (set OA_CONFIDENTIAL_GLIMMER_URL or OA_CONFIDENTIAL_GLIMMER_URLS)."
-              : input.modelFamily && input.modelFamily !== "qwen4"
-            ? `No Psionic fleet upstreams are configured for model family "${input.modelFamily}".`
-            : "Psionic fleet upstreams are not configured on this control plane."
+      formatOpenPlaneMissingBackendMessage(input.modelFamily)
     )
   }
 
   beginInflightTurn(backendId: string, estimatedPromptTokens: number): InflightTurnLease {
-    const st = this.states.get(backendId)
-    const safePromptTok = Math.max(0, Math.trunc(estimatedPromptTokens))
-    if (st) st.inflightPrefillTokens += safePromptTok
-    let transitionedToDecode = false
-    let released = false
-    return {
+    return createFleetInflightTurnLease(
       backendId,
-      markFirstToken: () => {
-        if (released || transitionedToDecode || !st) return
-        transitionedToDecode = true
-        st.inflightPrefillTokens = Math.max(0, st.inflightPrefillTokens - safePromptTok)
-        st.inflightDecodeSlots += 1
-      },
-      release: (outcome) => {
-        if (released) return
-        released = true
-        if (st) {
-          if (!transitionedToDecode) {
-            st.inflightPrefillTokens = Math.max(0, st.inflightPrefillTokens - safePromptTok)
-          } else {
-            st.inflightDecodeSlots = Math.max(0, st.inflightDecodeSlots - 1)
-          }
-        }
-        this.recordBackendOutcome(backendId, outcome.ok, outcome.status)
-      }
-    }
+      this.states.get(backendId),
+      estimatedPromptTokens,
+      (ok, status) => this.recordBackendOutcome(backendId, ok, status)
+    )
   }
 
   recordBackendOutcome(backendId: string, ok: boolean, status: number): void {
     const st = this.states.get(backendId)
     if (!st) return
-    if (ok && status >= 200 && status < 500 && status !== 429) {
-      st.healthy = true
-      st.unhealthySinceMs = null
-      st.consecutiveFailures = 0
-      return
-    }
-    if (!ok || status === 502 || status === 503 || status === 504 || status === 0) {
-      st.consecutiveFailures += 1
-      if (st.consecutiveFailures >= 2 || status === 0 || status === 502) {
-        st.healthy = false
-        if (st.unhealthySinceMs === null) st.unhealthySinceMs = this.nowMs()
-      }
+    if (recordFleetBackendTurnOutcome(st, ok, status, this.nowMs)) {
       this.recomputeSupervisorState(0)
     }
   }
 
   async pollHealthOnce(fetchImpl: typeof fetch): Promise<void> {
-    await Promise.all(
-      this.backends.map(async (b) => {
-        const headers: Record<string, string> =
-          b.token.length > 0 ? { authorization: `Bearer ${b.token}` } : {}
-        try {
-          const res = await fetchImpl(b.healthUrl, { method: "GET", headers })
-          const body = await res.text()
-          this.applyHealthSnapshot(b.id, parsePsionicHealthPayload(res.status, body), 5)
-        } catch {
-          this.applyHealthSnapshot(b.id, { healthy: false }, 5)
-        }
-      })
+    await pollFleetBackendsHealthOnce(this.backends, fetchImpl, (id, snap) =>
+      this.applyHealthSnapshot(id, snap, 5)
     )
   }
 
