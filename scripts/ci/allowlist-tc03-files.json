@@ -1,0 +1,11 @@
+{
+  "apps/psionic-code/src/chat/compaction.ts": 5327,
+  "apps/psionic-code/src/chat/provider.ts": 6718,
+  "apps/psionic-code/src/chat/responsesWire.ts": 2037,
+  "apps/psionic-code/src/chat/rsiMode.ts": 2321,
+  "apps/psionic-code/src/chat/session.ts": 3516,
+  "apps/psionic-code/src/chat/subagent.ts": 2802,
+  "apps/psionic-code/src/chat/transcript.ts": 5109,
+  "apps/psionic-code/src/chat/turnLoop.ts": 3066,
+  "apps/psionic-code/src/server/headlessHost.ts": 2236
+}

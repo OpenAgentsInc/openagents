@@ -35,6 +35,7 @@ if [[ "$list_only" -eq 1 ]]; then
   echo "scripts/proto.sh check"
   echo "scripts/check-books.sh --check"
   if command -v pnpm >/dev/null 2>&1; then
+    echo "node scripts/ci/check-thin-core.mjs --bench-cold-start"
     echo "pnpm audit:wordiness:check"
     echo "pnpm design:lint:check"
     echo "pnpm lint"
@@ -63,6 +64,7 @@ COAX="$PWD/vendor/coax/coax/bin/coax" run_gate "contributor-check" vendor/coax/c
 run_gate "proto" scripts/proto.sh check
 run_gate "books" scripts/check-books.sh --check
 if command -v pnpm >/dev/null 2>&1; then
+  run_gate "thin-core" node scripts/ci/check-thin-core.mjs --bench-cold-start
   run_gate "wordiness-audit" pnpm audit:wordiness:check
   run_gate "design-lint" pnpm design:lint:check
   run_gate "pnpm-lint" pnpm lint

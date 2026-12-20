@@ -1,0 +1,76 @@
+{
+  "schema": "openagents.psionic-code.turn0-surface.v1",
+  "tokenEstimatorCharsPerToken": 4,
+  "staticCoreMaxTokens": 3500,
+  "staticCoreMaxChars": 14000,
+  "configToolSchemaMaxBytes": 4096,
+  "leanCoreTools": [
+    "bash",
+    "read",
+    "edit",
+    "write",
+    "glob",
+    "grep"
+  ],
+  "dynamicProxyTools": [
+    "call_dynamic_tool",
+    "get_dynamic_tools"
+  ],
+  "stage4DisclosureTools": [
+    "search_capabilities",
+    "select_tools",
+    "unload_tools",
+    "use_capability"
+  ],
+  "surfaces": {
+    "cli/headless": {
+      "eagerTools": [
+        "bash",
+        "call_dynamic_tool",
+        "edit",
+        "get_dynamic_tools",
+        "glob",
+        "grep",
+        "read",
+        "write"
+      ],
+      "maxEagerTools": 8,
+      "allowPluginToolsEager": false
+    },
+    "cli/lean": {
+      "eagerTools": [
+        "bash",
+        "call_dynamic_tool",
+        "edit",
+        "get_dynamic_tools",
+        "glob",
+        "grep",
+        "read",
+        "write"
+      ],
+      "maxEagerTools": 8,
+      "allowPluginToolsEager": false
+    },
+    "local-pq4a": {
+      "eagerTools": [
+        "agent",
+        "bash",
+        "call_dynamic_tool",
+        "edit",
+        "get_dynamic_tools",
+        "glob",
+        "grep",
+        "list",
+        "read",
+        "todoread",
+        "todowrite",
+        "webfetch",
+        "websearch",
+        "write"
+      ],
+      "maxEagerTools": 14,
+      "liveMaxChars": 25500,
+      "allowPluginToolsEager": false
+    }
+  }
+}
