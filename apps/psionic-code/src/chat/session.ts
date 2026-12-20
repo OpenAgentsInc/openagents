@@ -236,8 +236,10 @@ import {
   type MailboxApprovalConfig
 } from "./sessionHooksBridge.ts"
 import {
+  SessionContextDeltaTracker,
   buildSessionContextBreakdown,
   buildSessionSystemPrompt,
+  captureSessionContextDeltaSnapshot,
   computeConfiguredSessionPermissionRules,
   computeSessionRetryOptions,
   createSessionTeamAndSubagentSubsystems,
@@ -247,9 +249,11 @@ import {
   formatSessionModelList,
   formatSessionSavedList,
   formatSessionWorkspaceTrustStatus,
+  reconstructContextDeltaBaselineFromTranscript,
   resolveActiveModelLabel,
   resolveAvailableCloudSubagentModels,
-  searchSessionTranscriptHistory
+  searchSessionTranscriptHistory,
+  type SessionContextDeltaSnapshot
 } from "./sessionSubsystems.ts"
 import {
   buildSessionCommandAdapter,
@@ -530,6 +534,13 @@ export class ChatSession {
   private readonly pluginRuntime: PluginSessionRuntime
   private sessionEpoch = 0
   private readonly epochPinnedSurfaceCache: { current?: EpochPinnedSurfaceCache | undefined } = {}
+  private turn0SentSystemPrompt: string | undefined = undefined
+  private turn0SentInlineTools:
+    | ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]>
+    | undefined = undefined
+  private turn0SentToolsEpoch: number | undefined = undefined
+  private readonly contextDeltaTracker = new SessionContextDeltaTracker()
+  private readonly refreshSystemPromptOnRestore: boolean
   private readonly hookFetchImpl: typeof fetch | undefined
   private readonly hookLookupImpl: WebFetchDnsLookup | undefined
   private history: Array<ChatMessage> = []
@@ -580,11 +591,12 @@ export class ChatSession {
     tools?: ReadonlyArray<WorkspaceTool>,
     cwd: string = process.cwd(),
     transcript?: SessionTranscriptWriter,
-    sessionOptions?: ChatSessionOptions
+    sessionOptions?: ChatSessionOptions & { readonly refreshSystemPrompt?: boolean | undefined }
   ) {
     this.endpoint = endpoint
     this.cwd = cwd
     this.sessionBashCwd = cwd
+    this.refreshSystemPromptOnRestore = sessionOptions?.refreshSystemPrompt === true
     this.sessionTitle = sessionOptions?.sessionName?.trim() || undefined
     for (const rawDir of sessionOptions?.additionalDirs ?? []) {
       const canonical = canonicalizeDirForSession(this.cwd, rawDir)
@@ -1242,7 +1254,10 @@ export class ChatSession {
     return buildSessionCompactionHost(this, {
       workspaceSessionId: this.workspaceSessionId,
       getHistory: () => this.history,
-      setHistory: (next) => { this.history = next },
+      setHistory: (next) => {
+        this.history = next
+        this.resyncContextDeltaTrackerWithHistory()
+      },
       getTurns: () => this.turns,
       getTranscript: () => this.transcript,
       getMcpManager: () => this.mcpManager,
@@ -1552,7 +1567,7 @@ export class ChatSession {
       depth: this.depth,
       dynamicToolCandidates:
         this.toolSurfaceMode === "lean" && this.depth === 0
-          ? this.resolveTurnToolSurface().dynamicToolCandidates
+          ? this.resolveTurnToolSurface({ commitEpochPin: false }).dynamicToolCandidates
           : [],
       dynamicTools: this.dynamicTools,
       blanketDeniedDynamic: this.getBlanketDeniedToolNames(this.dynamicTools),
@@ -1561,6 +1576,83 @@ export class ChatSession {
       rsiStore: this.rsiStore,
       containerBinding: this.containerBinding
     })
+  }
+
+  private captureContextDeltaSnapshot(): SessionContextDeltaSnapshot {
+    return captureSessionContextDeltaSnapshot({
+      cwd: this.cwd,
+      endpoint: this.endpoint,
+      modelLabel: this.getActiveModelLabel(),
+      coordinatorMode: this.coordinatorMode,
+      activeProfile: this.getActiveAgentProfile(),
+      invokedSkills: [...this.invokedSkills.values()],
+      activeOutputStyleDefinition: this.getActiveOutputStyleDefinition(),
+      workspaceInstructions: this.workspaceInstructions,
+      pinnedGotchas: this.pinnedGotchas,
+      memoryPromptSectionSnapshot: this.memoryPromptSectionSnapshot,
+      delegationPromptSection:
+        [this.delegationHost?.formatPromptSection(), this.traceSellerHost?.formatPromptSection()]
+          .filter((s): s is string => Boolean(s && s.trim().length > 0))
+          .join("\n\n") || undefined,
+      toolSurfaceMode: this.toolSurfaceMode,
+      depth: this.depth,
+      dynamicToolCandidates:
+        this.toolSurfaceMode === "lean" && this.depth === 0
+          ? this.resolveTurnToolSurface({ commitEpochPin: false }).dynamicToolCandidates
+          : [],
+      dynamicTools: this.dynamicTools,
+      blanketDeniedDynamic: this.getBlanketDeniedToolNames(this.dynamicTools),
+      persistentMode: this.persistentMode,
+      goalStore: this.goalStore,
+      rsiStore: this.rsiStore,
+      containerBinding: this.containerBinding
+    })
+  }
+
+  getFrozenSystemPrompt(): string | undefined {
+    return this.turn0SentSystemPrompt
+  }
+
+  getFrozenInlineTools():
+    | ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]>
+    | undefined {
+    if (this.turn0SentInlineTools === undefined || this.turn0SentToolsEpoch !== this.sessionEpoch) {
+      return undefined
+    }
+    return this.turn0SentInlineTools
+  }
+
+  freezeTurn0Prefix(
+    sentSystemPrompt: string,
+    sentInlineTools: ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]>
+  ): void {
+    this.turn0SentSystemPrompt = sentSystemPrompt
+    this.turn0SentInlineTools = [...sentInlineTools]
+    this.turn0SentToolsEpoch = this.sessionEpoch
+    this.contextDeltaTracker.seedBaseline(this.captureContextDeltaSnapshot())
+    this.transcript?.recordPrefixSnapshot?.({
+      sentSystemPrompt,
+      sentInlineToolsJson: JSON.stringify(sentInlineTools)
+    })
+  }
+
+  consumeContextDeltaBlock(): string {
+    return this.contextDeltaTracker.consumeDelta(this.captureContextDeltaSnapshot())
+  }
+
+  private resyncContextDeltaTrackerWithHistory(): void {
+    if (this.turn0SentSystemPrompt === undefined) {
+      this.contextDeltaTracker.reset()
+      return
+    }
+    const currentSnap = this.captureContextDeltaSnapshot()
+    this.contextDeltaTracker.seedBaseline(
+      reconstructContextDeltaBaselineFromTranscript(
+        this.turn0SentSystemPrompt,
+        this.history,
+        currentSnap
+      )
+    )
   }
 
   getWorkspaceInstructionFiles(): ReadonlyArray<DiscoveredInstructionFile> { return this.workspaceInstructions }
@@ -1648,9 +1740,17 @@ export class ChatSession {
     return assembleToolPool(combined, this.getBlanketDeniedToolNames(combined))
   }
 
-  private resolveTurnToolSurface(): TurnToolSurface {
+  private resolveTurnToolSurface(options?: {
+    readonly commitEpochPin?: boolean | undefined
+  }): TurnToolSurface {
     const admittedSnapshots = this.pluginRuntime.getAdmittedSnapshots()
     const enableInHistorySelectTools = admittedSnapshots.length > 0
+    const pinCache =
+      options?.commitEpochPin === false
+        ? this.epochPinnedSurfaceCache.current
+          ? { current: this.epochPinnedSurfaceCache.current }
+          : undefined
+        : this.epochPinnedSurfaceCache
     return resolveTurnToolSurface({
       allAssembledTools: this.allAssembledTools,
       tools: this.tools,
@@ -1671,12 +1771,35 @@ export class ChatSession {
       permissionMode: this.permissionMode,
       syntheticOutputTool: this.syntheticOutputTool,
       sessionEpoch: this.toolSurfaceMode === "lean" ? this.sessionEpoch : undefined,
-      epochPinnedCache: this.epochPinnedSurfaceCache,
+      epochPinnedCache: pinCache,
       enableInHistorySelectTools,
       capabilityBudget: this.pluginRuntime.capabilityBudget,
       getAdmittedPlugins: () => this.pluginRuntime.getAdmittedSnapshots(),
       onRecordProvenance: (item) => this.pluginRuntime.recordCapabilityProvenance(item)
     })
+  }
+
+  private resolveEffectiveTurnWireTools(
+    visibleTools: ReadonlyArray<WorkspaceTool>
+  ): Array<ReturnType<typeof toWireToolDefinitions>[number]> {
+    const liveWire = toWireToolDefinitions(visibleTools)
+    const frozen = this.getFrozenInlineTools()
+    if (!frozen) return [...liveWire]
+    if (this.toolSurfaceMode === "lean" && this.depth === 0) {
+      if (frozen.some((t) => t.name === "call_dynamic_tool")) {
+        return [...frozen]
+      }
+      const existingNames = new Set(frozen.map((t) => t.name))
+      const tailProxies = liveWire.filter(
+        (t) =>
+          (t.name === "call_dynamic_tool" || t.name === "get_dynamic_tools") &&
+          !existingNames.has(t.name)
+      )
+      return tailProxies.length > 0 ? [...frozen, ...tailProxies] : [...frozen]
+    }
+    const existingNames = new Set(frozen.map((t) => t.name))
+    const appended = liveWire.filter((t) => !existingNames.has(t.name))
+    return appended.length > 0 ? [...frozen, ...appended] : [...frozen]
   }
 
   private getVisibleTools(): ReadonlyArray<WorkspaceTool> { return this.resolveTurnToolSurface().visibleTools }
@@ -1692,11 +1815,7 @@ export class ChatSession {
   }
   getPinnedGotchas(): ReadonlyArray<DiscoveredGotchaFile> { return this.pinnedGotchas }
   setDynamicTools(tools: ReadonlyArray<WorkspaceTool>): void {
-    const prevEmpty = this.dynamicTools.length === 0 && this.allAssembledTools.length === this.tools.length
     this.dynamicTools = assembleToolPool(tools)
-    if (prevEmpty && this.dynamicTools.length > 0 && !this.epochPinnedSurfaceCache.current?.visibleTools.some((t) => t.name === "get_dynamic_tools")) {
-      this.sessionEpoch += 1
-    }
   }
   getCommandRegistry(): CommandRegistry { return this.commandRegistry }
   getSlashCommandDescriptors() { return this.commandRegistry.toAutocompleteDescriptors() }
@@ -2270,7 +2389,6 @@ export class ChatSession {
     if (rule.source === "session") this.sessionAllowRules.push(rule)
     else this.configuredPermissionRules.push(rule)
     this.pluginRuntime.syncPolicyEngine()
-    this.sessionEpoch += 1
     this.rebuildTools()
   }
 
@@ -2280,7 +2398,6 @@ export class ChatSession {
     const res = removeSessionPermissionRule(this.configuredPermissionRules, this.sessionAllowRules, rule)
     this.configuredPermissionRules = res.nextConfigured
     this.pluginRuntime.syncPolicyEngine()
-    this.sessionEpoch += 1
     this.rebuildTools()
     return res.removed
   }
@@ -2352,8 +2469,8 @@ export class ChatSession {
     }
     void prewarmPsionicQwen4Prefix(
       this.endpoint,
-      this.getSystemPrompt(),
-      toWireToolDefinitions(this.getVisibleTools()),
+      this.turn0SentSystemPrompt ?? this.getSystemPrompt(),
+      this.resolveEffectiveTurnWireTools(this.getVisibleTools()),
       fetchImpl,
       undefined,
       { reasoningEffort: this.reasoningEffort }
@@ -2650,6 +2767,11 @@ export class ChatSession {
     this.fileStateCache.clear()
     this.turnSnapshots.clear()
     this.lspBridge.clearDiagnosticCache()
+    this.turn0SentSystemPrompt = undefined
+    this.turn0SentInlineTools = undefined
+    this.turn0SentToolsEpoch = undefined
+    this.contextDeltaTracker.reset()
+    this.epochPinnedSurfaceCache.current = undefined
     this.refreshMemoryPromptSection()
   }
 
@@ -2853,6 +2975,7 @@ export class ChatSession {
         homeDir: this.homeDir,
         turnIndex: this.turns
       })
+      this.resyncContextDeltaTrackerWithHistory()
     }
     return res
   }
@@ -2860,7 +2983,7 @@ export class ChatSession {
   getContentReplacementState(): ContentReplacementState { return this.contentReplacementState }
   getEstimatedContextTokens(): number {
     return estimateSessionContextTokens({
-      systemPrompt: this.getSystemPrompt(),
+      systemPrompt: this.turn0SentSystemPrompt ?? this.getSystemPrompt(),
       history: this.history,
       activeTurnMessages: this.activeTurnMessages,
       totalToolCount: this.getVisibleTools().length + this.dynamicTools.length,
@@ -2871,7 +2994,11 @@ export class ChatSession {
 
   getSessionId(): SessionId { return this.transcript?.sessionId ?? this.workspaceSessionId }
 
-  restoreLoadedSession(loaded: LoadedSession, nextTranscript?: SessionTranscriptWriter): void {
+  restoreLoadedSession(
+    loaded: LoadedSession,
+    nextTranscript?: SessionTranscriptWriter,
+    options?: { readonly refreshSystemPrompt?: boolean | undefined }
+  ): void {
     const restored = prepareLoadedSessionRestore(loaded)
     this.history = restored.history
     this.sessionStartedAt = restored.sessionStartedAt
@@ -2917,6 +3044,34 @@ export class ChatSession {
     } else {
       this.turnSnapshots.clear()
     }
+    const shouldRefreshPrefix =
+      options?.refreshSystemPrompt !== undefined
+        ? options.refreshSystemPrompt
+        : this.refreshSystemPromptOnRestore
+    if (!shouldRefreshPrefix && loaded.sentSystemPrompt !== undefined) {
+      this.turn0SentSystemPrompt = loaded.sentSystemPrompt
+      const currentSnap = this.captureContextDeltaSnapshot()
+      this.contextDeltaTracker.seedBaseline(
+        reconstructContextDeltaBaselineFromTranscript(
+          loaded.sentSystemPrompt,
+          this.history,
+          currentSnap
+        )
+      )
+    } else {
+      this.turn0SentSystemPrompt = undefined
+      this.contextDeltaTracker.reset()
+    }
+    const parsedTools = !shouldRefreshPrefix
+      ? parsePersistedInlineToolsJson(loaded.sentInlineToolsJson)
+      : undefined
+    if (parsedTools !== undefined) {
+      this.turn0SentInlineTools = parsedTools
+      this.turn0SentToolsEpoch = this.sessionEpoch
+    } else {
+      this.turn0SentInlineTools = undefined
+      this.turn0SentToolsEpoch = undefined
+    }
   }
 
   forkToTranscript(nextTranscript: SessionTranscriptWriter | undefined): void {
@@ -2931,6 +3086,16 @@ export class ChatSession {
     )
     if (!nextTranscript) return
     this.goalStore.rebindSession(nextTranscript.sessionId, false)
+    if (this.turn0SentSystemPrompt !== undefined || this.turn0SentInlineTools !== undefined) {
+      nextTranscript.recordPrefixSnapshot?.({
+        ...(this.turn0SentSystemPrompt !== undefined
+          ? { sentSystemPrompt: this.turn0SentSystemPrompt }
+          : {}),
+        ...(this.turn0SentInlineTools !== undefined
+          ? { sentInlineToolsJson: JSON.stringify(this.turn0SentInlineTools) }
+          : {})
+      })
+    }
     const notesEntry = this.contextNotesStore.toEntry()
     const currentTodos = this.todoStore.list()
     forkSessionHistoryToTranscript(
@@ -3082,7 +3247,7 @@ export class ChatSession {
     }
     const { visibleTools, dynamicToolCandidates, deferredCandidatePool, toolMap } =
       this.resolveTurnToolSurface()
-    const wireTools = toWireToolDefinitions(visibleTools)
+    const wireTools = this.resolveEffectiveTurnWireTools(visibleTools)
     const toolContext = buildWorkspaceToolContext({
       cwd: this.cwd,
       sessionId: this.getSessionId(),
@@ -3127,5 +3292,31 @@ export class ChatSession {
         })
       )
     )
+  }
+}
+
+function parsePersistedInlineToolsJson(
+  raw: string | undefined
+): ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]> | undefined {
+  if (!raw || raw.trim().length === 0) return undefined
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return undefined
+    const out: Array<ReturnType<typeof toWireToolDefinitions>[number]> = []
+    for (const item of parsed) {
+      if (typeof item !== "object" || item === null || Array.isArray(item)) return undefined
+      const rec = item as Record<string, unknown>
+      if (typeof rec["name"] !== "string" || typeof rec["description"] !== "string") {
+        return undefined
+      }
+      const params = rec["parameters"]
+      if (typeof params !== "object" || params === null || Array.isArray(params)) {
+        return undefined
+      }
+      out.push(item as ReturnType<typeof toWireToolDefinitions>[number])
+    }
+    return out
+  } catch {
+    return undefined
   }
 }

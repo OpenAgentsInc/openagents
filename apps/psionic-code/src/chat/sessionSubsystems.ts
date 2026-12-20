@@ -437,6 +437,338 @@ export function buildSessionSystemPrompt(deps: {
   return sections.join("\n\n")
 }
 
+export interface SessionContextDeltaSnapshot {
+  readonly invokedSkillsBlock: string
+  readonly dynamicCatalogBlock: string
+  readonly gotchasBlock: string
+  readonly goalBlock: string
+  readonly rsiBlock: string
+  readonly persistentModeBlock: string
+  readonly delegationBlock: string
+  readonly outputStyleBlock: string
+  readonly verifiedMemoryBlock: string
+  readonly workspaceInstructionsBlock: string
+  readonly coordinatorBlock: string
+  readonly containerBindingBlock: string
+  readonly activeProfileBlock: string
+}
+
+export function captureSessionContextDeltaSnapshot(deps: {
+  readonly cwd: string
+  readonly endpoint: ChatEndpoint
+  readonly modelLabel: string | undefined
+  readonly coordinatorMode: boolean
+  readonly activeProfile: CustomAgentProfile | undefined
+  readonly invokedSkills: ReadonlyArray<InvokedSkillRecord>
+  readonly activeOutputStyleDefinition: OutputStyleDefinition | undefined
+  readonly workspaceInstructions: ReadonlyArray<DiscoveredInstructionFile>
+  readonly pinnedGotchas: ReadonlyArray<DiscoveredGotchaFile>
+  readonly memoryPromptSectionSnapshot: string
+  readonly delegationPromptSection?: string | undefined
+  readonly toolSurfaceMode: ToolSurfaceMode
+  readonly depth: number
+  readonly dynamicToolCandidates: ReadonlyArray<WorkspaceTool>
+  readonly dynamicTools: ReadonlyArray<WorkspaceTool>
+  readonly blanketDeniedDynamic: ReadonlySet<string>
+  readonly persistentMode: boolean
+  readonly goalStore: GoalStore
+  readonly rsiStore: RsiLoopStore
+  readonly containerBinding: SessionContainerBinding | null
+}): SessionContextDeltaSnapshot {
+  const catalogTools =
+    deps.toolSurfaceMode === "lean" && deps.depth === 0
+      ? mergeDeferredToolCandidates(deps.dynamicToolCandidates, [])
+      : deps.dynamicTools.filter((t) => !deps.blanketDeniedDynamic.has(t.name))
+  const activeGoal = deps.goalStore.getGoal()
+  const activeRsi = deps.rsiStore.getLoop()
+  return {
+    invokedSkillsBlock: formatInvokedSkillsBlock(deps.invokedSkills),
+    dynamicCatalogBlock: formatDynamicToolCatalogBlock(catalogTools),
+    gotchasBlock: formatCompactionImmuneGotchasBlock(deps.pinnedGotchas),
+    goalBlock:
+      activeGoal && activeGoal.status !== "complete"
+        ? buildActiveGoalSystemContext(activeGoal)
+        : "",
+    rsiBlock:
+      activeRsi && activeRsi.status !== "complete"
+        ? buildActiveRsiSystemContext(activeRsi)
+        : "",
+    persistentModeBlock: deps.persistentMode ? buildPersistentModeInstructions() : "",
+    delegationBlock: deps.delegationPromptSection ?? "",
+    outputStyleBlock: formatOutputStyleBlock(deps.activeOutputStyleDefinition),
+    verifiedMemoryBlock: deps.memoryPromptSectionSnapshot,
+    workspaceInstructionsBlock: formatWorkspaceInstructionsBlock(deps.workspaceInstructions),
+    coordinatorBlock: deps.coordinatorMode
+      ? buildPsionicCoordinatorSystemPrompt({
+          cwd: deps.cwd,
+          modelIdentity: deps.modelLabel ?? deps.endpoint.model
+        })
+      : "",
+    containerBindingBlock: deps.containerBinding
+      ? formatActiveContainerBindingPromptBlock(deps.containerBinding)
+      : "",
+    activeProfileBlock:
+      deps.activeProfile && deps.activeProfile.systemPrompt.trim().length > 0
+        ? `<agent_profile name="${deps.activeProfile.name}">\n${deps.activeProfile.systemPrompt.trim()}\n</agent_profile>`
+        : ""
+  }
+}
+
+function canonicalizeForDeltaCompare(value: string): string {
+  return value
+    .trim()
+    .replace(/<<<(\/?)untrusted_([a-z0-9_]+)_[0-9a-f]{8,32}>>>/gi, "<<<$1untrusted_$2>>>")
+}
+
+export function formatSessionContextDeltaBlock(
+  previous: SessionContextDeltaSnapshot,
+  current: SessionContextDeltaSnapshot
+): string {
+  const changedSections: Array<string> = []
+  const bodyBlocks: Array<string> = []
+
+  const pushIfChanged = (
+    sectionName: string,
+    prevVal: string,
+    curVal: string,
+    render: (trimmedCur: string) => string
+  ): void => {
+    const p = canonicalizeForDeltaCompare(prevVal)
+    const c = canonicalizeForDeltaCompare(curVal)
+    if (p !== c) {
+      changedSections.push(sectionName)
+      bodyBlocks.push(render(curVal.trim()))
+    }
+  }
+
+  pushIfChanged(
+    "invoked_skills",
+    previous.invokedSkillsBlock,
+    current.invokedSkillsBlock,
+    (c) => c || "<invoked_skills>\n(all invoked skills cleared)\n</invoked_skills>"
+  )
+  pushIfChanged(
+    "dynamic_tool_catalog",
+    previous.dynamicCatalogBlock,
+    current.dynamicCatalogBlock,
+    (c) =>
+      `<dynamic_tool_catalog_update>\n${c || "(all dynamic tool namespaces disconnected)"}\n</dynamic_tool_catalog_update>`
+  )
+  pushIfChanged(
+    "gotchas",
+    previous.gotchasBlock,
+    current.gotchasBlock,
+    (c) => c || "<compaction_immune_gotchas>\n(pinned gotchas cleared)\n</compaction_immune_gotchas>"
+  )
+  const prevGoalCombined = [previous.persistentModeBlock, previous.goalBlock]
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join("\n\n")
+  const curGoalCombined = [current.persistentModeBlock, current.goalBlock]
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join("\n\n")
+  pushIfChanged(
+    "goal_status",
+    prevGoalCombined,
+    curGoalCombined,
+    (c) => c || "<active_goal_update>(goal cleared or completed)</active_goal_update>"
+  )
+  pushIfChanged(
+    "rsi_status",
+    previous.rsiBlock,
+    current.rsiBlock,
+    (c) => c || "<active_rsi_update>(RSI loop cleared or completed)</active_rsi_update>"
+  )
+  pushIfChanged(
+    "delegation_policy",
+    previous.delegationBlock,
+    current.delegationBlock,
+    (c) => c || "<delegation_policy_update>(delegation policy cleared)</delegation_policy_update>"
+  )
+  pushIfChanged(
+    "output_style",
+    previous.outputStyleBlock,
+    current.outputStyleBlock,
+    (c) => c || '<output_style name="default">(output style reset to default)</output_style>'
+  )
+  pushIfChanged(
+    "verified_memory",
+    previous.verifiedMemoryBlock,
+    current.verifiedMemoryBlock,
+    (c) =>
+      c || "# Active Verified Memory Facts\n(all prior verified memory facts in this scope were cleared)"
+  )
+  pushIfChanged(
+    "workspace_instructions",
+    previous.workspaceInstructionsBlock,
+    current.workspaceInstructionsBlock,
+    (c) => c || "<workspace_instructions>\n(workspace instructions cleared)\n</workspace_instructions>"
+  )
+  pushIfChanged(
+    "coordinator_mode",
+    previous.coordinatorBlock,
+    current.coordinatorBlock,
+    (c) => c || "<coordinator_mode_update>(coordinator mode disabled)</coordinator_mode_update>"
+  )
+  pushIfChanged(
+    "container_binding",
+    previous.containerBindingBlock,
+    current.containerBindingBlock,
+    (c) => c || "[Active Terminal-Bench Container: unbound]"
+  )
+  pushIfChanged(
+    "agent_profile",
+    previous.activeProfileBlock,
+    current.activeProfileBlock,
+    (c) => c || "<agent_profile_update>(agent profile cleared)</agent_profile_update>"
+  )
+
+  if (changedSections.length === 0) return ""
+  return [
+    "<system-reminder>",
+    `<context-delta sections="${changedSections.join(",")}">`,
+    "The following session context sections changed since the previous turn and supersede earlier values:",
+    "",
+    bodyBlocks.join("\n\n"),
+    "</context-delta>",
+    "</system-reminder>"
+  ].join("\n")
+}
+
+function extractLastXmlTagBlock(text: string, openPrefix: string, closeTag: string): string {
+  const startIdx = text.lastIndexOf(openPrefix)
+  if (startIdx === -1) return ""
+  const endIdx = text.indexOf(closeTag, startIdx)
+  if (endIdx === -1) return ""
+  return text.slice(startIdx, endIdx + closeTag.length)
+}
+
+export function reconstructContextDeltaBaselineFromTranscript(
+  sentSystemPrompt: string,
+  history: ReadonlyArray<ChatMessage>,
+  currentAtRestore: SessionContextDeltaSnapshot
+): SessionContextDeltaSnapshot {
+  const deltaBlocks: Array<string> = []
+  const deltaRe = /<context-delta\b[^>]*>([\s\S]*?)<\/context-delta>/g
+  for (const msg of history) {
+    if (msg.role !== "user") continue
+    let m = deltaRe.exec(msg.content)
+    while (m !== null) {
+      if (m[1]) deltaBlocks.push(m[1])
+      m = deltaRe.exec(msg.content)
+    }
+  }
+  const combinedText = [sentSystemPrompt, ...deltaBlocks].join("\n\n")
+
+  const resolveTagged = (
+    openPrefix: string,
+    closeTag: string,
+    clearedMarker?: string
+  ): string => {
+    for (let i = deltaBlocks.length - 1; i >= 0; i -= 1) {
+      const d = deltaBlocks[i]!
+      if (clearedMarker && d.includes(clearedMarker)) return ""
+      const extracted = extractLastXmlTagBlock(d, openPrefix, closeTag)
+      if (extracted.length > 0) return extracted
+    }
+    return extractLastXmlTagBlock(sentSystemPrompt, openPrefix, closeTag)
+  }
+
+  const canonicalCombined = canonicalizeForDeltaCompare(combinedText)
+
+  const resolveUntagged = (currentVal: string, headerMarker: string, clearedMarker: string): string => {
+    for (let i = deltaBlocks.length - 1; i >= 0; i -= 1) {
+      const d = deltaBlocks[i]!
+      if (d.includes(clearedMarker)) return ""
+    }
+    const trimmed = canonicalizeForDeltaCompare(currentVal)
+    if (trimmed.length > 0 && canonicalCombined.includes(trimmed)) {
+      return currentVal
+    }
+    if (trimmed.length === 0 && combinedText.includes(headerMarker)) {
+      return headerMarker
+    }
+    return ""
+  }
+
+  const rawOutputStyle = resolveTagged("<output_style", "</output_style>", "(output style reset to default)")
+  return {
+    invokedSkillsBlock: resolveTagged("<invoked_skills", "</invoked_skills>", "(all invoked skills cleared)"),
+    dynamicCatalogBlock: resolveTagged(
+      "<dynamic_tool_catalog",
+      "</dynamic_tool_catalog>",
+      "(all dynamic tool namespaces disconnected)"
+    ),
+    gotchasBlock: resolveTagged("<compaction_immune_gotchas", "</compaction_immune_gotchas>", "(pinned gotchas cleared)"),
+    goalBlock: resolveUntagged(currentAtRestore.goalBlock, "<goal_objective>", "<active_goal_update>"),
+    rsiBlock: resolveUntagged(currentAtRestore.rsiBlock, "<rsi_loop>", "<active_rsi_update>"),
+    persistentModeBlock: resolveUntagged(
+      currentAtRestore.persistentModeBlock,
+      "<persistent_mode>",
+      "<active_goal_update>"
+    ),
+    delegationBlock:
+      currentAtRestore.delegationBlock.trim().length > 0 &&
+      combinedText.includes(currentAtRestore.delegationBlock.trim()) &&
+      !deltaBlocks.some((d) => d.includes("<delegation_policy_update>"))
+        ? currentAtRestore.delegationBlock
+        : resolveTagged("<delegation_policy", "</delegation_policy>", "<delegation_policy_update>"),
+    outputStyleBlock: rawOutputStyle,
+    verifiedMemoryBlock: resolveUntagged(
+      currentAtRestore.verifiedMemoryBlock,
+      "# Active Verified Memory Facts",
+      "(all prior verified memory facts in this scope were cleared)"
+    ),
+    workspaceInstructionsBlock: resolveTagged(
+      "<workspace_instructions",
+      "</workspace_instructions>",
+      "(workspace instructions cleared)"
+    ),
+    coordinatorBlock: resolveUntagged(
+      currentAtRestore.coordinatorBlock,
+      "[Coordinator Mode]",
+      "<coordinator_mode_update>"
+    ),
+    containerBindingBlock: resolveUntagged(
+      currentAtRestore.containerBindingBlock,
+      "[Active Terminal-Bench Container]",
+      "[Active Terminal-Bench Container: unbound]"
+    ),
+    activeProfileBlock: resolveTagged("<agent_profile", "</agent_profile>", "<agent_profile_update>")
+  }
+}
+
+export class SessionContextDeltaTracker {
+  private lastSnapshot: SessionContextDeltaSnapshot | undefined = undefined
+
+  hasBaseline(): boolean {
+    return this.lastSnapshot !== undefined
+  }
+
+  getBaseline(): SessionContextDeltaSnapshot | undefined {
+    return this.lastSnapshot
+  }
+
+  seedBaseline(snapshot: SessionContextDeltaSnapshot): void {
+    this.lastSnapshot = snapshot
+  }
+
+  consumeDelta(current: SessionContextDeltaSnapshot): string {
+    if (!this.lastSnapshot) {
+      this.lastSnapshot = current
+      return ""
+    }
+    const delta = formatSessionContextDeltaBlock(this.lastSnapshot, current)
+    this.lastSnapshot = current
+    return delta
+  }
+
+  reset(): void {
+    this.lastSnapshot = undefined
+  }
+}
+
 export function evaluateAutonomousContinuation(deps: {
   readonly delta: {
     readonly tokensDelta: number

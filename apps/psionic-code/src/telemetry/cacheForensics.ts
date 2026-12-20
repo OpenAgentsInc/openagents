@@ -1,13 +1,16 @@
 /**
  * Layer 1 — Prompt-Cache Prefix Break Forensics for Psionic Code.
  *
- * Hashes the static system prompt prefix, serialized wire tool list, active model ID,
- * and message prefix across consecutive turns to detect and attribute prompt-cache
- * misses (`system_prompt_changed`, `tools_changed`, `model_changed`,
- * `message_prefix_edited`, `cold_start`, `cache_hit`).
+ * Hashes the full wire system prompt (both static and dynamic segments as sent on the wire),
+ * canonicalized wire tool list, active model ID, and message prefix across consecutive turns
+ * to detect and attribute prompt-cache misses (`system_prompt_changed`, `tools_changed`,
+ * `model_changed`, `message_prefix_edited`, `cold_start`, `cache_hit`).
  */
 import crypto from "node:crypto"
-import { PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY } from "../chat/provider.ts"
+import {
+  PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
+  stripSystemPromptDynamicBoundary
+} from "../chat/provider.ts"
 
 export type CacheAttributionReason =
   | "cold_start"
@@ -40,6 +43,7 @@ export interface CacheForensicsTurnInput {
 export interface CacheForensicsHashes {
   readonly model: string
   readonly systemPrompt: string
+  readonly staticSystemPrompt?: string | undefined
   readonly tools: string
   readonly messagePrefix: string
 }
@@ -73,6 +77,9 @@ function sha256Short(text: string): string {
 }
 
 function stableStringify(value: unknown): string {
+  if (value === undefined) {
+    return "null"
+  }
   if (value === null || typeof value !== "object") {
     return JSON.stringify(value)
   }
@@ -94,6 +101,14 @@ export function extractStaticSystemPromptPrefix(systemPrompt: string): string {
   const boundaryIdx = systemPrompt.indexOf(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
   if (boundaryIdx === -1) return systemPrompt
   return systemPrompt.slice(0, boundaryIdx)
+}
+
+export function normalizeWireSystemPromptForHash(systemPrompt: string): string {
+  return stripSystemPromptDynamicBoundary(systemPrompt)
+}
+
+export function canonicalizeWireToolsForHash(tools: ReadonlyArray<unknown>): string {
+  return stableStringify(tools)
 }
 
 function hashMessage(msg: CacheForensicsMessageLike): string {
@@ -123,9 +138,10 @@ export class PromptCacheTracker {
     const turnIndex = this.history.length + 1
     const model = input.model.trim()
     const modelHash = sha256Short(model)
-    const staticSystemPrompt = extractStaticSystemPromptPrefix(input.systemPrompt)
-    const systemPromptHash = sha256Short(staticSystemPrompt)
-    const toolsHash = sha256Short(stableStringify(input.tools))
+    const wireSystemPrompt = normalizeWireSystemPromptForHash(input.systemPrompt)
+    const staticSystemPromptHash = sha256Short(extractStaticSystemPromptPrefix(input.systemPrompt))
+    const systemPromptHash = sha256Short(wireSystemPrompt)
+    const toolsHash = sha256Short(canonicalizeWireToolsForHash(input.tools))
 
     // Exclude system messages from the conversation message prefix array because
     // system prompt changes are attributed separately via `system_prompt_changed`.
@@ -136,6 +152,7 @@ export class PromptCacheTracker {
     const hashes: CacheForensicsHashes = {
       model: modelHash,
       systemPrompt: systemPromptHash,
+      staticSystemPrompt: staticSystemPromptHash,
       tools: toolsHash,
       messagePrefix: messagePrefixHash
     }

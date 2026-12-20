@@ -154,7 +154,10 @@ describe("SO-04 Lean 6-Tool Surface, Dynamic MCP Selection & Compaction-Immune G
       baseUrl: "http://127.0.0.1:9999/v1",
       model: "openai/gpt-5.4"
     }
+    const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-gotcha-home-"))
+    tempDirs.push(homeDir)
     const session = new ChatSession(ep, undefined, [], "local", undefined, undefined, repo, undefined, {
+      homeDir,
       persistGoal: false,
       decisionSettings: { enabled: true, explicitBaseUrl: decisionUrl }
     })

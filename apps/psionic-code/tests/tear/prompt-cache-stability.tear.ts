@@ -955,10 +955,16 @@ class PromptCacheHarness {
           parent.session.getHistory().length
         const slicedHistory = parent.session.getHistory().slice(0, keepLen)
 
+        const parentFrozenSys = parent.session.getFrozenSystemPrompt()
+        const parentFrozenTools = parent.session.getFrozenInlineTools()
         const childWriter = createSessionTranscript({
           cwd: this.cwd,
           endpoint: LOCAL_ENDPOINT,
-          homeDir: this.homeDir
+          homeDir: this.homeDir,
+          ...(parentFrozenSys !== undefined ? { sentSystemPrompt: parentFrozenSys } : {}),
+          ...(parentFrozenTools !== undefined
+            ? { sentInlineToolsJson: JSON.stringify(parentFrozenTools) }
+            : {})
         })
         if (!childWriter) {
           throw new Error("Expected forked transcript writer")
@@ -1001,7 +1007,10 @@ class PromptCacheHarness {
           compactedAfterTurn: parent.compactedAfterTurn,
           nonSystemLenByTurn: new Map([[childSession.getStats().turns, childSession.getHistory().length]]),
           staticSystemPrefix: parent.staticSystemPrefix,
-          openedAgentsMdContent: this.currentAgentsMd,
+          openedAgentsMdContent:
+            loaded.sentSystemPrompt !== undefined
+              ? parent.openedAgentsMdContent
+              : this.currentAgentsMd,
           notifiedAgentsMdContent: this.currentAgentsMd,
           nestedTrackerEmittedLive: childHasNestedRule,
           nestedRuleInHistory: childHasNestedRule,
@@ -1134,7 +1143,9 @@ class PromptCacheHarness {
 
         tracked.session = freshSession
         tracked.transcript = resumedWriter
-        tracked.openedAgentsMdContent = this.currentAgentsMd
+        if (loaded.sentSystemPrompt === undefined) {
+          tracked.openedAgentsMdContent = this.currentAgentsMd
+        }
         tracked.notifiedAgentsMdContent = this.currentAgentsMd
         const reloadedHasNestedRule = freshSession
           .getHistory()
@@ -1545,11 +1556,27 @@ class PromptCacheHarness {
         detail: "raw PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY marker leaked onto outbound /v1/chat/completions wire"
       })
     }
-    const catalogSection = extractTagSection(
+    let catalogSection = extractTagSection(
       sysText,
       "<dynamic_tool_catalog",
       "</dynamic_tool_catalog>"
     )
+    for (let msgIdx = request.body.messages.length - 1; msgIdx >= 1; msgIdx -= 1) {
+      const m = request.body.messages[msgIdx]!
+      if (m.role !== "user") continue
+      const mText = messageText(m)
+      const updateSection = extractTagSection(
+        mText,
+        "<dynamic_tool_catalog_update>",
+        "</dynamic_tool_catalog_update>"
+      )
+      if (updateSection.length > 0) {
+        catalogSection = updateSection.includes("(all dynamic tool namespaces disconnected)")
+          ? ""
+          : extractTagSection(updateSection, "<dynamic_tool_catalog", "</dynamic_tool_catalog>")
+        break
+      }
+    }
 
     for (const server of MCP_SERVERS) {
       const attached = this.mcp.isAttached(server)

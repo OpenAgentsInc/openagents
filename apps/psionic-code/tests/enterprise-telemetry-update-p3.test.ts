@@ -613,11 +613,11 @@ describe("Pillar 2 — Startup Profiler, Zero-Heavy-Import --version, USD Cost L
     expect(r1.reason).toBe("cold_start")
     expect(r1.cacheHit).toBe(false)
 
-    // Turn 2: dynamic suffix after boundary changes, prefix intact -> cache_hit!
+    // Turn 2: full wire system prompt + tools + message prefix intact -> cache_hit!
     const r2 = tracker.recordTurn({
       model: "openagents/neon",
-      systemPrompt: `Static base instructions${PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY}timestamp=2`,
-      tools: baseTools,
+      systemPrompt: baseSystem,
+      tools: [{ parameters: { type: "object" }, name: "read" }],
       messages: [
         { role: "user", content: "hello" },
         { role: "assistant", content: "hi" },
@@ -627,10 +627,11 @@ describe("Pillar 2 — Startup Profiler, Zero-Heavy-Import --version, USD Cost L
     expect(r2.reason).toBe("cache_hit")
     expect(r2.cacheHit).toBe(true)
 
-    // Turn 3: system prompt static prefix changed -> system_prompt_changed
+    // Turn 3: dynamic segment after boundary mutated -> system_prompt_changed (not masked)
+    const mutatedDynamicSystem = `Static base instructions${PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY}timestamp=2`
     const r3 = tracker.recordTurn({
       model: "openagents/neon",
-      systemPrompt: "Different static instructions",
+      systemPrompt: mutatedDynamicSystem,
       tools: baseTools,
       messages: [
         { role: "user", content: "hello" },
@@ -645,7 +646,7 @@ describe("Pillar 2 — Startup Profiler, Zero-Heavy-Import --version, USD Cost L
     // Turn 4: tools list changed -> tools_changed
     const r4 = tracker.recordTurn({
       model: "openagents/neon",
-      systemPrompt: "Different static instructions",
+      systemPrompt: mutatedDynamicSystem,
       tools: [...baseTools, { name: "bash", parameters: { type: "object" } }],
       messages: [
         { role: "user", content: "hello" },
@@ -659,7 +660,7 @@ describe("Pillar 2 — Startup Profiler, Zero-Heavy-Import --version, USD Cost L
     // Turn 5: model changed -> model_changed
     const r5 = tracker.recordTurn({
       model: "openagents/carbon",
-      systemPrompt: "Different static instructions",
+      systemPrompt: mutatedDynamicSystem,
       tools: [...baseTools, { name: "bash", parameters: { type: "object" } }],
       messages: [
         { role: "user", content: "hello" },
@@ -673,7 +674,7 @@ describe("Pillar 2 — Startup Profiler, Zero-Heavy-Import --version, USD Cost L
     // Turn 6: message prefix edited -> message_prefix_edited
     const r6 = tracker.recordTurn({
       model: "openagents/carbon",
-      systemPrompt: "Different static instructions",
+      systemPrompt: mutatedDynamicSystem,
       tools: [...baseTools, { name: "bash", parameters: { type: "object" } }],
       messages: [
         { role: "user", content: "EDITED earlier message" },

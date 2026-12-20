@@ -469,7 +469,10 @@ function extractRawFilePathFromCall(call: ChatToolCall | undefined): string | un
   return pickFirstString(args, ["filePath", "file_path", "path", "notebook_path"])
 }
 
-function parseReadLineRange(call: ChatToolCall | undefined): {
+function parseReadLineRange(
+  call: ChatToolCall | undefined,
+  contentLineCount?: number
+): {
   readonly startLine: number
   readonly endLine: number
 } {
@@ -483,7 +486,8 @@ function parseReadLineRange(call: ChatToolCall | undefined): {
       ? args["limit"]
       : undefined
   const startLine = Math.max(1, Math.floor(rawOffset ?? 1))
-  const limit = Math.max(1, Math.floor(rawLimit ?? 250))
+  const defaultLimit = Math.max(250, contentLineCount ?? 250)
+  const limit = Math.max(1, Math.floor(rawLimit ?? defaultLimit))
   return { startLine, endLine: startLine + limit - 1 }
 }
 
@@ -779,10 +783,10 @@ export function microCompactMessages(
     Math.floor(options.supersededReadMinChars ?? DEFAULT_SUPERSEDED_READ_MIN_CHARS)
   )
   const disarmedByWarmCache =
-    mode !== "force" && isCacheWarm && !highWaterCrossed
+    mode !== "force" && mode !== "idle_ttl" && isCacheWarm && !highWaterCrossed
   const elideSupersededReads = options.elideSupersededReads !== false && !disarmedByWarmCache
   const defaultMinSavings =
-    warmCacheGuardRequested && !cacheExpired && !highWaterCrossed
+    isCacheWarm && !highWaterCrossed
       ? DEFAULT_WARM_CACHE_MIN_SAVINGS_TOKENS
       : DEFAULT_MICROCOMPACT_MIN_SAVED_TOKENS
   const minSavedTokens = Math.max(
@@ -877,9 +881,10 @@ export function microCompactMessages(
     }
     const normPath = normalizeMicroCompactFilePath(extractRawFilePathFromCall(pairedCall), options.cwd)
     if (!normPath) return {}
+    const contentLines = msg.content.length === 0 ? 0 : msg.content.split(/\r?\n/).length
     return {
       normalizedReadPath: normPath,
-      readRange: parseReadLineRange(pairedCall)
+      readRange: parseReadLineRange(pairedCall, contentLines)
     }
   }
 

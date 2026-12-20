@@ -571,6 +571,10 @@ export interface SessionTranscriptWriter {
     readonly action: "interrupt_and_retry" | "inject_warning" | "downgraded_to_approval"
     readonly matchedPreview: string
   }) => void
+  readonly recordPrefixSnapshot?: (entry: {
+    readonly sentSystemPrompt?: string | undefined
+    readonly sentInlineToolsJson?: string | undefined
+  }) => void
   readonly recordError: (turn: number, message: string, turnId?: TurnId) => void
   readonly flushSync: () => void
   readonly flush: () => Promise<void>
@@ -686,6 +690,8 @@ export interface LoadedSession {
     readonly updatedAt: string
   } | undefined
   readonly todos?: ReadonlyArray<PersistedTodoItem> | undefined
+  readonly sentSystemPrompt?: string | undefined
+  readonly sentInlineToolsJson?: string | undefined
 }
 
 function formatFileStamp(date: Date): string {
@@ -730,6 +736,14 @@ type TranscriptRecord =
       readonly baseUrl: string
       readonly parentSessionId?: string | null | undefined
       readonly tags?: ReadonlyArray<string> | undefined
+      readonly sentSystemPrompt?: string | undefined
+      readonly sentInlineToolsJson?: string | undefined
+    })
+  | (DagFields & {
+      readonly type: "prefix_snapshot"
+      readonly ts: string
+      readonly sentSystemPrompt?: string | undefined
+      readonly sentInlineToolsJson?: string | undefined
     })
   | (DagFields & {
       readonly type: "user_prompt"
@@ -781,6 +795,8 @@ type TranscriptRecord =
       readonly harness?: ChatHarnessMetrics | undefined
       readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
       readonly cumulativeTokens?: number | undefined
+      readonly sentSystemPrompt?: string | undefined
+      readonly sentInlineToolsJson?: string | undefined
     })
   | (DagFields & {
       readonly type: "compaction"
@@ -917,6 +933,12 @@ function makeTranscriptWriter(
   const pendingChunks: Array<string> = []
   const pendingAtifChunks: Array<string> = []
   const pendingCatalogRecords: Array<TranscriptRecord> = []
+  let pendingPrefixSnapshot:
+    | {
+        readonly sentSystemPrompt?: string | undefined
+        readonly sentInlineToolsJson?: string | undefined
+      }
+    | undefined
 
   const safeParseArgsObject = (rawArgs: string): Record<string, unknown> => {
     try {
@@ -1334,13 +1356,21 @@ function makeTranscriptWriter(
         cumulativeTokens += entry.usage.inputTokens + entry.usage.outputTokens
       }
       const harness = entry.harness ?? entry.metrics?.harness
+      const attachedPrefix = pendingPrefixSnapshot
+      pendingPrefixSnapshot = undefined
       const turnRecord: TranscriptRecord = {
         type: "assistant_turn",
         ...dag,
         ts: new Date().toISOString(),
         ...entry,
         ...(harness !== undefined ? { harness } : {}),
-        ...(cumulativeTokens > 0 ? { cumulativeTokens } : {})
+        ...(cumulativeTokens > 0 ? { cumulativeTokens } : {}),
+        ...(attachedPrefix?.sentSystemPrompt !== undefined
+          ? { sentSystemPrompt: attachedPrefix.sentSystemPrompt }
+          : {}),
+        ...(attachedPrefix?.sentInlineToolsJson !== undefined
+          ? { sentInlineToolsJson: attachedPrefix.sentInlineToolsJson }
+          : {})
       }
       enqueueRecord(turnRecord, { materialize: true, syncFlush: true })
     },
@@ -1496,6 +1526,49 @@ function makeTranscriptWriter(
         { materialize: true, syncFlush: false }
       )
     },
+    recordPrefixSnapshot(entry) {
+      if (entry.sentSystemPrompt === undefined && entry.sentInlineToolsJson === undefined) return
+      const MAX_INLINE_START_RECORD_BYTES = 24_576
+      if (pendingStartRecord !== undefined && pendingStartRecord.type === "session_start") {
+        const merged: TranscriptRecord = {
+          ...pendingStartRecord,
+          ...(entry.sentSystemPrompt !== undefined
+            ? { sentSystemPrompt: entry.sentSystemPrompt }
+            : {}),
+          ...(entry.sentInlineToolsJson !== undefined
+            ? { sentInlineToolsJson: entry.sentInlineToolsJson }
+            : {})
+        }
+        if (Buffer.byteLength(JSON.stringify(merged), "utf8") < MAX_INLINE_START_RECORD_BYTES) {
+          pendingStartRecord = merged
+          return
+        }
+      } else if (
+        pendingChunks.length > 0 &&
+        pendingChunks[0]!.startsWith('{"type":"session_start"')
+      ) {
+        try {
+          const parsedStart = JSON.parse(pendingChunks[0]!) as Record<string, unknown>
+          const patchedObj = {
+            ...parsedStart,
+            ...(entry.sentSystemPrompt !== undefined
+              ? { sentSystemPrompt: entry.sentSystemPrompt }
+              : {}),
+            ...(entry.sentInlineToolsJson !== undefined
+              ? { sentInlineToolsJson: entry.sentInlineToolsJson }
+              : {})
+          }
+          const patchedLine = `${JSON.stringify(patchedObj)}\n`
+          if (Buffer.byteLength(patchedLine, "utf8") < MAX_INLINE_START_RECORD_BYTES) {
+            pendingChunks[0] = patchedLine
+            return
+          }
+        } catch {
+          // Fall back to attaching on assistant_turn
+        }
+      }
+      pendingPrefixSnapshot = entry
+    },
     recordError(turn, message, turnId) {
       if (!materialized) return
       const dag = nextDagFields()
@@ -1524,6 +1597,8 @@ export function createSessionTranscript(options: {
   readonly sessionId?: string | undefined
   readonly parentSessionId?: SessionId | string | undefined
   readonly tags?: ReadonlyArray<string> | undefined
+  readonly sentSystemPrompt?: string | undefined
+  readonly sentInlineToolsJson?: string | undefined
   readonly enabled?: boolean | undefined
 }): SessionTranscriptWriter | undefined {
   if (options.enabled === false) return undefined
@@ -1556,7 +1631,13 @@ export function createSessionTranscript(options: {
     model: options.endpoint.model,
     baseUrl: options.endpoint.baseUrl,
     ...(cleanParentId && cleanParentId.length > 0 ? { parentSessionId: cleanParentId } : {}),
-    ...(normalizedTags && normalizedTags.length > 0 ? { tags: normalizedTags } : {})
+    ...(normalizedTags && normalizedTags.length > 0 ? { tags: normalizedTags } : {}),
+    ...(options.sentSystemPrompt !== undefined
+      ? { sentSystemPrompt: options.sentSystemPrompt }
+      : {}),
+    ...(options.sentInlineToolsJson !== undefined
+      ? { sentInlineToolsJson: options.sentInlineToolsJson }
+      : {})
   }
 
   return makeTranscriptWriter(dir, filePath, sessionId, {
@@ -1595,6 +1676,8 @@ export function forkSessionTranscript(options: {
   readonly sessionName?: string | undefined
   readonly tags?: ReadonlyArray<string> | undefined
   readonly todos?: ReadonlyArray<PersistedTodoItem> | undefined
+  readonly sentSystemPrompt?: string | undefined
+  readonly sentInlineToolsJson?: string | undefined
   readonly enabled?: boolean | undefined
 }): SessionTranscriptWriter | undefined {
   const forked = createSessionTranscript({
@@ -1605,6 +1688,8 @@ export function forkSessionTranscript(options: {
     sessionId: options.sessionId,
     parentSessionId: options.parentSessionId,
     tags: options.tags,
+    sentSystemPrompt: options.sentSystemPrompt,
+    sentInlineToolsJson: options.sentInlineToolsJson,
     enabled: options.enabled
   })
   if (!forked) return undefined
@@ -1834,7 +1919,17 @@ const ParsedTranscriptLineSchema = Schema.fromJsonString(
       model: Schema.optionalKey(Schema.String),
       baseUrl: Schema.optionalKey(Schema.String),
       parentSessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
-      tags: Schema.optionalKey(Schema.Array(Schema.String))
+      tags: Schema.optionalKey(Schema.Array(Schema.String)),
+      sentSystemPrompt: Schema.optionalKey(Schema.String),
+      sentInlineToolsJson: Schema.optionalKey(Schema.String)
+    }),
+    Schema.Struct({
+      type: Schema.Literal("prefix_snapshot"),
+      uuid: Schema.optionalKey(Schema.String),
+      parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      ts: Schema.optionalKey(Schema.String),
+      sentSystemPrompt: Schema.optionalKey(Schema.String),
+      sentInlineToolsJson: Schema.optionalKey(Schema.String)
     }),
     Schema.Struct({
       type: Schema.Literal("user_prompt"),
@@ -1900,7 +1995,9 @@ const ParsedTranscriptLineSchema = Schema.fromJsonString(
       usage: Schema.optionalKey(ChatUsage),
       metrics: Schema.optionalKey(ChatTurnMetrics),
       capabilityProvenance: Schema.optionalKey(Schema.Array(CapabilityProvenanceItemSchema)),
-      cumulativeTokens: Schema.optionalKey(Schema.Number)
+      cumulativeTokens: Schema.optionalKey(Schema.Number),
+      sentSystemPrompt: Schema.optionalKey(Schema.String),
+      sentInlineToolsJson: Schema.optionalKey(Schema.String)
     }),
     Schema.Struct({
       type: Schema.Literal("compaction"),
@@ -2016,7 +2113,17 @@ const SummaryLineSchema = Schema.fromJsonString(
       provider: Schema.optionalKey(Schema.String),
       model: Schema.optionalKey(Schema.String),
       parentSessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
-      tags: Schema.optionalKey(Schema.Array(Schema.String))
+      tags: Schema.optionalKey(Schema.Array(Schema.String)),
+      sentSystemPrompt: Schema.optionalKey(Schema.String),
+      sentInlineToolsJson: Schema.optionalKey(Schema.String)
+    }),
+    Schema.Struct({
+      type: Schema.Literal("prefix_snapshot"),
+      uuid: Schema.optionalKey(Schema.String),
+      parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      ts: Schema.optionalKey(Schema.String),
+      sentSystemPrompt: Schema.optionalKey(Schema.String),
+      sentInlineToolsJson: Schema.optionalKey(Schema.String)
     }),
     Schema.Struct({
       type: Schema.Literal("user_prompt"),
@@ -2505,6 +2612,8 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
   let totalInputTokens = 0
   let totalOutputTokens = 0
   let lastUuid: string | undefined
+  let sentSystemPrompt: string | undefined
+  let sentInlineToolsJson: string | undefined
 
   const history: Array<ChatMessage> = []
   const historyEndByTurn = new Map<number, number>([[0, 0]])
@@ -2633,6 +2742,22 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
       }
       if (rec.tags && rec.tags.length > 0) {
         tags = normalizeSessionTags(rec.tags)
+      }
+      if (rec.sentSystemPrompt !== undefined) {
+        sentSystemPrompt = rec.sentSystemPrompt
+      }
+      if (rec.sentInlineToolsJson !== undefined) {
+        sentInlineToolsJson = rec.sentInlineToolsJson
+      }
+      continue
+    }
+
+    if (rec.type === "prefix_snapshot") {
+      if (rec.sentSystemPrompt !== undefined) {
+        sentSystemPrompt = rec.sentSystemPrompt
+      }
+      if (rec.sentInlineToolsJson !== undefined) {
+        sentInlineToolsJson = rec.sentInlineToolsJson
       }
       continue
     }
@@ -2790,6 +2915,12 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
     if (rec.type === "assistant_turn") {
       flushPendingToolRound()
       activeAssistantToolCallIds.clear()
+      if (rec.sentSystemPrompt !== undefined) {
+        sentSystemPrompt = rec.sentSystemPrompt
+      }
+      if (rec.sentInlineToolsJson !== undefined) {
+        sentInlineToolsJson = rec.sentInlineToolsJson
+      }
       const hasToolCalls = rec.toolCalls !== undefined && rec.toolCalls.length > 0
       const reasoning = rec.reasoning ?? ""
       const assistantMsg: ChatMessage = {
@@ -2999,7 +3130,9 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
     ...(tags.length > 0 ? { tags } : {}),
     ...(brandedParentId !== undefined ? { parentSessionId: brandedParentId } : {}),
     ...(latestContextNotes !== undefined ? { contextNotes: latestContextNotes } : {}),
-    ...(latestTodos !== undefined ? { todos: latestTodos } : {})
+    ...(latestTodos !== undefined ? { todos: latestTodos } : {}),
+    ...(sentSystemPrompt !== undefined ? { sentSystemPrompt } : {}),
+    ...(sentInlineToolsJson !== undefined ? { sentInlineToolsJson } : {})
   }
 }
 

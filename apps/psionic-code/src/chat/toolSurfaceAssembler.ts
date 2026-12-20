@@ -1194,8 +1194,33 @@ export function resolveTurnToolSurface(deps: {
     if (existingPin && existingPin.sessionEpoch === deps.sessionEpoch) {
       // Preserve exact Turn-0 `Snapshot A` wire surface across `/plan` toggles, MCP hot-attach,
       // and account switches while binding live `toolMap` executors behind the frozen names.
-      assembledVisible = existingPin.visibleTools.map((frozen) => toolMap.get(frozen.name) ?? frozen)
-      pinnedCatalogDigest = existingPin.pinnedCatalog.catalogDigest
+      const preserved = existingPin.visibleTools.map((frozen) => toolMap.get(frozen.name) ?? frozen)
+      if (hasDeferred && !preserved.some((t) => t.name === "call_dynamic_tool")) {
+        const existingNames = new Set(preserved.map((t) => t.name))
+        const tailExtras = assembledVisible.filter(
+          (t) =>
+            (t.name === "call_dynamic_tool" || t.name === "get_dynamic_tools") &&
+            !existingNames.has(t.name)
+        )
+        const extended = [...preserved, ...tailExtras]
+        const nextPinned = pinEpochToolCatalog(
+          deps.sessionEpoch,
+          toWireToolDefinitions(extended),
+          { profile: "preserve-supplied" }
+        )
+        assembledVisible = extended
+        pinnedCatalogDigest = nextPinned.catalogDigest
+        if (deps.epochPinnedCache) {
+          deps.epochPinnedCache.current = {
+            sessionEpoch: deps.sessionEpoch,
+            visibleTools: extended,
+            pinnedCatalog: nextPinned
+          }
+        }
+      } else {
+        assembledVisible = preserved
+        pinnedCatalogDigest = existingPin.pinnedCatalog.catalogDigest
+      }
     } else {
       const sortedVisible = [...assembledVisible].sort((a, b) =>
         a.name < b.name ? -1 : a.name > b.name ? 1 : 0

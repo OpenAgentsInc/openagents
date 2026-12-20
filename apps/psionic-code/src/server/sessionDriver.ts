@@ -51,7 +51,9 @@ import {
   listSavedSessions,
   loadSavedSession,
   openExistingSessionTranscript,
+  parseSessionFile,
   resolveSessionsDir,
+  type LoadedSession,
   type SessionTranscriptWriter
 } from "../chat/transcript.ts"
 import type { TaskState } from "../runtime/taskRuntime.ts"
@@ -80,6 +82,7 @@ export interface ChatSessionDriverOptions {
   readonly model?: string | undefined
   readonly apiKey?: string | undefined
   readonly systemPrompt?: string | undefined
+  readonly refreshSystemPrompt?: boolean | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly permissionMode?: AgentPermissionMode | undefined
   readonly trustWorkspace?: boolean | undefined
@@ -311,7 +314,7 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
           }
 
           const resumeTarget = ctx.request.resumeSessionID?.trim()
-          const loadedSession =
+          let loadedSession: LoadedSession | undefined =
             resumeTarget && resumeTarget.length > 0
               ? loadSavedSession(resumeTarget, {
                   cwd,
@@ -335,19 +338,29 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                 ctx.respawnCount > 0 && sanitizedId.length > 0
                   ? path.join(targetDir, `${sanitizedId}.jsonl`)
                   : undefined
-              transcript =
-                existingPath && fs.existsSync(existingPath)
-                  ? openExistingSessionTranscript(existingPath, sanitizedId)
-                  : createSessionTranscript({
-                      cwd,
-                      endpoint,
-                      homeDir: effectiveHomeDir,
-                      sessionsDir: effectiveSessionsDir,
-                      sessionId: ctx.sessionID,
-                      enabled: true
-                    })
+              if (existingPath && fs.existsSync(existingPath)) {
+                transcript = openExistingSessionTranscript(existingPath, sanitizedId)
+                loadedSession = parseSessionFile(existingPath)
+              } else {
+                transcript = createSessionTranscript({
+                  cwd,
+                  endpoint,
+                  homeDir: effectiveHomeDir,
+                  sessionsDir: effectiveSessionsDir,
+                  sessionId: ctx.sessionID,
+                  enabled: true
+                })
+              }
             }
           }
+
+          const reqWithRefresh = ctx.request as {
+            readonly refreshSystemPrompt?: boolean | undefined
+          }
+          const refreshSystemPrompt =
+            reqWithRefresh.refreshSystemPrompt !== undefined
+              ? reqWithRefresh.refreshSystemPrompt
+              : options.refreshSystemPrompt
 
           session = new ChatSession(
             endpoint,
@@ -362,7 +375,9 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
           )
 
           if (loadedSession) {
-            session.restoreLoadedSession(loadedSession, transcript)
+            session.restoreLoadedSession(loadedSession, transcript, {
+              refreshSystemPrompt
+            })
           }
         }
 

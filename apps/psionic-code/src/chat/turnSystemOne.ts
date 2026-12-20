@@ -264,6 +264,22 @@ export function schedulePostTurnBackgroundTasks(
   }
 }
 
+export interface TurnPrefixContinuityHost {
+  readonly getFrozenSystemPrompt?: (() => string | undefined) | undefined
+  readonly getFrozenInlineTools?:
+    | (() => ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]> | undefined)
+    | undefined
+  readonly freezeTurn0Prefix?:
+    | ((
+        sentSystemPrompt: string,
+        sentInlineTools: ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]>
+      ) => void)
+    | undefined
+  readonly consumeContextDeltaBlock?: (() => string) | undefined
+}
+
+export type PrefixAwareTurnLoopHost = TurnLoopHost & TurnPrefixContinuityHost
+
 export interface SystemOnePreTurnResult {
   readonly blockedError?: ChatProviderError | undefined
   readonly activeDecisionEndpoint: DecisionEndpoint | undefined
@@ -274,7 +290,7 @@ export interface SystemOnePreTurnResult {
 }
 
 export function prepareSystemOnePreTurn(
-  host: TurnLoopHost,
+  host: PrefixAwareTurnLoopHost,
   input: {
     readonly userPrompt: string
     readonly expandedPromptForModel: string
@@ -395,8 +411,10 @@ export function prepareSystemOnePreTurn(
     }
 
     const dynamicToolsCount = host.getDynamicTools().length
+    const hasFrozenTurn0Tools = host.getFrozenInlineTools?.() !== undefined
     if (
       !input.epochPinnedSnapshotA &&
+      !hasFrozenTurn0Tools &&
       !isLocalPsionicMetalEndpoint(activeTurnEndpoint) &&
       input.dynamicToolCandidates.length > 0 &&
       dynamicToolsCount <= DEFERRED_TOOL_DIRECT_ATTACH_LIMIT
@@ -470,7 +488,9 @@ export function prepareSystemOnePreTurn(
         host.setPinnedGotchas(nextPinned)
         host.nestedInstructionTracker.markGotchasInjected(nextPinned.map((g) => g.filePath))
         const gotchasBlock = formatCompactionImmuneGotchasBlock(nextPinned)
+        const hasFrozenSystem = host.getFrozenSystemPrompt?.() !== undefined
         if (
+          !hasFrozenSystem &&
           gotchasBlock.length > 0 &&
           input.turnMessages[0] &&
           !input.turnMessages[0].content.includes("<compaction_immune_gotchas>")
@@ -482,6 +502,26 @@ export function prepareSystemOnePreTurn(
           input.turnMessages[0] = {
             role: "system",
             content: `${currentSystem}${separator}${gotchasBlock}`
+          }
+        }
+      }
+    }
+
+    if (host.getFrozenSystemPrompt?.() !== undefined) {
+      const postPrepDelta = host.consumeContextDeltaBlock?.() ?? ""
+      if (postPrepDelta.length > 0) {
+        if (input.appendUserTurnSuffix) {
+          input.appendUserTurnSuffix(postPrepDelta)
+        } else {
+          for (let idx = input.turnMessages.length - 1; idx >= 0; idx -= 1) {
+            const msg = input.turnMessages[idx]!
+            if (msg.role === "user") {
+              input.turnMessages[idx] = {
+                ...msg,
+                content: `${msg.content}\n\n${postPrepDelta}`
+              }
+              break
+            }
           }
         }
       }
@@ -1096,7 +1136,7 @@ export interface InitializedTurnContext {
 }
 
 export function initializeTurnContext(
-  host: TurnLoopHost,
+  host: PrefixAwareTurnLoopHost,
   input: {
     readonly turnNumber: number
     readonly turnId: TurnId
@@ -1180,10 +1220,17 @@ export function initializeTurnContext(
     skillCatalogBlock,
     ...(input.preTurnSkillBlocks ?? [])
   ].filter((b) => b.length > 0)
-  const initialUserPromptForModel =
+  const withPreTurnBlocks =
     preTurnBlocks.length > 0
       ? `${preTurnBlocks.join("\n\n")}\n\n${expanded.promptForModel}`
       : expanded.promptForModel
+  const frozenSystemPrompt = host.getFrozenSystemPrompt?.()
+  const preTurnContextDelta =
+    frozenSystemPrompt !== undefined ? (host.consumeContextDeltaBlock?.() ?? "") : ""
+  const initialUserPromptForModel =
+    preTurnContextDelta.length > 0
+      ? `${withPreTurnBlocks}\n\n${preTurnContextDelta}`
+      : withPreTurnBlocks
   transcript?.recordUserPrompt(
     turnNumber,
     rawPromptForTranscript,
@@ -1211,14 +1258,20 @@ export function initializeTurnContext(
         }
   let historyForTurn: ReadonlyArray<ChatMessage> = host.getHistory()
   if (host.microCompactEnabled && historyForTurn.length > 0) {
+    const contextWindowTokens = host.getEffectiveContextWindowTokens()
+    const currentHistoryTokens = estimateHistoryTokens(historyForTurn)
     const mcDecision = decideMicroCompactMode({
-      currentTokens: estimateHistoryTokens(historyForTurn),
-      contextWindowTokens: host.getEffectiveContextWindowTokens(),
+      currentTokens: currentHistoryTokens,
+      contextWindowTokens,
       lastTurnCompletedAtMs: host.microCompactState.lastTurnCompletedAtMs
     })
     const mcResult = host.microCompactState.apply(historyForTurn, {
       mode: mcDecision.mode,
-      cwd: host.getCwd()
+      cwd: host.getCwd(),
+      contextWindowTokens,
+      currentContextTokens: currentHistoryTokens,
+      disarmWarmCache: true,
+      fileStateCache: host.fileStateCache
     })
     host.setLastMicroCompactResult(mcResult)
     if (mcResult.changed) {
@@ -1230,7 +1283,7 @@ export function initializeTurnContext(
     }
   }
   const turnMessages: Array<ChatMessage> = [
-    { role: "system", content: host.getSystemPrompt() },
+    { role: "system", content: frozenSystemPrompt ?? host.getSystemPrompt() },
     ...historyForTurn,
     initialUserMsg
   ]
@@ -1395,6 +1448,15 @@ export interface SessionTurnLoopTarget {
   finalizeTurnProvenance?: TurnLoopHost["finalizeTurnProvenance"]
   getContextNotesStore?(): TurnLoopHost["contextNotesStore"]
   consumeModelSwitchRecalibrationNotice?(): string | undefined
+  getFrozenSystemPrompt?(): string | undefined
+  getFrozenInlineTools?():
+    | ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]>
+    | undefined
+  freezeTurn0Prefix?(
+    sentSystemPrompt: string,
+    sentInlineTools: ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]>
+  ): void
+  consumeContextDeltaBlock?(): string
 }
 
 type PublicTurnLoopHostKeys =
@@ -1448,7 +1510,7 @@ type PublicTurnLoopHostKeys =
 export function buildSessionTurnLoopHost(
   session: SessionTurnLoopTarget,
   priv: Omit<TurnLoopHost, PublicTurnLoopHostKeys>
-): TurnLoopHost {
+): PrefixAwareTurnLoopHost {
   return {
     ...priv,
     agentId: session.getAgentId(),
@@ -1520,6 +1582,21 @@ export function buildSessionTurnLoopHost(
           consumeModelSwitchRecalibrationNotice: () =>
             session.consumeModelSwitchRecalibrationNotice!()
         }
+      : {}),
+    ...(session.getFrozenSystemPrompt
+      ? { getFrozenSystemPrompt: () => session.getFrozenSystemPrompt!() }
+      : {}),
+    ...(session.getFrozenInlineTools
+      ? { getFrozenInlineTools: () => session.getFrozenInlineTools!() }
+      : {}),
+    ...(session.freezeTurn0Prefix
+      ? {
+          freezeTurn0Prefix: (sentSystemPrompt, sentInlineTools) =>
+            session.freezeTurn0Prefix!(sentSystemPrompt, sentInlineTools)
+        }
+      : {}),
+    ...(session.consumeContextDeltaBlock
+      ? { consumeContextDeltaBlock: () => session.consumeContextDeltaBlock!() }
       : {})
   }
 }

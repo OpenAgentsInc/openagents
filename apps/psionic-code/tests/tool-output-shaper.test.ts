@@ -577,17 +577,26 @@ describe("OMP-01 (#14884) — Tool Output ANSI Stripping, Runner Shaping & Super
     await Effect.runPromise(
       Stream.runDrain(session.streamTurn("Update line1 in target.ts", { fetchImpl: mockFetch }))
     )
+    // Immediate warm follow-up turn preserves KV prefix without mutating older read in history
     await Effect.runPromise(
       Stream.runDrain(session.streamTurn("Confirm status", { fetchImpl: mockFetch }))
     )
+    expect(session.getLastMicroCompactResult()?.disarmedByWarmCache).toBe(true)
+    expect(session.getLastMicroCompactResult()?.mutatedPrefix).toBe(false)
 
-    expect(capturedPayloads.length).toBe(4)
-    const turn2ReadMsg = capturedPayloads[3]!.messages.find(
+    // Once cache TTL expires (cold turn), superseded read is elided cleanly
+    session.getMicroCompactState().markTurnCompleted(Date.now() - 6 * 60_000)
+    await Effect.runPromise(
+      Stream.runDrain(session.streamTurn("Confirm cold status", { fetchImpl: mockFetch }))
+    )
+
+    expect(capturedPayloads.length).toBe(5)
+    const turn3ReadMsg = capturedPayloads[4]!.messages.find(
       (m) => m["role"] === "tool" && m["tool_call_id"] === "call_r1_read"
     )
-    expect(turn2ReadMsg).toBeDefined()
-    expect(String(turn2ReadMsg!["content"])).toContain(MICROCOMPACT_OPEN_TAG)
-    expect(String(turn2ReadMsg!["content"])).toContain('superseded_by="edit"')
+    expect(turn3ReadMsg).toBeDefined()
+    expect(String(turn3ReadMsg!["content"])).toContain(MICROCOMPACT_OPEN_TAG)
+    expect(String(turn3ReadMsg!["content"])).toContain('superseded_by="edit"')
     expect(session.getLastMicroCompactResult()?.mutatedPrefix).toBe(true)
   })
 

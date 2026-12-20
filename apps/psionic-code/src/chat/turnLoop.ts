@@ -85,8 +85,7 @@ import {
   resolveRoundReasoningEffort,
   sanitizeAssistantOutputText,
   stripMalformedToolCallTags,
-  type StreamTurnOptions,
-  type TurnLoopHost
+  type StreamTurnOptions
 } from "./sessionTypes.ts"
 import {
   StreamingToolExecutor,
@@ -103,7 +102,8 @@ import {
   recordModelRoundTelemetry,
   runContainerInLoopTacticsAndAudit,
   runContainerPreFinishVerifyRepair,
-  schedulePostTurnBackgroundTasks
+  schedulePostTurnBackgroundTasks,
+  type PrefixAwareTurnLoopHost
 } from "./turnSystemOne.ts"
 import { hasProbedExternalCorpusCapability } from "./workspaceCorpusManager.ts"
 import {
@@ -255,7 +255,7 @@ export function evaluateDuplicateRoundGuard(
 }
 
 export function runMultiStepTurn(
-  host: TurnLoopHost,
+  host: PrefixAwareTurnLoopHost,
   input: {
     readonly userPrompt: string
     readonly baseWireTools: ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]>
@@ -662,23 +662,34 @@ export function runMultiStepTurn(
     turnMessages.push({ role: "user", content: nudge, provenance: "SystemPolicy" })
   }
 
+  const appendSuffixToCurrentUserTurn = (suffixBlock: string): void => {
+    if (suffixBlock.length === 0) return
+    for (let idx = turnMessages.length - 1; idx >= 1; idx -= 1) {
+      const msg = turnMessages[idx]!
+      if (msg.role === "user") {
+        turnMessages[idx] = {
+          ...msg,
+          content: `${msg.content}\n\n${suffixBlock}`
+        }
+        break
+      }
+    }
+    if (newHistoryEntries[0]?.role === "user") {
+      newHistoryEntries[0] = {
+        ...newHistoryEntries[0],
+        content: `${newHistoryEntries[0].content}\n\n${suffixBlock}`
+      }
+    }
+  }
+
   let briefingApplied = false
   const injectBriefingIntoTurn = (briefingBlock: string): void => {
     if (briefingApplied || briefingBlock.length === 0 || !turnMessages[0]) return
-    if (isLocalPsionicMetalEndpoint(activeTurnEndpoint)) {
-      const userMsgIdx = turnMessages.length - 1
-      if (userMsgIdx >= 1 && turnMessages[userMsgIdx]?.role === "user") {
-        turnMessages[userMsgIdx] = {
-          ...turnMessages[userMsgIdx]!,
-          content: `${turnMessages[userMsgIdx]!.content}\n\n${briefingBlock}`
-        }
-      }
-      if (newHistoryEntries[0]?.role === "user") {
-        newHistoryEntries[0] = {
-          ...newHistoryEntries[0],
-          content: `${newHistoryEntries[0].content}\n\n${briefingBlock}`
-        }
-      }
+    if (
+      isLocalPsionicMetalEndpoint(activeTurnEndpoint) ||
+      host.getFrozenSystemPrompt?.() !== undefined
+    ) {
+      appendSuffixToCurrentUserTurn(briefingBlock)
       briefingApplied = true
       return
     }
@@ -1183,9 +1194,13 @@ export function runMultiStepTurn(
 
       if (round === 0) {
         const sysMsg = turnMessages[0]?.role === "system" ? turnMessages[0].content : ""
+        const resolvedSys = typeof sysMsg === "string" ? sysMsg : ""
+        if (host.getFrozenSystemPrompt?.() === undefined) {
+          host.freezeTurn0Prefix?.(resolvedSys, wireTools)
+        }
         host.promptCacheTracker.recordTurn({
           model: activeTurnEndpoint.model,
-          systemPrompt: typeof sysMsg === "string" ? sysMsg : "",
+          systemPrompt: resolvedSys,
           tools: wireTools,
           messages: turnMessages
         })
@@ -2846,7 +2861,8 @@ export function runMultiStepTurn(
             turnMessages,
             injectBriefingIntoTurn,
             admittedPlugins,
-            epochPinnedSnapshotA
+            epochPinnedSnapshotA,
+            appendUserTurnSuffix: appendSuffixToCurrentUserTurn
           })
           if (prep.activeDecisionEndpoint) {
             activeDecisionEndpointForTurn = prep.activeDecisionEndpoint
@@ -2919,13 +2935,18 @@ export function runMultiStepTurn(
         hookOverrides
       )
       if (sessionStartRes?.composed.additionalContext && turnMessages[0]) {
-        const currentSystem = turnMessages[0].content
-        const separator = currentSystem.includes(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
-          ? "\n\n"
-          : `\n${PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY}\n`
-        turnMessages[0] = {
-          role: "system",
-          content: `${currentSystem}${separator}<session_start_hook_context>\n${sessionStartRes.composed.additionalContext}\n</session_start_hook_context>`
+        const sessionStartBlock = `<session_start_hook_context>\n${sessionStartRes.composed.additionalContext}\n</session_start_hook_context>`
+        if (host.getFrozenSystemPrompt?.() !== undefined) {
+          appendSuffixToCurrentUserTurn(sessionStartBlock)
+        } else {
+          const currentSystem = turnMessages[0].content
+          const separator = currentSystem.includes(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
+            ? "\n\n"
+            : `\n${PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY}\n`
+          turnMessages[0] = {
+            role: "system",
+            content: `${currentSystem}${separator}${sessionStartBlock}`
+          }
         }
       }
 
