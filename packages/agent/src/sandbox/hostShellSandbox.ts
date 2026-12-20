@@ -36,6 +36,7 @@ import {
   type BuildRmShimScriptInput,
   type GitSandboxLayout
 } from "./hostShellShims.ts"
+import { isPluginShimSensitiveEnvVar } from "./pluginCliShim.ts"
 
 export {
   buildGitShimScript,
@@ -47,6 +48,15 @@ export {
   type BuildRmShimScriptInput,
   type GitSandboxLayout
 }
+
+export const PROTECTED_WORKSPACE_WRITE_DIRS = [
+  ".psionic",
+  ".openagents",
+  ".claude",
+  ".agents",
+  ".cursor",
+  ".opencode"
+] as const
 
 export const DEFAULT_MAX_SHELL_OUTPUT_BYTES = 2 * 1024 * 1024 * 1024 // 2 GiB
 
@@ -94,6 +104,12 @@ export interface WrapShellInvocationOptions {
   readonly lastHopProxyPort?: number | undefined
   readonly lastHopUnixSocket?: string | undefined
   readonly lastHopCaCertPath?: string | undefined
+  /** Session-ephemeral `plugin-shim:` + `psi` CLI wrapper directory prepended to child `PATH` (`PLG-02`). */
+  readonly pluginShimDir?: string | undefined
+  /** Host `0o600` Unix domain socket for `plugin-shim:` & `psi` RPC allowed under `sandboxNetwork: "isolated"`. */
+  readonly pluginShimUnixSocket?: string | undefined
+  /** Strip 95+ sensitive credentials/loader env vars from `invocation.env` (`PLG-02`). */
+  readonly scrubPluginSensitiveEnv?: boolean | undefined
   readonly pinsFilePath?: string | undefined
   readonly destructiveGitApprovalTokenFile?: string | undefined
   readonly onBinaryPinDrift?: ((error: BinaryPinDriftError) => void) | undefined
@@ -109,6 +125,7 @@ export interface WrappedShellInvocationReceipt {
   readonly profilePath?: string | undefined
   readonly extraCleanupPaths?: ReadonlyArray<string> | undefined
   readonly shimDir?: string | undefined
+  readonly pluginShimDir?: string | undefined
   readonly gitShimPath?: string | undefined
   readonly rmShimPath?: string | undefined
   readonly pinnedBinaries?: Readonly<Partial<Record<PinnedHostBinaryName, string>>> | undefined
@@ -541,6 +558,7 @@ export const buildProtectedWriteDenyTargetsEffect = (
     const fileSys = yield* FileSystem.FileSystem
     const pathSvc = yield* Path.Path
     const home = yield* resolveCanonicalSandboxPathEffect(input.homeDir ?? os.homedir())
+    const stmp = yield* resolveCanonicalSandboxPathEffect(input.sessionScopedTmpDir)
     const ws = input.canonicalWorkspaceRoot
     const deniedResolved: Array<string> = []
     for (const d of input.deniedWriteDirs ?? []) {
@@ -548,10 +566,14 @@ export const buildProtectedWriteDenyTargetsEffect = (
     }
     const subpaths = new Set<string>([
       pathSvc.join(ws, ".git", "hooks"),
-      pathSvc.join(ws, ".agents"),
-      pathSvc.join(ws, ".opencode"),
       ...deniedResolved
     ])
+    for (const protectedSeg of PROTECTED_WORKSPACE_WRITE_DIRS) {
+      const candidate = pathSvc.join(ws, protectedSeg)
+      if (!isSubpathOrSame(stmp, candidate, pathSvc.sep)) {
+        subpaths.add(candidate)
+      }
+    }
     if (input.shimDir && input.shimDir.trim().length > 0) {
       subpaths.add(yield* resolveCanonicalSandboxPathEffect(input.shimDir))
     }
@@ -577,8 +599,12 @@ export const buildProtectedWriteDenyTargetsEffect = (
       literals.add(pathSvc.join(layout.commonGitDir, "config.lock"))
     }
     if (layout.repoRoot && layout.repoRoot !== ws) {
-      subpaths.add(pathSvc.join(layout.repoRoot, ".agents"))
-      subpaths.add(pathSvc.join(layout.repoRoot, ".opencode"))
+      for (const protectedSeg of PROTECTED_WORKSPACE_WRITE_DIRS) {
+        const candidate = pathSvc.join(layout.repoRoot, protectedSeg)
+        if (!isSubpathOrSame(stmp, candidate, pathSvc.sep)) {
+          subpaths.add(candidate)
+        }
+      }
     }
     if (layout.kind === "git_worktree") {
       literals.add(pathSvc.join(ws, ".git"))
@@ -831,18 +857,19 @@ export function removeSessionShimDir(shimDir: string | undefined): void {
   runSyncCompat(removeSessionShimDirEffect(shimDir))
 }
 
-const prependShimDirToPath = (
-  shimDir: string,
+const prependShimDirsToPath = (
+  shimDirs: ReadonlyArray<string>,
   existingPath: string | undefined
 ): string => {
   const fallbackPath = existingPath && existingPath.trim().length > 0
     ? existingPath
     : (process.env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin")
+  const seen = new Set(shimDirs)
   const parts = fallbackPath
     .split(path.delimiter)
     .map((p) => p.trim())
-    .filter((p) => p.length > 0 && p !== shimDir)
-  return [shimDir, ...parts].join(path.delimiter)
+    .filter((p) => p.length > 0 && !seen.has(p))
+  return [...shimDirs, ...parts].join(path.delimiter)
 }
 
 const defaultChmodMode = (
@@ -911,8 +938,16 @@ export const wrapShellCreateBeforeInvocationEffect = (
 
     const rawShimDir = pathSvc.join(sessionRootDir, "shims")
     const launcherDir = pathSvc.join(opts.sessionsRoot, "_sandbox-launchers")
+    const canonicalPluginShimDir =
+      opts.pluginShimDir && opts.pluginShimDir.trim().length > 0
+        ? yield* resolveCanonicalSandboxPathEffect(opts.pluginShimDir)
+        : undefined
     const childPathEnv = invocation.env["PATH"] ?? process.env["PATH"]
-    const excludeShimDirs = [rawShimDir, launcherDir]
+    const excludeShimDirs = [
+      rawShimDir,
+      launcherDir,
+      ...(canonicalPluginShimDir ? [canonicalPluginShimDir] : [])
+    ]
 
     const backend = yield* detectHostShellSandboxBackendEffect({
       platform: opts.platform,
@@ -1066,6 +1101,16 @@ export const wrapShellCreateBeforeInvocationEffect = (
     const effectiveSandboxNetwork: SandboxNetworkTier =
       opts.sandboxNetwork ?? (opts.untrustedWorkspace === true ? "isolated" : "default")
 
+    const effectiveDeniedWriteDirs: ReadonlyArray<string> = [
+      ...(opts.extraDeniedWriteDirs ?? []),
+      ...(canonicalPluginShimDir ? [canonicalPluginShimDir] : [])
+    ]
+    const extraUnixSocketDirs: Array<string> = []
+    if (opts.pluginShimUnixSocket && opts.pluginShimUnixSocket.trim().length > 0) {
+      const resolvedPluginSock = yield* resolveCanonicalSandboxPathEffect(opts.pluginShimUnixSocket)
+      extraUnixSocketDirs.push(pathSvc.dirname(resolvedPluginSock))
+    }
+
     let profilePath: string | undefined
     const extraCleanupPaths: Array<string> = []
     if (backend === "macos_seatbelt") {
@@ -1075,11 +1120,12 @@ export const wrapShellCreateBeforeInvocationEffect = (
         sessionScopedTmpDir: canonicalTmp,
         shimDir: shims.canonicalShimDir,
         allowedWriteDirs: allowedWriteResolved,
-        deniedWriteDirs: opts.extraDeniedWriteDirs,
+        deniedWriteDirs: effectiveDeniedWriteDirs,
         homeDir: canonicalHome,
         sandboxNetwork: effectiveSandboxNetwork,
         lastHopProxyPort: opts.lastHopProxyPort,
-        lastHopUnixSocket: opts.lastHopUnixSocket
+        lastHopUnixSocket: opts.lastHopUnixSocket,
+        extraAllowedUnixSocketDirs: extraUnixSocketDirs
       })
       profilePath = pathSvc.join(profileDir, `${callTag}.sb`)
       yield* fileSys.writeFileString(profilePath, sbpl)
@@ -1128,11 +1174,12 @@ export const wrapShellCreateBeforeInvocationEffect = (
           sessionScopedTmpDir: canonicalTmp,
           shimDir: shims.canonicalShimDir,
           allowedWriteDirs: allowedWriteResolved,
-          deniedWriteDirs: opts.extraDeniedWriteDirs,
+          deniedWriteDirs: effectiveDeniedWriteDirs,
           homeDir: canonicalHome,
           sandboxNetwork: effectiveSandboxNetwork,
           lastHopProxyPort: opts.lastHopProxyPort,
-          lastHopUnixSocket: opts.lastHopUnixSocket
+          lastHopUnixSocket: opts.lastHopUnixSocket,
+          extraAllowedUnixSocketDirs: extraUnixSocketDirs
         },
         effectiveInnerShell
       )
@@ -1146,6 +1193,14 @@ export const wrapShellCreateBeforeInvocationEffect = (
       yield* chmodMode(runnerPath, 0o755)
       profilePath = runnerPath
       invocation.env["OA_SANDBOX_BWRAP_RUNNER"] = runnerPath
+    }
+
+    if (opts.scrubPluginSensitiveEnv === true) {
+      for (const envKey of Object.keys(invocation.env)) {
+        if (!envKey.startsWith("OA_SANDBOX_") && isPluginShimSensitiveEnvVar(envKey)) {
+          delete invocation.env[envKey]
+        }
+      }
     }
 
     if (
@@ -1177,7 +1232,10 @@ export const wrapShellCreateBeforeInvocationEffect = (
 
     invocation.cwd = canonicalCwd
     invocation.shell = launcherPath
-    invocation.env["PATH"] = prependShimDirToPath(shims.canonicalShimDir, invocation.env["PATH"])
+    invocation.env["PATH"] = prependShimDirsToPath(
+      [shims.canonicalShimDir, ...(canonicalPluginShimDir ? [canonicalPluginShimDir] : [])],
+      invocation.env["PATH"]
+    )
     invocation.env["OA_SANDBOX_BACKEND"] = backend
     invocation.env["OA_SANDBOX_NETWORK"] = effectiveSandboxNetwork
     invocation.env["OA_SANDBOX_REAL_SHELL"] = realShell
@@ -1200,6 +1258,7 @@ export const wrapShellCreateBeforeInvocationEffect = (
       sandboxNetwork: effectiveSandboxNetwork,
       pidFilePath,
       shimDir: shims.canonicalShimDir,
+      ...(canonicalPluginShimDir ? { pluginShimDir: canonicalPluginShimDir } : {}),
       gitShimPath: shims.gitShimPath,
       rmShimPath: shims.rmShimPath,
       pinnedBinaries,

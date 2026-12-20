@@ -18,6 +18,13 @@ import type { SecretVault } from "../../sandbox/secretScrubber.ts"
 import type { ShellOutputWatchdog } from "../../sandbox/shellOutputWatchdog.ts"
 import type { FileStateCache } from "../fileStateCache.ts"
 import { inlineNonRecursiveJsonSchemaDefs } from "../inlineJsonSchema.ts"
+import {
+  isWorkspaceConfined,
+  resolveAllowedRootsList,
+  type AllowedRootsOption
+} from "./pathConfinement.ts"
+
+export { isWorkspaceConfined, resolveAllowedRootsList, type AllowedRootsOption }
 
 export const MAX_READ_LINES = 250
 export const MAX_READ_BYTES = 12 * 1024
@@ -200,8 +207,6 @@ export interface ForegroundBashHandle {
   readonly cleanupFilesOnExit?: ReadonlyArray<string> | undefined
   readonly promote: (target: ForegroundBashPromotionTarget) => void
 }
-
-export type AllowedRootsOption = ReadonlyArray<string> | (() => ReadonlyArray<string>)
 
 export interface WorkspaceToolContext {
   readonly cwd: string
@@ -488,19 +493,6 @@ export function formatByteSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
-export function isWorkspaceConfined(ctx: WorkspaceToolContext): boolean {
-  if (typeof ctx.confineWorkspace === "boolean") {
-    return ctx.confineWorkspace
-  }
-  return process.env["OA_AGENT_CONFINE_CWD"] === "1"
-}
-
-export function resolveAllowedRootsList(option?: AllowedRootsOption): ReadonlyArray<string> {
-  if (!option) return []
-  const raw = typeof option === "function" ? option() : option
-  return raw.map((r) => r.trim()).filter((r) => r.length > 0)
 }
 
 export type PureInputSchema = Schema.Top & { readonly DecodingServices: never }

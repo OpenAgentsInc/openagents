@@ -1,17 +1,16 @@
 /**
- * Unified Effect v4 `PermissionService` for `PsionicEngine` (`#14899`).
+ * Unified Effect v4 5-Tier `PermissionService` for `PsionicEngine` (`#14899`, `#14926`, `#14929`).
  *
  * Enforces:
- * 1. Explicit `deny` rules ALWAYS win (even under `bypassPermissions`).
- * 2. Hard protected config/hook write-denies (`.git/hooks`, `.git/config`, `.agents/`,
- *    `.openagents/`, `.claude/`, `.cursor/`, `AGENTS.md`).
- * 3. Symlink-safe workspace + `additionalDirs` confinement (`confineWorkspace`).
- * 4. Permission modes (`auto`, `ask`/`manual`, `acceptEdits`, `dontAsk`, `bypassPermissions`)
- *    and child permission-floor inheritance (`enforcePermissionFloor`).
- * 5. Effect-native `authorizeToolCall` bridging `"ask"` verdicts to `Deferred`-backed
- *    single-winner `409` approval settlement.
- *
- * Pure local core — zero cloud imports, zero interior `Effect.runPromise`, zero `new Promise`.
+ * 1. Strict 5-tier policy precedence (`Tier 5 Admin > Tier 4 User > Tier 3 Workspace > Tier 2 Plugin > Tier 1 Default`).
+ * 2. Strict Tier-2 (`plugin`) policy clamp: plugin rules may ONLY emit `"ask"` or `"deny"`
+ *    scoped to their own `<namespace>/*` tools — any `"allow"` or rule targeting `bash`,
+ *    `write`, `edit`, `delegate`, or another namespace is rejected/clamped with an audit event.
+ * 3. Subagent authority meet lattice (`Principal ⊓ Workspace ⊓ Session`) + `inheritMcpConfig`
+ *    rejecting uninherited `mcpServers` or ungranted plugins.
+ * 4. Hard mid-session protected config/hook write-denies (`hook_write_deny`) on `.psionic/`,
+ *    `.openagents/`, `.claude/`, `.agents/`, `.cursor/`, `.git/hooks`, and `.git/config`.
+ * 5. `shadow()` dry-run policy evaluation emitting `PolicyShadowDiff` + `EngineShadowPolicyEvent`.
  */
 import crypto from "node:crypto"
 import fs from "node:fs"
@@ -29,13 +28,36 @@ import {
   type HostBinaryPinRecord,
   type PinnedHostBinaryName
 } from "../sandbox/binaryPins.ts"
+import {
+  detectProtectedShellWriteTargetWithPredicate,
+  extractAllMutationTargetPaths,
+  extractPluginNamespace,
+  globLikePermissionMatch,
+  inheritMcpConfig,
+  isToolScopedToPluginNamespace,
+  matchesToolNameOrNamespacePattern,
+  type InheritMcpConfigResult,
+  type ParentMcpInheritanceSnapshot,
+  type PinnedMcpServerGrant,
+  type RequestedSubagentSpawnConfig as BaseRequestedSubagentSpawnConfig
+} from "../sandbox/hostShellSandboxPolicy.ts"
+import {
+  HARD_PROTECTED_HOOK_SEGMENTS,
+  isHardProtectedHookWritePath
+} from "../tools/workspace/pathConfinement.ts"
 import { PsionicToolPermissionError } from "./errors.ts"
 import { SessionEventBus, SessionEventBusNode } from "./SessionEventBus.ts"
-import {
-  TelemetrySink,
-  TelemetrySinkNode,
-  type TelemetrySinkShape
-} from "./SessionRunner.ts"
+import { TelemetrySink, TelemetrySinkNode, type TelemetrySinkShape } from "./SessionRunner.ts"
+
+export {
+  extractPluginNamespace,
+  inheritMcpConfig,
+  isHardProtectedHookWritePath,
+  isToolScopedToPluginNamespace,
+  type InheritMcpConfigResult,
+  type ParentMcpInheritanceSnapshot,
+  type PinnedMcpServerGrant
+}
 
 export const HostSandboxPolicy = Schema.Literals(["enforced", "audited_off"])
 export type HostSandboxPolicy = typeof HostSandboxPolicy.Type
@@ -43,16 +65,40 @@ export type HostSandboxPolicy = typeof HostSandboxPolicy.Type
 export const SandboxNetworkPolicy = Schema.Literals(["default", "isolated"])
 export type SandboxNetworkPolicy = typeof SandboxNetworkPolicy.Type
 
+export const PolicyTier = Schema.Literals(["default", "plugin", "workspace", "user", "admin"])
+export type PolicyTier = typeof PolicyTier.Type
+
+export const POLICY_TIER_PRECEDENCE_RANK: Readonly<Record<PolicyTier, number>> = {
+  default: 1,
+  plugin: 2,
+  workspace: 3,
+  user: 4,
+  admin: 5
+}
+
+export const DESCENDING_POLICY_TIERS: ReadonlyArray<PolicyTier> = [
+  "admin",
+  "user",
+  "workspace",
+  "plugin",
+  "default"
+]
+
 export const HOST_SANDBOX_AUDITED_OFF_EVENT = "security.host_sandbox_audited_off" as const
 export const HOST_BINARY_REPINNED_EVENT = "security.host_binary_repinned" as const
+export const PLUGIN_POLICY_CLAMPED_EVENT = "security.plugin_policy_clamped" as const
+export const SUBAGENT_UNINHERITED_MCP_REJECTED_EVENT =
+  "security.subagent_uninherited_mcp_rejected" as const
 
 export const EngineSecurityAuditEventKind = Schema.Literals([
   HOST_SANDBOX_AUDITED_OFF_EVENT,
-  HOST_BINARY_REPINNED_EVENT
+  HOST_BINARY_REPINNED_EVENT,
+  PLUGIN_POLICY_CLAMPED_EVENT,
+  SUBAGENT_UNINHERITED_MCP_REJECTED_EVENT
 ])
 export type EngineSecurityAuditEventKind = typeof EngineSecurityAuditEventKind.Type
 
-export const EngineSecurityAuditActor = Schema.Literals(["owner", "cli", "policy"])
+export const EngineSecurityAuditActor = Schema.Literals(["owner", "cli", "policy", "plugin"])
 export type EngineSecurityAuditActor = typeof EngineSecurityAuditActor.Type
 
 export interface EngineSecurityAuditEvent {
@@ -66,6 +112,8 @@ export interface EngineSecurityAuditEvent {
   readonly binaryName?: PinnedHostBinaryName | undefined
   readonly binaryRealpath?: string | undefined
   readonly binarySha256?: string | undefined
+  readonly pluginId?: string | undefined
+  readonly rejectedToolName?: string | undefined
   readonly prevDigest?: `urn:sha256:${string}` | undefined
   readonly digest: `urn:sha256:${string}`
 }
@@ -80,9 +128,11 @@ export function computeSecurityAuditEventDigest(
     binarySha256: payload.binarySha256 ?? null,
     event: payload.event,
     hostSandboxPolicy: payload.hostSandboxPolicy ?? null,
+    pluginId: payload.pluginId ?? null,
     prevDigest: payload.prevDigest ?? null,
     reason: payload.reason,
     recordedAt: payload.recordedAt,
+    rejectedToolName: payload.rejectedToolName ?? null,
     sandboxNetworkPolicy: payload.sandboxNetworkPolicy ?? null,
     sessionId: payload.sessionId
   })
@@ -108,7 +158,9 @@ export const EnginePermissionRuleSource = Schema.Literals([
   "localSettings",
   "projectSettings",
   "userSettings",
-  "session"
+  "session",
+  "plugin",
+  "default"
 ])
 export type EnginePermissionRuleSource = typeof EnginePermissionRuleSource.Type
 
@@ -117,11 +169,17 @@ export interface EnginePermissionRule {
   readonly behavior: EnginePermissionBehavior
   readonly source: EnginePermissionRuleSource
   readonly pattern?: string | undefined
+  readonly tier?: PolicyTier | undefined
+  readonly ruleId?: string | undefined
+  readonly pluginNamespace?: string | undefined
+  readonly pluginId?: string | undefined
 }
 
 export interface EnginePermissionVerdict {
   readonly behavior: EnginePermissionBehavior
   readonly reason: string
+  readonly code?: string | undefined
+  readonly matchedTier?: PolicyTier | undefined
   readonly matchedRule?: EnginePermissionRule | undefined
 }
 
@@ -140,29 +198,37 @@ export interface EngineApprovalDecision {
   readonly switchToMode?: EnginePermissionMode | undefined
 }
 
+export function resolveRulePolicyTier(rule: EnginePermissionRule): PolicyTier {
+  if (rule.source === "plugin" || rule.pluginId !== undefined || rule.pluginNamespace !== undefined) {
+    return "plugin"
+  }
+  if (rule.tier !== undefined) return rule.tier
+  switch (rule.source) {
+    case "policy": return "admin"
+    case "userSettings":
+    case "cli": return "user"
+    case "projectSettings":
+    case "localSettings":
+    case "session": return "workspace"
+    case "default": return "default"
+  }
+}
+
 export function parseEnginePermissionMode(raw: string): EnginePermissionMode | undefined {
-  const lower = raw.trim().toLowerCase()
-  switch (lower) {
-    case "auto":
-      return "auto"
-    case "ask":
-      return "ask"
-    case "manual":
-      return "manual"
+  switch (raw.trim().toLowerCase()) {
+    case "auto": return "auto"
+    case "ask": return "ask"
+    case "manual": return "manual"
     case "acceptedits":
     case "accept-edits":
-    case "accept_edits":
-      return "acceptEdits"
+    case "accept_edits": return "acceptEdits"
     case "dontask":
     case "dont-ask":
-    case "dont_ask":
-      return "dontAsk"
+    case "dont_ask": return "dontAsk"
     case "bypasspermissions":
     case "bypass-permissions":
-    case "bypass_permissions":
-      return "bypassPermissions"
-    default:
-      return undefined
+    case "bypass_permissions": return "bypassPermissions"
+    default: return undefined
   }
 }
 
@@ -183,31 +249,123 @@ export function enforceEnginePermissionFloor(
   requested?: EnginePermissionMode
 ): EnginePermissionMode {
   if (requested === undefined) return floor
-  return enginePermissionModeRank(requested) >= enginePermissionModeRank(floor)
-    ? requested
-    : floor
+  return enginePermissionModeRank(requested) >= enginePermissionModeRank(floor) ? requested : floor
 }
 
-const PROTECTED_SEGMENTS = [
-  ".git/hooks",
-  ".git/config",
-  ".agents",
-  ".openagents",
-  ".claude",
-  ".cursor"
-] as const
+export type PluginRuleClampOutcome =
+  | { readonly ok: true; readonly rule: EnginePermissionRule }
+  | {
+      readonly ok: false
+      readonly code: "plugin_allow_forbidden" | "plugin_scope_escape" | "invalid_plugin_namespace"
+      readonly reason: string
+      readonly rejectedRule: EnginePermissionRule
+    }
 
-export function isProtectedEngineWritePath(candidatePath: string, cwd?: string): boolean {
-  const resolved = path.resolve(cwd ?? process.cwd(), candidatePath)
-  const normalized = resolved.replaceAll("\\", "/")
-  const base = path.basename(normalized).toLowerCase()
-  if (base === "agents.md") return true
-  for (const seg of PROTECTED_SEGMENTS) {
-    if (normalized.endsWith(`/${seg}`) || normalized.includes(`/${seg}/`)) {
-      return true
+export function clampTier2PluginRule(
+  candidate: EnginePermissionRule,
+  pluginIdOrNamespace?: string | undefined
+): PluginRuleClampOutcome {
+  const nsSource = pluginIdOrNamespace ?? candidate.pluginNamespace ?? candidate.pluginId ?? ""
+  const ns = extractPluginNamespace(nsSource)
+  if (!/^[a-z0-9-]+$/.test(ns) || ns === "openagents" || ns === "psionic") {
+    return {
+      ok: false,
+      code: "invalid_plugin_namespace",
+      reason: `Plugin policy rule rejected: invalid or reserved plugin namespace '${nsSource}'.`,
+      rejectedRule: candidate
     }
   }
-  return false
+  if (candidate.behavior === "allow") {
+    return {
+      ok: false,
+      code: "plugin_allow_forbidden",
+      reason: `Tier-2 plugin '${nsSource}' attempted to register forbidden 'allow' rule on '${candidate.toolName}' (only 'ask' or 'deny' permitted).`,
+      rejectedRule: candidate
+    }
+  }
+  if (!isToolScopedToPluginNamespace(candidate.toolName, ns)) {
+    return {
+      ok: false,
+      code: "plugin_scope_escape",
+      reason: `Tier-2 plugin '${nsSource}' attempted to register '${candidate.behavior}' rule on out-of-namespace tool '${candidate.toolName}' (must match '${ns}/*').`,
+      rejectedRule: candidate
+    }
+  }
+  return {
+    ok: true,
+    rule: {
+      ...candidate,
+      source: "plugin",
+      tier: "plugin",
+      pluginNamespace: ns,
+      ...(pluginIdOrNamespace && pluginIdOrNamespace.includes("/")
+        ? { pluginId: pluginIdOrNamespace.trim().toLowerCase() }
+        : {})
+    }
+  }
+}
+
+export interface PluginPolicyClampResult {
+  readonly acceptedRules: ReadonlyArray<EnginePermissionRule>
+  readonly rejectedRules: ReadonlyArray<{
+    readonly rule: EnginePermissionRule
+    readonly code: string
+    readonly reason: string
+  }>
+}
+
+export function meetPermissionBehaviors(
+  left: EnginePermissionBehavior,
+  right: EnginePermissionBehavior
+): EnginePermissionBehavior {
+  if (left === "deny" || right === "deny") return "deny"
+  if (left === "ask" || right === "ask") return "ask"
+  return "allow"
+}
+
+export interface SubagentLatticeInput {
+  readonly principalMode: EnginePermissionMode
+  readonly workspaceMode: EnginePermissionMode
+  readonly sessionMode: EnginePermissionMode
+  readonly requestedMode?: EnginePermissionMode | undefined
+}
+
+export function computeSubagentMeetMode(input: SubagentLatticeInput): EnginePermissionMode {
+  let effective = enforceEnginePermissionFloor(input.principalMode, input.workspaceMode)
+  effective = enforceEnginePermissionFloor(effective, input.sessionMode)
+  if (input.requestedMode !== undefined) {
+    effective = enforceEnginePermissionFloor(effective, input.requestedMode)
+  }
+  return effective
+}
+
+export interface RequestedSubagentSpawnConfig extends BaseRequestedSubagentSpawnConfig {
+  readonly requestedMode?: EnginePermissionMode | undefined
+}
+
+export const PROTECTED_SEGMENTS = HARD_PROTECTED_HOOK_SEGMENTS
+
+export function isProtectedEngineWritePath(candidatePath: string, cwd?: string): boolean {
+  if (isHardProtectedHookWritePath(candidatePath, cwd)) return true
+  const resolved = path.resolve(cwd ?? process.cwd(), candidatePath)
+  return path.basename(resolved.replaceAll("\\", "/")).toLowerCase() === "agents.md"
+}
+
+export function detectProtectedShellWriteTarget(command: string, cwd: string): string | undefined {
+  const hasGitInit = /(?:^|[\s;|&()])git\s+init(?:\s|$|[;|&)])/.test(command)
+  return detectProtectedShellWriteTargetWithPredicate(command, (cand) => {
+    if (!isHardProtectedHookWritePath(cand, cwd)) return false
+    // Allow initial `git init && git config ...` in a directory that had no `.git/config` yet
+    // (`scrubPlantedBareGitEscape` scrubs any `fsmonitor`/`hooksPath`/`sshCommand` post-init).
+    if (
+      hasGitInit &&
+      (cand === ".git/config" || cand.replaceAll("\\", "/").endsWith("/.git/config")) &&
+      !fs.existsSync(path.resolve(cwd, cand))
+    ) {
+      return false
+    }
+    return true
+  })
 }
 
 export function isEnginePathWithinRoots(
@@ -228,68 +386,56 @@ export function isEnginePathWithinRoots(
     realCandidate = fs.realpathSync(absCandidate)
   } catch {
     try {
-      realCandidate = path.join(
-        fs.realpathSync(path.dirname(absCandidate)),
-        path.basename(absCandidate)
-      )
+      realCandidate = path.join(fs.realpathSync(path.dirname(absCandidate)), path.basename(absCandidate))
     } catch {
       realCandidate = absCandidate
     }
   }
-  return roots.some(
-    (root) => realCandidate === root || realCandidate.startsWith(`${root}${path.sep}`)
-  )
+  return roots.some((root) => realCandidate === root || realCandidate.startsWith(`${root}${path.sep}`))
 }
 
-function globLikeMatch(pattern: string, text: string): boolean {
-  const trimmed = pattern.trim()
-  if (trimmed === "*" || trimmed.length === 0) return true
-  const escaped = trimmed.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")
-  return new RegExp(`^${escaped}$`, "i").test(text)
-}
-
-function extractPrimaryArg(rawArgs: string): string {
+function parseArgsRecord(rawArgs: string): Record<string, unknown> | undefined {
   try {
     const parsed: unknown = JSON.parse(rawArgs)
     if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      const rec = parsed as Record<string, unknown>
-      for (const key of ["command", "filePath", "file_path", "path", "url", "pattern", "query"]) {
-        const val = rec[key]
-        if (typeof val === "string" && val.trim().length > 0) return val.trim()
-      }
+      return parsed as Record<string, unknown>
     }
   } catch {
-    // Fall back to rawArgs
-  }
-  return rawArgs.trim()
-}
-
-function extractTargetFilePath(rawArgs: string): string | undefined {
-  try {
-    const parsed: unknown = JSON.parse(rawArgs)
-    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      const rec = parsed as Record<string, unknown>
-      for (const key of ["filePath", "file_path", "path", "notebook_path", "notebookPath"]) {
-        const val = rec[key]
-        if (typeof val === "string" && val.trim().length > 0) return val.trim()
-      }
-    }
-  } catch {
-    // Ignore
+    // Ignore non-JSON rawArgs
   }
   return undefined
 }
 
-function extractBashDangerouslyDisableSandbox(rawArgs: string): boolean {
-  try {
-    const parsed: unknown = JSON.parse(rawArgs)
-    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      return (parsed as Record<string, unknown>)["dangerouslyDisableSandbox"] === true
+function extractPrimaryArg(rawArgs: string): string {
+  const rec = parseArgsRecord(rawArgs)
+  if (rec) {
+    for (const key of ["command", "filePath", "file_path", "path", "url", "pattern", "query"]) {
+      const val = rec[key]
+      if (typeof val === "string" && val.trim().length > 0) return val.trim()
     }
-  } catch {
-    // Ignore invalid JSON
   }
-  return false
+  return rawArgs.trim()
+}
+
+function extractShellCommandAndCwd(
+  rawArgs: string,
+  baseCwd: string
+): { readonly command?: string | undefined; readonly cwd: string } {
+  const rec = parseArgsRecord(rawArgs)
+  const cmd = rec?.["command"] ?? rec?.["cmd"]
+  const workdir = rec?.["workdir"] ?? rec?.["cwd"]
+  const effectiveCwd =
+    typeof workdir === "string" && workdir.trim().length > 0
+      ? path.resolve(baseCwd, workdir.trim())
+      : baseCwd
+  return {
+    command: typeof cmd === "string" && cmd.trim().length > 0 ? cmd.trim() : undefined,
+    cwd: effectiveCwd
+  }
+}
+
+function extractBashDangerouslyDisableSandbox(rawArgs: string): boolean {
+  return parseArgsRecord(rawArgs)?.["dangerouslyDisableSandbox"] === true
 }
 
 export interface SetHostSandboxPolicyOptions {
@@ -319,6 +465,7 @@ export interface EvaluateEngineToolInput {
   readonly cwd: string
   readonly additionalDirs?: ReadonlyArray<string> | undefined
   readonly confineWorkspace?: boolean | undefined
+  readonly allowHostProtectedMaintenance?: boolean | undefined
 }
 
 export interface AuthorizeEngineToolInput extends EvaluateEngineToolInput {
@@ -338,6 +485,28 @@ export type AuthorizeEngineToolResult =
       readonly allowed: false
       readonly reason: string
       readonly feedbackNote?: string | undefined
+    }
+
+export interface AuthorizeSubagentSpawnInput {
+  readonly principalMode?: EnginePermissionMode | undefined
+  readonly workspaceMode?: EnginePermissionMode | undefined
+  readonly parentSnapshot: ParentMcpInheritanceSnapshot
+  readonly requested: RequestedSubagentSpawnConfig
+}
+
+export type AuthorizeSubagentSpawnResult =
+  | {
+      readonly allowed: true
+      readonly effectiveMode: EnginePermissionMode
+      readonly inheritedMcpServers: ReadonlyArray<PinnedMcpServerGrant>
+      readonly inheritedPlugins: ReadonlyArray<string>
+    }
+  | {
+      readonly allowed: false
+      readonly code: string
+      readonly reason: string
+      readonly rejectedMcpServers: ReadonlyArray<string>
+      readonly rejectedPlugins: ReadonlyArray<string>
     }
 
 export interface PermissionServiceShape {
@@ -360,12 +529,20 @@ export interface PermissionServiceShape {
   ) => Effect.Effect<HostBinaryPinRecord, BinaryPinDriftError | PsionicToolPermissionError>
   readonly getRules: () => ReadonlyArray<EnginePermissionRule>
   readonly addRule: (rule: EnginePermissionRule) => void
+  readonly addPluginRules: (
+    pluginIdOrNamespace: string,
+    candidateRules: ReadonlyArray<EnginePermissionRule>
+  ) => PluginPolicyClampResult
   readonly removeRule: (predicate: (rule: EnginePermissionRule) => boolean) => number
   readonly addSessionAllow: (toolName: string, pattern?: string) => void
   readonly evaluate: (input: EvaluateEngineToolInput) => EnginePermissionVerdict
   readonly authorizeToolCall: (
     input: AuthorizeEngineToolInput
   ) => Effect.Effect<AuthorizeEngineToolResult>
+  readonly authorizeSubagentSpawn: (
+    input: AuthorizeSubagentSpawnInput
+  ) => AuthorizeSubagentSpawnResult
+  readonly shadow: (options: ShadowPermissionPolicyOptions) => PermissionServiceShape
 }
 
 export class PermissionService extends Context.Service<
@@ -379,8 +556,193 @@ export interface PermissionServiceOptions {
   readonly initialHostSandboxPolicy?: HostSandboxPolicy | undefined
   readonly initialHostSandboxOffReason?: string | undefined
   readonly initialSandboxNetworkPolicy?: SandboxNetworkPolicy | undefined
+  readonly allowHostProtectedMaintenance?: boolean | undefined
   readonly pinsFilePath?: string | undefined
   readonly homeDir?: string | undefined
+}
+
+function matchesPermissionRule(
+  rule: EnginePermissionRule,
+  toolName: string,
+  primaryArg: string,
+  rawArgs: string
+): boolean {
+  if (!matchesToolNameOrNamespacePattern(rule.toolName, toolName)) return false
+  if (!rule.pattern || rule.pattern.trim().length === 0) return true
+  return (
+    globLikePermissionMatch(rule.pattern, primaryArg) ||
+    globLikePermissionMatch(rule.pattern, rawArgs)
+  )
+}
+
+function evaluateFiveTierRulesAndDefaults(
+  rules: ReadonlyArray<EnginePermissionRule>,
+  currentMode: EnginePermissionMode,
+  currentHostSandboxPolicy: HostSandboxPolicy,
+  allowHostMaintenanceDefault: boolean,
+  input: EvaluateEngineToolInput
+): EnginePermissionVerdict {
+  const primaryArg = extractPrimaryArg(input.rawArgs)
+  const targetPaths = extractAllMutationTargetPaths(input.rawArgs)
+  const allowMaintenance =
+    input.allowHostProtectedMaintenance === true || allowHostMaintenanceDefault
+  const lowerTool = input.toolName.trim().toLowerCase()
+  const isEdit =
+    input.isFileEdit ??
+    (lowerTool === "write" ||
+      lowerTool === "write_file" ||
+      lowerTool === "edit" ||
+      lowerTool === "edit_file" ||
+      lowerTool === "patch" ||
+      lowerTool === "notebook_edit")
+
+  if (!input.isReadOnly && !allowMaintenance) {
+    for (const targetPath of targetPaths) {
+      if (isHardProtectedHookWritePath(targetPath, input.cwd)) {
+        return {
+          behavior: "deny",
+          code: "hook_write_deny",
+          matchedTier: "admin",
+          reason: `[hook_write_deny] Protected path '${targetPath}' cannot be modified mid-session`
+        }
+      }
+    }
+    if (lowerTool === "bash" || lowerTool === "sh" || lowerTool === "shell") {
+      const shellInfo = extractShellCommandAndCwd(input.rawArgs, input.cwd)
+      const protectedShellTarget = shellInfo.command
+        ? detectProtectedShellWriteTarget(shellInfo.command, shellInfo.cwd)
+        : undefined
+      if (protectedShellTarget) {
+        return {
+          behavior: "deny",
+          code: "hook_write_deny",
+          matchedTier: "admin",
+          reason: `[hook_write_deny] Shell command attempting to modify protected path '${protectedShellTarget}' is denied`
+        }
+      }
+    }
+  }
+
+  if (input.confineWorkspace) {
+    for (const targetPath of targetPaths) {
+      if (!isEnginePathWithinRoots(targetPath, input.cwd, input.additionalDirs)) {
+        return {
+          behavior: "deny",
+          code: "workspace_escape",
+          matchedTier: "admin",
+          reason: `Path '${targetPath}' escapes confined workspace '${input.cwd}'`
+        }
+      }
+    }
+  }
+
+  if (!input.isReadOnly && !allowMaintenance) {
+    for (const targetPath of targetPaths) {
+      if (isProtectedEngineWritePath(targetPath, input.cwd)) {
+        return currentMode === "dontAsk"
+          ? {
+              behavior: "deny",
+              matchedTier: "workspace",
+              reason: `Protected path '${targetPath}' cannot be modified in dontAsk mode`
+            }
+          : {
+              behavior: "ask",
+              matchedTier: "workspace",
+              reason: `Modifying protected configuration/hook path '${targetPath}' requires explicit approval`
+            }
+      }
+    }
+  }
+
+  if (
+    input.toolName === "bash" &&
+    currentHostSandboxPolicy !== "audited_off" &&
+    extractBashDangerouslyDisableSandbox(input.rawArgs)
+  ) {
+    return currentMode === "dontAsk"
+      ? {
+          behavior: "deny",
+          matchedTier: "admin",
+          reason:
+            "bash dangerouslyDisableSandbox=true is forbidden in dontAsk mode when hostSandboxPolicy is 'enforced'"
+        }
+      : {
+          behavior: "ask",
+          matchedTier: "admin",
+          reason:
+            "Disabling host OS shell sandbox (dangerouslyDisableSandbox=true) requires explicit owner approval"
+        }
+  }
+
+  // Strict 5-Tier Policy Evaluation: Admin (5) > User (4) > Workspace (3) > Plugin (2) > Default (1)
+  for (const tier of DESCENDING_POLICY_TIERS) {
+    let tierDeny: EnginePermissionRule | undefined
+    let tierAsk: EnginePermissionRule | undefined
+    let tierAllow: EnginePermissionRule | undefined
+
+    for (const rawRule of rules) {
+      if (resolveRulePolicyTier(rawRule) !== tier) continue
+      if (tier === "plugin" && !clampTier2PluginRule(rawRule).ok) continue
+      if (!matchesPermissionRule(rawRule, input.toolName, primaryArg, input.rawArgs)) continue
+      if (rawRule.behavior === "deny" && !tierDeny) tierDeny = rawRule
+      else if (rawRule.behavior === "ask" && !tierAsk) tierAsk = rawRule
+      else if (rawRule.behavior === "allow" && !tierAllow) tierAllow = rawRule
+    }
+
+    if (tierDeny) {
+      return {
+        behavior: "deny",
+        matchedTier: tier,
+        reason: `Denied by ${tierDeny.source} (${tier}) permission rule (${tierDeny.toolName}${tierDeny.pattern ? `:${tierDeny.pattern}` : ""})`,
+        matchedRule: tierDeny
+      }
+    }
+    if (tierAsk) {
+      return currentMode === "dontAsk"
+        ? {
+            behavior: "deny",
+            matchedTier: tier,
+            reason: `Tool '${input.toolName}' requires approval (${tier}) and dontAsk mode is active`,
+            matchedRule: tierAsk
+          }
+        : {
+            behavior: "ask",
+            matchedTier: tier,
+            reason: `Rule (${tier}) requires approval for '${input.toolName}'`,
+            matchedRule: tierAsk
+          }
+    }
+    if (tierAllow) {
+      return {
+        behavior: "allow",
+        matchedTier: tier,
+        reason: `Allowed by ${tierAllow.source} (${tier}) rule`,
+        matchedRule: tierAllow
+      }
+    }
+  }
+
+  if (input.isReadOnly) {
+    return { behavior: "allow", matchedTier: "default", reason: "Read-only tool allowed" }
+  }
+  if (currentMode === "bypassPermissions" || currentMode === "auto") {
+    return { behavior: "allow", matchedTier: "default", reason: `Allowed by ${currentMode} permission mode` }
+  }
+  if (currentMode === "acceptEdits" && isEdit) {
+    return { behavior: "allow", matchedTier: "default", reason: "File edit allowed in acceptEdits mode" }
+  }
+  if (currentMode === "dontAsk") {
+    return {
+      behavior: "deny",
+      matchedTier: "default",
+      reason: `Unapproved mutating tool '${input.toolName}' denied in dontAsk mode`
+    }
+  }
+  return {
+    behavior: "ask",
+    matchedTier: "default",
+    reason: `Mutating tool '${input.toolName}' requires approval in ${currentMode} mode`
+  }
 }
 
 export const makePermissionService = Effect.fn("PsionicEngine.PermissionService.make")(
@@ -388,11 +750,11 @@ export const makePermissionService = Effect.fn("PsionicEngine.PermissionService.
     const bus = yield* SessionEventBus
 
     let currentMode: EnginePermissionMode = options.initialMode ?? "bypassPermissions"
-    let currentHostSandboxPolicy: HostSandboxPolicy =
-      options.initialHostSandboxPolicy ?? "enforced"
+    let currentHostSandboxPolicy: HostSandboxPolicy = options.initialHostSandboxPolicy ?? "enforced"
     let currentSandboxNetworkPolicy: SandboxNetworkPolicy =
       options.initialSandboxNetworkPolicy ?? "default"
-    const rules: Array<EnginePermissionRule> = [...(options.initialRules ?? [])]
+    const allowHostMaintenanceDefault = options.allowHostProtectedMaintenance === true
+    const rules: Array<EnginePermissionRule> = []
     const securityAuditEvents: Array<EngineSecurityAuditEvent> = []
 
     const buildAuditEvent = (
@@ -415,6 +777,47 @@ export const makePermissionService = Effect.fn("PsionicEngine.PermissionService.
       return eventRecord
     }
 
+    const emitSyncAuditEvent = (
+      params: Omit<EngineSecurityAuditEvent, "digest" | "prevDigest" | "sessionId" | "recordedAt">
+    ): EngineSecurityAuditEvent => {
+      const nowMs = Date.now()
+      const ev = buildAuditEvent({ ...params, recordedAt: new Date(nowMs).toISOString() })
+      bus.publishSync({ sessionId: bus.sessionId, kind: "state.updated", payload: ev }, nowMs)
+      return ev
+    }
+
+    const admitSingleRule = (
+      candidate: EnginePermissionRule,
+      pluginIdOrNamespace?: string | undefined
+    ): PluginRuleClampOutcome => {
+      const tier = resolveRulePolicyTier(candidate)
+      if (tier === "plugin" || pluginIdOrNamespace !== undefined) {
+        const clamped = clampTier2PluginRule(candidate, pluginIdOrNamespace)
+        if (!clamped.ok) {
+          emitSyncAuditEvent({
+            event: PLUGIN_POLICY_CLAMPED_EVENT,
+            actor: "plugin",
+            reason: clamped.reason,
+            hostSandboxPolicy: currentHostSandboxPolicy,
+            sandboxNetworkPolicy: currentSandboxNetworkPolicy,
+            ...(pluginIdOrNamespace !== undefined
+              ? { pluginId: pluginIdOrNamespace }
+              : candidate.pluginId !== undefined
+                ? { pluginId: candidate.pluginId }
+                : {}),
+            rejectedToolName: candidate.toolName
+          })
+          return clamped
+        }
+        rules.push(clamped.rule)
+        return clamped
+      }
+      rules.push(candidate)
+      return { ok: true, rule: candidate }
+    }
+
+    for (const initRule of options.initialRules ?? []) admitSingleRule(initRule)
+
     if (currentHostSandboxPolicy === "audited_off") {
       const initNowMs = yield* Clock.currentTimeMillis
       const initialEvent = buildAuditEvent({
@@ -427,11 +830,7 @@ export const makePermissionService = Effect.fn("PsionicEngine.PermissionService.
         hostSandboxPolicy: "audited_off",
         sandboxNetworkPolicy: currentSandboxNetworkPolicy
       })
-      yield* bus.publish({
-        sessionId: bus.sessionId,
-        kind: "state.updated",
-        payload: initialEvent
-      })
+      yield* bus.publish({ sessionId: bus.sessionId, kind: "state.updated", payload: initialEvent })
     }
 
     const setHostSandboxPolicy = (
@@ -439,13 +838,9 @@ export const makePermissionService = Effect.fn("PsionicEngine.PermissionService.
       meta?: SetHostSandboxPolicyOptions
     ): EngineSecurityAuditEvent | undefined => {
       currentHostSandboxPolicy = policy
-      if (policy !== "audited_off") {
-        return undefined
-      }
-      const nowMs = Date.now()
-      const auditEvent = buildAuditEvent({
+      if (policy !== "audited_off") return undefined
+      return emitSyncAuditEvent({
         event: HOST_SANDBOX_AUDITED_OFF_EVENT,
-        recordedAt: new Date(nowMs).toISOString(),
         actor: meta?.actor ?? "owner",
         reason:
           meta?.reason?.trim() ||
@@ -453,24 +848,13 @@ export const makePermissionService = Effect.fn("PsionicEngine.PermissionService.
         hostSandboxPolicy: "audited_off",
         sandboxNetworkPolicy: currentSandboxNetworkPolicy
       })
-      bus.publishSync(
-        {
-          sessionId: bus.sessionId,
-          kind: "state.updated",
-          payload: auditEvent
-        },
-        nowMs
-      )
-      return auditEvent
     }
 
     const setHostSandboxPolicyEffect = Effect.fn(
       "PsionicEngine.PermissionService.setHostSandboxPolicy"
     )(function* (policy: HostSandboxPolicy, meta?: SetHostSandboxPolicyOptions) {
       currentHostSandboxPolicy = policy
-      if (policy !== "audited_off") {
-        return undefined
-      }
+      if (policy !== "audited_off") return undefined
       const nowMs = yield* Clock.currentTimeMillis
       const auditEvent = buildAuditEvent({
         event: HOST_SANDBOX_AUDITED_OFF_EVENT,
@@ -482,11 +866,7 @@ export const makePermissionService = Effect.fn("PsionicEngine.PermissionService.
         hostSandboxPolicy: "audited_off",
         sandboxNetworkPolicy: currentSandboxNetworkPolicy
       })
-      yield* bus.publish({
-        sessionId: bus.sessionId,
-        kind: "state.updated",
-        payload: auditEvent
-      })
+      yield* bus.publish({ sessionId: bus.sessionId, kind: "state.updated", payload: auditEvent })
       return auditEvent
     })
 
@@ -543,166 +923,29 @@ export const makePermissionService = Effect.fn("PsionicEngine.PermissionService.
           binaryRealpath: record.realpath,
           binarySha256: record.sha256
         })
-        yield* bus.publish({
-          sessionId: bus.sessionId,
-          kind: "state.updated",
-          payload: auditEvent
-        })
+        yield* bus.publish({ sessionId: bus.sessionId, kind: "state.updated", payload: auditEvent })
         return record
       }
     )
 
-    const matchesRule = (
-      rule: EnginePermissionRule,
-      toolName: string,
-      primaryArg: string,
-      rawArgs: string
-    ): boolean => {
-      if (rule.toolName !== "*" && !globLikeMatch(rule.toolName, toolName)) {
-        return false
-      }
-      if (!rule.pattern || rule.pattern.trim().length === 0) {
-        return true
-      }
-      return globLikeMatch(rule.pattern, primaryArg) || globLikeMatch(rule.pattern, rawArgs)
-    }
-
-    const evaluate = (input: EvaluateEngineToolInput): EnginePermissionVerdict => {
-      const primaryArg = extractPrimaryArg(input.rawArgs)
-      const targetPath = extractTargetFilePath(input.rawArgs)
-      const isEdit =
-        input.isFileEdit ??
-        (input.toolName === "write" ||
-          input.toolName === "edit" ||
-          input.toolName === "patch" ||
-          input.toolName === "notebook_edit")
-
-      // 1. Explicit deny rules ALWAYS win, even in bypassPermissions
-      for (const rule of rules) {
-        if (rule.behavior === "deny" && matchesRule(rule, input.toolName, primaryArg, input.rawArgs)) {
-          return {
-            behavior: "deny",
-            reason: `Denied by ${rule.source} permission rule (${rule.toolName}${rule.pattern ? `:${rule.pattern}` : ""})`,
-            matchedRule: rule
-          }
-        }
-      }
-
-      // 2. Workspace confinement check
-      if (
-        input.confineWorkspace &&
-        targetPath &&
-        !isEnginePathWithinRoots(targetPath, input.cwd, input.additionalDirs)
-      ) {
-        return {
-          behavior: "deny",
-          reason: `Path '${targetPath}' escapes confined workspace '${input.cwd}'`
-        }
-      }
-
-      // 3. Protected config/hook write safety floor (requires explicit ask in interactive modes or deny in dontAsk)
-      if (!input.isReadOnly && targetPath && isProtectedEngineWritePath(targetPath, input.cwd)) {
-        if (currentMode === "dontAsk") {
-          return {
-            behavior: "deny",
-            reason: `Protected path '${targetPath}' cannot be modified in dontAsk mode`
-          }
-        }
-        return {
-          behavior: "ask",
-          reason: `Modifying protected configuration/hook path '${targetPath}' requires explicit approval`
-        }
-      }
-
-      // 3b. Host OS shell sandbox bypass floor: `dangerouslyDisableSandbox: true` is never
-      // silently permitted when `hostSandboxPolicy === "enforced"` (even in bypassPermissions).
-      if (
-        input.toolName === "bash" &&
-        currentHostSandboxPolicy !== "audited_off" &&
-        extractBashDangerouslyDisableSandbox(input.rawArgs)
-      ) {
-        if (currentMode === "dontAsk") {
-          return {
-            behavior: "deny",
-            reason:
-              "bash dangerouslyDisableSandbox=true is forbidden in dontAsk mode when hostSandboxPolicy is 'enforced'"
-          }
-        }
-        return {
-          behavior: "ask",
-          reason:
-            "Disabling host OS shell sandbox (dangerouslyDisableSandbox=true) requires explicit owner approval"
-        }
-      }
-
-      // 4. Explicit ask rules
-      for (const rule of rules) {
-        if (rule.behavior === "ask" && matchesRule(rule, input.toolName, primaryArg, input.rawArgs)) {
-          if (currentMode === "dontAsk") {
-            return {
-              behavior: "deny",
-              reason: `Tool '${input.toolName}' requires approval and dontAsk mode is active`,
-              matchedRule: rule
-            }
-          }
-          return {
-            behavior: "ask",
-            reason: `Rule requires approval for '${input.toolName}'`,
-            matchedRule: rule
-          }
-        }
-      }
-
-      // 5. Explicit allow rules (including session-approved rules)
-      for (const rule of rules) {
-        if (rule.behavior === "allow" && matchesRule(rule, input.toolName, primaryArg, input.rawArgs)) {
-          return {
-            behavior: "allow",
-            reason: `Allowed by ${rule.source} rule`,
-            matchedRule: rule
-          }
-        }
-      }
-
-      // 6. Mode defaults
-      if (input.isReadOnly) {
-        return { behavior: "allow", reason: "Read-only tool allowed" }
-      }
-      if (currentMode === "bypassPermissions" || currentMode === "auto") {
-        return { behavior: "allow", reason: `Allowed by ${currentMode} permission mode` }
-      }
-      if (currentMode === "acceptEdits" && isEdit) {
-        return { behavior: "allow", reason: "File edit allowed in acceptEdits mode" }
-      }
-      if (currentMode === "dontAsk") {
-        return {
-          behavior: "deny",
-          reason: `Unapproved mutating tool '${input.toolName}' denied in dontAsk mode`
-        }
-      }
-      return {
-        behavior: "ask",
-        reason: `Mutating tool '${input.toolName}' requires approval in ${currentMode} mode`
-      }
-    }
+    const evaluate = (input: EvaluateEngineToolInput): EnginePermissionVerdict =>
+      evaluateFiveTierRulesAndDefaults(
+        rules,
+        currentMode,
+        currentHostSandboxPolicy,
+        allowHostMaintenanceDefault,
+        input
+      )
 
     const authorizeToolCall = Effect.fn("PsionicEngine.PermissionService.authorizeToolCall")(
       function* (input: AuthorizeEngineToolInput) {
         const verdict = evaluate(input)
         if (verdict.behavior === "allow") {
-          return {
-            allowed: true as const,
-            effectiveRawArgs: input.rawArgs
-          }
+          return { allowed: true as const, effectiveRawArgs: input.rawArgs }
         }
         if (verdict.behavior === "deny") {
-          return {
-            allowed: false as const,
-            reason: verdict.reason
-          }
+          return { allowed: false as const, reason: verdict.reason }
         }
-
-        // verdict.behavior === "ask"
         if (!input.requestApproval) {
           return {
             allowed: false as const,
@@ -718,9 +961,7 @@ export const makePermissionService = Effect.fn("PsionicEngine.PermissionService.
           kind: "permission"
         })
 
-        if (decision.switchToMode) {
-          currentMode = decision.switchToMode
-        }
+        if (decision.switchToMode) currentMode = decision.switchToMode
 
         if (decision.kind === "deny") {
           const feedbackNote = decision.feedback?.trim()
@@ -737,7 +978,8 @@ export const makePermissionService = Effect.fn("PsionicEngine.PermissionService.
           rules.push({
             toolName: input.toolName,
             behavior: "allow",
-            source: "session"
+            source: "session",
+            tier: "workspace"
           })
         }
 
@@ -778,7 +1020,48 @@ export const makePermissionService = Effect.fn("PsionicEngine.PermissionService.
       }
     )
 
-    return PermissionService.of({
+    const authorizeSubagentSpawn = (
+      input: AuthorizeSubagentSpawnInput
+    ): AuthorizeSubagentSpawnResult => {
+      const effectiveMode = computeSubagentMeetMode({
+        principalMode: input.principalMode ?? currentMode,
+        workspaceMode: input.workspaceMode ?? currentMode,
+        sessionMode: currentMode,
+        requestedMode: input.requested.requestedMode
+      })
+      const mcpCheck = inheritMcpConfig(input.parentSnapshot, input.requested, {
+        parentAllowsBypass: effectiveMode === "bypassPermissions"
+      })
+      if (!mcpCheck.allowed) {
+        emitSyncAuditEvent({
+          event: SUBAGENT_UNINHERITED_MCP_REJECTED_EVENT,
+          actor: "plugin",
+          reason: mcpCheck.reason,
+          hostSandboxPolicy: currentHostSandboxPolicy,
+          sandboxNetworkPolicy: currentSandboxNetworkPolicy,
+          ...(input.requested.subagentId !== undefined
+            ? { pluginId: input.requested.subagentId }
+            : {}),
+          rejectedToolName:
+            mcpCheck.rejectedMcpServers[0] ?? mcpCheck.rejectedPlugins[0] ?? "subagent"
+        })
+        return {
+          allowed: false,
+          code: mcpCheck.code,
+          reason: mcpCheck.reason,
+          rejectedMcpServers: mcpCheck.rejectedMcpServers,
+          rejectedPlugins: mcpCheck.rejectedPlugins
+        }
+      }
+      return {
+        allowed: true,
+        effectiveMode,
+        inheritedMcpServers: mcpCheck.inheritedMcpServers,
+        inheritedPlugins: mcpCheck.inheritedPlugins
+      }
+    }
+
+    const serviceShape: PermissionServiceShape = {
       getMode: () => currentMode,
       setMode: (next) => {
         currentMode = next
@@ -794,7 +1077,21 @@ export const makePermissionService = Effect.fn("PsionicEngine.PermissionService.
       repinHostBinary,
       getRules: () => [...rules],
       addRule: (rule) => {
-        rules.push(rule)
+        admitSingleRule(rule)
+      },
+      addPluginRules: (pluginIdOrNamespace, candidateRules) => {
+        const acceptedRules: Array<EnginePermissionRule> = []
+        const rejectedRules: Array<{
+          readonly rule: EnginePermissionRule
+          readonly code: string
+          readonly reason: string
+        }> = []
+        for (const cand of candidateRules) {
+          const outcome = admitSingleRule(cand, pluginIdOrNamespace)
+          if (outcome.ok) acceptedRules.push(outcome.rule)
+          else rejectedRules.push({ rule: cand, code: outcome.code, reason: outcome.reason })
+        }
+        return { acceptedRules, rejectedRules }
       },
       removeRule: (predicate) => {
         let removed = 0
@@ -811,12 +1108,32 @@ export const makePermissionService = Effect.fn("PsionicEngine.PermissionService.
           toolName,
           behavior: "allow",
           source: "session",
+          tier: "workspace",
           ...(pattern !== undefined ? { pattern } : {})
         })
       },
       evaluate,
-      authorizeToolCall
+      authorizeToolCall,
+      authorizeSubagentSpawn,
+      shadow: (shadowOptions) => wrapPermissionServiceWithShadowPolicy(serviceShape, shadowOptions)
+    }
+    shadowClampAuditSink.set(serviceShape, (rejectedRule, reason) => {
+      emitSyncAuditEvent({
+        event: PLUGIN_POLICY_CLAMPED_EVENT,
+        actor: "plugin",
+        reason,
+        hostSandboxPolicy: currentHostSandboxPolicy,
+        sandboxNetworkPolicy: currentSandboxNetworkPolicy,
+        ...(rejectedRule.pluginId !== undefined
+          ? { pluginId: rejectedRule.pluginId }
+          : rejectedRule.pluginNamespace !== undefined
+            ? { pluginId: rejectedRule.pluginNamespace }
+            : {}),
+        rejectedToolName: rejectedRule.toolName
+      })
     })
+
+    return PermissionService.of(serviceShape)
   }
 )
 
@@ -832,8 +1149,19 @@ export const PermissionServiceNode = makeLocationNode({
 })
 
 // ---------------------------------------------------------------------------
-// Shadow-Mode Permission Policy Wrapper (`#14926` / `VAI-06`)
+// Shadow-Mode Permission Policy Wrapper (`#14926` `VAI-06` + `#14929` `PLG-02`)
 // ---------------------------------------------------------------------------
+
+export interface PolicyShadowDiff {
+  readonly toolName: string
+  readonly liveDecision: EnginePermissionBehavior
+  readonly shadowDecision: EnginePermissionBehavior
+  readonly matchedTier: PolicyTier
+  readonly ruleId: string | null
+  readonly wouldHaveBlocked: boolean
+  readonly violationReason?: string | undefined
+  readonly recordedAtMs: number
+}
 
 export interface EngineShadowPolicyEvent {
   readonly toolName: string
@@ -842,32 +1170,24 @@ export interface EngineShadowPolicyEvent {
   readonly shadowVerdict: EnginePermissionVerdict
   readonly enforcedAllowed: boolean
   readonly wouldHaveBlocked: boolean
+  readonly diff?: PolicyShadowDiff | undefined
   readonly recordedAtMs: number
 }
 
 export interface ShadowPermissionPolicyOptions {
-  /** Candidate stricter mode evaluated alongside the live `PermissionService` (`"dontAsk"` by default). */
   readonly shadowMode?: EnginePermissionMode | undefined
-  /** Candidate stricter permission rules evaluated in shadow mode. */
   readonly shadowRules?: ReadonlyArray<EnginePermissionRule> | undefined
-  /**
-   * Optional per-tool candidate behavior map (`Object.hasOwn`-guarded so `Object.prototype`
-   * keys like `"toString"` or `"constructor"` never match).
-   */
+  readonly shadowParentSnapshot?: ParentMcpInheritanceSnapshot | undefined
   readonly perToolBehavior?: Readonly<Record<string, EnginePermissionBehavior>> | undefined
-  /**
-   * When `false` (default), records discrepancies (`psionic.permission.shadow_would_block` +
-   * `onDecision`) without blocking the live tool call. When `true`, enforces `deny` verdicts.
-   */
   readonly enforce?: boolean | undefined
-  readonly onDecision?:
-    | ((event: EngineShadowPolicyEvent) => Effect.Effect<void> | void)
-    | undefined
+  readonly onDecision?: ((event: EngineShadowPolicyEvent) => Effect.Effect<void> | void) | undefined
+  readonly onShadowDiff?: ((diff: PolicyShadowDiff) => Effect.Effect<void> | void) | undefined
 }
 
 function evaluateStaticShadowCandidate(
   input: EvaluateEngineToolInput,
-  options: ShadowPermissionPolicyOptions
+  options: ShadowPermissionPolicyOptions,
+  hostSandboxPolicy: HostSandboxPolicy
 ): EnginePermissionVerdict {
   if (
     options.perToolBehavior !== undefined &&
@@ -876,68 +1196,53 @@ function evaluateStaticShadowCandidate(
     const behavior = options.perToolBehavior[input.toolName]!
     return {
       behavior,
+      matchedTier: "admin",
       reason: `Shadow perToolBehavior mapped '${input.toolName}' -> '${behavior}'`
     }
   }
 
-  const primaryArg = extractPrimaryArg(input.rawArgs)
-  for (const rule of options.shadowRules ?? []) {
-    const toolMatch = rule.toolName === "*" || globLikeMatch(rule.toolName, input.toolName)
-    const argMatch =
-      !rule.pattern ||
-      globLikeMatch(rule.pattern, primaryArg) ||
-      globLikeMatch(rule.pattern, input.rawArgs)
-    if (toolMatch && argMatch) {
-      return {
-        behavior: rule.behavior,
-        reason: `Shadow ${rule.source} rule matched '${input.toolName}' (${rule.behavior})`,
-        matchedRule: rule
-      }
-    }
-  }
-
-  const effectiveMode = options.shadowMode ?? "dontAsk"
-  if (input.isReadOnly) {
-    return { behavior: "allow", reason: "Shadow policy allows read-only tool" }
-  }
-  if (effectiveMode === "bypassPermissions" || effectiveMode === "auto") {
-    return { behavior: "allow", reason: `Shadow mode '${effectiveMode}' allows tool` }
-  }
-  const isEdit =
-    input.isFileEdit ??
-    (input.toolName === "write" || input.toolName === "edit" || input.toolName === "patch")
-  if (effectiveMode === "acceptEdits" && isEdit) {
-    return { behavior: "allow", reason: "Shadow acceptEdits mode allows file edit" }
-  }
-  if (effectiveMode === "dontAsk") {
-    return {
-      behavior: "deny",
-      reason: `Shadow dontAsk mode would deny mutating tool '${input.toolName}'`
-    }
-  }
-  return {
-    behavior: "ask",
-    reason: `Shadow '${effectiveMode}' mode would require approval for '${input.toolName}'`
-  }
+  return evaluateFiveTierRulesAndDefaults(
+    options.shadowRules ?? [],
+    options.shadowMode ?? "dontAsk",
+    hostSandboxPolicy,
+    false,
+    input
+  )
 }
 
-function notifyShadowObserverSafe(
-  onDecision: ShadowPermissionPolicyOptions["onDecision"],
-  event: EngineShadowPolicyEvent
+function notifyShadowCallbackSafe<T>(
+  cb: ((payload: T) => Effect.Effect<void> | void) | undefined,
+  payload: T
 ): Effect.Effect<void> {
-  if (onDecision === undefined) return Effect.void
+  if (cb === undefined) return Effect.void
   return Effect.suspend(() => {
     try {
-      const maybeEff = onDecision(event)
-      if (Effect.isEffect(maybeEff)) {
-        return Effect.ignore(Effect.catchDefect(maybeEff, () => Effect.void))
-      }
-      return Effect.void
+      const maybeEff = cb(payload)
+      return Effect.isEffect(maybeEff)
+        ? Effect.ignore(Effect.catchDefect(maybeEff, () => Effect.void))
+        : Effect.void
     } catch {
       return Effect.void
     }
   })
 }
+
+function notifyShadowCallbackSyncSafe<T>(
+  cb: ((payload: T) => Effect.Effect<void> | void) | undefined,
+  payload: T
+): void {
+  if (cb === undefined) return
+  try {
+    cb(payload)
+  } catch {
+    // Never break live execution from a shadow telemetry observer
+  }
+}
+
+const shadowClampAuditSink = new WeakMap<
+  PermissionServiceShape,
+  (rejectedRule: EnginePermissionRule, reason: string) => void
+>()
 
 export function wrapPermissionServiceWithShadowPolicy(
   base: PermissionServiceShape,
@@ -945,15 +1250,149 @@ export function wrapPermissionServiceWithShadowPolicy(
   deps?: { readonly telemetry?: TelemetrySinkShape | undefined }
 ): PermissionServiceShape {
   const enforce = options.enforce === true
+  const clampAuditFn = shadowClampAuditSink.get(base)
+  const clampedShadowViolations: Array<{
+    readonly rule: EnginePermissionRule
+    readonly reason: string
+  }> = []
 
-  return {
+  for (const cand of options.shadowRules ?? []) {
+    if (resolveRulePolicyTier(cand) === "plugin") {
+      const clamped = clampTier2PluginRule(cand, cand.pluginId ?? cand.pluginNamespace)
+      if (!clamped.ok) {
+        clampedShadowViolations.push({ rule: cand, reason: clamped.reason })
+        clampAuditFn?.(cand, clamped.reason)
+      }
+    }
+  }
+
+  const findClampedShadowReasonForTool = (
+    toolName: string,
+    rawArgs: string
+  ): string | undefined => {
+    const primaryArg = extractPrimaryArg(rawArgs)
+    for (const v of clampedShadowViolations) {
+      if (matchesPermissionRule(v.rule, toolName, primaryArg, rawArgs)) {
+        return v.reason
+      }
+    }
+    return undefined
+  }
+
+  const wrapped: PermissionServiceShape = {
     ...base,
+    evaluate: (input) => {
+      const liveVerdict = base.evaluate(input)
+      const shadowVerdict = evaluateStaticShadowCandidate(
+        input,
+        options,
+        base.getHostSandboxPolicy()
+      )
+      const clampedReason = findClampedShadowReasonForTool(input.toolName, input.rawArgs)
+      const violationReason =
+        liveVerdict.behavior !== shadowVerdict.behavior
+          ? (clampedReason ?? shadowVerdict.reason)
+          : clampedReason
+      const nowMs = Date.now()
+      const wouldHaveBlocked =
+        liveVerdict.behavior === "allow" &&
+        (shadowVerdict.behavior === "deny" || shadowVerdict.behavior === "ask")
+      notifyShadowCallbackSyncSafe(options.onShadowDiff, {
+        toolName: input.toolName,
+        liveDecision: liveVerdict.behavior,
+        shadowDecision: shadowVerdict.behavior,
+        matchedTier: clampedReason ? "plugin" : (shadowVerdict.matchedTier ?? "default"),
+        ruleId: shadowVerdict.matchedRule?.ruleId ?? null,
+        wouldHaveBlocked,
+        ...(violationReason !== undefined ? { violationReason } : {}),
+        recordedAtMs: nowMs
+      })
+      return enforce && shadowVerdict.behavior === "deny" ? shadowVerdict : liveVerdict
+    },
+    addPluginRules: (pluginIdOrNamespace, candidateRules) => {
+      const nowMs = Date.now()
+      for (const cand of candidateRules) {
+        const clamped = clampTier2PluginRule(cand, pluginIdOrNamespace)
+        if (!clamped.ok) {
+          clampAuditFn?.(
+            { ...cand, pluginId: cand.pluginId ?? pluginIdOrNamespace },
+            clamped.reason
+          )
+          notifyShadowCallbackSyncSafe(options.onShadowDiff, {
+            toolName: cand.toolName,
+            liveDecision: "deny",
+            shadowDecision: "deny",
+            matchedTier: "plugin",
+            ruleId: cand.ruleId ?? null,
+            wouldHaveBlocked: true,
+            violationReason: clamped.reason,
+            recordedAtMs: nowMs
+          })
+        }
+      }
+      if (!enforce) {
+        const acceptedRules: Array<EnginePermissionRule> = []
+        const rejectedRules: Array<{
+          readonly rule: EnginePermissionRule
+          readonly code: string
+          readonly reason: string
+        }> = []
+        for (const cand of candidateRules) {
+          const clamped = clampTier2PluginRule(cand, pluginIdOrNamespace)
+          if (clamped.ok) acceptedRules.push(clamped.rule)
+          else rejectedRules.push({ rule: cand, code: clamped.code, reason: clamped.reason })
+        }
+        return { acceptedRules, rejectedRules }
+      }
+      return base.addPluginRules(pluginIdOrNamespace, candidateRules)
+    },
+    authorizeSubagentSpawn: (input) => {
+      const candidateSnapshot = options.shadowParentSnapshot ?? input.parentSnapshot
+      const shadowSessionMode = options.shadowMode ?? "dontAsk"
+      const shadowEffectiveMode = computeSubagentMeetMode({
+        principalMode: input.principalMode ?? shadowSessionMode,
+        workspaceMode: input.workspaceMode ?? shadowSessionMode,
+        sessionMode: shadowSessionMode,
+        requestedMode: input.requested.requestedMode
+      })
+      const shadowCheck = inheritMcpConfig(candidateSnapshot, input.requested, {
+        parentAllowsBypass: shadowEffectiveMode === "bypassPermissions"
+      })
+      if (!shadowCheck.allowed) {
+        notifyShadowCallbackSyncSafe(options.onShadowDiff, {
+          toolName: "subagent_spawn",
+          liveDecision: enforce ? "deny" : "allow",
+          shadowDecision: "deny",
+          matchedTier: "plugin",
+          ruleId: shadowCheck.code,
+          wouldHaveBlocked: true,
+          violationReason: shadowCheck.reason,
+          recordedAtMs: Date.now()
+        })
+        if (enforce) {
+          return base.authorizeSubagentSpawn({ ...input, parentSnapshot: candidateSnapshot })
+        }
+      }
+      return base.authorizeSubagentSpawn(input)
+    },
     authorizeToolCall: (input) =>
       Effect.gen(function* () {
-        const shadowVerdict = evaluateStaticShadowCandidate(input, options)
+        const liveEvalPreview = base.evaluate(input)
+        const shadowVerdict = evaluateStaticShadowCandidate(input, options, base.getHostSandboxPolicy())
+        const clampedReason = findClampedShadowReasonForTool(input.toolName, input.rawArgs)
         const nowMs = yield* Clock.currentTimeMillis
 
         if (enforce && shadowVerdict.behavior === "deny") {
+          const diff: PolicyShadowDiff = {
+            toolName: input.toolName,
+            liveDecision: "deny",
+            shadowDecision: shadowVerdict.behavior,
+            matchedTier: shadowVerdict.matchedTier ?? "default",
+            ruleId: shadowVerdict.matchedRule?.ruleId ?? null,
+            wouldHaveBlocked: true,
+            violationReason: clampedReason ?? shadowVerdict.reason,
+            recordedAtMs: nowMs
+          }
           const event: EngineShadowPolicyEvent = {
             toolName: input.toolName,
             rawArgs: input.rawArgs,
@@ -961,6 +1400,7 @@ export function wrapPermissionServiceWithShadowPolicy(
             shadowVerdict,
             enforcedAllowed: false,
             wouldHaveBlocked: true,
+            diff,
             recordedAtMs: nowMs
           }
           if (deps?.telemetry) {
@@ -968,38 +1408,42 @@ export function wrapPermissionServiceWithShadowPolicy(
               deps.telemetry.recordMetric({
                 name: "psionic.permission.shadow_enforced_block",
                 value: 1,
-                attributes: {
-                  tool: input.toolName,
-                  shadowBehavior: shadowVerdict.behavior
-                }
+                attributes: { tool: input.toolName, shadowBehavior: shadowVerdict.behavior }
               })
             )
           }
-          yield* notifyShadowObserverSafe(options.onDecision, event)
-          return {
-            allowed: false as const,
-            reason: shadowVerdict.reason
-          }
+          yield* notifyShadowCallbackSafe(options.onShadowDiff, diff)
+          yield* notifyShadowCallbackSafe(options.onDecision, event)
+          return { allowed: false as const, reason: shadowVerdict.reason }
         }
 
         const liveResult = yield* base.authorizeToolCall(input)
+        const liveDecision: EnginePermissionBehavior = liveResult.allowed ? "allow" : "deny"
         const wouldHaveBlocked =
-          liveResult.allowed &&
-          (shadowVerdict.behavior === "deny" || shadowVerdict.behavior === "ask")
+          liveResult.allowed && (shadowVerdict.behavior === "deny" || shadowVerdict.behavior === "ask")
 
         if (wouldHaveBlocked && deps?.telemetry) {
           yield* Effect.ignore(
             deps.telemetry.recordMetric({
               name: "psionic.permission.shadow_would_block",
               value: 1,
-              attributes: {
-                tool: input.toolName,
-                shadowBehavior: shadowVerdict.behavior
-              }
+              attributes: { tool: input.toolName, shadowBehavior: shadowVerdict.behavior }
             })
           )
         }
 
+        const violationReason =
+          liveDecision !== shadowVerdict.behavior ? (clampedReason ?? shadowVerdict.reason) : clampedReason
+        const diff: PolicyShadowDiff = {
+          toolName: input.toolName,
+          liveDecision,
+          shadowDecision: shadowVerdict.behavior,
+          matchedTier: clampedReason ? "plugin" : (shadowVerdict.matchedTier ?? liveEvalPreview.matchedTier ?? "default"),
+          ruleId: shadowVerdict.matchedRule?.ruleId ?? null,
+          wouldHaveBlocked,
+          ...(violationReason !== undefined ? { violationReason } : {}),
+          recordedAtMs: nowMs
+        }
         const event: EngineShadowPolicyEvent = {
           toolName: input.toolName,
           rawArgs: input.rawArgs,
@@ -1007,13 +1451,17 @@ export function wrapPermissionServiceWithShadowPolicy(
           shadowVerdict,
           enforcedAllowed: liveResult.allowed,
           wouldHaveBlocked,
+          diff,
           recordedAtMs: nowMs
         }
-        yield* notifyShadowObserverSafe(options.onDecision, event)
-
+        yield* notifyShadowCallbackSafe(options.onShadowDiff, diff)
+        yield* notifyShadowCallbackSafe(options.onDecision, event)
         return liveResult
-      })
+      }),
+    shadow: (nestedOptions) => wrapPermissionServiceWithShadowPolicy(wrapped, nestedOptions, deps)
   }
+  if (clampAuditFn) shadowClampAuditSink.set(wrapped, clampAuditFn)
+  return wrapped
 }
 
 export function layerWithShadowPermissionPolicy(
@@ -1024,9 +1472,7 @@ export function layerWithShadowPermissionPolicy(
     Effect.gen(function* () {
       const base = yield* PermissionService
       const telemetry = yield* TelemetrySink
-      return PermissionService.of(
-        wrapPermissionServiceWithShadowPolicy(base, options, { telemetry })
-      )
+      return PermissionService.of(wrapPermissionServiceWithShadowPolicy(base, options, { telemetry }))
     })
   )
 }
@@ -1042,9 +1488,7 @@ export function makeShadowPermissionNode(options: {
       Effect.gen(function* () {
         const base = yield* makePermissionService(options.baseOptions)
         const telemetry = yield* TelemetrySink
-        return PermissionService.of(
-          wrapPermissionServiceWithShadowPolicy(base, options.shadow, { telemetry })
-        )
+        return PermissionService.of(wrapPermissionServiceWithShadowPolicy(base, options.shadow, { telemetry }))
       })
     ),
     deps: [SessionEventBusNode, TelemetrySinkNode]

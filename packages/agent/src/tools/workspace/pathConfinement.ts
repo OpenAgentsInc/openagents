@@ -1,13 +1,23 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import {
-  isWorkspaceConfined,
-  resolveAllowedRootsList,
-  type AllowedRootsOption
-} from "./types.ts"
 
-export { isWorkspaceConfined, resolveAllowedRootsList }
+export type AllowedRootsOption = ReadonlyArray<string> | (() => ReadonlyArray<string>)
+
+export function isWorkspaceConfined(ctx: {
+  readonly confineWorkspace?: boolean | undefined
+}): boolean {
+  if (typeof ctx.confineWorkspace === "boolean") {
+    return ctx.confineWorkspace
+  }
+  return process.env["OA_AGENT_CONFINE_CWD"] === "1"
+}
+
+export function resolveAllowedRootsList(option?: AllowedRootsOption): ReadonlyArray<string> {
+  if (!option) return []
+  const raw = typeof option === "function" ? option() : option
+  return raw.map((r) => r.trim()).filter((r) => r.length > 0)
+}
 
 export const MAX_SYMLINK_EXPANSIONS = 32
 
@@ -617,10 +627,84 @@ export function confineToAllowedRoots(
 
 export const confineToRoot = confineToAllowedRoots
 
+export const HARD_PROTECTED_HOOK_SEGMENTS = [
+  ".psionic",
+  ".openagents",
+  ".claude",
+  ".agents",
+  ".cursor",
+  ".git/hooks",
+  ".git/config"
+] as const
+
+function matchesHardProtectedPosixPath(posixPath: string): boolean {
+  const lower = posixPath.replace(/\/+$/g, "").toLowerCase()
+  for (const seg of HARD_PROTECTED_HOOK_SEGMENTS) {
+    if (lower.endsWith(`/${seg}`) || lower.includes(`/${seg}/`)) {
+      return true
+    }
+  }
+  if (lower.endsWith("/.git/config.lock")) {
+    return true
+  }
+  // Git linked worktrees & submodules: `.git/worktrees/<id>/{hooks,config}` and `.git/modules/<id>/{hooks,config}`
+  if (
+    /\/\.git\/(?:worktrees|modules)\/[^/]+\/(?:hooks(?:\/|$)|config(?:\.lock)?$)/.test(lower)
+  ) {
+    return true
+  }
+  return false
+}
+
+/**
+ * Returns `true` when `candidatePath` (lexically OR through any existing ancestor symlink such as
+ * `link_psionic/sub/hooks.json` where `link_psionic -> .psionic` and `sub/` does not yet exist)
+ * targets `.psionic/`, `.openagents/`, `.claude/`, `.agents/`, `.cursor/`, `.git/hooks`,
+ * `.git/config`, or `.git/worktrees/<id>/{hooks,config}` (`PLG-02` `[hook_write_deny]`).
+ */
+export function isHardProtectedHookWritePath(candidatePath: string, cwd?: string): boolean {
+  const trimmed = candidatePath.trim()
+  if (trimmed.length === 0) return false
+  const baseCwd = cwd ?? process.cwd()
+  const expanded = expandHomePrefix(trimmed)
+  const lexical = path.isAbsolute(expanded)
+    ? path.resolve(expanded)
+    : path.resolve(baseCwd, expanded)
+
+  if (matchesHardProtectedPosixPath(lexical.replace(/\\/g, "/"))) {
+    return true
+  }
+
+  try {
+    const ancestorResolved = canonicalizeExistingOrMissingRoot(lexical)
+    if (matchesHardProtectedPosixPath(ancestorResolved.replace(/\\/g, "/"))) {
+      return true
+    }
+  } catch {
+    // Fall through to step-by-step check
+  }
+
+  try {
+    const stepRes = resolveStepByStepPath(baseCwd, trimmed)
+    if (matchesHardProtectedPosixPath(stepRes.canonicalPath.replace(/\\/g, "/"))) {
+      return true
+    }
+    for (const visited of stepRes.visitedPaths) {
+      if (matchesHardProtectedPosixPath(visited.replace(/\\/g, "/"))) {
+        return true
+      }
+    }
+  } catch {
+    // Ignore loop/ENOENT errors — lexical + ancestor symlink checks already ran
+  }
+
+  return false
+}
+
 /**
  * Resolve a tool path: strictly confined when `confine === true` (permitting `workspaceRoot`
  * and any `allowedRoots`), or allowing explicit absolute, `~/`, and relative paths anywhere
- * on disk when unconfined (default).
+ * on disk when unconfined (default) while still canonicalizing existing ancestor symlinks.
  */
 export function resolveToolPath(
   workspaceRoot: string,
@@ -640,14 +724,7 @@ export function resolveToolPath(
   const target = path.isAbsolute(expanded)
     ? path.resolve(expanded)
     : path.resolve(rootReal, expanded)
-  if (fs.existsSync(target)) {
-    try {
-      return fs.realpathSync(target)
-    } catch {
-      return target
-    }
-  }
-  return target
+  return canonicalizeExistingOrMissingRoot(target)
 }
 
 export function formatToolDisplayPath(workspaceRoot: string, resolvedPath: string): string {

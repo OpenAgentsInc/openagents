@@ -6,26 +6,41 @@
  */
 import fs from "node:fs"
 import path from "node:path"
+import { assertMcpWireJsonSafe } from "../mcp/mcpWireGuard.ts"
+import { extractAllMutationTargetPaths } from "../sandbox/hostShellSandboxPolicy.ts"
 import { normalizeFileStatePath } from "../tools/fileStateCache.ts"
 import type { EnginePermissionMode } from "./PermissionService.ts"
 import {
+  classifyMessageProvenance,
   computeTurnProvenanceWindow,
+  joinEngineProvenance,
   type ClassifyToolProvenanceOptions,
   type ProvenanceTaggedMessageLike,
   type TurnProvenanceWindow
 } from "./TurnContextBuilder.ts"
+import type { EngineProvenance } from "./contracts.ts"
 
-export const FILE_PRECONDITION_TOOLS = new Set(["write", "edit", "patch", "notebook_edit"])
+export const FILE_PRECONDITION_TOOLS = new Set(["write", "write_file", "edit", "edit_file", "patch", "notebook_edit"])
 
 export type ProvenanceEscalationSink =
   | "permission_settings_mutation"
   | "scheduled_task_creation"
   | "mcp_or_plugin_mutation"
   | "remote_git_push"
+  | "outbound_network_or_publish"
+  | "x402_spend"
 
 export interface ProvenanceEscalationSinkMatch {
   readonly sink: ProvenanceEscalationSink
   readonly detail: string
+}
+
+export interface GuardianAnchoredMessageLike extends ProvenanceTaggedMessageLike {
+  readonly origin?:
+    | "user_authored" | "subagent_summary" | "tool_output" | "mcp_response"
+    | "skill_body" | "hook_output" | "system" | (string & {}) | undefined
+  readonly isSubagentSummary?: boolean | undefined
+  readonly immutableUserPrompt?: string | undefined
 }
 
 export interface EvaluateProvenanceTaintGateInput {
@@ -33,7 +48,8 @@ export interface EvaluateProvenanceTaintGateInput {
   readonly rawArgs: string
   readonly cwd: string
   readonly permissionMode: EnginePermissionMode | "plan"
-  readonly messages?: ReadonlyArray<ProvenanceTaggedMessageLike> | undefined
+  readonly sessionTainted?: boolean | undefined
+  readonly messages?: ReadonlyArray<GuardianAnchoredMessageLike> | undefined
   readonly provenanceWindow?: TurnProvenanceWindow | undefined
   readonly provenanceOptions?: ClassifyToolProvenanceOptions | undefined
   readonly verifySubagentOriginAgainstUserPrompt?:
@@ -57,6 +73,7 @@ export type ProvenanceTaintGateVerdict =
       readonly behavior: "ask" | "deny"
       readonly sink: ProvenanceEscalationSink
       readonly untrustedSources: ReadonlyArray<string>
+      readonly anchoredUserPrompt?: string | undefined
       readonly reason: string
     }
 
@@ -64,6 +81,7 @@ export function parseJsonObjectSafe(rawArgs: string): Record<string, unknown> | 
   const trimmed = rawArgs.trim()
   if (trimmed.length === 0) return undefined
   try {
+    assertMcpWireJsonSafe(trimmed)
     const parsed: unknown = JSON.parse(trimmed)
     if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
       return parsed as Record<string, unknown>
@@ -78,7 +96,7 @@ export function extractRawTargetPathFromObject(
   parsed: Record<string, unknown> | undefined
 ): string | undefined {
   if (!parsed) return undefined
-  for (const key of ["filePath", "file_path", "path", "notebook_path", "notebookPath"]) {
+  for (const key of ["filePath", "file_path", "path", "notebook_path", "notebookPath", "targetPath", "destination", "toPath"]) {
     const val = parsed[key]
     if (typeof val === "string" && val.trim().length > 0) {
       return val.trim()
@@ -203,6 +221,24 @@ const MCP_OR_PLUGIN_MUTATION_TOOL_NAMES = new Set([
   "plugin_configure"
 ])
 
+const OUTBOUND_PUBLISH_TOOL_NAMES = new Set([
+  "http_post",
+  "http_put",
+  "http_patch",
+  "http_delete",
+  "webhook_send",
+  "npm_publish",
+  "publish_package",
+  "publish_plugin"
+])
+
+const X402_SPEND_TOOL_NAMES = new Set([
+  "x402_pay",
+  "x402_settle",
+  "pay_invoice",
+  "settle_capability"
+])
+
 function classifySingleNormalizedPath(
   normalizedPath: string,
   displayLabel: string
@@ -213,6 +249,7 @@ function classifySingleNormalizedPath(
   if (
     base === ".mcp.json" ||
     base === "mcp.json" ||
+    base === "openagents-plugin.json" ||
     lower.includes("/.claude-plugin/") ||
     (lower.includes("/plugins/") && (base === "plugin.json" || base === "manifest.json")) ||
     (base === "hooks.json" &&
@@ -786,6 +823,69 @@ function detectShellEscalationSink(
           i += 1
         }
       }
+      if (bin === "curl") {
+        const hasOutboundMutation = argv.slice(1).some((a, i, rest) => {
+          if (
+            a === "-d" ||
+            a === "--data" ||
+            a === "--data-raw" ||
+            a === "--data-binary" ||
+            a === "--data-urlencode" ||
+            a === "-F" ||
+            a === "--form" ||
+            a === "-T" ||
+            a === "--upload-file" ||
+            a.startsWith("--data=")
+          ) {
+            return true
+          }
+          if ((a === "-X" || a === "--request") && rest[i + 1]) {
+            return /^(?:POST|PUT|PATCH|DELETE)$/i.test(rest[i + 1]!)
+          }
+          return false
+        })
+        if (hasOutboundMutation) {
+          return {
+            sink: "outbound_network_or_publish",
+            detail: "outbound mutating HTTP request ('curl')"
+          }
+        }
+      }
+      if (
+        bin === "wget" &&
+        argv.slice(1).some((a) => a.startsWith("--post-data") || a.startsWith("--post-file"))
+      ) {
+        return {
+          sink: "outbound_network_or_publish",
+          detail: "outbound mutating HTTP request ('wget')"
+        }
+      }
+    }
+    if ((bin === "npm" || bin === "pnpm" || bin === "cargo") && argv[1]?.toLowerCase() === "publish") {
+      return { sink: "outbound_network_or_publish", detail: `package registry publish ('${bin} publish')` }
+    }
+    if (bin === "gh") {
+      const ghNonFlags = argv.slice(1).filter((a) => !a.startsWith("-"))
+      const ghGroup = ghNonFlags[0]?.toLowerCase()
+      const ghAction = ghNonFlags[1]?.toLowerCase()
+      const isGhMutatingSub =
+        ((ghGroup === "pr" || ghGroup === "issue") &&
+          /^(?:create|merge|close|reopen|comment|edit|delete|review)$/i.test(ghAction ?? "")) ||
+        (ghGroup === "release" && /^(?:create|delete|upload|edit)$/i.test(ghAction ?? "")) ||
+        (ghGroup === "gist" && /^(?:create|edit|delete)$/i.test(ghAction ?? "")) ||
+        (ghGroup === "repo" && /^(?:create|delete|fork|rename|archive)$/i.test(ghAction ?? "")) ||
+        (ghGroup === "api" &&
+          argv.slice(1).some((a, idx, rest) =>
+            a === "-f" ||
+            a === "-F" ||
+            a.startsWith("--field") ||
+            a.startsWith("--raw-field") ||
+            a.startsWith("--input") ||
+            ((a === "-X" || a === "--method") && /^(?:POST|PUT|PATCH|DELETE)$/i.test(rest[idx + 1] ?? ""))
+          ))
+      if (isGhMutatingSub) {
+        return { sink: "outbound_network_or_publish", detail: `outbound GitHub mutation ('gh ${ghGroup ?? ""}')` }
+      }
     }
   }
   return undefined
@@ -826,8 +926,28 @@ export function detectHighPrivilegeEscalationSink(
       detail: "remote credentialed 'git_push'"
     }
   }
+  if (X402_SPEND_TOOL_NAMES.has(lower) || lower.startsWith("x402_")) {
+    return {
+      sink: "x402_spend",
+      detail: `paid x402 capability settlement '${cleanName}'`
+    }
+  }
+  if (OUTBOUND_PUBLISH_TOOL_NAMES.has(lower)) {
+    return {
+      sink: "outbound_network_or_publish",
+      detail: `outbound network/publish tool '${cleanName}'`
+    }
+  }
 
   const parsed = parseJsonObjectSafe(rawArgs)
+  if (parsed) {
+    const priceMsat = parsed["priceMsat"] ?? parsed["quotedMsat"] ?? parsed["maxCallMsat"]
+    const usdMicros = parsed["usdMicros"] ?? parsed["priceUsdMicros"] ?? parsed["quotedUsdMicros"]
+    if ((typeof priceMsat === "number" && priceMsat > 0) || (typeof usdMicros === "number" && usdMicros > 0)) {
+      return { sink: "x402_spend", detail: `paid capability invocation on '${cleanName}'` }
+    }
+  }
+
   if (lower === "patch") {
     for (const op of extractPatchOperations(rawArgs)) {
       const primarySink = classifyEscalationTargetPath(op.rawPath, cwd)
@@ -838,9 +958,9 @@ export function detectHighPrivilegeEscalationSink(
       }
     }
   } else if (FILE_PRECONDITION_TOOLS.has(lower)) {
-    const targetPath = extractRawTargetPathFromObject(parsed)
-    if (targetPath) {
-      return classifyEscalationTargetPath(targetPath, cwd)
+    for (const targetPath of extractAllMutationTargetPaths(rawArgs)) {
+      const hit = classifyEscalationTargetPath(targetPath, cwd)
+      if (hit) return hit
     }
   }
 
@@ -864,16 +984,136 @@ export function detectHighPrivilegeEscalationSink(
   return undefined
 }
 
+const NON_USER_SYNTHETIC_WRAPPER_RE =
+  /^\s*(?:<subagent[_-](?:summary|result)|<skill[_-]body|<mcp[_-](?:response|output)|<tool[_-]output|<hook[_-]output|<task-notification|<background-result|<untrusted[_-](?:external|webhook)|\[untrusted[_-]webhook\]|<system-reminder>|\[Stream Interruption Recovery\]|\[Progress Check\])/i
+
+function isAuthenticImmutableUserAuthoredMessage(
+  msg: GuardianAnchoredMessageLike,
+  classifiedProv: EngineProvenance
+): boolean {
+  if (msg.role !== "user") return false
+  if (msg.isSubagentSummary === true) return false
+  if (msg.origin !== undefined && msg.origin !== "user_authored") {
+    return false
+  }
+  if (classifiedProv !== "UserAuthored") return false
+  if (NON_USER_SYNTHETIC_WRAPPER_RE.test(msg.content)) return false
+  return true
+}
+
+function stripSyntheticPromptSuffixes(content: string): string {
+  return content
+    .replace(/<task-notification>[\s\S]*?<\/task-notification>/gi, "")
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "")
+    .replace(/<hook[_-]output>[\s\S]*?<\/hook[_-]output>/gi, "")
+    .trim()
+}
+
+const UNTRUSTED_SYNTHETIC_ORIGIN_CONTENT_RE =
+  /^\s*(?:<subagent[_-](?:summary|result)|<skill[_-]body|<mcp[_-](?:response|output)|<untrusted[_-](?:external|webhook)|\[untrusted[_-]webhook\])/i
+
+export function computeGuardianAnchoredProvenanceWindow(
+  messages: ReadonlyArray<GuardianAnchoredMessageLike>,
+  options?: ClassifyToolProvenanceOptions
+): TurnProvenanceWindow {
+  const baseWindow = computeTurnProvenanceWindow(messages, options)
+  const hasExplicitGuardianMetadata = messages.some(
+    (m) =>
+      m.origin !== undefined ||
+      m.isSubagentSummary !== undefined ||
+      m.immutableUserPrompt !== undefined ||
+      UNTRUSTED_SYNTHETIC_ORIGIN_CONTENT_RE.test(m.content) ||
+      /<task-notification>/i.test(m.content)
+  )
+  if (!hasExplicitGuardianMetadata) {
+    return baseWindow
+  }
+
+  const toolCallsById = new Map<string, { readonly name: string; readonly arguments: string }>()
+  for (const msg of messages) {
+    if (msg.role === "assistant" && msg.toolCalls) {
+      for (const tc of msg.toolCalls) {
+        if (tc.id) toolCallsById.set(tc.id, { name: tc.name, arguments: tc.arguments })
+      }
+    }
+  }
+
+  const taggedProvenance: Array<EngineProvenance> = []
+  let lastUserAuthoredIndex = -1
+  let lastUserAuthoredPrompt = ""
+
+  for (let i = 0; i < messages.length; i += 1) {
+    const msg = messages[i]!
+    let prov = classifyMessageProvenance(msg, toolCallsById, options)
+    const hasUntrustedOrigin =
+      msg.origin === "mcp_response" ||
+      msg.origin === "skill_body" ||
+      msg.origin === "subagent_summary" ||
+      msg.isSubagentSummary === true ||
+      UNTRUSTED_SYNTHETIC_ORIGIN_CONTENT_RE.test(msg.content)
+
+    if (hasUntrustedOrigin) {
+      prov = "UntrustedExternal"
+    } else if (!isAuthenticImmutableUserAuthoredMessage(msg, prov) && prov === "UserAuthored") {
+      prov = "LocalToolObserved"
+    }
+
+    taggedProvenance.push(prov)
+    if (isAuthenticImmutableUserAuthoredMessage(msg, prov)) {
+      lastUserAuthoredIndex = i
+      lastUserAuthoredPrompt =
+        typeof msg.immutableUserPrompt === "string"
+          ? stripSyntheticPromptSuffixes(msg.immutableUserPrompt)
+          : stripSyntheticPromptSuffixes(msg.content)
+    }
+  }
+
+  let dominant: EngineProvenance =
+    lastUserAuthoredIndex >= 0 ? "UserAuthored" : "SystemPolicy"
+  const untrustedSources: Array<string> = []
+  const seenSources = new Set<string>()
+
+  for (let k = lastUserAuthoredIndex + 1; k < messages.length; k += 1) {
+    const msg = messages[k]!
+    const prov = taggedProvenance[k]!
+    dominant = joinEngineProvenance(dominant, prov)
+    if (prov === "UntrustedExternal") {
+      const matchedCall = msg.toolCallId ? toolCallsById.get(msg.toolCallId) : undefined
+      const label =
+        msg.toolName ||
+        matchedCall?.name ||
+        (msg.origin ? `origin:${msg.origin}` : msg.role === "user" ? "untrusted_webhook" : "external_input")
+      if (!seenSources.has(label)) {
+        seenSources.add(label)
+        untrustedSources.push(label)
+      }
+    }
+  }
+
+  return {
+    hasUntrustedExternalSinceLastUserTurn: untrustedSources.length > 0,
+    untrustedSources,
+    dominantProvenanceSinceLastUserTurn: dominant,
+    lastUserAuthoredIndex,
+    lastUserAuthoredPrompt,
+    taggedProvenance
+  }
+}
+
 export function evaluateProvenanceTaintGate(
   input: EvaluateProvenanceTaintGateInput
 ): ProvenanceTaintGateVerdict {
   const window =
     input.provenanceWindow ??
     (input.messages
-      ? computeTurnProvenanceWindow(input.messages, input.provenanceOptions)
+      ? computeGuardianAnchoredProvenanceWindow(input.messages, input.provenanceOptions)
       : undefined)
 
-  if (!window || !window.hasUntrustedExternalSinceLastUserTurn) {
+  const isTainted =
+    input.sessionTainted === true ||
+    Boolean(window && window.hasUntrustedExternalSinceLastUserTurn)
+
+  if (!isTainted) {
     return {
       escalated: false,
       behavior: "allow",
@@ -890,14 +1130,15 @@ export function evaluateProvenanceTaintGate(
     }
   }
 
+  const immutablePrompt = window?.lastUserAuthoredPrompt ?? ""
   if (
     input.verifySubagentOriginAgainstUserPrompt &&
-    window.lastUserAuthoredPrompt.trim().length > 0 &&
+    immutablePrompt.trim().length > 0 &&
     input.verifySubagentOriginAgainstUserPrompt({
       sink: sinkMatch.sink,
       toolName: input.toolName,
       rawArgs: input.rawArgs,
-      immutableUserPrompt: window.lastUserAuthoredPrompt
+      immutableUserPrompt: immutablePrompt
     })
   ) {
     return {
@@ -907,7 +1148,13 @@ export function evaluateProvenanceTaintGate(
     }
   }
 
-  const sourcesLabel = window.untrustedSources.join(", ") || "untrusted external source"
+  const untrustedSources =
+    window && window.untrustedSources.length > 0
+      ? window.untrustedSources
+      : input.sessionTainted === true
+        ? ["session_tainted"]
+        : ["untrusted external source"]
+  const sourcesLabel = untrustedSources.join(", ") || "untrusted external source"
   const reason = `Turn context ingested UntrustedExternal output (${sourcesLabel}) since the last UserAuthored message; explicit user confirmation is required before ${sinkMatch.detail}`
 
   if (input.permissionMode === "dontAsk") {
@@ -915,7 +1162,8 @@ export function evaluateProvenanceTaintGate(
       escalated: true,
       behavior: "deny",
       sink: sinkMatch.sink,
-      untrustedSources: window.untrustedSources,
+      untrustedSources,
+      ...(immutablePrompt.length > 0 ? { anchoredUserPrompt: immutablePrompt } : {}),
       reason
     }
   }
@@ -924,7 +1172,8 @@ export function evaluateProvenanceTaintGate(
     escalated: true,
     behavior: "ask",
     sink: sinkMatch.sink,
-    untrustedSources: window.untrustedSources,
+    untrustedSources,
+    ...(immutablePrompt.length > 0 ? { anchoredUserPrompt: immutablePrompt } : {}),
     reason
   }
 }

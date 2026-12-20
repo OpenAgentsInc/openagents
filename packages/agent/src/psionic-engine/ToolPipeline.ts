@@ -1,19 +1,19 @@
 /**
- * Composable Effect v4 `ToolPipeline` for `PsionicEngine`:
- *   `ToolInputRepair` -> `PreToolUse` hook & `Permission` + `Provenance` taint gate ->
- *   `read-before-edit` & dirty-file pre-overwrite snapshot -> execution -> `PostToolUse` -> spill.
+ * Composable Effect v4 `ToolPipeline` for `PsionicEngine` (`#14917`, `#14921`, `#14924`, `#14929`):
+ *   `ToolInputRepair` -> `PreToolUse` hook & `Permission` + `Guardian V3 Provenance` taint gate ->
+ *   `hook_write_deny` + `read-before-edit` & dirty-file pre-overwrite snapshot ->
+ *   execution -> `PostToolUse` -> encoded secret scrub -> spill.
  *
  * Pure local core — zero cloud, remote, or third-party provider imports.
  */
 import fs from "node:fs"
+import path from "node:path"
 import { makeLocationNode } from "@openagentsinc/shared/effect"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
-import {
-  computeFileContentHash,
-  type FileStateCache
-} from "../tools/fileStateCache.ts"
+import { extractAllMutationTargetPaths } from "../sandbox/hostShellSandboxPolicy.ts"
+import { computeFileContentHash, type FileStateCache } from "../tools/fileStateCache.ts"
 import {
   repairRawToolArgs,
   resolveToolNameAlias,
@@ -21,19 +21,14 @@ import {
   type RawToolArgsRepairResult
 } from "../tools/toolInputRepair.ts"
 import { formatExternalMutationNote } from "../tools/workspace/fileTools.ts"
-import {
-  buildRefreshedAnchorWindowForEdits,
-  type HashlineEditInput,
-  type HashlineEditOp
-} from "../tools/workspace/hashline.ts"
-import {
-  formatToolDisplayPath,
-  resolveToolPath
-} from "../tools/workspace/pathConfinement.ts"
+import { buildRefreshedAnchorWindowForEdits, type HashlineEditInput, type HashlineEditOp } from "../tools/workspace/hashline.ts"
+import { formatToolDisplayPath, resolveToolPath } from "../tools/workspace/pathConfinement.ts"
 import { formatByteSize } from "../tools/workspace/types.ts"
+import { detectProtectedShellWriteTarget, isHardProtectedHookWritePath } from "./PermissionService.ts"
 import { SessionEventBus, SessionEventBusNode } from "./SessionEventBus.ts"
 import type { CooperativeCancel } from "./SessionRunner.ts"
 import {
+  computeGuardianAnchoredProvenanceWindow,
   detectHighPrivilegeEscalationSink,
   evaluateProvenanceTaintGate,
   extractPatchOperations,
@@ -42,6 +37,7 @@ import {
   parseJsonObjectSafe,
   type EvaluateProvenanceTaintGateInput,
   type ExtractedPatchOperation,
+  type GuardianAnchoredMessageLike,
   type ProvenanceEscalationSink,
   type ProvenanceEscalationSinkMatch,
   type ProvenanceTaintGateVerdict
@@ -53,11 +49,13 @@ import type {
 } from "./TurnSnapshotsService.ts"
 
 export {
+  computeGuardianAnchoredProvenanceWindow,
   detectHighPrivilegeEscalationSink,
   evaluateProvenanceTaintGate,
   extractPatchOperations,
   type EvaluateProvenanceTaintGateInput,
   type ExtractedPatchOperation,
+  type GuardianAnchoredMessageLike,
   type ProvenanceEscalationSink,
   type ProvenanceEscalationSinkMatch,
   type ProvenanceTaintGateVerdict
@@ -102,11 +100,6 @@ export interface SpillStageInput {
 
 export interface NormalizeUnifiedToolOutcomeInput {
   readonly content: string
-  /**
-   * Optional compact model-facing content produced by `tool.toModelOutput(...)` (`#14924`).
-   * When provided on a successful (`ok: true`) tool run, `modelContent` is derived from
-   * `modelContentOverride` while `uiContent` retains the rich `rawOutput ?? content`.
-   */
   readonly modelContentOverride?: string | undefined
   readonly rawOutput?: string | undefined
   readonly preview: string
@@ -119,11 +112,8 @@ export interface NormalizeUnifiedToolOutcomeInput {
 }
 
 export interface NormalizedUnifiedToolOutcome {
-  /** Scrubbed + spilled + context-noted text committed to `role: "tool"` LLM history. */
   readonly modelContent: string
-  /** Scrubbed text emitted on `ToolCallResult` / UI log (never divergently masked vs model error text). */
   readonly uiContent: string
-  /** Scrubbed short preview string. */
   readonly scrubbedPreview: string
 }
 
@@ -138,6 +128,9 @@ export interface VerifyFilePreconditionAndSnapshotInput {
   readonly confineWorkspace?: boolean | undefined
   readonly enableHashlines?: boolean | undefined
   readonly enforceReadBeforeEdit?: boolean | undefined
+  /** Enforce hard `hook_write_deny` on `.psionic/`, `.openagents/`, `.claude/`, `.agents/`, `.cursor/`, `.git/hooks`, `.git/config` (default: `true`). */
+  readonly enforceHookWriteDeny?: boolean | undefined
+  readonly allowHostProtectedMaintenance?: boolean | undefined
 }
 
 export type VerifyFilePreconditionAndSnapshotResult =
@@ -153,12 +146,22 @@ export type VerifyFilePreconditionAndSnapshotResult =
     }
   | {
       readonly allowed: false
-      readonly status: "unread" | "stale"
+      readonly status: "unread" | "stale" | "hook_write_deny"
       readonly resolvedPath: string
       readonly preview: string
       readonly message: string
     }
 
+export interface ProtectedWriteDenyEvaluation {
+  readonly denied: boolean
+  readonly code?: "hook_write_deny" | undefined
+  readonly targetPath?: string | undefined
+  readonly message?: string | undefined
+}
+
+const FILE_MUTATION_TOOLS = new Set([
+  "write", "write_file", "edit", "edit_file", "patch", "notebook_edit", "rename", "move", "delete", "remove"
+])
 const utf8StrictDecoder = new TextDecoder("utf-8", { fatal: true })
 
 function isValidUtf8Buffer(buf: Buffer): boolean {
@@ -179,6 +182,63 @@ function stripLeadingUtf8Bom(text: string): string {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
 }
 
+/**
+ * Evaluates hard mid-session self-modification write-denies (`hook_write_deny`, `PLG-02` `#14929`)
+ * across `.psionic/`, `.openagents/`, `.claude/`, `.agents/`, `.cursor/`, `.git/hooks`, and `.git/config`.
+ */
+export function evaluateProtectedWriteDeny(input: {
+  readonly toolName: string
+  readonly rawArgs: string
+  readonly cwd: string
+  readonly isReadOnly?: boolean | undefined
+  readonly allowHostProtectedMaintenance?: boolean | undefined
+}): ProtectedWriteDenyEvaluation {
+  if (input.isReadOnly === true || input.allowHostProtectedMaintenance === true) {
+    return { denied: false }
+  }
+  const lowerTool = input.toolName.trim().toLowerCase()
+  const parsed = parseJsonObjectSafe(input.rawArgs)
+
+  if (FILE_MUTATION_TOOLS.has(lowerTool)) {
+    for (const rawPath of extractAllMutationTargetPaths(input.rawArgs)) {
+      if (isHardProtectedHookWritePath(rawPath, input.cwd)) {
+        return {
+          denied: true,
+          code: "hook_write_deny",
+          targetPath: rawPath,
+          message: `[hook_write_deny] Mid-session modification of protected path '${rawPath}' is forbidden.`
+        }
+      }
+    }
+  }
+
+  if (lowerTool === "bash" || lowerTool === "sh" || lowerTool === "shell") {
+    const cmd =
+      typeof parsed?.["command"] === "string"
+        ? parsed["command"]
+        : typeof parsed?.["cmd"] === "string"
+          ? parsed["cmd"]
+          : ""
+    if (cmd.trim().length > 0) {
+      let effectiveCwd = input.cwd
+      const workdir = parsed?.["workdir"] ?? parsed?.["cwd"]
+      if (typeof workdir === "string" && workdir.trim().length > 0) {
+        effectiveCwd = path.resolve(input.cwd, workdir.trim())
+      }
+      const shellTarget = detectProtectedShellWriteTarget(cmd, effectiveCwd)
+      if (shellTarget) {
+        return {
+          denied: true,
+          code: "hook_write_deny",
+          targetPath: shellTarget,
+          message: `[hook_write_deny] Shell command attempting to modify protected path '${shellTarget}' is forbidden.`
+        }
+      }
+    }
+  }
+
+  return { denied: false }
+}
 function extractHashlineEditsFromObject(
   parsed: Record<string, unknown> | undefined
 ): ReadonlyArray<HashlineEditInput> | undefined {
@@ -221,20 +281,27 @@ function extractHashlineEditsFromObject(
   return out
 }
 
-/**
- * Deterministic `ToolPipeline` stage enforcing:
- * 1. `read-before-edit` & `(dev, ino, mtimeMs, size, contentHash)` freshness on `edit`
- *    (and `write` targeting an existing non-empty file), returning a structured actionable
- *    diff / `read` hint on miss with `0` disk mutations.
- * 2. Automatic content-addressed pre-overwrite blob snapshotting in `TurnSnapshotsService`
- *    BEFORE overwriting any existing file (including uncommitted/untracked dirty files).
- */
 export function verifyFilePreconditionAndSnapshot(
   input: VerifyFilePreconditionAndSnapshotInput
 ): VerifyFilePreconditionAndSnapshotResult {
-  const normalizedTool = input.toolName.trim()
+  const normalizedTool = input.toolName.trim().toLowerCase()
   if (!FILE_PRECONDITION_TOOLS.has(normalizedTool)) {
     return { allowed: true }
+  }
+
+  const allTargets = extractAllMutationTargetPaths(input.rawArgs)
+  if (input.enforceHookWriteDeny !== false && input.allowHostProtectedMaintenance !== true) {
+    for (const candidate of allTargets) {
+      if (isHardProtectedHookWritePath(candidate, input.cwd)) {
+        return {
+          allowed: false,
+          status: "hook_write_deny",
+          resolvedPath: path.resolve(input.cwd, candidate),
+          preview: "hook_write_deny",
+          message: `Error: [hook_write_deny] Protected path '${candidate}' cannot be modified mid-session.`
+        }
+      }
+    }
   }
 
   const parsedArgs = parseJsonObjectSafe(input.rawArgs)
@@ -392,7 +459,7 @@ export function verifyFilePreconditionAndSnapshot(
     }
   }
 
-  const rawPath = extractRawTargetPathFromObject(parsedArgs)
+  const rawPath = extractRawTargetPathFromObject(parsedArgs) ?? allTargets[0]
   if (!rawPath) {
     return { allowed: true }
   }
@@ -408,6 +475,20 @@ export function verifyFilePreconditionAndSnapshot(
   } catch (err) {
     void err
     return { allowed: true }
+  }
+
+  if (
+    input.enforceHookWriteDeny !== false &&
+    input.allowHostProtectedMaintenance !== true &&
+    isHardProtectedHookWritePath(resolved, input.cwd)
+  ) {
+    return {
+      allowed: false,
+      status: "hook_write_deny",
+      resolvedPath: resolved,
+      preview: "hook_write_deny",
+      message: `Error: [hook_write_deny] Protected path '${rawPath}' cannot be modified mid-session.`
+    }
   }
 
   if (!fs.existsSync(resolved)) {
@@ -561,6 +642,13 @@ export interface ToolPipelineShape {
     readonly rawArgs: string
     readonly schema: object
   }) => RawToolArgsRepairResult
+  readonly evaluateProtectedWriteDeny: (input: {
+    readonly toolName: string
+    readonly rawArgs: string
+    readonly cwd: string
+    readonly isReadOnly?: boolean | undefined
+    readonly allowHostProtectedMaintenance?: boolean | undefined
+  }) => ProtectedWriteDenyEvaluation
   readonly verifyFilePreconditionAndSnapshot: (
     input: VerifyFilePreconditionAndSnapshotInput
   ) => VerifyFilePreconditionAndSnapshotResult
@@ -734,9 +822,6 @@ export const makeToolPipeline = Effect.fn("PsionicEngine.ToolPipeline.make")(fun
     const feedbackSuffix = input.feedbackNote ? `\n\n${scrubText(input.feedbackNote)}` : ""
     const modelContent = `${spilledModelBase}${notesSuffix}${feedbackSuffix}`
 
-    // Single-point pre-model scrubbing invariant (#14921): failed/errored tools emit the exact
-    // same scrubbed error string to both UI and LLM history so Turn N+1 history reconstruction
-    // never diverges on signed/preserved-thinking prefixes.
     const uiContent = !input.ok ? modelContent : (scrubbedRawOutput ?? spilledUiBase)
 
     return {
@@ -749,6 +834,7 @@ export const makeToolPipeline = Effect.fn("PsionicEngine.ToolPipeline.make")(fun
   return ToolPipeline.of({
     repairCallArguments,
     repairTargetArguments,
+    evaluateProtectedWriteDeny,
     verifyFilePreconditionAndSnapshot,
     evaluateProvenanceTaintGate,
     runStages,

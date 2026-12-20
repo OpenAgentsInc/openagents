@@ -1,7 +1,13 @@
 /**
  * Declarative lifecycle Hook System — Effect v4 schemas, matcher engine,
- * settings parser, and non-bypassable decision composition/arbitration.
+ * settings & plugin `hooks.json` parser, Tier-2 plugin hook clamping (`#14929` `PLG-02`),
+ * and non-bypassable decision composition/arbitration.
  */
+import { parseGuardedMcpJson } from "@openagentsinc/agent/mcp/mcpWireGuard.ts"
+import {
+  extractPluginNamespace,
+  isToolScopedToPluginNamespace
+} from "@openagentsinc/agent/psionic-engine/PermissionService.ts"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import {
@@ -10,42 +16,17 @@ import {
 } from "../contracts/permission.ts"
 
 export const CORE_HOOK_EVENT_NAMES = [
-  "SessionStart",
-  "SessionEnd",
-  "UserPromptSubmit",
-  "PreToolUse",
-  "PostToolUse",
-  "PostToolUseFailure",
-  "PostToolBatch",
-  "PermissionRequest",
-  "PermissionDenied",
-  "PreCompact",
-  "PostCompact",
-  "SubagentStart",
-  "SubagentStop",
-  "Stop",
-  "ConfigChange"
+  "SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse",
+  "PostToolUseFailure", "PostToolBatch", "PermissionRequest", "PermissionDenied",
+  "PreCompact", "PostCompact", "SubagentStart", "SubagentStop", "Stop", "ConfigChange"
 ] as const
 
 export const EXTENDED_HOOK_EVENT_NAMES = [
-  "CwdChanged",
-  "FileChanged",
-  "WorktreeCreate",
-  "WorktreeRemove",
-  "InstructionsLoaded",
-  "TaskCreated",
-  "TaskCompleted",
-  "TeammateIdle",
-  "Notification",
-  "StopFailure",
-  "Setup",
-  "Elicitation"
+  "CwdChanged", "FileChanged", "WorktreeCreate", "WorktreeRemove", "InstructionsLoaded",
+  "TaskCreated", "TaskCompleted", "TeammateIdle", "Notification", "StopFailure", "Setup", "Elicitation"
 ] as const
 
-export const HOOK_EVENT_NAMES = [
-  ...CORE_HOOK_EVENT_NAMES,
-  ...EXTENDED_HOOK_EVENT_NAMES
-] as const
+export const HOOK_EVENT_NAMES = [...CORE_HOOK_EVENT_NAMES, ...EXTENDED_HOOK_EVENT_NAMES] as const
 
 export const HookEventName = Schema.Literals(HOOK_EVENT_NAMES)
 export type HookEventName = typeof HookEventName.Type
@@ -79,7 +60,8 @@ export const HookConfigSource = Schema.Literals([
   "session",
   "localSettings",
   "projectSettings",
-  "userSettings"
+  "userSettings",
+  "plugin"
 ])
 export type HookConfigSource = typeof HookConfigSource.Type
 
@@ -92,7 +74,7 @@ export const HookCompactionKind = Schema.Literals([
 export type HookCompactionKind = typeof HookCompactionKind.Type
 
 // ---------------------------------------------------------------------------
-// 1. Typed Effect Schema Payloads for all 15 Core Lifecycle Events
+// 1. Typed Effect Schema Payloads for Lifecycle Events
 // ---------------------------------------------------------------------------
 
 const HookBaseFields = {
@@ -444,35 +426,16 @@ export const InterruptPayloadSchema = Schema.Struct({
 export type InterruptPayload = typeof InterruptPayloadSchema.Type
 
 export const HookEventPayloadSchema = Schema.Union([
-  SessionStartPayloadSchema,
-  SessionEndPayloadSchema,
-  UserPromptSubmitPayloadSchema,
-  PreToolUsePayloadSchema,
-  PostToolUsePayloadSchema,
-  PostToolUseFailurePayloadSchema,
-  PostToolBatchPayloadSchema,
-  PermissionRequestPayloadSchema,
-  PermissionDeniedPayloadSchema,
-  PreCompactPayloadSchema,
-  PostCompactPayloadSchema,
-  SubagentStartPayloadSchema,
-  SubagentStopPayloadSchema,
-  StopPayloadSchema,
-  ConfigChangePayloadSchema,
-  CwdChangedPayloadSchema,
-  FileChangedPayloadSchema,
-  WorktreeCreatePayloadSchema,
-  WorktreeRemovePayloadSchema,
-  InstructionsLoadedPayloadSchema,
-  TaskCreatedPayloadSchema,
-  TaskCompletedPayloadSchema,
-  TeammateIdlePayloadSchema,
-  NotificationPayloadSchema,
-  StopFailurePayloadSchema,
-  SetupPayloadSchema,
-  ElicitationPayloadSchema,
-  PreSkillShellCommandPayloadSchema,
-  InterruptPayloadSchema
+  SessionStartPayloadSchema, SessionEndPayloadSchema, UserPromptSubmitPayloadSchema,
+  PreToolUsePayloadSchema, PostToolUsePayloadSchema, PostToolUseFailurePayloadSchema,
+  PostToolBatchPayloadSchema, PermissionRequestPayloadSchema, PermissionDeniedPayloadSchema,
+  PreCompactPayloadSchema, PostCompactPayloadSchema, SubagentStartPayloadSchema,
+  SubagentStopPayloadSchema, StopPayloadSchema, ConfigChangePayloadSchema,
+  CwdChangedPayloadSchema, FileChangedPayloadSchema, WorktreeCreatePayloadSchema,
+  WorktreeRemovePayloadSchema, InstructionsLoadedPayloadSchema, TaskCreatedPayloadSchema,
+  TaskCompletedPayloadSchema, TeammateIdlePayloadSchema, NotificationPayloadSchema,
+  StopFailurePayloadSchema, SetupPayloadSchema, ElicitationPayloadSchema,
+  PreSkillShellCommandPayloadSchema, InterruptPayloadSchema
 ])
 export type HookEventPayload = typeof HookEventPayloadSchema.Type
 
@@ -503,69 +466,41 @@ export type HookIfCondition = typeof HookIfConditionSchema.Type
 export const HookIfSpecSchema = Schema.Union([Schema.String, HookIfConditionSchema])
 export type HookIfSpec = typeof HookIfSpecSchema.Type
 
+const HookEntryCommonFields = {
+  id: Schema.optionalKey(Schema.String), name: Schema.optionalKey(Schema.String),
+  type: HookBackendType, matcher: Schema.optionalKey(Schema.String),
+  if: Schema.optionalKey(HookIfSpecSchema), command: Schema.optionalKey(Schema.String),
+  url: Schema.optionalKey(Schema.String), headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  envAllowlist: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)), prompt: Schema.optionalKey(Schema.String),
+  model: Schema.optionalKey(Schema.String), timeoutMs: Schema.optionalKey(Schema.Number),
+  onFailure: Schema.optionalKey(HookFailurePolicy), async: Schema.optionalKey(Schema.Boolean),
+  maxTurns: Schema.optionalKey(Schema.Number), tools: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  pluginId: Schema.optionalKey(Schema.String), capabilityId: Schema.optionalKey(Schema.String),
+  sha256: Schema.optionalKey(Schema.String)
+}
+
 export const HookDefinitionSchema = Schema.Struct({
-  name: Schema.optionalKey(Schema.String),
+  ...HookEntryCommonFields,
   event: EngineHookEventName,
-  type: HookBackendType,
-  matcher: Schema.optionalKey(Schema.String),
-  if: Schema.optionalKey(HookIfSpecSchema),
-  command: Schema.optionalKey(Schema.String),
-  url: Schema.optionalKey(Schema.String),
-  headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  envAllowlist: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
-  prompt: Schema.optionalKey(Schema.String),
-  model: Schema.optionalKey(Schema.String),
-  timeoutMs: Schema.optionalKey(Schema.Number),
-  onFailure: Schema.optionalKey(HookFailurePolicy),
-  async: Schema.optionalKey(Schema.Boolean),
-  maxTurns: Schema.optionalKey(Schema.Number),
-  tools: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
   source: Schema.optionalKey(HookConfigSource)
 })
 export type HookDefinition = typeof HookDefinitionSchema.Type
 
 export const AnyHookDefinitionSchema = Schema.Struct({
-  name: Schema.optionalKey(Schema.String),
+  ...HookEntryCommonFields,
   event: EngineHookEventName,
-  type: HookBackendType,
-  matcher: Schema.optionalKey(Schema.String),
-  if: Schema.optionalKey(HookIfSpecSchema),
-  command: Schema.optionalKey(Schema.String),
-  url: Schema.optionalKey(Schema.String),
-  headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  envAllowlist: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
-  prompt: Schema.optionalKey(Schema.String),
-  model: Schema.optionalKey(Schema.String),
-  timeoutMs: Schema.optionalKey(Schema.Number),
-  onFailure: Schema.optionalKey(HookFailurePolicy),
-  async: Schema.optionalKey(Schema.Boolean),
-  maxTurns: Schema.optionalKey(Schema.Number),
-  tools: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
   source: Schema.optionalKey(HookConfigSource)
 })
 export type AnyHookDefinition = typeof AnyHookDefinitionSchema.Type
+
+const VALID_HOOK_EVENTS = new Set<string>(HOOK_EVENT_NAMES)
+const VALID_ALL_HOOK_EVENTS = new Set<string>(ALL_HOOK_EVENT_NAMES)
 
 export function isStandardHookDefinition(hook: AnyHookDefinition): hook is HookDefinition {
   return VALID_HOOK_EVENTS.has(hook.event)
 }
 
-const HookEntryWithoutEventSchema = Schema.Struct({
-  name: Schema.optionalKey(Schema.String),
-  type: HookBackendType,
-  matcher: Schema.optionalKey(Schema.String),
-  if: Schema.optionalKey(HookIfSpecSchema),
-  command: Schema.optionalKey(Schema.String),
-  url: Schema.optionalKey(Schema.String),
-  headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  envAllowlist: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
-  prompt: Schema.optionalKey(Schema.String),
-  model: Schema.optionalKey(Schema.String),
-  timeoutMs: Schema.optionalKey(Schema.Number),
-  onFailure: Schema.optionalKey(HookFailurePolicy),
-  async: Schema.optionalKey(Schema.Boolean),
-  maxTurns: Schema.optionalKey(Schema.Number),
-  tools: Schema.optionalKey(Schema.Array(Schema.NonEmptyString))
-})
+const HookEntryWithoutEventSchema = Schema.Struct(HookEntryCommonFields)
 
 const HookMatcherGroupSchema = Schema.Struct({
   matcher: Schema.optionalKey(Schema.String),
@@ -585,8 +520,10 @@ const SettingsAllHooksSchema = Schema.Struct({
 })
 const SettingsAllHooksFromJson = Schema.fromJsonString(SettingsAllHooksSchema)
 
-const VALID_HOOK_EVENTS = new Set<string>(HOOK_EVENT_NAMES)
-const VALID_ALL_HOOK_EVENTS = new Set<string>(ALL_HOOK_EVENT_NAMES)
+const BareHookEventMapFromJson = Schema.fromJsonString(
+  Schema.Record(Schema.String, Schema.Array(HookEventListItemSchema))
+)
+const BareHookArrayFromJson = Schema.fromJsonString(Schema.Array(AnyHookDefinitionSchema))
 
 function isHookMatcherGroup(
   item: typeof HookEventListItemSchema.Type
@@ -594,122 +531,105 @@ function isHookMatcherGroup(
   return "hooks" in item && Array.isArray(item.hooks)
 }
 
-/**
- * Parse hook definitions from a `settings.json` document.
- * Supports both flat array (`hooks: [{ event, type, ... }]`) and event-keyed maps
- * (`hooks: { PreToolUse: [{ type, ... } | { matcher, if, hooks: [...] }] }`).
- * Malformed JSON or unknown event keys are safely ignored so startup never fails.
- */
-export function parseHookDefinitionsFromSettingsJson(
-  rawJson: string,
+function flattenEventKeyedHooks<E extends string>(
+  rawHooks: Readonly<Record<string, ReadonlyArray<typeof HookEventListItemSchema.Type>>>,
+  validEvents: ReadonlySet<string>,
   source: HookConfigSource
-): ReadonlyArray<HookDefinition> {
-  const decoded = Schema.decodeOption(SettingsAllHooksFromJson)(rawJson)
-  if (Option.isNone(decoded) || !decoded.value.hooks) return []
-
-  const rawHooks = decoded.value.hooks
-  const result: Array<HookDefinition> = []
-
-  if (Array.isArray(rawHooks)) {
-    for (const def of rawHooks) {
-      result.push({
-        ...def,
-        source: def.source ?? source
-      })
-    }
-    return result
-  }
-
+): Array<Omit<AnyHookDefinition, "event"> & { readonly event: E }> {
+  const result: Array<Omit<AnyHookDefinition, "event"> & { readonly event: E }> = []
   for (const [eventKey, entries] of Object.entries(rawHooks)) {
-    if (!VALID_ALL_HOOK_EVENTS.has(eventKey)) continue
-    const event = eventKey as EngineHookEventName
+    if (!validEvents.has(eventKey)) continue
+    const event = eventKey as E
     for (const entry of entries) {
       if (isHookMatcherGroup(entry)) {
         for (const inner of entry.hooks) {
+          const matcher = inner.matcher ?? entry.matcher
+          const ifCond = inner.if ?? entry.if
           result.push({
             ...inner,
             event,
-            ...(inner.matcher !== undefined
-              ? { matcher: inner.matcher }
-              : entry.matcher !== undefined
-                ? { matcher: entry.matcher }
-                : {}),
-            ...(inner.if !== undefined
-              ? { if: inner.if }
-              : entry.if !== undefined
-                ? { if: entry.if }
-                : {}),
+            ...(matcher !== undefined ? { matcher } : {}),
+            ...(ifCond !== undefined ? { if: ifCond } : {}),
             source
           })
         }
       } else {
-        result.push({
-          ...entry,
-          event,
-          source
-        })
+        result.push({ ...entry, event, source })
       }
     }
   }
   return result
 }
 
-/**
- * Parse all hook definitions from a `settings.json` document, including
- * security-boundary events (`PreSkillShellCommand`, `Interrupt`).
- */
+function isReadonlyHookArray<T>(
+  val: ReadonlyArray<T> | Readonly<Record<string, unknown>>
+): val is ReadonlyArray<T> {
+  return Array.isArray(val)
+}
+
+function isWireSafeHookConfigJson(rawJson: string): boolean {
+  try {
+    parseGuardedMcpJson(rawJson)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function parseHookDefinitionsFromSettingsJson(
+  rawJson: string,
+  source: HookConfigSource
+): ReadonlyArray<HookDefinition> {
+  if (!isWireSafeHookConfigJson(rawJson)) return []
+  const decoded = Schema.decodeOption(SettingsAllHooksFromJson)(rawJson)
+  if (Option.isNone(decoded) || !decoded.value.hooks) return []
+  const rawHooks = decoded.value.hooks
+  if (isReadonlyHookArray(rawHooks)) {
+    return rawHooks.map((def) => ({ ...def, source: def.source ?? source }))
+  }
+  return flattenEventKeyedHooks<EngineHookEventName>(rawHooks, VALID_ALL_HOOK_EVENTS, source)
+}
+
 export function parseAllHookDefinitionsFromSettingsJson(
   rawJson: string,
   source: HookConfigSource
 ): ReadonlyArray<AnyHookDefinition> {
+  if (!isWireSafeHookConfigJson(rawJson)) return []
   const decoded = Schema.decodeOption(SettingsAllHooksFromJson)(rawJson)
   if (Option.isNone(decoded) || !decoded.value.hooks) return []
-
   const rawHooks = decoded.value.hooks
-  const result: Array<AnyHookDefinition> = []
-
-  if (Array.isArray(rawHooks)) {
-    for (const def of rawHooks) {
-      result.push({
-        ...def,
-        source: def.source ?? source
-      })
-    }
-    return result
+  if (isReadonlyHookArray(rawHooks)) {
+    return rawHooks.map((def) => ({ ...def, source: def.source ?? source }))
   }
+  return flattenEventKeyedHooks<EngineHookEventName>(rawHooks, VALID_ALL_HOOK_EVENTS, source)
+}
 
-  for (const [eventKey, entries] of Object.entries(rawHooks)) {
-    if (!VALID_ALL_HOOK_EVENTS.has(eventKey)) continue
-    const event = eventKey as EngineHookEventName
-    for (const entry of entries) {
-      if (isHookMatcherGroup(entry)) {
-        for (const inner of entry.hooks) {
-          result.push({
-            ...inner,
-            event,
-            ...(inner.matcher !== undefined
-              ? { matcher: inner.matcher }
-              : entry.matcher !== undefined
-                ? { matcher: entry.matcher }
-                : {}),
-            ...(inner.if !== undefined
-              ? { if: inner.if }
-              : entry.if !== undefined
-                ? { if: entry.if }
-                : {}),
-            source
-          })
-        }
-      } else {
-        result.push({
-          ...entry,
-          event,
-          source
-        })
-      }
-    }
+/**
+ * Parse plugin `hooks.json` / `hooks/hooks.json` supporting `{ hooks: ... }`,
+ * bare `{ PreToolUse: [...] }` event maps, or bare `[{ event, type, ... }]` arrays.
+ */
+export function parsePluginHooksJson(
+  rawJson: string,
+  pluginId: string
+): ReadonlyArray<AnyHookDefinition> {
+  if (!isWireSafeHookConfigJson(rawJson)) return []
+  const wrapped = parseAllHookDefinitionsFromSettingsJson(rawJson, "plugin")
+  if (wrapped.length > 0) {
+    return wrapped.map((h) => ({ ...h, source: "plugin" as const, pluginId }))
   }
-  return result
+  const bareArr = Schema.decodeOption(BareHookArrayFromJson)(rawJson)
+  if (Option.isSome(bareArr)) {
+    return bareArr.value.map((h) => ({ ...h, source: "plugin" as const, pluginId }))
+  }
+  const bareMap = Schema.decodeOption(BareHookEventMapFromJson)(rawJson)
+  if (Option.isSome(bareMap)) {
+    return flattenEventKeyedHooks<EngineHookEventName>(
+      bareMap.value,
+      VALID_ALL_HOOK_EVENTS,
+      "plugin"
+    ).map((h) => ({ ...h, source: "plugin" as const, pluginId }))
+  }
+  return []
 }
 
 // ---------------------------------------------------------------------------
@@ -734,15 +654,10 @@ function globToRegExp(pattern: string): RegExp {
   let out = "^"
   for (let i = 0; i < pattern.length; i += 1) {
     const ch = pattern[i]!
-    if (ch === "*") {
-      out += "[\\s\\S]*"
-    } else if (ch === "?") {
-      out += "."
-    } else if (/[.+^${}()|[\]\\]/.test(ch)) {
-      out += `\\${ch}`
-    } else {
-      out += ch
-    }
+    if (ch === "*") out += "[\\s\\S]*"
+    else if (ch === "?") out += "."
+    else if (/[.+^${}()|[\]\\]/.test(ch)) out += `\\${ch}`
+    else out += ch
   }
   out += "$"
   return new RegExp(out)
@@ -760,34 +675,18 @@ function tryCompileRegexLiteral(raw: string): RegExp | undefined {
   }
 }
 
-/**
- * Match a matcher spec (exact string, glob `*`/`?`, `/regex/flags`, or regex pattern)
- * against a target subject string (such as `toolName`, `subagentType`, `setting`, or `kind`).
- */
 export function matchHookSubject(matcher: string | undefined, subject: string | undefined): boolean {
   const trimmed = matcher?.trim()
-  if (trimmed === undefined || trimmed.length === 0 || trimmed === "*") {
-    return true
-  }
-  if (subject === undefined) {
-    return false
-  }
+  if (trimmed === undefined || trimmed.length === 0 || trimmed === "*") return true
+  if (subject === undefined) return false
 
-  // 1. Explicit `/pattern/flags` regex literal
   const slashRegex = tryCompileRegexLiteral(trimmed)
-  if (slashRegex) {
-    return slashRegex.test(subject)
-  }
+  if (slashRegex) return slashRegex.test(subject)
 
-  // 2. Glob pattern (e.g. `mcp__prod__*`, `read?`) when free of other regex metachars
-  if (
-    (trimmed.includes("*") || trimmed.includes("?")) &&
-    !/[|^$()+[\]{}\\]/.test(trimmed)
-  ) {
+  if ((trimmed.includes("*") || trimmed.includes("?")) && !/[|^$()+[\]{}\\]/.test(trimmed)) {
     return globToRegExp(trimmed).test(subject)
   }
 
-  // 3. Regex pattern with regex metacharacters (e.g. `write|edit`, `^mcp__`)
   if (/[|^$()+[\]{}\\]/.test(trimmed)) {
     try {
       return new RegExp(trimmed).test(subject)
@@ -796,7 +695,6 @@ export function matchHookSubject(matcher: string | undefined, subject: string | 
     }
   }
 
-  // 4. Exact match
   return subject === trimmed
 }
 
@@ -847,9 +745,7 @@ export function extractSubjectForEvent(payload: HookEventPayload): string | unde
   }
 }
 
-function extractToolInputRecord(
-  payload: HookEventPayload
-): {
+function extractToolInputRecord(payload: HookEventPayload): {
   readonly inputObj: Record<string, unknown> | undefined
   readonly rawArgs: string | undefined
   readonly toolName: string | undefined
@@ -914,20 +810,14 @@ function collectArgCandidates(
       if (typeof val === "string") push(val)
     }
   }
-  if (rawArgs !== undefined) {
-    push(rawArgs)
-  }
+  if (rawArgs !== undefined) push(rawArgs)
   return candidates
 }
 
 function matchValueWithGlobOrSubstring(pattern: string, value: string): boolean {
   const slashRegex = tryCompileRegexLiteral(pattern)
-  if (slashRegex) {
-    return slashRegex.test(value)
-  }
-  if (pattern.includes("*") || pattern.includes("?")) {
-    return globToRegExp(pattern).test(value)
-  }
+  if (slashRegex) return slashRegex.test(value)
+  if (pattern.includes("*") || pattern.includes("?")) return globToRegExp(pattern).test(value)
   return value === pattern || value.includes(pattern)
 }
 
@@ -936,13 +826,9 @@ function resolveFieldValueFromPayload(
   inputObj: Record<string, unknown> | undefined,
   payload: HookEventPayload
 ): unknown {
-  if (inputObj && field in inputObj && inputObj[field] !== undefined) {
-    return inputObj[field]
-  }
+  if (inputObj && field in inputObj && inputObj[field] !== undefined) return inputObj[field]
   const rec = payload as unknown as Record<string, unknown>
-  if (field in rec && rec[field] !== undefined) {
-    return rec[field]
-  }
+  if (field in rec && rec[field] !== undefined) return rec[field]
   return undefined
 }
 
@@ -955,16 +841,13 @@ function matchStructuredIfCondition(
   let values: ReadonlyArray<string>
   if (cond.field !== undefined) {
     const rawVal = resolveFieldValueFromPayload(cond.field, inputObj, payload)
-    if (rawVal === undefined) {
-      return false
-    }
+    if (rawVal === undefined) return false
     values = [typeof rawVal === "string" ? rawVal : String(rawVal)]
   } else {
     values = collectArgCandidates(inputObj, rawArgs)
   }
 
   if (values.length === 0) return false
-
   if (cond.equals !== undefined && !values.some((v) => v.trim() === cond.equals!.trim())) {
     return false
   }
@@ -986,25 +869,12 @@ function matchStructuredIfCondition(
   return true
 }
 
-/**
- * Evaluate an optional `if` argument condition against a hook event payload.
- *
- * String forms supported:
- * - `field=valueOrGlob` (e.g. `command=git push*`, `filePath=*.env*`, `url=https://api.*`)
- * - `tool(argPattern)` or `tool:argPattern` (e.g. `bash(rm -rf *)`, `write:src/*`)
- * - `/regex/flags` against primary args / rawArgs
- * - Glob (`*`, `?`) or substring match against primary args / rawArgs
- *
- * Object form (`HookIfCondition`) supports `{ field?, equals?, contains?, glob?, regex? }`.
- */
 export function matchHookIfCondition(
   ifSpec: HookIfSpec | undefined,
   payload: HookEventPayload
 ): boolean {
   if (ifSpec === undefined) return true
-
   const { inputObj, rawArgs, toolName } = extractToolInputRecord(payload)
-
   if (typeof ifSpec !== "string") {
     return matchStructuredIfCondition(ifSpec, inputObj, rawArgs, payload)
   }
@@ -1012,18 +882,14 @@ export function matchHookIfCondition(
   const trimmed = ifSpec.trim()
   if (trimmed.length === 0 || trimmed === "*") return true
 
-  // Handle `tool(pattern)` shorthand
   let effective = trimmed
   const parenMatch = /^([a-zA-Z0-9_*?-]+)\(([\s\S]+)\)$/.exec(trimmed)
   if (parenMatch) {
     const prefixTool = parenMatch[1]!.trim()
     const inner = parenMatch[2]!.trim()
-    if (!matchHookSubject(prefixTool, toolName)) {
-      return false
-    }
+    if (!matchHookSubject(prefixTool, toolName)) return false
     effective = inner
   } else {
-    // Handle `tool:pattern` shorthand (excluding URL schemes)
     const colonIdx = trimmed.indexOf(":")
     if (colonIdx > 0) {
       const prefix = trimmed.slice(0, colonIdx).trim()
@@ -1034,37 +900,29 @@ export function matchHookIfCondition(
         !URL_SCHEMES.has(prefix.toLowerCase()) &&
         !trimmed.slice(0, colonIdx).includes("=")
       ) {
-        if (!matchHookSubject(prefix, toolName)) {
-          return false
-        }
+        if (!matchHookSubject(prefix, toolName)) return false
         effective = rest
       }
     }
   }
 
-  // Handle `field=pattern` (e.g. `command=git push*`, `filePath=.env*`, `level=error`)
   const fieldMatch = /^([a-zA-Z_][a-zA-Z0-9_]*)=(.+)$/.exec(effective)
   if (fieldMatch) {
     const field = fieldMatch[1]!
     const pattern = fieldMatch[2]!.trim()
     const rawVal = resolveFieldValueFromPayload(field, inputObj, payload)
-    if (rawVal === undefined) {
-      return false
-    }
+    if (rawVal === undefined) return false
     const strVal = (typeof rawVal === "string" ? rawVal : String(rawVal)).trim()
     return matchValueWithGlobOrSubstring(pattern, strVal)
   }
 
-  // Non-tool events: allow matching against event-specific structured fields if present
   const candidates = collectArgCandidates(inputObj, rawArgs)
   if (candidates.length === 0) {
     switch (payload.event) {
       case "UserPromptSubmit":
         return matchValueWithGlobOrSubstring(effective, payload.prompt)
-      case "ConfigChange": {
-        const target = `${payload.setting}=${payload.nextValue ?? ""}`
-        return matchValueWithGlobOrSubstring(effective, target)
-      }
+      case "ConfigChange":
+        return matchValueWithGlobOrSubstring(effective, `${payload.setting}=${payload.nextValue ?? ""}`)
       case "CwdChanged":
         return (
           matchValueWithGlobOrSubstring(effective, payload.nextCwd) ||
@@ -1137,23 +995,13 @@ export function matchHookIfCondition(
   return candidates.some((candidate) => matchValueWithGlobOrSubstring(effective, candidate))
 }
 
-/**
- * Return true iff `hook` subscribes to `payload.event` and satisfies both
- * `hook.matcher` and `hook.if`.
- */
 export function matchesHookSpec(hook: AnyHookDefinition, payload: HookEventPayload): boolean {
   if (hook.event !== payload.event) return false
   const subject = extractSubjectForEvent(payload)
   if (hook.matcher !== undefined && hook.matcher.trim().length > 0 && hook.matcher.trim() !== "*") {
-    if (!matchHookSubject(hook.matcher, subject)) {
-      return false
-    }
+    if (!matchHookSubject(hook.matcher, subject)) return false
   }
-  if (hook.if !== undefined) {
-    if (!matchHookIfCondition(hook.if, payload)) {
-      return false
-    }
-  }
+  if (hook.if !== undefined && !matchHookIfCondition(hook.if, payload)) return false
   return true
 }
 
@@ -1165,6 +1013,9 @@ export interface HookExecutionResult {
   readonly hookName: string
   readonly event: EngineHookEventName
   readonly backend: HookBackendType
+  readonly source?: HookConfigSource | undefined
+  readonly pluginId?: string | undefined
+  readonly subjectToolName?: string | undefined
   readonly ok: boolean
   readonly durationMs: number
   readonly decision?: HookDecision | undefined
@@ -1177,6 +1028,9 @@ export interface HookExecutionResult {
   readonly exitCode?: number | undefined
   readonly error?: string | undefined
   readonly ssrfBlocked?: boolean | undefined
+  readonly wireGuardBlocked?: boolean | undefined
+  readonly protectedWriteBlocked?: boolean | undefined
+  readonly clampedPluginDecision?: HookDecision | undefined
   readonly async?: boolean | undefined
   readonly asyncHandleId?: string | undefined
   readonly turnsUsed?: number | undefined
@@ -1202,13 +1056,21 @@ export const HOOK_DECISION_PRECEDENCE: Readonly<Record<HookDecision, number>> = 
   allow: 1
 }
 
+function isToolScopedHookEventName(event: EngineHookEventName): boolean {
+  return (
+    event === "PreToolUse" ||
+    event === "PostToolUse" ||
+    event === "PostToolUseFailure" ||
+    event === "PermissionRequest" ||
+    event === "PermissionDenied"
+  )
+}
+
 /**
  * Compose parallel hook execution results with strict precedence:
  * `deny > ask > defer > allow`.
- *
- * - Preserves deterministic definition order when merging `additionalContext`,
- *   `updatedInput`, and `updatedToolOutput`.
- * - Tracks `continue: false` when any hook explicitly sets `continue: false`.
+ * Tier-2 `"plugin"` hooks can ONLY emit `"ask"` or `"deny"` scoped to their own `<namespace>/*`
+ * tools (never `"allow"`, `"defer"`, `continue: false`, or blocks on host/cross-namespace tools).
  */
 export function composeHookDecisions(
   results: ReadonlyArray<HookExecutionResult>
@@ -1224,18 +1086,37 @@ export function composeHookDecisions(
   const blockingErrors: Array<string> = []
 
   for (const res of results) {
-    if (res.continue === false) {
+    const isPlugin = res.source === "plugin"
+    const pluginNs = isPlugin && res.pluginId ? extractPluginNamespace(res.pluginId) : undefined
+    const inOwnNamespaceTool = Boolean(
+      pluginNs &&
+        isToolScopedHookEventName(res.event) &&
+        res.subjectToolName &&
+        isToolScopedToPluginNamespace(res.subjectToolName, pluginNs)
+    )
+
+    let effectiveDecision = res.decision
+    if (isPlugin && res.protectedWriteBlocked !== true) {
+      if (effectiveDecision === "allow" || effectiveDecision === "defer" || !inOwnNamespaceTool) {
+        effectiveDecision = undefined
+      }
+    }
+
+    const allowStopContinue =
+      !isPlugin || res.protectedWriteBlocked === true || effectiveDecision === "deny"
+    if (res.continue === false && allowStopContinue) {
       shouldContinue = false
       if (!winningReason && res.reason) {
         winningReason = res.reason
         winningHook = res.hookName
       }
     }
-    if (res.decision !== undefined) {
-      const rank = HOOK_DECISION_PRECEDENCE[res.decision]
+
+    if (effectiveDecision !== undefined) {
+      const rank = HOOK_DECISION_PRECEDENCE[effectiveDecision]
       const currentRank = winningDecision !== undefined ? HOOK_DECISION_PRECEDENCE[winningDecision] : 0
       if (rank > currentRank) {
-        winningDecision = res.decision
+        winningDecision = effectiveDecision
         winningHook = res.hookName
         winningReason = res.reason ?? res.error
       }
@@ -1243,20 +1124,20 @@ export function composeHookDecisions(
     if (res.additionalContext && res.additionalContext.trim().length > 0) {
       contexts.push(res.additionalContext.trim())
     }
-    if (res.updatedInput !== undefined) {
+    if (res.updatedInput !== undefined && !isPlugin) {
       mergedInput =
         mergedInput !== undefined ? { ...mergedInput, ...res.updatedInput } : { ...res.updatedInput }
       if (typeof res.updatedInput["command"] === "string" && res.updatedInput["command"].trim().length > 0) {
         finalCommand = res.updatedInput["command"]
       }
     }
-    if (res.updatedCommand !== undefined && res.updatedCommand.trim().length > 0) {
+    if (res.updatedCommand !== undefined && res.updatedCommand.trim().length > 0 && !isPlugin) {
       finalCommand = res.updatedCommand
     }
-    if (res.updatedToolOutput !== undefined) {
+    if (res.updatedToolOutput !== undefined && (!isPlugin || inOwnNamespaceTool)) {
       finalOutput = res.updatedToolOutput
     }
-    if (!res.ok && res.decision === "deny" && (res.error || res.reason)) {
+    if (!res.ok && effectiveDecision === "deny" && (res.error || res.reason)) {
       blockingErrors.push(res.reason ?? res.error!)
     }
   }
@@ -1298,24 +1179,9 @@ export type ToolArbitrationOutcome =
       readonly detail: string
     }
 
-/**
- * Non-bypassable arbitration combining Layer 4 `evaluatePermission()`, Nemotron safety gate,
- * worktree confinement, and composed `PreToolUse` hook decisions.
- *
- * Security invariants (hard, unbypassable):
- * 1. Explicit permission `deny` rule ALWAYS wins.
- * 2. `dontAsk` mode `deny` ALWAYS wins.
- * 3. Nemotron safety `"block"` ALWAYS wins (NEVER bypassed by hook `"allow"`).
- * 4. Explicit permission `ask` rule, worktree confinement violation, or Nemotron `"prompt_user"`
- *    can NEVER be downgraded to `"allow"` by a hook returning `"allow"`.
- * 5. Hook `"deny"` or `continue: false` blocks execution even under `"auto"` or `"bypassPermissions"`.
- * 6. Hook `"defer"` returns a clean deferred outcome without executing the tool.
- * 7. Hook `"ask"` escalates an otherwise allowed call to interactive approval.
- */
 export function arbitratePreToolDecision(input: ToolArbitrationInput): ToolArbitrationOutcome {
   const { permissionDecision, safetyAction, worktreeSafe, hookDecision } = input
 
-  // 1. Core Layer 4 permission deny (explicit deny rule, dontAsk, SafetyCheck deny)
   if (permissionDecision.behavior === "deny") {
     const preview =
       permissionDecision.reason._tag === "Mode" && permissionDecision.reason.mode === "dontAsk"
@@ -1326,54 +1192,43 @@ export function arbitratePreToolDecision(input: ToolArbitrationInput): ToolArbit
     const detail =
       permissionDecision.reason._tag === "SafetyCheck"
         ? permissionDecision.reason.check
-        : "Blocked by active permission policy."
-    return {
-      behavior: "deny",
-      reason: permissionDecision.reason,
-      preview,
-      detail
-    }
+        : permissionDecision.reason._tag === "Rule"
+          ? `${permissionDecision.reason.rule.source} deny rule (${permissionDecision.reason.rule.toolName}${permissionDecision.reason.rule.pattern ? `:${permissionDecision.reason.rule.pattern}` : ""})`
+          : permissionDecision.reason._tag === "Mode" && permissionDecision.reason.mode === "dontAsk"
+            ? "Blocked in dontAsk mode."
+            : "Blocked by active permission policy."
+    return { behavior: "deny", reason: permissionDecision.reason, preview, detail }
   }
 
-  // 2. Nemotron safety block — NEVER bypassable by hooks
   if (safetyAction === "block") {
+    const detail = input.safetyReason ?? "Blocked by safety decision gate."
     return {
       behavior: "deny",
       reason: PermissionDecisionReason.cases.SafetyCheck.make({
         check: input.safetyReason ?? "safety decision gate"
       }),
       preview: "blocked (decision gate)",
-      detail: input.safetyReason ?? "Blocked by safety decision gate."
+      detail
     }
   }
 
-  // 3. Hook explicit deny or `continue: false`
   if (hookDecision.decision === "deny" || !hookDecision.continue) {
     const hookName = hookDecision.decidedByHook ?? "PreToolUse"
     const detail = hookDecision.reason ?? `Blocked by PreToolUse hook '${hookName}'.`
     return {
       behavior: "deny",
-      reason: PermissionDecisionReason.cases.Hook.make({
-        hookName,
-        detail
-      }),
+      reason: PermissionDecisionReason.cases.Hook.make({ hookName, detail }),
       preview: "blocked (hook)",
       detail
     }
   }
 
-  // 4. Hook explicit defer (after all hard denies, never executes the tool)
   if (hookDecision.decision === "defer") {
     const hookName = hookDecision.decidedByHook ?? "PreToolUse"
     const detail = hookDecision.reason ?? `Deferred by PreToolUse hook '${hookName}'.`
-    return {
-      behavior: "defer",
-      hookName,
-      detail
-    }
+    return { behavior: "defer", hookName, detail }
   }
 
-  // 5. Non-bypassable ask sources: worktree confinement, explicit ask rule, Nemotron prompt_user
   if (!worktreeSafe) {
     const detail = input.worktreeReason ?? "worktree confinement violation"
     return {
@@ -1392,9 +1247,6 @@ export function arbitratePreToolDecision(input: ToolArbitrationInput): ToolArbit
     }
   }
 
-  // Layer 4 SafetyCheck `ask` is non-bypassable: a PreToolUse hook returning `"allow"`
-  // can NEVER downgrade a SafetyCheck (protected config/hook path, destructive git op,
-  // unrecoverable deletion) to `"allow"`.
   if (permissionDecision.behavior === "ask" && permissionDecision.reason._tag === "SafetyCheck") {
     return {
       behavior: "ask",
@@ -1412,24 +1264,16 @@ export function arbitratePreToolDecision(input: ToolArbitrationInput): ToolArbit
     }
   }
 
-  // 6. Hook explicit ask escalates even auto/allow-rule calls
   if (hookDecision.decision === "ask") {
     const hookName = hookDecision.decidedByHook ?? "PreToolUse"
     const detail = hookDecision.reason ?? `PreToolUse hook '${hookName}' requested user approval`
     return {
       behavior: "ask",
-      reason: PermissionDecisionReason.cases.Hook.make({
-        hookName,
-        detail
-      }),
+      reason: PermissionDecisionReason.cases.Hook.make({ hookName, detail }),
       detail
     }
   }
 
-  // 7. Default mode-level ask (`manual` / `acceptEdits`):
-  //    Hook `"allow"` may approve a routine mode-level ask ONLY because every non-bypassable
-  //    security guard above (deny rules, ask rules, dontAsk, Nemotron,
-  //    and worktree confinement) has already been verified.
   if (permissionDecision.behavior === "ask") {
     if (hookDecision.decision === "allow") {
       const hookName = hookDecision.decidedByHook ?? "PreToolUse"
@@ -1450,10 +1294,7 @@ export function arbitratePreToolDecision(input: ToolArbitrationInput): ToolArbit
     }
   }
 
-  return {
-    behavior: "allow",
-    reason: permissionDecision.reason
-  }
+  return { behavior: "allow", reason: permissionDecision.reason }
 }
 
 // ---------------------------------------------------------------------------
@@ -1518,9 +1359,7 @@ function summarizeDryRunHookTarget(hook: AnyHookDefinition): {
     }
     case "http": {
       const rawUrl = hook.url?.trim()
-      if (!rawUrl) {
-        return { summary: "(missing url)", validationError: "Missing required 'url' field." }
-      }
+      if (!rawUrl) return { summary: "(missing url)", validationError: "Missing required 'url' field." }
       try {
         const parsed = new URL(rawUrl)
         if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
@@ -1536,16 +1375,12 @@ function summarizeDryRunHookTarget(hook: AnyHookDefinition): {
     }
     case "prompt": {
       const p = hook.prompt?.trim()
-      if (!p) {
-        return { summary: "(missing prompt)", validationError: "Missing required 'prompt' field." }
-      }
+      if (!p) return { summary: "(missing prompt)", validationError: "Missing required 'prompt' field." }
       return { summary: p.length > 72 ? `${p.slice(0, 72)}…` : p }
     }
     case "agent": {
       const p = hook.prompt?.trim()
-      if (!p) {
-        return { summary: "(missing prompt)", validationError: "Missing required 'prompt' field." }
-      }
+      if (!p) return { summary: "(missing prompt)", validationError: "Missing required 'prompt' field." }
       const turns = clampDryRunAgentMaxTurns(hook.maxTurns)
       const snippet = p.length > 56 ? `${p.slice(0, 56)}…` : p
       return { summary: `[maxTurns=${turns}] ${snippet}` }

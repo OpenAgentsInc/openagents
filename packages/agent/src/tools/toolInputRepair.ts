@@ -19,8 +19,23 @@
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import {
+  assertMcpWireJsonSafe,
+  DuplicateJsonKeyWireError
+} from "../mcp/mcpWireGuard.ts"
+import { extractAllMutationTargetPaths } from "../sandbox/hostShellSandboxPolicy.ts"
+import { isHardProtectedHookWritePath } from "./workspace/pathConfinement.ts"
 
-const decodeJsonUnknown = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
+const rawDecodeJsonUnknown = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
+
+function decodeJsonUnknown(raw: string): Option.Option<unknown> {
+  try {
+    assertMcpWireJsonSafe(raw)
+  } catch {
+    return Option.none()
+  }
+  return rawDecodeJsonUnknown(raw)
+}
 
 export const DEFAULT_TOOL_REPAIR_MAX_DEPTH = 6
 
@@ -43,6 +58,7 @@ export interface RawToolArgsRepairResult {
   readonly parsed: unknown
   readonly repairs: ReadonlyArray<string>
   readonly repairNote?: string | undefined
+  readonly wireGuardError?: DuplicateJsonKeyWireError | undefined
 }
 
 export interface ToolNameAliasResolution {
@@ -625,9 +641,42 @@ export function repairRawToolArgs(
   if (trimmed.length === 0) {
     return { ok: true, rawArgs: "{}", parsed: {}, repairs: [] }
   }
-  const decoded = decodeJsonUnknown(trimmed)
+  try {
+    assertMcpWireJsonSafe(trimmed)
+  } catch (err) {
+    if (err instanceof DuplicateJsonKeyWireError) {
+      return {
+        ok: false,
+        rawArgs,
+        parsed: undefined,
+        repairs: [],
+        wireGuardError: err
+      }
+    }
+    return { ok: false, rawArgs, parsed: undefined, repairs: [] }
+  }
+  const decoded = rawDecodeJsonUnknown(trimmed)
   if (Option.isNone(decoded)) {
     return { ok: false, rawArgs, parsed: undefined, repairs: [] }
+  }
+  // If root was a stringified JSON string, verify inner JSON has zero duplicate keys before parsing
+  if (typeof decoded.value === "string") {
+    const innerTrim = decoded.value.trim()
+    if (innerTrim.startsWith("{") || innerTrim.startsWith("[")) {
+      try {
+        assertMcpWireJsonSafe(innerTrim)
+      } catch (err) {
+        if (err instanceof DuplicateJsonKeyWireError) {
+          return {
+            ok: false,
+            rawArgs,
+            parsed: undefined,
+            repairs: [],
+            wireGuardError: err
+          }
+        }
+      }
+    }
   }
   const result = repairToolInput(decoded.value, schema, options)
   if (result.repairs.length === 0) {
@@ -640,6 +689,49 @@ export function repairRawToolArgs(
     repairs: result.repairs,
     ...(result.repairNote !== undefined ? { repairNote: result.repairNote } : {})
   }
+}
+
+const HOOK_DENIED_FILE_MUTATION_TOOLS = new Set([
+  "write",
+  "write_file",
+  "edit",
+  "edit_file",
+  "patch",
+  "notebook_edit",
+  "rename",
+  "move"
+])
+
+function checkPreExecutionGuardFailure(
+  toolName: string,
+  repaired: RawToolArgsRepairResult,
+  fallbackRawArgs: string,
+  context: unknown
+): { readonly content: string; readonly preview: string; readonly ok: false } | undefined {
+  if (repaired.wireGuardError && repaired.wireGuardError.reason !== "malformed_json") {
+    return {
+      content: `Error: [mcp_wire_guard:${repaired.wireGuardError.reason}] ${repaired.wireGuardError.message}`,
+      preview: repaired.wireGuardError.reason,
+      ok: false
+    }
+  }
+  const lowerTool = toolName.trim().toLowerCase()
+  if (HOOK_DENIED_FILE_MUTATION_TOOLS.has(lowerTool) && isPlainRecord(context)) {
+    if (context["allowHostProtectedMaintenance"] !== true) {
+      const cwd = typeof context["cwd"] === "string" ? context["cwd"] : process.cwd()
+      const effectiveArgs = repaired.ok ? repaired.rawArgs : fallbackRawArgs
+      for (const target of extractAllMutationTargetPaths(effectiveArgs)) {
+        if (isHardProtectedHookWritePath(target, cwd)) {
+          return {
+            content: `Error: [hook_write_deny] Protected path '${target}' cannot be modified mid-session.`,
+            preview: "hook_write_deny",
+            ok: false
+          }
+        }
+      }
+    }
+  }
+  return undefined
 }
 
 export interface RepairableWorkspaceToolShape<Ctx = unknown, Out = unknown> {
@@ -714,6 +806,8 @@ export function withToolInputRepair<T extends object>(
     ).bind(tool)
     extraHooks["executeWithHooks"] = (rawArgs: string, context: unknown, hooks?: unknown) => {
       const repaired = repairRawToolArgs(rawArgs, schema, repairOpts)
+      const guardFailure = checkPreExecutionGuardFailure(tool.name, repaired, rawArgs, context)
+      if (guardFailure) return Effect.succeed(guardFailure)
       return origExecuteWithHooks(repaired.ok ? repaired.rawArgs : rawArgs, context, hooks)
     }
   }
@@ -728,6 +822,8 @@ export function withToolInputRepair<T extends object>(
     ).bind(tool)
     extraHooks["executeWithGate"] = (rawArgs: string, context: unknown, invoker: unknown) => {
       const repaired = repairRawToolArgs(rawArgs, schema, repairOpts)
+      const guardFailure = checkPreExecutionGuardFailure(tool.name, repaired, rawArgs, context)
+      if (guardFailure) return Effect.succeed(guardFailure)
       return origExecuteWithGate(repaired.ok ? repaired.rawArgs : rawArgs, context, invoker)
     }
   }
@@ -769,6 +865,8 @@ export function withToolInputRepair<T extends object>(
     },
     executeRaw: (rawArgs: string, context: unknown) => {
       const repaired = repairRawToolArgs(rawArgs, schema, repairOpts)
+      const guardFailure = checkPreExecutionGuardFailure(tool.name, repaired, rawArgs, context)
+      if (guardFailure) return Effect.succeed(guardFailure)
       return origExecuteRaw(repaired.ok ? repaired.rawArgs : rawArgs, context)
     }
   } as unknown as T

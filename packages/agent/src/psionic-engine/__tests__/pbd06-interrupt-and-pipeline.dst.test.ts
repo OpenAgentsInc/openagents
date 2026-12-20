@@ -66,8 +66,7 @@ describe("PBD-06 — Interrupt Hooks & Dirty-File Pre-Overwrite Snapshots under 
           Stream.unwrap(
             Effect.gen(function* () {
               yield* Deferred.succeed(startedGate, undefined)
-              yield* Effect.never
-              return Stream.empty
+              return yield* Effect.never
             })
           )
       }

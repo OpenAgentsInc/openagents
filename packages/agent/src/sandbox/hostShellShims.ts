@@ -670,6 +670,16 @@ export const buildRmShimScript = (input: BuildRmShimScriptInput): string => {
       protectedGitInternals.push(path.join(gRoot, seg))
     }
   }
+  const isInsideSessionTmp = (cand: string): boolean =>
+    cand === input.sessionScopedTmpDir || cand.startsWith(`${input.sessionScopedTmpDir}${path.sep}`)
+  for (const protectedSeg of [".psionic", ".openagents", ".claude", ".agents", ".cursor", ".opencode"]) {
+    const wsCand = path.join(input.canonicalWorkspaceRoot, protectedSeg)
+    if (!isInsideSessionTmp(wsCand)) protectedGitInternals.push(wsCand)
+    if (input.gitLayout.repoRoot && input.gitLayout.repoRoot !== input.canonicalWorkspaceRoot) {
+      const repoCand = path.join(input.gitLayout.repoRoot, protectedSeg)
+      if (!isInsideSessionTmp(repoCand)) protectedGitInternals.push(repoCand)
+    }
+  }
 
   const allowedChecks = allowedRoots
     .map((r) => `  oa_is_subpath "$_p" ${shLiteral(r)} && return 0`)
