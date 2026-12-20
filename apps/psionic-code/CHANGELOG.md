@@ -2,6 +2,19 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.5.0-rc.2] - 2026-12-20
+
+### Release Candidate (`rc` — `latest` remains `0.4.2` GA)
+- **Local Subagent Model Guard & Active-Model Inheritance (`subagent.ts`, `delegates.live.ts`, `delegationPolicy.ts`, `delegationRouter.ts`, `delegationCommands.ts`, `session.ts`, `desktopPluginRuntime.ts`):**
+  - Disallowed a local model from delegating subagents to a different local model (since users normally keep one local model loaded in memory), replaced hardcoded `local/pq4a` delegation defaults/fallbacks with `"inherit"`, and refreshed live `psionic-local` prompt availability from the active endpoint so sessions on `local/muse-glimmer-1.5` or `local/mistral-5-nano` never advertise or target `local/pq4a`.
+- **Inline `Agent(...)` Card Tool Counts, Daemon Footer `ctx %`, Interactive TUI Prompt & `.trash` Skill Filtering (`agentAndTaskRenderers.ts`, `turnLoop.ts`, `clientSession.ts`, `sessionDriver.ts`, `tuiConnection.ts`, `skills/discovery.ts`):**
+  - Derived inline `Agent(...)` card tool uses, tokens, duration, model, and live activity from `progressDetail`, `preview`, and `<subagent_result>` so cards never stay stuck at `0 tool uses`.
+  - Emitted `usage.contextTokens` on `Done` and tracked `lastObservedContextTokens` in `clientSession` so daemon-backed TUI footers display real `ctx %` instead of `ctx 0%`.
+  - Passed `headless: false` on interactive TUI `CreateSessionRequest` so daemon-backed TUI sessions use the interactive terminal coding assistant prompt instead of `"headless CLI mode"`.
+  - Excluded `.trash`, `.Trash`, `.cache`, `.tmp`, and `__pycache__` during skill discovery and watching.
+- **Plugin Platform vNext (`PLG-01`–`PLG-06`, `#14928`–`#14934`), M5 Metal 4 Glimmer Bump & Wallet Custody Scrub (`#14938`):**
+  - Ships 4-tier `openagents-plugin.json` v2 + foreign ingestion/quarantine, 5-tier policy clamp + `plugin-shim:` broker, out-of-thread `modWorker` with SAB hang blame, Snapshot A KV-safe shortlist + provenance pills + MCP Apps, Psionic Gym `validate|test|eval` + `/plugin-studio`, ATIF trace distillation + x402/NIP-MKT royalties, M5 Metal 4 TensorOps/FA2 Glimmer sidecar preference, and BIP-39 mnemonic redaction in `WalletCustodyError`.
+
 ## [0.5.0-rc.1] - 2026-12-20
 
 ### Release Candidate (`rc` — `latest` remains `0.4.2` GA)
