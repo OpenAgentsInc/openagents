@@ -40,7 +40,13 @@ import {
   selectDynamicToolsDecision,
   selectRelevantGotchasDecision
 } from "../systemone/toolSurface.ts"
-import { buildTurnBriefing } from "../systemone/turnBriefing.ts"
+import {
+  appendCapabilityShortlistToUserSuffix,
+  buildTurnBriefing,
+  buildTurnCapabilityShortlistBriefing
+} from "../systemone/turnBriefing.ts"
+import type { TurnCapabilityShortlistDecision } from "../systemone/router.ts"
+import type { NipEvalReceiptV2, ResolvedPluginSnapshot } from "@openagentsinc/shared/plugin-vnext.ts"
 import { toWireToolDefinitions, type WorkspaceTool } from "../tools/workspaceTools.ts"
 import { estimateHistoryTokens } from "./compaction.ts"
 import { resolveActiveDecisionEndpoint } from "./decisionGate.ts"
@@ -264,6 +270,7 @@ export interface SystemOnePreTurnResult {
   readonly activeTurnEndpoint: ChatEndpoint
   readonly routedEffortOverride: ReasoningEffortProfile | undefined
   readonly preEvents: ReadonlyArray<ChatTurnEvent>
+  readonly capabilityShortlist?: TurnCapabilityShortlistDecision | undefined
 }
 
 export function prepareSystemOnePreTurn(
@@ -277,6 +284,10 @@ export function prepareSystemOnePreTurn(
     readonly wireTools: Array<ReturnType<typeof toWireToolDefinitions>[number]>
     readonly turnMessages: Array<ChatMessage>
     readonly injectBriefingIntoTurn: (briefingBlock: string) => void
+    readonly admittedPlugins?: ReadonlyArray<ResolvedPluginSnapshot> | undefined
+    readonly evalReceipts?: ReadonlyArray<NipEvalReceiptV2> | undefined
+    readonly epochPinnedSnapshotA?: boolean | undefined
+    readonly appendUserTurnSuffix?: ((suffixBlock: string) => void) | undefined
   }
 ): Effect.Effect<SystemOnePreTurnResult> {
   return Effect.gen(function* () {
@@ -385,6 +396,7 @@ export function prepareSystemOnePreTurn(
 
     const dynamicToolsCount = host.getDynamicTools().length
     if (
+      !input.epochPinnedSnapshotA &&
       !isLocalPsionicMetalEndpoint(activeTurnEndpoint) &&
       input.dynamicToolCandidates.length > 0 &&
       dynamicToolsCount <= DEFERRED_TOOL_DIRECT_ATTACH_LIMIT
@@ -403,6 +415,40 @@ export function prepareSystemOnePreTurn(
           if (!existingNames.has(def.name)) {
             input.wireTools.push(def)
             existingNames.add(def.name)
+          }
+        }
+      }
+    }
+
+    let capabilityShortlist: TurnCapabilityShortlistDecision | undefined
+    if ((input.admittedPlugins && input.admittedPlugins.length > 0) || input.epochPinnedSnapshotA) {
+      capabilityShortlist = yield* buildTurnCapabilityShortlistBriefing(
+        turnOneEndpoint,
+        {
+          userPrompt: input.userPrompt,
+          admittedPlugins: input.admittedPlugins,
+          skills: host.getSkills(),
+          mcpTools: input.dynamicToolCandidates
+            .filter((t) => t.origin === "mcp" || t.name.startsWith("mcp__"))
+            .map((t) => ({ name: t.name, description: t.description, parameters: t.parameters })),
+          evalReceipts: input.evalReceipts
+        },
+        turnOneDecisionSettings,
+        host.decisionStore
+      )
+      if (capabilityShortlist.shortlistBlock.length > 0) {
+        if (input.appendUserTurnSuffix) {
+          input.appendUserTurnSuffix(capabilityShortlist.shortlistBlock)
+        } else {
+          for (let idx = input.turnMessages.length - 1; idx >= 0; idx -= 1) {
+            const msg = input.turnMessages[idx]!
+            if (msg.role === "user") {
+              input.turnMessages[idx] = {
+                ...msg,
+                content: appendCapabilityShortlistToUserSuffix(msg.content, capabilityShortlist.shortlistBlock)
+              }
+              break
+            }
           }
         }
       }
@@ -445,7 +491,8 @@ export function prepareSystemOnePreTurn(
       activeDecisionEndpoint: endpoint,
       activeTurnEndpoint,
       routedEffortOverride,
-      preEvents
+      preEvents,
+      ...(capabilityShortlist ? { capabilityShortlist } : {})
     }
   })
 }
@@ -1341,6 +1388,11 @@ export interface SessionTurnLoopTarget {
   getRetryOptionsForEndpoint: TurnLoopHost["getRetryOptionsForEndpoint"]
   getBackgroundRetryOptions: TurnLoopHost["getBackgroundRetryOptions"]
   getBareIsolation(): { readonly skipInstructions: boolean; readonly skipAutoMemory: boolean }
+  getAdmittedPlugins?(): ReturnType<NonNullable<TurnLoopHost["getAdmittedPlugins"]>>
+  isInHistorySelectToolsEnabled?(): boolean
+  beginTurnProvenance?(): void
+  recordCapabilityProvenance?: TurnLoopHost["recordCapabilityProvenance"]
+  finalizeTurnProvenance?: TurnLoopHost["finalizeTurnProvenance"]
   getContextNotesStore?(): TurnLoopHost["contextNotesStore"]
   consumeModelSwitchRecalibrationNotice?(): string | undefined
 }
@@ -1445,6 +1497,21 @@ export function buildSessionTurnLoopHost(
     getBackgroundRetryOptions: () => session.getBackgroundRetryOptions(),
     skipInstructions: () => session.getBareIsolation().skipInstructions,
     skipAutoMemory: () => session.getBareIsolation().skipAutoMemory,
+    ...(session.getAdmittedPlugins
+      ? { getAdmittedPlugins: () => session.getAdmittedPlugins!() }
+      : {}),
+    ...(session.isInHistorySelectToolsEnabled
+      ? { isInHistorySelectToolsEnabled: () => session.isInHistorySelectToolsEnabled!() }
+      : {}),
+    ...(session.beginTurnProvenance
+      ? { beginTurnProvenance: () => session.beginTurnProvenance!() }
+      : {}),
+    ...(session.recordCapabilityProvenance
+      ? { recordCapabilityProvenance: (item) => session.recordCapabilityProvenance!(item) }
+      : {}),
+    ...(session.finalizeTurnProvenance
+      ? { finalizeTurnProvenance: () => session.finalizeTurnProvenance!() }
+      : {}),
     ...(session.getContextNotesStore
       ? { contextNotesStore: session.getContextNotesStore() }
       : {}),

@@ -26,6 +26,7 @@ export const PolicyComponentKind = Schema.Literals([
   "host_probes",
   "turn_briefing",
   "tool_select",
+  "capability_shortlist",
   "tool_safety",
   "task_route",
   "escalation",
@@ -167,6 +168,17 @@ const DEFAULT_COMPONENT_SEEDS: ReadonlyArray<PolicyComponentSeed> = [
     threshold: 0.55,
     maxTokens: 800,
     spec: "lean 6-tool default surface + dynamic MCP/extra tool & subdirectory gotchas.md selection"
+  },
+  {
+    id: "so.capability_shortlist",
+    kind: "capability_shortlist",
+    version: "1.0.0",
+    enabled: true,
+    model: NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID,
+    layout: "state_sees_no_questions",
+    threshold: 0.32,
+    maxTokens: 300,
+    spec: "Jev/Olmicro <200ms p95 pre-turn capability shortlist (<= 300 tokens, NIP-EVAL lift + startupEstimatedTokens)"
   },
   {
     id: "so.tool_safety.v1",

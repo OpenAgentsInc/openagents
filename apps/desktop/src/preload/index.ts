@@ -15,6 +15,9 @@ import {
   OA_IPC,
   type DesktopAckPayload,
   type DesktopInitialState,
+  type DesktopMcpAppBridgeInitParams,
+  type DesktopMcpAppBridgeInitResult,
+  type DesktopMcpAppTerminatedEvent,
   type DesktopRpcPayload
 } from "../shared/ipc.ts"
 import { GENERATED_DARKLIT_TOKENS } from "../shared/generatedDarklitTokens.ts"
@@ -67,6 +70,40 @@ function resolveTrustedBootstrapState(): DesktopBootstrapState | null {
   return fallbackBootstrapState
 }
 
+export interface DesktopMcpAppPreloadSurface {
+  readonly initMcpAppBridge: (
+    params: DesktopMcpAppBridgeInitParams
+  ) => Promise<DesktopMcpAppBridgeInitResult>
+  readonly onMcpAppTerminated: (
+    listener: (record: DesktopMcpAppTerminatedEvent) => void
+  ) => () => void
+}
+
+export function createDesktopMcpAppPreloadSurface(ipc: {
+  readonly invoke: (channel: string, ...args: Array<unknown>) => Promise<unknown>
+  readonly on: (
+    channel: string,
+    listener: (_ev: Electron.IpcRendererEvent, data: DesktopMcpAppTerminatedEvent) => void
+  ) => unknown
+  readonly removeListener: (
+    channel: string,
+    listener: (_ev: Electron.IpcRendererEvent, data: DesktopMcpAppTerminatedEvent) => void
+  ) => unknown
+}): DesktopMcpAppPreloadSurface {
+  return {
+    initMcpAppBridge: (params: DesktopMcpAppBridgeInitParams) =>
+      ipc.invoke(OA_IPC.MCP_APP_BRIDGE_INIT, params) as Promise<DesktopMcpAppBridgeInitResult>,
+    onMcpAppTerminated: (listener) => {
+      const wrapped = (_ev: Electron.IpcRendererEvent, data: DesktopMcpAppTerminatedEvent) =>
+        listener(data)
+      ipc.on(OA_IPC.MCP_APP_TERMINATED, wrapped)
+      return () => {
+        ipc.removeListener(OA_IPC.MCP_APP_TERMINATED, wrapped)
+      }
+    }
+  }
+}
+
 const trustedBootstrap = resolveTrustedBootstrapState()
 
 if (trustedBootstrap) {
@@ -85,7 +122,9 @@ if (trustedBootstrap) {
     return () => ipcRenderer.removeListener(channel, wrapped)
   }
 
-  const openAgentsDesktop: OpenAgentsDesktopBridge = {
+  const mcpAppSurface = createDesktopMcpAppPreloadSurface(ipcRenderer)
+
+  const openAgentsDesktop: OpenAgentsDesktopBridge & DesktopMcpAppPreloadSurface = {
     bridgeVersion: DESKTOP_BRIDGE_VERSION,
     initialState: trustedBootstrap,
     capabilities: {
@@ -160,7 +199,9 @@ if (trustedBootstrap) {
         params?: Record<string, unknown>
       ): Promise<T> => ipcRenderer.invoke(OA_IPC.IDE_INVOKE, { method, params }) as Promise<T>,
       onEvent: (listener) => subscribe<unknown>(OA_IPC.IDE_EVENT, listener)
-    }
+    },
+    initMcpAppBridge: mcpAppSurface.initMcpAppBridge,
+    onMcpAppTerminated: mcpAppSurface.onMcpAppTerminated
   }
 
   // Backward-compatible `window.electron` alias backed by synchronous initialState

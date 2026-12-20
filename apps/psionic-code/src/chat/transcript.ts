@@ -34,6 +34,11 @@ import {
   type PsionicSubagentSidechainSchema
 } from "@openagentsinc/shared/psionic-code-wire.ts"
 import {
+  CapabilityProvenanceItemSchema,
+  formatCapabilityProvenancePill,
+  type CapabilityProvenanceItem
+} from "@openagentsinc/shared/plugin-vnext.ts"
+import {
   ATIF_EXT_PSIONIC_CODE,
   ATIF_V2_SCHEMA_VERSION,
   inferActionExecutor,
@@ -66,6 +71,12 @@ import {
   type ChatHarnessMetrics,
   type ChatMessage
 } from "./provider.ts"
+
+export {
+  CapabilityProvenanceItemSchema,
+  formatCapabilityProvenancePill,
+  type CapabilityProvenanceItem
+}
 
 const ASYNC_FLUSH_DELAY_MS = 50
 export const TRANSCRIPT_SUMMARY_CHUNK_BYTES = 32 * 1024
@@ -513,6 +524,7 @@ export interface SessionTranscriptWriter {
     readonly usage?: ChatUsage | undefined
     readonly metrics?: ChatTurnMetrics | undefined
     readonly harness?: ChatHarnessMetrics | undefined
+    readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
   }) => void
   readonly recordCompaction?: (entry: {
     readonly beforeMessages: number
@@ -624,8 +636,15 @@ export interface RestoredSessionTurn {
   readonly tools: ReadonlyArray<RestoredToolCall>
   readonly reply: string
   readonly metrics?: ChatTurnMetrics | undefined
+  readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
   readonly compactionBefore?: ReadonlyArray<CompactionBoundaryMarker> | undefined
   readonly compactionAfter?: ReadonlyArray<CompactionBoundaryMarker> | undefined
+}
+
+export interface SessionLogEntry {
+  readonly turn: number
+  readonly turnId?: TurnId | undefined
+  readonly capabilityProvenance: ReadonlyArray<CapabilityProvenanceItem>
 }
 
 export interface PersistedWatchdogIntervention {
@@ -760,6 +779,7 @@ type TranscriptRecord =
       readonly usage?: ChatUsage | undefined
       readonly metrics?: ChatTurnMetrics | undefined
       readonly harness?: ChatHarnessMetrics | undefined
+      readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
       readonly cumulativeTokens?: number | undefined
     })
   | (DagFields & {
@@ -1059,6 +1079,15 @@ function makeTranscriptWriter(
                     ...(record.usage.cachedInputTokens !== undefined
                       ? { cache_read_tokens: Math.max(0, Math.floor(record.usage.cachedInputTokens)) }
                       : {})
+                  }
+                }
+              : {}),
+            ...(record.capabilityProvenance && record.capabilityProvenance.length > 0
+              ? {
+                  extensions: {
+                    [ATIF_EXT_PSIONIC_CODE]: {
+                      capability_provenance: record.capabilityProvenance
+                    }
                   }
                 }
               : {})
@@ -1870,6 +1899,7 @@ const ParsedTranscriptLineSchema = Schema.fromJsonString(
       thoughtSignatureModelId: Schema.optionalKey(Schema.String),
       usage: Schema.optionalKey(ChatUsage),
       metrics: Schema.optionalKey(ChatTurnMetrics),
+      capabilityProvenance: Schema.optionalKey(Schema.Array(CapabilityProvenanceItemSchema)),
       cumulativeTokens: Schema.optionalKey(Schema.Number)
     }),
     Schema.Struct({
@@ -2490,6 +2520,7 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
       tools: Array<RestoredToolCall>
       reply: string
       metrics?: ChatTurnMetrics | undefined
+      capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
     }
   >()
 
@@ -2787,6 +2818,9 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
           bucket.reasoning = reasoning.length > 0 ? reasoning : bucket.reasoning
           bucket.reply = rec.text
           bucket.metrics = rec.metrics
+          if (rec.capabilityProvenance && rec.capabilityProvenance.length > 0) {
+            bucket.capabilityProvenance = rec.capabilityProvenance
+          }
           historyEndByTurn.set(rec.turn, history.length)
         } else if (reasoning.length > 0 && bucket.reasoning.length === 0) {
           bucket.reasoning = reasoning
@@ -2926,6 +2960,9 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
       tools: data.tools,
       reply: data.reply,
       metrics: data.metrics,
+      ...(data.capabilityProvenance !== undefined
+        ? { capabilityProvenance: data.capabilityProvenance }
+        : {}),
       ...(before !== undefined ? { compactionBefore: before } : {}),
       ...(after !== undefined && after.length > 0 ? { compactionAfter: after } : {})
     }
@@ -3890,13 +3927,29 @@ export function backfillSavedSessionsCatalog(
   }
   const dbPath = resolveSessionCatalogDbPath(dir)
   const res = runSyncWithSessionCatalog(dbPath, (catalog) =>
-    Effect.sync(() =>
-      reconcileSessionsDirectoryWithCatalog(dir, catalog, {
+    Effect.suspend(() => {
+      const reconciled = reconcileSessionsDirectoryWithCatalog(dir, catalog, {
         requireFts: options.includeFts !== false,
         maxFiles: options.maxFiles ?? Number.MAX_SAFE_INTEGER
       })
-    )
+      return Effect.flatMap(catalog.listSessions({ limit: 1 }), () =>
+        options.includeFts !== false
+          ? Effect.map(catalog.searchSessions({ query: "warmup", limit: 1 }), () => reconciled)
+          : Effect.succeed(reconciled)
+      )
+    })
   )
+  // Pre-warm steady-state fast-path entrypoints after bulk backfill so JSC baseline->DFG
+  // compilation (both cwd-filtered and unfiltered SQL/row-decode paths) completes upfront.
+  for (let w = 0; w < 10; w += 1) {
+    const sample = listSavedSessions({ sessionsDir: dir, limit: 20 })
+    const sampleCwd = sample[0]?.cwd ?? ""
+    listSavedSessions({ sessionsDir: dir, cwd: sampleCwd, limit: 20 })
+    if (options.includeFts !== false) {
+      const sampleWord = sample[0]?.firstPrompt.split(/\s+/)[0] ?? "session"
+      searchSavedSessions(sampleWord, { sessionsDir: dir, limit: 20 })
+    }
+  }
   return {
     ...res,
     elapsedMs: performance.now() - started
@@ -3988,15 +4041,18 @@ export function listSavedSessions(
     if (!directoryHasAnyJsonlOrCatalog(dir)) return []
     const maxItems = options.limit ?? 20
     const dbPath = resolveSessionCatalogDbPath(dir)
+    if (fs.existsSync(dbPath) && !fs.statSync(dbPath).isFile()) {
+      return listSavedSessionsJsonlFallback(dir, options)
+    }
     const rows = runSyncWithSessionCatalog(dbPath, (catalog) =>
-      Effect.gen(function* () {
+      Effect.suspend(() => {
         reconcileSessionsDirectoryWithCatalog(dir, catalog, {
           cwdFilter: options.cwd,
           requireFts: false,
           maxFiles: Math.max(METADATA_BACKFILL_CHUNK_LIMIT * 2, maxItems * 2),
           minMatchingTarget: maxItems
         })
-        return yield* catalog.listSessions({
+        return catalog.listSessions({
           cwd: options.cwd,
           limit: maxItems,
           includeEmpty: options.includeEmpty,
@@ -4156,8 +4212,11 @@ export function searchSavedSessions(
     if (!directoryHasAnyJsonlOrCatalog(dir)) return []
     const maxItems = options.limit ?? 20
     const dbPath = resolveSessionCatalogDbPath(dir)
+    if (fs.existsSync(dbPath) && !fs.statSync(dbPath).isFile()) {
+      return searchSavedSessionsJsonlFallback(dir, query, options)
+    }
     const searchRes = runSyncWithSessionCatalog(dbPath, (catalog) =>
-      Effect.gen(function* () {
+      Effect.suspend(() => {
         reconcileSessionsDirectoryWithCatalog(dir, catalog, {
           cwdFilter: options.cwd,
           requireFts: true,
@@ -4166,7 +4225,7 @@ export function searchSavedSessions(
               ? Number.MAX_SAFE_INTEGER
               : DEFAULT_FTS_BACKFILL_MAX_FILES_PER_CALL
         })
-        return yield* catalog.searchSessions({
+        return catalog.searchSessions({
           query,
           cwd: options.cwd,
           limit: maxItems,

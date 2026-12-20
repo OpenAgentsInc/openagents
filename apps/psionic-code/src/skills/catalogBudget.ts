@@ -7,6 +7,64 @@
  * structurally without circular dependencies.
  */
 import path from "node:path"
+import {
+  CAPABILITY_BUDGET_HIGH_WATERMARK_RATIO,
+  CAPABILITY_BUDGET_LOW_WATERMARK_RATIO,
+  computeWorkspaceMcpHysteresisWatermarks,
+  DEFAULT_MAX_CAPABILITY_BUDGET_TOKENS,
+  WorkspaceMcpBudget,
+  type ActiveCapabilityBudgetSlot,
+  type BudgetAdmitResult,
+  type DisclosedCapabilitySchemaEntry,
+  type HysteresisWatermarks,
+  type WorkspaceMcpBudgetSnapshot
+} from "@openagentsinc/agent/plugin/dynamicCapabilityDisclosure.ts"
+
+export {
+  CAPABILITY_BUDGET_HIGH_WATERMARK_RATIO,
+  CAPABILITY_BUDGET_LOW_WATERMARK_RATIO,
+  computeWorkspaceMcpHysteresisWatermarks,
+  DEFAULT_MAX_CAPABILITY_BUDGET_TOKENS,
+  WorkspaceMcpBudget,
+  type ActiveCapabilityBudgetSlot,
+  type BudgetAdmitResult,
+  type DisclosedCapabilitySchemaEntry,
+  type HysteresisWatermarks,
+  type WorkspaceMcpBudgetSnapshot
+}
+
+export const WORKSPACE_MCP_BUDGET_WINDOW_FRACTION = 0.04
+export const MIN_WORKSPACE_MCP_BUDGET_TOKENS = 1_024
+export const MAX_WORKSPACE_MCP_BUDGET_TOKENS = 16_000
+
+/**
+ * Computes the dynamic `WorkspaceMcpBudget` token ceiling for in-history
+ * `select_tools` / `unload_tools` capability schemas (`75% / 37.5%` hysteresis).
+ */
+export function computeSessionCapabilityBudgetTokens(options?: {
+  readonly contextWindowTokens?: number | undefined
+  readonly explicitMaxTokens?: number | undefined
+}): number {
+  if (
+    options?.explicitMaxTokens !== undefined &&
+    Number.isFinite(options.explicitMaxTokens) &&
+    options.explicitMaxTokens >= 64
+  ) {
+    return Math.floor(options.explicitMaxTokens)
+  }
+  if (
+    options?.contextWindowTokens !== undefined &&
+    Number.isFinite(options.contextWindowTokens) &&
+    options.contextWindowTokens > 0
+  ) {
+    const scaled = Math.floor(options.contextWindowTokens * WORKSPACE_MCP_BUDGET_WINDOW_FRACTION)
+    return Math.max(
+      MIN_WORKSPACE_MCP_BUDGET_TOKENS,
+      Math.min(MAX_WORKSPACE_MCP_BUDGET_TOKENS, scaled)
+    )
+  }
+  return DEFAULT_MAX_CAPABILITY_BUDGET_TOKENS
+}
 
 export const DEFAULT_FALLBACK_CATALOG_CHARS = 8_000
 export const MAX_CATALOG_CONTEXT_TOKENS = 10_000

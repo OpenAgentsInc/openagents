@@ -14,9 +14,38 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import {
+  appendPlanModeTurnSuffixReminder,
+  pinEpochToolCatalog,
+  SEARCH_CAPABILITIES_TOOL_NAME,
+  SELECT_TOOLS_TOOL_NAME,
+  SNAPSHOT_A_COMPACT_CORE_TOOL_NAMES,
+  SNAPSHOT_A_META_TOOL_NAMES,
+  UNLOAD_TOOLS_TOOL_NAME,
+  USE_CAPABILITY_TOOL_NAME,
+  type PinEpochToolCatalogOptions,
+  type PinnedEpochToolCatalog,
+  type SnapshotAPinProfile,
+  type WireToolSchemaLike
+} from "../plugin/dynamicCapabilityDisclosure.ts"
 import { PsionicHookBlockedError, PsionicPolicyDeniedError } from "./errors.ts"
 import type { EngineChatMessage, EngineProvenance } from "./contracts.ts"
 import { SessionEventBus, SessionEventBusNode } from "./SessionEventBus.ts"
+
+export {
+  appendPlanModeTurnSuffixReminder,
+  pinEpochToolCatalog,
+  SEARCH_CAPABILITIES_TOOL_NAME,
+  SELECT_TOOLS_TOOL_NAME,
+  SNAPSHOT_A_COMPACT_CORE_TOOL_NAMES,
+  SNAPSHOT_A_META_TOOL_NAMES,
+  UNLOAD_TOOLS_TOOL_NAME,
+  USE_CAPABILITY_TOOL_NAME,
+  type PinEpochToolCatalogOptions,
+  type PinnedEpochToolCatalog,
+  type SnapshotAPinProfile,
+  type WireToolSchemaLike
+}
 
 export const ENGINE_GET_DYNAMIC_TOOLS_NAME = "get_dynamic_tools" as const
 export const ENGINE_CALL_DYNAMIC_TOOL_NAME = "call_dynamic_tool" as const
@@ -64,7 +93,7 @@ export interface ResolvedEffectiveToolTarget<TTool extends EngineSummarizableToo
 }
 
 function extractDeferredTargetArgs(parsedOuter: Record<string, unknown>): string | undefined {
-  const targetNameCandidates = ["name", "tool", "tool_name", "toolName"] as const
+  const targetNameCandidates = ["name", "id", "tool", "tool_name", "toolName"] as const
   let targetName = ""
   for (const key of targetNameCandidates) {
     const val = parsedOuter[key]
@@ -82,6 +111,7 @@ function extractDeferredTargetArgs(parsedOuter: Record<string, unknown>): string
     for (const [key, value] of Object.entries(parsedOuter)) {
       if (
         key !== "name" &&
+        key !== "id" &&
         key !== "tool" &&
         key !== "tool_name" &&
         key !== "toolName" &&
@@ -102,7 +132,7 @@ function extractDeferredTargetArgs(parsedOuter: Record<string, unknown>): string
 }
 
 function extractDeferredTargetName(parsedOuter: Record<string, unknown>): string | undefined {
-  for (const key of ["name", "tool", "tool_name", "toolName"] as const) {
+  for (const key of ["name", "id", "tool", "tool_name", "toolName"] as const) {
     const val = parsedOuter[key]
     if (typeof val === "string" && val.trim().length > 0) {
       const cleanName = val.trim()
@@ -120,6 +150,10 @@ function extractDeferredTargetName(parsedOuter: Record<string, unknown>): string
     }
   }
   return undefined
+}
+
+function isDynamicDispatchWrapperName(name: string): boolean {
+  return name === ENGINE_CALL_DYNAMIC_TOOL_NAME || name === USE_CAPABILITY_TOOL_NAME
 }
 
 /**
@@ -142,7 +176,7 @@ export function unwrapEffectiveToolTarget<TTool extends EngineSummarizableTool>(
     | undefined
 }): ResolvedEffectiveToolTarget<TTool> {
   const { call, tool, deferredCandidatePool, toolMap, customResolver } = input
-  if (tool.name !== ENGINE_CALL_DYNAMIC_TOOL_NAME) {
+  if (!isDynamicDispatchWrapperName(tool.name)) {
     return {
       effectiveTool: tool,
       effectiveName: tool.name,
@@ -164,7 +198,7 @@ export function unwrapEffectiveToolTarget<TTool extends EngineSummarizableTool>(
       }
     }
     const fallback = customResolver(call.arguments, [...toolMap.values()])
-    if (fallback.ok && fallback.tool.name !== ENGINE_CALL_DYNAMIC_TOOL_NAME) {
+    if (fallback.ok && !isDynamicDispatchWrapperName(fallback.tool.name)) {
       return {
         effectiveTool: fallback.tool,
         effectiveName: fallback.tool.name,
@@ -182,7 +216,7 @@ export function unwrapEffectiveToolTarget<TTool extends EngineSummarizableTool>(
     if (targetName && targetRawArgs !== undefined) {
       const candidate =
         deferredCandidatePool.find((c) => c.name === targetName) ?? toolMap.get(targetName)
-      if (candidate && candidate.name !== ENGINE_CALL_DYNAMIC_TOOL_NAME) {
+      if (candidate && !isDynamicDispatchWrapperName(candidate.name)) {
         return {
           effectiveTool: candidate,
           effectiveName: candidate.name,
@@ -269,12 +303,12 @@ export function classifyToolOutputProvenance(
   const trimmed = toolName.trim()
   if (trimmed.length === 0) return "LocalToolObserved"
 
-  if (trimmed === ENGINE_CALL_DYNAMIC_TOOL_NAME && rawArgs) {
+  if (isDynamicDispatchWrapperName(trimmed) && rawArgs) {
     const decoded = decodeJsonRecordOption(rawArgs.trim() || "{}")
     if (Option.isSome(decoded)) {
       const targetName = extractDeferredTargetName(decoded.value)
       const targetArgs = extractDeferredTargetArgs(decoded.value)
-      if (targetName && targetName !== ENGINE_CALL_DYNAMIC_TOOL_NAME) {
+      if (targetName && !isDynamicDispatchWrapperName(targetName)) {
         return classifyToolOutputProvenance(targetName, targetArgs, options)
       }
     }
@@ -465,6 +499,8 @@ export interface PrepareTurnContextInput<TPrepared> {
 }
 
 export interface TurnContextBuilderShape {
+  readonly pinEpochToolCatalog: typeof pinEpochToolCatalog
+  readonly appendPlanModeTurnSuffixReminder: typeof appendPlanModeTurnSuffixReminder
   readonly unwrapToolTarget: typeof unwrapEffectiveToolTarget
   readonly sortToolsByName: typeof sortToolsDeterministicallyByName
   readonly joinProvenance: typeof joinEngineProvenance
@@ -522,6 +558,8 @@ export const makeTurnContextBuilder = Effect.fn("PsionicEngine.TurnContextBuilde
     )
 
     return TurnContextBuilder.of({
+      pinEpochToolCatalog,
+      appendPlanModeTurnSuffixReminder,
       unwrapToolTarget: unwrapEffectiveToolTarget,
       sortToolsByName: sortToolsDeterministicallyByName,
       joinProvenance: joinEngineProvenance,

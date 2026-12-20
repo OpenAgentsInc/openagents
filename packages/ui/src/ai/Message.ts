@@ -3,6 +3,11 @@ import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { extractMessageFromRawBody } from "@openagentsinc/shared/error-format.ts"
 import { GoalVerificationReport } from "@openagentsinc/shared/goal-verification.ts"
+import {
+  formatCapabilityProvenancePill,
+  formatUsdMicrosExact,
+  type CapabilityProvenanceItem
+} from "@openagentsinc/shared/plugin-vnext.ts"
 import type { InferenceStats } from "@openagentsinc/shared/wire.ts"
 import { CopyButton } from "../Button.ts"
 import { Icon, type IconName } from "../Icon.ts"
@@ -470,3 +475,214 @@ export const MessageCopyAction = <Msg>(
       ariaLabel: options.ariaLabel ?? "Copy message"
     }
   })
+
+export type { CapabilityProvenanceItem }
+
+const SAFE_USD_AMOUNT_RE = /^\$\d+\.\d{2,6}$/
+const HEX_SHORT_DIGEST_RE = /^[0-9a-f]{4,64}$/i
+const CONTROL_AND_BIDI_RE = /[\x00-\x1f\x7f-\x9f\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]+/g
+const FORBIDDEN_CRYPTO_SUBSTRING_RE =
+  /(?:bitcoin|lightning|bolt11|millisatoshis?|satoshis?|lnbc[a-z0-9]*|lntb[a-z0-9]*|lnsb[a-z0-9]*|wallet)/gi
+const FORBIDDEN_CRYPTO_UNIT_TOKEN_RE =
+  /(?:(?<![A-Za-z])(?:\d+[\s._:-]*)?(?:msats?|sats?|btc)(?![A-Za-z])|(?<=[a-z0-9])(?:Msats?|Sats?|Btc)(?![a-z]))/g
+
+const scrubForbiddenUiCryptoTerms = (raw: string): string => {
+  let cur = raw.replace(CONTROL_AND_BIDI_RE, "")
+  for (let pass = 0; pass < 8; pass++) {
+    const next = cur
+      .replace(FORBIDDEN_CRYPTO_SUBSTRING_RE, "")
+      .replace(FORBIDDEN_CRYPTO_UNIT_TOKEN_RE, "")
+    if (next === cur) break
+    cur = next
+  }
+  return cur
+}
+
+const cleanIdentifierSlug = (raw: string, fallback: string): string => {
+  const head = (raw.split(/[·\s]/)[0] ?? "").trim()
+  const scrubbed = scrubForbiddenUiCryptoTerms(head)
+    .replace(/[^A-Za-z0-9_.-]+/g, "-")
+    .replace(/[-_.]{2,}/g, "-")
+    .replace(/^[-_.]+|[-_.]+$/g, "")
+  return scrubbed.length > 0 ? scrubbed : fallback
+}
+
+const sanitizeProvenancePluginId = (raw: string | undefined): string | undefined => {
+  if (raw === undefined) return undefined
+  const trimmed = stripLeadingTrailingSlashes(raw.split(/[·\s]/)[0] ?? "")
+  if (trimmed.length === 0) return undefined
+  const slashIdx = trimmed.indexOf("/")
+  if (slashIdx < 0) {
+    return cleanIdentifierSlug(trimmed, "plugin")
+  }
+  const ns = cleanIdentifierSlug(trimmed.slice(0, slashIdx), "plugin")
+  const name = cleanIdentifierSlug(trimmed.slice(slashIdx + 1), "capability")
+  return `${ns}/${name}`
+}
+
+const stripLeadingTrailingSlashes = (value: string): string =>
+  value.trim().replace(/^\/+|\/+$/g, "")
+
+const sanitizeProvenanceCapabilityId = (raw: string | undefined): string | undefined => {
+  if (raw === undefined) return undefined
+  const head = (raw.split(/[·\s@]/)[0] ?? "").trim()
+  if (head.length === 0) return undefined
+  return cleanIdentifierSlug(head, "action")
+}
+
+const sanitizeProvenanceShortDigest = (raw: string | undefined): string | undefined => {
+  if (raw === undefined) return undefined
+  const head = scrubForbiddenUiCryptoTerms((raw.split(/[·\s]/)[0] ?? "").trim()).replace(
+    /^@+/,
+    ""
+  )
+  if (!HEX_SHORT_DIGEST_RE.test(head)) return undefined
+  return head.toLowerCase()
+}
+
+const sanitizeProvenancePillHead = (rawHead: string, fallbackKind: "skill" | "tool"): string => {
+  const withoutControls = rawHead.replace(CONTROL_AND_BIDI_RE, "").trim()
+  const atIdx = withoutControls.indexOf("@")
+  const rawMain = atIdx >= 0 ? withoutControls.slice(0, atIdx) : withoutControls
+  const rawDigest = atIdx >= 0 ? withoutControls.slice(atIdx + 1) : undefined
+  const validDigest = sanitizeProvenanceShortDigest(rawDigest)
+
+  const scrubbedMain = scrubForbiddenUiCryptoTerms(rawMain)
+    .replace(/[^A-Za-z0-9_:./-]+/g, "-")
+    .replace(/[:./-]{2,}/g, (m) => m[0]!)
+    .replace(/^[:./-]+|[:./-]+$/g, "")
+
+  const base =
+    scrubbedMain.length > 0 && scrubbedMain !== "skill" && scrubbedMain !== "tool"
+      ? scrubbedMain
+      : fallbackKind
+  return validDigest ? `${base}@${validDigest}` : base
+}
+
+/**
+ * Strict crypto-free sanitizer for UI capability provenance items (`SPEC.md` §1.4,
+ * `C5-15`, `C5-16`): scrubs control characters and all non-USD crypto/unit terms across
+ * `pluginId`, `capabilityId`, `shortDigest`, and `pillLabel`.
+ */
+export const sanitizeUiCapabilityProvenanceItem = (
+  item: CapabilityProvenanceItem
+): CapabilityProvenanceItem => {
+  if (item.kind === "weights-only") {
+    return {
+      kind: "weights-only",
+      pillLabel: "weights-only"
+    }
+  }
+
+  const segments = item.pillLabel
+    .replace(CONTROL_AND_BIDI_RE, "")
+    .split("·")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0)
+  const rawHead = (segments[0] ?? "").split(/\s+/)[0] ?? ""
+  const safeHead = sanitizeProvenancePillHead(rawHead, item.kind)
+  const usdTail = segments.slice(1).find((seg) => SAFE_USD_AMOUNT_RE.test(seg))
+  const safeUsdMicros =
+    item.usdMicros !== undefined && Number.isFinite(item.usdMicros)
+      ? Math.max(0, Math.round(item.usdMicros))
+      : undefined
+  const safePluginId = sanitizeProvenancePluginId(item.pluginId)
+  const safeCapabilityId = sanitizeProvenanceCapabilityId(item.capabilityId)
+  const safeShortDigest = sanitizeProvenanceShortDigest(item.shortDigest)
+
+  return {
+    kind: item.kind,
+    pillLabel: usdTail && safeUsdMicros === undefined ? `${safeHead} · ${usdTail}` : safeHead,
+    ...(safePluginId !== undefined ? { pluginId: safePluginId } : {}),
+    ...(safeCapabilityId !== undefined ? { capabilityId: safeCapabilityId } : {}),
+    ...(safeShortDigest !== undefined ? { shortDigest: safeShortDigest } : {}),
+    ...(safeUsdMicros !== undefined ? { usdMicros: safeUsdMicros } : {})
+  }
+}
+
+export const formatUiCapabilityProvenancePill = (
+  item: CapabilityProvenanceItem,
+  options?: { readonly showZeroUsd?: boolean | undefined }
+): string => {
+  const sanitized = sanitizeUiCapabilityProvenanceItem(item)
+  const formatted = scrubForbiddenUiCryptoTerms(formatCapabilityProvenancePill(sanitized))
+  if (
+    options?.showZeroUsd === true &&
+    sanitized.kind !== "weights-only" &&
+    sanitized.usdMicros === 0 &&
+    !formatted.includes("$")
+  ) {
+    return `${formatted} · ${formatUsdMicrosExact(0)}`
+  }
+  return formatted
+}
+
+const renderProvenancePillSegments = <Msg>(h: Html.H<Msg>, text: string) => {
+  const dotIdx = text.indexOf(" · $")
+  const mainPart = dotIdx >= 0 ? text.slice(0, dotIdx) : text
+  const usdPart = dotIdx >= 0 ? text.slice(dotIdx + 3) : null
+  const atIdx = mainPart.indexOf("@")
+  const labelPrefix = atIdx >= 0 ? mainPart.slice(0, atIdx) : mainPart
+  const digestSuffix = atIdx >= 0 ? mainPart.slice(atIdx) : null
+
+  return [
+    h.span.children(labelPrefix),
+    digestSuffix !== null ? h.code.class("tabular-nums text-tertiary").children(digestSuffix) : null,
+    usdPart !== null ? h.span.class("text-tertiary").children(" · ") : null,
+    usdPart !== null ? h.code.class("tabular-nums text-secondary").children(usdPart) : null
+  ]
+}
+
+/**
+ * Renders Darklit v2 turn-level capability provenance pills (`weights-only`, `skill:<id>`,
+ * `tool:<id>@<digest>` + USD-only credits). Non-interactive metadata chips with `Psionic Sans`
+ * chrome and `<code>` (`Psionic Mono`) strictly on digests and USD amounts.
+ */
+export const renderCapabilityProvenancePills = <Msg>(
+  h: Html.H<Msg>,
+  items: ReadonlyArray<CapabilityProvenanceItem> | undefined,
+  options?: {
+    readonly testId?: string | undefined
+    readonly showZeroUsd?: boolean | undefined
+  }
+) => {
+  if (!items || items.length === 0) return null
+  const baseTestId = options?.testId ?? "capability-provenance-pills"
+  return h.div
+    .attrs({
+      "data-slot": "capability-provenance",
+      "data-testid": baseTestId,
+      role: "group",
+      "aria-label": "Turn provenance"
+    })
+    .class("flex flex-wrap items-center gap-1.5 oa-text-12 text-secondary")
+    .children(
+      ...items.map((rawItem, idx) => {
+        const sanitized = sanitizeUiCapabilityProvenanceItem(rawItem)
+        const formatted = formatUiCapabilityProvenancePill(sanitized, {
+          showZeroUsd: options?.showZeroUsd
+        })
+        const formattedUsd =
+          sanitized.usdMicros !== undefined ? formatUsdMicrosExact(sanitized.usdMicros) : undefined
+        return h.span
+          .attrs({
+            "data-slot": "capability-provenance-pill",
+            "data-provenance-kind": sanitized.kind,
+            "data-testid": `${baseTestId}-item-${idx}`,
+            ...(formattedUsd !== undefined ? { "data-usd": formattedUsd } : {})
+          })
+          .class(
+            "inline-flex items-center gap-1.5 rounded-lg border border-subtle bg-surface-secondary px-2 py-0.5 oa-text-12 text-secondary tabular-nums"
+          )
+          .children(
+            RingGlyph(h, {
+              state: "idle",
+              settled: sanitized.kind !== "weights-only",
+              size: 10,
+              decorative: true
+            }),
+            ...renderProvenancePillSegments(h, formatted)
+          )
+      })
+    )
+}

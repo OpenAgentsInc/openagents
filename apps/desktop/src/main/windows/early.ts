@@ -22,11 +22,21 @@ import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { fileURLToPath } from "node:url"
 import {
   OA_IPC,
+  validateMcpAppBridgeInitRequest,
   validateThemeChangePayload,
-  validateTrafficLightPositionPayload
+  validateTrafficLightPositionPayload,
+  type McpAppFrameProcessIdentity
 } from "../../shared/ipc.ts"
 import { registerArtifactProtocol } from "../artifacts/artifactProtocol.ts"
 import { registerMcpAppProtocol } from "../mcp/mcpAppProtocol.ts"
+import {
+  DesktopMcpAppWatchdog,
+  findMatchingMcpSubframe,
+  getSharedDesktopMcpAppWatchdog,
+  isMcpAppSourceUrl,
+  resetSharedDesktopMcpAppWatchdogForTests,
+  type WatchdogFrameLike
+} from "../mcp/mcpAppWatchdog.ts"
 import { attachNativeContextMenu, revealInFileManager } from "../native.ts"
 import { defaultDesktopHaptics } from "../native/haptics.ts"
 import { isSmokeExitEnabled } from "../smoke/smokeEnv.ts"
@@ -94,6 +104,127 @@ export function resetEarlyWindowsForTests(): void {
   shellIpcRegistered = false
   createdWindows.clear()
   appWindowCreatedListener = null
+  resetSharedDesktopMcpAppWatchdogForTests()
+}
+
+export interface McpBridgeInitIpcEventLike {
+  readonly senderFrame?: WatchdogFrameLike | null | undefined
+  readonly sender?: {
+    readonly isDestroyed?: (() => boolean) | undefined
+    readonly send?: ((channel: string, ...args: Array<unknown>) => void) | undefined
+    readonly getOSProcessId?: (() => number) | undefined
+    readonly getProcessId?: (() => number) | undefined
+    readonly mainFrame?: WatchdogFrameLike | null | undefined
+  } | null | undefined
+}
+
+/**
+ * Enforces `frame.processId !== appPage.processId` out-of-process verification on the
+ * Desktop `OA_IPC.MCP_APP_BRIDGE_INIT` boundary before delivering MCP App bridge init.
+ * When invoked from the host `mainFrame` (`window.OpenAgentsDesktop.initMcpAppBridge`),
+ * resolves the target child `WebFrameMain` from `mainFrame.framesInSubtree`.
+ */
+export function handleMcpAppBridgeInitIpc(
+  event: McpBridgeInitIpcEventLike | null | undefined,
+  raw: unknown,
+  watchdog: DesktopMcpAppWatchdog = getSharedDesktopMcpAppWatchdog()
+):
+  | {
+      readonly ok: true
+      readonly serialized: string
+      readonly displayMode: string
+      readonly availableDisplayModes: ReadonlyArray<string>
+    }
+  | {
+      readonly ok: false
+      readonly error: string
+      readonly reason: string
+    } {
+  const mainFrame = event?.sender?.mainFrame
+  if (!mainFrame || !isRendererUrl(mainFrame.url)) {
+    return {
+      ok: false,
+      error: "Untrusted host page.",
+      reason: "untrusted_host_page"
+    }
+  }
+  const validated = validateMcpAppBridgeInitRequest(raw)
+  if (!validated) {
+    return {
+      ok: false,
+      error: "Invalid bridge init payload.",
+      reason: "invalid_payload"
+    }
+  }
+
+  const rawSenderFrame = event?.senderFrame
+  const invokedFromMainFrame =
+    !rawSenderFrame ||
+    rawSenderFrame === mainFrame ||
+    !isMcpAppSourceUrl(rawSenderFrame.url)
+
+  const targetGuestFrame: WatchdogFrameLike | null = invokedFromMainFrame
+    ? findMatchingMcpSubframe(mainFrame, validated.frameUrl)
+    : rawSenderFrame
+
+  if (!targetGuestFrame) {
+    return {
+      ok: false,
+      error: "MCP guest frame missing.",
+      reason: "guest_frame_not_found"
+    }
+  }
+
+  const frameIdentity: McpAppFrameProcessIdentity = {
+    processId: typeof targetGuestFrame.processId === "number" ? targetGuestFrame.processId : -1,
+    ...(typeof targetGuestFrame.osProcessId === "number"
+      ? { osProcessId: targetGuestFrame.osProcessId }
+      : {}),
+    url: targetGuestFrame.url ?? validated.frameUrl ?? ""
+  }
+  const hostOsPid =
+    typeof mainFrame.osProcessId === "number"
+      ? mainFrame.osProcessId
+      : typeof event?.sender?.getOSProcessId === "function"
+        ? event.sender.getOSProcessId()
+        : undefined
+  const hostProcessId =
+    typeof mainFrame.processId === "number"
+      ? mainFrame.processId
+      : typeof event?.sender?.getProcessId === "function"
+        ? event.sender.getProcessId()
+        : -1
+  const appPageIdentity: McpAppFrameProcessIdentity = {
+    processId: hostProcessId,
+    ...(typeof hostOsPid === "number" ? { osProcessId: hostOsPid } : {}),
+    url: mainFrame.url ?? ""
+  }
+
+  const outcome = watchdog.verifyAndGateBridgeInit({
+    frame: frameIdentity,
+    appPage: appPageIdentity,
+    requestId: validated.requestId,
+    displayMode: validated.displayMode,
+    notifyHost: (record) => {
+      if (!event?.sender?.isDestroyed?.()) {
+        event?.sender?.send?.(OA_IPC.MCP_APP_TERMINATED, record)
+      }
+    }
+  })
+
+  if (!outcome.ok) {
+    return {
+      ok: false,
+      error: outcome.error.message,
+      reason: outcome.error.reason
+    }
+  }
+  return {
+    ok: true,
+    serialized: outcome.serialized,
+    displayMode: outcome.displayMode,
+    availableDisplayModes: outcome.availableDisplayModes
+  }
 }
 
 function resolveIconPath(mainDir: string): string {
@@ -305,6 +436,10 @@ function registerShellIpcHandlers(): void {
     return revealInFileManager(targetPath)
   })
 
+  ipcMain.handle(OA_IPC.MCP_APP_BRIDGE_INIT, (event, raw: unknown) =>
+    handleMcpAppBridgeInitIpc(event, raw)
+  )
+
   ipcMain.on(OA_IPC.PERFORM_HAPTIC, (event, type: unknown) => {
     if (!isTrustedIpcSender(event)) return
     defaultDesktopHaptics.perform(type)
@@ -404,6 +539,7 @@ export function createAppBrowserWindow(options?: CreateAppBrowserWindowOptions):
   applyColorThemeToBrowserWindow(win, bootstrapState.theme.id, bootstrapState.theme)
   attachNativeContextMenu(win)
   attachWindowChromeEvents(win)
+  const detachMcpWatchdog = getSharedDesktopMcpAppWatchdog().attachToHostWindow(win)
 
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (!isRendererUrl(url)) {
@@ -421,6 +557,7 @@ export function createAppBrowserWindow(options?: CreateAppBrowserWindowOptions):
 
   createdWindows.add(win)
   win.once("closed", () => {
+    detachMcpWatchdog()
     createdWindows.delete(win)
     if (earlyWindow === win) {
       earlyWindow = null

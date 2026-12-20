@@ -109,6 +109,10 @@ export const ARTIFACT_HOST = "preview" as const
 export const MCP_APP_PROTOCOL = "oa-mcp-app" as const
 export const MCP_APP_HOST = "panel" as const
 
+export const MCP_APP_DISPLAY_MODES = ["inline", "panel", "sidebar", "fullscreen"] as const
+export const McpAppDisplayModeSchema = Schema.Literals(MCP_APP_DISPLAY_MODES)
+export type McpAppDisplayMode = typeof McpAppDisplayModeSchema.Type
+
 /** Hard `256 KiB` ceiling for string-only `oa-mcp-app://` `postMessage` frames (#14271). */
 export const MAX_MCP_APP_POSTMESSAGE_BYTES = 256 * 1024
 
@@ -138,7 +142,9 @@ export const OA_IPC = {
   REVEAL_IN_FILE_MANAGER: "oa:desktop:reveal-in-file-manager",
   PERFORM_HAPTIC: "oa:desktop:perform-haptic",
   SYSTEM_SUSPEND: "oa:desktop:system-suspend",
-  SYSTEM_RESUME: "oa:desktop:system-resume"
+  SYSTEM_RESUME: "oa:desktop:system-resume",
+  MCP_APP_BRIDGE_INIT: "oa:desktop:mcp-app-bridge-init",
+  MCP_APP_TERMINATED: "oa:desktop:mcp-app-terminated"
 } as const
 
 export interface DesktopInitialState {
@@ -905,4 +911,99 @@ export const validateMcpAppPostMessage = (raw: unknown): McpAppPostMessageValida
   } catch {
     return { ok: false, reason: "schema_validation_failed", byteLength }
   }
+}
+
+export const validateMcpAppDisplayMode = (raw: unknown): McpAppDisplayMode | null => {
+  const decoded = Schema.decodeUnknownOption(McpAppDisplayModeSchema)(raw)
+  return decoded._tag === "Some" ? decoded.value : null
+}
+
+export interface McpAppFrameProcessIdentity {
+  readonly processId: number
+  readonly osProcessId?: number | undefined
+  readonly url?: string | null | undefined
+}
+
+export const McpAppFrameProcessIdentitySchema = Schema.Struct({
+  processId: Schema.Finite,
+  osProcessId: Schema.optional(Schema.Finite),
+  url: Schema.optional(Schema.NullOr(Schema.String))
+})
+
+export const McpAppBridgeInitRequestSchema = Schema.Struct({
+  requestId: Schema.Union([Schema.String, Schema.Finite]),
+  frameUrl: Schema.optional(Schema.String),
+  displayMode: Schema.optional(McpAppDisplayModeSchema)
+})
+export type McpAppBridgeInitRequest = typeof McpAppBridgeInitRequestSchema.Type
+
+export interface DesktopMcpAppBridgeInitParams {
+  readonly requestId: string | number
+  readonly frameUrl?: string | undefined
+  readonly displayMode?: McpAppDisplayMode | undefined
+}
+
+export interface DesktopMcpAppBridgeInitResult {
+  readonly ok: boolean
+  readonly serialized?: string | undefined
+  readonly displayMode?: string | undefined
+  readonly availableDisplayModes?: ReadonlyArray<string> | undefined
+  readonly error?: string | undefined
+  readonly reason?: string | undefined
+}
+
+export interface DesktopMcpAppTerminatedEvent {
+  readonly appId: string
+  readonly frameUrl: string
+  readonly guestOsPid: number | null
+  readonly frameProcessId: number | null
+  readonly hostProcessId: number | null
+  readonly reason: string
+  readonly detail: string
+  readonly sigkillSent: boolean
+  readonly quarantined: boolean
+  readonly uiState: string
+  readonly terminatedAtMs: number
+}
+
+export const validateMcpAppBridgeInitRequest = (
+  raw: unknown
+): McpAppBridgeInitRequest | null => {
+  const decoded = Schema.decodeUnknownOption(McpAppBridgeInitRequestSchema)(raw)
+  if (decoded._tag === "None") return null
+  if (typeof decoded.value.requestId === "string" && decoded.value.requestId.trim().length === 0) {
+    return null
+  }
+  const trimmedFrameUrl = decoded.value.frameUrl?.trim()
+  return {
+    requestId: decoded.value.requestId,
+    ...(trimmedFrameUrl ? { frameUrl: trimmedFrameUrl } : {}),
+    ...(decoded.value.displayMode !== undefined ? { displayMode: decoded.value.displayMode } : {})
+  }
+}
+
+/**
+ * Verifies out-of-process renderer isolation (`frame.processId !== appPage.processId`)
+ * before delivering MCP App bridge initialization (`PLG-04`, `#14931`).
+ */
+export const isOutOfProcessMcpFrame = (
+  frame: McpAppFrameProcessIdentity | null | undefined,
+  appPage: McpAppFrameProcessIdentity | null | undefined
+): boolean => {
+  if (!frame || !appPage) return false
+  if (!Number.isInteger(frame.processId) || frame.processId <= 0) return false
+  if (!Number.isInteger(appPage.processId) || appPage.processId <= 0) return false
+  if (frame.processId === appPage.processId) return false
+  if (
+    frame.osProcessId !== undefined &&
+    appPage.osProcessId !== undefined &&
+    Number.isInteger(frame.osProcessId) &&
+    Number.isInteger(appPage.osProcessId) &&
+    frame.osProcessId > 0 &&
+    appPage.osProcessId > 0 &&
+    frame.osProcessId === appPage.osProcessId
+  ) {
+    return false
+  }
+  return true
 }

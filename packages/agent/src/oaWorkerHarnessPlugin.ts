@@ -6,7 +6,23 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { Plugin } from "./engine/pluginContract.ts"
-import { Context, Effect } from "effect"
+import type { NipEvalReceiptV2, ResolvedPluginSnapshot } from "@openagentsinc/shared/plugin-vnext.ts"
+import { Context, Duration, Effect, Option } from "effect"
+import {
+  appendCapabilityShortlistToUserSuffix,
+  buildCandidatesFromPluginSnapshots,
+  CAPABILITY_SHORTLIST_MAX_TOKENS,
+  CAPABILITY_SHORTLIST_P95_BUDGET_MS,
+  DynamicCapabilityDisclosureController,
+  FakeModelContinuityLedger,
+  formatCapabilityShortlistBlock,
+  pinEpochToolCatalog,
+  rankCapabilityShortlistDeterministic,
+  SNAPSHOT_A_COMPACT_CORE_TOOL_NAMES,
+  WorkspaceMcpBudget,
+  type CapabilityCatalogCandidate,
+  type CapabilityShortlistScoreOutput
+} from "./plugin/dynamicCapabilityDisclosure.ts"
 import {
   PersistentAgentFileStore,
   resolveOpenAgentsStoresRoot,
@@ -77,9 +93,120 @@ import { registerHarnessToolsAndAgents } from "./plugin/toolRegistration.ts"
 
 export {
   type ActiveProviderAndContext,
+  appendCapabilityShortlistToUserSuffix,
   asRecord,
-  type OaWorkerHarnessPluginOptions
+  type CapabilityCatalogCandidate,
+  type CapabilityShortlistScoreOutput,
+  DynamicCapabilityDisclosureController,
+  FakeModelContinuityLedger,
+  formatCapabilityShortlistBlock,
+  type OaWorkerHarnessPluginOptions,
+  pinEpochToolCatalog,
+  rankCapabilityShortlistDeterministic,
+  SNAPSHOT_A_COMPACT_CORE_TOOL_NAMES,
+  WorkspaceMcpBudget
 }
+
+export interface HarnessTurnCapabilityShortlistInput {
+  readonly userPrompt: string
+  readonly admittedPlugins?: ReadonlyArray<ResolvedPluginSnapshot> | undefined
+  readonly extraCandidates?: ReadonlyArray<CapabilityCatalogCandidate> | undefined
+  readonly evalReceipts?: ReadonlyArray<NipEvalReceiptV2> | undefined
+  readonly budgetMs?: number | undefined
+  readonly maxTokens?: number | undefined
+  readonly sidecarReranker?:
+    | ((
+        prompt: string,
+        candidates: ReadonlyArray<CapabilityCatalogCandidate>
+      ) => Effect.Effect<ReadonlyMap<string, number>>)
+    | undefined
+}
+
+/**
+ * Computes the Stage-4 (`PLG-04`) `< 200ms` p95 pre-turn `<capability-shortlist>` tail briefing
+ * (`<= 300` tokens) over admitted `ResolvedPluginSnapshot`s + `NIP-EVAL` (`kind:3189`) receipts,
+ * falling back deterministically to the lexical/BM25 ranker if an optional `Olmicro` sidecar
+ * exceeds `budgetMs` (`prefixInvalidations === 0`).
+ */
+export const buildHarnessTurnCapabilityShortlistEffect = (
+  input: HarnessTurnCapabilityShortlistInput
+): Effect.Effect<
+  CapabilityShortlistScoreOutput & {
+    readonly fallback: boolean
+  }
+> =>
+  Effect.gen(function* () {
+    const startedMs = performance.now()
+    const budgetMs = Math.max(
+      10,
+      Math.min(
+        CAPABILITY_SHORTLIST_P95_BUDGET_MS,
+        Math.floor(input.budgetMs ?? CAPABILITY_SHORTLIST_P95_BUDGET_MS - 30)
+      )
+    )
+    const maxTokens = Math.min(
+      CAPABILITY_SHORTLIST_MAX_TOKENS,
+      Math.max(48, Math.floor(input.maxTokens ?? CAPABILITY_SHORTLIST_MAX_TOKENS))
+    )
+    const candidates: ReadonlyArray<CapabilityCatalogCandidate> = [
+      ...(input.extraCandidates ?? []),
+      ...(input.admittedPlugins ? buildCandidatesFromPluginSnapshots(input.admittedPlugins) : [])
+    ]
+
+    const deterministic = rankCapabilityShortlistDeterministic({
+      userPrompt: input.userPrompt,
+      candidates,
+      evalReceipts: input.evalReceipts,
+      maxTokens
+    })
+
+    if (!input.sidecarReranker || deterministic.shortlisted.length <= 1) {
+      return {
+        ...deterministic,
+        elapsedMs: Math.max(deterministic.elapsedMs, performance.now() - startedMs),
+        fallback: input.sidecarReranker === undefined
+      }
+    }
+
+    const rerankedOpt = yield* input
+      .sidecarReranker(
+        input.userPrompt,
+        deterministic.shortlisted.map((s) => s.candidate)
+      )
+      .pipe(Effect.timeoutOption(Duration.millis(budgetMs)))
+
+    if (Option.isNone(rerankedOpt)) {
+      return {
+        ...deterministic,
+        elapsedMs: Math.max(0, performance.now() - startedMs),
+        fallback: true
+      }
+    }
+
+    const weights = rerankedOpt.value
+    const blended = deterministic.shortlisted
+      .map((entry) => {
+        const sidecarProb = weights.get(entry.candidate.id)
+        if (sidecarProb === undefined || !Number.isFinite(sidecarProb)) return entry
+        const clamped = Math.max(0, Math.min(1, sidecarProb))
+        return {
+          ...entry,
+          score: Math.round((entry.score * 0.55 + clamped * 0.45) * 10_000) / 10_000
+        }
+      })
+      .sort((a, b) => b.score - a.score)
+
+    const formatted = formatCapabilityShortlistBlock(blended, maxTokens)
+    return {
+      shortlisted: formatted.included,
+      shortlistBlock: formatted.block,
+      estimatedTokens: formatted.estimatedTokens,
+      suppressedByRestraint: formatted.included.length === 0,
+      totalIndexed: deterministic.totalIndexed,
+      elapsedMs: Math.max(0, performance.now() - startedMs),
+      fallback: false
+    }
+  })
 
 export const createOaWorkerHarnessPlugin = (
   options: OaWorkerHarnessPluginOptions

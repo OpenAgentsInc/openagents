@@ -1484,11 +1484,7 @@ export const ActivityGroup = Html.component({
     })
 
     return h.div
-      .attrs({
-        "data-slot": "act-group",
-        "data-live": live ? "true" : undefined,
-        "data-testid": "ai-activity-group"
-      })
+      .attrs({ "data-slot": "act-group", "data-live": live ? "true" : undefined, "data-testid": "ai-activity-group" })
       .children(
         ExecutionRail(h, {
           label: formatActivitySummary(props.items, { live, workedSeconds }),

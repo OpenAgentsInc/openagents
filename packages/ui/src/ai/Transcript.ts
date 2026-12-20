@@ -3,6 +3,7 @@ import type { Html } from "effect/ui/html"
 import { hasMultipleMessageAuthors } from "@openagentsinc/shared/cloud-wire.ts"
 import { stripInternalCoordinatorPreamble } from "@openagentsinc/shared/project-chats.ts"
 import type { ActivityLogDisplayMode } from "@openagentsinc/shared/thread-hygiene.ts"
+import type { CapabilityProvenanceItem } from "@openagentsinc/shared/plugin-vnext.ts"
 import type { ChatMessage, InferenceStats } from "@openagentsinc/shared/wire.ts"
 import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar.ts"
 import { EmptyChat } from "./EmptyChat.ts"
@@ -10,6 +11,7 @@ import { type McpElicitationResolvedState } from "./McpElicitationCard.ts"
 import { formatTurnInfoText } from "./Message.ts"
 import {
   renderMessageRow,
+  type McpAppDisplayModePayload,
   type McpAppMessagePayload,
   type McpAppOpenLinkPayload,
   type McpAppToolCallPayload,
@@ -49,6 +51,10 @@ export const renderTranscript = <Msg>(
     readonly theme?: "dark" | "light" | undefined
     readonly modelLabel?: string | undefined
     readonly lastStats?: InferenceStats | null | undefined
+    readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
+    readonly capabilityProvenanceByMessageId?:
+      | Readonly<Record<string, ReadonlyArray<CapabilityProvenanceItem>>>
+      | undefined
     readonly phase?: string | null | undefined
     readonly phaseDetail?: string | null | undefined
     readonly extraBottomClearance?: boolean | undefined
@@ -75,6 +81,7 @@ export const renderTranscript = <Msg>(
     readonly onMcpAppToolCall?: ((payload: McpAppToolCallPayload) => Msg) | undefined
     readonly onMcpAppMessage?: ((payload: McpAppMessagePayload) => Msg) | undefined
     readonly onMcpAppOpenLink?: ((payload: McpAppOpenLinkPayload) => Msg) | undefined
+    readonly onMcpAppDisplayModeChange?: ((payload: McpAppDisplayModePayload) => Msg) | undefined
     readonly onSelectSubagent?: ((id: string) => Msg) | undefined
     readonly onStopSubagent?: ((id: string) => Msg) | undefined
     readonly selectedRsiCapMicrosByLoopId?: MessageRowOptions<Msg>["selectedRsiCapMicrosByLoopId"]
@@ -154,6 +161,15 @@ export const renderTranscript = <Msg>(
                 const msgProvider = msg.providerLabel ?? options?.providerLabel
                 const msgStats =
                   msg.stats ?? (index === lastAssistantIndex ? options?.lastStats : undefined)
+                const msgAttachedProvenance = (
+                  msg as ChatMessage & {
+                    readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
+                  }
+                ).capabilityProvenance
+                const msgProvenance =
+                  options?.capabilityProvenanceByMessageId?.[msg.id] ??
+                  msgAttachedProvenance ??
+                  (index === lastAssistantIndex ? options?.capabilityProvenance : undefined)
                 const infoText = formatTurnInfoText({
                   providerLabel: msgProvider,
                   modelLabel: msgModel,
@@ -182,6 +198,7 @@ export const renderTranscript = <Msg>(
                     prevUserText: prevUserByIndex[index],
                     infoText,
                     verification: msg.verification,
+                    capabilityProvenance: msgProvenance,
                     phase: msg.streaming ? options?.phase : undefined,
                     phaseDetail: msg.streaming ? options?.phaseDetail : undefined,
                     speakingMessageId: options?.speakingMessageId,
@@ -208,6 +225,7 @@ export const renderTranscript = <Msg>(
                     onMcpAppToolCall: options?.onMcpAppToolCall,
                     onMcpAppMessage: options?.onMcpAppMessage,
                     onMcpAppOpenLink: options?.onMcpAppOpenLink,
+                    onMcpAppDisplayModeChange: options?.onMcpAppDisplayModeChange,
                     onSelectSubagent: options?.onSelectSubagent,
                     onStopSubagent: options?.onStopSubagent,
                     selectedRsiCapMicrosByLoopId: options?.selectedRsiCapMicrosByLoopId,

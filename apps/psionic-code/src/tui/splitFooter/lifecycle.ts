@@ -24,6 +24,10 @@ import {
   type ScreenMode,
   type TreeSitterClient
 } from "@opentui/core"
+import {
+  formatCapabilityProvenancePill,
+  type CapabilityProvenanceItem
+} from "@openagentsinc/shared/plugin-vnext.ts"
 import type { ChatEndpoint } from "../../chat/provider.ts"
 import type { TuiSessionController } from "../../contracts/sessionView.ts"
 import {
@@ -248,11 +252,23 @@ export function buildSplitFooterWelcomeSplash(options: {
 export type SplitFooterHistoryItem =
   | { readonly kind: "welcome" }
   | { readonly kind: "user"; readonly text: string }
-  | { readonly kind: "turn"; readonly snapshot: StaticTurnSnapshot }
+  | {
+      readonly kind: "turn"
+      readonly snapshot: StaticTurnSnapshot
+      readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
+    }
+  | { readonly kind: "provenance"; readonly items: ReadonlyArray<CapabilityProvenanceItem> }
   | { readonly kind: "notice"; readonly text: string; readonly color?: string | undefined }
   | { readonly kind: "markdown-block"; readonly markdown: string }
   | { readonly kind: "diff-block"; readonly lines: ReadonlyArray<ClassifiedDiffLine> }
   | { readonly kind: "tool-result"; readonly tool: ToolRenderInput }
+
+export function formatSplitFooterProvenanceLine(
+  items: ReadonlyArray<CapabilityProvenanceItem>
+): string {
+  if (items.length === 0) return ""
+  return `provenance · ${items.map((item) => formatCapabilityProvenancePill(item)).join(" · ")}`
+}
 
 type ActiveTurnCompletedSegment =
   | { readonly kind: "thinking"; readonly content: string; readonly stepIndex: number }
@@ -765,8 +781,22 @@ export class SplitFooterController {
         return [{ kind: "diff-block", lines: item.lines }]
       case "tool-result":
         return [{ kind: "tool-result", tool: item.tool, partId: item.tool.id, turnId: historySeq }]
-      case "turn":
-        return this.expandTurnSnapshotToCommits(item.snapshot, historySeq)
+      case "provenance": {
+        const line = formatSplitFooterProvenanceLine(item.items)
+        return line.length > 0
+          ? [{ kind: "notice", text: line, color: this.opts.getTheme().text.muted }]
+          : []
+      }
+      case "turn": {
+        const commits = [...this.expandTurnSnapshotToCommits(item.snapshot, historySeq)]
+        if (item.capabilityProvenance && item.capabilityProvenance.length > 0) {
+          const line = formatSplitFooterProvenanceLine(item.capabilityProvenance)
+          if (line.length > 0) {
+            commits.push({ kind: "notice", text: line, color: this.opts.getTheme().text.muted })
+          }
+        }
+        return commits
+      }
     }
   }
 
@@ -876,6 +906,17 @@ export class SplitFooterController {
     this.enqueueIfLiveSplitFooter({ kind: "notice", text, color })
   }
 
+  public emitProvenancePills(items: ReadonlyArray<CapabilityProvenanceItem>): void {
+    if (items.length === 0) return
+    const line = formatSplitFooterProvenanceLine(items)
+    this.history.push({ kind: "provenance", items })
+    if (line.length > 0) {
+      const hasExternal = items.some((i) => i.kind !== "weights-only")
+      const color = hasExternal ? this.opts.getTheme().text.accent : this.opts.getTheme().text.muted
+      this.enqueueIfLiveSplitFooter({ kind: "notice", text: line, color })
+    }
+  }
+
   public emitMarkdownBlock(markdown: string): void {
     this.history.push({ kind: "markdown-block", markdown })
     this.enqueueIfLiveSplitFooter({ kind: "markdown-block", markdown })
@@ -924,7 +965,10 @@ export class SplitFooterController {
         metrics: turn.metrics,
         compactionBefore: turn.compactionBefore,
         compactionAfter: turn.compactionAfter
-      }
+      },
+      ...(turn.capabilityProvenance && turn.capabilityProvenance.length > 0
+        ? { capabilityProvenance: turn.capabilityProvenance }
+        : {})
     })
   }
 

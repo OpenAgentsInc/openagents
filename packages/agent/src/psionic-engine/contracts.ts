@@ -4,8 +4,15 @@
  *
  * Pure local core — zero cloud URLs, hosted auth, or third-party provider literals.
  */
+import {
+  CapabilityProvenanceItemSchema,
+  formatCapabilityProvenancePill,
+  type CapabilityProvenanceItem
+} from "@openagentsinc/shared/plugin-vnext.ts"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+
+export { CapabilityProvenanceItemSchema, formatCapabilityProvenancePill, type CapabilityProvenanceItem }
 
 export const PSIONIC_WIRE_HEADER = "X-Psionic-Wire" as const
 export const PSIONIC_WIRE_V2 = "v2" as const
@@ -325,6 +332,15 @@ export const EngineTurnMetrics = Schema.Struct({
   execVmReceipts: Schema.optional(Schema.Array(EngineExecVmReceipt))
 })
 
+export const EngineCapabilityProvenanceItem = Schema.Struct({
+  kind: Schema.Literals(["weights-only", "skill", "tool"]),
+  pillLabel: Schema.String,
+  pluginId: Schema.optional(Schema.String),
+  capabilityId: Schema.optional(Schema.String),
+  shortDigest: Schema.optional(Schema.String),
+  usdMicros: Schema.optional(Schema.Number)
+})
+
 export const EngineTurnEvent = Schema.TaggedUnion({
   Delta: {
     turnId: Schema.optional(TurnId),
@@ -393,10 +409,88 @@ export const EngineTurnEvent = Schema.TaggedUnion({
     toolCalls: Schema.optional(Schema.Array(EngineToolCall)),
     usage: Schema.optional(EngineUsage),
     metrics: Schema.optional(EngineTurnMetrics),
-    roundsExecuted: Schema.optional(Schema.Int)
+    roundsExecuted: Schema.optional(Schema.Int),
+    capabilityProvenance: Schema.optional(Schema.Array(EngineCapabilityProvenanceItem))
+  },
+  TurnCompleted: {
+    turnId: Schema.optional(TurnId),
+    capabilityProvenance: Schema.Array(EngineCapabilityProvenanceItem),
+    usage: Schema.optional(EngineUsage),
+    metrics: Schema.optional(EngineTurnMetrics)
   }
 })
 export type EngineTurnEvent = typeof EngineTurnEvent.Type
+
+export const WEIGHTS_ONLY_PROVENANCE_ITEM: CapabilityProvenanceItem = Object.freeze({
+  kind: "weights-only",
+  pillLabel: "weights-only"
+})
+
+export interface TurnCapabilityInvocationRecord {
+  readonly kind: "skill" | "tool"
+  readonly pluginId: string
+  readonly capabilityId: string
+  readonly releaseDigest?: string | undefined
+  readonly shortDigest?: string | undefined
+  readonly usdMicros?: number | undefined
+}
+
+/**
+ * Deterministically derives turn-level `CapabilityProvenanceItem[]` (`SPEC.md` §2.5):
+ * - `"weights-only"` when zero skills or plugin/MCP tools were invoked on the turn
+ * - `"skill:<pluginId>/<skillId>@<shortDigest>"` for invoked skills
+ * - `"tool:<pluginId>.<fn>@<shortDigest>"` (plus `usdMicros` in UI model) for invoked tools
+ */
+export function deriveTurnCapabilityProvenance(
+  invocations: ReadonlyArray<TurnCapabilityInvocationRecord>
+): ReadonlyArray<CapabilityProvenanceItem> {
+  if (invocations.length === 0) {
+    return [WEIGHTS_ONLY_PROVENANCE_ITEM]
+  }
+  const byKey = new Map<string, CapabilityProvenanceItem>()
+  const order: Array<string> = []
+
+  for (const inv of invocations) {
+    const pluginId = inv.pluginId.trim() || "local/builtin"
+    const capabilityId = inv.capabilityId.trim() || "unknown"
+    const shortDigest = (inv.shortDigest ?? inv.releaseDigest?.slice(0, 12) ?? "").trim()
+    const key = `${inv.kind}:${pluginId}:${capabilityId}:${shortDigest}`
+    const prev = byKey.get(key)
+    const addUsd =
+      inv.usdMicros !== undefined && Number.isFinite(inv.usdMicros) && inv.usdMicros > 0
+        ? Math.round(inv.usdMicros)
+        : 0
+    const totalUsd = (prev?.usdMicros ?? 0) + addUsd
+    const draft: CapabilityProvenanceItem = {
+      kind: inv.kind,
+      pillLabel: "",
+      pluginId,
+      capabilityId,
+      ...(shortDigest.length > 0 ? { shortDigest } : {}),
+      ...(totalUsd > 0 ? { usdMicros: totalUsd } : {})
+    }
+    const item: CapabilityProvenanceItem = {
+      ...draft,
+      pillLabel: formatCapabilityProvenancePill(draft)
+    }
+    if (!byKey.has(key)) {
+      order.push(key)
+    }
+    byKey.set(key, item)
+  }
+
+  return order.flatMap((k) => {
+    const entry = byKey.get(k)
+    return entry ? [entry] : []
+  })
+}
+
+export function formatTurnCapabilityProvenanceLine(
+  items: ReadonlyArray<CapabilityProvenanceItem>
+): string {
+  const effective = items.length > 0 ? items : [WEIGHTS_ONLY_PROVENANCE_ITEM]
+  return effective.map((item) => formatCapabilityProvenancePill(item)).join(" · ")
+}
 
 export const ProviderRoundStreamEvent = Schema.TaggedUnion({
   Ping: {

@@ -15,6 +15,20 @@
  *   effective_cost = usd_cost + lambda_time * est_seconds + fail_prob * recovery_usd
  */
 import crypto from "node:crypto"
+import {
+  appendCapabilityShortlistToUserSuffix,
+  buildCandidatesFromPluginSnapshots,
+  CAPABILITY_SHORTLIST_MAX_TOKENS,
+  CAPABILITY_SHORTLIST_P95_BUDGET_MS,
+  CapabilityShortlistIndex,
+  DEFAULT_SHORTLIST_RESTRAINT_THRESHOLD,
+  formatCapabilityShortlistBlock,
+  type CapabilityCatalogCandidate,
+  type CapabilityShortlistScoreOutput,
+  type RankedCapabilityCandidate
+} from "@openagentsinc/agent/plugin/dynamicCapabilityDisclosure.ts"
+import type { NipEvalReceiptV2, ResolvedPluginSnapshot } from "@openagentsinc/shared/plugin-vnext.ts"
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
@@ -25,7 +39,8 @@ import {
   isChoiceAnswer,
   isNoulAnswer,
   requestSystemOneDecision,
-  type DecisionEndpoint
+  type DecisionEndpoint,
+  type SystemOneQuestion
 } from "@openagentsinc/agent/providers/systemOneDecision.ts"
 import {
   DEFAULT_DECISION_GATE_SETTINGS,
@@ -509,4 +524,290 @@ export const routeTaskExecution = (
       reason,
       receipt
     }
+  })
+
+// ---------------------------------------------------------------------------
+// Stage 4 (`PLG-04`, `#14931`) — `< 200ms` p95 `Jev`/`Olmicro` Capability Shortlist Router
+// (Consumed directly by live `ChatSession` turns AND Stage 5 Psionic Gym `--ablation with-without`)
+// ---------------------------------------------------------------------------
+
+export const JEV_SHORTLIST_P95_BUDGET_MS = CAPABILITY_SHORTLIST_P95_BUDGET_MS
+export const JEV_SHORTLIST_MAX_TOKENS = CAPABILITY_SHORTLIST_MAX_TOKENS
+
+export {
+  appendCapabilityShortlistToUserSuffix,
+  buildCandidatesFromPluginSnapshots,
+  CapabilityShortlistIndex,
+  DEFAULT_SHORTLIST_RESTRAINT_THRESHOLD,
+  formatCapabilityShortlistBlock,
+  type CapabilityCatalogCandidate,
+  type CapabilityShortlistScoreOutput,
+  type RankedCapabilityCandidate
+}
+
+export interface RankTurnCapabilitiesInput {
+  readonly userPrompt: string
+  readonly admittedPlugins?: ReadonlyArray<ResolvedPluginSnapshot> | undefined
+  readonly skills?:
+    | ReadonlyArray<{
+        readonly name: string
+        readonly description: string
+        readonly estimatedTokens?: number | undefined
+      }>
+    | undefined
+  readonly mcpTools?:
+    | ReadonlyArray<{
+        readonly name: string
+        readonly description: string
+        readonly parameters?: object | undefined
+      }>
+    | undefined
+  readonly extraCandidates?: ReadonlyArray<CapabilityCatalogCandidate> | undefined
+  readonly evalReceipts?: ReadonlyArray<NipEvalReceiptV2> | undefined
+  readonly descriptionsByKey?: ReadonlyMap<string, string> | undefined
+  readonly maxShortlistItems?: number | undefined
+  readonly maxTokens?: number | undefined
+  readonly restraintThreshold?: number | undefined
+}
+
+export interface TurnCapabilityShortlistDecision extends CapabilityShortlistScoreOutput {
+  readonly latencyMs: number
+  readonly fallback: boolean
+  readonly receipt: DecisionAuditReceipt
+}
+
+export function collectTurnCapabilityCandidates(
+  input: Omit<RankTurnCapabilitiesInput, "userPrompt">
+): ReadonlyArray<CapabilityCatalogCandidate> {
+  const out: Array<CapabilityCatalogCandidate> = []
+  const seen = new Set<string>()
+
+  const pushUnique = (cand: CapabilityCatalogCandidate): void => {
+    const key = cand.id.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push(cand)
+  }
+
+  if (input.admittedPlugins && input.admittedPlugins.length > 0) {
+    for (const c of buildCandidatesFromPluginSnapshots(
+      input.admittedPlugins,
+      input.descriptionsByKey
+    )) {
+      pushUnique(c)
+    }
+  }
+
+  for (const s of input.skills ?? []) {
+    const cleanName = s.name.trim()
+    if (!cleanName) continue
+    pushUnique({
+      id: cleanName.startsWith("skill:") ? cleanName : `skill:${cleanName}`,
+      kind: "skill",
+      capabilityName: cleanName,
+      description: s.description,
+      startupEstimatedTokens: Math.max(
+        16,
+        s.estimatedTokens ?? Math.ceil(s.description.length / 4)
+      ),
+      priceUsdMicros: 0,
+      parametersSchema: {
+        type: "object",
+        properties: { name: { type: "string" }, args: { type: "string" } },
+        required: []
+      }
+    })
+  }
+
+  for (const m of input.mcpTools ?? []) {
+    const cleanName = m.name.trim()
+    if (!cleanName) continue
+    pushUnique({
+      id: cleanName,
+      kind: "mcp",
+      capabilityName: cleanName,
+      description: m.description,
+      startupEstimatedTokens: Math.max(24, Math.ceil(m.description.length / 4)),
+      priceUsdMicros: 0,
+      parametersSchema: m.parameters ?? { type: "object", additionalProperties: true }
+    })
+  }
+
+  for (const extra of input.extraCandidates ?? []) {
+    pushUnique(extra)
+  }
+
+  return out
+}
+
+/**
+ * Pure deterministic `< 5ms` Stage-4 `Jev` capability ranker factoring query relevance,
+ * `startupEstimatedTokens`, Restraint suppression, and verified `NIP-EVAL` (`kind:3189`)
+ * Reach/Restraint marginal lift deltas.
+ */
+export function rankTurnCapabilities(
+  input: RankTurnCapabilitiesInput
+): CapabilityShortlistScoreOutput {
+  const candidates = collectTurnCapabilityCandidates(input)
+  const index = new CapabilityShortlistIndex(candidates)
+  return index.rank({
+    userPrompt: input.userPrompt,
+    evalReceipts: input.evalReceipts,
+    maxShortlistItems: input.maxShortlistItems,
+    maxTokens: input.maxTokens,
+    restraintThreshold: input.restraintThreshold
+  })
+}
+
+/**
+ * Full Stage-4 (`PLG-04`) `< 200ms` p95 `Jev`/`Olmicro` turn-time capability shortlist router.
+ *
+ * Enforces a hard wall-clock budget (`<= 200ms` p95) with deterministic BM25 + `NIP-EVAL`
+ * fallback when `decisionEndpoint` / `Olmicro` sidecar is offline or exceeds the deadline,
+ * and emits an append-only `<capability-shortlist>` tail block (`<= 300` tokens).
+ */
+export const routeTurnCapabilityShortlist = (
+  decisionEndpoint: DecisionEndpoint | undefined,
+  input: RankTurnCapabilitiesInput & {
+    readonly budgetMs?: number | undefined
+  },
+  settings: DecisionGateSettings = DEFAULT_DECISION_GATE_SETTINGS,
+  store?: DecisionAuditStore
+): Effect.Effect<TurnCapabilityShortlistDecision> =>
+  Effect.gen(function* () {
+    const startedMs = performance.now()
+    const maxTokens = Math.min(
+      JEV_SHORTLIST_MAX_TOKENS,
+      Math.max(48, Math.floor(input.maxTokens ?? JEV_SHORTLIST_MAX_TOKENS))
+    )
+    const totalBudgetMs = Math.max(
+      20,
+      Math.min(JEV_SHORTLIST_P95_BUDGET_MS, Math.floor(input.budgetMs ?? JEV_SHORTLIST_P95_BUDGET_MS))
+    )
+
+    // Pre-rank up to 8 candidates deterministically in < 5ms
+    const deterministic = rankTurnCapabilities({
+      ...input,
+      maxShortlistItems: Math.max(input.maxShortlistItems ?? 5, 8),
+      maxTokens
+    })
+
+    const maxFinalItems = Math.max(1, Math.min(8, Math.floor(input.maxShortlistItems ?? 5)))
+    const buildFinalDecision = (
+      rankedList: ReadonlyArray<RankedCapabilityCandidate>,
+      fallback: boolean,
+      modelLabel: string
+    ): TurnCapabilityShortlistDecision => {
+      const topSlice = rankedList.slice(0, maxFinalItems)
+      const formatted = formatCapabilityShortlistBlock(topSlice, maxTokens)
+      const latencyMs = Math.max(0, Math.round((performance.now() - startedMs) * 100) / 100)
+      const probabilities: Record<string, number> = {}
+      for (const entry of formatted.included) {
+        probabilities[entry.candidate.id] = Math.max(0, Math.min(1, entry.score))
+      }
+      const receipt: DecisionAuditReceipt = {
+        id: `dec_${crypto.randomBytes(4).toString("hex")}`,
+        kind: "tool_select",
+        model: modelLabel,
+        layout: "state_sees_no_questions",
+        latencyMs,
+        fallback,
+        verdict:
+          formatted.included.length === 0
+            ? "shortlist:suppressed_by_restraint"
+            : `shortlist:${formatted.included.map((i) => i.candidate.id).join(",")}`,
+        probabilities,
+        timestamp: new Date().toISOString()
+      }
+      store?.record(receipt)
+      return {
+        shortlisted: formatted.included,
+        shortlistBlock: formatted.block,
+        estimatedTokens: formatted.estimatedTokens,
+        suppressedByRestraint: formatted.included.length === 0,
+        totalIndexed: deterministic.totalIndexed,
+        elapsedMs: latencyMs,
+        latencyMs,
+        fallback,
+        receipt
+      }
+    }
+
+    if (
+      deterministic.suppressedByRestraint ||
+      deterministic.shortlisted.length === 0 ||
+      !settings.enabled ||
+      !decisionEndpoint
+    ) {
+      return buildFinalDecision(deterministic.shortlisted, true, "jev-bm25-fallback")
+    }
+
+    const spentMs = performance.now() - startedMs
+    const sidecarDeadlineMs = Math.max(10, Math.floor(totalBudgetMs - spentMs - 15))
+    if (sidecarDeadlineMs < 15) {
+      return buildFinalDecision(deterministic.shortlisted, true, "jev-bm25-fallback")
+    }
+
+    const topCandidates = deterministic.shortlisted.slice(0, 8)
+    const questions: Record<string, SystemOneQuestion> = {}
+    for (let i = 0; i < topCandidates.length; i += 1) {
+      const c = topCandidates[i]!.candidate
+      questions[`cap_${i}`] = {
+        type: "noul",
+        instructions: `Should capability '${c.id}' (${c.description.slice(0, 120)}) be shortlisted for the user's request?`
+      }
+    }
+
+    const sidecarOut = yield* requestSystemOneDecision(
+      decisionEndpoint,
+      {
+        model: settings.model ?? decisionEndpoint.model,
+        state: {
+          user_request: input.userPrompt.slice(0, 1_200),
+          candidates: topCandidates.map((entry, idx) => ({
+            key: `cap_${idx}`,
+            id: entry.candidate.id,
+            kind: entry.candidate.kind,
+            tokens: entry.candidate.startupEstimatedTokens,
+            lexical_score: entry.lexicalScore,
+            eval_lift: entry.evalLiftBonus
+          }))
+        },
+        questions
+      },
+      { timeoutMs: sidecarDeadlineMs, layout: "state_sees_no_questions" }
+    ).pipe(
+      Effect.timeoutOption(Duration.millis(sidecarDeadlineMs)),
+      Effect.catch(() => Effect.succeed(Option.none()))
+    )
+
+    if (Option.isNone(sidecarOut)) {
+      return buildFinalDecision(deterministic.shortlisted, true, "jev-bm25-deadline-fallback")
+    }
+
+    const res = sidecarOut.value
+    const restraintThr = input.restraintThreshold ?? DEFAULT_SHORTLIST_RESTRAINT_THRESHOLD
+    const reranked: Array<RankedCapabilityCandidate> = []
+
+    for (let i = 0; i < topCandidates.length; i += 1) {
+      const item = topCandidates[i]!
+      const ans = res.answers[`cap_${i}`]
+      const prob = isNoulAnswer(ans) ? ans.noul : item.lexicalScore
+      const blendedScore =
+        Math.round((item.lexicalScore * 0.45 + prob * 0.55 + item.evalLiftBonus - item.tokenPenalty) * 10_000) /
+        10_000
+      if (blendedScore >= restraintThr) {
+        reranked.push({
+          ...item,
+          score: blendedScore
+        })
+      }
+    }
+
+    reranked.sort((a, b) => b.score - a.score)
+    return buildFinalDecision(
+      reranked,
+      false,
+      res.model ?? settings.model ?? decisionEndpoint.model ?? NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID
+    )
   })

@@ -21,6 +21,10 @@
  */
 import { spawn, type ChildProcess } from "node:child_process"
 import { TextRenderable, type BoxRenderable, type CliRenderer } from "@opentui/core"
+import {
+  formatCapabilityProvenancePill,
+  type CapabilityProvenanceItem
+} from "@openagentsinc/shared/plugin-vnext.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
 
@@ -80,6 +84,8 @@ export interface StatusLineSessionSnapshot {
     readonly execution_mode: "local"
     readonly streaming?: boolean | undefined
   }
+  readonly capability_provenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
+  readonly provenance_pills?: ReadonlyArray<string> | undefined
 }
 
 export interface BuildStatusLineSnapshotInput {
@@ -110,6 +116,7 @@ export interface BuildStatusLineSnapshotInput {
   readonly linesRemoved?: number | undefined
   readonly permissionMode?: string | undefined
   readonly streaming?: boolean | undefined
+  readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
 }
 
 export type StatusLineRunStatus =
@@ -269,7 +276,22 @@ export function buildStatusLineSnapshot(
       permission_mode: input.permissionMode ?? "default",
       execution_mode: "local",
       ...(input.streaming !== undefined ? { streaming: input.streaming } : {})
-    }
+    },
+    ...(input.capabilityProvenance && input.capabilityProvenance.length > 0
+      ? {
+          capability_provenance: input.capabilityProvenance.map((item) => ({
+            kind: item.kind,
+            pillLabel: formatCapabilityProvenancePill(item),
+            ...(item.pluginId ? { pluginId: item.pluginId } : {}),
+            ...(item.capabilityId ? { capabilityId: item.capabilityId } : {}),
+            ...(item.shortDigest ? { shortDigest: item.shortDigest } : {}),
+            ...(item.usdMicros !== undefined ? { usdMicros: item.usdMicros } : {})
+          })),
+          provenance_pills: input.capabilityProvenance.map((item) =>
+            formatCapabilityProvenancePill(item)
+          )
+        }
+      : {})
   }
 }
 

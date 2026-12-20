@@ -50,11 +50,16 @@ import {
 } from "../skills/discovery.ts"
 import {
   createDeferredDynamicTools,
+  createInHistoryCapabilityDisclosureTools,
   hasDeferredToolSurface,
   parseDeferredToolInvocation,
   partitionToolSurface,
+  pinEpochToolCatalog,
+  WorkspaceMcpBudget,
+  type PinnedEpochToolCatalog,
   type ToolSurfaceMode
 } from "../systemone/toolSurface.ts"
+import type { CapabilityProvenanceItem, ResolvedPluginSnapshot } from "@openagentsinc/shared/plugin-vnext.ts"
 import {
   ASK_USER_QUESTION_TOOL_NAME,
   createAskUserQuestionTool,
@@ -165,11 +170,18 @@ export interface ResolvedPermissionTarget {
   readonly effectiveRawArgs: string
 }
 
+export interface EpochPinnedSurfaceCache {
+  sessionEpoch: number
+  visibleTools: ReadonlyArray<WorkspaceTool>
+  pinnedCatalog: PinnedEpochToolCatalog
+}
+
 export interface TurnToolSurface {
   readonly visibleTools: ReadonlyArray<WorkspaceTool>
   readonly dynamicToolCandidates: ReadonlyArray<WorkspaceTool>
   readonly deferredCandidatePool: ReadonlyArray<WorkspaceTool>
   readonly toolMap: ReadonlyMap<string, WorkspaceTool>
+  readonly pinnedCatalogDigest?: string | undefined
 }
 
 export interface ContainerExtraToolSlots {
@@ -1031,6 +1043,12 @@ export function resolveTurnToolSurface(deps: {
   readonly depth: number
   readonly permissionMode: AgentPermissionMode
   readonly syntheticOutputTool: SyntheticOutputWorkspaceTool | undefined
+  readonly sessionEpoch?: number | undefined
+  readonly epochPinnedCache?: { current?: EpochPinnedSurfaceCache | undefined } | undefined
+  readonly enableInHistorySelectTools?: boolean | undefined
+  readonly capabilityBudget?: WorkspaceMcpBudget | undefined
+  readonly getAdmittedPlugins?: (() => ReadonlyArray<ResolvedPluginSnapshot>) | undefined
+  readonly onRecordProvenance?: ((item: CapabilityProvenanceItem) => void) | undefined
 }): TurnToolSurface {
   const registeredBase =
     deps.allAssembledTools.length > 0 ? deps.allAssembledTools : deps.tools
@@ -1126,16 +1144,24 @@ export function resolveTurnToolSurface(deps: {
   const toolMap = new Map<string, WorkspaceTool>(allRegistered.map((t) => [t.name, t]))
 
   let visibleTools: ReadonlyArray<WorkspaceTool> = visibleBase
-  if (
-    hasDeferredToolSurface(deferredCandidatePool, {
-      surfaceMode: deps.toolSurfaceMode,
-      depth: deps.depth
-    })
-  ) {
+  const hasDeferred = hasDeferredToolSurface(deferredCandidatePool, {
+    surfaceMode: deps.toolSurfaceMode,
+    depth: deps.depth
+  })
+  if (hasDeferred || deps.enableInHistorySelectTools === true) {
     const deferredProxies = createDeferredDynamicTools(() => deferredCandidatePool)
+    const inHistoryExtras =
+      deps.enableInHistorySelectTools === true
+        ? createInHistoryCapabilityDisclosureTools({
+            candidatesSource: () => deferredCandidatePool,
+            budget: deps.capabilityBudget,
+            getAdmittedPlugins: deps.getAdmittedPlugins,
+            onRecordProvenance: deps.onRecordProvenance
+          }).tools
+        : []
     const existingNames = new Set(visibleBase.map((t) => t.name))
     const appended: Array<WorkspaceTool> = [...visibleBase]
-    for (const proxy of deferredProxies) {
+    for (const proxy of [...deferredProxies, ...inHistoryExtras]) {
       toolMap.set(proxy.name, proxy)
       if (!existingNames.has(proxy.name)) {
         appended.push(proxy)
@@ -1145,11 +1171,43 @@ export function resolveTurnToolSurface(deps: {
     visibleTools = appended
   }
 
+  let assembledVisible = assembleToolPool(visibleTools, blanketDenied)
+  let pinnedCatalogDigest: string | undefined
+
+  if (deps.sessionEpoch !== undefined) {
+    const existingPin = deps.epochPinnedCache?.current
+    if (existingPin && existingPin.sessionEpoch === deps.sessionEpoch) {
+      // Preserve exact Turn-0 `Snapshot A` wire surface across `/plan` toggles, MCP hot-attach,
+      // and account switches while binding live `toolMap` executors behind the frozen names.
+      assembledVisible = existingPin.visibleTools.map((frozen) => toolMap.get(frozen.name) ?? frozen)
+      pinnedCatalogDigest = existingPin.pinnedCatalog.catalogDigest
+    } else {
+      const sortedVisible = [...assembledVisible].sort((a, b) =>
+        a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+      )
+      const pinnedCatalog = pinEpochToolCatalog(
+        deps.sessionEpoch,
+        toWireToolDefinitions(sortedVisible),
+        { profile: "preserve-supplied" }
+      )
+      pinnedCatalogDigest = pinnedCatalog.catalogDigest
+      assembledVisible = sortedVisible
+      if (deps.epochPinnedCache) {
+        deps.epochPinnedCache.current = {
+          sessionEpoch: deps.sessionEpoch,
+          visibleTools: sortedVisible,
+          pinnedCatalog
+        }
+      }
+    }
+  }
+
   return {
-    visibleTools: assembleToolPool(visibleTools, blanketDenied),
+    visibleTools: assembledVisible,
     dynamicToolCandidates,
     deferredCandidatePool,
-    toolMap
+    toolMap,
+    ...(pinnedCatalogDigest !== undefined ? { pinnedCatalogDigest } : {})
   }
 }
 

@@ -32,6 +32,15 @@ Inherits `sidebar.md`.
 | Deny action | `approve-deny` | Denies pending tool request (optional) | Above composer |
 | Approval details | `approval-details` | Expands request details (optional) | Inside approval card |
 | Fork message | `message-fork-*` | Forks thread from assistant turn (optional) | Message hover bar |
+| MCP app inline mode | `mcp-app-mode-inline` | Returns MCP app to inline view (optional) | MCP app header |
+| MCP app panel mode | `mcp-app-mode-panel` | Docks MCP app in panel (optional) | MCP app header |
+| MCP app sidebar mode | `mcp-app-mode-sidebar` | Docks MCP app in sidebar (optional) | MCP app header |
+| MCP app expand | `mcp-app-expand-fullscreen` | Expands MCP app full screen (optional) | MCP app header |
+| MCP app exit fullscreen | `mcp-app-exit-fullscreen` | Exits full screen MCP app (optional) | MCP app fullscreen bar |
+| MCP app close | `mcp-app-close` | Closes MCP app frame (optional) | MCP app header |
+| MCP app reopen | `mcp-app-reopen` | Reopens closed MCP app (optional) | Closed MCP app row |
+| MCP app allow tool | `mcp-app-tool-allow` | Allows pending MCP app tool call (optional) | MCP app confirmation bar |
+| MCP app decline tool | `mcp-app-tool-decline` | Declines pending MCP app tool call (optional) | MCP app confirmation bar |
 
 ## Findings
 

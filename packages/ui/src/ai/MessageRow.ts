@@ -21,6 +21,8 @@ import {
   type ActivityLogDisplayMode
 } from "@openagentsinc/shared/thread-hygiene.ts"
 import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
+import type { CapabilityProvenanceItem } from "@openagentsinc/shared/plugin-vnext.ts"
+import { isMcpAppDisplayMode, type McpAppDisplayMode } from "@openagentsinc/shared/mcp-apps.ts"
 import { ActionCard } from "./ActionCard.ts"
 import { ActivityGroup } from "./ActivityGroup.ts"
 import { SettingConfirmCard } from "./SettingConfirmCard.ts"
@@ -38,6 +40,7 @@ import {
   MessageFooter,
   MessageInfoToggle,
   MessageLaneButton,
+  renderCapabilityProvenancePills,
   WorkingRow
 } from "./Message.ts"
 import {
@@ -91,6 +94,12 @@ export interface McpAppOpenLinkPayload {
   readonly url: string
 }
 
+export interface McpAppDisplayModePayload {
+  readonly messageId: string
+  readonly appId: string
+  readonly mode: McpAppDisplayMode
+}
+
 export interface MessageRowOptions<Msg> {
   readonly projectId?: string | null | undefined
   readonly running?: boolean | undefined
@@ -98,6 +107,7 @@ export interface MessageRowOptions<Msg> {
   readonly prevUserText?: string | undefined
   readonly infoText?: string | undefined
   readonly verification?: GoalVerificationReport | undefined
+  readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
   readonly phase?: string | null | undefined
   readonly phaseDetail?: string | null | undefined
   readonly speakingMessageId?: string | null | undefined
@@ -124,6 +134,7 @@ export interface MessageRowOptions<Msg> {
   readonly onMcpAppToolCall?: ((payload: McpAppToolCallPayload) => Msg) | undefined
   readonly onMcpAppMessage?: ((payload: McpAppMessagePayload) => Msg) | undefined
   readonly onMcpAppOpenLink?: ((payload: McpAppOpenLinkPayload) => Msg) | undefined
+  readonly onMcpAppDisplayModeChange?: ((payload: McpAppDisplayModePayload) => Msg) | undefined
   readonly onSelectSubagent?: ((id: string) => Msg) | undefined
   readonly onStopSubagent?: ((id: string) => Msg) | undefined
   readonly onUndoSettingChange?:
@@ -895,6 +906,14 @@ export const renderMessageRow = <Msg>(
       ? options.findQuery
       : undefined
   const verification = options?.verification ?? msg.verification
+  const msgProvenance = (
+    msg as ChatMessage & {
+      readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
+    }
+  ).capabilityProvenance
+  const capabilityProvenance = options?.capabilityProvenance ?? msgProvenance
+  const hasCapabilityProvenance =
+    Array.isArray(capabilityProvenance) && capabilityProvenance.length > 0
   const effectiveInfoText =
     options?.infoText ??
     (verification !== undefined ? formatGoalVerificationSummary(verification) : undefined)
@@ -909,6 +928,7 @@ export const renderMessageRow = <Msg>(
       hasActionCards ||
       hasRsiCalibrations ||
       hasRsiPromotions ||
+      hasCapabilityProvenance ||
       Boolean(effectiveInfoText) ||
       (canRetry && (isInterrupted || isStopped || isOtherEnding)))
 
@@ -955,6 +975,19 @@ export const renderMessageRow = <Msg>(
                 app.html === undefined
                   ? buildMcpAppResourceFetchUrl(options?.projectId, app.connectorId, app.resourceUri)
                   : undefined
+              const appExt = app as typeof app & {
+                readonly surfaces?: ReadonlyArray<unknown> | undefined
+                readonly defaultDisplayMode?: unknown
+                readonly zeroNetwork?: boolean | undefined
+                readonly terminated?: boolean | undefined
+                readonly terminatedReason?: string | undefined
+              }
+              const appSurfaces = Array.isArray(appExt.surfaces)
+                ? appExt.surfaces.filter(isMcpAppDisplayMode)
+                : undefined
+              const initialDisplayMode = isMcpAppDisplayMode(appExt.defaultDisplayMode)
+                ? appExt.defaultDisplayMode
+                : undefined
               return McpAppFrame(h, {
                 key: `mcp-app-${msg.id}-${app.id}`,
                 props: {
@@ -964,10 +997,24 @@ export const renderMessageRow = <Msg>(
                   ...(app.html !== undefined ? { html: app.html } : {}),
                   ...(fetchUrl !== undefined ? { fetchUrl } : {}),
                   ...(app.csp !== undefined ? { csp: app.csp } : {}),
+                  ...(typeof appExt.zeroNetwork === "boolean"
+                    ? { zeroNetwork: appExt.zeroNetwork }
+                    : {}),
+                  ...(appSurfaces !== undefined && appSurfaces.length > 0
+                    ? { surfaces: appSurfaces }
+                    : {}),
+                  ...(initialDisplayMode !== undefined ? { initialDisplayMode } : {}),
+                  ...(appExt.terminated === true ? { terminated: true } : {}),
+                  ...(typeof appExt.terminatedReason === "string"
+                    ? { terminatedReason: appExt.terminatedReason }
+                    : {}),
                   ...(app.toolResultJson !== undefined ? { toolResultJson: app.toolResultJson } : {}),
                   ...(app.prefersBorder !== undefined ? { prefersBorder: app.prefersBorder } : {}),
                   ...(app.initialHeight !== undefined ? { initialHeight: app.initialHeight } : {}),
                   confirmToolCalls: true,
+                  ...(options?.onMcpAppDisplayModeChange !== undefined
+                    ? { emitDisplayModeEvents: true }
+                    : {}),
                   showHeader: true,
                   testId: `message-mcp-app-${msg.id}-${idx}`
                 },
@@ -991,6 +1038,12 @@ export const renderMessageRow = <Msg>(
                       messageId: msg.id,
                       appId: app.id,
                       url
+                    }),
+                  ChangedDisplayMode: ({ mode }) =>
+                    options?.onMcpAppDisplayModeChange?.({
+                      messageId: msg.id,
+                      appId: app.id,
+                      mode
                     })
                 }
               })
@@ -1312,6 +1365,12 @@ export const renderMessageRow = <Msg>(
         ? h.div
             .attrs({ "data-slot": "message-note", "data-testid": "turn-ending-notice", role: "status" })
             .children(abnormalEndingLabel)
+        : null,
+
+      !msg.streaming && hasCapabilityProvenance
+        ? renderCapabilityProvenancePills(h, capabilityProvenance, {
+            testId: `message-provenance-${msg.id}`
+          })
         : null,
 
       showFooter

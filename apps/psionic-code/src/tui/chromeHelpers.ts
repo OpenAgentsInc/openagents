@@ -16,6 +16,10 @@ import {
   t,
   type CliRenderer
 } from "@opentui/core"
+import {
+  formatCapabilityProvenancePill,
+  type CapabilityProvenanceItem
+} from "@openagentsinc/shared/plugin-vnext.ts"
 import type { CustomAgentProfile } from "../agents/customProfiles.ts"
 import { formatGoalFooterBadge } from "../chat/goalMode.ts"
 import type { ChatEndpoint, ExecutionMode } from "../chat/provider.ts"
@@ -301,6 +305,54 @@ export interface HudFooterSnapshot {
   readonly leftStyled: StyledText
   readonly leftPlain: string
   readonly rightText: string
+  readonly provenanceBadge?: string | undefined
+}
+
+/**
+ * Formats turn-level `CapabilityProvenanceItem[]` into a compact Darklit v2 USD-only
+ * badge (`weights-only` or `skill:<id> · tool:<id>@<digest> · $0.004`).
+ */
+export function formatFooterProvenanceBadge(
+  items: ReadonlyArray<CapabilityProvenanceItem> | undefined,
+  maxChars = 72
+): string | undefined {
+  if (!items || items.length === 0) return undefined
+  const pills = items.map((item) => formatCapabilityProvenancePill(item))
+  const joined = pills.join(" · ")
+  if (joined.length <= maxChars) return joined
+  const head = pills[0] ?? "weights-only"
+  const extra = pills.length - 1
+  const compact = extra > 0 ? `${head} +${extra}` : head
+  return compact.length <= maxChars ? compact : `${compact.slice(0, Math.max(8, maxChars - 1))}…`
+}
+
+export function renderProvenancePillStrip(
+  renderer: CliRenderer,
+  container: BoxRenderable,
+  theme: PsionicThemeTokens,
+  items: ReadonlyArray<CapabilityProvenanceItem>
+): void {
+  for (const child of [...container.getChildren()]) {
+    container.remove(child)
+  }
+  if (items.length === 0) {
+    container.visible = false
+    container.height = 0
+    return
+  }
+  const pillsText = items.map((item) => formatCapabilityProvenancePill(item)).join(" · ")
+  const hasExternal = items.some((i) => i.kind !== "weights-only")
+  const badgeColor = hasExternal ? theme.text.accent : theme.text.muted
+  container.visible = true
+  container.height = 1
+  container.add(
+    new TextRenderable(renderer, {
+      content: t`${fg(theme.text.subtle)(`${PSIONIC_GLYPHS.bullet} provenance `)}${fg(badgeColor)(pillsText)}`,
+      width: "100%",
+      height: 1,
+      truncate: true
+    })
+  )
 }
 
 export function buildHudFooterSnapshot(options: {
@@ -325,6 +377,7 @@ export function buildHudFooterSnapshot(options: {
   readonly tbenchBadge?: string | undefined
   readonly todoSummary?: string | undefined
   readonly usageBadge?: string | undefined
+  readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
   readonly rightText: string
   readonly columns: number
   readonly rows?: number | undefined
@@ -346,6 +399,12 @@ export function buildHudFooterSnapshot(options: {
         })
       : undefined
 
+  const provenanceBadge = formatFooterProvenanceBadge(options.capabilityProvenance)
+  const effectiveUsageBadge =
+    provenanceBadge && options.usageBadge
+      ? `${options.usageBadge} · ${provenanceBadge}`
+      : (options.usageBadge ?? provenanceBadge)
+
   const leftPlain = formatFooterLeft({
     endpoint: options.endpoint,
     mode: options.mode,
@@ -357,7 +416,7 @@ export function buildHudFooterSnapshot(options: {
     goalBadge: options.goalBadge,
     rsiBadge: options.rsiBadge,
     tbenchBadge: options.tbenchBadge,
-    usageBadge: options.usageBadge
+    usageBadge: effectiveUsageBadge
   })
 
   const leftStyled = buildFooterLeftStyledText(
@@ -379,7 +438,7 @@ export function buildHudFooterSnapshot(options: {
       goalBadge: options.goalBadge,
       rsiBadge: options.rsiBadge,
       todoSummary: options.todoSummary,
-      usageBadge: options.usageBadge
+      usageBadge: effectiveUsageBadge
     },
     options.theme
   )
@@ -393,6 +452,7 @@ export function buildHudFooterSnapshot(options: {
 
   return {
     ...(contextMeter ? { contextMeter } : {}),
+    ...(provenanceBadge ? { provenanceBadge } : {}),
     responsive,
     leftStyled,
     leftPlain,
@@ -984,7 +1044,8 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
         totalInputTokens: statsNow.totalInputTokens,
         totalOutputTokens: statsNow.totalOutputTokens,
         cacheReadTokens: session.getCachedInputTokens(),
-        gitBranch: deps.getGitBranch()
+        gitBranch: deps.getGitBranch(),
+        capabilityProvenance: session.getLastTurnCapabilityProvenance?.()
       })
     )
   }
@@ -1077,6 +1138,7 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
       tbenchBadge: deps.getTBenchFooterBadge(),
       todoSummary,
       usageBadge,
+      capabilityProvenance: session?.getLastTurnCapabilityProvenance?.(),
       rightText: getFooterRightText(),
       columns: cols,
       rows,

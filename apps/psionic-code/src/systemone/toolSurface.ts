@@ -5,6 +5,20 @@
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
+import {
+  pinEpochToolCatalog,
+  SEARCH_CAPABILITIES_TOOL_NAME,
+  SELECT_TOOLS_TOOL_NAME,
+  SNAPSHOT_A_COMPACT_CORE_TOOL_NAMES,
+  UNLOAD_TOOLS_TOOL_NAME,
+  USE_CAPABILITY_TOOL_NAME,
+  WorkspaceMcpBudget,
+  type CapabilityCatalogCandidate,
+  type PinEpochToolCatalogOptions,
+  type PinnedEpochToolCatalog,
+  type WorkspaceMcpBudgetSnapshot
+} from "@openagentsinc/agent/plugin/dynamicCapabilityDisclosure.ts"
+import type { CapabilityProvenanceItem, ResolvedPluginSnapshot } from "@openagentsinc/shared/plugin-vnext.ts"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
@@ -30,6 +44,19 @@ import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 
 export const GET_DYNAMIC_TOOLS_NAME = "get_dynamic_tools" as const
 export const CALL_DYNAMIC_TOOL_NAME = "call_dynamic_tool" as const
+export const SELECT_TOOLS_NAME = SELECT_TOOLS_TOOL_NAME
+export const UNLOAD_TOOLS_NAME = UNLOAD_TOOLS_TOOL_NAME
+export const SEARCH_CAPABILITIES_NAME = SEARCH_CAPABILITIES_TOOL_NAME
+export const USE_CAPABILITY_NAME = USE_CAPABILITY_TOOL_NAME
+
+export {
+  pinEpochToolCatalog,
+  SNAPSHOT_A_COMPACT_CORE_TOOL_NAMES,
+  WorkspaceMcpBudget,
+  type PinEpochToolCatalogOptions,
+  type PinnedEpochToolCatalog,
+  type WorkspaceMcpBudgetSnapshot
+}
 
 export const DEFERRED_TOOL_DIRECT_ATTACH_LIMIT = 4
 const NEMOTRON_TOOL_SELECT_MAX_QUESTIONS = 16
@@ -104,7 +131,11 @@ export const DEFERRED_BUILTIN_TOOL_NAMES = [
 ] as const
 const DEFERRED_META_TOOL_SET = new Set<string>([
   GET_DYNAMIC_TOOLS_NAME,
-  CALL_DYNAMIC_TOOL_NAME
+  CALL_DYNAMIC_TOOL_NAME,
+  SELECT_TOOLS_NAME,
+  UNLOAD_TOOLS_NAME,
+  SEARCH_CAPABILITIES_NAME,
+  USE_CAPABILITY_NAME
 ])
 const GOAL_TOOL_SET = new Set<string>(["get_goal", "create_goal", "update_goal"])
 const RSI_TOOL_SET = new Set<string>([
@@ -965,6 +996,7 @@ const GetDynamicToolsInputFromString = Schema.fromJsonString(
 
 const CallDynamicToolInputFromString = Schema.fromJsonString(
   Schema.Struct({
+    id: Schema.optionalKey(Schema.String),
     name: Schema.optionalKey(Schema.String),
     namespace: Schema.optionalKey(Schema.String),
     toolName: Schema.optionalKey(Schema.String),
@@ -1227,7 +1259,7 @@ export function parseDeferredToolInvocation(
   }
 
   const input = decoded.value
-  const requestedName = (input.name ?? input.toolName ?? input.tool_name ?? "").trim()
+  const requestedName = (input.name ?? input.id ?? input.toolName ?? input.tool_name ?? "").trim()
   const requestedNs = (input.namespace ?? "").trim()
 
   if (requestedName.length === 0) {
@@ -1744,3 +1776,273 @@ export function formatDynamicToolCatalog(
 }
 
 export const formatDynamicToolCatalogBlock = formatDynamicToolCatalog
+
+const SelectUnloadToolsInputFromString = Schema.fromJsonString(
+  Schema.Struct({
+    names: Schema.optionalKey(Schema.Array(Schema.String)),
+    ids: Schema.optionalKey(Schema.Array(Schema.String)),
+    name: Schema.optionalKey(Schema.String)
+  })
+)
+
+function extractRequestedNamesList(rawArgs: string): ReadonlyArray<string> | undefined {
+  const decoded = Schema.decodeOption(SelectUnloadToolsInputFromString)(rawArgs.trim() || "{}")
+  if (Option.isNone(decoded)) return undefined
+  const v = decoded.value
+  const list: Array<string> = []
+  for (const n of v.names ?? v.ids ?? []) {
+    const clean = n.trim()
+    if (clean.length > 0) list.push(clean)
+  }
+  if (typeof v.name === "string" && v.name.trim().length > 0) {
+    for (const part of v.name.split(",")) {
+      const clean = part.trim()
+      if (clean.length > 0) list.push(clean)
+    }
+  }
+  return list
+}
+
+export interface InHistoryCapabilityDisclosureToolsOptions {
+  readonly candidatesSource: DeferredToolCandidateSource
+  readonly budget?: WorkspaceMcpBudget | undefined
+  readonly getAdmittedPlugins?: (() => ReadonlyArray<ResolvedPluginSnapshot>) | undefined
+  readonly onRecordProvenance?: ((item: CapabilityProvenanceItem) => void) | undefined
+}
+
+/**
+ * Builds the Stage-4 (`PLG-04`, `#14931`) KV-cache-safe in-history capability disclosure
+ * & shedding tools (`select_tools`, `unload_tools`, `search_capabilities`, `use_capability`)
+ * backed by `WorkspaceMcpBudget` (`75% / 37.5%` hysteresis).
+ *
+ * Hydrated schemas are appended strictly **in-history** inside tool-result messages —
+ * Turn-0 `Snapshot A` `wireTools` and `system` blocks remain 100% byte-identical.
+ */
+export function createInHistoryCapabilityDisclosureTools(
+  options: InHistoryCapabilityDisclosureToolsOptions
+): {
+  readonly tools: ReadonlyArray<WorkspaceTool>
+  readonly budget: WorkspaceMcpBudget
+} {
+  const budget = options.budget ?? new WorkspaceMcpBudget()
+
+  const selectToolsTool: WorkspaceTool = {
+    name: SELECT_TOOLS_NAME,
+    description:
+      "Disclose full JSON Schemas for shortlisted tools/capabilities in-history without mutating the static Turn-0 tool prefix. Pass `{ names: [\"tool_a\", \"tool_b\"] }`.",
+    origin: "builtin",
+    parameters: {
+      type: "object",
+      properties: {
+        names: {
+          type: "array",
+          items: { type: "string" },
+          description: "Capability or deferred tool names to hydrate in-history"
+        }
+      },
+      required: ["names"]
+    },
+    readOnly: true,
+    concurrencySafe: true,
+    destructive: false,
+    isEnabled: () => true,
+    isReadOnly: () => true,
+    isConcurrencySafe: () => true,
+    isDestructive: () => false,
+    summarizeArgs: (raw) => {
+      const list = extractRequestedNamesList(raw)
+      return list && list.length > 0 ? list.join(",") : "[]"
+    },
+    executeRaw: (rawArgs) =>
+      Effect.sync(() => {
+        const names = extractRequestedNamesList(rawArgs)
+        if (!names) {
+          return {
+            ok: false,
+            preview: "invalid arguments",
+            content: `Invalid arguments for ${SELECT_TOOLS_NAME}: expected { names: string[] }.`
+          }
+        }
+        const pool = resolveCandidatePool(options.candidatesSource)
+        const matched: Array<WorkspaceTool> = []
+        const notFound: Array<string> = []
+        const seen = new Set<string>()
+        for (const req of names) {
+          const reqLow = req.toLowerCase()
+          const hit =
+            pool.find((t) => t.name.toLowerCase() === reqLow) ??
+            pool.find((t) => extractToolNamespaceAndShortName(t).shortName.toLowerCase() === reqLow)
+          if (hit) {
+            if (!seen.has(hit.name)) {
+              seen.add(hit.name)
+              matched.push(hit)
+            }
+          } else {
+            notFound.push(req)
+          }
+        }
+
+        const admitRes = budget.admit(
+          matched.map((t) => ({
+            id: t.name,
+            kind: t.origin === "mcp" ? "mcp" : "tool",
+            description: t.description,
+            parametersSchema: t.parameters
+          }))
+        )
+        const snap = budget.snapshot()
+        const body = JSON.stringify(
+          {
+            mode: "in_history_tool_schemas",
+            admitted: matched.map(serializeDeferredToolSchema),
+            ...(notFound.length > 0 ? { notFound } : {}),
+            ...(admitRes.evictedIds.length > 0 ? { evictedByHysteresis: admitRes.evictedIds } : {}),
+            budget: {
+              usedTokens: snap.usedTokens,
+              maxBudgetTokens: snap.maxBudgetTokens,
+              utilizationPct: Math.round(snap.utilizationRatio * 1000) / 10
+            }
+          },
+          null,
+          2
+        )
+        return {
+          ok: matched.length > 0 || names.length === 0,
+          preview: `${matched.length} schema${matched.length === 1 ? "" : "s"} disclosed`,
+          content: `<in-history-tool-schemas>\n${body}\n</in-history-tool-schemas>`
+        }
+      })
+  }
+
+  const unloadToolsTool: WorkspaceTool = {
+    name: UNLOAD_TOOLS_NAME,
+    description:
+      "Shed previously disclosed dynamic tool schemas from the active in-history capability budget. Pass `{ names: [\"tool_a\"] }`.",
+    origin: "builtin",
+    parameters: {
+      type: "object",
+      properties: {
+        names: {
+          type: "array",
+          items: { type: "string" },
+          description: "Tool or capability names to unload from active capability budget"
+        }
+      },
+      required: ["names"]
+    },
+    readOnly: true,
+    concurrencySafe: true,
+    destructive: false,
+    isEnabled: () => true,
+    isReadOnly: () => true,
+    isConcurrencySafe: () => true,
+    isDestructive: () => false,
+    summarizeArgs: (raw) => {
+      const list = extractRequestedNamesList(raw)
+      return list && list.length > 0 ? list.join(",") : "[]"
+    },
+    executeRaw: (rawArgs) =>
+      Effect.sync(() => {
+        const names = extractRequestedNamesList(rawArgs)
+        if (!names) {
+          return {
+            ok: false,
+            preview: "invalid arguments",
+            content: `Invalid arguments for ${UNLOAD_TOOLS_NAME}: expected { names: string[] }.`
+          }
+        }
+        const unloaded = budget.unload(names)
+        const snap = budget.snapshot()
+        const body = JSON.stringify(
+          {
+            mode: "unloaded_capabilities",
+            unloaded,
+            budget: {
+              usedTokens: snap.usedTokens,
+              maxBudgetTokens: snap.maxBudgetTokens,
+              utilizationPct: Math.round(snap.utilizationRatio * 1000) / 10
+            }
+          },
+          null,
+          2
+        )
+        return {
+          ok: true,
+          preview: `${unloaded.length} unloaded`,
+          content: `<unloaded-capabilities>\n${body}\n</unloaded-capabilities>`
+        }
+      })
+  }
+
+  const baseGetTool = createGetDynamicToolsMetaTool(options.candidatesSource)
+  const searchCapabilitiesTool: WorkspaceTool = {
+    ...baseGetTool,
+    name: SEARCH_CAPABILITIES_NAME,
+    description:
+      "Search deferred workspace, MCP, and admitted plugin capabilities by keyword or namespace without mutating Turn-0 tools."
+  }
+
+  const baseCallTool = createCallDynamicToolMetaTool(options.candidatesSource)
+  const useCapabilityTool: WorkspaceTool = {
+    ...baseCallTool,
+    name: USE_CAPABILITY_NAME,
+    description:
+      "Invoke an admitted or disclosed capability (`{ name, arguments }`) routed through full session permission and hook checks.",
+    executeRaw: (rawArgs, context) => {
+      const resolved = parseDeferredToolInvocation(
+        rawArgs,
+        resolveCandidatePool(options.candidatesSource)
+      )
+      if (!resolved.ok) {
+        return Effect.succeed({
+          ok: false,
+          preview: "unknown capability",
+          content: resolved.error
+        })
+      }
+      budget.touch(resolved.tool.name)
+      const plugins = options.getAdmittedPlugins?.() ?? []
+      const meta = extractToolNamespaceAndShortName(resolved.tool)
+      const matchingPlugin = plugins.find(
+        (p) =>
+          `${p.namespace}_${p.name}` === meta.namespace ||
+          p.namespace === meta.namespace ||
+          p.pluginId === meta.namespace
+      )
+      return resolved.tool.executeRaw(resolved.targetRawArgs, context).pipe(
+        Effect.tap((outcome) =>
+          Effect.sync(() => {
+            if (!outcome.ok || !options.onRecordProvenance) return
+            const pluginId = matchingPlugin?.pluginId ?? meta.namespace
+            const shortDigest = matchingPlugin?.releaseDigest.slice(0, 12)
+            const usdMicros =
+              matchingPlugin && matchingPlugin.pricing.mode === "per-call"
+                ? matchingPlugin.pricing.priceUsdMicros
+                : 0
+            options.onRecordProvenance({
+              kind: resolved.tool.name === "skill" ? "skill" : "tool",
+              pillLabel: shortDigest
+                ? `tool:${pluginId}.${meta.shortName}@${shortDigest}`
+                : `tool:${pluginId}.${meta.shortName}`,
+              pluginId,
+              capabilityId: meta.shortName,
+              ...(shortDigest ? { shortDigest } : {}),
+              ...(usdMicros > 0 ? { usdMicros } : {})
+            })
+          })
+        )
+      )
+    }
+  }
+
+  const tools = [
+    searchCapabilitiesTool,
+    selectToolsTool,
+    unloadToolsTool,
+    useCapabilityTool
+  ] as const
+
+  return { tools, budget }
+}
+
+export type CapabilityCandidateDescriptor = CapabilityCatalogCandidate

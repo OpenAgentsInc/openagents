@@ -11,19 +11,28 @@
  */
 import {
   CliRenderEvents,
+  TextRenderable,
+  fg,
+  t,
   type BoxRenderable,
   type CliRenderer,
   type Renderable,
   type TextareaRenderable
 } from "@opentui/core"
 import {
+  formatCapabilityProvenancePill,
+  type CapabilityProvenanceItem
+} from "@openagentsinc/shared/plugin-vnext.ts"
+import {
   MAX_COMPOSER_LINES,
   MIN_COMPOSER_LINES,
+  PSIONIC_GLYPHS,
   computeSplitFooterDesiredHeight,
   type SplitFooterActiveView,
   type SplitFooterGeometryResult
 } from "../layout.ts"
 import type { OpenTuiScreenMode } from "../terminalProtocol.ts"
+import type { PsionicThemeTokens } from "../theme.ts"
 
 export interface StickyFooterRefs {
   readonly shell: BoxRenderable
@@ -43,6 +52,42 @@ export interface StickyFooterRefs {
   readonly approvalPanelBox: BoxRenderable
   readonly todoStripBox?: BoxRenderable | undefined
   readonly liveToolBox?: BoxRenderable | undefined
+  readonly provenanceSlotBox?: BoxRenderable | undefined
+  readonly pluginSlotsBox?: BoxRenderable | undefined
+}
+
+/**
+ * Renders deterministic turn-level `CapabilityProvenanceItem[]` attribution pills
+ * into a sticky-footer slot (`weights-only` | `skill:<id>@<digest>` | `tool:<id>@<digest> · $0.00`).
+ */
+export function renderSplitFooterProvenancePills(
+  renderer: CliRenderer,
+  slotBox: BoxRenderable,
+  theme: PsionicThemeTokens,
+  items: ReadonlyArray<CapabilityProvenanceItem>
+): string {
+  for (const child of [...slotBox.getChildren()]) {
+    slotBox.remove(child)
+  }
+  if (items.length === 0) {
+    slotBox.visible = false
+    slotBox.height = 0
+    return ""
+  }
+  const pills = items.map((item) => formatCapabilityProvenancePill(item)).join(" · ")
+  const hasPluginOrSkill = items.some((i) => i.kind !== "weights-only")
+  const pillColor = hasPluginOrSkill ? theme.text.accent : theme.text.muted
+  slotBox.visible = true
+  slotBox.height = 1
+  slotBox.add(
+    new TextRenderable(renderer, {
+      content: t`${fg(theme.text.subtle)(`${PSIONIC_GLYPHS.bullet} `)}${fg(pillColor)(pills)}`,
+      width: "100%",
+      height: 1,
+      truncate: true
+    })
+  )
+  return pills
 }
 
 export interface StickyFooterStateProbes {
@@ -191,9 +236,16 @@ export class StickyFooterController {
     const footerBarRows: 1 | 2 =
       this.refs.footerBar.height === 2 ? 2 : 1
 
-    const todoStripRows = this.refs.todoStripBox
+    const baseTodoRows = this.refs.todoStripBox
       ? estimateSubtreeRows(this.refs.todoStripBox, 1)
       : 0
+    const provRows = this.refs.provenanceSlotBox
+      ? estimateSubtreeRows(this.refs.provenanceSlotBox, 1)
+      : 0
+    const pluginSlotRows = this.refs.pluginSlotsBox
+      ? estimateSubtreeRows(this.refs.pluginSlotsBox, 1)
+      : 0
+    const todoStripRows = baseTodoRows + provRows + pluginSlotRows
 
     return computeSplitFooterDesiredHeight({
       terminalHeight: termHeight,

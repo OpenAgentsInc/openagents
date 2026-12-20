@@ -36,7 +36,22 @@ import {
   type DecisionAuditStore,
   type DecisionGateSettings
 } from "../chat/decisionGate.ts"
+import {
+  appendCapabilityShortlistToUserSuffix,
+  CAPABILITY_SHORTLIST_CLOSE_TAG,
+  CAPABILITY_SHORTLIST_MAX_TOKENS,
+  CAPABILITY_SHORTLIST_OPEN_TAG
+} from "@openagentsinc/agent/plugin/dynamicCapabilityDisclosure.ts"
+import type { NipEvalReceiptV2, ResolvedPluginSnapshot } from "@openagentsinc/shared/plugin-vnext.ts"
+import { routeTurnCapabilityShortlist, type TurnCapabilityShortlistDecision } from "./router.ts"
 import type { DiscoveredSkillEntry } from "../skills/discovery.ts"
+
+export {
+  appendCapabilityShortlistToUserSuffix,
+  CAPABILITY_SHORTLIST_CLOSE_TAG,
+  CAPABILITY_SHORTLIST_MAX_TOKENS,
+  CAPABILITY_SHORTLIST_OPEN_TAG
+}
 
 export const DEFAULT_PROBE_TIMEOUT_MS = 1_500
 export const DEFAULT_BRIEFING_MAX_CHARS = 4_800
@@ -801,3 +816,42 @@ export const buildTurnBriefing = (
       receipt
     }
   })
+
+/**
+ * Builds the Stage-4 (`PLG-04`, `#14931`) append-only `<capability-shortlist>` user-turn suffix
+ * (`<= 300` tokens, `< 200ms` p95) without touching Turn-0 `system` or `Snapshot A` `tools[]`.
+ */
+export const buildTurnCapabilityShortlistBriefing = (
+  endpoint: DecisionEndpoint | undefined,
+  input: {
+    readonly userPrompt: string
+    readonly admittedPlugins?: ReadonlyArray<ResolvedPluginSnapshot> | undefined
+    readonly skills?: ReadonlyArray<DiscoveredSkillEntry> | undefined
+    readonly mcpTools?:
+      | ReadonlyArray<{
+          readonly name: string
+          readonly description: string
+          readonly parameters?: object | undefined
+        }>
+      | undefined
+    readonly evalReceipts?: ReadonlyArray<NipEvalReceiptV2> | undefined
+    readonly budgetMs?: number | undefined
+    readonly maxTokens?: number | undefined
+  },
+  settings: DecisionGateSettings = DEFAULT_DECISION_GATE_SETTINGS,
+  store?: DecisionAuditStore
+): Effect.Effect<TurnCapabilityShortlistDecision> =>
+  routeTurnCapabilityShortlist(
+    endpoint,
+    {
+      userPrompt: input.userPrompt,
+      admittedPlugins: input.admittedPlugins,
+      skills: input.skills?.map((s) => ({ name: s.name, description: s.description })),
+      mcpTools: input.mcpTools,
+      evalReceipts: input.evalReceipts,
+      budgetMs: input.budgetMs,
+      maxTokens: input.maxTokens ?? CAPABILITY_SHORTLIST_MAX_TOKENS
+    },
+    settings,
+    store
+  )

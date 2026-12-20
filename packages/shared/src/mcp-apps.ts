@@ -14,6 +14,18 @@ export const MCP_APPS_EXTENSION_ID = "io.modelcontextprotocol/ui" as const
 export const MCP_APP_MIME_TYPE = "text/html;profile=mcp-app" as const
 export const MCP_APP_PROTOCOL_VERSION = "2026-07-28" as const
 
+export const MCP_APP_DISPLAY_MODES = ["inline", "panel", "sidebar", "fullscreen"] as const
+export type McpAppDisplayMode = (typeof MCP_APP_DISPLAY_MODES)[number]
+export const McpAppDisplayModeSchema = Schema.Literals(MCP_APP_DISPLAY_MODES)
+
+export const isMcpAppDisplayMode = (value: unknown): value is McpAppDisplayMode =>
+  typeof value === "string" && (MCP_APP_DISPLAY_MODES as ReadonlyArray<string>).includes(value)
+
+export const MCP_APP_CONNECTION_ALLOWLIST_HEADER = "Connection-Allowlist" as const
+export const MCP_APP_ZERO_NETWORK_CONNECTION_ALLOWLIST = "()" as const
+export const MCP_APP_SANDBOX_ATTR = "allow-scripts" as const
+export const MCP_APP_REFERRER_POLICY = "no-referrer" as const
+
 export const McpAppCspConfigSchema = Schema.Struct({
   connectDomains: Schema.optional(Schema.Array(Schema.String)),
   resourceDomains: Schema.optional(Schema.Array(Schema.String)),
@@ -23,9 +35,20 @@ export const McpAppCspConfigSchema = Schema.Struct({
 
 export type McpAppCspConfig = typeof McpAppCspConfigSchema.Type
 
+export interface McpAppCspBuildOptions {
+  readonly zeroNetwork?: boolean | undefined
+}
+
+export interface ShouldEnforceZeroNetworkOptions {
+  readonly allowTrustedBuiltInNetwork?: boolean | undefined
+}
+
 export const McpAppUiMetaSchema = Schema.Struct({
   resourceUri: Schema.String,
   visibility: Schema.optional(Schema.Array(Schema.Literals(["model", "app"]))),
+  surfaces: Schema.optional(Schema.Array(McpAppDisplayModeSchema)),
+  defaultDisplayMode: Schema.optional(McpAppDisplayModeSchema),
+  zeroNetwork: Schema.optional(Schema.Boolean),
   csp: Schema.optional(McpAppCspConfigSchema),
   permissions: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   prefersBorder: Schema.optional(Schema.Boolean),
@@ -74,10 +97,37 @@ export const extractMcpAppUiMeta = (container: unknown): McpAppUiMeta | null => 
 }
 
 /**
- * Builds a strict default-deny Content-Security-Policy for sandboxed MCP App iframes.
- * Only validated HTTPS domains explicitly declared in `_meta.ui.csp` are admitted.
+ * Builds the 3-layer zero-network Content-Security-Policy enforced on all plugin
+ * `ui://` and `oa-mcp-app://` frames (`SEP-1865`, `PLG-04`).
  */
-export const buildMcpAppCsp = (csp?: McpAppCspConfig | undefined): string => {
+export const buildZeroNetworkMcpAppCsp = (): string =>
+  [
+    "default-src 'none'",
+    "script-src 'unsafe-inline'",
+    "style-src 'unsafe-inline'",
+    "img-src data: blob:",
+    "connect-src 'none'",
+    "frame-src 'none'",
+    "form-action 'none'",
+    "font-src data:",
+    "base-uri 'none'",
+    "object-src 'none'"
+  ].join("; ")
+
+/**
+ * Builds a strict default-deny Content-Security-Policy for sandboxed MCP App iframes.
+ * When `{ zeroNetwork: true }` is passed, enforces `buildZeroNetworkMcpAppCsp()`
+ * unconditionally regardless of `_meta.ui.csp`. Otherwise honors validated HTTPS
+ * domains explicitly declared in `_meta.ui.csp` for backward compatibility.
+ */
+export const buildMcpAppCsp = (
+  csp?: McpAppCspConfig | undefined,
+  options?: McpAppCspBuildOptions | undefined
+): string => {
+  if (options?.zeroNetwork === true) {
+    return buildZeroNetworkMcpAppCsp()
+  }
+
   const connectDomains = sanitizeCspDomains(csp?.connectDomains)
   const resourceDomains = sanitizeCspDomains(csp?.resourceDomains)
   const frameDomains = sanitizeCspDomains(csp?.frameDomains)
@@ -103,8 +153,310 @@ export const buildMcpAppCsp = (csp?: McpAppCspConfig | undefined): string => {
   ].join("; ")
 }
 
+const hasConfiguredCspDomains = (csp: McpAppCspConfig | undefined): boolean => {
+  if (!csp) return false
+  return (
+    sanitizeCspDomains(csp.connectDomains).length > 0 ||
+    sanitizeCspDomains(csp.resourceDomains).length > 0 ||
+    sanitizeCspDomains(csp.frameDomains).length > 0 ||
+    sanitizeCspDomains(csp.baseUriDomains).length > 0
+  )
+}
+
+/**
+ * Determines whether zero-network isolation (`connect-src 'none'` + `Connection-Allowlist: ()`)
+ * must be enforced on an MCP App frame:
+ * - Always `true` when `zeroNetwork === true` or `resourceUri` uses `oa-mcp-app://`.
+ * - Always `true` on `ui://` URIs regardless of untrusted `input.zeroNetwork === false`,
+ *   except when `OPENAGENTS_STATUS_APP_URI` is explicitly opted in by the host via
+ *   `options?.allowTrustedBuiltInNetwork === true` with verified built-in HTML.
+ * - Defaults to `true` when no HTTPS CSP domains are configured.
+ */
+export const shouldEnforceZeroNetworkMcpApp = (
+  input: {
+    readonly resourceUri?: string | undefined
+    readonly csp?: McpAppCspConfig | undefined
+    readonly zeroNetwork?: boolean | undefined
+  },
+  options?: ShouldEnforceZeroNetworkOptions | undefined
+): boolean => {
+  if (input.zeroNetwork === true) return true
+  const normalizedUri = input.resourceUri?.trim().toLowerCase() ?? ""
+  if (normalizedUri.startsWith("oa-mcp-app://")) return true
+  if (normalizedUri.startsWith("ui://")) {
+    if (
+      normalizedUri === OPENAGENTS_STATUS_APP_URI &&
+      options?.allowTrustedBuiltInNetwork === true &&
+      hasConfiguredCspDomains(input.csp)
+    ) {
+      return false
+    }
+    return true
+  }
+  if (input.zeroNetwork === false) return false
+  return !hasConfiguredCspDomains(input.csp)
+}
+
+/**
+ * Synthesizes HTTP/custom-protocol response headers for `SEP-1865` MCP App frames,
+ * pairing `Content-Security-Policy` with `Connection-Allowlist: ()` and `Referrer-Policy: no-referrer`.
+ */
+export const buildMcpAppResponseHeaders = (options?: {
+  readonly csp?: McpAppCspConfig | undefined
+  readonly zeroNetwork?: boolean | undefined
+  readonly contentType?: string | undefined
+}): Record<string, string> => {
+  const zeroNetwork = options?.zeroNetwork !== false
+  const headers: Record<string, string> = {
+    "Content-Type": options?.contentType ?? `${MCP_APP_MIME_TYPE}; charset=utf-8`,
+    "Content-Security-Policy": buildMcpAppCsp(options?.csp, { zeroNetwork }),
+    "Referrer-Policy": MCP_APP_REFERRER_POLICY,
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "no-store"
+  }
+  if (zeroNetwork) {
+    headers[MCP_APP_CONNECTION_ALLOWLIST_HEADER] = MCP_APP_ZERO_NETWORK_CONNECTION_ALLOWLIST
+  }
+  return headers
+}
+
 const escapeHtmlAttr = (value: string): string =>
   value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+
+const NAMED_HTML_ENTITIES: Readonly<Record<string, string>> = {
+  amp: "&",
+  apos: "'",
+  colon: ":",
+  gt: ">",
+  lt: "<",
+  nbsp: " ",
+  newline: "\n",
+  quot: '"',
+  tab: "\t"
+}
+
+const decodeHtmlAttrNormalized = (raw: string): string =>
+  raw
+    .replace(
+      /&(?:#x([0-9a-fA-F]{1,6})|#0*([0-9]{1,7})|([a-zA-Z]+));?/g,
+      (full, hex?: string, dec?: string, named?: string) => {
+        if (hex !== undefined || dec !== undefined) {
+          const cp = hex !== undefined ? Number.parseInt(hex, 16) : Number.parseInt(dec ?? "0", 10)
+          if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10ffff) return ""
+          try {
+            return String.fromCodePoint(cp)
+          } catch {
+            return ""
+          }
+        }
+        const key = (named ?? "").toLowerCase()
+        return NAMED_HTML_ENTITIES[key] ?? full
+      }
+    )
+    .replace(/[\x00-\x20]+/g, "")
+    .toLowerCase()
+
+type HtmlTagBoundary =
+  | { readonly kind: "gt"; readonly index: number }
+  | { readonly kind: "lt"; readonly index: number }
+  | { readonly kind: "eof" }
+
+const findHtmlTagBoundary = (html: string, startIdx: number): HtmlTagBoundary => {
+  let quote: '"' | "'" | null = null
+  for (let i = startIdx; i < html.length; i += 1) {
+    const ch = html[i]!
+    if (quote !== null) {
+      if (ch === quote) quote = null
+    } else if (ch === '"' || ch === "'") {
+      quote = ch
+    } else if (ch === "<") {
+      return { kind: "lt", index: i }
+    } else if (ch === ">") {
+      return { kind: "gt", index: i }
+    }
+  }
+  return { kind: "eof" }
+}
+
+const findCommentCloseEnd = (html: string, lt: number): number => {
+  if (html.startsWith("<!-->", lt)) return lt + 5
+  if (html.startsWith("<!--->", lt)) return lt + 6
+  const stdEnd = html.indexOf("-->", lt + 4)
+  const bangEnd = html.indexOf("--!>", lt + 4)
+  if (stdEnd < 0 && bangEnd < 0) return html.length
+  if (stdEnd >= 0 && (bangEnd < 0 || stdEnd <= bangEnd)) return stdEnd + 3
+  return bangEnd + 4
+}
+
+const findRawTextCloseEnd = (html: string, fromIdx: number, tagName: string): number => {
+  let i = fromIdx
+  while (i < html.length) {
+    const lt = html.indexOf("<", i)
+    if (lt < 0) return html.length
+    if (html[lt + 1] === "/") {
+      let k = lt + 2
+      while (k < html.length && /[A-Za-z0-9-]/.test(html[k]!)) k += 1
+      if (html.slice(lt + 2, k).toLowerCase() === tagName) {
+        const boundary = findHtmlTagBoundary(html, k)
+        return boundary.kind === "gt" ? boundary.index + 1 : html.length
+      }
+    }
+    i = lt + 1
+  }
+  return html.length
+}
+
+const metaTagCarriesPolicyOverride = (attrSlice: string): boolean => {
+  let i = 0
+  const n = attrSlice.length
+  while (i < n) {
+    while (i < n && /[\s/]/.test(attrSlice[i]!)) i += 1
+    if (i >= n) break
+    const nameStart = i
+    while (i < n && !/[\s=/>]/.test(attrSlice[i]!)) i += 1
+    const normName = decodeHtmlAttrNormalized(attrSlice.slice(nameStart, i))
+    if (normName.includes("http-equiv")) return true
+    while (i < n && /\s/.test(attrSlice[i]!)) i += 1
+    if (i < n && attrSlice[i] === "=") {
+      i += 1
+      while (i < n && /\s/.test(attrSlice[i]!)) i += 1
+      let valStart = i
+      let valEnd = i
+      if (i < n && (attrSlice[i] === '"' || attrSlice[i] === "'")) {
+        const q = attrSlice[i]!
+        i += 1
+        valStart = i
+        while (i < n && attrSlice[i] !== q) i += 1
+        valEnd = i
+        if (i < n && attrSlice[i] === q) i += 1
+      } else {
+        while (i < n && !/\s/.test(attrSlice[i]!)) i += 1
+        valEnd = i
+      }
+      const normVal = decodeHtmlAttrNormalized(attrSlice.slice(valStart, valEnd))
+      if (normVal.includes("content-security-policy") || normVal.includes("connection-allowlist")) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+const stripGuestPolicyOverridesPass = (html: string): string => {
+  let out = ""
+  let i = 0
+  while (i < html.length) {
+    const lt = html.indexOf("<", i)
+    if (lt < 0) {
+      out += html.slice(i)
+      break
+    }
+    out += html.slice(i, lt)
+    if (html.startsWith("<!--", lt)) {
+      i = findCommentCloseEnd(html, lt)
+      continue
+    }
+    if (html.startsWith("<?", lt) || (html.startsWith("<!", lt) && !/^<!doctype\b/i.test(html.slice(lt, lt + 10)))) {
+      const gt = html.indexOf(">", lt + 2)
+      i = gt < 0 ? html.length : gt + 1
+      continue
+    }
+    const nextCh = html[lt + 1]
+    if (!nextCh || !/[/A-Za-z]/.test(nextCh)) {
+      out += "<"
+      i = lt + 1
+      continue
+    }
+    const isClosing = nextCh === "/"
+    const nameStart = isClosing ? lt + 2 : lt + 1
+    let nameEnd = nameStart
+    while (nameEnd < html.length && /[A-Za-z0-9-]/.test(html[nameEnd]!)) nameEnd += 1
+    const tagName = html.slice(nameStart, nameEnd).toLowerCase()
+    const boundary = findHtmlTagBoundary(html, nameEnd)
+    if (boundary.kind === "lt") {
+      out += html.slice(lt, boundary.index)
+      i = boundary.index
+      continue
+    }
+    const endExclusive = boundary.kind === "gt" ? boundary.index + 1 : html.length
+    if (tagName === "base") {
+      i = endExclusive
+      continue
+    }
+    if (tagName === "meta") {
+      if (
+        isClosing ||
+        boundary.kind === "eof" ||
+        metaTagCarriesPolicyOverride(html.slice(nameEnd, boundary.index))
+      ) {
+        i = endExclusive
+        continue
+      }
+    }
+    if ((tagName === "script" || tagName === "style") && !isClosing && boundary.kind === "gt") {
+      const closeEnd = findRawTextCloseEnd(html, endExclusive, tagName)
+      out += html.slice(lt, closeEnd)
+      i = closeEnd
+      continue
+    }
+    out += html.slice(lt, endExclusive)
+    i = endExclusive
+  }
+  return out
+}
+
+/**
+ * Quote-aware, entity-decoding, fixpoint sanitizer for guest MCP App HTML:
+ * strips HTML comments (`<!-- ... -->`), `<base>` tags (including unclosed EOF `<base`),
+ * and any `<meta http-equiv=...>` override attempts (defeating `<ba<base>se>` & `data-note="a>b"`).
+ */
+export const stripGuestPolicyOverrides = (rawHtml: string): string => {
+  let cur = rawHtml
+  for (let pass = 0; pass < 16; pass += 1) {
+    const next = stripGuestPolicyOverridesPass(cur)
+    if (next === cur) return next
+    cur = next
+  }
+  return cur.replace(/</g, "&lt;")
+}
+
+const findHeadInsertOffset = (html: string): number => {
+  let i = 0
+  while (i < html.length) {
+    const lt = html.indexOf("<", i)
+    if (lt < 0) return -1
+    if (html.startsWith("<!--", lt)) {
+      i = findCommentCloseEnd(html, lt)
+      continue
+    }
+    const nextCh = html[lt + 1]
+    if (!nextCh || !/[/A-Za-z]/.test(nextCh)) {
+      i = lt + 1
+      continue
+    }
+    const isClosing = nextCh === "/"
+    const nameStart = isClosing ? lt + 2 : lt + 1
+    let nameEnd = nameStart
+    while (nameEnd < html.length && /[A-Za-z0-9-]/.test(html[nameEnd]!)) nameEnd += 1
+    const tagName = html.slice(nameStart, nameEnd).toLowerCase()
+    const boundary = findHtmlTagBoundary(html, nameEnd)
+    if (boundary.kind === "lt") {
+      i = boundary.index
+      continue
+    }
+    if (boundary.kind === "eof") return -1
+    const endExclusive = boundary.index + 1
+    if (tagName === "head" && !isClosing) {
+      return endExclusive
+    }
+    if ((tagName === "script" || tagName === "style") && !isClosing) {
+      i = findRawTextCloseEnd(html, endExclusive, tagName)
+      continue
+    }
+    i = endExclusive
+  }
+  return -1
+}
 
 /**
  * Injects the strict MCP Apps CSP `<meta>` tag into guest HTML before mounting inside
@@ -116,16 +468,21 @@ const escapeHtmlAttr = (value: string): string =>
  */
 export const prepareSandboxedMcpAppHtml = (
   rawHtml: string,
-  csp?: McpAppCspConfig | undefined
+  csp?: McpAppCspConfig | undefined,
+  options?: McpAppCspBuildOptions | undefined
 ): string => {
-  const cspHeader = buildMcpAppCsp(csp)
-  const metaTag = `<meta http-equiv="Content-Security-Policy" content="${escapeHtmlAttr(cspHeader)}"><style id="oa-frame-backdrop">${DARKLIT_FRAME_BACKDROP_CSS}</style>`
-  const headMatch = /<head(\s[^>]*)?>/i.exec(rawHtml)
-  if (headMatch) {
-    const insertAt = headMatch.index + headMatch[0].length
-    return `${rawHtml.slice(0, insertAt)}\n${metaTag}\n${rawHtml.slice(insertAt)}`
+  const cleanedHtml = stripGuestPolicyOverrides(rawHtml)
+  const cspHeader = buildMcpAppCsp(csp, options)
+  const allowlistMeta =
+    options?.zeroNetwork === true
+      ? `<meta http-equiv="${MCP_APP_CONNECTION_ALLOWLIST_HEADER}" content="${MCP_APP_ZERO_NETWORK_CONNECTION_ALLOWLIST}">`
+      : ""
+  const metaTag = `<meta http-equiv="Content-Security-Policy" content="${escapeHtmlAttr(cspHeader)}">${allowlistMeta}<style id="oa-frame-backdrop">${DARKLIT_FRAME_BACKDROP_CSS}</style>`
+  const insertAt = findHeadInsertOffset(cleanedHtml)
+  if (insertAt >= 0) {
+    return `${cleanedHtml.slice(0, insertAt)}\n${metaTag}\n${cleanedHtml.slice(insertAt)}`
   }
-  return `<!doctype html><html><head>${metaTag}</head><body>${rawHtml}</body></html>`
+  return `<!doctype html><html><head>${metaTag}</head><body>${cleanedHtml}</body></html>`
 }
 
 export const MAX_MCP_APP_BRIDGE_BYTES = 256 * 1024
@@ -169,6 +526,8 @@ export const buildMcpAppInitializeResponse = (
     readonly hostVersion?: string | undefined
     /** Accepted for older callers and ignored: the host theme is always Darklit (dark). */
     readonly theme?: string | undefined
+    readonly displayMode?: McpAppDisplayMode | undefined
+    readonly availableDisplayModes?: ReadonlyArray<McpAppDisplayMode> | undefined
   }
 ) => ({
   jsonrpc: "2.0" as const,
@@ -186,7 +545,8 @@ export const buildMcpAppInitializeResponse = (
     },
     hostContext: {
       theme: "dark",
-      displayMode: "inline"
+      displayMode: options?.displayMode ?? "inline",
+      availableDisplayModes: [...(options?.availableDisplayModes ?? MCP_APP_DISPLAY_MODES)]
     }
   }
 })

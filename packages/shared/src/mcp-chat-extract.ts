@@ -2,7 +2,9 @@ import { Option, Schema } from "effect"
 import {
   extractMcpAppUiMeta,
   McpAppCspConfigSchema,
-  resolveBuiltInMcpAppHtml
+  McpAppDisplayModeSchema,
+  resolveBuiltInMcpAppHtml,
+  shouldEnforceZeroNetworkMcpApp
 } from "./mcp-apps.ts"
 
 const JsonRecordSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
@@ -56,7 +58,12 @@ export const McpMessageApp = Schema.Struct({
   toolResultJson: Schema.optional(Schema.String),
   prefersBorder: Schema.optional(Schema.Boolean),
   initialHeight: Schema.optional(Schema.Number),
-  csp: Schema.optional(McpAppCspConfigSchema)
+  csp: Schema.optional(McpAppCspConfigSchema),
+  surfaces: Schema.optional(Schema.Array(McpAppDisplayModeSchema)),
+  defaultDisplayMode: Schema.optional(McpAppDisplayModeSchema),
+  zeroNetwork: Schema.optional(Schema.Boolean),
+  terminated: Schema.optional(Schema.Boolean),
+  terminatedReason: Schema.optional(Schema.String)
 })
 export type McpMessageApp = typeof McpMessageApp.Type
 
@@ -360,11 +367,31 @@ export const extractMcpAppFromToolOutput = (
     readNonEmptyString(root, "serverName") ??
     connectorId
   const toolName = readNonEmptyString(root, "toolName") ?? meta?.command
+  const builtInHtml = resolveBuiltInMcpAppHtml(uiMeta.resourceUri)
   const embeddedHtml =
+    builtInHtml ??
     extractEmbeddedAppHtml(resultContainer) ??
     extractEmbeddedAppHtml(root) ??
-    resolveBuiltInMcpAppHtml(uiMeta.resourceUri) ??
     undefined
+  const enforcedZeroNetwork = shouldEnforceZeroNetworkMcpApp(
+    {
+      resourceUri: uiMeta.resourceUri,
+      csp: uiMeta.csp,
+      zeroNetwork: uiMeta.zeroNetwork
+    },
+    { allowTrustedBuiltInNetwork: builtInHtml !== null }
+  )
+  const uiRecord = asRecord(asRecord(resultContainer["_meta"])?.["ui"])
+  const terminated =
+    uiRecord?.["terminated"] === true ||
+    resultContainer["terminated"] === true ||
+    root["terminated"] === true
+      ? true
+      : undefined
+  const terminatedReason =
+    readNonEmptyString(uiRecord, "terminatedReason") ??
+    readNonEmptyString(resultContainer, "terminatedReason") ??
+    readNonEmptyString(root, "terminatedReason")
   const structuredPayload =
     resultContainer["structuredContent"] !== undefined
       ? resultContainer["structuredContent"]
@@ -380,7 +407,16 @@ export const extractMcpAppFromToolOutput = (
     ...(embeddedHtml !== undefined ? { html: embeddedHtml } : {}),
     toolResultJson: JSON.stringify(structuredPayload),
     ...(uiMeta.prefersBorder !== undefined ? { prefersBorder: uiMeta.prefersBorder } : {}),
-    ...(uiMeta.csp !== undefined ? { csp: uiMeta.csp } : {})
+    ...(uiMeta.csp !== undefined ? { csp: uiMeta.csp } : {}),
+    ...(uiMeta.surfaces !== undefined && uiMeta.surfaces.length > 0
+      ? { surfaces: [...uiMeta.surfaces] }
+      : {}),
+    ...(uiMeta.defaultDisplayMode !== undefined
+      ? { defaultDisplayMode: uiMeta.defaultDisplayMode }
+      : {}),
+    zeroNetwork: enforcedZeroNetwork,
+    ...(terminated !== undefined ? { terminated } : {}),
+    ...(terminatedReason !== undefined ? { terminatedReason } : {})
   }
 }
 
