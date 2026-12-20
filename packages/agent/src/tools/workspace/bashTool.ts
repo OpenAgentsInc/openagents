@@ -1,7 +1,9 @@
 import crypto from "node:crypto"
 import fs from "node:fs"
+import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import * as Schema from "effect/Schema"
 import { isPotentiallyMutatingShellCommand } from "../../harness/workingSetRecall.ts"
 import {
@@ -18,7 +20,7 @@ import {
   isHostSandboxWriteDenialOutput,
   scrubPlantedBareGitEscape,
   unsealSessionShimDirForCleanup,
-  wrapShellCreateBeforeInvocation
+  wrapShellCreateBeforeInvocationAsync
 } from "../../sandbox/hostShellSandbox.ts"
 import { scrubSubprocessEnv } from "../../sandbox/secretScrub.ts"
 import { createStreamingSecretMask } from "../../sandbox/secretScrubber.ts"
@@ -28,7 +30,7 @@ import {
   getCachedLoginShellEnvSnapshot,
   getSessionBashCwd,
   mergeLoginShellEnv,
-  readPwdFileNoFollow,
+  readPwdFileNoFollowAsync,
   resolveHostBashShell,
   resolveMaxShellOutputBytes,
   setSessionBashCwd,
@@ -143,7 +145,8 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
       1000,
       Math.min(MAX_BASH_TIMEOUT_MS, Math.floor(input.timeoutMs ?? DEFAULT_BASH_TIMEOUT_MS))
     )
-    const { shellBin, shellArgs, shellFlag } = resolveHostBashShell({ env: process.env })
+    const procEnv = process.env
+    const { shellBin, shellArgs, shellFlag } = resolveHostBashShell({ env: procEnv })
     const mutated =
       isPotentiallyMutatingShellCommand(input.command) ||
       /\bgit\s+(?:pull|stash|checkout|reset|rebase|merge|commit|cherry-pick|fetch)\b/i.test(
@@ -154,8 +157,8 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
     const hostSandboxPolicy: HostSandboxPolicy =
       sandboxOpts?.hostSandboxPolicy ?? "enforced"
     const envSandboxNet =
-      process.env["PSIONIC_SANDBOX_NET"]?.trim().toLowerCase() ??
-      process.env["OA_SANDBOX_NETWORK"]?.trim().toLowerCase()
+      procEnv["PSIONIC_SANDBOX_NET"]?.trim().toLowerCase() ??
+      procEnv["OA_SANDBOX_NETWORK"]?.trim().toLowerCase()
     const effectiveSandboxNetwork: SandboxNetworkPolicy =
       sandboxOpts?.sandboxNetwork ??
       sandboxOpts?.sandboxNetworkPolicy ??
@@ -165,17 +168,25 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
         ? "isolated"
         : "default")
     const requestedBypass = input.dangerouslyDisableSandbox === true
-    // Unsandboxed / full-access only when `ctx.sandbox === undefined` and `OA_ENABLE_HOST_SANDBOX` /
-    // `PSIONIC_SANDBOX_NET=isolated` is unset, or when explicitly set to `hostSandboxPolicy: "audited_off"` / `enabled: false`.
+    // Force host OS sandboxing ON whenever `effectiveSandboxNetwork === "isolated"` (from
+    // `sandboxOpts?.sandboxNetwork === "isolated"`, `sandboxNetworkPolicy === "isolated"`,
+    // `PSIONIC_SANDBOX_NET=isolated` / `OA_SANDBOX_NETWORK=isolated`, `untrustedWorkspace === true`,
+    // or `webCloudSandbox === true`) unless `hostSandboxPolicy === "audited_off"`.
     // Ambient `OA_DISABLE_HOST_SANDBOX` env can NEVER silently disable Seatbelt / bwrap.
+    const forceIsolatedSandbox =
+      effectiveSandboxNetwork === "isolated" ||
+      sandboxOpts?.untrustedWorkspace === true ||
+      sandboxOpts?.webCloudSandbox === true
     const defaultEnabled =
       hostSandboxPolicy === "audited_off"
         ? false
-        : sandboxOpts?.enabled !== undefined
-          ? sandboxOpts.enabled
-          : sandboxOpts !== undefined
-            ? true
-            : process.env["OA_ENABLE_HOST_SANDBOX"] === "1" || envSandboxNet === "isolated"
+        : forceIsolatedSandbox
+          ? true
+          : sandboxOpts?.enabled !== undefined
+            ? sandboxOpts.enabled
+            : sandboxOpts !== undefined
+              ? true
+              : procEnv["OA_ENABLE_HOST_SANDBOX"] === "1"
 
     const bypassAuthorized =
       hostSandboxPolicy === "audited_off" || sandboxOpts?.allowAuditedBypass === true
@@ -220,16 +231,16 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
 
     const bareGitSnapshot = captureBareGitPreSnapshot(workdir)
 
-    let effectiveParentEnv: NodeJS.ProcessEnv = process.env
+    let effectiveParentEnv: NodeJS.ProcessEnv = procEnv
     if (ctx.loginShellEnvSnapshot) {
-      effectiveParentEnv = mergeLoginShellEnv(ctx.loginShellEnvSnapshot, process.env)
+      effectiveParentEnv = mergeLoginShellEnv(ctx.loginShellEnvSnapshot, procEnv)
     } else if (
       ctx.captureLoginShellEnv === true ||
-      process.env["OA_BASH_LOGIN_ENV_SNAPSHOT"] === "1"
+      procEnv["OA_BASH_LOGIN_ENV_SNAPSHOT"] === "1"
     ) {
       const snapshot = await getCachedLoginShellEnvSnapshot()
       if (Object.keys(snapshot).length > 0) {
-        effectiveParentEnv = mergeLoginShellEnv(snapshot, process.env)
+        effectiveParentEnv = mergeLoginShellEnv(snapshot, procEnv)
       }
     }
 
@@ -297,32 +308,42 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
           /[^a-zA-Z0-9._-]/g,
           "_"
         ) || "default"
-      const preferredPwdDir = path.join(sessionsRoot, sidSegment, "sandbox", "tmp")
+      const preWrappedTmpDir = childEnv["TMPDIR"]?.trim()
+      const preferredPwdDir =
+        sandboxOpts?.sessionsRoot === undefined &&
+        sandboxOpts?.homeDir === undefined &&
+        preWrappedTmpDir &&
+        preWrappedTmpDir.endsWith(path.join("sandbox", "tmp"))
+          ? preWrappedTmpDir
+          : path.join(sessionsRoot, sidSegment, "sandbox", "tmp")
       try {
-        fs.mkdirSync(preferredPwdDir, { recursive: true, mode: 0o700 })
-        const canonicalPwdDir = fs.realpathSync(preferredPwdDir)
+        await fsp.mkdir(preferredPwdDir, { recursive: true, mode: 0o700 })
+        const canonicalPwdDir = await fsp.realpath(preferredPwdDir)
         pwdFilePath = path.join(
           canonicalPwdDir,
           `pwd-${Date.now()}-${crypto.randomBytes(6).toString("hex")}.tmp`
         )
-      } catch {
+      } catch (err) {
+        recordNonFatalError("bashTool.preferredPwdDir", err)
         try {
-          const baseTmp = fs.realpathSync(os.tmpdir())
-          fallbackPwdDir = fs.mkdtempSync(path.join(baseTmp, "oa-bash-pwd-"))
+          const baseTmp = await fsp.realpath(os.tmpdir())
+          fallbackPwdDir = await fsp.mkdtemp(path.join(baseTmp, "oa-bash-pwd-"))
           pwdFilePath = path.join(
             fallbackPwdDir,
             `pwd-${Date.now()}-${crypto.randomBytes(6).toString("hex")}.tmp`
           )
-        } catch {
+        } catch (fallbackErr) {
+          recordNonFatalError("bashTool.fallbackPwdDir", fallbackErr)
           pwdFilePath = undefined
         }
       }
       if (pwdFilePath) {
         try {
-          fs.rmSync(pwdFilePath, { force: true })
-          fs.rmSync(`${pwdFilePath}.part`, { force: true })
+          await fsp.rm(pwdFilePath, { force: true })
+          await fsp.rm(`${pwdFilePath}.part`, { force: true })
           invocation.command = wrapCommandWithPwdCapture(invocation.command, pwdFilePath)
-        } catch {
+        } catch (err) {
+          recordNonFatalError("bashTool.initPwdCapture", err)
           pwdFilePath = undefined
         }
       }
@@ -343,7 +364,7 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
 
     let receipt
     try {
-      receipt = wrapShellCreateBeforeInvocation(invocation, {
+      receipt = await wrapShellCreateBeforeInvocationAsync(invocation, {
         enabled: sandboxEnabled,
         sessionsRoot,
         sessionId: ctx.sessionId,
@@ -372,19 +393,17 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
       })
     } catch (error) {
       if (pwdFilePath) {
-        try {
-          fs.rmSync(pwdFilePath, { force: true })
-          fs.rmSync(`${pwdFilePath}.part`, { force: true })
-        } catch {
-          // Ignore cleanup errors
-        }
+        await fsp.rm(pwdFilePath, { force: true }).catch((err) => {
+          recordNonFatalError("bashTool.cleanupPwdOnWrapErr", err)
+        })
+        await fsp.rm(`${pwdFilePath}.part`, { force: true }).catch((err) => {
+          recordNonFatalError("bashTool.cleanupPwdPartOnWrapErr", err)
+        })
       }
       if (fallbackPwdDir) {
-        try {
-          fs.rmSync(fallbackPwdDir, { recursive: true, force: true })
-        } catch {
-          // Ignore cleanup errors
-        }
+        await fsp.rm(fallbackPwdDir, { recursive: true, force: true }).catch((err) => {
+          recordNonFatalError("bashTool.cleanupFallbackPwdOnWrapErr", err)
+        })
       }
       if (error instanceof BinaryPinDriftError) {
         return {
@@ -416,11 +435,9 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
     if (input.run_in_background === true) {
       if (!ctx.backgroundBash) {
         for (const tempArtifact of sandboxTempFiles) {
-          try {
-            fs.rmSync(tempArtifact, { force: true })
-          } catch {
-            // Best-effort cleanup
-          }
+          await fsp.rm(tempArtifact, { force: true }).catch((err) => {
+            recordNonFatalError("bashTool.rmTempBgUnavailable", err)
+          })
         }
         return {
           ok: false,
@@ -476,11 +493,12 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
     const effectiveWatchdogMaxBytes = watchdog.getMaxOutputBytes()
 
     const outDir = path.join(path.dirname(receipt.sessionScopedTmpDir), "out")
-    fs.mkdirSync(outDir, { recursive: true })
+    await fsp.mkdir(outDir, { recursive: true })
     const outFilePath = path.join(
       outDir,
       `bash-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.out`
     )
+    let outHandle: fsp.FileHandle | null = null
     let outFd: number | null = null
     let writtenOutBytes = 0
     let watchdogTriggered = false
@@ -488,13 +506,21 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
     let childPid: number | undefined
     let promotedTarget: ForegroundBashPromotionTarget | undefined
     let unregisterForeground: (() => void) | undefined
-    const trackedShimDir = receipt.shimDir
+    const preWrappedFirstPathSeg = invocation.env["PATH"]?.split(path.delimiter)[0]?.trim()
+    const trackedShimDir =
+      receipt.shimDir ??
+      (invocation.env["OA_SANDBOX_BACKEND"] &&
+      preWrappedFirstPathSeg &&
+      preWrappedFirstPathSeg.endsWith(`${path.sep}shims`)
+        ? preWrappedFirstPathSeg
+        : undefined)
     if (trackedShimDir) {
       activeShimRefCounts.set(trackedShimDir, (activeShimRefCounts.get(trackedShimDir) ?? 0) + 1)
     }
 
     try {
-      outFd = fs.openSync(outFilePath, "w", 0o600)
+      outHandle = await fsp.open(outFilePath, "w", 0o600)
+      outFd = outHandle.fd
       if (receipt.wrapped && receipt.pidFilePath) {
         watchdog.registerPidFile(receipt.pidFilePath)
       }
@@ -536,8 +562,8 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
           try {
             fs.writeSync(outFd, chunk)
             writtenOutBytes += chunk.byteLength
-          } catch {
-            // Ignore write errors if the fd was closed during teardown
+          } catch (err) {
+            recordNonFatalError("bashTool.writeOutChunk", err)
           }
           if (writtenOutBytes > effectiveWatchdogMaxBytes && !watchdogTriggered) {
             watchdog.scanOnce()
@@ -578,20 +604,21 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
 
       // Persist updated working directory from atomic O_NOFOLLOW-safe pwd file
       if (shouldPersistCwd && pwdFilePath) {
-        const capturedPwd = readPwdFileNoFollow(pwdFilePath)
+        const capturedPwd = await readPwdFileNoFollowAsync(pwdFilePath)
         if (capturedPwd) {
           try {
             const candidateDir = confine
               ? confineToAllowedRoots(ctx.cwd, capturedPwd, extraRoots)
-              : fs.realpathSync(capturedPwd)
-            if (fs.statSync(candidateDir).isDirectory()) {
+              : await fsp.realpath(capturedPwd)
+            const st = await fsp.stat(candidateDir)
+            if (st.isDirectory()) {
               setSessionBashCwd(ctx.sessionId, ctx.cwd, candidateDir)
               if (candidateDir !== prevSessionCwd) {
                 ctx.onBashCwdChange?.(candidateDir, prevSessionCwd)
               }
             }
-          } catch {
-            // Ignore invalid, vanished, or out-of-workspace pwd captures
+          } catch (err) {
+            recordNonFatalError("bashTool.persistCapturedPwd", err)
           }
         }
       }
@@ -744,12 +771,11 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
       }
     } finally {
       unregisterForeground?.()
-      if (outFd !== null) {
-        try {
-          fs.closeSync(outFd)
-        } catch {
-          // Ignore close errors
-        }
+      outFd = null
+      if (outHandle !== null) {
+        await outHandle.close().catch((err) => {
+          recordNonFatalError("bashTool.closeOutHandle", err)
+        })
       }
       watchdog.unregisterOutputFile(outFilePath)
       if (!promotedTarget && receipt.pidFilePath) {
@@ -771,11 +797,9 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
           ]
       for (const tempArtifact of artifactsToDelete) {
         if (tempArtifact) {
-          try {
-            fs.rmSync(tempArtifact, { recursive: true, force: true })
-          } catch {
-            // Best-effort cleanup of per-invocation sandbox artifacts
-          }
+          await fsp.rm(tempArtifact, { recursive: true, force: true }).catch((err) => {
+            recordNonFatalError("bashTool.rmTempArtifact", err)
+          })
         }
       }
       if (trackedShimDir) {

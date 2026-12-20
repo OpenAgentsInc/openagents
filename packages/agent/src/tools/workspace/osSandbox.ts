@@ -1,7 +1,9 @@
 import { execFile, spawn } from "node:child_process"
 import fs from "node:fs"
+import fsp from "node:fs/promises"
 import path from "node:path"
 import { promisify } from "node:util"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   DEFAULT_MAX_SHELL_OUTPUT_BYTES,
   detectHostShellSandboxBackend
@@ -143,7 +145,17 @@ export function resolveHostShellSandboxStatus(
   options?: WorkspaceToolSandboxOptions
 ): HostShellSandboxStatus {
   if (options?.hostSandboxPolicy === "audited_off") return "off"
-  const enabled = options?.enabled ?? true
+  const procEnv = process.env
+  const envSandboxNet =
+    procEnv["PSIONIC_SANDBOX_NET"]?.trim().toLowerCase() ??
+    procEnv["OA_SANDBOX_NETWORK"]?.trim().toLowerCase()
+  const forceIsolated =
+    options?.sandboxNetwork === "isolated" ||
+    options?.sandboxNetworkPolicy === "isolated" ||
+    options?.untrustedWorkspace === true ||
+    options?.webCloudSandbox === true ||
+    envSandboxNet === "isolated"
+  const enabled = forceIsolated ? true : (options?.enabled ?? true)
   if (!enabled) return "off"
   return detectHostShellSandboxBackend({
     platform: options?.platform,
@@ -198,22 +210,14 @@ export interface SpawnProcessGroupResult {
   readonly error?: Error | undefined
 }
 
-export function spawnWithProcessGroup(
-  options: SpawnProcessGroupOptions
-): Promise<SpawnProcessGroupResult> {
-  if (options.signal?.aborted) {
-    return Promise.resolve({
-      stdout: "",
-      stderr: "",
-      exitCode: null,
-      signal: null,
-      timedOut: false,
-      aborted: true,
-      maxBufferExceeded: false
-    })
-  }
-
-  return new Promise<SpawnProcessGroupResult>((resolve) => {
+const spawnWithProcessGroupCb = promisify(
+  (
+    options: SpawnProcessGroupOptions,
+    cb: (err: Error | null, res: SpawnProcessGroupResult) => void
+  ): void => {
+    const resolve = (res: SpawnProcessGroupResult): void => {
+      cb(null, res)
+    }
     const useProcessGroup = process.platform !== "win32"
     const child = spawn(options.command, [...options.args], {
       cwd: options.cwd,
@@ -245,14 +249,14 @@ export function spawnWithProcessGroup(
         try {
           process.kill(-pid, sig)
           return
-        } catch {
-          // Process group already exited or not a leader; fall back to direct child kill
+        } catch (err) {
+          recordNonFatalError("osSandbox.killGroup", err)
         }
       }
       try {
         child.kill(sig)
-      } catch {
-        // Already exited
+      } catch (err) {
+        recordNonFatalError("osSandbox.killChild", err)
       }
     }
 
@@ -416,7 +420,24 @@ export function spawnWithProcessGroup(
     child.on("close", (code, sig) => {
       finish(code, sig)
     })
-  })
+  }
+)
+
+export function spawnWithProcessGroup(
+  options: SpawnProcessGroupOptions
+): Promise<SpawnProcessGroupResult> {
+  if (options.signal?.aborted) {
+    return Promise.resolve({
+      stdout: "",
+      stderr: "",
+      exitCode: null,
+      signal: null,
+      timedOut: false,
+      aborted: true,
+      maxBufferExceeded: false
+    })
+  }
+  return spawnWithProcessGroupCb(options)
 }
 
 // --- Persistent Session Bash CWD & Optional Startup Login-Shell Env Snapshot ---
@@ -527,9 +548,51 @@ export function readPwdFileNoFollow(filePath: string): string | undefined {
     if (fd !== undefined) {
       try {
         fs.closeSync(fd)
-      } catch {
-        // Ignore close errors
+      } catch (err) {
+        recordNonFatalError("osSandbox.closePwdFd", err)
       }
+    }
+  }
+}
+
+export async function readPwdFileNoFollowAsync(filePath: string): Promise<string | undefined> {
+  let handle: fsp.FileHandle | undefined
+  try {
+    const oNoFollow = typeof fs.constants.O_NOFOLLOW === "number" ? fs.constants.O_NOFOLLOW : 0
+    try {
+      handle = await fsp.open(filePath, fs.constants.O_RDONLY | oNoFollow)
+    } catch (err) {
+      const code =
+        err && typeof err === "object" && "code" in err
+          ? String((err as { readonly code?: unknown }).code)
+          : ""
+      if (code === "ELOOP" || code === "EMLINK") {
+        return undefined
+      }
+      if (oNoFollow !== 0 && (code === "EINVAL" || code === "ENOSYS")) {
+        const lstat = await fsp.lstat(filePath)
+        if (lstat.isSymbolicLink() || !lstat.isFile()) return undefined
+        handle = await fsp.open(filePath, fs.constants.O_RDONLY)
+      } else {
+        return undefined
+      }
+    }
+    const stat = await handle.stat()
+    if (!stat.isFile() || stat.size <= 0 || stat.size > 4096) {
+      return undefined
+    }
+    const buf = Buffer.alloc(stat.size)
+    const { bytesRead } = await handle.read(buf, 0, stat.size, 0)
+    const raw = buf.subarray(0, bytesRead).toString("utf8").trim()
+    return raw.length > 0 ? raw : undefined
+  } catch (err) {
+    recordNonFatalError("osSandbox.readPwdFileNoFollowAsync", err)
+    return undefined
+  } finally {
+    if (handle !== undefined) {
+      await handle.close().catch((err) => {
+        recordNonFatalError("osSandbox.closePwdHandle", err)
+      })
     }
   }
 }

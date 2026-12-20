@@ -17,6 +17,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { performance } from "node:perf_hooks"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
@@ -414,18 +415,16 @@ function writeBinaryPinsDocumentSync(
   let mergedDoc = doc
   if (options?.mergeExisting !== false) {
     try {
-      if (fs.existsSync(resolvedStorePath)) {
-        const diskDoc = loadBinaryPinsDocumentSync(resolvedStorePath)
-        mergedDoc = {
-          schema: BINARY_PINS_SCHEMA_VERSION,
-          pins: {
-            ...diskDoc.pins,
-            ...doc.pins
-          }
+      const diskDoc = loadBinaryPinsDocumentSync(resolvedStorePath)
+      mergedDoc = {
+        schema: BINARY_PINS_SCHEMA_VERSION,
+        pins: {
+          ...diskDoc.pins,
+          ...doc.pins
         }
       }
-    } catch {
-      // Preserve caller's validated `doc` if concurrent read fails
+    } catch (err) {
+      recordNonFatalError("binaryPins.mergeExisting", err)
     }
   }
   const tmpPath = `${resolvedStorePath}.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`
@@ -450,11 +449,9 @@ function writeBinaryPinsDocumentSync(
     })
   } finally {
     try {
-      if (fs.existsSync(tmpPath)) {
-        fs.rmSync(tmpPath, { force: true })
-      }
-    } catch {
-      // Ignore best-effort temp cleanup errors
+      fs.rmSync(tmpPath, { force: true })
+    } catch (err) {
+      recordNonFatalError("binaryPins.rmTemp", err)
     }
   }
 }

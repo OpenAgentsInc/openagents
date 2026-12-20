@@ -860,8 +860,8 @@ export const renderTBenchParetoSvg = (report: TBenchParetoFrontierReport): strin
   const svg: Array<string> = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`,
     `<rect width="${W}" height="${H}" fill="#000000"/>`,
-    `<text x="${padL}" y="28" fill="#ffffff" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="600">Terminal-Bench Pareto Frontier (${escapeXml(report.splitFilter ?? "all splits")})</text>`,
-    `<text x="${padL}" y="45" fill="#9ca3af" font-family="system-ui, -apple-system, sans-serif" font-size="11">Upper-left is optimal · solid ring = Pareto frontier · hollow = dominated · bars = 95% Wilson CI</text>`
+    `<text x="${padL}" y="28" fill="#ffffff" font-family="Psionic Sans, sans-serif" font-size="16" font-weight="600">Terminal-Bench Pareto Frontier (${escapeXml(report.splitFilter ?? "all splits")})</text>`,
+    `<text x="${padL}" y="45" fill="#9ca3af" font-family="Psionic Sans, sans-serif" font-size="11">Upper-left is optimal · solid ring = Pareto frontier · hollow = dominated · bars = 95% Wilson CI</text>`
   ]
 
   // Y gridlines (0%, 25%, 50%, 75%, 100%)
@@ -869,7 +869,7 @@ export const renderTBenchParetoSvg = (report: TBenchParetoFrontierReport): strin
     const y = mapY(pct)
     svg.push(
       `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#1f2937" stroke-width="1"/>`,
-      `<text x="${padL - 10}" y="${(y + 4).toFixed(1)}" fill="#9ca3af" text-anchor="end" font-family="system-ui, -apple-system, sans-serif" font-size="11">${Math.round(pct * 100)}%</text>`
+      `<text x="${padL - 10}" y="${(y + 4).toFixed(1)}" fill="#9ca3af" text-anchor="end" font-family="Psionic Sans, sans-serif" font-size="11">${Math.round(pct * 100)}%</text>`
     )
   }
 
@@ -883,7 +883,7 @@ export const renderTBenchParetoSvg = (report: TBenchParetoFrontierReport): strin
     const tickLabel = report.xAxis === "latency" ? `${val}s` : fmtUsd(val)
     svg.push(
       `<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${H - padB}" stroke="#1f2937" stroke-width="1"/>`,
-      `<text x="${x.toFixed(1)}" y="${H - padB + 20}" fill="#9ca3af" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="11">${escapeXml(tickLabel)}</text>`
+      `<text x="${x.toFixed(1)}" y="${H - padB + 20}" fill="#9ca3af" text-anchor="middle" font-family="Psionic Sans, sans-serif" font-size="11">${escapeXml(tickLabel)}</text>`
     )
   }
 
@@ -891,8 +891,8 @@ export const renderTBenchParetoSvg = (report: TBenchParetoFrontierReport): strin
   svg.push(
     `<line x1="${padL}" y1="${H - padB}" x2="${W - padR}" y2="${H - padB}" stroke="#4b5563" stroke-width="1.2"/>`,
     `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${H - padB}" stroke="#4b5563" stroke-width="1.2"/>`,
-    `<text x="${(padL + W - padR) / 2}" y="${H - 16}" fill="#d1d5db" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="12">${report.xAxis === "latency" ? "Mean Agent Latency per Task (s, log scale)" : "Average Cost per Task (USD, log scale)"}</text>`,
-    `<text x="20" y="${(padT + H - padB) / 2}" fill="#d1d5db" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="12" transform="rotate(-90 20 ${(padT + H - padB) / 2})">Pass@1 (%)</text>`
+    `<text x="${(padL + W - padR) / 2}" y="${H - 16}" fill="#d1d5db" text-anchor="middle" font-family="Psionic Sans, sans-serif" font-size="12">${report.xAxis === "latency" ? "Mean Agent Latency per Task (s, log scale)" : "Average Cost per Task (USD, log scale)"}</text>`,
+    `<text x="20" y="${(padT + H - padB) / 2}" fill="#d1d5db" text-anchor="middle" font-family="Psionic Sans, sans-serif" font-size="12" transform="rotate(-90 20 ${(padT + H - padB) / 2})">Pass@1 (%)</text>`
   )
 
   // Pareto frontier polyline
@@ -922,7 +922,7 @@ export const renderTBenchParetoSvg = (report: TBenchParetoFrontierReport): strin
     const anchor = cx > W - padR - 140 ? "end" : "start"
     const dx = anchor === "end" ? -9 : 9
     svg.push(
-      `<text x="${(cx + dx).toFixed(1)}" y="${(cy + dy).toFixed(1)}" fill="${p.isParetoOptimal ? "#f9fafb" : "#9ca3af"}" text-anchor="${anchor}" font-family="system-ui, -apple-system, sans-serif" font-size="11">${escapeXml(p.label)} (${(p.passAt1 * 100).toFixed(0)}%)</text>`
+      `<text x="${(cx + dx).toFixed(1)}" y="${(cy + dy).toFixed(1)}" fill="${p.isParetoOptimal ? "#f9fafb" : "#9ca3af"}" text-anchor="${anchor}" font-family="Psionic Sans, sans-serif" font-size="11">${escapeXml(p.label)} (${(p.passAt1 * 100).toFixed(0)}%)</text>`
     )
   }
 

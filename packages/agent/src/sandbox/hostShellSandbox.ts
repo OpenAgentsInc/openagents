@@ -21,6 +21,32 @@ import {
   verifyOrPinHostBinaryEffect,
   type PinnedHostBinaryName
 } from "./binaryPins.ts"
+import {
+  buildBwrapInnerLauncherScript,
+  buildBwrapLoopbackBridgeScript,
+  buildGitShimScript,
+  buildRmShimScript,
+  ensureExecutableLauncherScriptEffect,
+  issueDestructiveGitApprovalTokenEffect,
+  materializeSessionShimsEffect,
+  removeSessionShimDirEffect,
+  resolveSystemRmPathEffect,
+  unsealSessionShimDirForCleanupEffect,
+  type BuildGitShimScriptInput,
+  type BuildRmShimScriptInput,
+  type GitSandboxLayout
+} from "./hostShellShims.ts"
+
+export {
+  buildGitShimScript,
+  buildRmShimScript,
+  issueDestructiveGitApprovalTokenEffect,
+  removeSessionShimDirEffect,
+  unsealSessionShimDirForCleanupEffect,
+  type BuildGitShimScriptInput,
+  type BuildRmShimScriptInput,
+  type GitSandboxLayout
+}
 
 export const DEFAULT_MAX_SHELL_OUTPUT_BYTES = 2 * 1024 * 1024 * 1024 // 2 GiB
 
@@ -28,13 +54,6 @@ export type HostShellSandboxBackend = "macos_seatbelt" | "linux_bwrap" | "unsupp
 
 export type SandboxNetworkTier = "default" | "isolated"
 
-export interface GitSandboxLayout {
-  readonly kind: "git_repo" | "git_worktree" | "git_subdir" | "non_git"
-  readonly canonicalCwd: string
-  readonly repoRoot?: string | undefined
-  readonly gitDir?: string | undefined
-  readonly commonGitDir?: string | undefined
-}
 
 export interface BareGitPreSnapshot {
   readonly canonicalCwd: string
@@ -108,7 +127,10 @@ const toSyncFsError = (method: string, pathOrDescriptor: string, cause: unknown)
 const syncStatOrNull = (p: string): fs.Stats | null => {
   try {
     return fs.statSync(p)
-  } catch {
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | null)?.code !== "ENOENT") {
+      recordNonFatalError("hostShellSandbox.stat", err)
+    }
     return null
   }
 }
@@ -182,6 +204,13 @@ const syncNodeFileSystem: FileSystem.FileSystem = FileSystem.makeNoop({
         fs.chmodSync(p, mode)
       },
       catch: (cause) => toSyncFsError("chmod", p, cause)
+    }),
+  rename: (oldPath, newPath) =>
+    Effect.try({
+      try: () => {
+        fs.renameSync(oldPath, newPath)
+      },
+      catch: (cause) => toSyncFsError("rename", oldPath, cause)
     }),
   remove: (p, options) =>
     Effect.try({
@@ -786,790 +815,21 @@ export const buildLinuxBubblewrapArgs = (
   realShell: string
 ): ReadonlyArray<string> => runSyncCompat(buildLinuxBubblewrapArgsEffect(input, realShell))
 
-const shLiteral = (val: string): string => `'${val.replace(/'/g, `'\\''`)}'`
-
-export interface BuildGitShimScriptInput {
-  readonly realGitPath: string
-  readonly untrustedWorkspace: boolean
-  readonly approvalTokenFile?: string | undefined
-  readonly expectedApprovalSha256?: string | undefined
-}
-
-/**
- * Generates a read-only (`0o555`) POSIX `/bin/sh` `git` wrapper shim with literal
- * baked binary realpaths (zero reliance on mutable child env for binary locations).
- */
-export const buildGitShimScript = (input: BuildGitShimScriptInput): string =>
-  [
-    "#!/bin/sh",
-    "# OA_PBD03_SHIM:git",
-    `REAL_GIT=${shLiteral(input.realGitPath)}`,
-    `UNTRUSTED_WORKSPACE=${input.untrustedWorkspace ? "'1'" : "'0'"}`,
-    `APPROVAL_TOKEN_FILE=${shLiteral(input.approvalTokenFile ?? "")}`,
-    `EXPECTED_APPROVAL_SHA256=${shLiteral((input.expectedApprovalSha256 ?? "").toLowerCase())}`,
-    "",
-    'if [ "$UNTRUSTED_WORKSPACE" = "1" ]; then',
-    "  GIT_CONFIG_NOSYSTEM=1",
-    "  export GIT_CONFIG_NOSYSTEM",
-    "fi",
-    "",
-    "oa_git_fail() {",
-    '  printf "%s\\n" "[psionic-sandbox:git-shim] $1" >&2',
-    "  exit 126",
-    "}",
-    "",
-    "oa_sha256_file() {",
-    "  if [ -x /usr/bin/shasum ]; then",
-    '    /usr/bin/shasum -a 256 "$1" 2>/dev/null | { read -r _h _rest; printf "%s" "$_h"; }',
-    "  elif [ -x /usr/bin/sha256sum ]; then",
-    '    /usr/bin/sha256sum "$1" 2>/dev/null | { read -r _h _rest; printf "%s" "$_h"; }',
-    "  elif [ -x /bin/sha256sum ]; then",
-    '    /bin/sha256sum "$1" 2>/dev/null | { read -r _h _rest; printf "%s" "$_h"; }',
-    "  elif [ -x /sbin/sha256 ]; then",
-    '    /sbin/sha256 -q "$1" 2>/dev/null',
-    "  else",
-    '    printf ""',
-    "  fi",
-    "}",
-    "",
-    "oa_consume_approval_token() {",
-    '  [ -n "$EXPECTED_APPROVAL_SHA256" ] || return 1',
-    '  [ -n "$APPROVAL_TOKEN_FILE" ] || return 1',
-    '  [ -f "$APPROVAL_TOKEN_FILE" ] || return 1',
-    '  [ ! -L "$APPROVAL_TOKEN_FILE" ] || return 1',
-    '  _actual_hash=$(oa_sha256_file "$APPROVAL_TOKEN_FILE")',
-    '  /bin/rm -f -- "$APPROVAL_TOKEN_FILE" 2>/dev/null || /usr/bin/rm -f -- "$APPROVAL_TOKEN_FILE" 2>/dev/null || true',
-    '  [ -n "$_actual_hash" ] && [ "$_actual_hash" = "$EXPECTED_APPROVAL_SHA256" ]',
-    "}",
-    "",
-    "oa_check_git_config_kv() {",
-    '  _kv="$1"',
-    '  _key="${_kv%%=*}"',
-    '  _val=""',
-    '  case "$_kv" in',
-    '    *=*) _val="${_kv#*=}" ;;',
-    "  esac",
-    "  while :; do",
-    '    case "$_key" in',
-    '      " "*|"	"*) _key="${_key#?}" ;;',
-    "      *) break ;;",
-    "    esac",
-    "  done",
-    "  while :; do",
-    '    case "$_key" in',
-    '      *" "|*"	") _key="${_key%?}" ;;',
-    "      *) break ;;",
-    "    esac",
-    "  done",
-    '  case "$_key" in',
-    "    [Cc][Oo][Rr][Ee].[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]|\\",
-    "    [Cc][Oo][Rr][Ee].[Ss][Ss][Hh][Cc][Oo][Mm][Mm][Aa][Nn][Dd]|\\",
-    "    [Cc][Oo][Rr][Ee].[Ff][Ss][Mm][Oo][Nn][Ii][Tt][Oo][Rr]|\\",
-    "    [Cc][Oo][Rr][Ee].[Gg][Ii][Tt][Pp][Rr][Oo][Xx][Yy]|\\",
-    "    [Cc][Oo][Rr][Ee].[Aa][Ss][Kk][Pp][Aa][Ss][Ss]|\\",
-    "    [Cc][Oo][Rr][Ee].[Ee][Dd][Ii][Tt][Oo][Rr]|\\",
-    "    [Cc][Oo][Rr][Ee].[Pp][Aa][Gg][Ee][Rr]|\\",
-    "    [Ss][Ee][Qq][Uu][Ee][Nn][Cc][Ee].[Ee][Dd][Ii][Tt][Oo][Rr]|\\",
-    "    [Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll].[Hh][Ee][Ll][Pp][Ee][Rr]|\\",
-    "    [Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll].*.[Hh][Ee][Ll][Pp][Ee][Rr]|\\",
-    "    [Pp][Rr][Oo][Tt][Oo][Cc][Oo][Ll].[Ee][Xx][Tt].[Aa][Ll][Ll][Oo][Ww]|\\",
-    "    [Dd][Ii][Ff][Ff].[Tt][Ee][Xx][Tt][Cc][Oo][Nn][Vv]|\\",
-    "    [Dd][Ii][Ff][Ff].*.[Tt][Ee][Xx][Tt][Cc][Oo][Nn][Vv]|\\",
-    "    [Dd][Ii][Ff][Ff].[Ee][Xx][Tt][Ee][Rr][Nn][Aa][Ll]|\\",
-    "    [Dd][Ii][Ff][Ff].*.[Ee][Xx][Tt][Ee][Rr][Nn][Aa][Ll]|\\",
-    "    [Ff][Ii][Ll][Tt][Ee][Rr].[Cc][Ll][Ee][Aa][Nn]|\\",
-    "    [Ff][Ii][Ll][Tt][Ee][Rr].*.[Cc][Ll][Ee][Aa][Nn]|\\",
-    "    [Ff][Ii][Ll][Tt][Ee][Rr].[Ss][Mm][Uu][Dd][Gg][Ee]|\\",
-    "    [Ff][Ii][Ll][Tt][Ee][Rr].*.[Ss][Mm][Uu][Dd][Gg][Ee]|\\",
-    "    [Uu][Pp][Ll][Oo][Aa][Dd][Pp][Aa][Cc][Kk].[Pp][Aa][Cc][Kk][Oo][Bb][Jj][Ee][Cc][Tt][Ss][Hh][Oo][Oo][Kk]|\\",
-    "    [Rr][Ee][Mm][Oo][Tt][Ee].*.[Uu][Pp][Ll][Oo][Aa][Dd][Pp][Aa][Cc][Kk]|\\",
-    "    [Rr][Ee][Mm][Oo][Tt][Ee].*.[Rr][Ee][Cc][Ee][Ii][Vv][Ee][Pp][Aa][Cc][Kk]|\\",
-    "    [Rr][Ee][Mm][Oo][Tt][Ee].*.[Pp][Rr][Oo][Xx][Yy][Cc][Oo][Mm][Mm][Aa][Nn][Dd])",
-    '      oa_git_fail "Blocked dangerous git -c configuration override: $_key"',
-    "      ;;",
-    "    [Aa][Ll][Ii][Aa][Ss].*)",
-    '      case "$_val" in',
-    '        !*) oa_git_fail "Blocked shell-command git alias override: $_key" ;;',
-    "      esac",
-    "      ;;",
-    "  esac",
-    "}",
-    "",
-    "oa_has_short_flag() {",
-    '  _sf_arg="$1"',
-    '  _sf_ch="$2"',
-    '  case "$_sf_arg" in',
-    "    --*|-|'') return 1 ;;",
-    '    -*"$_sf_ch"*) return 0 ;;',
-    "  esac",
-    "  return 1",
-    "}",
-    "",
-    "oa_inspect_checkout_state() {",
-    '  _tdir="$1"',
-    '  if [ -z "$_tdir" ]; then _tdir="."; fi',
-    '  _gd=$("$REAL_GIT" -C "$_tdir" rev-parse --git-dir 2>/dev/null) || return 2',
-    '  _cd=$("$REAL_GIT" -C "$_tdir" rev-parse --git-common-dir 2>/dev/null) || return 2',
-    '  case "$_gd" in',
-    '    /*) _gd_abs="$_gd" ;;',
-    '    *)  _gd_abs="$_tdir/$_gd" ;;',
-    "  esac",
-    '  case "$_cd" in',
-    '    /*) _cd_abs="$_cd" ;;',
-    '    *)  _cd_abs="$_tdir/$_cd" ;;',
-    "  esac",
-    '  _gd_real=$(cd -P -- "$_gd_abs" 2>/dev/null && pwd -P) || _gd_real="$_gd_abs"',
-    '  _cd_real=$(cd -P -- "$_cd_abs" 2>/dev/null && pwd -P) || _cd_real="$_cd_abs"',
-    '  _dirty=$("$REAL_GIT" -C "$_tdir" status --porcelain 2>/dev/null) || return 2',
-    "  _is_primary=0",
-    "  _is_dirty=0",
-    '  [ "$_gd_real" = "$_cd_real" ] && _is_primary=1',
-    '  [ -n "$_dirty" ] && _is_dirty=1',
-    "  return 0",
-    "}",
-    "",
-    "oa_require_clean_linked_worktree() {",
-    '  _desc="$2"',
-    '  if ! oa_inspect_checkout_state "$1"; then',
-    "    oa_consume_approval_token && return 0",
-    '    oa_git_fail "Blocked unapproved destructive git operation ($_desc): unable to verify clean linked worktree"',
-    "  fi",
-    '  if [ "$_is_primary" = "1" ] || [ "$_is_dirty" = "1" ]; then',
-    "    oa_consume_approval_token && return 0",
-    '    oa_git_fail "Blocked unapproved destructive git operation ($_desc) on protected primary or dirty checkout"',
-    "  fi",
-    "}",
-    "",
-    "oa_scan_sub_rce() {",
-    '  while [ "$#" -gt 0 ]; do',
-    '    case "$1" in',
-    "      --) break ;;",
-    "      --upload-pack|--upload-pack=*|--receive-pack|--receive-pack=*|--exec|--exec=*)",
-    '        oa_git_fail "Blocked dangerous git RCE option: $1"',
-    "        ;;",
-    "    esac",
-    "    shift",
-    "  done",
-    "}",
-    "",
-    "oa_check_git_reset() {",
-    '  _td="$1"; shift',
-    '  while [ "$#" -gt 0 ]; do',
-    '    case "$1" in',
-    "      --) break ;;",
-    "      --hard)",
-    '        oa_require_clean_linked_worktree "$_td" "git reset --hard"',
-    "        return 0",
-    "        ;;",
-    "    esac",
-    "    shift",
-    "  done",
-    "}",
-    "",
-    "oa_check_git_clean() {",
-    '  _td="$1"; shift',
-    "  _dry=0",
-    "  _force=0",
-    '  while [ "$#" -gt 0 ]; do',
-    '    case "$1" in',
-    "      --) break ;;",
-    "      --dry-run) _dry=1 ;;",
-    "      --force) _force=1 ;;",
-    "      -*)",
-    '        oa_has_short_flag "$1" "n" && _dry=1',
-    '        oa_has_short_flag "$1" "f" && _force=1',
-    "        ;;",
-    "    esac",
-    "    shift",
-    "  done",
-    '  if [ "$_dry" = "0" ] && [ "$_force" = "1" ]; then',
-    '    oa_require_clean_linked_worktree "$_td" "git clean -f"',
-    "  fi",
-    "}",
-    "",
-    "oa_check_git_checkout() {",
-    '  _td="$1"; shift',
-    "  _has_dash=0",
-    "  _has_force=0",
-    "  _branch_create=0",
-    "  _discards_dot=0",
-    '  while [ "$#" -gt 0 ]; do',
-    '    case "$1" in',
-    "      --)",
-    "        _has_dash=1",
-    "        break",
-    "        ;;",
-    "      -b|-B|--orphan)",
-    "        _branch_create=1",
-    "        [ $# -ge 2 ] && shift",
-    "        ;;",
-    "      --force)",
-    "        _has_force=1",
-    "        ;;",
-    "      -*)",
-    '        oa_has_short_flag "$1" "f" && _has_force=1',
-    "        ;;",
-    "      .|./|*|':/')",
-    "        _discards_dot=1",
-    "        ;;",
-    "    esac",
-    "    shift",
-    "  done",
-    '  if [ "$_branch_create" = "1" ] && [ "$_has_force" = "0" ] && [ "$_has_dash" = "0" ]; then',
-    "    return 0",
-    "  fi",
-    '  if [ "$_has_dash" = "1" ] || [ "$_has_force" = "1" ] || [ "$_discards_dot" = "1" ]; then',
-    '    oa_require_clean_linked_worktree "$_td" "git checkout -- / --force"',
-    "  fi",
-    "}",
-    "",
-    "oa_check_git_restore() {",
-    '  _td="$1"; shift',
-    "  _staged=0",
-    "  _worktree=0",
-    '  while [ "$#" -gt 0 ]; do',
-    '    case "$1" in',
-    "      --) break ;;",
-    "      --staged) _staged=1 ;;",
-    "      --worktree) _worktree=1 ;;",
-    "      -*)",
-    '        oa_has_short_flag "$1" "S" && _staged=1',
-    '        oa_has_short_flag "$1" "W" && _worktree=1',
-    "        ;;",
-    "    esac",
-    "    shift",
-    "  done",
-    '  if [ "$_worktree" = "1" ] || [ "$_staged" = "0" ]; then',
-    '    oa_require_clean_linked_worktree "$_td" "git restore"',
-    "  fi",
-    "}",
-    "",
-    "oa_check_git_push() {",
-    '  _td="$1"; shift',
-    "  _force=0",
-    "  _after_dash=0",
-    "  _pos_count=0",
-    "  _protected_ref=0",
-    '  while [ "$#" -gt 0 ]; do',
-    '    _pa="$1"',
-    '    if [ "$_after_dash" = "0" ]; then',
-    '      case "$_pa" in',
-    "        --)",
-    "          _after_dash=1",
-    "          shift",
-    "          continue",
-    "          ;;",
-    "        -o|--push-option|--repo|--signed)",
-    "          [ $# -ge 2 ] && shift 2 || shift",
-    "          continue",
-    "          ;;",
-    "        --force|--force-with-lease|--force-with-lease=*|--force-if-includes)",
-    "          _force=1",
-    "          shift",
-    "          continue",
-    "          ;;",
-    "        -*)",
-    '          oa_has_short_flag "$_pa" "f" && _force=1',
-    "          shift",
-    "          continue",
-    "          ;;",
-    "      esac",
-    "    fi",
-    "    _pos_count=$((_pos_count + 1))",
-    '    if [ "$_pos_count" -ge 2 ]; then',
-    '      _ref="$_pa"',
-    '      case "$_ref" in',
-    "        +?*) _force=1; _ref=\"${_ref#+}\" ;;",
-    "      esac",
-    '      case "$_ref" in',
-    '        *:*) _tref="${_ref#*:}" ;;',
-    '        *)   _tref="$_ref" ;;',
-    "      esac",
-    '      _tref="${_tref#refs/heads/}"',
-    '      case "$_tref" in',
-    '        refs/remotes/*/*) _tref="${_tref#refs/remotes/*/}" ;;',
-    "      esac",
-    '      case "$_tref" in',
-    "        ''|[Mm][Aa][Ii][Nn]|[Mm][Aa][Ss][Tt][Ee][Rr]|[Hh][Ee][Aa][Dd])",
-    "          _protected_ref=1",
-    "          ;;",
-    "      esac",
-    "    fi",
-    "    shift",
-    "  done",
-    '  [ "$_force" = "1" ] || return 0',
-    '  if [ "$_pos_count" -le 1 ] || [ "$_protected_ref" = "1" ]; then',
-    "    oa_consume_approval_token && return 0",
-    '    oa_git_fail "Blocked unapproved git push --force targeting protected/default branch"',
-    "  fi",
-    '  if ! oa_inspect_checkout_state "$_td"; then',
-    "    oa_consume_approval_token && return 0",
-    '    oa_git_fail "Blocked unapproved git push --force: unable to verify checkout state"',
-    "  fi",
-    '  if [ "$_is_primary" = "1" ] && [ "$_is_dirty" = "1" ]; then',
-    "    oa_consume_approval_token && return 0",
-    '    oa_git_fail "Blocked unapproved git push --force on dirty primary checkout"',
-    "  fi",
-    "}",
-    "",
-    'if [ -n "${GIT_CONFIG_COUNT:-}" ]; then',
-    '  case "$GIT_CONFIG_COUNT" in',
-    '    *[!0-9]*|"") oa_git_fail "Invalid GIT_CONFIG_COUNT" ;;',
-    "  esac",
-    "  _gci=0",
-    '  while [ "$_gci" -lt "$GIT_CONFIG_COUNT" ]; do',
-    '    eval "_gck=\\${GIT_CONFIG_KEY_$_gci:-}"',
-    '    eval "_gcv=\\${GIT_CONFIG_VALUE_$_gci:-}"',
-    '    oa_check_git_config_kv "$_gck=$_gcv"',
-    "    _gci=$((_gci + 1))",
-    "  done",
-    "fi",
-    'if [ -n "${GIT_CONFIG_PARAMETERS:-}" ]; then',
-    '  case "$GIT_CONFIG_PARAMETERS" in',
-    "    *[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*|\\",
-    "    *[Ss][Ss][Hh][Cc][Oo][Mm][Mm][Aa][Nn][Dd]*|\\",
-    "    *[Ff][Ss][Mm][Oo][Nn][Ii][Tt][Oo][Rr]*|\\",
-    "    *[Gg][Ii][Tt][Pp][Rr][Oo][Xx][Yy]*|\\",
-    "    *[Aa][Ss][Kk][Pp][Aa][Ss][Ss]*|\\",
-    "    *[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll]*[Hh][Ee][Ll][Pp][Ee][Rr]*|\\",
-    "    *[Pp][Rr][Oo][Tt][Oo][Cc][Oo][Ll].[Ee][Xx][Tt]*|\\",
-    "    *[Tt][Ee][Xx][Tt][Cc][Oo][Nn][Vv]*|\\",
-    "    *[Ee][Xx][Tt][Ee][Rr][Nn][Aa][Ll]*|\\",
-    "    *[Ff][Ii][Ll][Tt][Ee][Rr].*[Cc][Ll][Ee][Aa][Nn]*|\\",
-    "    *[Ff][Ii][Ll][Tt][Ee][Rr].*[Ss][Mm][Uu][Dd][Gg][Ee]*)",
-    '      oa_git_fail "Blocked dangerous GIT_CONFIG_PARAMETERS override"',
-    "      ;;",
-    "  esac",
-    "fi",
-    "",
-    "oa_inspect_git_argv() {",
-    '  _target_dir=""',
-    '  _subcmd=""',
-    '  while [ "$#" -gt 0 ]; do',
-    '    _arg="$1"',
-    '    case "$_arg" in',
-    "      --)",
-    "        shift",
-    '        if [ "$#" -gt 0 ]; then _subcmd="$1"; shift; fi',
-    "        break",
-    "        ;;",
-    "      -c)",
-    '        [ "$#" -ge 2 ] || oa_git_fail "Missing value for git -c"',
-    '        oa_check_git_config_kv "$2"',
-    "        shift 2",
-    "        ;;",
-    "      -c*)",
-    '        oa_check_git_config_kv "${_arg#-c}"',
-    "        shift",
-    "        ;;",
-    "      --config-env)",
-    '        [ "$#" -ge 2 ] || oa_git_fail "Missing value for git --config-env"',
-    '        oa_check_git_config_kv "$2"',
-    "        shift 2",
-    "        ;;",
-    "      --config-env=*)",
-    '        oa_check_git_config_kv "${_arg#--config-env=}"',
-    "        shift",
-    "        ;;",
-    "      -C)",
-    '        [ "$#" -ge 2 ] || oa_git_fail "Missing directory for git -C"',
-    '        case "$2" in',
-    '          /*) _target_dir="$2" ;;',
-    '          *)  if [ -n "$_target_dir" ]; then _target_dir="$_target_dir/$2"; else _target_dir="$2"; fi ;;',
-    "        esac",
-    "        shift 2",
-    "        ;;",
-    "      -C*)",
-    '        _cd="${_arg#-C}"',
-    '        case "$_cd" in',
-    '          /*) _target_dir="$_cd" ;;',
-    '          *)  if [ -n "$_target_dir" ]; then _target_dir="$_target_dir/$_cd"; else _target_dir="$_cd"; fi ;;',
-    "        esac",
-    "        shift",
-    "        ;;",
-    "      --git-dir|--work-tree|--namespace|--super-prefix)",
-    '        [ "$#" -ge 2 ] || oa_git_fail "Missing value for $_arg"',
-    "        shift 2",
-    "        ;;",
-    "      --git-dir=*|--work-tree=*|--namespace=*|--super-prefix=*)",
-    "        shift",
-    "        ;;",
-    "      --upload-pack|--upload-pack=*|--receive-pack|--receive-pack=*|--exec|--exec=*|--exec-path=*)",
-    '        oa_git_fail "Blocked dangerous git RCE option: $_arg"',
-    "        ;;",
-    "      -*)",
-    "        shift",
-    "        ;;",
-    "      *)",
-    '        _subcmd="$_arg"',
-    "        shift",
-    "        break",
-    "        ;;",
-    "    esac",
-    "  done",
-    '  [ -n "$_subcmd" ] || return 0',
-    '  oa_scan_sub_rce "$@"',
-    '  case "$_subcmd" in',
-    '    [Rr][Ee][Ss][Ee][Tt]) oa_check_git_reset "$_target_dir" "$@" ;;',
-    '    [Cc][Ll][Ee][Aa][Nn]) oa_check_git_clean "$_target_dir" "$@" ;;',
-    '    [Cc][Hh][Ee][Cc][Kk][Oo][Uu][Tt]) oa_check_git_checkout "$_target_dir" "$@" ;;',
-    '    [Rr][Ee][Ss][Tt][Oo][Rr][Ee]) oa_check_git_restore "$_target_dir" "$@" ;;',
-    '    [Pp][Uu][Ss][Hh]) oa_check_git_push "$_target_dir" "$@" ;;',
-    "  esac",
-    "}",
-    "",
-    'oa_inspect_git_argv "$@"',
-    'exec "$REAL_GIT" "$@"',
-    ""
-  ].join("\n")
-
-export interface BuildRmShimScriptInput {
-  readonly realRmPath: string
-  readonly canonicalWorkspaceRoot: string
-  readonly sessionScopedTmpDir: string
-  readonly canonicalHomeDir: string
-  readonly canonicalShimDir: string
-  readonly allowedWriteDirs?: ReadonlyArray<string> | undefined
-  readonly gitLayout: GitSandboxLayout
-}
-
-/**
- * Generates a read-only (`0o555`) POSIX `/bin/sh` `rm` stand-in shim with literal
- * baked canonical roots (zero reliance on mutable child env for allowed roots).
- */
-export const buildRmShimScript = (input: BuildRmShimScriptInput): string => {
-  const allowedRoots = Array.from(
-    new Set(
-      [
-        input.canonicalWorkspaceRoot,
-        input.sessionScopedTmpDir,
-        ...(input.allowedWriteDirs ?? [])
-      ].filter((r) => r.length > 0 && r !== "/")
-    )
-  )
-
-  const protectedGitRoots = Array.from(
-    new Set(
-      [
-        path.join(input.canonicalWorkspaceRoot, ".git"),
-        ...(input.gitLayout.repoRoot ? [path.join(input.gitLayout.repoRoot, ".git")] : []),
-        ...(input.gitLayout.gitDir ? [input.gitLayout.gitDir] : []),
-        ...(input.gitLayout.commonGitDir ? [input.gitLayout.commonGitDir] : [])
-      ].filter((r) => r.length > 0)
-    )
-  )
-
-  const protectedGitInternals: Array<string> = []
-  for (const gRoot of protectedGitRoots) {
-    for (const seg of ["HEAD", "config", "hooks", "objects", "refs"]) {
-      protectedGitInternals.push(path.join(gRoot, seg))
-    }
-  }
-
-  const allowedChecks = allowedRoots
-    .map((r) => `  oa_is_subpath "$_p" ${shLiteral(r)} && return 0`)
-    .join("\n")
-
-  const gitAncestorChecks = protectedGitRoots
-    .map(
-      (g) =>
-        `  if oa_is_subpath ${shLiteral(g)} "$_p"; then oa_rm_fail "Refusing to delete git repository metadata root or its ancestor ('$_raw' -> '$_p')"; fi`
-    )
-    .join("\n")
-
-  const gitInternalChecks = protectedGitInternals
-    .map(
-      (gi) =>
-        `  if oa_is_subpath "$_p" ${shLiteral(gi)}; then oa_rm_fail "Refusing to delete protected git internal path ('$_raw' -> '$_p')"; fi`
-    )
-    .join("\n")
-
-  return [
-    "#!/bin/sh",
-    "# OA_PBD03_SHIM:rm",
-    `REAL_RM=${shLiteral(input.realRmPath)}`,
-    `WS_ROOT=${shLiteral(input.canonicalWorkspaceRoot)}`,
-    `HOME_REAL=${shLiteral(input.canonicalHomeDir)}`,
-    `SHIM_DIR=${shLiteral(input.canonicalShimDir)}`,
-    "",
-    "oa_rm_fail() {",
-    '  printf "%s\\n" "[psionic-sandbox:rm-shim] $1" >&2',
-    "  exit 126",
-    "}",
-    "",
-    "oa_is_subpath() {",
-    '  _child="$1"',
-    '  _root="$2"',
-    '  [ "$_root" = "/" ] && return 0',
-    '  [ "$_child" = "$_root" ] && return 0',
-    '  case "$_child" in',
-    '    "$_root"/*) return 0 ;;',
-    "  esac",
-    "  return 1",
-    "}",
-    "",
-    "oa_is_within_allowed_roots() {",
-    '  _p="$1"',
-    allowedChecks || "  return 1",
-    "  return 1",
-    "}",
-    "",
-    "oa_resolve_rm_target() {",
-    '  _raw_in="$1"',
-    '  _depth="${2:-0}"',
-    '  if [ "$_depth" -gt 16 ]; then',
-    '    oa_rm_fail "Symlink resolution depth exceeded for $_raw_in"',
-    "  fi",
-    '  [ -n "$_raw_in" ] || { printf ""; return 0; }',
-    "  _trail=0",
-    '  case "$_raw_in" in',
-    "    */) _trail=1 ;;",
-    "  esac",
-    "  _pwd=$(pwd -P 2>/dev/null || pwd)",
-    '  case "$_raw_in" in',
-    '    /*) _abs="$_raw_in" ;;',
-    '    *)  _abs="$_pwd/$_raw_in" ;;',
-    "  esac",
-    '  while [ "$_abs" != "/" ]; do',
-    '    case "$_abs" in',
-    '      */) _abs="${_abs%/}" ;;',
-    "      *)  break ;;",
-    "    esac",
-    "  done",
-    '  if [ "$_abs" = "/" ]; then',
-    '    printf "/"',
-    "    return 0",
-    "  fi",
-    '  if [ "$_trail" = "1" ] && [ -d "$_abs" ]; then',
-    '    _dreal=$(cd -P -- "$_abs" 2>/dev/null && pwd -P) && { printf "%s" "$_dreal"; return 0; }',
-    "  fi",
-    '  _base="${_abs##*/}"',
-    '  if [ "$_base" = "." ] || [ "$_base" = ".." ]; then',
-    '    if [ -d "$_abs" ]; then',
-    '      _dreal=$(cd -P -- "$_abs" 2>/dev/null && pwd -P) && { printf "%s" "$_dreal"; return 0; }',
-    "    fi",
-    "  fi",
-    '  _cur="$_abs"',
-    '  _leaf="${_cur##*/}"',
-    '  _cur="${_cur%/*}"',
-    '  [ -z "$_cur" ] && _cur="/"',
-    '  _tail="$_leaf"',
-    '  while [ ! -d "$_cur" ] && [ "$_cur" != "/" ]; do',
-    '    _seg="${_cur##*/}"',
-    '    _cur="${_cur%/*}"',
-    '    [ -z "$_cur" ] && _cur="/"',
-    '    _tail="$_seg/$_tail"',
-    "  done",
-    '  _anc=$(cd -P -- "$_cur" 2>/dev/null && pwd -P) || _anc="$_cur"',
-    '  _acc="$_anc"',
-    '  _rest="$_tail"',
-    '  while [ -n "$_rest" ]; do',
-    '    case "$_rest" in',
-    "      */*)",
-    '        _seg="${_rest%%/*}"',
-    '        _rest="${_rest#*/}"',
-    "        _is_last=0",
-    "        ;;",
-    "      *)",
-    '        _seg="$_rest"',
-    '        _rest=""',
-    "        _is_last=1",
-    "        ;;",
-    "    esac",
-    '    if [ -z "$_seg" ] || [ "$_seg" = "." ]; then',
-    "      continue",
-    '    elif [ "$_seg" = ".." ]; then',
-    '      if [ "$_acc" != "/" ]; then',
-    '        _acc="${_acc%/*}"',
-    '        [ -z "$_acc" ] && _acc="/"',
-    "      fi",
-    "    else",
-    '      if [ "$_acc" = "/" ]; then',
-    '        _next="/$_seg"',
-    "      else",
-    '        _next="$_acc/$_seg"',
-    "      fi",
-    '      if [ "$_is_last" = "0" ] && [ -d "$_next" ]; then',
-    '        _next=$(cd -P -- "$_next" 2>/dev/null && pwd -P) || _next="$_next"',
-    '      elif [ "$_is_last" = "1" ] && [ "$_trail" = "1" ] && [ -L "$_next" ]; then',
-    '        _ltarget=$(/usr/bin/readlink "$_next" 2>/dev/null || /bin/readlink "$_next" 2>/dev/null || printf "")',
-    '        if [ -n "$_ltarget" ]; then',
-    "          _nd=$((_depth + 1))",
-    '          case "$_ltarget" in',
-    '            /*) _acc=$(oa_resolve_rm_target "$_ltarget/" "$_nd") || exit 126 ;;',
-    '            *)  _acc=$(oa_resolve_rm_target "$_acc/$_ltarget/" "$_nd") || exit 126 ;;',
-    "          esac",
-    "          continue",
-    "        fi",
-    "      fi",
-    '      _acc="$_next"',
-    "    fi",
-    "  done",
-    '  printf "%s" "$_acc"',
-    "}",
-    "",
-    "oa_check_rm_operand() {",
-    '  _raw="$1"',
-    '  [ -n "$_raw" ] || oa_rm_fail "Refusing empty rm target operand"',
-    '  _p=$(oa_resolve_rm_target "$_raw" 0) || exit 126',
-    '  if [ -z "$_p" ] || [ "$_p" = "/" ]; then',
-    '    oa_rm_fail "Refusing to delete filesystem root (\'$_raw\')"',
-    "  fi",
-    '  if [ -n "$HOME_REAL" ] && oa_is_subpath "$HOME_REAL" "$_p"; then',
-    '    oa_rm_fail "Refusing to delete HOME directory or its ancestor (\'$_raw\' -> \'$_p\')"',
-    "  fi",
-    '  if [ -n "$SHIM_DIR" ] && (oa_is_subpath "$SHIM_DIR" "$_p" || oa_is_subpath "$_p" "$SHIM_DIR"); then',
-    '    oa_rm_fail "Refusing to delete protected sandbox shim directory (\'$_raw\' -> \'$_p\')"',
-    "  fi",
-    '  if [ "$_p" = "$WS_ROOT" ]; then',
-    '    oa_rm_fail "Refusing to delete workspace root directory itself (\'$_raw\' -> \'$_p\')"',
-    "  fi",
-    gitAncestorChecks,
-    gitInternalChecks,
-    '  if ! oa_is_within_allowed_roots "$_p"; then',
-    '    oa_rm_fail "Refusing to delete path outside allowed workspace/temp roots (\'$_raw\' -> \'$_p\')"',
-    "  fi",
-    "}",
-    "",
-    "oa_inspect_rm_argv() {",
-    "  _after_dd=0",
-    '  while [ "$#" -gt 0 ]; do',
-    '    _a="$1"',
-    '    if [ "$_after_dd" = "0" ]; then',
-    '      case "$_a" in',
-    "        --)",
-    "          _after_dd=1",
-    "          shift",
-    "          continue",
-    "          ;;",
-    "        --help|--version)",
-    "          return 0",
-    "          ;;",
-    "        -?*)",
-    "          shift",
-    "          continue",
-    "          ;;",
-    "      esac",
-    "    fi",
-    '    oa_check_rm_operand "$_a"',
-    "    shift",
-    "  done",
-    "}",
-    "",
-    'oa_inspect_rm_argv "$@"',
-    'exec "$REAL_RM" "$@"',
-    ""
-  ].join("\n")
-}
 
 export function issueDestructiveGitApprovalToken(tokenFilePath: string): {
   readonly tokenFilePath: string
   readonly expectedSha256: string
 } {
-  const resolved = path.resolve(tokenFilePath)
-  fs.mkdirSync(path.dirname(resolved), { recursive: true, mode: 0o700 })
-  const secret = `${crypto.randomBytes(32).toString("hex")}\n`
-  fs.writeFileSync(resolved, secret, { encoding: "utf8", mode: 0o600 })
-  const expectedSha256 = crypto.createHash("sha256").update(secret).digest("hex")
-  return {
-    tokenFilePath: resolved,
-    expectedSha256
-  }
+  return runSyncCompat(issueDestructiveGitApprovalTokenEffect(tokenFilePath))
 }
 
 export function unsealSessionShimDirForCleanup(shimDir: string | undefined): void {
-  if (!shimDir || process.platform === "win32") return
-  try {
-    const st = fs.lstatSync(shimDir)
-    if (st.isDirectory() && (st.mode & 0o700) !== 0o700) {
-      fs.chmodSync(shimDir, 0o700)
-    }
-  } catch {
-    // Ignore missing/vanished shimDir
-  }
+  runSyncCompat(unsealSessionShimDirForCleanupEffect(shimDir))
 }
 
 export function removeSessionShimDir(shimDir: string | undefined): void {
-  if (!shimDir) return
-  unsealSessionShimDirForCleanup(shimDir)
-  try {
-    fs.rmSync(shimDir, { recursive: true, force: true })
-  } catch {
-    // Best-effort cleanup
-  }
+  runSyncCompat(removeSessionShimDirEffect(shimDir))
 }
-
-const resolveSystemRmPathEffect = (): Effect.Effect<string, never, FileSystem.FileSystem> =>
-  Effect.gen(function*() {
-    const fileSys = yield* FileSystem.FileSystem
-    for (const candidate of ["/bin/rm", "/usr/bin/rm"]) {
-      if (yield* fsExists(fileSys, candidate)) {
-        const realOpt = yield* fileSys.realPath(candidate).pipe(Effect.option)
-        return Option.isSome(realOpt) ? realOpt.value : candidate
-      }
-    }
-    return "/bin/rm"
-  })
-
-const materializeSessionShimsEffect = (
-  shimDir: string,
-  gitScript: string,
-  rmScript: string,
-  chmodMode: (
-    p: string,
-    mode: number
-  ) => Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem>
-): Effect.Effect<
-  {
-    readonly canonicalShimDir: string
-    readonly gitShimPath: string
-    readonly rmShimPath: string
-  },
-  PlatformError.PlatformError,
-  FileSystem.FileSystem | Path.Path
-> =>
-  Effect.gen(function*() {
-    const fileSys = yield* FileSystem.FileSystem
-    const pathSvc = yield* Path.Path
-
-    if (yield* fsExists(fileSys, shimDir)) {
-      yield* chmodMode(shimDir, 0o700).pipe(Effect.orElseSucceed(() => undefined))
-    } else {
-      yield* fileSys.makeDirectory(shimDir, { recursive: true, mode: 0o700 })
-    }
-    const canonicalShimDir = yield* resolveCanonicalSandboxPathEffect(shimDir)
-    const gitShimPath = pathSvc.join(canonicalShimDir, "git")
-    const rmShimPath = pathSvc.join(canonicalShimDir, "rm")
-
-    const writeShimIfChanged = (targetPath: string, content: string) =>
-      Effect.gen(function*() {
-        const existingOpt = yield* fileSys.readFileString(targetPath).pipe(Effect.option)
-        if (Option.isSome(existingOpt) && existingOpt.value === content) {
-          yield* chmodMode(targetPath, 0o555)
-          return
-        }
-        const tmpPath = `${targetPath}.tmp.${process.pid}.${crypto.randomBytes(4).toString("hex")}`
-        yield* fileSys.writeFileString(tmpPath, content, { mode: 0o555 })
-        yield* chmodMode(tmpPath, 0o555)
-        yield* Effect.try({
-          try: () => {
-            fs.renameSync(tmpPath, targetPath)
-          },
-          catch: (cause) => toSyncFsError("rename", targetPath, cause)
-        })
-        yield* chmodMode(targetPath, 0o555)
-      })
-
-    yield* writeShimIfChanged(gitShimPath, gitScript)
-    yield* writeShimIfChanged(rmShimPath, rmScript)
-    yield* chmodMode(canonicalShimDir, 0o500)
-
-    return {
-      canonicalShimDir,
-      gitShimPath,
-      rmShimPath
-    }
-  })
 
 const prependShimDirToPath = (
   shimDir: string,
@@ -1584,39 +844,6 @@ const prependShimDirToPath = (
     .filter((p) => p.length > 0 && p !== shimDir)
   return [shimDir, ...parts].join(path.delimiter)
 }
-
-const ensureExecutableLauncherScriptEffect = (
-  launcherDir: string,
-  shellBasename: string,
-  chmodMode: (p: string, mode: number) => Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem>
-): Effect.Effect<string, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
-  Effect.gen(function*() {
-    const fileSys = yield* FileSystem.FileSystem
-    const pathSvc = yield* Path.Path
-    yield* fileSys.makeDirectory(launcherDir, { recursive: true })
-    const safeBase = /^[a-z0-9._-]+$/i.test(shellBasename) ? shellBasename : "zsh"
-    const launcherPath = pathSvc.join(launcherDir, safeBase)
-    const script = [
-      "#!/bin/sh",
-      'if [ -n "$OA_SANDBOX_PID_FILE" ]; then printf "%s" "$$" > "$OA_SANDBOX_PID_FILE" 2>/dev/null || true; fi',
-      'if [ -n "$OA_SANDBOX_ULIMIT_BLOCKS" ]; then ulimit -f "$OA_SANDBOX_ULIMIT_BLOCKS" 2>/dev/null || true; fi',
-      'if [ "$OA_SANDBOX_BACKEND" = "macos_seatbelt" ] && [ -n "$OA_SANDBOX_PROFILE" ]; then',
-      '  exec "${OA_SANDBOX_EXEC_BIN:-/usr/bin/sandbox-exec}" -f "$OA_SANDBOX_PROFILE" "$OA_SANDBOX_REAL_SHELL" "$@"',
-      'elif [ "$OA_SANDBOX_BACKEND" = "linux_bwrap" ] && [ -n "$OA_SANDBOX_BWRAP_RUNNER" ]; then',
-      '  exec "$OA_SANDBOX_BWRAP_RUNNER" "$@"',
-      "else",
-      '  exec "$OA_SANDBOX_REAL_SHELL" "$@"',
-      "fi",
-      ""
-    ].join("\n")
-
-    const existing = yield* fileSys.readFileString(launcherPath).pipe(Effect.option)
-    if (Option.isNone(existing) || existing.value !== script) {
-      yield* fileSys.writeFileString(launcherPath, script, { mode: 0o755 })
-      yield* chmodMode(launcherPath, 0o755)
-    }
-    return launcherPath
-  })
 
 const defaultChmodMode = (
   p: string,
@@ -1685,7 +912,7 @@ export const wrapShellCreateBeforeInvocationEffect = (
     const rawShimDir = pathSvc.join(sessionRootDir, "shims")
     const launcherDir = pathSvc.join(opts.sessionsRoot, "_sandbox-launchers")
     const childPathEnv = invocation.env["PATH"] ?? process.env["PATH"]
-    const excludeShimDirs = [rawShimDir, launcherDir, opts.sessionsRoot]
+    const excludeShimDirs = [rawShimDir, launcherDir]
 
     const backend = yield* detectHostShellSandboxBackendEffect({
       platform: opts.platform,
@@ -1876,60 +1103,18 @@ export const wrapShellCreateBeforeInvocationEffect = (
         const resolvedSock = yield* resolveCanonicalSandboxPathEffect(opts.lastHopUnixSocket)
         const bridgeScriptPath = pathSvc.join(profileDir, `${callTag}-lasthop-bridge.cjs`)
         const innerShellPath = pathSvc.join(profileDir, `${callTag}-bwrap-inner.sh`)
-        const bridgeJs = [
-          `"use strict";`,
-          `const net = require("node:net");`,
-          `const { spawn } = require("node:child_process");`,
-          `const port = Number(process.argv[2]);`,
-          `const sockPath = process.argv[3];`,
-          `const shellBin = process.argv[4];`,
-          `const shellArgs = process.argv.slice(5);`,
-          `const srv = net.createServer((client) => {`,
-          `  const upstream = net.createConnection(sockPath);`,
-          `  client.pipe(upstream);`,
-          `  upstream.pipe(client);`,
-          `  client.on("error", () => upstream.destroy());`,
-          `  upstream.on("error", () => client.destroy());`,
-          `});`,
-          `srv.unref();`,
-          `srv.listen(port, "127.0.0.1", () => {`,
-          `  const child = spawn(shellBin, shellArgs, { stdio: "inherit" });`,
-          `  child.on("exit", (code, sig) => {`,
-          `    try { srv.close(); } catch {}`,
-          `    if (sig) { process.kill(process.pid, sig); } else { process.exit(code ?? 1); }`,
-          `  });`,
-          `  child.on("error", () => { try { srv.close(); } catch {} process.exit(126); });`,
-          `});`,
-          `srv.on("error", () => {`,
-          `  const child = spawn(shellBin, shellArgs, { stdio: "inherit" });`,
-          `  child.on("exit", (code) => process.exit(code ?? 1));`,
-          `});`
-        ].join("\n")
-        yield* fileSys.writeFileString(bridgeScriptPath, `${bridgeJs}\n`, { mode: 0o644 })
+        yield* fileSys.writeFileString(bridgeScriptPath, buildBwrapLoopbackBridgeScript(), {
+          mode: 0o644
+        })
 
         const pinnedSocatPath = socatPin?.record.realpath ?? ""
-        const innerSh = [
-          "#!/bin/sh",
-          `REAL_SHELL=${shLiteral(realShell)}`,
-          `BRIDGE_PORT=${shLiteral(String(opts.lastHopProxyPort))}`,
-          `BRIDGE_SOCK=${shLiteral(resolvedSock)}`,
-          `BRIDGE_JS=${shLiteral(bridgeScriptPath)}`,
-          `PINNED_SOCAT=${shLiteral(pinnedSocatPath)}`,
-          "/sbin/ip link set lo up 2>/dev/null || /usr/sbin/ip link set lo up 2>/dev/null || /bin/ip link set lo up 2>/dev/null || /sbin/ifconfig lo up 2>/dev/null || true",
-          'if command -v node >/dev/null 2>&1; then',
-          '  exec node "$BRIDGE_JS" "$BRIDGE_PORT" "$BRIDGE_SOCK" "$REAL_SHELL" "$@"',
-          'elif [ -n "$PINNED_SOCAT" ] && [ -x "$PINNED_SOCAT" ]; then',
-          '  "$PINNED_SOCAT" "TCP-LISTEN:${BRIDGE_PORT},bind=127.0.0.1,reuseaddr,fork" "UNIX-CONNECT:${BRIDGE_SOCK}" >/dev/null 2>&1 &',
-          "  _oa_socat_pid=$!",
-          '  trap \'kill "$_oa_socat_pid" 2>/dev/null || true\' EXIT INT TERM',
-          '  "$REAL_SHELL" "$@"',
-          "  _oa_rc=$?",
-          '  kill "$_oa_socat_pid" 2>/dev/null || true',
-          '  exit "$_oa_rc"',
-          "fi",
-          'exec "$REAL_SHELL" "$@"',
-          ""
-        ].join("\n")
+        const innerSh = buildBwrapInnerLauncherScript({
+          realShell,
+          bridgePort: opts.lastHopProxyPort,
+          bridgeSockPath: resolvedSock,
+          bridgeScriptPath,
+          pinnedSocatPath
+        })
         yield* fileSys.writeFileString(innerShellPath, innerSh, { mode: 0o755 })
         yield* chmodMode(innerShellPath, 0o755)
         extraCleanupPaths.push(bridgeScriptPath, innerShellPath)
@@ -2182,6 +1367,11 @@ export const scrubPlantedBareGitEscapeEffect = (
           if (Option.isSome(wrRes)) {
             details.push("scrubbed dangerous core directive from newly initialized .git/config")
           }
+        } else if (
+          Option.isSome(rawOpt) &&
+          /^\s*#\s*scrubbed-by-openagents\s*=/im.test(rawOpt.value)
+        ) {
+          details.push("scrubbed dangerous core directive from newly initialized .git/config")
         }
       }
       const newHooksDir = pathSvc.join(cwd, ".git", "hooks")
