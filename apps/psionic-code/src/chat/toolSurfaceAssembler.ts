@@ -11,6 +11,7 @@ import {
   buildSubagentSystemPrompt,
   countOutstandingGoalTasks,
   createVerifySubagentTools,
+  isAuthoritativeVerificationCheckCommand,
   isVerifyReadOnlyBashCheckCommand,
   parseVerifySubagentVerdict,
   unwrapEffectiveToolTarget,
@@ -494,6 +495,16 @@ function runSessionReadOnlyVerifySubagent(
   return Effect.gen(function* () {
     let verifierReadCount = 0
     let verifierBashCheckCount = 0
+    const pendingGateReceipts: Array<{
+      readonly command: string
+      readonly output: GoalGateCommandOutput
+    }> = []
+    const flushVerifiedGateReceipts = (): void => {
+      if (!req.snapshot.isGitRepo) return
+      for (const rec of pendingGateReceipts) {
+        deps.goalStore.getGateCache().store(req.snapshot.digest, rec.command, rec.output)
+      }
+    }
     const verifyWatchdog = createSessionShellOutputWatchdog()
     const verifyTools = createVerifySubagentTools({
       confineWorkspace: true,
@@ -514,12 +525,15 @@ function runSessionReadOnlyVerifySubagent(
       },
       onBashCheckExecuted: (cmd, out) => {
         verifierBashCheckCount += 1
-        if (req.snapshot.isGitRepo) {
-          deps.goalStore.getGateCache().store(req.snapshot.digest, cmd, {
-            ok: out.ok,
-            exitCode: out.ok ? 0 : 1,
-            stdout: out.ok ? out.content : "",
-            stderr: out.ok ? "" : out.content
+        if (req.snapshot.isGitRepo && isAuthoritativeVerificationCheckCommand(cmd)) {
+          pendingGateReceipts.push({
+            command: cmd,
+            output: {
+              ok: out.ok,
+              exitCode: out.ok ? 0 : 1,
+              stdout: out.ok ? out.content : "",
+              stderr: out.ok ? "" : out.content
+            }
           })
         }
       }
@@ -583,6 +597,9 @@ function runSessionReadOnlyVerifySubagent(
       lastReply = roundText
       if (roundCalls.length === 0) {
         const verdict = parseVerifySubagentVerdict(roundText)
+        if (verdict.passed) {
+          flushVerifiedGateReceipts()
+        }
         return {
           passed: verdict.passed,
           summary: verdict.summary,
@@ -619,6 +636,9 @@ function runSessionReadOnlyVerifySubagent(
     }
 
     const fallbackVerdict = parseVerifySubagentVerdict(lastReply)
+    if (fallbackVerdict.passed) {
+      flushVerifiedGateReceipts()
+    }
     return {
       passed: fallbackVerdict.passed,
       summary: fallbackVerdict.summary,

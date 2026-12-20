@@ -962,6 +962,7 @@ export class GoalStore {
         input.snapshot ??
         (effectiveCwd ? computeGitWorktreeSnapshot(effectiveCwd, effectiveSnapOpts) : undefined)
       const preVerifyMutationEpoch = self.mutationEpoch
+      let ranAsyncVerification = false
 
       const baselineDigest =
         self.baselineSnapshot?.digest ?? existing.baselineSnapshotDigest
@@ -1064,7 +1065,7 @@ export class GoalStore {
             false
           )
         }
-        if (!deduplicated && input.snapshot === undefined && effectiveCwd && snapshot) {
+        if ((!deduplicated || ranAsyncVerification) && input.snapshot === undefined && effectiveCwd && snapshot) {
           const postSnapshot = computeGitWorktreeSnapshot(effectiveCwd, effectiveSnapOpts)
           if (postSnapshot.digest !== snapshot.digest) {
             return rejectToActive(
@@ -1166,6 +1167,7 @@ export class GoalStore {
           }
 
           if (runCmd && effectiveCwd) {
+            ranAsyncVerification = true
             const evalRec = (yield* self.gateCache.evaluateEffect(self.gateCache, {
               cwd: effectiveCwd,
               command: cmd,
@@ -1288,6 +1290,7 @@ export class GoalStore {
           }
         })
 
+        ranAsyncVerification = true
         const outcome = (yield* verifyRunner({
           goal: pendingGoal,
           cwd: resolvedSnapshot.cwd,

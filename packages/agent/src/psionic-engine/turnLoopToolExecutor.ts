@@ -62,7 +62,10 @@ import {
   type TurnContextBuilderShape
 } from "./TurnContextBuilder.ts"
 import type { TurnSnapshotStore } from "./TurnSnapshotsService.ts"
-import { isVerifyReadOnlyBashCheckCommand } from "./verifyBashClassifier.ts"
+import {
+  isAuthoritativeVerificationCheckCommand,
+  isVerifyReadOnlyBashCheckCommand
+} from "./verifyBashClassifier.ts"
 
 export const DEFAULT_MAX_ENGINE_ROUNDS = 64
 export const DEFAULT_ENGINE_SPILL_CHAR_LIMIT = 40_000
@@ -1230,26 +1233,43 @@ export function makeRoundExecuteToolEffect(
                                 string,
                                 unknown
                               >
+                              const runInBg =
+                                parsedBash["run_in_background"] === true ||
+                                parsedBash["runInBackground"] === true ||
+                                parsedBash["background"] === true
                               const bashCmd =
                                 typeof parsedBash["command"] === "string"
                                   ? parsedBash["command"].trim()
                                   : typeof parsedBash["cmd"] === "string"
                                     ? parsedBash["cmd"].trim()
                                     : ""
-                              if (
-                                bashCmd.length > 0 &&
-                                isVerifyReadOnlyBashCheckCommand(bashCmd).allowed
-                              ) {
-                                goalSvcOpt.value.recordCheckReceipt({
-                                  command: bashCmd,
-                                  output: {
-                                    ok: normalizedOut.ok,
-                                    exitCode: normalizedOut.ok ? 0 : 1,
-                                    stdout: normalizedOut.ok ? normalizedOut.content : "",
-                                    stderr: normalizedOut.ok ? "" : normalizedOut.content
-                                  },
-                                  cwd: input.cwd
-                                })
+                              if (bashCmd.length > 0 && !runInBg) {
+                                const verifyClass = isVerifyReadOnlyBashCheckCommand(bashCmd)
+                                const activeGoal = goalSvcOpt.value.getGoal()
+                                const matchesDeclaredCheck = Boolean(
+                                  activeGoal?.verificationCommands?.some(
+                                    (c) => c.trim() === bashCmd
+                                  )
+                                )
+                                if (
+                                  !input.isSubagentTurn &&
+                                  verifyClass.allowed &&
+                                  (isAuthoritativeVerificationCheckCommand(bashCmd) ||
+                                    matchesDeclaredCheck)
+                                ) {
+                                  goalSvcOpt.value.recordCheckReceipt({
+                                    command: bashCmd,
+                                    output: {
+                                      ok: normalizedOut.ok,
+                                      exitCode: normalizedOut.ok ? 0 : 1,
+                                      stdout: normalizedOut.ok ? normalizedOut.content : "",
+                                      stderr: normalizedOut.ok ? "" : normalizedOut.content
+                                    },
+                                    cwd: input.cwd
+                                  })
+                                } else if (normalizedOut.ok && !verifyClass.allowed) {
+                                  goalSvcOpt.value.recordFileMutation("<bash-mutation>")
+                                }
                               }
                             } catch (goalReceiptErr) {
                               void goalReceiptErr

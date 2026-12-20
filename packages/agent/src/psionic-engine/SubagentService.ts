@@ -51,6 +51,7 @@ import { TaskRuntimeService, TaskRuntimeNode } from "./TaskRuntimeService.ts"
 import { TurnLoopService, TurnLoopServiceNode } from "./TurnLoopService.ts"
 import { TurnSnapshotsService } from "./TurnSnapshotsService.ts"
 import {
+  isAuthoritativeVerificationCheckCommand,
   isVerifyReadOnlyBashCheckCommand,
   parseVerifySubagentVerdict,
   VERIFY_SUBAGENT_ALLOWED_TOOLS,
@@ -58,6 +59,7 @@ import {
 } from "./verifyBashClassifier.ts"
 
 export {
+  isAuthoritativeVerificationCheckCommand,
   isVerifyReadOnlyBashCheckCommand,
   parseVerifySubagentVerdict,
   VERIFY_SUBAGENT_ALLOWED_TOOLS,

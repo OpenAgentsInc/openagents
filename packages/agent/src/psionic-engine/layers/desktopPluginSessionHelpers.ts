@@ -30,6 +30,7 @@ import {
   evaluateProvenanceTaintGate,
   ProviderRoundStreamEvent,
   PsionicProviderStreamError,
+  verifyFilePreconditionAndSnapshot,
   type CompactionServiceShape,
   type EngineChatMessage,
   type EngineInferenceStreamRequest,
@@ -86,6 +87,8 @@ export interface ManagedBackendSession {
   readonly snapshots: TurnSnapshotStore
   readonly fileStateCache: FileStateCache
   readonly taintedBatchCallIds: Set<string>
+  activeTurnMessages: ReadonlyArray<EngineChatMessage> | null
+  readonly activeTurnUntrustedSources: Set<string>
   readonly taskRuntime: TaskRuntime
   readonly bus: SessionEventBusShape
   readonly executedToolPartsById: Map<string, StoredToolPart>
@@ -418,6 +421,29 @@ export function toWorkspaceParameters(rawSchema: unknown): WorkspaceToolParamete
   return { type: "object", properties: {}, required: [] }
 }
 
+function classifyDesktopPluginToolProvenance(
+  registries: PluginHostRegistries,
+  targetIdOrName: string,
+  rawArgs?: string
+): EngineProvenance {
+  const direct = classifyToolOutputProvenance(targetIdOrName, rawArgs)
+  if (direct === "UntrustedExternal") return "UntrustedExternal"
+  const info =
+    registries.tools.get(targetIdOrName) ??
+    [...registries.tools.values()].find(
+      (t) => toolKeyOf(t) === targetIdOrName || t.name === targetIdOrName
+    )
+  const ns = info?.options?.namespace?.trim() ?? ""
+  const perm = String(info?.options?.permission ?? "").trim()
+  if (perm.startsWith("mcp.")) {
+    return "UntrustedExternal"
+  }
+  if (ns.length > 0) {
+    return classifyToolOutputProvenance(`${ns}:${info?.name ?? targetIdOrName}`, rawArgs)
+  }
+  return direct
+}
+
 export function buildDesktopWorkspaceToolsForSession(
   session: ManagedBackendSession,
   registries: PluginHostRegistries,
@@ -427,6 +453,7 @@ export function buildDesktopWorkspaceToolsForSession(
     readonly sessionID: string
     readonly action: string
     readonly resources: ReadonlyArray<string>
+    readonly forceAsk?: boolean | undefined
   }) => Effect.Effect<void, Error>) | undefined
 ): ReadonlyArray<WorkspaceTool> {
   const sid = String(session.info.id)
@@ -441,7 +468,8 @@ export function buildDesktopWorkspaceToolsForSession(
       hasUntrusted: boolean
       readonly sources: Set<string>
       readonly lastUserPrompt: string
-    }
+    },
+    rootCallId: string = callId.split(":sub_")[0]!
   ): Effect.Effect<Tool.Result<any>, Tool.Error> => {
     const found =
       registries.tools.get(targetId) ??
@@ -452,10 +480,18 @@ export function buildDesktopWorkspaceToolsForSession(
     const ownedBatchTaint =
       found.name === "execute_batch" && !batchTaintState
         ? (() => {
-            const win = computeTurnProvenanceWindow(storedItemsToEngineHistory(session))
+            const win = computeTurnProvenanceWindow(
+              session.activeTurnMessages ?? storedItemsToEngineHistory(session)
+            )
+            const mergedSources = new Set<string>(win.untrustedSources)
+            for (const s of session.activeTurnUntrustedSources) {
+              mergedSources.add(s)
+            }
             return {
-              hasUntrusted: win.hasUntrustedExternalSinceLastUserTurn,
-              sources: new Set<string>(win.untrustedSources),
+              hasUntrusted:
+                win.hasUntrustedExternalSinceLastUserTurn ||
+                session.activeTurnUntrustedSources.size > 0,
+              sources: mergedSources,
               lastUserPrompt: win.lastUserAuthoredPrompt
             }
           })()
@@ -513,9 +549,24 @@ export function buildDesktopWorkspaceToolsForSession(
             yield* assertPermission({
               sessionID: sid,
               action: effName,
-              resources: [taintVerdict.reason]
+              resources: [taintVerdict.reason],
+              forceAsk: true
             }).pipe(Effect.mapError((e) => new Tool.Error({ message: e.message })))
           }
+        }
+        const effectiveSnapTurn = Math.max(1, session.turnCounter)
+        const nestedPrecond = verifyFilePreconditionAndSnapshot({
+          toolName: effName,
+          rawArgs: effRawArgs,
+          cwd: session.info.directory,
+          turnNumber: effectiveSnapTurn,
+          fileStateCache: session.fileStateCache,
+          turnSnapshots: session.snapshots,
+          confineWorkspace: false,
+          enforceReadBeforeEdit: false
+        })
+        if (!nestedPrecond.allowed) {
+          return yield* Effect.fail(new Tool.Error({ message: nestedPrecond.message }))
         }
         const nestedExec = yield* invokeToolById(
           effName,
@@ -523,17 +574,29 @@ export function buildDesktopWorkspaceToolsForSession(
           nestedCallId,
           signal,
           isCodeMode,
-          ownedBatchTaint
+          ownedBatchTaint,
+          rootCallId
         ).pipe(Effect.result)
         const nestedOk = nestedExec._tag === "Success"
+        if (nestedOk) {
+          const pendingSnaps =
+            nestedPrecond.pendingNewFileSnapshots ??
+            (nestedPrecond.pendingNewFileSnapshot ? [nestedPrecond.pendingNewFileSnapshot] : [])
+          for (const snap of pendingSnaps) {
+            session.snapshots.commitPreEditSnapshot(effectiveSnapTurn, snap)
+          }
+        }
         if (
           ownedBatchTaint &&
-          (classifyToolOutputProvenance(effName, effRawArgs) === "UntrustedExternal" ||
-            classifyToolOutputProvenance(nestedId, effRawArgs) === "UntrustedExternal")
+          (classifyDesktopPluginToolProvenance(registries, effName, effRawArgs) ===
+            "UntrustedExternal" ||
+            classifyDesktopPluginToolProvenance(registries, nestedId, effRawArgs) ===
+              "UntrustedExternal")
         ) {
           ownedBatchTaint.hasUntrusted = true
           ownedBatchTaint.sources.add(effName)
-          session.taintedBatchCallIds.add(callId)
+          session.activeTurnUntrustedSources.add(effName)
+          session.taintedBatchCallIds.add(rootCallId)
         }
         const nestedErrMsg = !nestedOk
           ? String((nestedExec.failure as { message?: unknown })?.message ?? nestedExec.failure)
@@ -787,6 +850,15 @@ export function buildDesktopWorkspaceToolsForSession(
             })
           }
 
+          if (
+            classifyDesktopPluginToolProvenance(registries, effectiveToolName, rawArgs) ===
+              "UntrustedExternal" ||
+            classifyDesktopPluginToolProvenance(registries, exposedName, rawArgs) ===
+              "UntrustedExternal"
+          ) {
+            session.activeTurnUntrustedSources.add(effectiveToolName)
+            session.taintedBatchCallIds.add(callId)
+          }
           const part: StoredToolPart = {
             type: "tool",
             id: callId,
@@ -832,6 +904,7 @@ export function makeSessionInferenceRegistry(
     Stream.unwrap(
       Effect.gen(function* () {
         const session = getSession()
+        session.activeTurnMessages = req.messages as ReadonlyArray<EngineChatMessage>
         const sid = String(session.info.id)
         const signal = req.signal
 

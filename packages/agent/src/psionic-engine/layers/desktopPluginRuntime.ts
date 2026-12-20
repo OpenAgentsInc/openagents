@@ -164,6 +164,8 @@ function createManagedSessionEffect(input: {
       snapshots: Context.get(engineCtx, TurnSnapshotsService),
       fileStateCache: new FileStateCache(),
       taintedBatchCallIds: new Set(),
+      activeTurnMessages: null,
+      activeTurnUntrustedSources: new Set(),
       taskRuntime: Context.get(engineCtx, TaskRuntimeService),
       bus: Context.get(engineCtx, SessionEventBus),
       executedToolPartsById: new Map(),
@@ -206,6 +208,7 @@ function executeSessionTurnOnPsionicEngine(
       readonly sessionID: string
       readonly action: string
       readonly resources: ReadonlyArray<string>
+      readonly forceAsk?: boolean | undefined
     }) => Effect.Effect<void, Error>) | undefined
     readonly onSlotAcquired?: (() => Effect.Effect<void>) | undefined
     readonly onScheduleFollowupTurn?: ((session: ManagedBackendSession) => Effect.Effect<void>) | undefined
@@ -220,7 +223,12 @@ function executeSessionTurnOnPsionicEngine(
       const turnId = `turn_${turnNumber}`
       acquired.slot.setTurnId(turnId)
 
-      yield* Effect.addFinalizer(() => acquired.release)
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          session.activeTurnMessages = null
+          session.activeTurnUntrustedSources.clear()
+        }).pipe(Effect.andThen(acquired.release))
+      )
       if (deps.onSlotAcquired) {
         yield* deps.onSlotAcquired()
       }
@@ -318,6 +326,11 @@ function executeSessionTurnOnPsionicEngine(
                   : "SystemPolicy"
               : "UserAuthored"
 
+          if (promptProvenance === "UserAuthored") {
+            session.activeTurnUntrustedSources.clear()
+          }
+          session.activeTurnMessages = null
+
           const turnExit = yield* session.turnLoop
             .streamTurn({
               sessionId: sid,
@@ -353,6 +366,11 @@ function executeSessionTurnOnPsionicEngine(
                   } else if (ev._tag === "Done") {
                     finalAssistantText = ev.text
                   }
+                })
+              ),
+              Effect.ensuring(
+                Effect.sync(() => {
+                  session.activeTurnMessages = null
                 })
               ),
               Effect.exit

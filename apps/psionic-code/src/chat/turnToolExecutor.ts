@@ -6,6 +6,7 @@ import fs from "node:fs"
 import path from "node:path"
 import {
   classifyToolOutputProvenance,
+  isAuthoritativeVerificationCheckCommand,
   isVerifyReadOnlyBashCheckCommand,
   type ProvenanceTaggedMessageLike,
   type ToolPipelineShape
@@ -984,29 +985,60 @@ export function executeSingleToolCall(
                                 provenance: "UntrustedExternal"
                               })
                             }
-                            if (deps.goalStore && innerOut.ok) {
-                              if (innerOut.mutated && resolvedPaths && resolvedPaths.length > 0) {
+                            if (deps.goalStore) {
+                              if (
+                                innerOut.ok &&
+                                innerOut.mutated &&
+                                resolvedPaths &&
+                                resolvedPaths.length > 0
+                              ) {
                                 for (const mp of resolvedPaths) {
                                   const rel = path.relative(innerCtx.cwd, mp)
                                   deps.goalStore.recordFileMutation(
                                     rel.startsWith("..") ? mp : rel
                                   )
                                 }
-                              } else if (innerTool.name === "bash") {
-                                const cmd = extractBashCommandFromRawArgs(
+                              } else if (
+                                innerTool.name === "bash" &&
+                                !/^backgrounded \(/i.test(innerOut.preview)
+                              ) {
+                                const parsedInnerBash = parseJsonArgsStrict(
                                   innerAuth.effectiveRawArgs
                                 )
-                                if (cmd && isVerifyReadOnlyBashCheckCommand(cmd)) {
-                                  deps.goalStore.recordCheckReceipt({
-                                    command: cmd,
-                                    cwd: innerCtx.cwd,
-                                    output: {
-                                      ok: true,
-                                      exitCode: 0,
-                                      stdout: innerOut.content,
-                                      stderr: ""
-                                    }
-                                  })
+                                const innerRunInBg =
+                                  parsedInnerBash.ok &&
+                                  (parsedInnerBash.value["run_in_background"] === true ||
+                                    parsedInnerBash.value["runInBackground"] === true ||
+                                    parsedInnerBash.value["background"] === true)
+                                const cmd = extractBashCommandFromRawArgs(
+                                  innerAuth.effectiveRawArgs
+                                )?.trim()
+                                if (cmd && !innerRunInBg) {
+                                  const verifyClass = isVerifyReadOnlyBashCheckCommand(cmd)
+                                  const matchesDeclared = Boolean(
+                                    deps.goalStore
+                                      .getGoal()
+                                      ?.verificationCommands?.some((c) => c.trim() === cmd)
+                                  )
+                                  if (
+                                    deps.depth === 0 &&
+                                    verifyClass.allowed &&
+                                    (isAuthoritativeVerificationCheckCommand(cmd) ||
+                                      matchesDeclared)
+                                  ) {
+                                    deps.goalStore.recordCheckReceipt({
+                                      command: cmd,
+                                      cwd: innerCtx.cwd,
+                                      output: {
+                                        ok: innerOut.ok,
+                                        exitCode: innerOut.ok ? 0 : 1,
+                                        stdout: innerOut.ok ? innerOut.content : "",
+                                        stderr: innerOut.ok ? "" : innerOut.content
+                                      }
+                                    })
+                                  } else if (innerOut.ok && !verifyClass.allowed) {
+                                    deps.goalStore.recordFileMutation("<bash-mutation>")
+                                  }
                                 }
                               }
                             }
@@ -1117,31 +1149,52 @@ export function executeSingleToolCall(
         deps.turnSnapshots.commitPreEditSnapshot(effectiveSnapshotTurn, snap)
       }
     }
-    if (deps.goalStore && output.ok) {
+    if (deps.goalStore) {
       const mutatedTargets =
         resolvedMutatedTargetPaths ??
         (resolvedMutatedTargetPath ? [resolvedMutatedTargetPath] : [])
-      if (output.mutated && mutatedTargets.length > 0) {
+      if (output.ok && output.mutated && mutatedTargets.length > 0) {
         for (const mp of mutatedTargets) {
           const rel = path.relative(callToolContext.cwd, mp)
           deps.goalStore.recordFileMutation(rel.startsWith("..") ? mp : rel)
         }
-      } else if (permTarget.effectiveName === "bash") {
-        const bashCmdForGoal =
+      } else if (
+        permTarget.effectiveName === "bash" &&
+        !/^backgrounded \(/i.test(output.preview) &&
+        executedEffectiveInput["run_in_background"] !== true &&
+        executedEffectiveInput["runInBackground"] !== true &&
+        executedEffectiveInput["background"] !== true
+      ) {
+        const rawBashCmdForGoal =
           typeof executedEffectiveInput["command"] === "string"
             ? executedEffectiveInput["command"]
             : extractBashCommandFromRawArgs(executedEffectiveRawArgs)
-        if (bashCmdForGoal && isVerifyReadOnlyBashCheckCommand(bashCmdForGoal)) {
-          deps.goalStore.recordCheckReceipt({
-            command: bashCmdForGoal,
-            cwd: callToolContext.cwd,
-            output: {
-              ok: true,
-              exitCode: 0,
-              stdout: output.content,
-              stderr: ""
-            }
-          })
+        const bashCmdForGoal = rawBashCmdForGoal?.trim()
+        if (bashCmdForGoal) {
+          const verifyClass = isVerifyReadOnlyBashCheckCommand(bashCmdForGoal)
+          const matchesDeclared = Boolean(
+            deps.goalStore
+              .getGoal()
+              ?.verificationCommands?.some((c) => c.trim() === bashCmdForGoal)
+          )
+          if (
+            deps.depth === 0 &&
+            verifyClass.allowed &&
+            (isAuthoritativeVerificationCheckCommand(bashCmdForGoal) || matchesDeclared)
+          ) {
+            deps.goalStore.recordCheckReceipt({
+              command: bashCmdForGoal,
+              cwd: callToolContext.cwd,
+              output: {
+                ok: output.ok,
+                exitCode: output.ok ? 0 : 1,
+                stdout: output.ok ? output.content : "",
+                stderr: output.ok ? "" : output.content
+              }
+            })
+          } else if (output.ok && !verifyClass.allowed) {
+            deps.goalStore.recordFileMutation("<bash-mutation>")
+          }
         }
       }
     }

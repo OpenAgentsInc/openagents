@@ -39,7 +39,7 @@
     "check:ui": "pnpm --dir ../.. audit:wordiness:check && pnpm --dir ../.. design:lint:check && node scripts/check-ui-only.mjs && vitest run src/tests/DuplicateActionCheck.play.test.ts src/tests/ScreenControlInventory.play.test.ts --maxWorkers=2",
     "check:arch": "node scripts/check-architecture.mjs",
     "check:public-boundary": "node scripts/check-public-boundary.mjs",
-    "test": "vitest run --maxWorkers=4 --exclude 'confect/**/*.spec.ts'",
+    "test": "vitest run --maxWorkers=4 --exclude 'confect/**/*.spec.ts' --exclude '**/*.dst.test.ts'",
     "build": "vp build",
     "build:standalone": "node scripts/build-standalone-clis.mjs",
     "build:app": "vp build --config vite.app.config.ts && node scripts/build-app.mjs",

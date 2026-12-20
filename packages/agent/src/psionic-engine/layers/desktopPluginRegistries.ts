@@ -733,20 +733,23 @@ export function evaluateAndAssertPermissionEffect(
     readonly resources: ReadonlyArray<string>
     readonly save?: ReadonlyArray<string> | undefined
     readonly metadata?: Readonly<Record<string, unknown>> | undefined
+    readonly forceAsk?: boolean | undefined
   }
 ): Effect.Effect<void, Error> {
   return Effect.gen(function* () {
     const { registries } = bridge
     const resources = input.resources.length > 0 ? input.resources : ["*"]
-    const savedHit = [...registries.savedPermissions.values()].some(
-      (s) =>
-        wildcardMatches(s.action, input.action) &&
-        resources.every((r) => wildcardMatches(s.resource, r))
-    )
+    const savedHit =
+      !input.forceAsk &&
+      [...registries.savedPermissions.values()].some(
+        (s) =>
+          wildcardMatches(s.action, input.action) &&
+          resources.every((r) => wildcardMatches(s.resource, r))
+      )
     const agentId = bridge.getSessionAgent(input.sessionID)
     const agentInfo = registries.agents.get(agentId) ?? registries.agents.get(registries.defaultAgentId)
-    let effect: "allow" | "ask" | "deny" = savedHit ? "allow" : "allow"
-    if (!savedHit && agentInfo && Array.isArray(agentInfo.permissions)) {
+    let effect: "allow" | "ask" | "deny" = input.forceAsk ? "ask" : savedHit ? "allow" : "allow"
+    if (!input.forceAsk && !savedHit && agentInfo && Array.isArray(agentInfo.permissions)) {
       for (const rule of agentInfo.permissions) {
         if (
           wildcardMatches(String(rule.action), input.action) &&
@@ -769,7 +772,12 @@ export function evaluateAndAssertPermissionEffect(
       yield* hook(evaluation).pipe(Effect.orElseSucceed(() => undefined))
     }
 
-    const finalEffect = (evaluation as unknown as { effect: "allow" | "ask" | "deny" }).effect
+    const rawFinalEffect = (evaluation as unknown as { effect: "allow" | "ask" | "deny" }).effect
+    const finalEffect: "allow" | "ask" | "deny" = input.forceAsk
+      ? rawFinalEffect === "deny"
+        ? "deny"
+        : "ask"
+      : rawFinalEffect
     const finalMsg = (evaluation as unknown as { message?: string }).message ?? ""
     if (finalEffect === "allow") return
     if (finalEffect === "deny") {

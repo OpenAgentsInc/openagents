@@ -23,7 +23,7 @@ export const resolveBuildDefines = (
         return ""
       }
     })() ||
-    "1.0.0-rc15"
+    "1.0.0"
   const commit = (() => {
     const envCommit = (BUILD_ENV["VITE_OA_BUILD_COMMIT"] ?? BUILD_ENV["OA_COMMIT"] ?? "")
       .trim()

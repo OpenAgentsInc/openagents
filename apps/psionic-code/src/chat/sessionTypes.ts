@@ -993,6 +993,17 @@ export interface ChatSessionOptions {
     | undefined
   readonly engineAmbientContext?: import("effect/Context").Context<never> | undefined
   readonly engineParentScope?: import("effect/Scope").Scope | undefined
+  readonly runGoalVerificationCommand?:
+    | ((
+        command: string,
+        cwd: string
+      ) => Effect.Effect<import("./goalMode.ts").GoalGateCommandOutput>)
+    | undefined
+  readonly runGoalVerifySubagent?:
+    | ((
+        req: import("./goalMode.ts").VerifySubagentRequest
+      ) => Effect.Effect<import("./goalMode.ts").VerifySubagentOutcome>)
+    | undefined
 }
 
 export interface StreamTurnOptions {

@@ -268,6 +268,39 @@ export function classifyEscalationTargetPath(
     const canonicalMatch = classifySingleNormalizedPath(canonicalResolved, candidatePath)
     if (canonicalMatch) return canonicalMatch
   }
+
+  // Chase up to 8 symlink hops via lstatSync + readlinkSync so dangling symlinks
+  // pointing to not-yet-created `.mcp.json` / `.openagents/settings.json` also escalate!
+  let cur = logicalResolved
+  for (let hop = 0; hop < 8; hop += 1) {
+    let st: fs.Stats
+    try {
+      st = fs.lstatSync(cur)
+    } catch (lstatErr) {
+      void lstatErr
+      break
+    }
+    if (!st.isSymbolicLink()) {
+      break
+    }
+    let linkTarget: string
+    try {
+      linkTarget = fs.readlinkSync(cur)
+    } catch (readlinkErr) {
+      void readlinkErr
+      break
+    }
+    const nextPath = path.resolve(path.dirname(cur), linkTarget)
+    const directMatch = classifySingleNormalizedPath(nextPath, candidatePath)
+    if (directMatch) return directMatch
+    const normNext = normalizeFileStatePath(nextPath)
+    if (normNext !== nextPath) {
+      const normMatch = classifySingleNormalizedPath(normNext, candidatePath)
+      if (normMatch) return normMatch
+    }
+    if (nextPath === cur) break
+    cur = nextPath
+  }
   return undefined
 }
 

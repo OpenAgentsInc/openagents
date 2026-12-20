@@ -1701,7 +1701,8 @@ export async function connectTuiClientSession(
         rawHost.prewarmPrefix()
         return
       }
-      void Effect.runPromise(
+      uiEffectRunner.runFireAndForget(
+        "tui.prewarmPrefix",
         client.executeCommand(serverSessionId, { command: "prewarm" }).pipe(Effect.ignore)
       )
     },

@@ -568,6 +568,97 @@ function isAllowedVerifySegment(segment: string): {
   }
 }
 
+function isAuthoritativeDirectCheckRunner(
+  binBase: string,
+  args: ReadonlyArray<string>
+): boolean {
+  if (binBase === "diff" || binBase === "true" || binBase === "false") {
+    return false
+  }
+  return isAllowedVerifyDirectCheckRunner(binBase, args)
+}
+
+function isAuthoritativeCheckSegment(segment: string): boolean {
+  const tokenized = tokenizeVerifySegment(segment)
+  if (!tokenized.ok || tokenized.tokens.length === 0) return false
+  const unwrapRes = stripLeadingVerifyWrappers(tokenized.tokens)
+  if (!unwrapRes.ok || unwrapRes.tokens.length === 0) return false
+  const binBase = path.basename(unwrapRes.tokens[0]!)
+  const rest = unwrapRes.tokens.slice(1)
+
+  if (isAuthoritativeDirectCheckRunner(binBase, rest)) {
+    return true
+  }
+
+  if (binBase === "pnpm" || binBase === "npm" || binBase === "yarn") {
+    let idx = 0
+    while (idx < rest.length) {
+      const tok = rest[idx]!
+      if (
+        (tok === "--dir" ||
+          tok === "-C" ||
+          tok === "--filter" ||
+          tok === "-F" ||
+          tok === "--prefix") &&
+        idx + 1 < rest.length
+      ) {
+        idx += 2
+        continue
+      }
+      if (
+        tok === "-r" ||
+        tok === "--recursive" ||
+        tok === "-s" ||
+        tok === "--silent" ||
+        tok === "--if-present" ||
+        tok.startsWith("--dir=") ||
+        tok.startsWith("--filter=") ||
+        tok.startsWith("--prefix=")
+      ) {
+        idx += 1
+        continue
+      }
+      break
+    }
+    const sub = rest[idx]
+    if (!sub) return false
+    if (sub === "exec") {
+      const execBin = rest[idx + 1]
+      return Boolean(
+        execBin && isAuthoritativeDirectCheckRunner(path.basename(execBin), rest.slice(idx + 2))
+      )
+    }
+    const effectiveSub = sub === "run" ? rest[idx + 1] : sub
+    const effectiveArgs = sub === "run" ? rest.slice(idx + 2) : rest.slice(idx + 1)
+    if (!effectiveSub) return false
+    return (
+      SAFE_VERIFY_SCRIPT_RE.test(effectiveSub) ||
+      isAuthoritativeDirectCheckRunner(effectiveSub, effectiveArgs)
+    )
+  }
+
+  if (binBase === "bun") {
+    if (rest.some(isForbiddenJsRuntimeCodeExecFlag)) return false
+    if (rest[0] === "test") {
+      return !rest.includes("-u") && !rest.includes("--update-snapshots")
+    }
+    if (rest[0] === "x" && rest[1]) {
+      return isAuthoritativeDirectCheckRunner(path.basename(rest[1]), rest.slice(2))
+    }
+    return false
+  }
+
+  if (binBase === "npx" && rest.includes("--no-install")) {
+    const toolIdx = rest.findIndex((t) => !t.startsWith("-"))
+    return (
+      toolIdx >= 0 &&
+      isAuthoritativeDirectCheckRunner(path.basename(rest[toolIdx]!), rest.slice(toolIdx + 1))
+    )
+  }
+
+  return false
+}
+
 export function isVerifyReadOnlyBashCheckCommand(command: string): {
   readonly allowed: boolean
   readonly reason?: string | undefined
@@ -581,6 +672,21 @@ export function isVerifyReadOnlyBashCheckCommand(command: string): {
     if (!res.allowed) return res
   }
   return { allowed: true }
+}
+
+/**
+ * Returns `true` only when `command` is both read-only verify-safe AND invokes at least one
+ * authoritative verification runner (test/check/typecheck/lint/verify/audit/doctest), excluding
+ * passive inspection commands (`git status`, `git diff`, `ls`, `cat`, `rg`, `pwd`, `true`, `diff`).
+ */
+export function isAuthoritativeVerificationCheckCommand(command: string): boolean {
+  const trimmed = command.trim()
+  if (trimmed.length === 0 || !isVerifyReadOnlyBashCheckCommand(trimmed).allowed) {
+    return false
+  }
+  const split = splitVerifyShellChainSegments(trimmed)
+  if (!split.ok) return false
+  return split.segments.some(isAuthoritativeCheckSegment)
 }
 
 export function parseVerifySubagentVerdict(rawText: string): {

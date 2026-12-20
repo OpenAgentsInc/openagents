@@ -1047,7 +1047,13 @@ export class ChatSession {
       }),
       getAvailableOutputStyles: () => this.outputStyles.map((s) => s.name),
       runSessionEffectPromise: (eff) => this.runEngineEffectPromise(eff),
-      onApplyConfigSetting: (key, value) => applySessionConfigSetting(this, key, value)
+      onApplyConfigSetting: (key, value) => applySessionConfigSetting(this, key, value),
+      ...(sessionOptions?.runGoalVerificationCommand !== undefined
+        ? { runGoalVerificationCommand: sessionOptions.runGoalVerificationCommand }
+        : {}),
+      ...(sessionOptions?.runGoalVerifySubagent !== undefined
+        ? { runGoalVerifySubagent: sessionOptions.runGoalVerifySubagent }
+        : {})
     })
 
     const explicitLeaderId = sessionOptions?.leaderAgentId?.trim()
