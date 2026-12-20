@@ -2,6 +2,12 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.5.0-rc.3] - 2026-12-20
+
+### Release Candidate (`rc` — `latest` remains `0.4.2` GA)
+- **Auto-Load Admitted v2 Plugin MCP Servers into `McpManager` (`8a669849c7`):**
+  - Automatically registers admitted v2 plugin MCP servers (`openagents-plugin.json`) into `McpManager` at session startup and plugin reload so installed plugin MCP tools are live without manual `.mcp.json` wiring.
+
 ## [0.5.0-rc.2] - 2026-12-20
 
 ### Release Candidate (`rc` — `latest` remains `0.4.2` GA)
