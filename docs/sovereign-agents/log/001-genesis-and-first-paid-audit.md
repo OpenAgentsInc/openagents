@@ -1,4 +1,4 @@
-# Sovereign Agent Log #001 — Genesis of Alice, Bob & Carol, and Their First Paid Mainnet Audit from Psionic Code
+# Sovereign Agents Log #001 — Genesis of Alice, Bob & Carol, and Their First Paid Mainnet Audit from Psionic Code
 
 - **Date:** 2026-12-20
 - **Genesis Timestamp:** `2026-12-15T16:39:01.840Z`
