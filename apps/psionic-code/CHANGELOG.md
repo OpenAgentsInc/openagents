@@ -2,6 +2,22 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.5.0] - 2026-12-20
+
+### General Availability (`latest`)
+- **Promotes Psionic Code `v0.5.0` to npm `latest` Across All 5 Platforms (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`):**
+  - Consolidates `v0.5.0-rc.1` through `v0.5.0-rc.5` into General Availability on `npx psionic-code@latest` / `npm i -g psionic-code`.
+- **Self-Custodial Bitcoin / Lightning / Spark L2 Wallet (`@openagentsinc/wallet`, `/wallet` 5-Tab Modal, `psionic-code wallet` CLI & Policy-Gated Agent Tools, `#14937`–`#14940`):**
+  - Ships built-in self-custodial Bitcoin wallet powered by `@breeztech/breez-sdk-spark@0.32.0` (`#capabilities/wallet` + `__PSIONIC_FEATURE_WALLET__`, keeping `0` wallet bytes in `local-psionic` purity builds).
+  - Adds the 5-tab `/wallet` TUI modal (`Overview`, `Receive`, `Send / Withdraw`, `History`, `Agent Policy`) with live clickable under-rail `₿ <amount> sats` pill, pure zero-dependency terminal Unicode half-block QR codes (`[q]` toggle and `psionic-code wallet receive --qr`), unclaimed deposit diagnostics, destination auto-detection with `quote_exceeded` fee-spike guards, 24-hour rolling `SpendPolicy` headroom bar, and shared BIP-39 Nostr identity (`npub`).
+  - Hardens custody via `/usr/bin/security -i` stdin macOS Keychain writes, AES-256-GCM fallback encryption, mnemonic error scrubbing, `Semaphore(1)` serialized sends, authenticated Daemon↔TUI HTTP+SSE wallet proxy (`/api/wallet/{status,action,events}`), compiled-binary `bin/breez-sdk-spark/` staging across all 5 npm targets, and `psionic-code wallet <status|create|import|receive|send|history|deposits|policy>` CLI subcommands.
+- **Plugin Platform vNext (`PLG-01`–`PLG-06`, `#14928`–`#14934`) & Auto-Loaded v2 Plugin MCP Servers:**
+  - Ships 4-tier `openagents-plugin.json` v2 with foreign ingestion/quarantine, 5-tier policy clamp + `plugin-shim:` broker, hardened 256 MiB out-of-thread `ModWorker` with SAB hang blame & batch hooks, Snapshot A KV-safe shortlist + provenance pills + 4-surface MCP Apps, Psionic Gym `validate|test|eval` + `/plugin-studio`, ATIF trace distillation + conservation-checked x402/NIP-MKT royalties, and automatic startup registration of admitted v2 plugin MCP servers into `McpManager`.
+- **OpenAgents Cloud Control-Plane API & Blackwell NVFP4 + M5 Metal 4 Glimmer Serving (`#14848`, `#14942`, `#14943`):**
+  - Adds OpenAgents Cloud Control-Plane API client, `psi cloud` CLI, and `openagents_cloud` tool, alongside Blackwell NVFP4 + DFlash-2 Cloud TEE serving (`Muse Glimmer 1.5`) and Apple M5 Metal 4 TensorOps/FA2 local acceleration.
+- **Runtime, Compaction, Security & TUI Polish (`Arc 05`–`Arc 08`, `#14953`):**
+  - Ships Turn-0 wire prefix freeze & `/resume` transcript prefix replay, daemon `.jsonl` session transcript persistence (`#14941`), async speculative/idle compaction with ranked two-phase memory recall, Bun bytecode + POSIX exec launcher with binary TOFU & chunk SCC gate, 12-layer paste sanitizer, string-only MCP bridge, secret-input share guard, virtualized Myers diffs, composer attachment & pill parity, inline `Agent(...)` card tool counts, real daemon footer `ctx %`, and local cross-model subagent delegation guard.
+
 ## [0.5.0-rc.5] - 2026-12-20
 
 ### Release Candidate (`rc` — `latest` remains `0.4.2` GA)

@@ -140,7 +140,7 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
   const startedAtMs = yield* Clock.currentTimeMillis
   const startedAtIso = new Date(startedAtMs).toISOString()
   const serverId = options.serverId ?? nextRandomId("srv", startedAtMs)
-  const version = options.version ?? "0.4.1-rc.1"
+  const version = options.version ?? "0.5.0"
   const pid = options.pid ?? (typeof process === "object" ? process.pid : 0)
   const defaultDirectory =
     options.defaultDirectory ?? (typeof process === "object" ? process.cwd() : "/")
