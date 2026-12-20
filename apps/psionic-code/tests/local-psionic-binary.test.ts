@@ -7,6 +7,7 @@ import {
   isEphemeralTempPath,
   isStaleOrEphemeralServerBinary,
   probeListeningProcessExecutable,
+  resolvePreferredGlimmerBinaryPath,
   stopManagedPsionicServers,
   type InstalledLocalPsionicModel,
   type ListeningProcessInfo
@@ -438,6 +439,59 @@ describe("localPsionic stale/ephemeral binary detection (#14788)", () => {
       expect(cleanPorts?.status).toBe("pass")
       expect(cleanPorts?.detail).toContain("PID 8888")
       expect(cleanPorts?.detail).toContain(nonTempExpected)
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("prefers newer ~/.openagents/bin/psionic-glimmer-serve over older bundled binary and honors explicit env override", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-glimmer-bin-pref-"))
+    try {
+      const bundledDir = path.join(tmp, "bundled")
+      const userBinDir = path.join(tmp, "home", ".openagents", "bin")
+      const overrideDir = path.join(tmp, "override")
+      fs.mkdirSync(bundledDir, { recursive: true })
+      fs.mkdirSync(userBinDir, { recursive: true })
+      fs.mkdirSync(overrideDir, { recursive: true })
+
+      const bundledBin = path.join(bundledDir, "psionic-glimmer-serve")
+      const userBin = path.join(userBinDir, "psionic-glimmer-serve")
+      const overrideBin = path.join(overrideDir, "psionic-glimmer-serve")
+      for (const p of [bundledBin, userBin, overrideBin]) {
+        fs.writeFileSync(p, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+      }
+      const oldTime = new Date(Date.now() - 60_000)
+      const newTime = new Date(Date.now())
+      fs.utimesSync(bundledBin, oldTime, oldTime)
+      fs.utimesSync(userBin, newTime, newTime)
+
+      expect(
+        resolvePreferredGlimmerBinaryPath({
+          homeDir: path.join(tmp, "home"),
+          env: {},
+          bundledBinDirs: [bundledDir],
+          platform: "darwin"
+        })
+      ).toBe(userBin)
+
+      fs.utimesSync(bundledBin, new Date(Date.now() + 60_000), new Date(Date.now() + 60_000))
+      expect(
+        resolvePreferredGlimmerBinaryPath({
+          homeDir: path.join(tmp, "home"),
+          env: {},
+          bundledBinDirs: [bundledDir],
+          platform: "darwin"
+        })
+      ).toBe(bundledBin)
+
+      expect(
+        resolvePreferredGlimmerBinaryPath({
+          homeDir: path.join(tmp, "home"),
+          env: { OA_PSIONIC_GLIMMER_BIN: overrideBin },
+          bundledBinDirs: [bundledDir],
+          platform: "darwin"
+        })
+      ).toBe(path.resolve(overrideBin))
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true })
     }

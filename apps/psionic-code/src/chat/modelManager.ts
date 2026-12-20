@@ -53,6 +53,7 @@ import {
   discoverInstalledLocalPsionicModels,
   downloadLocalModelPack,
   ensureLocalPsionicServer,
+  resolvePreferredGlimmerBinaryPath,
   inspectInstalledPq4aLoraCheckpoint,
   localPsionicProviderName,
   probePsionicServerProps,
@@ -453,12 +454,11 @@ export async function inspectLocalModelsCatalog(options: {
   const glimmerExpectedBytes =
     MUSE_GLIMMER_1_5_Q4K_VARIANT.expectedBytes +
     MUSE_GLIMMER_1_5_COMPANIONS.reduce((s, c) => s + c.expectedBytes, 0)
-  const glimmerBinName =
-    process.platform === "win32" ? "psionic-glimmer-serve.exe" : "psionic-glimmer-serve"
-  const glimmerBin = resolveExecutableInDirs(glimmerBinName, [
-    ...bundledBinDirs,
-    path.join(homeDir, ".openagents", "bin")
-  ])
+  const glimmerBin = resolvePreferredGlimmerBinaryPath({
+    homeDir,
+    env,
+    bundledBinDirs
+  })
 
   let glimmerBaseReady = false
   let glimmerDflashReady = false
