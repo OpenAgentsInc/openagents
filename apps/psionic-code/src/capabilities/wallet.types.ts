@@ -48,4 +48,5 @@ export interface WalletCapabilities {
     readonly daemonDir?: string | undefined
   }): Promise<boolean>
   detachDaemonClient(): void
+  runWalletCli(argv: ReadonlyArray<string>): Promise<number>
 }

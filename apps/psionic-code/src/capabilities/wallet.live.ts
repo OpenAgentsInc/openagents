@@ -174,5 +174,14 @@ export const walletCapabilities: WalletCapabilities = {
   detachDaemonClient() {
     if (!isWalletFeatureEnabled(effectivePsionicVersion())) return
     setDaemonProxiedWalletRuntime(undefined)
+  },
+
+  async runWalletCli(argv: ReadonlyArray<string>) {
+    if (!isWalletFeatureEnabled(effectivePsionicVersion())) {
+      process.stderr.write("Wallet feature is disabled in this Psionic Code build.\n")
+      return 2
+    }
+    const { runWalletCli } = await import("../modes/walletCli.ts")
+    return runWalletCli(argv)
   }
 }

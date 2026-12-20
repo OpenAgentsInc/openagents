@@ -44,5 +44,9 @@ export const walletCapabilities: WalletCapabilities = {
 
   detachDaemonClient() {
     // No-op when wallet feature is disabled.
+  },
+
+  async runWalletCli() {
+    return 2
   }
 }

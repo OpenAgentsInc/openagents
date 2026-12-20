@@ -2,6 +2,15 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.5.0-rc.5] - 2026-12-20
+
+### Release Candidate (`rc` — `latest` remains `0.4.2` GA)
+- **Full Self-Custodial Wallet TUI Parity & `psionic-code wallet` CLI (`walletModal.ts`, `walletQr.ts`, `walletCli.ts`, `modalDispatcher.ts`, `#capabilities/wallet`):**
+  - Added pure zero-dependency ISO/IEC 18004 terminal Unicode half-block QR rendering (`[q]` toggle) in `/wallet` Receive and `psionic-code wallet receive --qr`.
+  - Wired live `listUnclaimedDeposits()` into `/wallet` Overview with per-deposit `txid:vout` & `claimError` diagnostics, BTC equivalent balance display, `[n]` copy `npub`, numbered 3×4 backup seed grid, and explicit `[f]` overwrite confirmation guard on `wallet_already_exists`.
+  - Added live destination kind auto-detection (`classifyWalletDestination`) and `quote_exceeded` fee-spike guard alerts in `/wallet` Send, `[f]` direction/status filtering + expandable detail + `[y]` reference copy in `/wallet` History, and a 24h spend headroom bar in `/wallet` Agent Policy.
+  - Added `psionic-code wallet <status|create|import|receive|send|history|deposits|policy>` CLI subcommand gated strictly behind `#capabilities/wallet` + `__PSIONIC_FEATURE_WALLET__` (preserving `0` wallet bytes in `local-psionic` / `< 0.5.0` builds).
+
 ## [0.5.0-rc.4] - 2026-12-20
 
 ### Release Candidate (`rc` — `latest` remains `0.4.2` GA)

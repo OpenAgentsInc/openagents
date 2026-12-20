@@ -1784,7 +1784,16 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
                 const rt = await ensureRuntime()
                 if (action.type === "refresh") {
                   const snapshot = await rt.refresh()
-                  setState((prev) => ({ ...prev, snapshot, busyMessage: undefined, errorMessage: undefined }))
+                  const unclaimedDeposits = snapshot.initialized
+                    ? await rt.listUnclaimedDeposits().catch(() => [])
+                    : []
+                  setState((prev) => ({
+                    ...prev,
+                    snapshot,
+                    unclaimedDeposits,
+                    busyMessage: undefined,
+                    errorMessage: undefined
+                  }))
                   return
                 }
                 if (action.type === "init_create") {
@@ -1792,6 +1801,8 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
                   setState((prev) => ({
                     ...prev,
                     snapshot: created.snapshot,
+                    unclaimedDeposits: [],
+                    pendingOverwrite: undefined,
                     revealedMnemonic: created.mnemonic,
                     busyMessage: undefined,
                     statusMessage: "Wallet created! Back up the 12-word recovery phrase above.",
@@ -1800,10 +1811,13 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
                   return
                 }
                 if (action.type === "init_import") {
-                  const snapshot = await rt.importWallet(action.mnemonic)
+                  const snapshot = await rt.importWallet(action.mnemonic, action.force)
+                  const unclaimedDeposits = await rt.listUnclaimedDeposits().catch(() => [])
                   setState((prev) => ({
                     ...prev,
                     snapshot,
+                    unclaimedDeposits,
+                    pendingOverwrite: undefined,
                     busyMessage: undefined,
                     statusMessage: "Wallet imported and connected.",
                     errorMessage: undefined
@@ -1823,9 +1837,11 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
                 }
                 if (action.type === "claim_deposits") {
                   const res = await rt.claimDeposits()
+                  const remainingDeposits = await rt.listUnclaimedDeposits().catch(() => [])
                   setState((prev) => ({
                     ...prev,
                     snapshot: rt.getSnapshot(),
+                    unclaimedDeposits: remainingDeposits,
                     busyMessage: undefined,
                     statusMessage: `Claimed ${res.claimed.length} deposit(s) (+${res.claimedSats.toLocaleString("en-US")} sats).`,
                     errorMessage: undefined
@@ -1917,6 +1933,38 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
                 }
               } catch (err) {
                 const msg = err instanceof Error ? err.message : String(err)
+                const errCode =
+                  err && typeof err === "object" && "code" in err && typeof (err as { code?: unknown }).code === "string"
+                    ? (err as { code: string }).code
+                    : undefined
+                if (
+                  (errCode === "wallet_already_exists" || msg.includes("wallet_already_exists")) &&
+                  (action.type === "init_create" || action.type === "init_import") &&
+                  !action.force
+                ) {
+                  setState((prev) => ({
+                    ...prev,
+                    pendingOverwrite:
+                      action.type === "init_create"
+                        ? { kind: "create" }
+                        : { kind: "import", mnemonic: action.mnemonic },
+                    busyMessage: undefined,
+                    errorMessage: undefined
+                  }))
+                  return
+                }
+                if (
+                  (errCode === "quote_exceeded" || msg.includes("quote_exceeded")) &&
+                  action.type === "execute_send"
+                ) {
+                  setState((prev) => ({
+                    ...prev,
+                    pendingQuote: undefined,
+                    busyMessage: undefined,
+                    errorMessage: "Fee rose above approved quote — press [Enter] to requote."
+                  }))
+                  return
+                }
                 setState((prev) => ({ ...prev, busyMessage: undefined, errorMessage: msg }))
               }
             })()
@@ -1930,10 +1978,16 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
               updateState((prev) => ({ ...prev, snapshot }))
             })
             const snapshot = await rt.refresh()
-            const payments = initialTab === "history" && snapshot.initialized ? await rt.listPayments(25).catch(() => []) : []
+            const [payments, unclaimedDeposits] = snapshot.initialized
+              ? await Promise.all([
+                  initialTab === "history" ? rt.listPayments(25).catch(() => []) : Promise.resolve([]),
+                  rt.listUnclaimedDeposits().catch(() => [])
+                ])
+              : [[], []]
             updateState((prev) => ({
               ...prev,
               snapshot,
+              unclaimedDeposits,
               payments: payments.length > 0 ? payments : prev.payments,
               busyMessage: undefined
             }))

@@ -38,10 +38,14 @@ import { PsionicDaemonServer } from "../src/server/server.ts"
 import { handleClientSlashInput } from "../src/tui/clientSession.ts"
 import { formatFooterRight } from "../src/tui/layout.ts"
 import { createChatAppModalCoordinator } from "../src/tui/modalDispatcher.ts"
+import { runWalletCli } from "../src/modes/walletCli.ts"
+import { renderTerminalQrLines } from "../src/tui/modals/walletQr.ts"
 import {
   createInitialWalletModalSnapshot,
   createWalletModalDescriptor,
   createWalletModalState,
+  cycleHistoryFilter,
+  filterWalletPayments,
   reduceWalletModalKey,
   reduceWalletModalPaste
 } from "../src/tui/modals/walletModal.ts"
@@ -797,5 +801,105 @@ describe("Psionic Code Bitcoin/Spark wallet integration", () => {
       await server.stop()
       fs.rmSync(tmpDaemonDir, { recursive: true, force: true })
     }
+  })
+
+  it("supports terminal QR toggle, npub copy, overwrite guard, history filter + id copy, and psi wallet CLI", async () => {
+    const mkKey = (name: string) => ({
+      name,
+      sequence: name.length === 1 ? name : "",
+      ctrl: false,
+      meta: false,
+      shift: false
+    })
+    const qrLines = renderTerminalQrLines("sp1pgss88y6r3h6p0n2h5j8w3f4x6m9c0q2k5t7v8y1z3a5d7f9h2j4k6")
+    expect(qrLines.length).toBeGreaterThan(10)
+    expect(qrLines.every((l) => /^[█▀▄ ]+$/.test(l))).toBe(true)
+
+    const { runtime } = createStubWalletRuntime({ balanceSats: 42_500 })
+    let state = createWalletModalState(runtime.getSnapshot(), "overview")
+    // [n] copies npub
+    const copyNpub = reduceWalletModalKey(state, mkKey("n"))
+    expect(copyNpub.action).toEqual({
+      type: "copy",
+      text: "npub1fhccvl4axeuvxj7testnpub",
+      label: "npub"
+    })
+
+    // Overwrite guard: [f] dispatches force=true, [Esc] cancels guard without closing modal
+    const armedOverwrite = { ...state, pendingOverwrite: { kind: "create" as const } }
+    const cancelOverwrite = reduceWalletModalKey(armedOverwrite, mkKey("escape"))
+    expect(cancelOverwrite.result.handled && cancelOverwrite.result.close).toBeFalsy()
+    expect(cancelOverwrite.state.pendingOverwrite).toBeUndefined()
+    const confirmOverwrite = reduceWalletModalKey(armedOverwrite, mkKey("f"))
+    expect(confirmOverwrite.action).toEqual({ type: "init_create", force: true })
+
+    // Receive [q] toggles QR visibility
+    state = createWalletModalState(runtime.getSnapshot(), "receive")
+    expect(state.showReceiveQr).toBe(true)
+    const toggledQr = reduceWalletModalKey(state, mkKey("q"))
+    expect(toggledQr.state.showReceiveQr).toBe(false)
+
+    // History [f] filters and [y] copies selected payment reference
+    const samplePayments: ReadonlyArray<WalletPaymentItem> = [
+      { id: "pay-in-1", direction: "receive", status: "completed", amountSats: 5_000, feeSats: 0, timestamp: 1_700_000_000, method: "spark" },
+      { id: "pay-out-2", direction: "send", status: "pending", amountSats: 2_000, feeSats: 50, timestamp: 1_700_000_100, method: "onchain", txId: "abc123txid" }
+    ]
+    expect(cycleHistoryFilter("all")).toBe("receive")
+    expect(filterWalletPayments(samplePayments, "send")).toHaveLength(1)
+    expect(filterWalletPayments(samplePayments, "pending")).toHaveLength(1)
+    let histState = { ...createWalletModalState(runtime.getSnapshot(), "history"), payments: samplePayments }
+    histState = reduceWalletModalKey(histState, mkKey("f")).state // receive
+    histState = reduceWalletModalKey(histState, mkKey("f")).state // send
+    expect(histState.historyFilter).toBe("send")
+    const copyRef = reduceWalletModalKey(histState, mkKey("y"))
+    expect(copyRef.action).toEqual({ type: "copy", text: "abc123txid", label: "txId" })
+
+    // psi wallet CLI subcommands: status, receive --qr, send --dry-run, policy, deposits, history
+    const runCliCapture = async (argv: ReadonlyArray<string>) => {
+      let stdout = ""
+      let stderr = ""
+      const code = await runWalletCli(argv, {
+        getRuntime: () => runtime,
+        stdout: (c) => { stdout += c },
+        stderr: (c) => { stderr += c },
+        isTty: false
+      })
+      return { code, stdout, stderr }
+    }
+
+    const helpRes = await runCliCapture(["--help"])
+    expect(helpRes.code).toBe(0)
+    expect(helpRes.stdout).toContain("psionic-code wallet <subcommand>")
+
+    const statusRes = await runCliCapture(["status", "--json"])
+    expect(statusRes.code).toBe(0)
+    expect(JSON.parse(statusRes.stdout).balanceSats).toBe(42_500)
+
+    const recvQrRes = await runCliCapture(["receive", "--method", "lightning", "--amount", "1000", "--qr"])
+    expect(recvQrRes.code).toBe(0)
+    expect(recvQrRes.stdout).toContain("lnbc10u1p0testinvoice")
+    expect(recvQrRes.stdout).toMatch(/[█▀▄]/)
+
+    const drySendRes = await runCliCapture(["send", "lnbc10u1p0testinvoice", "--amount", "1000", "--dry-run", "--json"])
+    expect(drySendRes.code).toBe(0)
+    expect(JSON.parse(drySendRes.stdout).status).toBe("dry_run_quote")
+
+    const unconfirmedSendRes = await runCliCapture(["send", "lnbc10u1p0testinvoice", "--amount", "1000"])
+    expect(unconfirmedSendRes.code).toBe(2)
+    expect(unconfirmedSendRes.stdout).toContain("--yes")
+
+    const confirmedSendRes = await runCliCapture(["send", "lnbc10u1p0testinvoice", "--amount", "1000", "--yes", "--json"])
+    expect(confirmedSendRes.code).toBe(0)
+    expect(JSON.parse(confirmedSendRes.stdout).status).toBe("completed")
+
+    const polRes = await runCliCapture(["policy", "--auto-approve", "5000", "--allow-onchain", "false", "--json"])
+    expect(polRes.code).toBe(0)
+    const polJson = JSON.parse(polRes.stdout)
+    expect(polJson.policy.autoApproveMaxSats).toBe(5_000)
+    expect(polJson.policy.allowOnchainWithdraw).toBe(false)
+
+    const depRes = await runCliCapture(["deposits", "--claim", "--json"])
+    expect(depRes.code).toBe(0)
+    expect(JSON.parse(depRes.stdout).claimedSats).toBe(5_000)
   })
 })

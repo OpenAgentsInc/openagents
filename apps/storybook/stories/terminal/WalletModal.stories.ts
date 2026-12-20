@@ -100,11 +100,12 @@ export const ReceiveInvoice: Story = {
     tab: "receive",
     initialized: true,
     withQuote: false,
-    withDeposit: false
+    withDeposit: false,
+    rows: 44
   },
   render: () =>
     makeTuiStoryTarget("tui-wallet-modal", {
-      title: "/wallet — Receive BOLT11, On-Chain BTC & Spark Address",
+      title: "/wallet — Receive BOLT11, On-Chain BTC & Spark Address + QR",
       interactive: true
     })
 }

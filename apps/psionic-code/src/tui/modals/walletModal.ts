@@ -20,16 +20,22 @@ import {
   type CliRenderer
 } from "@opentui/core"
 import {
+  classifyWalletDestination,
   DEFAULT_WALLET_SPEND_POLICY,
+  formatDestinationKindLabel,
+  formatSatsAsBtc,
   formatSatsNumber,
+  truncateMiddle,
   type OnchainConfirmationSpeed,
   type WalletPaymentItem,
   type WalletSendQuote,
   type WalletReceiveMethod,
   type WalletReceiveResult,
   type WalletSendResult,
-  type WalletSpendPolicy
+  type WalletSpendPolicy,
+  type WalletUnclaimedDeposit
 } from "@openagentsinc/wallet"
+import { renderTerminalQrLines } from "./walletQr.ts"
 
 function formatWalletRailBadge(sats: number): string {
   return `₿ ${formatSatsNumber(sats)} sats`
@@ -58,19 +64,29 @@ export type WalletActiveInputField =
   | "send_amount"
   | "send_memo"
 
+export type WalletHistoryFilter = "all" | "receive" | "send" | "pending"
+
+export type WalletPendingOverwrite =
+  | { readonly kind: "create" }
+  | { readonly kind: "import"; readonly mnemonic: string }
+
 export interface WalletModalState {
   readonly activeTab: WalletModalTabId
   readonly snapshot: WalletRuntimeSnapshot
   readonly payments: ReadonlyArray<WalletPaymentItem>
+  readonly unclaimedDeposits: ReadonlyArray<WalletUnclaimedDeposit>
   readonly historyIndex: number
+  readonly historyFilter: WalletHistoryFilter
   readonly activeInput: WalletActiveInputField
   // Overview
   readonly importMnemonicDraft: string
   readonly revealedMnemonic?: string | undefined
+  readonly pendingOverwrite?: WalletPendingOverwrite | undefined
   // Receive
   readonly receiveMethod: WalletReceiveMethod
   readonly receiveAmountDraft: string
   readonly receiveMemoDraft: string
+  readonly showReceiveQr: boolean
   readonly lastReceive?: WalletReceiveResult | undefined
   // Send / Withdraw
   readonly sendDestinationDraft: string
@@ -88,8 +104,8 @@ export interface WalletModalState {
 export type WalletModalAction =
   | { readonly type: "close" }
   | { readonly type: "refresh" }
-  | { readonly type: "init_create" }
-  | { readonly type: "init_import"; readonly mnemonic: string }
+  | { readonly type: "init_create"; readonly force?: boolean | undefined }
+  | { readonly type: "init_import"; readonly mnemonic: string; readonly force?: boolean | undefined }
   | { readonly type: "reveal_mnemonic" }
   | { readonly type: "claim_deposits" }
   | {
@@ -177,6 +193,23 @@ export function createInitialWalletModalSnapshot(): WalletRuntimeSnapshot {
   }
 }
 
+const HISTORY_FILTER_ORDER: readonly WalletHistoryFilter[] = ["all", "receive", "send", "pending"]
+
+export function cycleHistoryFilter(current: WalletHistoryFilter): WalletHistoryFilter {
+  const idx = HISTORY_FILTER_ORDER.indexOf(current)
+  return HISTORY_FILTER_ORDER[(idx + 1) % HISTORY_FILTER_ORDER.length]!
+}
+
+export function filterWalletPayments(
+  payments: ReadonlyArray<WalletPaymentItem>,
+  filter: WalletHistoryFilter
+): ReadonlyArray<WalletPaymentItem> {
+  if (filter === "all") return payments
+  if (filter === "receive") return payments.filter((p) => p.direction === "receive")
+  if (filter === "send") return payments.filter((p) => p.direction === "send")
+  return payments.filter((p) => p.status === "pending")
+}
+
 export function createWalletModalState(
   snapshot: WalletRuntimeSnapshot,
   initialTab: WalletModalTabId = "overview"
@@ -185,12 +218,15 @@ export function createWalletModalState(
     activeTab: initialTab,
     snapshot,
     payments: [],
+    unclaimedDeposits: [],
     historyIndex: 0,
+    historyFilter: "all",
     activeInput: "none",
     importMnemonicDraft: "",
     receiveMethod: "lightning",
     receiveAmountDraft: "",
     receiveMemoDraft: "",
+    showReceiveQr: true,
     sendDestinationDraft: "",
     sendAmountDraft: "",
     sendMemoDraft: "",
@@ -441,8 +477,14 @@ export function reduceWalletModalKey(
     }
   }
 
-  // Escape closes pending quote first, otherwise closes modal
+  // Escape closes pending overwrite or quote first, otherwise closes modal
   if (name === "escape" || (key.ctrl && name === "c")) {
+    if (state.pendingOverwrite) {
+      return {
+        state: { ...state, pendingOverwrite: undefined, statusMessage: "Overwrite cancelled." },
+        result: { handled: true, redraw: true }
+      }
+    }
     if (state.pendingQuote) {
       return {
         state: { ...state, pendingQuote: undefined, statusMessage: "Payment cancelled." },
@@ -479,6 +521,31 @@ export function reduceWalletModalKey(
 
   // Overview tab actions
   if (state.activeTab === "overview") {
+    if (state.pendingOverwrite && name === "f") {
+      const pending = state.pendingOverwrite
+      if (pending.kind === "create") {
+        return {
+          state: {
+            ...state,
+            pendingOverwrite: undefined,
+            busyMessage: "Replacing Spark wallet...",
+            errorMessage: undefined
+          },
+          result: { handled: true, redraw: true },
+          action: { type: "init_create", force: true }
+        }
+      }
+      return {
+        state: {
+          ...state,
+          pendingOverwrite: undefined,
+          busyMessage: "Replacing wallet with imported mnemonic...",
+          errorMessage: undefined
+        },
+        result: { handled: true, redraw: true },
+        action: { type: "init_import", mnemonic: pending.mnemonic, force: true }
+      }
+    }
     if (!state.snapshot.initialized) {
       if (name === "c") {
         return {
@@ -521,6 +588,13 @@ export function reduceWalletModalKey(
           action: { type: "copy", text: state.snapshot.sparkAddress, label: "Spark address" }
         }
       }
+      if (name === "n" && state.snapshot.npub) {
+        return {
+          state: { ...state, statusMessage: "Copied identity npub." },
+          result: { handled: true, redraw: true },
+          action: { type: "copy", text: state.snapshot.npub, label: "npub" }
+        }
+      }
     }
     return { state, result: { handled: true, redraw: true } }
   }
@@ -541,6 +615,16 @@ export function reduceWalletModalKey(
     }
     if (name === "m") {
       return { state: { ...state, activeInput: "receive_memo" }, result: { handled: true, redraw: true } }
+    }
+    if (name === "q") {
+      return {
+        state: {
+          ...state,
+          showReceiveQr: !state.showReceiveQr,
+          statusMessage: !state.showReceiveQr ? "QR code shown." : "QR code hidden."
+        },
+        result: { handled: true, redraw: true }
+      }
     }
     if (name === "y" && state.lastReceive) {
       return {
@@ -642,12 +726,31 @@ export function reduceWalletModalKey(
 
   // History tab navigation
   if (state.activeTab === "history") {
+    const filtered = filterWalletPayments(state.payments, state.historyFilter)
+    if (name === "f") {
+      const nextFilter = cycleHistoryFilter(state.historyFilter)
+      return {
+        state: { ...state, historyFilter: nextFilter, historyIndex: 0 },
+        result: { handled: true, redraw: true }
+      }
+    }
     if (name === "down" || name === "j") {
-      const maxIdx = Math.max(0, state.payments.length - 1)
+      const maxIdx = Math.max(0, filtered.length - 1)
       return { state: { ...state, historyIndex: Math.min(maxIdx, state.historyIndex + 1) }, result: { handled: true, redraw: true } }
     }
     if (name === "up" || name === "k") {
       return { state: { ...state, historyIndex: Math.max(0, state.historyIndex - 1) }, result: { handled: true, redraw: true } }
+    }
+    if (name === "y") {
+      const selected = filtered[state.historyIndex]
+      if (selected) {
+        const ref = selected.txId ?? selected.id
+        return {
+          state: { ...state, statusMessage: `Copied ${selected.txId ? "txId" : "paymentId"}.` },
+          result: { handled: true, redraw: true },
+          action: { type: "copy", text: ref, label: selected.txId ? "txId" : "paymentId" }
+        }
+      }
     }
     return { state, result: { handled: true, redraw: true } }
   }
@@ -702,12 +805,15 @@ function getFooterHints(state: WalletModalState): ReadonlyArray<ModalActionHint>
   }
   const base: Array<ModalActionHint> = [{ key: "Tab", label: "switch tab" }]
   if (state.activeTab === "overview") {
-    if (!state.snapshot.initialized) {
+    if (state.pendingOverwrite) {
+      base.push({ key: "f", label: "confirm overwrite" }, { key: "Esc", label: "cancel" })
+    } else if (!state.snapshot.initialized) {
       base.push({ key: "c", label: "create wallet" }, { key: "i", label: "import seed" })
     } else {
       base.push(
         { key: "r", label: "refresh" },
         { key: "d", label: "claim deposits" },
+        { key: "y/n", label: "copy addr/npub" },
         { key: "b", label: state.revealedMnemonic ? "hide seed" : "backup seed" }
       )
     }
@@ -716,6 +822,7 @@ function getFooterHints(state: WalletModalState): ReadonlyArray<ModalActionHint>
       { key: "1/2/3", label: "rail" },
       { key: "a", label: "amount" },
       { key: "m", label: "memo" },
+      { key: "q", label: state.showReceiveQr ? "hide qr" : "show qr" },
       { key: "Enter", label: "generate" },
       { key: "y", label: "copy" }
     )
@@ -728,7 +835,12 @@ function getFooterHints(state: WalletModalState): ReadonlyArray<ModalActionHint>
       { key: "Enter", label: state.pendingQuote ? "confirm & send" : "quote fee" }
     )
   } else if (state.activeTab === "history") {
-    base.push({ key: "↑/↓", label: "scroll" }, { key: "r", label: "refresh" })
+    base.push(
+      { key: "f", label: `filter (${state.historyFilter})` },
+      { key: "↑/↓", label: "scroll" },
+      { key: "y", label: "copy id" },
+      { key: "r", label: "refresh" }
+    )
   } else if (state.activeTab === "policy") {
     base.push(
       { key: "e", label: "toggle" },
@@ -802,9 +914,20 @@ export function renderWalletModal(
   }
 
   if (state.activeTab === "overview") {
-    if (!state.snapshot.initialized) {
+    if (state.pendingOverwrite) {
+      addLine(
+        "wallet-overwrite-warn",
+        "An existing wallet seed is already stored. Replacing it permanently overwrites custody.",
+        theme.feedback.warning
+      )
+      addLine(
+        "wallet-overwrite-confirm",
+        "  Press [f] to confirm overwrite, or [Esc] to keep existing wallet.",
+        theme.text.accent
+      )
+    } else if (!state.snapshot.initialized) {
       addLine("wallet-uninit-1", "No local Bitcoin Spark wallet configured yet.", theme.text.secondary)
-      addLine("wallet-uninit-2", "Self-custodial BIP39 seed stored in macOS Keychain (or 0600 file fallback).", theme.text.muted)
+      addLine("wallet-uninit-2", "Self-custodial BIP39 seed stored in macOS Keychain (or encrypted file fallback).", theme.text.muted)
       addLine("wallet-uninit-3", "")
       addLine("wallet-uninit-4", "  [c] Create new 12-word Spark wallet", theme.text.accent)
       addLine("wallet-uninit-5", "  [i] Import existing 12/24-word BIP39 mnemonic", theme.text.primary)
@@ -812,13 +935,17 @@ export function renderWalletModal(
         addLine("wallet-import-in", `  Mnemonic > ${state.importMnemonicDraft}▌`, theme.text.accent)
       }
     } else {
-      addLine("wallet-ov-bal", `Balance:           ${formatWalletRailBadge(state.snapshot.balanceSats)}`, theme.text.primary)
+      addLine(
+        "wallet-ov-bal",
+        `Balance:           ${formatWalletRailBadge(state.snapshot.balanceSats)}  (${formatSatsAsBtc(state.snapshot.balanceSats)})`,
+        theme.text.primary
+      )
       addLine("wallet-ov-net", `Network / Custody: ${state.snapshot.network} · ${custodyLabel}`, theme.text.muted)
       if (state.snapshot.sparkAddress) {
-        addLine("wallet-ov-spark", `Spark Address:     ${state.snapshot.sparkAddress}`, theme.text.secondary)
+        addLine("wallet-ov-spark", `Spark Address [y]: ${state.snapshot.sparkAddress}`, theme.text.secondary)
       }
       if (state.snapshot.npub) {
-        addLine("wallet-ov-npub", `Identity (npub):   ${state.snapshot.npub}`, theme.text.secondary)
+        addLine("wallet-ov-npub", `Identity npub [n]: ${state.snapshot.npub}`, theme.text.secondary)
       }
       const p = state.snapshot.policy
       addLine(
@@ -826,9 +953,32 @@ export function renderWalletModal(
         `Agent Policy:      auto ≤ ${formatSatsNumber(p.autoApproveMaxSats)} · tx ≤ ${formatSatsNumber(p.maxSingleSendSats)} · daily ${formatSatsNumber(state.snapshot.spentLast24hSats)}/${formatSatsNumber(p.dailySpendLimitSats)} sats`,
         theme.text.muted
       )
+      if (state.unclaimedDeposits.length > 0) {
+        const totalUnclaimed = state.unclaimedDeposits.reduce((sum, d) => sum + d.amountSats, 0)
+        addLine(
+          "wallet-ov-dep-h",
+          `Unclaimed Deposits (${state.unclaimedDeposits.length}): +${formatSatsNumber(totalUnclaimed)} sats ready — press [d] to claim`,
+          theme.feedback.warning
+        )
+        state.unclaimedDeposits.slice(0, 3).forEach((dep, idx) => {
+          const errNote = dep.claimError ? ` · ${dep.claimError}` : ""
+          addLine(
+            `wallet-ov-dep-${idx}`,
+            `  ${truncateMiddle(`${dep.txid}:${dep.vout}`, 12, 8)}  +${formatSatsNumber(dep.amountSats)} sats${errNote}`,
+            dep.claimError ? theme.feedback.error : theme.text.secondary
+          )
+        })
+      }
       if (state.revealedMnemonic) {
         addLine("wallet-ov-seed-warn", "Backup Seed (keep offline & private — press [b] to hide):", theme.feedback.warning)
-        addLine("wallet-ov-seed", `  ${state.revealedMnemonic}`, theme.text.primary)
+        const words = state.revealedMnemonic.trim().split(/\s+/)
+        for (let row = 0; row < words.length; row += 4) {
+          const cols = words
+            .slice(row, row + 4)
+            .map((w, i) => `${String(row + i + 1).padStart(2, " ")}. ${w.padEnd(11, " ")}`)
+            .join(" ")
+          addLine(`wallet-ov-seed-${row}`, `  ${cols.trimEnd()}`, theme.text.primary)
+        }
       }
     }
   } else if (state.activeTab === "receive") {
@@ -854,23 +1004,31 @@ export function renderWalletModal(
       addLine("wallet-rec-sp", "")
       addLine(
         "wallet-rec-res-h",
-        `Generated ${state.lastReceive.method.toUpperCase()} request (press [y] to copy):`,
+        `Generated ${state.lastReceive.method.toUpperCase()} request · Fee: ${formatSatsNumber(state.lastReceive.feeSats)} sats  ([y] copy · [q] ${state.showReceiveQr ? "hide" : "show"} QR)`,
         theme.feedback.success
       )
       addLine("wallet-rec-res", state.lastReceive.paymentRequest, theme.text.primary)
-      if (state.lastReceive.feeSats > 0) {
-        addLine("wallet-rec-fee", `Estimated inbound fee: ${formatWalletRailBadge(state.lastReceive.feeSats)}`, theme.text.muted)
+      if (state.showReceiveQr) {
+        const qrLines = renderTerminalQrLines(state.lastReceive.paymentRequest, { quietZone: 1 })
+        qrLines.forEach((line, idx) => {
+          addLine(`wallet-rec-qr-${idx}`, `  ${line}`, theme.text.primary)
+        })
       }
     } else {
-      addLine("wallet-rec-hint", "Press [Enter] to generate a real receive invoice or deposit address.", theme.text.muted)
+      addLine("wallet-rec-hint", "Press [Enter] to generate a real receive invoice or deposit address with QR.", theme.text.muted)
     }
   } else if (state.activeTab === "send") {
     const destCursor = state.activeInput === "send_destination" ? "▌" : ""
     const amtCursor = state.activeInput === "send_amount" ? "▌" : ""
     const memoCursor = state.activeInput === "send_memo" ? "▌" : ""
+    const detectedKind = state.sendDestinationDraft.trim()
+      ? classifyWalletDestination(state.sendDestinationDraft)
+      : undefined
+    const kindBadge =
+      detectedKind !== undefined ? `  [${formatDestinationKindLabel(detectedKind)}]` : ""
     addLine(
       "wallet-send-dest",
-      `Destination [t]: ${state.sendDestinationDraft || "(BOLT11 invoice, user@domain, Spark addr, or bc1... BTC addr)"}${destCursor}`,
+      `Destination [t]: ${state.sendDestinationDraft || "(BOLT11 invoice, user@domain, Spark addr, or bc1... BTC addr)"}${destCursor}${kindBadge}`,
       state.activeInput === "send_destination" ? theme.text.accent : theme.text.primary
     )
     addLine(
@@ -892,7 +1050,7 @@ export function renderWalletModal(
       addLine("wallet-send-q-sp", "")
       addLine(
         "wallet-send-q",
-        `Quote Ready (${state.pendingQuote.destinationKind}): Send ${formatWalletRailBadge(state.pendingQuote.amountSats)} + fee ${formatWalletRailBadge(state.pendingQuote.feeSats)} = total ${formatWalletRailBadge(state.pendingQuote.totalSats)}`,
+        `Quote Ready (${formatDestinationKindLabel(state.pendingQuote.destinationKind)}): Send ${formatWalletRailBadge(state.pendingQuote.amountSats)} + fee ${formatWalletRailBadge(state.pendingQuote.feeSats)} = total ${formatWalletRailBadge(state.pendingQuote.totalSats)}`,
         theme.feedback.warning
       )
       if (state.pendingQuote.onchainFeeQuote) {
@@ -903,7 +1061,7 @@ export function renderWalletModal(
           theme.text.secondary
         )
       }
-      addLine("wallet-send-q2", "Press [Enter] to confirm & broadcast, or [Esc] to cancel.", theme.text.accent)
+      addLine("wallet-send-q2", "Press [Enter] to confirm & broadcast (quote-pinned), or [Esc] to cancel.", theme.text.accent)
     } else if (state.lastSend) {
       addLine("wallet-send-ok-sp", "")
       addLine(
@@ -915,22 +1073,54 @@ export function renderWalletModal(
       addLine("wallet-send-hint", "Supports Lightning invoices, Lightning addresses, Spark, & on-chain BTC withdrawals.", theme.text.muted)
     }
   } else if (state.activeTab === "history") {
-    if (state.payments.length === 0) {
-      addLine("wallet-hist-empty", "No wallet transactions recorded yet.", theme.text.muted)
+    const filtered = filterWalletPayments(state.payments, state.historyFilter)
+    const filterTabs = HISTORY_FILTER_ORDER.map((f) =>
+      f === state.historyFilter ? `[${f}]` : f
+    ).join("  ")
+    addLine(
+      "wallet-hist-filter",
+      `Filter [f]: ${filterTabs}   (${filtered.length}/${state.payments.length})`,
+      theme.text.muted
+    )
+    if (filtered.length === 0) {
+      addLine("wallet-hist-empty", "No matching wallet transactions.", theme.text.muted)
     } else {
-      const start = Math.max(0, state.historyIndex - 4)
-      const visible = state.payments.slice(start, start + 10)
+      const safeIdx = Math.min(state.historyIndex, Math.max(0, filtered.length - 1))
+      const start = Math.max(0, safeIdx - 3)
+      const visible = filtered.slice(start, start + 7)
       visible.forEach((p, idx) => {
         const absIdx = start + idx
-        const pointer = absIdx === state.historyIndex ? `${PSIONIC_GLYPHS.pointer} ` : "  "
+        const pointer = absIdx === safeIdx ? `${PSIONIC_GLYPHS.pointer} ` : "  "
         const dir = p.direction === "receive" ? "↓ IN " : "↑ OUT"
         const ts = p.timestamp > 0 ? new Date(p.timestamp * 1000).toISOString().slice(0, 16).replace("T", " ") : ""
         const line = `${pointer}${dir}  ${formatWalletRailBadge(p.amountSats)}  (fee ${p.feeSats})  [${p.method}]  ${p.status}  ${ts}`
-        addLine(`wallet-hist-${absIdx}`, line, absIdx === state.historyIndex ? theme.text.primary : theme.text.secondary)
+        addLine(`wallet-hist-${absIdx}`, line, absIdx === safeIdx ? theme.text.primary : theme.text.secondary)
       })
+      const selected = filtered[safeIdx]
+      if (selected) {
+        addLine("wallet-hist-det-sp", "")
+        const refLine = selected.txId
+          ? `Selected [y]: id ${truncateMiddle(selected.id, 10, 8)} · tx ${truncateMiddle(selected.txId, 12, 8)}`
+          : `Selected [y]: id ${selected.id}`
+        addLine("wallet-hist-det-1", refLine, theme.text.muted)
+        if (selected.description) {
+          addLine("wallet-hist-det-2", `  Note: ${selected.description}`, theme.text.secondary)
+        }
+      }
     }
   } else if (state.activeTab === "policy") {
     const p = state.snapshot.policy
+    const ratio =
+      p.dailySpendLimitSats > 0
+        ? Math.min(1, Math.max(0, state.snapshot.spentLast24hSats / p.dailySpendLimitSats))
+        : 0
+    const filled = Math.round(ratio * 16)
+    const meter = `[${"█".repeat(filled)}${"░".repeat(16 - filled)}] ${Math.round(ratio * 100)}%`
+    addLine(
+      "wallet-pol-meter",
+      `24h Spend:                        ${meter}  (${formatSatsNumber(state.snapshot.remainingDailySats)} sats left)`,
+      theme.text.secondary
+    )
     addLine("wallet-pol-en", `[e] Agent on-chain withdrawals:   ${p.allowOnchainWithdraw ? "ALLOWED" : "DISABLED"}`, p.allowOnchainWithdraw ? theme.feedback.success : theme.feedback.warning)
     addLine("wallet-pol-1", `[1] Auto-approve threshold:       ≤ ${formatWalletRailBadge(p.autoApproveMaxSats)}`, theme.text.primary)
     addLine("wallet-pol-2", `[2] Max per-transaction cap:      ≤ ${formatWalletRailBadge(p.maxSingleSendSats)}`, theme.text.primary)

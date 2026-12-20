@@ -324,8 +324,13 @@ const buildInitialState = (args: WalletModalSceneArgs): WalletModalState => {
   if (initialized && args.withDeposit && tab === "overview") {
     state = {
       ...state,
-      statusMessage:
-        "1 unclaimed on-chain deposit ready (+15,000 sats) — press [d] to claim."
+      unclaimedDeposits: [
+        {
+          txid: "9a7f3c1e8b2d4f6a0c2e4a6b8d0f2c4e6a8b0d2f4e6a8c0b2d4f6a8c0e2b4d6f",
+          vout: 0,
+          amountSats: 15_000
+        }
+      ]
     }
   }
 
@@ -414,6 +419,7 @@ const applySimulatedAction = (
       }
       return {
         ...state,
+        unclaimedDeposits: [],
         snapshot: {
           ...state.snapshot,
           balanceSats: state.snapshot.balanceSats + claimedNet

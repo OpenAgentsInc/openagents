@@ -87,7 +87,7 @@ export interface CliResult { readonly exitCode: number; readonly stdout: string;
 export interface ParseCliArgsOptions { readonly stdinIsPiped?: boolean | undefined }
 export type CliMode =
   | "version" | "help" | "print" | "tui" | "acp" | "mcp-serve" | "mcp-cli" | "plugin" | "cap" | "completion" | "doctor"
-  | "login" | "logout" | "whoami" | "cloud" | "export" | "setup" | "models" | "provider" | "replay-policy" | "update"
+  | "login" | "logout" | "whoami" | "cloud" | "wallet" | "export" | "setup" | "models" | "provider" | "replay-policy" | "update"
   | "daemon" | "ps" | "attach" | "logs" | "stop" | "respawn" | "rm" | "self-hosted-runner" | "error"
 
 export interface ParsedCliArgs {
@@ -96,7 +96,7 @@ export interface ParsedCliArgs {
   readonly serverMode?: boolean | undefined; readonly serverUrl?: string | undefined; readonly standalone?: boolean | undefined; readonly daemonSubcommand?: "start" | "status" | "stop" | undefined; readonly daemonForeground?: boolean | undefined; readonly daemonStdioLease?: boolean | undefined
   readonly daemonSessionId?: string | undefined; readonly daemonDir?: string | undefined; readonly daemonPort?: number | undefined; readonly sinceSeq?: number | undefined; readonly logsLimit?: number | undefined
   readonly runnerCoordinatorUrl?: string | undefined; readonly runnerAuthToken?: string | undefined; readonly runnerMode?: RunnerExecutionMode | undefined; readonly runnerPollIntervalMs?: number | undefined; readonly runnerOnce?: boolean | undefined
-  readonly modelsSubcommand?: string | undefined; readonly modelsPackId?: string | undefined; readonly providerArgs?: ReadonlyArray<string> | undefined; readonly cloudArgs?: ReadonlyArray<string> | undefined; readonly mcpCliArgs?: ReadonlyArray<string> | undefined; readonly pluginCliArgs?: ReadonlyArray<string> | undefined; readonly capCliArgs?: ReadonlyArray<string> | undefined; readonly completionArgs?: ReadonlyArray<string> | undefined
+  readonly modelsSubcommand?: string | undefined; readonly modelsPackId?: string | undefined; readonly providerArgs?: ReadonlyArray<string> | undefined; readonly cloudArgs?: ReadonlyArray<string> | undefined; readonly walletArgs?: ReadonlyArray<string> | undefined; readonly mcpCliArgs?: ReadonlyArray<string> | undefined; readonly pluginCliArgs?: ReadonlyArray<string> | undefined; readonly capCliArgs?: ReadonlyArray<string> | undefined; readonly completionArgs?: ReadonlyArray<string> | undefined
   readonly prompt?: string | undefined; readonly model?: string | undefined; readonly fallbackModel?: string | undefined; readonly subagentModel?: string | undefined; readonly baseUrl?: string | undefined
   readonly systemPrompt?: string | undefined; readonly appendSystemPrompt?: string | undefined; readonly systemPromptFile?: string | undefined; readonly appendSystemPromptFile?: string | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined; readonly subagentEffort?: ReasoningEffortProfile | "inherit" | undefined; readonly permissionMode?: AgentPermissionMode | undefined
@@ -190,6 +190,9 @@ export function resolveCapturedInvocation(captured: CapturedInvocation, options:
     if (sub === "provider" || sub === "providers") return { ...base, mode: "provider", providerArgs: (input["args"] as ReadonlyArray<string> | undefined) ?? [] }
     if (sub === "cloud") return { ...base, mode: "cloud", cloudArgs: (input["args"] as ReadonlyArray<string> | undefined) ?? [] }
     if (sub === "login" || sub === "logout" || sub === "whoami") return { ...base, mode: sub }
+  }
+  if (typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__ && sub === "wallet") {
+    return { ...base, mode: "wallet", walletArgs: (input["args"] as ReadonlyArray<string> | undefined) ?? [] }
   }
   if (typeof __PSIONIC_FEATURE_UPDATER__ !== "undefined" && __PSIONIC_FEATURE_UPDATER__ && sub === "update") {
     return { ...base, mode: "update", updateCheckOnly: Boolean(input["check"]) || undefined, updateVersion: opt(input["targetVersion"] as Option.Option<string>), updateReleaseUrl: opt(input["releaseUrl"] as Option.Option<string>) }

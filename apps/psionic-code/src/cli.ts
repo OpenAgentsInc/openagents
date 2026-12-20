@@ -19,6 +19,7 @@ import * as CliError from "effect/cli/CliError"
 import * as CliOutput from "effect/cli/CliOutput"
 import * as GlobalFlag from "effect/cli/GlobalFlag"
 import { traceSellerCapabilities } from "#capabilities/trace-seller"
+import { walletCapabilities } from "#capabilities/wallet"
 import type { ExecutionMode } from "./chat/provider.ts"
 import { Commands, normalizeCliArgv } from "./cli/commands.ts"
 import { Runtime } from "./cli/runtime.ts"
@@ -303,6 +304,11 @@ export const Handlers = Runtime.handlers(Commands, {
         whoami: routeHandler(["whoami"], async (p) => (await import("./modes/authCli.ts")).runWhoamiCli({ json: p.json }))
       }
     : ({} as { readonly provider: DeadLoader; readonly cloud: DeadLoader; readonly login: DeadLoader; readonly logout: DeadLoader; readonly whoami: DeadLoader })),
+  ...(typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__
+    ? {
+        wallet: routeHandler(["wallet"], async (p) => walletCapabilities.runWalletCli(p.walletArgs ?? []), false)
+      }
+    : ({} as { readonly wallet: DeadLoader })),
   resume: routeHandler(["resume"], runChatOrPrint),
   export: routeHandler(["export"], async (p) => (await import("./modes/exportCli.ts")).runExportCli({ selector: p.exportSelector, outputPath: p.exportOutput, format: p.exportFormat, redact: p.exportRedact, force: p.exportForce, upgradePath: p.exportUpgrade, json: p.json })),
   "replay-policy": routeHandler(["replay-policy"], async (p) => {
