@@ -16,13 +16,22 @@ import path from "node:path"
 import type { PluginSkillRootInput } from "@openagentsinc/agent/skills/index.ts"
 import * as Schema from "effect/Schema"
 import {
+  DEFAULT_TRUSTED_FIRST_PARTY_SIGNERS,
   PluginBlobStoreError,
   computeDirectoryReleaseDigest,
   installDirectoryIntoBlobStore,
+  isRemotePluginOrigin,
   removeBlobFromStore,
   resolveConfinedPathInsideRoot,
-  verifyInstalledBlobIntegrity
+  verifyInstalledBlobIntegrity,
+  type PluginInstallOrigin
 } from "./blobStore.ts"
+
+export {
+  DEFAULT_TRUSTED_FIRST_PARTY_SIGNERS,
+  isRemotePluginOrigin,
+  type PluginInstallOrigin
+}
 import {
   detectForeignPluginRoots,
   ingestForeignPluginRoot,
@@ -132,6 +141,7 @@ export interface ReconcilePluginsOptions extends QuarantineOptions {
   readonly profileRules?: ScopedPluginRuleSet | undefined
   readonly adminPluginDirs?: ReadonlyArray<string> | undefined
   readonly trustedFirstPartySigners?: ReadonlySet<string> | undefined
+  readonly requireSignatureForRemoteOrigin?: boolean | undefined
   readonly workspaceSettingsJson?: unknown
   readonly reservedBuiltinNames?: ReadonlySet<string> | undefined
   readonly inheritedParentMcpServers?: ReadonlySet<string> | undefined
@@ -140,6 +150,11 @@ export interface ReconcilePluginsOptions extends QuarantineOptions {
 export interface InstallPluginOptions extends QuarantineOptions {
   readonly allowLegacyV1?: boolean | undefined
   readonly expectedReleaseDigest?: string | undefined
+  readonly origin?: PluginInstallOrigin | undefined
+  readonly requireSignatureForRemoteOrigin?: boolean | undefined
+  readonly allowUnsignedLocal?: boolean | undefined
+  readonly trustedFirstPartySigners?: ReadonlySet<string> | undefined
+  readonly enforceTrustedSigner?: boolean | undefined
   readonly inheritedParentMcpServers?: ReadonlySet<string> | undefined
   readonly nowMs?: number | undefined
 }
@@ -547,6 +562,11 @@ export function installPluginFromDirectory(
       inheritedParentMcpServers: options.inheritedParentMcpServers
     })
     const effectiveManifest = scannedBundle.manifest
+    const effectiveOrigin: PluginInstallOrigin = options.origin ?? "local"
+    const requireRemoteSig = options.requireSignatureForRemoteOrigin ?? true
+    const remoteOrigin = isRemotePluginOrigin(effectiveOrigin)
+    const unsignedForbidden =
+      (remoteOrigin && requireRemoteSig) || (!remoteOrigin && options.allowUnsignedLocal === false)
     let blobHandle: ReturnType<typeof installDirectoryIntoBlobStore>
 
     if (effectiveManifest.signerPubkey || effectiveManifest.signatureEd25519) {
@@ -554,11 +574,21 @@ export function installPluginFromDirectory(
         pluginsRootDir: options.pluginsRootDir,
         homeDir: options.homeDir,
         expectedReleaseDigest: options.expectedReleaseDigest,
+        origin: effectiveOrigin,
+        requireSignatureForRemoteOrigin: requireRemoteSig,
+        allowUnsignedLocal: options.allowUnsignedLocal,
+        trustedSigners: options.trustedFirstPartySigners,
+        enforceTrustedSigner: options.enforceTrustedSigner,
         nowMs: options.nowMs
       })
     } else {
-      // Pre-validate symlink & cycle confinement on `resolvedSource` before staging
-      computeDirectoryReleaseDigest(resolvedSource)
+      // Pre-validate symlink, cycle confinement, and remote root-of-trust signature policy before staging
+      const preComputed = computeDirectoryReleaseDigest(resolvedSource, {
+        origin: effectiveOrigin,
+        requireSignatureForRemoteOrigin: requireRemoteSig,
+        allowUnsignedLocal: unsignedForbidden ? false : true
+      })
+      void preComputed
       const tmpStage = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-native-stage-"))
       try {
         fs.cpSync(resolvedSource, tmpStage, {
@@ -581,6 +611,9 @@ export function installPluginFromDirectory(
           pluginsRootDir: options.pluginsRootDir,
           homeDir: options.homeDir,
           expectedReleaseDigest: options.expectedReleaseDigest,
+          origin: effectiveOrigin,
+          requireSignatureForRemoteOrigin: requireRemoteSig,
+          allowUnsignedLocal: !unsignedForbidden,
           nowMs: options.nowMs
         })
       } finally {
@@ -665,11 +698,18 @@ export function installPluginFromDirectory(
         inheritedParentMcpServers: options.inheritedParentMcpServers
       }
     )
+    const foreignOrigin: PluginInstallOrigin = options.origin ?? "local"
+    const foreignRequireRemoteSig = options.requireSignatureForRemoteOrigin ?? true
     let blobHandle: ReturnType<typeof installDirectoryIntoBlobStore>
     try {
       blobHandle = installDirectoryIntoBlobStore(tmpStage, {
         pluginsRootDir: options.pluginsRootDir,
         homeDir: options.homeDir,
+        origin: foreignOrigin,
+        requireSignatureForRemoteOrigin: foreignRequireRemoteSig,
+        allowUnsignedLocal: options.allowUnsignedLocal,
+        trustedSigners: options.trustedFirstPartySigners,
+        enforceTrustedSigner: options.enforceTrustedSigner,
         ...(idx === 0 && probes.length === 1
           ? { expectedReleaseDigest: options.expectedReleaseDigest }
           : {}),
@@ -862,8 +902,15 @@ export function reconcilePlugins(options: ReconcilePluginsOptions = {}): Reconci
   >()
 
   // 4. Load installed blobs from host `trust-ledger.json` + post-install `integrity.json` verification
+  const effectiveTrustedSigners =
+    options.trustedFirstPartySigners ?? DEFAULT_TRUSTED_FIRST_PARTY_SIGNERS
+  const effectiveRequireRemoteSig = options.requireSignatureForRemoteOrigin ?? true
   for (const inst of Object.values(ledger.installed)) {
-    const integrityCheck = verifyInstalledBlobIntegrity(inst.releaseDigest, options)
+    const integrityCheck = verifyInstalledBlobIntegrity(inst.releaseDigest, {
+      ...options,
+      trustedSigners: effectiveTrustedSigners,
+      requireSignatureForRemoteOrigin: effectiveRequireRemoteSig
+    })
     const manifestPath = resolvePluginManifestPath(inst.blobDir)
     let manifest: PluginManifestV2 | undefined
     if (manifestPath) {
@@ -932,13 +979,22 @@ export function reconcilePlugins(options: ReconcilePluginsOptions = {}): Reconci
 
     const isAdminEnabled = ledger.scopedRules.admin.enabled.includes(snapshot.pluginId)
     const discoveryScope: PluginConfigScope = isAdminEnabled ? "admin" : "user"
-    const trustedSigners = options.trustedFirstPartySigners
+    const normalizedSigner = snapshot.signerPubkey?.toLowerCase() ?? null
+    let signerTrusted =
+      normalizedSigner !== null ? effectiveTrustedSigners.has(normalizedSigner) : false
+    if (!signerTrusted && normalizedSigner !== null) {
+      for (const trustedEntry of effectiveTrustedSigners) {
+        if (trustedEntry.toLowerCase() === normalizedSigner) {
+          signerTrusted = true
+          break
+        }
+      }
+    }
     const hasVerifiedFirstPartySig =
       integrityCheck.ok &&
-      snapshot.signerPubkey !== null &&
+      normalizedSigner !== null &&
       snapshot.signatureEd25519 !== null &&
-      trustedSigners !== undefined &&
-      trustedSigners.has(snapshot.signerPubkey)
+      signerTrusted
     candidates.push({
       snapshot,
       discoveryScope,
@@ -1414,6 +1470,8 @@ export class PluginReconciler {
     return installPluginFromDirectory(sourceDir, {
       pluginsRootDir: this.baseOptions.pluginsRootDir,
       homeDir: this.baseOptions.homeDir,
+      trustedFirstPartySigners: this.baseOptions.trustedFirstPartySigners,
+      requireSignatureForRemoteOrigin: this.baseOptions.requireSignatureForRemoteOrigin,
       ...opts
     })
   }

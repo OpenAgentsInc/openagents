@@ -1056,6 +1056,11 @@ export interface BatchActiveHookDescriptor {
   readonly tier: BatchHookTierSpec
   readonly event?: string | undefined
   readonly matcher: string | RegExp | ((toolKey: string, toolName: string) => boolean)
+  /**
+   * When `true`, forces automatic `execute_batch` de-optimization (`BatchAdminHookDeoptError`)
+   * so the matched tool is invoked directly as a top-level turn tool call.
+   */
+  readonly requiresTopLevelTurn?: boolean | undefined
 }
 
 export function resolveBatchHookTierRank(tier: BatchHookTierSpec): 1 | 2 | 3 | 4 | 5 {
@@ -1188,7 +1193,7 @@ export function unwrapExecuteBatchRawJsonArgs(rawArgs: string): string {
 /**
  * Returns `true` whenever ANY Workspace/User/Admin (`Tier >= 3`) hook matches the inner tool,
  * disabling `execute_batch` inner-call fast-pathing so every matching call traverses the full
- * host `ToolPipeline` + hook chain (`Claude.app` `alt-tool-runner` bypass prevention, `#14930`).
+ * host `ToolPipeline` + hook chain (`#14930`, `#14945`).
  */
 export function hasTier3OrHigherMatchingHook(
   toolKey: string,
@@ -1209,6 +1214,43 @@ export function hasTier3OrHigherMatchingHook(
     }
   }
   return false
+}
+
+/**
+ * Finds the first matching hook requiring automatic `execute_batch` de-optimization to a
+ * top-level turn tool call (`requiresTopLevelTurn === true`, or `Tier >= 3` when no full
+ * top-level pipeline executor is available or `deoptTier3Hooks === true`).
+ */
+export function findTopLevelDeoptMatchingHook(input: {
+  readonly toolKey: string
+  readonly toolName: string
+  readonly namespace: string
+  readonly activeHooks?: ReadonlyArray<BatchActiveHookDescriptor> | undefined
+  readonly hasFullPipelineExecutor: boolean
+  readonly deoptTier3Hooks?: boolean | undefined
+}): BatchActiveHookDescriptor | undefined {
+  const { activeHooks } = input
+  if (!activeHooks || activeHooks.length === 0) {
+    return undefined
+  }
+  const mcpQualified = input.namespace
+    ? `mcp__${input.namespace}__${input.toolName}`
+    : input.toolName
+  for (const hook of activeHooks) {
+    if (!doesHookMatcherMatchTool(hook.matcher, input.toolKey, input.toolName, mcpQualified)) {
+      continue
+    }
+    if (hook.requiresTopLevelTurn === true) {
+      return hook
+    }
+    if (
+      resolveBatchHookTierRank(hook.tier) >= 3 &&
+      (input.deoptTier3Hooks === true || !input.hasFullPipelineExecutor)
+    ) {
+      return hook
+    }
+  }
+  return undefined
 }
 
 export const extractToolInputJsonSchema = (rawInput: unknown): Record<string, unknown> => {
@@ -1291,6 +1333,7 @@ export const classifyBatchError = (err: unknown): { readonly kind: string; reado
       rawName === "UnknownToolError" ||
       rawName === "PollingLoopDetected" ||
       rawName === "PreflightPolicyError" ||
+      rawName === "BatchAdminHookDeoptError" ||
       rawName === "SessionStoreQuotaExceeded" ||
       rawName === "ValidationError" ||
       rawName === "SyntaxError" ||

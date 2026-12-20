@@ -20,7 +20,7 @@ import crypto from "node:crypto"
 import { StringDecoder } from "node:string_decoder"
 import * as Data from "effect/Data"
 import * as Schema from "effect/Schema"
-import { isSensitiveEnvKey } from "./secretScrub.ts"
+import { isGitRepoHijackEnvKey, isSensitiveEnvKey } from "./secretScrub.ts"
 import {
   _mask_occurrences,
   deriveExactVariantEntries,
@@ -674,6 +674,7 @@ export class SecretVault {
     const minLen = Math.max(4, Math.floor(options.minLength ?? 6))
     for (const [key, value] of Object.entries(env)) {
       if (typeof value !== "string" || value.length < minLen) continue
+      if (isGitRepoHijackEnvKey(key)) continue
       if (!isSensitiveEnvKey(key, extraSet)) continue
       if (isCodeExpressionLikeSecret(value)) continue
       const policy = options.policiesByKey?.[key] ?? options.defaultPolicy

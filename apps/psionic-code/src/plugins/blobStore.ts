@@ -2,9 +2,9 @@
  * Stage 1 (`PLG-01`, `#14928`) — Deduplicated Content-Addressed Local Plugin Blob Store.
  *
  * Stores verified plugin bundles under `<pluginsRootDir>/blobs/<releaseDigest>/`
- * (default `~/.openagents/plugins/blobs/<sha256>/`) with `integrity.json` (`chatgpt-desktop` pattern):
+ * (default `~/.openagents/plugins/blobs/<sha256>/`) with `integrity.json`:
  *   - Deterministic per-file SHA-256 tree & RFC 8785 JCS `releaseDigest`.
- *   - Ed25519 signature verification (`node:crypto`) whenever `signerPubkey` or `signatureEd25519` is present.
+ *   - Root-of-trust Ed25519 signature verification (`node:crypto`) enforced on remote/swarm/marketplace origins.
  *   - Hard rejection of path traversal (`..`), control characters, and symlinks escaping root.
  *   - Post-install tamper verification catching any 1-byte mutation, injected file, or symlink swap.
  */
@@ -29,7 +29,9 @@ export class PluginBlobStoreError extends Schema.TaggedError<PluginBlobStoreErro
       "source_not_directory",
       "symlink_escape",
       "path_traversal",
+      "signature_missing",
       "signature_invalid",
+      "untrusted_signer",
       "integrity_mismatch",
       "missing_blob",
       "io_error"
@@ -48,11 +50,23 @@ export interface BlobFileIntegrityEntry {
   readonly logicalSha256: string
 }
 
+export type PluginInstallOrigin = "local" | "remote" | "swarm" | "marketplace"
+
+export const DEFAULT_TRUSTED_FIRST_PARTY_SIGNERS: ReadonlySet<string> = new Set([
+  "e72fd2652d868b3f2ad193fff6ffa29827edee84c3f0f203af869c2a46e54784",
+  "3b2372370120a18902478b3a03dda5e213d82f4603a6752c8c0b419b8894996f"
+])
+
+export function isRemotePluginOrigin(origin: PluginInstallOrigin | undefined): boolean {
+  return origin === "remote" || origin === "swarm" || origin === "marketplace"
+}
+
 export interface BlobIntegrityManifest {
   readonly formatVersion: 1
   readonly releaseDigest: string
   readonly signerPubkey: string | null
   readonly signatureEd25519: string | null
+  readonly origin?: PluginInstallOrigin | undefined
   readonly verifiedAtMs: number
   readonly files: ReadonlyArray<BlobFileIntegrityEntry>
 }
@@ -64,9 +78,28 @@ export interface ComputedDirectoryRelease {
   readonly signatureEd25519: string | null
 }
 
+export interface ComputeDirectoryReleaseOptions {
+  readonly forbidAllSymlinks?: boolean | undefined
+  readonly origin?: PluginInstallOrigin | undefined
+  readonly requireSignatureForRemoteOrigin?: boolean | undefined
+  readonly allowUnsignedLocal?: boolean | undefined
+  readonly trustedSigners?: ReadonlySet<string> | undefined
+  readonly enforceTrustedSigner?: boolean | undefined
+}
+
 export interface InstallBlobOptions extends QuarantineOptions {
   readonly expectedReleaseDigest?: string | undefined
+  readonly origin?: PluginInstallOrigin | undefined
+  readonly requireSignatureForRemoteOrigin?: boolean | undefined
+  readonly allowUnsignedLocal?: boolean | undefined
+  readonly trustedSigners?: ReadonlySet<string> | undefined
+  readonly enforceTrustedSigner?: boolean | undefined
   readonly nowMs?: number | undefined
+}
+
+export interface VerifyBlobIntegrityOptions extends QuarantineOptions {
+  readonly requireSignatureForRemoteOrigin?: boolean | undefined
+  readonly trustedSigners?: ReadonlySet<string> | undefined
 }
 
 export interface InstalledBlobHandle {
@@ -340,7 +373,7 @@ export function resolveConfinedPathInsideRoot(
  */
 export function computeDirectoryReleaseDigest(
   sourceDir: string,
-  options: { readonly forbidAllSymlinks?: boolean | undefined } = {}
+  options: ComputeDirectoryReleaseOptions = {}
 ): ComputedDirectoryRelease {
   let rootLstat: fs.Stats
   try {
@@ -369,8 +402,8 @@ export function computeDirectoryReleaseDigest(
 
   const realRoot = fs.realpathSync(sourceDir)
   const collected: Array<BlobFileIntegrityEntry> = []
-  let signerPubkey: string | null = null
-  let signatureEd25519: string | null = null
+  let signerPubkey = null as string | null
+  let signatureEd25519 = null as string | null
 
   const walk = (
     absDir: string,
@@ -487,6 +520,21 @@ export function computeDirectoryReleaseDigest(
     }))
   })
 
+  const remoteOrigin = isRemotePluginOrigin(options.origin)
+  const requireRemoteSig = options.requireSignatureForRemoteOrigin ?? true
+  const unsignedForbidden =
+    (remoteOrigin && requireRemoteSig) || (!remoteOrigin && options.allowUnsignedLocal === false)
+
+  if (unsignedForbidden && (signerPubkey === null || signatureEd25519 === null)) {
+    throw new PluginBlobStoreError({
+      reason: "signature_missing",
+      releaseDigest,
+      message: remoteOrigin
+        ? `Remote/swarm/marketplace plugin bundle '${releaseDigest}' (origin='${options.origin}') must carry a verified root-of-trust Ed25519 signature; pass origin='local' (--allow-unsigned-local) only for local development bundles.`
+        : `Unsigned local plugin bundle '${releaseDigest}' rejected because allowUnsignedLocal is false.`
+    })
+  }
+
   if (signerPubkey !== null || signatureEd25519 !== null) {
     if (
       signerPubkey === null ||
@@ -498,6 +546,29 @@ export function computeDirectoryReleaseDigest(
         releaseDigest,
         message: `Ed25519 signature verification failed for plugin bundle '${releaseDigest}'.`
       })
+    }
+    const mustVerifyTrustedSigner =
+      options.enforceTrustedSigner ??
+      ((remoteOrigin && requireRemoteSig) || options.trustedSigners !== undefined)
+    if (mustVerifyTrustedSigner) {
+      const trusted = options.trustedSigners ?? DEFAULT_TRUSTED_FIRST_PARTY_SIGNERS
+      const normalizedPub = signerPubkey.toLowerCase()
+      let allowed = trusted.has(normalizedPub)
+      if (!allowed) {
+        for (const entry of trusted) {
+          if (entry.toLowerCase() === normalizedPub) {
+            allowed = true
+            break
+          }
+        }
+      }
+      if (!allowed) {
+        throw new PluginBlobStoreError({
+          reason: "untrusted_signer",
+          releaseDigest,
+          message: `Untrusted Ed25519 signerPubkey '${signerPubkey}' on plugin bundle '${releaseDigest}'; remote/swarm/marketplace bundles cannot self-assert unpinned signers.`
+        })
+      }
     }
   }
 
@@ -527,7 +598,7 @@ export function resolveBlobDir(releaseDigest: string, options: QuarantineOptions
  */
 export function verifyInstalledBlobIntegrity(
   releaseDigest: string,
-  options: QuarantineOptions = {}
+  options: VerifyBlobIntegrityOptions = {}
 ): VerifyBlobIntegrityResult {
   const blobDir = resolveBlobDir(releaseDigest, options)
   const integrityPath = path.join(blobDir, "integrity.json")
@@ -626,6 +697,17 @@ export function verifyInstalledBlobIntegrity(
     }
   }
 
+  const remoteRecorded = isRemotePluginOrigin(recorded.origin)
+  const requireRemoteSig = options.requireSignatureForRemoteOrigin ?? true
+  if (remoteRecorded && requireRemoteSig && (recorded.signerPubkey === null || recorded.signatureEd25519 === null)) {
+    return {
+      ok: false,
+      releaseDigest,
+      reason: "signature_missing",
+      mutatedPaths: ["integrity.json"]
+    }
+  }
+
   if (recorded.signerPubkey !== null || recorded.signatureEd25519 !== null) {
     if (
       recorded.signerPubkey === null ||
@@ -639,6 +721,27 @@ export function verifyInstalledBlobIntegrity(
         mutatedPaths: ["integrity.json"]
       }
     }
+    if (remoteRecorded && requireRemoteSig) {
+      const trusted = options.trustedSigners ?? DEFAULT_TRUSTED_FIRST_PARTY_SIGNERS
+      const normalizedPub = recorded.signerPubkey.toLowerCase()
+      let allowed = trusted.has(normalizedPub)
+      if (!allowed) {
+        for (const entry of trusted) {
+          if (entry.toLowerCase() === normalizedPub) {
+            allowed = true
+            break
+          }
+        }
+      }
+      if (!allowed) {
+        return {
+          ok: false,
+          releaseDigest,
+          reason: "untrusted_signer",
+          mutatedPaths: ["integrity.json"]
+        }
+      }
+    }
   }
 
   return {
@@ -650,7 +753,7 @@ export function verifyInstalledBlobIntegrity(
 
 export function assertInstalledBlobIntegrity(
   releaseDigest: string,
-  options: QuarantineOptions = {}
+  options: VerifyBlobIntegrityOptions = {}
 ): string {
   const check = verifyInstalledBlobIntegrity(releaseDigest, options)
   if (!check.ok) {
@@ -672,7 +775,13 @@ export function installDirectoryIntoBlobStore(
   sourceDir: string,
   options: InstallBlobOptions = {}
 ): InstalledBlobHandle {
-  const computed = computeDirectoryReleaseDigest(sourceDir)
+  const computed = computeDirectoryReleaseDigest(sourceDir, {
+    origin: options.origin,
+    requireSignatureForRemoteOrigin: options.requireSignatureForRemoteOrigin,
+    allowUnsignedLocal: options.allowUnsignedLocal,
+    trustedSigners: options.trustedSigners,
+    enforceTrustedSigner: options.enforceTrustedSigner
+  })
   if (
     options.expectedReleaseDigest !== undefined &&
     computed.releaseDigest !== options.expectedReleaseDigest
@@ -729,6 +838,7 @@ export function installDirectoryIntoBlobStore(
       releaseDigest: computed.releaseDigest,
       signerPubkey: computed.signerPubkey,
       signatureEd25519: computed.signatureEd25519,
+      ...(options.origin !== undefined ? { origin: options.origin } : {}),
       verifiedAtMs: options.nowMs ?? Date.now(),
       files: computed.files
     }
@@ -740,7 +850,7 @@ export function installDirectoryIntoBlobStore(
 
     fs.renameSync(stagingDir, targetBlobDir)
 
-    // Post-install verification (`chatgpt-desktop` pattern)
+    // Post-install integrity verification
     assertInstalledBlobIntegrity(computed.releaseDigest, options)
 
     return {

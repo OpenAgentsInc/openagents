@@ -31,6 +31,7 @@ import {
 } from "../workspaceIndex.ts"
 import { buildVerifiedMemoryTools } from "./contextAndSpillHelpers.ts"
 import { asRecord, type HarnessPluginRuntime } from "./pluginTypes.ts"
+import { createRollbackToolRegistry } from "./rollbackRegistry.ts"
 
 /**
  * Strips any undeclared `output` key returned by an inner MCP/secondary tool before
@@ -344,6 +345,8 @@ export const registerHarnessToolsAndAgents = (
             rt.resolveSessionProviderAndContext(sid, getSessionState(sid)).providerID
         })
 
+        const batchRollbackRegistry = options.rollbackRegistry ?? createRollbackToolRegistry()
+
         const executeBatchTool: Tool.Info<any, any> = buildExecuteBatchTool({
           listRegisteredTools: () => ctx.tool.list(),
           dynamicRegistry,
@@ -351,6 +354,22 @@ export const registerHarnessToolsAndAgents = (
           isPsionicSession: (sid) =>
             rt.resolveSessionProviderAndContext(sid, getSessionState(sid)).providerID === PSIONIC_PROVIDER_ID,
           diagnostics: diag,
+          ...(options.modWorker ? { modWorker: options.modWorker } : {}),
+          ...(options.getActiveHooks ? { getActiveHooks: options.getActiveHooks } : {}),
+          enableConsolidatedPreflight: options.enableConsolidatedPreflight ?? true,
+          ...(options.consolidatedPreflightApprover
+            ? { consolidatedPreflightApprover: options.consolidatedPreflightApprover }
+            : {}),
+          ...(options.enforcePreflightScopeBounds !== undefined
+            ? { enforcePreflightScopeBounds: options.enforcePreflightScopeBounds }
+            : {}),
+          rollbackRegistry: batchRollbackRegistry,
+          ...(options.onBatchInnerPostToolUse
+            ? { onPostToolUse: options.onBatchInnerPostToolUse }
+            : {}),
+          ...(options.onBatchInnerPostToolUseFailure
+            ? { onPostToolUseFailure: options.onBatchInnerPostToolUseFailure }
+            : {}),
           invokeAuditedInnerTool: ({ sessionID, targetId, namespace, toolName, entry, rawArgs, callTool }) =>
             Effect.gen(function* () {
               const argsRec = asRecord(rawArgs)

@@ -57,8 +57,34 @@ export const DEFAULT_SENSITIVE_ENV_NAMES: ReadonlySet<string> = new Set([
   "DATADOG_API_KEY",
   "DATABASE_URL",
   "POSTGRES_PASSWORD",
-  "REDIS_PASSWORD"
+  "REDIS_PASSWORD",
+  "GIT_DIR",
+  "GIT_COMMON_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_CONFIG_PARAMETERS",
+  "GIT_CONFIG_COUNT"
 ])
+
+export const GIT_REPO_HIJACK_ENV_NAMES: ReadonlySet<string> = new Set([
+  "GIT_DIR",
+  "GIT_COMMON_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_CONFIG_PARAMETERS",
+  "GIT_CONFIG_COUNT"
+])
+
+const GIT_CONFIG_INDEXED_ENV_RE = /^GIT_CONFIG_(?:KEY|VALUE)_\d+$/i
+
+export function isGitRepoHijackEnvKey(key: string): boolean {
+  const upper = key.trim().toUpperCase()
+  return GIT_REPO_HIJACK_ENV_NAMES.has(upper) || GIT_CONFIG_INDEXED_ENV_RE.test(upper)
+}
 
 export const DEFAULT_SENSITIVE_ENV_PATTERNS: ReadonlyArray<RegExp> = [
   /_API_KEY$/i,
@@ -75,7 +101,8 @@ export const DEFAULT_SENSITIVE_ENV_PATTERNS: ReadonlyArray<RegExp> = [
   /_SECRET$/i,
   /_PASSWORD$/i,
   /_PASSWD$/i,
-  /_TOKEN$/i
+  /_TOKEN$/i,
+  GIT_CONFIG_INDEXED_ENV_RE
 ]
 
 export const SAFE_RUNTIME_ENV_NAMES: ReadonlySet<string> = new Set([

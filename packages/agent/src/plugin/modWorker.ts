@@ -48,7 +48,7 @@ import {
 
 export const MOD_WORKER_DEFAULT_SAMPLE_MS = 15 as const
 export const MOD_WORKER_DEFAULT_CPU_SLICE_MS = 100 as const
-export const MOD_WORKER_DEFAULT_MAX_HEAP_MB = 128 as const
+export const MOD_WORKER_DEFAULT_MAX_HEAP_MB = 256 as const
 
 export class ModWorkerError extends Schema.TaggedError<ModWorkerError>()("ModWorkerError", {
   code: Schema.Literals([

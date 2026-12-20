@@ -16,13 +16,16 @@ import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import {
+  bridgeSandboxedModToPlugin,
   Model,
   PermissionSaved,
   Provider,
   Session,
   SessionMessage,
-  Tool
+  Tool,
+  type Plugin
 } from "../../engine/pluginContract.ts"
+import type { OpaqueHandleTable } from "../../plugin/opaqueHandles.ts"
 import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
@@ -33,6 +36,15 @@ import * as Queue from "effect/Queue"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import { extractLastAssistantTextFromContext } from "../../plugin/contextAndSpillHelpers.ts"
+import {
+  createModWorkerSupervisor,
+  type ModWorkerSupervisor,
+  type ModWorkerSupervisorOptions
+} from "../../plugin/modWorker.ts"
+import {
+  createRollbackToolRegistry,
+  type RollbackToolRegistry
+} from "../../plugin/rollbackRegistry.ts"
 import { removeSessionShimDir } from "../../sandbox/hostShellSandbox.ts"
 import { resolveOpenAgentsSessionsRoot, resolveSessionTerminalsDir } from "../../sessionArtifacts.ts"
 import { FileStateCache } from "../../tools/fileStateCache.ts"
@@ -59,6 +71,7 @@ import {
   evaluateAndAssertPermissionEffect,
   executeWebSearchQuery,
   initializePluginsInScope,
+  buildPluginContext,
   rebuildToolRegistryEffect,
   type PluginHostBridge,
   type PluginHostRegistries
@@ -621,8 +634,24 @@ function compactManagedSessionEffect(
   })
 }
 
+export interface SandboxedModPluginSpec {
+  readonly pluginId: string
+  readonly namespace: string
+  readonly code: string
+  readonly initialState?: unknown
+  readonly quarantineStatus?: "clean" | "quarantined" | "revoked" | undefined
+  readonly getInvocationHandles?: ((callID: string) => OpaqueHandleTable | undefined) | undefined
+}
+
+export interface DesktopPluginRuntimeLayerOptions extends PsionicBackendLayerOptions {
+  readonly sandboxedMods?: ReadonlyArray<SandboxedModPluginSpec> | undefined
+  readonly modWorker?: ModWorkerSupervisor | undefined
+  readonly modWorkerOptions?: ModWorkerSupervisorOptions | undefined
+  readonly rollbackRegistry?: RollbackToolRegistry | undefined
+}
+
 export function makeDesktopPluginRuntimeLayer(
-  options: PsionicBackendLayerOptions
+  options: DesktopPluginRuntimeLayerOptions
 ): Layer.Layer<PsionicBackendService> {
   return Layer.effect(
     PsionicBackendService,
@@ -632,7 +661,7 @@ export function makeDesktopPluginRuntimeLayer(
       const websearch = createWebSearchHostState(fetchImpl)
       const mcpHost = createMcpClientHost(fetchImpl)
       const registries = createPluginHostRegistries({
-        defaultModel: options.defaultModel,
+        defaultModel: options.defaultModel ?? "openagents/gemini-4-neon",
         websearch,
         mcpHost
       })
@@ -1247,6 +1276,45 @@ export function makeDesktopPluginRuntimeLayer(
       }
 
       yield* initializePluginsInScope(pluginBridge, options.plugins, hostScope)
+
+      if (options.sandboxedMods && options.sandboxedMods.length > 0) {
+        const activeModWorker =
+          options.modWorker ??
+          createModWorkerSupervisor({
+            workspaceRoot: options.cwd,
+            ...options.modWorkerOptions
+          })
+        if (!options.modWorker) {
+          yield* Scope.addFinalizer(hostScope, activeModWorker.closeEffect)
+        }
+        const activeRollbackRegistry = options.rollbackRegistry ?? createRollbackToolRegistry()
+        const pluginCtx = buildPluginContext(pluginBridge)
+        for (const modSpec of options.sandboxedMods) {
+          const bridged: Plugin.Plugin = bridgeSandboxedModToPlugin({
+            pluginId: modSpec.pluginId,
+            namespace: modSpec.namespace,
+            code: modSpec.code,
+            ...(modSpec.initialState !== undefined ? { initialState: modSpec.initialState } : {}),
+            ...(modSpec.quarantineStatus !== undefined
+              ? { quarantineStatus: modSpec.quarantineStatus }
+              : {}),
+            modWorker: activeModWorker,
+            rollbackRegistry: activeRollbackRegistry,
+            ...(modSpec.getInvocationHandles
+              ? { getInvocationHandles: modSpec.getInvocationHandles }
+              : {})
+          })
+          const bridgedExit = yield* bridged.effect(pluginCtx).pipe(
+            Scope.provide(hostScope),
+            Effect.exit
+          )
+          registries.activePlugins.push({
+            id: modSpec.pluginId,
+            state: { status: Exit.isSuccess(bridgedExit) ? "active" : "failed" }
+          })
+        }
+      }
+
       return backendRef
     })
   )

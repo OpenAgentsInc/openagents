@@ -37,6 +37,7 @@ import {
   installPluginFromDirectory,
   reconcilePlugins,
   uninstallPlugin,
+  type PluginInstallOrigin,
   type ReconciledPluginEntry
 } from "./reconciler.ts"
 import {
@@ -72,6 +73,8 @@ export type ParsedPluginCliCommand =
       readonly action: "install"
       readonly sourcePath: string
       readonly enableAfterInstall: boolean
+      readonly origin?: PluginInstallOrigin | undefined
+      readonly allowUnsignedLocal?: boolean | undefined
       readonly json: boolean
     }
   | {
@@ -120,6 +123,8 @@ export interface RunPluginCliOptions {
   readonly cwd?: string | undefined
   readonly homeDir?: string | undefined
   readonly pluginsRootDir?: string | undefined
+  readonly trustedFirstPartySigners?: ReadonlySet<string> | undefined
+  readonly requireSignatureForRemoteOrigin?: boolean | undefined
   readonly writeStdout?: ((chunk: string) => void) | undefined
   readonly writeStderr?: ((chunk: string) => void) | undefined
   readonly validateOptions?: ValidateCandidatePluginOptions | undefined
@@ -128,6 +133,7 @@ export interface RunPluginCliOptions {
 }
 
 const VALID_SCOPES_SET = new Set<string>(PLUGIN_CONFIG_SCOPES)
+const VALID_ORIGINS_SET = new Set<string>(["local", "remote", "swarm", "marketplace"])
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -154,6 +160,8 @@ export function formatPluginCliHelp(): string {
     "Flags:",
     "  --json                        Emit machine-readable JSON output",
     "  --scope <scope>               Target scope for enable/disable (default: user)",
+    "  --origin <origin>             Bundle source origin for install (local|remote|swarm|marketplace)",
+    "  --allow-unsigned-local        Explicitly permit unsigned local development bundles on install",
     "  --ablation <mode>             Ablation harness mode for eval (required: with-without)",
     "  --suite <file>                Benchmark suite JSON path for Psionic Gym eval",
     "  -h, --help                    Show this help message"
@@ -172,6 +180,8 @@ export function parsePluginCliArgs(argv: ReadonlyArray<string>): ParsedPluginCli
   const positional: Array<string> = []
   let scope: PluginConfigScope = "user"
   let enableAfterInstall = false
+  let installOrigin: PluginInstallOrigin | undefined
+  let allowUnsignedLocal: boolean | undefined
   let ablation: string | undefined
   let suitePath: string | undefined
 
@@ -181,6 +191,36 @@ export function parsePluginCliArgs(argv: ReadonlyArray<string>): ParsedPluginCli
     if (tok === "--help" || tok === "-h") return { action: "help" }
     if (tok === "--enable") {
       enableAfterInstall = true
+      continue
+    }
+    if (tok === "--allow-unsigned-local") {
+      allowUnsignedLocal = true
+      installOrigin = installOrigin ?? "local"
+      continue
+    }
+    if (tok === "--origin") {
+      const next = args[i + 1]?.trim().toLowerCase()
+      if (!next || !VALID_ORIGINS_SET.has(next)) {
+        return {
+          action: "error",
+          message: `Invalid --origin '${next ?? ""}' (expected: local, remote, swarm, or marketplace).`,
+          json
+        }
+      }
+      installOrigin = next as PluginInstallOrigin
+      i += 1
+      continue
+    }
+    if (tok.startsWith("--origin=")) {
+      const val = tok.slice("--origin=".length).trim().toLowerCase()
+      if (!VALID_ORIGINS_SET.has(val)) {
+        return {
+          action: "error",
+          message: `Invalid --origin '${val}' (expected: local, remote, swarm, or marketplace).`,
+          json
+        }
+      }
+      installOrigin = val as PluginInstallOrigin
       continue
     }
     if (tok === "--scope") {
@@ -292,6 +332,8 @@ export function parsePluginCliArgs(argv: ReadonlyArray<string>): ParsedPluginCli
         action: "install",
         sourcePath,
         enableAfterInstall,
+        ...(installOrigin !== undefined ? { origin: installOrigin } : {}),
+        ...(allowUnsignedLocal !== undefined ? { allowUnsignedLocal } : {}),
         json
       }
     }
@@ -657,7 +699,17 @@ export function runPluginCli(
         const resolvedSource = path.resolve(cwd, parsed.sourcePath)
         const installed = installPluginFromDirectory(resolvedSource, {
           homeDir,
-          pluginsRootDir: options.pluginsRootDir
+          pluginsRootDir: options.pluginsRootDir,
+          ...(parsed.origin !== undefined ? { origin: parsed.origin } : {}),
+          ...(parsed.allowUnsignedLocal !== undefined
+            ? { allowUnsignedLocal: parsed.allowUnsignedLocal }
+            : {}),
+          ...(options.trustedFirstPartySigners !== undefined
+            ? { trustedFirstPartySigners: options.trustedFirstPartySigners }
+            : {}),
+          ...(options.requireSignatureForRemoteOrigin !== undefined
+            ? { requireSignatureForRemoteOrigin: options.requireSignatureForRemoteOrigin }
+            : {})
         })
         if (parsed.enableAfterInstall) {
           setHostPluginEnablement(

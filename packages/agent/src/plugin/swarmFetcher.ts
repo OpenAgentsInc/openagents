@@ -53,6 +53,8 @@ import { PirateFaceClient } from "../sidecars/piratefaceClient.ts"
 
 export const BEP52_BLOCK_BYTES = 16_384 as const
 export const DEFAULT_MAX_PLUGIN_ARCHIVE_BYTES = 64 * 1024 * 1024 // 64 MiB
+export const MAX_PARALLEL_PLUGIN_ARCHIVE_DOWNLOADS = 8 as const
+export const DEFAULT_MAX_BATCH_PLUGIN_ARCHIVE_BYTES = 16 * 1024 * 1024 // 16 MiB
 
 // RFC 8410 ASN.1 DER prefixes for raw 32-byte Ed25519 keys (byte-identical with `blobStore.ts`)
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex")
@@ -66,6 +68,7 @@ export class SwarmPluginFetchError extends Schema.TaggedError<SwarmPluginFetchEr
       "invalid_manifest",
       "nostr_event_invalid",
       "archive_too_large",
+      "batch_byte_ceiling_exceeded",
       "digest_mismatch",
       "bep52_merkle_mismatch",
       "ed25519_signature_invalid",
@@ -795,6 +798,181 @@ export const fetchPluginArchiveEffect = (
         `Exhausted all Blossom and BEP-52 swarm sources (${attemptedSources.length} tried) for ${expectedDigest}.`
     })
   })
+
+export interface FetchPluginArchivesBoundedOptions {
+  /** Maximum concurrent archive downloads (clamped to `[1, 8]`, default `8`). */
+  readonly maxConcurrency?: number | undefined
+  /** Cumulative byte ceiling across all archives in the batch (default `16 MiB`). */
+  readonly maxBatchBytes?: number | undefined
+  /** Automatically retry remaining items serially (`concurrency: 1`) on transient fetch failure (default `true`). */
+  readonly serialFallbackOnTransientError?: boolean | undefined
+}
+
+export interface FetchPluginArchivesBoundedInput extends FetchPluginArchivesBoundedOptions {
+  readonly requests: ReadonlyArray<FetchPluginArchiveInput>
+}
+
+export interface FetchPluginArchivesBoundedResult {
+  readonly archives: ReadonlyArray<VerifiedPluginArchiveResult>
+  readonly totalBytes: number
+  readonly effectiveConcurrency: number
+  readonly usedSerialFallback: boolean
+}
+
+const isTransientArchiveFetchFailure = (
+  err: SwarmPluginFetchError | PluginWireValidationError
+): boolean => err instanceof SwarmPluginFetchError && err.code === "all_sources_exhausted"
+
+export function fetchPluginArchivesBoundedEffect(
+  requests: ReadonlyArray<FetchPluginArchiveInput>,
+  options?: FetchPluginArchivesBoundedOptions
+): Effect.Effect<
+  FetchPluginArchivesBoundedResult,
+  SwarmPluginFetchError | PluginWireValidationError,
+  HttpClient.HttpClient
+>
+export function fetchPluginArchivesBoundedEffect(
+  input: FetchPluginArchivesBoundedInput
+): Effect.Effect<
+  FetchPluginArchivesBoundedResult,
+  SwarmPluginFetchError | PluginWireValidationError,
+  HttpClient.HttpClient
+>
+export function fetchPluginArchivesBoundedEffect(
+  requestsOrInput: ReadonlyArray<FetchPluginArchiveInput> | FetchPluginArchivesBoundedInput,
+  maybeOptions?: FetchPluginArchivesBoundedOptions
+): Effect.Effect<
+  FetchPluginArchivesBoundedResult,
+  SwarmPluginFetchError | PluginWireValidationError,
+  HttpClient.HttpClient
+> {
+  const requests = Array.isArray(requestsOrInput)
+    ? requestsOrInput
+    : (requestsOrInput as FetchPluginArchivesBoundedInput).requests
+  const opts: FetchPluginArchivesBoundedOptions = Array.isArray(requestsOrInput)
+    ? (maybeOptions ?? {})
+    : (requestsOrInput as FetchPluginArchivesBoundedInput)
+
+  return Effect.gen(function* () {
+    const rawConcurrency = opts.maxConcurrency
+    const clampedConcurrency = Math.max(
+      1,
+      Math.min(
+        rawConcurrency !== undefined && Number.isFinite(rawConcurrency)
+          ? Math.floor(rawConcurrency)
+          : MAX_PARALLEL_PLUGIN_ARCHIVE_DOWNLOADS,
+        MAX_PARALLEL_PLUGIN_ARCHIVE_DOWNLOADS
+      )
+    )
+    const maxBatchBytes = Math.max(
+      1,
+      Math.floor(opts.maxBatchBytes ?? DEFAULT_MAX_BATCH_PLUGIN_ARCHIVE_BYTES)
+    )
+    const allowSerialFallback = opts.serialFallbackOnTransientError !== false
+
+    if (requests.length === 0) {
+      return {
+        archives: [],
+        totalBytes: 0,
+        effectiveConcurrency: clampedConcurrency,
+        usedSerialFallback: false
+      }
+    }
+
+    const completedByIndex = new Map<number, VerifiedPluginArchiveResult>()
+    let accumulatedBytes = 0
+
+    const fetchIndexedItem = (index: number) =>
+      Effect.gen(function* () {
+        const existing = completedByIndex.get(index)
+        if (existing) return existing
+        const req = requests[index]!
+        const remainingBudget = maxBatchBytes - accumulatedBytes
+        if (remainingBudget <= 0) {
+          return yield* new SwarmPluginFetchError({
+            code: "batch_byte_ceiling_exceeded",
+            releaseDigest: req.releaseDigest,
+            message: `Plugin archive batch exceeded cumulative ceiling of ${maxBatchBytes} bytes (${accumulatedBytes} bytes already downloaded).`
+          })
+        }
+        const perItemMaxBytes = Math.min(
+          req.maxArchiveBytes ?? DEFAULT_MAX_PLUGIN_ARCHIVE_BYTES,
+          remainingBudget
+        )
+        const fetchedExit = yield* Effect.result(
+          fetchPluginArchiveEffect({
+            ...req,
+            maxArchiveBytes: perItemMaxBytes
+          })
+        )
+        if (fetchedExit._tag === "Failure") {
+          if (
+            fetchedExit.failure instanceof SwarmPluginFetchError &&
+            fetchedExit.failure.code === "archive_too_large" &&
+            (req.maxArchiveBytes === undefined || perItemMaxBytes < req.maxArchiveBytes)
+          ) {
+            return yield* new SwarmPluginFetchError({
+              code: "batch_byte_ceiling_exceeded",
+              releaseDigest: req.releaseDigest,
+              ...(fetchedExit.failure.source !== undefined
+                ? { source: fetchedExit.failure.source }
+                : {}),
+              message: `Plugin archive batch exceeded cumulative ceiling of ${maxBatchBytes} bytes while fetching ${req.releaseDigest}.`
+            })
+          }
+          return yield* fetchedExit.failure
+        }
+        const fetched = fetchedExit.success
+        if (accumulatedBytes + fetched.byteLength > maxBatchBytes) {
+          return yield* new SwarmPluginFetchError({
+            code: "batch_byte_ceiling_exceeded",
+            releaseDigest: fetched.releaseDigest,
+            source: fetched.sourceDescriptor,
+            message: `Plugin archive batch (${accumulatedBytes + fetched.byteLength} bytes) exceeded cumulative ceiling of ${maxBatchBytes} bytes.`
+          })
+        }
+        accumulatedBytes += fetched.byteLength
+        completedByIndex.set(index, fetched)
+        return fetched
+      })
+
+    const indices = requests.map((_, idx) => idx)
+    const parallelExit = yield* Effect.result(
+      Effect.forEach(indices, (idx) => fetchIndexedItem(idx), {
+        concurrency: Math.min(opts.maxConcurrency ?? 8, 8) >= 1 ? clampedConcurrency : 1
+      })
+    )
+
+    if (parallelExit._tag === "Success") {
+      return {
+        archives: parallelExit.success,
+        totalBytes: accumulatedBytes,
+        effectiveConcurrency: clampedConcurrency,
+        usedSerialFallback: false
+      }
+    }
+
+    if (
+      !allowSerialFallback ||
+      clampedConcurrency <= 1 ||
+      !isTransientArchiveFetchFailure(parallelExit.failure)
+    ) {
+      return yield* parallelExit.failure
+    }
+
+    // Automatic serial fallback (`concurrency: 1`) on transient mirror/peer saturation
+    const serialResults = yield* Effect.forEach(indices, (idx) => fetchIndexedItem(idx), {
+      concurrency: 1
+    })
+
+    return {
+      archives: serialResults,
+      totalBytes: accumulatedBytes,
+      effectiveConcurrency: clampedConcurrency,
+      usedSerialFallback: true
+    }
+  })
+}
 
 // ---------------------------------------------------------------------------
 // Earn-Mode `NIP-EXT` (`3184`) + `NIP-35` (`2003`) Swarm Seeding Bundle Builder

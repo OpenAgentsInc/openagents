@@ -4,6 +4,7 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import { isShellShimsDisabledByEnv } from "../sandbox/hostShellSandbox.ts"
 import type { ShellOutputWatchdog } from "../sandbox/shellOutputWatchdog.ts"
 import { computeFileContentHash, type FileStateCache } from "../tools/fileStateCache.ts"
 import { resolveToolPath } from "../tools/workspace/pathConfinement.ts"
@@ -896,6 +897,7 @@ export function makeRoundExecuteToolEffect(
                             input.untrustedWorkspace === true ||
                             envSandboxNet === "isolated" ||
                             process.env["OA_ENABLE_HOST_SANDBOX"] === "1"
+                          const enableShellShims = !isShellShimsDisabledByEnv(process.env)
                           const wsContext: WorkspaceToolContext = {
                             cwd: input.cwd,
                             sessionId: input.sessionId,
@@ -915,6 +917,7 @@ export function makeRoundExecuteToolEffect(
                             sandbox: {
                               watchdog: streamingWatchdog,
                               enabled: forceHostSandbox,
+                              enableShellShims,
                               ...(envSandboxNet === "isolated" || input.untrustedWorkspace === true
                                 ? {
                                     sandboxNetworkPolicy: "isolated" as const,

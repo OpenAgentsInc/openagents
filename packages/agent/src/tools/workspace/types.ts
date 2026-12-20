@@ -128,6 +128,19 @@ export interface WorkspaceToolSandboxOptions {
   readonly lastHopUnixSocket?: string | undefined
   /** Explicit `0o444` ephemeral CA PEM bundle path (`lasthop-ca.pem`) for loopback `CONNECT` TLS termination. */
   readonly lastHopCaCertPath?: string | undefined
+  /** Explicit child environment overrides for `LastHopCredentialProxy` (`HTTP_PROXY`, `⟦secret:...⟧` placeholders, etc.). */
+  readonly lastHopProxyEnv?: Readonly<Record<string, string | undefined>> | undefined
+  /** Session-ephemeral `plugin-shim:` + `psi` CLI wrapper directory prepended to child `PATH` (`PLG-02`, `#14945`). */
+  readonly pluginShimDir?: string | undefined
+  /** Host `0o600` Unix domain socket for `plugin-shim:` & `psi` RPC allowed under `sandboxNetwork: "isolated"`. */
+  readonly pluginShimUnixSocket?: string | undefined
+  /** Strip 95+ sensitive credentials/loader env vars from child `invocation.env` (`PLG-02`, `#14945`). */
+  readonly scrubPluginSensitiveEnv?: boolean | undefined
+  /**
+   * Keep `git`/`rm` POSIX `PATH` shims and `< 1ms` `binaryPins` TOFU active even when full
+   * Seatbelt/`bwrap` isolation is off (`enabled === false`), unless disabled via `OA_DISABLE_SHELL_SHIMS=1`.
+   */
+  readonly enableShellShims?: boolean | undefined
   /** Session-scoped RAM secret vault exporting `⟦secret:<sessionNonce>:<name>⟧` placeholders into child `env`. */
   readonly secretVault?: SecretVault | undefined
   /** Optional override path for the `0o600` TOFU SHA-256 binary pin store (`binary-pins.json`). */

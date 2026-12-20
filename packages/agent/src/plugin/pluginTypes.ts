@@ -28,6 +28,14 @@ import {
   type TrajectoryToolStepInput
 } from "../sidecars/olmicroLayer2Sidecars.ts"
 import type { GitHubToolsAuthConfig } from "../tools/githubTools.ts"
+import type {
+  BatchActiveHookDescriptor,
+  BatchConsolidatedPreflightApprover,
+  BatchInnerPostToolUseCallback,
+  BatchInnerPostToolUseFailureCallback
+} from "../tools/executeBatch.ts"
+import type { ModWorkerSupervisor } from "./modWorker.ts"
+import type { RollbackToolRegistry } from "./rollbackRegistry.ts"
 import { type VerifiedMemoryLedger } from "../verifiedMemory.ts"
 
 export interface ActiveProviderAndContext {
@@ -114,6 +122,22 @@ export interface OaWorkerHarnessPluginOptions {
   readonly getGitHubAuth?: ((sessionID?: string) => GitHubToolsAuthConfig | null) | undefined
   /** Optional custom `fetch` implementation for GitHub tools (used in deterministic tests). */
   readonly githubFetchImpl?: typeof fetch | undefined
+  /** Optional out-of-main-thread `ModWorkerSupervisor` (`256 MiB` Code Mode & Tier-2 mod hooks, `#14945`). */
+  readonly modWorker?: ModWorkerSupervisor | undefined
+  /** Optional live active-hook provider for `execute_batch` Tier >= 3 routing / top-level de-optimization (`#14945`). */
+  readonly getActiveHooks?: (() => ReadonlyArray<BatchActiveHookDescriptor>) | undefined
+  /** Optional consolidated `V.Taint` speculative preflight toggle for `execute_batch` (default: `true`, `#14945`). */
+  readonly enableConsolidatedPreflight?: boolean | undefined
+  /** Optional consolidated preflight approval callback for `execute_batch`. */
+  readonly consolidatedPreflightApprover?: BatchConsolidatedPreflightApprover | undefined
+  /** Optional preflight live-call scope enforcement override for `execute_batch`. */
+  readonly enforcePreflightScopeBounds?: boolean | undefined
+  /** Optional shared `RollbackToolRegistry` for LIFO compensating rollback on `execute_batch` failure (`#14945`). */
+  readonly rollbackRegistry?: RollbackToolRegistry | undefined
+  /** Optional inner `PostToolUse` callback invoked after each successful `execute_batch` inner tool call (`#14945`). */
+  readonly onBatchInnerPostToolUse?: BatchInnerPostToolUseCallback | undefined
+  /** Optional inner `PostToolUseFailure` callback invoked after each failed `execute_batch` inner tool call (`#14945`). */
+  readonly onBatchInnerPostToolUseFailure?: BatchInnerPostToolUseFailureCallback | undefined
   /** Optional registration hook exposing the exact Turn-1 static `Snapshot A` `{ systemPrompt, tools }` builder (#14645). */
   readonly registerLocalQwenPrewarmBuilder?:
     | ((

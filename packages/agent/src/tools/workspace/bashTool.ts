@@ -257,13 +257,23 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
 
     const activeProxy = sandboxOpts?.lastHopProxy
     const activeVault = sandboxOpts?.secretVault ?? activeProxy?.vault
-    if (activeProxy && !activeProxy.vault.isDisposed()) {
-      for (const [k, v] of Object.entries(activeProxy.buildChildEnv())) {
+    const proxyChildEnv =
+      activeProxy && !activeProxy.vault.isDisposed()
+        ? activeProxy.buildChildEnv()
+        : undefined
+    if (proxyChildEnv) {
+      for (const [k, v] of Object.entries(proxyChildEnv)) {
         childEnv[k] = v
       }
     } else if (activeVault && !activeVault.isDisposed()) {
       for (const [k, v] of Object.entries(activeVault.buildPlaceholderEnv())) {
         childEnv[k] = v
+      }
+    }
+    if (sandboxOpts?.lastHopProxyEnv) {
+      for (const [k, v] of Object.entries(sandboxOpts.lastHopProxyEnv)) {
+        if (v === undefined) delete childEnv[k]
+        else childEnv[k] = v
       }
     }
     if (activeVault && !activeVault.isDisposed()) {
@@ -361,11 +371,21 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
       activeProxy?.boundUnixSocketPath ??
       activeProxy?.unixSocketPath
     const effectiveLastHopCaCertPath = sandboxOpts?.lastHopCaCertPath ?? activeProxy?.caCertPath
+    const effectiveLastHopProxyEnv: Record<string, string | undefined> | undefined =
+      proxyChildEnv || sandboxOpts?.lastHopProxyEnv
+        ? {
+            ...(proxyChildEnv ?? {}),
+            ...(sandboxOpts?.lastHopProxyEnv ?? {})
+          }
+        : undefined
 
     let receipt
     try {
       receipt = await wrapShellCreateBeforeInvocationAsync(invocation, {
         enabled: sandboxEnabled,
+        ...(sandboxOpts?.enableShellShims !== undefined
+          ? { enableShellShims: sandboxOpts.enableShellShims }
+          : {}),
         sessionsRoot,
         sessionId: ctx.sessionId,
         workspaceRoot: ctx.cwd,
@@ -386,6 +406,18 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
           : {}),
         ...(effectiveLastHopCaCertPath !== undefined
           ? { lastHopCaCertPath: effectiveLastHopCaCertPath }
+          : {}),
+        ...(effectiveLastHopProxyEnv !== undefined
+          ? { lastHopProxyEnv: effectiveLastHopProxyEnv }
+          : {}),
+        ...(sandboxOpts?.pluginShimDir !== undefined
+          ? { pluginShimDir: sandboxOpts.pluginShimDir }
+          : {}),
+        ...(sandboxOpts?.pluginShimUnixSocket !== undefined
+          ? { pluginShimUnixSocket: sandboxOpts.pluginShimUnixSocket }
+          : {}),
+        ...(sandboxOpts?.scrubPluginSensitiveEnv !== undefined
+          ? { scrubPluginSensitiveEnv: sandboxOpts.scrubPluginSensitiveEnv }
           : {}),
         pinsFilePath: sandboxOpts?.pinsFilePath,
         destructiveGitApprovalTokenFile: sandboxOpts?.destructiveGitApprovalTokenFile,

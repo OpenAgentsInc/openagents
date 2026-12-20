@@ -33,6 +33,7 @@ import {
   EXECUTE_BATCH_TOOL_NAME,
   extractSpendFromArgsOrSpec,
   extractToolInputJsonSchema,
+  findTopLevelDeoptMatchingHook,
   formatBatchSuccessText,
   hasTier3OrHigherMatchingHook,
   inferToolSpecReadOnly,
@@ -85,6 +86,7 @@ export {
   EXECUTE_BATCH_MIN_TIMEOUT_MS,
   EXECUTE_BATCH_PREFLIGHT_TIMEOUT_MS,
   EXECUTE_BATCH_TOOL_NAME,
+  findTopLevelDeoptMatchingHook,
   hasTier3OrHigherMatchingHook,
   isCodeModeEnvEnabled,
   isTaintedSymbol,
@@ -116,6 +118,66 @@ const runBatchBoundary = Effect.runPromiseWith(Context.empty())
 export class ExecuteBatchToolError extends Data.TaggedError("ExecuteBatchToolError")<{
   readonly message: string
 }> {}
+
+export class BatchAdminHookDeoptError extends Data.TaggedError("BatchAdminHookDeoptError")<{
+  readonly toolKey: string
+  readonly hookId: string
+  readonly hookTier: BatchHookTierSpec
+  readonly requiresTopLevelTurn: boolean
+  readonly message: string
+}> {}
+
+export const formatBatchAdminHookDeoptMessage = (
+  toolKey: string,
+  hook: BatchActiveHookDescriptor
+): string =>
+  `Refused (BatchAdminHookDeoptError): Inner tool '${toolKey}' matched active policy/admin hook '${hook.id}' (tier=${String(hook.tier)}) requiring top-level turn visibility. Invoke '${toolKey}' directly as a top-level tool call outside execute_batch.`
+
+export interface BatchInnerPostToolUseEvent {
+  readonly stepIndex: number
+  readonly toolKey: string
+  readonly toolName: string
+  readonly namespace: string
+  readonly args: unknown
+  readonly rawArgs: string
+  readonly result: Schema.Json
+}
+
+export interface BatchInnerPostToolUseResult {
+  readonly updatedResult?: Schema.Json | undefined
+  readonly additionalContext?: string | undefined
+}
+
+export interface BatchInnerPostToolUseFailureEvent {
+  readonly stepIndex: number
+  readonly toolKey: string
+  readonly toolName: string
+  readonly namespace: string
+  readonly args: unknown
+  readonly rawArgs: string
+  readonly error: string
+}
+
+export interface BatchInnerPostToolUseFailureResult {
+  readonly updatedError?: string | undefined
+  readonly additionalContext?: string | undefined
+}
+
+export type BatchInnerPostToolUseCallback = (
+  event: BatchInnerPostToolUseEvent
+) =>
+  | void
+  | BatchInnerPostToolUseResult
+  | Promise<void | BatchInnerPostToolUseResult>
+  | Effect.Effect<void | BatchInnerPostToolUseResult, string>
+
+export type BatchInnerPostToolUseFailureCallback = (
+  event: BatchInnerPostToolUseFailureEvent
+) =>
+  | void
+  | BatchInnerPostToolUseFailureResult
+  | Promise<void | BatchInnerPostToolUseFailureResult>
+  | Effect.Effect<void | BatchInnerPostToolUseFailureResult, string>
 
 export const EXECUTE_BATCH_MAX_CHECKPOINTS = 64
 export const EXECUTE_BATCH_MAX_SESSION_STORE_BYTES = 1_048_576
@@ -197,6 +259,10 @@ export interface ExecuteBatchProgramInput {
   readonly consolidatedPreflightApprover?: BatchConsolidatedPreflightApprover | undefined
   readonly enforcePreflightScopeBounds?: boolean | undefined
   readonly activeHooks?: ReadonlyArray<BatchActiveHookDescriptor> | undefined
+  readonly deoptOnTier3Hook?: boolean | undefined
+  readonly onPostToolUse?: BatchInnerPostToolUseCallback | undefined
+  readonly onPostToolUseFailure?: BatchInnerPostToolUseFailureCallback | undefined
+  readonly sessionId?: string | undefined
   readonly rollbackRegistry?: RollbackToolRegistry | undefined
   readonly workspaceCheckpointDir?: string | undefined
   readonly modWorker?: ModWorkerSupervisor | undefined
@@ -600,7 +666,17 @@ export const executeBatchProgram = (
     let cumulativeSpendUsdMicros = 0
     let failedStepIndex: number | null = null
     let lastInnerFailureKind: string | null = null
+    let deoptFailure: BatchAdminHookDeoptError | null = null
     let pendingCheckpointChain: Promise<void> = Promise.resolve()
+
+    const resolvePostHookResultAsync = async <T>(
+      maybeRes: T | Promise<T> | Effect.Effect<T, string>
+    ): Promise<T> => {
+      if (Effect.isEffect(maybeRes)) {
+        return runBatchBoundary(maybeRes)
+      }
+      return await maybeRes
+    }
 
     const getRemainingCpuSliceMs = (): number => Math.max(5, Math.ceil(cpuBudgetMs - usedCpuMs))
 
@@ -700,6 +776,33 @@ export const executeBatchProgram = (
         })
       }
 
+      const specNamespace = spec.namespace?.trim() ?? ""
+      const deoptHook = findTopLevelDeoptMatchingHook({
+        toolKey: key,
+        toolName: spec.name,
+        namespace: specNamespace,
+        activeHooks: input.activeHooks,
+        hasFullPipelineExecutor: typeof spec.fullPipelineExecute === "function",
+        deoptTier3Hooks: input.deoptOnTier3Hook
+      })
+      if (deoptHook) {
+        const deoptMsg = formatBatchAdminHookDeoptMessage(key, deoptHook)
+        deoptFailure = new BatchAdminHookDeoptError({
+          toolKey: key,
+          hookId: deoptHook.id,
+          hookTier: deoptHook.tier,
+          requiresTopLevelTurn: deoptHook.requiresTopLevelTurn === true,
+          message: deoptMsg
+        })
+        failedStepIndex = admittedCalls.length
+        lastInnerFailureKind = "BatchAdminHookDeoptError"
+        return JSON.stringify({
+          ok: false,
+          kind: "BatchAdminHookDeoptError",
+          message: deoptMsg
+        })
+      }
+
       // Enforce consolidated preflight scope & spend bounds when active (#14930)
       if (preflightCard && enforceScopeBounds) {
         const callSpend = extractSpendFromArgsOrSpec(parsedArgs, spec)
@@ -763,15 +866,120 @@ export const executeBatchProgram = (
           signal: abortController.signal
         })
         if (exit._tag === "Failure") {
+          let errMsg = String(exit.failure)
+          if (input.modWorker) {
+            const modHookErrExit = await runBatchBoundary(
+              input.modWorker
+                .invokeModHooksEffect({
+                  stage: "execute.after",
+                  postApprovalImmutable: false,
+                  event: {
+                    tool: key,
+                    sessionID: input.sessionId ?? "batch",
+                    callID: `batch_step_${stepIdx}`,
+                    input: parsedArgs ?? {},
+                    status: "error",
+                    error: { message: errMsg }
+                  }
+                })
+                .pipe(Effect.result),
+              { signal: abortController.signal }
+            )
+            if (modHookErrExit._tag === "Failure") {
+              errMsg = `${errMsg} [mod execute.after error: ${modHookErrExit.failure.message}]`
+            }
+          }
+          if (input.onPostToolUseFailure) {
+            try {
+              const failHookOut = await resolvePostHookResultAsync(
+                input.onPostToolUseFailure({
+                  stepIndex: stepIdx,
+                  toolKey: key,
+                  toolName: spec.name,
+                  namespace: specNamespace,
+                  args: parsedArgs ?? {},
+                  rawArgs: canonicalArgs,
+                  error: errMsg
+                })
+              )
+              if (failHookOut?.updatedError !== undefined) {
+                errMsg = failHookOut.updatedError
+              }
+              if (failHookOut?.additionalContext) {
+                warnings.push(failHookOut.additionalContext)
+                hostLog(failHookOut.additionalContext)
+              }
+            } catch (hookFailureErr) {
+              errMsg = `${errMsg} [PostToolUseFailure hook error: ${hookFailureErr instanceof Error ? hookFailureErr.message : String(hookFailureErr)}]`
+            }
+          }
           failedStepIndex = stepIdx
           lastInnerFailureKind = "ToolExecutionError"
           return JSON.stringify({
             ok: false,
             kind: "ToolExecutionError",
-            message: String(exit.failure)
+            message: errMsg
           })
         }
-        const outValue = exit.success ?? null
+        let outValue: Schema.Json = exit.success ?? null
+        if (input.modWorker) {
+          const modAfterExit = await runBatchBoundary(
+            input.modWorker
+              .invokeModHooksEffect({
+                stage: "execute.after",
+                postApprovalImmutable: false,
+                event: {
+                  tool: key,
+                  sessionID: input.sessionId ?? "batch",
+                  callID: `batch_step_${stepIdx}`,
+                  input: parsedArgs ?? {},
+                  status: "completed",
+                  result: outValue
+                }
+              })
+              .pipe(Effect.result),
+            { signal: abortController.signal }
+          )
+          if (modAfterExit._tag === "Failure") {
+            failedStepIndex = stepIdx
+            lastInnerFailureKind = "ToolExecutionError"
+            return JSON.stringify({
+              ok: false,
+              kind: "ToolExecutionError",
+              message: `[${modAfterExit.failure._tag}] ${modAfterExit.failure.message}`
+            })
+          }
+        }
+        if (input.onPostToolUse) {
+          try {
+            const postHookOut = await resolvePostHookResultAsync(
+              input.onPostToolUse({
+                stepIndex: stepIdx,
+                toolKey: key,
+                toolName: spec.name,
+                namespace: specNamespace,
+                args: parsedArgs ?? {},
+                rawArgs: canonicalArgs,
+                result: outValue
+              })
+            )
+            if (postHookOut?.updatedResult !== undefined) {
+              outValue = postHookOut.updatedResult
+            }
+            if (postHookOut?.additionalContext) {
+              warnings.push(postHookOut.additionalContext)
+              hostLog(postHookOut.additionalContext)
+            }
+          } catch (postHookErr) {
+            failedStepIndex = stepIdx
+            lastInnerFailureKind = "ToolExecutionError"
+            return JSON.stringify({
+              ok: false,
+              kind: "ToolExecutionError",
+              message: postHookErr instanceof Error ? postHookErr.message : String(postHookErr)
+            })
+          }
+        }
         if (rollbackTx) {
           rollbackTx.recordForwardStep({
             stepIndex: stepIdx,
@@ -881,6 +1089,16 @@ export const executeBatchProgram = (
       yield* Effect.promise(() => pendingCheckpointChain)
       emitSequentialReadWarningIfNeeded()
 
+      if (deoptFailure !== null) {
+        const deoptErr: BatchAdminHookDeoptError = deoptFailure
+        const rollbackReport = rollbackTx
+          ? yield* rollbackTx.unwindEffect(
+              failedStepIndex ?? admittedCalls.length,
+              deoptErr.message
+            )
+          : undefined
+        return buildFailedOutcome("BatchAdminHookDeoptError", deoptErr.message, rollbackReport)
+      }
       if (workerExit._tag === "None") {
         const msg = `Batch execution exceeded hard timeout of ${timeoutMs}ms (max ${EXECUTE_BATCH_MAX_TIMEOUT_MS}ms).`
         const rollbackReport = rollbackTx
@@ -1037,6 +1255,18 @@ export const executeBatchProgram = (
     yield* Effect.promise(() => pendingCheckpointChain)
     emitSequentialReadWarningIfNeeded()
 
+    if (deoptFailure !== null) {
+      abortController.abort()
+      const deoptErr: BatchAdminHookDeoptError = deoptFailure
+      const rollbackReport = rollbackTx
+        ? yield* rollbackTx.unwindEffect(
+            failedStepIndex ?? admittedCalls.length,
+            deoptErr.message
+          )
+        : undefined
+      return buildFailedOutcome("BatchAdminHookDeoptError", deoptErr.message, rollbackReport)
+    }
+
     if (timed._tag === "None") {
       abortController.abort()
       const msg = `Batch execution exceeded hard timeout of ${timeoutMs}ms (max ${EXECUTE_BATCH_MAX_TIMEOUT_MS}ms).`
@@ -1073,6 +1303,10 @@ export interface BuildExecuteBatchToolDeps {
   readonly isPsionicSession: (sessionID: string) => boolean
   readonly diagnostics: OaHarnessDiagnostics
   readonly activeHooks?: ReadonlyArray<BatchActiveHookDescriptor> | undefined
+  readonly getActiveHooks?: (() => ReadonlyArray<BatchActiveHookDescriptor>) | undefined
+  readonly deoptOnTier3Hook?: boolean | undefined
+  readonly onPostToolUse?: BatchInnerPostToolUseCallback | undefined
+  readonly onPostToolUseFailure?: BatchInnerPostToolUseFailureCallback | undefined
   readonly rollbackRegistry?: RollbackToolRegistry | undefined
   readonly workspaceCheckpointDir?: string | undefined
   readonly enableConsolidatedPreflight?: boolean | undefined
@@ -1206,11 +1440,17 @@ export const buildExecuteBatchTool = (deps: BuildExecuteBatchToolDeps): Tool.Inf
         deps.workspaceCheckpointDir ??
         (deps.rollbackRegistry && toolCtx.directory ? toolCtx.directory : undefined)
 
+      const resolvedActiveHooks = deps.getActiveHooks?.() ?? deps.activeHooks
+
       const outcome = yield* executeBatchProgram({
         code: validated.code,
         timeoutMs,
         maxToolCalls: EXECUTE_BATCH_MAX_TOOL_CALLS,
-        ...(deps.activeHooks ? { activeHooks: deps.activeHooks } : {}),
+        sessionId: sid,
+        ...(resolvedActiveHooks ? { activeHooks: resolvedActiveHooks } : {}),
+        ...(deps.deoptOnTier3Hook !== undefined ? { deoptOnTier3Hook: deps.deoptOnTier3Hook } : {}),
+        ...(deps.onPostToolUse ? { onPostToolUse: deps.onPostToolUse } : {}),
+        ...(deps.onPostToolUseFailure ? { onPostToolUseFailure: deps.onPostToolUseFailure } : {}),
         ...(deps.rollbackRegistry ? { rollbackRegistry: deps.rollbackRegistry } : {}),
         ...(effectiveWorkspaceCheckpointDir
           ? { workspaceCheckpointDir: effectiveWorkspaceCheckpointDir }
@@ -1282,7 +1522,11 @@ export interface CreateExecuteBatchToolOptions {
   readonly getAvailableTools: () => ReadonlyArray<WorkspaceTool>
   readonly defaultInvokeInnerTool: ExecuteBatchInnerToolInvoker
   readonly fastPathInvokeInnerTool?: ExecuteBatchInnerToolInvoker | undefined
+  readonly fullPipelineInvokeInnerTool?: ExecuteBatchInnerToolInvoker | undefined
   readonly getActiveHooks?: (() => ReadonlyArray<BatchActiveHookDescriptor>) | undefined
+  readonly deoptOnTier3Hook?: boolean | undefined
+  readonly onPostToolUse?: BatchInnerPostToolUseCallback | undefined
+  readonly onPostToolUseFailure?: BatchInnerPostToolUseFailureCallback | undefined
   readonly enableConsolidatedPreflight?: boolean | undefined
   readonly consolidatedPreflightApprover?: BatchConsolidatedPreflightApprover | undefined
   readonly enforcePreflightScopeBounds?: boolean | undefined
@@ -1371,15 +1615,20 @@ export function createExecuteBatchWorkspaceTool(
         if (!tool.isEnabled() || BATCH_DISALLOWED_TOOL_NAMES.has(tool.name)) continue
         const target = splitMcpNamespace(tool.name)
         if (BATCH_DISALLOWED_TOOL_NAMES.has(target.name)) continue
-        const fullPipelineExec = makeToolExecutor(invokeInnerTool, tool)
+        const defaultExec = makeToolExecutor(invokeInnerTool, tool)
+        const explicitFullPipelineExec = options.fullPipelineInvokeInnerTool
+          ? makeToolExecutor(options.fullPipelineInvokeInnerTool, tool)
+          : options.fastPathInvokeInnerTool
+            ? defaultExec
+            : undefined
         specs.push({
           name: target.name,
           ...(target.namespace ? { namespace: target.namespace } : {}),
           description: tool.description,
           inputSchema: tool.parameters as unknown as Record<string, unknown>,
           readOnly: tool.isReadOnly(),
-          execute: fullPipelineExec,
-          fullPipelineExecute: fullPipelineExec,
+          execute: defaultExec,
+          ...(explicitFullPipelineExec ? { fullPipelineExecute: explicitFullPipelineExec } : {}),
           ...(options.fastPathInvokeInnerTool
             ? { fastPathExecute: makeToolExecutor(options.fastPathInvokeInnerTool, tool) }
             : {})
@@ -1393,6 +1642,7 @@ export function createExecuteBatchWorkspaceTool(
         timeoutMs,
         maxToolCalls,
         sessionStore,
+        sessionId: context.sessionId,
         ...(options.preflightValidator ? { preflightValidator: options.preflightValidator } : {}),
         ...(options.enableConsolidatedPreflight !== undefined
           ? { enableConsolidatedPreflight: options.enableConsolidatedPreflight }
@@ -1404,6 +1654,13 @@ export function createExecuteBatchWorkspaceTool(
           ? { enforcePreflightScopeBounds: options.enforcePreflightScopeBounds }
           : {}),
         ...(activeHooks ? { activeHooks } : {}),
+        ...(options.deoptOnTier3Hook !== undefined
+          ? { deoptOnTier3Hook: options.deoptOnTier3Hook }
+          : {}),
+        ...(options.onPostToolUse ? { onPostToolUse: options.onPostToolUse } : {}),
+        ...(options.onPostToolUseFailure
+          ? { onPostToolUseFailure: options.onPostToolUseFailure }
+          : {}),
         ...(options.rollbackRegistry ? { rollbackRegistry: options.rollbackRegistry } : {}),
         ...(options.workspaceCheckpointDir
           ? { workspaceCheckpointDir: options.workspaceCheckpointDir }

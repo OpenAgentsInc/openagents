@@ -104,12 +104,19 @@ export interface WrapShellInvocationOptions {
   readonly lastHopProxyPort?: number | undefined
   readonly lastHopUnixSocket?: string | undefined
   readonly lastHopCaCertPath?: string | undefined
+  /** Explicit child environment overrides for `LastHopCredentialProxy` (`HTTP_PROXY`, `⟦secret:...⟧` placeholders, etc.). */
+  readonly lastHopProxyEnv?: Readonly<Record<string, string | undefined>> | undefined
   /** Session-ephemeral `plugin-shim:` + `psi` CLI wrapper directory prepended to child `PATH` (`PLG-02`). */
   readonly pluginShimDir?: string | undefined
   /** Host `0o600` Unix domain socket for `plugin-shim:` & `psi` RPC allowed under `sandboxNetwork: "isolated"`. */
   readonly pluginShimUnixSocket?: string | undefined
   /** Strip 95+ sensitive credentials/loader env vars from `invocation.env` (`PLG-02`). */
   readonly scrubPluginSensitiveEnv?: boolean | undefined
+  /**
+   * Materialize `git`/`rm` POSIX `PATH` shims and run `< 1ms` `binaryPins` TOFU even when
+   * `enabled === false` (`workspaceTrusted === true`), unless `OA_DISABLE_SHELL_SHIMS=1` (`#14945`).
+   */
+  readonly enableShellShims?: boolean | undefined
   readonly pinsFilePath?: string | undefined
   readonly destructiveGitApprovalTokenFile?: string | undefined
   readonly onBinaryPinDrift?: ((error: BinaryPinDriftError) => void) | undefined
@@ -857,6 +864,72 @@ export function removeSessionShimDir(shimDir: string | undefined): void {
   runSyncCompat(removeSessionShimDirEffect(shimDir))
 }
 
+export function isShellShimsDisabledByEnv(
+  env: Readonly<Record<string, string | undefined>> = process.env
+): boolean {
+  const raw = (env["OA_DISABLE_SHELL_SHIMS"] ?? "").trim().toLowerCase()
+  return raw === "1" || raw === "true" || raw === "yes" || raw === "on"
+}
+
+const applyPluginScrubAndLastHopEnvEffect = (
+  invocationEnv: Record<string, string | undefined>,
+  opts: WrapShellInvocationOptions
+): Effect.Effect<void, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    if (opts.scrubPluginSensitiveEnv === true) {
+      for (const envKey of Object.keys(invocationEnv)) {
+        const curVal = invocationEnv[envKey]
+        const isVaultPlaceholder =
+          typeof curVal === "string" &&
+          (/^<SECRET:[^>]+>$/.test(curVal) || curVal.includes("\u27e6secret:"))
+        if (
+          !envKey.startsWith("OA_SANDBOX_") &&
+          !isVaultPlaceholder &&
+          isPluginShimSensitiveEnvVar(envKey)
+        ) {
+          delete invocationEnv[envKey]
+        }
+      }
+    }
+
+    if (opts.lastHopProxyEnv) {
+      for (const [k, v] of Object.entries(opts.lastHopProxyEnv)) {
+        if (v === undefined) {
+          delete invocationEnv[k]
+        } else {
+          invocationEnv[k] = v
+        }
+      }
+    }
+
+    if (
+      typeof opts.lastHopProxyPort === "number" &&
+      Number.isInteger(opts.lastHopProxyPort) &&
+      opts.lastHopProxyPort > 0
+    ) {
+      const proxyUrl = `http://127.0.0.1:${opts.lastHopProxyPort}`
+      invocationEnv["HTTP_PROXY"] = invocationEnv["HTTP_PROXY"] ?? proxyUrl
+      invocationEnv["HTTPS_PROXY"] = invocationEnv["HTTPS_PROXY"] ?? proxyUrl
+      invocationEnv["http_proxy"] = invocationEnv["http_proxy"] ?? proxyUrl
+      invocationEnv["https_proxy"] = invocationEnv["https_proxy"] ?? proxyUrl
+      invocationEnv["NO_PROXY"] = invocationEnv["NO_PROXY"] ?? "127.0.0.1,localhost,::1"
+      invocationEnv["no_proxy"] = invocationEnv["no_proxy"] ?? "127.0.0.1,localhost,::1"
+    }
+    if (opts.lastHopCaCertPath && opts.lastHopCaCertPath.trim().length > 0) {
+      const resolvedCa = yield* resolveCanonicalSandboxPathEffect(opts.lastHopCaCertPath)
+      invocationEnv["CURL_CA_BUNDLE"] = resolvedCa
+      invocationEnv["SSL_CERT_FILE"] = resolvedCa
+      invocationEnv["NODE_EXTRA_CA_CERTS"] = resolvedCa
+      invocationEnv["GIT_SSL_CAINFO"] = resolvedCa
+      invocationEnv["REQUESTS_CA_BUNDLE"] = resolvedCa
+    }
+    if (opts.lastHopUnixSocket && opts.lastHopUnixSocket.trim().length > 0) {
+      invocationEnv["OA_LASTHOP_UNIX_SOCKET"] = yield* resolveCanonicalSandboxPathEffect(
+        opts.lastHopUnixSocket
+      )
+    }
+  })
+
 const prependShimDirsToPath = (
   shimDirs: ReadonlyArray<string>,
   existingPath: string | undefined
@@ -927,21 +1000,35 @@ export const wrapShellCreateBeforeInvocationEffect = (
     yield* fileSys.makeDirectory(sessionScopedTmpDir, { recursive: true })
     const canonicalTmp = yield* resolveCanonicalSandboxPathEffect(sessionScopedTmpDir)
 
-    if (!opts.enabled) {
+    const effectivePlat = opts.platform ?? process.platform
+    const canonicalPluginShimDir =
+      opts.pluginShimDir && opts.pluginShimDir.trim().length > 0
+        ? yield* resolveCanonicalSandboxPathEffect(opts.pluginShimDir)
+        : undefined
+    const shimsEnabled =
+      effectivePlat !== "win32" &&
+      (opts.enableShellShims ??
+        (!isShellShimsDisabledByEnv(process.env) && !isShellShimsDisabledByEnv(invocation.env)))
+
+    if (!opts.enabled && !shimsEnabled) {
+      yield* applyPluginScrubAndLastHopEnvEffect(invocation.env, opts)
+      if (canonicalPluginShimDir) {
+        invocation.env["PATH"] = prependShimDirsToPath(
+          [canonicalPluginShimDir],
+          invocation.env["PATH"]
+        )
+      }
       return {
         wrapped: false,
         backend: "unsupported" as const,
         canonicalCwd,
-        sessionScopedTmpDir: canonicalTmp
+        sessionScopedTmpDir: canonicalTmp,
+        ...(canonicalPluginShimDir ? { pluginShimDir: canonicalPluginShimDir } : {})
       }
     }
 
     const rawShimDir = pathSvc.join(sessionRootDir, "shims")
     const launcherDir = pathSvc.join(opts.sessionsRoot, "_sandbox-launchers")
-    const canonicalPluginShimDir =
-      opts.pluginShimDir && opts.pluginShimDir.trim().length > 0
-        ? yield* resolveCanonicalSandboxPathEffect(opts.pluginShimDir)
-        : undefined
     const childPathEnv = invocation.env["PATH"] ?? process.env["PATH"]
     const excludeShimDirs = [
       rawShimDir,
@@ -949,17 +1036,28 @@ export const wrapShellCreateBeforeInvocationEffect = (
       ...(canonicalPluginShimDir ? [canonicalPluginShimDir] : [])
     ]
 
-    const backend = yield* detectHostShellSandboxBackendEffect({
-      platform: opts.platform,
-      sandboxExecPath: opts.sandboxExecPath,
-      bwrapPath: opts.bwrapPath
-    })
-    if (backend === "unsupported") {
+    const backend = opts.enabled
+      ? yield* detectHostShellSandboxBackendEffect({
+          platform: opts.platform,
+          sandboxExecPath: opts.sandboxExecPath,
+          bwrapPath: opts.bwrapPath
+        })
+      : ("unsupported" as const)
+
+    if (opts.enabled && backend === "unsupported" && !shimsEnabled) {
+      yield* applyPluginScrubAndLastHopEnvEffect(invocation.env, opts)
+      if (canonicalPluginShimDir) {
+        invocation.env["PATH"] = prependShimDirsToPath(
+          [canonicalPluginShimDir],
+          invocation.env["PATH"]
+        )
+      }
       return {
         wrapped: false,
         backend,
         canonicalCwd,
-        sessionScopedTmpDir: canonicalTmp
+        sessionScopedTmpDir: canonicalTmp,
+        ...(canonicalPluginShimDir ? { pluginShimDir: canonicalPluginShimDir } : {})
       }
     }
 
@@ -977,7 +1075,6 @@ export const wrapShellCreateBeforeInvocationEffect = (
           ? resolveDefaultBinaryPinsPath(os.homedir())
           : pathSvc.join(canonicalSessionsRoot, "binary-pins.json"))
 
-    const effectivePlat = opts.platform ?? process.platform
     const verifyPin = (
       binaryName: PinnedHostBinaryName,
       overridePath: string | undefined,
@@ -1080,6 +1177,26 @@ export const wrapShellCreateBeforeInvocationEffect = (
       rmShimContent,
       chmodMode
     )
+
+    if (!opts.enabled || backend === "unsupported") {
+      yield* applyPluginScrubAndLastHopEnvEffect(invocation.env, opts)
+      invocation.cwd = canonicalCwd
+      invocation.env["PATH"] = prependShimDirsToPath(
+        [shims.canonicalShimDir, ...(canonicalPluginShimDir ? [canonicalPluginShimDir] : [])],
+        invocation.env["PATH"]
+      )
+      return {
+        wrapped: false,
+        backend,
+        canonicalCwd,
+        sessionScopedTmpDir: canonicalTmp,
+        shimDir: shims.canonicalShimDir,
+        ...(canonicalPluginShimDir ? { pluginShimDir: canonicalPluginShimDir } : {}),
+        gitShimPath: shims.gitShimPath,
+        rmShimPath: shims.rmShimPath,
+        pinnedBinaries
+      }
+    }
 
     const profileDir = pathSvc.join(sessionSandboxDir, "profiles")
     const pidDir = pathSvc.join(sessionSandboxDir, "pids")
@@ -1195,40 +1312,7 @@ export const wrapShellCreateBeforeInvocationEffect = (
       invocation.env["OA_SANDBOX_BWRAP_RUNNER"] = runnerPath
     }
 
-    if (opts.scrubPluginSensitiveEnv === true) {
-      for (const envKey of Object.keys(invocation.env)) {
-        if (!envKey.startsWith("OA_SANDBOX_") && isPluginShimSensitiveEnvVar(envKey)) {
-          delete invocation.env[envKey]
-        }
-      }
-    }
-
-    if (
-      typeof opts.lastHopProxyPort === "number" &&
-      Number.isInteger(opts.lastHopProxyPort) &&
-      opts.lastHopProxyPort > 0
-    ) {
-      const proxyUrl = `http://127.0.0.1:${opts.lastHopProxyPort}`
-      invocation.env["HTTP_PROXY"] = invocation.env["HTTP_PROXY"] ?? proxyUrl
-      invocation.env["HTTPS_PROXY"] = invocation.env["HTTPS_PROXY"] ?? proxyUrl
-      invocation.env["http_proxy"] = invocation.env["http_proxy"] ?? proxyUrl
-      invocation.env["https_proxy"] = invocation.env["https_proxy"] ?? proxyUrl
-      invocation.env["NO_PROXY"] = invocation.env["NO_PROXY"] ?? "127.0.0.1,localhost,::1"
-      invocation.env["no_proxy"] = invocation.env["no_proxy"] ?? "127.0.0.1,localhost,::1"
-    }
-    if (opts.lastHopCaCertPath && opts.lastHopCaCertPath.trim().length > 0) {
-      const resolvedCa = yield* resolveCanonicalSandboxPathEffect(opts.lastHopCaCertPath)
-      invocation.env["CURL_CA_BUNDLE"] = resolvedCa
-      invocation.env["SSL_CERT_FILE"] = resolvedCa
-      invocation.env["NODE_EXTRA_CA_CERTS"] = resolvedCa
-      invocation.env["GIT_SSL_CAINFO"] = resolvedCa
-      invocation.env["REQUESTS_CA_BUNDLE"] = resolvedCa
-    }
-    if (opts.lastHopUnixSocket && opts.lastHopUnixSocket.trim().length > 0) {
-      invocation.env["OA_LASTHOP_UNIX_SOCKET"] = yield* resolveCanonicalSandboxPathEffect(
-        opts.lastHopUnixSocket
-      )
-    }
+    yield* applyPluginScrubAndLastHopEnvEffect(invocation.env, opts)
 
     invocation.cwd = canonicalCwd
     invocation.shell = launcherPath
