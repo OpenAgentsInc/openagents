@@ -1,7 +1,7 @@
 # Audit: Bitcoin Wallet History, Current Repo State, Breez Spark SDK Upgrade (`0.29.0` → `0.32.0`), and Psionic Code Shared-Entropy Integration
 
-- **Date:** 2026-12-19
-- **Scope:** Full audit of `origin/main` and git commit history (pre-Nuke `0b401561a0^` through `origin/main`) covering every Bitcoin and Lightning wallet implementation, custody/entropy contract, protocol schema, and Breez Spark SDK integration in `OpenAgentsInc/openagents`, followed by an upgrade assessment (`@breeztech/breez-sdk-spark` `0.29.0` → `0.32.0`) and an architectural plan for integrating a full Breez Spark Bitcoin wallet into **Psionic Code** (`apps/psionic-code/`) using the **same BIP-39 entropy**.
+- **Date:** 2026-12-19 (revised with `OpenAgentsInc/nostr-effect` reuse audit)
+- **Scope:** Full audit of `origin/main`, git commit history (pre-Nuke `0b401561a0^` through `origin/main`), and `OpenAgentsInc/nostr-effect` (`~/work/nostr-effect`, `origin/main` @ `46548d3`), covering every Bitcoin and Lightning wallet implementation, custody/entropy contract, Nostr NIP-06/signer stack, protocol schema, and Breez Spark SDK integration, followed by an upgrade assessment (`@breeztech/breez-sdk-spark` `0.29.0` → `0.32.0`) and a revised architectural plan for integrating a full Breez Spark Bitcoin wallet into **Psionic Code** (`apps/psionic-code/`) using the **same BIP-39 entropy**.
 - **Repository baseline:** `origin/main` at `2026-12-19` (`385e6a9d9b` — Psionic Code `v0.4.0-rc.1`, Trace Seller gate postponed to `v0.5.0`).
 - **Companion historical docs on `origin/main`:**
   - `docs/audits/2026-12-08-breez-spark-sdk-integration-audit.md`
@@ -15,7 +15,7 @@
 
 OpenAgents has built, shipped, audited, and retired **eight distinct Bitcoin/Lightning wallet generations** across three years (December 2023 – December 2026), progressing from hosted Voltage/LNbits/Alby L402 experiments → self-hosted mainnet `bitcoind`/`lnd`/`ldk-server` GCE infrastructure → dual Rust `ldk-node` + `breez-sdk-spark` (`0.26.0`) → pure-Coax Bitcoin/Lightning libraries and macOS/iOS Breez XCFramework → the Coax `#authority` `wallet-core.coax` + Effect v4 `@openagentsinc/wallet` (`0.28.4` → `0.29.0`) stack → Wave 3 monorepo refocus extraction (`fb89358cb6`) → and finally an embedded Effect v4 Breez Spark wallet inside `packages/trace-seller/` (`16d9dbf1be`).
 
-**Four high-signal findings for building the Bitcoin wallet into Psionic Code right now:**
+**Five high-signal findings for building the Bitcoin wallet into Psionic Code right now:**
 
 1. **A live Effect v4 Breez Spark wallet + shared BIP-39/NIP-06 entropy stack ALREADY exists on `origin/main` inside `packages/trace-seller/src/wallet/`.**
    - It is pinned to `@breeztech/breez-sdk-spark@0.29.0` (published 2026-11-27) and already wired into `apps/psionic-code/src/capabilities/traceSeller.live.ts`.
@@ -26,6 +26,9 @@ OpenAgents has built, shipped, audited, and retired **eight distinct Bitcoin/Lig
    - Extracting a clean `packages/wallet/` (`@openagentsinc/wallet`) package should combine the live `packages/trace-seller/src/wallet/` Effect v4 Spark + NIP-06 + `node:sqlite` compat work with the recovered spend-policy guardrails, idempotency keys, and Tear MBT/DST tests from `664832841f`, `a2deff9691`, `78de94f355`, and `e9f4c85cb7`.
 4. **Psionic Code's 5-platform standalone Bun binary (`bun build --compile`) is the single biggest packaging constraint — and it has a clean solution.**
    - `@breeztech/breez-sdk-spark/nodejs` loads a **12.85 MB WASM module** (`breez_sdk_spark_wasm_bg.wasm`) and relies on CJS dynamic `require` storage globals plus a `better-sqlite3` API shim (`nodeSqliteCompat.ts`). Integrating cleanly into Psionic Code requires (a) a `#capabilities/wallet` compile-time boundary that preserves `local-psionic` offline purity, (b) a native `bun:sqlite`-backed Breez `Storage`/`TreeStore` adapter alongside the Node `node:sqlite` shim, and (c) lazy WASM loading so core CLI startup stays sub-50ms.
+5. **`OpenAgentsInc/nostr-effect` ALREADY implements OpenAgents' `#9092` NIP-06 identity + zero-leak `LocalSignerPort` — do not reinvent it, modernize and pull it in.**
+   - Inspected `~/work/nostr-effect` (`origin/main` @ `46548d3`, 2026-08-04; npm `0.0.13` published 2026-07-20): `nostr-effect/nip06` and `nostr-effect/identity` already export `OPENAGENTS_LEGACY_IDENTITY_PROFILE` (`openagents.legacy_unified_nostr_spark.v1`), `NIP06_ACCOUNT_PATH` (`m/44'/1237'/0'/0/0`), `deriveOpenAgentsLegacyNostrAccount`, `IdentityKeys`, and `LocalKeySigner` (`LocalSignerPort` with NIP-01 signing, NIP-44 encrypt/decrypt, NIP-98 HTTP auth, buffer zeroing, and zero raw-key exposure) built on audited `@scure/bip39`, `@scure/bip32`, and `@noble/curves`.
+   - Pulling it in lets us **delete the hand-rolled BIP-39/BIP-32/Bech32 implementation** (`packages/trace-seller/src/wallet/bip39Nip06.ts` + 2048-word `bip39Words.ts`), after a targeted refresh in `nostr-effect` (`effect@4.0.0-beta.94` → `^4.2.0`, moving server-only `postgres` out of mandatory root dependencies, exposing `mnemonicToEntropy`/`entropyToMnemonic`, and cutting `0.1.0`). Explicitly **exclude** `nostr-effect`'s `CashuWalletService` (Cashu violates OpenAgents' Bitcoin-only money rail rule).
 
 > **Product UI Boundary Reminder (`AGENTS.md`, owner rule 2026-11-27):** OpenAgents Web and Desktop v1.0 UI remain **USD credits only** (zero `sats`, `Bitcoin`, `Lightning`, or `Wallet` balances in v1.0 web/chat/account UI). Shipping the self-custodial Bitcoin/Spark wallet natively inside **Psionic Code** (CLI, TUI, and policy-gated agent tools) honors that boundary cleanly.
 
@@ -173,18 +176,62 @@ Do **not** regress fixes proven in `78de94f355`:
 
 ---
 
-## 6. Architecture Plan: Building Breez Spark into Psionic Code with Shared Entropy
+## 6. `OpenAgentsInc/nostr-effect` Reuse & Modernization Audit (`~/work/nostr-effect`)
 
-### 6.1 Package Topology (Zero Duplication)
+Before building new BIP-39 / NIP-06 / Nostr signer / encryption code inside `packages/wallet/`, we audited `https://github.com/OpenAgentsInc/nostr-effect` (`~/work/nostr-effect`, `origin/main` at `46548d3`, last commit `2026-08-04`; latest npm release `nostr-effect@0.0.13` published `2026-07-20`, with **11 unreleased commits** on `origin/main`).
+
+### 6.1 What Already Exists and Should Be Reused (Do Not Reinvent)
+
+| `nostr-effect` Export / File | Capabilities Already Built & Tested | Replaces / Unlocks in `@openagentsinc/wallet` & Psionic Code |
+| --- | --- | --- |
+| `nostr-effect/nip06` (`src/core/Nip06.ts`) | Wraps audited `@scure/bip39@1.5.4` + `@scure/bip32@1.6.2` + `@noble/curves@1.8.1`. Exports `DERIVATION_PATH` (`m/44'/1237'`), `NIP06_ACCOUNT_PATH` (`m/44'/1237'/0'/0/0`), `OPENAGENTS_LEGACY_IDENTITY_PROFILE` (`openagents.legacy_unified_nostr_spark.v1`), `generateSeedWords(128 \| 256)`, `validateWords`, `normalizeMnemonic`, `privateKeyFromSeedWords`, `accountFromSeedWords`, `deriveOpenAgentsLegacyNostrAccount`, `extendedKeysFromSeedWords`, `accountFromExtendedKey`. | **Replaces hand-rolled BIP-39/BIP-32/secp256k1 in `packages/trace-seller/src/wallet/bip39Nip06.ts` and the duplicated 2048-word `bip39Words.ts`.** Zero Effect runtime imports in this subpath. |
+| `nostr-effect/identity` & `nostr-effect/signer` (`src/core/IdentityKeys.ts`, `src/core/LocalSigner.ts`) | Built explicitly for OpenAgents `#9092` sovereign identity: `IdentityKeys.fromOpenAgentsLegacyMnemonic`, `IdentityKeys.fromMnemonic`, `IdentityKeys.generate`, `LocalKeySigner` with private `#secretKey`, caller buffer `.fill(0)` zeroing, `dispose()`, and narrow `LocalSignerPort` (`getPublicKey`, `signEvent`, `nip44Encrypt`, `nip44Decrypt`, `createHttpAuthToken`, `toPublicManifest`) that **never exposes mnemonic/nsec/seed**. | Gives Psionic Code and Trace Seller a clean, zero-leak Nostr signing capability from the **exact same mnemonic entropy** as Breez Spark. |
+| `nostr-effect/nip19` | Bech32 `npub` / `nsec` / `nprofile` / `nevent` encoding & decoding. | Replaces hand-rolled bech32 encoder in `bip39Nip06.ts`. |
+| `nostr-effect/nip44` + `src/services/Nip44Service.ts` | Spec-verified NIP-44 v2 encryption (tested against official `src/services/nip44.vectors.json`). | Self-encryption / peer-encryption for `openagents.wallet-backup.v1` NIP-VAULT relay backups and encrypted agent messages. |
+| `nostr-effect/nip98` (`src/core/Nip98.ts`) | NIP-98 HTTP Auth header signing (already integrated into `LocalSignerPort.createHttpAuthToken`). | Replaces bespoke HTTP auth signing for Trace Seller and OpenAgents relay/API endpoints. |
+| `nostr-effect/nip49` (`src/core/Nip49.ts`) | Password-encrypted private key export/import (`ncryptsec1...`). | Optional secondary Nostr key export format without writing scrypt/XChaCha20 crypto by hand. |
+| `nostr-effect/nip59` (`src/core/Nip59.ts`, hardened in `c71647f` & `46548d3`) | Gift-wrapped private envelopes with verified unwrap provenance (on `origin/main`, unreleased in `0.0.13`). | Private payment receipts / agent-to-agent messages. |
+| `nostr-effect/nip47` & `nostr-effect/nip57` | Nostr Wallet Connect (NWC) client/protocol types & Lightning Zap event builders. | Future Phase 2+ interoperability (expose Psionic Code Spark wallet over NWC or send/verify Zaps) without reinventing event schemas. |
+| `nostr-effect/openagents-drafts` | OpenAgents NIP-SA / NIP-AC / NIP-SKL / NIP-TRN kind constants. | Shared Nostr kind constants across OpenAgents packages. |
+
+### 6.2 What Is Outdated or Must Be Fixed Before Pulling Into `openagents`
+
+`nostr-effect` has not been touched since **2026-08-04** (~4.5 months old). Pulling `nostr-effect@0.0.13` verbatim has four concrete issues we should resolve first:
+
+1. **Effect v4 Beta Drift (`4.0.0-beta.94` vs `openagents`'s `4.2.0`):**
+   - `nostr-effect` pins `"effect": "4.0.0-beta.94"` (and `typescript@6.0.3`, `vite-plus@0.2.4`), whereas `openagents` locks `effect: 4.2.0` via root `pnpm-workspace.yaml` `overrides` (with `typescript@^5.9.0`, `vite-plus@1.10.0`).
+   - While pure crypto subpaths (`nostr-effect/nip06`, `nostr-effect/identity`, `nostr-effect/signer`, `nostr-effect/nip19`, `nostr-effect/nip44`, `nostr-effect/nip49`, `nostr-effect/nip98`) have **zero `effect` imports** and work immediately, the Effect services (`src/services/*`, `src/client/*`, `src/core/Errors.ts`) need a dependency bump to `effect: ^4.2.0` and full `pnpm run verify` check in `nostr-effect`.
+2. **Server-Only Dependencies in Root `dependencies` (`postgres`, `ws`):**
+   - `nostr-effect/package.json` lists `"postgres": "3.4.9"` and `"ws": "8.21.1"` as mandatory root `dependencies` (added in July 2026 for its Cloud Run Postgres relay host) and publishes raw `.ts` source files (`"main": "src/index.ts"`).
+   - Pulling `postgres` into `packages/wallet` and `apps/psionic-code` is unnecessary bloat and risks bundler issues in standalone Bun binaries. Move `postgres` (and relay-only server deps) to `optionalDependencies` or a separate package/subpath boundary in `nostr-effect`.
+3. **Missing Raw Entropy Round-Trip (`mnemonicToEntropy` / `entropyToMnemonic`):**
+   - `src/core/Nip06.ts` already imports `@scure/bip39`, but only exports `generateSeedWords`, `validateWords`, and seed derivation — not `mnemonicToEntropy` / `entropyToMnemonic` (needed for lossless 128/256-bit `openagents.wallet-backup.v1` NIP-VAULT envelopes) or HKDF-SHA256 domain subkeys.
+   - Add `mnemonicToEntropy` and `entropyToMnemonic` to `nostr-effect/nip06` (5 lines wrapping `@scure/bip39`), and keep OpenAgents-specific HKDF domain subkeys + `scrubBip39MnemonicsInText` (reusing `@scure/bip39/wordlists/english` instead of a 2048-word copy) inside `@openagentsinc/wallet`.
+4. **Unreleased Hardening + Explicitly Excluded Modules:**
+   - The 11 commits after `0.0.13` include important NIP-59 gift-wrap verification hardening (`c71647f`, `46548d3`), so cut a new release (`nostr-effect@0.1.0` or `0.0.14`) after the Effect 4.2 + `postgres` cleanup rather than pinning stale `0.0.13`.
+   - **Explicitly exclude:** `src/client/CashuWalletService.ts` (Cashu ecash is forbidden by `AGENTS.md` — OpenAgents uses Bitcoin/Lightning/Spark only) and `src/relay/*` (server-side relay).
+
+---
+
+## 7. Revised Architecture Plan: Building Breez Spark into Psionic Code with Shared Entropy
+
+### 7.1 Package Topology (Zero Duplication, Reusing `nostr-effect`)
 
 ```text
+OpenAgentsInc/nostr-effect (refreshed → 0.1.0, effect@^4.2.0, postgres optional)
+  ├── nostr-effect/nip06             # Canonical BIP-39 / BIP-32 / NIP-06 + mnemonicToEntropy / entropyToMnemonic
+  ├── nostr-effect/identity          # IdentityKeys (OPENAGENTS_LEGACY_IDENTITY_PROFILE)
+  ├── nostr-effect/signer            # LocalSignerPort / LocalKeySigner (NIP-01, NIP-44, NIP-98, buffer zeroing)
+  └── nostr-effect/{nip19,nip44,nip49,nip59,nip47,nip57}
+
 packages/wallet/                     (@openagentsinc/wallet — new standalone Effect v4 package)
 ├── src/
-│   ├── entropy.ts                   # Pure-TS BIP-39 (128/256-bit), mnemonicToEntropy, NIP-06 (m/44'/1237'/0'/0/0),
-│   │                                # HKDF-SHA256 domain-separated subkeys, mnemonic scrubber
-│   ├── bip39Words.ts                # 2048-word BIP-39 English wordlist
+│   ├── entropy.ts                   # Thin adapter over nostr-effect/{nip06,identity,signer} +
+│   │                                # HKDF-SHA256 domain-separated subkeys + mnemonic scrubber
+│   │                                # (uses @scure/bip39 English wordlist; deletes hand-rolled bip39Nip06.ts)
 │   ├── custody.ts                   # SeedCustody Effect Service (macOS Keychain, Linux secret-tool,
-│   │                                # Windows DPAPI, AES-256-GCM ~/.openagents/wallet/seed-v1.enc, NIP-VAULT export/import)
+│   │                                # Windows DPAPI, AES-256-GCM ~/.openagents/wallet/seed-v1.enc,
+│   │                                # openagents.wallet-backup.v1 NIP-VAULT export/import via nostr-effect/nip44)
 │   ├── policy.ts                    # Pure deterministic SpendPolicy kernel (per-tx cap, rolling 24h cap,
 │   │                                # max fee sats & %, allowlist, invoice-hash idempotency ledger)
 │   ├── sparkDriver.ts               # @breeztech/breez-sdk-spark@0.32.0 adapter (Bolt11InvoiceDescription,
@@ -192,10 +239,12 @@ packages/wallet/                     (@openagentsinc/wallet — new standalone E
 │   ├── storage/
 │   │   ├── nodeSqliteCompat.ts      # Node 22+ built-in node:sqlite bridge
 │   │   └── bunSqliteStorage.ts      # Native bun:sqlite Breez Storage + TreeStore for compiled binaries
-│   ├── walletService.ts             # High-level Effect v4 WalletService composing Custody + Policy + SparkDriver
+│   ├── walletService.ts             # High-level Effect v4 WalletService composing Custody + Policy +
+│   │                                # SparkDriver + nostr-effect LocalSignerPort
 │   └── simulator.ts                 # In-memory deterministic SparkHub + FakeSparkDriver for tests & Tear MBT
 └── tests/
-    ├── entropy.test.ts              # Official BIP-39 + NIP-06 + wallet-backup-v1.vectors.json parity tests
+    ├── entropy.test.ts              # Byte-exact parity: nostr-effect NIP-06 === legacy bip39Nip06.ts +
+    │                                # official BIP-39 & wallet-backup-v1.vectors.json
     ├── walletService.tear.ts        # Tear Effect 4 MBT suite (concurrent sends, policy caps, idempotency, retries)
     └── walletService.dst.ts         # Vitest DST export (failOnLeakedTimers: true)
 
@@ -209,7 +258,7 @@ apps/psionic-code/
     └── ...
 ```
 
-### 6.2 Unified "Same Entropy" Key Hierarchy (`IDR-00` Continuity)
+### 7.2 Unified "Same Entropy" Key Hierarchy (`IDR-00` Continuity)
 
 One canonical BIP-39 entropy root (`16 bytes` / 12 words by default, or `32 bytes` / 24 words on import) stored **once** in `~/.openagents/wallet/seed-v1.enc` (wrapped via OS Keychain `com.openagents.app.spark` / `seed-v1`):
 
@@ -225,24 +274,24 @@ One canonical BIP-39 entropy root (`16 bytes` / 12 words by default, or `32 byte
                    ┌──────────────────────┼──────────────────────┐
                    ▼                      ▼                      ▼
       ┌────────────────────────┐ ┌────────────────────┐ ┌─────────────────────────┐
-      │ Breez Spark SDK 0.32.0 │ │ Nostr Identity     │ │ Local Domain Subkeys    │
-      │ { type: "mnemonic" }   │ │ NIP-06 BIP-32      │ │ HKDF-SHA256(seed, info) │
+      │ Breez Spark SDK 0.32.0 │ │ nostr-effect       │ │ Local Domain Subkeys    │
+      │ { type: "mnemonic" }   │ │ IdentityKeys       │ │ HKDF-SHA256(seed, info) │
       │                        │ │ m/44'/1237'/0'/0/0 │ │                         │
       │ • Spark L2 balance     │ │ • npub1... pubkey  │ │ • NIP-ATIF owner trace  │
-      │ • BOLT11 send/receive  │ │ • NIP-98 HTTP auth │ │   encryption            │
-      │ • On-chain BTC deposit │ │ • NIP-AGENT 30187  │ │ • NIP-VAULT backup wrap │
-      │   & coop withdrawal    │ │ • Trace Seller auth│ │   (wallet-backup-v1)    │
-      │ • LNURL / LN Address   │ │                    │ │                         │
+      │ • BOLT11 send/receive  │ │ • LocalSignerPort  │ │   encryption            │
+      │ • On-chain BTC deposit │ │ • NIP-44 / NIP-98  │ │ • NIP-VAULT backup wrap │
+      │   & coop withdrawal    │ │ • NIP-59 / NIP-47  │ │   (wallet-backup-v1)    │
+      │ • LNURL / LN Address   │ │ • Trace Seller auth│ │                         │
       └────────────────────────┘ └────────────────────┘ └─────────────────────────┘
 ```
 
 **Critical Security & Custody Rules:**
 1. **Zero Entropy Duplication:** Psionic Code must **not** generate a second mnemonic at `~/.openagents/psionic-code/`. It resolves `~/.openagents/wallet/seed-v1.enc` (respecting `OPENAGENTS_WALLET_DIR`), so existing Trace Seller / OpenAgents CLI / NIP-06 identities and Spark balances automatically unify.
-2. **Never Leak Entropy to Models, Subagents, or ATIF Logs:** Wire `scrubBip39MnemonicsInText` (plus `nsec1...` and hex seed patterns) into Psionic Code's global tool-result and trajectory scrubber. Tool calls never receive or return mnemonics or private keys; recovery phrases are only printed on explicit interactive TTY `psionic-code wallet backup --reveal` with confirmation.
+2. **Never Leak Entropy to Models, Subagents, or ATIF Logs:** Pass callers the narrow `LocalSignerPort` from `nostr-effect/identity` (which zeroes caller key buffers and never exposes `mnemonic`/`nsec`), and wire `scrubBip39MnemonicsInText` (plus `nsec1...` and hex seed patterns) into Psionic Code's global tool-result and trajectory scrubber. Recovery phrases are only printed on explicit interactive TTY `psionic-code wallet backup --reveal` with confirmation.
 3. **Remote / Headless Worker Isolation (Future Phase 2):** As flagged in the 2026-10-17 audit (`90ae2804bb`), never copy raw root mnemonic entropy onto untrusted remote workers or CI boxes (doing so leaks the user's Nostr identity alongside the wallet). Use Breez SDK `connectWithSigner` / `ExternalSigners` or dedicated sub-account index / scoped spending allowances for remote agent hosts.
 4. **Separate SQLite DB per Network:** Keep Breez Spark state under `~/.openagents/wallet/spark-data/<network>/` (`bitcoin` vs `regtest`) so regtest development can never corrupt mainnet state.
 
-### 6.3 Solving Bun Single-File Binary & Purity Constraints in `apps/psionic-code`
+### 7.3 Solving Bun Single-File Binary & Purity Constraints in `apps/psionic-code`
 
 Psionic Code ships 5 standalone Bun-compiled binaries (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`) verified by `verify-local-bundle.ts` and `verify-cloud-bundle.ts`:
 
@@ -256,7 +305,7 @@ Psionic Code ships 5 standalone Bun-compiled binaries (`darwin-arm64`, `darwin-x
 3. **Native `bun:sqlite` Storage Adapter:**
    - Inside compiled Bun binaries, implement Breez SDK's `Storage` and `TreeStore` interfaces directly on Bun's built-in `bun:sqlite` (avoiding `node:sqlite` experimental flag differences and CJS `require('./storage/index.cjs')` bundling quirks in `@breeztech/breez-sdk-spark/nodejs/index.js`). Keep `nodeSqliteCompat.ts` for Node.js workspace tests and non-Bun consumers.
 
-### 6.4 Psionic Code UX Surfaces (CLI, TUI, and Policy-Gated Agent Tools)
+### 7.4 Psionic Code UX Surfaces (CLI, TUI, and Policy-Gated Agent Tools)
 
 1. **CLI Commands (`psionic-code wallet <subcommand>`):**
    - `wallet init [--import]` — initialize or import 12/24-word BIP-39 mnemonic into OS Keychain + `seed-v1.enc`, printing derived `npub` and Spark address (never echoing imported words to history/logs).
@@ -265,7 +314,7 @@ Psionic Code ships 5 standalone Bun-compiled binaries (`darwin-arm64`, `darwin-x
    - `wallet send <destination> [--amount-sats N] [--max-fee-sats F] [--dry-run]` — `prepareSendPayment` quote first, show exact amount + fee sats, require confirmation unless `--yes` within policy cap.
    - `wallet history [--limit N]` — recent sends/receives with payment hash, preimage, fee, status.
    - `wallet deposits` / `wallet claim <txid:vout>` / `wallet refund <txid:vout> <btc-addr>` — manage on-chain BTC deposits cleanly.
-   - `wallet backup [--format nip-vault]` — export encrypted `openagents.wallet-backup.v1` JCS blob (or interactive TTY recovery verification).
+   - `wallet backup [--format nip-vault]` — export encrypted `openagents.wallet-backup.v1` JCS blob (using `nostr-effect/nip44`, or interactive TTY recovery verification).
 2. **Interactive TUI Slash Commands:**
    - `/wallet` (concise status summary: balance, `npub`, Spark address, remaining daily spend cap)
    - `/wallet receive [sats] [memo]`
@@ -279,18 +328,21 @@ Psionic Code ships 5 standalone Bun-compiled binaries (`darwin-arm64`, `darwin-x
 
 ---
 
-## 7. Recommended Execution Sequence & Verification Gates
+## 8. Revised Execution Sequence & Verification Gates
 
+0. **Phase 0 — Modernize & Release `OpenAgentsInc/nostr-effect` (`0.0.13` → `0.1.0`):**
+   - In `~/work/nostr-effect`: upgrade `effect` (`4.0.0-beta.94` → `^4.2.0`), move server-only `postgres` (and relay server deps) out of mandatory root `dependencies` into `optionalDependencies`, export `mnemonicToEntropy` / `entropyToMnemonic` from `src/core/Nip06.ts` & `src/wrappers/nip06.ts`, verify `pnpm run verify` passes, and publish `nostr-effect@0.1.0` (including the 11 unreleased `origin/main` commits).
 1. **Phase 1 — Extract `@openagentsinc/wallet` & Upgrade Breez SDK `0.29.0` → `0.32.0`:**
-   - Move `packages/trace-seller/src/wallet/` into `packages/wallet/`, bump `@breeztech/breez-sdk-spark` to `0.32.0`, update `Bolt11InvoiceDescription` (`memo`/`descriptionHash`), `NetworkError` `.kind` mapping, and `checkLightningAddressAvailable({ request })`.
-   - Add 128/256-bit `entropyToMnemonic`/`mnemonicToEntropy`, full wallet operations (`claimDeposit`, `refundDeposit`, on-chain send, LNURL, Lightning Address, `fetchHtlcPayments`), and deterministic `SpendPolicy`.
+   - Move `packages/trace-seller/src/wallet/` into `packages/wallet/`, depend on `nostr-effect@0.1.0` and `@breeztech/breez-sdk-spark@0.32.0`.
+   - Replace hand-rolled `bip39Nip06.ts` + `bip39Words.ts` with `nostr-effect/nip06`, `nostr-effect/identity`, `nostr-effect/signer`, `nostr-effect/nip19`, `nostr-effect/nip44`, and `nostr-effect/nip98`, proving byte-exact parity against existing `deriveNip06AgentIdentity` test vectors before removing the old file.
+   - Update Breez Spark driver for `0.32.0`: `Bolt11InvoiceDescription` (`memo`/`descriptionHash`), `NetworkError` `.kind` mapping, `checkLightningAddressAvailable({ request })`, plus full wallet operations (`claimDeposit`, `refundDeposit`, on-chain send, LNURL, Lightning Address, `fetchHtlcPayments`) and deterministic `SpendPolicy`.
    - Re-point `packages/trace-seller` to `@openagentsinc/wallet` and verify `pnpm check:packages && pnpm test:packages`.
 2. **Phase 2 — Restore Tear MBT/DST + Official Derivation Vectors:**
    - Port and expand `walletService.tear.ts` and `walletService.dst.ts` from `e9f4c85cb7` into `packages/wallet/tests/`, register in `scripts/tear-runner.mjs`, and verify `pnpm test:tear && pnpm test:tear:dst && pnpm test:tear:pins:check`.
-   - Verify byte-exact BIP-39 / NIP-06 / `wallet-backup-v1.vectors.json` parity so existing seeds derive identical `npub` and Spark addresses.
+   - Verify byte-exact BIP-39 / NIP-06 (`nostr-effect/nip06`) / `wallet-backup-v1.vectors.json` parity so existing seeds derive identical `npub` and Spark addresses.
 3. **Phase 3 — Integrate `#capabilities/wallet` into `apps/psionic-code` & Solve Bun Binary Packaging:**
    - Implement `bunSqliteStorage.ts` + lazy WASM asset loading for `apps/psionic-code/scripts/build-npm.ts`.
-   - Wire CLI `psionic-code wallet ...`, TUI `/wallet`, policy-gated agent tools, and `scrubBip39MnemonicsInText` into Psionic Code.
+   - Wire CLI `psionic-code wallet ...`, TUI `/wallet`, policy-gated agent tools, `LocalSignerPort`, and `scrubBip39MnemonicsInText` into Psionic Code.
    - Verify `pnpm --dir apps/psionic-code check && pnpm --dir apps/psionic-code test:local && pnpm --dir apps/psionic-code test:cloud && pnpm --dir apps/psionic-code verify:purity`.
 4. **Phase 4 — Real End-to-End Regtest & Compiled Binary Verification (Done = Real Thing Works):**
-   - Run real Breez SDK `0.32.0` regtest flow from a **compiled `psionic-code` binary** (`wallet init` → `wallet status` → `wallet receive` → fund/pay → `wallet history` → `wallet send` → verify NIP-06 `npub` matches same entropy) before declaring the wallet shipped.
+   - Run real Breez SDK `0.32.0` regtest flow from a **compiled `psionic-code` binary** (`wallet init` → `wallet status` → `wallet receive` → fund/pay → `wallet history` → `wallet send` → verify `nostr-effect` NIP-06 `npub` matches same entropy) before declaring the wallet shipped.
