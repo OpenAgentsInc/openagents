@@ -380,6 +380,12 @@ importers:
       '@openagentsinc/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@opentui/core':
+        specifier: 0.9.18
+        version: 0.9.18(patch_hash=c9fbfc533004272adfe7cdefc02c033bdd3d93d4f9508426497518bcc6394460)(typescript@5.9.3)(web-tree-sitter@0.25.10)
+      '@opentui/keymap':
+        specifier: 0.9.18
+        version: 0.9.18(react@19.3.1)(typescript@5.9.3)(web-tree-sitter@0.25.10)
       '@storybook/addon-a11y':
         specifier: 8.6.14
         version: 8.6.14(storybook@8.6.14(prettier@3.10.1)(supports-color@7.2.0))

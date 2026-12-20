@@ -889,6 +889,11 @@
     z-index: 1;
   }
 
+  .oa-codeblock-pre,
+  .oa-tui-frame-screen {
+    font-family: var(--font-mono);
+  }
+
   .oa-codeblock-pre {
     overflow: auto;
     display: block;
@@ -896,11 +901,94 @@
     margin: 0;
     background: transparent;
     color: var(--color-text);
-    font-family: var(--font-mono);
     font-size: 0.85em;
     font-weight: var(--font-weight-normal);
     line-height: 1.55;
     white-space: pre;
+  }
+
+  .oa-tui-frame {
+    display: inline-flex;
+    flex-direction: column;
+    max-width: 100%;
+    border: 1px solid var(--oa-hairline);
+    border-radius: var(--oa-radius-card);
+    background-color: var(--oa-void);
+    overflow: hidden;
+  }
+
+  .oa-tui-frame[data-focused="true"] {
+    border-color: var(--oa-hairline-strong);
+  }
+
+  .oa-tui-frame-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--oa-hairline-subtle);
+    background-color: var(--oa-surface-0);
+    font-size: var(--text-micro);
+    line-height: 16px;
+    color: var(--oa-ink-muted);
+  }
+
+  .oa-tui-frame-title {
+    color: var(--oa-ink-primary);
+    font-weight: 500;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .oa-tui-frame-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .oa-tui-frame-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 8px;
+    border: 1px solid var(--oa-hairline-subtle);
+    border-radius: var(--oa-radius-full);
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
+    line-height: 16px;
+  }
+
+  .oa-tui-frame-chip[data-live="true"] {
+    border-color: var(--oa-sem-ok);
+    color: var(--oa-sem-ok);
+  }
+
+  .oa-tui-frame-screen {
+    overflow: auto;
+    display: block;
+    margin: 0;
+    padding: 12px 14px;
+    background-color: var(--oa-void);
+    color: var(--oa-ink-primary);
+    font-size: var(--text-code);
+    line-height: 1.35;
+    letter-spacing: 0;
+    white-space: pre;
+    font-variant-ligatures: none;
+    outline: none;
+  }
+
+  .oa-tui-frame-row {
+    display: inline;
+  }
+
+  .oa-tui-frame-cursor {
+    background-color: var(--oa-ink-primary);
+    color: var(--oa-void);
   }
 
   /* =============================================

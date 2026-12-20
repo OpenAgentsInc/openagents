@@ -12,7 +12,7 @@
 
 - `packages/ui/src/**/*.stories.ts` holds 135+ colocated `defineStories` modules (`Foundations`, `Primitives`, `Patterns`, `Screens`), collected by `packages/ui/src/library/registry.ts` and verified in Vitest via `HtmlServer.renderToHtml` and `HtmlPlay`.
 - `apps/web` mounts `LibraryShell` at `/library` inside the live product shell with zero extra dependencies in `packages/ui/package.json`.
-- `packages/storybook-effect-ui` (`@openagentsinc/storybook-effect-ui`) and `apps/storybook` (`@openagentsinc/storybook`) consume the same `packages/ui/src/**/*.stories.ts` files unmodified alongside `.mdx` guides, interactive `Schema` Controls, MVU state/phase telemetry, Darklit word-budget linting, and `@storybook/addon-a11y`.
+- `packages/storybook-effect-ui` (`@openagentsinc/storybook-effect-ui`) and `apps/storybook` (`@openagentsinc/storybook`) consume the same `packages/ui/src/**/*.stories.ts` files unmodified alongside `.mdx` guides, interactive `Schema` Controls, MVU state/phase telemetry, Darklit word-budget linting, `@storybook/addon-a11y`, and the live `@opentui/core` `Terminal/*` catalog (`TuiFrame` + `apps/storybook/src/tui/`) rendering all 54 `apps/psionic-code/src/tui` terminal UI modules interactively in `storybook dev` and via pre-rendered cell snapshots in `storybook build`.
 
 ### 1.2 How `/library` and `@openagentsinc/storybook-effect-ui` complement each other
 

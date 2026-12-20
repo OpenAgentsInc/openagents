@@ -5,6 +5,12 @@
     "noEmit": true
   },
   "include": [
-    "./.storybook/**/*.ts"
+    "./.storybook/**/*.ts",
+    "./src/tui/types.ts",
+    "./src/tui/virtualSnapshots.d.ts",
+    "./src/tui/TuiSceneStage.ts",
+    "./src/tui/storyHelpers.ts",
+    "./src/tui/vitePlugin.ts",
+    "./stories/**/*.ts"
   ]
 }

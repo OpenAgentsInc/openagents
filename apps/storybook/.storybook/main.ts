@@ -2,6 +2,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import tailwindcss from "@tailwindcss/vite"
 import type { StorybookConfig } from "@openagentsinc/storybook-effect-ui"
+import { openTuiStorybookPlugin } from "../src/tui/vitePlugin.ts"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(here, "../../..")
@@ -11,7 +12,8 @@ const config: StorybookConfig = {
   framework: "@openagentsinc/storybook-effect-ui",
   stories: [
     "../docs/**/*.mdx",
-    "../../../packages/ui/src/**/*.stories.ts"
+    "../../../packages/ui/src/**/*.stories.ts",
+    "../stories/**/*.stories.ts"
   ],
   addons: [
     {
@@ -40,7 +42,16 @@ const config: StorybookConfig = {
   },
   viteFinal: async (viteConfig) => ({
     ...viteConfig,
-    plugins: [...(viteConfig.plugins ?? []), tailwindcss()],
+    plugins: [...(viteConfig.plugins ?? []), tailwindcss(), openTuiStorybookPlugin()],
+    optimizeDeps: {
+      ...viteConfig.optimizeDeps,
+      include: [
+        ...(viteConfig.optimizeDeps?.include ?? []),
+        "effect",
+        "effect/ui",
+        "effect/ui/html"
+      ]
+    },
     server: {
       ...viteConfig.server,
       fs: {

@@ -26,7 +26,7 @@ const preview: Preview = {
     },
     options: {
       storySort: {
-        order: ["Overview", "Foundations", "Primitives", "Patterns", "Screens"]
+        order: ["Overview", "Foundations", "Primitives", "Patterns", "Screens", "Terminal"]
       }
     }
   }
