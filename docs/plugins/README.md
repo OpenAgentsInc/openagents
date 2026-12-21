@@ -40,6 +40,7 @@ flowchart TD
 | **[01-manifest-tiers-and-authoring.md](./01-manifest-tiers-and-authoring.md)** | `openagents.plugin.manifest.v2` schema, the 4 trust tiers, all 10 capability slots, authoring Tier-2 `activate($)` mods & Tier-3 `Plugin.define` engine plugins, quarantine keys, Ed25519 signing, and data-only foreign directory ingestion. |
 | **[02-runtime-sandboxes-brokers-and-routing.md](./02-runtime-sandboxes-brokers-and-routing.md)** | `ModWorkerSupervisor` (`256 MiB` isolate, `SharedArrayBuffer` hang blame, opaque `HandleId`s), `execute_batch` (`V.Taint` + LIFO rollback), `SessionNonceSecretVault` + `LastHopCredentialProxy`, `PluginCliShimBroker` + `binaryPins` TOFU, `DPoP`/`id-jag` OAuth, KV-safe `Snapshot A` routing, TUI slots, and OOP `oa-mcp-app://` sandboxing. |
 | **[03-psionic-gym-evals-and-royalty-clearing.md](./03-psionic-gym-evals-and-royalty-clearing.md)** | `psi plugin validate \| test \| eval`, `ext-eval-v2` Reach/Restraint/Safety scoring, Wald 95% CIs, dispute payout parity, `/plugin-studio` & `ATIF` trace distillation, Nostr wire kinds (`3184`–`3198`), conservation-checked royalty sweeping, and Blossom/BEP-52 distribution. |
+| **[04-zero-core-all-plugins-audit.md](./04-zero-core-all-plugins-audit.md)** | Line-exact audit & roadmap for **Zero-Core ("Bare Model") Mode**: decomposing all remaining core tools, 85 slash commands, system-prompt blocks, and per-turn injections into toggleable `psionic/*` plugins so disabling everything yields raw base-model chat with `0` prompt/tool overhead. |
 
 ---
 
