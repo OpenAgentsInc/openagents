@@ -1018,8 +1018,10 @@ export function reconcilePlugins(options: ReconcilePluginsOptions = {}): Reconci
       quarantineState
     })
 
-    const isAdminEnabled = ledger.scopedRules.admin.enabled.includes(snapshot.pluginId)
-    const discoveryScope: PluginConfigScope = isAdminEnabled ? "admin" : "user"
+    const isAdminTrusted =
+      ledger.scopedRules.admin.enabled.includes(snapshot.pluginId) ||
+      ledger.scopedRules.admin.disabled.includes(snapshot.pluginId)
+    const discoveryScope: PluginConfigScope = isAdminTrusted ? "admin" : "user"
     const normalizedSigner = snapshot.signerPubkey?.toLowerCase() ?? null
     let signerTrusted =
       normalizedSigner !== null ? effectiveTrustedSigners.has(normalizedSigner) : false
@@ -1043,7 +1045,7 @@ export function reconcilePlugins(options: ReconcilePluginsOptions = {}): Reconci
       snapshot,
       discoveryScope,
       // Never derive `isFirstPartyTrusted` from self-declared `trustTier` (`C2-09`)!
-      isFirstPartyTrusted: isAdminEnabled || hasVerifiedFirstPartySig || isVerifiedBundledFirstParty
+      isFirstPartyTrusted: isAdminTrusted || hasVerifiedFirstPartySig || isVerifiedBundledFirstParty
     })
     metaByPluginKey.set(`${snapshot.pluginId}@${snapshot.releaseDigest}`, {
       installed: true,

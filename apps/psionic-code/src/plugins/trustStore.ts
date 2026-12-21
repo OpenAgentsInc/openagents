@@ -413,7 +413,21 @@ export function disableAllPlugins(
     updatedAtMs: options.nowMs ?? Date.now(),
     disableAllDefaults: true,
     scopedRules: {
-      ...current.scopedRules,
+      admin: {
+        enabled: [...current.scopedRules.admin.enabled],
+        disabled: [
+          ...new Set([...current.scopedRules.admin.disabled, ...current.scopedRules.admin.enabled])
+        ].sort()
+      },
+      profile: {
+        enabled: [...current.scopedRules.profile.enabled],
+        disabled: [
+          ...new Set([
+            ...current.scopedRules.profile.disabled,
+            ...current.scopedRules.profile.enabled
+          ])
+        ].sort()
+      },
       user: {
         enabled: [],
         disabled: [...nextDisabled].sort()
@@ -463,14 +477,22 @@ export function enableAllPlugins(
   const enabledInstalled = Object.values(current.installed)
     .filter((entry) => !entry.revoked)
     .map((entry) => entry.pluginId)
+  const enabledInstalledSet = new Set(enabledInstalled)
   const { disableAllDefaults: _omitted, ...rest } = current
   const next: HostTrustLedgerData = {
     ...rest,
     updatedAtMs: options.nowMs ?? Date.now(),
     scopedRules: {
-      ...current.scopedRules,
+      admin: {
+        enabled: [...current.scopedRules.admin.enabled],
+        disabled: current.scopedRules.admin.disabled.filter((id) => !enabledInstalledSet.has(id))
+      },
+      profile: {
+        enabled: [...current.scopedRules.profile.enabled],
+        disabled: current.scopedRules.profile.disabled.filter((id) => !enabledInstalledSet.has(id))
+      },
       user: {
-        enabled: [...new Set(enabledInstalled)].sort(),
+        enabled: [...enabledInstalledSet].sort(),
         disabled: []
       }
     }

@@ -388,10 +388,16 @@ export class PluginsControlCenterController {
       if (this.options.onToggleEnabled) {
         this.options.onToggleEnabled(entry.snapshot.pluginId, nextEnabled)
       } else {
+        const targetScope =
+          entry.decidingScope === "admin" || entry.decidingScope === "profile"
+            ? entry.decidingScope
+            : entry.discoveryScope === "admin"
+              ? "admin"
+              : "user"
         setHostPluginEnablement(
           {
             pluginId: entry.snapshot.pluginId,
-            scope: "user",
+            scope: targetScope,
             enabled: nextEnabled
           },
           {
