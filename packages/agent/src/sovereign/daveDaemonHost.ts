@@ -23,6 +23,7 @@ import {
   PolicyTreasurySigner,
   type SovereignTreasuryPolicyConfig
 } from "./policyTreasurySigner.ts"
+import type { SovereignSettlementRail } from "./realSparkRail.ts"
 import { SovereignCoreEngine } from "./sovereignCoreWasm.ts"
 import type { LlmInferenceBackend } from "./x402ComputeBroker.ts"
 
@@ -38,8 +39,10 @@ export interface DaveDaemonHostOptions {
   readonly policySignerIndex?: number | undefined
   readonly taprootPubkeyHex?: string | undefined
   readonly taprootAddress?: string | undefined
+  readonly sparkAddress?: string | undefined
   readonly initialBalanceSats?: number | undefined
   readonly treasuryPolicy?: SovereignTreasuryPolicyConfig | undefined
+  readonly settlementRail?: SovereignSettlementRail | undefined
   readonly healthHost?: string | undefined
   readonly healthPort?: number | undefined
   readonly core?: SovereignCoreEngine | undefined
@@ -115,6 +118,7 @@ export async function startDaveDaemonHost(
       share: options.policyShareCredential,
       taprootPubkeyHex: options.taprootPubkeyHex ?? group.agentPubkeyHex,
       taprootAddress: options.taprootAddress ?? `bc1p${group.agentPubkeyHex.slice(0, 58)}`,
+      ...(options.sparkAddress ? { sparkAddress: options.sparkAddress } : {}),
       initialBalanceSats: options.initialBalanceSats ?? 1_000,
       policy: options.treasuryPolicy ?? {
         allowanceSats: ledger.maxDailyGlobalSats,
@@ -126,9 +130,13 @@ export async function startDaveDaemonHost(
         startsAtSec: Math.floor(Date.now() / 1000) - 60,
         expiresAtSec: Math.floor(Date.now() / 1000) + 365 * 86_400
       },
+      ...(options.settlementRail ? { settlementRail: options.settlementRail } : {}),
       customSpendValidator: ledger.createShare2SpendValidator()
     })
     policySigner.start()
+    if (options.settlementRail) {
+      await policySigner.syncFromSettlementRail()
+    }
   }
 
   const daemon = await DaveSovereignBrokerDaemon.start({

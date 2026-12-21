@@ -1,6 +1,8 @@
 import crypto from "node:crypto"
 import zlib from "node:zlib"
+import { chacha20Xor } from "@openagentsinc/shared/e2ee-v3-primitives.ts"
 import {
+  deriveSecp256k1SharedX,
   npubToPubkeyHex,
   pubkeyHexToNpub,
   signNostrEvent,
@@ -88,13 +90,7 @@ export function nip44DeriveConversationKey(
   privateKeyHex: string,
   peerPubkeyX32Hex: string
 ): Buffer {
-  const ecdh = crypto.createECDH("secp256k1")
-  ecdh.setPrivateKey(Buffer.from(privateKeyHex, "hex"))
-  const compressedPeer = Buffer.concat([
-    Buffer.from([0x02]),
-    Buffer.from(peerPubkeyX32Hex.toLowerCase(), "hex")
-  ])
-  const sharedX32 = ecdh.computeSecret(compressedPeer)
+  const sharedX32 = Buffer.from(deriveSecp256k1SharedX(privateKeyHex, peerPubkeyX32Hex))
   return crypto.createHmac("sha256", Buffer.from("nip44-v2", "utf8")).update(sharedX32).digest()
 }
 
@@ -111,10 +107,7 @@ export function nip44EncryptV2(conversationKey32: Buffer, plaintext: string): st
   const chachaNonce12 = keys.subarray(32, 44)
   const hmacKey = keys.subarray(44, 76)
 
-  const iv16 = Buffer.alloc(16, 0)
-  chachaNonce12.copy(iv16, 4)
-  const cipher = crypto.createCipheriv("chacha20", chachaKey, iv16)
-  const ciphertext = Buffer.concat([cipher.update(padded), cipher.final()])
+  const ciphertext = Buffer.from(chacha20Xor(chachaKey, 0, chachaNonce12, padded))
   const mac = crypto.createHmac("sha256", hmacKey).update(nonce).update(ciphertext).digest()
 
   padded.fill(0)
@@ -145,10 +138,7 @@ export function nip44DecryptV2(conversationKey32: Buffer, payloadBase64: string)
     throw new Error("NIP-44 v2 HMAC verification failed")
   }
 
-  const iv16 = Buffer.alloc(16, 0)
-  chachaNonce12.copy(iv16, 4)
-  const decipher = crypto.createDecipheriv("chacha20", chachaKey, iv16)
-  const padded = Buffer.concat([decipher.update(ciphertext), decipher.final()])
+  const padded = Buffer.from(chacha20Xor(chachaKey, 0, chachaNonce12, ciphertext))
   keys.fill(0)
 
   const plainLen = padded.readUInt16BE(0)

@@ -211,6 +211,40 @@ export const getPublicKeyHex = (privateKeyHex: string): string => {
 }
 
 /**
+ * Computes the 32-byte x-coordinate of the secp256k1 ECDH shared point
+ * `privateKey * lift_x(peerPubkeyX32)` (NIP-44 v2 §3.1).
+ *
+ * Pure BigInt implementation — works identically in Node.js, Bun (where
+ * `crypto.createECDH("secp256k1")` throws), and browsers.
+ */
+export const deriveSecp256k1SharedX = (
+  privateKeyHex: string,
+  peerPubkeyX32Hex: string
+): Uint8Array => {
+  const cleanPriv = privateKeyHex.trim().toLowerCase()
+  const cleanPeer = peerPubkeyX32Hex.trim().toLowerCase()
+  if (!HEX_64_RE.test(cleanPriv)) {
+    throw new Error("Invalid secp256k1 private key: expected 64 lowercase hex characters.")
+  }
+  if (!HEX_64_RE.test(cleanPeer)) {
+    throw new Error("Invalid secp256k1 peer x-only public key: expected 64 lowercase hex characters.")
+  }
+  const d = BigInt(`0x${cleanPriv}`)
+  if (d <= 0n || d >= SECP256K1_N) {
+    throw new Error("Invalid secp256k1 private key scalar range.")
+  }
+  const peer = liftX(BigInt(`0x${cleanPeer}`))
+  if (!peer) {
+    throw new Error("Invalid secp256k1 peer x-only public key: not on curve.")
+  }
+  const shared = toAffine(pointMul({ x: peer.x, y: peer.y, z: 1n }, d))
+  if (!shared) {
+    throw new Error("Failed to compute secp256k1 ECDH shared secret.")
+  }
+  return bigintToBytes32(shared.x)
+}
+
+/**
  * Signs a 32-byte message digest (64 hex chars) using BIP-340 Schnorr over secp256k1.
  * Returns a 64-byte signature encoded as 128 lowercase hex chars.
  */

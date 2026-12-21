@@ -41,6 +41,7 @@ export interface EarnChatToolCallWire {
     readonly name: string
     readonly arguments: string
   }
+  readonly extra_content?: Record<string, unknown> | undefined
 }
 
 export type EarnConciergeWireMessage =
@@ -50,6 +51,7 @@ export type EarnConciergeWireMessage =
       readonly role: "assistant"
       readonly content: string | null
       readonly tool_calls?: ReadonlyArray<EarnChatToolCallWire> | undefined
+      readonly extra_content?: Record<string, unknown> | undefined
     }
   | {
       readonly role: "tool"
@@ -80,6 +82,7 @@ export interface EarnConciergeSessionOptions extends EarnToolRuntimeOptions {
 interface ParsedSseCompletionTurn {
   readonly content: string
   readonly toolCalls: ReadonlyArray<EarnChatToolCallWire>
+  readonly extraContent?: Record<string, unknown> | undefined
 }
 
 async function consumeOpenAiChatCompletionStream(
@@ -93,6 +96,7 @@ async function consumeOpenAiChatCompletionStream(
         readonly message?: {
           readonly content?: string | null
           readonly tool_calls?: ReadonlyArray<EarnChatToolCallWire>
+          readonly extra_content?: Record<string, unknown>
         }
       }>
     }
@@ -101,7 +105,8 @@ async function consumeOpenAiChatCompletionStream(
     if (text && onTextDelta) onTextDelta(text)
     return {
       content: text,
-      toolCalls: Array.isArray(msg?.tool_calls) ? msg.tool_calls : []
+      toolCalls: Array.isArray(msg?.tool_calls) ? msg.tool_calls : [],
+      ...(msg?.extra_content ? { extraContent: msg.extra_content } : {})
     }
   }
 
@@ -109,9 +114,10 @@ async function consumeOpenAiChatCompletionStream(
   const decoder = new TextDecoder()
   let buffer = ""
   let fullContent = ""
+  let messageExtraContent: Record<string, unknown> | undefined
   const toolBuilders = new Map<
     number,
-    { id: string; name: string; args: string }
+    { id: string; name: string; args: string; extraContent?: Record<string, unknown> | undefined }
   >()
 
   const processLine = (rawLine: string) => {
@@ -133,6 +139,17 @@ async function consumeOpenAiChatCompletionStream(
         : undefined
     if (!delta) return
 
+    if (
+      typeof delta["extra_content"] === "object" &&
+      delta["extra_content"] !== null &&
+      !Array.isArray(delta["extra_content"])
+    ) {
+      messageExtraContent = {
+        ...(messageExtraContent ?? {}),
+        ...(delta["extra_content"] as Record<string, unknown>)
+      }
+    }
+
     if (typeof delta["content"] === "string" && delta["content"].length > 0) {
       fullContent += delta["content"]
       onTextDelta?.(delta["content"])
@@ -150,6 +167,16 @@ async function consumeOpenAiChatCompletionStream(
         }
         if (typeof tc["id"] === "string" && tc["id"]) {
           existing.id = tc["id"]
+        }
+        if (
+          typeof tc["extra_content"] === "object" &&
+          tc["extra_content"] !== null &&
+          !Array.isArray(tc["extra_content"])
+        ) {
+          existing.extraContent = {
+            ...(existing.extraContent ?? {}),
+            ...(tc["extra_content"] as Record<string, unknown>)
+          }
         }
         const fn =
           typeof tc["function"] === "object" && tc["function"] !== null
@@ -192,10 +219,15 @@ async function consumeOpenAiChatCompletionStream(
       function: {
         name: v.name.trim(),
         arguments: v.args || "{}"
-      }
+      },
+      ...(v.extraContent ? { extra_content: v.extraContent } : {})
     }))
 
-  return { content: fullContent, toolCalls }
+  return {
+    content: fullContent,
+    toolCalls,
+    ...(messageExtraContent ? { extraContent: messageExtraContent } : {})
+  }
 }
 
 export class EarnConciergeSession {
@@ -358,7 +390,11 @@ export class EarnConciergeSession {
       const turn = await consumeOpenAiChatCompletionStream(res, callbacks?.onTextDelta)
       if (turn.toolCalls.length === 0) {
         finalAssistantText = turn.content.trim()
-        this.wireMessages.push({ role: "assistant", content: finalAssistantText })
+        this.wireMessages.push({
+          role: "assistant",
+          content: finalAssistantText,
+          ...(turn.extraContent ? { extra_content: turn.extraContent } : {})
+        })
         if (finalAssistantText) {
           this.displayHistory.push({ role: "assistant", text: finalAssistantText })
         }
@@ -368,7 +404,8 @@ export class EarnConciergeSession {
       this.wireMessages.push({
         role: "assistant",
         content: turn.content || null,
-        tool_calls: turn.toolCalls
+        tool_calls: turn.toolCalls,
+        ...(turn.extraContent ? { extra_content: turn.extraContent } : {})
       })
       if (turn.content.trim()) {
         finalAssistantText += `${turn.content.trim()}\n`

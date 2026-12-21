@@ -2,6 +2,14 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.6.0-rc.3] - 2026-12-21
+
+### Release Candidate (`rc` — `latest` remains `0.5.1` GA)
+- **Live E2E Earn Mode Fixes (`earn ask`, Bun NIP-44 v2 & Token Scrubbing Parity):**
+  - Preserves Gemini `extra_content.google.thought_signature` across multi-turn OpenAI-compat SSE tool calls in `EarnConciergeSession`, eliminating HTTP 400 `missing a thought_signature` errors on live `google/gemini-helium` `earn ask` and `/earn` Chat turns.
+  - Replaces Node-only `crypto.createECDH("secp256k1")` and `crypto.createCipheriv("chacha20")` in `@openagentsinc/trace-seller` (`daveNostrClient.ts`) with pure-TS `deriveSecp256k1SharedX` (`nip-schnorr.ts`) and `chacha20Xor` (`e2ee-v3-primitives.ts`) so NIP-44 v2 negotiation and trace delivery work natively inside compiled Bun binaries.
+  - Aligns `preparer.ts` redaction rules with all `atif-traces.ts` token families (`oa_at_`, `oa_rt_`, `oa_agent_`, `oa_sk_`, `oak_`, `smct_`, `glpat-`, `AIza`), includes `sourceHarness` + `expiresInDays` in `earn_scan_traces`, avoids Claude Code subagent `trajectoryId` fan-out, skips individually blocked traces instead of aborting an entire `[s]` quick-scan batch, and wires `settlementRail` + `syncFromSettlementRail()` in `startDaveDaemonHost`.
+
 ## [0.6.0-rc.2] - 2026-12-21
 
 ### Release Candidate (`rc` — `latest` remains `0.5.1` GA)

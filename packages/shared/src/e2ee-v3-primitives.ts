@@ -608,7 +608,7 @@ const chacha20Block = (key32: Uint8Array, counter: number, nonce12: Uint8Array):
   return leBytesFromWords(working, 64)
 }
 
-const chacha20Xor = (
+export const chacha20Xor = (
   key32: Uint8Array,
   counter: number,
   nonce12: Uint8Array,

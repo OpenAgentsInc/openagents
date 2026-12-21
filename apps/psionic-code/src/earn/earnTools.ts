@@ -507,6 +507,8 @@ export class EarnToolController {
             traces: traces.map((t) => ({
               trajectoryId: t.trajectoryId,
               sessionId: t.sessionId,
+              sourceHarness: t.sourceHarness,
+              ...(typeof t.expiresInDays === "number" ? { expiresInDays: t.expiresInDays } : {}),
               stepCount: t.stepCount,
               toolCallCount: t.toolCallCount,
               hasVerifiedPassAfterEdit: t.hasVerifiedPassAfterEdit,
@@ -532,14 +534,20 @@ export class EarnToolController {
           const scanned = await scanEarnUnsoldTraces({
             sessionDirs: this.opts.sessionDirs,
             traceSellerDir,
-            limit: 25
+            limit: requestedIds && requestedIds.size > 0 ? 50 : 8
           })
+          // Prefer exact sessionId matches first so Claude Code subagents sharing a parent
+          // trajectoryId don't fan out into unintended sibling bundles.
+          const sessionMatches =
+            requestedIds && requestedIds.size > 0
+              ? scanned.filter((t) => requestedIds.has(t.sessionId))
+              : []
           const targetTraces =
             requestedIds && requestedIds.size > 0
-              ? scanned.filter(
-                  (t) => requestedIds.has(t.trajectoryId) || requestedIds.has(t.sessionId)
-                )
-              : scanned
+              ? sessionMatches.length > 0
+                ? sessionMatches
+                : scanned.filter((t) => requestedIds.has(t.trajectoryId))
+              : scanned.slice(0, 6)
 
           if (targetTraces.length === 0) {
             return JSON.stringify({
@@ -550,25 +558,35 @@ export class EarnToolController {
           }
 
           const prepared: Array<PreparedTraceBundle> = []
+          const skippedBlocked: Array<{ readonly sessionId: string; readonly reason: string }> = []
           let totalRedactions = 0
           for (const t of targetTraces) {
-            const bundle = await prepareTraceForSaleAsync({
-              filePath: t.filePath,
-              sessionId: t.sessionId,
-              visibility,
-              traceSellerDir
-            })
+            let bundle: PreparedTraceBundle
+            try {
+              bundle = await prepareTraceForSaleAsync({
+                filePath: t.filePath,
+                sessionId: t.sessionId,
+                visibility,
+                traceSellerDir
+              })
+            } catch (prepErr) {
+              skippedBlocked.push({
+                sessionId: t.sessionId,
+                reason: prepErr instanceof Error ? prepErr.message : String(prepErr)
+              })
+              continue
+            }
             // Enforce freestanding zero-mutant Coax Wasm secret-scrub tripwire (`#14966`)
             const wasmScan = scanSecretBytesWithCoaxWasm(
               new TextEncoder().encode(bundle.canonicalAtifJsonl)
             )
             const tsScan = scanAtifForSecrets(bundle.canonicalAtifJsonl)
             if (!wasmScan.clean || !tsScan.ok) {
-              return JSON.stringify({
-                ok: false,
-                code: "secret_tripwire_blocked",
-                error: `Fail-closed secret tripwire blocked trajectory '${t.trajectoryId}' (${!wasmScan.clean ? wasmScan.firstKind : "atif_secret"}).`
+              skippedBlocked.push({
+                sessionId: t.sessionId,
+                reason: `secret_tripwire_blocked (${!wasmScan.clean ? wasmScan.firstKind : "atif_secret"})`
               })
+              continue
             }
             const r = bundle.redactionSummary
             totalRedactions +=
@@ -581,11 +599,21 @@ export class EarnToolController {
           }
           this.preparedCache = prepared
 
+          if (prepared.length === 0 && skippedBlocked.length > 0) {
+            return JSON.stringify({
+              ok: false,
+              code: "secret_tripwire_blocked",
+              error: `Fail-closed secret tripwire blocked all ${skippedBlocked.length} selected trace(s): ${skippedBlocked[0]?.reason ?? "secret detected"}.`,
+              skippedBlocked
+            })
+          }
+
           return JSON.stringify({
             ok: true,
             visibility,
             termsVersion: TRACE_PURCHASE_TERMS_VERSION,
             preparedCount: prepared.length,
+            ...(skippedBlocked.length > 0 ? { skippedBlockedCount: skippedBlocked.length, skippedBlocked } : {}),
             coaxWasmSecretScrubClean: true,
             totalRedactionsApplied: totalRedactions,
             bundles: prepared.map((b) => ({

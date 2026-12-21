@@ -45,15 +45,23 @@ const SECRET_SUBSTRINGS: ReadonlyArray<{ readonly label: string; readonly re: Re
   },
   {
     label: "openagents_token",
-    re: /\boa_(?:live|test|pat|sess)_[A-Za-z0-9_-]{12,}\b/g
+    re: /\b(?:oa_(?:live|test|pat|sess|at|rt|agent|sk)_[A-Za-z0-9._-]{12,}|oak_[A-Za-z0-9]+\.[A-Za-z0-9_-]{8,}|smct_[A-Za-z0-9_-]{12,})\b/g
   },
   {
     label: "openai_or_anthropic_key",
-    re: /\bsk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{20,}\b/g
+    re: /\bsk-(?:ant-|proj-|svcacct-|or-|live-|test-)?[A-Za-z0-9_-]{16,}\b/g
   },
   {
     label: "github_token",
-    re: /\b(?:gh[pousr]_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{24,})\b/g
+    re: /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g
+  },
+  {
+    label: "gitlab_token",
+    re: /\bglpat-[A-Za-z0-9_-]{16,}\b/g
+  },
+  {
+    label: "google_api_key",
+    re: /\bAIza[0-9A-Za-z_-]{30,}\b/g
   },
   {
     label: "aws_access_key",
@@ -61,11 +69,11 @@ const SECRET_SUBSTRINGS: ReadonlyArray<{ readonly label: string; readonly re: Re
   },
   {
     label: "slack_token",
-    re: /\bxox[baprs]-[A-Za-z0-9-]{16,}\b/g
+    re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g
   },
   {
     label: "nostr_nsec",
-    re: /\bnsec1[023456789acdefghjklmnpqrstuvwxyz]{58}\b/g
+    re: /\bnsec1[02-9ac-hj-np-z]{50,}\b/g
   },
   {
     label: "jwt_bearer",

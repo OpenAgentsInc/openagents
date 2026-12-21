@@ -233,15 +233,18 @@ async function startLocalOpenAgentsHeliumGateway(
       }
       const replyPayload = onChatTurn(parsed, req.headers) as {
         readonly content?: string | null
+        readonly extra_content?: Record<string, unknown>
         readonly toolCalls?: ReadonlyArray<{
           readonly id: string
           readonly type: "function"
           readonly function: { readonly name: string; readonly arguments: string }
+          readonly extra_content?: Record<string, unknown>
         }>
       }
       res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
       const delta: Record<string, unknown> = { role: "assistant" }
       if (replyPayload.content) delta["content"] = replyPayload.content
+      if (replyPayload.extra_content) delta["extra_content"] = replyPayload.extra_content
       if (replyPayload.toolCalls) {
         delta["tool_calls"] = replyPayload.toolCalls.map((tc, index) => ({ ...tc, index }))
       }
@@ -545,5 +548,67 @@ describe("Psionic Code Earn Mode MVP & Zero-Core Plugin (psionic/oa-earn, #14977
     const askJson = JSON.parse(askRes.out) as { readonly model: string; readonly costUsdMicros: number }
     expect(askJson.model).toBe(EARN_CONCIERGE_MODEL_ID)
     expect(askJson.costUsdMicros).toBe(0)
+  })
+
+  it("preserves Gemini extra_content.google.thought_signature across multi-turn SSE tool calls and surfaces sourceHarness in earn_scan_traces", async () => {
+    const homeDir = makeTempDir("earn-sig-home-")
+    const sessionsDir = path.join(homeDir, ".openagents", "psionic-code", "sessions")
+    const traceSellerDir = path.join(homeDir, ".openagents", "trace-seller")
+    writeSampleCodingAtifSession(sessionsDir, "no-secret-here")
+
+    const receivedBodies: Array<Record<string, unknown>> = []
+    let turn = 0
+    const gatewayOrigin = await startLocalOpenAgentsHeliumGateway((body) => {
+      receivedBodies.push(body)
+      turn += 1
+      if (turn === 1) {
+        return {
+          extra_content: { google: { thought_signature: "sig_msg_turn1" } },
+          toolCalls: [
+            {
+              id: "call_sig_1",
+              type: "function",
+              function: { name: "earn_scan_traces", arguments: JSON.stringify({ limit: 5 }) },
+              extra_content: { google: { thought_signature: "sig_tc_turn1" } }
+            }
+          ]
+        }
+      }
+      return { content: "Scanned 1 trace cleanly." }
+    })
+
+    const outChunks: Array<string> = []
+    const exit = await runEarnCli(["ask", "Scan my traces"], {
+      homeDir,
+      sessionDirs: [sessionsDir],
+      traceSellerDir,
+      apiOrigin: gatewayOrigin,
+      loadAuth: async () => ({
+        accessToken: "oa_live_test_token_123456",
+        origin: gatewayOrigin,
+        label: "Test",
+        accountId: "acct_test_1",
+        email: "dev@openagents.com",
+        authKind: "api-key" as const,
+        expiresAtMs: Date.now() + 60_000
+      }),
+      stdout: (c) => outChunks.push(c),
+      stderr: (c) => outChunks.push(c)
+    })
+    expect(exit).toBe(0)
+    expect(outChunks.join("")).toContain("Scanned 1 trace cleanly.")
+    expect(receivedBodies).toHaveLength(2)
+
+    const secondMsgs = receivedBodies[1]?.["messages"] as Array<Record<string, unknown>>
+    const assistantMsg = secondMsgs.find((m) => m["role"] === "assistant")
+    expect(assistantMsg?.["extra_content"]).toEqual({ google: { thought_signature: "sig_msg_turn1" } })
+    const replayedTc = (assistantMsg?.["tool_calls"] as Array<Record<string, unknown>>)[0]
+    expect(replayedTc?.["extra_content"]).toEqual({ google: { thought_signature: "sig_tc_turn1" } })
+
+    const toolMsg = secondMsgs.find((m) => m["role"] === "tool")
+    const toolPayload = JSON.parse(String(toolMsg?.["content"] ?? "{}")) as {
+      readonly traces: ReadonlyArray<{ readonly sourceHarness?: string }>
+    }
+    expect(toolPayload.traces[0]?.sourceHarness).toBeTruthy()
   })
 })
