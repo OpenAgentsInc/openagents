@@ -8,6 +8,7 @@ import type {
   InferenceProviderRegistryShape
 } from "@openagentsinc/agent/psionic-engine/index.ts"
 import type { ModWorkerSupervisor } from "@openagentsinc/agent/plugin/modWorker.ts"
+import type { PsionicSessionDriver } from "@openagentsinc/agent/server/index.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import type { SessionCredentialVaultManager } from "../plugins/sessionCredentialVault.ts"
 import type { ReasoningEffortProfile } from "../chat/preferences.ts"
@@ -208,10 +209,46 @@ export interface CloudCapabilities {
   readonly createEngineProviderRegistry: (options?: {
     readonly fetchImpl?: typeof fetch | undefined
   }) => InferenceProviderRegistryShape | undefined
+  readonly createAcpSessionDriver: (
+    input: AcpSessionDriverFactoryInput
+  ) => PsionicSessionDriver | undefined
+  readonly discoverAcpDefaultModels: (
+    input: AcpDefaultModelsInput
+  ) => Promise<AcpDefaultModelsResult | undefined>
   readonly generateImage: (input: CloudGenerateImageInput) => Promise<CloudGenerateImageResult>
   readonly prepareImageGenLastHop: (
     input: PrepareImageGenLastHopInput
   ) => Promise<PrepareImageGenLastHopResult>
+}
+
+export interface AcpSessionDriverFactoryInput {
+  readonly homeDir?: string | undefined
+  readonly mode?: ExecutionMode | undefined
+  readonly baseUrl?: string | undefined
+  readonly model?: string | undefined
+  readonly apiKey?: string | undefined
+  readonly systemPrompt?: string | undefined
+  readonly reasoningEffort?: ReasoningEffortProfile | undefined
+  readonly permissionMode?: string | undefined
+  readonly trustWorkspace?: boolean | undefined
+  readonly enforceWorkspaceTrust?: boolean | undefined
+  readonly decisionSettings?: Record<string, unknown> | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly persistSession?: boolean | undefined
+}
+
+export interface AcpDefaultModelsInput {
+  readonly homeDir?: string | undefined
+  readonly mode?: ExecutionMode | undefined
+  readonly model?: string | undefined
+  readonly baseUrl?: string | undefined
+  readonly apiKey?: string | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+}
+
+export interface AcpDefaultModelsResult {
+  readonly model: string
+  readonly availableModels: ReadonlyArray<string>
 }
 
 export interface PrepareImageGenLastHopInput {

@@ -242,7 +242,7 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
               }
             } else {
               const selection = yield* resolveChatSelection({
-                mode,
+                mode: cloudCapabilities.cloudEnabled ? options.mode : "local",
                 model: requestedModel,
                 // Never pass https://openagents.com/api/v1 as an explicit custom URL bypass:
                 // that skips OpenAgents Cloud OAuth hydration and stamps provider="psionic".

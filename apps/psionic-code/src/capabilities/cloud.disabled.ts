@@ -130,6 +130,14 @@ export const cloudCapabilities: CloudCapabilities = {
     return undefined
   },
 
+  createAcpSessionDriver() {
+    return undefined
+  },
+
+  async discoverAcpDefaultModels() {
+    return undefined
+  },
+
   async generateImage() {
     return {
       ok: false,

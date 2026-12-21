@@ -4,8 +4,11 @@
  */
 import http from "node:http"
 import type { AddressInfo } from "node:net"
+import os from "node:os"
+import * as Effect from "effect/Effect"
 import { encodePlaceholderHeaderValue } from "@openagentsinc/agent/sandbox/lastHopCredentialProxy.ts"
 import { makeCloudProvidersRegistry } from "@openagentsinc/agent/psionic-engine/layers/cloudProvidersLayer.ts"
+import type { PsionicSessionDriver } from "@openagentsinc/agent/server/index.ts"
 import { makeDefaultZeroSpendGrant } from "@openagentsinc/shared/plugin-vnext.ts"
 import { loadValidOpenAgentsAuth, type OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import {
@@ -17,10 +20,15 @@ import {
   resolveCustomProviderApiKey,
   resolveCustomProviderProtocol
 } from "../chat/customProviders.ts"
+import { parseAgentPermissionMode } from "../chat/permissions.ts"
+import { readStoredPreferences } from "../chat/preferences.ts"
 import {
+  discoverAvailableModelsDetailed,
+  matchCatalogModel,
   probeEndpointServerInfo,
   type AvailableModelOption,
-  type ChatWireProtocol
+  type ChatWireProtocol,
+  type ExecutionMode
 } from "../chat/provider.ts"
 import {
   OPENAGENTS_CLOUD_CORE_MODELS,
@@ -826,5 +834,76 @@ export const cloudCapabilities: CloudCapabilities = {
         error: `Failed to reach OpenAgents image generation gateway: ${err instanceof Error ? err.message : String(err)}`
       }
     }
+  },
+
+  createAcpSessionDriver(input) {
+    let cachedDriver: PsionicSessionDriver | undefined
+    const loadDriver = Effect.suspend(() => {
+      if (cachedDriver) return Effect.succeed(cachedDriver)
+      return Effect.promise(() => import("../server/sessionDriver.ts")).pipe(
+        Effect.map((mod) => {
+          const parsedPermissionMode =
+            input.permissionMode !== undefined
+              ? parseAgentPermissionMode(input.permissionMode)
+              : undefined
+          cachedDriver = mod.makeChatSessionDriver({
+            homeDir: input.homeDir,
+            mode: input.mode,
+            baseUrl: input.baseUrl,
+            model: input.model,
+            apiKey: input.apiKey,
+            systemPrompt: input.systemPrompt,
+            reasoningEffort: input.reasoningEffort,
+            permissionMode: parsedPermissionMode,
+            trustWorkspace: input.trustWorkspace,
+            enforceWorkspaceTrust: input.enforceWorkspaceTrust,
+            decisionSettings: input.decisionSettings as any,
+            fetchImpl: input.fetchImpl,
+            persistSession: input.persistSession
+          })
+          return cachedDriver
+        })
+      )
+    })
+    return {
+      createSession: (ctx) => Effect.flatMap(loadDriver, (driver) => driver.createSession(ctx)),
+      listPersistedSessions: (directory) =>
+        Effect.flatMap(loadDriver, (driver) =>
+          driver.listPersistedSessions ? driver.listPersistedSessions(directory) : Effect.succeed([])
+        )
+    }
+  },
+
+  async discoverAcpDefaultModels(input) {
+    const homeDir = input.homeDir ?? os.homedir()
+    const savedPrefs = readStoredPreferences(homeDir)
+    const effectiveMode: ExecutionMode = input.mode ?? savedPrefs?.mode ?? "auto"
+    const { models: catalog } = await discoverAvailableModelsDetailed({
+      mode: effectiveMode,
+      baseUrl: input.baseUrl,
+      apiKey: input.apiKey,
+      homeDir,
+      fetchImpl: input.fetchImpl
+    })
+    if (catalog.length === 0) return undefined
+    const preferredId = input.model ?? readEnv(process.env, "PSIONIC_MODEL") ?? savedPrefs?.model
+    const matchedPreferred = preferredId ? matchCatalogModel(catalog, preferredId) : undefined
+    let defaultModel: string | undefined = matchedPreferred?.id
+    if (!defaultModel && effectiveMode !== "cloud") {
+      const runningPq4a = catalog.find(
+        (m) => m.status === "live" && m.provider === "psionic-pq4a"
+      )
+      if (runningPq4a) defaultModel = runningPq4a.id
+    }
+    if (!defaultModel && effectiveMode !== "local") {
+      try {
+        defaultModel = selectDefaultCloudCatalogEndpoint(catalog, effectiveMode)?.model
+      } catch {
+        // Logged out in --cloud mode; fall through cleanly without throwing during options probe
+      }
+    }
+    defaultModel ??= input.model ?? catalog[0]?.id ?? "local/pq4a"
+    const availableModels = Array.from(new Set([defaultModel, ...catalog.map((m) => m.id)]))
+    return { model: defaultModel, availableModels }
   }
 }

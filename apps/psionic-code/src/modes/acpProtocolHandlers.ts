@@ -289,6 +289,31 @@ function mapClientErrorToAcp(err: PsionicClientError): AcpError {
   return AcpProtocolError.internalError(err.message)
 }
 
+const UNREACHABLE_ENDPOINT_ERROR_RE =
+  /(unable to connect|is the computer able to access the url|econnrefused|fetch failed|enotfound|eai_again|ehostunreach|enetunreach|connection refused|failed to connect|socket hang up)/i
+
+export function formatAcpTurnError(
+  rawError: string,
+  summary: Pick<SessionSummaryInfo, "model" | "baseUrl" | "availableModels"> | undefined,
+  cloudEnabled: boolean
+): string {
+  const trimmed = rawError.trim()
+  if (!UNREACHABLE_ENDPOINT_ERROR_RE.test(trimmed)) {
+    return trimmed
+  }
+  const modelId = summary?.model?.trim() || "unknown"
+  const endpointUrl = summary?.baseUrl?.trim() || "unknown endpoint"
+  const otherModels = (summary?.availableModels ?? []).filter((m) => m !== modelId).slice(0, 4)
+  const switchHint =
+    otherModels.length > 0
+      ? `Switch model via ACP session/set_config_option (configId "model", e.g. ${otherModels.join(", ")})`
+      : `Switch model via ACP session/set_config_option (configId "model")`
+  const recoverySteps = cloudEnabled
+    ? `${switchHint}, log in with \`psionic-code login\`, or start a local server with \`psionic-code setup --local\`.`
+    : `${switchHint} or start a local server with \`psionic-code setup --local\`.`
+  return `Inference endpoint unreachable for model '${modelId}' at ${endpointUrl} (${trimmed}). ${recoverySteps}`
+}
+
 function parseReplayAfterSeq(
   params: Record<string, unknown>,
   defaultShouldReplay: boolean
@@ -429,6 +454,16 @@ export interface RegisterAcpProtocolHandlersInput {
   readonly reasoningEffort?: string | undefined
   readonly permissionMode?: AcpPermissionMode | undefined
   readonly permissionRequestTimeoutMs?: number | undefined
+  readonly cloudEnabled?: boolean | undefined
+  readonly resolveDefaultModelOptions?:
+    | (() => Effect.Effect<
+        | {
+            readonly model: string
+            readonly availableModels?: ReadonlyArray<string> | undefined
+          }
+        | undefined
+      >)
+    | undefined
   readonly isTransportClosed: () => boolean
   readonly onAsyncTurnStarted: () => void
   readonly onAsyncTurnFinished: () => void
@@ -666,8 +701,12 @@ export const registerAcpProtocolHandlers = (
             : defaultCwd
         yield* validateDirectoryPath(rawCwd)
         yield* validateAdditionalDirectories(params["additionalDirectories"])
+        const discovered = input.resolveDefaultModelOptions
+          ? yield* input.resolveDefaultModelOptions().pipe(Effect.orElseSucceed(() => undefined))
+          : undefined
         const defaultSpecs = buildConfigOptionSpecs({
-          model: input.model ?? "local/pq4a",
+          model: discovered?.model ?? input.model ?? "local/pq4a",
+          availableModels: discovered?.availableModels,
           permissionMode: input.permissionMode ?? "bypassPermissions",
           reasoningEffort: input.reasoningEffort ?? "medium"
         })
@@ -1340,14 +1379,20 @@ export const registerAcpProtocolHandlers = (
               return { kind: "completed" as const, stopReason: "refusal" as const, usage }
             }
 
+            const summaryForError = after._tag === "Some" ? after.value : before
+            const formattedError = formatAcpTurnError(
+              turnError,
+              summaryForError,
+              input.cloudEnabled === true
+            )
             yield* notifyUpdate({
               sessionUpdate: "state_update",
               state: "idle",
               stopReason: "error",
-              error: { code: -32603, message: turnError },
+              error: { code: -32603, message: formattedError },
               _meta: { messageId }
             })
-            return { kind: "error" as const, turnError }
+            return { kind: "error" as const, turnError: formattedError }
           }
 
           const stopReason = cancelled

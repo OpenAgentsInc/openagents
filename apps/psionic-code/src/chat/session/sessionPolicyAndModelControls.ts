@@ -1214,6 +1214,15 @@ export class ChatSessionControlsBase extends ChatSessionBase {
       this.setEndpoint(localCanonical)
       return
     }
+    if (cloudCapabilities.cloudEnabled && this.cloudAuth) {
+      const knownCloud = resolveKnownCloudModel(trimmed)
+      if (knownCloud) {
+        this.setEndpoint(
+          cloudCapabilities.buildOpenAgentsCloudEndpoint(this.cloudAuth, knownCloud.id)
+        )
+        return
+      }
+    }
     this.setEndpoint({ ...this.endpoint, model: trimmed })
   }
   getHistory(): ReadonlyArray<ChatMessage> {

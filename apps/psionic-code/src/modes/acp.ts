@@ -9,12 +9,14 @@ import * as Exit from "effect/Exit"
 import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import { ServerConnection } from "@openagentsinc/agent/client/index.ts"
+import type { PsionicSessionDriver } from "@openagentsinc/agent/server/index.ts"
 import {
   asciiSafeLabel,
   makeAcpRpcConnection,
   type AcpRpcConnection,
   type AcpTransport
 } from "@openagentsinc/effect-acp"
+import { cloudCapabilities } from "#capabilities/cloud"
 import { acquireLocalPsionicParentBinding } from "../runtime/parentBinding.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import {
@@ -62,6 +64,8 @@ export interface PsionicAcpServerOptions {
   readonly token?: string | undefined
   readonly standalone?: boolean | undefined
   readonly serviceFile?: string | undefined
+  readonly persistSession?: boolean | undefined
+  readonly driver?: PsionicSessionDriver | undefined
   readonly permissionRequestTimeoutMs?: number | undefined
   readonly onTransportClosed?: (() => void) | undefined
   readonly createSession?:
@@ -89,8 +93,14 @@ export const createPsionicAcpServer = <
 ): Effect.Effect<PsionicAcpServer<TSession>, never, Scope.Scope> =>
   Effect.gen(function* () {
     const defaultCwd = options.cwd ?? process.cwd()
+    const normalizedMode =
+      options.mode === "auto" || options.mode === "cloud" || options.mode === "local"
+        ? options.mode
+        : undefined
     const forceStandalone =
-      options.standalone ?? Boolean(options.createSession || options.fetchImpl)
+      options.standalone ??
+      (options.server === undefined &&
+        Boolean(options.createSession || options.fetchImpl || normalizedMode))
 
     const customDriver = options.createSession
       ? makeCustomAcpSessionDriver({
@@ -101,6 +111,25 @@ export const createPsionicAcpServer = <
           fetchImpl: options.fetchImpl
         })
       : undefined
+    const cloudDriver =
+      !options.driver && !customDriver && cloudCapabilities.cloudEnabled
+        ? cloudCapabilities.createAcpSessionDriver({
+            homeDir: options.homeDir,
+            mode: normalizedMode,
+            baseUrl: options.baseUrl,
+            model: options.model,
+            apiKey: options.apiKey,
+            systemPrompt: options.systemPrompt,
+            reasoningEffort: options.reasoningEffort as any,
+            permissionMode: options.permissionMode,
+            trustWorkspace: options.trustWorkspace,
+            enforceWorkspaceTrust: options.enforceWorkspaceTrust,
+            decisionSettings: options.decisionSettings,
+            fetchImpl: options.fetchImpl,
+            persistSession: options.persistSession
+          })
+        : undefined
+    const resolvedDriver = options.driver ?? customDriver ?? cloudDriver
 
     const connection = yield* ServerConnection.resolve({
       autostart: false,
@@ -110,8 +139,8 @@ export const createPsionicAcpServer = <
       serviceFile: options.serviceFile,
       directory: defaultCwd,
       version: PSIONIC_CODE_VERSION,
-      ...(customDriver
-        ? { serverOptions: { driver: customDriver as any } }
+      ...(resolvedDriver
+        ? { serverOptions: { driver: resolvedDriver as any } }
         : options.fetchImpl
           ? { serverOptions: { fetchImpl: options.fetchImpl } as any }
           : {})
@@ -204,6 +233,21 @@ export const createPsionicAcpServer = <
       reasoningEffort: options.reasoningEffort,
       permissionMode: options.permissionMode,
       permissionRequestTimeoutMs: options.permissionRequestTimeoutMs,
+      cloudEnabled: cloudCapabilities.cloudEnabled,
+      resolveDefaultModelOptions:
+        cloudCapabilities.cloudEnabled && !options.createSession
+          ? () =>
+              Effect.promise(() =>
+                cloudCapabilities.discoverAcpDefaultModels({
+                  homeDir: options.homeDir,
+                  mode: normalizedMode,
+                  model: options.model,
+                  baseUrl: options.baseUrl,
+                  apiKey: options.apiKey,
+                  fetchImpl: options.fetchImpl
+                })
+              ).pipe(Effect.orElseSucceed(() => undefined))
+          : undefined,
       isTransportClosed: () => transportClosed,
       onAsyncTurnStarted: () => {
         activeAsyncTurns += 1

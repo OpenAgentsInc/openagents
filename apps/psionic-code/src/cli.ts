@@ -969,9 +969,24 @@ export const Handlers = Runtime.handlers(Commands, {
     const ctx = await prepareSessionContext(p, true)
     if (!ctx.ok) return ctx.code
     writeCliDebugLog("mode", "dispatching acp server", { headless: true })
-    return (await import("./modes/acp.ts")).runAcpServer({
+    const [{ runAcpServer }, { makeChatSessionDriver }] = await Promise.all([
+      import("./modes/acp.ts"),
+      import("./server/sessionDriver.ts")
+    ])
+    const mode = p.explicitMode ? p.executionMode : undefined
+    const driver = makeChatSessionDriver({
+      mode,
+      baseUrl: p.baseUrl,
+      model: ctx.effectiveModel,
+      systemPrompt: ctx.promptResolution.baseSystemPrompt,
+      reasoningEffort: ctx.effectiveEffort,
+      permissionMode: p.permissionMode,
+      trustWorkspace: p.trustWorkspace,
+      persistSession: !p.noSessionPersistence
+    })
+    return runAcpServer({
       cwd: ctx.effectiveCwd,
-      mode: p.explicitMode ? p.executionMode : undefined,
+      mode,
       baseUrl: p.baseUrl,
       model: ctx.effectiveModel,
       systemPrompt: ctx.promptResolution.baseSystemPrompt,
@@ -979,7 +994,9 @@ export const Handlers = Runtime.handlers(Commands, {
       permissionMode: p.permissionMode,
       trustWorkspace: p.trustWorkspace,
       server: p.serverUrl,
-      standalone: p.standalone
+      standalone: p.standalone,
+      persistSession: !p.noSessionPersistence,
+      driver
     })
   }),
   mcp: {
