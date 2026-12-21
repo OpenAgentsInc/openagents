@@ -5,15 +5,9 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { ByteSize, Data, Effect, FileSystem, Layer, Option, Path, PlatformError } from "effect"
-
-export class TBenchCatalogError extends Data.TaggedError("TBenchCatalogError")<{
-  readonly message: string
-}> {}
-
-const fsExists = (fileSys: FileSystem.FileSystem, p: string): Effect.Effect<boolean> =>
-  fileSys.exists(p).pipe(Effect.orElseSucceed(() => false))
-import { NodePathLayer, NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
+import { Data, Effect, FileSystem, Option, Path } from "effect"
+import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
+import { syncPersistenceRuntime } from "../syncPersistenceLayer.ts"
 import type {
   ResolveTBenchTaskInput,
   TBenchArtifactSpec,
@@ -27,15 +21,12 @@ import type {
   TBenchVerifierCollectSpec
 } from "./tbenchTypes.ts"
 
-const toSyncFsError = (method: string, pathOrDescriptor: string, cause: unknown): PlatformError.PlatformError =>
-  PlatformError.systemError({
-    _tag: (cause as { readonly code?: string } | null)?.code === "ENOENT" ? "NotFound" : "Unknown",
-    module: "FileSystem",
-    method,
-    pathOrDescriptor,
-    description: cause instanceof Error ? cause.message : String(cause),
-    cause
-  })
+export class TBenchCatalogError extends Data.TaggedError("TBenchCatalogError")<{
+  readonly message: string
+}> {}
+
+const fsExists = (fileSys: FileSystem.FileSystem, p: string): Effect.Effect<boolean> =>
+  fileSys.exists(p).pipe(Effect.orElseSucceed(() => false))
 
 const syncStatOrNull = (p: string): fs.Stats | null => {
   try {
@@ -44,51 +35,6 @@ const syncStatOrNull = (p: string): fs.Stats | null => {
     return null
   }
 }
-
-const syncNodeFileSystem: FileSystem.FileSystem = FileSystem.makeNoop({
-  exists: (p) => Effect.sync(() => syncStatOrNull(p) !== null),
-  stat: (p) =>
-    Effect.suspend(() => {
-      const st = syncStatOrNull(p)
-      if (!st) return Effect.fail(toSyncFsError("stat", p, new Error(`ENOENT: ${p}`)))
-      const type: FileSystem.File.Type = st.isDirectory()
-        ? "Directory"
-        : st.isSymbolicLink()
-          ? "SymbolicLink"
-          : "File"
-      return Effect.succeed({
-        type,
-        mtime: Option.some(new Date(st.mtimeMs)),
-        atime: Option.some(new Date(st.atimeMs)),
-        birthtime: Option.some(new Date(st.birthtimeMs)),
-        dev: 0n,
-        ino: Option.none(),
-        mode: st.mode,
-        nlink: Option.some(BigInt(st.nlink)),
-        uid: Option.none(),
-        gid: Option.none(),
-        rdev: Option.none(),
-        size: ByteSize.bytes(st.size),
-        blksize: Option.none(),
-        blocks: Option.none()
-      })
-    }),
-  readDirectory: (p) =>
-    Effect.try({
-      try: () => fs.readdirSync(p),
-      catch: (cause) => toSyncFsError("readDirectory", p, cause)
-    }),
-  readFileString: (p) =>
-    Effect.try({
-      try: () => fs.readFileSync(p, "utf8"),
-      catch: (cause) => toSyncFsError("readFileString", p, cause)
-    })
-})
-
-const SyncCompatPersistenceLayer: Layer.Layer<FileSystem.FileSystem | Path.Path> = Layer.mergeAll(
-  Layer.succeed(FileSystem.FileSystem, syncNodeFileSystem),
-  NodePathLayer
-)
 
 export const DEFAULT_TBENCH_UPSTREAM_REPO_URL =
   "https://github.com/harbor-framework/terminal-bench.git"
@@ -778,7 +724,7 @@ export const resolveTBenchSuiteRootsEffect = (
 export const resolveTBenchSuiteRoots = (
   opts?: TBenchCatalogOptions
 ): ReadonlyArray<TBenchSuiteRoot> =>
-  Effect.runSync(resolveTBenchSuiteRootsEffect(opts).pipe(Effect.provide(SyncCompatPersistenceLayer)))
+  syncPersistenceRuntime.runSync(resolveTBenchSuiteRootsEffect(opts))
 
 export const loadTBenchTaskFromDirectoryEffect = (
   taskDir: string,
@@ -929,11 +875,7 @@ export const loadTBenchTaskFromDirectory = (
   suite: TBenchSuiteId = "custom",
   suiteLabel = "Custom TB"
 ): TBenchTaskDescriptor | null =>
-  Effect.runSync(
-    loadTBenchTaskFromDirectoryEffect(taskDir, suite, suiteLabel).pipe(
-      Effect.provide(SyncCompatPersistenceLayer)
-    )
-  )
+  syncPersistenceRuntime.runSync(loadTBenchTaskFromDirectoryEffect(taskDir, suite, suiteLabel))
 
 export const discoverTBenchCatalogEffect = (
   opts?: TBenchCatalogOptions
@@ -974,7 +916,7 @@ export const discoverTBenchCatalogEffect = (
 export const discoverTBenchCatalog = (
   opts?: TBenchCatalogOptions
 ): ReadonlyArray<TBenchTaskDescriptor> =>
-  Effect.runSync(discoverTBenchCatalogEffect(opts).pipe(Effect.provide(SyncCompatPersistenceLayer)))
+  syncPersistenceRuntime.runSync(discoverTBenchCatalogEffect(opts))
 
 export const filterTBenchTasks = (
   catalog: ReadonlyArray<TBenchTaskDescriptor>,
@@ -1114,7 +1056,7 @@ export const resolveTBenchTask = (
   readonly task: TBenchTaskDescriptor | null
   readonly candidates: ReadonlyArray<TBenchTaskDescriptor>
   readonly error?: string | undefined
-} => Effect.runSync(resolveTBenchTaskEffect(input).pipe(Effect.provide(SyncCompatPersistenceLayer)))
+} => syncPersistenceRuntime.runSync(resolveTBenchTaskEffect(input))
 
 export interface TBenchCatalogSyncResult {
   readonly ok: boolean
@@ -1409,7 +1351,7 @@ export const ensureTBenchCatalogSynced = async (options?: {
   const active = inFlightSyncByDir.get(repoDir)
   if (active) return active
 
-  const promise = Effect.runPromise(
+  const promise = syncPersistenceRuntime.runPromise(
     ensureTBenchCatalogSyncedEffect(options).pipe(Effect.provide(NodePersistenceLayer))
   )
 

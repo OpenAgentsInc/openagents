@@ -1,14 +1,1 @@
-{
-  "apps/psionic-code/src/chat/atif.ts": 2810,
-  "apps/psionic-code/src/chat/localPsionic.ts": 3239,
-  "apps/psionic-code/src/contracts/permission.ts": 3451,
-  "apps/psionic-code/src/modes/setupCli.ts": 2085,
-  "apps/psionic-code/src/tui/approvalPanel.ts": 2031,
-  "apps/psionic-code/src/tui/chatApp.ts": 3290,
-  "apps/psionic-code/src/tui/composerHelpers.ts": 2782,
-  "apps/psionic-code/src/tui/interactivePickers.ts": 2833,
-  "apps/psionic-code/src/tui/modalDispatcher.ts": 2620,
-  "apps/psionic-code/src/tui/transcriptController.ts": 2203,
-  "packages/agent/src/sidecars/modelQualification.ts": 2255,
-  "packages/agent/src/tbench/tbenchRuntime.ts": 2730
-}
+{}

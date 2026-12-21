@@ -980,7 +980,6 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "packages/shared/src/workspace-core.ts": 1560,
   "apps/desktop/src/main/psionic/store.ts": 1505,
   "packages/agent/src/sidecars/store.ts": 1510,
-  "packages/agent/src/tbench/tbenchRuntime.ts": 2730,
   "apps/web/src/server/lib/oaFleetRouter.test.ts": 2249,
   "packages/agent/src/psionic-engine/sqlite/sessionCatalog.ts": 1977,
   "apps/web/src/server/lib/oaFleetRouter.ts": 1782,
@@ -989,7 +988,6 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "apps/web/confect/accounts.impl.ts": 1621,
   "apps/web/src/server/CreditLedgerService.ts": 1576,
   "packages/agent/src/sidecars/catalog.ts": 1544,
-  "packages/agent/src/sidecars/modelQualification.ts": 2255,
   "packages/agent/src/skills/watcher.ts": 1661,
   "packages/agent/src/sandbox/hostShellSandbox.ts": 1551,
   "packages/agent/src/tools/executeBatch.ts": 1726

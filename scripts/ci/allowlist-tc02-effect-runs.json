@@ -1,6 +1,1 @@
-{
-  "apps/psionic-code/src/chat/commandRegistry.ts": { "directRun": 1 },
-  "packages/agent/src/sidecars/modelQualification.ts": { "directRun": 1 },
-  "packages/agent/src/tbench/tbenchCatalog.ts": { "directRun": 5 },
-  "packages/agent/src/tbench/tbenchRuntime.ts": { "directRun": 5 }
-}
+{}

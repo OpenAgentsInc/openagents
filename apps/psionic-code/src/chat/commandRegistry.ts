@@ -6,6 +6,7 @@
  * register programmatically from `plugins/coreCommandContributors.ts` gated by active
  * `psionic/*` plugin enablement.
  */
+import { syncPersistenceRuntime } from "@openagentsinc/agent/syncPersistenceLayer.ts"
 import * as Effect from "effect/Effect"
 import type { SessionDelegationHost } from "../capabilities/delegates.types.ts"
 import type { SessionTraceSellerHost } from "../capabilities/traceSeller.types.ts"
@@ -128,7 +129,7 @@ export interface ParsedStatusSlashArgs {
 }
 
 export function stopBackgroundTaskFromSlash(runtime: TaskRuntime, targetId: string): void {
-  Effect.runFork(runtime.stopTask(targetId).pipe(Effect.ignore))
+  syncPersistenceRuntime.runFork(runtime.stopTask(targetId).pipe(Effect.ignore))
 }
 
 registerSlashStopTaskRunner(stopBackgroundTaskFromSlash)
