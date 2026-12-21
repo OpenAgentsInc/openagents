@@ -399,7 +399,16 @@ async function runPublish(): Promise<void> {
     process.exit(1)
   }
 
-  function stageOne(target: PublishTarget): void {
+  async function stageOne(target: PublishTarget): Promise<void> {
+    if (!dryRun) {
+      const existing = await isTargetReadyOnNpm(target)
+      if (existing.tarballOk && existing.packumentOk) {
+        console.log(
+          `[publish-npm] ${target.label} already live on npm (${existing.contentLength ?? "?"} bytes); skipping upload.`
+        )
+        return
+      }
+    }
     const useTgz = fs.existsSync(target.tgz)
     const args = useTgz
       ? ["publish", target.tgz, "--access", "public", "--tag", uploadTag]
@@ -448,7 +457,7 @@ async function runPublish(): Promise<void> {
   // `latest`/`rc` remain 100% intact while npm scans large binary tarballs in parallel.
   for (const target of existingPlatform) {
     try {
-      stageOne(target)
+      await stageOne(target)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       console.warn(
@@ -465,7 +474,14 @@ async function runPublish(): Promise<void> {
   // Phase 3: Stage scoped `@openagentsinc/psionic-code` then unscoped `psionic-code`
   // sequentially under `--tag staging`, waiting for each tarball + packument to go live.
   for (const target of existingMeta) {
-    stageOne(target)
+    try {
+      await stageOne(target)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      console.warn(
+        `[publish-npm] stage returned non-zero for ${target.label} (${msg}); checking if already queued on npm…`
+      )
+    }
     if (!dryRun) {
       await waitForAllPackagesLive([target], targetTag)
     }

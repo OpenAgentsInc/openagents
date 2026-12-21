@@ -48,7 +48,7 @@ function formatSyncEarnStatusText(): string {
     `  [SOON] GitHub Issues (reproducible triage & NIP-MKT Spark bounties · opt-in=${String(state.lanes.githubIssues.optInWhenLive)})`,
     `  [SOON] Bug Reports (scrubbed ATIF-v2.0 fault slices · opt-in=${String(state.lanes.bugReports.optInWhenLive)})`,
     `  [SOON] Psionic Optimization (/rsi Vault & kernel Pareto bounties + PLG-06 royalties · opt-in=${String(state.lanes.psionicOptimization.optInWhenLive)})`,
-    "Run `/earn` in the TUI (or `psi earn ask \"...\"`) to start a $0.00 Gemini Helium Earn Concierge chat."
+    "Run `/earn` in the TUI (or `psi earn ask \"...\"`) to chat with the $0.00 Gemini Helium Earn Concierge."
   ].join("\n")
 }
 
@@ -63,10 +63,9 @@ export const earnCapabilities: EarnCapabilities = {
       {
         name: "earn",
         kind: "local",
-        description: "Open zero-cost Gemini Helium Earn Mode concierge (sell traces, preview upcoming lanes)",
-        argumentHint: "[on|off|status|traces|history|<question>]",
-        submitImmediately: true,
-        modal: "earn"
+        description: "Open zero-cost Gemini Helium Earn Mode chat (sell traces, preview upcoming lanes)",
+        argumentHint: "[on|off|status|lanes|traces|history|<question>]",
+        submitImmediately: true
       }
     ]
   },
@@ -121,12 +120,14 @@ export const earnCapabilities: EarnCapabilities = {
       }
     }
     if (lower === "lanes") {
+      const prompt =
+        "Probe my local readiness across all 5 Earn Mode lanes (Agent Traces, Spare Compute, GitHub Issues, Reproducible Bug Reports, and Psionic Optimization) and summarize my current opt-in settings."
       return {
         kind: "output",
-        text: formatSyncEarnStatusText(),
+        text: "",
         openModal: "earn",
-        modalArgs: "lanes",
-        modalPayload: { initialTab: "lanes" }
+        modalArgs: prompt,
+        modalPayload: { initialPrompt: prompt }
       }
     }
     if (lower.startsWith("traces")) {
@@ -136,20 +137,19 @@ export const earnCapabilities: EarnCapabilities = {
         : "Scan my local coding traces, summarize how many sats they are worth privately vs publicly, and guide me to sell them."
       return {
         kind: "output",
-        text: `${formatSyncEarnStatusText()}\n\nOpening /earn (Gemini Helium Earn Concierge)…`,
+        text: "",
         openModal: "earn",
         modalArgs: prompt,
-        modalPayload: { initialTab: "chat", initialPrompt: prompt }
+        modalPayload: { initialPrompt: prompt }
       }
     }
 
     return {
       kind: "output",
-      text: `${formatSyncEarnStatusText()}\n\nOpening /earn (Gemini Helium Earn Concierge)…`,
+      text: "",
       openModal: "earn",
       modalArgs: trimmed,
       modalPayload: {
-        initialTab: "chat",
         ...(trimmed.length > 0 ? { initialPrompt: trimmed } : {})
       }
     }
@@ -184,9 +184,13 @@ export const earnCapabilities: EarnCapabilities = {
     }
   },
 
-  async loadEarnModalModule() {
+  async createEarnTranscriptController(scrollBox, options) {
     if (!isEarnFeatureEnabled(effectivePsionicVersion())) return undefined
-    return import("../tui/modals/earnModal.ts")
+    const { createEarnTranscriptController } = await import("../tui/earnTranscriptView.ts")
+    return createEarnTranscriptController(
+      scrollBox,
+      (options ?? {}) as import("../tui/earnTranscriptView.ts").EarnTranscriptControllerOptions
+    )
   },
 
   async createConciergeSession(options) {

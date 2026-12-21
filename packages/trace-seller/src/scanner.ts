@@ -39,6 +39,8 @@ export interface ScannedSessionCandidate {
   readonly eligible: boolean
   readonly ineligibleReason?: string | undefined
   readonly alreadySold: boolean
+  readonly valuationFeatures?: ReturnType<typeof extractAtifValuationFeatures>["features"] | undefined
+  readonly provenance?: "openagents_verified" | "self_reported" | undefined
 }
 
 export interface ScanSessionsOptions {
@@ -475,14 +477,24 @@ export const scanLocalSessions = async (
   allFiles.sort((a, b) => b.mtimeMs - a.mtimeMs)
 
   const candidates: Array<ScannedSessionCandidate> = []
+  const DO_NOT_CAPTURE_RE =
+    /_*do[_-]?not[_-]?capture_*|"com\.openagents\.earn\.concierge"\s*:\s*true|"_DO_NOT_SELL"\s*:\s*true/i
   const seenDigests = new Set<string>()
+  let scannedCount = 0
   for (const item of allFiles) {
     if (candidates.length >= limit) break
+    scannedCount += 1
+    if (scannedCount % 4 === 0) {
+      await new Promise<void>((r) => setTimeout(r, 0))
+    }
     let rawContent: string
     try {
       rawContent = await fsp.readFile(item.filePath, "utf8")
     } catch (err) {
       if (err) continue
+      continue
+    }
+    if (options?.onlyEligibleUnsold && DO_NOT_CAPTURE_RE.test(rawContent)) {
       continue
     }
     const baseSessionId = stripAtifSessionExt(path.basename(item.filePath))
@@ -521,7 +533,9 @@ export const scanLocalSessions = async (
         ...(eligible
           ? {}
           : { ineligibleReason: "Requires at least 4 steps and 2 tool calls." }),
-        alreadySold
+        alreadySold,
+        valuationFeatures: extracted.features,
+        provenance: extracted.cloudRequestIds.length > 0 ? "openagents_verified" : "self_reported"
       })
     } catch (err) {
       if (err) continue

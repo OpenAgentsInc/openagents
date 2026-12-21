@@ -6,6 +6,7 @@ import { execFile } from "node:child_process"
 import * as fs from "node:fs"
 import * as path from "node:path"
 import {
+  BoxRenderable,
   setRenderLibPath,
   type CliRenderer,
   type Renderable,
@@ -25,7 +26,11 @@ import type {
   ScreenModePreference
 } from "../../chat/preferences.ts"
 import type { ChatImageAttachment, ExecutionMode } from "../../chat/provider.ts"
-import type { LoadedSession } from "../../chat/transcript.ts"
+import {
+  createSessionTranscript,
+  openExistingSessionTranscript,
+  type LoadedSession
+} from "../../chat/transcript.ts"
 import type { TuiSessionController } from "../../contracts/sessionView.ts"
 import type {
   McpElicitationHandler,
@@ -47,7 +52,7 @@ import type {
   OverlayPickerController,
   Wave3ModalDispatcher
 } from "../modalDispatcher.ts"
-import type { PluginTuiSlotRegistry } from "../pluginSlots.ts"
+import { PluginTuiSlotRegistry } from "../pluginSlots.ts"
 import type {
   PromptDeliveryMode,
   PromptQueue,
@@ -87,6 +92,7 @@ export interface ChatTuiRuntimeHandle {
   readonly wave3Modals: Wave3ModalDispatcher
   readonly todoOverlay: TodoOverlayController
   readonly pluginSlots: PluginTuiSlotRegistry
+  readonly isViewingEarnMode: () => boolean
 }
 
 export interface LaunchChatTuiOptions {
@@ -148,6 +154,7 @@ export interface LaunchChatTuiOptions {
   readonly bootLocalPsionicModel?: TuiSessionController["bootLocalPsionicModel"] | undefined
   readonly ensureLocalPsionicPort?: TuiSessionController["ensureLocalPsionicPort"] | undefined
   readonly pluginSlots?: PluginTuiSlotRegistry | undefined
+  readonly earnSessionOptions?: Readonly<Record<string, unknown>> | undefined
 }
 
 export interface ChatSessionWave2BSeam {
@@ -180,6 +187,7 @@ export interface ChatAppContext {
   readonly renderer: CliRenderer
   readonly input: TextareaRenderable
   readonly subagentScrollBox: ScrollBoxRenderable
+  readonly earnScrollBox: ScrollBoxRenderable
   readonly uiEffectRunner: UiEffectRunner<TuiSessionStoreService>
   readonly modalCoordinator: ChatAppModalCoordinator
   readonly subagentViewController: SubagentViewController<Renderable>
@@ -229,6 +237,11 @@ export interface ChatAppContext {
   readonly getTurnCounter: () => number
   readonly incrementTurnCounter: () => number
   readonly getViewingSubagentId: () => string | undefined
+  readonly isViewingEarnMode: () => boolean
+  readonly exitEarnMode: () => void
+  readonly enterEarnMode: (initialPrompt?: string) => Promise<void>
+  readonly submitEarnPrompt: (promptText: string) => Promise<void>
+  readonly appendEarnLocalNotice: (text: string) => void
   readonly setActiveTurnReceivedFirstToken: (val: boolean) => void
   readonly getActiveTurnReceivedFirstToken: () => boolean
   readonly setActiveTurnStreamTokens: (val: number) => void
@@ -521,6 +534,317 @@ export function createWalletFooterCoordinator(deps: {
       unsubscribeEarnRuntime?.()
       unsubscribeEarnRuntime = undefined
     }
+  }
+}
+
+export interface EarnModeViewportCoordinator {
+  readonly isViewingEarnMode: () => boolean
+  readonly getController: () =>
+    | import("../earnTranscriptView.ts").EarnTranscriptController
+    | undefined
+  readonly getComposerPlaceholder: () => string
+  readonly clearViewingFlag: () => void
+  readonly exitEarnMode: () => void
+  readonly enterEarnMode: (initialPrompt?: string) => Promise<void>
+  readonly submitEarnPrompt: (promptText: string) => Promise<void>
+  readonly appendEarnLocalNotice: (text: string) => void
+  readonly renderActiveViewport: (
+    syntaxStyle: import("@opentui/core").SyntaxStyle,
+    theme: PsionicThemeTokens,
+    thinkingSyntaxStyle: import("@opentui/core").SyntaxStyle
+  ) => void
+  readonly dispose: () => void
+}
+
+export function createEarnModeViewportCoordinator(deps: {
+  readonly renderer: CliRenderer
+  readonly input: TextareaRenderable
+  readonly earnScrollBox: ScrollBoxRenderable
+  readonly defaultPlaceholder: string
+  readonly homeDir: string
+  readonly cwd: string
+  readonly earnSessionOptions?: Readonly<Record<string, unknown>> | undefined
+  readonly isClosing: () => boolean
+  readonly getTheme: () => PsionicThemeTokens
+  readonly closeAutocomplete: () => void
+  readonly clearSubagentAndPanel: () => void
+  readonly syncActiveViewport: () => void
+  readonly updateChrome: () => void
+  readonly setComposerBusy: (busy: boolean) => void
+  readonly getActiveAbort: () => AbortController | undefined
+  readonly setActiveAbort: (ab: AbortController | undefined) => void
+  readonly setTurnTokenState: (receivedFirst: boolean, tokens: number) => void
+  readonly chrome: ReturnType<typeof createChromeController>
+  readonly terminalTitle: TerminalTitleController
+  readonly tabProgress: TabProgressController
+  readonly onSettled: () => void
+}): EarnModeViewportCoordinator {
+  let viewingEarnMode = false
+  let earnViewController:
+    | import("../earnTranscriptView.ts").EarnTranscriptController
+    | undefined
+
+  const ensureController = async (): Promise<
+    import("../earnTranscriptView.ts").EarnTranscriptController | undefined
+  > => {
+    if (earnViewController) return earnViewController
+    if (typeof __PSIONIC_FEATURE_EARN__ === "undefined" || !__PSIONIC_FEATURE_EARN__) {
+      return undefined
+    }
+    const created = (await earnCapabilities.createEarnTranscriptController(deps.earnScrollBox, {
+      homeDir: deps.homeDir,
+      cwd: deps.cwd,
+      ...(deps.earnSessionOptions ?? {}),
+      onRender: () => {
+        if (deps.isClosing() || !viewingEarnMode) return
+        deps.syncActiveViewport()
+        deps.updateChrome()
+        deps.renderer.requestRender()
+      },
+      onSettled: deps.onSettled
+    })) as import("../earnTranscriptView.ts").EarnTranscriptController | undefined
+    earnViewController = created
+    return created
+  }
+
+  const runWithEarnTurnChrome = async (
+    work: (ui: import("../earnTranscriptView.ts").EarnTurnUiCallbacks) => Promise<void>
+  ): Promise<void> => {
+    deps.setComposerBusy(true)
+    const earnAbort = new AbortController()
+    deps.setActiveAbort(earnAbort)
+    deps.setTurnTokenState(false, 0)
+    deps.chrome.stalledRetryTracker.startTurn(Date.now())
+    deps.terminalTitle.setState("busy")
+    deps.tabProgress.setIndeterminate()
+    deps.chrome.startSpinner("Earn Concierge · Gemini Helium ($0.00)…", true)
+    try {
+      await work({
+        signal: earnAbort.signal,
+        onSpinnerVerb: (verb) => deps.chrome.updateSpinnerVerb(verb),
+        onStreamTokens: (tokens) => {
+          deps.setTurnTokenState(true, tokens)
+          deps.chrome.stalledRetryTracker.recordStreamActivity()
+        }
+      })
+      if (earnAbort.signal.aborted) {
+        deps.chrome.stopSpinner("Interrupted.", deps.getTheme().feedback.warning)
+      } else {
+        deps.chrome.stopSpinner()
+      }
+    } finally {
+      if (deps.getActiveAbort() === earnAbort) deps.setActiveAbort(undefined)
+      if (deps.chrome.isSpinnerRunning()) deps.chrome.stopSpinner()
+      deps.terminalTitle.setState("idle")
+      deps.tabProgress.clear()
+      deps.setComposerBusy(false)
+      if (!deps.isClosing()) {
+        deps.syncActiveViewport()
+        deps.updateChrome()
+        deps.input.focus()
+        deps.renderer.requestRender()
+      }
+    }
+  }
+
+  return {
+    isViewingEarnMode: () => viewingEarnMode,
+    getController: () => earnViewController,
+    getComposerPlaceholder: () =>
+      earnViewController?.getComposerPlaceholder() ?? deps.defaultPlaceholder,
+    clearViewingFlag: () => {
+      viewingEarnMode = false
+    },
+    exitEarnMode: () => {
+      if (!viewingEarnMode) return
+      viewingEarnMode = false
+      deps.syncActiveViewport()
+      deps.updateChrome()
+      if (!deps.isClosing()) {
+        deps.input.focus()
+        deps.renderer.requestRender()
+      }
+    },
+    enterEarnMode: async (initialPrompt?: string) => {
+      const ctrl = await ensureController()
+      if (!ctrl || deps.isClosing()) return
+      deps.closeAutocomplete()
+      deps.clearSubagentAndPanel()
+      viewingEarnMode = true
+      const overview = await ctrl.refreshOverview()
+      deps.syncActiveViewport()
+      deps.updateChrome()
+      deps.input.focus()
+      deps.renderer.requestRender()
+      const trimmedPrompt = initialPrompt?.trim() || undefined
+      if (!overview.cloudAuthenticated || (!trimmedPrompt && ctrl.session.hasStarted())) {
+        await ctrl.enter(trimmedPrompt)
+        deps.syncActiveViewport()
+        deps.updateChrome()
+        deps.renderer.requestRender()
+        return
+      }
+      await runWithEarnTurnChrome((ui) => ctrl.enter(trimmedPrompt, ui))
+    },
+    submitEarnPrompt: async (promptText: string) => {
+      const ctrl = await ensureController()
+      if (!ctrl || deps.isClosing()) return
+      const trimmed = promptText.trim()
+      if (!trimmed) return
+      if (ctrl.getPendingOffer() && /^(?:n|no|cancel|decline)$/i.test(trimmed)) {
+        await ctrl.submitUserPrompt(trimmed)
+        deps.syncActiveViewport()
+        deps.updateChrome()
+        deps.renderer.requestRender()
+        return
+      }
+      await runWithEarnTurnChrome((ui) => ctrl.submitUserPrompt(trimmed, ui))
+    },
+    appendEarnLocalNotice: (text: string) => {
+      if (!earnViewController) return
+      earnViewController.appendLocalMarkdownNotice(text)
+      void earnViewController.refreshOverview()
+    },
+    renderActiveViewport: (syntaxStyle, theme, thinkingSyntaxStyle) => {
+      if (!earnViewController) return
+      earnViewController.render(
+        deps.renderer,
+        deps.earnScrollBox,
+        syntaxStyle,
+        theme,
+        thinkingSyntaxStyle
+      )
+      deps.input.placeholder = earnViewController.getComposerPlaceholder()
+    },
+    dispose: () => {
+      earnViewController?.dispose()
+    }
+  }
+}
+
+export function mountChatAppPluginSlotHost(opts: {
+  readonly renderer: CliRenderer
+  readonly shell: BoxRenderable
+  readonly inputBox: BoxRenderable
+  readonly providedSlots?: PluginTuiSlotRegistry | undefined
+  readonly getSession: () => TuiSessionController | undefined
+  readonly getTheme: () => PsionicThemeTokens
+  readonly isClosing: () => boolean
+}): {
+  readonly pluginSlots: PluginTuiSlotRegistry
+  readonly syncPluginSlotBox: () => void
+  readonly unsubscribePluginSlots: () => void
+} {
+  const pluginSlotBox = new BoxRenderable(opts.renderer, {
+    id: "psionic-plugin-slots",
+    width: "100%",
+    visible: false,
+    flexDirection: "column",
+    paddingLeft: 2,
+    paddingRight: 2
+  })
+  const dockHost = (opts.inputBox.parent as BoxRenderable | null | undefined) ?? opts.shell
+  if (typeof dockHost.insertBefore === "function") {
+    dockHost.insertBefore(pluginSlotBox, opts.inputBox)
+  } else {
+    dockHost.add(pluginSlotBox)
+  }
+  const pluginSlots = opts.providedSlots ?? new PluginTuiSlotRegistry()
+  pluginSlots.setModWorker(() => {
+    const runtimeSession = opts.getSession() as
+      | {
+          readonly getPluginRuntime?: () => {
+            readonly getModWorkerSupervisor?: () =>
+              | import("@openagentsinc/agent/plugin/modWorker.ts").ModWorkerSupervisor
+              | undefined
+          }
+        }
+      | undefined
+    return runtimeSession?.getPluginRuntime?.()?.getModWorkerSupervisor?.()
+  })
+  const syncPluginSlotBox = (): void => {
+    if (opts.isClosing()) return
+    const count = pluginSlots.renderAllSlots(opts.renderer, pluginSlotBox, opts.getTheme())
+    pluginSlotBox.visible = count > 0
+    opts.renderer.requestRender()
+  }
+  const unsubscribePluginSlots = pluginSlots.subscribe(syncPluginSlotBox)
+  syncPluginSlotBox()
+  return { pluginSlots, syncPluginSlotBox, unsubscribePluginSlots }
+}
+
+export function applyLoadedSessionToChatApp(opts: {
+  readonly session: TuiSessionController | undefined
+  readonly cwd: string
+  readonly loaded: LoadedSession
+  readonly isAtif: boolean
+  readonly todoOverlay: TodoOverlayController
+  readonly composer: ReturnType<typeof createComposerController> | undefined
+  readonly transcript: ReturnType<SplitFooterController["bindTranscript"]>
+  readonly refreshAgentPanel: () => void
+}): void {
+  const { session, loaded, isAtif } = opts
+  if (!session) return
+  session.getSubagentRegistry().clearAll()
+  const writer = isAtif
+    ? createSessionTranscript({ cwd: opts.cwd, endpoint: session.getEndpoint() })
+    : openExistingSessionTranscript(loaded.summary.filePath, loaded.summary.sessionId)
+  session.restoreLoadedSession(loaded, writer)
+  opts.todoOverlay.bindStore(session.getTodoStore())
+  opts.composer?.bindSession(session.getSessionId(), [
+    ...loaded.history.filter((m) => m.role === "user").map((m) => m.content),
+    ...loaded.restoredTurns.map((t) => t.prompt)
+  ])
+  opts.transcript.replayRestoredSession(loaded)
+  opts.refreshAgentPanel()
+}
+
+export function createDisabledWorkspaceTrustGate(cwd: string) {
+  return {
+    trusted: true,
+    canonicalPath: cwd,
+    source: "disabled" as const,
+    phase: 2 as const,
+    warning: undefined,
+    activeEnv: process.env,
+    artifacts: {
+      hasRepoMcpConfig: false,
+      hasRepoSettings: false,
+      hasRepoHooks: false,
+      detectedPaths: [] as ReadonlyArray<string>
+    }
+  }
+}
+
+export async function resolveInitialChatAppTrustGate(opts: {
+  readonly cwd: string
+  readonly trustWorkspaceFlag?: boolean | undefined
+  readonly promptForWorkspaceTrust?: LaunchChatTuiOptions["promptForWorkspaceTrust"]
+}) {
+  const { resolveWorkspaceTrustGate } = await import("../../runtime/trust.ts")
+  return resolveWorkspaceTrustGate(opts.cwd, {
+    trustWorkspaceFlag: opts.trustWorkspaceFlag,
+    headless: false,
+    workspaceTrustEnabled: true,
+    promptForTrust: opts.promptForWorkspaceTrust
+      ? (req) => opts.promptForWorkspaceTrust!({ cwd: req.cwd, canonicalPath: req.canonicalPath })
+      : undefined
+  })
+}
+
+export function releaseTtyRawModeAndStdin(): void {
+  if (process.stdin.isTTY && typeof process.stdin.setRawMode === "function") {
+    try {
+      process.stdin.setRawMode(false)
+    } catch {
+      /* ignore */
+    }
+  }
+  try {
+    process.stdin.pause()
+    process.stdin.unref?.()
+  } catch {
+    /* ignore */
   }
 }
 

@@ -322,6 +322,7 @@ export interface FooterRightOptions {
   readonly hasSubagents?: boolean | undefined
   readonly panelSelected?: boolean | undefined
   readonly viewingSubagent?: boolean | undefined
+  readonly viewingEarnMode?: boolean | undefined
 }
 
 export function formatFooterRight(isStreaming: boolean, options: FooterRightOptions = {}): string {
@@ -335,6 +336,9 @@ export function formatFooterRight(isStreaming: boolean, options: FooterRightOpti
     return options.hasSubagents
       ? "↓ agents · enter steer · opt+enter queue · esc interrupt"
       : "enter steer · opt+enter queue · esc interrupt"
+  }
+  if (options.viewingEarnMode) {
+    return "esc return to coding"
   }
   if (options.viewingSubagent) {
     return "↓ main · esc back"

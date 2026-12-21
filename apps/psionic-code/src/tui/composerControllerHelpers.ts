@@ -422,6 +422,7 @@ export interface ComposerControllerDeps {
   readonly autocompleteBox: BoxRenderable
   readonly scrollBox: ScrollBoxRenderable
   readonly subagentScrollBox: ScrollBoxRenderable
+  readonly earnScrollBox?: ScrollBoxRenderable | undefined
   readonly footerRightText: TextRenderable
   readonly promptQueue: PromptQueue
   readonly mcpManager: McpManager
@@ -439,6 +440,9 @@ export interface ComposerControllerDeps {
   readonly getResumePickerState: () => ResumePickerState | undefined
   readonly getActivePickerState: () => InteractivePickerState<unknown> | undefined
   readonly getViewingSubagentId: () => string | undefined
+  readonly isViewingEarnMode?: (() => boolean) | undefined
+  readonly exitEarnMode?: (() => void) | undefined
+  readonly getEarnPlaceholder?: (() => string) | undefined
   readonly getPanelSelectedIndex: () => number | undefined
   readonly setPanelSelectedIndex: (idx: number | undefined) => void
   readonly getVisibleSubagents: () => ReadonlyArray<SubagentRecordView>
@@ -1030,7 +1034,8 @@ export function attachComposerKeyInterceptors(ic: ComposerKeyInterceptorsContext
       !approvalQueue.hasPending() &&
       input.plainText.trim().length === 0 &&
       autocompleteItems.length === 0 &&
-      deps.getViewingSubagentId() === undefined
+      deps.getViewingSubagentId() === undefined &&
+      !deps.isViewingEarnMode?.()
     ) {
       if (ic.doubleEscDetector.recordEscape(ic.nowFn())) {
         ctx.consume()

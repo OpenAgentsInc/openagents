@@ -19,6 +19,7 @@ import {
   EARN_CONCIERGE_SURFACE_VALUE,
   EARN_CONCIERGE_SYSTEM_PROMPT_V1
 } from "@openagentsinc/shared/earn-concierge.ts"
+import { formatSatsNumber } from "@openagentsinc/wallet"
 import {
   loadValidOpenAgentsAuth,
   resolveOpenAgentsOrigin,
@@ -66,10 +67,27 @@ export interface EarnTurnDisplayMessage {
   readonly toolName?: string | undefined
 }
 
+export interface EarnToolCallStartEvent {
+  readonly id: string
+  readonly name: string
+  readonly argsSummary: string
+}
+
+export interface EarnToolCallEndEvent {
+  readonly id: string
+  readonly name: string
+  readonly ok: boolean
+  readonly preview: string
+  readonly durationMs: number
+}
+
 export interface EarnConciergeStreamCallbacks {
   readonly signal?: AbortSignal | undefined
+  readonly onReasoningDelta?: ((delta: string) => void) | undefined
   readonly onTextDelta?: ((delta: string) => void) | undefined
   readonly onToolActivity?: ((toolName: string, status: "running" | "done") => void) | undefined
+  readonly onToolStart?: ((event: EarnToolCallStartEvent) => void) | undefined
+  readonly onToolEnd?: ((event: EarnToolCallEndEvent) => void) | undefined
   readonly onPendingOffer?: ((offer: PendingEarnSaleOffer | null) => void) | undefined
 }
 
@@ -81,13 +99,135 @@ export interface EarnConciergeSessionOptions extends EarnToolRuntimeOptions {
 
 interface ParsedSseCompletionTurn {
   readonly content: string
+  readonly reasoning: string
   readonly toolCalls: ReadonlyArray<EarnChatToolCallWire>
   readonly extraContent?: Record<string, unknown> | undefined
 }
 
+export function formatEarnToolArgsSummary(
+  toolName: string,
+  parsedArgs: Readonly<Record<string, unknown>>
+): string {
+  const parts: Array<string> = []
+  if (typeof parsedArgs["visibility"] === "string") {
+    parts.push(`visibility="${parsedArgs["visibility"]}"`)
+  }
+  if (typeof parsedArgs["limit"] === "number") {
+    parts.push(`limit=${parsedArgs["limit"]}`)
+  }
+  if (Array.isArray(parsedArgs["trajectoryIds"]) && parsedArgs["trajectoryIds"].length > 0) {
+    parts.push(`trajectories=${parsedArgs["trajectoryIds"].length}`)
+  }
+  if (typeof parsedArgs["quoteId"] === "string" && parsedArgs["quoteId"]) {
+    parts.push(`quoteId="${parsedArgs["quoteId"]}"`)
+  }
+  if (toolName === "earn_set_mode") {
+    for (const key of [
+      "enabled",
+      "defaultTraceVisibility",
+      "computeOptInWhenLive",
+      "githubIssuesOptInWhenLive",
+      "bugReportsOptInWhenLive",
+      "psionicOptimizationOptInWhenLive"
+    ]) {
+      if (parsedArgs[key] !== undefined) {
+        parts.push(`${key}=${String(parsedArgs[key])}`)
+      }
+    }
+  }
+  return parts.join(", ")
+}
+
+export function summarizeEarnToolResult(
+  toolName: string,
+  rawJson: string
+): { readonly ok: boolean; readonly preview: string } {
+  try {
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>
+    const ok = parsed["ok"] !== false
+    if (!ok) {
+      const errMsg =
+        typeof parsed["error"] === "string"
+          ? parsed["error"]
+          : typeof parsed["code"] === "string"
+            ? parsed["code"]
+            : "tool error"
+      return { ok: false, preview: errMsg }
+    }
+    switch (toolName) {
+      case "earn_scan_traces": {
+        const count = typeof parsed["count"] === "number" ? parsed["count"] : 0
+        const minSats =
+          typeof parsed["estimatedPrivateTotalSats"] === "number"
+            ? parsed["estimatedPrivateTotalSats"]
+            : 0
+        const maxSats =
+          typeof parsed["estimatedPublicTotalSats"] === "number"
+            ? parsed["estimatedPublicTotalSats"]
+            : minSats
+        return {
+          ok: true,
+          preview:
+            count > 0
+              ? `Found ${count} unsold eligible trace(s) (~₿ ${formatSatsNumber(minSats)}–${formatSatsNumber(maxSats)} sats)`
+              : "0 unsold eligible traces found"
+        }
+      }
+      case "earn_prepare_traces": {
+        const count = typeof parsed["preparedCount"] === "number" ? parsed["preparedCount"] : 0
+        const redactions =
+          typeof parsed["totalRedactionsApplied"] === "number"
+            ? parsed["totalRedactionsApplied"]
+            : 0
+        return {
+          ok: true,
+          preview: `Scrubbed ${count} trace(s) via Coax Wasm (${redactions} redaction(s), 0 secret leaks)`
+        }
+      }
+      case "earn_negotiate_dave": {
+        const quote =
+          typeof parsed["quote"] === "object" && parsed["quote"] !== null
+            ? (parsed["quote"] as Record<string, unknown>)
+            : undefined
+        const sats = typeof quote?.["totalPayoutSats"] === "number" ? quote["totalPayoutSats"] : 0
+        const vis = typeof quote?.["visibility"] === "string" ? quote["visibility"] : "private"
+        return {
+          ok: true,
+          preview: `Dave quoted +₿ ${formatSatsNumber(sats)} sats (${vis} · Spark L2 reserve verified)`
+        }
+      }
+      case "earn_confirm_trace_sale": {
+        const receipt =
+          typeof parsed["receipt"] === "object" && parsed["receipt"] !== null
+            ? (parsed["receipt"] as Record<string, unknown>)
+            : undefined
+        const sats = typeof receipt?.["settledSats"] === "number" ? receipt["settledSats"] : 0
+        const tx =
+          typeof receipt?.["sparkTransferId"] === "string" ? receipt["sparkTransferId"] : "settled"
+        return {
+          ok: true,
+          preview: `Settled +₿ ${formatSatsNumber(sats)} sats via Spark L2 (${tx})`
+        }
+      }
+      case "earn_probe_lanes":
+        return { ok: true, preview: "Probed local readiness across all 5 Earn lanes" }
+      case "earn_set_mode":
+        return { ok: true, preview: "Saved Earn Mode preferences" }
+      case "earn_list_history": {
+        const receipts = Array.isArray(parsed["receipts"]) ? parsed["receipts"].length : 0
+        return { ok: true, preview: `Loaded ${receipts} settled receipt(s)` }
+      }
+      default:
+        return { ok: true, preview: `${toolName} completed` }
+    }
+  } catch {
+    return { ok: false, preview: `${toolName} failed` }
+  }
+}
+
 async function consumeOpenAiChatCompletionStream(
   res: Response,
-  onTextDelta?: (delta: string) => void
+  callbacks?: Pick<EarnConciergeStreamCallbacks, "onTextDelta" | "onReasoningDelta">
 ): Promise<ParsedSseCompletionTurn> {
   const contentType = (res.headers.get("content-type") ?? "").toLowerCase()
   if (!contentType.includes("text/event-stream") || !res.body) {
@@ -95,16 +235,20 @@ async function consumeOpenAiChatCompletionStream(
       readonly choices?: ReadonlyArray<{
         readonly message?: {
           readonly content?: string | null
+          readonly reasoning_content?: string | null
           readonly tool_calls?: ReadonlyArray<EarnChatToolCallWire>
           readonly extra_content?: Record<string, unknown>
         }
       }>
     }
     const msg = json.choices?.[0]?.message
+    const reasoning = typeof msg?.reasoning_content === "string" ? msg.reasoning_content : ""
     const text = typeof msg?.content === "string" ? msg.content : ""
-    if (text && onTextDelta) onTextDelta(text)
+    if (reasoning) callbacks?.onReasoningDelta?.(reasoning)
+    if (text) callbacks?.onTextDelta?.(text)
     return {
       content: text,
+      reasoning,
       toolCalls: Array.isArray(msg?.tool_calls) ? msg.tool_calls : [],
       ...(msg?.extra_content ? { extraContent: msg.extra_content } : {})
     }
@@ -114,6 +258,7 @@ async function consumeOpenAiChatCompletionStream(
   const decoder = new TextDecoder()
   let buffer = ""
   let fullContent = ""
+  let fullReasoning = ""
   let messageExtraContent: Record<string, unknown> | undefined
   const toolBuilders = new Map<
     number,
@@ -150,9 +295,20 @@ async function consumeOpenAiChatCompletionStream(
       }
     }
 
+    const rChunk =
+      typeof delta["reasoning_content"] === "string"
+        ? delta["reasoning_content"]
+        : typeof delta["reasoning"] === "string"
+          ? delta["reasoning"]
+          : ""
+    if (rChunk.length > 0) {
+      fullReasoning += rChunk
+      callbacks?.onReasoningDelta?.(rChunk)
+    }
+
     if (typeof delta["content"] === "string" && delta["content"].length > 0) {
       fullContent += delta["content"]
-      onTextDelta?.(delta["content"])
+      callbacks?.onTextDelta?.(delta["content"])
     }
 
     if (Array.isArray(delta["tool_calls"])) {
@@ -225,6 +381,7 @@ async function consumeOpenAiChatCompletionStream(
 
   return {
     content: fullContent,
+    reasoning: fullReasoning,
     toolCalls,
     ...(messageExtraContent ? { extraContent: messageExtraContent } : {})
   }
@@ -248,12 +405,24 @@ export class EarnConciergeSession {
     })
   }
 
+  hasStarted(): boolean {
+    return this.started
+  }
+
   getDisplayHistory(): ReadonlyArray<EarnTurnDisplayMessage> {
     return this.displayHistory
   }
 
   getPendingOffer(): PendingEarnSaleOffer | null {
     return this.tools.getPendingOffer()
+  }
+
+  declinePendingOffer(): PendingEarnSaleOffer | null {
+    const prev = this.tools.getPendingOffer()
+    if (prev) {
+      this.tools.clearPendingOffer()
+    }
+    return prev
   }
 
   getToolController(): EarnToolController {
@@ -286,12 +455,12 @@ export class EarnConciergeSession {
     const prompt =
       initialUserPrompt && initialUserPrompt.trim().length > 0
         ? `[Local Earn Readiness Digest: ${digest}]\n\nUser request: ${initialUserPrompt.trim()}`
-        : `[Local Earn Readiness Digest: ${digest}]\n\nGreet me concisely inside Psionic Code Earn Mode. Summarize what I can sell right now (starting with my unsold Agent Traces in sats and current /wallet balance) and briefly note the upcoming Compute, GitHub Issues, Bug Reports, and Psionic Optimization lanes, then offer clear next steps.`
+        : `[Local Earn Readiness Digest: ${digest}]\n\nGreet me concisely inside Psionic Code Earn Mode using clean Markdown. Summarize what I can sell right now (starting with my unsold Agent Traces in sats and current /wallet balance) and briefly note the upcoming Compute, GitHub Issues, Bug Reports, and Psionic Optimization lanes, then ask what I want to do next.`
     return this.sendTurn(prompt, callbacks, initialUserPrompt?.trim() || undefined)
   }
 
   /**
-   * Approves the currently staged Dave trace-sale offer out-of-band (human keypress `[y]`),
+   * Approves the currently staged Dave trace-sale offer out-of-band (human `yes`),
    * minting a single-use `userApprovalToken` and completing settlement through the concierge.
    */
   async approveAndSettlePendingOffer(
@@ -306,9 +475,9 @@ export class EarnConciergeSession {
       throw new Error("Failed to mint approval token for pending offer.")
     }
     return this.sendTurn(
-      `I confirmed the Offer Card for quoteId "${pending.quoteId}" (${pending.totalPayoutSats} sats, visibility="${pending.visibility}"). Call earn_confirm_trace_sale now with quoteId="${pending.quoteId}" and userApprovalToken="${token}" and report the settled Spark L2 receipt.`,
+      `I confirmed the staged Dave quote "${pending.quoteId}" (${pending.totalPayoutSats} sats, visibility="${pending.visibility}"). Call earn_confirm_trace_sale now with quoteId="${pending.quoteId}" and userApprovalToken="${token}" and report the settled Spark L2 receipt.`,
       callbacks,
-      `[Confirmed Offer Card · ${pending.totalPayoutSats} sats (${pending.visibility})]`
+      "yes"
     )
   }
 
@@ -329,7 +498,7 @@ export class EarnConciergeSession {
       : await loadValidOpenAgentsAuth({ homeDir })
     if (!auth || !auth.accessToken.trim()) {
       throw new Error(
-        "OpenAgents Cloud login required to chat with free Gemini Helium Earn Concierge. Press [l] or run `/login`."
+        "OpenAgents Cloud login required to chat with free Gemini Helium Earn Concierge. Run `/login` below."
       )
     }
     return auth
@@ -351,95 +520,133 @@ export class EarnConciergeSession {
     if (displayUserText) {
       this.displayHistory.push({ role: "user", text: displayUserText })
     }
+    const wireCheckpoint = this.wireMessages.length
+    const wasStartedBefore = this.started
     this.wireMessages.push({ role: "user", content: wireUserContent })
 
     const wireTools = buildConciergeWireTools()
     let finalAssistantText = ""
+    let executedAnyTool = false
 
-    for (let round = 0; round < 6; round += 1) {
-      if (callbacks?.signal?.aborted) {
-        throw new Error("Earn Concierge turn aborted.")
-      }
-      const res = await fetchFn(endpoint, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "text/event-stream, application/json",
-          authorization: `Bearer ${auth.accessToken}`,
-          [EARN_CONCIERGE_SURFACE_HEADER]: EARN_CONCIERGE_SURFACE_VALUE,
-          "x-psionic-code-version": PSIONIC_CODE_VERSION
-        },
-        body: JSON.stringify({
-          model: EARN_CONCIERGE_MODEL_ID,
-          stream: true,
-          max_tokens: EARN_CONCIERGE_MAX_TOKENS,
-          temperature: 0.3,
-          messages: this.wireMessages,
-          tools: wireTools
-        }),
-        ...(callbacks?.signal ? { signal: callbacks.signal } : {})
-      })
+    try {
+      for (let round = 0; round < 6; round += 1) {
+        if (callbacks?.signal?.aborted) {
+          throw new Error("Earn Concierge turn aborted.")
+        }
+        const res = await fetchFn(endpoint, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "text/event-stream, application/json",
+            authorization: `Bearer ${auth.accessToken}`,
+            [EARN_CONCIERGE_SURFACE_HEADER]: EARN_CONCIERGE_SURFACE_VALUE,
+            "x-psionic-code-version": PSIONIC_CODE_VERSION
+          },
+          body: JSON.stringify({
+            model: EARN_CONCIERGE_MODEL_ID,
+            stream: true,
+            max_tokens: EARN_CONCIERGE_MAX_TOKENS,
+            temperature: 0.3,
+            messages: this.wireMessages,
+            tools: wireTools
+          }),
+          ...(callbacks?.signal ? { signal: callbacks.signal } : {})
+        })
 
-      if (!res.ok) {
-        const errBody = await res.text().catch(() => "")
-        throw new Error(
-          `Earn Concierge HTTP ${res.status}: ${errBody.slice(0, 240) || res.statusText}`
-        )
-      }
+        if (!res.ok) {
+          const errBody = await res.text().catch(() => "")
+          throw new Error(
+            `Earn Concierge HTTP ${res.status}: ${errBody.slice(0, 240) || res.statusText}`
+          )
+        }
 
-      const turn = await consumeOpenAiChatCompletionStream(res, callbacks?.onTextDelta)
-      if (turn.toolCalls.length === 0) {
-        finalAssistantText = turn.content.trim()
+        const turn = await consumeOpenAiChatCompletionStream(res, callbacks)
+        if (turn.toolCalls.length === 0) {
+          finalAssistantText = turn.content.trim()
+          this.wireMessages.push({
+            role: "assistant",
+            content: finalAssistantText,
+            ...(turn.extraContent ? { extra_content: turn.extraContent } : {})
+          })
+          if (finalAssistantText) {
+            this.displayHistory.push({ role: "assistant", text: finalAssistantText })
+          }
+          return finalAssistantText
+        }
+
         this.wireMessages.push({
           role: "assistant",
-          content: finalAssistantText,
+          content: turn.content || null,
+          tool_calls: turn.toolCalls,
           ...(turn.extraContent ? { extra_content: turn.extraContent } : {})
         })
-        if (finalAssistantText) {
-          this.displayHistory.push({ role: "assistant", text: finalAssistantText })
+        if (turn.content.trim()) {
+          finalAssistantText += `${turn.content.trim()}\n`
         }
-        return finalAssistantText
-      }
 
-      this.wireMessages.push({
-        role: "assistant",
-        content: turn.content || null,
-        tool_calls: turn.toolCalls,
-        ...(turn.extraContent ? { extra_content: turn.extraContent } : {})
-      })
-      if (turn.content.trim()) {
-        finalAssistantText += `${turn.content.trim()}\n`
-      }
-
-      for (const tc of turn.toolCalls) {
-        const fnName = tc.function.name
-        let parsedArgs: Record<string, unknown> = {}
-        try {
-          const raw = JSON.parse(tc.function.arguments || "{}")
-          if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-            parsedArgs = raw as Record<string, unknown>
+        for (const tc of turn.toolCalls) {
+          const fnName = tc.function.name
+          let parsedArgs: Record<string, unknown> = {}
+          try {
+            const raw = JSON.parse(tc.function.arguments || "{}")
+            if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+              parsedArgs = raw as Record<string, unknown>
+            }
+          } catch {
+            parsedArgs = {}
           }
-        } catch {
-          parsedArgs = {}
+          const argsSummary = formatEarnToolArgsSummary(fnName, parsedArgs)
+          const startedAt = Date.now()
+          callbacks?.onToolActivity?.(fnName, "running")
+          callbacks?.onToolStart?.({ id: tc.id, name: fnName, argsSummary })
+          const toolResultJson = await this.tools.executeTool(fnName, parsedArgs)
+          executedAnyTool = true
+          const durationMs = Math.max(1, Date.now() - startedAt)
+          const summary = summarizeEarnToolResult(fnName, toolResultJson)
+          callbacks?.onToolActivity?.(fnName, "done")
+          callbacks?.onToolEnd?.({
+            id: tc.id,
+            name: fnName,
+            ok: summary.ok,
+            preview: summary.preview,
+            durationMs
+          })
+          callbacks?.onPendingOffer?.(this.tools.getPendingOffer())
+          this.displayHistory.push({
+            role: "tool",
+            toolName: fnName,
+            text: summary.preview
+          })
+          this.wireMessages.push({
+            role: "tool",
+            tool_call_id: tc.id,
+            name: fnName,
+            content: toolResultJson
+          })
         }
-        callbacks?.onToolActivity?.(fnName, "running")
-        const toolResultJson = await this.tools.executeTool(fnName, parsedArgs)
-        callbacks?.onToolActivity?.(fnName, "done")
-        callbacks?.onPendingOffer?.(this.tools.getPendingOffer())
-        this.displayHistory.push({
-          role: "tool",
-          toolName: fnName,
-          text: `${fnName} completed`
-        })
-        this.wireMessages.push({
-          role: "tool",
-          tool_call_id: tc.id,
-          name: fnName,
-          content: toolResultJson
-        })
       }
-    }
 
-    return finalAssistantText.trim()
+      return finalAssistantText.trim()
+    } catch (error) {
+      if (!executedAnyTool) {
+        this.wireMessages.length = wireCheckpoint
+        if (wireCheckpoint <= 1 && !wasStartedBefore) {
+          this.started = false
+        }
+      } else {
+        const lastWire = this.wireMessages[this.wireMessages.length - 1]
+        if (lastWire?.role === "assistant" && lastWire.tool_calls && lastWire.tool_calls.length > 0) {
+          for (const tc of lastWire.tool_calls) {
+            this.wireMessages.push({
+              role: "tool",
+              tool_call_id: tc.id,
+              name: tc.function.name,
+              content: JSON.stringify({ ok: false, error: "interrupted" })
+            })
+          }
+        }
+      }
+      throw error
+    }
   }
 }

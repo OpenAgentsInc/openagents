@@ -95,7 +95,7 @@ export const FORBIDDEN_MODULE_PATTERNS: readonly string[] = [
   "src/capabilities/earn.live.ts",
   "src/earn/",
   "src/modes/earnCli.ts",
-  "src/tui/modals/earnModal.ts",
+  "src/tui/earnTranscriptView.ts",
   "packages/shared/src/earn-concierge.ts",
   "packages/trace-seller/",
   "packages/shared/src/trace-broker.ts",

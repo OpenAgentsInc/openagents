@@ -56,6 +56,7 @@ import {
   notifyEarnStateChanged,
   readEarnModeStateSync,
   recordEarnReceiptSync,
+  subscribeEarnStateChanges,
   updateEarnModeStateSync
 } from "./earnState.ts"
 
@@ -145,62 +146,125 @@ export interface EarnToolRuntimeOptions {
   readonly onPendingOfferChanged?: ((offer: PendingEarnSaleOffer | null) => void) | undefined
 }
 
+export const DEFAULT_EARN_SCAN_LIMIT = 30
+
 const DO_NOT_CAPTURE_MARKER_RE = /_*do[_-]?not[_-]?capture_*|"com\.openagents\.earn\.concierge"\s*:\s*true|"_DO_NOT_SELL"\s*:\s*true/i
+
+const EARN_SCAN_CACHE_TTL_MS = 30_000
+const earnScanCache = new Map<
+  string,
+  {
+    readonly expiresAtMs: number
+    readonly value?: ReadonlyArray<ScannedEarnTraceSummary> | undefined
+    readonly inflight?: Promise<ReadonlyArray<ScannedEarnTraceSummary>> | undefined
+  }
+>()
+
+subscribeEarnStateChanges(() => {
+  earnScanCache.clear()
+})
+
+export function invalidateEarnUnsoldScanCache(): void {
+  earnScanCache.clear()
+}
 
 export async function scanEarnUnsoldTraces(options?: {
   readonly sessionDirs?: ReadonlyArray<string> | undefined
   readonly traceSellerDir?: string | undefined
   readonly limit?: number | undefined
+  readonly bypassCache?: boolean | undefined
 }): Promise<ReadonlyArray<ScannedEarnTraceSummary>> {
-  const raw = await scanLocalSessions({
-    sessionDirs: options?.sessionDirs,
-    traceSellerDir: options?.traceSellerDir,
-    limit: options?.limit ?? 40,
-    onlyEligibleUnsold: true
+  const effectiveLimit = options?.limit ?? DEFAULT_EARN_SCAN_LIMIT
+  const cacheKey = JSON.stringify({
+    sessionDirs: options?.sessionDirs ?? null,
+    traceSellerDir: options?.traceSellerDir ?? null,
+    limit: effectiveLimit
   })
-  const eligibleCandidates: ReadonlyArray<ScannedSessionCandidate> = raw.filter(
-    (c) => c.eligible && !c.alreadySold
-  )
-  const out: Array<ScannedEarnTraceSummary> = []
-  for (const cand of eligibleCandidates) {
-    try {
-      const content = await fsp.readFile(cand.filePath, "utf8")
-      if (DO_NOT_CAPTURE_MARKER_RE.test(content)) continue
-      const atif = coerceSessionFileToAtifString(content, cand.sessionId)
-      if (!atif) continue
-      const extracted = extractAtifValuationFeatures(atif)
-      const provenance = extracted.cloudRequestIds.length > 0 ? "openagents_verified" : "self_reported"
-      const priv = scoreTraceValuation({
-        features: extracted.features,
-        visibility: "private",
-        provenance
-      })
-      const pub = scoreTraceValuation({
-        features: extracted.features,
-        visibility: "public",
-        provenance
-      })
-      if (!priv.accepted) continue
-      out.push({
-        sessionId: cand.sessionId,
-        trajectoryId: cand.trajectoryId,
-        filePath: cand.filePath,
-        sourceHarness: cand.sourceHarness,
-        ...(cand.expiresInDays !== undefined ? { expiresInDays: cand.expiresInDays } : {}),
-        stepCount: extracted.features.stepCount,
-        toolCallCount: extracted.features.toolCallCount,
-        hasVerifiedPassAfterEdit: extracted.features.hasVerifiedPassAfterEdit,
-        hasErrorRecoveryArc: extracted.features.hasErrorRecoveryArc,
-        noveltySignals: extracted.features.noveltySignals,
-        estimatedPrivateSats: priv.payoutSats,
-        estimatedPublicSats: pub.payoutSats,
-        updatedAtMs: cand.updatedAtMs
-      })
-    } catch {
-      continue
+  const now = Date.now()
+  if (!options?.bypassCache) {
+    const cached = earnScanCache.get(cacheKey)
+    if (cached) {
+      if (cached.value && cached.expiresAtMs > now) {
+        return cached.value
+      }
+      if (cached.inflight) {
+        return cached.inflight
+      }
     }
   }
-  return out
+
+  const runScan = async (): Promise<ReadonlyArray<ScannedEarnTraceSummary>> => {
+    const raw = await scanLocalSessions({
+      sessionDirs: options?.sessionDirs,
+      traceSellerDir: options?.traceSellerDir,
+      limit: effectiveLimit,
+      onlyEligibleUnsold: true
+    })
+    const eligibleCandidates: ReadonlyArray<ScannedSessionCandidate> = raw.filter(
+      (c) => c.eligible && !c.alreadySold
+    )
+    const out: Array<ScannedEarnTraceSummary> = []
+    for (const cand of eligibleCandidates) {
+      try {
+        let features = cand.valuationFeatures
+        let provenance = cand.provenance
+        if (!features || !provenance) {
+          const content = await fsp.readFile(cand.filePath, "utf8")
+          if (DO_NOT_CAPTURE_MARKER_RE.test(content)) continue
+          const atif = coerceSessionFileToAtifString(content, cand.sessionId)
+          if (!atif) continue
+          const extracted = extractAtifValuationFeatures(atif)
+          features = extracted.features
+          provenance =
+            extracted.cloudRequestIds.length > 0 ? "openagents_verified" : "self_reported"
+        }
+        const priv = scoreTraceValuation({
+          features,
+          visibility: "private",
+          provenance
+        })
+        const pub = scoreTraceValuation({
+          features,
+          visibility: "public",
+          provenance
+        })
+        if (!priv.accepted) continue
+        out.push({
+          sessionId: cand.sessionId,
+          trajectoryId: cand.trajectoryId,
+          filePath: cand.filePath,
+          sourceHarness: cand.sourceHarness,
+          ...(cand.expiresInDays !== undefined ? { expiresInDays: cand.expiresInDays } : {}),
+          stepCount: features.stepCount,
+          toolCallCount: features.toolCallCount,
+          hasVerifiedPassAfterEdit: features.hasVerifiedPassAfterEdit,
+          hasErrorRecoveryArc: features.hasErrorRecoveryArc,
+          noveltySignals: features.noveltySignals,
+          estimatedPrivateSats: priv.payoutSats,
+          estimatedPublicSats: pub.payoutSats,
+          updatedAtMs: cand.updatedAtMs
+        })
+      } catch {
+        continue
+      }
+    }
+    return out
+  }
+
+  const promise = runScan()
+    .then((result) => {
+      earnScanCache.set(cacheKey, {
+        expiresAtMs: Date.now() + EARN_SCAN_CACHE_TTL_MS,
+        value: result
+      })
+      return result
+    })
+    .catch((err) => {
+      earnScanCache.delete(cacheKey)
+      throw err
+    })
+  earnScanCache.set(cacheKey, { expiresAtMs: now + EARN_SCAN_CACHE_TTL_MS, inflight: promise })
+  return promise
 }
 
 export async function computeEarnLocalOverview(
@@ -234,7 +298,7 @@ export async function computeEarnLocalOverview(
   const unsold = await scanEarnUnsoldTraces({
     sessionDirs: opts.sessionDirs,
     traceSellerDir: opts.traceSellerDir,
-    limit: 30
+    limit: DEFAULT_EARN_SCAN_LIMIT
   })
   const estimatedPrivateTotalSats = unsold.reduce((s, t) => s + t.estimatedPrivateSats, 0)
   const estimatedPublicTotalSats = unsold.reduce((s, t) => s + t.estimatedPublicSats, 0)
@@ -419,7 +483,7 @@ export class EarnToolController {
   }
 
   /**
-   * Called strictly by out-of-band human UI action (`[y]` in EarnModal or `--yes` CLI),
+   * Called strictly by out-of-band human confirmation (`yes` in Earn Mode composer or `--yes` CLI),
    * never exposed as an LLM tool.
    */
   mintHumanApprovalForPendingOffer(nowMs: number = Date.now()): string | null {

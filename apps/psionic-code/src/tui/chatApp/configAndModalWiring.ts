@@ -339,6 +339,7 @@ export function createChatAppWave3ModalDispatcher(deps: {
   readonly getTurnCounter: () => number
   readonly isClosing: () => boolean
   readonly openRewindModal: () => void
+  readonly onEnterEarnMode?: ((initialPrompt?: string) => void) | undefined
   readonly openFileInSuspendedEditor: (filePath: string) => Promise<boolean>
   readonly syncActiveViewport: () => void
   readonly runPrompt: (
@@ -372,6 +373,7 @@ export function createChatAppWave3ModalDispatcher(deps: {
     onOpenResumePicker: () => deps.overlayPickers.openResumePicker(),
     onOpenThemePicker: () => deps.overlayPickers.openThemePicker(),
     onOpenRewindModal: () => deps.openRewindModal(),
+    onEnterEarnMode: deps.onEnterEarnMode,
     onOpenFileInEditor: (filePath) => deps.openFileInSuspendedEditor(filePath),
     onUpdateChrome: () => {
       deps.composer.syncComposerVisualState()

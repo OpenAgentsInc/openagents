@@ -240,6 +240,17 @@ export function createChatAppActionHandlers(
     const localBuildMsg = (subject: string) =>
       `${subject} is not included in Psionic Code v0.2 (local Psionic build).`
 
+    if (
+      ctx.isViewingEarnMode() &&
+      (action.kind === "login-browser" ||
+        action.kind === "login-email-start" ||
+        action.kind === "login-email-verify" ||
+        action.kind === "login-api-key" ||
+        action.kind === "logout")
+    ) {
+      ctx.exitEarnMode()
+    }
+
     if (action.kind === "login-browser") {
       if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
         if (action.notice) {
@@ -790,6 +801,15 @@ export function createChatAppActionHandlers(
       openTodosModal(session.getTodoStore())
       return true
     }
+    if (action.openModal === "earn") {
+      const payload =
+        action.modalPayload && typeof action.modalPayload === "object"
+          ? (action.modalPayload as { readonly initialPrompt?: string | undefined })
+          : undefined
+      const initialPrompt = payload?.initialPrompt ?? (action.modalArgs?.trim() || undefined)
+      await ctx.enterEarnMode(initialPrompt)
+      return true
+    }
     if (
       action.openModal &&
       (await wave3Modals.openModalAsync(action.openModal, {
@@ -961,7 +981,11 @@ export function createChatAppActionHandlers(
         ctx.uiEffectRunner.runFireAndForget("slash-background", action.backgroundEffect)
       }
       if (!(await handleOutputActionOverlays(action))) {
-        transcript.appendNotice(action.text, theme.text.secondary)
+        if (ctx.isViewingEarnMode() && action.text.trim().length > 0) {
+          ctx.appendEarnLocalNotice(action.text)
+        } else {
+          transcript.appendNotice(action.text, theme.text.secondary)
+        }
         chrome.updateChrome()
       }
       return

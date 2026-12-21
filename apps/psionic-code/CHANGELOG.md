@@ -2,6 +2,14 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.6.0-rc.4] - 2026-12-21
+
+### Release Candidate (`rc` — `latest` remains `0.5.1` GA)
+- **Standard Markdown Chat Transcript & Live Composer for `/earn` (`EarnTranscriptController`):**
+  - Replaces the legacy boxed `earnModal.ts` overlay (`wrapPlainTextLines` plain-text rendering, 12-line top clipping, blurred composer, fake `[i]` vim input prompt, and contradictory auto-start spinner state) with a first-class scrollable chat transcript view (`src/tui/earnTranscriptView.ts` on `earnScrollBox` + `SubagentViewController` + `createPsionicMarkdownRenderable` + `createPsionicThinkingBlock` + `PSIONIC_GLYPHS.pointer` user prompt bars + `●`/`⎿` tool rows).
+  - Keeps Psionic Code's real bottom `TextareaRenderable` composer focused and active throughout `/earn`, drives the native `chrome` spinner (`esc to interrupt` while streaming, `Esc` to return to the untouched coding transcript when idle), preserves Earn chat history across view switches without re-firing the greeting, and eliminates status wall-of-text spam on `/earn`.
+  - Stages Dave Spark L2 quotes as clean Markdown blockquote Offer Cards with out-of-band human `yes` / `no` composer confirmation (`EarnApprovalTokenVault`), unifies `DEFAULT_EARN_SCAN_LIMIT = 30` across `hydrateFooterBadge` and `computeEarnLocalOverview` so the `⚡ /earn` footer pill and Earn header always report identical satoshi totals, eliminates duplicate `ATIF-v2.0` file reads/parses during session scanning, and adds singleflight TTL scan caching so `/earn` opens without redundant disk stalls.
+
 ## [0.6.0-rc.3] - 2026-12-21
 
 ### Release Candidate (`rc` — `latest` remains `0.5.1` GA)

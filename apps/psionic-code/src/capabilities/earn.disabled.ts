@@ -15,7 +15,7 @@ export const earnCapabilities: EarnCapabilities = {
   async hydrateFooterBadge() {
     return () => {}
   },
-  async loadEarnModalModule() {
+  async createEarnTranscriptController() {
     return undefined
   },
   async createConciergeSession() {

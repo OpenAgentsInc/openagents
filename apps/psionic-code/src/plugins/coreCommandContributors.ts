@@ -155,11 +155,6 @@ const ANY_ARG_SAFE_NAMES = new Set<string>([
   "bypass",
   "persistent",
   "btw",
-  ...(typeof __PSIONIC_FEATURE_EARN__ !== "undefined" &&
-  __PSIONIC_FEATURE_EARN__ &&
-  earnCapabilities.earnEnabled
-    ? ["earn"]
-    : []),
   "copy",
   "keybindings",
   "team",
@@ -174,6 +169,16 @@ const DECISION_READONLY_SUBCOMMANDS = new Set(["status", "receipts", "trace", "m
 const MEMORY_READONLY_SUBCOMMANDS = new Set(["list", "verify"])
 const GOAL_IMMEDIATE_SUBCOMMANDS = new Set(["status", "pause", "clear"])
 const RSI_IMMEDIATE_SUBCOMMANDS = new Set(["help", "status", "scorecard", "pause", "clear"])
+const EARN_IMMEDIATE_SUBCOMMANDS = new Set([
+  "status",
+  "on",
+  "enable",
+  "off",
+  "disable",
+  "pause",
+  "history",
+  "receipts"
+])
 const REWIND_READONLY_SUBCOMMANDS = new Set(["list", "help", "-h", "--help"])
 const MODE_PERMISSION_SUBCOMMANDS = new Set([
   "ask",
@@ -229,6 +234,14 @@ function resolveSafeImmediatePolicyForCommand(commandName: string): SafeImmediat
   }
   if (name === "rsi") {
     return (rest) => rest.length >= 1 && RSI_IMMEDIATE_SUBCOMMANDS.has(rest[0]!)
+  }
+  if (
+    typeof __PSIONIC_FEATURE_EARN__ !== "undefined" &&
+    __PSIONIC_FEATURE_EARN__ &&
+    earnCapabilities.earnEnabled &&
+    name === "earn"
+  ) {
+    return (rest) => rest.length === 1 && EARN_IMMEDIATE_SUBCOMMANDS.has(rest[0]!)
   }
   if (name === "rewind" || name === "undo") {
     return (rest) => rest.length === 1 && REWIND_READONLY_SUBCOMMANDS.has(rest[0]!)

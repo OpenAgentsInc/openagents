@@ -159,11 +159,20 @@ export function createChatAppTurnAndSelectionController(
         if (action.backgroundEffect) {
           ctx.uiEffectRunner.runFireAndForget("slash-background", action.backgroundEffect)
         }
+        if (await actions.handleOutputActionOverlays(action)) return
         if (action.switchedEffort) {
           ctx.setActiveEffort(action.switchedEffort)
           saveStoredPreferences({ reasoningEffort: action.switchedEffort })
         }
-        transcript.appendNotice(action.text, theme.text.secondary)
+        if (ctx.isViewingEarnMode() && action.text.trim().length > 0) {
+          ctx.appendEarnLocalNotice(action.text)
+        } else {
+          transcript.appendNotice(action.text, theme.text.secondary)
+        }
+        return
+      }
+      if (ctx.isViewingEarnMode() && action.kind === "prompt") {
+        await ctx.submitEarnPrompt(action.prompt)
         return
       }
       transcript.appendNotice(
@@ -277,7 +286,11 @@ export function createChatAppTurnAndSelectionController(
         ctx.setActiveEffort(action.switchedEffort)
         saveStoredPreferences({ reasoningEffort: action.switchedEffort })
       }
-      transcript.appendNotice(action.text, theme.text.secondary)
+      if (ctx.isViewingEarnMode() && action.text.trim().length > 0) {
+        ctx.appendEarnLocalNotice(action.text)
+      } else {
+        transcript.appendNotice(action.text, theme.text.secondary)
+      }
       chrome.updateChrome()
       return
     }
@@ -672,6 +685,11 @@ export function createChatAppTurnAndSelectionController(
       chrome.updateChrome()
     }
     if (action.kind !== "prompt" && action.kind !== "goal-run" && action.kind !== "rsi-run") return
+
+    if (ctx.isViewingEarnMode() && action.kind === "prompt") {
+      await ctx.submitEarnPrompt(effectiveActionPrompt)
+      return
+    }
 
     const viewingSubagentId = ctx.getViewingSubagentId()
     if (viewingSubagentId !== undefined) {

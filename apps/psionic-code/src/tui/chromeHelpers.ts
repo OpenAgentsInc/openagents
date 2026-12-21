@@ -457,6 +457,8 @@ export interface ChromeControllerDeps {
   readonly getReducedMotion: () => boolean
   readonly getActiveTurnStreamTokens: () => number
   readonly getViewingSubagentId: () => string | undefined
+  readonly isViewingEarnMode?: (() => boolean) | undefined
+  readonly getEarnPlaceholder?: (() => string) | undefined
   readonly getPanelSelectedIndex: () => number | undefined
   readonly setPanelSelectedIndex: (idx: number | undefined) => void
   readonly clearViewingSubagent: () => void
@@ -686,7 +688,8 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     formatFooterRight(deps.isTurnActive(), {
       hasSubagents: getVisibleSubagents().length > 0,
       panelSelected: deps.getPanelSelectedIndex() !== undefined,
-      viewingSubagent: deps.getViewingSubagentId() !== undefined
+      viewingSubagent: deps.getViewingSubagentId() !== undefined,
+      viewingEarnMode: Boolean(deps.isViewingEarnMode?.())
     })
 
   const syncPanelTickTimer = (hasFading: boolean = false): void => {
@@ -939,9 +942,13 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
       deps.footerEarnText.visible = nextEarnContent.length > 0
     }
     if (deps.getActiveComposerMode() !== "bash") {
-      deps.input.placeholder = bareModelMode
-        ? "Ask anything or /plugins"
-        : 'Try "explain this codebase" or /help'
+      if (deps.isViewingEarnMode?.() && deps.getEarnPlaceholder) {
+        deps.input.placeholder = deps.getEarnPlaceholder()
+      } else if (deps.getViewingSubagentId() === undefined) {
+        deps.input.placeholder = bareModelMode
+          ? "Ask anything or /plugins"
+          : 'Try "explain this codebase" or /help'
+      }
     }
 
     if (deps.getActiveComposerMode() !== "bash") {
@@ -1018,7 +1025,7 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
   let lastWalletBadgeText = ""
   const setWalletBalanceText = (badgeText: string): void => {
     lastWalletBadgeText = badgeText
-    if (deps.isClosing() || !deps.footerWalletText) return
+    if (deps.isClosing() || renderer.isDestroyed || !deps.footerWalletText) return
     const session = deps.getSession()
     const bareModelMode = session?.isBareModelMode ? session.isBareModelMode() : false
     const walletPluginOn =
@@ -1036,7 +1043,7 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
   let lastEarnBadgeText = ""
   const setEarnBadgeText = (badgeText: string): void => {
     lastEarnBadgeText = badgeText
-    if (deps.isClosing() || !deps.footerEarnText) return
+    if (deps.isClosing() || renderer.isDestroyed || !deps.footerEarnText) return
     const session = deps.getSession()
     const bareModelMode = session?.isBareModelMode ? session.isBareModelMode() : false
     const earnPluginOn =
@@ -1080,6 +1087,7 @@ export interface TuiShellLayout {
   readonly viewportBox: BoxRenderable
   readonly scrollBox: ScrollBoxRenderable
   readonly subagentScrollBox: ScrollBoxRenderable
+  readonly earnScrollBox: ScrollBoxRenderable
   readonly resumePickerBox: BoxRenderable
   readonly overlayPickerBox: BoxRenderable
   readonly modalOverlayBox: BoxRenderable
@@ -1157,50 +1165,13 @@ export function createTuiShellLayout(
     paddingBottom: 1
   })
   disableBarFocus(subagentScrollBox)
-  const resumePickerBox = new BoxRenderable(renderer, {
-    id: "psionic-resume-picker",
-    flexGrow: 1,
-    width: "100%",
-    flexDirection: "column",
-    paddingLeft: 1,
-    paddingRight: 1
-  })
-  const overlayPickerBox = new BoxRenderable(renderer, {
-    id: "psionic-overlay-picker",
-    flexGrow: 1,
-    width: "100%",
-    flexDirection: "column",
-    paddingLeft: 1,
-    paddingRight: 1
-  })
-  const modalOverlayBox = new BoxRenderable(renderer, {
-    id: "psionic-modal-overlay",
-    flexGrow: 1,
-    width: "100%",
-    flexDirection: "column",
-    paddingLeft: 1,
-    paddingRight: 1
-  })
-  const stickyPromptBar = new BoxRenderable(renderer, {
-    id: "psionic-sticky-prompt",
-    width: "100%",
-    height: 0,
-    visible: false,
-    paddingLeft: 1,
-    paddingRight: 1,
-    backgroundColor: theme.surface.userMessage,
-    flexDirection: "row",
-    alignItems: "center"
-  })
-  const stickyPromptText = new TextRenderable(renderer, {
-    id: "psionic-sticky-prompt-text",
-    content: "",
-    fg: theme.text.secondary,
-    width: "100%",
-    height: 1,
-    truncate: true,
-    selectable: false
-  })
+  const earnScrollBox = new ScrollBoxRenderable(renderer, { id: "psionic-earn-transcript", flexGrow: 1, width: "100%", focusable: false, stickyScroll: true, stickyStart: "bottom", scrollY: true, flexDirection: "column", paddingTop: 1, paddingBottom: 1 })
+  disableBarFocus(earnScrollBox)
+  const resumePickerBox = new BoxRenderable(renderer, { id: "psionic-resume-picker", flexGrow: 1, width: "100%", flexDirection: "column", paddingLeft: 1, paddingRight: 1 })
+  const overlayPickerBox = new BoxRenderable(renderer, { id: "psionic-overlay-picker", flexGrow: 1, width: "100%", flexDirection: "column", paddingLeft: 1, paddingRight: 1 })
+  const modalOverlayBox = new BoxRenderable(renderer, { id: "psionic-modal-overlay", flexGrow: 1, width: "100%", flexDirection: "column", paddingLeft: 1, paddingRight: 1 })
+  const stickyPromptBar = new BoxRenderable(renderer, { id: "psionic-sticky-prompt", width: "100%", height: 0, visible: false, paddingLeft: 1, paddingRight: 1, backgroundColor: theme.surface.userMessage, flexDirection: "row", alignItems: "center" })
+  const stickyPromptText = new TextRenderable(renderer, { id: "psionic-sticky-prompt-text", content: "", fg: theme.text.secondary, width: "100%", height: 1, truncate: true, selectable: false })
   stickyPromptBar.add(stickyPromptText)
   const jumpToBottomBar = new BoxRenderable(renderer, {
     id: "psionic-jump-bottom",
@@ -1437,34 +1408,9 @@ export function createTuiShellLayout(
   renderer.root.add(shell)
 
   return {
-    shell,
-    viewportBox,
-    scrollBox,
-    subagentScrollBox,
-    resumePickerBox,
-    overlayPickerBox,
-    modalOverlayBox,
-    stickyPromptBar,
-    stickyPromptText,
-    jumpToBottomBar,
-    jumpToBottomText,
-    toastSlotBox,
-    transcriptViewportBox,
-    activityText,
-    inputBox,
-    promptGlyph,
-    input,
-    footerBar,
-    footerLeftText,
-    footerRightText,
-    footerWalletText,
-    footerEarnText,
-    provenanceStripBox,
-    statusLineBox,
-    agentPanelBox,
-    autocompleteBox,
-    queueBarBox,
-    approvalPanelBox,
-    todoStripBox
+    shell, viewportBox, scrollBox, subagentScrollBox, earnScrollBox, resumePickerBox, overlayPickerBox, modalOverlayBox,
+    stickyPromptBar, stickyPromptText, jumpToBottomBar, jumpToBottomText, toastSlotBox, transcriptViewportBox,
+    activityText, inputBox, promptGlyph, input, footerBar, footerLeftText, footerRightText, footerWalletText, footerEarnText,
+    provenanceStripBox, statusLineBox, agentPanelBox, autocompleteBox, queueBarBox, approvalPanelBox, todoStripBox
   }
 }

@@ -6,10 +6,10 @@
 import * as os from "node:os"
 import { performance } from "node:perf_hooks"
 import {
-  BoxRenderable,
   CliRenderEvents,
   createCliRenderer,
   getTreeSitterClient,
+  type BoxRenderable,
   type CliRenderer,
   type PasteEvent,
   type Renderable,
@@ -30,9 +30,7 @@ import {
 } from "../../chat/preferences.ts"
 import type { ExecutionMode } from "../../chat/provider.ts"
 import {
-  createSessionTranscript,
   listSavedSessions,
-  openExistingSessionTranscript,
   type LoadedSession,
   type SavedSessionSummary
 } from "../../chat/transcript.ts"
@@ -62,7 +60,6 @@ import {
   promptQuestionModal,
   type Wave3ModalDispatcher
 } from "../modalDispatcher.ts"
-import { PluginTuiSlotRegistry } from "../pluginSlots.ts"
 import {
   PromptQueue,
   SteerController,
@@ -110,14 +107,21 @@ import {
   type ChatAppTurnAndSelectionController
 } from "./turnStreamRunner.ts"
 import {
+  applyLoadedSessionToChatApp,
   configureBundledOpenTuiRenderLib,
+  createDisabledWorkspaceTrustGate,
+  createEarnModeViewportCoordinator,
   createLazyMcpManagerProxy,
   createTBenchAutocompleteCoordinator,
   createWalletFooterCoordinator,
+  mountChatAppPluginSlotHost,
   queryGitBranchAsync,
+  releaseTtyRawModeAndStdin,
+  resolveInitialChatAppTrustGate,
   shutdownRenderer,
   type ChatAppContext,
   type ChatSessionWave2BSeam,
+  type EarnModeViewportCoordinator,
   type LaunchChatTuiOptions
 } from "./typesAndEnvSetup.ts"
 
@@ -165,34 +169,13 @@ export async function launchChatTui(
   let activeTurnStreamTokens = 0
   const displayCwd = formatDisplayPath(process.cwd(), os.homedir())
   const workspaceTrustEnabled = isWorkspaceTrustFeatureEnabled()
-  let trustGate: Awaited<
-    ReturnType<(typeof import("../../runtime/trust.ts"))["resolveWorkspaceTrustGate"]>
-  > = workspaceTrustEnabled
-    ? await (
-        await import("../../runtime/trust.ts")
-      ).resolveWorkspaceTrustGate(process.cwd(), {
+  let trustGate = workspaceTrustEnabled
+    ? await resolveInitialChatAppTrustGate({
+        cwd: process.cwd(),
         trustWorkspaceFlag: options.trustWorkspace,
-        headless: false,
-        workspaceTrustEnabled,
-        promptForTrust: options.promptForWorkspaceTrust
-          ? (req) =>
-              options.promptForWorkspaceTrust!({ cwd: req.cwd, canonicalPath: req.canonicalPath })
-          : undefined
+        promptForWorkspaceTrust: options.promptForWorkspaceTrust
       })
-    : {
-        trusted: true,
-        canonicalPath: process.cwd(),
-        source: "disabled",
-        phase: 2,
-        warning: undefined,
-        activeEnv: process.env,
-        artifacts: {
-          hasRepoMcpConfig: false,
-          hasRepoSettings: false,
-          hasRepoHooks: false,
-          detectedPaths: []
-        }
-      }
+    : createDisabledWorkspaceTrustGate(process.cwd())
 
   const { mcpManager, ensureMcpManager } = createLazyMcpManagerProxy({
     cwd: process.cwd(),
@@ -288,6 +271,7 @@ export async function launchChatTui(
   let closing = false
   let turnCounter = 0
   let viewingSubagentId: string | undefined
+  let earnCoordinator!: EarnModeViewportCoordinator
   let panelSelectedIndex: number | undefined
   let lastAutoCopiedSelection = ""
   let welcomeSubtitleText: TextRenderable | undefined
@@ -404,6 +388,7 @@ export async function launchChatTui(
     viewportBox,
     scrollBox,
     subagentScrollBox,
+    earnScrollBox,
     resumePickerBox,
     overlayPickerBox,
     modalOverlayBox,
@@ -432,41 +417,15 @@ export async function launchChatTui(
   const viewportSlot = new RenderSlot<Renderable, BoxRenderable>(viewportBox, {
     destroyOnEvict: false
   })
-  const pluginSlotBox = new BoxRenderable(renderer, {
-    id: "psionic-plugin-slots",
-    width: "100%",
-    visible: false,
-    flexDirection: "column",
-    paddingLeft: 2,
-    paddingRight: 2
+  const { pluginSlots, syncPluginSlotBox, unsubscribePluginSlots } = mountChatAppPluginSlotHost({
+    renderer,
+    shell,
+    inputBox,
+    providedSlots: options.pluginSlots,
+    getSession: () => session,
+    getTheme: () => theme,
+    isClosing: () => closing
   })
-  const dockHost = (inputBox.parent as BoxRenderable | null | undefined) ?? shell
-  if (typeof dockHost.insertBefore === "function") {
-    dockHost.insertBefore(pluginSlotBox, inputBox)
-  } else {
-    dockHost.add(pluginSlotBox)
-  }
-  const pluginSlots = options.pluginSlots ?? new PluginTuiSlotRegistry()
-  pluginSlots.setModWorker(() => {
-    const runtimeSession = session as
-      | {
-          readonly getPluginRuntime?: () => {
-            readonly getModWorkerSupervisor?: () =>
-              | import("@openagentsinc/agent/plugin/modWorker.ts").ModWorkerSupervisor
-              | undefined
-          }
-        }
-      | undefined
-    return runtimeSession?.getPluginRuntime?.()?.getModWorkerSupervisor?.()
-  })
-  const syncPluginSlotBox = (): void => {
-    if (closing) return
-    const count = pluginSlots.renderAllSlots(renderer, pluginSlotBox, theme)
-    pluginSlotBox.visible = count > 0
-    renderer.requestRender()
-  }
-  const unsubscribePluginSlots = pluginSlots.subscribe(syncPluginSlotBox)
-  syncPluginSlotBox()
 
   const modalCoordinator = createChatAppModalCoordinator({
     onChange: () => {
@@ -513,6 +472,9 @@ export async function launchChatTui(
     getReducedMotion: () => effectiveReducedMotion,
     getActiveTurnStreamTokens: () => activeTurnStreamTokens,
     getViewingSubagentId: () => viewingSubagentId,
+    isViewingEarnMode: () => earnCoordinator?.isViewingEarnMode() ?? false,
+    getEarnPlaceholder: () =>
+      earnCoordinator?.getComposerPlaceholder() ?? DEFAULT_COMPOSER_PLACEHOLDER,
     getPanelSelectedIndex: () => panelSelectedIndex,
     setPanelSelectedIndex: (idx) => {
       panelSelectedIndex = idx
@@ -556,7 +518,7 @@ export async function launchChatTui(
   if (typeof __PSIONIC_FEATURE_EARN__ !== "undefined" && __PSIONIC_FEATURE_EARN__) {
     footerEarnText.onMouseDown = () => {
       if (closing || !earnCapabilities.earnEnabled || session?.isPluginEnabled?.("psionic/oa-earn") === false) return
-      void wave3Modals.openModalAsync("earn")
+      void turnController.runPrompt("/earn", { displayUserText: false })
     }
   }
   const walletCoordinator = createWalletFooterCoordinator({
@@ -601,7 +563,8 @@ export async function launchChatTui(
           overlayPickersRef?.getActivePickerState() ||
           transcriptSearch.isActive()
         ),
-      isViewingSubagent: () => viewingSubagentId !== undefined,
+      isViewingSubagent: () =>
+        viewingSubagentId !== undefined || (earnCoordinator?.isViewingEarnMode() ?? false),
       hasPendingApproval: () => approvalQueue?.hasPending() ?? false,
       getApprovalPendingCount: () => approvalQueue?.size ?? 0,
       getQueuedPromptCount: () => promptQueue.size,
@@ -698,7 +661,8 @@ export async function launchChatTui(
         overlayPickersRef?.getActivePickerState() ||
         transcriptSearch.isActive()
       ) ||
-      viewingSubagentId !== undefined,
+      viewingSubagentId !== undefined ||
+      (earnCoordinator?.isViewingEarnMode() ?? false),
     isTurnActive: () => turnGuard.isActive(),
     getReducedMotion: () => effectiveReducedMotion,
     onDisplayModeChanged: (mode) => saveStoredPreferences({ todoOverlayMode: mode }),
@@ -831,21 +795,17 @@ export async function launchChatTui(
     })
   }
 
-  const applyLoadedSession = (loaded: LoadedSession, isAtif: boolean): void => {
-    if (!session) return
-    session.getSubagentRegistry().clearAll()
-    const writer = isAtif
-      ? createSessionTranscript({ cwd: process.cwd(), endpoint: session.getEndpoint() })
-      : openExistingSessionTranscript(loaded.summary.filePath, loaded.summary.sessionId)
-    session.restoreLoadedSession(loaded, writer)
-    todoOverlay.bindStore(session.getTodoStore())
-    composer?.bindSession(session.getSessionId(), [
-      ...loaded.history.filter((m) => m.role === "user").map((m) => m.content),
-      ...loaded.restoredTurns.map((t) => t.prompt)
-    ])
-    transcript.replayRestoredSession(loaded)
-    chrome.refreshAgentPanel()
-  }
+  const applyLoadedSession = (loaded: LoadedSession, isAtif: boolean): void =>
+    applyLoadedSessionToChatApp({
+      session,
+      cwd: process.cwd(),
+      loaded,
+      isAtif,
+      todoOverlay,
+      composer,
+      transcript,
+      refreshAgentPanel: chrome.refreshAgentPanel
+    })
 
   const overlayPickers = createOverlayPickerController({
     renderer,
@@ -867,7 +827,10 @@ export async function launchChatTui(
     onStopSpinner: chrome.stopSpinner,
     onCloseAutocomplete: () => composer.closeAutocomplete(),
     onClearPanelAndSubagent: (opts) => {
-      if (opts?.clearSubagent) viewingSubagentId = undefined
+      if (opts?.clearSubagent) {
+        viewingSubagentId = undefined
+        earnCoordinator?.clearViewingFlag()
+      }
       panelSelectedIndex = undefined
     },
     onSyncViewport: () => syncActiveViewport(),
@@ -888,9 +851,11 @@ export async function launchChatTui(
         ? (["resume", resumePickerBox] as const)
         : hasOverlay
           ? (["overlay", overlayPickerBox] as const)
-          : viewingSubagentId !== undefined
-            ? (["subagent", subagentScrollBox] as const)
-            : (["transcript", transcriptViewportBox] as const)
+          : earnCoordinator?.isViewingEarnMode() && earnCoordinator.getController() !== undefined
+            ? (["earn", earnScrollBox] as const)
+            : viewingSubagentId !== undefined
+              ? (["subagent", subagentScrollBox] as const)
+              : (["transcript", transcriptViewportBox] as const)
     viewportSlot.swapPersistent(targetKey, targetBox)
     if (hasModal) {
       modalCoordinator.renderTop(renderer, modalOverlayBox, theme)
@@ -904,6 +869,12 @@ export async function launchChatTui(
       input.placeholder = transcriptSearch.isActive()
         ? "Transcript search open — type to search · Enter/Shift+Enter next/prev · Esc close"
         : `${activePicker?.title ?? "Picker"} open — ↑/↓ move · Enter select · Esc cancel`
+    } else if (earnCoordinator?.isViewingEarnMode() && earnCoordinator.getController() !== undefined) {
+      earnCoordinator.renderActiveViewport(
+        transcript.getSyntaxStyle(),
+        theme,
+        transcript.getThinkingSyntaxStyle()
+      )
     } else if (viewingSubagentId !== undefined) {
       const record = session?.getSubagentRegistry().get(viewingSubagentId)
       if (record) {
@@ -949,6 +920,7 @@ export async function launchChatTui(
     } = {}
   ): void => {
     viewingSubagentId = id
+    if (id !== undefined) earnCoordinator?.clearViewingFlag()
     if (opts.selectedIndex !== undefined) {
       panelSelectedIndex = opts.selectedIndex
       input.blur()
@@ -965,6 +937,40 @@ export async function launchChatTui(
     }
     composer.syncComposerVisualState()
   }
+
+  earnCoordinator = createEarnModeViewportCoordinator({
+    renderer,
+    input,
+    earnScrollBox,
+    defaultPlaceholder: DEFAULT_COMPOSER_PLACEHOLDER,
+    homeDir: os.homedir(),
+    cwd: process.cwd(),
+    earnSessionOptions: options.earnSessionOptions,
+    isClosing: () => closing,
+    getTheme: () => theme,
+    closeAutocomplete: () => composer.closeAutocomplete(),
+    clearSubagentAndPanel: () => {
+      viewingSubagentId = undefined
+      panelSelectedIndex = undefined
+    },
+    syncActiveViewport,
+    updateChrome: () => chrome.updateChrome(),
+    setComposerBusy,
+    getActiveAbort: () => activeAbort,
+    setActiveAbort: (ab) => {
+      activeAbort = ab
+    },
+    setTurnTokenState: (receivedFirst, tokens) => {
+      activeTurnReceivedFirstToken = receivedFirst
+      activeTurnStreamTokens = tokens
+    },
+    chrome,
+    terminalTitle,
+    tabProgress,
+    onSettled: () => {
+      void walletCoordinator.hydrateWalletFooterBadgeAsync({ allowLiveSync: true })
+    }
+  })
 
   const { runSuspendedExternalEditor, openFileInSuspendedEditor, onSigContResume, suspendToShell } =
     createChatAppSuspendAndEditorHandlers({
@@ -1048,6 +1054,7 @@ export async function launchChatTui(
     autocompleteBox,
     scrollBox,
     subagentScrollBox,
+    earnScrollBox,
     footerRightText,
     promptQueue,
     mcpManager,
@@ -1065,6 +1072,9 @@ export async function launchChatTui(
     getResumePickerState: overlayPickers.getResumePickerState,
     getActivePickerState: overlayPickers.getActivePickerState,
     getViewingSubagentId: () => viewingSubagentId,
+    isViewingEarnMode: earnCoordinator.isViewingEarnMode,
+    exitEarnMode: earnCoordinator.exitEarnMode,
+    getEarnPlaceholder: earnCoordinator.getComposerPlaceholder,
     getPanelSelectedIndex: () => panelSelectedIndex,
     setPanelSelectedIndex: (idx) => {
       panelSelectedIndex = idx
@@ -1176,6 +1186,10 @@ export async function launchChatTui(
     getTurnCounter: () => turnCounter,
     isClosing: () => closing,
     openRewindModal,
+    onEnterEarnMode: (initialPrompt) => {
+      const cmd = initialPrompt ? `/earn ${initialPrompt}` : "/earn"
+      void turnController.runPrompt(cmd, { displayUserText: false })
+    },
     openFileInSuspendedEditor,
     syncActiveViewport: () => syncActiveViewport(),
     runPrompt: (raw, opts) => turnController.runPrompt(raw, opts)
@@ -1254,6 +1268,7 @@ export async function launchChatTui(
     transcript.dispose()
     composer.dispose()
     subagentViewController.dispose()
+    earnCoordinator.dispose()
     tabProgress.dispose()
     terminalTitle.dispose()
     turnController.disposePrewarmAndSubagents()
@@ -1264,19 +1279,7 @@ export async function launchChatTui(
     if (!isInjectedRenderer) {
       stderrInterceptor.dispose()
       restoreTerminalSync()
-      if (process.stdin.isTTY && typeof process.stdin.setRawMode === "function") {
-        try {
-          process.stdin.setRawMode(false)
-        } catch {
-          /* ignore */
-        }
-      }
-      try {
-        process.stdin.pause()
-        process.stdin.unref?.()
-      } catch {
-        /* ignore */
-      }
+      releaseTtyRawModeAndStdin()
     }
     resolveExit()
   }
@@ -1287,6 +1290,7 @@ export async function launchChatTui(
     renderer,
     input,
     subagentScrollBox,
+    earnScrollBox,
     uiEffectRunner,
     modalCoordinator,
     subagentViewController,
@@ -1354,6 +1358,11 @@ export async function launchChatTui(
     getTurnCounter: () => turnCounter,
     incrementTurnCounter: () => ++turnCounter,
     getViewingSubagentId: () => viewingSubagentId,
+    isViewingEarnMode: earnCoordinator.isViewingEarnMode,
+    exitEarnMode: earnCoordinator.exitEarnMode,
+    enterEarnMode: earnCoordinator.enterEarnMode,
+    submitEarnPrompt: earnCoordinator.submitEarnPrompt,
+    appendEarnLocalNotice: earnCoordinator.appendEarnLocalNotice,
     setActiveTurnReceivedFirstToken: (val) => {
       activeTurnReceivedFirstToken = val
     },
@@ -1476,7 +1485,8 @@ export async function launchChatTui(
     modalCoordinator,
     wave3Modals,
     todoOverlay,
-    pluginSlots
+    pluginSlots,
+    isViewingEarnMode: earnCoordinator.isViewingEarnMode
   })
 
   try {

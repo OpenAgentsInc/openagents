@@ -5,7 +5,6 @@
 import * as fs from "node:fs"
 import * as path from "node:path"
 import type { BoxRenderable, CliRenderer, Renderable } from "@opentui/core"
-import { earnCapabilities } from "#capabilities/earn"
 import { walletCapabilities } from "#capabilities/wallet"
 import type { CustomAgentProfile } from "../../agents/customProfiles.ts"
 import type { PromptHistoryPasteRef, PromptHistoryRecord } from "../../chat/history.ts"
@@ -58,7 +57,6 @@ import type {
 import type { SkillsModalState } from "../modals/skillsModal.ts"
 import type { TeamModalState } from "../modals/teamModal.ts"
 import type { WalletModalState } from "../modals/walletModal.ts"
-import type { EarnModalState } from "../modals/earnModal.ts"
 import type { PluginsControlCenterState } from "../pluginsControlCenter.ts"
 import type { QuestionModalState } from "../questionModal.ts"
 import type { RewindModalState } from "../rewindModal.ts"
@@ -87,7 +85,6 @@ export interface LazyModalModuleMap {
   safetyGuards: typeof import("../modals/safetyGuards.ts")
   skills: typeof import("../modals/skillsModal.ts")
   wallet: typeof import("../modals/walletModal.ts") | undefined
-  earn: typeof import("../modals/earnModal.ts") | undefined
   team: typeof import("../modals/teamModal.ts")
   permissions: typeof import("../permissionsModal.ts")
   plugins: typeof import("../pluginsControlCenter.ts")
@@ -128,12 +125,6 @@ const LAZY_MODAL_ASYNC_LOADERS: { readonly [K in LazyModalKey]: () => Promise<La
     typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__
       ? (walletCapabilities.loadWalletModalModule() as Promise<
           typeof import("../modals/walletModal.ts") | undefined
-        >)
-      : Promise.resolve(undefined),
-  earn: () =>
-    typeof __PSIONIC_FEATURE_EARN__ !== "undefined" && __PSIONIC_FEATURE_EARN__
-      ? (earnCapabilities.loadEarnModalModule() as Promise<
-          typeof import("../modals/earnModal.ts") | undefined
         >)
       : Promise.resolve(undefined),
   team: () => import("../modals/teamModal.ts"),
@@ -335,12 +326,6 @@ function renderModalByKind(
       const mod = loadModalModuleSync("wallet")
       if (!mod) { void loadModalModule("wallet"); return false }
       mod.renderWalletModal(renderer, container, theme, state as WalletModalState)
-      return true
-    }
-    case "earn-modal": {
-      const mod = loadModalModuleSync("earn")
-      if (!mod) { void loadModalModule("earn"); return false }
-      mod.renderEarnModal(renderer, container, theme, state as EarnModalState)
       return true
     }
     case "memory-modal": {
@@ -728,6 +713,7 @@ export interface Wave3ModalDispatcherDeps {
   readonly onOpenOutputStylePicker?: (() => void) | undefined
   readonly onOpenColorPicker?: (() => void) | undefined
   readonly onOpenRewindModal?: (() => void) | undefined
+  readonly onEnterEarnMode?: ((initialPrompt?: string) => void) | undefined
   readonly onOpenFileInEditor?: ((filePath: string) => Promise<boolean | void> | void) | undefined
   readonly onApplyModelSelection?: ((modelId: string, effort?: ReasoningEffortProfile) => void) | undefined
   readonly onApplyLoadedEndpoint?: ((endpoint: import("../../chat/provider.ts").ChatEndpoint) => void) | undefined
@@ -793,7 +779,6 @@ export function modalIdToLazyKey(id: string): LazyModalKey | undefined {
     case "agents": return "agents"
     case "skills": return "skills"
     case "wallet": return "wallet"
-    case "earn": return "earn"
     case "memory": return "memory"
     case "models": return "modelsManager"
     case "model-upgrade": return "modelUpgrade"

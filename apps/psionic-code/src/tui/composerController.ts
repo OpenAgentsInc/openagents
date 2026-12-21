@@ -330,7 +330,7 @@ export function createComposerController(
   }
 
   const syncComposerVisualState = (): void => {
-    if (deps.isClosing()) return
+    if (deps.isClosing() || renderer.isDestroyed || input.isDestroyed) return
     const theme = deps.getTheme()
     const busy = deps.isTurnActive()
     activeComposerMode = detectComposerMode(input.plainText)
@@ -354,7 +354,11 @@ export function createComposerController(
       promptGlyph.fg = busy ? theme.text.subtle : (sessionBorder ?? theme.text.primary)
       inputBox.borderColor = sessionBorder ?? (busy ? theme.border.subtle : theme.border.prompt)
       if (noOverlay && deps.getViewingSubagentId() === undefined) {
-        input.placeholder = busy ? BUSY_COMPOSER_PLACEHOLDER : DEFAULT_COMPOSER_PLACEHOLDER
+        if (deps.isViewingEarnMode?.() && deps.getEarnPlaceholder) {
+          input.placeholder = deps.getEarnPlaceholder()
+        } else {
+          input.placeholder = busy ? BUSY_COMPOSER_PLACEHOLDER : DEFAULT_COMPOSER_PLACEHOLDER
+        }
       }
     }
     deps.footerRightText.content = deps.getFooterRightText()
@@ -768,7 +772,11 @@ export function createComposerController(
       const session = deps.getSession()
       const approvalQueue = deps.getApprovalQueue()
       const activeScroll =
-        deps.getViewingSubagentId() !== undefined ? deps.subagentScrollBox : deps.scrollBox
+        deps.isViewingEarnMode?.() && deps.earnScrollBox
+          ? deps.earnScrollBox
+          : deps.getViewingSubagentId() !== undefined
+            ? deps.subagentScrollBox
+            : deps.scrollBox
 
       if (command.startsWith("approval.")) return false
       const pickerKeyMap: Record<string, string> = {
@@ -1174,6 +1182,10 @@ export function createComposerController(
           deps.onCancelPendingSteers?.()
           approvalQueue.denyAllPending("Interrupted by user")
           abort.abort()
+          return true
+        }
+        if (deps.isViewingEarnMode?.()) {
+          deps.exitEarnMode?.()
           return true
         }
         if (deps.getViewingSubagentId() !== undefined) {
