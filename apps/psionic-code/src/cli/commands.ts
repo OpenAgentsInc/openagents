@@ -552,6 +552,135 @@ export function enrichSubcommandHelpDoc(helpDoc: HelpDoc.HelpDoc): HelpDoc.HelpD
   return { ...helpDoc, flags: [...helpDoc.flags, ...promoted] }
 }
 
+/**
+ * Optimal string alignment (Damerau-Levenshtein) edit distance where adjacent
+ * transpositions (e.g. `modles` <-> `models`) cost 1 edit.
+ */
+export function damerauLevenshteinDistance(a: string, b: string): number {
+  const m = a.length
+  const n = b.length
+  if (m === 0) return n
+  if (n === 0) return m
+  const dp: Array<Array<number>> = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0))
+  for (let i = 0; i <= m; i += 1) dp[i]![0] = i
+  for (let j = 0; j <= n; j += 1) dp[0]![j] = j
+  for (let i = 1; i <= m; i += 1) {
+    for (let j = 1; j <= n; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1
+      let best = Math.min(
+        dp[i - 1]![j]! + 1,
+        dp[i]![j - 1]! + 1,
+        dp[i - 1]![j - 1]! + cost
+      )
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        best = Math.min(best, dp[i - 2]![j - 2]! + 1)
+      }
+      dp[i]![j] = best
+    }
+  }
+  return dp[m]![n]!
+}
+
+function isAdjacentTransposition(a: string, b: string): boolean {
+  if (a.length !== b.length || a.length < 2) return false
+  const diffs: Array<number> = []
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) diffs.push(i)
+  }
+  return (
+    diffs.length === 2 &&
+    diffs[1] === diffs[0]! + 1 &&
+    a[diffs[0]!] === b[diffs[1]!] &&
+    a[diffs[1]!] === b[diffs[0]!]
+  )
+}
+
+const SINGLE_COMMAND_TOKEN_RE = /^[A-Za-z][A-Za-z0-9_-]*$/
+
+function collectKnownSubcommandEntries(): ReadonlyArray<readonly [string, string]> {
+  const entries: Array<readonly [string, string]> = []
+  for (const child of Object.values(Commands.commands)) {
+    entries.push([child.name, child.name])
+    for (const alias of child.aliases) {
+      entries.push([alias.name, child.name])
+    }
+  }
+  // Include first alias registered via Command.withAlias on Commands children
+  if ("plugin" in Commands.commands) entries.push(["plugins", "plugin"])
+  if ("completion" in Commands.commands) entries.push(["completions", "completion"])
+  if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+    if ("provider" in Commands.commands) entries.push(["providers", "provider"])
+  }
+  if (typeof __PSIONIC_FEATURE_TRACE_SELLER__ !== "undefined" && __PSIONIC_FEATURE_TRACE_SELLER__) {
+    entries.push(["trace-seller", "trace-seller"])
+  }
+  return entries
+}
+
+/**
+ * Returns the canonical subcommand name if `token` is a single-word typo / near-miss
+ * of an enabled top-level subcommand, or `undefined` if `token` is an exact command
+ * or looks like ordinary prompt text.
+ */
+export function suggestNearMissSubcommand(token: string): string | undefined {
+  const trimmed = token.trim()
+  if (!trimmed || !SINGLE_COMMAND_TOKEN_RE.test(trimmed)) return undefined
+  const lower = trimmed.toLowerCase()
+  const entries = collectKnownSubcommandEntries()
+  for (const [alias] of entries) {
+    if (alias === lower) return undefined
+  }
+
+  let best: {
+    readonly canonical: string
+    readonly dist: number
+    readonly sameFirst: boolean
+    readonly lenDiff: number
+  } | undefined
+
+  for (const [candidate, canonical] of entries) {
+    if (candidate.length <= 2) continue
+    let matchedDist: number | undefined
+    if (candidate.length === 3) {
+      if (isAdjacentTransposition(lower, candidate) || lower === `${candidate}s`) {
+        matchedDist = 1
+      }
+    } else if (candidate.length === 4) {
+      if (lower.length >= 3) {
+        const d = damerauLevenshteinDistance(lower, candidate)
+        if (d <= 1) matchedDist = d
+      }
+    } else {
+      const d = damerauLevenshteinDistance(lower, candidate)
+      if (d <= 1 && lower.length >= 3) {
+        matchedDist = d
+      } else if (
+        d <= 2 &&
+        lower.length >= 5 &&
+        Math.abs(lower.length - candidate.length) <= 2 &&
+        (lower[0] === candidate[0] ||
+          lower[lower.length - 1] === candidate[candidate.length - 1])
+      ) {
+        matchedDist = d
+      }
+    }
+
+    if (matchedDist === undefined) continue
+    const sameFirst = lower[0] === candidate[0]
+    const lenDiff = Math.abs(lower.length - candidate.length)
+    if (
+      !best ||
+      matchedDist < best.dist ||
+      (matchedDist === best.dist && sameFirst && !best.sameFirst) ||
+      (matchedDist === best.dist && sameFirst === best.sameFirst && lenDiff < best.lenDiff)
+    ) {
+      best = { canonical, dist: matchedDist, sameFirst, lenDiff }
+    }
+  }
+
+  return best?.canonical
+}
+
 export const Commands = Spec.make(PSIONIC_CODE_BIN, {
   description: `${PSIONIC_CODE_NAME} — Effect v4 terminal coding agent`,
   params: { prompt: Argument.String("prompt").pipe(Argument.withDescription("Prompt text to run"), Argument.variadic({ min: 0 })) },

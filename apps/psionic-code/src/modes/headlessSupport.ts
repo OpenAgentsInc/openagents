@@ -45,6 +45,7 @@ function resolveDaemonServiceFilePath(daemonDir?: string): string {
 // --- Piped Stdin & Non-TTY Auto-Print Support ---
 
 export const DEFAULT_STDIN_READINESS_TIMEOUT_MS = 200
+export const DEFAULT_POSITIONAL_PROMPT_STDIN_PEEK_TIMEOUT_MS = 120
 export const DEFAULT_AUTO_PRINT_STDIN_PEEK_TIMEOUT_MS = 3_000
 export const DEFAULT_MAX_STDIN_BYTES = 4 * 1024 * 1024
 
@@ -73,7 +74,16 @@ export async function readPipedStdin(
       ? options.isTTY
       : (stream as Partial<NodeJS.ReadStream>).isTTY === true
   if (isTTY) return undefined
-  if ((stream as { readonly readableEnded?: boolean }).readableEnded === true) {
+  const streamState = stream as {
+    readonly readableEnded?: boolean
+    readonly destroyed?: boolean
+    readonly readable?: boolean
+  }
+  if (
+    streamState.readableEnded === true ||
+    streamState.destroyed === true ||
+    streamState.readable === false
+  ) {
     return undefined
   }
 
@@ -281,14 +291,16 @@ export async function detectNonTtyAutoPrint(
     }
   }
 
-  const peekTimeoutMs = Math.max(
-    1,
-    options.peekTimeoutMs ?? DEFAULT_AUTO_PRINT_STDIN_PEEK_TIMEOUT_MS
-  )
+  const hasPositional = options.hasPositionalPrompt === true
+  const defaultPeekMs = hasPositional
+    ? DEFAULT_POSITIONAL_PROMPT_STDIN_PEEK_TIMEOUT_MS
+    : DEFAULT_AUTO_PRINT_STDIN_PEEK_TIMEOUT_MS
+  const peekTimeoutMs = Math.max(1, options.peekTimeoutMs ?? defaultPeekMs)
   const slowPipeNoticeMs =
     options.slowPipeNoticeMs !== undefined
       ? options.slowPipeNoticeMs
       : Math.min(1_000, Math.floor(peekTimeoutMs / 2))
+  const emitSlowPipeNotice = Boolean(options.writeStderr) && !hasPositional
 
   let timedOut = false
   let stdinText: string | undefined
@@ -298,8 +310,8 @@ export async function detectNonTtyAutoPrint(
       isTTY: false,
       readinessTimeoutMs: peekTimeoutMs,
       maxBytes: options.maxBytes,
-      slowPipeNoticeMs: options.writeStderr ? slowPipeNoticeMs : undefined,
-      onSlowPipeNotice: options.writeStderr
+      slowPipeNoticeMs: emitSlowPipeNotice ? slowPipeNoticeMs : undefined,
+      onSlowPipeNotice: emitSlowPipeNotice
         ? () => {
             options.writeStderr?.(
               `[psionic-code] Waiting for piped stdin (timeout ${peekTimeoutMs}ms)...\n`

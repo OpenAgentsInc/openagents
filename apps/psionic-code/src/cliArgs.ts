@@ -36,7 +36,8 @@ import {
   PrintLogs,
   enrichSubcommandHelpDoc,
   normalizeCliArgv,
-  splitCommaEntries
+  splitCommaEntries,
+  suggestNearMissSubcommand
 } from "./cli/commands.ts"
 import type { Input } from "./cli/runtime.ts"
 import type { Spec } from "./cli/spec.ts"
@@ -44,7 +45,7 @@ import type { HeadlessInputFormat, HeadlessOutputFormat } from "./modes/streamJs
 import type { RunnerExecutionMode } from "./remote/runner.ts"
 import { isStrictLoopbackUrl } from "./runtime/loopback.ts"
 import type { ActiveCliSettingsContext, SettingSourceName } from "./runtime/settingsCascade.ts"
-import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "./version.ts"
+import { PSIONIC_CODE_BIN, PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "./version.ts"
 
 const opt = <A>(v: Option.Option<A> | undefined): A | undefined =>
   v !== undefined && Option.isOption(v) ? Option.getOrUndefined(v) : undefined
@@ -170,6 +171,8 @@ export interface CliResult {
 }
 export interface ParseCliArgsOptions {
   readonly stdinIsPiped?: boolean | undefined
+  /** True when the caller explicitly passed `--` to separate flags from positional prompt text. */
+  readonly explicitDoubleDash?: boolean | undefined
 }
 export type CliMode =
   | "version"
@@ -500,6 +503,21 @@ export function resolveCapturedInvocation(
       captured.shared.print ||
       base.inputFormat === "stream-json" ||
       (base.json && (base.goal !== undefined || base.rsi !== undefined))
+    if (
+      !sub &&
+      !captured.shared.print &&
+      !options.explicitDoubleDash &&
+      rawWords.length === 1
+    ) {
+      const soleToken = rawWords[0]!
+      const suggested = suggestNearMissSubcommand(soleToken)
+      if (suggested) {
+        return fail(
+          `Unknown command "${soleToken}". Did you mean "${suggested}"?\n` +
+            `Run '${PSIONIC_CODE_BIN} ${suggested} --help' for usage, or '${PSIONIC_CODE_BIN} -p "${soleToken}"' to send it as a prompt.`
+        )
+      }
+    }
     if (!printRequested) return { ...base, mode: "tui", resume: resumeTarget, prompt: joinedPrompt }
     const effectivePrompt = joinedPrompt?.trim() ? joinedPrompt : (base.goal ?? base.rsi)
     if (!effectivePrompt?.trim() && !options.stdinIsPiped && base.inputFormat !== "stream-json")
@@ -816,8 +834,13 @@ export function parseCliArgs(
       )
     return simple("error", sq instanceof Error ? sq.message : String(sq))
   }
+  const strippedArgv = argv[0] === "--" ? argv.slice(1) : argv
+  const effectiveOptions: ParseCliArgsOptions = {
+    ...options,
+    explicitDoubleDash: options.explicitDoubleDash ?? strippedArgv.includes("--")
+  }
   return captured
-    ? resolveCapturedInvocation(captured, options)
+    ? resolveCapturedInvocation(captured, effectiveOptions)
     : simple("error", "No command selected")
 }
 

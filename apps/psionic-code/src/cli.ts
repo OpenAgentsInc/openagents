@@ -200,7 +200,12 @@ export function createCliWorkspaceTrustPrompter(
 
 class CliRunState extends Context.Service<
   CliRunState,
-  { readonly profiler: StartupProfiler; setExitCode(code: number): void; markTuiActive(): void }
+  {
+    readonly profiler: StartupProfiler
+    readonly explicitDoubleDash: boolean
+    setExitCode(code: number): void
+    markTuiActive(): void
+  }
 >()("psionic/CliRunState") {}
 
 function applyDebugAndRuntimeEnv(p: ParsedCliArgs, resolvedAppend?: string): void {
@@ -435,17 +440,20 @@ async function runChatOrPrint(
 
   if (printRequested) return runHeadlessFlow()
   if (stdinIsPiped || !stdoutIsTTY) {
+    const hasExplicit = Boolean(parsed.prompt?.trim())
     const det = await (
       await import("./modes/headless.ts")
     ).detectNonTtyAutoPrint({
       stdinIsTTY: !stdinIsPiped,
       stdoutIsTTY,
-      hasPositionalPrompt: Boolean(parsed.prompt?.trim()),
+      hasPositionalPrompt: hasExplicit,
       explicitPrintFlag: false,
       inputFormat: parsed.inputFormat,
-      writeStderr: (c) => {
-        process.stderr.write(c)
-      }
+      writeStderr: hasExplicit
+        ? undefined
+        : (c) => {
+            process.stderr.write(c)
+          }
     })
     if (
       det.shouldAutoPrint &&
@@ -584,7 +592,10 @@ const routeHandler =
           subPath.length === 0 ? (input as SharedConfigInput) : yield* Commands.spec
         const parsed = resolveCapturedInvocation(
           { path: [PSIONIC_CODE_BIN, ...subPath], input: input as Record<string, unknown>, shared },
-          { stdinIsPiped: process.stdin.isTTY !== true }
+          {
+            stdinIsPiped: process.stdin.isTTY !== true,
+            explicitDoubleDash: state.explicitDoubleDash
+          }
         )
         state.setExitCode(
           yield* Effect.promise(async () => {
@@ -615,7 +626,10 @@ const routeEffectHandler =
           subPath.length === 0 ? (input as SharedConfigInput) : yield* Commands.spec
         const parsed = resolveCapturedInvocation(
           { path: [PSIONIC_CODE_BIN, ...subPath], input: input as Record<string, unknown>, shared },
-          { stdinIsPiped: process.stdin.isTTY !== true }
+          {
+            stdinIsPiped: process.stdin.isTTY !== true,
+            explicitDoubleDash: state.explicitDoubleDash
+          }
         )
         applyDebugAndRuntimeEnv(parsed)
         if (initNet) yield* Effect.promise(() => ensureNetworkGuards())
@@ -1129,6 +1143,7 @@ function buildCliEffect(
   }).pipe(
     Effect.provideService(CliRunState, {
       profiler: state.profiler,
+      explicitDoubleDash: (argv[0] === "--" ? argv.slice(1) : argv).includes("--"),
       setExitCode: (c) => {
         state.code = c
       },
