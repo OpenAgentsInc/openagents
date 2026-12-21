@@ -3,7 +3,7 @@
 - **Audit Baseline:** `origin/main` @ `c5242965c5` (`2026-12-21`)
 - **Prior Baseline Superseded:** `5bc3465d9d` (`2026-12-13`, `origin/main` @ `a9f03ee975`, temporarily removed in Wave 1 refocus `4e8ff27cb4` on `2026-12-17`)
 - **Historical Span:** `2023-08` (GPUtopia 1.0) → `2026-10-27` (The Coax Nuke, `0b401561a0`) → `2026-12-17` (Psionic Code Monorepo Refocus, `#14812`–`#14816`) → `2026-12-21` (Psionic Code `v0.5.2-rc.1` Agentic Economy)
-- **Companion Docs:** [README.md](README.md) (executive overview & live matrix) · [current-system-architecture.md](current-system-architecture.md) (forensic live codebase reference)
+- **Companion Docs:** [README.md](README.md) (executive overview & live matrix) · [earn-mode-psionic-code-spec.md](earn-mode-psionic-code-spec.md) (`psionic/oa-earn` `/earn` Helium concierge spec) · [current-system-architecture.md](current-system-architecture.md) (forensic live codebase reference)
 
 ---
 

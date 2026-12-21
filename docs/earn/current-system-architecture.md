@@ -1,7 +1,7 @@
 # OpenAgents Earn System — Current System Architecture & Forensic Codebase Reference
 
 - **Audit Baseline:** `OpenAgentsInc/openagents` `origin/main` @ `c5242965c5` (`2026-12-21`), `apps/psionic-code` @ `0.5.2-rc.1`, `vendor/coax` @ `27c56f6b01`, `vendor/psionic` @ `df9eb332b0`
-- **Companion Docs:** [README.md](README.md) · [historical-audit.md](historical-audit.md)
+- **Companion Docs:** [README.md](README.md) · [earn-mode-psionic-code-spec.md](earn-mode-psionic-code-spec.md) · [historical-audit.md](historical-audit.md)
 
 ---
 
