@@ -12,7 +12,7 @@
   "parentProjectSlug": null,
   "slug": "psionic-zealot",
   "name": "Psionic Zealot v1",
-  "statusLabel": "M0 Active · Corpus Gate & 32k BPE",
+  "statusLabel": "M1+M3 Active · 96M Stage-1 Pretrain & 2M Teacher Data",
   "description": "Training and shipping OpenAgents' first from-scratch specialist model: zealot-gate-96m-q8-v1 (96.0M params, <= 96.6 MB symmetric FeQ8 Int8, <2.5 ms Apple Silicon / <0.6 ms GPU, 0 B frontier KV eviction) + co-resident Zealot-Watchdog & Zealot-Redact for Psionic Code.",
   "publicSummary": "From-scratch 96.0M-parameter bidirectional specialist encoder (zealot-base-96m -> zealot-gate-96m-q8-v1) trained in zero-Python Coax + TPU StableHLO Dion3 on 115B decontaminated code, diff, and CLI tokens (~$350-$520 Spot compute) with Apache-2.0 teacher KL, <|cand|> packing, 7-tag BIO /earn redaction, and 6-family adversarial hard negatives.",
   "goal": "Ship calibrated <2.5 ms turn-completion, premature-stop, destructive-command, and thrash/hang classification in Psionic Code with zero frontier KV cache eviction and >= +2.0% Terminal-Bench pass lift (or >= 15% frontier token savings).",
@@ -80,7 +80,7 @@
     {
       "key": "m0-decontam-bpe",
       "title": "M0 · ExposureLedger Decontamination + zealot-bpe-32k + MicroBench",
-      "status": "active",
+      "status": "completed",
       "issueNumber": 14998,
       "summary": "Index TB 2.0/4.1, SWE-bench, LiveCodeBench, SciCode, CyberGym, and evals/ in ExposureLedger (SHA-256 + 13-gram MinHash >= 0.50 + commit ancestry), train 32,768-token lossless code/CLI/ANSI BPE, and land SO-09 DecisionReplayFrame + Zealot-MicroBench (Rung -1 <2s & Rung 0 <15s counterfactual replay).",
       "deliverables": [
@@ -92,7 +92,7 @@
     {
       "key": "m1-stage1-pretrain",
       "title": "M1 · zealot-base-96m Coax Trunk + TPU Dion3 + 100B Stage-1 Pretraining",
-      "status": "planned",
+      "status": "active",
       "summary": "Upgrade psionic/lib/fast-encoder.coax (768d, 16L, SwiGLU 1280 [96.0M params, <= 96.6 MB symmetric FeQ8], QK-RMSNorm, Sigmoid Attention Gate, RoPE, 3:1 sliding/global, varlen cu_seqlens) + in-graph TPU StableHLO Dion3 (f16/f32 t=3 Gram Newton-Schulz) and run 100B-token WSD pretraining (~$260-$380 Spot TPU v6e-8 / 8x H100). Tracked in OpenAgentsInc/psionic#1293.",
       "blockedBy": [
         "m0-decontam-bpe"
@@ -117,7 +117,7 @@
     {
       "key": "m3-teacher-adversarial",
       "title": "M3 · Apache-2.0 Verifier-Anchored Teacher Logits + 6-Family Hard Negatives (2M States)",
-      "status": "planned",
+      "status": "active",
       "issueNumber": 14999,
       "summary": "Label 2M turn states via https://openagents.com/api/v1 using Apache-2.0-fenced teachers (Qwen4-35B-A3B + DeepSeek-V4.1-Flash + Gemma 4 soft logits + deterministic verifiers, with gemini-4-{carbon,neon} strictly as held-out ZealotGate-Bench calibration/disagreement auditors) plus 300k counterfactuals across 6 failure families.",
       "blockedBy": [
@@ -157,7 +157,7 @@
       ]
     }
   ],
-  "milestonesCompleted": 0,
+  "milestonesCompleted": 1,
   "milestonesTotal": 6,
   "telemetry": [
     {

@@ -52,7 +52,7 @@
         },
         {
           "name": "replay-policy",
-          "summary": "Replay ATIF-v2.0 traces under a PolicyManifest ($0 executor)"
+          "summary": "Replay ATIF-v2.0 traces under a PolicyManifest or Zealot checkpoint ($0 executor)"
         },
         {
           "name": "acp",

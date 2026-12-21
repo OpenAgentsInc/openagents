@@ -2869,6 +2869,25 @@
         "apps/web/src/tests/PublicProjects.test.ts"
       ],
       "note": "Slim public follow-along project manifest, cross-repo GitHub milestone sync, and live training telemetry contract (#15001)."
+    },
+    {
+      "id": "zealot.microbench.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/zealot-microbench-v1.json",
+      "codec": "protocols/proto/coder/zealot-microbench-v1.json",
+      "check": "test -f protocols/proto/coder/zealot-microbench-v1.json",
+      "step": "new",
+      "files": [
+        "evals/zealot-gate/run-microbench.ts",
+        "apps/psionic-code/src/systemone/manifest.ts",
+        "apps/psionic-code/src/systemone/replayOptimizer.ts"
+      ],
+      "tests": [
+        "evals/zealot-gate/run-microbench.ts",
+        "apps/psionic-code/tests/zealot-so09-replay.test.ts"
+      ],
+      "note": "Zealot-MicroBench Rung -1 (<2s) & Rung 0 (<15s) SO-09 counterfactual replay receipt (#14998, #15003)."
     }
   ]
 }

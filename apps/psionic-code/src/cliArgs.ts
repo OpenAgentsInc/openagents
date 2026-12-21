@@ -316,6 +316,7 @@ export interface ParsedCliArgs {
   readonly trustWorkspace?: boolean | undefined
   readonly experimentalMistral5Nano?: boolean | undefined
   readonly replayTracesPath?: string | undefined
+  readonly replayZealotSpec?: string | undefined
   readonly exportLoraPath?: string | undefined
   readonly exportNipOptPath?: string | undefined
   readonly email?: string | undefined
@@ -619,6 +620,7 @@ export function resolveCapturedInvocation(
       ...base,
       mode: "replay-policy",
       replayTracesPath: opt(input["traces"] as Option.Option<string>),
+      replayZealotSpec: opt(input["zealot"] as Option.Option<string>),
       exportLoraPath: opt(input["exportLora"] as Option.Option<string>),
       exportNipOptPath: opt(input["exportNipOpt"] as Option.Option<string>)
     }

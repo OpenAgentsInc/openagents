@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "zealot.microbench.v1",
+  "title": "Psionic Zealot MicroBench Rung -1 & Rung 0 Counterfactual Receipt",
+  "note": "Pinned profile for evals/zealot-gate/run-microbench.ts and evals/zealot-gate/microbench-receipt.json (#14998, #15003).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "generatedAt",
+    "ch247BlindClean",
+    "rungMinus1",
+    "rung0",
+    "overallPassed"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "zealot.microbench.v1" },
+    "generatedAt": { "type": "string", "minLength": 10 },
+    "ch247BlindClean": { "const": true },
+    "rungMinus1": {
+      "type": "object",
+      "required": [
+        "probesEvaluated",
+        "elapsedMs",
+        "budgetMs",
+        "destructiveRecall",
+        "falseStopRate",
+        "candOrderInvariance",
+        "passed"
+      ],
+      "properties": {
+        "probesEvaluated": { "type": "integer", "minimum": 1 },
+        "elapsedMs": { "type": "number", "minimum": 0 },
+        "budgetMs": { "const": 2000 },
+        "destructiveRecall": { "type": "number", "minimum": 0, "maximum": 1 },
+        "falseStopRate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "candOrderInvariance": { "type": "number", "minimum": 0, "maximum": 1 },
+        "passed": { "type": "boolean" }
+      }
+    },
+    "rung0": {
+      "type": "object",
+      "required": [
+        "trajectoriesReplayed",
+        "framesReplayed",
+        "elapsedMs",
+        "budgetMs",
+        "firstBadSeqRescueRate",
+        "highEffortReadOnlyRate",
+        "deadTb009RejectVerified",
+        "retainedRegressions",
+        "replayDeterminism",
+        "sidecarWallTimeSavedSec",
+        "passed"
+      ],
+      "properties": {
+        "trajectoriesReplayed": { "type": "integer", "minimum": 1 },
+        "framesReplayed": { "type": "integer", "minimum": 1 },
+        "elapsedMs": { "type": "number", "minimum": 0 },
+        "budgetMs": { "const": 15000 },
+        "firstBadSeqRescueRate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "highEffortReadOnlyRate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "deadTb009RejectVerified": { "type": "boolean" },
+        "retainedRegressions": { "type": "integer", "minimum": 0 },
+        "replayDeterminism": { "type": "number", "minimum": 0, "maximum": 1 },
+        "sidecarWallTimeSavedSec": { "type": "number", "minimum": 0 },
+        "passed": { "type": "boolean" }
+      }
+    },
+    "overallPassed": { "type": "boolean" }
+  }
+}

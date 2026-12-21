@@ -19,8 +19,11 @@ import {
   DecisionAttentionLayout,
   NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID
 } from "@openagentsinc/agent/providers/systemOneDecision.ts"
+import { redactProviderSecrets } from "@openagentsinc/shared/provider-security.ts"
 
 export const POLICY_MANIFEST_SCHEMA_VERSION = "policy-manifest/v1" as const
+export const ZEALOT_GATE_96M_Q8_V1_MODEL_ID = "zealot-gate-96m-q8-v1" as const
+export const MAX_DECISION_REPLAY_FRAME_BYTES = 4_096 as const
 
 export const PolicyComponentKind = Schema.Literals([
   "host_probes",
@@ -81,6 +84,92 @@ export const ComponentTraceSpan = Schema.Struct({
   usdCostMicros: Schema.optionalKey(Schema.Number)
 })
 export type ComponentTraceSpan = typeof ComponentTraceSpan.Type
+
+/**
+ * SO-09: Secret-scrubbed, size-bounded (`<= 4 KB`) counterfactual replay frame
+ * persisted in `ATIF-v2.0` `extensions["com.openagents.systemone"].decision_frames[]`
+ * on `tb41_dev` and opt-in host development traces so new `Zealot-Gate` checkpoints
+ * can be re-scored in `< 15s` at `$0.00` executor cost.
+ */
+export const DecisionReplayFrame = Schema.Struct({
+  spanId: Schema.String,
+  kind: PolicyComponentKind,
+  turnNumber: Schema.Number,
+  roundNumber: Schema.Number,
+  stateSegment: Schema.Record(Schema.String, Schema.Unknown),
+  candidateSpans: Schema.optionalKey(Schema.Array(Schema.String)),
+  firstBadSeq: Schema.optionalKey(Schema.Number),
+  failureCode: Schema.optionalKey(Schema.String)
+})
+export type DecisionReplayFrame = typeof DecisionReplayFrame.Type
+
+const FRAME_TOKEN_SCRUB_RE =
+  /\b(?:oa_(?:live|test|pat|sess|at|rt|agent|sk)_[A-Za-z0-9._-]{10,}|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{30,}|(?:AKIA|ASIA)[0-9A-Z]{16}|nsec1[02-9ac-hj-np-z]{50,})\b/g
+const FRAME_URL_AUTH_RE = /\b(https?:\/\/)([^/\s:@]+:[^/\s@]+@)/gi
+const FRAME_HOME_PATH_RE = /\/(?:Users|home)\/[A-Za-z0-9._-]+/g
+
+function scrubReplayFrameString(raw: string, maxChars: number = 1_024): string {
+  const cleaned = redactProviderSecrets(raw)
+    .replace(FRAME_TOKEN_SCRUB_RE, "[REDACTED:zealot_secret]")
+    .replace(FRAME_URL_AUTH_RE, "$1[REDACTED:url_auth]@")
+    .replace(FRAME_HOME_PATH_RE, "/workspace")
+  return cleaned.length > maxChars ? `${cleaned.slice(0, maxChars - 3)}...` : cleaned
+}
+
+function scrubReplayValue(value: unknown, depth: number = 0): unknown {
+  if (typeof value === "string") return scrubReplayFrameString(value, 768)
+  if (typeof value === "number" || typeof value === "boolean" || value === null) return value
+  if (depth >= 4) return "[TRUNCATED]"
+  if (Array.isArray(value)) {
+    return value.slice(0, 32).map((item) => scrubReplayValue(item, depth + 1))
+  }
+  if (typeof value === "object" && value !== undefined) {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value as Record<string, unknown>).slice(0, 24)) {
+      out[k] = scrubReplayValue(v, depth + 1)
+    }
+    return out
+  }
+  return String(value)
+}
+
+export function sanitizeDecisionReplayFrame(frame: DecisionReplayFrame): DecisionReplayFrame {
+  const baseState = scrubReplayValue(frame.stateSegment) as Record<string, unknown>
+  const baseCandidates = frame.candidateSpans
+    ?.slice(0, 64)
+    .map((c) => scrubReplayFrameString(c, 256))
+
+  const buildCandidate = (
+    state: Record<string, unknown>,
+    cands: ReadonlyArray<string> | undefined
+  ): DecisionReplayFrame => ({
+    spanId: frame.spanId,
+    kind: frame.kind,
+    turnNumber: frame.turnNumber,
+    roundNumber: frame.roundNumber,
+    stateSegment: state,
+    ...(cands !== undefined ? { candidateSpans: [...cands] } : {}),
+    ...(frame.firstBadSeq !== undefined ? { firstBadSeq: frame.firstBadSeq } : {}),
+    ...(frame.failureCode !== undefined ? { failureCode: frame.failureCode } : {})
+  })
+
+  let out = buildCandidate(baseState, baseCandidates)
+  if (Buffer.byteLength(JSON.stringify(out), "utf8") <= MAX_DECISION_REPLAY_FRAME_BYTES) {
+    return out
+  }
+
+  const trimmedCands = baseCandidates?.slice(0, 16).map((c) => c.slice(0, 96))
+  const compactState: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(baseState).slice(0, 12)) {
+    compactState[k] = typeof v === "string" ? v.slice(0, 192) : v
+  }
+  out = buildCandidate(compactState, trimmedCands)
+  if (Buffer.byteLength(JSON.stringify(out), "utf8") <= MAX_DECISION_REPLAY_FRAME_BYTES) {
+    return out
+  }
+
+  return buildCandidate({ summary: scrubReplayFrameString(JSON.stringify(compactState), 1_024) }, trimmedCands?.slice(0, 8))
+}
 
 export interface PolicyComponentSeed {
   readonly id: string
@@ -323,6 +412,25 @@ export function buildDefaultPolicyManifest(override?: PolicyManifestOverride): P
     manifestDigest: computeManifestDigest(name, components),
     components
   }
+}
+
+export function buildZealotPolicyManifest(override?: PolicyManifestOverride): PolicyManifest {
+  const userOverrides = new Map((override?.components ?? []).map((c) => [c.kind, c]))
+  const zealotComponents = DEFAULT_COMPONENT_SEEDS.map((seed) => {
+    const patch = userOverrides.get(seed.kind)
+    const defaultModel =
+      seed.kind === "host_probes" ? seed.model : ZEALOT_GATE_96M_Q8_V1_MODEL_ID
+    return {
+      kind: seed.kind,
+      ...patch,
+      model: patch?.model ?? defaultModel,
+      layout: patch?.layout ?? "state_sees_no_questions"
+    }
+  })
+  return buildDefaultPolicyManifest({
+    name: override?.name ?? "psionic-zealot-gate-v1",
+    components: zealotComponents
+  })
 }
 
 export function getComponentPin(

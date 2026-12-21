@@ -917,25 +917,28 @@ export const Handlers = Runtime.handlers(Commands, {
     async (p) => {
       if (!p.replayTracesPath) {
         process.stderr.write(
-          "Usage: psionic-code replay-policy --traces <file|dir> [--policy <file>] [--export-lora <file.jsonl>] [--export-nip-opt <file.json>] [--json]\n"
+          "Usage: psionic-code replay-policy --traces <file|dir> [--policy <file>] [--zealot <path-or-profile>] [--export-lora <file.jsonl>] [--export-nip-opt <file.json>] [--json]\n"
         )
         return 2
       }
       const [
         fsMod,
-        { buildDefaultPolicyManifest, loadPolicyManifestFile },
+        { buildDefaultPolicyManifest, buildZealotPolicyManifest, loadPolicyManifestFile },
         {
           buildSignedNipOptRecord,
           exportCalibrationLoraRows,
           loadSpansFromAtifPath,
-          replayPolicyOverAtifTraces
+          replayPolicyOverAtifTraces,
+          replayZealotOverAtifTraces
         }
       ] = await Promise.all([
         import("node:fs"),
         import("./systemone/manifest.ts"),
         import("./systemone/replayOptimizer.ts")
       ])
-      let candidate = buildDefaultPolicyManifest()
+      let candidate = p.replayZealotSpec
+        ? buildZealotPolicyManifest()
+        : buildDefaultPolicyManifest()
       if (p.policyPath) {
         const loaded = loadPolicyManifestFile(p.policyPath)
         if (!loaded.ok) {
@@ -944,7 +947,10 @@ export const Handlers = Runtime.handlers(Commands, {
         }
         candidate = loaded.manifest
       }
-      const report = replayPolicyOverAtifTraces(p.replayTracesPath, candidate)
+      const zealotReport = p.replayZealotSpec
+        ? replayZealotOverAtifTraces(p.replayTracesPath, p.replayZealotSpec, candidate)
+        : undefined
+      const report = zealotReport ?? replayPolicyOverAtifTraces(p.replayTracesPath, candidate)
       if (p.exportLoraPath) {
         const rows = exportCalibrationLoraRows(loadSpansFromAtifPath(p.replayTracesPath).items)
         fsMod.writeFileSync(
@@ -956,10 +962,14 @@ export const Handlers = Runtime.handlers(Commands, {
       const nipOpt = buildSignedNipOptRecord(report, process.env["OA_NIP_OPT_SECRET"])
       if (p.exportNipOptPath)
         fsMod.writeFileSync(p.exportNipOptPath, `${JSON.stringify(nipOpt, null, 2)}\n`, "utf8")
+      const zealotSuffix =
+        zealotReport !== undefined
+          ? `, rescue=${(zealotReport.zealot.firstBadSeqRescueRate * 100).toFixed(1)}%, highEffortRO=${(zealotReport.zealot.highEffortReadOnlyRate * 100).toFixed(1)}%, saved=${zealotReport.zealot.sidecarWallTimeDeltaSec.toFixed(2)}s`
+          : ""
       process.stdout.write(
         p.json
           ? `${JSON.stringify({ report, nipOpt })}\n`
-          : `Offline Policy Replay ($0 executor): scanned ${report.traceFilesScanned} trace(s), replayed ${report.spansReplayed} span(s), flips=${report.verdictFlips}, brier=${report.baselineBrier.toFixed(4)} -> ${report.candidateBrier.toFixed(4)} (${report.accepted ? "ACCEPTED" : "REJECTED"})\n`
+          : `Offline Policy Replay ($0 executor): scanned ${report.traceFilesScanned} trace(s), replayed ${report.spansReplayed} span(s), flips=${report.verdictFlips}, brier=${report.baselineBrier.toFixed(4)} -> ${report.candidateBrier.toFixed(4)}${zealotSuffix} (${report.accepted ? "ACCEPTED" : "REJECTED"})\n`
       )
       return report.accepted ? 0 : 1
     },
