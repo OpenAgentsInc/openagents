@@ -28,6 +28,7 @@ Every wave enforces **strict single-writer file locks** (`qwen4-cuda.c`, `qwen4-
 | **Wave R4** *(After R3)* | [`wave-r4-3lanes/README.md`](./wave-r4-3lanes/README.md) | **3** (`R4-L1..L3`) | `psionic#1234` (`IE-10`), `psionic#1235` (`IE-11`), `psionic#1239` (`IE-19`), `openagents#14662` (`OO-15`) | **`openagents#14653`** (*Wave 3*) |
 | **Wave R5** *(After R4)* | [`wave-r5-3lanes/README.md`](./wave-r5-3lanes/README.md) | **3** (`R5-L1..L3`) | `psionic#1243` (`OO-16`), `psionic#1240` (`IE-20`), `openagents#14664` (`OO-22`/`IE-16 v2`) | **`openagents#14654`** (*Wave 4*), **`openagents#14655`** (*Inference Master*), **`openagents#14665`** (*One Organism*) |
 | **Web UI Track (`SWUI`)** *(Orthogonal)* | [`swui-3lanes/README.md`](./swui-3lanes/README.md) | **3** (`SWUI-L1..L3`) | `openagents#14667`–`#14672` (`SWUI-01..06`: `PlatformConsoleShell`, canonical `/playground` 4-Plane selector, `1080px` `/swarm` showcase, PirateFace proxy & unified Swarm/Forge) | **`openagents#14673`** (*Sleek Swarm, PirateFace & GPUtopia UI*) |
+| **Zealot v1 (`ZL`)** *(Active From-Scratch Model)* | [`zealot-v1-6lanes/README.md`](./zealot-v1-6lanes/README.md) & [`psionic-zealot.project.json`](./zealot-v1-6lanes/psionic-zealot.project.json) | **6 + 1** (`ZL-00..05` + `WEB-PUBPROJ`) | `openagents#14998` (`ZL-00`), `psionic#1293` (`ZL-01`), `psionic#1294` (`ZL-02`), `openagents#14999` (`ZL-03`), `psionic#1295` (`ZL-04`), `openagents#15000` (`ZL-05`), `openagents#15001` (`WEB-PUBPROJ`) | **`openagents#15003`** (*Zealot v1 Epic* · Milestone `#15` & `psionic` Milestone `#7`) |
 
 ---
 

@@ -1,0 +1,185 @@
+{
+  "schemaVersion": "openagents.public-project.v1",
+  "id": "proj_psionic_zealot_v1",
+  "teamId": "0950489d-cd03-40bc-8c28-f57b169bfcd3",
+  "teamSlug": "openagents",
+  "teamName": "OpenAgents",
+  "visibility": "public",
+  "canonicalUrl": "https://openagents.com/openagents/psionic-zealot",
+  "markdownUrl": "https://openagents.com/openagents/psionic-zealot/index.md",
+  "publicSurfaceIssue": "https://github.com/OpenAgentsInc/openagents/issues/15001",
+  "parentProjectId": null,
+  "parentProjectSlug": null,
+  "slug": "psionic-zealot",
+  "name": "Psionic Zealot v1",
+  "statusLabel": "M0 Active · Corpus Gate & 32k BPE",
+  "description": "Training and shipping OpenAgents' first from-scratch specialist model: zealot-gate-96m-q8-v1 (96.2M params, 96 MB FeQ8 Int8, <2.5 ms Apple Silicon / <0.6 ms GPU, 0 B frontier KV eviction) + co-resident Zealot-Watchdog for Psionic Code.",
+  "publicSummary": "From-scratch 96.2M-parameter bidirectional specialist encoder (zealot-base-96m -> zealot-gate-96m-q8-v1) trained in zero-Python Coax on 115B decontaminated code, diff, and CLI tokens (~$350-$520 Spot compute) with verifier-anchored teacher KL + 6-family adversarial hard negatives.",
+  "goal": "Ship calibrated <2.5 ms turn-completion, premature-stop, destructive-command, and thrash/hang classification in Psionic Code with zero frontier KV cache eviction and >= +2.0% Terminal-Bench pass lift (or >= 15% frontier token savings).",
+  "license": "Apache-2.0 (weights) / MITNC-1.0 (harness)",
+  "ownerDisplayName": "OpenAgents",
+  "githubRepo": "OpenAgentsInc/openagents",
+  "companionRepos": [
+    "OpenAgentsInc/psionic"
+  ],
+  "githubMilestones": [
+    {
+      "repo": "OpenAgentsInc/openagents",
+      "number": 15,
+      "title": "Zealot v1: First From-Scratch Specialist Encoder (zealot-gate-96m-q8-v1)",
+      "url": "https://github.com/OpenAgentsInc/openagents/milestone/15"
+    },
+    {
+      "repo": "OpenAgentsInc/psionic",
+      "number": 7,
+      "title": "Zealot v1: From-Scratch 96M Specialist Encoder (zealot-base-96m & zealot-gate-96m-q8-v1)",
+      "url": "https://github.com/OpenAgentsInc/psionic/milestone/7"
+    }
+  ],
+  "blueprintPath": "docs/psionic/2026-12-21-zealots-from-scratch-harness-models.md",
+  "delegationPackPath": "docs/psionic/delegation/zealot-v1-6lanes/README.md",
+  "trackedPaths": [
+    "docs/psionic/2026-12-21-zealots-from-scratch-harness-models.md",
+    "docs/psionic/delegation/zealot-v1-6lanes",
+    "apps/psionic-code/src/chat/decisionGate.ts",
+    "packages/agent",
+    "evals"
+  ],
+  "issueQuery": {
+    "repo": "OpenAgentsInc/openagents",
+    "trackingIssueNumber": 15003,
+    "issueNumbers": [
+      15003,
+      14998,
+      14999,
+      15000,
+      15001
+    ],
+    "crossRepoIssues": [
+      {
+        "repo": "OpenAgentsInc/psionic",
+        "number": 1293,
+        "milestoneKey": "m1-stage1-pretrain"
+      },
+      {
+        "repo": "OpenAgentsInc/psionic",
+        "number": 1294,
+        "milestoneKey": "m2-stage2-midtrain"
+      },
+      {
+        "repo": "OpenAgentsInc/psionic",
+        "number": 1295,
+        "milestoneKey": "m4-distill-qat"
+      }
+    ]
+  },
+  "dependencies": [],
+  "milestones": [
+    {
+      "key": "m0-decontam-bpe",
+      "title": "M0 · ExposureLedger Decontamination + zealot-bpe-32k",
+      "status": "active",
+      "issueNumber": 14998,
+      "summary": "Index TB 2.0/4.1, SWE-bench, LiveCodeBench, SciCode, CyberGym, and evals/ in ExposureLedger (SHA-256 + 13-gram MinHash >= 0.50 + commit ancestry) and train 32,768-token lossless code/CLI/ANSI BPE.",
+      "deliverables": [
+        "exposure-ledger-receipt.json (0 leaked benchmark docs)",
+        "zealot-bpe-32k (32,768 vocab, 16 structural harness tags, 100% #forall byte round-trip)"
+      ]
+    },
+    {
+      "key": "m1-stage1-pretrain",
+      "title": "M1 · zealot-base-96m Coax Trunk + 100B Stage-1 Pretraining",
+      "status": "planned",
+      "summary": "Upgrade psionic/lib/fast-encoder.coax (768d, 16L, SwiGLU 2048, QK-RMSNorm, RoPE, 3:1 sliding/global, varlen cu_seqlens) and run 100B-token Dion3/Muon + WSD pretraining (~$260-$380 Spot TPU v6e-8 / 8x H100). Tracked in OpenAgentsInc/psionic#1293.",
+      "blockedBy": [
+        "m0-decontam-bpe"
+      ],
+      "deliverables": [
+        "psionic/lib/fast-encoder.coax zealot-base-96m + varlen tests green",
+        "Stage-1 100B-token step-40,000 pre-decay & step-47,684 checkpoints"
+      ]
+    },
+    {
+      "key": "m2-stage2-midtrain",
+      "title": "M2 · 4K Harness-Native Midtraining (15B Tokens -> zealot-base-96m-v1)",
+      "status": "planned",
+      "summary": "Extend context 1,024 -> 4,096 (RoPE 50k, W=512) under WSD decay on 50% harness tool/diff/ANSI traces + 35% repo spans + 15% replay. Tracked in OpenAgentsInc/psionic#1294.",
+      "blockedBy": [
+        "m1-stage1-pretrain"
+      ],
+      "deliverables": [
+        "Frozen reusable trunk checkpoint zealot-base-96m-v1 + SHA-256 receipt"
+      ]
+    },
+    {
+      "key": "m3-teacher-adversarial",
+      "title": "M3 · Verifier-Anchored Teacher Logits + 6-Family Hard Negatives (2M States)",
+      "status": "planned",
+      "issueNumber": 14999,
+      "summary": "Label 2M turn states via https://openagents.com/api/v1 (gemini-4-carbon + pq4a) anchored on ground-truth post-turn verifier outcomes, plus 300k counterfactuals across 6 failure families.",
+      "blockedBy": [
+        "m0-decontam-bpe"
+      ],
+      "deliverables": [
+        "2M verifier-anchored turn dataset + 300k adversarial hard negatives (0 eval leaks)"
+      ]
+    },
+    {
+      "key": "m4-distill-qat",
+      "title": "M4 · Co-Resident Gate + Watchdog Distillation, FeQ8 Int8 QAT, & Calibration",
+      "status": "planned",
+      "summary": "Train shared-trunk Zealot-Gate + Zealot-Watchdog (0.7*KL + 0.3*OutcomeBCE, 3x hard-neg weight), run FeQ8 Int8 QAT (96 MB), and fit T_cal (ECE <= 0.02, Brier <= 0.06, <2.5 ms Metal). Tracked in OpenAgentsInc/psionic#1295.",
+      "blockedBy": [
+        "m2-stage2-midtrain",
+        "m3-teacher-adversarial"
+      ],
+      "deliverables": [
+        "zealot-gate-96m-q8-v1 (<= 100 MB, ECE <= 0.020, >= 99.5% destructive recall)"
+      ]
+    },
+    {
+      "key": "m5-runtime-tb-ship",
+      "title": "M5 · Psionic Code Runtime Integration, HF/BEP-52 Swarm, & Live TB A/B",
+      "status": "planned",
+      "issueNumber": 15000,
+      "summary": "Wire zealot-gate-96m-q8-v1 into decisionGate.ts + watchdog (0 B frontier KV eviction), publish weights to Hugging Face + PirateFace BEP-52 swarm, and pass live Terminal-Bench 2.0 / 4.1 A/B.",
+      "blockedBy": [
+        "m4-distill-qat"
+      ],
+      "deliverables": [
+        "Psionic Code live runtime gate + Tear PBT/DST green",
+        "OpenAgents/zealot-base-96m-v1 & OpenAgents/zealot-gate-96m-q8-v1 on HF + BEP-52",
+        "Live TB 2.0 / 4.1 A/B receipt (>= +2.0% pass lift or >= 15% token savings, 0 destructive escapes)"
+      ]
+    }
+  ],
+  "milestonesCompleted": 0,
+  "milestonesTotal": 6,
+  "telemetry": [
+    {
+      "label": "Parameters / Footprint",
+      "value": "96.2M · 96 MB",
+      "detail": "FeQ8 Int8 QAT (<= 100 MB mmap resident)",
+      "tone": "accent"
+    },
+    {
+      "label": "Pretrain + Midtrain",
+      "value": "0 / 115B tok",
+      "detail": "100B Stage-1 (1K) + 15B Stage-2 (4K) · ~$350-$520 Spot",
+      "tone": "neutral"
+    },
+    {
+      "label": "Target p99 Latency",
+      "value": "< 2.5 ms",
+      "detail": "Apple Silicon Metal/AMX (< 0.6 ms H100 · 0 B KV eviction)",
+      "tone": "success"
+    },
+    {
+      "label": "Calibration Gate",
+      "value": "ECE <= 0.020",
+      "detail": "<= 1.0% false stop · >= 99.5% destructive recall",
+      "tone": "warning"
+    }
+  ],
+  "pinned": true
+}

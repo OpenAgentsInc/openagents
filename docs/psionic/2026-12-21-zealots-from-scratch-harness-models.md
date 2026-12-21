@@ -7,6 +7,7 @@
 - [`./2026-12-11-distributed-inference-training-mesh-tassadar-audit.md`](./2026-12-11-distributed-inference-training-mesh-tassadar-audit.md) — Pylon Mesh, Tassadar & DiLoCo hybrid cloud/swarm architecture.
 - [`./2026-12-18-sybil-inference-optimisation-adaptation-plan.md`](./2026-12-18-sybil-inference-optimisation-adaptation-plan.md) — Local Metal 4 / CUDA inference optimization & speculative draft-length adaptation plan.
 - [`OpenAgentsInc/re`: `investigations/pretrain-index/README.md`](https://github.com/OpenAgentsInc/re/blob/main/investigations/pretrain-index/README.md) & [`analyses/pushing-boundaries-down.md`](https://github.com/OpenAgentsInc/re/blob/main/analyses/pushing-boundaries-down.md).
+- [`./delegation/zealot-v1-6lanes/README.md`](./delegation/zealot-v1-6lanes/README.md) & [`./delegation/zealot-v1-6lanes/psionic-zealot.project.json`](./delegation/zealot-v1-6lanes/psionic-zealot.project.json) — **Live Tracking Epic [`openagents#15003`](https://github.com/OpenAgentsInc/openagents/issues/15003)**, [Milestone #15](https://github.com/OpenAgentsInc/openagents/milestone/15) / [`psionic` Milestone #7](https://github.com/OpenAgentsInc/psionic/milestone/7), 6-lane execution & `/goal` pack (`#14998`, `psionic#1293`, `psionic#1294`, `#14999`, `psionic#1295`, `#15000`), and public project tracker (`https://openagents.com/openagents/psionic-zealot`, `#15001`).
 
 ---
 
