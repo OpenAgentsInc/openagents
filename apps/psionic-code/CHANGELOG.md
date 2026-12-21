@@ -2,6 +2,15 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.5.2-rc.1] - 2026-12-21
+
+### Release Candidate (`rc` — `latest` remains `0.5.1` GA)
+- **Pre-Header SSE Reconnect Watchdog & HTTP/2 Transport Safety (`4a6cab2d31`, `0896db454f`):**
+  - Adds an effort-scaled pre-header abort and in-place reconnect watchdog (`10s` on `low`/`off`, `25s` on `medium`/`high`/`xhigh`) before `idleTimeoutMs` (`65s`) so dead or stalled upstream sockets reconnect cleanly without waiting `65s` or injecting `[Stream Interruption Recovery]` nudges, while preserving HTTP/2-compliant headers against Google Front End.
+- **Zero-Core Bare Model TUI Polish & Host Scope Parity (`5262516e9b`, `23d2eb44e1`, `4a6cab2d31`, `0896db454f`, `#14974`):**
+  - Wires `getTools()`, `reloadPlugins()`, `isPluginEnabled()`, and `getLastTurnCapabilityProvenance()` through `TuiClientSession` so Bare Model Mode displays `bare model · ctrl+x p` in the footer, switches the composer placeholder to `Ask anything or /plugins`, and hides/skips the `psionic/oa-sovereign` wallet badge and Breez Spark live sync when disabled.
+  - Bypasses `prepareSystemOnePreTurn` and `attachConcurrentTurnMonitor` when `psionic/core-system-one` is disabled, disables `admin`/`profile` host-ledger rules in `disableAllPlugins()` while preserving `openagents/*` first-party trust, and wires `DesktopCloudAndDelegatesLayer` to `trust-ledger.json` and `OA_BARE_MODEL`.
+
 ## [0.5.1] - 2026-12-21
 
 ### General Availability (`latest`)

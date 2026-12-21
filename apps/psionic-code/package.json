@@ -1,6 +1,6 @@
 {
   "name": "@openagentsinc/psionic-code",
-  "version": "0.5.1",
+  "version": "0.5.2-rc.1",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "module",
