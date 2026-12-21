@@ -2831,6 +2831,25 @@
         "protocols/proto/nostr/fixtures/plugin-vnext-goldens.json"
       ],
       "note": "Pure integer USD-micros credit admission, hold, debit, refund, and spend-cap contract across Pro surfaces (#14933)."
+    },
+    {
+      "id": "openagents.sovereign-lineage.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/nostr/sovereign-lineage-v1.json",
+      "codec": "protocols/proto/nostr/sovereign-lineage-v1.json",
+      "check": "test -f protocols/proto/nostr/sovereign-lineage-v1.json",
+      "step": "new",
+      "files": [
+        "packages/agent/src/sovereign/sovereignAgent.ts",
+        "packages/agent/src/sovereign/sovereignDiscoveryAndSpawning.ts",
+        "packages/agent/src/sovereign/pluginHostBridge.ts",
+        "apps/psionic-code/plugins/first-party/oa-sovereign/mods/index.js"
+      ],
+      "tests": [
+        "apps/psionic-code/tests/zc07-sovereign-plugin.test.ts"
+      ],
+      "note": "Governed NIP-SOV Sovereign Agent spawning lineage manifest with 2-of-3 FROST custody and non-widening SpendPolicy caps (#14964, #14975)."
     }
   ]
 }

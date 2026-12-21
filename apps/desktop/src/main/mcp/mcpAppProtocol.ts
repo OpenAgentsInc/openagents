@@ -26,7 +26,7 @@ import {
 import { buildThemedBaseStyleTag } from "@openagentsinc/ui/tokens"
 import { randomBytes } from "node:crypto"
 import { Effect, Schema } from "effect"
-import { protocol } from "electron"
+import * as electronNs from "electron"
 import {
   ARTIFACT_HOST,
   ARTIFACT_PROTOCOL,
@@ -860,6 +860,7 @@ export const serveMcpAppProtocolRequest = (
 export const registerMcpAppProtocol = (
   registry: DesktopMcpAppRegistry = getSharedDesktopMcpAppRegistry()
 ): void => {
-  if (protocol.isProtocolHandled(MCP_APP_PROTOCOL)) return
+  const protocol = (electronNs as Partial<typeof import("electron")>).protocol
+  if (!protocol || protocol.isProtocolHandled(MCP_APP_PROTOCOL)) return
   protocol.handle(MCP_APP_PROTOCOL, (request) => serveMcpAppProtocolRequest(request.url, registry))
 }

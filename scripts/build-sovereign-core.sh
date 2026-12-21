@@ -50,6 +50,7 @@ fi
 
 "$wasm_clang" "${wasm_flags[@]}" -c "$build_dir/sovereign-core.c" -o "$build_dir/sovereign-core.wasm.o"
 "$wasm_clang" "${wasm_flags[@]}" -c "$face" -o "$build_dir/sovereign-core-wasm-face.wasm.o"
+tmp_wasm="$gen_dir/sovereign-core.wasm.tmp.$$"
 "$wasm_clang" "${wasm_flags[@]}" \
   -mexec-model=reactor \
   -Wl,-z,stack-size=1048576 \
@@ -57,7 +58,8 @@ fi
   -Wl,--strip-debug \
   "$build_dir/sovereign-core.wasm.o" \
   "$build_dir/sovereign-core-wasm-face.wasm.o" \
-  -o "$gen_dir/sovereign-core.wasm"
+  -o "$tmp_wasm"
+mv -f "$tmp_wasm" "$gen_dir/sovereign-core.wasm"
 
 wasm_bytes="$(wc -c < "$gen_dir/sovereign-core.wasm" | tr -d ' ')"
 echo "sovereign-core: built $gen_dir/sovereign-core.wasm ($wasm_bytes bytes)"

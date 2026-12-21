@@ -1,5 +1,10 @@
 // Firm reason: 6 (Electron custom protocol asset server with initial burst settling — Electron API exists only in JS/TS).
-import { net, protocol } from "electron"
+import * as electronNs from "electron"
+
+const el = (): typeof import("electron") =>
+  "default" in electronNs && (electronNs as { readonly default?: unknown }).default
+    ? ((electronNs as { readonly default: typeof import("electron") }).default)
+    : (electronNs as typeof import("electron"))
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { buildDesktopRendererCsp } from "./csp.ts"
@@ -54,6 +59,7 @@ export function cancelRendererAssetsServed(): void {
 }
 
 export function registerRendererProtocol(rendererRoot: string): void {
+  const { protocol } = el()
   if (protocol.isProtocolHandled(RENDERER_PROTOCOL)) return
 
   protocol.handle(RENDERER_PROTOCOL, async (request) => {
@@ -100,7 +106,7 @@ async function serveAsset(request: Request, rendererRoot: string): Promise<Respo
 
   try {
     const range = request.headers.get("range")
-    const upstream = await net.fetch(pathToFileURL(filePath).toString(), {
+    const upstream = await el().net.fetch(pathToFileURL(filePath).toString(), {
       headers: range ? { range } : undefined
     })
     const headers = new Headers(upstream.headers)

@@ -4165,6 +4165,7 @@ export function buildProviderRequestSpec(
   const isLocalNemochonk = isLocalPsionicNemochonkEndpoint(endpoint)
   const isLocalGlimmer = isLocalPsionicGlimmerEndpoint(endpoint)
   const isLocalMetal = isLocalQwen4 || isLocalNemochonk || isLocalGlimmer
+  const localMaxOut = isLocalGlimmer ? 16384 : 8192
   const isDeepSeek = endpoint.model.toLowerCase().includes("deepseek")
   const effectiveStructuralTag =
     extraOptions?.structuralTag !== undefined &&
@@ -4192,31 +4193,29 @@ export function buildProviderRequestSpec(
             reason: "text_only_model"
           }
     )
+    const eff = reasoningEffort ?? DEFAULT_REASONING_EFFORT
     const responsesEffort = isLocalQwen4
-      ? (reasoningEffort ?? DEFAULT_REASONING_EFFORT) === "auto"
+      ? eff === "auto"
         ? "medium"
-        : (reasoningEffort ?? DEFAULT_REASONING_EFFORT)
+        : eff
       : isLocalNemochonk
-        ? (reasoningEffort ?? DEFAULT_REASONING_EFFORT) === "auto" ||
-          reasoningEffort === "low" ||
-          reasoningEffort === "off"
+        ? eff === "auto" || reasoningEffort === "low" || reasoningEffort === "off"
           ? "low"
           : reasoningEffort === "xhigh"
             ? "max"
             : "high"
         : isLocalGlimmer
-          ? (reasoningEffort ?? DEFAULT_REASONING_EFFORT) === "auto"
+          ? eff === "auto"
             ? "medium"
             : reasoningEffort === "off"
               ? "low"
-              : (reasoningEffort ?? DEFAULT_REASONING_EFFORT)
+              : eff
           : cloudCapabilities.resolveCloudOpenAiReasoningEffort(
-            normalizedBaseUrl,
-            isDeepSeek,
-            reasoningEffort
-          )
-    const resolvedMaxOut =
-      maxOutputTokens !== undefined ? maxOutputTokens : isLocalMetal ? 8192 : undefined
+              normalizedBaseUrl,
+              isDeepSeek,
+              reasoningEffort
+            )
+    const resolvedMaxOut = maxOutputTokens ?? (isLocalMetal ? localMaxOut : undefined)
     const storeEnabled =
       extraOptions?.disableResponsesStore !== true &&
       recoveryMode !== "fresh-prefill" &&
@@ -4307,8 +4306,7 @@ export function buildProviderRequestSpec(
     : reasoningEffort === "high" || reasoningEffort === "xhigh"
       ? 32768
       : 16384
-  const resolvedOpenAiMaxTokens =
-    maxOutputTokens !== undefined ? maxOutputTokens : isLocalMetal ? 8192 : cloudMaxTokens
+  const resolvedOpenAiMaxTokens = maxOutputTokens ?? (isLocalMetal ? localMaxOut : cloudMaxTokens)
   const openAiPayload: OpenAiRequestBody = {
     model: endpoint.model,
     max_tokens: resolvedOpenAiMaxTokens,

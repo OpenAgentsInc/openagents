@@ -25,6 +25,7 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { PSIONIC_GLYPHS } from "./layout.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
+import { createUiEffectRunner, type UiEffectRunner } from "./uiEffectRunner.ts"
 
 // ---------------------------------------------------------------------------
 // Closed 18-Token Semantic Theme Palette (`SPEC.md` §2.5)
@@ -857,6 +858,7 @@ export class PluginTuiSlotRegistry {
   private readonly slots = new Map<string, RegisteredPluginSlot>()
   private readonly listeners = new Set<() => void>()
   private readonly onAction: ((event: PluginSlotActionEvent) => void | Promise<void>) | undefined
+  private readonly effectRunner: UiEffectRunner = createUiEffectRunner()
   private modWorkerSource:
     | ModWorkerSupervisor
     | (() => ModWorkerSupervisor | undefined)
@@ -986,7 +988,8 @@ export class PluginTuiSlotRegistry {
       typeof this.modWorkerSource === "function" ? this.modWorkerSource() : this.modWorkerSource
     if (!supervisor) return undefined
     const args = { slotId: event.slotId, actionId: event.actionId }
-    const primary = await Effect.runPromise(
+    const primary = await this.effectRunner.run(
+      "pluginSlot.resolve.primary",
       Effect.result(
         supervisor.invokeModToolEffect({
           pluginId: event.pluginId,
@@ -1002,7 +1005,8 @@ export class PluginTuiSlotRegistry {
       primary.failure._tag === "ModWorkerError" &&
       primary.failure.message.includes("Unknown mod tool")
     ) {
-      const fallback = await Effect.runPromise(
+      const fallback = await this.effectRunner.run(
+        "pluginSlot.resolve.fallback",
         Effect.result(
           supervisor.invokeModToolEffect({
             pluginId: event.pluginId,

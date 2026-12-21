@@ -1,5 +1,12 @@
 // Firm reason: 6 (Electron main floating macOS Command Palette shortcut window & openCommandMenu controller).
-import { BrowserWindow, globalShortcut, screen } from "electron"
+import * as electronNs from "electron"
+import type { BrowserWindow as BrowserWindowInstance } from "electron"
+
+const el = (): typeof import("electron") =>
+  "default" in electronNs && (electronNs as { readonly default?: unknown }).default
+    ? ((electronNs as { readonly default: typeof import("electron") }).default)
+    : (electronNs as typeof import("electron"))
+type BrowserWindow = BrowserWindowInstance
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { OA_IPC } from "../../shared/ipc.ts"
 import { isSmokeExitEnabled } from "../smoke/smokeEnv.ts"
@@ -12,6 +19,7 @@ let registeredAccelerator: string | null = null
 
 export function findPrimaryAppWindow(): BrowserWindow | null {
   try {
+    const { BrowserWindow } = el()
     const focused = BrowserWindow.getFocusedWindow()
     if (focused && !focused.isDestroyed() && isRendererUrl(focused.webContents.getURL())) {
       return focused
@@ -52,6 +60,7 @@ export function openCommandPaletteMenu(): boolean {
 
 function centerWindowOnActiveDisplay(win: BrowserWindow): void {
   try {
+    const { screen } = el()
     const cursor = screen.getCursorScreenPoint()
     const display = screen.getDisplayNearestPoint(cursor)
     const { x, y, width, height } = display.workArea
@@ -69,7 +78,7 @@ export function registerGlobalCommandPaletteShortcut(
   if (registeredAccelerator === accelerator) return true
   unregisterGlobalCommandPaletteShortcut()
   try {
-    const ok = globalShortcut.register(accelerator, () => {
+    const ok = el().globalShortcut.register(accelerator, () => {
       openCommandPaletteMenu()
     })
     if (ok) {
@@ -84,7 +93,7 @@ export function registerGlobalCommandPaletteShortcut(
 export function unregisterGlobalCommandPaletteShortcut(): void {
   if (!registeredAccelerator) return
   try {
-    globalShortcut.unregister(registeredAccelerator)
+    el().globalShortcut.unregister(registeredAccelerator)
   } catch (err) { recordNonFatalError("desktop/command-palette", err, "unregister-shortcut") }
   registeredAccelerator = null
 }

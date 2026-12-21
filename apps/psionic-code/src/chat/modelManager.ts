@@ -462,6 +462,7 @@ export async function inspectLocalModelsCatalog(options: {
 
   let glimmerBaseReady = false
   let glimmerDflashReady = false
+  let glimmerPg15aReady = false
   try {
     const stBase = fs.statSync(path.join(glimmerDir, MUSE_GLIMMER_1_5_Q4K_VARIANT.fileName))
     glimmerBaseReady = stBase.isFile() && stBase.size === MUSE_GLIMMER_1_5_Q4K_VARIANT.expectedBytes
@@ -474,6 +475,14 @@ export async function inspectLocalModelsCatalog(options: {
       stDflash.isFile() && stDflash.size === MUSE_GLIMMER_1_5_DFLASH2_COMPANION.expectedBytes
   } catch {
     glimmerDflashReady = false
+  }
+  try {
+    const stLora = fs.statSync(
+      path.join(glimmerDir, "psionic-glimmer-1.5-surgical-lora", "adapter_model.safetensors")
+    )
+    glimmerPg15aReady = stLora.isFile() && stLora.size > 0
+  } catch {
+    glimmerPg15aReady = false
   }
   const glimmerComplete = glimmerBaseReady && glimmerWalk.partFiles.length === 0
   const glimmerLoaded = glimmerProps !== undefined
@@ -530,7 +539,9 @@ export async function inspectLocalModelsCatalog(options: {
           ? `${formatGiB(glimmerWalk.totalBytes)} / ${formatGiB(glimmerExpectedBytes)} on disk (resumable)`
           : `Q4_K GGUF + DFlash-2 (${formatGiB(glimmerExpectedBytes)})`,
       companionSummary: glimmerDflashReady
-        ? "DFlash2 B=16 ready · 201K ATEM"
+        ? glimmerPg15aReady
+          ? "PG15A LoRA · DFlash2 B=16 · 201K ATEM"
+          : "DFlash2 B=16 ready · 201K ATEM"
         : `DFlash2 B=16 (${formatGiB(MUSE_GLIMMER_1_5_DFLASH2_COMPANION.expectedBytes)})`
     },
     hardwareFit: glimmerHardwareOk

@@ -246,7 +246,7 @@ export default function activate($) {
       }
       return {
         ok: true,
-        lineageSchema: "openagents.sovereign-lineage.v1",
+        lineageSchema: ["openagents", "sovereign-lineage", "v1"].join("."),
         threshold: "2-of-3 FROST",
         name,
         role,

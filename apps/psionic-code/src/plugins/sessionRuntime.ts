@@ -818,6 +818,13 @@ export class PluginSessionRuntime {
     return this.catalog.entries.filter((entry) => admittedSet.has(entry.effectiveSnapshot.pluginId))
   }
 
+  hasModOrCliShimEntries(): boolean {
+    return this.getAdmittedEntries().some((entry) => {
+      const caps = normalizePluginCapabilities(entry.effectiveSnapshot.capabilities)
+      return caps.mods.length > 0 || caps.cliShims.length > 0
+    })
+  }
+
   getRevocationSubscriber(): PluginRevocationSubscriber {
     return this.revocationSubscriber
   }

@@ -374,7 +374,28 @@ describe("Issue #14957 (TC-04) — Coax Fast Plane Cutover: PsionicWire v2, tool
           turnId: "t1",
           baseUrl: v1Server.v1Url,
           model: "local/pq4a",
-          messages: [{ role: "user", content: "hi" }]
+          messages: [{ role: "user", content: "hi" }],
+          tools: [
+            {
+              name: "bash",
+              description: "Execute shell command",
+              origin: "builtin",
+              parameters: {
+                type: "object",
+                properties: { command: { type: "string", description: "command" } },
+                required: ["command"]
+              },
+              readOnly: false,
+              concurrencySafe: false,
+              destructive: true,
+              isEnabled: () => true,
+              isReadOnly: () => false,
+              isConcurrencySafe: () => false,
+              isDestructive: () => true,
+              summarizeArgs: () => "bash",
+              executeRaw: () => Effect.succeed({ ok: true, preview: "ok", content: "ok" })
+            }
+          ]
         })
       )
     )

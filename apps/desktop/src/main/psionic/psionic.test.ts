@@ -204,11 +204,11 @@ afterEach(async () => {
 });
 
 describe("catalog", () => {
-  it("contains all 9 pinned Inkling 2 Mini variants and 4 Qwen4-35B-A3B variants with exact metadata", () => {
+  it("contains all 9 pinned Inkling 2 Mini variants, 4 Qwen4-35B-A3B variants, and 2 Muse Glimmer 1.5 variants with exact metadata", () => {
     expect(INKLING_MODEL_CATALOG).toHaveLength(9);
     expect(QWEN4_MODEL_CATALOG).toHaveLength(4);
     expect(NEMOTRON_DECISION_MODEL_CATALOG).toHaveLength(1);
-    expect(PSIONIC_MODEL_CATALOG).toHaveLength(16);
+    expect(PSIONIC_MODEL_CATALOG).toHaveLength(17);
 
     expect(INKLING_2_MINI_IQ4_NL.fileName).toBe("Inkling-2-Mini-IQ4_NL.gguf");
     expect(INKLING_2_MINI_IQ4_NL.expectedBytes).toBe(17_627_940_768);

@@ -1021,6 +1021,7 @@ export function hasDanglingMultiTokenConstructAtTail(candidatePrefix: string): b
   if (OPEN_BEARER_TAIL_RE.test(tailWindow)) return true
   if (OPEN_ENV_ASSIGN_TAIL_RE.test(tailWindow)) return true
   if (OPEN_JSON_SECRET_TAIL_RE.test(tailWindow)) return true
+  if (/%[0-9A-Fa-f]?$/.test(tailWindow)) return true
   return false
 }
 

@@ -6,17 +6,14 @@ import {
   type DesktopBootstrapTheme,
   type DesktopNativeThemeSnapshot
 } from "@openagentsinc/shared/electron-bridge.ts"
-import {
-  app,
-  BrowserWindow,
-  ipcMain,
-  nativeImage,
-  nativeTheme,
-  powerMonitor,
-  screen,
-  shell,
-  systemPreferences
-} from "electron"
+import * as electronNs from "electron"
+import type { BrowserWindow as BrowserWindowInstance } from "electron"
+
+const el = (): typeof import("electron") =>
+  "default" in electronNs && (electronNs as { readonly default?: unknown }).default
+    ? ((electronNs as { readonly default: typeof import("electron") }).default)
+    : (electronNs as typeof import("electron"))
+type BrowserWindow = BrowserWindowInstance
 import path from "node:path"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { fileURLToPath } from "node:url"
@@ -284,7 +281,7 @@ export function handleGrantMcpSubframeGestureIpc(
 
 function resolveIconPath(mainDir: string): string {
   const iconName = process.platform === "win32" ? "icon.ico" : "icon.png"
-  if (app.isPackaged) {
+  if (el().app.isPackaged) {
     return path.join(process.resourcesPath, "app.asar", "resources", "icons", iconName)
   }
   return path.join(mainDir, "../../resources/icons", iconName)
@@ -294,17 +291,18 @@ function safeOpenExternal(rawUrl: string): void {
   try {
     const parsed = new URL(rawUrl)
     if (parsed.protocol === "https:" || parsed.protocol === "http:" || parsed.protocol === "mailto:") {
-      void shell.openExternal(parsed.toString())
+      void el().shell.openExternal(parsed.toString())
     }
   } catch (err) { recordNonFatalError("desktop/early-window", err, "open-external-url") }
 }
 
 function readNativeThemeSnapshot(): DesktopNativeThemeSnapshot {
+  const nt = (el() as Partial<typeof import("electron")>).nativeTheme
   return {
-    shouldUseDarkColors: Boolean(nativeTheme?.shouldUseDarkColors),
-    shouldUseHighContrastColors: Boolean(nativeTheme?.shouldUseHighContrastColors),
+    shouldUseDarkColors: Boolean(nt?.shouldUseDarkColors),
+    shouldUseHighContrastColors: Boolean(nt?.shouldUseHighContrastColors),
     shouldDifferentiateWithoutColor: Boolean(
-      (nativeTheme as unknown as { shouldDifferentiateWithoutColor?: boolean })
+      (nt as unknown as { shouldDifferentiateWithoutColor?: boolean })
         ?.shouldDifferentiateWithoutColor
     )
   }
@@ -324,6 +322,7 @@ function resolveInitialThemeSnapshot(): DesktopBootstrapTheme {
 }
 
 export function buildDesktopBootstrapState(): DesktopBootstrapState {
+  const { app } = el()
   const initialCwd = loadPersistedCwdState()
   const rawChannel = String(import.meta.env.OA_CHANNEL ?? "prod")
   const buildIdentity = readStampedBuildInfo(app.isPackaged ? process.resourcesPath : undefined, {
@@ -363,7 +362,7 @@ export function buildDesktopBootstrapState(): DesktopBootstrapState {
 
 function broadcastToTrustedWindows(channel: string, payload?: unknown): void {
   try {
-    for (const win of BrowserWindow.getAllWindows()) {
+    for (const win of el().BrowserWindow.getAllWindows()) {
       if (win.isDestroyed()) continue
       if (!isRendererUrl(win.webContents.getURL())) continue
       if (payload === undefined) {
@@ -398,12 +397,13 @@ function attachWindowChromeEvents(win: BrowserWindow): void {
 function registerShellIpcHandlers(): void {
   if (shellIpcRegistered) return
   shellIpcRegistered = true
+  const { ipcMain } = el()
 
   ipcMain.on(OA_IPC.UPDATE_TRAFFIC_LIGHT_POSITION, (event, pos: unknown) => {
     if (!isTrustedIpcSender(event) || process.platform !== "darwin") return
     const validatedPos = validateTrafficLightPositionPayload(pos)
     if (!validatedPos) return
-    const win = BrowserWindow.fromWebContents(event.sender)
+    const win = el().BrowserWindow.fromWebContents(event.sender)
     if (win && !win.isDestroyed() && typeof win.setWindowButtonPosition === "function") {
       win.setWindowButtonPosition(validatedPos)
     }
@@ -411,10 +411,10 @@ function registerShellIpcHandlers(): void {
 
   ipcMain.on(OA_IPC.TITLEBAR_DOUBLE_CLICK, (event) => {
     if (!isTrustedIpcSender(event)) return
-    const win = BrowserWindow.fromWebContents(event.sender)
+    const win = el().BrowserWindow.fromWebContents(event.sender)
     if (!win || win.isDestroyed()) return
     if (process.platform === "darwin") {
-      const action = systemPreferences.getUserDefault("AppleActionOnDoubleClick", "string")
+      const action = el().systemPreferences.getUserDefault("AppleActionOnDoubleClick", "string")
       if (action === "Minimize") {
         win.minimize()
         return
@@ -430,7 +430,7 @@ function registerShellIpcHandlers(): void {
 
   ipcMain.on(OA_IPC.SET_FULL_SCREEN, (event, fullScreen: unknown) => {
     if (!isTrustedIpcSender(event) || typeof fullScreen !== "boolean") return
-    const win = BrowserWindow.fromWebContents(event.sender)
+    const win = el().BrowserWindow.fromWebContents(event.sender)
     if (win && !win.isDestroyed()) {
       win.setFullScreen(fullScreen)
     }
@@ -448,6 +448,7 @@ function registerShellIpcHandlers(): void {
 
   ipcMain.on(OA_IPC.SET_DOCK_BADGE, (event, text: unknown) => {
     if (!isTrustedIpcSender(event) || typeof text !== "string") return
+    const { app } = el()
     if (process.platform === "darwin" && app.dock && typeof app.dock.setBadge === "function") {
       app.dock.setBadge(text.slice(0, 16))
     }
@@ -511,18 +512,19 @@ function registerShellIpcHandlers(): void {
 
   registerGlobalCommandPaletteShortcut()
   try {
-    app.on("will-quit", () => {
+    el().app.on("will-quit", () => {
       unregisterGlobalCommandPaletteShortcut()
     })
   } catch (err) { recordNonFatalError("desktop/early-window", err, "will-quit-shortcut-hook") }
 
   try {
-    nativeTheme.on("updated", () => {
+    el().nativeTheme.on("updated", () => {
       broadcastToTrustedWindows(OA_IPC.NATIVE_THEME_CHANGE, readNativeThemeSnapshot())
     })
   } catch (err) { recordNonFatalError("desktop/early-window", err, "native-theme-updated-hook") }
 
   try {
+    const { powerMonitor } = el()
     powerMonitor.on("suspend", () => {
       broadcastToTrustedWindows(OA_IPC.SYSTEM_SUSPEND)
     })
@@ -540,6 +542,7 @@ function registerShellIpcHandlers(): void {
  */
 export function createAppBrowserWindow(options?: CreateAppBrowserWindowOptions): BrowserWindow {
   registerShellIpcHandlers()
+  const { app, BrowserWindow, nativeImage, screen } = el()
 
   const kind = options?.kind ?? "primary"
   const offsetPx = options?.offsetPx ?? 28

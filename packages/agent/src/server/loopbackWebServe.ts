@@ -176,8 +176,8 @@ export function buildLoopbackServeHtml(nonce: string): string {
   --oa-sem-alert: #F06458;
   --oa-sem-info: #7AA2C4;
   --oa-sem-warn: #F59E0B;
-  --font-sans: "Psionic Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "Psionic Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --font-sans: "Psionic Sans", sans-serif;
+  --font-mono: "Psionic Mono", monospace;
 }
 * { box-sizing: border-box; }
 html, body {

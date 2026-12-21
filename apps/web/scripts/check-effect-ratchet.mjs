@@ -162,11 +162,16 @@ const PSIONIC_CODE_OWNED_PREFIXES = [
   "apps/storybook/",
   "packages/storybook-effect-ui/",
   "packages/wallet/",
+  "packages/trace-seller/",
   "packages/agent/src/psionic-engine/",
   "packages/agent/src/tbench/",
   "packages/agent/src/providers/",
   "packages/agent/src/client/",
-  "packages/agent/src/runner/"
+  "packages/agent/src/runner/",
+  "packages/agent/src/plugin/",
+  "packages/agent/src/sovereign/",
+  "packages/agent/src/server/",
+  "packages/agent/bin/"
 ]
 
 export const isProductionEffectRatchetFile = (relPath) => {

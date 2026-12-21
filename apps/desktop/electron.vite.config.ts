@@ -28,7 +28,7 @@ function createBytecodePluginInstance(enabled: boolean): ReadonlyArray<Plugin> {
     process.env.NODE_ENV_ELECTRON_VITE = "production"
   }
   try {
-    const plugin = bytecodePlugin()
+    const plugin = bytecodePlugin({ transformArrowFunctions: false })
     return plugin ? [plugin] : []
   } finally {
     if (prevElectronViteEnv === undefined) {

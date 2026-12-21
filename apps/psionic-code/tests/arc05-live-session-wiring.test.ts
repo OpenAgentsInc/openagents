@@ -140,7 +140,12 @@ describe("ARC-05 (#14948) — Live ChatSession, ModWorker Hooks/Batch, Credentia
     })
     activeDisposers.push(() => session.disposeTasks())
 
-    expect(session.getPluginRuntime().getAdmittedEntries()).toHaveLength(0)
+    expect(
+      session
+        .getPluginRuntime()
+        .getAdmittedEntries()
+        .filter((e) => e.snapshot.trustTier !== "first-party-effect")
+    ).toHaveLength(0)
     expect(session.getPluginRuntime().getModWorkerSupervisor()).toBeUndefined()
     expect(session.getPluginRuntime().getCliShimBroker()).toBeUndefined()
     expect(session.getCredentialVault().getLastHopProxy()).toBeUndefined()
@@ -174,7 +179,12 @@ describe("ARC-05 (#14948) — Live ChatSession, ModWorker Hooks/Batch, Credentia
     session.setCodeModeEnabled(true)
 
     // Lazy before first turn/batch/hook execution
-    expect(session.getPluginRuntime().getAdmittedEntries()).toHaveLength(1)
+    expect(
+      session
+        .getPluginRuntime()
+        .getAdmittedEntries()
+        .filter((e) => e.snapshot.trustTier !== "first-party-effect")
+    ).toHaveLength(1)
     expect(session.getPluginRuntime().getModWorkerSupervisor()).toBeUndefined()
     expect(session.getPluginRuntime().getCliShimBroker()).toBeUndefined()
 

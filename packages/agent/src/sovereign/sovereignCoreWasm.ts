@@ -314,10 +314,16 @@ export class SovereignCoreEngine {
     const mod = new WebAssembly.Module(bytes)
     const inst = new WebAssembly.Instance(mod, {
       wasi_snapshot_preview1: {
+        args_get: () => 0,
+        args_sizes_get: () => 0,
+        clock_time_get: () => 0,
+        environ_get: () => 0,
+        environ_sizes_get: () => 0,
         fd_close: () => 0,
         fd_fdstat_get: () => 0,
         fd_seek: () => 0,
         fd_write: () => 0,
+        random_get: () => 0,
         proc_exit: (code: number) => {
           throw new Error(`sovereign-core.wasm trapped proc_exit(${code})`)
         }

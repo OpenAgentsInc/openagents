@@ -29,15 +29,15 @@ export const PSIONIC_SIDECAR_RELEASE: {
   readonly assets: Readonly<Record<string, PinnedReleaseBinaryAsset>>
 } = {
   repo: "OpenAgentsInc/psionic",
-  tag: "v0.4.8",
+  tag: "v0.4.9",
   assets: {
     "darwin-arm64": {
-      filename: "psionic-sidecar-v0.4.8-darwin-arm64.tar.gz",
-      sha256: "cfee3f3507a5fa446134fcd5b906aee1a4f2a2dec014b804654df35bfcfbe7e1",
+      filename: "psionic-sidecar-v0.4.9-darwin-arm64.tar.gz",
+      sha256: "a1a1646a96e14204435b09eee97b01593eb068bf75e5d1e444e1db9cf4b3be8a",
     },
     "linux-x64": {
-      filename: "psionic-sidecar-v0.4.8-linux-x64.tar.gz",
-      sha256: "04dc4ce0305600c19ce59b079167aa44338dbdec653fd452e32491253eab08bd",
+      filename: "psionic-sidecar-v0.4.9-linux-x64.tar.gz",
+      sha256: "9fe8181dcfee0dbb9e6b15d59a5399eb96a669b4d4270f9f64df40b19d53dbd0",
     },
   },
 };

@@ -117,7 +117,9 @@ oa_cmd_fetch :: (a: [] Args) -> int #effects(all) {
 
 // ---- Subcommand 2: `seed` ----
 
-oa_ends_with :: (s: string, suf: string) -> bool {
+oa_ends_with :: (s: string, suf: string) -> bool
+  #ensures(!result || s.count >= suf.count)
+{
   return s.count >= suf.count && s[s.count - suf.count..<s.count] == suf;
 }
 

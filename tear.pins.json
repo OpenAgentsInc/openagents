@@ -64,6 +64,14 @@
       "out": "apps/psionic-code/tests/tear/prompt-cache-stability.dst.ts"
     },
     {
+      "id": "psionic-turn-lifecycle-races",
+      "kind": "property",
+      "file": "apps/psionic-code/tests/tear/turn-lifecycle-races.tear.ts",
+      "token": "tpbt1_VFBCVAEBsxiADk5zZUMBAAAEAAAAAQACAKw2mxE",
+      "test": "psionic-turn-lifecycle-races",
+      "out": "apps/psionic-code/tests/tear/turn-lifecycle-races.dst.ts"
+    },
+    {
       "id": "shared-sqlite-and-doc-storage-gates-pass-vfbcva",
       "kind": "property",
       "file": "packages/shared/tests/sqliteStorageGate.tear.ts",

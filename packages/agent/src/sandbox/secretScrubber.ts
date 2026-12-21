@@ -282,6 +282,9 @@ export class StreamingSecretScrubber implements StreamingSecretMask {
     const raw: Array<SecretInterval> = []
     if (this.includeBuiltin) {
       raw.push(...findBuiltinRegexSecretIntervals(target, this.prevContext))
+      if (this.detectEncoded && (target.includes("%") || this.prevContext.includes("%"))) {
+        raw.push(...findPercentEncodedBuiltinSecretIntervals(target, this.prevContext))
+      }
     }
     if (!this.exactIndex.isEmpty()) {
       raw.push(...this.exactIndex.findIntervals(target))
@@ -365,7 +368,7 @@ export class StreamingSecretScrubber implements StreamingSecretMask {
       cut > 0 &&
       stepBackBudget > 0 &&
       (hasDanglingMultiTokenConstructAtTail(buf.slice(0, cut)) ||
-        /[A-Za-z0-9_":-]$/.test(buf[cut - 1]!))
+        /[A-Za-z0-9_%":-]$/.test(buf[cut - 1]!))
     ) {
       cut -= 1
       stepBackBudget -= 1

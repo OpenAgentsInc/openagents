@@ -1,10 +1,15 @@
 // Firm reason: 6 (Electron BrowserWindow appearance & workspace color-theme defaults).
-import {
-  BrowserWindow,
-  nativeTheme,
-  systemPreferences,
-  type BrowserWindowConstructorOptions
+import * as electronNs from "electron"
+import type {
+  BrowserWindow as BrowserWindowInstance,
+  BrowserWindowConstructorOptions
 } from "electron"
+
+const el = (): typeof import("electron") =>
+  "default" in electronNs && (electronNs as { readonly default?: unknown }).default
+    ? ((electronNs as { readonly default: typeof import("electron") }).default)
+    : (electronNs as typeof import("electron"))
+type BrowserWindow = BrowserWindowInstance
 import { DEFAULT_COLOR_THEME_ID, UI_COLOR_THEMES } from "@openagentsinc/ui/tokens"
 import type { UiColorThemeId } from "@openagentsinc/ui/contracts"
 import type { DesktopOsName } from "../../shared/ipc.ts"
@@ -64,8 +69,8 @@ export function titlebarOverlay(
 ): { color: string; symbolColor: string; height: number } {
   const themeColors = resolveDesktopThemeWindowColors(colorTheme)
   const symbolColor =
-    process.platform === "win32" && nativeTheme.shouldUseHighContrastColors
-      ? systemPreferences.getColor("window-text")
+    process.platform === "win32" && el().nativeTheme.shouldUseHighContrastColors
+      ? el().systemPreferences.getColor("window-text")
       : themeColors.symbolColor
   return {
     color: "#00000000",
@@ -110,7 +115,7 @@ export function applyColorThemeToBrowserWindow(
   const base = resolveDesktopThemeWindowColors(colorTheme)
 
   try {
-    nativeTheme.themeSource = "dark"
+    el().nativeTheme.themeSource = "dark"
   } catch (err) { recordNonFatalError("desktop/window-defaults", err, "native-theme-source") }
   try {
     win.setBackgroundColor(base.backgroundColor)
@@ -128,10 +133,10 @@ export function applyColorThemeToAllWindows(
 ): void {
   const base = resolveDesktopThemeWindowColors(colorTheme)
   try {
-    nativeTheme.themeSource = "dark"
+    el().nativeTheme.themeSource = "dark"
   } catch (err) { recordNonFatalError("desktop/window-defaults", err, "apply-all-native-theme") }
   try {
-    for (const win of BrowserWindow.getAllWindows()) {
+    for (const win of el().BrowserWindow.getAllWindows()) {
       applyColorThemeToBrowserWindow(win, base.id)
     }
   } catch (err) { recordNonFatalError("desktop/window-defaults", err, "apply-all-browser-windows") }

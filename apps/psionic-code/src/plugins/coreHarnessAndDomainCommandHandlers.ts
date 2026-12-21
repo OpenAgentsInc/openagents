@@ -38,12 +38,22 @@ import type { CommandHandler, CommandSessionAdapter, SlashActionResult } from ".
 
 import { TRUST_COMMAND_HANDLER, collectLocalGitLocDelta, executeDoctorSlashCommand, executeRemoteControlSlashCommand, extractFencedCodeBlocks, formatDurationCompact } from "./coreSessionCommandHandlers.ts"
 
-let registeredStopTaskRunner: ((runtime: TaskRuntime, targetId: string) => void) | undefined
+function getStopTaskRunnerBox(): {
+  current: ((runtime: TaskRuntime, targetId: string) => void) | undefined
+} {
+  const g = globalThis as {
+    __psionicStopTaskRunnerBox?: {
+      current: ((runtime: TaskRuntime, targetId: string) => void) | undefined
+    }
+  }
+  g.__psionicStopTaskRunnerBox ??= { current: undefined }
+  return g.__psionicStopTaskRunnerBox
+}
 
 export function registerSlashStopTaskRunner(
   runner: (runtime: TaskRuntime, targetId: string) => void
 ): void {
-  registeredStopTaskRunner = runner
+  getStopTaskRunnerBox().current = runner
 }
 
 export const HARNESS_AND_DOMAIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> = {
@@ -468,7 +478,7 @@ export const HARNESS_AND_DOMAIN_COMMAND_HANDLERS: Readonly<Record<string, Comman
       if (!existing) {
         return { kind: "output", text: `Unknown background task '${targetId}'.` }
       }
-      registeredStopTaskRunner?.(runtime, targetId)
+      getStopTaskRunnerBox().current?.(runtime, targetId)
       return {
         kind: "output",
         text: `Stopping background task ${existing.id} (${existing.kind}: ${existing.label}).`

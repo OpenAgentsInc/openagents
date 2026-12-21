@@ -195,7 +195,7 @@ export interface PurityReceipt {
   }
 }
 
-const WORKOS_NON_SCRUBBER_RE = /workos(?!_(?:api_key|client_secret|cookie_password)\b)/
+const WORKOS_NON_SCRUBBER_RE = /workos(?!_(?:api_key|client_secret|cookie_password))/
 
 function scanStringMatches(haystackLower: string): ReadonlyArray<string> {
   const hits: Array<string> = []

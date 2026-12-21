@@ -10,7 +10,6 @@
  */
 import { buildThemedBaseStyleTag, DARKLIT_TOKENS } from "@openagentsinc/ui/tokens"
 import * as electronNs from "electron"
-import { protocol } from "electron"
 import { randomBytes } from "node:crypto"
 import fs from "node:fs"
 import { Worker } from "node:worker_threads"
@@ -584,7 +583,8 @@ export const serveWorkspaceContextArtifactRequest = async (opts: {
 export const registerArtifactProtocol = (
   store: DesktopArtifactStore = getSharedDesktopArtifactStore()
 ): void => {
-  if (protocol.isProtocolHandled(ARTIFACT_PROTOCOL)) return
+  const protocol = (electronNs as Partial<typeof import("electron")>).protocol
+  if (!protocol || protocol.isProtocolHandled(ARTIFACT_PROTOCOL)) return
   protocol.handle(ARTIFACT_PROTOCOL, (request) => {
     const reqWithFrame = request as Request & Partial<ArtifactProtocolFrameMetadata>
     const explicitMeta =

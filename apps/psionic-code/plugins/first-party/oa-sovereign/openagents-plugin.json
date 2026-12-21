@@ -41,7 +41,7 @@
       {
         "id": "sovereign-mod",
         "entry": "mods/index.js",
-        "sha256": "276287de3c876f45e5fd9317c8bc0bb4bbf082235d5f6f2a679cfe1203c82c40"
+        "sha256": "d1e9dc4f7842da59d8273945183f234da4bbf1a04af24d0e3d3f108fdb4b72e0"
       }
     ],
     "evalSuites": [

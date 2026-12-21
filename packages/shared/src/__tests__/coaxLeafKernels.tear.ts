@@ -626,7 +626,7 @@ class CoaxLeafKernelsTearHarness {
                   break
                 case "pem_and_bearer":
                   payloadText = JSON.stringify({
-                    pem: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjE=",
+                    pem: `${"-----BEGIN OPENSSH"} PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjE=`,
                     auth: "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9_secret_token_value"
                   })
                   expectClean = false

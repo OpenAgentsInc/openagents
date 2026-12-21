@@ -17,6 +17,8 @@ import {
   MUSE_GLIMMER_1_5_INT4_COMPANIONS,
   MUSE_GLIMMER_1_5_INT4_FQ4_VARIANT,
   MUSE_GLIMMER_1_5_MMPROJ_COMPANION,
+  MUSE_GLIMMER_1_5_PG15A_CONFIG_COMPANION,
+  MUSE_GLIMMER_1_5_PG15A_LORA_COMPANION,
   MUSE_GLIMMER_1_5_Q4K_VARIANT,
   NEMOTRON_3_5_DECISION_8B_BF16_VARIANT,
   NEMOTRON_DECISION_CONFIG_COMPANION,
@@ -211,14 +213,18 @@ export const MISTRAL_5_NANO_MODEL_PACK: LocalModelPack = {
 
 export const MUSE_GLIMMER_1_5_MODEL_PACK: LocalModelPack = {
   id: "muse-glimmer-1.5",
-  displayName: "Muse Glimmer 1.5 — 30B + DFlash2",
+  displayName: "Muse Glimmer 1.5 — 30B + PG15A + DFlash2",
   shortName: "Muse Glimmer 1.5",
-  tagline: "Meta 30B Dense Hybrid SWA/Global QAD INT4 + DFlash2 B=16 speculative drafter ($0.00)",
+  tagline:
+    "Meta 30B Dense Hybrid SWA/Global QAD INT4 + PG15A surgical LoRA + DFlash2 B=16 drafter ($0.00)",
   defaultRecommended: false,
   engineBinary: "psionic-glimmer-serve",
   cloudEquivalentModelId: "openagents/muse-glimmer-1.5",
   requiredCompanionIds: [MUSE_GLIMMER_1_5_DFLASH2_COMPANION.id],
-  defaultCompanionIds: [],
+  defaultCompanionIds: [
+    MUSE_GLIMMER_1_5_PG15A_LORA_COMPANION.id,
+    MUSE_GLIMMER_1_5_PG15A_CONFIG_COMPANION.id,
+  ],
   optionalCompanionIds: [
     MUSE_GLIMMER_1_5_MMPROJ_COMPANION.id,
     ...MUSE_GLIMMER_1_5_INT4_COMPANIONS.map((c) => c.id),

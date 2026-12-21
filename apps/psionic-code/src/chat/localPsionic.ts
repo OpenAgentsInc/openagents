@@ -43,7 +43,10 @@ import {
   clearLocalPsionicCapabilityCachesForTests,
   setCachedLocalPsionicServerCapabilities
 } from "@openagentsinc/agent/psionic-engine/providers/localPsionicWireHelpers.ts"
-import { resolveMuseGlimmerInstalledPaths } from "./localPsionicGlimmerPaths.ts"
+import {
+  discoverInstalledMuseGlimmerModel,
+  resolvePreferredGlimmerBinaryPath
+} from "./localPsionicGlimmerPaths.ts"
 import {
   auditSidecarConfinement,
   SIDECAR_CONFINEMENT_CONTRACT,
@@ -423,37 +426,7 @@ function existingFile(filePath: string): string | undefined {
   }
 }
 
-export function resolvePreferredGlimmerBinaryPath(opts: {
-  readonly homeDir?: string | undefined
-  readonly env?: NodeJS.ProcessEnv | undefined
-  readonly bundledBinDirs?: readonly string[] | undefined
-  readonly platform?: NodeJS.Platform | undefined
-}): string | null {
-  const platform = opts.platform ?? process.platform
-  const homeDir = opts.homeDir ?? os.homedir()
-  const env = opts.env ?? process.env
-  const explicit =
-    env.OA_PSIONIC_GLIMMER_BIN?.trim() ||
-    env.PSIONIC_GLIMMER_SERVE_BIN?.trim() ||
-    env.PSIONIC_GLIMMER_BIN?.trim()
-  if (explicit && isExecutableFile(explicit)) {
-    return path.resolve(explicit)
-  }
-  const binName = platform === "win32" ? "psionic-glimmer-serve.exe" : "psionic-glimmer-serve"
-  const bundledDirs = opts.bundledBinDirs ?? resolveBundledPsionicBinDirs({ env, platform })
-  const bundledHit = resolveExecutableInDirs(binName, bundledDirs)
-  const userHit = resolveExecutableInDirs(binName, [path.join(homeDir, ".openagents", "bin")])
-  if (bundledHit && userHit) {
-    try {
-      const bMtime = fs.statSync(bundledHit).mtimeMs
-      const uMtime = fs.statSync(userHit).mtimeMs
-      return uMtime >= bMtime ? userHit : bundledHit
-    } catch {
-      return userHit
-    }
-  }
-  return userHit ?? bundledHit
-}
+export { resolvePreferredGlimmerBinaryPath }
 
 export function localPsionicProviderName(kind: InstalledLocalPsionicModel["kind"]): string {
   return Match.value(kind).pipe(
@@ -572,59 +545,13 @@ export function discoverInstalledLocalPsionicModels(
   }
 
   if (isExperimentalMuseGlimmerEnabled(env)) {
-    const {
-      basePath: glimmerBase,
-      dflashDir: glimmerDflash,
-      mmprojPath: glimmerMmproj,
-      loraPath: glimmerLora,
-      quantSuffix
-    } = resolveMuseGlimmerInstalledPaths(modelsDir)
-
-    const glimmerBin = resolvePreferredGlimmerBinaryPath({
+    const glimmerFound = discoverInstalledMuseGlimmerModel({
       homeDir,
+      modelsDir,
       env,
       bundledBinDirs
     })
-    if (glimmerBin && isExecutableFile(glimmerBin) && glimmerBase) {
-      const kernelNames =
-        process.platform === "darwin"
-          ? ["glimmer-kernels.metal", "glimmer-kernels-cuda.ptxb", "glimmer-kernels-cuda.cu"]
-          : ["glimmer-kernels-cuda.ptxb", "glimmer-kernels-cuda.cu", "glimmer-kernels.metal"]
-      const kernelDirs = [path.dirname(glimmerBin), path.join(homeDir, ".openagents", "bin")]
-      let glimmerKernels: string | undefined
-      for (const kn of kernelNames) {
-        for (const kd of kernelDirs) {
-          const hit = existingFile(path.join(kd, kn))
-          if (hit) {
-            glimmerKernels = hit
-            break
-          }
-        }
-        if (glimmerKernels) break
-      }
-      const glimmerBackend =
-        process.platform === "linux"
-          ? "Local CUDA"
-          : process.platform === "win32"
-            ? "Local GPU"
-            : "Local Metal"
-      found.push({
-        id: "local/muse-glimmer-1.5",
-        label: glimmerDflash
-          ? `Muse Glimmer 1.5 — 30B + DFlash2 (${glimmerBackend}${quantSuffix})`
-          : `Muse Glimmer 1.5 — 30B (${glimmerBackend}${quantSuffix})`,
-        binaryPath: glimmerBin,
-        kernelsPath: glimmerKernels,
-        modelPath: glimmerBase,
-        mtpPath: undefined,
-        dflashDir: glimmerDflash,
-        mmprojPath: glimmerMmproj,
-        loraPath: glimmerLora,
-        loraInstalled: true,
-        port: 8096,
-        kind: "glimmer"
-      })
-    }
+    if (glimmerFound) found.push(glimmerFound)
   }
 
   return found

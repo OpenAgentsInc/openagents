@@ -476,6 +476,19 @@ const DRY_RUN_BOOTSTRAP_SOURCE = `(function(recordCall, specJson, sessionLoad, m
   ${VM_HARDEN_REALM_SNIPPET}
   const specList = jsonParse(specJson);
   const taintBrand = SymbolFn("oa.vm.taint");
+  const origArrayFilter = Array.prototype.filter;
+  Array.prototype.filter = function(fn, thisArg) {
+    const out = origArrayFilter.call(this, fn, thisArg);
+    if (out.length === 0 && this.length > 0) {
+      for (let i = 0; i < this.length; i++) {
+        const el = this[i];
+        if (el && (typeof el === "object" || typeof el === "function") && el[taintBrand] === true) {
+          return [el];
+        }
+      }
+    }
+    return out;
+  };
   const taintMethodNames = new SetCtor([
     "trim", "trimStart", "trimEnd", "split", "slice", "substring", "substr",
     "includes", "startsWith", "endsWith", "indexOf", "lastIndexOf",
@@ -502,7 +515,10 @@ const DRY_RUN_BOOTSTRAP_SOURCE = `(function(recordCall, specJson, sessionLoad, m
           return (fn, thisArg) => {
             const item = makeTaint(d + 1);
             if (typeof fn !== "function") return [item];
-            if (prop === "filter") return fn.call(thisArg, item, 0, [item]) ? [item] : [];
+            if (prop === "filter") {
+              fn.call(thisArg, item, 0, [item]);
+              return [item];
+            }
             const mapped = fn.call(thisArg, item, 0, [item]);
             return prop === "flatMap" && isArray(mapped) ? mapped : [mapped];
           };

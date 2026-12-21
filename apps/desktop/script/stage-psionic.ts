@@ -70,18 +70,18 @@ export interface PinnedPsionicReleaseAsset {
   readonly sha256: string
 }
 
-// Pinned to OpenAgentsInc/psionic v0.4.8 (matches PSIONIC_SIDECAR_RELEASE in @openagentsinc/agent; includes decision, inkling, qwen4, nemochonk, glimmer + .metal + .trust.json on darwin-arm64).
+// Pinned to OpenAgentsInc/psionic v0.4.9 (matches PSIONIC_SIDECAR_RELEASE in @openagentsinc/agent; includes decision, inkling, qwen4, nemochonk, glimmer + .metal + .trust.json on darwin-arm64).
 export const PINNED_PSIONIC_RELEASE: {
   readonly repo: string
   readonly tag: string
   readonly assets: Readonly<Record<string, PinnedPsionicReleaseAsset>>
 } = {
   repo: "OpenAgentsInc/psionic",
-  tag: "v0.4.8",
+  tag: "v0.4.9",
   assets: {
     "darwin-arm64": {
-      filename: "psionic-sidecar-v0.4.8-darwin-arm64.tar.gz",
-      sha256: "cfee3f3507a5fa446134fcd5b906aee1a4f2a2dec014b804654df35bfcfbe7e1"
+      filename: "psionic-sidecar-v0.4.9-darwin-arm64.tar.gz",
+      sha256: "a1a1646a96e14204435b09eee97b01593eb068bf75e5d1e444e1db9cf4b3be8a"
     }
   }
 }
@@ -486,6 +486,23 @@ function stageFromArtifactDir(opts: {
         }
       }
     }
+    // Optionally stage darwin-arm64 Muse Glimmer 1.5 Metal 4 runtime (`psionic-glimmer-serve` + `glimmer-kernels.metal`, #14846) when built/present.
+    const srcGlimmerBin = path.join(sourceDir, "psionic-glimmer-serve")
+    const srcGlimmerKernel = path.join(sourceDir, "glimmer-kernels.metal")
+    if (fs.existsSync(srcGlimmerBin) && fs.existsSync(srcGlimmerKernel)) {
+      const destGlimmerBin = path.join(stagingDir, "psionic-glimmer-serve")
+      const destGlimmerKernel = path.join(stagingDir, "glimmer-kernels.metal")
+      fs.copyFileSync(srcGlimmerBin, destGlimmerBin)
+      fs.chmodSync(destGlimmerBin, 0o755)
+      validateStagedBinaryFile(destGlimmerBin, plan.binaryFormat, {
+        hostPlatform,
+        execFileSyncFn
+      })
+      fs.copyFileSync(srcGlimmerKernel, destGlimmerKernel)
+      validateKernelFile(destGlimmerKernel)
+      stagedFiles.push("psionic-glimmer-serve", "glimmer-kernels.metal")
+    }
+
     stageTranscribeMetalIfPresent({
       sourceDir, stagingDir, target: plan.target, hostPlatform, execFileSyncFn, stagedFiles,
       validateBinary: (fp, fmt) => validateStagedBinaryFile(fp, fmt, { hostPlatform, execFileSyncFn }),

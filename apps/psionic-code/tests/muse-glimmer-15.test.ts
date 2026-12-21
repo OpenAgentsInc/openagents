@@ -225,6 +225,22 @@ describe("Meta Muse Glimmer 1.5 (30B + DFlash-2 B=16) local Psionic integration"
       expect(glimmerInt4?.modelPath).toBe(int4Dir)
       expect(glimmerInt4?.dflashDir).toBe(int4DflashDir)
       expect(glimmerInt4?.label).toContain("fractional_q4 W4A8")
+      expect(glimmerInt4?.loraInstalled).toBe(false)
+
+      // Verify PG15A surgical LoRA discovery + --lora launch plan wiring (#14850)
+      const pg15aDir = path.join(int4Dir, "psionic-glimmer-1.5-surgical-lora")
+      fs.mkdirSync(pg15aDir, { recursive: true })
+      const pg15aLoraFile = path.join(pg15aDir, "adapter_model.safetensors")
+      fs.writeFileSync(pg15aLoraFile, "st-pg15a-lora")
+      const discoveredPg15a = discoverInstalledLocalPsionicModels(tmpHome, {}).find(
+        (m) => m.id === "local/muse-glimmer-1.5"
+      )
+      expect(discoveredPg15a?.loraPath).toBe(pg15aLoraFile)
+      expect(discoveredPg15a?.loraInstalled).toBe(true)
+      expect(discoveredPg15a?.label).toContain("+ PG15A")
+      const pg15aPlans = buildLocalPsionicLaunchPlans(discoveredPg15a!, pg15aLoraFile)
+      expect(pg15aPlans[0]?.args).toContain("--lora")
+      expect(pg15aPlans[0]?.args).toContain(pg15aLoraFile)
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true })
     }

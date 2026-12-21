@@ -48,13 +48,13 @@ export const DEFAULT_FIRST_PARTY_PLUGIN_SPECS: ReadonlyArray<FirstPartyPluginCat
   {
     pluginId: "psionic/oa-image-gen",
     dirName: "oa-image-gen",
-    releaseDigest: "4e1bd307bfb750e028ba75955bcac1151be9f09d601e7dad53d9f6f7c38f2ca6",
+    releaseDigest: "bdb29a1cd3c496bf3982927a68dfcc826237a0d28c962717cba1071a2344c39d",
     tools: [GENERATE_IMAGE_TOOL_NAME]
   },
   {
     pluginId: "psionic/oa-notebooks",
     dirName: "oa-notebooks",
-    releaseDigest: "ce495bc4a01d3ff879d447c1e243c9c63ffe263404b27090f0a10be15c2bf72b",
+    releaseDigest: "ae25ba09e6d77695b0b57d4b6a41272edaa6d7dcdc2fad0989135588373eb200",
     tools: [NOTEBOOK_READ_TOOL_NAME, NOTEBOOK_EDIT_TOOL_NAME]
   },
   {
@@ -78,7 +78,7 @@ export const DEFAULT_FIRST_PARTY_PLUGIN_SPECS: ReadonlyArray<FirstPartyPluginCat
   {
     pluginId: "psionic/oa-sovereign",
     dirName: "oa-sovereign",
-    releaseDigest: "b92b3d2350bc356a8eb90d250feb0edd8f22c73c11c96b8ddfe3f2920c0ed00e",
+    releaseDigest: "972ec040b833d91fbd21fa4dd6e5b12f367036449a5124478f809c844db2b378",
     tools: [
       SOVEREIGN_RELAY_HEALTH_TOOL_NAME, SOVEREIGN_DISCOVER_AGENTS_TOOL_NAME,
       SOVEREIGN_CONSULT_AGENT_TOOL_NAME, SOVEREIGN_SPAWN_AGENT_TOOL_NAME, SOVEREIGN_X402_QUOTE_TOOL_NAME

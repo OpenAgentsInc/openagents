@@ -6,6 +6,9 @@ import {
   MUSE_GLIMMER_1_5_INT4_FQ4_VARIANT,
   MUSE_GLIMMER_1_5_MODEL_CATALOG,
   MUSE_GLIMMER_1_5_NVFP4_SPEC,
+  MUSE_GLIMMER_1_5_PG15A_COMPANIONS,
+  MUSE_GLIMMER_1_5_PG15A_CONFIG_COMPANION,
+  MUSE_GLIMMER_1_5_PG15A_LORA_COMPANION,
   PSIONIC_COMPANION_CATALOG,
   PSIONIC_MODEL_CATALOG,
   QWEN4_COMPANIONS,
@@ -74,6 +77,12 @@ describe("Model & MCP catalog integrity + Tear PBT invariants", () => {
       expect(c.sha256).toMatch(hex64)
       expect(c.expectedBytes).toBe(c.bytes)
     }
+    expect(MUSE_GLIMMER_1_5_PG15A_COMPANIONS).toHaveLength(2)
+    expect(MUSE_GLIMMER_1_5_PG15A_LORA_COMPANION.expectedBytes).toBe(56_555_016)
+    expect(MUSE_GLIMMER_1_5_PG15A_LORA_COMPANION.swarm?.piecesRoot).toMatch(hex64)
+    expect(MUSE_GLIMMER_1_5_PG15A_LORA_COMPANION.swarm?.infohashV2).toMatch(hex64)
+    expect(MUSE_GLIMMER_1_5_PG15A_CONFIG_COMPANION.expectedBytes).toBe(356)
+    expect(MUSE_GLIMMER_1_5_PG15A_CONFIG_COMPANION.swarm?.piecesRoot).toMatch(hex64)
     // Fleet BF16 golden reference (4bc2b405...) must never appear in end-user model catalogs
     for (const v of PSIONIC_MODEL_CATALOG) {
       if (v.modelFamily === "muse-glimmer-1.5") {

@@ -42,8 +42,8 @@ function repairPartialJsonObjectString(raw: string): string {
   return trimmed.length > 0 ? trimmed : "{}"
 }
 import { parsePsionicQwen4SseStatusLine } from "../../providers/qwen4SseStatus.ts"
+import * as qwen4XmlToolCalls from "../../providers/qwen4XmlToolCalls.ts"
 import {
-  createQwen4XmlToolCallStreamNormalizer,
   extractQwen4ToolParamTypes,
   parsePsionicQwen4XmlToolCalls
 } from "../../providers/qwen4XmlToolCalls.ts"
@@ -506,7 +506,9 @@ export function makeLocalPsionicProviderRegistry(
         const xmlNormalizer =
           isPsionicWireV2 || !wireTools || wireTools.length === 0
             ? undefined
-            : createQwen4XmlToolCallStreamNormalizer(extractQwen4ToolParamTypes(wireTools))
+            : qwen4XmlToolCalls.createQwen4XmlToolCallStreamNormalizer(
+                extractQwen4ToolParamTypes(wireTools)
+              )
         const thinkSplitter = isPsionicWireV2 ? undefined : makeLocalThinkTagSplitter()
 
         interface ToolAccumulator {

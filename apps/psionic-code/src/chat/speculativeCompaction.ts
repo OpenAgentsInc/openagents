@@ -11,7 +11,7 @@
  * - If the prefix diverged (rewound/edited), invalidates cleanly and falls back to normal compaction.
  */
 import path from "node:path"
-import * as Effect from "effect/Effect"
+import type * as Effect from "effect/Effect"
 import {
   buildCompactBenchSummary,
   computeTrackedRepoHash,
@@ -218,6 +218,7 @@ export interface PsionicSpeculativeEvaluateInput {
   readonly endpoint?: ChatEndpoint | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly signal?: AbortSignal | undefined
+  readonly runEffectPromise?: (<A, E>(eff: Effect.Effect<A, E>) => Promise<A>) | undefined
 }
 
 export type PsionicSpeculativeOutcome =
@@ -261,6 +262,7 @@ interface ActiveSessionStepContext {
   readonly signal?: AbortSignal | undefined
   readonly singleSlotLocal?: boolean | undefined
   readonly historyMessages: ReadonlyArray<ChatMessage>
+  readonly runEffectPromise?: (<A, E>(eff: Effect.Effect<A, E>) => Promise<A>) | undefined
 }
 
 export class PsionicSpeculativeCompactionController {
@@ -358,7 +360,8 @@ export class PsionicSpeculativeCompactionController {
         fetchImpl: input.fetchImpl,
         signal: input.signal,
         singleSlotLocal: resolvedSingleSlot,
-        historyMessages: input.historyMessages
+        historyMessages: input.historyMessages,
+        runEffectPromise: input.runEffectPromise
       })
     }
 
@@ -606,6 +609,7 @@ export interface CreatePsionicBackgroundSummarizerOptions {
   readonly llmCaller?:
     | ((input: { readonly compactionPrompt: string; readonly signal: AbortSignal }) => Promise<string>)
     | undefined
+  readonly runEffectPromise?: (<A, E>(eff: Effect.Effect<A, E>) => Promise<A>) | undefined
   readonly timeoutMs?: number | undefined
 }
 
@@ -655,26 +659,29 @@ export function createPsionicBackgroundSummarizer(
           ).trim()
           if (text.length > 0) return text
         } else if (options.llmEndpoint && !isSingleSlotLocalEndpoint(options.llmEndpoint)) {
-          const completion = await Effect.runPromise(
-            requestNonStreamingChatTurn(
-              options.llmEndpoint,
-              [
+          const runEff = ctx?.runEffectPromise ?? options.runEffectPromise
+          if (runEff) {
+            const completion = await runEff(
+              requestNonStreamingChatTurn(
+                options.llmEndpoint,
+                [
+                  {
+                    role: "system",
+                    content:
+                      "Summarize the earlier engineering conversation concisely while preserving user goals, constraints, touched files, and verified outcomes."
+                  },
+                  { role: "user", content: summaryInput.compactionPrompt }
+                ],
                 {
-                  role: "system",
-                  content:
-                    "Summarize the earlier engineering conversation concisely while preserving user goals, constraints, touched files, and verified outcomes."
-                },
-                { role: "user", content: summaryInput.compactionPrompt }
-              ],
-              {
-                toolChoice: "none",
-                fetchImpl: options.llmFetchImpl,
-                signal: abortCtrl.signal
-              }
+                  toolChoice: "none",
+                  fetchImpl: options.llmFetchImpl,
+                  signal: abortCtrl.signal
+                }
+              )
             )
-          )
-          if (completion.text.trim().length > 0) {
-            return completion.text.trim()
+            if (completion.text.trim().length > 0) {
+              return completion.text.trim()
+            }
           }
         }
       } catch {

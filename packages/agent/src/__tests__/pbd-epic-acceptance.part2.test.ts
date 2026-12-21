@@ -1509,8 +1509,15 @@ finally:
         fs.mkdirSync(runDir, { recursive: true })
 
         // 1. Compile real `psionic-glimmer-serve` + `.sandbox.json` + `.sb` from `vendor/psionic`
+        const coaxBin = path.join(repoRoot, "vendor", "coax", "coax", "bin", "coax")
+        const coaxLibDir = path.join(repoRoot, "vendor", "coax", "coax", "lib")
         execFileSync(glimmerBuildSh, [buildDir], {
           cwd: path.join(repoRoot, "vendor", "psionic"),
+          env: {
+            ...process.env,
+            ...(fs.existsSync(coaxBin) ? { COAX: coaxBin } : {}),
+            ...(fs.existsSync(coaxLibDir) ? { COAX_LIB_DIR: coaxLibDir } : {})
+          },
           stdio: "pipe",
           timeout: 90_000
         })

@@ -1,9 +1,15 @@
 /**
- * Muse Glimmer 1.5 (`local/muse-glimmer-1.5`) local model artifact discovery helper
+ * Muse Glimmer 1.5 (`local/muse-glimmer-1.5`) local sidecar binary & checkpoint discovery
  * extracted from `localPsionic.ts` to keep `localPsionic.ts` within its `TC-01` line budget.
  */
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
+import {
+  resolveBundledPsionicBinDirs,
+  resolveExecutableInDirs
+} from "@openagentsinc/agent/sidecars/binaryResolver.ts"
+import type { InstalledLocalPsionicModel } from "./localPsionic.ts"
 
 export interface MuseGlimmerInstalledPaths {
   readonly basePath: string | undefined
@@ -13,9 +19,19 @@ export interface MuseGlimmerInstalledPaths {
   readonly quantSuffix: string
 }
 
+function isExecutableFile(filePath: string): boolean {
+  try {
+    fs.accessSync(filePath, fs.constants.X_OK)
+    return fs.statSync(filePath).isFile()
+  } catch {
+    return false
+  }
+}
+
 function existingFile(candidate: string): string | undefined {
   try {
-    return fs.statSync(candidate).isFile() ? candidate : undefined
+    const st = fs.statSync(candidate)
+    return st.isFile() && st.size > 0 ? candidate : undefined
   } catch {
     return undefined
   }
@@ -81,7 +97,9 @@ export function resolveMuseGlimmerInstalledPaths(modelsDir: string): MuseGlimmer
             : undefined
         : existingFile(path.join(glimmerDir, "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"))
 
-  const mmprojPath = existingFile(path.join(glimmerDir, "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf"))
+  const mmprojPath =
+    existingFile(path.join(glimmerDir, "mmproj-Muse-Glimmer-1.5-INT4.gguf")) ??
+    existingFile(path.join(glimmerDir, "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf"))
   const loraPath =
     existingFile(
       path.join(activeRootDir, "psionic-glimmer-1.5-surgical-lora", "adapter_model.safetensors")
@@ -104,5 +122,103 @@ export function resolveMuseGlimmerInstalledPaths(modelsDir: string): MuseGlimmer
     mmprojPath,
     loraPath,
     quantSuffix
+  }
+}
+
+export function resolvePreferredGlimmerBinaryPath(opts: {
+  readonly homeDir?: string | undefined
+  readonly env?: NodeJS.ProcessEnv | undefined
+  readonly bundledBinDirs?: readonly string[] | undefined
+  readonly platform?: NodeJS.Platform | undefined
+}): string | null {
+  const platform = opts.platform ?? process.platform
+  const homeDir = opts.homeDir ?? os.homedir()
+  const env = opts.env ?? process.env
+  const explicit =
+    env.OA_PSIONIC_GLIMMER_BIN?.trim() ||
+    env.PSIONIC_GLIMMER_SERVE_BIN?.trim() ||
+    env.PSIONIC_GLIMMER_BIN?.trim()
+  if (explicit && isExecutableFile(explicit)) {
+    return path.resolve(explicit)
+  }
+  const binName = platform === "win32" ? "psionic-glimmer-serve.exe" : "psionic-glimmer-serve"
+  const bundledDirs = opts.bundledBinDirs ?? resolveBundledPsionicBinDirs({ env, platform })
+  const bundledHit = resolveExecutableInDirs(binName, bundledDirs)
+  const userHit = resolveExecutableInDirs(binName, [path.join(homeDir, ".openagents", "bin")])
+  if (bundledHit && userHit) {
+    try {
+      const bMtime = fs.statSync(bundledHit).mtimeMs
+      const uMtime = fs.statSync(userHit).mtimeMs
+      return uMtime >= bMtime ? userHit : bundledHit
+    } catch {
+      return userHit
+    }
+  }
+  return userHit ?? bundledHit
+}
+
+export function discoverInstalledMuseGlimmerModel(opts: {
+  readonly homeDir: string
+  readonly modelsDir: string
+  readonly env: NodeJS.ProcessEnv
+  readonly bundledBinDirs: readonly string[]
+}): InstalledLocalPsionicModel | undefined {
+  const { homeDir, modelsDir, env, bundledBinDirs } = opts
+  const {
+    basePath: glimmerBase,
+    dflashDir: glimmerDflash,
+    mmprojPath: glimmerMmproj,
+    loraPath: glimmerLora,
+    quantSuffix
+  } = resolveMuseGlimmerInstalledPaths(modelsDir)
+  if (!glimmerBase) return undefined
+
+  const glimmerBin = resolvePreferredGlimmerBinaryPath({
+    homeDir,
+    env,
+    bundledBinDirs
+  })
+  if (!glimmerBin || !isExecutableFile(glimmerBin)) return undefined
+
+  const kernelNames =
+    process.platform === "darwin"
+      ? ["glimmer-kernels.metal", "glimmer-kernels-cuda.ptxb", "glimmer-kernels-cuda.cu"]
+      : ["glimmer-kernels-cuda.ptxb", "glimmer-kernels-cuda.cu", "glimmer-kernels.metal"]
+  const kernelDirs = [path.dirname(glimmerBin), path.join(homeDir, ".openagents", "bin")]
+  let glimmerKernels: string | undefined
+  for (const kn of kernelNames) {
+    for (const kd of kernelDirs) {
+      const hit = existingFile(path.join(kd, kn))
+      if (hit) {
+        glimmerKernels = hit
+        break
+      }
+    }
+    if (glimmerKernels) break
+  }
+
+  const glimmerBackend =
+    process.platform === "linux"
+      ? "Local CUDA"
+      : process.platform === "win32"
+        ? "Local GPU"
+        : "Local Metal"
+  const pg15aSuffix = glimmerLora ? " + PG15A" : ""
+
+  return {
+    id: "local/muse-glimmer-1.5",
+    label: glimmerDflash
+      ? `Muse Glimmer 1.5 — 30B${pg15aSuffix} + DFlash2 (${glimmerBackend}${quantSuffix})`
+      : `Muse Glimmer 1.5 — 30B${pg15aSuffix} (${glimmerBackend}${quantSuffix})`,
+    binaryPath: glimmerBin,
+    kernelsPath: glimmerKernels,
+    modelPath: glimmerBase,
+    mtpPath: undefined,
+    dflashDir: glimmerDflash,
+    mmprojPath: glimmerMmproj,
+    loraPath: glimmerLora,
+    loraInstalled: Boolean(glimmerLora),
+    port: 8096,
+    kind: "glimmer"
   }
 }

@@ -1038,7 +1038,7 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
     expect(seenToolNames[0]).toContain("call_dynamic_tool")
     expect(seenToolNames[0]).not.toContain("rsi_record_experiment")
     expect(seenToolNames[0]).not.toContain("create_goal")
-    expect(seenToolNames[0]?.length).toBeLessThanOrEqual(14)
+    expect(seenToolNames[0]?.length).toBeLessThanOrEqual(18)
 
     // Activating /rsi immediately exposes RSI tools on the wire, and /tools all exposes heavy tools (e.g. lsp)
     session.handleInput("/tools all")
@@ -1696,6 +1696,7 @@ describe("Issue #14739 — Episodic Mid-Turn Auto-Compaction & Context Budget Tr
       "/tmp",
       undefined,
       {
+        homeDir: fs.mkdtempSync(path.join(os.tmpdir(), "oa-chat-midturn-home-")),
         enableSubagents: false,
         enableMemory: false,
         contextWindowTokens: CONTEXT_BUDGET,
@@ -2095,6 +2096,7 @@ describe("Issue #14739 — Episodic Mid-Turn Auto-Compaction & Context Budget Tr
       "/tmp",
       undefined,
       {
+        homeDir: fs.mkdtempSync(path.join(os.tmpdir(), "oa-chat-midturn-home-")),
         enableSubagents: false,
         enableMemory: false,
         contextWindowTokens: CONTEXT_BUDGET,

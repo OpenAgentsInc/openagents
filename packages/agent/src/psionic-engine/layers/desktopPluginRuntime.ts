@@ -870,7 +870,7 @@ export function makeDesktopPluginRuntimeLayer(
                 modelRef.id.trim().toLowerCase() !== parentModel.id.trim().toLowerCase())
             ) {
               return yield* Effect.fail(
-                new Error(
+                desktopHostError(
                   `Local model '${parentModel.providerID}/${parentModel.id}' cannot delegate subagents to a different local model '${rawRequestedModel}' (only one local model is kept in memory). Omit 'model' or pass 'inherit' to use the active local model.`
                 )
               )

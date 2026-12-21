@@ -277,6 +277,64 @@ export const MUSE_GLIMMER_1_5_INT4_TOKENIZER_COMPANION: PsionicCompanionFile = {
   installDirName: MUSE_GLIMMER_1_5_INT4_MODEL_DIR_NAME,
 };
 
+export const MUSE_GLIMMER_1_5_PG15A_RELEASE_BASE_URL =
+  "https://github.com/OpenAgentsInc/psionic/releases/download/v0.4.9";
+const MUSE_GLIMMER_1_5_PG15A_REPO_BTIH = "8d10db2809ea94ba68e0c55f10742f4f5e31e278";
+const MUSE_GLIMMER_1_5_PG15A_INFOHASH_V2 =
+  "97b685d01d5921c99a0ea5ca24bce036de1f5ae4cd6670736a1e8a2f8598c731";
+
+export const MUSE_GLIMMER_1_5_PG15A_LORA_COMPANION: PsionicCompanionFile = {
+  id: "muse-glimmer-1.5-pg15a-surgical-lora",
+  name: "Psionic Glimmer 1.5 Surgical LoRA (PG15A L14..L38)",
+  baseVariantId: MUSE_GLIMMER_1_5_Q4K_VARIANT.id,
+  fileName: "adapter_model.safetensors",
+  downloadURL: `${MUSE_GLIMMER_1_5_PG15A_RELEASE_BASE_URL}/pg15a-adapter_model.safetensors`,
+  sourceURL: "https://github.com/OpenAgentsInc/psionic/releases/tag/v0.4.9",
+  bytes: 56_555_016,
+  expectedBytes: 56_555_016,
+  sha256: "2a26e764c27f36ec2e2c693b8246fead3fc3af1f8f37293563e0ec41dfda5d2a",
+  diskHeadroomBytes: 128 * 1024 * 1024,
+  description:
+    "Rank-32 L14..L38 Null(U_0.88) surgical attention LoRA eliminating false-positive binary-audit/RE/fuzzing refusals while preserving harm boundaries (+53.9 MiB).",
+  optional: true,
+  modelFamily: "muse-glimmer-1.5",
+  installDirName: `${MUSE_GLIMMER_1_5_MODEL_DIR_NAME}/psionic-glimmer-1.5-surgical-lora`,
+  swarm: {
+    piecesRoot: "a894feb2526e5213d0d1b097d9f9896fa98a683ef5256ee15d1e68e8ee189318",
+    infohashV2: MUSE_GLIMMER_1_5_PG15A_INFOHASH_V2,
+    repoInfohashV1: MUSE_GLIMMER_1_5_PG15A_REPO_BTIH,
+    pathInRepoTorrent: "adapter_model.safetensors",
+  },
+};
+
+export const MUSE_GLIMMER_1_5_PG15A_CONFIG_COMPANION: PsionicCompanionFile = {
+  id: "muse-glimmer-1.5-pg15a-surgical-lora-config",
+  name: "Psionic Glimmer 1.5 Surgical LoRA Config (PG15A)",
+  baseVariantId: MUSE_GLIMMER_1_5_Q4K_VARIANT.id,
+  fileName: "adapter_config.json",
+  downloadURL: `${MUSE_GLIMMER_1_5_PG15A_RELEASE_BASE_URL}/pg15a-adapter_config.json`,
+  sourceURL: "https://github.com/OpenAgentsInc/psionic/releases/tag/v0.4.9",
+  bytes: 356,
+  expectedBytes: 356,
+  sha256: "df112df58dd24474f7e7d41f3d990a21b82ad708a4dc35cf4a5d6cad97bc6990",
+  diskHeadroomBytes: 1_048_576,
+  description: "PEFT rank-32 L14..L38 configuration manifest for PG15A surgical LoRA (356 B).",
+  optional: true,
+  modelFamily: "muse-glimmer-1.5",
+  installDirName: `${MUSE_GLIMMER_1_5_MODEL_DIR_NAME}/psionic-glimmer-1.5-surgical-lora`,
+  swarm: {
+    piecesRoot: "df112df58dd24474f7e7d41f3d990a21b82ad708a4dc35cf4a5d6cad97bc6990",
+    infohashV2: MUSE_GLIMMER_1_5_PG15A_INFOHASH_V2,
+    repoInfohashV1: MUSE_GLIMMER_1_5_PG15A_REPO_BTIH,
+    pathInRepoTorrent: "adapter_config.json",
+  },
+};
+
+export const MUSE_GLIMMER_1_5_PG15A_COMPANIONS: readonly PsionicCompanionFile[] = [
+  MUSE_GLIMMER_1_5_PG15A_LORA_COMPANION,
+  MUSE_GLIMMER_1_5_PG15A_CONFIG_COMPANION,
+];
+
 export const MUSE_GLIMMER_1_5_Q4K_COMPANIONS: readonly PsionicCompanionFile[] = [
   MUSE_GLIMMER_1_5_DFLASH2_COMPANION,
   MUSE_GLIMMER_1_5_MMPROJ_COMPANION,
@@ -292,6 +350,7 @@ export const MUSE_GLIMMER_1_5_INT4_COMPANIONS: readonly PsionicCompanionFile[] =
 
 export const MUSE_GLIMMER_1_5_COMPANIONS: readonly PsionicCompanionFile[] = [
   ...MUSE_GLIMMER_1_5_Q4K_COMPANIONS,
+  ...MUSE_GLIMMER_1_5_PG15A_COMPANIONS,
   ...MUSE_GLIMMER_1_5_INT4_COMPANIONS,
 ];
 

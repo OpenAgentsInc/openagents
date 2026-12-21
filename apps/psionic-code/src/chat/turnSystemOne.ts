@@ -487,10 +487,27 @@ export function prepareSystemOnePreTurn(
     const externalAdmittedPlugins = (input.admittedPlugins ?? []).filter(
       (snap) => !isBundledCorePluginId(snap.pluginId)
     )
+    const thirdPartyAdmittedPlugins = externalAdmittedPlugins.filter(
+      (snap) => !snap.pluginId.startsWith("psionic/")
+    )
+    const hasDisclosureWireTool = input.wireTools.some(
+      (t) =>
+        t.name === "select_tools" ||
+        t.name === "search_capabilities" ||
+        t.name === "use_capability" ||
+        t.name === "skill"
+    )
+    const mcpCandidateTools = input.dynamicToolCandidates
+      .filter((t) => t.origin === "mcp" || t.name.startsWith("mcp__"))
+      .map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }))
     let capabilityShortlist: TurnCapabilityShortlistDecision | undefined
     if (
       systemOneEnabled &&
-      (externalAdmittedPlugins.length > 0 || input.epochPinnedSnapshotA)
+      (thirdPartyAdmittedPlugins.length > 0 ||
+        mcpCandidateTools.length > 0 ||
+        (turnOneDecisionSettings.enabled &&
+          (externalAdmittedPlugins.length > 0 ||
+            (input.epochPinnedSnapshotA && hasDisclosureWireTool))))
     ) {
       capabilityShortlist = yield* buildTurnCapabilityShortlistBriefing(
         turnOneEndpoint,
@@ -498,9 +515,7 @@ export function prepareSystemOnePreTurn(
           userPrompt: input.userPrompt,
           admittedPlugins: externalAdmittedPlugins,
           skills: host.getSkills(),
-          mcpTools: input.dynamicToolCandidates
-            .filter((t) => t.origin === "mcp" || t.name.startsWith("mcp__"))
-            .map((t) => ({ name: t.name, description: t.description, parameters: t.parameters })),
+          mcpTools: mcpCandidateTools,
           evalReceipts: input.evalReceipts
         },
         turnOneDecisionSettings,

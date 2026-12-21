@@ -753,9 +753,11 @@ function executeTaskRuntimeShellCommand(
     }
 
     const wsBash = createWorkspaceTools({ confineWorkspace: false }).find((t) => t.name === "bash")!
+    const alreadyHookWrapped = invocation.shell !== shellBin
     const hasSandboxBinding = Boolean(
-      activeProxy || activeVault || bridge.sandboxNetworkPolicy !== undefined
+      alreadyHookWrapped || activeProxy || activeVault || bridge.sandboxNetworkPolicy !== undefined
     )
+    const resolvedSessionsRoot = resolveOpenAgentsSessionsRoot(bridge.sessionsDir)
     const res = yield* wsBash.executeRaw(
       JSON.stringify({ command: invocation.command, timeoutMs }),
       {
@@ -768,6 +770,9 @@ function executeTaskRuntimeShellCommand(
         ...(hasSandboxBinding
           ? {
               sandbox: {
+                enabled: false,
+                enableShellShims: false,
+                sessionsRoot: resolvedSessionsRoot,
                 ...(bridge.sandboxNetworkPolicy
                   ? { sandboxNetworkPolicy: bridge.sandboxNetworkPolicy }
                   : {}),

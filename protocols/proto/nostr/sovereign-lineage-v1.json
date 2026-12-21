@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "title": "OpenAgents NIP-SOV Sovereign Agent Lineage & Non-Widening SpendPolicy Contract (v1)",
+  "contracts": [
+    {
+      "id": "openagents.sovereign-lineage.v1",
+      "description": "Governed NIP-SOV agent spawning manifest binding 2-of-3 FROSTR custody, measurable mission (>= 24 chars), finite maxConsecutiveFailures (1..5), and non-widening SpendPolicy ceilings.",
+      "fields": {
+        "schema": "openagents.sovereign-lineage.v1",
+        "name": "string",
+        "role": "string",
+        "mission": "string (length >= 24)",
+        "sponsorPubkey": "string (hex pubkey)",
+        "threshold": "string (2-of-3 FROST)",
+        "allowanceSats": "integer >= 0",
+        "perOperationCapSats": "integer >= 0 (<= allowanceSats)",
+        "maxConsecutiveFailures": "integer (1..5)"
+      }
+    }
+  ]
+}

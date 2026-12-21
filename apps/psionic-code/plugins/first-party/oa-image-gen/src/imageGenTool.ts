@@ -491,14 +491,25 @@ export function createImageGenWorkspaceTool(options?: CreateImageGenToolOptions)
               const relFromCwd = path.relative(cwdReal, targetAbs).replace(/\\/g, "/")
               const recheck = resolveConfinedWorkspacePath(relFromCwd, cwdReal, allowedRoots)
               if (!recheck.ok) {
-                return yield* Effect.fail(new Error(recheck.error))
+                return yield* Effect.fail({
+                  _tag: "ImageWriteError" as const,
+                  message: recheck.error
+                })
               }
               yield* syncNodeFileSystem
                 .makeDirectory(path.dirname(recheck.absPath), { recursive: true })
-                .pipe(Effect.mapError((e) => new Error(e.message)))
+                .pipe(
+                  Effect.mapError((e) => ({
+                    _tag: "ImageWriteError" as const,
+                    message: e.message
+                  }))
+                )
               yield* Effect.try({
                 try: () => writeBufferAtomicallySync(recheck.absPath, item.bytes),
-                catch: (err) => (err instanceof Error ? err : new Error(String(err)))
+                catch: (err) => ({
+                  _tag: "ImageWriteError" as const,
+                  message: err instanceof Error ? err.message : String(err)
+                })
               })
               savedEntries.push({
                 relPath: recheck.relDisplay,

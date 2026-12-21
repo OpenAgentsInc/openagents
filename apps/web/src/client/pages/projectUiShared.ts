@@ -1,4 +1,5 @@
 import { Effect, Schema } from "effect"
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import type { Html } from "effect/ui/html"
 import { Button, type UiSlot } from "@openagentsinc/ui"
 import type { OAModelOption } from "@openagentsinc/ui/composer"
@@ -156,21 +157,23 @@ export const resolveReadyHostedModels = (
 }
 
 export const fetchReadyHostedModelIds = (): Effect.Effect<ReadonlyArray<string>> =>
-  Effect.tryPromise({
-    try: async (signal) => {
-      if (typeof fetch !== "function") return []
-      const res = await fetch("/api/status/snapshot?window=live", {
-        headers: { accept: "application/json" },
-        signal
-      })
-      if (!res.ok) return []
-      const body: unknown = await res.json()
-      const decoded = Schema.decodeUnknownOption(StatusSnapshotSchema)(body)
-      if (decoded._tag === "None") return []
-      return computeReadyHostedModelIds(decoded.value)
-    },
-    catch: () => []
-  }).pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>))
+  Effect.gen(function* () {
+    if (typeof fetch !== "function") return []
+    const client = yield* HttpClient.HttpClient
+    const res = yield* client.execute(
+      HttpClientRequest.get("/api/status/snapshot?window=live").pipe(
+        HttpClientRequest.acceptJson
+      )
+    )
+    if (res.status < 200 || res.status >= 300) return []
+    const body: unknown = yield* res.json
+    const decoded = Schema.decodeUnknownOption(StatusSnapshotSchema)(body)
+    if (decoded._tag === "None") return []
+    return computeReadyHostedModelIds(decoded.value)
+  }).pipe(
+    Effect.provide(FetchHttpClient.layer),
+    Effect.orElseSucceed(() => [] as ReadonlyArray<string>)
+  )
 
 export const PROJECT_VISIBILITY_OPTIONS = [
   { value: "private", label: "Private" },

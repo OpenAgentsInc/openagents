@@ -7,6 +7,7 @@
  */
 
 declare const __PSIONIC_FEATURE_DELEGATES__: boolean | undefined
+declare const __PSIONIC_FEATURE_WALLET__: boolean | undefined
 declare const __PSIONIC_FEATURE_TRACE_SELLER__: boolean | undefined
 
 export const CORE_PLUGIN_IDS = {
@@ -311,7 +312,7 @@ export const BUNDLED_CORE_PLUGIN_MANIFEST_SPECS: ReadonlyArray<CanonicalCorePlug
     name: "oa-cloud-commerce",
     dirName: "oa-cloud-commerce",
     version: "1.0.0",
-    description: "Cloud control plane, delegation policy, wallet, and trace commerce tools.",
+    description: "Cloud control plane and policy tools.",
     defaultEnabled: true,
     startupEstimatedTokens: 48,
     toolNames: [
@@ -319,11 +320,15 @@ export const BUNDLED_CORE_PLUGIN_MANIFEST_SPECS: ReadonlyArray<CanonicalCorePlug
       ...(typeof __PSIONIC_FEATURE_DELEGATES__ === "undefined" || __PSIONIC_FEATURE_DELEGATES__
         ? ["get_delegation_policy", "update_delegation_policy"]
         : []),
-      "wallet_balance",
-      "wallet_receive",
-      "wallet_send",
-      "wallet_history",
-      "wallet_claim_deposits"
+      ...(typeof __PSIONIC_FEATURE_WALLET__ === "undefined" || __PSIONIC_FEATURE_WALLET__
+        ? [
+            "wallet_balance",
+            "wallet_receive",
+            "wallet_send",
+            "wallet_history",
+            "wallet_claim_deposits"
+          ]
+        : [])
     ]
   }
 ]
@@ -387,7 +392,10 @@ export function getToolOwnerPluginId(toolName: string): AnyFirstPartyPluginId | 
   ) {
     return DOMAIN_FIRST_PARTY_PLUGIN_IDS.traceSeller
   }
-  if (clean.startsWith("wallet_")) {
+  if (
+    (typeof __PSIONIC_FEATURE_WALLET__ === "undefined" || __PSIONIC_FEATURE_WALLET__) &&
+    clean.startsWith("wallet_")
+  ) {
     return CORE_PLUGIN_IDS.cloudCommerce
   }
   return undefined

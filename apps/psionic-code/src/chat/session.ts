@@ -1319,7 +1319,8 @@ export class ChatSession {
         this.skillCatalogTracker.resetOnCompaction()
       },
       decisionStore: this.decisionStore,
-      hooks: this.hooks
+      hooks: this.hooks,
+      runSessionEffectPromise: (eff) => this.runEngineEffectPromise(eff)
     })
   }
 
@@ -3187,13 +3188,13 @@ export class ChatSession {
   }
 
   async ensurePluginRuntimeSubsystems(): Promise<void> {
-    const admittedEntries = this.pluginRuntime.getAdmittedEntries()
+    const hasModOrShimWork = this.pluginRuntime.hasModOrCliShimEntries()
     const hasProxyWork = this.credentialVault.hasPendingProxyWork()
-    if (admittedEntries.length === 0 && !hasProxyWork) {
+    if (!hasModOrShimWork && !hasProxyWork) {
       return
     }
     if (
-      (admittedEntries.length === 0 || this.pluginSubsystemsReady) &&
+      (!hasModOrShimWork || this.pluginSubsystemsReady) &&
       (!hasProxyWork || this.credentialVault.getLastHopProxy() !== undefined)
     ) {
       return
@@ -3203,7 +3204,7 @@ export class ChatSession {
     }
 
     this.pluginSubsystemsInitPromise = (async () => {
-      if (admittedEntries.length > 0 && !this.pluginSubsystemsReady) {
+      if (hasModOrShimWork && !this.pluginSubsystemsReady) {
         const capRegistry = await this.pluginRuntime.ensureModCapabilitiesLoaded()
         await this.pluginRuntime.ensureCliShimBroker()
         const projected: Array<WorkspaceTool> = []
@@ -3284,7 +3285,7 @@ export class ChatSession {
     return this.pluginRuntime.getAdmittedSnapshots()
   }
   isInHistorySelectToolsEnabled(): boolean {
-    return this.pluginRuntime.getAdmittedSnapshots().length > 0
+    return this.getActivePluginSnapshot().hasExternalAdmittedPlugin
   }
   beginTurnProvenance(): void { this.pluginRuntime.beginTurnProvenance() }
   recordCapabilityProvenance(item: CapabilityProvenanceItem): void {
@@ -3431,7 +3432,7 @@ export class ChatSession {
     }
 
     const needsAsyncRuntimeInit =
-      (this.pluginRuntime.getAdmittedEntries().length > 0 && !this.pluginSubsystemsReady) ||
+      (this.pluginRuntime.hasModOrCliShimEntries() && !this.pluginSubsystemsReady) ||
       (this.credentialVault.hasPendingProxyWork() &&
         this.credentialVault.getLastHopProxy() === undefined)
 

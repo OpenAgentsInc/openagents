@@ -158,6 +158,7 @@ export interface CompactionHostState {
   readonly decisionSettings: DecisionGateSettings
   readonly decisionStore: DecisionAuditStore
   readonly hooks: SessionHooksBridge
+  readonly runSessionEffectPromise?: (<A, E>(eff: Effect.Effect<A, E>) => Promise<A>) | undefined
 }
 
 export interface TurnCompactionMutableState {
@@ -1360,7 +1361,8 @@ export function updatePostTurnSpeculativeCompaction(
       foregroundTurnActive: slotBusy,
       fileStateCache: host.fileStateCache,
       endpoint: activeTurnEndpoint,
-      fetchImpl: options.fetchImpl
+      fetchImpl: options.fetchImpl,
+      runEffectPromise: host.runSessionEffectPromise
     })
   } else {
     host.speculativeCompaction.validatePrefixOrDiscard(host.workspaceSessionId, history)
@@ -1386,7 +1388,8 @@ export function updatePostTurnSpeculativeCompaction(
         ) {
           return
         }
-        const compactedOpt = await Effect.runPromise(
+        if (!host.runSessionEffectPromise) return
+        const compactedOpt = await host.runSessionEffectPromise(
           compactConversationHistory(activeTurnEndpoint, snapshotHistory, {
             focus: host.goalStore.getGoal()?.objective,
             fetchImpl: options.fetchImpl

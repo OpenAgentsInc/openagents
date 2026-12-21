@@ -300,7 +300,15 @@ describe("RE-07 (#14906) — Streaming Secret Scrubber, RAM Nonce Vault & Path C
           expect(lowLatencyOut).toBe(singlePass)
           expect(windowOut).toBe(singlePass)
         }
-      )
+      ).example([
+        "",
+        "sk-ant-api03-abcdef0123456789xyz",
+        "",
+        "oa-custom-secret/with+chars=2026",
+        "url",
+        "hello world ",
+        [0]
+      ])
     )
   })
 

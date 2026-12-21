@@ -311,7 +311,10 @@ export function createNotebookReadTool(options: NotebookToolOptions = {}): Works
                             cellEnd: d.value.cell_end,
                             includeOutputs: d.value.include_outputs
                           }),
-                        catch: (err) => new Error(err instanceof Error ? err.message : String(err))
+                        catch: (err) => ({
+                          _tag: "NotebookIoError" as const,
+                          message: err instanceof Error ? err.message : String(err)
+                        })
                       })
                     )
                   )
@@ -542,7 +545,10 @@ export function createNotebookEditTool(options: NotebookToolOptions = {}): Works
                                 cellType: d.value.cell_type ?? d.value.cellType,
                                 newSource: d.value.new_source ?? d.value.newSource
                               }),
-                            catch: (err) => new Error(err instanceof Error ? err.message : String(err))
+                            catch: (err) => ({
+                              _tag: "NotebookIoError" as const,
+                              message: err instanceof Error ? err.message : String(err)
+                            })
                           })
                         ),
                         Effect.flatMap(({ outcome, serialized }) =>
