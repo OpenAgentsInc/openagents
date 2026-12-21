@@ -1,11 +1,13 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   clearStoredOpenAgentsAuth,
   loadValidOpenAgentsAuth,
+  startMagicEmailLogin,
   loginWithApiKey,
   normalizeOAuthProvider,
   readStoredOpenAgentsAuth,
@@ -135,6 +137,29 @@ describe("Layer 4/8 — OpenAgents Cloud Auth & Cloud/Local Mode", () => {
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true })
     }
+  })
+
+  it("surfaces underlying network cause detail (proxy/TLS failures) instead of bare HTTP 0", async () => {
+    const failingFetch: typeof fetch = async () => {
+      throw new Error("fetch failed", {
+        cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:443"), {
+          code: "ECONNREFUSED"
+        })
+      })
+    }
+
+    const exit = await Effect.runPromiseExit(
+      startMagicEmailLogin("chris@openagents.com", {
+        env: {},
+        fetchImpl: failingFetch
+      })
+    )
+    expect(exit._tag).toBe("Failure")
+    if (exit._tag !== "Failure") return
+    const message = (Cause.squash(exit.cause) as { message?: string }).message ?? ""
+    expect(message).toContain("ECONNREFUSED")
+    expect(message).toContain("HTTPS_PROXY")
+    expect(message).not.toContain("(HTTP 0)")
   })
 
   it("enforces --cloud and --local mode isolation cleanly", async () => {

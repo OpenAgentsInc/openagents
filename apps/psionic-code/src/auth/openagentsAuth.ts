@@ -255,23 +255,88 @@ function extractApiError(text: string, fallback: string): string {
   return fallback
 }
 
+/**
+ * Best-effort description of a thrown fetch error (DNS/TLS/proxy/timeout failures).
+ * Never includes request headers, tokens, or bodies — only error name/message and
+ * cause name/message/code, which is what proxied/sandboxed environments surface.
+ */
+function describeFetchError(error: unknown): string {
+  const parts: string[] = []
+  const push = (value: unknown): void => {
+    const text = typeof value === "string" ? value.trim() : ""
+    if (text.length > 0 && !parts.includes(text)) parts.push(text)
+  }
+  if (error instanceof Error) {
+    push(error.name)
+    push(error.message)
+    const cause = (error as { cause?: unknown }).cause
+    if (cause instanceof Error) {
+      push(cause.name)
+      push(cause.message)
+      const causeCode = (cause as { code?: unknown }).code
+      if (typeof causeCode === "string" || typeof causeCode === "number") push(String(causeCode))
+    } else if (cause !== undefined && cause !== null) {
+      push(String(cause))
+    }
+  } else {
+    push(String(error))
+  }
+  return parts.join(": ")
+}
+
+/**
+ * Human-readable network failure detail for user-facing messages when `fetch` itself
+ * threw (no HTTP response). Distinguishes abort/timeout from generic network errors
+ * and hints at proxy configuration for proxied/sandboxed environments.
+ */
+function describeNetworkFailure(error: unknown, timeoutMs: number): string {
+  const detail = describeFetchError(error)
+  const isAbort =
+    error instanceof Error &&
+    (error.name === "AbortError" ||
+      error.name === "TimeoutError" ||
+      /abort/i.test(error.message))
+  if (isAbort) {
+    return `request timed out after ${timeoutMs}ms${detail.length > 0 ? ` (${detail})` : ""}`
+  }
+  return `network error${detail.length > 0 ? ` (${detail})` : ""}. Check your connection or proxy settings (HTTPS_PROXY).`
+}
+
+interface FetchTextResult {
+  readonly status: number
+  readonly text: string
+  /** Populated only when `fetch` threw (status 0): safe, header/token/body-free error detail. */
+  readonly error?: string | undefined
+}
+
 async function fetchText(
   url: string,
   init: RequestInit,
   fetchImpl: typeof fetch,
   timeoutMs = 15_000
-): Promise<{ readonly status: number; readonly text: string }> {
+): Promise<FetchTextResult> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const res = await fetchImpl(url, { ...init, signal: controller.signal })
     const text = await res.text().catch(() => "")
     return { status: res.status, text }
-  } catch {
-    return { status: 0, text: "" }
+  } catch (error) {
+    return { status: 0, text: "", error: describeNetworkFailure(error, timeoutMs) }
   } finally {
     clearTimeout(timer)
   }
+}
+
+/**
+ * Fallback message for non-2xx responses: keeps the historical `HTTP <status>` form for
+ * real statuses, but surfaces the underlying network detail instead of bare "HTTP 0".
+ */
+function httpFailureMessage(prefix: string, res: FetchTextResult): string {
+  if (res.status === 0) {
+    return `${prefix}: ${res.error ?? "network error (no response). Check your connection or proxy settings (HTTPS_PROXY)."}`
+  }
+  return `${prefix} (HTTP ${res.status}).`
 }
 
 function decodeAuthTokenPayload(
@@ -495,7 +560,10 @@ export const loginWithBrowserOAuth = (
       ) {
         throw new OpenAgentsAuthError({
           status: cfgRes.status,
-          message: `OpenAgents WorkOS login is unavailable at ${origin}.`
+          message:
+            cfgRes.status === 0
+              ? `OpenAgents WorkOS login is unavailable at ${origin}: ${cfgRes.error ?? "network error (no response). Check your connection or proxy settings (HTTPS_PROXY)."}`
+              : `OpenAgents WorkOS login is unavailable at ${origin}.`
         })
       }
 
@@ -630,7 +698,10 @@ export const loginWithBrowserOAuth = (
       if (!session) {
         throw new OpenAgentsAuthError({
           status: exRes.status,
-          message: extractApiError(exRes.text, `Login exchange failed (HTTP ${exRes.status}).`)
+          message: extractApiError(
+            exRes.text,
+            httpFailureMessage("Login exchange failed", exRes)
+          )
         })
       }
 
@@ -671,7 +742,10 @@ export const startMagicEmailLogin = (
       if (res.status < 200 || res.status >= 300) {
         throw new OpenAgentsAuthError({
           status: res.status,
-          message: extractApiError(res.text, `Could not send login code (HTTP ${res.status}).`)
+          message: extractApiError(
+            res.text,
+            httpFailureMessage("Could not send login code", res)
+          )
         })
       }
     },
@@ -716,7 +790,10 @@ export const verifyMagicEmailLogin = (
       if (!session) {
         throw new OpenAgentsAuthError({
           status: res.status,
-          message: extractApiError(res.text, `Invalid or expired login code (HTTP ${res.status}).`)
+          message: extractApiError(
+            res.text,
+            httpFailureMessage("Invalid or expired login code", res)
+          )
         })
       }
       saveStoredOpenAgentsAuth(session, homeDir)
@@ -762,6 +839,15 @@ export const loginWithApiKey = (
         throw new OpenAgentsAuthError({
           status: res.status,
           message: "OpenAgents rejected that API key (HTTP 401)."
+        })
+      }
+      if (res.status < 200 || res.status >= 300) {
+        throw new OpenAgentsAuthError({
+          status: res.status,
+          message:
+            res.status === 0
+              ? `Could not validate API key: ${res.error ?? "network error (no response). Check your connection or proxy settings (HTTPS_PROXY)."}`
+              : `Could not validate API key (HTTP ${res.status}).`
         })
       }
       const decoded = Schema.decodeOption(AuthMeJson)(res.text)
@@ -953,7 +1039,10 @@ export async function fetchOpenAgentsCreditStatus(
     githubAlreadyClaimedByOther: false,
     githubAccountTooNew: false,
     githubAccountAgeDays: null,
-    error: `HTTP ${res.status} from ${auth.origin}/api/credits/status`
+    error:
+      res.status === 0
+        ? `${res.error ?? "network error (no response). Check your connection or proxy settings (HTTPS_PROXY)."} from ${auth.origin}/api/credits/status`
+        : `HTTP ${res.status} from ${auth.origin}/api/credits/status`
   }
 }
 
@@ -1025,7 +1114,9 @@ export async function claimOpenAgentsCredits(
     error:
       typeof rec["error"] === "string"
         ? rec["error"]
-        : `Claim failed (HTTP ${res.status}).`,
+        : res.status === 0
+          ? `Claim failed: ${res.error ?? "network error (no response). Check your connection or proxy settings (HTTPS_PROXY)."}`
+          : `Claim failed (HTTP ${res.status}).`,
     balanceUsd: statusParsed?.balanceUsd,
     balanceFormatted: statusParsed?.balanceFormatted
   }
