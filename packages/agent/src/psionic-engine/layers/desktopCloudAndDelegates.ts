@@ -14,7 +14,13 @@
  * or any module bundled into `apps/psionic-code` `v0.2`.
  */
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
+import {
+  CORE_PLUGIN_IDS,
+  DOMAIN_FIRST_PARTY_PLUGIN_IDS,
+  resolveActiveCorePluginIds
+} from "@openagentsinc/shared/core-plugin-catalog.ts"
 import type { Plugin } from "../../engine/pluginContract.ts"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
@@ -119,6 +125,10 @@ export function buildDesktopCloudAndDelegatesPlugins(
   readonly configDir: string
   readonly databasePath: string
   readonly effectiveSessionsDir: string | undefined
+  readonly isBareModelActive: boolean
+  readonly effectiveDisableAllDefaults: boolean
+  readonly mergedEnabledPlugins: ReadonlyArray<string>
+  readonly mergedDisabledPlugins: ReadonlyArray<string>
 } {
   const baseCfg = defaultConfigBaseDir()
   const defaultConfigDir = path.join(baseCfg, "opencode")
@@ -148,6 +158,82 @@ export function buildDesktopCloudAndDelegatesPlugins(
 
   const resolvedHarness = resolveOaWorkerHarnessConfig(options.harness)
 
+  // Resolve Zero-Core plugin enablement across explicit engine options, OA_BARE_MODEL / OA_DISABLED_PLUGINS env,
+  // and `<openagentsHome>/plugins/trust-ledger.json` (#14974).
+  const oaHome =
+    options.openagentsHomeDir?.trim() ||
+    process.env["OPENAGENTS_HOME"]?.trim() ||
+    path.join(os.homedir(), ".openagents")
+  let ledgerDisableAll = false
+  const ledgerEnabled: Array<string> = []
+  const ledgerDisabled: Array<string> = []
+  try {
+    const ledgerPath = path.join(oaHome, "plugins", "trust-ledger.json")
+    if (fs.existsSync(ledgerPath)) {
+      const parsed = JSON.parse(fs.readFileSync(ledgerPath, "utf8")) as {
+        readonly disableAllDefaults?: boolean
+        readonly scopedRules?: {
+          readonly admin?: { readonly enabled?: ReadonlyArray<string>; readonly disabled?: ReadonlyArray<string> }
+          readonly user?: { readonly enabled?: ReadonlyArray<string>; readonly disabled?: ReadonlyArray<string> }
+          readonly profile?: { readonly enabled?: ReadonlyArray<string>; readonly disabled?: ReadonlyArray<string> }
+        }
+      }
+      if (parsed.disableAllDefaults === true) ledgerDisableAll = true
+      for (const scope of [
+        parsed.scopedRules?.admin,
+        parsed.scopedRules?.user,
+        parsed.scopedRules?.profile
+      ]) {
+        for (const e of scope?.enabled ?? []) if (typeof e === "string") ledgerEnabled.push(e)
+        for (const d of scope?.disabled ?? []) if (typeof d === "string") ledgerDisabled.push(d)
+      }
+    }
+  } catch {
+    // Non-fatal: fall back to options / env defaults
+  }
+
+  const envBareModel =
+    process.env["OA_BARE_MODEL"] === "1" ||
+    process.env["OA_BARE_MODEL"]?.toLowerCase() === "true"
+  const envDisabled = (process.env["OA_DISABLED_PLUGINS"] ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0)
+
+  const explicitEnabledArr = Array.isArray(options.enabledPlugins)
+    ? options.enabledPlugins
+    : options.enabledPlugins && typeof options.enabledPlugins === "object"
+      ? Object.entries(options.enabledPlugins)
+          .filter(([, v]) => v === true)
+          .map(([k]) => k)
+      : []
+  const explicitDisabledFromRecord =
+    options.enabledPlugins && !Array.isArray(options.enabledPlugins) && typeof options.enabledPlugins === "object"
+      ? Object.entries(options.enabledPlugins)
+          .filter(([, v]) => v === false)
+          .map(([k]) => k)
+      : []
+
+  const mergedEnabledPlugins = [...ledgerEnabled, ...explicitEnabledArr]
+  const mergedDisabledPlugins = [
+    ...ledgerDisabled,
+    ...envDisabled,
+    ...explicitDisabledFromRecord,
+    ...(options.disabledPlugins ?? [])
+  ]
+  const effectiveDisableAllDefaults =
+    options.disableAllDefaults === true || ledgerDisableAll
+  const effectiveBareModel = options.bareModel === true || envBareModel
+
+  const activeCorePluginIds = resolveActiveCorePluginIds({
+    bareModel: effectiveBareModel,
+    disableAllDefaults: effectiveDisableAllDefaults,
+    enabledPlugins: mergedEnabledPlugins,
+    disabledPlugins: mergedDisabledPlugins,
+    includeDomainDefaults: true
+  })
+  const isBareModelActive = effectiveBareModel || activeCorePluginIds.size === 0
+
   const neonPlugin = createNeonProviderPlugin({
     getApiOrigin: () => (options.getApiOrigin?.()?.trim() || apiOrigin).replace(/\/+$/, ""),
     ...(options.inferenceUrl !== undefined ? { getInferenceUrl: () => options.inferenceUrl ?? "" } : {}),
@@ -161,12 +247,16 @@ export function buildDesktopCloudAndDelegatesPlugins(
     ...(options.enableRequestCompression !== undefined ? { enableRequestCompression: options.enableRequestCompression } : {}),
     ...(options.minCompressBytes !== undefined ? { minCompressBytes: options.minCompressBytes } : {}),
     ...(options.preserveThoughtSignatures !== undefined ? { preserveThoughtSignatures: options.preserveThoughtSignatures } : {}),
-    enableStreamLoopGuard: resolvedHarness.enabled && resolvedHarness.streamLoopGuard,
+    enableStreamLoopGuard: !isBareModelActive && resolvedHarness.enabled && resolvedHarness.streamLoopGuard,
     ...(options.onStreamLoopAborted !== undefined ? { onStreamLoopAborted: options.onStreamLoopAborted } : {}),
     ...(options.onStreamPhaseChange !== undefined ? { onStreamPhaseChange: options.onStreamPhaseChange } : {}),
     ...(options.registerActiveStreamCanceller !== undefined ? { registerActiveStreamCanceller: options.registerActiveStreamCanceller } : {}),
     ...(options.onAuthLost !== undefined ? { onAuthLost: options.onAuthLost } : {}),
-    includeDefaultSystemNotice: !resolvedHarness.enabled
+    includeDefaultSystemNotice: !isBareModelActive && !resolvedHarness.enabled,
+    bareModel: isBareModelActive,
+    disableAllDefaults: effectiveDisableAllDefaults,
+    enabledPlugins: mergedEnabledPlugins,
+    disabledPlugins: mergedDisabledPlugins
   })
 
   const harnessPlugin = createOaWorkerHarnessPlugin({
@@ -175,6 +265,10 @@ export function buildDesktopCloudAndDelegatesPlugins(
     ...(options.getTimezone !== undefined ? { getTimezone: options.getTimezone } : {}),
     ...(options.getActiveProviderAndContext !== undefined ? { getActiveProviderAndContext: options.getActiveProviderAndContext } : {}),
     config: resolvedHarness,
+    bareModel: isBareModelActive,
+    disableAllDefaults: effectiveDisableAllDefaults,
+    enabledPlugins: mergedEnabledPlugins,
+    disabledPlugins: mergedDisabledPlugins,
     ...(options.harnessDiagnostics !== undefined ? { diagnostics: options.harnessDiagnostics } : {}),
     ...(options.isManualCompactionInFlight !== undefined ? { isManualCompactionInFlight: options.isManualCompactionInFlight } : {}),
     ...(options.onCompactionCompleted !== undefined ? { onCompactionCompleted: options.onCompactionCompleted } : {}),
@@ -216,7 +310,7 @@ export function buildDesktopCloudAndDelegatesPlugins(
         ]
       : []),
     ...(options.fireworks ? [createFireworksProviderPlugin(options.fireworks)] : []),
-    ...(options.rsi === false
+    ...(options.rsi === false || !activeCorePluginIds.has(CORE_PLUGIN_IDS.goalsRsi)
       ? []
       : [
           createRsiOpenCodePlugin({
@@ -228,26 +322,47 @@ export function buildDesktopCloudAndDelegatesPlugins(
             ...(options.rsi ?? {})
           })
         ]),
-    ...(options.swarm ? [createSwarmOpenCodePlugin(options.swarm)] : []),
-    ...(options.coworkVmPlugin ? [options.coworkVmPlugin] : []),
+    ...(options.swarm && activeCorePluginIds.has(CORE_PLUGIN_IDS.subagents)
+      ? [createSwarmOpenCodePlugin(options.swarm)]
+      : []),
+    ...(options.coworkVmPlugin && activeCorePluginIds.has(DOMAIN_FIRST_PARTY_PLUGIN_IDS.containers)
+      ? [options.coworkVmPlugin]
+      : []),
     harnessPlugin,
     createConvexSyncPlugin({
       resolveConversationId: options.resolveConversationId,
       ...(options.onStreamDelta !== undefined ? { onStreamDelta: options.onStreamDelta } : {}),
       ...(options.onTurnComplete !== undefined ? { onTurnComplete: options.onTurnComplete } : {})
     }),
-    createWebSearchPlugin(),
-    ...(options.extraPlugins ?? [])
+    ...(activeCorePluginIds.has(CORE_PLUGIN_IDS.web) ? [createWebSearchPlugin()] : []),
+    ...(isBareModelActive ? [] : (options.extraPlugins ?? []))
   ]
 
-  return { plugins, configDir, databasePath, effectiveSessionsDir }
+  return {
+    plugins,
+    configDir,
+    databasePath,
+    effectiveSessionsDir,
+    isBareModelActive,
+    effectiveDisableAllDefaults,
+    mergedEnabledPlugins,
+    mergedDisabledPlugins
+  }
 }
 
 export function makeDesktopCloudAndDelegatesLayer(
   options: DesktopCloudAndDelegatesLayerOptions
 ): Layer.Layer<PsionicBackendService | DesktopCloudAndDelegatesService | PsionicEngineServices> {
-  const { plugins, configDir, databasePath, effectiveSessionsDir } =
-    buildDesktopCloudAndDelegatesPlugins(options)
+  const {
+    plugins,
+    configDir,
+    databasePath,
+    effectiveSessionsDir,
+    isBareModelActive,
+    effectiveDisableAllDefaults,
+    mergedEnabledPlugins,
+    mergedDisabledPlugins
+  } = buildDesktopCloudAndDelegatesPlugins(options)
 
   const engineLayer = compilePsionicEngineLayer({
     sessionId: "desktop-host"
@@ -260,6 +375,10 @@ export function makeDesktopCloudAndDelegatesLayer(
     sessionsDir: effectiveSessionsDir,
     defaultModel: `${OPENAGENTS_PROVIDER_ID}/${DEFAULT_NEON_MODEL_ID}`,
     plugins,
+    bareModel: isBareModelActive,
+    disableAllDefaults: effectiveDisableAllDefaults,
+    enabledPlugins: mergedEnabledPlugins,
+    disabledPlugins: mergedDisabledPlugins,
     fetchImpl: options.fetchImpl
   })
 

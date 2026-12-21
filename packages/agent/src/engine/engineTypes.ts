@@ -475,5 +475,11 @@ export interface OpenAgentsEngineOptions {
         readonly fetchImpl?: typeof fetch | undefined
       }
     | undefined
+  /** Zero-Core Bare Model Mode: disables all tools, system prompts, and per-turn injections (#14974). */
+  readonly bareModel?: boolean | undefined
+  readonly enabledPlugins?: ReadonlyArray<string> | Readonly<Record<string, boolean>> | undefined
+  readonly disabledPlugins?: ReadonlyArray<string> | undefined
+  readonly disableAllDefaults?: boolean | undefined
+  readonly openagentsHomeDir?: string | undefined
 }
 
