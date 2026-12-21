@@ -511,26 +511,61 @@ export function serializeResponsesTools(
   tools: ReadonlyArray<ResponsesSerializableTool>,
   options?: SerializeWireToolsOptions
 ): ReadonlyArray<ResponsesWireTool> {
-  return tools.map((tool): ResponsesWireTool => {
+  const out: Array<ResponsesWireTool> = []
+  for (const tool of tools) {
+    if (!tool || typeof tool !== "object") continue
+    const name = typeof tool.name === "string" ? tool.name.trim() : ""
+    if (name.length === 0) continue
     if ((tool as { readonly kind?: string | undefined }).kind === "custom") {
-      return {
+      out.push({
         type: "custom",
-        name: tool.name,
+        name,
         ...(tool.description && tool.description.length > 0
           ? { description: tool.description }
           : {}),
         ...(tool.format ? { format: tool.format } : {})
-      }
+      })
+      continue
     }
+    const rawParams = tool.parameters as Record<string, unknown> | undefined
+    const paramsValid =
+      rawParams !== undefined &&
+      typeof rawParams === "object" &&
+      rawParams !== null &&
+      !Array.isArray(rawParams) &&
+      rawParams["type"] === "object" &&
+      typeof rawParams["properties"] === "object" &&
+      rawParams["properties"] !== null &&
+      !Array.isArray(rawParams["properties"]) &&
+      Array.isArray(rawParams["required"])
+    const normalizedParams = paramsValid
+      ? (tool.parameters as Record<string, unknown>)
+      : {
+          type: "object",
+          properties:
+            rawParams &&
+            typeof rawParams["properties"] === "object" &&
+            rawParams["properties"] !== null &&
+            !Array.isArray(rawParams["properties"])
+              ? rawParams["properties"]
+              : {},
+          required: Array.isArray(rawParams?.["required"])
+            ? rawParams["required"].filter((r): r is string => typeof r === "string")
+            : [],
+          ...(rawParams && rawParams["additionalProperties"] !== undefined
+            ? { additionalProperties: rawParams["additionalProperties"] }
+            : {})
+        }
     const emitStrict = shouldEmitToolStrictFlag(tool, options)
-    return {
+    out.push({
       type: "function",
-      name: tool.name,
-      description: tool.description ?? "",
-      parameters: tool.parameters ?? { type: "object", properties: {}, required: [] },
+      name,
+      description: typeof tool.description === "string" ? tool.description : "",
+      parameters: normalizedParams,
       ...(emitStrict ? { strict: true } : {})
-    }
-  })
+    })
+  }
+  return out
 }
 
 export function serializeResponsesInput(

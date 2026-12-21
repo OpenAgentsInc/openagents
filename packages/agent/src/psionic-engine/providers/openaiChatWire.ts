@@ -51,6 +51,7 @@ import {
   endpointDedupeKey,
   isLocalVisionCapableEndpoint,
   isVisionCapableEndpoint,
+  legalizeOpenAiToolCallArgumentsJson,
   parseStrictToolsEnvOverride,
   resolveLocalPsionicFallbackEndpoints,
   responsesChainStateCache,
@@ -583,7 +584,10 @@ export function serializeOpenAiMessages(
           tool_calls: m.toolCalls.map((tc) => ({
             id: tc.id,
             type: "function" as const,
-            function: { name: tc.name, arguments: tc.arguments }
+            function: {
+              name: tc.name,
+              arguments: legalizeOpenAiToolCallArgumentsJson(tc.arguments)
+            }
           }))
         })
         continue
@@ -659,7 +663,10 @@ export function serializeOpenAiMessages(
       const wireToolCalls: ReadonlyArray<OpenAiWireToolCall> = m.toolCalls.map((tc) => ({
         id: tc.id,
         type: "function",
-        function: { name: tc.name, arguments: tc.arguments },
+        function: {
+          name: tc.name,
+          arguments: legalizeOpenAiToolCallArgumentsJson(tc.arguments)
+        },
         ...(shouldReplayThoughtSignature(
           tc.thoughtSignature,
           tc.thoughtSignatureModelId,

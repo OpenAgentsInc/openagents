@@ -43,6 +43,7 @@ import {
   DEFAULT_PROVIDER_MAX_RETRIES,
   HARD_PROVIDER_MAX_RETRIES,
   ReasoningEffortProfile,
+  formatProviderHttpErrorMessage,
   isStrictOrStructuralTagHttp400,
   markStrictToolsUnsupportedForEndpoint,
   responsesChainStateCache,
@@ -851,7 +852,13 @@ export async function* openProviderStreamingResponse(input: {
     throw new ChatProviderError({
       provider: endpoint.provider,
       status,
-      message: `${endpoint.provider} returned HTTP ${status}${errorText ? `: ${errorText.slice(0, 240)}` : ""}`
+      message: formatProviderHttpErrorMessage({
+        provider: endpoint.provider,
+        status,
+        errorText,
+        tools,
+        messages
+      })
     })
   }
 

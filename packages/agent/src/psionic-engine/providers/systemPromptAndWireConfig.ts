@@ -789,22 +789,251 @@ export interface OpenAiWireTool {
   }
 }
 
+function isPlainWireObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+/**
+ * Ensures replayed OpenAI `tool_calls[].function.arguments` is always a valid JSON object string.
+ * Preserves already-valid JSON object strings verbatim for 100% KV prefix-cache stability,
+ * unwraps single-level double-encoded JSON object strings, and normalizes malformed/truncated/
+ * non-object JSON payloads to `"{}"` so strict encoders (`chat-encode.coax`) never reject with
+ * HTTP 400 `chat encode failed: unsupported tool specification` (#14995).
+ */
+export function legalizeOpenAiToolCallArgumentsJson(rawArguments: unknown): string {
+  if (typeof rawArguments === "string") {
+    const trimmed = rawArguments.trim()
+    if (trimmed.length === 0) return "{}"
+    try {
+      const parsed: unknown = JSON.parse(trimmed)
+      if (isPlainWireObject(parsed)) return rawArguments
+      if (typeof parsed === "string") {
+        const innerTrimmed = parsed.trim()
+        if (innerTrimmed.length > 0) {
+          const innerParsed: unknown = JSON.parse(innerTrimmed)
+          if (isPlainWireObject(innerParsed)) return innerTrimmed
+        }
+      }
+    } catch {
+      return "{}"
+    }
+    return "{}"
+  }
+  if (isPlainWireObject(rawArguments)) {
+    try {
+      return JSON.stringify(rawArguments)
+    } catch {
+      return "{}"
+    }
+  }
+  return "{}"
+}
+
+/**
+ * Normalizes a tool's `parameters` JSON Schema so every serialized tool declares a valid
+ * `{ type: "object", properties: { ... }, required: [...] }` schema. Returns already-valid
+ * schemas verbatim (zero allocation, byte-identical KV prefix identity).
+ */
+export function normalizeWireToolParameters(
+  raw: unknown
+): ProviderToolWireDefinition["parameters"] {
+  if (isPlainWireObject(raw)) {
+    const rawType = raw["type"]
+    const rawProps = raw["properties"]
+    const rawReq = raw["required"]
+    const propsValid =
+      isPlainWireObject(rawProps) &&
+      Object.values(rawProps).every((v) => isPlainWireObject(v))
+    const reqValid =
+      Array.isArray(rawReq) && rawReq.every((item) => typeof item === "string")
+    if (rawType === "object" && propsValid && reqValid) {
+      return raw as unknown as ProviderToolWireDefinition["parameters"]
+    }
+    const cleanProps: Record<string, unknown> = {}
+    if (isPlainWireObject(rawProps)) {
+      for (const [k, v] of Object.entries(rawProps)) {
+        if (isPlainWireObject(v)) {
+          cleanProps[k] = v
+        }
+      }
+    }
+    const cleanReq: Array<string> = Array.isArray(rawReq)
+      ? rawReq.filter((item): item is string => typeof item === "string")
+      : []
+    const addl = raw["additionalProperties"]
+    return {
+      type: "object",
+      properties: cleanProps as ProviderToolWireDefinition["parameters"]["properties"],
+      required: cleanReq,
+      ...(typeof addl === "boolean" || isPlainWireObject(addl)
+        ? {
+            additionalProperties: addl as ProviderToolWireDefinition["parameters"]["additionalProperties"]
+          }
+        : {})
+    }
+  }
+  return {
+    type: "object",
+    properties: {},
+    required: []
+  }
+}
+
 export function serializeOpenAiWireTools(
   tools: ReadonlyArray<ProviderToolWireDefinition>,
   options?: SerializeWireToolsOptions
 ): ReadonlyArray<OpenAiWireTool> {
-  return tools.map((t) => {
-    const emitStrict = shouldEmitToolStrictFlag(t, options)
-    return {
+  const out: Array<OpenAiWireTool> = []
+  for (const t of tools) {
+    if (!isPlainWireObject(t)) continue
+    const name = typeof t.name === "string" ? t.name.trim() : ""
+    if (name.length === 0) continue
+    const description = typeof t.description === "string" ? t.description : ""
+    const parameters = normalizeWireToolParameters(t.parameters)
+    const normalizedTool: ProviderToolWireDefinition =
+      name === t.name && description === t.description && parameters === t.parameters
+        ? t
+        : { ...t, name, description, parameters }
+    const emitStrict = shouldEmitToolStrictFlag(normalizedTool, options)
+    out.push({
       type: "function" as const,
       function: {
-        name: t.name,
-        description: t.description,
-        parameters: t.parameters,
+        name,
+        description,
+        parameters,
         ...(emitStrict ? { strict: true } : {})
       }
+    })
+  }
+  return out
+}
+
+const CORE_BUILTIN_TOOL_NAMES = new Set([
+  "bash",
+  "read",
+  "write",
+  "edit",
+  "list",
+  "glob",
+  "grep",
+  "env_info",
+  "get_dynamic_tools",
+  "call_dynamic_tool"
+])
+
+export interface ToolWireSpecIssue {
+  readonly toolName: string
+  readonly reason: string
+}
+
+/**
+ * Inspects sent tool definitions and message `toolCalls` to pinpoint offending or suspect
+ * tool specifications when a gateway returns HTTP 400 `chat encode failed` (#14995).
+ */
+export function inspectToolWireSpecsForIssues(
+  tools?: ReadonlyArray<ProviderToolWireDefinition> | undefined,
+  messages?: ReadonlyArray<ChatMessage> | undefined
+): ReadonlyArray<ToolWireSpecIssue> {
+  const issues: Array<ToolWireSpecIssue> = []
+  const list = Array.isArray(tools) ? tools : []
+  for (let i = 0; i < list.length; i += 1) {
+    const raw = list[i] as unknown
+    if (!isPlainWireObject(raw)) {
+      issues.push({ toolName: `tools[${i}]`, reason: "non-object tool entry" })
+      continue
     }
-  })
+    const name = typeof raw["name"] === "string" ? raw["name"].trim() : ""
+    const label = name.length > 0 ? name : `tools[${i}]`
+    if (name.length === 0) {
+      issues.push({ toolName: label, reason: "missing or empty tool name" })
+    }
+    if (raw["kind"] === "custom") {
+      issues.push({ toolName: label, reason: "custom tool kind" })
+    }
+    const params = raw["parameters"]
+    if (!isPlainWireObject(params)) {
+      issues.push({ toolName: label, reason: "missing or non-object parameters schema" })
+      continue
+    }
+    if (params["type"] !== "object") {
+      issues.push({
+        toolName: label,
+        reason: `parameters.type is '${String(params["type"])}' (expected 'object')`
+      })
+    }
+    if (!isPlainWireObject(params["properties"])) {
+      issues.push({ toolName: label, reason: "missing or non-object parameters.properties" })
+    }
+    if (params["required"] !== undefined && !Array.isArray(params["required"])) {
+      issues.push({ toolName: label, reason: "non-array parameters.required" })
+    }
+    if (raw["strict"] === true) {
+      issues.push({ toolName: label, reason: "strict: true schema" })
+    }
+  }
+  for (const msg of messages ?? []) {
+    if (msg.role !== "assistant" || !Array.isArray(msg.toolCalls)) continue
+    for (const tc of msg.toolCalls) {
+      if (!isPlainWireObject(tc)) {
+        issues.push({ toolName: "<message.tool_calls>", reason: "non-object tool_call entry" })
+        continue
+      }
+      const tcName = typeof tc.name === "string" && tc.name.trim().length > 0 ? tc.name : "<unnamed>"
+      const trimmedArgs = typeof tc.arguments === "string" ? tc.arguments.trim() : ""
+      if (trimmedArgs.length > 0) {
+        try {
+          const parsed: unknown = JSON.parse(trimmedArgs)
+          if (!isPlainWireObject(parsed)) {
+            issues.push({ toolName: tcName, reason: "non-object replayed tool_call arguments" })
+          }
+        } catch {
+          issues.push({ toolName: tcName, reason: "malformed JSON in replayed tool_call arguments" })
+        }
+      }
+    }
+  }
+  return issues
+}
+
+/**
+ * Formats provider HTTP error messages with actionable diagnostics when a gateway rejects
+ * tool encoding (`chat encode failed` / `unsupported tool specification`, #14995).
+ */
+export function formatProviderHttpErrorMessage(input: {
+  readonly provider: string
+  readonly status: number
+  readonly errorText: string
+  readonly tools?: ReadonlyArray<ProviderToolWireDefinition> | undefined
+  readonly messages?: ReadonlyArray<ChatMessage> | undefined
+}): string {
+  const snippet = input.errorText ? `: ${input.errorText.slice(0, 240)}` : ""
+  const base = `${input.provider} returned HTTP ${input.status}${snippet}`
+  if (
+    input.status !== 400 ||
+    !/chat encode failed|unsupported tool specification/i.test(input.errorText)
+  ) {
+    return base
+  }
+  const issues = inspectToolWireSpecsForIssues(input.tools, input.messages)
+  const suspectDescriptions: Array<string> = []
+  if (issues.length > 0) {
+    for (const issue of issues.slice(0, 5)) {
+      suspectDescriptions.push(`${issue.toolName} (${issue.reason})`)
+    }
+  } else if (Array.isArray(input.tools) && input.tools.length > 0) {
+    const mcpOrNonCore = input.tools
+      .filter((t) => isPlainWireObject(t) && typeof t.name === "string" && !CORE_BUILTIN_TOOL_NAMES.has(t.name))
+      .map((t) => t.name)
+    const named = mcpOrNonCore.length > 0 ? mcpOrNonCore : input.tools.map((t) => t.name)
+    for (const toolName of named.slice(0, 6)) {
+      suspectDescriptions.push(toolName)
+    }
+  }
+  const toolHint =
+    suspectDescriptions.length > 0
+      ? ` Suspect tool(s): ${suspectDescriptions.join(", ")}.`
+      : ""
+  return `${base}.${toolHint} Workaround: retry with --bare (skips project settings, instructions, hooks & MCP) or --strict-mcp-config to isolate project MCP/plugin tools.`
 }
 
 const MAX_REJECTED_STRICT_ENDPOINTS = 64

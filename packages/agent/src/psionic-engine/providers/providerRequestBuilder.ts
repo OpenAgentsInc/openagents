@@ -56,6 +56,7 @@ import {
   ReasoningEffortProfile,
   buildResponsesChainCacheKey,
   computeMessagesChainDigest,
+  formatProviderHttpErrorMessage,
   isStrictOrStructuralTagHttp400,
   isVisionCapableEndpoint,
   markStrictToolsUnsupportedForEndpoint,
@@ -624,7 +625,13 @@ export async function requestNonStreamingChatTurnAsync(
         throw new ChatProviderError({
           provider: endpoint.provider,
           status: res.status,
-          message: `${endpoint.provider} returned HTTP ${res.status}${retryErrText ? `: ${retryErrText.slice(0, 240)}` : ""}`
+          message: formatProviderHttpErrorMessage({
+            provider: endpoint.provider,
+            status: res.status,
+            errorText: retryErrText,
+            tools,
+            messages
+          })
         })
       }
     } else if (
@@ -668,7 +675,13 @@ export async function requestNonStreamingChatTurnAsync(
         throw new ChatProviderError({
           provider: endpoint.provider,
           status: res.status,
-          message: `${endpoint.provider} returned HTTP ${res.status}${retryErrText ? `: ${retryErrText.slice(0, 240)}` : ""}`
+          message: formatProviderHttpErrorMessage({
+            provider: endpoint.provider,
+            status: res.status,
+            errorText: retryErrText,
+            tools,
+            messages
+          })
         })
       }
     } else if (
@@ -702,14 +715,26 @@ export async function requestNonStreamingChatTurnAsync(
         throw new ChatProviderError({
           provider: endpoint.provider,
           status: res.status,
-          message: `${endpoint.provider} returned HTTP ${res.status}${retryErrText ? `: ${retryErrText.slice(0, 240)}` : ""}`
+          message: formatProviderHttpErrorMessage({
+            provider: endpoint.provider,
+            status: res.status,
+            errorText: retryErrText,
+            tools,
+            messages
+          })
         })
       }
     } else {
       throw new ChatProviderError({
         provider: endpoint.provider,
         status: res.status,
-        message: `${endpoint.provider} returned HTTP ${res.status}${errorText ? `: ${errorText.slice(0, 240)}` : ""}`
+        message: formatProviderHttpErrorMessage({
+          provider: endpoint.provider,
+          status: res.status,
+          errorText,
+          tools,
+          messages
+        })
       })
     }
   }

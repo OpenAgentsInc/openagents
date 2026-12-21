@@ -21,6 +21,7 @@ import {
   DEFAULT_MAX_ACTIVE_IMAGES,
   formatImageAttachmentMetadata,
   isGeminiThoughtSignatureEndpoint,
+  legalizeOpenAiToolCallArgumentsJson,
   optionToEndpoint,
   resolveKnownCloudModel,
   splitSystemPromptAtDynamicBoundary,
@@ -192,13 +193,8 @@ export function resolveExplicitCloudSelectionImpl(input: {
 
 export const GEMINI_SKIP_THOUGHT_SIGNATURE_VALIDATOR = "skip_thought_signature_validator" as const
 
-const CloudToolArgsObjectJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
-const decodeCloudToolArgsObject = Schema.decodeUnknownOption(CloudToolArgsObjectJson)
-
 function legalizeCloudToolCallArguments(rawArgs: string): string {
-  const trimmed = rawArgs.trim()
-  if (trimmed.length === 0) return "{}"
-  return Option.isSome(decodeCloudToolArgsObject(trimmed)) ? rawArgs : "{}"
+  return legalizeOpenAiToolCallArgumentsJson(rawArgs)
 }
 
 export function isVisionCapableEndpointImpl(
