@@ -2,6 +2,15 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.5.1] - 2026-12-21
+
+### General Availability (`latest`)
+- **Muse Glimmer 1.5 Full Stack (`P2` `fractional_q4` `W4A8`, `P3` `BF16` Parity Gate & `PG15A` Surgical LoRA, `psionic-sidecar v0.4.9`, `#14846`–`#14850`):**
+  - Bundles `OpenAgentsInc/psionic` `v0.4.9` sidecars & kernels across `darwin-arm64` and `linux-x64`, delivering `197.6 tok/s` P50 coding decode on CUDA `fractional_q4` `W4A8` (`+72.5%`), `164.0 tok/s` on Blackwell `NVFP4`, and `141.1–155.2 tok/s` on Apple M5 Max Metal 4 (`DFlash-2 B=16`, `44.6K tok/s` prewarmed Turn-1 TTFT, `21 ms` warm CUDA TTFT).
+  - Wires `PG15A` rank-surgical LoRA companion (`L14..L38`, `-50%` security/RE/fuzzing false refusals, `100%` malicious-harm refusal, `50.0%` Terminal-Bench `tb2_anchor6_fast`), `fractional_q4` safetensors auto-discovery, and `16,384` default output token budget for local Muse Glimmer 1.5.
+- **Coax Fast Plane, Toggleable Zero-Core Plugins & Unified `SessionHost` Daemon (`TC-04`, `TC-05`, `ZC-01`–`ZC-08`, `#14966`, `#14967`):**
+  - Ships `PsionicWire v2` Coax fast-plane cutover, `#authority` Coax Wasm leaf kernels (GGUF v3 preflight, percent-encoded secret scrubbing, fuzzy ranking), toggleable first-party plugins (`oa-files`, `oa-shell`, `oa-search`, `oa-docs`, `oa-notebooks`, `oa-image-gen`, `oa-scheduler`, `oa-containers`, `oa-sovereign`, `oa-trace-seller`) with bare-model escape hatches, and unified `127.0.0.1` `SessionHost` daemon with `/mcp` & `--serve` Web UI.
+
 ## [0.5.0] - 2026-12-20
 
 ### General Availability (`latest`)
