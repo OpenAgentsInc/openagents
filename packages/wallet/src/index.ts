@@ -93,6 +93,7 @@ export {
   DEFAULT_BREEZ_SPARK_API_KEY,
   extractSdkErrorKind,
   isRetryableSdkError,
+  loadBreezSparkSdkModule,
   makeSparkWalletLive,
   normalizeErrorMessage,
   SparkWallet,

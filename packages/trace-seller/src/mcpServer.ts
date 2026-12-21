@@ -116,6 +116,62 @@ export const TRACE_SELLER_MCP_TOOLS: ReadonlyArray<McpToolSpec> = [
       required: ["destination", "idempotencyKey"],
       additionalProperties: false
     }
+  },
+  {
+    name: "dave_discover",
+    description:
+      "Discover Sovereign Agent #4 (Dave — Autonomous Bitcoin Trace Data Broker) across independent Nostr relays, verifying his NIP-SOV profile (kind: 38000), 2-of-3 FROST Spark treasury balance (kind: 38004), NIP-65 relays (kind: 10002), and active trace demand tags.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        daveNpub: { type: "string", description: "Optional explicit npub or 64-hex pubkey for Dave." },
+        relayUrls: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional Nostr relay wss:// URLs overriding default multi-relay discovery."
+        }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "dave_negotiate",
+    description:
+      "Chat and negotiate directly with Sovereign Agent #4 (Dave) over NIP-44 v2 encrypted Nostr (kind: 3188) for prepared ATIF-v2.0 coding traces, returning Dave's conversational response and deterministic Share 2 signed Bitcoin quote.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        stepsDigests: {
+          type: "array",
+          items: { type: "string" },
+          description: "Prepared stepsDigest hashes returned by trace_seller_prepare."
+        },
+        sellerMessage: {
+          type: "string",
+          description: "Conversational pitch/message to Dave describing trace quality, stack novelty, or license terms."
+        },
+        visibility: { type: "string", enum: ["private", "public"] },
+        attribution: { type: "string", enum: ["none", "npub", "anonymous"] },
+        davePubkeyHex: { type: "string", description: "Optional 64-hex pubkey for Dave." },
+        relayUrls: { type: "array", items: { type: "string" } }
+      },
+      required: ["stepsDigests"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "dave_sell",
+    description:
+      "Sign openagents.trace-sale-agreement.v1 (kind: 31920) with shared BIP-39 Nostr npub, deliver the tripwire-clean ATIF-v2.0 trace bundle to Sovereign Agent #4 (Dave) over NIP-44 v2, and settle instant 0-fee Bitcoin sats over Spark L2 into the Psionic Code wallet.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        quoteId: { type: "string", description: "Negotiated quoteId returned by dave_negotiate." },
+        relayUrls: { type: "array", items: { type: "string" } }
+      },
+      required: ["quoteId"],
+      additionalProperties: false
+    }
   }
 ] as const
 
@@ -205,6 +261,54 @@ export const dispatchTraceSellerToolCall = (
         const idempotencyKey =
           typeof args["idempotencyKey"] === "string" ? args["idempotencyKey"] : ""
         return yield* orchestrator.walletWithdraw({ destination, amountSats, idempotencyKey })
+      }
+      case "dave_discover": {
+        const daveNpubOrPubkey =
+          typeof args["daveNpub"] === "string" ? args["daveNpub"] : undefined
+        const relayUrls = Array.isArray(args["relayUrls"])
+          ? args["relayUrls"].filter((u): u is string => typeof u === "string")
+          : undefined
+        return yield* orchestrator.daveDiscover({ relayUrls, daveNpubOrPubkey })
+      }
+      case "dave_negotiate": {
+        const digests = Array.isArray(args["stepsDigests"])
+          ? args["stepsDigests"].filter((d): d is string => typeof d === "string")
+          : []
+        const bundles = digests
+          .map((d) => orchestrator.getCachedPreparedBundle(d))
+          .filter((b): b is NonNullable<typeof b> => b !== undefined)
+        const sellerMessage =
+          typeof args["sellerMessage"] === "string" ? args["sellerMessage"] : undefined
+        const visibility =
+          args["visibility"] === "public" || args["visibility"] === "private"
+            ? (args["visibility"] as TraceVisibility)
+            : undefined
+        const attribution =
+          args["attribution"] === "none" ||
+          args["attribution"] === "npub" ||
+          args["attribution"] === "anonymous"
+            ? (args["attribution"] as TraceAttribution)
+            : undefined
+        const davePubkeyHex =
+          typeof args["davePubkeyHex"] === "string" ? args["davePubkeyHex"] : undefined
+        const relayUrls = Array.isArray(args["relayUrls"])
+          ? args["relayUrls"].filter((u): u is string => typeof u === "string")
+          : undefined
+        return yield* orchestrator.daveNegotiate({
+          bundles,
+          sellerMessage,
+          visibility,
+          attribution,
+          davePubkeyHex,
+          relayUrls
+        })
+      }
+      case "dave_sell": {
+        const quoteId = typeof args["quoteId"] === "string" ? args["quoteId"] : ""
+        const relayUrls = Array.isArray(args["relayUrls"])
+          ? args["relayUrls"].filter((u): u is string => typeof u === "string")
+          : undefined
+        return yield* orchestrator.daveSell({ quoteId, relayUrls })
       }
       default:
         return yield* Effect.fail(new TraceSellerInputError({ message: `Unknown Trace Seller MCP tool: ${toolName}` }))

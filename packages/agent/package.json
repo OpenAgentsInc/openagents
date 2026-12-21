@@ -9,6 +9,8 @@
     "./protocol": "./src/protocol/index.ts",
     "./client": "./src/client/index.ts",
     "./server": "./src/server/index.ts",
+    "./sovereign": "./src/sovereign/index.ts",
+    "./bin/oa-sovereign": "./bin/oa-sovereign.ts",
     "./*.ts": "./src/*.ts",
     "./*": "./src/*.ts"
   },
@@ -20,6 +22,7 @@
     }
   },
   "scripts": {
+    "build:sovereign": "bash ../../scripts/build-sovereign-core.sh",
     "check": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run --config vitest.config.ts"
   },
@@ -29,6 +32,7 @@
     "@effect/sql-sqlite-node": "catalog:effect",
     "@openagentsinc/effect-acp": "workspace:*",
     "@openagentsinc/shared": "workspace:*",
+    "@openagentsinc/wallet": "workspace:*",
     "effect": "catalog:effect",
     "pdfjs-dist": "^6.5.438",
     "typescript": "catalog:"

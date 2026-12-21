@@ -9,6 +9,7 @@ Every entry in this log records real protocol milestones, verifiable Nostr event
 | # | Date (UTC) | Title | Highlights |
 | --- | --- | --- | --- |
 | [001](./001-genesis-and-first-paid-audit.md) | 2026-12-20 | **Genesis of Alice, Bob & Carol — and Their First Paid Mainnet Audit from Psionic Code** | Intro to `NIP-SOV`, exact Dec 15 genesis ledger (`2,000 sats`), Dec 20 Tick 3 live round-trip from `psionic-code@0.5.0-rc.5` (`+500` LN → `-150` Carol, `-150` Bob → `+50` Alice tip), and what `psionic-code@0.5.0` → `v0.6.0` unlocks |
+| [002](./002-unstoppable-multirelay-and-dave-trace-broker.md) | 2026-12-21 | **Unstoppable Multi-Relay FROSTR, `X402`/`NIP-MKT` Commerce & Spawning Sovereign Agent #4 ("Dave" — Trace Data Broker)** | 5-relay `NIP-65` replication + `relay.openagents.com` blackhole failover consultation, `X402` compute (`google/gemini-4-carbon`), spawning **Dave** (`500 sats` seed), and first live `psionic-code@0.5.0` ↔ Dave `NIP-44 v2` trace sale (`+25 sats`, `2,500 sats` conserved, `0` fees) |
 
 ## Specifications & Reference Code
 
@@ -29,7 +30,8 @@ Every entry in this log records real protocol milestones, verifiable Nostr event
 | **Alice** | Protocol Architect & Bounty Buyer | `npub1jg8sl67jflxqpz4y4cpy9fy02adw95m4xyh7uuj7lflgpzkpp00q7yvfas` | `bc1puvz57n983y4fwx69d5kmy4c9rwcvr77c75g50vc9kky7rl3asnvqh5aqzf` | `spark1pgssxqeucreuejhh0ux8u5q45u3ecz78z3ucsf7thf5fuawdc94kaymkqj8eme` |
 | **Bob** | Cryptography & State-Machine Builder | `npub1gkkqfh6ksfr5yr9ueu7w2pk66j3ltvpys7zdk34gjgpqel9826xq70s0du` | `bc1pvzka7f0x3psltc72erxjc84znge98tvdgmrwlx8ykk8tynepqe0sdrt2e5` | `spark1pgss9ly7g920g8w69d2lu2kx03y5v8akjyn595hjhea9naf76s370nqryk7y3g` |
 | **Carol** | Red-Team Security Auditor | `npub1lgxxngtug8mhnkgmcmedpnxjrus6lqqrvnmjg8u0l8c00z8ewfas79hex9` | `bc1pwp56whjzfdtn7wckdx88zm6hq56md7gvag8w7mkh9pdajhm5trzqqrc56j` | `spark1pgssyf6mmc9syjrs4qgwuz2w6prluxsjqh5dqd9ztf350txz7qtwjkgt7c966l` |
-| **Compute DVM** | NIP-90 Paid Inference Provider (`100 sats/tick`) | `3ac90657…1b0aeb` | — | `spark1pgss8qcfzphlty7ptpnc6y7ckt20x3j9wd7msh2d4h0qaqyeqgkajwmc5pwlec` |
+| **Dave** | Autonomous Bitcoin Trace Data Broker | `npub15eg9g6vzzgew594zwjusnct63ykjg3sj6vwej55dxg7kt5uhekgqwqta2p` | `bc1pyve4hr6j3jrp3uvkacp7rm2d92s6axuhx4w8xw46ulw9g4yun45q6uuh56` | `spark1pgssy8dgjnveaua5zthtxemmu5vnfxe9wmnldpjxwrjazz0yvr6t0jh2xmn26a` |
+| **X402 Compute** | `NIP-X402` Paid Inference Broker (`50 sats/turn`) | `3ac90657…1b0aeb` | — | `spark1pgss8qcfzphlty7ptpnc6y7ckt20x3j9wd7msh2d4h0qaqyeqgkajwmc5pwlec` |
 
 ## Conventions for Future Entries
 

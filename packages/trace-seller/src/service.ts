@@ -22,8 +22,18 @@ import {
   type TraceSellerConfigV1
 } from "./config.ts"
 import {
+  deliverTracesToDaveOnNostr,
+  discoverDaveOnNostr,
+  formatDaveOfferCard,
+  negotiateWithDaveOnNostr,
+  type DaveCompletedSale,
+  type DaveNegotiationOffer,
+  type DiscoveredDaveAgent
+} from "./daveNostrClient.ts"
+import {
   TraceSellerBrokerError,
   TraceSellerSeedCustodyError,
+  TraceSellerTermsNotAcceptedError,
   TraceSellerVersionGateError,
   type TraceSellerError
 } from "./errors.ts"
@@ -70,6 +80,18 @@ export interface CompletedSaleSummary {
   readonly walletAfterSync: SparkWalletStatus
 }
 
+export interface DaveNegotiatePreparedResult {
+  readonly offer: DaveNegotiationOffer
+  readonly offerCard: string
+  readonly quotedBundles: ReadonlyArray<PreparedTraceBundle>
+}
+
+export interface DaveCompletedSaleSummary {
+  readonly sale: DaveCompletedSale
+  readonly offerCard: string
+  readonly walletAfterSync: SparkWalletStatus
+}
+
 export interface TraceSellerOrchestratorShape {
   readonly enable: (
     input: EnableTraceSellerInput
@@ -95,6 +117,22 @@ export interface TraceSellerOrchestratorShape {
     readonly quote: BrokerQuoteV1
     readonly bundles: ReadonlyArray<PreparedTraceBundle>
   }) => Effect.Effect<CompletedSaleSummary, TraceSellerError>
+  readonly daveDiscover: (opts?: {
+    readonly relayUrls?: ReadonlyArray<string> | undefined
+    readonly daveNpubOrPubkey?: string | undefined
+  }) => Effect.Effect<DiscoveredDaveAgent, TraceSellerError>
+  readonly daveNegotiate: (opts: {
+    readonly bundles: ReadonlyArray<PreparedTraceBundle>
+    readonly sellerMessage?: string | undefined
+    readonly visibility?: TraceVisibility | undefined
+    readonly attribution?: TraceAttribution | undefined
+    readonly davePubkeyHex?: string | undefined
+    readonly relayUrls?: ReadonlyArray<string> | undefined
+  }) => Effect.Effect<DaveNegotiatePreparedResult, TraceSellerError>
+  readonly daveSell: (opts: {
+    readonly quoteId: string
+    readonly relayUrls?: ReadonlyArray<string> | undefined
+  }) => Effect.Effect<DaveCompletedSaleSummary, TraceSellerError>
   readonly walletStatus: () => Effect.Effect<SparkWalletStatus, TraceSellerError>
   readonly walletWithdraw: (opts: {
     readonly destination: string
@@ -136,6 +174,14 @@ export const makeTraceSellerOrchestratorLayer = (
 
       const preparedByDigest = new Map<string, PreparedTraceBundle>()
       const quotesById = new Map<string, BrokerQuoteV1>()
+      const daveOffersByQuoteId = new Map<
+        string,
+        {
+          readonly offer: DaveNegotiationOffer
+          readonly bundles: ReadonlyArray<PreparedTraceBundle>
+          readonly relayUrls?: ReadonlyArray<string> | undefined
+        }
+      >()
 
       const readCfg = () =>
         Effect.tryPromise({
@@ -381,6 +427,206 @@ export const makeTraceSellerOrchestratorLayer = (
             agreementEventId: signed.signedEvent.id,
             sellerNpub: signed.sellerNpub,
             invoiceBolt11: invoice.bolt11,
+            walletAfterSync
+          }
+        }),
+
+        daveDiscover: Effect.fn("TraceSellerOrchestrator.daveDiscover")(function* (opts) {
+          return yield* Effect.tryPromise({
+            try: () =>
+              discoverDaveOnNostr({
+                relayUrls: opts?.relayUrls,
+                daveNpubOrPubkey: opts?.daveNpubOrPubkey
+              }),
+            catch: (err) =>
+              new TraceSellerBrokerError({
+                status: 502,
+                code: "dave_discovery_failed",
+                message: err instanceof Error ? err.message : String(err)
+              })
+          })
+        }),
+
+        daveNegotiate: Effect.fn("TraceSellerOrchestrator.daveNegotiate")(function* (opts) {
+          if (opts.bundles.length === 0) {
+            return yield* new TraceSellerBrokerError({
+              status: 400,
+              code: "empty_trace_bundles",
+              message: "No prepared ATIF-v2.0 trace bundles supplied for Dave negotiation."
+            })
+          }
+          const cfg = yield* readCfg()
+          const identity = yield* custody.getAgentIdentity()
+          const walletInfo = yield* wallet.getStatus()
+          const visibility = opts.visibility ?? cfg.defaultVisibility
+          const attribution =
+            visibility === "private"
+              ? "none"
+              : opts.attribution && opts.attribution !== "none"
+                ? opts.attribution
+                : cfg.defaultAttribution !== "none"
+                  ? cfg.defaultAttribution
+                  : "npub"
+          const sellerMessage =
+            opts.sellerMessage?.trim() ||
+            `Offering ${opts.bundles.length} tripwire-clean ATIF-v2.0 coding trace(s) under ${visibility} license.`
+
+          const offer = yield* Effect.tryPromise({
+            try: () =>
+              negotiateWithDaveOnNostr({
+                sellerPrivateKeyHex: identity.privateKeyHex,
+                sellerPubkeyHex: identity.pubkeyHex,
+                sellerSparkAddress: walletInfo.sparkAddress,
+                sellerMessage,
+                visibility,
+                attribution,
+                traces: opts.bundles.map((b) => b.descriptor),
+                davePubkeyHex: opts.davePubkeyHex,
+                relayUrls: opts.relayUrls
+              }),
+            catch: (err) =>
+              new TraceSellerBrokerError({
+                status: 502,
+                code: "dave_negotiation_failed",
+                message: err instanceof Error ? err.message : String(err)
+              })
+          })
+
+          quotesById.set(offer.quote.quoteId, offer.quote)
+          daveOffersByQuoteId.set(offer.quote.quoteId, {
+            offer,
+            bundles: opts.bundles,
+            relayUrls: opts.relayUrls
+          })
+
+          return {
+            offer,
+            offerCard: formatDaveOfferCard(offer),
+            quotedBundles: opts.bundles
+          }
+        }),
+
+        daveSell: Effect.fn("TraceSellerOrchestrator.daveSell")(function* (opts) {
+          const cached = daveOffersByQuoteId.get(opts.quoteId)
+          if (!cached) {
+            return yield* new TraceSellerBrokerError({
+              status: 404,
+              code: "unknown_dave_quote",
+              message: `Unknown Dave quoteId "${opts.quoteId}". Run dave_negotiate first.`
+            })
+          }
+          const { offer, bundles } = cached
+          const cfg = yield* readCfg()
+          if (
+            !cfg.enabled ||
+            cfg.acceptedTermsVersion !== offer.quote.termsVersion ||
+            cfg.acceptedTermsSha256 !== offer.quote.termsSha256
+          ) {
+            return yield* new TraceSellerTermsNotAcceptedError({
+              requiredTermsVersion: offer.quote.termsVersion,
+              requiredTermsSha256: offer.quote.termsSha256,
+              acceptedTermsVersion: cfg.acceptedTermsVersion,
+              message: `Trace Seller cannot sign kind:31920 terms ${offer.quote.termsVersion}: enable Trace Seller first.`
+            })
+          }
+
+          const acceptedOffers = offer.quote.perTraceOffers.filter((o) => o.accepted)
+          if (acceptedOffers.length === 0 || offer.quote.totalPayoutSats <= 0) {
+            return yield* new TraceSellerBrokerError({
+              status: 400,
+              code: "zero_value_quote",
+              message: "Dave quote has 0 accepted traces or 0 sats payout."
+            })
+          }
+
+          const walletInfo = yield* wallet.getStatus()
+          if (!walletInfo.sparkAddress) {
+            return yield* new TraceSellerBrokerError({
+              status: 500,
+              code: "missing_spark_address",
+              message: "Embedded Spark wallet has no receive sparkAddress."
+            })
+          }
+          const identity = yield* custody.getAgentIdentity()
+          const bundleByDigest = new Map(bundles.map((b) => [b.valuation.stepsDigest, b]))
+          const agreementTraces: Array<AgreementTraceEntry> = []
+          const artifacts: Array<{ readonly stepsDigest: string; readonly rawAtif: string }> = []
+
+          for (const ao of acceptedOffers) {
+            const b =
+              bundleByDigest.get(ao.stepsDigest) ?? preparedByDigest.get(ao.stepsDigest)
+            if (!b) {
+              return yield* new TraceSellerBrokerError({
+                status: 400,
+                code: "missing_prepared_bundle",
+                message: `Prepared ATIF bundle for ${ao.stepsDigest} was not found.`
+              })
+            }
+            agreementTraces.push({
+              trajectoryId: b.valuation.trajectoryId,
+              stepsDigest: b.valuation.stepsDigest,
+              artifactSha256: b.valuation.artifactSha256,
+              byteLength: b.valuation.byteLength,
+              payoutSats: ao.payoutSats
+            })
+            artifacts.push({
+              stepsDigest: b.valuation.stepsDigest,
+              rawAtif: b.canonicalAtifJsonl
+            })
+          }
+
+          const sale = yield* Effect.tryPromise({
+            try: () =>
+              deliverTracesToDaveOnNostr({
+                sellerPrivateKeyHex: identity.privateKeyHex,
+                sellerPubkeyHex: identity.pubkeyHex,
+                sellerSparkAddress: walletInfo.sparkAddress!,
+                davePubkeyHex: offer.davePubkeyHex,
+                sessionId: offer.sessionId,
+                quote: offer.quote,
+                agreementTraces,
+                artifacts,
+                relayUrls:
+                  opts.relayUrls ??
+                  cached.relayUrls ??
+                  (offer.confirmedRelays.length > 0 ? offer.confirmedRelays : undefined)
+              }),
+            catch: (err) =>
+              new TraceSellerBrokerError({
+                status: 502,
+                code: "dave_delivery_failed",
+                message: err instanceof Error ? err.message : String(err)
+              })
+          })
+
+          if (sale.receipt.status === "settled") {
+            yield* wallet.sync()
+            yield* Effect.tryPromise({
+              try: () =>
+                appendTraceLedgerReceipt(
+                  {
+                    purchaseId: sale.receipt.purchaseId,
+                    quoteId: offer.quote.quoteId,
+                    soldAtMs: Date.now(),
+                    visibility: offer.quote.visibility,
+                    attribution: offer.quote.attribution,
+                    totalPayoutSats: sale.receipt.settledSats,
+                    paymentHash: sale.receipt.paymentHash,
+                    paymentPreimage: sale.receipt.paymentPreimage,
+                    agreementEventId: sale.agreementEventId,
+                    stepsDigests: agreementTraces.map((t) => t.stepsDigest),
+                    trajectoryIds: agreementTraces.map((t) => t.trajectoryId)
+                  },
+                  dir
+                ),
+              catch: (e) => ioErr("ledger_append_failed", e)
+            })
+          }
+
+          const walletAfterSync = yield* wallet.getStatus()
+          return {
+            sale,
+            offerCard: formatDaveOfferCard(offer),
             walletAfterSync
           }
         }),

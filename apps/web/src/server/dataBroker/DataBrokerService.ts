@@ -520,6 +520,14 @@ export class DataBrokerService extends Context.Service<
               })
             }
             const agreement = agreementCheck.agreement
+            if (agreement.payout.rail !== "spark_bolt11") {
+              return yield* new DataBrokerError({
+                status: 400,
+                code: "unsupported_payout_rail",
+                message: "HTTP DataBrokerService requires spark_bolt11; use Sovereign Agent Dave over Nostr for 0-fee spark_l2 settlement."
+              })
+            }
+            const payoutBolt11 = agreement.payout.bolt11
 
             const acceptedOffers = quote.perTraceOffers.filter((o) => o.accepted)
             if (acceptedOffers.length === 0 || quote.totalPayoutSats <= 0) {
@@ -660,7 +668,7 @@ export class DataBrokerService extends Context.Service<
             const record: StoredPurchaseRecord = {
               sellerAccountId: accountId,
               agreement,
-              bolt11: agreement.payout.bolt11,
+              bolt11: payoutBolt11,
               reservedDigests,
               receipt: initialReceipt
             }
@@ -669,7 +677,7 @@ export class DataBrokerService extends Context.Service<
 
             const payoutRes = yield* payoutDriver
               .payBolt11({
-                bolt11: agreement.payout.bolt11,
+                bolt11: payoutBolt11,
                 amountSats: quote.totalPayoutSats,
                 expectedPaymentHash: agreement.payout.paymentHash,
                 idempotencyUuid

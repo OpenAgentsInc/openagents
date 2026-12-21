@@ -367,9 +367,13 @@ describe("@openagentsinc/trace-seller v0.4+ plugin & embedded Spark wallet", () 
           }
           const purchaseId = `pur_${req.quoteId}`
           const idempotencyUuid = normalizeSparkTransferId(purchaseId)
+          const payoutDest =
+            verifyRes.agreement.payout.rail === "spark_l2"
+              ? verifyRes.agreement.payout.sparkAddress
+              : verifyRes.agreement.payout.bolt11
           const settled = sparkHub.payInvoiceOrDestination(
             "broker-treasury",
-            verifyRes.agreement.payout.bolt11,
+            payoutDest,
             savedQuote.totalPayoutSats,
             purchaseId
           )

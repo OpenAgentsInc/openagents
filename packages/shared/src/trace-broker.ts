@@ -250,6 +250,22 @@ export const AgreementTraceEntrySchema = Schema.Struct({
 })
 export type AgreementTraceEntry = typeof AgreementTraceEntrySchema.Type
 
+export const TraceAgreementPayoutSchema = Schema.Union([
+  Schema.Struct({
+    rail: Schema.Literal("spark_bolt11"),
+    totalPayoutSats: Schema.Number,
+    bolt11: Schema.String,
+    paymentHash: Schema.String
+  }),
+  Schema.Struct({
+    rail: Schema.Literal("spark_l2"),
+    totalPayoutSats: Schema.Number,
+    sparkAddress: Schema.String,
+    paymentHash: Schema.String
+  })
+])
+export type TraceAgreementPayout = typeof TraceAgreementPayoutSchema.Type
+
 export const TraceSaleAgreementV1Schema = Schema.Struct({
   schema: Schema.Literal(TRACE_SALE_AGREEMENT_SCHEMA),
   termsVersion: Schema.String,
@@ -259,17 +275,13 @@ export const TraceSaleAgreementV1Schema = Schema.Struct({
   sellerAgentPubkey: Schema.String,
   buyerEntity: Schema.Literal("OpenAgents, Inc."),
   buyerDomain: Schema.Literal("openagents.com"),
+  buyerAgentPubkey: Schema.optional(Schema.String),
   visibility: TraceVisibilitySchema,
   attribution: TraceAttributionSchema,
   usageGrant: TraceUsageGrantSchema,
   prohibitions: Schema.Array(Schema.String),
   sellerAttestations: Schema.Array(Schema.String),
-  payout: Schema.Struct({
-    rail: Schema.Literal("spark_bolt11"),
-    totalPayoutSats: Schema.Number,
-    bolt11: Schema.String,
-    paymentHash: Schema.String
-  }),
+  payout: TraceAgreementPayoutSchema,
   traces: Schema.Array(AgreementTraceEntrySchema),
   signedAtMs: Schema.Number
 })
@@ -306,6 +318,8 @@ export const SaleSettlementReceiptV1Schema = Schema.Struct({
   idempotencyUuid: Schema.String,
   paymentHash: Schema.String,
   paymentPreimage: Schema.NullOr(Schema.String),
+  sparkTransferId: Schema.optional(Schema.NullOr(Schema.String)),
+  buyerAgentNpub: Schema.optional(Schema.String),
   agreementEventId: Schema.String,
   publicTraceIds: Schema.Array(Schema.String),
   settledAtMs: Schema.NullOr(Schema.Number)
@@ -707,12 +721,20 @@ export const scoreTraceValuation = (
 
 export interface BuildTraceSaleAgreementInput {
   readonly quote: BrokerQuoteV1
-  readonly bolt11: string
-  readonly paymentHash: string
+  readonly bolt11?: string | undefined
+  readonly sparkAddress?: string | undefined
+  readonly paymentHash?: string | undefined
+  readonly buyerAgentPubkey?: string | undefined
   readonly traces: ReadonlyArray<AgreementTraceEntry>
   readonly privateKeyHex: string
   readonly signedAtMs?: number | undefined
 }
+
+export const computeSparkL2AgreementPaymentHash = (
+  quoteId: string,
+  sparkAddress: string,
+  totalPayoutSats: number
+): string => sha256Hex(`openagents.spark-l2-payout.v1:${quoteId}:${sparkAddress.trim()}:${totalPayoutSats}`)
 
 export const computeAgreementBundleDigest = (
   traces: ReadonlyArray<AgreementTraceEntry>
@@ -739,6 +761,44 @@ export const buildAndSignTraceSaleAgreement = (
     )
   }
 
+  const useSparkL2 =
+    typeof input.sparkAddress === "string" &&
+    input.sparkAddress.trim().length > 0 &&
+    (!input.bolt11 || input.bolt11.trim().length === 0)
+
+  let payout: TraceAgreementPayout
+  let destinationTagPair: [string, string]
+  if (useSparkL2) {
+    const cleanSpark = input.sparkAddress!.trim()
+    const computedHash =
+      input.paymentHash?.toLowerCase() ??
+      computeSparkL2AgreementPaymentHash(
+        input.quote.quoteId,
+        cleanSpark,
+        input.quote.totalPayoutSats
+      )
+    payout = {
+      rail: "spark_l2",
+      totalPayoutSats: input.quote.totalPayoutSats,
+      sparkAddress: cleanSpark,
+      paymentHash: computedHash
+    }
+    destinationTagPair = ["spark_sha256", sha256Hex(cleanSpark)]
+  } else {
+    if (!input.bolt11 || !input.paymentHash) {
+      throw new Error(
+        "buildAndSignTraceSaleAgreement requires either sparkAddress or (bolt11 + paymentHash)."
+      )
+    }
+    payout = {
+      rail: "spark_bolt11",
+      totalPayoutSats: input.quote.totalPayoutSats,
+      bolt11: input.bolt11,
+      paymentHash: input.paymentHash.toLowerCase()
+    }
+    destinationTagPair = ["bolt11_sha256", sha256Hex(input.bolt11)]
+  }
+
   const agreement: TraceSaleAgreementV1 = {
     schema: TRACE_SALE_AGREEMENT_SCHEMA,
     termsVersion: input.quote.termsVersion,
@@ -748,6 +808,7 @@ export const buildAndSignTraceSaleAgreement = (
     sellerAgentPubkey: sellerPubkey,
     buyerEntity: "OpenAgents, Inc.",
     buyerDomain: "openagents.com",
+    ...(input.buyerAgentPubkey ? { buyerAgentPubkey: input.buyerAgentPubkey.toLowerCase() } : {}),
     visibility: input.quote.visibility,
     attribution: input.quote.attribution,
     usageGrant: input.quote.usageGrant,
@@ -756,19 +817,13 @@ export const buildAndSignTraceSaleAgreement = (
       "Seller has authority to license the submitted coding session trajectories.",
       "Submitted ATIF-v2.0 artifacts passed local deterministic secret and PII scrubbing."
     ],
-    payout: {
-      rail: "spark_bolt11",
-      totalPayoutSats: input.quote.totalPayoutSats,
-      bolt11: input.bolt11,
-      paymentHash: input.paymentHash.toLowerCase()
-    },
+    payout,
     traces: [...input.traces],
     signedAtMs
   }
 
   const canonicalContent = canonicalizeAtifJson(agreement)
   const bundleDigest = computeAgreementBundleDigest(input.traces)
-  const bolt11Sha256 = sha256Hex(input.bolt11)
 
   const signedEvent = signNostrEvent(
     {
@@ -782,7 +837,8 @@ export const buildAndSignTraceSaleAgreement = (
         ["terms_version", input.quote.termsVersion],
         ["terms_sha256", input.quote.termsSha256],
         ["amount_sats", String(input.quote.totalPayoutSats)],
-        ["bolt11_sha256", bolt11Sha256],
+        destinationTagPair,
+        ...(input.buyerAgentPubkey ? [["p", input.buyerAgentPubkey.toLowerCase()]] : []),
         ["x", bundleDigest]
       ],
       content: canonicalContent
@@ -868,8 +924,25 @@ export const verifyTraceSaleAgreement = (
   if (!/^[0-9a-f]{64}$/.test(agreement.payout.paymentHash)) {
     return { ok: false, reason: "Agreement paymentHash must be 64 lowercase hex characters." }
   }
-  if (!/^ln(?:bc|tb|bcrt)[a-z0-9]+$/i.test(agreement.payout.bolt11)) {
-    return { ok: false, reason: "Agreement bolt11 must be a valid Lightning BOLT11 invoice." }
+  if (agreement.payout.rail === "spark_bolt11") {
+    if (!/^ln(?:bc|tb|bcrt)[a-z0-9]+$/i.test(agreement.payout.bolt11)) {
+      return { ok: false, reason: "Agreement bolt11 must be a valid Lightning BOLT11 invoice." }
+    }
+  } else {
+    if (!/^(?:spark(?:1|rt1|t1)|sp(?:1|rt1))[a-z0-9]{16,}$/i.test(agreement.payout.sparkAddress)) {
+      return { ok: false, reason: "Agreement sparkAddress must be a valid Spark L2 address." }
+    }
+    const expectedHash = computeSparkL2AgreementPaymentHash(
+      agreement.quoteId,
+      agreement.payout.sparkAddress,
+      agreement.payout.totalPayoutSats
+    )
+    if (agreement.payout.paymentHash !== expectedHash) {
+      return {
+        ok: false,
+        reason: "Agreement spark_l2 paymentHash does not match deterministic quote/address digest."
+      }
+    }
   }
 
   const acceptedOffers = expectedQuote.perTraceOffers.filter((o) => o.accepted)

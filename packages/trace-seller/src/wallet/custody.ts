@@ -1,4 +1,5 @@
 import fsp from "node:fs/promises"
+import os from "node:os"
 import path from "node:path"
 import {
   openMnemonicEnvelope,
@@ -6,6 +7,8 @@ import {
   sealMnemonicEnvelope,
   SPARK_KEYCHAIN_ACCOUNT,
   SPARK_KEYCHAIN_SERVICE,
+  WALLET_KEYCHAIN_ACCOUNT,
+  WALLET_KEYCHAIN_SERVICE,
   writeMacKeychainSecret,
   type EncryptedSeedEnvelopeV1
 } from "@openagentsinc/wallet/custody.ts"
@@ -44,13 +47,21 @@ export interface DiskSeedCustodyOptions {
 }
 
 const tryReadMacKeychainSeed = (): string | null => {
-  const raw = readMacKeychainSecret(SPARK_KEYCHAIN_SERVICE, SPARK_KEYCHAIN_ACCOUNT)
-  if (!raw) return null
-  const normalized = normalizeMnemonicPhrase(raw)
-  return validateBip39Mnemonic(normalized) ? normalized : null
+  const slots: ReadonlyArray<readonly [string, string]> = [
+    [WALLET_KEYCHAIN_SERVICE, WALLET_KEYCHAIN_ACCOUNT],
+    [SPARK_KEYCHAIN_SERVICE, SPARK_KEYCHAIN_ACCOUNT]
+  ]
+  for (const [svc, acct] of slots) {
+    const raw = readMacKeychainSecret(svc, acct)
+    if (!raw) continue
+    const normalized = normalizeMnemonicPhrase(raw)
+    if (validateBip39Mnemonic(normalized)) return normalized
+  }
+  return null
 }
 
 const tryAddMacKeychainSeed = (mnemonic: string): boolean =>
+  writeMacKeychainSecret(WALLET_KEYCHAIN_SERVICE, WALLET_KEYCHAIN_ACCOUNT, mnemonic) ||
   writeMacKeychainSecret(SPARK_KEYCHAIN_SERVICE, SPARK_KEYCHAIN_ACCOUNT, mnemonic)
 
 export const makeDiskSeedCustodyLayer = (
@@ -59,7 +70,13 @@ export const makeDiskSeedCustodyLayer = (
   Layer.sync(SeedCustody, () => {
     const encFilePath = path.join(options.traceSellerDir, "wallet-seed.enc")
     const passphrase = options.passphrase ?? process.env["OA_WALLET_PASSPHRASE"]
-    const useKeychain = options.useMacKeychain === true
+    const defaultGlobalDir = path.resolve(os.homedir(), ".openagents", "trace-seller")
+    const useKeychain =
+      options.useMacKeychain !== undefined
+        ? options.useMacKeychain
+        : process.platform === "darwin" &&
+          process.env["OA_TRACE_SELLER_NO_KEYCHAIN"] !== "1" &&
+          path.resolve(options.traceSellerDir) === defaultGlobalDir
 
     const readExistingAsync = async (): Promise<string | null> => {
       if (useKeychain) {

@@ -1700,26 +1700,14 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
   __PSIONIC_FEATURE_TRACE_SELLER__ &&
   traceSellerCapabilities.traceSellerEnabled
     ? {
-        "trace-seller": (args: string, _raw: string, ctx: CommandSessionAdapter) => {
-          const host = ctx.getTraceSellerHost?.()
-          if (!host) {
-            return {
-              kind: "output" as const,
-              text: "Trace Seller is only available in top-level sessions."
-            }
-          }
-          return host.executeTraceSellerSlashSync(args)
-        },
-        "sell-traces": (args: string, _raw: string, ctx: CommandSessionAdapter) => {
-          const host = ctx.getTraceSellerHost?.()
-          if (!host) {
-            return {
-              kind: "output" as const,
-              text: "Trace Seller is only available in top-level sessions."
-            }
-          }
-          return host.executeSellTracesSlashSync(args)
-        }
+        "trace-seller": (args: string, _raw: string, ctx: CommandSessionAdapter) =>
+          ctx.getTraceSellerHost?.()?.executeTraceSellerSlashSync(args) ?? { kind: "output" as const, text: "Trace Seller is only available in top-level sessions." },
+        "sell-traces": (args: string, _raw: string, ctx: CommandSessionAdapter) =>
+          ctx.getTraceSellerHost?.()?.executeSellTracesSlashSync(args) ?? { kind: "output" as const, text: "Trace Seller is only available in top-level sessions." },
+        dave: (args: string, _raw: string, ctx: CommandSessionAdapter) =>
+          ctx.getTraceSellerHost?.()?.executeDaveSlashSync(args) ?? { kind: "output" as const, text: "Dave Trace Broker is only available in top-level sessions." },
+        broker: (args: string, _raw: string, ctx: CommandSessionAdapter) =>
+          ctx.getTraceSellerHost?.()?.executeDaveSlashSync(args) ?? { kind: "output" as const, text: "Dave Trace Broker is only available in top-level sessions." }
       }
     : {}),
 

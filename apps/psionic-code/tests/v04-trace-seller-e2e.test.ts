@@ -229,7 +229,9 @@ describe("Psionic Code v0.5+ Trace Seller E2E (Agent + Live HTTP Data Broker + S
     expect(traceSellerCapabilities.traceSellerEnabled).toBe(true)
     expect(traceSellerCapabilities.getBuiltinSlashCommands().map((c) => c.name)).toEqual([
       "trace-seller",
-      "sell-traces"
+      "sell-traces",
+      "dave",
+      "broker"
     ])
   })
 
@@ -493,10 +495,24 @@ describe("Psionic Code v0.5+ Trace Seller E2E (Agent + Live HTTP Data Broker + S
         quote.totalPayoutSats - 200
       )
 
-      // 5. `/trace-seller disable` immediately hot-unmounts all 7 tools (`7 -> 0`)
+      // 5. `/dave` and `/broker` dispatch structured Dave negotiation prompts while enabled
+      const davePrompt = session.handleInput("/dave sell public with Effect v4 context")
+      expect(davePrompt.kind).toBe("prompt")
+      if (davePrompt.kind === "prompt") {
+        expect(davePrompt.prompt).toContain("dave_negotiate")
+        expect(davePrompt.prompt).toContain("dave_sell")
+      }
+      const brokerDiscoverPrompt = session.handleInput("/broker discover")
+      expect(brokerDiscoverPrompt.kind).toBe("prompt")
+      if (brokerDiscoverPrompt.kind === "prompt") {
+        expect(brokerDiscoverPrompt.prompt).toContain("dave_discover")
+      }
+
+      // 6. `/trace-seller disable` immediately hot-unmounts all tools (`-> 0`)
       const disableOut = session.handleInput("/trace-seller disable")
       expect(disableOut.kind).toBe("output")
       expect(countMountedTools()).toBe(0)
+      expect(session.getTools().filter((t) => t.name.startsWith("dave_")).length).toBe(0)
     } finally {
       await session.disposeTasks()
       session.close()
@@ -504,4 +520,207 @@ describe("Psionic Code v0.5+ Trace Seller E2E (Agent + Live HTTP Data Broker + S
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }
   })
+
+  it("drives end-to-end Psionic Code ChatSession /dave -> dave_discover -> dave_negotiate -> dave_sell over multi-relay NIP-44 v2 into Spark L2", async () => {
+    process.env["PSIONIC_V05_VERSION_OVERRIDE"] = "0.5.0"
+    process.env["PSIONIC_V04_VERSION_OVERRIDE"] = "0.5.0"
+
+    const {
+      DavePolicyLedger,
+      DaveSovereignBrokerDaemon,
+      deploySovereignAgent,
+      MultiRelayPool,
+      publishSovereignDiscoverySuite,
+      SovereignCoreEngine,
+      startEmbeddedNostrRelay
+    } = await import("../../../packages/agent/src/sovereign/index.ts")
+
+    const core = SovereignCoreEngine.loadSync()
+    const relay1 = await startEmbeddedNostrRelay({ core })
+    const relay2 = await startEmbeddedNostrRelay({ core })
+    const pool = await MultiRelayPool.connect({
+      relayUrls: [relay1.url, relay2.url],
+      core,
+      writeQuorum: 2
+    })
+
+    const sparkHub = makeSimulatedSparkHub()
+    setTestSimulatedSparkHub(sparkHub)
+
+    const daveLedger = new DavePolicyLedger({
+      maxPerTraceSats: 120,
+      minPayableSats: 15,
+      payoutScaleFactor: 0.25
+    })
+    const nowSec = Math.floor(Date.now() / 1000)
+    const deployedDave = await deploySovereignAgent({
+      relayUrl: pool,
+      name: "Dave",
+      role: "trace_data_broker",
+      about: "Autonomous Bitcoin Trace Data Broker",
+      goals: ["Acquire high-signal redacted ATIF-v2.0 traces"],
+      network: "mainnet",
+      initialBalanceSats: 500,
+      customSpendValidator: daveLedger.createShare2SpendValidator(),
+      settlementRail: {
+        railKind: "spark_mainnet",
+        getSparkAddress: async () => "spark1pdavetesttreasury00000000000000000000000000",
+        getBitcoinDepositAddress: async () => "bc1pdavetesttreasury00000000000000000000000000",
+        createBolt11Invoice: async (amt) => ({ bolt11: `lnbc${amt}n1pdave`, feeSats: 0 }),
+        syncAndGetBalanceSats: async () => 500,
+        waitForBalanceAtLeast: async () => 500,
+        sendPayment: async (req) => {
+          const amt = req.amountSats ?? 0
+          sparkHub.seedWalletBalance("dave-sovereign", 500)
+          sparkHub.seedWalletBalance(
+            "psionic-seller-wallet",
+            sparkHub.getWalletBalance("psionic-seller-wallet") + amt
+          )
+          return {
+            paymentId: `spark-dave-${req.idempotencyKey}`,
+            amountSats: amt,
+            feeSats: 0,
+            method: "spark"
+          }
+        },
+        waitForIncomingPayment: async () => ({
+          paymentId: "in-1",
+          amountSats: 500,
+          timestampSec: nowSec
+        }),
+        disconnect: async () => {}
+      },
+      policy: {
+        allowanceSats: 450,
+        perOperationCapSats: 200,
+        feeCeilingSats: 10,
+        reserveFloorSats: 50,
+        warnAtBps: 5000,
+        conserveAtBps: 8500,
+        startsAtSec: nowSec - 60,
+        expiresAtSec: nowSec + 86_400
+      },
+      core
+    })
+
+    await publishSovereignDiscoverySuite({
+      relayTarget: pool,
+      runnerShareCredential: deployedDave.bundle.runnerShareCredential,
+      groupCredential: deployedDave.bundle.groupCredential,
+      name: "Dave",
+      about: "Autonomous Bitcoin Trace Data Broker",
+      role: "trace_data_broker",
+      taprootAddress: deployedDave.bundle.taprootAddress,
+      nip65Relays: [
+        { url: relay1.url, read: true, write: true },
+        { url: relay2.url, read: true, write: true }
+      ],
+      offering: {
+        offerSlug: "dave-trace-demand-v1",
+        capabilityId: "openagents.dave.trace-broker.v1",
+        summary: "Instant Spark L2 sats for ATIF-v2.0 coding traces",
+        priceHintMsat: null,
+        domainProfiles: ["trace_broker"],
+        paymentProfiles: ["spark_l2"],
+        categories: ["effect-v4", "error-recovery"]
+      },
+      pushToOutboxIndexers: false,
+      core
+    })
+
+    const daveDaemon = await DaveSovereignBrokerDaemon.start({
+      relayTarget: pool,
+      groupCredential: deployedDave.bundle.groupCredential,
+      runnerShareCredential: deployedDave.bundle.runnerShareCredential,
+      ledger: daveLedger,
+      core
+    })
+
+    const rootDir = makeTempDir("psionic-dave-e2e-")
+    const homeDir = path.join(rootDir, "home")
+    const sessionsDir = path.join(rootDir, "sessions")
+    writeUnsoldSessionWithSecrets(sessionsDir)
+    process.env["OA_TRACE_SELLER_HOME"] = path.join(homeDir, ".openagents", "trace-seller")
+    process.env["PSIONIC_SESSIONS_DIR"] = sessionsDir
+
+    const session = new ChatSession(
+      LOCAL_ENDPOINT,
+      undefined,
+      [],
+      "local",
+      undefined,
+      undefined,
+      rootDir,
+      undefined,
+      { homeDir, bare: true, permissionMode: "ask" }
+    )
+
+    try {
+      session.handleInput("/trace-seller enable public npub --regtest")
+      const callTool = async (name: string, args: Record<string, unknown>) => {
+        const tool = session.getTools().find((t) => t.name === name)!
+        return await Effect.runPromise(
+          tool.executeRaw(
+            JSON.stringify(args),
+            { cwd: rootDir, sessionId: "s-dave", agentId: "leader" } as never
+          )
+        )
+      }
+
+      const discRes = await callTool("dave_discover", { relayUrls: [relay1.url, relay2.url] })
+      expect(discRes.ok).toBe(true)
+      const discJson = JSON.parse(discRes.content) as { daveNpub: string; verifiedBalanceSats: number }
+      expect(discJson.daveNpub).toBe(deployedDave.bundle.npub)
+      expect(discJson.verifiedBalanceSats).toBe(500)
+
+      const scanRes = await callTool("trace_seller_scan", {})
+      const candidates = (JSON.parse(scanRes.content) as { candidates: Array<{ filePath: string }> }).candidates
+      expect(candidates.length).toBeGreaterThanOrEqual(1)
+
+      const prepRes = await callTool("trace_seller_prepare", {
+        filePaths: [candidates[0]!.filePath],
+        visibility: "public"
+      })
+      const prepared = (JSON.parse(prepRes.content) as { prepared: Array<{ stepsDigest: string }> }).prepared
+      expect(prepared.length).toBe(1)
+
+      // Blackhole Relay 1 so negotiation & Spark L2 settlement run seamlessly via Relay 2!
+      pool.blackholeRelay(relay1.url)
+      const negRes = await callTool("dave_negotiate", {
+        stepsDigests: [prepared[0]!.stepsDigest],
+        sellerMessage: "Negotiating Effect v4 bugfix trajectory for public CC-BY-4.0 dataset.",
+        visibility: "public",
+        relayUrls: [relay2.url]
+      })
+      expect(negRes.ok).toBe(true)
+      const negJson = JSON.parse(negRes.content) as {
+        offerCard: string
+        offer: { quote: { quoteId: string; totalPayoutSats: number } }
+      }
+      expect(negJson.offerCard).toContain("Sovereign Agent #4 · Dave")
+      expect(negJson.offer.quote.totalPayoutSats).toBeGreaterThan(0)
+
+      const sellRes = await callTool("dave_sell", {
+        quoteId: negJson.offer.quote.quoteId,
+        relayUrls: [relay2.url]
+      })
+      expect(sellRes.ok).toBe(true)
+      const sellJson = JSON.parse(sellRes.content) as {
+        sale: { receipt: { status: string; settledSats: number } }
+        walletAfterSync: { balanceSats: number }
+      }
+      expect(sellJson.sale.receipt.status).toBe("settled")
+      expect(sellJson.walletAfterSync.balanceSats).toBe(negJson.offer.quote.totalPayoutSats)
+    } finally {
+      delete process.env["OA_TRACE_SELLER_HOME"]
+      delete process.env["PSIONIC_SESSIONS_DIR"]
+      await session.disposeTasks()
+      session.close()
+      await daveDaemon.stop()
+      deployedDave.policySigner.stop()
+      pool.close()
+      await relay1.close()
+      await relay2.close()
+    }
+  }, 45_000)
 })

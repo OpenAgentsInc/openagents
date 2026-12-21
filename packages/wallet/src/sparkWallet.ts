@@ -459,10 +459,12 @@ export interface SparkWalletRuntimeOptions extends WalletConfig {
   readonly now?: (() => number) | undefined
 }
 
-async function defaultLoadBreezModule(): Promise<BreezSdkModule> {
+export async function loadBreezSparkSdkModule(): Promise<BreezSdkModule> {
   installBetterSqliteNodeCompat()
   return await import("@breeztech/breez-sdk-spark")
 }
+
+const defaultLoadBreezModule = loadBreezSparkSdkModule
 
 type PreparedSendPlan =
   | {

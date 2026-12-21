@@ -41,6 +41,7 @@ export interface SessionTraceSellerHost {
   readonly formatPromptSection: () => string
   readonly executeTraceSellerSlashSync: (rawArgs: string) => TraceSellerSlashOutcome
   readonly executeSellTracesSlashSync: (rawArgs: string) => TraceSellerSlashOutcome
+  readonly executeDaveSlashSync: (rawArgs: string) => TraceSellerSlashOutcome
   readonly dispose: () => Promise<void>
 }
 

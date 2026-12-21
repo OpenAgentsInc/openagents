@@ -137,6 +137,9 @@ export const runTraceSellerCliArgs = async (
         "  scan [--limit N]                   Scan local coding sessions for sellable trajectories",
         "  prepare <file...> [--visibility private|public]",
         "  sell <file...> [--visibility private|public] [--attribution none|npub|anonymous]",
+        "  dave discover [--dave <npub>] [--relays <wss://...>]",
+        "  dave negotiate <file...> [--visibility private|public] [--message <pitch>]",
+        "  dave sell <file...> [--visibility private|public] [--message <pitch>] [--relays <wss://...>]",
         "  wallet status                      Sync and display Spark Bitcoin balance",
         "  wallet withdraw <dest> [--amount SATS] [--idempotency KEY]",
         "  mcp                                Run stdio JSON-RPC 2.0 MCP server"
@@ -264,6 +267,65 @@ export const runTraceSellerCliArgs = async (
             return JSON.stringify(paid, null, 2)
           }
           return yield* Effect.fail(new TraceSellerInputError({ message: `Unknown wallet subcommand: ${walletSub}` }))
+        }
+        case "dave": {
+          const [daveSub = "discover", ...daveRest] = rest
+          const relaysRaw = parseFlagValue(daveRest, "--relays")
+          const relayUrls = relaysRaw
+            ? relaysRaw
+                .split(",")
+                .map((u) => u.trim())
+                .filter(Boolean)
+            : undefined
+          const daveNpub = parseFlagValue(daveRest, "--dave")
+          if (daveSub === "discover" || daveSub === "status") {
+            const disc = yield* orchestrator.daveDiscover({
+              relayUrls,
+              daveNpubOrPubkey: daveNpub
+            })
+            return JSON.stringify(disc, null, 2)
+          }
+          const visibility = parseFlagValue(daveRest, "--visibility") as
+            | TraceVisibility
+            | undefined
+          const attribution = parseFlagValue(daveRest, "--attribution") as
+            | TraceAttribution
+            | undefined
+          const sellerMessage = parseFlagValue(daveRest, "--message")
+          const flagVals = new Set(
+            [relaysRaw, daveNpub, visibility, attribution, sellerMessage].filter(Boolean)
+          )
+          const files = daveRest.filter((a) => !a.startsWith("--") && !flagVals.has(a))
+          const bundles = yield* orchestrator.prepare({ filePaths: files, visibility })
+          let davePubkeyHex: string | undefined
+          if (daveNpub) {
+            const disc = yield* orchestrator.daveDiscover({
+              relayUrls,
+              daveNpubOrPubkey: daveNpub
+            })
+            davePubkeyHex = disc.davePubkeyHex
+          }
+          const neg = yield* orchestrator.daveNegotiate({
+            bundles,
+            sellerMessage,
+            visibility,
+            attribution,
+            davePubkeyHex,
+            relayUrls
+          })
+          if (daveSub === "negotiate") {
+            return JSON.stringify(neg, null, 2)
+          }
+          if (daveSub === "sell") {
+            const sold = yield* orchestrator.daveSell({
+              quoteId: neg.offer.quote.quoteId,
+              relayUrls
+            })
+            return JSON.stringify(sold, null, 2)
+          }
+          return yield* Effect.fail(
+            new TraceSellerInputError({ message: `Unknown dave subcommand: ${daveSub}` })
+          )
         }
         default:
           return yield* Effect.fail(new TraceSellerInputError({ message: `Unknown trace-seller command: ${sub}` }))

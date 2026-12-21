@@ -20,12 +20,17 @@ import {
   extractAtifValuationFeatures, type TraceAttribution, type TraceVisibility
 } from "@openagentsinc/shared/trace-broker.ts"
 import {
-  BIP39_WORD_TO_INDEX, defaultTraceSellerConfig, deriveNip06AgentIdentity, dispatchTraceSellerToolCall,
-  generateBip39Mnemonic12, makeLiveTraceSellerLayer, openMnemonicEnvelope, runTraceSellerCliArgs,
-  scrubBip39MnemonicsInText, sealMnemonicEnvelope, TRACE_SELLER_MCP_TOOLS, TraceSellerConfigV1Schema,
-  TraceSellerOrchestrator, validateBip39Mnemonic, type EncryptedSeedEnvelopeV1, type SimulatedSparkHub,
+  BIP39_WORD_TO_INDEX, defaultTraceSellerConfig, dispatchTraceSellerToolCall,
+  makeLiveTraceSellerLayer, runTraceSellerCliArgs,
+  scrubBip39MnemonicsInText, TRACE_SELLER_MCP_TOOLS, TraceSellerConfigV1Schema,
+  TraceSellerOrchestrator, validateBip39Mnemonic, type SimulatedSparkHub,
   type TraceSellerConfigV1, type TraceSellerOrchestratorShape
 } from "@openagentsinc/trace-seller"
+import {
+  buildDaveSlashOutcome,
+  ensureSharedAgentIdentitySync,
+  refreshMainPsionicWalletAfterSettlement
+} from "../traceSeller/daveSlashCommands.ts"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -1286,24 +1291,6 @@ function writeConfigSyncToDir(dir: string, cfg: TraceSellerConfigV1): TraceSelle
   return next
 }
 
-function ensureAgentPubkeyOnEnableSync(dir: string, prev: TraceSellerConfigV1): { readonly pubkeyHex: string; readonly npub: string } {
-  if (prev.agentPubkeyHex && prev.agentNpub) return { pubkeyHex: prev.agentPubkeyHex, npub: prev.agentNpub }
-  const passphrase = process.env["OA_WALLET_PASSPHRASE"]
-  const encPath = path.join(dir, "wallet-seed.enc")
-  if (!fs.existsSync(encPath)) {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-    const mnemonic = generateBip39Mnemonic12()
-    const envelope = sealMnemonicEnvelope(mnemonic, passphrase)
-    try {
-      fs.writeFileSync(encPath, `${JSON.stringify(envelope, null, 2)}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" })
-      const id = deriveNip06AgentIdentity(mnemonic, 0)
-      return { pubkeyHex: id.pubkeyHex, npub: id.npub }
-    } catch { /* fall through if concurrently created */ }
-  }
-  const id = deriveNip06AgentIdentity(openMnemonicEnvelope(JSON.parse(fs.readFileSync(encPath, "utf8")) as EncryptedSeedEnvelopeV1, passphrase), 0)
-  return { pubkeyHex: id.pubkeyHex, npub: id.npub }
-}
-
 function makeSessionTraceSellerHost(options: CreateSessionTraceSellerHostOptions): SessionTraceSellerHost {
   const effectiveHome = options.homeDir ?? os.homedir()
   const dir = resolveSessionTraceSellerDir(effectiveHome)
@@ -1340,7 +1327,7 @@ function makeSessionTraceSellerHost(options: CreateSessionTraceSellerHostOptions
     isTraceSellerFeatureEnabled(effectivePsionicVersion(), process.env) && readConfigSyncFromDir(dir).enabled === true
 
   const tools: ReadonlyArray<WorkspaceTool> = TRACE_SELLER_MCP_TOOLS.map((spec) => {
-    const readOnly = spec.name === "trace_seller_status" || spec.name === "trace_seller_scan" || spec.name === "spark_wallet_status"
+    const readOnly = spec.name === "trace_seller_status" || spec.name === "trace_seller_scan" || spec.name === "spark_wallet_status" || spec.name === "dave_discover"
     const isWithdraw = spec.name === "spark_wallet_withdraw"
     return {
       name: spec.name, description: spec.description, origin: "builtin",
@@ -1370,6 +1357,16 @@ function makeSessionTraceSellerHost(options: CreateSessionTraceSellerHostOptions
           }
           const orchestrator = yield* Effect.promise(() => getOrBootOrchestrator())
           return yield* dispatchTraceSellerToolCall(orchestrator, spec.name, parsedArgs).pipe(
+            Effect.tap(() =>
+              spec.name === "dave_sell" || spec.name === "trace_seller_sell"
+                ? Effect.promise(() =>
+                    refreshMainPsionicWalletAfterSettlement({
+                      dir,
+                      isSimulated: Boolean(testSimulatedSparkHubOverride)
+                    })
+                  )
+                : Effect.void
+            ),
             Effect.map((payload): WorkspaceToolOutput => ({ ok: true, preview: `${spec.name} ok`, content: JSON.stringify(payload, null, 2) })),
             Effect.catch((err) => {
               const msg = err instanceof Error ? err.message : typeof err === "object" && err !== null && "message" in err ? String((err as { readonly message: unknown }).message) : String(err)
@@ -1386,10 +1383,10 @@ function makeSessionTraceSellerHost(options: CreateSessionTraceSellerHostOptions
       if (!isPluginEnabled()) return ""
       const cfg = readConfigSyncFromDir(dir)
       return [
-        "## Opt-In Trace Seller & Embedded Spark Wallet (v0.5+)",
-        `- Standing terms accepted: \`${cfg.acceptedTermsVersion ?? "none"}\` (default visibility: \`${cfg.defaultVisibility}\`, agent \`${cfg.agentNpub ?? "uninitialized"}\`).`,
-        "- Available tools: `trace_seller_status`, `trace_seller_scan`, `trace_seller_prepare`, `trace_seller_estimate`, `trace_seller_sell`, `spark_wallet_status`, `spark_wallet_withdraw`.",
-        "- Workflow: scan local sessions -> deterministically scrub & stage ATIF-v2.0 (`private` training-only or `public` `+25%` `CC-BY-4.0`) -> get signed sats estimate -> auto-sign `kind: 31920` agreement & settle BOLT11 sats to the embedded Spark wallet. Outbound `spark_wallet_withdraw` always requires explicit user confirmation."
+        "## Opt-In Trace Seller, Sovereign Agent #4 (Dave) & Spark Wallet (v0.5+)",
+        `- Standing terms accepted: \`${cfg.acceptedTermsVersion ?? "none"}\` (default visibility: \`${cfg.defaultVisibility}\`, shared agent \`${cfg.agentNpub ?? "uninitialized"}\`).`,
+        "- Available tools: `dave_discover`, `dave_negotiate`, `dave_sell`, `trace_seller_status`, `trace_seller_scan`, `trace_seller_prepare`, `trace_seller_estimate`, `trace_seller_sell`, `spark_wallet_status`, `spark_wallet_withdraw`.",
+        "- Workflow: scan local sessions -> deterministically scrub & stage ATIF-v2.0 (`private` training-only or `public` `+25%` `CC-BY-4.0`) -> negotiate directly with Sovereign Agent #4 (**Dave**) over multi-relay `NIP-44 v2` (`dave_negotiate`) -> sign `kind: 31920` agreement & settle instant `0`-fee Bitcoin sats over Spark L2 (`dave_sell`) into `/wallet`. Outbound `spark_wallet_withdraw` always requires explicit user confirmation."
       ].join("\n")
     },
     executeTraceSellerSlashSync: (rawArgs: string): TraceSellerSlashOutcome => {
@@ -1403,7 +1400,7 @@ function makeSessionTraceSellerHost(options: CreateSessionTraceSellerHostOptions
         const prev = readConfigSyncFromDir(dir)
         const visArg = tokens.find((t) => t === "public" || t === "private") as TraceVisibility | undefined
         const attrArg = tokens.find((t) => t === "npub" || t === "anonymous" || t === "none") as TraceAttribution | undefined
-        const id = ensureAgentPubkeyOnEnableSync(dir, prev)
+        const id = ensureSharedAgentIdentitySync(dir, prev)
         const updated = writeConfigSyncToDir(dir, {
           ...prev, enabled: true, defaultVisibility: visArg ?? prev.defaultVisibility,
           defaultAttribution: attrArg ?? prev.defaultAttribution, network: tokens.includes("--regtest") ? "regtest" : prev.network,
@@ -1451,11 +1448,17 @@ function makeSessionTraceSellerHost(options: CreateSessionTraceSellerHostOptions
       return {
         kind: "prompt",
         prompt: [
-          `Use the Trace Seller tools to scan my local coding sessions (\`trace_seller_scan\`), prepare/redact eligible unsold traces with \`visibility: "${visHint}"\` (\`trace_seller_prepare\`), fetch a signed Bitcoin quote in sats (\`trace_seller_estimate\`), and complete the sale (\`trace_seller_sell\`) into my embedded Spark wallet.`,
+          `Use the Trace Seller tools to scan my local coding sessions (\`trace_seller_scan\`), prepare/redact eligible unsold traces with \`visibility: "${visHint}"\` (\`trace_seller_prepare\`), fetch a signed Bitcoin quote in sats (\`trace_seller_estimate\` or \`dave_negotiate\`), and complete the sale (\`trace_seller_sell\` or \`dave_sell\`) into my embedded Spark wallet.`,
           trimmed ? `Additional user instructions: ${trimmed}` : ""
         ].filter(Boolean).join("\n")
       }
     },
+    executeDaveSlashSync: (rawArgs: string): TraceSellerSlashOutcome =>
+      buildDaveSlashOutcome({
+        rawArgs,
+        isEnabled: isPluginEnabled(),
+        defaultVisibility: readConfigSyncFromDir(dir).defaultVisibility
+      }),
     dispose: resetOrchestrator
   }
 }
@@ -1466,7 +1469,9 @@ export const traceSellerCapabilities: TraceSellerCapabilities = {
     if (!isTraceSellerFeatureEnabled(effectivePsionicVersion(), process.env)) return []
     return [
       { name: "trace-seller", kind: "local", description: "Enable, disable, or inspect the opt-in Trace Seller plugin & embedded Spark Bitcoin wallet", argumentHint: "[status|terms|enable|disable]" },
-      { name: "sell-traces", kind: "prompt", description: "Scan, redact, quote, and sell local ATIF-v2.0 coding traces to OpenAgents for Bitcoin (Spark)", argumentHint: "[private|public]" }
+      { name: "sell-traces", kind: "prompt", description: "Scan, redact, quote, and sell local ATIF-v2.0 coding traces to OpenAgents for Bitcoin (Spark)", argumentHint: "[private|public]" },
+      { name: "dave", kind: "prompt", description: "Chat & negotiate with Sovereign Agent #4 (Dave) over Nostr to sell ATIF-v2.0 traces for instant Spark L2 sats", argumentHint: "[discover|private|public|<message>]" },
+      { name: "broker", kind: "prompt", description: "Alias for /dave — negotiate coding trace sales with Sovereign Agent #4 (Dave)", argumentHint: "[discover|private|public|<message>]" }
     ]
   },
   createSessionTraceSellerHost(options) {
