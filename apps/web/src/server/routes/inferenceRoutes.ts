@@ -161,126 +161,22 @@ import {
   type DeclaredRouteSpec
 } from "./routeAuth.ts"
 
-const ROUTE_MESH_CHAT_COMPLETIONS = {
-  method: "POST",
-  path: "/api/mesh/v1/chat/completions",
-  authScope: "authenticated",
-  summary:
-    "Model Mesh OpenAI-compatible Chat Completions endpoint routed through unified 4-plane oa-fleet-router v2"
-} as const satisfies DeclaredRouteSpec
-
-const ROUTE_MESH_CHAT_COMPLETIONS_OPTIONS = {
-  method: "OPTIONS",
-  path: "/api/mesh/v1/chat/completions",
-  authScope: "public",
-  summary:
-    "Prewarm TLS/HTTP2 connection to the Model Mesh /api/mesh/v1/chat/completions endpoint"
-} as const satisfies DeclaredRouteSpec
-
-const ROUTE_OPEN_AI_COMPLETIONS = {
-  method: "POST",
-  path: "/api/v1/completions",
-  authScope: "authenticated",
-  summary:
-    "OpenAI-compatible raw text/token Completions endpoint for Inkling-2-Mini-Base, Qwen4, and checkpoint LoRAs via oa-fleet-router"
-} as const satisfies DeclaredRouteSpec
-
-const ROUTE_OPEN_AI_COMPLETIONS_OPTIONS = {
-  method: "OPTIONS",
-  path: "/api/v1/completions",
-  authScope: "public",
-  summary: "Prewarm TLS/HTTP2 connection to the /api/v1/completions endpoint"
-} as const satisfies DeclaredRouteSpec
-
-const ROUTE_ANTHROPIC_MESSAGES = {
-  method: "POST",
-  path: "/api/v1/messages",
-  authScope: "authenticated",
-  summary:
-    "Anthropic-compatible Messages API bridged directly to OpenAgents' live 4-plane inference gateway (buffered + SSE)"
-} as const satisfies DeclaredRouteSpec
-
-const ROUTE_ANTHROPIC_MESSAGES_OPTIONS = {
-  method: "OPTIONS",
-  path: "/api/v1/messages",
-  authScope: "public",
-  summary: "Prewarm TLS/HTTP2 connection to /api/v1/messages"
-} as const satisfies DeclaredRouteSpec
-
-const ROUTE_ANTHROPIC_MESSAGES_COUNT = {
-  method: "POST",
-  path: "/api/v1/messages/count_tokens",
-  authScope: "authenticated",
-  summary: "Count input tokens for an Anthropic Messages payload on https://openagents.com/api/v1"
-} as const satisfies DeclaredRouteSpec
-
-const ROUTE_OPENAI_RESPONSES = {
-  method: "POST",
-  path: "/api/v1/responses",
-  authScope: "authenticated",
-  summary:
-    "OpenAI Responses API bridged directly to OpenAgents' live 4-plane inference gateway (buffered + SSE)"
-} as const satisfies DeclaredRouteSpec
-
-const ROUTE_OPENAI_RESPONSES_OPTIONS = {
-  method: "OPTIONS",
-  path: "/api/v1/responses",
-  authScope: "public",
-  summary: "Prewarm TLS/HTTP2 connection to /api/v1/responses"
-} as const satisfies DeclaredRouteSpec
-
-const ROUTE_CHECKPOINTS_LIST = {
-  method: "GET",
-  path: "/api/v1/checkpoints",
-  authScope: "authenticated",
-  summary:
-    "List stock OpenAgents checkpoints and org-scoped Multi-LoRA checkpoints available to the Playground and API"
-} as const satisfies DeclaredRouteSpec
-
-const ROUTE_CHECKPOINTS_REGISTER = {
-  method: "POST",
-  path: "/api/v1/checkpoints",
-  authScope: "authenticated",
-  summary: "Register an org-scoped PEFT/GGUF LoRA checkpoint for hot-loaded Multi-LoRA serving"
-} as const satisfies DeclaredRouteSpec
-
-const ROUTE_CHECKPOINTS_OPTIONS = {
-  method: "OPTIONS",
-  path: "/api/v1/checkpoints",
-  authScope: "public",
-  summary: "Prewarm /api/v1/checkpoints endpoint"
-} as const satisfies DeclaredRouteSpec
-
-const ROUTE_INTERNAL_TCO_WAKEUP_STATUS = {
-  method: "GET",
-  path: "/api/internal/inference/tco-wakeup",
-  authScope: "internal_secret",
-  summary:
-    "Read unified 4-plane weekly USD-only TCO summary, recommended tpu_overflow_pct, and Standby Pylon wakeup controller state"
-} as const satisfies DeclaredRouteSpec
-
-const ROUTE_INTERNAL_TCO_WAKEUP_EVALUATE = {
-  method: "POST",
-  path: "/api/internal/inference/tco-wakeup/evaluate",
-  authScope: "internal_secret",
-  summary:
-    "Run a 4-plane weekly TCO & Standby Pylon demand-wakeup evaluation cycle and return USD-only summary and wakeup beacon status"
-} as const satisfies DeclaredRouteSpec
-
-const ROUTE_PLAYGROUND_OPENCODE_CHAT_COMPLETIONS = {
-  method: "POST",
-  path: "/api/playground/opencode/chat/completions",
-  authScope: "public",
-  summary:
-    "Stateless Playground streaming proxy forwarding the caller's own x-opencode-api-key to https://opencode.ai/inference/openai/v1/chat/completions (zero server key storage or OpenAgents credit usage)"
-} as const satisfies DeclaredRouteSpec
-
-const ROUTE_PLAYGROUND_OPENCODE_CHAT_COMPLETIONS_OPTIONS = {
-  method: "OPTIONS",
-  path: "/api/playground/opencode/chat/completions",
-  authScope: "public",
-  summary: "Prewarm /api/playground/opencode/chat/completions endpoint"
-} as const satisfies DeclaredRouteSpec
+const ROUTE_MESH_CHAT_COMPLETIONS = { method: "POST", path: "/api/mesh/v1/chat/completions", authScope: "authenticated", summary: "Model Mesh OpenAI-compatible Chat Completions endpoint routed through unified 4-plane oa-fleet-router v2" } as const satisfies DeclaredRouteSpec
+const ROUTE_MESH_CHAT_COMPLETIONS_OPTIONS = { method: "OPTIONS", path: "/api/mesh/v1/chat/completions", authScope: "public", summary: "Prewarm TLS/HTTP2 connection to the Model Mesh /api/mesh/v1/chat/completions endpoint" } as const satisfies DeclaredRouteSpec
+const ROUTE_OPEN_AI_COMPLETIONS = { method: "POST", path: "/api/v1/completions", authScope: "authenticated", summary: "OpenAI-compatible raw text/token Completions endpoint for Inkling-2-Mini-Base, Qwen4, and checkpoint LoRAs via oa-fleet-router" } as const satisfies DeclaredRouteSpec
+const ROUTE_OPEN_AI_COMPLETIONS_OPTIONS = { method: "OPTIONS", path: "/api/v1/completions", authScope: "public", summary: "Prewarm TLS/HTTP2 connection to the /api/v1/completions endpoint" } as const satisfies DeclaredRouteSpec
+const ROUTE_ANTHROPIC_MESSAGES = { method: "POST", path: "/api/v1/messages", authScope: "authenticated", summary: "Anthropic-compatible Messages API bridged directly to OpenAgents' live 4-plane inference gateway (buffered + SSE)" } as const satisfies DeclaredRouteSpec
+const ROUTE_ANTHROPIC_MESSAGES_OPTIONS = { method: "OPTIONS", path: "/api/v1/messages", authScope: "public", summary: "Prewarm TLS/HTTP2 connection to /api/v1/messages" } as const satisfies DeclaredRouteSpec
+const ROUTE_ANTHROPIC_MESSAGES_COUNT = { method: "POST", path: "/api/v1/messages/count_tokens", authScope: "authenticated", summary: "Count input tokens for an Anthropic Messages payload on https://openagents.com/api/v1" } as const satisfies DeclaredRouteSpec
+const ROUTE_OPENAI_RESPONSES = { method: "POST", path: "/api/v1/responses", authScope: "authenticated", summary: "OpenAI Responses API bridged directly to OpenAgents' live 4-plane inference gateway (buffered + SSE)" } as const satisfies DeclaredRouteSpec
+const ROUTE_OPENAI_RESPONSES_OPTIONS = { method: "OPTIONS", path: "/api/v1/responses", authScope: "public", summary: "Prewarm TLS/HTTP2 connection to /api/v1/responses" } as const satisfies DeclaredRouteSpec
+const ROUTE_CHECKPOINTS_LIST = { method: "GET", path: "/api/v1/checkpoints", authScope: "authenticated", summary: "List stock OpenAgents checkpoints and org-scoped Multi-LoRA checkpoints available to the Playground and API" } as const satisfies DeclaredRouteSpec
+const ROUTE_CHECKPOINTS_REGISTER = { method: "POST", path: "/api/v1/checkpoints", authScope: "authenticated", summary: "Register an org-scoped PEFT/GGUF LoRA checkpoint for hot-loaded Multi-LoRA serving" } as const satisfies DeclaredRouteSpec
+const ROUTE_CHECKPOINTS_OPTIONS = { method: "OPTIONS", path: "/api/v1/checkpoints", authScope: "public", summary: "Prewarm /api/v1/checkpoints endpoint" } as const satisfies DeclaredRouteSpec
+const ROUTE_INTERNAL_TCO_WAKEUP_STATUS = { method: "GET", path: "/api/internal/inference/tco-wakeup", authScope: "internal_secret", summary: "Read unified 4-plane weekly USD-only TCO summary, recommended tpu_overflow_pct, and Standby Pylon wakeup controller state" } as const satisfies DeclaredRouteSpec
+const ROUTE_INTERNAL_TCO_WAKEUP_EVALUATE = { method: "POST", path: "/api/internal/inference/tco-wakeup/evaluate", authScope: "internal_secret", summary: "Run a 4-plane weekly TCO & Standby Pylon demand-wakeup evaluation cycle and return USD-only summary and wakeup beacon status" } as const satisfies DeclaredRouteSpec
+const ROUTE_PLAYGROUND_OPENCODE_CHAT_COMPLETIONS = { method: "POST", path: "/api/playground/opencode/chat/completions", authScope: "public", summary: "Stateless Playground streaming proxy forwarding the caller's own x-opencode-api-key to https://opencode.ai/inference/openai/v1/chat/completions (zero server key storage or OpenAgents credit usage)" } as const satisfies DeclaredRouteSpec
+const ROUTE_PLAYGROUND_OPENCODE_CHAT_COMPLETIONS_OPTIONS = { method: "OPTIONS", path: "/api/playground/opencode/chat/completions", authScope: "public", summary: "Prewarm /api/playground/opencode/chat/completions endpoint" } as const satisfies DeclaredRouteSpec
 
 export const INFERENCE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ...BASE_INFERENCE_ROUTE_SPECS,

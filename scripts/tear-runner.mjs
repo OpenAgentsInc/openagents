@@ -73,6 +73,7 @@ export const BROWSER_SUITES = [
   "packages/ui/tests/ConsoleBillingPanel.tear.tsx",
   "packages/ui/tests/ConsoleApiKeysPanel.tear.tsx",
   "packages/ui/tests/AuthScreen.tear.tsx",
+  "packages/ui/tests/ZealotEvalWorkbench.tear.tsx",
   "apps/web/src/tests/tear/chatWorkspace.tear.tsx"
 ]
 

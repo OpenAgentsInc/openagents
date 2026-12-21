@@ -15,6 +15,7 @@ import { formatAbnormalEndingLabel } from "@openagentsinc/ui/ai"
 import { DesktopQueriesWeb } from "../client/queries/DesktopQueries.ts"
 import { DiagnosticsQueriesSsr } from "../client/queries/DiagnosticsQueries.ts"
 import { ProviderAccountQueriesSsr } from "../client/queries/ProviderAccountQueries.ts"
+import { PublicProjectQueriesSsr } from "../client/queries/PublicProjectQueries.ts"
 import { BrowserSessionQueriesSsr } from "../client/queries/BrowserSessionQueries.ts"
 import { RuntimeQueriesSsr } from "../client/queries/RuntimeQueries.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
@@ -296,6 +297,7 @@ const makePolishAppLayer = (opts?: {
     DesktopQueriesWeb,
     DiagnosticsQueriesSsr,
     ProviderAccountQueriesSsr,
+    PublicProjectQueriesSsr,
     RuntimeQueriesSsr,
     BrowserSessionQueriesSsr,
     PlatformCapabilitiesQuery.layerWeb

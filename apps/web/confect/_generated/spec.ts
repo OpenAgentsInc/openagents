@@ -19,6 +19,7 @@ import mcpCredentials from "../mcpCredentials.spec";
 import memory from "../memory.spec";
 import mesh from "../mesh.spec";
 import providerAccounts from "../providerAccounts.spec";
+import publicProjects from "../publicProjects.spec";
 import snapshots from "../snapshots.spec";
 import sync from "../sync.spec";
 import teams from "../teams.spec";
@@ -47,6 +48,7 @@ const spec: Spec.Spec<{
   readonly memory: GroupSpec.NamedAt<typeof memory, "memory">;
   readonly mesh: GroupSpec.NamedAt<typeof mesh, "mesh">;
   readonly providerAccounts: GroupSpec.NamedAt<typeof providerAccounts, "providerAccounts">;
+  readonly publicProjects: GroupSpec.NamedAt<typeof publicProjects, "publicProjects">;
   readonly snapshots: GroupSpec.NamedAt<typeof snapshots, "snapshots">;
   readonly sync: GroupSpec.NamedAt<typeof sync, "sync">;
   readonly teams: GroupSpec.NamedAt<typeof teams, "teams">;
@@ -74,6 +76,7 @@ const spec: Spec.Spec<{
   ["memory"]: memory,
   ["mesh"]: mesh,
   ["providerAccounts"]: providerAccounts,
+  ["publicProjects"]: publicProjects,
   ["snapshots"]: snapshots,
   ["sync"]: sync,
   ["teams"]: teams,

@@ -62,7 +62,8 @@
   .oa-console-org,
   .oa-console-quickstart,
   .oa-console-modal-overlay,
-  .oa-s14-shell {
+  .oa-s14-shell,
+  .oa-zealot-wb {
     --_void: var(--oa-void, #000000);
     --_surface-0: var(--oa-surface-0, #09090b);
     --_surface-1: var(--oa-surface-1, #0e0e11);
@@ -7919,6 +7920,116 @@
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 14px;
     }
+  }
+
+  /* Zealot interactive evaluation workbench (`ZealotEvalWorkbench`, issue 15001). */
+  .oa-zealot-wb {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 20px 0;
+    border-top: 1px solid var(--_hairline);
+    font-family: var(--_font);
+    color: var(--_ink-primary);
+  }
+  .oa-zealot-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .oa-zealot-title {
+    margin: 0;
+    font-size: var(--_text-heading);
+    line-height: 21px;
+    font-weight: 500;
+    color: var(--_ink-primary);
+  }
+  .oa-zealot-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .oa-zealot-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .oa-zealot-pills {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .oa-zealot-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+  }
+  @media (min-width: 720px) {
+    .oa-zealot-split {
+      grid-template-columns: minmax(0, 1fr) 260px;
+    }
+  }
+  .oa-zealot-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+  .oa-zealot-code {
+    margin: 0;
+    padding: 12px;
+    border: 1px solid var(--_hairline);
+    border-radius: var(--_radius-control);
+    background: var(--_surface-0);
+    color: var(--_ink-body);
+    font-size: var(--text-code, 0.78125rem);
+    line-height: 20px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow-x: auto;
+  }
+  .oa-zealot-status {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--_text-ui);
+    line-height: 18px;
+    color: var(--_ink-body);
+  }
+  .oa-zealot-sprt-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--_hairline);
+    border-radius: var(--_radius-control);
+    background: var(--_surface-0);
+  }
+  .oa-zealot-sprt-axis {
+    stroke: var(--_hairline-strong);
+    stroke-width: 1;
+  }
+  .oa-zealot-sprt-bound {
+    stroke-width: 1;
+    stroke-dasharray: 4 4;
+  }
+  .oa-zealot-sprt-bound--ok {
+    stroke: var(--_sem-ok);
+  }
+  .oa-zealot-sprt-bound--alert {
+    stroke: var(--_sem-alert);
+  }
+  .oa-zealot-sprt-line {
+    stroke: var(--_sem-ok);
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
 
   /* Arwes-adapted SVG sci-fi frame overlay primitive (`SciFiFrame`). */

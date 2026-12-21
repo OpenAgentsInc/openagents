@@ -690,13 +690,39 @@ export const PublicLinkSchema = Schema.Struct({
 });
 export type PublicLink = typeof PublicLinkSchema.Type;
 
+export const CrossRepoIssueRefSchema = Schema.Struct({
+  repo: Schema.String,
+  number: Schema.Number,
+  milestoneKey: Schema.optional(Schema.String),
+});
+export type CrossRepoIssueRef = typeof CrossRepoIssueRefSchema.Type;
+
 export const ProjectIssueQuerySchema = Schema.Struct({
   repo: Schema.String,
   trackingIssueNumber: Schema.optional(Schema.Number),
   labels: Schema.optional(Schema.Array(Schema.String)),
   issueNumbers: Schema.optional(Schema.Array(Schema.Number)),
+  crossRepoIssues: Schema.optional(Schema.Array(CrossRepoIssueRefSchema)),
 });
 export type ProjectIssueQuery = typeof ProjectIssueQuerySchema.Type;
+
+export const PublicProjectGitHubMilestoneSchema = Schema.Struct({
+  repo: Schema.String,
+  number: Schema.Number,
+  title: Schema.String,
+  url: Schema.String,
+});
+export type PublicProjectGitHubMilestone =
+  typeof PublicProjectGitHubMilestoneSchema.Type;
+
+export const PublicProjectTelemetryStatSchema = Schema.Struct({
+  label: Schema.String,
+  value: Schema.String,
+  detail: Schema.String,
+  tone: Schema.Literals(["accent", "success", "warning", "neutral"]),
+});
+export type PublicProjectTelemetryStat =
+  typeof PublicProjectTelemetryStatSchema.Type;
 
 export const ProjectDependencySchema = Schema.Struct({
   targetProjectSlug: Schema.String,

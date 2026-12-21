@@ -839,6 +839,12 @@ const main = async () => {
     await driver.navigate("/models/inkling-2-mini", { settleMs: 650 })
     await record("14-model-detail-inkling", "Model detail — Inkling-2-Mini")
 
+    await driver.navigate("/openagents/psionic-zealot", {
+      waitSelector: '[data-testid="zealot-eval-workbench"]',
+      settleMs: 650
+    })
+    await record("14b-psionic-zealot", "Public Project — Psionic Zealot")
+
     await driver.navigate("/settings", { settleMs: 650 })
     await record("15-settings", "Settings")
 
@@ -852,6 +858,12 @@ const main = async () => {
       settleMs: 650
     })
     await record("16-chat-mobile-390", "Chat (390px mobile)", "390x844")
+
+    await driver.navigate("/openagents/psionic-zealot", {
+      waitSelector: '[data-testid="zealot-eval-workbench"]',
+      settleMs: 650
+    })
+    await record("16b-psionic-zealot-mobile-390", "Psionic Zealot (390px mobile)", "390x844")
 
     const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1)
     const runMeta = {

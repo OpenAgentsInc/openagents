@@ -16,6 +16,7 @@ import { BrowserSessionQueriesSsr } from "../../client/queries/BrowserSessionQue
 import { DesktopQueriesWeb } from "../../client/queries/DesktopQueries.ts"
 import { DiagnosticsQueriesSsr } from "../../client/queries/DiagnosticsQueries.ts"
 import { ProviderAccountQueriesSsr } from "../../client/queries/ProviderAccountQueries.ts"
+import { PublicProjectQueriesSsr } from "../../client/queries/PublicProjectQueries.ts"
 import { RuntimeQueriesSsr } from "../../client/queries/RuntimeQueries.ts"
 import { SessionStream } from "../../client/queries/SessionStream.ts"
 import {
@@ -479,6 +480,7 @@ export const makeScreenTestLayer = (opts: {
     DesktopQueriesWeb,
     DiagnosticsQueriesSsr,
     ProviderAccountQueriesSsr,
+    PublicProjectQueriesSsr,
     RuntimeQueriesSsr,
     BrowserSessionQueriesSsr,
     PlatformCapabilitiesQuery.layerWeb

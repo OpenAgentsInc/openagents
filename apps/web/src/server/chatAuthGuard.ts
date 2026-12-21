@@ -70,6 +70,12 @@ export const isSimpleDec14AllowedPath = (pathname: string): boolean => {
     pathname === "/changelog" ||
     pathname === "/changelog.md" ||
     pathname.startsWith("/changelog/") ||
+    pathname === "/openagents" ||
+    pathname === "/openagents/" ||
+    pathname.startsWith("/openagents/") ||
+    pathname === "/p" ||
+    pathname === "/p/" ||
+    pathname.startsWith("/p/") ||
     pathname === "/psionic-code" ||
     pathname === "/psionic-code/" ||
     pathname === "/psionic-code/minimal" ||
@@ -360,6 +366,20 @@ export const makeChatAuthGuard = (options?: {
           }
         }
         if (req.method === "GET" || req.method === "HEAD") {
+          if (
+            url.pathname === "/p/zealots" ||
+            url.pathname === "/p/zealots/" ||
+            url.pathname === "/openagents/zealots" ||
+            url.pathname === "/openagents/zealots/"
+          ) {
+            return HttpServerResponse.empty({
+              status: 302,
+              headers: {
+                location: `/openagents/psionic-zealot${url.search}`,
+                "cache-control": "public, max-age=60"
+              }
+            })
+          }
           const simpleDec14 = isSimpleDec14LaunchEnabled(
             process.env,
             options?.simpleDec14LaunchDefault === true

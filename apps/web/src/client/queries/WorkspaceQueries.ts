@@ -47,6 +47,10 @@ import {
   DiagnosticsQueriesSsr
 } from "./DiagnosticsQueries.ts"
 import {
+  PublicProjectQueriesBrowser,
+  PublicProjectQueriesSsr
+} from "./PublicProjectQueries.ts"
+import {
   ProviderAccountQueriesBrowser,
   ProviderAccountQueriesConvexBrowser,
   ProviderAccountQueriesSsr
@@ -1347,6 +1351,7 @@ export const WorkspaceQueriesConvexBrowser = Layer.mergeAll(
   IntrospectQuery.layerBrowser,
   DesktopQueriesWeb,
   DiagnosticsQueriesBrowser,
+  PublicProjectQueriesBrowser,
   ProviderAccountQueriesConvexBrowser,
   RuntimeQueriesBrowser,
   BrowserSessionQueriesBrowser,
@@ -1371,6 +1376,7 @@ export const WorkspaceQueriesSsr = Layer.mergeAll(
   IntrospectQuery.layerSsr,
   DesktopQueriesWeb,
   DiagnosticsQueriesSsr,
+  PublicProjectQueriesSsr,
   ProviderAccountQueriesSsr,
   RuntimeQueriesSsr,
   BrowserSessionQueriesSsr,

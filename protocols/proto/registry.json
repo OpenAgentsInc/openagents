@@ -2850,6 +2850,25 @@
         "apps/psionic-code/tests/zc07-sovereign-plugin.test.ts"
       ],
       "note": "Governed NIP-SOV Sovereign Agent spawning lineage manifest with 2-of-3 FROST custody and non-widening SpendPolicy caps (#14964, #14975)."
+    },
+    {
+      "id": "openagents.public-project.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/public-project-v1.json",
+      "codec": "protocols/proto/coder/public-project-v1.json",
+      "check": "test -f protocols/proto/coder/public-project-v1.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/public-projects.ts",
+        "apps/web/confect/tables/publicProjects.ts",
+        "apps/web/src/server/PublicProjectService.ts",
+        "apps/web/src/server/routes/publicProjectRoutes.ts"
+      ],
+      "tests": [
+        "apps/web/src/tests/PublicProjects.test.ts"
+      ],
+      "note": "Slim public follow-along project manifest, cross-repo GitHub milestone sync, and live training telemetry contract (#15001)."
     }
   ]
 }

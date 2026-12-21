@@ -42,6 +42,7 @@ import playgroundCheckpoints from "./tables/playgroundCheckpoints";
 import prFixIterations from "./tables/prFixIterations";
 import providerAccountSecrets from "./tables/providerAccountSecrets";
 import providerAccounts from "./tables/providerAccounts";
+import publicProjects from "./tables/publicProjects";
 import referralStats from "./tables/referralStats";
 import revokedSessions from "./tables/revokedSessions";
 import streamDeltas from "./tables/streamDeltas";
@@ -96,6 +97,7 @@ export default $defineSchema({
   prFixIterations: $Table.tableDefinition(prFixIterations),
   providerAccountSecrets: $Table.tableDefinition(providerAccountSecrets),
   providerAccounts: $Table.tableDefinition(providerAccounts),
+  publicProjects: $Table.tableDefinition(publicProjects),
   referralStats: $Table.tableDefinition(referralStats),
   revokedSessions: $Table.tableDefinition(revokedSessions),
   streamDeltas: $Table.tableDefinition(streamDeltas),

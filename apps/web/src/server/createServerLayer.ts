@@ -12,6 +12,11 @@ import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
 import { BrowserSessionQueriesSsr } from "../client/queries/BrowserSessionQueries.ts"
 import { DesktopQueriesWeb } from "../client/queries/DesktopQueries.ts"
 import { DiagnosticsQueriesSsr } from "../client/queries/DiagnosticsQueries.ts"
+import {
+  PublicGraphQuery,
+  PublicProjectQuery,
+  PublicTeamQuery
+} from "../client/queries/PublicProjectQueries.ts"
 import { ProviderAccountQueriesSsr } from "../client/queries/ProviderAccountQueries.ts"
 import { RuntimeQueriesSsr } from "../client/queries/RuntimeQueries.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
@@ -71,6 +76,7 @@ import { MemoryLedgerStore } from "./MemoryLedgerStore.ts"
 import { MeshService } from "./MeshService.ts"
 import { NostrIdentityService } from "./NostrIdentityService.ts"
 import { PreviewService } from "./PreviewService.ts"
+import { PublicProjectService } from "./PublicProjectService.ts"
 import { ProviderAccountService } from "./ProviderAccountService.ts"
 import { AuthRateLimitStore } from "./RateLimitService.ts"
 import { AgentDeviceAuthRoutes } from "./routes/agentDeviceAuthRoutes.ts"
@@ -99,8 +105,10 @@ import { GatewayV1Routes } from "./routes/gatewayV1Routes.ts"
 import { SyncPromoteRoutes } from "./routes/syncPromoteRoutes.ts"
 import { NostrIdentityRoutes } from "./routes/nostrIdentityRoutes.ts"
 import { PluginClearingRoutes, PluginClearingService } from "./routes/pluginClearingRoutes.ts"
+import { ProjectsRoutes } from "./routes/projectsRoutes.ts"
 import { ProviderAccountRoutes } from "./routes/providerAccountRoutes.ts"
 import { ProviderExecutionRoutes } from "./routes/providerExecutionRoutes.ts"
+import { PublicProjectRoutes } from "./routes/publicProjectRoutes.ts"
 import { RemoteRuntimeRoutes } from "./routes/remoteRuntimeRoutes.ts"
 import { RuntimeRoutes } from "./routes/runtimeRoutes.ts"
 import { SecretRoutes } from "./routes/secretRoutes.ts"
@@ -305,6 +313,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     RemoteRuntimeAdapterLive,
     GitPushHookGuard.layer,
     SecretProviderRegistryLive,
+    PublicProjectService.layerLive.pipe(Layer.provideMerge(BaseStores)),
     MeshServiceLive,
     PluginClearingService.layerFromEnv.pipe(Layer.provide(BaseStores)),
     StatusTelemetryServiceLive.pipe(
@@ -455,6 +464,63 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     ProviderAccountQueriesSsr,
     RuntimeQueriesSsr,
     BrowserSessionQueriesSsr,
+    PublicGraphQuery.toLayer(
+      Effect.gen(function*() {
+        const publicProjects = yield* PublicProjectService
+        return ({ teamSlug, focusProjectSlug }) =>
+          publicProjects.getGraph({ teamSlug, focusProjectSlug }).pipe(
+            Effect.mapError((err) => ({
+              _tag: "PublicProjectQueryError" as const,
+              status: err.status,
+              message: err.message
+            }))
+          )
+      })
+    ),
+    PublicTeamQuery.toLayer(
+      Effect.gen(function*() {
+        const publicProjects = yield* PublicProjectService
+        return ({ teamSlug }) =>
+          publicProjects.getTeam(teamSlug).pipe(
+            Effect.mapError((err) => ({
+              _tag: "PublicProjectQueryError" as const,
+              status: err.status,
+              message: err.message
+            })),
+            Effect.flatMap((detail) =>
+              detail !== null
+                ? Effect.succeed(detail)
+                : Effect.fail({
+                    _tag: "PublicProjectQueryError" as const,
+                    status: 404,
+                    message: "Public team not found."
+                  })
+            )
+          )
+      })
+    ),
+    PublicProjectQuery.toLayer(
+      Effect.gen(function*() {
+        const publicProjects = yield* PublicProjectService
+        return ({ teamSlug, projectSlug }) =>
+          publicProjects.getProject(teamSlug, projectSlug).pipe(
+            Effect.mapError((err) => ({
+              _tag: "PublicProjectQueryError" as const,
+              status: err.status,
+              message: err.message
+            })),
+            Effect.flatMap((detail) =>
+              detail !== null
+                ? Effect.succeed(detail)
+                : Effect.fail({
+                    _tag: "PublicProjectQueryError" as const,
+                    status: 404,
+                    message: "Public project not found."
+                  })
+            )
+          )
+      })
+    ),
     PlatformCapabilitiesQuery.layerSsr
   )
 
@@ -591,6 +657,8 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     ConversationSyncRoutes,
     SessionControlRoutes,
     TeamsRoutes,
+    ProjectsRoutes,
+    PublicProjectRoutes,
     DesktopHostRoutes,
     MemoryChatInternalRoutes,
     TraceRoutes,

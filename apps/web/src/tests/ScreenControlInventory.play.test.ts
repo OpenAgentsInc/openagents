@@ -48,7 +48,8 @@ describe("ScreenControlInventory: every control on screen is in docs/design/scre
       "profile",
       "home",
       "login",
-      "mesh"
+      "mesh",
+      "public-projects"
     ]
     for (const name of names) {
       const inv = loadScreenInventory(name)
@@ -127,6 +128,22 @@ describe("ScreenControlInventory: every control on screen is in docs/design/scre
       inventories: ["login"],
       mount: () => mountHydratedApp(AppRoute.Login({}), false)
     }).pipe(Effect.provide(makeScreenTestLayer({ url: "/login", signedIn: false })))
+  )
+
+  it.effect("matches inventory on screen: public-projects (/openagents/psionic-zealot)", () =>
+    verifyMountedScreenInventory({
+      screen: "public-projects",
+      inventories: ["public-projects"],
+      mount: () =>
+        mountHydratedApp(
+          AppRoute.OpenAgentsPublicProject({ params: { projectSlug: "psionic-zealot" } }),
+          false
+        )
+    }).pipe(
+      Effect.provide(
+        makeScreenTestLayer({ url: "/openagents/psionic-zealot", signedIn: false })
+      )
+    )
   )
 
   it.effect("matches inventory on screen: mesh (logged out)", () =>

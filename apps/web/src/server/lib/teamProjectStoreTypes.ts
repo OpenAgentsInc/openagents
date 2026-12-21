@@ -13,7 +13,9 @@ import type {
   ProjectRecord,
   ProjectVisibility,
   PublicLink,
+  PublicProjectGitHubMilestone,
   PublicProjectMilestone,
+  PublicProjectTelemetryStat,
   TeamDetails,
   TeamMemberSummary,
   TeamRole,
@@ -69,17 +71,23 @@ export interface PublicProjectProjection {
   readonly name: string
   readonly slug: string
   readonly icon?: string | undefined
+  readonly statusLabel?: string | undefined
   readonly description: string
   readonly publicSummary: string
   readonly goal: string
   readonly githubRepo: string
+  readonly companionRepos?: ReadonlyArray<string> | undefined
+  readonly githubMilestones?: ReadonlyArray<PublicProjectGitHubMilestone> | undefined
   readonly repos: ReadonlyArray<EnvironmentRepo>
   readonly trackedPaths: ReadonlyArray<string>
   readonly license: string
   readonly issueQuery?: ProjectIssueQuery | undefined
   readonly dependencies: ReadonlyArray<ProjectDependency>
   readonly publicMilestones: ReadonlyArray<PublicProjectMilestone>
+  readonly telemetry?: ReadonlyArray<PublicProjectTelemetryStat> | undefined
+  readonly planDocPath?: string | undefined
   readonly memoryDoc: string
+  readonly pinned?: boolean | undefined
   readonly updatedAtMs: number
   readonly createdAtMs: number
 }
@@ -207,11 +215,14 @@ export interface ConvexProjectDoc {
   readonly name: string
   readonly slug?: string | undefined
   readonly icon?: string | undefined
+  readonly statusLabel?: string | undefined
   readonly description?: string | undefined
   readonly goal?: string | undefined
   readonly githubRepo: string
+  readonly companionRepos?: ReadonlyArray<string> | undefined
+  readonly githubMilestones?: ReadonlyArray<PublicProjectGitHubMilestone> | undefined
   readonly repos?: ReadonlyArray<EnvironmentRepo> | undefined
-  readonly instructions: string
+  readonly instructions?: string | undefined
   readonly coordinatorConversationId?: string | undefined
   readonly defaultEnvironmentId?: string | undefined
   readonly defaultModel?: string | undefined
@@ -236,6 +247,8 @@ export interface ConvexProjectDoc {
   readonly paused?: boolean | undefined
   readonly memoryDoc?: string | undefined
   readonly memoryUpdatedMs?: number | undefined
+  readonly planDocPath?: string | undefined
+  readonly planMarkdown?: string | undefined
   readonly defaultTools?: ReadonlyArray<string> | undefined
   readonly visibility?: ProjectVisibility | undefined
   readonly parentProjectId?: string | undefined
@@ -245,6 +258,8 @@ export interface ConvexProjectDoc {
   readonly issueQuery?: ProjectIssueQuery | undefined
   readonly dependencies?: ReadonlyArray<ProjectDependency> | undefined
   readonly publicMilestones?: ReadonlyArray<PublicProjectMilestone> | undefined
+  readonly milestones?: ReadonlyArray<PublicProjectMilestone> | undefined
+  readonly telemetry?: ReadonlyArray<PublicProjectTelemetryStat> | undefined
   readonly pinned?: boolean | undefined
   readonly archived?: boolean | undefined
   readonly createdByAccountId?: string | undefined
@@ -252,73 +267,88 @@ export interface ConvexProjectDoc {
   readonly updatedMs: number
 }
 
-export const mapConvexProjectDoc = (doc: ConvexProjectDoc): ProjectRecord => ({
-  id: doc.projectId,
-  accountId: doc.accountId,
-  teamId: doc.teamId ?? null,
-  name: doc.name,
-  slug: doc.slug ?? slugify(doc.name, "project"),
-  ...(doc.icon !== undefined ? { icon: doc.icon } : {}),
-  description: doc.description ?? "",
-  ...(doc.goal !== undefined ? { goal: doc.goal } : {}),
-  githubRepo: doc.githubRepo,
-  repos: doc.repos
-    ? doc.repos.map((r) => ({
-        slug: r.slug,
-        ...(r.ref !== undefined ? { ref: r.ref } : {}),
-        ...(r.dir !== undefined ? { dir: r.dir } : {})
-      }))
-    : doc.githubRepo.length > 0
-      ? [{ slug: doc.githubRepo }]
-      : [],
-  instructions: doc.instructions,
-  coordinatorConversationId: doc.coordinatorConversationId ?? null,
-  defaultEnvironmentId: doc.defaultEnvironmentId ?? null,
-  defaultModel: doc.defaultModel ?? null,
-  coordinatorProviderAccountId: doc.coordinatorProviderAccountId ?? null,
-  coordinatorModel: doc.coordinatorModel ?? null,
-  coordinatorEffort: doc.coordinatorEffort ?? "low",
-  coordinatorHarness: doc.coordinatorHarness ?? "auto",
-  threadProviderAccountId: doc.threadProviderAccountId ?? null,
-  threadModel: doc.threadModel ?? null,
-  threadEffort: doc.threadEffort ?? "medium",
-  threadHarness: doc.threadHarness ?? "auto",
-  defaultExecutionTarget: doc.defaultExecutionTarget ?? "auto",
-  maxConcurrentThreads: doc.maxConcurrentThreads ?? 5,
-  ...(doc.allowedPathGlobs !== undefined ? { allowedPathGlobs: [...doc.allowedPathGlobs] } : {}),
-  ...(doc.forbiddenPathGlobs !== undefined
-    ? { forbiddenPathGlobs: [...doc.forbiddenPathGlobs] }
-    : {}),
-  ...(doc.maxFixIterationsPerPr !== undefined
-    ? { maxFixIterationsPerPr: doc.maxFixIterationsPerPr }
-    : {}),
-  ...(doc.maxThreadWallClockMs !== undefined
-    ? { maxThreadWallClockMs: doc.maxThreadWallClockMs }
-    : {}),
-  ...(doc.maxThreadCostUsd !== undefined ? { maxThreadCostUsd: doc.maxThreadCostUsd } : {}),
-  ...(doc.dailyBudgetUsd !== undefined ? { dailyBudgetUsd: doc.dailyBudgetUsd } : {}),
-  planBeforeStart: doc.planBeforeStart ?? false,
-  autoContinueOnLimitReset: doc.autoContinueOnLimitReset ?? true,
-  paused: doc.paused ?? false,
-  memoryDoc: doc.memoryDoc ?? "",
-  memoryUpdatedAtMs: doc.memoryUpdatedMs ?? null,
-  defaultTools: doc.defaultTools ? [...doc.defaultTools] : [],
-  visibility: doc.visibility ?? (doc.teamId ? "team" : "private"),
-  ...(doc.parentProjectId !== undefined ? { parentProjectId: doc.parentProjectId } : {}),
-  ...(doc.trackedPaths !== undefined ? { trackedPaths: [...doc.trackedPaths] } : {}),
-  ...(doc.publicSummary !== undefined ? { publicSummary: doc.publicSummary } : {}),
-  ...(doc.license !== undefined ? { license: doc.license } : {}),
-  ...(doc.issueQuery !== undefined ? { issueQuery: doc.issueQuery } : {}),
-  ...(doc.dependencies !== undefined ? { dependencies: [...doc.dependencies] } : {}),
-  ...(doc.publicMilestones !== undefined
-    ? { publicMilestones: [...doc.publicMilestones] }
-    : {}),
-  pinned: doc.pinned ?? false,
-  archived: doc.archived ?? false,
-  createdByAccountId: doc.createdByAccountId ?? doc.accountId,
-  createdAtMs: doc.createdMs,
-  updatedAtMs: doc.updatedMs
-})
+export const mapConvexProjectDoc = (doc: ConvexProjectDoc): ProjectRecord => {
+  const resolvedMilestones = doc.milestones ?? doc.publicMilestones
+  const resolvedPlan = doc.planMarkdown ?? doc.memoryDoc ?? ""
+  return {
+    id: doc.projectId,
+    accountId: doc.accountId,
+    teamId: doc.teamId ?? null,
+    name: doc.name,
+    slug: doc.slug ?? slugify(doc.name, "project"),
+    ...(doc.icon !== undefined ? { icon: doc.icon } : {}),
+    ...(doc.statusLabel !== undefined ? { statusLabel: doc.statusLabel } : {}),
+    description: doc.description ?? "",
+    ...(doc.goal !== undefined ? { goal: doc.goal } : {}),
+    githubRepo: doc.githubRepo,
+    ...(doc.companionRepos !== undefined ? { companionRepos: [...doc.companionRepos] } : {}),
+    ...(doc.githubMilestones !== undefined
+      ? { githubMilestones: [...doc.githubMilestones] }
+      : {}),
+    repos: doc.repos
+      ? doc.repos.map((r) => ({
+          slug: r.slug,
+          ...(r.ref !== undefined ? { ref: r.ref } : {}),
+          ...(r.dir !== undefined ? { dir: r.dir } : {})
+        }))
+      : doc.githubRepo.length > 0
+        ? [{ slug: doc.githubRepo }]
+        : [],
+    instructions: doc.instructions ?? "",
+    coordinatorConversationId: doc.coordinatorConversationId ?? null,
+    defaultEnvironmentId: doc.defaultEnvironmentId ?? null,
+    defaultModel: doc.defaultModel ?? null,
+    coordinatorProviderAccountId: doc.coordinatorProviderAccountId ?? null,
+    coordinatorModel: doc.coordinatorModel ?? null,
+    coordinatorEffort: doc.coordinatorEffort ?? "low",
+    coordinatorHarness: doc.coordinatorHarness ?? "auto",
+    threadProviderAccountId: doc.threadProviderAccountId ?? null,
+    threadModel: doc.threadModel ?? null,
+    threadEffort: doc.threadEffort ?? "medium",
+    threadHarness: doc.threadHarness ?? "auto",
+    defaultExecutionTarget: doc.defaultExecutionTarget ?? "auto",
+    maxConcurrentThreads: doc.maxConcurrentThreads ?? 5,
+    ...(doc.allowedPathGlobs !== undefined ? { allowedPathGlobs: [...doc.allowedPathGlobs] } : {}),
+    ...(doc.forbiddenPathGlobs !== undefined
+      ? { forbiddenPathGlobs: [...doc.forbiddenPathGlobs] }
+      : {}),
+    ...(doc.maxFixIterationsPerPr !== undefined
+      ? { maxFixIterationsPerPr: doc.maxFixIterationsPerPr }
+      : {}),
+    ...(doc.maxThreadWallClockMs !== undefined
+      ? { maxThreadWallClockMs: doc.maxThreadWallClockMs }
+      : {}),
+    ...(doc.maxThreadCostUsd !== undefined ? { maxThreadCostUsd: doc.maxThreadCostUsd } : {}),
+    ...(doc.dailyBudgetUsd !== undefined ? { dailyBudgetUsd: doc.dailyBudgetUsd } : {}),
+    planBeforeStart: doc.planBeforeStart ?? false,
+    autoContinueOnLimitReset: doc.autoContinueOnLimitReset ?? true,
+    paused: doc.paused ?? false,
+    memoryDoc: resolvedPlan,
+    memoryUpdatedAtMs: doc.memoryUpdatedMs ?? null,
+    ...(doc.planDocPath !== undefined ? { planDocPath: doc.planDocPath } : {}),
+    ...(resolvedPlan.length > 0 ? { planMarkdown: resolvedPlan } : {}),
+    defaultTools: doc.defaultTools ? [...doc.defaultTools] : [],
+    visibility: doc.visibility ?? (doc.teamId ? "team" : "private"),
+    ...(doc.parentProjectId !== undefined ? { parentProjectId: doc.parentProjectId } : {}),
+    ...(doc.trackedPaths !== undefined ? { trackedPaths: [...doc.trackedPaths] } : {}),
+    ...(doc.publicSummary !== undefined ? { publicSummary: doc.publicSummary } : {}),
+    ...(doc.license !== undefined ? { license: doc.license } : {}),
+    ...(doc.issueQuery !== undefined ? { issueQuery: doc.issueQuery } : {}),
+    ...(doc.dependencies !== undefined ? { dependencies: [...doc.dependencies] } : {}),
+    ...(resolvedMilestones !== undefined
+      ? {
+          publicMilestones: [...resolvedMilestones],
+          milestones: [...resolvedMilestones]
+        }
+      : {}),
+    ...(doc.telemetry !== undefined ? { telemetry: [...doc.telemetry] } : {}),
+    pinned: doc.pinned ?? false,
+    archived: doc.archived ?? false,
+    createdByAccountId: doc.createdByAccountId ?? doc.accountId,
+    createdAtMs: doc.createdMs,
+    updatedAtMs: doc.updatedMs
+  }
+}
 
 export const mapConvexError = (err: ConvexAdminError): TeamProjectStoreError => {
   const msg = err.message

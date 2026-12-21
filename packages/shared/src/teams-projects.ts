@@ -28,13 +28,45 @@ export const PublicLink = Schema.Struct({
 })
 export type PublicLink = typeof PublicLink.Type
 
+export const CrossRepoIssueRef = Schema.Struct({
+  repo: Schema.String,
+  number: Schema.Number,
+  milestoneKey: Schema.optional(Schema.String)
+})
+export type CrossRepoIssueRef = typeof CrossRepoIssueRef.Type
+
 export const ProjectIssueQuery = Schema.Struct({
   repo: Schema.String,
   trackingIssueNumber: Schema.optional(Schema.Number),
   labels: Schema.optional(Schema.Array(Schema.String)),
-  issueNumbers: Schema.optional(Schema.Array(Schema.Number))
+  issueNumbers: Schema.optional(Schema.Array(Schema.Number)),
+  crossRepoIssues: Schema.optional(Schema.Array(CrossRepoIssueRef))
 })
 export type ProjectIssueQuery = typeof ProjectIssueQuery.Type
+
+export const PublicProjectGitHubMilestone = Schema.Struct({
+  repo: Schema.String,
+  number: Schema.Number,
+  title: Schema.String,
+  url: Schema.String
+})
+export type PublicProjectGitHubMilestone = typeof PublicProjectGitHubMilestone.Type
+
+export const PublicProjectTelemetryTone = Schema.Literals([
+  "accent",
+  "success",
+  "warning",
+  "neutral"
+])
+export type PublicProjectTelemetryTone = typeof PublicProjectTelemetryTone.Type
+
+export const PublicProjectTelemetryStat = Schema.Struct({
+  label: Schema.String,
+  value: Schema.String,
+  detail: Schema.String,
+  tone: PublicProjectTelemetryTone
+})
+export type PublicProjectTelemetryStat = typeof PublicProjectTelemetryStat.Type
 
 export const ProjectDependency = Schema.Struct({
   targetProjectSlug: Schema.String,
@@ -219,13 +251,20 @@ export const ProjectRecord = Schema.Struct({
   name: Schema.String,
   slug: Schema.String,
   icon: Schema.optional(Schema.String),
+  statusLabel: Schema.optional(Schema.String),
   description: Schema.String,
   publicSummary: Schema.optional(Schema.String),
   license: Schema.optional(Schema.String),
+  companionRepos: Schema.optional(Schema.Array(Schema.String)),
+  githubMilestones: Schema.optional(Schema.Array(PublicProjectGitHubMilestone)),
   trackedPaths: Schema.optional(Schema.Array(Schema.String)),
   issueQuery: Schema.optional(ProjectIssueQuery),
   dependencies: Schema.optional(Schema.Array(ProjectDependency)),
   publicMilestones: Schema.optional(Schema.Array(PublicProjectMilestone)),
+  milestones: Schema.optional(Schema.Array(PublicProjectMilestone)),
+  telemetry: Schema.optional(Schema.Array(PublicProjectTelemetryStat)),
+  planDocPath: Schema.optional(Schema.String),
+  planMarkdown: Schema.optional(Schema.String),
   goal: Schema.optional(Schema.String),
   githubRepo: Schema.String,
   repos: Schema.Array(EnvironmentRepo),
@@ -483,13 +522,20 @@ export const UpsertProjectRequest = Schema.Struct({
   name: Schema.String,
   slug: Schema.optional(Schema.String),
   icon: Schema.optional(Schema.String),
+  statusLabel: Schema.optional(Schema.String),
   description: Schema.optional(Schema.String),
   publicSummary: Schema.optional(Schema.String),
   license: Schema.optional(Schema.String),
+  companionRepos: Schema.optional(Schema.Array(Schema.String)),
+  githubMilestones: Schema.optional(Schema.Array(PublicProjectGitHubMilestone)),
   trackedPaths: Schema.optional(Schema.Array(Schema.String)),
   issueQuery: Schema.optional(ProjectIssueQuery),
   dependencies: Schema.optional(Schema.Array(ProjectDependency)),
   publicMilestones: Schema.optional(Schema.Array(PublicProjectMilestone)),
+  milestones: Schema.optional(Schema.Array(PublicProjectMilestone)),
+  telemetry: Schema.optional(Schema.Array(PublicProjectTelemetryStat)),
+  planDocPath: Schema.optional(Schema.String),
+  planMarkdown: Schema.optional(Schema.String),
   goal: Schema.optional(Schema.String),
   githubRepo: Schema.optional(Schema.String),
   repos: Schema.optional(Schema.Array(EnvironmentRepo)),
@@ -529,13 +575,20 @@ export const PatchProjectRequest = Schema.Struct({
   slug: Schema.optional(Schema.String),
   parentProjectId: Schema.optional(Schema.NullOr(Schema.String)),
   icon: Schema.optional(Schema.String),
+  statusLabel: Schema.optional(Schema.String),
   description: Schema.optional(Schema.String),
   publicSummary: Schema.optional(Schema.String),
   license: Schema.optional(Schema.String),
+  companionRepos: Schema.optional(Schema.Array(Schema.String)),
+  githubMilestones: Schema.optional(Schema.Array(PublicProjectGitHubMilestone)),
   trackedPaths: Schema.optional(Schema.Array(Schema.String)),
   issueQuery: Schema.optional(ProjectIssueQuery),
   dependencies: Schema.optional(Schema.Array(ProjectDependency)),
   publicMilestones: Schema.optional(Schema.Array(PublicProjectMilestone)),
+  milestones: Schema.optional(Schema.Array(PublicProjectMilestone)),
+  telemetry: Schema.optional(Schema.Array(PublicProjectTelemetryStat)),
+  planDocPath: Schema.optional(Schema.String),
+  planMarkdown: Schema.optional(Schema.String),
   goal: Schema.optional(Schema.String),
   githubRepo: Schema.optional(Schema.String),
   repos: Schema.optional(Schema.Array(EnvironmentRepo)),

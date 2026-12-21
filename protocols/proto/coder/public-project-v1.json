@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.public-project.v1",
+  "title": "OpenAgents Public Follow-Along Project Manifest & Telemetry Contract",
+  "note": "Pinned profile for docs/psionic/delegation/zealot-v1-6lanes/psionic-zealot.project.json, packages/shared/src/public-projects.ts, and apps/web/confect/tables/publicProjects.ts (#15001).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "teamId",
+    "teamSlug",
+    "slug",
+    "name",
+    "visibility",
+    "statusLabel",
+    "githubRepo",
+    "milestones"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "openagents.public-project.v1" },
+    "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "teamId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "teamSlug": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "slug": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "visibility": { "enum": ["private", "team", "public"] },
+    "statusLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "publicSummary": { "type": "string" },
+    "goal": { "type": "string" },
+    "license": { "type": "string" },
+    "githubRepo": { "type": "string", "minLength": 3, "maxLength": 160 },
+    "trackedPaths": { "type": "array", "items": { "type": "string" } },
+    "milestones": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key", "title", "status", "summary"],
+        "properties": {
+          "key": { "type": "string" },
+          "title": { "type": "string" },
+          "status": { "enum": ["completed", "active", "planned"] },
+          "issueNumber": { "type": "integer", "minimum": 1 },
+          "summary": { "type": "string" }
+        }
+      }
+    },
+    "telemetry": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["label", "value", "detail", "tone"],
+        "properties": {
+          "label": { "type": "string" },
+          "value": { "type": "string" },
+          "detail": { "type": "string" },
+          "tone": { "enum": ["accent", "success", "warning", "neutral"] }
+        }
+      }
+    },
+    "pinned": { "type": "boolean" }
+  },
+  "golden": {
+    "schemaVersion": "openagents.public-project.v1",
+    "id": "proj_psionic_zealot_v1",
+    "teamId": "0950489d-cd03-40bc-8c28-f57b169bfcd3",
+    "teamSlug": "openagents",
+    "slug": "psionic-zealot",
+    "name": "Psionic Zealot v1",
+    "visibility": "public",
+    "statusLabel": "M0 Active · Corpus Gate & 32k BPE",
+    "githubRepo": "OpenAgentsInc/openagents",
+    "milestones": [
+      {
+        "key": "m0-decontam-bpe",
+        "title": "M0 · ExposureLedger Decontamination + zealot-bpe-32k",
+        "status": "active",
+        "issueNumber": 14998,
+        "summary": "Index benchmarks in ExposureLedger and train 32,768-token lossless BPE."
+      }
+    ],
+    "pinned": true
+  }
+}

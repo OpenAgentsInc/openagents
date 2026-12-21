@@ -41,6 +41,7 @@ import playgroundCheckpoints from "./tables/playgroundCheckpoints";
 import prFixIterations from "./tables/prFixIterations";
 import providerAccountSecrets from "./tables/providerAccountSecrets";
 import providerAccounts from "./tables/providerAccounts";
+import publicProjects from "./tables/publicProjects";
 import referralStats from "./tables/referralStats";
 import revokedSessions from "./tables/revokedSessions";
 import streamDeltas from "./tables/streamDeltas";
@@ -95,6 +96,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly prFixIterations: typeof prFixIterations;
   readonly providerAccountSecrets: typeof providerAccountSecrets;
   readonly providerAccounts: typeof providerAccounts;
+  readonly publicProjects: typeof publicProjects;
   readonly referralStats: typeof referralStats;
   readonly revokedSessions: typeof revokedSessions;
   readonly streamDeltas: typeof streamDeltas;
@@ -148,6 +150,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   prFixIterations,
   providerAccountSecrets,
   providerAccounts,
+  publicProjects,
   referralStats,
   revokedSessions,
   streamDeltas,

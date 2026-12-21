@@ -812,6 +812,107 @@ export const PLUGIN_CLEARING_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Obj
 )
 
 /**
+ * Registered static authorization policy for slim `/api/projects*` CRUD & telemetry updates
+ * (`src/server/routes/projectsRoutes.ts`, `#15001`).
+ */
+export const PROJECTS_ROUTE_AUTH_SPECS = {
+  listProjects: {
+    method: "GET",
+    path: "/api/projects",
+    authScope: "authenticated",
+    summary: "List projects accessible to the authenticated account or team"
+  },
+  upsertProject: {
+    method: "POST",
+    path: "/api/projects",
+    authScope: "authenticated",
+    summary: "Create or update a project definition, visibility, milestones, or live telemetry"
+  },
+  getProject: {
+    method: "GET",
+    path: "/api/projects/:id",
+    authScope: "team_member",
+    summary: "Fetch project configuration, milestones, and live telemetry"
+  },
+  patchProject: {
+    method: "PATCH",
+    path: "/api/projects/:id",
+    authScope: "team_member",
+    summary: "Patch project visibility, statusLabel, milestones, or training telemetry"
+  },
+  deleteProject: {
+    method: "DELETE",
+    path: "/api/projects/:id",
+    authScope: "team_member",
+    summary: "Delete a project"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const PROJECTS_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  PROJECTS_ROUTE_AUTH_SPECS
+)
+
+/**
+ * Registered static authorization policy for unauthenticated public follow-along
+ * project graph, team/project JSON API, and agent-readable Markdown mirror routes
+ * (`src/server/routes/publicProjectRoutes.ts`, `#15001`).
+ */
+export const PUBLIC_PROJECT_ROUTE_AUTH_SPECS = {
+  getProjectsGraph: {
+    method: "GET",
+    path: "/api/public/projects/graph",
+    authScope: "public",
+    summary: "Fetch public teams, follow-along projects, and radial topology graph"
+  },
+  getGraphAlias: {
+    method: "GET",
+    path: "/api/public/graph",
+    authScope: "public",
+    summary: "Alias for /api/public/projects/graph"
+  },
+  getTeam: {
+    method: "GET",
+    path: "/api/public/teams/:teamSlug",
+    authScope: "public",
+    summary: "Fetch a public team profile, its public projects, and scoped topology graph"
+  },
+  getProject: {
+    method: "GET",
+    path: "/api/public/teams/:teamSlug/projects/:projectSlug",
+    authScope: "public",
+    summary: "Fetch a public follow-along project detail bundle with live multi-repo GitHub issues, commits, milestones, and telemetry"
+  },
+  getDirectoryMarkdown: {
+    method: "GET",
+    path: "/p/index.md",
+    authScope: "public",
+    summary: "Serve agent-readable Markdown directory of public OpenAgents teams and projects"
+  },
+  getZealotsAliasMarkdown: {
+    method: "GET",
+    path: "/p/zealots/index.md",
+    authScope: "public",
+    summary: "Serve agent-readable Markdown mirror for Psionic Zealot v1 (/p/zealots/index.md)"
+  },
+  getProjectMarkdown: {
+    method: "GET",
+    path: "/p/:teamSlug/:projectSlug/index.md",
+    authScope: "public",
+    summary: "Serve agent-readable Markdown mirror of a public follow-along project"
+  },
+  getOpenAgentsProjectMarkdown: {
+    method: "GET",
+    path: "/openagents/:projectSlug/index.md",
+    authScope: "public",
+    summary: "Serve agent-readable Markdown mirror for a flagship OpenAgents public project"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const PUBLIC_PROJECT_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  PUBLIC_PROJECT_ROUTE_AUTH_SPECS
+)
+
+/**
  * Registered modular route policy groups enforced across `src/server/routes/*.ts`.
  */
 export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
@@ -837,8 +938,10 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "openagentsHandoffRoutes",
   "pluginClearingRoutes",
   "previewRoutes",
+  "projectsRoutes",
   "providerAccountRoutes",
   "providerExecutionRoutes",
+  "publicProjectRoutes",
   "remoteRuntimeRoutes",
   "runtimeRoutes",
   "secretRoutes",

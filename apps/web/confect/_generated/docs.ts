@@ -42,6 +42,7 @@ export type PlaygroundCheckpointsDoc = Document.Document<typeof schemaDefinition
 export type PrFixIterationsDoc = Document.Document<typeof schemaDefinition, "prFixIterations">;
 export type ProviderAccountSecretsDoc = Document.Document<typeof schemaDefinition, "providerAccountSecrets">;
 export type ProviderAccountsDoc = Document.Document<typeof schemaDefinition, "providerAccounts">;
+export type PublicProjectsDoc = Document.Document<typeof schemaDefinition, "publicProjects">;
 export type ReferralStatsDoc = Document.Document<typeof schemaDefinition, "referralStats">;
 export type RevokedSessionsDoc = Document.Document<typeof schemaDefinition, "revokedSessions">;
 export type StreamDeltasDoc = Document.Document<typeof schemaDefinition, "streamDeltas">;
@@ -96,6 +97,7 @@ export interface Docs {
   prFixIterations: PrFixIterationsDoc;
   providerAccountSecrets: ProviderAccountSecretsDoc;
   providerAccounts: ProviderAccountsDoc;
+  publicProjects: PublicProjectsDoc;
   referralStats: ReferralStatsDoc;
   revokedSessions: RevokedSessionsDoc;
   streamDeltas: StreamDeltasDoc;

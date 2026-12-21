@@ -237,6 +237,13 @@ export const isPrereleaseBypassPath = (pathname: string): boolean => {
     pathname === "/.well-known/agent-skills/index.json" ||
     pathname === "/api/v1/models" ||
     pathname === "/api/public/models" ||
+    pathname.startsWith("/api/public/") ||
+    pathname === "/openagents" ||
+    pathname === "/openagents/" ||
+    pathname.startsWith("/openagents/") ||
+    pathname === "/p" ||
+    pathname === "/p/" ||
+    pathname.startsWith("/p/") ||
     pathname === "/api/v1/openapi.json"
   ) {
     return true
@@ -374,8 +381,8 @@ export const isApiConsoleApiPath = (pathname: string): boolean => {
     return true
   }
 
-  // Only core workspace/member/invitation CRUD on /api/teams (excludes /docs, /slack, /operators, /alignment).
-  if (TEAM_WORKSPACE_API_RE.test(p)) {
+  // Core workspace/member/invitation CRUD on /api/teams plus slim /api/projects telemetry CRUD (#15001).
+  if (TEAM_WORKSPACE_API_RE.test(p) || p === "/api/projects" || p.startsWith("/api/projects/")) {
     return true
   }
 

@@ -18,6 +18,7 @@ import {
 } from "../client/queries/SessionStream.ts"
 import { DesktopQueriesWeb } from "../client/queries/DesktopQueries.ts"
 import { ProviderAccountQueriesSsr } from "../client/queries/ProviderAccountQueries.ts"
+import { PublicProjectQueriesSsr } from "../client/queries/PublicProjectQueries.ts"
 import { BrowserSessionQueriesSsr } from "../client/queries/BrowserSessionQueries.ts"
 import { RuntimeQueriesSsr } from "../client/queries/RuntimeQueries.ts"
 import { DiagnosticsQueriesSsr } from "../client/queries/DiagnosticsQueries.ts"
@@ -263,6 +264,7 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
         ),
         DesktopQueriesWeb,
         ProviderAccountQueriesSsr,
+        PublicProjectQueriesSsr,
         PlatformCapabilitiesQuery.layerWeb
       )
 

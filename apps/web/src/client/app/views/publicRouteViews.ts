@@ -9,6 +9,11 @@ import { PsionicCodeMinimalPage, PsionicCodePage } from "../../pages/PsionicCode
 import { ModelDetailPage } from "../../pages/ModelDetailPage.ts"
 import { ModelsPage } from "../../pages/ModelsPage.ts"
 import { PlaygroundPage } from "../../pages/PlaygroundPage.ts"
+import {
+  PublicProjectDetailPage,
+  PublicProjectsDirectoryPage,
+  PublicTeamPage
+} from "../../pages/PublicProjectsPage.ts"
 import { StatusPage } from "../../pages/StatusPage.ts"
 import { SwarmShowcasePage } from "../../pages/SwarmShowcasePage.ts"
 
@@ -112,6 +117,73 @@ export const renderPublicRouteIfMatched = <Msg>(
         BlogPostPage(h, {
           key: `blog-post-${route.params.slug}`,
           props: { slug: route.params.slug }
+        })
+      )
+
+    case "PublicProjectsIndex":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(PublicProjectsDirectoryPage(h, { key: "public-projects-index", props: {} }))
+
+    case "PublicTeam":
+      if (route.params.teamSlug.trim().toLowerCase() === "zealots") {
+        return ThemeProvider(h, {
+          theme: "dark",
+          className: "min-h-screen bg-surface"
+        }).children(
+          PublicProjectDetailPage(h, {
+            key: "public-project-openagents-psionic-zealot",
+            props: { teamSlug: "openagents", projectSlug: "psionic-zealot" }
+          })
+        )
+      }
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        PublicTeamPage(h, {
+          key: `public-team-${route.params.teamSlug}`,
+          props: { teamSlug: route.params.teamSlug }
+        })
+      )
+
+    case "PublicProject":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        PublicProjectDetailPage(h, {
+          key: `public-project-${route.params.teamSlug}-${route.params.projectSlug}`,
+          props: {
+            teamSlug: route.params.teamSlug,
+            projectSlug: route.params.projectSlug
+          }
+        })
+      )
+
+    case "OpenAgentsPublicTeam":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        PublicTeamPage(h, {
+          key: "public-team-openagents",
+          props: { teamSlug: "openagents" }
+        })
+      )
+
+    case "OpenAgentsPublicProject":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        PublicProjectDetailPage(h, {
+          key: `public-project-openagents-${route.params.projectSlug}`,
+          props: {
+            teamSlug: "openagents",
+            projectSlug: route.params.projectSlug
+          }
         })
       )
 

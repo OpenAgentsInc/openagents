@@ -50,6 +50,7 @@ import {
   DiagnosticsCommandsBrowser,
   DiagnosticsQueriesBrowser
 } from "../queries/DiagnosticsQueries.ts"
+import { PublicProjectQueriesBrowser } from "../queries/PublicProjectQueries.ts"
 import {
   ProviderAccountQueriesConvexBrowser,
   ProviderAccountQueriesDesktopConvex
@@ -119,6 +120,7 @@ export const makeSharedCloudQueriesLayer = (hooks?: SharedCloudQueryHooks) => {
     TeamsQuery.makeLayerConvex(signedOutOpts),
     TeamDetailsQuery.makeLayerConvex(signedOutOpts),
     DiagnosticsQueriesBrowser,
+    PublicProjectQueriesBrowser,
     RuntimeQueriesBrowser,
     BrowserSessionQueriesBrowser,
     PlatformCapabilitiesQuery.layerFromService

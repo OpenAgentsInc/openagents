@@ -20,6 +20,15 @@ export const AppRoute = Route.union({
   ChangelogPsionicCode: Route.make("/changelog/psionic-code"),
   BlogIndex: Route.make("/blog"),
   BlogPost: Route.make("/blog/:slug", { params: { slug: Schema.String } }),
+  PublicProjectsIndex: Route.make("/p"),
+  PublicTeam: Route.make("/p/:teamSlug", { params: { teamSlug: Schema.String } }),
+  PublicProject: Route.make("/p/:teamSlug/:projectSlug", {
+    params: { teamSlug: Schema.String, projectSlug: Schema.String }
+  }),
+  OpenAgentsPublicTeam: Route.make("/openagents"),
+  OpenAgentsPublicProject: Route.make("/openagents/:projectSlug", {
+    params: { projectSlug: Schema.String }
+  }),
   Login: Route.make("/login", {
     search: {
       next: Schema.optional(Schema.String),

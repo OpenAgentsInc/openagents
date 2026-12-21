@@ -1,5 +1,5 @@
 {
-  "routeCount": 317,
+  "routeCount": 326,
   "tags": [
     {
       "name": "Auth",
@@ -35,7 +35,7 @@
     },
     {
       "name": "Platform",
-      "count": 81
+      "count": 85
     },
     {
       "name": "Platform v1",
@@ -43,7 +43,7 @@
     },
     {
       "name": "Projects",
-      "count": 11
+      "count": 16
     },
     {
       "name": "Runtimes",
@@ -1164,6 +1164,46 @@
       "source": "apps/web/src/server/routes/previewRoutes.ts"
     },
     {
+      "method": "GET",
+      "path": "/api/projects",
+      "authScope": "authenticated",
+      "tag": "Projects",
+      "summary": "List projects accessible to the authenticated account or team",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/projects",
+      "authScope": "authenticated",
+      "tag": "Projects",
+      "summary": "Create or update a project definition, visibility, milestones, or live telemetry",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/projects/{id}",
+      "authScope": "team_member",
+      "tag": "Projects",
+      "summary": "Delete a project",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/{id}",
+      "authScope": "team_member",
+      "tag": "Projects",
+      "summary": "Fetch project configuration, milestones, and live telemetry",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/projects/{id}",
+      "authScope": "team_member",
+      "tag": "Projects",
+      "summary": "Patch project visibility, statusLabel, milestones, or training telemetry",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
       "method": "POST",
       "path": "/api/projects/{id}/mcp/call",
       "authScope": "authenticated",
@@ -1325,10 +1365,42 @@
     },
     {
       "method": "GET",
+      "path": "/api/public/graph",
+      "authScope": "public",
+      "tag": "Platform",
+      "summary": "Alias for /api/public/projects/graph",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
       "path": "/api/public/models",
       "authScope": "public",
       "tag": "Platform",
       "summary": "Unauthenticated public model catalog alias with SHA-256 pricing_version",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/public/projects/graph",
+      "authScope": "public",
+      "tag": "Platform",
+      "summary": "Fetch public teams, follow-along projects, and radial topology graph",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/public/teams/{teamSlug}",
+      "authScope": "public",
+      "tag": "Platform",
+      "summary": "Fetch a public team profile, its public projects, and scoped topology graph",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/public/teams/{teamSlug}/projects/{projectSlug}",
+      "authScope": "public",
+      "tag": "Platform",
+      "summary": "Fetch a public follow-along project detail bundle with live multi-repo GitHub issues, commits, milestones, and telemetry",
       "source": "apps/web/src/server/routes/routeAuth.ts"
     },
     {
