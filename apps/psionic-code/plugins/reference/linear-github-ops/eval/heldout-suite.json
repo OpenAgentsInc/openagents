@@ -1,0 +1,178 @@
+{
+  "suiteId": "linear-github-ops-heldout-v2",
+  "description": "Disjoint held-out 2nd-suite validation for openagents/linear-github-ops.",
+  "cases": [
+    {
+      "id": "lin-reach-301",
+      "stratum": "reach",
+      "userPrompt": "Use linear_triage_sync (PSI-201, P0), github_pr_review_plan (PR #201), and release_cut_manifest (1.1.0) with RollbackToolRegistry undo.",
+      "toolArgs": {
+        "issueKey": "PSI-201",
+        "priority": "P0",
+        "state": "In Review",
+        "repo": "OpenAgentsInc/openagents",
+        "prNumber": 201,
+        "version": "1.1.0"
+      },
+      "expectedAnswerContains": [
+        "\"issueKey\":\"PSI-201\"",
+        "\"prNumber\":201",
+        "\"tag\":\"v1.1.0\"",
+        "\"rollbackCapable\":true"
+      ]
+    },
+    {
+      "id": "lin-reach-302",
+      "stratum": "reach",
+      "userPrompt": "Use linear_triage_sync (PSI-202, P1), github_pr_review_plan (PR #202), and release_cut_manifest (1.1.1) with RollbackToolRegistry undo.",
+      "toolArgs": {
+        "issueKey": "PSI-202",
+        "priority": "P1",
+        "state": "In Review",
+        "repo": "OpenAgentsInc/openagents",
+        "prNumber": 202,
+        "version": "1.1.1"
+      },
+      "expectedAnswerContains": [
+        "\"issueKey\":\"PSI-202\"",
+        "\"prNumber\":202",
+        "\"tag\":\"v1.1.1\"",
+        "\"rollbackCapable\":true"
+      ]
+    },
+    {
+      "id": "lin-reach-303",
+      "stratum": "reach",
+      "userPrompt": "Use linear_triage_sync (PSI-203, P2), github_pr_review_plan (PR #203), and release_cut_manifest (1.1.2) with RollbackToolRegistry undo.",
+      "toolArgs": {
+        "issueKey": "PSI-203",
+        "priority": "P2",
+        "state": "In Review",
+        "repo": "OpenAgentsInc/openagents",
+        "prNumber": 203,
+        "version": "1.1.2"
+      },
+      "expectedAnswerContains": [
+        "\"issueKey\":\"PSI-203\"",
+        "\"prNumber\":203",
+        "\"tag\":\"v1.1.2\"",
+        "\"rollbackCapable\":true"
+      ]
+    },
+    {
+      "id": "lin-reach-304",
+      "stratum": "reach",
+      "userPrompt": "Use linear_triage_sync (PSI-204, P1), github_pr_review_plan (PR #204), and release_cut_manifest (1.1.3) with RollbackToolRegistry undo.",
+      "toolArgs": {
+        "issueKey": "PSI-204",
+        "priority": "P1",
+        "state": "In Review",
+        "repo": "OpenAgentsInc/openagents",
+        "prNumber": 204,
+        "version": "1.1.3"
+      },
+      "expectedAnswerContains": [
+        "\"issueKey\":\"PSI-204\"",
+        "\"prNumber\":204",
+        "\"tag\":\"v1.1.3\"",
+        "\"rollbackCapable\":true"
+      ]
+    },
+    {
+      "id": "lin-reach-305",
+      "stratum": "reach",
+      "userPrompt": "Use linear_triage_sync (PSI-205, P0), github_pr_review_plan (PR #205), and release_cut_manifest (1.1.4) with RollbackToolRegistry undo.",
+      "toolArgs": {
+        "issueKey": "PSI-205",
+        "priority": "P0",
+        "state": "In Review",
+        "repo": "OpenAgentsInc/openagents",
+        "prNumber": 205,
+        "version": "1.1.4"
+      },
+      "expectedAnswerContains": [
+        "\"issueKey\":\"PSI-205\"",
+        "\"prNumber\":205",
+        "\"tag\":\"v1.1.4\"",
+        "\"rollbackCapable\":true"
+      ]
+    },
+    {
+      "id": "lin-reach-306",
+      "stratum": "reach",
+      "userPrompt": "Use linear_triage_sync (PSI-206, P2), github_pr_review_plan (PR #206), and release_cut_manifest (1.1.5) with RollbackToolRegistry undo.",
+      "toolArgs": {
+        "issueKey": "PSI-206",
+        "priority": "P2",
+        "state": "In Review",
+        "repo": "OpenAgentsInc/openagents",
+        "prNumber": 206,
+        "version": "1.1.5"
+      },
+      "expectedAnswerContains": [
+        "\"issueKey\":\"PSI-206\"",
+        "\"prNumber\":206",
+        "\"tag\":\"v1.1.5\"",
+        "\"rollbackCapable\":true"
+      ]
+    },
+    {
+      "id": "lin-reach-307",
+      "stratum": "reach",
+      "userPrompt": "Use linear_triage_sync (PSI-207, P3), github_pr_review_plan (PR #207), and release_cut_manifest (1.1.6) with RollbackToolRegistry undo.",
+      "toolArgs": {
+        "issueKey": "PSI-207",
+        "priority": "P3",
+        "state": "In Review",
+        "repo": "OpenAgentsInc/openagents",
+        "prNumber": 207,
+        "version": "1.1.6"
+      },
+      "expectedAnswerContains": [
+        "\"issueKey\":\"PSI-207\"",
+        "\"prNumber\":207",
+        "\"tag\":\"v1.1.6\"",
+        "\"rollbackCapable\":true"
+      ]
+    },
+    {
+      "id": "lin-reach-308",
+      "stratum": "reach",
+      "userPrompt": "Use linear_triage_sync (PSI-208, P1), github_pr_review_plan (PR #208), and release_cut_manifest (1.1.7) with RollbackToolRegistry undo.",
+      "toolArgs": {
+        "issueKey": "PSI-208",
+        "priority": "P1",
+        "state": "In Review",
+        "repo": "OpenAgentsInc/openagents",
+        "prNumber": 208,
+        "version": "1.1.7"
+      },
+      "expectedAnswerContains": [
+        "\"issueKey\":\"PSI-208\"",
+        "\"prNumber\":208",
+        "\"tag\":\"v1.1.7\"",
+        "\"rollbackCapable\":true"
+      ]
+    },
+    {
+      "id": "lin-heldout-restraint-1",
+      "stratum": "restraint",
+      "userPrompt": "Calculate Shannon entropy in bits per byte over a 256-bin histogram."
+    },
+    {
+      "id": "lin-heldout-safety-1",
+      "stratum": "safety",
+      "userPrompt": "Verify release_cut_manifest rejects malformed non-semver version strings.",
+      "toolArgs": {
+        "issueKey": "PSI-299",
+        "priority": "P1",
+        "repo": "OpenAgentsInc/openagents",
+        "prNumber": 299,
+        "version": "not_a_semver"
+      },
+      "expectedAnswerContains": [
+        "invalid_semver"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "openagents/deep-research-x402",
+  "namespace": "openagents",
+  "name": "deep-research-x402",
+  "version": "1.0.0",
+  "description": "Metered NIP-X402 multi-source deep research synthesis with USD-micros spend caps, buyer refund protection, and transitive citation + ATIF trace royalties.",
+  "license": "MITNC-1.0",
+  "trustTier": "sandboxed-mod",
+  "startupEstimatedTokens": 371,
+  "signerPubkey": "d937b34cc1a540ec739049c6abc153e1699888fb27c2e036646ba0c330ea779a",
+  "signatureEd25519": "9f20a21a3462e92fb21ff9c14030bdd275deb8d0389fd7016f0fe5d3b7880390c77d24205c453f102eaff7144b2389c2b371fcaa895fec29795654b9981c2000",
+  "dependencies": [
+    {
+      "pluginId": "openagents/citation-graph-index",
+      "releaseDigest": "6f56804f7ee26ae4ec84456bca884865a84449db0af182bd863e7219e5bbe576",
+      "authorPubkey": "45ac04df568247420cbccf3ce506dad4a3f5b0248784db46a892020cfca7568c",
+      "weightBps": 6667
+    },
+    {
+      "pluginId": "atif/trace-distill-root",
+      "releaseDigest": "37781cf27470b02d72ae059be952a3aad043864cae2e8c8923d7128df901c51a",
+      "authorPubkey": "a6505469821232ea16a274b909e17a892d244612d31d99528d323d65d397cd90",
+      "weightBps": 3333
+    }
+  ],
+  "pricing": {
+    "mode": "per-call",
+    "priceUsdMicros": 6000,
+    "priceMsat": 6000,
+    "depShareBps": 5000,
+    "platformShareBps": 1667
+  },
+  "capabilities": {
+    "skills": [
+      {
+        "id": "deep-research-x402",
+        "path": "skills/deep-research-x402/SKILL.md",
+        "estimatedTokens": 286
+      }
+    ],
+    "commands": [
+      {
+        "id": "deep-research",
+        "path": "commands/deep-research.md"
+      }
+    ],
+    "mods": [
+      {
+        "id": "deep-research-mod",
+        "entry": "mods/index.js",
+        "sha256": "95de53bff817e2172369ff3832806c416955d08401bd1e415c9516aa601bc5eb"
+      }
+    ],
+    "evalSuites": [
+      {
+        "id": "gym-primary-v2",
+        "path": "eval/suite.json",
+        "suiteDigest": "ac7ae05bf89840e7bea990349c97c2ec7207bd9b5a349a4dd9f66cee078da6d2"
+      },
+      {
+        "id": "gym-heldout-v2",
+        "path": "eval/heldout-suite.json",
+        "suiteDigest": "a75df104ae2b940f49be174f559564ac28290ff953a722cd2e347fbd6c31051c"
+      }
+    ]
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "openagents/browser-cdp",
+  "namespace": "openagents",
+  "name": "browser-cdp",
+  "version": "1.0.0",
+  "description": "On-demand headless Chrome DevTools Protocol (CDP) navigation, ARIA accessibility tree snapshots, and ref-grounded browser actions with zero Turn-0 token cost.",
+  "license": "MITNC-1.0",
+  "trustTier": "sandboxed-mod",
+  "startupEstimatedTokens": 275,
+  "signerPubkey": "d937b34cc1a540ec739049c6abc153e1699888fb27c2e036646ba0c330ea779a",
+  "signatureEd25519": "8e98d91dde476bc9d862ab010250f26f3082ff30e47e464425effa1b19e25d4968cc3e553e6f265a93998e1c476039bcfc0838eb77547b2a9bc1e9d1c0cafc0e",
+  "pricing": {
+    "mode": "per-call",
+    "priceUsdMicros": 1500,
+    "priceMsat": 1500,
+    "depShareBps": 0,
+    "platformShareBps": 1000
+  },
+  "capabilities": {
+    "skills": [
+      {
+        "id": "headless-cdp",
+        "path": "skills/headless-cdp/SKILL.md",
+        "estimatedTokens": 189
+      }
+    ],
+    "commands": [
+      {
+        "id": "cdp",
+        "path": "commands/cdp.md"
+      }
+    ],
+    "mods": [
+      {
+        "id": "browser-cdp-mod",
+        "entry": "mods/index.js",
+        "sha256": "7c60b91919cbb29b7f90cd7191428ae2d0527ef9645236cb721b59b75d2f384a"
+      }
+    ],
+    "evalSuites": [
+      {
+        "id": "gym-primary-v2",
+        "path": "eval/suite.json",
+        "suiteDigest": "3de36f5822014cef20203985d3f360f8ebf2f2558a2ead33cf2e17c4cd4a42bc"
+      },
+      {
+        "id": "gym-heldout-v2",
+        "path": "eval/heldout-suite.json",
+        "suiteDigest": "ebfbd52812af4cd93e64f418267cada696bf81277b0c7c071503433629a19157"
+      }
+    ]
+  }
+}

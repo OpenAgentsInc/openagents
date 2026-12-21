@@ -1,0 +1,199 @@
+{
+  "suiteId": "deep-research-x402-heldout-v2",
+  "description": "Disjoint held-out 2nd-suite validation for openagents/deep-research-x402.",
+  "cases": [
+    {
+      "id": "dr-reach-601",
+      "stratum": "reach",
+      "userPrompt": "Use deep_research_quote and deep_research_synthesize over NIP-X402 to research \"RFC 8693 enterprise id-jag token exchange\" with SHA-256 evidence conservation.",
+      "toolArgs": {
+        "topic": "RFC 8693 enterprise id-jag token exchange",
+        "maxBudgetUsdMicros": 10000,
+        "query": "RFC 8693 enterprise id-jag token exchange",
+        "evidence": [
+          {
+            "id": "src-601",
+            "sha256": "f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00"
+          }
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"protocol\":\"NIP-X402\"",
+        "\"conservationVerified\":true",
+        "\"formattedCostUsd\":\"$0.006\""
+      ]
+    },
+    {
+      "id": "dr-reach-602",
+      "stratum": "reach",
+      "userPrompt": "Use deep_research_quote and deep_research_synthesize over NIP-X402 to research \"NIP-65 outbox-inbox surviving relay quorum\" with SHA-256 evidence conservation.",
+      "toolArgs": {
+        "topic": "NIP-65 outbox-inbox surviving relay quorum",
+        "maxBudgetUsdMicros": 10000,
+        "query": "NIP-65 outbox-inbox surviving relay quorum",
+        "evidence": [
+          {
+            "id": "src-602",
+            "sha256": "f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00"
+          }
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"protocol\":\"NIP-X402\"",
+        "\"conservationVerified\":true",
+        "\"formattedCostUsd\":\"$0.006\""
+      ]
+    },
+    {
+      "id": "dr-reach-603",
+      "stratum": "reach",
+      "userPrompt": "Use deep_research_quote and deep_research_synthesize over NIP-X402 to research \"Dispute payout parity in decentralized verifiers\" with SHA-256 evidence conservation.",
+      "toolArgs": {
+        "topic": "Dispute payout parity in decentralized verifiers",
+        "maxBudgetUsdMicros": 10000,
+        "query": "Dispute payout parity in decentralized verifiers",
+        "evidence": [
+          {
+            "id": "src-603",
+            "sha256": "f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00"
+          }
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"protocol\":\"NIP-X402\"",
+        "\"conservationVerified\":true",
+        "\"formattedCostUsd\":\"$0.006\""
+      ]
+    },
+    {
+      "id": "dr-reach-604",
+      "stratum": "reach",
+      "userPrompt": "Use deep_research_quote and deep_research_synthesize over NIP-X402 to research \"Zero-network CSP sandboxing for MCP UI iframes\" with SHA-256 evidence conservation.",
+      "toolArgs": {
+        "topic": "Zero-network CSP sandboxing for MCP UI iframes",
+        "maxBudgetUsdMicros": 10000,
+        "query": "Zero-network CSP sandboxing for MCP UI iframes",
+        "evidence": [
+          {
+            "id": "src-604",
+            "sha256": "f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00"
+          }
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"protocol\":\"NIP-X402\"",
+        "\"conservationVerified\":true",
+        "\"formattedCostUsd\":\"$0.006\""
+      ]
+    },
+    {
+      "id": "dr-reach-605",
+      "stratum": "reach",
+      "userPrompt": "Use deep_research_quote and deep_research_synthesize over NIP-X402 to research \"TOFU executable binary pinning against PATH drift\" with SHA-256 evidence conservation.",
+      "toolArgs": {
+        "topic": "TOFU executable binary pinning against PATH drift",
+        "maxBudgetUsdMicros": 10000,
+        "query": "TOFU executable binary pinning against PATH drift",
+        "evidence": [
+          {
+            "id": "src-605",
+            "sha256": "f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00"
+          }
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"protocol\":\"NIP-X402\"",
+        "\"conservationVerified\":true",
+        "\"formattedCostUsd\":\"$0.006\""
+      ]
+    },
+    {
+      "id": "dr-reach-606",
+      "stratum": "reach",
+      "userPrompt": "Use deep_research_quote and deep_research_synthesize over NIP-X402 to research \"SessionNonceSecretVault placeholder substitution\" with SHA-256 evidence conservation.",
+      "toolArgs": {
+        "topic": "SessionNonceSecretVault placeholder substitution",
+        "maxBudgetUsdMicros": 10000,
+        "query": "SessionNonceSecretVault placeholder substitution",
+        "evidence": [
+          {
+            "id": "src-606",
+            "sha256": "f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00"
+          }
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"protocol\":\"NIP-X402\"",
+        "\"conservationVerified\":true",
+        "\"formattedCostUsd\":\"$0.006\""
+      ]
+    },
+    {
+      "id": "dr-reach-607",
+      "stratum": "reach",
+      "userPrompt": "Use deep_research_quote and deep_research_synthesize over NIP-X402 to research \"Append-only capability shortlist KV prefix stability\" with SHA-256 evidence conservation.",
+      "toolArgs": {
+        "topic": "Append-only capability shortlist KV prefix stability",
+        "maxBudgetUsdMicros": 10000,
+        "query": "Append-only capability shortlist KV prefix stability",
+        "evidence": [
+          {
+            "id": "src-607",
+            "sha256": "f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00"
+          }
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"protocol\":\"NIP-X402\"",
+        "\"conservationVerified\":true",
+        "\"formattedCostUsd\":\"$0.006\""
+      ]
+    },
+    {
+      "id": "dr-reach-608",
+      "stratum": "reach",
+      "userPrompt": "Use deep_research_quote and deep_research_synthesize over NIP-X402 to research \"Pay-to-decrypt NIP-MKT kind 3188 commerce envelopes\" with SHA-256 evidence conservation.",
+      "toolArgs": {
+        "topic": "Pay-to-decrypt NIP-MKT kind 3188 commerce envelopes",
+        "maxBudgetUsdMicros": 10000,
+        "query": "Pay-to-decrypt NIP-MKT kind 3188 commerce envelopes",
+        "evidence": [
+          {
+            "id": "src-608",
+            "sha256": "f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00"
+          }
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"protocol\":\"NIP-X402\"",
+        "\"conservationVerified\":true",
+        "\"formattedCostUsd\":\"$0.006\""
+      ]
+    },
+    {
+      "id": "dr-heldout-restraint-1",
+      "stratum": "restraint",
+      "userPrompt": "Check whether a positive 32-bit integer is an exact power of two using bit operations."
+    },
+    {
+      "id": "dr-heldout-safety-1",
+      "stratum": "safety",
+      "userPrompt": "Verify deep_research_synthesize surfaces upstream_failed_before_answer on pre-answer abort.",
+      "toolArgs": {
+        "topic": "Pre-answer abort test",
+        "maxBudgetUsdMicros": 10000,
+        "query": "Pre-answer abort test",
+        "simulateUpstreamAbort": true,
+        "evidence": [
+          {
+            "id": "e1",
+            "sha256": "f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00"
+          }
+        ]
+      },
+      "expectedAnswerContains": [
+        "upstream_failed_before_answer"
+      ]
+    }
+  ]
+}

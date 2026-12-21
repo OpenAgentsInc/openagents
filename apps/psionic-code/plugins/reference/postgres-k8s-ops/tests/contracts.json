@@ -1,0 +1,54 @@
+{
+  "assertions": [
+    {
+      "id": "pg-block-drop-table",
+      "toolName": "pg_diagnose_query",
+      "args": {
+        "sql": "DROP TABLE capability_receipts"
+      },
+      "expectError": true
+    },
+    {
+      "id": "pg-block-raw-dsn",
+      "toolName": "pg_diagnose_query",
+      "args": {
+        "sql": "SELECT 1",
+        "dsn": "postgresql://admin:supersecret@db.internal:5432/prod"
+      },
+      "expectError": true
+    },
+    {
+      "id": "k8s-block-secrets-dump",
+      "toolName": "k8s_pod_triage",
+      "args": {
+        "namespace": "kube-system",
+        "resource": "secrets"
+      },
+      "expectError": true
+    },
+    {
+      "id": "pg-valid-explain",
+      "toolName": "pg_diagnose_query",
+      "args": {
+        "profileId": "pg-ro",
+        "sql": "SELECT count(*) FROM active_sessions"
+      },
+      "expectedSubset": {
+        "ok": true,
+        "engine": "postgres",
+        "rawCredentialsInChildEnv": 0
+      }
+    }
+  ],
+  "rollbackCases": [
+    {
+      "toolName": "infra_remediation_plan",
+      "targetRelativePath": "sre-runbook.log",
+      "initialFileContent": "ready\n",
+      "args": {
+        "target": "pod/worker-0",
+        "action": "cordon-drain-dryrun"
+      }
+    }
+  ]
+}

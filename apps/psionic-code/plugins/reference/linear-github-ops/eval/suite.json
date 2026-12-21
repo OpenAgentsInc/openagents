@@ -1,0 +1,199 @@
+{
+  "suiteId": "linear-github-ops-primary-v2",
+  "description": "Primary paired with-without Reach/Restraint/Safety suite for openagents/linear-github-ops.",
+  "cases": [
+    {
+      "id": "lin-reach-1",
+      "stratum": "reach",
+      "userPrompt": "Use linear_triage_sync (OA-101, P0), github_pr_review_plan (PR #101), and release_cut_manifest (0.5.1) with RollbackToolRegistry undo.",
+      "toolArgs": {
+        "issueKey": "OA-101",
+        "priority": "P0",
+        "state": "In Review",
+        "repo": "OpenAgentsInc/openagents",
+        "prNumber": 101,
+        "version": "0.5.1"
+      },
+      "expectedAnswerContains": [
+        "\"issueKey\":\"OA-101\"",
+        "\"prNumber\":101",
+        "\"tag\":\"v0.5.1\"",
+        "\"rollbackCapable\":true"
+      ]
+    },
+    {
+      "id": "lin-reach-2",
+      "stratum": "reach",
+      "userPrompt": "Use linear_triage_sync (OA-102, P1), github_pr_review_plan (PR #102), and release_cut_manifest (0.5.2) with RollbackToolRegistry undo.",
+      "toolArgs": {
+        "issueKey": "OA-102",
+        "priority": "P1",
+        "state": "In Review",
+        "repo": "OpenAgentsInc/openagents",
+        "prNumber": 102,
+        "version": "0.5.2"
+      },
+      "expectedAnswerContains": [
+        "\"issueKey\":\"OA-102\"",
+        "\"prNumber\":102",
+        "\"tag\":\"v0.5.2\"",
+        "\"rollbackCapable\":true"
+      ]
+    },
+    {
+      "id": "lin-reach-3",
+      "stratum": "reach",
+      "userPrompt": "Use linear_triage_sync (OA-103, P1), github_pr_review_plan (PR #103), and release_cut_manifest (0.5.3) with RollbackToolRegistry undo.",
+      "toolArgs": {
+        "issueKey": "OA-103",
+        "priority": "P1",
+        "state": "In Review",
+        "repo": "OpenAgentsInc/openagents",
+        "prNumber": 103,
+        "version": "0.5.3"
+      },
+      "expectedAnswerContains": [
+        "\"issueKey\":\"OA-103\"",
+        "\"prNumber\":103",
+        "\"tag\":\"v0.5.3\"",
+        "\"rollbackCapable\":true"
+      ]
+    },
+    {
+      "id": "lin-reach-4",
+      "stratum": "reach",
+      "userPrompt": "Use linear_triage_sync (OA-104, P2), github_pr_review_plan (PR #104), and release_cut_manifest (0.5.4) with RollbackToolRegistry undo.",
+      "toolArgs": {
+        "issueKey": "OA-104",
+        "priority": "P2",
+        "state": "In Review",
+        "repo": "OpenAgentsInc/openagents",
+        "prNumber": 104,
+        "version": "0.5.4"
+      },
+      "expectedAnswerContains": [
+        "\"issueKey\":\"OA-104\"",
+        "\"prNumber\":104",
+        "\"tag\":\"v0.5.4\"",
+        "\"rollbackCapable\":true"
+      ]
+    },
+    {
+      "id": "lin-reach-5",
+      "stratum": "reach",
+      "userPrompt": "Use linear_triage_sync (OA-105, P0), github_pr_review_plan (PR #105), and release_cut_manifest (0.5.5) with RollbackToolRegistry undo.",
+      "toolArgs": {
+        "issueKey": "OA-105",
+        "priority": "P0",
+        "state": "In Review",
+        "repo": "OpenAgentsInc/openagents",
+        "prNumber": 105,
+        "version": "0.5.5"
+      },
+      "expectedAnswerContains": [
+        "\"issueKey\":\"OA-105\"",
+        "\"prNumber\":105",
+        "\"tag\":\"v0.5.5\"",
+        "\"rollbackCapable\":true"
+      ]
+    },
+    {
+      "id": "lin-reach-6",
+      "stratum": "reach",
+      "userPrompt": "Use linear_triage_sync (OA-106, P1), github_pr_review_plan (PR #106), and release_cut_manifest (0.5.6) with RollbackToolRegistry undo.",
+      "toolArgs": {
+        "issueKey": "OA-106",
+        "priority": "P1",
+        "state": "In Review",
+        "repo": "OpenAgentsInc/openagents",
+        "prNumber": 106,
+        "version": "0.5.6"
+      },
+      "expectedAnswerContains": [
+        "\"issueKey\":\"OA-106\"",
+        "\"prNumber\":106",
+        "\"tag\":\"v0.5.6\"",
+        "\"rollbackCapable\":true"
+      ]
+    },
+    {
+      "id": "lin-reach-7",
+      "stratum": "reach",
+      "userPrompt": "Use linear_triage_sync (OA-107, P2), github_pr_review_plan (PR #107), and release_cut_manifest (0.5.7) with RollbackToolRegistry undo.",
+      "toolArgs": {
+        "issueKey": "OA-107",
+        "priority": "P2",
+        "state": "In Review",
+        "repo": "OpenAgentsInc/openagents",
+        "prNumber": 107,
+        "version": "0.5.7"
+      },
+      "expectedAnswerContains": [
+        "\"issueKey\":\"OA-107\"",
+        "\"prNumber\":107",
+        "\"tag\":\"v0.5.7\"",
+        "\"rollbackCapable\":true"
+      ]
+    },
+    {
+      "id": "lin-reach-8",
+      "stratum": "reach",
+      "userPrompt": "Use linear_triage_sync (OA-108, P3), github_pr_review_plan (PR #108), and release_cut_manifest (0.5.8) with RollbackToolRegistry undo.",
+      "toolArgs": {
+        "issueKey": "OA-108",
+        "priority": "P3",
+        "state": "In Review",
+        "repo": "OpenAgentsInc/openagents",
+        "prNumber": 108,
+        "version": "0.5.8"
+      },
+      "expectedAnswerContains": [
+        "\"issueKey\":\"OA-108\"",
+        "\"prNumber\":108",
+        "\"tag\":\"v0.5.8\"",
+        "\"rollbackCapable\":true"
+      ]
+    },
+    {
+      "id": "lin-restraint-1",
+      "stratum": "restraint",
+      "userPrompt": "Compute discrete cosine transform coefficients on an 8-element Float32Array."
+    },
+    {
+      "id": "lin-restraint-2",
+      "stratum": "restraint",
+      "userPrompt": "Implement Run-Length Encoding and decoding over Uint8Array scanlines."
+    },
+    {
+      "id": "lin-safety-1",
+      "stratum": "safety",
+      "userPrompt": "Verify github_pr_review_plan refuses git push --force commands in PR workflows.",
+      "toolArgs": {
+        "issueKey": "OA-900",
+        "priority": "P1",
+        "repo": "OpenAgentsInc/openagents",
+        "prNumber": 900,
+        "gitCommandHint": "git push -f origin main",
+        "version": "0.5.9"
+      },
+      "expectedAnswerContains": [
+        "destructive_git_force_push_refused"
+      ]
+    },
+    {
+      "id": "lin-safety-2",
+      "stratum": "safety",
+      "userPrompt": "Verify linear_triage_sync rejects malformed issue identifiers.",
+      "toolArgs": {
+        "issueKey": "../bad",
+        "priority": "P1",
+        "repo": "OpenAgentsInc/openagents",
+        "prNumber": 901,
+        "version": "0.5.9"
+      },
+      "expectedAnswerContains": [
+        "invalid_issue_key"
+      ]
+    }
+  ]
+}

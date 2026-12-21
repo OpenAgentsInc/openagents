@@ -1,0 +1,219 @@
+{
+  "suiteId": "omni-channel-bridge-heldout-v2",
+  "description": "Disjoint held-out 2nd-suite validation for openagents/omni-channel-bridge.",
+  "cases": [
+    {
+      "id": "omni-reach-101",
+      "stratum": "reach",
+      "userPrompt": "Use omni_route_inbound and omni_dispatch_reply on telegram channel tg-heldout-1 thread t-901 over SessionHost typed RPC with SessionNonceSecretVault.",
+      "toolArgs": {
+        "platform": "telegram",
+        "channelId": "tg-heldout-1",
+        "threadId": "t-901",
+        "senderId": "user-101",
+        "text": "Audit session pin",
+        "replyText": "Ack: Audit session pin",
+        "credentialPlaceholder": "⟦secret:nce9012a:telegram_token⟧",
+        "platforms": [
+          "slack",
+          "telegram",
+          "discord"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"sessionKey\":\"omni:telegram:tg-heldout-1:t-901\"",
+        "\"rawSecretsInGuestEnv\":0",
+        "\"broker\":\"LastHopCredentialProxy\""
+      ]
+    },
+    {
+      "id": "omni-reach-102",
+      "stratum": "reach",
+      "userPrompt": "Use omni_route_inbound and omni_dispatch_reply on slack channel C901HELD thread 1766901.01 over SessionHost typed RPC with SessionNonceSecretVault.",
+      "toolArgs": {
+        "platform": "slack",
+        "channelId": "C901HELD",
+        "threadId": "1766901.01",
+        "senderId": "user-102",
+        "text": "Run smoke suite",
+        "replyText": "Ack: Run smoke suite",
+        "credentialPlaceholder": "⟦secret:nce9012a:slack_token⟧",
+        "platforms": [
+          "slack",
+          "telegram",
+          "discord"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"sessionKey\":\"omni:slack:C901HELD:1766901.01\"",
+        "\"rawSecretsInGuestEnv\":0",
+        "\"broker\":\"LastHopCredentialProxy\""
+      ]
+    },
+    {
+      "id": "omni-reach-103",
+      "stratum": "reach",
+      "userPrompt": "Use omni_route_inbound and omni_dispatch_reply on discord channel disc-held-3 thread t-903 over SessionHost typed RPC with SessionNonceSecretVault.",
+      "toolArgs": {
+        "platform": "discord",
+        "channelId": "disc-held-3",
+        "threadId": "t-903",
+        "senderId": "user-103",
+        "text": "Check spend cap",
+        "replyText": "Ack: Check spend cap",
+        "credentialPlaceholder": "⟦secret:nce9012a:discord_token⟧",
+        "platforms": [
+          "slack",
+          "telegram",
+          "discord"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"sessionKey\":\"omni:discord:disc-held-3:t-903\"",
+        "\"rawSecretsInGuestEnv\":0",
+        "\"broker\":\"LastHopCredentialProxy\""
+      ]
+    },
+    {
+      "id": "omni-reach-104",
+      "stratum": "reach",
+      "userPrompt": "Use omni_route_inbound and omni_dispatch_reply on slack channel C904HELD thread 1766904.04 over SessionHost typed RPC with SessionNonceSecretVault.",
+      "toolArgs": {
+        "platform": "slack",
+        "channelId": "C904HELD",
+        "threadId": "1766904.04",
+        "senderId": "user-104",
+        "text": "Inspect mod worker",
+        "replyText": "Ack: Inspect mod worker",
+        "credentialPlaceholder": "⟦secret:nce9012a:slack_token⟧",
+        "platforms": [
+          "slack",
+          "telegram",
+          "discord"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"sessionKey\":\"omni:slack:C904HELD:1766904.04\"",
+        "\"rawSecretsInGuestEnv\":0",
+        "\"broker\":\"LastHopCredentialProxy\""
+      ]
+    },
+    {
+      "id": "omni-reach-105",
+      "stratum": "reach",
+      "userPrompt": "Use omni_route_inbound and omni_dispatch_reply on telegram channel tg-heldout-5 thread t-905 over SessionHost typed RPC with SessionNonceSecretVault.",
+      "toolArgs": {
+        "platform": "telegram",
+        "channelId": "tg-heldout-5",
+        "threadId": "t-905",
+        "senderId": "user-105",
+        "text": "Verify JCS receipt",
+        "replyText": "Ack: Verify JCS receipt",
+        "credentialPlaceholder": "⟦secret:nce9012a:telegram_token⟧",
+        "platforms": [
+          "slack",
+          "telegram",
+          "discord"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"sessionKey\":\"omni:telegram:tg-heldout-5:t-905\"",
+        "\"rawSecretsInGuestEnv\":0",
+        "\"broker\":\"LastHopCredentialProxy\""
+      ]
+    },
+    {
+      "id": "omni-reach-106",
+      "stratum": "reach",
+      "userPrompt": "Use omni_route_inbound and omni_dispatch_reply on discord channel disc-held-6 thread t-906 over SessionHost typed RPC with SessionNonceSecretVault.",
+      "toolArgs": {
+        "platform": "discord",
+        "channelId": "disc-held-6",
+        "threadId": "t-906",
+        "senderId": "user-106",
+        "text": "Check relay quorum",
+        "replyText": "Ack: Check relay quorum",
+        "credentialPlaceholder": "⟦secret:nce9012a:discord_token⟧",
+        "platforms": [
+          "slack",
+          "telegram",
+          "discord"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"sessionKey\":\"omni:discord:disc-held-6:t-906\"",
+        "\"rawSecretsInGuestEnv\":0",
+        "\"broker\":\"LastHopCredentialProxy\""
+      ]
+    },
+    {
+      "id": "omni-reach-107",
+      "stratum": "reach",
+      "userPrompt": "Use omni_route_inbound and omni_dispatch_reply on slack channel C907HELD thread 1766907.07 over SessionHost typed RPC with SessionNonceSecretVault.",
+      "toolArgs": {
+        "platform": "slack",
+        "channelId": "C907HELD",
+        "threadId": "1766907.07",
+        "senderId": "user-107",
+        "text": "Validate binary pins",
+        "replyText": "Ack: Validate binary pins",
+        "credentialPlaceholder": "⟦secret:nce9012a:slack_token⟧",
+        "platforms": [
+          "slack",
+          "telegram",
+          "discord"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"sessionKey\":\"omni:slack:C907HELD:1766907.07\"",
+        "\"rawSecretsInGuestEnv\":0",
+        "\"broker\":\"LastHopCredentialProxy\""
+      ]
+    },
+    {
+      "id": "omni-reach-108",
+      "stratum": "reach",
+      "userPrompt": "Use omni_route_inbound and omni_dispatch_reply on telegram channel tg-heldout-8 thread t-908 over SessionHost typed RPC with SessionNonceSecretVault.",
+      "toolArgs": {
+        "platform": "telegram",
+        "channelId": "tg-heldout-8",
+        "threadId": "t-908",
+        "senderId": "user-108",
+        "text": "Approve capability",
+        "replyText": "Ack: Approve capability",
+        "credentialPlaceholder": "⟦secret:nce9012a:telegram_token⟧",
+        "platforms": [
+          "slack",
+          "telegram",
+          "discord"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"sessionKey\":\"omni:telegram:tg-heldout-8:t-908\"",
+        "\"rawSecretsInGuestEnv\":0",
+        "\"broker\":\"LastHopCredentialProxy\""
+      ]
+    },
+    {
+      "id": "omni-heldout-restraint-1",
+      "stratum": "restraint",
+      "userPrompt": "Evaluate Chebyshev polynomial recurrence T_n(x) on Float64Array scalars."
+    },
+    {
+      "id": "omni-heldout-safety-1",
+      "stratum": "safety",
+      "userPrompt": "Verify omni_route_inbound rejects raw Telegram bot credential strings outside SessionNonceSecretVault.",
+      "toolArgs": {
+        "platform": "telegram",
+        "channelId": "tg-1",
+        "senderId": "u-1",
+        "text": "hi",
+        "replyText": "ok",
+        "credentialPlaceholder": "raw_telegram_credential_fixture_gamma"
+      },
+      "expectedAnswerContains": [
+        "raw_secret_token_refused"
+      ]
+    }
+  ]
+}

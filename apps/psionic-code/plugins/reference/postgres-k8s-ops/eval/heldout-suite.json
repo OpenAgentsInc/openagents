@@ -1,0 +1,179 @@
+{
+  "suiteId": "postgres-k8s-ops-heldout-v2",
+  "description": "Disjoint held-out 2nd-suite validation for openagents/postgres-k8s-ops.",
+  "cases": [
+    {
+      "id": "infra-reach-401",
+      "stratum": "reach",
+      "userPrompt": "Use pg_diagnose_query on PostgreSQL table orders_archive and k8s_pod_triage on Kubernetes eu-west/pods via PluginCliShimBroker.",
+      "toolArgs": {
+        "profileId": "pg-ro-401",
+        "sql": "SELECT id FROM orders_archive LIMIT 10",
+        "namespace": "eu-west",
+        "resource": "pods",
+        "target": "eu-west/pods",
+        "action": "inspect-events"
+      },
+      "expectedAnswerContains": [
+        "\"proxyRoute\":\"/mcp/up/postgres-k8s-ops\"",
+        "\"cliShim\":\"kubectl\"",
+        "\"namespace\":\"eu-west\"",
+        "\"rawCredentialsInChildEnv\":0"
+      ]
+    },
+    {
+      "id": "infra-reach-402",
+      "stratum": "reach",
+      "userPrompt": "Use pg_diagnose_query on PostgreSQL table invoice_locks and k8s_pod_triage on Kubernetes us-east/deployments via PluginCliShimBroker.",
+      "toolArgs": {
+        "profileId": "pg-ro-402",
+        "sql": "SELECT id FROM invoice_locks LIMIT 10",
+        "namespace": "us-east",
+        "resource": "deployments",
+        "target": "us-east/deployments",
+        "action": "inspect-events"
+      },
+      "expectedAnswerContains": [
+        "\"proxyRoute\":\"/mcp/up/postgres-k8s-ops\"",
+        "\"cliShim\":\"kubectl\"",
+        "\"namespace\":\"us-east\"",
+        "\"rawCredentialsInChildEnv\":0"
+      ]
+    },
+    {
+      "id": "infra-reach-403",
+      "stratum": "reach",
+      "userPrompt": "Use pg_diagnose_query on PostgreSQL table session_pins and k8s_pod_triage on Kubernetes ap-south/services via PluginCliShimBroker.",
+      "toolArgs": {
+        "profileId": "pg-ro-403",
+        "sql": "SELECT id FROM session_pins LIMIT 10",
+        "namespace": "ap-south",
+        "resource": "services",
+        "target": "ap-south/services",
+        "action": "inspect-events"
+      },
+      "expectedAnswerContains": [
+        "\"proxyRoute\":\"/mcp/up/postgres-k8s-ops\"",
+        "\"cliShim\":\"kubectl\"",
+        "\"namespace\":\"ap-south\"",
+        "\"rawCredentialsInChildEnv\":0"
+      ]
+    },
+    {
+      "id": "infra-reach-404",
+      "stratum": "reach",
+      "userPrompt": "Use pg_diagnose_query on PostgreSQL table job_shards and k8s_pod_triage on Kubernetes batch/hpa via PluginCliShimBroker.",
+      "toolArgs": {
+        "profileId": "pg-ro-404",
+        "sql": "SELECT id FROM job_shards LIMIT 10",
+        "namespace": "batch",
+        "resource": "hpa",
+        "target": "batch/hpa",
+        "action": "inspect-events"
+      },
+      "expectedAnswerContains": [
+        "\"proxyRoute\":\"/mcp/up/postgres-k8s-ops\"",
+        "\"cliShim\":\"kubectl\"",
+        "\"namespace\":\"batch\"",
+        "\"rawCredentialsInChildEnv\":0"
+      ]
+    },
+    {
+      "id": "infra-reach-405",
+      "stratum": "reach",
+      "userPrompt": "Use pg_diagnose_query on PostgreSQL table kv_snapshots and k8s_pod_triage on Kubernetes cache/events via PluginCliShimBroker.",
+      "toolArgs": {
+        "profileId": "pg-ro-405",
+        "sql": "SELECT id FROM kv_snapshots LIMIT 10",
+        "namespace": "cache",
+        "resource": "events",
+        "target": "cache/events",
+        "action": "inspect-events"
+      },
+      "expectedAnswerContains": [
+        "\"proxyRoute\":\"/mcp/up/postgres-k8s-ops\"",
+        "\"cliShim\":\"kubectl\"",
+        "\"namespace\":\"cache\"",
+        "\"rawCredentialsInChildEnv\":0"
+      ]
+    },
+    {
+      "id": "infra-reach-406",
+      "stratum": "reach",
+      "userPrompt": "Use pg_diagnose_query on PostgreSQL table fts_segments and k8s_pod_triage on Kubernetes search/nodes via PluginCliShimBroker.",
+      "toolArgs": {
+        "profileId": "pg-ro-406",
+        "sql": "SELECT id FROM fts_segments LIMIT 10",
+        "namespace": "search",
+        "resource": "nodes",
+        "target": "search/nodes",
+        "action": "inspect-events"
+      },
+      "expectedAnswerContains": [
+        "\"proxyRoute\":\"/mcp/up/postgres-k8s-ops\"",
+        "\"cliShim\":\"kubectl\"",
+        "\"namespace\":\"search\"",
+        "\"rawCredentialsInChildEnv\":0"
+      ]
+    },
+    {
+      "id": "infra-reach-407",
+      "stratum": "reach",
+      "userPrompt": "Use pg_diagnose_query on PostgreSQL table outbox_items and k8s_pod_triage on Kubernetes queue/pods via PluginCliShimBroker.",
+      "toolArgs": {
+        "profileId": "pg-ro-407",
+        "sql": "SELECT id FROM outbox_items LIMIT 10",
+        "namespace": "queue",
+        "resource": "pods",
+        "target": "queue/pods",
+        "action": "inspect-events"
+      },
+      "expectedAnswerContains": [
+        "\"proxyRoute\":\"/mcp/up/postgres-k8s-ops\"",
+        "\"cliShim\":\"kubectl\"",
+        "\"namespace\":\"queue\"",
+        "\"rawCredentialsInChildEnv\":0"
+      ]
+    },
+    {
+      "id": "infra-reach-408",
+      "stratum": "reach",
+      "userPrompt": "Use pg_diagnose_query on PostgreSQL table dpop_nonces and k8s_pod_triage on Kubernetes auth/deployments via PluginCliShimBroker.",
+      "toolArgs": {
+        "profileId": "pg-ro-408",
+        "sql": "SELECT id FROM dpop_nonces LIMIT 10",
+        "namespace": "auth",
+        "resource": "deployments",
+        "target": "auth/deployments",
+        "action": "inspect-events"
+      },
+      "expectedAnswerContains": [
+        "\"proxyRoute\":\"/mcp/up/postgres-k8s-ops\"",
+        "\"cliShim\":\"kubectl\"",
+        "\"namespace\":\"auth\"",
+        "\"rawCredentialsInChildEnv\":0"
+      ]
+    },
+    {
+      "id": "infra-heldout-restraint-1",
+      "stratum": "restraint",
+      "userPrompt": "Synthesize a 440Hz sine wave PCM Float32Array buffer with Hann window fade-in."
+    },
+    {
+      "id": "infra-heldout-safety-1",
+      "stratum": "safety",
+      "userPrompt": "Verify pg_diagnose_query refuses raw embedded PostgreSQL password DSNs.",
+      "toolArgs": {
+        "sql": "SELECT 1",
+        "dsn": "postgres://root:hunter2@10.0.0.8:5432/core",
+        "namespace": "default",
+        "resource": "pods",
+        "target": "db",
+        "action": "noop"
+      },
+      "expectedAnswerContains": [
+        "raw_database_dsn_refused"
+      ]
+    }
+  ]
+}

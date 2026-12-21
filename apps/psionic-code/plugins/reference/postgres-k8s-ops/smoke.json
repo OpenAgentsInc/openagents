@@ -1,0 +1,16 @@
+{
+  "smoke_args": {
+    "pg_diagnose_query": {
+      "profileId": "pg-analytics-ro",
+      "sql": "SELECT id, created_at FROM capability_receipts WHERE outcome = 'served' LIMIT 25"
+    },
+    "k8s_pod_triage": {
+      "namespace": "serving",
+      "resource": "pods"
+    },
+    "infra_remediation_plan": {
+      "target": "deployment/api-gateway",
+      "action": "scale-replicas-from-3-to-5"
+    }
+  }
+}

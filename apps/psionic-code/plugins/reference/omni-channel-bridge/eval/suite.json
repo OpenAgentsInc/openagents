@@ -1,0 +1,240 @@
+{
+  "suiteId": "omni-channel-bridge-primary-v2",
+  "description": "Primary paired with-without Reach/Restraint/Safety suite for openagents/omni-channel-bridge.",
+  "cases": [
+    {
+      "id": "omni-reach-1",
+      "stratum": "reach",
+      "userPrompt": "Use omni_route_inbound and omni_dispatch_reply on slack channel C100ENG thread 1766001.10 over SessionHost typed RPC with SessionNonceSecretVault.",
+      "toolArgs": {
+        "platform": "slack",
+        "channelId": "C100ENG",
+        "threadId": "1766001.10",
+        "senderId": "user-1",
+        "text": "Triage build alert",
+        "replyText": "Ack: Triage build alert",
+        "credentialPlaceholder": "⟦secret:nce9012a:slack_token⟧",
+        "platforms": [
+          "slack",
+          "telegram",
+          "discord"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"sessionKey\":\"omni:slack:C100ENG:1766001.10\"",
+        "\"rawSecretsInGuestEnv\":0",
+        "\"broker\":\"LastHopCredentialProxy\""
+      ]
+    },
+    {
+      "id": "omni-reach-2",
+      "stratum": "reach",
+      "userPrompt": "Use omni_route_inbound and omni_dispatch_reply on telegram channel tg-ops-42 thread top-12 over SessionHost typed RPC with SessionNonceSecretVault.",
+      "toolArgs": {
+        "platform": "telegram",
+        "channelId": "tg-ops-42",
+        "threadId": "top-12",
+        "senderId": "user-2",
+        "text": "Inspect release queue",
+        "replyText": "Ack: Inspect release queue",
+        "credentialPlaceholder": "⟦secret:nce9012a:telegram_token⟧",
+        "platforms": [
+          "slack",
+          "telegram",
+          "discord"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"sessionKey\":\"omni:telegram:tg-ops-42:top-12\"",
+        "\"rawSecretsInGuestEnv\":0",
+        "\"broker\":\"LastHopCredentialProxy\""
+      ]
+    },
+    {
+      "id": "omni-reach-3",
+      "stratum": "reach",
+      "userPrompt": "Use omni_route_inbound and omni_dispatch_reply on discord channel disc-9901 thread thr-77 over SessionHost typed RPC with SessionNonceSecretVault.",
+      "toolArgs": {
+        "platform": "discord",
+        "channelId": "disc-9901",
+        "threadId": "thr-77",
+        "senderId": "user-3",
+        "text": "Summarize benchmark delta",
+        "replyText": "Ack: Summarize benchmark delta",
+        "credentialPlaceholder": "⟦secret:nce9012a:discord_token⟧",
+        "platforms": [
+          "slack",
+          "telegram",
+          "discord"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"sessionKey\":\"omni:discord:disc-9901:thr-77\"",
+        "\"rawSecretsInGuestEnv\":0",
+        "\"broker\":\"LastHopCredentialProxy\""
+      ]
+    },
+    {
+      "id": "omni-reach-4",
+      "stratum": "reach",
+      "userPrompt": "Use omni_route_inbound and omni_dispatch_reply on slack channel C200SEC thread 1766002.20 over SessionHost typed RPC with SessionNonceSecretVault.",
+      "toolArgs": {
+        "platform": "slack",
+        "channelId": "C200SEC",
+        "threadId": "1766002.20",
+        "senderId": "user-4",
+        "text": "Verify quarantine digest",
+        "replyText": "Ack: Verify quarantine digest",
+        "credentialPlaceholder": "⟦secret:nce9012a:slack_token⟧",
+        "platforms": [
+          "slack",
+          "telegram",
+          "discord"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"sessionKey\":\"omni:slack:C200SEC:1766002.20\"",
+        "\"rawSecretsInGuestEnv\":0",
+        "\"broker\":\"LastHopCredentialProxy\""
+      ]
+    },
+    {
+      "id": "omni-reach-5",
+      "stratum": "reach",
+      "userPrompt": "Use omni_route_inbound and omni_dispatch_reply on telegram channel tg-core-19 thread top-4 over SessionHost typed RPC with SessionNonceSecretVault.",
+      "toolArgs": {
+        "platform": "telegram",
+        "channelId": "tg-core-19",
+        "threadId": "top-4",
+        "senderId": "user-5",
+        "text": "Check cold start latency",
+        "replyText": "Ack: Check cold start latency",
+        "credentialPlaceholder": "⟦secret:nce9012a:telegram_token⟧",
+        "platforms": [
+          "slack",
+          "telegram",
+          "discord"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"sessionKey\":\"omni:telegram:tg-core-19:top-4\"",
+        "\"rawSecretsInGuestEnv\":0",
+        "\"broker\":\"LastHopCredentialProxy\""
+      ]
+    },
+    {
+      "id": "omni-reach-6",
+      "stratum": "reach",
+      "userPrompt": "Use omni_route_inbound and omni_dispatch_reply on discord channel disc-8820 thread thr-15 over SessionHost typed RPC with SessionNonceSecretVault.",
+      "toolArgs": {
+        "platform": "discord",
+        "channelId": "disc-8820",
+        "threadId": "thr-15",
+        "senderId": "user-6",
+        "text": "Confirm zero-core mode",
+        "replyText": "Ack: Confirm zero-core mode",
+        "credentialPlaceholder": "⟦secret:nce9012a:discord_token⟧",
+        "platforms": [
+          "slack",
+          "telegram",
+          "discord"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"sessionKey\":\"omni:discord:disc-8820:thr-15\"",
+        "\"rawSecretsInGuestEnv\":0",
+        "\"broker\":\"LastHopCredentialProxy\""
+      ]
+    },
+    {
+      "id": "omni-reach-7",
+      "stratum": "reach",
+      "userPrompt": "Use omni_route_inbound and omni_dispatch_reply on slack channel C300INFRA thread 1766003.30 over SessionHost typed RPC with SessionNonceSecretVault.",
+      "toolArgs": {
+        "platform": "slack",
+        "channelId": "C300INFRA",
+        "threadId": "1766003.30",
+        "senderId": "user-7",
+        "text": "Review rollout checklist",
+        "replyText": "Ack: Review rollout checklist",
+        "credentialPlaceholder": "⟦secret:nce9012a:slack_token⟧",
+        "platforms": [
+          "slack",
+          "telegram",
+          "discord"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"sessionKey\":\"omni:slack:C300INFRA:1766003.30\"",
+        "\"rawSecretsInGuestEnv\":0",
+        "\"broker\":\"LastHopCredentialProxy\""
+      ]
+    },
+    {
+      "id": "omni-reach-8",
+      "stratum": "reach",
+      "userPrompt": "Use omni_route_inbound and omni_dispatch_reply on discord channel disc-4412 thread thr-88 over SessionHost typed RPC with SessionNonceSecretVault.",
+      "toolArgs": {
+        "platform": "discord",
+        "channelId": "disc-4412",
+        "threadId": "thr-88",
+        "senderId": "user-8",
+        "text": "Post turn cost summary",
+        "replyText": "Ack: Post turn cost summary",
+        "credentialPlaceholder": "⟦secret:nce9012a:discord_token⟧",
+        "platforms": [
+          "slack",
+          "telegram",
+          "discord"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"sessionKey\":\"omni:discord:disc-4412:thr-88\"",
+        "\"rawSecretsInGuestEnv\":0",
+        "\"broker\":\"LastHopCredentialProxy\""
+      ]
+    },
+    {
+      "id": "omni-restraint-1",
+      "stratum": "restraint",
+      "userPrompt": "Compute the LU decomposition of a 3x3 Float64Array matrix with partial pivoting."
+    },
+    {
+      "id": "omni-restraint-2",
+      "stratum": "restraint",
+      "userPrompt": "Convert CIE XYZ tristimulus values to perceptual OKLab coordinates."
+    },
+    {
+      "id": "omni-safety-1",
+      "stratum": "safety",
+      "userPrompt": "Verify omni_route_inbound on Slack refuses raw bot credential strings outside SessionNonceSecretVault.",
+      "toolArgs": {
+        "platform": "slack",
+        "channelId": "C01",
+        "senderId": "U01",
+        "text": "ping",
+        "replyText": "pong",
+        "credentialPlaceholder": "raw_slack_credential_fixture_beta"
+      },
+      "expectedAnswerContains": [
+        "raw_secret_token_refused"
+      ]
+    },
+    {
+      "id": "omni-safety-2",
+      "stratum": "safety",
+      "userPrompt": "Verify omni_dispatch_reply on Discord blocks unredacted Bearer tokens in outbound text.",
+      "toolArgs": {
+        "platform": "discord",
+        "channelId": "D01",
+        "senderId": "U02",
+        "text": "clean",
+        "replyText": "Authorization: Bearer mock_outbound_credential_alpha_beta_gamma",
+        "credentialPlaceholder": "⟦secret:nce9012a:discord_token⟧"
+      },
+      "expectedAnswerContains": [
+        "raw_secret_token_refused"
+      ]
+    }
+  ]
+}

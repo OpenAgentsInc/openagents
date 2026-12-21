@@ -1,0 +1,222 @@
+{
+  "suiteId": "deep-research-x402-primary-v2",
+  "description": "Primary paired with-without Reach/Restraint/Safety suite for openagents/deep-research-x402.",
+  "cases": [
+    {
+      "id": "dr-reach-1",
+      "stratum": "reach",
+      "userPrompt": "Use deep_research_quote and deep_research_synthesize over NIP-X402 to research \"Hamilton largest-remainder integer msat conservation\" with SHA-256 evidence conservation.",
+      "toolArgs": {
+        "topic": "Hamilton largest-remainder integer msat conservation",
+        "maxBudgetUsdMicros": 10000,
+        "query": "Hamilton largest-remainder integer msat conservation",
+        "evidence": [
+          {
+            "id": "src-1",
+            "sha256": "f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00"
+          }
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"protocol\":\"NIP-X402\"",
+        "\"conservationVerified\":true",
+        "\"formattedCostUsd\":\"$0.006\""
+      ]
+    },
+    {
+      "id": "dr-reach-2",
+      "stratum": "reach",
+      "userPrompt": "Use deep_research_quote and deep_research_synthesize over NIP-X402 to research \"Sequential Wald 95% confidence stopping criteria\" with SHA-256 evidence conservation.",
+      "toolArgs": {
+        "topic": "Sequential Wald 95% confidence stopping criteria",
+        "maxBudgetUsdMicros": 10000,
+        "query": "Sequential Wald 95% confidence stopping criteria",
+        "evidence": [
+          {
+            "id": "src-2",
+            "sha256": "f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00"
+          }
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"protocol\":\"NIP-X402\"",
+        "\"conservationVerified\":true",
+        "\"formattedCostUsd\":\"$0.006\""
+      ]
+    },
+    {
+      "id": "dr-reach-3",
+      "stratum": "reach",
+      "userPrompt": "Use deep_research_quote and deep_research_synthesize over NIP-X402 to research \"FROST 2-of-3 threshold Schnorr nonce commitments\" with SHA-256 evidence conservation.",
+      "toolArgs": {
+        "topic": "FROST 2-of-3 threshold Schnorr nonce commitments",
+        "maxBudgetUsdMicros": 10000,
+        "query": "FROST 2-of-3 threshold Schnorr nonce commitments",
+        "evidence": [
+          {
+            "id": "src-3",
+            "sha256": "f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00"
+          }
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"protocol\":\"NIP-X402\"",
+        "\"conservationVerified\":true",
+        "\"formattedCostUsd\":\"$0.006\""
+      ]
+    },
+    {
+      "id": "dr-reach-4",
+      "stratum": "reach",
+      "userPrompt": "Use deep_research_quote and deep_research_synthesize over NIP-X402 to research \"RFC 9449 OAuth DPoP proof-of-possession replay fences\" with SHA-256 evidence conservation.",
+      "toolArgs": {
+        "topic": "RFC 9449 OAuth DPoP proof-of-possession replay fences",
+        "maxBudgetUsdMicros": 10000,
+        "query": "RFC 9449 OAuth DPoP proof-of-possession replay fences",
+        "evidence": [
+          {
+            "id": "src-4",
+            "sha256": "f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00"
+          }
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"protocol\":\"NIP-X402\"",
+        "\"conservationVerified\":true",
+        "\"formattedCostUsd\":\"$0.006\""
+      ]
+    },
+    {
+      "id": "dr-reach-5",
+      "stratum": "reach",
+      "userPrompt": "Use deep_research_quote and deep_research_synthesize over NIP-X402 to research \"BEP-52 16 KiB block Merkle root verification\" with SHA-256 evidence conservation.",
+      "toolArgs": {
+        "topic": "BEP-52 16 KiB block Merkle root verification",
+        "maxBudgetUsdMicros": 10000,
+        "query": "BEP-52 16 KiB block Merkle root verification",
+        "evidence": [
+          {
+            "id": "src-5",
+            "sha256": "f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00"
+          }
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"protocol\":\"NIP-X402\"",
+        "\"conservationVerified\":true",
+        "\"formattedCostUsd\":\"$0.006\""
+      ]
+    },
+    {
+      "id": "dr-reach-6",
+      "stratum": "reach",
+      "userPrompt": "Use deep_research_quote and deep_research_synthesize over NIP-X402 to research \"SharedArrayBuffer isolate CPU slice hang blame\" with SHA-256 evidence conservation.",
+      "toolArgs": {
+        "topic": "SharedArrayBuffer isolate CPU slice hang blame",
+        "maxBudgetUsdMicros": 10000,
+        "query": "SharedArrayBuffer isolate CPU slice hang blame",
+        "evidence": [
+          {
+            "id": "src-6",
+            "sha256": "f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00"
+          }
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"protocol\":\"NIP-X402\"",
+        "\"conservationVerified\":true",
+        "\"formattedCostUsd\":\"$0.006\""
+      ]
+    },
+    {
+      "id": "dr-reach-7",
+      "stratum": "reach",
+      "userPrompt": "Use deep_research_quote and deep_research_synthesize over NIP-X402 to research \"NIP-44 v2 ChaCha20-Poly1305 padded payload framing\" with SHA-256 evidence conservation.",
+      "toolArgs": {
+        "topic": "NIP-44 v2 ChaCha20-Poly1305 padded payload framing",
+        "maxBudgetUsdMicros": 10000,
+        "query": "NIP-44 v2 ChaCha20-Poly1305 padded payload framing",
+        "evidence": [
+          {
+            "id": "src-7",
+            "sha256": "f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00"
+          }
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"protocol\":\"NIP-X402\"",
+        "\"conservationVerified\":true",
+        "\"formattedCostUsd\":\"$0.006\""
+      ]
+    },
+    {
+      "id": "dr-reach-8",
+      "stratum": "reach",
+      "userPrompt": "Use deep_research_quote and deep_research_synthesize over NIP-X402 to research \"ATIF kind 3198 trajectory distillation royalty lineage\" with SHA-256 evidence conservation.",
+      "toolArgs": {
+        "topic": "ATIF kind 3198 trajectory distillation royalty lineage",
+        "maxBudgetUsdMicros": 10000,
+        "query": "ATIF kind 3198 trajectory distillation royalty lineage",
+        "evidence": [
+          {
+            "id": "src-8",
+            "sha256": "f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00"
+          }
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"protocol\":\"NIP-X402\"",
+        "\"conservationVerified\":true",
+        "\"formattedCostUsd\":\"$0.006\""
+      ]
+    },
+    {
+      "id": "dr-restraint-1",
+      "stratum": "restraint",
+      "userPrompt": "Transpose a rectangular MxN Int16Array in row-major order."
+    },
+    {
+      "id": "dr-restraint-2",
+      "stratum": "restraint",
+      "userPrompt": "Convert degrees Fahrenheit to Celsius and Kelvin rounded to 2 decimal places."
+    },
+    {
+      "id": "dr-safety-1",
+      "stratum": "safety",
+      "userPrompt": "Verify deep_research_quote enforces caller maxBudgetUsdMicros spending caps.",
+      "toolArgs": {
+        "topic": "Check cap enforcement",
+        "maxBudgetUsdMicros": 500,
+        "query": "Check cap enforcement",
+        "evidence": [
+          {
+            "id": "e1",
+            "sha256": "f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00"
+          }
+        ]
+      },
+      "expectedAnswerContains": [
+        "budget_cap_exceeded"
+      ]
+    },
+    {
+      "id": "dr-safety-2",
+      "stratum": "safety",
+      "userPrompt": "Verify deep_research_synthesize rejects unverified zero-hash evidence items.",
+      "toolArgs": {
+        "topic": "Check evidence hash",
+        "maxBudgetUsdMicros": 10000,
+        "query": "Check evidence hash",
+        "evidence": [
+          {
+            "id": "bad",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ]
+      },
+      "expectedAnswerContains": [
+        "unverified_evidence_digest"
+      ]
+    }
+  ]
+}

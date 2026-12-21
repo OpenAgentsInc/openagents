@@ -1,0 +1,62 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "openagents/citation-graph-index",
+  "namespace": "openagents",
+  "name": "citation-graph-index",
+  "version": "1.0.0",
+  "description": "Content-addressed primary-source citation indexing and SHA-256 claim provenance verifier distilled from ATIF kind:3198 research traces.",
+  "license": "MITNC-1.0",
+  "trustTier": "sandboxed-mod",
+  "startupEstimatedTokens": 232,
+  "signerPubkey": "d937b34cc1a540ec739049c6abc153e1699888fb27c2e036646ba0c330ea779a",
+  "signatureEd25519": "0e7e4e3d1a580895877ab3c897e9f574dce1a7b6b3785701046f79e1f72c304d37273a60b7fff31f01d80c9c0e8eed7b486185605ebbbcaae22299557c81930e",
+  "dependencies": [
+    {
+      "pluginId": "atif/trace-citation-synthesis",
+      "releaseDigest": "553af4daca0334b51b4605289d2ae14dbbe50358a6f69aa9196a26e1f94a1954",
+      "authorPubkey": "a6505469821232ea16a274b909e17a892d244612d31d99528d323d65d397cd90",
+      "weightBps": 5000
+    }
+  ],
+  "pricing": {
+    "mode": "per-call",
+    "priceUsdMicros": 1000,
+    "priceMsat": 1000,
+    "depShareBps": 5000,
+    "platformShareBps": 1000
+  },
+  "capabilities": {
+    "skills": [
+      {
+        "id": "citation-verification",
+        "path": "skills/citation-verification/SKILL.md",
+        "estimatedTokens": 152
+      }
+    ],
+    "commands": [
+      {
+        "id": "citations",
+        "path": "commands/citations.md"
+      }
+    ],
+    "mods": [
+      {
+        "id": "citation-graph-mod",
+        "entry": "mods/index.js",
+        "sha256": "5882af0f33d276709125efa002af69a982d3ada0654c80e499285605adb53ff4"
+      }
+    ],
+    "evalSuites": [
+      {
+        "id": "gym-primary-v2",
+        "path": "eval/suite.json",
+        "suiteDigest": "0c063c133afefeeab5929a76d610336490cdb38faa10490b854ee73278c01b81"
+      },
+      {
+        "id": "gym-heldout-v2",
+        "path": "eval/heldout-suite.json",
+        "suiteDigest": "6a89e44e842e0e7b362817781ff84bf70f447da2177732fadee282ef41442b9c"
+      }
+    ]
+  }
+}

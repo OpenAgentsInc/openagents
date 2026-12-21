@@ -1,0 +1,17 @@
+{
+  "smoke_args": {
+    "cdp_navigate": {
+      "targetUrl": "http://127.0.0.1:5179/docs",
+      "waitUntil": "domcontentloaded"
+    },
+    "cdp_ax_snapshot": {
+      "targetUrl": "http://127.0.0.1:5179/docs",
+      "maxNodes": 64
+    },
+    "cdp_act": {
+      "ref": "ax_2",
+      "action": "click",
+      "targetLabel": "Docs search"
+    }
+  }
+}

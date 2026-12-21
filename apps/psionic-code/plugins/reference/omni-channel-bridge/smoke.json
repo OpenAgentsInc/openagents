@@ -1,0 +1,25 @@
+{
+  "smoke_args": {
+    "omni_route_inbound": {
+      "platform": "slack",
+      "channelId": "C08PSIONIC",
+      "threadId": "1766000100.0042",
+      "senderId": "U01OPERATOR",
+      "text": "Run package typecheck and report status.",
+      "credentialPlaceholder": "⟦secret:nce9012a:slack_bot_token⟧"
+    },
+    "omni_dispatch_reply": {
+      "platform": "discord",
+      "channelId": "129900112233",
+      "replyText": "All workspace checks passed.",
+      "credentialPlaceholder": "⟦secret:nce9012a:discord_bot_token⟧"
+    },
+    "omni_bridge_status": {
+      "platforms": [
+        "slack",
+        "telegram",
+        "discord"
+      ]
+    }
+  }
+}

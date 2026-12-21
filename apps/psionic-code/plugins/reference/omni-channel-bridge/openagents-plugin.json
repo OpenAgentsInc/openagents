@@ -1,0 +1,54 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "openagents/omni-channel-bridge",
+  "namespace": "openagents",
+  "name": "omni-channel-bridge",
+  "version": "1.0.0",
+  "description": "Secretless Slack, Telegram, and Discord session bridge attaching to SessionHost over typed RPC via SessionNonceSecretVault and LastHopCredentialProxy.",
+  "license": "MITNC-1.0",
+  "trustTier": "sandboxed-mod",
+  "startupEstimatedTokens": 359,
+  "signerPubkey": "d937b34cc1a540ec739049c6abc153e1699888fb27c2e036646ba0c330ea779a",
+  "signatureEd25519": "44b7d15bd7608b3ae47ded3e1e01f206ecede3abace94fcf2c114b4f93548c2118af5fd05fea7e29e70b758328499aac2ce32356643b31850f492042245d7c07",
+  "pricing": {
+    "mode": "per-call",
+    "priceUsdMicros": 1000,
+    "priceMsat": 1000,
+    "depShareBps": 0,
+    "platformShareBps": 1000
+  },
+  "capabilities": {
+    "skills": [
+      {
+        "id": "omni-channel-gateway",
+        "path": "skills/omni-channel-gateway/SKILL.md",
+        "estimatedTokens": 275
+      }
+    ],
+    "commands": [
+      {
+        "id": "omni-bridge",
+        "path": "commands/omni-bridge.md"
+      }
+    ],
+    "mods": [
+      {
+        "id": "omni-bridge-mod",
+        "entry": "mods/index.js",
+        "sha256": "1babc9d530c0836b1571922f6ea7a237067c3e93d5e113a32ab721800fad9848"
+      }
+    ],
+    "evalSuites": [
+      {
+        "id": "gym-primary-v2",
+        "path": "eval/suite.json",
+        "suiteDigest": "976e62237ad17de5a7df1079a15ef98742fbbec603c11bd7e79e86f2956c6233"
+      },
+      {
+        "id": "gym-heldout-v2",
+        "path": "eval/heldout-suite.json",
+        "suiteDigest": "e44ac71ab563aead186de22ea35e6e64ce0fac76c47669fd129a65197d5529ff"
+      }
+    ]
+  }
+}

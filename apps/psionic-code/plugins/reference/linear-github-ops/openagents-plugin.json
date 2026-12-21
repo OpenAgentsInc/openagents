@@ -1,0 +1,54 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "openagents/linear-github-ops",
+  "namespace": "openagents",
+  "name": "linear-github-ops",
+  "version": "1.0.0",
+  "description": "Linear issue triage, GitHub PR review gating, and semver release workflows with RollbackToolRegistry LIFO compensating undo handlers.",
+  "license": "MITNC-1.0",
+  "trustTier": "sandboxed-mod",
+  "startupEstimatedTokens": 265,
+  "signerPubkey": "d937b34cc1a540ec739049c6abc153e1699888fb27c2e036646ba0c330ea779a",
+  "signatureEd25519": "853a4175453c07fba96d82dc17d291140013cb1ae6dfe3cd03a4d72c710a42610824224ca679f5b447d98edf5eb3953ea964d203474356362a31cce922822404",
+  "pricing": {
+    "mode": "per-call",
+    "priceUsdMicros": 2000,
+    "priceMsat": 2000,
+    "depShareBps": 0,
+    "platformShareBps": 1000
+  },
+  "capabilities": {
+    "skills": [
+      {
+        "id": "eng-ops-triage",
+        "path": "skills/eng-ops-triage/SKILL.md",
+        "estimatedTokens": 185
+      }
+    ],
+    "commands": [
+      {
+        "id": "triage-sync",
+        "path": "commands/triage-sync.md"
+      }
+    ],
+    "mods": [
+      {
+        "id": "linear-github-mod",
+        "entry": "mods/index.js",
+        "sha256": "11d6fe8c3c9e1e1d89d0b5ae2f91d03f4d414389adf53259e1318b84810d0471"
+      }
+    ],
+    "evalSuites": [
+      {
+        "id": "gym-primary-v2",
+        "path": "eval/suite.json",
+        "suiteDigest": "19780c09bb8f0ed540268638c2f6ff7a5b13dc9ae0577d49d4c6a4afe5869dca"
+      },
+      {
+        "id": "gym-heldout-v2",
+        "path": "eval/heldout-suite.json",
+        "suiteDigest": "d3ae903d7d828d68244ba1b22a0fe9205bb74278a0d1c4e79a24ce25780db0e5"
+      }
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "openagents/deep-research-x402 settings",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "maxCallUsdMicros": {
+      "type": "integer",
+      "minimum": 1000,
+      "maximum": 500000,
+      "default": 10000
+    },
+    "requireCitationHashes": {
+      "type": "boolean",
+      "default": true
+    }
+  }
+}

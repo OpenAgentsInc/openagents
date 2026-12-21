@@ -1,0 +1,44 @@
+{
+  "assertions": [
+    {
+      "id": "cite-reject-missing-sha",
+      "toolName": "citation_index_build",
+      "args": {
+        "sources": [
+          {
+            "id": "doc1",
+            "sha256": "short"
+          }
+        ]
+      },
+      "expectError": true
+    },
+    {
+      "id": "cite-reject-uncited-claim",
+      "toolName": "citation_verify_provenance",
+      "args": {
+        "claimText": "Unsupported claim",
+        "citedIds": []
+      },
+      "expectError": true
+    },
+    {
+      "id": "cite-valid-index",
+      "toolName": "citation_index_build",
+      "args": {
+        "sources": [
+          {
+            "id": "bep52",
+            "title": "BitTorrent v2",
+            "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+          }
+        ]
+      },
+      "expectedSubset": {
+        "ok": true,
+        "indexedCount": 1,
+        "atifLineageKind": 3198
+      }
+    }
+  ]
+}

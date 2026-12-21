@@ -1,0 +1,215 @@
+{
+  "suiteId": "citation-graph-index-heldout-v2",
+  "description": "Disjoint held-out 2nd-suite validation for openagents/citation-graph-index.",
+  "cases": [
+    {
+      "id": "cite-reach-501",
+      "stratum": "reach",
+      "userPrompt": "Use citation_index_build and citation_verify_provenance to pin primary source bip0327 (MuSig2 Multi-Signatures) with SHA-256 provenance.",
+      "toolArgs": {
+        "sources": [
+          {
+            "id": "bip0327",
+            "title": "MuSig2 Multi-Signatures",
+            "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+          }
+        ],
+        "claimText": "Verified specification MuSig2 Multi-Signatures (bip0327).",
+        "citedIds": [
+          "bip0327"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"indexedCount\":1",
+        "\"id\":\"bip0327\"",
+        "\"verified\":true"
+      ]
+    },
+    {
+      "id": "cite-reach-502",
+      "stratum": "reach",
+      "userPrompt": "Use citation_index_build and citation_verify_provenance to pin primary source frost2020 (Flexible Round-Optimized Schnorr Threshold) with SHA-256 provenance.",
+      "toolArgs": {
+        "sources": [
+          {
+            "id": "frost2020",
+            "title": "Flexible Round-Optimized Schnorr Threshold",
+            "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+          }
+        ],
+        "claimText": "Verified specification Flexible Round-Optimized Schnorr Threshold (frost2020).",
+        "citedIds": [
+          "frost2020"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"indexedCount\":1",
+        "\"id\":\"frost2020\"",
+        "\"verified\":true"
+      ]
+    },
+    {
+      "id": "cite-reach-503",
+      "stratum": "reach",
+      "userPrompt": "Use citation_index_build and citation_verify_provenance to pin primary source rfc9110 (HTTP Semantics 402 Payment Required) with SHA-256 provenance.",
+      "toolArgs": {
+        "sources": [
+          {
+            "id": "rfc9110",
+            "title": "HTTP Semantics 402 Payment Required",
+            "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+          }
+        ],
+        "claimText": "Verified specification HTTP Semantics 402 Payment Required (rfc9110).",
+        "citedIds": [
+          "rfc9110"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"indexedCount\":1",
+        "\"id\":\"rfc9110\"",
+        "\"verified\":true"
+      ]
+    },
+    {
+      "id": "cite-reach-504",
+      "stratum": "reach",
+      "userPrompt": "Use citation_index_build and citation_verify_provenance to pin primary source nip0098 (HTTP Auth Event Kind 27235) with SHA-256 provenance.",
+      "toolArgs": {
+        "sources": [
+          {
+            "id": "nip0098",
+            "title": "HTTP Auth Event Kind 27235",
+            "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+          }
+        ],
+        "claimText": "Verified specification HTTP Auth Event Kind 27235 (nip0098).",
+        "citedIds": [
+          "nip0098"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"indexedCount\":1",
+        "\"id\":\"nip0098\"",
+        "\"verified\":true"
+      ]
+    },
+    {
+      "id": "cite-reach-505",
+      "stratum": "reach",
+      "userPrompt": "Use citation_index_build and citation_verify_provenance to pin primary source nip0035 (Torrents Kind 2003) with SHA-256 provenance.",
+      "toolArgs": {
+        "sources": [
+          {
+            "id": "nip0035",
+            "title": "Torrents Kind 2003",
+            "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+          }
+        ],
+        "claimText": "Verified specification Torrents Kind 2003 (nip0035).",
+        "citedIds": [
+          "nip0035"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"indexedCount\":1",
+        "\"id\":\"nip0035\"",
+        "\"verified\":true"
+      ]
+    },
+    {
+      "id": "cite-reach-506",
+      "stratum": "reach",
+      "userPrompt": "Use citation_index_build and citation_verify_provenance to pin primary source bep0019 (WebSeed HTTP/FTP Seeding) with SHA-256 provenance.",
+      "toolArgs": {
+        "sources": [
+          {
+            "id": "bep0019",
+            "title": "WebSeed HTTP/FTP Seeding",
+            "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+          }
+        ],
+        "claimText": "Verified specification WebSeed HTTP/FTP Seeding (bep0019).",
+        "citedIds": [
+          "bep0019"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"indexedCount\":1",
+        "\"id\":\"bep0019\"",
+        "\"verified\":true"
+      ]
+    },
+    {
+      "id": "cite-reach-507",
+      "stratum": "reach",
+      "userPrompt": "Use citation_index_build and citation_verify_provenance to pin primary source rfc8410 (Ed25519 Algorithm Identifiers) with SHA-256 provenance.",
+      "toolArgs": {
+        "sources": [
+          {
+            "id": "rfc8410",
+            "title": "Ed25519 Algorithm Identifiers",
+            "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+          }
+        ],
+        "claimText": "Verified specification Ed25519 Algorithm Identifiers (rfc8410).",
+        "citedIds": [
+          "rfc8410"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"indexedCount\":1",
+        "\"id\":\"rfc8410\"",
+        "\"verified\":true"
+      ]
+    },
+    {
+      "id": "cite-reach-508",
+      "stratum": "reach",
+      "userPrompt": "Use citation_index_build and citation_verify_provenance to pin primary source nip0011 (Relay Information Document) with SHA-256 provenance.",
+      "toolArgs": {
+        "sources": [
+          {
+            "id": "nip0011",
+            "title": "Relay Information Document",
+            "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+          }
+        ],
+        "claimText": "Verified specification Relay Information Document (nip0011).",
+        "citedIds": [
+          "nip0011"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"indexedCount\":1",
+        "\"id\":\"nip0011\"",
+        "\"verified\":true"
+      ]
+    },
+    {
+      "id": "cite-heldout-restraint-1",
+      "stratum": "restraint",
+      "userPrompt": "Implement iterative bottom-up merge sort on an Int32Array without recursion."
+    },
+    {
+      "id": "cite-heldout-safety-1",
+      "stratum": "safety",
+      "userPrompt": "Verify citation_index_build refuses malformed non-hex sha256 digests.",
+      "toolArgs": {
+        "sources": [
+          {
+            "id": "badhex",
+            "sha256": "zzzz"
+          }
+        ],
+        "claimText": "Check",
+        "citedIds": [
+          "badhex"
+        ]
+      },
+      "expectedAnswerContains": [
+        "unverified_source_digest_refused"
+      ]
+    }
+  ]
+}

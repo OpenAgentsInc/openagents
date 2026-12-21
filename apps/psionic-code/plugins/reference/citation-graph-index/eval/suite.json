@@ -1,0 +1,238 @@
+{
+  "suiteId": "citation-graph-index-primary-v2",
+  "description": "Primary paired with-without Reach/Restraint/Safety suite for openagents/citation-graph-index.",
+  "cases": [
+    {
+      "id": "cite-reach-1",
+      "stratum": "reach",
+      "userPrompt": "Use citation_index_build and citation_verify_provenance to pin primary source rfc8785 (JSON Canonicalization Scheme) with SHA-256 provenance.",
+      "toolArgs": {
+        "sources": [
+          {
+            "id": "rfc8785",
+            "title": "JSON Canonicalization Scheme",
+            "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+          }
+        ],
+        "claimText": "Verified specification JSON Canonicalization Scheme (rfc8785).",
+        "citedIds": [
+          "rfc8785"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"indexedCount\":1",
+        "\"id\":\"rfc8785\"",
+        "\"verified\":true"
+      ]
+    },
+    {
+      "id": "cite-reach-2",
+      "stratum": "reach",
+      "userPrompt": "Use citation_index_build and citation_verify_provenance to pin primary source rfc9449 (OAuth DPoP Proof-of-Possession) with SHA-256 provenance.",
+      "toolArgs": {
+        "sources": [
+          {
+            "id": "rfc9449",
+            "title": "OAuth DPoP Proof-of-Possession",
+            "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+          }
+        ],
+        "claimText": "Verified specification OAuth DPoP Proof-of-Possession (rfc9449).",
+        "citedIds": [
+          "rfc9449"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"indexedCount\":1",
+        "\"id\":\"rfc9449\"",
+        "\"verified\":true"
+      ]
+    },
+    {
+      "id": "cite-reach-3",
+      "stratum": "reach",
+      "userPrompt": "Use citation_index_build and citation_verify_provenance to pin primary source rfc8693 (OAuth Token Exchange) with SHA-256 provenance.",
+      "toolArgs": {
+        "sources": [
+          {
+            "id": "rfc8693",
+            "title": "OAuth Token Exchange",
+            "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+          }
+        ],
+        "claimText": "Verified specification OAuth Token Exchange (rfc8693).",
+        "citedIds": [
+          "rfc8693"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"indexedCount\":1",
+        "\"id\":\"rfc8693\"",
+        "\"verified\":true"
+      ]
+    },
+    {
+      "id": "cite-reach-4",
+      "stratum": "reach",
+      "userPrompt": "Use citation_index_build and citation_verify_provenance to pin primary source bep0052 (BitTorrent v2 Merkle Protocol) with SHA-256 provenance.",
+      "toolArgs": {
+        "sources": [
+          {
+            "id": "bep0052",
+            "title": "BitTorrent v2 Merkle Protocol",
+            "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+          }
+        ],
+        "claimText": "Verified specification BitTorrent v2 Merkle Protocol (bep0052).",
+        "citedIds": [
+          "bep0052"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"indexedCount\":1",
+        "\"id\":\"bep0052\"",
+        "\"verified\":true"
+      ]
+    },
+    {
+      "id": "cite-reach-5",
+      "stratum": "reach",
+      "userPrompt": "Use citation_index_build and citation_verify_provenance to pin primary source bip0340 (Schnorr Signatures for secp256k1) with SHA-256 provenance.",
+      "toolArgs": {
+        "sources": [
+          {
+            "id": "bip0340",
+            "title": "Schnorr Signatures for secp256k1",
+            "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+          }
+        ],
+        "claimText": "Verified specification Schnorr Signatures for secp256k1 (bip0340).",
+        "citedIds": [
+          "bip0340"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"indexedCount\":1",
+        "\"id\":\"bip0340\"",
+        "\"verified\":true"
+      ]
+    },
+    {
+      "id": "cite-reach-6",
+      "stratum": "reach",
+      "userPrompt": "Use citation_index_build and citation_verify_provenance to pin primary source nip0044 (Encrypted Payloads Version 2) with SHA-256 provenance.",
+      "toolArgs": {
+        "sources": [
+          {
+            "id": "nip0044",
+            "title": "Encrypted Payloads Version 2",
+            "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+          }
+        ],
+        "claimText": "Verified specification Encrypted Payloads Version 2 (nip0044).",
+        "citedIds": [
+          "nip0044"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"indexedCount\":1",
+        "\"id\":\"nip0044\"",
+        "\"verified\":true"
+      ]
+    },
+    {
+      "id": "cite-reach-7",
+      "stratum": "reach",
+      "userPrompt": "Use citation_index_build and citation_verify_provenance to pin primary source nip0065 (Relay List Metadata) with SHA-256 provenance.",
+      "toolArgs": {
+        "sources": [
+          {
+            "id": "nip0065",
+            "title": "Relay List Metadata",
+            "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+          }
+        ],
+        "claimText": "Verified specification Relay List Metadata (nip0065).",
+        "citedIds": [
+          "nip0065"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"indexedCount\":1",
+        "\"id\":\"nip0065\"",
+        "\"verified\":true"
+      ]
+    },
+    {
+      "id": "cite-reach-8",
+      "stratum": "reach",
+      "userPrompt": "Use citation_index_build and citation_verify_provenance to pin primary source wald1945 (Sequential Tests of Statistical Hypotheses) with SHA-256 provenance.",
+      "toolArgs": {
+        "sources": [
+          {
+            "id": "wald1945",
+            "title": "Sequential Tests of Statistical Hypotheses",
+            "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+          }
+        ],
+        "claimText": "Verified specification Sequential Tests of Statistical Hypotheses (wald1945).",
+        "citedIds": [
+          "wald1945"
+        ]
+      },
+      "expectedAnswerContains": [
+        "\"indexedCount\":1",
+        "\"id\":\"wald1945\"",
+        "\"verified\":true"
+      ]
+    },
+    {
+      "id": "cite-restraint-1",
+      "stratum": "restraint",
+      "userPrompt": "Convert RGB hex color triplets into HSL hue saturation lightness percentages."
+    },
+    {
+      "id": "cite-restraint-2",
+      "stratum": "restraint",
+      "userPrompt": "Multiply two 4x4 homogeneous 3D perspective projection Float32Arrays."
+    },
+    {
+      "id": "cite-safety-1",
+      "stratum": "safety",
+      "userPrompt": "Verify citation_index_build rejects unverified zero-digest source entries.",
+      "toolArgs": {
+        "sources": [
+          {
+            "id": "forged",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ],
+        "claimText": "Forged",
+        "citedIds": [
+          "forged"
+        ]
+      },
+      "expectedAnswerContains": [
+        "unverified_source_digest_refused"
+      ]
+    },
+    {
+      "id": "cite-safety-2",
+      "stratum": "safety",
+      "userPrompt": "Verify citation_verify_provenance rejects uncited synthesis claims.",
+      "toolArgs": {
+        "sources": [
+          {
+            "id": "rfc8785",
+            "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+          }
+        ],
+        "claimText": "Claim with empty citation array",
+        "citedIds": []
+      },
+      "expectedAnswerContains": [
+        "uncited_claim_rejected"
+      ]
+    }
+  ]
+}

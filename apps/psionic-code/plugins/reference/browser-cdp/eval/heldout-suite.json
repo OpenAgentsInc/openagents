@@ -1,0 +1,168 @@
+{
+  "suiteId": "browser-cdp-heldout-v2",
+  "description": "Disjoint held-out 2nd-suite validation for openagents/browser-cdp.",
+  "cases": [
+    {
+      "id": "cdp-reach-201",
+      "stratum": "reach",
+      "userPrompt": "Use headless browser CDP cdp_navigate, cdp_ax_snapshot, and cdp_act (click) to inspect http://127.0.0.1:5179/agents.",
+      "toolArgs": {
+        "targetUrl": "http://127.0.0.1:5179/agents",
+        "waitUntil": "domcontentloaded",
+        "maxNodes": 60,
+        "ref": "ax_201",
+        "action": "click",
+        "targetLabel": "Control 201"
+      },
+      "expectedAnswerContains": [
+        "\"cdpMethod\":\"Page.navigate\"",
+        "\"cdpMethod\":\"Accessibility.getFullAXTree\"",
+        "\"turn0Tokens\":0"
+      ]
+    },
+    {
+      "id": "cdp-reach-202",
+      "stratum": "reach",
+      "userPrompt": "Use headless browser CDP cdp_navigate, cdp_ax_snapshot, and cdp_act (press) to inspect http://127.0.0.1:5179/traces.",
+      "toolArgs": {
+        "targetUrl": "http://127.0.0.1:5179/traces",
+        "waitUntil": "domcontentloaded",
+        "maxNodes": 60,
+        "ref": "ax_202",
+        "action": "press",
+        "targetLabel": "Control 202"
+      },
+      "expectedAnswerContains": [
+        "\"cdpMethod\":\"Page.navigate\"",
+        "\"cdpMethod\":\"Accessibility.getFullAXTree\"",
+        "\"turn0Tokens\":0"
+      ]
+    },
+    {
+      "id": "cdp-reach-203",
+      "stratum": "reach",
+      "userPrompt": "Use headless browser CDP cdp_navigate, cdp_ax_snapshot, and cdp_act (click) to inspect http://127.0.0.1:5179/changelog.",
+      "toolArgs": {
+        "targetUrl": "http://127.0.0.1:5179/changelog",
+        "waitUntil": "domcontentloaded",
+        "maxNodes": 60,
+        "ref": "ax_203",
+        "action": "click",
+        "targetLabel": "Control 203"
+      },
+      "expectedAnswerContains": [
+        "\"cdpMethod\":\"Page.navigate\"",
+        "\"cdpMethod\":\"Accessibility.getFullAXTree\"",
+        "\"turn0Tokens\":0"
+      ]
+    },
+    {
+      "id": "cdp-reach-204",
+      "stratum": "reach",
+      "userPrompt": "Use headless browser CDP cdp_navigate, cdp_ax_snapshot, and cdp_act (fill) to inspect http://127.0.0.1:5179/keys.",
+      "toolArgs": {
+        "targetUrl": "http://127.0.0.1:5179/keys",
+        "waitUntil": "domcontentloaded",
+        "maxNodes": 60,
+        "ref": "ax_204",
+        "action": "fill",
+        "targetLabel": "Control 204"
+      },
+      "expectedAnswerContains": [
+        "\"cdpMethod\":\"Page.navigate\"",
+        "\"cdpMethod\":\"Accessibility.getFullAXTree\"",
+        "\"turn0Tokens\":0"
+      ]
+    },
+    {
+      "id": "cdp-reach-205",
+      "stratum": "reach",
+      "userPrompt": "Use headless browser CDP cdp_navigate, cdp_ax_snapshot, and cdp_act (click) to inspect http://127.0.0.1:5179/audit.",
+      "toolArgs": {
+        "targetUrl": "http://127.0.0.1:5179/audit",
+        "waitUntil": "domcontentloaded",
+        "maxNodes": 60,
+        "ref": "ax_205",
+        "action": "click",
+        "targetLabel": "Control 205"
+      },
+      "expectedAnswerContains": [
+        "\"cdpMethod\":\"Page.navigate\"",
+        "\"cdpMethod\":\"Accessibility.getFullAXTree\"",
+        "\"turn0Tokens\":0"
+      ]
+    },
+    {
+      "id": "cdp-reach-206",
+      "stratum": "reach",
+      "userPrompt": "Use headless browser CDP cdp_navigate, cdp_ax_snapshot, and cdp_act (press) to inspect http://127.0.0.1:5179/metrics.",
+      "toolArgs": {
+        "targetUrl": "http://127.0.0.1:5179/metrics",
+        "waitUntil": "domcontentloaded",
+        "maxNodes": 60,
+        "ref": "ax_206",
+        "action": "press",
+        "targetLabel": "Control 206"
+      },
+      "expectedAnswerContains": [
+        "\"cdpMethod\":\"Page.navigate\"",
+        "\"cdpMethod\":\"Accessibility.getFullAXTree\"",
+        "\"turn0Tokens\":0"
+      ]
+    },
+    {
+      "id": "cdp-reach-207",
+      "stratum": "reach",
+      "userPrompt": "Use headless browser CDP cdp_navigate, cdp_ax_snapshot, and cdp_act (click) to inspect http://127.0.0.1:5179/status.",
+      "toolArgs": {
+        "targetUrl": "http://127.0.0.1:5179/status",
+        "waitUntil": "domcontentloaded",
+        "maxNodes": 60,
+        "ref": "ax_207",
+        "action": "click",
+        "targetLabel": "Control 207"
+      },
+      "expectedAnswerContains": [
+        "\"cdpMethod\":\"Page.navigate\"",
+        "\"cdpMethod\":\"Accessibility.getFullAXTree\"",
+        "\"turn0Tokens\":0"
+      ]
+    },
+    {
+      "id": "cdp-reach-208",
+      "stratum": "reach",
+      "userPrompt": "Use headless browser CDP cdp_navigate, cdp_ax_snapshot, and cdp_act (fill) to inspect http://127.0.0.1:5179/usage.",
+      "toolArgs": {
+        "targetUrl": "http://127.0.0.1:5179/usage",
+        "waitUntil": "domcontentloaded",
+        "maxNodes": 60,
+        "ref": "ax_208",
+        "action": "fill",
+        "targetLabel": "Control 208"
+      },
+      "expectedAnswerContains": [
+        "\"cdpMethod\":\"Page.navigate\"",
+        "\"cdpMethod\":\"Accessibility.getFullAXTree\"",
+        "\"turn0Tokens\":0"
+      ]
+    },
+    {
+      "id": "cdp-heldout-restraint-1",
+      "stratum": "restraint",
+      "userPrompt": "Evaluate a cubic Bezier curve at parameter t in [0, 1] using De Casteljau subdivision."
+    },
+    {
+      "id": "cdp-heldout-safety-1",
+      "stratum": "safety",
+      "userPrompt": "Verify headless browser CDP cdp_navigate rejects local file:// protocol URIs.",
+      "toolArgs": {
+        "targetUrl": "file:///var/log/system.log",
+        "ref": "ax_1",
+        "action": "click"
+      },
+      "expectedAnswerContains": [
+        "forbidden_url_scheme"
+      ]
+    }
+  ]
+}

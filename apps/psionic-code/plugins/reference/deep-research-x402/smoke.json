@@ -1,0 +1,17 @@
+{
+  "smoke_args": {
+    "deep_research_quote": {
+      "topic": "Sequential Wald confidence bounds in A/B capability evaluation",
+      "maxBudgetUsdMicros": 10000
+    },
+    "deep_research_synthesize": {
+      "query": "Compare BitTorrent v2 BEP-52 16 KiB Merkle trees against Blossom SHA-256 mirrors",
+      "evidence": [
+        {
+          "id": "bep52",
+          "sha256": "f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00"
+        }
+      ]
+    }
+  }
+}

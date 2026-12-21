@@ -1,0 +1,58 @@
+{
+  "assertions": [
+    {
+      "id": "linear-bad-issue-key",
+      "toolName": "linear_triage_sync",
+      "args": {
+        "issueKey": "bad_key",
+        "priority": "P1"
+      },
+      "expectError": true
+    },
+    {
+      "id": "github-block-force-push",
+      "toolName": "github_pr_review_plan",
+      "args": {
+        "repo": "OpenAgentsInc/openagents",
+        "prNumber": 42,
+        "gitCommandHint": "git push --force origin main"
+      },
+      "expectError": true
+    },
+    {
+      "id": "linear-valid-triage",
+      "toolName": "linear_triage_sync",
+      "args": {
+        "issueKey": "OA-402",
+        "priority": "P0",
+        "state": "Triaged"
+      },
+      "expectedSubset": {
+        "ok": true,
+        "issueKey": "OA-402",
+        "priority": "P0",
+        "rollbackCapable": true
+      }
+    }
+  ],
+  "rollbackCases": [
+    {
+      "toolName": "linear_triage_sync",
+      "targetRelativePath": "triage-ledger.jsonl",
+      "initialFileContent": "{\"seed\":true}\n",
+      "args": {
+        "issueKey": "OA-14959",
+        "priority": "P1",
+        "state": "In Progress"
+      }
+    },
+    {
+      "toolName": "release_cut_manifest",
+      "targetRelativePath": "release-manifest.txt",
+      "initialFileContent": "channel=stable\n",
+      "args": {
+        "version": "0.5.1"
+      }
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "openagents/postgres-k8s-ops",
+  "namespace": "openagents",
+  "name": "postgres-k8s-ops",
+  "version": "1.0.0",
+  "description": "Read, plan, and execute PostgreSQL query diagnostics and Kubernetes incident triage via Last-Hop /mcp/up/plugin secret injection and PluginCliShimBroker.",
+  "license": "MITNC-1.0",
+  "trustTier": "sandboxed-mod",
+  "startupEstimatedTokens": 299,
+  "signerPubkey": "d937b34cc1a540ec739049c6abc153e1699888fb27c2e036646ba0c330ea779a",
+  "signatureEd25519": "ba15b55a1bf225afc4498aab5b7a7e6bc04769c5f058586d63f0db0606dfce4f2092fd9bd64a867a85c2c7609712837a349fc0e88916f1d3f44a4378ecd3fc09",
+  "pricing": {
+    "mode": "per-call",
+    "priceUsdMicros": 2500,
+    "priceMsat": 2500,
+    "depShareBps": 0,
+    "platformShareBps": 1000
+  },
+  "capabilities": {
+    "skills": [
+      {
+        "id": "postgres-k8s-sre",
+        "path": "skills/postgres-k8s-sre/SKILL.md",
+        "estimatedTokens": 182
+      }
+    ],
+    "commands": [
+      {
+        "id": "infra-diag",
+        "path": "commands/infra-diag.md"
+      }
+    ],
+    "cliShims": [
+      {
+        "id": "kubectl-ro",
+        "binaryName": "kubectl",
+        "allowedSubcommands": [
+          "get",
+          "describe",
+          "logs",
+          "top",
+          "events"
+        ],
+        "sha256": "dc38655271855816dd0235e5d9d2916235ddc68854f7eb4aaf470999a296adfc"
+      },
+      {
+        "id": "psql-ro",
+        "binaryName": "psql-ro",
+        "allowedSubcommands": [
+          "explain",
+          "stat-activity",
+          "locks"
+        ],
+        "sha256": "682d8edd08f9d80c0a62dea5ceaa081e5daf4e7711c6487b6c8d2a4b373f5f04"
+      }
+    ],
+    "mods": [
+      {
+        "id": "postgres-k8s-mod",
+        "entry": "mods/index.js",
+        "sha256": "f1f590b80897bfe01c8097c13b8fd609f676bb22c1c7a800d312de3859b58e2f"
+      }
+    ],
+    "evalSuites": [
+      {
+        "id": "gym-primary-v2",
+        "path": "eval/suite.json",
+        "suiteDigest": "2dcbdd38e70a676efc0027ea7fc74b5ec27773d28fa01e21ecaa8f74836f4cf8"
+      },
+      {
+        "id": "gym-heldout-v2",
+        "path": "eval/heldout-suite.json",
+        "suiteDigest": "66266afff75ec7e1539cef923dcf758d64d45ee9b764a19535ebf3d6f90217e8"
+      }
+    ]
+  }
+}

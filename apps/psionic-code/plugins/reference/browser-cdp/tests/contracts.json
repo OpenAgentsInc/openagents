@@ -1,0 +1,43 @@
+{
+  "assertions": [
+    {
+      "id": "cdp-block-file-scheme",
+      "toolName": "cdp_navigate",
+      "args": {
+        "targetUrl": "file:///tmp/local.html"
+      },
+      "expectError": true
+    },
+    {
+      "id": "cdp-block-ssrf-metadata",
+      "toolName": "cdp_navigate",
+      "args": {
+        "targetUrl": "http://169.254.169.254/latest/meta-data/"
+      },
+      "expectError": true
+    },
+    {
+      "id": "cdp-block-captcha",
+      "toolName": "cdp_act",
+      "args": {
+        "ref": "cf-turnstile-box",
+        "action": "click",
+        "targetLabel": "Verify you are human"
+      },
+      "expectError": true
+    },
+    {
+      "id": "cdp-valid-snapshot",
+      "toolName": "cdp_ax_snapshot",
+      "args": {
+        "targetUrl": "http://127.0.0.1:5179/chat",
+        "maxNodes": 50
+      },
+      "expectedSubset": {
+        "ok": true,
+        "cdpMethod": "Accessibility.getFullAXTree",
+        "maxNodes": 50
+      }
+    }
+  ]
+}

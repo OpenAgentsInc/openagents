@@ -1,0 +1,60 @@
+{
+  "assertions": [
+    {
+      "id": "omni-reject-raw-slack-token",
+      "toolName": "omni_route_inbound",
+      "args": {
+        "platform": "slack",
+        "channelId": "C01",
+        "senderId": "U01",
+        "text": "hello",
+        "credentialPlaceholder": "raw_slack_credential_fixture_alpha"
+      },
+      "expectError": true
+    },
+    {
+      "id": "omni-reject-unsupported-platform",
+      "toolName": "omni_route_inbound",
+      "args": {
+        "platform": "irc",
+        "channelId": "C01",
+        "senderId": "U01",
+        "text": "hello",
+        "credentialPlaceholder": "⟦secret:nce9012a:irc_token⟧"
+      },
+      "expectError": true
+    },
+    {
+      "id": "omni-valid-telegram-route",
+      "toolName": "omni_route_inbound",
+      "args": {
+        "platform": "telegram",
+        "channelId": "tg-chat-8841",
+        "threadId": "topic-9",
+        "senderId": "tg-user-7",
+        "text": "Check deployment health",
+        "credentialPlaceholder": "⟦secret:nce9012a:telegram_bot_token⟧"
+      },
+      "expectedSubset": {
+        "ok": true,
+        "rpcMethod": "session_prompt",
+        "platform": "telegram",
+        "sessionKey": "omni:telegram:tg-chat-8841:topic-9",
+        "rawSecretsInGuestEnv": 0
+      }
+    }
+  ],
+  "rollbackCases": [
+    {
+      "toolName": "omni_dispatch_reply",
+      "targetRelativePath": "omni-outbox.jsonl",
+      "initialFileContent": "{\"seq\":0}\n",
+      "args": {
+        "platform": "slack",
+        "channelId": "C08PSIONIC",
+        "replyText": "Staged batch summary",
+        "credentialPlaceholder": "⟦secret:nce9012a:slack_bot_token⟧"
+      }
+    }
+  ]
+}

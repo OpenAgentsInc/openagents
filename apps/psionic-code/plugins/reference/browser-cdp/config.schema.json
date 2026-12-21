@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "openagents/browser-cdp settings",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "headless": {
+      "type": "boolean",
+      "default": true
+    },
+    "muteAudio": {
+      "type": "boolean",
+      "default": true
+    },
+    "maxAxNodes": {
+      "type": "integer",
+      "minimum": 10,
+      "maximum": 500,
+      "default": 120
+    }
+  }
+}

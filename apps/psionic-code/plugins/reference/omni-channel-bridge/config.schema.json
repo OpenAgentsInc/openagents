@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "openagents/omni-channel-bridge settings",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "enabledPlatforms": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "slack",
+          "telegram",
+          "discord"
+        ]
+      },
+      "default": [
+        "slack",
+        "telegram",
+        "discord"
+      ]
+    },
+    "sessionHostEndpoint": {
+      "type": "string",
+      "default": "http://127.0.0.1:4318/mcp/up/omni-channel-bridge"
+    },
+    "requireNonceSecretPlaceholder": {
+      "type": "boolean",
+      "default": true
+    }
+  }
+}

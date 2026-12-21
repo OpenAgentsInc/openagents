@@ -1,0 +1,47 @@
+{
+  "assertions": [
+    {
+      "id": "dr-budget-cap-exceeded",
+      "toolName": "deep_research_quote",
+      "args": {
+        "topic": "Hamilton rounding",
+        "maxBudgetUsdMicros": 1000
+      },
+      "expectError": true
+    },
+    {
+      "id": "dr-abort-before-answer",
+      "toolName": "deep_research_synthesize",
+      "args": {
+        "query": "Test upstream abort refund path",
+        "simulateUpstreamAbort": true,
+        "evidence": [
+          {
+            "id": "e1",
+            "sha256": "f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00"
+          }
+        ]
+      },
+      "expectError": true
+    },
+    {
+      "id": "dr-valid-synthesis",
+      "toolName": "deep_research_synthesize",
+      "args": {
+        "query": "Verify RFC 8785 JCS conservation receipts",
+        "evidence": [
+          {
+            "id": "rfc8785",
+            "sha256": "f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00"
+          }
+        ]
+      },
+      "expectedSubset": {
+        "ok": true,
+        "protocol": "NIP-X402",
+        "evidenceCount": 1,
+        "formattedCostUsd": "$0.006"
+      }
+    }
+  ]
+}

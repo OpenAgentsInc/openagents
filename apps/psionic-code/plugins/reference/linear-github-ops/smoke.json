@@ -1,0 +1,16 @@
+{
+  "smoke_args": {
+    "linear_triage_sync": {
+      "issueKey": "OA-14959",
+      "priority": "P1",
+      "state": "In Progress"
+    },
+    "github_pr_review_plan": {
+      "repo": "OpenAgentsInc/openagents",
+      "prNumber": 14959
+    },
+    "release_cut_manifest": {
+      "version": "0.5.0"
+    }
+  }
+}
