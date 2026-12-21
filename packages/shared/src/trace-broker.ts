@@ -690,14 +690,14 @@ export const scoreTraceValuation = (
   const noveltyScore = Math.min(1, features.noveltySignals.length * 0.35)
 
   const rawBase =
-    25 +
-    180 * outcomeScore +
-    220 * recoveryScore +
-    100 * complexityScore +
-    75 * noveltyScore
-  const clampedBase = Math.max(25, Math.min(1000, rawBase))
+    1 +
+    4 * outcomeScore +
+    5 * recoveryScore +
+    3 * complexityScore +
+    2 * noveltyScore
+  const clampedBase = Math.max(1, Math.min(15, rawBase))
   const payoutSats = Math.max(
-    10,
+    1,
     Math.round(clampedBase * provenanceMultiplier * visibilityMultiplier)
   )
 

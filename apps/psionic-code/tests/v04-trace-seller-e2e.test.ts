@@ -436,7 +436,8 @@ describe("Psionic Code v0.5+ Trace Seller E2E (Agent + Live HTTP Data Broker + S
       })
       expect(estRes.ok).toBe(true)
       const quote = (JSON.parse(estRes.content) as { quote: BrokerQuoteV1 }).quote
-      expect(quote.totalPayoutSats).toBeGreaterThan(500)
+      expect(quote.totalPayoutSats).toBeGreaterThanOrEqual(1)
+      expect(quote.totalPayoutSats).toBeLessThanOrEqual(25)
 
       const sellRes = await callTool("trace_seller_sell", { quoteId: quote.quoteId })
       expect(sellRes.ok).toBe(true)
@@ -464,10 +465,11 @@ describe("Psionic Code v0.5+ Trace Seller E2E (Agent + Live HTTP Data Broker + S
       expect(archivedEntry!.rawAtif).not.toContain("leader monkey parrot")
 
       // 4. Outbound `spark_wallet_withdraw` refuses without interactive approval, succeeds with approval!
-      const extInv = sparkHub.registerInvoice("external-cold-wallet", 200, "Cold storage sweep")
+      const withdrawSats = Math.max(1, Math.floor(quote.totalPayoutSats / 2))
+      const extInv = sparkHub.registerInvoice("external-cold-wallet", withdrawSats, "Cold storage sweep")
       const unapprovedWithdraw = await callTool("spark_wallet_withdraw", {
         destination: extInv.bolt11,
-        amountSats: 200,
+        amountSats: withdrawSats,
         idempotencyKey: "wd_v04_1"
       })
       expect(unapprovedWithdraw.ok).toBe(false)
@@ -478,7 +480,7 @@ describe("Psionic Code v0.5+ Trace Seller E2E (Agent + Live HTTP Data Broker + S
         "spark_wallet_withdraw",
         {
           destination: extInv.bolt11,
-          amountSats: 200,
+          amountSats: withdrawSats,
           idempotencyKey: "wd_v04_1"
         },
         {
@@ -490,9 +492,9 @@ describe("Psionic Code v0.5+ Trace Seller E2E (Agent + Live HTTP Data Broker + S
       )
       expect(promptedWithdraw).toBe(true)
       expect(approvedWithdraw.ok).toBe(true)
-      expect(sparkHub.getWalletBalance("external-cold-wallet")).toBe(200)
+      expect(sparkHub.getWalletBalance("external-cold-wallet")).toBe(withdrawSats)
       expect(sparkHub.getWalletBalance("psionic-seller-wallet")).toBe(
-        quote.totalPayoutSats - 200
+        quote.totalPayoutSats - withdrawSats
       )
 
       // 5. `/dave` and `/broker` dispatch structured Dave negotiation prompts while enabled

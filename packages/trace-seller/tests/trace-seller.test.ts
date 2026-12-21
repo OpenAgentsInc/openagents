@@ -505,7 +505,8 @@ describe("@openagentsinc/trace-seller v0.4+ plugin & embedded Spark wallet", () 
       const estData = JSON.parse(
         (estRpc?.result as { content: Array<{ text: string }> }).content[0]!.text
       ) as { quote: BrokerQuoteV1 }
-      expect(estData.quote.totalPayoutSats).toBeGreaterThan(500)
+      expect(estData.quote.totalPayoutSats).toBeGreaterThanOrEqual(1)
+      expect(estData.quote.totalPayoutSats).toBeLessThanOrEqual(25)
 
       const sellRpc = await handleMcpJsonRpcMessage(orchestrator, {
         jsonrpc: "2.0",

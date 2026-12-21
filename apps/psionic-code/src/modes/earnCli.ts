@@ -160,7 +160,7 @@ export async function runEarnCli(
         `Psionic Code Earn Mode · ${overview.state.enabled ? "ON (active)" : "OFF (paused)"}`,
         `Concierge:  ${EARN_CONCIERGE_MODEL_ID} (free via OpenAgents Cloud · ${overview.cloudAuthenticated ? `logged in${overview.cloudEmail ? ` as ${overview.cloudEmail}` : ""}` : "run psionic-code login"})`,
         `Wallet:     ₿ ${formatSatsNumber(overview.walletBalanceSats)} sats (${overview.walletInitialized ? "initialized" : "not initialized"})`,
-        `Unsold:     ${overview.unsoldEligibleCount} eligible trace(s) (~₿ ${formatSatsNumber(overview.estimatedPrivateTotalSats)}–${formatSatsNumber(overview.estimatedPublicTotalSats)} sats)`,
+        `Unsold:     ${overview.unsoldEligibleCount} eligible trace(s) (estimate: ~₿ ${formatSatsNumber(overview.estimatedPrivateTotalSats)}–${formatSatsNumber(overview.estimatedPublicTotalSats)} sats; final payout quoted on offer)`,
         `Settled:    ₿ ${formatSatsNumber(overview.state.stats.totalEarnedSats)} sats across ${overview.state.stats.settledTraceCount} trace(s)`,
         "Lanes:",
         ...overview.lanes.map(
@@ -190,11 +190,11 @@ export async function runEarnCli(
       const pubTotal = traces.reduce((s, t) => s + t.estimatedPublicSats, 0)
       out(
         [
-          `Found ${traces.length} unsold eligible coding session(s) (~₿ ${formatSatsNumber(privTotal)} private / ~₿ ${formatSatsNumber(pubTotal)} public sats):`,
+          `Found ${traces.length} unsold eligible coding session(s) (estimate: ~₿ ${formatSatsNumber(privTotal)} private / ~₿ ${formatSatsNumber(pubTotal)} public sats):`,
           ...traces.map((t) => {
             const reapTag =
               t.expiresInDays !== undefined ? ` [reaps in ${t.expiresInDays}d]` : ""
-            return `  • [${t.sourceHarness}]${reapTag} ${t.sessionId} · ${t.stepCount} steps (${t.toolCallCount} tools) · ~₿ ${formatSatsNumber(t.estimatedPrivateSats)}–${formatSatsNumber(t.estimatedPublicSats)} sats`
+            return `  • [${t.sourceHarness}]${reapTag} ${t.sessionId} · ${t.stepCount} steps (${t.toolCallCount} tools) · est. ₿ ${formatSatsNumber(t.estimatedPrivateSats)}–${formatSatsNumber(t.estimatedPublicSats)} sats`
           }),
           "Open `/earn` in Psionic Code to scrub secrets, review the Dave NIP-44 v2 Offer Card, and settle 0-fee Spark sats."
         ].join("\n") + "\n"

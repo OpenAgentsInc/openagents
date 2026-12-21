@@ -13,7 +13,6 @@ import {
   subscribeEarnStateChanges,
   updateEarnModeStateSync
 } from "../earn/earnState.ts"
-import { scanEarnUnsoldTraces } from "../earn/earnTools.ts"
 import { isEarnFeatureEnabled } from "../features.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import { getPsionicWalletRuntime } from "../wallet/walletRuntime.ts"
@@ -167,16 +166,11 @@ export const earnCapabilities: EarnCapabilities = {
         onBadgeText("")
         return
       }
-      const unsold = await scanEarnUnsoldTraces({ limit: 15 }).catch(() => [])
-      if (disposed) return
-      const minSats = unsold.reduce((s, t) => s + t.estimatedPrivateSats, 0)
       onBadgeText(
         formatEarnRailPill({
           pluginEnabled,
           earnModeEnabled: state.enabled,
-          showRailHints: state.showRailHints,
-          unsoldEligibleCount: unsold.length,
-          estimatedMinSats: minSats
+          showRailHints: state.showRailHints
         })
       )
     }

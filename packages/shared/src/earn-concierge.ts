@@ -240,15 +240,14 @@ export function formatEarnRailPill(input: {
   readonly pluginEnabled: boolean
   readonly earnModeEnabled: boolean
   readonly showRailHints: boolean
-  readonly unsoldEligibleCount: number
-  readonly estimatedMinSats: number
+  readonly unsoldEligibleCount?: number | undefined
+  readonly estimatedMinSats?: number | undefined
 }): string {
   if (!input.pluginEnabled || !input.earnModeEnabled || !input.showRailHints) {
     return ""
   }
-  if (input.unsoldEligibleCount > 0 && input.estimatedMinSats > 0) {
-    return `⚡ /earn (+~${input.estimatedMinSats.toLocaleString("en-US")} sats)`
-  }
+  // Never display unquoted sat estimates on the bottom footer rail; estimates belong
+  // strictly inside `/earn` with an explicit estimate label.
   return "⚡ /earn"
 }
 

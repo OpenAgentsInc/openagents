@@ -257,7 +257,7 @@ export async function computeEarnLocalOverview(
         availability: "live",
         summary:
           unsold.length > 0
-            ? `${unsold.length} unsold trace(s) ready (~${estimatedPrivateTotalSats}–${estimatedPublicTotalSats} sats via Dave Spark L2)`
+            ? `${unsold.length} unsold trace(s) ready (estimate: ~${estimatedPrivateTotalSats}–${estimatedPublicTotalSats} sats; final payout quoted on offer)`
             : "0 new eligible traces right now (4+ steps & 2+ tool calls qualify)"
       },
       {

@@ -257,11 +257,11 @@ export class DavePolicyLedger {
   constructor(opts?: DavePolicyLedgerOptions) {
     this.hmacSecret = opts?.quoteHmacSecret ?? crypto.randomBytes(32).toString("hex")
     this.quoteTtlMs = opts?.quoteTtlMs ?? 15 * 60 * 1_000
-    this.maxPerTraceSats = opts?.maxPerTraceSats ?? 250
-    this.minPayableSats = opts?.minPayableSats ?? 10
+    this.maxPerTraceSats = opts?.maxPerTraceSats ?? 25
+    this.minPayableSats = opts?.minPayableSats ?? 1
     this.maxBonusBps = Math.min(2_000, Math.max(0, opts?.maxBonusBps ?? 2_000))
-    this.maxDailySellerSats = opts?.maxDailySellerSats ?? 2_000
-    this.maxDailyGlobalSats = opts?.maxDailyGlobalSats ?? 25_000
+    this.maxDailySellerSats = opts?.maxDailySellerSats ?? 250
+    this.maxDailyGlobalSats = opts?.maxDailyGlobalSats ?? 5_000
     this.payoutScaleFactor = opts?.payoutScaleFactor ?? 1.0
     this.activeDemandTags = new Set(opts?.activeDemandTags ?? DEFAULT_DAVE_DEMAND_TAGS)
     this.verifyCloudIds =

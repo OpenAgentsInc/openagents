@@ -127,7 +127,8 @@ describe("Earn Mode Concierge Contracts & Approval Vault PBT (#14979)", () => {
         if (!pluginEnabled || !earnModeEnabled || !showRailHints) {
           expect(pill).toBe("")
         } else {
-          expect(pill.startsWith("⚡ /earn")).toBe(true)
+          expect(pill).toBe("⚡ /earn")
+          expect(pill).not.toContain("sats")
         }
       }
     )

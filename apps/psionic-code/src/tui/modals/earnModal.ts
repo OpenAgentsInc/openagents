@@ -484,12 +484,26 @@ export function renderEarnModal(
   const statusPill = ov.state.enabled ? "ON" : "PAUSED"
   const unsoldLabel =
     ov.unsoldEligibleCount > 0
-      ? `${ov.unsoldEligibleCount} unsold (~₿ ${formatSatsNumber(ov.estimatedPrivateTotalSats)}–${formatSatsNumber(ov.estimatedPublicTotalSats)} sats)`
+      ? `${ov.unsoldEligibleCount} unsold trace(s)`
       : "0 unsold traces"
+  const estimateLine =
+    ov.unsoldEligibleCount > 0
+      ? `Estimate (unquoted): ~₿ ${formatSatsNumber(ov.estimatedPrivateTotalSats)}–${formatSatsNumber(ov.estimatedPublicTotalSats)} sats across ${ov.unsoldEligibleCount} trace(s) · final payout set on offer`
+      : "Estimate (unquoted): 0 eligible local traces found yet"
   root.add(
     new TextRenderable(renderer, {
       id: "psionic-earn-header",
       content: t`${bold(fg(theme.text.primary)(`⚡ Earn Mode [${statusPill}]`))}  ${bold(fg(theme.text.accent)(`₿ ${formatSatsNumber(ov.walletBalanceSats)} sats`))}  ${fg(theme.text.muted)(`${unsoldLabel} · Gemini Helium ($0.00)`)}`,
+      width: "100%",
+      height: 1,
+      flexShrink: 0,
+      truncate: true
+    })
+  )
+  root.add(
+    new TextRenderable(renderer, {
+      id: "psionic-earn-estimate",
+      content: t`${fg(theme.text.secondary)(estimateLine)}`,
       width: "100%",
       height: 1,
       flexShrink: 0,
