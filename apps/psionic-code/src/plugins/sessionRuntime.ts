@@ -670,6 +670,8 @@ export class PluginSessionRuntime {
 
   reload(): ReconciledPluginCatalog {
     const cwd = this.options.getCwd()
+    const prevAdmittedSnapshots = this.getAdmittedSnapshots()
+    const prevAdmittedIds = new Set(prevAdmittedSnapshots.map((s) => s.pluginId))
     const nextCatalog = reconcilePlugins({
       cwd,
       ...(this.options.homeDir !== undefined ? { homeDir: this.options.homeDir } : {}),
@@ -691,11 +693,43 @@ export class PluginSessionRuntime {
         !this.evictedPluginIds.has(snap.pluginId.toLowerCase()) &&
         !this.revocationSubscriber.isPluginReleaseBlocked(snap.pluginId, snap.releaseDigest)
     )
+    const nextAdmittedIds = new Set(unblockedSnapshots.map((s) => s.pluginId))
+    let removedAnyPlugin = false
+    for (const prevId of prevAdmittedIds) {
+      if (!nextAdmittedIds.has(prevId)) {
+        removedAnyPlugin = true
+        this.cliShimBroker?.revokePluginShims(prevId)
+      }
+    }
+    if (removedAnyPlugin) {
+      this.capabilityRegistry = createCapabilityProjectionRegistry([], { workspaceRoot: cwd })
+      if (this.modWorkerSupervisor) {
+        const oldSupervisor = this.modWorkerSupervisor
+        this.modWorkerSupervisor = undefined
+        void runPluginRuntimeBoundary(oldSupervisor.closeEffect).catch(() => {})
+      }
+    }
     this.admittedPin = admitSessionPlugins({
       sessionId: this.options.sessionId,
       snapshots: unblockedSnapshots,
       prevDigest: this.admittedPin?.nipRunRecord.eventId ?? null
     })
+    if (this.cliShimBroker) {
+      const broker = this.cliShimBroker
+      for (const entry of this.getAdmittedEntries()) {
+        if (prevAdmittedIds.has(entry.effectiveSnapshot.pluginId)) continue
+        const caps = normalizePluginCapabilities(entry.effectiveSnapshot.capabilities)
+        for (const slot of caps.cliShims) {
+          void broker
+            .registerShim({
+              pluginId: entry.effectiveSnapshot.pluginId,
+              slot,
+              ...(entry.grant ? { grant: entry.grant } : {})
+            })
+            .catch(() => {})
+        }
+      }
+    }
     this.syncPolicyEngine()
     this.options.onPluginsChanged?.(this.getAdmittedEntries())
     return nextCatalog
@@ -928,6 +962,8 @@ export class PluginSessionRuntime {
         sub === "add" ||
         sub === "enable" ||
         sub === "disable" ||
+        sub === "reset-defaults" ||
+        sub === "reset" ||
         sub === "approve" ||
         sub === "remove" ||
         sub === "uninstall" ||

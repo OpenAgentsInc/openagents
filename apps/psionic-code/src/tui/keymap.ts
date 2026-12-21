@@ -37,7 +37,7 @@ export const CONTEXT_PRIORITIES: Readonly<Record<KeymapContext, number>> = {
 export const PsionicKeyCommand = Schema.Literals([
   "global.toggleThinking", "global.toggleTodoOverlay", "global.backgroundTask", "global.clear", "global.cyclePrimaryModel", "global.cyclePermissionMode",
   "global.scrollUp", "global.scrollDown", "global.transcriptSearch", "global.openModelPicker",
-  "global.openThemePicker", "global.openConfigPicker", "global.openMcpPicker", "global.openGlobalSearch",
+  "global.openThemePicker", "global.openConfigPicker", "global.openMcpPicker", "global.openPluginsControlCenter", "global.openGlobalSearch",
   "global.openHelp", "global.openRewind", "global.suspend", "global.interruptOrExit", "global.cancelOrBack",
   "composer.openExternalEditor", "composer.stashToggle", "composer.reverseHistorySearch",
   "composer.undo", "composer.redo", "composer.yank", "composer.yankPop",
@@ -96,6 +96,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<Omit<KeybindingSpec, "source">> 
   kb("global", "ctrl+x t", "global.toggleTodoOverlay", "Toggle todo checklist overlay (auto / compact / hidden)"),
   kb("global", "ctrl+x ctrl+c", "global.openConfigPicker", "Open interactive settings overlay"),
   kb("global", "ctrl+x ctrl+p", "global.openMcpPicker", "Open interactive MCP server overlay"),
+  kb("global", "ctrl+x p", "global.openPluginsControlCenter", "Open extensions control center"),
   kb("global", "ctrl+x ctrl+f", "global.openGlobalSearch", "Open unified global search palette"),
   kb("global", "ctrl+z", "global.suspend", "Suspend Psionic Code to background shell"),
   kb("global", "ctrl+c", "global.interruptOrExit", "Interrupt active turn or press twice to exit"),

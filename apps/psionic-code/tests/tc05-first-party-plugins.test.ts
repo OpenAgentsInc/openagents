@@ -490,6 +490,9 @@ describe("TC-05 (#14958): First-Party Extracted Plugins, Sandbox Confinement & S
       "psionic/oa-notebooks"
     ])
     expect(controller.getState().defaultCatalogEntries).toHaveLength(4)
+    expect(controller.getState().showDefaultCatalog).toBe(true)
+    controller.handleKey({ name: "c", sequence: "c", ctrl: false, meta: false, shift: false })
+    expect(controller.getState().showDefaultCatalog).toBe(false)
     controller.handleKey({ name: "c", sequence: "c", ctrl: false, meta: false, shift: false })
     expect(controller.getState().showDefaultCatalog).toBe(true)
     controller.installDefaultCatalogPlugin("psionic/oa-pdf")

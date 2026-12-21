@@ -562,6 +562,7 @@ export const isSettingsRoute = (route: AppRoute): boolean =>
   route._tag === "SettingsKeybindings" ||
   route._tag === "SettingsAccounts" ||
   route._tag === "SettingsNotifications" ||
+  route._tag === "SettingsExtensions" ||
   route._tag === "SettingsVoice" ||
   route._tag === "SettingsUsage" ||
   route._tag === "SettingsDiagnostics" ||
@@ -656,7 +657,9 @@ export const authRedirectPathForRoute = (route: AppRoute): string =>
                                   ? "/settings/accounts"
                                   : route._tag === "SettingsNotifications"
                                     ? "/settings/notifications"
-                                    : route._tag === "SettingsVoice"
+                                    : route._tag === "SettingsExtensions"
+                                      ? "/settings/extensions"
+                                      : route._tag === "SettingsVoice"
                                       ? "/settings/voice"
                                       : route._tag === "SettingsUsage"
                                         ? "/settings/usage"

@@ -1583,21 +1583,13 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
         if (!mod) return false
         const initialPluginId = modalOpts.args?.trim() || undefined
         const { descriptor } = mod.createPluginsControlCenterModalDescriptor({
-          cwd,
-          homeDir,
-          ...(initialPluginId ? { initialPluginId } : {}),
-          onChange: redraw,
+          cwd, homeDir, ...(initialPluginId ? { initialPluginId } : {}), onChange: redraw,
           onClose: (res) => {
-            if (res.mutated) {
-              session?.reloadSettingsCascade?.()
-              deps.onUpdateChrome?.()
-            }
+            if (res.mutated) { session?.reloadPlugins?.(); session?.reloadSettingsCascade?.(); deps.onUpdateChrome?.() }
             redraw()
           }
         })
-        pushWithRedraw(descriptor, (r, c, th) =>
-          mod.renderPluginsControlCenterModal(r, c, th, descriptor.getState())
-        )
+        pushWithRedraw(descriptor, (r, c, th) => mod.renderPluginsControlCenterModal(r, c, th, descriptor.getState()))
         return true
       }
 

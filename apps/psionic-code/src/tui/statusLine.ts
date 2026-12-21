@@ -88,6 +88,7 @@ export interface StatusLineSessionSnapshot {
     readonly permission_mode: string
     readonly execution_mode: "local"
     readonly streaming?: boolean | undefined
+    readonly bare_model?: boolean | undefined
   }
   readonly capability_provenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
   readonly provenance_pills?: ReadonlyArray<string> | undefined
@@ -128,6 +129,7 @@ export interface BuildStatusLineSnapshotInput {
   readonly linesRemoved?: number | undefined
   readonly permissionMode?: string | undefined
   readonly streaming?: boolean | undefined
+  readonly bareModelMode?: boolean | undefined
   readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
   readonly voiceState?: Pick<TuiVoiceSessionState, "active" | "muted" | "speaking" | "mode"> | undefined
 }
@@ -288,7 +290,8 @@ export function buildStatusLineSnapshot(
     mode: {
       permission_mode: input.permissionMode ?? "default",
       execution_mode: "local",
-      ...(input.streaming !== undefined ? { streaming: input.streaming } : {})
+      ...(input.streaming !== undefined ? { streaming: input.streaming } : {}),
+      ...(input.bareModelMode !== undefined ? { bare_model: input.bareModelMode } : {})
     },
     ...(input.capabilityProvenance && input.capabilityProvenance.length > 0
       ? {

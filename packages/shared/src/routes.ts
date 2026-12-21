@@ -56,6 +56,7 @@ export const AppRoute = Route.union({
   SettingsRateLimits: Route.make("/settings/rate-limits"),
   SettingsPrivacy: Route.make("/settings/privacy"),
   SettingsNotifications: Route.make("/settings/notifications"),
+  SettingsExtensions: Route.make("/settings/extensions"),
   SettingsVoice: Route.make("/settings/voice"),
   SettingsUsage: Route.make("/settings/usage"),
   SettingsKeybindings: Route.make("/settings/keybindings"),

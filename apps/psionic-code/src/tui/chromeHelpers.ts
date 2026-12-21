@@ -377,6 +377,7 @@ export function buildHudFooterSnapshot(options: {
   readonly tbenchBadge?: string | undefined
   readonly todoSummary?: string | undefined
   readonly usageBadge?: string | undefined
+  readonly bareModelMode?: boolean | undefined
   readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
   readonly rightText: string
   readonly columns: number
@@ -400,12 +401,17 @@ export function buildHudFooterSnapshot(options: {
       : undefined
 
   const provenanceBadge = formatFooterProvenanceBadge(options.capabilityProvenance)
-  const effectiveUsageBadge =
+  const bareBadge = options.bareModelMode ? "bare model · ctrl+x p" : undefined
+  const baseUsageBadge =
     provenanceBadge && options.usageBadge
       ? `${options.usageBadge} · ${provenanceBadge}`
       : (options.usageBadge ?? provenanceBadge)
+  const effectiveUsageBadge =
+    bareBadge && baseUsageBadge
+      ? `${bareBadge} · ${baseUsageBadge}`
+      : (bareBadge ?? baseUsageBadge)
 
-  const leftPlain = formatFooterLeft({
+  const rawLeftPlain = formatFooterLeft({
     endpoint: options.endpoint,
     mode: options.mode,
     cloudSignedIn: options.cloudSignedIn,
@@ -418,6 +424,10 @@ export function buildHudFooterSnapshot(options: {
     tbenchBadge: options.tbenchBadge,
     usageBadge: effectiveUsageBadge
   })
+  const leftPlain =
+    bareBadge && !rawLeftPlain.includes(bareBadge)
+      ? `${rawLeftPlain} · ${bareBadge}`
+      : rawLeftPlain
 
   const leftStyled = buildFooterLeftStyledText(
     {
@@ -1045,7 +1055,8 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
         totalOutputTokens: statsNow.totalOutputTokens,
         cacheReadTokens: session.getCachedInputTokens(),
         gitBranch: deps.getGitBranch(),
-        capabilityProvenance: session.getLastTurnCapabilityProvenance?.()
+        capabilityProvenance: session.getLastTurnCapabilityProvenance?.(),
+        bareModelMode: session.getTools ? session.getTools().length === 0 : false
       })
     )
   }
@@ -1138,6 +1149,7 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
       tbenchBadge: deps.getTBenchFooterBadge(),
       todoSummary,
       usageBadge,
+      bareModelMode: session?.getTools ? session.getTools().length === 0 : false,
       capabilityProvenance: session?.getLastTurnCapabilityProvenance?.(),
       rightText: getFooterRightText(),
       columns: cols,

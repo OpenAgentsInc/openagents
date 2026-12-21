@@ -443,6 +443,8 @@ export interface TuiSessionController {
   getSettingsCascade(): SettingsCascadeResult
   getSettingsWarnings(): ReadonlyArray<SettingsWarning>
   reloadSettingsCascade(): void
+  reloadPlugins?(): unknown
+  getTools?(): ReadonlyArray<{ readonly name: string }>
   reloadHooks(): void
   getHookRunner?(): { getSnapshot(): ReadonlyArray<HookDefinition> } | undefined
   getCustomAgentProfiles(): ReadonlyArray<CustomAgentProfile>

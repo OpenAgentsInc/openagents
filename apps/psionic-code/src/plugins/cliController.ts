@@ -52,7 +52,11 @@ import {
 } from "./reconciler.ts"
 import {
   PluginTrustStoreError,
+  disableAllPlugins,
+  enableAllPlugins,
+  isVirtualBundledPluginId,
   loadHostTrustLedger,
+  resetDefaultPluginEnablement,
   setHostPluginEnablement
 } from "./trustStore.ts"
 
@@ -62,6 +66,7 @@ export type PluginCliAction =
   | "install"
   | "enable"
   | "disable"
+  | "reset-defaults"
   | "approve"
   | "accept-program"
   | "list-programs"
@@ -92,7 +97,12 @@ export type ParsedPluginCliCommand =
   | {
       readonly action: "enable" | "disable"
       readonly pluginId: string
+      readonly all?: boolean | undefined
       readonly scope: PluginConfigScope
+      readonly json: boolean
+    }
+  | {
+      readonly action: "reset-defaults"
       readonly json: boolean
     }
   | {
@@ -173,8 +183,9 @@ export function formatPluginCliHelp(): string {
     "  list                          List installed and workspace-discovered plugins",
     "  inspect <namespace/name>      Show manifest tier, token budget, and quarantine state",
     "  install <dir> [--enable]      Verify and unpack a plugin bundle into the local blob store",
-    "  enable <namespace/name>       Enable an installed plugin (--scope user|profile|admin|workspace)",
-    "  disable <namespace/name>      Disable a plugin (--scope user|profile|admin|workspace)",
+    "  enable <namespace/name|--all> Enable an installed plugin or all plugins (--scope user|profile|admin|workspace)",
+    "  disable <namespace/name|--all> Disable a plugin or all plugins for bare model mode",
+    "  reset-defaults                Restore default first-party plugin enablement",
     "  approve <plugin:kind:id>      Approve a quarantined hook, MCP stdio server, shim, or mod",
     "  accept-program <name> [path]  Pin or re-accept a host program SHA-256 digest in binary-pins.json",
     "  list-programs                 List accepted custom program SHA-256 pins",
@@ -205,6 +216,7 @@ export function parsePluginCliArgs(argv: ReadonlyArray<string>): ParsedPluginCli
   const sub = args[0]!.trim().toLowerCase()
   const positional: Array<string> = []
   let scope: PluginConfigScope = "user"
+  let allPlugins = false
   let enableAfterInstall = false
   let installOrigin: PluginInstallOrigin | undefined
   let allowUnsignedLocal: boolean | undefined
@@ -217,6 +229,10 @@ export function parsePluginCliArgs(argv: ReadonlyArray<string>): ParsedPluginCli
     if (tok === "--help" || tok === "-h") return { action: "help" }
     if (tok === "--enable") {
       enableAfterInstall = true
+      continue
+    }
+    if (tok === "--all") {
+      allPlugins = true
       continue
     }
     if (tok === "--allow-unsigned-local") {
@@ -366,11 +382,20 @@ export function parsePluginCliArgs(argv: ReadonlyArray<string>): ParsedPluginCli
 
     case "enable":
     case "disable": {
+      if (allPlugins || positional[0]?.trim().toLowerCase() === "all") {
+        return {
+          action: sub,
+          pluginId: "*",
+          all: true,
+          scope,
+          json
+        }
+      }
       const pluginId = positional[0]?.trim().toLowerCase() ?? ""
       if (!isValidPluginId(pluginId)) {
         return {
           action: "error",
-          message: `psi plugin ${sub} requires a valid '<namespace>/<name>' plugin ID.`,
+          message: `psi plugin ${sub} requires '<namespace>/<name>' or '--all'.`,
           json
         }
       }
@@ -378,6 +403,14 @@ export function parsePluginCliArgs(argv: ReadonlyArray<string>): ParsedPluginCli
         action: sub,
         pluginId,
         scope,
+        json
+      }
+    }
+
+    case "reset-defaults":
+    case "reset": {
+      return {
+        action: "reset-defaults",
         json
       }
     }
@@ -826,12 +859,52 @@ export function runPluginCli(
       case "enable":
       case "disable": {
         const enableFlag = parsed.action === "enable"
+        if (parsed.all) {
+          const catalogBefore = reconcilePlugins({
+            cwd,
+            homeDir,
+            pluginsRootDir: options.pluginsRootDir
+          })
+          if (enableFlag) {
+            enableAllPlugins({ homeDir, pluginsRootDir: options.pluginsRootDir })
+          } else {
+            disableAllPlugins({
+              homeDir,
+              pluginsRootDir: options.pluginsRootDir,
+              extraPluginIds: catalogBefore.entries.map((e) => e.snapshot.pluginId)
+            })
+          }
+          const catalogAfter = reconcilePlugins({
+            cwd,
+            homeDir,
+            pluginsRootDir: options.pluginsRootDir
+          })
+          const activeCount = catalogAfter.activeSnapshots.length
+          if (parsed.json) {
+            emitJson({
+              ok: true,
+              all: true,
+              enabled: enableFlag,
+              activeCount,
+              bareModelMode: activeCount === 0
+            })
+          } else if (enableFlag) {
+            writeOut(`Enabled all extensions (${activeCount} active).\n`)
+          } else {
+            writeOut("Disabled all extensions (bare model mode active; 0 extensions enabled).\n")
+          }
+          return 0
+        }
         if (parsed.scope === "workspace") {
           const ledger = loadHostTrustLedger({
             homeDir,
             pluginsRootDir: options.pluginsRootDir
           })
-          if (enableFlag && !ledger.installed[parsed.pluginId]) {
+          if (
+            enableFlag &&
+            !ledger.installed[parsed.pluginId] &&
+            !isVirtualBundledPluginId(parsed.pluginId)
+          ) {
             throw new PluginTrustStoreError({
               reason: "plugin_not_installed",
               pluginId: parsed.pluginId,
@@ -873,6 +946,30 @@ export function runPluginCli(
         } else {
           writeOut(
             `${enableFlag ? "Enabled" : "Disabled"} ${parsed.pluginId} in ${parsed.scope} scope.\n`
+          )
+        }
+        return 0
+      }
+
+      case "reset-defaults": {
+        resetDefaultPluginEnablement({
+          homeDir,
+          pluginsRootDir: options.pluginsRootDir
+        })
+        const catalogAfter = reconcilePlugins({
+          cwd,
+          homeDir,
+          pluginsRootDir: options.pluginsRootDir
+        })
+        if (parsed.json) {
+          emitJson({
+            ok: true,
+            resetDefaults: true,
+            activeCount: catalogAfter.activeSnapshots.length
+          })
+        } else {
+          writeOut(
+            `Restored default extension settings (${catalogAfter.activeSnapshots.length} active).\n`
           )
         }
         return 0

@@ -39,6 +39,8 @@ export interface PluginResolutionCandidate {
   readonly discoveryScope: PluginConfigScope
   /** True only for host-verified first-party or admin-provisioned OpenAgents bundles. */
   readonly isFirstPartyTrusted?: boolean | undefined
+  /** Per-candidate default enablement when unmentioned in `scopedRules` (`ZC-02`). */
+  readonly defaultEnabled?: boolean | undefined
 }
 
 export interface PluginResolutionDiagnostic {
@@ -226,7 +228,7 @@ export function resolvePluginNamespaces(
     const decision = evaluateScopedPluginEnablement(
       candidate.snapshot.pluginId,
       rules,
-      input.defaultEnabled ?? false
+      candidate.defaultEnabled ?? input.defaultEnabled ?? false
     )
     if (!decision.enabled) {
       disabledPluginIds.add(candidate.snapshot.pluginId)

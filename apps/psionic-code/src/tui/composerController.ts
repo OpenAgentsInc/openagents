@@ -1263,6 +1263,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     if (command === "global.openThemePicker") { deps.openThemePicker(); return true }
     if (command === "global.openConfigPicker") { if (!deps.getWave3Modals().openModal("config")) deps.openConfigPicker(); return true }
     if (command === "global.openMcpPicker") { if (!deps.getWave3Modals().openModal("mcp")) deps.openMcpPicker(); return true }
+    if (command === "global.openPluginsControlCenter") { deps.getWave3Modals().openModal("plugins"); return true }
     if (command === "global.openGlobalSearch") { deps.getWave3Modals().openModal("search", { args: input.plainText }); return true }
     if (command === "global.openRewind") { deps.openRewindModal(); return true }
     if (command === "global.toggleTodoOverlay") { deps.toggleTodoOverlay?.(); return true }

@@ -55,6 +55,7 @@ const SettingsNavSchema = Schema.Literals([
   "privacy",
   "accounts",
   "notifications",
+  "extensions",
   "keybindings",
   "diagnostics"
 ])
@@ -83,6 +84,8 @@ export const settingsNavFromRoute = (route: AppRoute): SettingsNavId => {
       return "usage"
     case "SettingsNotifications":
       return "notifications"
+    case "SettingsExtensions":
+      return "extensions"
     case "SettingsKeybindings":
       return "keybindings"
     case "SettingsDiagnostics":
@@ -116,6 +119,8 @@ export const routeForSettingsNav = (nav: SettingsNavId): AppRoute => {
       return AppRoute.SettingsUsage()
     case "notifications":
       return AppRoute.SettingsNotifications()
+    case "extensions":
+      return AppRoute.SettingsExtensions()
     case "keybindings":
       return AppRoute.SettingsKeybindings()
     case "diagnostics":
@@ -138,6 +143,7 @@ const PAGE_TITLES: Record<SettingsNavId, string> = {
   privacy: "Data & privacy",
   accounts: "Accounts",
   notifications: "Notifications",
+  extensions: "Extensions",
   keybindings: "Shortcuts",
   diagnostics: "Diagnostics"
 }
@@ -186,7 +192,21 @@ const SHORTCUT_ITEMS: ReadonlyArray<{
   { id: "sidebar", label: "Toggle sidebar", keys: "⌘B" },
   { id: "new-chat", label: "New chat", keys: "⌘N" },
   { id: "settings", label: "Settings", keys: "⌘," },
+  { id: "extensions", label: "Extensions", keys: "⌃X P" },
   { id: "find", label: "Find in thread", keys: "⌘F" }
+]
+
+const EXTENSION_PACK_ITEMS: ReadonlyArray<{
+  readonly id: string
+  readonly primary: string
+  readonly muted: string
+}> = [
+  { id: "psionic/core-persona", primary: "Persona", muted: "Base instructions" },
+  { id: "psionic/core-filesystem", primary: "Filesystem", muted: "Read, write, edit" },
+  { id: "psionic/core-shell", primary: "Shell", muted: "Sandboxed bash" },
+  { id: "psionic/core-search", primary: "Search", muted: "Glob and grep" },
+  { id: "psionic/core-subagents", primary: "Subagents", muted: "Delegated workers" },
+  { id: "psionic/core-session-commands", primary: "Commands", muted: "Slash utilities" }
 ]
 
 export const SettingsPageProps = Schema.Struct({
@@ -208,6 +228,8 @@ const SettingsPageModel = Schema.Struct({
   notifyApprovals: Schema.Boolean,
   notifyCompleted: Schema.Boolean,
   notifyMentions: Schema.Boolean,
+  bareModelMode: Schema.Boolean,
+  disabledExtensionIds: Schema.Array(Schema.String),
   balanceRefresh: Schema.Number,
   connectingGithub: Schema.Boolean,
   timeZonePref: Schema.String
@@ -223,6 +245,9 @@ const SettingsPageMessage = UiSchema.TaggedEnum({
   ToggledNotifyApprovals: { checked: Schema.Boolean },
   ToggledNotifyCompleted: { checked: Schema.Boolean },
   ToggledNotifyMentions: { checked: Schema.Boolean },
+  ToggledBareModelMode: { checked: Schema.Boolean },
+  ToggledExtensionPack: { id: Schema.String, enabled: Schema.Boolean },
+  ResetExtensionDefaults: {},
   RefreshedBalance: {},
   ClickedConnectGitHub: {},
   ChangedTimeZone: { timeZone: Schema.String }
@@ -294,6 +319,8 @@ export const SettingsPage = Html.component({
     notifyApprovals: true,
     notifyCompleted: true,
     notifyMentions: true,
+    bareModelMode: false,
+    disabledExtensionIds: [] as Array<string>,
     balanceRefresh: 0,
     connectingGithub: false,
     timeZonePref: readStoredUsageTimeZonePreference()
@@ -358,6 +385,26 @@ export const SettingsPage = Html.component({
     ToggledNotifyApprovals: ($, { checked }) => $.evolve({ notifyApprovals: checked }),
     ToggledNotifyCompleted: ($, { checked }) => $.evolve({ notifyCompleted: checked }),
     ToggledNotifyMentions: ($, { checked }) => $.evolve({ notifyMentions: checked }),
+    ToggledBareModelMode: ($, { checked }) =>
+      $.evolve({
+        bareModelMode: checked,
+        disabledExtensionIds: checked ? EXTENSION_PACK_ITEMS.map((item) => item.id) : []
+      }),
+    ToggledExtensionPack: ($, { id, enabled }) => {
+      const nextSet = new Set($.model.disabledExtensionIds)
+      if (enabled) nextSet.delete(id)
+      else nextSet.add(id)
+      const nextDisabled = [...nextSet]
+      return $.evolve({
+        disabledExtensionIds: nextDisabled,
+        bareModelMode: nextDisabled.length >= EXTENSION_PACK_ITEMS.length
+      })
+    },
+    ResetExtensionDefaults: ($) =>
+      $.evolve({
+        bareModelMode: false,
+        disabledExtensionIds: []
+      }),
     RefreshedBalance: ($) => $.evolve({ balanceRefresh: ++nextUsageRefreshToken }),
     ClickedConnectGitHub: ($) =>
       $.evolve({ connectingGithub: true }).run(
@@ -587,7 +634,64 @@ export const SettingsPage = Html.component({
                   ]
                 })
               )
-            : props.activeNav === "keybindings"
+            : props.activeNav === "extensions"
+              ? h.div.class("oa-settings-stack").children(
+                  SettingsSection(h, {
+                    key: "extensions-mode",
+                    title: "Mode",
+                    rows: [
+                      SettingsRow(h, {
+                        key: "bare-model",
+                        pair: {
+                          primary: "Bare model",
+                          muted: model.bareModelMode ? "Zero prompts" : "Standard packs"
+                        },
+                        control: Switch(h, {
+                          checked: model.bareModelMode,
+                          ariaLabel: "Bare model mode",
+                          onCheckedChange: (checked) =>
+                            SettingsPageMessage.ToggledBareModelMode({ checked })
+                        })
+                      }),
+                      SettingsRow(h, {
+                        key: "reset-defaults",
+                        pair: {
+                          primary: "Defaults",
+                          muted: "Restore standard"
+                        },
+                        control: Button(h, {
+                          variant: "outline",
+                          color: "secondary",
+                          size: "xs",
+                          attrs: { "data-testid": "settings-extensions-reset" },
+                          onClick: SettingsPageMessage.ResetExtensionDefaults(),
+                          children: "Reset"
+                        })
+                      })
+                    ]
+                  }),
+                  SettingsSection(h, {
+                    key: "extensions-packs",
+                    title: "Packs",
+                    rows: EXTENSION_PACK_ITEMS.map((item) => {
+                      const enabled = !model.disabledExtensionIds.includes(item.id)
+                      return SettingsRow(h, {
+                        key: item.id,
+                        pair: { primary: item.primary, muted: item.muted },
+                        control: Switch(h, {
+                          checked: enabled,
+                          ariaLabel: item.primary,
+                          onCheckedChange: (checked) =>
+                            SettingsPageMessage.ToggledExtensionPack({
+                              id: item.id,
+                              enabled: checked
+                            })
+                        })
+                      })
+                    })
+                  })
+                )
+              : props.activeNav === "keybindings"
               ? h.div.class("oa-settings-stack").children(
                   SettingsSection(h, {
                     key: "shortcuts-list",

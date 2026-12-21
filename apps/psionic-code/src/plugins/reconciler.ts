@@ -33,6 +33,7 @@ export {
   isRemotePluginOrigin,
   type PluginInstallOrigin
 }
+import { listVirtualBundledCorePlugins } from "./bundledCoreCatalog.ts"
 import {
   detectForeignPluginRoots,
   ingestForeignPluginRoot,
@@ -1098,6 +1099,27 @@ export function reconcilePlugins(options: ReconcilePluginsOptions = {}): Reconci
     }
   }
 
+  // 5b. Zero-copy virtual bundled `psionic/*` core plugins (`ZC-02` `#14969`: 0 disk writes on startup)
+  const existingCandidateIds = new Set(candidates.map((c) => c.snapshot.pluginId))
+  for (const virtualEntry of listVirtualBundledCorePlugins()) {
+    if (existingCandidateIds.has(virtualEntry.pluginId)) continue
+    existingCandidateIds.add(virtualEntry.pluginId)
+    const candidateDefault = virtualEntry.defaultEnabled && ledger.disableAllDefaults !== true
+    candidates.push({
+      snapshot: virtualEntry.snapshot,
+      discoveryScope: "admin",
+      isFirstPartyTrusted: true,
+      defaultEnabled: candidateDefault
+    })
+    metaByPluginKey.set(`${virtualEntry.pluginId}@${virtualEntry.releaseDigest}`, {
+      installed: true,
+      blobDir: virtualEntry.sourceDir,
+      integrityOk: true,
+      grant: getHostPluginGrant(ledger, virtualEntry.pluginId, virtualEntry.releaseDigest),
+      ignoredExecutableEntrypoints: []
+    })
+  }
+
   // 6. Data-only discovery of foreign roots in `cwd` (0 code execution; un-installed workspace roots stay disabled unless installed!)
   if (cwd && gitWorktreeIntegrity.ok) {
     for (const probe of detectForeignPluginRoots(cwd)) {
@@ -1195,7 +1217,7 @@ export function reconcilePlugins(options: ReconcilePluginsOptions = {}): Reconci
     const scopeDecision = evaluateScopedPluginEnablement(
       cand.snapshot.pluginId,
       scopedRules,
-      false
+      cand.defaultEnabled ?? false
     )
     const isInstalled = meta?.installed ?? false
     const integrityOk = meta?.integrityOk ?? false

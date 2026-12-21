@@ -16,6 +16,7 @@ const TITLES: Record<SettingsNavId, string> = {
   privacy: "Data & privacy",
   accounts: "Accounts",
   notifications: "Notifications",
+  extensions: "Extensions",
   keybindings: "Shortcuts",
   diagnostics: "Diagnostics"
 }
@@ -49,6 +50,7 @@ export default defineStories({
         "privacy",
         "accounts",
         "notifications",
+        "extensions",
         "keybindings",
         "diagnostics"
       ],

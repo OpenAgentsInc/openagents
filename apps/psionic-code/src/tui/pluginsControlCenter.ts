@@ -31,7 +31,11 @@ import {
   type ReconciledPluginCatalog,
   type ReconciledPluginEntry
 } from "../plugins/reconciler.ts"
-import { setHostPluginEnablement } from "../plugins/trustStore.ts"
+import {
+  disableAllPlugins,
+  resetDefaultPluginEnablement,
+  setHostPluginEnablement
+} from "../plugins/trustStore.ts"
 import { PSIONIC_GLYPHS } from "./layout.ts"
 import {
   cycleModalTab,
@@ -79,6 +83,8 @@ export interface CreatePluginsControlCenterOptions extends ReconcilePluginsOptio
   readonly maxVisibleRows?: number | undefined
   readonly loadCatalog?: (() => ReconciledPluginCatalog) | undefined
   readonly onToggleEnabled?: ((pluginId: string, enabled: boolean) => void) | undefined
+  readonly onDisableAll?: (() => void) | undefined
+  readonly onResetDefaults?: (() => void) | undefined
   readonly onApproveCapability?: ((capabilityKey: string) => void) | undefined
   readonly onRemovePlugin?: ((pluginId: string) => void) | undefined
   readonly onChange?: (() => void) | undefined
@@ -90,6 +96,8 @@ const LIST_VIEW_HINTS: ReadonlyArray<ModalActionHint> = [
   { key: "Enter", label: "inspect", emphasized: true },
   { key: "/", label: "filter" },
   { key: "e", label: "toggle" },
+  { key: "x", label: "disable all" },
+  { key: "D", label: "defaults" },
   { key: "c", label: "catalog" },
   { key: "a", label: "approve" },
   { key: "r", label: "refresh" },
@@ -219,7 +227,7 @@ export class PluginsControlCenterController {
     const defaultCatalogEntries = buildUninstalledDefaultCatalogEntries(
       new Set(catalog.entries.map((e) => e.snapshot.pluginId))
     )
-    const showDefaultCatalog = options.includeDefaultCatalog === true
+    const showDefaultCatalog = options.includeDefaultCatalog !== false
     const visiblePool = showDefaultCatalog
       ? [...catalog.entries, ...defaultCatalogEntries]
       : catalog.entries
@@ -391,6 +399,49 @@ export class PluginsControlCenterController {
     }
   }
 
+  disableAll(): void {
+    try {
+      if (this.options.onDisableAll) {
+        this.options.onDisableAll()
+      } else {
+        disableAllPlugins({
+          homeDir: this.options.homeDir,
+          pluginsRootDir: this.options.pluginsRootDir,
+          extraPluginIds: this.state.entries.map((e) => e.snapshot.pluginId)
+        })
+      }
+      this.state = { ...this.state, mutated: true }
+      this.refresh("Disabled all extensions (bare model mode).")
+    } catch (err) {
+      this.state = {
+        ...this.state,
+        error: err instanceof Error ? err.message : String(err)
+      }
+      this.options.onChange?.()
+    }
+  }
+
+  resetDefaults(): void {
+    try {
+      if (this.options.onResetDefaults) {
+        this.options.onResetDefaults()
+      } else {
+        resetDefaultPluginEnablement({
+          homeDir: this.options.homeDir,
+          pluginsRootDir: this.options.pluginsRootDir
+        })
+      }
+      this.state = { ...this.state, mutated: true }
+      this.refresh("Restored default extensions.")
+    } catch (err) {
+      this.state = {
+        ...this.state,
+        error: err instanceof Error ? err.message : String(err)
+      }
+      this.options.onChange?.()
+    }
+  }
+
   private approvePendingItem(item: QuarantineItem | undefined): void {
     if (!item) return
     try {
@@ -462,7 +513,10 @@ export class PluginsControlCenterController {
       }
       if (name === "backspace") {
         const nextQuery = this.state.searchQuery.slice(0, -1)
-        const filtered = filterEntries(this.state.entries, nextQuery)
+        const visiblePool = this.state.showDefaultCatalog
+          ? [...this.state.entries, ...this.state.defaultCatalogEntries]
+          : this.state.entries
+        const filtered = filterEntries(visiblePool, nextQuery)
         this.state = {
           ...this.state,
           searchQuery: nextQuery,
@@ -475,7 +529,10 @@ export class PluginsControlCenterController {
       }
       if (!key.ctrl && !key.meta && seq.length === 1 && seq >= " ") {
         const nextQuery = `${this.state.searchQuery}${seq}`
-        const filtered = filterEntries(this.state.entries, nextQuery)
+        const visiblePool = this.state.showDefaultCatalog
+          ? [...this.state.entries, ...this.state.defaultCatalogEntries]
+          : this.state.entries
+        const filtered = filterEntries(visiblePool, nextQuery)
         this.state = {
           ...this.state,
           searchQuery: nextQuery,
@@ -551,6 +608,14 @@ export class PluginsControlCenterController {
       }
       if (!key.ctrl && !key.meta && (seq === "e" || seq === "i")) {
         this.toggleEntryEnabled(this.getActiveEntry())
+        return { handled: true, redraw: true }
+      }
+      if (!key.ctrl && !key.meta && seq === "x") {
+        this.disableAll()
+        return { handled: true, redraw: true }
+      }
+      if (!key.ctrl && !key.meta && seq === "D") {
+        this.resetDefaults()
         return { handled: true, redraw: true }
       }
       if (!key.ctrl && !key.meta && seq === "c") {
@@ -750,13 +815,18 @@ export function renderPluginsControlCenterModal(
       ? `Extensions › ${state.activePluginId}`
       : "Extensions"
 
+  const activeCount = state.entries.filter((e) => e.enabled).length
   const totalTokens = state.entries
     .filter((e) => e.enabled)
     .reduce((acc, e) => acc + e.snapshot.startupEstimatedTokens, 0)
+  const summaryText =
+    activeCount === 0
+      ? "0 active · bare model"
+      : `${activeCount} active · ~${totalTokens} startup tok`
 
   container.add(
     new TextRenderable(renderer, {
-      content: t`${bold(fg(theme.text.primary)(crumbs))}  ${fg(theme.text.muted)(`${state.entries.filter((e) => e.enabled).length} active · ~${totalTokens} startup tok`)}`,
+      content: t`${bold(fg(theme.text.primary)(crumbs))}  ${fg(theme.text.muted)(summaryText)}`,
       width: "100%",
       height: 1,
       truncate: true
@@ -825,7 +895,9 @@ export function renderPluginsControlCenterModal(
       }
     }
   } else {
-    const entry = state.entries.find((e) => e.snapshot.pluginId === state.activePluginId)
+    const entry =
+      state.entries.find((e) => e.snapshot.pluginId === state.activePluginId) ??
+      state.defaultCatalogEntries.find((e) => e.snapshot.pluginId === state.activePluginId)
     if (entry) {
       const snap = entry.snapshot
       const qColor = resolveQuarantineBadgeColor(snap.quarantineState.status, theme)

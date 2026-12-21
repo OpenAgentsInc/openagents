@@ -4,7 +4,6 @@
  * Delegates tool surface assembly, compaction coordination, hook/permission arbitration,
  * subsystem formatting, and multi-round turn streaming to focused sibling modules under `src/chat/`.
  */
-import path from "node:path"
 import {
   compilePsionicEngineLayer,
   PsionicProviderStreamError,
@@ -42,6 +41,10 @@ import {
   selectNextPrimaryModel,
   type CyclePrimaryModelResult
 } from "./primaryModelCycle.ts"
+import {
+  applyLiveSessionPluginRebind,
+  rebuildSessionNestedInstructionTracker
+} from "./sessionPluginRebind.ts"
 import { discoverCustomAgentProfiles, type CustomAgentProfile } from "../agents/customProfiles.ts"
 import type { ImplicitTeamManager } from "../agents/team.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
@@ -546,8 +549,10 @@ export class ChatSession {
   private pluginSubsystemsReady = false
   private pluginSubsystemsInitPromise: Promise<void> | null = null
   private sessionEpoch = 0
+  private pluginEpoch = 0
   private readonly epochPinnedSurfaceCache: { current?: EpochPinnedSurfaceCache | undefined } = {}
   private turn0SentSystemPrompt: string | undefined = undefined
+  private turn0SentPluginEpoch: number | undefined = undefined
   private turn0SentInlineTools:
     | ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]>
     | undefined = undefined
@@ -845,15 +850,7 @@ export class ChatSession {
       getConfiguredRules: () => this.configuredPermissionRules,
       credentialVault: this.credentialVault, cronScheduler: this.cronScheduler, sleepWakeupBus: this.sleepWakeupBus, taskRuntime: this.taskRuntime, readPdfOptions: sessionOptions?.readPdfOptions as CreateReadPdfToolOptions | undefined, getEndpointProvider: () => this.endpoint.provider,
       onPluginsChanged: (entries) => {
-        this.pluginSubsystemsReady = false
-        this.pluginSubsystemsInitPromise = null
-        this.projectedPluginModTools = []
-        if (this.hookRunner) {
-          this.hookRunner.setAdmittedPlugins(entries)
-        }
-        if (this.mcpManager && typeof this.mcpManager.syncPluginMcpServers === "function") {
-          this.mcpManager.syncPluginMcpServers(extractPluginMcpRegistrations(entries))
-        }
+        this.handlePluginsChanged(entries)
       }
     })
     if (this.mcpManager && typeof this.mcpManager.syncPluginMcpServers === "function") {
@@ -1649,7 +1646,10 @@ export class ChatSession {
     })
   }
 
-  getFrozenSystemPrompt(): string | undefined { return this.turn0SentSystemPrompt }
+  getFrozenSystemPrompt(): string | undefined {
+    if (this.turn0SentSystemPrompt === undefined || this.turn0SentPluginEpoch !== this.pluginEpoch) return undefined
+    return this.turn0SentSystemPrompt
+  }
 
   getFrozenInlineTools(): ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]> | undefined {
     if (this.turn0SentInlineTools === undefined || this.turn0SentToolsEpoch !== this.sessionEpoch) return undefined
@@ -1661,6 +1661,7 @@ export class ChatSession {
     sentInlineTools: ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]>
   ): void {
     this.turn0SentSystemPrompt = sentSystemPrompt
+    this.turn0SentPluginEpoch = this.pluginEpoch
     this.turn0SentInlineTools = [...sentInlineTools]
     this.turn0SentToolsEpoch = this.sessionEpoch
     this.contextDeltaTracker.seedBaseline(this.captureContextDeltaSnapshot())
@@ -2510,7 +2511,7 @@ export class ChatSession {
     }
     void prewarmPsionicQwen4Prefix(
       this.endpoint,
-      this.turn0SentSystemPrompt ?? this.getSystemPrompt(),
+      this.getFrozenSystemPrompt() ?? this.getSystemPrompt(),
       this.resolveEffectiveTurnWireTools(this.getVisibleTools()),
       fetchImpl,
       undefined,
@@ -2685,57 +2686,14 @@ export class ChatSession {
 
   private rebuildNestedInstructionTracker(survivingHistory: ReadonlyArray<ChatMessage>): void {
     const skipInstructions = this.settingsCascade.bareIsolation.skipInstructions
-    const shouldLoadInitialWorkspaceInstructions =
-      this.depth === 0 && this.explicitSystemPrompt === undefined && !skipInstructions
-    const prevInstructions = this.nestedInstructionTracker.getDiscoveredNestedInstructions()
-    const prevGotchas = this.nestedInstructionTracker.getDiscoveredNestedGotchas()
-
-    const survivingInstructionPaths: Array<string> = [
-      ...this.workspaceInstructions.map((f) => f.filePath)
-    ]
-    const survivingGotchaPaths: Array<string> = []
-    if (survivingHistory.length > 0 && !skipInstructions) {
-      for (const inst of prevInstructions) {
-        const needle = inst.content.trim()
-        if (
-          needle.length > 0 &&
-          survivingHistory.some((m) => m.role === "tool" && m.content.includes(needle))
-        ) {
-          survivingInstructionPaths.push(inst.filePath)
-        }
-      }
-      for (const gotcha of prevGotchas) {
-        const needle = gotcha.content.trim()
-        if (
-          needle.length > 0 &&
-          survivingHistory.some((m) => m.role === "tool" && m.content.includes(needle))
-        ) {
-          survivingGotchaPaths.push(gotcha.filePath)
-        }
-      }
-      const nestedInstTagRe = /<nested_workspace_instructions\s+path="([^"]+)">/g
-      const nestedGotchaTagRe = /<nested_gotchas\s+path="([^"]+)">/g
-      for (const msg of survivingHistory) {
-        if (msg.role !== "tool") continue
-        let mInst = nestedInstTagRe.exec(msg.content)
-        while (mInst !== null) {
-          if (mInst[1]) survivingInstructionPaths.push(path.resolve(this.cwd, mInst[1]))
-          mInst = nestedInstTagRe.exec(msg.content)
-        }
-        let mGotcha = nestedGotchaTagRe.exec(msg.content)
-        while (mGotcha !== null) {
-          if (mGotcha[1]) survivingGotchaPaths.push(path.resolve(this.cwd, mGotcha[1]))
-          mGotcha = nestedGotchaTagRe.exec(msg.content)
-        }
-      }
-    }
-
-    this.nestedInstructionTracker = new NestedInstructionTracker({
+    this.nestedInstructionTracker = rebuildSessionNestedInstructionTracker({
       cwd: this.cwd,
-      initialInstructionPaths: survivingInstructionPaths,
-      initialGotchaPaths: survivingGotchaPaths,
-      disabled: skipInstructions,
-      onlyStrictlyBelowCwd: !shouldLoadInitialWorkspaceInstructions
+      skipInstructions,
+      shouldLoadInitialWorkspaceInstructions:
+        this.depth === 0 && this.explicitSystemPrompt === undefined && !skipInstructions,
+      workspaceInstructions: this.workspaceInstructions,
+      prevTracker: this.nestedInstructionTracker,
+      survivingHistory
     })
   }
 
@@ -2809,6 +2767,7 @@ export class ChatSession {
     this.turnSnapshots.clear()
     this.lspBridge.clearDiagnosticCache()
     this.turn0SentSystemPrompt = undefined
+    this.turn0SentPluginEpoch = undefined
     this.turn0SentInlineTools = undefined
     this.turn0SentToolsEpoch = undefined
     this.contextDeltaTracker.reset()
@@ -3024,7 +2983,7 @@ export class ChatSession {
   getContentReplacementState(): ContentReplacementState { return this.contentReplacementState }
   getEstimatedContextTokens(): number {
     return estimateSessionContextTokens({
-      systemPrompt: this.turn0SentSystemPrompt ?? this.getSystemPrompt(),
+      systemPrompt: this.getFrozenSystemPrompt() ?? this.getSystemPrompt(),
       history: this.history,
       activeTurnMessages: this.activeTurnMessages,
       totalToolCount: this.getVisibleTools().length + this.dynamicTools.length,
@@ -3091,6 +3050,7 @@ export class ChatSession {
         : this.refreshSystemPromptOnRestore
     if (!shouldRefreshPrefix && loaded.sentSystemPrompt !== undefined) {
       this.turn0SentSystemPrompt = loaded.sentSystemPrompt
+      this.turn0SentPluginEpoch = this.pluginEpoch
       const currentSnap = this.captureContextDeltaSnapshot()
       this.contextDeltaTracker.seedBaseline(
         reconstructContextDeltaBaselineFromTranscript(
@@ -3101,6 +3061,7 @@ export class ChatSession {
       )
     } else {
       this.turn0SentSystemPrompt = undefined
+      this.turn0SentPluginEpoch = undefined
       this.contextDeltaTracker.reset()
     }
     const parsedTools = !shouldRefreshPrefix
@@ -3203,6 +3164,32 @@ export class ChatSession {
   }
 
   getPluginRuntime(): PluginSessionRuntime { return this.pluginRuntime }
+  reloadPlugins(): ReturnType<PluginSessionRuntime["reload"]> { return this.pluginRuntime.reload() }
+  private handlePluginsChanged(entries: Parameters<typeof extractPluginMcpRegistrations>[0]): void {
+    if (!this.commandRegistry) {
+      this.pluginSubsystemsReady = false; this.pluginSubsystemsInitPromise = null; this.projectedPluginModTools = []
+      if (this.hookRunner) this.hookRunner.setAdmittedPlugins(entries)
+      if (this.mcpManager && typeof this.mcpManager.syncPluginMcpServers === "function") this.mcpManager.syncPluginMcpServers(extractPluginMcpRegistrations(entries))
+      return
+    }
+    applyLiveSessionPluginRebind(entries, {
+      cwd: this.cwd, homeDir: this.homeDir, workspaceTrusted: this.workspaceTrusted,
+      skipPluginsOrBare: this.depth > 0 || this.settingsCascade.bareIsolation.enabled,
+      managedAgentDirs: this.managedAgentDirs, cliAgentDirs: this.cliAgentDirs, cliAgentProfiles: this.cliAgentProfiles,
+      hookRunner: this.hookRunner, mcpManager: this.mcpManager,
+      resetPluginSubsystems: () => { this.pluginSubsystemsReady = false; this.pluginSubsystemsInitPromise = null; this.projectedPluginModTools = [] },
+      setCustomCommands: (cmds) => { this.customCommands = cmds },
+      setCustomAgentProfiles: (profiles) => { this.customAgentProfiles = profiles },
+      reloadSkills: () => this.reloadSkills(),
+      getAllDiscoveredSkills: () => this.allDiscoveredSkills,
+      setCommandRegistry: (registry) => { this.commandRegistry = registry },
+      rebuildTools: () => this.rebuildTools(),
+      invalidateFrozenPrefixAndBumpEpoch: () => {
+        this.pluginEpoch += 1; this.sessionEpoch += 1; this.turn0SentSystemPrompt = undefined; this.turn0SentPluginEpoch = undefined
+        this.turn0SentInlineTools = undefined; this.turn0SentToolsEpoch = undefined; this.epochPinnedSurfaceCache.current = undefined; this.contextDeltaTracker.reset()
+      }
+    })
+  }
   getCredentialVault(): SessionCredentialVaultManager { return this.credentialVault }
   registerSessionSecret(
     name: string,

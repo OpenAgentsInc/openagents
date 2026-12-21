@@ -1198,7 +1198,7 @@ export function runMultiStepTurn(
       if (round === 0) {
         const sysMsg = turnMessages[0]?.role === "system" ? turnMessages[0].content : ""
         const resolvedSys = typeof sysMsg === "string" ? sysMsg : ""
-        if (host.getFrozenSystemPrompt?.() === undefined) {
+        if (host.getFrozenSystemPrompt?.() === undefined || host.getFrozenInlineTools?.() === undefined) {
           host.freezeTurn0Prefix?.(resolvedSys, wireTools)
         }
         host.promptCacheTracker.recordTurn({

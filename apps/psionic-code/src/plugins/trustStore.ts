@@ -26,6 +26,12 @@ import {
   type NipRunRecordV1
 } from "@openagentsinc/shared/plugin-vnext.ts"
 import {
+  isVirtualBundledPluginId,
+  listVirtualBundledCorePlugins
+} from "./bundledCoreCatalog.ts"
+
+export { isVirtualBundledPluginId }
+import {
   isNonZeroLowerHex64,
   isValidPluginId,
   makeDefaultZeroSpendGrant,
@@ -95,6 +101,8 @@ export interface HostTrustLedgerData {
   readonly grants: Readonly<Record<string, PluginGrantRecord>>
   /** Keyed by `<pluginId>:<kind>:<capabilityId>` bound to exact content `sha256`. */
   readonly capabilityApprovals: Readonly<Record<string, QuarantineApprovalEntry>>
+  /** When `true`, bundled `psionic-defaults` plugins default to disabled unless explicitly re-enabled (`ZC-02`). */
+  readonly disableAllDefaults?: boolean | undefined
 }
 
 export interface AdmittedSessionPin {
@@ -282,7 +290,8 @@ export function loadHostTrustLedger(options: QuarantineOptions = {}): HostTrustL
       user: readRuleScope("user")
     },
     grants,
-    capabilityApprovals
+    capabilityApprovals,
+    ...(parsed["disableAllDefaults"] === true ? { disableAllDefaults: true } : {})
   }
 }
 
@@ -342,7 +351,11 @@ export function setHostPluginEnablement(
   options: QuarantineOptions = {}
 ): HostTrustLedgerData {
   const current = loadHostTrustLedger(options)
-  if (input.enabled && !current.installed[input.pluginId]) {
+  if (
+    input.enabled &&
+    !current.installed[input.pluginId] &&
+    !isVirtualBundledPluginId(input.pluginId)
+  ) {
     throw new PluginTrustStoreError({
       reason: "plugin_not_installed",
       pluginId: input.pluginId,
@@ -369,6 +382,96 @@ export function setHostPluginEnablement(
       [input.scope]: {
         enabled: [...nextEnabled].sort(),
         disabled: [...nextDisabled].sort()
+      }
+    }
+  }
+  saveHostTrustLedger(next, options)
+  return next
+}
+
+/**
+ * Bulk-disables 100% of bundled default and user-installed plugins (`Bare Model Mode`, `ZC-02`).
+ * Sets `disableAllDefaults: true` while clearing `user.enabled` so re-enabling a single plugin
+ * subsequently activates ONLY that plugin while all other defaults remain off.
+ */
+export function disableAllPlugins(
+  options: QuarantineOptions & {
+    readonly extraPluginIds?: ReadonlyArray<string> | undefined
+    readonly nowMs?: number | undefined
+  } = {}
+): HostTrustLedgerData {
+  const current = loadHostTrustLedger(options)
+  const nextDisabled = new Set<string>(Object.keys(current.installed))
+  for (const id of options.extraPluginIds ?? []) {
+    const clean = id.trim().toLowerCase()
+    if (isValidPluginId(clean) && !isVirtualBundledPluginId(clean)) {
+      nextDisabled.add(clean)
+    }
+  }
+  const next: HostTrustLedgerData = {
+    ...current,
+    updatedAtMs: options.nowMs ?? Date.now(),
+    disableAllDefaults: true,
+    scopedRules: {
+      ...current.scopedRules,
+      user: {
+        enabled: [],
+        disabled: [...nextDisabled].sort()
+      }
+    }
+  }
+  saveHostTrustLedger(next, options)
+  return next
+}
+
+/**
+ * Restores out-of-the-box `psionic-defaults` enablement (`disableAllDefaults: false`),
+ * clearing `psionic/*` user overrides while preserving user-installed third-party rules.
+ */
+export function resetDefaultPluginEnablement(
+  options: QuarantineOptions & { readonly nowMs?: number | undefined } = {}
+): HostTrustLedgerData {
+  const current = loadHostTrustLedger(options)
+  const virtualIds = new Set(listVirtualBundledCorePlugins().map((p) => p.pluginId as string))
+  const isDefaultEntry = (id: string): boolean =>
+    virtualIds.has(id) || id.startsWith("psionic/core-") || id.startsWith("psionic/oa-")
+  const nextEnabled = current.scopedRules.user.enabled.filter((id) => !isDefaultEntry(id))
+  const nextDisabled = current.scopedRules.user.disabled.filter((id) => !isDefaultEntry(id))
+  const { disableAllDefaults: _omitted, ...rest } = current
+  const next: HostTrustLedgerData = {
+    ...rest,
+    updatedAtMs: options.nowMs ?? Date.now(),
+    scopedRules: {
+      ...current.scopedRules,
+      user: {
+        enabled: [...nextEnabled].sort(),
+        disabled: [...nextDisabled].sort()
+      }
+    }
+  }
+  saveHostTrustLedger(next, options)
+  return next
+}
+
+/**
+ * Enables all default-enabled bundled plugins plus all non-revoked installed user plugins (`ZC-02`).
+ */
+export function enableAllPlugins(
+  options: QuarantineOptions & { readonly nowMs?: number | undefined } = {}
+): HostTrustLedgerData {
+  const current = loadHostTrustLedger(options)
+  const enabledInstalled = Object.values(current.installed)
+    .filter((entry) => !entry.revoked)
+    .map((entry) => entry.pluginId)
+  const { disableAllDefaults: _omitted, ...rest } = current
+  const next: HostTrustLedgerData = {
+    ...rest,
+    updatedAtMs: options.nowMs ?? Date.now(),
+    scopedRules: {
+      ...current.scopedRules,
+      user: {
+        enabled: [...new Set(enabledInstalled)].sort(),
+        disabled: []
       }
     }
   }
@@ -464,7 +567,7 @@ export function filterWorkspaceEnablementAgainstInstalled(
   const blockedUninstalled: Array<string> = []
 
   for (const pluginId of workspaceSettings.enabled) {
-    if (ledger.installed[pluginId] !== undefined) {
+    if (ledger.installed[pluginId] !== undefined || isVirtualBundledPluginId(pluginId)) {
       allowedEnabled.push(pluginId)
     } else {
       blockedUninstalled.push(pluginId)

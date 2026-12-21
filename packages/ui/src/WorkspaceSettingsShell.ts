@@ -25,6 +25,7 @@ export type SettingsNavId =
   | "privacy"
   | "accounts"
   | "notifications"
+  | "extensions"
   | "keybindings"
   | "diagnostics"
 
@@ -69,6 +70,7 @@ export const DEFAULT_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroupSpec> = 
         icon: "bell",
         href: "/settings/notifications"
       },
+      { id: "extensions", label: "Extensions", icon: "plug", href: "/settings/extensions" },
       { id: "keybindings", label: "Shortcuts", icon: "keyboard", href: "/settings/keybindings" },
       { id: "diagnostics", label: "Diagnostics", icon: "terminal", href: "/settings/diagnostics" }
     ]
