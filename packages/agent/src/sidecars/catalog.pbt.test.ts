@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest"
 import { gen, property } from "@anomaly/tear/pbt"
 import { propTest } from "@anomaly/tear/pbt/vitest"
 import {
+  MUSE_GLIMMER_1_5_COMPANIONS,
+  MUSE_GLIMMER_1_5_INT4_FQ4_VARIANT,
+  MUSE_GLIMMER_1_5_MODEL_CATALOG,
+  MUSE_GLIMMER_1_5_NVFP4_SPEC,
+  PSIONIC_COMPANION_CATALOG,
+  PSIONIC_MODEL_CATALOG,
   QWEN4_COMPANIONS,
   QWEN4_MODEL_CATALOG
 } from "./catalog.ts"
@@ -38,6 +44,45 @@ describe("Model & MCP catalog integrity + Tear PBT invariants", () => {
       expect(companion.downloadURL.startsWith("https://")).toBe(true)
       expect(companion.expectedBytes).toBeGreaterThan(0)
       expect(companion.fileName.trim().length).toBeGreaterThan(0)
+    }
+  })
+
+  it("keeps Muse Glimmer 1.5 Q4_K, fractional_q4 W4A8, NVFP4, and BEP-52 swarm locators consistent while excluding fleet BF16 from end-user catalogs", () => {
+    const hex64 = /^[0-9a-f]{64}$/
+    expect(MUSE_GLIMMER_1_5_MODEL_CATALOG.length).toBe(2)
+    for (const v of MUSE_GLIMMER_1_5_MODEL_CATALOG) {
+      expect(v.downloadURL.startsWith("https://")).toBe(true)
+      expect(v.sha256).toMatch(hex64)
+      expect(v.swarm?.piecesRoot).toMatch(hex64)
+      expect(v.swarm?.infohashV2).toMatch(hex64)
+      if (v.shards && v.shards.length > 0) {
+        const sum = v.shards.reduce((acc, s) => acc + s.expectedBytes, 0)
+        expect(sum).toBe(v.expectedBytes)
+        for (const s of v.shards) {
+          expect(s.sha256).toMatch(hex64)
+          expect(s.swarm?.piecesRoot).toMatch(hex64)
+          expect(s.swarm?.infohashV2).toMatch(hex64)
+        }
+      }
+    }
+    expect(MUSE_GLIMMER_1_5_INT4_FQ4_VARIANT.expectedBytes).toBe(16_020_236_592)
+    expect(MUSE_GLIMMER_1_5_NVFP4_SPEC.shards.reduce((acc, s) => acc + s.bytes, 0)).toBe(
+      MUSE_GLIMMER_1_5_NVFP4_SPEC.totalBytes
+    )
+    for (const c of MUSE_GLIMMER_1_5_COMPANIONS) {
+      expect(c.downloadURL.startsWith("https://")).toBe(true)
+      expect(c.sha256).toMatch(hex64)
+      expect(c.expectedBytes).toBe(c.bytes)
+    }
+    // Fleet BF16 golden reference (4bc2b405...) must never appear in end-user model catalogs
+    for (const v of PSIONIC_MODEL_CATALOG) {
+      if (v.modelFamily === "muse-glimmer-1.5") {
+        expect(v.quantization).not.toBe("BF16")
+        expect(v.downloadURL).not.toContain("4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa")
+      }
+    }
+    for (const c of PSIONIC_COMPANION_CATALOG) {
+      expect(c.downloadURL).not.toContain("f8417c127ef82fd30337acd210ea2a89c9f9f65c")
     }
   })
 

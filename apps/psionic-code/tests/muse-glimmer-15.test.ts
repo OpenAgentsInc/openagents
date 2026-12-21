@@ -7,8 +7,12 @@ import { describe, expect, it } from "vitest"
 import {
   MUSE_GLIMMER_1_5_COMPANIONS,
   MUSE_GLIMMER_1_5_DFLASH2_COMPANION,
+  MUSE_GLIMMER_1_5_INT4_DFLASH2_COMPANION,
+  MUSE_GLIMMER_1_5_INT4_FQ4_VARIANT,
+  MUSE_GLIMMER_1_5_INT4_MODEL_DIR_NAME,
   MUSE_GLIMMER_1_5_MMPROJ_COMPANION,
   MUSE_GLIMMER_1_5_MODEL_DIR_NAME,
+  MUSE_GLIMMER_1_5_Q4K_COMPANIONS,
   MUSE_GLIMMER_1_5_Q4K_VARIANT
 } from "@openagentsinc/agent/sidecars/catalog.ts"
 import { extractTemplateSignals } from "@openagentsinc/agent/sidecars/ggufInspector.ts"
@@ -80,9 +84,12 @@ describe("Meta Muse Glimmer 1.5 (30B + DFlash-2 B=16) local Psionic integration"
     )
     expect(getLocalModelPack("glimmer")?.id).toBe("muse-glimmer-1.5")
     expect(getLocalModelPack("local/muse-glimmer-1.5")?.engineBinary).toBe("psionic-glimmer-serve")
-    expect(MUSE_GLIMMER_1_5_COMPANIONS).toHaveLength(2)
+    expect(MUSE_GLIMMER_1_5_Q4K_COMPANIONS).toHaveLength(2)
+    expect(MUSE_GLIMMER_1_5_COMPANIONS.length).toBeGreaterThanOrEqual(7)
     expect(MUSE_GLIMMER_1_5_DFLASH2_COMPANION.expectedBytes).toBe(1_883_980_192)
     expect(MUSE_GLIMMER_1_5_MMPROJ_COMPANION.expectedBytes).toBe(1_664_293_760)
+    expect(MUSE_GLIMMER_1_5_INT4_FQ4_VARIANT.expectedBytes).toBe(16_020_236_592)
+    expect(MUSE_GLIMMER_1_5_INT4_DFLASH2_COMPANION.expectedBytes).toBe(1_750_416_504)
   })
 
   it("detects ATEM <atem:function_calls> and Reasoning strength signals in GGUF chat_template", () => {
@@ -201,6 +208,23 @@ describe("Meta Muse Glimmer 1.5 (30B + DFlash-2 B=16) local Psionic integration"
       expect(LOCAL_PSIONIC_SERVING_PORTS.some((p) => p.port === 8096 && p.provider === "psionic-glimmer")).toBe(
         true
       )
+
+      // Also verify fractional_q4 4-shard Safetensors + DFlash-2 discovery when GGUF is absent
+      fs.rmSync(modelDir, { recursive: true, force: true })
+      const int4Dir = path.join(tmpHome, ".openagents", "models", MUSE_GLIMMER_1_5_INT4_MODEL_DIR_NAME)
+      const int4DflashDir = path.join(int4Dir, "dflash2")
+      fs.mkdirSync(int4DflashDir, { recursive: true })
+      fs.writeFileSync(path.join(int4Dir, "model.safetensors.index.json"), "{}")
+      fs.writeFileSync(path.join(int4Dir, "tokenizer.json"), "{}")
+      for (let i = 1; i <= 4; i++) {
+        fs.writeFileSync(path.join(int4Dir, `model-0000${i}-of-00004.safetensors`), "st")
+      }
+      fs.writeFileSync(path.join(int4DflashDir, "model.safetensors"), "st-dflash")
+      const discoveredInt4 = discoverInstalledLocalPsionicModels(tmpHome, {})
+      const glimmerInt4 = discoveredInt4.find((m) => m.id === "local/muse-glimmer-1.5")
+      expect(glimmerInt4?.modelPath).toBe(int4Dir)
+      expect(glimmerInt4?.dflashDir).toBe(int4DflashDir)
+      expect(glimmerInt4?.label).toContain("fractional_q4 W4A8")
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true })
     }

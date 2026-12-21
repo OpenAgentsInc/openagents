@@ -57,7 +57,11 @@ export async function validateGGUFHeader(
       return `${baseName} is too small to be a valid GGUF file.`;
     }
 
-    if (expectedArch === "nemotron_decision" || expectedArch === "nemochonk") {
+    if (
+      expectedArch === "nemotron_decision" ||
+      expectedArch === "nemochonk" ||
+      (expectedArch === "muse-glimmer" && !expectOverlay && filePath.toLowerCase().endsWith(".safetensors"))
+    ) {
       const headerLen = head.readBigUInt64LE(0);
       if (headerLen < 2n || headerLen > 67_108_864n || head[8] !== 0x7b) {
         return `${baseName} is not a valid safetensors checkpoint (bad header).`;

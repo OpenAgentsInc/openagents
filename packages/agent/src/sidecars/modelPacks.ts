@@ -14,6 +14,8 @@ import {
   MISTRAL_5_NANO_PARAMS_COMPANION,
   MISTRAL_5_NANO_TOKENIZER_COMPANION,
   MUSE_GLIMMER_1_5_DFLASH2_COMPANION,
+  MUSE_GLIMMER_1_5_INT4_COMPANIONS,
+  MUSE_GLIMMER_1_5_INT4_FQ4_VARIANT,
   MUSE_GLIMMER_1_5_MMPROJ_COMPANION,
   MUSE_GLIMMER_1_5_Q4K_VARIANT,
   NEMOTRON_3_5_DECISION_8B_BF16_VARIANT,
@@ -217,24 +219,24 @@ export const MUSE_GLIMMER_1_5_MODEL_PACK: LocalModelPack = {
   cloudEquivalentModelId: "openagents/muse-glimmer-1.5",
   requiredCompanionIds: [MUSE_GLIMMER_1_5_DFLASH2_COMPANION.id],
   defaultCompanionIds: [],
-  optionalCompanionIds: [MUSE_GLIMMER_1_5_MMPROJ_COMPANION.id],
-  selectBaseVariant: (hw) => {
-    const totalBytes =
-      MUSE_GLIMMER_1_5_Q4K_VARIANT.expectedBytes +
-      MUSE_GLIMMER_1_5_DFLASH2_COMPANION.expectedBytes;
+  optionalCompanionIds: [
+    MUSE_GLIMMER_1_5_MMPROJ_COMPANION.id,
+    ...MUSE_GLIMMER_1_5_INT4_COMPANIONS.map((c) => c.id),
+  ],
+  selectBaseVariant: (hw, opts) => {
+    const base = opts?.preferHighQuality
+      ? MUSE_GLIMMER_1_5_INT4_FQ4_VARIANT
+      : MUSE_GLIMMER_1_5_Q4K_VARIANT;
+    const totalBytes = base.expectedBytes + MUSE_GLIMMER_1_5_DFLASH2_COMPANION.expectedBytes;
     const diskOk =
       hw.freeDiskBytes <= 0 ||
       hw.freeDiskBytes >= totalBytes + FIRST_RUN_DISK_HEADROOM_BYTES;
     if (!diskOk) return null;
     if (hw.platform === "darwin" && hw.arch === "arm64") {
-      return hw.systemRamGB >= MUSE_GLIMMER_1_5_Q4K_VARIANT.minRamGB
-        ? MUSE_GLIMMER_1_5_Q4K_VARIANT
-        : null;
+      return hw.systemRamGB >= base.minRamGB ? base : null;
     }
     if (hw.platform === "linux") {
-      return hw.gpuVramTotalGB >= MUSE_GLIMMER_1_5_Q4K_VARIANT.minVramGB
-        ? MUSE_GLIMMER_1_5_Q4K_VARIANT
-        : null;
+      return hw.gpuVramTotalGB >= base.minVramGB ? base : null;
     }
     return null;
   },

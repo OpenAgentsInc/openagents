@@ -22,9 +22,9 @@ import {
   MISTRAL_5_NANO_MODEL_DIR_NAME,
   MISTRAL_5_NANO_MXFP4_SHARDS,
   MISTRAL_5_NANO_MXFP4_VARIANT,
-  MUSE_GLIMMER_1_5_COMPANIONS,
   MUSE_GLIMMER_1_5_DFLASH2_COMPANION,
   MUSE_GLIMMER_1_5_MODEL_DIR_NAME,
+  MUSE_GLIMMER_1_5_Q4K_COMPANIONS,
   MUSE_GLIMMER_1_5_Q4K_VARIANT,
   QWEN4_DFLASH2_COMPANION,
   QWEN4_MODEL_DIR_NAME,
@@ -453,7 +453,7 @@ export async function inspectLocalModelsCatalog(options: {
   const glimmerWalk = walkDirectoryBytes(glimmerDir)
   const glimmerExpectedBytes =
     MUSE_GLIMMER_1_5_Q4K_VARIANT.expectedBytes +
-    MUSE_GLIMMER_1_5_COMPANIONS.reduce((s, c) => s + c.expectedBytes, 0)
+    MUSE_GLIMMER_1_5_Q4K_COMPANIONS.reduce((s, c) => s + c.expectedBytes, 0)
   const glimmerBin = resolvePreferredGlimmerBinaryPath({
     homeDir,
     env,
@@ -808,7 +808,7 @@ export function startBackgroundModelPackDownload(
         ? MISTRAL_5_NANO_MXFP4_VARIANT.expectedBytes
         : modelId === "local/muse-glimmer-1.5"
           ? MUSE_GLIMMER_1_5_Q4K_VARIANT.expectedBytes +
-            MUSE_GLIMMER_1_5_COMPANIONS.reduce((s, c) => s + c.expectedBytes, 0)
+            MUSE_GLIMMER_1_5_Q4K_COMPANIONS.reduce((s, c) => s + c.expectedBytes, 0)
           : 36_300_000_000,
     bytesPerSec: 0
   }

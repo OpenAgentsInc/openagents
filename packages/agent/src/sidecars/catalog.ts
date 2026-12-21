@@ -400,7 +400,31 @@ export interface PsionicCompanionFile {
 export const QWEN4_MODEL_DIR_NAME = "qwen4-35b-a3b";
 export const NEMOTRON_DECISION_MODEL_DIR_NAME = "nemotron-3.5-decision-8b";
 export const MISTRAL_5_NANO_MODEL_DIR_NAME = "mistral-5-nano";
-export const MUSE_GLIMMER_1_5_MODEL_DIR_NAME = "muse-glimmer-1.5";
+export {
+  MUSE_GLIMMER_1_5_COMPANIONS,
+  MUSE_GLIMMER_1_5_DFLASH2_COMPANION,
+  MUSE_GLIMMER_1_5_INT4_COMPANIONS,
+  MUSE_GLIMMER_1_5_INT4_DFLASH2_COMPANION,
+  MUSE_GLIMMER_1_5_INT4_FQ4_SHARDS,
+  MUSE_GLIMMER_1_5_INT4_FQ4_VARIANT,
+  MUSE_GLIMMER_1_5_INT4_INDEX_COMPANION,
+  MUSE_GLIMMER_1_5_INT4_MODEL_DIR_NAME,
+  MUSE_GLIMMER_1_5_INT4_QAT_SPEC_COMPANION,
+  MUSE_GLIMMER_1_5_INT4_QUANT_CONFIG_COMPANION,
+  MUSE_GLIMMER_1_5_INT4_TOKENIZER_COMPANION,
+  MUSE_GLIMMER_1_5_MMPROJ_COMPANION,
+  MUSE_GLIMMER_1_5_MODEL_CATALOG,
+  MUSE_GLIMMER_1_5_MODEL_DIR_NAME,
+  MUSE_GLIMMER_1_5_NVFP4_MODEL_DIR_NAME,
+  MUSE_GLIMMER_1_5_NVFP4_SPEC,
+  MUSE_GLIMMER_1_5_Q4K_COMPANIONS,
+  MUSE_GLIMMER_1_5_Q4K_VARIANT,
+  type PsionicMuseGlimmerNvfp4Spec,
+} from "./catalogMuseGlimmer.ts";
+import {
+  MUSE_GLIMMER_1_5_COMPANIONS,
+  MUSE_GLIMMER_1_5_MODEL_CATALOG,
+} from "./catalogMuseGlimmer.ts";
 
 export const QWEN4_35B_A3B_Q4KM_SHARDS: readonly PsionicModelShard[] = [
   {
@@ -758,37 +782,6 @@ export const MISTRAL_5_NANO_MODEL_CATALOG: readonly PsionicModelVariant[] = [
   MISTRAL_5_NANO_MXFP4_VARIANT,
 ];
 
-const MUSE_GLIMMER_1_5_GGUF_REV = "916bf4e6737f6e99751310a7d4c569f21da516aa";
-const MUSE_GLIMMER_1_5_GGUF_BASE_URL =
-  `https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/${MUSE_GLIMMER_1_5_GGUF_REV}`;
-
-export const MUSE_GLIMMER_1_5_Q4K_VARIANT: PsionicModelVariant = {
-  id: "muse-glimmer-1.5-q4k",
-  name: "Muse Glimmer 1.5 — 30B (QAD INT4 Q4_K)",
-  shortLabel: "INT4 Q4_K + DFlash2 (24 GB+ Mac / 20 GB+ CUDA)",
-  architecture: "Meta Muse Glimmer 1.5 29.6B Dense Hybrid SWA/Global Transformer (muse-glimmer)",
-  quantization: "Q4_K",
-  fileName: "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
-  downloadURL: `${MUSE_GLIMMER_1_5_GGUF_BASE_URL}/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf`,
-  expectedBytes: 15_686_273_440,
-  sha256: "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91",
-  diskHeadroomBytes: DEFAULT_DISK_HEADROOM_BYTES,
-  minRamGB: 24,
-  minVramGB: 20,
-  sourceURL: "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF",
-  isCustom: false,
-  baseVariantId: null,
-  requiresHFToken: false,
-  httpRangeEnd: null,
-  overlayKind: null,
-  modelFamily: "muse-glimmer-1.5",
-  installDirName: MUSE_GLIMMER_1_5_MODEL_DIR_NAME,
-};
-
-export const MUSE_GLIMMER_1_5_MODEL_CATALOG: readonly PsionicModelVariant[] = [
-  MUSE_GLIMMER_1_5_Q4K_VARIANT,
-];
-
 export const PSIONIC_MODEL_CATALOG: readonly PsionicModelVariant[] = [
   ...INKLING_MODEL_CATALOG,
   ...QWEN4_MODEL_CATALOG,
@@ -1048,47 +1041,6 @@ export const MISTRAL_5_NANO_COMPANIONS: readonly PsionicCompanionFile[] = [
   MISTRAL_5_NANO_PARAMS_COMPANION,
   MISTRAL_5_NANO_INDEX_COMPANION,
   MISTRAL_5_NANO_TOKENIZER_COMPANION,
-];
-
-export const MUSE_GLIMMER_1_5_DFLASH2_COMPANION: PsionicCompanionFile = {
-  id: "muse-glimmer-1.5-dflash2-b16",
-  name: "Muse Glimmer 1.5 DFlash2 Speculative Drafter (B=16)",
-  baseVariantId: MUSE_GLIMMER_1_5_Q4K_VARIANT.id,
-  fileName: "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
-  downloadURL: `${MUSE_GLIMMER_1_5_GGUF_BASE_URL}/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf`,
-  sourceURL: "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF",
-  bytes: 1_883_980_192,
-  expectedBytes: 1_883_980_192,
-  sha256: "f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2",
-  diskHeadroomBytes: DEFAULT_DISK_HEADROOM_BYTES,
-  description:
-    "5-layer DFlash2 B=16 (K=15) block-diffusion speculative drafter for 3-4x faster Muse Glimmer 1.5 decode (+1.75 GiB).",
-  optional: true,
-  modelFamily: "muse-glimmer-1.5",
-  installDirName: MUSE_GLIMMER_1_5_MODEL_DIR_NAME,
-};
-
-export const MUSE_GLIMMER_1_5_MMPROJ_COMPANION: PsionicCompanionFile = {
-  id: "muse-glimmer-1.5-mmproj-int4",
-  name: "Muse Glimmer 1.5 Vision Projector (ViT-G/14 INT4)",
-  baseVariantId: MUSE_GLIMMER_1_5_Q4K_VARIANT.id,
-  fileName: "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf",
-  downloadURL: `${MUSE_GLIMMER_1_5_GGUF_BASE_URL}/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf`,
-  sourceURL: "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF",
-  bytes: 1_664_293_760,
-  expectedBytes: 1_664_293_760,
-  sha256: "7b7ccaf0d05732d42c6c41add16616086cffdf426c7c55b9460db82429da2827",
-  diskHeadroomBytes: DEFAULT_DISK_HEADROOM_BYTES,
-  description:
-    "Optional 50-layer ViT-G/14 multimodal vision projector for Muse Glimmer 1.5 (+1.55 GiB).",
-  optional: true,
-  modelFamily: "muse-glimmer-1.5",
-  installDirName: MUSE_GLIMMER_1_5_MODEL_DIR_NAME,
-};
-
-export const MUSE_GLIMMER_1_5_COMPANIONS: readonly PsionicCompanionFile[] = [
-  MUSE_GLIMMER_1_5_DFLASH2_COMPANION,
-  MUSE_GLIMMER_1_5_MMPROJ_COMPANION,
 ];
 
 export const PSIONIC_COMPANION_CATALOG: readonly PsionicCompanionFile[] = [

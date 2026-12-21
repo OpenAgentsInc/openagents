@@ -572,31 +572,78 @@ export function discoverInstalledLocalPsionicModels(
 
   if (isExperimentalMuseGlimmerEnabled(env)) {
     const glimmerDir = path.join(modelsDir, "muse-glimmer-1.5")
-    const glimmerBase = existingFile(
-      path.join(glimmerDir, "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")
-    )
-    const glimmerDflash = existingFile(
-      path.join(glimmerDir, "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")
-    )
+    const glimmerInt4Dir = path.join(modelsDir, "muse-glimmer-1.5-int4")
+    const glimmerNvfp4Dir = path.join(modelsDir, "muse-glimmer-1.5-nvfp4")
+
+    const dirHasPartFiles = (dir: string): boolean => {
+      try {
+        return fs.readdirSync(dir).some((entry) => entry.endsWith(".part"))
+      } catch {
+        return false
+      }
+    }
+    const resolveSafetensorsTrunkDir = (dir: string, shardCount: number): string | undefined => {
+      if (dirHasPartFiles(dir)) return undefined
+      if (
+        !existingFile(path.join(dir, "model.safetensors.index.json")) &&
+        !existingFile(path.join(dir, "model.safetensors"))
+      ) {
+        return undefined
+      }
+      if (!existingFile(path.join(dir, "tokenizer.json"))) return undefined
+      for (let i = 1; i <= shardCount; i++) {
+        const shardName = `model-${String(i).padStart(5, "0")}-of-${String(shardCount).padStart(5, "0")}.safetensors`
+        if (!existingFile(path.join(dir, shardName))) return undefined
+      }
+      return dir
+    }
+
+    const glimmerGgufReady =
+      !dirHasPartFiles(glimmerDir) &&
+      existingFile(path.join(glimmerDir, "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"))
+    const glimmerInt4Ready = resolveSafetensorsTrunkDir(glimmerInt4Dir, 4)
+    const glimmerNvfp4Ready = resolveSafetensorsTrunkDir(glimmerNvfp4Dir, 5)
+
+    const glimmerBase = glimmerGgufReady || glimmerInt4Ready || glimmerNvfp4Ready
+    const activeRootDir =
+      glimmerBase === glimmerInt4Dir
+        ? glimmerInt4Dir
+        : glimmerBase === glimmerNvfp4Dir
+          ? glimmerNvfp4Dir
+          : glimmerDir
+
+    const glimmerDflash =
+      glimmerBase === glimmerInt4Dir
+        ? (existingFile(path.join(glimmerInt4Dir, "dflash2", "model.safetensors"))
+            ? path.join(glimmerInt4Dir, "dflash2")
+            : existingFile(path.join(modelsDir, "muse-glimmer-1.5-int4-assistant", "model.safetensors"))
+              ? path.join(modelsDir, "muse-glimmer-1.5-int4-assistant")
+              : undefined)
+        : glimmerBase === glimmerNvfp4Dir
+          ? (existingFile(path.join(glimmerNvfp4Dir, "dflash2", "model.safetensors"))
+              ? path.join(glimmerNvfp4Dir, "dflash2")
+              : existingFile(path.join(modelsDir, "muse-glimmer-1.5-nvfp4-assistant", "model.safetensors"))
+                ? path.join(modelsDir, "muse-glimmer-1.5-nvfp4-assistant")
+                : undefined)
+          : existingFile(path.join(glimmerDir, "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"))
     const glimmerMmproj = existingFile(
       path.join(glimmerDir, "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf")
     )
     const glimmerLora =
       existingFile(
+        path.join(activeRootDir, "psionic-glimmer-1.5-surgical-lora", "adapter_model.safetensors")
+      ) ??
+      existingFile(
         path.join(glimmerDir, "psionic-glimmer-1.5-surgical-lora", "adapter_model.safetensors")
-      ) ?? existingFile(path.join(glimmerDir, "adapter_model.safetensors"))
-    let glimmerHasPartFiles = false
-    try {
-      glimmerHasPartFiles = fs.readdirSync(glimmerDir).some((entry) => entry.endsWith(".part"))
-    } catch {
-      glimmerHasPartFiles = false
-    }
+      ) ??
+      existingFile(path.join(activeRootDir, "adapter_model.safetensors"))
+
     const glimmerBin = resolvePreferredGlimmerBinaryPath({
       homeDir,
       env,
       bundledBinDirs
     })
-    if (glimmerBin && isExecutableFile(glimmerBin) && glimmerBase && !glimmerHasPartFiles) {
+    if (glimmerBin && isExecutableFile(glimmerBin) && glimmerBase) {
       const kernelNames =
         process.platform === "darwin"
           ? ["glimmer-kernels.metal", "glimmer-kernels-cuda.ptxb", "glimmer-kernels-cuda.cu"]
@@ -619,11 +666,17 @@ export function discoverInstalledLocalPsionicModels(
           : process.platform === "win32"
             ? "Local GPU"
             : "Local Metal"
+      const quantSuffix =
+        glimmerBase === glimmerInt4Dir
+          ? " · fractional_q4 W4A8"
+          : glimmerBase === glimmerNvfp4Dir
+            ? " · NVFP4"
+            : ""
       found.push({
         id: "local/muse-glimmer-1.5",
         label: glimmerDflash
-          ? `Muse Glimmer 1.5 — 30B + DFlash2 (${glimmerBackend})`
-          : `Muse Glimmer 1.5 — 30B (${glimmerBackend})`,
+          ? `Muse Glimmer 1.5 — 30B + DFlash2 (${glimmerBackend}${quantSuffix})`
+          : `Muse Glimmer 1.5 — 30B (${glimmerBackend}${quantSuffix})`,
         binaryPath: glimmerBin,
         kernelsPath: glimmerKernels,
         modelPath: glimmerBase,
