@@ -788,6 +788,8 @@ export async function connectTuiClientSession(
     reloadPlugins: () => getRawHost()?.reloadPlugins?.(),
     isPluginEnabled: (pluginId: string) =>
       getRawHost()?.getActivePluginSnapshot?.()?.isPluginEnabled?.(pluginId) ?? true,
+    isBareModelMode: () =>
+      getRawHost()?.getActivePluginSnapshot?.()?.bareModelMode ?? false,
     getTools: () => getRawHost()?.getTools?.() ?? [],
     getLastTurnCapabilityProvenance: () =>
       getRawHost()?.getLastTurnCapabilityProvenance?.(),

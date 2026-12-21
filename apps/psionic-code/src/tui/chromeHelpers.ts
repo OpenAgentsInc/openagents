@@ -1058,7 +1058,7 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
         cacheReadTokens: session.getCachedInputTokens(),
         gitBranch: deps.getGitBranch(),
         capabilityProvenance: session.getLastTurnCapabilityProvenance?.(),
-        bareModelMode: session.getTools ? session.getTools().length === 0 : false
+        bareModelMode: session.isBareModelMode ? session.isBareModelMode() : false
       })
     )
   }
@@ -1129,9 +1129,13 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     const cols = typeof renderer.width === "number" && renderer.width > 16 ? renderer.width : 100
     const rows = typeof renderer.height === "number" && renderer.height > 8 ? renderer.height : 30
 
-    const bareModelMode = session?.getTools ? session.getTools().length === 0 : false
+    const bareModelMode = session?.isBareModelMode ? session.isBareModelMode() : false
     const walletPluginOn =
-      !bareModelMode && (session?.isPluginEnabled ? session.isPluginEnabled("psionic/oa-sovereign") : true)
+      !bareModelMode &&
+      (session?.isPluginEnabled
+        ? session.isPluginEnabled("psionic/oa-cloud-commerce") ||
+          session.isPluginEnabled("psionic/oa-sovereign")
+        : true)
     const earnPluginOn =
       !bareModelMode && (session?.isPluginEnabled ? session.isPluginEnabled("psionic/oa-earn") : true)
 
@@ -1260,9 +1264,13 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     lastWalletBadgeText = badgeText
     if (deps.isClosing() || !deps.footerWalletText) return
     const session = deps.getSession()
-    const bareModelMode = session?.getTools ? session.getTools().length === 0 : false
+    const bareModelMode = session?.isBareModelMode ? session.isBareModelMode() : false
     const walletPluginOn =
-      !bareModelMode && (session?.isPluginEnabled ? session.isPluginEnabled("psionic/oa-sovereign") : true)
+      !bareModelMode &&
+      (session?.isPluginEnabled
+        ? session.isPluginEnabled("psionic/oa-cloud-commerce") ||
+          session.isPluginEnabled("psionic/oa-sovereign")
+        : true)
     const effective = walletPluginOn ? badgeText : ""
     deps.footerWalletText.content = effective
     deps.footerWalletText.visible = effective.length > 0
@@ -1274,7 +1282,7 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     lastEarnBadgeText = badgeText
     if (deps.isClosing() || !deps.footerEarnText) return
     const session = deps.getSession()
-    const bareModelMode = session?.getTools ? session.getTools().length === 0 : false
+    const bareModelMode = session?.isBareModelMode ? session.isBareModelMode() : false
     const earnPluginOn =
       !bareModelMode && (session?.isPluginEnabled ? session.isPluginEnabled("psionic/oa-earn") : true)
     const effective = earnPluginOn ? badgeText : ""
