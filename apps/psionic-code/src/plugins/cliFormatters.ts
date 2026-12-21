@@ -4,14 +4,34 @@
  */
 import fs from "node:fs"
 import path from "node:path"
+import {
+  DEFAULT_TRUSTED_FIRST_PARTY_SIGNERS,
+  verifyInstalledBlobIntegrity
+} from "./blobStore.ts"
 import type {
   MultiTrainerPromotionReport,
   PluginEvalReport,
   PluginTestReport,
   PluginValidateReport
 } from "./eval/runner.ts"
-import { formatUsdMicrosExact } from "./manifest.ts"
-import type { ReconciledPluginEntry } from "./reconciler.ts"
+import {
+  PLUGIN_SNAPSHOT_V2_SCHEMA,
+  formatUsdMicrosExact,
+  loadPluginManifestFile,
+  normalizePluginManifestToSnapshot,
+  resolvePluginManifestPath,
+  type PluginCapabilitiesSpec,
+  type ResolvedPluginSnapshot
+} from "./manifest.ts"
+import { evaluateScopedPluginEnablement } from "./namespaceResolver.ts"
+import { evaluatePluginQuarantine } from "./quarantine.ts"
+import type { ReconciledPluginCatalog, ReconciledPluginEntry } from "./reconciler.ts"
+import {
+  getHostPluginGrant,
+  listHostScopedRules,
+  loadHostTrustLedger,
+  type InstalledPluginLedgerEntry
+} from "./trustStore.ts"
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -111,6 +131,221 @@ export function formatEntrySummaryLine(entry: ReconciledPluginEntry): string {
     : entry.enabled
       ? "enabled"
       : "installed (disabled)"
+  const quarantineBadge =
+    snap.quarantineState.status === "clean"
+      ? "clean"
+      : `${snap.quarantineState.status} (${snap.quarantineState.pendingItems.length} pending)`
+  const priceLabel =
+    snap.pricing.mode === "free"
+      ? "free"
+      : `${formatUsdMicrosExact(snap.pricing.priceUsdMicros)}/call`
+  return `  ${snap.pluginId}@${snap.version} [${snap.trustTier} · ${stateLabel} · ~${snap.startupEstimatedTokens} tok · ${quarantineBadge} · ${priceLabel}]`
+}
+
+const EMPTY_PLUGIN_CAPABILITIES: PluginCapabilitiesSpec = {
+  skills: [],
+  commands: [],
+  agents: [],
+  hooks: [],
+  mcpServers: [],
+  lspServers: [],
+  cliShims: [],
+  mods: [],
+  uiApps: [],
+  evalSuites: []
+}
+
+const EMPTY_FREE_PRICING = {
+  mode: "free" as const,
+  priceUsdMicros: 0,
+  priceMsat: 0,
+  depShareBps: 0,
+  platformShareBps: 0
+}
+
+function buildFallbackSnapshotFromLedger(inst: InstalledPluginLedgerEntry): ResolvedPluginSnapshot {
+  const [namespace = "", name = inst.pluginId] = inst.pluginId.split("/")
+  return {
+    schema: PLUGIN_SNAPSHOT_V2_SCHEMA,
+    pluginId: inst.pluginId,
+    namespace,
+    name,
+    version: inst.version,
+    releaseDigest: inst.releaseDigest,
+    signatureEd25519: null,
+    signerPubkey: inst.signerPubkey ?? null,
+    trustTier: inst.trustTier,
+    sourceFormat: inst.sourceFormat,
+    startupEstimatedTokens: 0,
+    nipExtCoord: inst.nipExtCoord ?? null,
+    evalClaimCoord: inst.nipCapCoord ?? null,
+    dependencies: [],
+    pricing: EMPTY_FREE_PRICING,
+    capabilities: EMPTY_PLUGIN_CAPABILITIES,
+    quarantineState: { status: inst.revoked ? "revoked" : "clean", pendingItems: [] }
+  }
+}
+
+export interface ResolvedInspectPluginEntry {
+  readonly entry: ReconciledPluginEntry
+  readonly blocked: boolean
+  readonly blockedReason?: string | undefined
+}
+
+function buildInstalledLedgerEntryFallback(
+  inst: InstalledPluginLedgerEntry,
+  catalog: ReconciledPluginCatalog,
+  options: {
+    readonly homeDir: string
+    readonly pluginsRootDir?: string | undefined
+    readonly trustedFirstPartySigners?: ReadonlySet<string> | undefined
+    readonly requireSignatureForRemoteOrigin?: boolean | undefined
+  }
+): ResolvedInspectPluginEntry {
+  const ledger = loadHostTrustLedger({
+    homeDir: options.homeDir,
+    pluginsRootDir: options.pluginsRootDir
+  })
+  const effectiveTrustedSigners =
+    options.trustedFirstPartySigners ?? DEFAULT_TRUSTED_FIRST_PARTY_SIGNERS
+  const entryTrustedSigners =
+    options.trustedFirstPartySigners === undefined &&
+    (inst.nipExtCoord || inst.pinnedSwarmSigner) &&
+    inst.signerPubkey
+      ? new Set([...effectiveTrustedSigners, inst.signerPubkey.toLowerCase()])
+      : effectiveTrustedSigners
+  const integrityCheck = verifyInstalledBlobIntegrity(inst.releaseDigest, {
+    homeDir: options.homeDir,
+    pluginsRootDir: options.pluginsRootDir,
+    trustedSigners: entryTrustedSigners,
+    requireSignatureForRemoteOrigin: options.requireSignatureForRemoteOrigin ?? true
+  })
+
+  const shadowDiag = catalog.diagnostics.find(
+    (d) => d.pluginId === inst.pluginId && d.code === "BUILTIN_NAMESPACE_SHADOW_BLOCKED"
+  )
+  const isBlockedShadow =
+    catalog.blockedShadowPluginIds.includes(inst.pluginId) || shadowDiag !== undefined
+  const warningReason = catalog.warnings.find((w) => w.includes(`'${inst.pluginId}'`))
+
+  let manifestError: string | undefined
+  let snapshot: ResolvedPluginSnapshot
+  const manifestPath = resolvePluginManifestPath(inst.blobDir)
+  if (manifestPath) {
+    try {
+      const manifest = loadPluginManifestFile(manifestPath, { allowLegacyV1: true })
+      const quarantineEval = evaluatePluginQuarantine({
+        pluginId: manifest.pluginId,
+        capabilities: manifest.capabilities,
+        approvals: Object.values(ledger.capabilityApprovals),
+        revoked: inst.revoked,
+        revocationReason: inst.revocationReason,
+        pluginsRootDir: options.pluginsRootDir,
+        homeDir: options.homeDir,
+        writeMarkers: false
+      })
+      snapshot = normalizePluginManifestToSnapshot({
+        manifest: {
+          ...manifest,
+          ...(inst.nipExtCoord !== undefined ? { nipExtCoord: inst.nipExtCoord } : {}),
+          ...(inst.nipCapCoord !== undefined ? { evalClaimCoord: inst.nipCapCoord } : {})
+        },
+        releaseDigest: inst.releaseDigest,
+        sourceFormat: inst.sourceFormat,
+        quarantineState: quarantineEval.quarantineState
+      })
+    } catch (err) {
+      manifestError = err instanceof Error ? err.message : String(err)
+      snapshot = buildFallbackSnapshotFromLedger(inst)
+    }
+  } else {
+    manifestError = `Installed blob directory '${inst.blobDir}' is missing openagents-plugin.json.`
+    snapshot = buildFallbackSnapshotFromLedger(inst)
+  }
+
+  const scopeDecision = evaluateScopedPluginEnablement(
+    inst.pluginId,
+    listHostScopedRules(ledger),
+    false
+  )
+  const integrityOk = integrityCheck.ok && manifestError === undefined
+  const integrityReason = integrityCheck.reason ?? manifestError
+  const blockedReason =
+    shadowDiag?.message ??
+    warningReason ??
+    manifestError ??
+    (isBlockedShadow
+      ? `Blocked untrusted plugin '${inst.pluginId}' from claiming reserved namespace.`
+      : undefined)
+
+  const entry: ReconciledPluginEntry = {
+    snapshot,
+    effectiveSnapshot: { ...snapshot, capabilities: EMPTY_PLUGIN_CAPABILITIES },
+    installed: true,
+    enabled: false,
+    decidingScope: scopeDecision.decidingScope,
+    blobDir: inst.blobDir,
+    integrityOk,
+    ...(integrityReason !== undefined ? { integrityReason } : {}),
+    grant: integrityOk ? getHostPluginGrant(ledger, inst.pluginId, inst.releaseDigest) : null,
+    discoveryScope: "user",
+    ignoredExecutableEntrypoints: []
+  }
+  return {
+    entry,
+    blocked: blockedReason !== undefined,
+    ...(blockedReason !== undefined ? { blockedReason } : {})
+  }
+}
+
+export function resolveInstalledPluginForInspect(
+  pluginId: string,
+  catalog: ReconciledPluginCatalog,
+  options: {
+    readonly homeDir: string
+    readonly pluginsRootDir?: string | undefined
+    readonly trustedFirstPartySigners?: ReadonlySet<string> | undefined
+    readonly requireSignatureForRemoteOrigin?: boolean | undefined
+  }
+): ResolvedInspectPluginEntry | undefined {
+  const reconciled = catalog.entries.find((e) => e.snapshot.pluginId === pluginId)
+  if (reconciled) {
+    return { entry: reconciled, blocked: false }
+  }
+  const ledger = loadHostTrustLedger({
+    homeDir: options.homeDir,
+    pluginsRootDir: options.pluginsRootDir
+  })
+  const inst = ledger.installed[pluginId]
+  if (!inst) return undefined
+  return buildInstalledLedgerEntryFallback(inst, catalog, options)
+}
+
+export function collectUnreconciledInstalledPlugins(
+  catalog: ReconciledPluginCatalog,
+  options: {
+    readonly homeDir: string
+    readonly pluginsRootDir?: string | undefined
+    readonly trustedFirstPartySigners?: ReadonlySet<string> | undefined
+    readonly requireSignatureForRemoteOrigin?: boolean | undefined
+  }
+): ReadonlyArray<ResolvedInspectPluginEntry> {
+  const existingIds = new Set(catalog.entries.map((e) => e.snapshot.pluginId))
+  const ledger = loadHostTrustLedger({
+    homeDir: options.homeDir,
+    pluginsRootDir: options.pluginsRootDir
+  })
+  return Object.values(ledger.installed)
+    .filter((inst) => !existingIds.has(inst.pluginId))
+    .sort((a, b) => (a.pluginId < b.pluginId ? -1 : a.pluginId > b.pluginId ? 1 : 0))
+    .map((inst) => buildInstalledLedgerEntryFallback(inst, catalog, options))
+}
+
+export function formatBlockedEntrySummaryLine(resolved: ResolvedInspectPluginEntry): string {
+  const snap = resolved.entry.snapshot
+  const stateLabel = resolved.blocked
+    ? "installed (disabled; blocked)"
+    : "installed (disabled)"
   const quarantineBadge =
     snap.quarantineState.status === "clean"
       ? "clean"

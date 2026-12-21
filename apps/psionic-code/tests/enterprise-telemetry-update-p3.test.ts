@@ -1,6 +1,9 @@
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawn, spawnSync } from "node:child_process"
 import crypto from "node:crypto"
 import fs from "node:fs"
+import http from "node:http"
+import https from "node:https"
+import type net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { performance } from "node:perf_hooks"
@@ -965,4 +968,195 @@ describe("Pillar 3 — Self-Updater (psi update) & Compressed Release Packaging"
     expect(updated.updated).toBe(true)
     expect(fs.readFileSync(targetBin).equals(binaryContent)).toBe(true)
   })
+
+  it("routes `update --check` and binary downloads through an authenticated HTTPS CONNECT proxy honoring PSIONIC_CA_CERT (#15005)", async () => {
+    const tmpDir = makeTmpDir("psi-update-proxy-")
+    const keyPath = path.join(tmpDir, "releases.key")
+    const certPath = path.join(tmpDir, "releases.crt")
+    const sslRes = spawnSync(
+      "openssl",
+      [
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-keyout",
+        keyPath,
+        "-out",
+        certPath,
+        "-days",
+        "1",
+        "-subj",
+        "/CN=releases.test.invalid",
+        "-addext",
+        "subjectAltName=DNS:releases.test.invalid"
+      ],
+      { encoding: "utf8" }
+    )
+    expect(sslRes.status).toBe(0)
+
+    const slug = `${process.platform}-${process.arch}`
+    const newBin = Buffer.from("#!/bin/sh\necho proxied-v9.9.9\n")
+    const gzBin = zlib.gzipSync(newBin)
+    const gzSha = computeBufferSha256(gzBin)
+    const manifest: ReleaseManifest = {
+      version: "9.9.9",
+      assets: {
+        [slug]: {
+          url: "https://releases.test.invalid/psionic-code/v9.9.9/bin.gz",
+          sha256: gzSha,
+          compression: "gzip"
+        }
+      }
+    }
+
+    const httpsServer = https.createServer(
+      { key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) },
+      (req, res) => {
+        if (req.url === "/psionic-code/latest.json") {
+          res.writeHead(200, { "content-type": "application/json", connection: "close" })
+          res.end(JSON.stringify(manifest))
+          return
+        }
+        if (req.url === "/psionic-code/v9.9.9/bin.gz") {
+          res.writeHead(200, { "content-type": "application/octet-stream", connection: "close" })
+          res.end(gzBin)
+          return
+        }
+        res.writeHead(404, { connection: "close" })
+        res.end("not found")
+      }
+    )
+    await new Promise<void>((resolve) => httpsServer.listen(0, "127.0.0.1", () => resolve()))
+    const httpsPort = (httpsServer.address() as net.AddressInfo).port
+
+    const expectedAuth = `Basic ${Buffer.from("proxyuser:proxypass").toString("base64")}`
+    const seenConnectAuths: Array<string> = []
+    const openTunnelSockets = new Set<net.Socket>()
+    const proxyServer = http.createServer((_req, res) => {
+      res.writeHead(405, { connection: "close" })
+      res.end()
+    })
+    const netMod = await import("node:net")
+    proxyServer.on("connect", (req, clientSocket, head) => {
+      openTunnelSockets.add(clientSocket as net.Socket)
+      clientSocket.once("close", () => openTunnelSockets.delete(clientSocket as net.Socket))
+      const auth = String(req.headers["proxy-authorization"] ?? "")
+      seenConnectAuths.push(auth)
+      if (auth !== expectedAuth) {
+        clientSocket.write(
+          'HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="test"\r\n\r\n'
+        )
+        clientSocket.destroy()
+        return
+      }
+      const upstream = netMod.connect(httpsPort, "127.0.0.1", () => {
+        openTunnelSockets.add(upstream)
+        upstream.once("close", () => openTunnelSockets.delete(upstream))
+        clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n")
+        if (head.length > 0) upstream.write(head)
+        upstream.pipe(clientSocket)
+        clientSocket.pipe(upstream)
+      })
+      upstream.on("error", () => clientSocket.destroy())
+      clientSocket.on("error", () => upstream.destroy())
+    })
+    await new Promise<void>((resolve) => proxyServer.listen(0, "127.0.0.1", () => resolve()))
+    const proxyPort = (proxyServer.address() as net.AddressInfo).port
+
+    try {
+      const proxyEnv = {
+        HTTPS_PROXY: `http://proxyuser:proxypass@127.0.0.1:${proxyPort}`,
+        PSIONIC_CA_CERT: certPath
+      }
+
+      // 1. Direct checkForUpdate honors HTTPS_PROXY + Basic auth + PSIONIC_CA_CERT
+      const checkRes = await checkForUpdate({
+        currentVersion: "0.6.0-rc.4",
+        releaseUrl: "https://releases.test.invalid/psionic-code/latest.json",
+        env: proxyEnv
+      })
+      expect(checkRes.ok).toBe(true)
+      expect(checkRes.updateAvailable).toBe(true)
+      expect(checkRes.latestVersion).toBe("9.9.9")
+
+      // 2. Full runSelfUpdate downloads and applies the binary through the authenticated proxy
+      const targetBin = path.join(tmpDir, "psi-proxied")
+      fs.writeFileSync(targetBin, Buffer.from("#!/bin/sh\necho old\n"), { mode: 0o755 })
+      const updateRes = await runSelfUpdate({
+        currentVersion: "0.6.0-rc.4",
+        releaseUrl: "https://releases.test.invalid/psionic-code/latest.json",
+        targetBinaryPath: targetBin,
+        env: proxyEnv
+      })
+      expect(updateRes.ok).toBe(true)
+      expect(updateRes.updated).toBe(true)
+      expect(fs.readFileSync(targetBin).equals(newBin)).toBe(true)
+
+      // 3. Bad proxy credentials produce a clear 407 failure without leaking password
+      const badProxyRes = await checkForUpdate({
+        currentVersion: "0.6.0-rc.4",
+        releaseUrl: "https://releases.test.invalid/psionic-code/latest.json",
+        env: {
+          HTTPS_PROXY: `http://wronguser:wrongsecret@127.0.0.1:${proxyPort}`,
+          PSIONIC_CA_CERT: certPath
+        }
+      })
+      expect(badProxyRes.ok).toBe(false)
+      expect(badProxyRes.error).toContain("407")
+      expect(badProxyRes.error).not.toContain("wrongsecret")
+
+      // 4. Real CLI subprocess (`update --check`) honors HTTPS_PROXY + PSIONIC_CA_CERT
+      const cliOut = await new Promise<{ code: number | null; stdout: string; stderr: string }>(
+        (resolve) => {
+          const child = spawn(
+            "bun",
+            [
+              "--conditions=psionic-cloud",
+              "--define",
+              "__PSIONIC_FEATURE_CLOUD__=true",
+              "--define",
+              "__PSIONIC_FEATURE_UPDATER__=true",
+              cliPath,
+              "update",
+              "--check",
+              "--release-url",
+              "https://releases.test.invalid/psionic-code/latest.json"
+            ],
+            {
+              env: {
+                ...process.env,
+                HOME: tmpDir,
+                HTTPS_PROXY: `http://proxyuser:proxypass@127.0.0.1:${proxyPort}`,
+                PSIONIC_CA_CERT: certPath
+              }
+            }
+          )
+          let stdout = ""
+          let stderr = ""
+          child.stdout.on("data", (d) => {
+            stdout += String(d)
+          })
+          child.stderr.on("data", (d) => {
+            stderr += String(d)
+          })
+          child.on("close", (code) => resolve({ code, stdout, stderr }))
+        }
+      )
+      expect(cliOut.code).toBe(0)
+      expect(cliOut.stdout).toContain("Update available:")
+      expect(cliOut.stdout).toContain("v9.9.9")
+      expect(cliOut.stderr).toBe("")
+      expect(seenConnectAuths.filter((a) => a === expectedAuth).length).toBeGreaterThanOrEqual(4)
+    } finally {
+      for (const sock of openTunnelSockets) {
+        sock.destroy()
+      }
+      proxyServer.closeAllConnections?.()
+      httpsServer.closeAllConnections?.()
+      await new Promise<void>((resolve) => proxyServer.close(() => resolve()))
+      await new Promise<void>((resolve) => httpsServer.close(() => resolve()))
+    }
+  }, 20_000)
 })

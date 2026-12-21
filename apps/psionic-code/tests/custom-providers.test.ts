@@ -54,7 +54,8 @@ describe("customProviders store & catalog integration", () => {
     expect(res.ok).toBe(true)
     expect(res.changed).toBe(true)
     expect(res.output).not.toContain("secretvalue")
-    expect(res.output).toContain("oc_sk_test…")
+    expect(res.output).not.toContain("oc_sk_test")
+    expect(res.output).toContain("••••alue")
 
     const filePath = resolveCustomProvidersFilePath(homeDir)
     expect(fs.existsSync(filePath)).toBe(true)
@@ -76,8 +77,10 @@ describe("customProviders store & catalog integration", () => {
     const listRes = executeCustomProviderCommand(["list"], { homeDir, env: {} })
     expect(listRes.ok).toBe(true)
     expect(listRes.output).not.toContain("secretvalue")
+    expect(listRes.output).not.toContain("oc_sk_test")
+    expect(listRes.output).toContain("stored ••••alue")
     expect(listRes.output).toContain("deepseek-v4.1-flash-ultra-fast")
-    expect(maskApiKey("oc_sk_test123456_secretvalue")).toBe("oc_sk_test…")
+    expect(maskApiKey("oc_sk_test123456_secretvalue")).toBe("••••alue")
 
     const rmRes = executeCustomProviderCommand(["remove", "opencode"], { homeDir, env: {} })
     expect(rmRes.ok).toBe(true)
@@ -670,5 +673,45 @@ describe("customProviders store & catalog integration", () => {
       )
     ).toBe(false)
     expect(matchCatalogModel(catalog, "or-custom/gpt-4.1-mini")).toBeDefined()
+  })
+
+  it("masks provider API keys to at most 4 characters across maskApiKey, provider add, and provider list (#15005)", () => {
+    expect(maskApiKey(undefined)).toBe("(none)")
+    expect(maskApiKey("")).toBe("(none)")
+    expect(maskApiKey("   ")).toBe("(none)")
+
+    // Short keys (< 12 chars) reveal 0 secret characters
+    for (const shortKey of ["a", "ab", "abcd", "short123", "test-key-1", "12345678901"]) {
+      expect(maskApiKey(shortKey)).toBe("••••")
+    }
+
+    // 12+ char keys reveal strictly at most 4 characters (never a 10-char prefix)
+    expect(maskApiKey("test-key-1234567890")).toBe("••••7890")
+    expect(maskApiKey("sk-live-secret9999")).toBe("••••9999")
+
+    const homeDir = makeTempHome()
+    const addLong = executeCustomProviderCommand(
+      ["add", "demo-long", "https://example.invalid/v1", "test-key-1234567890"],
+      { homeDir, env: {} }
+    )
+    expect(addLong.ok).toBe(true)
+    expect(addLong.output).toContain("Key: ••••7890")
+    expect(addLong.output).not.toContain("test-key-1")
+
+    const addShort = executeCustomProviderCommand(
+      ["add", "demo-short", "https://example.invalid/v1", "short123"],
+      { homeDir, env: {} }
+    )
+    expect(addShort.ok).toBe(true)
+    expect(addShort.output).toContain("Key: ••••")
+    expect(addShort.output).not.toContain("short123")
+    expect(addShort.output).not.toContain("sh…")
+
+    const listRes = executeCustomProviderCommand(["list"], { homeDir, env: {} })
+    expect(listRes.ok).toBe(true)
+    expect(listRes.output).toContain("stored ••••7890")
+    expect(listRes.output).toContain("stored ••••")
+    expect(listRes.output).not.toContain("test-key-1")
+    expect(listRes.output).not.toContain("short123")
   })
 })

@@ -14,6 +14,7 @@ import fs from "node:fs"
 import path from "node:path"
 import zlib from "node:zlib"
 import { compareSemver } from "../policy/managedPolicy.ts"
+import { resolveNetworkFetch } from "../runtime/network.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 
 export type ReleaseCompression = "none" | "gzip" | "zstd"
@@ -67,6 +68,7 @@ export interface ApplyBinaryUpdateOptions {
   readonly timeoutMs?: number | undefined
   readonly renameSyncImpl?: typeof fs.renameSync | undefined
   readonly platform?: NodeJS.Platform | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
 }
 
 export type ApplyBinaryUpdateErrorCode =
@@ -206,7 +208,7 @@ export async function checkForUpdate(
       ? rawBaseUrl.replaceAll("{version}", encodeURIComponent(options.targetVersion.trim()))
       : rawBaseUrl
 
-  const fetchImpl = options.fetchImpl ?? fetch
+  const fetchImpl = options.fetchImpl ?? resolveNetworkFetch(env)
   const timeoutMs = Math.max(1_000, options.timeoutMs ?? 15_000)
 
   let response: Response
@@ -310,7 +312,8 @@ export async function applyVerifiedBinaryUpdate(
     }
   }
 
-  const fetchImpl = options.fetchImpl ?? fetch
+  const env = options.env ?? process.env
+  const fetchImpl = options.fetchImpl ?? resolveNetworkFetch(env)
   const timeoutMs = Math.max(2_000, options.timeoutMs ?? 60_000)
 
   let downloadedBytes: Buffer
@@ -510,7 +513,8 @@ export async function runSelfUpdate(
     fetchImpl: options.fetchImpl,
     timeoutMs: options.timeoutMs,
     renameSyncImpl: options.renameSyncImpl,
-    platform: options.platform
+    platform: options.platform,
+    env: options.env
   })
 
   if (!applied.ok) {

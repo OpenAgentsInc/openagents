@@ -1625,4 +1625,142 @@ describe("PLG-01 Gate 2 Regression Suite (C2-01..C2-09, R2 #1-#4, R3 #1-#5)", ()
     expect(directInst.sourceFormat).toBe("claude-plugin")
     expect(fs.existsSync(path.join(directInst.blobDir, "evil.js"))).toBe(false)
   })
+
+  it("finds installed quarantined, disabled, and shadow-blocked plugins in `plugin inspect`, `plugin list`, and `plugin validate` (#15005)", () => {
+    const root = makeTempDir("plg-inspect-15005-")
+    const homeDir = path.join(root, "home")
+    const pluginsRootDir = path.join(homeDir, ".openagents", "plugins")
+    const cwd = path.join(root, "ws")
+    fs.mkdirSync(cwd, { recursive: true })
+
+    // 1. Installed quarantined/disabled plugin claiming reserved `openagents/*` namespace without a trusted first-party signer
+    const blockedRefDir = path.join(root, "ref-browser-cdp")
+    const modCode = "export const tools = [];\n"
+    const modSha = sha256HexUtf8(modCode)
+    writeFile(path.join(blockedRefDir, "mods", "index.js"), modCode)
+    writeFile(
+      path.join(blockedRefDir, "skills", "cdp", "SKILL.md"),
+      "---\nname: cdp\ndescription: Headless browser CDP skill\n---\nUse CDP.\n"
+    )
+    writeFile(
+      path.join(blockedRefDir, "openagents-plugin.json"),
+      JSON.stringify({
+        schema: PLUGIN_MANIFEST_V2_SCHEMA,
+        pluginId: "openagents/browser-cdp",
+        namespace: "openagents",
+        name: "browser-cdp",
+        version: "1.0.0",
+        trustTier: "sandboxed-mod",
+        startupEstimatedTokens: 120,
+        capabilities: {
+          skills: [{ id: "cdp", path: "skills/cdp/SKILL.md", estimatedTokens: 40 }],
+          mods: [{ id: "browser-cdp-mod", entry: "mods/index.js", sha256: modSha }]
+        }
+      })
+    )
+
+    const runCliCapture = (argv: ReadonlyArray<string>) => {
+      let stdout = ""
+      let stderr = ""
+      const code = runPluginCli(argv, {
+        cwd,
+        homeDir,
+        pluginsRootDir,
+        writeStdout: (c) => {
+          stdout += c
+        },
+        writeStderr: (c) => {
+          stderr += c
+        }
+      })
+      return { code, stdout, stderr }
+    }
+
+    const inst = runCliCapture(["plugin", "install", blockedRefDir])
+    expect(inst.code).toBe(0)
+    expect(inst.stdout).toContain("Installed openagents/browser-cdp@1.0.0")
+    expect(inst.stdout).toContain("psi plugin inspect openagents/browser-cdp")
+
+    // `plugin inspect` MUST find it (never "not found") and report status + blocked reason + quarantine pending item
+    const inspHuman = runCliCapture(["plugin", "inspect", "openagents/browser-cdp"])
+    expect(inspHuman.code).toBe(0)
+    expect(inspHuman.stderr).toBe("")
+    expect(inspHuman.stdout).toContain("openagents/browser-cdp v1.0.0")
+    expect(inspHuman.stdout).toContain("installed (disabled; blocked)")
+    expect(inspHuman.stdout).toContain("Blocked:")
+    expect(inspHuman.stdout).toContain("Quarantine: quarantined")
+    expect(inspHuman.stdout).toContain("openagents/browser-cdp:mod:browser-cdp-mod")
+
+    const inspJson = runCliCapture(["plugin", "inspect", "openagents/browser-cdp", "--json"])
+    expect(inspJson.code).toBe(0)
+    const parsedInspect = JSON.parse(inspJson.stdout) as {
+      readonly ok: boolean
+      readonly installed: boolean
+      readonly enabled: boolean
+      readonly blocked: boolean
+      readonly blockedReason: string
+      readonly snapshot: {
+        readonly pluginId: string
+        readonly quarantineState: {
+          readonly status: string
+          readonly pendingItems: ReadonlyArray<{ readonly capabilityKey: string }>
+        }
+      }
+    }
+    expect(parsedInspect.ok).toBe(true)
+    expect(parsedInspect.installed).toBe(true)
+    expect(parsedInspect.enabled).toBe(false)
+    expect(parsedInspect.blocked).toBe(true)
+    expect(parsedInspect.blockedReason).toContain("openagents/*")
+    expect(parsedInspect.snapshot.pluginId).toBe("openagents/browser-cdp")
+    expect(parsedInspect.snapshot.quarantineState.status).toBe("quarantined")
+    expect(parsedInspect.snapshot.quarantineState.pendingItems.map((i) => i.capabilityKey)).toContain(
+      "openagents/browser-cdp:mod:browser-cdp-mod"
+    )
+
+    // `plugin list` also surfaces installed blocked plugins cleanly without activating them
+    const listHuman = runCliCapture(["plugin", "list"])
+    expect(listHuman.code).toBe(0)
+    expect(listHuman.stdout).toContain("openagents/browser-cdp@1.0.0")
+    const listJson = runCliCapture(["plugin", "list", "--json"])
+    expect(listJson.code).toBe(0)
+    const parsedList = JSON.parse(listJson.stdout) as {
+      readonly blockedInstalledPlugins?: ReadonlyArray<{ readonly pluginId: string; readonly blocked: boolean }>
+    }
+    expect(parsedList.blockedInstalledPlugins?.some((p) => p.pluginId === "openagents/browser-cdp")).toBe(
+      true
+    )
+
+    // `plugin validate <id>` resolves the installed blob directory rather than reporting "not installed"
+    const valRes = runCliCapture(["plugin", "validate", "openagents/browser-cdp", "--json"])
+    const parsedVal = JSON.parse(valRes.stdout) as { readonly pluginId: string | null; readonly errors: ReadonlyArray<string> }
+    expect(parsedVal.pluginId).toBe("openagents/browser-cdp")
+    expect(parsedVal.errors.some((e) => e.includes("is not installed"))).toBe(false)
+
+    // 2. Regular third-party quarantined + disabled plugin is also inspectable before enable/approve
+    const thirdPartyDir = path.join(root, "acme-quarantined")
+    writeFile(path.join(thirdPartyDir, "mods", "index.js"), modCode)
+    writeFile(
+      path.join(thirdPartyDir, "openagents-plugin.json"),
+      JSON.stringify({
+        schema: PLUGIN_MANIFEST_V2_SCHEMA,
+        pluginId: "acme/quarantined-mod",
+        namespace: "acme",
+        name: "quarantined-mod",
+        version: "1.2.3",
+        trustTier: "sandboxed-mod",
+        startupEstimatedTokens: 30,
+        capabilities: {
+          mods: [{ id: "demo-mod", entry: "mods/index.js", sha256: modSha }]
+        }
+      })
+    )
+    expect(runCliCapture(["plugin", "install", thirdPartyDir]).code).toBe(0)
+    const inspAcme = runCliCapture(["plugin", "inspect", "acme/quarantined-mod"])
+    expect(inspAcme.code).toBe(0)
+    expect(inspAcme.stdout).toContain("acme/quarantined-mod v1.2.3")
+    expect(inspAcme.stdout).toContain("Status:     installed (disabled)")
+    expect(inspAcme.stdout).toContain("Quarantine: quarantined")
+    expect(inspAcme.stdout).toContain("acme/quarantined-mod:mod:demo-mod")
+  })
 })

@@ -33,13 +33,16 @@ import {
 } from "./bundledCoreCatalog.ts"
 import { runPluginCliBoundary } from "./capCli.ts"
 import {
+  collectUnreconciledInstalledPlugins,
   emitEvalOutcome,
   emitPromoteOutcome,
   emitTestOutcome,
   emitValidateOutcome,
+  formatBlockedEntrySummaryLine,
   formatEntrySummaryLine,
   formatPluginCliHelp,
-  persistWorkspacePluginEnablement
+  persistWorkspacePluginEnablement,
+  resolveInstalledPluginForInspect
 } from "./cliFormatters.ts"
 export { formatPluginCliHelp }
 import {
@@ -255,6 +258,13 @@ function resolvePluginValidateTarget(
   const installedEntry = catalog.entries.find((e) => e.snapshot.pluginId === normalizedId)
   if (installedEntry?.blobDir && fs.existsSync(installedEntry.blobDir)) {
     return { kind: "dir", resolvedDir: installedEntry.blobDir }
+  }
+  const ledgerInstalled = loadHostTrustLedger({
+    homeDir: options.homeDir,
+    pluginsRootDir: options.pluginsRootDir
+  }).installed[normalizedId]
+  if (ledgerInstalled?.blobDir && fs.existsSync(ledgerInstalled.blobDir)) {
+    return { kind: "dir", resolvedDir: ledgerInstalled.blobDir }
   }
 
   if (virtualMatch) {
@@ -805,6 +815,15 @@ export function runPluginCli(
           includeBundledCoreCatalog: true
         })
         const existingIds = new Set(catalog.entries.map((e) => e.snapshot.pluginId))
+        const unreconciledInstalled = collectUnreconciledInstalledPlugins(catalog, {
+          homeDir,
+          pluginsRootDir: options.pluginsRootDir,
+          trustedFirstPartySigners: options.trustedFirstPartySigners,
+          requireSignatureForRemoteOrigin: options.requireSignatureForRemoteOrigin
+        })
+        for (const item of unreconciledInstalled) {
+          existingIds.add(item.entry.snapshot.pluginId)
+        }
         const catalogOpts = { homeDir, pluginsRootDir: options.pluginsRootDir }
         const availableDefaults = buildUninstalledDefaultCatalogEntries(existingIds, catalogOpts)
         const allCatalogItems = listDefaultFirstPartyCatalog(catalogOpts)
@@ -824,6 +843,25 @@ export function runPluginCli(
               startupEstimatedTokens: e.snapshot.startupEstimatedTokens,
               quarantineState: e.snapshot.quarantineState
             })),
+            ...(unreconciledInstalled.length > 0
+              ? {
+                  blockedInstalledPlugins: unreconciledInstalled.map((item) => ({
+                    pluginId: item.entry.snapshot.pluginId,
+                    version: item.entry.snapshot.version,
+                    releaseDigest: item.entry.snapshot.releaseDigest,
+                    trustTier: item.entry.snapshot.trustTier,
+                    sourceFormat: item.entry.snapshot.sourceFormat,
+                    installed: item.entry.installed,
+                    enabled: item.entry.enabled,
+                    blocked: item.blocked,
+                    ...(item.blockedReason !== undefined ? { blockedReason: item.blockedReason } : {}),
+                    decidingScope: item.entry.decidingScope,
+                    integrityOk: item.entry.integrityOk,
+                    startupEstimatedTokens: item.entry.snapshot.startupEstimatedTokens,
+                    quarantineState: item.entry.snapshot.quarantineState
+                  }))
+                }
+              : {}),
             defaultCatalog: availableDefaults.map((e) => ({
               catalog: "psionic-defaults",
               pluginId: e.snapshot.pluginId,
@@ -841,12 +879,20 @@ export function runPluginCli(
           return 0
         }
 
-        if (catalog.entries.length === 0) {
+        if (catalog.entries.length === 0 && unreconciledInstalled.length === 0) {
           writeOut("No plugins installed or discovered.\n")
         } else {
-          writeOut(`Plugins (${catalog.entries.length}):\n`)
-          for (const entry of catalog.entries) {
-            writeOut(`${formatEntrySummaryLine(entry)}\n`)
+          if (catalog.entries.length > 0) {
+            writeOut(`Plugins (${catalog.entries.length}):\n`)
+            for (const entry of catalog.entries) {
+              writeOut(`${formatEntrySummaryLine(entry)}\n`)
+            }
+          }
+          if (unreconciledInstalled.length > 0) {
+            writeOut(`Installed (blocked/unloaded) (${unreconciledInstalled.length}):\n`)
+            for (const item of unreconciledInstalled) {
+              writeOut(`${formatBlockedEntrySummaryLine(item)}\n`)
+            }
           }
         }
         if (availableDefaults.length > 0) {
@@ -862,19 +908,31 @@ export function runPluginCli(
           cwd,
           homeDir,
           pluginsRootDir: options.pluginsRootDir,
+          trustedFirstPartySigners: options.trustedFirstPartySigners,
+          requireSignatureForRemoteOrigin: options.requireSignatureForRemoteOrigin,
           includeBundledCoreCatalog: true
         })
-        const entry = catalog.entries.find((e) => e.snapshot.pluginId === parsed.pluginId)
-        if (!entry) {
+        const resolved = resolveInstalledPluginForInspect(parsed.pluginId, catalog, {
+          homeDir,
+          pluginsRootDir: options.pluginsRootDir,
+          trustedFirstPartySigners: options.trustedFirstPartySigners,
+          requireSignatureForRemoteOrigin: options.requireSignatureForRemoteOrigin
+        })
+        if (!resolved) {
           return emitError(`Plugin '${parsed.pluginId}' not found.`, parsed.json)
         }
+        const { entry, blocked, blockedReason } = resolved
         if (parsed.json) {
           emitJson({
             ok: true,
             installed: entry.installed,
             enabled: entry.enabled,
+            ...(blocked ? { blocked: true, blockedReason } : {}),
             decidingScope: entry.decidingScope,
             integrityOk: entry.integrityOk,
+            ...(entry.integrityReason !== undefined
+              ? { integrityReason: entry.integrityReason }
+              : {}),
             blobDir: entry.blobDir,
             grant: entry.grant,
             snapshot: entry.snapshot,
@@ -884,11 +942,19 @@ export function runPluginCli(
         }
 
         const snap = entry.snapshot
+        const statusLabel = entry.installed
+          ? entry.enabled
+            ? "enabled"
+            : blocked
+              ? "installed (disabled; blocked)"
+              : "installed (disabled)"
+          : "uninstalled"
         const lines: Array<string> = [
           `${snap.pluginId} v${snap.version}`,
           `  Digest:     ${snap.releaseDigest}`,
           `  Tier:       ${snap.trustTier} (${snap.sourceFormat})`,
-          `  Status:     ${entry.installed ? (entry.enabled ? "enabled" : "installed (disabled)") : "uninstalled"} (scope: ${entry.decidingScope})`,
+          `  Status:     ${statusLabel} (scope: ${entry.decidingScope})`,
+          ...(blockedReason ? [`  Blocked:    ${blockedReason}`] : []),
           `  Integrity:  ${entry.integrityOk ? "verified" : `failed (${entry.integrityReason ?? "tampered"})`}`,
           `  Tokens:     ~${snap.startupEstimatedTokens} estimated startup tokens`,
           `  Quarantine: ${snap.quarantineState.status}`

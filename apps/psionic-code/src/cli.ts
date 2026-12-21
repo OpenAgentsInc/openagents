@@ -1077,7 +1077,7 @@ export const Handlers = Runtime.handlers(Commands, {
             state.profiler.writeReport()
             return code
           },
-          false
+          true
         )
       }
     : ({} as { readonly update: DeadLoader })),

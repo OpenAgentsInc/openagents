@@ -181,8 +181,8 @@ export function maskApiKey(apiKey: string | undefined): string {
   if (!apiKey) return "(none)"
   const trimmed = apiKey.trim()
   if (trimmed.length === 0) return "(none)"
-  if (trimmed.length <= 8) return `${trimmed.slice(0, 2)}…`
-  return `${trimmed.slice(0, 10)}…`
+  if (trimmed.length < 12) return "••••"
+  return `••••${trimmed.slice(-4)}`
 }
 
 export function resolveCustomProviderApiKey(
