@@ -2,6 +2,15 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.6.0-rc.1] - 2026-12-21
+
+### Release Candidate (`rc` — `latest` remains `0.5.1` GA)
+- **Default-On Toggleable Earn Mode (`psionic/oa-earn`, `/earn`, `psi earn` & Free Cloud Gemini Helium Concierge, `#14977`–`#14979`):**
+  - Ships bundled Zero-Core plugin `psionic/oa-earn` (`defaultEnabled: true`, `0` coding-turn tokens, `0` bytes in `local-psionic` `v0.2` purity builds and Bare Model Mode) with atomic `0600` `~/.openagents/psionic-code/earn.json` persistence and clickable `⚡ /earn` footer rail pill.
+  - Adds isolated `$0.00` Cloud Google Gemini Helium (`google/gemini-helium`) `EarnConciergeSession` strictly routed through `https://openagents.com/api/v1/chat/completions` (`X-OpenAgents-Surface: earn-concierge`, `8` scoped `earn_*` tools, `0` coding context/KV-cache mutation, `_DO_NOT_SELL: true` recursion guard) and hardens `apps/web` `InferenceRoutes` (`400` fail-closed surface validation, `60/hr` & `200/day` rate limits, `$250/day` UTC sponsorship cap, `0 usd_micros` user debit).
+  - Guides developers end-to-end to sell **Agent Traces (`ATIF-v2.0`)** today (`#authority` Coax Wasm `secret-scrub` + `scanAtifForSecrets`, Sovereign Agent #4 **Dave** `NIP-44 v2` negotiation, single-use `EarnApprovalTokenVault` human `[y]` Offer Card confirmation signing `kind:31920`, and `0`-fee Breez Spark L2 sats payout into `/wallet`) while previewing & pre-configuring **Spare Compute**, **GitHub Issues**, **Bug Reports**, and **Psionic Optimization**.
+  - Adds the 3-tab OpenTUI `EarnModal` (`Chat (Helium · $0)`, `5 Lanes`, `History`), `/earn [on|off|status|lanes|traces|history|<question>]` slash commands, and `psionic-code earn <status|on|off|scan|history|ask> [--json]` CLI.
+
 ## [0.5.2-rc.1] - 2026-12-21
 
 ### Release Candidate (`rc` — `latest` remains `0.5.1` GA)

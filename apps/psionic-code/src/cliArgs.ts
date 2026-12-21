@@ -182,6 +182,7 @@ export type CliMode =
   | "whoami"
   | "cloud"
   | "wallet"
+  | "earn"
   | "export"
   | "setup"
   | "models"
@@ -230,6 +231,7 @@ export interface ParsedCliArgs {
   readonly providerArgs?: ReadonlyArray<string> | undefined
   readonly cloudArgs?: ReadonlyArray<string> | undefined
   readonly walletArgs?: ReadonlyArray<string> | undefined
+  readonly earnArgs?: ReadonlyArray<string> | undefined
   readonly mcpCliArgs?: ReadonlyArray<string> | undefined
   readonly pluginCliArgs?: ReadonlyArray<string> | undefined
   readonly capCliArgs?: ReadonlyArray<string> | undefined
@@ -536,6 +538,17 @@ export function resolveCapturedInvocation(
       ...base,
       mode: "wallet",
       walletArgs: (input["args"] as ReadonlyArray<string> | undefined) ?? []
+    }
+  }
+  if (
+    typeof __PSIONIC_FEATURE_EARN__ !== "undefined" &&
+    __PSIONIC_FEATURE_EARN__ &&
+    sub === "earn"
+  ) {
+    return {
+      ...base,
+      mode: "earn",
+      earnArgs: (input["args"] as ReadonlyArray<string> | undefined) ?? []
     }
   }
   if (

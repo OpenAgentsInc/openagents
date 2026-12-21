@@ -2,6 +2,7 @@
  * Plugin-Owned Slash Command Handlers — Misc Session & Commerce (`ZC-05`, `#14972`).
  */
 import { cloudCapabilities } from "#capabilities/cloud"
+import { earnCapabilities } from "#capabilities/earn"
 import { walletCapabilities } from "#capabilities/wallet"
 import type {
   CommandHandler,
@@ -84,6 +85,18 @@ export const CORE_MISC_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>
     ? {
         wallet: (args: string) =>
           walletCapabilities.handleSlashCommand(args) ?? {
+            kind: "output" as const,
+            text: ""
+          }
+      }
+    : {}),
+
+  ...(typeof __PSIONIC_FEATURE_EARN__ !== "undefined" &&
+  __PSIONIC_FEATURE_EARN__ &&
+  earnCapabilities.earnEnabled
+    ? {
+        earn: (args: string) =>
+          earnCapabilities.handleSlashCommand(args) ?? {
             kind: "output" as const,
             text: ""
           }

@@ -713,6 +713,7 @@ export interface ChromeControllerDeps {
   readonly footerLeftText: TextRenderable
   readonly footerRightText: TextRenderable
   readonly footerWalletText?: TextRenderable | undefined
+  readonly footerEarnText?: TextRenderable | undefined
   readonly statusLineBox: BoxRenderable
   readonly agentPanelBox: BoxRenderable
   readonly toastSlotBox: BoxRenderable
@@ -764,6 +765,7 @@ export interface ChromeController {
   readonly getVisibleSubagents: () => ReadonlyArray<SubagentRecordView>
   readonly getFooterRightText: () => string
   readonly setWalletBalanceText: (badgeText: string) => void
+  readonly setEarnBadgeText: (badgeText: string) => void
   readonly refreshAgentPanel: () => void
   readonly updateChrome: (endpoint?: ChatEndpoint) => void
   readonly applyThemeTokensLive: (
@@ -1130,6 +1132,8 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     const bareModelMode = session?.getTools ? session.getTools().length === 0 : false
     const walletPluginOn =
       !bareModelMode && (session?.isPluginEnabled ? session.isPluginEnabled("psionic/oa-sovereign") : true)
+    const earnPluginOn =
+      !bareModelMode && (session?.isPluginEnabled ? session.isPluginEnabled("psionic/oa-earn") : true)
 
     const hud = buildHudFooterSnapshot({
       endpoint: active,
@@ -1169,6 +1173,11 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
       const nextWalletContent = walletPluginOn ? lastWalletBadgeText : ""
       deps.footerWalletText.content = nextWalletContent
       deps.footerWalletText.visible = nextWalletContent.length > 0
+    }
+    if (deps.footerEarnText) {
+      const nextEarnContent = earnPluginOn ? lastEarnBadgeText : ""
+      deps.footerEarnText.content = nextEarnContent
+      deps.footerEarnText.visible = nextEarnContent.length > 0
     }
     if (deps.getActiveComposerMode() !== "bash") {
       deps.input.placeholder = bareModelMode
@@ -1223,6 +1232,9 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     if (deps.footerWalletText) {
       deps.footerWalletText.fg = nextTokens.text.accent
     }
+    if (deps.footerEarnText) {
+      deps.footerEarnText.fg = nextTokens.text.accent
+    }
     renderToastSlot(toastQueue.getSnapshot())
     deps.onThemeApplied()
     refreshAgentPanel()
@@ -1257,6 +1269,20 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     renderer.requestRender()
   }
 
+  let lastEarnBadgeText = ""
+  const setEarnBadgeText = (badgeText: string): void => {
+    lastEarnBadgeText = badgeText
+    if (deps.isClosing() || !deps.footerEarnText) return
+    const session = deps.getSession()
+    const bareModelMode = session?.getTools ? session.getTools().length === 0 : false
+    const earnPluginOn =
+      !bareModelMode && (session?.isPluginEnabled ? session.isPluginEnabled("psionic/oa-earn") : true)
+    const effective = earnPluginOn ? badgeText : ""
+    deps.footerEarnText.content = effective
+    deps.footerEarnText.visible = effective.length > 0
+    renderer.requestRender()
+  }
+
   return {
     toastQueue,
     stalledRetryTracker,
@@ -1270,6 +1296,7 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     getVisibleSubagents,
     getFooterRightText,
     setWalletBalanceText,
+    setEarnBadgeText,
     refreshAgentPanel,
     updateChrome,
     applyThemeTokensLive,
@@ -1300,6 +1327,7 @@ export interface TuiShellLayout {
   readonly footerLeftText: TextRenderable
   readonly footerRightText: TextRenderable
   readonly footerWalletText: TextRenderable
+  readonly footerEarnText: TextRenderable
   readonly statusLineBox: BoxRenderable
   readonly agentPanelBox: BoxRenderable
   readonly autocompleteBox: BoxRenderable
@@ -1363,8 +1391,19 @@ export function createTuiShellLayout(
   const footerRightText = new TextRenderable(renderer, { id: "psionic-footer-right", content: formatFooterRight(false), fg: theme.text.muted, flexShrink: 0, height: 1 })
   const walletFeatureEnabled =
     typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__
+  const earnFeatureEnabled =
+    typeof __PSIONIC_FEATURE_EARN__ !== "undefined" && __PSIONIC_FEATURE_EARN__
   const footerWalletText = new TextRenderable(renderer, {
     id: "psionic-footer-wallet",
+    content: "",
+    visible: false,
+    fg: theme.text.accent,
+    flexShrink: 0,
+    height: 1,
+    selectable: false
+  })
+  const footerEarnText = new TextRenderable(renderer, {
+    id: "psionic-footer-earn",
     content: "",
     visible: false,
     fg: theme.text.accent,
@@ -1375,6 +1414,9 @@ export function createTuiShellLayout(
   footerRightGroup.add(footerRightText)
   if (walletFeatureEnabled) {
     footerRightGroup.add(footerWalletText)
+  }
+  if (earnFeatureEnabled) {
+    footerRightGroup.add(footerEarnText)
   }
   footerBar.add(footerLeftText)
   footerBar.add(footerRightGroup)
@@ -1396,7 +1438,7 @@ export function createTuiShellLayout(
   return {
     shell, viewportBox, scrollBox, subagentScrollBox, resumePickerBox, overlayPickerBox, modalOverlayBox,
     stickyPromptBar, stickyPromptText, jumpToBottomBar, jumpToBottomText, toastSlotBox, transcriptViewportBox,
-    activityText, inputBox, promptGlyph, input, footerBar, footerLeftText, footerRightText, footerWalletText,
+    activityText, inputBox, promptGlyph, input, footerBar, footerLeftText, footerRightText, footerWalletText, footerEarnText,
     statusLineBox, agentPanelBox, autocompleteBox, queueBarBox, approvalPanelBox, todoStripBox
   }
 }

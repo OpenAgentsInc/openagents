@@ -1,0 +1,11 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/oa-earn",
+  "namespace": "psionic",
+  "name": "oa-earn",
+  "version": "1.0.0",
+  "description": "Zero-cost Gemini Helium Earn Mode concierge, trace valuation, and 5-lane seller guide.",
+  "trustTier": "first-party-effect",
+  "startupEstimatedTokens": 0,
+  "capabilities": {}
+}

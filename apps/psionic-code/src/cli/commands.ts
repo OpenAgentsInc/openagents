@@ -92,6 +92,7 @@ export function normalizeCliArgv(argv: ReadonlyArray<string>): ReadonlyArray<str
   if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ && (first === "provider" || first === "providers")) return splitPassthroughTail([first], args.slice(1), false)
   if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ && first === "cloud") return splitPassthroughTail(["cloud"], args.slice(1), true)
   if (typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__ && first === "wallet") return splitPassthroughTail(["wallet"], args.slice(1), true)
+  if (typeof __PSIONIC_FEATURE_EARN__ !== "undefined" && __PSIONIC_FEATURE_EARN__ && first === "earn") return splitPassthroughTail(["earn"], args.slice(1), true)
   if (first === "completion" || first === "completions") return splitPassthroughTail([first], args.slice(1), true)
   const isRunner = typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__ && first === "self-hosted-runner"
   const out: Array<string> = []
@@ -343,6 +344,11 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
     ...(typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__
       ? [
           Spec.make("wallet", { description: "Manage self-custodial Bitcoin / Lightning / Spark wallet", params: { args: Argument.String("args").pipe(Argument.variadic()) } })
+        ]
+      : []),
+    ...(typeof __PSIONIC_FEATURE_EARN__ !== "undefined" && __PSIONIC_FEATURE_EARN__
+      ? [
+          Spec.make("earn", { description: "Open zero-cost Gemini Helium Earn Mode (sell traces, preview upcoming lanes)", params: { args: Argument.String("args").pipe(Argument.variadic()) } })
         ]
       : []),
     Spec.make("resume", { description: "Resume a saved session or import an ATIF trajectory", params: { target: Argument.String("id").pipe(Argument.optional), prompt: Argument.String("prompt").pipe(Argument.variadic()) } }),

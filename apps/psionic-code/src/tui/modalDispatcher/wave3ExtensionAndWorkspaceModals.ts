@@ -292,6 +292,35 @@ export function mountExtensionWave3Modal(
       return true
     }
 
+    case "earn": {
+      if (typeof __PSIONIC_FEATURE_EARN__ === "undefined" || !__PSIONIC_FEATURE_EARN__) {
+        return false
+      }
+      const mod = loadModalModuleSync("earn")
+      if (!mod) return false
+      const payloadObj =
+        modalOpts.payload && typeof modalOpts.payload === "object"
+          ? (modalOpts.payload as { readonly initialTab?: string; readonly initialPrompt?: string })
+          : undefined
+      const rawTab = (payloadObj?.initialTab ?? modalOpts.args ?? "").trim().toLowerCase()
+      const initialTab = rawTab === "lanes" || rawTab === "history" ? rawTab : "chat"
+      const initialPrompt =
+        payloadObj?.initialPrompt ??
+        (initialTab === "chat" && modalOpts.args?.trim() ? modalOpts.args.trim() : undefined)
+      const { descriptor } = mod.createConnectedEarnModalDescriptor({
+        homeDir,
+        cwd,
+        initialTab,
+        initialPrompt,
+        runEffect: (eff) => effectRunner.run("earn.oauth", eff),
+        onChange: redraw,
+        onNotice: deps.onNotice,
+        onClose: redraw
+      })
+      pushWithRedraw(descriptor, (r, c, th) => mod.renderEarnModal(r, c, th, descriptor.getState()))
+      return true
+    }
+
     case "wallet": {
       if (typeof __PSIONIC_FEATURE_WALLET__ === "undefined" || !__PSIONIC_FEATURE_WALLET__) {
         return false

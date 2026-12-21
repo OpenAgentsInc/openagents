@@ -61,7 +61,9 @@ export const LOCAL_PSIONIC_DEFINE_ARGS: readonly string[] = [
   "--define",
   "__PSIONIC_FEATURE_TRACE_SELLER__=false",
   "--define",
-  "__PSIONIC_FEATURE_WALLET__=false"
+  "__PSIONIC_FEATURE_WALLET__=false",
+  "--define",
+  "__PSIONIC_FEATURE_EARN__=false"
 ]
 
 export const FORBIDDEN_MODULE_PATTERNS: readonly string[] = [
@@ -90,6 +92,11 @@ export const FORBIDDEN_MODULE_PATTERNS: readonly string[] = [
   "src/chat/harnesses/",
   "apps/psionic-code/src/delegates/",
   "src/capabilities/traceSeller.live.ts",
+  "src/capabilities/earn.live.ts",
+  "src/earn/",
+  "src/modes/earnCli.ts",
+  "src/tui/modals/earnModal.ts",
+  "packages/shared/src/earn-concierge.ts",
   "packages/trace-seller/",
   "packages/shared/src/trace-broker.ts",
   "packages/agent/src/tools/githubTools.ts"
@@ -144,7 +151,9 @@ export const FORBIDDEN_BUNDLE_STRINGS: readonly string[] = [
   "spark_wallet_withdraw",
   "TraceSaleAgreementV1",
   "sell-traces",
-  "data-broker"
+  "data-broker",
+  "EarnConciergeSession",
+  "earn_confirm_trace_sale"
 ]
 
 const FORBIDDEN_HELP_TOKENS: readonly string[] = [

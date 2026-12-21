@@ -2,6 +2,7 @@
  * Thin-client slash command router and task-summary projection helpers for `clientSession.ts`.
  */
 import type { SessionTaskSummary } from "@openagentsinc/agent/protocol/index.ts"
+import { earnCapabilities } from "#capabilities/earn"
 import type { SlashActionResult } from "../chat/commandRegistry.ts"
 import { GoalStore } from "../chat/goalMode.ts"
 import { parseAgentPermissionMode, type AgentPermissionMode } from "../chat/permissions.ts"
@@ -207,6 +208,20 @@ export function handleClientSlashInput(
     cmd === "wallet"
   ) {
     return { kind: "output", text: "", openModal: "wallet", modalArgs: arg }
+  }
+  if (
+    typeof __PSIONIC_FEATURE_EARN__ !== "undefined" &&
+    __PSIONIC_FEATURE_EARN__ &&
+    cmd === "earn"
+  ) {
+    return (
+      earnCapabilities.handleSlashCommand(arg) ?? {
+        kind: "output",
+        text: "",
+        openModal: "earn",
+        modalArgs: arg
+      }
+    )
   }
   if (cmd === "memory") return { kind: "output", text: "", openModal: "memory" }
   if (cmd === "team") return { kind: "output", text: "", openModal: "team" }

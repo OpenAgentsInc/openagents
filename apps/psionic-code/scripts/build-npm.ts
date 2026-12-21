@@ -29,6 +29,7 @@ import {
 } from "./verify-local-bundle.ts"
 import { verifyCloudBundle } from "./verify-cloud-bundle.ts"
 import { isPsionicVersionAtLeast05 } from "../../../packages/shared/src/trace-broker.ts"
+import { isVersionAtLeast06 } from "../src/features.ts"
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const APP_DIR = path.resolve(SCRIPT_DIR, "..")
@@ -276,6 +277,7 @@ export function buildProfileCompileArgs(profile: NpmBuildProfile): readonly stri
       profile === "v04-cloud" ||
       isPsionicVersionAtLeast05(PKG_JSON.version)
     const enableV05Wallet = isWalletEnabledForProfile(profile, PKG_JSON.version)
+    const enableV06Earn = isVersionAtLeast06(PKG_JSON.version)
     return [
       "--conditions=psionic-cloud",
       "--conditions=psionic-delegates",
@@ -284,6 +286,7 @@ export function buildProfileCompileArgs(profile: NpmBuildProfile): readonly stri
       ...(enableV05Wallet
         ? ["--conditions=psionic-wallet", "--external", "@breeztech/breez-sdk-spark"]
         : []),
+      ...(enableV06Earn ? ["--conditions=psionic-earn"] : []),
       "--define",
       '__PSIONIC_BUILD_PROFILE__="cloud"',
       "--define",
@@ -294,6 +297,8 @@ export function buildProfileCompileArgs(profile: NpmBuildProfile): readonly stri
       `__PSIONIC_FEATURE_TRACE_SELLER__=${enableV05TraceSeller ? "true" : "false"}`,
       "--define",
       `__PSIONIC_FEATURE_WALLET__=${enableV05Wallet ? "true" : "false"}`,
+      "--define",
+      `__PSIONIC_FEATURE_EARN__=${enableV06Earn ? "true" : "false"}`,
       "--define",
       "__PSIONIC_FEATURE_REMOTE__=true",
       "--define",
@@ -317,6 +322,8 @@ export function buildProfileCompileArgs(profile: NpmBuildProfile): readonly stri
       "__PSIONIC_FEATURE_TRACE_SELLER__=false",
       "--define",
       "__PSIONIC_FEATURE_WALLET__=false",
+      "--define",
+      "__PSIONIC_FEATURE_EARN__=false",
       "--define",
       "__PSIONIC_FEATURE_REMOTE__=false",
       "--define",

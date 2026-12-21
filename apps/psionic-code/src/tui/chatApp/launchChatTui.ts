@@ -16,6 +16,7 @@ import {
   type TextRenderable
 } from "@opentui/core"
 import { cloudCapabilities } from "#capabilities/cloud"
+import { earnCapabilities } from "#capabilities/earn"
 import type { SlashActionResult } from "../../chat/commandRegistry.ts"
 import { walletCapabilities } from "#capabilities/wallet"
 import {
@@ -420,6 +421,7 @@ export async function launchChatTui(
     footerLeftText,
     footerRightText,
     footerWalletText,
+    footerEarnText,
     statusLineBox,
     agentPanelBox,
     autocompleteBox,
@@ -491,6 +493,7 @@ export async function launchChatTui(
     footerLeftText,
     footerRightText,
     footerWalletText,
+    footerEarnText,
     statusLineBox,
     agentPanelBox,
     toastSlotBox,
@@ -550,12 +553,20 @@ export async function launchChatTui(
       void wave3Modals.openModalAsync("wallet")
     }
   }
+  if (typeof __PSIONIC_FEATURE_EARN__ !== "undefined" && __PSIONIC_FEATURE_EARN__) {
+    footerEarnText.onMouseDown = () => {
+      if (closing || !earnCapabilities.earnEnabled || session?.isPluginEnabled?.("psionic/oa-earn") === false) return
+      void wave3Modals.openModalAsync("earn")
+    }
+  }
   const walletCoordinator = createWalletFooterCoordinator({
     isClosing: () => closing,
     getActiveServerBridge: () => activeServerBridge,
     hasResolveServerBridge: Boolean(options.resolveServerBridge),
     isSovereignPluginEnabled: () => session?.isPluginEnabled?.("psionic/oa-sovereign") !== false,
-    onBadge: (badge) => chrome.setWalletBalanceText(badge)
+    isEarnPluginEnabled: () => session?.isPluginEnabled?.("psionic/oa-earn") !== false,
+    onBadge: (badge) => chrome.setWalletBalanceText(badge),
+    onEarnBadge: (badge) => chrome.setEarnBadgeText(badge)
   })
 
   let overlayPickersRef: ReturnType<typeof createOverlayPickerController> | undefined

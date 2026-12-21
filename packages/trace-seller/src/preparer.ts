@@ -393,3 +393,7 @@ export const prepareTraceForSale = Effect.fn("TraceSeller.prepareTraceForSale")(
     return bundle
   }
 )
+
+export const prepareTraceForSaleAsync = (
+  options: PrepareTraceOptions
+): Promise<PreparedTraceBundle> => Effect.runPromise(prepareTraceForSale(options))

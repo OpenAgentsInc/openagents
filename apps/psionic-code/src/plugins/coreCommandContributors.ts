@@ -6,6 +6,7 @@
  * irreducible host-kernel bootstrap commands when 100% of plugins are disabled.
  */
 import { cloudCapabilities } from "#capabilities/cloud"
+import { earnCapabilities } from "#capabilities/earn"
 import { walletCapabilities } from "#capabilities/wallet"
 import {
   BUILTIN_COMMANDS,
@@ -154,6 +155,11 @@ const ANY_ARG_SAFE_NAMES = new Set<string>([
   "bypass",
   "persistent",
   "btw",
+  ...(typeof __PSIONIC_FEATURE_EARN__ !== "undefined" &&
+  __PSIONIC_FEATURE_EARN__ &&
+  earnCapabilities.earnEnabled
+    ? ["earn"]
+    : []),
   "copy",
   "keybindings",
   "team",

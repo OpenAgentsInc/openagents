@@ -26,6 +26,7 @@ Usage:
   psionic-code logout                         Log out of OpenAgents Cloud
   psionic-code whoami [--json]                Show logged-in OpenAgents account & credits
   psi cloud <whoami|status|teams|team|envs|env|hosts|conversations|use|unbind|api>
+  psi earn <status|on|off|scan|history|ask> [--json]  Open zero-cost Gemini Helium Earn Mode
   psionic-code -p "your prompt" [--json]      Run headless streaming chat turn
 ```
 
@@ -118,6 +119,7 @@ Usage:
 | `/mcp [status\|connect\|disconnect\|refresh]` | Discover and manage `stdio` and Streamable `http` MCP servers |
 | `/plugins [list\|inspect\|install\|enable\|disable\|approve\|remove\|validate\|test\|eval]` | Open Plugins Control Center or manage 4-tier `openagents-plugin.json` v2 packages, quarantine, and Psionic Gym verification |
 | `/plugin-studio [<workflow> \| confirm <digest> \| discard \| status]` | Scaffold and verify a candidate plugin in `$TMPDIR` scratch with Psionic Gym (`0` live writes until `confirm <digest>`) |
+| `/earn [on\|off\|status\|lanes\|traces\|history\|<question>]` | Open the zero-cost Google Gemini Helium Earn Mode concierge (`psionic/oa-earn`) to sell scrubbed `ATIF-v2.0` traces via Dave (`0`-fee Spark sats) and pre-configure upcoming Earn lanes |
 | `/skills` & `/<skill-name> [args]` | List or invoke discovered `SKILL.md` skills and custom Markdown commands |
 | `/status`, `/usage`, `/log` | Show active endpoint/goal/persistent state, token usage, or JSONL log path |
 | `/clear`, `/help`, `/exit` | Clear conversation, show help, or exit cleanly |
@@ -152,4 +154,5 @@ All persistent state stays under `~/.openagents/psionic-code/`:
 | `~/.openagents/psionic-code/goals/*.json` | Persisted `/goal` state and token/time usage per session |
 | `~/.openagents/psionic-code/rsi/*.json` | Persisted `/rsi` loop state, Baseline → Champion trajectory, and experiment receipts (`0600`) |
 | `~/.openagents/exports/*.atif.jsonl` | Validated, secret-redacted `ATIF-v2.0` trajectories written by `/export` and `psionic-code export` (`0600`) |
+| `~/.openagents/psionic-code/earn.json` | Persisted `/earn` state, upcoming lane opt-ins, and settled Spark L2 trace-sale receipts (`0600`) |
 | `~/.openagents/psionic-code/mcp.json` | Optional user-level MCP server configuration |

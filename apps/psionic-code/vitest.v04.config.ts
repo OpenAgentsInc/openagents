@@ -12,6 +12,7 @@ export default defineConfig({
       "psionic-delegates",
       "psionic-trace-seller",
       "psionic-wallet",
+      "psionic-earn",
       "psionic-dev-tbench",
       "import",
       "module",
@@ -24,7 +25,8 @@ export default defineConfig({
       "#capabilities/tbench": path.join(here, "src/capabilities/tbench.live.ts"),
       "#capabilities/tbench-ui": path.join(here, "src/capabilities/tbenchUi.live.ts"),
       "#capabilities/trace-seller": path.join(here, "src/capabilities/traceSeller.live.ts"),
-      "#capabilities/wallet": path.join(here, "src/capabilities/wallet.live.ts")
+      "#capabilities/wallet": path.join(here, "src/capabilities/wallet.live.ts"),
+      "#capabilities/earn": path.join(here, "src/capabilities/earn.live.ts")
     }
   },
   define: {
@@ -37,11 +39,13 @@ export default defineConfig({
     __PSIONIC_FEATURE_WORKSPACE_TRUST__: "false",
     __PSIONIC_FEATURE_DELEGATES__: "true",
     __PSIONIC_FEATURE_TRACE_SELLER__: "true",
-    __PSIONIC_FEATURE_WALLET__: "true"
+    __PSIONIC_FEATURE_WALLET__: "true",
+    __PSIONIC_FEATURE_EARN__: "true"
   },
   test: {
     maxWorkers: 1,
     env: {
+      PSIONIC_V06_VERSION_OVERRIDE: "0.6.0-rc.1",
       PSIONIC_V05_VERSION_OVERRIDE: "0.5.0-alpha.0",
       PSIONIC_V04_VERSION_OVERRIDE: "0.5.0-alpha.0"
     },

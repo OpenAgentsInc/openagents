@@ -23,6 +23,7 @@ declare global {
   const __PSIONIC_FEATURE_DELEGATES__: boolean | undefined
   const __PSIONIC_FEATURE_TRACE_SELLER__: boolean | undefined
   const __PSIONIC_FEATURE_WALLET__: boolean | undefined
+  const __PSIONIC_FEATURE_EARN__: boolean | undefined
 }
 
 export interface PsionicFeatureFlags {
@@ -36,6 +37,7 @@ export interface PsionicFeatureFlags {
   readonly delegates: boolean
   readonly traceSeller: boolean
   readonly wallet: boolean
+  readonly earn: boolean
 }
 
 export function getBuildProfile(): PsionicBuildProfile {
@@ -178,6 +180,31 @@ export function isWalletFeatureEnabled(
   return version !== undefined ? isVersionAtLeast05(version) : true
 }
 
+export function isVersionAtLeast06(rawVersion: string): boolean {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)/i.exec(rawVersion.trim())
+  if (!m) return false
+  const major = Number.parseInt(m[1]!, 10)
+  const minor = Number.parseInt(m[2]!, 10)
+  if (!Number.isFinite(major) || !Number.isFinite(minor)) return false
+  return major > 0 || minor >= 6
+}
+
+export function isEarnFeatureEnabled(
+  version?: string,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): boolean {
+  if (
+    typeof __PSIONIC_FEATURE_EARN__ === "undefined" ||
+    __PSIONIC_FEATURE_EARN__ !== true
+  ) {
+    return false
+  }
+  if (env["PSIONIC_V06_PREVIEW"] === "1" || env["PSIONIC_V05_PREVIEW"] === "1") {
+    return true
+  }
+  return version !== undefined ? isVersionAtLeast06(version) : true
+}
+
 export function getPsionicFeatureFlags(
   env: Readonly<Record<string, string | undefined>> = process.env
 ): PsionicFeatureFlags {
@@ -191,6 +218,7 @@ export function getPsionicFeatureFlags(
     workspaceTrust: isWorkspaceTrustFeatureEnabled(env),
     delegates: isDelegatesFeatureEnabled(),
     traceSeller: isTraceSellerFeatureEnabled(undefined, env),
-    wallet: isWalletFeatureEnabled(undefined, env)
+    wallet: isWalletFeatureEnabled(undefined, env),
+    earn: isEarnFeatureEnabled(undefined, env)
   }
 }

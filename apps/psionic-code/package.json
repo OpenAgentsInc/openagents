@@ -1,6 +1,6 @@
 {
   "name": "@openagentsinc/psionic-code",
-  "version": "0.5.2-rc.1",
+  "version": "0.6.0-rc.1",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "module",
@@ -61,6 +61,10 @@
     "#capabilities/wallet": {
       "psionic-wallet": "./src/capabilities/wallet.live.ts",
       "default": "./src/capabilities/wallet.disabled.ts"
+    },
+    "#capabilities/earn": {
+      "psionic-earn": "./src/capabilities/earn.live.ts",
+      "default": "./src/capabilities/earn.disabled.ts"
     }
   },
   "scripts": {

@@ -16,6 +16,7 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { isPsionicVersionAtLeast05 } from "../../../packages/shared/src/trace-broker.ts"
+import { isVersionAtLeast06 } from "../src/features.ts"
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const APP_DIR = path.resolve(SCRIPT_DIR, "..")
@@ -252,6 +253,37 @@ export function verifyCloudBundle(opts?: {
           passed: walletOk,
           detail: `exit=${String(walletStatus.status)} snippet=${walletOut.trim().slice(0, 140)}`
         })
+
+        if (isVersionAtLeast06(PKG_JSON.version)) {
+          const earnSlash = runHostBin(hostBinary, ["--local", "-p", "/earn status"], tmpHome)
+          const earnSlashOut = `${earnSlash.stdout}\n${earnSlash.stderr}`
+          checks.push({
+            name: "v06-earn-slash-command-smoke",
+            passed: earnSlash.status === 0 && earnSlashOut.includes("Psionic Code Earn Mode"),
+            detail: `exit=${String(earnSlash.status)} snippet=${earnSlashOut.trim().slice(0, 140)}`
+          })
+
+          const earnCli = runHostBin(hostBinary, ["earn", "status", "--json"], tmpHome)
+          let earnJsonOk = false
+          try {
+            const parsed = JSON.parse(earnCli.stdout) as {
+              readonly state?: { readonly enabled?: boolean }
+              readonly lanes?: ReadonlyArray<unknown>
+            }
+            earnJsonOk =
+              earnCli.status === 0 &&
+              parsed?.state?.enabled === true &&
+              Array.isArray(parsed.lanes) &&
+              parsed.lanes.length === 5
+          } catch {
+            earnJsonOk = false
+          }
+          checks.push({
+            name: "v06-earn-cli-json-smoke",
+            passed: earnJsonOk,
+            detail: `exit=${String(earnCli.status)} snippet=${earnCli.stdout.trim().slice(0, 140)}`
+          })
+        }
       }
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true })

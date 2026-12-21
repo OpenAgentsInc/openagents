@@ -14,6 +14,7 @@ import {
 } from "@opentui/core"
 import type * as Context from "effect/Context"
 import type { ComposerTBenchTaskOption } from "@openagentsinc/shared/composer-tbench.ts"
+import { earnCapabilities } from "#capabilities/earn"
 import { tbenchUiCapabilities } from "#capabilities/tbench-ui"
 import { walletCapabilities } from "#capabilities/wallet"
 import type { TBenchControllerLike } from "../../capabilities/tbench.types.ts"
@@ -430,7 +431,9 @@ export function createWalletFooterCoordinator(deps: {
   readonly getActiveServerBridge: () => ClientServerBridgeLike | undefined
   readonly hasResolveServerBridge: boolean
   readonly isSovereignPluginEnabled?: (() => boolean) | undefined
+  readonly isEarnPluginEnabled?: (() => boolean) | undefined
   readonly onBadge: (badge: string) => void
+  readonly onEarnBadge?: ((badge: string) => void) | undefined
 }): {
   readonly hydrateWalletFooterBadgeAsync: (opts?: {
     readonly allowLiveSync?: boolean | undefined
@@ -438,11 +441,35 @@ export function createWalletFooterCoordinator(deps: {
   readonly disposeWalletSubscription: () => void
 } {
   let unsubscribeWalletRuntime: (() => void) | undefined
+  let unsubscribeEarnRuntime: (() => void) | undefined
   let walletDaemonAttachedUrl: string | undefined
+
+  const hydrateEarnFooterBadgeAsync = async (): Promise<void> => {
+    if (typeof __PSIONIC_FEATURE_EARN__ === "undefined" || !__PSIONIC_FEATURE_EARN__ || !deps.onEarnBadge) {
+      return
+    }
+    try {
+      const unsub = await earnCapabilities.hydrateFooterBadge(
+        (badge) => {
+          if (!deps.isClosing()) deps.onEarnBadge?.(badge)
+        },
+        { isPluginEnabled: deps.isEarnPluginEnabled }
+      )
+      if (deps.isClosing()) {
+        unsub()
+        return
+      }
+      unsubscribeEarnRuntime?.()
+      unsubscribeEarnRuntime = unsub
+    } catch {
+      // Earn badge degrades gracefully when unavailable.
+    }
+  }
 
   const hydrateWalletFooterBadgeAsync = async (opts?: {
     readonly allowLiveSync?: boolean | undefined
   }): Promise<void> => {
+    void hydrateEarnFooterBadgeAsync()
     if (typeof __PSIONIC_FEATURE_WALLET__ === "undefined" || !__PSIONIC_FEATURE_WALLET__) {
       return
     }
@@ -491,6 +518,8 @@ export function createWalletFooterCoordinator(deps: {
     disposeWalletSubscription: () => {
       unsubscribeWalletRuntime?.()
       unsubscribeWalletRuntime = undefined
+      unsubscribeEarnRuntime?.()
+      unsubscribeEarnRuntime = undefined
     }
   }
 }

@@ -54,7 +54,8 @@ export const MODEL_SUITES = [
   "apps/psionic-code/tests/psionicGymPromotion.tear.ts",
   "packages/agent/src/clearing/__tests__/royaltyConservation.tear.ts",
   "packages/agent/src/server/__tests__/unifiedLoopbackDaemon.tear.ts",
-  "packages/agent/tests/daveTraceBroker.tear.ts"
+  "packages/agent/tests/daveTraceBroker.tear.ts",
+  "packages/shared/src/__tests__/earnApprovalVault.tear.ts"
 ]
 
 /** Multi-host process system tests (`*.system.ts`). */

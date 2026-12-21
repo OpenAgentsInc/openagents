@@ -4,6 +4,7 @@
 import fs from "node:fs"
 import * as Schema from "effect/Schema"
 import { walletCapabilities } from "#capabilities/wallet"
+import { earnCapabilities } from "#capabilities/earn"
 import { cloudCapabilities } from "#capabilities/cloud"
 import { delegatesCapabilities } from "#capabilities/delegates"
 import { tbenchUiCapabilities } from "#capabilities/tbench-ui"
@@ -39,6 +40,7 @@ export const CommandModalId = Schema.Literals([
   "agents",
   "skills",
   "wallet",
+  "earn",
   "memory",
   "team",
   "export",
@@ -292,6 +294,9 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
   },
   ...(typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__
     ? walletCapabilities.getBuiltinSlashCommands()
+    : []),
+  ...(typeof __PSIONIC_FEATURE_EARN__ !== "undefined" && __PSIONIC_FEATURE_EARN__
+    ? earnCapabilities.getBuiltinSlashCommands()
     : []),
   {
     name: "output-style",

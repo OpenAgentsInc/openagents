@@ -1,0 +1,1009 @@
+/**
+ * Scoped local tool runtime for Psionic Code Earn Mode (`psionic/oa-earn`, `#14977`).
+ *
+ * Exposes ONLY the 8 `EARN_CONCIERGE_ALLOWED_TOOLS` (`earn_*`) to `google/gemini-helium`:
+ *   - `0` raw file/shell/env access (`CPL-EARN-02`)
+ *   - Mandatory `#authority` Coax Wasm `secret-scrub` + `scanAtifForSecrets` before previews
+ *   - Out-of-band human `userApprovalToken` required before `kind:31920` signing (`CPL-EARN-03`)
+ */
+import { execFileSync } from "node:child_process"
+import fs from "node:fs"
+import fsp from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
+import { scanAtifForSecrets } from "@openagentsinc/shared/atif-traces.ts"
+import {
+  EARN_CONCIERGE_ALLOWED_TOOLS,
+  type EarnApprovalTokenVault,
+  type EarnConciergeToolName,
+  type EarnModeStateV1
+} from "@openagentsinc/shared/earn-concierge.ts"
+import { scanSecretBytesWithCoaxWasm } from "@openagentsinc/shared/security/coaxSecretScrub.ts"
+import {
+  extractAtifValuationFeatures,
+  scoreTraceValuation,
+  TRACE_PURCHASE_TERMS_V1_SHA256,
+  TRACE_PURCHASE_TERMS_VERSION,
+  type BrokerQuoteV1,
+  type SaleSettlementReceiptV1,
+  type TraceAttribution,
+  type TraceVisibility
+} from "@openagentsinc/shared/trace-broker.ts"
+import {
+  appendTraceLedgerReceipt,
+  coerceSessionFileToAtifString,
+  defaultTraceSellerConfig,
+  deliverTracesToDaveOnNostr,
+  formatDaveOfferCard,
+  negotiateWithDaveOnNostr,
+  prepareTraceForSaleAsync,
+  readTraceLedgerReceipts,
+  resolveTraceSellerDir,
+  scanLocalSessions,
+  type DaveNegotiationOffer,
+  type PreparedTraceBundle,
+  type ScannedSessionCandidate
+} from "@openagentsinc/trace-seller"
+import { readStoredOpenAgentsAuth } from "../auth/openagentsAuth.ts"
+import {
+  ensureSharedAgentIdentitySync,
+  refreshMainPsionicWalletAfterSettlement
+} from "../traceSeller/daveSlashCommands.ts"
+import { getPsionicWalletRuntime } from "../wallet/walletRuntime.ts"
+import {
+  getSharedEarnApprovalVault,
+  notifyEarnStateChanged,
+  readEarnModeStateSync,
+  recordEarnReceiptSync,
+  updateEarnModeStateSync
+} from "./earnState.ts"
+
+export interface ScannedEarnTraceSummary {
+  readonly sessionId: string
+  readonly trajectoryId: string
+  readonly filePath: string
+  readonly stepCount: number
+  readonly toolCallCount: number
+  readonly hasVerifiedPassAfterEdit: boolean
+  readonly hasErrorRecoveryArc: boolean
+  readonly noveltySignals: ReadonlyArray<string>
+  readonly estimatedPrivateSats: number
+  readonly estimatedPublicSats: number
+  readonly updatedAtMs: number
+}
+
+export interface EarnLocalOverview {
+  readonly state: EarnModeStateV1
+  readonly cloudAuthenticated: boolean
+  readonly cloudEmail: string | null
+  readonly walletInitialized: boolean
+  readonly walletBalanceSats: number
+  readonly walletSparkAddress: string | null
+  readonly agentNpub: string | null
+  readonly unsoldEligibleCount: number
+  readonly estimatedPrivateTotalSats: number
+  readonly estimatedPublicTotalSats: number
+  readonly lanes: ReadonlyArray<{
+    readonly id: string
+    readonly label: string
+    readonly availability: "live" | "coming_soon"
+    readonly summary: string
+  }>
+}
+
+export interface PendingEarnSaleOffer {
+  readonly quoteId: string
+  readonly daveNpub: string
+  readonly davePubkeyHex: string
+  readonly daveVerifiedBalanceSats: number
+  readonly visibility: TraceVisibility
+  readonly attribution: TraceAttribution
+  readonly traceCount: number
+  readonly totalPayoutSats: number
+  readonly termsVersion: string
+  readonly termsSha256: string
+  readonly redactionsApplied: number
+  readonly offerCardText: string
+  readonly quote: BrokerQuoteV1
+  readonly offer: DaveNegotiationOffer
+  readonly preparedBundles: ReadonlyArray<PreparedTraceBundle>
+}
+
+export interface CustomDaveAdapter {
+  readonly negotiate: (input: {
+    readonly bundles: ReadonlyArray<PreparedTraceBundle>
+    readonly visibility: TraceVisibility
+    readonly attribution: TraceAttribution
+    readonly sellerPubkeyHex: string
+    readonly sellerSparkAddress?: string | undefined
+  }) => Promise<{
+    readonly daveNpub: string
+    readonly davePubkeyHex: string
+    readonly daveVerifiedBalanceSats: number
+    readonly quote: BrokerQuoteV1
+    readonly offerCardText: string
+  }>
+  readonly deliver: (input: {
+    readonly pending: PendingEarnSaleOffer
+  }) => Promise<{
+    readonly receipt: SaleSettlementReceiptV1
+    readonly agreementEventId: string
+  }>
+}
+
+export interface EarnToolRuntimeOptions {
+  readonly homeDir?: string | undefined
+  readonly cwd?: string | undefined
+  readonly sessionDirs?: ReadonlyArray<string> | undefined
+  readonly traceSellerDir?: string | undefined
+  readonly relayUrls?: ReadonlyArray<string> | undefined
+  readonly approvalVault?: EarnApprovalTokenVault | undefined
+  readonly customDaveAdapter?: CustomDaveAdapter | undefined
+  readonly onPendingOfferChanged?: ((offer: PendingEarnSaleOffer | null) => void) | undefined
+}
+
+const DO_NOT_CAPTURE_MARKER_RE = /_*do[_-]?not[_-]?capture_*|"com\.openagents\.earn\.concierge"\s*:\s*true|"_DO_NOT_SELL"\s*:\s*true/i
+
+export async function scanEarnUnsoldTraces(options?: {
+  readonly sessionDirs?: ReadonlyArray<string> | undefined
+  readonly traceSellerDir?: string | undefined
+  readonly limit?: number | undefined
+}): Promise<ReadonlyArray<ScannedEarnTraceSummary>> {
+  const raw = await scanLocalSessions({
+    sessionDirs: options?.sessionDirs,
+    traceSellerDir: options?.traceSellerDir,
+    limit: options?.limit ?? 40
+  })
+  const eligibleCandidates: ReadonlyArray<ScannedSessionCandidate> = raw.filter(
+    (c) => c.eligible && !c.alreadySold
+  )
+  const out: Array<ScannedEarnTraceSummary> = []
+  for (const cand of eligibleCandidates) {
+    try {
+      const content = await fsp.readFile(cand.filePath, "utf8")
+      if (DO_NOT_CAPTURE_MARKER_RE.test(content)) continue
+      const atif = coerceSessionFileToAtifString(content, cand.sessionId)
+      if (!atif) continue
+      const extracted = extractAtifValuationFeatures(atif)
+      const provenance = extracted.cloudRequestIds.length > 0 ? "openagents_verified" : "self_reported"
+      const priv = scoreTraceValuation({
+        features: extracted.features,
+        visibility: "private",
+        provenance
+      })
+      const pub = scoreTraceValuation({
+        features: extracted.features,
+        visibility: "public",
+        provenance
+      })
+      if (!priv.accepted) continue
+      out.push({
+        sessionId: cand.sessionId,
+        trajectoryId: cand.trajectoryId,
+        filePath: cand.filePath,
+        stepCount: extracted.features.stepCount,
+        toolCallCount: extracted.features.toolCallCount,
+        hasVerifiedPassAfterEdit: extracted.features.hasVerifiedPassAfterEdit,
+        hasErrorRecoveryArc: extracted.features.hasErrorRecoveryArc,
+        noveltySignals: extracted.features.noveltySignals,
+        estimatedPrivateSats: priv.payoutSats,
+        estimatedPublicSats: pub.payoutSats,
+        updatedAtMs: cand.updatedAtMs
+      })
+    } catch {
+      continue
+    }
+  }
+  return out
+}
+
+export async function computeEarnLocalOverview(
+  opts: EarnToolRuntimeOptions = {}
+): Promise<EarnLocalOverview> {
+  const homeDir = opts.homeDir ?? os.homedir()
+  const state = readEarnModeStateSync(homeDir)
+  const storedAuth = readStoredOpenAgentsAuth(homeDir)
+  let walletInitialized = false
+  let walletBalanceSats = 0
+  let walletSparkAddress: string | null = null
+  let agentNpub: string | null = null
+  try {
+    const snap = getPsionicWalletRuntime().getSnapshot()
+    walletInitialized = snap.initialized
+    walletBalanceSats = snap.balanceSats
+    walletSparkAddress = snap.sparkAddress
+    agentNpub = snap.npub
+  } catch {
+    // Degrade gracefully when wallet runtime is offline in minimal test harnesses
+  }
+
+  const unsold = await scanEarnUnsoldTraces({
+    sessionDirs: opts.sessionDirs,
+    traceSellerDir: opts.traceSellerDir,
+    limit: 30
+  })
+  const estimatedPrivateTotalSats = unsold.reduce((s, t) => s + t.estimatedPrivateSats, 0)
+  const estimatedPublicTotalSats = unsold.reduce((s, t) => s + t.estimatedPublicSats, 0)
+
+  return {
+    state,
+    cloudAuthenticated: Boolean(storedAuth?.accessToken),
+    cloudEmail: storedAuth?.email || null,
+    walletInitialized,
+    walletBalanceSats,
+    walletSparkAddress,
+    agentNpub,
+    unsoldEligibleCount: unsold.length,
+    estimatedPrivateTotalSats,
+    estimatedPublicTotalSats,
+    lanes: [
+      {
+        id: "traces",
+        label: "Agent Traces (ATIF-v2.0)",
+        availability: "live",
+        summary:
+          unsold.length > 0
+            ? `${unsold.length} unsold trace(s) ready (~${estimatedPrivateTotalSats}–${estimatedPublicTotalSats} sats via Dave Spark L2)`
+            : "0 new eligible traces right now (4+ steps & 2+ tool calls qualify)"
+      },
+      {
+        id: "compute",
+        label: "Spare Compute (Pylon OACI & BEP-52)",
+        availability: "coming_soon",
+        summary: `Owner-first (<5ms abort, AC-only=${String(state.lanes.compute.onlyOnAc)}, <=${state.lanes.compute.maxGpuTempC}C) · pre-configurable now`
+      },
+      {
+        id: "github_issues",
+        label: "GitHub Issues (Triage & Escrowed Bounties)",
+        availability: "coming_soon",
+        summary: "Clean-worktree reproducible issue bundles & NIP-MKT Spark bounties"
+      },
+      {
+        id: "bug_reports",
+        label: "Reproducible Bug Reports",
+        availability: "coming_soon",
+        summary: "Scrubbed ATIF-v2.0 failure slices paid upon deterministic sandbox reproduction"
+      },
+      {
+        id: "psionic_opt",
+        label: "Psionic Optimization (/rsi & Kernels)",
+        availability: "coming_soon",
+        summary: "Verified Metal/CUDA/TPU kernel & Terminal-Bench Vault Pareto bounties + PLG-06 royalties"
+      }
+    ]
+  }
+}
+
+export function buildConciergeWireTools(): ReadonlyArray<Record<string, unknown>> {
+  return [
+    {
+      type: "function",
+      function: {
+        name: "earn_get_overview",
+        description: "Inspect local Earn Mode state, /wallet sats balance, unsold trace count, and all 5 earning lanes.",
+        parameters: { type: "object", properties: {}, additionalProperties: false }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "earn_set_mode",
+        description: "Toggle Earn Mode on/off or update default trace visibility and upcoming lane preferences.",
+        parameters: {
+          type: "object",
+          properties: {
+            enabled: { type: "boolean" },
+            showRailHints: { type: "boolean" },
+            defaultTraceVisibility: { type: "string", enum: ["private", "public"] },
+            computeOptInWhenLive: { type: "boolean" },
+            githubIssuesOptInWhenLive: { type: "boolean" },
+            bugReportsOptInWhenLive: { type: "boolean" },
+            psionicOptimizationOptInWhenLive: { type: "boolean" }
+          },
+          additionalProperties: false
+        }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "earn_scan_traces",
+        description: "Scan local coding sessions for unsold eligible ATIF-v2.0 trajectories and estimate private/public satoshi payouts.",
+        parameters: {
+          type: "object",
+          properties: {
+            limit: { type: "number" }
+          },
+          additionalProperties: false
+        }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "earn_prepare_traces",
+        description: "Run deterministic Coax Wasm secret-scrub and PII redaction on unsold traces and return redaction counts + safe sample previews.",
+        parameters: {
+          type: "object",
+          properties: {
+            visibility: { type: "string", enum: ["private", "public"] },
+            trajectoryIds: { type: "array", items: { type: "string" } }
+          },
+          additionalProperties: false
+        }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "earn_negotiate_dave",
+        description: "Negotiate a binding Bitcoin Spark L2 quote with Sovereign Agent #4 (Dave) over multi-relay Nostr NIP-44 v2 and stage the human confirmation card.",
+        parameters: {
+          type: "object",
+          properties: {
+            visibility: { type: "string", enum: ["private", "public"] },
+            attribution: { type: "string", enum: ["none", "anonymous", "npub"] },
+            sellerMessage: { type: "string" }
+          },
+          additionalProperties: false
+        }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "earn_confirm_trace_sale",
+        description: "Complete a staged Dave trace sale ONLY after the user approves the Offer Card and supplies a single-use userApprovalToken.",
+        parameters: {
+          type: "object",
+          properties: {
+            quoteId: { type: "string" },
+            userApprovalToken: { type: "string" }
+          },
+          required: ["quoteId", "userApprovalToken"],
+          additionalProperties: false
+        }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "earn_probe_lanes",
+        description: "Probe local hardware, CPU/GPU/RAM, git repository remote, and stack readiness for upcoming Compute, GitHub Issues, Bug Reports, and Psionic Optimization lanes.",
+        parameters: { type: "object", properties: {}, additionalProperties: false }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "earn_list_history",
+        description: "List previously settled Earn Mode payouts, Spark TransferIds, and kind:31920 agreement IDs.",
+        parameters: { type: "object", properties: {}, additionalProperties: false }
+      }
+    }
+  ]
+}
+
+export class EarnToolController {
+  private readonly opts: EarnToolRuntimeOptions
+  private readonly vault: EarnApprovalTokenVault
+  private preparedCache: ReadonlyArray<PreparedTraceBundle> = []
+  private pendingOffer: PendingEarnSaleOffer | null = null
+
+  constructor(opts: EarnToolRuntimeOptions = {}) {
+    this.opts = opts
+    this.vault = opts.approvalVault ?? getSharedEarnApprovalVault()
+  }
+
+  getPendingOffer(): PendingEarnSaleOffer | null {
+    return this.pendingOffer
+  }
+
+  clearPendingOffer(): void {
+    this.pendingOffer = null
+    this.opts.onPendingOfferChanged?.(null)
+  }
+
+  /**
+   * Called strictly by out-of-band human UI action (`[y]` in EarnModal or `--yes` CLI),
+   * never exposed as an LLM tool.
+   */
+  mintHumanApprovalForPendingOffer(nowMs: number = Date.now()): string | null {
+    if (!this.pendingOffer) return null
+    return this.vault.mintApprovalToken(
+      {
+        quoteId: this.pendingOffer.quoteId,
+        totalPayoutSats: this.pendingOffer.totalPayoutSats,
+        visibility: this.pendingOffer.visibility,
+        termsSha256: this.pendingOffer.termsSha256
+      },
+      nowMs
+    )
+  }
+
+  async executeTool(name: string, rawArgs: Record<string, unknown>): Promise<string> {
+    if (!EARN_CONCIERGE_ALLOWED_TOOLS.includes(name as EarnConciergeToolName)) {
+      return JSON.stringify({ ok: false, error: `Disallowed Earn Concierge tool '${name}'.` })
+    }
+    const homeDir = this.opts.homeDir ?? os.homedir()
+    const traceSellerDir = resolveTraceSellerDir(
+      this.opts.traceSellerDir ?? path.join(homeDir, ".openagents", "trace-seller")
+    )
+
+    try {
+      switch (name as EarnConciergeToolName) {
+        case "earn_get_overview": {
+          const overview = await computeEarnLocalOverview({
+            ...this.opts,
+            homeDir,
+            traceSellerDir
+          })
+          return JSON.stringify({ ok: true, overview })
+        }
+
+        case "earn_set_mode": {
+          const updated = updateEarnModeStateSync(
+            {
+              enabled: typeof rawArgs["enabled"] === "boolean" ? rawArgs["enabled"] : undefined,
+              showRailHints:
+                typeof rawArgs["showRailHints"] === "boolean" ? rawArgs["showRailHints"] : undefined,
+              defaultTraceVisibility:
+                rawArgs["defaultTraceVisibility"] === "public" ||
+                rawArgs["defaultTraceVisibility"] === "private"
+                  ? rawArgs["defaultTraceVisibility"]
+                  : undefined,
+              computeOptInWhenLive:
+                typeof rawArgs["computeOptInWhenLive"] === "boolean"
+                  ? rawArgs["computeOptInWhenLive"]
+                  : undefined,
+              githubIssuesOptInWhenLive:
+                typeof rawArgs["githubIssuesOptInWhenLive"] === "boolean"
+                  ? rawArgs["githubIssuesOptInWhenLive"]
+                  : undefined,
+              bugReportsOptInWhenLive:
+                typeof rawArgs["bugReportsOptInWhenLive"] === "boolean"
+                  ? rawArgs["bugReportsOptInWhenLive"]
+                  : undefined,
+              psionicOptimizationOptInWhenLive:
+                typeof rawArgs["psionicOptimizationOptInWhenLive"] === "boolean"
+                  ? rawArgs["psionicOptimizationOptInWhenLive"]
+                  : undefined
+            },
+            homeDir
+          )
+          notifyEarnStateChanged()
+          return JSON.stringify({ ok: true, state: updated })
+        }
+
+        case "earn_scan_traces": {
+          const limit =
+            typeof rawArgs["limit"] === "number" && Number.isFinite(rawArgs["limit"])
+              ? Math.max(1, Math.min(50, Math.trunc(rawArgs["limit"])))
+              : 25
+          const traces = await scanEarnUnsoldTraces({
+            sessionDirs: this.opts.sessionDirs,
+            traceSellerDir,
+            limit
+          })
+          return JSON.stringify({
+            ok: true,
+            count: traces.length,
+            estimatedPrivateTotalSats: traces.reduce((s, t) => s + t.estimatedPrivateSats, 0),
+            estimatedPublicTotalSats: traces.reduce((s, t) => s + t.estimatedPublicSats, 0),
+            traces: traces.map((t) => ({
+              trajectoryId: t.trajectoryId,
+              sessionId: t.sessionId,
+              stepCount: t.stepCount,
+              toolCallCount: t.toolCallCount,
+              hasVerifiedPassAfterEdit: t.hasVerifiedPassAfterEdit,
+              hasErrorRecoveryArc: t.hasErrorRecoveryArc,
+              noveltySignals: t.noveltySignals,
+              estimatedPrivateSats: t.estimatedPrivateSats,
+              estimatedPublicSats: t.estimatedPublicSats
+            }))
+          })
+        }
+
+        case "earn_prepare_traces": {
+          const state = readEarnModeStateSync(homeDir)
+          const visibility: TraceVisibility =
+            rawArgs["visibility"] === "public" || rawArgs["visibility"] === "private"
+              ? rawArgs["visibility"]
+              : state.defaultTraceVisibility
+          const requestedIds = Array.isArray(rawArgs["trajectoryIds"])
+            ? new Set(
+                rawArgs["trajectoryIds"].filter((x): x is string => typeof x === "string")
+              )
+            : null
+          const scanned = await scanEarnUnsoldTraces({
+            sessionDirs: this.opts.sessionDirs,
+            traceSellerDir,
+            limit: 25
+          })
+          const targetTraces =
+            requestedIds && requestedIds.size > 0
+              ? scanned.filter(
+                  (t) => requestedIds.has(t.trajectoryId) || requestedIds.has(t.sessionId)
+                )
+              : scanned
+
+          if (targetTraces.length === 0) {
+            return JSON.stringify({
+              ok: true,
+              preparedCount: 0,
+              message: "No unsold eligible traces found to prepare."
+            })
+          }
+
+          const prepared: Array<PreparedTraceBundle> = []
+          let totalRedactions = 0
+          for (const t of targetTraces) {
+            const bundle = await prepareTraceForSaleAsync({
+              filePath: t.filePath,
+              sessionId: t.sessionId,
+              visibility,
+              traceSellerDir
+            })
+            // Enforce freestanding zero-mutant Coax Wasm secret-scrub tripwire (`#14966`)
+            const wasmScan = scanSecretBytesWithCoaxWasm(
+              new TextEncoder().encode(bundle.canonicalAtifJsonl)
+            )
+            const tsScan = scanAtifForSecrets(bundle.canonicalAtifJsonl)
+            if (!wasmScan.clean || !tsScan.ok) {
+              return JSON.stringify({
+                ok: false,
+                code: "secret_tripwire_blocked",
+                error: `Fail-closed secret tripwire blocked trajectory '${t.trajectoryId}' (${!wasmScan.clean ? wasmScan.firstKind : "atif_secret"}).`
+              })
+            }
+            const r = bundle.redactionSummary
+            totalRedactions +=
+              r.secretsScrubbed +
+              r.emailsScrubbed +
+              r.headersScrubbed +
+              r.tokensScrubbed +
+              r.pathsScrubbed
+            prepared.push(bundle)
+          }
+          this.preparedCache = prepared
+
+          return JSON.stringify({
+            ok: true,
+            visibility,
+            termsVersion: TRACE_PURCHASE_TERMS_VERSION,
+            preparedCount: prepared.length,
+            coaxWasmSecretScrubClean: true,
+            totalRedactionsApplied: totalRedactions,
+            bundles: prepared.map((b) => ({
+              trajectoryId: b.descriptor.trajectoryId,
+              stepsDigest: b.descriptor.stepsDigest,
+              stepCount: b.descriptor.features.stepCount,
+              toolCallCount: b.descriptor.features.toolCallCount,
+              redactionSummary: b.redactionSummary,
+              samplePreviews: b.descriptor.samplePreviews.slice(0, 2)
+            }))
+          })
+        }
+
+        case "earn_negotiate_dave": {
+          const state = readEarnModeStateSync(homeDir)
+          const visibility: TraceVisibility =
+            rawArgs["visibility"] === "public" || rawArgs["visibility"] === "private"
+              ? rawArgs["visibility"]
+              : state.defaultTraceVisibility
+          const attribution: TraceAttribution =
+            rawArgs["attribution"] === "none" ||
+            rawArgs["attribution"] === "anonymous" ||
+            rawArgs["attribution"] === "npub"
+              ? rawArgs["attribution"]
+              : state.defaultTraceAttribution
+
+          if (this.preparedCache.length === 0 || this.preparedCache[0]?.visibility !== visibility) {
+            await this.executeTool("earn_prepare_traces", { visibility })
+          }
+          if (this.preparedCache.length === 0) {
+            return JSON.stringify({
+              ok: false,
+              code: "no_traces_prepared",
+              error: "No eligible unsold traces available to negotiate."
+            })
+          }
+
+          let sparkAddress: string | undefined
+          try {
+            const walletRt = getPsionicWalletRuntime()
+            let snap = walletRt.getSnapshot()
+            if (!snap.initialized && !this.opts.customDaveAdapter) {
+              const created = await walletRt.createWallet()
+              snap = created.snapshot
+            }
+            sparkAddress = snap.sparkAddress ?? undefined
+          } catch {
+            // Fall back to trace-seller shared seed when wallet runtime is simulated
+          }
+
+          const identity = ensureSharedAgentIdentitySync(
+            traceSellerDir,
+            defaultTraceSellerConfig({
+              enabled: true,
+              defaultVisibility: visibility,
+              defaultAttribution: attribution
+            })
+          )
+
+          if (this.opts.customDaveAdapter) {
+            const res = await this.opts.customDaveAdapter.negotiate({
+              bundles: this.preparedCache,
+              visibility,
+              attribution,
+              sellerPubkeyHex: identity.pubkeyHex,
+              sellerSparkAddress: sparkAddress
+            })
+            const redactionsApplied = this.preparedCache.reduce(
+              (acc, b) =>
+                acc +
+                b.redactionSummary.secretsScrubbed +
+                b.redactionSummary.emailsScrubbed +
+                b.redactionSummary.pathsScrubbed +
+                b.redactionSummary.tokensScrubbed +
+                b.redactionSummary.headersScrubbed,
+              0
+            )
+            const dummyOffer: DaveNegotiationOffer = {
+              sessionId: `earn_${res.quote.quoteId}`,
+              davePubkeyHex: res.davePubkeyHex,
+              daveNpub: res.daveNpub,
+              daveVerifiedBalanceSats: res.daveVerifiedBalanceSats,
+              daveMessage: "Quote ready",
+              injectionDetected: false,
+              appliedBonusBps: 0,
+              activeDemandMatched: [],
+              quote: res.quote,
+              confirmedRelays: []
+            }
+            const pending: PendingEarnSaleOffer = {
+              quoteId: res.quote.quoteId,
+              daveNpub: res.daveNpub,
+              davePubkeyHex: res.davePubkeyHex,
+              daveVerifiedBalanceSats: res.daveVerifiedBalanceSats,
+              visibility,
+              attribution,
+              traceCount: this.preparedCache.length,
+              totalPayoutSats: res.quote.totalPayoutSats,
+              termsVersion: res.quote.termsVersion,
+              termsSha256: res.quote.termsSha256,
+              redactionsApplied,
+              offerCardText: res.offerCardText,
+              quote: res.quote,
+              offer: dummyOffer,
+              preparedBundles: this.preparedCache
+            }
+            this.pendingOffer = pending
+            this.opts.onPendingOfferChanged?.(pending)
+            return JSON.stringify({
+              ok: true,
+              awaitingHumanApproval: true,
+              quoteId: pending.quoteId,
+              daveNpub: pending.daveNpub,
+              daveVerifiedBalanceSats: pending.daveVerifiedBalanceSats,
+              traceCount: pending.traceCount,
+              totalPayoutSats: pending.totalPayoutSats,
+              visibility: pending.visibility,
+              termsVersion: pending.termsVersion,
+              offerCard: pending.offerCardText,
+              nextStep:
+                "Present the offer clearly and ask the user to press [y] on the Offer Confirmation Card in /earn to authorize signing kind:31920 and receiving 0-fee Spark L2 sats."
+            })
+          }
+
+          // Live multi-relay Nostr NIP-44 v2 negotiation with Sovereign Agent #4 (Dave)
+          const { deriveNip06AgentIdentity, openMnemonicEnvelope } = await import(
+            "@openagentsinc/trace-seller"
+          )
+          const { readMacKeychainSecret, WALLET_KEYCHAIN_ACCOUNT, WALLET_KEYCHAIN_SERVICE } =
+            await import("@openagentsinc/wallet/custody.ts")
+          let mnemonic: string | undefined
+          if (process.platform === "darwin" && process.env["OA_TRACE_SELLER_NO_KEYCHAIN"] !== "1") {
+            mnemonic = readMacKeychainSecret(WALLET_KEYCHAIN_SERVICE, WALLET_KEYCHAIN_ACCOUNT) ?? undefined
+          }
+          if (!mnemonic) {
+            const encPath = path.join(traceSellerDir, "wallet-seed.enc")
+            const parsed = JSON.parse(fs.readFileSync(encPath, "utf8"))
+            mnemonic = openMnemonicEnvelope(parsed, process.env["OA_WALLET_PASSPHRASE"])
+          }
+          const fullId = deriveNip06AgentIdentity(mnemonic, 0)
+
+          const offer = await negotiateWithDaveOnNostr({
+            sellerPrivateKeyHex: fullId.privateKeyHex,
+            sellerPubkeyHex: fullId.pubkeyHex,
+            sellerSparkAddress: sparkAddress ?? "",
+            visibility,
+            attribution,
+            sellerMessage:
+              typeof rawArgs["sellerMessage"] === "string" && rawArgs["sellerMessage"].trim()
+                ? rawArgs["sellerMessage"].trim()
+                : `Psionic Code /earn negotiation (${this.preparedCache.length} scrubbed ATIF-v2.0 traces)`,
+            traces: this.preparedCache.map((b) => b.descriptor),
+            relayUrls: this.opts.relayUrls
+          })
+          const offerCardText = formatDaveOfferCard(offer)
+          const redactionsApplied = this.preparedCache.reduce(
+            (acc, b) =>
+              acc +
+              b.redactionSummary.secretsScrubbed +
+              b.redactionSummary.emailsScrubbed +
+              b.redactionSummary.pathsScrubbed +
+              b.redactionSummary.tokensScrubbed +
+              b.redactionSummary.headersScrubbed,
+            0
+          )
+          const pending: PendingEarnSaleOffer = {
+            quoteId: offer.quote.quoteId,
+            daveNpub: offer.daveNpub,
+            davePubkeyHex: offer.davePubkeyHex,
+            daveVerifiedBalanceSats: offer.daveVerifiedBalanceSats,
+            visibility,
+            attribution,
+            traceCount: this.preparedCache.length,
+            totalPayoutSats: offer.quote.totalPayoutSats,
+            termsVersion: offer.quote.termsVersion,
+            termsSha256: offer.quote.termsSha256,
+            redactionsApplied,
+            offerCardText,
+            quote: offer.quote,
+            offer,
+            preparedBundles: this.preparedCache
+          }
+          this.pendingOffer = pending
+          this.opts.onPendingOfferChanged?.(pending)
+          return JSON.stringify({
+            ok: true,
+            awaitingHumanApproval: true,
+            quoteId: pending.quoteId,
+            daveNpub: pending.daveNpub,
+            daveVerifiedBalanceSats: pending.daveVerifiedBalanceSats,
+            traceCount: pending.traceCount,
+            totalPayoutSats: pending.totalPayoutSats,
+            visibility: pending.visibility,
+            termsVersion: pending.termsVersion,
+            offerCard: offerCardText,
+            nextStep:
+              "Ask the user to review the Offer Card and press [y] in /earn to confirm and receive 0-fee Spark L2 sats."
+          })
+        }
+
+        case "earn_confirm_trace_sale": {
+          const pending = this.pendingOffer
+          if (!pending) {
+            return JSON.stringify({
+              ok: false,
+              code: "no_pending_offer",
+              error: "No staged Dave offer exists. Call earn_negotiate_dave first."
+            })
+          }
+          const quoteId = typeof rawArgs["quoteId"] === "string" ? rawArgs["quoteId"].trim() : ""
+          const rawToken =
+            typeof rawArgs["userApprovalToken"] === "string"
+              ? rawArgs["userApprovalToken"].trim()
+              : undefined
+          if (quoteId !== pending.quoteId) {
+            return JSON.stringify({
+              ok: false,
+              code: "quote_id_mismatch",
+              error: `Expected active quoteId '${pending.quoteId}', received '${quoteId}'.`
+            })
+          }
+
+          const check = this.vault.consumeApprovalToken(
+            rawToken,
+            {
+              quoteId: pending.quoteId,
+              totalPayoutSats: pending.totalPayoutSats,
+              visibility: pending.visibility,
+              termsSha256: pending.termsSha256
+            },
+            Date.now()
+          )
+          if (!check.ok) {
+            return JSON.stringify({
+              ok: false,
+              code: check.code,
+              error: check.message
+            })
+          }
+
+          let receipt: SaleSettlementReceiptV1
+          let agreementEventId: string
+          if (this.opts.customDaveAdapter) {
+            const delivered = await this.opts.customDaveAdapter.deliver({ pending })
+            receipt = delivered.receipt
+            agreementEventId = delivered.agreementEventId
+          } else {
+            const { deriveNip06AgentIdentity, openMnemonicEnvelope } = await import(
+              "@openagentsinc/trace-seller"
+            )
+            const { readMacKeychainSecret, WALLET_KEYCHAIN_ACCOUNT, WALLET_KEYCHAIN_SERVICE } =
+              await import("@openagentsinc/wallet/custody.ts")
+            let mnemonic: string | undefined
+            if (
+              process.platform === "darwin" &&
+              process.env["OA_TRACE_SELLER_NO_KEYCHAIN"] !== "1"
+            ) {
+              mnemonic =
+                readMacKeychainSecret(WALLET_KEYCHAIN_SERVICE, WALLET_KEYCHAIN_ACCOUNT) ?? undefined
+            }
+            if (!mnemonic) {
+              const encPath = path.join(traceSellerDir, "wallet-seed.enc")
+              const parsed = JSON.parse(fs.readFileSync(encPath, "utf8"))
+              mnemonic = openMnemonicEnvelope(parsed, process.env["OA_WALLET_PASSPHRASE"])
+            }
+            const fullId = deriveNip06AgentIdentity(mnemonic, 0)
+            const sparkAddr = getPsionicWalletRuntime().getSnapshot().sparkAddress ?? ""
+            const bundleByDigest = new Map(
+              pending.preparedBundles.map((b) => [b.valuation.stepsDigest, b])
+            )
+            const agreementTraces = pending.quote.perTraceOffers
+              .filter((o) => o.accepted)
+              .map((ao) => {
+                const b = bundleByDigest.get(ao.stepsDigest) ?? pending.preparedBundles[0]!
+                return {
+                  trajectoryId: b.valuation.trajectoryId,
+                  stepsDigest: b.valuation.stepsDigest,
+                  artifactSha256: b.valuation.artifactSha256,
+                  byteLength: b.valuation.byteLength,
+                  payoutSats: ao.payoutSats
+                }
+              })
+            const sale = await deliverTracesToDaveOnNostr({
+              sellerPrivateKeyHex: fullId.privateKeyHex,
+              sellerPubkeyHex: fullId.pubkeyHex,
+              sellerSparkAddress: sparkAddr,
+              davePubkeyHex: pending.davePubkeyHex,
+              sessionId: pending.offer.sessionId,
+              quote: pending.quote,
+              agreementTraces,
+              artifacts: pending.preparedBundles.map((b) => ({
+                stepsDigest: b.valuation.stepsDigest,
+                rawAtif: b.canonicalAtifJsonl
+              })),
+              relayUrls: this.opts.relayUrls
+            })
+            receipt = sale.receipt
+            agreementEventId = sale.agreementEventId
+          }
+
+          await appendTraceLedgerReceipt(
+            {
+              purchaseId: receipt.purchaseId,
+              quoteId: receipt.quoteId,
+              soldAtMs: receipt.settledAtMs ?? Date.now(),
+              visibility: receipt.visibility,
+              attribution: pending.attribution,
+              totalPayoutSats: receipt.settledSats,
+              agreementEventId,
+              paymentHash: receipt.paymentHash,
+              paymentPreimage: receipt.paymentPreimage,
+              stepsDigests: pending.preparedBundles.map((b) => b.descriptor.stepsDigest),
+              trajectoryIds: pending.preparedBundles.map((b) => b.descriptor.trajectoryId)
+            },
+            traceSellerDir
+          )
+
+          updateEarnModeStateSync(
+            {
+              acceptedTermsVersion: TRACE_PURCHASE_TERMS_VERSION,
+              acceptedTermsSha256: TRACE_PURCHASE_TERMS_V1_SHA256
+            },
+            homeDir
+          )
+          recordEarnReceiptSync(
+            {
+              purchaseId: receipt.purchaseId,
+              quoteId: receipt.quoteId,
+              lane: "traces",
+              visibility: receipt.visibility,
+              acceptedCount: receipt.acceptedTraceCount,
+              settledSats: receipt.settledSats,
+              agreementEventId,
+              sparkTransferId: receipt.sparkTransferId ?? null,
+              buyerLabel: `Dave (${pending.daveNpub.slice(0, 16)}…)`,
+              settledAtMs: receipt.settledAtMs ?? Date.now()
+            },
+            homeDir
+          )
+
+          this.pendingOffer = null
+          this.preparedCache = []
+          this.opts.onPendingOfferChanged?.(null)
+          await refreshMainPsionicWalletAfterSettlement({
+            dir: traceSellerDir,
+            isSimulated: Boolean(this.opts.customDaveAdapter)
+          })
+          notifyEarnStateChanged()
+
+          return JSON.stringify({
+            ok: true,
+            settledSats: receipt.settledSats,
+            purchaseId: receipt.purchaseId,
+            sparkTransferId: receipt.sparkTransferId ?? null,
+            agreementEventId,
+            visibility: receipt.visibility
+          })
+        }
+
+        case "earn_probe_lanes": {
+          const cpus = os.cpus()
+          const ramGib = Math.round((os.totalmem() / (1024 ** 3)) * 10) / 10
+          const arch = `${process.platform}-${process.arch}`
+          const isAppleSilicon = process.platform === "darwin" && process.arch === "arm64"
+          let gitRemote: string | null = null
+          const cwd = this.opts.cwd ?? process.cwd()
+          try {
+            gitRemote = execFileSync("git", ["config", "--get", "remote.origin.url"], {
+              cwd,
+              encoding: "utf8",
+              timeout: 2_000,
+              stdio: ["ignore", "pipe", "ignore"]
+            }).trim()
+          } catch {
+            gitRemote = null
+          }
+          const state = readEarnModeStateSync(homeDir)
+          return JSON.stringify({
+            ok: true,
+            hardware: {
+              arch,
+              cpuModel: cpus[0]?.model ?? "unknown",
+              cpuCores: cpus.length,
+              ramGib,
+              metalEligible: isAppleSilicon && ramGib >= 16
+            },
+            gitWorkspace: {
+              detected: Boolean(gitRemote),
+              isOpenAgentsRepo: Boolean(gitRemote && /OpenAgentsInc\//i.test(gitRemote))
+            },
+            upcomingLanes: {
+              compute: {
+                status: "coming_soon",
+                eligible: (isAppleSilicon && ramGib >= 16) || process.platform === "linux",
+                optInWhenLive: state.lanes.compute.optInWhenLive,
+                governors: state.lanes.compute
+              },
+              githubIssues: {
+                status: "coming_soon",
+                optInWhenLive: state.lanes.githubIssues.optInWhenLive,
+                detail: "Reproducible issue triage bundles & NIP-MKT Spark-escrowed issue bounties"
+              },
+              bugReports: {
+                status: "coming_soon",
+                optInWhenLive: state.lanes.bugReports.optInWhenLive,
+                detail: "Scrubbed minimal ATIF-v2.0 fault windows paid on deterministic reproduction"
+              },
+              psionicOptimization: {
+                status: "coming_soon",
+                optInWhenLive: state.lanes.psionicOptimization.optInWhenLive,
+                detail: "Metal/CUDA/TPU kernel, PQ4A/Glimmer, and Terminal-Bench Vault Pareto bounties + PLG-06 royalties"
+              }
+            }
+          })
+        }
+
+        case "earn_list_history": {
+          const state = readEarnModeStateSync(homeDir)
+          const ledger = await readTraceLedgerReceipts(traceSellerDir)
+          return JSON.stringify({
+            ok: true,
+            stats: state.stats,
+            receipts: state.receipts,
+            traceLedgerCount: ledger.length
+          })
+        }
+      }
+    } catch (err) {
+      return JSON.stringify({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err)
+      })
+    }
+  }
+}

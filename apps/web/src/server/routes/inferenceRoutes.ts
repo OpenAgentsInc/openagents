@@ -18,6 +18,14 @@ import {
   STARTER_CREDIT_DOLLARS,
   utcDayStartMs
 } from "@openagentsinc/shared/credits.ts"
+import {
+  EARN_CONCIERGE_DAILY_ACCOUNT_LIMIT,
+  EARN_CONCIERGE_DAILY_CAP_MICROS,
+  EARN_CONCIERGE_HOURLY_ACCOUNT_LIMIT,
+  EARN_CONCIERGE_SURFACE_HEADER,
+  EARN_CONCIERGE_SURFACE_VALUE,
+  validateEarnConciergeGatewayRequest
+} from "@openagentsinc/shared/earn-concierge.ts"
 import { parseGatewayRoutingControls } from "@openagentsinc/shared/gateway.ts"
 import {
   meshPrivacyTierSatisfies,
@@ -408,6 +416,12 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
         localDeltaMicros: 0,
         fetchedAtMs: 0
       }
+      const earnConciergeState = {
+        dayStartMs: 0,
+        dailySpendMicros: 0,
+        accountTurnsByDay: new Map<string, number>(),
+        accountHourTimestamps: new Map<string, Array<number>>()
+      }
       const shouldPollFleetHealth =
         options?.enableFleetHealthPolling ?? (fleetRouter.getBackends().length > 0)
       if (shouldPollFleetHealth && fleetRouter.getBackends().length > 0) {
@@ -720,13 +734,78 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
           const isFreeTier = normalized.value.isFreeTier
           const isPlaygroundZdr = headerPlaygroundZdr || isFreeTier
 
+          const rawSurfaceHeader = req.headers[EARN_CONCIERGE_SURFACE_HEADER]
+          const isEarnConciergeSurface =
+            typeof rawSurfaceHeader === "string" &&
+            rawSurfaceHeader.trim().toLowerCase() === EARN_CONCIERGE_SURFACE_VALUE
+
           // Free Gemini Helium for any logged-in user (no per-user credit/rate limits),
-          // subject to a network-wide daily spend cap ($1,000/day UTC by default).
+          // subject to a network-wide daily spend cap ($1,000/day UTC by default),
+          // plus a dedicated zero-debit $250/day Earn Mode Concierge envelope.
           const isHeliumModel = normalized.value.model === HELIUM_FREE_MODEL_ID
           let isFreeHeliumTurn = false
           let heliumDailyCapHit = false
+
+          if (isEarnConciergeSurface) {
+            const conciergeValidation = validateEarnConciergeGatewayRequest(
+              rawBodyObj,
+              normalized.value.model
+            )
+            if (!conciergeValidation.ok) {
+              return yield* jsonResponse(
+                {
+                  error: conciergeValidation.message,
+                  code: `earn_concierge_${conciergeValidation.code}`
+                },
+                400
+              )
+            }
+            const nowMs = Date.now()
+            const dayStartMs = utcDayStartMs(nowMs)
+            if (earnConciergeState.dayStartMs !== dayStartMs) {
+              earnConciergeState.dayStartMs = dayStartMs
+              earnConciergeState.dailySpendMicros = 0
+              earnConciergeState.accountTurnsByDay.clear()
+              earnConciergeState.accountHourTimestamps.clear()
+            }
+            const acctKey = principal.accountId || extractClientRateLimitKey(req, principal)
+            const dayTurns = earnConciergeState.accountTurnsByDay.get(acctKey) ?? 0
+            const hourCutoff = nowMs - 60 * 60 * 1000
+            const recentHour = (earnConciergeState.accountHourTimestamps.get(acctKey) ?? []).filter(
+              (ts) => ts > hourCutoff
+            )
+            if (
+              recentHour.length >= EARN_CONCIERGE_HOURLY_ACCOUNT_LIMIT ||
+              dayTurns >= EARN_CONCIERGE_DAILY_ACCOUNT_LIMIT
+            ) {
+              return yield* jsonResponse(
+                {
+                  error: "Earn Mode Concierge rate limit reached. Try again later.",
+                  code: "earn_concierge_rate_limited"
+                },
+                429
+              )
+            }
+            if (earnConciergeState.dailySpendMicros >= EARN_CONCIERGE_DAILY_CAP_MICROS) {
+              return yield* jsonResponse(
+                {
+                  error: "Today's free Earn Mode Concierge budget has been reached. Resets at 00:00 UTC.",
+                  code: "earn_concierge_daily_cap_reached"
+                },
+                429
+              )
+            }
+            recentHour.push(nowMs)
+            earnConciergeState.accountHourTimestamps.set(acctKey, recentHour)
+            earnConciergeState.accountTurnsByDay.set(acctKey, dayTurns + 1)
+            // Conservative ~3,000 micros (~$0.003) reservation per short Helium concierge turn
+            earnConciergeState.dailySpendMicros += 3_000
+            isFreeHeliumTurn = true
+          }
+
           const heliumCapMicros = resolveHeliumDailyNetworkCapMicros()
           if (
+            !isFreeHeliumTurn &&
             isHeliumModel &&
             !effectiveIsPrivate &&
             isHeliumFreePromoEnabled() &&

@@ -466,7 +466,7 @@ describe("TC-05 (#14958): First-Party Extracted Plugins, Sandbox Confinement & S
       readonly plugins: ReadonlyArray<{ readonly pluginId: string; readonly enabled: boolean }>
       readonly defaultCatalog: ReadonlyArray<{ readonly pluginId: string }>
     }
-    expect(parsedList.plugins).toHaveLength(20)
+    expect(parsedList.plugins).toHaveLength(21)
     expect(parsedList.plugins.every((p) => p.pluginId.startsWith("psionic/"))).toBe(true)
     expect(parsedList.defaultCatalog.map((d) => d.pluginId)).toEqual(
       DEFAULT_FIRST_PARTY_PLUGIN_SPECS.map((s) => s.pluginId)
@@ -487,7 +487,7 @@ describe("TC-05 (#14958): First-Party Extracted Plugins, Sandbox Confinement & S
     expect(controller.getState().entries.map((e) => e.snapshot.pluginId)).toContain(
       "psionic/oa-notebooks"
     )
-    expect(controller.getState().entries).toHaveLength(21)
+    expect(controller.getState().entries).toHaveLength(22)
     expect(controller.getState().defaultCatalogEntries).toHaveLength(
       DEFAULT_FIRST_PARTY_PLUGIN_SPECS.length - 1
     )

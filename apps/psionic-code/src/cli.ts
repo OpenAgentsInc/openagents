@@ -774,6 +774,16 @@ export const Handlers = Runtime.handlers(Commands, {
         )
       }
     : ({} as { readonly wallet: DeadLoader })),
+  ...(typeof __PSIONIC_FEATURE_EARN__ !== "undefined" && __PSIONIC_FEATURE_EARN__
+    ? {
+        earn: routeHandler(
+          ["earn"],
+          async (p) =>
+            (await import("#capabilities/earn")).earnCapabilities.runEarnCli(p.earnArgs ?? []),
+          false
+        )
+      }
+    : ({} as { readonly earn: DeadLoader })),
   resume: routeEffectHandler(["resume"], (p, s, ctx) =>
     Effect.scoped(
       Effect.gen(function* () {

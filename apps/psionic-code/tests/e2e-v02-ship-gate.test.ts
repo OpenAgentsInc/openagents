@@ -1086,7 +1086,7 @@ print(json.dumps({
   })
 
   it("12. Locked v0.2/v0.3/v0.4/v0.5 exclusions, CLI gates, version format, and build receipt contract", () => {
-    expect(PSIONIC_CODE_VERSION).toMatch(/^0\.[2345]\.\d+(?:-.+)?$/)
+    expect(PSIONIC_CODE_VERSION).toMatch(/^0\.[23456]\.\d+(?:-.+)?$/)
 
     // Feature flags & slash command exclusions in local profile
     const flags = getPsionicFeatureFlags()

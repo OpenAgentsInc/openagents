@@ -9,6 +9,7 @@
 declare const __PSIONIC_FEATURE_DELEGATES__: boolean | undefined
 declare const __PSIONIC_FEATURE_WALLET__: boolean | undefined
 declare const __PSIONIC_FEATURE_TRACE_SELLER__: boolean | undefined
+declare const __PSIONIC_FEATURE_EARN__: boolean | undefined
 
 export const CORE_PLUGIN_IDS = {
   persona: "psionic/core-persona",
@@ -30,7 +31,8 @@ export const CORE_PLUGIN_IDS = {
   hooksRules: "psionic/core-hooks-rules",
   sessionCommands: "psionic/core-session-commands",
   goalsRsi: "psionic/oa-goals-rsi",
-  cloudCommerce: "psionic/oa-cloud-commerce"
+  cloudCommerce: "psionic/oa-cloud-commerce",
+  earn: "psionic/oa-earn"
 } as const
 
 export type BundledCorePluginId = (typeof CORE_PLUGIN_IDS)[keyof typeof CORE_PLUGIN_IDS]
@@ -330,6 +332,16 @@ export const BUNDLED_CORE_PLUGIN_MANIFEST_SPECS: ReadonlyArray<CanonicalCorePlug
           ]
         : [])
     ]
+  },
+  {
+    pluginId: CORE_PLUGIN_IDS.earn,
+    name: "oa-earn",
+    dirName: "oa-earn",
+    version: "1.0.0",
+    description: "Zero-cost Gemini Helium Earn Mode concierge, trace valuation, and 5-lane seller guide.",
+    defaultEnabled: true,
+    startupEstimatedTokens: 0,
+    toolNames: []
   }
 ]
 
@@ -670,6 +682,13 @@ export const CORE_PLUGIN_SLASH_COMMAND_MAP: Readonly<Record<string, AnyFirstPart
   sovereign: DOMAIN_FIRST_PARTY_PLUGIN_IDS.sovereign,
   "spawn-agent": DOMAIN_FIRST_PARTY_PLUGIN_IDS.sovereign,
   "consult-trio": DOMAIN_FIRST_PARTY_PLUGIN_IDS.sovereign,
+
+  // psionic/oa-earn
+  ...(typeof __PSIONIC_FEATURE_EARN__ === "undefined" || __PSIONIC_FEATURE_EARN__
+    ? {
+        earn: CORE_PLUGIN_IDS.earn
+      }
+    : {}),
 
   // psionic/oa-trace-seller
   ...(typeof __PSIONIC_FEATURE_TRACE_SELLER__ === "undefined" || __PSIONIC_FEATURE_TRACE_SELLER__

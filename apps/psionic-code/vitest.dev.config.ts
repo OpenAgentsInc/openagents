@@ -14,7 +14,8 @@ export default defineConfig({
       "#capabilities/tbench": path.join(here, "src/capabilities/tbench.live.ts"),
       "#capabilities/tbench-ui": path.join(here, "src/capabilities/tbenchUi.live.ts"),
       "#capabilities/trace-seller": path.join(here, "src/capabilities/traceSeller.disabled.ts"),
-      "#capabilities/wallet": path.join(here, "src/capabilities/wallet.disabled.ts")
+      "#capabilities/wallet": path.join(here, "src/capabilities/wallet.disabled.ts"),
+      "#capabilities/earn": path.join(here, "src/capabilities/earn.disabled.ts")
     }
   },
   define: {
@@ -27,7 +28,8 @@ export default defineConfig({
     __PSIONIC_FEATURE_WORKSPACE_TRUST__: "false",
     __PSIONIC_FEATURE_DELEGATES__: "false",
     __PSIONIC_FEATURE_TRACE_SELLER__: "false",
-    __PSIONIC_FEATURE_WALLET__: "false"
+    __PSIONIC_FEATURE_WALLET__: "false",
+    __PSIONIC_FEATURE_EARN__: "false"
   },
   test: {
     maxWorkers: 1,

@@ -36,8 +36,8 @@ afterEach(() => {
 })
 
 describe("ZC-03 (#14970): Toggleable First-Party Core & Built-In Tool Plugins", () => {
-  it("validates all 20 bundled first-party-effect psionic/* manifests via psi plugin validate", () => {
-    expect(BUNDLED_CORE_PLUGIN_MANIFEST_SPECS).toHaveLength(20)
+  it("validates all 21 bundled first-party-effect psionic/* manifests via psi plugin validate", () => {
+    expect(BUNDLED_CORE_PLUGIN_MANIFEST_SPECS).toHaveLength(21)
     for (const spec of BUNDLED_CORE_PLUGIN_MANIFEST_SPECS) {
       const chunks: Array<string> = []
       const code = runPluginCli(["plugin", "validate", spec.pluginId, "--json"], {
