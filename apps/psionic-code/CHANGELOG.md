@@ -2,6 +2,19 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.6.0-rc.2] - 2026-12-21
+
+### Release Candidate (`rc` — `latest` remains `0.5.1` GA)
+- **Universal Foreign-Agent → `ATIF-v2.0` Converters, Fail-Soft Discovery & `earn import` (`2ab0eb9e27`, `#14980`):**
+  - Adds canonical foreign conversation adapters for ChatGPT DAG `conversations.json` (with multi-conversation export splitting), Claude.ai/Claude Desktop JSON, Hermes JSONL, Grok Build `updates.jsonl`, Gemini CLI JSON, Cursor transcripts, and Cline history alongside native Claude Code, Codex, OpenCode, and OpenAgents Coder scanners.
+  - Adds fail-soft discovery, Claude Code 30-day `expiresInDays` countdown tags (`[reaps in Nd]`), `onlyEligibleUnsold` filtering so `earn traces --limit N` returns `N` eligible traces, and `psionic-code earn import <file-or-dir>`.
+- **TUI Initial-Boot `⚡ /earn` & `₿ Wallet` Footer Pills (`003b1632c9`, `#14981`):**
+  - Derives `bareModelMode` from `getActivePluginSnapshot().bareModelMode` instead of `getTools().length === 0` so the clickable `⚡ /earn (+~N sats)` and `₿ <amount> sats` footer pills render immediately on boot.
+- **Unified `/earn` History & `earn status` Settlement Ledger (`9381da7fde`, `#14982`):**
+  - Reconciles `earn.json` receipts with `trace-seller` settlement entries via `mergeEarnAndTraceSellerReceipts` so `earn status`, `earn history`, and `/earn` History always reflect real settled sats.
+- **Multi-Relay Sovereign Agent #4 (`Dave`) Daemon Host & Runbook (`a9b2ac09dd`, `#14984`) & Production Cloud Gemini Helium Concierge (`openagents.com@7ac08a6`, `#14983`):**
+  - Ships `oa-sovereign dave-daemon` with multi-relay `MultiRelayPool`, `/healthz`, `DavePolicyLedger` stats, and `docs/sovereign-agents/dave-daemon-runbook.md`, paired with the live `$0.00` production `google/gemini-helium` Earn Concierge endpoint.
+
 ## [0.6.0-rc.1] - 2026-12-21
 
 ### Release Candidate (`rc` — `latest` remains `0.5.1` GA)
