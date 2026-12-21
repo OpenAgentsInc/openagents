@@ -2,7 +2,6 @@
  * Layer 8 — Standalone CLI commands: `psi login`, `psi logout`, `psi whoami`.
  */
 import readline from "node:readline/promises"
-import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
 import * as Effect from "effect/Effect"
 import {
   fetchOpenAgentsWhoami,
@@ -119,10 +118,6 @@ export const runLoginCliEffect = Effect.fn("AuthCli.runLogin")(function* (
   return 0
 })
 
-export async function runLoginCli(options: LoginCliOptions = {}): Promise<number> {
-  return agentEnvRuntime.runPromise(runLoginCliEffect(options))
-}
-
 export async function runLogoutCli(): Promise<number> {
   const removed = await logoutOpenAgents()
   if (removed) {
@@ -133,7 +128,9 @@ export async function runLogoutCli(): Promise<number> {
   return 0
 }
 
-export async function runWhoamiCli(options: { readonly json?: boolean | undefined } = {}): Promise<number> {
+export async function runWhoamiCli(
+  options: { readonly json?: boolean | undefined } = {}
+): Promise<number> {
   const whoami = await fetchOpenAgentsWhoami()
   if (options.json) {
     process.stdout.write(`${JSON.stringify(whoami, null, 2)}\n`)

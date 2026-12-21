@@ -1,4 +1,3 @@
-
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -15,16 +14,9 @@ import {
 } from "@openagentsinc/shared/core-plugin-catalog.ts"
 import { withoutParentSpan } from "@openagentsinc/shared/effect"
 import { classifyProviderUsageLimit } from "@openagentsinc/shared/provider-adapter-core.ts"
-import type {
-  TodoItem,
-  WorkerEvent,
-  WorkerJobEntry
-} from "@openagentsinc/shared/wire.ts"
+import type { TodoItem, WorkerEvent, WorkerJobEntry } from "@openagentsinc/shared/wire.ts"
 import { makePsionicClient, type PsionicClientShape } from "../../client/psionicClient.ts"
-import {
-  DEFAULT_NEON_MODEL_ID,
-  resolveInferenceEndpointUrl
-} from "../../neonProviderPlugin.ts"
+import { DEFAULT_NEON_MODEL_ID, resolveInferenceEndpointUrl } from "../../neonProviderPlugin.ts"
 import { InvalidRequestError } from "../../protocol/errors.ts"
 import type { ApprovalDecision, SessionLogEntry } from "../../protocol/events.ts"
 import type * as ModelRetry from "../../providers/modelRetry.ts"
@@ -67,9 +59,7 @@ import {
   type WebCloudInferenceConfig,
   type WebCloudRecallPair
 } from "./web-cloud/authAndLoopback.ts"
-import {
-  createSessionBackgroundJobManager
-} from "./web-cloud/sandboxTools.ts"
+import { createSessionBackgroundJobManager } from "./web-cloud/sandboxTools.ts"
 
 export * from "./web-cloud/authAndLoopback.ts"
 export * from "./web-cloud/cloudSseStream.ts"
@@ -270,10 +260,7 @@ export const makeWebCloudSandboxDriver = (
 
               let toolTicket = 0
               const emittedAskKeys = new Set<string>()
-              const ensureAskEmitted = (
-                callKey: string,
-                command: string
-              ): Effect.Effect<void> => {
+              const ensureAskEmitted = (callKey: string, command: string): Effect.Effect<void> => {
                 if (emittedAskKeys.has(callKey)) return Effect.void
                 emittedAskKeys.add(callKey)
                 toolTicket += 1
@@ -358,10 +345,7 @@ export const makeWebCloudSandboxDriver = (
                         `Active model: ${model}`
                       )
                     }
-                    if (
-                      activeWebPluginIds.has(CORE_PLUGIN_IDS.persona) &&
-                      tools.length > 0
-                    ) {
+                    if (activeWebPluginIds.has(CORE_PLUGIN_IDS.persona) && tools.length > 0) {
                       sysLines.push(
                         `Use workspace tools (${tools.map((t) => `\`${t.name}\``).join(", ")}) directly when needed.`
                       )
@@ -617,10 +601,8 @@ export const createWebCloudSandboxHost = Effect.fn("WebCloudSandbox.createHost")
     (envRecord["OA_FULL_AUTO"] === "1"
       ? "bypass"
       : (envRecord["OA_AGENT_PERMISSION_MODE"] ?? "bypass").trim() || "bypass")
-  const requireAuth =
-    options.requireAuth ?? (baseCfg.mode === "vertex_adc" || authHeader !== null)
-  const confineWorkspace =
-    options.confineWorkspace ?? (envRecord["OA_AGENT_CONFINE_CWD"] === "1")
+  const requireAuth = options.requireAuth ?? (baseCfg.mode === "vertex_adc" || authHeader !== null)
+  const confineWorkspace = options.confineWorkspace ?? envRecord["OA_AGENT_CONFINE_CWD"] === "1"
 
   const vertexTokenManager: VertexTokenManager | null =
     options.vertexTokenManager !== undefined
@@ -719,9 +701,7 @@ export const createWebCloudSandboxHost = Effect.fn("WebCloudSandbox.createHost")
         })
         const isQuestion = snap.kind === "question"
         const lines = snap.summary.split("\n")
-        const title = isQuestion
-          ? lines[0] || snap.reason || "Question"
-          : `Allow ${snap.toolName}?`
+        const title = isQuestion ? lines[0] || snap.reason || "Question" : `Allow ${snap.toolName}?`
         const questionChoices = isQuestion
           ? lines.slice(1).filter((s) => s.trim().length > 0)
           : ["allow_once", "allow_session"]

@@ -1,6 +1,25 @@
 import * as Option from "effect/Option"
 import type { ToolWireDefinition } from "../../tools/workspaceTools.ts"
-import { ResponsesToolKind, decodeUnknownJsonString, asRecord, nonEmptyString, nonNegInt, wrapCustomToolInputAsArgumentsJson, extractCustomToolInput, extractUsageWithCacheTelemetry, extractPsionicTelemetry, collectPartsText, OUTPUT_TEXT_TYPES, extractReasoningItemText, parseStreamErrorRecord, type ProbedEndpointCapabilities, type ProbedServerInfoSummary, type ResponsesParsedToolCallDelta, type ResponsesParsedSseChunk, type ResponsesNonStreamingParsedResult } from "./responsesCodec.ts"
+import {
+  ResponsesToolKind,
+  decodeUnknownJsonString,
+  asRecord,
+  nonEmptyString,
+  nonNegInt,
+  wrapCustomToolInputAsArgumentsJson,
+  extractCustomToolInput,
+  extractUsageWithCacheTelemetry,
+  extractPsionicTelemetry,
+  collectPartsText,
+  OUTPUT_TEXT_TYPES,
+  extractReasoningItemText,
+  parseStreamErrorRecord,
+  type ProbedEndpointCapabilities,
+  type ProbedServerInfoSummary,
+  type ResponsesParsedToolCallDelta,
+  type ResponsesParsedSseChunk,
+  type ResponsesNonStreamingParsedResult
+} from "./responsesCodec.ts"
 interface TrackedResponsesToolCall {
   readonly slot: number
   itemId?: string | undefined
@@ -53,8 +72,7 @@ export function createResponsesSseStateMachine(
     }
 
     const inferredKind: ResponsesToolKind =
-      input.kind ??
-      (input.name && customToolNames.has(input.name) ? "custom" : "function")
+      input.kind ?? (input.name && customToolNames.has(input.name) ? "custom" : "function")
 
     if (slot !== undefined) {
       const existing = callsBySlot.get(slot)!
@@ -168,13 +186,24 @@ export function createResponsesSseStateMachine(
     }
   }
 
-  const parseJson = (rawJson: unknown, sseEventType?: string): ResponsesParsedSseChunk | undefined => {
+  const parseJson = (
+    rawJson: unknown,
+    sseEventType?: string
+  ): ResponsesParsedSseChunk | undefined => {
     const rec = asRecord(rawJson)
     if (!rec) return undefined
 
     const eventType = nonEmptyString(rec["type"]) ?? nonEmptyString(sseEventType)
 
-    if (eventType === "error" || (rec["error"] !== undefined && rec["error"] !== null && eventType !== "response.completed" && eventType !== "response.incomplete" && eventType !== "response.created" && eventType !== "response.in_progress")) {
+    if (
+      eventType === "error" ||
+      (rec["error"] !== undefined &&
+        rec["error"] !== null &&
+        eventType !== "response.completed" &&
+        eventType !== "response.incomplete" &&
+        eventType !== "response.created" &&
+        eventType !== "response.in_progress")
+    ) {
       return {
         streamError: parseStreamErrorRecord(asRecord(rec["error"]), rec)
       }
@@ -621,7 +650,8 @@ export function parseResponsesNonStreamingPayload(
 
   const customToolNames = new Set<string>()
   for (const tool of tools ?? []) {
-    if ((tool as { readonly kind?: string | undefined }).kind === "custom") customToolNames.add(tool.name)
+    if ((tool as { readonly kind?: string | undefined }).kind === "custom")
+      customToolNames.add(tool.name)
   }
 
   let text = ""
@@ -658,20 +688,26 @@ export function parseResponsesNonStreamingPayload(
         const name = nonEmptyString(item["name"])
         if (!name) continue
         const callId =
-          nonEmptyString(item["call_id"]) ?? nonEmptyString(item["id"]) ?? `call_${toolCalls.length}`
+          nonEmptyString(item["call_id"]) ??
+          nonEmptyString(item["id"]) ??
+          `call_${toolCalls.length}`
         const args = nonEmptyString(item["arguments"]) ?? "{}"
         const isCustom = customToolNames.has(name)
         toolCalls.push({
           id: callId,
           name,
-          arguments: isCustom ? wrapCustomToolInputAsArgumentsJson(extractCustomToolInput(args)) : args,
+          arguments: isCustom
+            ? wrapCustomToolInputAsArgumentsJson(extractCustomToolInput(args))
+            : args,
           kind: isCustom ? "custom" : "function"
         })
       } else if (itemType === "custom_tool_call") {
         const name = nonEmptyString(item["name"])
         if (!name) continue
         const callId =
-          nonEmptyString(item["call_id"]) ?? nonEmptyString(item["id"]) ?? `call_${toolCalls.length}`
+          nonEmptyString(item["call_id"]) ??
+          nonEmptyString(item["id"]) ??
+          `call_${toolCalls.length}`
         const rawInput = typeof item["input"] === "string" ? item["input"] : ""
         toolCalls.push({
           id: callId,
@@ -683,7 +719,11 @@ export function parseResponsesNonStreamingPayload(
     }
   }
 
-  if (text.length === 0 && typeof resp["output_text"] === "string" && resp["output_text"].length > 0) {
+  if (
+    text.length === 0 &&
+    typeof resp["output_text"] === "string" &&
+    resp["output_text"].length > 0
+  ) {
     text = resp["output_text"]
   }
 
@@ -701,7 +741,9 @@ export function parseResponsesNonStreamingPayload(
       toolCalls.push({
         id,
         name,
-        arguments: isCustom ? wrapCustomToolInputAsArgumentsJson(extractCustomToolInput(args)) : args,
+        arguments: isCustom
+          ? wrapCustomToolInputAsArgumentsJson(extractCustomToolInput(args))
+          : args,
         kind: isCustom ? "custom" : "function"
       })
     }
@@ -770,10 +812,7 @@ export function extractServerInfoSummary(rawJson: unknown): ProbedServerInfoSumm
   }
 
   const rawSlots =
-    rec["max_slots"] ??
-    rec["total_slots"] ??
-    rec["maxSlots"] ??
-    capacities?.["max_slots"]
+    rec["max_slots"] ?? rec["total_slots"] ?? rec["maxSlots"] ?? capacities?.["max_slots"]
   const maxSlots =
     typeof rawSlots === "number" && Number.isFinite(rawSlots) && rawSlots >= 1
       ? Math.floor(rawSlots)
@@ -951,7 +990,10 @@ export function isResponsesPreviousNotFoundError(status: number, bodyText: strin
   )
 }
 
-export function recordCachedResponsesServerInfoSummary(baseUrl: string, parsed: ProbedServerInfoSummary): void {
+export function recordCachedResponsesServerInfoSummary(
+  baseUrl: string,
+  parsed: ProbedServerInfoSummary
+): void {
   const cacheKey = normalizeResponsesServerInfoKey(baseUrl)
   if (cachedResponsesServerInfoByKey.has(cacheKey)) cachedResponsesServerInfoByKey.delete(cacheKey)
   cachedResponsesServerInfoByKey.set(cacheKey, parsed)

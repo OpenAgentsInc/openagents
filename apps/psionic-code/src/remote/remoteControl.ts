@@ -9,23 +9,18 @@
  *   prompts, file attachments, and approval forwarding over `ResilientRemoteBridge`.
  */
 import crypto from "node:crypto"
-import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
+import type { SessionRunnerShape } from "@openagentsinc/agent/psionic-engine/SessionRunner.ts"
+import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import * as Stream from "effect/Stream"
 import type {
   ToolApprovalDecision,
   ToolApprovalHandler,
   ToolApprovalRequest
 } from "../chat/permissions.ts"
-import type {
-  ChatImageAttachment,
-  ChatProviderError,
-  ChatTurnEvent
-} from "../chat/provider.ts"
-import {
-  Oa3eSessionCipher,
-  type Oa3eEnvelope
-} from "./oa3eEnvelope.ts"
+import type { ChatImageAttachment, ChatProviderError, ChatTurnEvent } from "../chat/provider.ts"
+import { Oa3eSessionCipher, type Oa3eEnvelope } from "./oa3eEnvelope.ts"
 import {
   RemotePairingHostSession,
   type RemotePairingDescriptor,
@@ -129,8 +124,7 @@ export class SingleWinnerApprovalBroker {
     readonly info: PendingBrokerApproval
     readonly promise: Promise<ApprovalResolution>
   } {
-    const approvalId =
-      options.approvalId?.trim() || `apr_${crypto.randomBytes(6).toString("hex")}`
+    const approvalId = options.approvalId?.trim() || `apr_${crypto.randomBytes(6).toString("hex")}`
     if (this.pending.has(approvalId)) {
       throw new Error(`Approval ID '${approvalId}' is already pending.`)
     }
@@ -155,12 +149,7 @@ export class SingleWinnerApprovalBroker {
 
     if (options.timeoutMs !== undefined && options.timeoutMs > 0) {
       entry.timeoutTimer = setTimeout(() => {
-        this.claimAndResolve(
-          approvalId,
-          options.defaultOnTimeout ?? "deny",
-          "local",
-          "timeout"
-        )
+        this.claimAndResolve(approvalId, options.defaultOnTimeout ?? "deny", "local", "timeout")
       }, options.timeoutMs)
       entry.timeoutTimer.unref()
     }
@@ -261,12 +250,14 @@ export class SingleWinnerApprovalBroker {
    * Create a `ToolApprovalHandler` that races an optional local TUI handler against
    * remote approval responses via this broker's atomic single-winner lock.
    */
-  createToolApprovalHandler(options: {
-    readonly localHandler?: ToolApprovalHandler | undefined
-    readonly onOpened?: ((info: PendingBrokerApproval) => void) | undefined
-    readonly onResolved?: ((resolution: ApprovalResolution) => void) | undefined
-    readonly timeoutMs?: number | undefined
-  } = {}): ToolApprovalHandler {
+  createToolApprovalHandler(
+    options: {
+      readonly localHandler?: ToolApprovalHandler | undefined
+      readonly onOpened?: ((info: PendingBrokerApproval) => void) | undefined
+      readonly onResolved?: ((resolution: ApprovalResolution) => void) | undefined
+      readonly timeoutMs?: number | undefined
+    } = {}
+  ): ToolApprovalHandler {
     return async (request: ToolApprovalRequest): Promise<ToolApprovalDecision> => {
       const opened = this.requestApproval(request, {
         ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {})
@@ -305,6 +296,7 @@ export interface RemoteFileAttachment {
 
 export interface RemoteControlSessionLike {
   readonly getSessionId: () => string
+  readonly getSessionRunner?: (() => SessionRunnerShape) | undefined
   readonly streamTurn: (
     userPrompt: string,
     options?: {
@@ -432,7 +424,9 @@ export class RemoteControlBridge {
     this.cipher.rotateKey(
       derivedKey,
       undefined,
-      Boolean(peer.mlKem768CiphertextBase64Url && this.pairing.descriptor.mlKem768PublicKeySpkiBase64Url)
+      Boolean(
+        peer.mlKem768CiphertextBase64Url && this.pairing.descriptor.mlKem768PublicKeySpkiBase64Url
+      )
     )
     return derivedKey
   }
@@ -579,7 +573,11 @@ export class RemoteControlBridge {
       readonly clientMessageId?: string | undefined
       readonly localApprovalHandler?: ToolApprovalHandler | undefined
     } = {}
-  ): Promise<{ readonly ok: boolean; readonly eventsEmitted: number; readonly error?: string | undefined }> {
+  ): Promise<{
+    readonly ok: boolean
+    readonly eventsEmitted: number
+    readonly error?: string | undefined
+  }> {
     const { images, textBlocks } = splitRemoteAttachments(options.attachments ?? [])
     const combinedPrompt =
       textBlocks.length > 0 ? `${textBlocks.join("\n\n")}\n\n${prompt}` : prompt
@@ -608,17 +606,48 @@ export class RemoteControlBridge {
         ...(images.length > 0 ? { images } : {})
       })
 
-      await agentEnvRuntime.runPromise(
-        Stream.runForEach(stream, (event) =>
-          Effect.sync(() => {
-            this.transport.enqueueOutbound("event", {
-              type: "turn_event",
-              event
-            })
-            eventsEmitted += 1
+      const streamEffect = Stream.runForEach(stream, (event) =>
+        Effect.sync(() => {
+          this.transport.enqueueOutbound("event", {
+            type: "turn_event",
+            event
           })
-        )
+          eventsEmitted += 1
+        })
       )
+      const sessionRunner = this.session.getSessionRunner?.()
+      if (!sessionRunner) {
+        throw new Error(
+          `RemoteControlBridge session '${this.sessionId}' does not expose SessionRunner.`
+        )
+      }
+      await new Promise<void>((resolve, reject) => {
+        let streamFailure: unknown
+        const fiber = sessionRunner.forkBackgroundSync(
+          `remoteControl.turn:${this.sessionId}`,
+          streamEffect.pipe(
+            Effect.catch((err) =>
+              Effect.sync(() => {
+                streamFailure = err
+              })
+            )
+          )
+        )
+        fiber.addObserver((exit) => {
+          if (streamFailure !== undefined) {
+            reject(
+              streamFailure instanceof Error ? streamFailure : new Error(String(streamFailure))
+            )
+            return
+          }
+          if (Exit.isFailure(exit)) {
+            const sq = Cause.squash(exit.cause)
+            reject(sq instanceof Error ? sq : new Error(String(sq)))
+            return
+          }
+          resolve()
+        })
+      })
 
       this.transport.enqueueOutbound("event", {
         type: "remote_turn_complete"

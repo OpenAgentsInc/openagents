@@ -85,7 +85,9 @@ export function parseSemanticEdgeObject(raw: unknown): AtifSemanticEdge | undefi
   }
 }
 
-export function dedupeSemanticEdges(edges: ReadonlyArray<AtifSemanticEdge>): ReadonlyArray<AtifSemanticEdge> {
+export function dedupeSemanticEdges(
+  edges: ReadonlyArray<AtifSemanticEdge>
+): ReadonlyArray<AtifSemanticEdge> {
   const seen = new Set<string>()
   const out: Array<AtifSemanticEdge> = []
   for (const edge of edges) {
@@ -144,10 +146,7 @@ export function isGoalOrPersistentContinuationContent(content: string): boolean 
  * `__atif_raw_args__`) from an ATIF v2.0 `AtifAction` (or v1-compat step extension) when
  * available so RL/SFT pipelines and `/resume` replay never reorder JSON keys or whitespace.
  */
-export function extractActionRawArguments(
-  action: AtifAction,
-  step?: AtifStep
-): string | undefined {
+export function extractActionRawArguments(action: AtifAction, step?: AtifStep): string | undefined {
   const actWithRaw = action as AtifActionWithRawArgs
   if (typeof actWithRaw.raw_arguments === "string") {
     return actWithRaw.raw_arguments
@@ -402,17 +401,13 @@ export function stampAtifHostSandboxAuditedOffEvent(params: {
     actor,
     reason,
     host_sandbox_policy: "audited_off",
-    ...(params.sandboxNetworkPolicy
-      ? { sandbox_network_policy: params.sandboxNetworkPolicy }
-      : {}),
+    ...(params.sandboxNetworkPolicy ? { sandbox_network_policy: params.sandboxNetworkPolicy } : {}),
     ...(params.prevDigest ? { prev_digest: params.prevDigest } : {}),
     digest
   }
 }
 
-export function verifyAtifSecurityEventsChain(
-  events: ReadonlyArray<AtifSecurityEvent>
-): boolean {
+export function verifyAtifSecurityEventsChain(events: ReadonlyArray<AtifSecurityEvent>): boolean {
   let expectedPrev: `urn:sha256:${string}` | undefined
   for (const ev of events) {
     if (ev.prev_digest !== expectedPrev) return false

@@ -93,10 +93,7 @@ export const SessionEventBusConfigNode = makeLocationNode({
 export interface SessionEventBusShape {
   readonly sessionId: string
   readonly publish: (input: PublishSessionEventInput) => Effect.Effect<SessionBusEnvelope>
-  readonly publishSync: (
-    input: PublishSessionEventInput,
-    nowMs?: number
-  ) => SessionBusEnvelope
+  readonly publishSync: (input: PublishSessionEventInput, nowMs?: number) => SessionBusEnvelope
   readonly subscribe: () => Effect.Effect<Stream.Stream<SessionBusEnvelope>, never, Scope.Scope>
   readonly events: Stream.Stream<SessionBusEnvelope>
   readonly getState: () => Effect.Effect<SessionRuntimeState>

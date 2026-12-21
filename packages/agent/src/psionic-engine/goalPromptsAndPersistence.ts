@@ -158,7 +158,10 @@ export function formatGoalSummary(goal: EngineGoal): string {
   }
   const hint = Match.value(goal.status).pipe(
     Match.when("active", () => "Commands: /goal edit <objective>, /goal pause, /goal clear"),
-    Match.when("pending_verification", () => "Commands: /goal edit <objective>, /goal pause, /goal clear"),
+    Match.when(
+      "pending_verification",
+      () => "Commands: /goal edit <objective>, /goal pause, /goal clear"
+    ),
     Match.when("paused", () => "Commands: /goal edit <objective>, /goal resume, /goal clear"),
     Match.when("blocked", () => "Commands: /goal edit <objective>, /goal resume, /goal clear"),
     Match.when("budget_limited", () => "Commands: /goal edit <objective>, /goal clear"),
@@ -415,4 +418,3 @@ export function buildPersistentFollowUpPrompt(pendingTodoSummaries: ReadonlyArra
     "Continue closing these open loops from authoritative current state, verify each result, update todos as you finish them, and provide a concise final report once all items are completed."
   ].join("\n")
 }
-

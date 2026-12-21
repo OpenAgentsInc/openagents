@@ -4,22 +4,14 @@
  *
  * Zero `openagents-runner-daemon.cjs` spawning and zero Unix domain sockets.
  */
+import { spawn } from "node:child_process"
+import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import * as Effect from "effect/Effect"
-import * as Exit from "effect/Exit"
-import * as FileSystem from "effect/FileSystem"
-import * as Fiber from "effect/Fiber"
-import * as Scope from "effect/Scope"
-import * as Stream from "effect/Stream"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
-import {
-  resolve as resolveServerConnection,
-  type ResolvedServerConnection
-} from "../client/serverConnection.ts"
+import type { ServerHealthInfo } from "../protocol/session.ts"
 import { readServiceRegistrationSync } from "../server/serverProcess.ts"
-import { syncPersistenceRuntime } from "../syncPersistenceLayer.ts"
 import type {
   QuitScope,
   RunnerDescriptor,
@@ -57,14 +49,48 @@ function resolveRunnerNodeExecutable(): string {
     process.platform === "win32" ? [] : ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
   for (const dir of [...pathDirs, ...extraDirs]) {
     const candidate = path.join(dir, exeName)
-    const st = syncPersistenceRuntime.runSync(
-      Effect.flatMap(FileSystem.FileSystem, (fsSvc) => fsSvc.stat(candidate)).pipe(
-        Effect.catch(() => Effect.succeed(null))
-      )
-    )
-    if (st && st.type === "File" && Number(st.size) > 0) return candidate
+    try {
+      const st = fs.statSync(candidate)
+      if (st.isFile() && st.size > 0) return candidate
+    } catch {
+      // ignore missing candidate
+    }
   }
   return process.execPath
+}
+
+interface ActiveRunnerEndpoint {
+  readonly url: string
+  readonly token?: string | undefined
+  readonly health: ServerHealthInfo
+}
+
+async function probeDaemonHealth(
+  url: string,
+  token: string | undefined,
+  directory: string
+): Promise<ServerHealthInfo | null> {
+  try {
+    const resp = await fetch(`${url.replace(/\/+$/, "")}/api/health`, {
+      method: "GET",
+      headers: {
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        "x-psionic-directory": directory
+      },
+      signal: AbortSignal.timeout(1_500)
+    })
+    if (!resp.ok) return null
+    return (await resp.json()) as ServerHealthInfo
+  } catch {
+    return null
+  }
+}
+
+async function sleepUnrefMs(ms: number): Promise<void> {
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    timer.unref?.()
+  })
 }
 
 export class DetachedAgentRunnerClient {
@@ -72,10 +98,10 @@ export class DetachedAgentRunnerClient {
   private readonly stateRootDir: string
   private readonly serviceFilePath: string
   private connecting: Promise<RunnerDescriptor> | null = null
-  private connection: ResolvedServerConnection | null = null
+  private connection: ActiveRunnerEndpoint | null = null
   private descriptor: RunnerDescriptor | null = null
-  private clientScope: Scope.Closeable | null = null
-  private eventStreamFiber: Fiber.Fiber<void, unknown> | null = null
+  private eventStreamAbort: AbortController | null = null
+  private eventStreamPromise: Promise<void> | null = null
   private readonly seenSeqs = new Set<number>()
 
   constructor(opts: DetachedAgentRunnerClientOptions) {
@@ -83,11 +109,7 @@ export class DetachedAgentRunnerClient {
     this.stateRootDir = path.resolve(
       opts.stateRootDir ?? path.join(os.homedir(), ".openagents", "runner")
     )
-    syncPersistenceRuntime.runSync(
-      Effect.flatMap(FileSystem.FileSystem, (fsSvc) =>
-        fsSvc.makeDirectory(this.stateRootDir, { recursive: true, mode: 0o700 })
-      )
-    )
+    fs.mkdirSync(this.stateRootDir, { recursive: true, mode: 0o700 })
     this.serviceFilePath = path.join(this.stateRootDir, "service.json")
   }
 
@@ -101,51 +123,138 @@ export class DetachedAgentRunnerClient {
     return this.connecting
   }
 
-  private async connectOverServiceJson(): Promise<RunnerDescriptor> {
-    // If an older version `service.json` daemon is running, supersede it gracefully
-    // so its active subprocesses finish draining before exiting (`#14342`).
+  private async resolveOrSpawnDaemon(): Promise<ActiveRunnerEndpoint> {
     const existingReg = readServiceRegistrationSync(this.serviceFilePath)
-    if (
-      existingReg &&
-      existingReg.version !== this.opts.version &&
-      defaultIsProcessAlive(existingReg.pid)
-    ) {
-      await fetch(`${existingReg.url}/v1/runner/supersede`, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${existingReg.token}`,
-          "content-type": "application/json"
-        },
-        body: "{}",
-        signal: AbortSignal.timeout(2_500)
-      }).catch((err) => {
-        recordNonFatalError("detachedRunnerClient", err, "supersede-old-service")
-      })
+    if (existingReg) {
+      const probed = await probeDaemonHealth(existingReg.url, existingReg.token, this.stateRootDir)
+      if (probed) {
+        if (probed.version === this.opts.version) {
+          return {
+            url: existingReg.url,
+            token: existingReg.token,
+            health: probed
+          }
+        }
+        await fetch(`${existingReg.url}/v1/runner/supersede`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${existingReg.token}`,
+            "content-type": "application/json"
+          },
+          body: "{}",
+          signal: AbortSignal.timeout(2_500)
+        }).catch((err) => {
+          recordNonFatalError("detachedRunnerClient", err, "supersede-old-service")
+        })
+        await fetch(`${existingReg.url}/api/shutdown`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${existingReg.token}`,
+            "content-type": "application/json"
+          },
+          body: "{}",
+          signal: AbortSignal.timeout(1_500)
+        }).catch(() => undefined)
+      }
     }
 
-    const { scope, conn } = await syncPersistenceRuntime.runPromise(
-      Effect.gen(
-        { self: this },
-        function* () {
-          const nextScope = yield* Scope.make()
-          const nextConn = yield* resolveServerConnection({
-            autostart: true,
-            mismatch: "replace",
-            version: this.opts.version,
-            directory: this.stateRootDir,
-            serviceFile: this.serviceFilePath,
-            detachedDaemonCommand: [
-              resolveRunnerNodeExecutable(),
-              HOST_ENTRY_PATH,
-              this.stateRootDir,
-              this.opts.version
-            ]
-          }).pipe(Scope.provide(nextScope))
-          return { scope: nextScope, conn: nextConn }
+    const child = spawn(
+      resolveRunnerNodeExecutable(),
+      [HOST_ENTRY_PATH, this.stateRootDir, this.opts.version],
+      {
+        cwd: this.stateRootDir,
+        detached: true,
+        stdio: "ignore",
+        env: {
+          ...process.env,
+          SSH_CONNECTION: "1",
+          PSIONIC_SERVICE_FILE: this.serviceFilePath
         }
-      )
+      }
     )
-    this.clientScope = scope
+    child.unref()
+
+    const deadline = Date.now() + 5_000
+    while (Date.now() < deadline) {
+      const reg = readServiceRegistrationSync(this.serviceFilePath)
+      if (reg && reg.version === this.opts.version) {
+        const health = await probeDaemonHealth(reg.url, reg.token, this.stateRootDir)
+        if (health) {
+          return {
+            url: reg.url,
+            token: reg.token,
+            health
+          }
+        }
+      }
+      await sleepUnrefMs(40)
+    }
+
+    throw new Error(
+      `Timed out waiting for detached Psionic daemon to register ${this.serviceFilePath}`
+    )
+  }
+
+  private startEventStreamLoop(conn: ActiveRunnerEndpoint): void {
+    this.eventStreamAbort?.abort()
+    const abortCtrl = new AbortController()
+    this.eventStreamAbort = abortCtrl
+    this.eventStreamPromise = (async () => {
+      try {
+        const resp = await fetch(`${conn.url.replace(/\/+$/, "")}/api/event?types=session.log`, {
+          method: "GET",
+          headers: {
+            ...(conn.token ? { authorization: `Bearer ${conn.token}` } : {}),
+            accept: "text/event-stream",
+            "x-psionic-directory": this.stateRootDir
+          },
+          signal: abortCtrl.signal
+        })
+        if (!resp.ok || !resp.body) return
+        const reader = resp.body.getReader()
+        const decoder = new TextDecoder()
+        let sseBuf = ""
+        try {
+          for (;;) {
+            const { done, value } = await reader.read()
+            if (done) break
+            sseBuf += decoder.decode(value, { stream: true }).replaceAll("\r\n", "\n")
+            for (;;) {
+              const sep = sseBuf.indexOf("\n\n")
+              if (sep === -1) break
+              const rawFrame = sseBuf.slice(0, sep)
+              sseBuf = sseBuf.slice(sep + 2)
+              const dataLines: Array<string> = []
+              for (const line of rawFrame.split("\n")) {
+                if (line.startsWith("data:")) {
+                  dataLines.push(line.slice(5).trimStart())
+                }
+              }
+              if (dataLines.length === 0) continue
+              try {
+                const parsed = JSON.parse(dataLines.join("\n")) as {
+                  readonly type?: string
+                  readonly data?: { readonly runnerEvent?: RunnerOutboxEvent }
+                }
+                if (parsed.type === "session.log" && parsed.data?.runnerEvent) {
+                  this.deliverEvent(parsed.data.runnerEvent)
+                }
+              } catch {
+                // Ignore non-JSON or heartbeat frames
+              }
+            }
+          }
+        } finally {
+          await reader.cancel().catch(() => undefined)
+        }
+      } catch {
+        // Expected on stop() abort or daemon exit
+      }
+    })()
+  }
+
+  private async connectOverServiceJson(): Promise<RunnerDescriptor> {
+    const conn = await this.resolveOrSpawnDaemon()
     this.connection = conn
 
     const parsedPort = Number.parseInt(new URL(conn.url).port, 10) || 0
@@ -174,25 +283,7 @@ export class DetachedAgentRunnerClient {
       this.deliverEvent(ev)
     }
 
-    this.eventStreamFiber = await syncPersistenceRuntime.runPromise(
-      Effect.forkIn(
-        conn.client
-          .subscribeEvents({ types: ["session.log"] })
-          .pipe(
-            Stream.runForEach((ev) =>
-              Effect.sync(() => {
-                const runnerEv = (ev.data as { runnerEvent?: RunnerOutboxEvent } | undefined)
-                  ?.runnerEvent
-                if (runnerEv) {
-                  this.deliverEvent(runnerEv)
-                }
-              })
-            ),
-            Effect.ignore
-          ),
-        scope
-      )
-    )
+    this.startEventStreamLoop(conn)
 
     return desc
   }
@@ -229,10 +320,7 @@ export class DetachedAgentRunnerClient {
     return data.result
   }
 
-  async invoke<T = unknown>(
-    cmd: string,
-    args: Readonly<Record<string, unknown>> = {}
-  ): Promise<T> {
+  async invoke<T = unknown>(cmd: string, args: Readonly<Record<string, unknown>> = {}): Promise<T> {
     await this.ensureConnected()
     return this.rawInvoke<T>(cmd, args)
   }
@@ -301,10 +389,13 @@ export class DetachedAgentRunnerClient {
   async stop(opts: { readonly scope: QuitScope }): Promise<void> {
     const conn = this.connection
     const reg = readServiceRegistrationSync(this.serviceFilePath)
-    const fiber = this.eventStreamFiber
-    this.eventStreamFiber = null
-    if (fiber) {
-      await syncPersistenceRuntime.runPromise(Fiber.interrupt(fiber).pipe(Effect.ignore))
+    const abortCtrl = this.eventStreamAbort
+    const streamDone = this.eventStreamPromise
+    this.eventStreamAbort = null
+    this.eventStreamPromise = null
+    abortCtrl?.abort()
+    if (streamDone) {
+      await streamDone.catch(() => undefined)
     }
     const targetUrl = conn?.url ?? reg?.url
     const targetToken = conn?.token ?? reg?.token
@@ -329,10 +420,5 @@ export class DetachedAgentRunnerClient {
     }
     this.connection = null
     this.descriptor = null
-    const scope = this.clientScope
-    this.clientScope = null
-    if (scope) {
-      await syncPersistenceRuntime.runPromise(Scope.close(scope, Exit.void).pipe(Effect.ignore))
-    }
   }
 }

@@ -6,8 +6,34 @@ import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { RSI_PLATEAU_STREAK_FOR_LORA, RsiLeverKind } from "@openagentsinc/shared/rsi-service.ts"
 import type { WorkspaceTool, WorkspaceToolOutput } from "../../tools/workspaceTools.ts"
-import { DEFAULT_MAX_SECONDARY_REGRESS_PERMILLE, DEFAULT_PQ4A_BENCH_REPS, buildInferenceTheoryReport, fetchServerRooflineInfo, type BenchSanityFlag, type InferenceTheoryGateReport, type InterleavedPromotionDecision, type InterleavedPromotionInput, type InterleavedWaveSummary, type SecondaryMetricWave, type ServerRooflineSnapshot } from "./pq4aBenchRunner.ts"
-import { RsiLoopStatus, RsiExperimentReceipt, RsiSessionLoop, parseRsiLeverToken, parseRsiFailureMode, shortLeverLabel, formatScoreBps, formatDeltaBps, RsiLoopStore, formatRsiScorecard, buildRsiStartPrompt, syncRsiInferencePlanFile, appendRsiInferenceLedgerRow } from "./rsiStore.ts"
+import {
+  DEFAULT_MAX_SECONDARY_REGRESS_PERMILLE,
+  DEFAULT_PQ4A_BENCH_REPS,
+  buildInferenceTheoryReport,
+  fetchServerRooflineInfo,
+  type BenchSanityFlag,
+  type InferenceTheoryGateReport,
+  type InterleavedPromotionDecision,
+  type InterleavedPromotionInput,
+  type InterleavedWaveSummary,
+  type SecondaryMetricWave,
+  type ServerRooflineSnapshot
+} from "./pq4aBenchRunner.ts"
+import {
+  RsiLoopStatus,
+  RsiExperimentReceipt,
+  RsiSessionLoop,
+  parseRsiLeverToken,
+  parseRsiFailureMode,
+  shortLeverLabel,
+  formatScoreBps,
+  formatDeltaBps,
+  RsiLoopStore,
+  formatRsiScorecard,
+  buildRsiStartPrompt,
+  syncRsiInferencePlanFile,
+  appendRsiInferenceLedgerRow
+} from "./rsiStore.ts"
 export async function materializeRsiInferenceTheoryGate(options: {
   readonly store?: Pick<RsiLoopStore, "updateFields"> | undefined
   readonly loop: RsiSessionLoop
@@ -54,8 +80,7 @@ export async function materializeRsiInferenceTheoryGate(options: {
 
   fs.writeFileSync(theoryPath, report.markdown, "utf8")
 
-  const ledgerExistedNonEmpty =
-    fs.existsSync(ledgerPath) && fs.statSync(ledgerPath).size > 0
+  const ledgerExistedNonEmpty = fs.existsSync(ledgerPath) && fs.statSync(ledgerPath).size > 0
   if (!ledgerExistedNonEmpty) {
     appendRsiInferenceLedgerRow(ledgerPath, {
       mode: "theory_gate",
@@ -134,11 +159,11 @@ export interface ParsedInterleavedBenchReport {
   readonly interleaved: InterleavedPromotionInput
 }
 
-function toBenchWaveSummary(
-  w: typeof InterleavedWaveJsonSchema.Type
-): InterleavedWaveSummary {
+function toBenchWaveSummary(w: typeof InterleavedWaveJsonSchema.Type): InterleavedWaveSummary {
   const effectiveFlags = w.sanity_flags
-    ? (w.sanity_flags.filter((f) => w.voided || f !== "ON_BATTERY") as ReadonlyArray<BenchSanityFlag>)
+    ? (w.sanity_flags.filter(
+        (f) => w.voided || f !== "ON_BATTERY"
+      ) as ReadonlyArray<BenchSanityFlag>)
     : undefined
   return {
     repCount: w.reps,
@@ -216,7 +241,10 @@ export function registerRsiDefaultBenchScriptPath(scriptPath: string): void {
   registeredDefaultBenchScriptPath = scriptPath
 }
 function resolveDefaultBenchScriptPath(): string {
-  return registeredDefaultBenchScriptPath ?? path.resolve(process.cwd(), "apps/psionic-code/scripts/bench-pq4a-tps.ts")
+  return (
+    registeredDefaultBenchScriptPath ??
+    path.resolve(process.cwd(), "apps/psionic-code/scripts/bench-pq4a-tps.ts")
+  )
 }
 
 /**
@@ -384,7 +412,11 @@ export function buildRsiContinuationPrompt(loop: RsiSessionLoop): string {
     ...(loop.plateauTriggered && loop.plateauStatusSummary
       ? [`PLATEAU STATUS GATE: ${loop.plateauStatusSummary}`]
       : []),
-    ...(loop.planPath ? [`Consult \`${loop.planPath}\` negative-result ledger before proposing any Challenger edit.`] : []),
+    ...(loop.planPath
+      ? [
+          `Consult \`${loop.planPath}\` negative-result ledger before proposing any Challenger edit.`
+        ]
+      : []),
     lastSummary,
     benchLine,
     "Complete this full 5-stage shift IN THIS TURN: (1) use batched `read`/`grep` (no sequential `sed` loops) to confirm root cause, (2) apply ONE concrete single-causal `edit` before tool round 6, (3) run unit tests + benchmark (`timeoutMs: 120000`), (4) call `rsi_record_experiment` with paired `task_base_bps` & `task_cand_bps`, (5) keep Champion or `git checkout --` on rollback. Call `rsi_update_loop(status: 'complete')` once verified gains are promoted."
@@ -416,7 +448,7 @@ export function buildRsiMinePrompt(
     "Inspect historical commits/ATIF-v2.0 traces with workspace tools, scrub all secrets fail-closed, enforce strict chronological `ts < target_ts` split cutoffs (oldest -> Dev, middle -> Confirm, newest -> Vault holdout), and present the calibrated benchmark plan.",
     ...(cloud
       ? [
-          "After local mining and secret scrubbing succeed, onboard the sealed benchmark to OpenAgents Cloud via `rsi_cloud(verb: \"onboard\", goal_statement: ...)`."
+          'After local mining and secret scrubbing succeed, onboard the sealed benchmark to OpenAgents Cloud via `rsi_cloud(verb: "onboard", goal_statement: ...)`.'
         ]
       : [])
   ].join("\n")
@@ -530,7 +562,10 @@ export function createLocalRsiTools(options: {
     parameters: {
       type: "object",
       properties: {
-        hypothesis: { type: "string", description: "Single-causal hypothesis tested by this trial." },
+        hypothesis: {
+          type: "string",
+          description: "Single-causal hypothesis tested by this trial."
+        },
         candidate_score_bps: {
           type: "number",
           description: "Measured candidate score in basis points (0..10000, e.g. 8450 = 84.50%)."
@@ -551,30 +586,38 @@ export function createLocalRsiTools(options: {
           type: "string",
           description: "Earliest failing step/case identifier from Explorer autopsy."
         },
-        rescues_n01: { type: "number", description: "Paired cases rescued (base fail -> cand pass)." },
+        rescues_n01: {
+          type: "number",
+          description: "Paired cases rescued (base fail -> cand pass)."
+        },
         regressions_n10: {
           type: "number",
           description: "Paired cases regressed (base pass -> cand fail)."
         },
         task_base_bps: {
           type: "string",
-          description: "Optional JSON array of per-task paired Champion scores (bps) for full ABBA Confirm gate."
+          description:
+            "Optional JSON array of per-task paired Champion scores (bps) for full ABBA Confirm gate."
         },
         task_cand_bps: {
           type: "string",
-          description: "Optional JSON array of per-task paired Challenger scores (bps) for full ABBA Confirm gate."
+          description:
+            "Optional JSON array of per-task paired Challenger scores (bps) for full ABBA Confirm gate."
         },
         ctl_pre_median_tok_s: {
           type: "number",
-          description: "Optional pre-control median tok/s for psionic_inference ctl -> cand -> ctl promotion gating."
+          description:
+            "Optional pre-control median tok/s for psionic_inference ctl -> cand -> ctl promotion gating."
         },
         cand_median_tok_s: {
           type: "number",
-          description: "Optional candidate median tok/s for psionic_inference ctl -> cand -> ctl promotion gating."
+          description:
+            "Optional candidate median tok/s for psionic_inference ctl -> cand -> ctl promotion gating."
         },
         ctl_post_median_tok_s: {
           type: "number",
-          description: "Optional post-control median tok/s for psionic_inference ctl -> cand -> ctl promotion gating."
+          description:
+            "Optional post-control median tok/s for psionic_inference ctl -> cand -> ctl promotion gating."
         },
         interleaved_reps: {
           type: "number",
@@ -582,12 +625,25 @@ export function createLocalRsiTools(options: {
         },
         interleaved_report_json: {
           type: "string",
-          description: "Optional raw JSON stdout from `bench-pq4a-tps.ts --interleave ctl,cand,ctl`."
+          description:
+            "Optional raw JSON stdout from `bench-pq4a-tps.ts --interleave ctl,cand,ctl`."
         },
-        golden_regressed: { type: "boolean", description: "True if any golden invariant regressed." },
-        harness_errors: { type: "number", description: "Number of scorer/harness execution errors." },
-        efficiency_gain_bps: { type: "number", description: "Optional Pareto efficiency gain (bps)." },
-        is_baseline: { type: "boolean", description: "Set true when recording the initial Baseline." },
+        golden_regressed: {
+          type: "boolean",
+          description: "True if any golden invariant regressed."
+        },
+        harness_errors: {
+          type: "number",
+          description: "Number of scorer/harness execution errors."
+        },
+        efficiency_gain_bps: {
+          type: "number",
+          description: "Optional Pareto efficiency gain (bps)."
+        },
+        is_baseline: {
+          type: "boolean",
+          description: "Set true when recording the initial Baseline."
+        },
         checkpoint_id: { type: "string", description: "Optional git checkpoint/commit ref." },
         notes: { type: "string", description: "Concise evidence & verification command output." }
       },
@@ -674,9 +730,7 @@ export function createLocalRsiTools(options: {
               ...(res.plateauTriggered !== undefined
                 ? { plateauTriggered: res.plateauTriggered }
                 : {}),
-              ...(res.interleavedDecision
-                ? { interleavedDecision: res.interleavedDecision }
-                : {}),
+              ...(res.interleavedDecision ? { interleavedDecision: res.interleavedDecision } : {}),
               ...(res.escalateLeverHint ? { escalateLeverHint: res.escalateLeverHint } : {})
             }),
             preview: `${res.receipt.experimentId} ${res.receipt.verdict} (${formatScoreBps(res.receipt.candidateScoreBps)}, ${formatDeltaBps(res.receipt.deltaBps)}, p=${res.receipt.pMcNemarOneSided.toFixed(4)})`

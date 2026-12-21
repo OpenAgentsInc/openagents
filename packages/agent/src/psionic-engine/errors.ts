@@ -106,7 +106,9 @@ export class PsionicStreamTimeoutError extends Schema.TaggedError<PsionicStreamT
   }
 ) {}
 
-export class PsionicTransportCauseError extends Data.TaggedError("PsionicEngine.TransportCauseError")<{
+export class PsionicTransportCauseError extends Data.TaggedError(
+  "PsionicEngine.TransportCauseError"
+)<{
   readonly message: string
   readonly cause?: unknown
 }> {}

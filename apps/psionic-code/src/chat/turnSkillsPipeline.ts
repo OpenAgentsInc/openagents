@@ -72,10 +72,7 @@ import {
   type PermissionRule
 } from "./permissions.ts"
 import { ChatTurnEvent, type ChatMessage } from "./provider.ts"
-import {
-  getActiveSessionHooksBridge,
-  type SessionHooksBridge
-} from "./sessionHooksBridge.ts"
+import { getActiveSessionHooksBridge, type SessionHooksBridge } from "./sessionHooksBridge.ts"
 
 export const DEFAULT_SESSION_SKILLS_WATCHER_DEBOUNCE_MS = 100
 export const MAX_SESSION_SKILL_INVOCATION_EVENTS = 256
@@ -218,8 +215,7 @@ export function buildSkillMcpPolicyFromSession(options: {
     typeof rawPolicy["allowUnlistedMcpServers"] === "boolean"
       ? rawPolicy["allowUnlistedMcpServers"]
       : undefined
-  const strictMcpConfig =
-    options.strictMcpConfig === true || rawPolicy["strictMcpConfig"] === true
+  const strictMcpConfig = options.strictMcpConfig === true || rawPolicy["strictMcpConfig"] === true
 
   const managedNames = enterprisePolicy
     ? [...extractManagedMcpServerNames(enterprisePolicy)]
@@ -231,10 +227,7 @@ export function buildSkillMcpPolicyFromSession(options: {
         (v): v is string => typeof v === "string"
       )
     : undefined
-  const combinedDenied = [
-    ...(deniedFromPolicy ?? []),
-    ...(deniedFromSettings ?? [])
-  ]
+  const combinedDenied = [...(deniedFromPolicy ?? []), ...(deniedFromSettings ?? [])]
 
   if (
     !enterprisePolicy &&
@@ -268,8 +261,7 @@ export function extractLeadingSlashSkillInvocation(
   const trimmed = userPrompt.trim()
   if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return undefined
   const firstWhitespace = trimmed.search(/\s/)
-  const rawToken =
-    firstWhitespace === -1 ? trimmed.slice(1) : trimmed.slice(1, firstWhitespace)
+  const rawToken = firstWhitespace === -1 ? trimmed.slice(1) : trimmed.slice(1, firstWhitespace)
   if (rawToken.length === 0 || rawToken.includes("/")) return undefined
   const key = rawToken.toLowerCase()
   const matched = enabledSkills.find(
@@ -285,7 +277,9 @@ export interface SkillShellSafetyEvaluation {
   readonly reason?: string | undefined
 }
 
-function collectCascadePermissionRules(cascade: SettingsCascadeResult | undefined): ReadonlyArray<PermissionRule> {
+function collectCascadePermissionRules(
+  cascade: SettingsCascadeResult | undefined
+): ReadonlyArray<PermissionRule> {
   const perms = cascade?.settings.permissions
   if (!perms) return []
   const rules: Array<PermissionRule> = []
@@ -461,19 +455,12 @@ export function expandSkillContentWithHooksEffect(
     const isVirtual =
       skill.skillPath.startsWith("<bundled>:") || skill.skillPath.startsWith("bundled://")
 
-    let out = rawBody.replace(
-      /\$\{(?:PSIONIC_SKILL_DIR|CLAUDE_SKILL_DIR)\}/g,
-      () => skillDir
-    )
+    let out = rawBody.replace(/\$\{(?:PSIONIC_SKILL_DIR|CLAUDE_SKILL_DIR)\}/g, () => skillDir)
 
     // Trust-gated `!`command`` preprocessing runs BEFORE user `$ARGUMENTS` substitution,
     // gated through `PreSkillShellCommand` hooks + Layer 4 shell safety prior to spawn.
     // Plugin skills and foreign dot-directory skills NEVER execute inline `!`command`` (`R3` #1, `C2-07`).
-    if (
-      options.trustedWorkspace === true &&
-      !isForeignOrPluginSkill(skill) &&
-      out.includes("!`")
-    ) {
+    if (options.trustedWorkspace === true && !isForeignOrPluginSkill(skill) && out.includes("!`")) {
       const timeoutMs = Math.max(
         100,
         Math.min(
@@ -525,9 +512,7 @@ export function expandSkillContentWithHooksEffect(
               collectedContextNotes.push(...engineRes.contextNotes)
             }
             if (engineRes.decision === "deny" || engineRes.decision === "ask") {
-              blockedReason =
-                engineRes.reason ??
-                `Blocked by PreSkillShellCommand hook`
+              blockedReason = engineRes.reason ?? `Blocked by PreSkillShellCommand hook`
             } else if (engineRes.command.trim().length > 0) {
               effectiveCommand = engineRes.command.trim()
             }
@@ -731,12 +716,7 @@ export function runTurnSkillsPreFlight(deps: {
         })
         const mcpConfigFilePath = deps.homeDir
           ? path.join(deps.homeDir, ".openagents", "psionic-code", "mcp.json")
-          : path.join(
-              os.homedir(),
-              ".openagents",
-              "psionic-code",
-              "mcp.json"
-            )
+          : path.join(os.homedir(), ".openagents", "psionic-code", "mcp.json")
 
         mcpOnboarding = yield* Effect.promise(() =>
           onboardMissingSkillMcpDependencies({
@@ -822,9 +802,7 @@ export function runTurnSkillsPreFlight(deps: {
     if (queuedSlashSkills.length > 0 && effectiveUserPrompt.includes("!`")) {
       for (const slashSkill of queuedSlashSkills) {
         const escapedName = slashSkill.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-        const blockRe = new RegExp(
-          `<skill name="${escapedName}"[^>]*>[\\s\\S]*?<\\/skill>`
-        )
+        const blockRe = new RegExp(`<skill name="${escapedName}"[^>]*>[\\s\\S]*?<\\/skill>`)
         if (!blockRe.test(effectiveUserPrompt)) continue
         const gatedBody = yield* expandSkillContentWithHooksEffect(slashSkill, "", {
           sessionId: deps.sessionId,

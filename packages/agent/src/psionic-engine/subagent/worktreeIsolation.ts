@@ -81,8 +81,7 @@ function buildNonInteractiveGitEnv(): NodeJS.ProcessEnv {
     ...process.env,
     GIT_TERMINAL_PROMPT: "0",
     GCM_INTERACTIVE: "never",
-    GIT_SSH_COMMAND:
-      process.env["GIT_SSH_COMMAND"] ?? "ssh -o BatchMode=yes -o ConnectTimeout=5"
+    GIT_SSH_COMMAND: process.env["GIT_SSH_COMMAND"] ?? "ssh -o BatchMode=yes -o ConnectTimeout=5"
   }
 }
 
@@ -126,8 +125,12 @@ export function resolveDefaultBranch(repoRoot: string): string {
   }
   for (const candidate of ["main", "master"] as const) {
     if (
-      tryRunGit(repoRoot, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${candidate}`]) !==
-      null
+      tryRunGit(repoRoot, [
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        `refs/remotes/origin/${candidate}`
+      ]) !== null
     ) {
       return candidate
     }
@@ -227,9 +230,7 @@ function sanitizeWorktreeBranchName(subagentId: string, uniqueSuffix: string): s
     .replace(/^[-./]+|[-./]+$/g, "")
     .replace(/\.lock$/i, "")
   const segment = rawSegment.length > 0 ? rawSegment.slice(0, 64) : "subagent"
-  const suffix = uniqueSuffix
-    .replace(/[^a-zA-Z0-9._-]+/g, "")
-    .replace(/^[-.]+|[-.]+$/g, "")
+  const suffix = uniqueSuffix.replace(/[^a-zA-Z0-9._-]+/g, "").replace(/^[-.]+|[-.]+$/g, "")
   return suffix.length > 0 ? `worktree-${segment}-${suffix}` : `worktree-${segment}`
 }
 
@@ -248,7 +249,9 @@ export function listCheckedOutWorktreeBranches(repoRoot: string): ReadonlySet<st
 }
 
 export function gitBranchRefExists(repoRoot: string, branchName: string): boolean {
-  return tryRunGit(repoRoot, ["show-ref", "--verify", "--quiet", `refs/heads/${branchName}`]) !== null
+  return (
+    tryRunGit(repoRoot, ["show-ref", "--verify", "--quiet", `refs/heads/${branchName}`]) !== null
+  )
 }
 
 export function allocateUniqueWorktreeBranch(
@@ -421,8 +424,7 @@ export function createIsolatedWorktree(options: {
   const uniqueSuffix = path.basename(tempBaseDir).replace(/^psionic-worktree-/, "")
   const baseDirSlug = sanitizeWorktreeDirName(options.subagentId)
   const preferredBranch = options.preferredBranchName?.trim()
-    ? sanitizeWorktreeBranchName(options.preferredBranchName, "")
-        .replace(/^worktree-/, "")
+    ? sanitizeWorktreeBranchName(options.preferredBranchName, "").replace(/^worktree-/, "")
     : sanitizeWorktreeBranchName(options.subagentId, uniqueSuffix)
 
   let rawWorktreePath = path.join(tempBaseDir, baseDirSlug)
@@ -603,11 +605,7 @@ export function finalizeIsolatedWorktree(
 
   if (hasCommits) {
     try {
-      const logSummary = runGit(handle.worktreePath, [
-        "log",
-        "--oneline",
-        `${baseCommit}..HEAD`
-      ])
+      const logSummary = runGit(handle.worktreePath, ["log", "--oneline", `${baseCommit}..HEAD`])
       if (logSummary.length > 0) {
         diffParts.push(`Commits:\n${logSummary}`)
       }

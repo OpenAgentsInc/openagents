@@ -70,9 +70,11 @@ const monorepoRoot = path.resolve(psionicCodeRoot, "../..")
 
 const TC02_FACADE_FILES = [
   "apps/psionic-code/src/chat/commandRegistry.ts",
+  "apps/psionic-code/src/chat/commands/types.ts",
   "apps/psionic-code/src/plugins/coreCommandContributors.ts",
   "apps/psionic-code/src/plugins/coreSessionCommandHandlers.ts",
   "apps/psionic-code/src/plugins/coreHarnessAndDomainCommandHandlers.ts",
+  "apps/psionic-code/src/plugins/coreMiscCommandHandlers.ts",
   "apps/psionic-code/src/contracts/permission.ts",
   "apps/psionic-code/src/tui/chatApp.ts",
   "apps/psionic-code/src/chat/localPsionic.ts",
@@ -188,14 +190,26 @@ describe("TC-02 (#14955): decompose all 13 non-chat god-files <= 1,500 LOC and b
       pathToFileURL(path.join(monorepoRoot, "scripts/ci/check-thin-core.mjs")).href
     )) as {
       readonly analyzeSourceFileAst: (
-        sourceText: string,
-        fileName: string
+        relPath: string,
+        content: string
       ) => {
         readonly directRunCalls: ReadonlyArray<{ readonly line: number; readonly method?: string }>
         readonly runWithCalls: ReadonlyArray<{ readonly line: number; readonly method?: string }>
         readonly managedRuntimeCalls: ReadonlyArray<{ readonly line: number }>
         readonly runMainCalls: ReadonlyArray<{ readonly line: number }>
-        readonly moduleSpecifiers: ReadonlyArray<string>
+        readonly runtimeMethodCalls: ReadonlyArray<{
+          readonly line: number
+          readonly receiver: string
+          readonly method: string
+        }>
+        readonly packedStatementLines: ReadonlyArray<{
+          readonly line: number
+          readonly statementCount: number
+        }>
+        readonly moduleSpecifiers: ReadonlyArray<{
+          readonly specifier: string
+          readonly line: number
+        }>
       }
     }
 
@@ -223,14 +237,16 @@ describe("TC-02 (#14955): decompose all 13 non-chat god-files <= 1,500 LOC and b
       const lines = countFileLines(resolvedAbs)
       expect(lines, `${rel} (${lines}L) exceeds 1,500 LOC`).toBeLessThanOrEqual(1500)
 
-      const ast = thinCoreMod.analyzeSourceFileAst(fs.readFileSync(resolvedAbs, "utf8"), resolvedAbs)
+      const ast = thinCoreMod.analyzeSourceFileAst(rel, fs.readFileSync(resolvedAbs, "utf8"))
       expect(ast.directRunCalls, `${rel} has directRun escapes`).toEqual([])
       expect(ast.runWithCalls, `${rel} has runWith escapes`).toEqual([])
       expect(ast.managedRuntimeCalls, `${rel} has ManagedRuntime.make escapes`).toEqual([])
       expect(ast.runMainCalls, `${rel} has runMain escapes`).toEqual([])
+      expect(ast.runtimeMethodCalls, `${rel} has runtime.run* escapes`).toEqual([])
+      expect(ast.packedStatementLines, `${rel} has ;-packed lines`).toEqual([])
 
       const edges = new Set<string>()
-      for (const spec of ast.moduleSpecifiers) {
+      for (const { specifier: spec } of ast.moduleSpecifiers) {
         if (!spec.startsWith(".")) continue
         const candidateBase = path.resolve(path.dirname(resolvedAbs), spec)
         for (const cand of [candidateBase, `${candidateBase}.ts`, path.join(candidateBase, "index.ts")]) {
@@ -259,14 +275,21 @@ describe("TC-02 (#14955): decompose all 13 non-chat god-files <= 1,500 LOC and b
   })
 
   it("preserves public API parity and behavior across chat, contracts, modes, TUI, qualification, and tbench facades", async () => {
-    // 1. CommandRegistry + /tasks stop via syncPersistenceRuntime (0 Effect.runFork escapes)
+    // 1. CommandRegistry + /tasks stop via SessionRunner / backgroundEffect (0 interior runtime.run* escapes)
     const stoppedTaskIds: Array<string> = []
     const registry = new CommandRegistry()
     expect(registry.resolve("help")?.descriptor.name).toBe("help")
     const fakeSession = {
       cwd: "/tmp",
+      getSessionRunner: () => ({
+        forkBackgroundSync: <A, E>(_label: string, eff: Effect.Effect<A, E>) => {
+          Effect.runSync(Effect.ignore(eff))
+        }
+      }),
       getTaskRuntime: () => ({
-        listTasks: () => [{ id: "task_tc02_1", kind: "bash", status: "running", label: "sleep 5", startedAt: 1 }],
+        listTasks: () => [
+          { id: "task_tc02_1", kind: "bash", status: "running", label: "sleep 5", startedAt: 1 }
+        ],
         getTask: (id: string) =>
           id === "task_tc02_1"
             ? { id: "task_tc02_1", kind: "bash", status: "running", label: "sleep 5", startedAt: 1 }
@@ -279,7 +302,6 @@ describe("TC-02 (#14955): decompose all 13 non-chat god-files <= 1,500 LOC and b
     }
     const stopOutcome = registry.dispatch("/tasks stop task_tc02_1", fakeSession as never)
     expect(stopOutcome.kind).toBe("output")
-    await new Promise((r) => setTimeout(r, 15))
     expect(stoppedTaskIds).toEqual(["task_tc02_1"])
 
     // 2. Permission AST & bypass-immune safety rules

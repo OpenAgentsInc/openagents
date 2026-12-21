@@ -9,41 +9,93 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { cloudCapabilities } from "#capabilities/cloud"
-import { walletCapabilities } from "#capabilities/wallet"
 import { formatOutputStylesList } from "../outputStyles/loader.ts"
 import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts"
 import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
 import { formatDoctorReport } from "../modes/doctorCli.ts"
-import { getDefaultKeybindingsTemplate, loadUserKeybindings, resolveKeybindingsFilePath } from "../tui/keymap.ts"
-import { calculateContextBreakdown, formatContextBreakdownText, type ContextBreakdownReport } from "../chat/contextBreakdown.ts"
+import {
+  getDefaultKeybindingsTemplate,
+  loadUserKeybindings,
+  resolveKeybindingsFilePath
+} from "../tui/keymap.ts"
+import {
+  calculateContextBreakdown,
+  formatContextBreakdownText,
+  type ContextBreakdownReport
+} from "../chat/contextBreakdown.ts"
 import { resolveModelContextWindowTokens } from "../chat/compaction.ts"
 import { formatSkillsAndCommandsList } from "../skills/discovery.ts"
 import { formatPolicyManifestSummary, formatPolicyTraceTable } from "../systemone/manifest.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
-import { ALLOWED_SESSION_COLORS, type SessionAccentColor } from "../tools/configTool.ts"
 import { createLocalTeamConfig, listLocalTeams } from "../tools/teamTools.ts"
 import { aggregateLocalStats, buildStatsModalSummaryText } from "../tui/statsModal.ts"
 import { detectTerminalEnvironment } from "../tui/terminalSetupModal.ts"
 import { EXECUTE_BATCH_TOOL_NAME } from "../tools/executeBatchTool.ts"
-import { formatWorkflowRunInspection, formatWorkflowRunsList, inspectWorkflowRun, listWorkflowRuns } from "../workflows/journal.ts"
+import {
+  formatWorkflowRunInspection,
+  formatWorkflowRunsList,
+  inspectWorkflowRun,
+  listWorkflowRuns
+} from "../workflows/journal.ts"
 import { DECISION_USAGE, formatDecisionStatus } from "../chat/decisionGate.ts"
-import { GOAL_USAGE, buildGoalContinuationPrompt, buildGoalObjectiveUpdatedPrompt, formatGoalSummary, parseGoalBudget } from "../chat/goalMode.ts"
+import {
+  GOAL_USAGE,
+  buildGoalContinuationPrompt,
+  buildGoalObjectiveUpdatedPrompt,
+  formatGoalSummary,
+  parseGoalBudget
+} from "../chat/goalMode.ts"
 import { handleMemorySlashCommand } from "../chat/memoryStore.ts"
-import { formatPermissionModeLabel, formatPermissionRulesSummary, parseAgentPermissionMode, type AgentPermissionMode } from "../chat/permissions.ts"
-import { RSI_USAGE, buildRsiContinuationPrompt, buildRsiMinePrompt, buildRsiSingleShiftPrompt, buildRsiStartPrompt, formatRsiScorecard, formatRsiSummary, parseRsiCommand } from "../chat/rsiMode.ts"
+import {
+  formatPermissionModeLabel,
+  formatPermissionRulesSummary,
+  parseAgentPermissionMode,
+  type AgentPermissionMode
+} from "../chat/permissions.ts"
+import {
+  RSI_USAGE,
+  buildRsiContinuationPrompt,
+  buildRsiMinePrompt,
+  buildRsiSingleShiftPrompt,
+  buildRsiStartPrompt,
+  formatRsiScorecard,
+  formatRsiSummary,
+  parseRsiCommand
+} from "../chat/rsiMode.ts"
+import type { SessionRunnerShape } from "@openagentsinc/agent/psionic-engine/SessionRunner.ts"
+import type * as Effect from "effect/Effect"
 import type { SessionTranscriptWriter } from "../chat/transcript.ts"
 import { REWIND_USAGE, parseRewindArgs } from "../chat/turnSnapshots.ts"
 import type { TaskRuntime } from "../runtime/taskRuntime.ts"
-import type { CommandHandler, CommandSessionAdapter, SlashActionResult } from "../chat/commandRegistry.ts"
+import type { CommandHandler } from "../chat/commands/types.ts"
 
-import { TRUST_COMMAND_HANDLER, collectLocalGitLocDelta, executeDoctorSlashCommand, executeRemoteControlSlashCommand, extractFencedCodeBlocks, formatDurationCompact } from "./coreSessionCommandHandlers.ts"
+import {
+  TRUST_COMMAND_HANDLER,
+  collectLocalGitLocDelta,
+  executeDoctorSlashCommand,
+  extractFencedCodeBlocks,
+  formatDurationCompact
+} from "./coreSessionCommandHandlers.ts"
+import { CORE_MISC_COMMAND_HANDLERS } from "./coreMiscCommandHandlers.ts"
 
 function getStopTaskRunnerBox(): {
-  current: ((runtime: TaskRuntime, targetId: string) => void) | undefined
+  current:
+    | ((
+        runtime: TaskRuntime,
+        targetId: string,
+        sessionRunner?: SessionRunnerShape
+      ) => Effect.Effect<void>)
+    | undefined
 } {
   const g = globalThis as {
     __psionicStopTaskRunnerBox?: {
-      current: ((runtime: TaskRuntime, targetId: string) => void) | undefined
+      current:
+        | ((
+            runtime: TaskRuntime,
+            targetId: string,
+            sessionRunner?: SessionRunnerShape
+          ) => Effect.Effect<void>)
+        | undefined
     }
   }
   g.__psionicStopTaskRunnerBox ??= { current: undefined }
@@ -51,7 +103,11 @@ function getStopTaskRunnerBox(): {
 }
 
 export function registerSlashStopTaskRunner(
-  runner: (runtime: TaskRuntime, targetId: string) => void
+  runner: (
+    runtime: TaskRuntime,
+    targetId: string,
+    sessionRunner?: SessionRunnerShape
+  ) => Effect.Effect<void>
 ): void {
   getStopTaskRunnerBox().current = runner
 }
@@ -407,7 +463,10 @@ export const HARNESS_AND_DOMAIN_COMMAND_HANDLERS: Readonly<Record<string, Comman
       return {
         kind: "todos-overlay",
         action: "clear",
-        text: count > 0 ? `Cleared ${count} session ${count === 1 ? "todo" : "todos"}.` : "No active todos to clear."
+        text:
+          count > 0
+            ? `Cleared ${count} session ${count === 1 ? "todo" : "todos"}.`
+            : "No active todos to clear."
       }
     }
     if (sub === "show" || sub === "auto" || sub === "expand" || sub === "on") {
@@ -478,10 +537,12 @@ export const HARNESS_AND_DOMAIN_COMMAND_HANDLERS: Readonly<Record<string, Comman
       if (!existing) {
         return { kind: "output", text: `Unknown background task '${targetId}'.` }
       }
-      getStopTaskRunnerBox().current?.(runtime, targetId)
+      const sessionRunner = ctx.getSessionRunner?.()
+      const backgroundEffect = getStopTaskRunnerBox().current?.(runtime, targetId, sessionRunner)
       return {
         kind: "output",
-        text: `Stopping background task ${existing.id} (${existing.kind}: ${existing.label}).`
+        text: `Stopping background task ${existing.id} (${existing.kind}: ${existing.label}).`,
+        ...(!sessionRunner && backgroundEffect ? { backgroundEffect } : {})
       }
     }
     return {
@@ -589,7 +650,10 @@ export const HARNESS_AND_DOMAIN_COMMAND_HANDLERS: Readonly<Record<string, Comman
             const arg = (parts[1] ?? "").toLowerCase()
             if (arg === "accuracy" || arg === "state_sees_own_question") {
               ctx.setDecisionSettings({ layout: "state_sees_own_question" })
-              return { kind: "output", text: "Decision layout set to accuracy (state_sees_own_question)." }
+              return {
+                kind: "output",
+                text: "Decision layout set to accuracy (state_sees_own_question)."
+              }
             }
             if (arg === "throughput" || arg === "packed" || arg === "state_sees_no_questions") {
               ctx.setDecisionSettings({ layout: "state_sees_no_questions" })
@@ -600,7 +664,10 @@ export const HARNESS_AND_DOMAIN_COMMAND_HANDLERS: Readonly<Record<string, Comman
             }
             if (arg === "all" || arg === "state_sees_all_questions") {
               ctx.setDecisionSettings({ layout: "state_sees_all_questions" })
-              return { kind: "output", text: "Decision layout set to all (state_sees_all_questions)." }
+              return {
+                kind: "output",
+                text: "Decision layout set to all (state_sees_all_questions)."
+              }
             }
             return { kind: "output", text: DECISION_USAGE }
           }
@@ -727,9 +794,7 @@ export const HARNESS_AND_DOMAIN_COMMAND_HANDLERS: Readonly<Record<string, Comman
     if (sub === "reload") {
       const reloaded = ctx.reloadHooks()
       const fileNote =
-        reloaded.loadedFiles.length > 0
-          ? ` from ${reloaded.loadedFiles.join(", ")}`
-          : ""
+        reloaded.loadedFiles.length > 0 ? ` from ${reloaded.loadedFiles.join(", ")}` : ""
       return {
         kind: "output",
         text: `Reloaded hooks snapshot v${reloaded.version}: ${reloaded.previousCount} -> ${reloaded.nextCount} active hook${reloaded.nextCount === 1 ? "" : "s"}${fileNote}.`
@@ -1018,9 +1083,7 @@ export const HARNESS_AND_DOMAIN_COMMAND_HANDLERS: Readonly<Record<string, Comman
         text: "No files currently tracked in the session context cache."
       }
     }
-    const lines: Array<string> = [
-      `Tracked session files (${entries.length}):`
-    ]
+    const lines: Array<string> = [`Tracked session files (${entries.length}):`]
     for (const entry of entries) {
       const rel = path.isAbsolute(entry.path) ? path.relative(ctx.cwd, entry.path) : entry.path
       const displayPath = rel.length > 0 && !rel.startsWith("..") ? rel : entry.path
@@ -1106,7 +1169,10 @@ export const HARNESS_AND_DOMAIN_COMMAND_HANDLERS: Readonly<Record<string, Comman
       }
     }
     if (!ctx.addDirectory) {
-      return { kind: "output", text: "Adding secondary workspace directories is not available in this session." }
+      return {
+        kind: "output",
+        text: "Adding secondary workspace directories is not available in this session."
+      }
     }
     const res = ctx.addDirectory(target)
     if (!res.ok) {
@@ -1154,7 +1220,9 @@ export const HARNESS_AND_DOMAIN_COMMAND_HANDLERS: Readonly<Record<string, Comman
     return {
       kind: "output",
       text: `Ready to copy last assistant response (${response.length} chars${
-        blocks.length > 0 ? `, ${blocks.length} fenced code block${blocks.length === 1 ? "" : "s"}` : ""
+        blocks.length > 0
+          ? `, ${blocks.length} fenced code block${blocks.length === 1 ? "" : "s"}`
+          : ""
       }).`,
       openModal: "copy",
       ...(trimmed.length > 0 ? { modalArgs: trimmed } : {}),
@@ -1300,7 +1368,8 @@ export const HARNESS_AND_DOMAIN_COMMAND_HANDLERS: Readonly<Record<string, Comman
 
   version: (_args, _raw, ctx) => {
     const ep = ctx.getEndpoint()
-    const bunGlobal = (globalThis as unknown as { readonly Bun?: { readonly version?: string } }).Bun
+    const bunGlobal = (globalThis as unknown as { readonly Bun?: { readonly version?: string } })
+      .Bun
     const runtime =
       typeof bunGlobal?.version === "string"
         ? `Bun ${bunGlobal.version}`
@@ -1339,97 +1408,5 @@ export const HARNESS_AND_DOMAIN_COMMAND_HANDLERS: Readonly<Record<string, Comman
     }
   },
 
-  feedback: (args, _raw, ctx) => {
-    const summary = args.trim()
-    const ep = ctx.getEndpoint()
-    const stats = ctx.getStats()
-    const title = encodeURIComponent(
-      summary.length > 0 ? `[psionic-code] ${summary}` : "[psionic-code] Feedback / Bug Report"
-    )
-    const body = encodeURIComponent(
-      [
-        "### Summary",
-        summary.length > 0 ? summary : "(describe the issue or feedback here)",
-        "",
-        "### Local Environment (Redacted — Zero Telemetry Sent)",
-        `- Version: ${PSIONIC_CODE_NAME} v${PSIONIC_CODE_VERSION}`,
-        `- Platform: ${process.platform} (${process.arch})`,
-        `- Model: ${ep.model} (${ep.provider})`,
-        `- Turns in session: ${stats.turns}`,
-        `- Permission mode: ${ctx.getPermissionMode()}`
-      ].join("\n")
-    )
-    const issueUrl = `https://github.com/OpenAgentsInc/openagents/issues/new?title=${title}&body=${body}`
-    return {
-      kind: "output",
-      text: [
-        "Local Feedback & Bug Report (zero automatic telemetry sent):",
-        `  Version:    ${PSIONIC_CODE_NAME} v${PSIONIC_CODE_VERSION}`,
-        `  Platform:   ${process.platform}/${process.arch}`,
-        `  Model:      ${ep.model} (${ep.provider})`,
-        ...(summary.length > 0 ? [`  Summary:    ${summary}`] : []),
-        "",
-        `Open GitHub issue: ${issueUrl}`
-      ].join("\n")
-    }
-  },
-
-  color: (args, _raw, ctx) => {
-    const target = args.trim().toLowerCase()
-    const current = ctx.getSessionColor?.() ?? "default"
-    if (target.length === 0 || target === "list" || target === "status") {
-      return {
-        kind: "output",
-        text: [
-          `Session accent color: ${current}`,
-          `Available: ${ALLOWED_SESSION_COLORS.join(", ")}`,
-          "Usage: /color <default|cyan|violet|emerald|amber|rose|blue>"
-        ].join("\n"),
-        ...(target.length === 0 ? { openModal: "color" as const } : {}),
-        modalPayload: { current, options: ALLOWED_SESSION_COLORS }
-      }
-    }
-    if ((ALLOWED_SESSION_COLORS as ReadonlyArray<string>).includes(target)) {
-      const next = (ctx.setSessionColor?.(target as SessionAccentColor) ?? target) as SessionAccentColor
-      return {
-        kind: "output",
-        text: `Session accent color set to '${next}'.`,
-        modalPayload: { current: next, options: ALLOWED_SESSION_COLORS }
-      }
-    }
-    return {
-      kind: "output",
-      text: `Invalid color '${target}'. Allowed: ${ALLOWED_SESSION_COLORS.join(", ")}.`
-    }
-  },
-
-  ...(typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" &&
-  __PSIONIC_FEATURE_WALLET__ &&
-  walletCapabilities.walletEnabled
-    ? {
-        wallet: (args: string) =>
-          walletCapabilities.handleSlashCommand(args) ?? {
-            kind: "output" as const,
-            text: ""
-          }
-      }
-    : {}),
-
-  continue: (args) => {
-    const trimmed = args.trim()
-    return {
-      kind: "prompt",
-      prompt:
-        trimmed.length > 0
-          ? `Continue from the previous checkpoint with a fresh watchdog budget: ${trimmed}`
-          : "Continue from the previous checkpoint with a fresh watchdog budget: pivot past the repeating failure and take the next concrete edit or targeted check."
-    }
-  },
-
-  ...(cloudCapabilities.remoteEnabled
-    ? {
-        "remote-control": (args: string, _raw: string, ctx: CommandSessionAdapter): SlashActionResult =>
-          executeRemoteControlSlashCommand(args, ctx)
-      }
-    : {})
+  ...CORE_MISC_COMMAND_HANDLERS
 }

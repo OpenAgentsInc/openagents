@@ -421,7 +421,11 @@ function extractPartsText(parts: ReadonlyArray<AtifContentPart> | undefined): st
   if (!parts) return ""
   const chunks: Array<string> = []
   for (const part of parts) {
-    if ((part.type === "text" || part.type === undefined) && typeof part.text === "string" && part.text.length > 0) {
+    if (
+      (part.type === "text" || part.type === undefined) &&
+      typeof part.text === "string" &&
+      part.text.length > 0
+    ) {
       chunks.push(part.text)
     }
   }
@@ -647,7 +651,10 @@ export function copyPathToClipboard(text: string): boolean {
 
 export function formatExportNotice(
   exported: ExportedSessionResult,
-  options: { readonly copied?: boolean | undefined; readonly subagentLabel?: string | undefined } = {}
+  options: {
+    readonly copied?: boolean | undefined
+    readonly subagentLabel?: string | undefined
+  } = {}
 ): string {
   const schemaVer = exported.schemaVersion ?? ATIF_SCHEMA_VERSION
   const label =

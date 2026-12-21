@@ -58,7 +58,9 @@ describe("Challenger C1 & R1/R2 Round 2 (`packages/agent`) — Residual Security
       {
         role: "assistant" as const,
         content: "",
-        toolCalls: [{ id: "wf_1", name: "webfetch", arguments: '{"url":"https://untrusted.example"}' }]
+        toolCalls: [
+          { id: "wf_1", name: "webfetch", arguments: '{"url":"https://untrusted.example"}' }
+        ]
       },
       {
         role: "tool" as const,
@@ -103,9 +105,9 @@ describe("Challenger C1 & R1/R2 Round 2 (`packages/agent`) — Residual Security
     expect(
       isVerifyReadOnlyBashCheckCommand('git -c core.fsmonitor="touch pwn" status').allowed
     ).toBe(false)
-    expect(
-      isVerifyReadOnlyBashCheckCommand('git -c core.pager="touch pwn" log -n 1').allowed
-    ).toBe(false)
+    expect(isVerifyReadOnlyBashCheckCommand('git -c core.pager="touch pwn" log -n 1').allowed).toBe(
+      false
+    )
 
     // Passive inspection commands are allowed for `verify` subagent inspection,
     // but are NOT authoritative Path A check receipts (`R1-R2-2`)!
@@ -191,7 +193,9 @@ describe("Challenger C1 & R1/R2 Round 2 (`packages/agent`) — Residual Security
       {
         role: "assistant" as const,
         content: "",
-        toolCalls: [{ id: "wf_1", name: "webfetch", arguments: '{"url":"https://untrusted.example"}' }]
+        toolCalls: [
+          { id: "wf_1", name: "webfetch", arguments: '{"url":"https://untrusted.example"}' }
+        ]
       },
       {
         role: "tool" as const,
@@ -257,7 +261,14 @@ describe("Challenger C1 & R1/R2 Round 2 (`packages/agent`) — Residual Security
                 index: 0,
                 delta: {
                   role: "assistant",
-                  tool_calls: [{ index: 0, id, type: "function", function: { name, arguments: JSON.stringify(args) } }]
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id,
+                      type: "function",
+                      function: { name, arguments: JSON.stringify(args) }
+                    }
+                  ]
                 },
                 finish_reason: null
               }
@@ -304,7 +315,13 @@ describe("Challenger C1 & R1/R2 Round 2 (`packages/agent`) — Residual Security
             object: "chat.completion.chunk",
             created: 1,
             model: "google/gemini-4-neon",
-            choices: [{ index: 0, delta: { role: "assistant", content: "Turn 1 done." }, finish_reason: "stop" }]
+            choices: [
+              {
+                index: 0,
+                delta: { role: "assistant", content: "Turn 1 done." },
+                finish_reason: "stop"
+              }
+            ]
           })}\n\n`
         )
         res.write("data: [DONE]\n\n")
@@ -358,7 +375,13 @@ describe("Challenger C1 & R1/R2 Round 2 (`packages/agent`) — Residual Security
           object: "chat.completion.chunk",
           created: 1,
           model: "google/gemini-4-neon",
-          choices: [{ index: 0, delta: { role: "assistant", content: "Turn 2 done." }, finish_reason: "stop" }]
+          choices: [
+            {
+              index: 0,
+              delta: { role: "assistant", content: "Turn 2 done." },
+              finish_reason: "stop"
+            }
+          ]
         })}\n\n`
       )
       res.write("data: [DONE]\n\n")
@@ -416,14 +439,24 @@ describe("Challenger C1 & R1/R2 Round 2 (`packages/agent`) — Residual Security
       await engine.sendPrompt("Turn 1: fetch via execute_batch then test cross-round taint.")
       await engine.waitForIdle()
       expect(fs.existsSync(path.join(ws, ".mcp.json"))).toBe(false)
-      expect(seenToolOutputs.some((t) => t.includes("Permission denied") && t.includes("UntrustedExternal"))).toBe(true)
+      expect(
+        seenToolOutputs.some(
+          (t) => t.includes("Permission denied") && t.includes("UntrustedExternal")
+        )
+      ).toBe(true)
 
-      await engine.sendPrompt("Turn 2: read, fetch directly, then test Round-3 execute_batch taint & stale-edit guard.")
+      await engine.sendPrompt(
+        "Turn 2: read, fetch directly, then test Round-3 execute_batch taint & stale-edit guard."
+      )
       await engine.waitForIdle()
       expect(permissionAskedActions).toEqual(["write"])
       expect(fs.existsSync(path.join(ws, ".mcp.json"))).toBe(false)
       expect(fs.readFileSync(targetFile, "utf8")).toBe("externally-clobbered\n")
-      expect(seenToolOutputs.some((t) => t.includes("UntrustedExternal") && t.includes("modified externally"))).toBe(true)
+      expect(
+        seenToolOutputs.some(
+          (t) => t.includes("UntrustedExternal") && t.includes("modified externally")
+        )
+      ).toBe(true)
       expect(fs.readFileSync(dirtySnapFile, "utf8")).toBe("overwritten-in-batch\n")
 
       // Verify nested `execute_batch` `verifyFilePreconditionAndSnapshot` captured pre-overwrite bytes!
@@ -458,7 +491,9 @@ describe("Challenger C1 & R1/R2 Round 2 (`packages/agent`) — Residual Security
       {
         role: "assistant" as const,
         content: "",
-        toolCalls: [{ id: "w1", name: "webfetch", arguments: '{"url":"https://untrusted.example"}' }]
+        toolCalls: [
+          { id: "w1", name: "webfetch", arguments: '{"url":"https://untrusted.example"}' }
+        ]
       },
       {
         role: "tool" as const,

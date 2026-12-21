@@ -17,7 +17,7 @@ import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
 import { VOICE_COMMAND_DESCRIPTOR } from "../modes/voiceCommands.ts"
 import type { DiscoveredCustomCommand, DiscoveredSkillEntry } from "../skills/discovery.ts"
 import type { SlashCommandDescriptor } from "../tui/autocomplete.ts"
-import type { CommandHandler } from "../chat/commandRegistry.ts"
+import type { CommandHandler } from "../chat/commands/types.ts"
 import { runPluginCli } from "./cliController.ts"
 import {
   CORE_PLUGIN_IDS,
@@ -78,7 +78,9 @@ export const KERNEL_BOOTSTRAP_COMMAND_HANDLERS: Readonly<Record<string, CommandH
     }
     const chunks: Array<string> = []
     runPluginCli(
-      trimmed.length === 0 ? ["plugin", "list"] : ["plugin", ...trimmed.split(/\s+/).filter(Boolean)],
+      trimmed.length === 0
+        ? ["plugin", "list"]
+        : ["plugin", ...trimmed.split(/\s+/).filter(Boolean)],
       {
         cwd: ctx.cwd,
         ...(ctx.getHomeDir?.() ? { homeDir: ctx.getHomeDir() } : {}),
@@ -313,7 +315,10 @@ export type AllowedSlashCommandsFilter =
   | ReadonlyArray<{ readonly name: string; readonly aliases?: ReadonlyArray<string> | undefined }>
   | { readonly getKnownCommandNames: () => ReadonlySet<string> }
 
-function isNameInAllowedFilter(name: string, filter: AllowedSlashCommandsFilter | undefined): boolean {
+function isNameInAllowedFilter(
+  name: string,
+  filter: AllowedSlashCommandsFilter | undefined
+): boolean {
   if (!filter) return true
   if (IRREDUCIBLE_KERNEL_SLASH_COMMANDS.has(name)) return true
   if (filter instanceof Set) {
@@ -398,7 +403,9 @@ export function filterCustomCommandsForCommandRegistry(
   })
 }
 
-export function resolveHostLedgerEnabledPluginIds(homeDir?: string | undefined): ReadonlySet<string> {
+export function resolveHostLedgerEnabledPluginIds(
+  homeDir?: string | undefined
+): ReadonlySet<string> {
   try {
     const ledger = loadHostTrustLedger({ homeDir })
     const disabled = [
@@ -467,12 +474,14 @@ export function getHostActiveSlashCommandDescriptors(
 
 export function isHostSlashCommandEnabled(
   commandName: string,
-  session?: {
-    readonly getSlashCommandDescriptors: () => ReadonlyArray<{
-      readonly name: string
-      readonly aliases?: ReadonlyArray<string> | undefined
-    }>
-  } | undefined,
+  session?:
+    | {
+        readonly getSlashCommandDescriptors: () => ReadonlyArray<{
+          readonly name: string
+          readonly aliases?: ReadonlyArray<string> | undefined
+        }>
+      }
+    | undefined,
   homeDir?: string | undefined
 ): boolean {
   const clean = commandName.trim().replace(/^\/+/, "").toLowerCase()
@@ -481,6 +490,7 @@ export function isHostSlashCommandEnabled(
     ? session.getSlashCommandDescriptors()
     : getHostActiveSlashCommandDescriptors(homeDir)
   return descriptors.some(
-    (d) => d.name.toLowerCase() === clean || Boolean(d.aliases?.some((a) => a.toLowerCase() === clean))
+    (d) =>
+      d.name.toLowerCase() === clean || Boolean(d.aliases?.some((a) => a.toLowerCase() === clean))
   )
 }

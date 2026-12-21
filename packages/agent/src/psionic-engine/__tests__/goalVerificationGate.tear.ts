@@ -645,25 +645,22 @@ class GoalVerificationHarness {
   }
 }
 
-const goalGateHost = host<
-  GoalVerificationHarness,
-  GoalGateAction,
-  GoalGateReply,
-  GoalGateSnapshot
->({
-  open: async (ctx) => {
-    const h = new GoalVerificationHarness(
-      ctx.seed,
-      ctx.bug === "self-certified-goal-without-receipt"
-    )
-    await h.open()
-    return h
-  },
-  act: (h, action) => h.act(action),
-  observe: (h) => h.observe(),
-  scheduler: (h) => h.sched,
-  close: (h) => h.close()
-})
+const goalGateHost = host<GoalVerificationHarness, GoalGateAction, GoalGateReply, GoalGateSnapshot>(
+  {
+    open: async (ctx) => {
+      const h = new GoalVerificationHarness(
+        ctx.seed,
+        ctx.bug === "self-certified-goal-without-receipt"
+      )
+      await h.open()
+      return h
+    },
+    act: (h, action) => h.act(action),
+    observe: (h) => h.observe(),
+    scheduler: (h) => h.sched,
+    close: (h) => h.close()
+  }
+)
 
 export default test<GoalGateAction, GoalModelState, { gate: typeof goalGateHost }>({
   id: "pbd04-goal-verification-gate",
@@ -681,7 +678,11 @@ export default test<GoalGateAction, GoalModelState, { gate: typeof goalGateHost 
     const snap = w.snapshots.gate
     const out: Choice<GoalGateAction>[] = []
 
-    if (snap.status === "complete" || snap.status === "budget_limited" || snap.status === "blocked") {
+    if (
+      snap.status === "complete" ||
+      snap.status === "budget_limited" ||
+      snap.status === "blocked"
+    ) {
       out.push(choice({ op: "resetGoal" }, 6))
       out.push(choice({ op: "attemptComplete", verifierMode: "none" }, 2))
       out.push(choice({ op: "attemptBlocked" }, 2))
@@ -696,7 +697,7 @@ export default test<GoalGateAction, GoalModelState, { gate: typeof goalGateHost 
       out.push(choice({ op: "attemptComplete", verifierMode: "lazy_pass" }, 5))
       out.push(choice({ op: "attemptComplete", verifierMode: "honest_fail" }, 3))
       out.push(choice({ op: "attemptComplete", verifierMode: "honest_pass" }, 3))
-      out.push(choice({ op: "editFile", fileIndex: (seq % 2 === 0 ? 2 : 1), version: seq }, 4))
+      out.push(choice({ op: "editFile", fileIndex: seq % 2 === 0 ? 2 : 1, version: seq }, 4))
     }
 
     out.push(choice({ op: "runCheck", pass: true }, 4))
@@ -726,10 +727,9 @@ export default test<GoalGateAction, GoalModelState, { gate: typeof goalGateHost 
       snap.unbackedCompletionViolations,
       "complete-requires-authoritative-receipt-or-clean-tree"
     ).toEqual(0)
-    expect(
-      snap.bgTaskCompletionViolations,
-      "zero-complete-with-running-background-tasks"
-    ).toEqual(0)
+    expect(snap.bgTaskCompletionViolations, "zero-complete-with-running-background-tasks").toEqual(
+      0
+    )
     expect(
       snap.lazyVerifierViolations,
       "programmatic-laziness-gate-rejects-zero-read-zero-bash-verifier"
@@ -738,10 +738,7 @@ export default test<GoalGateAction, GoalModelState, { gate: typeof goalGateHost 
       snap.prematureBlockedViolations,
       "blocked-requires-three-turns-or-hard-blocker-receipt"
     ).toEqual(0)
-    expect(
-      snap.budgetPrecedenceViolations,
-      "budget-limited-takes-precedence"
-    ).toEqual(0)
+    expect(snap.budgetPrecedenceViolations, "budget-limited-takes-precedence").toEqual(0)
     expect(
       snap.duplicateCheckSpawnViolations,
       "gate-cache-deduplicates-unchanged-worktree-snapshot"

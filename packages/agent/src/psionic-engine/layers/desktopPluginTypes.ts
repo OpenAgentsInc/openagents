@@ -96,7 +96,12 @@ export interface StoredToolPart {
 export type StoredMessagePart =
   | { readonly type: "text"; text: string }
   | { readonly type: "reasoning"; text: string }
-  | { readonly type: "file"; readonly uri: string; readonly mimeType: string; readonly name: string }
+  | {
+      readonly type: "file"
+      readonly uri: string
+      readonly mimeType: string
+      readonly name: string
+    }
   | StoredToolPart
 
 export interface StoredSessionItem {
@@ -209,8 +214,12 @@ export interface PsionicRuntimeBackend {
       readonly sessionID: Session.ID | string
       readonly resume?: boolean | undefined
     }) => Effect.Effect<void>
-    readonly wait: (input: { readonly sessionID: Session.ID | string }) => Effect.Effect<void, Error>
-    readonly compact: (input: { readonly sessionID: Session.ID | string }) => Effect.Effect<void, Error>
+    readonly wait: (input: {
+      readonly sessionID: Session.ID | string
+    }) => Effect.Effect<void, Error>
+    readonly compact: (input: {
+      readonly sessionID: Session.ID | string
+    }) => Effect.Effect<void, Error>
     readonly fork: (input: {
       readonly sessionID: Session.ID | string
     }) => Effect.Effect<BackendSessionInfo, Error>
@@ -220,7 +229,9 @@ export interface PsionicRuntimeBackend {
         readonly messageID: SessionMessage.ID | string
         readonly files?: boolean | undefined
       }) => Effect.Effect<void, Error>
-      readonly commit: (input: { readonly sessionID: Session.ID | string }) => Effect.Effect<void, Error>
+      readonly commit: (input: {
+        readonly sessionID: Session.ID | string
+      }) => Effect.Effect<void, Error>
     }
     readonly form: {
       readonly reply: (input: {
@@ -243,14 +254,20 @@ export interface PsionicRuntimeBackend {
   }
   readonly plugin: {
     readonly list: () => Effect.Effect<{
-      readonly data: ReadonlyArray<{ readonly id: string; readonly state: { readonly status: "active" | "failed" } }>
+      readonly data: ReadonlyArray<{
+        readonly id: string
+        readonly state: { readonly status: "active" | "failed" }
+      }>
     }>
   }
   readonly websearch: {
-    readonly query: (input: {
-      readonly query: string
-    }) => Effect.Effect<
-      { readonly data: { readonly providerID: string; readonly results: ReadonlyArray<WebSearch.Result> } },
+    readonly query: (input: { readonly query: string }) => Effect.Effect<
+      {
+        readonly data: {
+          readonly providerID: string
+          readonly results: ReadonlyArray<WebSearch.Result>
+        }
+      },
       Error
     >
   }

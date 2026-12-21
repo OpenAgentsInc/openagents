@@ -21,23 +21,18 @@ import fsp from "node:fs/promises"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
+import { setTimeout as sleepIdleWindow } from "node:timers/promises"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
-import type {
-  PluginCliShimSlot,
-  PluginGrantRecord
-} from "@openagentsinc/shared/plugin-vnext.ts"
+import type { PluginCliShimSlot, PluginGrantRecord } from "@openagentsinc/shared/plugin-vnext.ts"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
-import { agentEnvRuntime } from "../agentEnvConfig.ts"
 import type { PluginAccountBrokerShape } from "./pluginAccountBroker.ts"
+import { makeDeferredPromise } from "../sovereign/asyncRuntime.ts"
 import { isSensitiveEnvKey } from "./secretScrub.ts"
-import {
-  scrubSecretsWithIntervals,
-  type SecretVault
-} from "./secretScrubber.ts"
+import { scrubSecretsWithIntervals, type SecretVault } from "./secretScrubber.ts"
 
 const MAX_UNIX_SOCKET_PATH_BYTES = 100
 const MAX_SHIM_RPC_HANDSHAKE_BYTES = 256 * 1024 // 256 KiB
@@ -406,19 +401,21 @@ function buildPsiShimRpcClientScript(socketPath: string, nodeExecPath: string): 
 
   const sq = (val: string): string => `'${val.replace(/'/g, `'\\''`)}'`
   const b64Payload = Buffer.from(jsSource, "utf8").toString("base64")
-  return [
-    "#!/bin/sh",
-    `HOST_EXEC=${sq(nodeExecPath)}`,
-    `SCRIPT_B64=${sq(b64Payload)}`,
-    "if command -v node >/dev/null 2>&1; then",
-    '  _OA_SHIM_JS="$SCRIPT_B64" exec node -e "eval(Buffer.from(process.env._OA_SHIM_JS, \'base64\').toString(\'utf8\'))" _ "$@"',
-    'elif [ -x "$HOST_EXEC" ]; then',
-    '  _OA_SHIM_JS="$SCRIPT_B64" BUN_BE_BUN=1 exec "$HOST_EXEC" -e "eval(Buffer.from(process.env._OA_SHIM_JS, \'base64\').toString(\'utf8\'))" _ "$@"',
-    "else",
-    '  printf "%s\\n" "[plugin-shim] node runtime unavailable" >&2',
-    "  exit 127",
-    "fi"
-  ].join("\n") + "\n"
+  return (
+    [
+      "#!/bin/sh",
+      `HOST_EXEC=${sq(nodeExecPath)}`,
+      `SCRIPT_B64=${sq(b64Payload)}`,
+      "if command -v node >/dev/null 2>&1; then",
+      '  _OA_SHIM_JS="$SCRIPT_B64" exec node -e "eval(Buffer.from(process.env._OA_SHIM_JS, \'base64\').toString(\'utf8\'))" _ "$@"',
+      'elif [ -x "$HOST_EXEC" ]; then',
+      '  _OA_SHIM_JS="$SCRIPT_B64" BUN_BE_BUN=1 exec "$HOST_EXEC" -e "eval(Buffer.from(process.env._OA_SHIM_JS, \'base64\').toString(\'utf8\'))" _ "$@"',
+      "else",
+      '  printf "%s\\n" "[plugin-shim] node runtime unavailable" >&2',
+      "  exit 127",
+      "fi"
+    ].join("\n") + "\n"
+  )
 }
 
 export interface PluginCliShimInvocationContext {
@@ -446,11 +443,16 @@ export interface PluginCliShimRegistration {
   readonly targetExecutable?: string | undefined
   /** Optional host-side in-process handler (e.g. virtual CLI or `psi cap` dispatcher). */
   readonly handler?:
-    | ((ctx: PluginCliShimInvocationContext) => Promise<PluginCliShimExecResult> | PluginCliShimExecResult)
+    | ((
+        ctx: PluginCliShimInvocationContext
+      ) => Promise<PluginCliShimExecResult> | PluginCliShimExecResult)
     | undefined
   /** Optional host-only credential env resolver (never exposed to child `/proc/self/environ`). */
   readonly resolveHostCredentialEnv?:
-    | ((ctx: { readonly pluginId: string; readonly binaryName: string }) => Readonly<Record<string, string>>)
+    | ((ctx: {
+        readonly pluginId: string
+        readonly binaryName: string
+      }) => Readonly<Record<string, string>>)
     | undefined
 }
 
@@ -527,10 +529,7 @@ interface InternalShimBinding {
 interface StdinStreamController {
   readonly chunks: ReadonlyArray<Buffer>
   readonly isEof: () => boolean
-  readonly subscribe: (
-    onChunk: (chunk: Buffer) => void,
-    onEof: () => void
-  ) => void
+  readonly subscribe: (onChunk: (chunk: Buffer) => void, onEof: () => void) => void
   readonly waitForBufferOrIdle: (idleMs: number) => Promise<Buffer>
 }
 
@@ -716,7 +715,9 @@ async function acquirePluginCliShimBrokerAsync(
   let deniedCwdInvocations = 0
   let redactedOutputCount = 0
 
-  const collectScrubSecrets = (extraEnv?: Readonly<Record<string, string>>): ReadonlyArray<string> => {
+  const collectScrubSecrets = (
+    extraEnv?: Readonly<Record<string, string>>
+  ): ReadonlyArray<string> => {
     const out = new Set<string>()
     if (options.vault && !options.vault.isDisposed()) {
       for (const e of options.vault.getScrubEntries()) {
@@ -819,7 +820,18 @@ async function acquirePluginCliShimBrokerAsync(
         }
         let prevCount = stdinChunks.length
         while (!stdinEof) {
-          await agentEnvRuntime.runPromise(Effect.sleep(`${idleMs} millis`))
+          const gate = makeDeferredPromise<void>()
+          const abortCtrl = new AbortController()
+          const finish = (): void => {
+            abortCtrl.abort()
+            gate.resolve()
+          }
+          eofListeners.push(finish)
+          void sleepIdleWindow(idleMs, undefined, { signal: abortCtrl.signal, ref: false }).then(
+            () => gate.resolve(),
+            () => gate.resolve()
+          )
+          await gate.promise
           if (stdinEof) break
           if (stdinChunks.length === prevCount) {
             // No bytes arrived during the idle window on an unclosed pipe (`C3-12`)
@@ -1220,9 +1232,10 @@ async function acquirePluginCliShimBrokerAsync(
     },
     listShims: () => bindings.filter((b) => !b.revoked).map((b) => b.info),
     prependToPath: (existingPath) => {
-      const fallback = existingPath && existingPath.trim().length > 0
-        ? existingPath
-        : "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin"
+      const fallback =
+        existingPath && existingPath.trim().length > 0
+          ? existingPath
+          : "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin"
       const parts = fallback
         .split(path.delimiter)
         .map((p) => p.trim())

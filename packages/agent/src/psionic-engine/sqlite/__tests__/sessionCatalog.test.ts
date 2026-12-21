@@ -285,9 +285,11 @@ describe("SessionCatalogService (WAL SQLite + contentless_delete FTS5 + durable 
           sortTsMs: 5_000
         })
         expect(normalizedTags).toEqual(["billing", "wave-2d"])
-        expect((yield* catalog.listSessions({ tag: "wave-2d" }))).toHaveLength(1)
+        expect(yield* catalog.listSessions({ tag: "wave-2d" })).toHaveLength(1)
         expect((yield* catalog.searchSessions({ query: "#wave-2d parser" })).hits).toHaveLength(1)
-        expect((yield* catalog.searchSessions({ query: "#nonexistent parser" })).hits).toHaveLength(0)
+        expect((yield* catalog.searchSessions({ query: "#nonexistent parser" })).hits).toHaveLength(
+          0
+        )
 
         // /fork records parent_session_id lineage
         yield* catalog.recordFork({
@@ -358,7 +360,9 @@ describe("SessionCatalogService (WAL SQLite + contentless_delete FTS5 + durable 
 
         // Removing s-fork-1 triggers BEFORE DELETE cleanup of FTS5 rows
         expect(yield* catalog.removeSession("s-fork-1")).toBe(true)
-        expect((yield* catalog.searchSessions({ query: "quantum flux capacitor" })).hits).toHaveLength(0)
+        expect(
+          (yield* catalog.searchSessions({ query: "quantum flux capacitor" })).hits
+        ).toHaveLength(0)
       }).pipe(Effect.provide(sessionCatalogLayer({ dbPath: ":memory:" })))
     )
   })

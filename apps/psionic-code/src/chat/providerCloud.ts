@@ -594,7 +594,11 @@ export function parseAnthropicSsePayloadImpl(rawJson: unknown): ParsedSseChunk |
       const totalInput = (u.input_tokens ?? 0) + cached + created
       usage =
         cached > 0
-          ? { inputTokens: totalInput, outputTokens: u.output_tokens ?? 0, cachedInputTokens: cached }
+          ? {
+              inputTokens: totalInput,
+              outputTokens: u.output_tokens ?? 0,
+              cachedInputTokens: cached
+            }
           : { inputTokens: totalInput, outputTokens: u.output_tokens ?? 0 }
     }
     if (usage === undefined && finishReason === undefined) return undefined
@@ -854,7 +858,11 @@ export function parseAnthropicNonStreamingResponseImpl(
       if (typeof block.signature === "string" && block.signature.length > 0) {
         thoughtSignature = block.signature
       }
-    } else if (block.type === "tool_use" && typeof block.name === "string" && block.name.length > 0) {
+    } else if (
+      block.type === "tool_use" &&
+      typeof block.name === "string" &&
+      block.name.length > 0
+    ) {
       const id =
         typeof block.id === "string" && block.id.length > 0 ? block.id : `call_${toolCalls.length}`
       const argsStr =

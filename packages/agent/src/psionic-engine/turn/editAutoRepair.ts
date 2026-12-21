@@ -1,5 +1,6 @@
-import { getProviderRuntimeBindings } from "../providers/runtimeBindings.ts"
-export type EditAutoRepairCloudAuthLike = { readonly accessToken?: string | undefined; readonly origin?: string | undefined } | undefined
+export type EditAutoRepairCloudAuthLike =
+  | { readonly accessToken?: string | undefined; readonly origin?: string | undefined }
+  | undefined
 import { execFileSync } from "node:child_process"
 import crypto from "node:crypto"
 import fs from "node:fs"
@@ -15,11 +16,13 @@ import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import ts from "typescript"
 import {
+  LOCAL_ONLY_PROVIDER_RUNTIME_ADAPTER,
   OPENAGENTS_CARBON_MODEL_ID,
   buildOpenAgentsCloudEndpoint,
   isLocalPsionicQwen4Endpoint,
   type ChatEndpoint,
-  type ExecutionMode
+  type ExecutionMode,
+  type ProviderRuntimeAdapter
 } from "../providers/index.ts"
 export const MAX_DIFF_EDITS = 1_024
 export const MAX_CULPRIT_HUNK_LINES = 150
@@ -32,11 +35,11 @@ export interface InMemorySyntaxResult {
   readonly supported: boolean
   readonly ok: boolean
   readonly error?: string | undefined
-    readonly line?: number | undefined
+  readonly line?: number | undefined
 }
 export interface LocalizedCulpritHunk {
-    readonly postStartIdx: number
-    readonly postEndIdx: number
+  readonly postStartIdx: number
+  readonly postEndIdx: number
   readonly preHunkLines: ReadonlyArray<string>
   readonly postHunkLines: ReadonlyArray<string>
   readonly postLines: ReadonlyArray<string>
@@ -70,6 +73,7 @@ export interface AttemptPostEditAutoRepairOptions {
   readonly signal?: AbortSignal | undefined
   readonly timeoutMs?: number | undefined
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly runtimeAdapter?: ProviderRuntimeAdapter | undefined
 }
 export interface PostEditAutoRepairOutcome {
   readonly repaired: boolean
@@ -343,22 +347,29 @@ export function selectEditAutoRepairEndpoint(options: {
   readonly enableEditAutoRepair?: boolean | undefined
   readonly hasCustomFetchImpl: boolean
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly runtimeAdapter?: ProviderRuntimeAdapter | undefined
 }): ChatEndpoint | undefined {
+  const runtimeAdapter = options.runtimeAdapter ?? LOCAL_ONLY_PROVIDER_RUNTIME_ADAPTER
   if (options.enableEditAutoRepair === false) {
     return undefined
   }
-  if (getProviderRuntimeBindings().cloud.cloudEnabled && options.mode !== "local" && options.cloudAuth?.accessToken) {
+  if (
+    runtimeAdapter.cloud.cloudEnabled &&
+    options.mode !== "local" &&
+    options.cloudAuth?.accessToken
+  ) {
     return buildOpenAgentsCloudEndpoint(
       options.cloudAuth,
       OPENAGENTS_CARBON_MODEL_ID,
-      options.env
+      options.env,
+      runtimeAdapter
     )
   }
   if (options.hasCustomFetchImpl && options.enableEditAutoRepair !== true) {
     return undefined
   }
-  if (!getProviderRuntimeBindings().cloud.cloudEnabled || options.mode === "local") {
-    getProviderRuntimeBindings().assertLocalPsionicEndpointUrl(options.activeEndpoint.baseUrl, {
+  if (!runtimeAdapter.cloud.cloudEnabled || options.mode === "local") {
+    runtimeAdapter.assertLocalPsionicEndpointUrl(options.activeEndpoint.baseUrl, {
       context: "editAutoRepair",
       enforceLocalOnly: true
     })
@@ -525,8 +536,7 @@ function writeAtomicallySync(targetPath: string, payload: Buffer): void {
   } catch (err) {
     try {
       fs.rmSync(tmpPath, { force: true })
-    } catch {
-    }
+    } catch {}
     throw err
   }
 }
@@ -561,7 +571,11 @@ export async function attemptPostEditAutoRepair(
   }
   const postSyntax = checkInMemorySyntax(options.resolvedFilePath, postClean, options.cwd)
   if (!postSyntax.supported || postSyntax.ok) {
-    return { repaired: false, content: options.toolOutputContent, rejectedReason: "post_already_valid" }
+    return {
+      repaired: false,
+      content: options.toolOutputContent,
+      rejectedReason: "post_already_valid"
+    }
   }
   const localized = localizeCulpritHunk(preClean, postClean, postSyntax.line)
   if (!localized) {
@@ -576,7 +590,8 @@ export async function attemptPostEditAutoRepair(
           cloudAuth: options.cloudAuth,
           enableEditAutoRepair: options.enableEditAutoRepair,
           hasCustomFetchImpl: options.fetchImpl !== undefined,
-          env: options.env
+          env: options.env,
+          runtimeAdapter: options.runtimeAdapter
         })
   if (!options.caller && !endpoint) {
     return { repaired: false, content: options.toolOutputContent, rejectedReason: "no_endpoint" }
@@ -707,4 +722,19 @@ export async function attemptPostEditAutoRepair(
     content: options.toolOutputContent,
     rejectedReason: lastRejectReason
   }
+}
+
+export function bindEditAutoRepairRuntime(adapter: ProviderRuntimeAdapter) {
+  return Object.freeze({
+    selectEditAutoRepairEndpoint: (options: Parameters<typeof selectEditAutoRepairEndpoint>[0]) =>
+      selectEditAutoRepairEndpoint({
+        ...options,
+        runtimeAdapter: options.runtimeAdapter ?? adapter
+      }),
+    attemptPostEditAutoRepair: (options: AttemptPostEditAutoRepairOptions) =>
+      attemptPostEditAutoRepair({
+        ...options,
+        runtimeAdapter: options.runtimeAdapter ?? adapter
+      })
+  })
 }

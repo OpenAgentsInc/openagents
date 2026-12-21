@@ -188,9 +188,7 @@ function isLocalPsionicProviderToken(provider: string | undefined): boolean {
  * Coerce stale v0.1.x cloud preferences (`mode: "cloud"|"auto"`, cloud `subagentModel`,
  * non-Psionic `provider`, or remote `baseUrl`) safely to local-Psionic defaults.
  */
-export function sanitizePreferencesForLocalProfile(
-  prefs: PsionicPreferences
-): PsionicPreferences {
+export function sanitizePreferencesForLocalProfile(prefs: PsionicPreferences): PsionicPreferences {
   const next: MutablePreferencesDraft = { ...prefs }
   if (next.mode === "cloud" || next.mode === "auto") {
     next.mode = "local"
@@ -220,9 +218,7 @@ function normalizeReadPreferences(prefs: PsionicPreferences): PsionicPreferences
   return prefs
 }
 
-export function readStoredPreferencesResult(
-  homeDir: string = os.homedir()
-): ReadPreferencesResult {
+export function readStoredPreferencesResult(homeDir: string = os.homedir()): ReadPreferencesResult {
   const filePath = resolvePreferencesFilePath(homeDir)
   if (!fs.existsSync(filePath)) {
     return { preferences: undefined }

@@ -3,27 +3,18 @@ import { spawn } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { Duration, Effect, Fiber, FileSystem, Path } from "effect"
+import { Effect, type FileSystem } from "effect"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
-import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import {
   buildAgentChildEnv,
   getAgentProcessEnv,
   loadTBenchRuntimeEnvConfig
 } from "../agentEnvConfig.ts"
-import { syncPersistenceRuntime } from "../syncPersistenceLayer.ts"
-import {
-  resolveExecutableOnSystem,
-  resolveOpenAgentsHomeDir
-} from "./tbenchCatalog.ts"
+import { resolveExecutableOnSystem, resolveOpenAgentsHomeDir } from "./tbenchCatalog.ts"
 import type { TBenchComposeCommandSpec } from "./tbenchTypes.ts"
 
 export const fsExists = (fileSys: FileSystem.FileSystem, p: string): Effect.Effect<boolean> =>
   fileSys.exists(p).pipe(Effect.orElseSucceed(() => false))
-
-export const runWithNodeFs = <A, E>(
-  effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>
-): Promise<A> => syncPersistenceRuntime.runPromise(effect.pipe(Effect.provide(NodePersistenceLayer)))
 
 export interface SpawnCommandResult {
   readonly exitCode: number
@@ -84,23 +75,27 @@ export const buildDockerEnv = (
   return base
 }
 
-export const runStreamingCommandEffect = (options: {
-  readonly bin: string
-  readonly args: ReadonlyArray<string>
-  readonly cwd?: string | undefined
-  readonly env?: NodeJS.ProcessEnv | undefined
-  readonly stdinText?: string | undefined
-  readonly timeoutMs: number
-  readonly maxOutputChars?: number | undefined
-  readonly onLine?: ((line: string) => void) | undefined
-}): Effect.Effect<SpawnCommandResult> =>
-  Effect.gen(function* () {
+const runStreamingCommandWithSignal = (
+  options: {
+    readonly bin: string
+    readonly args: ReadonlyArray<string>
+    readonly cwd?: string | undefined
+    readonly env?: NodeJS.ProcessEnv | undefined
+    readonly stdinText?: string | undefined
+    readonly timeoutMs: number
+    readonly maxOutputChars?: number | undefined
+    readonly onLine?: ((line: string) => void) | undefined
+  },
+  signal?: AbortSignal
+): Promise<SpawnCommandResult> =>
+  new Promise<SpawnCommandResult>((resolve) => {
     const maxChars = options.maxOutputChars ?? 32_000
     let stdout = ""
     let stderr = ""
     let combined = ""
     let lineBuf = ""
     let timedOut = false
+    let settled = false
 
     const appendBounded = (prev: string, chunk: string): string => {
       const next = prev + chunk
@@ -127,106 +122,108 @@ export const runStreamingCommandEffect = (options: {
       })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      return {
+      resolve({
         exitCode: 127,
         timedOut: false,
         stdout: "",
         stderr: msg,
         combined: msg
-      }
+      })
+      return
     }
 
-    const timeoutFiber = yield* Effect.forkChild(
-      Effect.sleep(Duration.millis(Math.max(1_000, options.timeoutMs))).pipe(
-        Effect.andThen(
-          Effect.sync(() => {
-            timedOut = true
-            try {
-              child.kill("SIGTERM")
-            } catch (err) {
-              recordNonFatalError("tbenchRuntime.killSigterm", err)
-            }
-          })
-        ),
-        Effect.andThen(Effect.sleep(Duration.millis(1_500))),
-        Effect.andThen(
-          Effect.sync(() => {
-            try {
-              child.kill("SIGKILL")
-            } catch (err) {
-              recordNonFatalError("tbenchRuntime.killSigkill", err)
-            }
-          })
-        )
-      )
-    )
-
-    return yield* Effect.callback<SpawnCommandResult>((resume) => {
-      let settled = false
-      const cleanup = (): void => {
-        child.stdout?.off("data", onStdout)
-        child.stderr?.off("data", onStderr)
-        child.off("error", onError)
-        child.off("close", onClose)
-      }
-      const onStdout = (buf: Buffer): void => {
-        const text = buf.toString("utf8")
-        stdout = appendBounded(stdout, text)
-        combined = appendBounded(combined, text)
-        flushLines(text)
-      }
-      const onStderr = (buf: Buffer): void => {
-        const text = buf.toString("utf8")
-        stderr = appendBounded(stderr, text)
-        combined = appendBounded(combined, text)
-        flushLines(text)
-      }
-      const finish = (code: number): void => {
-        if (settled) return
-        settled = true
-        cleanup()
-        if (lineBuf.trim().length > 0) {
-          options.onLine?.(lineBuf.trim())
-        }
-        resume(
-          Effect.succeed({
-            exitCode: code,
-            timedOut,
-            stdout,
-            stderr,
-            combined
-          })
-        )
-      }
-      const onError = (err: Error): void => {
-        stderr = appendBounded(stderr, `\n${err.message}`)
-        combined = appendBounded(combined, `\n${err.message}`)
-        finish(127)
-      }
-      const onClose = (code: number | null): void => {
-        finish(typeof code === "number" ? code : timedOut ? 124 : 1)
-      }
-
-      child.stdout?.on("data", onStdout)
-      child.stderr?.on("data", onStderr)
-      child.on("error", onError)
-      child.on("close", onClose)
-
-      if (options.stdinText !== undefined) {
-        child.stdin?.write(options.stdinText)
-      }
-      child.stdin?.end()
-
-      return Effect.sync(() => {
-        settled = true
-        cleanup()
+    let killEscalationTimer: ReturnType<typeof setTimeout> | undefined
+    const timeoutTimer = setTimeout(
+      () => {
+        timedOut = true
         try {
           child.kill("SIGTERM")
         } catch (err) {
-          recordNonFatalError("tbenchRuntime.interruptKill", err)
+          recordNonFatalError("tbenchRuntime.killSigterm", err)
         }
+        killEscalationTimer = setTimeout(() => {
+          try {
+            child.kill("SIGKILL")
+          } catch (err) {
+            recordNonFatalError("tbenchRuntime.killSigkill", err)
+          }
+        }, 1_500)
+        killEscalationTimer.unref?.()
+      },
+      Math.max(1_000, options.timeoutMs)
+    )
+    timeoutTimer.unref?.()
+
+    const onAbort = (): void => {
+      try {
+        child.kill("SIGTERM")
+      } catch (err) {
+        recordNonFatalError("tbenchRuntime.interruptKill", err)
+      }
+    }
+    if (signal) {
+      if (signal.aborted) {
+        onAbort()
+      } else {
+        signal.addEventListener("abort", onAbort, { once: true })
+      }
+    }
+
+    const cleanup = (): void => {
+      clearTimeout(timeoutTimer)
+      if (killEscalationTimer !== undefined) clearTimeout(killEscalationTimer)
+      signal?.removeEventListener("abort", onAbort)
+      child.stdout?.off("data", onStdout)
+      child.stderr?.off("data", onStderr)
+      child.off("error", onError)
+      child.off("close", onClose)
+    }
+
+    const onStdout = (buf: Buffer): void => {
+      const text = buf.toString("utf8")
+      stdout = appendBounded(stdout, text)
+      combined = appendBounded(combined, text)
+      flushLines(text)
+    }
+    const onStderr = (buf: Buffer): void => {
+      const text = buf.toString("utf8")
+      stderr = appendBounded(stderr, text)
+      combined = appendBounded(combined, text)
+      flushLines(text)
+    }
+    const finish = (code: number): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      if (lineBuf.trim().length > 0) {
+        options.onLine?.(lineBuf.trim())
+      }
+      resolve({
+        exitCode: code,
+        timedOut,
+        stdout,
+        stderr,
+        combined
       })
-    }).pipe(Effect.ensuring(Fiber.interrupt(timeoutFiber)))
+    }
+    const onError = (err: Error): void => {
+      stderr = appendBounded(stderr, `\n${err.message}`)
+      combined = appendBounded(combined, `\n${err.message}`)
+      finish(127)
+    }
+    const onClose = (code: number | null): void => {
+      finish(typeof code === "number" ? code : timedOut ? 124 : 1)
+    }
+
+    child.stdout?.on("data", onStdout)
+    child.stderr?.on("data", onStderr)
+    child.on("error", onError)
+    child.on("close", onClose)
+
+    if (options.stdinText !== undefined) {
+      child.stdin?.write(options.stdinText)
+    }
+    child.stdin?.end()
   })
 
 export const runStreamingCommand = (options: {
@@ -238,7 +235,27 @@ export const runStreamingCommand = (options: {
   readonly timeoutMs: number
   readonly maxOutputChars?: number | undefined
   readonly onLine?: ((line: string) => void) | undefined
-}): Promise<SpawnCommandResult> => syncPersistenceRuntime.runPromise(runStreamingCommandEffect(options))
+}): Promise<SpawnCommandResult> => runStreamingCommandWithSignal(options)
+
+export const runStreamingCommandEffect = (options: {
+  readonly bin: string
+  readonly args: ReadonlyArray<string>
+  readonly cwd?: string | undefined
+  readonly env?: NodeJS.ProcessEnv | undefined
+  readonly stdinText?: string | undefined
+  readonly timeoutMs: number
+  readonly maxOutputChars?: number | undefined
+  readonly onLine?: ((line: string) => void) | undefined
+}): Effect.Effect<SpawnCommandResult> =>
+  Effect.callback<SpawnCommandResult>((resume) => {
+    const controller = new AbortController()
+    void runStreamingCommandWithSignal(options, controller.signal).then((result) => {
+      resume(Effect.succeed(result))
+    })
+    return Effect.sync(() => {
+      controller.abort()
+    })
+  })
 
 export type TBenchCommandRunner = typeof runStreamingCommand
 

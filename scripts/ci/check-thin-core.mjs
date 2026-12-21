@@ -27,6 +27,7 @@ import ts from "typescript"
 export const MAX_CORE_FILE_LINES = 2000
 export const MAX_PSIONIC_CODE_DEPENDENCIES = 9
 export const MAX_CLI_COLD_START_MEDIAN_MS = 150
+export const MAX_STATEMENTS_PER_LINE = 3
 export const MAX_TURN0_LIVE_HEADLESS_CHARS_BASELINE = 16480
 export const MAX_TURN0_LIVE_LEAN_CHARS_BASELINE = 19820
 
@@ -295,6 +296,54 @@ export const ROOT_EDGE_RUNNER_ALLOWLIST = Object.freeze({
 })
 
 /**
+ * Explicit root/edge `ManagedRuntime` boundary owners permitted to invoke `<runtime>.run*`.
+ * Interior feature, chat, TUI, CLI, plugin, tbench, and sidecar-client modules are forbidden (`0`).
+ */
+export const MANAGED_RUNTIME_BOUNDARY_OWNERS = Object.freeze(
+  new Set([
+    "apps/psionic-code/src/modes/acpStdioTransport.ts",
+    "packages/agent/src/OpenAgentsEngine.ts",
+    "packages/agent/src/engine/backgroundJobTracker.ts",
+    "packages/agent/src/engine/engineInternals.ts",
+    "packages/agent/src/engine/eventProjector.ts",
+    "packages/agent/src/engine/sessionOperations.ts",
+    "packages/agent/src/engine/subagentQueries.ts",
+    "packages/agent/src/engine/subagentTracker.ts",
+    "packages/agent/src/harness/locksAndBudget.ts",
+    "packages/agent/src/lspNamespace.ts",
+    "packages/agent/src/mcp/sessionMcpHost.ts",
+    "packages/agent/src/sandbox/shellOutputWatchdog.ts",
+    "packages/agent/src/sidecars/HttpSidecarSupervisor.ts",
+    "packages/agent/src/sidecars/httpSidecarDrainAndTelemetry.ts",
+    "packages/agent/src/sidecars/psionicManager.ts",
+    "packages/agent/src/sidecars/swarmSeedManager.ts"
+  ])
+)
+
+/**
+ * Synchronous Effect-primitive / `SyncCompatPersistenceLayer` boundary files permitted ONLY
+ * synchronous `runSync` / `runSyncExit` (`0` `runPromise`, `0` `runFork`, `0` `agentEnvRuntime`).
+ */
+export const SYNC_RUN_ONLY_BOUNDARY_FILES = Object.freeze(
+  new Set([
+    "apps/psionic-code/src/cliArgs.ts",
+    "apps/psionic-code/src/tui/state/sessionStore.ts",
+    "packages/agent/src/agentStores.ts",
+    "packages/agent/src/psionic-engine/sqlite/sessionCatalog.ts",
+    "packages/agent/src/sandbox/hostShellSandbox.ts",
+    "packages/agent/src/workspaceIndex.ts"
+  ])
+)
+
+/**
+ * Post-Wave-2 integration allowlists (`0` entries — all interior runtime `.run*`
+ * escapes and `;`-packed multi-statement lines burned down across both Wave 2 branches).
+ */
+export const PENDING_WAVE2_ENGINE_MERGE_RUNTIME_FILES = Object.freeze(new Set())
+
+export const PENDING_WAVE2_ENGINE_MERGE_PACKED_FILES = Object.freeze(new Set())
+
+/**
  * Frozen `7b15360f07` upper bounds for partitioned `> 2,000`-LOC allowlist files.
  * Allowlist JSON files may ONLY shrink or delete entries — never add keys or raise ceilings.
  */
@@ -535,9 +584,26 @@ export function analyzeSourceFileAst(relPath, content) {
   const runWithCalls = []
   const managedRuntimeCalls = []
   const runMainCalls = []
+  const runtimeMethodCalls = []
+  const packedStatementLinesMap = new Map()
   const moduleSpecifiers = []
 
   const lineOf = (node) => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+
+  const checkStatementContainer = (statements) => {
+    const perLineCounts = new Map()
+    for (const st of statements) {
+      if (ts.isEmptyStatement(st)) continue
+      const ln = lineOf(st)
+      perLineCounts.set(ln, (perLineCounts.get(ln) ?? 0) + 1)
+    }
+    for (const [ln, count] of perLineCounts) {
+      if (count > MAX_STATEMENTS_PER_LINE) {
+        const prev = packedStatementLinesMap.get(ln) ?? 0
+        if (count > prev) packedStatementLinesMap.set(ln, count)
+      }
+    }
+  }
 
   const recordModuleSpecifier = (litNode) => {
     if (litNode && ts.isStringLiteralLike(litNode)) {
@@ -621,6 +687,14 @@ export function analyzeSourceFileAst(relPath, content) {
   }
 
   const visit = (node) => {
+    if (
+      ts.isSourceFile(node) ||
+      ts.isBlock(node) ||
+      ts.isCaseClause(node) ||
+      ts.isDefaultClause(node)
+    ) {
+      checkStatementContainer(node.statements)
+    }
     if (ts.isCallExpression(node)) {
       if (node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments.length >= 1) {
         recordModuleSpecifier(unwrapExpression(node.arguments[0]))
@@ -683,7 +757,23 @@ export function analyzeSourceFileAst(relPath, content) {
                 method: `${objName}.runMain`,
                 inMainGuard: isInsideStandaloneProcessArgvIfGuard(node, sf)
               })
+            } else if (DIRECT_EFFECT_RUN_METHODS.has(prop)) {
+              runtimeMethodCalls.push({
+                line: lineOf(node),
+                receiver: objName,
+                method: prop,
+                isSyncOnly: prop === "runSync" || prop === "runSyncExit",
+                inMainGuard: isInsideStandaloneProcessArgvIfGuard(node, sf)
+              })
             }
+          } else if (DIRECT_EFFECT_RUN_METHODS.has(prop)) {
+            runtimeMethodCalls.push({
+              line: lineOf(node),
+              receiver: obj.getText(sf),
+              method: prop,
+              isSyncOnly: prop === "runSync" || prop === "runSyncExit",
+              inMainGuard: isInsideStandaloneProcessArgvIfGuard(node, sf)
+            })
           }
         }
       }
@@ -693,11 +783,17 @@ export function analyzeSourceFileAst(relPath, content) {
 
   visit(sf)
 
+  const packedStatementLines = [...packedStatementLinesMap.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([line, statementCount]) => ({ line, statementCount }))
+
   return {
     directRunCalls,
     runWithCalls,
     managedRuntimeCalls,
     runMainCalls,
+    runtimeMethodCalls,
+    packedStatementLines,
     moduleSpecifiers
   }
 }
@@ -929,6 +1025,7 @@ export function auditThinCoreWorkspace(options = {}) {
   let totalRunWith = 0
   let totalManagedRuntime = 0
   let totalRunMain = 0
+  let totalRuntimeMethodCalls = 0
   const directRunByFile = new Map()
 
   for (const { abs, rel } of coreFiles) {
@@ -951,11 +1048,13 @@ export function auditThinCoreWorkspace(options = {}) {
     const runWithCount = ast.runWithCalls.length
     const managedCount = ast.managedRuntimeCalls.length
     const runMainCount = ast.runMainCalls.length
+    const runtimeMethodCount = ast.runtimeMethodCalls.length
 
     totalDirectRuns += directCount
     totalRunWith += runWithCount
     totalManagedRuntime += managedCount
     totalRunMain += runMainCount
+    totalRuntimeMethodCalls += runtimeMethodCount
     directRunByFile.set(rel, directCount)
 
     const perm = ROOT_EDGE_RUNNER_ALLOWLIST[rel] ?? {
@@ -993,6 +1092,64 @@ export function auditThinCoreWorkspace(options = {}) {
       const locs = ast.runMainCalls.map((c) => `L${c.line}:${c.method}`).join(", ")
       violations.push(
         `${rel}: ${runMainCount} Runtime.runMain call(s) [${locs}] exceed permanent entrypoint ceiling ${allowedRunMain}`
+      )
+    }
+
+    // Enforce zero interior `<runtime>.(runPromise|runSync|runFork|...)` substitution escapes
+    if (runtimeMethodCount > 0) {
+      if (
+        MANAGED_RUNTIME_BOUNDARY_OWNERS.has(rel) ||
+        PENDING_WAVE2_ENGINE_MERGE_RUNTIME_FILES.has(rel) ||
+        (rel === "packages/agent/src/agentEnvConfig.ts" &&
+          PENDING_WAVE2_ENGINE_MERGE_RUNTIME_FILES.size > 0)
+      ) {
+        // Permitted root/edge ManagedRuntime owner or pending Wave-2 Worker B merge file
+      } else if (
+        SYNC_RUN_ONLY_BOUNDARY_FILES.has(rel) ||
+        rel === "packages/agent/src/agentEnvConfig.ts"
+      ) {
+        const illegalSyncCalls = ast.runtimeMethodCalls.filter(
+          (c) => !c.isSyncOnly || c.receiver.includes("agentEnvRuntime")
+        )
+        if (illegalSyncCalls.length > 0) {
+          const locs = illegalSyncCalls
+            .map((c) => `L${c.line}:${c.receiver}.${c.method}`)
+            .join(", ")
+          violations.push(
+            `${rel}: syncRunOnly boundary forbids async/fork/agentEnvRuntime call(s) [${locs}] (only synchronous runSync/runSyncExit allowed)`
+          )
+        }
+      } else if (rel === "packages/agent/src/runner/psionicRunnerHost.ts") {
+        const unguarded = ast.runtimeMethodCalls.filter((c) => !c.inMainGuard)
+        if (unguarded.length > 0 || runtimeMethodCount > 1) {
+          const locs = ast.runtimeMethodCalls
+            .map((c) => `L${c.line}:${c.receiver}.${c.method}`)
+            .join(", ")
+          violations.push(
+            `${rel}: runtime.run* call(s) [${locs}] forbidden outside standalone process.argv daemon guard`
+          )
+        }
+      } else {
+        const locs = ast.runtimeMethodCalls
+          .map((c) => `L${c.line}:${c.receiver}.${c.method}`)
+          .join(", ")
+        violations.push(
+          `${rel}: ${runtimeMethodCount} interior runtime.run* escape(s) [${locs}] forbidden outside root/edge entrypoints`
+        )
+      }
+    }
+
+    // Enforce 1-statement-per-line formatting (block `;`-packed line-compression hacks)
+    if (
+      ast.packedStatementLines.length > 0 &&
+      !PENDING_WAVE2_ENGINE_MERGE_PACKED_FILES.has(rel)
+    ) {
+      const locs = ast.packedStatementLines
+        .slice(0, 6)
+        .map((p) => `L${p.line}(${p.statementCount} stmts)`)
+        .join(", ")
+      violations.push(
+        `${rel}: ${ast.packedStatementLines.length} multi-statement ;-packed line(s) [${locs}] exceed ${MAX_STATEMENTS_PER_LINE} statements/line`
       )
     }
 
@@ -1049,7 +1206,8 @@ export function auditThinCoreWorkspace(options = {}) {
       directRun: totalDirectRuns,
       runWith: totalRunWith,
       managedRuntime: totalManagedRuntime,
-      runMain: totalRunMain
+      runMain: totalRunMain,
+      runtimeMethod: totalRuntimeMethodCalls
     },
     violations
   }

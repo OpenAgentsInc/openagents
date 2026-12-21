@@ -11,7 +11,6 @@ import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
-import { agentEnvRuntime } from "../agentEnvConfig.ts"
 import {
   removeServiceRegistrationIfOwnedSync,
   start as startServerProcess,
@@ -42,242 +41,239 @@ interface LiveSubprocessSession {
   lastExitCode: number | null
 }
 
-export async function runPsionicRunnerServiceHost(opts: {
+export function runPsionicRunnerServiceHost(opts: {
   readonly stateRootDir: string
   readonly version: string
   readonly runnerId?: string | undefined
-}): Promise<{
-  readonly stop: () => Promise<void>
+}): Effect.Effect<{
+  readonly stopEffect: Effect.Effect<void>
   readonly awaitExitGateEffect: Effect.Effect<void>
 }> {
-  const stateRootDir = path.resolve(opts.stateRootDir)
-  const serviceFile = path.join(stateRootDir, "service.json")
-  const runnerId =
-    opts.runnerId ?? `runner-${Date.now()}-${randomBytes(4).toString("hex")}`
-  const outboxRoot = path.join(stateRootDir, "session-event-outbox")
-  const outbox = new SessionEventOutbox({
-    outboxRoot,
-    runnerId,
-    pid: process.pid,
-    version: opts.version
-  })
-  const handled = new HandledMessagesLedger(path.join(stateRootDir, "handled-messages"))
-  denyStaleToolApprovalsOnRecovery({ outboxRoot, ownRunnerId: runnerId, targetOutbox: outbox })
-  mergeAdoptedOutboxes({ outboxRoot, ownRunnerId: runnerId, targetOutbox: outbox })
-
-  const sessions = new Map<string, LiveSubprocessSession>()
-  const startedAtMs = Date.now()
-  let supersededAtMs: number | null = null
-  let stoppingAtMs: number | null = null
-  let startedRef: StartedServerProcess | null = null
-  const { scope, exitGate } = agentEnvRuntime.runSync(
-    Effect.gen(function* () {
-      const createdScope = yield* Scope.make()
-      const createdGate = yield* Deferred.make<void>()
-      return { scope: createdScope, exitGate: createdGate }
+  return Effect.gen(function* () {
+    const stateRootDir = path.resolve(opts.stateRootDir)
+    const serviceFile = path.join(stateRootDir, "service.json")
+    const runnerId = opts.runnerId ?? `runner-${Date.now()}-${randomBytes(4).toString("hex")}`
+    const outboxRoot = path.join(stateRootDir, "session-event-outbox")
+    const outbox = new SessionEventOutbox({
+      outboxRoot,
+      runnerId,
+      pid: process.pid,
+      version: opts.version
     })
-  )
+    const handled = new HandledMessagesLedger(path.join(stateRootDir, "handled-messages"))
+    denyStaleToolApprovalsOnRecovery({ outboxRoot, ownRunnerId: runnerId, targetOutbox: outbox })
+    mergeAdoptedOutboxes({ outboxRoot, ownRunnerId: runnerId, targetOutbox: outbox })
 
-  const emitOutboxEvent = (
-    sessionId: string,
-    kind: string,
-    payload: Readonly<Record<string, unknown>>
-  ) => {
-    const appended = outbox.appendEvent({ sessionId, kind, payload })
-    startedRef?.handle.feed.publishSync({
-      type: "session.log",
-      sessionID: sessionId,
-      data: { runnerEvent: appended }
-    })
-    return appended
-  }
+    const sessions = new Map<string, LiveSubprocessSession>()
+    const startedAtMs = Date.now()
+    let supersededAtMs: number | null = null
+    let stoppingAtMs: number | null = null
+    let startedRef: StartedServerProcess | null = null
+    const scope = yield* Scope.make()
+    const exitGate = yield* Deferred.make<void>()
 
-  const checkSupersededDrainExit = () => {
-    if (supersededAtMs === null) return
-    const hasRunning = [...sessions.values()].some((s) => s.status === "running")
-    if (!hasRunning) {
-      outbox.markDrained()
-      Deferred.doneUnsafe(exitGate, Exit.void)
+    const emitOutboxEvent = (
+      sessionId: string,
+      kind: string,
+      payload: Readonly<Record<string, unknown>>
+    ) => {
+      const appended = outbox.appendEvent({ sessionId, kind, payload })
+      startedRef?.handle.feed.publishSync({
+        type: "session.log",
+        sessionID: sessionId,
+        data: { runnerEvent: appended }
+      })
+      return appended
     }
-  }
 
-  const dispatchCommand = async (
-    cmd: string,
-    args: Record<string, unknown>
-  ): Promise<unknown> => {
-    switch (cmd) {
-      case "health": {
-        const running = [...sessions.values()].filter((s) => s.status === "running").length
-        return {
-          ok: true,
-          runnerId,
-          pid: process.pid,
-          version: opts.version,
-          activeSessions: running,
-          totalSessions: sessions.size,
-          warmProcesses: sessions.size - running,
-          supersededAtMs,
-          stoppingAtMs
-        } satisfies RunnerHealthSnapshot
+    const checkSupersededDrainExit = () => {
+      if (supersededAtMs === null) return
+      const hasRunning = [...sessions.values()].some((s) => s.status === "running")
+      if (!hasRunning) {
+        outbox.markDrained()
+        Deferred.doneUnsafe(exitGate, Exit.void)
       }
-      case "mergeAdoptedOutboxes": {
-        const adopted = mergeAdoptedOutboxes({
-          outboxRoot,
-          ownRunnerId: runnerId,
-          targetOutbox: outbox
-        })
-        return { adoptedCount: adopted.length }
-      }
-      case "getUnackedEvents": {
-        const sid = typeof args["sessionId"] === "string" ? args["sessionId"] : undefined
-        return { events: outbox.getUnackedEvents(sid) }
-      }
-      case "ackEvents": {
-        const seq = typeof args["seq"] === "number" ? args["seq"] : 0
-        outbox.ackUpToSeq(seq)
-        return { ok: true }
-      }
-      case "getSessionLiveStates": {
-        const list: Array<RunnerSessionLiveState> = []
-        const allIds = new Set<string>([
-          ...sessions.keys(),
-          ...outbox.getPendingRequests().map((r) => r.sessionId)
-        ])
-        for (const sid of allIds) {
-          const live = sessions.get(sid)
-          const pendingReqs = outbox.getPendingRequests(sid)
-          list.push({
-            sessionId: sid,
-            runtime: live?.runtime ?? "psionic",
-            cwd: live?.cwd ?? stateRootDir,
-            status:
-              live?.status === "exited"
-                ? live.lastExitCode === 0 || live.lastExitCode === null
-                  ? "completed"
-                  : "failed"
-                : (live?.status ?? "idle"),
-            pid: live?.pid ?? null,
-            startedAtMs: live?.startedAtMs ?? startedAtMs,
-            updatedAtMs: live?.lastActivityAtMs ?? startedAtMs,
-            acceptedMessageIds: handled.loaded(sid),
-            pendingRequestIds: pendingReqs.map((r) => r.requestId),
-            pendingRequests: pendingReqs
+    }
+
+    const dispatchCommand = async (
+      cmd: string,
+      args: Record<string, unknown>
+    ): Promise<unknown> => {
+      switch (cmd) {
+        case "health": {
+          const running = [...sessions.values()].filter((s) => s.status === "running").length
+          return {
+            ok: true,
+            runnerId,
+            pid: process.pid,
+            version: opts.version,
+            activeSessions: running,
+            totalSessions: sessions.size,
+            warmProcesses: sessions.size - running,
+            supersededAtMs,
+            stoppingAtMs
+          } satisfies RunnerHealthSnapshot
+        }
+        case "mergeAdoptedOutboxes": {
+          const adopted = mergeAdoptedOutboxes({
+            outboxRoot,
+            ownRunnerId: runnerId,
+            targetOutbox: outbox
           })
+          return { adoptedCount: adopted.length }
         }
-        return { sessions: list }
-      }
-      case "spawnSession": {
-        const req = args as unknown as SpawnRunnerSessionRequest
-        if (req.messageId && !handled.markHandled(req.sessionId, req.messageId)) {
-          return { deduplicated: true, pid: sessions.get(req.sessionId)?.pid ?? null }
+        case "getUnackedEvents": {
+          const sid = typeof args["sessionId"] === "string" ? args["sessionId"] : undefined
+          return { events: outbox.getUnackedEvents(sid) }
         }
-        const prev = sessions.get(req.sessionId)
-        if (prev?.child && prev.status === "running") {
+        case "ackEvents": {
+          const seq = typeof args["seq"] === "number" ? args["seq"] : 0
+          outbox.ackUpToSeq(seq)
+          return { ok: true }
+        }
+        case "getSessionLiveStates": {
+          const list: Array<RunnerSessionLiveState> = []
+          const allIds = new Set<string>([
+            ...sessions.keys(),
+            ...outbox.getPendingRequests().map((r) => r.sessionId)
+          ])
+          for (const sid of allIds) {
+            const live = sessions.get(sid)
+            const pendingReqs = outbox.getPendingRequests(sid)
+            list.push({
+              sessionId: sid,
+              runtime: live?.runtime ?? "psionic",
+              cwd: live?.cwd ?? stateRootDir,
+              status:
+                live?.status === "exited"
+                  ? live.lastExitCode === 0 || live.lastExitCode === null
+                    ? "completed"
+                    : "failed"
+                  : (live?.status ?? "idle"),
+              pid: live?.pid ?? null,
+              startedAtMs: live?.startedAtMs ?? startedAtMs,
+              updatedAtMs: live?.lastActivityAtMs ?? startedAtMs,
+              acceptedMessageIds: handled.loaded(sid),
+              pendingRequestIds: pendingReqs.map((r) => r.requestId),
+              pendingRequests: pendingReqs
+            })
+          }
+          return { sessions: list }
+        }
+        case "spawnSession": {
+          const req = args as unknown as SpawnRunnerSessionRequest
+          if (req.messageId && !handled.markHandled(req.sessionId, req.messageId)) {
+            return { deduplicated: true, pid: sessions.get(req.sessionId)?.pid ?? null }
+          }
+          const prev = sessions.get(req.sessionId)
+          if (prev?.child && prev.status === "running") {
+            try {
+              prev.child.kill("SIGTERM")
+            } catch {
+              // Ignore
+            }
+          }
+          const child = spawn(req.command, [...(req.args ?? [])], {
+            cwd: req.cwd,
+            env: { ...process.env, ...(req.env ?? {}), SSH_CONNECTION: "1" },
+            stdio: ["pipe", "pipe", "pipe"]
+          })
+          if (req.initialStdin) {
+            child.stdin.write(req.initialStdin)
+          }
+          const nowMs = Date.now()
+          const entry: LiveSubprocessSession = {
+            sessionId: req.sessionId,
+            runtime: req.runtime,
+            cwd: req.cwd,
+            startedAtMs: nowMs,
+            child,
+            pid: child.pid ?? null,
+            status: "running",
+            lastActivityAtMs: nowMs,
+            lastExitCode: null
+          }
+          sessions.set(req.sessionId, entry)
+
+          const attachLines = (
+            stream: NodeJS.ReadableStream | null,
+            kind: "stdout_line" | "stderr_line"
+          ) => {
+            if (!stream) return
+            const rl = readline.createInterface({ input: stream, crlfDelay: Infinity })
+            rl.on("line", (line) => {
+              entry.lastActivityAtMs = Date.now()
+              emitOutboxEvent(req.sessionId, kind, { line })
+            })
+          }
+          attachLines(child.stdout, "stdout_line")
+          attachLines(child.stderr, "stderr_line")
+          child.once("exit", (code, sig) => {
+            entry.status = "exited"
+            entry.lastExitCode = code
+            entry.lastActivityAtMs = Date.now()
+            emitOutboxEvent(req.sessionId, "process_exit", { code, signal: sig })
+            checkSupersededDrainExit()
+          })
+          return { deduplicated: false, pid: entry.pid }
+        }
+        case "sendSessionInput": {
+          const sid = String(args["sessionId"] ?? "")
+          const msgId = typeof args["messageId"] === "string" ? args["messageId"] : undefined
+          if (msgId && !handled.markHandled(sid, msgId)) {
+            return { deduplicated: true }
+          }
+          const entry = sessions.get(sid)
+          if (entry?.child && entry.status === "running") {
+            entry.child.stdin?.write(String(args["data"] ?? ""))
+            if (args["markIdle"] === true) entry.status = "idle"
+          }
+          return { deduplicated: false }
+        }
+        case "registerPendingRequest": {
+          const req: RunnerPendingRequest = {
+            requestId:
+              typeof args["requestId"] === "string" && args["requestId"].trim()
+                ? args["requestId"].trim()
+                : `req_${randomUUID().slice(0, 12)}`,
+            sessionId: String(args["sessionId"] ?? ""),
+            kind: args["kind"] === "question" ? "question" : "toolApproval",
+            payload: (args["payload"] as Record<string, unknown>) ?? {},
+            createdAtMs: Date.now()
+          }
+          outbox.recordPendingRequest(req)
+          emitOutboxEvent(req.sessionId, "pending_request_registered", { request: req })
+          return req
+        }
+        case "resolvePendingRequest": {
+          const resolved = outbox.resolvePendingRequest(String(args["requestId"] ?? ""))
+          if (!resolved) return { resolved: false }
+          if (typeof args["stdinReply"] === "string") {
+            sessions.get(resolved.sessionId)?.child?.stdin?.write(args["stdinReply"])
+          }
+          emitOutboxEvent(resolved.sessionId, "pending_request_resolved", {
+            requestId: resolved.requestId,
+            decision: String(args["decision"] ?? "")
+          })
+          return { resolved: true, sessionId: resolved.sessionId }
+        }
+        case "cancelSession": {
+          const sid = String(args["sessionId"] ?? "")
+          const entry = sessions.get(sid)
+          if (!entry?.child || entry.status !== "running") return { cancelled: false }
           try {
-            prev.child.kill("SIGTERM")
+            entry.child.kill("SIGTERM")
           } catch {
             // Ignore
           }
+          return { cancelled: true }
         }
-        const child = spawn(req.command, [...(req.args ?? [])], {
-          cwd: req.cwd,
-          env: { ...process.env, ...(req.env ?? {}), SSH_CONNECTION: "1" },
-          stdio: ["pipe", "pipe", "pipe"]
-        })
-        if (req.initialStdin) {
-          child.stdin.write(req.initialStdin)
-        }
-        const nowMs = Date.now()
-        const entry: LiveSubprocessSession = {
-          sessionId: req.sessionId,
-          runtime: req.runtime,
-          cwd: req.cwd,
-          startedAtMs: nowMs,
-          child,
-          pid: child.pid ?? null,
-          status: "running",
-          lastActivityAtMs: nowMs,
-          lastExitCode: null
-        }
-        sessions.set(req.sessionId, entry)
-
-        const attachLines = (stream: NodeJS.ReadableStream | null, kind: "stdout_line" | "stderr_line") => {
-          if (!stream) return
-          const rl = readline.createInterface({ input: stream, crlfDelay: Infinity })
-          rl.on("line", (line) => {
-            entry.lastActivityAtMs = Date.now()
-            emitOutboxEvent(req.sessionId, kind, { line })
-          })
-        }
-        attachLines(child.stdout, "stdout_line")
-        attachLines(child.stderr, "stderr_line")
-        child.once("exit", (code, sig) => {
-          entry.status = "exited"
-          entry.lastExitCode = code
-          entry.lastActivityAtMs = Date.now()
-          emitOutboxEvent(req.sessionId, "process_exit", { code, signal: sig })
-          checkSupersededDrainExit()
-        })
-        return { deduplicated: false, pid: entry.pid }
+        default:
+          throw new Error(`Unsupported runner command: ${cmd}`)
       }
-      case "sendSessionInput": {
-        const sid = String(args["sessionId"] ?? "")
-        const msgId = typeof args["messageId"] === "string" ? args["messageId"] : undefined
-        if (msgId && !handled.markHandled(sid, msgId)) {
-          return { deduplicated: true }
-        }
-        const entry = sessions.get(sid)
-        if (entry?.child && entry.status === "running") {
-          entry.child.stdin?.write(String(args["data"] ?? ""))
-          if (args["markIdle"] === true) entry.status = "idle"
-        }
-        return { deduplicated: false }
-      }
-      case "registerPendingRequest": {
-        const req: RunnerPendingRequest = {
-          requestId:
-            typeof args["requestId"] === "string" && args["requestId"].trim()
-              ? args["requestId"].trim()
-              : `req_${randomUUID().slice(0, 12)}`,
-          sessionId: String(args["sessionId"] ?? ""),
-          kind: args["kind"] === "question" ? "question" : "toolApproval",
-          payload: (args["payload"] as Record<string, unknown>) ?? {},
-          createdAtMs: Date.now()
-        }
-        outbox.recordPendingRequest(req)
-        emitOutboxEvent(req.sessionId, "pending_request_registered", { request: req })
-        return req
-      }
-      case "resolvePendingRequest": {
-        const resolved = outbox.resolvePendingRequest(String(args["requestId"] ?? ""))
-        if (!resolved) return { resolved: false }
-        if (typeof args["stdinReply"] === "string") {
-          sessions.get(resolved.sessionId)?.child?.stdin?.write(args["stdinReply"])
-        }
-        emitOutboxEvent(resolved.sessionId, "pending_request_resolved", {
-          requestId: resolved.requestId,
-          decision: String(args["decision"] ?? "")
-        })
-        return { resolved: true, sessionId: resolved.sessionId }
-      }
-      case "cancelSession": {
-        const sid = String(args["sessionId"] ?? "")
-        const entry = sessions.get(sid)
-        if (!entry?.child || entry.status !== "running") return { cancelled: false }
-        try {
-          entry.child.kill("SIGTERM")
-        } catch {
-          // Ignore
-        }
-        return { cancelled: true }
-      }
-      default:
-        throw new Error(`Unsupported runner command: ${cmd}`)
     }
-  }
 
-  startedRef = await agentEnvRuntime.runPromise(
-    startServerProcess({
+    startedRef = yield* startServerProcess({
       serverId: runnerId,
       version: opts.version,
       serviceFile,
@@ -319,35 +315,33 @@ export async function runPsionicRunnerServiceHost(opts: {
         }
         return null
       }
-    }).pipe(Scope.provide(scope))
-  )
+    }).pipe(Scope.provide(scope), Effect.orDie)
 
-  const stopEffect: Effect.Effect<void> = Effect.gen(function* () {
-    if (startedRef) {
-      yield* startedRef.stop.pipe(Effect.ignore)
-      startedRef = null
+    const stopEffect: Effect.Effect<void> = Effect.gen(function* () {
+      if (startedRef) {
+        yield* startedRef.stop.pipe(Effect.ignore)
+        startedRef = null
+      }
+      yield* Scope.close(scope, Exit.void).pipe(Effect.ignore)
+    })
+
+    const awaitExitGateEffect: Effect.Effect<void> = Deferred.await(exitGate).pipe(
+      Effect.flatMap(() => stopEffect)
+    )
+
+    if (!(process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))) {
+      yield* Effect.forkIn(awaitExitGateEffect, scope)
     }
-    yield* Scope.close(scope, Exit.void).pipe(Effect.ignore)
+
+    return { stopEffect, awaitExitGateEffect }
   })
-
-  const stop = (): Promise<void> => agentEnvRuntime.runPromise(stopEffect)
-
-  const awaitExitGateEffect: Effect.Effect<void> = Deferred.await(exitGate).pipe(
-    Effect.flatMap(() => stopEffect)
-  )
-
-  if (!(process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))) {
-    void agentEnvRuntime.runPromise(awaitExitGateEffect)
-  }
-
-  return { stop, awaitExitGateEffect }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const stateRootDir = process.argv[2] ?? process.cwd()
   const version = process.argv[3] ?? "1.0.0"
   void Effect.runPromise(
-    Effect.promise(() => runPsionicRunnerServiceHost({ stateRootDir, version })).pipe(
+    runPsionicRunnerServiceHost({ stateRootDir, version }).pipe(
       Effect.flatMap((host) => host.awaitExitGateEffect),
       Effect.tap(() => Effect.sync(() => process.exit(0)))
     )

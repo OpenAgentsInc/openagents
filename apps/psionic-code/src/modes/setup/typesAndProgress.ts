@@ -66,11 +66,11 @@ export interface FirstRunCheckOptions {
 export function hasByokEnvKey(env: NodeJS.ProcessEnv): boolean {
   return Boolean(
     env["OPENAGENTS_TOKEN"]?.trim() ||
-      env["OPENAGENTS_API_KEY"]?.trim() ||
-      env["ANTHROPIC_API_KEY"]?.trim() ||
-      env["OPENAI_API_KEY"]?.trim() ||
-      env["OPENROUTER_API_KEY"]?.trim() ||
-      env["FIREWORKS_API_KEY"]?.trim()
+    env["OPENAGENTS_API_KEY"]?.trim() ||
+    env["ANTHROPIC_API_KEY"]?.trim() ||
+    env["OPENAI_API_KEY"]?.trim() ||
+    env["OPENROUTER_API_KEY"]?.trim() ||
+    env["FIREWORKS_API_KEY"]?.trim()
   )
 }
 
@@ -135,7 +135,11 @@ export interface OnboardingThemePresetOption {
 }
 
 export const ONBOARDING_THEME_OPTIONS: ReadonlyArray<OnboardingThemePresetOption> = [
-  { id: "dark", label: "Psionic Dark", description: "Pure #000000 ground with Psionic Blue accents" },
+  {
+    id: "dark",
+    label: "Psionic Dark",
+    description: "Pure #000000 ground with Psionic Blue accents"
+  },
   { id: "light", label: "Light", description: "Paper #fafafa ground for bright environments" },
   {
     id: "dark-daltonized",
@@ -149,7 +153,11 @@ export const ONBOARDING_THEME_OPTIONS: ReadonlyArray<OnboardingThemePresetOption
   },
   { id: "dark-ansi", label: "Dark ANSI-16", description: "Standard 16-color dark palette" },
   { id: "light-ansi", label: "Light ANSI-16", description: "Standard 16-color light palette" },
-  { id: "auto", label: "Auto (Follow Terminal)", description: "Detects terminal dark/light mode automatically" },
+  {
+    id: "auto",
+    label: "Auto (Follow Terminal)",
+    description: "Detects terminal dark/light mode automatically"
+  },
   { id: "none", label: "Monochrome", description: "Minimal neutral grays with zero color accents" }
 ]
 
@@ -254,7 +262,9 @@ export interface CreateOnboardingWizardOptions {
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
   readonly initialTheme?: ThemePreferenceName | undefined
   readonly cloudEnabled?: boolean | undefined
-  readonly onThemePreview?: ((resolved: ResolvedThemePreset, preference: ThemePreferenceName) => void) | undefined
+  readonly onThemePreview?:
+    | ((resolved: ResolvedThemePreset, preference: ThemePreferenceName) => void)
+    | undefined
   readonly onResolve?: ((result: OnboardingWizardResult) => void) | undefined
 }
 
@@ -274,7 +284,9 @@ export interface RunFirstRunOnboardingOptions {
   readonly askFn?: ((prompt: string) => Promise<string>) | undefined
   readonly writeOut?: ((chunk: string) => void) | undefined
   readonly writeErr?: ((chunk: string) => void) | undefined
-  readonly runCloudLoginFn?: ((opts?: { email?: string; apiKey?: string; noBrowser?: boolean }) => Promise<number>) | undefined
+  readonly runCloudLoginFn?:
+    | ((opts?: { email?: string; apiKey?: string; noBrowser?: boolean }) => Promise<number>)
+    | undefined
   readonly downloadPackFn?: typeof downloadLocalModelPack | undefined
   readonly ensureBinariesFn?: typeof ensurePsionicReleaseBinaries | undefined
 }
@@ -324,10 +336,7 @@ function formatEta(seconds: number | null | undefined): string {
   return mins > 0 ? `${mins}m ${rem}s` : `${rem}s`
 }
 
-function formatSourceShort(
-  source: string | undefined,
-  connectedPeers: number | undefined
-): string {
+function formatSourceShort(source: string | undefined, connectedPeers: number | undefined): string {
   const base =
     source === "lan"
       ? "LAN"
@@ -383,7 +392,10 @@ export function renderDownloadProgressLine(
   const srcShort = formatSourceShort(p.source, p.connectedPeers)
   const stats = `${formatGiB(p.downloadedBytes)}/${formatGiB(p.totalBytes)} · ${formatSpeed(p.bytesPerSec)} · ${formatEta(p.etaSeconds)} · ${srcShort}`
   const styledStats = styleText(stats, MUTED_HEX, useColor)
-  const line = truncateAnsi(`  ${ev.itemIndex}/${ev.itemTotal} ${bar} ${pctText}  ${styledStats}`, maxCols)
+  const line = truncateAnsi(
+    `  ${ev.itemIndex}/${ev.itemTotal} ${bar} ${pctText}  ${styledStats}`,
+    maxCols
+  )
   return `${clearPrefix}${line}`
 }
 
@@ -398,24 +410,24 @@ export async function runCloudSetupStep(options: {
 }): Promise<OnboardingOutcome> {
   if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
     const { loadValidOpenAgentsAuth } = await import("../../auth/openagentsAuth.ts")
-    const existingAuth = await loadValidOpenAgentsAuth({ homeDir: options.homeDir, env: options.env })
+    const existingAuth = await loadValidOpenAgentsAuth({
+      homeDir: options.homeDir,
+      env: options.env
+    })
     if (existingAuth || hasByokEnvKey(options.env)) {
       saveStoredPreferences({ mode: "cloud", onboardingCompleted: true }, options.homeDir)
       options.writeOut("\n  ✓ Cloud ready\n\n")
       return { action: "cloud-ready", mode: "cloud" }
     }
 
-    const loginFn =
-      options.runCloudLoginFn ?? (await import("../authCli.ts")).runLoginCli
+    const loginFn = options.runCloudLoginFn
+    if (!loginFn) {
+      options.writeOut("\n  Run 'psi login' to sign in to OpenAgents Cloud.\n\n")
+      return { action: "cancelled" }
+    }
 
     options.writeOut(
-      [
-        "",
-        "  [1] Browser login",
-        "  [2] Email code",
-        "  [3] API key",
-        ""
-      ].join("\n")
+      ["", "  [1] Browser login", "  [2] Email code", "  [3] API key", ""].join("\n")
     )
     const choice = (await options.ask("  Choice [1]: ")).trim().toLowerCase()
     if (choice === "q" || choice === "quit") {
@@ -476,7 +488,8 @@ export async function installPlannedPack(
   const useColor = supportsAnsiColor(options.env, options.interactive)
   const termCols = resolveTerminalColumns(options.env)
 
-  let phase: "sidecar" | "download" = needsQwen4Binaries || needsDecisionBinary ? "sidecar" : "download"
+  let phase: "sidecar" | "download" =
+    needsQwen4Binaries || needsDecisionBinary ? "sidecar" : "download"
   let sidecarStatus = "Initializing…"
   let latestEvent: LocalPackDownloadProgress | undefined
 
@@ -492,7 +505,9 @@ export async function installPlannedPack(
     }
     const ev = latestEvent
     if (!ev || !ev.progress) {
-      const sub = ev ? `${ev.itemIndex}/${ev.itemTotal} · ${shortenItemLabel(ev.itemLabel, 26)}` : "Connecting…"
+      const sub = ev
+        ? `${ev.itemIndex}/${ev.itemTotal} · ${shortenItemLabel(ev.itemLabel, 26)}`
+        : "Connecting…"
       return [
         "",
         styleText(planned.pack.shortName, PSIONIC_BLUE_SPECTRUM.core, useColor, true),
@@ -580,7 +595,9 @@ export async function installPlannedPack(
         if (loader) {
           loader.refresh()
         } else {
-          options.writeOut(renderDownloadProgressLine(ev, progressFrame, false, Math.max(60, termCols - 1)))
+          options.writeOut(
+            renderDownloadProgressLine(ev, progressFrame, false, Math.max(60, termCols - 1))
+          )
         }
       }
     })
@@ -654,7 +671,9 @@ export const ONBOARDING_WIZARD_HINTS: ReadonlyArray<ModalActionHint> = [
   { key: "Esc", label: "cancel" }
 ]
 
-export function planFirstRunPq4aPack(hw: PsionicHardwareSelectionReport): FirstRunLocalRecommendation {
+export function planFirstRunPq4aPack(
+  hw: PsionicHardwareSelectionReport
+): FirstRunLocalRecommendation {
   const base = PQ4A_MODEL_PACK.selectBaseVariant(hw)
   const nanoBase = MISTRAL_5_NANO_MODEL_PACK.selectBaseVariant(hw)
   const nanoPlanned = nanoBase ? buildPlannedPack(MISTRAL_5_NANO_MODEL_PACK, nanoBase) : undefined

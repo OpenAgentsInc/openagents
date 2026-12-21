@@ -618,7 +618,9 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
     }
 
     const extensions: AtifExtensions = {
-      ...(Object.keys(psionicStepExt).length > 0 ? { [ATIF_EXT_PSIONIC_CODE]: psionicStepExt } : {}),
+      ...(Object.keys(psionicStepExt).length > 0
+        ? { [ATIF_EXT_PSIONIC_CODE]: psionicStepExt }
+        : {}),
       ...(Object.keys(v1StepExtra).length > 0
         ? { [ATIF_EXT_HARBOR_V1]: { extra: v1StepExtra } }
         : {})
@@ -639,13 +641,14 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
     const msg = history[i]!
     if (msg.role === "system") {
       if (msg.content.trim().length === 0) continue
-      const inferredMeta: AtifStepSemanticMetadata | undefined =
-        isCompactionSummaryContent(msg.content)
-          ? {
-              ...(nextStepId > 1 ? { parentStepId: nextStepId - 1 } : {}),
-              semanticEdge: "compaction"
-            }
-          : undefined
+      const inferredMeta: AtifStepSemanticMetadata | undefined = isCompactionSummaryContent(
+        msg.content
+      )
+        ? {
+            ...(nextStepId > 1 ? { parentStepId: nextStepId - 1 } : {}),
+            semanticEdge: "compaction"
+          }
+        : undefined
       const stepExtensions = buildStepExtensions(nextStepId, inferredMeta)
       steps.push({
         step_id: nextStepId,
@@ -660,21 +663,26 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
 
     if (msg.role === "user") {
       const scrubbed = scrubString(msg.content)
-      if (directive.length === 0 && scrubbed.trim().length > 0 && !isCompactionSummaryContent(msg.content)) {
+      if (
+        directive.length === 0 &&
+        scrubbed.trim().length > 0 &&
+        !isCompactionSummaryContent(msg.content)
+      ) {
         directive = scrubbed.trim()
       }
-      const inferredMeta: AtifStepSemanticMetadata | undefined =
-        isCompactionSummaryContent(msg.content)
+      const inferredMeta: AtifStepSemanticMetadata | undefined = isCompactionSummaryContent(
+        msg.content
+      )
+        ? {
+            ...(nextStepId > 1 ? { parentStepId: nextStepId - 1 } : {}),
+            semanticEdge: "compaction"
+          }
+        : nextStepId > 1 && isGoalOrPersistentContinuationContent(msg.content)
           ? {
-              ...(nextStepId > 1 ? { parentStepId: nextStepId - 1 } : {}),
-              semanticEdge: "compaction"
+              parentStepId: nextStepId - 1,
+              semanticEdge: "continuation"
             }
-          : nextStepId > 1 && isGoalOrPersistentContinuationContent(msg.content)
-            ? {
-                parentStepId: nextStepId - 1,
-                semanticEdge: "continuation"
-              }
-            : undefined
+          : undefined
       const stepExtensions = buildStepExtensions(nextStepId, inferredMeta)
       steps.push({
         step_id: nextStepId,
@@ -702,10 +710,11 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
 
       if (msg.toolCalls && msg.toolCalls.length > 0) {
         for (const call of msg.toolCalls) {
-          const { parsedArgs: rawParsed, embeddedRawArgs } = parseToolArgumentsObject(call.arguments)
+          const { parsedArgs: rawParsed, embeddedRawArgs } = parseToolArgumentsObject(
+            call.arguments
+          )
           const parsedArgs = scrubUnknown(rawParsed)
-          const verbatimWireArgs =
-            embeddedRawArgs !== undefined ? embeddedRawArgs : call.arguments
+          const verbatimWireArgs = embeddedRawArgs !== undefined ? embeddedRawArgs : call.arguments
           const scrubbedRawArgs = scrubString(verbatimWireArgs)
           const pending: PendingAction = {
             id: call.id,
@@ -816,11 +825,7 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
         actions.map((a) => a.action_id)
       )
 
-      const stepExtensions = buildStepExtensions(
-        nextStepId,
-        undefined,
-        stepRawArgsByActionId
-      )
+      const stepExtensions = buildStepExtensions(nextStepId, undefined, stepRawArgsByActionId)
 
       const step: AtifStep = {
         step_id: nextStepId,
@@ -932,9 +937,7 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2Docu
       toStepId: 1
     })
     const terminalEdgeKind: AtifSemanticEdgeKind =
-      sub.status === "stopped" || sub.status === "running"
-        ? "subagent_cancel"
-        : "subagent_return"
+      sub.status === "stopped" || sub.status === "running" ? "subagent_cancel" : "subagent_return"
     inferredSemanticEdges.push({
       kind: terminalEdgeKind,
       fromTrajectoryId: sub.id,

@@ -266,6 +266,7 @@ describe("OpenAgents Cloud API client, CLI & agent tool (#14942)", () => {
         cwd,
         cloudAuth: TEST_AUTH,
         fetchImpl: mockFetch,
+        runEffect: Effect.runPromise,
         stdout: (s) => { stdout += s },
         stderr: (s) => { stderr += s }
       })

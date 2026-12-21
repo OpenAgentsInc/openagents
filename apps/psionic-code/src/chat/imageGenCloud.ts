@@ -43,7 +43,9 @@ const formatUsdBalance = (micros: number): string => {
 export const resolveOpenAgentsGatewayV1Url = (
   cloudAuth: OpenAgentsStoredAuth | undefined,
   env: Readonly<Record<string, string | undefined>> = process.env
-): { readonly ok: true; readonly baseUrl: string } | { readonly ok: false; readonly error: string } => {
+):
+  | { readonly ok: true; readonly baseUrl: string }
+  | { readonly ok: false; readonly error: string } => {
   const rawOverride =
     env["OPENAGENTS_BASE_URL"]?.trim() ||
     env["OA_CONTROL_PLANE_ORIGIN"]?.trim() ||
@@ -338,7 +340,7 @@ export async function invokeCloudGenerateImage(
   const modelUsed =
     typeof parsed["model"] === "string" && parsed["model"].trim().length > 0
       ? parsed["model"].trim()
-      : input.model ?? "google/imagen-4.0-generate-001"
+      : (input.model ?? "google/imagen-4.0-generate-001")
   const requestId =
     (typeof parsed["request_id"] === "string" && parsed["request_id"].trim()) ||
     res.headers.get("x-openagents-request-id") ||

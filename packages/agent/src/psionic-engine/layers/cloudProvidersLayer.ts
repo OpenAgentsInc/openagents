@@ -126,9 +126,7 @@ function isApprovedOpenAgentsGatewayUrl(rawUrl: string): boolean {
 export function isConfidentialZdrModel(modelId: string): boolean {
   const lower = modelId.trim().toLowerCase()
   return (
-    lower.startsWith("confidential/") ||
-    lower.includes("-confidential") ||
-    lower.endsWith("/zdr")
+    lower.startsWith("confidential/") || lower.includes("-confidential") || lower.endsWith("/zdr")
   )
 }
 
@@ -156,10 +154,7 @@ function resolveCloudTargetUrl(
     if (trimmed.endsWith("/v1")) return `${trimmed}/responses`
     return `${trimmed}/v1/responses`
   }
-  if (
-    trimmed.endsWith("/chat/completions") ||
-    trimmed.endsWith("/inference")
-  ) {
+  if (trimmed.endsWith("/chat/completions") || trimmed.endsWith("/inference")) {
     return trimmed
   }
   if (trimmed.endsWith("/v1")) return `${trimmed}/chat/completions`
@@ -421,9 +416,7 @@ export function makeCloudProvidersRegistry(
           const headers: Record<string, string> = {
             "content-type": "application/json",
             accept: "text/event-stream",
-            ...(outboundEncoding !== "identity"
-              ? { "content-encoding": outboundEncoding }
-              : {}),
+            ...(outboundEncoding !== "identity" ? { "content-encoding": outboundEncoding } : {}),
             ...(confidentialZdr ? { "x-openagents-zdr": "required" } : {}),
             ...(shouldNegotiatePsionicWire && !hasExplicitWireHeader
               ? { [PSIONIC_WIRE_HEADER]: PSIONIC_WIRE_V2 }
@@ -509,7 +502,10 @@ export function makeCloudProvidersRegistry(
           // Confidential / ZDR never downgrades to non-TEE fallback; only retries transient 429/503/529 on same TEE endpoint
           if (
             attempt < maxRetries &&
-            (candidate.status === 429 || candidate.status === 502 || candidate.status === 503 || candidate.status === 529)
+            (candidate.status === 429 ||
+              candidate.status === 502 ||
+              candidate.status === 503 ||
+              candidate.status === 529)
           ) {
             attempt += 1
             const delayMs = Math.min(
@@ -534,15 +530,17 @@ export function makeCloudProvidersRegistry(
         const isPsionicWireV2 =
           protocol !== "anthropic" && isPsionicWireV2Header(res.headers.get("x-psionic-wire"))
 
-        const rawReadable = isGemini && protocol === "openai"
-          ? res.body.pipeThrough(
-              createVertexThoughtSseTransformStream({
-                modelId: request.model,
-                thinkingLevel: mapReasoningEffortToVertexLevel(request.reasoningEffort) ?? undefined,
-                encodeClientLineageEnvelope: true
-              })
-            )
-          : res.body
+        const rawReadable =
+          isGemini && protocol === "openai"
+            ? res.body.pipeThrough(
+                createVertexThoughtSseTransformStream({
+                  modelId: request.model,
+                  thinkingLevel:
+                    mapReasoningEffortToVertexLevel(request.reasoningEffort) ?? undefined,
+                  encodeClientLineageEnvelope: true
+                })
+              )
+            : res.body
 
         const queue = yield* Queue.unbounded<
           ProviderRoundStreamEvent,
@@ -599,11 +597,20 @@ export function makeCloudProvidersRegistry(
 
           if (protocol === "anthropic") {
             const aType = typeof payload["type"] === "string" ? payload["type"] : (eventName ?? "")
-            if (aType === "message_start" && typeof payload["message"] === "object" && payload["message"] !== null) {
-              const u = (payload["message"] as Record<string, unknown>)["usage"] as Record<string, unknown> | undefined
+            if (
+              aType === "message_start" &&
+              typeof payload["message"] === "object" &&
+              payload["message"] !== null
+            ) {
+              const u = (payload["message"] as Record<string, unknown>)["usage"] as
+                | Record<string, unknown>
+                | undefined
               if (u) {
                 const inTok = typeof u["input_tokens"] === "number" ? u["input_tokens"] : 0
-                const cacheRead = typeof u["cache_read_input_tokens"] === "number" ? u["cache_read_input_tokens"] : 0
+                const cacheRead =
+                  typeof u["cache_read_input_tokens"] === "number"
+                    ? u["cache_read_input_tokens"]
+                    : 0
                 latestUsage = {
                   inputTokens: inTok + cacheRead,
                   outputTokens: latestUsage?.outputTokens ?? 0,
@@ -612,7 +619,11 @@ export function makeCloudProvidersRegistry(
               }
               return
             }
-            if (aType === "content_block_start" && typeof payload["content_block"] === "object" && payload["content_block"] !== null) {
+            if (
+              aType === "content_block_start" &&
+              typeof payload["content_block"] === "object" &&
+              payload["content_block"] !== null
+            ) {
               const idx = typeof payload["index"] === "number" ? payload["index"] : 0
               const block = payload["content_block"] as Record<string, unknown>
               if (block["type"] === "tool_use") {
@@ -639,21 +650,39 @@ export function makeCloudProvidersRegistry(
               }
               return
             }
-            if (aType === "content_block_delta" && typeof payload["delta"] === "object" && payload["delta"] !== null) {
+            if (
+              aType === "content_block_delta" &&
+              typeof payload["delta"] === "object" &&
+              payload["delta"] !== null
+            ) {
               const idx = typeof payload["index"] === "number" ? payload["index"] : 0
               const delta = payload["delta"] as Record<string, unknown>
-              if (delta["type"] === "text_delta" && typeof delta["text"] === "string" && delta["text"].length > 0) {
+              if (
+                delta["type"] === "text_delta" &&
+                typeof delta["text"] === "string" &&
+                delta["text"].length > 0
+              ) {
                 if (firstTokenAtMs === undefined) firstTokenAtMs = performance.now()
                 fullText += delta["text"]
-                Queue.offerUnsafe(queue, ProviderRoundStreamEvent.cases.Delta.make({ text: delta["text"] }))
-              } else if (delta["type"] === "thinking_delta" && typeof delta["thinking"] === "string" && delta["thinking"].length > 0) {
+                Queue.offerUnsafe(
+                  queue,
+                  ProviderRoundStreamEvent.cases.Delta.make({ text: delta["text"] })
+                )
+              } else if (
+                delta["type"] === "thinking_delta" &&
+                typeof delta["thinking"] === "string" &&
+                delta["thinking"].length > 0
+              ) {
                 if (firstTokenAtMs === undefined) firstTokenAtMs = performance.now()
                 fullReasoning += delta["thinking"]
                 Queue.offerUnsafe(
                   queue,
                   ProviderRoundStreamEvent.cases.ReasoningDelta.make({ text: delta["thinking"] })
                 )
-              } else if (delta["type"] === "input_json_delta" && typeof delta["partial_json"] === "string") {
+              } else if (
+                delta["type"] === "input_json_delta" &&
+                typeof delta["partial_json"] === "string"
+              ) {
                 const acc = toolAccumulators.get(idx)
                 if (acc) {
                   acc.arguments += delta["partial_json"]
@@ -740,10 +769,7 @@ export function makeCloudProvidersRegistry(
                 if (typeof item["encrypted_content"] === "string") {
                   reasoningEncryptedContent = item["encrypted_content"]
                 }
-              } else if (
-                item["type"] === "function_call" ||
-                item["type"] === "custom_tool_call"
-              ) {
+              } else if (item["type"] === "function_call" || item["type"] === "custom_tool_call") {
                 const isCustom = item["type"] === "custom_tool_call"
                 const callId =
                   typeof item["call_id"] === "string"
@@ -815,7 +841,10 @@ export function makeCloudProvidersRegistry(
                 const inTok = typeof u["input_tokens"] === "number" ? u["input_tokens"] : 0
                 const outTok = typeof u["output_tokens"] === "number" ? u["output_tokens"] : 0
                 const details = u["input_tokens_details"] as Record<string, unknown> | undefined
-                const cached = details && typeof details["cached_tokens"] === "number" ? details["cached_tokens"] : undefined
+                const cached =
+                  details && typeof details["cached_tokens"] === "number"
+                    ? details["cached_tokens"]
+                    : undefined
                 latestUsage = {
                   inputTokens: inTok,
                   outputTokens: outTok,
@@ -842,7 +871,10 @@ export function makeCloudProvidersRegistry(
             const inTok = typeof u["prompt_tokens"] === "number" ? u["prompt_tokens"] : 0
             const outTok = typeof u["completion_tokens"] === "number" ? u["completion_tokens"] : 0
             const pDetails = u["prompt_tokens_details"] as Record<string, unknown> | undefined
-            const cached = pDetails && typeof pDetails["cached_tokens"] === "number" ? pDetails["cached_tokens"] : undefined
+            const cached =
+              pDetails && typeof pDetails["cached_tokens"] === "number"
+                ? pDetails["cached_tokens"]
+                : undefined
             latestUsage = {
               inputTokens: inTok,
               outputTokens: outTok,
@@ -868,12 +900,17 @@ export function makeCloudProvidersRegistry(
             stopDetail = first["stop_detail"]
           }
           const delta = (first["delta"] as Record<string, unknown> | undefined) ?? {}
-          if (typeof delta["reasoning_content"] === "string" && delta["reasoning_content"].length > 0) {
+          if (
+            typeof delta["reasoning_content"] === "string" &&
+            delta["reasoning_content"].length > 0
+          ) {
             if (firstTokenAtMs === undefined) firstTokenAtMs = performance.now()
             fullReasoning += delta["reasoning_content"]
             Queue.offerUnsafe(
               queue,
-              ProviderRoundStreamEvent.cases.ReasoningDelta.make({ text: delta["reasoning_content"] })
+              ProviderRoundStreamEvent.cases.ReasoningDelta.make({
+                text: delta["reasoning_content"]
+              })
             )
           }
           if (typeof delta["extra_content"] === "object" && delta["extra_content"] !== null) {
@@ -897,14 +934,21 @@ export function makeCloudProvidersRegistry(
               let acc = toolAccumulators.get(idx)
               if (!acc) {
                 acc = {
-                  id: typeof rawTc["id"] === "string" && rawTc["id"].length > 0 ? rawTc["id"] : `call_${idx}`,
+                  id:
+                    typeof rawTc["id"] === "string" && rawTc["id"].length > 0
+                      ? rawTc["id"]
+                      : `call_${idx}`,
                   name: "",
                   arguments: "",
                   callType: "function",
                   emittedReady: false
                 }
                 toolAccumulators.set(idx, acc)
-              } else if (!acc.authenticated && typeof rawTc["id"] === "string" && rawTc["id"].length > 0) {
+              } else if (
+                !acc.authenticated &&
+                typeof rawTc["id"] === "string" &&
+                rawTc["id"].length > 0
+              ) {
                 acc.id = rawTc["id"]
               }
               if (typeof rawTc["extra_content"] === "object" && rawTc["extra_content"] !== null) {
@@ -1102,7 +1146,9 @@ export function makeCloudProvidersRegistry(
               if (Option.isNone(stepOpt)) {
                 timedOutIdle = true
                 streamAbort.abort("idle_timeout")
-                return yield* Effect.fail(new PsionicTransportCauseError({ message: "idle_timeout" }))
+                return yield* Effect.fail(
+                  new PsionicTransportCauseError({ message: "idle_timeout" })
+                )
               }
               const step = stepOpt.value
               if (step.done) break
@@ -1174,7 +1220,10 @@ export function makeCloudProvidersRegistry(
                 acc.emittedReady = true
                 emittedToolIndices.add(idx)
                 readyToolIds.add(call.id)
-                Queue.offerUnsafe(queue, ProviderRoundStreamEvent.cases.ToolCallReady.make({ call }))
+                Queue.offerUnsafe(
+                  queue,
+                  ProviderRoundStreamEvent.cases.ToolCallReady.make({ call })
+                )
               }
               finalCalls.push(call)
             }

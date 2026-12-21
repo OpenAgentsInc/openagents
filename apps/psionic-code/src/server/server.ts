@@ -32,7 +32,11 @@ import {
   type StartedServerProcess,
   type StdinLikeStream
 } from "@openagentsinc/agent/server/index.ts"
-import { PSIONIC_DIRECTORY_HEADER, type SessionLogEntry, type SessionSummaryInfo } from "@openagentsinc/agent/protocol/index.ts"
+import {
+  PSIONIC_DIRECTORY_HEADER,
+  type SessionLogEntry,
+  type SessionSummaryInfo
+} from "@openagentsinc/agent/protocol/index.ts"
 import { walletCapabilities } from "#capabilities/wallet"
 import type { AgentPermissionMode, ToolApprovalRequest } from "../chat/permissions.ts"
 import type { ChatEndpoint, ChatTurnEvent } from "../chat/provider.ts"
@@ -161,19 +165,17 @@ export function toManagedSessionInfo(summary: SessionSummaryInfo): ManagedSessio
     hasForegroundTask: summary.hasForegroundTask,
     runningBackgroundBashCount: summary.runningBackgroundBashCount,
     runningTaskCount: summary.runningTaskCount,
-    pendingApprovals: summary.pendingApprovals.map(
-      (p): DaemonPendingApproval => ({
-        approvalId: p.approvalID,
-        sessionId: p.sessionID,
-        request: {
-          toolName: p.toolName,
-          summary: p.summary,
-          rawArgs: p.rawArgs,
-          ...(p.reason !== undefined ? { reason: p.reason } : {})
-        } satisfies ToolApprovalRequest,
-        createdAt: p.createdAt
-      })
-    ),
+    pendingApprovals: summary.pendingApprovals.map((p): DaemonPendingApproval => ({
+      approvalId: p.approvalID,
+      sessionId: p.sessionID,
+      request: {
+        toolName: p.toolName,
+        summary: p.summary,
+        rawArgs: p.rawArgs,
+        ...(p.reason !== undefined ? { reason: p.reason } : {})
+      } satisfies ToolApprovalRequest,
+      createdAt: p.createdAt
+    })),
     ...(summary.lastError !== undefined ? { lastError: summary.lastError } : {})
   }
 }
@@ -258,7 +260,11 @@ export class PsionicDaemonServer {
   private scope: Scope.Closeable | undefined
   private started: StartedServerProcess | undefined
   private releaseParentBinding: (() => void) | undefined
-  private skillsRegistry: SkillsRegistry<DiscoveredSkillEntry["hooks"] extends ReadonlyArray<infer H> | undefined ? H : unknown> | undefined
+  private skillsRegistry:
+    | SkillsRegistry<
+        DiscoveredSkillEntry["hooks"] extends ReadonlyArray<infer H> | undefined ? H : unknown
+      >
+    | undefined
   private readonly skillsListeners = new Set<(event: DaemonSkillsChangedEvent) => void>()
   private readonly skillsSseSubscribers = new Set<DaemonSkillsSseSubscriber>()
 
@@ -370,6 +376,8 @@ export class PsionicDaemonServer {
               __PSIONIC_FEATURE_WALLET__ &&
               walletCapabilities.walletEnabled
             ) {
+              const { registerWalletHostEffectRunner } = await import("../wallet/walletRuntime.ts")
+              registerWalletHostEffectRunner((eff) => runBoundary(eff))
               const walletRes = await walletCapabilities.handleDaemonRequest(req)
               if (walletRes !== null) return walletRes
             }
@@ -381,10 +389,7 @@ export class PsionicDaemonServer {
             Effect.sync(() => {
               skillsRegistry.dispose()
               releaseBinding()
-            }).pipe(
-              Effect.andThen(Scope.close(scope, Exit.void)),
-              Effect.ignore
-            )
+            }).pipe(Effect.andThen(Scope.close(scope, Exit.void)), Effect.ignore)
           )
         )
         self.scope = scope
@@ -526,10 +531,7 @@ export class PsionicDaemonServer {
         if (err instanceof SkillConfigWriteError) {
           return invalidSkillsRequestResponse(err.message)
         }
-        return jsonResponse(
-          { message: err instanceof Error ? err.message : String(err) },
-          500
-        )
+        return jsonResponse({ message: err instanceof Error ? err.message : String(err) }, 500)
       }
     }
 

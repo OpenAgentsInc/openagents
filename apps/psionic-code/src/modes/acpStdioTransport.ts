@@ -41,24 +41,51 @@ export function installStdoutGuard(): StdoutGuardHandle {
   const origStdoutWrite = process.stdout.write.bind(process.stdout)
   const origStdoutWriteProp = process.stdout.write
   const origStderrWrite = process.stderr.write.bind(process.stderr)
-  const origLog = console.log, origInfo = console.info, origDebug = console.debug, origDir = console.dir
-  let restored = false, inProtocol = false
+  const origLog = console.log,
+    origInfo = console.info,
+    origDebug = console.debug,
+    origDir = console.dir
+  let restored = false,
+    inProtocol = false
   process.stdout.write = ((chunk: string | Uint8Array, encOrCb?: any, cb?: any): boolean => {
     if (inProtocol || restored) return origStdoutWrite(chunk, encOrCb, cb)
-    origStderrWrite(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString((typeof encOrCb === "string" ? encOrCb : "utf8") as BufferEncoding))
+    origStderrWrite(
+      typeof chunk === "string"
+        ? chunk
+        : Buffer.from(chunk).toString(
+            (typeof encOrCb === "string" ? encOrCb : "utf8") as BufferEncoding
+          )
+    )
     const fn = typeof encOrCb === "function" ? encOrCb : cb
     if (fn) fn(null)
     return true
   }) as typeof process.stdout.write
-  const redirect = (...args: ReadonlyArray<unknown>): void => { origStderrWrite(`${util.format(...args)}\n`) }
-  console.log = redirect; console.info = redirect; console.debug = redirect
-  console.dir = (item: unknown, opts?: util.InspectOptions): void => { origStderrWrite(`${util.inspect(item, opts)}\n`) }
+  const redirect = (...args: ReadonlyArray<unknown>): void => {
+    origStderrWrite(`${util.format(...args)}\n`)
+  }
+  console.log = redirect
+  console.info = redirect
+  console.debug = redirect
+  console.dir = (item: unknown, opts?: util.InspectOptions): void => {
+    origStderrWrite(`${util.inspect(item, opts)}\n`)
+  }
   return {
-    writeProtocol: (chunk: string): void => { inProtocol = true; try { origStdoutWrite(chunk) } finally { inProtocol = false } },
+    writeProtocol: (chunk: string): void => {
+      inProtocol = true
+      try {
+        origStdoutWrite(chunk)
+      } finally {
+        inProtocol = false
+      }
+    },
     restore: (): void => {
       if (restored) return
-      restored = true; process.stdout.write = origStdoutWriteProp
-      console.log = origLog; console.info = origInfo; console.debug = origDebug; console.dir = origDir
+      restored = true
+      process.stdout.write = origStdoutWriteProp
+      console.log = origLog
+      console.info = origInfo
+      console.debug = origDebug
+      console.dir = origDir
     }
   }
 }
@@ -300,16 +327,24 @@ export function extractAcpPromptText(rawPrompt: unknown): string {
   if (!Array.isArray(rawPrompt)) return ""
   const parts: Array<string> = []
   for (const item of rawPrompt) {
-    if (typeof item === "string") { parts.push(item); continue }
+    if (typeof item === "string") {
+      parts.push(item)
+      continue
+    }
     if (typeof item !== "object" || item === null || Array.isArray(item)) continue
     const b = item as Record<string, unknown>
     if (b["type"] === "text" && typeof b["text"] === "string") parts.push(b["text"])
     else if (b["type"] === "resource") {
-      const r = typeof b["resource"] === "object" && b["resource"] !== null ? (b["resource"] as Record<string, unknown>) : undefined
+      const r =
+        typeof b["resource"] === "object" && b["resource"] !== null
+          ? (b["resource"] as Record<string, unknown>)
+          : undefined
       if (typeof r?.["text"] === "string") parts.push(r["text"])
       else if (typeof r?.["uri"] === "string") parts.push(r["uri"])
     } else if (b["type"] === "resource_link") {
-      const t = (typeof b["name"] === "string" && b["name"]) || (typeof b["uri"] === "string" ? b["uri"] : "")
+      const t =
+        (typeof b["name"] === "string" && b["name"]) ||
+        (typeof b["uri"] === "string" ? b["uri"] : "")
       if (t) parts.push(t)
     }
   }
@@ -319,16 +354,21 @@ export function extractAcpPromptText(rawPrompt: unknown): string {
 export function interpretAcpPermissionResponse(raw: unknown): "allow" | "allow-session" | "deny" {
   const mapOpt = (id: string): "allow" | "allow-session" | "deny" => {
     const low = id.trim().toLowerCase()
-    if (low === "allow_always" || low === "allow-session" || low === "allow_session") return "allow-session"
+    if (low === "allow_always" || low === "allow-session" || low === "allow_session")
+      return "allow-session"
     if (low === "allow_once" || low === "allow" || low === "approve") return "allow"
     return "deny"
   }
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return "deny"
   const rec = raw as Record<string, unknown>
-  const out = typeof rec["outcome"] === "object" && rec["outcome"] !== null ? (rec["outcome"] as Record<string, unknown>) : undefined
+  const out =
+    typeof rec["outcome"] === "object" && rec["outcome"] !== null
+      ? (rec["outcome"] as Record<string, unknown>)
+      : undefined
   if (out) {
     if (out["outcome"] === "cancelled") return "deny"
-    if (out["outcome"] === "selected" && typeof out["optionId"] === "string") return mapOpt(out["optionId"])
+    if (out["outcome"] === "selected" && typeof out["optionId"] === "string")
+      return mapOpt(out["optionId"])
   }
   if (typeof rec["optionId"] === "string") return mapOpt(rec["optionId"])
   if (typeof rec["decision"] === "string") return mapOpt(rec["decision"])

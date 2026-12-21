@@ -15,11 +15,7 @@ import type { AgentId } from "../contracts/ids.ts"
 import type { AgentPermissionMode } from "./permissions.ts"
 import type { ReasoningEffortProfile } from "./preferences.ts"
 import type { ChatEndpoint } from "./provider.ts"
-import type {
-  PsionicParentForkSnapshot,
-  SubagentSessionLike,
-  SubagentType
-} from "./subagent.ts"
+import type { PsionicParentForkSnapshot, SubagentSessionLike, SubagentType } from "./subagent.ts"
 import type { SessionTranscriptWriter } from "./transcript.ts"
 
 export const BUILTIN_SUBAGENT_HARNESS_IDS = [
@@ -56,9 +52,7 @@ export type SubagentExecutionModeHint = typeof SubagentExecutionModeHint.Type
 export const SubagentHarnessTarget = Schema.Struct({
   harness: SubagentHarnessId,
   model: Schema.optionalKey(Schema.String),
-  effort: Schema.optionalKey(
-    Schema.Literals(["off", "low", "medium", "high", "xhigh", "auto"])
-  ),
+  effort: Schema.optionalKey(Schema.Literals(["off", "low", "medium", "high", "xhigh", "auto"])),
   executionMode: Schema.optionalKey(SubagentExecutionModeHint)
 })
 export type SubagentHarnessTarget = typeof SubagentHarnessTarget.Type

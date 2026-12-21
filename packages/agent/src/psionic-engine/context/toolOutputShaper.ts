@@ -61,10 +61,8 @@ const ALREADY_SHAPED_SENTINELS = [
 // TypeScript diagnostics:
 //   1) `src/foo.ts(42,7): error TS2322: Type 'string' is not assignable...`
 //   2) `src/foo.ts:42:7 - error TS2322: Type 'string' is not assignable...`
-const TSC_PAREN_DIAG_RE =
-  /^([^\s:(][^\n]*?)\((\d+),(\d+)\):\s*error\s+(TS\d+):\s*(.+)$/
-const TSC_COLON_DIAG_RE =
-  /^([^\s:][^\n]*?):(\d+):(\d+)\s*-\s*error\s+(TS\d+):\s*(.+)$/
+const TSC_PAREN_DIAG_RE = /^([^\s:(][^\n]*?)\((\d+),(\d+)\):\s*error\s+(TS\d+):\s*(.+)$/
+const TSC_COLON_DIAG_RE = /^([^\s:][^\n]*?):(\d+):(\d+)\s*-\s*error\s+(TS\d+):\s*(.+)$/
 
 // Vitest / Bun test markers
 const VITEST_BANNER_RE = /^\s*RUN\s+v\d+\.\d+/m
@@ -256,7 +254,10 @@ function detectAndShapeTypeScript(
     group.push(diag)
   }
 
-  const effectiveBudget = Math.max(400, Math.min(MAX_SHAPED_HEADER_CHARS, Math.floor(maxHeaderChars)))
+  const effectiveBudget = Math.max(
+    400,
+    Math.min(MAX_SHAPED_HEADER_CHARS, Math.floor(maxHeaderChars))
+  )
   // Budget per diagnostic message so up to 25 `file(line,col): error TSxxxx` lines ALWAYS fit without
   // ever truncating the file path, (line,col), or TSxxxx code!
   const perDiagMsgCap = Math.max(
@@ -340,7 +341,9 @@ function detectAndShapeTestRunner(
     const vitestFail = VITEST_FAIL_HEADER_RE.exec(rawLine)
     const bunFail = !vitestFail ? BUN_FAIL_HEADER_RE.exec(rawLine) : null
     if (vitestFail || bunFail) {
-      const label = vitestFail ? `FAIL ${vitestFail[1]!.trim()}` : `FAIL (bun) ${bunFail![1]!.trim()}`
+      const label = vitestFail
+        ? `FAIL ${vitestFail[1]!.trim()}`
+        : `FAIL (bun) ${bunFail![1]!.trim()}`
       let existing = failures.find((f) => f.header === label)
       if (!existing && !seenFailHeaders.has(label)) {
         seenFailHeaders.add(label)

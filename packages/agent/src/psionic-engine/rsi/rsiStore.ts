@@ -15,7 +15,11 @@ import {
   formatRsiUsdCredits
 } from "@openagentsinc/shared/rsi-shift-policy.ts"
 import { parseGoalBudget } from "../GoalService.ts"
-import { evaluateInterleavedPromotion, type InterleavedPromotionDecision, type InterleavedPromotionInput } from "./pq4aBenchRunner.ts"
+import {
+  evaluateInterleavedPromotion,
+  type InterleavedPromotionDecision,
+  type InterleavedPromotionInput
+} from "./pq4aBenchRunner.ts"
 export const DEFAULT_RSI_CAP_USD_MICROS = 25_000_000 as const // $25.00
 export const RSI_RESERVE_FLOOR_USD_MICROS = 5_000_000 as const // $5.00
 export const DEFAULT_MAX_RSI_SHIFTS = 16 as const
@@ -206,27 +210,19 @@ export function loadRsiSessionLoop(
     return undefined
   }
 }
-export function saveRsiSessionLoop(
-  loop: RsiSessionLoop,
-  homeDir: string = os.homedir()
-): void {
+export function saveRsiSessionLoop(loop: RsiSessionLoop, homeDir: string = os.homedir()): void {
   const filePath = resolveRsiFilePath(loop.sessionId, homeDir)
   try {
     fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 })
     const encoded = Schema.encodeSync(RsiSessionLoopJson)(loop)
     fs.writeFileSync(filePath, `${encoded}\n`, { encoding: "utf8", mode: 0o600 })
-  } catch {
-  }
+  } catch {}
 }
-export function clearRsiSessionLoopFile(
-  sessionId: string,
-  homeDir: string = os.homedir()
-): void {
+export function clearRsiSessionLoopFile(sessionId: string, homeDir: string = os.homedir()): void {
   const filePath = resolveRsiFilePath(sessionId, homeDir)
   try {
     if (fs.existsSync(filePath)) fs.unlinkSync(filePath)
-  } catch {
-  }
+  } catch {}
 }
 export function parseUsdCapMicros(raw: string | undefined): number | undefined {
   if (!raw) return undefined
@@ -252,7 +248,12 @@ export function parseRsiLeverToken(raw: string | undefined): typeof RsiLeverKind
   if (lower === "l-d" || lower === "ld" || lower === "l-d_operator_policy" || lower === "policy") {
     return "L-D_operator_policy"
   }
-  if (lower === "l-e" || lower === "le" || lower === "l-e_exact_authority_core" || lower === "authority") {
+  if (
+    lower === "l-e" ||
+    lower === "le" ||
+    lower === "l-e_exact_authority_core" ||
+    lower === "authority"
+  ) {
     return "L-E_exact_authority_core"
   }
   if (lower === "l-f" || lower === "lf" || lower === "l-f_sovereign_lora" || lower === "lora") {
@@ -263,11 +264,7 @@ export function parseRsiLeverToken(raw: string | undefined): typeof RsiLeverKind
 export function parseRsiTargetKind(raw: string | undefined): typeof RsiTargetKind.Type | undefined {
   if (!raw) return undefined
   const lower = raw.trim().toLowerCase()
-  if (
-    lower === "psionic_inference" ||
-    lower === "psionic-inference" ||
-    lower === "inference"
-  ) {
+  if (lower === "psionic_inference" || lower === "psionic-inference" || lower === "inference") {
     return "psionic_inference"
   }
   if (lower === "codebase") return "codebase"
@@ -311,9 +308,7 @@ export function shortLeverLabel(lever: typeof RsiLeverKind.Type): string {
   const idx = lever.indexOf("_")
   return idx > 0 ? lever.slice(0, idx) : lever
 }
-export function nextEscalatedLever(
-  current: typeof RsiLeverKind.Type
-): typeof RsiLeverKind.Type {
+export function nextEscalatedLever(current: typeof RsiLeverKind.Type): typeof RsiLeverKind.Type {
   const idx = RSI_LEVER_LADDER.indexOf(current)
   if (idx < 0 || idx >= RSI_LEVER_LADDER.length - 1) {
     return "L-F_sovereign_lora"
@@ -401,7 +396,10 @@ export function parseRsiCommand(rawArgs: string): ParsedRsiCommand {
           capFormatted: formatRsiUsdCredits(micros)
         }
       }
-      return { kind: "invalid", message: `Invalid USD credit cap "${restTokens[0]}".\n${RSI_USAGE}` }
+      return {
+        kind: "invalid",
+        message: `Invalid USD credit cap "${restTokens[0]}".\n${RSI_USAGE}`
+      }
     }
     if (restTokens.length === 2) {
       const [a, b] = restTokens as [string, string]
@@ -726,7 +724,9 @@ export class RsiLoopStore {
     readonly escalateLeverHint?: string | undefined
   } {
     if (!this.loop) {
-      throw new Error("No active RSI loop exists for this session. Start one with `/rsi <objective>`.")
+      throw new Error(
+        "No active RSI loop exists for this session. Start one with `/rsi <objective>`."
+      )
     }
     const nowIso = new Date().toISOString()
     const lever = input.lever ?? this.loop.activeLever
@@ -754,8 +754,7 @@ export class RsiLoopStore {
     )
     let rescuesN01 = Math.max(0, Math.trunc(input.rescuesN01 ?? 0))
     let regressionsN10 = Math.max(0, Math.trunc(input.regressionsN10 ?? 0))
-    let deltaBps =
-      this.loop.direction === "minimize" ? baseBps - candBps : candBps - baseBps
+    let deltaBps = this.loop.direction === "minimize" ? baseBps - candBps : candBps - baseBps
     let pMcNemar = 1
     let bootLow: number | undefined
     let bootHigh: number | undefined
@@ -796,11 +795,7 @@ export class RsiLoopStore {
         interleavedDecision.verdict === "req_failed" ||
         interleavedDecision.verdict === "voided_env" ||
         interleavedDecision.verdict === "bad_input"
-      verdict = hardFault
-        ? "aborted"
-        : interleavedDecision.promoted
-          ? "promoted"
-          : "rolled_back"
+      verdict = hardFault ? "aborted" : interleavedDecision.promoted ? "promoted" : "rolled_back"
     } else if (
       input.taskBaseBps &&
       input.taskCandBps &&
@@ -901,9 +896,7 @@ export class RsiLoopStore {
       nextRollbacks += 1
     }
     if (!isBaseline && (verdict === "rolled_back" || verdict === "aborted")) {
-      const negVerdict = interleavedDecision
-        ? `${verdict}:${interleavedDecision.verdict}`
-        : verdict
+      const negVerdict = interleavedDecision ? `${verdict}:${interleavedDecision.verdict}` : verdict
       const negReason =
         interleavedDecision?.reason ??
         (effectiveNotes.length > 0
@@ -928,8 +921,7 @@ export class RsiLoopStore {
     }
     let escalateLeverHint: string | undefined
     const isPsionicInference =
-      this.loop.targetKind === "psionic_inference" ||
-      isInferenceOptimizationLoop(this.loop)
+      this.loop.targetKind === "psionic_inference" || isInferenceOptimizationLoop(this.loop)
     if (isPsionicInference && nextPlateau >= RSI_INFERENCE_PLATEAU_STRIKES) {
       nextPlateauTriggered = true
       nextPlateauStatusSummary = `3-strike plateau reached (${nextPlateau} consecutive non-promoting shifts). Mandatory STATUS bottleneck breakdown triggered in PLAN.md: attribute memory-bus weight traffic, sustained 8192^3 GEMM utilization, Single-ICB/CUDA graph fallback count, and DFlash2 verify amplification before attempting Tier 6 Coax kernel surgery.`
@@ -949,7 +941,7 @@ export class RsiLoopStore {
       this.loop.ceilingTokPerSec > 0 &&
       nextChampion !== undefined &&
       nextChampion > 0
-        ? Math.round(((nextChampion / 100) / this.loop.ceilingTokPerSec) * 1000) / 10
+        ? Math.round((nextChampion / 100 / this.loop.ceilingTokPerSec) * 1000) / 10
         : this.loop.pctOfCeiling
     const { plateauStatusSummary: _prevSummary, ...baseLoopWithoutSummary } = this.loop
     void _prevSummary
@@ -1031,8 +1023,7 @@ export class RsiLoopStore {
     const addedSeconds = Math.max(0, Math.floor(delta.elapsedSeconds))
     const nextTokens = this.loop.tokensUsed + addedTokens
     const nextTime = this.loop.timeUsedSeconds + addedSeconds
-    const nextContinuations =
-      this.loop.continuationTurns + (delta.isContinuation ? 1 : 0)
+    const nextContinuations = this.loop.continuationTurns + (delta.isContinuation ? 1 : 0)
     let nextStatus: RsiLoopStatus = this.loop.status
     let transitionedToBudgetLimited = false
     let transitionedToBlockedOnEmpty = false
@@ -1164,7 +1155,9 @@ export function formatRsiScorecard(loop: RsiSessionLoop | undefined): string {
     lines.push("_No baseline or challenger experiments recorded yet._")
     return lines.join("\n")
   }
-  lines.push("| Exp | Shift | Verdict | Lever | Failure | Score | Delta | McNemar p | Regressions | Hypothesis |")
+  lines.push(
+    "| Exp | Shift | Verdict | Lever | Failure | Score | Delta | McNemar p | Regressions | Hypothesis |"
+  )
   lines.push("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
   for (const exp of loop.experiments.slice(-20)) {
     const hyp = exp.hypothesis.replace(/\|/g, "/").slice(0, 64)
@@ -1392,6 +1385,5 @@ export function appendRsiInferenceLedgerRow(
   try {
     fs.mkdirSync(path.dirname(ledgerPath), { recursive: true })
     fs.appendFileSync(ledgerPath, `${JSON.stringify(row)}\n`, "utf8")
-  } catch {
-  }
+  } catch {}
 }

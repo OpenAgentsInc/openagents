@@ -16,7 +16,10 @@ import type { PsionicCompanionFile } from "@openagentsinc/agent/sidecars/catalog
 import { tryReuseLocalModelBlob } from "@openagentsinc/agent/sidecars/modelCacheReuse.ts"
 import type { PlannedLocalModelPack } from "@openagentsinc/agent/sidecars/modelPacks.ts"
 import { resolveSharedQwen4Paths } from "@openagentsinc/agent/sidecars/qwen4LocalPaths.ts"
-import { PsionicModelStore, type PsionicDownloadProgress } from "@openagentsinc/agent/sidecars/store.ts"
+import {
+  PsionicModelStore,
+  type PsionicDownloadProgress
+} from "@openagentsinc/agent/sidecars/store.ts"
 import { resolveSwarmBinaryPath } from "@openagentsinc/agent/sidecars/swarmSeedManager.ts"
 import type { PsionicServerSandboxInfo } from "../sidecarConfinement.ts"
 import {
@@ -48,9 +51,14 @@ export interface Pq4aLoraCheckpointInfo {
   readonly bytes?: number | undefined
 }
 
-const loraShaCache = new Map<string, { readonly mtimeMs: number; readonly size: number; readonly sha256: string }>()
+const loraShaCache = new Map<
+  string,
+  { readonly mtimeMs: number; readonly size: number; readonly sha256: string }
+>()
 
-export function inspectInstalledPq4aLoraCheckpoint(loraPath: string | undefined): Pq4aLoraCheckpointInfo {
+export function inspectInstalledPq4aLoraCheckpoint(
+  loraPath: string | undefined
+): Pq4aLoraCheckpointInfo {
   if (!loraPath) {
     return {
       status: "missing",
@@ -143,8 +151,9 @@ export const PsionicAppliedModelDefaultSchema = Schema.Struct({
   entry_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   file: Schema.optionalKey(Schema.NullOr(Schema.String))
 })
-export interface PsionicAppliedModelDefault
-  extends Schema.Schema.Type<typeof PsionicAppliedModelDefaultSchema> {}
+export interface PsionicAppliedModelDefault extends Schema.Schema.Type<
+  typeof PsionicAppliedModelDefaultSchema
+> {}
 
 export const PsionicModelDefaultsSchema = Schema.Struct({
   enabled: Schema.Boolean,
@@ -153,8 +162,9 @@ export const PsionicModelDefaultsSchema = Schema.Struct({
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   applied: Schema.optionalKey(Schema.Array(PsionicAppliedModelDefaultSchema))
 })
-export interface PsionicModelDefaults
-  extends Schema.Schema.Type<typeof PsionicModelDefaultsSchema> {}
+export interface PsionicModelDefaults extends Schema.Schema.Type<
+  typeof PsionicModelDefaultsSchema
+> {}
 
 export const PsionicCapacitiesSchema = Schema.Struct({
   max_ctx: Schema.optionalKey(Schema.Number),
@@ -179,8 +189,7 @@ export const PsionicCapabilitiesSchema = Schema.Struct({
   speculative_decoding: Schema.optionalKey(Schema.Boolean),
   psionic_wire_v2: Schema.optionalKey(Schema.Boolean)
 })
-export interface PsionicCapabilities
-  extends Schema.Schema.Type<typeof PsionicCapabilitiesSchema> {}
+export interface PsionicCapabilities extends Schema.Schema.Type<typeof PsionicCapabilitiesSchema> {}
 
 export const PsionicCacheStatsSchema = Schema.Struct({
   device_hits: Schema.optionalKey(Schema.Number),
@@ -198,8 +207,9 @@ export const PsionicDefaultGenerationSettingsSchema = Schema.Struct({
   n_ctx: Schema.optionalKey(Schema.Number),
   max_ctx: Schema.optionalKey(Schema.Number)
 })
-export interface PsionicDefaultGenerationSettings
-  extends Schema.Schema.Type<typeof PsionicDefaultGenerationSettingsSchema> {}
+export interface PsionicDefaultGenerationSettings extends Schema.Schema.Type<
+  typeof PsionicDefaultGenerationSettingsSchema
+> {}
 
 export const PsionicSandboxSchema = Schema.Struct({
   confined: Schema.Boolean,
@@ -284,17 +294,13 @@ export const PsionicHealthGenerateWireSchema = Schema.Struct({
   queue_state: Schema.optionalKey(Schema.NullOr(Schema.String)),
   error: Schema.optionalKey(Schema.NullOr(Schema.String))
 })
-export interface PsionicHealthGenerateWire
-  extends Schema.Schema.Type<typeof PsionicHealthGenerateWireSchema> {}
+export interface PsionicHealthGenerateWire extends Schema.Schema.Type<
+  typeof PsionicHealthGenerateWireSchema
+> {}
 
 export const PsionicHealthGenerateJson = Schema.fromJsonString(PsionicHealthGenerateWireSchema)
 
-export type PsionicHealthGenerateState =
-  | "healthy"
-  | "busy"
-  | "wedged"
-  | "unhealthy"
-  | "unsupported"
+export type PsionicHealthGenerateState = "healthy" | "busy" | "wedged" | "unhealthy" | "unsupported"
 
 export interface PsionicHealthGenerateResult {
   readonly ok: boolean
@@ -516,8 +522,7 @@ export async function downloadLocalModelPack(
   const bundledBinDirs = resolveBundledPsionicBinDirs({ env })
   const swarmBinName = process.platform === "win32" ? "openagents-swarm.exe" : "openagents-swarm"
   const swarmBinaryPath =
-    resolveExecutableInDirs(swarmBinName, bundledBinDirs) ??
-    resolveSwarmBinaryPath({ env })
+    resolveExecutableInDirs(swarmBinName, bundledBinDirs) ?? resolveSwarmBinaryPath({ env })
 
   const store = new PsionicModelStore({
     homeDir,
@@ -640,5 +645,7 @@ export function ensureLocalDecisionServer(
     readonly homeDir?: string | undefined
   } = {}
 ): Promise<string> {
-  return Promise.reject(new Error("Decision model is not enabled in Psionic Code v0.2 (PQ4A-only)."))
+  return Promise.reject(
+    new Error("Decision model is not enabled in Psionic Code v0.2 (PQ4A-only).")
+  )
 }

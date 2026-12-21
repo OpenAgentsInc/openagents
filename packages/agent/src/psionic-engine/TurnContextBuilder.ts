@@ -372,7 +372,11 @@ export function classifyMessageProvenance(
     return "SystemPolicy"
   }
   if (msg.role === "tool") {
-    if (/^\s*(?:<untrusted[_-]external|<untrusted[_-]webhook|\[untrusted[_-]webhook\])/i.test(msg.content)) {
+    if (
+      /^\s*(?:<untrusted[_-]external|<untrusted[_-]webhook|\[untrusted[_-]webhook\])/i.test(
+        msg.content
+      )
+    ) {
       return "UntrustedExternal"
     }
     const matchedCall = msg.toolCallId ? toolCallsById?.get(msg.toolCallId) : undefined
@@ -441,8 +445,7 @@ export function computeTurnProvenanceWindow(
     }
   }
 
-  let dominant: EngineProvenance =
-    lastUserAuthoredIndex >= 0 ? "UserAuthored" : "SystemPolicy"
+  let dominant: EngineProvenance = lastUserAuthoredIndex >= 0 ? "UserAuthored" : "SystemPolicy"
   const untrustedSources: Array<string> = []
   const seenSources = new Set<string>()
 
@@ -452,7 +455,10 @@ export function computeTurnProvenanceWindow(
     dominant = joinEngineProvenance(dominant, prov)
     if (prov === "UntrustedExternal") {
       const matchedCall = msg.toolCallId ? toolCallsById.get(msg.toolCallId) : undefined
-      let label = msg.toolName || matchedCall?.name || (msg.role === "user" ? "untrusted_webhook" : "external_input")
+      let label =
+        msg.toolName ||
+        matchedCall?.name ||
+        (msg.role === "user" ? "untrusted_webhook" : "external_input")
       if (label === ENGINE_CALL_DYNAMIC_TOOL_NAME && matchedCall?.arguments) {
         const decoded = decodeJsonRecordOption(matchedCall.arguments.trim() || "{}")
         if (Option.isSome(decoded)) {
@@ -493,7 +499,9 @@ export interface PrepareTurnContextInput<TPrepared> {
   readonly turnNumber: number
   readonly userPrompt: string
   readonly checkPolicy?:
-    | (() => { readonly allowed: true } | { readonly allowed: false; readonly code: string; readonly message: string })
+    | (() =>
+        | { readonly allowed: true }
+        | { readonly allowed: false; readonly code: string; readonly message: string })
     | undefined
   readonly build: () => Effect.Effect<TPrepared, PsionicPolicyDeniedError | PsionicHookBlockedError>
 }

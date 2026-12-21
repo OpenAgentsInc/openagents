@@ -3,9 +3,11 @@
  * dispatch, and `HeadlessRunOptions` contract extracted from `server/headlessHost.ts`.
  */
 import { execFileSync } from "node:child_process"
-import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
 import { PSIONIC_HEADLESS_SCHEMA_VERSION } from "@openagentsinc/shared/psionic-code-wire.ts"
+import * as Cause from "effect/Cause"
+import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import { tbenchCapabilities } from "#capabilities/tbench"
 import type { TBenchControllerLike } from "../../capabilities/tbench.types.ts"
 import type { SlashActionResult } from "../../chat/commandRegistry.ts"
@@ -136,7 +138,9 @@ export function attachHeadlessSessionObservers(
             exitCode: task.exitCode,
             error: task.error,
             durationMs:
-              task.finishedAt !== undefined ? Math.max(0, task.finishedAt - task.startedAt) : undefined
+              task.finishedAt !== undefined
+                ? Math.max(0, task.finishedAt - task.startedAt)
+                : undefined
           })
         }
         continue
@@ -162,7 +166,9 @@ export function attachHeadlessSessionObservers(
           exitCode: task.exitCode,
           error: task.error,
           durationMs:
-            task.finishedAt !== undefined ? Math.max(0, task.finishedAt - task.startedAt) : undefined
+            task.finishedAt !== undefined
+              ? Math.max(0, task.finishedAt - task.startedAt)
+              : undefined
         })
       }
     }
@@ -530,6 +536,68 @@ export type HeadlessSlashDispatchResult =
 /**
  * Dispatches a non-interactive headless slash command or skill (`-p "/..."`).
  */
+function runSessionEffectAsPromise<A, E>(
+  session: ChatSession,
+  label: string,
+  effect: Effect.Effect<A, E>
+): Promise<A> {
+  const runner = session.getSessionRunner()
+  return new Promise<A>((resolve, reject) => {
+    let outcomeExit: Exit.Exit<A, E> | undefined
+    const fiber = runner.forkBackgroundSync(
+      label,
+      effect.pipe(
+        Effect.exit,
+        Effect.tap((exit) =>
+          Effect.sync(() => {
+            outcomeExit = exit
+          })
+        ),
+        Effect.asVoid
+      )
+    )
+    fiber.addObserver((fiberExit) => {
+      if (outcomeExit) {
+        if (Exit.isSuccess(outcomeExit)) {
+          resolve(outcomeExit.value)
+        } else {
+          const sq = Cause.squash(outcomeExit.cause)
+          reject(sq instanceof Error ? sq : new Error(String(sq)))
+        }
+        return
+      }
+      if (Exit.isFailure(fiberExit)) {
+        const sq = Cause.squash(fiberExit.cause)
+        reject(sq instanceof Error ? sq : new Error(String(sq)))
+        return
+      }
+      reject(new Error(`Headless session fiber '${label}' ended without exit`))
+    })
+  })
+}
+
+export class HeadlessSlashDispatchError extends Data.TaggedError("HeadlessSlashDispatchError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
+
+export function dispatchHeadlessSlashCommandEffect(
+  session: ChatSession,
+  rawInput: string,
+  options: Parameters<typeof dispatchHeadlessSlashCommand>[2] = {}
+): Effect.Effect<HeadlessSlashDispatchResult, HeadlessSlashDispatchError> {
+  return Effect.tryPromise({
+    try: () => dispatchHeadlessSlashCommand(session, rawInput, options),
+    catch: (err) =>
+      err instanceof HeadlessSlashDispatchError
+        ? err
+        : new HeadlessSlashDispatchError({
+            message: err instanceof Error ? err.message : String(err),
+            cause: err
+          })
+  })
+}
+
 export async function dispatchHeadlessSlashCommand(
   session: ChatSession,
   rawInput: string,
@@ -614,7 +682,9 @@ export async function dispatchHeadlessSlashCommand(
     }
 
     case "skill-fork": {
-      const forked = await agentEnvRuntime.runPromise(
+      const forked = await runSessionEffectAsPromise(
+        session,
+        `headless.skillFork:${action.skillName}`,
         session.runForkedSkill(action.skillName, action.args, {
           signal: options.signal,
           fetchImpl: options.fetchImpl,
@@ -625,8 +695,20 @@ export async function dispatchHeadlessSlashCommand(
     }
 
     case "output": {
+      if (action.backgroundEffect) {
+        await runSessionEffectAsPromise(
+          session,
+          "headless.slashBackground",
+          action.backgroundEffect
+        )
+      }
       if (action.openPicker && action.text.trim().length === 0) {
-        return out("output", `Command '/${commandToken}' opens an interactive picker and requires a TTY.`, false, 2)
+        return out(
+          "output",
+          `Command '/${commandToken}' opens an interactive picker and requires a TTY.`,
+          false,
+          2
+        )
       }
       const isUnknown = action.text.startsWith(`Unknown command '/`)
       return out("output", action.text, !isUnknown, isUnknown ? 2 : 0)
@@ -637,7 +719,9 @@ export async function dispatchHeadlessSlashCommand(
       return out("clear", action.text, true, 0)
 
     case "compact": {
-      const res = await agentEnvRuntime.runPromise(
+      const res = await runSessionEffectAsPromise(
+        session,
+        "headless.compact",
         session.compactHistoryWithDecision(action.focus, {
           driver: action.driver,
           signal: options.signal,

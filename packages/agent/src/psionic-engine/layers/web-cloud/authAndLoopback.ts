@@ -10,12 +10,7 @@ import * as Clock from "effect/Clock"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
-import {
-  HttpClient,
-  HttpClientError,
-  HttpClientRequest,
-  HttpClientResponse
-} from "effect/http"
+import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import * as Option from "effect/Option"
 import * as Ref from "effect/Ref"
 import * as Schema from "effect/Schema"
@@ -100,10 +95,7 @@ export class WebCloudSandboxError extends Schema.TaggedError<WebCloudSandboxErro
 export const JsonRecordSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
 export const decodeJsonRecordOption = Schema.decodeUnknownOption(JsonRecordSchema)
 
-export const buildVertexOpenAiChatCompletionsUrl = (
-  project: string,
-  location: string
-): string => {
+export const buildVertexOpenAiChatCompletionsUrl = (project: string, location: string): string => {
   const encodedProject = encodeURIComponent(project.trim())
   const cleanLocation = location.trim() || "us"
   const encodedLocation = encodeURIComponent(cleanLocation)
@@ -155,7 +147,10 @@ export const resolveWebCloudInferenceConfig = (
 ): WebCloudInferenceConfig => {
   const apiOrigin = resolveCloudApiOriginFromEnv(env)
   const read = (key: string): string => (env[key] ?? "").trim()
-  const confUrls = [read("OA_CONFIDENTIAL_QWEN4_URL"), ...read("OA_CONFIDENTIAL_QWEN4_URLS").split(",")]
+  const confUrls = [
+    read("OA_CONFIDENTIAL_QWEN4_URL"),
+    ...read("OA_CONFIDENTIAL_QWEN4_URLS").split(",")
+  ]
     .map((u) => u.trim())
     .filter((u) => u.length > 0)
   const zdrDefault = read("OA_ZDR") === "1" || read("OA_ZDR").toLowerCase() === "true"
@@ -296,7 +291,10 @@ export const enforceConfidentialZdrTarget = (input: {
       })
     }
   }
-  if (mode === "byo_proxy" && /\/local\/providers\/(?:anthropic|openai|google)\b/i.test(targetUrl)) {
+  if (
+    mode === "byo_proxy" &&
+    /\/local\/providers\/(?:anthropic|openai|google)\b/i.test(targetUrl)
+  ) {
     return {
       ok: false,
       error: new PsionicPolicyDeniedError({
@@ -388,58 +386,103 @@ const readServiceAccountKeyEffect = (
   )
 }
 
-export const mintGcpAccessTokenEffect = Effect.fn("WebCloudSandbox.mintGcpAccessToken")(function* (
-  opts: {
+export const mintGcpAccessTokenEffect = Effect.fn("WebCloudSandbox.mintGcpAccessToken")(
+  function* (opts: {
     readonly credentialsPath?: string | undefined
     readonly metadataUrl?: string | undefined
     readonly httpClient: HttpClient.HttpClient
-  }
-) {
-  const nowMs = yield* Clock.currentTimeMillis
-  const nowSec = Math.floor(nowMs / 1000)
-  const sa = yield* readServiceAccountKeyEffect(opts.credentialsPath)
+  }) {
+    const nowMs = yield* Clock.currentTimeMillis
+    const nowSec = Math.floor(nowMs / 1000)
+    const sa = yield* readServiceAccountKeyEffect(opts.credentialsPath)
 
-  if (sa) {
-    const tokenUri = sa.token_uri ?? "https://oauth2.googleapis.com/token"
-    const header = base64UrlEncode(JSON.stringify({ alg: "RS256", typ: "JWT" }))
-    const claimSet = base64UrlEncode(
-      JSON.stringify({
-        iss: sa.client_email,
-        scope: "https://www.googleapis.com/auth/cloud-platform",
-        aud: tokenUri,
-        iat: nowSec,
-        exp: nowSec + 3600
-      })
-    )
-    const signingInput = `${header}.${claimSet}`
-    const signer = crypto.createSign("RSA-SHA256")
-    signer.update(signingInput)
-    signer.end()
-    const signature = base64UrlEncode(signer.sign(sa.private_key))
-    const formBody = new URLSearchParams({
-      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-      assertion: `${signingInput}.${signature}`
-    }).toString()
+    if (sa) {
+      const tokenUri = sa.token_uri ?? "https://oauth2.googleapis.com/token"
+      const header = base64UrlEncode(JSON.stringify({ alg: "RS256", typ: "JWT" }))
+      const claimSet = base64UrlEncode(
+        JSON.stringify({
+          iss: sa.client_email,
+          scope: "https://www.googleapis.com/auth/cloud-platform",
+          aud: tokenUri,
+          iat: nowSec,
+          exp: nowSec + 3600
+        })
+      )
+      const signingInput = `${header}.${claimSet}`
+      const signer = crypto.createSign("RSA-SHA256")
+      signer.update(signingInput)
+      signer.end()
+      const signature = base64UrlEncode(signer.sign(sa.private_key))
+      const formBody = new URLSearchParams({
+        grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        assertion: `${signingInput}.${signature}`
+      }).toString()
 
-    const req = HttpClientRequest.post(tokenUri).pipe(
-      HttpClientRequest.setHeader("content-type", "application/x-www-form-urlencoded"),
-      HttpClientRequest.bodyText(formBody, "application/x-www-form-urlencoded")
+      const req = HttpClientRequest.post(tokenUri).pipe(
+        HttpClientRequest.setHeader("content-type", "application/x-www-form-urlencoded"),
+        HttpClientRequest.bodyText(formBody, "application/x-www-form-urlencoded")
+      )
+      const res = yield* opts.httpClient.execute(req).pipe(
+        Effect.mapError(
+          (err) =>
+            new WebCloudSandboxError({
+              code: "vertex_sa_exchange_failed",
+              message: `GCP SA token exchange failed: ${err.message}`
+            })
+        )
+      )
+      const rawBody = yield* res.text.pipe(Effect.orElseSucceed(() => ""))
+      if (res.status < 200 || res.status >= 300) {
+        return yield* new WebCloudSandboxError({
+          code: "vertex_sa_exchange_failed",
+          status: res.status,
+          message: `GCP SA token exchange failed (${res.status}): ${rawBody.slice(0, 200)}`
+        })
+      }
+      const decoded = decodeJsonRecordOption(rawBody)
+      const token =
+        Option.isSome(decoded) && typeof decoded.value["access_token"] === "string"
+          ? decoded.value["access_token"]
+          : ""
+      if (token.length === 0) {
+        return yield* new WebCloudSandboxError({
+          code: "vertex_sa_empty_token",
+          message: "GCP SA token exchange returned no access_token"
+        })
+      }
+      const expiresInSec =
+        Option.isSome(decoded) &&
+        typeof decoded.value["expires_in"] === "number" &&
+        decoded.value["expires_in"] > 0
+          ? decoded.value["expires_in"]
+          : 3600
+      return {
+        accessToken: token,
+        expiresAtMs: nowMs + expiresInSec * 1000
+      } satisfies MintedGcpToken
+    }
+
+    const metadataUrl =
+      opts.metadataUrl ??
+      "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
+    const req = HttpClientRequest.get(metadataUrl).pipe(
+      HttpClientRequest.setHeader("Metadata-Flavor", "Google")
     )
     const res = yield* opts.httpClient.execute(req).pipe(
       Effect.mapError(
         (err) =>
           new WebCloudSandboxError({
-            code: "vertex_sa_exchange_failed",
-            message: `GCP SA token exchange failed: ${err.message}`
+            code: "vertex_metadata_failed",
+            message: `GCE metadata token fetch failed: ${err.message}`
           })
       )
     )
     const rawBody = yield* res.text.pipe(Effect.orElseSucceed(() => ""))
     if (res.status < 200 || res.status >= 300) {
       return yield* new WebCloudSandboxError({
-        code: "vertex_sa_exchange_failed",
+        code: "vertex_metadata_failed",
         status: res.status,
-        message: `GCP SA token exchange failed (${res.status}): ${rawBody.slice(0, 200)}`
+        message: `GCE metadata token fetch failed (${res.status}): ${rawBody.slice(0, 200)}`
       })
     }
     const decoded = decodeJsonRecordOption(rawBody)
@@ -449,8 +492,8 @@ export const mintGcpAccessTokenEffect = Effect.fn("WebCloudSandbox.mintGcpAccess
         : ""
     if (token.length === 0) {
       return yield* new WebCloudSandboxError({
-        code: "vertex_sa_empty_token",
-        message: "GCP SA token exchange returned no access_token"
+        code: "vertex_metadata_empty_token",
+        message: "GCE metadata token fetch returned no access_token"
       })
     }
     const expiresInSec =
@@ -458,52 +501,10 @@ export const mintGcpAccessTokenEffect = Effect.fn("WebCloudSandbox.mintGcpAccess
       typeof decoded.value["expires_in"] === "number" &&
       decoded.value["expires_in"] > 0
         ? decoded.value["expires_in"]
-        : 3600
+        : 1800
     return { accessToken: token, expiresAtMs: nowMs + expiresInSec * 1000 } satisfies MintedGcpToken
   }
-
-  const metadataUrl =
-    opts.metadataUrl ??
-    "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
-  const req = HttpClientRequest.get(metadataUrl).pipe(
-    HttpClientRequest.setHeader("Metadata-Flavor", "Google")
-  )
-  const res = yield* opts.httpClient.execute(req).pipe(
-    Effect.mapError(
-      (err) =>
-        new WebCloudSandboxError({
-          code: "vertex_metadata_failed",
-          message: `GCE metadata token fetch failed: ${err.message}`
-        })
-    )
-  )
-  const rawBody = yield* res.text.pipe(Effect.orElseSucceed(() => ""))
-  if (res.status < 200 || res.status >= 300) {
-    return yield* new WebCloudSandboxError({
-      code: "vertex_metadata_failed",
-      status: res.status,
-      message: `GCE metadata token fetch failed (${res.status}): ${rawBody.slice(0, 200)}`
-    })
-  }
-  const decoded = decodeJsonRecordOption(rawBody)
-  const token =
-    Option.isSome(decoded) && typeof decoded.value["access_token"] === "string"
-      ? decoded.value["access_token"]
-      : ""
-  if (token.length === 0) {
-    return yield* new WebCloudSandboxError({
-      code: "vertex_metadata_empty_token",
-      message: "GCE metadata token fetch returned no access_token"
-    })
-  }
-  const expiresInSec =
-    Option.isSome(decoded) &&
-    typeof decoded.value["expires_in"] === "number" &&
-    decoded.value["expires_in"] > 0
-      ? decoded.value["expires_in"]
-      : 1800
-  return { accessToken: token, expiresAtMs: nowMs + expiresInSec * 1000 } satisfies MintedGcpToken
-})
+)
 
 export const makeVertexTokenManager = Effect.fn("WebCloudSandbox.makeVertexTokenManager")(
   function* (opts: {
@@ -518,7 +519,9 @@ export const makeVertexTokenManager = Effect.fn("WebCloudSandbox.makeVertexToken
       readonly expiresAtMs: number
       readonly refreshAtMs: number
     }>({ header: null, expiresAtMs: 0, refreshAtMs: 0 })
-    const inFlightRef = yield* Ref.make<Deferred.Deferred<string, WebCloudSandboxError> | null>(null)
+    const inFlightRef = yield* Ref.make<Deferred.Deferred<string, WebCloudSandboxError> | null>(
+      null
+    )
     const gate = yield* Semaphore.make(1)
     let latestExpiresMirror = 0
 
@@ -545,7 +548,11 @@ export const makeVertexTokenManager = Effect.fn("WebCloudSandbox.makeVertexToken
           Effect.gen(function* () {
             const afterLockNow = yield* readNow()
             const afterLockState = yield* Ref.get(stateRef)
-            if (!force && afterLockState.header !== null && afterLockNow < afterLockState.refreshAtMs) {
+            if (
+              !force &&
+              afterLockState.header !== null &&
+              afterLockNow < afterLockState.refreshAtMs
+            ) {
               return afterLockState.header
             }
             const flight = yield* Deferred.make<string, WebCloudSandboxError>()
@@ -559,8 +566,14 @@ export const makeVertexTokenManager = Effect.fn("WebCloudSandbox.makeVertexToken
             const minted = mintExit.value
             const header = `Bearer ${minted.accessToken}`
             const ttlMs = Math.max(0, minted.expiresAtMs - afterLockNow)
-            const effectiveMarginMs = Math.min(maxMarginMs, Math.max(60_000, Math.floor(ttlMs * 0.35)))
-            const refreshAtMs = Math.max(afterLockNow + 1_000, minted.expiresAtMs - effectiveMarginMs)
+            const effectiveMarginMs = Math.min(
+              maxMarginMs,
+              Math.max(60_000, Math.floor(ttlMs * 0.35))
+            )
+            const refreshAtMs = Math.max(
+              afterLockNow + 1_000,
+              minted.expiresAtMs - effectiveMarginMs
+            )
             latestExpiresMirror = minted.expiresAtMs
             yield* Ref.set(stateRef, {
               header,
@@ -612,7 +625,8 @@ export const resolveSandboxLoopbackProxyConfig = (
     ...(sessionSecret !== undefined ? { sessionSecret } : {}),
     mcpUrl: read("OA_SANDBOX_MCP_URL") ?? (baseUrl ? `${baseUrl}/local/mcp` : undefined),
     mcpSecret: read("OA_SANDBOX_MCP_SECRET") ?? sessionSecret,
-    gatewayUrl: read("OA_SANDBOX_GATEWAY_URL") ?? (baseUrl ? `${baseUrl}/local/gateway` : undefined),
+    gatewayUrl:
+      read("OA_SANDBOX_GATEWAY_URL") ?? (baseUrl ? `${baseUrl}/local/gateway` : undefined),
     gatewaySecret: read("OA_SANDBOX_GATEWAY_SECRET") ?? sessionSecret,
     memoryUrl: read("OA_SANDBOX_MEMORY_URL") ?? (baseUrl ? `${baseUrl}/local/memory` : undefined),
     memorySecret: read("OA_SANDBOX_MEMORY_SECRET") ?? sessionSecret,
@@ -710,11 +724,11 @@ export const makeSandboxLoopbackProxyClient = (
 
   const hasAnyEndpoint = Boolean(
     config.mcpUrl ||
-      config.gatewayUrl ||
-      config.memoryUrl ||
-      config.chatsUrl ||
-      config.gitCredentialUrl ||
-      config.providerProxyUrl
+    config.gatewayUrl ||
+    config.memoryUrl ||
+    config.chatsUrl ||
+    config.gitCredentialUrl ||
+    config.providerProxyUrl
   )
 
   return {

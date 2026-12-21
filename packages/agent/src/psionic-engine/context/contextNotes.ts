@@ -53,10 +53,7 @@ const CONTEXT_NOTES_BLOCK_RE = /<context_notes\b[^>]*>[\s\S]*?<\/context_notes>/
  * Strip all `<context_notes ...>...</context_notes>` blocks from `content`, or replace the
  * first occurrence with `replacementBlock` (removing any duplicate blocks).
  */
-export function replaceContextNotesBlocks(
-  content: string,
-  replacementBlock?: string
-): string {
+export function replaceContextNotesBlocks(content: string, replacementBlock?: string): string {
   if (!content.includes(CONTEXT_NOTES_OPEN_TAG)) return content
   let replaced = false
   const out = content.replace(CONTEXT_NOTES_BLOCK_RE, () => {
@@ -410,9 +407,7 @@ export class ContextNotesStore {
   }
 
   syncTodos(todos: ReadonlyArray<ContextNotesTodoSummary>): void {
-    this.pendingTodos = todos.filter(
-      (t) => t.status === "pending" || t.status === "in_progress"
-    )
+    this.pendingTodos = todos.filter((t) => t.status === "pending" || t.status === "in_progress")
   }
 
   renderText(extraFacts?: ContextNotesAutoFacts): string {

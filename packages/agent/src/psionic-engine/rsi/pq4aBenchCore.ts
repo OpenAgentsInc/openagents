@@ -102,7 +102,10 @@ export function computeConcurrentAggregateTokPerSec(
  * Exact `P50` median over finite numeric observations (`0` if empty).
  */
 export function computeMedian(values: ReadonlyArray<number>): number {
-  const finite = values.filter((v) => Number.isFinite(v)).slice().sort((a, b) => a - b)
+  const finite = values
+    .filter((v) => Number.isFinite(v))
+    .slice()
+    .sort((a, b) => a - b)
   if (finite.length === 0) return 0
   const mid = Math.floor(finite.length / 2)
   if (finite.length % 2 === 1) {
@@ -737,9 +740,7 @@ export function evaluateBenchEnvGuard(
       ? { gpuResidentBytes: options.gpuResidentBytes }
       : {}),
     ...(options.hostAnonBytes !== undefined ? { hostAnonBytes: options.hostAnonBytes } : {}),
-    ...(effectivePeakFootprint !== undefined
-      ? { peakFootprintBytes: effectivePeakFootprint }
-      : {}),
+    ...(effectivePeakFootprint !== undefined ? { peakFootprintBytes: effectivePeakFootprint } : {}),
     ...(options.admittedCapBytes !== undefined
       ? { admittedCapBytes: options.admittedCapBytes }
       : {})

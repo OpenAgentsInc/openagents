@@ -135,8 +135,7 @@ function extractContextWindowTokensFromProps(info: PsionicServerInfo): number | 
 }
 
 function extractMaxSlotsFromProps(info: PsionicServerInfo): number | undefined {
-  const rawSlots =
-    info.max_slots ?? info.capacities?.max_slots ?? info.total_slots ?? info.maxSlots
+  const rawSlots = info.max_slots ?? info.capacities?.max_slots ?? info.total_slots ?? info.maxSlots
   return rawSlots !== undefined && Number.isFinite(rawSlots) && rawSlots >= 1
     ? Math.floor(rawSlots)
     : undefined
@@ -150,20 +149,14 @@ function buildServerPropsFromInfo(
 ): PsionicServerProps | undefined {
   const merged = primary ?? fallbackHealth
   if (!merged) return undefined
-  const dflashReady =
-    (primary?.dflash_ready ?? fallbackHealth?.dflash_ready) === true
+  const dflashReady = (primary?.dflash_ready ?? fallbackHealth?.dflash_ready) === true
   const draftK = primary?.draft_k ?? fallbackHealth?.draft_k
-  const inFlightRequests =
-    primary?.in_flight_requests ?? fallbackHealth?.in_flight_requests
+  const inFlightRequests = primary?.in_flight_requests ?? fallbackHealth?.in_flight_requests
   const draining = primary?.draining ?? fallbackHealth?.draining
-  const gpuResidentBytes =
-    primary?.gpu_resident_bytes ?? fallbackHealth?.gpu_resident_bytes
-  const hostAnonBytes =
-    primary?.host_anon_bytes ?? fallbackHealth?.host_anon_bytes
-  const peakFootprintBytes =
-    primary?.peak_footprint_bytes ?? fallbackHealth?.peak_footprint_bytes
-  const kernelCacheHit =
-    primary?.kernel_cache_hit ?? fallbackHealth?.kernel_cache_hit
+  const gpuResidentBytes = primary?.gpu_resident_bytes ?? fallbackHealth?.gpu_resident_bytes
+  const hostAnonBytes = primary?.host_anon_bytes ?? fallbackHealth?.host_anon_bytes
+  const peakFootprintBytes = primary?.peak_footprint_bytes ?? fallbackHealth?.peak_footprint_bytes
+  const kernelCacheHit = primary?.kernel_cache_hit ?? fallbackHealth?.kernel_cache_hit
   const compileMs = primary?.compile_ms ?? fallbackHealth?.compile_ms
   const rawTimeoutFallbacks =
     primary?.kernel_cache_timeout_fallbacks ?? fallbackHealth?.kernel_cache_timeout_fallbacks
@@ -174,21 +167,18 @@ function buildServerPropsFromInfo(
       ? Math.trunc(rawTimeoutFallbacks)
       : undefined
   const sandbox =
-    extractPsionicSidecarConfinement(primary) ??
-    extractPsionicSidecarConfinement(fallbackHealth)
+    extractPsionicSidecarConfinement(primary) ?? extractPsionicSidecarConfinement(fallbackHealth)
   const psionicWireVersions =
     primary?.psionic_wire_versions ?? fallbackHealth?.psionic_wire_versions
   return {
     modelId:
-      (primary?.model_id ??
-        primary?.model ??
-        fallbackHealth?.model_id ??
-        fallbackHealth?.model) ??
+      primary?.model_id ??
+      primary?.model ??
+      fallbackHealth?.model_id ??
+      fallbackHealth?.model ??
       undefined,
-    activeLoraId:
-      (primary?.active_lora_id ?? fallbackHealth?.active_lora_id) ?? undefined,
-    activeLoraPath:
-      (primary?.active_lora_path ?? fallbackHealth?.active_lora_path) ?? undefined,
+    activeLoraId: primary?.active_lora_id ?? fallbackHealth?.active_lora_id ?? undefined,
+    activeLoraPath: primary?.active_lora_path ?? fallbackHealth?.active_lora_path ?? undefined,
     dflashReady,
     draftK,
     ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {}),
@@ -309,12 +299,7 @@ export async function probePsionicServerInfo(
   if (serverInfoData) {
     const contextWindowTokens = extractContextWindowTokensFromProps(serverInfoData)
     const maxSlots = extractMaxSlotsFromProps(serverInfoData)
-    const props = buildServerPropsFromInfo(
-      serverInfoData,
-      undefined,
-      contextWindowTokens,
-      maxSlots
-    )
+    const props = buildServerPropsFromInfo(serverInfoData, undefined, contextWindowTokens, maxSlots)
     if (props) {
       const result: PsionicProbedServerInfo = {
         source: "server_info",
@@ -487,8 +472,7 @@ function classifyHealthGenerateOutcome(input: {
 
   if (input.httpStatus === 200) {
     const isBusyHeartbeat =
-      wire?.status === "busy" ||
-      (queueState === "active" && (generatedTokens ?? 0) === 0)
+      wire?.status === "busy" || (queueState === "active" && (generatedTokens ?? 0) === 0)
     const state: PsionicHealthGenerateState = isBusyHeartbeat ? "busy" : "healthy"
     return {
       ok: true,
@@ -866,7 +850,12 @@ export function probePsionicHealthGenerateSync(
     ) {
       return makeUnsupportedPsionicHealthGenerateResult()
     }
-    const health = curlGetSync(healthUrl, Math.min(1_000, timeoutMs), options.apiKey, options.extraHeaders)
+    const health = curlGetSync(
+      healthUrl,
+      Math.min(1_000, timeoutMs),
+      options.apiKey,
+      options.extraHeaders
+    )
     if (health.ok && health.httpStatus === 200) {
       const okFallback: PsionicHealthGenerateResult = {
         ok: true,

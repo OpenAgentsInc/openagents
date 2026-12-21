@@ -343,7 +343,9 @@ function parseScopeToken(token: string | undefined): MemoryScope | undefined {
   return undefined
 }
 
-function parseKeyValueAssignment(raw: string): { readonly key: string; readonly value: string } | undefined {
+function parseKeyValueAssignment(
+  raw: string
+): { readonly key: string; readonly value: string } | undefined {
   const eqIdx = raw.indexOf("=")
   if (eqIdx <= 0) return undefined
   const key = raw.slice(0, eqIdx).trim()
@@ -379,7 +381,8 @@ export function handleMemorySlashCommand(
     const reasonMatch = /(?:^|\s)--reason\s+(correction|update|resolve)(?=\s|$)/i.exec(body)
     if (reasonMatch) {
       reason = reasonMatch[1]!.toLowerCase() as MemoryReviseReason
-      body = `${body.slice(0, reasonMatch.index)} ${body.slice(reasonMatch.index + reasonMatch[0].length)}`.trim()
+      body =
+        `${body.slice(0, reasonMatch.index)} ${body.slice(reasonMatch.index + reasonMatch[0].length)}`.trim()
     }
 
     const nextSpace = body.search(/\s/)

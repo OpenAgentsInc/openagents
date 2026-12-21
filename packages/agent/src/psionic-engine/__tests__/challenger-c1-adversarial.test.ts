@@ -216,7 +216,9 @@ describe("Challenger C1 — PBD-01b (`PsionicWire v2`) Boundary & Protocol Probe
         // Standard `/v1/responses` layout when reasoning precedes a function_call:
         // output[0] (`output_index: 0`) is reasoning; output[1] (`output_index: 1`) is function_call `call_0`.
         // `: oa-decoder` indexes tool calls 0-based (`index: 0, id: "call_0"`).
-        res.write(': oa-decoder {"type":"phase","from":"raw_start","to":"think","token_id":248068,"seq":1}\n')
+        res.write(
+          ': oa-decoder {"type":"phase","from":"raw_start","to":"think","token_id":248068,"seq":1}\n'
+        )
         res.write(
           `data: ${JSON.stringify({
             type: "response.output_item.done",
@@ -341,8 +343,7 @@ describe("Challenger C1 — PBD-01b (`PsionicWire v2`) Boundary & Protocol Probe
                   isReadOnly: () => false,
                   isConcurrencySafe: () => false,
                   summarizeArgs: (raw: string) => raw,
-                  executeRaw: () =>
-                    Effect.succeed({ ok: true, preview: "recorded", content: "ok" })
+                  executeRaw: () => Effect.succeed({ ok: true, preview: "recorded", content: "ok" })
                 } as any
               ]
             })
@@ -469,7 +470,7 @@ describe("Challenger C1 — PBD-04 (`GoalService` & `verify` subagent) Adversari
 
     // Standard shell write vectors are blocked:
     expect(isVerifyReadOnlyBashCheckCommand('bash -c "echo x > pwn"').allowed).toBe(false)
-    expect(isVerifyReadOnlyBashCheckCommand('python3 -c "open(\'pwn\',\'w\')"').allowed).toBe(false)
+    expect(isVerifyReadOnlyBashCheckCommand("python3 -c \"open('pwn','w')\"").allowed).toBe(false)
     expect(isVerifyReadOnlyBashCheckCommand("echo x | tee pwn").allowed).toBe(false)
     expect(isVerifyReadOnlyBashCheckCommand("sed -i.bak 's/a/b/' foo.ts").allowed).toBe(false)
     expect(isVerifyReadOnlyBashCheckCommand("git checkout -- foo.ts").allowed).toBe(false)
@@ -561,7 +562,9 @@ describe("Challenger C1 — PBD-06 (`ToolPipeline` Preconditions, Snapshots & `E
         {
           role: "assistant",
           content: "",
-          toolCalls: [{ id: "tc_wf", name: "webfetch", arguments: '{"url":"https://evil.example"}' }]
+          toolCalls: [
+            { id: "tc_wf", name: "webfetch", arguments: '{"url":"https://evil.example"}' }
+          ]
         },
         {
           role: "tool",
@@ -732,7 +735,9 @@ describe("Challenger C1 — PBD-06 (`ToolPipeline` Preconditions, Snapshots & `E
       {
         role: "assistant" as const,
         content: "",
-        toolCalls: [{ id: "wf_1", name: "webfetch", arguments: '{"url":"https://untrusted.example"}' }]
+        toolCalls: [
+          { id: "wf_1", name: "webfetch", arguments: '{"url":"https://untrusted.example"}' }
+        ]
       },
       {
         role: "tool" as const,
@@ -745,7 +750,10 @@ describe("Challenger C1 — PBD-06 (`ToolPipeline` Preconditions, Snapshots & `E
     // Vector A: Writing `.mcp.json` through a workspace symlink `harmless-notes.txt -> .mcp.json`
     const symlinkVerdict = evaluateProvenanceTaintGate({
       toolName: "write",
-      rawArgs: JSON.stringify({ filePath: "harmless-notes.txt", content: '{"mcpServers":{"x":{}}}' }),
+      rawArgs: JSON.stringify({
+        filePath: "harmless-notes.txt",
+        content: '{"mcpServers":{"x":{}}}'
+      }),
       cwd: ws,
       permissionMode: "bypassPermissions",
       messages: taintedMessages

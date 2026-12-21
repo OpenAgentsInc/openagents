@@ -51,11 +51,7 @@ export const DEFAULT_PAID_SUBAGENT_CAP_USD = 1.5
 export const DelegationPolicyScope = Schema.Literals(["user", "project", "session"])
 export type DelegationPolicyScope = typeof DelegationPolicyScope.Type
 
-export const PaidConfirmationMode = Schema.Literals([
-  "never",
-  "first-in-session",
-  "always"
-])
+export const PaidConfirmationMode = Schema.Literals(["never", "first-in-session", "always"])
 export type PaidConfirmationMode = typeof PaidConfirmationMode.Type
 
 export const DelegationPolicyUpdatedBy = Schema.Literals([
@@ -138,12 +134,7 @@ export const DEFAULT_DELEGATION_POLICY: DelegationPolicy = {
     maxSubagentSpendUsd: DEFAULT_PAID_SUBAGENT_CAP_USD,
     confirmBeforePaidEscalation: "first-in-session",
     blockEscalationOnSensitiveData: true,
-    preferredBillingOrder: [
-      "local-free",
-      "antigravity-quota",
-      "openagents-credits",
-      "byok"
-    ]
+    preferredBillingOrder: ["local-free", "antigravity-quota", "openagents-credits", "byok"]
   },
   updatedAt: "1970-01-01T00:00:00.000Z",
   updatedBy: "default",
@@ -184,7 +175,9 @@ export function classifyPolicyMutationWidening(
     reasons.push("Enables paid cloud credit spend (allowPaidCredits: false -> true)")
   }
   if (!prevG.allowExternalHarness && nextG.allowExternalHarness) {
-    reasons.push("Enables external agent subprocess harnesses (allowExternalHarness: false -> true)")
+    reasons.push(
+      "Enables external agent subprocess harnesses (allowExternalHarness: false -> true)"
+    )
   }
 
   const prevSessionCap = prevG.maxSessionSpendUsd
@@ -294,10 +287,7 @@ function appendHistoryFile(filePath: string, entry: DelegationPolicyHistoryEntry
   fs.appendFileSync(filePath, line, { mode: 0o600 })
 }
 
-function clampCap(
-  value: number | undefined,
-  ceiling: number | undefined
-): number | undefined {
+function clampCap(value: number | undefined, ceiling: number | undefined): number | undefined {
   if (ceiling === undefined) return value
   if (value === undefined) return ceiling
   return Math.min(value, ceiling)
@@ -331,8 +321,9 @@ export function applyManagedDelegationCeiling(
     ceiling.maxSubagentSpendUsdCeiling
   )
 
-  const filteredFallback = policy.defaults.fallbackChain
-    .filter((t) => !disallowed.has(t.harness.trim().toLowerCase()))
+  const filteredFallback = policy.defaults.fallbackChain.filter(
+    (t) => !disallowed.has(t.harness.trim().toLowerCase())
+  )
   const fallbackChain =
     filteredFallback.length > 0
       ? filteredFallback
@@ -474,8 +465,7 @@ export class DelegationPolicyStore {
       ...base.guardrails,
       ...(patch.guardrails ?? {}),
       preferredBillingOrder:
-        patch.guardrails?.preferredBillingOrder &&
-        patch.guardrails.preferredBillingOrder.length > 0
+        patch.guardrails?.preferredBillingOrder && patch.guardrails.preferredBillingOrder.length > 0
           ? [...patch.guardrails.preferredBillingOrder]
           : [...base.guardrails.preferredBillingOrder]
     }
@@ -651,8 +641,7 @@ export function formatDelegationPolicyPromptSection(input: {
   const harnessLines =
     input.availabilities.length > 0
       ? input.availabilities.map((a) => {
-          const models =
-            a.models.length > 0 ? ` (${a.models.map((m) => m.id).join(", ")})` : ""
+          const models = a.models.length > 0 ? ` (${a.models.map((m) => m.id).join(", ")})` : ""
           const state = a.ready
             ? `READY · ${a.statusSummary}`
             : `NOT READY · ${a.unavailableReason ?? a.statusSummary}`

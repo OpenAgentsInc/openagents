@@ -19,10 +19,7 @@ import type {
   WorkspaceToolContext,
   WorkspaceToolOutput
 } from "../../../tools/workspaceTools.ts"
-import {
-  decodeJsonRecordOption,
-  type SandboxLoopbackProxyClient
-} from "./authAndLoopback.ts"
+import { decodeJsonRecordOption, type SandboxLoopbackProxyClient } from "./authAndLoopback.ts"
 
 export interface ManagedBackgroundJob {
   readonly jobId: string
@@ -245,7 +242,8 @@ export const buildSessionExtraTools = (deps: {
       required: ["todos"]
     },
     readOnly: false,
-    summarize: (args) => `todowrite (${Array.isArray(args["todos"]) ? args["todos"].length : 0} items)`,
+    summarize: (args) =>
+      `todowrite (${Array.isArray(args["todos"]) ? args["todos"].length : 0} items)`,
     execute: (args) =>
       Effect.gen(function* () {
         const rawList = Array.isArray(args["todos"]) ? args["todos"] : []
@@ -288,7 +286,8 @@ export const buildSessionExtraTools = (deps: {
 
   const questionTool = makeSimpleWorkspaceTool({
     name: "question",
-    description: "Ask the user a structured question with selectable options and wait for their answer.",
+    description:
+      "Ask the user a structured question with selectable options and wait for their answer.",
     parameters: {
       type: "object",
       properties: {
@@ -385,7 +384,8 @@ export const buildSessionExtraTools = (deps: {
         subagent_type: {
           type: "string",
           enum: ["explore", "plan", "general"],
-          description: "Subagent specialization ('explore' or 'plan' read-only, 'general' full workspace)"
+          description:
+            "Subagent specialization ('explore' or 'plan' read-only, 'general' full workspace)"
         },
         description: { type: "string", description: "Short 3-6 word summary of delegated task" },
         prompt: { type: "string", description: "Self-contained instructions for the subagent" }
@@ -484,7 +484,8 @@ export const buildSessionExtraTools = (deps: {
     out.push(
       makeSimpleWorkspaceTool({
         name: "memory_ledger",
-        description: "Query or update the verified cloud memory ledger via /local/memory/{facts,verify}.",
+        description:
+          "Query or update the verified cloud memory ledger via /local/memory/{facts,verify}.",
         parameters: {
           type: "object",
           properties: {

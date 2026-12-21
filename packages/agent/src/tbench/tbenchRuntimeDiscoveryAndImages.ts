@@ -1,21 +1,22 @@
 // Firm reason: 6 (Approved packages/agent TypeScript Effect v4 module — Terminal-Bench Docker/Colima discovery & task image caching).
 import crypto from "node:crypto"
+import fs from "node:fs"
+import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { Data, Effect, FileSystem, Option, Path, type PlatformError } from "effect"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   getAgentProcessEnv,
+  loadTBenchRuntimeEnvConfig,
   loadTBenchRuntimeEnvConfigEffect
 } from "../agentEnvConfig.ts"
-import { syncPersistenceRuntime } from "../syncPersistenceLayer.ts"
 import { resolveExecutableOnSystem } from "./tbenchCatalog.ts"
 import {
   buildDockerEnv,
   fsExists,
   resolveDockerBinary,
   runStreamingCommand,
-  runWithNodeFs,
   type TBenchCommandRunner
 } from "./tbenchCommandAndDockerEnv.ts"
 import type {
@@ -83,8 +84,14 @@ export const discoverDockerSocketCandidatesEffect = (
     pushHost(`unix://${pathSvc.join(homeDir, ".rd", "docker.sock")}`, "Rancher Desktop")
 
     if (Option.isSome(envCfg.xdgRuntimeDir)) {
-      pushHost(`unix://${pathSvc.join(envCfg.xdgRuntimeDir.value, "docker.sock")}`, "Rootless Docker")
-      pushHost(`unix://${pathSvc.join(envCfg.xdgRuntimeDir.value, "podman", "podman.sock")}`, "Podman")
+      pushHost(
+        `unix://${pathSvc.join(envCfg.xdgRuntimeDir.value, "docker.sock")}`,
+        "Rootless Docker"
+      )
+      pushHost(
+        `unix://${pathSvc.join(envCfg.xdgRuntimeDir.value, "podman", "podman.sock")}`,
+        "Podman"
+      )
     }
     pushHost("unix:///var/run/docker.sock", "System Docker (/var/run/docker.sock)")
 
@@ -113,11 +120,82 @@ export const discoverDockerSocketCandidatesEffect = (
     return candidates
   })
 
+const listVisibleSubdirsSync = (dir: string, errorLabel: string): Array<string> => {
+  try {
+    if (!fs.statSync(dir).isDirectory()) return []
+  } catch {
+    return []
+  }
+  let names: Array<string>
+  try {
+    names = fs.readdirSync(dir)
+  } catch (err) {
+    recordNonFatalError(errorLabel, err, dir)
+    return []
+  }
+  const out: Array<string> = []
+  for (const name of names) {
+    if (name.startsWith(".") || name.startsWith("_")) continue
+    try {
+      if (fs.statSync(path.join(dir, name)).isDirectory()) {
+        out.push(name)
+      }
+    } catch {
+      // ignore inaccessible child entry
+    }
+  }
+  return out
+}
+
 export const discoverDockerSocketCandidates = (
   homeDir = os.homedir(),
   env?: NodeJS.ProcessEnv
-): ReadonlyArray<DockerSocketCandidate> =>
-  syncPersistenceRuntime.runSync(discoverDockerSocketCandidatesEffect(homeDir, env))
+): ReadonlyArray<DockerSocketCandidate> => {
+  const envCfg = loadTBenchRuntimeEnvConfig(env)
+  const candidates: Array<DockerSocketCandidate> = []
+  const seenHosts = new Set<string>()
+
+  const pushHost = (host: string | null, label: string): void => {
+    const key = host ?? "__default_context__"
+    if (seenHosts.has(key)) return
+    seenHosts.add(key)
+    candidates.push({ host, label })
+  }
+
+  if (Option.isSome(envCfg.dockerHost)) {
+    pushHost(envCfg.dockerHost.value, `env DOCKER_HOST (${envCfg.dockerHost.value})`)
+  }
+
+  pushHost(`unix://${path.join(homeDir, ".docker", "run", "docker.sock")}`, "Docker Desktop")
+  pushHost(`unix://${path.join(homeDir, ".orbstack", "run", "docker.sock")}`, "OrbStack")
+  pushHost(`unix://${path.join(homeDir, ".rd", "docker.sock")}`, "Rancher Desktop")
+
+  if (Option.isSome(envCfg.xdgRuntimeDir)) {
+    pushHost(`unix://${path.join(envCfg.xdgRuntimeDir.value, "docker.sock")}`, "Rootless Docker")
+    pushHost(`unix://${path.join(envCfg.xdgRuntimeDir.value, "podman", "podman.sock")}`, "Podman")
+  }
+  pushHost("unix:///var/run/docker.sock", "System Docker (/var/run/docker.sock)")
+
+  const colimaRoot = path.join(homeDir, ".colima")
+  const colimaEntries = listVisibleSubdirsSync(colimaRoot, "tbenchRuntime.discoverColimaSockets")
+  const rankProfile = (name: string): number =>
+    name === "default" ? 0 : name === "openagents" ? 1 : 2
+  colimaEntries.sort((a, b) => rankProfile(a) - rankProfile(b) || a.localeCompare(b))
+  for (const profile of colimaEntries) {
+    pushHost(`unix://${path.join(colimaRoot, profile, "docker.sock")}`, `Colima (${profile})`)
+  }
+
+  const limaRoot = path.join(homeDir, ".lima")
+  const limaEntries = listVisibleSubdirsSync(limaRoot, "tbenchRuntime.discoverLimaSockets").sort(
+    (a, b) => a.localeCompare(b)
+  )
+  for (const inst of limaEntries) {
+    pushHost(`unix://${path.join(limaRoot, inst, "sock", "docker.sock")}`, `Lima (${inst})`)
+  }
+
+  pushHost(null, "default docker context")
+  return candidates
+}
 
 export const discoverColimaBootProfileEffect = (
   homeDir = os.homedir()
@@ -146,8 +224,24 @@ export const discoverColimaBootProfileEffect = (
     return "default"
   })
 
-export const discoverColimaBootProfile = (homeDir = os.homedir()): string =>
-  syncPersistenceRuntime.runSync(discoverColimaBootProfileEffect(homeDir))
+export const discoverColimaBootProfile = (homeDir = os.homedir()): string => {
+  const colimaRoot = path.join(homeDir, ".colima")
+  const dirs = listVisibleSubdirsSync(colimaRoot, "tbenchRuntime.discoverColimaBootProfile")
+  const profiles: Array<string> = []
+  for (const name of dirs) {
+    if (
+      fs.existsSync(path.join(colimaRoot, name, "colima.yaml")) ||
+      fs.existsSync(path.join(colimaRoot, name, "docker.sock"))
+    ) {
+      profiles.push(name)
+    }
+  }
+  if (profiles.includes("default")) return "default"
+  if (profiles.includes("openagents")) return "openagents"
+  profiles.sort((a, b) => a.localeCompare(b))
+  if (profiles.length > 0) return profiles[0]!
+  return "default"
+}
 
 export class TBenchGpuRequiredError extends Data.TaggedError("TBenchGpuRequiredError")<{
   readonly message: string
@@ -232,18 +326,12 @@ export const ensureTBenchContainerRuntime = async (
     throw new Error(errText)
   }
 
-  const socketCandidates = await runWithNodeFs(discoverDockerSocketCandidatesEffect(homeDir, env))
+  const socketCandidates = discoverDockerSocketCandidates(homeDir, env)
 
   for (const cand of socketCandidates) {
     if (cand.host?.startsWith("unix://")) {
       const sockPath = cand.host.slice("unix://".length)
-      const exists = await runWithNodeFs(
-        Effect.gen(function* () {
-          const fileSys = yield* FileSystem.FileSystem
-          return yield* fileSys.exists(sockPath)
-        })
-      )
-      if (!exists) continue
+      if (!fs.existsSync(sockPath)) continue
     }
     const live = await probeDockerDaemon(dockerBin, cand.host, cand.label)
     if (live) {
@@ -259,7 +347,7 @@ export const ensureTBenchContainerRuntime = async (
 
   const colimaBin = resolveColimaBinary(env)
   if (colimaBin) {
-    const chosenProfile = await runWithNodeFs(discoverColimaBootProfileEffect(homeDir))
+    const chosenProfile = discoverColimaBootProfile(homeDir)
     progress?.onStatus?.(
       `Starting Colima (${chosenProfile})…`,
       "Booting Linux container VM for Terminal-Bench"
@@ -276,14 +364,7 @@ export const ensureTBenchContainerRuntime = async (
     })
     const sockPath = path.join(homeDir, ".colima", chosenProfile, "docker.sock")
     const colimaHost = `unix://${sockPath}`
-    const sockExists =
-      bootRes.exitCode === 0 &&
-      (await runWithNodeFs(
-        Effect.gen(function* () {
-          const fileSys = yield* FileSystem.FileSystem
-          return yield* fileSys.exists(sockPath)
-        })
-      ))
+    const sockExists = bootRes.exitCode === 0 && fs.existsSync(sockPath)
     if (sockExists) {
       const live = await probeDockerDaemon(dockerBin, colimaHost, `Colima (${chosenProfile})`)
       if (live) {
@@ -348,6 +429,26 @@ export const computeDirectoryHash12Effect = (
     return hash.digest("hex").slice(0, 12)
   })
 
+export const computeDirectoryHash12 = async (dirPath: string): Promise<string> => {
+  const hash = crypto.createHash("sha256")
+  const walk = async (cur: string): Promise<void> => {
+    const names = [...(await fsp.readdir(cur))].sort((a, b) => a.localeCompare(b))
+    for (const name of names) {
+      const full = path.join(cur, name)
+      const rel = path.relative(dirPath, full)
+      hash.update(rel)
+      const st = await fsp.stat(full)
+      if (st.isDirectory()) {
+        await walk(full)
+      } else if (st.isFile()) {
+        hash.update(await fsp.readFile(full))
+      }
+    }
+  }
+  await walk(dirPath)
+  return hash.digest("hex").slice(0, 12)
+}
+
 export const imageExistsLocally = async (
   runtime: TBenchRuntimeInfo,
   imageTag: string
@@ -406,7 +507,7 @@ export const ensureTBenchTaskImage = async (options: {
   const envDir = path.join(task.taskDir, "environment")
   const localHash =
     task.hasEnvironmentDockerfile || Boolean(task.composeFilePath)
-      ? await runWithNodeFs(computeDirectoryHash12Effect(envDir))
+      ? await computeDirectoryHash12(envDir)
       : "prebuilt"
   const builtTag = `oa-tbench/${task.slug}:${localHash}`
 
@@ -422,7 +523,8 @@ export const ensureTBenchTaskImage = async (options: {
       env: buildDockerEnv(runtime.dockerHost),
       timeoutMs: 8_000
     })
-    const isCached = !options.rebuild && cachedRes.exitCode === 0 && cachedRes.stdout.trim().length > 0
+    const isCached =
+      !options.rebuild && cachedRes.exitCode === 0 && cachedRes.stdout.trim().length > 0
     progress?.onStepFinish?.(stepId, {
       commandLabel: label,
       exitCode: 0,
@@ -547,16 +649,23 @@ export const ensureTBenchTaskImage = async (options: {
         timedOut: pullRes.timedOut,
         output: pullRes.combined.trim().slice(-2000)
       })
-      throw new Error(`Failed to pull image ${task.dockerImage}: ${pullRes.combined.trim().slice(-600)}`)
+      throw new Error(
+        `Failed to pull image ${task.dockerImage}: ${pullRes.combined.trim().slice(-600)}`
+      )
     }
   }
 
   if (!task.hasEnvironmentDockerfile) {
-    throw new Error(`Task ${task.slug} has neither a local environment/Dockerfile nor a pullable docker_image.`)
+    throw new Error(
+      `Task ${task.slug} has neither a local environment/Dockerfile nor a pullable docker_image.`
+    )
   }
 
   const buildLabel = `[tbench 3/5] docker build -t ${builtTag} environment/`
-  progress?.onStatus?.(`Building task container ${builtTag}…`, `${task.suiteLabel} · ${task.category}`)
+  progress?.onStatus?.(
+    `Building task container ${builtTag}…`,
+    `${task.suiteLabel} · ${task.category}`
+  )
   progress?.onStepStart?.(stepId, buildLabel)
   const dockerEnv = buildDockerEnv(runtime.dockerHost)
   const runTaskBuild = () =>

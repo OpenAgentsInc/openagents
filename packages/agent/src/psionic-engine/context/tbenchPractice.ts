@@ -52,76 +52,76 @@ const STEP_ZERO_BRIEFING_SCRIPT = [
   'wd="$1"',
   'cd "$wd" 2>/dev/null || exit 0',
   'echo "=== RUNTIMES ==="',
-  'for cmd in python3 node npm cargo rustc go g++ gcc pytest; do',
+  "for cmd in python3 node npm cargo rustc go g++ gcc pytest; do",
   '  if command -v "$cmd" >/dev/null 2>&1; then',
   '    ver=$("$cmd" --version 2>&1 | head -n 1)',
   '    echo "$cmd: $ver"',
-  '  fi',
-  'done',
+  "  fi",
+  "done",
   'avail=""',
   'missing=""',
-  'for cmd in git sqlite3 nginx curl uv pip3 perl jq strings xxd od file unzip tar; do',
+  "for cmd in git sqlite3 nginx curl uv pip3 perl jq strings xxd od file unzip tar; do",
   '  if command -v "$cmd" >/dev/null 2>&1; then',
   '    avail="${avail:+$avail }$cmd"',
-  '  else',
+  "  else",
   '    missing="${missing:+$missing }$cmd"',
-  '  fi',
-  'done',
+  "  fi",
+  "done",
   'echo "tools_present: ${avail:-none}"',
   'echo "tools_missing: ${missing:-none}"',
-  'if command -v python3 >/dev/null 2>&1; then',
+  "if command -v python3 >/dev/null 2>&1; then",
   '  pkgs=$(python3 -c "import importlib.metadata as m; ns=sorted({(d.metadata[\\"Name\\"] or \\"\\").strip() for d in m.distributions() if d.metadata and d.metadata[\\"Name\\"]}); print(\\" \\".join(ns[:40]))" 2>/dev/null || true)',
   '  if [ -n "$pkgs" ]; then',
   '    echo "python_packages: $pkgs"',
-  '  fi',
-  'fi',
+  "  fi",
+  "fi",
   'echo "=== FILES ==="',
   'files=$(find . -maxdepth 3 \\( -name .git -o -name node_modules -o -name __pycache__ -o -name .venv -o -name target \\) -prune -o -type f -print 2>/dev/null | sed "s|^\\./||" | sort)',
   'total_files=$(printf "%s\\n" "$files" | sed "/^$/d" | wc -l | tr -d " ")',
   'echo "count=$total_files"',
   'if [ "$total_files" -gt 0 ] && [ "$total_files" -le 20 ]; then',
-  '  bk_total=0',
-  '  bk_copied=0',
-  '  for f in $files; do',
+  "  bk_total=0",
+  "  bk_copied=0",
+  "  for f in $files; do",
   '    [ -f "$f" ] || continue',
   '    sz=$(wc -c < "$f" 2>/dev/null | tr -d " ")',
   '    if [ -n "$sz" ] && [ "$sz" -le 2097152 ] && [ $((bk_total + sz)) -le 8388608 ]; then',
   '      mkdir -p "/tmp/.oa-step0-backup/$(dirname "$f")" 2>/dev/null || true',
   '      if cp -p "$f" "/tmp/.oa-step0-backup/$f" 2>/dev/null; then',
-  '        bk_total=$((bk_total + sz))',
-  '        bk_copied=$((bk_copied + 1))',
-  '      fi',
-  '    fi',
-  '  done',
+  "        bk_total=$((bk_total + sz))",
+  "        bk_copied=$((bk_copied + 1))",
+  "      fi",
+  "    fi",
+  "  done",
   '  if [ "$bk_copied" -gt 0 ]; then',
   '    echo "step0_backup: /tmp/.oa-step0-backup ($bk_copied files preserved read-only)"',
-  '  fi',
-  'fi',
+  "  fi",
+  "fi",
   'printf "%s\\n" "$files" | head -n 60 | while IFS= read -r f; do',
   '  [ -n "$f" ] || continue',
   '  sz=$(wc -c < "$f" 2>/dev/null | tr -d " ")',
   '  ln=$(wc -l < "$f" 2>/dev/null | tr -d " ")',
   '  echo "  $f (${ln}L, ${sz}B)"',
-  'done',
+  "done",
   'if [ "$total_files" -gt 0 ] && [ "$total_files" -le 12 ]; then',
-  '  total_bytes=0',
-  '  total_lines=0',
-  '  all_text=1',
-  '  for f in $files; do',
+  "  total_bytes=0",
+  "  total_lines=0",
+  "  all_text=1",
+  "  for f in $files; do",
   '    case "$f" in *.png|*.jpg|*.jpeg|*.gif|*.pdf|*.zip|*.tar*|*.gz|*.bin|*.so|*.o|*.pyc|*.xlsx|*.FCStd|*.db|*.sqlite*) all_text=0 ;; esac',
   '    sz=$(wc -c < "$f" 2>/dev/null | tr -d " ")',
   '    ln=$(wc -l < "$f" 2>/dev/null | tr -d " ")',
-  '    total_bytes=$((total_bytes + sz))',
-  '    total_lines=$((total_lines + ln))',
-  '  done',
+  "    total_bytes=$((total_bytes + sz))",
+  "    total_lines=$((total_lines + ln))",
+  "  done",
   '  if [ "$all_text" -eq 1 ] && [ "$total_bytes" -le 24000 ] && [ "$total_lines" -le 450 ]; then',
   '    echo "=== INLINE_SOURCE ==="',
-  '    for f in $files; do',
+  "    for f in $files; do",
   '      echo "--- FILE: $wd/$f ---"',
   '      nl -ba "$f" 2>/dev/null || cat "$f"',
-  '    done',
-  '  fi',
-  'fi'
+  "    done",
+  "  fi",
+  "fi"
 ].join("\n")
 
 export function formatComposeServicesSummary(
@@ -176,13 +176,17 @@ export async function collectStepZeroContainerBriefing(
                   bin: binding.composeBin,
                   prefixArgs: binding.composePrefixArgs ?? ["compose"],
                   version:
-                    binding.composePrefixArgs && binding.composePrefixArgs.length === 0 ? "v1" : "v2"
+                    binding.composePrefixArgs && binding.composePrefixArgs.length === 0
+                      ? "v1"
+                      : "v2"
                 }
               }
             : {})
         },
         projectName: binding.composeProjectName,
-        projectDir: binding.composeFilePath ? binding.composeFilePath.replace(/\/[^/]+$/, "") : undefined,
+        projectDir: binding.composeFilePath
+          ? binding.composeFilePath.replace(/\/[^/]+$/, "")
+          : undefined,
         envFilePath: binding.composeEnvFilePath,
         composeFiles,
         runCommand: options?.runCommand
@@ -331,16 +335,18 @@ export function formatPsionicTBenchTaskListMarkdown(
     return lines.join("\n")
   }
 
-  lines.push("", "| Task | Suite | Category | Difficulty | Env |", "| --- | --- | --- | --- | --- |")
+  lines.push(
+    "",
+    "| Task | Suite | Category | Difficulty | Env |",
+    "| --- | --- | --- | --- | --- |"
+  )
   for (const t of shown) {
     const envKind = t.composeFilePath
       ? `compose (${t.composeServices?.length ?? 1} svc)`
       : t.dockerImage
         ? "image + Dockerfile"
         : "Dockerfile"
-    lines.push(
-      `| \`${t.slug}\` | ${t.suiteLabel} | ${t.category} | ${t.difficulty} | ${envKind} |`
-    )
+    lines.push(`| \`${t.slug}\` | ${t.suiteLabel} | ${t.category} | ${t.difficulty} | ${envKind} |`)
   }
   if (filtered.length > shown.length) {
     lines.push(
@@ -457,14 +463,14 @@ export class PsionicTBenchController {
     return this.getCachedCatalog(forceRefresh)
       .filter((t) => !isSealedTBenchSplit(t.ch247Split))
       .map((t) => ({
-      slug: t.slug,
-      suite: t.suite,
-      suiteLabel: t.suiteLabel,
-      ...(t.category.length > 0 ? { category: t.category } : {}),
-      ...(t.difficulty.length > 0 ? { difficulty: t.difficulty } : {}),
-      ...(t.description.length > 0 ? { description: t.description } : {}),
-      hasPrebuiltImage: Boolean(t.dockerImage)
-    }))
+        slug: t.slug,
+        suite: t.suite,
+        suiteLabel: t.suiteLabel,
+        ...(t.category.length > 0 ? { category: t.category } : {}),
+        ...(t.difficulty.length > 0 ? { difficulty: t.difficulty } : {}),
+        ...(t.description.length > 0 ? { description: t.description } : {}),
+        hasPrebuiltImage: Boolean(t.dockerImage)
+      }))
   }
 
   async ensureCatalogReady(options?: {
@@ -492,15 +498,20 @@ export class PsionicTBenchController {
     return existing
   }
 
-  async verifyActiveSession(
-    progress?: TBenchProgressCallbacks
-  ): Promise<{ readonly markdown: string; readonly verification: TBenchVerificationResult } | null> {
+  async verifyActiveSession(progress?: TBenchProgressCallbacks): Promise<{
+    readonly markdown: string
+    readonly verification: TBenchVerificationResult
+  } | null> {
     const active = this.activeSession
     if (!active) return null
     const verification = await verifyTBenchContainerSession(active, progress)
     return {
       verification,
-      markdown: formatPsionicTBenchVerificationMarkdown(active.task, verification, active.containerName)
+      markdown: formatPsionicTBenchVerificationMarkdown(
+        active.task,
+        verification,
+        active.containerName
+      )
     }
   }
 
@@ -889,7 +900,11 @@ export class PsionicTBenchController {
           `### Terminal-Bench Practice: \`${task.name}\` (${task.suiteLabel} · ${task.category} · ${task.difficulty})`,
           `- **Container:** \`${containerSession.containerName}\` (\`${containerSession.imageTag}\`) mounted at \`${containerSession.containerWorkdir}\``
         ].join("\n"),
-        agentPrompt: buildPsionicTBenchPrompt(containerSession, parsed.extraPrompt, stepZeroBriefing),
+        agentPrompt: buildPsionicTBenchPrompt(
+          containerSession,
+          parsed.extraPrompt,
+          stepZeroBriefing
+        ),
         shouldAutoVerify: !parsed.noVerify && task.hasVerifyScript
       }
     } catch (error) {

@@ -58,10 +58,7 @@ export interface FencedUntrustedBlock {
  */
 export function stripAnsiAndControlChars(raw: string): string {
   if (raw.length === 0) return ""
-  return raw
-    .replace(/\r\n?/g, "\n")
-    .replace(ANSI_ESCAPE_RE, "")
-    .replace(C0_C1_CONTROL_RE, "")
+  return raw.replace(/\r\n?/g, "\n").replace(ANSI_ESCAPE_RE, "").replace(C0_C1_CONTROL_RE, "")
 }
 
 function sanitizeFenceLabel(label: string | undefined): string {
@@ -217,8 +214,9 @@ export const HardBlockerReceiptObject = Schema.Struct({
   detail: Schema.optionalKey(Schema.String),
   recordedAt: Schema.optionalKey(Schema.Number)
 })
-export interface HardBlockerReceiptObject
-  extends Schema.Schema.Type<typeof HardBlockerReceiptObject> {}
+export interface HardBlockerReceiptObject extends Schema.Schema.Type<
+  typeof HardBlockerReceiptObject
+> {}
 
 export const HardBlockerReceipt = Schema.Union([HardBlockerCategory, HardBlockerReceiptObject])
 export type HardBlockerReceipt = typeof HardBlockerReceipt.Type
@@ -385,9 +383,7 @@ export interface GoalHistoryMessageLike {
  * `ask_user_question` / `ask_question` tool call so `/goal` auto-continuation pauses
  * cleanly rather than spinning autonomous turns while waiting on human input.
  */
-export function hasPendingAskUserQuestion(
-  history: ReadonlyArray<GoalHistoryMessageLike>
-): boolean {
+export function hasPendingAskUserQuestion(history: ReadonlyArray<GoalHistoryMessageLike>): boolean {
   const answeredCallIds = new Set<string>()
   for (let i = history.length - 1; i >= 0; i -= 1) {
     const msg = history[i]!
@@ -648,8 +644,7 @@ export function computeGitWorktreeSnapshot(
   const stagedDiffSha256 = sha256HexBuffer(stagedRes.stdout)
   const untrackedSha256 = computeUntrackedFilesDigest(resolvedCwd, untrackedPaths)
 
-  const dirty =
-    changedPaths.length > 0 || diffRes.stdout.length > 0 || stagedRes.stdout.length > 0
+  const dirty = changedPaths.length > 0 || diffRes.stdout.length > 0 || stagedRes.stdout.length > 0
   const digest = sha256HexBuffer(
     [
       "psionic-git-worktree-snapshot-v1",
@@ -684,7 +679,9 @@ export function captureGitDiffExcerpt(
   const execGit = options?.execGit ?? defaultExecGit
   const parts: Array<string> = []
   if (snapshot.changedPaths.length > 0) {
-    parts.push(`Changed paths (${snapshot.changedPaths.length}): ${snapshot.changedPaths.slice(0, 64).join(", ")}`)
+    parts.push(
+      `Changed paths (${snapshot.changedPaths.length}): ${snapshot.changedPaths.slice(0, 64).join(", ")}`
+    )
   }
   const diffArgs =
     snapshot.headSha !== null
@@ -885,10 +882,7 @@ export class GoalVerificationGateCache {
         readonly command: string
         readonly snapshot?: GitWorktreeSnapshot | undefined
         readonly snapshotOptions?: ComputeGitWorktreeSnapshotOptions | undefined
-        readonly runCommand: (
-          command: string,
-          cwd: string
-        ) => Effect.Effect<GoalGateCommandOutput>
+        readonly runCommand: (command: string, cwd: string) => Effect.Effect<GoalGateCommandOutput>
       }
     ): Effect.Effect<GoalGateEvaluationRecord> =>
       Effect.gen(function* () {
@@ -919,4 +913,3 @@ export class GoalVerificationGateCache {
       })
   )
 }
-

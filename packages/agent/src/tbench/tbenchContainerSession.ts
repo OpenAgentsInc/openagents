@@ -2,9 +2,7 @@
 import crypto from "node:crypto"
 import fsp from "node:fs/promises"
 import path from "node:path"
-import { Duration, Effect, FileSystem } from "effect"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
-import { syncPersistenceRuntime } from "../syncPersistenceLayer.ts"
 import {
   detectComposeVncEndpoint,
   parseDockerComposeServices,
@@ -14,7 +12,6 @@ import {
   buildDockerEnv,
   detectDockerComposeCommand,
   runStreamingCommand,
-  runWithNodeFs,
   type TBenchCommandRunner
 } from "./tbenchCommandAndDockerEnv.ts"
 import {
@@ -79,20 +76,16 @@ export const stopTBenchContainerSession = async (
       recordNonFatalError("tbenchRuntime.stopContainerSession", err, session.containerName)
     })
   }
-  if (options?.cleanupTrialDir !== false && session.trialDir && session.trialDir.trim().length > 0) {
+  if (
+    options?.cleanupTrialDir !== false &&
+    session.trialDir &&
+    session.trialDir.trim().length > 0
+  ) {
     const resolvedTrialDir = path.resolve(session.trialDir)
     if (resolvedTrialDir.includes(`${path.sep}trials${path.sep}`)) {
-      await runWithNodeFs(
-        Effect.gen(function* () {
-          const fileSys = yield* FileSystem.FileSystem
-          yield* fileSys.remove(resolvedTrialDir, { recursive: true, force: true })
-        }).pipe(
-          Effect.catch((err) => {
-            recordNonFatalError("tbenchRuntime.cleanupTrialDir", err, resolvedTrialDir)
-            return Effect.void
-          })
-        )
-      )
+      await fsp.rm(resolvedTrialDir, { recursive: true, force: true }).catch((err) => {
+        recordNonFatalError("tbenchRuntime.cleanupTrialDir", err, resolvedTrialDir)
+      })
     }
   }
 }
@@ -119,18 +112,12 @@ export const startTBenchTaskContainer = async (options: {
   const containerName = `oa-tb-${convShort}-${slugShort}-${trialId.slice(-6)}`
 
   const trialsRoot =
-    options.trialsRootDir ??
-    path.join(resolveOpenAgentsHomeDir(), "tbench", "trials")
+    options.trialsRootDir ?? path.join(resolveOpenAgentsHomeDir(), "tbench", "trials")
   const trialDir = path.join(trialsRoot, `${slugShort}-${trialId}`)
   const hostMirrorDir = path.join(trialDir, "workspace")
   const launcherDir = path.join(trialDir, "bin")
-  await runWithNodeFs(
-    Effect.gen(function* () {
-      const fileSys = yield* FileSystem.FileSystem
-      yield* fileSys.makeDirectory(hostMirrorDir, { recursive: true })
-      yield* fileSys.makeDirectory(launcherDir, { recursive: true })
-    })
-  )
+  await fsp.mkdir(hostMirrorDir, { recursive: true })
+  await fsp.mkdir(launcherDir, { recursive: true })
 
   if (task.gpus > 0 && runtime.hasNvidiaGpu !== true) {
     const gpuErr = new TBenchGpuRequiredError(task)
@@ -152,13 +139,8 @@ export const startTBenchTaskContainer = async (options: {
     const logsDir = path.join(trialDir, "logs")
     const agentLogsDir = path.join(logsDir, "agent")
     const verifierLogsDir = path.join(logsDir, "verifier")
-    await runWithNodeFs(
-      Effect.gen(function* () {
-        const fileSys = yield* FileSystem.FileSystem
-        yield* fileSys.makeDirectory(agentLogsDir, { recursive: true })
-        yield* fileSys.makeDirectory(verifierLogsDir, { recursive: true })
-      })
-    )
+    await fsp.mkdir(agentLogsDir, { recursive: true })
+    await fsp.mkdir(verifierLogsDir, { recursive: true })
 
     const composeCommand =
       runtime.composeCommand ??
@@ -214,7 +196,10 @@ export const startTBenchTaskContainer = async (options: {
     await fsp.writeFile(composeBaseFilePath, baseYaml, "utf8")
 
     const composeFiles = [composeBaseFilePath, task.composeFilePath]
-    const waitTimeoutSec = Math.max(15, Math.min(300, Math.round(options.healthWaitTimeoutSec ?? 90)))
+    const waitTimeoutSec = Math.max(
+      15,
+      Math.min(300, Math.round(options.healthWaitTimeoutSec ?? 90))
+    )
     const dockerEnv = buildDockerEnv(runtime.dockerHost)
     const stepLabel = `[tbench 4/5] docker compose -p ${composeProjectName} up -d --build`
     progress?.onStatus?.(
@@ -350,7 +335,10 @@ export const startTBenchTaskContainer = async (options: {
             `Timed out after ${waitTimeoutSec}s waiting for compose services to become healthy: ${stillStarting.map((s) => s.service).join(", ")}`
           )
         }
-        await syncPersistenceRuntime.runPromise(Effect.sleep(Duration.millis(pollIntervalMs)))
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, pollIntervalMs)
+          timer.unref?.()
+        })
       }
 
       const probeRes = await runner({
@@ -375,18 +363,13 @@ export const startTBenchTaskContainer = async (options: {
         recordNonFatalError("tbenchRuntime.copyInitialWorkspace", err, resolvedContainerName)
       })
 
-      const initialFiles = await runWithNodeFs(
-        Effect.gen(function* () {
-          const fileSys = yield* FileSystem.FileSystem
-          const names = yield* fileSys.readDirectory(hostMirrorDir)
-          return names.filter((n) => n !== "." && n !== "..").sort()
-        }).pipe(
-          Effect.catch((err) => {
-            recordNonFatalError("tbenchRuntime.readHostMirrorDir", err, hostMirrorDir)
-            return Effect.succeed([] as Array<string>)
-          })
-        )
-      )
+      const initialFiles = await fsp
+        .readdir(hostMirrorDir)
+        .then((names) => names.filter((n) => n !== "." && n !== "..").sort())
+        .catch((err) => {
+          recordNonFatalError("tbenchRuntime.readHostMirrorDir", err, hostMirrorDir)
+          return [] as Array<string>
+        })
 
       const serviceNames =
         task.composeServices && task.composeServices.length > 0
@@ -404,7 +387,9 @@ export const startTBenchTaskContainer = async (options: {
         ...(vncEndpoint ? [`VNC Bridge: ${vncEndpoint.host}:${vncEndpoint.port}`] : []),
         `Workdir: ${containerWorkdir}`,
         `Agent Tools: shell, read, read_image, write, edit, glob, grep -> ${resolvedContainerName} · container_logs -> host compose${vncEndpoint ? ` · vnc_screenshot/vnc_action -> ${vncEndpoint.host}:${vncEndpoint.port}` : ""}`,
-        probeRes.stdout.trim().length > 0 ? `\nInitial ${containerWorkdir} listing:\n${probeRes.stdout.trim()}` : ""
+        probeRes.stdout.trim().length > 0
+          ? `\nInitial ${containerWorkdir} listing:\n${probeRes.stdout.trim()}`
+          : ""
       ]
         .filter(Boolean)
         .join("\n")
@@ -453,7 +438,10 @@ export const startTBenchTaskContainer = async (options: {
     }
   }
 
-  progress?.onStatus?.(`Starting container ${containerName}…`, `${task.cpus} CPU · ${task.memoryMb} MB RAM`)
+  progress?.onStatus?.(
+    `Starting container ${containerName}…`,
+    `${task.cpus} CPU · ${task.memoryMb} MB RAM`
+  )
   progress?.onStepStart?.(stepId, `[tbench 4/5] Start isolated container ${containerName}`)
 
   const inspectWd = await runner({
@@ -527,25 +515,22 @@ export const startTBenchTaskContainer = async (options: {
     recordNonFatalError("tbenchRuntime.copyInitialWorkspace", err, containerName)
   })
 
-  const initialFiles = await runWithNodeFs(
-    Effect.gen(function* () {
-      const fileSys = yield* FileSystem.FileSystem
-      const names = yield* fileSys.readDirectory(hostMirrorDir)
-      return names.filter((n) => n !== "." && n !== "..").sort()
-    }).pipe(
-      Effect.catch((err) => {
-        recordNonFatalError("tbenchRuntime.readHostMirrorDir", err, hostMirrorDir)
-        return Effect.succeed([] as Array<string>)
-      })
-    )
-  )
+  const initialFiles = await fsp
+    .readdir(hostMirrorDir)
+    .then((names) => names.filter((n) => n !== "." && n !== "..").sort())
+    .catch((err) => {
+      recordNonFatalError("tbenchRuntime.readHostMirrorDir", err, hostMirrorDir)
+      return [] as Array<string>
+    })
 
   const bootSummary = [
     `Container: ${containerName} (${containerId})`,
     `Image: ${imageTag} (${imageSource})`,
     `Workdir: ${containerWorkdir} · Limits: ${task.cpus} CPU / ${task.memoryMb} MB`,
     `Agent Q Tools: shell, read, write, edit, glob, grep -> routed inside ${containerName}`,
-    probeRes.stdout.trim().length > 0 ? `\nInitial ${containerWorkdir} listing:\n${probeRes.stdout.trim()}` : ""
+    probeRes.stdout.trim().length > 0
+      ? `\nInitial ${containerWorkdir} listing:\n${probeRes.stdout.trim()}`
+      : ""
   ]
     .filter(Boolean)
     .join("\n")

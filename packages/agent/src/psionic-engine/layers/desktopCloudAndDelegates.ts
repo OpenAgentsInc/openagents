@@ -33,13 +33,8 @@ import {
 import { createConvexSyncPlugin } from "../../convexSyncPlugin.ts"
 import { DynamicToolRegistry } from "../../dynamicTools.ts"
 import type { OpenAgentsEngineOptions } from "../../engine/engineTypes.ts"
-import {
-  makeDesktopPluginRuntimeLayer
-} from "./desktopPluginRuntime.ts"
-import {
-  PsionicBackendService,
-  type PsionicRuntimeBackend
-} from "./desktopPluginTypes.ts"
+import { makeDesktopPluginRuntimeLayer } from "./desktopPluginRuntime.ts"
+import { PsionicBackendService, type PsionicRuntimeBackend } from "./desktopPluginTypes.ts"
 import { defaultConfigBaseDir } from "../../engine/sessionContextParsers.ts"
 import { createFireworksProviderPlugin } from "../../fireworksProviderPlugin.ts"
 import { LspWorkspaceManager } from "../../lspNamespace.ts"
@@ -54,7 +49,10 @@ import {
   OPENAGENTS_PROVIDER_ID
 } from "../../neonProviderPlugin.ts"
 import { resolveOaWorkerHarnessConfig, type OaHarnessDiagnostics } from "../../oaHarnessCore.ts"
-import { createOaWorkerHarnessPlugin, type ActiveProviderAndContext } from "../../oaWorkerHarnessPlugin.ts"
+import {
+  createOaWorkerHarnessPlugin,
+  type ActiveProviderAndContext
+} from "../../oaWorkerHarnessPlugin.ts"
 import {
   createPsionicProviderPlugin,
   type PsionicTurnStatusUpdate,
@@ -64,10 +62,7 @@ import type { SessionContainerBinding } from "../../sandbox/containerToolRouter.
 import { make as makeServerFetch, type ServerFetchOptions } from "../../server/fetch.ts"
 import type { OlmicroShadowSidecarCoordinator } from "../../sidecars/olmicroLayer2Sidecars.ts"
 import { createWebSearchPlugin } from "../../webSearchPlugin.ts"
-import {
-  compilePsionicEngineLayer,
-  type PsionicEngineServices
-} from "../index.ts"
+import { compilePsionicEngineLayer, type PsionicEngineServices } from "../index.ts"
 
 export interface DesktopCloudAndDelegatesLayerOptions extends OpenAgentsEngineOptions {
   readonly resolveConversationId: (sessionId: string) => string | null
@@ -77,27 +72,68 @@ export interface DesktopCloudAndDelegatesLayerOptions extends OpenAgentsEngineOp
   readonly getCwd?: ((sessionID?: string) => string) | undefined
   readonly getPinnedContext?: (() => string) | undefined
   readonly getTimezone?: (() => string) | undefined
-  readonly getActiveProviderAndContext?: ((sessionID?: string) => ActiveProviderAndContext) | undefined
+  readonly getActiveProviderAndContext?:
+    | ((sessionID?: string) => ActiveProviderAndContext)
+    | undefined
   readonly harnessDiagnostics?: OaHarnessDiagnostics | undefined
   readonly isManualCompactionInFlight?: ((sessionID?: string) => boolean) | undefined
   readonly onCompactionCompleted?: ((sessionID: string) => void) | undefined
-  readonly onSamplingRepeatBumpChange?: ((sessionID: string, active: boolean, level?: 0 | 1 | 2) => void) | undefined
+  readonly onSamplingRepeatBumpChange?:
+    | ((sessionID: string, active: boolean, level?: 0 | 1 | 2) => void)
+    | undefined
   readonly isAutonomousTurn?: ((sessionID: string) => boolean) | undefined
   readonly onTurnAcknowledged?: ((sessionID: string) => void) | undefined
   readonly dynamicToolRegistry?: DynamicToolRegistry | undefined
   readonly onNeonTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
   readonly onNeonTurnStatus?: ((status: PsionicTurnStatusUpdate) => void) | undefined
-  readonly onStreamLoopAborted?: ((info: { readonly sessionId?: string | undefined; readonly reason: string; readonly channel: "text" | "tool_json" }) => void) | undefined
-  readonly onStreamPhaseChange?: ((sessionId: string | undefined, phase: "no_output" | "thinking" | "tool_call" | "streaming") => void) | undefined
-  readonly registerActiveStreamCanceller?: ((sessionId: string, cancel: (() => void) | null) => void) | undefined
-  readonly onAuthLost?: ((info: { readonly sessionId?: string | undefined; readonly status: number; readonly reason: string }) => void) | undefined
-  readonly consumeLatestStepReasoningTokens?: ((sessionID: string) => number | undefined) | undefined
+  readonly onStreamLoopAborted?:
+    | ((info: {
+        readonly sessionId?: string | undefined
+        readonly reason: string
+        readonly channel: "text" | "tool_json"
+      }) => void)
+    | undefined
+  readonly onStreamPhaseChange?:
+    | ((
+        sessionId: string | undefined,
+        phase: "no_output" | "thinking" | "tool_call" | "streaming"
+      ) => void)
+    | undefined
+  readonly registerActiveStreamCanceller?:
+    | ((sessionId: string, cancel: (() => void) | null) => void)
+    | undefined
+  readonly onAuthLost?:
+    | ((info: {
+        readonly sessionId?: string | undefined
+        readonly status: number
+        readonly reason: string
+      }) => void)
+    | undefined
+  readonly consumeLatestStepReasoningTokens?:
+    | ((sessionID: string) => number | undefined)
+    | undefined
   readonly hasPendingSessionApproval?: ((sessionID: string) => boolean) | undefined
   readonly lspWorkspaceManager?: LspWorkspaceManager | undefined
   readonly sidecarCoordinator?: OlmicroShadowSidecarCoordinator | undefined
   readonly getSessionContainer?: ((sessionID: string) => SessionContainerBinding | null) | undefined
-  readonly registerLocalQwenPrewarmBuilder?: ((builder: (input: { readonly providerID: string; readonly modelID?: string | undefined; readonly cwd?: string | undefined; readonly contextTokens?: number | undefined }) => Promise<{ readonly systemPrompt: string; readonly tools: ReadonlyArray<import("../../harness/prefixStability.ts").CanonicalOpenAiFunctionTool> }>) => void) | undefined
-  readonly getGitHubAuth?: ((sessionID?: string) => import("../../tools/githubTools.ts").GitHubToolsAuthConfig | null) | undefined
+  readonly registerLocalQwenPrewarmBuilder?:
+    | ((
+        builder: (input: {
+          readonly providerID: string
+          readonly modelID?: string | undefined
+          readonly cwd?: string | undefined
+          readonly contextTokens?: number | undefined
+        }) => Promise<{
+          readonly systemPrompt: string
+          readonly tools: ReadonlyArray<
+            import("../../harness/prefixStability.ts").CanonicalOpenAiFunctionTool
+          >
+        }>
+      ) => void)
+    | undefined
+  readonly getGitHubAuth?:
+    | ((sessionID?: string) => import("../../tools/githubTools.ts").GitHubToolsAuthConfig | null)
+    | undefined
   readonly githubFetchImpl?: typeof fetch | undefined
   /** Optional Desktop-specific sidecar plugin bindings. */
   readonly swarm?: SwarmOpenCodePluginOptions | undefined
@@ -160,10 +196,23 @@ export function buildDesktopCloudAndDelegatesPlugins(
 
   // Resolve Zero-Core plugin enablement across explicit engine options, OA_BARE_MODEL / OA_DISABLED_PLUGINS env,
   // and `<openagentsHome>/plugins/trust-ledger.json` (#14974).
+  const hostOpenagentsDir = path.join(os.homedir(), ".openagents")
+  const isCustomDatabasePath =
+    options.databasePath !== undefined &&
+    (databasePath === ":memory:" ||
+      !path.resolve(databasePath).startsWith(`${path.resolve(hostOpenagentsDir)}${path.sep}`))
+  const isIsolatedEngineStorage = isCustomConfigDir || isCustomDatabasePath
+  const isolatedDefaultOaHome = isCustomConfigDir
+    ? path.join(configDir, ".openagents")
+    : options.sessionsDir?.trim()
+      ? path.join(path.dirname(options.sessionsDir.trim()), ".openagents")
+      : databasePath !== ":memory:"
+        ? path.join(path.dirname(databasePath), ".openagents")
+        : path.join(options.cwd?.trim() || configDir, ".openagents")
   const oaHome =
     options.openagentsHomeDir?.trim() ||
     process.env["OPENAGENTS_HOME"]?.trim() ||
-    path.join(os.homedir(), ".openagents")
+    (isIsolatedEngineStorage ? isolatedDefaultOaHome : hostOpenagentsDir)
   let ledgerDisableAll = false
   const ledgerEnabled: Array<string> = []
   const ledgerDisabled: Array<string> = []
@@ -173,9 +222,18 @@ export function buildDesktopCloudAndDelegatesPlugins(
       const parsed = JSON.parse(fs.readFileSync(ledgerPath, "utf8")) as {
         readonly disableAllDefaults?: boolean
         readonly scopedRules?: {
-          readonly admin?: { readonly enabled?: ReadonlyArray<string>; readonly disabled?: ReadonlyArray<string> }
-          readonly user?: { readonly enabled?: ReadonlyArray<string>; readonly disabled?: ReadonlyArray<string> }
-          readonly profile?: { readonly enabled?: ReadonlyArray<string>; readonly disabled?: ReadonlyArray<string> }
+          readonly admin?: {
+            readonly enabled?: ReadonlyArray<string>
+            readonly disabled?: ReadonlyArray<string>
+          }
+          readonly user?: {
+            readonly enabled?: ReadonlyArray<string>
+            readonly disabled?: ReadonlyArray<string>
+          }
+          readonly profile?: {
+            readonly enabled?: ReadonlyArray<string>
+            readonly disabled?: ReadonlyArray<string>
+          }
         }
       }
       if (parsed.disableAllDefaults === true) ledgerDisableAll = true
@@ -193,8 +251,7 @@ export function buildDesktopCloudAndDelegatesPlugins(
   }
 
   const envBareModel =
-    process.env["OA_BARE_MODEL"] === "1" ||
-    process.env["OA_BARE_MODEL"]?.toLowerCase() === "true"
+    process.env["OA_BARE_MODEL"] === "1" || process.env["OA_BARE_MODEL"]?.toLowerCase() === "true"
   const envDisabled = (process.env["OA_DISABLED_PLUGINS"] ?? "")
     .split(",")
     .map((s) => s.trim())
@@ -208,7 +265,9 @@ export function buildDesktopCloudAndDelegatesPlugins(
           .map(([k]) => k)
       : []
   const explicitDisabledFromRecord =
-    options.enabledPlugins && !Array.isArray(options.enabledPlugins) && typeof options.enabledPlugins === "object"
+    options.enabledPlugins &&
+    !Array.isArray(options.enabledPlugins) &&
+    typeof options.enabledPlugins === "object"
       ? Object.entries(options.enabledPlugins)
           .filter(([, v]) => v === false)
           .map(([k]) => k)
@@ -221,8 +280,7 @@ export function buildDesktopCloudAndDelegatesPlugins(
     ...explicitDisabledFromRecord,
     ...(options.disabledPlugins ?? [])
   ]
-  const effectiveDisableAllDefaults =
-    options.disableAllDefaults === true || ledgerDisableAll
+  const effectiveDisableAllDefaults = options.disableAllDefaults === true || ledgerDisableAll
   const effectiveBareModel = options.bareModel === true || envBareModel
 
   const activeCorePluginIds = resolveActiveCorePluginIds({
@@ -236,21 +294,42 @@ export function buildDesktopCloudAndDelegatesPlugins(
 
   const neonPlugin = createNeonProviderPlugin({
     getApiOrigin: () => (options.getApiOrigin?.()?.trim() || apiOrigin).replace(/\/+$/, ""),
-    ...(options.inferenceUrl !== undefined ? { getInferenceUrl: () => options.inferenceUrl ?? "" } : {}),
+    ...(options.inferenceUrl !== undefined
+      ? { getInferenceUrl: () => options.inferenceUrl ?? "" }
+      : {}),
     getAuthHeader: options.getAuthHeader,
-    ...(options.getBillingTeamId !== undefined ? { getBillingTeamId: options.getBillingTeamId } : {}),
-    ...(options.refreshAuthHeader !== undefined ? { refreshAuthHeader: options.refreshAuthHeader } : {}),
+    ...(options.getBillingTeamId !== undefined
+      ? { getBillingTeamId: options.getBillingTeamId }
+      : {}),
+    ...(options.refreshAuthHeader !== undefined
+      ? { refreshAuthHeader: options.refreshAuthHeader }
+      : {}),
     requireAuth: options.requireAuth,
-    ...(options.getPinnedContext !== undefined ? { getPinnedContext: options.getPinnedContext } : {}),
+    ...(options.getPinnedContext !== undefined
+      ? { getPinnedContext: options.getPinnedContext }
+      : {}),
     ...(options.onNeonTelemetry !== undefined ? { onTelemetry: options.onNeonTelemetry } : {}),
     ...(options.onNeonTurnStatus !== undefined ? { onTurnStatus: options.onNeonTurnStatus } : {}),
-    ...(options.enableRequestCompression !== undefined ? { enableRequestCompression: options.enableRequestCompression } : {}),
-    ...(options.minCompressBytes !== undefined ? { minCompressBytes: options.minCompressBytes } : {}),
-    ...(options.preserveThoughtSignatures !== undefined ? { preserveThoughtSignatures: options.preserveThoughtSignatures } : {}),
-    enableStreamLoopGuard: !isBareModelActive && resolvedHarness.enabled && resolvedHarness.streamLoopGuard,
-    ...(options.onStreamLoopAborted !== undefined ? { onStreamLoopAborted: options.onStreamLoopAborted } : {}),
-    ...(options.onStreamPhaseChange !== undefined ? { onStreamPhaseChange: options.onStreamPhaseChange } : {}),
-    ...(options.registerActiveStreamCanceller !== undefined ? { registerActiveStreamCanceller: options.registerActiveStreamCanceller } : {}),
+    ...(options.enableRequestCompression !== undefined
+      ? { enableRequestCompression: options.enableRequestCompression }
+      : {}),
+    ...(options.minCompressBytes !== undefined
+      ? { minCompressBytes: options.minCompressBytes }
+      : {}),
+    ...(options.preserveThoughtSignatures !== undefined
+      ? { preserveThoughtSignatures: options.preserveThoughtSignatures }
+      : {}),
+    enableStreamLoopGuard:
+      !isBareModelActive && resolvedHarness.enabled && resolvedHarness.streamLoopGuard,
+    ...(options.onStreamLoopAborted !== undefined
+      ? { onStreamLoopAborted: options.onStreamLoopAborted }
+      : {}),
+    ...(options.onStreamPhaseChange !== undefined
+      ? { onStreamPhaseChange: options.onStreamPhaseChange }
+      : {}),
+    ...(options.registerActiveStreamCanceller !== undefined
+      ? { registerActiveStreamCanceller: options.registerActiveStreamCanceller }
+      : {}),
     ...(options.onAuthLost !== undefined ? { onAuthLost: options.onAuthLost } : {}),
     includeDefaultSystemNotice: !isBareModelActive && !resolvedHarness.enabled,
     bareModel: isBareModelActive,
@@ -261,40 +340,80 @@ export function buildDesktopCloudAndDelegatesPlugins(
 
   const harnessPlugin = createOaWorkerHarnessPlugin({
     getCwd: options.getCwd ?? (() => options.cwd),
-    ...(options.getPinnedContext !== undefined ? { getPinnedContext: options.getPinnedContext } : {}),
+    ...(options.getPinnedContext !== undefined
+      ? { getPinnedContext: options.getPinnedContext }
+      : {}),
     ...(options.getTimezone !== undefined ? { getTimezone: options.getTimezone } : {}),
-    ...(options.getActiveProviderAndContext !== undefined ? { getActiveProviderAndContext: options.getActiveProviderAndContext } : {}),
+    ...(options.getActiveProviderAndContext !== undefined
+      ? { getActiveProviderAndContext: options.getActiveProviderAndContext }
+      : {}),
     config: resolvedHarness,
     bareModel: isBareModelActive,
     disableAllDefaults: effectiveDisableAllDefaults,
     enabledPlugins: mergedEnabledPlugins,
     disabledPlugins: mergedDisabledPlugins,
-    ...(options.harnessDiagnostics !== undefined ? { diagnostics: options.harnessDiagnostics } : {}),
-    ...(options.isManualCompactionInFlight !== undefined ? { isManualCompactionInFlight: options.isManualCompactionInFlight } : {}),
-    ...(options.onCompactionCompleted !== undefined ? { onCompactionCompleted: options.onCompactionCompleted } : {}),
-    ...(options.onSamplingRepeatBumpChange !== undefined ? { onSamplingRepeatBumpChange: options.onSamplingRepeatBumpChange } : {}),
-    ...(options.isAutonomousTurn !== undefined ? { isAutonomousTurn: options.isAutonomousTurn } : {}),
-    ...(options.onTurnAcknowledged !== undefined ? { onTurnAcknowledged: options.onTurnAcknowledged } : {}),
-    ...(options.dynamicToolRegistry !== undefined ? { dynamicToolRegistry: options.dynamicToolRegistry } : {}),
-    ...(options.speculativeCompaction !== undefined ? { speculativeCompaction: options.speculativeCompaction } : {}),
+    ...(options.harnessDiagnostics !== undefined
+      ? { diagnostics: options.harnessDiagnostics }
+      : {}),
+    ...(options.isManualCompactionInFlight !== undefined
+      ? { isManualCompactionInFlight: options.isManualCompactionInFlight }
+      : {}),
+    ...(options.onCompactionCompleted !== undefined
+      ? { onCompactionCompleted: options.onCompactionCompleted }
+      : {}),
+    ...(options.onSamplingRepeatBumpChange !== undefined
+      ? { onSamplingRepeatBumpChange: options.onSamplingRepeatBumpChange }
+      : {}),
+    ...(options.isAutonomousTurn !== undefined
+      ? { isAutonomousTurn: options.isAutonomousTurn }
+      : {}),
+    ...(options.onTurnAcknowledged !== undefined
+      ? { onTurnAcknowledged: options.onTurnAcknowledged }
+      : {}),
+    ...(options.dynamicToolRegistry !== undefined
+      ? { dynamicToolRegistry: options.dynamicToolRegistry }
+      : {}),
+    ...(options.speculativeCompaction !== undefined
+      ? { speculativeCompaction: options.speculativeCompaction }
+      : {}),
     ...(effectiveSessionsDir !== undefined ? { sessionsDir: effectiveSessionsDir } : {}),
-    ...(options.toolOutputQuotaBytes !== undefined ? { toolOutputQuotaBytes: options.toolOutputQuotaBytes } : {}),
+    ...(options.toolOutputQuotaBytes !== undefined
+      ? { toolOutputQuotaBytes: options.toolOutputQuotaBytes }
+      : {}),
     ...(effectiveStoresDir !== undefined ? { storesDir: effectiveStoresDir } : {}),
-    ...(options.personalStoreScope !== undefined ? { personalStoreScope: options.personalStoreScope } : {}),
+    ...(options.personalStoreScope !== undefined
+      ? { personalStoreScope: options.personalStoreScope }
+      : {}),
     ...(options.storeQuotaBytes !== undefined ? { storeQuotaBytes: options.storeQuotaBytes } : {}),
     ...(effectiveSearchDbPath !== undefined ? { searchDbPath: effectiveSearchDbPath } : {}),
     ...(effectiveProjectsDir !== undefined ? { projectsDir: effectiveProjectsDir } : {}),
-    ...(options.localMemoryEncryptionKey !== undefined ? { localMemoryEncryptionKey: options.localMemoryEncryptionKey } : {}),
-    ...(options.localTranscriptEncryptionKey !== undefined ? { localTranscriptEncryptionKey: options.localTranscriptEncryptionKey } : {}),
+    ...(options.localMemoryEncryptionKey !== undefined
+      ? { localMemoryEncryptionKey: options.localMemoryEncryptionKey }
+      : {}),
+    ...(options.localTranscriptEncryptionKey !== undefined
+      ? { localTranscriptEncryptionKey: options.localTranscriptEncryptionKey }
+      : {}),
     ...(effectiveIndexDir !== undefined ? { indexDir: effectiveIndexDir } : {}),
-    ...(options.consumeLatestStepReasoningTokens !== undefined ? { consumeLatestStepReasoningTokens: options.consumeLatestStepReasoningTokens } : {}),
-    ...(options.hasPendingSessionApproval !== undefined ? { hasPendingSessionApproval: options.hasPendingSessionApproval } : {}),
-    ...(options.lspWorkspaceManager !== undefined ? { lspWorkspaceManager: options.lspWorkspaceManager } : {}),
-    ...(options.sidecarCoordinator !== undefined ? { sidecarCoordinator: options.sidecarCoordinator } : {}),
-    ...(options.getSessionContainer !== undefined ? { getSessionContainer: options.getSessionContainer } : {}),
+    ...(options.consumeLatestStepReasoningTokens !== undefined
+      ? { consumeLatestStepReasoningTokens: options.consumeLatestStepReasoningTokens }
+      : {}),
+    ...(options.hasPendingSessionApproval !== undefined
+      ? { hasPendingSessionApproval: options.hasPendingSessionApproval }
+      : {}),
+    ...(options.lspWorkspaceManager !== undefined
+      ? { lspWorkspaceManager: options.lspWorkspaceManager }
+      : {}),
+    ...(options.sidecarCoordinator !== undefined
+      ? { sidecarCoordinator: options.sidecarCoordinator }
+      : {}),
+    ...(options.getSessionContainer !== undefined
+      ? { getSessionContainer: options.getSessionContainer }
+      : {}),
     ...(options.getGitHubAuth !== undefined ? { getGitHubAuth: options.getGitHubAuth } : {}),
     ...(options.githubFetchImpl !== undefined ? { githubFetchImpl: options.githubFetchImpl } : {}),
-    ...(options.registerLocalQwenPrewarmBuilder !== undefined ? { registerLocalQwenPrewarmBuilder: options.registerLocalQwenPrewarmBuilder } : {}),
+    ...(options.registerLocalQwenPrewarmBuilder !== undefined
+      ? { registerLocalQwenPrewarmBuilder: options.registerLocalQwenPrewarmBuilder }
+      : {}),
     resolveConversationId: options.resolveConversationId
   })
 
@@ -304,8 +423,12 @@ export function buildDesktopCloudAndDelegatesPlugins(
       ? [
           createPsionicProviderPlugin({
             ...options.psionic,
-            ...(options.onStreamPhaseChange !== undefined ? { onStreamPhaseChange: options.onStreamPhaseChange } : {}),
-            ...(options.registerActiveStreamCanceller !== undefined ? { registerActiveStreamCanceller: options.registerActiveStreamCanceller } : {})
+            ...(options.onStreamPhaseChange !== undefined
+              ? { onStreamPhaseChange: options.onStreamPhaseChange }
+              : {}),
+            ...(options.registerActiveStreamCanceller !== undefined
+              ? { registerActiveStreamCanceller: options.registerActiveStreamCanceller }
+              : {})
           })
         ]
       : []),
@@ -316,7 +439,9 @@ export function buildDesktopCloudAndDelegatesPlugins(
           createRsiOpenCodePlugin({
             getApiOrigin: () => apiOrigin,
             getAuthHeader: options.getAuthHeader,
-            ...(options.refreshAuthHeader !== undefined ? { refreshAuthHeader: options.refreshAuthHeader } : {}),
+            ...(options.refreshAuthHeader !== undefined
+              ? { refreshAuthHeader: options.refreshAuthHeader }
+              : {}),
             resolveCwd: options.getCwd ?? (() => options.cwd),
             resolveConversationId: options.resolveConversationId,
             ...(options.rsi ?? {})

@@ -51,7 +51,10 @@ import {
   type RollbackToolRegistry
 } from "../../plugin/rollbackRegistry.ts"
 import { removeSessionShimDir } from "../../sandbox/hostShellSandbox.ts"
-import { resolveOpenAgentsSessionsRoot, resolveSessionTerminalsDir } from "../../sessionArtifacts.ts"
+import {
+  resolveOpenAgentsSessionsRoot,
+  resolveSessionTerminalsDir
+} from "../../sessionArtifacts.ts"
 import { FileStateCache } from "../../tools/fileStateCache.ts"
 import {
   CompactionService,
@@ -129,10 +132,17 @@ function createManagedSessionEffect(input: {
     const rawId = String(id)
     const dir = input.createReq.location?.directory?.trim() || input.fallbackCwd
     const model = input.createReq.model
-      ? { providerID: String(input.createReq.model.providerID), id: String(input.createReq.model.id) }
+      ? {
+          providerID: String(input.createReq.model.providerID),
+          id: String(input.createReq.model.id)
+        }
       : { ...input.registries.defaultModelRef }
-    const agent = input.createReq.agent ? String(input.createReq.agent) : input.registries.defaultAgentId
-    const parentID = input.createReq.parentID ? Session.ID.make(String(input.createReq.parentID)) : undefined
+    const agent = input.createReq.agent
+      ? String(input.createReq.agent)
+      : input.registries.defaultAgentId
+    const parentID = input.createReq.parentID
+      ? Session.ID.make(String(input.createReq.parentID))
+      : undefined
     const title = input.createReq.title?.trim() || "New Session"
 
     let managedRef!: ManagedBackendSession
@@ -225,14 +235,18 @@ function executeSessionTurnOnPsionicEngine(
     readonly emitEvent: (ev: BackendBusEvent) => void
     readonly jobs: Map<string, TrackedJobEntry>
     readonly isAutoTitleEnabled?: (() => boolean) | undefined
-    readonly assertPermission?: ((input: {
-      readonly sessionID: string
-      readonly action: string
-      readonly resources: ReadonlyArray<string>
-      readonly forceAsk?: boolean | undefined
-    }) => Effect.Effect<void, Error>) | undefined
+    readonly assertPermission?:
+      | ((input: {
+          readonly sessionID: string
+          readonly action: string
+          readonly resources: ReadonlyArray<string>
+          readonly forceAsk?: boolean | undefined
+        }) => Effect.Effect<void, Error>)
+      | undefined
     readonly onSlotAcquired?: (() => Effect.Effect<void>) | undefined
-    readonly onScheduleFollowupTurn?: ((session: ManagedBackendSession) => Effect.Effect<void>) | undefined
+    readonly onScheduleFollowupTurn?:
+      | ((session: ManagedBackendSession) => Effect.Effect<void>)
+      | undefined
   }
 ): Effect.Effect<void> {
   return Effect.scoped(
@@ -340,7 +354,9 @@ function executeSessionTurnOnPsionicEngine(
           const promptTxt = promptItem.text ?? ""
           const promptProvenance: EngineProvenance =
             promptItem.type === "synthetic"
-              ? /^\s*(?:<untrusted[_-]external|<untrusted[_-]webhook|\[untrusted[_-]webhook\])/i.test(promptTxt)
+              ? /^\s*(?:<untrusted[_-]external|<untrusted[_-]webhook|\[untrusted[_-]webhook\])/i.test(
+                  promptTxt
+                )
                 ? "UntrustedExternal"
                 : /^\s*(?:<background-result|<task-notification)/i.test(promptTxt)
                   ? "LocalToolObserved"
@@ -403,16 +419,20 @@ function executeSessionTurnOnPsionicEngine(
               return
             }
             const failureOpt = turnExit.cause.reasons.find((r) => r._tag === "Fail")
-            const errObj = failureOpt?._tag === "Fail" ? failureOpt.error : Cause.squash(turnExit.cause)
+            const errObj =
+              failureOpt?._tag === "Fail" ? failureOpt.error : Cause.squash(turnExit.cause)
             const msg =
               errObj instanceof Error
                 ? errObj.message
                 : String((errObj as { message?: unknown })?.message ?? errObj)
             const status =
               typeof (errObj as { statusCode?: unknown })?.statusCode === "number"
-                ? ((errObj as { statusCode: number }).statusCode)
+                ? (errObj as { statusCode: number }).statusCode
                 : undefined
-            yield* finishTurn("failed", { message: msg, ...(status !== undefined ? { status } : {}) })
+            yield* finishTurn("failed", {
+              message: msg,
+              ...(status !== undefined ? { status } : {})
+            })
             return
           }
 
@@ -471,20 +491,26 @@ function executeSessionTurnOnPsionicEngine(
               const tModelID = String(tModelRef?.id ?? modelID)
               const tProvEntry = deps.registries.providers.get(tProviderID)
               const tSettings = (tProvEntry?.info?.settings ?? {}) as Record<string, unknown>
-              const tBaseUrl = String(tSettings["baseURL"] ?? "http://127.0.0.1/v1").replace(/\/+$/, "")
+              const tBaseUrl = String(tSettings["baseURL"] ?? "http://127.0.0.1/v1").replace(
+                /\/+$/,
+                ""
+              )
               const tApiKey = typeof tSettings["apiKey"] === "string" ? tSettings["apiKey"] : ""
-              const tEndpoint = tBaseUrl.endsWith("/chat/completions") ? tBaseUrl : `${tBaseUrl}/chat/completions`
+              const tEndpoint = tBaseUrl.endsWith("/chat/completions")
+                ? tBaseUrl
+                : `${tBaseUrl}/chat/completions`
               const firstUserPrompt = session.items.find((i) => i.type === "user")?.text ?? ""
-              if (
-                deps.isAutoTitleEnabled?.() !== false &&
-                firstUserPrompt.trim().length > 0
-              ) {
+              if (deps.isAutoTitleEnabled?.() !== false && firstUserPrompt.trim().length > 0) {
                 const tHeaders: Record<string, string> = { "content-type": "application/json" }
-                if (tApiKey.trim().length > 0) tHeaders["authorization"] = `Bearer ${tApiKey.trim()}`
+                if (tApiKey.trim().length > 0)
+                  tHeaders["authorization"] = `Bearer ${tApiKey.trim()}`
                 const tReqEv: Record<string, unknown> = {
                   sessionID: sid,
                   providerID: tProviderID,
-                  model: Model.Ref.make({ providerID: Provider.ID.make(tProviderID), id: Model.ID.make(tModelID) }),
+                  model: Model.Ref.make({
+                    providerID: Provider.ID.make(tProviderID),
+                    id: Model.ID.make(tModelID)
+                  }),
                   kind: "title",
                   request: new Request(tEndpoint, {
                     method: "POST",
@@ -492,7 +518,10 @@ function executeSessionTurnOnPsionicEngine(
                     body: JSON.stringify({
                       model: tModelID,
                       messages: [
-                        { role: "system", content: "Generate a concise 3-6 word title for this conversation." },
+                        {
+                          role: "system",
+                          content: "Generate a concise 3-6 word title for this conversation."
+                        },
                         { role: "user", content: firstUserPrompt.slice(0, 500) }
                       ],
                       stream: true
@@ -514,7 +543,12 @@ function executeSessionTurnOnPsionicEngine(
                     request: tReqEv["request"],
                     response: rawResp
                   }
-                  yield* runSessionHooksEffect(deps.registries, "http.response", tRespEv, tProviderID)
+                  yield* runSessionHooksEffect(
+                    deps.registries,
+                    "http.response",
+                    tRespEv,
+                    tProviderID
+                  )
                   const finalTResp = tRespEv["response"] as Response
                   if (!finalTResp.ok) return ""
                   const parsedT = yield* Effect.tryPromise({
@@ -794,9 +828,7 @@ export function makeDesktopPluginRuntimeLayer(
               assertPermission: (inp) => evaluateAndAssertPermissionEffect(pluginBridge, inp),
               onSlotAcquired: () => Deferred.succeed(slotAcquired, undefined).pipe(Effect.asVoid),
               onScheduleFollowupTurn: (s) => startTurnOnSession(s)
-            }).pipe(
-              Effect.ensuring(Deferred.succeed(slotAcquired, undefined).pipe(Effect.ignore))
-            )
+            }).pipe(Effect.ensuring(Deferred.succeed(slotAcquired, undefined).pipe(Effect.ignore)))
           )
           yield* Deferred.await(slotAcquired)
         })
@@ -841,11 +873,15 @@ export function makeDesktopPluginRuntimeLayer(
             const parent = sessions.get(inp.parentSessionID)
             const parentCwd = parent?.info.directory ?? options.cwd
             const parentModel = parent?.info.model ?? registries.defaultModelRef
-            const isLocalModelRef = (ref: { readonly providerID: string; readonly id: string }): boolean => {
+            const isLocalModelRef = (ref: {
+              readonly providerID: string
+              readonly id: string
+            }): boolean => {
               const p = ref.providerID.trim().toLowerCase()
               const id = ref.id.trim().toLowerCase()
               if (p === "openagents" || p === "psionic-cloud") return false
-              if (p === "local" || p === "psionic-local" || p === "ollama" || p === "lmstudio") return true
+              if (p === "local" || p === "psionic-local" || p === "ollama" || p === "lmstudio")
+                return true
               if (p.startsWith("psionic-")) return true
               if (p === "psionic") return !id.startsWith("ergo") || id.includes("local")
               return id.startsWith("local/")
@@ -866,7 +902,8 @@ export function makeDesktopPluginRuntimeLayer(
               rawRequestedModel.toLowerCase() !== "inherit" &&
               isLocalModelRef(parentModel) &&
               isLocalModelRef(modelRef) &&
-              (modelRef.providerID.trim().toLowerCase() !== parentModel.providerID.trim().toLowerCase() ||
+              (modelRef.providerID.trim().toLowerCase() !==
+                parentModel.providerID.trim().toLowerCase() ||
                 modelRef.id.trim().toLowerCase() !== parentModel.id.trim().toLowerCase())
             ) {
               return yield* Effect.fail(
@@ -914,9 +951,12 @@ export function makeDesktopPluginRuntimeLayer(
               parent.runner.forkBackgroundSync(
                 `subagent:${childId}`,
                 Effect.gen(function* () {
-                  yield* backendRef.sessions.prompt({ sessionID: childId, text: directive }).pipe(Effect.ignore)
+                  yield* backendRef.sessions
+                    .prompt({ sessionID: childId, text: directive })
+                    .pipe(Effect.ignore)
                   yield* backendRef.sessions.wait({ sessionID: childId }).pipe(Effect.ignore)
-                  const reply = extractLastAssistantTextFromContext(childRef.items) || "(Completed.)"
+                  const reply =
+                    extractLastAssistantTextFromContext(childRef.items) || "(Completed.)"
                   job.status = "completed"
                   job.time.completed = Date.now()
                   emitEvent({ type: "experimental.job.updated", data: { info: job } })
@@ -929,7 +969,10 @@ export function makeDesktopPluginRuntimeLayer(
                     .pipe(Effect.ignore)
                 })
               )
-              return { childSessionID: childId, output: `Spawned background subagent (${childId}).` }
+              return {
+                childSessionID: childId,
+                output: `Spawned background subagent (${childId}).`
+              }
             }
 
             yield* backendRef.sessions.prompt({ sessionID: childId, text: directive })
@@ -991,7 +1034,10 @@ export function makeDesktopPluginRuntimeLayer(
             Effect.sync(() => {
               const s = sessions.get(String(inp.sessionID))
               if (s) {
-                s.info.model = { providerID: String(inp.model.providerID), id: String(inp.model.id) }
+                s.info.model = {
+                  providerID: String(inp.model.providerID),
+                  id: String(inp.model.id)
+                }
               }
             }),
           context: (inp) =>
@@ -1033,11 +1079,15 @@ export function makeDesktopPluginRuntimeLayer(
                 sessionID: sid,
                 prompt: { text: inp.text, ...(inp.files ? { files: inp.files } : {}) }
               }
-              yield* runSessionHooksEffect(registries, "prompt", promptEv, s.info.model.providerID).pipe(
-                Effect.orElseSucceed(() => undefined)
-              )
+              yield* runSessionHooksEffect(
+                registries,
+                "prompt",
+                promptEv,
+                s.info.model.providerID
+              ).pipe(Effect.orElseSucceed(() => undefined))
               const finalPromptObj = promptEv["prompt"] as { text?: string } | undefined
-              const finalText = typeof finalPromptObj?.text === "string" ? finalPromptObj.text : inp.text
+              const finalText =
+                typeof finalPromptObj?.text === "string" ? finalPromptObj.text : inp.text
               const now = Date.now()
               const parts: Array<StoredMessagePart> = [{ type: "text", text: finalText }]
               s.items.push({
@@ -1068,13 +1118,19 @@ export function makeDesktopPluginRuntimeLayer(
               for (const [pid, slot] of pendingPermissions.entries()) {
                 if (slot.sessionID === sid) {
                   pendingPermissions.delete(pid)
-                  Deferred.doneUnsafe(slot.deferred, Exit.succeed({ decision: "reject", message: "Interrupted" }))
+                  Deferred.doneUnsafe(
+                    slot.deferred,
+                    Exit.succeed({ decision: "reject", message: "Interrupted" })
+                  )
                 }
               }
               for (const [fid, form] of pendingForms.entries()) {
                 if (form.sessionID === sid) {
                   pendingForms.delete(fid)
-                  Deferred.doneUnsafe(form.deferred, Exit.succeed({ kind: "cancelled", message: "Interrupted" }))
+                  Deferred.doneUnsafe(
+                    form.deferred,
+                    Exit.succeed({ kind: "cancelled", message: "Interrupted" })
+                  )
                 }
               }
               yield* s.runner.interrupt(sid, "user").pipe(Effect.ignore)
@@ -1088,13 +1144,17 @@ export function makeDesktopPluginRuntimeLayer(
             }),
           compact: (inp) => {
             const s = sessions.get(String(inp.sessionID))
-            if (!s) return Effect.fail(desktopHostError(`Session "${String(inp.sessionID)}" not found.`))
+            if (!s)
+              return Effect.fail(desktopHostError(`Session "${String(inp.sessionID)}" not found.`))
             return compactManagedSessionEffect(s, registries, catalogBridge)
           },
           fork: (inp) =>
             Effect.gen(function* () {
               const parent = sessions.get(String(inp.sessionID))
-              if (!parent) return yield* Effect.fail(desktopHostError(`Session "${String(inp.sessionID)}" not found.`))
+              if (!parent)
+                return yield* Effect.fail(
+                  desktopHostError(`Session "${String(inp.sessionID)}" not found.`)
+                )
               const forked = yield* createManagedSessionEffect({
                 createReq: {
                   location: { directory: parent.info.directory },
@@ -1179,14 +1239,20 @@ export function makeDesktopPluginRuntimeLayer(
                 yield* Deferred.succeed(slot.deferred, { kind: "cancelled", message: inp.message })
                 emitEvent({
                   type: "form.cancelled",
-                  data: { id: fid, sessionID: slot.sessionID, ...(inp.message ? { message: inp.message } : {}) }
+                  data: {
+                    id: fid,
+                    sessionID: slot.sessionID,
+                    ...(inp.message ? { message: inp.message } : {})
+                  }
                 })
               })
           }
         },
         model: {
           list: () =>
-            Effect.sync(() => ({ data: [...registries.providers.values()].flatMap((p) => p.models) }))
+            Effect.sync(() => ({
+              data: [...registries.providers.values()].flatMap((p) => p.models)
+            }))
         },
         provider: {
           list: () =>
@@ -1203,15 +1269,25 @@ export function makeDesktopPluginRuntimeLayer(
             Effect.gen(function* () {
               const rid = String(inp.requestID)
               const slot = pendingPermissions.get(rid)
-              if (!slot) return yield* Effect.fail(desktopHostError(`Permission request "${rid}" not found.`))
+              if (!slot)
+                return yield* Effect.fail(
+                  desktopHostError(`Permission request "${rid}" not found.`)
+                )
               pendingPermissions.delete(rid)
               if (inp.decision === "always") {
                 for (const res of slot.save) {
                   const sid = String(PermissionSaved.ID.create())
-                  registries.savedPermissions.set(sid, { id: sid, action: slot.action, resource: res })
+                  registries.savedPermissions.set(sid, {
+                    id: sid,
+                    action: slot.action,
+                    resource: res
+                  })
                 }
               }
-              yield* Deferred.succeed(slot.deferred, { decision: inp.decision, message: inp.message })
+              yield* Deferred.succeed(slot.deferred, {
+                decision: inp.decision,
+                message: inp.message
+              })
               emitEvent({
                 type: "permission.replied",
                 data: { sessionID: slot.sessionID, requestID: rid, reply: inp.decision }
@@ -1247,7 +1323,11 @@ export function makeDesktopPluginRuntimeLayer(
                     while (grew) {
                       grew = false
                       for (const [id, st] of sessions.entries()) {
-                        if (st.info.parentID && allowed.has(String(st.info.parentID)) && !allowed.has(id)) {
+                        if (
+                          st.info.parentID &&
+                          allowed.has(String(st.info.parentID)) &&
+                          !allowed.has(id)
+                        ) {
                           allowed.add(id)
                           grew = true
                         }
@@ -1328,10 +1408,9 @@ export function makeDesktopPluginRuntimeLayer(
               ? { getInvocationHandles: modSpec.getInvocationHandles }
               : {})
           })
-          const bridgedExit = yield* bridged.effect(pluginCtx).pipe(
-            Scope.provide(hostScope),
-            Effect.exit
-          )
+          const bridgedExit = yield* bridged
+            .effect(pluginCtx)
+            .pipe(Scope.provide(hostScope), Effect.exit)
           registries.activePlugins.push({
             id: modSpec.pluginId,
             state: { status: Exit.isSuccess(bridgedExit) ? "active" : "failed" }

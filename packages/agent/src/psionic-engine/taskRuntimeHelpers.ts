@@ -317,8 +317,7 @@ export function terminateProcessGroup(
 export function openExclusiveTaskOutputFile(filePath: string): number {
   const dir = path.dirname(filePath)
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const flags =
-    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | OPEN_NOFOLLOW
+  const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | OPEN_NOFOLLOW
   const fd = fs.openSync(filePath, flags, 0o600)
   try {
     fs.fchmodSync(fd, 0o600)
@@ -477,4 +476,3 @@ export interface BashProcessExit {
   readonly error?: string | undefined
   readonly watchdogTriggered?: boolean | undefined
 }
-

@@ -28,14 +28,12 @@ import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import { ShellOutputWatchdog } from "../sandbox/shellOutputWatchdog.ts"
 import { FileStateCache } from "../tools/fileStateCache.ts"
-import {
-  toWireToolDefinitions,
-  type WorkspaceTool
-} from "../tools/workspaceTools.ts"
+import { toWireToolDefinitions, type WorkspaceTool } from "../tools/workspaceTools.ts"
 import { CompactionService, CompactionServiceNode } from "./CompactionService.ts"
 import {
   allocateSessionUniqueToolCallId,
   buildEngineAbortedTurnHistoryCommit,
+  deriveTurnCapabilityProvenance,
   EngineTurnEvent,
   estimateEngineHistoryTokens,
   formatTurnId,
@@ -47,12 +45,10 @@ import {
   type EngineExecVmReceipt,
   type EngineToolCall,
   type EngineTurnMetrics,
-  type EngineUsage
+  type EngineUsage,
+  type TurnCapabilityInvocationRecord
 } from "./contracts.ts"
-import {
-  PsionicProviderStreamError,
-  PsionicStreamTimeoutError
-} from "./errors.ts"
+import { PsionicProviderStreamError, PsionicStreamTimeoutError } from "./errors.ts"
 import {
   makeDeadlineTracker,
   withProviderRoundTimeouts,
@@ -64,10 +60,7 @@ import {
   HookRunnerNode
 } from "./HookRunnerService.ts"
 import { GoalService } from "./goalStore.ts"
-import {
-  PermissionService,
-  PermissionServiceNode
-} from "./PermissionService.ts"
+import { PermissionService, PermissionServiceNode } from "./PermissionService.ts"
 import { SessionEventBus, SessionEventBusNode } from "./SessionEventBus.ts"
 import {
   InferenceProviderRegistry,
@@ -110,23 +103,40 @@ import {
   type EngineTurnExecutionResult,
   type ExecutedEngineToolRecord
 } from "./turnLoopToolExecutor.ts"
+import {
+  executeSessionDrivenTurnStream,
+  type EngineDrivenRoundStepResult,
+  type EngineRoundSynthesisMode,
+  type EngineSessionTurnDriver,
+  type EngineSessionTurnDriverExitInfo,
+  type EngineSessionTurnDriverServices,
+  type PreparedEngineSessionTurn,
+  type TurnLoopStreamInput
+} from "./turn/engineSessionDriver.ts"
 
 export {
   DEFAULT_ENGINE_SPILL_CHAR_LIMIT,
   DEFAULT_MAX_ENGINE_ROUNDS,
   normalizeConstantRoundEffort,
+  type EngineDrivenRoundStepResult,
+  type EngineRoundSynthesisMode,
+  type EngineSessionTurnDriver,
+  type EngineSessionTurnDriverExitInfo,
+  type EngineSessionTurnDriverServices,
   type EngineSteerItem,
   type EngineTurnError,
   type EngineTurnExecutionInput,
-  type EngineTurnExecutionResult
+  type EngineTurnExecutionResult,
+  type PreparedEngineSessionTurn,
+  type TurnLoopStreamInput
 }
 
 export interface TurnLoopServiceShape {
   readonly streamTurn: (
-    input: EngineTurnExecutionInput
+    input: TurnLoopStreamInput
   ) => Stream.Stream<EngineTurnEvent, EngineTurnError>
   readonly runTurn: (
-    input: EngineTurnExecutionInput
+    input: TurnLoopStreamInput
   ) => Effect.Effect<EngineTurnExecutionResult, EngineTurnError>
 }
 
@@ -275,8 +285,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
         yield* Scope.addFinalizerExit(turnScope, (exit) =>
           Effect.uninterruptible(
             Effect.gen(function* () {
-              const wasInterrupted =
-                Exit.hasInterrupts(exit) || Boolean(combinedSignal.aborted)
+              const wasInterrupted = Exit.hasInterrupts(exit) || Boolean(combinedSignal.aborted)
               if (wasInterrupted && !turnCompletedNormally) {
                 yield* fireTurnInterruptHookOnce(
                   input.signal?.aborted && input.signal.reason !== undefined
@@ -338,6 +347,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
           let turnWireVersion: 1 | 2 | undefined
           let lastStopDetail: string | undefined
           const turnExecVmReceipts: Array<EngineExecVmReceipt> = []
+          const invokedCapabilities: Array<TurnCapabilityInvocationRecord> = []
           let lastAssistantText = ""
           let lastReasoningText = ""
           let lastMetrics: EngineTurnMetrics | undefined
@@ -515,10 +525,10 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                     : false
                   const concurrencySafe = Boolean(
                     candidate &&
-                      (candidate.isConcurrencySafe
-                        ? candidate.isConcurrencySafe(call.arguments)
-                        : candidate.concurrencySafe) &&
-                      isReadOnly
+                    (candidate.isConcurrencySafe
+                      ? candidate.isConcurrencySafe(call.arguments)
+                      : candidate.concurrencySafe) &&
+                    isReadOnly
                   )
                   const rawSummary = candidate
                     ? candidate.summarizeArgs(call.arguments)
@@ -600,7 +610,10 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
 
                 // Remap provider IDs to session-unique IDs deterministically within this round
                 const providerIdToUniqueId = new Map<string, string>()
-                const mapCallToUnique = (rawCall: EngineToolCall, idxHint: number): EngineToolCall => {
+                const mapCallToUnique = (
+                  rawCall: EngineToolCall,
+                  idxHint: number
+                ): EngineToolCall => {
                   const existing = providerIdToUniqueId.get(rawCall.id)
                   if (existing) {
                     return existing === rawCall.id ? rawCall : { ...rawCall, id: existing }
@@ -1015,7 +1028,11 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
               roundTel.retractedTokens
             )
             totalRetractedTokens += roundEffectiveRetractedTokens
-            if (roundTel.sawGrammar || done?.metrics?.jumpForwardTokens !== undefined || done?.metrics?.eosFallback !== undefined) {
+            if (
+              roundTel.sawGrammar ||
+              done?.metrics?.jumpForwardTokens !== undefined ||
+              done?.metrics?.eosFallback !== undefined
+            ) {
               sawGrammarMetrics = true
               totalJumpForwardTokens += Math.max(
                 done?.metrics?.jumpForwardTokens ?? 0,
@@ -1131,6 +1148,38 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
 
             // Append ordered `role: "tool"` messages
             for (const rec of roundResult.records) {
+              const matchedTool = toolMap.get(rec.call.name)
+              if (rec.call.name.startsWith("mcp__") || matchedTool?.origin === "mcp") {
+                const parts = rec.call.name.startsWith("mcp__")
+                  ? rec.call.name.slice("mcp__".length).split("__")
+                  : []
+                const pluginId = parts[0] && parts[0].length > 0 ? parts[0] : "mcp/external"
+                const capName = parts.length > 1 ? parts.slice(1).join("__") : rec.call.name
+                invokedCapabilities.push({
+                  kind: "tool",
+                  pluginId,
+                  capabilityId: capName
+                })
+              } else if (rec.call.name === "skill") {
+                try {
+                  const parsedSkill = JSON.parse(rec.call.arguments) as { skill?: unknown }
+                  const skillName =
+                    typeof parsedSkill.skill === "string" && parsedSkill.skill.trim().length > 0
+                      ? parsedSkill.skill.trim()
+                      : "skill"
+                  invokedCapabilities.push({
+                    kind: "skill",
+                    pluginId: "local/skills",
+                    capabilityId: skillName
+                  })
+                } catch {
+                  invokedCapabilities.push({
+                    kind: "skill",
+                    pluginId: "local/skills",
+                    capabilityId: "skill"
+                  })
+                }
+              }
               const convertedImages: Array<EngineImageAttachment> | undefined =
                 rec.output.images && rec.output.images.length > 0
                   ? rec.output.images.map((img) => ({
@@ -1149,10 +1198,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                 content: rec.messageContent,
                 provenance: input.taintedToolCallIds?.has(rec.call.id)
                   ? "UntrustedExternal"
-                  : contextBuilder.classifyToolOutputProvenance(
-                      rec.call.name,
-                      rec.call.arguments
-                    ),
+                  : contextBuilder.classifyToolOutputProvenance(rec.call.name, rec.call.arguments),
                 ...(convertedImages ? { images: convertedImages } : {})
               }
               workingMessages.push(toolMsg)
@@ -1235,9 +1281,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                           eosFallback: turnEosFallback
                         }
                       : {}),
-                    ...(turnExecVmReceipts.length > 0
-                      ? { execVmReceipts: turnExecVmReceipts }
-                      : {})
+                    ...(turnExecVmReceipts.length > 0 ? { execVmReceipts: turnExecVmReceipts } : {})
                   }
                 : undefined
             emitEventSync(
@@ -1247,7 +1291,8 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                 ...(lastReasoningText.length > 0 ? { reasoningText: lastReasoningText } : {}),
                 usage: finalUsage,
                 roundsExecuted: completedRounds,
-                ...(mergedFinalMetrics !== undefined ? { metrics: mergedFinalMetrics } : {})
+                ...(mergedFinalMetrics !== undefined ? { metrics: mergedFinalMetrics } : {}),
+                capabilityProvenance: [...deriveTurnCapabilityProvenance(invokedCapabilities)]
               })
             )
           }
@@ -1289,8 +1334,19 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
     )
 
   const streamTurn = (
-    input: EngineTurnExecutionInput
+    input: TurnLoopStreamInput
   ): Stream.Stream<EngineTurnEvent, EngineTurnError> => {
+    if (input.sessionDriver) {
+      return executeSessionDrivenTurnStream(input, input.sessionDriver, {
+        eventBus: _bus,
+        runner,
+        providers,
+        contextBuilder,
+        toolPipeline,
+        stepExecutor,
+        hooks
+      })
+    }
     if (input.acquireSlot === false) {
       const effectiveSignal = input.signal ?? new AbortController().signal
       return buildInnerTurnStream(input, effectiveSignal)
@@ -1306,7 +1362,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
   }
 
   const runTurn = Effect.fn("PsionicEngine.TurnLoopService.runTurn")(function* (
-    input: EngineTurnExecutionInput
+    input: TurnLoopStreamInput
   ) {
     let finalText = ""
     let finalReasoning: string | undefined

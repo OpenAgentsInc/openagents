@@ -204,7 +204,14 @@ const UnknownJsonSchema = Schema.fromJsonString(Schema.Unknown)
 export const decodeJsonUnknown = Schema.decodeUnknownOption(UnknownJsonSchema)
 
 export const READ_TOOLS = new Set(["read", "read_file", "list", "list_dir", "env_info"])
-export const SEARCH_TOOLS = new Set(["glob", "glob_files", "grep", "grep_search", "webfetch", "web_fetch"])
+export const SEARCH_TOOLS = new Set([
+  "glob",
+  "glob_files",
+  "grep",
+  "grep_search",
+  "webfetch",
+  "web_fetch"
+])
 
 export function formatUtcStamp(date: Date): string {
   const pad = (n: number): string => String(n).padStart(2, "0")

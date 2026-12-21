@@ -12,7 +12,11 @@ import {
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 
-export { CapabilityProvenanceItemSchema, formatCapabilityProvenancePill, type CapabilityProvenanceItem }
+export {
+  CapabilityProvenanceItemSchema,
+  formatCapabilityProvenancePill,
+  type CapabilityProvenanceItem
+}
 
 export const PSIONIC_WIRE_HEADER = "X-Psionic-Wire" as const
 export const PSIONIC_WIRE_V2 = "v2" as const
@@ -59,8 +63,9 @@ export const PsionicWireToolCallFrame = Schema.Struct({
   open_token_id: Schema.Int,
   close_token_id: Schema.Int
 })
-export interface PsionicWireToolCallFrame
-  extends Schema.Schema.Type<typeof PsionicWireToolCallFrame> {}
+export interface PsionicWireToolCallFrame extends Schema.Schema.Type<
+  typeof PsionicWireToolCallFrame
+> {}
 
 export const PsionicWireHarnessTier = Schema.Literals([2, 3])
 export type PsionicWireHarnessTier = typeof PsionicWireHarnessTier.Type
@@ -79,8 +84,9 @@ export const PsionicWireHarnessFrame = Schema.Struct({
   retracted_tokens: Schema.Int,
   reason: Schema.String
 })
-export interface PsionicWireHarnessFrame
-  extends Schema.Schema.Type<typeof PsionicWireHarnessFrame> {}
+export interface PsionicWireHarnessFrame extends Schema.Schema.Type<
+  typeof PsionicWireHarnessFrame
+> {}
 
 export const PsionicWireExecVmFrame = Schema.Struct({
   type: Schema.Literal("exec_vm"),
@@ -94,8 +100,9 @@ export const PsionicWireGrammarFrame = Schema.Struct({
   jump_forward_tokens: Schema.Int,
   eos_fallback: Schema.Boolean
 })
-export interface PsionicWireGrammarFrame
-  extends Schema.Schema.Type<typeof PsionicWireGrammarFrame> {}
+export interface PsionicWireGrammarFrame extends Schema.Schema.Type<
+  typeof PsionicWireGrammarFrame
+> {}
 
 export const PsionicWireDecoderFrame = Schema.Union([
   PsionicWirePhaseFrame,
@@ -581,8 +588,9 @@ export const EngineToolApprovalSummary = Schema.Struct({
   decisionReason: Schema.optional(Schema.String),
   isAutomatic: Schema.optional(Schema.Boolean)
 })
-export interface EngineToolApprovalSummary
-  extends Schema.Schema.Type<typeof EngineToolApprovalSummary> {}
+export interface EngineToolApprovalSummary extends Schema.Schema.Type<
+  typeof EngineToolApprovalSummary
+> {}
 
 /**
  * Exhaustive 7-state tool-invocation machine (`#14921` / VAI-01):
@@ -654,9 +662,7 @@ export interface ToolApprovalTransitionHint {
 }
 
 const isTerminalToolInvocationState = (state: EngineToolInvocationState): boolean =>
-  state._tag === "OutputAvailable" ||
-  state._tag === "OutputError" ||
-  state._tag === "OutputDenied"
+  state._tag === "OutputAvailable" || state._tag === "OutputError" || state._tag === "OutputDenied"
 
 /**
  * Pure deterministic fold from `EngineTurnEvent` streams (+ optional approval hints) into
@@ -779,7 +785,11 @@ export function projectTurnEventsToToolInvocations(
       case "ToolCallProgress": {
         const key = String(ev.id)
         const existing = byId.get(key)
-        if (existing && isTerminalToolInvocationState(existing.state) && existing.state._tag !== "OutputAvailable") {
+        if (
+          existing &&
+          isTerminalToolInvocationState(existing.state) &&
+          existing.state._tag !== "OutputAvailable"
+        ) {
           break
         }
         if (

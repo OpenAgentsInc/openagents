@@ -1,4 +1,4 @@
 export * from "./worktreeIsolation.ts"
-export * from "./subagentPart1.ts"
-export * from "./subagentPart2.ts"
-export * from "./subagentPart3.ts"
+export * from "./subagentLiveSummary.ts"
+export * from "./subagentPromptAndRegistry.ts"
+export * from "./subagentStreamRunner.ts"

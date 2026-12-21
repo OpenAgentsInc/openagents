@@ -158,9 +158,7 @@ export function sanitizeLocalOpenAiWireMessages(
     // Support both wire `tool_calls` and camelCase `toolCalls` inputs cleanly.
     const rawWireCalls = Array.isArray(msg["tool_calls"]) ? msg["tool_calls"] : undefined
     const rawDomainCalls =
-      rawWireCalls === undefined && Array.isArray(msg["toolCalls"])
-        ? msg["toolCalls"]
-        : undefined
+      rawWireCalls === undefined && Array.isArray(msg["toolCalls"]) ? msg["toolCalls"] : undefined
 
     let hasWireToolCalls = false
     if (rawWireCalls !== undefined) {
@@ -207,8 +205,7 @@ export function sanitizeLocalOpenAiWireMessages(
       delete copy["toolCalls"]
       copy["tool_calls"] = rawDomainCalls.map((entry, idx) => {
         const rec = isPlainObjectRecord(entry) ? entry : {}
-        const id =
-          typeof rec["id"] === "string" && rec["id"].length > 0 ? rec["id"] : `call_${idx}`
+        const id = typeof rec["id"] === "string" && rec["id"].length > 0 ? rec["id"] : `call_${idx}`
         const name = typeof rec["name"] === "string" ? rec["name"] : ""
         return {
           id,
@@ -347,11 +344,9 @@ export function normalizeLocalQwen4WireRequest(
       }
     }
 
-    const sanitizedChoice = sanitizeQwen4ToolChoiceForThinking(
-      next["tool_choice"],
-      true,
-      { mode: options?.toolChoiceConflictMode }
-    )
+    const sanitizedChoice = sanitizeQwen4ToolChoiceForThinking(next["tool_choice"], true, {
+      mode: options?.toolChoiceConflictMode
+    })
     if (sanitizedChoice === undefined) {
       delete next["tool_choice"]
     } else {
@@ -360,8 +355,7 @@ export function normalizeLocalQwen4WireRequest(
   }
 
   const preserveThinking =
-    options?.preserveThinking ??
-    (thinkingActive && payload["preserve_thinking"] !== false)
+    options?.preserveThinking ?? (thinkingActive && payload["preserve_thinking"] !== false)
 
   if (Array.isArray(next["messages"])) {
     const recordMessages = next["messages"].filter(isPlainObjectRecord)

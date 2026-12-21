@@ -6,6 +6,7 @@
  * send Bitcoin/Lightning/Spark payments governed by the user's SpendPolicy and
  * interactive approval gate.
  */
+import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import {
@@ -13,10 +14,7 @@ import {
   type OnchainConfirmationSpeed,
   type WalletReceiveMethod
 } from "@openagentsinc/wallet"
-import type {
-  WorkspaceTool,
-  WorkspaceToolOutput
-} from "../tools/workspaceTools.ts"
+import type { WorkspaceTool, WorkspaceToolOutput } from "../tools/workspaceTools.ts"
 import {
   WalletRuntimeService,
   getPsionicWalletRuntime,
@@ -26,6 +24,11 @@ import {
 } from "./walletRuntime.ts"
 
 export { WalletRuntimeService, makeWalletRuntimeServiceFromRuntime, type WalletRuntimeServiceShape }
+
+class WalletSpendApprovalError extends Data.TaggedError("WalletSpendApprovalError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
 
 export const WALLET_BALANCE_TOOL_NAME = "wallet_balance" as const
 export const WALLET_RECEIVE_TOOL_NAME = "wallet_receive" as const
@@ -58,7 +61,9 @@ export interface WalletToolsDependencies {
    * call exceeds `policy.autoApproveMaxSats` (within `maxSingleSendSats` and `dailySpendLimitSats`).
    * Return `true` to approve and broadcast, `false` to deny.
    */
-  readonly requestSpendApproval?: ((request: WalletSendApprovalRequest) => Promise<boolean>) | undefined
+  readonly requestSpendApproval?:
+    | ((request: WalletSendApprovalRequest) => Promise<boolean>)
+    | undefined
 }
 
 function fmtSatsBadge(sats: number): string {
@@ -94,7 +99,12 @@ function toStringArg(value: unknown): string | undefined {
 function normalizeReceiveMethod(raw: string | undefined): WalletReceiveMethod {
   const lower = (raw ?? "lightning").toLowerCase()
   if (lower === "spark" || lower === "spark_address" || lower === "spark_invoice") return "spark"
-  if (lower === "onchain" || lower === "bitcoin" || lower === "btc" || lower === "bitcoin_address") {
+  if (
+    lower === "onchain" ||
+    lower === "bitcoin" ||
+    lower === "btc" ||
+    lower === "bitcoin_address"
+  ) {
     return "onchain"
   }
   return "lightning"
@@ -109,18 +119,15 @@ function normalizeConfirmationSpeed(raw: string | undefined): OnchainConfirmatio
 export function createWalletWorkspaceTools(
   deps: WalletToolsDependencies = {}
 ): ReadonlyArray<WorkspaceTool> {
-  const resolveRuntimeEffect: Effect.Effect<PsionicWalletRuntime> = Effect.map(
+  const resolveServiceEffect: Effect.Effect<WalletRuntimeServiceShape> = Effect.map(
     Effect.serviceOption(WalletRuntimeService),
     (opt) =>
-      Option.isSome(opt)
-        ? opt.value.runtime
-        : deps.getRuntime
-          ? deps.getRuntime()
-          : getPsionicWalletRuntime()
+      Option.isSome(opt) && deps.getRuntime === undefined
+        ? opt.value
+        : makeWalletRuntimeServiceFromRuntime(
+            deps.getRuntime ? deps.getRuntime() : getPsionicWalletRuntime()
+          )
   )
-  const resolveRuntime = (): PsionicWalletRuntime =>
-    deps.getRuntime ? deps.getRuntime() : getPsionicWalletRuntime()
-  void resolveRuntimeEffect
 
   const walletBalanceTool: WorkspaceTool = {
     name: WALLET_BALANCE_TOOL_NAME,
@@ -140,60 +147,65 @@ export function createWalletWorkspaceTools(
       properties: {
         sync: {
           type: "boolean",
-          description: "When true, force a live Spark network sync before returning balance (default true)."
+          description:
+            "When true, force a live Spark network sync before returning balance (default true)."
         }
       },
       required: [],
       additionalProperties: false
     },
     executeRaw: (rawArgs: string): Effect.Effect<WorkspaceToolOutput> =>
-      Effect.promise(async (): Promise<WorkspaceToolOutput> => {
+      Effect.gen(function* () {
         const args = parseJsonObject(rawArgs)
         const sync = args?.sync !== false
-        const rt = resolveRuntime()
-        try {
-          const snap = sync ? await rt.refresh() : rt.getSnapshot()
-          if (!snap.initialized) {
-            return {
-              ok: true,
-              content: JSON.stringify(
-                {
-                  initialized: false,
-                  balanceSats: 0,
-                  badge: fmtSatsBadge(0),
-                  network: snap.network,
-                  message: "Bitcoin wallet is not initialized yet. Ask the user to open /wallet to create or import a 12-word recovery phrase."
-                },
-                null,
-                2
-              ),
-              preview: "Wallet not initialized (₿ 0 sats)"
-            }
+        const svc = yield* resolveServiceEffect
+        const snapExit = yield* Effect.result(sync ? svc.refresh() : svc.getSnapshot())
+        if (snapExit._tag === "Failure") {
+          return {
+            ok: false,
+            content: `Wallet balance check failed: ${snapExit.failure.message}`,
+            preview: "wallet error"
           }
+        }
+        const snap = snapExit.success
+        if (!snap.initialized) {
           return {
             ok: true,
             content: JSON.stringify(
               {
-                initialized: true,
-                connected: snap.connected,
+                initialized: false,
+                balanceSats: 0,
+                badge: fmtSatsBadge(0),
                 network: snap.network,
-                balanceSats: snap.balanceSats,
-                badge: fmtSatsBadge(snap.balanceSats),
-                sparkAddress: snap.sparkAddress,
-                npub: snap.npub,
-                storageBackend: snap.storageBackend,
-                policy: snap.policy,
-                spentLast24hSats: snap.spentLast24hSats,
-                remainingDailySats: snap.remainingDailySats
+                message:
+                  "Bitcoin wallet is not initialized yet. Ask the user to open /wallet to create or import a 12-word recovery phrase."
               },
               null,
               2
             ),
-            preview: `${fmtSatsBadge(snap.balanceSats)} (${snap.network})`
+            preview: "Wallet not initialized (₿ 0 sats)"
           }
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err)
-          return { ok: false, content: `Wallet balance check failed: ${msg}`, preview: "wallet error" }
+        }
+        return {
+          ok: true,
+          content: JSON.stringify(
+            {
+              initialized: true,
+              connected: snap.connected,
+              network: snap.network,
+              balanceSats: snap.balanceSats,
+              badge: fmtSatsBadge(snap.balanceSats),
+              sparkAddress: snap.sparkAddress,
+              npub: snap.npub,
+              storageBackend: snap.storageBackend,
+              policy: snap.policy,
+              spentLast24hSats: snap.spentLast24hSats,
+              remainingDailySats: snap.remainingDailySats
+            },
+            null,
+            2
+          ),
+          preview: `${fmtSatsBadge(snap.balanceSats)} (${snap.network})`
         }
       })
   }
@@ -222,7 +234,8 @@ export function createWalletWorkspaceTools(
         method: {
           type: "string",
           enum: ["lightning", "spark", "onchain"],
-          description: "Receive rail: 'lightning' (BOLT11 invoice), 'spark' (Spark address/invoice), or 'onchain' (BTC deposit address)."
+          description:
+            "Receive rail: 'lightning' (BOLT11 invoice), 'spark' (Spark address/invoice), or 'onchain' (BTC deposit address)."
         },
         amount_sats: {
           type: "number",
@@ -237,25 +250,32 @@ export function createWalletWorkspaceTools(
       additionalProperties: false
     },
     executeRaw: (rawArgs: string): Effect.Effect<WorkspaceToolOutput> =>
-      Effect.promise(async (): Promise<WorkspaceToolOutput> => {
+      Effect.gen(function* () {
         const args = parseJsonObject(rawArgs)
         if (!args) {
-          return { ok: false, content: "Invalid JSON arguments for wallet_receive.", preview: "invalid args" }
+          return {
+            ok: false,
+            content: "Invalid JSON arguments for wallet_receive.",
+            preview: "invalid args"
+          }
         }
         const method = normalizeReceiveMethod(toStringArg(args.method))
         const amountSats = toNumberArg(args.amount_sats ?? args.amountSats)
         const description = toStringArg(args.description ?? args.memo)
-        const rt = resolveRuntime()
-        try {
-          const res = await rt.receive({ method, amountSats, description })
+        const svc = yield* resolveServiceEffect
+        const resExit = yield* Effect.result(svc.receive({ method, amountSats, description }))
+        if (resExit._tag === "Failure") {
           return {
-            ok: true,
-            content: JSON.stringify(res, null, 2),
-            preview: `Receive (${res.method}): ${res.paymentRequest.slice(0, 32)}…`
+            ok: false,
+            content: `wallet_receive failed: ${resExit.failure.message}`,
+            preview: "receive error"
           }
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err)
-          return { ok: false, content: `wallet_receive failed: ${msg}`, preview: "receive error" }
+        }
+        const res = resExit.success
+        return {
+          ok: true,
+          content: JSON.stringify(res, null, 2),
+          preview: `Receive (${res.method}): ${res.paymentRequest.slice(0, 32)}…`
         }
       })
   }
@@ -283,7 +303,8 @@ export function createWalletWorkspaceTools(
       properties: {
         destination: {
           type: "string",
-          description: "BOLT11 invoice, Lightning Address (user@domain), LNURL, Spark address, or on-chain Bitcoin address."
+          description:
+            "BOLT11 invoice, Lightning Address (user@domain), LNURL, Spark address, or on-chain Bitcoin address."
         },
         amount_sats: {
           type: "number",
@@ -300,21 +321,30 @@ export function createWalletWorkspaceTools(
         },
         dry_run: {
           type: "boolean",
-          description: "When true, prepare and return fee quote + policy check without sending funds."
+          description:
+            "When true, prepare and return fee quote + policy check without sending funds."
         }
       },
       required: ["destination"],
       additionalProperties: false
     },
     executeRaw: (rawArgs: string): Effect.Effect<WorkspaceToolOutput> =>
-      Effect.promise(async (): Promise<WorkspaceToolOutput> => {
+      Effect.gen(function* () {
         const args = parseJsonObject(rawArgs)
         if (!args) {
-          return { ok: false, content: "Invalid JSON arguments for wallet_send.", preview: "invalid args" }
+          return {
+            ok: false,
+            content: "Invalid JSON arguments for wallet_send.",
+            preview: "invalid args"
+          }
         }
         const destination = toStringArg(args.destination)
         if (!destination) {
-          return { ok: false, content: "wallet_send requires a non-empty 'destination'.", preview: "missing destination" }
+          return {
+            ok: false,
+            content: "wallet_send requires a non-empty 'destination'.",
+            preview: "missing destination"
+          }
         }
         const amountSats = toNumberArg(args.amount_sats ?? args.amountSats)
         const comment = toStringArg(args.comment ?? args.memo)
@@ -323,96 +353,123 @@ export function createWalletWorkspaceTools(
         )
         const dryRun = args.dry_run === true || args.dryRun === true
 
-        const rt = resolveRuntime()
-        try {
-          const quote = await rt.prepareSend({
+        const svc = yield* resolveServiceEffect
+        const quoteExit = yield* Effect.result(
+          svc.prepareSend({
             destination,
             amountSats,
             confirmationSpeed,
             comment,
             source: "agent_tool"
           })
+        )
+        if (quoteExit._tag === "Failure") {
+          return {
+            ok: false,
+            content: `wallet_send failed: ${quoteExit.failure.message}`,
+            preview: "send error"
+          }
+        }
+        const quote = quoteExit.success
+        const evalRes = quote.policyEvaluation
+        if (!evalRes.allowed) {
+          return {
+            ok: false,
+            content: JSON.stringify(
+              {
+                status: "denied_by_policy",
+                reason: `Payment exceeds spend policy (max single: ${evalRes.policy.maxSingleSendSats} sats, remaining 24h: ${evalRes.remainingDailySats} sats).`,
+                quote
+              },
+              null,
+              2
+            ),
+            preview: "Denied by wallet spend policy"
+          }
+        }
 
-          const evalRes = quote.policyEvaluation
-          if (!evalRes.allowed) {
+        if (dryRun) {
+          const decisionLabel = evalRes.requiresInteractiveApproval
+            ? "require_approval"
+            : "auto_approve"
+          return {
+            ok: true,
+            content: JSON.stringify(
+              {
+                status: "dry_run_quote",
+                decision: decisionLabel,
+                quote
+              },
+              null,
+              2
+            ),
+            preview: `Quote ₿ ${quote.amountSats} sats (+${quote.feeSats} fee = ${quote.totalSats} total) · ${decisionLabel}`
+          }
+        }
+
+        if (evalRes.requiresInteractiveApproval) {
+          if (!deps.requestSpendApproval) {
             return {
               ok: false,
               content: JSON.stringify(
                 {
-                  status: "denied_by_policy",
-                  reason: `Payment exceeds spend policy (max single: ${evalRes.policy.maxSingleSendSats} sats, remaining 24h: ${evalRes.remainingDailySats} sats).`,
+                  status: "approval_required",
+                  reason: `Payment total ${quote.totalSats} sats (${quote.amountSats} sats + ${quote.feeSats} sats fee) exceeds autoApproveMaxSats (${evalRes.policy.autoApproveMaxSats} sats) and no interactive approval handler is attached. Ask the user to approve via /wallet or raise autoApproveMaxSats.`,
                   quote
                 },
                 null,
                 2
               ),
-              preview: "Denied by wallet spend policy"
+              preview: `Approval required for ₿ ${quote.totalSats} sats total`
             }
           }
-
-          if (dryRun) {
-            const decisionLabel = evalRes.requiresInteractiveApproval
-              ? "require_approval"
-              : "auto_approve"
+          const approvalExit = yield* Effect.result(
+            Effect.tryPromise({
+              try: () =>
+                deps.requestSpendApproval!({
+                  destination,
+                  amountSats: quote.amountSats,
+                  feeSats: quote.feeSats,
+                  totalSats: quote.totalSats,
+                  method: quote.destinationKind,
+                  memo: comment,
+                  reason: `Total ${quote.totalSats} sats (${quote.amountSats} sats + ${quote.feeSats} sats fee) exceeds auto-approve cap (${evalRes.policy.autoApproveMaxSats} sats).`
+                }),
+              catch: (err) =>
+                err instanceof WalletSpendApprovalError
+                  ? err
+                  : new WalletSpendApprovalError({
+                      message: err instanceof Error ? err.message : String(err),
+                      cause: err
+                    })
+            })
+          )
+          if (approvalExit._tag === "Failure") {
             return {
-              ok: true,
+              ok: false,
+              content: `wallet_send failed: ${approvalExit.failure.message}`,
+              preview: "send error"
+            }
+          }
+          if (!approvalExit.success) {
+            return {
+              ok: false,
               content: JSON.stringify(
                 {
-                  status: "dry_run_quote",
-                  decision: decisionLabel,
+                  status: "denied_by_user",
+                  reason: "User declined the wallet_send payment approval prompt.",
                   quote
                 },
                 null,
                 2
               ),
-              preview: `Quote ₿ ${quote.amountSats} sats (+${quote.feeSats} fee = ${quote.totalSats} total) · ${decisionLabel}`
+              preview: "Payment declined by user"
             }
           }
+        }
 
-          if (evalRes.requiresInteractiveApproval) {
-            if (!deps.requestSpendApproval) {
-              return {
-                ok: false,
-                content: JSON.stringify(
-                  {
-                    status: "approval_required",
-                    reason:
-                      `Payment total ${quote.totalSats} sats (${quote.amountSats} sats + ${quote.feeSats} sats fee) exceeds autoApproveMaxSats (${evalRes.policy.autoApproveMaxSats} sats) and no interactive approval handler is attached. Ask the user to approve via /wallet or raise autoApproveMaxSats.`,
-                    quote
-                  },
-                  null,
-                  2
-                ),
-                preview: `Approval required for ₿ ${quote.totalSats} sats total`
-              }
-            }
-            const approved = await deps.requestSpendApproval({
-              destination,
-              amountSats: quote.amountSats,
-              feeSats: quote.feeSats,
-              totalSats: quote.totalSats,
-              method: quote.destinationKind,
-              memo: comment,
-              reason: `Total ${quote.totalSats} sats (${quote.amountSats} sats + ${quote.feeSats} sats fee) exceeds auto-approve cap (${evalRes.policy.autoApproveMaxSats} sats).`
-            })
-            if (!approved) {
-              return {
-                ok: false,
-                content: JSON.stringify(
-                  {
-                    status: "denied_by_user",
-                    reason: "User declined the wallet_send payment approval prompt.",
-                    quote
-                  },
-                  null,
-                  2
-                ),
-                preview: "Payment declined by user"
-              }
-            }
-          }
-
-          const receipt = await rt.send({
+        const sendExit = yield* Effect.result(
+          svc.send({
             destination,
             amountSats: quote.amountSats,
             confirmationSpeed,
@@ -421,29 +478,34 @@ export function createWalletWorkspaceTools(
             maxApprovedTotalSats: quote.totalSats,
             maxApprovedFeeSats: quote.feeSats
           })
+        )
+        if (sendExit._tag === "Failure") {
           return {
-            ok: true,
-            content: JSON.stringify(
-              {
-                status: receipt.status,
-                paymentId: receipt.paymentId,
-                idempotencyKey: receipt.idempotencyKey,
-                destinationKind: receipt.destinationKind,
-                amountSats: receipt.amountSats,
-                feeSats: receipt.feeSats,
-                balanceAfterSats: receipt.balanceAfterSats,
-                badge: fmtSatsBadge(receipt.balanceAfterSats),
-                txId: receipt.txId
-              },
-              null,
-              2
-            ),
-            preview: `Sent ₿ ${receipt.amountSats} sats (+${receipt.feeSats} fee) · bal ${fmtSatsBadge(receipt.balanceAfterSats)}`,
-            mutated: true
+            ok: false,
+            content: `wallet_send failed: ${sendExit.failure.message}`,
+            preview: "send error"
           }
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err)
-          return { ok: false, content: `wallet_send failed: ${msg}`, preview: "send error" }
+        }
+        const receipt = sendExit.success
+        return {
+          ok: true,
+          content: JSON.stringify(
+            {
+              status: receipt.status,
+              paymentId: receipt.paymentId,
+              idempotencyKey: receipt.idempotencyKey,
+              destinationKind: receipt.destinationKind,
+              amountSats: receipt.amountSats,
+              feeSats: receipt.feeSats,
+              balanceAfterSats: receipt.balanceAfterSats,
+              badge: fmtSatsBadge(receipt.balanceAfterSats),
+              txId: receipt.txId
+            },
+            null,
+            2
+          ),
+          preview: `Sent ₿ ${receipt.amountSats} sats (+${receipt.feeSats} fee) · bal ${fmtSatsBadge(receipt.balanceAfterSats)}`,
+          mutated: true
         }
       })
   }
@@ -476,21 +538,24 @@ export function createWalletWorkspaceTools(
       additionalProperties: false
     },
     executeRaw: (rawArgs: string): Effect.Effect<WorkspaceToolOutput> =>
-      Effect.promise(async (): Promise<WorkspaceToolOutput> => {
+      Effect.gen(function* () {
         const args = parseJsonObject(rawArgs)
         const rawLimit = toNumberArg(args?.limit)
         const limit = rawLimit !== undefined ? Math.min(100, Math.max(1, rawLimit)) : 20
-        const rt = resolveRuntime()
-        try {
-          const payments = await rt.listPayments(limit)
+        const svc = yield* resolveServiceEffect
+        const paymentsExit = yield* Effect.result(svc.listPayments(limit))
+        if (paymentsExit._tag === "Failure") {
           return {
-            ok: true,
-            content: JSON.stringify({ count: payments.length, payments }, null, 2),
-            preview: `${payments.length} wallet payment(s)`
+            ok: false,
+            content: `wallet_history failed: ${paymentsExit.failure.message}`,
+            preview: "history error"
           }
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err)
-          return { ok: false, content: `wallet_history failed: ${msg}`, preview: "history error" }
+        }
+        const payments = paymentsExit.success
+        return {
+          ok: true,
+          content: JSON.stringify({ count: payments.length, payments }, null, 2),
+          preview: `${payments.length} wallet payment(s)`
         }
       })
   }
@@ -498,7 +563,8 @@ export function createWalletWorkspaceTools(
   const walletClaimDepositsTool: WorkspaceTool = {
     name: WALLET_CLAIM_DEPOSITS_TOOL_NAME,
     origin: "builtin",
-    description: "List and claim any unclaimed on-chain Bitcoin deposits sent to the wallet's deposit address.",
+    description:
+      "List and claim any unclaimed on-chain Bitcoin deposits sent to the wallet's deposit address.",
     readOnly: false,
     concurrencySafe: false,
     destructive: false,
@@ -514,19 +580,22 @@ export function createWalletWorkspaceTools(
       additionalProperties: false
     },
     executeRaw: (): Effect.Effect<WorkspaceToolOutput> =>
-      Effect.promise(async (): Promise<WorkspaceToolOutput> => {
-        const rt = resolveRuntime()
-        try {
-          const summary = await rt.claimDeposits()
+      Effect.gen(function* () {
+        const svc = yield* resolveServiceEffect
+        const summaryExit = yield* Effect.result(svc.claimDeposits())
+        if (summaryExit._tag === "Failure") {
           return {
-            ok: true,
-            content: JSON.stringify(summary, null, 2),
-            preview: `Claimed ${summary.claimed.length} deposit(s) (+${summary.claimedSats} sats)`,
-            mutated: summary.claimed.length > 0
+            ok: false,
+            content: `wallet_claim_deposits failed: ${summaryExit.failure.message}`,
+            preview: "claim error"
           }
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err)
-          return { ok: false, content: `wallet_claim_deposits failed: ${msg}`, preview: "claim error" }
+        }
+        const summary = summaryExit.success
+        return {
+          ok: true,
+          content: JSON.stringify(summary, null, 2),
+          preview: `Claimed ${summary.claimed.length} deposit(s) (+${summary.claimedSats} sats)`,
+          mutated: summary.claimed.length > 0
         }
       })
   }

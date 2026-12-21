@@ -17,11 +17,17 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
+import * as Effect from "effect/Effect"
 import {
   LARGE_INSTRUCTION_ADVISORY_CHARS,
   discoverWorkspaceInstructions
 } from "../chat/instructions.ts"
 import { resolveBundledPsionicBinDirs } from "@openagentsinc/agent/sidecars/binaryResolver.ts"
+import {
+  ModelProfileStore,
+  type ModelQualificationReceipt
+} from "@openagentsinc/agent/sidecars/modelProfileStore.ts"
+import { ModelQualificationService } from "@openagentsinc/agent/sidecars/qualification/runner.ts"
 import {
   auditSidecarConfinement,
   discoverInstalledLocalPsionicModels,
@@ -37,10 +43,7 @@ import {
 } from "../chat/localPsionic.ts"
 import type { McpServerState } from "../mcp/client.ts"
 import { resolveDefaultManagedSettingsDir } from "../policy/managedPolicy.ts"
-import {
-  readSettingsFile,
-  type SettingsLayerName
-} from "../runtime/settingsCascade.ts"
+import { readSettingsFile, type SettingsLayerName } from "../runtime/settingsCascade.ts"
 import { loadUserKeybindings } from "../tui/keymap.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 
@@ -48,12 +51,7 @@ const execFileAsync = promisify(execFile)
 
 export type DoctorCheckStatus = "pass" | "warn" | "fail"
 
-export type DoctorCheckCategory =
-  | "runtime"
-  | "tools"
-  | "config"
-  | "extensibility"
-  | "workspace"
+export type DoctorCheckCategory = "runtime" | "tools" | "config" | "extensibility" | "workspace"
 
 export interface DoctorCheckResult {
   readonly id: string
@@ -156,7 +154,10 @@ export interface RunDoctorChecksOptions {
     | Pick<LocalPsionicProcessProbeDeps, "existsSync" | "realpathSync" | "platform" | "tmpDir">
     | undefined
   readonly strictConfinement?: boolean | undefined
+  readonly qualifyLive?: boolean | undefined
 }
+
+export { ModelQualificationService }
 
 async function defaultExecImpl(
   command: string,
@@ -257,7 +258,11 @@ async function probeLoopbackJson(
   url: string,
   fetchImpl: typeof fetch,
   timeoutMs: number
-): Promise<{ readonly ok: boolean; readonly status?: number | undefined; readonly body?: unknown }> {
+): Promise<{
+  readonly ok: boolean
+  readonly status?: number | undefined
+  readonly body?: unknown
+}> {
   try {
     const res = await fetchImpl(url, {
       method: "GET",
@@ -383,7 +388,7 @@ async function checkPsionicServingPorts(
           typeof modelsProbe.body === "object" &&
           modelsProbe.body !== null &&
           Array.isArray((modelsProbe.body as { readonly data?: unknown }).data)
-            ? ((modelsProbe.body as { readonly data: ReadonlyArray<{ readonly id?: string }> }).data)
+            ? (modelsProbe.body as { readonly data: ReadonlyArray<{ readonly id?: string }> }).data
             : []
         modelIds = rawData
           .map((m) => (typeof m?.id === "string" ? m.id : ""))
@@ -883,7 +888,10 @@ function checkMcpConfigAndHealth(
       }
       const rec = parsed as Record<string, unknown>
       const serversObj = rec["mcpServers"] ?? rec["servers"]
-      if (serversObj !== undefined && (typeof serversObj !== "object" || serversObj === null || Array.isArray(serversObj))) {
+      if (
+        serversObj !== undefined &&
+        (typeof serversObj !== "object" || serversObj === null || Array.isArray(serversObj))
+      ) {
         parseErrors.push(`${cfgPath}: 'mcpServers' must be a JSON object`)
         continue
       }
@@ -905,7 +913,9 @@ function checkMcpConfigAndHealth(
   if (parseErrors.length > 0 || erroredServers.length > 0) {
     const details = [
       ...parseErrors,
-      ...erroredServers.map((s) => `Server '${s.spec.name}' error: ${s.error ?? "connection failed"}`)
+      ...erroredServers.map(
+        (s) => `Server '${s.spec.name}' error: ${s.error ?? "connection failed"}`
+      )
     ]
     return {
       id: "mcp",
@@ -1027,9 +1037,7 @@ function checkInstructionSizes(
 /**
  * Execute all local-Psionic health checks and return a structured `DoctorReport`.
  */
-export async function runDoctorChecks(
-  options: RunDoctorChecksOptions = {}
-): Promise<DoctorReport> {
+export async function runDoctorChecks(options: RunDoctorChecksOptions = {}): Promise<DoctorReport> {
   const startedAt = Date.now()
   const cwd = path.resolve(options.cwd ?? process.cwd())
   const homeDir = path.resolve(options.homeDir ?? os.homedir())
@@ -1069,12 +1077,7 @@ export async function runDoctorChecks(
   }
   const expectedQwen4Binary = expectedBinaryPathsByPort[8093]
 
-  const [
-    binariesCheck,
-    portsCheck,
-    ripgrepCheck,
-    gitCheck
-  ] = await Promise.all([
+  const [binariesCheck, portsCheck, ripgrepCheck, gitCheck] = await Promise.all([
     checkPsionicBinaries(homeDir, env, platform, options.binaryDirs),
     checkPsionicServingPorts(fetchImpl, probeTimeoutMs, {
       expectedBinaryPath: expectedQwen4Binary,
@@ -1191,3 +1194,105 @@ export async function runDoctorCli(options: RunDoctorCliOptions = {}): Promise<n
   write(formatted.endsWith("\n") ? formatted.slice(0, -1) : formatted)
   return report.ok ? 0 : 1
 }
+
+/**
+ * Effect-native `/doctor` diagnostic runner consuming `ModelQualificationService` to attach
+ * cached `ModelProfileStore` qualification profiles and optional live `P1-P6` loopback qualification.
+ */
+export const runDoctorChecksEffect = (
+  options: RunDoctorChecksOptions = {}
+): Effect.Effect<DoctorReport, never, ModelQualificationService> =>
+  Effect.gen(function* () {
+    const qualificationSvc = yield* ModelQualificationService
+    const baseReport = yield* Effect.promise(() => runDoctorChecks(options))
+    const homeDir = path.resolve(options.homeDir ?? os.homedir())
+    const env = options.env ?? process.env
+    const shouldQualifyLive =
+      options.qualifyLive === true || env["OA_PSIONIC_DOCTOR_QUALIFY"] === "1"
+
+    const profileStore = new ModelProfileStore({ homeDir })
+    const cachedProfiles = yield* Effect.promise(() => profileStore.readAll())
+    const cachedList = Object.values(cachedProfiles)
+
+    const enrichedChecks = yield* Effect.forEach(baseReport.checks, (check) =>
+      Effect.gen(function* () {
+        if (check.id !== "psionic-ports") return check
+        const rawLivePorts = Array.isArray(check.metadata?.["livePorts"])
+          ? (check.metadata!["livePorts"] as ReadonlyArray<Record<string, unknown>>)
+          : []
+
+        const liveReceipts: Array<ModelQualificationReceipt> = []
+        if (shouldQualifyLive && rawLivePorts.length > 0) {
+          for (const lp of rawLivePorts) {
+            const port = typeof lp["port"] === "number" ? lp["port"] : undefined
+            const models = Array.isArray(lp["models"])
+              ? (lp["models"] as ReadonlyArray<string>)
+              : []
+            if (!port) continue
+            const qExit = yield* Effect.result(
+              qualificationSvc.qualifyLocalModel({
+                weightsSha256:
+                  typeof lp["weightsSha256"] === "string"
+                    ? lp["weightsSha256"]
+                    : `loopback-port-${port}`,
+                baseUrl: `http://127.0.0.1:${port}`,
+                modelId: models[0] ?? "qwen4-35b-a3b",
+                fetchFn: options.fetchImpl,
+                timeoutMs: options.probeTimeoutMs
+                  ? Math.max(500, options.probeTimeoutMs * 4)
+                  : 15_000
+              })
+            )
+            if (qExit._tag === "Success") {
+              liveReceipts.push(qExit.success)
+            }
+          }
+        }
+
+        const qualificationSummary = (liveReceipts.length > 0 ? liveReceipts : cachedList).map(
+          (r) => ({
+            modelId: r.modelId,
+            passed: r.passed,
+            badgeSummary: r.badgeSummary,
+            qualifiedAt: r.qualifiedAt
+          })
+        )
+
+        const extraDetailLines = liveReceipts.map(
+          (r) => `qualified ${r.modelId}: ${r.badgeSummary}`
+        )
+        const mergedDetail =
+          extraDetailLines.length > 0
+            ? [check.detail, ...extraDetailLines].filter(Boolean).join("\n")
+            : check.detail
+
+        return {
+          ...check,
+          ...(mergedDetail !== undefined ? { detail: mergedDetail } : {}),
+          metadata: {
+            ...(check.metadata ?? {}),
+            qualificationProfiles: qualificationSummary
+          }
+        } satisfies DoctorCheckResult
+      })
+    )
+
+    return {
+      ...baseReport,
+      checks: enrichedChecks
+    }
+  })
+
+export const runDoctorCliEffect = (
+  options: RunDoctorCliOptions = {}
+): Effect.Effect<number, never, ModelQualificationService> =>
+  Effect.gen(function* () {
+    const report = yield* runDoctorChecksEffect(options)
+    const formatted = formatDoctorReport(report, {
+      json: options.json,
+      verbose: options.verbose
+    })
+    const write = options.stdout ?? ((text: string) => process.stdout.write(`${text}\n`))
+    write(formatted.endsWith("\n") ? formatted.slice(0, -1) : formatted)
+    return report.ok ? 0 : 1
+  })

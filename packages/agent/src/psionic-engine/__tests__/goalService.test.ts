@@ -112,9 +112,9 @@ describe("PBD-04 (#14916) — PsionicEngine GoalService, Receipt Gate & Read-Onl
           })
           expect(created.status).toBe("active")
           expect(formatGoalStatusLabel("pending_verification")).toBe("verifying")
-          expect(
-            formatGoalFooterBadge({ ...created, status: "pending_verification" })
-          ).toBe("goal:verifying")
+          expect(formatGoalFooterBadge({ ...created, status: "pending_verification" })).toBe(
+            "goal:verifying"
+          )
 
           // 1. Mutate src/index.ts in the git worktree
           fs.writeFileSync(path.join(repoDir, "src/index.ts"), "export const answer = 42\n", "utf8")
@@ -329,25 +329,26 @@ describe("PBD-04 (#14916) — PsionicEngine GoalService, Receipt Gate & Read-Onl
 
     // 1. Verify closed tool allowlist: 0 write/edit/patch/notebook/env_info tools
     const verifyTools = createVerifySubagentTools()
-    expect(verifyTools.map((t) => t.name)).toEqual(
-      [...VERIFY_SUBAGENT_ALLOWED_TOOLS].sort()
-    )
-    expect(verifyTools.some((t) => t.name === "write" || t.name === "edit" || t.name === "patch")).toBe(
-      false
-    )
+    expect(verifyTools.map((t) => t.name)).toEqual([...VERIFY_SUBAGENT_ALLOWED_TOOLS].sort())
+    expect(
+      verifyTools.some((t) => t.name === "write" || t.name === "edit" || t.name === "patch")
+    ).toBe(false)
 
     // 2. Verify read-only bash check classifier permits checks and blocks mutations
     expect(isVerifyReadOnlyBashCheckCommand("pnpm test").allowed).toBe(true)
     expect(
-      isVerifyReadOnlyBashCheckCommand("timeout 60 pnpm --dir apps/psionic-code check && git diff | head -n 40")
-        .allowed
+      isVerifyReadOnlyBashCheckCommand(
+        "timeout 60 pnpm --dir apps/psionic-code check && git diff | head -n 40"
+      ).allowed
     ).toBe(true)
     expect(isVerifyReadOnlyBashCheckCommand("tsc --noEmit -p tsconfig.json").allowed).toBe(true)
     expect(isVerifyReadOnlyBashCheckCommand("tsc -p tsconfig.json").allowed).toBe(false)
     expect(isVerifyReadOnlyBashCheckCommand("vitest run -u").allowed).toBe(false)
     expect(isVerifyReadOnlyBashCheckCommand("echo hacked > src/index.ts").allowed).toBe(false)
     expect(isVerifyReadOnlyBashCheckCommand("rm -rf src").allowed).toBe(false)
-    expect(isVerifyReadOnlyBashCheckCommand("node -e \"fs.writeFileSync('a','b')\"").allowed).toBe(false)
+    expect(isVerifyReadOnlyBashCheckCommand("node -e \"fs.writeFileSync('a','b')\"").allowed).toBe(
+      false
+    )
     expect(isVerifyReadOnlyBashCheckCommand("python3 -c \"open('a','w')\"").allowed).toBe(false)
     expect(isVerifyReadOnlyBashCheckCommand("git commit -m 'sneaky'").allowed).toBe(false)
     expect(isVerifyReadOnlyBashCheckCommand("cat $(whoami)").allowed).toBe(false)

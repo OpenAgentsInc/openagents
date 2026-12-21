@@ -32,7 +32,10 @@ import type {
   PluginMcpServerRegistration
 } from "../../mcp/client.ts"
 import type { StartupProfiler } from "../../telemetry/startupProfiler.ts"
-import type { AskUserQuestionRequest, AskUserQuestionResponse } from "../../tools/askUserQuestionTool.ts"
+import type {
+  AskUserQuestionRequest,
+  AskUserQuestionResponse
+} from "../../tools/askUserQuestionTool.ts"
 import type { ApprovalQueueController } from "../approvalPanel.ts"
 import type { createChromeController } from "../chromeHelpers.ts"
 import type { ClientServerBridgeLike } from "../clientSession.ts"
@@ -52,7 +55,7 @@ import type {
   TurnLifecycleGuard
 } from "../promptQueue.ts"
 import { shutdownSplitFooterRenderer, type SplitFooterController } from "../splitFooter/index.ts"
-import type { TuiSessionStore } from "../state/sessionStore.ts"
+import type { TuiSessionStore, TuiSessionStoreService } from "../state/sessionStore.ts"
 import type { SubagentViewController } from "../subagentView.ts"
 import type {
   DesktopNotifier,
@@ -78,7 +81,7 @@ export interface ChatTuiRuntimeHandle {
   ) => Promise<void>
   readonly setComposerText: (text: string) => void
   readonly sessionStore: TuiSessionStore
-  readonly uiEffectRunner: UiEffectRunner<never>
+  readonly uiEffectRunner: UiEffectRunner<TuiSessionStoreService>
   readonly modalCoordinator: ChatAppModalCoordinator
   readonly wave3Modals: Wave3ModalDispatcher
   readonly todoOverlay: TodoOverlayController
@@ -136,7 +139,9 @@ export interface LaunchChatTuiOptions {
   readonly bare?: boolean | undefined
   readonly verbose?: boolean | undefined
   readonly prefersReducedMotion?: boolean | undefined
-  readonly promptForWorkspaceTrust?: ((request: { readonly cwd: string; readonly canonicalPath: string }) => Promise<boolean>) | undefined
+  readonly promptForWorkspaceTrust?:
+    | ((request: { readonly cwd: string; readonly canonicalPath: string }) => Promise<boolean>)
+    | undefined
   readonly serverBridge?: ClientServerBridgeLike | undefined
   readonly resolveServerBridge?: (() => Promise<ClientServerBridgeLike>) | undefined
   readonly bootLocalPsionicModel?: TuiSessionController["bootLocalPsionicModel"] | undefined
@@ -145,8 +150,19 @@ export interface LaunchChatTuiOptions {
 }
 
 export interface ChatSessionWave2BSeam {
-  setAskUserQuestionHandler?: ((handler: ((req: AskUserQuestionRequest) => Promise<AskUserQuestionResponse>) | undefined) => void) | undefined
-  appendBashEscapeContext?: ((entry: { readonly command: string; readonly stdout: string; readonly stderr: string; readonly exitCode: number }) => void) | undefined
+  setAskUserQuestionHandler?:
+    | ((
+        handler: ((req: AskUserQuestionRequest) => Promise<AskUserQuestionResponse>) | undefined
+      ) => void)
+    | undefined
+  appendBashEscapeContext?:
+    | ((entry: {
+        readonly command: string
+        readonly stdout: string
+        readonly stderr: string
+        readonly exitCode: number
+      }) => void)
+    | undefined
 }
 
 export interface RunPromptOptions {
@@ -163,7 +179,7 @@ export interface ChatAppContext {
   readonly renderer: CliRenderer
   readonly input: TextareaRenderable
   readonly subagentScrollBox: ScrollBoxRenderable
-  readonly uiEffectRunner: UiEffectRunner<never>
+  readonly uiEffectRunner: UiEffectRunner<TuiSessionStoreService>
   readonly modalCoordinator: ChatAppModalCoordinator
   readonly subagentViewController: SubagentViewController<Renderable>
   readonly chrome: ReturnType<typeof createChromeController>
@@ -223,12 +239,15 @@ export interface ChatAppContext {
   readonly applyLoadedSession: (loaded: LoadedSession, isAtif: boolean) => void
   readonly openRewindModal: () => void
   readonly bindWave2BSessionHandlers: (target: TuiSessionController) => void
-  readonly hydrateWalletFooterBadgeAsync: (opts?: { readonly allowLiveSync?: boolean | undefined }) => Promise<void>
+  readonly hydrateWalletFooterBadgeAsync: (opts?: {
+    readonly allowLiveSync?: boolean | undefined
+  }) => Promise<void>
   readonly getEndpointPromise: () => Promise<unknown>
   readonly finishAndExit: () => Promise<void>
 }
 
-export const errorToString = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+export const errorToString = (err: unknown): string =>
+  err instanceof Error ? err.message : String(err)
 
 export async function shutdownRenderer(renderer: CliRenderer): Promise<void> {
   await shutdownSplitFooterRenderer(renderer)
@@ -236,7 +255,11 @@ export async function shutdownRenderer(renderer: CliRenderer): Promise<void> {
 
 export function configureBundledOpenTuiRenderLib(): void {
   const libName =
-    process.platform === "darwin" ? "libopentui.dylib" : process.platform === "win32" ? "opentui.dll" : "libopentui.so"
+    process.platform === "darwin"
+      ? "libopentui.dylib"
+      : process.platform === "win32"
+        ? "opentui.dll"
+        : "libopentui.so"
   const candidates: Array<string> = []
   const bundledDir = process.env["OA_PSIONIC_BUNDLED_BIN_DIR"]?.trim()
   if (bundledDir) candidates.push(path.join(bundledDir, libName))
@@ -247,7 +270,9 @@ export function configureBundledOpenTuiRenderLib(): void {
         setRenderLibPath(candidate)
         return
       }
-    } catch { /* ignore missing candidate */ }
+    } catch {
+      /* ignore missing candidate */
+    }
   }
 }
 
@@ -281,11 +306,15 @@ export function createLazyMcpManagerProxy(options: {
       cwd: options.cwd,
       trustedWorkspace: pendingWorkspaceTrusted ?? options.getInitialTrusted(),
       ...(resolvedMcpOpts
-        ? { ephemeralServers: resolvedMcpOpts.ephemeralServers, strictMcpConfig: resolvedMcpOpts.strictMcpConfig }
+        ? {
+            ephemeralServers: resolvedMcpOpts.ephemeralServers,
+            strictMcpConfig: resolvedMcpOpts.strictMcpConfig
+          }
         : {})
     })
     if (pendingElicitationHandler) realMcpManager.setElicitationHandler(pendingElicitationHandler)
-    if (pendingPluginMcpRegistrations) realMcpManager.syncPluginMcpServers(pendingPluginMcpRegistrations)
+    if (pendingPluginMcpRegistrations)
+      realMcpManager.syncPluginMcpServers(pendingPluginMcpRegistrations)
     return realMcpManager
   }
 
@@ -298,10 +327,14 @@ export function createLazyMcpManagerProxy(options: {
       if (prop === "listServers" || prop === "getWorkspaceTools") return () => []
       if (prop === "formatStatus") return () => "MCP discovery loading…"
       if (prop === "setElicitationHandler") {
-        return (h: McpElicitationHandler | undefined) => { pendingElicitationHandler = h }
+        return (h: McpElicitationHandler | undefined) => {
+          pendingElicitationHandler = h
+        }
       }
       if (prop === "setWorkspaceTrusted") {
-        return (trusted: boolean) => { pendingWorkspaceTrusted = trusted }
+        return (trusted: boolean) => {
+          pendingWorkspaceTrusted = trusted
+        }
       }
       if (prop === "syncPluginMcpServers") {
         return (regs: ReadonlyArray<PluginMcpServerRegistration>) => {
@@ -399,7 +432,9 @@ export function createWalletFooterCoordinator(deps: {
   readonly isSovereignPluginEnabled?: (() => boolean) | undefined
   readonly onBadge: (badge: string) => void
 }): {
-  readonly hydrateWalletFooterBadgeAsync: (opts?: { readonly allowLiveSync?: boolean | undefined }) => Promise<void>
+  readonly hydrateWalletFooterBadgeAsync: (opts?: {
+    readonly allowLiveSync?: boolean | undefined
+  }) => Promise<void>
   readonly disposeWalletSubscription: () => void
 } {
   let unsubscribeWalletRuntime: (() => void) | undefined
@@ -465,10 +500,17 @@ export function queryGitBranchAsync(
   onBranch: (resolved: string | undefined) => void
 ): void {
   try {
-    execFile("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd, timeout: 1_500 }, (err, stdout) => {
-      const next = !err ? stdout.trim() : ""
-      const resolved = next.length > 0 && next !== "HEAD" ? next : undefined
-      onBranch(resolved)
-    })
-  } catch { /* ignore missing git binary */ }
+    execFile(
+      "git",
+      ["rev-parse", "--abbrev-ref", "HEAD"],
+      { cwd, timeout: 1_500 },
+      (err, stdout) => {
+        const next = !err ? stdout.trim() : ""
+        const resolved = next.length > 0 && next !== "HEAD" ? next : undefined
+        onBranch(resolved)
+      }
+    )
+  } catch {
+    /* ignore missing git binary */
+  }
 }

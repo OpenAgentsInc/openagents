@@ -8,7 +8,7 @@
  * toggles, virtualized scroll-eviction remounts, `/rewind`, and `--resume`
  * JSONL turn replays project losslessly without fragile `preToolSteps` cursor drift.
  */
-import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
+import { syncPersistenceRuntime } from "@openagentsinc/agent/syncPersistenceLayer.ts"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
@@ -475,9 +475,7 @@ export function reconstructTurnRecordsFromChatHistory(
 }
 
 /** Replay a `--resume` `LoadedSession` into lossless `TurnRecord[]` preserving multi-round `TurnPart[]`. */
-export function replayLoadedSessionToTurnRecords(
-  loaded: LoadedSession
-): ReadonlyArray<TurnRecord> {
+export function replayLoadedSessionToTurnRecords(loaded: LoadedSession): ReadonlyArray<TurnRecord> {
   if (loaded.history.length === 0) {
     return loaded.restoredTurns.map((t) => restoredTurnToTurnRecord(t))
   }
@@ -628,9 +626,7 @@ function closeStreamingProseAndThinking(
 export const makeTuiSessionStore = (
   options: CreateTuiSessionStoreOptions = {}
 ): Effect.Effect<TuiSessionStore> =>
-  Effect.map(SubscriptionRef.make(buildInitialState(options)), (ref) =>
-    bindTuiSessionStore(ref)
-  )
+  Effect.map(SubscriptionRef.make(buildInitialState(options)), (ref) => bindTuiSessionStore(ref))
 
 export class TuiSessionStoreService extends Context.Service<
   TuiSessionStoreService,
@@ -645,10 +641,8 @@ export const makeTuiSessionStoreLayer = (
 export const TuiSessionStoreDefaultLayer: Layer.Layer<TuiSessionStoreService> =
   makeTuiSessionStoreLayer()
 
-export function createTuiSessionStore(
-  options: CreateTuiSessionStoreOptions = {}
-): TuiSessionStore {
-  return agentEnvRuntime.runSync(makeTuiSessionStore(options))
+export function createTuiSessionStore(options: CreateTuiSessionStoreOptions = {}): TuiSessionStore {
+  return syncPersistenceRuntime.runSync(makeTuiSessionStore(options))
 }
 
 function bindTuiSessionStore(
@@ -658,7 +652,7 @@ function bindTuiSessionStore(
   const nextId = (turnId: string, kind: string): string => `${turnId}-${kind}-${++partCounter}`
 
   const update = (updater: (state: TuiSessionState) => TuiSessionState): TuiSessionState =>
-    agentEnvRuntime.runSync(SubscriptionRef.updateAndGet(ref, updater))
+    syncPersistenceRuntime.runSync(SubscriptionRef.updateAndGet(ref, updater))
 
   const getTurn = (turnId: string): TurnRecord | undefined =>
     SubscriptionRef.getUnsafe(ref).turns.find((t) => t.turnId === turnId)
@@ -697,7 +691,8 @@ function bindTuiSessionStore(
       update((s) => {
         const current = s.toolExpansionOverrides[toolId] ?? "collapsed"
         nextMode = nextToolExpansionMode(current)
-        const stored: ToolExpansionMode | undefined = nextMode === "collapsed" ? undefined : nextMode
+        const stored: ToolExpansionMode | undefined =
+          nextMode === "collapsed" ? undefined : nextMode
         const next = setExpansionOverrideRecord(s.toolExpansionOverrides, toolId, stored)
         return next === s.toolExpansionOverrides ? s : { ...s, toolExpansionOverrides: next }
       })
@@ -715,7 +710,8 @@ function bindTuiSessionStore(
       update((s) => {
         const current = s.groupExpansionOverrides[groupId] ?? "collapsed"
         nextMode = nextToolExpansionMode(current)
-        const stored: ToolExpansionMode | undefined = nextMode === "collapsed" ? undefined : nextMode
+        const stored: ToolExpansionMode | undefined =
+          nextMode === "collapsed" ? undefined : nextMode
         const next = setExpansionOverrideRecord(s.groupExpansionOverrides, groupId, stored)
         return next === s.groupExpansionOverrides ? s : { ...s, groupExpansionOverrides: next }
       })
@@ -1051,7 +1047,9 @@ function bindTuiSessionStore(
           }
           return { ...turn, status: "completed", parts: nextParts }
         })
-        return nextState.activeTurnId === turnId ? { ...nextState, activeTurnId: undefined } : nextState
+        return nextState.activeTurnId === turnId
+          ? { ...nextState, activeTurnId: undefined }
+          : nextState
       })
       return getTurn(turnId)
     },
@@ -1082,7 +1080,9 @@ function bindTuiSessionStore(
           }
           return { ...turn, status: "interrupted", parts: closed }
         })
-        return nextState.activeTurnId === turnId ? { ...nextState, activeTurnId: undefined } : nextState
+        return nextState.activeTurnId === turnId
+          ? { ...nextState, activeTurnId: undefined }
+          : nextState
       })
       return getTurn(turnId)
     },
@@ -1096,7 +1096,9 @@ function bindTuiSessionStore(
             (p) => !(p.kind === "prose" && p.content.trim().length === 0)
           )
         }))
-        return nextState.activeTurnId === turnId ? { ...nextState, activeTurnId: undefined } : nextState
+        return nextState.activeTurnId === turnId
+          ? { ...nextState, activeTurnId: undefined }
+          : nextState
       })
       return getTurn(turnId)
     },

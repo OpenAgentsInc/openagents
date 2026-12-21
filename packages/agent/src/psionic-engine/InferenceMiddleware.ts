@@ -134,10 +134,7 @@ export function wrapInferenceProvider(
   if (middlewares.length === 0) {
     return base
   }
-  return middlewares.reduceRight(
-    (acc, mw) => wrapSingleInferenceMiddleware(acc, mw),
-    base
-  )
+  return middlewares.reduceRight((acc, mw) => wrapSingleInferenceMiddleware(acc, mw), base)
 }
 
 /**
@@ -242,9 +239,7 @@ export function makeStreamingThinkTagSplitter(
   let inReasoning = options?.startWithReasoning === true
   let pending = ""
 
-  const drain = (
-    finalFlush: boolean
-  ): { readonly reasoning: string; readonly content: string } => {
+  const drain = (finalFlush: boolean): { readonly reasoning: string; readonly content: string } => {
     let reasoning = ""
     let content = ""
 
@@ -426,7 +421,8 @@ export function extractThinkTagReasoningMiddleware(
                     sawDelta && ev.text.length === 0 ? streamedReasoning : splitDone.reasoning
                   const mergedReasoning =
                     ev.reasoningText !== undefined && ev.reasoningText.length > 0
-                      ? extractedReasoning.length > 0 && !ev.reasoningText.includes(extractedReasoning)
+                      ? extractedReasoning.length > 0 &&
+                        !ev.reasoningText.includes(extractedReasoning)
                         ? `${ev.reasoningText}${extractedReasoning}`
                         : ev.reasoningText
                       : extractedReasoning.length > 0
@@ -471,10 +467,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-function formatInputExamplesSuffix(
-  examples: ReadonlyArray<unknown>,
-  heading: string
-): string {
+function formatInputExamplesSuffix(examples: ReadonlyArray<unknown>, heading: string): string {
   const lines = examples.map((ex) => `- ${JSON.stringify(ex)}`)
   return `${heading}\n${lines.join("\n")}`
 }
@@ -502,7 +495,8 @@ function augmentSingleWireTool(tool: unknown, heading: string): unknown {
       const { inputExamples: _dropTop, ...restTool } = tool
       return { ...restTool, function: restFn }
     }
-    const existingDesc = typeof fnValue.description === "string" ? fnValue.description.trimEnd() : ""
+    const existingDesc =
+      typeof fnValue.description === "string" ? fnValue.description.trimEnd() : ""
     const suffix = formatInputExamplesSuffix(examples, heading)
     const nextDesc = existingDesc.length > 0 ? `${existingDesc}\n\n${suffix}` : suffix
     const { inputExamples: _dropFn, ...restFn } = fnValue
@@ -588,7 +582,10 @@ function capturePrefixSnapshot(req: EngineInferenceStreamRequest): PrefixSnapsho
   }
 }
 
-function didPrefixBreak(prev: PrefixSnapshot, next: PrefixSnapshot): {
+function didPrefixBreak(
+  prev: PrefixSnapshot,
+  next: PrefixSnapshot
+): {
   readonly broke: boolean
   readonly reason: string
 } {

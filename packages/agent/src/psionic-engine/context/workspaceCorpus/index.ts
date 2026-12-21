@@ -1,2 +1,2 @@
-export * from "./corpusPart1.ts"
-export * from "./corpusPart2.ts"
+export * from "./corpusTransportAndExcerpts.ts"
+export * from "./corpusManager.ts"

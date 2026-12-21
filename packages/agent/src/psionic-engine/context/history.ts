@@ -461,7 +461,10 @@ export class PromptHistoryController {
     return true
   }
 
-  previousRecord(currentDraft: string, modeFilter?: PromptHistoryMode): PromptHistoryRecord | undefined {
+  previousRecord(
+    currentDraft: string,
+    modeFilter?: PromptHistoryMode
+  ): PromptHistoryRecord | undefined {
     if (this.records.length === 0) return undefined
     if (this.cursor === this.records.length) {
       this.savedDraft = currentDraft

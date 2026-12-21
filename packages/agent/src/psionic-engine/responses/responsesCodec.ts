@@ -426,10 +426,7 @@ export function isStrictCompatibleJsonSchema(rawSchema: unknown, depth = 0): boo
 
   if ("additionalProperties" in rec && rec["additionalProperties"] !== undefined) {
     const addProps = rec["additionalProperties"]
-    if (
-      typeof addProps !== "boolean" &&
-      !isStrictCompatibleJsonSchema(addProps, depth + 1)
-    ) {
+    if (typeof addProps !== "boolean" && !isStrictCompatibleJsonSchema(addProps, depth + 1)) {
       return false
     }
   }
@@ -462,8 +459,7 @@ export function isStrictEligibleToolDefinition(tool: {
   ) {
     return false
   }
-  const propsRec =
-    paramsRec["properties"] === undefined ? {} : asRecord(paramsRec["properties"])
+  const propsRec = paramsRec["properties"] === undefined ? {} : asRecord(paramsRec["properties"])
   if (!propsRec) return false
   const propKeys = Object.keys(propsRec)
   const addProps = paramsRec["additionalProperties"]
@@ -484,7 +480,8 @@ export function shouldEmitToolStrictFlag(
   },
   options?: SerializeWireToolsOptions
 ): boolean {
-  if ((tool as { readonly kind?: string | undefined }).kind === "custom" || tool.strict === false) return false
+  if ((tool as { readonly kind?: string | undefined }).kind === "custom" || tool.strict === false)
+    return false
   if (options?.strictTools === false) return false
   if (options?.strictTools === true || tool.strict === true) {
     return isStrictEligibleToolDefinition(tool)
@@ -492,7 +489,9 @@ export function shouldEmitToolStrictFlag(
   return false
 }
 
-export function isValidStructuralTagSpec(spec: StructuralTagSpec | undefined): spec is StructuralTagSpec {
+export function isValidStructuralTagSpec(
+  spec: StructuralTagSpec | undefined
+): spec is StructuralTagSpec {
   if (!spec || spec.type !== "structural_tag") return false
   if (!Array.isArray(spec.triggers) || spec.triggers.length === 0) return false
   for (const trigger of spec.triggers) {
@@ -517,7 +516,9 @@ export function serializeResponsesTools(
       return {
         type: "custom",
         name: tool.name,
-        ...(tool.description && tool.description.length > 0 ? { description: tool.description } : {}),
+        ...(tool.description && tool.description.length > 0
+          ? { description: tool.description }
+          : {}),
         ...(tool.format ? { format: tool.format } : {})
       }
     }
@@ -563,7 +564,10 @@ export function serializeResponsesInput(
   const input: Array<Record<string, unknown>> = []
   const customCallIds = new Set<string>()
   let reasoningSeq = 0
-  let pendingToolImages: Array<{ readonly toolName: string; readonly image: ResponsesWireImageLike }> = []
+  let pendingToolImages: Array<{
+    readonly toolName: string
+    readonly image: ResponsesWireImageLike
+  }> = []
 
   const flushPendingToolImages = (): void => {
     if (pendingToolImages.length === 0) return
@@ -622,7 +626,8 @@ export function serializeResponsesInput(
             typeof img.height === "number" &&
             img.height > 0
           if (hasPath || hasDims) {
-            const labelPrefix = img.label && img.label.trim().length > 0 ? `${img.label.trim()} ` : ""
+            const labelPrefix =
+              img.label && img.label.trim().length > 0 ? `${img.label.trim()} ` : ""
             const dimsText = hasDims ? `${Math.round(img.width!)}x${Math.round(img.height!)}` : ""
             const metaText =
               hasPath && hasDims
@@ -661,9 +666,7 @@ export function serializeResponsesInput(
         input.push({
           type: "reasoning",
           id: itemId,
-          summary: hasReasoningText
-            ? [{ type: "summary_text", text: m.reasoningContent! }]
-            : [],
+          summary: hasReasoningText ? [{ type: "summary_text", text: m.reasoningContent! }] : [],
           ...(hasEncrypted ? { encrypted_content: m.reasoningEncryptedContent } : {})
         })
       }
@@ -731,7 +734,11 @@ export interface BuildResponsesRequestInput {
   readonly messages: ReadonlyArray<ResponsesWireMessageLike>
   readonly tools?: ReadonlyArray<ResponsesSerializableTool> | undefined
   readonly toolChoice?: "auto" | "none" | "required" | undefined
-  readonly reasoningEffort?: ReasoningEffortProfileLike | ResponsesReasoningEffort | "auto" | undefined
+  readonly reasoningEffort?:
+    | ReasoningEffortProfileLike
+    | ResponsesReasoningEffort
+    | "auto"
+    | undefined
   readonly stream?: boolean | undefined
   readonly store?: boolean | undefined
   readonly previousResponseId?: string | undefined
@@ -848,7 +855,11 @@ export function extractUsageWithCacheTelemetry(
     nonNegInt(rawMetaInfo?.["num_retractions"]) ?? nonNegInt(rawUsage?.["num_retractions"])
 
   if (inputTokens === undefined || outputTokens === undefined) {
-    if (cachedDetails === undefined && numRetractions === undefined && cachedInputTokens === undefined) {
+    if (
+      cachedDetails === undefined &&
+      numRetractions === undefined &&
+      cachedInputTokens === undefined
+    ) {
       return undefined
     }
     return {
@@ -884,8 +895,7 @@ export function extractPsionicTelemetry(
   const serverTokPerSec =
     typeof rawTokPerSec === "number" && Number.isFinite(rawTokPerSec) ? rawTokPerSec : undefined
   const rawTtft = metricsRec?.["ttftMs"]
-  const serverTtftMs =
-    typeof rawTtft === "number" && Number.isFinite(rawTtft) ? rawTtft : undefined
+  const serverTtftMs = typeof rawTtft === "number" && Number.isFinite(rawTtft) ? rawTtft : undefined
   const rawAvgAccept = metricsRec?.["avgAccept"]
   const serverAvgAccept =
     typeof rawAvgAccept === "number" && Number.isFinite(rawAvgAccept) ? rawAvgAccept : undefined

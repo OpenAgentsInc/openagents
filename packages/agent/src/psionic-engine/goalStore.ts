@@ -158,9 +158,7 @@ function truncateGapDetail(raw: string | undefined): string | undefined {
   if (!raw) return undefined
   const clean = stripAnsiAndControlChars(raw).trim()
   if (clean.length === 0) return undefined
-  return clean.length <= MAX_GAP_DETAIL_CHARS
-    ? clean
-    : `${clean.slice(0, MAX_GAP_DETAIL_CHARS)}…`
+  return clean.length <= MAX_GAP_DETAIL_CHARS ? clean : `${clean.slice(0, MAX_GAP_DETAIL_CHARS)}…`
 }
 
 export function countOutstandingGoalTasks(
@@ -245,8 +243,7 @@ export class GoalStore {
     readonly eventBus?: SessionEventBusShape | undefined
   }): void {
     if (hooks.cwd !== undefined) {
-      this.cwdProvider =
-        typeof hooks.cwd === "function" ? hooks.cwd : () => hooks.cwd as string
+      this.cwdProvider = typeof hooks.cwd === "function" ? hooks.cwd : () => hooks.cwd as string
     }
     if (hooks.snapshotOptions !== undefined) {
       this.defaultSnapshotOptions = hooks.snapshotOptions
@@ -349,8 +346,8 @@ export class GoalStore {
     return {
       outstandingBackgroundTasks:
         overrides?.outstandingBackgroundTasks ?? this.getOutstandingBackgroundTasks(),
-      elapsedSeconds: overrides?.elapsedSeconds ?? (this.goal?.timeUsedSeconds ?? 0),
-      ...(overrides?.worktreeSnapshotDigest ?? this.lastSnapshotDigest
+      elapsedSeconds: overrides?.elapsedSeconds ?? this.goal?.timeUsedSeconds ?? 0,
+      ...((overrides?.worktreeSnapshotDigest ?? this.lastSnapshotDigest)
         ? { worktreeSnapshotDigest: overrides?.worktreeSnapshotDigest ?? this.lastSnapshotDigest }
         : {}),
       ...(overrides?.worktreeDirty !== undefined ? { worktreeDirty: overrides.worktreeDirty } : {}),
@@ -364,7 +361,7 @@ export class GoalStore {
       ...(overrides?.pendingAskUserQuestion !== undefined
         ? { pendingAskUserQuestion: overrides.pendingAskUserQuestion }
         : {}),
-      ...(overrides?.verificationGaps ?? this.goal?.verificationGaps
+      ...((overrides?.verificationGaps ?? this.goal?.verificationGaps)
         ? { verificationGaps: overrides?.verificationGaps ?? this.goal?.verificationGaps }
         : {})
     }
@@ -483,10 +480,7 @@ export class GoalStore {
     return snap
   }
 
-  createGoal(
-    objective: string,
-    tokenBudgetOrOptions?: number | CreateGoalOptions
-  ): EngineGoal {
+  createGoal(objective: string, tokenBudgetOrOptions?: number | CreateGoalOptions): EngineGoal {
     const trimmed = objective.trim()
     const now = Date.now()
     const opts: CreateGoalOptions =
@@ -505,7 +499,10 @@ export class GoalStore {
     this.baselineSnapshot =
       opts.snapshot ??
       (baselineCwd
-        ? computeGitWorktreeSnapshot(baselineCwd, opts.snapshotOptions ?? this.defaultSnapshotOptions)
+        ? computeGitWorktreeSnapshot(
+            baselineCwd,
+            opts.snapshotOptions ?? this.defaultSnapshotOptions
+          )
         : undefined)
 
     const base: EngineGoal = {
@@ -521,9 +518,7 @@ export class GoalStore {
       ...(tokenBudget !== undefined && Number.isFinite(tokenBudget) && tokenBudget > 0
         ? { tokenBudget: Math.round(tokenBudget) }
         : {}),
-      ...(verificationCommands && verificationCommands.length > 0
-        ? { verificationCommands }
-        : {}),
+      ...(verificationCommands && verificationCommands.length > 0 ? { verificationCommands } : {}),
       ...(this.baselineSnapshot?.isGitRepo
         ? { baselineSnapshotDigest: this.baselineSnapshot.digest }
         : {})
@@ -544,8 +539,11 @@ export class GoalStore {
       this.goal.status === "pending_verification"
         ? "active"
         : this.goal.status
-    const { verificationGaps: _omitGaps, verifiedSnapshotDigest: _omitVerified, ...restGoal } =
-      this.goal
+    const {
+      verificationGaps: _omitGaps,
+      verifiedSnapshotDigest: _omitVerified,
+      ...restGoal
+    } = this.goal
     this.goal = {
       ...restGoal,
       objective: trimmed,
@@ -712,10 +710,7 @@ export class GoalStore {
     ) {
       nextStatus = "blocked"
       transitionedToBlockedOnEmpty = true
-    } else if (
-      prevStatus === "active" &&
-      this.consecutiveUnchangedSnapshots >= maxUnchanged
-    ) {
+    } else if (prevStatus === "active" && this.consecutiveUnchangedSnapshots >= maxUnchanged) {
       nextStatus = "blocked"
       transitionedToBlockedOnUnchangedSnapshot = true
     }
@@ -746,614 +741,614 @@ export class GoalStore {
   /**
    * Authoritative Effect-based goal status transition (`PBD-04`).
    */
-  updateGoalEffect = Effect.fn("PsionicEngine.GoalService.updateGoal")(
-    function* (self: GoalStore, input: UpdateGoalInput): Generator<Effect.Effect<unknown>, UpdateGoalResult> {
-      const existing = self.goal
-      if (!existing) {
-        return {
-          ok: false,
-          goal: undefined,
-          preview: "no active goal",
-          message: "No thread goal exists to update.",
-          deduplicated: false,
-          gaps: []
-        }
+  updateGoalEffect = Effect.fn("PsionicEngine.GoalService.updateGoal")(function* (
+    self: GoalStore,
+    input: UpdateGoalInput
+  ): Generator<Effect.Effect<unknown>, UpdateGoalResult> {
+    const existing = self.goal
+    if (!existing) {
+      return {
+        ok: false,
+        goal: undefined,
+        preview: "no active goal",
+        message: "No thread goal exists to update.",
+        deduplicated: false,
+        gaps: []
       }
+    }
 
-      const target = input.status.trim().toLowerCase()
-      if (target !== "complete" && target !== "blocked" && target !== "paused") {
-        return {
-          ok: false,
-          goal: existing,
-          status: existing.status,
-          preview: "forbidden status",
-          message:
-            "update_goal can only mark the existing goal 'complete', 'blocked', or 'paused' at the user's explicit request; resume, pending_verification, and budget_limited changes are controlled by the user or system.",
-          deduplicated: false,
-          gaps: []
-        }
+    const target = input.status.trim().toLowerCase()
+    if (target !== "complete" && target !== "blocked" && target !== "paused") {
+      return {
+        ok: false,
+        goal: existing,
+        status: existing.status,
+        preview: "forbidden status",
+        message:
+          "update_goal can only mark the existing goal 'complete', 'blocked', or 'paused' at the user's explicit request; resume, pending_verification, and budget_limited changes are controlled by the user or system.",
+        deduplicated: false,
+        gaps: []
       }
+    }
 
-      if (existing.status === "budget_limited") {
-        return {
-          ok: false,
-          goal: existing,
-          status: "budget_limited",
-          preview: "budget_limited takes precedence",
-          message: "Goal is already budget_limited; budget_limited takes precedence.",
-          deduplicated: false,
-          gaps: []
-        }
+    if (existing.status === "budget_limited") {
+      return {
+        ok: false,
+        goal: existing,
+        status: "budget_limited",
+        preview: "budget_limited takes precedence",
+        message: "Goal is already budget_limited; budget_limited takes precedence.",
+        deduplicated: false,
+        gaps: []
       }
+    }
 
-      const targetGoalId = existing.goalId
-      const targetObjective = existing.objective
+    const targetGoalId = existing.goalId
+    const targetObjective = existing.objective
 
-      if (target === "complete" && existing.status === "complete") {
-        return {
-          ok: true,
-          goal: existing,
-          status: "complete",
-          preview: "complete",
-          message: "Goal is already complete.",
-          deduplicated: true,
-          gaps: []
-        }
+    if (target === "complete" && existing.status === "complete") {
+      return {
+        ok: true,
+        goal: existing,
+        status: "complete",
+        preview: "complete",
+        message: "Goal is already complete.",
+        deduplicated: true,
+        gaps: []
       }
+    }
 
-      const uiReason =
-        input.reason !== undefined && input.reason.trim().length > 0
-          ? stripAnsiAndControlChars(input.reason).trim()
-          : undefined
+    const uiReason =
+      input.reason !== undefined && input.reason.trim().length > 0
+        ? stripAnsiAndControlChars(input.reason).trim()
+        : undefined
 
-      if (target === "paused") {
-        const pausedGoal = self.setStatus("paused", uiReason)
-        if (pausedGoal) input.onTransition?.("paused", pausedGoal)
-        return {
-          ok: true,
-          goal: pausedGoal,
-          status: "paused",
-          preview: "paused",
-          message: "Goal paused.",
-          deduplicated: false,
-          gaps: []
-        }
+    if (target === "paused") {
+      const pausedGoal = self.setStatus("paused", uiReason)
+      if (pausedGoal) input.onTransition?.("paused", pausedGoal)
+      return {
+        ok: true,
+        goal: pausedGoal,
+        status: "paused",
+        preview: "paused",
+        message: "Goal paused.",
+        deduplicated: false,
+        gaps: []
       }
+    }
 
-      if (target === "blocked") {
-        const hardReceipt = normalizeHardBlockerReceipt(input.hardBlockerReceipt)
-        if (hardReceipt === undefined) {
-          const turnIdx = existing.continuationTurns
-          if (self.lastBlockerTurnRecorded !== turnIdx) {
-            self.consecutiveBlockerTurns += 1
-            self.lastBlockerTurnRecorded = turnIdx
+    if (target === "blocked") {
+      const hardReceipt = normalizeHardBlockerReceipt(input.hardBlockerReceipt)
+      if (hardReceipt === undefined) {
+        const turnIdx = existing.continuationTurns
+        if (self.lastBlockerTurnRecorded !== turnIdx) {
+          self.consecutiveBlockerTurns += 1
+          self.lastBlockerTurnRecorded = turnIdx
+        }
+        if (self.consecutiveBlockerTurns < MIN_CONSECUTIVE_BLOCKER_TURNS) {
+          const retainedStatus: GoalLifecycleStatus =
+            existing.status === "pending_verification" ? "active" : existing.status
+          self.goal = {
+            ...existing,
+            status: retainedStatus,
+            consecutiveBlockerTurns: self.consecutiveBlockerTurns,
+            ...(uiReason !== undefined ? { reason: uiReason } : {}),
+            updatedAt: Date.now()
           }
-          if (self.consecutiveBlockerTurns < MIN_CONSECUTIVE_BLOCKER_TURNS) {
-            const retainedStatus: GoalLifecycleStatus =
-              existing.status === "pending_verification" ? "active" : existing.status
-            self.goal = {
-              ...existing,
-              status: retainedStatus,
-              consecutiveBlockerTurns: self.consecutiveBlockerTurns,
-              ...(uiReason !== undefined ? { reason: uiReason } : {}),
-              updatedAt: Date.now()
-            }
-            self.persistCurrent()
-            self.notify()
-            return {
-              ok: false,
-              goal: self.goal,
-              status: self.goal.status,
-              preview: "insufficient blocker turns",
-              message: `Cannot mark goal 'blocked': observed ${self.consecutiveBlockerTurns}/${MIN_CONSECUTIVE_BLOCKER_TURNS} consecutive blocker turns without a hardBlockerReceipt ('auth' | 'capability' | 'missing_secret' | 'missing_hardware').`,
-              deduplicated: false,
-              gaps: []
-            }
+          self.persistCurrent()
+          self.notify()
+          return {
+            ok: false,
+            goal: self.goal,
+            status: self.goal.status,
+            preview: "insufficient blocker turns",
+            message: `Cannot mark goal 'blocked': observed ${self.consecutiveBlockerTurns}/${MIN_CONSECUTIVE_BLOCKER_TURNS} consecutive blocker turns without a hardBlockerReceipt ('auth' | 'capability' | 'missing_secret' | 'missing_hardware').`,
+            deduplicated: false,
+            gaps: []
           }
-        }
-
-        const nextBlocked: EngineGoal = {
-          ...existing,
-          status: "blocked",
-          consecutiveBlockerTurns: self.consecutiveBlockerTurns,
-          ...(hardReceipt !== undefined ? { hardBlockerReceipt: hardReceipt } : {}),
-          ...(uiReason !== undefined ? { reason: uiReason } : {}),
-          updatedAt: Date.now()
-        }
-        self.goal = nextBlocked
-        self.persistCurrent()
-        self.notify()
-        input.onTransition?.("blocked", nextBlocked)
-        return {
-          ok: true,
-          goal: nextBlocked,
-          status: "blocked",
-          preview: "blocked",
-          message: "Goal marked blocked.",
-          deduplicated: false,
-          gaps: []
         }
       }
 
-      // target === "complete": transition `active -> pending_verification`
-      const pendingGoal: EngineGoal = {
+      const nextBlocked: EngineGoal = {
         ...existing,
-        status: "pending_verification",
+        status: "blocked",
+        consecutiveBlockerTurns: self.consecutiveBlockerTurns,
+        ...(hardReceipt !== undefined ? { hardBlockerReceipt: hardReceipt } : {}),
         ...(uiReason !== undefined ? { reason: uiReason } : {}),
         updatedAt: Date.now()
       }
-      self.goal = pendingGoal
+      self.goal = nextBlocked
       self.persistCurrent()
       self.notify()
-      input.onTransition?.("pending_verification", pendingGoal)
+      input.onTransition?.("blocked", nextBlocked)
+      return {
+        ok: true,
+        goal: nextBlocked,
+        status: "blocked",
+        preview: "blocked",
+        message: "Goal marked blocked.",
+        deduplicated: false,
+        gaps: []
+      }
+    }
 
-      const rejectToActive = (
-        preview: string,
-        gaps: ReadonlyArray<GoalVerificationGap>,
-        deduplicated: boolean = false
-      ): UpdateGoalResult => {
-        // Guard against concurrent `/goal clear`, `/goal <new>`, or `/goal edit` superseding this goal
-        if (
-          !self.goal ||
-          self.goal.goalId !== targetGoalId ||
-          self.goal.objective !== targetObjective
-        ) {
-          return {
-            ok: false,
-            goal: self.goal,
-            status: self.goal?.status,
-            preview: "goal superseded",
-            message: "Goal was cleared, replaced, or edited during verification.",
-            deduplicated: false,
-            gaps
-          }
-        }
-        // Re-read current status in case budget exhaustion occurred concurrently
-        if (self.goal.status === "budget_limited") {
-          return {
-            ok: false,
-            goal: self.goal,
-            status: "budget_limited",
-            preview: "budget_limited takes precedence",
-            message: "Goal reached token budget during verification.",
-            deduplicated,
-            gaps
-          }
-        }
-        const reverted: EngineGoal = {
-          ...self.goal,
-          status: "active",
-          verificationGaps: [...gaps],
-          updatedAt: Date.now()
-        }
-        self.goal = reverted
-        self.persistCurrent()
-        self.notify()
-        input.onTransition?.("active", reverted)
+    // target === "complete": transition `active -> pending_verification`
+    const pendingGoal: EngineGoal = {
+      ...existing,
+      status: "pending_verification",
+      ...(uiReason !== undefined ? { reason: uiReason } : {}),
+      updatedAt: Date.now()
+    }
+    self.goal = pendingGoal
+    self.persistCurrent()
+    self.notify()
+    input.onTransition?.("pending_verification", pendingGoal)
+
+    const rejectToActive = (
+      preview: string,
+      gaps: ReadonlyArray<GoalVerificationGap>,
+      deduplicated: boolean = false
+    ): UpdateGoalResult => {
+      // Guard against concurrent `/goal clear`, `/goal <new>`, or `/goal edit` superseding this goal
+      if (
+        !self.goal ||
+        self.goal.goalId !== targetGoalId ||
+        self.goal.objective !== targetObjective
+      ) {
         return {
           ok: false,
-          goal: reverted,
-          status: "active",
-          preview,
-          message: gaps.map((g) => g.summary).join(" "),
+          goal: self.goal,
+          status: self.goal?.status,
+          preview: "goal superseded",
+          message: "Goal was cleared, replaced, or edited during verification.",
+          deduplicated: false,
+          gaps
+        }
+      }
+      // Re-read current status in case budget exhaustion occurred concurrently
+      if (self.goal.status === "budget_limited") {
+        return {
+          ok: false,
+          goal: self.goal,
+          status: "budget_limited",
+          preview: "budget_limited takes precedence",
+          message: "Goal reached token budget during verification.",
           deduplicated,
           gaps
         }
       }
-
-      // Gate 1: Reject immediately if background tasks are still running
-      const outstandingBg =
-        input.outstandingBackgroundTasks !== undefined
-          ? Math.max(0, Math.floor(input.outstandingBackgroundTasks))
-          : self.getOutstandingBackgroundTasks()
-      if (outstandingBg > 0) {
-        return rejectToActive("background tasks running", [
-          {
-            code: "background_tasks_running",
-            summary: `${outstandingBg} background task(s) still running; wait for completion and inspect outputs before marking goal complete.`
-          }
-        ])
+      const reverted: EngineGoal = {
+        ...self.goal,
+        status: "active",
+        verificationGaps: [...gaps],
+        updatedAt: Date.now()
       }
-
-      // Compute current GitWorktreeSnapshot & modified file set
-      const effectiveCwd = input.cwd ?? self.resolveDefaultCwd()
-      const effectiveSnapOpts = input.snapshotOptions ?? self.defaultSnapshotOptions
-      const snapshot =
-        input.snapshot ??
-        (effectiveCwd ? computeGitWorktreeSnapshot(effectiveCwd, effectiveSnapOpts) : undefined)
-      const preVerifyMutationEpoch = self.mutationEpoch
-      let ranAsyncVerification = false
-
-      const baselineDigest =
-        self.baselineSnapshot?.digest ?? existing.baselineSnapshotDigest
-      const modifiedSet = new Set<string>(self.recordedModifiedFiles)
-      for (const f of input.modifiedFiles ?? []) {
-        const trimmed = f.trim()
-        if (trimmed.length > 0) modifiedSet.add(trimmed)
+      self.goal = reverted
+      self.persistCurrent()
+      self.notify()
+      input.onTransition?.("active", reverted)
+      return {
+        ok: false,
+        goal: reverted,
+        status: "active",
+        preview,
+        message: gaps.map((g) => g.summary).join(" "),
+        deduplicated,
+        gaps
       }
+    }
 
-      let gitMutated = false
-      if (snapshot?.isGitRepo) {
-        if (baselineDigest !== undefined) {
-          if (snapshot.digest !== baselineDigest) {
-            gitMutated = true
-            for (const p of snapshot.changedPaths) modifiedSet.add(p)
-            if (self.baselineSnapshot && effectiveCwd) {
-              for (const committed of collectCommittedPathsBetweenHeads(
-                effectiveCwd,
-                self.baselineSnapshot.headSha,
-                snapshot.headSha,
-                effectiveSnapOpts
-              )) {
-                modifiedSet.add(committed)
-              }
-            }
-            if (modifiedSet.size === 0) {
-              // Ensure Programmatic Laziness Gate still sees >= 1 modified entry even on metadata/commit-only diff
-              modifiedSet.add("<worktree-diff>")
-            }
-          }
-        } else if (snapshot.dirty) {
+    // Gate 1: Reject immediately if background tasks are still running
+    const outstandingBg =
+      input.outstandingBackgroundTasks !== undefined
+        ? Math.max(0, Math.floor(input.outstandingBackgroundTasks))
+        : self.getOutstandingBackgroundTasks()
+    if (outstandingBg > 0) {
+      return rejectToActive("background tasks running", [
+        {
+          code: "background_tasks_running",
+          summary: `${outstandingBg} background task(s) still running; wait for completion and inspect outputs before marking goal complete.`
+        }
+      ])
+    }
+
+    // Compute current GitWorktreeSnapshot & modified file set
+    const effectiveCwd = input.cwd ?? self.resolveDefaultCwd()
+    const effectiveSnapOpts = input.snapshotOptions ?? self.defaultSnapshotOptions
+    const snapshot =
+      input.snapshot ??
+      (effectiveCwd ? computeGitWorktreeSnapshot(effectiveCwd, effectiveSnapOpts) : undefined)
+    const preVerifyMutationEpoch = self.mutationEpoch
+    let ranAsyncVerification = false
+
+    const baselineDigest = self.baselineSnapshot?.digest ?? existing.baselineSnapshotDigest
+    const modifiedSet = new Set<string>(self.recordedModifiedFiles)
+    for (const f of input.modifiedFiles ?? []) {
+      const trimmed = f.trim()
+      if (trimmed.length > 0) modifiedSet.add(trimmed)
+    }
+
+    let gitMutated = false
+    if (snapshot?.isGitRepo) {
+      if (baselineDigest !== undefined) {
+        if (snapshot.digest !== baselineDigest) {
           gitMutated = true
           for (const p of snapshot.changedPaths) modifiedSet.add(p)
+          if (self.baselineSnapshot && effectiveCwd) {
+            for (const committed of collectCommittedPathsBetweenHeads(
+              effectiveCwd,
+              self.baselineSnapshot.headSha,
+              snapshot.headSha,
+              effectiveSnapOpts
+            )) {
+              modifiedSet.add(committed)
+            }
+          }
           if (modifiedSet.size === 0) {
+            // Ensure Programmatic Laziness Gate still sees >= 1 modified entry even on metadata/commit-only diff
             modifiedSet.add("<worktree-diff>")
           }
         }
+      } else if (snapshot.dirty) {
+        gitMutated = true
+        for (const p of snapshot.changedPaths) modifiedSet.add(p)
+        if (modifiedSet.size === 0) {
+          modifiedSet.add("<worktree-diff>")
+        }
       }
+    }
 
-      const modifiedFiles = [...modifiedSet].sort()
-      const declaredChecks = existing.verificationCommands ?? []
-      const workspaceMutated = modifiedFiles.length > 0 || gitMutated
-      const requiresAuthoritativeGate =
-        workspaceMutated || declaredChecks.length > 0 || input.requireVerifier === true
+    const modifiedFiles = [...modifiedSet].sort()
+    const declaredChecks = existing.verificationCommands ?? []
+    const workspaceMutated = modifiedFiles.length > 0 || gitMutated
+    const requiresAuthoritativeGate =
+      workspaceMutated || declaredChecks.length > 0 || input.requireVerifier === true
 
-      const finalizeComplete = (deduplicated: boolean): UpdateGoalResult => {
-        // Guard against concurrent `/goal clear`, `/goal <new>`, or `/goal edit` superseding this goal
-        if (
-          !self.goal ||
-          self.goal.goalId !== targetGoalId ||
-          self.goal.objective !== targetObjective
-        ) {
-          return {
-            ok: false,
-            goal: self.goal,
-            status: self.goal?.status,
-            preview: "goal superseded",
-            message: "Goal was cleared, replaced, or edited during verification.",
-            deduplicated: false,
-            gaps: []
-          }
+    const finalizeComplete = (deduplicated: boolean): UpdateGoalResult => {
+      // Guard against concurrent `/goal clear`, `/goal <new>`, or `/goal edit` superseding this goal
+      if (
+        !self.goal ||
+        self.goal.goalId !== targetGoalId ||
+        self.goal.objective !== targetObjective
+      ) {
+        return {
+          ok: false,
+          goal: self.goal,
+          status: self.goal?.status,
+          preview: "goal superseded",
+          message: "Goal was cleared, replaced, or edited during verification.",
+          deduplicated: false,
+          gaps: []
         }
-        if (self.goal.status === "budget_limited") {
-          return {
-            ok: false,
-            goal: self.goal,
-            status: "budget_limited",
-            preview: "budget_limited takes precedence",
-            message: "Goal reached token budget during verification.",
-            deduplicated,
-            gaps: []
-          }
+      }
+      if (self.goal.status === "budget_limited") {
+        return {
+          ok: false,
+          goal: self.goal,
+          status: "budget_limited",
+          preview: "budget_limited takes precedence",
+          message: "Goal reached token budget during verification.",
+          deduplicated,
+          gaps: []
         }
-        const bgAtCommit =
-          input.outstandingBackgroundTasks !== undefined
-            ? Math.max(0, Math.floor(input.outstandingBackgroundTasks))
-            : self.getOutstandingBackgroundTasks()
-        if (bgAtCommit > 0) {
-          return rejectToActive(
-            "background tasks running",
-            [
-              {
-                code: "background_tasks_running",
-                summary: `${bgAtCommit} background task(s) still running at completion commit; await completion first.`
-              }
-            ],
-            deduplicated
-          )
-        }
-        if (self.mutationEpoch !== preVerifyMutationEpoch) {
+      }
+      const bgAtCommit =
+        input.outstandingBackgroundTasks !== undefined
+          ? Math.max(0, Math.floor(input.outstandingBackgroundTasks))
+          : self.getOutstandingBackgroundTasks()
+      if (bgAtCommit > 0) {
+        return rejectToActive(
+          "background tasks running",
+          [
+            {
+              code: "background_tasks_running",
+              summary: `${bgAtCommit} background task(s) still running at completion commit; await completion first.`
+            }
+          ],
+          deduplicated
+        )
+      }
+      if (self.mutationEpoch !== preVerifyMutationEpoch) {
+        return rejectToActive(
+          "workspace mutated during verification",
+          [
+            {
+              code: "stale_check_receipt",
+              summary:
+                "Workspace files were modified during pending_verification; re-run verification checks against the updated state before marking complete."
+            }
+          ],
+          false
+        )
+      }
+      if (
+        (!deduplicated || ranAsyncVerification) &&
+        input.snapshot === undefined &&
+        effectiveCwd &&
+        snapshot
+      ) {
+        const postSnapshot = computeGitWorktreeSnapshot(effectiveCwd, effectiveSnapOpts)
+        if (postSnapshot.digest !== snapshot.digest) {
           return rejectToActive(
             "workspace mutated during verification",
             [
               {
                 code: "stale_check_receipt",
                 summary:
-                  "Workspace files were modified during pending_verification; re-run verification checks against the updated state before marking complete."
+                  "Workspace worktree snapshot changed during pending_verification; re-verify the latest snapshot before marking complete.",
+                snapshotDigest: postSnapshot.digest
               }
             ],
             false
           )
         }
-        if ((!deduplicated || ranAsyncVerification) && input.snapshot === undefined && effectiveCwd && snapshot) {
-          const postSnapshot = computeGitWorktreeSnapshot(effectiveCwd, effectiveSnapOpts)
-          if (postSnapshot.digest !== snapshot.digest) {
-            return rejectToActive(
-              "workspace mutated during verification",
-              [
-                {
-                  code: "stale_check_receipt",
-                  summary:
-                    "Workspace worktree snapshot changed during pending_verification; re-verify the latest snapshot before marking complete.",
-                  snapshotDigest: postSnapshot.digest
-                }
-              ],
-              false
-            )
-          }
-        }
-        const current = self.goal
-        const { verificationGaps: _cleared, ...withoutGaps } = current
-        const completed: EngineGoal = {
-          ...withoutGaps,
-          status: "complete",
-          ...(snapshot?.digest !== undefined ? { verifiedSnapshotDigest: snapshot.digest } : {}),
-          updatedAt: Date.now()
-        }
-        if (snapshot?.digest !== undefined) {
-          self.certifiedDigests.set(`${completed.goalId}\0${snapshot.digest}`, true)
-        }
-        self.goal = completed
-        self.persistCurrent()
-        self.notify()
-        input.onTransition?.("complete", completed)
-        const budgetReport =
-          completed.tokenBudget !== undefined
-            ? `Consumed ${formatTokensCompact(completed.tokensUsed)} / ${formatTokensCompact(completed.tokenBudget)} tokens in ${formatGoalElapsedSeconds(completed.timeUsedSeconds)}.`
-            : undefined
-        return {
-          ok: true,
-          goal: completed,
-          status: "complete",
-          preview: "complete",
-          message: "Goal authoritatively verified complete.",
-          deduplicated,
-          gaps: [],
-          ...(budgetReport !== undefined ? { completionBudgetReport: budgetReport } : {})
-        }
       }
-
-      if (!requiresAuthoritativeGate) {
-        return finalizeComplete(false)
+      const current = self.goal
+      const { verificationGaps: _cleared, ...withoutGaps } = current
+      const completed: EngineGoal = {
+        ...withoutGaps,
+        status: "complete",
+        ...(snapshot?.digest !== undefined ? { verifiedSnapshotDigest: snapshot.digest } : {}),
+        updatedAt: Date.now()
       }
-
-      const currentDigest = snapshot?.digest ?? "non-git-snapshot"
-      const certKey = `${existing.goalId}\0${currentDigest}`
-      if (
-        snapshot?.isGitRepo &&
-        self.certifiedDigests.get(certKey) === true &&
-        input.runVerifierAfterChecks !== true
-      ) {
-        for (const cmd of declaredChecks) {
-          self.gateCache.reuseCached(currentDigest, cmd)
-        }
-        if (declaredChecks.length === 0) {
-          self.gateCache.getReceiptsForSnapshot(currentDigest, { countAsHit: true })
-        }
-        return finalizeComplete(true)
+      if (snapshot?.digest !== undefined) {
+        self.certifiedDigests.set(`${completed.goalId}\0${snapshot.digest}`, true)
       }
+      self.goal = completed
+      self.persistCurrent()
+      self.notify()
+      input.onTransition?.("complete", completed)
+      const budgetReport =
+        completed.tokenBudget !== undefined
+          ? `Consumed ${formatTokensCompact(completed.tokensUsed)} / ${formatTokensCompact(completed.tokenBudget)} tokens in ${formatGoalElapsedSeconds(completed.timeUsedSeconds)}.`
+          : undefined
+      return {
+        ok: true,
+        goal: completed,
+        status: "complete",
+        preview: "complete",
+        message: "Goal authoritatively verified complete.",
+        deduplicated,
+        gaps: [],
+        ...(budgetReport !== undefined ? { completionBudgetReport: budgetReport } : {})
+      }
+    }
 
-      // Gate 2 (Path A): GoalVerificationGateCache + GitWorktreeSnapshot check receipts
-      let anyDeduplicated = false
-      let hasFreshPassingCheckReceipt = false
-      const runCmd = input.runVerificationCommand ?? self.defaultRunVerificationCommand
+    if (!requiresAuthoritativeGate) {
+      return finalizeComplete(false)
+    }
 
-      if (declaredChecks.length > 0) {
-        for (const cmd of declaredChecks) {
-          const cached = snapshot?.isGitRepo
-            ? self.gateCache.reuseCached(currentDigest, cmd)
-            : undefined
-          if (cached) {
-            anyDeduplicated = true
-            if (!cached.ok) {
-              return rejectToActive(
-                "verification check failed",
-                [
-                  {
-                    code: "failed_check_receipt",
-                    summary: `Verification check failed (cached for unchanged snapshot): ${cmd}`,
-                    command: cmd,
-                    snapshotDigest: currentDigest,
-                    exitCode: cached.exitCode,
-                    ...(truncateGapDetail(cached.stderr || cached.stdout)
-                      ? { detail: truncateGapDetail(cached.stderr || cached.stdout)! }
-                      : {})
-                  }
-                ],
-                true
-              )
-            }
-            continue
-          }
+    const currentDigest = snapshot?.digest ?? "non-git-snapshot"
+    const certKey = `${existing.goalId}\0${currentDigest}`
+    if (
+      snapshot?.isGitRepo &&
+      self.certifiedDigests.get(certKey) === true &&
+      input.runVerifierAfterChecks !== true
+    ) {
+      for (const cmd of declaredChecks) {
+        self.gateCache.reuseCached(currentDigest, cmd)
+      }
+      if (declaredChecks.length === 0) {
+        self.gateCache.getReceiptsForSnapshot(currentDigest, { countAsHit: true })
+      }
+      return finalizeComplete(true)
+    }
 
-          if (runCmd && effectiveCwd) {
-            ranAsyncVerification = true
-            const evalRec = (yield* self.gateCache.evaluateEffect(self.gateCache, {
-              cwd: effectiveCwd,
-              command: cmd,
-              snapshot,
-              snapshotOptions: effectiveSnapOpts,
-              runCommand: runCmd
-            })) as GoalGateEvaluationRecord
-            if (evalRec.deduplicated) anyDeduplicated = true
-            if (!evalRec.ok) {
-              return rejectToActive(
-                "verification check failed",
-                [
-                  {
-                    code: "failed_check_receipt",
-                    summary: `Verification check failed (exit ${evalRec.exitCode}): ${cmd}`,
-                    command: cmd,
-                    snapshotDigest: currentDigest,
-                    exitCode: evalRec.exitCode,
-                    ...(truncateGapDetail(evalRec.stderr || evalRec.stdout)
-                      ? { detail: truncateGapDetail(evalRec.stderr || evalRec.stdout)! }
-                      : {})
-                  }
-                ],
-                evalRec.deduplicated
-              )
-            }
-          } else {
-            const stale = self.gateCache.hasReceiptAtOtherSnapshot(cmd, currentDigest)
-            return rejectToActive(stale ? "stale check receipt" : "missing check receipt", [
-              {
-                code: stale ? "stale_check_receipt" : "missing_check_receipt",
-                summary: stale
-                  ? `Verification check receipt for '${cmd}' is stale after workspace edits; re-run at snapshot ${currentDigest.slice(0, 12)}.`
-                  : `Missing passing execution receipt for declared verification check: ${cmd}`,
-                command: cmd,
-                snapshotDigest: currentDigest
-              }
-            ])
-          }
-        }
-        hasFreshPassingCheckReceipt = true
-      } else {
-        const snapshotReceipts = self.gateCache.getReceiptsForSnapshot(currentDigest, {
-          countAsHit: true
-        })
-        if (snapshotReceipts.length > 0) {
+    // Gate 2 (Path A): GoalVerificationGateCache + GitWorktreeSnapshot check receipts
+    let anyDeduplicated = false
+    let hasFreshPassingCheckReceipt = false
+    const runCmd = input.runVerificationCommand ?? self.defaultRunVerificationCommand
+
+    if (declaredChecks.length > 0) {
+      for (const cmd of declaredChecks) {
+        const cached = snapshot?.isGitRepo
+          ? self.gateCache.reuseCached(currentDigest, cmd)
+          : undefined
+        if (cached) {
           anyDeduplicated = true
-          const failed = snapshotReceipts.find((r) => !r.ok)
-          if (failed) {
+          if (!cached.ok) {
             return rejectToActive(
               "verification check failed",
               [
                 {
                   code: "failed_check_receipt",
-                  summary: `Check receipt failed (exit ${failed.exitCode}) at current snapshot: ${failed.command}`,
-                  command: failed.command,
+                  summary: `Verification check failed (cached for unchanged snapshot): ${cmd}`,
+                  command: cmd,
                   snapshotDigest: currentDigest,
-                  exitCode: failed.exitCode,
-                  ...(truncateGapDetail(failed.stderr || failed.stdout)
-                    ? { detail: truncateGapDetail(failed.stderr || failed.stdout)! }
+                  exitCode: cached.exitCode,
+                  ...(truncateGapDetail(cached.stderr || cached.stdout)
+                    ? { detail: truncateGapDetail(cached.stderr || cached.stdout)! }
                     : {})
                 }
               ],
               true
             )
           }
-          hasFreshPassingCheckReceipt = true
+          continue
         }
-      }
 
-      // Gate 3 (Path B): Independent read-only `verify` subagent + Programmatic Laziness Gate
-      const needsVerifySubagent =
-        !hasFreshPassingCheckReceipt ||
-        input.requireVerifier === true ||
-        input.runVerifierAfterChecks === true
-
-      if (needsVerifySubagent) {
-        const verifyRunner = input.runVerifySubagent ?? self.defaultRunVerifySubagent
-        if (!verifyRunner) {
-          const stale = self.gateCache.hasReceiptAtOtherSnapshot(undefined, currentDigest)
-          return rejectToActive(stale ? "stale check receipt" : "missing verification receipt", [
+        if (runCmd && effectiveCwd) {
+          ranAsyncVerification = true
+          const evalRec = (yield* self.gateCache.evaluateEffect(self.gateCache, {
+            cwd: effectiveCwd,
+            command: cmd,
+            snapshot,
+            snapshotOptions: effectiveSnapOpts,
+            runCommand: runCmd
+          })) as GoalGateEvaluationRecord
+          if (evalRec.deduplicated) anyDeduplicated = true
+          if (!evalRec.ok) {
+            return rejectToActive(
+              "verification check failed",
+              [
+                {
+                  code: "failed_check_receipt",
+                  summary: `Verification check failed (exit ${evalRec.exitCode}): ${cmd}`,
+                  command: cmd,
+                  snapshotDigest: currentDigest,
+                  exitCode: evalRec.exitCode,
+                  ...(truncateGapDetail(evalRec.stderr || evalRec.stdout)
+                    ? { detail: truncateGapDetail(evalRec.stderr || evalRec.stdout)! }
+                    : {})
+                }
+              ],
+              evalRec.deduplicated
+            )
+          }
+        } else {
+          const stale = self.gateCache.hasReceiptAtOtherSnapshot(cmd, currentDigest)
+          return rejectToActive(stale ? "stale check receipt" : "missing check receipt", [
             {
               code: stale ? "stale_check_receipt" : "missing_check_receipt",
               summary: stale
-                ? `Workspace changed since last passing check receipt; re-verify at current snapshot ${currentDigest.slice(0, 12)} before completing.`
-                : `Cannot complete mutated workspace (${modifiedFiles.length} modified file(s)) without a passing verification check receipt at current snapshot or a read-only verify subagent pass.`,
+                ? `Verification check receipt for '${cmd}' is stale after workspace edits; re-run at snapshot ${currentDigest.slice(0, 12)}.`
+                : `Missing passing execution receipt for declared verification check: ${cmd}`,
+              command: cmd,
               snapshotDigest: currentDigest
             }
           ])
         }
+      }
+      hasFreshPassingCheckReceipt = true
+    } else {
+      const snapshotReceipts = self.gateCache.getReceiptsForSnapshot(currentDigest, {
+        countAsHit: true
+      })
+      if (snapshotReceipts.length > 0) {
+        anyDeduplicated = true
+        const failed = snapshotReceipts.find((r) => !r.ok)
+        if (failed) {
+          return rejectToActive(
+            "verification check failed",
+            [
+              {
+                code: "failed_check_receipt",
+                summary: `Check receipt failed (exit ${failed.exitCode}) at current snapshot: ${failed.command}`,
+                command: failed.command,
+                snapshotDigest: currentDigest,
+                exitCode: failed.exitCode,
+                ...(truncateGapDetail(failed.stderr || failed.stdout)
+                  ? { detail: truncateGapDetail(failed.stderr || failed.stdout)! }
+                  : {})
+              }
+            ],
+            true
+          )
+        }
+        hasFreshPassingCheckReceipt = true
+      }
+    }
 
-        const resolvedSnapshot: GitWorktreeSnapshot =
-          snapshot ??
-          computeGitWorktreeSnapshot(effectiveCwd ?? process.cwd(), effectiveSnapOpts)
-        const gitDiffExcerpt = captureGitDiffExcerpt(resolvedSnapshot, effectiveSnapOpts)
-        const currentReceipts = self.gateCache.getReceiptsForSnapshot(currentDigest)
-        const formattedReceipts =
-          currentReceipts.length > 0
-            ? currentReceipts
-                .map(
-                  (r) =>
-                    `$ ${r.command} -> exit ${r.exitCode} (${r.ok ? "PASS" : "FAIL"})\n${(r.stdout || r.stderr).slice(0, 1_000)}`
-                )
-                .join("\n\n")
-            : undefined
-        const verificationPrompt = buildGoalVerificationPrompt({
-          goal: pendingGoal,
-          verificationOutput: formattedReceipts,
-          workspaceState:
-            gitDiffExcerpt.length > 0
-              ? gitDiffExcerpt
-              : modifiedFiles.length > 0
-                ? `Modified files: ${modifiedFiles.join(", ")}`
-                : "(clean worktree)",
-          runtimeState: {
-            outstandingBackgroundTasks: 0,
-            elapsedSeconds: pendingGoal.timeUsedSeconds,
-            worktreeSnapshotDigest: currentDigest,
-            worktreeDirty: resolvedSnapshot.dirty
+    // Gate 3 (Path B): Independent read-only `verify` subagent + Programmatic Laziness Gate
+    const needsVerifySubagent =
+      !hasFreshPassingCheckReceipt ||
+      input.requireVerifier === true ||
+      input.runVerifierAfterChecks === true
+
+    if (needsVerifySubagent) {
+      const verifyRunner = input.runVerifySubagent ?? self.defaultRunVerifySubagent
+      if (!verifyRunner) {
+        const stale = self.gateCache.hasReceiptAtOtherSnapshot(undefined, currentDigest)
+        return rejectToActive(stale ? "stale check receipt" : "missing verification receipt", [
+          {
+            code: stale ? "stale_check_receipt" : "missing_check_receipt",
+            summary: stale
+              ? `Workspace changed since last passing check receipt; re-verify at current snapshot ${currentDigest.slice(0, 12)} before completing.`
+              : `Cannot complete mutated workspace (${modifiedFiles.length} modified file(s)) without a passing verification check receipt at current snapshot or a read-only verify subagent pass.`,
+            snapshotDigest: currentDigest
           }
-        })
-
-        ranAsyncVerification = true
-        const outcome = (yield* verifyRunner({
-          goal: pendingGoal,
-          cwd: resolvedSnapshot.cwd,
-          snapshot: resolvedSnapshot,
-          modifiedFiles,
-          gitDiffExcerpt,
-          checkReceipts: currentReceipts,
-          verificationPrompt,
-          signal: input.signal
-        })) as VerifySubagentOutcome
-
-        const postVerifyBg =
-          input.outstandingBackgroundTasks !== undefined
-            ? Math.max(0, Math.floor(input.outstandingBackgroundTasks))
-            : self.getOutstandingBackgroundTasks()
-        if (postVerifyBg > 0) {
-          return rejectToActive("background tasks running", [
-            {
-              code: "background_tasks_running",
-              summary: `${postVerifyBg} background task(s) still running after verification check; await completion first.`
-            }
-          ])
-        }
-
-        // Programmatic Verifier Laziness Gate (`SPEC.md` §3.4.1)
-        if (
-          modifiedFiles.length > 0 &&
-          outcome.verifierReadCount === 0 &&
-          outcome.verifierBashCheckCount === 0
-        ) {
-          return rejectToActive("lazy verifier rejected", [
-            {
-              code: "verifier_lazy",
-              summary: `Programmatic laziness gate rejected completion: ${modifiedFiles.length} file(s) were modified, but verify subagent executed 0 file reads and 0 bash check commands.`,
-              snapshotDigest: currentDigest,
-              ...(truncateGapDetail(outcome.summary)
-                ? { detail: truncateGapDetail(outcome.summary)! }
-                : {})
-            }
-          ])
-        }
-
-        if (!outcome.passed) {
-          const rawGapDetail =
-            outcome.gaps && outcome.gaps.length > 0
-              ? outcome.gaps.join("\n")
-              : outcome.summary
-          return rejectToActive("verifier rejected completion", [
-            {
-              code: "verifier_rejected",
-              summary: "Independent read-only verify subagent found unmet requirements.",
-              snapshotDigest: currentDigest,
-              ...(truncateGapDetail(rawGapDetail)
-                ? { detail: truncateGapDetail(rawGapDetail)! }
-                : {})
-            }
-          ])
-        }
+        ])
       }
 
-      return finalizeComplete(anyDeduplicated)
+      const resolvedSnapshot: GitWorktreeSnapshot =
+        snapshot ?? computeGitWorktreeSnapshot(effectiveCwd ?? process.cwd(), effectiveSnapOpts)
+      const gitDiffExcerpt = captureGitDiffExcerpt(resolvedSnapshot, effectiveSnapOpts)
+      const currentReceipts = self.gateCache.getReceiptsForSnapshot(currentDigest)
+      const formattedReceipts =
+        currentReceipts.length > 0
+          ? currentReceipts
+              .map(
+                (r) =>
+                  `$ ${r.command} -> exit ${r.exitCode} (${r.ok ? "PASS" : "FAIL"})\n${(r.stdout || r.stderr).slice(0, 1_000)}`
+              )
+              .join("\n\n")
+          : undefined
+      const verificationPrompt = buildGoalVerificationPrompt({
+        goal: pendingGoal,
+        verificationOutput: formattedReceipts,
+        workspaceState:
+          gitDiffExcerpt.length > 0
+            ? gitDiffExcerpt
+            : modifiedFiles.length > 0
+              ? `Modified files: ${modifiedFiles.join(", ")}`
+              : "(clean worktree)",
+        runtimeState: {
+          outstandingBackgroundTasks: 0,
+          elapsedSeconds: pendingGoal.timeUsedSeconds,
+          worktreeSnapshotDigest: currentDigest,
+          worktreeDirty: resolvedSnapshot.dirty
+        }
+      })
+
+      ranAsyncVerification = true
+      const outcome = (yield* verifyRunner({
+        goal: pendingGoal,
+        cwd: resolvedSnapshot.cwd,
+        snapshot: resolvedSnapshot,
+        modifiedFiles,
+        gitDiffExcerpt,
+        checkReceipts: currentReceipts,
+        verificationPrompt,
+        signal: input.signal
+      })) as VerifySubagentOutcome
+
+      const postVerifyBg =
+        input.outstandingBackgroundTasks !== undefined
+          ? Math.max(0, Math.floor(input.outstandingBackgroundTasks))
+          : self.getOutstandingBackgroundTasks()
+      if (postVerifyBg > 0) {
+        return rejectToActive("background tasks running", [
+          {
+            code: "background_tasks_running",
+            summary: `${postVerifyBg} background task(s) still running after verification check; await completion first.`
+          }
+        ])
+      }
+
+      // Programmatic Verifier Laziness Gate (`SPEC.md` §3.4.1)
+      if (
+        modifiedFiles.length > 0 &&
+        outcome.verifierReadCount === 0 &&
+        outcome.verifierBashCheckCount === 0
+      ) {
+        return rejectToActive("lazy verifier rejected", [
+          {
+            code: "verifier_lazy",
+            summary: `Programmatic laziness gate rejected completion: ${modifiedFiles.length} file(s) were modified, but verify subagent executed 0 file reads and 0 bash check commands.`,
+            snapshotDigest: currentDigest,
+            ...(truncateGapDetail(outcome.summary)
+              ? { detail: truncateGapDetail(outcome.summary)! }
+              : {})
+          }
+        ])
+      }
+
+      if (!outcome.passed) {
+        const rawGapDetail =
+          outcome.gaps && outcome.gaps.length > 0 ? outcome.gaps.join("\n") : outcome.summary
+        return rejectToActive("verifier rejected completion", [
+          {
+            code: "verifier_rejected",
+            summary: "Independent read-only verify subagent found unmet requirements.",
+            snapshotDigest: currentDigest,
+            ...(truncateGapDetail(rawGapDetail) ? { detail: truncateGapDetail(rawGapDetail)! } : {})
+          }
+        ])
+      }
     }
-  )
+
+    return finalizeComplete(anyDeduplicated)
+  })
 }
 
 export interface GoalServiceShape {
@@ -1432,4 +1427,3 @@ export function makeGoalServiceShapeFromStore(store: GoalStore): GoalServiceShap
     subscribe: (listener) => store.subscribe(listener)
   }
 }
-

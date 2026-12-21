@@ -151,14 +151,12 @@ export interface RecordedPsionicRequest {
   readonly body: ParsedPsionicChatBody
 }
 
-export type PsionicResponseHandler = (
-  request: RecordedPsionicRequest
-) => PsionicScriptedResponse
+export type PsionicResponseHandler = (request: RecordedPsionicRequest) => PsionicScriptedResponse
 
 export type PsionicQueueEntry = PsionicScriptedResponse | PsionicResponseHandler
 
 const encoder = new TextEncoder()
-const decodeBodyEffect = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))
+const decodeBodySync = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))
 
 const FINISH_REASON_WIRE: Readonly<Record<PsionicFinishReason, string>> = {
   stop: "stop",
@@ -212,7 +210,12 @@ export function splitStringIntoChunks(
     return parts
   }
   const chunkSize = options?.chunkSize
-  if (chunkSize === undefined || !Number.isFinite(chunkSize) || chunkSize <= 0 || chunkSize >= text.length) {
+  if (
+    chunkSize === undefined ||
+    !Number.isFinite(chunkSize) ||
+    chunkSize <= 0 ||
+    chunkSize >= text.length
+  ) {
     return [text]
   }
   const step = Math.max(1, Math.floor(chunkSize))
@@ -223,8 +226,16 @@ export function splitStringIntoChunks(
   return parts
 }
 
-function splitBytesIntoChunks(bytes: Uint8Array, chunkSize: number | undefined): ReadonlyArray<Uint8Array> {
-  if (!chunkSize || !Number.isFinite(chunkSize) || chunkSize <= 0 || bytes.byteLength <= chunkSize) {
+function splitBytesIntoChunks(
+  bytes: Uint8Array,
+  chunkSize: number | undefined
+): ReadonlyArray<Uint8Array> {
+  if (
+    !chunkSize ||
+    !Number.isFinite(chunkSize) ||
+    chunkSize <= 0 ||
+    bytes.byteLength <= chunkSize
+  ) {
     return [bytes]
   }
   const step = Math.max(1, Math.floor(chunkSize))
@@ -239,10 +250,16 @@ function encodeSseData(payload: unknown): Uint8Array {
   return encoder.encode(`data: ${JSON.stringify(payload)}\n\n`)
 }
 
-function encodeEventFrames(event: Exclude<PsionicSseEvent, { readonly type: "disconnect" }>): ReadonlyArray<Uint8Array> {
+function encodeEventFrames(
+  event: Exclude<PsionicSseEvent, { readonly type: "disconnect" }>
+): ReadonlyArray<Uint8Array> {
   switch (event.type) {
     case "textDelta":
-      return [encodeSseData({ choices: [{ index: 0, delta: { content: event.text }, finish_reason: null }] })]
+      return [
+        encodeSseData({
+          choices: [{ index: 0, delta: { content: event.text }, finish_reason: null }]
+        })
+      ]
 
     case "reasoningDelta":
       return [
@@ -302,8 +319,7 @@ function encodeEventFrames(event: Exclude<PsionicSseEvent, { readonly type: "dis
       ]
 
     case "toolCall": {
-      const argStr =
-        typeof event.input === "string" ? event.input : JSON.stringify(event.input)
+      const argStr = typeof event.input === "string" ? event.input : JSON.stringify(event.input)
       return [
         encodeSseData({
           choices: [
@@ -366,7 +382,9 @@ function encodeEventFrames(event: Exclude<PsionicSseEvent, { readonly type: "dis
         event.avgAccept !== undefined
       ) {
         payload["psionic_metrics"] = {
-          ...(event.decodeTokPerSec !== undefined ? { decodeTokPerSec: event.decodeTokPerSec } : {}),
+          ...(event.decodeTokPerSec !== undefined
+            ? { decodeTokPerSec: event.decodeTokPerSec }
+            : {}),
           ...(event.ttftMs !== undefined ? { ttftMs: event.ttftMs } : {}),
           ...(event.avgAccept !== undefined ? { avgAccept: event.avgAccept } : {})
         }
@@ -670,11 +688,13 @@ export function nonStreamingReply(
   options?: {
     readonly model?: string | undefined
     readonly reasoning?: string | undefined
-    readonly toolCalls?: ReadonlyArray<{
-      readonly id: string
-      readonly name: string
-      readonly arguments: string | Readonly<Record<string, unknown>>
-    }> | undefined
+    readonly toolCalls?:
+      | ReadonlyArray<{
+          readonly id: string
+          readonly name: string
+          readonly arguments: string | Readonly<Record<string, unknown>>
+        }>
+      | undefined
     readonly promptTokens?: number | undefined
     readonly completionTokens?: number | undefined
     readonly cachedTokens?: number | undefined
@@ -828,125 +848,120 @@ export function createController(
     const cleanTarget = normalizeBaseUrl(targetBaseUrl)
     const chatUrl = `${cleanTarget}${CHAT_COMPLETIONS_PATH}`
 
+    const evaluateChatRequest = (request: Parameters<Route["match"]>[0], url: URL): Response => {
+      const rawBody = decodeRequestBodyText(request) ?? "{}"
+      let decoded: unknown
+      try {
+        decoded = decodeBodySync(rawBody)
+      } catch (cause) {
+        throw new HttpClientError.HttpClientError({
+          reason: new HttpClientError.TransportError({
+            request,
+            cause,
+            description: "SimulatedPsionicSse received invalid JSON request body"
+          })
+        })
+      }
+
+      seqCounter += 1
+      const parsedBody = parseChatBodyObject(decoded)
+      const recordedReq: RecordedPsionicRequest = {
+        seq: seqCounter,
+        url: url.toString(),
+        path: url.pathname,
+        method: request.method,
+        headers: extractRequestHeaders(request),
+        rawBody,
+        body: parsedBody
+      }
+      allRecorded.push(recordedReq)
+
+      const entry = queue.shift() ?? fallbackEntry
+      const resolved = typeof entry === "function" ? entry(recordedReq) : entry
+
+      if (resolved.kind === "networkError") {
+        const netErr = Object.assign(new Error(resolved.message), {
+          ...(resolved.code !== undefined ? { code: resolved.code } : {})
+        })
+        throw new HttpClientError.HttpClientError({
+          reason: new HttpClientError.TransportError({
+            request,
+            cause: netErr,
+            description: resolved.message
+          })
+        })
+      }
+
+      if (resolved.kind === "httpError") {
+        const headers: Record<string, string> = {
+          ...(resolved.headers ?? {})
+        }
+        if (resolved.retryAfter !== undefined) {
+          headers["retry-after"] = resolved.retryAfter
+        }
+        const isObj = typeof resolved.body === "object" && resolved.body !== null
+        if (!headers["content-type"]) {
+          headers["content-type"] = isObj ? "application/json" : "text/plain; charset=utf-8"
+        }
+        const wireBody = isObj
+          ? JSON.stringify(resolved.body)
+          : (resolved.body ?? `HTTP ${resolved.status}`)
+        return new Response(wireBody, { status: resolved.status, headers })
+      }
+
+      if (resolved.kind === "json") {
+        return new Response(JSON.stringify(resolved.body), {
+          status: resolved.status ?? 200,
+          headers: {
+            "content-type": "application/json",
+            ...(resolved.headers ?? {})
+          }
+        })
+      }
+
+      // If the caller explicitly requested `stream: false` (e.g. non-streaming 529 fallback),
+      // synthesize a valid OpenAI `chat.completion` JSON payload from the scripted SSE events.
+      if (parsedBody.stream === false) {
+        const jsonCompletion = convertSseEventsToNonStreamingCompletion(
+          resolved.events,
+          parsedBody.model ?? defaultModelId
+        )
+        return new Response(JSON.stringify(jsonCompletion), {
+          status: resolved.status ?? 200,
+          headers: {
+            "content-type": "application/json",
+            ...(resolved.headers ?? {})
+          }
+        })
+      }
+
+      const sseStream = buildPsionicSseByteStream(resolved.events, {
+        byteChunkSize: resolved.byteChunkSize,
+        omitDone: resolved.omitDone
+      })
+      return new Response(Stream.toReadableStream(sseStream), {
+        status: resolved.status ?? 200,
+        headers: {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache",
+          ...(resolved.headers ?? {})
+        }
+      })
+    }
+
     return {
       match: (request, url) => {
         if (request.method !== "POST") return undefined
         if (url.origin + url.pathname !== chatUrl) return undefined
-
-        return Effect.gen(function* () {
-          const rawBody = decodeRequestBodyText(request) ?? "{}"
-          const decoded = yield* decodeBodyEffect(rawBody).pipe(
-            Effect.mapError(
-              (cause) =>
-                new HttpClientError.HttpClientError({
-                  reason: new HttpClientError.TransportError({
-                    request,
-                    cause,
-                    description: "SimulatedPsionicSse received invalid JSON request body"
-                  })
-                })
-            )
-          )
-
-          seqCounter += 1
-          const parsedBody = parseChatBodyObject(decoded)
-          const recordedReq: RecordedPsionicRequest = {
-            seq: seqCounter,
-            url: url.toString(),
-            path: url.pathname,
-            method: request.method,
-            headers: extractRequestHeaders(request),
-            rawBody,
-            body: parsedBody
-          }
-          allRecorded.push(recordedReq)
-
-          const entry = queue.shift() ?? fallbackEntry
-          const resolved = typeof entry === "function" ? entry(recordedReq) : entry
-
-          if (resolved.kind === "networkError") {
-            const netErr = Object.assign(new Error(resolved.message), {
-              ...(resolved.code !== undefined ? { code: resolved.code } : {})
-            })
-            return yield* Effect.fail(
-              new HttpClientError.HttpClientError({
-                reason: new HttpClientError.TransportError({
-                  request,
-                  cause: netErr,
-                  description: resolved.message
-                })
-              })
-            )
-          }
-
-          if (resolved.kind === "httpError") {
-            const headers: Record<string, string> = {
-              ...(resolved.headers ?? {})
-            }
-            if (resolved.retryAfter !== undefined) {
-              headers["retry-after"] = resolved.retryAfter
-            }
-            const isObj = typeof resolved.body === "object" && resolved.body !== null
-            if (!headers["content-type"]) {
-              headers["content-type"] = isObj ? "application/json" : "text/plain; charset=utf-8"
-            }
-            const wireBody = isObj
-              ? JSON.stringify(resolved.body)
-              : (resolved.body ?? `HTTP ${resolved.status}`)
-            return HttpClientResponse.fromWeb(
-              request,
-              new Response(wireBody, { status: resolved.status, headers })
-            )
-          }
-
-          if (resolved.kind === "json") {
-            return HttpClientResponse.fromWeb(
-              request,
-              new Response(JSON.stringify(resolved.body), {
-                status: resolved.status ?? 200,
-                headers: {
-                  "content-type": "application/json",
-                  ...(resolved.headers ?? {})
-                }
-              })
-            )
-          }
-
-          // If the caller explicitly requested `stream: false` (e.g. non-streaming 529 fallback),
-          // synthesize a valid OpenAI `chat.completion` JSON payload from the scripted SSE events.
-          if (parsedBody.stream === false) {
-            const jsonCompletion = convertSseEventsToNonStreamingCompletion(
-              resolved.events,
-              parsedBody.model ?? defaultModelId
-            )
-            return HttpClientResponse.fromWeb(
-              request,
-              new Response(JSON.stringify(jsonCompletion), {
-                status: resolved.status ?? 200,
-                headers: {
-                  "content-type": "application/json",
-                  ...(resolved.headers ?? {})
-                }
-              })
-            )
-          }
-
-          const sseStream = buildPsionicSseByteStream(resolved.events, {
-            byteChunkSize: resolved.byteChunkSize,
-            omitDone: resolved.omitDone
-          })
-          return HttpClientResponse.fromWeb(
-            request,
-            new Response(Stream.toReadableStream(sseStream), {
-              status: resolved.status ?? 200,
-              headers: {
-                "content-type": "text/event-stream; charset=utf-8",
-                "cache-control": "no-cache",
-                ...(resolved.headers ?? {})
-              }
-            })
-          )
+        return Effect.try({
+          try: () => HttpClientResponse.fromWeb(request, evaluateChatRequest(request, url)),
+          catch: (err) => err as HttpClientError.HttpClientError
         })
+      },
+      matchWeb: (request, url) => {
+        if (request.method !== "POST") return undefined
+        if (url.origin + url.pathname !== chatUrl) return undefined
+        return evaluateChatRequest(request, url)
       }
     }
   }

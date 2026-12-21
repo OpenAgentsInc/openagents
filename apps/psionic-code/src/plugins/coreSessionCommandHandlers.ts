@@ -20,18 +20,56 @@ import { traceSellerCapabilities } from "#capabilities/trace-seller"
 import { formatCustomAgentProfilesSection } from "../agents/customProfiles.ts"
 import { CloudEndpointBlockedError } from "../runtime/localInferenceGuard.ts"
 import { isExperimentalMistral5NanoEnabled, isExperimentalMuseGlimmerEnabled } from "../features.ts"
-import { formatDoctorReport, runDoctorChecks, type DoctorReport, type RunDoctorChecksOptions } from "../modes/doctorCli.ts"
+import {
+  formatDoctorReport,
+  runDoctorChecks,
+  type DoctorReport,
+  type RunDoctorChecksOptions
+} from "../modes/doctorCli.ts"
 import { executeVoiceSlashCommand } from "../modes/voiceCommands.ts"
 import { executeNotesSlashCommand } from "../chat/contextNotes.ts"
 import { parseExportArgs } from "../chat/atif.ts"
 import { formatGoalStatusLabel } from "../chat/goalMode.ts"
-import { discoverInstalledLocalPsionicModels, formatPsionicResidencySummary, getCachedPsionicHealthGenerate, getCachedPsionicServerInfo, inspectInstalledPq4aLoraCheckpoint, localPsionicProviderName, makeUnsupportedPsionicHealthGenerateResult, probePsionicHealthGenerate, probePsionicHealthGenerateSync, probePsionicServerInfo, probePsionicServerInfoSync, type PsionicHealthGenerateResult, type PsionicServerInfo } from "../chat/localPsionic.ts"
+import {
+  discoverInstalledLocalPsionicModels,
+  formatPsionicResidencySummary,
+  getCachedPsionicHealthGenerate,
+  getCachedPsionicServerInfo,
+  inspectInstalledPq4aLoraCheckpoint,
+  localPsionicProviderName,
+  makeUnsupportedPsionicHealthGenerateResult,
+  probePsionicHealthGenerate,
+  probePsionicHealthGenerateSync,
+  probePsionicServerInfo,
+  probePsionicServerInfoSync,
+  type PsionicHealthGenerateResult,
+  type PsionicServerInfo
+} from "../chat/localPsionic.ts"
 import { readStoredPreferences, saveStoredPreferences } from "../chat/preferences.ts"
 import { formatPermissionModeLabel, parseAgentPermissionMode } from "../chat/permissions.ts"
-import { ReasoningEffortProfile, buildOpenAgentsCloudEndpoint, clearSessionCacheTelemetry, getSessionCacheTelemetry, isOpenAgentsFullCatalogAdmin, isPubliclyVisibleModelOption, isSupportedLocalMistral5NanoModel, isSupportedLocalModel, isSupportedLocalMuseGlimmerModel, matchCatalogModel, optionToEndpoint, resolveKnownCloudModel, type SessionCacheTelemetrySnapshot } from "../chat/provider.ts"
+import {
+  ReasoningEffortProfile,
+  buildOpenAgentsCloudEndpoint,
+  clearSessionCacheTelemetry,
+  getSessionCacheTelemetry,
+  isOpenAgentsFullCatalogAdmin,
+  isPubliclyVisibleModelOption,
+  isSupportedLocalMistral5NanoModel,
+  isSupportedLocalModel,
+  isSupportedLocalMuseGlimmerModel,
+  matchCatalogModel,
+  optionToEndpoint,
+  resolveKnownCloudModel,
+  type SessionCacheTelemetrySnapshot
+} from "../chat/provider.ts"
 import { resolveSubagentEndpoint } from "../chat/subagent.ts"
-import { type CommandHandler, type CommandSessionAdapter, type ExtractedCodeBlock, type ParsedStatusSlashArgs, type SlashActionResult } from "../chat/commandRegistry.ts"
-
+import type {
+  CommandHandler,
+  CommandSessionAdapter,
+  ExtractedCodeBlock,
+  ParsedStatusSlashArgs,
+  SlashActionResult
+} from "../chat/commands/types.ts"
 
 export function extractFencedCodeBlocks(markdown: string): ReadonlyArray<ExtractedCodeBlock> {
   const blocks: Array<ExtractedCodeBlock> = []
@@ -169,9 +207,7 @@ function formatServerInfoLines(serverInfo: PsionicServerInfo): ReadonlyArray<str
     for (const [name, val] of entries) {
       if (val === true) enabledFlags.push(name)
     }
-    out.push(
-      `Capabilities: ${enabledFlags.length > 0 ? enabledFlags.join(", ") : "none"}`
-    )
+    out.push(`Capabilities: ${enabledFlags.length > 0 ? enabledFlags.join(", ") : "none"}`)
   }
   const md = serverInfo.model_defaults
   if (md) {
@@ -326,8 +362,7 @@ export async function executeStatusSlashCommand(
       enforceLocalOnly
     })
   } else {
-    healthGenerate =
-      ctx.getLastHealthGenerate?.() ?? getCachedPsionicHealthGenerate(ep.baseUrl)
+    healthGenerate = ctx.getLastHealthGenerate?.() ?? getCachedPsionicHealthGenerate(ep.baseUrl)
   }
 
   return {
@@ -347,11 +382,13 @@ export function formatDurationCompact(durationMs: number): string {
   return `${seconds}s`
 }
 
-export function collectLocalGitLocDelta(cwd: string): {
-  readonly added: number
-  readonly removed: number
-  readonly files: number
-} | undefined {
+export function collectLocalGitLocDelta(cwd: string):
+  | {
+      readonly added: number
+      readonly removed: number
+      readonly files: number
+    }
+  | undefined {
   try {
     const raw = execFileSync("git", ["diff", "--numstat", "HEAD"], {
       cwd,
@@ -408,17 +445,13 @@ export function executeRemoteControlSlashCommand(
   if (sub === "start" || sub === "on" || sub === "enable" || sub === "pair" || sub === "qr") {
     return {
       kind: "output",
-      text:
-        ctx.startRemoteControl?.() ??
-        "Remote control bridge is not available in this session."
+      text: ctx.startRemoteControl?.() ?? "Remote control bridge is not available in this session."
     }
   }
   if (sub === "stop" || sub === "off" || sub === "disable") {
     return {
       kind: "output",
-      text:
-        ctx.stopRemoteControl?.() ??
-        "Remote control bridge is not available in this session."
+      text: ctx.stopRemoteControl?.() ?? "Remote control bridge is not available in this session."
     }
   }
   return {
@@ -834,7 +867,9 @@ export const SESSION_AND_SURFACE_COMMAND_HANDLERS: Readonly<Record<string, Comma
       lines.push(
         `  • Upgrade available: ${ckpt.releaseLabel} (${ckpt.checkpointTag}) → PQ4A 1217 (v35_L11_24 · 86.3 MB)${prefs?.ignoredModelUpgradeId === "pq4a-1217-v35" ? " [ignored]" : ""}`
       )
-      lines.push("    Run `/models` in TUI or `psionic-code models upgrade` to upgrade in background.")
+      lines.push(
+        "    Run `/models` in TUI or `psionic-code models upgrade` to upgrade in background."
+      )
     } else if (ckpt?.status === "latest") {
       lines.push(`  • PQ4A checkpoint: ${ckpt.releaseLabel} (${ckpt.checkpointTag} · up to date)`)
     }
@@ -913,8 +948,7 @@ export const SESSION_AND_SURFACE_COMMAND_HANDLERS: Readonly<Record<string, Comma
       }
     }
 
-    let serverInfo =
-      ctx.getServerInfo?.() ?? getCachedPsionicServerInfo(ep.baseUrl)?.info
+    let serverInfo = ctx.getServerInfo?.() ?? getCachedPsionicServerInfo(ep.baseUrl)?.info
     let healthGenerate = parsed.check
       ? undefined
       : (ctx.getLastHealthGenerate?.() ?? getCachedPsionicHealthGenerate(ep.baseUrl))
@@ -1028,11 +1062,14 @@ export const SESSION_AND_SURFACE_COMMAND_HANDLERS: Readonly<Record<string, Comma
       }
     }
     store.syncTodos(
-      ctx.getTodoStore().list().map((t) => ({
-        id: t.id,
-        content: t.content,
-        status: t.status
-      }))
+      ctx
+        .getTodoStore()
+        .list()
+        .map((t) => ({
+          id: t.id,
+          content: t.content,
+          status: t.status
+        }))
     )
     return {
       kind: "output",
@@ -1156,7 +1193,9 @@ export const SESSION_AND_SURFACE_COMMAND_HANDLERS: Readonly<Record<string, Comma
         telemetry.lastTurnRetractions !== undefined
           ? ` (last turn: ${telemetry.lastTurnRetractions})`
           : ""
-      lines.push(`Retractions:     ${telemetry.numRetractions.toLocaleString("en-US")}${lastSuffix}`)
+      lines.push(
+        `Retractions:     ${telemetry.numRetractions.toLocaleString("en-US")}${lastSuffix}`
+      )
     }
     const ledger = ctx.getCostLedger?.()
     if (ledger) {
@@ -1196,13 +1235,25 @@ export const SESSION_AND_SURFACE_COMMAND_HANDLERS: Readonly<Record<string, Comma
   traceSellerCapabilities.traceSellerEnabled
     ? {
         "trace-seller": (args: string, _raw: string, ctx: CommandSessionAdapter) =>
-          ctx.getTraceSellerHost?.()?.executeTraceSellerSlashSync(args) ?? { kind: "output" as const, text: "Trace Seller is only available in top-level sessions." },
+          ctx.getTraceSellerHost?.()?.executeTraceSellerSlashSync(args) ?? {
+            kind: "output" as const,
+            text: "Trace Seller is only available in top-level sessions."
+          },
         "sell-traces": (args: string, _raw: string, ctx: CommandSessionAdapter) =>
-          ctx.getTraceSellerHost?.()?.executeSellTracesSlashSync(args) ?? { kind: "output" as const, text: "Trace Seller is only available in top-level sessions." },
+          ctx.getTraceSellerHost?.()?.executeSellTracesSlashSync(args) ?? {
+            kind: "output" as const,
+            text: "Trace Seller is only available in top-level sessions."
+          },
         dave: (args: string, _raw: string, ctx: CommandSessionAdapter) =>
-          ctx.getTraceSellerHost?.()?.executeDaveSlashSync(args) ?? { kind: "output" as const, text: "Dave Trace Broker is only available in top-level sessions." },
+          ctx.getTraceSellerHost?.()?.executeDaveSlashSync(args) ?? {
+            kind: "output" as const,
+            text: "Dave Trace Broker is only available in top-level sessions."
+          },
         broker: (args: string, _raw: string, ctx: CommandSessionAdapter) =>
-          ctx.getTraceSellerHost?.()?.executeDaveSlashSync(args) ?? { kind: "output" as const, text: "Dave Trace Broker is only available in top-level sessions." }
+          ctx.getTraceSellerHost?.()?.executeDaveSlashSync(args) ?? {
+            kind: "output" as const,
+            text: "Dave Trace Broker is only available in top-level sessions."
+          }
       }
     : {}),
 
@@ -1347,5 +1398,5 @@ export const SESSION_AND_SURFACE_COMMAND_HANDLERS: Readonly<Record<string, Comma
         ? "Coordinator Mode enabled — 4-phase orchestration active (`edit`, `write`, `bash` stripped from leader; use `agent`, `send_message`, `list_agents`, and read-only tools)."
         : "Coordinator Mode disabled — direct workspace tools restored on leader."
     }
-  },
+  }
 }

@@ -14,8 +14,8 @@
 import * as fs from "node:fs"
 import { createRequire } from "node:module"
 import * as path from "node:path"
-import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
 import * as Context from "effect/Context"
+import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import {
@@ -105,6 +105,56 @@ export interface PsionicWalletRuntime {
   getPolicy(): WalletSpendPolicy
   updatePolicy(patch: Partial<WalletSpendPolicy>): WalletSpendPolicy
   disconnect(): Promise<void>
+  readonly effects?: WalletRuntimeDirectEffects | undefined
+}
+
+export interface WalletRuntimeDirectEffects {
+  readonly refresh: () => Effect.Effect<WalletRuntimeSnapshot, Error>
+  readonly createWallet: () => Effect.Effect<
+    {
+      readonly snapshot: WalletRuntimeSnapshot
+      readonly mnemonic: string
+      readonly newlyCreated: boolean
+    },
+    Error
+  >
+  readonly importWallet: (
+    mnemonic: string,
+    force?: boolean
+  ) => Effect.Effect<WalletRuntimeSnapshot, Error>
+  readonly revealMnemonic: () => Effect.Effect<string, Error>
+  readonly receive: (request: WalletReceiveRequest) => Effect.Effect<WalletReceiveResult, Error>
+  readonly prepareSend: (options: {
+    readonly destination: string
+    readonly amountSats?: number | undefined
+    readonly confirmationSpeed?: OnchainConfirmationSpeed | undefined
+    readonly comment?: string | undefined
+    readonly source?: WalletActionSource | undefined
+  }) => Effect.Effect<WalletSendQuote, Error>
+  readonly send: (options: WalletRuntimeSendOptions) => Effect.Effect<WalletSendResult, Error>
+  readonly listPayments: (limit?: number) => Effect.Effect<ReadonlyArray<WalletPaymentItem>, Error>
+  readonly listUnclaimedDeposits: () => Effect.Effect<ReadonlyArray<WalletUnclaimedDeposit>, Error>
+  readonly claimDeposits: () => Effect.Effect<ClaimAllDepositsSummary, Error>
+  readonly disconnect: () => Effect.Effect<void>
+}
+
+export type WalletHostEffectRunner = <A, E>(eff: Effect.Effect<A, E>) => Promise<A>
+
+let walletHostEffectRunner: WalletHostEffectRunner | undefined
+
+export function registerWalletHostEffectRunner(runner: WalletHostEffectRunner | undefined): void {
+  walletHostEffectRunner = runner
+}
+
+function runHostWalletEffect<A, E>(eff: Effect.Effect<A, E>): Promise<A> {
+  if (!walletHostEffectRunner) {
+    return Promise.reject(
+      new Error(
+        "PsionicWalletRuntime Promise bridge requires a host Effect boundary runner (use WalletRuntimeService or registerWalletHostEffectRunner)."
+      )
+    )
+  }
+  return walletHostEffectRunner(eff)
 }
 
 export interface WalletDaemonEventStreamHandle {
@@ -113,10 +163,7 @@ export interface WalletDaemonEventStreamHandle {
 
 export interface WalletDaemonClientLike {
   getWalletStatus(options?: { readonly sync?: boolean | undefined }): Promise<WalletRuntimeSnapshot>
-  runWalletAction<T = unknown>(
-    action: string,
-    payload?: Record<string, unknown>
-  ): Promise<T>
+  runWalletAction<T = unknown>(action: string, payload?: Record<string, unknown>): Promise<T>
   subscribeWalletEvents?: (options?: {
     readonly signal?: AbortSignal | undefined
     readonly onSnapshot?: ((snapshot: WalletRuntimeSnapshot) => void) | undefined
@@ -125,11 +172,10 @@ export interface WalletDaemonClientLike {
 
 const DEFAULT_STATE_WATCH_POLL_MS = 1_500
 
-type BreezLoaderResult = NonNullable<SparkWalletRuntimeOptions["loadSdkModule"]> extends () => Promise<
-  infer M
->
-  ? M
-  : unknown
+type BreezLoaderResult =
+  NonNullable<SparkWalletRuntimeOptions["loadSdkModule"]> extends () => Promise<infer M>
+    ? M
+    : unknown
 
 /**
  * Locate a staged `@breeztech/breez-sdk-spark` Node/WASM/SQLite runtime shipped
@@ -240,8 +286,7 @@ export function createPsionicWalletRuntime(options?: {
         }
       : {})
   }
-  const client: SparkWalletApi =
-    options?.clientOverride ?? createSparkWalletClient(effectiveConfig)
+  const client: SparkWalletApi = options?.clientOverride ?? createSparkWalletClient(effectiveConfig)
   const listeners = new Set<WalletSnapshotListener>()
   const pollMs = options?.stateWatchPollMs ?? DEFAULT_STATE_WATCH_POLL_MS
 
@@ -529,17 +574,17 @@ export function createPsionicWalletRuntime(options?: {
         syncing: snapshot.loading
       }),
 
-    refresh: () => agentEnvRuntime.runPromise(refreshEffect()),
-    createWallet: () => agentEnvRuntime.runPromise(createWalletEffect()),
+    refresh: () => runHostWalletEffect(refreshEffect()),
+    createWallet: () => runHostWalletEffect(createWalletEffect()),
     importWallet: (mnemonic: string, force = true) =>
-      agentEnvRuntime.runPromise(importWalletEffect(mnemonic, force)),
-    revealMnemonic: () => agentEnvRuntime.runPromise(revealMnemonicEffect()),
-    receive: (request: WalletReceiveRequest) => agentEnvRuntime.runPromise(receiveEffect(request)),
-    prepareSend: (req) => agentEnvRuntime.runPromise(prepareSendEffect(req)),
-    send: (req) => agentEnvRuntime.runPromise(sendEffect(req)),
-    listPayments: (limit = 25) => agentEnvRuntime.runPromise(listPaymentsEffect(limit)),
-    listUnclaimedDeposits: () => agentEnvRuntime.runPromise(listUnclaimedDepositsEffect()),
-    claimDeposits: () => agentEnvRuntime.runPromise(claimDepositsEffect()),
+      runHostWalletEffect(importWalletEffect(mnemonic, force)),
+    revealMnemonic: () => runHostWalletEffect(revealMnemonicEffect()),
+    receive: (request: WalletReceiveRequest) => runHostWalletEffect(receiveEffect(request)),
+    prepareSend: (req) => runHostWalletEffect(prepareSendEffect(req)),
+    send: (req) => runHostWalletEffect(sendEffect(req)),
+    listPayments: (limit = 25) => runHostWalletEffect(listPaymentsEffect(limit)),
+    listUnclaimedDeposits: () => runHostWalletEffect(listUnclaimedDepositsEffect()),
+    claimDeposits: () => runHostWalletEffect(claimDepositsEffect()),
     getPolicy: () => client.getPolicy(),
 
     updatePolicy(patch: Partial<WalletSpendPolicy>): WalletSpendPolicy {
@@ -552,13 +597,35 @@ export function createPsionicWalletRuntime(options?: {
       return updated
     },
 
-    disconnect: () => agentEnvRuntime.runPromise(disconnectEffect())
+    disconnect: () => {
+      disposed = true
+      stopStateWatcher()
+      if (!snapshot.connected) {
+        emit({ ...snapshot, connected: false, loading: false })
+        return Promise.resolve()
+      }
+      return runHostWalletEffect(disconnectEffect())
+    },
+
+    effects: {
+      refresh: () => refreshEffect().pipe(Effect.mapError(toWalletError)),
+      createWallet: () => createWalletEffect().pipe(Effect.mapError(toWalletError)),
+      importWallet: (mnemonic, force) =>
+        importWalletEffect(mnemonic, force).pipe(Effect.mapError(toWalletError)),
+      revealMnemonic: () => revealMnemonicEffect().pipe(Effect.mapError(toWalletError)),
+      receive: (req) => receiveEffect(req).pipe(Effect.mapError(toWalletError)),
+      prepareSend: (opts) => prepareSendEffect(opts).pipe(Effect.mapError(toWalletError)),
+      send: (opts) => sendEffect(opts).pipe(Effect.mapError(toWalletError)),
+      listPayments: (limit) => listPaymentsEffect(limit).pipe(Effect.mapError(toWalletError)),
+      listUnclaimedDeposits: () =>
+        listUnclaimedDepositsEffect().pipe(Effect.mapError(toWalletError)),
+      claimDeposits: () => claimDepositsEffect().pipe(Effect.mapError(toWalletError)),
+      disconnect: () => disconnectEffect()
+    }
   }
 }
 
-function buildInitialProxySnapshot(
-  config?: SparkWalletRuntimeOptions
-): WalletRuntimeSnapshot {
+function buildInitialProxySnapshot(config?: SparkWalletRuntimeOptions): WalletRuntimeSnapshot {
   const network = config?.network ?? resolveWalletNetwork(config?.env)
   const paths = resolveWalletPaths({ ...config, network })
   const diskState = readCachedWalletStateSync(paths.statePath)
@@ -696,9 +763,9 @@ export function createDaemonProxiedWalletRuntime(
     async refresh(): Promise<WalletRuntimeSnapshot> {
       emit({ ...snapshot, loading: true, lastError: undefined })
       try {
-        const res = await daemonClient.runWalletAction<{ readonly snapshot: WalletRuntimeSnapshot }>(
-          "refresh"
-        )
+        const res = await daemonClient.runWalletAction<{
+          readonly snapshot: WalletRuntimeSnapshot
+        }>("refresh")
         return emit({ ...res.snapshot, loading: false, lastError: undefined })
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
@@ -731,10 +798,9 @@ export function createDaemonProxiedWalletRuntime(
     async importWallet(mnemonic: string, force = true): Promise<WalletRuntimeSnapshot> {
       emit({ ...snapshot, loading: true, lastError: undefined })
       try {
-        const res = await daemonClient.runWalletAction<{ readonly snapshot: WalletRuntimeSnapshot }>(
-          "import",
-          { mnemonic, force }
-        )
+        const res = await daemonClient.runWalletAction<{
+          readonly snapshot: WalletRuntimeSnapshot
+        }>("import", { mnemonic, force })
         return emit({ ...res.snapshot, loading: false, lastError: undefined })
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
@@ -896,10 +962,7 @@ export async function handleDaemonWalletHttpRequest(
       const snap = sync ? await rt.refresh() : rt.getSnapshot()
       return walletJsonResponse(snap, 200)
     } catch (err) {
-      return walletJsonResponse(
-        { message: err instanceof Error ? err.message : String(err) },
-        500
-      )
+      return walletJsonResponse({ message: err instanceof Error ? err.message : String(err) }, 500)
     }
   }
 
@@ -1076,10 +1139,7 @@ export async function handleDaemonWalletHttpRequest(
           return walletJsonResponse({ message: `Unknown wallet action '${action}'` }, 400)
       }
     } catch (err) {
-      return walletJsonResponse(
-        { message: err instanceof Error ? err.message : String(err) },
-        500
-      )
+      return walletJsonResponse({ message: err instanceof Error ? err.message : String(err) }, 500)
     }
   }
 
@@ -1114,9 +1174,7 @@ export function setDaemonProxiedWalletRuntime(
   return proxiedRuntime
 }
 
-export function setPsionicWalletRuntimeForTesting(
-  runtime: PsionicWalletRuntime | undefined
-): void {
+export function setPsionicWalletRuntimeForTesting(runtime: PsionicWalletRuntime | undefined): void {
   proxiedRuntime = undefined
   singletonRuntime = runtime
 }
@@ -1147,13 +1205,8 @@ export interface WalletRuntimeServiceShape {
     readonly source?: WalletActionSource | undefined
   }) => Effect.Effect<WalletSendQuote, Error>
   readonly send: (options: WalletRuntimeSendOptions) => Effect.Effect<WalletSendResult, Error>
-  readonly listPayments: (
-    limit?: number
-  ) => Effect.Effect<ReadonlyArray<WalletPaymentItem>, Error>
-  readonly listUnclaimedDeposits: () => Effect.Effect<
-    ReadonlyArray<WalletUnclaimedDeposit>,
-    Error
-  >
+  readonly listPayments: (limit?: number) => Effect.Effect<ReadonlyArray<WalletPaymentItem>, Error>
+  readonly listUnclaimedDeposits: () => Effect.Effect<ReadonlyArray<WalletUnclaimedDeposit>, Error>
   readonly claimDeposits: () => Effect.Effect<ClaimAllDepositsSummary, Error>
   readonly getPolicy: () => Effect.Effect<WalletSpendPolicy>
   readonly updatePolicy: (patch: Partial<WalletSpendPolicy>) => Effect.Effect<WalletSpendPolicy>
@@ -1165,35 +1218,73 @@ export class WalletRuntimeService extends Context.Service<
   WalletRuntimeServiceShape
 >()("@openagentsinc/psionic-code/WalletRuntimeService") {}
 
-const toWalletError = (err: unknown): Error =>
-  err instanceof Error ? err : new Error(String(err))
+export class WalletRuntimeError extends Data.TaggedError("WalletRuntimeError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
+
+const toWalletError = (err: unknown): WalletRuntimeError =>
+  err instanceof WalletRuntimeError
+    ? err
+    : new WalletRuntimeError({
+        message: err instanceof Error ? err.message : String(err),
+        cause: err
+      })
 
 export function makeWalletRuntimeServiceFromRuntime(
   runtime: PsionicWalletRuntime
 ): WalletRuntimeServiceShape {
+  const direct = runtime.effects
   return WalletRuntimeService.of({
     runtime,
     getSnapshot: () => Effect.sync(() => runtime.getSnapshot()),
-    refresh: () => Effect.tryPromise({ try: () => runtime.refresh(), catch: toWalletError }),
+    refresh: () =>
+      direct
+        ? direct.refresh()
+        : Effect.tryPromise({ try: () => runtime.refresh(), catch: toWalletError }),
     createWallet: () =>
-      Effect.tryPromise({ try: () => runtime.createWallet(), catch: toWalletError }),
+      direct
+        ? direct.createWallet()
+        : Effect.tryPromise({ try: () => runtime.createWallet(), catch: toWalletError }),
     importWallet: (mnemonic, force) =>
-      Effect.tryPromise({ try: () => runtime.importWallet(mnemonic, force), catch: toWalletError }),
+      direct
+        ? direct.importWallet(mnemonic, force)
+        : Effect.tryPromise({
+            try: () => runtime.importWallet(mnemonic, force),
+            catch: toWalletError
+          }),
     revealMnemonic: () =>
-      Effect.tryPromise({ try: () => runtime.revealMnemonic(), catch: toWalletError }),
-    receive: (req) => Effect.tryPromise({ try: () => runtime.receive(req), catch: toWalletError }),
+      direct
+        ? direct.revealMnemonic()
+        : Effect.tryPromise({ try: () => runtime.revealMnemonic(), catch: toWalletError }),
+    receive: (req) =>
+      direct
+        ? direct.receive(req)
+        : Effect.tryPromise({ try: () => runtime.receive(req), catch: toWalletError }),
     prepareSend: (opts) =>
-      Effect.tryPromise({ try: () => runtime.prepareSend(opts), catch: toWalletError }),
-    send: (opts) => Effect.tryPromise({ try: () => runtime.send(opts), catch: toWalletError }),
+      direct
+        ? direct.prepareSend(opts)
+        : Effect.tryPromise({ try: () => runtime.prepareSend(opts), catch: toWalletError }),
+    send: (opts) =>
+      direct
+        ? direct.send(opts)
+        : Effect.tryPromise({ try: () => runtime.send(opts), catch: toWalletError }),
     listPayments: (limit) =>
-      Effect.tryPromise({ try: () => runtime.listPayments(limit), catch: toWalletError }),
+      direct
+        ? direct.listPayments(limit)
+        : Effect.tryPromise({ try: () => runtime.listPayments(limit), catch: toWalletError }),
     listUnclaimedDeposits: () =>
-      Effect.tryPromise({ try: () => runtime.listUnclaimedDeposits(), catch: toWalletError }),
+      direct
+        ? direct.listUnclaimedDeposits()
+        : Effect.tryPromise({ try: () => runtime.listUnclaimedDeposits(), catch: toWalletError }),
     claimDeposits: () =>
-      Effect.tryPromise({ try: () => runtime.claimDeposits(), catch: toWalletError }),
+      direct
+        ? direct.claimDeposits()
+        : Effect.tryPromise({ try: () => runtime.claimDeposits(), catch: toWalletError }),
     getPolicy: () => Effect.sync(() => runtime.getPolicy()),
     updatePolicy: (patch) => Effect.sync(() => runtime.updatePolicy(patch)),
-    disconnect: () => Effect.promise(() => runtime.disconnect()).pipe(Effect.ignore)
+    disconnect: () =>
+      direct ? direct.disconnect() : Effect.promise(() => runtime.disconnect()).pipe(Effect.ignore)
   })
 }
 
@@ -1213,7 +1304,10 @@ export const makeWalletRuntimeLayer = (options?: {
           ? createPsionicWalletRuntime(options)
           : getPsionicWalletRuntime())
       const service = makeWalletRuntimeServiceFromRuntime(runtime)
-      if (options?.closeOnScopeExit === true || (!options?.runtime && (options?.config || options?.clientOverride))) {
+      if (
+        options?.closeOnScopeExit === true ||
+        (!options?.runtime && (options?.config || options?.clientOverride))
+      ) {
         yield* Effect.addFinalizer(() => service.disconnect())
       }
       return service

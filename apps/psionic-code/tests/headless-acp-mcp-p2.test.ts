@@ -782,7 +782,8 @@ describe("Issue #14765 — Pillar 3: Inverted MCP stdio server (`psionic-code mc
       cwd: tmpDir,
       permissionMode: "auto",
       trustWorkspace: true,
-      loadSettingsPermissions: false
+      loadSettingsPermissions: false,
+      runToolEffect: Effect.runPromise
     })
 
     // 1. Test Content-Length framing over a PassThrough stream pair

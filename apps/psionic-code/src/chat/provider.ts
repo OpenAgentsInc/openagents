@@ -7,27 +7,22 @@ import {
   ExecutionMode,
   FLAGSHIP_PSIONIC_PROBES,
   OPENAGENTS_HELIUM_MODEL_ID,
+  bindProviderRuntime,
   ensureV1BaseUrl,
-  getCachedEndpointServerInfo,
   isSupportedLocalMistral5NanoModel,
   isSupportedLocalModel,
   isSupportedLocalMuseGlimmerModel,
   isSupportedLocalPq4aModel,
   matchCatalogModel,
   optionToEndpoint,
-  probeEndpointServerInfo,
-  probeOpenAiModels,
   readEnv,
-  registerProviderRuntimeBindings,
   type AvailableModelOption,
-  type ResolveEndpointOptions,
+  type ProviderRuntimeAdapter,
+  type ResolveEndpointOptions
 } from "@openagentsinc/agent/psionic-engine/providers/index.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
-import {
-  isExperimentalMistral5NanoEnabled,
-  isExperimentalMuseGlimmerEnabled
-} from "../features.ts"
+import { isExperimentalMistral5NanoEnabled, isExperimentalMuseGlimmerEnabled } from "../features.ts"
 import {
   CloudEndpointBlockedError,
   assertLocalPsionicEndpointUrl,
@@ -49,28 +44,71 @@ import {
 import { readStoredPreferences } from "./preferences.ts"
 import { probeServerInfoEndpoints } from "./responsesWire.ts"
 
-registerProviderRuntimeBindings({
-  get appName() {
-    return PSIONIC_CODE_NAME
-  },
-  get appVersion() {
-    return PSIONIC_CODE_VERSION
-  },
-  get cloud() {
-    return cloudCapabilities
-  },
-  assertLocalPsionicEndpointUrl: (url, opts) => assertLocalPsionicEndpointUrl(url, opts),
-  isForbiddenCloudEndpointUrl: (url) => isForbiddenCloudEndpointUrl(url),
-  isCloudEndpointBlockedError: (err) => err instanceof CloudEndpointBlockedError,
-  makeBlockedEndpointError: (url, reason, message) =>
-    new CloudEndpointBlockedError(url, reason as "non-loopback-inference" | "forbidden-cloud-host", message),
-  normalizePsionicProbeCacheKey: (baseUrl) => normalizePsionicProbeCacheKey(baseUrl),
-  getCachedPsionicServerInfo: (baseUrl) => getCachedPsionicServerInfo(baseUrl),
-  probePsionicServerInfo: (url, opts) => probePsionicServerInfo(url, opts as any),
-  probeServerInfoEndpoints: (url, opts) => probeServerInfoEndpoints(url, opts as any),
-  probePsionicHealthGenerate: (url, opts) => probePsionicHealthGenerate(url, opts as any),
-  readStoredStrictToolsPreference: (homeDir) => readStoredPreferences(homeDir)?.strictTools
-})
+export const psionicCodeProviderRuntime: ProviderRuntimeAdapter =
+  Object.freeze<ProviderRuntimeAdapter>({
+    appName: PSIONIC_CODE_NAME,
+    appVersion: PSIONIC_CODE_VERSION,
+    get cloud() {
+      return cloudCapabilities
+    },
+    assertLocalPsionicEndpointUrl: (url, opts) => assertLocalPsionicEndpointUrl(url, opts),
+    isForbiddenCloudEndpointUrl: (url) => isForbiddenCloudEndpointUrl(url),
+    isCloudEndpointBlockedError: (err) => err instanceof CloudEndpointBlockedError,
+    makeBlockedEndpointError: (url, reason, message) =>
+      new CloudEndpointBlockedError(
+        url,
+        reason as "non-loopback-inference" | "forbidden-cloud-host",
+        message
+      ),
+    normalizePsionicProbeCacheKey: (baseUrl) => normalizePsionicProbeCacheKey(baseUrl),
+    getCachedPsionicServerInfo: (baseUrl) => getCachedPsionicServerInfo(baseUrl),
+    probePsionicServerInfo: (url, opts) => probePsionicServerInfo(url, opts as any),
+    probeServerInfoEndpoints: (url, opts) => probeServerInfoEndpoints(url, opts as any),
+    probePsionicHealthGenerate: (url, opts) => probePsionicHealthGenerate(url, opts as any),
+    readStoredStrictToolsPreference: (homeDir) => readStoredPreferences(homeDir)?.strictTools
+  })
+
+const boundProviderRuntime = bindProviderRuntime(psionicCodeProviderRuntime)
+
+export const {
+  shouldNegotiatePsionicWireV2,
+  probeOpenAiModels,
+  hasNegativeEndpointServerInfoCache,
+  getCachedEndpointServerInfo,
+  probeEndpointServerInfo,
+  parseSseDataPayload,
+  isVisionCapableEndpoint,
+  buildDefaultSystemPrompt,
+  buildOpenAgentsCloudEndpoint,
+  markStrictToolsUnsupportedForEndpoint,
+  buildResponsesChainCacheKey,
+  clearResponsesChainStateForSession,
+  supportsResponsesStoreEndpoint,
+  supportsResponsesCompactEndpoint,
+  serializeAnthropicSystemBlocks,
+  serializeAnthropicMessages,
+  resolveLocalPsionicFallbackEndpoints,
+  buildSessionRetryOptions,
+  parseNonStreamingCompletionResponse,
+  recordProviderCacheTelemetry,
+  getEndpointCacheTelemetry,
+  serializeOpenAiMessages,
+  isPsionicStrictToolsOptedOut,
+  supportsStrictToolsEndpoint,
+  supportsStructuralTagEndpoint,
+  buildProviderRequestSpec,
+  buildPsionicPrewarmKey,
+  markPsionicPrefixWarmed,
+  requestNonStreamingChatTurnAsync,
+  requestNonStreamingChatTurn,
+  iterateSseEvents,
+  streamChatTurn,
+  waitForActiveAgentToolStreamEnd,
+  isPsionicPrefixWarmed,
+  supportsMaxNewTokensZeroPrefixSeed,
+  seedPsionicPromptPrefix,
+  prewarmPsionicQwen4Prefix
+} = boundProviderRuntime
 
 export * from "@openagentsinc/agent/psionic-engine/providers/index.ts"
 export { probeServerInfoEndpoints }
@@ -138,7 +176,8 @@ export async function discoverAvailableModelsDetailed(
     const flagshipResults = await Promise.all(
       activeProbes.map(async (probe) => {
         const models = await probeOpenAiModels(probe.baseUrl, undefined, fetchImpl, 900)
-        const props = models.length > 0 ? await probePsionicServerProps(probe.port, fetchImpl, 500) : undefined
+        const props =
+          models.length > 0 ? await probePsionicServerProps(probe.port, fetchImpl, 500) : undefined
         return { probe, models, props }
       })
     )
@@ -146,7 +185,8 @@ export async function discoverAvailableModelsDetailed(
       for (const m of models) {
         const resolvedContextLimit = props?.contextWindowTokens ?? m.contextLimit
         const cachedSummary = getCachedEndpointServerInfo(probe.baseUrl)
-        const pq4aActive = probe.provider === "psionic-pq4a" && isPq4aLoraPath(props?.activeLoraPath)
+        const pq4aActive =
+          probe.provider === "psionic-pq4a" && isPq4aLoraPath(props?.activeLoraPath)
         const activeCkpt =
           pq4aActive && props?.activeLoraPath
             ? inspectInstalledPq4aLoraCheckpoint(props.activeLoraPath)
@@ -215,7 +255,13 @@ export async function discoverAvailableModelsDetailed(
                 "local/glimmer",
                 "local/psionic-glimmer"
               ]
-            : ["pq4a-local", "local/psionic-pq4a", "local/psionic-qwen4-abliterated", "pq4a", "qwen4-35b-a3b"]
+            : [
+                "pq4a-local",
+                "local/psionic-pq4a",
+                "local/psionic-qwen4-abliterated",
+                "pq4a",
+                "qwen4-35b-a3b"
+              ]
       catalog.push({
         id: spec.id,
         label: spec.label,
@@ -236,7 +282,9 @@ export async function discoverAvailableModelsDetailed(
       if (pq4aOpt) catalog.splice(firstSiblingIdx, 0, pq4aOpt)
     }
     if (cloudCapabilities.cloudEnabled && isOpenAgentsFullCatalogAdmin(cloudAuth)) {
-      catalog.push(...(await cloudCapabilities.probeThirdPartyLocalServers(fetchImpl, probeOpenAiModels)))
+      catalog.push(
+        ...(await cloudCapabilities.probeThirdPartyLocalServers(fetchImpl, probeOpenAiModels))
+      )
     }
   }
   return { models: [...filterModelsForUserVisibility(catalog, cloudAuth)], cloudAuth }
@@ -277,7 +325,13 @@ export function withDownloadableLocalModelsForPicker(
         protocol: "openai",
         baseUrl: "http://127.0.0.1:8093/v1",
         status: "local-installed",
-        aliases: ["pq4a-local", "local/psionic-pq4a", "local/psionic-qwen4-abliterated", "pq4a", "qwen4-35b-a3b"],
+        aliases: [
+          "pq4a-local",
+          "local/psionic-pq4a",
+          "local/psionic-qwen4-abliterated",
+          "pq4a",
+          "qwen4-35b-a3b"
+        ],
         localPsionic: installedPq4a
       })
     } else {
@@ -288,11 +342,20 @@ export function withDownloadableLocalModelsForPicker(
         protocol: "openai",
         baseUrl: "http://127.0.0.1:8093/v1",
         status: "not-installed",
-        aliases: ["pq4a-local", "local/psionic-pq4a", "local/psionic-qwen4-abliterated", "pq4a", "qwen4-35b-a3b"]
+        aliases: [
+          "pq4a-local",
+          "local/psionic-pq4a",
+          "local/psionic-qwen4-abliterated",
+          "pq4a",
+          "qwen4-35b-a3b"
+        ]
       })
     }
   }
-  if (isExperimentalMistral5NanoEnabled(env) && !hasLocalEntry("local/mistral-5-nano", 8095, "psionic-nemochonk")) {
+  if (
+    isExperimentalMistral5NanoEnabled(env) &&
+    !hasLocalEntry("local/mistral-5-nano", 8095, "psionic-nemochonk")
+  ) {
     const installedNano = installedSpecs.find((s) => s.id === "local/mistral-5-nano")
     const nemoBackend =
       process.platform === "linux"
@@ -418,11 +481,15 @@ export const resolveChatSelection = (
         const baseUrl = ensureV1BaseUrl(explicitUrl)
         assertLocalPsionicEndpointUrl(baseUrl, { context: "Explicit inference URL" })
         const apiKey = cloudCapabilities.cloudEnabled
-          ? (options.apiKey ?? readEnv(env, "PSIONIC_API_KEY") ?? readEnv(env, "OA_PSIONIC_ERGO_API_KEY"))
+          ? (options.apiKey ??
+            readEnv(env, "PSIONIC_API_KEY") ??
+            readEnv(env, "OA_PSIONIC_ERGO_API_KEY"))
           : undefined
         const explicitWireApi =
           options.wireApi ??
-          (readEnv(env, "PSIONIC_WIRE_API")?.toLowerCase() === "responses" ? "responses" : undefined)
+          (readEnv(env, "PSIONIC_WIRE_API")?.toLowerCase() === "responses"
+            ? "responses"
+            : undefined)
         const protocol: ChatWireProtocol =
           explicitWireApi === "responses" ? "openai-responses" : "openai"
         const [probed, serverInfo] = await Promise.all([
@@ -471,7 +538,9 @@ export const resolveChatSelection = (
                   protocol,
                   baseUrl,
                   apiKey,
-                  ...(primaryContextLimit !== undefined ? { contextLimit: primaryContextLimit } : {}),
+                  ...(primaryContextLimit !== undefined
+                    ? { contextLimit: primaryContextLimit }
+                    : {}),
                   ...(primaryMaxSlots !== undefined ? { maxSlots: primaryMaxSlots } : {}),
                   ...(serverInfo?.capabilities !== undefined
                     ? { capabilities: serverInfo.capabilities }
@@ -481,13 +550,19 @@ export const resolveChatSelection = (
               ]
         return { mode, endpoint, catalog }
       }
-      const { models: catalog, cloudAuth } = await discoverAvailableModelsDetailed({ ...options, mode, homeDir })
+      const { models: catalog, cloudAuth } = await discoverAvailableModelsDetailed({
+        ...options,
+        mode,
+        homeDir
+      })
       const explicitModel = options.model ?? readEnv(env, "PSIONIC_MODEL")
       const preferredModel = explicitModel ?? savedPrefs?.model
       const installedSpecsById = new Map(
         discoverInstalledLocalPsionicModels(homeDir, env as NodeJS.ProcessEnv).map((s) => [s.id, s])
       )
-      const bootAndReturn = async (matched: AvailableModelOption): Promise<ResolvedChatSelection> => {
+      const bootAndReturn = async (
+        matched: AvailableModelOption
+      ): Promise<ResolvedChatSelection> => {
         const localSpec =
           matched.localPsionic ??
           (options.fetchImpl === undefined &&
@@ -555,7 +630,11 @@ export const resolveChatSelection = (
         return { mode, cloudAuth, endpoint: optionToEndpoint(matched), catalog }
       }
       if (preferredModel) {
-        if (!cloudCapabilities.cloudEnabled && explicitModel && !isSupportedLocalModel(explicitModel)) {
+        if (
+          !cloudCapabilities.cloudEnabled &&
+          explicitModel &&
+          !isSupportedLocalModel(explicitModel)
+        ) {
           throw new ChatProviderError({
             message: `Model '${explicitModel}' is not supported in Psionic Code v0.2. Supported local models: 'local/pq4a', 'local/mistral-5-nano', 'local/muse-glimmer-1.5'.`
           })
@@ -575,7 +654,12 @@ export const resolveChatSelection = (
             (c) => c.status !== "local-installed" && c.status !== "not-installed"
           )
           if (firstLive) {
-            return { mode, cloudAuth, endpoint: { ...optionToEndpoint(firstLive), model: explicitModel }, catalog }
+            return {
+              mode,
+              cloudAuth,
+              endpoint: { ...optionToEndpoint(firstLive), model: explicitModel },
+              catalog
+            }
           }
         }
       }
@@ -595,13 +679,18 @@ export const resolveChatSelection = (
       if (installedPq4a) return bootAndReturn(installedPq4a)
       if (mode !== "cloud") {
         const runningFlagship = catalog.find(
-          (m) => m.status === "live" && m.provider.startsWith("psionic-") && m.provider !== "psionic-pylon"
+          (m) =>
+            m.status === "live" &&
+            m.provider.startsWith("psionic-") &&
+            m.provider !== "psionic-pylon"
         )
         if (runningFlagship) return bootAndReturn(runningFlagship)
       }
       const firstInstalled = catalog.find((m) => m.localPsionic !== undefined)
       if (firstInstalled) return bootAndReturn(firstInstalled)
-      const runningPylon = catalog.find((m) => m.status === "live" && m.provider === "psionic-pylon")
+      const runningPylon = catalog.find(
+        (m) => m.status === "live" && m.provider === "psionic-pylon"
+      )
       if (runningPylon) {
         return { mode, cloudAuth, endpoint: optionToEndpoint(runningPylon), catalog }
       }
@@ -640,8 +729,10 @@ export const resolveChatEndpoint = (
       readEnv(env, "OA_PSIONIC_ERGO_LOCAL_URL") ??
       readEnv(env, "OA_PSIONIC_ERGO_URL")
     const requestedModel = (options.model ?? readEnv(env, "PSIONIC_MODEL"))?.trim().toLowerCase()
-    const wantsMistral5Nano = requestedModel !== undefined && isSupportedLocalMistral5NanoModel(requestedModel)
-    const wantsMuseGlimmer = requestedModel !== undefined && isSupportedLocalMuseGlimmerModel(requestedModel)
+    const wantsMistral5Nano =
+      requestedModel !== undefined && isSupportedLocalMistral5NanoModel(requestedModel)
+    const wantsMuseGlimmer =
+      requestedModel !== undefined && isSupportedLocalMuseGlimmerModel(requestedModel)
     const wantsPq4a = requestedModel === undefined || isSupportedLocalPq4aModel(requestedModel)
     const fastPort = wantsMistral5Nano ? 8095 : wantsMuseGlimmer ? 8096 : 8093
     if (

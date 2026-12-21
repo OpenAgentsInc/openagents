@@ -83,26 +83,24 @@ function asPlainObject(value: unknown): Record<string, unknown> | undefined {
   return value as Record<string, unknown>
 }
 
-export function isValidTrustManifestSha256(
-  digest: string | null | undefined
-): digest is string {
+export function isValidTrustManifestSha256(digest: string | null | undefined): digest is string {
   if (typeof digest !== "string") return false
   const trimmed = digest.trim()
   return SHA256_HEX_RE.test(trimmed) && !ALL_ZERO_SHA256_RE.test(trimmed)
 }
 
-export function isStrictSidecarConfinementEnabled(options: {
-  readonly strictConfinement?: boolean | undefined
-  readonly settingsStrictConfinement?: boolean | undefined
-  readonly env?: Readonly<Record<string, string | undefined>> | undefined
-} = {}): boolean {
+export function isStrictSidecarConfinementEnabled(
+  options: {
+    readonly strictConfinement?: boolean | undefined
+    readonly settingsStrictConfinement?: boolean | undefined
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  } = {}
+): boolean {
   if (options.strictConfinement !== undefined) {
     return options.strictConfinement === true
   }
   const env = options.env ?? process.env
-  const rawEnv = (
-    env["PSIONIC_STRICT_CONFINEMENT"] ?? env["OA_PSIONIC_STRICT_CONFINEMENT"]
-  )
+  const rawEnv = (env["PSIONIC_STRICT_CONFINEMENT"] ?? env["OA_PSIONIC_STRICT_CONFINEMENT"])
     ?.trim()
     .toLowerCase()
   if (rawEnv === "1" || rawEnv === "true" || rawEnv === "on" || rawEnv === "yes") {
@@ -133,10 +131,7 @@ export function extractPsionicSidecarConfinement(
         : undefined
   if (confinedVal === undefined) return undefined
 
-  const rawMech =
-    sb?.["mechanism"] ??
-    rec["sandbox_mechanism"] ??
-    rec["mechanism"]
+  const rawMech = sb?.["mechanism"] ?? rec["sandbox_mechanism"] ?? rec["mechanism"]
   const mechanism =
     typeof rawMech === "string" && rawMech.trim().length > 0 ? rawMech.trim() : "none"
 
@@ -205,16 +200,10 @@ export function formatPsionicResidencySummary(
   if (typeof info.host_anon_bytes === "number" && Number.isFinite(info.host_anon_bytes)) {
     parts.push(`host anon ${formatBytesHumanCompact(info.host_anon_bytes)}`)
   }
-  if (
-    typeof info.peak_footprint_bytes === "number" &&
-    Number.isFinite(info.peak_footprint_bytes)
-  ) {
+  if (typeof info.peak_footprint_bytes === "number" && Number.isFinite(info.peak_footprint_bytes)) {
     parts.push(`peak ${formatBytesHumanCompact(info.peak_footprint_bytes)}`)
   }
-  if (
-    typeof info.in_flight_requests === "number" &&
-    Number.isFinite(info.in_flight_requests)
-  ) {
+  if (typeof info.in_flight_requests === "number" && Number.isFinite(info.in_flight_requests)) {
     parts.push(`in-flight ${Math.max(0, Math.trunc(info.in_flight_requests))}`)
   }
   if (info.draining === true) {
@@ -317,8 +306,7 @@ export function auditSidecarConfinement(
   }
 
   const shortTrust = validTrust ? ` · trust:${extracted.trustManifestSha256!.slice(0, 12)}` : ""
-  const baseBadge =
-    extracted.mechanism !== "none" ? `confined:${extracted.mechanism}` : "confined"
+  const baseBadge = extracted.mechanism !== "none" ? `confined:${extracted.mechanism}` : "confined"
   const badge = `${baseBadge}${shortTrust}`
 
   if (!validTrust && strictMode) {

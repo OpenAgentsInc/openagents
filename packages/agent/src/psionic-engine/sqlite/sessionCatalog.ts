@@ -16,11 +16,8 @@ import * as Option from "effect/Option"
 import * as Scope from "effect/Scope"
 import * as SqlClient from "effect/sql/SqlClient"
 import * as SqlError from "effect/sql/SqlError"
-import { agentEnvRuntime } from "../../agentEnvConfig.ts"
-import {
-  applySessionCatalogMigrations,
-  restrictSqliteFilesToOwner
-} from "./migrations.ts"
+import { syncPersistenceRuntime } from "../../syncPersistenceLayer.ts"
+import { applySessionCatalogMigrations, restrictSqliteFilesToOwner } from "./migrations.ts"
 import {
   DEFAULT_CLAIM_STALE_MS,
   SessionCatalogError,
@@ -122,14 +119,8 @@ const makeSessionCatalogService = Effect.fn("SessionCatalogService.make")(functi
             : ""
 
           if (Option.isNone(existingOpt)) {
-            const initialTurns = Math.max(
-              input.maxTurnNumber ?? 0,
-              input.turnsDelta ?? 0
-            )
-            const initialTokens = Math.max(
-              0,
-              input.totalTokens ?? input.tokensDelta ?? 0
-            )
+            const initialTurns = Math.max(input.maxTurnNumber ?? 0, input.turnsDelta ?? 0)
+            const initialTokens = Math.max(0, input.totalTokens ?? input.tokensDelta ?? 0)
             yield* sql`
               INSERT INTO sessions (
                 session_id,
@@ -669,10 +660,7 @@ const makeSessionCatalogService = Effect.fn("SessionCatalogService.make")(functi
         if (Option.isNone(decoded)) continue
         const row = decoded.value
         const session = toCatalogSessionRecord(row)
-        if (
-          allRequiredTags.length > 0 &&
-          !allRequiredTags.every((t) => session.tags.includes(t))
-        ) {
+        if (allRequiredTags.length > 0 && !allRequiredTags.every((t) => session.tags.includes(t))) {
           continue
         }
         hits.push({
@@ -836,7 +824,12 @@ const makeSessionCatalogService = Effect.fn("SessionCatalogService.make")(functi
   )
 
   const listActiveClaims = Effect.fn("SessionCatalog.listActiveClaims")(
-    function* (options: { readonly nowMs?: number | undefined; readonly staleAfterMs?: number | undefined } = {}) {
+    function* (
+      options: {
+        readonly nowMs?: number | undefined
+        readonly staleAfterMs?: number | undefined
+      } = {}
+    ) {
       const nowMs = options.nowMs ?? Date.now()
       const staleAfterMs = options.staleAfterMs ?? DEFAULT_CLAIM_STALE_MS
       const minHeartbeat = nowMs - staleAfterMs
@@ -860,7 +853,12 @@ const makeSessionCatalogService = Effect.fn("SessionCatalogService.make")(functi
   )
 
   const reapStaleClaims = Effect.fn("SessionCatalog.reapStaleClaims")(
-    function* (options: { readonly nowMs?: number | undefined; readonly staleAfterMs?: number | undefined } = {}) {
+    function* (
+      options: {
+        readonly nowMs?: number | undefined
+        readonly staleAfterMs?: number | undefined
+      } = {}
+    ) {
       const nowMs = options.nowMs ?? Date.now()
       const staleAfterMs = options.staleAfterMs ?? DEFAULT_CLAIM_STALE_MS
       const cutoff = nowMs - staleAfterMs
@@ -967,7 +965,7 @@ let syncExitHookRegistered = false
 
 function closeEntrySafely(entry: CachedSyncCatalogEntry): void {
   try {
-    agentEnvRuntime.runSync(Scope.close(entry.scope, Exit.void))
+    syncPersistenceRuntime.runSync(Scope.close(entry.scope, Exit.void))
   } catch {
     // Ignore close errors on unlinked/corrupted DBs
   }
@@ -1017,13 +1015,12 @@ export function isSqliteCorruptionError(error: unknown): boolean {
       // SQLITE_CORRUPT (11) or SQLITE_NOTADB (26)
       if (primary === 11 || primary === 26) return true
     }
-    const msg =
-      cand instanceof Error
-        ? cand.message
-        : typeof cand === "string"
-          ? cand
-          : ""
-    if (/database disk image is malformed|file is not a database|SQLITE_CORRUPT|SQLITE_NOTADB/i.test(msg)) {
+    const msg = cand instanceof Error ? cand.message : typeof cand === "string" ? cand : ""
+    if (
+      /database disk image is malformed|file is not a database|SQLITE_CORRUPT|SQLITE_NOTADB/i.test(
+        msg
+      )
+    ) {
       return true
     }
   }
@@ -1045,7 +1042,7 @@ function openFreshSyncCatalog(resolvedPath: string): CachedSyncCatalogEntry {
   ensureSyncExitHook()
   const scope = Scope.makeUnsafe()
   try {
-    const context = agentEnvRuntime.runSync(
+    const context = syncPersistenceRuntime.runSync(
       Layer.buildWithScope(sessionCatalogLayer({ dbPath: resolvedPath }), scope)
     )
     const service = Context.get(context, SessionCatalogService)
@@ -1068,7 +1065,7 @@ function openFreshSyncCatalog(resolvedPath: string): CachedSyncCatalogEntry {
     return entry
   } catch (error) {
     try {
-      agentEnvRuntime.runSync(Scope.close(scope, Exit.void))
+      syncPersistenceRuntime.runSync(Scope.close(scope, Exit.void))
     } catch {
       // ignore
     }
@@ -1115,13 +1112,13 @@ export function runSyncWithSessionCatalog<A>(
   const resolvedPath = dbPath === ":memory:" ? ":memory:" : path.resolve(dbPath)
   const catalog = acquireSyncSessionCatalog(resolvedPath)
   try {
-    return agentEnvRuntime.runSync(run(catalog))
+    return syncPersistenceRuntime.runSync(run(catalog))
   } catch (error) {
     if (resolvedPath !== ":memory:" && isSqliteCorruptionError(error)) {
       closeSyncSessionCatalog(resolvedPath)
       purgeCorruptedDbFiles(resolvedPath)
       const rebuilt = acquireSyncSessionCatalog(resolvedPath)
-      return agentEnvRuntime.runSync(run(rebuilt))
+      return syncPersistenceRuntime.runSync(run(rebuilt))
     }
     throw error
   }

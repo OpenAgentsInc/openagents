@@ -11,13 +11,11 @@
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
 import * as Effect from "effect/Effect"
 import type { MemoryScope, VerifiedMemoryFact } from "@openagentsinc/agent/verifiedMemory.ts"
 import type { PsionicMemoryStore } from "../chat/memoryStore.ts"
 import {
   BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS,
-  requestNonStreamingChatTurn,
   type ChatEndpoint,
   type ChatMessage,
   type ProviderRetryOptions
@@ -26,6 +24,7 @@ import type { AgentId } from "../contracts/ids.ts"
 import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts"
 import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import { isProcessAlive, type TaskRuntime, type TaskState } from "../runtime/taskRuntime.ts"
+import { postLocalPsionicChatCompletionText } from "./extraction.ts"
 import {
   DEFAULT_LOCAL_LLM_MEMORY_TIMEOUT_MS,
   makeMetadataRecordKey,
@@ -204,7 +203,8 @@ export function readConsolidationWatermark(memoryDir: string): ConsolidationWate
       ? rec["observedSessionIds"].filter((x): x is string => typeof x === "string" && x.length > 0)
       : []
     const lastConsolidatedAtMs =
-      typeof rec["lastConsolidatedAtMs"] === "number" && Number.isFinite(rec["lastConsolidatedAtMs"])
+      typeof rec["lastConsolidatedAtMs"] === "number" &&
+      Number.isFinite(rec["lastConsolidatedAtMs"])
         ? rec["lastConsolidatedAtMs"]
         : 0
     const totalRuns =
@@ -445,7 +445,10 @@ export class MemoryConsolidator {
     this.minPatternSessions = options.minPatternSessions
     this.enableSkillDrafts = options.enableSkillDrafts !== false
     this.minIntervalMs = Math.max(0, options.minIntervalMs ?? DEFAULT_CONSOLIDATION_MIN_INTERVAL_MS)
-    this.minSessions = Math.max(1, Math.floor(options.minSessions ?? DEFAULT_CONSOLIDATION_MIN_SESSIONS))
+    this.minSessions = Math.max(
+      1,
+      Math.floor(options.minSessions ?? DEFAULT_CONSOLIDATION_MIN_SESSIONS)
+    )
     this.staleLockMs = Math.max(100, options.staleLockMs ?? DEFAULT_CONSOLIDATION_STALE_LOCK_MS)
     this.staleFactMaxAgeMs = Math.max(
       1_000,
@@ -625,7 +628,10 @@ export class MemoryConsolidator {
 
       // 3a. Scrub any leaked secrets
       for (const entry of gathered) {
-        if (!scanForSecretPatterns(entry.fact.value).ok || !scanForSecretPatterns(entry.fact.key).ok) {
+        if (
+          !scanForSecretPatterns(entry.fact.value).ok ||
+          !scanForSecretPatterns(entry.fact.key).ok
+        ) {
           secretsToScrub.push({ scope: entry.fact.scope, key: entry.fact.key })
           removedScopeKeys.add(entry.scopeKey)
         }
@@ -664,7 +670,10 @@ export class MemoryConsolidator {
 
       if (effectiveLocalLlm && (effectiveLocalLlm.callLocalLlm || effectiveLocalLlm.endpoint)) {
         // Fail closed immediately on non-loopback endpoints
-        if (effectiveLocalLlm.endpoint && !isStrictLoopbackUrl(effectiveLocalLlm.endpoint.baseUrl)) {
+        if (
+          effectiveLocalLlm.endpoint &&
+          !isStrictLoopbackUrl(effectiveLocalLlm.endpoint.baseUrl)
+        ) {
           assertLocalPsionicEndpointUrl(effectiveLocalLlm.endpoint.baseUrl, {
             context: "Local-LLM memory consolidation"
           })
@@ -920,7 +929,9 @@ function isValidMemoryScope(value: unknown): value is MemoryScope {
   return value === "user" || value === "project" || value === "session"
 }
 
-export function parseLocalLlmConsolidationPlan(rawText: string): LocalLlmConsolidationPlan | undefined {
+export function parseLocalLlmConsolidationPlan(
+  rawText: string
+): LocalLlmConsolidationPlan | undefined {
   const slice = extractJsonObjectSlice(rawText)
   if (!slice) return undefined
   let parsed: unknown
@@ -1028,17 +1039,11 @@ export async function planLocalLlmMemoryConsolidation(
       })
     } else {
       const endpoint = options.endpoint!
-      assertLocalPsionicEndpointUrl(endpoint.baseUrl, {
-        context: "Local-LLM memory consolidation"
+      rawResponse = await postLocalPsionicChatCompletionText(endpoint, messages, {
+        context: "Local-LLM memory consolidation",
+        signal: controller.signal,
+        fetchImpl: options.fetchImpl
       })
-      const completion = await agentEnvRuntime.runPromise(
-        requestNonStreamingChatTurn(endpoint, messages, {
-          toolChoice: "none",
-          signal: controller.signal,
-          fetchImpl: options.fetchImpl
-        })
-      )
-      rawResponse = completion.text
     }
 
     const plan = parseLocalLlmConsolidationPlan(rawResponse)
@@ -1071,7 +1076,9 @@ export interface PeriodicConsolidationSchedulerOptions {
 }
 
 export interface PeriodicConsolidationScheduler {
-  readonly triggerNow: (override?: ConsolidationRunOptions) => Promise<ConsolidationRunResult | undefined>
+  readonly triggerNow: (
+    override?: ConsolidationRunOptions
+  ) => Promise<ConsolidationRunResult | undefined>
   readonly isDisposed: () => boolean
   readonly dispose: () => void
 }

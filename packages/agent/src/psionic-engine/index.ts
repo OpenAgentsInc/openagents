@@ -214,6 +214,13 @@ import {
   type LocalPsionicProviderOptions
 } from "./providers/LocalPsionicProviderLayer.ts"
 import {
+  LOCAL_ONLY_PROVIDER_RUNTIME_ADAPTER,
+  ProviderRuntimeDefaultLayer,
+  ProviderRuntimeService,
+  ProviderRuntimeServiceNode,
+  type ProviderRuntimeAdapter
+} from "./providers/providerRuntimeService.ts"
+import {
   makeSessionEventBusConfigLayer,
   SessionEventBus,
   SessionEventBusConfig,
@@ -383,10 +390,17 @@ import {
   TurnLoopServiceNode,
   makeTurnLoopService,
   normalizeConstantRoundEffort,
+  type EngineDrivenRoundStepResult,
+  type EngineRoundSynthesisMode,
+  type EngineSessionTurnDriver,
+  type EngineSessionTurnDriverExitInfo,
+  type EngineSessionTurnDriverServices,
   type EngineSteerItem,
   type EngineTurnError,
   type EngineTurnExecutionInput,
   type EngineTurnExecutionResult,
+  type PreparedEngineSessionTurn,
+  type TurnLoopStreamInput,
   type TurnLoopServiceShape
 } from "./TurnLoopService.ts"
 import {
@@ -668,9 +682,16 @@ export {
   type EngineSummarizableTool,
   type EngineTelemetryMetric,
   type EngineToolCallLike,
+  type EngineDrivenRoundStepResult,
+  type EngineRoundSynthesisMode,
+  type EngineSessionTurnDriver,
+  type EngineSessionTurnDriverExitInfo,
+  type EngineSessionTurnDriverServices,
   type EngineTurnError,
   type EngineTurnExecutionInput,
   type EngineTurnExecutionResult,
+  type PreparedEngineSessionTurn,
+  type TurnLoopStreamInput,
   type EvaluateEngineToolInput,
   type EvaluateProvenanceTaintGateInput,
   type ExtractedPatchOperation,
@@ -846,7 +867,12 @@ export const SkillsRegistryNode = makeLocationNode({
 export {
   makeSkillsRegistryLayer,
   SkillsRegistryService,
-  type SkillsRegistryServiceShape
+  type SkillsRegistryServiceShape,
+  LOCAL_ONLY_PROVIDER_RUNTIME_ADAPTER,
+  ProviderRuntimeDefaultLayer,
+  ProviderRuntimeService,
+  ProviderRuntimeServiceNode,
+  type ProviderRuntimeAdapter
 }
 
 /**
@@ -870,6 +896,7 @@ export const PsionicEngineGraph = LayerNode.group([
   SubagentServiceNode,
   GoalServiceNode,
   InferenceProviderRegistryNode,
+  ProviderRuntimeServiceNode,
   TelemetrySinkNode,
   RemoteBridgeSinkNode
 ])
@@ -894,6 +921,7 @@ export interface CompilePsionicEngineOptions {
   readonly telemetrySink?: TelemetrySinkShape | undefined
   readonly remoteBridgeSink?: RemoteBridgeSinkShape | undefined
   readonly skillsRegistry?: SkillsRegistryServiceShape | undefined
+  readonly providerRuntime?: ProviderRuntimeAdapter | undefined
   readonly replacements?: LayerNode.Replacements | undefined
 }
 
@@ -1026,6 +1054,13 @@ export function compilePsionicEngineLayer(
     replacements.push(
       SkillsRegistryNode.replace(
         Layer.succeed(SkillsRegistryService, SkillsRegistryService.of(options.skillsRegistry))
+      )
+    )
+  }
+  if (options.providerRuntime) {
+    replacements.push(
+      ProviderRuntimeServiceNode.replace(
+        Layer.succeed(ProviderRuntimeService, options.providerRuntime)
       )
     )
   }

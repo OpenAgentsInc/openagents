@@ -43,10 +43,7 @@ import {
   type EnginePermissionMode,
   type SandboxNetworkPolicy
 } from "./PermissionService.ts"
-import {
-  InferenceProviderRegistry,
-  InferenceProviderRegistryNode
-} from "./SessionRunner.ts"
+import { InferenceProviderRegistry, InferenceProviderRegistryNode } from "./SessionRunner.ts"
 import { TaskRuntimeService, TaskRuntimeNode } from "./TaskRuntimeService.ts"
 import { TurnLoopService, TurnLoopServiceNode } from "./TurnLoopService.ts"
 import { TurnSnapshotsService } from "./TurnSnapshotsService.ts"
@@ -80,15 +77,17 @@ const VERIFY_ALLOWED_TOOL_SET: ReadonlySet<string> = new Set(VERIFY_SUBAGENT_ALL
 const VERIFY_READ_TOOL_SET: ReadonlySet<string> = new Set(["read", "grep", "glob", "list"])
 
 export interface VerifySubagentToolHooks {
-  readonly onReadToolExecuted?: ((toolName: string, output: WorkspaceToolOutput) => void) | undefined
-  readonly onBashCheckExecuted?: ((command: string, output: WorkspaceToolOutput) => void) | undefined
+  readonly onReadToolExecuted?:
+    | ((toolName: string, output: WorkspaceToolOutput) => void)
+    | undefined
+  readonly onBashCheckExecuted?:
+    | ((command: string, output: WorkspaceToolOutput) => void)
+    | undefined
   readonly onMutationBlocked?: ((toolName: string, detail: string) => void) | undefined
   readonly explicitSandboxDisabled?: boolean | undefined
 }
 
-function parseBashToolArgs(
-  rawArgs: string
-):
+function parseBashToolArgs(rawArgs: string):
   | {
       readonly ok: true
       readonly command: string
@@ -104,7 +103,10 @@ function parseBashToolArgs(
     const rec = parsed as Record<string, unknown>
     const command = typeof rec["command"] === "string" ? rec["command"].trim() : ""
     if (command.length === 0) {
-      return { ok: false, error: "Invalid arguments for bash: 'command' must be a non-empty string." }
+      return {
+        ok: false,
+        error: "Invalid arguments for bash: 'command' must be a non-empty string."
+      }
     }
     return {
       ok: true,
@@ -169,7 +171,8 @@ export function wrapToolsForVerifyArchetype(
           if (rec["run_in_background"] === true) {
             return {
               ok: false,
-              error: "Verify subagent cannot launch background bash tasks (run_in_background is prohibited)."
+              error:
+                "Verify subagent cannot launch background bash tasks (run_in_background is prohibited)."
             }
           }
           if (rec["dangerouslyDisableSandbox"] === true) {
@@ -212,7 +215,8 @@ export function wrapToolsForVerifyArchetype(
             }
             const verdict = isVerifyReadOnlyBashCheckCommand(parsed.command)
             if (!verdict.allowed) {
-              const msg = verdict.reason ?? "Disallowed mutating command in read-only verify subagent."
+              const msg =
+                verdict.reason ?? "Disallowed mutating command in read-only verify subagent."
               hooks?.onMutationBlocked?.("bash", msg)
               return { ok: false, preview: "verify read-only bash violation", content: msg }
             }
@@ -227,13 +231,9 @@ export function wrapToolsForVerifyArchetype(
                 ...ctx.sandbox,
                 ...(forceVerifySandbox ? { enabled: true } : {}),
                 sandboxNetworkPolicy:
-                  ctx.sandbox?.sandboxNetworkPolicy ??
-                  ctx.sandbox?.sandboxNetwork ??
-                  "isolated",
+                  ctx.sandbox?.sandboxNetworkPolicy ?? ctx.sandbox?.sandboxNetwork ?? "isolated",
                 sandboxNetwork:
-                  ctx.sandbox?.sandboxNetwork ??
-                  ctx.sandbox?.sandboxNetworkPolicy ??
-                  "isolated"
+                  ctx.sandbox?.sandboxNetwork ?? ctx.sandbox?.sandboxNetworkPolicy ?? "isolated"
               }
             })
             hooks?.onBashCheckExecuted?.(parsed.command, res)
@@ -314,6 +314,21 @@ export interface RunSubagentInput {
   readonly fetchImpl?:
     | ((input: string | URL | Request, init?: RequestInit) => Promise<Response>)
     | undefined
+  readonly customChildExecution?:
+    | ((ctx: {
+        readonly childSessionId: string
+        readonly effectivePermissionFloor: EnginePermissionMode
+        readonly signal: AbortSignal | undefined
+      }) => Effect.Effect<{
+        readonly text: string
+        readonly usage?: EngineUsage | undefined
+        readonly toolsExecuted: number
+        readonly ok?: boolean | undefined
+        readonly error?: string | undefined
+        readonly mutated?: boolean | undefined
+      }>)
+    | undefined
+  readonly manageForegroundDirectly?: boolean | undefined
 }
 
 export interface SubagentRunResult {
@@ -321,6 +336,9 @@ export interface SubagentRunResult {
   readonly agent: SubagentArchetype
   readonly status: "completed" | "backgrounded"
   readonly text: string
+  readonly ok?: boolean | undefined
+  readonly error?: string | undefined
+  readonly mutated?: boolean | undefined
   readonly taskId?: string | undefined
   readonly outputFile?: string | undefined
   readonly usage?: EngineUsage | undefined
@@ -399,13 +417,9 @@ export const makeSubagentService = Effect.fn("PsionicEngine.SubagentService.make
               ...input.sandbox,
               ...(callerExplicitlyDisabledSandbox ? {} : { enabled: true }),
               sandboxNetworkPolicy:
-                input.sandbox?.sandboxNetworkPolicy ??
-                input.sandbox?.sandboxNetwork ??
-                "isolated",
+                input.sandbox?.sandboxNetworkPolicy ?? input.sandbox?.sandboxNetwork ?? "isolated",
               sandboxNetwork:
-                input.sandbox?.sandboxNetwork ??
-                input.sandbox?.sandboxNetworkPolicy ??
-                "isolated"
+                input.sandbox?.sandboxNetwork ?? input.sandbox?.sandboxNetworkPolicy ?? "isolated"
             }
           : input.sandbox
       let verifierReadCount = 0
@@ -453,6 +467,24 @@ export const makeSubagentService = Effect.fn("PsionicEngine.SubagentService.make
         parentPermissions.getMode(),
         input.permissionFloor
       )
+      if (input.customChildExecution) {
+        const customRes = yield* input.customChildExecution({
+          childSessionId,
+          effectivePermissionFloor: effectiveFloor,
+          signal: effectiveSignal
+        })
+        return {
+          childSessionId,
+          agent: input.agent,
+          status: "completed" as const,
+          text: customRes.text,
+          ...(customRes.ok !== undefined ? { ok: customRes.ok } : {}),
+          ...(customRes.error !== undefined ? { error: customRes.error } : {}),
+          ...(customRes.mutated !== undefined ? { mutated: customRes.mutated } : {}),
+          ...(customRes.usage !== undefined ? { usage: customRes.usage } : {}),
+          toolsExecuted: customRes.toolsExecuted
+        } satisfies SubagentRunResult
+      }
       void effectiveFloor
 
       let childHistory: ReadonlyArray<EngineChatMessage> = []
@@ -512,7 +544,25 @@ export const makeSubagentService = Effect.fn("PsionicEngine.SubagentService.make
     seq += 1
     const childSessionId = `${input.parentSessionId}:sub_${seq}`
     const label =
-      input.description?.trim() || `${input.agent}: ${input.prompt.replace(/\s+/g, " ").slice(0, 64)}`
+      input.description?.trim() ||
+      `${input.agent}: ${input.prompt.replace(/\s+/g, " ").slice(0, 64)}`
+
+    if (input.manageForegroundDirectly && input.customChildExecution) {
+      return yield* executeChildForeground(childSessionId, input, input.signal).pipe(
+        Effect.catch((err) => {
+          const errMsg = err instanceof Error ? err.message : String(err)
+          return Effect.succeed<SubagentRunResult>({
+            childSessionId,
+            agent: input.agent,
+            status: "completed",
+            ok: false,
+            error: errMsg,
+            text: `Subagent error: ${errMsg}`,
+            toolsExecuted: 0
+          })
+        })
+      )
+    }
 
     if (input.runInBackground) {
       const subId = makeAgentId(childSessionId)
@@ -659,10 +709,5 @@ export const SubagentServiceLayer = Layer.effect(SubagentService, makeSubagentSe
 export const SubagentServiceNode = makeLocationNode({
   service: SubagentService,
   layer: SubagentServiceLayer,
-  deps: [
-    TurnLoopServiceNode,
-    InferenceProviderRegistryNode,
-    PermissionServiceNode,
-    TaskRuntimeNode
-  ]
+  deps: [TurnLoopServiceNode, InferenceProviderRegistryNode, PermissionServiceNode, TaskRuntimeNode]
 })

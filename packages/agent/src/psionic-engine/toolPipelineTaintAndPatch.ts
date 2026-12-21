@@ -20,7 +20,14 @@ import {
 } from "./TurnContextBuilder.ts"
 import type { EngineProvenance } from "./contracts.ts"
 
-export const FILE_PRECONDITION_TOOLS = new Set(["write", "write_file", "edit", "edit_file", "patch", "notebook_edit"])
+export const FILE_PRECONDITION_TOOLS = new Set([
+  "write",
+  "write_file",
+  "edit",
+  "edit_file",
+  "patch",
+  "notebook_edit"
+])
 
 export type ProvenanceEscalationSink =
   | "permission_settings_mutation"
@@ -37,8 +44,15 @@ export interface ProvenanceEscalationSinkMatch {
 
 export interface GuardianAnchoredMessageLike extends ProvenanceTaggedMessageLike {
   readonly origin?:
-    | "user_authored" | "subagent_summary" | "tool_output" | "mcp_response"
-    | "skill_body" | "hook_output" | "system" | (string & {}) | undefined
+    | "user_authored"
+    | "subagent_summary"
+    | "tool_output"
+    | "mcp_response"
+    | "skill_body"
+    | "hook_output"
+    | "system"
+    | (string & {})
+    | undefined
   readonly isSubagentSummary?: boolean | undefined
   readonly immutableUserPrompt?: string | undefined
 }
@@ -96,7 +110,16 @@ export function extractRawTargetPathFromObject(
   parsed: Record<string, unknown> | undefined
 ): string | undefined {
   if (!parsed) return undefined
-  for (const key of ["filePath", "file_path", "path", "notebook_path", "notebookPath", "targetPath", "destination", "toPath"]) {
+  for (const key of [
+    "filePath",
+    "file_path",
+    "path",
+    "notebook_path",
+    "notebookPath",
+    "targetPath",
+    "destination",
+    "toPath"
+  ]) {
     const val = parsed[key]
     if (typeof val === "string" && val.trim().length > 0) {
       return val.trim()
@@ -166,13 +189,19 @@ export function extractPatchOperations(rawArgs: string): ReadonlyArray<Extracted
           const newTarget = stripDiffPrefix(line.slice(4))
           if (pendingOld === "/dev/null" && newTarget !== "/dev/null" && newTarget.length > 0) {
             ops.push({ kind: "add", rawPath: newTarget })
-          } else if (newTarget === "/dev/null" && pendingOld !== "/dev/null" && pendingOld.length > 0) {
+          } else if (
+            newTarget === "/dev/null" &&
+            pendingOld !== "/dev/null" &&
+            pendingOld.length > 0
+          ) {
             ops.push({ kind: "delete", rawPath: pendingOld })
           } else if (newTarget !== "/dev/null" && newTarget.length > 0) {
             ops.push({
               kind: "update",
               rawPath: pendingOld !== "/dev/null" && pendingOld.length > 0 ? pendingOld : newTarget,
-              ...(pendingOld !== "/dev/null" && pendingOld !== newTarget ? { moveToRawPath: newTarget } : {})
+              ...(pendingOld !== "/dev/null" && pendingOld !== newTarget
+                ? { moveToRawPath: newTarget }
+                : {})
             })
           }
           pendingOld = undefined
@@ -569,7 +598,10 @@ function stripShellWrappers(words: ReadonlyArray<string>): ReadonlyArray<string>
     const base = path.basename(w)
     if (base === "env" || base === "command" || base === "nohup" || base === "nice") {
       idx += 1
-      while (idx < words.length && (words[idx]!.startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[idx]!))) {
+      while (
+        idx < words.length &&
+        (words[idx]!.startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[idx]!))
+      ) {
         idx += 1
       }
       continue
@@ -745,7 +777,9 @@ function detectShellEscalationSink(
           remoteSpec !== undefined &&
           !remoteSpec.includes("://") &&
           !remoteSpec.includes("@") &&
-          (remoteSpec.startsWith("/") || remoteSpec.startsWith("./") || remoteSpec.startsWith("../")) &&
+          (remoteSpec.startsWith("/") ||
+            remoteSpec.startsWith("./") ||
+            remoteSpec.startsWith("../")) &&
           fs.existsSync(path.resolve(cwd, remoteSpec))
         if (!isExplicitLocalDir) {
           return {
@@ -861,8 +895,14 @@ function detectShellEscalationSink(
         }
       }
     }
-    if ((bin === "npm" || bin === "pnpm" || bin === "cargo") && argv[1]?.toLowerCase() === "publish") {
-      return { sink: "outbound_network_or_publish", detail: `package registry publish ('${bin} publish')` }
+    if (
+      (bin === "npm" || bin === "pnpm" || bin === "cargo") &&
+      argv[1]?.toLowerCase() === "publish"
+    ) {
+      return {
+        sink: "outbound_network_or_publish",
+        detail: `package registry publish ('${bin} publish')`
+      }
     }
     if (bin === "gh") {
       const ghNonFlags = argv.slice(1).filter((a) => !a.startsWith("-"))
@@ -875,16 +915,23 @@ function detectShellEscalationSink(
         (ghGroup === "gist" && /^(?:create|edit|delete)$/i.test(ghAction ?? "")) ||
         (ghGroup === "repo" && /^(?:create|delete|fork|rename|archive)$/i.test(ghAction ?? "")) ||
         (ghGroup === "api" &&
-          argv.slice(1).some((a, idx, rest) =>
-            a === "-f" ||
-            a === "-F" ||
-            a.startsWith("--field") ||
-            a.startsWith("--raw-field") ||
-            a.startsWith("--input") ||
-            ((a === "-X" || a === "--method") && /^(?:POST|PUT|PATCH|DELETE)$/i.test(rest[idx + 1] ?? ""))
-          ))
+          argv
+            .slice(1)
+            .some(
+              (a, idx, rest) =>
+                a === "-f" ||
+                a === "-F" ||
+                a.startsWith("--field") ||
+                a.startsWith("--raw-field") ||
+                a.startsWith("--input") ||
+                ((a === "-X" || a === "--method") &&
+                  /^(?:POST|PUT|PATCH|DELETE)$/i.test(rest[idx + 1] ?? ""))
+            ))
       if (isGhMutatingSub) {
-        return { sink: "outbound_network_or_publish", detail: `outbound GitHub mutation ('gh ${ghGroup ?? ""}')` }
+        return {
+          sink: "outbound_network_or_publish",
+          detail: `outbound GitHub mutation ('gh ${ghGroup ?? ""}')`
+        }
       }
     }
   }
@@ -943,7 +990,10 @@ export function detectHighPrivilegeEscalationSink(
   if (parsed) {
     const priceMsat = parsed["priceMsat"] ?? parsed["quotedMsat"] ?? parsed["maxCallMsat"]
     const usdMicros = parsed["usdMicros"] ?? parsed["priceUsdMicros"] ?? parsed["quotedUsdMicros"]
-    if ((typeof priceMsat === "number" && priceMsat > 0) || (typeof usdMicros === "number" && usdMicros > 0)) {
+    if (
+      (typeof priceMsat === "number" && priceMsat > 0) ||
+      (typeof usdMicros === "number" && usdMicros > 0)
+    ) {
       return { sink: "x402_spend", detail: `paid capability invocation on '${cleanName}'` }
     }
   }
@@ -1068,8 +1118,7 @@ export function computeGuardianAnchoredProvenanceWindow(
     }
   }
 
-  let dominant: EngineProvenance =
-    lastUserAuthoredIndex >= 0 ? "UserAuthored" : "SystemPolicy"
+  let dominant: EngineProvenance = lastUserAuthoredIndex >= 0 ? "UserAuthored" : "SystemPolicy"
   const untrustedSources: Array<string> = []
   const seenSources = new Set<string>()
 
@@ -1082,7 +1131,11 @@ export function computeGuardianAnchoredProvenanceWindow(
       const label =
         msg.toolName ||
         matchedCall?.name ||
-        (msg.origin ? `origin:${msg.origin}` : msg.role === "user" ? "untrusted_webhook" : "external_input")
+        (msg.origin
+          ? `origin:${msg.origin}`
+          : msg.role === "user"
+            ? "untrusted_webhook"
+            : "external_input")
       if (!seenSources.has(label)) {
         seenSources.add(label)
         untrustedSources.push(label)
@@ -1110,8 +1163,7 @@ export function evaluateProvenanceTaintGate(
       : undefined)
 
   const isTainted =
-    input.sessionTainted === true ||
-    Boolean(window && window.hasUntrustedExternalSinceLastUserTurn)
+    input.sessionTainted === true || Boolean(window && window.hasUntrustedExternalSinceLastUserTurn)
 
   if (!isTainted) {
     return {

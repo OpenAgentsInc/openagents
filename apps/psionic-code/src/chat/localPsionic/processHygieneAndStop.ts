@@ -65,16 +65,14 @@ function stripDeletedSuffix(rawPath: string): { readonly path: string; readonly 
 }
 
 function normalizePathPrefixForCompare(p: string, platform: NodeJS.Platform): string {
-  const normalized = platform === "win32" ? p.replaceAll("/", "\\").toLowerCase() : p.replaceAll("\\", "/")
+  const normalized =
+    platform === "win32" ? p.replaceAll("/", "\\").toLowerCase() : p.replaceAll("\\", "/")
   return normalized.endsWith(platform === "win32" ? "\\" : "/")
     ? normalized
     : `${normalized}${platform === "win32" ? "\\" : "/"}`
 }
 
-function resolveCanonicalPath(
-  filePath: string,
-  realpathImpl: (p: string) => string
-): string {
+function resolveCanonicalPath(filePath: string, realpathImpl: (p: string) => string): string {
   try {
     return realpathImpl(filePath)
   } catch {
@@ -281,7 +279,10 @@ export async function probeListeningProcessExecutable(
 export function isStaleOrEphemeralServerBinary(
   runningBinPath: string | undefined,
   expectedBinPath: string,
-  deps: Pick<LocalPsionicProcessProbeDeps, "existsSync" | "realpathSync" | "platform" | "tmpDir"> & {
+  deps: Pick<
+    LocalPsionicProcessProbeDeps,
+    "existsSync" | "realpathSync" | "platform" | "tmpDir"
+  > & {
     readonly runningExistsOnDisk?: boolean | undefined
   } = {}
 ): StaleServerBinaryAssessment {
@@ -297,8 +298,7 @@ export function isStaleOrEphemeralServerBinary(
     return { stale: false, runningPath: undefined, expectedPath: expectedClean }
   }
 
-  const runningExists =
-    !flaggedDeleted && (deps.runningExistsOnDisk ?? existsImpl(cleanRunning))
+  const runningExists = !flaggedDeleted && (deps.runningExistsOnDisk ?? existsImpl(cleanRunning))
   const expectedExists = expectedClean.length > 0 && existsImpl(expectedClean)
 
   if (!expectedExists) {

@@ -728,7 +728,9 @@ describe("RC-10 + RC-11 + RC-12: chatApp & keymap Interactive TUI Hub Wiring", (
       expect(dispatcher.openModal("export")).toBe(true)
       const exportState = coordinator.stack.top()?.descriptor.getState() as { filePath: string }
       const expectedFile = path.resolve(cwd, exportState.filePath)
-      expect(expectedFile.startsWith(path.join(homeDir, ".openagents", "psionic-code", "exports"))).toBe(true)
+      expect(
+        expectedFile.startsWith(path.join(homeDir, ".openagents", "psionic-code", "exports"))
+      ).toBe(true)
       expect(expectedFile.startsWith(cwd)).toBe(false)
       // Default destination is 'file' -> Enter writes file to disk
       coordinator.dispatchKey(mkKey("return", { sequence: "\r" }))
@@ -936,10 +938,19 @@ describe("RC-10 + RC-11 + RC-12: chatApp & keymap Interactive TUI Hub Wiring", (
       expect(dispatcher.getWarnings()).toEqual([])
 
       const chatAppSrc = fs.readFileSync(path.resolve(__dirname, "../src/tui/chatApp.ts"), "utf8")
-      const composerSrc = fs.readFileSync(
+      const composerDir = path.resolve(__dirname, "../src/tui/composer")
+      const composerSliceFiles = fs
+        .readdirSync(composerDir)
+        .filter((name) => name.endsWith(".ts"))
+        .sort()
+        .map((name) => path.join(composerDir, name))
+      const composerSources = [
         path.resolve(__dirname, "../src/tui/composerController.ts"),
-        "utf8"
-      )
+        path.resolve(__dirname, "../src/tui/composerControllerHelpers.ts"),
+        path.resolve(__dirname, "../src/tui/composerHelpers.ts"),
+        ...composerSliceFiles
+      ].map((filePath) => fs.readFileSync(filePath, "utf8"))
+      const composerSrc = composerSources.join("\n")
       expect(chatAppSrc).not.toContain('if (key.ctrl && !key.meta && key.name === "p")')
       expect(composerSrc).not.toContain('if (key.ctrl && !key.meta && key.name === "p")')
       expect(composerSrc).toContain('if (key.ctrl && key.shift && !key.meta && key.name === "p")')
@@ -1031,7 +1042,11 @@ describe("RC-10 + RC-11 + RC-12: chatApp & keymap Interactive TUI Hub Wiring", (
     it("wires doctor auto-rerun on empty checks, memory instructionFiles + onOpenInEditor, team members + mailboxMessages, and context compact/open-mcp", async () => {
       const cwd = makeTempDir("psionic-rc10-sec-")
       const homeDir = makeTempDir("psionic-rc10-sec-home-")
-      fs.writeFileSync(path.join(cwd, "AGENTS.md"), "# Workspace Rules\nKeep tests green.\n", "utf8")
+      fs.writeFileSync(
+        path.join(cwd, "AGENTS.md"),
+        "# Workspace Rules\nKeep tests green.\n",
+        "utf8"
+      )
 
       const coordinator = createChatAppModalCoordinator()
       const session = new ChatSession(

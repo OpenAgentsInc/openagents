@@ -85,9 +85,7 @@ export interface FinishedToolEntry<
   readonly result: TResult
 }
 
-export type SupervisedEffectPromiseRunner = <A, E>(
-  effect: Effect.Effect<A, E>
-) => Promise<A>
+export type SupervisedEffectPromiseRunner = <A, E>(effect: Effect.Effect<A, E>) => Promise<A>
 
 export interface StreamingToolExecutorOptions<
   TResult,
@@ -138,11 +136,7 @@ export interface StreamingToolExecutorOptions<
     | undefined
 }
 
-interface InternalToolEntry<
-  TResult,
-  TCall extends EngineToolCall,
-  TEvent
-> {
+interface InternalToolEntry<TResult, TCall extends EngineToolCall, TEvent> {
   readonly index: number
   readonly call: TCall
   readonly metadata: StreamingToolMetadata
@@ -310,8 +304,7 @@ export class StreamingToolExecutor<
     }
     const index = this.entries.length
     const callId =
-      metadata.callId ??
-      makeToolCallId(call.id.trim().length > 0 ? call.id : `call_${index}`)
+      metadata.callId ?? makeToolCallId(call.id.trim().length > 0 ? call.id : `call_${index}`)
     const entry: InternalToolEntry<TResult, TCall, TEvent> = {
       index,
       call,
@@ -464,16 +457,27 @@ export class StreamingToolExecutor<
   }
 
   discardEffect(reason = "stream_discarded"): Effect.Effect<void> {
+    const self = this
     return Effect.suspend(() => {
-      this.discarded = true
-      this.pendingLiveEvents.length = 0
-      this.abortBatch(reason)
-      if (this.inFlightPromises.size === 0) {
-        this.detachTurnListener()
-        this.notifyWaiters()
+      self.discarded = true
+      self.pendingLiveEvents.length = 0
+      self.abortBatch(reason)
+      if (self.inFlightPromises.size === 0 && self.activeInFlight === 0) {
+        self.detachTurnListener()
+        self.notifyWaiters()
         return Effect.void
       }
-      return Effect.promise(() => this.discard(reason))
+      return Effect.gen(function* () {
+        if (self.inFlightPromises.size > 0) {
+          yield* Effect.promise(() => self.discard(reason))
+        }
+        while (self.activeInFlight > 0) {
+          yield* self.waitForProgressEffect()
+        }
+        self.pendingLiveEvents.length = 0
+        self.detachTurnListener()
+        self.notifyWaiters()
+      })
     })
   }
 
@@ -766,33 +770,29 @@ export const makeStreamingToolExecutorService = Effect.fn(
   const _bus = yield* SessionEventBus
   void _bus
 
-  const makeScoped = Effect.fn("PsionicEngine.StreamingToolExecutorService.makeScoped")(
-    function* <
-      TResult,
-      TCall extends EngineToolCall = EngineToolCall,
-      TEvent = EngineTurnEvent
-    >(options: Omit<StreamingToolExecutorOptions<TResult, TCall, TEvent>, "runEffectPromise">) {
-      const fiberSet = yield* FiberSet.make<unknown, unknown>()
-      const runEffectPromise = yield* FiberSet.runtimePromise(fiberSet)<never>().pipe(
-        withoutParentSpan
-      )
-      const forkIntoSet = yield* FiberSet.runtime(fiberSet)<never>().pipe(withoutParentSpan)
-      const executor = new StreamingToolExecutor<TResult, TCall, TEvent>({
-        ...options,
-        runEffectPromise: <A, E>(eff: Effect.Effect<A, E>) =>
-          runEffectPromise(eff) as Promise<A>,
-        forkSupervisedEffect: (eff) => {
-          forkIntoSet(eff)
-        }
-      })
-      yield* Effect.addFinalizer(() =>
-        FiberSet.clear(fiberSet).pipe(
-          Effect.andThen(executor.discardEffect("scope_closed"))
-        )
-      )
-      return executor
-    }
-  )
+  const makeScoped = Effect.fn("PsionicEngine.StreamingToolExecutorService.makeScoped")(function* <
+    TResult,
+    TCall extends EngineToolCall = EngineToolCall,
+    TEvent = EngineTurnEvent
+  >(options: Omit<StreamingToolExecutorOptions<TResult, TCall, TEvent>, "runEffectPromise">) {
+    const fiberSet = yield* FiberSet.make<unknown, unknown>()
+    const runEffectPromise =
+      yield* FiberSet.runtimePromise(fiberSet)<never>().pipe(withoutParentSpan)
+    const forkIntoSet = yield* FiberSet.runtime(fiberSet)<never>().pipe(withoutParentSpan)
+    const executor = new StreamingToolExecutor<TResult, TCall, TEvent>({
+      ...options,
+      runEffectPromise: <A, E>(eff: Effect.Effect<A, E>) => runEffectPromise(eff) as Promise<A>,
+      forkSupervisedEffect: (eff) => {
+        forkIntoSet(eff)
+      }
+    })
+    yield* Effect.addFinalizer(() =>
+      executor
+        .discardEffect("scope_closed")
+        .pipe(Effect.timeoutOption("1500 millis"), Effect.andThen(FiberSet.clear(fiberSet)))
+    )
+    return executor
+  })
 
   return StreamingToolExecutorService.of({
     makeScoped

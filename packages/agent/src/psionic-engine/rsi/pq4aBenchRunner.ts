@@ -126,7 +126,8 @@ export function generateSplitMix64ColdPrefillPrompt(options: {
   const pos2 = Math.max(pos1 + 8, Math.floor(count * 0.5))
   const pos3 = Math.max(pos2 + 8, Math.floor(count * 0.85))
 
-  let st = (options.seed ^ BigInt(String(options.nonceNs).replace(/[^0-9]/g, "") || "1")) & SPLITMIX64_MASK
+  let st =
+    (options.seed ^ BigInt(String(options.nonceNs).replace(/[^0-9]/g, "") || "1")) & SPLITMIX64_MASK
   const chunks: Array<string> = [headerTag]
   const vocabLen = BigInt(FILLER_VOCAB.length)
 
@@ -253,8 +254,7 @@ export async function runColdPrefillSweep(options: {
     wordCount: 256
   })
   const calRes = await runCompletionsPrefillCall(serverOrigin, calSpec.prompt, 0, 30_000, fetchImpl)
-  const tokensPerWord =
-    calRes.ok && calRes.promptTokens > 64 ? calRes.promptTokens / 256 : 1.45
+  const tokensPerWord = calRes.ok && calRes.promptTokens > 64 ? calRes.promptTokens / 256 : 1.45
 
   const probes: Array<ColdPrefillProbeResult> = []
   let cold4k = 0
@@ -275,9 +275,7 @@ export async function runColdPrefillSweep(options: {
     })
     const run = await runCompletionsPrefillCall(serverOrigin, spec.prompt, 0, 180_000, fetchImpl)
     const tokPerSec =
-      run.ok && run.promptTokens > 0
-        ? roundTo(run.promptTokens / (run.elapsedMs / 1000), 2)
-        : 0
+      run.ok && run.promptTokens > 0 ? roundTo(run.promptTokens / (run.elapsedMs / 1000), 2) : 0
     probes.push({
       targetTokens: rawTarget,
       actualPromptTokens: run.promptTokens,
@@ -302,9 +300,7 @@ export async function runColdPrefillSweep(options: {
     })
     const run = await runCompletionsPrefillCall(serverOrigin, spec.prompt, 48, 300_000, fetchImpl)
     const tokPerSec =
-      run.ok && run.promptTokens > 0
-        ? roundTo(run.promptTokens / (run.elapsedMs / 1000), 2)
-        : 0
+      run.ok && run.promptTokens > 0 ? roundTo(run.promptTokens / (run.elapsedMs / 1000), 2) : 0
     const passkeys = spec.passkeys!
     let hits = 0
     const upperOut = run.text.toUpperCase()
@@ -374,7 +370,11 @@ export async function withPq4aBenchLock<T>(
   let acquired = false
   while (!acquired) {
     try {
-      const fd = fs.openSync(lockPath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o600)
+      const fd = fs.openSync(
+        lockPath,
+        fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY,
+        0o600
+      )
       fs.writeSync(fd, `${payload}\n`)
       fs.closeSync(fd)
       acquired = true
@@ -479,11 +479,13 @@ export function parseServerResidencyInfo(payload: unknown): ServerResidencySnaps
   }
 }
 
-export async function fetchServerResidencyInfo(options: {
-  readonly baseUrl?: string | undefined
-  readonly timeoutMs?: number | undefined
-  readonly fetchImpl?: typeof fetch | undefined
-} = {}): Promise<ServerResidencySnapshot | undefined> {
+export async function fetchServerResidencyInfo(
+  options: {
+    readonly baseUrl?: string | undefined
+    readonly timeoutMs?: number | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+  } = {}
+): Promise<ServerResidencySnapshot | undefined> {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch
   const rawBase = options.baseUrl ?? process.env["PQ4A_BENCH_URL"] ?? "http://127.0.0.1:8093/v1"
   const serverOrigin = rawBase.replace(/\/v1\/?$/, "").replace(/\/+$/, "")
@@ -615,11 +617,13 @@ export function parseServerRooflineInfo(payload: unknown): ServerRooflineSnapsho
   }
 }
 
-export async function fetchServerRooflineInfo(options: {
-  readonly baseUrl?: string | undefined
-  readonly timeoutMs?: number | undefined
-  readonly fetchImpl?: typeof fetch | undefined
-} = {}): Promise<ServerRooflineSnapshot | undefined> {
+export async function fetchServerRooflineInfo(
+  options: {
+    readonly baseUrl?: string | undefined
+    readonly timeoutMs?: number | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+  } = {}
+): Promise<ServerRooflineSnapshot | undefined> {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch
   const rawBase = options.baseUrl ?? process.env["PQ4A_BENCH_URL"] ?? "http://127.0.0.1:8093/v1"
   const serverOrigin = rawBase.replace(/\/v1\/?$/, "").replace(/\/+$/, "")
@@ -656,10 +660,12 @@ export function computePctOfPracticalCeiling(
  * Extracts explicit throughput stretch goals (e.g. "reach 260 tok/s", "target 300 tps")
  * from an `/rsi` objective string so targets exceeding `100%` of physics are flagged upfront.
  */
-export function extractStretchTargetTokPerSec(objective: string): {
-  readonly targetTokPerSec: number
-  readonly metricKind: "prefill" | "decode"
-} | undefined {
+export function extractStretchTargetTokPerSec(objective: string):
+  | {
+      readonly targetTokPerSec: number
+      readonly metricKind: "prefill" | "decode"
+    }
+  | undefined {
   const lower = objective.toLowerCase()
   const metricKind: "prefill" | "decode" = lower.includes("prefill") ? "prefill" : "decode"
   // Match "from X to Y tok/s" or "-> Y tok/s" first, otherwise highest stated "<num> tok/s | tps | tokens/s".
@@ -742,13 +748,25 @@ export function buildInferenceTheoryReport(input: {
   if (rf) {
     lines.push("## Measured Hardware & Checkpoint Roofline (`GET /server_info`)")
     lines.push("")
-    lines.push(`- **Model / Backend:** \`${rf.modelId ?? "local/pq4a"}\` on \`${rf.backend ?? "psionic"}\` (probe source: \`${rf.source}\`, GEMM: \`${rf.gemmSource}\`)`)
+    lines.push(
+      `- **Model / Backend:** \`${rf.modelId ?? "local/pq4a"}\` on \`${rf.backend ?? "psionic"}\` (probe source: \`${rf.source}\`, GEMM: \`${rf.gemmSource}\`)`
+    )
     lines.push(`- **Measured Copy Bandwidth:** \`${rf.bandwidthGbs.toFixed(2)} GB/s\``)
-    lines.push(`- **Measured FP16 GEMM Throughput:** \`${rf.peakTflops4k.toFixed(2)} TFLOP/s\` peak (\`4096^3\`), \`${rf.sustainedTflops8k.toFixed(2)} TFLOP/s\` sustained (\`8192^3\`)`)
-    lines.push(`- **Single-Stream Step Bytes (\`c1\`):** \`${(rf.c1StepBytes / 1e6).toFixed(1)} MB\` (verify: \`${(rf.verifyBytes / 1e6).toFixed(1)} MB\`, draft: \`${(rf.draftBytes / 1e6).toFixed(1)} MB\`)`)
-    lines.push(`- **Practical \`c1\` Decode Ceiling:** \`${rf.ceilingC1TokPerSec.toFixed(2)} tok/s\``)
-    lines.push(`- **Practical \`cN\` Aggregate Ceiling:** \`${rf.ceilingCnTokPerSec.toFixed(2)} tok/s\``)
-    lines.push(`- **Practical Cold Prefill Ceilings:** \`4K\`: \`${rf.ceilingPrefill4kTokPerSec} tok/s\` · \`32K\`: \`${rf.ceilingPrefill32kTokPerSec} tok/s\``)
+    lines.push(
+      `- **Measured FP16 GEMM Throughput:** \`${rf.peakTflops4k.toFixed(2)} TFLOP/s\` peak (\`4096^3\`), \`${rf.sustainedTflops8k.toFixed(2)} TFLOP/s\` sustained (\`8192^3\`)`
+    )
+    lines.push(
+      `- **Single-Stream Step Bytes (\`c1\`):** \`${(rf.c1StepBytes / 1e6).toFixed(1)} MB\` (verify: \`${(rf.verifyBytes / 1e6).toFixed(1)} MB\`, draft: \`${(rf.draftBytes / 1e6).toFixed(1)} MB\`)`
+    )
+    lines.push(
+      `- **Practical \`c1\` Decode Ceiling:** \`${rf.ceilingC1TokPerSec.toFixed(2)} tok/s\``
+    )
+    lines.push(
+      `- **Practical \`cN\` Aggregate Ceiling:** \`${rf.ceilingCnTokPerSec.toFixed(2)} tok/s\``
+    )
+    lines.push(
+      `- **Practical Cold Prefill Ceilings:** \`4K\`: \`${rf.ceilingPrefill4kTokPerSec} tok/s\` · \`32K\`: \`${rf.ceilingPrefill32kTokPerSec} tok/s\``
+    )
     lines.push(`- **Max Full-Context Hybrid Slots:** \`${rf.maxFullCtxSlots}\``)
     if (
       rf.gpuResidentBytes !== undefined ||
@@ -787,8 +805,12 @@ export function buildInferenceTheoryReport(input: {
   lines.push("")
   lines.push("## Measurement & Promotion Discipline (`SYB-01` / `SYB-02`)")
   lines.push("")
-  lines.push("1. Never trust `N = 1` means: require `--reps 6` `P50` medians and serialized interleaved `ctl -> cand -> ctl` (`cand > max(ctl_pre, ctl_post)` and `<= 3.0%` secondary regression).")
-  lines.push("2. Compute decode strictly from server `usage` stats `(outputTokens - 1) / (t_last - t_first)`, report cold SplitMix64 `4K/32K` prefill separately from warm `prewarmPrefix()`, and reject `LOOP`, `ON_BATTERY`, or `ENV_DRIFT` runs.")
+  lines.push(
+    "1. Never trust `N = 1` means: require `--reps 6` `P50` medians and serialized interleaved `ctl -> cand -> ctl` (`cand > max(ctl_pre, ctl_post)` and `<= 3.0%` secondary regression)."
+  )
+  lines.push(
+    "2. Compute decode strictly from server `usage` stats `(outputTokens - 1) / (t_last - t_first)`, report cold SplitMix64 `4K/32K` prefill separately from warm `prewarmPrefix()`, and reject `LOOP`, `ON_BATTERY`, or `ENV_DRIFT` runs."
+  )
   lines.push("")
 
   return {

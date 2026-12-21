@@ -28,7 +28,10 @@ export const TRANSCRIPT_LEVEL_OUTPUTS_REMOVED = 2 as const
 export const TRANSCRIPT_LEVEL_USER_ONLY = 3 as const
 export const TRANSCRIPT_LEVEL_OMITTED = 4 as const
 export const TRANSCRIPT_LEVELS = [
-  TRANSCRIPT_LEVEL_FULL, TRANSCRIPT_LEVEL_OUTPUTS_CLIPPED, TRANSCRIPT_LEVEL_OUTPUTS_REMOVED, TRANSCRIPT_LEVEL_USER_ONLY,
+  TRANSCRIPT_LEVEL_FULL,
+  TRANSCRIPT_LEVEL_OUTPUTS_CLIPPED,
+  TRANSCRIPT_LEVEL_OUTPUTS_REMOVED,
+  TRANSCRIPT_LEVEL_USER_ONLY,
   TRANSCRIPT_LEVEL_OMITTED
 ] as const
 export type CompactionTranscriptLevel = (typeof TRANSCRIPT_LEVELS)[number]
@@ -47,72 +50,144 @@ export const MID_TURN_LEDGER_MAX_CHARS = 4_500
 export const SHAKE_DEFAULT_TARGET_BUDGET_RATIO = 0.45
 export const SHAKE_MIN_COMPRESSION_RATIO = 0.25
 export interface CompactionToolCallLike {
-  readonly id: string; readonly name: string; readonly arguments: string; readonly kind?: "function" | "custom" | undefined;
-  readonly callType?: "function" | "custom" | undefined; readonly thoughtSignature?: string | undefined;
-  readonly thoughtSignatureModelId?: string | undefined; readonly extraContent?: Readonly<Record<string, unknown>> | undefined;
+  readonly id: string
+  readonly name: string
+  readonly arguments: string
+  readonly kind?: "function" | "custom" | undefined
+  readonly callType?: "function" | "custom" | undefined
+  readonly thoughtSignature?: string | undefined
+  readonly thoughtSignatureModelId?: string | undefined
+  readonly extraContent?: Readonly<Record<string, unknown>> | undefined
 }
 export interface CompactionImageLike {
-  readonly mediaType: string; readonly dataBase64?: string | undefined; readonly base64Data?: string | undefined;
-  readonly label?: string | undefined; readonly sourcePath?: string | undefined; readonly width?: number | undefined;
-  readonly height?: number | undefined;
+  readonly mediaType: string
+  readonly dataBase64?: string | undefined
+  readonly base64Data?: string | undefined
+  readonly label?: string | undefined
+  readonly sourcePath?: string | undefined
+  readonly width?: number | undefined
+  readonly height?: number | undefined
 }
 export interface CompactionMessageLike {
-  readonly role: "system" | "user" | "assistant" | "tool"; readonly content: string; readonly images?: ReadonlyArray<any> | undefined;
-  readonly reasoningContent?: string | undefined; readonly reasoningEncryptedContent?: string | undefined;
-  readonly reasoningItemId?: string | undefined; readonly reasoningId?: string | undefined; readonly thoughtSignature?: string | undefined;
-  readonly thoughtSignatureModelId?: string | undefined; readonly extraContent?: Readonly<Record<string, unknown>> | undefined;
-  readonly toolCalls?: ReadonlyArray<any> | undefined; readonly toolCallId?: string | undefined; readonly toolName?: string | undefined;
-  readonly provenance?: EngineProvenance | undefined; readonly compactionImmune?: boolean | undefined;
+  readonly role: "system" | "user" | "assistant" | "tool"
+  readonly content: string
+  readonly images?: ReadonlyArray<any> | undefined
+  readonly reasoningContent?: string | undefined
+  readonly reasoningEncryptedContent?: string | undefined
+  readonly reasoningItemId?: string | undefined
+  readonly reasoningId?: string | undefined
+  readonly thoughtSignature?: string | undefined
+  readonly thoughtSignatureModelId?: string | undefined
+  readonly extraContent?: Readonly<Record<string, unknown>> | undefined
+  readonly toolCalls?: ReadonlyArray<any> | undefined
+  readonly toolCallId?: string | undefined
+  readonly toolName?: string | undefined
+  readonly provenance?: EngineProvenance | undefined
+  readonly compactionImmune?: boolean | undefined
 }
 export interface CompactionEndpointLike {
-  readonly provider: string; readonly protocol: "openai" | "openai-responses" | "anthropic"; readonly baseUrl: string;
-  readonly model: string; readonly apiKey?: string | undefined; readonly headers?: Readonly<Record<string, string>> | undefined;
-  readonly sessionHeader?: string | undefined; readonly contextLimit?: number | undefined; readonly maxSlots?: number | undefined;
-  readonly strictTools?: boolean | undefined;
+  readonly provider: string
+  readonly protocol: "openai" | "openai-responses" | "anthropic"
+  readonly baseUrl: string
+  readonly model: string
+  readonly apiKey?: string | undefined
+  readonly headers?: Readonly<Record<string, string>> | undefined
+  readonly sessionHeader?: string | undefined
+  readonly contextLimit?: number | undefined
+  readonly maxSlots?: number | undefined
+  readonly strictTools?: boolean | undefined
 }
 export interface CompactionResult<TMessage extends CompactionMessageLike = CompactionMessageLike> {
-  readonly compactedMessages: ReadonlyArray<TMessage>; readonly summary: string; readonly beforeMessages: number;
-  readonly afterMessages: number; readonly beforeTokens: number; readonly afterTokens: number;
-  readonly usedModel: boolean; readonly shrinkAttempts?: number | undefined;
-  readonly usedNoReasoningFallback?: boolean | undefined; readonly circuitBreakerOpen?: boolean | undefined;
+  readonly compactedMessages: ReadonlyArray<TMessage>
+  readonly summary: string
+  readonly beforeMessages: number
+  readonly afterMessages: number
+  readonly beforeTokens: number
+  readonly afterTokens: number
+  readonly usedModel: boolean
+  readonly shrinkAttempts?: number | undefined
+  readonly usedNoReasoningFallback?: boolean | undefined
+  readonly circuitBreakerOpen?: boolean | undefined
 }
-export interface ScoredHistoryChunk<TMessage extends CompactionMessageLike = CompactionMessageLike> {
-  readonly index: number; readonly message: TMessage; readonly score: number;
-  readonly action: "omit" | "one_line" | "key_facts" | "keep_verbatim"; readonly immune: boolean;
+export interface ScoredHistoryChunk<
+  TMessage extends CompactionMessageLike = CompactionMessageLike
+> {
+  readonly index: number
+  readonly message: TMessage
+  readonly score: number
+  readonly action: "omit" | "one_line" | "key_facts" | "keep_verbatim"
+  readonly immune: boolean
 }
 export interface CompactionDecisionReceipt {
-  readonly id: string; readonly kind: "compaction"; readonly model: string;
-  readonly layout: "state_sees_no_questions" | "state_sees_own_question" | "state_sees_all_questions";
-  readonly latencyMs: number; readonly fallback: boolean; readonly verdict: string;
-  readonly probabilities: Readonly<Record<string, number>>; readonly timestamp: string;
+  readonly id: string
+  readonly kind: "compaction"
+  readonly model: string
+  readonly layout:
+    | "state_sees_no_questions"
+    | "state_sees_own_question"
+    | "state_sees_all_questions"
+  readonly latencyMs: number
+  readonly fallback: boolean
+  readonly verdict: string
+  readonly probabilities: Readonly<Record<string, number>>
+  readonly timestamp: string
 }
 export interface CompactionDecisionSettingsLike {
-  readonly enabled: boolean; readonly model?: string | undefined; readonly timeoutMs: number;
+  readonly enabled: boolean
+  readonly model?: string | undefined
+  readonly timeoutMs: number
 }
-export interface CompactionDecisionStoreLike { record(receipt: CompactionDecisionReceipt): void }
-export interface DecisionCompactionResult<TMessage extends CompactionMessageLike = CompactionMessageLike > extends CompactionResult<TMessage> {
-  readonly chunks: ReadonlyArray<ScoredHistoryChunk<TMessage>>; readonly fallback: boolean;
-  readonly receipt?: CompactionDecisionReceipt | undefined;
+export interface CompactionDecisionStoreLike {
+  record(receipt: CompactionDecisionReceipt): void
+}
+export interface DecisionCompactionResult<
+  TMessage extends CompactionMessageLike = CompactionMessageLike
+> extends CompactionResult<TMessage> {
+  readonly chunks: ReadonlyArray<ScoredHistoryChunk<TMessage>>
+  readonly fallback: boolean
+  readonly receipt?: CompactionDecisionReceipt | undefined
 }
 export interface MidTurnCompactionOptions {
-  readonly enabled?: boolean | undefined; readonly highWaterRatio?: number | undefined; readonly keepRecentRounds?: number | undefined;
-  readonly cooldownRounds?: number | undefined; readonly softBudgetTokens?: number | undefined;
+  readonly enabled?: boolean | undefined
+  readonly highWaterRatio?: number | undefined
+  readonly keepRecentRounds?: number | undefined
+  readonly cooldownRounds?: number | undefined
+  readonly softBudgetTokens?: number | undefined
 }
-export interface MidTurnCompactionResult<TMessage extends CompactionMessageLike = CompactionMessageLike > {
-  readonly compacted: boolean; readonly reason?: "insufficient_rounds" | "no_reduction" | "missing_system" | undefined;
-  readonly compactedMessages: ReadonlyArray<TMessage>; readonly ledger: string; readonly beforeMessages: number;
-  readonly afterMessages: number; readonly beforeTokens: number; readonly afterTokens: number; readonly archivedRounds: number;
-  readonly archivedToolOutputs: number; readonly keptRecentRounds: number; readonly filesRead: ReadonlyArray<string>;
-  readonly filesEdited: ReadonlyArray<string>; readonly spillLogRefs: ReadonlyArray<string>;
+export interface MidTurnCompactionResult<
+  TMessage extends CompactionMessageLike = CompactionMessageLike
+> {
+  readonly compacted: boolean
+  readonly reason?: "insufficient_rounds" | "no_reduction" | "missing_system" | undefined
+  readonly compactedMessages: ReadonlyArray<TMessage>
+  readonly ledger: string
+  readonly beforeMessages: number
+  readonly afterMessages: number
+  readonly beforeTokens: number
+  readonly afterTokens: number
+  readonly archivedRounds: number
+  readonly archivedToolOutputs: number
+  readonly keptRecentRounds: number
+  readonly filesRead: ReadonlyArray<string>
+  readonly filesEdited: ReadonlyArray<string>
+  readonly spillLogRefs: ReadonlyArray<string>
 }
 export interface AutoCompactThresholdInput {
-  readonly contextWindowTokens: number; readonly thresholdRatio?: number | undefined;
-  readonly maxOutputTokens?: number | undefined; readonly safetyReserveTokens?: number | undefined;
+  readonly contextWindowTokens: number
+  readonly thresholdRatio?: number | undefined
+  readonly maxOutputTokens?: number | undefined
+  readonly safetyReserveTokens?: number | undefined
 }
 export interface CompactionStreamTurnResult {
-  readonly rawDoneText: string; readonly sawReasoningChars: number; readonly finishReason?: string | undefined; readonly truncated: boolean;
+  readonly rawDoneText: string
+  readonly sawReasoningChars: number
+  readonly finishReason?: string | undefined
+  readonly truncated: boolean
 }
-export interface CompactionStreamTurnError { readonly status?: number | undefined; readonly message: string }
+export interface CompactionStreamTurnError {
+  readonly status?: number | undefined
+  readonly message: string
+}
 export interface CompactionRuntimeBindings {
   readonly streamSummaryTurn?: (
     endpoint: any,
@@ -127,8 +202,19 @@ export interface CompactionRuntimeBindings {
   readonly requestNonStreamingSummary?: (
     endpoint: any,
     messages: ReadonlyArray<any>,
-    options: { readonly fetchImpl?: typeof fetch | undefined; readonly signal?: AbortSignal | undefined }
+    options: {
+      readonly fetchImpl?: typeof fetch | undefined
+      readonly signal?: AbortSignal | undefined
+    }
   ) => Effect.Effect<{ readonly text: string }, unknown>
+  readonly requestNonStreamingSummaryAsync?: (
+    endpoint: any,
+    messages: ReadonlyArray<any>,
+    options: {
+      readonly fetchImpl?: typeof fetch | undefined
+      readonly signal?: AbortSignal | undefined
+    }
+  ) => Promise<{ readonly text: string }>
   readonly supportsResponsesCompact?: (endpoint: CompactionEndpointLike) => boolean
   readonly serializeResponsesCompactInput?: (messages: ReadonlyArray<any>) => {
     readonly input: ReadonlyArray<unknown>
@@ -144,7 +230,10 @@ export interface CompactionRuntimeBindings {
   }) =>
     | { readonly ok: true; readonly endpoint: CompactionEndpointLike }
     | { readonly ok: false; readonly reason: string }
-  readonly canUseCloudSmolscan?: (input: { readonly mode?: string | undefined; readonly cloudAuth?: unknown }) => boolean
+  readonly canUseCloudSmolscan?: (input: {
+    readonly mode?: string | undefined
+    readonly cloudAuth?: unknown
+  }) => boolean
   readonly formatVisualToolAction?: (toolName: string, kind: string) => string | undefined
   readonly resolveDecisionEndpoint?: (
     settings: CompactionDecisionSettingsLike,
@@ -159,93 +248,151 @@ export interface CompactionRuntimeBindings {
     readonly fallback: boolean
   }) => unknown
 }
-let runtimeBindings: CompactionRuntimeBindings = {}
-export function registerCompactionRuntimeBindings(next: CompactionRuntimeBindings): void {
-  runtimeBindings = { ...runtimeBindings, ...next }
-}
-export function getCompactionRuntimeBindings(): CompactionRuntimeBindings { return runtimeBindings }
-export function isSingleSlotLocalEndpointLike(endpoint: { readonly provider: string; readonly maxSlots?: number | undefined; }): boolean {
+export const EMPTY_COMPACTION_RUNTIME_BINDINGS: CompactionRuntimeBindings = Object.freeze({})
+export function isSingleSlotLocalEndpointLike(endpoint: {
+  readonly provider: string
+  readonly maxSlots?: number | undefined
+}): boolean {
   const isLocalMetal =
-    endpoint.provider === "psionic-pq4a" || endpoint.provider === "psionic-qwen4" || endpoint.provider === "psionic-nemochonk" || endpoint.provider === "psionic-glimmer"
+    endpoint.provider === "psionic-pq4a" ||
+    endpoint.provider === "psionic-qwen4" ||
+    endpoint.provider === "psionic-nemochonk" ||
+    endpoint.provider === "psionic-glimmer"
   if (!isLocalMetal) return false
   const slots =
-    endpoint.maxSlots !== undefined && Number.isFinite(endpoint.maxSlots) && endpoint.maxSlots >= 1 ? Math.floor(endpoint.maxSlots) : 1
+    endpoint.maxSlots !== undefined && Number.isFinite(endpoint.maxSlots) && endpoint.maxSlots >= 1
+      ? Math.floor(endpoint.maxSlots)
+      : 1
   return slots <= 1
 }
 export function estimateMessageTokens(message: CompactionMessageLike): number {
-  let chars = message.content.length + 16; if (message.reasoningContent) chars += message.reasoningContent.length
+  let chars = message.content.length + 16
+  if (message.reasoningContent) chars += message.reasoningContent.length
   if (message.toolCalls) {
-    for (const call of message.toolCalls) { chars += (call.name?.length ?? 0) + (call.arguments?.length ?? 0) + 24 }
+    for (const call of message.toolCalls) {
+      chars += (call.name?.length ?? 0) + (call.arguments?.length ?? 0) + 24
+    }
   }
-  const imageTokens = message.images && message.images.length > 0 ? message.images.length * 1_200 : 0
+  const imageTokens =
+    message.images && message.images.length > 0 ? message.images.length * 1_200 : 0
   return Math.max(4, Math.ceil(chars / 4) + imageTokens)
 }
 export function estimateHistoryTokens(messages: ReadonlyArray<CompactionMessageLike>): number {
   let total = 0
-  for (const msg of messages) total += estimateMessageTokens(msg); return total
+  for (const msg of messages) total += estimateMessageTokens(msg)
+  return total
 }
 export function estimateMessageChars(message: CompactionMessageLike): number {
-  let chars = message.content.length + 16; if (message.reasoningContent) chars += message.reasoningContent.length
+  let chars = message.content.length + 16
+  if (message.reasoningContent) chars += message.reasoningContent.length
   if (message.toolCalls) {
-    for (const call of message.toolCalls) { chars += (call.name?.length ?? 0) + (call.arguments?.length ?? 0) + 24 }
+    for (const call of message.toolCalls) {
+      chars += (call.name?.length ?? 0) + (call.arguments?.length ?? 0) + 24
+    }
   }
-  if (message.images && message.images.length > 0) chars += message.images.length * 4_200; return chars
+  if (message.images && message.images.length > 0) chars += message.images.length * 4_200
+  return chars
 }
 export function estimateHistoryChars(messages: ReadonlyArray<CompactionMessageLike>): number {
   let total = 0
-  for (const msg of messages) total += estimateMessageChars(msg); return total
+  for (const msg of messages) total += estimateMessageChars(msg)
+  return total
 }
 export function estimateConservativeTokensFromChars(chars: number): number {
   return chars <= 0 ? 0 : Math.ceil(chars / CONSERVATIVE_CHARS_PER_TOKEN)
 }
-export function estimateTurnPromptTokensConservative(messages: ReadonlyArray<CompactionMessageLike>): number {
-  if (messages.length === 0) return 0; return Math.max(4, estimateConservativeTokensFromChars(estimateHistoryChars(messages)))
+export function estimateTurnPromptTokensConservative(
+  messages: ReadonlyArray<CompactionMessageLike>
+): number {
+  if (messages.length === 0) return 0
+  return Math.max(4, estimateConservativeTokensFromChars(estimateHistoryChars(messages)))
 }
 export function resolveModelContextWindowTokens(endpoint: {
-  readonly model: string; readonly provider: string; readonly contextLimit?: number | undefined;
+  readonly model: string
+  readonly provider: string
+  readonly contextLimit?: number | undefined
 }): number {
   if (
-    endpoint.contextLimit !== undefined && Number.isFinite(endpoint.contextLimit) && endpoint.contextLimit >= 2_048
-  ) { return endpoint.contextLimit }
-  const low = `${endpoint.provider} ${endpoint.model}`.toLowerCase(); if (low.includes("deepseek-v4")) return 1_000_000
-  if (low.includes("gemini")) return 200_000; if (low.includes("claude") || low.includes("anthropic")) return 200_000
-  if (low.includes("gpt-5") || low.includes("gpt-4")) return 128_000; if (low.includes("pq4a") || low.includes("qwen")) return 65_536
+    endpoint.contextLimit !== undefined &&
+    Number.isFinite(endpoint.contextLimit) &&
+    endpoint.contextLimit >= 2_048
+  ) {
+    return endpoint.contextLimit
+  }
+  const low = `${endpoint.provider} ${endpoint.model}`.toLowerCase()
+  if (low.includes("deepseek-v4")) return 1_000_000
+  if (low.includes("gemini")) return 200_000
+  if (low.includes("claude") || low.includes("anthropic")) return 200_000
+  if (low.includes("gpt-5") || low.includes("gpt-4")) return 128_000
+  if (low.includes("pq4a") || low.includes("qwen")) return 65_536
   return 128_000
 }
 export function resolveMidTurnContextBudgetTokens(
-  endpoint: { readonly model: string; readonly provider: string; readonly contextLimit?: number | undefined },
+  endpoint: {
+    readonly model: string
+    readonly provider: string
+    readonly contextLimit?: number | undefined
+  },
   options: {
-    readonly contextWindowOverride?: number | undefined; readonly learnedContextWindow?: number | undefined;
-    readonly softBudgetOverride?: number | undefined;
+    readonly contextWindowOverride?: number | undefined
+    readonly learnedContextWindow?: number | undefined
+    readonly softBudgetOverride?: number | undefined
   } = {}
 ): number {
   const baseWindow =
-    options.contextWindowOverride !== undefined && Number.isFinite(options.contextWindowOverride) && options.contextWindowOverride >= 400
+    options.contextWindowOverride !== undefined &&
+    Number.isFinite(options.contextWindowOverride) &&
+    options.contextWindowOverride >= 400
       ? Math.floor(options.contextWindowOverride)
       : resolveModelContextWindowTokens(endpoint)
   const learnedCapped =
-    options.learnedContextWindow !== undefined && Number.isFinite(options.learnedContextWindow) && options.learnedContextWindow >= 400
+    options.learnedContextWindow !== undefined &&
+    Number.isFinite(options.learnedContextWindow) &&
+    options.learnedContextWindow >= 400
       ? Math.min(baseWindow, Math.floor(options.learnedContextWindow))
       : baseWindow
   if (
-    options.softBudgetOverride !== undefined && Number.isFinite(options.softBudgetOverride) && options.softBudgetOverride >= 400
-  ) { return Math.min(learnedCapped, Math.floor(options.softBudgetOverride)) }
-  if (options.contextWindowOverride !== undefined) return learnedCapped; const low = `${endpoint.provider} ${endpoint.model}`.toLowerCase()
+    options.softBudgetOverride !== undefined &&
+    Number.isFinite(options.softBudgetOverride) &&
+    options.softBudgetOverride >= 400
+  ) {
+    return Math.min(learnedCapped, Math.floor(options.softBudgetOverride))
+  }
+  if (options.contextWindowOverride !== undefined) return learnedCapped
+  const low = `${endpoint.provider} ${endpoint.model}`.toLowerCase()
   const isLocal =
-    low.includes("pq4a") || low.includes("psionic-pq4a") || low.includes("psionic-nemochonk") || low.includes("mistral-5-nano")
-      || low.includes("psionic-glimmer") || low.includes("muse-glimmer") || low.includes("psionic-qwen") || low.includes("psionic-inkling") || endpoint.provider === "local"
-  if (!isLocal && learnedCapped > DEFAULT_CLOUD_MID_TURN_SOFT_BUDGET_TOKENS) { return DEFAULT_CLOUD_MID_TURN_SOFT_BUDGET_TOKENS }
+    low.includes("pq4a") ||
+    low.includes("psionic-pq4a") ||
+    low.includes("psionic-nemochonk") ||
+    low.includes("mistral-5-nano") ||
+    low.includes("psionic-glimmer") ||
+    low.includes("muse-glimmer") ||
+    low.includes("psionic-qwen") ||
+    low.includes("psionic-inkling") ||
+    endpoint.provider === "local"
+  if (!isLocal && learnedCapped > DEFAULT_CLOUD_MID_TURN_SOFT_BUDGET_TOKENS) {
+    return DEFAULT_CLOUD_MID_TURN_SOFT_BUDGET_TOKENS
+  }
   return learnedCapped
 }
 export function computeAutoCompactTriggerTokens(input: AutoCompactThresholdInput): number {
   const W = Math.max(64, Math.floor(input.contextWindowTokens))
   const ratio =
-    input.thresholdRatio !== undefined && Number.isFinite(input.thresholdRatio) && input.thresholdRatio > 0 && input.thresholdRatio <= 1
+    input.thresholdRatio !== undefined &&
+    Number.isFinite(input.thresholdRatio) &&
+    input.thresholdRatio > 0 &&
+    input.thresholdRatio <= 1
       ? input.thresholdRatio
       : AUTO_COMPACT_THRESHOLD_RATIO
   const ratioBound = Math.floor(W * ratio)
-  const maxOutput = Math.max(0, Math.floor(input.maxOutputTokens ?? DEFAULT_AUTO_COMPACT_MAX_OUTPUT_TOKENS))
-  const safetyReserve = Math.max(0, Math.floor(input.safetyReserveTokens ?? DEFAULT_AUTO_COMPACT_SAFETY_RESERVE_TOKENS))
+  const maxOutput = Math.max(
+    0,
+    Math.floor(input.maxOutputTokens ?? DEFAULT_AUTO_COMPACT_MAX_OUTPUT_TOKENS)
+  )
+  const safetyReserve = Math.max(
+    0,
+    Math.floor(input.safetyReserveTokens ?? DEFAULT_AUTO_COMPACT_SAFETY_RESERVE_TOKENS)
+  )
   const combinedWindowBound = W - maxOutput - safetyReserve
   if (combinedWindowBound <= 0) return Math.max(64, Math.min(ratioBound, Math.floor(W * 0.5)))
   return Math.max(64, Math.min(ratioBound, combinedWindowBound))
@@ -256,14 +403,25 @@ export class CompactionCircuitBreaker {
   constructor(maxConsecutiveFailures: number = AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES) {
     this.maxConsecutiveFailures = Math.max(1, Math.floor(maxConsecutiveFailures))
   }
-  get consecutiveFailures(): number { return this._consecutiveFailures }
-  isOpen(): boolean { return this._consecutiveFailures >= this.maxConsecutiveFailures }
-  canAttempt(): boolean { return !this.isOpen() }
-  recordSuccess(): void { this._consecutiveFailures = 0 }
-  recordFailure(): { readonly tripped: boolean; readonly consecutiveFailures: number } {
-    this._consecutiveFailures += 1; return { tripped: this.isOpen(), consecutiveFailures: this._consecutiveFailures }
+  get consecutiveFailures(): number {
+    return this._consecutiveFailures
   }
-  reset(): void { this._consecutiveFailures = 0 }
+  isOpen(): boolean {
+    return this._consecutiveFailures >= this.maxConsecutiveFailures
+  }
+  canAttempt(): boolean {
+    return !this.isOpen()
+  }
+  recordSuccess(): void {
+    this._consecutiveFailures = 0
+  }
+  recordFailure(): { readonly tripped: boolean; readonly consecutiveFailures: number } {
+    this._consecutiveFailures += 1
+    return { tripped: this.isOpen(), consecutiveFailures: this._consecutiveFailures }
+  }
+  reset(): void {
+    this._consecutiveFailures = 0
+  }
 }
 const CONTEXT_OVERFLOW_MESSAGE_RE =
   /prompt is too long|prompt exceeds|exceeds\s+max_(?:ctx|seq)|\bmax_ctx\b|\bmax_seq\b|max_model_len|sequence length|max(?:imum)?\s+seq(?:uence)?|context length|maximum context|too many tokens|exceeds.*(?:context|sequence|token|window|limit)|context_length_exceeded|kv\s*cache.*(?:full|overflow|exceeded)|input.*too long/i
@@ -272,10 +430,16 @@ const EXPLICIT_CONTEXT_LIMIT_RE =
 export function parseExplicitContextLimitFromError(message: string): number | undefined {
   const match = EXPLICIT_CONTEXT_LIMIT_RE.exec(message)
   if (!match?.[1]) return undefined
-  const parsed = Number.parseInt(match[1], 10); return Number.isFinite(parsed) && parsed >= 2_048 ? parsed : undefined
+  const parsed = Number.parseInt(match[1], 10)
+  return Number.isFinite(parsed) && parsed >= 2_048 ? parsed : undefined
 }
-export function isContextOverflowError(err: { readonly status?: number | undefined; readonly message: string }): boolean {
+export function isContextOverflowError(err: {
+  readonly status?: number | undefined
+  readonly message: string
+}): boolean {
   if (err.status === 413) return true
-  if (err.status === 400 || err.status === 422 || err.status === undefined) { return CONTEXT_OVERFLOW_MESSAGE_RE.test(err.message) }
+  if (err.status === 400 || err.status === 422 || err.status === undefined) {
+    return CONTEXT_OVERFLOW_MESSAGE_RE.test(err.message)
+  }
   return false
 }

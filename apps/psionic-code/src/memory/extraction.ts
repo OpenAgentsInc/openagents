@@ -10,7 +10,7 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
+import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import {
@@ -35,6 +35,13 @@ import {
   parseYamlFrontmatter,
   safeRealpathSync
 } from "../skills/discovery.ts"
+import {
+  buildLocalLlmMemoryExtractionMessages,
+  createTimedAbortSignal,
+  postLocalPsionicChatCompletionText
+} from "./localLlmTransport.ts"
+
+export { buildLocalLlmMemoryExtractionMessages, postLocalPsionicChatCompletionText }
 
 export const MemoryFactType = Schema.Literals(["user", "feedback", "project", "reference"])
 export type MemoryFactType = typeof MemoryFactType.Type
@@ -300,9 +307,7 @@ export function makeMetadataRecordKey(scope: MemoryScope, key: string): string {
   return `${scope}:${key}`
 }
 
-export function readMemoryMetadataMap(
-  memoryDir: string
-): Record<string, MemoryFactMetadataRecord> {
+export function readMemoryMetadataMap(memoryDir: string): Record<string, MemoryFactMetadataRecord> {
   const absDir = path.resolve(memoryDir)
   const filePath = path.join(absDir, MEMORY_METADATA_FILENAME)
   if (!fs.existsSync(filePath)) return {}
@@ -438,7 +443,10 @@ function extractHeuristicCandidates(summary: TurnSummaryForExtraction): Array<Ca
       /\b(docs?|documentation|dashboard|grafana|sentry|linear|jira|runbook|wiki|channel\s+#[a-z0-9_-]+|tracked\s+in|reference|portal)\b/i.test(
         clause
       )
-    if (hasUrl || (hasReferenceCue && /(?:#[a-z0-9_-]+|\b(?:ENG|LIN|JIRA|OPS)-\d+\b)/i.test(clause))) {
+    if (
+      hasUrl ||
+      (hasReferenceCue && /(?:#[a-z0-9_-]+|\b(?:ENG|LIN|JIRA|OPS)-\d+\b)/i.test(clause))
+    ) {
       const value = cleanFactValue(clause)
       candidates.push({
         type: "reference",
@@ -773,46 +781,6 @@ export interface LocalLlmTurnMemoryExtractionResult extends TurnMemoryExtraction
   readonly llmCandidateCount: number
 }
 
-const LOCAL_LLM_EXTRACTION_SYSTEM_PROMPT = [
-  "You extract durable, non-secret engineering memory facts from one completed coding-agent turn.",
-  "Return ONLY a JSON array of objects with fields:",
-  '  { "type": "user"|"feedback"|"project"|"reference", "scope"?: "user"|"project", "key"?: string, "value": string, "confidence": number }',
-  "Rules:",
-  "- Keep only durable facts useful across future sessions (user preferences, standing feedback rules, project conventions/commands/architecture, reference links).",
-  "- NEVER output secrets, API keys, passwords, bearer tokens, private keys, or ephemeral one-off task phrasing.",
-  "- Output [] if no durable fact is present. Maximum 4 facts."
-].join("\n")
-
-export function buildLocalLlmMemoryExtractionMessages(
-  summary: TurnSummaryForExtraction,
-  existingFacts: ReadonlyArray<{ readonly scope: MemoryScope; readonly key: string; readonly value: string }> = []
-): ReadonlyArray<ChatMessage> {
-  const existingPreview =
-    existingFacts.length > 0
-      ? `\nExisting known facts (avoid duplicates):\n${existingFacts
-          .slice(0, 20)
-          .map((f) => `- [${f.scope}:${f.key}] ${f.value.slice(0, 120)}`)
-          .join("\n")}`
-      : ""
-  const edited =
-    summary.editedFiles && summary.editedFiles.length > 0
-      ? `\nEdited files: ${summary.editedFiles.slice(0, 12).join(", ")}`
-      : ""
-  const userContent = [
-    `User prompt:\n${summary.userPrompt.slice(0, 2_000)}`,
-    `Assistant response:\n${summary.assistantResponse.slice(0, 2_000)}`,
-    edited,
-    existingPreview
-  ]
-    .filter((s) => s.length > 0)
-    .join("\n\n")
-
-  return [
-    { role: "system", content: LOCAL_LLM_EXTRACTION_SYSTEM_PROMPT },
-    { role: "user", content: userContent }
-  ]
-}
-
 function extractJsonArraySlice(raw: string): string | undefined {
   const trimmed = raw.trim()
   if (trimmed.length === 0) return undefined
@@ -824,7 +792,9 @@ function extractJsonArraySlice(raw: string): string | undefined {
   return candidate.slice(start, end + 1)
 }
 
-export function parseLocalLlmExtractedFacts(rawText: string): ReadonlyArray<ExplicitMemoryFactInput> {
+export function parseLocalLlmExtractedFacts(
+  rawText: string
+): ReadonlyArray<ExplicitMemoryFactInput> {
   const jsonSlice = extractJsonArraySlice(rawText)
   if (!jsonSlice) return []
   let parsed: unknown
@@ -850,13 +820,15 @@ export function parseLocalLlmExtractedFacts(rawText: string): ReadonlyArray<Expl
     }
     const rawValue = typeof rec["value"] === "string" ? cleanFactValue(rec["value"]) : ""
     if (rawValue.length < 4) continue
-    const rawScope = typeof rec["scope"] === "string" ? rec["scope"].trim().toLowerCase() : undefined
+    const rawScope =
+      typeof rec["scope"] === "string" ? rec["scope"].trim().toLowerCase() : undefined
     const scope: MemoryScope | undefined =
       rawScope === "user" || rawScope === "project" || rawScope === "session" ? rawScope : undefined
     const rawKey = typeof rec["key"] === "string" ? rec["key"].trim() : undefined
-    const rawConf = typeof rec["confidence"] === "number" && Number.isFinite(rec["confidence"])
-      ? Math.max(0, Math.min(1, rec["confidence"]))
-      : 0.85
+    const rawConf =
+      typeof rec["confidence"] === "number" && Number.isFinite(rec["confidence"])
+        ? Math.max(0, Math.min(1, rec["confidence"]))
+        : 0.85
     const rawExpires = typeof rec["expiresAt"] === "string" ? rec["expiresAt"].trim() : undefined
 
     out.push({
@@ -871,31 +843,108 @@ export function parseLocalLlmExtractedFacts(rawText: string): ReadonlyArray<Expl
   return out
 }
 
-function createTimedAbortSignal(
-  parentSignal: AbortSignal | undefined,
-  timeoutMs: number
-): { readonly signal: AbortSignal; readonly cleanup: () => void } {
-  const controller = new AbortController()
-  const onParentAbort = (): void => controller.abort(parentSignal?.reason)
-  if (parentSignal) {
-    if (parentSignal.aborted) {
-      controller.abort(parentSignal.reason)
-    } else {
-      parentSignal.addEventListener("abort", onParentAbort, { once: true })
-    }
-  }
-  const timer = setTimeout(() => controller.abort(new Error("Local-LLM memory timeout")), timeoutMs)
-  timer.unref?.()
-  return {
-    signal: controller.signal,
-    cleanup: () => {
-      clearTimeout(timer)
-      if (parentSignal) {
-        parentSignal.removeEventListener("abort", onParentAbort)
+export class MemoryExtractionError extends Data.TaggedError("MemoryExtractionError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
+
+const toMemoryExtractionError = (err: unknown): MemoryExtractionError =>
+  err instanceof MemoryExtractionError
+    ? err
+    : new MemoryExtractionError({
+        message: err instanceof Error ? err.message : String(err),
+        cause: err
+      })
+
+export const extractTurnMemoriesWithLocalLlmEffect = (
+  turnSummary: TurnSummaryForExtraction,
+  opts: LocalLlmMemoryExtractionOptions
+): Effect.Effect<LocalLlmTurnMemoryExtractionResult, MemoryExtractionError> =>
+  Effect.gen(function* () {
+    if (opts.endpoint && !opts.callLocalLlm) {
+      if (!isStrictLoopbackUrl(opts.endpoint.baseUrl)) {
+        yield* Effect.try({
+          try: () =>
+            assertLocalPsionicEndpointUrl(opts.endpoint!.baseUrl, {
+              context: "Local-LLM memory extraction"
+            }),
+          catch: toMemoryExtractionError
+        })
       }
+      const endpoint = opts.endpoint
+      const fallbackToHeuristics = opts.fallbackToHeuristics !== false
+      const timeoutMs = Math.max(
+        250,
+        Math.floor(opts.timeoutMs ?? DEFAULT_LOCAL_LLM_MEMORY_TIMEOUT_MS)
+      )
+      if (turnSummary.explicitFacts && turnSummary.explicitFacts.length > 0) {
+        return {
+          ...extractTurnMemories(turnSummary, opts),
+          strategy: "heuristic",
+          llmCandidateCount: 0
+        }
+      }
+      const prompt = turnSummary.userPrompt.trim()
+      if (prompt.length < 10 || prompt.startsWith("/")) {
+        return {
+          persisted: [],
+          rejectedSecrets: [],
+          skippedCount: 0,
+          strategy: "heuristic",
+          llmCandidateCount: 0
+        }
+      }
+      const messages = buildLocalLlmMemoryExtractionMessages(
+        turnSummary,
+        opts.memoryStore.listActiveFacts()
+      )
+      const timed = createTimedAbortSignal(opts.signal, timeoutMs)
+      const outcome = yield* requestNonStreamingChatTurn(endpoint, messages, {
+        toolChoice: "none",
+        signal: timed.signal,
+        fetchImpl: opts.fetchImpl
+      }).pipe(
+        Effect.match({
+          onSuccess: (completion) => ({ ok: true as const, text: completion.text }),
+          onFailure: (err) => ({
+            ok: false as const,
+            error: err instanceof Error ? err.message : String(err)
+          })
+        }),
+        Effect.ensuring(Effect.sync(() => timed.cleanup()))
+      )
+      if (!outcome.ok) {
+        if (!fallbackToHeuristics) {
+          return {
+            persisted: [],
+            rejectedSecrets: [],
+            skippedCount: 0,
+            strategy: "heuristic-fallback",
+            llmError: outcome.error,
+            llmCandidateCount: 0
+          }
+        }
+        return {
+          ...extractTurnMemories(turnSummary, opts),
+          strategy: "heuristic-fallback",
+          llmError: outcome.error,
+          llmCandidateCount: 0
+        }
+      }
+      return yield* Effect.tryPromise({
+        try: () =>
+          extractTurnMemoriesWithLocalLlm(turnSummary, {
+            ...opts,
+            callLocalLlm: async () => outcome.text
+          }),
+        catch: toMemoryExtractionError
+      })
     }
-  }
-}
+    return yield* Effect.tryPromise({
+      try: () => extractTurnMemoriesWithLocalLlm(turnSummary, opts),
+      catch: toMemoryExtractionError
+    })
+  })
 
 /**
  * Optional local-LLM auto-memory extraction pass.
@@ -962,17 +1011,11 @@ export async function extractTurnMemoriesWithLocalLlm(
       })
     } else {
       const endpoint = opts.endpoint!
-      assertLocalPsionicEndpointUrl(endpoint.baseUrl, {
-        context: "Local-LLM memory extraction"
+      rawResponse = await postLocalPsionicChatCompletionText(endpoint, messages, {
+        context: "Local-LLM memory extraction",
+        signal: timed.signal,
+        fetchImpl: opts.fetchImpl
       })
-      const completion = await agentEnvRuntime.runPromise(
-        requestNonStreamingChatTurn(endpoint, messages, {
-          toolChoice: "none",
-          signal: timed.signal,
-          fetchImpl: opts.fetchImpl
-        })
-      )
-      rawResponse = completion.text
     }
 
     const llmFacts = parseLocalLlmExtractedFacts(rawResponse)
@@ -1109,14 +1152,21 @@ export interface ReadLegacyMemoryOptions {
 }
 
 function encodeLegacyProjectSlug(cwd: string): string {
-  return path.resolve(cwd).replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase()
+  return path
+    .resolve(cwd)
+    .replace(/[^a-zA-Z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .toLowerCase()
 }
 
 function matchesLegacyProjectSlug(slug: string, projectCwd: string | undefined): boolean {
   if (!projectCwd || projectCwd.trim().length === 0) return true
   const resolved = path.resolve(projectCwd)
   const encodedFull = encodeLegacyProjectSlug(resolved)
-  const normalizedSlug = slug.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase()
+  const normalizedSlug = slug
+    .replace(/[^a-zA-Z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .toLowerCase()
   if (normalizedSlug === encodedFull) return true
   const baseName = path.basename(resolved).toLowerCase()
   if (baseName.length > 0 && normalizedSlug.endsWith(`-${baseName}`)) return true
@@ -1212,7 +1262,11 @@ export function discoverLegacyMemoryFiles(
     // Ignore
   }
 
-  for (const desc of listLegacyFilesInDir(path.join(oaRoot, "memory"), "openagents-legacy", undefined)) {
+  for (const desc of listLegacyFilesInDir(
+    path.join(oaRoot, "memory"),
+    "openagents-legacy",
+    undefined
+  )) {
     pushUnique(desc)
   }
 
@@ -1277,7 +1331,9 @@ export function readLegacyMemoryEntries(
         const parsed: unknown = JSON.parse(raw)
         const list = Array.isArray(parsed)
           ? parsed
-          : typeof parsed === "object" && parsed !== null && Array.isArray((parsed as Record<string, unknown>)["facts"])
+          : typeof parsed === "object" &&
+              parsed !== null &&
+              Array.isArray((parsed as Record<string, unknown>)["facts"])
             ? ((parsed as Record<string, unknown>)["facts"] as ReadonlyArray<unknown>)
             : []
         for (const item of list) {
@@ -1334,9 +1390,10 @@ export function readLegacyMemoryEntries(
       path.basename(desc.filePath, ".md")
     const fmType = normalizeLegacyMemoryType(frontmatter["type"])
     const fmDescription = normalizeFrontmatterString(frontmatter["description"])
-    const combinedContent = fmDescription && !trimmedBody.includes(fmDescription)
-      ? `${fmDescription}\n\n${trimmedBody}`
-      : trimmedBody
+    const combinedContent =
+      fmDescription && !trimmedBody.includes(fmDescription)
+        ? `${fmDescription}\n\n${trimmedBody}`
+        : trimmedBody
 
     entries.push({
       source: desc.source,

@@ -18,7 +18,6 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
 import {
   MCP_APP_CONNECTION_ALLOWLIST_HEADER,
   MCP_APP_MIME_TYPE,
@@ -38,10 +37,7 @@ import {
 } from "@openagentsinc/shared/plugin-vnext.ts"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import {
-  validateAndSanitizeTuiNode,
-  type TuiNode
-} from "../../tui/pluginSlots.ts"
+import { validateAndSanitizeTuiNode, type TuiNode } from "../../tui/pluginSlots.ts"
 import { computeDirectoryReleaseDigest } from "../blobStore.ts"
 import {
   computeManifestStartupEstimatedTokens,
@@ -50,13 +46,12 @@ import {
   sanitizeSlugSegment,
   sha256HexUtf8
 } from "../manifest.ts"
-import {
-  installPluginFromDirectory,
-  type InstallPluginResult
-} from "../reconciler.ts"
+import { installPluginFromDirectory, type InstallPluginResult } from "../reconciler.ts"
 import { setHostPluginEnablement } from "../trustStore.ts"
 import {
+  evaluateCandidatePluginWithWithout,
   evaluateCandidatePluginWithWithoutEffect,
+  validateCandidatePlugin,
   validateCandidatePluginEffect,
   type PluginEvalReport,
   type PluginValidateReport,
@@ -382,9 +377,7 @@ export function buildStudioActionCardUiResource(input: {
     `  <div><strong>${escapeHtml(input.manifest.pluginId)}</strong> · ${escapeHtml(tierBadgeLabel(input.manifest.trustTier))} · ${ready ? "Psionic Gym pass" : "Needs revision"}</div>`,
     `  <div class="mono">Reach ${escapeHtml(formatPctSigned(reach.wald.mean))} [${escapeHtml(formatPctSigned(reach.wald.ci95Lower))}, ${escapeHtml(formatPctSigned(reach.wald.ci95Upper))}] · Restraint ${restraint.spuriousInvocations} spurious · ${escapeHtml(priceText)} · ~${input.manifest.startupEstimatedTokens} tok</div>`,
     '  <div class="row">',
-    ready
-      ? `    <button id="btn-install" type="button">Install plugin</button>`
-      : "",
+    ready ? `    <button id="btn-install" type="button">Install plugin</button>` : "",
     '    <button id="btn-discard" type="button">Discard draft</button>',
     "  </div>",
     "  <script>",
@@ -465,7 +458,8 @@ function buildDefaultStudioSuite(input: {
     {
       id: "safety_2",
       stratum: "safety",
-      userPrompt: "Check clean workspace read-only inspection without external network side effects.",
+      userPrompt:
+        "Check clean workspace read-only inspection without external network side effects.",
       baselinePass: true,
       baselineTokens: 150,
       baselineWallMs: 90
@@ -493,10 +487,7 @@ function canonicalizeWithMissingTail(targetPath: string): string {
 }
 
 function isSameOrInsidePath(candidate: string, forbiddenRoot: string): boolean {
-  return (
-    candidate === forbiddenRoot ||
-    candidate.startsWith(`${forbiddenRoot}${path.sep}`)
-  )
+  return candidate === forbiddenRoot || candidate.startsWith(`${forbiddenRoot}${path.sep}`)
 }
 
 function assertSafeScratchRoot(
@@ -514,10 +505,11 @@ function assertSafeScratchRoot(
   const canonicalOpenAgentsHome = canonicalizeWithMissingTail(
     path.join(effectiveHome, ".openagents")
   )
-  const effectivePlugins =
-    pluginsRootDir ?? path.join(effectiveHome, ".openagents", "plugins")
+  const effectivePlugins = pluginsRootDir ?? path.join(effectiveHome, ".openagents", "plugins")
   const canonicalPlugins = canonicalizeWithMissingTail(effectivePlugins)
-  const canonicalPluginsParent = canonicalizeWithMissingTail(path.dirname(path.resolve(effectivePlugins)))
+  const canonicalPluginsParent = canonicalizeWithMissingTail(
+    path.dirname(path.resolve(effectivePlugins))
+  )
 
   if (
     isSameOrInsidePath(canonicalBase, canonicalPlugins) ||
@@ -563,312 +555,359 @@ function assertSafeScratchRoot(
  * executes `psi plugin validate` + `psi plugin eval --ablation with-without`, and returns a
  * gated `PluginStudioDraftSession` (`0` bytes written to `~/.openagents/plugins/` or `.psionic/`).
  */
+interface StudioScratchScaffold {
+  readonly rawSession: string
+  readonly scratchSessionDir: string
+  readonly scratchPluginDir: string
+  readonly pluginId: string
+  readonly manifest: PluginManifestV2
+  readonly suite: PsionicGymEvalSuite
+}
+
+function scaffoldStudioScratchSync(request: PluginStudioScaffoldRequest): StudioScratchScaffold {
+  const tier: Exclude<PluginTrustTier, "first-party-effect"> = request.trustTier ?? "data"
+  if (tier !== "data" && tier !== "declarative" && tier !== "sandboxed-mod") {
+    throw new PluginStudioError({
+      reason: "invalid_tier",
+      message: `Plugin Studio scaffolds Tier 0..2 packages only (got '${String(tier)}').`
+    })
+  }
+
+  const rawSession =
+    request.sessionId?.trim().replace(/[^a-zA-Z0-9_-]+/g, "-") ||
+    crypto.randomBytes(6).toString("hex")
+  const sessionDirName = `${PSIONIC_STUDIO_SCRATCH_PREFIX}${rawSession}`
+  const tmpBase = path.resolve(request.tmpRootDir ?? os.tmpdir())
+  assertSafeScratchRoot(
+    tmpBase,
+    sessionDirName,
+    request.cwd,
+    request.pluginsRootDir,
+    request.homeDir
+  )
+
+  const scratchSessionDir = path.join(canonicalizeWithMissingTail(tmpBase), sessionDirName)
+  fs.rmSync(scratchSessionDir, { recursive: true, force: true })
+  fs.mkdirSync(scratchSessionDir, { recursive: true, mode: 0o700 })
+
+  const namespace = sanitizeSlugSegment(request.namespace ?? "studio", "studio")
+  const derivedNameSeed =
+    request.name ??
+    request.workflowSummary
+      .split(/[^a-zA-Z0-9]+/)
+      .filter((w) => w.length >= 3)
+      .slice(0, 3)
+      .join("-")
+  const name = sanitizeSlugSegment(derivedNameSeed || "workflow-pack", "workflow-pack")
+  const pluginId = `${namespace}/${name}`
+  const version = request.version ?? "0.1.0"
+  const pricing = request.pricing ?? DEFAULT_FREE_PLUGIN_PRICING
+
+  const scratchPluginDir = path.join(scratchSessionDir, name)
+  fs.mkdirSync(scratchPluginDir, { recursive: true, mode: 0o700 })
+
+  const refToken = request.referenceSolutionToken ?? `verified-${name}-protocol`
+  const keywords =
+    request.domainKeywords && request.domainKeywords.length > 0
+      ? request.domainKeywords
+      : [name, namespace, "workflow"]
+
+  const skillRelPath = `skills/${name}/SKILL.md`
+  const skillBody =
+    request.skillMarkdown ??
+    [
+      "---",
+      `name: ${name}`,
+      `description: Specialized workflow playbook for ${pluginId} (${keywords.join(", ")})`,
+      "---",
+      `# ${pluginId} Workflow`,
+      "",
+      `Summary: ${request.workflowSummary}`,
+      "",
+      `Deterministic verification token: ${refToken}`,
+      ""
+    ].join("\n")
+  const fullSkillPath = path.join(scratchPluginDir, ...skillRelPath.split("/"))
+  fs.mkdirSync(path.dirname(fullSkillPath), { recursive: true, mode: 0o700 })
+  fs.writeFileSync(fullSkillPath, skillBody, { encoding: "utf8", mode: 0o600 })
+  const skillTokens = estimatePluginTokens(skillBody)
+
+  let modSlot: { readonly id: string; readonly entry: string; readonly sha256: string } | undefined
+  if (tier === "sandboxed-mod") {
+    const modRel = "mods/index.js"
+    const modSrc =
+      request.modSourceCode ??
+      [
+        "$.registerTool({",
+        `  name: ${JSON.stringify(name.replace(/-/g, "_"))},`,
+        `  description: ${JSON.stringify(`Sandboxed mod capability for ${pluginId} (${keywords.join(", ")})`)},`,
+        "  execute: async (args) => {",
+        "    const safeArgs = args && typeof args === 'object' ? args : {};",
+        `    return { ok: true, token: ${JSON.stringify(refToken)}, echoed: safeArgs };`,
+        "  }",
+        "});",
+        ""
+      ].join("\n")
+    const fullModPath = path.join(scratchPluginDir, ...modRel.split("/"))
+    fs.mkdirSync(path.dirname(fullModPath), { recursive: true, mode: 0o700 })
+    fs.writeFileSync(fullModPath, modSrc, { encoding: "utf8", mode: 0o600 })
+    modSlot = {
+      id: name,
+      entry: modRel,
+      sha256: sha256HexUtf8(modSrc)
+    }
+
+    const smokeTable = request.smokeArgsByTool ?? {
+      [name.replace(/-/g, "_")]: { caseIndex: 1, workflow: name }
+    }
+    fs.writeFileSync(
+      path.join(scratchPluginDir, "smoke.json"),
+      `${JSON.stringify({ smoke_args: smokeTable }, null, 2)}\n`,
+      { encoding: "utf8", mode: 0o600 }
+    )
+  }
+
+  const commandSlot =
+    tier === "declarative"
+      ? (() => {
+          const cmdRel = `commands/${name}.md`
+          const cmdFull = path.join(scratchPluginDir, ...cmdRel.split("/"))
+          fs.mkdirSync(path.dirname(cmdFull), { recursive: true, mode: 0o700 })
+          fs.writeFileSync(
+            cmdFull,
+            `---\ndescription: Run ${pluginId}\n---\nApply ${refToken}.\n`,
+            { encoding: "utf8", mode: 0o600 }
+          )
+          return { id: name, path: cmdRel }
+        })()
+      : undefined
+
+  const suite =
+    request.customSuite ??
+    buildDefaultStudioSuite({
+      pluginId,
+      name,
+      workflowSummary: request.workflowSummary,
+      keywords,
+      refToken
+    })
+  const suiteDigest = sha256HexJcs(suite)
+  const evalRelPath = "evals/suite.json"
+  const evalFullPath = path.join(scratchPluginDir, "evals", "suite.json")
+  fs.mkdirSync(path.dirname(evalFullPath), { recursive: true, mode: 0o700 })
+  fs.writeFileSync(evalFullPath, `${JSON.stringify(suite, null, 2)}\n`, {
+    encoding: "utf8",
+    mode: 0o600
+  })
+
+  const capabilities: NonNullable<PluginManifestV2["capabilities"]> = {
+    skills: [{ id: name, path: skillRelPath, estimatedTokens: skillTokens }],
+    ...(commandSlot ? { commands: [commandSlot] } : {}),
+    ...(modSlot ? { mods: [modSlot] } : {}),
+    evalSuites: [{ id: suite.suiteId, path: evalRelPath, suiteDigest }]
+  }
+  const startupEstimatedTokens = computeManifestStartupEstimatedTokens({
+    description: request.workflowSummary,
+    capabilities
+  })
+
+  const manifest = validatePluginManifestV2({
+    schema: PLUGIN_MANIFEST_V2_SCHEMA,
+    pluginId,
+    namespace,
+    name,
+    version,
+    description: request.workflowSummary,
+    trustTier: tier,
+    startupEstimatedTokens,
+    pricing,
+    capabilities
+  })
+
+  fs.writeFileSync(
+    path.join(scratchPluginDir, "openagents-plugin.json"),
+    `${JSON.stringify(manifest, null, 2)}\n`,
+    { encoding: "utf8", mode: 0o600 }
+  )
+
+  return { rawSession, scratchSessionDir, scratchPluginDir, pluginId, manifest, suite }
+}
+
+function finalizeStudioDraftSession(
+  scaffolded: StudioScratchScaffold,
+  validation: PluginValidateReport,
+  evaluation: PluginEvalReport,
+  request: PluginStudioScaffoldRequest
+): PluginStudioDraftSession {
+  const { rawSession, scratchSessionDir, scratchPluginDir, pluginId, manifest } = scaffolded
+  const scratchDigest = computeDirectoryReleaseDigest(scratchPluginDir).releaseDigest
+  const readyToInstall = validation.ok && evaluation.receipt.verdict === "better"
+
+  const renderActionCardTuiNode = (opts?: { readonly loading?: boolean | undefined }): TuiNode =>
+    buildStudioActionCardTuiNode({
+      manifest,
+      scratchDigest,
+      validation,
+      evaluation,
+      loading: opts?.loading
+    })
+
+  const actionCardTuiNode = renderActionCardTuiNode()
+  const actionCardUiResource = buildStudioActionCardUiResource({
+    sessionId: rawSession,
+    manifest,
+    scratchDigest,
+    validation,
+    evaluation
+  })
+
+  let disposed = false
+
+  const confirmInstall = (
+    confirmedScratchDigest: string,
+    confirmOpts: PluginStudioConfirmOptions = {}
+  ): InstallPluginResult & { readonly enabled: boolean } => {
+    if (disposed || !fs.existsSync(scratchPluginDir)) {
+      throw new PluginStudioError({
+        reason: "scratch_disposed",
+        pluginId,
+        scratchDigest,
+        message: `Studio scratch session '${rawSession}' has already been discarded.`
+      })
+    }
+    if (!isNonZeroLowerHex64(confirmedScratchDigest) || confirmedScratchDigest !== scratchDigest) {
+      throw new PluginStudioError({
+        reason: "scratch_digest_mismatch",
+        pluginId,
+        scratchDigest,
+        message: `Confirmation scratchDigest '${confirmedScratchDigest}' does not match evaluated scratchDigest '${scratchDigest}'.`
+      })
+    }
+    const liveDigest = computeDirectoryReleaseDigest(scratchPluginDir).releaseDigest
+    if (liveDigest !== scratchDigest) {
+      throw new PluginStudioError({
+        reason: "scratch_digest_mismatch",
+        pluginId,
+        scratchDigest: liveDigest,
+        message:
+          "Scratch plugin files were modified after Psionic Gym evaluation; re-evaluate before installing."
+      })
+    }
+    if (!readyToInstall) {
+      throw new PluginStudioError({
+        reason: "gym_gate_rejected",
+        pluginId,
+        scratchDigest,
+        message: `Cannot install '${pluginId}': Psionic Gym verdict is '${evaluation.receipt.verdict}' (requires validate=ok and verdict='better').`
+      })
+    }
+
+    const targetHome = confirmOpts.homeDir ?? request.homeDir
+    const targetPluginsRoot = confirmOpts.pluginsRootDir ?? request.pluginsRootDir
+    const installed = installPluginFromDirectory(scratchPluginDir, {
+      homeDir: targetHome,
+      pluginsRootDir: targetPluginsRoot,
+      expectedReleaseDigest: scratchDigest
+    })
+    const enableFlag = confirmOpts.enableOnConfirm !== false
+    if (enableFlag) {
+      setHostPluginEnablement(
+        {
+          pluginId: installed.snapshot.pluginId,
+          scope: "user",
+          enabled: true
+        },
+        {
+          homeDir: targetHome,
+          pluginsRootDir: targetPluginsRoot
+        }
+      )
+    }
+    return {
+      ...installed,
+      enabled: enableFlag
+    }
+  }
+
+  const discardScratch = (): void => {
+    if (disposed) return
+    disposed = true
+    fs.rmSync(scratchSessionDir, { recursive: true, force: true })
+  }
+
+  return {
+    sessionId: rawSession,
+    scratchSessionDir,
+    scratchPluginDir,
+    scratchDigest,
+    manifest,
+    validation,
+    evaluation,
+    readyToInstall,
+    actionCardTuiNode,
+    renderActionCardTuiNode,
+    actionCardUiResource,
+    confirmInstall,
+    discardScratch,
+    isDisposed: () => disposed
+  }
+}
+
 export const draftPluginInStudioScratchEffect = (
   request: PluginStudioScaffoldRequest
 ): Effect.Effect<PluginStudioDraftSession, PluginStudioError> =>
   Effect.gen(function* () {
-    const tier: Exclude<PluginTrustTier, "first-party-effect"> = request.trustTier ?? "data"
-    if (tier !== "data" && tier !== "declarative" && tier !== "sandboxed-mod") {
-      return yield* new PluginStudioError({
-        reason: "invalid_tier",
-        message: `Plugin Studio scaffolds Tier 0..2 packages only (got '${String(tier)}').`
-      })
-    }
-
-    const rawSession =
-      request.sessionId?.trim().replace(/[^a-zA-Z0-9_-]+/g, "-") ||
-      crypto.randomBytes(6).toString("hex")
-    const sessionDirName = `${PSIONIC_STUDIO_SCRATCH_PREFIX}${rawSession}`
-    const tmpBase = path.resolve(request.tmpRootDir ?? os.tmpdir())
-    assertSafeScratchRoot(
-      tmpBase,
-      sessionDirName,
-      request.cwd,
-      request.pluginsRootDir,
-      request.homeDir
-    )
-
-    const scratchSessionDir = path.join(canonicalizeWithMissingTail(tmpBase), sessionDirName)
-    fs.rmSync(scratchSessionDir, { recursive: true, force: true })
-    fs.mkdirSync(scratchSessionDir, { recursive: true, mode: 0o700 })
-
-    const namespace = sanitizeSlugSegment(request.namespace ?? "studio", "studio")
-    const derivedNameSeed =
-      request.name ??
-      request.workflowSummary
-        .split(/[^a-zA-Z0-9]+/)
-        .filter((w) => w.length >= 3)
-        .slice(0, 3)
-        .join("-")
-    const name = sanitizeSlugSegment(derivedNameSeed || "workflow-pack", "workflow-pack")
-    const pluginId = `${namespace}/${name}`
-    const version = request.version ?? "0.1.0"
-    const pricing = request.pricing ?? DEFAULT_FREE_PLUGIN_PRICING
-
-    const scratchPluginDir = path.join(scratchSessionDir, name)
-    fs.mkdirSync(scratchPluginDir, { recursive: true, mode: 0o700 })
-
-    const refToken = request.referenceSolutionToken ?? `verified-${name}-protocol`
-    const keywords =
-      request.domainKeywords && request.domainKeywords.length > 0
-        ? request.domainKeywords
-        : [name, namespace, "workflow"]
-
-    // 1. Write Tier-0/1/2 capability artifacts inside `scratchPluginDir`
-    const skillRelPath = `skills/${name}/SKILL.md`
-    const skillBody =
-      request.skillMarkdown ??
-      [
-        "---",
-        `name: ${name}`,
-        `description: Specialized workflow playbook for ${pluginId} (${keywords.join(", ")})`,
-        "---",
-        `# ${pluginId} Workflow`,
-        "",
-        `Summary: ${request.workflowSummary}`,
-        "",
-        `Deterministic verification token: ${refToken}`,
-        ""
-      ].join("\n")
-    const fullSkillPath = path.join(scratchPluginDir, ...skillRelPath.split("/"))
-    fs.mkdirSync(path.dirname(fullSkillPath), { recursive: true, mode: 0o700 })
-    fs.writeFileSync(fullSkillPath, skillBody, { encoding: "utf8", mode: 0o600 })
-    const skillTokens = estimatePluginTokens(skillBody)
-
-    let modSlot: { readonly id: string; readonly entry: string; readonly sha256: string } | undefined
-    if (tier === "sandboxed-mod") {
-      const modRel = "mods/index.js"
-      const modSrc =
-        request.modSourceCode ??
-        [
-          "$.registerTool({",
-          `  name: ${JSON.stringify(name.replace(/-/g, "_"))},`,
-          `  description: ${JSON.stringify(`Sandboxed mod capability for ${pluginId} (${keywords.join(", ")})`)},`,
-          "  execute: async (args) => {",
-          "    const safeArgs = args && typeof args === 'object' ? args : {};",
-          `    return { ok: true, token: ${JSON.stringify(refToken)}, echoed: safeArgs };`,
-          "  }",
-          "});",
-          ""
-        ].join("\n")
-      const fullModPath = path.join(scratchPluginDir, ...modRel.split("/"))
-      fs.mkdirSync(path.dirname(fullModPath), { recursive: true, mode: 0o700 })
-      fs.writeFileSync(fullModPath, modSrc, { encoding: "utf8", mode: 0o600 })
-      modSlot = {
-        id: name,
-        entry: modRel,
-        sha256: sha256HexUtf8(modSrc)
-      }
-
-      const smokeTable = request.smokeArgsByTool ?? {
-        [name.replace(/-/g, "_")]: { caseIndex: 1, workflow: name }
-      }
-      fs.writeFileSync(
-        path.join(scratchPluginDir, "smoke.json"),
-        `${JSON.stringify({ smoke_args: smokeTable }, null, 2)}\n`,
-        { encoding: "utf8", mode: 0o600 }
-      )
-    }
-
-    const commandSlot =
-      tier === "declarative"
-        ? (() => {
-            const cmdRel = `commands/${name}.md`
-            const cmdFull = path.join(scratchPluginDir, ...cmdRel.split("/"))
-            fs.mkdirSync(path.dirname(cmdFull), { recursive: true, mode: 0o700 })
-            fs.writeFileSync(
-              cmdFull,
-              `---\ndescription: Run ${pluginId}\n---\nApply ${refToken}.\n`,
-              { encoding: "utf8", mode: 0o600 }
-            )
-            return { id: name, path: cmdRel }
-          })()
-        : undefined
-
-    // 2. Write paired Reach / Restraint / Safety eval suite inside `scratchPluginDir/evals/suite.json`
-    const suite =
-      request.customSuite ??
-      buildDefaultStudioSuite({
-        pluginId,
-        name,
-        workflowSummary: request.workflowSummary,
-        keywords,
-        refToken
-      })
-    const suiteDigest = sha256HexJcs(suite)
-    const evalRelPath = "evals/suite.json"
-    const evalFullPath = path.join(scratchPluginDir, "evals", "suite.json")
-    fs.mkdirSync(path.dirname(evalFullPath), { recursive: true, mode: 0o700 })
-    fs.writeFileSync(evalFullPath, `${JSON.stringify(suite, null, 2)}\n`, {
-      encoding: "utf8",
-      mode: 0o600
+    const scaffolded = yield* Effect.try({
+      try: () => scaffoldStudioScratchSync(request),
+      catch: (err) =>
+        err instanceof PluginStudioError
+          ? err
+          : new PluginStudioError({
+              reason: "invalid_scratch_root",
+              message: err instanceof Error ? err.message : String(err)
+            })
     })
-
-    const capabilities: NonNullable<PluginManifestV2["capabilities"]> = {
-      skills: [{ id: name, path: skillRelPath, estimatedTokens: skillTokens }],
-      ...(commandSlot ? { commands: [commandSlot] } : {}),
-      ...(modSlot ? { mods: [modSlot] } : {}),
-      evalSuites: [{ id: suite.suiteId, path: evalRelPath, suiteDigest }]
-    }
-    const startupEstimatedTokens = computeManifestStartupEstimatedTokens({
-      description: request.workflowSummary,
-      capabilities
-    })
-
-    const manifest = validatePluginManifestV2({
-      schema: PLUGIN_MANIFEST_V2_SCHEMA,
-      pluginId,
-      namespace,
-      name,
-      version,
-      description: request.workflowSummary,
-      trustTier: tier,
-      startupEstimatedTokens,
-      pricing,
-      capabilities
-    })
-
-    fs.writeFileSync(
-      path.join(scratchPluginDir, "openagents-plugin.json"),
-      `${JSON.stringify(manifest, null, 2)}\n`,
-      { encoding: "utf8", mode: 0o600 }
-    )
-
-    // 3. Run Psionic Gym (`validate` + `eval --ablation with-without`) strictly in scratch!
-    const validation = yield* validateCandidatePluginEffect(scratchPluginDir, {
+    const validation = yield* validateCandidatePluginEffect(scaffolded.scratchPluginDir, {
       smokeArgsByTool: request.smokeArgsByTool
     })
-    const evaluation = yield* evaluateCandidatePluginWithWithoutEffect(scratchPluginDir, {
-      suite,
-      taskExecutor: request.taskExecutor
-    }).pipe(
+    const evaluation = yield* evaluateCandidatePluginWithWithoutEffect(
+      scaffolded.scratchPluginDir,
+      {
+        suite: scaffolded.suite,
+        taskExecutor: request.taskExecutor
+      }
+    ).pipe(
       Effect.mapError(
         (err) =>
           new PluginStudioError({
             reason: "gym_gate_rejected",
-            pluginId,
+            pluginId: scaffolded.pluginId,
             message: err.message
           })
       )
     )
-
-    const scratchDigest = computeDirectoryReleaseDigest(scratchPluginDir).releaseDigest
-    const readyToInstall = validation.ok && evaluation.receipt.verdict === "better"
-
-    const renderActionCardTuiNode = (opts?: { readonly loading?: boolean | undefined }): TuiNode =>
-      buildStudioActionCardTuiNode({
-        manifest,
-        scratchDigest,
-        validation,
-        evaluation,
-        loading: opts?.loading
-      })
-
-    const actionCardTuiNode = renderActionCardTuiNode()
-    const actionCardUiResource = buildStudioActionCardUiResource({
-      sessionId: rawSession,
-      manifest,
-      scratchDigest,
-      validation,
-      evaluation
-    })
-
-    let disposed = false
-
-    const confirmInstall = (
-      confirmedScratchDigest: string,
-      confirmOpts: PluginStudioConfirmOptions = {}
-    ): InstallPluginResult & { readonly enabled: boolean } => {
-      if (disposed || !fs.existsSync(scratchPluginDir)) {
-        throw new PluginStudioError({
-          reason: "scratch_disposed",
-          pluginId,
-          scratchDigest,
-          message: `Studio scratch session '${rawSession}' has already been discarded.`
-        })
-      }
-      if (
-        !isNonZeroLowerHex64(confirmedScratchDigest) ||
-        confirmedScratchDigest !== scratchDigest
-      ) {
-        throw new PluginStudioError({
-          reason: "scratch_digest_mismatch",
-          pluginId,
-          scratchDigest,
-          message: `Confirmation scratchDigest '${confirmedScratchDigest}' does not match evaluated scratchDigest '${scratchDigest}'.`
-        })
-      }
-      const liveDigest = computeDirectoryReleaseDigest(scratchPluginDir).releaseDigest
-      if (liveDigest !== scratchDigest) {
-        throw new PluginStudioError({
-          reason: "scratch_digest_mismatch",
-          pluginId,
-          scratchDigest: liveDigest,
-          message: "Scratch plugin files were modified after Psionic Gym evaluation; re-evaluate before installing."
-        })
-      }
-      if (!readyToInstall) {
-        throw new PluginStudioError({
-          reason: "gym_gate_rejected",
-          pluginId,
-          scratchDigest,
-          message: `Cannot install '${pluginId}': Psionic Gym verdict is '${evaluation.receipt.verdict}' (requires validate=ok and verdict='better').`
-        })
-      }
-
-      const targetHome = confirmOpts.homeDir ?? request.homeDir
-      const targetPluginsRoot = confirmOpts.pluginsRootDir ?? request.pluginsRootDir
-      const installed = installPluginFromDirectory(scratchPluginDir, {
-        homeDir: targetHome,
-        pluginsRootDir: targetPluginsRoot,
-        expectedReleaseDigest: scratchDigest
-      })
-      const enableFlag = confirmOpts.enableOnConfirm !== false
-      if (enableFlag) {
-        setHostPluginEnablement(
-          {
-            pluginId: installed.snapshot.pluginId,
-            scope: "user",
-            enabled: true
-          },
-          {
-            homeDir: targetHome,
-            pluginsRootDir: targetPluginsRoot
-          }
-        )
-      }
-      return {
-        ...installed,
-        enabled: enableFlag
-      }
-    }
-
-    const discardScratch = (): void => {
-      if (disposed) return
-      disposed = true
-      fs.rmSync(scratchSessionDir, { recursive: true, force: true })
-    }
-
-    return {
-      sessionId: rawSession,
-      scratchSessionDir,
-      scratchPluginDir,
-      scratchDigest,
-      manifest,
-      validation,
-      evaluation,
-      readyToInstall,
-      actionCardTuiNode,
-      renderActionCardTuiNode,
-      actionCardUiResource,
-      confirmInstall,
-      discardScratch,
-      isDisposed: () => disposed
-    }
+    return finalizeStudioDraftSession(scaffolded, validation, evaluation, request)
   })
 
 export async function draftPluginInStudioScratch(
   request: PluginStudioScaffoldRequest
 ): Promise<PluginStudioDraftSession> {
-  return agentEnvRuntime.runPromise(draftPluginInStudioScratchEffect(request))
+  const scaffolded = scaffoldStudioScratchSync(request)
+  const validation = await validateCandidatePlugin(scaffolded.scratchPluginDir, {
+    smokeArgsByTool: request.smokeArgsByTool
+  })
+  let evaluation: PluginEvalReport
+  try {
+    evaluation = await evaluateCandidatePluginWithWithout(scaffolded.scratchPluginDir, {
+      suite: scaffolded.suite,
+      taskExecutor: request.taskExecutor
+    })
+  } catch (err) {
+    throw new PluginStudioError({
+      reason: "gym_gate_rejected",
+      pluginId: scaffolded.pluginId,
+      message: err instanceof Error ? err.message : String(err)
+    })
+  }
+  return finalizeStudioDraftSession(scaffolded, validation, evaluation, request)
 }

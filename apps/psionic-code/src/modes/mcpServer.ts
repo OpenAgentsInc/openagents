@@ -10,7 +10,8 @@
  *     secret env scrubbing, workspace trust gate, and active permission mode / rules!
  */
 import crypto from "node:crypto"
-import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
+import * as Effect from "effect/Effect"
+import * as FiberSet from "effect/FiberSet"
 import {
   evaluatePermission,
   extractBlanketDeniedToolNames,
@@ -74,6 +75,7 @@ export interface PsionicMcpServerOptions {
   readonly tools?: ReadonlyArray<WorkspaceTool> | undefined
   readonly onApprovalRequest?: ToolApprovalHandler | undefined
   readonly sessionId?: string | undefined
+  readonly runToolEffect?: (<A, E>(eff: Effect.Effect<A, E>) => Promise<A>) | undefined
 }
 
 export interface McpToolDescriptor {
@@ -115,10 +117,7 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined
 }
 
-export function encodeMcpFrame(
-  response: McpJsonRpcResponse,
-  framing: McpWireFraming
-): string {
+export function encodeMcpFrame(response: McpJsonRpcResponse, framing: McpWireFraming): string {
   const json = ndjsonSafeStringify(response)
   if (framing === "content-length") {
     const byteLength = Buffer.byteLength(json, "utf8")
@@ -135,15 +134,12 @@ function isJsonRpcId(value: unknown): value is string | number | null {
   )
 }
 
-export function createPsionicMcpServer(
-  options: PsionicMcpServerOptions = {}
-): PsionicMcpServer {
+export function createPsionicMcpServer(options: PsionicMcpServerOptions = {}): PsionicMcpServer {
   const cwd = options.cwd ?? process.cwd()
   const sessionId = options.sessionId ?? `mcp_${crypto.randomUUID()}`
   const fileStateCache = options.fileStateCache ?? new FileStateCache()
   let permissionMode: AgentPermissionMode = options.permissionMode ?? "bypassPermissions"
-  const trustedWorkspace =
-    !isWorkspaceTrustFeatureEnabled() || (options.trustWorkspace ?? false)
+  const trustedWorkspace = !isWorkspaceTrustFeatureEnabled() || (options.trustWorkspace ?? false)
   const persistedRules: ReadonlyArray<PermissionRule> =
     options.loadSettingsPermissions !== false
       ? loadPersistedPermissionRules({
@@ -359,7 +355,12 @@ export function createPsionicMcpServer(
     }
 
     try {
-      const output = await agentEnvRuntime.runPromise(tool.executeRaw(rawArgsJson, toolContext))
+      if (!options.runToolEffect) {
+        throw new Error(
+          "createPsionicMcpServer requires options.runToolEffect (supplied automatically by runMcpStdioServerEffect)."
+        )
+      }
+      const output = await options.runToolEffect(tool.executeRaw(rawArgsJson, toolContext))
       return {
         ok: true,
         result: {
@@ -529,7 +530,10 @@ export function createPsionicMcpServer(
         let lead = 0
         while (
           lead < buffer.byteLength &&
-          (buffer[lead] === 0x0a || buffer[lead] === 0x0d || buffer[lead] === 0x20 || buffer[lead] === 0x09)
+          (buffer[lead] === 0x0a ||
+            buffer[lead] === 0x0d ||
+            buffer[lead] === 0x20 ||
+            buffer[lead] === 0x09)
         ) {
           lead += 1
         }
@@ -576,7 +580,11 @@ export function createPsionicMcpServer(
             continue
           }
           const contentLength = Number.parseInt(clMatch[1], 10)
-          if (!Number.isFinite(contentLength) || contentLength < 0 || contentLength > MAX_MCP_FRAME_BYTES) {
+          if (
+            !Number.isFinite(contentLength) ||
+            contentLength < 0 ||
+            contentLength > MAX_MCP_FRAME_BYTES
+          ) {
             buffer = Buffer.alloc(0)
             sendResponse(
               {
@@ -701,6 +709,21 @@ export interface RunMcpStdioServerOptions extends PsionicMcpServerOptions {
  * Runs Psionic Code as an MCP stdio JSON-RPC 2.0 server (`psionic-code mcp serve`)
  * until stdin reaches EOF or SIGINT/SIGTERM arrives.
  */
+export const runMcpStdioServerEffect = (
+  options: RunMcpStdioServerOptions = {}
+): Effect.Effect<number> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const runToolEffect = yield* FiberSet.makeRuntimePromise<never>()
+      return yield* Effect.promise(() =>
+        runMcpStdioServer({
+          ...options,
+          runToolEffect
+        })
+      )
+    })
+  )
+
 export async function runMcpStdioServer(options: RunMcpStdioServerOptions = {}): Promise<number> {
   const effectiveCwd = options.cwd ?? process.cwd()
   const trustGate = await resolveWorkspaceTrustGate(effectiveCwd, {
@@ -708,11 +731,9 @@ export async function runMcpStdioServer(options: RunMcpStdioServerOptions = {}):
     trustWorkspaceFlag: options.trustWorkspace,
     headless: true
   })
-  const trustedWorkspace =
-    options.enforceWorkspaceTrust === false ? true : trustGate.trusted
+  const trustedWorkspace = options.enforceWorkspaceTrust === false ? true : trustGate.trusted
 
-  const useStdoutGuard =
-    options.enableStdoutGuard !== false && options.output === undefined
+  const useStdoutGuard = options.enableStdoutGuard !== false && options.output === undefined
   const stdoutGuard = useStdoutGuard ? installStdoutGuard() : undefined
 
   try {

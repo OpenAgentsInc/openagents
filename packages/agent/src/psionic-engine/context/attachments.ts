@@ -179,11 +179,7 @@ function clipText(text: string, maxChars: number): string {
  * Compute a compact bounded line-level diff preview between `before` and `after`
  * without external dependencies.
  */
-function buildCompactLineDiffPreview(
-  before: string,
-  after: string,
-  maxChars: number
-): string {
+function buildCompactLineDiffPreview(before: string, after: string, maxChars: number): string {
   const prevLines = before.split(/\r?\n/)
   const nextLines = after.split(/\r?\n/)
   let prefix = 0
@@ -203,9 +199,7 @@ function buildCompactLineDiffPreview(
   const added = nextLines.slice(prefix, nextLines.length - suffix)
   if (removed.length === 0 && added.length === 0) return ""
 
-  const lines: Array<string> = [
-    `@@ line ${prefix + 1} (-${removed.length}, +${added.length}) @@`
-  ]
+  const lines: Array<string> = [`@@ line ${prefix + 1} (-${removed.length}, +${added.length}) @@`]
   const contextStart = Math.max(0, prefix - 1)
   for (let i = contextStart; i < prefix; i += 1) {
     lines.push(`  ${prevLines[i]}`)
@@ -261,10 +255,7 @@ export function detectExternallyModifiedFiles(
     readonly readFileBuffer?: ((filePath: string) => Buffer | undefined) | undefined
   } = {}
 ): ReadonlyArray<ExternalFileChange> {
-  const maxFiles = Math.max(
-    0,
-    Math.floor(options.maxFiles ?? DEFAULT_MAX_MODIFIED_FILES_PER_TURN)
-  )
+  const maxFiles = Math.max(0, Math.floor(options.maxFiles ?? DEFAULT_MAX_MODIFIED_FILES_PER_TURN))
   if (maxFiles === 0) return []
   const maxSnippetChars = Math.max(
     200,
@@ -354,9 +345,7 @@ export function formatCalendarDate(date: Date, useUtc: boolean = false): string 
 }
 
 function buildTodoSignature(todos: ReadonlyArray<AttachmentTodoItem>): string {
-  return todos
-    .map((t) => `${t.id}:${t.status}:${t.priority ?? ""}:${t.content}`)
-    .join("|")
+  return todos.map((t) => `${t.id}:${t.status}:${t.priority ?? ""}:${t.content}`).join("|")
 }
 
 function buildExternalFileAttachments(
@@ -420,7 +409,11 @@ function evaluateTodoIdleAttachment(
   }
 
   const sig = buildTodoSignature(todos)
-  if (todoUpdatedThisTurn || state.lastTodoSignature === undefined || state.lastTodoSignature !== sig) {
+  if (
+    todoUpdatedThisTurn ||
+    state.lastTodoSignature === undefined ||
+    state.lastTodoSignature !== sig
+  ) {
     state.lastTodoSignature = sig
     state.turnsSinceTodoUpdate = 0
     return undefined
@@ -437,8 +430,7 @@ function evaluateTodoIdleAttachment(
     const icon = item.status === "in_progress" ? "◐" : "○"
     return `  ${icon} [${item.status}] ${item.content} (${item.id})`
   })
-  const overflow =
-    active.length > 8 ? `\n  … (+${active.length - 8} more active todos)` : ""
+  const overflow = active.length > 8 ? `\n  … (+${active.length - 8} more active todos)` : ""
   return {
     kind: "todo_idle",
     priority: "low",
@@ -504,22 +496,25 @@ function evaluateMcpDeltaAttachment(
     if (!prev) {
       if (cur.status === "connected") {
         const toolNote =
-          cur.toolNames.length > 0 ? ` (${cur.toolNames.length} tools: ${cur.toolNames.slice(0, 8).join(", ")}${cur.toolNames.length > 8 ? ", …" : ""})` : ""
+          cur.toolNames.length > 0
+            ? ` (${cur.toolNames.length} tools: ${cur.toolNames.slice(0, 8).join(", ")}${cur.toolNames.length > 8 ? ", …" : ""})`
+            : ""
         const instrNote =
           meta?.instructions && meta.instructions.trim().length > 0
             ? ` — ${meta.instructions.trim().slice(0, 200)}`
             : ""
         deltaLines.push(`- Connected MCP server '${name}'${toolNote}${instrNote}`)
       } else if (cur.status === "error") {
-        deltaLines.push(`- MCP server '${name}' failed to connect${meta?.error ? `: ${meta.error.slice(0, 140)}` : ""}`)
+        deltaLines.push(
+          `- MCP server '${name}' failed to connect${meta?.error ? `: ${meta.error.slice(0, 140)}` : ""}`
+        )
       }
       continue
     }
 
     if (prev.status !== cur.status) {
       if (cur.status === "connected") {
-        const toolNote =
-          cur.toolNames.length > 0 ? ` (${cur.toolNames.length} tools)` : ""
+        const toolNote = cur.toolNames.length > 0 ? ` (${cur.toolNames.length} tools)` : ""
         deltaLines.push(`- MCP server '${name}' is now connected${toolNote}`)
       } else {
         deltaLines.push(
@@ -536,8 +531,10 @@ function evaluateMcpDeltaAttachment(
     const removedTools = prev.toolNames.filter((t) => !curSet.has(t))
     if (addedTools.length > 0 || removedTools.length > 0) {
       const parts: Array<string> = []
-      if (addedTools.length > 0) parts.push(`+${addedTools.length} added (${addedTools.slice(0, 6).join(", ")})`)
-      if (removedTools.length > 0) parts.push(`-${removedTools.length} removed (${removedTools.slice(0, 6).join(", ")})`)
+      if (addedTools.length > 0)
+        parts.push(`+${addedTools.length} added (${addedTools.slice(0, 6).join(", ")})`)
+      if (removedTools.length > 0)
+        parts.push(`-${removedTools.length} removed (${removedTools.slice(0, 6).join(", ")})`)
       deltaLines.push(`- MCP server '${name}' tools changed: ${parts.join("; ")}`)
     }
   }
@@ -564,9 +561,7 @@ function evaluateMcpDeltaAttachment(
  * Format an array of turn-start attachments into a clean `<system-reminder>` block suitable
  * for prepending to the turn's user prompt. Returns `""` when empty.
  */
-export function formatTurnAttachmentsBlock(
-  attachments: ReadonlyArray<TurnAttachment>
-): string {
+export function formatTurnAttachmentsBlock(attachments: ReadonlyArray<TurnAttachment>): string {
   if (attachments.length === 0) return ""
   return attachments
     .map((att) => `<system-reminder type="${att.kind}">\n${att.content}\n</system-reminder>`)

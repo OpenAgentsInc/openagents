@@ -59,6 +59,7 @@ import {
   type CapabilityProvenanceItem
 } from "@openagentsinc/shared/plugin-vnext.ts"
 import { sha256Hex } from "@openagentsinc/shared/sha256.ts"
+import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { afterEach, describe, expect, it } from "vitest"
@@ -363,13 +364,9 @@ describe("TC-06 (#14959) — Live Monetized Reference Plugin Economy (0 Core LOC
     const upstreamPort = typeof addr === "object" && addr ? addr.port : 0
 
     const vault = new SessionNonceSecretVault({ sessionNonce: "nce7711b" })
-    const placeholder = vault.register(
-      "slack_bot_token",
-      "mock-vault-credential-fixture-998877",
-      {
-        allowedHosts: ["127.0.0.1"]
-      }
-    )
+    const placeholder = vault.register("slack_bot_token", "mock-vault-credential-fixture-998877", {
+      allowedHosts: ["127.0.0.1"]
+    })
     const proxy = await startLastHopCredentialProxy({
       vault,
       allowPlainHttpTargets: true,
@@ -470,9 +467,9 @@ describe("TC-06 (#14959) — Live Monetized Reference Plugin Economy (0 Core LOC
           admittedPlugins: [cdpSnap]
         })
       )
-      expect(cdpShortlist.shortlisted.some((s) => s.candidate.pluginId === "openagents/browser-cdp")).toBe(
-        true
-      )
+      expect(
+        cdpShortlist.shortlisted.some((s) => s.candidate.pluginId === "openagents/browser-cdp")
+      ).toBe(true)
       const disclosure = new DynamicCapabilityDisclosureController({ admittedPlugins: [cdpSnap] })
       disclosure.beginTurn(2)
       const selected = disclosure.selectTools({
@@ -563,10 +560,14 @@ describe("TC-06 (#14959) — Live Monetized Reference Plugin Economy (0 Core LOC
             })
             .pipe(Effect.asVoid)
       })
+      class DownstreamGateError extends Data.TaggedError("DownstreamGateError")<{
+        readonly message: string
+      }> {}
       const failKey = rbRegistry.registerTool({
         namespace: "openagents",
         name: "abort_downstream_gate",
-        execute: () => Effect.fail(new Error("downstream_ci_gate_failed"))
+        execute: () =>
+          Effect.fail(new DownstreamGateError({ message: "downstream_ci_gate_failed" }))
       })
 
       const txSession = await Effect.runPromise(
@@ -618,7 +619,10 @@ describe("TC-06 (#14959) — Live Monetized Reference Plugin Economy (0 Core LOC
       const shimBroker = await startPluginCliShimBroker({
         shimDir,
         workspaceRoot: wsDir,
-        unixSocketPath: path.join(os.tmpdir(), `tc06-${process.pid}-${Date.now().toString(36)}.sock`),
+        unixSocketPath: path.join(
+          os.tmpdir(),
+          `tc06-${process.pid}-${Date.now().toString(36)}.sock`
+        ),
         initialShims: [
           {
             pluginId: "openagents/postgres-k8s-ops",

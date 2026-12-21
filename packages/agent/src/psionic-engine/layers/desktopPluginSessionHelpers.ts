@@ -1,12 +1,7 @@
 import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import {
-  Model,
-  Provider,
-  SessionMessage,
-  Tool
-} from "../../engine/pluginContract.ts"
+import { Model, Provider, SessionMessage, Tool } from "../../engine/pluginContract.ts"
 import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
@@ -54,10 +49,7 @@ import {
   hookContextToOpenAiPayload,
   storedItemsToHookContextMessages
 } from "./desktopPluginCodecAndTools.ts"
-import {
-  toolKeyOf,
-  type PluginHostRegistries
-} from "./desktopPluginRegistries.ts"
+import { toolKeyOf, type PluginHostRegistries } from "./desktopPluginRegistries.ts"
 import {
   toDesktopHostError,
   type BackendBusEvent,
@@ -68,8 +60,14 @@ import {
   type StoredToolPart
 } from "./desktopPluginTypes.ts"
 
-
-export const READ_ONLY_BUILTIN_TOOLS = new Set(["read", "list", "glob", "grep", "todoread", "websearch"])
+export const READ_ONLY_BUILTIN_TOOLS = new Set([
+  "read",
+  "list",
+  "glob",
+  "grep",
+  "todoread",
+  "websearch"
+])
 
 export interface RoundAssistantExtraMeta {
   readonly extraContent?: Record<string, unknown> | undefined
@@ -223,7 +221,9 @@ export function runSessionHooksEffect(
   })
 }
 
-export function storedItemsToEngineHistory(session: ManagedBackendSession): Array<EngineChatMessage> {
+export function storedItemsToEngineHistory(
+  session: ManagedBackendSession
+): Array<EngineChatMessage> {
   session.userFilesByOrdinal.clear()
   session.userIdByOrdinal.clear()
   session.userTypeByOrdinal.clear()
@@ -244,7 +244,9 @@ export function storedItemsToEngineHistory(session: ManagedBackendSession): Arra
       const txt = item.text ?? ""
       const syntheticProvenance: EngineProvenance | undefined =
         item.type === "synthetic"
-          ? /^\s*(?:<untrusted[_-]external|<untrusted[_-]webhook|\[untrusted[_-]webhook\])/i.test(txt)
+          ? /^\s*(?:<untrusted[_-]external|<untrusted[_-]webhook|\[untrusted[_-]webhook\])/i.test(
+              txt
+            )
             ? "UntrustedExternal"
             : /^\s*(?:<background-result|<task-notification)/i.test(txt)
               ? "LocalToolObserved"
@@ -288,7 +290,9 @@ export function storedItemsToEngineHistory(session: ManagedBackendSession): Arra
             toolCallId: p.id,
             toolName: p.name,
             content: extractStoredToolText(p),
-            ...(session.taintedBatchCallIds.has(p.id) ? { provenance: "UntrustedExternal" as const } : {})
+            ...(session.taintedBatchCallIds.has(p.id)
+              ? { provenance: "UntrustedExternal" as const }
+              : {})
           })
         }
       }
@@ -358,7 +362,9 @@ export function engineMessagesToStoredItems(
         const tcExtra = tc.extraContent ?? session.toolExtraContentById.get(tc.id)
         if (cachedPart) {
           parts.push(
-            tcExtra && !cachedPart.extraContent ? { ...cachedPart, extraContent: tcExtra } : cachedPart
+            tcExtra && !cachedPart.extraContent
+              ? { ...cachedPart, extraContent: tcExtra }
+              : cachedPart
           )
         } else {
           let parsedIn: Record<string, unknown> = {}
@@ -405,7 +411,9 @@ export function toWorkspaceParameters(rawSchema: unknown): WorkspaceToolParamete
   if (typeof json === "object" && json !== null && !Array.isArray(json)) {
     const rec = json as Record<string, unknown>
     const props =
-      typeof rec["properties"] === "object" && rec["properties"] !== null && !Array.isArray(rec["properties"])
+      typeof rec["properties"] === "object" &&
+      rec["properties"] !== null &&
+      !Array.isArray(rec["properties"])
         ? (rec["properties"] as WorkspaceToolParameters["properties"])
         : {}
     const req = Array.isArray(rec["required"])
@@ -444,12 +452,14 @@ export function buildDesktopWorkspaceToolsForSession(
   registries: PluginHostRegistries,
   catalogBridge: SessionCatalogBridge,
   emitEvent: (ev: BackendBusEvent) => void,
-  assertPermission?: ((input: {
-    readonly sessionID: string
-    readonly action: string
-    readonly resources: ReadonlyArray<string>
-    readonly forceAsk?: boolean | undefined
-  }) => Effect.Effect<void, Error>) | undefined
+  assertPermission?:
+    | ((input: {
+        readonly sessionID: string
+        readonly action: string
+        readonly resources: ReadonlyArray<string>
+        readonly forceAsk?: boolean | undefined
+      }) => Effect.Effect<void, Error>)
+    | undefined
 ): ReadonlyArray<WorkspaceTool> {
   const sid = String(session.info.id)
 
@@ -600,7 +610,9 @@ export function buildDesktopWorkspaceToolsForSession(
           ? ((nestedExec.success.content as ReadonlyArray<Record<string, unknown>>) ?? [])
           : [{ type: "text", text: nestedErrMsg }]
         const nestedMeta =
-          nestedOk && typeof nestedExec.success.metadata === "object" && nestedExec.success.metadata !== null
+          nestedOk &&
+          typeof nestedExec.success.metadata === "object" &&
+          nestedExec.success.metadata !== null
             ? (nestedExec.success.metadata as Record<string, unknown>)
             : undefined
         const nestedAfterEv: Record<string, unknown> = {
@@ -674,7 +686,9 @@ export function buildDesktopWorkspaceToolsForSession(
         )
       }
     }
-    return (found.execute(decodedArgs as never, toolCtx) as Effect.Effect<Tool.Result<any>, Tool.Error>).pipe(
+    return (
+      found.execute(decodedArgs as never, toolCtx) as Effect.Effect<Tool.Result<any>, Tool.Error>
+    ).pipe(
       Effect.catchDefect((defect) =>
         Effect.fail(
           new Tool.Error({
@@ -725,11 +739,18 @@ export function buildDesktopWorkspaceToolsForSession(
           for (const hook of registries.toolHooksBefore) {
             const hookRes = yield* hook(beforeEv as any).pipe(Effect.result)
             if (hookRes._tag === "Failure") {
-              const msg = String((hookRes.failure as { message?: unknown })?.message ?? hookRes.failure)
+              const msg = String(
+                (hookRes.failure as { message?: unknown })?.message ?? hookRes.failure
+              )
               const effInput = (beforeEv["input"] as Record<string, unknown>) ?? {}
               emitEvent({
                 type: "session.tool.called",
-                data: { sessionID: sid, id: callId, name: String(beforeEv["tool"]), input: effInput }
+                data: {
+                  sessionID: sid,
+                  id: callId,
+                  name: String(beforeEv["tool"]),
+                  input: effInput
+                }
               })
               emitEvent({
                 type: "session.tool.failed",
@@ -782,7 +803,9 @@ export function buildDesktopWorkspaceToolsForSession(
             ? ((execRes.success.content as ReadonlyArray<Record<string, unknown>>) ?? [])
             : [{ type: "text", text: rawErrMsg }]
           const initialMeta =
-            isOk && typeof execRes.success.metadata === "object" && execRes.success.metadata !== null
+            isOk &&
+            typeof execRes.success.metadata === "object" &&
+            execRes.success.metadata !== null
               ? (execRes.success.metadata as Record<string, unknown>)
               : undefined
 
@@ -993,7 +1016,9 @@ export function makeSessionInferenceRegistry(
 
             const payloadMessages = [...((contextEv["messages"] as Array<unknown>) ?? [])]
             if (injectTruncationCueOnRetry) {
-              const serializedTail = JSON.stringify(payloadMessages[payloadMessages.length - 1] ?? "")
+              const serializedTail = JSON.stringify(
+                payloadMessages[payloadMessages.length - 1] ?? ""
+              )
               if (!serializedTail.includes("[Stream Truncation Recovery]")) {
                 payloadMessages.push({
                   role: "user",
@@ -1006,7 +1031,10 @@ export function makeSessionInferenceRegistry(
               system: (contextEv["system"] as Array<{ type: string; text?: string }>) ?? [],
               messages: payloadMessages,
               tools: supportsTools
-                ? ((contextEv["tools"] as Record<string, { description?: string; input?: unknown }>) ?? {})
+                ? ((contextEv["tools"] as Record<
+                    string,
+                    { description?: string; input?: unknown }
+                  >) ?? {})
                 : {},
               toolChoice: contextEv["toolChoice"]
             })
@@ -1080,18 +1108,34 @@ export function makeSessionInferenceRegistry(
                 try: () =>
                   consumeOpenAiChatResponse(finalResp, {
                     onReasoningDelta: (delta) => {
-                      emitEvent({ type: "session.reasoning.delta", data: { sessionID: sid, delta } })
-                      Queue.offerUnsafe(queue, ProviderRoundStreamEvent.cases.ReasoningDelta.make({ text: delta }))
+                      emitEvent({
+                        type: "session.reasoning.delta",
+                        data: { sessionID: sid, delta }
+                      })
+                      Queue.offerUnsafe(
+                        queue,
+                        ProviderRoundStreamEvent.cases.ReasoningDelta.make({ text: delta })
+                      )
                     },
                     onTextDelta: (delta) => {
                       emitEvent({ type: "session.text.delta", data: { sessionID: sid, delta } })
-                      Queue.offerUnsafe(queue, ProviderRoundStreamEvent.cases.Delta.make({ text: delta }))
-                    },
-                    onToolInputStarted: (id, name) => {
-                      emitEvent({ type: "session.tool.input.started", data: { sessionID: sid, id, name } })
                       Queue.offerUnsafe(
                         queue,
-                        ProviderRoundStreamEvent.cases.ToolCallDraft.make({ id, name, argumentsLength: 0 })
+                        ProviderRoundStreamEvent.cases.Delta.make({ text: delta })
+                      )
+                    },
+                    onToolInputStarted: (id, name) => {
+                      emitEvent({
+                        type: "session.tool.input.started",
+                        data: { sessionID: sid, id, name }
+                      })
+                      Queue.offerUnsafe(
+                        queue,
+                        ProviderRoundStreamEvent.cases.ToolCallDraft.make({
+                          id,
+                          name,
+                          argumentsLength: 0
+                        })
                       )
                     }
                   }),
@@ -1192,8 +1236,14 @@ export function makeSessionInferenceRegistry(
         yield* Effect.forkScoped(
           pump.pipe(
             Effect.matchCauseEffect({
-              onFailure: (cause) => Effect.sync(() => { Queue.failCauseUnsafe(queue, cause) }),
-              onSuccess: () => Effect.sync(() => { Queue.endUnsafe(queue) })
+              onFailure: (cause) =>
+                Effect.sync(() => {
+                  Queue.failCauseUnsafe(queue, cause)
+                }),
+              onSuccess: () =>
+                Effect.sync(() => {
+                  Queue.endUnsafe(queue)
+                })
             })
           )
         )
@@ -1208,4 +1258,3 @@ export function makeSessionInferenceRegistry(
     abortPrewarm: () => Effect.void
   }
 }
-

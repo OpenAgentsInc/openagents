@@ -16,7 +16,10 @@ import {
   sanitizeLinuxElfFileInPlace
 } from "@openagentsinc/agent/sidecars/binaryResolver.ts"
 import { QWEN4_PQ4A_LORA_COMPANION } from "@openagentsinc/agent/sidecars/catalog.ts"
-import { PsionicModelStore, type PsionicDownloadProgress } from "@openagentsinc/agent/sidecars/store.ts"
+import {
+  PsionicModelStore,
+  type PsionicDownloadProgress
+} from "@openagentsinc/agent/sidecars/store.ts"
 import { resolveSwarmBinaryPath } from "@openagentsinc/agent/sidecars/swarmSeedManager.ts"
 import { isLocalPsionicParentBindingActive } from "../../runtime/parentBinding.ts"
 import {
@@ -95,7 +98,9 @@ async function ensureLoraFileOnDisk(
     })
     const onProgress = (ev: PsionicDownloadProgress): void => {
       const pct =
-        ev.totalBytes > 0 ? Math.min(100, Math.round((ev.downloadedBytes / ev.totalBytes) * 100)) : 0
+        ev.totalBytes > 0
+          ? Math.min(100, Math.round((ev.downloadedBytes / ev.totalBytes) * 100))
+          : 0
       const src = ev.source ? ` · ${ev.source}` : ""
       options.onProgress?.(`Downloading PQ4A surgical LoRA (${pct}%${src})…`)
     }
@@ -331,10 +336,7 @@ export function isCliUsageFailure(exitCode: number | null, logContent: string): 
   )
 }
 
-export function isTransientGpuMemoryFailure(
-  exitCode: number | null,
-  logContent: string
-): boolean {
+export function isTransientGpuMemoryFailure(exitCode: number | null, logContent: string): boolean {
   if (exitCode === 0 || exitCode === 2) return false
   return /\binsufficient GPU VRAM\b|\bCUDA_ERROR_OUT_OF_MEMORY\b|\bout of memory\b|\bpsionic-metal-heavy\.lock\b/i.test(
     logContent
@@ -402,9 +404,7 @@ export async function ensureLocalPsionicServer(
     readonly processProbeDeps?:
       | Pick<LocalPsionicProcessProbeDeps, "existsSync" | "realpathSync" | "platform" | "tmpDir">
       | undefined
-    readonly probeBinaryHelp?:
-      | ((binaryPath: string) => Promise<string | undefined>)
-      | undefined
+    readonly probeBinaryHelp?: ((binaryPath: string) => Promise<string | undefined>) | undefined
     readonly bindToParentProcess?: boolean | undefined
     readonly parentPid?: number | undefined
   } = {}
@@ -414,12 +414,10 @@ export async function ensureLocalPsionicServer(
   const baseUrl = `http://127.0.0.1:${spec.port}/v1`
   const stopExisting = options.stopExistingOnPort ?? stopExistingPsionicOnPort
   const readHelpText = options.probeBinaryHelp ?? probeBinaryHelpText
-  const bindToParentProcess =
-    options.bindToParentProcess ?? isLocalPsionicParentBindingActive()
+  const bindToParentProcess = options.bindToParentProcess ?? isLocalPsionicParentBindingActive()
   const parentPid = options.parentPid ?? process.pid
   const binKey = binaryFingerprintKey(spec.binaryPath)
-  const shortModelLabel =
-    spec.label.split(" (")[0]?.split(" · ")[0]?.trim() || spec.label
+  const shortModelLabel = spec.label.split(" (")[0]?.split(" · ")[0]?.trim() || spec.label
   let discoveredModernInfo: PsionicServerInfo | undefined = getBinaryServerInfoCached(binKey)
 
   const initialProbed = await probePsionicServerInfo(spec.port, {
@@ -446,8 +444,7 @@ export async function ensureLocalPsionicServer(
     )
 
     if (binaryAssessment.stale) {
-      const reasonText =
-        binaryAssessment.detail ?? `stale binary on port ${spec.port}`
+      const reasonText = binaryAssessment.detail ?? `stale binary on port ${spec.port}`
       options.onProgress?.(
         reasonText.includes("ephemeral temp path")
           ? `Restarting local Psionic server (${shortModelLabel} · ${reasonText})…`
@@ -579,9 +576,7 @@ export async function ensureLocalPsionicServer(
     )
     const loraPoolMb = computeLoraPoolVramMb(resolvedLoraPath)
     const spawnEnv: NodeJS.ProcessEnv =
-      loraPoolMb !== undefined
-        ? { ...process.env, QWEN4_LORA_VRAM_MB: loraPoolMb }
-        : process.env
+      loraPoolMb !== undefined ? { ...process.env, QWEN4_LORA_VRAM_MB: loraPoolMb } : process.env
     let child: ChildProcess
     let spawnError: Error | undefined
     try {
@@ -659,14 +654,10 @@ export async function ensureLocalPsionicServer(
       const bootElapsedMs = Date.now() - spawnStartedAt
       if (bootElapsedMs >= 5_500 && bootStage < 2) {
         bootStage = 2
-        options.onProgress?.(
-          `Preparing ${shortModelLabel} ${gpuAccelLabel} kernels & KV cache…`
-        )
+        options.onProgress?.(`Preparing ${shortModelLabel} ${gpuAccelLabel} kernels & KV cache…`)
       } else if (bootElapsedMs >= 1_500 && bootStage < 1) {
         bootStage = 1
-        options.onProgress?.(
-          `Loading ${shortModelLabel} weights into ${gpuAccelLabel} memory…`
-        )
+        options.onProgress?.(`Loading ${shortModelLabel} weights into ${gpuAccelLabel} memory…`)
       }
       await delayMs(250)
     }

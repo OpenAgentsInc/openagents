@@ -13,8 +13,8 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import * as nodeModule from "node:module"
 import vm from "node:vm"
-import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
 import * as Effect from "effect/Effect"
+import * as FiberSet from "effect/FiberSet"
 import type {
   SubagentIsolation,
   SubagentReasoningEffortArg,
@@ -566,689 +566,700 @@ export function runWorkflowScript(
   request: WorkflowRunRequest,
   deps: WorkflowRunDeps
 ): Effect.Effect<WorkflowRunResult> {
-  return Effect.promise(async (): Promise<WorkflowRunResult> => {
-    const startedAtMs = Date.now()
-    const startedAtIso = new Date(startedAtMs).toISOString()
-    const script = request.script
-    const scriptSha256 = computeScriptSha256(script)
-    const budget = sanitizeBudget(request.budget)
-    const storageOpts = {
-      workflowsDir: request.workflowsDir,
-      homeDir: request.homeDir
-    }
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const runStepPromise = yield* FiberSet.makeRuntimePromise()
+      return yield* Effect.promise(async (): Promise<WorkflowRunResult> => {
+        const startedAtMs = Date.now()
+        const startedAtIso = new Date(startedAtMs).toISOString()
+        const script = request.script
+        const scriptSha256 = computeScriptSha256(script)
+        const budget = sanitizeBudget(request.budget)
+        const storageOpts = {
+          workflowsDir: request.workflowsDir,
+          homeDir: request.homeDir
+        }
 
-    const wantsResume =
-      typeof request.resumeRunId === "string" &&
-      request.resumeRunId.trim().length > 0 &&
-      request.forceNewRun !== true
+        const wantsResume =
+          typeof request.resumeRunId === "string" &&
+          request.resumeRunId.trim().length > 0 &&
+          request.forceNewRun !== true
 
-    let runId: string
-    let journalPath: string
-    let resumed = false
-    let replayTable: ReadonlyMap<string, WorkflowJournalAgentStep> = new Map()
+        let runId: string
+        let journalPath: string
+        let resumed = false
+        let replayTable: ReadonlyMap<string, WorkflowJournalAgentStep> = new Map()
 
-    if (wantsResume) {
-      const loaded = loadWorkflowReplayState({
-        resumeRunId: request.resumeRunId!.trim(),
-        script,
-        workflowsDir: request.workflowsDir,
-        homeDir: request.homeDir
-      })
-      if (!loaded.ok) {
-        return {
-          ok: false,
-          status: "failed",
-          runId: request.resumeRunId!.trim(),
-          journalPath: (() => {
-            try {
-              return resolveWorkflowJournalPath(request.resumeRunId!.trim(), storageOpts)
-            } catch {
-              return ""
+        if (wantsResume) {
+          const loaded = loadWorkflowReplayState({
+            resumeRunId: request.resumeRunId!.trim(),
+            script,
+            workflowsDir: request.workflowsDir,
+            homeDir: request.homeDir
+          })
+          if (!loaded.ok) {
+            return {
+              ok: false,
+              status: "failed",
+              runId: request.resumeRunId!.trim(),
+              journalPath: (() => {
+                try {
+                  return resolveWorkflowJournalPath(request.resumeRunId!.trim(), storageOpts)
+                } catch {
+                  return ""
+                }
+              })(),
+              scriptSha256,
+              resumed: false,
+              output: "",
+              error: loaded.error,
+              phases: [],
+              stepsExecuted: 0,
+              stepsReplayed: 0,
+              totalTokensUsed: 0,
+              totalEstimatedCostUsd: 0,
+              durationMs: Date.now() - startedAtMs,
+              mutated: false,
+              logs: []
             }
-          })(),
-          scriptSha256,
-          resumed: false,
-          output: "",
-          error: loaded.error,
-          phases: [],
-          stepsExecuted: 0,
-          stepsReplayed: 0,
-          totalTokensUsed: 0,
-          totalEstimatedCostUsd: 0,
-          durationMs: Date.now() - startedAtMs,
-          mutated: false,
-          logs: []
+          }
+          runId = loaded.state.runId
+          journalPath = loaded.state.journalPath
+          replayTable = loaded.state.completedSteps
+          resumed = true
+        } else {
+          runId = request.runId?.trim() || generateWorkflowRunId()
+          journalPath = resolveWorkflowJournalPath(runId, storageOpts)
         }
-      }
-      runId = loaded.state.runId
-      journalPath = loaded.state.journalPath
-      replayTable = loaded.state.completedSteps
-      resumed = true
-    } else {
-      runId = request.runId?.trim() || generateWorkflowRunId()
-      journalPath = resolveWorkflowJournalPath(runId, storageOpts)
-    }
 
-    // Compile script BEFORE creating/appending run_start if syntax is broken?
-    // Compiling first fails fast with clean diagnostics while still journaling failures cleanly.
-    let compiledScript: vm.Script
-    try {
-      compiledScript = compileConfinedWorkflowScript(script)
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err)
-      return {
-        ok: false,
-        status: "failed",
-        runId,
-        journalPath,
-        scriptSha256,
-        resumed,
-        output: "",
-        error: `Workflow script syntax error: ${detail}`,
-        phases: [],
-        stepsExecuted: 0,
-        stepsReplayed: 0,
-        totalTokensUsed: 0,
-        totalEstimatedCostUsd: 0,
-        durationMs: Date.now() - startedAtMs,
-        mutated: false,
-        logs: []
-      }
-    }
+        // Compile script BEFORE creating/appending run_start if syntax is broken?
+        // Compiling first fails fast with clean diagnostics while still journaling failures cleanly.
+        let compiledScript: vm.Script
+        try {
+          compiledScript = compileConfinedWorkflowScript(script)
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : String(err)
+          return {
+            ok: false,
+            status: "failed",
+            runId,
+            journalPath,
+            scriptSha256,
+            resumed,
+            output: "",
+            error: `Workflow script syntax error: ${detail}`,
+            phases: [],
+            stepsExecuted: 0,
+            stepsReplayed: 0,
+            totalTokensUsed: 0,
+            totalEstimatedCostUsd: 0,
+            durationMs: Date.now() - startedAtMs,
+            mutated: false,
+            logs: []
+          }
+        }
 
-    appendWorkflowJournalRecord(journalPath, {
-      type: "run_start",
-      runId,
-      scriptSha256,
-      startedAt: startedAtIso,
-      budget,
-      ...(request.label ? { label: request.label } : {}),
-      ...(resumed ? { resumed: true } : {})
-    })
-
-    const workflowAbort = new AbortController()
-    const onParentAbort = (): void => {
-      workflowAbort.abort()
-    }
-    if (deps.signal) {
-      if (deps.signal.aborted) {
-        workflowAbort.abort()
-      } else {
-        deps.signal.addEventListener("abort", onParentAbort, { once: true })
-      }
-    }
-
-    const phases: Array<string> = []
-    const logs: Array<string> = []
-    let stepsExecuted = 0
-    let stepsReplayed = 0
-    let totalTokensUsed = 0
-    let totalEstimatedCostUsd = 0
-    let anyMutated = false
-    let budgetExhaustedInfo: WorkflowBudgetExhaustedInfo | undefined
-
-    const recordBudgetExhausted = (
-      reason: WorkflowBudgetReason,
-      limit: number,
-      stepKey?: string
-    ): WorkflowBudgetExhaustedInfo => {
-      if (budgetExhaustedInfo) return budgetExhaustedInfo
-      const info: WorkflowBudgetExhaustedInfo = {
-        reason,
-        limit,
-        tokensUsed: totalTokensUsed,
-        estimatedCostUsd: Math.round(totalEstimatedCostUsd * 1_000_000_000) / 1_000_000_000,
-        elapsedMs: Date.now() - startedAtMs,
-        ...(stepKey !== undefined ? { stepKey } : {})
-      }
-      budgetExhaustedInfo = info
-      appendWorkflowJournalRecord(journalPath, {
-        type: "budget_exhausted",
-        runId,
-        reason: info.reason,
-        tokensUsed: info.tokensUsed,
-        estimatedCostUsd: info.estimatedCostUsd,
-        elapsedMs: info.elapsedMs,
-        limit: info.limit,
-        ...(info.stepKey !== undefined ? { stepKey: info.stepKey } : {}),
-        timestamp: new Date().toISOString()
-      })
-      deps.onProgress?.(
-        `budget_exhausted (${info.reason}: tokens=${info.tokensUsed}, cost=$${info.estimatedCostUsd.toFixed(4)})`
-      )
-      return info
-    }
-
-    const checkPreSpawnBudget = (stepKey: string): void => {
-      if (budgetExhaustedInfo) {
-        throw new WorkflowBudgetExhaustedError(budgetExhaustedInfo)
-      }
-      const elapsedMs = Date.now() - startedAtMs
-      if (budget.maxWallClockMs !== undefined && elapsedMs >= budget.maxWallClockMs) {
-        throw new WorkflowBudgetExhaustedError(
-          recordBudgetExhausted("max_wall_clock_ms", budget.maxWallClockMs, stepKey)
-        )
-      }
-      if (budget.maxTokens !== undefined && totalTokensUsed >= budget.maxTokens) {
-        throw new WorkflowBudgetExhaustedError(
-          recordBudgetExhausted("max_tokens", budget.maxTokens, stepKey)
-        )
-      }
-      if (budget.maxBudgetUsd !== undefined && totalEstimatedCostUsd >= budget.maxBudgetUsd) {
-        throw new WorkflowBudgetExhaustedError(
-          recordBudgetExhausted("max_budget_usd", budget.maxBudgetUsd, stepKey)
-        )
-      }
-    }
-
-    let wallClockTimer: ReturnType<typeof setTimeout> | undefined
-    if (budget.maxWallClockMs !== undefined) {
-      const capMs = budget.maxWallClockMs
-      wallClockTimer = setTimeout(() => {
-        recordBudgetExhausted("max_wall_clock_ms", capMs)
-        workflowAbort.abort()
-      }, capMs)
-      wallClockTimer.unref?.()
-    }
-
-    const scopeAls = new AsyncLocalStorage<ScopeContext>()
-    const rootScope = createScope("root")
-
-    const currentScope = (): ScopeContext => scopeAls.getStore() ?? rootScope
-
-    const emitPhaseProgress = (event: WorkflowPhaseProgressEvent): void => {
-      deps.onPhaseEvent?.(event)
-      deps.onProgress?.(formatWorkflowPhaseProgressDetail(event))
-    }
-
-    const executeAgentPrimitive = async (serializedSpec: string): Promise<string> => {
-      let parsed: WorkflowAgentSpec
-      try {
-        parsed = JSON.parse(serializedSpec) as WorkflowAgentSpec
-      } catch (err) {
-        throw new TypeError(
-          `Invalid agent(spec) payload: ${err instanceof Error ? err.message : String(err)}`
-        )
-      }
-      if (!parsed || typeof parsed.prompt !== "string" || parsed.prompt.trim().length === 0) {
-        throw new TypeError("agent(spec) requires a non-empty 'prompt' string.")
-      }
-
-      const scope = currentScope()
-      const explicitKey = (parsed.key ?? parsed.id)?.trim()
-      const stepIndex = scope.agentSeq
-      scope.agentSeq += 1
-      const stepKey =
-        explicitKey && explicitKey.length > 0
-          ? explicitKey
-          : `${scope.scopePath}/agent_${stepIndex}`
-
-      const rawType = parsed.subagentType ?? parsed.subagent_type ?? "general"
-      const subagentType: SubagentType = VALID_SUBAGENT_TYPES.has(rawType) ? rawType : "general"
-      const reasoningEffort = parsed.reasoningEffort ?? parsed.reasoning_effort
-      const maxTurns = parsed.maxTurns ?? parsed.max_turns
-      const isolation: SubagentIsolation | undefined =
-        parsed.isolation === "worktree" || parsed.worktree === true ? "worktree" : undefined
-      const forkTurns = parsed.forkTurns ?? parsed.fork_turns
-      const description =
-        parsed.description?.trim() ||
-        explicitKey ||
-        parsed.prompt.replace(/\s+/g, " ").trim().slice(0, 48)
-
-      const inputDigest = computeInputDigest({
-        prompt: parsed.prompt,
-        input: parsed.input,
-        subagentType,
-        model: parsed.model,
-        reasoningEffort,
-        isolation,
-        maxTurns,
-        forkTurns
-      })
-
-      // 1. Deterministic replay check BEFORE budget check & model spawn (0 duplicate model calls!)
-      const cacheKey = makeReplayCacheKey(stepKey, inputDigest)
-      const cached = replayTable.get(cacheKey)
-      if (cached) {
-        stepsReplayed += 1
         appendWorkflowJournalRecord(journalPath, {
-          type: "agent_step",
+          type: "run_start",
           runId,
-          stepKey,
-          inputDigest,
-          status: "replayed",
-          output: cached.output,
-          tokensUsed: 0,
-          estimatedCostUsd: 0,
-          durationMs: 0,
-          ...(cached.mutated !== undefined ? { mutated: cached.mutated } : {}),
-          ...(scope.phase !== undefined ? { phase: scope.phase } : {}),
-          subagentType,
-          ...(cached.model !== undefined ? { model: cached.model } : {}),
-          timestamp: new Date().toISOString()
+          scriptSha256,
+          startedAt: startedAtIso,
+          budget,
+          ...(request.label ? { label: request.label } : {}),
+          ...(resumed ? { resumed: true } : {})
         })
-        deps.onProgress?.(`replay ${stepKey} (cached from journal)`)
-        const replayedResult: WorkflowAgentStepResult = {
-          ok: true,
-          stepKey,
-          inputDigest,
-          output: cached.output,
-          replayed: true,
-          tokensUsed: 0,
-          estimatedCostUsd: 0,
-          durationMs: 0,
-          mutated: cached.mutated === true
+
+        const workflowAbort = new AbortController()
+        const onParentAbort = (): void => {
+          workflowAbort.abort()
         }
-        return JSON.stringify(replayedResult)
-      }
-
-      // 2. Hard budget ceiling enforcement before spawning any live subagent
-      checkPreSpawnBudget(stepKey)
-
-      if (workflowAbort.signal.aborted) {
-        if (budgetExhaustedInfo) {
-          throw new WorkflowBudgetExhaustedError(budgetExhaustedInfo)
-        }
-        throw new WorkflowAbortedError()
-      }
-
-      // 3. Execute live scoped subagent step
-      const stepStartMs = Date.now()
-      const normalizedSpec: NormalizedWorkflowAgentSpec = {
-        stepKey,
-        description,
-        prompt:
-          parsed.input !== undefined
-            ? `${parsed.prompt}\n\n<step_input>\n${formatPipelineStageInput(parsed.input)}\n</step_input>`
-            : parsed.prompt,
-        ...(parsed.input !== undefined ? { input: parsed.input } : {}),
-        subagentType,
-        ...(parsed.model !== undefined ? { model: parsed.model } : {}),
-        ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
-        ...(maxTurns !== undefined ? { maxTurns } : {}),
-        ...(isolation !== undefined ? { isolation } : {}),
-        ...(forkTurns !== undefined ? { forkTurns } : {}),
-        allowFailure: parsed.allowFailure === true,
-        ...(scope.phase !== undefined ? { phase: scope.phase } : {})
-      }
-
-      deps.onProgress?.(`step ${stepKey} (${subagentType}) running…`)
-
-      const outcome = await agentEnvRuntime.runPromise(
-        deps.runAgentStep(normalizedSpec, {
-          signal: workflowAbort.signal,
-          onProgress: (detail) => {
-            deps.onProgress?.(`step ${stepKey} · ${detail}`)
+        if (deps.signal) {
+          if (deps.signal.aborted) {
+            workflowAbort.abort()
+          } else {
+            deps.signal.addEventListener("abort", onParentAbort, { once: true })
           }
-        })
-      )
-
-      const durationMs = outcome.durationMs ?? Date.now() - stepStartMs
-      const tokensUsed = Math.max(0, Number.isFinite(outcome.tokensUsed) ? outcome.tokensUsed : 0)
-      const resolvedModel = outcome.model ?? parsed.model
-      const estimatedCostUsd =
-        outcome.estimatedCostUsd !== undefined && Number.isFinite(outcome.estimatedCostUsd)
-          ? Math.max(0, outcome.estimatedCostUsd)
-          : deps.estimateCostUsd
-            ? deps.estimateCostUsd(tokensUsed, resolvedModel)
-            : estimateWorkflowStepCostUsd(tokensUsed, resolvedModel)
-      const stepMutated = outcome.mutated === true
-
-      stepsExecuted += 1
-      totalTokensUsed += tokensUsed
-      totalEstimatedCostUsd =
-        Math.round((totalEstimatedCostUsd + estimatedCostUsd) * 1_000_000_000) / 1_000_000_000
-      if (stepMutated) {
-        anyMutated = true
-      }
-
-      appendWorkflowJournalRecord(journalPath, {
-        type: "agent_step",
-        runId,
-        stepKey,
-        inputDigest,
-        status: outcome.ok ? "completed" : "failed",
-        output: outcome.output,
-        tokensUsed,
-        estimatedCostUsd,
-        durationMs,
-        ...(outcome.error !== undefined ? { error: outcome.error } : {}),
-        ...(stepMutated ? { mutated: true } : {}),
-        ...(scope.phase !== undefined ? { phase: scope.phase } : {}),
-        subagentType,
-        ...(resolvedModel !== undefined ? { model: resolvedModel } : {}),
-        timestamp: new Date().toISOString()
-      })
-
-      if (budgetExhaustedInfo) {
-        throw new WorkflowBudgetExhaustedError(budgetExhaustedInfo)
-      }
-
-      if (!outcome.ok && !normalizedSpec.allowFailure) {
-        throw new Error(outcome.error ?? `Workflow agent step '${stepKey}' failed.`)
-      }
-
-      const stepResult: WorkflowAgentStepResult = {
-        ok: outcome.ok,
-        stepKey,
-        inputDigest,
-        output: outcome.output,
-        ...(outcome.error !== undefined ? { error: outcome.error } : {}),
-        replayed: false,
-        tokensUsed,
-        estimatedCostUsd,
-        durationMs,
-        mutated: stepMutated
-      }
-      return JSON.stringify(stepResult)
-    }
-
-    const executeParallelPrimitive = async (
-      thunks: ReadonlyArray<() => unknown>,
-      optsJson: string
-    ): Promise<Array<unknown>> => {
-      if (thunks.length === 0) return []
-      let parsedOpts: { readonly concurrency?: unknown; readonly staggerMs?: unknown } = {}
-      try {
-        const raw = JSON.parse(optsJson) as unknown
-        if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-          parsedOpts = raw as { readonly concurrency?: unknown; readonly staggerMs?: unknown }
         }
-      } catch {
-        parsedOpts = {}
-      }
 
-      const concurrency = Math.max(
-        1,
-        Math.min(
-          MAX_WORKFLOW_CONCURRENCY,
-          typeof parsedOpts.concurrency === "number" && Number.isFinite(parsedOpts.concurrency)
-            ? Math.floor(parsedOpts.concurrency)
-            : DEFAULT_WORKFLOW_CONCURRENCY
-        )
-      )
-      const staggerMs = Math.max(
-        0,
-        Math.min(
-          MAX_WORKFLOW_STAGGER_MS,
-          typeof parsedOpts.staggerMs === "number" && Number.isFinite(parsedOpts.staggerMs)
-            ? Math.floor(parsedOpts.staggerMs)
-            : 0
-        )
-      )
+        const phases: Array<string> = []
+        const logs: Array<string> = []
+        let stepsExecuted = 0
+        let stepsReplayed = 0
+        let totalTokensUsed = 0
+        let totalEstimatedCostUsd = 0
+        let anyMutated = false
+        let budgetExhaustedInfo: WorkflowBudgetExhaustedInfo | undefined
 
-      const parent = currentScope()
-      const parallelIdx = parent.parallelSeq
-      parent.parallelSeq += 1
-
-      const results = new Array<unknown>(thunks.length)
-      let nextIdx = 0
-      let nextAllowedLaunchAt = 0
-      let firstError: unknown = undefined
-      let hasError = false
-
-      const worker = async (): Promise<void> => {
-        while (true) {
-          if (hasError || budgetExhaustedInfo || workflowAbort.signal.aborted) {
-            return
+        const recordBudgetExhausted = (
+          reason: WorkflowBudgetReason,
+          limit: number,
+          stepKey?: string
+        ): WorkflowBudgetExhaustedInfo => {
+          if (budgetExhaustedInfo) return budgetExhaustedInfo
+          const info: WorkflowBudgetExhaustedInfo = {
+            reason,
+            limit,
+            tokensUsed: totalTokensUsed,
+            estimatedCostUsd: Math.round(totalEstimatedCostUsd * 1_000_000_000) / 1_000_000_000,
+            elapsedMs: Date.now() - startedAtMs,
+            ...(stepKey !== undefined ? { stepKey } : {})
           }
-          const idx = nextIdx
-          if (idx >= thunks.length) return
-          nextIdx += 1
+          budgetExhaustedInfo = info
+          appendWorkflowJournalRecord(journalPath, {
+            type: "budget_exhausted",
+            runId,
+            reason: info.reason,
+            tokensUsed: info.tokensUsed,
+            estimatedCostUsd: info.estimatedCostUsd,
+            elapsedMs: info.elapsedMs,
+            limit: info.limit,
+            ...(info.stepKey !== undefined ? { stepKey: info.stepKey } : {}),
+            timestamp: new Date().toISOString()
+          })
+          deps.onProgress?.(
+            `budget_exhausted (${info.reason}: tokens=${info.tokensUsed}, cost=$${info.estimatedCostUsd.toFixed(4)})`
+          )
+          return info
+        }
 
-          // Prefix-cache stagger reservation: atomic slot allocation guarantees consecutive
-          // sibling launches are spaced by at least `staggerMs` even when workers wake together.
-          if (staggerMs > 0) {
-            const now = Date.now()
-            const slotAt = nextAllowedLaunchAt === 0 ? now : Math.max(now, nextAllowedLaunchAt)
-            nextAllowedLaunchAt = slotAt + staggerMs
-            const waitMs = slotAt - now
-            if (waitMs > 0) {
+        const checkPreSpawnBudget = (stepKey: string): void => {
+          if (budgetExhaustedInfo) {
+            throw new WorkflowBudgetExhaustedError(budgetExhaustedInfo)
+          }
+          const elapsedMs = Date.now() - startedAtMs
+          if (budget.maxWallClockMs !== undefined && elapsedMs >= budget.maxWallClockMs) {
+            throw new WorkflowBudgetExhaustedError(
+              recordBudgetExhausted("max_wall_clock_ms", budget.maxWallClockMs, stepKey)
+            )
+          }
+          if (budget.maxTokens !== undefined && totalTokensUsed >= budget.maxTokens) {
+            throw new WorkflowBudgetExhaustedError(
+              recordBudgetExhausted("max_tokens", budget.maxTokens, stepKey)
+            )
+          }
+          if (budget.maxBudgetUsd !== undefined && totalEstimatedCostUsd >= budget.maxBudgetUsd) {
+            throw new WorkflowBudgetExhaustedError(
+              recordBudgetExhausted("max_budget_usd", budget.maxBudgetUsd, stepKey)
+            )
+          }
+        }
+
+        let wallClockTimer: ReturnType<typeof setTimeout> | undefined
+        if (budget.maxWallClockMs !== undefined) {
+          const capMs = budget.maxWallClockMs
+          wallClockTimer = setTimeout(() => {
+            recordBudgetExhausted("max_wall_clock_ms", capMs)
+            workflowAbort.abort()
+          }, capMs)
+          wallClockTimer.unref?.()
+        }
+
+        const scopeAls = new AsyncLocalStorage<ScopeContext>()
+        const rootScope = createScope("root")
+
+        const currentScope = (): ScopeContext => scopeAls.getStore() ?? rootScope
+
+        const emitPhaseProgress = (event: WorkflowPhaseProgressEvent): void => {
+          deps.onPhaseEvent?.(event)
+          deps.onProgress?.(formatWorkflowPhaseProgressDetail(event))
+        }
+
+        const executeAgentPrimitive = async (serializedSpec: string): Promise<string> => {
+          let parsed: WorkflowAgentSpec
+          try {
+            parsed = JSON.parse(serializedSpec) as WorkflowAgentSpec
+          } catch (err) {
+            throw new TypeError(
+              `Invalid agent(spec) payload: ${err instanceof Error ? err.message : String(err)}`
+            )
+          }
+          if (!parsed || typeof parsed.prompt !== "string" || parsed.prompt.trim().length === 0) {
+            throw new TypeError("agent(spec) requires a non-empty 'prompt' string.")
+          }
+
+          const scope = currentScope()
+          const explicitKey = (parsed.key ?? parsed.id)?.trim()
+          const stepIndex = scope.agentSeq
+          scope.agentSeq += 1
+          const stepKey =
+            explicitKey && explicitKey.length > 0
+              ? explicitKey
+              : `${scope.scopePath}/agent_${stepIndex}`
+
+          const rawType = parsed.subagentType ?? parsed.subagent_type ?? "general"
+          const subagentType: SubagentType = VALID_SUBAGENT_TYPES.has(rawType) ? rawType : "general"
+          const reasoningEffort = parsed.reasoningEffort ?? parsed.reasoning_effort
+          const maxTurns = parsed.maxTurns ?? parsed.max_turns
+          const isolation: SubagentIsolation | undefined =
+            parsed.isolation === "worktree" || parsed.worktree === true ? "worktree" : undefined
+          const forkTurns = parsed.forkTurns ?? parsed.fork_turns
+          const description =
+            parsed.description?.trim() ||
+            explicitKey ||
+            parsed.prompt.replace(/\s+/g, " ").trim().slice(0, 48)
+
+          const inputDigest = computeInputDigest({
+            prompt: parsed.prompt,
+            input: parsed.input,
+            subagentType,
+            model: parsed.model,
+            reasoningEffort,
+            isolation,
+            maxTurns,
+            forkTurns
+          })
+
+          // 1. Deterministic replay check BEFORE budget check & model spawn (0 duplicate model calls!)
+          const cacheKey = makeReplayCacheKey(stepKey, inputDigest)
+          const cached = replayTable.get(cacheKey)
+          if (cached) {
+            stepsReplayed += 1
+            appendWorkflowJournalRecord(journalPath, {
+              type: "agent_step",
+              runId,
+              stepKey,
+              inputDigest,
+              status: "replayed",
+              output: cached.output,
+              tokensUsed: 0,
+              estimatedCostUsd: 0,
+              durationMs: 0,
+              ...(cached.mutated !== undefined ? { mutated: cached.mutated } : {}),
+              ...(scope.phase !== undefined ? { phase: scope.phase } : {}),
+              subagentType,
+              ...(cached.model !== undefined ? { model: cached.model } : {}),
+              timestamp: new Date().toISOString()
+            })
+            deps.onProgress?.(`replay ${stepKey} (cached from journal)`)
+            const replayedResult: WorkflowAgentStepResult = {
+              ok: true,
+              stepKey,
+              inputDigest,
+              output: cached.output,
+              replayed: true,
+              tokensUsed: 0,
+              estimatedCostUsd: 0,
+              durationMs: 0,
+              mutated: cached.mutated === true
+            }
+            return JSON.stringify(replayedResult)
+          }
+
+          // 2. Hard budget ceiling enforcement before spawning any live subagent
+          checkPreSpawnBudget(stepKey)
+
+          if (workflowAbort.signal.aborted) {
+            if (budgetExhaustedInfo) {
+              throw new WorkflowBudgetExhaustedError(budgetExhaustedInfo)
+            }
+            throw new WorkflowAbortedError()
+          }
+
+          // 3. Execute live scoped subagent step
+          const stepStartMs = Date.now()
+          const normalizedSpec: NormalizedWorkflowAgentSpec = {
+            stepKey,
+            description,
+            prompt:
+              parsed.input !== undefined
+                ? `${parsed.prompt}\n\n<step_input>\n${formatPipelineStageInput(parsed.input)}\n</step_input>`
+                : parsed.prompt,
+            ...(parsed.input !== undefined ? { input: parsed.input } : {}),
+            subagentType,
+            ...(parsed.model !== undefined ? { model: parsed.model } : {}),
+            ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+            ...(maxTurns !== undefined ? { maxTurns } : {}),
+            ...(isolation !== undefined ? { isolation } : {}),
+            ...(forkTurns !== undefined ? { forkTurns } : {}),
+            allowFailure: parsed.allowFailure === true,
+            ...(scope.phase !== undefined ? { phase: scope.phase } : {})
+          }
+
+          deps.onProgress?.(`step ${stepKey} (${subagentType}) running…`)
+
+          const outcome = await runStepPromise(
+            deps.runAgentStep(normalizedSpec, {
+              signal: workflowAbort.signal,
+              onProgress: (detail) => {
+                deps.onProgress?.(`step ${stepKey} · ${detail}`)
+              }
+            })
+          )
+
+          const durationMs = outcome.durationMs ?? Date.now() - stepStartMs
+          const tokensUsed = Math.max(
+            0,
+            Number.isFinite(outcome.tokensUsed) ? outcome.tokensUsed : 0
+          )
+          const resolvedModel = outcome.model ?? parsed.model
+          const estimatedCostUsd =
+            outcome.estimatedCostUsd !== undefined && Number.isFinite(outcome.estimatedCostUsd)
+              ? Math.max(0, outcome.estimatedCostUsd)
+              : deps.estimateCostUsd
+                ? deps.estimateCostUsd(tokensUsed, resolvedModel)
+                : estimateWorkflowStepCostUsd(tokensUsed, resolvedModel)
+          const stepMutated = outcome.mutated === true
+
+          stepsExecuted += 1
+          totalTokensUsed += tokensUsed
+          totalEstimatedCostUsd =
+            Math.round((totalEstimatedCostUsd + estimatedCostUsd) * 1_000_000_000) / 1_000_000_000
+          if (stepMutated) {
+            anyMutated = true
+          }
+
+          appendWorkflowJournalRecord(journalPath, {
+            type: "agent_step",
+            runId,
+            stepKey,
+            inputDigest,
+            status: outcome.ok ? "completed" : "failed",
+            output: outcome.output,
+            tokensUsed,
+            estimatedCostUsd,
+            durationMs,
+            ...(outcome.error !== undefined ? { error: outcome.error } : {}),
+            ...(stepMutated ? { mutated: true } : {}),
+            ...(scope.phase !== undefined ? { phase: scope.phase } : {}),
+            subagentType,
+            ...(resolvedModel !== undefined ? { model: resolvedModel } : {}),
+            timestamp: new Date().toISOString()
+          })
+
+          if (budgetExhaustedInfo) {
+            throw new WorkflowBudgetExhaustedError(budgetExhaustedInfo)
+          }
+
+          if (!outcome.ok && !normalizedSpec.allowFailure) {
+            throw new Error(outcome.error ?? `Workflow agent step '${stepKey}' failed.`)
+          }
+
+          const stepResult: WorkflowAgentStepResult = {
+            ok: outcome.ok,
+            stepKey,
+            inputDigest,
+            output: outcome.output,
+            ...(outcome.error !== undefined ? { error: outcome.error } : {}),
+            replayed: false,
+            tokensUsed,
+            estimatedCostUsd,
+            durationMs,
+            mutated: stepMutated
+          }
+          return JSON.stringify(stepResult)
+        }
+
+        const executeParallelPrimitive = async (
+          thunks: ReadonlyArray<() => unknown>,
+          optsJson: string
+        ): Promise<Array<unknown>> => {
+          if (thunks.length === 0) return []
+          let parsedOpts: { readonly concurrency?: unknown; readonly staggerMs?: unknown } = {}
+          try {
+            const raw = JSON.parse(optsJson) as unknown
+            if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+              parsedOpts = raw as { readonly concurrency?: unknown; readonly staggerMs?: unknown }
+            }
+          } catch {
+            parsedOpts = {}
+          }
+
+          const concurrency = Math.max(
+            1,
+            Math.min(
+              MAX_WORKFLOW_CONCURRENCY,
+              typeof parsedOpts.concurrency === "number" && Number.isFinite(parsedOpts.concurrency)
+                ? Math.floor(parsedOpts.concurrency)
+                : DEFAULT_WORKFLOW_CONCURRENCY
+            )
+          )
+          const staggerMs = Math.max(
+            0,
+            Math.min(
+              MAX_WORKFLOW_STAGGER_MS,
+              typeof parsedOpts.staggerMs === "number" && Number.isFinite(parsedOpts.staggerMs)
+                ? Math.floor(parsedOpts.staggerMs)
+                : 0
+            )
+          )
+
+          const parent = currentScope()
+          const parallelIdx = parent.parallelSeq
+          parent.parallelSeq += 1
+
+          const results = new Array<unknown>(thunks.length)
+          let nextIdx = 0
+          let nextAllowedLaunchAt = 0
+          let firstError: unknown = undefined
+          let hasError = false
+
+          const worker = async (): Promise<void> => {
+            while (true) {
+              if (hasError || budgetExhaustedInfo || workflowAbort.signal.aborted) {
+                return
+              }
+              const idx = nextIdx
+              if (idx >= thunks.length) return
+              nextIdx += 1
+
+              // Prefix-cache stagger reservation: atomic slot allocation guarantees consecutive
+              // sibling launches are spaced by at least `staggerMs` even when workers wake together.
+              if (staggerMs > 0) {
+                const now = Date.now()
+                const slotAt = nextAllowedLaunchAt === 0 ? now : Math.max(now, nextAllowedLaunchAt)
+                nextAllowedLaunchAt = slotAt + staggerMs
+                const waitMs = slotAt - now
+                if (waitMs > 0) {
+                  try {
+                    await abortableSleep(waitMs, workflowAbort.signal)
+                  } catch (sleepErr) {
+                    if (!hasError) {
+                      hasError = true
+                      firstError = budgetExhaustedInfo
+                        ? new WorkflowBudgetExhaustedError(budgetExhaustedInfo)
+                        : sleepErr
+                    }
+                    return
+                  }
+                }
+              }
+
+              if (hasError || budgetExhaustedInfo || workflowAbort.signal.aborted) {
+                return
+              }
+
+              const itemScope = createScope(
+                `${parent.scopePath}/parallel_${parallelIdx}[${idx}]`,
+                parent.phase
+              )
               try {
-                await abortableSleep(waitMs, workflowAbort.signal)
-              } catch (sleepErr) {
-                if (!hasError) {
+                const fn = thunks[idx]!
+                results[idx] = await scopeAls.run(itemScope, async () => await fn())
+              } catch (err) {
+                if (!hasError || err instanceof WorkflowBudgetExhaustedError) {
                   hasError = true
-                  firstError = budgetExhaustedInfo
-                    ? new WorkflowBudgetExhaustedError(budgetExhaustedInfo)
-                    : sleepErr
+                  firstError = err
                 }
                 return
               }
             }
           }
 
-          if (hasError || budgetExhaustedInfo || workflowAbort.signal.aborted) {
-            return
-          }
+          const workerCount = Math.min(concurrency, thunks.length)
+          await Promise.all(Array.from({ length: workerCount }, () => worker()))
 
-          const itemScope = createScope(
-            `${parent.scopePath}/parallel_${parallelIdx}[${idx}]`,
-            parent.phase
+          if (budgetExhaustedInfo) {
+            throw new WorkflowBudgetExhaustedError(budgetExhaustedInfo)
+          }
+          if (hasError) {
+            throw firstError
+          }
+          return results
+        }
+
+        const executePipelinePrimitive = async (
+          stages: ReadonlyArray<(prev: unknown, index: number) => unknown>,
+          initialInput: unknown
+        ): Promise<unknown> => {
+          const parent = currentScope()
+          const pipeIdx = parent.pipelineSeq
+          parent.pipelineSeq += 1
+
+          let current = initialInput
+          for (let i = 0; i < stages.length; i += 1) {
+            if (budgetExhaustedInfo) {
+              throw new WorkflowBudgetExhaustedError(budgetExhaustedInfo)
+            }
+            if (workflowAbort.signal.aborted) {
+              throw new WorkflowAbortedError()
+            }
+            const stageScope = createScope(
+              `${parent.scopePath}/pipeline_${pipeIdx}[${i}]`,
+              parent.phase
+            )
+            const stageFn = stages[i]!
+            current = await scopeAls.run(stageScope, async () => await stageFn(current, i))
+          }
+          return current
+        }
+
+        const executePhasePrimitive = async (
+          rawName: string,
+          fn: () => unknown
+        ): Promise<unknown> => {
+          const name = rawName.trim()
+          const parent = currentScope()
+          const phaseStartMs = Date.now()
+          phases.push(name)
+          appendWorkflowJournalRecord(journalPath, {
+            type: "phase_start",
+            runId,
+            phase: name,
+            timestamp: new Date(phaseStartMs).toISOString()
+          })
+          emitPhaseProgress({ runId, phase: name, status: "started" })
+
+          const phaseScope = createScope(
+            `${parent.scopePath}/phase:${sanitizeScopeSegment(name)}`,
+            name
           )
           try {
-            const fn = thunks[idx]!
-            results[idx] = await scopeAls.run(itemScope, async () => await fn())
+            const value = await scopeAls.run(phaseScope, async () => await fn())
+            const durationMs = Date.now() - phaseStartMs
+            const status = budgetExhaustedInfo ? "budget_exhausted" : "completed"
+            appendWorkflowJournalRecord(journalPath, {
+              type: "phase_end",
+              runId,
+              phase: name,
+              status,
+              durationMs,
+              timestamp: new Date().toISOString()
+            })
+            emitPhaseProgress({ runId, phase: name, status, durationMs })
+            return value
           } catch (err) {
-            if (!hasError || err instanceof WorkflowBudgetExhaustedError) {
-              hasError = true
-              firstError = err
-            }
-            return
+            const durationMs = Date.now() - phaseStartMs
+            const isBudget =
+              err instanceof WorkflowBudgetExhaustedError || budgetExhaustedInfo !== undefined
+            const status = isBudget ? "budget_exhausted" : "failed"
+            const errMsg = err instanceof Error ? err.message : String(err)
+            appendWorkflowJournalRecord(journalPath, {
+              type: "phase_end",
+              runId,
+              phase: name,
+              status,
+              durationMs,
+              error: errMsg,
+              timestamp: new Date().toISOString()
+            })
+            emitPhaseProgress({ runId, phase: name, status, durationMs })
+            throw err
           }
         }
-      }
 
-      const workerCount = Math.min(concurrency, thunks.length)
-      await Promise.all(Array.from({ length: workerCount }, () => worker()))
-
-      if (budgetExhaustedInfo) {
-        throw new WorkflowBudgetExhaustedError(budgetExhaustedInfo)
-      }
-      if (hasError) {
-        throw firstError
-      }
-      return results
-    }
-
-    const executePipelinePrimitive = async (
-      stages: ReadonlyArray<(prev: unknown, index: number) => unknown>,
-      initialInput: unknown
-    ): Promise<unknown> => {
-      const parent = currentScope()
-      const pipeIdx = parent.pipelineSeq
-      parent.pipelineSeq += 1
-
-      let current = initialInput
-      for (let i = 0; i < stages.length; i += 1) {
-        if (budgetExhaustedInfo) {
-          throw new WorkflowBudgetExhaustedError(budgetExhaustedInfo)
+        const executeLogPrimitive = (line: string): void => {
+          if (logs.length < MAX_WORKFLOW_LOG_LINES) {
+            logs.push(line)
+          }
+          deps.onProgress?.(line.slice(0, 120))
         }
-        if (workflowAbort.signal.aborted) {
-          throw new WorkflowAbortedError()
+
+        let finalValue: unknown = undefined
+        let finalStatus: WorkflowRunStatus = "completed"
+        let finalError: string | undefined
+
+        try {
+          const sandbox = Object.create(null) as Record<string, unknown>
+          const inputJson =
+            request.input !== undefined ? JSON.stringify(safeJsonClone(request.input)) : undefined
+          sandbox["__psionicWorkflowBridge"] = {
+            agent: executeAgentPrimitive,
+            parallel: executeParallelPrimitive,
+            pipeline: executePipelinePrimitive,
+            phase: executePhasePrimitive,
+            log: executeLogPrimitive,
+            inputJson
+          }
+
+          const vmContext = vm.createContext(sandbox, {
+            name: `psionic-workflow:${runId}`,
+            codeGeneration: { strings: false, wasm: false }
+          })
+
+          VM_BOOTSTRAP_SCRIPT.runInContext(vmContext, { timeout: 1_000 })
+
+          const syncTimeoutMs =
+            budget.maxWallClockMs !== undefined
+              ? Math.max(50, Math.min(DEFAULT_SYNC_VM_TIMEOUT_MS, budget.maxWallClockMs))
+              : DEFAULT_SYNC_VM_TIMEOUT_MS
+
+          finalValue = await scopeAls.run(rootScope, async () => {
+            const resultPromise = compiledScript.runInContext(vmContext, {
+              timeout: syncTimeoutMs
+            }) as Promise<unknown>
+            return await resultPromise
+          })
+
+          // Post-run strict ceiling check if the last step pushed totals strictly above hard caps.
+          if (!budgetExhaustedInfo) {
+            if (budget.maxTokens !== undefined && totalTokensUsed > budget.maxTokens) {
+              recordBudgetExhausted("max_tokens", budget.maxTokens)
+            } else if (
+              budget.maxBudgetUsd !== undefined &&
+              totalEstimatedCostUsd > budget.maxBudgetUsd
+            ) {
+              recordBudgetExhausted("max_budget_usd", budget.maxBudgetUsd)
+            }
+          }
+
+          if (budgetExhaustedInfo) {
+            finalStatus = "budget_exhausted"
+            finalError = new WorkflowBudgetExhaustedError(budgetExhaustedInfo).message
+          } else {
+            finalStatus = "completed"
+          }
+        } catch (err) {
+          if (budgetExhaustedInfo || err instanceof WorkflowBudgetExhaustedError) {
+            finalStatus = "budget_exhausted"
+            const info =
+              err instanceof WorkflowBudgetExhaustedError ? err.info : budgetExhaustedInfo!
+            finalError = new WorkflowBudgetExhaustedError(info).message
+          } else if (err instanceof WorkflowAbortedError || workflowAbort.signal.aborted) {
+            finalStatus = "stopped"
+            finalError = err instanceof Error ? err.message : "Workflow execution stopped."
+          } else {
+            finalStatus = "failed"
+            finalError = err instanceof Error ? err.message : String(err)
+          }
+        } finally {
+          if (wallClockTimer !== undefined) {
+            clearTimeout(wallClockTimer)
+            wallClockTimer = undefined
+          }
+          if (deps.signal) {
+            deps.signal.removeEventListener("abort", onParentAbort)
+          }
         }
-        const stageScope = createScope(
-          `${parent.scopePath}/pipeline_${pipeIdx}[${i}]`,
-          parent.phase
-        )
-        const stageFn = stages[i]!
-        current = await scopeAls.run(stageScope, async () => await stageFn(current, i))
-      }
-      return current
-    }
 
-    const executePhasePrimitive = async (
-      rawName: string,
-      fn: () => unknown
-    ): Promise<unknown> => {
-      const name = rawName.trim()
-      const parent = currentScope()
-      const phaseStartMs = Date.now()
-      phases.push(name)
-      appendWorkflowJournalRecord(journalPath, {
-        type: "phase_start",
-        runId,
-        phase: name,
-        timestamp: new Date(phaseStartMs).toISOString()
-      })
-      emitPhaseProgress({ runId, phase: name, status: "started" })
+        const durationMs = Date.now() - startedAtMs
+        const clonedValue = safeJsonClone(finalValue)
+        const formattedOutput = formatResultOutput(clonedValue)
 
-      const phaseScope = createScope(
-        `${parent.scopePath}/phase:${sanitizeScopeSegment(name)}`,
-        name
-      )
-      try {
-        const value = await scopeAls.run(phaseScope, async () => await fn())
-        const durationMs = Date.now() - phaseStartMs
-        const status = budgetExhaustedInfo ? "budget_exhausted" : "completed"
         appendWorkflowJournalRecord(journalPath, {
-          type: "phase_end",
+          type: "run_end",
           runId,
-          phase: name,
-          status,
+          status: finalStatus,
+          finishedAt: new Date().toISOString(),
           durationMs,
-          timestamp: new Date().toISOString()
+          totalTokensUsed,
+          totalEstimatedCostUsd,
+          stepsExecuted,
+          stepsReplayed,
+          ...(formattedOutput.length > 0 ? { output: formattedOutput } : {}),
+          ...(finalError !== undefined ? { error: finalError } : {})
         })
-        emitPhaseProgress({ runId, phase: name, status, durationMs })
-        return value
-      } catch (err) {
-        const durationMs = Date.now() - phaseStartMs
-        const isBudget =
-          err instanceof WorkflowBudgetExhaustedError || budgetExhaustedInfo !== undefined
-        const status = isBudget ? "budget_exhausted" : "failed"
-        const errMsg = err instanceof Error ? err.message : String(err)
-        appendWorkflowJournalRecord(journalPath, {
-          type: "phase_end",
+
+        return {
+          ok: finalStatus === "completed",
+          status: finalStatus,
           runId,
-          phase: name,
-          status,
+          journalPath,
+          scriptSha256,
+          resumed,
+          ...(clonedValue !== undefined ? { value: clonedValue } : {}),
+          output: formattedOutput,
+          ...(finalError !== undefined ? { error: finalError } : {}),
+          phases,
+          stepsExecuted,
+          stepsReplayed,
+          totalTokensUsed,
+          totalEstimatedCostUsd,
           durationMs,
-          error: errMsg,
-          timestamp: new Date().toISOString()
-        })
-        emitPhaseProgress({ runId, phase: name, status, durationMs })
-        throw err
-      }
-    }
-
-    const executeLogPrimitive = (line: string): void => {
-      if (logs.length < MAX_WORKFLOW_LOG_LINES) {
-        logs.push(line)
-      }
-      deps.onProgress?.(line.slice(0, 120))
-    }
-
-    let finalValue: unknown = undefined
-    let finalStatus: WorkflowRunStatus = "completed"
-    let finalError: string | undefined
-
-    try {
-      const sandbox = Object.create(null) as Record<string, unknown>
-      const inputJson =
-        request.input !== undefined ? JSON.stringify(safeJsonClone(request.input)) : undefined
-      sandbox["__psionicWorkflowBridge"] = {
-        agent: executeAgentPrimitive,
-        parallel: executeParallelPrimitive,
-        pipeline: executePipelinePrimitive,
-        phase: executePhasePrimitive,
-        log: executeLogPrimitive,
-        inputJson
-      }
-
-      const vmContext = vm.createContext(sandbox, {
-        name: `psionic-workflow:${runId}`,
-        codeGeneration: { strings: false, wasm: false }
-      })
-
-      VM_BOOTSTRAP_SCRIPT.runInContext(vmContext, { timeout: 1_000 })
-
-      const syncTimeoutMs =
-        budget.maxWallClockMs !== undefined
-          ? Math.max(50, Math.min(DEFAULT_SYNC_VM_TIMEOUT_MS, budget.maxWallClockMs))
-          : DEFAULT_SYNC_VM_TIMEOUT_MS
-
-      finalValue = await scopeAls.run(rootScope, async () => {
-        const resultPromise = compiledScript.runInContext(vmContext, {
-          timeout: syncTimeoutMs
-        }) as Promise<unknown>
-        return await resultPromise
-      })
-
-      // Post-run strict ceiling check if the last step pushed totals strictly above hard caps.
-      if (!budgetExhaustedInfo) {
-        if (budget.maxTokens !== undefined && totalTokensUsed > budget.maxTokens) {
-          recordBudgetExhausted("max_tokens", budget.maxTokens)
-        } else if (budget.maxBudgetUsd !== undefined && totalEstimatedCostUsd > budget.maxBudgetUsd) {
-          recordBudgetExhausted("max_budget_usd", budget.maxBudgetUsd)
+          mutated: anyMutated,
+          logs,
+          ...(budgetExhaustedInfo !== undefined ? { budgetExhausted: budgetExhaustedInfo } : {})
         }
-      }
-
-      if (budgetExhaustedInfo) {
-        finalStatus = "budget_exhausted"
-        finalError = new WorkflowBudgetExhaustedError(budgetExhaustedInfo).message
-      } else {
-        finalStatus = "completed"
-      }
-    } catch (err) {
-      if (budgetExhaustedInfo || err instanceof WorkflowBudgetExhaustedError) {
-        finalStatus = "budget_exhausted"
-        const info =
-          err instanceof WorkflowBudgetExhaustedError ? err.info : budgetExhaustedInfo!
-        finalError = new WorkflowBudgetExhaustedError(info).message
-      } else if (err instanceof WorkflowAbortedError || workflowAbort.signal.aborted) {
-        finalStatus = "stopped"
-        finalError = err instanceof Error ? err.message : "Workflow execution stopped."
-      } else {
-        finalStatus = "failed"
-        finalError = err instanceof Error ? err.message : String(err)
-      }
-    } finally {
-      if (wallClockTimer !== undefined) {
-        clearTimeout(wallClockTimer)
-        wallClockTimer = undefined
-      }
-      if (deps.signal) {
-        deps.signal.removeEventListener("abort", onParentAbort)
-      }
-    }
-
-    const durationMs = Date.now() - startedAtMs
-    const clonedValue = safeJsonClone(finalValue)
-    const formattedOutput = formatResultOutput(clonedValue)
-
-    appendWorkflowJournalRecord(journalPath, {
-      type: "run_end",
-      runId,
-      status: finalStatus,
-      finishedAt: new Date().toISOString(),
-      durationMs,
-      totalTokensUsed,
-      totalEstimatedCostUsd,
-      stepsExecuted,
-      stepsReplayed,
-      ...(formattedOutput.length > 0 ? { output: formattedOutput } : {}),
-      ...(finalError !== undefined ? { error: finalError } : {})
+      })
     })
-
-    return {
-      ok: finalStatus === "completed",
-      status: finalStatus,
-      runId,
-      journalPath,
-      scriptSha256,
-      resumed,
-      ...(clonedValue !== undefined ? { value: clonedValue } : {}),
-      output: formattedOutput,
-      ...(finalError !== undefined ? { error: finalError } : {}),
-      phases,
-      stepsExecuted,
-      stepsReplayed,
-      totalTokensUsed,
-      totalEstimatedCostUsd,
-      durationMs,
-      mutated: anyMutated,
-      logs,
-      ...(budgetExhaustedInfo !== undefined ? { budgetExhausted: budgetExhaustedInfo } : {})
-    }
-  })
+  )
 }

@@ -87,7 +87,9 @@ export class InMemoryLiveSteeringQueue implements LiveSteeringQueue {
 
   takeBatch(maxCount = Number.POSITIVE_INFINITY): ReadonlyArray<LiveSteeringMessage> {
     if (this.items.length === 0 || maxCount <= 0) return []
-    const count = Number.isFinite(maxCount) ? Math.min(this.items.length, Math.floor(maxCount)) : this.items.length
+    const count = Number.isFinite(maxCount)
+      ? Math.min(this.items.length, Math.floor(maxCount))
+      : this.items.length
     return this.items.splice(0, count)
   }
 
@@ -190,11 +192,7 @@ export class LiveSteeringChannel {
     readonly signal?: AbortSignal | undefined
     readonly maxCount?: number | undefined
   }): LiveSteeringClaim | undefined {
-    if (
-      this.deferredBuffer.length > 0 ||
-      this.unsettledClaims > 0 ||
-      options?.signal?.aborted
-    ) {
+    if (this.deferredBuffer.length > 0 || this.unsettledClaims > 0 || options?.signal?.aborted) {
       return undefined
     }
     const messages = this.queue.takeBatch(options?.maxCount)

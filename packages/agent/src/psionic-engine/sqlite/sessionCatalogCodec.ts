@@ -125,13 +125,16 @@ export interface ParsedCatalogQuery {
 
 export function parseCatalogSearchQuery(rawQuery: string): ParsedCatalogQuery {
   const tagFilters: Array<string> = []
-  const stripped = rawQuery.replace(/(?:^|\s)(?:tag:|#)([A-Za-z0-9._/-]+)/g, (_match, rawTag: string) => {
-    const normalized = normalizeSessionTag(rawTag)
-    if (normalized.length > 0) {
-      tagFilters.push(normalized)
+  const stripped = rawQuery.replace(
+    /(?:^|\s)(?:tag:|#)([A-Za-z0-9._/-]+)/g,
+    (_match, rawTag: string) => {
+      const normalized = normalizeSessionTag(rawTag)
+      if (normalized.length > 0) {
+        tagFilters.push(normalized)
+      }
+      return " "
     }
-    return " "
-  })
+  )
 
   const FTS_OPERATOR_WORDS = new Set(["AND", "OR", "NOT", "NEAR"])
   const folded = foldCatalogSearchText(stripped)
@@ -144,9 +147,7 @@ export function parseCatalogSearchQuery(rawQuery: string): ParsedCatalogQuery {
   const tokens = (nonOperatorTokens.length > 0 ? nonOperatorTokens : rawTokens).slice(0, 12)
 
   const ftsQuery =
-    tokens.length === 0
-      ? ""
-      : tokens.map((tok) => `"${tok.replaceAll('"', '""')}"*`).join(" AND ")
+    tokens.length === 0 ? "" : tokens.map((tok) => `"${tok.replaceAll('"', '""')}"*`).join(" AND ")
 
   return {
     ftsQuery,
@@ -155,7 +156,10 @@ export function parseCatalogSearchQuery(rawQuery: string): ParsedCatalogQuery {
 }
 
 export function compactPreview(raw: string): string {
-  const collapsed = raw.replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim()
+  const collapsed = raw
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim()
   if (collapsed.length <= MAX_FTS_PREVIEW_CHARS) return collapsed
   return `${collapsed.slice(0, MAX_FTS_PREVIEW_CHARS - 1).trimEnd()}…`
 }
@@ -617,11 +621,7 @@ export const upsertFtsEntryRow = Effect.fnUntraced(function* (
   }
 
   const rawPreviewSource =
-    fUser.scrubbed ||
-    fAssistant.scrubbed ||
-    fSummary.scrubbed ||
-    fTitle.scrubbed ||
-    fTags.scrubbed
+    fUser.scrubbed || fAssistant.scrubbed || fSummary.scrubbed || fTitle.scrubbed || fTags.scrubbed
   const preview = compactPreview(rawPreviewSource)
 
   if (Option.isSome(existingOpt)) {
@@ -679,7 +679,11 @@ export const refreshSessionMetaFts = Effect.fnUntraced(function* (
   })
 })
 
-export function buildTurnSourceKey(sessionId: string, entry: CatalogFtsTurnEntry, index: number): string {
+export function buildTurnSourceKey(
+  sessionId: string,
+  entry: CatalogFtsTurnEntry,
+  index: number
+): string {
   const suffix = entry.subKey ?? String(index)
   return `${sessionId}:t${entry.turnNumber}:${entry.entryKind}:${suffix}`
 }
@@ -701,8 +705,7 @@ export const upsertSingleSessionTx = Effect.fnUntraced(function* (
   const fileMtimeMs = input.fileMtimeMs ?? 0
   const fileSizeBytes = input.fileSizeBytes ?? 0
   const sortTsMs =
-    input.sortTsMs ??
-    (fileMtimeMs > 0 ? fileMtimeMs : Date.parse(input.updatedAt) || Date.now())
+    input.sortTsMs ?? (fileMtimeMs > 0 ? fileMtimeMs : Date.parse(input.updatedAt) || Date.now())
   const ftsIndexed =
     input.ftsIndexed === true || (input.turnEntries !== undefined && input.turnEntries.length > 0)
       ? 1
@@ -726,8 +729,7 @@ export const upsertSingleSessionTx = Effect.fnUntraced(function* (
     input.parentSessionId !== undefined
       ? parentSessionId
       : (existingRecord?.parentSessionId ?? null)
-  const effectiveFtsIndexed =
-    ftsIndexed === 1 || existingRecord?.ftsIndexed === true ? 1 : 0
+  const effectiveFtsIndexed = ftsIndexed === 1 || existingRecord?.ftsIndexed === true ? 1 : 0
 
   yield* sql`
     INSERT INTO sessions (

@@ -482,7 +482,9 @@ export default test<ScopeAction, RefState, { engine: typeof scopeHost }>({
       "zero-leaked-scope-resources",
       `leaked resources detected: fibers=${snap.openFibers}/${snap.expectedMaxFibers}, sockets=${snap.openSockets}/${snap.expectedOpenSockets}, mcp=${snap.openMcpChildren}/${snap.expectedOpenMcpChildren}, sqlite=${snap.openSqliteHandles}/${snap.expectedOpenSqliteHandles}`
     )
-    expect(snap.openSqliteHandles, "exact-sqlite-handle-count").toEqual(snap.expectedOpenSqliteHandles)
+    expect(snap.openSqliteHandles, "exact-sqlite-handle-count").toEqual(
+      snap.expectedOpenSqliteHandles
+    )
     expect(snap.openMcpChildren, "exact-mcp-child-count").toEqual(snap.expectedOpenMcpChildren)
     expect(snap.openSockets, "exact-socket-count").toEqual(snap.expectedOpenSockets)
   }

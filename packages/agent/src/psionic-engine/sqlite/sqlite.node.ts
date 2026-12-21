@@ -19,9 +19,8 @@ export interface SqliteDriverConfig {
 }
 
 // Opening the database only fails on an unreadable/corrupt file or lock held past busyTimeout.
-export const sqliteLayer = (
-  config: SqliteDriverConfig
-): Layer.Layer<SqlClient.SqlClient> => Layer.orDie(SqliteClient.layer(config))
+export const sqliteLayer = (config: SqliteDriverConfig): Layer.Layer<SqlClient.SqlClient> =>
+  Layer.orDie(SqliteClient.layer(config))
 
 // node:sqlite errors carry SQLite's extended result code in `errcode` alongside `ERR_SQLITE_ERROR`.
 const decodeNodeSqliteError = Schema.decodeUnknownOption(

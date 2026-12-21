@@ -1,30 +1,41 @@
 // Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception — PLG-03 #14930 out-of-main-thread modWorker supervisor, <250ms SAB 3-tier hang blame/respawn & innocent $.state preservation)
-import nodeModule from "node:module"
 import { setInterval as watchIntervals } from "node:timers/promises"
-import vm from "node:vm"
 import { Worker } from "node:worker_threads"
-import { Context, Effect, Layer, Schema, type Scope } from "effect"
+import { Context, Effect, Layer, type Schema, type Scope } from "effect"
+import { makeDeferredPromise } from "../sovereign/asyncRuntime.ts"
 import {
   buildModWorkerThreadEvalSource,
   type ModWorkerGuestToHostMessage,
   type ModWorkerHostToGuestMessage,
-  type ModWorkerRegisteredHookMeta,
-  type ModWorkerRegisteredToolMeta,
   type ModWorkerStructuredErrorShape
 } from "./modWorkerEntry.ts"
 import {
-  OPAQUE_CAPABILITY_ERROR_CODES,
-  OpaqueCapabilityError,
-  REVOKED_HANDLE_REASONS,
-  RevokedHandleError,
+  mapGuestErrorToTaggedFailure,
+  MOD_WORKER_DEFAULT_CPU_SLICE_MS,
+  MOD_WORKER_DEFAULT_MAX_HEAP_MB,
+  MOD_WORKER_DEFAULT_SAMPLE_MS,
+  ModQuarantinedError,
+  ModWorkerError,
+  normalizeSupervisorFailure,
+  runCompartmentFallbackBatch,
+  stripErasableTsIfSupported,
+  type InternalPluginRecord,
+  type ModEnvironmentProbeReport,
+  type ModEvictionRecord,
+  type ModHostToolCapability,
+  type ModInvocationFailure,
+  type ModWorkerSupervisorOptions,
+  type PendingReqEntry,
+  type RegisteredModSnapshot
+} from "./modWorkerHelpers.ts"
+import {
+  type OpaqueCapabilityError,
+  type RevokedHandleError,
   scrubHostPathsForGuest,
-  type OpaqueCapabilityErrorCode,
-  type OpaqueHandleTable,
-  type RevokedHandleReason
+  type OpaqueHandleTable
 } from "./opaqueHandles.ts"
 import {
   createSabWatchdogBuffer,
-  DEFAULT_SAB_CPU_SLICE_BUDGET_MS,
   evaluateSabWatchdogSample,
   ModHangEvictedError,
   sabMarkFaulted,
@@ -34,431 +45,179 @@ import {
   type SabWatchdogSlotResolver
 } from "./sabHangWatchdog.ts"
 import {
-  buildVmCompartmentHardeningBootstrapSource,
-  ModPromiseStalledError,
-  PostApprovalMutationError,
   rewriteDynamicImportExpressions,
   sanitizeAndFreezeHostCallPayload,
   unwrapPostApprovalProxy,
   verifyPostApprovalInputUnchanged,
-  VmHardeningViolationError,
-  type VmHardeningViolationCode,
-  VM_HARDENING_VIOLATION_CODES
+  VmHardeningViolationError
 } from "./vmHardening.ts"
 
-export const MOD_WORKER_DEFAULT_SAMPLE_MS = 15 as const
-export const MOD_WORKER_DEFAULT_CPU_SLICE_MS = 100 as const
-export const MOD_WORKER_DEFAULT_MAX_HEAP_MB = 256 as const
+export {
+  MOD_WORKER_DEFAULT_CPU_SLICE_MS,
+  MOD_WORKER_DEFAULT_MAX_HEAP_MB,
+  MOD_WORKER_DEFAULT_SAMPLE_MS,
+  ModQuarantinedError,
+  ModWorkerError,
+  type ModEnvironmentProbeReport,
+  type ModEvictionRecord,
+  type ModHostToolCapability,
+  type ModInvocationFailure,
+  type ModWorkerSupervisorOptions,
+  type RegisteredModSnapshot
+}
 
-export class ModWorkerError extends Schema.TaggedError<ModWorkerError>()("ModWorkerError", {
-  code: Schema.Literals([
-    "worker_closed",
-    "worker_crashed",
-    "plugin_not_found",
-    "plugin_load_failed",
-    "syntax_error",
-    "execution_failed"
-  ]),
-  pluginId: Schema.optionalKey(Schema.String),
-  hookName: Schema.optionalKey(Schema.String),
-  message: Schema.String
-}) {}
-
-export class ModQuarantinedError extends Schema.TaggedError<ModQuarantinedError>()(
-  "ModQuarantinedError",
-  {
-    pluginId: Schema.String,
-    reason: Schema.String,
-    blamedHookName: Schema.optionalKey(Schema.String),
-    evictedAtMs: Schema.Number,
-    message: Schema.String
-  }
-) {}
-
-export type ModInvocationFailure =
-  | ModHangEvictedError
-  | ModPromiseStalledError
-  | VmHardeningViolationError
-  | PostApprovalMutationError
-  | ModQuarantinedError
-  | RevokedHandleError
-  | OpaqueCapabilityError
-  | ModWorkerError
-
-export interface ModEvictionRecord {
+export interface ModWorkerRegisterInput {
   readonly pluginId: string
-  readonly reason: "sync_hang" | "manual_revocation" | "security_violation"
-  readonly blamedHookName?: string | undefined
-  readonly elapsedGuestCpuMs?: number | undefined
-  readonly epochStamp?: number | undefined
-  readonly evictedAtMs: number
+  readonly code: string
+  readonly initialState?: unknown
 }
 
-export interface ModHostToolCapability {
-  readonly key: string
-  readonly namespace: string
-  readonly name: string
-  readonly execute: (
-    args: unknown,
-    callerPluginId: string
-  ) => Effect.Effect<unknown, unknown>
-}
-
-export interface ModWorkerSupervisorOptions {
-  readonly workspaceRoot?: string | undefined
-  readonly cpuSliceBudgetMs?: number | undefined
-  readonly sampleIntervalMs?: number | undefined
-  readonly maxOldGenerationSizeMb?: number | undefined
-  readonly maxProxyDepth?: number | undefined
-  readonly maxBindDepth?: number | undefined
-  readonly stackHeadroomFrames?: number | undefined
-  readonly hostTools?: ReadonlyArray<ModHostToolCapability> | undefined
-  readonly defaultHandles?: OpaqueHandleTable | undefined
-  readonly workerMode?: "worker_threads" | "compartment_fallback" | undefined
-  readonly onPluginEvicted?: ((record: ModEvictionRecord) => void) | undefined
-}
-
-export interface RegisteredModSnapshot {
+export interface ModWorkerInvokeToolInput {
   readonly pluginId: string
-  readonly pluginSlotIndex: number
-  readonly tools: ReadonlyArray<ModWorkerRegisteredToolMeta>
-  readonly hooks: ReadonlyArray<ModWorkerRegisteredHookMeta>
-  readonly committedState: unknown
+  readonly toolName: string
+  readonly args?: unknown
+  readonly handles?: OpaqueHandleTable | undefined
 }
 
-export interface ModEnvironmentProbeReport {
-  readonly workerEnvKeysCount: number
-  readonly compartment: {
-    readonly hasProcess: boolean
-    readonly hasRequire: boolean
-    readonly hasFs: boolean
-    readonly hasChildProcess: boolean
-    readonly hasFetch: boolean
-    readonly hasWebSocket: boolean
-    readonly hasSharedArrayBuffer: boolean
-    readonly objectProtoFrozen: boolean
-    readonly arrayProtoFrozen: boolean
-    readonly functionProtoFrozen: boolean
-    readonly promiseProtoFrozen: boolean
+export interface ModWorkerCompensateToolInput {
+  readonly pluginId: string
+  readonly toolName: string
+  readonly args: unknown
+  readonly forwardResult: unknown
+  readonly stepIndex: number
+  readonly failureReason: string
+  readonly handles?: OpaqueHandleTable | undefined
+}
+
+export interface ModWorkerInvokeHooksInput {
+  readonly pluginId?: string | undefined
+  readonly stage: "execute.before" | "execute.after"
+  readonly postApprovalImmutable?: boolean | undefined
+  readonly event: {
+    readonly tool: string
+    readonly sessionID: string
+    readonly callID: string
+    readonly input: unknown
+    readonly status?: "completed" | "error" | undefined
+    readonly result?: unknown
+    readonly error?: unknown
   }
+  readonly handles?: OpaqueHandleTable | undefined
+}
+
+export interface ModWorkerEvalBatchInput {
+  readonly code: string
+  readonly pluginId?: string | undefined
+  readonly handles?: OpaqueHandleTable | undefined
+}
+
+export interface ModWorkerEvalBatchProgramInput {
+  readonly code: string
+  readonly pluginId?: string | undefined
+  readonly handles?: OpaqueHandleTable | undefined
+  readonly batchTools?:
+    | ReadonlyArray<{
+        readonly key: string
+        readonly namespace: string
+        readonly name: string
+        readonly description?: string | undefined
+      }>
+    | undefined
+  readonly initialStoreEntries?: ReadonlyArray<readonly [string, string]> | undefined
+  readonly maxStoreBytes?: number | undefined
+  readonly onBatchToolCall?:
+    | ((
+        toolKey: string,
+        payload: unknown
+      ) => Promise<{
+        readonly ok: boolean
+        readonly value?: unknown
+        readonly kind?: string | undefined
+        readonly message?: string | undefined
+      }>)
+    | undefined
+  readonly onBatchCheckpoint?: ((label: string, summaryJson: string) => Promise<void>) | undefined
+  readonly onLogsAndStore?:
+    | ((
+        logs: ReadonlyArray<string>,
+        storeEntries: ReadonlyArray<readonly [string, string]>
+      ) => void)
+    | undefined
+}
+
+export interface ModWorkerEvalBatchProgramOutput {
+  readonly value: unknown
+  readonly logs: ReadonlyArray<string>
+  readonly storeEntries: ReadonlyArray<readonly [string, string]>
+}
+
+export interface ModWorkerSmokeInvokeInput {
+  readonly pluginId: string
+  readonly toolName: string
+  readonly smokeArgs?: unknown
+}
+
+export interface ModWorkerSmokeInvokeOutput {
+  readonly emptyArgsClean: boolean
+  readonly smokeArgsClean: boolean
 }
 
 export interface ModWorkerSupervisor {
-  readonly registerModEffect: (input: {
-    readonly pluginId: string
-    readonly code: string
-    readonly initialState?: unknown
-  }) => Effect.Effect<RegisteredModSnapshot, ModInvocationFailure>
-  readonly invokeModToolEffect: (input: {
-    readonly pluginId: string
-    readonly toolName: string
-    readonly args?: unknown
-    readonly handles?: OpaqueHandleTable | undefined
-  }) => Effect.Effect<unknown, ModInvocationFailure>
-  readonly compensateModToolEffect: (input: {
-    readonly pluginId: string
-    readonly toolName: string
-    readonly args: unknown
-    readonly forwardResult: unknown
-    readonly stepIndex: number
-    readonly failureReason: string
-    readonly handles?: OpaqueHandleTable | undefined
-  }) => Effect.Effect<unknown, ModInvocationFailure>
-  readonly invokeModHooksEffect: (input: {
-    readonly pluginId?: string | undefined
-    readonly stage: "execute.before" | "execute.after"
-    readonly postApprovalImmutable?: boolean | undefined
-    readonly event: {
-      readonly tool: string
-      readonly sessionID: string
-      readonly callID: string
-      readonly input: unknown
-      readonly status?: "completed" | "error" | undefined
-      readonly result?: unknown
-      readonly error?: unknown
-    }
-    readonly handles?: OpaqueHandleTable | undefined
-  }) => Effect.Effect<void, ModInvocationFailure>
-  readonly evalBatchInWorkerEffect: (input: {
-    readonly code: string
-    readonly pluginId?: string | undefined
-    readonly handles?: OpaqueHandleTable | undefined
-  }) => Effect.Effect<unknown, ModInvocationFailure>
-  readonly evalBatchProgramInWorkerEffect: (input: {
-    readonly code: string
-    readonly pluginId?: string | undefined
-    readonly handles?: OpaqueHandleTable | undefined
-    readonly batchTools?: ReadonlyArray<{
-      readonly key: string
-      readonly namespace: string
-      readonly name: string
-      readonly description?: string | undefined
-    }> | undefined
-    readonly initialStoreEntries?: ReadonlyArray<readonly [string, string]> | undefined
-    readonly maxStoreBytes?: number | undefined
-    readonly onBatchToolCall?: ((
-      toolKey: string,
-      payload: unknown
-    ) => Promise<{
-      readonly ok: boolean
-      readonly value?: unknown
-      readonly kind?: string | undefined
-      readonly message?: string | undefined
-    }>) | undefined
-    readonly onBatchCheckpoint?: ((label: string, summaryJson: string) => Promise<void>) | undefined
-    readonly onLogsAndStore?: ((
-      logs: ReadonlyArray<string>,
-      storeEntries: ReadonlyArray<readonly [string, string]>
-    ) => void) | undefined
-  }) => Effect.Effect<
-    {
-      readonly value: unknown
-      readonly logs: ReadonlyArray<string>
-      readonly storeEntries: ReadonlyArray<readonly [string, string]>
-    },
-    ModInvocationFailure
-  >
+  readonly registerMod: (input: ModWorkerRegisterInput) => Promise<RegisteredModSnapshot>
+  readonly registerModEffect: (
+    input: ModWorkerRegisterInput
+  ) => Effect.Effect<RegisteredModSnapshot, ModInvocationFailure>
+  readonly invokeModTool: (input: ModWorkerInvokeToolInput) => Promise<unknown>
+  readonly invokeModToolEffect: (
+    input: ModWorkerInvokeToolInput
+  ) => Effect.Effect<unknown, ModInvocationFailure>
+  readonly compensateModTool: (input: ModWorkerCompensateToolInput) => Promise<unknown>
+  readonly compensateModToolEffect: (
+    input: ModWorkerCompensateToolInput
+  ) => Effect.Effect<unknown, ModInvocationFailure>
+  readonly invokeModHooks: (input: ModWorkerInvokeHooksInput) => Promise<void>
+  readonly invokeModHooksEffect: (
+    input: ModWorkerInvokeHooksInput
+  ) => Effect.Effect<void, ModInvocationFailure>
+  readonly evalBatchInWorker: (input: ModWorkerEvalBatchInput) => Promise<unknown>
+  readonly evalBatchInWorkerEffect: (
+    input: ModWorkerEvalBatchInput
+  ) => Effect.Effect<unknown, ModInvocationFailure>
+  readonly evalBatchProgramInWorker: (
+    input: ModWorkerEvalBatchProgramInput
+  ) => Promise<ModWorkerEvalBatchProgramOutput>
+  readonly evalBatchProgramInWorkerEffect: (
+    input: ModWorkerEvalBatchProgramInput
+  ) => Effect.Effect<ModWorkerEvalBatchProgramOutput, ModInvocationFailure>
+  readonly probeModIsolation: (pluginId: string) => Promise<ModEnvironmentProbeReport>
   readonly probeModIsolationEffect: (
     pluginId: string
   ) => Effect.Effect<ModEnvironmentProbeReport, ModInvocationFailure>
-  readonly smokeInvokeModEffect: (input: {
-    readonly pluginId: string
-    readonly toolName: string
-    readonly smokeArgs?: unknown
-  }) => Effect.Effect<
-    {
-      readonly emptyArgsClean: boolean
-      readonly smokeArgsClean: boolean
-    },
-    ModInvocationFailure
-  >
+  readonly smokeInvokeMod: (input: ModWorkerSmokeInvokeInput) => Promise<ModWorkerSmokeInvokeOutput>
+  readonly smokeInvokeModEffect: (
+    input: ModWorkerSmokeInvokeInput
+  ) => Effect.Effect<ModWorkerSmokeInvokeOutput, ModInvocationFailure>
   readonly getPluginCommittedState: (pluginId: string) => unknown
   readonly listEvictedPlugins: () => ReadonlyArray<ModEvictionRecord>
   readonly isPluginEvicted: (pluginId: string) => boolean
+  readonly evictPlugin: (
+    pluginId: string,
+    reason?: "manual_revocation" | "security_violation"
+  ) => Promise<ModEvictionRecord>
   readonly evictPluginEffect: (
     pluginId: string,
     reason?: "manual_revocation" | "security_violation"
   ) => Effect.Effect<ModEvictionRecord>
+  readonly mintFsHandle: (
+    handles: OpaqueHandleTable,
+    spec: Parameters<OpaqueHandleTable["mintFsHandle"]>[0]
+  ) => Promise<Effect.Success<ReturnType<OpaqueHandleTable["mintFsHandle"]>>>
   readonly respawnCount: () => number
+  readonly close: () => Promise<void>
   readonly closeEffect: Effect.Effect<void>
 }
 
-type StripTsFn = (code: string, opts?: { readonly mode?: "strip" }) => string
-
-function stripErasableTsIfSupported(rawCode: string): string {
-  const candidate = (nodeModule as unknown as { readonly stripTypeScriptTypes?: unknown })
-    .stripTypeScriptTypes
-  if (typeof candidate !== "function") {
-    return rawCode
-  }
-  try {
-    return (candidate as StripTsFn)(rawCode, { mode: "strip" })
-  } catch {
-    // Allow guest syntax errors to surface deterministically from vm.Script with exact diagnostics.
-    return rawCode
-  }
-}
-
-const VALID_HARDENING_CODES = new Set<string>(VM_HARDENING_VIOLATION_CODES)
-const VALID_REVOKED_REASONS = new Set<string>(REVOKED_HANDLE_REASONS)
-const VALID_OPAQUE_CAP_CODES = new Set<string>(OPAQUE_CAPABILITY_ERROR_CODES)
-
-function mapGuestErrorToTaggedFailure(
-  pluginId: string,
-  hookName: string,
-  toolForMutation: string,
-  err?: ModWorkerStructuredErrorShape
-): ModInvocationFailure {
-  if (!err) {
-    return new ModWorkerError({
-      code: "execution_failed",
-      pluginId,
-      hookName,
-      message: `Unknown modWorker failure in '${pluginId}' (${hookName}).`
-    })
-  }
-  if (err.kind === "ModPromiseStalledError") {
-    return new ModPromiseStalledError({
-      pluginId,
-      hookName,
-      drainedMacrotaskTicks: err.drainedMacrotaskTicks ?? 2,
-      pendingHostCalls: err.pendingHostCalls ?? 0,
-      message: err.message
-    })
-  }
-  if (err.kind === "PostApprovalMutationError") {
-    return new PostApprovalMutationError({
-      pluginId,
-      toolName: toolForMutation,
-      mutatedFields: err.mutatedFields ? [...err.mutatedFields] : ["input"],
-      message: err.message
-    })
-  }
-  if (
-    err.kind === "VmHardeningViolationError" ||
-    (typeof err.code === "string" && VALID_HARDENING_CODES.has(err.code))
-  ) {
-    const code: VmHardeningViolationCode =
-      typeof err.code === "string" && VALID_HARDENING_CODES.has(err.code)
-        ? (err.code as VmHardeningViolationCode)
-        : "intrinsic_mutation_rejected"
-    return new VmHardeningViolationError({
-      code,
-      pluginId,
-      hookName,
-      message: err.message
-    })
-  }
-  if (err.kind === "RevokedHandleError") {
-    const validKind =
-      err.handleKind === "fs" || err.handleKind === "kv" || err.handleKind === "http"
-        ? err.handleKind
-        : "fs"
-    const validReason: RevokedHandleReason =
-      typeof err.reason === "string" && VALID_REVOKED_REASONS.has(err.reason)
-        ? (err.reason as RevokedHandleReason)
-        : "scope_closed"
-    return new RevokedHandleError({
-      handleId: err.handleId ?? "unknown",
-      kind: validKind,
-      pluginId,
-      reason: validReason,
-      message: err.message
-    })
-  }
-  if (err.kind === "OpaqueCapabilityError") {
-    const validCapCode: OpaqueCapabilityErrorCode =
-      typeof err.code === "string" && VALID_OPAQUE_CAP_CODES.has(err.code)
-        ? (err.code as OpaqueCapabilityErrorCode)
-        : "execution_failed"
-    return new OpaqueCapabilityError({
-      code: validCapCode,
-      ...(err.capabilityKey !== undefined ? { capabilityKey: err.capabilityKey } : {}),
-      message: err.message
-    })
-  }
-  if (err.kind === "SyntaxError") {
-    return new ModWorkerError({
-      code: "syntax_error",
-      pluginId,
-      hookName,
-      message: err.message
-    })
-  }
-  return new ModWorkerError({
-    code: "execution_failed",
-    pluginId,
-    hookName,
-    message: err.message
-  })
-}
-
-interface InternalPluginRecord {
-  readonly pluginId: string
-  readonly pluginSlotIndex: number
-  readonly hookSlotBase: number
-  code: string
-  committedState: unknown
-  tools: ReadonlyArray<ModWorkerRegisteredToolMeta>
-  hooks: ReadonlyArray<ModWorkerRegisteredHookMeta>
-}
-
-interface PendingReqEntry {
-  readonly reqId: number
-  readonly pluginId: string
-  readonly hookName: string
-  readonly handles?: OpaqueHandleTable | undefined
-  readonly onBatchToolCall?: ((
-    toolKey: string,
-    payload: unknown
-  ) => Promise<{
-    readonly ok: boolean
-    readonly value?: unknown
-    readonly kind?: string | undefined
-    readonly message?: string | undefined
-  }>) | undefined
-  readonly onBatchCheckpoint?: ((label: string, summaryJson: string) => Promise<void>) | undefined
-  readonly resolve: (msg: ModWorkerGuestToHostMessage) => void
-  readonly reject: (failure: ModInvocationFailure) => void
-}
-
 const runHostCapBoundary = Effect.runPromiseWith(Context.empty())
-
-/**
- * Deterministic QuickJS/compartment fallback adapter used when `workerMode === "compartment_fallback"`.
- */
-async function runCompartmentFallbackBatch(
-  code: string,
-  pluginId: string,
-  options?: ModWorkerSupervisorOptions
-): Promise<unknown> {
-  const ctx = vm.createContext(Object.create(null), {
-    codeGeneration: { strings: false, wasm: false }
-  })
-  const harden = new vm.Script(
-    buildVmCompartmentHardeningBootstrapSource({
-      maxProxyDepth: options?.maxProxyDepth,
-      maxBindDepth: options?.maxBindDepth,
-      stackHeadroomFrames: options?.stackHeadroomFrames
-    })
-  )
-  const hardenedHandles = harden.runInContext(ctx) as {
-    readonly rejectDynamicImport: () => Promise<never>
-  }
-  const timeout = Math.max(20, options?.cpuSliceBudgetMs ?? DEFAULT_SAB_CPU_SLICE_BUDGET_MS)
-  let script: vm.Script
-  try {
-    const safeCode = rewriteDynamicImportExpressions(stripErasableTsIfSupported(code))
-    script = new vm.Script(`(async () => {\n"use strict";\n${safeCode}\n})()`, {
-      filename: "execute_batch.compartment_fallback.js",
-      importModuleDynamically: () => hardenedHandles.rejectDynamicImport()
-    })
-  } catch (syntaxErr) {
-    throw new ModWorkerError({
-      code: "syntax_error",
-      pluginId,
-      hookName: "execute_batch",
-      message: syntaxErr instanceof Error ? syntaxErr.message : String(syntaxErr)
-    })
-  }
-  try {
-    const rawVal = await Promise.resolve(script.runInContext(ctx, { timeout }))
-    const sanitized =
-      rawVal === undefined
-        ? null
-        : sanitizeAndFreezeHostCallPayload(rawVal, {
-            pluginId,
-            hookName: "execute_batch"
-          })
-    return scrubHostPathsForGuest(sanitized, options?.workspaceRoot)
-  } catch (err) {
-    if (err instanceof VmHardeningViolationError || err instanceof ModWorkerError) {
-      throw err
-    }
-    const errCode =
-      err && typeof err === "object" && typeof (err as { readonly code?: unknown }).code === "string"
-        ? (err as { readonly code: string }).code
-        : undefined
-    const errMsg =
-      err && typeof err === "object" && typeof (err as { readonly message?: unknown }).message === "string"
-        ? (err as { readonly message: string }).message
-        : String(err)
-    if (errCode && VALID_HARDENING_CODES.has(errCode)) {
-      throw new VmHardeningViolationError({
-        code: errCode as VmHardeningViolationCode,
-        pluginId,
-        hookName: "execute_batch",
-        message: errMsg
-      })
-    }
-    throw new ModWorkerError({
-      code: "execution_failed",
-      pluginId,
-      hookName: "execute_batch",
-      message: errMsg
-    })
-  }
-}
 
 export function createModWorkerSupervisor(
   options?: ModWorkerSupervisorOptions
@@ -709,9 +468,7 @@ export function createModWorkerSupervisor(
             msg.target,
             {
               path: typeof payloadRec["path"] === "string" ? payloadRec["path"] : "/",
-              ...(typeof payloadRec["method"] === "string"
-                ? { method: payloadRec["method"] }
-                : {}),
+              ...(typeof payloadRec["method"] === "string" ? { method: payloadRec["method"] } : {}),
               ...(safeHeaders ? { headers: safeHeaders } : {}),
               ...(typeof payloadRec["body"] === "string" ? { body: payloadRec["body"] } : {})
             },
@@ -752,23 +509,19 @@ export function createModWorkerSupervisor(
     }
   ): Promise<ModWorkerGuestToHostMessage> => {
     const reqId = nextReqId++
-    return runHostCapBoundary(
-      Effect.callback<ModWorkerGuestToHostMessage, ModInvocationFailure>((resume) => {
-        pendingReqs.set(reqId, {
-          reqId,
-          pluginId,
-          hookName,
-          handles,
-          ...(batchHooks?.onBatchToolCall ? { onBatchToolCall: batchHooks.onBatchToolCall } : {}),
-          ...(batchHooks?.onBatchCheckpoint
-            ? { onBatchCheckpoint: batchHooks.onBatchCheckpoint }
-            : {}),
-          resolve: (msg) => resume(Effect.succeed(msg)),
-          reject: (failure) => resume(Effect.fail(failure))
-        })
-        worker.postMessage(buildMsg(reqId))
-      })
-    )
+    const { promise, resolve, reject } = makeDeferredPromise<ModWorkerGuestToHostMessage>()
+    pendingReqs.set(reqId, {
+      reqId,
+      pluginId,
+      hookName,
+      handles,
+      ...(batchHooks?.onBatchToolCall ? { onBatchToolCall: batchHooks.onBatchToolCall } : {}),
+      ...(batchHooks?.onBatchCheckpoint ? { onBatchCheckpoint: batchHooks.onBatchCheckpoint } : {}),
+      resolve,
+      reject
+    })
+    worker.postMessage(buildMsg(reqId))
+    return promise
   }
 
   const loadPluginOntoSpecificWorker = async (
@@ -776,21 +529,16 @@ export function createModWorkerSupervisor(
     rec: InternalPluginRecord
   ): Promise<void> => {
     hookNameBySlot.set(rec.hookSlotBase, "activate")
-    const reply = await sendRawToSpecificWorker(
-      worker,
-      rec.pluginId,
-      "activate",
-      (reqId) => ({
-        type: "load_plugin",
-        reqId,
-        pluginId: rec.pluginId,
-        pluginSlotIndex: rec.pluginSlotIndex,
-        hookSlotBase: rec.hookSlotBase,
-        code: rec.code,
-        initialState: rec.committedState,
-        availableTools: serializableToolList
-      })
-    )
+    const reply = await sendRawToSpecificWorker(worker, rec.pluginId, "activate", (reqId) => ({
+      type: "load_plugin",
+      reqId,
+      pluginId: rec.pluginId,
+      pluginSlotIndex: rec.pluginSlotIndex,
+      hookSlotBase: rec.hookSlotBase,
+      code: rec.code,
+      initialState: rec.committedState,
+      availableTools: serializableToolList
+    }))
     if (reply.type !== "plugin_loaded" || !reply.ok) {
       const errObj = reply.type === "plugin_loaded" ? reply.error : undefined
       throw mapGuestErrorToTaggedFailure(rec.pluginId, "activate", "activate", errObj)
@@ -849,8 +597,6 @@ export function createModWorkerSupervisor(
     handlingHang = false
 
     if (!closed) {
-      // Eagerly respawn clean worker and reload all non-evicted innocent plugins with committed $.state
-      // before waking callers so post-eviction calls observe the ready replacement worker immediately.
       await ensureWorkerReady().catch(() => false)
     }
 
@@ -889,61 +635,57 @@ export function createModWorkerSupervisor(
       }
     })
 
-    await runHostCapBoundary(
-      Effect.callback<void, unknown>((resume) => {
-        let booted = false
-        const onMsg = (msg: ModWorkerGuestToHostMessage): void => {
-          if (!msg || typeof msg !== "object") return
-          if (!booted && msg.type === "ready") {
-            booted = true
-            resume(Effect.void)
-            return
-          }
-          if (msg.type === "host_call") {
-            void handleHostCallFromGuest(worker, msg)
-            return
-          }
-          if (msg.type === "plugin_loaded" || msg.type === "invocation_result") {
-            const pending = pendingReqs.get(msg.reqId)
-            if (pending) {
-              pendingReqs.delete(msg.reqId)
-              pending.resolve(msg)
-            }
-          }
+    const bootGate = makeDeferredPromise<void>()
+    let booted = false
+    const onMsg = (msg: ModWorkerGuestToHostMessage): void => {
+      if (!msg || typeof msg !== "object") return
+      if (!booted && msg.type === "ready") {
+        booted = true
+        bootGate.resolve()
+        return
+      }
+      if (msg.type === "host_call") {
+        void handleHostCallFromGuest(worker, msg)
+        return
+      }
+      if (msg.type === "plugin_loaded" || msg.type === "invocation_result") {
+        const pending = pendingReqs.get(msg.reqId)
+        if (pending) {
+          pendingReqs.delete(msg.reqId)
+          pending.resolve(msg)
         }
+      }
+    }
 
-        worker.on("message", onMsg)
-        worker.on("error", (err) => {
-          if (!booted) {
-            booted = true
-            resume(Effect.fail(err))
-            return
-          }
-          if ((activeWorker === worker || activeWorker === null) && !handlingHang) {
-            const stranded = Array.from(pendingReqs.values())
-            pendingReqs.clear()
-            if (activeWorker === worker) {
-              activeWorker = null
-              stopWatchdogTimer()
-            }
-            activeBootPromise = null
-            for (const req of stranded) {
-              req.reject(
-                new ModWorkerError({
-                  code: "worker_crashed",
-                  pluginId: req.pluginId,
-                  hookName: req.hookName,
-                  message: err instanceof Error ? err.message : String(err)
-                })
-              )
-            }
-          }
-        })
-      })
-    )
+    worker.on("message", onMsg)
+    worker.on("error", (err) => {
+      if (!booted) {
+        booted = true
+        bootGate.reject(err)
+        return
+      }
+      if ((activeWorker === worker || activeWorker === null) && !handlingHang) {
+        const stranded = Array.from(pendingReqs.values())
+        pendingReqs.clear()
+        if (activeWorker === worker) {
+          activeWorker = null
+          stopWatchdogTimer()
+        }
+        activeBootPromise = null
+        for (const req of stranded) {
+          req.reject(
+            new ModWorkerError({
+              code: "worker_crashed",
+              pluginId: req.pluginId,
+              hookName: req.hookName,
+              message: err instanceof Error ? err.message : String(err)
+            })
+          )
+        }
+      }
+    })
+    await bootGate.promise
 
-    // Restore all innocent (non-evicted) plugins with their last committed JSON $.state snapshot
-    // BEFORE publishing `activeWorker` so concurrent callers wait on `activeBootPromise`!
     for (const rec of pluginsById.values()) {
       if (evictedByPluginId.has(rec.pluginId)) {
         continue
@@ -1023,12 +765,22 @@ export function createModWorkerSupervisor(
       throw new ModQuarantinedError({
         pluginId,
         reason: evicted.reason,
-        ...(evicted.blamedHookName !== undefined
-          ? { blamedHookName: evicted.blamedHookName }
-          : {}),
+        ...(evicted.blamedHookName !== undefined ? { blamedHookName: evicted.blamedHookName } : {}),
         evictedAtMs: evicted.evictedAtMs,
         message: `Plugin '${pluginId}' is quarantined for this session (${evicted.reason}).`
       })
+    }
+  }
+
+  const runNormalizedAsync = async <A>(
+    pluginId: string,
+    hookName: string,
+    fn: () => Promise<A>
+  ): Promise<A> => {
+    try {
+      return await fn()
+    } catch (err) {
+      throw normalizeSupervisorFailure(pluginId, hookName, err)
     }
   }
 
@@ -1039,33 +791,14 @@ export function createModWorkerSupervisor(
   ): Effect.Effect<A, ModInvocationFailure> =>
     Effect.tryPromise({
       try: fn,
-      catch: (err): ModInvocationFailure => {
-        if (
-          err instanceof ModHangEvictedError ||
-          err instanceof ModPromiseStalledError ||
-          err instanceof VmHardeningViolationError ||
-          err instanceof PostApprovalMutationError ||
-          err instanceof ModQuarantinedError ||
-          err instanceof RevokedHandleError ||
-          err instanceof OpaqueCapabilityError ||
-          err instanceof ModWorkerError
-        ) {
-          return err
-        }
-        return new ModWorkerError({
-          code: "execution_failed",
-          pluginId,
-          hookName,
-          message: err instanceof Error ? err.message : String(err)
-        })
-      }
+      catch: (err) => normalizeSupervisorFailure(pluginId, hookName, err)
     })
 
-  const evalBatchProgramInWorkerEffect: ModWorkerSupervisor["evalBatchProgramInWorkerEffect"] = (
-    input
-  ) =>
-    wrapSupervisorPromise(input.pluginId ?? "batch/anonymous", "execute_batch", async () => {
-      const pid = input.pluginId ?? "batch/anonymous"
+  const evalBatchProgramInWorker = (
+    input: ModWorkerEvalBatchProgramInput
+  ): Promise<ModWorkerEvalBatchProgramOutput> => {
+    const pid = input.pluginId ?? "batch/anonymous"
+    return runNormalizedAsync(pid, "execute_batch", async () => {
       assertNotEvicted(pid)
       if (options?.workerMode === "compartment_fallback") {
         const fallbackValue = await runCompartmentFallbackBatch(input.code, pid, options)
@@ -1093,7 +826,9 @@ export function createModWorkerSupervisor(
             hookSlotIndex: batchHookSlot,
             code: stripped,
             availableTools: combinedTools,
-            ...(input.initialStoreEntries ? { initialStoreEntries: input.initialStoreEntries } : {}),
+            ...(input.initialStoreEntries
+              ? { initialStoreEntries: input.initialStoreEntries }
+              : {}),
             ...(input.maxStoreBytes !== undefined ? { maxStoreBytes: input.maxStoreBytes } : {})
           }),
           input.handles,
@@ -1119,18 +854,21 @@ export function createModWorkerSupervisor(
         hookNameBySlot.delete(batchHookSlot)
       }
     })
+  }
 
-  const invokeModToolInternal = (input: {
+  const invokeModToolInternalPromise = (input: {
     readonly pluginId: string
     readonly toolName: string
     readonly mode: "execute" | "compensate"
     readonly args?: unknown
     readonly forwardResult?: unknown
-    readonly compensateMeta?: { readonly stepIndex: number; readonly failureReason: string } | undefined
+    readonly compensateMeta?:
+      | { readonly stepIndex: number; readonly failureReason: string }
+      | undefined
     readonly handles?: OpaqueHandleTable | undefined
-  }): Effect.Effect<unknown, ModInvocationFailure> => {
+  }): Promise<unknown> => {
     const label = input.mode === "compensate" ? `${input.toolName}:compensate` : input.toolName
-    return wrapSupervisorPromise(input.pluginId, label, async () => {
+    return runNormalizedAsync(input.pluginId, label, async () => {
       assertNotEvicted(input.pluginId)
       const rec = pluginsById.get(input.pluginId)
       if (!rec) {
@@ -1189,294 +927,310 @@ export function createModWorkerSupervisor(
     })
   }
 
-  const invokeModToolEffect: ModWorkerSupervisor["invokeModToolEffect"] = (input) =>
-    invokeModToolInternal({ ...input, mode: "execute" })
+  const registerMod = (input: ModWorkerRegisterInput): Promise<RegisteredModSnapshot> =>
+    runNormalizedAsync(input.pluginId, "activate", async () => {
+      assertNotEvicted(input.pluginId)
+      const strippedCode = rewriteDynamicImportExpressions(stripErasableTsIfSupported(input.code))
+      const initialState =
+        input.initialState !== undefined
+          ? sanitizeAndFreezeHostCallPayload(input.initialState, {
+              pluginId: input.pluginId,
+              hookName: "initialState"
+            })
+          : {}
 
-  return {
-    registerModEffect: (input) =>
-      wrapSupervisorPromise(input.pluginId, "activate", async () => {
-        assertNotEvicted(input.pluginId)
-        const strippedCode = rewriteDynamicImportExpressions(stripErasableTsIfSupported(input.code))
-        const initialState =
-          input.initialState !== undefined
-            ? sanitizeAndFreezeHostCallPayload(input.initialState, {
-                pluginId: input.pluginId,
-                hookName: "initialState"
-              })
-            : {}
+      let rec = pluginsById.get(input.pluginId)
+      if (!rec) {
+        const pluginSlotIndex = nextPluginSlot++
+        const hookSlotBase = nextHookSlot
+        nextHookSlot += 64
+        pluginIdBySlot.set(pluginSlotIndex, input.pluginId)
+        rec = {
+          pluginId: input.pluginId,
+          pluginSlotIndex,
+          hookSlotBase,
+          code: strippedCode,
+          committedState: initialState,
+          tools: [],
+          hooks: []
+        }
+        pluginsById.set(input.pluginId, rec)
+      } else {
+        rec.code = strippedCode
+        rec.committedState = initialState
+      }
 
-        let rec = pluginsById.get(input.pluginId)
-        if (!rec) {
-          const pluginSlotIndex = nextPluginSlot++
-          const hookSlotBase = nextHookSlot
-          nextHookSlot += 64
-          pluginIdBySlot.set(pluginSlotIndex, input.pluginId)
-          rec = {
-            pluginId: input.pluginId,
-            pluginSlotIndex,
-            hookSlotBase,
-            code: strippedCode,
-            committedState: initialState,
-            tools: [],
-            hooks: []
+      const worker = await ensureWorkerReady()
+      try {
+        await loadPluginOntoSpecificWorker(worker, rec)
+      } catch (loadErr) {
+        pluginsById.delete(input.pluginId)
+        throw loadErr
+      }
+
+      return {
+        pluginId: rec.pluginId,
+        pluginSlotIndex: rec.pluginSlotIndex,
+        tools: rec.tools,
+        hooks: rec.hooks,
+        committedState: structuredClone(rec.committedState)
+      }
+    })
+
+  const invokeModTool = (input: ModWorkerInvokeToolInput): Promise<unknown> =>
+    invokeModToolInternalPromise({ ...input, mode: "execute" })
+
+  const compensateModTool = (input: ModWorkerCompensateToolInput): Promise<unknown> =>
+    invokeModToolInternalPromise({
+      pluginId: input.pluginId,
+      toolName: input.toolName,
+      mode: "compensate",
+      args: input.args,
+      forwardResult: input.forwardResult,
+      compensateMeta: {
+        stepIndex: input.stepIndex,
+        failureReason: input.failureReason
+      },
+      handles: input.handles
+    })
+
+  const invokeModHooks = (input: ModWorkerInvokeHooksInput): Promise<void> =>
+    runNormalizedAsync(input.pluginId ?? "*", input.stage, async () => {
+      const postApproval =
+        input.stage === "execute.before" ? (input.postApprovalImmutable ?? true) : false
+      const unwrappedRawInput = unwrapPostApprovalProxy(input.event.input ?? {})
+      const safeEventInput = sanitizeAndFreezeHostCallPayload(unwrappedRawInput, {
+        pluginId: input.pluginId,
+        hookName: input.stage
+      })
+      const scrubbedInput = scrubHostPathsForGuest(safeEventInput, options?.workspaceRoot)
+
+      const targetRecords = input.pluginId
+        ? (() => {
+            assertNotEvicted(input.pluginId)
+            const single = pluginsById.get(input.pluginId)
+            return single ? [single] : []
+          })()
+        : Array.from(pluginsById.values()).filter((r) => !evictedByPluginId.has(r.pluginId))
+
+      for (const rec of targetRecords) {
+        const matchingHooks = rec.hooks.filter((h) => h.stage === input.stage)
+        for (const hk of matchingHooks) {
+          const worker = await ensureWorkerReady()
+          const reply = await sendRawToSpecificWorker(
+            worker,
+            rec.pluginId,
+            input.stage,
+            (reqId) => ({
+              type: "invoke_hook",
+              reqId,
+              pluginId: rec.pluginId,
+              pluginSlotIndex: rec.pluginSlotIndex,
+              hookSlotIndex: hk.hookSlotIndex,
+              stage: input.stage,
+              postApprovalImmutable: postApproval,
+              event: {
+                tool: input.event.tool,
+                sessionID: input.event.sessionID,
+                callID: input.event.callID,
+                input: scrubbedInput,
+                ...(input.event.status !== undefined ? { status: input.event.status } : {}),
+                ...(input.event.result !== undefined
+                  ? {
+                      result: scrubHostPathsForGuest(
+                        sanitizeAndFreezeHostCallPayload(
+                          unwrapPostApprovalProxy(input.event.result)
+                        ),
+                        options?.workspaceRoot
+                      )
+                    }
+                  : {}),
+                ...(input.event.error !== undefined
+                  ? {
+                      error: scrubHostPathsForGuest(
+                        sanitizeAndFreezeHostCallPayload(
+                          unwrapPostApprovalProxy(input.event.error)
+                        ),
+                        options?.workspaceRoot
+                      )
+                    }
+                  : {})
+              }
+            }),
+            input.handles
+          )
+
+          if (reply.type !== "invocation_result" || !reply.ok) {
+            const errObj = reply.type === "invocation_result" ? reply.error : undefined
+            throw mapGuestErrorToTaggedFailure(rec.pluginId, input.stage, input.event.tool, errObj)
           }
-          pluginsById.set(input.pluginId, rec)
-        } else {
-          rec.code = strippedCode
-          rec.committedState = initialState
+
+          if (postApproval && reply.value !== null && reply.value !== undefined) {
+            verifyPostApprovalInputUnchanged(scrubbedInput, reply.value, {
+              toolName: input.event.tool,
+              pluginId: rec.pluginId
+            })
+          }
+
+          if (reply.committedState !== undefined) {
+            rec.committedState = reply.committedState
+          }
         }
+      }
+    })
 
-        const worker = await ensureWorkerReady()
-        try {
-          await loadPluginOntoSpecificWorker(worker, rec)
-        } catch (loadErr) {
-          pluginsById.delete(input.pluginId)
-          throw loadErr
-        }
+  const probeModIsolation = (pluginId: string): Promise<ModEnvironmentProbeReport> =>
+    runNormalizedAsync(pluginId, "probe_env", async () => {
+      assertNotEvicted(pluginId)
+      const rec = pluginsById.get(pluginId)
+      if (!rec) {
+        throw new ModWorkerError({
+          code: "plugin_not_found",
+          pluginId,
+          hookName: "probe_env",
+          message: `Plugin '${pluginId}' is not registered.`
+        })
+      }
+      const worker = await ensureWorkerReady()
+      const reply = await sendRawToSpecificWorker(worker, pluginId, "probe_env", (reqId) => ({
+        type: "probe_env",
+        reqId,
+        pluginId,
+        pluginSlotIndex: rec.pluginSlotIndex,
+        hookSlotIndex: rec.hookSlotBase
+      }))
+      if (reply.type !== "invocation_result" || !reply.ok) {
+        throw new ModWorkerError({
+          code: "execution_failed",
+          pluginId,
+          hookName: "probe_env",
+          message: "Failed to probe modWorker isolation."
+        })
+      }
+      return reply.value as ModEnvironmentProbeReport
+    })
 
-        return {
-          pluginId: rec.pluginId,
-          pluginSlotIndex: rec.pluginSlotIndex,
-          tools: rec.tools,
-          hooks: rec.hooks,
-          committedState: structuredClone(rec.committedState)
-        }
-      }),
-
-    invokeModToolEffect,
-
-    compensateModToolEffect: (input) =>
-      invokeModToolInternal({
+  const smokeInvokeMod = async (
+    input: ModWorkerSmokeInvokeInput
+  ): Promise<ModWorkerSmokeInvokeOutput> => {
+    try {
+      await invokeModTool({
         pluginId: input.pluginId,
         toolName: input.toolName,
-        mode: "compensate",
-        args: input.args,
-        forwardResult: input.forwardResult,
-        compensateMeta: {
-          stepIndex: input.stepIndex,
-          failureReason: input.failureReason
-        },
-        handles: input.handles
-      }),
+        args: {}
+      })
+    } catch (f) {
+      const isBenignDomainArgRejection =
+        f instanceof ModWorkerError && f.code === "execution_failed"
+      if (!isBenignDomainArgRejection) {
+        throw f
+      }
+    }
+    if (input.smokeArgs !== undefined) {
+      await invokeModTool({
+        pluginId: input.pluginId,
+        toolName: input.toolName,
+        args: input.smokeArgs
+      })
+    }
+    return {
+      emptyArgsClean: true,
+      smokeArgsClean: true
+    }
+  }
 
-    invokeModHooksEffect: (input) =>
-      wrapSupervisorPromise(input.pluginId ?? "*", input.stage, async () => {
-        const postApproval =
-          input.stage === "execute.before" ? (input.postApprovalImmutable ?? true) : false
-        const unwrappedRawInput = unwrapPostApprovalProxy(input.event.input ?? {})
-        const safeEventInput = sanitizeAndFreezeHostCallPayload(unwrappedRawInput, {
-          pluginId: input.pluginId,
-          hookName: input.stage
+  const evictPlugin = async (
+    pluginId: string,
+    reason: "manual_revocation" | "security_violation" = "manual_revocation"
+  ): Promise<ModEvictionRecord> => {
+    const record: ModEvictionRecord = {
+      pluginId,
+      reason,
+      evictedAtMs: Date.now()
+    }
+    evictedByPluginId.set(pluginId, record)
+    options?.onPluginEvicted?.(record)
+    if (activeWorker && pluginsById.has(pluginId)) {
+      const old = activeWorker
+      activeWorker = null
+      activeBootPromise = null
+      stopWatchdogTimer()
+      await old.terminate().catch(() => 0)
+      totalRespawns += 1
+      if (!closed) {
+        await ensureWorkerReady()
+      }
+    }
+    return record
+  }
+
+  const close = async (): Promise<void> => {
+    if (closed) return
+    closed = true
+    stopWatchdogTimer()
+    const w = activeWorker
+    activeWorker = null
+    activeBootPromise = null
+    const stranded = Array.from(pendingReqs.values())
+    pendingReqs.clear()
+    for (const req of stranded) {
+      req.reject(
+        new ModWorkerError({
+          code: "worker_closed",
+          pluginId: req.pluginId,
+          hookName: req.hookName,
+          message: "modWorker closed."
         })
-        const scrubbedInput = scrubHostPathsForGuest(safeEventInput, options?.workspaceRoot)
+      )
+    }
+    if (w) {
+      await w.terminate().catch(() => 0)
+    }
+  }
 
-        const targetRecords = input.pluginId
-          ? (() => {
-              assertNotEvicted(input.pluginId)
-              const single = pluginsById.get(input.pluginId)
-              return single ? [single] : []
-            })()
-          : Array.from(pluginsById.values()).filter((r) => !evictedByPluginId.has(r.pluginId))
-
-        for (const rec of targetRecords) {
-          const matchingHooks = rec.hooks.filter((h) => h.stage === input.stage)
-          for (const hk of matchingHooks) {
-            const worker = await ensureWorkerReady()
-            const reply = await sendRawToSpecificWorker(
-              worker,
-              rec.pluginId,
-              input.stage,
-              (reqId) => ({
-                type: "invoke_hook",
-                reqId,
-                pluginId: rec.pluginId,
-                pluginSlotIndex: rec.pluginSlotIndex,
-                hookSlotIndex: hk.hookSlotIndex,
-                stage: input.stage,
-                postApprovalImmutable: postApproval,
-                event: {
-                  tool: input.event.tool,
-                  sessionID: input.event.sessionID,
-                  callID: input.event.callID,
-                  input: scrubbedInput,
-                  ...(input.event.status !== undefined ? { status: input.event.status } : {}),
-                  ...(input.event.result !== undefined
-                    ? {
-                        result: scrubHostPathsForGuest(
-                          sanitizeAndFreezeHostCallPayload(
-                            unwrapPostApprovalProxy(input.event.result)
-                          ),
-                          options?.workspaceRoot
-                        )
-                      }
-                    : {}),
-                  ...(input.event.error !== undefined
-                    ? {
-                        error: scrubHostPathsForGuest(
-                          sanitizeAndFreezeHostCallPayload(
-                            unwrapPostApprovalProxy(input.event.error)
-                          ),
-                          options?.workspaceRoot
-                        )
-                      }
-                    : {})
-                }
-              }),
-              input.handles
-            )
-
-            if (reply.type !== "invocation_result" || !reply.ok) {
-              const errObj = reply.type === "invocation_result" ? reply.error : undefined
-              throw mapGuestErrorToTaggedFailure(
-                rec.pluginId,
-                input.stage,
-                input.event.tool,
-                errObj
-              )
-            }
-
-            if (postApproval && reply.value !== null && reply.value !== undefined) {
-              verifyPostApprovalInputUnchanged(scrubbedInput, reply.value, {
-                toolName: input.event.tool,
-                pluginId: rec.pluginId
-              })
-            }
-
-            if (reply.committedState !== undefined) {
-              rec.committedState = reply.committedState
-            }
-          }
-        }
-      }),
-
+  return {
+    registerMod,
+    registerModEffect: (input) =>
+      wrapSupervisorPromise(input.pluginId, "activate", () => registerMod(input)),
+    invokeModTool,
+    invokeModToolEffect: (input) =>
+      wrapSupervisorPromise(input.pluginId, input.toolName, () => invokeModTool(input)),
+    compensateModTool,
+    compensateModToolEffect: (input) =>
+      wrapSupervisorPromise(input.pluginId, `${input.toolName}:compensate`, () =>
+        compensateModTool(input)
+      ),
+    invokeModHooks,
+    invokeModHooksEffect: (input) =>
+      wrapSupervisorPromise(input.pluginId ?? "*", input.stage, () => invokeModHooks(input)),
+    evalBatchInWorker: (input) => evalBatchProgramInWorker(input).then((r) => r.value),
     evalBatchInWorkerEffect: (input) =>
-      evalBatchProgramInWorkerEffect(input).pipe(Effect.map((r) => r.value)),
-
-    evalBatchProgramInWorkerEffect,
-
+      wrapSupervisorPromise(input.pluginId ?? "batch/anonymous", "execute_batch", () =>
+        evalBatchProgramInWorker(input).then((r) => r.value)
+      ),
+    evalBatchProgramInWorker,
+    evalBatchProgramInWorkerEffect: (input) =>
+      wrapSupervisorPromise(input.pluginId ?? "batch/anonymous", "execute_batch", () =>
+        evalBatchProgramInWorker(input)
+      ),
+    probeModIsolation,
     probeModIsolationEffect: (pluginId) =>
-      wrapSupervisorPromise(pluginId, "probe_env", async () => {
-        assertNotEvicted(pluginId)
-        const rec = pluginsById.get(pluginId)
-        if (!rec) {
-          throw new ModWorkerError({
-            code: "plugin_not_found",
-            pluginId,
-            hookName: "probe_env",
-            message: `Plugin '${pluginId}' is not registered.`
-          })
-        }
-        const worker = await ensureWorkerReady()
-        const reply = await sendRawToSpecificWorker(
-          worker,
-          pluginId,
-          "probe_env",
-          (reqId) => ({
-            type: "probe_env",
-            reqId,
-            pluginId,
-            pluginSlotIndex: rec.pluginSlotIndex,
-            hookSlotIndex: rec.hookSlotBase
-          })
-        )
-        if (reply.type !== "invocation_result" || !reply.ok) {
-          throw new ModWorkerError({
-            code: "execution_failed",
-            pluginId,
-            hookName: "probe_env",
-            message: "Failed to probe modWorker isolation."
-          })
-        }
-        return reply.value as ModEnvironmentProbeReport
-      }),
-
+      wrapSupervisorPromise(pluginId, "probe_env", () => probeModIsolation(pluginId)),
+    smokeInvokeMod,
     smokeInvokeModEffect: (input) =>
-      Effect.gen(function* () {
-        const emptyExit = yield* Effect.result(
-          invokeModToolEffect({
-            pluginId: input.pluginId,
-            toolName: input.toolName,
-            args: {}
-          })
-        )
-        if (emptyExit._tag === "Failure") {
-          const f = emptyExit.failure
-          const isBenignDomainArgRejection =
-            f instanceof ModWorkerError && f.code === "execution_failed"
-          if (!isBenignDomainArgRejection) {
-            return yield* f
-          }
-        }
-        if (input.smokeArgs !== undefined) {
-          yield* invokeModToolEffect({
-            pluginId: input.pluginId,
-            toolName: input.toolName,
-            args: input.smokeArgs
-          })
-        }
-        return {
-          emptyArgsClean: true,
-          smokeArgsClean: true
-        }
-      }),
-
+      wrapSupervisorPromise(input.pluginId, input.toolName, () => smokeInvokeMod(input)),
     getPluginCommittedState: (pluginId) => {
       const rec = pluginsById.get(pluginId)
       return rec ? structuredClone(rec.committedState) : undefined
     },
-
     listEvictedPlugins: () => Array.from(evictedByPluginId.values()),
-
     isPluginEvicted: (pluginId) => evictedByPluginId.has(pluginId),
-
-    evictPluginEffect: (pluginId, reason = "manual_revocation") =>
-      Effect.promise(async () => {
-        const record: ModEvictionRecord = {
-          pluginId,
-          reason,
-          evictedAtMs: Date.now()
-        }
-        evictedByPluginId.set(pluginId, record)
-        options?.onPluginEvicted?.(record)
-        if (activeWorker && pluginsById.has(pluginId)) {
-          const old = activeWorker
-          activeWorker = null
-          activeBootPromise = null
-          stopWatchdogTimer()
-          await old.terminate().catch(() => 0)
-          totalRespawns += 1
-          if (!closed) {
-            await ensureWorkerReady()
-          }
-        }
-        return record
-      }),
-
+    evictPlugin,
+    evictPluginEffect: (pluginId, reason) => Effect.promise(() => evictPlugin(pluginId, reason)),
+    mintFsHandle: (handles, spec) => runHostCapBoundary(handles.mintFsHandle(spec)),
     respawnCount: () => totalRespawns,
-
-    closeEffect: Effect.promise(async () => {
-      if (closed) return
-      closed = true
-      stopWatchdogTimer()
-      const w = activeWorker
-      activeWorker = null
-      activeBootPromise = null
-      const stranded = Array.from(pendingReqs.values())
-      pendingReqs.clear()
-      for (const req of stranded) {
-        req.reject(
-          new ModWorkerError({
-            code: "worker_closed",
-            pluginId: req.pluginId,
-            hookName: req.hookName,
-            message: "modWorker closed."
-          })
-        )
-      }
-      if (w) {
-        await w.terminate().catch(() => 0)
-      }
-    })
+    close,
+    closeEffect: Effect.promise(() => close())
   }
 }
 

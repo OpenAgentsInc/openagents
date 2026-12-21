@@ -8,10 +8,7 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { redactAtifContent } from "@openagentsinc/shared/atif-traces.ts"
-import {
-  DEFAULT_OPENAGENTS_ORIGIN,
-  type OpenAgentsStoredAuth
-} from "../auth/openagentsAuth.ts"
+import { DEFAULT_OPENAGENTS_ORIGIN, type OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import type { WorkspaceTool, WorkspaceToolOutput } from "../tools/workspaceTools.ts"
 import type { RsiCloudVerb, RsiLoopStore } from "./rsiMode.ts"
 
@@ -188,7 +185,10 @@ export function createRsiCloudTool(options: {
         slug: { type: "string", description: "Optional loop slug for `onboard`." },
         title: { type: "string", description: "Optional loop title for `onboard`." },
         template: { type: "string", description: "Benchmark template T1..T6 for `onboard`." },
-        monthly_cap_usd: { type: "number", description: "Monthly Cloud USD credit cap in dollars." },
+        monthly_cap_usd: {
+          type: "number",
+          description: "Monthly Cloud USD credit cap in dollars."
+        },
         workspace_dir: { type: "string", description: "Workspace directory override." }
       },
       required: ["verb"]

@@ -142,26 +142,26 @@ export interface ContextBreakdownInput {
   readonly contextWindowTokens: number
   readonly model?: string | undefined
   readonly provider?: string | undefined
-    readonly wireProtocol?: ContextWireProtocolHint | undefined
-    readonly cacheWireOrder?: CacheWireOrder | undefined
-    readonly providerInputTokens?: number | undefined
-    readonly providerOutputTokens?: number | undefined
-    readonly visibleOutputTokensEstimate?: number | undefined
-    readonly cacheReadTokens?: number | undefined
-    readonly cachedInputTokens?: number | undefined
-    readonly topToolsLimit?: number | undefined
-    readonly systemPrompt?: string | number | undefined
-    readonly toolDefinitions?: ReadonlyArray<ContextToolEntryInput> | number | undefined
-    readonly mcpTools?: ReadonlyArray<ContextToolEntryInput> | number | undefined
-    readonly memoryInstructions?: ReadonlyArray<ContextInstructionEntryInput> | number | undefined
-    readonly skills?: ReadonlyArray<ContextSkillEntryInput> | number | undefined
-    readonly messages?: ReadonlyArray<ChatMessage> | number | undefined
-    readonly reasoningTokens?: number | undefined
-    readonly attachments?: ReadonlyArray<ContextAttachmentEntryInput> | number | undefined
-    readonly autocompactThresholdRatio?: number | undefined
-    readonly autocompactBufferTokens?: number | undefined
-    readonly gridSize?: number | undefined
-    readonly gridCols?: number | undefined
+  readonly wireProtocol?: ContextWireProtocolHint | undefined
+  readonly cacheWireOrder?: CacheWireOrder | undefined
+  readonly providerInputTokens?: number | undefined
+  readonly providerOutputTokens?: number | undefined
+  readonly visibleOutputTokensEstimate?: number | undefined
+  readonly cacheReadTokens?: number | undefined
+  readonly cachedInputTokens?: number | undefined
+  readonly topToolsLimit?: number | undefined
+  readonly systemPrompt?: string | number | undefined
+  readonly toolDefinitions?: ReadonlyArray<ContextToolEntryInput> | number | undefined
+  readonly mcpTools?: ReadonlyArray<ContextToolEntryInput> | number | undefined
+  readonly memoryInstructions?: ReadonlyArray<ContextInstructionEntryInput> | number | undefined
+  readonly skills?: ReadonlyArray<ContextSkillEntryInput> | number | undefined
+  readonly messages?: ReadonlyArray<ChatMessage> | number | undefined
+  readonly reasoningTokens?: number | undefined
+  readonly attachments?: ReadonlyArray<ContextAttachmentEntryInput> | number | undefined
+  readonly autocompactThresholdRatio?: number | undefined
+  readonly autocompactBufferTokens?: number | undefined
+  readonly gridSize?: number | undefined
+  readonly gridCols?: number | undefined
 }
 export interface ContextBreakdownItem {
   readonly label: string
@@ -430,11 +430,7 @@ export function resolveCacheWireOrder(input: {
   }
   const prov = (input.provider ?? "").trim().toLowerCase()
   const model = (input.model ?? "").trim().toLowerCase()
-  if (
-    prov.includes("anthropic") ||
-    model.startsWith("claude") ||
-    model.startsWith("anthropic/")
-  ) {
+  if (prov.includes("anthropic") || model.startsWith("claude") || model.startsWith("anthropic/")) {
     return "tools_system_messages"
   }
   return "system_tools_messages"
@@ -636,7 +632,9 @@ export function calculateContextBreakdown(input: ContextBreakdownInput): Context
         ? estimateContextTokensFromText(input.systemPrompt)
         : 0
   const systemPromptItems: Array<RawBucketItem> =
-    rawSystemPromptTokens > 0 ? [{ label: "Base system prompt", tokens: rawSystemPromptTokens }] : []
+    rawSystemPromptTokens > 0
+      ? [{ label: "Base system prompt", tokens: rawSystemPromptTokens }]
+      : []
   let rawToolDefinitionTokens = 0
   let builtinToolCount = 0
   const toolDefRawItems: Array<RawBucketItem> = []
@@ -828,10 +826,7 @@ export function calculateContextBreakdown(input: ContextBreakdownInput): Context
     }
   }
   const defaultVisibleOutputEstimate =
-    rawAssistantTextTokens +
-    rawToolCallTokens +
-    rawMessageReasoningTokens +
-    explicitReasoningTokens
+    rawAssistantTextTokens + rawToolCallTokens + rawMessageReasoningTokens + explicitReasoningTokens
   const visibleOutputTokensEstimate =
     input.visibleOutputTokensEstimate !== undefined
       ? sanitizeTokenCount(input.visibleOutputTokensEstimate)
@@ -861,11 +856,7 @@ export function calculateContextBreakdown(input: ContextBreakdownInput): Context
   const rawEstimatedInputTokens = rawActiveWeights.reduce((acc, n) => acc + n, 0)
   const scaledToProviderInput = exactProviderInputTokens !== undefined
   const scaledActiveCounts = scaledToProviderInput
-    ? apportionHamiltonIntegers(
-        rawActiveWeights,
-        exactProviderInputTokens,
-        5
-      )
+    ? apportionHamiltonIntegers(rawActiveWeights, exactProviderInputTokens, 5)
     : [...rawActiveWeights]
   const systemPromptTokens = scaledActiveCounts[0] ?? 0
   const toolDefinitionTokens = scaledActiveCounts[1] ?? 0
@@ -1263,7 +1254,9 @@ export function formatContextBreakdownText(
     const pctCol = `${cat.percent.toFixed(1)}%`.padStart(6)
     lines.push(`  ${cat.glyph} ${labelCol} ${tokCol} tokens (${pctCol}) [${cat.gridCells} cells]`)
   }
-  const itemizedCats = report.categories.filter((c) => c.items.length > 0 && c.id !== "system_prompt")
+  const itemizedCats = report.categories.filter(
+    (c) => c.items.length > 0 && c.id !== "system_prompt"
+  )
   if (itemizedCats.length > 0) {
     lines.push("")
     lines.push("Top items:")

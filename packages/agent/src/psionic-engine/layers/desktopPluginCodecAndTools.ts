@@ -8,13 +8,15 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { agentEnvRuntime } from "../../agentEnvConfig.ts"
 import { Form, Shell as ShellSchema, Tool, type WebSearch } from "../../engine/pluginContract.ts"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { extractToolInputJsonSchema } from "../../dynamicTools.ts"
-import { resolveOpenAgentsSessionsRoot, resolveSessionTerminalsDir } from "../../sessionArtifacts.ts"
+import {
+  resolveOpenAgentsSessionsRoot,
+  resolveSessionTerminalsDir
+} from "../../sessionArtifacts.ts"
 import {
   encodePlaceholderHeaderValue,
   type LastHopCredentialProxyHandle
@@ -22,16 +24,13 @@ import {
 import { scrubSubprocessEnv } from "../../sandbox/secretScrub.ts"
 import { createStreamingSecretMask, type SecretVault } from "../../sandbox/secretScrubber.ts"
 import type { SandboxNetworkPolicy } from "../PermissionService.ts"
-import {
-  computeFileContentHash,
-  type FileStateCache
-} from "../../tools/fileStateCache.ts"
+import { computeFileContentHash, type FileStateCache } from "../../tools/fileStateCache.ts"
 import {
   createWorkspaceTools,
   detectImageMediaType,
   type WorkspaceTool
 } from "../../tools/workspaceTools.ts"
-import type { TaskRuntime } from "../TaskRuntimeService.ts"
+import { terminateProcessGroup, type TaskRuntime } from "../TaskRuntimeService.ts"
 import {
   applySimpleV4aPatch,
   extractPatchTargetPaths,
@@ -188,7 +187,9 @@ export function hookContextToOpenAiPayload(input: {
   readonly modelId: string
   readonly system: ReadonlyArray<{ readonly type: string; readonly text?: string | undefined }>
   readonly messages: ReadonlyArray<unknown>
-  readonly tools: Readonly<Record<string, { readonly description?: string | undefined; readonly input?: unknown }>>
+  readonly tools: Readonly<
+    Record<string, { readonly description?: string | undefined; readonly input?: unknown }>
+  >
   readonly toolChoice?: unknown
 }): Record<string, unknown> {
   const openAiMessages: Array<Record<string, unknown>> = []
@@ -215,7 +216,9 @@ export function hookContextToOpenAiPayload(input: {
         continue
       }
       const parts = Array.isArray(content) ? content : []
-      const hasMedia = parts.some((p) => asRec(p)["type"] === "file" || asRec(p)["type"] === "image_url")
+      const hasMedia = parts.some(
+        (p) => asRec(p)["type"] === "file" || asRec(p)["type"] === "image_url"
+      )
       if (!hasMedia) {
         const joined = parts
           .map((p) => (typeof asRec(p)["text"] === "string" ? String(asRec(p)["text"]) : ""))
@@ -228,7 +231,12 @@ export function hookContextToOpenAiPayload(input: {
           if (pr["type"] === "text" && typeof pr["text"] === "string") {
             multi.push({ type: "text", text: pr["text"] })
           } else if (pr["type"] === "file") {
-            const uri = typeof pr["data"] === "string" ? pr["data"] : typeof pr["uri"] === "string" ? pr["uri"] : ""
+            const uri =
+              typeof pr["data"] === "string"
+                ? pr["data"]
+                : typeof pr["uri"] === "string"
+                  ? pr["uri"]
+                  : ""
             if (uri) multi.push({ type: "image_url", image_url: { url: uri } })
           } else if (pr["type"] === "image_url") {
             multi.push(pr)
@@ -258,7 +266,9 @@ export function hookContextToOpenAiPayload(input: {
           const toolName = String(pr["toolName"] ?? pr["name"] ?? "tool")
           const rawArgs = pr["input"] ?? pr["args"] ?? {}
           const tcExtra =
-            typeof pr["extra_content"] === "object" && pr["extra_content"] !== null && !Array.isArray(pr["extra_content"])
+            typeof pr["extra_content"] === "object" &&
+            pr["extra_content"] !== null &&
+            !Array.isArray(pr["extra_content"])
               ? (pr["extra_content"] as Record<string, unknown>)
               : undefined
           toolCalls.push({
@@ -275,7 +285,9 @@ export function hookContextToOpenAiPayload(input: {
       const joinedText = textChunks.join("")
       const joinedReasoning = reasoningChunks.join("")
       const msgExtra =
-        typeof msg["extra_content"] === "object" && msg["extra_content"] !== null && !Array.isArray(msg["extra_content"])
+        typeof msg["extra_content"] === "object" &&
+        msg["extra_content"] !== null &&
+        !Array.isArray(msg["extra_content"])
           ? (msg["extra_content"] as Record<string, unknown>)
           : undefined
       const msgReasoningDetails = Array.isArray(msg["reasoning_details"])
@@ -285,7 +297,9 @@ export function hookContextToOpenAiPayload(input: {
         role: "assistant",
         content: joinedText.length > 0 ? joinedText : toolCalls.length > 0 ? null : "",
         ...(joinedReasoning.length > 0 ? { reasoning_content: joinedReasoning } : {}),
-        ...(msgReasoningDetails && msgReasoningDetails.length > 0 ? { reasoning_details: msgReasoningDetails } : {}),
+        ...(msgReasoningDetails && msgReasoningDetails.length > 0
+          ? { reasoning_details: msgReasoningDetails }
+          : {}),
         ...(msgExtra ? { extra_content: msgExtra } : {}),
         ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {})
       })
@@ -370,7 +384,13 @@ export async function consumeOpenAiChatResponse(
   let cacheReadTokens = 0
   const toolAcc = new Map<
     number,
-    { id: string; name: string; args: string; announced: boolean; extraContent?: Record<string, unknown> | undefined }
+    {
+      id: string
+      name: string
+      args: string
+      announced: boolean
+      extraContent?: Record<string, unknown> | undefined
+    }
   >()
 
   let sawTerminalSignal = !ctype.includes("text/event-stream")
@@ -393,7 +413,8 @@ export async function consumeOpenAiChatResponse(
     const pDetails = asRec(usage["prompt_tokens_details"])
     if (typeof pDetails["cached_tokens"] === "number") cacheReadTokens = pDetails["cached_tokens"]
     const cDetails = asRec(usage["completion_tokens_details"])
-    if (typeof cDetails["reasoning_tokens"] === "number") reasoningTokens = cDetails["reasoning_tokens"]
+    if (typeof cDetails["reasoning_tokens"] === "number")
+      reasoningTokens = cDetails["reasoning_tokens"]
 
     const choices = Array.isArray(payload["choices"]) ? payload["choices"] : []
     const first = asRec(choices[0])
@@ -417,14 +438,21 @@ export async function consumeOpenAiChatResponse(
       text += delta["content"]
       callbacks.onTextDelta(delta["content"])
     }
-    if (typeof delta["extra_content"] === "object" && delta["extra_content"] !== null && !Array.isArray(delta["extra_content"])) {
+    if (
+      typeof delta["extra_content"] === "object" &&
+      delta["extra_content"] !== null &&
+      !Array.isArray(delta["extra_content"])
+    ) {
       assistantExtraContent = {
         ...(assistantExtraContent ?? {}),
         ...(delta["extra_content"] as Record<string, unknown>)
       }
     }
     if (Array.isArray(delta["reasoning_details"]) && delta["reasoning_details"].length > 0) {
-      assistantReasoningDetails = [...(assistantReasoningDetails ?? []), ...delta["reasoning_details"]]
+      assistantReasoningDetails = [
+        ...(assistantReasoningDetails ?? []),
+        ...delta["reasoning_details"]
+      ]
     }
     const tcArr = Array.isArray(delta["tool_calls"]) ? delta["tool_calls"] : []
     for (let idx = 0; idx < tcArr.length; idx += 1) {
@@ -445,7 +473,11 @@ export async function consumeOpenAiChatResponse(
       if (typeof fn["arguments"] === "string" && fn["arguments"].length > 0) {
         slot.args += fn["arguments"]
       }
-      if (typeof tc["extra_content"] === "object" && tc["extra_content"] !== null && !Array.isArray(tc["extra_content"])) {
+      if (
+        typeof tc["extra_content"] === "object" &&
+        tc["extra_content"] !== null &&
+        !Array.isArray(tc["extra_content"])
+      ) {
         slot.extraContent = {
           ...(slot.extraContent ?? {}),
           ...(tc["extra_content"] as Record<string, unknown>)
@@ -514,7 +546,9 @@ export async function consumeOpenAiChatResponse(
       }
     })
     if (hasIncompleteToolArgs) {
-      throw new Error("Upstream inference stream interrupted before completion (timeout or connection reset).")
+      throw new Error(
+        "Upstream inference stream interrupted before completion (timeout or connection reset)."
+      )
     }
   }
 
@@ -554,7 +588,9 @@ export async function consumeOpenAiChatResponse(
 export interface DesktopBuiltInToolsBridge {
   readonly getSessionCwd: (sessionID: string) => string
   readonly getSessionTaskRuntime: (sessionID: string) => TaskRuntime | undefined
-  readonly getSessionFileStateCache?: ((sessionID: string) => FileStateCache | undefined) | undefined
+  readonly getSessionFileStateCache?:
+    | ((sessionID: string) => FileStateCache | undefined)
+    | undefined
   readonly sessionsDir?: string | undefined
   readonly assertPermission: (input: {
     readonly sessionID: string
@@ -574,7 +610,10 @@ export interface DesktopBuiltInToolsBridge {
   readonly jobs: Map<string, TrackedJobEntry>
   readonly queryWebSearch: (
     query: string
-  ) => Effect.Effect<{ readonly providerID: string; readonly results: ReadonlyArray<WebSearch.Result> }, Error>
+  ) => Effect.Effect<
+    { readonly providerID: string; readonly results: ReadonlyArray<WebSearch.Result> },
+    Error
+  >
   readonly fetchImpl: typeof fetch
   readonly lastHopProxy?: LastHopCredentialProxyHandle | undefined
   readonly secretVault?: SecretVault | undefined
@@ -597,7 +636,10 @@ function executeTaskRuntimeShellCommand(
   sessionID: string,
   rawArgs: Record<string, unknown>,
   signal?: AbortSignal
-): Effect.Effect<{ readonly text: string; readonly metadata?: Record<string, unknown> | undefined }, Error> {
+): Effect.Effect<
+  { readonly text: string; readonly metadata?: Record<string, unknown> | undefined },
+  Error
+> {
   return Effect.gen(function* () {
     const command = pickStr(rawArgs, "command", "cmd")
     if (!command) {
@@ -605,13 +647,19 @@ function executeTaskRuntimeShellCommand(
     }
     const baseCwd = bridge.getSessionCwd(sessionID)
     const workdirRaw = pickStr(rawArgs, "workdir", "cwd")
-    const cwd = workdirRaw ? (path.isAbsolute(workdirRaw) ? workdirRaw : path.resolve(baseCwd, workdirRaw)) : baseCwd
+    const cwd = workdirRaw
+      ? path.isAbsolute(workdirRaw)
+        ? workdirRaw
+        : path.resolve(baseCwd, workdirRaw)
+      : baseCwd
     const isBackground = rawArgs["background"] === true || rawArgs["run_in_background"] === true
     const timeoutMs =
-      typeof rawArgs["timeout"] === "number" && Number.isFinite(rawArgs["timeout"]) && rawArgs["timeout"] > 0
+      typeof rawArgs["timeout"] === "number" &&
+      Number.isFinite(rawArgs["timeout"]) &&
+      rawArgs["timeout"] > 0
         ? Math.min(600_000, Math.floor(rawArgs["timeout"]))
         : 120_000
-    const shellBin = process.platform === "win32" ? "cmd.exe" : (process.env["SHELL"] || "/bin/zsh")
+    const shellBin = process.platform === "win32" ? "cmd.exe" : process.env["SHELL"] || "/bin/zsh"
     const scrubbedBaseEnv = scrubSubprocessEnv(process.env, {
       scrubEnv: true,
       extraEnv: { SSH_CONNECTION: "1" }
@@ -655,6 +703,7 @@ function executeTaskRuntimeShellCommand(
         env: childEnv,
         label: command.slice(0, 120)
       })
+      let killRequested = false
       const tracked: TrackedShellProcess = {
         id: shellId,
         sessionID,
@@ -667,7 +716,9 @@ function executeTaskRuntimeShellCommand(
         signal: null,
         get output() {
           try {
-            return fs.existsSync(launched.outputFile) ? fs.readFileSync(launched.outputFile, "utf8") : ""
+            return fs.existsSync(launched.outputFile)
+              ? fs.readFileSync(launched.outputFile, "utf8")
+              : ""
           } catch {
             return ""
           }
@@ -677,7 +728,12 @@ function executeTaskRuntimeShellCommand(
         },
         time: { started: startedAt },
         kill: () => {
-          void agentEnvRuntime.runPromise(taskRt.stopTask(launched.id).pipe(Effect.ignore))
+          killRequested = true
+          tracked.status = "stopped"
+          job.status = "stopped"
+          if (launched.pid !== undefined) {
+            void terminateProcessGroup(launched.pid).catch(() => undefined)
+          }
         }
       }
       bridge.shells.set(shellId, tracked)
@@ -716,20 +772,25 @@ function executeTaskRuntimeShellCommand(
         unsub()
         const now = Date.now()
         const bashState = updated.kind === "local_bash" ? updated : undefined
+        const effectiveStopped = killRequested || updated.status === "stopped"
         const exitCode = bashState?.exitCode ?? (updated.status === "completed" ? 0 : 1)
-        const exitSig = updated.status === "stopped" ? "SIGTERM" : null
+        const exitSig = effectiveStopped ? "SIGTERM" : null
         tracked.exit = exitCode
         tracked.signal = exitSig
-        tracked.status = updated.status === "stopped" ? "stopped" : updated.status === "completed" ? "exited" : "failed"
+        tracked.status = effectiveStopped
+          ? "stopped"
+          : updated.status === "completed"
+            ? "exited"
+            : "failed"
         tracked.time.completed = now
-        job.status = updated.status
+        job.status = effectiveStopped ? "stopped" : updated.status
         job.time.completed = now
         bridge.emitEvent({
           type: "shell.exited",
           data: { id: shellId, exit: exitCode, status: tracked.status, signal: exitSig }
         })
         bridge.emitEvent({ type: "experimental.job.updated", data: { info: job } })
-        if (updated.status !== "stopped") {
+        if (!effectiveStopped) {
           bridge.onBackgroundShellExited({
             sessionID,
             shellID: shellId,
@@ -792,17 +853,25 @@ function executeTaskRuntimeShellCommand(
   })
 }
 
-export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): ReadonlyArray<Tool.Info> {
+export function createDesktopBuiltInTools(
+  bridge: DesktopBuiltInToolsBridge
+): ReadonlyArray<Tool.Info> {
   const wsTools = createWorkspaceTools({ confineWorkspace: false })
   const wsByName = new Map<string, WorkspaceTool>(wsTools.map((t) => [t.name, t]))
-  const todosBySession = new Map<string, ReadonlyArray<{ readonly content: string; readonly status: string }>>()
+  const todosBySession = new Map<
+    string,
+    ReadonlyArray<{ readonly content: string; readonly status: string }>
+  >()
 
   const runWsTool = (
     wsName: string,
     permAction: string,
     rawInput: unknown,
     toolCtx: Tool.Context,
-    normalizeArgs: (rec: Record<string, unknown>, cwd: string) => {
+    normalizeArgs: (
+      rec: Record<string, unknown>,
+      cwd: string
+    ) => {
       readonly args: Record<string, unknown>
       readonly resources: ReadonlyArray<string>
     }
@@ -815,7 +884,8 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
         .assertPermission({ sessionID: sid, action: permAction, resources })
         .pipe(Effect.mapError((e) => new Tool.Error({ message: e.message })))
       const wsTool = wsByName.get(wsName)
-      if (!wsTool) return yield* new Tool.Error({ message: `Workspace tool "${wsName}" unavailable.` })
+      if (!wsTool)
+        return yield* new Tool.Error({ message: `Workspace tool "${wsName}" unavailable.` })
       const sig = getAbortSignal(toolCtx)
       const sessionCache = bridge.getSessionFileStateCache?.(sid)
       const res = yield* wsTool
@@ -824,14 +894,13 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
           sessionId: sid,
           agentId: String(toolCtx.agent ?? "coding"),
           confineWorkspace: false,
-          ...(sessionCache && wsName === "read"
-            ? { fileStateCache: sessionCache }
-            : {}),
+          ...(sessionCache && wsName === "read" ? { fileStateCache: sessionCache } : {}),
           ...(sig ? { signal: sig } : {})
         })
         .pipe(
-          Effect.mapError((err: unknown) =>
-            new Tool.Error({ message: err instanceof Error ? err.message : String(err) })
+          Effect.mapError(
+            (err: unknown) =>
+              new Tool.Error({ message: err instanceof Error ? err.message : String(err) })
           )
         )
       if (!res.ok) return yield* new Tool.Error({ message: res.content })
@@ -853,7 +922,10 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
         command: { type: "string", description: "Shell command string to execute." },
         workdir: { type: "string", description: "Optional working directory." },
         timeout: { type: "number", description: "Optional timeout in milliseconds." },
-        background: { type: "boolean", description: "Run command in background and return shell ID." }
+        background: {
+          type: "boolean",
+          description: "Run command in background and return shell ID."
+        }
       },
       required: ["command"]
     } as unknown as Tool.Info["input"],
@@ -885,7 +957,12 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
       description: "Read a file from the filesystem with optional line offset and limit.",
       input: {
         type: "object",
-        properties: { filePath: { type: "string" }, path: { type: "string" }, offset: { type: "number" }, limit: { type: "number" } },
+        properties: {
+          filePath: { type: "string" },
+          path: { type: "string" },
+          offset: { type: "number" },
+          limit: { type: "number" }
+        },
         required: ["filePath"]
       } as unknown as Tool.Info["input"],
       execute: (inp, ctx) =>
@@ -908,7 +985,10 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
             const st = fs.statSync(abs)
             if (st.isFile() && st.size <= 10 * 1024 * 1024) {
               const rawBuf = fs.readFileSync(abs)
-              if (detectImageMediaType(rawBuf, abs) === null && !rawBuf.subarray(0, 4_096).includes(0)) {
+              if (
+                detectImageMediaType(rawBuf, abs) === null &&
+                !rawBuf.subarray(0, 4_096).includes(0)
+              ) {
                 yield* bridge
                   .assertPermission({ sessionID: sid, action: "read", resources: [abs] })
                   .pipe(Effect.mapError((e) => new Tool.Error({ message: e.message })))
@@ -934,11 +1014,16 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
                   sessionCache.recordTextSnapshot(abs, rawBuf)
                 }
                 const rel = path.relative(cwd, abs)
-                const display = !rel.startsWith("..") && !path.isAbsolute(rel) && rel.length > 0 ? rel : path.basename(abs)
+                const display =
+                  !rel.startsWith("..") && !path.isAbsolute(rel) && rel.length > 0
+                    ? rel
+                    : path.basename(abs)
                 const width = String(Math.max(1, endIdx)).length
                 const body = allLines
                   .slice(startIdx, endIdx)
-                  .map((line, idx) => `${String(startIdx + idx + 1).padStart(width, " ")} | ${line}`)
+                  .map(
+                    (line, idx) => `${String(startIdx + idx + 1).padStart(width, " ")} | ${line}`
+                  )
                   .join("\n")
                 textSliceResult = `File: ${display} (lines ${startIdx + 1}-${Math.max(startIdx + 1, endIdx)} of ${totalLines})\n${body}`
               }
@@ -950,7 +1035,11 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
             return { content: [{ type: "text" as const, text: textSliceResult }] }
           }
           return yield* runWsTool("read", "read", inp, ctx, () => ({
-            args: { filePath: abs, ...(typeof rec["offset"] === "number" ? { offset: rec["offset"] } : {}), limit: maxLines },
+            args: {
+              filePath: abs,
+              ...(typeof rec["offset"] === "number" ? { offset: rec["offset"] } : {}),
+              limit: maxLines
+            },
             resources: [abs]
           }))
         })
@@ -961,7 +1050,11 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
       description: "Write full contents to a file, creating parent directories if needed.",
       input: {
         type: "object",
-        properties: { filePath: { type: "string" }, path: { type: "string" }, content: { type: "string" } },
+        properties: {
+          filePath: { type: "string" },
+          path: { type: "string" },
+          content: { type: "string" }
+        },
         required: ["filePath", "content"]
       } as unknown as Tool.Info["input"],
       execute: (inp, ctx) =>
@@ -969,7 +1062,10 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
           const p = pickStr(rec, "filePath", "path", "file_path")
           const abs = p ? (path.isAbsolute(p) ? p : path.resolve(cwd, p)) : cwd
           return {
-            args: { filePath: abs, content: typeof rec["content"] === "string" ? rec["content"] : "" },
+            args: {
+              filePath: abs,
+              content: typeof rec["content"] === "string" ? rec["content"] : ""
+            },
             resources: [abs]
           }
         })
@@ -1013,8 +1109,14 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
               ...(Array.isArray(rec["edits"])
                 ? { edits: rec["edits"] }
                 : {
-                    oldString: typeof rec["oldString"] === "string" ? rec["oldString"] : String(rec["old_string"] ?? ""),
-                    newString: typeof rec["newString"] === "string" ? rec["newString"] : String(rec["new_string"] ?? ""),
+                    oldString:
+                      typeof rec["oldString"] === "string"
+                        ? rec["oldString"]
+                        : String(rec["old_string"] ?? ""),
+                    newString:
+                      typeof rec["newString"] === "string"
+                        ? rec["newString"]
+                        : String(rec["new_string"] ?? ""),
                     ...(typeof rec["replaceAll"] === "boolean"
                       ? { replaceAll: rec["replaceAll"] }
                       : typeof rec["replace_all"] === "boolean"
@@ -1040,9 +1142,15 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
           const sid = String(ctx.sessionID)
           const cwd = bridge.getSessionCwd(sid)
           const patchText = pickStr(unwrapToolInputRec(inp), "patchText", "patch", "diff")
-          const targets = extractPatchTargetPaths(patchText).map((p) => (path.isAbsolute(p) ? p : path.resolve(cwd, p)))
+          const targets = extractPatchTargetPaths(patchText).map((p) =>
+            path.isAbsolute(p) ? p : path.resolve(cwd, p)
+          )
           yield* bridge
-            .assertPermission({ sessionID: sid, action: "patch", resources: targets.length > 0 ? targets : [cwd] })
+            .assertPermission({
+              sessionID: sid,
+              action: "patch",
+              resources: targets.length > 0 ? targets : [cwd]
+            })
             .pipe(Effect.mapError((e) => new Tool.Error({ message: e.message })))
           const summary = yield* Effect.try({
             try: () => applySimpleV4aPatch(cwd, patchText),
@@ -1083,7 +1191,10 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
       name: "list",
       options: { codemode: false },
       description: "List files and directories at a path.",
-      input: { type: "object", properties: { path: { type: "string" } } } as unknown as Tool.Info["input"],
+      input: {
+        type: "object",
+        properties: { path: { type: "string" } }
+      } as unknown as Tool.Info["input"],
       execute: (inp, ctx) =>
         runWsTool("list", "read", inp, ctx, (rec, cwd) => {
           const p = pickStr(rec, "path", "dir")
@@ -1113,7 +1224,11 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
       description: "Search file contents with ripgrep regex.",
       input: {
         type: "object",
-        properties: { pattern: { type: "string" }, path: { type: "string" }, include: { type: "string" } },
+        properties: {
+          pattern: { type: "string" },
+          path: { type: "string" },
+          include: { type: "string" }
+        },
         required: ["pattern"]
       } as unknown as Tool.Info["input"],
       execute: (inp, ctx) =>
@@ -1139,7 +1254,12 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
       input: Schema.Struct({}),
       execute: (_inp, ctx) =>
         Effect.sync(() => ({
-          content: [{ type: "text" as const, text: JSON.stringify(todosBySession.get(String(ctx.sessionID)) ?? []) }]
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify(todosBySession.get(String(ctx.sessionID)) ?? [])
+            }
+          ]
         }))
     },
     {
@@ -1237,7 +1357,10 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
             out.results.length === 0
               ? `No results found for "${query}".`
               : out.results
-                  .map((r, idx) => `${idx + 1}. ${r.title ?? r.url}\n   URL: ${r.url}${r.content ? `\n   ${r.content}` : ""}`)
+                  .map(
+                    (r, idx) =>
+                      `${idx + 1}. ${r.title ?? r.url}\n   URL: ${r.url}${r.content ? `\n   ${r.content}` : ""}`
+                  )
                   .join("\n\n")
           return { content: [{ type: "text" as const, text: formatted }] }
         })
@@ -1255,7 +1378,9 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
         Effect.gen(function* () {
           const sid = String(ctx.sessionID)
           const rec = unwrapToolInputRec(inp)
-          const questions = Array.isArray(rec["questions"]) ? (rec["questions"] as Array<Record<string, unknown>>) : []
+          const questions = Array.isArray(rec["questions"])
+            ? (rec["questions"] as Array<Record<string, unknown>>)
+            : []
           const formId = String(Form.ID.create())
           const fields = questions.map((q, idx) => ({
             key: `q${idx}`,
@@ -1270,7 +1395,8 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
             options: Array.isArray(q["options"]) ? q["options"] : []
           }))
           const title =
-            (typeof questions[0]?.["header"] === "string" && String(questions[0]["header"]).trim()) ||
+            (typeof questions[0]?.["header"] === "string" &&
+              String(questions[0]["header"]).trim()) ||
             "Questions"
           const deferred = yield* Deferred.make<
             | { readonly kind: "replied"; readonly answer: Record<string, unknown> }
@@ -1312,15 +1438,20 @@ export function createDesktopBuiltInTools(bridge: DesktopBuiltInToolsBridge): Re
           const agentName = pickStr(rec, "agent") || "general"
           const agentLower = agentName.toLowerCase()
           const defaultBg = agentLower !== "explore" && agentLower !== "past_chat"
-          const isBackground = typeof rec["background"] === "boolean" ? rec["background"] : defaultBg
+          const isBackground =
+            typeof rec["background"] === "boolean" ? rec["background"] : defaultBg
           const res = yield* bridge
             .runSubagentCall({
               parentSessionID: String(ctx.sessionID),
               agent: agentName,
               description: pickStr(rec, "description") || "Subagent",
               prompt: typeof rec["prompt"] === "string" ? rec["prompt"] : "",
-              ...(typeof rec["model"] === "string" && rec["model"].trim() ? { model: rec["model"].trim() } : {}),
-              ...(typeof rec["sessionID"] === "string" && rec["sessionID"].trim() ? { sessionID: rec["sessionID"].trim() } : {}),
+              ...(typeof rec["model"] === "string" && rec["model"].trim()
+                ? { model: rec["model"].trim() }
+                : {}),
+              ...(typeof rec["sessionID"] === "string" && rec["sessionID"].trim()
+                ? { sessionID: rec["sessionID"].trim() }
+                : {}),
               ...(isBackground ? { background: true } : {})
             })
             .pipe(Effect.mapError((e) => new Tool.Error({ message: e.message })))

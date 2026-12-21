@@ -6,7 +6,11 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
-import type { WorkspaceTool, WorkspaceToolContext, WorkspaceToolOutput } from "../tools/workspaceTools.ts"
+import type {
+  WorkspaceTool,
+  WorkspaceToolContext,
+  WorkspaceToolOutput
+} from "../tools/workspaceTools.ts"
 import {
   CreateGoalArgsJson,
   UpdateGoalArgsJson,
@@ -218,7 +222,8 @@ export function createGoalTools(
         verification_commands: {
           type: "array",
           items: { type: "string" },
-          description: "Optional read-only check commands (e.g. `pnpm test`, `tsc --noEmit`) required before completion."
+          description:
+            "Optional read-only check commands (e.g. `pnpm test`, `tsc --noEmit`) required before completion."
         }
       },
       required: ["objective"]
@@ -236,7 +241,10 @@ export function createGoalTools(
       const obj = decoded.value.objective.trim()
       return obj.length > 48 ? `${obj.slice(0, 47)}…` : obj
     },
-    executeRaw: (rawArgs: string, toolCtx: WorkspaceToolContext): Effect.Effect<WorkspaceToolOutput> =>
+    executeRaw: (
+      rawArgs: string,
+      toolCtx: WorkspaceToolContext
+    ): Effect.Effect<WorkspaceToolOutput> =>
       Effect.sync(() => {
         if (!isPersistentEnabled()) {
           return {
@@ -350,7 +358,10 @@ export function createGoalTools(
       const decoded = Schema.decodeOption(UpdateGoalArgsJson)(raw.trim() || "{}")
       return Option.isSome(decoded) ? decoded.value.status : ""
     },
-    executeRaw: (rawArgs: string, toolCtx: WorkspaceToolContext): Effect.Effect<WorkspaceToolOutput> =>
+    executeRaw: (
+      rawArgs: string,
+      toolCtx: WorkspaceToolContext
+    ): Effect.Effect<WorkspaceToolOutput> =>
       Effect.gen(function* () {
         if (!store.getGoal()) {
           return {
@@ -423,4 +434,3 @@ export function createGoalTools(
 
   return [getGoalTool, createGoalTool, updateGoalTool]
 }
-

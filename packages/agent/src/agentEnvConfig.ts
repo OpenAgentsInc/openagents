@@ -11,15 +11,7 @@ let _agentEnvRuntime: ManagedRuntime.ManagedRuntime<never, never> | undefined
 const getAgentEnvRuntime = (): ManagedRuntime.ManagedRuntime<never, never> =>
   (_agentEnvRuntime ??= ManagedRuntime.make(Layer.empty))
 
-export const agentEnvRuntime = {
-  runSync: <A, E>(effect: Effect.Effect<A, E, never>): A => getAgentEnvRuntime().runSync(effect),
-  runSyncExit: <A, E>(effect: Effect.Effect<A, E, never>) => getAgentEnvRuntime().runSyncExit(effect),
-  runPromise: <A, E>(effect: Effect.Effect<A, E, never>, options?: { readonly signal?: AbortSignal | undefined }): Promise<A> =>
-    getAgentEnvRuntime().runPromise(effect, options),
-  runPromiseExit: <A, E>(effect: Effect.Effect<A, E, never>, options?: { readonly signal?: AbortSignal | undefined }) =>
-    getAgentEnvRuntime().runPromiseExit(effect, options),
-  runFork: <A, E>(effect: Effect.Effect<A, E, never>) => getAgentEnvRuntime().runFork(effect)
-} as const
+const runConfigSync = <A>(effect: Effect.Effect<A>): A => getAgentEnvRuntime().runSync(effect)
 
 const optString = (name: string): Config.Config<Option.Option<string>> =>
   Config.option(Config.String(name)).pipe(
@@ -84,7 +76,7 @@ export const loadPsionicProviderEnvConfigEffect = (
 
 export const loadPsionicProviderEnvConfig = (
   env: Readonly<Record<string, string | undefined>> = process.env
-): PsionicProviderEnvConfig => agentEnvRuntime.runSync(loadPsionicProviderEnvConfigEffect(env))
+): PsionicProviderEnvConfig => runConfigSync(loadPsionicProviderEnvConfigEffect(env))
 
 // ---------------------------------------------------------------------------
 // Terminal-Bench Container Runtime Env Config
@@ -105,17 +97,15 @@ export const tbenchRuntimeEnvConfig: Config.Config<TBenchRuntimeEnvConfig> = Con
 export const loadTBenchRuntimeEnvConfigEffect = (
   env: Readonly<Record<string, string | undefined>> = process.env
 ): Effect.Effect<TBenchRuntimeEnvConfig> =>
-  tbenchRuntimeEnvConfig
-    .parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) }))
-    .pipe(Effect.orDie)
+  tbenchRuntimeEnvConfig.parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) })).pipe(Effect.orDie)
 
 export const loadTBenchRuntimeEnvConfig = (
   env: Readonly<Record<string, string | undefined>> = process.env
-): TBenchRuntimeEnvConfig => agentEnvRuntime.runSync(loadTBenchRuntimeEnvConfigEffect(env))
+): TBenchRuntimeEnvConfig => runConfigSync(loadTBenchRuntimeEnvConfigEffect(env))
 
 export const readAgentEnvString = (name: string): string | undefined =>
   Option.getOrUndefined(
-    agentEnvRuntime.runSync(optString(name).parse(ConfigProvider.fromEnv()).pipe(Effect.orDie))
+    runConfigSync(optString(name).parse(ConfigProvider.fromEnv()).pipe(Effect.orDie))
   )
 
 export const getAgentProcessEnv = (env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv => env
@@ -147,7 +137,7 @@ export const sovereignCloudEnvConfig: Config.Config<SovereignCloudEnvConfig> = C
 })
 
 export const loadSovereignCloudEnvConfig = (): SovereignCloudEnvConfig =>
-  agentEnvRuntime.runSync(sovereignCloudEnvConfig.parse(ConfigProvider.fromEnv()).pipe(Effect.orDie))
+  runConfigSync(sovereignCloudEnvConfig.parse(ConfigProvider.fromEnv()).pipe(Effect.orDie))
 
 export interface SparkRailEnvConfig {
   readonly breezApiKey: Option.Option<Redacted.Redacted<string>>
@@ -160,4 +150,4 @@ export const sparkRailEnvConfig: Config.Config<SparkRailEnvConfig> = Config.all(
 })
 
 export const loadSparkRailEnvConfig = (): SparkRailEnvConfig =>
-  agentEnvRuntime.runSync(sparkRailEnvConfig.parse(ConfigProvider.fromEnv()).pipe(Effect.orDie))
+  runConfigSync(sparkRailEnvConfig.parse(ConfigProvider.fromEnv()).pipe(Effect.orDie))

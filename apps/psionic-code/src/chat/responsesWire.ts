@@ -26,9 +26,13 @@ export async function probeServerInfoEndpoints(
   const enforceLocalOnly = options.enforceLocalOnly ?? !isCloudFeatureEnabled()
   const trimmedBaseUrl = baseUrl.trim()
   if (trimmedBaseUrl.length === 0) return undefined
-  assertLocalPsionicEndpointUrl(trimmedBaseUrl, { context: "server_info discovery", enforceLocalOnly })
+  assertLocalPsionicEndpointUrl(trimmedBaseUrl, {
+    context: "server_info discovery",
+    enforceLocalOnly
+  })
   if (isForbiddenCloudEndpointUrl(trimmedBaseUrl)) {
-    if (enforceLocalOnly) throw new CloudEndpointBlockedError(trimmedBaseUrl, "forbidden-cloud-host")
+    if (enforceLocalOnly)
+      throw new CloudEndpointBlockedError(trimmedBaseUrl, "forbidden-cloud-host")
     return undefined
   }
   const fetchImpl = options.fetchImpl ?? fetch
@@ -36,9 +40,13 @@ export async function probeServerInfoEndpoints(
   const candidates = buildServerInfoCandidateUrls(trimmedBaseUrl)
   if (candidates.length === 0) return undefined
   for (const candidateUrl of candidates) {
-    assertLocalPsionicEndpointUrl(candidateUrl, { context: "server_info discovery", enforceLocalOnly })
+    assertLocalPsionicEndpointUrl(candidateUrl, {
+      context: "server_info discovery",
+      enforceLocalOnly
+    })
     if (isForbiddenCloudEndpointUrl(candidateUrl)) {
-      if (enforceLocalOnly) throw new CloudEndpointBlockedError(candidateUrl, "forbidden-cloud-host")
+      if (enforceLocalOnly)
+        throw new CloudEndpointBlockedError(candidateUrl, "forbidden-cloud-host")
       return undefined
     }
   }

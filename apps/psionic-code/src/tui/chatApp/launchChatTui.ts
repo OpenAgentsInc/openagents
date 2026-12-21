@@ -3,9 +3,7 @@
  * wiring layout, `ARC-05` `PluginTuiSlotRegistry`, `chrome`, `transcript`,
  * `modalDispatcher`, `approvalQueue`, `composer`, and shutdown lifecycle.
  */
-import * as fs from "node:fs"
 import * as os from "node:os"
-import * as path from "node:path"
 import { performance } from "node:perf_hooks"
 import {
   BoxRenderable,
@@ -21,20 +19,11 @@ import { cloudCapabilities } from "#capabilities/cloud"
 import type { SlashActionResult } from "../../chat/commandRegistry.ts"
 import { walletCapabilities } from "#capabilities/wallet"
 import {
-  formatPermissionModeLabel,
-  persistPermissionRuleToSettings,
-  type AgentPermissionMode,
-  type PermissionRule,
-  type PermissionUpdateScope
-} from "../../chat/permissions.ts"
-import {
   DEFAULT_REASONING_EFFORT,
-  legacyScreenModeToTuiScreenMode,
   readStoredPreferences,
   resolvePreferenceTuiScreenMode,
   saveStoredPreferences,
   tuiScreenModeToLegacyScreenMode,
-  type PreferenceTuiScreenMode,
   type ReasoningEffortProfile,
   type ScreenModePreference
 } from "../../chat/preferences.ts"
@@ -48,17 +37,14 @@ import {
 } from "../../chat/transcript.ts"
 import type { TuiSessionController } from "../../contracts/sessionView.ts"
 import { isWorkspaceTrustFeatureEnabled } from "../../features.ts"
-import type { McpElicitationRequest } from "../../mcp/client.ts"
 import { ensureLoopbackNoProxy } from "../../runtime/network.ts"
 import {
   ShutdownCoordinator,
   applyTerminalFullBleedBackground,
-  drainTtyInputSync,
-  restoreTerminalDefaultBackgroundSync,
   restoreTerminalSync
 } from "../../runtime/shutdown.ts"
 import { PSIONIC_CODE_NAME } from "../../version.ts"
-import { ApprovalQueueController, renderApprovalPanel } from "../approvalPanel.ts"
+import { type ApprovalQueueController, renderApprovalPanel } from "../approvalPanel.ts"
 import {
   buildWelcomeHeaderRenderable,
   createChromeController,
@@ -67,16 +53,12 @@ import {
 } from "../chromeHelpers.ts"
 import type { ClientServerBridgeLike } from "../clientSession.ts"
 import { DEFAULT_COMPOSER_PLACEHOLDER, createComposerController } from "../composerController.ts"
-import { openInExternalEditor } from "../composerHelpers.ts"
-import { TranscriptSearchController, type ConfigItemPayload, type ConfigSettingKey } from "../interactivePickers.ts"
+import { TranscriptSearchController, type ConfigItemPayload } from "../interactivePickers.ts"
 import { formatDisplayPath, getComposerChromeStyle } from "../layout.ts"
 import {
   createChatAppModalCoordinator,
   createOverlayPickerController,
-  createWave3ModalDispatcher,
-  persistSettingsPatchToScope,
   promptQuestionModal,
-  promptTrustDialog,
   type Wave3ModalDispatcher
 } from "../modalDispatcher.ts"
 import { PluginTuiSlotRegistry } from "../pluginSlots.ts"
@@ -87,7 +69,9 @@ import {
   renderPromptQueueBar
 } from "../promptQueue.ts"
 import { SplitFooterController, buildSplitFooterRendererInit } from "../splitFooter/index.ts"
+import * as Context from "effect/Context"
 import { RenderSlot } from "../state/renderSlot.ts"
+import { TuiSessionStoreService, createTuiSessionStore } from "../state/sessionStore.ts"
 import { SubagentViewController, renderSubagentChat } from "../subagentView.ts"
 import {
   DesktopNotifier,
@@ -96,7 +80,6 @@ import {
   TabProgressController,
   TerminalTitleController,
   copyToClipboardUnified,
-  preferenceToOpenTuiScreenMode,
   resolveKeyboardProtocolConfig,
   resolveTuiScreenMode,
   type ResolvedTuiScreenMode
@@ -111,6 +94,15 @@ import {
 import { TodoOverlayController } from "../todoOverlay.ts"
 import { createTranscriptController } from "../transcriptController.ts"
 import { createUiEffectRunner } from "../uiEffectRunner.ts"
+import {
+  applyChatAppConfigSettingToggle,
+  attachChatAppMcpElicitationHandler,
+  createChatAppApprovalQueue,
+  createChatAppSuspendAndEditorHandlers,
+  createChatAppWave3ModalDispatcher,
+  openChatAppRewindModal,
+  runInteractiveWorkspaceTrustGateIfNeeded
+} from "./configAndModalWiring.ts"
 import { createChatAppActionHandlers, type ChatAppActionHandlers } from "./slashAndBashActions.ts"
 import {
   createChatAppTurnAndSelectionController,
@@ -121,7 +113,6 @@ import {
   createLazyMcpManagerProxy,
   createTBenchAutocompleteCoordinator,
   createWalletFooterCoordinator,
-  errorToString,
   queryGitBranchAsync,
   shutdownRenderer,
   type ChatAppContext,
@@ -129,14 +120,22 @@ import {
   type LaunchChatTuiOptions
 } from "./typesAndEnvSetup.ts"
 
-export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeExportOverride?: (ctx: ChatAppContext, action: Extract<SlashActionResult, { readonly kind: "export" }>, opts?: { readonly isMidTurn?: boolean }) => Promise<void>): Promise<void> {
+export async function launchChatTui(
+  options: LaunchChatTuiOptions = {},
+  executeExportOverride?: (
+    ctx: ChatAppContext,
+    action: Extract<SlashActionResult, { readonly kind: "export" }>,
+    opts?: { readonly isMidTurn?: boolean }
+  ) => Promise<void>
+): Promise<void> {
   const launchStartedAtMs = performance.now()
   const profiler = options.profiler
   const isInjectedRenderer = options.renderer !== undefined
   ensureLoopbackNoProxy()
   if (!isInjectedRenderer) configureBundledOpenTuiRenderLib()
   const initialSavedPrefs = readStoredPreferences()
-  let activeThemePreference: ThemePreferenceName = options.themeName ?? initialSavedPrefs?.theme ?? "dark"
+  let activeThemePreference: ThemePreferenceName =
+    options.themeName ?? initialSavedPrefs?.theme ?? "dark"
   const terminalColorDepth = detectTerminalColorDepth(process.env)
   const resolvedTheme = resolveThemePreset(activeThemePreference)
   let theme = options.theme ?? clampThemeToColorDepth(resolvedTheme.tokens, terminalColorDepth)
@@ -146,9 +145,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
     : "local"
   const canonicalInitialTuiScreenMode =
     options.tuiScreenMode ?? resolvePreferenceTuiScreenMode(initialSavedPrefs) ?? "fullscreen"
-  let screenModePref: ScreenModePreference = tuiScreenModeToLegacyScreenMode(canonicalInitialTuiScreenMode)
+  let screenModePref: ScreenModePreference = tuiScreenModeToLegacyScreenMode(
+    canonicalInitialTuiScreenMode
+  )
   const transcriptSearch = new TranscriptSearchController()
-  let effectiveReducedMotion = resolveEffectiveReducedMotion(options.prefersReducedMotion, process.env)
+  let effectiveReducedMotion = resolveEffectiveReducedMotion(
+    options.prefersReducedMotion,
+    process.env
+  )
   let copyOnSelectEnabled = true
   let collapsedReadGroupsEnabled = true
   let diffContextLinesSetting = 3
@@ -160,15 +164,19 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
   let activeTurnStreamTokens = 0
   const displayCwd = formatDisplayPath(process.cwd(), os.homedir())
   const workspaceTrustEnabled = isWorkspaceTrustFeatureEnabled()
-  let trustGate: Awaited<ReturnType<typeof import("../../runtime/trust.ts")["resolveWorkspaceTrustGate"]>> = workspaceTrustEnabled
-    ? await (await import("../../runtime/trust.ts")).resolveWorkspaceTrustGate(process.cwd(), {
+  let trustGate: Awaited<
+    ReturnType<(typeof import("../../runtime/trust.ts"))["resolveWorkspaceTrustGate"]>
+  > = workspaceTrustEnabled
+    ? await (
+        await import("../../runtime/trust.ts")
+      ).resolveWorkspaceTrustGate(process.cwd(), {
         trustWorkspaceFlag: options.trustWorkspace,
         headless: false,
         workspaceTrustEnabled,
-        promptForTrust:
-          options.promptForWorkspaceTrust
-            ? (req) => options.promptForWorkspaceTrust!({ cwd: req.cwd, canonicalPath: req.canonicalPath })
-            : undefined
+        promptForTrust: options.promptForWorkspaceTrust
+          ? (req) =>
+              options.promptForWorkspaceTrust!({ cwd: req.cwd, canonicalPath: req.canonicalPath })
+          : undefined
       })
     : {
         trusted: true,
@@ -177,7 +185,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
         phase: 2,
         warning: undefined,
         activeEnv: process.env,
-        artifacts: { hasRepoMcpConfig: false, hasRepoSettings: false, hasRepoHooks: false, detectedPaths: [] }
+        artifacts: {
+          hasRepoMcpConfig: false,
+          hasRepoSettings: false,
+          hasRepoHooks: false,
+          detectedPaths: []
+        }
       }
 
   const { mcpManager, ensureMcpManager } = createLazyMcpManagerProxy({
@@ -189,15 +202,20 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
 
   let activeEffort: ReasoningEffortProfile =
     options.reasoningEffort ?? initialSavedPrefs?.reasoningEffort ?? DEFAULT_REASONING_EFFORT
-  if (options.reasoningEffort !== undefined) saveStoredPreferences({ reasoningEffort: options.reasoningEffort })
-  let activeSubagentModel: string | undefined = options.subagentModel ?? initialSavedPrefs?.subagentModel
+  if (options.reasoningEffort !== undefined)
+    saveStoredPreferences({ reasoningEffort: options.reasoningEffort })
+  let activeSubagentModel: string | undefined =
+    options.subagentModel ?? initialSavedPrefs?.subagentModel
   if (options.subagentModel !== undefined) {
-    const normalized = options.subagentModel.trim().toLowerCase() === "inherit" ? "" : options.subagentModel.trim()
+    const normalized =
+      options.subagentModel.trim().toLowerCase() === "inherit" ? "" : options.subagentModel.trim()
     activeSubagentModel = normalized.length > 0 ? normalized : undefined
     saveStoredPreferences({ subagentModel: normalized })
   }
   if (options.subagentEffort !== undefined) {
-    saveStoredPreferences({ subagentEffort: options.subagentEffort === "inherit" ? "" : options.subagentEffort })
+    saveStoredPreferences({
+      subagentEffort: options.subagentEffort === "inherit" ? "" : options.subagentEffort
+    })
   }
   if (options.tuiScreenMode !== undefined) {
     saveStoredPreferences({
@@ -219,7 +237,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
   if (options.renderer) {
     renderer = options.renderer
     if (options.tuiScreenMode === undefined) {
-      const injectedScreenMode = renderer.screenMode === "split-footer" ? "split-footer" : "alternate-screen"
+      const injectedScreenMode =
+        renderer.screenMode === "split-footer" ? "split-footer" : "alternate-screen"
       resolvedScreenMode = {
         preference: injectedScreenMode === "split-footer" ? "classic" : "fullscreen",
         screenMode: injectedScreenMode,
@@ -228,13 +247,18 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
     }
   } else {
     try {
-      const rendererModeInit = buildSplitFooterRendererInit(resolvedScreenMode.screenMode, process.env)
+      const rendererModeInit = buildSplitFooterRendererInit(
+        resolvedScreenMode.screenMode,
+        process.env
+      )
       renderer = await createCliRenderer({
         ...rendererModeInit,
         consoleMode: "disabled",
         backgroundColor: theme.surface.ground,
         exitOnCtrlC: false,
-        useKittyKeyboard: keyboardProtocol.useKittyKeyboard ? { disambiguate: true, alternateKeys: true } : null
+        useKittyKeyboard: keyboardProtocol.useKittyKeyboard
+          ? { disambiguate: true, alternateKeys: true }
+          : null
       })
       applyTerminalFullBleedBackground(theme.surface.ground)
     } catch (err) {
@@ -243,7 +267,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
     }
   }
   if (!isInjectedRenderer && keyboardProtocol.useModifyOtherKeys && process.stdout.isTTY) {
-    try { process.stdout.write(MODIFY_OTHER_KEYS_ENABLE) } catch { /* ignore */ }
+    try {
+      process.stdout.write(MODIFY_OTHER_KEYS_ENABLE)
+    } catch {
+      /* ignore */
+    }
   }
 
   let session: TuiSessionController | undefined
@@ -265,9 +293,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
   let welcomeCardModelText: TextRenderable | undefined
   let welcomeCardEndpointText: TextRenderable | undefined
   let resolveExit!: () => void
-  const exitPromise = new Promise<void>((resolve) => { resolveExit = resolve })
+  const exitPromise = new Promise<void>((resolve) => {
+    resolveExit = resolve
+  })
   let resolveFirstFrameGate!: () => void
-  const firstFrameGate = new Promise<void>((resolve) => { resolveFirstFrameGate = resolve })
+  const firstFrameGate = new Promise<void>((resolve) => {
+    resolveFirstFrameGate = resolve
+  })
 
   let approvalQueue!: ApprovalQueueController
   let wave3Modals!: Wave3ModalDispatcher
@@ -276,14 +308,32 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
   let actionHandlers!: ChatAppActionHandlers
   let turnController!: ChatAppTurnAndSelectionController
 
-  const uiEffectRunner = createUiEffectRunner({
-    context: options.context,
-    onError: (record) => {
-      if (!closing) {
-        chrome.pushToast({ key: `effect-err-${record.label}`, tier: "warning", message: `${record.label}: ${record.message}` })
-      }
+  const onUiRunnerError = (record: import("../uiEffectRunner.ts").UiEffectErrorRecord): void => {
+    if (!closing) {
+      chrome.pushToast({
+        key: `effect-err-${record.label}`,
+        tier: "warning",
+        message: `${record.label}: ${record.message}`
+      })
     }
+  }
+  const tuiSessionStore = createTuiSessionStore({
+    verbose: Boolean(options.verbose),
+    showThinking: true
   })
+  const tuiStoreCtx = Context.make(TuiSessionStoreService, tuiSessionStore)
+  const mergedUiContext = options.context
+    ? Context.merge(options.context, tuiStoreCtx)
+    : tuiStoreCtx
+  const uiEffectRunner = createUiEffectRunner<TuiSessionStoreService>({
+    context: mergedUiContext,
+    onError: onUiRunnerError
+  })
+  if (typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__) {
+    void import("../../wallet/walletRuntime.ts").then(({ registerWalletHostEffectRunner }) => {
+      registerWalletHostEffectRunner((eff) => uiEffectRunner.run("wallet-host", eff))
+    })
+  }
 
   const warmHighlighter = async (): Promise<void> => {
     if (closing) return
@@ -336,19 +386,50 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
 
   const terminalTitle = new TerminalTitleController({
     baseTitle: PSIONIC_CODE_NAME,
-    setTitle: (title) => { try { renderer.setTerminalTitle(title) } catch { /* ignore */ } }
+    setTitle: (title) => {
+      try {
+        renderer.setTerminalTitle(title)
+      } catch {
+        /* ignore */
+      }
+    }
   })
   const desktopNotifier = new DesktopNotifier({ onlyWhenBlurred: true })
   const tabProgress = new TabProgressController()
   terminalTitle.setState("idle")
 
   const {
-    shell, viewportBox, scrollBox, subagentScrollBox, resumePickerBox, overlayPickerBox, modalOverlayBox,
-    stickyPromptBar, stickyPromptText, jumpToBottomBar, jumpToBottomText, toastSlotBox, transcriptViewportBox,
-    activityText, inputBox, promptGlyph, input, footerBar, footerLeftText, footerRightText, footerWalletText,
-    statusLineBox, agentPanelBox, autocompleteBox, queueBarBox, approvalPanelBox, todoStripBox
+    shell,
+    viewportBox,
+    scrollBox,
+    subagentScrollBox,
+    resumePickerBox,
+    overlayPickerBox,
+    modalOverlayBox,
+    stickyPromptBar,
+    stickyPromptText,
+    jumpToBottomBar,
+    jumpToBottomText,
+    toastSlotBox,
+    transcriptViewportBox,
+    activityText,
+    inputBox,
+    promptGlyph,
+    input,
+    footerBar,
+    footerLeftText,
+    footerRightText,
+    footerWalletText,
+    statusLineBox,
+    agentPanelBox,
+    autocompleteBox,
+    queueBarBox,
+    approvalPanelBox,
+    todoStripBox
   } = createTuiShellLayout(renderer, theme, activeMode, DEFAULT_COMPOSER_PLACEHOLDER)
-  const viewportSlot = new RenderSlot<Renderable, BoxRenderable>(viewportBox, { destroyOnEvict: false })
+  const viewportSlot = new RenderSlot<Renderable, BoxRenderable>(viewportBox, {
+    destroyOnEvict: false
+  })
   const pluginSlotBox = new BoxRenderable(renderer, {
     id: "psionic-plugin-slots",
     width: "100%",
@@ -400,8 +481,22 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
   })
 
   const chrome = createChromeController({
-    renderer, shell, inputBox, input, promptGlyph, activityText, footerBar, footerLeftText, footerRightText, footerWalletText,
-    statusLineBox, agentPanelBox, toastSlotBox, terminalColorDepth, mcpManager, workspaceTrustEnabled,
+    renderer,
+    shell,
+    inputBox,
+    input,
+    promptGlyph,
+    activityText,
+    footerBar,
+    footerLeftText,
+    footerRightText,
+    footerWalletText,
+    statusLineBox,
+    agentPanelBox,
+    toastSlotBox,
+    terminalColorDepth,
+    mcpManager,
+    workspaceTrustEnabled,
     isClosing: () => closing,
     isTurnActive: () => turnGuard.isActive(),
     hasPendingApproval: () => approvalQueue?.hasPending() ?? false,
@@ -416,12 +511,21 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
     getActiveTurnStreamTokens: () => activeTurnStreamTokens,
     getViewingSubagentId: () => viewingSubagentId,
     getPanelSelectedIndex: () => panelSelectedIndex,
-    setPanelSelectedIndex: (idx) => { panelSelectedIndex = idx },
-    clearViewingSubagent: () => { viewingSubagentId = undefined; syncActiveViewport() },
+    setPanelSelectedIndex: (idx) => {
+      panelSelectedIndex = idx
+    },
+    clearViewingSubagent: () => {
+      viewingSubagentId = undefined
+      syncActiveViewport()
+    },
     onSelectSubagentFromPanel: (id, selectedIndex) => setViewedSubagent(id, { selectedIndex }),
     getTheme: () => theme,
     getThemeName: () => activeThemeName,
-    setThemeState: (pref, name, tokens) => { activeThemePreference = pref; activeThemeName = name; theme = tokens },
+    setThemeState: (pref, name, tokens) => {
+      activeThemePreference = pref
+      activeThemeName = name
+      theme = tokens
+    },
     onThemeApplied: () => {
       if (!isInjectedRenderer) applyTerminalFullBleedBackground(theme.surface.ground)
       composer?.syncComposerVisualState()
@@ -433,7 +537,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
       refreshApprovalPanel()
       composer?.refreshAutocomplete()
     },
-    getWelcomeRefs: () => ({ subtitleText: welcomeSubtitleText, cardModelText: welcomeCardModelText, cardEndpointText: welcomeCardEndpointText })
+    getWelcomeRefs: () => ({
+      subtitleText: welcomeSubtitleText,
+      cardModelText: welcomeCardModelText,
+      cardEndpointText: welcomeCardEndpointText
+    })
   })
 
   if (typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__) {
@@ -456,15 +564,32 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
     renderer,
     initialMode: resolvedScreenMode.screenMode,
     refs: {
-      shell, viewportBox, transcriptViewportBox, subagentScrollBox, resumePickerBox,
-      overlayPickerBox, modalOverlayBox, input, footerBar, toastSlotBox, statusLineBox,
-      agentPanelBox, autocompleteBox, queueBarBox, approvalPanelBox, todoStripBox
+      shell,
+      viewportBox,
+      transcriptViewportBox,
+      subagentScrollBox,
+      resumePickerBox,
+      overlayPickerBox,
+      modalOverlayBox,
+      input,
+      footerBar,
+      toastSlotBox,
+      statusLineBox,
+      agentPanelBox,
+      autocompleteBox,
+      queueBarBox,
+      approvalPanelBox,
+      todoStripBox
     },
     probes: {
       isClosing: () => closing,
       hasModalOpen: () => modalCoordinator.isOpen(),
       hasPickerOpen: () =>
-        Boolean(overlayPickersRef?.getResumePickerState() || overlayPickersRef?.getActivePickerState() || transcriptSearch.isActive()),
+        Boolean(
+          overlayPickersRef?.getResumePickerState() ||
+          overlayPickersRef?.getActivePickerState() ||
+          transcriptSearch.isActive()
+        ),
       isViewingSubagent: () => viewingSubagentId !== undefined,
       hasPendingApproval: () => approvalQueue?.hasPending() ?? false,
       getApprovalPendingCount: () => approvalQueue?.size ?? 0,
@@ -485,7 +610,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
   })
 
   const baseTranscript = createTranscriptController({
-    renderer, scrollBox, stickyPromptBar, stickyPromptText, jumpToBottomBar, jumpToBottomText,
+    renderer,
+    scrollBox,
+    stickyPromptBar,
+    stickyPromptText,
+    jumpToBottomBar,
+    jumpToBottomText,
+    sessionStore: tuiSessionStore,
     maxMountedTranscriptItems: options.maxMountedTranscriptItems,
     initialVerbose: options.verbose,
     initialShowThinking: true,
@@ -493,7 +624,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
     getTheme: () => theme,
     getSession: () => session,
     getBackgroundShortcutLabel: () => {
-      const configured = composer?.keymapDispatcher.getKeyForCommand("global.backgroundTask")?.toLowerCase()
+      const configured = composer?.keymapDispatcher
+        .getKeyForCommand("global.backgroundTask")
+        ?.toLowerCase()
       const key = configured && configured.length > 0 ? configured : "ctrl+b"
       return key === "ctrl+b" && Boolean(process.env["TMUX"]) ? "ctrl+b ctrl+b" : key
     },
@@ -505,8 +638,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
     emitToScrollbackIfSplitFooter: () => {},
     buildWelcomeNode: () => {
       const built = buildWelcomeHeaderRenderable({
-        renderer, theme, cwd: process.cwd(), displayCwd, bare: options.bare, turnCounter,
-        endpoint: session?.getEndpoint(), activeEffort, gitBranch: cachedGitBranch,
+        renderer,
+        theme,
+        cwd: process.cwd(),
+        displayCwd,
+        bare: options.bare,
+        turnCounter,
+        endpoint: session?.getEndpoint(),
+        activeEffort,
+        gitBranch: cachedGitBranch,
         invalidSettingsCount: session?.getSettingsWarnings().length ?? 0,
         untrustedWorkspaceWarning: trustGate.trusted ? undefined : trustGate.warning,
         failedMcpServers: mcpManager.listServers().filter((s) => s.status === "error").length,
@@ -517,7 +657,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
       welcomeCardEndpointText = built.cardEndpointText
       return built.node
     },
-    onWelcomeUnmounted: () => { welcomeSubtitleText = undefined },
+    onWelcomeUnmounted: () => {
+      welcomeSubtitleText = undefined
+    },
     pushToast: chrome.pushToast,
     updateSpinnerVerb: chrome.updateSpinnerVerb,
     onResetSubagentView: () => {
@@ -542,8 +684,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
       modalCoordinator.isOpen() ||
       Boolean(
         overlayPickersRef?.getResumePickerState() ||
-          overlayPickersRef?.getActivePickerState() ||
-          transcriptSearch.isActive()
+        overlayPickersRef?.getActivePickerState() ||
+        transcriptSearch.isActive()
       ) ||
       viewingSubagentId !== undefined,
     isTurnActive: () => turnGuard.isActive(),
@@ -567,8 +709,16 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
     })
   }
 
-  renderer.on("focus", () => { transcript.setTerminalFocused(true); terminalTitle.setFocused(true); desktopNotifier.setFocused(true) })
-  renderer.on("blur", () => { transcript.setTerminalFocused(false); terminalTitle.setFocused(false); desktopNotifier.setFocused(false) })
+  renderer.on("focus", () => {
+    transcript.setTerminalFocused(true)
+    terminalTitle.setFocused(true)
+    desktopNotifier.setFocused(true)
+  })
+  renderer.on("blur", () => {
+    transcript.setTerminalFocused(false)
+    terminalTitle.setFocused(false)
+    desktopNotifier.setFocused(false)
+  })
   renderer.on("selection", (selection) => {
     if (closing || !copyOnSelectEnabled || !selection || selection.isDragging) return
     const text = selection.getSelectedText()
@@ -577,8 +727,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
     const res = copyToClipboardUnified(text)
     if (res.ok) {
       chrome.pushToast({
-        key: "clipboard-copy", tier: "info", dedupeMode: "replace",
-        message: `Copied ${text.length} ${text.length === 1 ? "char" : "chars"} (${res.method})`, durationMs: 2_500
+        key: "clipboard-copy",
+        tier: "info",
+        dedupeMode: "replace",
+        message: `Copied ${text.length} ${text.length === 1 ? "char" : "chars"} (${res.method})`,
+        durationMs: 2_500
       })
     }
   })
@@ -591,7 +744,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
     modalCoordinator.notifyResize(width, height)
     if (modalCoordinator.isOpen()) modalCoordinator.renderTop(renderer, modalOverlayBox, theme)
     else if (overlayPickers.getResumePickerState()) overlayPickers.refreshResumePicker()
-    else if (overlayPickers.getActivePickerState() || transcriptSearch.isActive()) overlayPickers.refreshInteractiveOverlay()
+    else if (overlayPickers.getActivePickerState() || transcriptSearch.isActive())
+      overlayPickers.refreshInteractiveOverlay()
     transcript.syncScrollOverlays()
     transcript.refreshThinkingHeaders(width)
     chrome.refreshAgentPanel()
@@ -609,8 +763,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
 
   const refreshApprovalPanel = (): void => {
     if (closing || !approvalQueue) return
-    if (typingGuardRefreshTimer) { clearTimeout(typingGuardRefreshTimer); typingGuardRefreshTimer = undefined }
-    renderApprovalPanel(renderer, approvalPanelBox, theme, approvalQueue, { composerText: input.plainText })
+    if (typingGuardRefreshTimer) {
+      clearTimeout(typingGuardRefreshTimer)
+      typingGuardRefreshTimer = undefined
+    }
+    renderApprovalPanel(renderer, approvalPanelBox, theme, approvalQueue, {
+      composerText: input.plainText
+    })
     if (approvalQueue.hasPending()) {
       composer?.closeAutocomplete()
       const remaining = approvalQueue.getTypingGuardRemainingMs()
@@ -635,47 +794,30 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
   })
 
   const applyConfigSettingToggle = (payload: ConfigItemPayload): void => {
-    const { key, nextValue } = payload
-    const report = (msg: string): void => {
-      if (turnGuard.isActive()) transcript.appendNotice(msg, theme.feedback.info)
-      else chrome.stopSpinner(msg, theme.feedback.info)
-    }
-    if (key === "theme") {
-      const nextTheme = nextValue as ThemePreferenceName
-      saveStoredPreferences({ theme: nextTheme })
-      chrome.applyThemeTokensLive(nextTheme)
-      report(`Theme: ${nextTheme}`)
-    } else if (key === "screenMode") {
-      screenModePref = nextValue === "inline" ? "inline" : "alternate-screen"
-      const canonical = legacyScreenModeToTuiScreenMode(screenModePref)
-      saveStoredPreferences({ tuiScreenMode: canonical, screenMode: screenModePref })
-      const nextOpenTuiMode = preferenceToOpenTuiScreenMode(canonical)
-      resolvedScreenMode = { preference: canonical, screenMode: nextOpenTuiMode, source: "preference" }
-      const switchedLive = splitFooter.switchScreenModeLive(nextOpenTuiMode)
-      if (switchedLive) todoOverlay.setScreenMode(nextOpenTuiMode)
-      syncActiveViewport()
-      report(switchedLive ? `Screen mode: ${canonical} (${nextOpenTuiMode})` : `Screen mode: ${canonical} (applies on next launch)`)
-    } else if (key === "executionMode") {
-      const nextMode = nextValue as ExecutionMode
-      activeMode = nextMode
-      saveStoredPreferences({ mode: nextMode })
-      void turnController.runPrompt(`/mode ${nextMode}`)
-    } else if (key === "permissionMode" && session) {
-      session.setPermissionMode(nextValue as ReturnType<typeof session.getPermissionMode>)
-      report(`Permission mode: ${nextValue}`)
-    } else if (key === "reasoningEffort") {
-      const eff = nextValue as ReasoningEffortProfile
-      activeEffort = eff
-      session?.setReasoningEffort(eff)
-      saveStoredPreferences({ reasoningEffort: eff })
-      report(`Reasoning effort: ${eff}`)
-    } else if (key === "showThinking") {
-      const nextShow = nextValue === "on"
-      transcript.setShowThinking(nextShow, false)
-      report(`Thinking traces: ${nextShow ? "on" : "off"}`)
-    }
-    chrome.updateChrome()
-    overlayPickers.refreshConfigPickerIfOpen(key as ConfigSettingKey)
+    applyChatAppConfigSettingToggle(payload, {
+      turnGuard,
+      transcript,
+      chrome,
+      getTheme: () => theme,
+      splitFooter,
+      todoOverlay,
+      getOverlayPickers: () => overlayPickers,
+      getSession: () => session,
+      setScreenModePref: (pref) => {
+        screenModePref = pref
+      },
+      setResolvedScreenMode: (res) => {
+        resolvedScreenMode = res
+      },
+      setActiveMode: (mode) => {
+        activeMode = mode
+      },
+      setActiveEffort: (eff) => {
+        activeEffort = eff
+      },
+      syncActiveViewport: () => syncActiveViewport(),
+      runPrompt: (raw) => turnController.runPrompt(raw)
+    })
   }
 
   const applyLoadedSession = (loaded: LoadedSession, isAtif: boolean): void => {
@@ -686,21 +828,25 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
       : openExistingSessionTranscript(loaded.summary.filePath, loaded.summary.sessionId)
     session.restoreLoadedSession(loaded, writer)
     todoOverlay.bindStore(session.getTodoStore())
-    composer?.bindSession(
-      session.getSessionId(),
-      [
-        ...loaded.history.filter((m) => m.role === "user").map((m) => m.content),
-        ...loaded.restoredTurns.map((t) => t.prompt)
-      ]
-    )
+    composer?.bindSession(session.getSessionId(), [
+      ...loaded.history.filter((m) => m.role === "user").map((m) => m.content),
+      ...loaded.restoredTurns.map((t) => t.prompt)
+    ])
     transcript.replayRestoredSession(loaded)
     chrome.refreshAgentPanel()
   }
 
   const overlayPickers = createOverlayPickerController({
-    renderer, resumePickerBox, overlayPickerBox, transcriptSearch, mcpManager,
-    getTheme: () => theme, getThemePreference: () => activeThemePreference, getThemeName: () => activeThemeName,
-    getSession: () => session, isTurnActive: () => turnGuard.isActive(),
+    renderer,
+    resumePickerBox,
+    overlayPickerBox,
+    transcriptSearch,
+    mcpManager,
+    getTheme: () => theme,
+    getThemePreference: () => activeThemePreference,
+    getThemeName: () => activeThemeName,
+    getSession: () => session,
+    isTurnActive: () => turnGuard.isActive(),
     buildConfigSnapshot: buildCurrentConfigSnapshot,
     onApplyThemeLive: (name) => chrome.applyThemeTokensLive(name),
     onSaveThemePreference: (name) => saveStoredPreferences({ theme: name }),
@@ -750,7 +896,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
     } else if (viewingSubagentId !== undefined) {
       const record = session?.getSubagentRegistry().get(viewingSubagentId)
       if (record) {
-        renderSubagentChat(renderer, subagentScrollBox, transcript.getSyntaxStyle(), theme, record, transcript.getThinkingSyntaxStyle(), subagentViewController)
+        renderSubagentChat(
+          renderer,
+          subagentScrollBox,
+          transcript.getSyntaxStyle(),
+          theme,
+          record,
+          transcript.getThinkingSyntaxStyle(),
+          subagentViewController
+        )
         input.placeholder = `Message ${record.subagentType} subagent… (Esc to return to main)`
       } else {
         viewingSubagentId = undefined
@@ -778,11 +932,16 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
 
   const setViewedSubagent = (
     id: string | undefined,
-    opts: { readonly keepPanelSelection?: boolean | undefined; readonly selectedIndex?: number | undefined } = {}
+    opts: {
+      readonly keepPanelSelection?: boolean | undefined
+      readonly selectedIndex?: number | undefined
+    } = {}
   ): void => {
     viewingSubagentId = id
-    if (opts.selectedIndex !== undefined) { panelSelectedIndex = opts.selectedIndex; input.blur() }
-    else if (!opts.keepPanelSelection) panelSelectedIndex = undefined
+    if (opts.selectedIndex !== undefined) {
+      panelSelectedIndex = opts.selectedIndex
+      input.blur()
+    } else if (!opts.keepPanelSelection) panelSelectedIndex = undefined
     syncActiveViewport()
     chrome.refreshAgentPanel()
     if (panelSelectedIndex === undefined) input.focus()
@@ -796,91 +955,38 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
     composer.syncComposerVisualState()
   }
 
-  const runSuspendedExternalEditor = async (
-    initialText: string,
-    opts?: { readonly expandPasteRegistry?: boolean | undefined }
-  ): Promise<ReturnType<typeof openInExternalEditor>> => {
-    stderrInterceptor.dispose()
-    try { await renderer.suspend() } catch { /* ignore */ }
-    if (!isInjectedRenderer) restoreTerminalDefaultBackgroundSync()
-    try {
-      return openInExternalEditor(initialText, {
-        pasteRegistry: opts?.expandPasteRegistry ? composer.pasteRegistry : undefined
-      })
-    } finally {
-      if (!isInjectedRenderer) drainTtyInputSync()
-      try { await renderer.resume() } catch { /* ignore */ }
-      if (!isInjectedRenderer) {
-        applyTerminalFullBleedBackground(theme.surface.ground)
-        stderrInterceptor.install()
-      }
-      if (
-        !modalCoordinator.isOpen() &&
-        !overlayPickers.getResumePickerState() &&
-        !overlayPickers.getActivePickerState() &&
-        !transcriptSearch.isActive() &&
-        panelSelectedIndex === undefined &&
-        !(approvalQueue?.hasPending() && approvalQueue.isPanelFocused())
-      ) {
-        input.focus()
-      }
-      renderer.requestRender()
-    }
-  }
-
-  const openFileInSuspendedEditor = async (filePath: string): Promise<boolean> => {
-    let initialContent = ""
-    try { if (fs.existsSync(filePath)) initialContent = fs.readFileSync(filePath, "utf8") } catch { initialContent = "" }
-    const edited = await runSuspendedExternalEditor(initialContent)
-    if (!edited.ok) return false
-    if (edited.changed || !fs.existsSync(filePath)) {
-      try {
-        fs.mkdirSync(path.dirname(filePath), { recursive: true })
-        fs.writeFileSync(filePath, edited.text, "utf8")
-      } catch { return false }
-    }
-    return true
-  }
+  const { runSuspendedExternalEditor, openFileInSuspendedEditor, onSigContResume, suspendToShell } =
+    createChatAppSuspendAndEditorHandlers({
+      renderer,
+      input,
+      isInjectedRenderer,
+      stderrInterceptor,
+      modalCoordinator,
+      overlayPickers,
+      transcriptSearch,
+      chrome,
+      terminalTitle,
+      tabProgress,
+      turnGuard,
+      getApprovalQueue: () => approvalQueue,
+      getComposer: () => composer,
+      getPanelSelectedIndex: () => panelSelectedIndex,
+      getTheme: () => theme,
+      isClosing: () => closing
+    })
 
   const openRewindModal = (): void => {
-    if (!session) {
-      chrome.pushToast({ key: "rewind-unavailable", tier: "warning", message: "No active session to rewind yet." })
-      return
-    }
-    const store = session.getTurnSnapshots()
-    if (store.listTurns().length === 0) {
-      chrome.pushToast({ key: "rewind-empty", tier: "info", message: "No recorded turns yet — send a prompt first." })
-      return
-    }
-    composer.closeAutocomplete()
-    const targetSession = session
-    void import("../rewindModal.ts").then(({ createRewindModalDescriptor, renderRewindModal }) => {
-      if (closing || session !== targetSession) return
-      const { descriptor } = createRewindModalDescriptor({
-        store, cwd: targetSession.getCwd(),
-        onResolve: (result) => {
-          if (!session || result.action === "cancel") { input.focus(); renderer.requestRender(); return }
-          if (result.action === "summarize") {
-            input.focus()
-            void turnController.runPrompt(`/compact${result.summarizeNote ? ` ${result.summarizeNote}` : ""}`)
-            return
-          }
-          const rewound = session.rewind({ selector: result.selector, mode: result.action })
-          if (rewound.rewoundTurns > 0) {
-            if (result.action !== "code-only") transcript.rebuildTranscriptFromSession()
-            const restoredCount = rewound.restoredFiles.length + rewound.removedFiles.length
-            const summary = `Rewound ${rewound.rewoundTurns} turn${rewound.rewoundTurns === 1 ? "" : "s"} (${result.action})${restoredCount > 0 ? ` · ${restoredCount} file${restoredCount === 1 ? "" : "s"} updated` : ""}.`
-            transcript.appendNotice(summary, theme.feedback.success)
-            chrome.pushToast({ key: "rewind-ok", tier: "success", message: summary })
-          } else {
-            chrome.pushToast({ key: "rewind-noop", tier: "warning", message: "Nothing to rewind for the selected turn." })
-          }
-          chrome.updateChrome()
-          input.focus()
-          renderer.requestRender()
-        }
-      })
-      modalCoordinator.pushDescriptor(descriptor, (r, c, th) => renderRewindModal(r, c, th, descriptor.getState()))
+    openChatAppRewindModal({
+      renderer,
+      input,
+      modalCoordinator,
+      chrome,
+      transcript,
+      getComposer: () => composer,
+      getSession: () => session,
+      getTheme: () => theme,
+      isClosing: () => closing,
+      runPrompt: (raw) => turnController.runPrompt(raw)
     })
   }
 
@@ -902,119 +1008,67 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
   }
   renderer.keyInput.on("paste", onModalRendererPaste)
 
-  mcpManager.setElicitationHandler(async (request: McpElicitationRequest) => {
-    const { createMcpElicitationHandler, renderElicitationModal } = await import("../elicitationModal.ts")
-    const handler = createMcpElicitationHandler({
-      pushModal: (descriptor) => {
-        modalCoordinator.pushDescriptor(descriptor, (r, c, th) =>
-          renderElicitationModal(r, c, th, descriptor.getState())
-        )
-        syncActiveViewport()
-        renderer.requestRender()
-      },
-      onChange: rerenderTopModalIfOpen
-    })
-    return handler(request)
+  attachChatAppMcpElicitationHandler({
+    mcpManager,
+    modalCoordinator,
+    renderer,
+    syncActiveViewport,
+    rerenderTopModalIfOpen
   })
 
-  approvalQueue = new ApprovalQueueController({
-    cwd: process.cwd(),
-    passthroughComposerOnTypingGuard: true,
-    persistRulesInternally: false,
-    activeRules: () => session?.getPermissionRules() ?? [],
-    onChange: refreshApprovalPanel,
-    onAllowPatternRule: (rule, spec) => {
-      session?.addSessionAllowRule(rule.toolName, rule.pattern)
-      chrome.pushToast({ key: "perm-rule", tier: "info", message: `Added session allow rule: ${spec}` })
-    },
-    onPersistRule: (rule: PermissionRule, scope: PermissionUpdateScope, spec: string) => {
-      if (scope === "session") {
-        session?.addPermissionRule(rule)
-        chrome.pushToast({ key: "perm-rule", tier: "info", message: `Added session rule: ${spec}` })
-        return
-      }
-      try {
-        persistPermissionRuleToSettings({ cwd: process.cwd(), scope, rule })
-        session?.addPermissionRule(rule)
-        chrome.pushToast({ key: "perm-rule-persisted", tier: "success", message: `Saved ${spec} (${scope})` })
-      } catch (err) {
-        chrome.pushToast({ key: "perm-rule-error", tier: "error", message: `Failed to save rule ${spec}: ${errorToString(err)}` })
-      }
-    },
-    onSwitchPermissionMode: (nextMode: AgentPermissionMode) => {
-      if (!session) return
-      session.setPermissionMode(nextMode)
-      chrome.updateChrome()
-      chrome.pushToast({ key: "perm-mode", tier: "info", message: `Permission mode: ${formatPermissionModeLabel(nextMode)}` })
-    },
-    onDecision: (resolution) => {
-      if (resolution.feedback) {
-        chrome.pushToast({
-          key: "approval-feedback",
-          tier: resolution.decision === "deny" ? "warning" : "info",
-          message: `${resolution.decision === "deny" ? "Denied" : "Allowed"} ${resolution.request.toolName} with feedback`
-        })
-      }
-      if (approvalQueue.hasPending()) {
-        const next = approvalQueue.getCurrent()
-        if (next) {
-          terminalTitle.setState("waiting-approval", { toolName: next.request.toolName })
-          tabProgress.setPaused()
-          chrome.stopSpinner(`Awaiting approval (${approvalQueue.size} pending) · ${next.request.toolName}`, theme.feedback.warning)
-        }
-      } else if (turnGuard.isActive() && !closing) {
-        terminalTitle.setState("busy")
-        tabProgress.setIndeterminate()
-        chrome.startSpinner(resolution.decision === "deny" ? "Working…" : `Running ${resolution.request.toolName}…`, true)
-      }
-    }
+  approvalQueue = createChatAppApprovalQueue({
+    refreshApprovalPanel,
+    getSession: () => session,
+    chrome,
+    terminalTitle,
+    tabProgress,
+    turnGuard,
+    getTheme: () => theme,
+    isClosing: () => closing
   })
 
-  const onSigContResume = (): void => {
-    if (closing) return
-    if (!isInjectedRenderer) drainTtyInputSync()
-    void renderer.resume().then(() => {
-      if (closing) return
-      if (!isInjectedRenderer) {
-        applyTerminalFullBleedBackground(theme.surface.ground)
-        stderrInterceptor.install()
-      }
-      terminalTitle.setState(turnGuard.isActive() ? "busy" : "idle")
-      chrome.updateChrome()
-      renderer.requestRender()
-    })
-  }
   if (!isInjectedRenderer) process.on("SIGCONT", onSigContResume)
 
-  const suspendToShell = async (): Promise<void> => {
-    if (process.platform === "win32") {
-      chrome.pushToast({ key: "suspend-win32", tier: "info", message: "Ctrl+Z job suspend is not supported on Windows." })
-      return
-    }
-    tabProgress.clear()
-    terminalTitle.reset()
-    stderrInterceptor.dispose()
-    try { await renderer.suspend() } catch { /* ignore */ }
-    if (!isInjectedRenderer) restoreTerminalSync()
-    try { process.kill(process.pid, "SIGTSTP") } catch { onSigContResume() }
-  }
-
   composer = createComposerController({
-    renderer, inputBox, promptGlyph, input, autocompleteBox, scrollBox, subagentScrollBox, footerRightText,
-    promptQueue, mcpManager, modalCoordinator, transcriptSearch,
-    getWave3Modals: () => wave3Modals, getApprovalQueue: () => approvalQueue,
-    getSession: () => session, getTheme: () => theme, isClosing: () => closing,
-    isTurnActive: () => turnGuard.isActive(), getActiveAbort: () => activeAbort,
+    renderer,
+    inputBox,
+    promptGlyph,
+    input,
+    autocompleteBox,
+    scrollBox,
+    subagentScrollBox,
+    footerRightText,
+    promptQueue,
+    mcpManager,
+    modalCoordinator,
+    transcriptSearch,
+    getWave3Modals: () => wave3Modals,
+    getApprovalQueue: () => approvalQueue,
+    getSession: () => session,
+    getTheme: () => theme,
+    isClosing: () => closing,
+    isTurnActive: () => turnGuard.isActive(),
+    getActiveAbort: () => activeAbort,
     getTBenchAutocompleteTasks: tbenchCoordinator.getTBenchAutocompleteTasks,
     getSkills: () => session?.getSkills() ?? [],
-    getResumePickerState: overlayPickers.getResumePickerState, getActivePickerState: overlayPickers.getActivePickerState,
-    getViewingSubagentId: () => viewingSubagentId, getPanelSelectedIndex: () => panelSelectedIndex,
-    setPanelSelectedIndex: (idx) => { panelSelectedIndex = idx },
-    getVisibleSubagents: chrome.getVisibleSubagents, getFooterRightText: chrome.getFooterRightText,
-    setViewedSubagent, refreshAgentPanel: chrome.refreshAgentPanel,
-    refreshPromptQueueBar, refreshInteractiveOverlay: overlayPickers.refreshInteractiveOverlay,
-    closeInteractiveOverlay: overlayPickers.closeInteractiveOverlay, syncActiveViewport,
-    updateChrome: () => chrome.updateChrome(), stopSpinner: chrome.stopSpinner, pushToast: chrome.pushToast,
+    getResumePickerState: overlayPickers.getResumePickerState,
+    getActivePickerState: overlayPickers.getActivePickerState,
+    getViewingSubagentId: () => viewingSubagentId,
+    getPanelSelectedIndex: () => panelSelectedIndex,
+    setPanelSelectedIndex: (idx) => {
+      panelSelectedIndex = idx
+    },
+    getVisibleSubagents: chrome.getVisibleSubagents,
+    getFooterRightText: chrome.getFooterRightText,
+    setViewedSubagent,
+    refreshAgentPanel: chrome.refreshAgentPanel,
+    refreshPromptQueueBar,
+    refreshInteractiveOverlay: overlayPickers.refreshInteractiveOverlay,
+    closeInteractiveOverlay: overlayPickers.closeInteractiveOverlay,
+    syncActiveViewport,
+    updateChrome: () => chrome.updateChrome(),
+    stopSpinner: chrome.stopSpinner,
+    pushToast: chrome.pushToast,
     openModelPicker: overlayPickers.openModelPicker,
     openThemePicker: overlayPickers.openThemePicker,
     openConfigPicker: overlayPickers.openConfigPicker,
@@ -1038,174 +1092,90 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
     clearFocusedTranscriptBlock: transcript.clearFocusedToolBlock,
     checkTranscriptScrollVirtualization: transcript.checkTranscriptScrollVirtualization,
     jumpTranscriptToBottom: transcript.jumpTranscriptToBottom,
-    clearLastAutoCopiedSelection: () => { lastAutoCopiedSelection = "" },
+    clearLastAutoCopiedSelection: () => {
+      lastAutoCopiedSelection = ""
+    },
     dispatchResumePickerKey: overlayPickers.dispatchResumePickerKey,
-    dispatchActivePickerKey: overlayPickers.dispatchActivePickerKey, runSuspendedExternalEditor,
-    suspendToShell: () => suspendToShell(), finishAndExit: () => finishAndExit(),
+    dispatchActivePickerKey: overlayPickers.dispatchActivePickerKey,
+    runSuspendedExternalEditor,
+    suspendToShell: () => suspendToShell(),
+    finishAndExit: () => finishAndExit(),
     executeBashEscapePrompt: (rawCmd) => actionHandlers.executeBashEscapePrompt(rawCmd),
-    onCancelPendingSteers: () => { steerController.clear() },
+    onCancelPendingSteers: () => {
+      steerController.clear()
+    },
     runPrompt: (raw, opts) => turnController.runPrompt(raw, opts),
     warmWorkspaceIndex: false,
     deferKeymapInit: true,
     persistPromptHistory:
-      options.noSessionPersistence !== true &&
-      process.env["PSIONIC_NO_SESSION_PERSISTENCE"] !== "1"
+      options.noSessionPersistence !== true && process.env["PSIONIC_NO_SESSION_PERSISTENCE"] !== "1"
   })
   composer.ghostController.setEffectRunner(uiEffectRunner)
 
-  wave3Modals = createWave3ModalDispatcher({
+  wave3Modals = createChatAppWave3ModalDispatcher({
+    renderer,
+    input,
+    modalOverlayBox,
     modalCoordinator,
-    effectRunner: uiEffectRunner,
+    uiEffectRunner,
+    mcpManager,
+    composer,
+    chrome,
+    transcript,
+    todoOverlay,
+    overlayPickers,
+    turnGuard,
+    getActionHandlers: () => actionHandlers,
     getSession: () => session,
-    getMcpManager: () => mcpManager,
-    getKeymapDispatcher: () => composer.keymapDispatcher,
-    getCwd: () => process.cwd(),
-    getHomeDir: () => os.homedir(),
-    getThemeName: () => activeThemePreference,
-    getScreenMode: () => (screenModePref === "inline" ? "classic" : "fullscreen"),
-    getEffort: () => activeEffort,
-    getReducedMotion: () => effectiveReducedMotion,
-    getVerboseTranscript: transcript.isVerbose,
-    getShowThinking: transcript.getShowThinking,
-    getCopyOnSelect: () => copyOnSelectEnabled,
-    getCollapsedReadGroups: () => collapsedReadGroupsEnabled,
-    getDiffContextLines: () => diffContextLinesSetting,
-    getShowTokenSpeed: () => showTokenSpeedSetting,
-    getPromptHistoryRecords: () => composer.promptHistory.getRecords(),
-    getWorkspaceFiles: () => composer.workspaceFileIndex.getFiles().slice(0, 500),
-    onOpenResumePicker: () => overlayPickers.openResumePicker(),
-    onOpenThemePicker: () => overlayPickers.openThemePicker(),
-    onOpenRewindModal: () => openRewindModal(),
-    onOpenFileInEditor: (filePath) => openFileInSuspendedEditor(filePath),
-    onUpdateChrome: () => { composer.syncComposerVisualState(); chrome.updateChrome() },
-    onApplyModelSelection: (modelId, effort) => {
-      if (effort) {
-        activeEffort = effort
-        session?.setReasoningEffort(effort)
-        saveStoredPreferences({ reasoningEffort: effort })
-      }
-      void turnController.runPrompt(`/model ${modelId}`)
+    getTheme: () => theme,
+    getThemePreference: () => activeThemePreference,
+    getScreenModePref: () => screenModePref,
+    getActiveMode: () => activeMode,
+    getActiveEffort: () => activeEffort,
+    setActiveEffort: (eff) => {
+      activeEffort = eff
     },
-    onApplyLoadedEndpoint: (nextEndpoint) => {
-      session?.setEndpoint(nextEndpoint)
-      chrome.updateChrome(nextEndpoint)
-      if (turnCounter === 0) {
-        transcript.transcriptWindow.remountVisible({ filter: (entry) => entry.kind === "welcome" })
-      }
-      renderer.requestRender()
-      void (async () => {
-        try {
-          const { discoverAvailableModelsDetailed } = await import("../../chat/provider.ts")
-          const discovered = await discoverAvailableModelsDetailed({ mode: activeMode })
-          if (!closing && session) {
-            session.updateSelection({
-              endpoint: session.getEndpoint(),
-              catalog: discovered.models,
-              mode: activeMode,
-              cloudAuth: discovered.cloudAuth
-            })
-            chrome.updateChrome()
-            renderer.requestRender()
-          }
-        } catch {
-          // Best-effort catalog label refresh after hot-reload/checkpoint upgrade.
-        }
-      })()
+    setActiveSubagentModel: (model) => {
+      activeSubagentModel = model
     },
-    isTurnActive: () => turnGuard.isActive(),
-    onApplyConfigChanges: (changes, scope = "userSettings") => {
-      const settingsPatch: Record<string, unknown> = {}
-      const prefsPatch: Record<string, unknown> = {}
-      let needsTranscriptRemount = false
-
-      if (typeof changes["theme"] === "string") {
-        const nextTheme = changes["theme"] as ThemePreferenceName
-        chrome.applyThemeTokensLive(nextTheme); prefsPatch["theme"] = nextTheme; settingsPatch["theme"] = nextTheme
-      }
-      if (typeof changes["tuiScreenMode"] === "string") {
-        const nextMode = changes["tuiScreenMode"] as PreferenceTuiScreenMode
-        actionHandlers.executeTuiModeAction({ kind: "tui-mode", mode: nextMode }); settingsPatch["tuiScreenMode"] = nextMode
-      }
-      if (typeof changes["permissionMode"] === "string") {
-        session?.setPermissionMode(changes["permissionMode"] as AgentPermissionMode); settingsPatch["permissionMode"] = changes["permissionMode"]
-      }
-      if (typeof changes["reasoningEffort"] === "string") {
-        activeEffort = changes["reasoningEffort"] as ReasoningEffortProfile
-        session?.setReasoningEffort(activeEffort); prefsPatch["reasoningEffort"] = activeEffort; settingsPatch["reasoningEffort"] = activeEffort
-      }
-      if (typeof changes["verboseTranscript"] === "boolean") { transcript.setVerbose(changes["verboseTranscript"]); settingsPatch["verboseTranscript"] = changes["verboseTranscript"] }
-      if (typeof changes["showThinking"] === "boolean") { transcript.setShowThinking(changes["showThinking"], true); settingsPatch["showThinking"] = changes["showThinking"] }
-      if (typeof changes["reduceMotion"] === "boolean") {
-        effectiveReducedMotion = changes["reduceMotion"]; session?.setPrefersReducedMotion(effectiveReducedMotion); settingsPatch["reduceMotion"] = effectiveReducedMotion
-        todoOverlay.sync()
-      }
-      if (typeof changes["outputStyle"] === "string") { session?.setOutputStyle(changes["outputStyle"]); settingsPatch["outputStyle"] = changes["outputStyle"] }
-      if (typeof changes["defaultSubagentModel"] === "string") {
-        const rawSubModel = changes["defaultSubagentModel"].trim()
-        const normalized = rawSubModel.length === 0 || rawSubModel.toLowerCase() === "inherit" ? undefined : rawSubModel
-        activeSubagentModel = normalized; session?.setSubagentModel(normalized)
-        prefsPatch["subagentModel"] = normalized ?? ""; settingsPatch["subagentModel"] = normalized ?? "inherit"
-      }
-      if (typeof changes["copyOnSelect"] === "boolean") { copyOnSelectEnabled = changes["copyOnSelect"]; settingsPatch["copyOnSelect"] = copyOnSelectEnabled }
-      if (typeof changes["collapsedReadGroups"] === "boolean") { collapsedReadGroupsEnabled = changes["collapsedReadGroups"]; needsTranscriptRemount = true; settingsPatch["collapsedReadGroups"] = collapsedReadGroupsEnabled }
-      if (typeof changes["diffContextLines"] === "number") { diffContextLinesSetting = changes["diffContextLines"]; settingsPatch["diffContextLines"] = diffContextLinesSetting }
-      if (typeof changes["showTokenSpeed"] === "boolean") { showTokenSpeedSetting = changes["showTokenSpeed"]; needsTranscriptRemount = true; settingsPatch["showTokenSpeed"] = showTokenSpeedSetting }
-      if (typeof changes["osc8Hyperlinks"] === "boolean") { osc8HyperlinksEnabled = changes["osc8Hyperlinks"]; needsTranscriptRemount = true }
-      if (typeof changes["swarmSeeding"] === "boolean") { prefsPatch["swarmSeeding"] = changes["swarmSeeding"]; settingsPatch["swarmSeeding"] = changes["swarmSeeding"] }
-      for (const k of ["autoCompact", "autoCompactThresholdPct", "mouseCapture", "osc8Hyperlinks", "desktopNotifications", "notificationChannel", "tabProgressBar", "dynamicWindowTitle"] as const) {
-        if (changes[k] !== undefined) settingsPatch[k] = changes[k]
-      }
-      if (typeof changes["statusLineCommand"] === "string") {
-        const nextCmd = changes["statusLineCommand"].trim()
-        const slConfig = nextCmd.length > 0 ? { type: "command", command: nextCmd } : undefined
-        settingsPatch["statusLine"] = slConfig; chrome.configureStatusLine(slConfig, process.cwd(), trustGate.trusted)
-      }
-      if (scope !== "session") {
-        if (Object.keys(prefsPatch).length > 0) saveStoredPreferences(prefsPatch as Parameters<typeof saveStoredPreferences>[0])
-        try { persistSettingsPatchToScope(settingsPatch, scope, { cwd: process.cwd(), homeDir: os.homedir() }); session?.reloadSettingsCascade() } catch (err) {
-          chrome.pushToast({ key: "config-save-err", tier: "warning", message: `Could not persist settings (${scope}): ${errorToString(err)}` })
-        }
-      }
-      if (needsTranscriptRemount) transcript.remountVisible()
-      chrome.updateChrome()
+    getEffectiveReducedMotion: () => effectiveReducedMotion,
+    setEffectiveReducedMotion: (val) => {
+      effectiveReducedMotion = val
     },
-    onNotice: (text) => transcript.appendNotice(text, theme.feedback.info),
-    onInsertPrompt: (text, submit, pastedContents) => {
-      if (pastedContents && pastedContents.length > 0) {
-        composer.restoreHistoryRecord(text, pastedContents)
-      } else {
-        composer.setComposerText(text)
-      }
-      if (submit) {
-        const expanded = composer.pasteRegistry.expandText(text)
-        const display = composer.pasteRegistry.expandTextForDisplay(text)
-        const images = composer.imageRegistry.extractReferencedAttachments(text)
-        composer.pasteRegistry.clear()
-        composer.imageRegistry.clear()
-        composer.setComposerText("")
-        void turnController.runPrompt(expanded, {
-          displayUserText: display,
-          images: images.length > 0 ? images : undefined
-        })
-      } else {
-        input.focus()
-        renderer.requestRender()
-      }
+    getCopyOnSelectEnabled: () => copyOnSelectEnabled,
+    setCopyOnSelectEnabled: (val) => {
+      copyOnSelectEnabled = val
     },
-    onRedraw: () => {
-      if (closing) return
-      syncActiveViewport()
-      if (modalCoordinator.isOpen()) modalCoordinator.renderTop(renderer, modalOverlayBox, theme)
-      else { input.focus(); composer.refreshAutocomplete() }
-      renderer.requestRender()
-    }
+    getCollapsedReadGroupsEnabled: () => collapsedReadGroupsEnabled,
+    setCollapsedReadGroupsEnabled: (val) => {
+      collapsedReadGroupsEnabled = val
+    },
+    getDiffContextLinesSetting: () => diffContextLinesSetting,
+    setDiffContextLinesSetting: (val) => {
+      diffContextLinesSetting = val
+    },
+    getShowTokenSpeedSetting: () => showTokenSpeedSetting,
+    setShowTokenSpeedSetting: (val) => {
+      showTokenSpeedSetting = val
+    },
+    setOsc8HyperlinksEnabled: (val) => {
+      osc8HyperlinksEnabled = val
+    },
+    isWorkspaceTrusted: () => trustGate.trusted,
+    getTurnCounter: () => turnCounter,
+    isClosing: () => closing,
+    openRewindModal,
+    openFileInSuspendedEditor,
+    syncActiveViewport: () => syncActiveViewport(),
+    runPrompt: (raw, opts) => turnController.runPrompt(raw, opts)
   })
 
   const bindWave2BSessionHandlers = (target: TuiSessionController): void => {
     const seam = target as unknown as ChatSessionWave2BSeam
     seam.setAskUserQuestionHandler?.((request) =>
       promptQuestionModal({
-        modalCoordinator, request,
+        modalCoordinator,
+        request,
         previewViewportLines: Math.max(6, (renderer.height || 30) - 12),
         onOpenInEditor: async (currentText) => {
           const edited = await runSuspendedExternalEditor(currentText)
@@ -1219,7 +1189,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
 
   const shutdownCoordinator = new ShutdownCoordinator({
     timeoutMs: 3_000,
-    onTimeout: () => { if (!isInjectedRenderer) restoreTerminalSync() }
+    onTimeout: () => {
+      if (!isInjectedRenderer) restoreTerminalSync()
+    }
   })
   let removeSignalHandlers: (() => void) | undefined
   let endpointPromise!: Promise<unknown>
@@ -1229,8 +1201,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
     closing = true
     resolveFirstFrameGate()
     renderer.off(CliRenderEvents.FRAME, onFirstRenderedFrame)
-    if (postFrameWarmupTimer) { clearTimeout(postFrameWarmupTimer); postFrameWarmupTimer = undefined }
-    if (firstFrameFallbackTimer) { clearTimeout(firstFrameFallbackTimer); firstFrameFallbackTimer = undefined }
+    if (postFrameWarmupTimer) {
+      clearTimeout(postFrameWarmupTimer)
+      postFrameWarmupTimer = undefined
+    }
+    if (firstFrameFallbackTimer) {
+      clearTimeout(firstFrameFallbackTimer)
+      firstFrameFallbackTimer = undefined
+    }
     if (!isInjectedRenderer) process.off("SIGCONT", onSigContResume)
     removeSignalHandlers?.()
     removeSignalHandlers = undefined
@@ -1241,7 +1219,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
     if (typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__) {
       walletCapabilities.detachDaemonClient()
     }
-    if (typingGuardRefreshTimer) { clearTimeout(typingGuardRefreshTimer); typingGuardRefreshTimer = undefined }
+    if (typingGuardRefreshTimer) {
+      clearTimeout(typingGuardRefreshTimer)
+      typingGuardRefreshTimer = undefined
+    }
     approvalQueue.denyAllPending("Session exited")
     modalCoordinator.clear()
     steerController.clear()
@@ -1273,9 +1254,18 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
       stderrInterceptor.dispose()
       restoreTerminalSync()
       if (process.stdin.isTTY && typeof process.stdin.setRawMode === "function") {
-        try { process.stdin.setRawMode(false) } catch { /* ignore */ }
+        try {
+          process.stdin.setRawMode(false)
+        } catch {
+          /* ignore */
+        }
       }
-      try { process.stdin.pause(); process.stdin.unref?.() } catch { /* ignore */ }
+      try {
+        process.stdin.pause()
+        process.stdin.unref?.()
+      } catch {
+        /* ignore */
+      }
     }
     resolveExit()
   }
@@ -1312,32 +1302,54 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
     getTheme: () => theme,
     getActiveThemeName: () => activeThemeName,
     getActiveMode: () => activeMode,
-    setActiveMode: (mode) => { activeMode = mode },
+    setActiveMode: (mode) => {
+      activeMode = mode
+    },
     getActiveEffort: () => activeEffort,
-    setActiveEffort: (eff) => { activeEffort = eff },
+    setActiveEffort: (eff) => {
+      activeEffort = eff
+    },
     getActiveSubagentModel: () => activeSubagentModel,
-    setActiveSubagentModel: (m) => { activeSubagentModel = m },
+    setActiveSubagentModel: (m) => {
+      activeSubagentModel = m
+    },
     getScreenModePref: () => screenModePref,
-    setScreenModePref: (pref) => { screenModePref = pref },
+    setScreenModePref: (pref) => {
+      screenModePref = pref
+    },
     getResolvedScreenMode: () => resolvedScreenMode,
-    setResolvedScreenMode: (mode) => { resolvedScreenMode = mode },
+    setResolvedScreenMode: (mode) => {
+      resolvedScreenMode = mode
+    },
     getEffectiveReducedMotion: () => effectiveReducedMotion,
     getShowTokenSpeed: () => showTokenSpeedSetting,
     isWorkspaceTrusted: () => trustGate.trusted,
     getSession: () => session,
-    setSession: (next) => { session = next },
+    setSession: (next) => {
+      session = next
+    },
     getActiveServerBridge: () => activeServerBridge,
-    setActiveServerBridge: (b) => { activeServerBridge = b },
+    setActiveServerBridge: (b) => {
+      activeServerBridge = b
+    },
     getActiveAbort: () => activeAbort,
-    setActiveAbort: (ab) => { activeAbort = ab },
+    setActiveAbort: (ab) => {
+      activeAbort = ab
+    },
     getActiveTurnGeneration: () => activeTurnGeneration,
-    setActiveTurnGeneration: (gen) => { activeTurnGeneration = gen },
+    setActiveTurnGeneration: (gen) => {
+      activeTurnGeneration = gen
+    },
     getTurnCounter: () => turnCounter,
     incrementTurnCounter: () => ++turnCounter,
     getViewingSubagentId: () => viewingSubagentId,
-    setActiveTurnReceivedFirstToken: (val) => { activeTurnReceivedFirstToken = val },
+    setActiveTurnReceivedFirstToken: (val) => {
+      activeTurnReceivedFirstToken = val
+    },
     getActiveTurnReceivedFirstToken: () => activeTurnReceivedFirstToken,
-    setActiveTurnStreamTokens: (val) => { activeTurnStreamTokens = val },
+    setActiveTurnStreamTokens: (val) => {
+      activeTurnStreamTokens = val
+    },
     getActiveTurnStreamTokens: () => activeTurnStreamTokens,
     setComposerBusy,
     syncActiveViewport,
@@ -1361,10 +1373,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
 
   if (!isInjectedRenderer) {
     shutdownCoordinator.register("tui-session", () => finishAndExit())
-    removeSignalHandlers = shutdownCoordinator.installSignalHandlers(["SIGTERM", "SIGHUP"], (exitCode) => {
-      restoreTerminalSync()
-      process.exit(exitCode)
-    })
+    removeSignalHandlers = shutdownCoordinator.installSignalHandlers(
+      ["SIGTERM", "SIGHUP"],
+      (exitCode) => {
+        restoreTerminalSync()
+        process.exit(exitCode)
+      }
+    )
   }
 
   // Paint immediately before loading `session.ts` or probing `:8093` (deferred paint-before-connect boot).
@@ -1392,46 +1407,54 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}, executeE
   firstFrameFallbackTimer.unref?.()
 
   if (
-    workspaceTrustEnabled && !options.promptForWorkspaceTrust && !trustGate.trusted &&
-    (trustGate.artifacts.hasRepoMcpConfig || trustGate.artifacts.hasRepoSettings || trustGate.artifacts.hasRepoHooks)
+    workspaceTrustEnabled &&
+    !options.promptForWorkspaceTrust &&
+    !trustGate.trusted &&
+    (trustGate.artifacts.hasRepoMcpConfig ||
+      trustGate.artifacts.hasRepoSettings ||
+      trustGate.artifacts.hasRepoHooks)
   ) {
-    const trustResult = await promptTrustDialog({
-      modalCoordinator, cwd: process.cwd(), canonicalPath: trustGate.canonicalPath, artifacts: trustGate.artifacts
+    const trustOutcome = await runInteractiveWorkspaceTrustGateIfNeeded({
+      workspaceTrustEnabled,
+      hasCustomTrustPrompt: Boolean(options.promptForWorkspaceTrust),
+      trustGate,
+      modalCoordinator,
+      mcpManager,
+      chrome,
+      syncActiveViewport,
+      input
     })
-    if (trustResult?.action === "exit") { await finishAndExit(); await exitPromise; return }
-    if (trustResult?.trusted) {
-      if (trustResult.persist) {
-        const { trustWorkspace } = await import("../../runtime/trust.ts")
-        trustWorkspace(trustGate.canonicalPath, { source: "interactive" })
-      }
-      trustGate = { ...trustGate, trusted: true, source: "interactive", phase: 2 }
-      mcpManager.setWorkspaceTrusted(true)
-      chrome.pushToast({ key: "workspace-trusted", tier: "success", message: "Workspace trusted — repo MCP, settings, and hooks enabled." })
-    } else {
-      chrome.pushToast({ key: "workspace-safe-mode", tier: "warning", message: "Running in safe mode (untrusted workspace). Use /trust to trust later." })
+    if (trustOutcome.shouldExit) {
+      await finishAndExit()
+      await exitPromise
+      return
     }
-    syncActiveViewport()
-    input.focus()
-    chrome.updateChrome()
+    trustGate = trustOutcome.nextGate
   }
 
-  endpointPromise = firstFrameGate.then(async () => {
-    await new Promise<void>((r) => {
-      const t = setTimeout(r, 0)
-      t.unref?.()
-    })
-    if (closing) return
-    refreshGitBranchAsync()
-    if (!options.bare && turnCounter === 0) {
-      try {
-        cachedRecentSessions = listSavedSessions({ cwd: process.cwd(), limit: 3 })
-        if (cachedRecentSessions.length > 0 && !closing && turnCounter === 0) {
-          transcript.transcriptWindow.remountVisible({ filter: (entry) => entry.kind === "welcome" })
+  endpointPromise = firstFrameGate
+    .then(async () => {
+      await new Promise<void>((r) => {
+        const t = setTimeout(r, 0)
+        t.unref?.()
+      })
+      if (closing) return
+      refreshGitBranchAsync()
+      if (!options.bare && turnCounter === 0) {
+        try {
+          cachedRecentSessions = listSavedSessions({ cwd: process.cwd(), limit: 3 })
+          if (cachedRecentSessions.length > 0 && !closing && turnCounter === 0) {
+            transcript.transcriptWindow.remountVisible({
+              filter: (entry) => entry.kind === "welcome"
+            })
+          }
+        } catch {
+          /* ignore */
         }
-      } catch { /* ignore */ }
-    }
-    return turnController.refreshSelection(activeMode)
-  }).catch(() => {})
+      }
+      return turnController.refreshSelection(activeMode)
+    })
+    .catch(() => {})
 
   options.onReady?.({
     finishAndExit,

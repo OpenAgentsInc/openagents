@@ -5,19 +5,13 @@ import * as Clock from "effect/Clock"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
-import {
-  HttpClient
-} from "effect/http"
+import { HttpClient } from "effect/http"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Queue from "effect/Queue"
 import * as Stream from "effect/Stream"
 import { computeInferenceCostMicros } from "@openagentsinc/shared/credits.ts"
-import type {
-  TodoItem,
-  WorkerContextUsage,
-  WorkerEvent
-} from "@openagentsinc/shared/wire.ts"
+import type { TodoItem, WorkerContextUsage, WorkerEvent } from "@openagentsinc/shared/wire.ts"
 import {
   formatStreamTruncationRecoveryReminder,
   isTruncatedStreamError
@@ -57,11 +51,7 @@ import {
   type CloudChatMessage,
   type CloudRoundStreamEvent
 } from "./cloudSseStream.ts"
-import {
-  buildSessionExtraTools,
-  createSessionBackgroundJobManager
-} from "./sandboxTools.ts"
-
+import { buildSessionExtraTools, createSessionBackgroundJobManager } from "./sandboxTools.ts"
 
 export const parseBashExitAndTimeout = (
   content: string,
@@ -70,8 +60,7 @@ export const parseBashExitAndTimeout = (
 ): { readonly exit: number; readonly timedOut: boolean } => {
   const firstLine = content.split(/\r?\n/)[0]?.trim() ?? ""
   const timedOut = /^timed out after/i.test(firstLine) || /^timed out/i.test(preview.trim())
-  const exitMatch =
-    /^exit\s+(\d+)\b/i.exec(preview.trim()) ?? /^exit\s+(\d+)\b/i.exec(firstLine)
+  const exitMatch = /^exit\s+(\d+)\b/i.exec(preview.trim()) ?? /^exit\s+(\d+)\b/i.exec(firstLine)
   const exit =
     exitMatch?.[1] !== undefined ? Number.parseInt(exitMatch[1], 10) : ok ? 0 : timedOut ? 124 : 1
   return { exit, timedOut }
@@ -89,7 +78,12 @@ export const readUtf8SnapshotIfSmall = async (absPath: string): Promise<string |
 
 export const mapWebPermissionModeToEngine = (rawMode: string): EnginePermissionMode => {
   const lower = rawMode.trim().toLowerCase()
-  if (lower === "bypass" || lower === "auto" || lower === "full-auto" || lower === "bypasspermissions") {
+  if (
+    lower === "bypass" ||
+    lower === "auto" ||
+    lower === "full-auto" ||
+    lower === "bypasspermissions"
+  ) {
     return "bypassPermissions"
   }
   if (lower === "accept-edits" || lower === "acceptedits" || lower === "accept_edits") {
@@ -342,11 +336,7 @@ export const makeWebCloudInferenceProvider = (
             }
             const sq = Cause.squash(streamExit.cause)
             const sqMsg = sq instanceof Error ? sq.message : String(sq)
-            if (
-              !streamReq.signal?.aborted &&
-              streamAttempt < 2 &&
-              isTruncatedStreamError(sqMsg)
-            ) {
+            if (!streamReq.signal?.aborted && streamAttempt < 2 && isTruncatedStreamError(sqMsg)) {
               const lastReqMsg = requestMessages[requestMessages.length - 1]
               const existingJson = JSON.stringify(lastReqMsg ?? "")
               if (!existingJson.includes("[Stream Truncation Recovery]")) {
@@ -410,9 +400,7 @@ export const makeWebCloudInferenceProvider = (
               systemTokens,
               toolTokens,
               historyTokens,
-              ...(roundDone.cacheReadTokens > 0
-                ? { cachedTokens: roundDone.cacheReadTokens }
-                : {})
+              ...(roundDone.cacheReadTokens > 0 ? { cachedTokens: roundDone.cacheReadTokens } : {})
             })
             if (opts.recordParentTelemetry) {
               yield* opts.recordParentTelemetry({
@@ -702,11 +690,7 @@ export const buildWebSandboxSessionTools = (
             path: rawReadPath,
             found: execRes.ok
           })
-        } else if (
-          tool.name !== "todowrite" &&
-          tool.name !== "question" &&
-          tool.name !== "task"
-        ) {
+        } else if (tool.name !== "todowrite" && tool.name !== "question" && tool.name !== "task") {
           const parsedBash =
             tool.name === "bash"
               ? parseBashExitAndTimeout(execRes.content, execRes.preview, execRes.ok)

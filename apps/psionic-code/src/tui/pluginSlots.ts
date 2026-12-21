@@ -12,15 +12,7 @@
  *      `BoxRenderable` / `TextRenderable` containers.
  *   5. Integer or string `actionId` dispatch (`{ pluginId, slotId, actionId }`) back to `modWorker`.
  */
-import {
-  BoxRenderable,
-  TextRenderable,
-  bold,
-  fg,
-  t,
-  type CliRenderer
-} from "@opentui/core"
-import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
+import { BoxRenderable, TextRenderable, bold, fg, t, type CliRenderer } from "@opentui/core"
 import type { ModWorkerSupervisor } from "@openagentsinc/agent/plugin/modWorker.ts"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
@@ -42,35 +34,19 @@ export const TUI_FOREGROUND_TOKENS = [
 ] as const
 export type TuiForegroundToken = (typeof TUI_FOREGROUND_TOKENS)[number]
 
-export const TUI_BACKGROUND_TOKENS = [
-  "bg.surface",
-  "bg.elevated",
-  "bg.subtle"
-] as const
+export const TUI_BACKGROUND_TOKENS = ["bg.surface", "bg.elevated", "bg.subtle"] as const
 export type TuiBackgroundToken = (typeof TUI_BACKGROUND_TOKENS)[number]
 
-export const TUI_BORDER_TOKENS = [
-  "border.subtle",
-  "border.focus"
-] as const
+export const TUI_BORDER_TOKENS = ["border.subtle", "border.focus"] as const
 export type TuiBorderToken = (typeof TUI_BORDER_TOKENS)[number]
 
-export const TUI_FONT_TOKENS = [
-  "text.mono",
-  "text.sans"
-] as const
+export const TUI_FONT_TOKENS = ["text.mono", "text.sans"] as const
 export type TuiFontToken = (typeof TUI_FONT_TOKENS)[number]
 
-export const TUI_WEIGHT_TOKENS = [
-  "weight.regular",
-  "weight.medium"
-] as const
+export const TUI_WEIGHT_TOKENS = ["weight.regular", "weight.medium"] as const
 export type TuiWeightToken = (typeof TUI_WEIGHT_TOKENS)[number]
 
-export const TUI_SPACE_TOKENS = [
-  "space.xs",
-  "space.sm"
-] as const
+export const TUI_SPACE_TOKENS = ["space.xs", "space.sm"] as const
 export type TuiSpaceToken = (typeof TUI_SPACE_TOKENS)[number]
 
 export const CLOSED_TUI_SEMANTIC_TOKENS = [
@@ -182,8 +158,7 @@ const ANSI_OSC_RE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g
 const ANSI_DCS_RE = /\x1b[PX^_][\s\S]*?(?:\x1b\\|\x07|$)/g
 const ANSI_CSI_RE = /\x1b\[[0-?]*[ -/]*[@-~]/g
 const ANSI_ESC_RE = /\x1b.?/g
-const CONTROL_AND_BIDI_RE =
-  /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g
+const CONTROL_AND_BIDI_RE = /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g
 
 export function isClosedTuiSemanticToken(token: string): token is ClosedTuiSemanticToken {
   return ALL_18_TOKEN_SET.has(token)
@@ -272,7 +247,7 @@ function assertPlainClosureFreeValue(value: unknown, currentPath: string, depth:
         message: `Getter/setter accessor property forbidden in TuiNode at ${childPath}.`
       })
     }
-    if (key === "toJSON" || key.startsWith("on") && typeof desc.value === "function") {
+    if (key === "toJSON" || (key.startsWith("on") && typeof desc.value === "function")) {
       throw new TuiSlotValidationError({
         reason: "closure_or_tojson_forbidden",
         path: childPath,
@@ -437,8 +412,7 @@ export function validateAndSanitizeTuiNode(raw: unknown): TuiNode {
           "weight",
           `${nodePath}.weight`
         )
-        const truncate =
-          rec["truncate"] === undefined ? undefined : Boolean(rec["truncate"])
+        const truncate = rec["truncate"] === undefined ? undefined : Boolean(rec["truncate"])
         return Object.freeze({
           kind: "text" as const,
           text: sanitizeTuiSlotText(rec["text"]),
@@ -546,7 +520,8 @@ export function validateAndSanitizeTuiNode(raw: unknown): TuiNode {
           throw new TuiSlotValidationError({
             reason: "invalid_action_id",
             path: `${nodePath}.actionId`,
-            message: 'Button "actionId" must be a safe integer or clean non-empty identifier string.'
+            message:
+              'Button "actionId" must be a safe integer or clean non-empty identifier string.'
           })
         }
         const actionId: TuiActionId =
@@ -819,9 +794,7 @@ export function renderTuiNodeTree(
           gap: resolveTuiSpaceCells(node.gap),
           ...(pad > 0 ? { paddingLeft: pad, paddingRight: pad } : {}),
           ...(bgColor ? { backgroundColor: bgColor } : {}),
-          ...(borderColor
-            ? { border: true, borderStyle: "single", borderColor }
-            : {})
+          ...(borderColor ? { border: true, borderStyle: "single", borderColor } : {})
         })
         for (const child of node.children) {
           box.add(buildRenderable(child))
@@ -858,17 +831,11 @@ export class PluginTuiSlotRegistry {
   private readonly slots = new Map<string, RegisteredPluginSlot>()
   private readonly listeners = new Set<() => void>()
   private readonly onAction: ((event: PluginSlotActionEvent) => void | Promise<void>) | undefined
-  private modWorkerSource:
-    | ModWorkerSupervisor
-    | (() => ModWorkerSupervisor | undefined)
-    | undefined
+  private modWorkerSource: ModWorkerSupervisor | (() => ModWorkerSupervisor | undefined) | undefined
 
   constructor(options?: {
     readonly onAction?: ((event: PluginSlotActionEvent) => void | Promise<void>) | undefined
-    readonly modWorker?:
-      | ModWorkerSupervisor
-      | (() => ModWorkerSupervisor | undefined)
-      | undefined
+    readonly modWorker?: ModWorkerSupervisor | (() => ModWorkerSupervisor | undefined) | undefined
   }) {
     this.onAction = options?.onAction
     this.modWorkerSource = options?.modWorker
@@ -1014,30 +981,63 @@ export class PluginTuiSlotRegistry {
           resolvedValue = fallback.success
         }
       }
-      if (resolvedValue && typeof resolvedValue === "object" && !Array.isArray(resolvedValue)) {
-        const rec = resolvedValue as Record<string, unknown>
-        const nextTree =
-          rec["tree"] !== undefined
-            ? rec["tree"]
-            : typeof rec["kind"] === "string"
-              ? resolvedValue
-              : undefined
-        if (nextTree === null) {
-          self.unmountSlot(event.pluginId, event.slotId)
-        } else if (nextTree !== undefined) {
-          try {
-            self.mountSlot(event.pluginId, event.slotId, nextTree)
-          } catch {
-            // Ignore invalid slot update from guest mod
-          }
-        }
-      }
-      return resolvedValue
+      return self.applyResolvedModSlotTree(event, resolvedValue)
     })
   }
 
+  private applyResolvedModSlotTree(event: PluginSlotActionEvent, resolvedValue: unknown): unknown {
+    if (resolvedValue && typeof resolvedValue === "object" && !Array.isArray(resolvedValue)) {
+      const rec = resolvedValue as Record<string, unknown>
+      const nextTree =
+        rec["tree"] !== undefined
+          ? rec["tree"]
+          : typeof rec["kind"] === "string"
+            ? resolvedValue
+            : undefined
+      if (nextTree === null) {
+        this.unmountSlot(event.pluginId, event.slotId)
+      } else if (nextTree !== undefined) {
+        try {
+          this.mountSlot(event.pluginId, event.slotId, nextTree)
+        } catch {
+          // Ignore invalid slot update from guest mod
+        }
+      }
+    }
+    return resolvedValue
+  }
+
   async dispatchResolveToModWorker(event: PluginSlotActionEvent): Promise<unknown> {
-    return agentEnvRuntime.runPromise(this.dispatchResolveToModWorkerEffect(event))
+    const supervisor =
+      typeof this.modWorkerSource === "function" ? this.modWorkerSource() : this.modWorkerSource
+    if (!supervisor) return undefined
+    const args = { slotId: event.slotId, actionId: event.actionId }
+    let resolvedValue: unknown
+    try {
+      resolvedValue = await supervisor.invokeModTool({
+        pluginId: event.pluginId,
+        toolName: "ui.resolve",
+        args
+      })
+    } catch (err) {
+      const errRec = err && typeof err === "object" ? (err as Record<string, unknown>) : undefined
+      const isUnknownTool =
+        errRec?.["_tag"] === "ModWorkerError" &&
+        typeof errRec["message"] === "string" &&
+        errRec["message"].includes("Unknown mod tool")
+      if (isUnknownTool) {
+        try {
+          resolvedValue = await supervisor.invokeModTool({
+            pluginId: event.pluginId,
+            toolName: "__ui_resolve",
+            args
+          })
+        } catch {
+          resolvedValue = undefined
+        }
+      }
+    }
+    return this.applyResolvedModSlotTree(event, resolvedValue)
   }
 
   dispatchAction(

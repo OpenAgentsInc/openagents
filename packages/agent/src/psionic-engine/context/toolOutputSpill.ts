@@ -6,14 +6,8 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import {
-  EXECUTE_BATCH_SPILL_BUDGET,
-  EXECUTE_BATCH_TOOL_NAME
-} from "../../tools/executeBatch.ts"
-import {
-  byteBoundary,
-  graphemeTailStart
-} from "../../tools/workspaceTools.ts"
+import { EXECUTE_BATCH_SPILL_BUDGET, EXECUTE_BATCH_TOOL_NAME } from "../../tools/executeBatch.ts"
+import { byteBoundary, graphemeTailStart } from "../../tools/workspaceTools.ts"
 import {
   formatShapedInlineToolOutput,
   MAX_SHAPED_HEADER_CHARS,
@@ -199,10 +193,7 @@ function escapeXmlAttr(value: string): string {
     .replaceAll(">", "&gt;")
 }
 
-export function resolveSpillDirectory(
-  sessionId: string,
-  baseTmpDir: string = os.tmpdir()
-): string {
+export function resolveSpillDirectory(sessionId: string, baseTmpDir: string = os.tmpdir()): string {
   const safeSession = sanitizeToken(sessionId, "session")
   return path.join(baseTmpDir, `psionic-code-spill-${safeSession}`)
 }
@@ -234,7 +225,10 @@ export function buildLineSnappedHeadTailPreview(
   }
 
   let headEnd = Math.min(byteBoundary(text, headChars), Math.min(headChars, text.length))
-  headEnd = byteBoundary(text.slice(0, Math.min(text.length, headEnd + 16)), Buffer.byteLength(text.slice(0, headEnd), "utf8"))
+  headEnd = byteBoundary(
+    text.slice(0, Math.min(text.length, headEnd + 16)),
+    Buffer.byteLength(text.slice(0, headEnd), "utf8")
+  )
   const lastNewlineInHead = text.lastIndexOf("\n", headEnd)
   if (lastNewlineInHead >= Math.floor(headEnd * 0.5) && lastNewlineInHead > 0) {
     headEnd = lastNewlineInHead
@@ -318,7 +312,11 @@ async function sweepSingleSpillDir(
   if (remainingEntries === 0 && path.basename(dirPath).startsWith(SPILL_DIR_PREFIX)) {
     try {
       const dirStat = await fs.promises.lstat(dirPath)
-      if (dirStat.isDirectory() && !dirStat.isSymbolicLink() && (deletedFiles > 0 || dirStat.mtimeMs < cutoffMs)) {
+      if (
+        dirStat.isDirectory() &&
+        !dirStat.isSymbolicLink() &&
+        (deletedFiles > 0 || dirStat.mtimeMs < cutoffMs)
+      ) {
         await fs.promises.rmdir(dirPath)
         removedDir = true
       }
@@ -363,7 +361,11 @@ export async function sweepStaleSpillFiles(
   let deletedFiles = 0
   let deletedDirs = 0
   for (const entry of entries) {
-    if (!entry.isDirectory() || entry.isSymbolicLink() || !entry.name.startsWith(SPILL_DIR_PREFIX)) {
+    if (
+      !entry.isDirectory() ||
+      entry.isSymbolicLink() ||
+      !entry.name.startsWith(SPILL_DIR_PREFIX)
+    ) {
       continue
     }
     const res = await sweepSingleSpillDir(path.join(baseDir, entry.name), cutoffMs)
@@ -377,7 +379,10 @@ export async function sweepStaleSpillFiles(
 function scheduleBackgroundSpillSweep(baseTmpDir: string): void {
   const now = Date.now()
   const prev = lastSweepByBaseDir.get(baseTmpDir)
-  if ((prev !== undefined && now - prev < SPILL_SWEEP_THROTTLE_MS) || activeSweepsByBaseDir.has(baseTmpDir)) {
+  if (
+    (prev !== undefined && now - prev < SPILL_SWEEP_THROTTLE_MS) ||
+    activeSweepsByBaseDir.has(baseTmpDir)
+  ) {
     return
   }
   lastSweepByBaseDir.set(baseTmpDir, now)
@@ -480,11 +485,7 @@ export interface SpillToolOutputResult {
  */
 export function spillToolOutputIfNeeded(input: SpillToolOutputInput): SpillToolOutputResult {
   const existing = input.state?.get(input.toolCallId)
-  if (
-    existing &&
-    input.allowReplay !== false &&
-    existing.toolName === input.toolName
-  ) {
+  if (existing && input.allowReplay !== false && existing.toolName === input.toolName) {
     return {
       spilled: true,
       content: existing.envelope,
@@ -520,7 +521,9 @@ export function spillToolOutputIfNeeded(input: SpillToolOutputInput): SpillToolO
     input.toolName === EXECUTE_BATCH_TOOL_NAME &&
     cleanedFullOutput.split("\n").length > EXECUTE_BATCH_SPILL_BUDGET.thresholdLines
   const roundBudgetFloor =
-    input.roundRemainingChars !== undefined ? Math.max(0, Math.floor(input.roundRemainingChars)) : undefined
+    input.roundRemainingChars !== undefined
+      ? Math.max(0, Math.floor(input.roundRemainingChars))
+      : undefined
   const exceedsRoundBudget =
     roundBudgetFloor !== undefined &&
     (inlineCandidate.length > roundBudgetFloor || inlineCandidateBytes > roundBudgetFloor) &&
@@ -551,8 +554,14 @@ export function spillToolOutputIfNeeded(input: SpillToolOutputInput): SpillToolO
     const defaultHead = input.previewHeadChars ?? DEFAULT_SPILL_PREVIEW_HEAD_CHARS
     const defaultTail = input.previewTailChars ?? DEFAULT_SPILL_PREVIEW_TAIL_CHARS
     const remainingBodyBudget = Math.max(400, baseBudget - headerPrefix.length - 180)
-    const bodyHeadBudget = Math.max(200, Math.min(defaultHead, Math.floor(remainingBodyBudget * 0.45)))
-    const bodyTailBudget = Math.max(200, Math.min(defaultTail, Math.floor(remainingBodyBudget * 0.45)))
+    const bodyHeadBudget = Math.max(
+      200,
+      Math.min(defaultHead, Math.floor(remainingBodyBudget * 0.45))
+    )
+    const bodyTailBudget = Math.max(
+      200,
+      Math.min(defaultTail, Math.floor(remainingBodyBudget * 0.45))
+    )
     const trimmedFilteredBody = shaped.filteredBody.trim()
     if (trimmedFilteredBody.length === 0) {
       preview = headerPrefix

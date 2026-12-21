@@ -831,9 +831,7 @@ export class TurnSnapshotStore<TMessage = EngineChatMessage> {
       }
       startIndex = this.snapshots.length - selector.steps
     } else if (selector.kind === "turn-id") {
-      startIndex = this.snapshots.findIndex(
-        (s) => s.id === selector.id || s.turn === selector.turn
-      )
+      startIndex = this.snapshots.findIndex((s) => s.id === selector.id || s.turn === selector.turn)
       if (startIndex < 0) {
         return {
           ok: false,
@@ -978,14 +976,10 @@ export class TurnSnapshotStore<TMessage = EngineChatMessage> {
     const parts: Array<string> = []
     if (shouldRestoreCode) {
       if (restoredFiles.length > 0) {
-        parts.push(
-          `restored ${restoredFiles.length} file${restoredFiles.length === 1 ? "" : "s"}`
-        )
+        parts.push(`restored ${restoredFiles.length} file${restoredFiles.length === 1 ? "" : "s"}`)
       }
       if (removedFiles.length > 0) {
-        parts.push(
-          `removed ${removedFiles.length} new file${removedFiles.length === 1 ? "" : "s"}`
-        )
+        parts.push(`removed ${removedFiles.length} new file${removedFiles.length === 1 ? "" : "s"}`)
       }
       if (restoredFiles.length === 0 && removedFiles.length === 0) {
         parts.push("no file changes to revert")
@@ -1022,9 +1016,7 @@ export class TurnSnapshotStore<TMessage = EngineChatMessage> {
     options?: { readonly cwd?: string | undefined; readonly inclusive?: boolean | undefined }
   ): TurnDiffStats {
     const inclusive = options?.inclusive !== false
-    const startIndex = this.snapshots.findIndex((s) =>
-      inclusive ? s.turn >= turn : s.turn > turn
-    )
+    const startIndex = this.snapshots.findIndex((s) => (inclusive ? s.turn >= turn : s.turn > turn))
     if (startIndex < 0) {
       return {
         targetTurn: turn,
@@ -1061,14 +1053,11 @@ export class TurnSnapshotStore<TMessage = EngineChatMessage> {
       startIndex = this.snapshots.length - clampedSteps
       targetTurn = this.snapshots[startIndex]?.turn ?? 0
     } else if (selector.kind === "turn-id") {
-      startIndex = this.snapshots.findIndex(
-        (s) => s.id === selector.id || s.turn === selector.turn
-      )
+      startIndex = this.snapshots.findIndex((s) => s.id === selector.id || s.turn === selector.turn)
       targetTurn = selector.turn
     } else {
       targetTurn = selector.turn
-      startIndex =
-        selector.turn === 0 ? 0 : this.snapshots.findIndex((s) => s.turn > selector.turn)
+      startIndex = selector.turn === 0 ? 0 : this.snapshots.findIndex((s) => s.turn > selector.turn)
     }
 
     if (startIndex < 0) {

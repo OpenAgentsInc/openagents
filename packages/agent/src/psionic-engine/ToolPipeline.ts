@@ -21,10 +21,17 @@ import {
   type RawToolArgsRepairResult
 } from "../tools/toolInputRepair.ts"
 import { formatExternalMutationNote } from "../tools/workspace/fileTools.ts"
-import { buildRefreshedAnchorWindowForEdits, type HashlineEditInput, type HashlineEditOp } from "../tools/workspace/hashline.ts"
+import {
+  buildRefreshedAnchorWindowForEdits,
+  type HashlineEditInput,
+  type HashlineEditOp
+} from "../tools/workspace/hashline.ts"
 import { formatToolDisplayPath, resolveToolPath } from "../tools/workspace/pathConfinement.ts"
 import { formatByteSize } from "../tools/workspace/types.ts"
-import { detectProtectedShellWriteTarget, isHardProtectedHookWritePath } from "./PermissionService.ts"
+import {
+  detectProtectedShellWriteTarget,
+  isHardProtectedHookWritePath
+} from "./PermissionService.ts"
 import { SessionEventBus, SessionEventBusNode } from "./SessionEventBus.ts"
 import type { CooperativeCancel } from "./SessionRunner.ts"
 import {
@@ -160,7 +167,16 @@ export interface ProtectedWriteDenyEvaluation {
 }
 
 const FILE_MUTATION_TOOLS = new Set([
-  "write", "write_file", "edit", "edit_file", "patch", "notebook_edit", "rename", "move", "delete", "remove"
+  "write",
+  "write_file",
+  "edit",
+  "edit_file",
+  "patch",
+  "notebook_edit",
+  "rename",
+  "move",
+  "delete",
+  "remove"
 ])
 const utf8StrictDecoder = new TextDecoder("utf-8", { fatal: true })
 
@@ -326,7 +342,10 @@ export function verifyFilePreconditionAndSnapshot(
     const seenExisting = new Set<string>()
     const seenNew = new Set<string>()
 
-    const inspectCandidate = (rawTargetPath: string, opKind: "add" | "update" | "delete"): VerifyFilePreconditionAndSnapshotResult | null => {
+    const inspectCandidate = (
+      rawTargetPath: string,
+      opKind: "add" | "update" | "delete"
+    ): VerifyFilePreconditionAndSnapshotResult | null => {
       let targetResolved: string
       try {
         targetResolved = resolveToolPath(
@@ -366,8 +385,7 @@ export function verifyFilePreconditionAndSnapshot(
         const freshness = input.fileStateCache.checkFreshness(targetResolved, targetStat, targetBuf)
         const satisfiedByVirtualRead =
           freshness.status === "unread" && input.fileStateCache.hasVirtualRead(targetResolved)
-        const allowUnread =
-          freshness.status === "unread" && input.enforceReadBeforeEdit === false
+        const allowUnread = freshness.status === "unread" && input.enforceReadBeforeEdit === false
         if (
           !satisfiedByVirtualRead &&
           !allowUnread &&
@@ -384,7 +402,12 @@ export function verifyFilePreconditionAndSnapshot(
             }
           }
           const prevSnap = input.fileStateCache.getTextSnapshot(targetResolved)
-          const extNote = formatExternalMutationNote(displayPath, freshness.reason, prevSnap, targetBuf)
+          const extNote = formatExternalMutationNote(
+            displayPath,
+            freshness.reason,
+            prevSnap,
+            targetBuf
+          )
           return {
             allowed: false,
             status: "stale",
@@ -466,12 +489,7 @@ export function verifyFilePreconditionAndSnapshot(
 
   let resolved: string
   try {
-    resolved = resolveToolPath(
-      input.cwd,
-      rawPath,
-      Boolean(input.confineWorkspace),
-      additionalRoots
-    )
+    resolved = resolveToolPath(input.cwd, rawPath, Boolean(input.confineWorkspace), additionalRoots)
   } catch (err) {
     void err
     return { allowed: true }
@@ -535,8 +553,7 @@ export function verifyFilePreconditionAndSnapshot(
     const freshness = input.fileStateCache.checkFreshness(resolved, stat, diskBuf)
     const satisfiedByVirtualRead =
       freshness.status === "unread" && input.fileStateCache.hasVirtualRead(resolved)
-    const allowUnread =
-      freshness.status === "unread" && input.enforceReadBeforeEdit === false
+    const allowUnread = freshness.status === "unread" && input.enforceReadBeforeEdit === false
     if (
       !satisfiedByVirtualRead &&
       !allowUnread &&
@@ -785,8 +802,7 @@ export const makeToolPipeline = Effect.fn("PsionicEngine.ToolPipeline.make")(fun
       input.ok && input.modelContentOverride !== undefined
         ? scrubText(input.modelContentOverride)
         : scrubbedContent
-    const scrubbedRawOutput =
-      input.rawOutput !== undefined ? scrubText(input.rawOutput) : undefined
+    const scrubbedRawOutput = input.rawOutput !== undefined ? scrubText(input.rawOutput) : undefined
     const scrubbedPreview = scrubText(input.preview)
 
     const spilledUiBase =

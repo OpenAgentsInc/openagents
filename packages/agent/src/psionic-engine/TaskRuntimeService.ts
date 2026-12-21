@@ -17,10 +17,7 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { unsealSessionShimDirForCleanup } from "../sandbox/hostShellSandbox.ts"
-import {
-  makeLocationNode,
-  withoutParentSpan
-} from "@openagentsinc/shared/effect"
+import { makeLocationNode, withoutParentSpan } from "@openagentsinc/shared/effect"
 import * as Clock from "effect/Clock"
 import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
@@ -157,14 +154,9 @@ export class TaskRuntime {
 
   constructor(options: TaskRuntimeOptions) {
     this.sessionId = makeSessionId(String(options.sessionId))
-    this.defaultOwnerAgentId = makeAgentId(
-      String(options.defaultOwnerAgentId ?? "psionic-main")
-    )
+    this.defaultOwnerAgentId = makeAgentId(String(options.defaultOwnerAgentId ?? "psionic-main"))
     this.tasksDir = options.tasksDir ?? resolveDefaultTasksDir(this.sessionId, options.homeDir)
-    this.maxOutputBytes = Math.max(
-      4096,
-      options.maxOutputBytes ?? DEFAULT_MAX_SHELL_OUTPUT_BYTES
-    )
+    this.maxOutputBytes = Math.max(4096, options.maxOutputBytes ?? DEFAULT_MAX_SHELL_OUTPUT_BYTES)
     this.sharedWatchdog = options.watchdog
     this.processGroupGraceMs = Math.max(
       20,
@@ -189,9 +181,8 @@ export class TaskRuntime {
         Scope.Scope,
         scope
       )
-      const helperRunPromise = yield* FiberSet.runtimePromise(helperSet)<never>().pipe(
-        withoutParentSpan
-      )
+      const helperRunPromise =
+        yield* FiberSet.runtimePromise(helperSet)<never>().pipe(withoutParentSpan)
 
       const updatesPubSub = yield* PubSub.unbounded<TaskState>()
       yield* Scope.addFinalizer(scope, PubSub.shutdown(updatesPubSub))
@@ -259,8 +250,7 @@ export class TaskRuntime {
         scope,
         fiberMap,
         forkIntoMap,
-        runScopedPromise: <A, E>(eff: Effect.Effect<A, E>) =>
-          helperRunPromise(eff) as Promise<A>,
+        runScopedPromise: <A, E>(eff: Effect.Effect<A, E>) => helperRunPromise(eff) as Promise<A>,
         updatesPubSub
       } satisfies TaskRuntimeFiberCore
     })
@@ -346,9 +336,7 @@ export class TaskRuntime {
     return () => {
       if (closed) return
       closed = true
-      Effect.runForkWith(this.ambientContext)(
-        Scope.close(subScope, Exit.void).pipe(Effect.ignore)
-      )
+      Effect.runForkWith(this.ambientContext)(Scope.close(subScope, Exit.void).pipe(Effect.ignore))
     }
   }
 
@@ -551,9 +539,7 @@ export class TaskRuntime {
 
   launchLocalBash(input: LaunchLocalBashInput): LocalBashTaskState {
     const label =
-      input.label?.trim() ||
-      input.command.replace(/\s+/g, " ").trim().slice(0, 80) ||
-      "bash"
+      input.label?.trim() || input.command.replace(/\s+/g, " ").trim().slice(0, 80) || "bash"
     const { record, fd } = this.createTaskRecordAndFile({
       kind: "local_bash",
       label,
@@ -1196,8 +1182,7 @@ export class TaskRuntime {
   }
 
   hasPendingNotifications(ownerAgentId?: AgentId | string): boolean {
-    const targetOwner =
-      ownerAgentId !== undefined ? makeAgentId(String(ownerAgentId)) : undefined
+    const targetOwner = ownerAgentId !== undefined ? makeAgentId(String(ownerAgentId)) : undefined
     if (
       this.pendingPromptStallWarnings.some(
         (w) => targetOwner === undefined || w.ownerAgentId === targetOwner
@@ -1215,11 +1200,8 @@ export class TaskRuntime {
     return false
   }
 
-  drainPendingNotifications(
-    ownerAgentId?: AgentId | string
-  ): ReadonlyArray<TaskNotification> {
-    const targetOwner =
-      ownerAgentId !== undefined ? makeAgentId(String(ownerAgentId)) : undefined
+  drainPendingNotifications(ownerAgentId?: AgentId | string): ReadonlyArray<TaskNotification> {
+    const targetOwner = ownerAgentId !== undefined ? makeAgentId(String(ownerAgentId)) : undefined
     const drained: Array<TaskNotification> = []
 
     if (this.pendingPromptStallWarnings.length > 0) {
@@ -1373,8 +1355,7 @@ export class TaskRuntime {
     const lines: Array<string> = [`Background tasks (${all.length}):`]
     for (const t of all) {
       const pidPart = t.pid !== undefined ? ` pid=${t.pid}` : ""
-      const exitPart =
-        t.exitCode !== undefined && t.exitCode !== null ? ` exit=${t.exitCode}` : ""
+      const exitPart = t.exitCode !== undefined && t.exitCode !== null ? ` exit=${t.exitCode}` : ""
       const elapsedMs = (t.finishedAt ?? Date.now()) - t.startedAt
       const elapsedSec = `${(elapsedMs / 1000).toFixed(1)}s`
       lines.push(
@@ -1429,9 +1410,7 @@ export class TaskRuntimeService extends Context.Service<TaskRuntimeService, Task
   "@openagentsinc/agent/psionic-engine/TaskRuntimeService"
 ) {}
 
-export function makeTaskRuntimeLayer(
-  options: TaskRuntimeOptions
-): Layer.Layer<TaskRuntimeService> {
+export function makeTaskRuntimeLayer(options: TaskRuntimeOptions): Layer.Layer<TaskRuntimeService> {
   return Layer.effect(TaskRuntimeService, TaskRuntime.makeScoped(options))
 }
 

@@ -21,7 +21,7 @@ import {
 } from "../src/chat/provider.ts"
 import { ChatSession } from "../src/chat/session.ts"
 import { runHeadlessPrompt } from "../src/modes/headless.ts"
-import { runPluginCliEffect } from "../src/plugins/cliController.ts"
+import { PluginEvalRunnerLayer, runPluginCliEffect } from "../src/plugins/cliController.ts"
 import {
   approvePluginCapability,
   installPluginFromDirectory
@@ -607,7 +607,7 @@ describe("TC-01 (#14954) — Thin-Core Anti-Bloat CI Guardrails", () => {
                 writeStderr: (c) => {
                   err += c
                 }
-              })
+              }).pipe(Effect.provide(PluginEvalRunnerLayer))
             )
             return {
               ok: code === 0,
@@ -995,6 +995,60 @@ describe("TC-01 (#14954) — Thin-Core Anti-Bloat CI Guardrails", () => {
     expect(bloatRes.violations.some((v) => v.includes('"telegraf"'))).toBe(true)
     expect(
       bloatRes.violations.some((v) => v.includes("runtime dependencies count 11 exceeds ceiling of 9"))
+    ).toBe(true)
+
+    // 3e. Rejects interior ManagedRuntime `.run*` escapes (`agentEnvRuntime.runPromise`, `customRuntime.runFork`,
+    //     and `runPromise` on a syncRunOnly boundary file) while permitting `runSyncExit` on `cliArgs.ts`
+    const runtimeEscapeRoot = buildSyntheticRepo()
+    fs.writeFileSync(
+      path.join(runtimeEscapeRoot, "apps/psionic-code/src/interiorEscape.ts"),
+      [
+        'import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"',
+        "const customRuntime = { runFork: (_e: unknown) => {} }",
+        "export const bad1 = (e: unknown) => agentEnvRuntime.runPromise(e as never)",
+        "export const bad2 = (e: unknown) => customRuntime.runFork(e as never)",
+        ""
+      ].join("\n")
+    )
+    fs.writeFileSync(
+      path.join(runtimeEscapeRoot, "apps/psionic-code/src/cliArgs.ts"),
+      [
+        "const syncPersistenceRuntime = { runSyncExit: (_e: unknown) => {}, runPromise: (_e: unknown) => {} }",
+        "export const okSync = (e: unknown) => syncPersistenceRuntime.runSyncExit(e as never)",
+        "export const badAsync = (e: unknown) => syncPersistenceRuntime.runPromise(e as never)",
+        ""
+      ].join("\n")
+    )
+    const runtimeEscapeRes = thinCore.auditThinCoreWorkspace({ rootDir: runtimeEscapeRoot })
+    expect(runtimeEscapeRes.ok).toBe(false)
+    expect(
+      runtimeEscapeRes.violations.some((v) =>
+        v.includes("interiorEscape.ts: 2 interior runtime.run* escape(s)")
+      )
+    ).toBe(true)
+    expect(
+      runtimeEscapeRes.violations.some((v) =>
+        v.includes("cliArgs.ts: syncRunOnly boundary forbids async/fork/agentEnvRuntime call(s) [L3:syncPersistenceRuntime.runPromise]")
+      )
+    ).toBe(true)
+
+    // 3f. Rejects multi-statement `;`-packed single lines (`>= 4` statements on a single line)
+    const packedRoot = buildSyntheticRepo()
+    fs.writeFileSync(
+      path.join(packedRoot, "apps/psionic-code/src/packedHack.ts"),
+      [
+        "export function packed(): number {",
+        "  const a = 1; const b = 2; const c = 3; const d = 4; return a + b + c + d;",
+        "}",
+        ""
+      ].join("\n")
+    )
+    const packedRes = thinCore.auditThinCoreWorkspace({ rootDir: packedRoot })
+    expect(packedRes.ok).toBe(false)
+    expect(
+      packedRes.violations.some((v) =>
+        v.includes("packedHack.ts: 1 multi-statement ;-packed line(s) [L2(5 stmts)]")
+      )
     ).toBe(true)
   }, 60_000)
 })

@@ -36,28 +36,12 @@ import {
   createDiffBlockRenderable,
   type ClassifiedDiffLine
 } from "../diff.ts"
-import {
-  LiveThroughputTracker,
-  PSIONIC_GLYPHS,
-  formatUserMessageForDisplay
-} from "../layout.ts"
-import {
-  createPsionicMarkdownRenderable,
-  prepareMarkdownForDisplay
-} from "../markdown.ts"
+import { LiveThroughputTracker, PSIONIC_GLYPHS, formatUserMessageForDisplay } from "../layout.ts"
+import { createPsionicMarkdownRenderable, prepareMarkdownForDisplay } from "../markdown.ts"
 import { evictChildFromContainer } from "../state/renderSlot.ts"
-import {
-  createTuiSessionStore,
-  type TurnRecord
-} from "../state/sessionStore.ts"
-import {
-  createPsionicSyntaxStyle,
-  createPsionicThinkingSyntaxStyle
-} from "../theme.ts"
-import {
-  createPsionicThinkingBlock,
-  type ThinkingBlockHandle
-} from "../thinkingBlock.ts"
+import { createTuiSessionStore, type TurnRecord } from "../state/sessionStore.ts"
+import { createPsionicSyntaxStyle, createPsionicThinkingSyntaxStyle } from "../theme.ts"
+import { createPsionicThinkingBlock, type ThinkingBlockHandle } from "../thinkingBlock.ts"
 import {
   BlinkingIndicatorController,
   defaultToolRendererRegistry,
@@ -98,7 +82,10 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
   const ensureSyntaxStyle = (): SyntaxStyle =>
     (syntaxStyle ??= createPsionicSyntaxStyle(renderer.nativeScene, deps.getTheme()))
   const ensureThinkingSyntaxStyle = (): SyntaxStyle =>
-    (thinkingSyntaxStyle ??= createPsionicThinkingSyntaxStyle(renderer.nativeScene, deps.getTheme()))
+    (thinkingSyntaxStyle ??= createPsionicThinkingSyntaxStyle(
+      renderer.nativeScene,
+      deps.getTheme()
+    ))
   const thinkingBlocks: Array<ThinkingBlockHandle> = []
   const nodeThinkingBlocks = new WeakMap<Renderable, Array<ThinkingBlockHandle>>()
 
@@ -118,7 +105,9 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
   let activeFlushScheduler: AdaptiveFlushScheduler | undefined
   let transcriptItemSeq = 0
 
-  const blinkController = new BlinkingIndicatorController({ prefersReducedMotion: deps.getReducedMotion() })
+  const blinkController = new BlinkingIndicatorController({
+    prefersReducedMotion: deps.getReducedMotion()
+  })
   const nextTranscriptItemId = (prefix: string): string => `${prefix}-${++transcriptItemSeq}`
 
   const registerFocusableBlock = (
@@ -148,7 +137,8 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
   }
 
   const isFocusableBlockVisible = (b: RegisteredFocusableBlock): boolean =>
-    !b.ownerNode.isDestroyed && (!b.wrapper || (!b.wrapper.isDestroyed && b.wrapper.getChildren().length > 0))
+    !b.ownerNode.isDestroyed &&
+    (!b.wrapper || (!b.wrapper.isDestroyed && b.wrapper.getChildren().length > 0))
 
   const pruneDestroyedFocusableBlocks = (): void => {
     for (let i = focusableBlocks.length - 1; i >= 0; i -= 1) {
@@ -258,7 +248,9 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     maxMountedItems: deps.maxMountedTranscriptItems,
     scrollViewport: {
       getScrollTop: () => scrollBox.scrollTop,
-      setScrollTop: (nextTop) => { scrollBox.scrollTop = Math.max(0, nextTop) }
+      setScrollTop: (nextTop) => {
+        scrollBox.scrollTop = Math.max(0, nextTop)
+      }
     },
     container: {
       add: (node, index) => scrollBox.add(node, index),
@@ -272,18 +264,35 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     },
     spacer: {
       createSpacer: (hiddenCount, direction) => {
-        const spacerBox = new BoxRenderable(renderer, { width: "100%", height: 1, paddingLeft: 2, paddingRight: 1 })
-        spacerBox.add(new TextRenderable(renderer, {
-          content: direction === "top" ? formatEarlierItemsIndicator(hiddenCount) : formatLaterItemsIndicator(hiddenCount),
-          fg: deps.getTheme().text.muted, width: "100%", height: 1, truncate: true, selectable: false
-        }))
+        const spacerBox = new BoxRenderable(renderer, {
+          width: "100%",
+          height: 1,
+          paddingLeft: 2,
+          paddingRight: 1
+        })
+        spacerBox.add(
+          new TextRenderable(renderer, {
+            content:
+              direction === "top"
+                ? formatEarlierItemsIndicator(hiddenCount)
+                : formatLaterItemsIndicator(hiddenCount),
+            fg: deps.getTheme().text.muted,
+            width: "100%",
+            height: 1,
+            truncate: true,
+            selectable: false
+          })
+        )
         return spacerBox
       },
       updateSpacer: (node, hiddenCount, direction) => {
         if (node instanceof BoxRenderable) {
           const child = node.getChildren()[0]
           if (child instanceof TextRenderable) {
-            child.content = direction === "top" ? formatEarlierItemsIndicator(hiddenCount) : formatLaterItemsIndicator(hiddenCount)
+            child.content =
+              direction === "top"
+                ? formatEarlierItemsIndicator(hiddenCount)
+                : formatLaterItemsIndicator(hiddenCount)
           }
         }
       }
@@ -370,7 +379,9 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     const prevIdx = prevBlock ? blocks.indexOf(prevBlock) : -1
     const nextIdx =
       prevIdx === -1
-        ? direction > 0 ? 0 : blocks.length - 1
+        ? direction > 0
+          ? 0
+          : blocks.length - 1
         : (prevIdx + direction + blocks.length) % blocks.length
     const nextBlock = blocks[nextIdx]!
     sessionStore.setFocusedBlockId(nextBlock.blockId)
@@ -403,9 +414,13 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
   }
 
   const buildToolRenderContext = (): ToolRenderContext => ({
-    theme: deps.getTheme(), verbose: verboseTranscript, blinkOn: blinkController.isBlinkOn(),
-    prefersReducedMotion: deps.getReducedMotion(), maxWidth: Math.max(40, (renderer.width || 100) - 4),
-    cwd: deps.getSession()?.getCwd() ?? process.cwd(), enableLinks: true,
+    theme: deps.getTheme(),
+    verbose: verboseTranscript,
+    blinkOn: blinkController.isBlinkOn(),
+    prefersReducedMotion: deps.getReducedMotion(),
+    maxWidth: Math.max(40, (renderer.width || 100) - 4),
+    cwd: deps.getSession()?.getCwd() ?? process.cwd(),
+    enableLinks: true,
     backgroundShortcutLabel: deps.getBackgroundShortcutLabel?.()
   })
 
@@ -463,8 +478,15 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
       typeof scrollBox.viewport.height === "number" && scrollBox.viewport.height > 0
         ? scrollBox.viewport.height
         : Math.max(10, (renderer.height || 30) - 8)
-    const distanceFromBottom = Math.max(0, scrollBox.scrollHeight - (scrollBox.scrollTop + viewportHeight))
-    const res = transcriptWindow.onScrollPosition({ scrollTop: scrollBox.scrollTop, scrollHeight: scrollBox.scrollHeight, viewportHeight })
+    const distanceFromBottom = Math.max(
+      0,
+      scrollBox.scrollHeight - (scrollBox.scrollTop + viewportHeight)
+    )
+    const res = transcriptWindow.onScrollPosition({
+      scrollTop: scrollBox.scrollTop,
+      scrollHeight: scrollBox.scrollHeight,
+      viewportHeight
+    })
     isFollowingTranscriptBottom = distanceFromBottom <= 2 && transcriptWindow.isFollowingTail()
     if (isFollowingTranscriptBottom) unseenTranscriptCount = 0
     syncScrollOverlays()
@@ -475,13 +497,16 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
   deps.jumpToBottomBar.onMouseDown = () => jumpTranscriptToBottom()
   scrollBox.verticalScrollBar.onChange = () => checkTranscriptScrollVirtualization()
   scrollBox.onMouseUp = (mouseEvent) => {
-    if (renderer.hasSelection && (renderer.getSelection()?.getSelectedText() ?? "").length > 0) return
+    if (renderer.hasSelection && (renderer.getSelection()?.getSelectedText() ?? "").length > 0)
+      return
     const hitUrl = renderer.getLinkAt(mouseEvent.x, mouseEvent.y)
     if (!hitUrl) return
     const opened = openExternalLinkSafe(hitUrl)
     if (opened.ok && opened.url) {
       deps.pushToast({
-        key: "osc8-link", tier: "info", durationMs: 3_000,
+        key: "osc8-link",
+        tier: "info",
+        durationMs: 3_000,
         message: opened.action === "opened" ? `Opened ${opened.url}` : `Copied link ${opened.url}`
       })
     }
@@ -489,15 +514,30 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
 
   const appendWelcomeHeader = (): void => {
     transcriptWindow.push({
-      id: nextTranscriptItemId("welcome"), kind: "welcome", estimatedLines: 4,
-      createNode: deps.buildWelcomeNode, onUnmount: deps.onWelcomeUnmounted
+      id: nextTranscriptItemId("welcome"),
+      kind: "welcome",
+      estimatedLines: 4,
+      createNode: deps.buildWelcomeNode,
+      onUnmount: deps.onWelcomeUnmounted
     })
   }
 
   const createNoticeNode = (text: string, color: string): BoxRenderable => {
-    const box = new BoxRenderable(renderer, { width: "100%", flexDirection: "column", paddingLeft: 3, paddingRight: 1 })
+    const box = new BoxRenderable(renderer, {
+      width: "100%",
+      flexDirection: "column",
+      paddingLeft: 3,
+      paddingRight: 1
+    })
     for (const line of text.split("\n")) {
-      box.add(new TextRenderable(renderer, { content: line.length > 0 ? line : " ", fg: color, width: "100%", wrapMode: "word" }))
+      box.add(
+        new TextRenderable(renderer, {
+          content: line.length > 0 ? line : " ",
+          fg: color,
+          width: "100%",
+          wrapMode: "word"
+        })
+      )
     }
     return box
   }
@@ -505,12 +545,16 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
   const appendNotice = (text: string, color?: string): void => {
     const effectiveColor = color ?? deps.getTheme().text.secondary
     transcriptWindow.push({
-      id: nextTranscriptItemId("notice"), kind: "notice",
+      id: nextTranscriptItemId("notice"),
+      kind: "notice",
       estimatedLines: Math.max(1, text.split("\n").length),
       createNode: () => createNoticeNode(text, effectiveColor)
     })
     deps.emitToScrollbackIfSplitFooter(() => createNoticeNode(text, effectiveColor))
-    if (!isFollowingTranscriptBottom) { unseenTranscriptCount += 1; syncScrollOverlays() }
+    if (!isFollowingTranscriptBottom) {
+      unseenTranscriptCount += 1
+      syncScrollOverlays()
+    }
     renderer.requestRender()
   }
 
@@ -528,40 +572,82 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
 
   const createMarkdownBlockNode = (markdown: string): BoxRenderable => {
     const theme = deps.getTheme()
-    const row = new BoxRenderable(renderer, { width: "100%", flexDirection: "row", alignItems: "flex-start", paddingLeft: 1, paddingRight: 1 })
-    row.add(new TextRenderable(renderer, { content: PSIONIC_GLYPHS.bullet, fg: theme.text.primary, width: 2, flexShrink: 0, height: 1, selectable: false }))
+    const row = new BoxRenderable(renderer, {
+      width: "100%",
+      flexDirection: "row",
+      alignItems: "flex-start",
+      paddingLeft: 1,
+      paddingRight: 1
+    })
+    row.add(
+      new TextRenderable(renderer, {
+        content: PSIONIC_GLYPHS.bullet,
+        fg: theme.text.primary,
+        width: 2,
+        flexShrink: 0,
+        height: 1,
+        selectable: false
+      })
+    )
     const bodyCol = new BoxRenderable(renderer, { flexGrow: 1, flexDirection: "column" })
-    bodyCol.add(createPsionicMarkdownRenderable(renderer, ensureSyntaxStyle(), theme, {
-      content: prepareMarkdownForDisplay(markdown),
-      streaming: false,
-      cwd: deps.getSession()?.getCwd() ?? process.cwd(),
-      onCodeCopied: notifyCodeBlockCopied
-    }))
+    bodyCol.add(
+      createPsionicMarkdownRenderable(renderer, ensureSyntaxStyle(), theme, {
+        content: prepareMarkdownForDisplay(markdown),
+        streaming: false,
+        cwd: deps.getSession()?.getCwd() ?? process.cwd(),
+        onCodeCopied: notifyCodeBlockCopied
+      })
+    )
     row.add(bodyCol)
     return row
   }
 
   const appendMarkdownBlock = (markdown: string): void => {
     transcriptWindow.push({
-      id: nextTranscriptItemId("md"), kind: "markdown",
+      id: nextTranscriptItemId("md"),
+      kind: "markdown",
       estimatedLines: Math.max(2, markdown.split("\n").length),
       createNode: () => createMarkdownBlockNode(markdown)
     })
     deps.emitToScrollbackIfSplitFooter(() => createMarkdownBlockNode(markdown))
-    if (!isFollowingTranscriptBottom) { unseenTranscriptCount += 1; syncScrollOverlays() }
+    if (!isFollowingTranscriptBottom) {
+      unseenTranscriptCount += 1
+      syncScrollOverlays()
+    }
     renderer.requestRender()
   }
 
   const createUserMessageNode = (displayText: string): BoxRenderable => {
     const theme = deps.getTheme()
     const row = new BoxRenderable(renderer, {
-      width: "100%", marginTop: 1, backgroundColor: theme.surface.userMessage,
-      paddingLeft: 1, paddingRight: 1, flexDirection: "row", alignItems: "flex-start"
+      width: "100%",
+      marginTop: 1,
+      backgroundColor: theme.surface.userMessage,
+      paddingLeft: 1,
+      paddingRight: 1,
+      flexDirection: "row",
+      alignItems: "flex-start"
     })
-    row.add(new TextRenderable(renderer, { content: PSIONIC_GLYPHS.pointer, fg: theme.text.subtle, width: 2, flexShrink: 0, height: 1, selectable: false }))
+    row.add(
+      new TextRenderable(renderer, {
+        content: PSIONIC_GLYPHS.pointer,
+        fg: theme.text.subtle,
+        width: 2,
+        flexShrink: 0,
+        height: 1,
+        selectable: false
+      })
+    )
     const spans = findComposerPillSpans(displayText)
     if (spans.length === 0) {
-      row.add(new TextRenderable(renderer, { content: displayText, fg: theme.text.userPrompt, flexGrow: 1, wrapMode: "word" }))
+      row.add(
+        new TextRenderable(renderer, {
+          content: displayText,
+          fg: theme.text.userPrompt,
+          flexGrow: 1,
+          wrapMode: "word"
+        })
+      )
       return row
     }
     const osc8Enabled = deps.getOsc8HyperlinksEnabled?.() ?? true
@@ -587,7 +673,14 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     if (cursor < displayText.length) {
       chunks.push(fg(theme.text.userPrompt)(displayText.slice(cursor)))
     }
-    row.add(new TextRenderable(renderer, { content: new StyledText(chunks), fg: theme.text.userPrompt, flexGrow: 1, wrapMode: "word" }))
+    row.add(
+      new TextRenderable(renderer, {
+        content: new StyledText(chunks),
+        fg: theme.text.userPrompt,
+        flexGrow: 1,
+        wrapMode: "word"
+      })
+    )
     return row
   }
 
@@ -596,7 +689,8 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     currentStickyPrompt = displayText
     if (!transcriptWindow.isFollowingTail()) transcriptWindow.jumpToBottom()
     transcriptWindow.push({
-      id: nextTranscriptItemId("prompt"), kind: "prompt",
+      id: nextTranscriptItemId("prompt"),
+      kind: "prompt",
       estimatedLines: Math.max(2, displayText.split("\n").length + 1),
       createNode: () => createUserMessageNode(displayText)
     })
@@ -610,7 +704,9 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
   const appendDiffBlock = (lines: ReadonlyArray<ClassifiedDiffLine>): void => {
     if (lines.length === 0) return
     transcriptWindow.push({
-      id: nextTranscriptItemId("diff"), kind: "diff", estimatedLines: Math.max(2, lines.length),
+      id: nextTranscriptItemId("diff"),
+      kind: "diff",
+      estimatedLines: Math.max(2, lines.length),
       createNode: () => createDiffBlockRenderable(renderer, deps.getTheme(), lines)
     })
     renderer.requestRender()
@@ -622,7 +718,11 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     let activeStepId: string | undefined
     let pendingDetail: string | undefined
     const fmt = (raw: string): string => {
-      const clean = raw.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim()
+      const clean = raw
+        .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+        .replace(/[\r\n]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
       return clean.length > 110 ? `${clean.slice(0, 109)}…` : clean
     }
     return {
@@ -647,22 +747,67 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
         stepStreamed.delete(stepId)
         const initialDetail = pendingDetail ?? "Running…"
         pendingDetail = undefined
-        const box = new BoxRenderable(renderer, { width: "100%", flexDirection: "column", paddingLeft: 1, paddingRight: 1 })
-        const headerRow = new BoxRenderable(renderer, { width: "100%", flexDirection: "row", alignItems: "flex-start" })
-        const dot = new TextRenderable(renderer, { content: PSIONIC_GLYPHS.bullet, fg: theme.text.accent, width: 2, flexShrink: 0, height: 1 })
+        const box = new BoxRenderable(renderer, {
+          width: "100%",
+          flexDirection: "column",
+          paddingLeft: 1,
+          paddingRight: 1
+        })
+        const headerRow = new BoxRenderable(renderer, {
+          width: "100%",
+          flexDirection: "row",
+          alignItems: "flex-start"
+        })
+        const dot = new TextRenderable(renderer, {
+          content: PSIONIC_GLYPHS.bullet,
+          fg: theme.text.accent,
+          width: 2,
+          flexShrink: 0,
+          height: 1
+        })
         headerRow.add(dot)
-        headerRow.add(new TextRenderable(renderer, { content: t`${bold(fg(theme.text.primary)(commandLabel))}`, flexGrow: 1, wrapMode: "word" }))
-        const resultRow = new BoxRenderable(renderer, { width: "100%", flexDirection: "row", alignItems: "flex-start" })
-        resultRow.add(new TextRenderable(renderer, { content: PSIONIC_GLYPHS.resultConnector, fg: theme.text.subtle, width: 5, flexShrink: 0, height: 1 }))
-        const result = new TextRenderable(renderer, { content: initialDetail, fg: theme.text.muted, flexGrow: 1, wrapMode: "word" })
+        headerRow.add(
+          new TextRenderable(renderer, {
+            content: t`${bold(fg(theme.text.primary)(commandLabel))}`,
+            flexGrow: 1,
+            wrapMode: "word"
+          })
+        )
+        const resultRow = new BoxRenderable(renderer, {
+          width: "100%",
+          flexDirection: "row",
+          alignItems: "flex-start"
+        })
+        resultRow.add(
+          new TextRenderable(renderer, {
+            content: PSIONIC_GLYPHS.resultConnector,
+            fg: theme.text.subtle,
+            width: 5,
+            flexShrink: 0,
+            height: 1
+          })
+        )
+        const result = new TextRenderable(renderer, {
+          content: initialDetail,
+          fg: theme.text.muted,
+          flexGrow: 1,
+          wrapMode: "word"
+        })
         resultRow.add(result)
         box.add(headerRow)
         box.add(resultRow)
         const row: ToolTreeRow = { box, dot, result }
         stepRows.set(stepId, row)
         transcriptWindow.push({
-          id: nextTranscriptItemId("tbench-step"), kind: "tool", estimatedLines: 2, initialNode: row.box,
-          createNode: () => createNoticeNode(`${commandLabel}: ${String(row.result.content)}`, deps.getTheme().text.secondary)
+          id: nextTranscriptItemId("tbench-step"),
+          kind: "tool",
+          estimatedLines: 2,
+          initialNode: row.box,
+          createNode: () =>
+            createNoticeNode(
+              `${commandLabel}: ${String(row.result.content)}`,
+              deps.getTheme().text.secondary
+            )
         })
         renderer.requestRender()
       },
@@ -687,18 +832,27 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
         if (activeStepId === stepId) activeStepId = undefined
         pendingDetail = undefined
         const ok = result.exitCode === 0 && !result.timedOut
-        const firstLine = result.output.split(/\r?\n/).map((l) => l.trim()).find((l) => l.length > 0) ?? (ok ? "ok" : `exit ${result.exitCode}`)
+        const firstLine =
+          result.output
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .find((l) => l.length > 0) ?? (ok ? "ok" : `exit ${result.exitCode}`)
         const preview = fmt(firstLine)
         if (row) {
           row.dot.fg = ok ? theme.feedback.success : theme.feedback.error
           row.result.content = result.timedOut ? `timed out · ${preview}` : preview
           row.result.fg = ok ? theme.text.secondary : theme.feedback.error
         } else {
-          appendNotice(`${result.commandLabel}: ${preview}`, ok ? theme.text.secondary : theme.feedback.error)
+          appendNotice(
+            `${result.commandLabel}: ${preview}`,
+            ok ? theme.text.secondary : theme.feedback.error
+          )
         }
         renderer.requestRender()
       },
-      onMarkdownNotice: (md) => { if (!deps.isClosing()) appendMarkdownBlock(md) }
+      onMarkdownNotice: (md) => {
+        if (!deps.isClosing()) appendMarkdownBlock(md)
+      }
     }
   }
 
@@ -793,10 +947,34 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
 
   const beginLiveTurn = (turnId: number, prompt?: string): LiveTurnBlockHandle => {
     const theme = deps.getTheme()
-    const turnBox = new BoxRenderable(renderer, { id: `psionic-turn-${turnId}`, width: "100%", marginTop: 1, flexDirection: "column" })
-    const turnContent = new BoxRenderable(renderer, { id: `psionic-turn-content-${turnId}`, width: "100%", flexDirection: "column", gap: 1 })
-    const turnFooter = new BoxRenderable(renderer, { id: `psionic-turn-footer-${turnId}`, width: "100%", height: 1, flexDirection: "row", justifyContent: "flex-end", paddingLeft: 1, paddingRight: 2 })
-    const metricsText = new TextRenderable(renderer, { id: `psionic-turn-metrics-${turnId}`, content: "", fg: theme.text.muted, height: 1, selectable: false })
+    const turnBox = new BoxRenderable(renderer, {
+      id: `psionic-turn-${turnId}`,
+      width: "100%",
+      marginTop: 1,
+      flexDirection: "column"
+    })
+    const turnContent = new BoxRenderable(renderer, {
+      id: `psionic-turn-content-${turnId}`,
+      width: "100%",
+      flexDirection: "column",
+      gap: 1
+    })
+    const turnFooter = new BoxRenderable(renderer, {
+      id: `psionic-turn-footer-${turnId}`,
+      width: "100%",
+      height: 1,
+      flexDirection: "row",
+      justifyContent: "flex-end",
+      paddingLeft: 1,
+      paddingRight: 2
+    })
+    const metricsText = new TextRenderable(renderer, {
+      id: `psionic-turn-metrics-${turnId}`,
+      content: "",
+      fg: theme.text.muted,
+      height: 1,
+      selectable: false
+    })
     turnFooter.add(metricsText)
     turnBox.add(turnContent)
     turnBox.add(turnFooter)
@@ -833,15 +1011,22 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     let turnFinalText = ""
 
     transcriptWindow.push({
-      id: turnItemId, kind: "turn", estimatedLines: 4, initialNode: turnBox, pinned: true,
+      id: turnItemId,
+      kind: "turn",
+      estimatedLines: 4,
+      initialNode: turnBox,
+      pinned: true,
       createNode: () => {
         const stored = sessionStore.getTurn(turnItemId)
         if (stored && stored.parts.length > 0) return buildTurnBoxFromRecord(stored)
         return buildStaticTurnBox({
           turnId: turnItemId,
-          reasoning: finalizedReasoningSnapshot, reasoningElapsedMs: finalizedReasoningElapsedMs,
+          reasoning: finalizedReasoningSnapshot,
+          reasoningElapsedMs: finalizedReasoningElapsedMs,
           preToolSteps: preToolSteps.length > 0 ? [...preToolSteps] : undefined,
-          tools: liveToolManager.getCompletedInputs(), reply: turnFinalText, metrics: finalizedMetricsSnapshot
+          tools: liveToolManager.getCompletedInputs(),
+          reply: turnFinalText,
+          metrics: finalizedMetricsSnapshot
         })
       }
     })
@@ -863,9 +1048,17 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     const ensureThinkingBlock = (): ThinkingBlockHandle => {
       if (thinkingBlock) return thinkingBlock
       stepIndex += 1
-      const block = createPsionicThinkingBlock(renderer, ensureThinkingSyntaxStyle(), deps.getTheme(), {
-        idPrefix: `psionic-thinking-${turnId}-${stepIndex}`, content: "", streaming: true, initialOpen: false
-      })
+      const block = createPsionicThinkingBlock(
+        renderer,
+        ensureThinkingSyntaxStyle(),
+        deps.getTheme(),
+        {
+          idPrefix: `psionic-thinking-${turnId}-${stepIndex}`,
+          content: "",
+          streaming: true,
+          initialOpen: false
+        }
+      )
       registerThinkingBlock(turnBox, block)
       thinkingBlock = block
       turnContent.add(block.box)
@@ -876,8 +1069,24 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
       if (liveMarkdown) return liveMarkdown
       const currentTheme = deps.getTheme()
       stepIndex += 1
-      replyBox = new BoxRenderable(renderer, { id: `psionic-reply-${turnId}-${stepIndex}`, width: "100%", flexDirection: "row", alignItems: "flex-start", paddingLeft: 1, paddingRight: 1 })
-      replyBox.add(new TextRenderable(renderer, { content: PSIONIC_GLYPHS.bullet, fg: currentTheme.text.primary, width: 2, flexShrink: 0, height: 1, selectable: false }))
+      replyBox = new BoxRenderable(renderer, {
+        id: `psionic-reply-${turnId}-${stepIndex}`,
+        width: "100%",
+        flexDirection: "row",
+        alignItems: "flex-start",
+        paddingLeft: 1,
+        paddingRight: 1
+      })
+      replyBox.add(
+        new TextRenderable(renderer, {
+          content: PSIONIC_GLYPHS.bullet,
+          fg: currentTheme.text.primary,
+          width: 2,
+          flexShrink: 0,
+          height: 1,
+          selectable: false
+        })
+      )
       const bodyCol = new BoxRenderable(renderer, { flexGrow: 1, flexDirection: "column" })
       liveMarkdown = createPsionicMarkdownRenderable(renderer, ensureSyntaxStyle(), currentTheme, {
         id: `psionic-reply-md-${turnId}-${stepIndex}`,
@@ -914,18 +1123,27 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
         replyDirty = false
         didUpdate = true
       }
-      if (didUpdate) { updateLiveMetrics(now); renderer.requestRender() }
+      if (didUpdate) {
+        updateLiveMetrics(now)
+        renderer.requestRender()
+      }
     }
 
     const streamFlushScheduler = new AdaptiveFlushScheduler({
-      onFlush: paintStreamBuffers, baseIntervalMs: 32, burstIntervalMs: 80, heavyBurstIntervalMs: 120, blurredIntervalMs: 120
+      onFlush: paintStreamBuffers,
+      baseIntervalMs: 32,
+      burstIntervalMs: 80,
+      heavyBurstIntervalMs: 120,
+      blurredIntervalMs: 120
     })
     streamFlushScheduler.setTerminalFocused(terminalFocused)
     activeFlushScheduler = streamFlushScheduler
 
     const finalizeThinkingHeader = (): void => {
       if (reasoningFinalized) return
-      const elapsedMs = reasoningStartedAt ? Date.now() - reasoningStartedAt : currentRoundReasoningElapsedMs
+      const elapsedMs = reasoningStartedAt
+        ? Date.now() - reasoningStartedAt
+        : currentRoundReasoningElapsedMs
       if (accumulatedReasoning.trim().length > 0) {
         sessionStore.finalizeThinking(turnItemId, elapsedMs, accumulatedReasoning.trim())
       }
@@ -936,7 +1154,10 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
       thinkingBlock.finalize(resolvedElapsed, accumulatedReasoning)
     }
 
-    const flushStreamBuffers = (): void => { streamFlushScheduler.flushNow(); paintStreamBuffers() }
+    const flushStreamBuffers = (): void => {
+      streamFlushScheduler.flushNow()
+      paintStreamBuffers()
+    }
 
     const resetRoundBlocksForNextStep = (): void => {
       flushStreamBuffers()
@@ -949,7 +1170,9 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
       if (roundReasoning.length > 0 || roundProse.length > 0) {
         preToolSteps.push({
           ...(roundReasoning.length > 0 ? { reasoning: roundReasoning } : {}),
-          ...(roundReasoning.length > 0 && currentRoundReasoningElapsedMs !== undefined ? { reasoningElapsedMs: currentRoundReasoningElapsedMs } : {}),
+          ...(roundReasoning.length > 0 && currentRoundReasoningElapsedMs !== undefined
+            ? { reasoningElapsedMs: currentRoundReasoningElapsedMs }
+            : {}),
           ...(roundProse.length > 0 ? { prose: accumulated } : {}),
           toolCountBeforeNext: liveToolManager.getCompletedInputs().length
         })
@@ -959,11 +1182,21 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
         if (accumulated.length > 0) liveMarkdown.content = prepareMarkdownForDisplay(accumulated)
         liveMarkdown.streaming = false
       }
-      thinkingBlock = undefined; replyBox = undefined; liveMarkdown = undefined
-      activeStepNoticeBox = undefined; activeStepNoticeText = undefined
-      accumulated = ""; accumulatedReasoning = ""; currentRoundReasoningElapsedMs = undefined
-      reasoningDirty = false; replyDirty = false; reasoningStartedAt = undefined; reasoningFinalized = false
-      throughputTracker.pauseForTools(); lastMetricsAt = 0; metricsText.content = ""
+      thinkingBlock = undefined
+      replyBox = undefined
+      liveMarkdown = undefined
+      activeStepNoticeBox = undefined
+      activeStepNoticeText = undefined
+      accumulated = ""
+      accumulatedReasoning = ""
+      currentRoundReasoningElapsedMs = undefined
+      reasoningDirty = false
+      replyDirty = false
+      reasoningStartedAt = undefined
+      reasoningFinalized = false
+      throughputTracker.pauseForTools()
+      lastMetricsAt = 0
+      metricsText.content = ""
     }
 
     const discardCurrentRoundBlocks = (): void => {
@@ -1006,10 +1239,29 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     let activeStepNoticeText: TextRenderable | undefined
 
     return {
-      turnItemId, turnBox, turnContent, metricsText, liveToolManager, preToolSteps, throughputTracker, streamFlushScheduler,
-      recordThinkingDelta: (delta) => { activeStepNoticeBox = undefined; activeStepNoticeText = undefined; sessionStore.appendThinkingDelta(turnItemId, delta) },
-      recordProseDelta: (delta) => { activeStepNoticeBox = undefined; activeStepNoticeText = undefined; sessionStore.appendProseDelta(turnItemId, delta) },
-      recordToolPart: (call) => { activeStepNoticeBox = undefined; activeStepNoticeText = undefined; sessionStore.upsertToolPart(turnItemId, call) },
+      turnItemId,
+      turnBox,
+      turnContent,
+      metricsText,
+      liveToolManager,
+      preToolSteps,
+      throughputTracker,
+      streamFlushScheduler,
+      recordThinkingDelta: (delta) => {
+        activeStepNoticeBox = undefined
+        activeStepNoticeText = undefined
+        sessionStore.appendThinkingDelta(turnItemId, delta)
+      },
+      recordProseDelta: (delta) => {
+        activeStepNoticeBox = undefined
+        activeStepNoticeText = undefined
+        sessionStore.appendProseDelta(turnItemId, delta)
+      },
+      recordToolPart: (call) => {
+        activeStepNoticeBox = undefined
+        activeStepNoticeText = undefined
+        sessionStore.upsertToolPart(turnItemId, call)
+      },
       appendTurnNotice: (text, color) => {
         const trimmed = text.trim()
         if (trimmed.length > 0) {
@@ -1020,8 +1272,18 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
             activeStepNoticeText.content = singleLine
             activeStepNoticeText.fg = resolvedColor
           } else {
-            const box = new BoxRenderable(renderer, { width: "100%", flexDirection: "column", paddingLeft: 3, paddingRight: 1 })
-            const txt = new TextRenderable(renderer, { content: singleLine, fg: resolvedColor, width: "100%", wrapMode: "word" })
+            const box = new BoxRenderable(renderer, {
+              width: "100%",
+              flexDirection: "column",
+              paddingLeft: 3,
+              paddingRight: 1
+            })
+            const txt = new TextRenderable(renderer, {
+              content: singleLine,
+              fg: resolvedColor,
+              width: "100%",
+              wrapMode: "word"
+            })
             box.add(txt)
             activeStepNoticeBox = box
             activeStepNoticeText = txt
@@ -1030,28 +1292,45 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
         }
       },
       getTurnParts: () => sessionStore.getTurn(turnItemId)?.parts ?? [],
-      ensureThinkingBlock, ensureReplyBlock,
-      getThinkingBlock: () => thinkingBlock, getReplyBox: () => replyBox, getLiveMarkdown: () => liveMarkdown,
+      ensureThinkingBlock,
+      ensureReplyBlock,
+      getThinkingBlock: () => thinkingBlock,
+      getReplyBox: () => replyBox,
+      getLiveMarkdown: () => liveMarkdown,
       setLiveState: (patch) => {
         if (patch.accumulated !== undefined) accumulated = patch.accumulated
-        if (patch.accumulatedReasoning !== undefined) accumulatedReasoning = patch.accumulatedReasoning
+        if (patch.accumulatedReasoning !== undefined)
+          accumulatedReasoning = patch.accumulatedReasoning
         if (patch.reasoningDirty !== undefined) reasoningDirty = patch.reasoningDirty
         if (patch.replyDirty !== undefined) replyDirty = patch.replyDirty
         if (patch.reasoningStartedAt !== undefined) reasoningStartedAt = patch.reasoningStartedAt
         if (patch.reasoningFinalized !== undefined) reasoningFinalized = patch.reasoningFinalized
-        if (patch.finalizedReasoningSnapshot !== undefined) finalizedReasoningSnapshot = patch.finalizedReasoningSnapshot
-        if (patch.finalizedReasoningElapsedMs !== undefined) finalizedReasoningElapsedMs = patch.finalizedReasoningElapsedMs
-        if (patch.finalizedMetricsSnapshot !== undefined) finalizedMetricsSnapshot = patch.finalizedMetricsSnapshot
+        if (patch.finalizedReasoningSnapshot !== undefined)
+          finalizedReasoningSnapshot = patch.finalizedReasoningSnapshot
+        if (patch.finalizedReasoningElapsedMs !== undefined)
+          finalizedReasoningElapsedMs = patch.finalizedReasoningElapsedMs
+        if (patch.finalizedMetricsSnapshot !== undefined)
+          finalizedMetricsSnapshot = patch.finalizedMetricsSnapshot
         if (patch.turnFinalText !== undefined) turnFinalText = patch.turnFinalText
       },
       getLiveState: () => ({
-        accumulated, accumulatedReasoning, reasoningStartedAt, reasoningFinalized,
-        currentRoundReasoningElapsedMs, finalizedReasoningSnapshot, finalizedReasoningElapsedMs, turnFinalText
+        accumulated,
+        accumulatedReasoning,
+        reasoningStartedAt,
+        reasoningFinalized,
+        currentRoundReasoningElapsedMs,
+        finalizedReasoningSnapshot,
+        finalizedReasoningElapsedMs,
+        turnFinalText
       }),
       updateLiveMetrics,
-      scheduleStreamFlush: (deltaChars, immediate = false) => streamFlushScheduler.notifyChunk(deltaChars, immediate),
+      scheduleStreamFlush: (deltaChars, immediate = false) =>
+        streamFlushScheduler.notifyChunk(deltaChars, immediate),
       clearStreamFlushTimer: () => streamFlushScheduler.cancel(),
-      flushStreamBuffers, finalizeThinkingHeader, resetRoundBlocksForNextStep, discardCurrentRoundBlocks,
+      flushStreamBuffers,
+      finalizeThinkingHeader,
+      resetRoundBlocksForNextStep,
+      discardCurrentRoundBlocks,
       finalizeTurnItem: (snapshot) => {
         const completed = sessionStore.completeTurn(turnItemId, {
           finalText: snapshot.reply,
@@ -1063,10 +1342,17 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
           pinned: false,
           estimatedLines: completed
             ? estimateRecordLines(completed)
-            : Math.max(3, (snapshot.preToolSteps?.length ?? 0) * 3 + snapshot.tools.length * 2 + snapshot.reply.split("\n").length)
+            : Math.max(
+                3,
+                (snapshot.preToolSteps?.length ?? 0) * 3 +
+                  snapshot.tools.length * 2 +
+                  snapshot.reply.split("\n").length
+              )
         })
         deps.emitToScrollbackIfSplitFooter(() =>
-          completed ? buildTurnBoxFromRecord(completed) : buildStaticTurnBox({ ...snapshot, turnId: turnItemId })
+          completed
+            ? buildTurnBoxFromRecord(completed)
+            : buildStaticTurnBox({ ...snapshot, turnId: turnItemId })
         )
       },
       interruptTurnItem: (cancelledText) => {
@@ -1093,8 +1379,12 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
   }
 
   return {
-    sessionStore, transcriptWindow, blinkController, nextTranscriptItemId,
-    getSyntaxStyle: ensureSyntaxStyle, getThinkingSyntaxStyle: ensureThinkingSyntaxStyle,
+    sessionStore,
+    transcriptWindow,
+    blinkController,
+    nextTranscriptItemId,
+    getSyntaxStyle: ensureSyntaxStyle,
+    getThinkingSyntaxStyle: ensureThinkingSyntaxStyle,
     isVerbose: () => verboseTranscript,
     setVerbose: (next) => {
       verboseTranscript = next
@@ -1124,8 +1414,12 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
         for (const block of thinkingBlocks) block.setOpen(showThinking, true)
       }
     },
-    setTerminalFocused: (focused) => { terminalFocused = focused; activeFlushScheduler?.setTerminalFocused(focused) },
-    buildToolRenderContext, syncScrollOverlays,
+    setTerminalFocused: (focused) => {
+      terminalFocused = focused
+      activeFlushScheduler?.setTerminalFocused(focused)
+    },
+    buildToolRenderContext,
+    syncScrollOverlays,
     refreshThinkingHeaders: (width?: number) => {
       pruneDestroyedThinkingBlocks()
       const maxWidth =
@@ -1134,12 +1428,29 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
           : undefined
       for (const block of thinkingBlocks) block.refreshHeader(maxWidth)
     },
-    jumpTranscriptToBottom, checkTranscriptScrollVirtualization,
-    appendWelcomeHeader, createNoticeNode, appendNotice, createMarkdownBlockNode, appendMarkdownBlock,
-    appendUserMessage, appendDiffBlock, createTBenchProgressCallbacks, buildStaticTurnBox,
-    replayRestoredSession, rebuildTranscriptFromSession, clearForNewSession, beginLiveTurn,
-    setActiveTurnLiveTools: (mgr) => { activeTurnLiveTools = mgr },
-    getFocusedBlockId, focusNextToolBlock, focusPrevToolBlock, toggleFocusedToolBlock, clearFocusedToolBlock,
+    jumpTranscriptToBottom,
+    checkTranscriptScrollVirtualization,
+    appendWelcomeHeader,
+    createNoticeNode,
+    appendNotice,
+    createMarkdownBlockNode,
+    appendMarkdownBlock,
+    appendUserMessage,
+    appendDiffBlock,
+    createTBenchProgressCallbacks,
+    buildStaticTurnBox,
+    replayRestoredSession,
+    rebuildTranscriptFromSession,
+    clearForNewSession,
+    beginLiveTurn,
+    setActiveTurnLiveTools: (mgr) => {
+      activeTurnLiveTools = mgr
+    },
+    getFocusedBlockId,
+    focusNextToolBlock,
+    focusPrevToolBlock,
+    toggleFocusedToolBlock,
+    clearFocusedToolBlock,
     onThemeChanged: () => {
       const theme = deps.getTheme()
       syntaxStyle = createPsionicSyntaxStyle(renderer.nativeScene, theme)

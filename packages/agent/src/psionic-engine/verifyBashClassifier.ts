@@ -16,9 +16,7 @@ export interface VerifySubagentTraceStats {
   readonly blockedMutationAttempts: number
 }
 
-function splitVerifyShellChainSegments(
-  command: string
-):
+function splitVerifyShellChainSegments(command: string):
   | {
       readonly ok: true
       readonly segments: ReadonlyArray<string>
@@ -55,7 +53,8 @@ function splitVerifyShellChainSegments(
       if (ch === "`" || (ch === "$" && next === "(")) {
         return {
           ok: false,
-          reason: "Command substitution (`...` / $(...)) is forbidden in read-only verify bash checks."
+          reason:
+            "Command substitution (`...` / $(...)) is forbidden in read-only verify bash checks."
         }
       }
       if (ch === '"') inDouble = false
@@ -87,7 +86,8 @@ function splitVerifyShellChainSegments(
     if (ch === "`" || (ch === "$" && next === "(")) {
       return {
         ok: false,
-        reason: "Command substitution (`...` / $(...)) is forbidden in read-only verify bash checks."
+        reason:
+          "Command substitution (`...` / $(...)) is forbidden in read-only verify bash checks."
       }
     }
     if ((ch === "<" || ch === ">" || ch === "=") && next === "(") {
@@ -348,10 +348,7 @@ function isForbiddenJsRuntimeCodeExecFlag(arg: string): boolean {
   return false
 }
 
-function isAllowedVerifyDirectCheckRunner(
-  binBase: string,
-  args: ReadonlyArray<string>
-): boolean {
+function isAllowedVerifyDirectCheckRunner(binBase: string, args: ReadonlyArray<string>): boolean {
   if (binBase === "vitest") {
     return !args.some(
       (a) =>
@@ -523,7 +520,10 @@ function isAllowedVerifySegment(segment: string): {
     const effectiveSub = sub === "run" ? rest[idx + 1] : sub
     const effectiveArgs = sub === "run" ? rest.slice(idx + 2) : rest.slice(idx + 1)
     if (!effectiveSub) {
-      return { allowed: false, reason: `Missing script name after '${binBase} run' in verify check.` }
+      return {
+        allowed: false,
+        reason: `Missing script name after '${binBase} run' in verify check.`
+      }
     }
     if (
       SAFE_VERIFY_SCRIPT_RE.test(effectiveSub) ||
@@ -577,10 +577,7 @@ function isAllowedVerifySegment(segment: string): {
   }
 }
 
-function isAuthoritativeDirectCheckRunner(
-  binBase: string,
-  args: ReadonlyArray<string>
-): boolean {
+function isAuthoritativeDirectCheckRunner(binBase: string, args: ReadonlyArray<string>): boolean {
   if (binBase === "diff" || binBase === "true" || binBase === "false") {
     return false
   }

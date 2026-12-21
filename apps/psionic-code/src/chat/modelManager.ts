@@ -32,10 +32,7 @@ import {
   type PsionicHardwareSelectionReport
 } from "@openagentsinc/agent/sidecars/catalog.ts"
 import { probeHardware } from "@openagentsinc/agent/sidecars/hardware.ts"
-import {
-  isExperimentalMistral5NanoEnabled,
-  isExperimentalMuseGlimmerEnabled
-} from "../features.ts"
+import { isExperimentalMistral5NanoEnabled, isExperimentalMuseGlimmerEnabled } from "../features.ts"
 import {
   MISTRAL_5_NANO_MODEL_PACK,
   MUSE_GLIMMER_1_5_MODEL_PACK,
@@ -167,7 +164,9 @@ function emitJobUpdate(snapshot: ActiveModelDownloadSnapshot): void {
   }
 }
 
-export function getActiveModelDownload(id: ManagedModelId): ActiveModelDownloadSnapshot | undefined {
+export function getActiveModelDownload(
+  id: ManagedModelId
+): ActiveModelDownloadSnapshot | undefined {
   return activeJobs.get(id)?.snapshot
 }
 
@@ -221,13 +220,15 @@ export function formatHardwareSummaryLine(hw: PsionicHardwareSelectionReport): s
   return `${backend} · ${ram} · ${disk}`
 }
 
-export async function inspectLocalModelsCatalog(options: {
-  readonly homeDir?: string | undefined
-  readonly env?: NodeJS.ProcessEnv | undefined
-  readonly fetchImpl?: typeof fetch | undefined
-  readonly activeModelId?: string | undefined
-  readonly probeHardwareFn?: (() => Promise<PsionicHardwareSelectionReport>) | undefined
-} = {}): Promise<LocalModelsCatalogSnapshot> {
+export async function inspectLocalModelsCatalog(
+  options: {
+    readonly homeDir?: string | undefined
+    readonly env?: NodeJS.ProcessEnv | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+    readonly activeModelId?: string | undefined
+    readonly probeHardwareFn?: (() => Promise<PsionicHardwareSelectionReport>) | undefined
+  } = {}
+): Promise<LocalModelsCatalogSnapshot> {
   const homeDir = options.homeDir ?? os.homedir()
   const env = options.env ?? process.env
   const fetchImpl = options.fetchImpl ?? fetch
@@ -251,7 +252,9 @@ export async function inspectLocalModelsCatalog(options: {
   const qwen4Paths = resolveSharedQwen4Paths({ homeDir, env, bundledBinDirs })
   const qwen4Walk = walkDirectoryBytes(qwen4Dir)
   const pq4aBaseVariant = PQ4A_MODEL_PACK.selectBaseVariant(hw)
-  const pq4aPlanned = pq4aBaseVariant ? buildPlannedPack(PQ4A_MODEL_PACK, pq4aBaseVariant) : undefined
+  const pq4aPlanned = pq4aBaseVariant
+    ? buildPlannedPack(PQ4A_MODEL_PACK, pq4aBaseVariant)
+    : undefined
   const pq4aExpectedBytes = pq4aPlanned?.totalBytes ?? 36_300_000_000
 
   const loraPath =
@@ -274,8 +277,7 @@ export async function inspectLocalModelsCatalog(options: {
             : "not-installed"
 
   const upgradeAvailable =
-    (pq4aState === "loaded" || pq4aState === "installed") &&
-    ckpt.status !== "latest"
+    (pq4aState === "loaded" || pq4aState === "installed") && ckpt.status !== "latest"
   const ignoredUpgrade = prefs?.ignoredModelUpgradeId === "pq4a-1217-v35"
 
   const pq4aEntry: ManagedLocalModelEntry = {
@@ -320,8 +322,7 @@ export async function inspectLocalModelsCatalog(options: {
       dirPath: qwen4Dir,
       onDiskBytes: qwen4Walk.totalBytes,
       expectedBytes: Math.max(qwen4Walk.totalBytes, pq4aExpectedBytes),
-      partialBytes:
-        pq4aState === "partial" ? qwen4Walk.totalBytes : qwen4Walk.partBytes,
+      partialBytes: pq4aState === "partial" ? qwen4Walk.totalBytes : qwen4Walk.partBytes,
       partFileCount: qwen4Walk.partFiles.length,
       shardSummary: pq4aBaseReady
         ? `Base GGUF verified (${path.basename(qwen4Paths.modelPath!)})`
@@ -442,8 +443,7 @@ export async function inspectLocalModelsCatalog(options: {
         }
       : {
           compatible: false,
-          summary:
-            "Requires >= 64 GB Apple Silicon Mac or >= 16 GB NVIDIA CUDA + >= 64 GB RAM"
+          summary: "Requires >= 64 GB Apple Silicon Mac or >= 16 GB NVIDIA CUDA + >= 64 GB RAM"
         },
     ...(nemoJob ? { activeDownload: nemoJob } : {})
   }
@@ -574,10 +574,7 @@ export function setIgnoredModelUpgrade(
   releaseId: string | undefined,
   homeDir: string = os.homedir()
 ): void {
-  saveStoredPreferences(
-    { ignoredModelUpgradeId: releaseId ?? "" },
-    homeDir
-  )
+  saveStoredPreferences({ ignoredModelUpgradeId: releaseId ?? "" }, homeDir)
 }
 
 /**
@@ -585,20 +582,31 @@ export function setIgnoredModelUpgrade(
  * in the background while keeping any running `PQ4A 1214` server active until
  * verification succeeds.
  */
-export function startBackgroundPq4aLoraUpgrade(options: {
-  readonly homeDir?: string | undefined
-  readonly fetchImpl?: typeof fetch | undefined
-  readonly onCompleted?: ((loraPath: string) => void | Promise<void>) | undefined
-} = {}): { readonly snapshot: ActiveModelDownloadSnapshot; readonly promise: Promise<void> } {
+export function startBackgroundPq4aLoraUpgrade(
+  options: {
+    readonly homeDir?: string | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+    readonly onCompleted?: ((loraPath: string) => void | Promise<void>) | undefined
+  } = {}
+): { readonly snapshot: ActiveModelDownloadSnapshot; readonly promise: Promise<void> } {
   const existing = activeJobs.get("local/pq4a")
-  if (existing && (existing.snapshot.phase === "downloading" || existing.snapshot.phase === "verifying")) {
+  if (
+    existing &&
+    (existing.snapshot.phase === "downloading" || existing.snapshot.phase === "verifying")
+  ) {
     return { snapshot: existing.snapshot, promise: existing.promise }
   }
 
   const homeDir = options.homeDir ?? os.homedir()
   const fetchImpl = options.fetchImpl ?? fetch
   const controller = new AbortController()
-  const loraDir = path.join(homeDir, ".openagents", "models", QWEN4_MODEL_DIR_NAME, "psionic-surgical-lora")
+  const loraDir = path.join(
+    homeDir,
+    ".openagents",
+    "models",
+    QWEN4_MODEL_DIR_NAME,
+    "psionic-surgical-lora"
+  )
   const loraPath = path.join(loraDir, "adapter_model.safetensors")
   const partPath = `${loraPath}.part`
   const configPath = path.join(loraDir, "adapter_config.json")
@@ -793,7 +801,10 @@ export function startBackgroundModelPackDownload(
   } = {}
 ): { readonly snapshot: ActiveModelDownloadSnapshot; readonly promise: Promise<void> } {
   const existing = activeJobs.get(modelId)
-  if (existing && (existing.snapshot.phase === "downloading" || existing.snapshot.phase === "verifying")) {
+  if (
+    existing &&
+    (existing.snapshot.phase === "downloading" || existing.snapshot.phase === "verifying")
+  ) {
     return { snapshot: existing.snapshot, promise: existing.promise }
   }
 
@@ -862,7 +873,8 @@ export function startBackgroundModelPackDownload(
           rec.snapshot = {
             targetId: modelId,
             kind: "pack",
-            phase: ev.stage === "verifying" || p?.phase === "verifying" ? "verifying" : "downloading",
+            phase:
+              ev.stage === "verifying" || p?.phase === "verifying" ? "verifying" : "downloading",
             itemLabel: ev.itemLabel,
             itemIndex: ev.itemIndex,
             itemTotal: ev.itemTotal,
@@ -972,7 +984,9 @@ export async function loadManagedLocalModel(
     protocol: "openai",
     baseUrl,
     model: modelId,
-    ...(props?.contextWindowTokens !== undefined ? { contextLimit: props.contextWindowTokens } : {}),
+    ...(props?.contextWindowTokens !== undefined
+      ? { contextLimit: props.contextWindowTokens }
+      : {}),
     ...(props?.maxSlots !== undefined ? { maxSlots: props.maxSlots } : {})
   }
 }
@@ -985,12 +999,12 @@ export async function unloadManagedLocalModel(
   } = {}
 ): Promise<void> {
   const port =
-    modelId === "local/mistral-5-nano"
-      ? 8095
-      : modelId === "local/muse-glimmer-1.5"
-        ? 8096
-        : 8093
-  await stopLocalPsionicServerOnPort(port, options.homeDir ?? os.homedir(), options.fetchImpl ?? fetch)
+    modelId === "local/mistral-5-nano" ? 8095 : modelId === "local/muse-glimmer-1.5" ? 8096 : 8093
+  await stopLocalPsionicServerOnPort(
+    port,
+    options.homeDir ?? os.homedir(),
+    options.fetchImpl ?? fetch
+  )
 }
 
 export async function deleteManagedLocalModel(

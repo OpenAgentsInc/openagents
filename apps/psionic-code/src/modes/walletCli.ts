@@ -11,7 +11,7 @@
  * - deposits [--claim] [--json]
  * - policy   [--auto-approve <sats>] [--max-single <sats>] [--daily-limit <sats>] [--allow-onchain true|false] [--json]
  */
-import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
+import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import {
@@ -32,6 +32,19 @@ import {
 } from "../wallet/walletRuntime.ts"
 
 export { WalletRuntimeService, type WalletRuntimeServiceShape }
+
+class WalletCliParseError extends Data.TaggedError("WalletCliParseError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
+
+const toWalletCliParseError = (err: unknown): WalletCliParseError =>
+  err instanceof WalletCliParseError
+    ? err
+    : new WalletCliParseError({
+        message: err instanceof Error ? err.message : String(err),
+        cause: err
+      })
 
 export interface WalletCliDependencies {
   readonly getRuntime?: (() => PsionicWalletRuntime) | undefined
@@ -160,26 +173,315 @@ export const runWalletCliEffect = (
   deps: WalletCliDependencies = {}
 ): Effect.Effect<number> =>
   Effect.gen(function* () {
+    const out = deps.stdout ?? ((chunk: string) => process.stdout.write(chunk))
+    const err = deps.stderr ?? ((chunk: string) => process.stderr.write(chunk))
+    const parsed = parseWalletCliArgs(argv)
+    const asJson = parsed.flags["json"] === true
+
+    if (parsed.flags["help"] === true || parsed.sub === "help") {
+      out(HELP_TEXT)
+      return 0
+    }
+
     const svcOpt = yield* Effect.serviceOption(WalletRuntimeService)
-    const effectiveDeps: WalletCliDependencies =
+    const svc =
       deps.getRuntime === undefined && Option.isSome(svcOpt)
-        ? { ...deps, getRuntime: () => svcOpt.value.runtime }
-        : deps
-    return yield* Effect.promise(() => runWalletCliWithRuntime(argv, effectiveDeps))
+        ? svcOpt.value
+        : makeWalletRuntimeServiceFromRuntime((deps.getRuntime ?? getPsionicWalletRuntime)())
+
+    const outcome = yield* Effect.result(
+      Effect.gen(function* () {
+        if (parsed.sub === "status" || parsed.sub === "balance") {
+          const current = yield* svc.getSnapshot()
+          const doSync = parsed.flags["sync"] !== false && current.initialized
+          const snapshot = doSync ? yield* svc.refresh() : current
+          if (asJson) {
+            out(`${JSON.stringify(snapshot, null, 2)}\n`)
+            return 0
+          }
+          const lines = [
+            `Bitcoin Wallet (Spark) · ₿ ${formatSatsNumber(snapshot.balanceSats)} sats (${formatSatsAsBtc(snapshot.balanceSats)})`,
+            `Status:        ${snapshot.initialized ? (snapshot.connected ? "Connected" : "Initialized") : "Not initialized"}`,
+            `Network:       ${snapshot.network}`,
+            `Custody:       ${snapshot.storageBackend ?? "not initialized"}`,
+            ...(snapshot.sparkAddress ? [`Spark address: ${snapshot.sparkAddress}`] : []),
+            ...(snapshot.npub ? [`Identity:      ${snapshot.npub}`] : []),
+            `Agent policy:  auto <= ${formatSatsNumber(snapshot.policy.autoApproveMaxSats)} · per-tx <= ${formatSatsNumber(snapshot.policy.maxSingleSendSats)} · daily ${formatSatsNumber(snapshot.spentLast24hSats)}/${formatSatsNumber(snapshot.policy.dailySpendLimitSats)} sats · on-chain ${snapshot.policy.allowOnchainWithdraw ? "allowed" : "disabled"}`
+          ]
+          out(`${lines.join("\n")}\n`)
+          return 0
+        }
+
+        if (parsed.sub === "create" || parsed.sub === "init") {
+          const created = yield* svc.createWallet()
+          if (asJson) {
+            out(`${JSON.stringify(created, null, 2)}\n`)
+            return 0
+          }
+          out(
+            [
+              `Created Spark wallet (${created.snapshot.network} · ${created.snapshot.storageBackend ?? "file"}).`,
+              `Identity (npub): ${created.snapshot.npub ?? "—"}`,
+              `Recovery phrase (store offline & private):`,
+              `  ${created.mnemonic}`
+            ].join("\n") + "\n"
+          )
+          return 0
+        }
+
+        if (parsed.sub === "import") {
+          const force = parsed.flags["force"] === true
+          const mnemonic = parsed.positionals.join(" ").trim()
+          if (!mnemonic) {
+            err("Usage: psionic-code wallet import <12-or-24-word mnemonic> [--force]\n")
+            return 2
+          }
+          const snapshot = yield* svc.importWallet(mnemonic, force)
+          if (asJson) {
+            out(`${JSON.stringify(snapshot, null, 2)}\n`)
+            return 0
+          }
+          out(
+            `Imported Spark wallet (${snapshot.network} · ${snapshot.storageBackend ?? "file"}) · ₿ ${formatSatsNumber(snapshot.balanceSats)} sats.\n`
+          )
+          return 0
+        }
+
+        if (parsed.sub === "receive" || parsed.sub === "recv" || parsed.sub === "invoice") {
+          const method = yield* Effect.try({
+            try: () => parseReceiveMethod(parsed.flags["method"]),
+            catch: toWalletCliParseError
+          })
+          const amountSats = yield* Effect.try({
+            try: () =>
+              parseNonNegInt(parsed.flags["amount"] ?? parsed.flags["amount-sats"], "amount"),
+            catch: toWalletCliParseError
+          })
+          const description =
+            typeof parsed.flags["memo"] === "string"
+              ? parsed.flags["memo"]
+              : typeof parsed.flags["description"] === "string"
+                ? parsed.flags["description"]
+                : undefined
+          const result = yield* svc.receive({ method, amountSats, description })
+          if (asJson) {
+            out(`${JSON.stringify(result, null, 2)}\n`)
+            return 0
+          }
+          const showQr =
+            parsed.flags["qr"] === true ||
+            (parsed.flags["qr"] !== false && (deps.isTty ?? process.stdout.isTTY === true))
+          const lines = [
+            `Receive (${result.method}):`,
+            result.paymentRequest,
+            `Fee: ${formatSatsNumber(result.feeSats)} sats`
+          ]
+          if (showQr) {
+            lines.push("", ...renderTerminalQrLines(result.paymentRequest, { quietZone: 1 }))
+          }
+          out(`${lines.join("\n")}\n`)
+          return 0
+        }
+
+        if (parsed.sub === "send" || parsed.sub === "pay" || parsed.sub === "withdraw") {
+          const destination = parsed.positionals[0]?.trim() ?? ""
+          if (!destination) {
+            err(
+              "Usage: psionic-code wallet send <destination> [--amount <sats>] [--speed fast|medium|slow] [--memo <text>] [--dry-run] [--yes]\n"
+            )
+            return 2
+          }
+          const amountSats = yield* Effect.try({
+            try: () =>
+              parseNonNegInt(parsed.flags["amount"] ?? parsed.flags["amount-sats"], "amount"),
+            catch: toWalletCliParseError
+          })
+          const confirmationSpeed = yield* Effect.try({
+            try: () =>
+              parseConfirmationSpeed(parsed.flags["speed"] ?? parsed.flags["confirmation-speed"]),
+            catch: toWalletCliParseError
+          })
+          const comment =
+            typeof parsed.flags["memo"] === "string"
+              ? parsed.flags["memo"]
+              : typeof parsed.flags["description"] === "string"
+                ? parsed.flags["description"]
+                : undefined
+          const dryRun = parsed.flags["dry-run"] === true
+          const confirmed = parsed.flags["yes"] === true
+
+          const quote = yield* svc.prepareSend({
+            destination,
+            amountSats,
+            confirmationSpeed,
+            comment
+          })
+
+          if (dryRun || !confirmed) {
+            if (asJson) {
+              out(
+                `${JSON.stringify({ status: dryRun ? "dry_run_quote" : "confirmation_required", quote }, null, 2)}\n`
+              )
+              return dryRun ? 0 : 2
+            }
+            const lines = [
+              `Quote (${formatDestinationKindLabel(quote.destinationKind)}):`,
+              `  Amount: ${formatSatsNumber(quote.amountSats)} sats`,
+              `  Fee:    ${formatSatsNumber(quote.feeSats)} sats`,
+              `  Total:  ${formatSatsNumber(quote.totalSats)} sats`,
+              ...(quote.onchainFeeQuote
+                ? [
+                    `  Tiers:  slow ${formatSatsNumber(quote.onchainFeeQuote.slowSats)} · medium ${formatSatsNumber(quote.onchainFeeQuote.mediumSats)} · fast ${formatSatsNumber(quote.onchainFeeQuote.fastSats)} sats`
+                  ]
+                : []),
+              dryRun
+                ? "Dry run only — no funds sent."
+                : "Re-run with --yes to broadcast this quote-pinned payment."
+            ]
+            out(`${lines.join("\n")}\n`)
+            return dryRun ? 0 : 2
+          }
+
+          const receipt = yield* svc.send({
+            destination,
+            amountSats: amountSats ?? quote.amountSats,
+            confirmationSpeed,
+            comment,
+            maxApprovedTotalSats: quote.totalSats,
+            maxApprovedFeeSats: quote.feeSats
+          })
+          if (asJson) {
+            out(`${JSON.stringify(receipt, null, 2)}\n`)
+            return 0
+          }
+          out(
+            `Sent ₿ ${formatSatsNumber(receipt.amountSats)} sats (fee ${formatSatsNumber(receipt.feeSats)} sats · ${receipt.status} · id ${receipt.paymentId}).\n`
+          )
+          return 0
+        }
+
+        if (parsed.sub === "history" || parsed.sub === "tx" || parsed.sub === "txs") {
+          const parsedLimit = yield* Effect.try({
+            try: () => parseNonNegInt(parsed.flags["limit"], "limit"),
+            catch: toWalletCliParseError
+          })
+          const limit = Math.max(1, Math.min(100, parsedLimit ?? 20))
+          const payments = yield* svc.listPayments(limit)
+          if (asJson) {
+            out(`${JSON.stringify(payments, null, 2)}\n`)
+            return 0
+          }
+          if (payments.length === 0) {
+            out("No wallet transactions recorded yet.\n")
+            return 0
+          }
+          const lines = payments.map((p) => {
+            const dir = p.direction === "receive" ? "IN " : "OUT"
+            const ts =
+              p.timestamp > 0
+                ? new Date(p.timestamp * 1000).toISOString().slice(0, 16).replace("T", " ")
+                : "—"
+            return `${dir}  ${formatSatsNumber(p.amountSats).padStart(10)} sats  (fee ${p.feeSats})  [${p.method}]  ${p.status}  ${ts}  ${p.id}`
+          })
+          out(`${lines.join("\n")}\n`)
+          return 0
+        }
+
+        if (parsed.sub === "deposits" || parsed.sub === "claim") {
+          const shouldClaim = parsed.sub === "claim" || parsed.flags["claim"] === true
+          if (shouldClaim) {
+            const summary = yield* svc.claimDeposits()
+            if (asJson) {
+              out(`${JSON.stringify(summary, null, 2)}\n`)
+              return 0
+            }
+            out(
+              `Claimed ${summary.claimed.length} deposit(s) (+${formatSatsNumber(summary.claimedSats)} sats)${summary.failed.length > 0 ? `, ${summary.failed.length} failed` : ""}.\n`
+            )
+            return 0
+          }
+          const deposits = yield* svc.listUnclaimedDeposits()
+          if (asJson) {
+            out(`${JSON.stringify(deposits, null, 2)}\n`)
+            return 0
+          }
+          if (deposits.length === 0) {
+            out("No unclaimed on-chain deposits.\n")
+            return 0
+          }
+          const lines = deposits.map(
+            (d) =>
+              `${d.txid}:${d.vout}  ${formatSatsNumber(d.amountSats)} sats${d.claimError ? `  (${d.claimError})` : ""}`
+          )
+          out(`${lines.join("\n")}\n`)
+          return 0
+        }
+
+        if (parsed.sub === "policy" || parsed.sub === "limits") {
+          const patch = yield* Effect.try({
+            try: () => {
+              const p: Partial<WalletSpendPolicy> = {}
+              const autoApprove = parseNonNegInt(parsed.flags["auto-approve"], "auto-approve")
+              const maxSingle = parseNonNegInt(parsed.flags["max-single"], "max-single")
+              const dailyLimit = parseNonNegInt(parsed.flags["daily-limit"], "daily-limit")
+              const allowOnchain = parseBoolFlag(parsed.flags["allow-onchain"], "allow-onchain")
+              if (autoApprove !== undefined)
+                (p as { autoApproveMaxSats?: number }).autoApproveMaxSats = autoApprove
+              if (maxSingle !== undefined)
+                (p as { maxSingleSendSats?: number }).maxSingleSendSats = maxSingle
+              if (dailyLimit !== undefined)
+                (p as { dailySpendLimitSats?: number }).dailySpendLimitSats = dailyLimit
+              if (allowOnchain !== undefined)
+                (p as { allowOnchainWithdraw?: boolean }).allowOnchainWithdraw = allowOnchain
+              return p
+            },
+            catch: toWalletCliParseError
+          })
+          const hasPatch = Object.keys(patch).length > 0
+          const policy = hasPatch
+            ? yield* svc.updatePolicy(patch)
+            : (yield* svc.getSnapshot()).policy
+          const snap = yield* svc.getSnapshot()
+          if (asJson) {
+            out(
+              `${JSON.stringify({ policy, spentLast24hSats: snap.spentLast24hSats, remainingDailySats: snap.remainingDailySats }, null, 2)}\n`
+            )
+            return 0
+          }
+          out(
+            [
+              `Agent Spend Policy${hasPatch ? " (updated)" : ""}:`,
+              `  Auto-approve:       <= ${formatSatsNumber(policy.autoApproveMaxSats)} sats`,
+              `  Per-send cap:       <= ${formatSatsNumber(policy.maxSingleSendSats)} sats`,
+              `  Daily spend cap:    <= ${formatSatsNumber(policy.dailySpendLimitSats)} sats (${formatSatsNumber(snap.spentLast24hSats)} spent / ${formatSatsNumber(snap.remainingDailySats)} remaining)`,
+              `  On-chain withdraw:  ${policy.allowOnchainWithdraw ? "allowed" : "disabled"}`
+            ].join("\n") + "\n"
+          )
+          return 0
+        }
+
+        err(`Unknown wallet subcommand '${parsed.sub}'. Run 'psionic-code wallet --help'.\n`)
+        return 2
+      })
+    )
+
+    if (outcome._tag === "Failure") {
+      const message = outcome.failure.message
+      if (asJson) {
+        out(`${JSON.stringify({ ok: false, error: message })}\n`)
+      } else {
+        err(`wallet ${parsed.sub} failed: ${message}\n`)
+      }
+      return 1
+    }
+    return outcome.success
   })
 
 export async function runWalletCli(
   argv: ReadonlyArray<string>,
   deps: WalletCliDependencies = {}
 ): Promise<number> {
-  return agentEnvRuntime.runPromise(
-    runWalletCliEffect(argv, deps).pipe(
-      Effect.provideService(
-        WalletRuntimeService,
-        makeWalletRuntimeServiceFromRuntime((deps.getRuntime ?? getPsionicWalletRuntime)())
-      )
-    )
-  )
+  return runWalletCliWithRuntime(argv, deps)
 }
 
 async function runWalletCliWithRuntime(
@@ -264,8 +566,8 @@ async function runWalletCliWithRuntime(
         typeof parsed.flags["memo"] === "string"
           ? parsed.flags["memo"]
           : typeof parsed.flags["description"] === "string"
-          ? parsed.flags["description"]
-          : undefined
+            ? parsed.flags["description"]
+            : undefined
       const result = await rt.receive({ method, amountSats, description })
       if (asJson) {
         out(`${JSON.stringify(result, null, 2)}\n`)
@@ -305,8 +607,8 @@ async function runWalletCliWithRuntime(
         typeof parsed.flags["memo"] === "string"
           ? parsed.flags["memo"]
           : typeof parsed.flags["description"] === "string"
-          ? parsed.flags["description"]
-          : undefined
+            ? parsed.flags["description"]
+            : undefined
       const dryRun = parsed.flags["dry-run"] === true
       const confirmed = parsed.flags["yes"] === true
 
@@ -361,10 +663,7 @@ async function runWalletCliWithRuntime(
     }
 
     if (parsed.sub === "history" || parsed.sub === "tx" || parsed.sub === "txs") {
-      const limit = Math.max(
-        1,
-        Math.min(100, parseNonNegInt(parsed.flags["limit"], "limit") ?? 20)
-      )
+      const limit = Math.max(1, Math.min(100, parseNonNegInt(parsed.flags["limit"], "limit") ?? 20))
       const payments = await rt.listPayments(limit)
       if (asJson) {
         out(`${JSON.stringify(payments, null, 2)}\n`)
@@ -422,10 +721,14 @@ async function runWalletCliWithRuntime(
       const maxSingle = parseNonNegInt(parsed.flags["max-single"], "max-single")
       const dailyLimit = parseNonNegInt(parsed.flags["daily-limit"], "daily-limit")
       const allowOnchain = parseBoolFlag(parsed.flags["allow-onchain"], "allow-onchain")
-      if (autoApprove !== undefined) (patch as { autoApproveMaxSats?: number }).autoApproveMaxSats = autoApprove
-      if (maxSingle !== undefined) (patch as { maxSingleSendSats?: number }).maxSingleSendSats = maxSingle
-      if (dailyLimit !== undefined) (patch as { dailySpendLimitSats?: number }).dailySpendLimitSats = dailyLimit
-      if (allowOnchain !== undefined) (patch as { allowOnchainWithdraw?: boolean }).allowOnchainWithdraw = allowOnchain
+      if (autoApprove !== undefined)
+        (patch as { autoApproveMaxSats?: number }).autoApproveMaxSats = autoApprove
+      if (maxSingle !== undefined)
+        (patch as { maxSingleSendSats?: number }).maxSingleSendSats = maxSingle
+      if (dailyLimit !== undefined)
+        (patch as { dailySpendLimitSats?: number }).dailySpendLimitSats = dailyLimit
+      if (allowOnchain !== undefined)
+        (patch as { allowOnchainWithdraw?: boolean }).allowOnchainWithdraw = allowOnchain
 
       const hasPatch = Object.keys(patch).length > 0
       const policy = hasPatch ? rt.updatePolicy(patch) : rt.getSnapshot().policy

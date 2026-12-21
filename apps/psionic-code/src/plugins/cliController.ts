@@ -19,7 +19,6 @@ import {
   acceptProgramBinaryPin,
   listAcceptedProgramPins
 } from "@openagentsinc/agent/sandbox/binaryPins.ts"
-import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
 import * as Effect from "effect/Effect"
 import {
   buildUninstalledDefaultCatalogEntries,
@@ -30,11 +29,13 @@ import {
 } from "./defaultCatalog.ts"
 import { findVirtualBundledCorePlugin } from "./bundledCoreCatalog.ts"
 import {
-  evaluateCandidatePluginWithWithoutEffect,
+  PluginEvalRunnerLayer,
+  PluginEvalRunnerService,
+  evaluateCandidatePluginWithWithout,
   evaluateCandidatePluginWithWithoutSync,
-  testCandidatePluginEffect,
+  testCandidatePlugin,
   testCandidatePluginSync,
-  validateCandidatePluginEffect,
+  validateCandidatePlugin,
   validateCandidatePluginSync,
   type EvaluateCandidatePluginOptions,
   type PluginEvalReport,
@@ -43,6 +44,8 @@ import {
   type TestCandidatePluginOptions,
   type ValidateCandidatePluginOptions
 } from "./eval/runner.ts"
+
+export { PluginEvalRunnerLayer, PluginEvalRunnerService }
 import { formatUsdMicrosExact, isValidPluginId } from "./manifest.ts"
 import { PLUGIN_CONFIG_SCOPES, type PluginConfigScope } from "./namespaceResolver.ts"
 import {
@@ -524,11 +527,7 @@ export function parsePluginCliArgs(argv: ReadonlyArray<string>): ParsedPluginCli
   }
 }
 
-function persistWorkspacePluginEnablement(
-  cwd: string,
-  pluginId: string,
-  enabled: boolean
-): string {
+function persistWorkspacePluginEnablement(cwd: string, pluginId: string, enabled: boolean): string {
   const settingsPath = path.join(cwd, ".psionic", "settings.local.json")
   let root: Record<string, unknown> = {}
   if (fs.existsSync(settingsPath)) {
@@ -1041,27 +1040,49 @@ export function runPluginCli(
 
       case "test": {
         const resolvedTarget =
-          resolveDefaultFirstPartyPluginDir(parsed.targetPath) ?? path.resolve(cwd, parsed.targetPath)
+          resolveDefaultFirstPartyPluginDir(parsed.targetPath) ??
+          path.resolve(cwd, parsed.targetPath)
         const report = testCandidatePluginSync(resolvedTarget, options.testOptions)
         return emitTestOutcome(report, parsed.json, writeOut, writeErr)
       }
 
       case "eval": {
         const resolvedTarget =
-          resolveDefaultFirstPartyPluginDir(parsed.targetPath) ?? path.resolve(cwd, parsed.targetPath)
+          resolveDefaultFirstPartyPluginDir(parsed.targetPath) ??
+          path.resolve(cwd, parsed.targetPath)
         const resolvedSuite = parsed.suitePath ? path.resolve(cwd, parsed.suitePath) : undefined
         const report = evaluateCandidatePluginWithWithoutSync(resolvedTarget, {
           ablation: parsed.ablation,
-          ...(resolvedSuite ? { suitePath: resolvedSuite } : options.evalOptions?.suitePath ? { suitePath: options.evalOptions.suitePath } : {}),
+          ...(resolvedSuite
+            ? { suitePath: resolvedSuite }
+            : options.evalOptions?.suitePath
+              ? { suitePath: options.evalOptions.suitePath }
+              : {}),
           ...(options.evalOptions?.suite ? { suite: options.evalOptions.suite } : {}),
-          ...(options.evalOptions?.baselinePlugins ? { baselinePlugins: options.evalOptions.baselinePlugins } : {}),
-          ...(options.evalOptions?.priorEvalReceipts ? { priorEvalReceipts: options.evalOptions.priorEvalReceipts } : {}),
-          ...(options.evalOptions?.restraintThreshold !== undefined ? { restraintThreshold: options.evalOptions.restraintThreshold } : {}),
-          ...(options.evalOptions?.evaluatorPubkey ? { evaluatorPubkey: options.evalOptions.evaluatorPubkey } : {}),
-          ...(options.evalOptions?.createdAtSec !== undefined ? { createdAtSec: options.evalOptions.createdAtSec } : {}),
-          ...(options.evalOptions?.validatesClaimEventId !== undefined ? { validatesClaimEventId: options.evalOptions.validatesClaimEventId } : {}),
-          ...(options.evalOptions?.bountySchedule !== undefined ? { bountySchedule: options.evalOptions.bountySchedule } : {}),
-          ...(options.evalOptions?.sequentialStopping ? { sequentialStopping: options.evalOptions.sequentialStopping } : {})
+          ...(options.evalOptions?.baselinePlugins
+            ? { baselinePlugins: options.evalOptions.baselinePlugins }
+            : {}),
+          ...(options.evalOptions?.priorEvalReceipts
+            ? { priorEvalReceipts: options.evalOptions.priorEvalReceipts }
+            : {}),
+          ...(options.evalOptions?.restraintThreshold !== undefined
+            ? { restraintThreshold: options.evalOptions.restraintThreshold }
+            : {}),
+          ...(options.evalOptions?.evaluatorPubkey
+            ? { evaluatorPubkey: options.evalOptions.evaluatorPubkey }
+            : {}),
+          ...(options.evalOptions?.createdAtSec !== undefined
+            ? { createdAtSec: options.evalOptions.createdAtSec }
+            : {}),
+          ...(options.evalOptions?.validatesClaimEventId !== undefined
+            ? { validatesClaimEventId: options.evalOptions.validatesClaimEventId }
+            : {}),
+          ...(options.evalOptions?.bountySchedule !== undefined
+            ? { bountySchedule: options.evalOptions.bountySchedule }
+            : {}),
+          ...(options.evalOptions?.sequentialStopping
+            ? { sequentialStopping: options.evalOptions.sequentialStopping }
+            : {})
         })
         return emitEvalOutcome(report, parsed.json, writeOut, writeErr)
       }
@@ -1122,12 +1143,13 @@ export function runPluginCli(
 export const runPluginCliEffect = (
   argv: ReadonlyArray<string>,
   options: RunPluginCliOptions = {}
-): Effect.Effect<number> =>
+): Effect.Effect<number, never, PluginEvalRunnerService> =>
   Effect.gen(function* () {
     const cwd = path.resolve(options.cwd ?? process.cwd())
     const writeOut = options.writeStdout ?? ((s: string) => process.stdout.write(s))
     const writeErr = options.writeStderr ?? ((s: string) => process.stderr.write(s))
     const parsed = parsePluginCliArgs(argv)
+    const evalRunner = yield* PluginEvalRunnerService
 
     const emitErr = (err: unknown, asJson: boolean): number => {
       const message = err instanceof Error ? err.message : String(err)
@@ -1140,16 +1162,24 @@ export const runPluginCliEffect = (
     }
 
     if (parsed.action === "validate") {
+      const virtualMatch = findVirtualBundledCorePlugin(parsed.targetPath)
+      const virtualDir = virtualMatch?.spec.dirName
+        ? path.join(resolveBundledFirstPartyRootDir(), virtualMatch.spec.dirName)
+        : undefined
       const resolvedTarget =
-        resolveDefaultFirstPartyPluginDir(parsed.targetPath) ?? path.resolve(cwd, parsed.targetPath)
-      const report = yield* validateCandidatePluginEffect(resolvedTarget, options.validateOptions)
+        resolveDefaultFirstPartyPluginDir(parsed.targetPath) ??
+        (virtualDir && fs.existsSync(path.join(virtualDir, "openagents-plugin.json"))
+          ? virtualDir
+          : undefined) ??
+        path.resolve(cwd, parsed.targetPath)
+      const report = yield* evalRunner.validate(resolvedTarget, options.validateOptions)
       return emitValidateOutcome(report, parsed.json, writeOut, writeErr)
     }
 
     if (parsed.action === "test") {
       const resolvedTarget =
         resolveDefaultFirstPartyPluginDir(parsed.targetPath) ?? path.resolve(cwd, parsed.targetPath)
-      const report = yield* testCandidatePluginEffect(resolvedTarget, options.testOptions)
+      const report = yield* evalRunner.test(resolvedTarget, options.testOptions)
       return emitTestOutcome(report, parsed.json, writeOut, writeErr)
     }
 
@@ -1158,7 +1188,7 @@ export const runPluginCliEffect = (
         resolveDefaultFirstPartyPluginDir(parsed.targetPath) ?? path.resolve(cwd, parsed.targetPath)
       const resolvedSuite = parsed.suitePath ? path.resolve(cwd, parsed.suitePath) : undefined
       const evalExit = yield* Effect.result(
-        evaluateCandidatePluginWithWithoutEffect(resolvedTarget, {
+        evalRunner.evaluateWithWithout(resolvedTarget, {
           ...options.evalOptions,
           ablation: parsed.ablation,
           ...(resolvedSuite ? { suitePath: resolvedSuite } : {})
@@ -1177,5 +1207,58 @@ export async function runPluginCliAsync(
   argv: ReadonlyArray<string>,
   options: RunPluginCliOptions = {}
 ): Promise<number> {
-  return agentEnvRuntime.runPromise(runPluginCliEffect(argv, options))
+  const cwd = path.resolve(options.cwd ?? process.cwd())
+  const writeOut = options.writeStdout ?? ((s: string) => process.stdout.write(s))
+  const writeErr = options.writeStderr ?? ((s: string) => process.stderr.write(s))
+  const parsed = parsePluginCliArgs(argv)
+
+  const emitErr = (err: unknown, asJson: boolean): number => {
+    const message = err instanceof Error ? err.message : String(err)
+    if (asJson) {
+      writeOut(`${JSON.stringify({ ok: false, error: message }, null, 2)}\n`)
+    } else {
+      writeErr(`Error: ${message}\n`)
+    }
+    return 1
+  }
+
+  try {
+    if (parsed.action === "validate") {
+      const virtualMatch = findVirtualBundledCorePlugin(parsed.targetPath)
+      const virtualDir = virtualMatch?.spec.dirName
+        ? path.join(resolveBundledFirstPartyRootDir(), virtualMatch.spec.dirName)
+        : undefined
+      const resolvedTarget =
+        resolveDefaultFirstPartyPluginDir(parsed.targetPath) ??
+        (virtualDir && fs.existsSync(path.join(virtualDir, "openagents-plugin.json"))
+          ? virtualDir
+          : undefined) ??
+        path.resolve(cwd, parsed.targetPath)
+      const report = await validateCandidatePlugin(resolvedTarget, options.validateOptions)
+      return emitValidateOutcome(report, parsed.json, writeOut, writeErr)
+    }
+
+    if (parsed.action === "test") {
+      const resolvedTarget =
+        resolveDefaultFirstPartyPluginDir(parsed.targetPath) ?? path.resolve(cwd, parsed.targetPath)
+      const report = await testCandidatePlugin(resolvedTarget, options.testOptions)
+      return emitTestOutcome(report, parsed.json, writeOut, writeErr)
+    }
+
+    if (parsed.action === "eval") {
+      const resolvedTarget =
+        resolveDefaultFirstPartyPluginDir(parsed.targetPath) ?? path.resolve(cwd, parsed.targetPath)
+      const resolvedSuite = parsed.suitePath ? path.resolve(cwd, parsed.suitePath) : undefined
+      const report = await evaluateCandidatePluginWithWithout(resolvedTarget, {
+        ...options.evalOptions,
+        ablation: parsed.ablation,
+        ...(resolvedSuite ? { suitePath: resolvedSuite } : {})
+      })
+      return emitEvalOutcome(report, parsed.json, writeOut, writeErr)
+    }
+  } catch (err) {
+    return emitErr(err, "json" in parsed && Boolean(parsed.json))
+  }
+
+  return runPluginCli(argv, options)
 }

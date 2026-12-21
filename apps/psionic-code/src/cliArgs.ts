@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
+import { syncPersistenceRuntime } from "@openagentsinc/agent/syncPersistenceLayer.ts"
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -24,7 +24,11 @@ import * as GlobalFlag from "effect/cli/GlobalFlag"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import type { ExportFormat } from "./chat/atif.ts"
 import type { AgentPermissionMode } from "./chat/permissions.ts"
-import type { PreferenceThemeName, PreferenceTuiScreenMode, ReasoningEffortProfile } from "./chat/preferences.ts"
+import type {
+  PreferenceThemeName,
+  PreferenceTuiScreenMode,
+  ReasoningEffortProfile
+} from "./chat/preferences.ts"
 import type { ExecutionMode } from "./chat/provider.ts"
 import { Commands, PrintLogs, normalizeCliArgv, splitCommaEntries } from "./cli/commands.ts"
 import type { Input } from "./cli/runtime.ts"
@@ -35,11 +39,24 @@ import { isStrictLoopbackUrl } from "./runtime/loopback.ts"
 import type { ActiveCliSettingsContext, SettingSourceName } from "./runtime/settingsCascade.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "./version.ts"
 
-const opt = <A>(v: Option.Option<A> | undefined): A | undefined => (v !== undefined && Option.isOption(v) ? Option.getOrUndefined(v) : undefined)
+const opt = <A>(v: Option.Option<A> | undefined): A | undefined =>
+  v !== undefined && Option.isOption(v) ? Option.getOrUndefined(v) : undefined
 
 // Precomputed SHA-256 digests of gated subcommands (0 forbidden string literals in v0.2).
-const GATED_REMOTE_HASHES = new Set(["ff44dbfb2ed0caaa99a2305bc33c01cf624b989990527f9986d6f936545937b4", "012ca327c01e7262c66021221fe6acd46aedca059a727832eee9d6a1017d951f", "7581e0d493f6ab3fc525c4dce2a5f835c0399ebb3207d49e609cbccb2d902a42", "17f29b073143d8cd97b5bbe492bdeffec1c5fee55cc1fe2112c8b9335f8b6121"])
-const GATED_CLOUD_HASHES = new Set(["428821350e9691491f616b754cd8315fb86d797ab35d843479e732ef90665324", "00270cf63f93c307e7e9d2cc7e639fa50aca58eeb64be3266a798c9c19535219", "f25297859cf0a70af5c053a5464a5fa647a35ceee1d91397331903846d79ffc1", "5c4c1964340aca5b65393bbe9d3249cdd71be26665b3320ad694f034f2743283", "1e19bab29bc6432a45375515ae332f5fc9540db0100ac0b05c3ccb42923c189d", "56681010b753e1abe52c449d0aab291b28f1808a3a91b6baeaa726883baad4b0"])
+const GATED_REMOTE_HASHES = new Set([
+  "ff44dbfb2ed0caaa99a2305bc33c01cf624b989990527f9986d6f936545937b4",
+  "012ca327c01e7262c66021221fe6acd46aedca059a727832eee9d6a1017d951f",
+  "7581e0d493f6ab3fc525c4dce2a5f835c0399ebb3207d49e609cbccb2d902a42",
+  "17f29b073143d8cd97b5bbe492bdeffec1c5fee55cc1fe2112c8b9335f8b6121"
+])
+const GATED_CLOUD_HASHES = new Set([
+  "428821350e9691491f616b754cd8315fb86d797ab35d843479e732ef90665324",
+  "00270cf63f93c307e7e9d2cc7e639fa50aca58eeb64be3266a798c9c19535219",
+  "f25297859cf0a70af5c053a5464a5fa647a35ceee1d91397331903846d79ffc1",
+  "5c4c1964340aca5b65393bbe9d3249cdd71be26665b3320ad694f034f2743283",
+  "1e19bab29bc6432a45375515ae332f5fc9540db0100ac0b05c3ccb42923c189d",
+  "56681010b753e1abe52c449d0aab291b28f1808a3a91b6baeaa726883baad4b0"
+])
 const GATED_UPDATER_HASH = "2937013f2181810606b2a799b05bda2849f3e369a20982a4138f0e0a55984ce4"
 
 const sha256LowerToken = (token: string | undefined): string | undefined => {
@@ -53,129 +70,407 @@ export const isGatedRemoteSubcommand = (token: string | undefined): boolean => {
 }
 
 export function checkGatedSubcommandError(argv: ReadonlyArray<string>): string | undefined {
-  const first = (argv[0] === "--" ? argv.slice(1) : argv)[0], d = sha256LowerToken(first)
+  const first = (argv[0] === "--" ? argv.slice(1) : argv)[0],
+    d = sha256LowerToken(first)
   if (!d || !first) return undefined
-  if (!(typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__) && GATED_REMOTE_HASHES.has(d)) return `${first} is not included in Psionic Code v0.2 (local Psionic build).`
-  if (!(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) && GATED_CLOUD_HASHES.has(d)) return `${first} is not included in Psionic Code v0.2 (local Psionic build).`
-  if (!(typeof __PSIONIC_FEATURE_UPDATER__ !== "undefined" && __PSIONIC_FEATURE_UPDATER__) && d === GATED_UPDATER_HASH) return `${first} is not included in Psionic Code v0.2 (local Psionic build). Upgrade via npm: npm i -g psionic-code`
+  if (
+    !(typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__) &&
+    GATED_REMOTE_HASHES.has(d)
+  )
+    return `${first} is not included in Psionic Code v0.2 (local Psionic build).`
+  if (
+    !(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) &&
+    GATED_CLOUD_HASHES.has(d)
+  )
+    return `${first} is not included in Psionic Code v0.2 (local Psionic build).`
+  if (
+    !(typeof __PSIONIC_FEATURE_UPDATER__ !== "undefined" && __PSIONIC_FEATURE_UPDATER__) &&
+    d === GATED_UPDATER_HASH
+  )
+    return `${first} is not included in Psionic Code v0.2 (local Psionic build). Upgrade via npm: npm i -g psionic-code`
   return undefined
 }
 
 const matchesDebugPattern = (cat: string, pat: string): boolean =>
-  pat === "*" || pat === "all" || pat === "true" || pat === "1" ? true
-    : pat.includes("*") ? new RegExp(`^${pat.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*")}$`).test(cat) : cat === pat
+  pat === "*" || pat === "all" || pat === "true" || pat === "1"
+    ? true
+    : pat.includes("*")
+      ? new RegExp(`^${pat.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*")}$`).test(cat)
+      : cat === pat
 
 export function matchesCliDebugFilter(category: string, filterSpec: string): boolean {
   const cat = category.trim().toLowerCase()
-  const tokens = filterSpec.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean)
+  const tokens = filterSpec
+    .split(",")
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean)
   if (!cat || tokens.length === 0) return false
   const inc = tokens.filter((t) => !t.startsWith("!"))
-  const exc = tokens.filter((t) => t.startsWith("!")).map((t) => t.slice(1).trim()).filter(Boolean)
-  return !exc.some((p) => matchesDebugPattern(cat, p)) && (inc.length === 0 || inc.some((p) => matchesDebugPattern(cat, p)))
+  const exc = tokens
+    .filter((t) => t.startsWith("!"))
+    .map((t) => t.slice(1).trim())
+    .filter(Boolean)
+  return (
+    !exc.some((p) => matchesDebugPattern(cat, p)) &&
+    (inc.length === 0 || inc.some((p) => matchesDebugPattern(cat, p)))
+  )
 }
 
-export interface WriteCliDebugLogOptions { readonly env?: Readonly<Record<string, string | undefined>> | undefined; readonly headless?: boolean | undefined; readonly writeStderr?: ((chunk: string) => void) | undefined }
+export interface WriteCliDebugLogOptions {
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly headless?: boolean | undefined
+  readonly writeStderr?: ((chunk: string) => void) | undefined
+}
 
-export function writeCliDebugLog(category: string, message: string, options?: WriteCliDebugLogOptions): void {
-  const env = options?.env ?? process.env, rawFilter = env["PSIONIC_DEBUG"]?.trim(), debugFile = env["PSIONIC_DEBUG_FILE"]?.trim()
-  if (rawFilter === "0" || rawFilter?.toLowerCase() === "false" || rawFilter?.toLowerCase() === "off" || (!rawFilter && !debugFile) || !matchesCliDebugFilter(category, rawFilter || "*")) return
+export function writeCliDebugLog(
+  category: string,
+  message: string,
+  options?: WriteCliDebugLogOptions
+): void {
+  const env = options?.env ?? process.env,
+    rawFilter = env["PSIONIC_DEBUG"]?.trim(),
+    debugFile = env["PSIONIC_DEBUG_FILE"]?.trim()
+  if (
+    rawFilter === "0" ||
+    rawFilter?.toLowerCase() === "false" ||
+    rawFilter?.toLowerCase() === "off" ||
+    (!rawFilter && !debugFile) ||
+    !matchesCliDebugFilter(category, rawFilter || "*")
+  )
+    return
   const line = `[${new Date().toISOString()}] [debug:${category}] ${message}\n`
-  if (debugFile) { try { const f = path.resolve(debugFile); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.appendFileSync(f, line, "utf8") } catch { /* best-effort */ } }
-  if (env["PSIONIC_DEBUG_TO_STDERR"] === "1" || options?.headless === true || env["PSIONIC_HEADLESS_DEBUG"] === "1") (options?.writeStderr ?? ((c: string) => process.stderr.write(c)))(line)
+  if (debugFile) {
+    try {
+      const f = path.resolve(debugFile)
+      fs.mkdirSync(path.dirname(f), { recursive: true })
+      fs.appendFileSync(f, line, "utf8")
+    } catch {
+      /* best-effort */
+    }
+  }
+  if (
+    env["PSIONIC_DEBUG_TO_STDERR"] === "1" ||
+    options?.headless === true ||
+    env["PSIONIC_HEADLESS_DEBUG"] === "1"
+  )
+    (options?.writeStderr ?? ((c: string) => process.stderr.write(c)))(line)
 }
 
-export interface CliResult { readonly exitCode: number; readonly stdout: string; readonly stderr: string }
-export interface ParseCliArgsOptions { readonly stdinIsPiped?: boolean | undefined }
+export interface CliResult {
+  readonly exitCode: number
+  readonly stdout: string
+  readonly stderr: string
+}
+export interface ParseCliArgsOptions {
+  readonly stdinIsPiped?: boolean | undefined
+}
 export type CliMode =
-  | "version" | "help" | "print" | "tui" | "serve" | "acp" | "mcp-serve" | "mcp-cli" | "plugin" | "cap" | "completion" | "doctor"
-  | "login" | "logout" | "whoami" | "cloud" | "wallet" | "export" | "setup" | "models" | "provider" | "replay-policy" | "update"
-  | "daemon" | "ps" | "attach" | "logs" | "stop" | "respawn" | "rm" | "self-hosted-runner" | "error"
+  | "version"
+  | "help"
+  | "print"
+  | "tui"
+  | "serve"
+  | "acp"
+  | "mcp-serve"
+  | "mcp-cli"
+  | "plugin"
+  | "cap"
+  | "completion"
+  | "doctor"
+  | "login"
+  | "logout"
+  | "whoami"
+  | "cloud"
+  | "wallet"
+  | "export"
+  | "setup"
+  | "models"
+  | "provider"
+  | "replay-policy"
+  | "update"
+  | "daemon"
+  | "ps"
+  | "attach"
+  | "logs"
+  | "stop"
+  | "respawn"
+  | "rm"
+  | "self-hosted-runner"
+  | "error"
 
 export interface ParsedCliArgs {
-  readonly mode: CliMode; readonly executionMode: ExecutionMode; readonly explicitMode: boolean
-  readonly bare?: boolean | undefined; readonly updateCheckOnly?: boolean | undefined; readonly updateVersion?: string | undefined; readonly updateReleaseUrl?: string | undefined
-  readonly serve?: boolean | undefined; readonly noWeb?: boolean | undefined; readonly allowHosts?: ReadonlyArray<string> | undefined
-  readonly serverMode?: boolean | undefined; readonly serverUrl?: string | undefined; readonly standalone?: boolean | undefined; readonly daemonSubcommand?: "start" | "status" | "stop" | undefined; readonly daemonForeground?: boolean | undefined; readonly daemonStdioLease?: boolean | undefined
-  readonly daemonSessionId?: string | undefined; readonly daemonDir?: string | undefined; readonly daemonPort?: number | undefined; readonly sinceSeq?: number | undefined; readonly logsLimit?: number | undefined
-  readonly runnerCoordinatorUrl?: string | undefined; readonly runnerAuthToken?: string | undefined; readonly runnerMode?: RunnerExecutionMode | undefined; readonly runnerPollIntervalMs?: number | undefined; readonly runnerOnce?: boolean | undefined
-  readonly modelsSubcommand?: string | undefined; readonly modelsPackId?: string | undefined; readonly providerArgs?: ReadonlyArray<string> | undefined; readonly cloudArgs?: ReadonlyArray<string> | undefined; readonly walletArgs?: ReadonlyArray<string> | undefined; readonly mcpCliArgs?: ReadonlyArray<string> | undefined; readonly pluginCliArgs?: ReadonlyArray<string> | undefined; readonly capCliArgs?: ReadonlyArray<string> | undefined; readonly completionArgs?: ReadonlyArray<string> | undefined
-  readonly prompt?: string | undefined; readonly model?: string | undefined; readonly fallbackModel?: string | undefined; readonly subagentModel?: string | undefined; readonly baseUrl?: string | undefined
-  readonly systemPrompt?: string | undefined; readonly appendSystemPrompt?: string | undefined; readonly systemPromptFile?: string | undefined; readonly appendSystemPromptFile?: string | undefined
-  readonly reasoningEffort?: ReasoningEffortProfile | undefined; readonly subagentEffort?: ReasoningEffortProfile | "inherit" | undefined; readonly permissionMode?: AgentPermissionMode | undefined
-  readonly dangerouslySkipPermissions?: boolean | undefined; readonly allowDangerouslySkipPermissions?: boolean | undefined; readonly permissionPromptTool?: string | undefined
-  readonly allowedTools?: ReadonlyArray<string> | undefined; readonly disallowedTools?: ReadonlyArray<string> | undefined; readonly tools?: ReadonlyArray<string> | undefined
-  readonly cwd?: string | undefined; readonly outputFormat?: HeadlessOutputFormat | undefined; readonly inputFormat?: HeadlessInputFormat | undefined
-  readonly includePartialMessages?: boolean | undefined; readonly includeHookEvents?: boolean | undefined; readonly jsonSchema?: string | undefined; readonly maxTurns?: number | undefined; readonly maxBudgetUsd?: number | undefined
-  readonly continueSession?: boolean | undefined; readonly resume?: string | undefined; readonly forkSession?: boolean | undefined; readonly sessionId?: string | undefined; readonly sessionName?: string | undefined; readonly noSessionPersistence?: boolean | undefined
-  readonly exportSelector?: string | undefined; readonly exportOutput?: string | undefined; readonly exportFormat?: ExportFormat | undefined; readonly exportRedact?: boolean | undefined; readonly exportForce?: boolean | undefined; readonly exportUpgrade?: string | undefined
-  readonly themeName?: PreferenceThemeName | undefined; readonly tuiScreenMode?: PreferenceTuiScreenMode | undefined
-  readonly goal?: string | undefined; readonly goalBudget?: number | undefined; readonly rsi?: string | undefined; readonly rsiBench?: string | undefined; readonly rsiCapUsdMicros?: number | undefined; readonly rsiCloud?: boolean | undefined
-  readonly maxRounds?: number | undefined; readonly maxContinuations?: number | undefined; readonly persistent?: boolean | undefined; readonly coordinator?: boolean | undefined; readonly policyPath?: string | undefined
-  readonly mcpServers?: ReadonlyArray<string> | undefined; readonly mcpConfigs?: ReadonlyArray<string> | undefined; readonly strictMcpConfig?: boolean | undefined; readonly addDirs?: ReadonlyArray<string> | undefined
-  readonly agentsJson?: string | undefined; readonly agents?: Readonly<Record<string, unknown>> | undefined; readonly agent?: string | undefined
-  readonly settingsArgs?: ReadonlyArray<string> | undefined; readonly settingSources?: ReadonlyArray<SettingSourceName> | undefined
-  readonly worktree?: string | true | undefined; readonly tmux?: true | "classic" | undefined; readonly verbose?: boolean | undefined
-  readonly debug?: string | true | undefined; readonly debugToStderr?: boolean | undefined; readonly debugFile?: string | undefined; readonly trustWorkspace?: boolean | undefined; readonly experimentalMistral5Nano?: boolean | undefined
-  readonly replayTracesPath?: string | undefined; readonly exportLoraPath?: string | undefined; readonly exportNipOptPath?: string | undefined
-  readonly email?: string | undefined; readonly oauthProvider?: string | undefined; readonly apiKey?: string | undefined
-  readonly noBrowser: boolean; readonly json: boolean; readonly error?: string | undefined
+  readonly mode: CliMode
+  readonly executionMode: ExecutionMode
+  readonly explicitMode: boolean
+  readonly bare?: boolean | undefined
+  readonly updateCheckOnly?: boolean | undefined
+  readonly updateVersion?: string | undefined
+  readonly updateReleaseUrl?: string | undefined
+  readonly serve?: boolean | undefined
+  readonly noWeb?: boolean | undefined
+  readonly allowHosts?: ReadonlyArray<string> | undefined
+  readonly serverMode?: boolean | undefined
+  readonly serverUrl?: string | undefined
+  readonly standalone?: boolean | undefined
+  readonly daemonSubcommand?: "start" | "status" | "stop" | undefined
+  readonly daemonForeground?: boolean | undefined
+  readonly daemonStdioLease?: boolean | undefined
+  readonly daemonSessionId?: string | undefined
+  readonly daemonDir?: string | undefined
+  readonly daemonPort?: number | undefined
+  readonly sinceSeq?: number | undefined
+  readonly logsLimit?: number | undefined
+  readonly runnerCoordinatorUrl?: string | undefined
+  readonly runnerAuthToken?: string | undefined
+  readonly runnerMode?: RunnerExecutionMode | undefined
+  readonly runnerPollIntervalMs?: number | undefined
+  readonly runnerOnce?: boolean | undefined
+  readonly modelsSubcommand?: string | undefined
+  readonly modelsPackId?: string | undefined
+  readonly providerArgs?: ReadonlyArray<string> | undefined
+  readonly cloudArgs?: ReadonlyArray<string> | undefined
+  readonly walletArgs?: ReadonlyArray<string> | undefined
+  readonly mcpCliArgs?: ReadonlyArray<string> | undefined
+  readonly pluginCliArgs?: ReadonlyArray<string> | undefined
+  readonly capCliArgs?: ReadonlyArray<string> | undefined
+  readonly completionArgs?: ReadonlyArray<string> | undefined
+  readonly prompt?: string | undefined
+  readonly model?: string | undefined
+  readonly fallbackModel?: string | undefined
+  readonly subagentModel?: string | undefined
+  readonly baseUrl?: string | undefined
+  readonly systemPrompt?: string | undefined
+  readonly appendSystemPrompt?: string | undefined
+  readonly systemPromptFile?: string | undefined
+  readonly appendSystemPromptFile?: string | undefined
+  readonly reasoningEffort?: ReasoningEffortProfile | undefined
+  readonly subagentEffort?: ReasoningEffortProfile | "inherit" | undefined
+  readonly permissionMode?: AgentPermissionMode | undefined
+  readonly dangerouslySkipPermissions?: boolean | undefined
+  readonly allowDangerouslySkipPermissions?: boolean | undefined
+  readonly permissionPromptTool?: string | undefined
+  readonly allowedTools?: ReadonlyArray<string> | undefined
+  readonly disallowedTools?: ReadonlyArray<string> | undefined
+  readonly tools?: ReadonlyArray<string> | undefined
+  readonly cwd?: string | undefined
+  readonly outputFormat?: HeadlessOutputFormat | undefined
+  readonly inputFormat?: HeadlessInputFormat | undefined
+  readonly includePartialMessages?: boolean | undefined
+  readonly includeHookEvents?: boolean | undefined
+  readonly jsonSchema?: string | undefined
+  readonly maxTurns?: number | undefined
+  readonly maxBudgetUsd?: number | undefined
+  readonly continueSession?: boolean | undefined
+  readonly resume?: string | undefined
+  readonly forkSession?: boolean | undefined
+  readonly sessionId?: string | undefined
+  readonly sessionName?: string | undefined
+  readonly noSessionPersistence?: boolean | undefined
+  readonly exportSelector?: string | undefined
+  readonly exportOutput?: string | undefined
+  readonly exportFormat?: ExportFormat | undefined
+  readonly exportRedact?: boolean | undefined
+  readonly exportForce?: boolean | undefined
+  readonly exportUpgrade?: string | undefined
+  readonly themeName?: PreferenceThemeName | undefined
+  readonly tuiScreenMode?: PreferenceTuiScreenMode | undefined
+  readonly goal?: string | undefined
+  readonly goalBudget?: number | undefined
+  readonly rsi?: string | undefined
+  readonly rsiBench?: string | undefined
+  readonly rsiCapUsdMicros?: number | undefined
+  readonly rsiCloud?: boolean | undefined
+  readonly maxRounds?: number | undefined
+  readonly maxContinuations?: number | undefined
+  readonly persistent?: boolean | undefined
+  readonly coordinator?: boolean | undefined
+  readonly policyPath?: string | undefined
+  readonly mcpServers?: ReadonlyArray<string> | undefined
+  readonly mcpConfigs?: ReadonlyArray<string> | undefined
+  readonly strictMcpConfig?: boolean | undefined
+  readonly addDirs?: ReadonlyArray<string> | undefined
+  readonly agentsJson?: string | undefined
+  readonly agents?: Readonly<Record<string, unknown>> | undefined
+  readonly agent?: string | undefined
+  readonly settingsArgs?: ReadonlyArray<string> | undefined
+  readonly settingSources?: ReadonlyArray<SettingSourceName> | undefined
+  readonly worktree?: string | true | undefined
+  readonly tmux?: true | "classic" | undefined
+  readonly verbose?: boolean | undefined
+  readonly debug?: string | true | undefined
+  readonly debugToStderr?: boolean | undefined
+  readonly debugFile?: string | undefined
+  readonly trustWorkspace?: boolean | undefined
+  readonly experimentalMistral5Nano?: boolean | undefined
+  readonly replayTracesPath?: string | undefined
+  readonly exportLoraPath?: string | undefined
+  readonly exportNipOptPath?: string | undefined
+  readonly email?: string | undefined
+  readonly oauthProvider?: string | undefined
+  readonly apiKey?: string | undefined
+  readonly noBrowser: boolean
+  readonly json: boolean
+  readonly error?: string | undefined
 }
 
 export const formatVersion = (): string => `${PSIONIC_CODE_VERSION} (${PSIONIC_CODE_NAME})`
 export type SharedConfigInput = Omit<Input<typeof Commands>, "prompt">
 
 export function extractSharedCliArgs(shared: SharedConfigInput): Omit<ParsedCliArgs, "mode"> {
-  const explicitModeOption = opt(shared.mode), cloudFlag = Boolean(shared.cloud)
-  const executionMode: ExecutionMode = explicitModeOption ?? (cloudFlag ? "cloud" : shared.local ? "local" : typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ ? "auto" : "local")
-  const rawServer = opt(shared.server), serverUrl = typeof rawServer === "string" ? rawServer.trim() : undefined
-  const hasServer = rawServer !== undefined, hasStandalone = Option.isSome(shared.standalone)
-  const dangerSkip = opt(shared.dangerouslySkipPermissions), continueSession = opt(shared.continueSession), rawResume = opt(shared.resume)
-  const goal = opt(shared.goal), rsi = opt(shared.rsi), agentsEntry = opt(shared.agents)
-  const debugFile = opt(shared.debugFile), debugToStderr = opt(shared.debugToStderr), rawDebug = opt(shared.debug)
-  const nonEmptyComma = (arr: ReadonlyArray<string>) => (arr.length > 0 ? splitCommaEntries(arr) : undefined)
+  const explicitModeOption = opt(shared.mode),
+    cloudFlag = Boolean(shared.cloud)
+  const executionMode: ExecutionMode =
+    explicitModeOption ??
+    (cloudFlag
+      ? "cloud"
+      : shared.local
+        ? "local"
+        : typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
+          ? "auto"
+          : "local")
+  const rawServer = opt(shared.server),
+    serverUrl = typeof rawServer === "string" ? rawServer.trim() : undefined
+  const hasServer = rawServer !== undefined,
+    hasStandalone = Option.isSome(shared.standalone)
+  const dangerSkip = opt(shared.dangerouslySkipPermissions),
+    continueSession = opt(shared.continueSession),
+    rawResume = opt(shared.resume)
+  const goal = opt(shared.goal),
+    rsi = opt(shared.rsi),
+    agentsEntry = opt(shared.agents)
+  const debugFile = opt(shared.debugFile),
+    debugToStderr = opt(shared.debugToStderr),
+    rawDebug = opt(shared.debug)
+  const nonEmptyComma = (arr: ReadonlyArray<string>) =>
+    arr.length > 0 ? splitCommaEntries(arr) : undefined
 
   return {
-    executionMode, explicitMode: explicitModeOption !== undefined || cloudFlag || shared.local, bare: opt(shared.bare),
-    serve: opt(shared.serve), noWeb: opt(shared.noWeb), allowHosts: nonEmptyComma(shared.allowHost),
-    serverMode: hasServer ? true : hasStandalone ? false : undefined, serverUrl, standalone: hasStandalone ? true : hasServer ? false : undefined,
-    daemonDir: opt(shared.daemonDir), daemonPort: opt(shared.port) ?? opt(shared.daemonPort), sinceSeq: opt(shared.sinceSeq), logsLimit: opt(shared.limit),
-    model: opt(shared.model), fallbackModel: opt(shared.fallbackModel), subagentModel: opt(shared.subagentModel), baseUrl: opt(shared.baseUrl),
-    systemPrompt: opt(shared.systemPrompt), appendSystemPrompt: shared.appendSystemPrompt.length > 0 ? shared.appendSystemPrompt.join("\n\n") : undefined,
-    systemPromptFile: opt(shared.systemPromptFile), appendSystemPromptFile: opt(shared.appendSystemPromptFile),
-    reasoningEffort: opt(shared.effort), subagentEffort: opt(shared.subagentEffort),
+    executionMode,
+    explicitMode: explicitModeOption !== undefined || cloudFlag || shared.local,
+    bare: opt(shared.bare),
+    serve: opt(shared.serve),
+    noWeb: opt(shared.noWeb),
+    allowHosts: nonEmptyComma(shared.allowHost),
+    serverMode: hasServer ? true : hasStandalone ? false : undefined,
+    serverUrl,
+    standalone: hasStandalone ? true : hasServer ? false : undefined,
+    daemonDir: opt(shared.daemonDir),
+    daemonPort: opt(shared.port) ?? opt(shared.daemonPort),
+    sinceSeq: opt(shared.sinceSeq),
+    logsLimit: opt(shared.limit),
+    model: opt(shared.model),
+    fallbackModel: opt(shared.fallbackModel),
+    subagentModel: opt(shared.subagentModel),
+    baseUrl: opt(shared.baseUrl),
+    systemPrompt: opt(shared.systemPrompt),
+    appendSystemPrompt:
+      shared.appendSystemPrompt.length > 0 ? shared.appendSystemPrompt.join("\n\n") : undefined,
+    systemPromptFile: opt(shared.systemPromptFile),
+    appendSystemPromptFile: opt(shared.appendSystemPromptFile),
+    reasoningEffort: opt(shared.effort),
+    subagentEffort: opt(shared.subagentEffort),
     permissionMode: dangerSkip ? "bypassPermissions" : opt(shared.permissionMode),
-    dangerouslySkipPermissions: dangerSkip, allowDangerouslySkipPermissions: opt(shared.allowDangerouslySkipPermissions), permissionPromptTool: opt(shared.permissionPromptTool),
-    allowedTools: nonEmptyComma(shared.allowedTools), disallowedTools: nonEmptyComma(shared.disallowedTools), tools: nonEmptyComma(shared.tools),
-    cwd: opt(shared.cwd), outputFormat: opt(shared.outputFormat), inputFormat: opt(shared.inputFormat),
-    includePartialMessages: opt(shared.includePartialMessages), includeHookEvents: opt(shared.includeHookEvents),
-    jsonSchema: opt(shared.jsonSchema), maxTurns: opt(shared.maxTurns), maxBudgetUsd: opt(shared.maxBudgetUsd),
-    continueSession, resume: rawResume !== undefined ? (rawResume === true ? "latest" : rawResume.trim() || "latest") : continueSession ? "latest" : undefined,
-    forkSession: opt(shared.forkSession), sessionId: opt(shared.sessionId), sessionName: opt(shared.sessionName), noSessionPersistence: opt(shared.noSessionPersistence),
-    exportOutput: opt(shared.output), exportFormat: opt(shared.format) ?? (shared.events ? "events" : shared.atifV1 ? "atif-v1" : shared.jsonl ? "jsonl" : shared.md ? "markdown" : shared.atif ? "atif" : undefined),
-    exportRedact: shared.noRedact ? false : undefined, exportForce: shared.force ? true : undefined, exportUpgrade: opt(shared.upgradeAtif),
-    themeName: opt(shared.theme), tuiScreenMode: shared.classic ? "classic" : shared.fullscreen ? "fullscreen" : undefined,
-    goal, goalBudget: opt(shared.goalBudget), rsi, rsiBench: opt(shared.rsiBench), rsiCapUsdMicros: opt(shared.rsiCap), rsiCloud: opt(shared.rsiCloud),
-    maxRounds: opt(shared.maxRounds), maxContinuations: opt(shared.maxContinuations), persistent: goal !== undefined || rsi !== undefined ? true : opt(shared.persistent),
-    coordinator: opt(shared.coordinator), policyPath: opt(shared.policy),
-    mcpServers: nonEmptyComma(shared.mcp), mcpConfigs: shared.mcpConfig.length > 0 ? [...shared.mcpConfig] : undefined, strictMcpConfig: opt(shared.strictMcpConfig),
-    addDirs: nonEmptyComma(shared.addDir), agentsJson: agentsEntry?.raw, agents: agentsEntry?.parsed, agent: opt(shared.agent),
-    settingsArgs: shared.settings.length > 0 ? [...shared.settings] : undefined, settingSources: opt(shared.settingSources),
-    worktree: opt(shared.worktree), tmux: opt(shared.tmux), verbose: opt(shared.verbose),
-    debug: rawDebug !== undefined ? rawDebug : debugFile || debugToStderr ? true : undefined, debugToStderr, debugFile, trustWorkspace: opt(shared.trustWorkspace), experimentalMistral5Nano: opt(shared.experimentalMistral5Nano),
-    email: opt(shared.email), oauthProvider: opt(shared.oauthProvider), apiKey: opt(shared.apiKey), noBrowser: Boolean(shared.noBrowser), json: shared.json
+    dangerouslySkipPermissions: dangerSkip,
+    allowDangerouslySkipPermissions: opt(shared.allowDangerouslySkipPermissions),
+    permissionPromptTool: opt(shared.permissionPromptTool),
+    allowedTools: nonEmptyComma(shared.allowedTools),
+    disallowedTools: nonEmptyComma(shared.disallowedTools),
+    tools: nonEmptyComma(shared.tools),
+    cwd: opt(shared.cwd),
+    outputFormat: opt(shared.outputFormat),
+    inputFormat: opt(shared.inputFormat),
+    includePartialMessages: opt(shared.includePartialMessages),
+    includeHookEvents: opt(shared.includeHookEvents),
+    jsonSchema: opt(shared.jsonSchema),
+    maxTurns: opt(shared.maxTurns),
+    maxBudgetUsd: opt(shared.maxBudgetUsd),
+    continueSession,
+    resume:
+      rawResume !== undefined
+        ? rawResume === true
+          ? "latest"
+          : rawResume.trim() || "latest"
+        : continueSession
+          ? "latest"
+          : undefined,
+    forkSession: opt(shared.forkSession),
+    sessionId: opt(shared.sessionId),
+    sessionName: opt(shared.sessionName),
+    noSessionPersistence: opt(shared.noSessionPersistence),
+    exportOutput: opt(shared.output),
+    exportFormat:
+      opt(shared.format) ??
+      (shared.events
+        ? "events"
+        : shared.atifV1
+          ? "atif-v1"
+          : shared.jsonl
+            ? "jsonl"
+            : shared.md
+              ? "markdown"
+              : shared.atif
+                ? "atif"
+                : undefined),
+    exportRedact: shared.noRedact ? false : undefined,
+    exportForce: shared.force ? true : undefined,
+    exportUpgrade: opt(shared.upgradeAtif),
+    themeName: opt(shared.theme),
+    tuiScreenMode: shared.classic ? "classic" : shared.fullscreen ? "fullscreen" : undefined,
+    goal,
+    goalBudget: opt(shared.goalBudget),
+    rsi,
+    rsiBench: opt(shared.rsiBench),
+    rsiCapUsdMicros: opt(shared.rsiCap),
+    rsiCloud: opt(shared.rsiCloud),
+    maxRounds: opt(shared.maxRounds),
+    maxContinuations: opt(shared.maxContinuations),
+    persistent: goal !== undefined || rsi !== undefined ? true : opt(shared.persistent),
+    coordinator: opt(shared.coordinator),
+    policyPath: opt(shared.policy),
+    mcpServers: nonEmptyComma(shared.mcp),
+    mcpConfigs: shared.mcpConfig.length > 0 ? [...shared.mcpConfig] : undefined,
+    strictMcpConfig: opt(shared.strictMcpConfig),
+    addDirs: nonEmptyComma(shared.addDir),
+    agentsJson: agentsEntry?.raw,
+    agents: agentsEntry?.parsed,
+    agent: opt(shared.agent),
+    settingsArgs: shared.settings.length > 0 ? [...shared.settings] : undefined,
+    settingSources: opt(shared.settingSources),
+    worktree: opt(shared.worktree),
+    tmux: opt(shared.tmux),
+    verbose: opt(shared.verbose),
+    debug: rawDebug !== undefined ? rawDebug : debugFile || debugToStderr ? true : undefined,
+    debugToStderr,
+    debugFile,
+    trustWorkspace: opt(shared.trustWorkspace),
+    experimentalMistral5Nano: opt(shared.experimentalMistral5Nano),
+    email: opt(shared.email),
+    oauthProvider: opt(shared.oauthProvider),
+    apiKey: opt(shared.apiKey),
+    noBrowser: Boolean(shared.noBrowser),
+    json: shared.json
   }
 }
 
-export interface CapturedInvocation { readonly path: ReadonlyArray<string>; readonly input: Record<string, unknown>; readonly shared: SharedConfigInput }
+export interface CapturedInvocation {
+  readonly path: ReadonlyArray<string>
+  readonly input: Record<string, unknown>
+  readonly shared: SharedConfigInput
+}
 
-export function resolveCapturedInvocation(captured: CapturedInvocation, options: ParseCliArgsOptions = {}): ParsedCliArgs {
+export function resolveCapturedInvocation(
+  captured: CapturedInvocation,
+  options: ParseCliArgsOptions = {}
+): ParsedCliArgs {
   const base = extractSharedCliArgs(captured.shared)
   const [sub, subChild] = [captured.path[1], captured.path[2]]
   const input = captured.input
   const fail = (error: string): ParsedCliArgs => ({ ...base, mode: "error", error })
-  if (base.serverMode && base.standalone) return fail("--server and --standalone cannot be combined")
+  if (base.serverMode && base.standalone)
+    return fail("--server and --standalone cannot be combined")
   if (base.serve && base.serverMode) return fail("--serve and --server cannot be combined")
-  if (base.serverUrl !== undefined && !isStrictLoopbackUrl(base.serverUrl)) return fail(`Blocked non-loopback --server URL '${base.serverUrl}'.`)
+  if (base.serverUrl !== undefined && !isStrictLoopbackUrl(base.serverUrl))
+    return fail(`Blocked non-loopback --server URL '${base.serverUrl}'.`)
   for (const h of base.allowHosts ?? []) {
     if (h.includes("*") || /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(h) || /[\s@/?#\\]/.test(h)) {
       return fail(`Invalid --allow-host '${h}': expected explicit hostname or host:port.`)
@@ -188,70 +483,209 @@ export function resolveCapturedInvocation(captured: CapturedInvocation, options:
   }
 
   if (!sub || sub === "resume") {
-    const resumeTarget = sub === "resume" ? opt(input["target"] as Option.Option<string>) ?? "latest" : base.resume
+    const resumeTarget =
+      sub === "resume" ? (opt(input["target"] as Option.Option<string>) ?? "latest") : base.resume
     const rawWords = (input["prompt"] as ReadonlyArray<string> | undefined) ?? []
     const joinedPrompt = rawWords.length > 0 ? rawWords.join(" ") : undefined
-    const printRequested = captured.shared.print || base.inputFormat === "stream-json" || (base.json && (base.goal !== undefined || base.rsi !== undefined))
+    const printRequested =
+      captured.shared.print ||
+      base.inputFormat === "stream-json" ||
+      (base.json && (base.goal !== undefined || base.rsi !== undefined))
     if (!printRequested) return { ...base, mode: "tui", resume: resumeTarget, prompt: joinedPrompt }
     const effectivePrompt = joinedPrompt?.trim() ? joinedPrompt : (base.goal ?? base.rsi)
-    if (!effectivePrompt?.trim() && !options.stdinIsPiped && base.inputFormat !== "stream-json") return fail('Missing prompt text for -p/--print. Example: psionic-code -p "hello"')
+    if (!effectivePrompt?.trim() && !options.stdinIsPiped && base.inputFormat !== "stream-json")
+      return fail('Missing prompt text for -p/--print. Example: psionic-code -p "hello"')
     return { ...base, mode: "print", resume: resumeTarget, prompt: effectivePrompt }
   }
-  if (typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__ && sub === "self-hosted-runner") {
-    return { ...base, mode: "self-hosted-runner", runnerCoordinatorUrl: opt(input["url"] as Option.Option<string>), runnerAuthToken: opt(input["token"] as Option.Option<string>), runnerMode: opt(input["runnerMode"] as Option.Option<RunnerExecutionMode>), runnerPollIntervalMs: opt(input["pollMs"] as Option.Option<number>), runnerOnce: Boolean(input["once"]) || undefined }
+  if (
+    typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" &&
+    __PSIONIC_FEATURE_REMOTE__ &&
+    sub === "self-hosted-runner"
+  ) {
+    return {
+      ...base,
+      mode: "self-hosted-runner",
+      runnerCoordinatorUrl: opt(input["url"] as Option.Option<string>),
+      runnerAuthToken: opt(input["token"] as Option.Option<string>),
+      runnerMode: opt(input["runnerMode"] as Option.Option<RunnerExecutionMode>),
+      runnerPollIntervalMs: opt(input["pollMs"] as Option.Option<number>),
+      runnerOnce: Boolean(input["once"]) || undefined
+    }
   }
   if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
-    if (sub === "provider" || sub === "providers") return { ...base, mode: "provider", providerArgs: (input["args"] as ReadonlyArray<string> | undefined) ?? [] }
-    if (sub === "cloud") return { ...base, mode: "cloud", cloudArgs: (input["args"] as ReadonlyArray<string> | undefined) ?? [] }
+    if (sub === "provider" || sub === "providers")
+      return {
+        ...base,
+        mode: "provider",
+        providerArgs: (input["args"] as ReadonlyArray<string> | undefined) ?? []
+      }
+    if (sub === "cloud")
+      return {
+        ...base,
+        mode: "cloud",
+        cloudArgs: (input["args"] as ReadonlyArray<string> | undefined) ?? []
+      }
     if (sub === "login" || sub === "logout" || sub === "whoami") return { ...base, mode: sub }
   }
-  if (typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__ && sub === "wallet") {
-    return { ...base, mode: "wallet", walletArgs: (input["args"] as ReadonlyArray<string> | undefined) ?? [] }
+  if (
+    typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" &&
+    __PSIONIC_FEATURE_WALLET__ &&
+    sub === "wallet"
+  ) {
+    return {
+      ...base,
+      mode: "wallet",
+      walletArgs: (input["args"] as ReadonlyArray<string> | undefined) ?? []
+    }
   }
-  if (typeof __PSIONIC_FEATURE_UPDATER__ !== "undefined" && __PSIONIC_FEATURE_UPDATER__ && sub === "update") {
-    return { ...base, mode: "update", updateCheckOnly: Boolean(input["check"]) || undefined, updateVersion: opt(input["targetVersion"] as Option.Option<string>), updateReleaseUrl: opt(input["releaseUrl"] as Option.Option<string>) }
+  if (
+    typeof __PSIONIC_FEATURE_UPDATER__ !== "undefined" &&
+    __PSIONIC_FEATURE_UPDATER__ &&
+    sub === "update"
+  ) {
+    return {
+      ...base,
+      mode: "update",
+      updateCheckOnly: Boolean(input["check"]) || undefined,
+      updateVersion: opt(input["targetVersion"] as Option.Option<string>),
+      updateReleaseUrl: opt(input["releaseUrl"] as Option.Option<string>)
+    }
   }
-  if (sub === "setup" || sub === "acp" || sub === "doctor" || sub === "ps") return { ...base, mode: sub }
-  if (sub === "models") return { ...base, mode: "models", modelsSubcommand: opt(input["subcommand"] as Option.Option<string>), modelsPackId: opt(input["packId"] as Option.Option<string>) }
-  if (sub === "export") return { ...base, mode: "export", exportSelector: opt(input["selector"] as Option.Option<string>), exportRedact: base.exportRedact ?? true, exportForce: base.exportForce ?? false }
-  if (sub === "replay-policy") return { ...base, mode: "replay-policy", replayTracesPath: opt(input["traces"] as Option.Option<string>), exportLoraPath: opt(input["exportLora"] as Option.Option<string>), exportNipOptPath: opt(input["exportNipOpt"] as Option.Option<string>) }
-  if (sub === "mcp") return subChild === "serve" ? { ...base, mode: "mcp-serve" } : { ...base, mode: "mcp-cli", mcpCliArgs: subChild ? [subChild, ...((input["args"] as ReadonlyArray<string> | undefined) ?? [])] : ["--help"] }
+  if (sub === "setup" || sub === "acp" || sub === "doctor" || sub === "ps")
+    return { ...base, mode: sub }
+  if (sub === "models")
+    return {
+      ...base,
+      mode: "models",
+      modelsSubcommand: opt(input["subcommand"] as Option.Option<string>),
+      modelsPackId: opt(input["packId"] as Option.Option<string>)
+    }
+  if (sub === "export")
+    return {
+      ...base,
+      mode: "export",
+      exportSelector: opt(input["selector"] as Option.Option<string>),
+      exportRedact: base.exportRedact ?? true,
+      exportForce: base.exportForce ?? false
+    }
+  if (sub === "replay-policy")
+    return {
+      ...base,
+      mode: "replay-policy",
+      replayTracesPath: opt(input["traces"] as Option.Option<string>),
+      exportLoraPath: opt(input["exportLora"] as Option.Option<string>),
+      exportNipOptPath: opt(input["exportNipOpt"] as Option.Option<string>)
+    }
+  if (sub === "mcp")
+    return subChild === "serve"
+      ? { ...base, mode: "mcp-serve" }
+      : {
+          ...base,
+          mode: "mcp-cli",
+          mcpCliArgs: subChild
+            ? [subChild, ...((input["args"] as ReadonlyArray<string> | undefined) ?? [])]
+            : ["--help"]
+        }
   if (sub === "plugin" || sub === "plugins") {
     const rawArgs = (input["args"] as ReadonlyArray<string> | undefined) ?? []
-    return { ...base, mode: "plugin", pluginCliArgs: subChild ? [subChild, ...rawArgs] : rawArgs.length > 0 ? [...rawArgs] : ["--help"] }
+    return {
+      ...base,
+      mode: "plugin",
+      pluginCliArgs: subChild
+        ? [subChild, ...rawArgs]
+        : rawArgs.length > 0
+          ? [...rawArgs]
+          : ["--help"]
+    }
   }
   if (sub === "cap") {
     const rawArgs = (input["args"] as ReadonlyArray<string> | undefined) ?? []
-    return { ...base, mode: "cap", capCliArgs: subChild ? [subChild, ...rawArgs] : rawArgs.length > 0 ? [...rawArgs] : ["--help"] }
+    return {
+      ...base,
+      mode: "cap",
+      capCliArgs: subChild ? [subChild, ...rawArgs] : rawArgs.length > 0 ? [...rawArgs] : ["--help"]
+    }
   }
-  if (sub === "completion" || sub === "completions") return { ...base, mode: "completion", completionArgs: (input["args"] as ReadonlyArray<string> | undefined) ?? [] }
-  if (sub === "daemon") return { ...base, mode: "daemon", daemonSubcommand: (subChild as "start" | "status" | "stop" | undefined) ?? "status", daemonForeground: Boolean(input["foreground"]) || undefined, daemonStdioLease: Boolean(input["stdioLease"]) || undefined }
-  if (sub === "attach" || sub === "logs" || sub === "stop" || sub === "respawn" || sub === "rm") return { ...base, mode: sub, daemonSessionId: input["sessionId"] as string | undefined }
+  if (sub === "completion" || sub === "completions")
+    return {
+      ...base,
+      mode: "completion",
+      completionArgs: (input["args"] as ReadonlyArray<string> | undefined) ?? []
+    }
+  if (sub === "daemon")
+    return {
+      ...base,
+      mode: "daemon",
+      daemonSubcommand: (subChild as "start" | "status" | "stop" | undefined) ?? "status",
+      daemonForeground: Boolean(input["foreground"]) || undefined,
+      daemonStdioLease: Boolean(input["stdioLease"]) || undefined
+    }
+  if (sub === "attach" || sub === "logs" || sub === "stop" || sub === "respawn" || sub === "rm")
+    return { ...base, mode: sub, daemonSessionId: input["sessionId"] as string | undefined }
   return fail(`Unknown command: ${sub}`)
 }
 
 const unusedDie = () => Effect.die(new Error("unused"))
 const SyncCliBaseLayer = Layer.mergeAll(
-  FileSystem.layerNoop({}), Path.layer, Stdio.layerTest({}),
-  Layer.succeed(Terminal.Terminal, Terminal.make({ columns: Effect.succeed(100), rows: Effect.succeed(24), size: unusedDie(), readInput: unusedDie(), readLine: unusedDie(), display: () => Effect.void })),
+  FileSystem.layerNoop({}),
+  Path.layer,
+  Stdio.layerTest({}),
+  Layer.succeed(
+    Terminal.Terminal,
+    Terminal.make({
+      columns: Effect.succeed(100),
+      rows: Effect.succeed(24),
+      size: unusedDie(),
+      readInput: unusedDie(),
+      readLine: unusedDie(),
+      display: () => Effect.void
+    })
+  ),
   Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, ChildProcessSpawner.make(unusedDie)),
   CliConfig.layer({ builtIns: [GlobalFlag.Help, GlobalFlag.Version] })
 )
-const plainHelpFormatter = CliOutput.defaultFormatter({ colors: false, inheritedFlags: "summary", globalFlags: "summary" })
+const plainHelpFormatter = CliOutput.defaultFormatter({
+  colors: false,
+  inheritedFlags: "summary",
+  globalFlags: "summary"
+})
 
-function buildCaptureTree(node: Spec.Any, prefix: ReadonlyArray<string>, onCapture: (c: CapturedInvocation) => void): Command.Command.Any {
+function buildCaptureTree(
+  node: Spec.Any,
+  prefix: ReadonlyArray<string>,
+  onCapture: (c: CapturedInvocation) => void
+): Command.Command.Any {
   const cmdPath = [...prefix, node.name]
   const children = Object.values(node.commands)
-  const withCapture = prefix.length === 0 || node.name === "mcp" || node.name === "plugin" || node.name === "cap" || children.length === 0
-    ? node.spec.pipe(Command.withHandler((input) => Effect.gen(function* () {
-        onCapture({ path: cmdPath, input: input as Record<string, unknown>, shared: prefix.length === 0 ? (input as SharedConfigInput) : yield* Commands.spec })
-      })))
-    : node.spec
+  const withCapture =
+    prefix.length === 0 ||
+    node.name === "mcp" ||
+    node.name === "plugin" ||
+    node.name === "cap" ||
+    children.length === 0
+      ? node.spec.pipe(
+          Command.withHandler((input) =>
+            Effect.gen(function* () {
+              onCapture({
+                path: cmdPath,
+                input: input as Record<string, unknown>,
+                shared: prefix.length === 0 ? (input as SharedConfigInput) : yield* Commands.spec
+              })
+            })
+          )
+        )
+      : node.spec
   if (children.length === 0) return withCapture as Command.Command.Any
-  return withCapture.pipe(Command.withSubcommands([
-    ...children.map((child) => buildCaptureTree(child, cmdPath, onCapture)),
-    ...children.flatMap((child) => child.aliases.map((alias) => buildCaptureTree({ ...alias, name: child.name }, cmdPath, onCapture)))
-  ])) as Command.Command.Any
+  return withCapture.pipe(
+    Command.withSubcommands([
+      ...children.map((child) => buildCaptureTree(child, cmdPath, onCapture)),
+      ...children.flatMap((child) =>
+        child.aliases.map((alias) =>
+          buildCaptureTree({ ...alias, name: child.name }, cmdPath, onCapture)
+        )
+      )
+    ])
+  ) as Command.Command.Any
 }
 
 let cachedHelpText: string | undefined
@@ -259,55 +693,103 @@ export function formatHelp(): string {
   if (cachedHelpText !== undefined) return cachedHelpText
   let rendered = ""
   const tree = buildCaptureTree(Commands, [], () => {}).pipe(Command.withGlobalFlags([PrintLogs]))
-  agentEnvRuntime.runSyncExit(Command.runWith(tree, { version: PSIONIC_CODE_VERSION, renderErrors: false })(["--help"]).pipe(
-    Effect.provide(Layer.merge(
-      CliOutput.layerPresenter({ present: (ev) => Effect.sync(() => { if (ev._tag === "Help") rendered = plainHelpFormatter.formatHelpDoc(ev.helpDoc) }) }),
-      SyncCliBaseLayer
-    ))
-  ) as Effect.Effect<void, unknown, never>)
+  syncPersistenceRuntime.runSyncExit(
+    Command.runWith(tree, { version: PSIONIC_CODE_VERSION, renderErrors: false })(["--help"]).pipe(
+      Effect.provide(
+        Layer.merge(
+          CliOutput.layerPresenter({
+            present: (ev) =>
+              Effect.sync(() => {
+                if (ev._tag === "Help") rendered = plainHelpFormatter.formatHelpDoc(ev.helpDoc)
+              })
+          }),
+          SyncCliBaseLayer
+        )
+      )
+    ) as Effect.Effect<void, unknown, never>
+  )
   return (cachedHelpText = rendered)
 }
 
-export function parseCliArgs(argv: ReadonlyArray<string>, options: ParseCliArgsOptions = {}): ParsedCliArgs {
-  const defaultExecutionMode: ExecutionMode = typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ ? "auto" : "local"
-  const simple = (mode: CliMode, error?: string): ParsedCliArgs => ({ mode, executionMode: defaultExecutionMode, explicitMode: false, noBrowser: false, json: false, ...(error ? { error } : {}) })
+export function parseCliArgs(
+  argv: ReadonlyArray<string>,
+  options: ParseCliArgsOptions = {}
+): ParsedCliArgs {
+  const defaultExecutionMode: ExecutionMode =
+    typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ ? "auto" : "local"
+  const simple = (mode: CliMode, error?: string): ParsedCliArgs => ({
+    mode,
+    executionMode: defaultExecutionMode,
+    explicitMode: false,
+    noBrowser: false,
+    json: false,
+    ...(error ? { error } : {})
+  })
   const gatedError = checkGatedSubcommandError(argv)
   if (gatedError) return simple("error", gatedError)
 
   let captured: CapturedInvocation | undefined
   let action: "help" | "version" | undefined
   let errors: ReadonlyArray<CliError.CliError> | undefined
-  const tree = buildCaptureTree(Commands, [], (item) => { captured = item }).pipe(Command.withGlobalFlags([PrintLogs]))
-  const exit = agentEnvRuntime.runSyncExit(Command.runWith(tree, { version: PSIONIC_CODE_VERSION, renderErrors: true })(normalizeCliArgv(argv)).pipe(
-    Effect.provide(Layer.merge(
-      CliOutput.layerPresenter({ present: (ev) => Effect.sync(() => {
-        if (ev._tag === "Help") action = "help"; else if (ev._tag === "Version") action = "version"; else if (ev._tag === "InvalidInvocation") errors = ev.errors
-      }) }),
-      SyncCliBaseLayer
-    ))
-  ) as Effect.Effect<void, unknown, never>)
+  const tree = buildCaptureTree(Commands, [], (item) => {
+    captured = item
+  }).pipe(Command.withGlobalFlags([PrintLogs]))
+  const exit = syncPersistenceRuntime.runSyncExit(
+    Command.runWith(tree, { version: PSIONIC_CODE_VERSION, renderErrors: true })(
+      normalizeCliArgv(argv)
+    ).pipe(
+      Effect.provide(
+        Layer.merge(
+          CliOutput.layerPresenter({
+            present: (ev) =>
+              Effect.sync(() => {
+                if (ev._tag === "Help") action = "help"
+                else if (ev._tag === "Version") action = "version"
+                else if (ev._tag === "InvalidInvocation") errors = ev.errors
+              })
+          }),
+          SyncCliBaseLayer
+        )
+      )
+    ) as Effect.Effect<void, unknown, never>
+  )
 
   if (action === "version") return simple("version")
   if (action === "help" && (!errors || errors.length === 0)) return simple("help")
   if (errors && errors.length > 0) return simple("error", errors.map((e) => e.message).join("; "))
   if (Exit.isFailure(exit)) {
     const sq = Cause.squash(exit.cause)
-    if (CliError.isCliError(sq)) return simple("error", (sq._tag === "ShowHelp" ? sq.errors.map((e) => e.message).join("; ") : sq.message) || "Missing or invalid CLI arguments")
+    if (CliError.isCliError(sq))
+      return simple(
+        "error",
+        (sq._tag === "ShowHelp" ? sq.errors.map((e) => e.message).join("; ") : sq.message) ||
+          "Missing or invalid CLI arguments"
+      )
     return simple("error", sq instanceof Error ? sq.message : String(sq))
   }
-  return captured ? resolveCapturedInvocation(captured, options) : simple("error", "No command selected")
+  return captured
+    ? resolveCapturedInvocation(captured, options)
+    : simple("error", "No command selected")
 }
 
 export function buildCliSettingsContext(
   parsed: ParsedCliArgs,
-  options: { readonly env?: Readonly<Record<string, string | undefined>> | undefined; readonly resolvedAppendSystemPrompt?: string | undefined } = {}
+  options: {
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
+    readonly resolvedAppendSystemPrompt?: string | undefined
+  } = {}
 ): ActiveCliSettingsContext {
   const rawConfigDir = (options.env ?? process.env)["PSIONIC_CONFIG_DIR"]?.trim()
   const cliFlags: Record<string, unknown> = {}
   const pairs: ReadonlyArray<readonly [string, unknown]> = [
-    ["permissionMode", parsed.permissionMode], ["model", parsed.model], ["fallbackModel", parsed.fallbackModel],
-    ["subagentModel", parsed.subagentModel], ["subagentEffort", parsed.subagentEffort], ["baseUrl", parsed.baseUrl],
-    ["reasoningEffort", parsed.reasoningEffort], ["theme", parsed.themeName],
+    ["permissionMode", parsed.permissionMode],
+    ["model", parsed.model],
+    ["fallbackModel", parsed.fallbackModel],
+    ["subagentModel", parsed.subagentModel],
+    ["subagentEffort", parsed.subagentEffort],
+    ["baseUrl", parsed.baseUrl],
+    ["reasoningEffort", parsed.reasoningEffort],
+    ["theme", parsed.themeName],
     ["allowedTools", parsed.allowedTools ? [...parsed.allowedTools] : undefined],
     ["disallowedTools", parsed.disallowedTools ? [...parsed.disallowedTools] : undefined],
     ["tools", parsed.tools ? [...parsed.tools] : undefined],
@@ -315,11 +797,24 @@ export function buildCliSettingsContext(
     ["permissionPromptTool", parsed.permissionPromptTool],
     ["appendSystemPrompt", options.resolvedAppendSystemPrompt ?? parsed.appendSystemPrompt],
     ["additionalDirectories", parsed.addDirs ? [...parsed.addDirs] : undefined],
-    ["agent", parsed.agent], ["agents", parsed.agents], ["verbose", parsed.verbose],
-    ["verboseTranscript", parsed.verbose === true ? true : undefined], ["debug", parsed.debug], ["debugFile", parsed.debugFile],
-    ["maxToolRounds", parsed.maxRounds === Number.POSITIVE_INFINITY ? "infinite" : parsed.maxRounds],
-    ["maxUnsteeredRounds", parsed.maxRounds === Number.POSITIVE_INFINITY ? "infinite" : parsed.maxRounds],
-    ["maxContinuations", parsed.maxContinuations === Number.POSITIVE_INFINITY ? "infinite" : parsed.maxContinuations]
+    ["agent", parsed.agent],
+    ["agents", parsed.agents],
+    ["verbose", parsed.verbose],
+    ["verboseTranscript", parsed.verbose === true ? true : undefined],
+    ["debug", parsed.debug],
+    ["debugFile", parsed.debugFile],
+    [
+      "maxToolRounds",
+      parsed.maxRounds === Number.POSITIVE_INFINITY ? "infinite" : parsed.maxRounds
+    ],
+    [
+      "maxUnsteeredRounds",
+      parsed.maxRounds === Number.POSITIVE_INFINITY ? "infinite" : parsed.maxRounds
+    ],
+    [
+      "maxContinuations",
+      parsed.maxContinuations === Number.POSITIVE_INFINITY ? "infinite" : parsed.maxContinuations
+    ]
   ]
   for (const [k, v] of pairs) if (v !== undefined) cliFlags[k] = v
   return {
@@ -334,17 +829,62 @@ export function buildCliSettingsContext(
 }
 
 export async function resolveEffectiveSystemPrompt(
-  parsed: Pick<ParsedCliArgs, "systemPrompt" | "appendSystemPrompt" | "systemPromptFile" | "appendSystemPromptFile">,
+  parsed: Pick<
+    ParsedCliArgs,
+    "systemPrompt" | "appendSystemPrompt" | "systemPromptFile" | "appendSystemPromptFile"
+  >,
   cwd: string = process.cwd()
-): Promise<{ readonly ok: true; readonly systemPrompt?: string | undefined; readonly baseSystemPrompt?: string | undefined; readonly appendSystemPrompt?: string | undefined } | { readonly ok: false; readonly error: string }> {
-  const readPrompt = (flagName: string, filePath: string): { readonly ok: true; readonly text: string } | { readonly ok: false; readonly error: string } => {
+): Promise<
+  | {
+      readonly ok: true
+      readonly systemPrompt?: string | undefined
+      readonly baseSystemPrompt?: string | undefined
+      readonly appendSystemPrompt?: string | undefined
+    }
+  | { readonly ok: false; readonly error: string }
+> {
+  const readPrompt = (
+    flagName: string,
+    filePath: string
+  ):
+    | { readonly ok: true; readonly text: string }
+    | { readonly ok: false; readonly error: string } => {
     const resolved = path.isAbsolute(filePath) ? filePath : path.resolve(cwd, filePath)
-    if (!fs.existsSync(resolved)) return { ok: false, error: `${flagName} not found: '${resolved}'.` }
-    try { return { ok: true, text: fs.readFileSync(resolved, "utf8") } } catch (err) { return { ok: false, error: `Failed to read ${flagName} '${resolved}': ${err instanceof Error ? err.message : String(err)}` } }
+    if (!fs.existsSync(resolved))
+      return { ok: false, error: `${flagName} not found: '${resolved}'.` }
+    try {
+      return { ok: true, text: fs.readFileSync(resolved, "utf8") }
+    } catch (err) {
+      return {
+        ok: false,
+        error: `Failed to read ${flagName} '${resolved}': ${err instanceof Error ? err.message : String(err)}`
+      }
+    }
   }
-  let replacement = parsed.systemPrompt, appended = parsed.appendSystemPrompt
-  if (parsed.systemPromptFile) { const r = readPrompt("--system-prompt-file", parsed.systemPromptFile); if (!r.ok) return r; replacement = r.text }
-  if (parsed.appendSystemPromptFile) { const r = readPrompt("--append-system-prompt-file", parsed.appendSystemPromptFile); if (!r.ok) return r; appended = appended ? `${appended}\n\n${r.text}` : r.text }
-  if (replacement !== undefined && appended !== undefined) return { ok: true, systemPrompt: `${replacement}\n\n${appended}`, baseSystemPrompt: replacement, appendSystemPrompt: appended }
-  return { ok: true, ...(replacement !== undefined ? { systemPrompt: replacement, baseSystemPrompt: replacement } : {}), ...(appended !== undefined ? { appendSystemPrompt: appended } : {}) }
+  let replacement = parsed.systemPrompt,
+    appended = parsed.appendSystemPrompt
+  if (parsed.systemPromptFile) {
+    const r = readPrompt("--system-prompt-file", parsed.systemPromptFile)
+    if (!r.ok) return r
+    replacement = r.text
+  }
+  if (parsed.appendSystemPromptFile) {
+    const r = readPrompt("--append-system-prompt-file", parsed.appendSystemPromptFile)
+    if (!r.ok) return r
+    appended = appended ? `${appended}\n\n${r.text}` : r.text
+  }
+  if (replacement !== undefined && appended !== undefined)
+    return {
+      ok: true,
+      systemPrompt: `${replacement}\n\n${appended}`,
+      baseSystemPrompt: replacement,
+      appendSystemPrompt: appended
+    }
+  return {
+    ok: true,
+    ...(replacement !== undefined
+      ? { systemPrompt: replacement, baseSystemPrompt: replacement }
+      : {}),
+    ...(appended !== undefined ? { appendSystemPrompt: appended } : {})
+  }
 }

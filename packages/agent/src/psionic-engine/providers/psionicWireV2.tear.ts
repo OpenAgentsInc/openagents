@@ -268,7 +268,9 @@ class PsionicWireV2Harness {
             })}`,
             "",
             `data: ${JSON.stringify({
-              choices: [{ index: 0, delta: { content: "Recovered cleanly." }, finish_reason: "stop" }],
+              choices: [
+                { index: 0, delta: { content: "Recovered cleanly." }, finish_reason: "stop" }
+              ],
               usage: { prompt_tokens: 80, completion_tokens: 12 },
               meta_info: { num_retractions: 1 }
             })}`,
@@ -313,7 +315,9 @@ class PsionicWireV2Harness {
             })}`,
             "",
             `data: ${JSON.stringify({
-              choices: [{ index: 0, delta: { content: rawLegacy.slice(44) }, finish_reason: "stop" }],
+              choices: [
+                { index: 0, delta: { content: rawLegacy.slice(44) }, finish_reason: "stop" }
+              ],
               usage: { prompt_tokens: 40, completion_tokens: 25 }
             })}`,
             "",
@@ -466,7 +470,8 @@ class PsionicWireV2Harness {
 }
 
 const wireV2Host = host<PsionicWireV2Harness, WireV2Action, WireV2Reply, WireV2Snapshot>({
-  open: (ctx) => new PsionicWireV2Harness(ctx.seed, ctx.bug === "strip-wire-v2-header-and-misparse-xml"),
+  open: (ctx) =>
+    new PsionicWireV2Harness(ctx.seed, ctx.bug === "strip-wire-v2-header-and-misparse-xml"),
   act: (app, action) => app.act(action),
   observe: (app) => app.observe(),
   scheduler: (app) => app.sched

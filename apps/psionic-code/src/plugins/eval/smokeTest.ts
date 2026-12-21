@@ -16,7 +16,6 @@ import nodeModule from "node:module"
 import os from "node:os"
 import path from "node:path"
 import vm from "node:vm"
-import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
 import {
   createModWorkerSupervisor,
   ModWorkerError,
@@ -38,7 +37,6 @@ import {
   VmHardeningViolationError
 } from "@openagentsinc/agent/plugin/vmHardening.ts"
 import * as Effect from "effect/Effect"
-import * as Exit from "effect/Exit"
 import * as Schema from "effect/Schema"
 import {
   clampPluginHookOutput,
@@ -280,7 +278,9 @@ export const runPluginSandboxSmokeTestsEffect = (
         if (isolationProbe === null) {
           const probeExit = yield* Effect.result(supervisor.probeModIsolationEffect(modKey))
           if (probeExit._tag === "Failure") {
-            errors.push(`Mod '${modSlot.id}' failed compartment isolation probe: ${probeExit.failure.message}`)
+            errors.push(
+              `Mod '${modSlot.id}' failed compartment isolation probe: ${probeExit.failure.message}`
+            )
           } else {
             isolationProbe = probeExit.success
             const comp = isolationProbe.compartment
@@ -365,9 +365,7 @@ export const runPluginSandboxSmokeTestsEffect = (
               if (cls.isHang) hangsDetected += 1
               if (cls.isStall) stallsDetected += 1
               failureReason = cls.detail
-              errors.push(
-                `Tool '${toolMeta.name}' failed smoke_args invocation: ${cls.detail}`
-              )
+              errors.push(`Tool '${toolMeta.name}' failed smoke_args invocation: ${cls.detail}`)
             } else if (declaredSmokeArgs !== undefined) {
               // Verify return value of `smoke_args` is clean plain JSON
               const valExit = yield* Effect.result(
@@ -435,14 +433,6 @@ export const runPluginSandboxSmokeTestsEffect = (
       }
     }).pipe(Effect.ensuring(supervisor.closeEffect))
   })
-
-export async function runPluginSandboxSmokeTests(
-  pluginDir: string,
-  manifest: PluginManifestV2,
-  options: RunPluginSmokeTestOptions = {}
-): Promise<PluginSmokeTestReport> {
-  return agentEnvRuntime.runPromise(runPluginSandboxSmokeTestsEffect(pluginDir, manifest, options))
-}
 
 type StripTsFn = (code: string, opts?: { readonly mode?: "strip" }) => string
 
@@ -530,7 +520,12 @@ export function createSyncModCompartmentExecutor(
   }
   const boundByKey = new Map<string, BoundEntry>()
 
-  const hostHandleDispatch = (op: string, id: unknown, kOrVal?: unknown, maybeVal?: unknown): unknown => {
+  const hostHandleDispatch = (
+    op: string,
+    id: unknown,
+    kOrVal?: unknown,
+    maybeVal?: unknown
+  ): unknown => {
     if (typeof id !== "string") throw new Error("Invalid opaque handle ID")
     if (op === "readText") {
       const target = fsHandles.get(id)
@@ -539,7 +534,8 @@ export function createSyncModCompartmentExecutor(
     }
     if (op === "writeText") {
       const target = fsHandles.get(id)
-      if (!target || typeof kOrVal !== "string") throw new Error(`Invalid writeText on handle '${id}'`)
+      if (!target || typeof kOrVal !== "string")
+        throw new Error(`Invalid writeText on handle '${id}'`)
       fs.mkdirSync(path.dirname(target), { recursive: true })
       fs.writeFileSync(target, kOrVal, "utf8")
       return null
@@ -796,7 +792,9 @@ export function runPluginSandboxSmokeTestsSync(
       } catch (err) {
         smokeArgsClean = false
         failureReason = err instanceof Error ? err.message : String(err)
-        errors.push(`Tool '${tool.name}' returned non-plain payload on smoke_args: ${failureReason}`)
+        errors.push(
+          `Tool '${tool.name}' returned non-plain payload on smoke_args: ${failureReason}`
+        )
       }
     }
 
@@ -882,7 +880,10 @@ export interface RollbackRoundTripResult {
   readonly error?: string | undefined
 }
 
-function deepSubsetMatch(actual: unknown, subset: Readonly<Record<string, unknown>>): boolean {
+export function deepSubsetMatch(
+  actual: unknown,
+  subset: Readonly<Record<string, unknown>>
+): boolean {
   if (!isPlainRecord(actual)) return false
   for (const [k, expectedVal] of Object.entries(subset)) {
     if (!(k in actual)) return false
@@ -985,11 +986,13 @@ export const runModContractsAndRollbackChecksEffect = (input: {
   readonly manifest: PluginManifestV2
   readonly assertions: ReadonlyArray<ToolContractAssertionSpec>
   readonly diskRollbackCases: ReadonlyArray<RollbackRoundTripCaseSpec>
-  readonly rollbackRegistrations?: ReadonlyArray<{
-    readonly registration: RollbackToolRegistration<any, any>
-    readonly testArgs: unknown
-    readonly initialFiles?: Readonly<Record<string, string>> | undefined
-  }> | undefined
+  readonly rollbackRegistrations?:
+    | ReadonlyArray<{
+        readonly registration: RollbackToolRegistration<any, any>
+        readonly testArgs: unknown
+        readonly initialFiles?: Readonly<Record<string, string>> | undefined
+      }>
+    | undefined
   readonly cpuSliceBudgetMs?: number | undefined
 }): Effect.Effect<{
   readonly toolAssertions: ReadonlyArray<ToolContractAssertionResult>
@@ -1043,7 +1046,8 @@ export const runModContractsAndRollbackChecksEffect = (input: {
           )
           if (spec.expectError) {
             const passed = resExit._tag === "Failure"
-            if (!passed) errors.push(`Contract assertion '${assertionId}' expected error but succeeded.`)
+            if (!passed)
+              errors.push(`Contract assertion '${assertionId}' expected error but succeeded.`)
             toolAssertions.push({
               assertionId,
               toolName: spec.toolName,
@@ -1236,12 +1240,21 @@ export const runModContractsAndRollbackChecksEffect = (input: {
   })
 
 const SYNC_CHECKPOINT_SKIP_DIRS = new Set([
-  ".git", "node_modules", "dist", "out", "build", ".turbo", ".next", "coverage", "target"
+  ".git",
+  "node_modules",
+  "dist",
+  "out",
+  "build",
+  ".turbo",
+  ".next",
+  "coverage",
+  "target"
 ])
 
-function computeSyncWorkspaceTreeDigest(workspaceDir: string): string {
+export function computeSyncWorkspaceTreeDigest(workspaceDir: string): string {
   const cleanRoot = path.resolve(workspaceDir)
-  const entries: Array<{ readonly rel: string; readonly mode: number; readonly sha256: string }> = []
+  const entries: Array<{ readonly rel: string; readonly mode: number; readonly sha256: string }> =
+    []
   const walk = (cur: string): void => {
     const dirents = fs.readdirSync(cur, { withFileTypes: true })
     dirents.sort((a, b) => a.name.localeCompare(b.name))
@@ -1275,11 +1288,13 @@ export function runModContractsAndRollbackChecksSync(input: {
   readonly manifest: PluginManifestV2
   readonly assertions: ReadonlyArray<ToolContractAssertionSpec>
   readonly diskRollbackCases: ReadonlyArray<RollbackRoundTripCaseSpec>
-  readonly rollbackRegistrations?: ReadonlyArray<{
-    readonly registration: RollbackToolRegistration<any, any>
-    readonly testArgs: unknown
-    readonly initialFiles?: Readonly<Record<string, string>> | undefined
-  }> | undefined
+  readonly rollbackRegistrations?:
+    | ReadonlyArray<{
+        readonly registration: RollbackToolRegistration<any, any>
+        readonly testArgs: unknown
+        readonly initialFiles?: Readonly<Record<string, string>> | undefined
+      }>
+    | undefined
   readonly cpuSliceBudgetMs?: number | undefined
 }): {
   readonly toolAssertions: ReadonlyArray<ToolContractAssertionResult>
@@ -1308,24 +1323,36 @@ export function runModContractsAndRollbackChecksSync(input: {
       const call = executor.invokeToolSync(modKey, spec.toolName, spec.args)
       if (spec.expectError) {
         const passed = call.status === "error"
-        if (!passed) errors.push(`Contract assertion '${assertionId}' expected error but succeeded.`)
+        if (!passed)
+          errors.push(`Contract assertion '${assertionId}' expected error but succeeded.`)
         toolAssertions.push({
           assertionId,
           toolName: spec.toolName,
           passed,
-          detail: passed ? `Expected error verified (${call.message})` : "Expected structured error, got success."
+          detail: passed
+            ? `Expected error verified (${call.message})`
+            : "Expected structured error, got success."
         })
         continue
       }
       if (call.status !== "ok") {
         errors.push(`Contract assertion '${assertionId}' failed: ${call.message}`)
-        toolAssertions.push({ assertionId, toolName: spec.toolName, passed: false, detail: call.message })
+        toolAssertions.push({
+          assertionId,
+          toolName: spec.toolName,
+          passed: false,
+          detail: call.message
+        })
         continue
       }
-      const actual = call.rawValue === undefined ? undefined : JSON.parse(JSON.stringify(call.rawValue))
+      const actual =
+        call.rawValue === undefined ? undefined : JSON.parse(JSON.stringify(call.rawValue))
       let passed = true
       let detail = "ok"
-      if (spec.expectedEquals !== undefined && JSON.stringify(actual) !== JSON.stringify(spec.expectedEquals)) {
+      if (
+        spec.expectedEquals !== undefined &&
+        JSON.stringify(actual) !== JSON.stringify(spec.expectedEquals)
+      ) {
         passed = false
         detail = `Expected ${JSON.stringify(spec.expectedEquals)}, got ${JSON.stringify(actual)}`
       } else if (spec.expectedSubset && !deepSubsetMatch(actual, spec.expectedSubset)) {
@@ -1336,7 +1363,9 @@ export function runModContractsAndRollbackChecksSync(input: {
       toolAssertions.push({ assertionId, toolName: spec.toolName, passed, detail })
     }
 
-    const rollbackSpecsByTool = new Map(input.diskRollbackCases.map((rc) => [rc.toolName, rc] as const))
+    const rollbackSpecsByTool = new Map(
+      input.diskRollbackCases.map((rc) => [rc.toolName, rc] as const)
+    )
     for (const compTool of executor.tools.filter((t) => t.hasCompensate)) {
       const scratchWs = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-gym-rollback-sync-"))
       const toolKey = `${input.manifest.namespace}.${compTool.name}`
@@ -1345,7 +1374,11 @@ export function runModContractsAndRollbackChecksSync(input: {
         const relFile = customSpec?.targetRelativePath ?? "workspace-state.txt"
         const fullTarget = path.join(scratchWs, ...relFile.split("/"))
         fs.mkdirSync(path.dirname(fullTarget), { recursive: true })
-        fs.writeFileSync(fullTarget, customSpec?.initialFileContent ?? "baseline-content-v1\n", "utf8")
+        fs.writeFileSync(
+          fullTarget,
+          customSpec?.initialFileContent ?? "baseline-content-v1\n",
+          "utf8"
+        )
         const preTreeDigest = computeSyncWorkspaceTreeDigest(scratchWs)
         const handleId = executor.mintFsHandle(scratchWs, relFile)
         const callArgs = { handleId, ...(customSpec?.args ?? {}) }
@@ -1353,31 +1386,57 @@ export function runModContractsAndRollbackChecksSync(input: {
         if (fwd.status !== "ok") {
           errors.push(`Rollback forward execution failed for '${toolKey}': ${fwd.message}`)
           rollbackRoundTrips.push({
-            toolKey, passed: false, byteIdenticalAfterRollback: false, preTreeDigest, postRollbackTreeDigest: "", report: null, error: fwd.message
+            toolKey,
+            passed: false,
+            byteIdenticalAfterRollback: false,
+            preTreeDigest,
+            postRollbackTreeDigest: "",
+            report: null,
+            error: fwd.message
           })
           continue
         }
-        const comp = executor.compensateToolSync(compTool.modKey, compTool.name, callArgs, fwd.rawValue, 0, "roundtrip_verification")
+        const comp = executor.compensateToolSync(
+          compTool.modKey,
+          compTool.name,
+          callArgs,
+          fwd.rawValue,
+          0,
+          "roundtrip_verification"
+        )
         const postRollbackTreeDigest = computeSyncWorkspaceTreeDigest(scratchWs)
         const byteIdentical = comp.status === "ok" && preTreeDigest === postRollbackTreeDigest
         const report: RollbackReport = {
           triggeredByStep: 1,
           triggerReason: "roundtrip_verification",
           restoredFiles: [],
-          compensatedCalls: [{
-            stepIndex: 0,
-            toolKey,
-            status: comp.status === "ok" ? "compensated" : "compensate_failed",
-            ...(comp.status !== "ok" ? { error: comp.message } : {})
-          }],
-          unrollableSteps: comp.status === "ok" ? [] : [{ stepIndex: 0, toolKey, reason: "compensate_failed", error: comp.message }]
+          compensatedCalls: [
+            {
+              stepIndex: 0,
+              toolKey,
+              status: comp.status === "ok" ? "compensated" : "compensate_failed",
+              ...(comp.status !== "ok" ? { error: comp.message } : {})
+            }
+          ],
+          unrollableSteps:
+            comp.status === "ok"
+              ? []
+              : [{ stepIndex: 0, toolKey, reason: "compensate_failed", error: comp.message }]
         }
         if (!byteIdentical) {
-          const msg = comp.status !== "ok" ? comp.message : `Workspace tree digest after compensate (${postRollbackTreeDigest}) did not match pre-execution digest (${preTreeDigest}).`
+          const msg =
+            comp.status !== "ok"
+              ? comp.message
+              : `Workspace tree digest after compensate (${postRollbackTreeDigest}) did not match pre-execution digest (${preTreeDigest}).`
           errors.push(`Rollback round-trip failed for '${toolKey}': ${msg}`)
         }
         rollbackRoundTrips.push({
-          toolKey, passed: byteIdentical, byteIdenticalAfterRollback: byteIdentical, preTreeDigest, postRollbackTreeDigest, report
+          toolKey,
+          passed: byteIdentical,
+          byteIdenticalAfterRollback: byteIdentical,
+          preTreeDigest,
+          postRollbackTreeDigest,
+          report
         })
       } finally {
         executor.clearHandles()
@@ -1395,59 +1454,22 @@ export function runModContractsAndRollbackChecksSync(input: {
   }
 
   for (const extra of input.rollbackRegistrations ?? []) {
-    const scratchWs = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-gym-host-rb-sync-"))
-    const toolKey = extra.registration.toolKey ?? (extra.registration.namespace ? `${extra.registration.namespace}.${extra.registration.name}` : extra.registration.name)
-    try {
-      for (const [rel, body] of Object.entries(extra.initialFiles ?? { "README.md": "# Baseline\n" })) {
-        const full = path.join(scratchWs, ...rel.split("/"))
-        fs.mkdirSync(path.dirname(full), { recursive: true })
-        fs.writeFileSync(full, body, "utf8")
-      }
-      const preTreeDigest = computeSyncWorkspaceTreeDigest(scratchWs)
-      const callArgs = isPlainRecord(extra.testArgs) ? { ...extra.testArgs, workspaceDir: scratchWs } : extra.testArgs
-      const fwdExit = agentEnvRuntime.runSyncExit(extra.registration.execute(callArgs))
-      if (Exit.isFailure(fwdExit)) {
-        const msg = String(fwdExit.cause)
-        errors.push(`Rollback round-trip failed for '${toolKey}': ${msg}`)
-        rollbackRoundTrips.push({ toolKey, passed: false, byteIdenticalAfterRollback: false, preTreeDigest, postRollbackTreeDigest: "", report: null, error: msg })
-        continue
-      }
-      let compErr: string | undefined
-      if (!extra.registration.compensate) {
-        compErr = "no_compensate_handler"
-      } else {
-        const cExit = agentEnvRuntime.runSyncExit(extra.registration.compensate(callArgs, fwdExit.value, { stepIndex: 0, toolKey, failureReason: "roundtrip_verification", cwd: scratchWs }))
-        if (Exit.isFailure(cExit)) compErr = String(cExit.cause)
-      }
-      const postRollbackTreeDigest = computeSyncWorkspaceTreeDigest(scratchWs)
-      const byteIdentical = compErr === undefined && preTreeDigest === postRollbackTreeDigest
-      if (!byteIdentical) {
-        const msg = compErr ?? `Workspace tree digest after compensate (${postRollbackTreeDigest}) did not match pre-execution digest (${preTreeDigest}).`
-        errors.push(`Rollback round-trip failed for '${toolKey}': ${msg}`)
-      }
-      rollbackRoundTrips.push({
-        toolKey,
-        passed: byteIdentical,
-        byteIdenticalAfterRollback: byteIdentical,
-        preTreeDigest,
-        postRollbackTreeDigest,
-        report: {
-          triggeredByStep: 1,
-          triggerReason: "roundtrip_verification",
-          restoredFiles: [],
-          compensatedCalls: extra.registration.compensate
-            ? [{ stepIndex: 0, toolKey, status: compErr === undefined ? "compensated" : "compensate_failed", ...(compErr !== undefined ? { error: compErr } : {}) }]
-            : [],
-          unrollableSteps: !extra.registration.compensate
-            ? [{ stepIndex: 0, toolKey, reason: "no_compensate_handler" }]
-            : compErr !== undefined
-              ? [{ stepIndex: 0, toolKey, reason: "compensate_failed", error: compErr }]
-              : []
-        }
-      })
-    } finally {
-      fs.rmSync(scratchWs, { recursive: true, force: true })
-    }
+    const toolKey =
+      extra.registration.toolKey ??
+      (extra.registration.namespace
+        ? `${extra.registration.namespace}.${extra.registration.name}`
+        : extra.registration.name)
+    const msg = `Host Effect rollbackRegistration '${toolKey}' requires Effect-native testCandidatePluginEffect.`
+    errors.push(`Rollback round-trip failed for '${toolKey}': ${msg}`)
+    rollbackRoundTrips.push({
+      toolKey,
+      passed: false,
+      byteIdenticalAfterRollback: false,
+      preTreeDigest: "",
+      postRollbackTreeDigest: "",
+      report: null,
+      error: msg
+    })
   }
 
   return { toolAssertions, rollbackRoundTrips, errors }

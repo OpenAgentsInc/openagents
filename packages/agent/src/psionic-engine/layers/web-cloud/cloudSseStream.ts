@@ -12,7 +12,10 @@ import * as Sse from "effect/encoding/Sse"
 import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import * as Option from "effect/Option"
 import * as Stream from "effect/Stream"
-import { applyVertexThinkingConfig, isDirectVertexInferenceUrl } from "@openagentsinc/shared/vertex-thoughts.ts"
+import {
+  applyVertexThinkingConfig,
+  isDirectVertexInferenceUrl
+} from "@openagentsinc/shared/vertex-thoughts.ts"
 import {
   isTruncatedStreamError,
   stripLegacyStreamInterruptedUserAdvice
@@ -65,11 +68,13 @@ export type CloudChatMessage =
       readonly role: "assistant"
       readonly content: string | null
       readonly reasoning_content?: string | undefined
-      readonly tool_calls?: ReadonlyArray<{
-        readonly id: string
-        readonly type: "function"
-        readonly function: { readonly name: string; readonly arguments: string }
-      }> | undefined
+      readonly tool_calls?:
+        | ReadonlyArray<{
+            readonly id: string
+            readonly type: "function"
+            readonly function: { readonly name: string; readonly arguments: string }
+          }>
+        | undefined
     }
   | {
       readonly role: "tool"
@@ -308,10 +313,19 @@ export const streamCloudInferenceRound = (
         }
 
         const res = execRes.success
-        if (res.status === 401 && !refreshed401 && input.vertexTokenManager && cfg.mode === "vertex_adc") {
+        if (
+          res.status === 401 &&
+          !refreshed401 &&
+          input.vertexTokenManager &&
+          cfg.mode === "vertex_adc"
+        ) {
           refreshed401 = true
           const refreshed = yield* Effect.result(resolveAuthHeader(true))
-          if (refreshed._tag === "Success" && refreshed.success && refreshed.success !== activeAuth) {
+          if (
+            refreshed._tag === "Success" &&
+            refreshed.success &&
+            refreshed.success !== activeAuth
+          ) {
             activeAuth = refreshed.success
             continue
           }

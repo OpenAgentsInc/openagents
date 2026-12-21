@@ -55,7 +55,11 @@ import {
   type EngineTurnMetrics,
   type EngineUsage
 } from "../contracts.ts"
-import { PsionicProviderStreamError, PsionicTransportCauseError, toTransportCauseError } from "../errors.ts"
+import {
+  PsionicProviderStreamError,
+  PsionicTransportCauseError,
+  toTransportCauseError
+} from "../errors.ts"
 import {
   InferenceProviderRegistry,
   type EngineInferenceStreamRequest,
@@ -252,9 +256,7 @@ export function makeLocalPsionicProviderRegistry(
               ...(currentWireTools && currentWireTools.length > 0
                 ? { tools: currentWireTools, parallel_tool_calls: true }
                 : {}),
-              ...(activeStructuralTag !== undefined
-                ? { structural_tag: activeStructuralTag }
-                : {}),
+              ...(activeStructuralTag !== undefined ? { structural_tag: activeStructuralTag } : {}),
               ...(request.reasoningEffort ? { reasoning_effort: request.reasoningEffort } : {}),
               ...(request.maxTokens !== undefined ? { max_tokens: request.maxTokens } : {}),
               ...(request.temperature !== undefined ? { temperature: request.temperature } : {})
@@ -420,7 +422,10 @@ export function makeLocalPsionicProviderRegistry(
           let cleanedContent = rawContent
           if (!isPsionicWireV2 && !(Array.isArray(request.tools) && request.tools.length === 0)) {
             const paramTypes = qwen4XmlToolCalls.extractQwen4ToolParamTypes(wireTools)
-            const xmlExtracted = qwen4XmlToolCalls.parsePsionicQwen4XmlToolCalls(rawContent, paramTypes)
+            const xmlExtracted = qwen4XmlToolCalls.parsePsionicQwen4XmlToolCalls(
+              rawContent,
+              paramTypes
+            )
             cleanedContent = xmlExtracted.cleanedContent
             for (const xmlTc of xmlExtracted.toolCalls) {
               toolCalls.push({
@@ -442,8 +447,7 @@ export function makeLocalPsionicProviderRegistry(
                 ? parsedJson["stop_detail"]
                 : undefined
           const isEosFallbackJson =
-            rawStopDetail === "grammar_eos_fallback" ||
-            finishReasonVal === "grammar_eos_fallback"
+            rawStopDetail === "grammar_eos_fallback" || finishReasonVal === "grammar_eos_fallback"
           const stopDetail =
             rawStopDetail ?? (isEosFallbackJson ? "grammar_eos_fallback" : undefined)
           const totalMs = Math.max(1, performance.now() - startedAtMs)
@@ -454,9 +458,7 @@ export function makeLocalPsionicProviderRegistry(
             )
           }
           if (cleanedContent.length > 0) {
-            singleEvents.push(
-              ProviderRoundStreamEvent.cases.Delta.make({ text: cleanedContent })
-            )
+            singleEvents.push(ProviderRoundStreamEvent.cases.Delta.make({ text: cleanedContent }))
           }
           for (const tc of toolCalls) {
             singleEvents.push(ProviderRoundStreamEvent.cases.ToolCallReady.make({ call: tc }))
@@ -541,10 +543,7 @@ export function makeLocalPsionicProviderRegistry(
           if (firstTokenAtMs === undefined) firstTokenAtMs = performance.now()
           if (isPsionicWireV2 || !xmlNormalizer || !thinkSplitter) {
             fullText += rawDelta
-            Queue.offerUnsafe(
-              queue,
-              ProviderRoundStreamEvent.cases.Delta.make({ text: rawDelta })
-            )
+            Queue.offerUnsafe(queue, ProviderRoundStreamEvent.cases.Delta.make({ text: rawDelta }))
             return
           }
           const drained = xmlNormalizer.push(rawDelta)
@@ -648,7 +647,11 @@ export function makeLocalPsionicProviderRegistry(
               )
               return
             }
-            if (evType === "response.output_item.done" && typeof payload["item"] === "object" && payload["item"] !== null) {
+            if (
+              evType === "response.output_item.done" &&
+              typeof payload["item"] === "object" &&
+              payload["item"] !== null
+            ) {
               const item = payload["item"] as Record<string, unknown>
               if (item["type"] === "reasoning") {
                 if (typeof item["id"] === "string") reasoningId = item["id"]
@@ -671,7 +674,10 @@ export function makeLocalPsionicProviderRegistry(
                   : typeof item["arguments"] === "string"
                     ? item["arguments"]
                     : "{}"
-                let idx = typeof payload["output_index"] === "number" ? payload["output_index"] : toolAccumulators.size
+                let idx =
+                  typeof payload["output_index"] === "number"
+                    ? payload["output_index"]
+                    : toolAccumulators.size
                 for (const [existingIdx, existingAcc] of toolAccumulators.entries()) {
                   if (existingAcc.id === callId) {
                     idx = existingIdx
@@ -708,7 +714,11 @@ export function makeLocalPsionicProviderRegistry(
               }
               return
             }
-            if (evType === "response.completed" && typeof payload["response"] === "object" && payload["response"] !== null) {
+            if (
+              evType === "response.completed" &&
+              typeof payload["response"] === "object" &&
+              payload["response"] !== null
+            ) {
               const resp = payload["response"] as Record<string, unknown>
               const usage = extractUsageFromOpenAiPayload(resp)
               if (usage) latestUsage = usage
@@ -739,7 +749,8 @@ export function makeLocalPsionicProviderRegistry(
 
           if (typeof payload["error"] === "object" && payload["error"] !== null) {
             const errObj = payload["error"] as Record<string, unknown>
-            const msg = typeof errObj["message"] === "string" ? errObj["message"] : "SSE stream error"
+            const msg =
+              typeof errObj["message"] === "string" ? errObj["message"] : "SSE stream error"
             throw new Error(msg)
           }
 
@@ -752,12 +763,17 @@ export function makeLocalPsionicProviderRegistry(
             stopDetail = first["stop_detail"]
           }
           const delta = (first["delta"] as Record<string, unknown> | undefined) ?? {}
-          if (typeof delta["reasoning_content"] === "string" && delta["reasoning_content"].length > 0) {
+          if (
+            typeof delta["reasoning_content"] === "string" &&
+            delta["reasoning_content"].length > 0
+          ) {
             if (firstTokenAtMs === undefined) firstTokenAtMs = performance.now()
             fullReasoning += delta["reasoning_content"]
             Queue.offerUnsafe(
               queue,
-              ProviderRoundStreamEvent.cases.ReasoningDelta.make({ text: delta["reasoning_content"] })
+              ProviderRoundStreamEvent.cases.ReasoningDelta.make({
+                text: delta["reasoning_content"]
+              })
             )
           }
           if (typeof delta["extra_content"] === "object" && delta["extra_content"] !== null) {
@@ -779,14 +795,21 @@ export function makeLocalPsionicProviderRegistry(
               let acc = toolAccumulators.get(idx)
               if (!acc) {
                 acc = {
-                  id: typeof rawTc["id"] === "string" && rawTc["id"].length > 0 ? rawTc["id"] : `call_${idx}`,
+                  id:
+                    typeof rawTc["id"] === "string" && rawTc["id"].length > 0
+                      ? rawTc["id"]
+                      : `call_${idx}`,
                   name: "",
                   arguments: "",
                   callType: "function",
                   emittedReady: false
                 }
                 toolAccumulators.set(idx, acc)
-              } else if (!acc.authenticated && typeof rawTc["id"] === "string" && rawTc["id"].length > 0) {
+              } else if (
+                !acc.authenticated &&
+                typeof rawTc["id"] === "string" &&
+                rawTc["id"].length > 0
+              ) {
                 acc.id = rawTc["id"]
               }
               if (typeof rawTc["extra_content"] === "object" && rawTc["extra_content"] !== null) {
@@ -996,7 +1019,9 @@ export function makeLocalPsionicProviderRegistry(
               if (Option.isNone(stepOpt)) {
                 timedOutIdle = true
                 streamAbort.abort("idle_timeout")
-                return yield* Effect.fail(new PsionicTransportCauseError({ message: "idle_timeout" }))
+                return yield* Effect.fail(
+                  new PsionicTransportCauseError({ message: "idle_timeout" })
+                )
               }
               const step = stepOpt.value
               if (step.done) break
@@ -1010,7 +1035,10 @@ export function makeLocalPsionicProviderRegistry(
                   // Intercept `: oa-status ...` & `: oa-decoder ...` ahead of Sse.makeParser!
                   handleSseCommentLine(line)
                 } else {
-                  const feedResult = yield* Effect.try({ try: () => sseParser.feed(`${line}\n`), catch: toTransportCauseError })
+                  const feedResult = yield* Effect.try({
+                    try: () => sseParser.feed(`${line}\n`),
+                    catch: toTransportCauseError
+                  })
                   void feedResult
                 }
                 nl = lineBuf.indexOf("\n")
@@ -1025,7 +1053,10 @@ export function makeLocalPsionicProviderRegistry(
                 yield* Effect.try({ try: () => sseParser.feed("\n"), catch: toTransportCauseError })
               } else {
                 const tailLine = lineBuf
-                yield* Effect.try({ try: () => sseParser.feed(`${tailLine}\n\n`), catch: toTransportCauseError })
+                yield* Effect.try({
+                  try: () => sseParser.feed(`${tailLine}\n\n`),
+                  catch: toTransportCauseError
+                })
               }
             } else {
               yield* Effect.try({ try: () => sseParser.feed("\n"), catch: toTransportCauseError })
@@ -1100,7 +1131,10 @@ export function makeLocalPsionicProviderRegistry(
                 acc.emittedReady = true
                 emittedToolIndices.add(idx)
                 readyToolIds.add(call.id)
-                Queue.offerUnsafe(queue, ProviderRoundStreamEvent.cases.ToolCallReady.make({ call }))
+                Queue.offerUnsafe(
+                  queue,
+                  ProviderRoundStreamEvent.cases.ToolCallReady.make({ call })
+                )
               }
               finalCalls.push(call)
             }
@@ -1297,16 +1331,25 @@ export function makeLocalPsionicProviderRegistry(
           method: "POST",
           headers: { "content-type": "application/json", ...(req.headers ?? {}) },
           body: JSON.stringify({
-            model: req.model, stream: false, max_tokens: 0, max_new_tokens: 0,
+            model: req.model,
+            stream: false,
+            max_tokens: 0,
+            max_new_tokens: 0,
             messages: seedMsgs,
-            ...(wireTools && wireTools.length > 0 ? { tools: wireTools, parallel_tool_calls: true } : {})
+            ...(wireTools && wireTools.length > 0
+              ? { tools: wireTools, parallel_tool_calls: true }
+              : {})
           }),
           signal: ctrl.signal
         }),
       catch: () => undefined
     }).pipe(
       Effect.ignore,
-      Effect.ensuring(Effect.sync(() => { if (inFlightPrewarms.get(key) === ctrl) inFlightPrewarms.delete(key) }))
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (inFlightPrewarms.get(key) === ctrl) inFlightPrewarms.delete(key)
+        })
+      )
     )
   })
 

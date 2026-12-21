@@ -117,7 +117,9 @@ describe("PsionicWire v2 (: oa-decoder) negotiation, zero-regex fast path & tele
     })
 
     expect(
-      parsePsionicWireDecoderLine(': oa-decoder {"type":"exec_vm","receipt_id":"exec_01","ok":true}')
+      parsePsionicWireDecoderLine(
+        ': oa-decoder {"type":"exec_vm","receipt_id":"exec_01","ok":true}'
+      )
     ).toEqual({
       type: "exec_vm",
       receipt_id: "exec_01",

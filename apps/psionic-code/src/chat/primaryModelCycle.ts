@@ -53,17 +53,10 @@ export function ensureCloudPrimaryModelsInCatalog(
   }
   const out = [...filterModelsForUserVisibility(catalog, cloudAuth)]
   const hasModel = (id: string): boolean =>
-    out.some(
-      (m) =>
-        m.provider === "openagents" &&
-        m.id.trim().toLowerCase() === id.toLowerCase()
-    )
+    out.some((m) => m.provider === "openagents" && m.id.trim().toLowerCase() === id.toLowerCase())
 
   if (!hasModel(OPENAGENTS_HELIUM_MODEL_ID)) {
-    const ep = cloudCapabilities.buildOpenAgentsCloudEndpoint(
-      cloudAuth,
-      OPENAGENTS_HELIUM_MODEL_ID
-    )
+    const ep = cloudCapabilities.buildOpenAgentsCloudEndpoint(cloudAuth, OPENAGENTS_HELIUM_MODEL_ID)
     out.push({
       id: OPENAGENTS_HELIUM_MODEL_ID,
       label: "Gemini Helium",
@@ -79,10 +72,7 @@ export function ensureCloudPrimaryModelsInCatalog(
     return out
   }
   if (!hasModel(OPENAGENTS_NEON_MODEL_ID)) {
-    const ep = cloudCapabilities.buildOpenAgentsCloudEndpoint(
-      cloudAuth,
-      OPENAGENTS_NEON_MODEL_ID
-    )
+    const ep = cloudCapabilities.buildOpenAgentsCloudEndpoint(cloudAuth, OPENAGENTS_NEON_MODEL_ID)
     out.push({
       id: OPENAGENTS_NEON_MODEL_ID,
       label: "Gemini 4 Neon",
@@ -95,10 +85,7 @@ export function ensureCloudPrimaryModelsInCatalog(
     })
   }
   if (!hasModel(OPENAGENTS_CARBON_MODEL_ID)) {
-    const ep = cloudCapabilities.buildOpenAgentsCloudEndpoint(
-      cloudAuth,
-      OPENAGENTS_CARBON_MODEL_ID
-    )
+    const ep = cloudCapabilities.buildOpenAgentsCloudEndpoint(cloudAuth, OPENAGENTS_CARBON_MODEL_ID)
     out.push({
       id: OPENAGENTS_CARBON_MODEL_ID,
       label: "Gemini 4 Carbon",
@@ -127,10 +114,7 @@ export function buildPrimaryModelCycleList(input: {
     | ((model: string, provider?: string) => { readonly allowed: boolean })
     | undefined
 }): ReadonlyArray<PrimaryModelCycleCandidate> {
-  const augmentedCatalog = ensureCloudPrimaryModelsInCatalog(
-    input.catalog,
-    input.cloudAuth
-  )
+  const augmentedCatalog = ensureCloudPrimaryModelsInCatalog(input.catalog, input.cloudAuth)
   const seen = new Set<string>()
   const out: Array<PrimaryModelCycleCandidate> = []
 
@@ -175,9 +159,7 @@ export function buildPrimaryModelCycleList(input: {
       if (lower === "openagents/pq4a") return 2
       return 3
     }
-    const sortedCloud = [...cloudOpts].sort(
-      (a, b) => priorityRank(a.id) - priorityRank(b.id)
-    )
+    const sortedCloud = [...cloudOpts].sort((a, b) => priorityRank(a.id) - priorityRank(b.id))
     for (const opt of sortedCloud) {
       pushIfAllowed({
         id: opt.id,
@@ -189,10 +171,7 @@ export function buildPrimaryModelCycleList(input: {
   }
 
   // 3. Always ensure the currently active endpoint is in the cycle
-  const currentKey = modelIdentityKey(
-    input.currentEndpoint.provider,
-    input.currentEndpoint.model
-  )
+  const currentKey = modelIdentityKey(input.currentEndpoint.provider, input.currentEndpoint.model)
   if (!seen.has(currentKey)) {
     out.unshift({
       id: input.currentEndpoint.model,
@@ -227,17 +206,12 @@ export function selectNextPrimaryModel(input: {
     input.currentEndpoint.model,
     input.currentEndpoint.baseUrl
   )
-  const curShort = modelIdentityKey(
-    input.currentEndpoint.provider,
-    input.currentEndpoint.model
-  )
+  const curShort = modelIdentityKey(input.currentEndpoint.provider, input.currentEndpoint.model)
   let currentIdx = candidates.findIndex(
     (c) => candidateKey(c.provider, c.id, c.endpoint.baseUrl) === curFull
   )
   if (currentIdx < 0) {
-    currentIdx = candidates.findIndex(
-      (c) => modelIdentityKey(c.provider, c.id) === curShort
-    )
+    currentIdx = candidates.findIndex((c) => modelIdentityKey(c.provider, c.id) === curShort)
   }
   if (candidates.length <= 1) {
     const only = candidates[0] ?? {

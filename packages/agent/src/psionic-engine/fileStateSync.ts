@@ -44,9 +44,16 @@ function parseJsonRecord(rawArgs: string): Record<string, unknown> | undefined {
 }
 
 function isBinaryOrImageBuffer(buf: Buffer): boolean {
-  if (buf.byteLength >= 8 &&
-    buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
-    buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a
+  if (
+    buf.byteLength >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
   ) {
     return true // PNG
   }
@@ -55,15 +62,25 @@ function isBinaryOrImageBuffer(buf: Buffer): boolean {
   }
   if (
     buf.byteLength >= 6 &&
-    buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38 &&
-    (buf[4] === 0x37 || buf[4] === 0x39) && buf[5] === 0x61
+    buf[0] === 0x47 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x38 &&
+    (buf[4] === 0x37 || buf[4] === 0x39) &&
+    buf[5] === 0x61
   ) {
     return true // GIF87a / GIF89a
   }
   if (
     buf.byteLength >= 12 &&
-    buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
-    buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50
+    buf[0] === 0x52 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x46 &&
+    buf[8] === 0x57 &&
+    buf[9] === 0x45 &&
+    buf[10] === 0x42 &&
+    buf[11] === 0x50
   ) {
     return true // WebP
   }
@@ -221,14 +238,10 @@ export function syncFileStateAfterToolExecution(
           ? Math.max(1, Math.floor(args.limit))
           : undefined
       const effectiveStart = offsetRaw ?? 1
-      const effectiveLimit = Math.min(
-        DEFAULT_MAX_READ_LINES,
-        limitRaw ?? DEFAULT_MAX_READ_LINES
-      )
+      const effectiveLimit = Math.min(DEFAULT_MAX_READ_LINES, limitRaw ?? DEFAULT_MAX_READ_LINES)
       const effectiveEnd =
         lineCount > 0 ? Math.min(lineCount, effectiveStart + effectiveLimit - 1) : 0
-      const isPartialView =
-        lineCount > 0 && (effectiveStart > 1 || effectiveEnd < lineCount)
+      const isPartialView = lineCount > 0 && (effectiveStart > 1 || effectiveEnd < lineCount)
 
       fileStateCache.recordRead({
         path: resolved,

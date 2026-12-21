@@ -9,10 +9,8 @@
  */
 import * as Clock from "effect/Clock"
 import * as Effect from "effect/Effect"
-import { agentEnvRuntime } from "../agentEnvConfig.ts"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
-import * as Ref from "effect/Ref"
 import * as Stream from "effect/Stream"
 import {
   HttpClient,
@@ -29,6 +27,16 @@ export interface Route {
     url: URL
   ) =>
     | Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError>
+    | undefined
+  /**
+   * Optional direct Web `Response` handler used by `run.fetch` when `options.runEffect`
+   * is not supplied, avoiding interior Effect runtime execution on Web `fetch` calls.
+   */
+  readonly matchWeb?:
+    | ((
+        request: HttpClientRequest.HttpClientRequest,
+        url: URL
+      ) => Response | Promise<Response> | undefined)
     | undefined
 }
 
@@ -75,22 +83,29 @@ export function json(
     readonly headers?: Readonly<Record<string, string>> | undefined
   }
 ): Route {
+  const buildWeb = (
+    request: HttpClientRequest.HttpClientRequest,
+    requestUrl: URL
+  ): Response | undefined => {
+    if (request.method !== method) return undefined
+    if (requestUrl.origin + requestUrl.pathname !== url) return undefined
+    const statusCode = init?.status ?? 200
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      ...(init?.headers ?? {})
+    }
+    return new Response(JSON.stringify(body), { status: statusCode, headers })
+  }
   return {
     match: (request, requestUrl) => {
       if (request.method !== method) return undefined
       if (requestUrl.origin + requestUrl.pathname !== url) return undefined
-      const status = init?.status ?? 200
-      const headers: Record<string, string> = {
-        "content-type": "application/json",
-        ...(init?.headers ?? {})
-      }
-      return Effect.sync(() =>
-        HttpClientResponse.fromWeb(
-          request,
-          new Response(JSON.stringify(body), { status, headers })
-        )
-      )
-    }
+      return Effect.sync(() => {
+        const webRes = buildWeb(request, requestUrl)!
+        return HttpClientResponse.fromWeb(request, webRes)
+      })
+    },
+    matchWeb: buildWeb
   }
 }
 
@@ -102,26 +117,33 @@ export function status(
   body: string | Readonly<Record<string, unknown>> = "",
   headers?: Readonly<Record<string, string>>
 ): Route {
+  const buildWeb = (
+    request: HttpClientRequest.HttpClientRequest,
+    requestUrl: URL
+  ): Response | undefined => {
+    if (request.method !== method) return undefined
+    if (requestUrl.origin + requestUrl.pathname !== url) return undefined
+    const isJson = typeof body !== "string"
+    const wireBody = isJson ? JSON.stringify(body) : body
+    const mergedHeaders: Record<string, string> = {
+      "content-type": isJson ? "application/json" : "text/plain; charset=utf-8",
+      ...(headers ?? {})
+    }
+    return new Response(statusCode === 204 || statusCode === 304 ? null : wireBody, {
+      status: statusCode,
+      headers: mergedHeaders
+    })
+  }
   return {
     match: (request, requestUrl) => {
       if (request.method !== method) return undefined
       if (requestUrl.origin + requestUrl.pathname !== url) return undefined
-      const isJson = typeof body !== "string"
-      const wireBody = isJson ? JSON.stringify(body) : body
-      const mergedHeaders: Record<string, string> = {
-        "content-type": isJson ? "application/json" : "text/plain; charset=utf-8",
-        ...(headers ?? {})
-      }
-      return Effect.sync(() =>
-        HttpClientResponse.fromWeb(
-          request,
-          new Response(statusCode === 204 || statusCode === 304 ? null : wireBody, {
-            status: statusCode,
-            headers: mergedHeaders
-          })
-        )
-      )
-    }
+      return Effect.sync(() => {
+        const webRes = buildWeb(request, requestUrl)!
+        return HttpClientResponse.fromWeb(request, webRes)
+      })
+    },
+    matchWeb: buildWeb
   }
 }
 
@@ -146,11 +168,7 @@ function toHttpClientRequest(
   init?: RequestInit
 ): HttpClientRequest.HttpClientRequest {
   const rawUrl =
-    typeof input === "string"
-      ? input
-      : input instanceof URL
-        ? input.toString()
-        : input.url
+    typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
   const rawMethod = (
     init?.method ??
     (typeof input === "object" && !(input instanceof URL) ? input.method : undefined) ??
@@ -223,91 +241,70 @@ function httpClientResponseToWeb(res: HttpClientResponse.HttpClientResponse): Re
   })
 }
 
-function makeFetchFromClient(
-  client: HttpClient.HttpClient,
-  options?: RunOptions
-): typeof globalThis.fetch {
-  const runPromise = <A, E>(eff: Effect.Effect<A, E>): Promise<A> =>
-    options?.runEffect ? options.runEffect(eff) : agentEnvRuntime.runPromise(eff)
-
-  const simulatedFetch = async (
-    input: string | URL | Request,
-    init?: RequestInit
-  ): Promise<Response> => {
-    const signal =
-      init?.signal ??
-      (typeof input === "object" && !(input instanceof URL) ? input.signal : undefined)
-    if (signal?.aborted) {
-      throw signal.reason instanceof Error
-        ? signal.reason
-        : new DOMException("The operation was aborted.", "AbortError")
-    }
-
-    const req = toHttpClientRequest(input, init)
-    const response = await runPromise(
-      client.execute(req).pipe(Effect.provideService(HttpClient.TracerPropagationEnabled, false))
-    )
-    const webResponse = httpClientResponseToWeb(response)
-    if (!signal || !webResponse.body) {
-      return webResponse
-    }
-
-    const reader = webResponse.body.getReader()
-    const abortAwareStream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        const onAbort = (): void => {
-          const reason =
-            signal.reason instanceof Error
-              ? signal.reason
-              : new DOMException("The operation was aborted.", "AbortError")
-          controller.error(reason)
-          void reader.cancel(reason).catch(() => {})
-        }
-        if (signal.aborted) {
-          onAbort()
-          return
-        }
-        signal.addEventListener("abort", onAbort, { once: true })
-      },
-      async pull(controller) {
-        if (signal.aborted) {
-          const reason =
-            signal.reason instanceof Error
-              ? signal.reason
-              : new DOMException("The operation was aborted.", "AbortError")
-          controller.error(reason)
-          return
-        }
-        const { done, value } = await reader.read()
-        if (done) {
-          controller.close()
-          return
-        }
-        if (value) {
-          controller.enqueue(value)
-        }
-      },
-      cancel(reason) {
-        return reader.cancel(reason)
-      }
-    })
-
-    return new Response(abortAwareStream, {
-      status: webResponse.status,
-      statusText: webResponse.statusText,
-      headers: webResponse.headers
-    })
+function wrapAbortAwareWebResponse(webResponse: Response, signal?: AbortSignal | null): Response {
+  if (!signal || !webResponse.body) {
+    return webResponse
   }
 
-  return simulatedFetch as typeof globalThis.fetch
+  const reader = webResponse.body.getReader()
+  const abortAwareStream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const onAbort = (): void => {
+        const reason =
+          signal.reason instanceof Error
+            ? signal.reason
+            : new DOMException("The operation was aborted.", "AbortError")
+        controller.error(reason)
+        void reader.cancel(reason).catch(() => {})
+      }
+      if (signal.aborted) {
+        onAbort()
+        return
+      }
+      signal.addEventListener("abort", onAbort, { once: true })
+    },
+    async pull(controller) {
+      if (signal.aborted) {
+        const reason =
+          signal.reason instanceof Error
+            ? signal.reason
+            : new DOMException("The operation was aborted.", "AbortError")
+        controller.error(reason)
+        return
+      }
+      const { done, value } = await reader.read()
+      if (done) {
+        controller.close()
+        return
+      }
+      if (value) {
+        controller.enqueue(value)
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason)
+    }
+  })
+
+  return new Response(abortAwareStream, {
+    status: webResponse.status,
+    statusText: webResponse.statusText,
+    headers: webResponse.headers
+  })
 }
 
-export const make = Effect.fn("SimulationNetwork.make")(function* (
-  routes: ReadonlyArray<Route> = [],
-  options?: RunOptions
-) {
+function buildSimulationRun(
+  routes: ReadonlyArray<Route>,
+  options: RunOptions | undefined,
+  nowMillisSync: () => number
+): Run {
   const entriesMirror: Array<LogEntry> = []
-  const logRef = yield* Ref.make<ReadonlyArray<LogEntry>>([])
+  const recordEntry = (entry: LogEntry): void => {
+    entriesMirror.push(entry)
+    if (entriesMirror.length > LOG_LIMIT) {
+      entriesMirror.splice(0, entriesMirror.length - LOG_LIMIT)
+    }
+  }
 
   const client = HttpClient.make((request, url) =>
     Effect.gen(function* () {
@@ -319,19 +316,13 @@ export const make = Effect.fn("SimulationNetwork.make")(function* (
         if (matched !== undefined) break
       }
       const bodyText = decodeRequestBodyText(request)
-      const entry: LogEntry = {
+      recordEntry({
         time: yield* Clock.currentTimeMillis,
         method: request.method,
         url: url.toString(),
         matched: matched !== undefined,
         headers: extractRequestHeaders(request),
         ...(bodyText !== undefined ? { bodyText } : {})
-      }
-      yield* Ref.update(logRef, (prev) => {
-        const next = [...prev, entry].slice(-LOG_LIMIT)
-        entriesMirror.length = 0
-        entriesMirror.push(...next)
-        return next
       })
       if (matched !== undefined) {
         return yield* matched
@@ -347,34 +338,80 @@ export const make = Effect.fn("SimulationNetwork.make")(function* (
     })
   )
 
-  const clearLog = (): Effect.Effect<void> =>
-    Ref.set(logRef, []).pipe(
-      Effect.tap(() =>
-        Effect.sync(() => {
-          entriesMirror.length = 0
-        })
+  const simulatedFetch = async (
+    input: string | URL | Request,
+    init?: RequestInit
+  ): Promise<Response> => {
+    const signal =
+      init?.signal ??
+      (typeof input === "object" && !(input instanceof URL) ? input.signal : undefined)
+    if (signal?.aborted) {
+      throw signal.reason instanceof Error
+        ? signal.reason
+        : new DOMException("The operation was aborted.", "AbortError")
+    }
+
+    const req = toHttpClientRequest(input, init)
+    if (options?.runEffect) {
+      const response = await options.runEffect(
+        client.execute(req).pipe(Effect.provideService(HttpClient.TracerPropagationEnabled, false))
       )
-    )
+      return wrapAbortAwareWebResponse(httpClientResponseToWeb(response), signal)
+    }
+
+    const reqUrl = new URL(req.url)
+    let matchedWeb: Response | Promise<Response> | undefined
+    for (const route of routes) {
+      if (route.matchWeb) {
+        matchedWeb = route.matchWeb(req, reqUrl)
+        if (matchedWeb !== undefined) break
+      }
+    }
+    const bodyText = decodeRequestBodyText(req)
+    recordEntry({
+      time: nowMillisSync(),
+      method: req.method,
+      url: reqUrl.toString(),
+      matched: matchedWeb !== undefined,
+      headers: extractRequestHeaders(req),
+      ...(bodyText !== undefined ? { bodyText } : {})
+    })
+    if (matchedWeb !== undefined) {
+      return wrapAbortAwareWebResponse(await matchedWeb, signal)
+    }
+    throw new HttpClientError.HttpClientError({
+      reason: new HttpClientError.TransportError({
+        request: req,
+        description: `Simulation denied unregistered network destination: ${req.method} ${reqUrl.toString()}`
+      })
+    })
+  }
 
   return {
     client,
-    fetch: makeFetchFromClient(client, options),
-    log: () => Ref.get(logRef),
+    fetch: simulatedFetch as typeof globalThis.fetch,
+    log: () => Effect.sync(() => [...entriesMirror]),
     logSync: () => [...entriesMirror],
-    clearLog
-  } satisfies Run
-})
+    clearLog: () =>
+      Effect.sync(() => {
+        entriesMirror.length = 0
+      })
+  }
+}
 
-export const makeSync = (
+export const make = Effect.fn("SimulationNetwork.make")(function* (
   routes: ReadonlyArray<Route> = [],
   options?: RunOptions
-): Run => agentEnvRuntime.runSync(make(routes, options))
+) {
+  const clock = yield* Clock.Clock
+  return buildSimulationRun(routes, options, () => clock.currentTimeMillisUnsafe())
+})
+
+export const makeSync = (routes: ReadonlyArray<Route> = [], options?: RunOptions): Run =>
+  buildSimulationRun(routes, options, () => Date.now())
 
 export const layer = (
   routes: ReadonlyArray<Route> = [],
   options?: RunOptions
 ): Layer.Layer<HttpClient.HttpClient> =>
-  Layer.effect(
-    HttpClient.HttpClient,
-    make(routes, options).pipe(Effect.map((run) => run.client))
-  )
+  Layer.effect(HttpClient.HttpClient, make(routes, options).pipe(Effect.map((run) => run.client)))

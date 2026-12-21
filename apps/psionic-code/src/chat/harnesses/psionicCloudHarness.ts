@@ -57,7 +57,10 @@ interface CachedBalance {
 async function fetchOpenAgentsUsdBalance(
   auth: OpenAgentsStoredAuth,
   fetchImpl: typeof fetch
-): Promise<{ readonly ok: true; readonly creditsUsd?: number | undefined } | { readonly ok: false; readonly status: number; readonly error: string }> {
+): Promise<
+  | { readonly ok: true; readonly creditsUsd?: number | undefined }
+  | { readonly ok: false; readonly status: number; readonly error: string }
+> {
   try {
     const res = await fetchImpl(`${auth.origin.replace(/\/+$/, "")}/api/auth/me`, {
       method: "GET",
@@ -71,7 +74,8 @@ async function fetchOpenAgentsUsdBalance(
       return {
         ok: false,
         status: res.status,
-        error: "OpenAgents Cloud session expired. Run /login (or `psi login`) to refresh credentials."
+        error:
+          "OpenAgents Cloud session expired. Run /login (or `psi login`) to refresh credentials."
       }
     }
     if (!res.ok) {
@@ -264,7 +268,8 @@ export function createPsionicCloudHarnessAdapter(
             new SubagentHarnessError({
               harness: "psionic-cloud",
               code: "launch_failed",
-              message: "Internal error: psionic-cloud harness invoked without child session factory."
+              message:
+                "Internal error: psionic-cloud harness invoked without child session factory."
             })
           )
         }

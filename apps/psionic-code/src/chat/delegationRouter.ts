@@ -16,10 +16,7 @@
 import * as Effect from "effect/Effect"
 import type { CustomAgentProfile } from "../agents/customProfiles.ts"
 import { detectSecretsOrPii } from "../systemone/router.ts"
-import type {
-  DelegationManagedCeiling,
-  DelegationPolicy
-} from "./delegationPolicy.ts"
+import type { DelegationManagedCeiling, DelegationPolicy } from "./delegationPolicy.ts"
 import {
   normalizeToolApprovalDecision,
   type AgentPermissionMode,
@@ -108,9 +105,7 @@ function isKnownCloudOrNeonModel(model: string | undefined): boolean {
   if (!model) return false
   const lower = model.trim().toLowerCase()
   return (
-    CLOUD_MODEL_ALIASES.has(lower) ||
-    lower.startsWith("google/") ||
-    lower.startsWith("openagents/")
+    CLOUD_MODEL_ALIASES.has(lower) || lower.startsWith("google/") || lower.startsWith("openagents/")
   )
 }
 
@@ -250,7 +245,7 @@ export function buildCandidateHarnessChain(
         ? policy.defaults.easyHarness
         : tier === "escalate"
           ? policy.defaults.escalateHarness
-          : policy.defaults.standardHarness ?? policy.defaults.easyHarness
+          : (policy.defaults.standardHarness ?? policy.defaults.easyHarness)
     pushUnique({
       ...primary,
       ...(effort ? { effort } : {})
@@ -338,7 +333,11 @@ export function resolveDelegationRoute(
             : "antigravity-quota")
 
       if (disallowed.has(harnessKey)) {
-        recordSkip(candidate, billingSource, `Harness '${candidate.harness}' is disallowed by managed enterprise policy.`)
+        recordSkip(
+          candidate,
+          billingSource,
+          `Harness '${candidate.harness}' is disallowed by managed enterprise policy.`
+        )
         continue
       }
 
@@ -353,7 +352,10 @@ export function resolveDelegationRoute(
       }
 
       if (isExternalSubagentHarness(candidate.harness)) {
-        if (managedCeiling?.allowExternalHarness === false || !policy.guardrails.allowExternalHarness) {
+        if (
+          managedCeiling?.allowExternalHarness === false ||
+          !policy.guardrails.allowExternalHarness
+        ) {
           recordSkip(
             candidate,
             billingSource,
@@ -387,7 +389,11 @@ export function resolveDelegationRoute(
       }
 
       if (!availability) {
-        recordSkip(candidate, billingSource, `Harness '${candidate.harness}' is not registered in this build.`)
+        recordSkip(
+          candidate,
+          billingSource,
+          `Harness '${candidate.harness}' is not registered in this build.`
+        )
         continue
       }
 
@@ -395,7 +401,8 @@ export function resolveDelegationRoute(
         recordSkip(
           candidate,
           billingSource,
-          availability.unavailableReason ?? `Harness '${candidate.harness}' is not ready (${availability.statusSummary}).`
+          availability.unavailableReason ??
+            `Harness '${candidate.harness}' is not ready (${availability.statusSummary}).`
         )
         continue
       }
@@ -418,8 +425,7 @@ export function resolveDelegationRoute(
       if (isPaid && context.permissionMode !== "bypassPermissions") {
         const mode = policy.guardrails.confirmBeforePaidEscalation
         const needsConfirm =
-          mode === "always" ||
-          (mode === "first-in-session" && !context.hasConfirmedPaidInSession)
+          mode === "always" || (mode === "first-in-session" && !context.hasConfirmedPaidInSession)
         if (needsConfirm) {
           if (!context.onApprovalRequest) {
             recordSkip(

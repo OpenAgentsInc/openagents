@@ -7,11 +7,7 @@
  * and `packages/core/src/session/runner/step.ts:504-527`, MIT).
  * Pure local core — zero cloud, remote, or third-party provider imports.
  */
-import {
-  makeGlobalNode,
-  makeLocationNode,
-  withoutParentSpan
-} from "@openagentsinc/shared/effect"
+import { makeGlobalNode, makeLocationNode, withoutParentSpan } from "@openagentsinc/shared/effect"
 import * as Deferred from "effect/Deferred"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
@@ -303,13 +299,15 @@ interface SessionQueueSlot {
   activeTurnLoops: number
   waitingForApprovalCount: number
   preOutputInterrupt?: (() => boolean) | undefined
-  activeTurn?: {
-    turnId?: string | undefined
-    readonly abortController: AbortController
-    readonly cancel: CooperativeCancel
-    readonly done: Deferred.Deferred<void>
-    interruptionReason?: SessionInterruptReason | undefined
-  } | undefined
+  activeTurn?:
+    | {
+        turnId?: string | undefined
+        readonly abortController: AbortController
+        readonly cancel: CooperativeCancel
+        readonly done: Deferred.Deferred<void>
+        interruptionReason?: SessionInterruptReason | undefined
+      }
+    | undefined
   doorbell?: DoorbellExecution | undefined
 }
 
@@ -320,12 +318,10 @@ export interface SessionRunnerShape {
   readonly acquireTurnSlot: (
     sessionId: string,
     externalSignal?: AbortSignal
-  ) => Effect.Effect<
-    {
-      readonly slot: ActiveSessionTurnSlot
-      readonly release: Effect.Effect<void>
-    }
-  >
+  ) => Effect.Effect<{
+    readonly slot: ActiveSessionTurnSlot
+    readonly release: Effect.Effect<void>
+  }>
   readonly enqueuePrompt: (
     sessionId: string,
     prompt: string,
@@ -348,15 +344,9 @@ export interface SessionRunnerShape {
   readonly enterTurnLoopSync: (
     sessionId: string
   ) => (exitReason: SteeringNotDeliveredReason) => void
-  readonly registerPreOutputInterruptSync: (
-    sessionId: string,
-    trigger: () => boolean
-  ) => () => void
+  readonly registerPreOutputInterruptSync: (sessionId: string, trigger: () => boolean) => () => void
   readonly enterWaitingForApprovalSync: (sessionId: string) => () => void
-  readonly settlePendingSteersSync: (
-    sessionId: string,
-    reason: SteeringNotDeliveredReason
-  ) => void
+  readonly settlePendingSteersSync: (sessionId: string, reason: SteeringNotDeliveredReason) => void
   readonly drainQueuedPrompts: (
     sessionId: string
   ) => Effect.Effect<ReadonlyArray<QueuedSessionPrompt>>
@@ -369,10 +359,7 @@ export interface SessionRunnerShape {
     sessionId: string,
     drain?: (sessionId: string, continued: boolean) => Effect.Effect<void, unknown>
   ) => Effect.Effect<void>
-  readonly interrupt: (
-    sessionId: string,
-    reason?: SessionInterruptReason
-  ) => Effect.Effect<boolean>
+  readonly interrupt: (sessionId: string, reason?: SessionInterruptReason) => Effect.Effect<boolean>
   readonly interruption: (sessionId: string) => SessionInterruptReason | undefined
   readonly awaitIdle: (sessionId: string) => Effect.Effect<void>
   readonly forkBackground: <A, E>(
@@ -470,10 +457,7 @@ export const makeSessionRunner = Effect.fn("PsionicEngine.SessionRunner.make")(f
     return { outcome, receipt, settleDelivered, settleNotDelivered }
   }
 
-  const settlePendingSteersSync = (
-    sessionId: string,
-    reason: SteeringNotDeliveredReason
-  ): void => {
+  const settlePendingSteersSync = (sessionId: string, reason: SteeringNotDeliveredReason): void => {
     const slotState = slots.get(sessionId)
     if (!slotState || slotState.pendingSteers.length === 0) return
     const drained = slotState.pendingSteers.splice(0, slotState.pendingSteers.length)
@@ -494,9 +478,7 @@ export const makeSessionRunner = Effect.fn("PsionicEngine.SessionRunner.make")(f
       slotState.activeTurnLoops = Math.max(0, slotState.activeTurnLoops - 1)
       if (slotState.activeTurnLoops === 0) {
         const effectiveReason =
-          slotState.waitingForApprovalCount > 0 && exitReason === "Aborted"
-            ? "Aborted"
-            : exitReason
+          slotState.waitingForApprovalCount > 0 && exitReason === "Aborted" ? "Aborted" : exitReason
         settlePendingSteersSync(sessionId, effectiveReason)
       }
     }
@@ -762,10 +744,7 @@ export const makeSessionRunner = Effect.fn("PsionicEngine.SessionRunner.make")(f
       return pair.receipt
     }
 
-    if (
-      options?.rejectWhenWaitingForApproval === true &&
-      slotState.waitingForApprovalCount > 0
-    ) {
+    if (options?.rejectWhenWaitingForApproval === true && slotState.waitingForApprovalCount > 0) {
       pair.settleNotDelivered("WaitingForApproval")
       return pair.receipt
     }
@@ -797,13 +776,13 @@ export const makeSessionRunner = Effect.fn("PsionicEngine.SessionRunner.make")(f
     return pair.receipt
   })
 
-  const drainPendingSteers = Effect.fn("PsionicEngine.SessionRunner.drainPendingSteers")(
-    function* (sessionId: string) {
-      const slotState = slots.get(sessionId)
-      if (!slotState || slotState.pendingSteers.length === 0) return []
-      return slotState.pendingSteers.splice(0, slotState.pendingSteers.length)
-    }
-  )
+  const drainPendingSteers = Effect.fn("PsionicEngine.SessionRunner.drainPendingSteers")(function* (
+    sessionId: string
+  ) {
+    const slotState = slots.get(sessionId)
+    if (!slotState || slotState.pendingSteers.length === 0) return []
+    return slotState.pendingSteers.splice(0, slotState.pendingSteers.length)
+  })
 
   const drainQueuedPrompts = Effect.fn("PsionicEngine.SessionRunner.drainQueuedPrompts")(function* (
     sessionId: string

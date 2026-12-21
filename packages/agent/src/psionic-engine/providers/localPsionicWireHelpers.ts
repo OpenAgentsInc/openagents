@@ -7,11 +7,7 @@
  */
 import * as Effect from "effect/Effect"
 import { isStrictLoopbackUrl } from "../../protocol/loopback.ts"
-import type {
-  EngineCachedTokensDetails,
-  EngineChatMessage,
-  EngineUsage
-} from "../contracts.ts"
+import type { EngineCachedTokensDetails, EngineChatMessage, EngineUsage } from "../contracts.ts"
 import type { EngineInferenceStreamRequest } from "../SessionRunner.ts"
 
 export interface LocalStructuralTagStructure {
@@ -590,9 +586,7 @@ export function serializeLocalChatMessages(
 ): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = []
   const hasLeadingSystem =
-    messages.length > 0 &&
-    messages[0]?.role === "system" &&
-    messages[0].content.trim().length > 0
+    messages.length > 0 && messages[0]?.role === "system" && messages[0].content.trim().length > 0
   if (systemPrompt && systemPrompt.trim().length > 0 && !hasLeadingSystem) {
     out.push({ role: "system", content: systemPrompt })
   }

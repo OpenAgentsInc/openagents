@@ -10,10 +10,7 @@
  */
 import path from "node:path"
 import { traceSellerCapabilities } from "#capabilities/trace-seller"
-import {
-  discoverCustomAgentProfiles,
-  type CustomAgentProfile
-} from "../agents/customProfiles.ts"
+import { discoverCustomAgentProfiles, type CustomAgentProfile } from "../agents/customProfiles.ts"
 import type { HookRunner } from "../hooks/index.ts"
 import type { McpManager } from "../mcp/client.ts"
 import {
@@ -41,10 +38,7 @@ import type { SessionLspBridge } from "../tools/lspTools.ts"
 import type { WorkspaceTool } from "../tools/workspaceTools.ts"
 import type { PermissionRule } from "./permissions.ts"
 import type { InvokedSkillSource } from "../skills/discovery.ts"
-import {
-  NestedInstructionTracker,
-  type DiscoveredInstructionFile
-} from "./instructions.ts"
+import { NestedInstructionTracker, type DiscoveredInstructionFile } from "./instructions.ts"
 import type { ChatMessage } from "./provider.ts"
 
 export interface SessionPluginRebindCallbacks {
@@ -73,7 +67,10 @@ export function computePluginExcludedBuiltins(
   homeDir: string | undefined,
   skipPlugins: boolean
 ): ReadonlySet<string> | undefined {
-  if (typeof __PSIONIC_FEATURE_TRACE_SELLER__ === "undefined" || !__PSIONIC_FEATURE_TRACE_SELLER__) {
+  if (
+    typeof __PSIONIC_FEATURE_TRACE_SELLER__ === "undefined" ||
+    !__PSIONIC_FEATURE_TRACE_SELLER__
+  ) {
     return undefined
   }
   if (skipPlugins) return undefined
@@ -152,7 +149,11 @@ export function rebuildSessionToolsWithPlugins(input: {
   readonly workspaceTrusted: () => boolean
   readonly hooks: Parameters<typeof buildSessionSkillTool>[0]["hooks"]
   readonly getPermissionRules: () => ReadonlyArray<PermissionRule>
-  readonly onSkillInvoked: (skill: DiscoveredSkillEntry, body: string, source: InvokedSkillSource) => void
+  readonly onSkillInvoked: (
+    skill: DiscoveredSkillEntry,
+    body: string,
+    source: InvokedSkillSource
+  ) => void
   readonly subagentTool: Parameters<typeof executeForkedSkillInputForSession>[0]
   readonly askUserQuestionHandler: AskUserQuestionHandler | undefined
   readonly allowAutoLspTool: boolean
@@ -183,7 +184,8 @@ export function rebuildSessionToolsWithPlugins(input: {
         hooks: input.hooks,
         getPermissionRules: input.getPermissionRules,
         onSkillInvoked: input.onSkillInvoked,
-        executeForkedSkill: (forkIn) => executeForkedSkillInputForSession(input.subagentTool, forkIn)
+        executeForkedSkill: (forkIn) =>
+          executeForkedSkillInputForSession(input.subagentTool, forkIn)
       })
     : undefined
   const interactiveAndMcp = filterWorkspaceToolsByPluginSnapshot(
@@ -229,9 +231,7 @@ export function rebuildSessionNestedInstructionTracker(input: {
   const prevInstructions = prevTracker.getDiscoveredNestedInstructions()
   const prevGotchas = prevTracker.getDiscoveredNestedGotchas()
 
-  const survivingInstructionPaths: Array<string> = [
-    ...workspaceInstructions.map((f) => f.filePath)
-  ]
+  const survivingInstructionPaths: Array<string> = [...workspaceInstructions.map((f) => f.filePath)]
   const survivingGotchaPaths: Array<string> = []
   if (survivingHistory.length > 0 && !skipInstructions) {
     for (const inst of prevInstructions) {

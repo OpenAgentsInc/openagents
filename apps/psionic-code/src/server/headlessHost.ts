@@ -13,11 +13,7 @@ import {
   ReasoningEffortProfile,
   readStoredPreferences
 } from "../chat/preferences.ts"
-import {
-  ChatTurnEvent,
-  resolveChatSelection,
-  type ExecutionMode
-} from "../chat/provider.ts"
+import { ChatTurnEvent, resolveChatSelection, type ExecutionMode } from "../chat/provider.ts"
 import {
   buildRsiStartPrompt,
   formatRsiScorecard,
@@ -34,11 +30,7 @@ import {
 import { writeCliDebugLog } from "../cliArgs.ts"
 import { McpManager } from "../mcp/client.ts"
 import { listAutoConnectablePluginMcpServerNames } from "../plugins/mcpLoader.ts"
-import {
-  SIGNAL_EXIT_CODES,
-  ShutdownCoordinator,
-  type ShutdownSignal
-} from "../runtime/shutdown.ts"
+import { SIGNAL_EXIT_CODES, ShutdownCoordinator, type ShutdownSignal } from "../runtime/shutdown.ts"
 import { resolveWorkspaceTrustGate } from "../runtime/trust.ts"
 import { loadPolicyManifestFile, type PolicyManifest } from "../systemone/manifest.ts"
 import {
@@ -50,7 +42,7 @@ import {
   createHeadlessEventEmitter,
   createObservingFetch,
   createSessionControlHandlers,
-  dispatchHeadlessSlashCommand,
+  dispatchHeadlessSlashCommandEffect,
   estimateUsageCostUsd,
   extractJsonFromModelOutput,
   installStdoutGuard,
@@ -337,12 +329,14 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           })
         : undefined
     const persistEnabled =
-      options.noSessionPersistence !== true &&
-      process.env["PSIONIC_NO_SESSION_PERSISTENCE"] !== "1"
+      options.noSessionPersistence !== true && process.env["PSIONIC_NO_SESSION_PERSISTENCE"] !== "1"
     const transcript: SessionTranscriptWriter | undefined = !persistEnabled
       ? undefined
       : loadedSession && !atifResumeFile && options.forkSession !== true
-        ? openExistingSessionTranscript(loadedSession.summary.filePath, loadedSession.summary.sessionId)
+        ? openExistingSessionTranscript(
+            loadedSession.summary.filePath,
+            loadedSession.summary.sessionId
+          )
         : createSessionTranscript({
             cwd: effectiveCwd,
             endpoint,
@@ -450,10 +444,9 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     const autoPluginMcpServers: ReadonlyArray<string> =
       options.mcpServers === false
         ? []
-        : listAutoConnectablePluginMcpServerNames(
-            session.getPluginRuntime().getAdmittedEntries(),
-            { homeDir: options.homeDir }
-          )
+        : listAutoConnectablePluginMcpServerNames(session.getPluginRuntime().getAdmittedEntries(), {
+            homeDir: options.homeDir
+          })
     const requestedMcpServers: ReadonlyArray<string> =
       options.mcpServers === true
         ? ["all"]
@@ -549,10 +542,13 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     }
     const removeSignalHandlers =
       options.installSignalHandlers !== false
-        ? shutdownCoordinator.installSignalHandlers(["SIGINT", "SIGTERM", "SIGHUP"], (_code, sig) => {
-            receivedSignal = sig
-            abortAll()
-          })
+        ? shutdownCoordinator.installSignalHandlers(
+            ["SIGINT", "SIGTERM", "SIGHUP"],
+            (_code, sig) => {
+              receivedSignal = sig
+              abortAll()
+            }
+          )
         : undefined
 
     let observers: HeadlessSessionObserversHandle | undefined
@@ -656,9 +652,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       const connectedMcpServers: Array<string> = []
       if (mcpManager) {
         session.attachMcpManager(mcpManager)
-        const connectAll = requestedMcpServers.some(
-          (s) => s.toLowerCase() === "all" || s === "*"
-        )
+        const connectAll = requestedMcpServers.some((s) => s.toLowerCase() === "all" || s === "*")
         const targetNames = connectAll
           ? mcpManager
               .listServers()
@@ -797,7 +791,13 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           })
         }
         if (isMachineOutput) {
-          emitTerminalResult({ ok: false, exitCode: 1, text: lastTurnText, stopReason: reason, error: detail })
+          emitTerminalResult({
+            ok: false,
+            exitCode: 1,
+            text: lastTurnText,
+            stopReason: reason,
+            error: detail
+          })
         } else {
           writeStderr(`${detail}\n`)
         }
@@ -892,19 +892,21 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           let slashRes: HeadlessSlashDispatchResult
           try {
             observers?.setManualCompact(true)
-            slashRes = await dispatchHeadlessSlashCommand(session, currentPrompt, {
-              cwd: effectiveCwd,
-              mcpManager,
-              tbenchController,
-              fetchImpl: turnFetch,
-              signal: slashController.signal,
-              onApprovalRequest: buildBidirectionalApprovalHandler(slashController.signal),
-              onCompactBoundary: (info) => {
-                if (isStreamJson) {
-                  eventEmitter.emitCompactBoundary(info)
+            slashRes = await runHeadlessBoundary(
+              dispatchHeadlessSlashCommandEffect(session, currentPrompt, {
+                cwd: effectiveCwd,
+                mcpManager,
+                tbenchController,
+                fetchImpl: turnFetch,
+                signal: slashController.signal,
+                onApprovalRequest: buildBidirectionalApprovalHandler(slashController.signal),
+                onCompactBoundary: (info) => {
+                  if (isStreamJson) {
+                    eventEmitter.emitCompactBoundary(info)
+                  }
                 }
-              }
-            })
+              })
+            )
           } finally {
             observers?.setManualCompact(false)
             activeTurnAbort = undefined

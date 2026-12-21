@@ -28,10 +28,7 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
-import {
-  classifyEngineInterruptSource,
-  type EngineInterruptSource
-} from "./HookRunnerService.ts"
+import { classifyEngineInterruptSource, type EngineInterruptSource } from "./HookRunnerService.ts"
 import { SessionEventBus, SessionEventBusNode } from "./SessionEventBus.ts"
 import {
   makeCancel,
@@ -74,7 +71,10 @@ export interface DrainRoundToolsInput<TCall, TMeta, TResult, TEvent> {
   readonly executor: RoundExecutorLike<TCall, TMeta, TResult, TEvent>
   readonly toolCalls: ReadonlyArray<TCall>
   readonly classify: (call: TCall, index: number) => TMeta
-  readonly runner: Pick<SupervisedRoundToolRunner<never, unknown>, "waitForProgress" | "stopAllTools">
+  readonly runner: Pick<
+    SupervisedRoundToolRunner<never, unknown>,
+    "waitForProgress" | "stopAllTools"
+  >
   readonly alreadyEmittedCount?: number | undefined
   readonly userInterrupted: () => boolean
   readonly onEvent: (event: TEvent) => void
@@ -134,9 +134,8 @@ export const makeTurnStepExecutor = Effect.fn("PsionicEngine.TurnStepExecutor.ma
     readonly cooperativeStopTimeout?: Duration.Input | undefined
   }) {
     const toolFiberSet = yield* FiberSet.make<TExecOutcome, unknown>()
-    const runIntoSetPromise = yield* FiberSet.runtimePromise(toolFiberSet)<never>().pipe(
-      withoutParentSpan
-    )
+    const runIntoSetPromise =
+      yield* FiberSet.runtimePromise(toolFiberSet)<never>().pipe(withoutParentSpan)
     const forkIntoSet = yield* FiberSet.runtime(toolFiberSet)<never>().pipe(withoutParentSpan)
     const progressGate = yield* Latch.make(false)
     const activeRuns: Array<{
@@ -259,12 +258,11 @@ export const makeTurnStepExecutor = Effect.fn("PsionicEngine.TurnStepExecutor.ma
           if (Exit.isFailure(exit)) {
             const isUser = input.userInterrupted()
             input.executor.abortBatch(isUser ? "turn_aborted" : "turn_interrupted")
+            const discardEff = input.executor.discardEffect
+              ? input.executor.discardEffect("turn_interrupted")
+              : Effect.promise(() => input.executor.discard("turn_interrupted"))
+            yield* discardEff.pipe(Effect.timeoutOption(COOPERATIVE_STOP_TIMEOUT))
             yield* input.runner.stopAllTools(isUser)
-            if (input.executor.discardEffect) {
-              yield* input.executor.discardEffect("turn_interrupted")
-            } else {
-              yield* Effect.promise(() => input.executor.discard("turn_interrupted"))
-            }
             drainAvailable()
             return yield* Effect.failCause(exit.cause)
           }

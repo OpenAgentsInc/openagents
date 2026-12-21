@@ -1,20 +1,19 @@
 // Firm reason: 6 (Approved packages/agent TypeScript Effect v4 module — Terminal-Bench clean snapshot & separate-container verifier).
 import crypto from "node:crypto"
+import fs from "node:fs"
 import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { Effect, FileSystem } from "effect"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   buildDockerEnv,
   detectDockerComposeCommand,
   runStreamingCommand,
-  runWithNodeFs,
   type TBenchCommandRunner
 } from "./tbenchCommandAndDockerEnv.ts"
 import { buildComposePsArgs, sanitizeDockerToken } from "./tbenchComposeAndDisk.ts"
 import {
-  computeDirectoryHash12Effect,
+  computeDirectoryHash12,
   imageExistsLocally,
   isDockerDiskExhaustionError,
   reclaimDockerBuildDiskSpace
@@ -56,7 +55,9 @@ export const parseTBenchRewardOutput = (
   return 0
 }
 
-export const parseCtrfCriteria = (rawJson: string): {
+export const parseCtrfCriteria = (
+  rawJson: string
+): {
   readonly passed: number
   readonly total: number
   readonly criteria: ReadonlyArray<TBenchTestCriterionResult>
@@ -216,18 +217,16 @@ export const verifyTBenchContainerSession = async (
   const verifyTag = `${session.containerName}-verify-${crypto.randomBytes(2).toString("hex")}`
   const testsDir = path.join(task.taskDir, "tests")
 
-  const hasVerifyFile = await runWithNodeFs(
-    Effect.gen(function* () {
-      const fileSys = yield* FileSystem.FileSystem
-      return yield* fileSys.exists(path.join(testsDir, "test.sh"))
-    })
-  )
+  const hasVerifyFile = fs.existsSync(path.join(testsDir, "test.sh"))
   if (!task.hasVerifyScript || !hasVerifyFile) {
     throw new Error(`Task ${task.slug} does not have a tests/test.sh verifier script.`)
   }
 
   const label = `[tbench verify] Official Terminal-Bench verifier (${task.verifierEnvironmentMode} sandbox)`
-  progress?.onStatus?.(`Running Terminal-Bench verifier (${task.slug})…`, `${task.verifierEnvironmentMode} sandbox`)
+  progress?.onStatus?.(
+    `Running Terminal-Bench verifier (${task.slug})…`,
+    `${task.verifierEnvironmentMode} sandbox`
+  )
   progress?.onStepStart?.(stepId, label)
 
   const env = buildDockerEnv(runtime.dockerHost)
@@ -291,7 +290,7 @@ export const verifyTBenchContainerSession = async (
       }
 
       if (!resolvedVerImage) {
-        const verHash = await runWithNodeFs(computeDirectoryHash12Effect(testsDir))
+        const verHash = await computeDirectoryHash12(testsDir)
         resolvedVerImage = `oa-tbench-verifier/${sanitizeDockerToken(task.slug)}:${verHash}`
         const cachedVer = await runner({
           bin: runtime.dockerBin,
@@ -300,7 +299,10 @@ export const verifyTBenchContainerSession = async (
           timeoutMs: 8_000
         })
         if (cachedVer.exitCode !== 0) {
-          progress?.onStatus?.(`Building verifier sandbox image (${task.slug})…`, "tests/Dockerfile")
+          progress?.onStatus?.(
+            `Building verifier sandbox image (${task.slug})…`,
+            "tests/Dockerfile"
+          )
           const runVerifierBuild = () =>
             runner({
               bin: runtime.dockerBin,
@@ -367,24 +369,19 @@ export const verifyTBenchContainerSession = async (
         const art = artifactSpecs[idx]!
         const sourceContainer =
           art.service && session.composeProjectName
-            ? (await resolveComposeServiceContainerId({
+            ? ((await resolveComposeServiceContainerId({
                 session,
                 service: art.service,
                 env,
                 runCommand: runner
-              })) ?? session.containerName
+              })) ?? session.containerName)
             : session.containerName
         const copySpec = resolveSeparateVerifierArtifactCopySpec(art.source)
         const targetContainerDir = art.target
           ? resolveSeparateVerifierArtifactCopySpec(art.target).targetContainerDir
           : copySpec.targetContainerDir
         const localSlot = path.join(stageArtifactsDir, `art-${idx}`)
-        await runWithNodeFs(
-          Effect.gen(function* () {
-            const fileSys = yield* FileSystem.FileSystem
-            yield* fileSys.makeDirectory(localSlot, { recursive: true })
-          })
-        )
+        await fsp.mkdir(localSlot, { recursive: true })
         const cpOut = await runner({
           bin: runtime.dockerBin,
           args: ["cp", `${sourceContainer}:${copySpec.sourceContainerPath}`, localSlot],
@@ -427,7 +424,9 @@ export const verifyTBenchContainerSession = async (
         timeoutMs: 15_000
       })
       if (cpTests.exitCode !== 0) {
-        throw new Error(`Failed to stage /tests into verifier container: ${cpTests.combined.trim()}`)
+        throw new Error(
+          `Failed to stage /tests into verifier container: ${cpTests.combined.trim()}`
+        )
       }
     }
 
@@ -496,7 +495,15 @@ export const verifyTBenchContainerSession = async (
     ) {
       await runner({
         bin: runtime.dockerBin,
-        args: ["exec", targetVerifyContainer, "rm", "-f", "/logs/verifier/reward.txt", "/logs/verifier/reward.json", "/logs/verifier/ctrf.json"],
+        args: [
+          "exec",
+          targetVerifyContainer,
+          "rm",
+          "-f",
+          "/logs/verifier/reward.txt",
+          "/logs/verifier/reward.json",
+          "/logs/verifier/ctrf.json"
+        ],
         env,
         timeoutMs: 5_000
       }).catch(() => undefined)
@@ -561,17 +568,9 @@ export const verifyTBenchContainerSession = async (
     }
     if (stageArtifactsDir) {
       const cleanupDir = stageArtifactsDir
-      await runWithNodeFs(
-        Effect.gen(function* () {
-          const fileSys = yield* FileSystem.FileSystem
-          yield* fileSys.remove(cleanupDir, { recursive: true, force: true })
-        }).pipe(
-          Effect.catch((err) => {
-            recordNonFatalError("tbenchRuntime.cleanupStageArtifactsDir", err, cleanupDir)
-            return Effect.void
-          })
-        )
-      )
+      await fsp.rm(cleanupDir, { recursive: true, force: true }).catch((err) => {
+        recordNonFatalError("tbenchRuntime.cleanupStageArtifactsDir", err, cleanupDir)
+      })
     }
   }
 }

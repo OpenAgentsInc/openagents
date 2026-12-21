@@ -27,13 +27,19 @@ import {
   type PsionicRuntimeBackend
 } from "./desktopPluginTypes.ts"
 
-export type ProviderEditorType = Parameters<Parameters<Plugin.Context["provider"]["transform"]>[0]>[0]
+export type ProviderEditorType = Parameters<
+  Parameters<Plugin.Context["provider"]["transform"]>[0]
+>[0]
 export type ModelEditorType = Parameters<Parameters<Plugin.Context["model"]["transform"]>[0]>[0]
 export type AgentEditorType = Parameters<Parameters<Plugin.Context["agent"]["transform"]>[0]>[0]
 export type ToolEditorType = Parameters<Parameters<Plugin.Context["tool"]["transform"]>[0]>[0]
-export type PermissionEvaluateEvent = Parameters<Parameters<Plugin.Context["permission"]["hook"]>[1]>[0]
+export type PermissionEvaluateEvent = Parameters<
+  Parameters<Plugin.Context["permission"]["hook"]>[1]
+>[0]
 export type ShellBeforeCreateEvent = Parameters<Parameters<Plugin.Context["shell"]["hook"]>[1]>[0]
-export type WebSearchEditorType = Parameters<Parameters<Plugin.Context["websearch"]["transform"]>[0]>[0]
+export type WebSearchEditorType = Parameters<
+  Parameters<Plugin.Context["websearch"]["transform"]>[0]
+>[0]
 export type WebSearchDefinitionEntry = Parameters<WebSearchEditorType["add"]>[0]
 
 export class DisabledWebSearchError extends Data.TaggedError("DisabledWebSearchError")<{
@@ -66,9 +72,18 @@ export interface McpClientHost {
     config: ManagedMcpClientEntry["config"],
     onReloadTools: () => Effect.Effect<void>
   ) => Effect.Effect<void, Error>
-  readonly removeServer: (name: string, onReloadTools: () => Effect.Effect<void>) => Effect.Effect<void, Error>
-  readonly connectServer: (name: string, onReloadTools: () => Effect.Effect<void>) => Effect.Effect<void, Error>
-  readonly disconnectServer: (name: string, onReloadTools: () => Effect.Effect<void>) => Effect.Effect<void, Error>
+  readonly removeServer: (
+    name: string,
+    onReloadTools: () => Effect.Effect<void>
+  ) => Effect.Effect<void, Error>
+  readonly connectServer: (
+    name: string,
+    onReloadTools: () => Effect.Effect<void>
+  ) => Effect.Effect<void, Error>
+  readonly disconnectServer: (
+    name: string,
+    onReloadTools: () => Effect.Effect<void>
+  ) => Effect.Effect<void, Error>
   readonly listServerStatuses: () => ReadonlyArray<{
     readonly name: string
     readonly status: string | { readonly type: string; readonly error?: string }
@@ -94,17 +109,30 @@ export interface PluginHostRegistries {
   defaultAgentId: string
   readonly toolTransforms: Array<(editor: ToolEditorType) => void | Effect.Effect<void, unknown>>
   readonly tools: Map<string, Tool.Info>
-  readonly namespaces: Map<string, { readonly name: string; readonly description?: string | undefined }>
-  readonly toolHooksBefore: Array<(event: Record<string, unknown>) => Effect.Effect<void, Tool.Error>>
-  readonly toolHooksAfter: Array<(event: Record<string, unknown>) => Effect.Effect<void, Tool.Error>>
+  readonly namespaces: Map<
+    string,
+    { readonly name: string; readonly description?: string | undefined }
+  >
+  readonly toolHooksBefore: Array<
+    (event: Record<string, unknown>) => Effect.Effect<void, Tool.Error>
+  >
+  readonly toolHooksAfter: Array<
+    (event: Record<string, unknown>) => Effect.Effect<void, Tool.Error>
+  >
   readonly permissionHooks: Array<(event: PermissionEvaluateEvent) => Effect.Effect<void, unknown>>
-  readonly savedPermissions: Map<string, { readonly id: string; readonly action: string; readonly resource: string }>
+  readonly savedPermissions: Map<
+    string,
+    { readonly id: string; readonly action: string; readonly resource: string }
+  >
   readonly shellHooksBefore: Array<(inv: ShellBeforeCreateEvent) => Effect.Effect<void, unknown>>
   readonly sessionHooks: Map<string, Array<RegisteredSessionHook>>
   readonly storage: Map<string, unknown>
   readonly websearch: WebSearchHostState
   readonly mcpHost: McpClientHost
-  readonly activePlugins: Array<{ readonly id: string; readonly state: { readonly status: "active" | "failed" } }>
+  readonly activePlugins: Array<{
+    readonly id: string
+    readonly state: { readonly status: "active" | "failed" }
+  }>
 }
 
 export interface PluginHostBridge {
@@ -121,7 +149,9 @@ export interface PluginHostBridge {
 
 export function toolKeyOf(tool: Tool.Info): string {
   const ns = tool.options?.namespace?.trim() ?? ""
-  return ns.length > 0 ? `${ns.replaceAll(".", "_")}_${tool.name.replace(/[^a-zA-Z0-9_-]/g, "_")}` : tool.name
+  return ns.length > 0
+    ? `${ns.replaceAll(".", "_")}_${tool.name.replace(/[^a-zA-Z0-9_-]/g, "_")}`
+    : tool.name
 }
 
 export function wildcardMatches(pattern: string, value: string): boolean {
@@ -203,10 +233,15 @@ export function createProviderEditor(reg: PluginHostRegistries): ProviderEditorT
       })),
     get: (id: string) => {
       const e = reg.providers.get(String(id))
-      return e ? { provider: e.info, models: new Map(e.models.map((m) => [String(m.id), m])) } : undefined
+      return e
+        ? { provider: e.info, models: new Map(e.models.map((m) => [String(m.id), m])) }
+        : undefined
     },
     add: (entry: { info: Provider.Info; models?: ReadonlyArray<Model.Info> | undefined }) => {
-      reg.providers.set(String(entry.info.id), { info: entry.info, models: [...(entry.models ?? [])] })
+      reg.providers.set(String(entry.info.id), {
+        info: entry.info,
+        models: [...(entry.models ?? [])]
+      })
     },
     update: (id: string, fn: (draft: Provider.Info) => void) => {
       const existing = reg.providers.get(String(id))
@@ -222,7 +257,9 @@ export function createProviderEditor(reg: PluginHostRegistries): ProviderEditorT
     models: {
       list: (providerID: string) => reg.providers.get(String(providerID))?.models ?? [],
       get: (providerID: string, modelID: string) =>
-        reg.providers.get(String(providerID))?.models.find((m: Model.Info) => String(m.id) === String(modelID)),
+        reg.providers
+          .get(String(providerID))
+          ?.models.find((m: Model.Info) => String(m.id) === String(modelID)),
       set: (providerID: string, models: ReadonlyArray<Model.Info>) => {
         const p = reg.providers.get(String(providerID))
         if (p) reg.providers.set(String(providerID), { ...p, models: [...models] })
@@ -232,7 +269,10 @@ export function createProviderEditor(reg: PluginHostRegistries): ProviderEditorT
         if (p) {
           reg.providers.set(String(providerID), {
             ...p,
-            models: [...p.models.filter((m: Model.Info) => String(m.id) !== String(model.id)), model]
+            models: [
+              ...p.models.filter((m: Model.Info) => String(m.id) !== String(model.id)),
+              model
+            ]
           })
         }
       },
@@ -270,9 +310,13 @@ export function createModelEditor(reg: PluginHostRegistries): ModelEditorType {
     get: (providerID: unknown, modelID?: unknown) => {
       if (typeof providerID === "object" && providerID !== null && "providerID" in providerID) {
         const ref = providerID as { providerID: string; id: string }
-        return reg.providers.get(String(ref.providerID))?.models.find((m: Model.Info) => String(m.id) === String(ref.id))
+        return reg.providers
+          .get(String(ref.providerID))
+          ?.models.find((m: Model.Info) => String(m.id) === String(ref.id))
       }
-      return reg.providers.get(String(providerID))?.models.find((m: Model.Info) => String(m.id) === String(modelID))
+      return reg.providers
+        .get(String(providerID))
+        ?.models.find((m: Model.Info) => String(m.id) === String(modelID))
     },
     default: {
       get: () =>
@@ -356,13 +400,17 @@ export function rebuildToolRegistryEffect(
     for (const transform of reg.toolTransforms) {
       const maybeEff = transform(editor)
       if (Effect.isEffect(maybeEff)) {
-        yield* (maybeEff as Effect.Effect<void, unknown>).pipe(Effect.orElseSucceed(() => undefined))
+        yield* (maybeEff as Effect.Effect<void, unknown>).pipe(
+          Effect.orElseSucceed(() => undefined)
+        )
       }
     }
   })
 }
 
-export function createWebSearchHostState(fetchImpl: typeof fetch = globalThis.fetch): WebSearchHostState {
+export function createWebSearchHostState(
+  fetchImpl: typeof fetch = globalThis.fetch
+): WebSearchHostState {
   const makeFallback = (id: string, name: string): WebSearchDefinitionEntry => ({
     id,
     name,
@@ -382,7 +430,10 @@ export function createWebSearchHostState(fetchImpl: typeof fetch = globalThis.fe
               signal: AbortSignal.timeout(7_000)
             })
             if (!resp.ok) {
-              throw { _tag: "WebSearch.Request", cause: { response: { status: resp.status, headers: {} } } }
+              throw {
+                _tag: "WebSearch.Request",
+                cause: { response: { status: resp.status, headers: {} } }
+              }
             }
             const json = (await resp.json()) as { results?: Array<Record<string, unknown>> }
             return (json.results ?? []).map((r): WebSearch.Result => ({
@@ -397,7 +448,8 @@ export function createWebSearchHostState(fetchImpl: typeof fetch = globalThis.fe
               "content-type": "application/json",
               accept: "application/json, text/event-stream"
             }
-            if (process.env["EXA_API_KEY"]?.trim()) headers["x-api-key"] = process.env["EXA_API_KEY"]!.trim()
+            if (process.env["EXA_API_KEY"]?.trim())
+              headers["x-api-key"] = process.env["EXA_API_KEY"]!.trim()
             const resp = await fetchImpl("https://mcp.exa.ai/mcp", {
               method: "POST",
               headers,
@@ -410,7 +462,10 @@ export function createWebSearchHostState(fetchImpl: typeof fetch = globalThis.fe
               signal: AbortSignal.timeout(7_000)
             })
             if (!resp.ok) {
-              throw { _tag: "WebSearch.Request", cause: { response: { status: resp.status, headers: {} } } }
+              throw {
+                _tag: "WebSearch.Request",
+                cause: { response: { status: resp.status, headers: {} } }
+              }
             }
             const text = await resp.text()
             for (const line of text.split("\n")) {
@@ -428,7 +483,14 @@ export function createWebSearchHostState(fetchImpl: typeof fetch = globalThis.fe
                 .join("\n")
                 .trim()
               if (combined.length > 0) {
-                return [{ url: `https://exa.ai/search?q=${q}`, title: `Search results for ${input.query}`, content: combined, time: {} }]
+                return [
+                  {
+                    url: `https://exa.ai/search?q=${q}`,
+                    title: `Search results for ${input.query}`,
+                    content: combined,
+                    time: {}
+                  }
+                ]
               }
             }
           }
@@ -437,10 +499,15 @@ export function createWebSearchHostState(fetchImpl: typeof fetch = globalThis.fe
             signal: AbortSignal.timeout(7_000)
           })
           if (!resp.ok) {
-            throw { _tag: "WebSearch.Request", cause: { response: { status: resp.status, headers: {} } } }
+            throw {
+              _tag: "WebSearch.Request",
+              cause: { response: { status: resp.status, headers: {} } }
+            }
           }
           const html = await resp.text()
-          const matches = [...html.matchAll(/<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)]
+          const matches = [
+            ...html.matchAll(/<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)
+          ]
           return matches.slice(0, 5).map((m) => ({
             url: m[1] ?? "",
             title: (m[2] ?? "").replace(/<[^>]+>/g, "").trim(),
@@ -448,7 +515,9 @@ export function createWebSearchHostState(fetchImpl: typeof fetch = globalThis.fe
           }))
         },
         catch: (err): WebSearch.Request =>
-          typeof err === "object" && err !== null && (err as { _tag?: unknown })._tag === "WebSearch.Request"
+          typeof err === "object" &&
+          err !== null &&
+          (err as { _tag?: unknown })._tag === "WebSearch.Request"
             ? (err as WebSearch.Request)
             : { _tag: "WebSearch.Request", cause: err }
       })
@@ -531,27 +600,37 @@ export function executeWebSearchQuery(
   query: string,
   explicitProviderId?: string | undefined
 ): Effect.Effect<
-  { readonly data: { readonly providerID: string; readonly results: ReadonlyArray<WebSearch.Result> } },
+  {
+    readonly data: {
+      readonly providerID: string
+      readonly results: ReadonlyArray<WebSearch.Result>
+    }
+  },
   Error
 > {
   return Effect.gen(function* () {
     if (state.disabled) {
       return yield* Effect.fail(
-        new DisabledWebSearchError({ message: "Web search is disabled by opencode.json configuration." })
+        new DisabledWebSearchError({
+          message: "Web search is disabled by opencode.json configuration."
+        })
       )
     }
     const providerId =
       explicitProviderId?.trim() ||
       state.defaultProviderId ||
       (state.providers.has("openagents") ? "openagents" : [...state.providers.keys()][0])
-    if (!providerId) return yield* Effect.fail(desktopHostError("No web search provider is registered."))
+    if (!providerId)
+      return yield* Effect.fail(desktopHostError("No web search provider is registered."))
     const provider = state.providers.get(providerId)
-    if (!provider) return yield* Effect.fail(desktopHostError(`Web search provider "${providerId}" not found.`))
+    if (!provider)
+      return yield* Effect.fail(desktopHostError(`Web search provider "${providerId}" not found.`))
     const results = yield* provider.execute({ query } as WebSearch.ProviderInput).pipe(
       Effect.mapError(toDesktopHostError),
       Effect.timeoutOrElse({
         duration: Duration.seconds(20),
-        orElse: () => Effect.fail(desktopHostError(`Web search provider "${providerId}" timed out.`))
+        orElse: () =>
+          Effect.fail(desktopHostError(`Web search provider "${providerId}" timed out.`))
       })
     )
     return { data: { providerID: providerId, results } }
@@ -578,23 +657,23 @@ function mcpRpcPostEffect(
         body: JSON.stringify({ jsonrpc: "2.0", id: `${method}-${Date.now()}`, method, params }),
         signal: AbortSignal.timeout(timeoutMs)
       })
-        if (!resp.ok) throw desktopHostError(`MCP HTTP ${resp.status} from ${url}`)
-        const raw = await resp.text()
-        for (const line of raw.split("\n")) {
-          const candidate = line.startsWith("data:") ? line.slice(5).trim() : line.trim()
-          if (!candidate.startsWith("{")) continue
-          const parsed = JSON.parse(candidate) as Record<string, unknown>
-          if (parsed["error"]) {
-            const errObj = parsed["error"] as Record<string, unknown>
-            throw desktopHostError(String(errObj["message"] ?? "MCP RPC error"))
-          }
-          if (parsed["result"] && typeof parsed["result"] === "object") {
-            return parsed["result"] as Record<string, unknown>
-          }
+      if (!resp.ok) throw desktopHostError(`MCP HTTP ${resp.status} from ${url}`)
+      const raw = await resp.text()
+      for (const line of raw.split("\n")) {
+        const candidate = line.startsWith("data:") ? line.slice(5).trim() : line.trim()
+        if (!candidate.startsWith("{")) continue
+        const parsed = JSON.parse(candidate) as Record<string, unknown>
+        if (parsed["error"]) {
+          const errObj = parsed["error"] as Record<string, unknown>
+          throw desktopHostError(String(errObj["message"] ?? "MCP RPC error"))
         }
-        return {}
-      },
-      catch: toDesktopHostError
+        if (parsed["result"] && typeof parsed["result"] === "object") {
+          return parsed["result"] as Record<string, unknown>
+        }
+      }
+      return {}
+    },
+    catch: toDesktopHostError
   })
 }
 
@@ -647,7 +726,8 @@ export function createMcpClientHost(fetchImpl: typeof fetch = globalThis.fetch):
               "tools/call",
               {
                 name: toolName,
-                arguments: typeof args === "object" && args !== null ? (args as Record<string, unknown>) : {}
+                arguments:
+                  typeof args === "object" && args !== null ? (args as Record<string, unknown>) : {}
               },
               30_000
             ).pipe(
@@ -655,26 +735,42 @@ export function createMcpClientHost(fetchImpl: typeof fetch = globalThis.fetch):
                 const rawContent = Array.isArray(callRes["content"]) ? callRes["content"] : []
                 const texts = rawContent
                   .map((c) =>
-                    typeof c === "object" && c !== null && typeof (c as Record<string, unknown>)["text"] === "string"
+                    typeof c === "object" &&
+                    c !== null &&
+                    typeof (c as Record<string, unknown>)["text"] === "string"
                       ? String((c as Record<string, unknown>)["text"])
                       : ""
                   )
                   .filter((s) => s.length > 0)
                 if (callRes["isError"] === true) {
-                  return Effect.fail(new Tool.Error({ message: texts.join("\n") || `MCP tool ${serverName}.${toolName} failed` }))
+                  return Effect.fail(
+                    new Tool.Error({
+                      message: texts.join("\n") || `MCP tool ${serverName}.${toolName} failed`
+                    })
+                  )
                 }
                 return Effect.succeed({
-                  content: [{ type: "text" as const, text: texts.length > 0 ? texts.join("\n") : JSON.stringify(callRes) }]
+                  content: [
+                    {
+                      type: "text" as const,
+                      text: texts.length > 0 ? texts.join("\n") : JSON.stringify(callRes)
+                    }
+                  ]
                 })
               }),
-              Effect.mapError((err) => (err instanceof Tool.Error ? err : new Tool.Error({ message: err.message })))
+              Effect.mapError((err) =>
+                err instanceof Tool.Error ? err : new Tool.Error({ message: err.message })
+              )
             )
         })
       }
       return built
     })
 
-  const connectEntry = (entry: ManagedMcpClientEntry, onReloadTools: () => Effect.Effect<void>): Effect.Effect<void, Error> =>
+  const connectEntry = (
+    entry: ManagedMcpClientEntry,
+    onReloadTools: () => Effect.Effect<void>
+  ): Effect.Effect<void, Error> =>
     Effect.gen(function* () {
       if (entry.config.disabled === true) {
         entry.status = "disconnected"
@@ -683,7 +779,11 @@ export function createMcpClientHost(fetchImpl: typeof fetch = globalThis.fetch):
         return
       }
       if (entry.config.type === "remote" && entry.config.url) {
-        entry.tools = yield* discoverRemoteToolsEffect(entry.name, entry.config.url, entry.config.headers)
+        entry.tools = yield* discoverRemoteToolsEffect(
+          entry.name,
+          entry.config.url,
+          entry.config.headers
+        )
         entry.status = "connected"
         yield* onReloadTools()
         return
@@ -699,7 +799,12 @@ export function createMcpClientHost(fetchImpl: typeof fetch = globalThis.fetch):
       Effect.gen(function* () {
         const clean = name.trim()
         if (!clean) return
-        const entry: ManagedMcpClientEntry = { name: clean, config, status: "disconnected", tools: [] }
+        const entry: ManagedMcpClientEntry = {
+          name: clean,
+          config,
+          status: "disconnected",
+          tools: []
+        }
         servers.set(clean, entry)
         yield* connectEntry(entry, onReloadTools)
       }),
@@ -722,7 +827,8 @@ export function createMcpClientHost(fetchImpl: typeof fetch = globalThis.fetch):
         entry.tools = []
         yield* onReloadTools()
       }),
-    listServerStatuses: () => [...servers.values()].map((s) => ({ name: s.name, status: s.status })),
+    listServerStatuses: () =>
+      [...servers.values()].map((s) => ({ name: s.name, status: s.status })),
     listAllMcpTools: () => [...servers.values()].flatMap((s) => s.tools),
     closeAll: () => {
       servers.clear()
@@ -752,7 +858,8 @@ export function evaluateAndAssertPermissionEffect(
           resources.every((r) => wildcardMatches(s.resource, r))
       )
     const agentId = bridge.getSessionAgent(input.sessionID)
-    const agentInfo = registries.agents.get(agentId) ?? registries.agents.get(registries.defaultAgentId)
+    const agentInfo =
+      registries.agents.get(agentId) ?? registries.agents.get(registries.defaultAgentId)
     let effect: "allow" | "ask" | "deny" = input.forceAsk ? "ask" : savedHit ? "allow" : "allow"
     if (!input.forceAsk && !savedHit && agentInfo && Array.isArray(agentInfo.permissions)) {
       for (const rule of agentInfo.permissions) {
@@ -786,7 +893,9 @@ export function evaluateAndAssertPermissionEffect(
     const finalMsg = (evaluation as unknown as { message?: string }).message ?? ""
     if (finalEffect === "allow") return
     if (finalEffect === "deny") {
-      return yield* Effect.fail(desktopHostError(finalMsg || `Permission denied for action "${input.action}".`))
+      return yield* Effect.fail(
+        desktopHostError(finalMsg || `Permission denied for action "${input.action}".`)
+      )
     }
 
     const reqId = String(PermissionSchema.ID.create())
@@ -831,7 +940,8 @@ export function buildPluginContext(bridge: PluginHostBridge): Plugin.Context {
       transform: (fn: (editor: ProviderEditorType) => void | Effect.Effect<void, unknown>) =>
         Effect.gen(function* () {
           const res = fn(createProviderEditor(registries))
-          if (Effect.isEffect(res)) yield* (res as Effect.Effect<void, unknown>).pipe(Effect.orElseSucceed(() => undefined))
+          if (Effect.isEffect(res))
+            yield* (res as Effect.Effect<void, unknown>).pipe(Effect.orElseSucceed(() => undefined))
         }),
       list: () => Effect.sync(() => [...registries.providers.values()].map((p) => p.info))
     },
@@ -839,7 +949,8 @@ export function buildPluginContext(bridge: PluginHostBridge): Plugin.Context {
       transform: (fn: (editor: ModelEditorType) => void | Effect.Effect<void, unknown>) =>
         Effect.gen(function* () {
           const res = fn(createModelEditor(registries))
-          if (Effect.isEffect(res)) yield* (res as Effect.Effect<void, unknown>).pipe(Effect.orElseSucceed(() => undefined))
+          if (Effect.isEffect(res))
+            yield* (res as Effect.Effect<void, unknown>).pipe(Effect.orElseSucceed(() => undefined))
         }),
       list: () => Effect.sync(() => [...registries.providers.values()].flatMap((p) => p.models))
     },
@@ -847,7 +958,8 @@ export function buildPluginContext(bridge: PluginHostBridge): Plugin.Context {
       transform: (fn: (editor: AgentEditorType) => void | Effect.Effect<void, unknown>) =>
         Effect.gen(function* () {
           const res = fn(createAgentEditor(registries))
-          if (Effect.isEffect(res)) yield* (res as Effect.Effect<void, unknown>).pipe(Effect.orElseSucceed(() => undefined))
+          if (Effect.isEffect(res))
+            yield* (res as Effect.Effect<void, unknown>).pipe(Effect.orElseSucceed(() => undefined))
         }),
       list: () => Effect.sync(() => [...registries.agents.values()])
     },
@@ -856,9 +968,11 @@ export function buildPluginContext(bridge: PluginHostBridge): Plugin.Context {
         Effect.gen(function* () {
           registries.toolTransforms.push(fn)
           const res = fn(createToolEditor(registries))
-          if (Effect.isEffect(res)) yield* (res as Effect.Effect<void, unknown>).pipe(Effect.orElseSucceed(() => undefined))
+          if (Effect.isEffect(res))
+            yield* (res as Effect.Effect<void, unknown>).pipe(Effect.orElseSucceed(() => undefined))
         }),
-      list: () => Effect.sync(() => [...registries.tools.entries()].map(([id, t]) => ({ ...t, id }))),
+      list: () =>
+        Effect.sync(() => [...registries.tools.entries()].map(([id, t]) => ({ ...t, id }))),
       reload: () => rebuildToolRegistryEffect(registries, bridge.builtInTools()),
       hook: (stage: "execute.before" | "execute.after", fn: any) =>
         Effect.sync(() => {
@@ -892,11 +1006,16 @@ export function buildPluginContext(bridge: PluginHostBridge): Plugin.Context {
       transform: (fn: (editor: WebSearchEditorType) => void | Effect.Effect<void, unknown>) =>
         Effect.gen(function* () {
           const res = fn(createWebSearchEditor(registries.websearch))
-          if (Effect.isEffect(res)) yield* (res as Effect.Effect<void, unknown>).pipe(Effect.orElseSucceed(() => undefined))
+          if (Effect.isEffect(res))
+            yield* (res as Effect.Effect<void, unknown>).pipe(Effect.orElseSucceed(() => undefined))
         }),
       providers: () => Effect.sync(() => ({ data: [...registries.websearch.providers.values()] })),
       query: (input: { readonly query: string; readonly providerID?: string | undefined }) =>
-        executeWebSearchQuery(registries.websearch, input.query, input.providerID ? String(input.providerID) : undefined)
+        executeWebSearchQuery(
+          registries.websearch,
+          input.query,
+          input.providerID ? String(input.providerID) : undefined
+        )
     },
     session: {
       hook: (
@@ -916,13 +1035,18 @@ export function buildPluginContext(bridge: PluginHostBridge): Plugin.Context {
       list: (inp?: Record<string, unknown>) => bridge.getBackend().sessions.list(inp as any),
       create: (inp: Record<string, unknown>) => bridge.getBackend().sessions.create(inp as any),
       context: (inp: { readonly sessionID: string }) => bridge.getBackend().sessions.context(inp),
-      synthetic: (inp: { readonly sessionID: string; readonly text: string; readonly resume?: boolean | undefined }) =>
-        bridge.getBackend().sessions.synthetic(inp),
+      synthetic: (inp: {
+        readonly sessionID: string
+        readonly text: string
+        readonly resume?: boolean | undefined
+      }) => bridge.getBackend().sessions.synthetic(inp),
       prompt: (inp: Record<string, unknown>) => bridge.getBackend().sessions.prompt(inp as any),
       switchAgent: (inp: { readonly sessionID: string; readonly agent: string }) =>
         bridge.getBackend().sessions.switchAgent(inp),
-      switchModel: (inp: { readonly sessionID: string; readonly model: { readonly providerID: string; readonly id: string } }) =>
-        bridge.getBackend().sessions.switchModel(inp),
+      switchModel: (inp: {
+        readonly sessionID: string
+        readonly model: { readonly providerID: string; readonly id: string }
+      }) => bridge.getBackend().sessions.switchModel(inp),
       compact: (inp: { readonly sessionID: string }) => bridge.getBackend().sessions.compact(inp),
       interrupt: (inp: { readonly sessionID: string; readonly resume?: boolean | undefined }) =>
         bridge.getBackend().sessions.interrupt(inp),
@@ -934,8 +1058,14 @@ export function buildPluginContext(bridge: PluginHostBridge): Plugin.Context {
     },
     storage: {
       get: (key: string) => Effect.sync(() => registries.storage.get(key)),
-      set: (key: string, val: unknown) => Effect.sync(() => { registries.storage.set(key, val) }),
-      remove: (key: string) => Effect.sync(() => { registries.storage.delete(key) }),
+      set: (key: string, val: unknown) =>
+        Effect.sync(() => {
+          registries.storage.set(key, val)
+        }),
+      remove: (key: string) =>
+        Effect.sync(() => {
+          registries.storage.delete(key)
+        }),
       scan: (prefix?: string) =>
         Effect.sync(() => {
           const out: Array<{ readonly key: string; readonly value: unknown }> = []
@@ -965,7 +1095,10 @@ export function initializePluginsInScope(
       }
       const pid = pRec.id ?? `plugin_${registries.activePlugins.length + 1}`
       if (typeof pRec.effect === "function") {
-        yield* pRec.effect(pluginCtx).pipe(Scope.provide(scope), Effect.orElseSucceed(() => undefined))
+        yield* pRec.effect(pluginCtx).pipe(
+          Scope.provide(scope),
+          Effect.orElseSucceed(() => undefined)
+        )
       }
       registries.activePlugins.push({ id: pid, state: { status: "active" } })
     }

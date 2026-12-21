@@ -99,7 +99,12 @@ function redactDomainSecretsArray(items: ReadonlyArray<unknown>): ReadonlyArray<
     if (!isPlainRecord(item)) return item
     const cloned: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(item)) {
-      if (k === "value" || k === "secret" || k === "token" || SENSITIVE_FIELD_NAMES.has(normalizeKeyForSecretCheck(k))) {
+      if (
+        k === "value" ||
+        k === "secret" ||
+        k === "token" ||
+        SENSITIVE_FIELD_NAMES.has(normalizeKeyForSecretCheck(k))
+      ) {
         cloned[k] = "[REDACTED]"
       } else {
         cloned[k] = redactNode(v, false)
@@ -153,8 +158,6 @@ function redactNode(value: unknown, insideJsonSchemaMap: boolean): unknown {
  * and `networkPolicy.domainSecrets[].value` while preserving JSON Schema `properties`
  * (even when a tool input parameter is itself named `apiKey` or `password`).
  */
-export function redactToolDefinitionsForTelemetry<T>(
-  tools: ReadonlyArray<T>
-): ReadonlyArray<T> {
+export function redactToolDefinitionsForTelemetry<T>(tools: ReadonlyArray<T>): ReadonlyArray<T> {
   return tools.map((tool) => redactNode(tool, false) as T)
 }

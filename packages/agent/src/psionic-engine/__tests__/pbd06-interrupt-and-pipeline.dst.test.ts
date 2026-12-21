@@ -14,10 +14,7 @@ import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Stream from "effect/Stream"
 import { afterEach, describe, expect, it } from "vitest"
-import {
-  computeFileContentHash,
-  FileStateCache
-} from "../../tools/fileStateCache.ts"
+import { computeFileContentHash, FileStateCache } from "../../tools/fileStateCache.ts"
 import {
   compilePsionicEngineLayer,
   HookRunnerService,
