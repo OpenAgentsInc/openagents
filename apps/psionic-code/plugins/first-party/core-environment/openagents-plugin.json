@@ -1,0 +1,11 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/core-environment",
+  "namespace": "psionic",
+  "name": "core-environment",
+  "version": "1.0.0",
+  "description": "Workspace directory, platform, date, and model runtime header.",
+  "trustTier": "first-party-effect",
+  "startupEstimatedTokens": 48,
+  "capabilities": {}
+}

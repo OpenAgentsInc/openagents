@@ -1,0 +1,11 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/core-persona",
+  "namespace": "psionic",
+  "name": "core-persona",
+  "version": "1.0.0",
+  "description": "Base coding identity, tone, agent profile, and output style rules.",
+  "trustTier": "first-party-effect",
+  "startupEstimatedTokens": 96,
+  "capabilities": {}
+}

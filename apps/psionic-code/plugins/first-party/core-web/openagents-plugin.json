@@ -1,0 +1,11 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/core-web",
+  "namespace": "psionic",
+  "name": "core-web",
+  "version": "1.0.0",
+  "description": "Sandboxed web page fetching, web search, and GitHub PR/issue tools.",
+  "trustTier": "first-party-effect",
+  "startupEstimatedTokens": 48,
+  "capabilities": {}
+}

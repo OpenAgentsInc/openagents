@@ -1,0 +1,11 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/oa-cloud-commerce",
+  "namespace": "psionic",
+  "name": "oa-cloud-commerce",
+  "version": "1.0.0",
+  "description": "Cloud control plane, delegation policy, wallet, and trace commerce tools.",
+  "trustTier": "first-party-effect",
+  "startupEstimatedTokens": 48,
+  "capabilities": {}
+}

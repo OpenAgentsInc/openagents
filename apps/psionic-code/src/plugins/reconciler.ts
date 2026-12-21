@@ -33,7 +33,10 @@ export {
   isRemotePluginOrigin,
   type PluginInstallOrigin
 }
-import { listVirtualBundledCorePlugins } from "./bundledCoreCatalog.ts"
+import {
+  hasTestBundledCoreSpecsOverride,
+  listVirtualBundledCorePlugins
+} from "./bundledCoreCatalog.ts"
 import {
   detectForeignPluginRoots,
   ingestForeignPluginRoot,
@@ -147,6 +150,8 @@ export interface ReconcilePluginsOptions extends QuarantineOptions {
   readonly workspaceSettingsJson?: unknown
   readonly reservedBuiltinNames?: ReadonlySet<string> | undefined
   readonly inheritedParentMcpServers?: ReadonlySet<string> | undefined
+  /** Include zero-copy bundled `psionic/*` core plugins (`true` in live sessions, CLI, and TUI). */
+  readonly includeBundledCoreCatalog?: boolean | undefined
 }
 
 export interface InstallPluginOptions extends QuarantineOptions {
@@ -1099,25 +1104,29 @@ export function reconcilePlugins(options: ReconcilePluginsOptions = {}): Reconci
     }
   }
 
-  // 5b. Zero-copy virtual bundled `psionic/*` core plugins (`ZC-02` `#14969`: 0 disk writes on startup)
-  const existingCandidateIds = new Set(candidates.map((c) => c.snapshot.pluginId))
-  for (const virtualEntry of listVirtualBundledCorePlugins()) {
-    if (existingCandidateIds.has(virtualEntry.pluginId)) continue
-    existingCandidateIds.add(virtualEntry.pluginId)
-    const candidateDefault = virtualEntry.defaultEnabled && ledger.disableAllDefaults !== true
-    candidates.push({
-      snapshot: virtualEntry.snapshot,
-      discoveryScope: "admin",
-      isFirstPartyTrusted: true,
-      defaultEnabled: candidateDefault
-    })
-    metaByPluginKey.set(`${virtualEntry.pluginId}@${virtualEntry.releaseDigest}`, {
-      installed: true,
-      blobDir: virtualEntry.sourceDir,
-      integrityOk: true,
-      grant: getHostPluginGrant(ledger, virtualEntry.pluginId, virtualEntry.releaseDigest),
-      ignoredExecutableEntrypoints: []
-    })
+  // 5b. Zero-copy virtual bundled `psionic/*` core plugins (`ZC-02` `#14969`, `ZC-03` `#14970`)
+  const includeVirtualCore =
+    options.includeBundledCoreCatalog === true || hasTestBundledCoreSpecsOverride()
+  if (includeVirtualCore) {
+    const existingCandidateIds = new Set(candidates.map((c) => c.snapshot.pluginId))
+    for (const virtualEntry of listVirtualBundledCorePlugins()) {
+      if (existingCandidateIds.has(virtualEntry.pluginId)) continue
+      existingCandidateIds.add(virtualEntry.pluginId)
+      const candidateDefault = virtualEntry.defaultEnabled && ledger.disableAllDefaults !== true
+      candidates.push({
+        snapshot: virtualEntry.snapshot,
+        discoveryScope: "admin",
+        isFirstPartyTrusted: true,
+        defaultEnabled: candidateDefault
+      })
+      metaByPluginKey.set(`${virtualEntry.pluginId}@${virtualEntry.releaseDigest}`, {
+        installed: true,
+        blobDir: virtualEntry.sourceDir,
+        integrityOk: true,
+        grant: getHostPluginGrant(ledger, virtualEntry.pluginId, virtualEntry.releaseDigest),
+        ignoredExecutableEntrypoints: []
+      })
+    }
   }
 
   // 6. Data-only discovery of foreign roots in `cwd` (0 code execution; un-installed workspace roots stay disabled unless installed!)

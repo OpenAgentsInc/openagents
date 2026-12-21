@@ -8,6 +8,10 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
+import {
+  isBuiltInToolAllowedByPlugins,
+  resolveActiveCorePluginIds
+} from "@openagentsinc/shared/core-plugin-catalog.ts"
 import { withoutParentSpan } from "@openagentsinc/shared/effect"
 import { classifyProviderUsageLimit } from "@openagentsinc/shared/provider-adapter-core.ts"
 import type {
@@ -90,6 +94,11 @@ export interface WebCloudSandboxDriverDeps {
   readonly loopbackProxy: SandboxLoopbackProxyClient
   readonly httpClient: HttpClient.HttpClient
   readonly retryOptions?: ModelRetry.ModelRetryPolicyOptions | undefined
+  readonly enabledPlugins?: ReadonlyArray<string> | undefined
+  readonly disabledPlugins?: ReadonlyArray<string> | undefined
+  readonly disableAllDefaults?: boolean | undefined
+  readonly bareModel?: boolean | undefined
+  readonly getActiveCorePluginIds?: (() => ReadonlySet<string>) | undefined
   readonly consumeSeededRecall: (sessionId: string) => ReadonlyArray<WebCloudRecallPair>
   readonly registerJobEventForwarder: (onJob: (job: WorkerJobEntry) => void) => void
 }
@@ -270,54 +279,64 @@ export const makeWebCloudSandboxDriver = (
                 return emitWorker({ kind: "ask", ticket: toolTicket, command })
               }
 
-              const tools = contextBuilder.sortToolsByName(
-                buildWebSandboxSessionTools({
-                  sessionId: ctx.sessionID,
-                  getActiveCwd: () => activeCwd,
-                  setActiveCwd: (next) => {
-                    activeCwd = next
-                  },
-                  getModel: () => model,
-                  getBaseUrl: () => deps.getInferenceConfig().apiOrigin,
-                  confineWorkspace: deps.confineWorkspace,
-                  loopbackProxy: deps.loopbackProxy,
-                  bgJobs,
-                  getTodos: () => todos,
-                  setTodos: (next) =>
-                    Effect.gen(function* () {
-                      todos = next
-                      yield* emitWorker({ kind: "todos", todos })
-                    }),
-                  subagents,
-                  emitWorkerEvent: emitWorker,
-                  ensureAskEmitted,
-                  requestQuestionApproval: (qReq) =>
-                    Effect.gen(function* () {
-                      const settlement = yield* turnCtx.requestApproval({
-                        toolName: "question",
-                        summary: `${qReq.title}\n${qReq.options.join("\n")}`,
-                        rawArgs: qReq.rawArgs,
-                        reason: qReq.question,
-                        kind: "question"
-                      })
-                      if (settlement.decision === "deny") {
-                        return {
-                          content: settlement.feedback || "User declined question.",
-                          preview: "declined",
-                          ok: false
-                        }
-                      }
-                      const chosen =
-                        typeof settlement.answers?.["option"] === "string"
-                          ? settlement.answers["option"]
-                          : settlement.feedback || qReq.options[0] || "Confirmed"
-                      return {
-                        content: JSON.stringify({ answer: chosen }),
-                        preview: chosen,
-                        ok: true
-                      }
+              const activeWebPluginIds = deps.getActiveCorePluginIds
+                ? deps.getActiveCorePluginIds()
+                : resolveActiveCorePluginIds({
+                    enabledPlugins: deps.enabledPlugins,
+                    disabledPlugins: deps.disabledPlugins,
+                    disableAllDefaults: deps.disableAllDefaults,
+                    bareModel: deps.bareModel,
+                    includeDomainDefaults: true
+                  })
+              const rawWebTools = buildWebSandboxSessionTools({
+                sessionId: ctx.sessionID,
+                getActiveCwd: () => activeCwd,
+                setActiveCwd: (next) => {
+                  activeCwd = next
+                },
+                getModel: () => model,
+                getBaseUrl: () => deps.getInferenceConfig().apiOrigin,
+                confineWorkspace: deps.confineWorkspace,
+                loopbackProxy: deps.loopbackProxy,
+                bgJobs,
+                getTodos: () => todos,
+                setTodos: (next) =>
+                  Effect.gen(function* () {
+                    todos = next
+                    yield* emitWorker({ kind: "todos", todos })
+                  }),
+                subagents,
+                emitWorkerEvent: emitWorker,
+                ensureAskEmitted,
+                requestQuestionApproval: (qReq) =>
+                  Effect.gen(function* () {
+                    const settlement = yield* turnCtx.requestApproval({
+                      toolName: "question",
+                      summary: `${qReq.title}\n${qReq.options.join("\n")}`,
+                      rawArgs: qReq.rawArgs,
+                      reason: qReq.question,
+                      kind: "question"
                     })
-                })
+                    if (settlement.decision === "deny") {
+                      return {
+                        content: settlement.feedback || "User declined question.",
+                        preview: "declined",
+                        ok: false
+                      }
+                    }
+                    const chosen =
+                      typeof settlement.answers?.["option"] === "string"
+                        ? settlement.answers["option"]
+                        : settlement.feedback || qReq.options[0] || "Confirmed"
+                    return {
+                      content: JSON.stringify({ answer: chosen }),
+                      preview: chosen,
+                      ok: true
+                    }
+                  })
+              })
+              const tools = contextBuilder.sortToolsByName(
+                rawWebTools.filter((t) => isBuiltInToolAllowedByPlugins(t.name, activeWebPluginIds))
               )
 
               const prepared = yield* contextBuilder.prepareTurnContext({

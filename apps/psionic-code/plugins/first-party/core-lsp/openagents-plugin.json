@@ -1,0 +1,11 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/core-lsp",
+  "namespace": "psionic",
+  "name": "core-lsp",
+  "version": "1.0.0",
+  "description": "Language Server Protocol navigation and post-edit diagnostics.",
+  "trustTier": "first-party-effect",
+  "startupEstimatedTokens": 36,
+  "capabilities": {}
+}

@@ -1,0 +1,11 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/core-system-one",
+  "namespace": "psionic",
+  "name": "core-system-one",
+  "version": "1.0.0",
+  "description": "Turn-1 workspace briefing and dynamic capability shortlist routing.",
+  "trustTier": "first-party-effect",
+  "startupEstimatedTokens": 44,
+  "capabilities": {}
+}

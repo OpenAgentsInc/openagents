@@ -1,0 +1,11 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/core-mcp",
+  "namespace": "psionic",
+  "name": "core-mcp",
+  "version": "1.0.0",
+  "description": "Model Context Protocol server tools, resources, and delta notifications.",
+  "trustTier": "first-party-effect",
+  "startupEstimatedTokens": 44,
+  "capabilities": {}
+}

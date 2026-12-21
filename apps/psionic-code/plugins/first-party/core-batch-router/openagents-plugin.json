@@ -1,0 +1,11 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/core-batch-router",
+  "namespace": "psionic",
+  "name": "core-batch-router",
+  "version": "1.0.0",
+  "description": "Code-mode batch execution and deferred dynamic tool discovery/invocation.",
+  "trustTier": "first-party-effect",
+  "startupEstimatedTokens": 68,
+  "capabilities": {}
+}

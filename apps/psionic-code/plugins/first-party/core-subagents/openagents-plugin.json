@@ -1,0 +1,11 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/core-subagents",
+  "namespace": "psionic",
+  "name": "core-subagents",
+  "version": "1.0.0",
+  "description": "Delegated specialist subagents, team mailboxes, and isolated git worktrees.",
+  "trustTier": "first-party-effect",
+  "startupEstimatedTokens": 84,
+  "capabilities": {}
+}

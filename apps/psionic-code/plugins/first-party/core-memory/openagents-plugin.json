@@ -1,0 +1,11 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/core-memory",
+  "namespace": "psionic",
+  "name": "core-memory",
+  "version": "1.0.0",
+  "description": "Verified memory ledger, relevant-memory recall, and consolidation.",
+  "trustTier": "first-party-effect",
+  "startupEstimatedTokens": 52,
+  "capabilities": {}
+}

@@ -42,8 +42,14 @@ import {
   type CyclePrimaryModelResult
 } from "./primaryModelCycle.ts"
 import {
+  computeSessionActivePluginSnapshot,
+  filterWorkspaceToolsByPluginSnapshot,
+  type SessionActivePluginSnapshot
+} from "../plugins/corePluginContributors.ts"
+import {
   applyLiveSessionPluginRebind,
-  rebuildSessionNestedInstructionTracker
+  rebuildSessionNestedInstructionTracker,
+  rebuildSessionToolsWithPlugins
 } from "./sessionPluginRebind.ts"
 import { discoverCustomAgentProfiles, type CustomAgentProfile } from "../agents/customProfiles.ts"
 import type { ImplicitTeamManager } from "../agents/team.ts"
@@ -300,10 +306,7 @@ import {
   activateMatchingPathSkillsForSession,
   addSessionDirectory,
   applySessionConfigSetting,
-  assembleSessionTools,
-  buildInteractiveAndMcpTools,
   buildManagedChildSessionOptions,
-  buildSessionSkillTool,
   buildWorkspaceToolContext,
   canonicalizeDirForSession,
   combineSessionDynamicAndPluginTools,
@@ -312,7 +315,6 @@ import {
   createSessionWorktreeManager,
   createStaticExtraBuiltins,
   dedupePermissionRules,
-  executeForkedSkillInputForSession,
   getActiveContainerExtraTools,
   parseInlineAgentProfiles,
   removeSessionDirectory,
@@ -543,6 +545,9 @@ export class ChatSession {
   private readonly hookRunner: HookRunner
   private readonly hooks: SessionHooksBridge
   private readonly pluginRuntime: PluginSessionRuntime
+  private readonly bareModelOption: boolean
+  private readonly inheritedActivePluginIds: ReadonlySet<string> | undefined
+  private readonly explicitCallerToolNames: ReadonlySet<string> | undefined
   private readonly credentialVault: SessionCredentialVaultManager
   private projectedPluginModTools: ReadonlyArray<WorkspaceTool> = []
   private readonly getFirstPartyPluginTools: () => ReadonlyArray<WorkspaceTool>
@@ -626,6 +631,7 @@ export class ChatSession {
       const canonical = canonicalizeDirForSession(this.cwd, rawDir)
       if (canonical && !this.additionalDirs.includes(canonical)) this.additionalDirs.push(canonical)
     }
+    this.explicitCallerToolNames = tools !== undefined ? new Set(tools.map((t) => t.name)) : undefined
     const resolvedTools: ReadonlyArray<WorkspaceTool> =
       tools ?? createDefaultWorkspaceTools({ allowedRoots: () => this.additionalDirs })
     this.fallbackEndpoints = sessionOptions?.fallbackEndpoints
@@ -786,6 +792,8 @@ export class ChatSession {
     const bareIsolation = this.settingsCascade.bareIsolation
     const cascadedSettings = this.settingsCascade.settings
     this.bareMode = this.settingsCascade.bare
+    this.bareModelOption = sessionOptions?.bareModel === true
+    this.inheritedActivePluginIds = sessionOptions?.inheritedActivePluginIds
     this.explicitModelOverride = stores.explicitModelOverride
     this.enableLocalLlmMemory = stores.enableLocalLlmMemory
     if (sessionOptions?.toolSurfaceMode === undefined && cascadedSettings.toolSurfaceMode) {
@@ -1137,6 +1145,7 @@ export class ChatSession {
       getAvailableOutputStyles: () => this.outputStyles.map((s) => s.name),
       runSessionEffectPromise: (eff) => this.runEngineEffectPromise(eff),
       onApplyConfigSetting: (key, value) => applySessionConfigSetting(this, key, value),
+      isToolAllowedByPlugins: (toolName) => this.getActivePluginSnapshot().isToolAllowed(toolName),
       ...(sessionOptions?.runGoalVerificationCommand !== undefined
         ? { runGoalVerificationCommand: sessionOptions.runGoalVerificationCommand }
         : {}),
@@ -1190,6 +1199,8 @@ export class ChatSession {
           scrubEnvEnabled: this.scrubEnvEnabled,
           envAllowlist: this.envAllowlist,
           bareMode: this.bareMode,
+          bareModel: this.bareModelOption,
+          inheritedActivePluginIds: this.getActivePluginSnapshot().activePluginIds,
           engineAmbientContext: sessionOptions?.engineAmbientContext
         })
       )
@@ -1534,35 +1545,28 @@ export class ChatSession {
     })
   }
 
+  getActivePluginSnapshot(): SessionActivePluginSnapshot {
+    return computeSessionActivePluginSnapshot({
+      depth: this.depth, bareIsolationEnabled: this.settingsCascade.bareIsolation.enabled, bareModel: this.bareModelOption,
+      inheritedActivePluginIds: this.inheritedActivePluginIds, admittedSnapshots: this.pluginRuntime.getAdmittedSnapshots(),
+      reconciledCatalog: this.pluginRuntime.getCatalog(), cascadedSettings: this.settingsCascade.settings
+    })
+  }
   private rebuildTools(): void {
-    this.hookRunner.setAgentTools(this.baseTools)
-    const skillTool = buildSessionSkillTool({
-      allowAutoSkillTool: this.allowAutoSkillTool,
-      getSkills: () => this.allDiscoveredSkills,
-      trustedWorkspace: () => this.workspaceTrusted,
-      hooks: this.hooks,
+    const res = rebuildSessionToolsWithPlugins({
+      depth: this.depth, pluginState: this.getActivePluginSnapshot(),
+      preserveCallerExplicitTools: !this.bareModelOption ? this.explicitCallerToolNames : undefined,
+      baseTools: this.baseTools, staticExtraBuiltins: this.staticExtraBuiltins,
+      allowAutoSkillTool: this.allowAutoSkillTool, getAllDiscoveredSkills: () => this.allDiscoveredSkills,
+      workspaceTrusted: () => this.workspaceTrusted, hooks: this.hooks,
       getPermissionRules: () => this.getPermissionRules(),
       onSkillInvoked: (skill, body, source) => this.recordInvokedSkill(skill, body, source),
-      executeForkedSkill: (input) => executeForkedSkillInputForSession(this.subagentTool, input)
-    })
-    const interactiveAndMcp = buildInteractiveAndMcpTools({
-      depth: this.depth,
-      baseTools: this.baseTools,
-      staticExtraBuiltins: this.staticExtraBuiltins,
-      askUserQuestionHandler: this.askUserQuestionHandler,
-      allowAutoLspTool: this.allowAutoLspTool,
-      skipLsp: this.settingsCascade.bareIsolation.skipLsp,
-      lspBridge: this.lspBridge,
-      mcpManager: this.mcpManager
-    })
-    const res = assembleSessionTools({
-      baseTools: this.baseTools,
-      staticExtraBuiltins: this.staticExtraBuiltins,
-      interactiveAndMcp,
-      skillTool,
-      toolsFilter: this.toolsFilter,
+      subagentTool: this.subagentTool, askUserQuestionHandler: this.askUserQuestionHandler,
+      allowAutoLspTool: this.allowAutoLspTool, skipLsp: this.settingsCascade.bareIsolation.skipLsp,
+      lspBridge: this.lspBridge, mcpManager: this.mcpManager, toolsFilter: this.toolsFilter,
       activeProfile: this.getActiveAgentProfile(),
-      getBlanketDeniedToolNames: (tools) => this.getBlanketDeniedToolNames(tools)
+      getBlanketDeniedToolNames: (tools) => this.getBlanketDeniedToolNames(tools),
+      hookRunner: this.hookRunner
     })
     this.allAssembledTools = res.allAssembledTools
     this.tools = res.tools
@@ -1766,16 +1770,22 @@ export class ChatSession {
     return this.speculativeCompaction.waitForInFlight(this.workspaceSessionId)
   }
 
-  private getCombinedDynamicTools(): ReadonlyArray<WorkspaceTool> {
-    return combineSessionDynamicAndPluginTools(this.dynamicTools, this.projectedPluginModTools, this.getFirstPartyPluginTools())
+  private getCombinedDynamicTools(pluginState = this.getActivePluginSnapshot()): ReadonlyArray<WorkspaceTool> {
+    const allowedDyn = filterWorkspaceToolsByPluginSnapshot(this.dynamicTools, pluginState)
+    return combineSessionDynamicAndPluginTools(allowedDyn, this.projectedPluginModTools, this.getFirstPartyPluginTools())
   }
 
   getTools(): ReadonlyArray<WorkspaceTool> {
+    const pluginState = this.getActivePluginSnapshot()
     const baseWithBatch =
-      this.codeModeEnabled && this.executeBatchTool ? [...this.tools, this.executeBatchTool] : this.tools
-    const containerExtras = getActiveContainerExtraTools(this.containerBinding, this.containerExtraSlots)
+      this.codeModeEnabled && pluginState.isBatchRouterEnabled && this.executeBatchTool
+        ? [...this.tools, this.executeBatchTool]
+        : this.tools
+    const containerExtras = pluginState.isContainerToolsAllowed
+      ? getActiveContainerExtraTools(this.containerBinding, this.containerExtraSlots)
+      : []
     const withContainerExtras = containerExtras.length > 0 ? [...baseWithBatch, ...containerExtras] : baseWithBatch
-    const dynTools = this.getCombinedDynamicTools()
+    const dynTools = this.getCombinedDynamicTools(pluginState)
     const combined = dynTools.length === 0 ? withContainerExtras : [...withContainerExtras, ...dynTools]
     return assembleToolPool(combined, this.getBlanketDeniedToolNames(combined))
   }
@@ -1783,8 +1793,9 @@ export class ChatSession {
   private resolveTurnToolSurface(options?: {
     readonly commitEpochPin?: boolean | undefined
   }): TurnToolSurface {
-    const admittedSnapshots = this.pluginRuntime.getAdmittedSnapshots()
-    const enableInHistorySelectTools = admittedSnapshots.length > 0
+    const pluginState = this.getActivePluginSnapshot()
+    const enableInHistorySelectTools =
+      pluginState.hasExternalAdmittedPlugin && pluginState.isBatchRouterEnabled
     const pinCache =
       options?.commitEpochPin === false
         ? this.epochPinnedSurfaceCache.current
@@ -1794,11 +1805,18 @@ export class ChatSession {
     return resolveTurnToolSurface({
       allAssembledTools: this.allAssembledTools,
       tools: this.tools,
-      codeModeEnabled: this.codeModeEnabled,
-      executeBatchTool: this.executeBatchTool,
+      codeModeEnabled: this.codeModeEnabled && pluginState.isBatchRouterEnabled,
+      executeBatchTool: pluginState.isBatchRouterEnabled ? this.executeBatchTool : undefined,
       containerBinding: this.containerBinding,
-      containerExtraSlots: this.containerExtraSlots,
-      dynamicTools: this.getCombinedDynamicTools(),
+      containerExtraSlots: pluginState.isContainerToolsAllowed
+        ? this.containerExtraSlots
+        : {
+            containerLogsTool: undefined,
+            containerReadImageTool: undefined,
+            containerVncScreenshotTool: undefined,
+            containerVncActionTool: undefined
+          },
+      dynamicTools: this.getCombinedDynamicTools(pluginState),
       activeProfile: this.getActiveAgentProfile(),
       getBlanketDeniedToolNames: (tools) => this.getBlanketDeniedToolNames(tools),
       toolSurfaceMode: this.toolSurfaceMode,
@@ -1813,6 +1831,7 @@ export class ChatSession {
       sessionEpoch: this.toolSurfaceMode === "lean" ? this.sessionEpoch : undefined,
       epochPinnedCache: pinCache,
       enableInHistorySelectTools,
+      enableDeferredDynamicProxies: pluginState.isBatchRouterEnabled,
       capabilityBudget: this.pluginRuntime.capabilityBudget,
       getAdmittedPlugins: () => this.pluginRuntime.getAdmittedSnapshots(),
       onRecordProvenance: (item) => this.pluginRuntime.recordCapabilityProvenance(item)

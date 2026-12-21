@@ -203,6 +203,17 @@ function flattenCapabilityRows(
   return rows
 }
 
+function sortModalPluginEntries(
+  entries: ReadonlyArray<ReconciledPluginEntry>
+): ReadonlyArray<ReconciledPluginEntry> {
+  return [...entries].sort((a, b) => {
+    const aBundled = a.snapshot.pluginId.startsWith("psionic/") ? 1 : 0
+    const bBundled = b.snapshot.pluginId.startsWith("psionic/") ? 1 : 0
+    if (aBundled !== bBundled) return aBundled - bBundled
+    return 0
+  })
+}
+
 function filterEntries(
   entries: ReadonlyArray<ReconciledPluginEntry>,
   query: string
@@ -224,13 +235,14 @@ export class PluginsControlCenterController {
   constructor(options: CreatePluginsControlCenterOptions = {}) {
     this.options = options
     const catalog = this.readCatalog()
+    const sortedEntries = sortModalPluginEntries(catalog.entries)
     const defaultCatalogEntries = buildUninstalledDefaultCatalogEntries(
-      new Set(catalog.entries.map((e) => e.snapshot.pluginId))
+      new Set(sortedEntries.map((e) => e.snapshot.pluginId))
     )
     const showDefaultCatalog = options.includeDefaultCatalog !== false
     const visiblePool = showDefaultCatalog
-      ? [...catalog.entries, ...defaultCatalogEntries]
-      : catalog.entries
+      ? [...sortedEntries, ...defaultCatalogEntries]
+      : sortedEntries
     const maxVisibleRows = Math.max(4, options.maxVisibleRows ?? 10)
     const initialEntry = options.initialPluginId
       ? visiblePool.find((e) => e.snapshot.pluginId === options.initialPluginId)
@@ -238,7 +250,7 @@ export class PluginsControlCenterController {
 
     this.state = {
       view: initialEntry ? "plugin-detail" : "plugins",
-      entries: catalog.entries,
+      entries: sortedEntries,
       defaultCatalogEntries,
       showDefaultCatalog,
       filteredEntries: visiblePool,
@@ -268,7 +280,8 @@ export class PluginsControlCenterController {
       adminPluginDirs: this.options.adminPluginDirs,
       workspaceSettingsJson: this.options.workspaceSettingsJson,
       reservedBuiltinNames: this.options.reservedBuiltinNames,
-      inheritedParentMcpServers: this.options.inheritedParentMcpServers
+      inheritedParentMcpServers: this.options.inheritedParentMcpServers,
+      includeBundledCoreCatalog: this.options.includeBundledCoreCatalog ?? true
     })
   }
 
@@ -278,12 +291,13 @@ export class PluginsControlCenterController {
 
   refresh(notice?: string): void {
     const catalog = this.readCatalog()
+    const sortedEntries = sortModalPluginEntries(catalog.entries)
     const defaultCatalogEntries = buildUninstalledDefaultCatalogEntries(
-      new Set(catalog.entries.map((e) => e.snapshot.pluginId))
+      new Set(sortedEntries.map((e) => e.snapshot.pluginId))
     )
     const visiblePool = this.state.showDefaultCatalog
-      ? [...catalog.entries, ...defaultCatalogEntries]
-      : catalog.entries
+      ? [...sortedEntries, ...defaultCatalogEntries]
+      : sortedEntries
     const filtered = filterEntries(visiblePool, this.state.searchQuery)
     const clampedIdx = Math.max(
       0,
@@ -295,7 +309,7 @@ export class PluginsControlCenterController {
 
     this.state = {
       ...this.state,
-      entries: catalog.entries,
+      entries: sortedEntries,
       defaultCatalogEntries,
       filteredEntries: filtered,
       selectedPluginIndex: clampedIdx,

@@ -1,0 +1,11 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/core-hooks-rules",
+  "namespace": "psionic",
+  "name": "core-hooks-rules",
+  "version": "1.0.0",
+  "description": "Lifecycle hooks and stream-time TTSR rule enforcement.",
+  "trustTier": "first-party-effect",
+  "startupEstimatedTokens": 32,
+  "capabilities": {}
+}

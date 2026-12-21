@@ -1,0 +1,11 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/core-coding-harness",
+  "namespace": "psionic",
+  "name": "core-coding-harness",
+  "version": "1.0.0",
+  "description": "Interactive user questions, plan mode, context notes, and harness guards.",
+  "trustTier": "first-party-effect",
+  "startupEstimatedTokens": 60,
+  "capabilities": {}
+}

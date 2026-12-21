@@ -7,9 +7,12 @@
  *   - `< 1ms` cold-start overhead (`check-thin-core.mjs` `< 150ms` CLI budget)
  *   - Standalone single-file bundle compatibility (`dist/psionic-code.mjs`)
  *
- * Strictly imports ONLY `./manifest.ts` so `manifest -> bundledCoreCatalog -> trustStore -> reconciler`
- * remains 100% acyclic (`check:arch` Tarjan SCC `0` cycles).
+ * Strictly imports ONLY `@openagentsinc/shared/core-plugin-catalog.ts` and `./manifest.ts`
+ * so `manifest -> bundledCoreCatalog -> trustStore -> reconciler` stays 100% acyclic.
  */
+import {
+  BUNDLED_CORE_PLUGIN_MANIFEST_SPECS
+} from "@openagentsinc/shared/core-plugin-catalog.ts"
 import {
   PLUGIN_MANIFEST_V2_SCHEMA,
   normalizePluginManifestToSnapshot,
@@ -41,12 +44,17 @@ export interface VirtualBundledPluginEntry {
   readonly sourceDir: string | null
 }
 
-/**
- * Populated with all 18 `psionic/core-*` & `psionic/oa-*` bundled `first-party-effect`
- * plugins in `ZC-03` (`#14970`). Kept empty until tool factories bind in `ZC-03` so
- * every commit on `main` advertises only plugins with live capability backing.
- */
-export const BUNDLED_CORE_PLUGIN_SPECS: ReadonlyArray<BundledCorePluginSpec> = []
+export const BUNDLED_CORE_PLUGIN_SPECS: ReadonlyArray<BundledCorePluginSpec> =
+  BUNDLED_CORE_PLUGIN_MANIFEST_SPECS.map((spec) => ({
+    pluginId: spec.pluginId,
+    name: spec.name,
+    dirName: spec.dirName,
+    version: spec.version,
+    description: spec.description,
+    defaultEnabled: spec.defaultEnabled,
+    startupEstimatedTokens: spec.startupEstimatedTokens,
+    toolNames: spec.toolNames
+  }))
 
 let testSpecsOverride: ReadonlyArray<BundledCorePluginSpec> | undefined
 let cachedDefaultEntries: ReadonlyArray<VirtualBundledPluginEntry> | undefined
@@ -60,6 +68,10 @@ export function setTestBundledCoreSpecsOverride(
   testSpecsOverride = specs
   cachedOverrideRef = undefined
   cachedOverrideEntries = undefined
+}
+
+export function hasTestBundledCoreSpecsOverride(): boolean {
+  return testSpecsOverride !== undefined
 }
 
 export function getActiveBundledCorePluginSpecs(): ReadonlyArray<BundledCorePluginSpec> {

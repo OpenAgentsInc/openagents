@@ -24,8 +24,10 @@ import {
   buildUninstalledDefaultCatalogEntries,
   installDefaultFirstPartyPlugin,
   listDefaultFirstPartyCatalog,
+  resolveBundledFirstPartyRootDir,
   resolveDefaultFirstPartyPluginDir
 } from "./defaultCatalog.ts"
+import { findVirtualBundledCorePlugin } from "./bundledCoreCatalog.ts"
 import {
   evaluateCandidatePluginWithWithoutEffect,
   evaluateCandidatePluginWithWithoutSync,
@@ -700,7 +702,8 @@ export function runPluginCli(
         const catalog = reconcilePlugins({
           cwd,
           homeDir,
-          pluginsRootDir: options.pluginsRootDir
+          pluginsRootDir: options.pluginsRootDir,
+          includeBundledCoreCatalog: true
         })
         const existingIds = new Set(catalog.entries.map((e) => e.snapshot.pluginId))
         const availableDefaults = buildUninstalledDefaultCatalogEntries(existingIds)
@@ -757,7 +760,8 @@ export function runPluginCli(
         const catalog = reconcilePlugins({
           cwd,
           homeDir,
-          pluginsRootDir: options.pluginsRootDir
+          pluginsRootDir: options.pluginsRootDir,
+          includeBundledCoreCatalog: true
         })
         const entry = catalog.entries.find((e) => e.snapshot.pluginId === parsed.pluginId)
         if (!entry) {
@@ -863,7 +867,8 @@ export function runPluginCli(
           const catalogBefore = reconcilePlugins({
             cwd,
             homeDir,
-            pluginsRootDir: options.pluginsRootDir
+            pluginsRootDir: options.pluginsRootDir,
+            includeBundledCoreCatalog: true
           })
           if (enableFlag) {
             enableAllPlugins({ homeDir, pluginsRootDir: options.pluginsRootDir })
@@ -877,7 +882,8 @@ export function runPluginCli(
           const catalogAfter = reconcilePlugins({
             cwd,
             homeDir,
-            pluginsRootDir: options.pluginsRootDir
+            pluginsRootDir: options.pluginsRootDir,
+            includeBundledCoreCatalog: true
           })
           const activeCount = catalogAfter.activeSnapshots.length
           if (parsed.json) {
@@ -959,7 +965,8 @@ export function runPluginCli(
         const catalogAfter = reconcilePlugins({
           cwd,
           homeDir,
-          pluginsRootDir: options.pluginsRootDir
+          pluginsRootDir: options.pluginsRootDir,
+          includeBundledCoreCatalog: true
         })
         if (parsed.json) {
           emitJson({
@@ -1017,8 +1024,16 @@ export function runPluginCli(
       }
 
       case "validate": {
+        const virtualMatch = findVirtualBundledCorePlugin(parsed.targetPath)
+        const virtualDir = virtualMatch?.spec.dirName
+          ? path.join(resolveBundledFirstPartyRootDir(), virtualMatch.spec.dirName)
+          : undefined
         const resolvedTarget =
-          resolveDefaultFirstPartyPluginDir(parsed.targetPath) ?? path.resolve(cwd, parsed.targetPath)
+          resolveDefaultFirstPartyPluginDir(parsed.targetPath) ??
+          (virtualDir && fs.existsSync(path.join(virtualDir, "openagents-plugin.json"))
+            ? virtualDir
+            : undefined) ??
+          path.resolve(cwd, parsed.targetPath)
         const report = validateCandidatePluginSync(resolvedTarget, options.validateOptions)
         return emitValidateOutcome(report, parsed.json, writeOut, writeErr)
       }

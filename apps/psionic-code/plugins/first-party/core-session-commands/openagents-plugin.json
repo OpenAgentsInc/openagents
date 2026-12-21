@@ -1,0 +1,11 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/core-session-commands",
+  "namespace": "psionic",
+  "name": "core-session-commands",
+  "version": "1.0.0",
+  "description": "Interactive session management commands, preferences config tool, and side queries.",
+  "trustTier": "first-party-effect",
+  "startupEstimatedTokens": 52,
+  "capabilities": {}
+}

@@ -15,6 +15,11 @@ import {
 } from "../agents/customProfiles.ts"
 import type { HookRunner } from "../hooks/index.ts"
 import type { McpManager } from "../mcp/client.ts"
+import {
+  CORE_PLUGIN_IDS,
+  filterWorkspaceToolsByPluginSnapshot,
+  type SessionActivePluginSnapshot
+} from "../plugins/corePluginContributors.ts"
 import { extractPluginMcpRegistrations } from "../plugins/mcpLoader.ts"
 import type { ReconciledPluginEntry } from "../plugins/reconciler.ts"
 import {
@@ -23,6 +28,17 @@ import {
   type DiscoveredSkillEntry
 } from "../skills/discovery.ts"
 import { CommandRegistry } from "./commandRegistry.ts"
+import {
+  assembleSessionTools,
+  buildInteractiveAndMcpTools,
+  buildSessionSkillTool,
+  executeForkedSkillInputForSession
+} from "./toolSurfaceAssembler.ts"
+import type { AskUserQuestionHandler } from "../tools/askUserQuestionTool.ts"
+import type { SessionLspBridge } from "../tools/lspTools.ts"
+import type { WorkspaceTool } from "../tools/workspaceTools.ts"
+import type { PermissionRule } from "./permissions.ts"
+import type { InvokedSkillSource } from "../skills/discovery.ts"
 import {
   NestedInstructionTracker,
   type DiscoveredInstructionFile
@@ -91,6 +107,75 @@ export function applyLiveSessionPluginRebind(
   )
   cb.rebuildTools()
   cb.invalidateFrozenPrefixAndBumpEpoch()
+}
+
+export function rebuildSessionToolsWithPlugins(input: {
+  readonly depth: number
+  readonly pluginState: SessionActivePluginSnapshot
+  readonly preserveCallerExplicitTools: ReadonlySet<string> | undefined
+  readonly baseTools: ReadonlyArray<WorkspaceTool>
+  readonly staticExtraBuiltins: ReadonlyArray<WorkspaceTool>
+  readonly allowAutoSkillTool: boolean
+  readonly getAllDiscoveredSkills: () => ReadonlyArray<DiscoveredSkillEntry>
+  readonly workspaceTrusted: () => boolean
+  readonly hooks: Parameters<typeof buildSessionSkillTool>[0]["hooks"]
+  readonly getPermissionRules: () => ReadonlyArray<PermissionRule>
+  readonly onSkillInvoked: (skill: DiscoveredSkillEntry, body: string, source: InvokedSkillSource) => void
+  readonly subagentTool: Parameters<typeof executeForkedSkillInputForSession>[0]
+  readonly askUserQuestionHandler: AskUserQuestionHandler | undefined
+  readonly allowAutoLspTool: boolean
+  readonly skipLsp: boolean
+  readonly lspBridge: SessionLspBridge
+  readonly mcpManager: McpManager | undefined
+  readonly toolsFilter: ReadonlyArray<string> | undefined
+  readonly activeProfile: CustomAgentProfile | undefined
+  readonly getBlanketDeniedToolNames: (tools: ReadonlyArray<WorkspaceTool>) => ReadonlySet<string>
+  readonly hookRunner: HookRunner
+}): {
+  readonly allAssembledTools: ReadonlyArray<WorkspaceTool>
+  readonly tools: ReadonlyArray<WorkspaceTool>
+} {
+  const activeBase = filterWorkspaceToolsByPluginSnapshot(input.baseTools, input.pluginState, {
+    preserveCallerExplicitTools: input.preserveCallerExplicitTools
+  })
+  const activeExtras = filterWorkspaceToolsByPluginSnapshot(
+    input.staticExtraBuiltins,
+    input.pluginState
+  )
+  input.hookRunner.setAgentTools(activeBase)
+  const rawSkillTool = input.pluginState.isPluginEnabled(CORE_PLUGIN_IDS.skills)
+    ? buildSessionSkillTool({
+        allowAutoSkillTool: input.allowAutoSkillTool,
+        getSkills: input.getAllDiscoveredSkills,
+        trustedWorkspace: input.workspaceTrusted,
+        hooks: input.hooks,
+        getPermissionRules: input.getPermissionRules,
+        onSkillInvoked: input.onSkillInvoked,
+        executeForkedSkill: (forkIn) => executeForkedSkillInputForSession(input.subagentTool, forkIn)
+      })
+    : undefined
+  const interactiveAndMcp = filterWorkspaceToolsByPluginSnapshot(
+    buildInteractiveAndMcpTools({
+      depth: input.depth,
+      baseTools: activeBase,
+      staticExtraBuiltins: activeExtras,
+      askUserQuestionHandler: input.askUserQuestionHandler,
+      allowAutoLspTool: input.allowAutoLspTool,
+      skipLsp: input.skipLsp,
+      lspBridge: input.lspBridge,
+      mcpManager: input.mcpManager
+    }),
+    input.pluginState
+  )
+  return assembleSessionTools({
+    baseTools: activeBase,
+    staticExtraBuiltins: activeExtras,
+    interactiveAndMcp,
+    skillTool: rawSkillTool,
+    toolsFilter: input.toolsFilter,
+    activeProfile: input.activeProfile,
+    getBlanketDeniedToolNames: input.getBlanketDeniedToolNames
+  })
 }
 
 export function rebuildSessionNestedInstructionTracker(input: {

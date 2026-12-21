@@ -1026,7 +1026,9 @@ describe("PLG-01 (#14928): <namespace>/<name> Resolver, CLI Controller Purity & 
     expect(enOut["enabled"]).toBe(true)
 
     const listOut = runJson(["list"])
-    expect((listOut["plugins"] as Array<unknown>).length).toBe(1)
+    const listedPlugins = listOut["plugins"] as ReadonlyArray<{ readonly pluginId: string }>
+    expect(listedPlugins.some((p) => p.pluginId === "acme/cli-ext")).toBe(true)
+    expect(listedPlugins).toHaveLength(21)
 
     const inspectBefore = runJson(["inspect", "acme/cli-ext"])
     expect(
@@ -1042,7 +1044,8 @@ describe("PLG-01 (#14928): <namespace>/<name> Resolver, CLI Controller Purity & 
       pluginsRootDir
     })
     expect(descriptor.kind).toBe("plugins")
-    expect(controller.getState().entries).toHaveLength(1)
+    expect(controller.getState().entries).toHaveLength(21)
+    expect(controller.getState().entries[0]?.snapshot.pluginId).toBe("acme/cli-ext")
 
     // Enter detail view (defaults to Quarantine tab since 1 pending item exists)
     controller.handleKey({ name: "return", sequence: "\r", ctrl: false, meta: false, shift: false })

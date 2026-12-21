@@ -16,6 +16,10 @@ import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import {
+  isBuiltInToolAllowedByPlugins,
+  resolveActiveCorePluginIds
+} from "@openagentsinc/shared/core-plugin-catalog.ts"
+import {
   bridgeSandboxedModToPlugin,
   Model,
   PermissionSaved,
@@ -743,12 +747,25 @@ export function makeDesktopPluginRuntimeLayer(
 
       let backendRef!: PsionicRuntimeBackend
       let builtInsRef: ReadonlyArray<Tool.Info> = []
+      const resolveDesktopActivePlugins = (): ReadonlySet<string> =>
+        options.getActiveCorePluginIds
+          ? options.getActiveCorePluginIds()
+          : resolveActiveCorePluginIds({
+              enabledPlugins: options.enabledPlugins,
+              disabledPlugins: options.disabledPlugins,
+              disableAllDefaults: options.disableAllDefaults,
+              bareModel: options.bareModel,
+              includeDomainDefaults: true
+            })
 
       const pluginBridge: PluginHostBridge = {
         cwd: options.cwd,
         configDir: options.configDir,
         registries,
-        builtInTools: () => builtInsRef,
+        builtInTools: () => {
+          const activeSet = resolveDesktopActivePlugins()
+          return builtInsRef.filter((tool) => isBuiltInToolAllowedByPlugins(tool.name, activeSet))
+        },
         getBackend: () => backendRef,
         getSessionAgent: (sid) => sessions.get(sid)?.info.agent ?? registries.defaultAgentId,
         emitEvent,

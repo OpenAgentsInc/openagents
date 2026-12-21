@@ -341,6 +341,11 @@ export interface PsionicBackendLayerOptions {
   readonly sessionsDir?: string | undefined
   readonly defaultModel?: string | undefined
   readonly plugins: ReadonlyArray<Plugin.Plugin>
+  readonly enabledPlugins?: ReadonlyArray<string> | undefined
+  readonly disabledPlugins?: ReadonlyArray<string> | undefined
+  readonly disableAllDefaults?: boolean | undefined
+  readonly bareModel?: boolean | undefined
+  readonly getActiveCorePluginIds?: (() => ReadonlySet<string>) | undefined
   readonly fetchImpl?: typeof fetch | undefined
 }
 

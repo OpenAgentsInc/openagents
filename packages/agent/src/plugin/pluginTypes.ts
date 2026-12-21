@@ -46,6 +46,12 @@ export interface ActiveProviderAndContext {
 export interface OaWorkerHarnessPluginOptions {
   /** Returns the current workspace root directory (optionally scoped to a specific OpenCode session). */
   readonly getCwd: (sessionID?: string) => string
+  /** Optional first-party plugin enablement controls (`ZC-03` `#14970`). */
+  readonly enabledPlugins?: ReadonlyArray<string> | undefined
+  readonly disabledPlugins?: ReadonlyArray<string> | undefined
+  readonly disableAllDefaults?: boolean | undefined
+  readonly bareModel?: boolean | undefined
+  readonly getActiveCorePluginIds?: (() => ReadonlySet<string>) | undefined
   /** Optional dynamic pinned context (`MWW_PINNED`, non-evictable across compaction). */
   readonly getPinnedContext?: (() => string) | undefined
   /** Optional local IANA timezone provider (defaults to `process.env.TZ` / system `Intl` timezone). */

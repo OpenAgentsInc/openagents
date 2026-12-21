@@ -1,3 +1,8 @@
+import {
+  CORE_PLUGIN_IDS,
+  DOMAIN_FIRST_PARTY_PLUGIN_IDS,
+  resolveActiveCorePluginIds
+} from "@openagentsinc/shared/core-plugin-catalog.ts"
 import { Agent, Plugin, Tool } from "../engine/pluginContract.ts"
 import { Effect, Schema } from "effect"
 import {
@@ -418,54 +423,84 @@ export const registerHarnessToolsAndAgents = (
         )
 
         yield* ctx.tool.transform((editor) => {
-          if (cfg.conversationSearch) {
+          const activePluginIds = options.getActiveCorePluginIds
+            ? options.getActiveCorePluginIds()
+            : resolveActiveCorePluginIds({
+                enabledPlugins: options.enabledPlugins,
+                disabledPlugins: options.disabledPlugins,
+                disableAllDefaults: options.disableAllDefaults,
+                bareModel: options.bareModel,
+                includeDomainDefaults: true
+              })
+          const hasPlugin = (id: string): boolean => activePluginIds.has(id)
+
+          if (cfg.conversationSearch && hasPlugin(CORE_PLUGIN_IDS.search)) {
             for (const existing of editor.list()) {
               if ((existing.options?.namespace?.trim() ?? "") === "opencode.session") {
                 editor.remove(existing.id)
               }
             }
           }
-          for (const tool of memoryTools) {
-            if (!editor.get(tool.name)) {
-              editor.add(tool)
+          if (hasPlugin(CORE_PLUGIN_IDS.memory)) {
+            for (const tool of memoryTools) {
+              if (!editor.get(tool.name)) {
+                editor.add(tool)
+              }
             }
           }
-          for (const tool of containerProxiedTools) {
-            if (!editor.get(tool.name)) {
-              editor.add(tool)
+          if (hasPlugin(DOMAIN_FIRST_PARTY_PLUGIN_IDS.containers)) {
+            for (const tool of containerProxiedTools) {
+              if (!editor.get(tool.name)) {
+                editor.add(tool)
+              }
             }
           }
-          if (cfg.conversationSearch && !editor.get(searchConversationsTool.name)) {
+          if (
+            cfg.conversationSearch &&
+            hasPlugin(CORE_PLUGIN_IDS.search) &&
+            !editor.get(searchConversationsTool.name)
+          ) {
             editor.add(searchConversationsTool)
           }
-          if (!editor.get(workspaceMapTool.name)) {
+          if (hasPlugin(CORE_PLUGIN_IDS.search) && !editor.get(workspaceMapTool.name)) {
             editor.add(workspaceMapTool)
           }
-          if (!editor.get(readPdfTool.name)) {
+          if (hasPlugin(DOMAIN_FIRST_PARTY_PLUGIN_IDS.pdf) && !editor.get(readPdfTool.name)) {
             editor.add(readPdfTool)
           }
-          const githubTools = buildGitHubTools({
-            getGitHubAuth: (sid) => options.getGitHubAuth?.(sid) ?? null,
-            fetchImpl: options.githubFetchImpl
-          })
-          for (const ghTool of githubTools) {
-            if (!editor.get(ghTool.name)) {
-              editor.add(ghTool)
+          if (hasPlugin(CORE_PLUGIN_IDS.web)) {
+            const githubTools = buildGitHubTools({
+              getGitHubAuth: (sid) => options.getGitHubAuth?.(sid) ?? null,
+              fetchImpl: options.githubFetchImpl
+            })
+            for (const ghTool of githubTools) {
+              if (!editor.get(ghTool.name)) {
+                editor.add(ghTool)
+              }
             }
           }
-          if (cfg.programmaticBatchTool && cfg.dynamicTools && !editor.get(executeBatchTool.name)) {
+          if (
+            hasPlugin(CORE_PLUGIN_IDS.batchRouter) &&
+            cfg.programmaticBatchTool &&
+            cfg.dynamicTools &&
+            !editor.get(executeBatchTool.name)
+          ) {
             editor.add(executeBatchTool)
           }
-          if (cfg.ackNotification && !editor.get(ackNotificationTool.name)) {
+          if (
+            hasPlugin(CORE_PLUGIN_IDS.tasksWorkflows) &&
+            cfg.ackNotification &&
+            !editor.get(ackNotificationTool.name)
+          ) {
             editor.add(ackNotificationTool)
           }
-          if (!editor.get(getDynamicToolsTool.name)) {
+          if (hasPlugin(CORE_PLUGIN_IDS.batchRouter) && !editor.get(getDynamicToolsTool.name)) {
             editor.add(getDynamicToolsTool)
           }
-          if (!editor.get(callDynamicTool.name)) {
+          if (hasPlugin(CORE_PLUGIN_IDS.batchRouter) && !editor.get(callDynamicTool.name)) {
             editor.add(callDynamicTool)
           }
-          if (!editor.get("todowrite")) {
+          if (hasPlugin(CORE_PLUGIN_IDS.tasksWorkflows) && !editor.get("todowrite")) {
             const TodoItemSchema = Schema.Struct({
               content: Schema.String,
               status: Schema.Literals(["pending", "in_progress", "completed", "cancelled"] as const)
@@ -491,7 +526,12 @@ export const registerHarnessToolsAndAgents = (
                 })
             })
           }
-          editor.update("subagent", (subTool) => {
+          if (!hasPlugin(CORE_PLUGIN_IDS.subagents)) {
+            if (editor.get("subagent")) {
+              editor.remove("subagent")
+            }
+          } else if (editor.get("subagent")) {
+            editor.update("subagent", (subTool) => {
             subTool.description = [
               subTool.description,
               "Optional OpenAgents parameters:",
@@ -509,10 +549,13 @@ export const registerHarnessToolsAndAgents = (
               forkTurns: Schema.optionalKey(Schema.Number),
               worktree: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.String]))
             }) as unknown as typeof subTool.input
-          })
+            })
+          }
           deniedMcpActions.clear()
           approvalMcpActions.clear()
-          for (const nsReg of dynamicRegistry.getExternalNamespaceRegistrations()) {
+          for (const nsReg of hasPlugin(CORE_PLUGIN_IDS.mcp)
+            ? dynamicRegistry.getExternalNamespaceRegistrations()
+            : []) {
             const ns = nsReg.namespace.trim()
             if (!ns) continue
             const deniedSet = new Set((nsReg.deniedTools ?? []).map((t) => t.trim()).filter(Boolean))

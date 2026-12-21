@@ -1,0 +1,11 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/oa-goals-rsi",
+  "namespace": "psionic",
+  "name": "oa-goals-rsi",
+  "version": "1.0.0",
+  "description": "Autonomous verified goal loops and recursive self-improvement tracking.",
+  "trustTier": "first-party-effect",
+  "startupEstimatedTokens": 40,
+  "capabilities": {}
+}

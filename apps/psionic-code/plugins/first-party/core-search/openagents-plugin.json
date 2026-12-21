@@ -1,0 +1,11 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/core-search",
+  "namespace": "psionic",
+  "name": "core-search",
+  "version": "1.0.0",
+  "description": "Fast glob, ripgrep content search, structural workspace map, and history search.",
+  "trustTier": "first-party-effect",
+  "startupEstimatedTokens": 92,
+  "capabilities": {}
+}

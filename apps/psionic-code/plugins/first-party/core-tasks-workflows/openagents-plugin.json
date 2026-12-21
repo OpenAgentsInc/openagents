@@ -1,0 +1,11 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/core-tasks-workflows",
+  "namespace": "psionic",
+  "name": "core-tasks-workflows",
+  "version": "1.0.0",
+  "description": "Session checklists, background task DAG tools, workflows, and wakeup acks.",
+  "trustTier": "first-party-effect",
+  "startupEstimatedTokens": 76,
+  "capabilities": {}
+}

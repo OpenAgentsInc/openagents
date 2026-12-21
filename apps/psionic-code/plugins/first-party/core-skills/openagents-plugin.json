@@ -1,0 +1,11 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/core-skills",
+  "namespace": "psionic",
+  "name": "core-skills",
+  "version": "1.0.0",
+  "description": "Reusable Markdown skills, slash skills, and dynamic skill catalog.",
+  "trustTier": "first-party-effect",
+  "startupEstimatedTokens": 56,
+  "capabilities": {}
+}

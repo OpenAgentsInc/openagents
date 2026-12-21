@@ -1,0 +1,11 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/core-shell",
+  "namespace": "psionic",
+  "name": "core-shell",
+  "version": "1.0.0",
+  "description": "Sandboxed bash/shell execution, background jobs, and environment inspection.",
+  "trustTier": "first-party-effect",
+  "startupEstimatedTokens": 110,
+  "capabilities": {}
+}

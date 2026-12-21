@@ -674,6 +674,7 @@ export class PluginSessionRuntime {
     const prevAdmittedIds = new Set(prevAdmittedSnapshots.map((s) => s.pluginId))
     const nextCatalog = reconcilePlugins({
       cwd,
+      includeBundledCoreCatalog: true,
       ...(this.options.homeDir !== undefined ? { homeDir: this.options.homeDir } : {}),
       ...(this.options.pluginsRootDir !== undefined
         ? { pluginsRootDir: this.options.pluginsRootDir }

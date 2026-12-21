@@ -462,10 +462,11 @@ describe("TC-05 (#14958): First-Party Extracted Plugins, Sandbox Confinement & S
       })
     ).toBe(0)
     const parsedList = JSON.parse(listOut.join("")) as {
-      readonly plugins: ReadonlyArray<unknown>
+      readonly plugins: ReadonlyArray<{ readonly pluginId: string; readonly enabled: boolean }>
       readonly defaultCatalog: ReadonlyArray<{ readonly pluginId: string }>
     }
-    expect(parsedList.plugins).toHaveLength(0)
+    expect(parsedList.plugins).toHaveLength(20)
+    expect(parsedList.plugins.every((p) => p.pluginId.startsWith("psionic/"))).toBe(true)
     expect(parsedList.defaultCatalog.map((d) => d.pluginId)).toEqual([
       "psionic/oa-image-gen",
       "psionic/oa-notebooks",
@@ -486,9 +487,10 @@ describe("TC-05 (#14958): First-Party Extracted Plugins, Sandbox Confinement & S
 
     // 3. `PluginsControlCenterController` (`c` -> catalog, `e` -> lazy install+enable)
     const { controller } = createPluginsControlCenterModalDescriptor({ cwd, homeDir })
-    expect(controller.getState().entries.map((e) => e.snapshot.pluginId)).toEqual([
+    expect(controller.getState().entries.map((e) => e.snapshot.pluginId)).toContain(
       "psionic/oa-notebooks"
-    ])
+    )
+    expect(controller.getState().entries).toHaveLength(21)
     expect(controller.getState().defaultCatalogEntries).toHaveLength(4)
     expect(controller.getState().showDefaultCatalog).toBe(true)
     controller.handleKey({ name: "c", sequence: "c", ctrl: false, meta: false, shift: false })
@@ -496,13 +498,17 @@ describe("TC-05 (#14958): First-Party Extracted Plugins, Sandbox Confinement & S
     controller.handleKey({ name: "c", sequence: "c", ctrl: false, meta: false, shift: false })
     expect(controller.getState().showDefaultCatalog).toBe(true)
     controller.installDefaultCatalogPlugin("psionic/oa-pdf")
-    expect(
-      controller
-        .getState()
-        .entries.filter((e) => e.enabled)
-        .map((e) => e.snapshot.pluginId)
-        .sort()
-    ).toEqual(["psionic/oa-notebooks", "psionic/oa-pdf"])
+    const enabledDomainIds = controller
+      .getState()
+      .entries.filter(
+        (e) =>
+          e.enabled &&
+          (e.snapshot.pluginId === "psionic/oa-notebooks" ||
+            e.snapshot.pluginId === "psionic/oa-pdf")
+      )
+      .map((e) => e.snapshot.pluginId)
+      .sort()
+    expect(enabledDomainIds).toEqual(["psionic/oa-notebooks", "psionic/oa-pdf"])
 
     // 4. Forged bundle claiming `psionic/impostor` is still blocked by BUILTIN_NAMESPACE_SHADOW_BLOCKED
     const impostorDir = makeTempDir("tc05-impostor-")

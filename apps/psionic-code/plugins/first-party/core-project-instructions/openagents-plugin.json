@@ -1,0 +1,11 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/core-project-instructions",
+  "namespace": "psionic",
+  "name": "core-project-instructions",
+  "version": "1.0.0",
+  "description": "Repository AGENTS.md instructions and compaction-immune gotchas.",
+  "trustTier": "first-party-effect",
+  "startupEstimatedTokens": 64,
+  "capabilities": {}
+}

@@ -433,6 +433,7 @@ export interface CreateStaticExtraBuiltinsDeps {
   readonly runGoalVerifySubagent?:
     | ((req: VerifySubagentRequest) => Effect.Effect<VerifySubagentOutcome>)
     | undefined
+  readonly isToolAllowedByPlugins?: ((toolName: string) => boolean) | undefined
 }
 
 const DEFAULT_GOAL_VERIFY_CMD_TIMEOUT_MS = 60_000
@@ -506,7 +507,7 @@ function runSessionReadOnlyVerifySubagent(
       }
     }
     const verifyWatchdog = createSessionShellOutputWatchdog()
-    const verifyTools = createVerifySubagentTools({
+    const rawVerifyTools = createVerifySubagentTools({
       confineWorkspace: true,
       allowedRoots: () => deps.getAdditionalDirs(),
       sandbox: {
@@ -538,6 +539,9 @@ function runSessionReadOnlyVerifySubagent(
         }
       }
     })
+    const verifyTools = deps.isToolAllowedByPlugins
+      ? rawVerifyTools.filter((t) => deps.isToolAllowedByPlugins!(t.name))
+      : rawVerifyTools
     const toolMap = new Map<string, WorkspaceTool>(verifyTools.map((t) => [t.name, t]))
     const wireTools = toWireToolDefinitions(verifyTools)
     const endpoint = deps.getEndpoint()
@@ -1064,6 +1068,7 @@ export function resolveTurnToolSurface(deps: {
   readonly sessionEpoch?: number | undefined
   readonly epochPinnedCache?: { current?: EpochPinnedSurfaceCache | undefined } | undefined
   readonly enableInHistorySelectTools?: boolean | undefined
+  readonly enableDeferredDynamicProxies?: boolean | undefined
   readonly capabilityBudget?: WorkspaceMcpBudget | undefined
   readonly getAdmittedPlugins?: (() => ReadonlyArray<ResolvedPluginSnapshot>) | undefined
   readonly onRecordProvenance?: ((item: CapabilityProvenanceItem) => void) | undefined
@@ -1162,11 +1167,14 @@ export function resolveTurnToolSurface(deps: {
   const toolMap = new Map<string, WorkspaceTool>(allRegistered.map((t) => [t.name, t]))
 
   let visibleTools: ReadonlyArray<WorkspaceTool> = visibleBase
-  const hasDeferred = hasDeferredToolSurface(deferredCandidatePool, {
-    surfaceMode: deps.toolSurfaceMode,
-    depth: deps.depth
-  })
-  if (hasDeferred || deps.enableInHistorySelectTools === true) {
+  const allowDeferredProxies = deps.enableDeferredDynamicProxies !== false
+  const hasDeferred =
+    allowDeferredProxies &&
+    hasDeferredToolSurface(deferredCandidatePool, {
+      surfaceMode: deps.toolSurfaceMode,
+      depth: deps.depth
+    })
+  if (hasDeferred || (allowDeferredProxies && deps.enableInHistorySelectTools === true)) {
     const deferredProxies = createDeferredDynamicTools(() => deferredCandidatePool)
     const inHistoryExtras =
       deps.enableInHistorySelectTools === true
@@ -1443,6 +1451,8 @@ export function buildManagedChildSessionOptions(
     readonly scrubEnvEnabled: boolean
     readonly envAllowlist: ReadonlyArray<string> | undefined
     readonly bareMode: boolean
+    readonly bareModel?: boolean | undefined
+    readonly inheritedActivePluginIds?: ReadonlySet<string> | undefined
     readonly engineAmbientContext?: import("effect/Context").Context<never> | undefined
   }
 ): ChatSessionOptions {
@@ -1451,6 +1461,10 @@ export function buildManagedChildSessionOptions(
     input.subagentType === "verify" || input.subagentType === "plan"
   return {
     depth: input.depth,
+    ...(parent.bareModel !== undefined ? { bareModel: parent.bareModel } : {}),
+    ...(parent.inheritedActivePluginIds !== undefined
+      ? { inheritedActivePluginIds: parent.inheritedActivePluginIds }
+      : {}),
     maxToolRounds: input.maxToolRounds,
     enableSubagents: false,
     reasoningEffort: input.reasoningEffort,

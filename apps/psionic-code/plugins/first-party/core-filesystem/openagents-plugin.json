@@ -1,0 +1,11 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/core-filesystem",
+  "namespace": "psionic",
+  "name": "core-filesystem",
+  "version": "1.0.0",
+  "description": "Workspace file reading, writing, Hashline editing, patching, and listing.",
+  "trustTier": "first-party-effect",
+  "startupEstimatedTokens": 140,
+  "capabilities": {}
+}

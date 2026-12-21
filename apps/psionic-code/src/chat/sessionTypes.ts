@@ -874,6 +874,8 @@ export function mergeBuiltinLearningOutputStyle(
 
 export interface ChatSessionOptions {
   readonly depth?: number | undefined
+  readonly bareModel?: boolean | undefined
+  readonly inheritedActivePluginIds?: ReadonlySet<string> | undefined
   readonly maxToolRounds?: number | undefined
   readonly enableSubagents?: boolean | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
