@@ -151,6 +151,43 @@ function constantTimeEqual(a: string, b: string): boolean {
   return ab.length > 0 && ab.length === bb.length && timingSafeEqual(ab, bb)
 }
 
+export function isLoopbackOpenAgentsOrigin(origin: string): boolean {
+  const clean = origin.trim().toLowerCase()
+  return (
+    clean.startsWith("http://127.0.0.1:") ||
+    clean.startsWith("http://localhost:") ||
+    clean.startsWith("http://[::1]:")
+  )
+}
+
+/**
+ * Resolve the canonical account origin + optional transport override for display/metadata.
+ * Loopback forwarder overrides (`http://127.0.0.1:*` / `http://localhost:*`) are never
+ * presented as the account origin; canonical `https://openagents.com` is shown instead
+ * with an explicit override annotation.
+ */
+export function resolveCanonicalOpenAgentsOrigin(origin: string): {
+  readonly canonicalOrigin: string
+  readonly originOverride?: string | undefined
+} {
+  const trimmed = origin.trim().replace(/\/+$/, "")
+  if (isLoopbackOpenAgentsOrigin(trimmed)) {
+    return { canonicalOrigin: DEFAULT_OPENAGENTS_ORIGIN, originOverride: trimmed }
+  }
+  return { canonicalOrigin: trimmed || DEFAULT_OPENAGENTS_ORIGIN }
+}
+
+export function formatOpenAgentsOriginForDisplay(
+  origin: string,
+  originOverride?: string | undefined
+): string {
+  const resolved = resolveCanonicalOpenAgentsOrigin(origin)
+  const effectiveOverride = originOverride?.trim() || resolved.originOverride
+  if (effectiveOverride && effectiveOverride !== resolved.canonicalOrigin) {
+    return `${resolved.canonicalOrigin} (via override ${effectiveOverride})`
+  }
+  return resolved.canonicalOrigin
+}
 export function resolveAuthFilePath(homeDir: string = os.homedir()): string {
   return path.join(homeDir, ".openagents", "psionic-code", "auth.json")
 }
@@ -442,6 +479,7 @@ export async function loadValidOpenAgentsAuth(
 export interface OpenAgentsWhoamiResult {
   readonly loggedIn: boolean
   readonly origin: string
+  readonly originOverride?: string | undefined
   readonly accountId?: string | undefined
   readonly email?: string | undefined
   readonly label?: string | undefined
@@ -467,8 +505,15 @@ export async function fetchOpenAgentsWhoami(
   const origin = resolveOpenAgentsOrigin(env)
   const auth = await loadValidOpenAgentsAuth(options)
   if (!auth) {
-    return { loggedIn: false, origin }
+    const resolved = resolveCanonicalOpenAgentsOrigin(origin)
+    return {
+      loggedIn: false,
+      origin: resolved.canonicalOrigin,
+      ...(resolved.originOverride !== undefined ? { originOverride: resolved.originOverride } : {})
+    }
   }
+
+  const resolvedAuthOrigin = resolveCanonicalOpenAgentsOrigin(auth.origin)
 
   const res = await fetchText(
     `${auth.origin}/api/auth/me`,
@@ -494,7 +539,10 @@ export async function fetchOpenAgentsWhoami(
       const usdCredits = usdCreditsMicros !== undefined ? usdCreditsMicros / 1_000_000 : undefined
       return {
         loggedIn: me.authenticated !== false && me.signedIn !== false,
-        origin: auth.origin,
+        origin: resolvedAuthOrigin.canonicalOrigin,
+        ...(resolvedAuthOrigin.originOverride !== undefined
+          ? { originOverride: resolvedAuthOrigin.originOverride }
+          : {}),
         accountId,
         email,
         label,
@@ -509,7 +557,10 @@ export async function fetchOpenAgentsWhoami(
 
   return {
     loggedIn: true,
-    origin: auth.origin,
+    origin: resolvedAuthOrigin.canonicalOrigin,
+    ...(resolvedAuthOrigin.originOverride !== undefined
+      ? { originOverride: resolvedAuthOrigin.originOverride }
+      : {}),
     accountId: auth.accountId,
     email: auth.email,
     label: auth.label,

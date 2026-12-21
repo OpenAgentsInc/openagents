@@ -12,11 +12,13 @@ import { afterEach, describe, expect, it } from "vitest"
 import {
   clearStoredOpenAgentsAuth,
   fetchOpenAgentsWhoami,
+  formatOpenAgentsOriginForDisplay,
   loadValidOpenAgentsAuth,
   startMagicEmailLogin,
   loginWithApiKey,
   normalizeOAuthProvider,
   readStoredOpenAgentsAuth,
+  resolveCanonicalOpenAgentsOrigin,
   saveStoredOpenAgentsAuth,
   verifyMagicEmailLogin
 } from "../src/auth/openagentsAuth.ts"
@@ -389,5 +391,63 @@ describe("Layer 4/8 — OpenAgents Cloud Auth & Cloud/Local Mode", () => {
       await new Promise<void>((resolve) => proxyServer.close(() => resolve()))
       await new Promise<void>((resolve) => httpsServer.close(() => resolve()))
     }
+  })
+
+  it("displays canonical https://openagents.com origin instead of localhost forwarder override in login/whoami (#14988)", async () => {
+    expect(resolveCanonicalOpenAgentsOrigin("https://openagents.com")).toEqual({
+      canonicalOrigin: "https://openagents.com"
+    })
+    expect(resolveCanonicalOpenAgentsOrigin("https://staging.openagents.com")).toEqual({
+      canonicalOrigin: "https://staging.openagents.com"
+    })
+    expect(resolveCanonicalOpenAgentsOrigin("http://127.0.0.1:18123")).toEqual({
+      canonicalOrigin: "https://openagents.com",
+      originOverride: "http://127.0.0.1:18123"
+    })
+    expect(formatOpenAgentsOriginForDisplay("https://openagents.com")).toBe("https://openagents.com")
+    expect(formatOpenAgentsOriginForDisplay("http://127.0.0.1:18123")).toBe(
+      "https://openagents.com (via override http://127.0.0.1:18123)"
+    )
+    expect(formatOpenAgentsOriginForDisplay("http://localhost:18123")).toBe(
+      "https://openagents.com (via override http://localhost:18123)"
+    )
+
+    const tmpHome = makeTempHome("psi-origin-display-")
+    const mockFetch: typeof fetch = async (input) => {
+      expect(String(input)).toBe("http://127.0.0.1:18123/api/auth/me")
+      return new Response(
+        JSON.stringify({
+          authenticated: true,
+          account: "acct_fwd",
+          email: "chris@openagents.com",
+          label: "Chris",
+          usd_credits_micros: 5_000_000
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    }
+
+    const stored = await Effect.runPromise(
+      loginWithApiKey("oa_live_fwd_test", {
+        env: { OPENAGENTS_API_ORIGIN: "http://127.0.0.1:18123" },
+        homeDir: tmpHome,
+        fetchImpl: mockFetch
+      })
+    )
+    // Stored auth preserves transport origin for forwarder requests
+    expect(stored.origin).toBe("http://127.0.0.1:18123")
+
+    // Whoami reports canonical origin with explicit override metadata
+    const whoami = await fetchOpenAgentsWhoami({
+      env: { OPENAGENTS_API_ORIGIN: "http://127.0.0.1:18123" },
+      homeDir: tmpHome,
+      fetchImpl: mockFetch
+    })
+    expect(whoami.loggedIn).toBe(true)
+    expect(whoami.origin).toBe("https://openagents.com")
+    expect(whoami.originOverride).toBe("http://127.0.0.1:18123")
+    expect(formatOpenAgentsOriginForDisplay(whoami.origin, whoami.originOverride)).toBe(
+      "https://openagents.com (via override http://127.0.0.1:18123)"
+    )
   })
 })

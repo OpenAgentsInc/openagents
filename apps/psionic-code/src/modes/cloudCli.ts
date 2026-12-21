@@ -158,12 +158,16 @@ export const runCloudCliEffect = (
         return status.whoami.loggedIn ? 0 : 1
       }
       const w = status.whoami
+      const { formatOpenAgentsOriginForDisplay } = yield* Effect.promise(
+        () => import("../auth/openagentsAuth.ts")
+      )
+      const displayOrigin = formatOpenAgentsOriginForDisplay(w.origin, w.originOverride)
       if (!w.loggedIn) {
-        out(`Not logged in to ${w.origin}. Run 'psi login'.\n`)
+        out(`Not logged in to ${displayOrigin}. Run 'psi login'.\n`)
         return 1
       }
       const lines: Array<string> = [
-        `Origin:  ${w.origin}`,
+        `Origin:  ${displayOrigin}`,
         `Account: ${w.email || w.label || w.accountId || "signed-in"}`,
         ...(w.accountId ? [`ID:      ${w.accountId}`] : []),
         ...(w.githubLogin ? [`GitHub:  ${w.githubLogin}`] : []),

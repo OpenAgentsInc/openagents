@@ -5,6 +5,7 @@ import readline from "node:readline/promises"
 import * as Effect from "effect/Effect"
 import {
   fetchOpenAgentsWhoami,
+  formatOpenAgentsOriginForDisplay,
   loginWithApiKey,
   loginWithBrowserOAuth,
   logoutOpenAgents,
@@ -38,7 +39,7 @@ export const runLoginCliEffect = Effect.fn("AuthCli.runLogin")(function* (
       discoverAvailableModelsDetailed({ mode: "cloud" })
     )
     process.stdout.write(
-      `Logged in to ${res.auth.origin} as ${res.auth.email || res.auth.label} (${discovered.models.length} cloud models available).\n`
+      `Logged in to ${formatOpenAgentsOriginForDisplay(res.auth.origin)} as ${res.auth.email || res.auth.label} (${discovered.models.length} cloud models available).\n`
     )
     return 0
   }
@@ -80,7 +81,7 @@ export const runLoginCliEffect = Effect.fn("AuthCli.runLogin")(function* (
       discoverAvailableModelsDetailed({ mode: "cloud" })
     )
     process.stdout.write(
-      `Logged in to ${verified.auth.origin} as ${verified.auth.email || verified.auth.label} (${discovered.models.length} cloud models unlocked).\n`
+      `Logged in to ${formatOpenAgentsOriginForDisplay(verified.auth.origin)} as ${verified.auth.email || verified.auth.label} (${discovered.models.length} cloud models unlocked).\n`
     )
     return 0
   }
@@ -112,7 +113,7 @@ export const runLoginCliEffect = Effect.fn("AuthCli.runLogin")(function* (
   const creditsNote =
     whoami.usdCredits !== undefined ? ` · Credits: $${whoami.usdCredits.toFixed(2)}` : ""
   process.stdout.write(
-    `\nLogged in to ${res.auth.origin} as ${res.auth.email || res.auth.label}${creditsNote}\n` +
+    `\nLogged in to ${formatOpenAgentsOriginForDisplay(res.auth.origin)} as ${res.auth.email || res.auth.label}${creditsNote}\n` +
       `Unlocked ${discovered.models.length} cloud model(s). Run 'psi' or 'psi --cloud' to start chatting.\n`
   )
   return 0
@@ -136,14 +137,15 @@ export async function runWhoamiCli(
     process.stdout.write(`${JSON.stringify(whoami, null, 2)}\n`)
     return whoami.loggedIn ? 0 : 1
   }
+  const displayOrigin = formatOpenAgentsOriginForDisplay(whoami.origin, whoami.originOverride)
   if (!whoami.loggedIn) {
     process.stdout.write(
-      `Not logged in to ${whoami.origin}. Run 'psi login' (or 'psi login --email you@domain.com').\n`
+      `Not logged in to ${displayOrigin}. Run 'psi login' (or 'psi login --email you@domain.com').\n`
     )
     return 1
   }
   const lines: Array<string> = [
-    `Origin:  ${whoami.origin}`,
+    `Origin:  ${displayOrigin}`,
     `Account: ${whoami.email || whoami.label || whoami.accountId || "signed-in"}`,
     ...(whoami.accountId ? [`ID:      ${whoami.accountId}`] : []),
     ...(whoami.githubLogin ? [`GitHub:  ${whoami.githubLogin}`] : []),

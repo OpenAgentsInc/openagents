@@ -283,7 +283,12 @@ export async function probePsionicServerInfo(
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {
-      const res = await fetchImpl(url, { method: "GET", headers, signal: controller.signal })
+      const res = await fetchImpl(url, {
+        method: "GET",
+        headers,
+        redirect: "manual",
+        signal: controller.signal
+      })
       if (!res.ok) return undefined
       const text = await res.text()
       return decodePsionicServerInfoText(text)

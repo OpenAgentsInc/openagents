@@ -26,6 +26,7 @@ import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Match from "effect/Match"
 import * as Stream from "effect/Stream"
+import { cloudCapabilities } from "#capabilities/cloud"
 import { tbenchCapabilities } from "#capabilities/tbench"
 import { makeToolCallId, type TurnId } from "../../contracts/ids.ts"
 import type { ToolExecutionContext } from "../../contracts/tool.ts"
@@ -48,6 +49,7 @@ import {
   ChatTurnEvent,
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
   getCachedEndpointServerInfo,
+  hasNegativeEndpointServerInfoCache,
   isInterruptedStreamError,
   isLocalPsionicGlimmerEndpoint,
   isLocalPsionicMetalEndpoint,
@@ -499,9 +501,12 @@ export function createChatSessionTurnDriver(
         if (
           options.fetchImpl === undefined &&
           activeTurnEndpoint.protocol !== "anthropic" &&
+          activeTurnEndpoint.provider !== "openagents" &&
+          !cloudCapabilities.isApprovedOpenAgentsPsionicCloudUrl(activeTurnEndpoint.baseUrl) &&
           isStrictLoopbackUrl(activeTurnEndpoint.baseUrl) &&
           getCachedPsionicServerInfo(activeTurnEndpoint.baseUrl) === undefined &&
-          getCachedEndpointServerInfo(activeTurnEndpoint.baseUrl) === undefined
+          getCachedEndpointServerInfo(activeTurnEndpoint.baseUrl) === undefined &&
+          !hasNegativeEndpointServerInfoCache(activeTurnEndpoint.baseUrl)
         ) {
           yield* Effect.promise(() =>
             probeEndpointServerInfo(

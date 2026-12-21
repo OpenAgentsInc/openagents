@@ -334,7 +334,7 @@ export async function executeStatusSlashCommand(
   }
 
   let probedInfo = ctx.getServerInfo?.() ?? getCachedPsionicServerInfo(ep.baseUrl)?.info
-  if (!probedInfo) {
+  if (!probedInfo && ep.provider !== "openagents") {
     try {
       probedInfo = (
         await probePsionicServerInfo(ep.baseUrl, {
@@ -954,7 +954,7 @@ export const SESSION_AND_SURFACE_COMMAND_HANDLERS: Readonly<Record<string, Comma
       : (ctx.getLastHealthGenerate?.() ?? getCachedPsionicHealthGenerate(ep.baseUrl))
 
     if (parsed.check) {
-      if (!serverInfo) {
+      if (!serverInfo && ep.provider !== "openagents") {
         try {
           serverInfo = probePsionicServerInfoSync(ep.baseUrl, {
             apiKey: ep.apiKey,

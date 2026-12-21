@@ -1,3 +1,6 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { normalizeThoughtSignatureModelId } from "@openagentsinc/shared/vertex-thoughts.ts"
@@ -952,14 +955,110 @@ export async function probeOpenAiModels(
 }
 
 const MAX_ENDPOINT_SUMMARY_CACHE = 64
+const POSITIVE_ENDPOINT_SERVER_INFO_TTL_MS = 5 * 60_000
 const NEGATIVE_ENDPOINT_SERVER_INFO_TTL_MS = 60_000
 export const endpointServerInfoSummaryCache = new Map<string, ProbedServerInfoSummary>()
 export const endpointServerInfoNegativeCache = new Map<string, number>()
 
+interface PersistedEndpointCachePositive {
+  readonly kind: "positive"
+  readonly expiresAtMs: number
+  readonly summary: ProbedServerInfoSummary
+}
+
+interface PersistedEndpointCacheNegative {
+  readonly kind: "negative"
+  readonly expiresAtMs: number
+}
+
+type PersistedEndpointCacheEntry =
+  | PersistedEndpointCachePositive
+  | PersistedEndpointCacheNegative
+
+interface PersistedEndpointCacheFile {
+  readonly version: 1
+  readonly entries: Record<string, PersistedEndpointCacheEntry>
+}
+
+function shouldUseDiskEndpointCache(isDefaultFetch: boolean): boolean {
+  if (process.env["PSIONIC_ENDPOINT_CACHE_FILE"]?.trim()) return true
+  if (process.env["VITEST"]) return false
+  return isDefaultFetch
+}
+
+export function resolveEndpointCapabilityCachePath(): string {
+  const explicit = process.env["PSIONIC_ENDPOINT_CACHE_FILE"]?.trim()
+  if (explicit && explicit.length > 0) return explicit
+  const configDir = process.env["PSIONIC_CONFIG_DIR"]?.trim()
+  if (configDir && configDir.length > 0) {
+    return path.join(configDir, "endpoint-capabilities-cache.json")
+  }
+  return path.join(os.homedir(), ".openagents", "psionic-code", "endpoint-capabilities-cache.json")
+}
+
+function readDiskEndpointCacheEntries(): Record<string, PersistedEndpointCacheEntry> {
+  try {
+    const filePath = resolveEndpointCapabilityCachePath()
+    const raw = fs.readFileSync(filePath, "utf8")
+    const parsed = JSON.parse(raw) as Partial<PersistedEndpointCacheFile>
+    if (
+      parsed &&
+      parsed.version === 1 &&
+      parsed.entries &&
+      typeof parsed.entries === "object" &&
+      !Array.isArray(parsed.entries)
+    ) {
+      return parsed.entries
+    }
+  } catch {
+    // Missing or unreadable cache file — treat as cold miss
+  }
+  return {}
+}
+
+function writeDiskEndpointCacheEntry(key: string, entry: PersistedEndpointCacheEntry): void {
+  try {
+    const filePath = resolveEndpointCapabilityCachePath()
+    const now = Date.now()
+    const existing = readDiskEndpointCacheEntries()
+    const pruned: Record<string, PersistedEndpointCacheEntry> = {}
+    const keptKeys: Array<string> = []
+    for (const [k, v] of Object.entries(existing)) {
+      if (k === key) continue
+      if (v && typeof v.expiresAtMs === "number" && v.expiresAtMs > now) {
+        keptKeys.push(k)
+      }
+    }
+    const maxKept = Math.max(0, MAX_ENDPOINT_SUMMARY_CACHE - 1)
+    for (const k of keptKeys.slice(-maxKept)) {
+      pruned[k] = existing[k]!
+    }
+    pruned[key] = entry
+    fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 })
+    const tmpPath = `${filePath}.tmp.${process.pid}.${now}`
+    const payload: PersistedEndpointCacheFile = { version: 1, entries: pruned }
+    fs.writeFileSync(tmpPath, `${JSON.stringify(payload)}\n`, { mode: 0o600 })
+    fs.chmodSync(tmpPath, 0o600)
+    fs.renameSync(tmpPath, filePath)
+  } catch {
+    // Best-effort persistence only; never fail inference on cache I/O
+  }
+}
+
+function readDiskEndpointCacheForKey(key: string): PersistedEndpointCacheEntry | undefined {
+  const entries = readDiskEndpointCacheEntries()
+  const entry = entries[key]
+  if (!entry || typeof entry.expiresAtMs !== "number" || Date.now() >= entry.expiresAtMs) {
+    return undefined
+  }
+  return entry
+}
+
 function cacheEndpointServerInfoSummary(
   baseUrl: string,
   summary: ProbedServerInfoSummary,
-  runtimeAdapter: ProviderRuntimeAdapter
+  runtimeAdapter: ProviderRuntimeAdapter,
+  persistToDisk = false
 ): void {
   const key = runtimeAdapter.normalizePsionicProbeCacheKey(baseUrl)
   endpointServerInfoNegativeCache.delete(key)
@@ -970,11 +1069,19 @@ function cacheEndpointServerInfoSummary(
     if (oldest === undefined) break
     endpointServerInfoSummaryCache.delete(oldest)
   }
+  if (persistToDisk) {
+    writeDiskEndpointCacheEntry(key, {
+      kind: "positive",
+      expiresAtMs: Date.now() + POSITIVE_ENDPOINT_SERVER_INFO_TTL_MS,
+      summary
+    })
+  }
 }
 
 function cacheNegativeEndpointServerInfo(
   baseUrl: string,
-  runtimeAdapter: ProviderRuntimeAdapter
+  runtimeAdapter: ProviderRuntimeAdapter,
+  persistToDisk = false
 ): void {
   const key = runtimeAdapter.normalizePsionicProbeCacheKey(baseUrl)
   if (
@@ -983,12 +1090,19 @@ function cacheNegativeEndpointServerInfo(
   ) {
     return
   }
+  const expiresAtMs = Date.now() + NEGATIVE_ENDPOINT_SERVER_INFO_TTL_MS
   if (endpointServerInfoNegativeCache.has(key)) endpointServerInfoNegativeCache.delete(key)
-  endpointServerInfoNegativeCache.set(key, Date.now() + NEGATIVE_ENDPOINT_SERVER_INFO_TTL_MS)
+  endpointServerInfoNegativeCache.set(key, expiresAtMs)
   while (endpointServerInfoNegativeCache.size > MAX_ENDPOINT_SUMMARY_CACHE) {
     const oldest = endpointServerInfoNegativeCache.keys().next().value
     if (oldest === undefined) break
     endpointServerInfoNegativeCache.delete(oldest)
+  }
+  if (persistToDisk) {
+    writeDiskEndpointCacheEntry(key, {
+      kind: "negative",
+      expiresAtMs
+    })
   }
 }
 
@@ -1039,15 +1153,32 @@ export async function probeEndpointServerInfo(
     context: "Psionic endpoint server_info probe",
     enforceLocalOnly
   })
+  const useDiskCache = shouldUseDiskEndpointCache(fetchImpl === fetch)
   if (runtimeAdapter.isForbiddenCloudEndpointUrl(trimmedBaseUrl)) {
     if (enforceLocalOnly) {
       throw runtimeAdapter.makeBlockedEndpointError(trimmedBaseUrl, "forbidden-cloud-host")
     }
-    cacheNegativeEndpointServerInfo(trimmedBaseUrl, runtimeAdapter)
+    cacheNegativeEndpointServerInfo(trimmedBaseUrl, runtimeAdapter, useDiskCache)
     return undefined
+  }
+  const existingPositive = getCachedEndpointServerInfo(trimmedBaseUrl, runtimeAdapter)
+  if (existingPositive) {
+    return existingPositive
   }
   if (hasNegativeEndpointServerInfoCache(trimmedBaseUrl, runtimeAdapter)) {
     return undefined
+  }
+  if (useDiskCache) {
+    const key = runtimeAdapter.normalizePsionicProbeCacheKey(trimmedBaseUrl)
+    const diskHit = readDiskEndpointCacheForKey(key)
+    if (diskHit?.kind === "positive") {
+      cacheEndpointServerInfoSummary(trimmedBaseUrl, diskHit.summary, runtimeAdapter, false)
+      return diskHit.summary
+    }
+    if (diskHit?.kind === "negative") {
+      endpointServerInfoNegativeCache.set(key, diskHit.expiresAtMs)
+      return undefined
+    }
   }
   let rawProbedJson: unknown
   const teeFetch: typeof fetch = async (input, init) => {
@@ -1072,7 +1203,7 @@ export async function probeEndpointServerInfo(
     const summary =
       extractServerInfoSummary(rawProbedJson) ?? extractServerInfoSummary(typedLocal.info)
     if (summary) {
-      cacheEndpointServerInfoSummary(trimmedBaseUrl, summary, runtimeAdapter)
+      cacheEndpointServerInfoSummary(trimmedBaseUrl, summary, runtimeAdapter, useDiskCache)
       return summary
     }
   }
@@ -1084,11 +1215,11 @@ export async function probeEndpointServerInfo(
     enforceLocalOnly
   })
   if (summary) {
-    cacheEndpointServerInfoSummary(trimmedBaseUrl, summary, runtimeAdapter)
+    cacheEndpointServerInfoSummary(trimmedBaseUrl, summary, runtimeAdapter, useDiskCache)
     return summary
   }
   if (!typedLocal || typedLocal.source === "health") {
-    cacheNegativeEndpointServerInfo(trimmedBaseUrl, runtimeAdapter)
+    cacheNegativeEndpointServerInfo(trimmedBaseUrl, runtimeAdapter, useDiskCache)
   }
   return undefined
 }

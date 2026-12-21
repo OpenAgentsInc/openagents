@@ -28,6 +28,7 @@ import {
   assertLocalPsionicEndpointUrl,
   isForbiddenCloudEndpointUrl
 } from "../runtime/localInferenceGuard.ts"
+import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import { resolveNetworkFetch } from "../runtime/network.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 import {
@@ -495,7 +496,9 @@ export const resolveChatSelection = (
           explicitWireApi === "responses" ? "openai-responses" : "openai"
         const [probed, serverInfo] = await Promise.all([
           probeOpenAiModels(baseUrl, apiKey, fetchImpl, 2000),
-          options.fetchImpl === undefined
+          options.fetchImpl === undefined &&
+          isStrictLoopbackUrl(baseUrl) &&
+          !isForbiddenCloudEndpointUrl(baseUrl)
             ? probeEndpointServerInfo(baseUrl, apiKey, fetchImpl, 800)
             : Promise.resolve(undefined)
         ])

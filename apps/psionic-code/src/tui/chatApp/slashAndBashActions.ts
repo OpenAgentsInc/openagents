@@ -127,18 +127,20 @@ export function createChatAppActionHandlers(
   const executeWhoamiAction = async (): Promise<void> => {
     const theme = ctx.getTheme()
     if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
-      const { fetchOpenAgentsWhoami } = await import("../../auth/openagentsAuth.ts")
+      const { fetchOpenAgentsWhoami, formatOpenAgentsOriginForDisplay } =
+        await import("../../auth/openagentsAuth.ts")
       const whoami = await fetchOpenAgentsWhoami()
+      const displayOrigin = formatOpenAgentsOriginForDisplay(whoami.origin, whoami.originOverride)
       if (!whoami.loggedIn) {
         transcript.appendNotice(
-          `Not logged in to ${whoami.origin}. Run /login (or /login email <you@domain.com>).`,
+          `Not logged in to ${displayOrigin}. Run /login (or /login email <you@domain.com>).`,
           theme.text.secondary
         )
       } else {
         const credits =
           whoami.usdCredits !== undefined ? `\nCredits: $${whoami.usdCredits.toFixed(2)}` : ""
         transcript.appendNotice(
-          `Account: ${whoami.email || whoami.label || whoami.accountId}\nOrigin:  ${whoami.origin}\nMode:    ${ctx.getActiveMode()}${credits}`,
+          `Account: ${whoami.email || whoami.label || whoami.accountId}\nOrigin:  ${displayOrigin}\nMode:    ${ctx.getActiveMode()}${credits}`,
           theme.feedback.success
         )
       }
@@ -274,9 +276,10 @@ export function createChatAppActionHandlers(
                 }
               })
             )
+            const { formatOpenAgentsOriginForDisplay } = await import("../../auth/openagentsAuth.ts")
             loggedIn = true
             transcript.appendNotice(
-              `Logged in to ${auth.origin} as ${auth.email || auth.label}. Refreshing cloud models…`,
+              `Logged in to ${formatOpenAgentsOriginForDisplay(auth.origin)} as ${auth.email || auth.label}. Refreshing cloud models…`,
               ctx.getTheme().feedback.success
             )
             const curMode = ctx.getActiveMode()
@@ -320,13 +323,14 @@ export function createChatAppActionHandlers(
         await runBusyTask(
           "Verifying 6-digit login code…",
           async () => {
-            const { verifyMagicEmailLogin } = await import("../../auth/openagentsAuth.ts")
+            const { formatOpenAgentsOriginForDisplay, verifyMagicEmailLogin } =
+              await import("../../auth/openagentsAuth.ts")
             const auth = await uiEffectRunner.run(
               "auth.emailVerify",
               verifyMagicEmailLogin(action.email, action.code)
             )
             transcript.appendNotice(
-              `Logged in to ${auth.origin} as ${auth.email || auth.label}. Refreshing cloud models…`,
+              `Logged in to ${formatOpenAgentsOriginForDisplay(auth.origin)} as ${auth.email || auth.label}. Refreshing cloud models…`,
               ctx.getTheme().feedback.success
             )
             const curMode = ctx.getActiveMode()

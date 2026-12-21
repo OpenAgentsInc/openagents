@@ -250,7 +250,10 @@ export const cloudCapabilities: CloudCapabilities = {
               entry.isLocal ? 1200 : 3000,
               entry.provider.headers
             ),
-            entry.protocol === "anthropic" || isForbiddenCloudEndpointUrl(entry.baseUrl)
+            entry.protocol === "anthropic" ||
+            isForbiddenCloudEndpointUrl(entry.baseUrl) ||
+            isApprovedOpenAgentsPsionicCloudUrl(entry.baseUrl) ||
+            (!entry.isLocal && entry.protocol !== "openai-responses")
               ? Promise.resolve(undefined)
               : probeEndpointServerInfo(
                   entry.baseUrl,

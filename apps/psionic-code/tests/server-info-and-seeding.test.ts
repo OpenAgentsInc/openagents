@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process"
 import fs from "node:fs"
+import http from "node:http"
+import type { AddressInfo } from "node:net"
 import os from "node:os"
 import path from "node:path"
 import * as Effect from "effect/Effect"
@@ -26,11 +28,16 @@ import {
   ChatProviderError,
   ChatTurnEvent,
   clearPsionicPrefixSeedCacheForTests,
+  clearResponsesServerInfoCache,
+  endpointServerInfoNegativeCache,
+  endpointServerInfoSummaryCache,
   getSessionCacheTelemetry,
   hasNegativeEndpointServerInfoCache,
   probeEndpointServerInfo,
+  probeServerInfoEndpoints,
   requestNonStreamingChatTurn,
   resetAllSessionCacheTelemetryForTests,
+  resolveChatSelection,
   seedPsionicPromptPrefix,
   serializeOpenAiWireTools,
   streamChatTurn,
@@ -1349,6 +1356,161 @@ describe("Issue #14825 — Typed /server_info, /health_generate watchdog, tiered
       const secondProbe = await probeEndpointServerInfo(nonPsionicUrl, undefined, nonPsionicFetch)
       expect(secondProbe).toBeUndefined()
       expect(nonPsionicProbeHits).toBe(hitsAfterFirst)
+    })
+
+    it("never probes /server_info, /props, /health, or / for OpenAgents Cloud forwarders, never follows 302 redirects to /, and caches endpoint capabilities across cold starts (#14988)", async () => {
+      const tmpDir = makeTempDir("psi-14988-")
+      const cacheFile = path.join(tmpDir, "endpoint-capabilities-cache.json")
+
+      // 1. Live local HTTP server simulating a redirect from /server_info & /props -> / (homepage HTML)
+      const hits: Array<string> = []
+      const srv = http.createServer((req, res) => {
+        hits.push(`${req.method} ${req.url}`)
+        if (req.url === "/server_info" || req.url === "/props") {
+          res.writeHead(302, { location: "/" })
+          res.end()
+          return
+        }
+        if (req.url === "/") {
+          res.writeHead(200, { "content-type": "text/html" })
+          res.end("<html>homepage</html>")
+          return
+        }
+        if (req.url === "/api/v1/chat/completions") {
+          res.writeHead(200, { "content-type": "text/event-stream" })
+          res.write(
+            `data: ${JSON.stringify({ id: "c1", choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: "stop" }] })}\n\n`
+          )
+          res.write("data: [DONE]\n\n")
+          res.end()
+          return
+        }
+        res.writeHead(404)
+        res.end("not found")
+      })
+      await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()))
+      const port = (srv.address() as AddressInfo).port
+
+      // 2. Live local Psionic loopback server serving /server_info for cold-start disk cache test
+      let psionicServerInfoHits = 0
+      const psionicSrv = http.createServer((req, res) => {
+        if (req.url === "/server_info") {
+          psionicServerInfoHits += 1
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(JSON.stringify(FULL_SERVER_INFO_FIXTURE))
+          return
+        }
+        res.writeHead(404)
+        res.end("not found")
+      })
+      await new Promise<void>((resolve) => psionicSrv.listen(0, "127.0.0.1", () => resolve()))
+      const psionicPort = (psionicSrv.address() as AddressInfo).port
+
+      const prevCacheFile = process.env["PSIONIC_ENDPOINT_CACHE_FILE"]
+      process.env["PSIONIC_ENDPOINT_CACHE_FILE"] = cacheFile
+
+      try {
+        // 1A. OpenAgents Cloud turn via loopback forwarder makes ZERO /server_info, /props, /health, or / calls
+        if (isCloudFeatureEnabled()) {
+          const cloudForwarderEp: ChatEndpoint = {
+            provider: "openagents",
+            protocol: "openai",
+            baseUrl: `http://127.0.0.1:${port}/api/v1`,
+            apiKey: "oa_at_test",
+            model: "google/gemini-helium"
+          }
+          const session = new ChatSession(
+            cloudForwarderEp,
+            "You are Psionic Code.",
+            [],
+            "cloud",
+            undefined,
+            [],
+            tmpDir,
+            undefined,
+            { decisionSettings: { enabled: false }, loadSettingsPermissions: false }
+          )
+          await Effect.runPromise(Stream.runDrain(session.streamTurn("ping")))
+          expect(hits).toEqual(["POST /api/v1/chat/completions"])
+        }
+
+        // 1B. Direct probe against server returning 302 -> / uses redirect: "manual" and NEVER fetches /
+        hits.length = 0
+        clearPsionicServerProbeCachesForTests()
+        endpointServerInfoSummaryCache.clear()
+        endpointServerInfoNegativeCache.clear()
+        clearResponsesServerInfoCache()
+        const probedRedirect = await probeServerInfoEndpoints(`http://127.0.0.1:${port}/v1`)
+        expect(probedRedirect).toBeUndefined()
+        expect(hits.some((h) => h === "GET /")).toBe(false)
+
+        // 1C. Non-loopback explicit --base-url does NOT probe /server_info, /props, or /health
+        if (isCloudFeatureEnabled()) {
+          const remoteUrls: Array<string> = []
+          const origFetch = globalThis.fetch
+          globalThis.fetch = (async (input: string | URL | Request) => {
+            const u = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+            remoteUrls.push(u)
+            if (u === "https://remote-api.example.test/v1/models") {
+              return new Response(JSON.stringify({ data: [{ id: "remote-model" }] }), {
+                status: 200,
+                headers: { "content-type": "application/json" }
+              })
+            }
+            return new Response("unexpected", { status: 500 })
+          }) as typeof fetch
+          try {
+            const sel = await Effect.runPromise(
+              resolveChatSelection({
+                baseUrl: "https://remote-api.example.test/v1",
+                apiKey: "sk-remote",
+                homeDir: tmpDir,
+                env: {}
+              })
+            )
+            expect(sel.endpoint.model).toBe("remote-model")
+            expect(
+              remoteUrls.some(
+                (u) => u.includes("/server_info") || u.includes("/props") || u.includes("/health")
+              )
+            ).toBe(false)
+          } finally {
+            globalThis.fetch = origFetch
+          }
+        }
+
+        // 2. Persistent per-origin disk capability cache avoids re-probing across cold starts
+        clearPsionicServerProbeCachesForTests()
+        endpointServerInfoSummaryCache.clear()
+        endpointServerInfoNegativeCache.clear()
+        clearResponsesServerInfoCache()
+
+        const firstSummary = await probeEndpointServerInfo(
+          `http://127.0.0.1:${psionicPort}/v1`,
+          undefined
+        )
+        expect(firstSummary?.activeBackend).toBe("metal")
+        expect(psionicServerInfoHits).toBe(1)
+        expect(fs.existsSync(cacheFile)).toBe(true)
+
+        // Simulate a brand-new cold start by clearing all in-memory caches
+        clearPsionicServerProbeCachesForTests()
+        endpointServerInfoSummaryCache.clear()
+        endpointServerInfoNegativeCache.clear()
+        clearResponsesServerInfoCache()
+
+        const secondSummary = await probeEndpointServerInfo(
+          `http://127.0.0.1:${psionicPort}/v1`,
+          undefined
+        )
+        expect(secondSummary?.activeBackend).toBe("metal")
+        expect(psionicServerInfoHits).toBe(1)
+      } finally {
+        if (prevCacheFile === undefined) delete process.env["PSIONIC_ENDPOINT_CACHE_FILE"]
+        else process.env["PSIONIC_ENDPOINT_CACHE_FILE"] = prevCacheFile
+        await new Promise<void>((resolve) => srv.close(() => resolve()))
+        await new Promise<void>((resolve) => psionicSrv.close(() => resolve()))
+      }
     })
   })
 })

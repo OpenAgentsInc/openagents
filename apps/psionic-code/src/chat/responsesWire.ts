@@ -59,7 +59,12 @@ export async function probeServerInfoEndpoints(
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {
-      const response = await fetchImpl(url, { method: "GET", headers, signal: controller.signal })
+      const response = await fetchImpl(url, {
+        method: "GET",
+        headers,
+        redirect: "manual",
+        signal: controller.signal
+      })
       if (!response.ok) continue
       const parsed = extractServerInfoSummary(await response.json())
       if (parsed) {
