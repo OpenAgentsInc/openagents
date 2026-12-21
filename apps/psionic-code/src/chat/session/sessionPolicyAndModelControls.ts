@@ -1391,6 +1391,7 @@ export class ChatSessionControlsBase extends ChatSessionBase {
       fallbackModel: this.fallbackModel,
       fallbackEndpoints: this.fallbackEndpoints,
       retryOptionsOverride: this.retryOptionsOverride,
+      apiTimeoutMs: this.apiTimeoutMs,
       onRetryCallback: this.onRetryCallback
     })
   }

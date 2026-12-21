@@ -30,6 +30,7 @@ import {
   type TcoPlaneTelemetryInput
 } from "./fleetTcoWakeupController.ts"
 import {
+  bindClientDisconnectAbort,
   buildExpectedRequestUrl,
   buildModeS2SplitDispatchOverlay,
   InferenceGatewayError,
@@ -341,6 +342,7 @@ export const createInferenceSecondaryHandlers = (ctx: InferenceSecondaryHandlers
       }
 
       const controller = new AbortController()
+      const detachClientAbort = bindClientDisconnectAbort(req, controller)
       const upstreamBodyText = JSON.stringify(normalized.value.upstreamBody)
       const dispatchStartMs = performance.now()
       const gatewayMs = Math.max(0, dispatchStartMs - gatewayStartMs)
@@ -379,7 +381,14 @@ export const createInferenceSecondaryHandlers = (ctx: InferenceSecondaryHandlers
           new InferenceGatewayError({
             message: err instanceof Error ? err.message : "Completions upstream failed."
           })
-      })
+      }).pipe(
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            detachClientAbort()
+            controller.abort()
+          })
+        )
+      )
       if (!psionicOutcome.ok) {
         controller.abort()
         return yield* jsonResponse(

@@ -459,6 +459,38 @@ export const buildExpectedRequestUrl = (req: HttpServerRequest.HttpServerRequest
   return `${origin}${pathPart}`
 }
 
+export const bindClientDisconnectAbort = (
+  req: HttpServerRequest.HttpServerRequest,
+  controller: AbortController
+): (() => void) => {
+  const rawSource = (req as { readonly source?: unknown }).source
+  const clientSignal =
+    typeof rawSource === "object" &&
+    rawSource !== null &&
+    "signal" in rawSource &&
+    typeof (rawSource as { readonly signal?: unknown }).signal === "object" &&
+    (rawSource as { readonly signal?: AbortSignal | null }).signal !== null &&
+    typeof (rawSource as { readonly signal: AbortSignal }).signal.addEventListener === "function"
+      ? (rawSource as { readonly signal: AbortSignal }).signal
+      : undefined
+  if (!clientSignal) {
+    return () => {}
+  }
+  if (clientSignal.aborted) {
+    controller.abort()
+    return () => {}
+  }
+  const onClientAbort = (): void => {
+    controller.abort()
+  }
+  const detach = (): void => {
+    clientSignal.removeEventListener("abort", onClientAbort)
+  }
+  clientSignal.addEventListener("abort", onClientAbort, { once: true })
+  controller.signal.addEventListener("abort", detach, { once: true })
+  return detach
+}
+
 const parseHexPubkeySet = (raw: string | undefined): ReadonlySet<string> => {
   const out = new Set<string>()
   if (!raw) return out

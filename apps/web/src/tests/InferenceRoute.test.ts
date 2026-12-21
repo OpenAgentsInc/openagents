@@ -1372,4 +1372,72 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
       await configured.dispose()
     }
   })
+
+  it("aborts in-flight upstream Vertex fetch when client disconnects before response headers (#14996)", async () => {
+    let upstreamSignalAborted = false
+    let notifyUpstreamStarted!: () => void
+    const upstreamStarted = new Promise<void>((resolve) => {
+      notifyUpstreamStarted = resolve
+    })
+
+    const fetchImpl: typeof fetch = (async (_input, init) => {
+      notifyUpstreamStarted()
+      return await new Promise<Response>((_resolve, reject) => {
+        const sig = init?.signal
+        if (sig?.aborted) {
+          upstreamSignalAborted = true
+          reject(new DOMException("The operation was aborted.", "AbortError"))
+          return
+        }
+        sig?.addEventListener(
+          "abort",
+          () => {
+            upstreamSignalAborted = true
+            reject(new DOMException("The operation was aborted.", "AbortError"))
+          },
+          { once: true }
+        )
+      })
+    }) as typeof fetch
+
+    const configured = makeTestHandler({
+      env: {
+        OA_INFERENCE_URL:
+          "https://aiplatform.us.rep.googleapis.com/v1/projects/test-proj/locations/us/endpoints/openapi/chat/completions",
+        OA_INFERENCE_TOKEN: "vertex-static-test-token"
+      },
+      fetchImpl
+    })
+
+    try {
+      const clientAbort = new AbortController()
+      const responsePromise = configured.handler(
+        new Request("https://openagents.test/api/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            authorization: makeWorkOsBearer(),
+            "content-type": "application/json"
+          },
+          body: JSON.stringify({
+            model: "google/gemini-4-carbon",
+            reasoning_effort: "xhigh",
+            stream: true,
+            messages: [{ role: "user", content: "Synthesize plan." }]
+          }),
+          signal: clientAbort.signal
+        })
+      )
+      responsePromise.catch(() => {})
+
+      await upstreamStarted
+      expect(upstreamSignalAborted).toBe(false)
+
+      clientAbort.abort()
+      await vi.waitFor(() => {
+        expect(upstreamSignalAborted).toBe(true)
+      })
+    } finally {
+      await configured.dispose()
+    }
+  })
 })

@@ -73,6 +73,7 @@ import {
   executePlane4PassthroughEffect
 } from "../lib/inferenceChatResponseExecution.ts"
 import {
+  bindClientDisconnectAbort,
   buildExpectedRequestUrl,
   buildModeS2SplitDispatchOverlay,
   buildPrometheusEndpointsFromFleetBackends,
@@ -972,6 +973,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               : baseCacheSalt
 
           const controller = new AbortController()
+          const detachClientAbort = bindClientDisconnectAbort(req, controller)
           let webSearchOutcome: PlaygroundWebSearchOutcome | null = null
           let vlmRewriteResult: VlmMultimodalRewriteOutput | null = null
           let messagesForDispatch = normalized.value.upstreamBody["messages"]
@@ -996,6 +998,12 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               catch: () =>
                 new InferenceGatewayError({ message: "Web search execution failed." })
             }).pipe(
+              Effect.onInterrupt(() =>
+                Effect.sync(() => {
+                  detachClientAbort()
+                  controller.abort()
+                })
+              ),
               Effect.orElseSucceed(
                 (): PlaygroundWebSearchOutcome => ({
                   status: "error",
@@ -1192,7 +1200,14 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               conversationHint,
               gatewayMs,
               vlmRewriteResult
-            })
+            }).pipe(
+              Effect.onInterrupt(() =>
+                Effect.sync(() => {
+                  detachClientAbort()
+                  controller.abort()
+                })
+              )
+            )
           }
 
           let activeLease: InflightTurnLease | null = null
@@ -1240,7 +1255,14 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                 new InferenceGatewayError({
                   message: err instanceof Error ? err.message : "Inference upstream failed."
                 })
-            })
+            }).pipe(
+              Effect.onInterrupt(() =>
+                Effect.sync(() => {
+                  detachClientAbort()
+                  controller.abort()
+                })
+              )
+            )
             if (!psionicOutcome.ok) {
               controller.abort()
               return yield* jsonResponse(
@@ -1270,7 +1292,14 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                 new InferenceGatewayError({
                   message: err instanceof Error ? err.message : "Inference upstream failed."
                 })
-            })
+            }).pipe(
+              Effect.onInterrupt(() =>
+                Effect.sync(() => {
+                  detachClientAbort()
+                  controller.abort()
+                })
+              )
+            )
             if (!vertexOutcome.ok) {
               controller.abort()
               return yield* jsonResponse(
@@ -1334,7 +1363,14 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                       message:
                         err instanceof Error ? err.message : "Inference upstream retry failed."
                     })
-                })
+                }).pipe(
+                  Effect.onInterrupt(() =>
+                    Effect.sync(() => {
+                      detachClientAbort()
+                      controller.abort()
+                    })
+                  )
+                )
                 if (!retryOutcome.ok) {
                   controller.abort()
                   return yield* jsonResponse(
@@ -1437,7 +1473,22 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             heldTaskBudgetMicros,
             activeExperimentSlug,
             activeExperimentVariant
-          })
+          }).pipe(
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                detachClientAbort()
+                activeLease?.release({ ok: false, status: 499 })
+                controller.abort()
+              })
+            ),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                if (!(normalized.value.stream && upstream.ok && upstream.body)) {
+                  detachClientAbort()
+                }
+              })
+            )
+          )
         }).pipe(
           Effect.catch((err) => {
             if (err instanceof AuthError) {

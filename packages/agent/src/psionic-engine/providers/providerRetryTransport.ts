@@ -52,6 +52,33 @@ import {
   type ProviderToolWireDefinition
 } from "./systemPromptAndWireConfig.ts"
 
+export const MAX_PRE_HEADER_STALL_RETRIES = 2
+
+export function resolvePreHeaderTimeoutMs(input: {
+  readonly reasoningEffort: ReasoningEffortProfile | undefined
+  readonly serializedBodyBytes: number
+  readonly configuredHeaderTimeoutMs?: number | undefined
+}): number {
+  if (
+    input.configuredHeaderTimeoutMs !== undefined &&
+    Number.isFinite(input.configuredHeaderTimeoutMs) &&
+    input.configuredHeaderTimeoutMs > 0
+  ) {
+    return Math.max(10, Math.floor(input.configuredHeaderTimeoutMs))
+  }
+  const baseMs =
+    input.reasoningEffort === "low" || input.reasoningEffort === "off"
+      ? 15_000
+      : input.reasoningEffort === "xhigh"
+        ? 120_000
+        : input.reasoningEffort === "high"
+          ? 90_000
+          : 45_000
+  const approxPromptTokens = Math.max(0, Math.ceil(input.serializedBodyBytes / 4))
+  const contextAllowanceMs = Math.min(90_000, Math.floor(approxPromptTokens / 100_000) * 15_000)
+  return Math.min(240_000, baseMs + contextAllowanceMs)
+}
+
 export type OpenedProviderStreamOutcome =
   | { readonly completedEarly: true }
   | {
@@ -174,7 +201,19 @@ export async function* openProviderStreamingResponse(input: {
   let systemMessages = spec.systemMessages
   const requestAbort = new AbortController()
   let idleTimedOut = false
-  const idleTimeoutMs = isLocalPsionicMetalEndpoint(endpoint) ? 120_000 : 65_000
+  const resolveIdleTimeoutMs = (ep: ChatEndpoint): number => {
+    if (
+      retryOptions?.idleTimeoutMs !== undefined &&
+      Number.isFinite(retryOptions.idleTimeoutMs) &&
+      retryOptions.idleTimeoutMs > 0
+    ) {
+      return Math.max(50, Math.floor(retryOptions.idleTimeoutMs))
+    }
+    if (isLocalPsionicMetalEndpoint(ep)) return 120_000
+    if (reasoningEffort === "xhigh") return 180_000
+    if (reasoningEffort === "high") return 120_000
+    return 65_000
+  }
   let idleTimer: ReturnType<typeof setTimeout> | undefined
   const clearIdleTimer = (): void => {
     if (idleTimer !== undefined) {
@@ -187,7 +226,7 @@ export async function* openProviderStreamingResponse(input: {
     idleTimer = setTimeout(() => {
       idleTimedOut = true
       requestAbort.abort()
-    }, idleTimeoutMs)
+    }, resolveIdleTimeoutMs(endpoint))
   }
 
   let lastPrefillNoticeSummary = ""
@@ -447,6 +486,8 @@ export async function* openProviderStreamingResponse(input: {
 
   for (let totalAttempt = 0; ; totalAttempt += 1) {
     const isLocalMetal = isLocalPsionicMetalEndpoint(endpoint)
+    const useHeaderGuard =
+      !isLocalMetal && (fetchImpl === fetch || retryOptions?.forceHeaderGuard === true)
     const modelShort = formatLocalPsionicShortModelName(endpoint.model)
     let lastPreHeaderStatusSummary = ""
     if (totalAttempt === 0 && isLocalMetal) {
@@ -462,11 +503,16 @@ export async function* openProviderStreamingResponse(input: {
         fallback: false
       })
     }
-    resetIdleTimer()
+    if (!useHeaderGuard) {
+      resetIdleTimer()
+    } else {
+      clearIdleTimer()
+    }
     ttftWatchdogSettled = false
     ttftWatchdogState.wedged = undefined
     armTtftWatchdog()
     let preHeaderTimedOut = false
+    let activeHeaderTimeoutMs = 0
     try {
       if (isLocalMetal) {
         const fetchStartedAtMs = Date.now()
@@ -526,14 +572,19 @@ export async function* openProviderStreamingResponse(input: {
           }
         }
       } else {
-        const useHeaderGuard = fetchImpl === fetch
-        const headerTimeoutMs =
-          reasoningEffort === "low" || reasoningEffort === "off" ? 10_000 : 25_000
+        const headerTimeoutMs = resolvePreHeaderTimeoutMs({
+          reasoningEffort,
+          serializedBodyBytes: spec.body.length,
+          configuredHeaderTimeoutMs: retryOptions?.headerTimeoutMs
+        })
+        activeHeaderTimeoutMs = headerTimeoutMs
         const headerAbort = useHeaderGuard ? new AbortController() : undefined
         const headerTimer = headerAbort
           ? setTimeout(() => {
               preHeaderTimedOut = true
-              headerAbort.abort()
+              headerAbort.abort(
+                new Error(`Timed out waiting ${headerTimeoutMs}ms for upstream response headers`)
+              )
             }, headerTimeoutMs)
           : undefined
         const fetchSignal = headerAbort
@@ -554,15 +605,67 @@ export async function* openProviderStreamingResponse(input: {
       clearIdleTimer()
       clearTtftWatchdog()
       if (inFlightHealthProbe) await inFlightHealthProbe
-      if (preHeaderTimedOut && !signal.aborted && preHeaderStallRetries < 2) {
-        preHeaderStallRetries += 1
-        yield ChatTurnEvent.cases.SystemOneNotice.make({
-          component: "provider_retry",
-          summary: `Upstream connection stalled before response headers; reconnecting (${preHeaderStallRetries}/2)…`,
-          latencyMs: 0,
-          fallback: false
+      if (preHeaderTimedOut && !signal.aborted) {
+        if (preHeaderStallRetries < MAX_PRE_HEADER_STALL_RETRIES) {
+          preHeaderStallRetries += 1
+          const stallBackoffMs = Math.min(
+            maxDelayMs,
+            Math.max(0, Math.floor((retryOptions?.baseDelayMs ?? 750) * preHeaderStallRetries))
+          )
+          yield ChatTurnEvent.cases.SystemOneNotice.make({
+            component: "provider_retry",
+            summary: `Upstream connection stalled before response headers; reconnecting (${preHeaderStallRetries}/${MAX_PRE_HEADER_STALL_RETRIES})…`,
+            latencyMs: stallBackoffMs,
+            fallback: false
+          })
+          if (stallBackoffMs > 0) {
+            await sleepAbortable(stallBackoffMs, signal, runEffect)
+            if (signal.aborted) {
+              signal.removeEventListener("abort", onParentAbort)
+              throw new ChatProviderError({
+                message: `The operation was aborted. (${endpoint.model} @ ${spec.url})`,
+                provider: endpoint.provider
+              })
+            }
+          }
+          continue
+        }
+        if (endpointIdx + 1 < endpointChain.length) {
+          const perAttemptLabel =
+            activeHeaderTimeoutMs >= 1_000
+              ? `${Math.round(activeHeaderTimeoutMs / 1_000)}s`
+              : `${activeHeaderTimeoutMs}ms`
+          const notice = switchToNextFallbackEndpoint(
+            `Response headers timed out (${perAttemptLabel} × ${preHeaderStallRetries + 1})`,
+            totalAttempt + 1,
+            504
+          )
+          preHeaderStallRetries = 0
+          endpointAttempt = 0
+          decideRetry = undefined
+          retryOptions?.onRetry?.(notice)
+          yield ChatTurnEvent.cases.SystemOneNotice.make({
+            component: "provider_retry",
+            summary: `Timed out waiting for response headers; failing over to fallback model ${endpoint.model}`,
+            latencyMs: 0,
+            fallback: true
+          })
+          continue
+        }
+        const attempts = preHeaderStallRetries + 1
+        const perAttemptLabel =
+          activeHeaderTimeoutMs >= 1_000
+            ? `${Math.round(activeHeaderTimeoutMs / 1_000)}s`
+            : `${activeHeaderTimeoutMs}ms`
+        const totalMs = attempts * activeHeaderTimeoutMs
+        const totalLabel =
+          totalMs >= 1_000 ? `${Math.round(totalMs / 1_000)}s` : `${totalMs}ms`
+        signal.removeEventListener("abort", onParentAbort)
+        throw new ChatProviderError({
+          provider: endpoint.provider,
+          status: 504,
+          message: `Timed out waiting for response headers after ${attempts} attempts (${perAttemptLabel}/attempt, ${totalLabel} total) (${endpoint.model} @ ${spec.url})`
         })
-        continue
       }
       const wedged = readWedgedWatchdog()
       if (wedged && !signal.aborted) {
@@ -606,7 +709,10 @@ export async function* openProviderStreamingResponse(input: {
         provider: endpoint.provider
       })
     }
-    if (response.ok) break
+    if (response.ok) {
+      resetIdleTimer()
+      break
+    }
     const status = response.status
     const errorText = await response.text().catch(() => "")
     if (

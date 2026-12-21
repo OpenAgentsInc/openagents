@@ -583,6 +583,7 @@ export function computeSessionRetryOptions(deps: {
   readonly fallbackModel: string | undefined
   readonly fallbackEndpoints: ReadonlyArray<ChatEndpoint> | undefined
   readonly retryOptionsOverride: ProviderRetryOptions | undefined
+  readonly apiTimeoutMs?: number | undefined
   readonly onRetryCallback: ((info: ProviderRetryNotice) => void) | undefined
 }): ProviderRetryOptions {
   const useLocalCatalogFailover =
@@ -591,6 +592,10 @@ export function computeSessionRetryOptions(deps: {
     deps.endpoint.provider === "local" ||
     deps.endpoint.provider.startsWith("psionic-")
   const catalogForFailover = useLocalCatalogFailover ? deps.catalog : []
+  const resolvedHeaderTimeoutMs =
+    deps.retryOptionsOverride?.headerTimeoutMs ?? deps.apiTimeoutMs
+  const resolvedIdleTimeoutMs =
+    deps.retryOptionsOverride?.idleTimeoutMs ?? deps.apiTimeoutMs
   const base = buildSessionRetryOptions({
     primaryEndpoint: deps.endpoint,
     catalog: catalogForFailover,
@@ -604,6 +609,11 @@ export function computeSessionRetryOptions(deps: {
       : {}),
     ...(deps.retryOptionsOverride?.maxDelayMs !== undefined
       ? { maxDelayMs: deps.retryOptionsOverride.maxDelayMs }
+      : {}),
+    ...(resolvedHeaderTimeoutMs !== undefined ? { headerTimeoutMs: resolvedHeaderTimeoutMs } : {}),
+    ...(resolvedIdleTimeoutMs !== undefined ? { idleTimeoutMs: resolvedIdleTimeoutMs } : {}),
+    ...(deps.retryOptionsOverride?.forceHeaderGuard !== undefined
+      ? { forceHeaderGuard: deps.retryOptionsOverride.forceHeaderGuard }
       : {}),
     ...(deps.retryOptionsOverride?.nonStreamingFallbackOnOverload !== undefined
       ? {

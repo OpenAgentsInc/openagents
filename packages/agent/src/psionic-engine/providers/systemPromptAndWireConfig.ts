@@ -1033,6 +1033,9 @@ export interface ProviderRetryOptions {
   readonly baseDelayMs?: number | undefined
   readonly maxDelayMs?: number | undefined
   readonly ttftWatchdogMs?: number | undefined
+  readonly headerTimeoutMs?: number | undefined
+  readonly idleTimeoutMs?: number | undefined
+  readonly forceHeaderGuard?: boolean | undefined
   readonly fallbackEndpoints?: ReadonlyArray<ChatEndpoint> | undefined
   readonly nonStreamingFallbackOnOverload?: boolean | undefined
   readonly refreshAuth?: (() => Promise<string | undefined>) | undefined

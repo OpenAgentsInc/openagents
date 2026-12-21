@@ -80,6 +80,9 @@ export function buildSessionRetryOptions(
     readonly maxRetries?: number | undefined
     readonly baseDelayMs?: number | undefined
     readonly maxDelayMs?: number | undefined
+    readonly headerTimeoutMs?: number | undefined
+    readonly idleTimeoutMs?: number | undefined
+    readonly forceHeaderGuard?: boolean | undefined
     readonly nonStreamingFallbackOnOverload?: boolean | undefined
     readonly onRetry?: ((info: ProviderRetryNotice) => void) | undefined
   },
@@ -116,6 +119,9 @@ export function buildSessionRetryOptions(
     ...(input.maxRetries !== undefined ? { maxRetries: input.maxRetries } : {}),
     ...(input.baseDelayMs !== undefined ? { baseDelayMs: input.baseDelayMs } : {}),
     ...(input.maxDelayMs !== undefined ? { maxDelayMs: input.maxDelayMs } : {}),
+    ...(input.headerTimeoutMs !== undefined ? { headerTimeoutMs: input.headerTimeoutMs } : {}),
+    ...(input.idleTimeoutMs !== undefined ? { idleTimeoutMs: input.idleTimeoutMs } : {}),
+    ...(input.forceHeaderGuard !== undefined ? { forceHeaderGuard: input.forceHeaderGuard } : {}),
     ...(fallbacks.length > 0 ? { fallbackEndpoints: fallbacks } : {}),
     nonStreamingFallbackOnOverload: input.nonStreamingFallbackOnOverload ?? true,
     ...(input.onRetry ? { onRetry: input.onRetry } : {})
