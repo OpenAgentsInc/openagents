@@ -226,7 +226,24 @@ export function resolveSharedQwen4Paths(
   const envKernels = env["OA_PSIONIC_QWEN4_KERNELS"]?.trim() || env["QWEN4_KERNELS_PATH"]?.trim();
   if (envKernels) kernelCandidates.push(envKernels);
 
+  const psionicDir = env["PSIONIC_DIR"]?.trim();
+  const prebuiltDir = env["OA_PSIONIC_PREBUILT_DIR"]?.trim();
   for (const kernelFile of targetInfo.kernelFiles) {
+    if (psionicDir) {
+      kernelCandidates.push(
+        path.join(psionicDir, kernelFile),
+        path.join(psionicDir, targetSlug, kernelFile),
+        path.join(psionicDir, "psionic", "build", kernelFile),
+        path.join(psionicDir, "psionic", "build", `stage-${targetSlug}`, kernelFile),
+        path.join(psionicDir, "build", kernelFile),
+      );
+    }
+    if (prebuiltDir) {
+      kernelCandidates.push(
+        path.join(prebuiltDir, kernelFile),
+        path.join(prebuiltDir, targetSlug, kernelFile),
+      );
+    }
     if (binaryPath) {
       const binDir = path.dirname(binaryPath);
       kernelCandidates.push(path.join(binDir, kernelFile));

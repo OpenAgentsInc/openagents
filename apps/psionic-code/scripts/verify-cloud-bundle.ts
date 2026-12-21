@@ -178,6 +178,27 @@ export function verifyCloudBundle(opts?: {
       // ZERO bytes and ZERO CLI/slash surfaces of v0.5+ Trace Seller / Data Broker / Spark wallet
       // may ship in v0.3 or v0.4!
       const stagedBreezDir = path.join(path.dirname(hostBinary), "breez-sdk-spark")
+      const stagedPtxbBlobs: string[] = []
+      if (fs.existsSync(outDir)) {
+        for (const entry of fs.readdirSync(outDir, { withFileTypes: true })) {
+          if (!entry.isDirectory() || !entry.name.startsWith("psionic-code-")) continue
+          const binDir = path.join(outDir, entry.name, "bin")
+          if (!fs.existsSync(binDir)) continue
+          for (const fname of fs.readdirSync(binDir)) {
+            if (fname.toLowerCase().endsWith(".ptxb")) {
+              stagedPtxbBlobs.push(`${entry.name}/bin/${fname}`)
+            }
+          }
+        }
+      }
+      checks.push({
+        name: "no-lazy-cuda-ptxb-in-base-packages",
+        passed: stagedPtxbBlobs.length === 0,
+        detail:
+          stagedPtxbBlobs.length === 0
+            ? "0 *.ptxb CUDA kernel blobs staged in base platform npm packages (#14990)"
+            : `Unexpected *.ptxb blob(s) staged in base platform packages: ${stagedPtxbBlobs.join(", ")}`
+      })
       if (!expectWallet) {
         const forbiddenV05Strings = [
           "trace_seller_sell",

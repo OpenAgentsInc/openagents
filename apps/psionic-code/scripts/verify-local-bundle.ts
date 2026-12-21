@@ -235,6 +235,11 @@ function discoverCompiledBinaries(outDir: string): ReadonlyArray<string> {
     const binDir = path.join(outDir, entry.name, "bin")
     if (fs.existsSync(binDir)) {
       for (const fname of fs.readdirSync(binDir)) {
+        if (fname.toLowerCase().endsWith(".ptxb")) {
+          throw new Error(
+            `[verify-local-bundle] Lazy CUDA kernel blob must not be bundled in base platform package ${entry.name}/bin/: ${fname} (#14990)`
+          )
+        }
         if (forbiddenSidecars.test(fname)) {
           throw new Error(
             `[verify-local-bundle] Forbidden non-PQ4A sidecar staged in ${entry.name}/bin/: ${fname}`

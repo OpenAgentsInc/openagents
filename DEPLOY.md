@@ -7,7 +7,7 @@ Canonical deployment and release instructions for OpenAgents products and infras
 ## 1. Psionic Code CLI (`apps/psionic-code`) — Zero-Downtime npm Releases
 
 Psionic Code ships to npm as **7 linked packages** built from a single version in `apps/psionic-code/package.json`:
-- **5 platform optionalDependencies:** `@openagentsinc/psionic-code-{darwin-arm64,darwin-x64,linux-x64,linux-arm64,win32-x64}` (compiled Bun CLI binary + `@opentui/core` FFI library + pinned Psionic sidecars & Metal/CUDA kernels)
+- **5 platform optionalDependencies:** `@openagentsinc/psionic-code-{darwin-arm64,darwin-x64,linux-x64,linux-arm64,win32-x64}` (compiled Bun CLI binary + `@opentui/core` FFI library + lightweight Psionic/swarm sidecars + Apple Metal `.metal` shaders on `darwin-arm64`). Precompiled CUDA `*.ptxb` kernel blobs (~331 MiB combined) are intentionally **excluded** from base platform npm packages (`#14990`) so Cloud-only/headless `npx` installs stay lean (~227 MB unpacked on `linux-x64`, down from ~545 MB) and are lazy-fetched with SHA-256 verification from the pinned `OpenAgentsInc/psionic` GitHub Release (`PSIONIC_SIDECAR_RELEASE`) into `~/.openagents/bin/` on `setup`, `models install <pack>`, or first local CUDA sidecar boot.
 - **Scoped meta-package:** `@openagentsinc/psionic-code` (pins exact version in `optionalDependencies`)
 - **Unscoped alias wrapper:** `psionic-code` (pins exact version in `dependencies`; powers `npx psionic-code` and `npm i -g psionic-code`)
 

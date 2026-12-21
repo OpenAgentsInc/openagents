@@ -10,6 +10,8 @@ import path from "node:path"
 import { promisify } from "node:util"
 import type { GracefulStopSidecarResult } from "@openagentsinc/agent/sidecars/HttpSidecarSupervisor.ts"
 import {
+  PSIONIC_CUDA_KERNEL_ASSETS,
+  ensurePsionicCudaKernel,
   ensurePsionicReleaseBinaries,
   resolveBundledPsionicBinDirs,
   resolveExecutableInDirs,
@@ -408,10 +410,18 @@ export async function ensureLocalPsionicServer(
     readonly probeBinaryHelp?: ((binaryPath: string) => Promise<string | undefined>) | undefined
     readonly bindToParentProcess?: boolean | undefined
     readonly parentPid?: number | undefined
+    readonly env?: NodeJS.ProcessEnv | undefined
+    readonly platform?: NodeJS.Platform | undefined
+    readonly arch?: string | undefined
+    readonly ensureCudaKernel?: typeof ensurePsionicCudaKernel | undefined
   } = {}
 ): Promise<string> {
   const fetchImpl = options.fetchImpl ?? fetch
   const homeDir = options.homeDir ?? os.homedir()
+  const env = options.env ?? process.env
+  const platform = options.platform ?? process.platform
+  const arch = options.arch ?? process.arch
+  const ensureCudaKernelFn = options.ensureCudaKernel ?? ensurePsionicCudaKernel
   const baseUrl = `http://127.0.0.1:${spec.port}/v1`
   const stopExisting = options.stopExistingOnPort ?? stopExistingPsionicOnPort
   const readHelpText = options.probeBinaryHelp ?? probeBinaryHelpText
@@ -548,10 +558,37 @@ export async function ensureLocalPsionicServer(
           onProgress: options.onProgress
         })
       : spec.dflashDir
-  const effectiveSpec: InstalledLocalPsionicModel =
-    resolvedDflashDir !== undefined && resolvedDflashDir !== spec.dflashDir
-      ? { ...spec, dflashDir: resolvedDflashDir }
-      : spec
+  let resolvedKernelsPath = spec.kernelsPath
+  let lazyKernelError: string | undefined
+  if (platform !== "darwin" && !resolvedKernelsPath) {
+    try {
+      const kernelRes = await ensureCudaKernelFn(spec.kind, {
+        homeDir,
+        env,
+        platform,
+        arch,
+        binaryPath: spec.binaryPath,
+        bundledBinDirs: resolveBundledPsionicBinDirs({ env, platform, arch }),
+        ...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
+        onProgress: options.onProgress
+      })
+      if (kernelRes.installed && kernelRes.kernelsPath) {
+        resolvedKernelsPath = kernelRes.kernelsPath
+      } else if (!kernelRes.installed && kernelRes.reason) {
+        lazyKernelError = kernelRes.reason
+      }
+    } catch (err) {
+      lazyKernelError = err instanceof Error ? err.message : String(err)
+    }
+  }
+
+  const effectiveSpec: InstalledLocalPsionicModel = {
+    ...spec,
+    ...(resolvedKernelsPath !== undefined ? { kernelsPath: resolvedKernelsPath } : {}),
+    ...(resolvedDflashDir !== undefined && resolvedDflashDir !== spec.dflashDir
+      ? { dflashDir: resolvedDflashDir }
+      : {})
+  }
 
   const displayLabel = resolvedLoraPath
     ? effectiveSpec.label.replace(" · downloads 86 MB LoRA", "")
@@ -655,8 +692,12 @@ export async function ensureLocalPsionicServer(
           break
         }
         const summary = formatProcessFailureLog(rawLog)
+        const kernelHint =
+          lazyKernelError !== undefined
+            ? ` (CUDA kernel ${PSIONIC_CUDA_KERNEL_ASSETS[spec.kind].kernelFile} missing: ${lazyKernelError})`
+            : ""
         throw new Error(
-          `${displayLabel} exited with code ${child.exitCode}${summary ? `: ${summary}` : ""}`
+          `${displayLabel} exited with code ${child.exitCode}${summary ? `: ${summary}` : ""}${kernelHint}`
         )
       }
       if (await isServerHealthy(spec.port, fetchImpl)) {

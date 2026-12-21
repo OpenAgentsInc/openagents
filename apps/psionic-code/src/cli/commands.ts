@@ -330,8 +330,8 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
     { command: `PSIONIC_CONFIG_DIR=~/.openagents/psionic-code PSIONIC_MODEL=local/pq4a PSIONIC_EFFORT_LEVEL=high PSIONIC_API_TIMEOUT_MS=120000 ${PSIONIC_CODE_BIN}`, description: "Environment variable overrides" }
   ],
   commands: [
-    leafSub("setup", "Run local Psionic PQ4A first-run setup wizard"),
-    Spec.make("models", { description: "List or install local PQ4A + DFlash2 model pack", params: { subcommand: Argument.String("action").pipe(Argument.optional), packId: Argument.String("pack").pipe(Argument.optional) } }),
+    leafSub("setup", "Run local Psionic setup wizard (fetches local model weights & on-demand CUDA kernels)"),
+    Spec.make("models", { description: "List or install local model packs & on-demand CUDA kernels (pq4a, mistral-5-nano, muse-glimmer-1.5)", params: { subcommand: Argument.String("action").pipe(Argument.optional), packId: Argument.String("pack").pipe(Argument.optional) } }),
     ...(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
       ? [
           Spec.make("provider", { aliases: ["providers"], description: "Manage custom providers", params: { args: Argument.String("args").pipe(Argument.variadic()) } }),

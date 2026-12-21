@@ -441,21 +441,44 @@ export function discoverInstalledLocalPsionicModels(
     const nemoSearchDirs = [...bundledBinDirs, path.join(homeDir, ".openagents", "bin")]
     const nemoBin = resolveExecutableInDirs(nemoBinName, nemoSearchDirs)
     if (nemoBin && isExecutableFile(nemoBin) && nemoParams && nemoTekken && !nemoHasPartFiles) {
+      const explicitNemoKernels =
+        env["OA_PSIONIC_NEMOCHONK_KERNELS"]?.trim() || env["NEMOCHONK_KERNELS_PATH"]?.trim()
       const kernelNames =
         process.platform === "darwin"
           ? ["nemochonk-kernels.metal", "nemochonk-kernels-cuda.ptxb", "nemochonk-kernels-cuda.cu"]
           : ["nemochonk-kernels-cuda.ptxb", "nemochonk-kernels-cuda.cu", "nemochonk-kernels.metal"]
-      const kernelDirs = [path.dirname(nemoBin), path.join(homeDir, ".openagents", "bin")]
-      let nemoKernels: string | undefined
-      for (const kn of kernelNames) {
-        for (const kd of kernelDirs) {
-          const hit = existingFile(path.join(kd, kn))
-          if (hit) {
-            nemoKernels = hit
-            break
+      const psionicDir = env["PSIONIC_DIR"]?.trim()
+      const prebuiltDir = env["OA_PSIONIC_PREBUILT_DIR"]?.trim()
+      const slug = `${process.platform}-${process.arch}`
+      const kernelDirs = [
+        ...(psionicDir
+          ? [
+              psionicDir,
+              path.join(psionicDir, slug),
+              path.join(psionicDir, "psionic", "build"),
+              path.join(psionicDir, "psionic", "build", `stage-${slug}`),
+              path.join(psionicDir, "build")
+            ]
+          : []),
+        ...(prebuiltDir ? [prebuiltDir, path.join(prebuiltDir, slug)] : []),
+        path.dirname(nemoBin),
+        ...bundledBinDirs,
+        path.join(homeDir, ".openagents", "bin")
+      ]
+      let nemoKernels: string | undefined = explicitNemoKernels
+        ? existingFile(explicitNemoKernels)
+        : undefined
+      if (!nemoKernels) {
+        for (const kn of kernelNames) {
+          for (const kd of kernelDirs) {
+            const hit = existingFile(path.join(kd, kn))
+            if (hit) {
+              nemoKernels = hit
+              break
+            }
           }
+          if (nemoKernels) break
         }
-        if (nemoKernels) break
       }
       const nemoBackend =
         process.platform === "linux"

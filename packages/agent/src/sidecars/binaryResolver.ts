@@ -15,12 +15,32 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import zlib from "node:zlib";
 
 const execFileAsync = promisify(execFile);
 
 export interface PinnedReleaseBinaryAsset {
   readonly filename: string;
   readonly sha256: string;
+}
+
+export type PsionicCudaKernelKind = "pq4a" | "glimmer" | "nemochonk";
+
+export interface PinnedStandaloneKernelAsset {
+  readonly filename: string;
+  readonly sha256: string;
+  readonly gzip?: boolean | undefined;
+}
+
+export interface PinnedCudaKernelAsset {
+  readonly kind: PsionicCudaKernelKind;
+  readonly label: string;
+  readonly kernelFile: string;
+  readonly fallbackSourceFile: string;
+  readonly envOverrideKeys: readonly string[];
+  readonly sha256ByPlatform: Readonly<Record<string, string>>;
+  readonly uncompressedBytesByPlatform: Readonly<Record<string, number>>;
+  readonly standaloneAssetByPlatform?: Readonly<Record<string, PinnedStandaloneKernelAsset>> | undefined;
 }
 
 export const PSIONIC_SIDECAR_RELEASE: {
@@ -41,6 +61,76 @@ export const PSIONIC_SIDECAR_RELEASE: {
     },
   },
 };
+
+/**
+ * Pinned precompiled CUDA PTX/CUBIN kernel blobs (`*.ptxb`) excluded from base npm
+ * platform packages (~331 MiB saved on Cloud-only / headless installs) and fetched
+ * lazily on demand with SHA-256 verification during local `setup`, `models install`,
+ * or first local CUDA sidecar boot (#14990).
+ */
+export const PSIONIC_CUDA_KERNEL_ASSETS: Readonly<
+  Record<PsionicCudaKernelKind, PinnedCudaKernelAsset>
+> = {
+  pq4a: {
+    kind: "pq4a",
+    label: "PQ4A (Qwen4)",
+    kernelFile: "qwen4-kernels-cuda.ptxb",
+    fallbackSourceFile: "qwen4-kernels-cuda.cu",
+    envOverrideKeys: ["OA_PSIONIC_QWEN4_KERNELS", "QWEN4_KERNELS_PATH"],
+    sha256ByPlatform: {
+      "linux-x64": "de2d34dd430a14b7e82ff9700e5a925d265d656b65bceedd77359a9503764478",
+    },
+    uncompressedBytesByPlatform: {
+      "linux-x64": 278_260_368,
+    },
+  },
+  glimmer: {
+    kind: "glimmer",
+    label: "Muse Glimmer 1.5",
+    kernelFile: "glimmer-kernels-cuda.ptxb",
+    fallbackSourceFile: "glimmer-kernels-cuda.cu",
+    envOverrideKeys: ["OA_PSIONIC_GLIMMER_KERNELS", "GLIMMER_KERNELS_PATH"],
+    sha256ByPlatform: {
+      "linux-x64": "0d6150d826dbf06e7037531bf7aafd14d519aaa3a72d973ed6bbe4315b26a93c",
+    },
+    uncompressedBytesByPlatform: {
+      "linux-x64": 48_159_267,
+    },
+  },
+  nemochonk: {
+    kind: "nemochonk",
+    label: "Mistral 5 Nano (NemoChonk)",
+    kernelFile: "nemochonk-kernels-cuda.ptxb",
+    fallbackSourceFile: "nemochonk-kernels-cuda.cu",
+    envOverrideKeys: ["OA_PSIONIC_NEMOCHONK_KERNELS", "NEMOCHONK_KERNELS_PATH"],
+    sha256ByPlatform: {
+      "linux-x64": "951493adef0c64c484b56b884c2b0acdf2a625863233f031fc5ce5ddf6dc9f6c",
+    },
+    uncompressedBytesByPlatform: {
+      "linux-x64": 20_921_026,
+    },
+  },
+};
+
+export function kernelKindForEngineBinary(
+  engineBinary: string,
+): PsionicCudaKernelKind | undefined {
+  const base = path.basename(engineBinary).replace(/\.exe$/i, "").toLowerCase();
+  if (base === "psionic-qwen4-serve") return "pq4a";
+  if (base === "psionic-glimmer-serve") return "glimmer";
+  if (base === "psionic-nemochonk-serve") return "nemochonk";
+  return undefined;
+}
+
+export function kernelKindForKernelFile(fileName: string): PsionicCudaKernelKind | undefined {
+  const base = path.basename(fileName).toLowerCase();
+  for (const asset of Object.values(PSIONIC_CUDA_KERNEL_ASSETS)) {
+    if (base === asset.kernelFile || base === asset.fallbackSourceFile) {
+      return asset.kind;
+    }
+  }
+  return undefined;
+}
 
 export function platformTargetSlug(
   platform: NodeJS.Platform = process.platform,
@@ -139,6 +229,48 @@ export interface EnsurePsionicBinariesOptions {
   readonly arch?: string | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
   readonly onProgress?: ((msg: string) => void) | undefined;
+  /**
+   * When specified, only install CUDA `.ptxb`/`.cu` kernels for these model families
+   * (while still installing all lightweight serve binaries) so single-pack installs
+   * avoid unpacking unused 20–265 MiB CUDA kernel blobs.
+   */
+  readonly onlyKernelKinds?: readonly PsionicCudaKernelKind[] | undefined;
+}
+
+export interface ResolveLocalCudaKernelOptions {
+  readonly homeDir?: string | undefined;
+  readonly env?: NodeJS.ProcessEnv | undefined;
+  readonly platform?: NodeJS.Platform | undefined;
+  readonly arch?: string | undefined;
+  readonly binaryPath?: string | undefined;
+  readonly bundledBinDirs?: readonly string[] | undefined;
+  readonly releaseTag?: string | undefined;
+  readonly allowCuFallback?: boolean | undefined;
+}
+
+export interface EnsurePsionicCudaKernelOptions {
+  readonly homeDir?: string | undefined;
+  readonly env?: NodeJS.ProcessEnv | undefined;
+  readonly platform?: NodeJS.Platform | undefined;
+  readonly arch?: string | undefined;
+  readonly binaryPath?: string | undefined;
+  readonly bundledBinDirs?: readonly string[] | undefined;
+  readonly fetchImpl?: typeof fetch | undefined;
+  readonly onProgress?: ((msg: string) => void) | undefined;
+  readonly releaseOverride?: {
+    readonly tag?: string | undefined;
+    readonly bundleAsset?: PinnedReleaseBinaryAsset | undefined;
+    readonly kernelSha256?: string | undefined;
+    readonly standaloneAsset?: PinnedStandaloneKernelAsset | undefined;
+  } | undefined;
+}
+
+export interface EnsurePsionicCudaKernelResult {
+  readonly installed: boolean;
+  readonly downloaded: boolean;
+  readonly kernelsPath: string | null;
+  readonly source: "not-needed" | "local-cache" | "standalone-asset" | "release-bundle" | "unavailable";
+  readonly reason?: string | undefined;
 }
 
 /**
@@ -730,6 +862,348 @@ export function assertLinuxSidecarGlibcCompatibility(
   return report;
 }
 
+function isNonEmptyFileSync(filePath: string): boolean {
+  try {
+    const st = fs.statSync(filePath);
+    return st.isFile() && st.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+function kernelReleaseTagStampPath(binDir: string, kernelFile: string): string {
+  return path.join(binDir, `.${kernelFile}.release-tag`);
+}
+
+function isManagedKernelStaleForTag(filePath: string, expectedTag: string): boolean {
+  const stampPath = kernelReleaseTagStampPath(path.dirname(filePath), path.basename(filePath));
+  try {
+    const recorded = fs.readFileSync(stampPath, "utf8").trim();
+    return recorded.length > 0 && recorded !== expectedTag;
+  } catch {
+    // No release-tag stamp -> user-placed or dev-built kernel; never clobber/treat as stale.
+    return false;
+  }
+}
+
+/**
+ * Resolve an already-present local CUDA kernel file (`.ptxb`, or optional `.cu` fallback)
+ * across explicit env overrides, `PSIONIC_DIR`, `OA_PSIONIC_PREBUILT_DIR`, sibling binary dir,
+ * bundled npm bin dirs, and `~/.openagents/bin/` without performing any network I/O.
+ */
+export function resolveLocalCudaKernelPath(
+  kind: PsionicCudaKernelKind,
+  opts: ResolveLocalCudaKernelOptions = {},
+): string | null {
+  const platform = opts.platform ?? process.platform;
+  if (platform === "darwin") return null;
+  const arch = opts.arch ?? process.arch;
+  const env = opts.env ?? process.env;
+  const homeDir = opts.homeDir ?? os.homedir();
+  const slug = platformTargetSlug(platform, arch);
+  const spec = PSIONIC_CUDA_KERNEL_ASSETS[kind];
+  const expectedTag = opts.releaseTag ?? PSIONIC_SIDECAR_RELEASE.tag;
+
+  for (const key of spec.envOverrideKeys) {
+    const explicit = env[key]?.trim();
+    if (explicit && isNonEmptyFileSync(explicit)) {
+      return explicit;
+    }
+  }
+
+  const candidateDirs: string[] = [];
+  const psionicDir = env["PSIONIC_DIR"]?.trim();
+  if (psionicDir) {
+    candidateDirs.push(
+      psionicDir,
+      path.join(psionicDir, slug),
+      path.join(psionicDir, "psionic", "build"),
+      path.join(psionicDir, "psionic", "build", `stage-${slug}`),
+      path.join(psionicDir, "build"),
+    );
+  }
+  const prebuiltDir = env["OA_PSIONIC_PREBUILT_DIR"]?.trim();
+  if (prebuiltDir) {
+    candidateDirs.push(prebuiltDir, path.join(prebuiltDir, slug));
+  }
+  if (opts.binaryPath) {
+    const binDir = path.dirname(opts.binaryPath);
+    candidateDirs.push(binDir, path.resolve(binDir, "..", "cuda"));
+  }
+  for (const dir of opts.bundledBinDirs ?? []) {
+    if (dir) {
+      candidateDirs.push(dir, path.join(dir, slug));
+    }
+  }
+  const userBinDir = path.join(homeDir, ".openagents", "bin");
+  candidateDirs.push(userBinDir);
+
+  const seenDirs = new Set<string>();
+  const normalizedDirs: string[] = [];
+  for (const dir of candidateDirs) {
+    const resolved = path.resolve(dir);
+    if (seenDirs.has(resolved)) continue;
+    seenDirs.add(resolved);
+    normalizedDirs.push(resolved);
+  }
+
+  const fileNames = opts.allowCuFallback
+    ? [spec.kernelFile, spec.fallbackSourceFile]
+    : [spec.kernelFile];
+
+  for (const fileName of fileNames) {
+    for (const dir of normalizedDirs) {
+      const candidate = path.join(dir, fileName);
+      if (!isNonEmptyFileSync(candidate)) continue;
+      if (dir === path.resolve(userBinDir) && isManagedKernelStaleForTag(candidate, expectedTag)) {
+        continue;
+      }
+      return candidate;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Lazily ensure the exact precompiled CUDA `.ptxb` kernel blob for `kind` (`pq4a`,
+ * `glimmer`, or `nemochonk`) is installed on disk with SHA-256 verification.
+ *
+ * - Returns immediately with zero network I/O on non-CUDA platforms (`darwin`) or on
+ *   local cache / `PSIONIC_DIR` / `OA_PSIONIC_*_KERNELS` / bundled hits.
+ * - On CUDA platforms when absent, fetches either a pinned per-model standalone kernel
+ *   asset (when published) or extracts strictly the single requested `.ptxb` member from
+ *   the SHA-256-verified pinned `OpenAgentsInc/psionic` release archive into
+ *   `~/.openagents/bin/` atomically.
+ */
+export async function ensurePsionicCudaKernel(
+  kind: PsionicCudaKernelKind,
+  opts: EnsurePsionicCudaKernelOptions = {},
+): Promise<EnsurePsionicCudaKernelResult> {
+  const platform = opts.platform ?? process.platform;
+  if (platform === "darwin") {
+    return {
+      installed: true,
+      downloaded: false,
+      kernelsPath: null,
+      source: "not-needed",
+    };
+  }
+
+  const arch = opts.arch ?? process.arch;
+  const env = opts.env ?? process.env;
+  const homeDir = opts.homeDir ?? os.homedir();
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const slug = platformTargetSlug(platform, arch);
+  const spec = PSIONIC_CUDA_KERNEL_ASSETS[kind];
+  const tag = opts.releaseOverride?.tag ?? PSIONIC_SIDECAR_RELEASE.tag;
+
+  const existing = resolveLocalCudaKernelPath(kind, {
+    homeDir,
+    env,
+    platform,
+    arch,
+    binaryPath: opts.binaryPath,
+    bundledBinDirs: opts.bundledBinDirs,
+    releaseTag: tag,
+    allowCuFallback: false,
+  });
+  if (existing) {
+    return {
+      installed: true,
+      downloaded: false,
+      kernelsPath: existing,
+      source: "local-cache",
+    };
+  }
+
+  const baseUrl = (
+    env["OA_PSIONIC_RELEASE_BASE_URL"]?.trim() ||
+    `https://github.com/${PSIONIC_SIDECAR_RELEASE.repo}/releases/download/${tag}`
+  ).replace(/\/+$/, "");
+
+  const expectedKernelSha =
+    opts.releaseOverride?.kernelSha256 ?? spec.sha256ByPlatform[slug];
+  const binDir = path.join(homeDir, ".openagents", "bin");
+  const destPath = path.join(binDir, spec.kernelFile);
+  const sizeBytes = spec.uncompressedBytesByPlatform[slug];
+  const sizeLabel =
+    typeof sizeBytes === "number" && sizeBytes > 0
+      ? ` (~${Math.max(1, Math.round(sizeBytes / (1024 * 1024)))} MB)`
+      : "";
+
+  const standaloneAsset =
+    opts.releaseOverride?.standaloneAsset ?? spec.standaloneAssetByPlatform?.[slug];
+
+  if (standaloneAsset) {
+    await fsp.mkdir(binDir, { recursive: true, mode: 0o755 });
+    const url = `${baseUrl}/${standaloneAsset.filename}`;
+    opts.onProgress?.(
+      `Downloading ${spec.label} CUDA kernels (${spec.kernelFile}${sizeLabel})…`,
+    );
+    const res = await fetchImpl(url);
+    if (!res.ok) {
+      return {
+        installed: false,
+        downloaded: false,
+        kernelsPath: null,
+        source: "unavailable",
+        reason: `Failed to download ${standaloneAsset.filename} (HTTP ${res.status}).`,
+      };
+    }
+    const rawBuf = Buffer.from(await res.arrayBuffer());
+    const rawSha = crypto.createHash("sha256").update(rawBuf).digest("hex");
+    if (rawSha !== standaloneAsset.sha256) {
+      return {
+        installed: false,
+        downloaded: false,
+        kernelsPath: null,
+        source: "unavailable",
+        reason: `SHA-256 mismatch for ${standaloneAsset.filename} (expected ${standaloneAsset.sha256.slice(0, 12)}, got ${rawSha.slice(0, 12)}).`,
+      };
+    }
+    const kernelBuf = standaloneAsset.gzip ? zlib.gunzipSync(rawBuf) : rawBuf;
+    if (expectedKernelSha) {
+      const kernelSha = crypto.createHash("sha256").update(kernelBuf).digest("hex");
+      if (kernelSha !== expectedKernelSha) {
+        return {
+          installed: false,
+          downloaded: false,
+          kernelsPath: null,
+          source: "unavailable",
+          reason: `SHA-256 mismatch for extracted ${spec.kernelFile} (expected ${expectedKernelSha.slice(0, 12)}, got ${kernelSha.slice(0, 12)}).`,
+        };
+      }
+    }
+    const tmpDest = `${destPath}.${process.pid}.tmp`;
+    await fsp.writeFile(tmpDest, kernelBuf, { mode: 0o644 });
+    await fsp.rename(tmpDest, destPath);
+    await fsp.writeFile(kernelReleaseTagStampPath(binDir, spec.kernelFile), `${tag}\n`, "utf8");
+    return {
+      installed: true,
+      downloaded: true,
+      kernelsPath: destPath,
+      source: "standalone-asset",
+    };
+  }
+
+  const bundleAsset = opts.releaseOverride?.bundleAsset ?? PSIONIC_SIDECAR_RELEASE.assets[slug];
+  if (!bundleAsset) {
+    return {
+      installed: false,
+      downloaded: false,
+      kernelsPath: null,
+      source: "unavailable",
+      reason: `No prebuilt CUDA kernels pinned for ${slug} yet.`,
+    };
+  }
+
+  await fsp.mkdir(binDir, { recursive: true, mode: 0o755 });
+  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "oa-psionic-kernel-"));
+  const tarballPath = path.join(tmpDir, bundleAsset.filename);
+  const unpackDir = path.join(tmpDir, "unpacked");
+
+  try {
+    const url = `${baseUrl}/${bundleAsset.filename}`;
+    opts.onProgress?.(
+      `Downloading ${spec.label} CUDA kernels (${spec.kernelFile}${sizeLabel})…`,
+    );
+    const res = await fetchImpl(url);
+    if (!res.ok) {
+      return {
+        installed: false,
+        downloaded: false,
+        kernelsPath: null,
+        source: "unavailable",
+        reason: `Failed to download ${bundleAsset.filename} (HTTP ${res.status}).`,
+      };
+    }
+    const archiveBuf = Buffer.from(await res.arrayBuffer());
+    const archiveSha = crypto.createHash("sha256").update(archiveBuf).digest("hex");
+    if (archiveSha !== bundleAsset.sha256) {
+      return {
+        installed: false,
+        downloaded: false,
+        kernelsPath: null,
+        source: "unavailable",
+        reason: `SHA-256 mismatch for ${bundleAsset.filename} (expected ${bundleAsset.sha256.slice(0, 12)}, got ${archiveSha.slice(0, 12)}).`,
+      };
+    }
+
+    await fsp.writeFile(tarballPath, archiveBuf);
+    const listed = await execFileAsync("tar", ["-tzf", tarballPath], {
+      timeout: 30_000,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    const tarMembers = listed.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const targetMember = tarMembers.find((member) => {
+      if (member.startsWith("/") || member.includes("..")) return false;
+      return path.posix.basename(member) === spec.kernelFile;
+    });
+    if (!targetMember) {
+      return {
+        installed: false,
+        downloaded: false,
+        kernelsPath: null,
+        source: "unavailable",
+        reason: `Kernel '${spec.kernelFile}' was not found inside ${bundleAsset.filename}.`,
+      };
+    }
+
+    await fsp.mkdir(unpackDir, { recursive: true });
+    await execFileAsync("tar", ["-C", unpackDir, "-xzf", tarballPath, targetMember], {
+      timeout: 60_000,
+    });
+    const extractedPath = path.join(unpackDir, targetMember);
+    if (!isNonEmptyFileSync(extractedPath)) {
+      return {
+        installed: false,
+        downloaded: false,
+        kernelsPath: null,
+        source: "unavailable",
+        reason: `Extracted kernel '${spec.kernelFile}' is missing or empty.`,
+      };
+    }
+
+    if (expectedKernelSha) {
+      const extractedSha = await new Promise<string>((resolve, reject) => {
+        const hash = crypto.createHash("sha256");
+        const stream = fs.createReadStream(extractedPath);
+        stream.on("data", (chunk) => hash.update(chunk));
+        stream.on("end", () => resolve(hash.digest("hex")));
+        stream.on("error", reject);
+      });
+      if (extractedSha !== expectedKernelSha) {
+        return {
+          installed: false,
+          downloaded: false,
+          kernelsPath: null,
+          source: "unavailable",
+          reason: `SHA-256 mismatch for ${spec.kernelFile} (expected ${expectedKernelSha.slice(0, 12)}, got ${extractedSha.slice(0, 12)}).`,
+        };
+      }
+    }
+
+    const tmpDest = `${destPath}.${process.pid}.tmp`;
+    await fsp.copyFile(extractedPath, tmpDest);
+    await fsp.chmod(tmpDest, 0o644).catch(() => {});
+    await fsp.rename(tmpDest, destPath);
+    await fsp.writeFile(kernelReleaseTagStampPath(binDir, spec.kernelFile), `${tag}\n`, "utf8");
+
+    return {
+      installed: true,
+      downloaded: true,
+      kernelsPath: destPath,
+      source: "release-bundle",
+    };
+  } finally {
+    await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 /**
  * Fallback downloader for `--no-optional` installs: fetches the SHA-256-verified pinned
  * `OpenAgentsInc/psionic` GitHub Release tarball and installs binaries + kernels into
@@ -745,6 +1219,7 @@ export async function ensurePsionicReleaseBinaries(
   const fetchImpl = opts.fetchImpl ?? fetch;
   const slug = platformTargetSlug(platform, arch);
   const binDir = path.join(homeDir, ".openagents", "bin");
+  const allowedKernelKinds = opts.onlyKernelKinds ? new Set(opts.onlyKernelKinds) : undefined;
 
   const asset = PSIONIC_SIDECAR_RELEASE.assets[slug];
   if (!asset) {
@@ -755,9 +1230,10 @@ export async function ensurePsionicReleaseBinaries(
     };
   }
 
-  const baseUrl =
+  const baseUrl = (
     env["OA_PSIONIC_RELEASE_BASE_URL"]?.trim() ||
-    `https://github.com/${PSIONIC_SIDECAR_RELEASE.repo}/releases/download/${PSIONIC_SIDECAR_RELEASE.tag}`;
+    `https://github.com/${PSIONIC_SIDECAR_RELEASE.repo}/releases/download/${PSIONIC_SIDECAR_RELEASE.tag}`
+  ).replace(/\/+$/, "");
   const url = `${baseUrl}/${asset.filename}`;
 
   await fsp.mkdir(binDir, { recursive: true, mode: 0o755 });
@@ -791,6 +1267,12 @@ export async function ensurePsionicReleaseBinaries(
 
     const entries = await fsp.readdir(unpackDir);
     for (const entry of entries) {
+      if (allowedKernelKinds && (entry.endsWith(".ptxb") || entry.endsWith(".cu"))) {
+        const entryKind = kernelKindForKernelFile(entry);
+        if (!entryKind || !allowedKernelKinds.has(entryKind)) {
+          continue;
+        }
+      }
       const src = path.join(unpackDir, entry);
       const st = await fsp.stat(src);
       if (!st.isFile()) continue;
@@ -804,6 +1286,13 @@ export async function ensurePsionicReleaseBinaries(
         await fsp.chmod(tmpDest, 0o755);
       }
       await fsp.rename(tmpDest, dest);
+      if (entry.endsWith(".ptxb")) {
+        await fsp.writeFile(
+          kernelReleaseTagStampPath(binDir, entry),
+          `${PSIONIC_SIDECAR_RELEASE.tag}\n`,
+          "utf8",
+        );
+      }
     }
 
     return { installed: true, binDir };

@@ -76,15 +76,27 @@ psi resume
 | `/mcp`, `/skills` | Connect MCP servers and invoke workspace/global `SKILL.md` skills |
 | `/theme [dark\|light\|none]` | Switch terminal color theme live |
 
-## Supported Platforms
+## Supported Platforms & Install Sizes
 
-| Platform | Target | Local Inference Bundled |
-| --- | --- | --- |
-| macOS (Apple Silicon) | `darwin-arm64` | Apple Metal (PQ4A, Muse Glimmer 1.5, Mistral 5 Nano) |
-| macOS (Intel) | `darwin-x64` | Cloud & loopback servers |
-| Linux (x86_64) | `linux-x64` | NVIDIA CUDA (PQ4A, Mistral 5 Nano) |
-| Linux (ARM64) | `linux-arm64` | Cloud & loopback servers |
-| Windows (x86_64) | `win32-x64` | Cloud & loopback servers |
+Cloud-only and headless runs (`npx psionic-code login`, `npx psionic-code -p "..."`) install **only** the lean base platform package — precompiled NVIDIA CUDA kernel blobs (`*.ptxb`, ~331 MiB combined) are **not** downloaded until you run local setup (`psi setup`, `psi models install <pack>`) or boot a local CUDA model.
+
+| Platform | Target | Base CLI Install (Unpacked) | Local Inference Runtime |
+| --- | --- | --- | --- |
+| macOS (Apple Silicon) | `darwin-arm64` | ~219 MB | Apple Metal bundled (~17 MB sidecars + `.metal` shaders) |
+| macOS (Intel) | `darwin-x64` | ~207 MB | Cloud & loopback servers |
+| Linux (x86_64) | `linux-x64` | ~227 MB *(down from ~545 MB)* | Lightweight CUDA sidecars bundled (~7.5 MB); `.ptxb` kernels fetched on demand |
+| Linux (ARM64) | `linux-arm64` | ~220 MB | Cloud & loopback servers (CUDA `.ptxb` kernels on demand) |
+| Windows (x86_64) | `win32-x64` | ~226 MB | Cloud & loopback servers (CUDA `.ptxb` kernels on demand) |
+
+### On-Demand Local Model Packs & CUDA Kernel Sizes
+
+When installing or booting a local model on Linux/Windows CUDA, only that model's SHA-256-verified `.ptxb` kernel blob is downloaded once and cached in `~/.openagents/bin/` (override locally via `PSIONIC_DIR`, `OA_PSIONIC_PREBUILT_DIR`, or `OA_PSIONIC_<MODEL>_KERNELS`):
+
+| Model Pack | CLI Install Command | On-Demand CUDA Kernel (`.ptxb`) | Model Weights (Disk) |
+| --- | --- | --- | --- |
+| `pq4a` (Qwen4-35B-A3B + DFlash2) | `psi models install pq4a` | `qwen4-kernels-cuda.ptxb` (~265 MiB) | ~20–36 GB |
+| `muse-glimmer-1.5` (30B + DFlash2) | `psi models install muse-glimmer-1.5` | `glimmer-kernels-cuda.ptxb` (~46 MiB) | ~17–20 GB |
+| `mistral-5-nano` (NemoChonk 95B-A7B) | `psi models install mistral-5-nano` | `nemochonk-kernels-cuda.ptxb` (~20 MiB) | ~54 GB |
 
 ## Links
 

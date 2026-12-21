@@ -13,9 +13,12 @@ import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import {
+  ensurePsionicCudaKernel,
   ensurePsionicReleaseBinaries,
+  kernelKindForEngineBinary,
   resolveBundledPsionicBinDirs,
-  resolveExecutableInDirs
+  resolveExecutableInDirs,
+  resolveLocalCudaKernelPath
 } from "@openagentsinc/agent/sidecars/binaryResolver.ts"
 import {
   MISTRAL_5_NANO_COMPANIONS,
@@ -859,11 +862,52 @@ export function startBackgroundModelPackDownload(
             freeDiskBytes: 0
           })!
         planned = buildPlannedPack(PQ4A_MODEL_PACK, base)
-        const bundledBinDirs = resolveBundledPsionicBinDirs({ env })
-        const qwenPaths = resolveSharedQwen4Paths({ homeDir, env, bundledBinDirs })
-        if (!qwenPaths.binaryPath && options.fetchImpl === undefined) {
-          await ensurePsionicReleaseBinaries({ homeDir, env }).catch(() => {})
-        }
+      }
+
+      const bundledBinDirs = resolveBundledPsionicBinDirs({ env })
+      const userBinDir = path.join(homeDir, ".openagents", "bin")
+      const exeSuffix = process.platform === "win32" ? ".exe" : ""
+      const packKind = kernelKindForEngineBinary(planned.pack.engineBinary)
+      const resolvedBin =
+        planned.pack.engineBinary === "psionic-qwen4-serve"
+          ? resolveSharedQwen4Paths({ homeDir, env, bundledBinDirs }).binaryPath
+          : resolveExecutableInDirs(`${planned.pack.engineBinary}${exeSuffix}`, [
+              ...bundledBinDirs,
+              userBinDir
+            ])
+      if (!resolvedBin && options.fetchImpl === undefined) {
+        await ensurePsionicReleaseBinaries({
+          homeDir,
+          env,
+          ...(packKind ? { onlyKernelKinds: [packKind] } : {})
+        }).catch(() => {})
+      } else if (
+        process.platform !== "darwin" &&
+        packKind !== undefined &&
+        options.fetchImpl === undefined &&
+        resolveLocalCudaKernelPath(packKind, {
+          homeDir,
+          env,
+          binaryPath: resolvedBin ?? undefined,
+          bundledBinDirs
+        }) === null
+      ) {
+        await ensurePsionicCudaKernel(packKind, {
+          homeDir,
+          env,
+          binaryPath: resolvedBin ?? undefined,
+          bundledBinDirs,
+          onProgress: (msg) => {
+            const rec = activeJobs.get(modelId)
+            if (!rec) return
+            rec.snapshot = {
+              ...rec.snapshot,
+              phase: "downloading",
+              itemLabel: msg
+            }
+            emitJobUpdate(rec.snapshot)
+          }
+        }).catch(() => {})
       }
 
       await downloadLocalModelPack(planned, {

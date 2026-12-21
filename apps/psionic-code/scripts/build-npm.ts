@@ -55,6 +55,34 @@ export interface PlatformTargetSpec {
   readonly optionalNativeFiles: readonly string[]
 }
 
+/**
+ * Precompiled CUDA PTX/CUBIN kernel blobs (`*.ptxb`, ~331 MiB combined) are NEVER
+ * bundled inside base `@openagentsinc/psionic-code-<platform>` npm packages so
+ * Cloud-only / headless / CI `npx` installs stay lean (#14990). They are fetched
+ * lazily with SHA-256 verification on `setup`, `models install <pack>`, or first
+ * local CUDA sidecar launch into `~/.openagents/bin/`.
+ */
+export const LAZY_CUDA_KERNEL_FILES = [
+  "qwen4-kernels-cuda.ptxb",
+  "glimmer-kernels-cuda.ptxb",
+  "nemochonk-kernels-cuda.ptxb"
+] as const
+
+export function isLazyCudaKernelFile(fileName: string): boolean {
+  return path.basename(fileName).toLowerCase().endsWith(".ptxb")
+}
+
+export function assertPlatformPackageExcludesLazyCudaKernels(pkgDir: string): void {
+  const binDir = path.join(pkgDir, "bin")
+  if (!fs.existsSync(binDir)) return
+  const offending = fs.readdirSync(binDir).filter((name) => isLazyCudaKernelFile(name))
+  if (offending.length > 0) {
+    throw new Error(
+      `[build-npm] Refusing to bundle lazy CUDA kernel blob(s) in base platform package (${pkgDir}): ${offending.join(", ")}`
+    )
+  }
+}
+
 export const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
   {
     slug: "darwin-arm64",
@@ -97,11 +125,8 @@ export const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
     nativeFiles: [
       "openagents-swarm",
       "psionic-qwen4-serve",
-      "qwen4-kernels-cuda.ptxb",
       "psionic-nemochonk-serve",
-      "nemochonk-kernels-cuda.ptxb",
-      "psionic-glimmer-serve",
-      "glimmer-kernels-cuda.ptxb"
+      "psionic-glimmer-serve"
     ],
     optionalNativeFiles: []
   },
@@ -116,11 +141,8 @@ export const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
     nativeFiles: ["openagents-swarm"],
     optionalNativeFiles: [
       "psionic-qwen4-serve",
-      "qwen4-kernels-cuda.ptxb",
       "psionic-nemochonk-serve",
-      "nemochonk-kernels-cuda.ptxb",
-      "psionic-glimmer-serve",
-      "glimmer-kernels-cuda.ptxb"
+      "psionic-glimmer-serve"
     ]
   },
   {
@@ -134,11 +156,8 @@ export const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
     nativeFiles: [],
     optionalNativeFiles: [
       "psionic-qwen4-serve.exe",
-      "qwen4-kernels-cuda.ptxb",
       "psionic-nemochonk-serve.exe",
-      "nemochonk-kernels-cuda.ptxb",
       "psionic-glimmer-serve.exe",
-      "glimmer-kernels-cuda.ptxb",
       "openagents-swarm.exe"
     ]
   }
@@ -978,6 +997,11 @@ function buildPlatformPackage(
 
   const requiredSet = new Set(spec.nativeFiles)
   for (const file of [...spec.nativeFiles, ...spec.optionalNativeFiles]) {
+    if (isLazyCudaKernelFile(file)) {
+      throw new Error(
+        `[build-npm] Refusing to stage lazy CUDA kernel blob '${file}' into base platform package ${spec.npmName} (#14990).`
+      )
+    }
     const src = resolveNativeSidecarPath(spec, binDir, file)
     if (!src) {
       if (requiredSet.has(file)) {
@@ -998,6 +1022,8 @@ function buildPlatformPackage(
       staged.push(file)
     }
   }
+
+  assertPlatformPackageExcludesLazyCudaKernels(pkgDir)
 
   const pkgJson = {
     name: spec.npmName,

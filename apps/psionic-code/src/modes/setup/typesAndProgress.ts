@@ -4,9 +4,12 @@
 import os from "node:os"
 import path from "node:path"
 import {
+  ensurePsionicCudaKernel,
   ensurePsionicReleaseBinaries,
+  kernelKindForEngineBinary,
   resolveBundledPsionicBinDirs,
-  resolveExecutableInDirs
+  resolveExecutableInDirs,
+  resolveLocalCudaKernelPath
 } from "@openagentsinc/agent/sidecars/binaryResolver.ts"
 import type { PsionicHardwareSelectionReport } from "@openagentsinc/agent/sidecars/catalog.ts"
 import {
@@ -289,6 +292,7 @@ export interface RunFirstRunOnboardingOptions {
     | undefined
   readonly downloadPackFn?: typeof downloadLocalModelPack | undefined
   readonly ensureBinariesFn?: typeof ensurePsionicReleaseBinaries | undefined
+  readonly ensureCudaKernelFn?: typeof ensurePsionicCudaKernel | undefined
 }
 
 export const MUTED_HEX = "#8a94a6"
@@ -469,28 +473,60 @@ export async function installPlannedPack(
     readonly interactive: boolean
     readonly downloadPackFn: typeof downloadLocalModelPack
     readonly ensureBinariesFn: typeof ensurePsionicReleaseBinaries
+    readonly ensureCudaKernelFn?: typeof ensurePsionicCudaKernel | undefined
+    readonly platform?: NodeJS.Platform | undefined
+    readonly arch?: string | undefined
   }
 ): Promise<boolean> {
-  const bundledBinDirs = resolveBundledPsionicBinDirs({ env: options.env })
+  const platform = options.platform ?? process.platform
+  const arch = options.arch ?? process.arch
+  const ensureCudaKernelFn = options.ensureCudaKernelFn ?? ensurePsionicCudaKernel
+  const bundledBinDirs = resolveBundledPsionicBinDirs({ env: options.env, platform, arch })
   const paths = resolveSharedQwen4Paths({
     homeDir: options.homeDir,
     env: options.env,
+    platform,
+    arch,
     bundledBinDirs
   })
 
   const userBinDir = path.join(options.homeDir, ".openagents", "bin")
-  const needsQwen4Binaries =
-    planned.pack.engineBinary === "psionic-qwen4-serve" && (!paths.binaryPath || !paths.kernelsPath)
-  const needsDecisionBinary =
-    planned.pack.engineBinary === "psionic-decision-serve" &&
-    resolveExecutableInDirs("psionic-decision-serve", [...bundledBinDirs, userBinDir]) === null
+  const searchDirs = [...bundledBinDirs, userBinDir]
+  const exeSuffix = platform === "win32" ? ".exe" : ""
+  const engineBinaryName = `${planned.pack.engineBinary}${exeSuffix}`
+  const kernelKind = kernelKindForEngineBinary(planned.pack.engineBinary)
+
+  const resolvedBinaryPath =
+    planned.pack.engineBinary === "psionic-qwen4-serve"
+      ? paths.binaryPath
+      : resolveExecutableInDirs(engineBinaryName, searchDirs)
+
+  const missingBinary = !resolvedBinaryPath
+  const missingDarwinQwen4Kernels =
+    platform === "darwin" &&
+    planned.pack.engineBinary === "psionic-qwen4-serve" &&
+    !paths.kernelsPath
+  const missingCudaKernel =
+    platform !== "darwin" &&
+    kernelKind !== undefined &&
+    resolveLocalCudaKernelPath(kernelKind, {
+      homeDir: options.homeDir,
+      env: options.env,
+      platform,
+      arch,
+      binaryPath: resolvedBinaryPath ?? undefined,
+      bundledBinDirs
+    }) === null
+
+  const needsFullSidecarBundle = missingBinary || missingDarwinQwen4Kernels
+  const needsLazyCudaKernelOnly = !needsFullSidecarBundle && missingCudaKernel
 
   const useColor = supportsAnsiColor(options.env, options.interactive)
   const termCols = resolveTerminalColumns(options.env)
 
   let phase: "sidecar" | "download" =
-    needsQwen4Binaries || needsDecisionBinary ? "sidecar" : "download"
-  let sidecarStatus = "Initializing…"
+    needsFullSidecarBundle || needsLazyCudaKernelOnly ? "sidecar" : "download"
+  let sidecarStatus = needsLazyCudaKernelOnly ? "Preparing CUDA kernels…" : "Initializing…"
   let latestEvent: LocalPackDownloadProgress | undefined
 
   const renderLiveStatusLines = (frameIndex: number, maxStatusCols: number): readonly string[] => {
@@ -568,17 +604,42 @@ export async function installPlannedPack(
       options.writeOut(`  ${planned.pack.shortName} (${formatPackSummary(planned)})\n`)
     }
 
-    if (needsQwen4Binaries || needsDecisionBinary) {
+    if (needsFullSidecarBundle) {
       const binRes = await options.ensureBinariesFn({
         homeDir: options.homeDir,
         env: options.env,
+        platform,
+        arch,
+        ...(kernelKind ? { onlyKernelKinds: [kernelKind] } : {}),
         onProgress: (msg) => {
           sidecarStatus = msg.replace(/^Downloading Psionic\s+/i, "Downloading ")
+          if (!loader) {
+            options.writeOut(`  ${msg}\n`)
+          }
           loader?.refresh()
         }
       })
       if (!binRes.installed) {
         binaryWarn = `  Note: sidecar missing (${binRes.reason ?? "install platform package"}).\n`
+      }
+    } else if (needsLazyCudaKernelOnly && kernelKind) {
+      const kernelRes = await ensureCudaKernelFn(kernelKind, {
+        homeDir: options.homeDir,
+        env: options.env,
+        platform,
+        arch,
+        binaryPath: resolvedBinaryPath ?? undefined,
+        bundledBinDirs,
+        onProgress: (msg) => {
+          sidecarStatus = msg
+          if (!loader) {
+            options.writeOut(`  ${msg}\n`)
+          }
+          loader?.refresh()
+        }
+      })
+      if (!kernelRes.installed) {
+        binaryWarn = `  Note: CUDA kernels missing (${kernelRes.reason ?? "download failed"}).\n`
       }
     }
 

@@ -193,21 +193,44 @@ export function discoverInstalledMuseGlimmerModel(opts: {
   })
   if (!glimmerBin || !isExecutableFile(glimmerBin)) return undefined
 
+  const explicitGlimmerKernels =
+    env["OA_PSIONIC_GLIMMER_KERNELS"]?.trim() || env["GLIMMER_KERNELS_PATH"]?.trim()
   const kernelNames =
     process.platform === "darwin"
       ? ["glimmer-kernels.metal", "glimmer-kernels-cuda.ptxb", "glimmer-kernels-cuda.cu"]
       : ["glimmer-kernels-cuda.ptxb", "glimmer-kernels-cuda.cu", "glimmer-kernels.metal"]
-  const kernelDirs = [path.dirname(glimmerBin), path.join(homeDir, ".openagents", "bin")]
-  let glimmerKernels: string | undefined
-  for (const kn of kernelNames) {
-    for (const kd of kernelDirs) {
-      const hit = existingFile(path.join(kd, kn))
-      if (hit) {
-        glimmerKernels = hit
-        break
+  const psionicDir = env["PSIONIC_DIR"]?.trim()
+  const prebuiltDir = env["OA_PSIONIC_PREBUILT_DIR"]?.trim()
+  const slug = `${process.platform}-${process.arch}`
+  const kernelDirs = [
+    ...(psionicDir
+      ? [
+          psionicDir,
+          path.join(psionicDir, slug),
+          path.join(psionicDir, "psionic", "build"),
+          path.join(psionicDir, "psionic", "build", `stage-${slug}`),
+          path.join(psionicDir, "build")
+        ]
+      : []),
+    ...(prebuiltDir ? [prebuiltDir, path.join(prebuiltDir, slug)] : []),
+    path.dirname(glimmerBin),
+    ...bundledBinDirs,
+    path.join(homeDir, ".openagents", "bin")
+  ]
+  let glimmerKernels: string | undefined = explicitGlimmerKernels
+    ? existingFile(explicitGlimmerKernels)
+    : undefined
+  if (!glimmerKernels) {
+    for (const kn of kernelNames) {
+      for (const kd of kernelDirs) {
+        const hit = existingFile(path.join(kd, kn))
+        if (hit) {
+          glimmerKernels = hit
+          break
+        }
       }
+      if (glimmerKernels) break
     }
-    if (glimmerKernels) break
   }
 
   const glimmerBackend =

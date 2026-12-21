@@ -3,7 +3,10 @@
  */
 import os from "node:os"
 import readline from "node:readline/promises"
-import { ensurePsionicReleaseBinaries } from "@openagentsinc/agent/sidecars/binaryResolver.ts"
+import {
+  ensurePsionicCudaKernel,
+  ensurePsionicReleaseBinaries
+} from "@openagentsinc/agent/sidecars/binaryResolver.ts"
 import type { PsionicHardwareSelectionReport } from "@openagentsinc/agent/sidecars/catalog.ts"
 import { probeHardware } from "@openagentsinc/agent/sidecars/hardware.ts"
 import {
@@ -65,6 +68,7 @@ export async function runFirstRunOnboarding(
   const runCloudLoginFn = options.runCloudLoginFn
   const downloadPackFn = options.downloadPackFn ?? downloadLocalModelPack
   const ensureBinariesFn = options.ensureBinariesFn ?? ensurePsionicReleaseBinaries
+  const ensureCudaKernelFn = options.ensureCudaKernelFn ?? ensurePsionicCudaKernel
   const interactive = options.writeOut === undefined && Boolean(process.stdout.isTTY)
 
   let rl: readline.Interface | undefined
@@ -155,7 +159,8 @@ export async function runFirstRunOnboarding(
             writeErr,
             interactive,
             downloadPackFn,
-            ensureBinariesFn
+            ensureBinariesFn,
+            ensureCudaKernelFn
           })
           if (!ok) return { action: "cancelled" }
         }
@@ -246,7 +251,8 @@ export async function runFirstRunOnboarding(
           writeErr,
           interactive,
           downloadPackFn,
-          ensureBinariesFn
+          ensureBinariesFn,
+          ensureCudaKernelFn
         })
         if (!ok) return { action: "cancelled" }
       }
@@ -457,7 +463,8 @@ export async function runModelsCli(options: {
         writeErr,
         interactive: options.writeOut === undefined && Boolean(process.stdout.isTTY),
         downloadPackFn: downloadLocalModelPack,
-        ensureBinariesFn: ensurePsionicReleaseBinaries
+        ensureBinariesFn: ensurePsionicReleaseBinaries,
+        ensureCudaKernelFn: ensurePsionicCudaKernel
       })
       if (!ok) return 1
     }
