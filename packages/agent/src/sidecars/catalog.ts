@@ -898,28 +898,33 @@ export const QWEN4_PQ4A_LORA_COMPANION: PsionicCompanionFile = {
   },
 };
 
-/** DFlash2 B=8 (K=7) parallel block-diffusion speculative drafter weights stored in `~/.openagents/models/qwen4-35b-a3b/dflash2/`. */
+/** Legacy vanilla base-model `RadixArk/Qwen4-35B-A3B-Dflash2` file size (`790,326,352` B) & SHA-256 for auto-upgrade detection. */
+export const QWEN4_RADIXARK_BASE_DFLASH2_BYTES = 790_326_352;
+export const QWEN4_RADIXARK_BASE_DFLASH2_SHA256 =
+  "50dd263ecee4e8e8ec26c1a7c3d3b9630450305483c35cad2f4b60cb7ad3dc9d";
+
+/** On-policy Soft-KL distilled DFlash2 B=8 (K=7) parallel block-diffusion speculative drafter weights stored in `~/.openagents/models/qwen4-35b-a3b/dflash2/`. */
 export const QWEN4_DFLASH2_COMPANION: PsionicCompanionFile = {
   id: "qwen4-dflash2-b8",
-  name: "Qwen4 DFlash2 Speculative Drafter (B=8)",
+  name: "Psionic Qwen 4 DFlash2 Speculative Drafter (B=8)",
   baseVariantId: QWEN4_35B_A3B_Q4KM.id,
   fileName: "model.safetensors",
   downloadURL:
-    "https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2/resolve/162f0a55c9d0649a91eaf7d4514df15f6c5c95c8/model.safetensors",
-  sourceURL: "https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2",
-  bytes: 790_326_352,
-  expectedBytes: 790_326_352,
-  sha256: "50dd263ecee4e8e8ec26c1a7c3d3b9630450305483c35cad2f4b60cb7ad3dc9d",
+    "https://huggingface.co/OpenAgents/psionic-qwen4-dflash2/resolve/5113d9cd09a25fcc1bf06bccd7ae8dd45d329231/model.safetensors",
+  sourceURL: "https://huggingface.co/OpenAgents/psionic-qwen4-dflash2",
+  bytes: 790_326_328,
+  expectedBytes: 790_326_328,
+  sha256: "40dd3fc7aa8072e70ac5a47e1711b9690f22d0399b1a9040b0ec936b128e7e97",
   diskHeadroomBytes: DEFAULT_DISK_HEADROOM_BYTES,
   description:
-    "5-layer DFlash2 B=8 (K=7) block-diffusion speculative drafter for 3-4x faster local PQ4A coding decode (+754 MiB).",
+    "On-policy Soft-KL distilled 5-layer DFlash2 B=8 (K=7) block-diffusion speculative drafter for PQ4A (+58% TS/Effect v4 tok/s over vanilla base drafter, +754 MiB).",
   optional: true,
   modelFamily: "qwen4-35b-a3b",
   installDirName: `${QWEN4_MODEL_DIR_NAME}/dflash2`,
   swarm: {
-    piecesRoot: "147a5a34ecdf99585b12101a430e0a7714df0beb0db49b9132b29c87832014ab",
-    infohashV2: "df76c82cd14915557aa45f4905718ec3ad945d92ff005f78f4b84d0bd1f162e1",
-    repoInfohashV1: "78ae91b989aee46f0dab00c0107e70cb76096379",
+    piecesRoot: "a663bc12d69a0331c1449c901ee033db5c8b696028d4e5c9a04a5b744e53c71f",
+    infohashV2: "62f427a800a5b4f8d2509eeed1a22ee5503a17fc5038ae25070c3ab97065968a",
+    repoInfohashV1: "2556c71ab6e89512dfb354d88f6890b719998848",
     pathInRepoTorrent: "model.safetensors",
   },
 };
@@ -927,12 +932,12 @@ export const QWEN4_DFLASH2_COMPANION: PsionicCompanionFile = {
 /** DFlash2 B=8 drafter architecture configuration stored alongside `model.safetensors` in `~/.openagents/models/qwen4-35b-a3b/dflash2/`. */
 export const QWEN4_DFLASH2_CONFIG_COMPANION: PsionicCompanionFile = {
   id: "qwen4-dflash2-b8-config",
-  name: "Qwen4 DFlash2 Config",
+  name: "Psionic Qwen 4 DFlash2 Config",
   baseVariantId: QWEN4_35B_A3B_Q4KM.id,
   fileName: "config.json",
   downloadURL:
-    "https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2/resolve/162f0a55c9d0649a91eaf7d4514df15f6c5c95c8/config.json",
-  sourceURL: "https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2",
+    "https://huggingface.co/OpenAgents/psionic-qwen4-dflash2/resolve/5113d9cd09a25fcc1bf06bccd7ae8dd45d329231/config.json",
+  sourceURL: "https://huggingface.co/OpenAgents/psionic-qwen4-dflash2",
   bytes: 2_072,
   expectedBytes: 2_072,
   sha256: "62812584d0cb5a1824a8141d7996cd546a97df952fe785a8e6e0c07e96a0801f",
@@ -941,6 +946,12 @@ export const QWEN4_DFLASH2_CONFIG_COMPANION: PsionicCompanionFile = {
   optional: true,
   modelFamily: "qwen4-35b-a3b",
   installDirName: `${QWEN4_MODEL_DIR_NAME}/dflash2`,
+  swarm: {
+    piecesRoot: "62812584d0cb5a1824a8141d7996cd546a97df952fe785a8e6e0c07e96a0801f",
+    infohashV2: "5624dcbe21c774eb719cb71dc4fc4c7b1d27b1da62987aa1677bfc1b906fe29c",
+    repoInfohashV1: "2556c71ab6e89512dfb354d88f6890b719998848",
+    pathInRepoTorrent: "config.json",
+  },
 };
 
 export const QWEN4_COMPANIONS: readonly PsionicCompanionFile[] = [

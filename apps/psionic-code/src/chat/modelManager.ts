@@ -41,7 +41,10 @@ import {
   formatGiB,
   type PlannedLocalModelPack
 } from "@openagentsinc/agent/sidecars/modelPacks.ts"
-import { resolveSharedQwen4Paths } from "@openagentsinc/agent/sidecars/qwen4LocalPaths.ts"
+import {
+  ensurePq4aDflash2Companion,
+  resolveSharedQwen4Paths
+} from "@openagentsinc/agent/sidecars/qwen4LocalPaths.ts"
 import {
   PQ4A_ADAPTER_CONFIG_SHA256,
   PQ4A_ADAPTER_CONFIG_URL,
@@ -332,7 +335,9 @@ export async function inspectLocalModelsCatalog(
             ? `${pq4aBaseVariant.quantization} (${formatGiB(pq4aExpectedBytes)})`
             : "Not on disk",
       companionSummary: qwen4Paths.dflashDir
-        ? "DFlash2 B=8 ready"
+        ? qwen4Paths.dflashLegacyBase
+          ? "DFlash2 B=8 (base · PQ4A update in Re-verify)"
+          : "DFlash2 B=8 ready"
         : `DFlash2 (${formatGiB(QWEN4_DFLASH2_COMPANION.expectedBytes)})`
     },
     hardwareFit: pq4aBaseVariant
@@ -1070,6 +1075,9 @@ export async function redownloadManagedLocalModel(
         homeDir,
         fetchImpl: options.fetchImpl,
         onCompleted: async () => {
+          if (options.fetchImpl === undefined) {
+            await ensurePq4aDflash2Companion({ homeDir, env: options.env }).catch(() => {})
+          }
           await options.onCompleted?.()
         }
       })

@@ -12,7 +12,10 @@ import {
   PSIONIC_COMPANION_CATALOG,
   PSIONIC_MODEL_CATALOG,
   QWEN4_COMPANIONS,
-  QWEN4_MODEL_CATALOG
+  QWEN4_DFLASH2_COMPANION,
+  QWEN4_DFLASH2_CONFIG_COMPANION,
+  QWEN4_MODEL_CATALOG,
+  QWEN4_RADIXARK_BASE_DFLASH2_BYTES
 } from "./catalog.ts"
 import {
   mcpServerNeedsAuth,
@@ -48,6 +51,24 @@ describe("Model & MCP catalog integrity + Tear PBT invariants", () => {
       expect(companion.expectedBytes).toBeGreaterThan(0)
       expect(companion.fileName.trim().length).toBeGreaterThan(0)
     }
+    expect(QWEN4_DFLASH2_COMPANION.downloadURL).toContain(
+      "https://huggingface.co/OpenAgents/psionic-qwen4-dflash2/resolve/"
+    )
+    expect(QWEN4_DFLASH2_COMPANION.expectedBytes).toBe(790_326_328)
+    expect(QWEN4_DFLASH2_COMPANION.expectedBytes).not.toBe(QWEN4_RADIXARK_BASE_DFLASH2_BYTES)
+    expect(QWEN4_DFLASH2_COMPANION.sha256).toBe(
+      "40dd3fc7aa8072e70ac5a47e1711b9690f22d0399b1a9040b0ec936b128e7e97"
+    )
+    expect(QWEN4_DFLASH2_COMPANION.swarm?.piecesRoot).toBe(
+      "a663bc12d69a0331c1449c901ee033db5c8b696028d4e5c9a04a5b744e53c71f"
+    )
+    expect(QWEN4_DFLASH2_COMPANION.swarm?.infohashV2).toBe(
+      "62f427a800a5b4f8d2509eeed1a22ee5503a17fc5038ae25070c3ab97065968a"
+    )
+    expect(QWEN4_DFLASH2_CONFIG_COMPANION.downloadURL).toContain(
+      "https://huggingface.co/OpenAgents/psionic-qwen4-dflash2/resolve/"
+    )
+    expect(QWEN4_DFLASH2_CONFIG_COMPANION.expectedBytes).toBe(2_072)
   })
 
   it("keeps Muse Glimmer 1.5 Q4_K, fractional_q4 W4A8, NVFP4, and BEP-52 swarm locators consistent while excluding fleet BF16 from end-user catalogs", () => {

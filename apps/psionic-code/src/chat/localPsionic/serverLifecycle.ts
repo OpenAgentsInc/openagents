@@ -16,6 +16,7 @@ import {
   sanitizeLinuxElfFileInPlace
 } from "@openagentsinc/agent/sidecars/binaryResolver.ts"
 import { QWEN4_PQ4A_LORA_COMPANION } from "@openagentsinc/agent/sidecars/catalog.ts"
+import { ensurePq4aDflash2Companion } from "@openagentsinc/agent/sidecars/qwen4LocalPaths.ts"
 import {
   PsionicModelStore,
   type PsionicDownloadProgress
@@ -489,10 +490,6 @@ export async function ensureLocalPsionicServer(
       })
     : undefined
 
-  const displayLabel = resolvedLoraPath
-    ? spec.label.replace(" · downloads 86 MB LoRA", "")
-    : spec.label
-
   if (process.platform === "linux") {
     sanitizeLinuxElfFileInPlace(spec.binaryPath)
   }
@@ -537,8 +534,31 @@ export async function ensureLocalPsionicServer(
     }
   }
 
+  const binarySupportsDflash2 =
+    discoveredModernInfo !== undefined || Boolean(helpText?.includes("--dflash2"))
+  const resolvedDflashDir =
+    spec.kind === "pq4a" &&
+    options.fetchImpl === undefined &&
+    options.probeBinaryHelp === undefined &&
+    binarySupportsDflash2 &&
+    existingFile(spec.modelPath)
+      ? await ensurePq4aDflash2Companion({
+          homeDir,
+          dflashDir: spec.dflashDir,
+          onProgress: options.onProgress
+        })
+      : spec.dflashDir
+  const effectiveSpec: InstalledLocalPsionicModel =
+    resolvedDflashDir !== undefined && resolvedDflashDir !== spec.dflashDir
+      ? { ...spec, dflashDir: resolvedDflashDir }
+      : spec
+
+  const displayLabel = resolvedLoraPath
+    ? effectiveSpec.label.replace(" · downloads 86 MB LoRA", "")
+    : effectiveSpec.label
+
   const plans = buildLocalPsionicLaunchPlans(
-    spec,
+    effectiveSpec,
     resolvedLoraPath,
     helpText,
     discoveredModernInfo,

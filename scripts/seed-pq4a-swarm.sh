@@ -4,8 +4,8 @@
 # Verifies and seeds all pinned PQ4A first-run artifacts:
 #   - Qwen4-35B-A3B Q4_K_M (3 shards, 32.9 GB)
 #   - Qwen4-35B-A3B UD-IQ2_XS (2 shards, 24.5 GB)
-#   - PQ4A v24_L11_24 Surgical LoRA (86.3 MiB)
-#   - RadixArk Qwen4-35B-A3B DFlash2 B=8 drafter (754 MiB)
+#   - PQ4A v35_L11_24 Surgical LoRA (86.3 MiB)
+#   - OpenAgents/psionic-qwen4-dflash2 PQ4A-distilled DFlash2 B=8 drafter (754 MiB)
 #
 # Usage:
 #   scripts/seed-pq4a-swarm.sh [--models-dir DIR] [--port PORT] [--max-upload-mbps N] [--publish-nostrface]
@@ -123,26 +123,26 @@ ensure_artifact \
 
 ensure_artifact \
   "psionic-surgical-lora/adapter_model.safetensors" \
-  "https://huggingface.co/OpenAgents/psionic-qwen4-abliterated/resolve/b9e0072b376e3b4fb2f41ab5e9b87cf934539c63/adapter_model.safetensors" \
+  "https://huggingface.co/OpenAgents/psionic-qwen4-abliterated/resolve/c7a246f5b6205fe4f47983460d6179618128955c/adapter_model.safetensors" \
   90470232 \
-  "50236401a20723a7291ce830ea0a22357ec8625dd26fcc4dd7a0a45b0184a62a" \
-  "f6ffa31b9c0af088746d0aeaa7a626aeca7a63201011f2521dfce3759527c215" \
-  "83c7d4d1b7ead2946fe14d65f3878fc3a9c390078cdc19bd6efbfdd46444850c" \
+  "8872c9f5cadfda57e4cd0f9740fbfe5371e10fde0d15f013c13bbf6444bb795a" \
+  "f9438ac5f9e4eea7d331aa191facfc325d7239b9cd5bc75a2665753d299b75c9" \
+  "aa3ca038aeedd2d8e40b02dd5f54305873e20e5337bd0e9802e4ae0b63b6f82e" \
   "e85a8f83597430e0506076ca35678d2302d04f1f"
 
 ensure_artifact \
   "dflash2/model.safetensors" \
-  "https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2/resolve/162f0a55c9d0649a91eaf7d4514df15f6c5c95c8/model.safetensors" \
-  790326352 \
-  "50dd263ecee4e8e8ec26c1a7c3d3b9630450305483c35cad2f4b60cb7ad3dc9d" \
-  "147a5a34ecdf99585b12101a430e0a7714df0beb0db49b9132b29c87832014ab" \
-  "df76c82cd14915557aa45f4905718ec3ad945d92ff005f78f4b84d0bd1f162e1" \
-  "78ae91b989aee46f0dab00c0107e70cb76096379"
+  "https://huggingface.co/OpenAgents/psionic-qwen4-dflash2/resolve/5113d9cd09a25fcc1bf06bccd7ae8dd45d329231/model.safetensors" \
+  790326328 \
+  "40dd3fc7aa8072e70ac5a47e1711b9690f22d0399b1a9040b0ec936b128e7e97" \
+  "a663bc12d69a0331c1449c901ee033db5c8b696028d4e5c9a04a5b744e53c71f" \
+  "62f427a800a5b4f8d2509eeed1a22ee5503a17fc5038ae25070c3ab97065968a" \
+  "2556c71ab6e89512dfb354d88f6890b719998848"
 
 if [[ "$PUBLISH_NOSTRFACE" == "1" ]]; then
   echo "[publish] Dual-publishing PQ4A LoRA + DFlash2 NIP-35 kind:2003 events..."
   "$SWARM_BIN" submit --repo "OpenAgents/psionic-qwen4-abliterated" "$QWEN4_DIR/psionic-surgical-lora" --publish-nostrface --json
-  "$SWARM_BIN" submit --repo "RadixArk/Qwen4-35B-A3B-Dflash2" "$QWEN4_DIR/dflash2" --publish-nostrface --json
+  "$SWARM_BIN" submit --repo "OpenAgents/psionic-qwen4-dflash2" "$QWEN4_DIR/dflash2" --publish-nostrface --json
 fi
 
 echo "[seed] Starting unified PirateFace + NostrFace BEP 52 seeder on port $PORT..."

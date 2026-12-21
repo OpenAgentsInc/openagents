@@ -11,16 +11,25 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  resolveBundledPsionicBinDirs,
+  resolveExecutableInDirs,
+} from "./binaryResolver.ts";
+import {
   QWEN4_35B_A3B_CUSTOM,
   QWEN4_35B_A3B_IQ2XS,
   QWEN4_35B_A3B_Q4KM,
   QWEN4_35B_A3B_Q8_0,
+  QWEN4_DFLASH2_COMPANION,
+  QWEN4_DFLASH2_CONFIG_COMPANION,
   QWEN4_MODEL_CATALOG,
   QWEN4_MODEL_DIR_NAME,
+  QWEN4_RADIXARK_BASE_DFLASH2_BYTES,
   getVariantById,
   type PsionicModelVariant,
 } from "./catalog.ts";
 import type { PsionicBackend } from "./hardware.ts";
+import { PsionicModelStore, type PsionicDownloadProgress } from "./store.ts";
+import { resolveSwarmBinaryPath } from "./swarmSeedManager.ts";
 
 export interface SharedQwen4ResolvedPaths {
   readonly supported: boolean;
@@ -37,6 +46,7 @@ export interface SharedQwen4ResolvedPaths {
   readonly mmprojPath: string | null;
   readonly dflashPresent: boolean;
   readonly dflashDir: string | null;
+  readonly dflashLegacyBase: boolean;
   readonly pq4aLoraPresent: boolean;
   readonly pq4aLoraPath: string | null;
   readonly prefixCacheDir: string | null;
@@ -167,6 +177,7 @@ export function resolveSharedQwen4Paths(
       mmprojPath: null,
       dflashPresent: false,
       dflashDir: null,
+      dflashLegacyBase: false,
       pq4aLoraPresent: false,
       pq4aLoraPath: null,
       prefixCacheDir: null,
@@ -340,9 +351,18 @@ export function resolveSharedQwen4Paths(
   }
 
   const dflashCandidate = path.join(modelDir, "dflash2");
-  const dflashDir = isNonEmptyFile(path.join(dflashCandidate, "model.safetensors"))
-    ? dflashCandidate
-    : null;
+  const dflashWeightsCandidate = path.join(dflashCandidate, QWEN4_DFLASH2_COMPANION.fileName);
+  let dflashDir: string | null = null;
+  let dflashLegacyBase = false;
+  try {
+    const dfStat = fs.statSync(dflashWeightsCandidate);
+    if (dfStat.isFile() && dfStat.size > 0) {
+      dflashDir = dflashCandidate;
+      dflashLegacyBase = dfStat.size === QWEN4_RADIXARK_BASE_DFLASH2_BYTES;
+    }
+  } catch {
+    dflashDir = null;
+  }
 
   const pq4aLoraCandidate = path.join(
     modelDir,
@@ -370,8 +390,63 @@ export function resolveSharedQwen4Paths(
     mmprojPath,
     dflashPresent: dflashDir !== null,
     dflashDir,
+    dflashLegacyBase,
     pq4aLoraPresent,
     pq4aLoraPath: pq4aLoraCandidate,
     prefixCacheDir,
   };
+}
+
+/**
+ * Ensure the PQ4A-distilled `OpenAgents/psionic-qwen4-dflash2` companion (`790,326,328` B)
+ * is present on disk, auto-healing missing `dflash2/` installs and atomically upgrading
+ * legacy `790,326,352`-byte vanilla `RadixArk` base drafters. Non-fatal when offline.
+ */
+export async function ensurePq4aDflash2Companion(options: {
+  readonly homeDir?: string | undefined;
+  readonly dflashDir?: string | undefined;
+  readonly env?: NodeJS.ProcessEnv | undefined;
+  readonly onProgress?: ((msg: string) => void) | undefined;
+} = {}): Promise<string | undefined> {
+  const homeDir = options.homeDir ?? os.homedir();
+  const dflashDir =
+    options.dflashDir ??
+    path.join(homeDir, ".openagents", "models", QWEN4_MODEL_DIR_NAME, "dflash2");
+  const weightsPath = path.join(dflashDir, QWEN4_DFLASH2_COMPANION.fileName);
+  const configPath = path.join(dflashDir, QWEN4_DFLASH2_CONFIG_COMPANION.fileName);
+  let needsDownload = !isNonEmptyFile(configPath);
+  try {
+    const st = fs.statSync(weightsPath);
+    if (!st.isFile() || st.size <= 0 || st.size === QWEN4_RADIXARK_BASE_DFLASH2_BYTES) {
+      needsDownload = true;
+    }
+  } catch {
+    needsDownload = true;
+  }
+  if (!needsDownload) {
+    return dflashDir;
+  }
+  try {
+    const bundledBinDirs = resolveBundledPsionicBinDirs({ env: options.env });
+    const swarmBinName = process.platform === "win32" ? "openagents-swarm.exe" : "openagents-swarm";
+    const swarmBinaryPath =
+      resolveExecutableInDirs(swarmBinName, bundledBinDirs) ?? resolveSwarmBinaryPath();
+    const store = new PsionicModelStore({ homeDir, swarmBinaryPath });
+    const handleProgress = (ev: PsionicDownloadProgress): void => {
+      const pct =
+        ev.totalBytes > 0 ? Math.min(100, Math.round((ev.downloadedBytes / ev.totalBytes) * 100)) : 0;
+      const src = ev.source ? ` · ${ev.source}` : "";
+      options.onProgress?.(`Downloading PQ4A DFlash2 drafter (${pct}%${src})…`);
+    };
+    store.on("progress", handleProgress);
+    try {
+      await store.downloadCompanion(QWEN4_DFLASH2_CONFIG_COMPANION);
+      await store.downloadCompanion(QWEN4_DFLASH2_COMPANION);
+    } finally {
+      store.off("progress", handleProgress);
+    }
+  } catch {
+    // Non-fatal if offline or low on disk headroom; fall back to existing DFlash2/MTP/base.
+  }
+  return isNonEmptyFile(weightsPath) ? dflashDir : options.dflashDir;
 }

@@ -5,8 +5,10 @@ import path from "node:path"
 import { describe, expect, it } from "vitest"
 import {
   MISTRAL_5_NANO_MXFP4_VARIANT,
+  QWEN4_DFLASH2_COMPANION,
   QWEN4_PQ4A_LORA_COMPANION,
   QWEN4_PQ4A_V24_LORA_COMPANION,
+  QWEN4_RADIXARK_BASE_DFLASH2_BYTES,
   type PsionicHardwareSelectionReport
 } from "@openagentsinc/agent/sidecars/catalog.ts"
 import { sanitizeLinuxElfNixInterpreter } from "@openagentsinc/agent/sidecars/binaryResolver.ts"
@@ -65,6 +67,11 @@ describe("PQ4A 1217 (v35_L11_24), Unified /models Manager & Multi-Base-Model Onb
     expect(QWEN4_PQ4A_LORA_COMPANION.sha256).toBe(PQ4A_LORA_SHA256)
     expect(QWEN4_PQ4A_V24_LORA_COMPANION.sha256).toBe(PQ4A_V24_LORA_SHA256)
     expect(QWEN4_PQ4A_LORA_COMPANION.expectedBytes).toBe(QWEN4_PQ4A_V24_LORA_COMPANION.expectedBytes)
+    expect(QWEN4_DFLASH2_COMPANION.downloadURL).toContain(
+      "https://huggingface.co/OpenAgents/psionic-qwen4-dflash2/resolve/"
+    )
+    expect(QWEN4_DFLASH2_COMPANION.expectedBytes).toBe(790_326_328)
+    expect(QWEN4_DFLASH2_COMPANION.expectedBytes).not.toBe(QWEN4_RADIXARK_BASE_DFLASH2_BYTES)
 
     const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "oa-pq4a-sha-test-"))
     try {
@@ -149,6 +156,33 @@ describe("PQ4A 1217 (v35_L11_24), Unified /models Manager & Multi-Base-Model Onb
       expect(nemo1.state).toBe("partial")
       expect(nemo1.disk.partFileCount).toBe(1)
       expect(nemo1.disk.partialBytes).toBe(4096)
+
+      // Detect legacy vanilla RadixArk DFlash2 (790,326,352 B) vs PQ4A-distilled DFlash2 (790,326,328 B)
+      const dflashDir = path.join(qwenDir, "dflash2")
+      fs.mkdirSync(dflashDir, { recursive: true })
+      fs.writeFileSync(path.join(dflashDir, "config.json"), "{}")
+      const dflashWeightsPath = path.join(dflashDir, "model.safetensors")
+      fs.closeSync(fs.openSync(dflashWeightsPath, "w"))
+      fs.truncateSync(dflashWeightsPath, QWEN4_RADIXARK_BASE_DFLASH2_BYTES)
+      const snapLegacyDf = await inspectLocalModelsCatalog({
+        homeDir: tmpHome,
+        env: {},
+        fetchImpl: noLiveServerFetch,
+        probeHardwareFn: async () => makeMac128()
+      })
+      expect(snapLegacyDf.models.find((m) => m.id === "local/pq4a")?.disk.companionSummary).toBe(
+        "DFlash2 B=8 (base · PQ4A update in Re-verify)"
+      )
+      fs.truncateSync(dflashWeightsPath, QWEN4_DFLASH2_COMPANION.expectedBytes)
+      const snapPromotedDf = await inspectLocalModelsCatalog({
+        homeDir: tmpHome,
+        env: {},
+        fetchImpl: noLiveServerFetch,
+        probeHardwareFn: async () => makeMac128()
+      })
+      expect(snapPromotedDf.models.find((m) => m.id === "local/pq4a")?.disk.companionSummary).toBe(
+        "DFlash2 B=8 ready"
+      )
 
       // Toggle ignore preference
       setIgnoredModelUpgrade("pq4a-1217-v35", tmpHome)
