@@ -2,6 +2,18 @@
 
 > Historical entries from 2026-10-29 through 2026-11-02 (95 sections) were archived verbatim to [docs/archive/needs-owner-2026-11.md](docs/archive/needs-owner-2026-11.md) (#13845).
 
+## GCP Confidential TEE fleet right-sizing, stale monitoring alerts & retired repo cron noise (2026-12-21)
+
+- [ ] **Right-size GCP GPU/TPU inference fleet & decide DeepSeek v4.1 retirement (`openagentsgemini`):**
+  - `oa-conf-ds41-h100-{0..3}` and `oa-conf-ds41-maya-0` (5× `a3-highgpu-1g`, `FLEX_START`, no `managed_renew`) auto-delete at `2026-12-22T00:21Z` (`18:21 CT`). Confirm whether to let them expire unrenewed and also delete `oa-serve-deepseek-1` (`v5litepod-64`, 64× TPU v5e) + prune unused `openagents/psionic-deepseek-v41-*` entries from `/api/v1/models`.
+  - Decide target replica floor for `oa-conf-gpu-renew` (`MIN_ACTIVE_REPLICAS=2` currently keeps 2× H100 `oa-conf-h100-{3,us-3}` + 2× RTX PRO 6000 `oa-conf-glimmer-g4-{1,2}` running; reducing to `1` or `0` cuts ongoing GPU spend by ~50–100%).
+  - Audit non-GPU burn: `yukon-wacky-1` (`c2d-highcpu-32` STANDARD running since Dec 5), terminated `psionic-ergo-gpu` (1 TB `pd-ssd`), `immortal-public-regtest-1`, and 16 Cloud Run services pinned `minScale >= 1` (incl. 8 vCPU/16 GiB `oa-sandbox-bridge` + duplicate staging/web backends).
+- [ ] **Refresh GCP Confidential TEE uptime checks & fix `oa-conf-gpu-renew` G4 SEV check (`#14680`):**
+  - Delete the 3 stale Cloud Monitoring uptime checks (`oa-conf-g4-us-1`, `oa-conf-h100-2`, `oa-conf-h100-us-2`) under AlertPolicy `1255399921856312966` (triggered `02:43 CT` after `oa-conf-g4-us-1` auto-deleted at `02:40:34 CT`) and re-run `scripts/gcp-confidential-gpu/setup-tee-uptime-alerts.sh` against the retained active TEE fleet.
+  - Fix the `ERROR: AMD SEV not detected in dmesg!` check in `oa-conf-gpu-renew`'s `bootstrap.sh` on Ubuntu 24.04 kernel `7.0.0-1021-gcp` and redeploy (`scripts/gcp-confidential-gpu/deploy-renew-job.sh`) if keeping `g4-standard-48` TEE VMs past Dec 26.
+  - Update deleted hardcoded IPs (`8-231-45-72.sslip.io`, `34-10-63-135.sslip.io`) in `openagents.com/scripts/sync-cloudrun-backend-secrets.sh` and `sync-vercel-fleet-and-billing.sh`.
+- [ ] **Silence daily GitHub Actions `startup_failure` noise on retired private repos:** Archive or disable scheduled workflows in `OpenAgentsInc/v6` (`.github/workflows/smoke-cron.yml`, last pushed 2025-09-19, 262 consecutive 0-job `startup_failure` runs) and `OpenAgentsInc/gamebuilder-prev` (`.github/workflows/hosted.yml`, marked deprecated 2026-11-21, 126 consecutive 0-job `startup_failure` runs).
+
 ## Update Staging GitHub OAuth App (`Ov23livP949cstZlapGy`) callback URL for WorkOS Staging Pipes (2026-12-13)
 
 - [ ] Production (`Ov23lirHI1DWTzZ1zT1u`) already points at WorkOS Pipes' callback (`680154b`), and localhost (`http://localhost:5179`) now uses `github-oauth-local.json` (`Ov23li4imIdgVaij3d5x`) with an automatic `:4301` → `:5179` loopback callback bridge. For `staging.openagents.com` WorkOS Staging Pipes (`data_integration_01M8E14BHRJMT1S8Z62WN1AXXT`), update the **Authorization callback URL** on GitHub OAuth App `Ov23livP949cstZlapGy` from `https://staging.openagents.com/auth/github/callback` to `https://api.workos.com/data-integrations/github/hpXqIr60sYzAiqKVak066sjKo/callback`.
