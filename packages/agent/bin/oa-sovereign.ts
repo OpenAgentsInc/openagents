@@ -33,6 +33,7 @@ import {
   runStatelessSovereignTick,
   sendPeerSparkPayment,
   SovereignCoreEngine,
+  startDaveDaemonHost,
   startEmbeddedNostrRelay,
   sweepMainnetTrioWallets,
   transferSparkLeafStateless,
@@ -865,6 +866,75 @@ async function main(): Promise<void> {
       if (embeddedRelay) await embeddedRelay.close()
     }
     return
+  }
+
+  if (verb === "dave-daemon") {
+    const groupCred =
+      flag(argv, "--group") ??
+      readAgentEnvString("OA_DAVE_GROUP_CREDENTIAL")
+    const runnerShare =
+      flag(argv, "--runner-share") ??
+      readAgentEnvString("OA_DAVE_RUNNER_SHARE")
+    const policyShare =
+      flag(argv, "--policy-share") ??
+      readAgentEnvString("OA_DAVE_POLICY_SHARE")
+    if (!groupCred || !runnerShare) {
+      throw new Error(
+        "dave-daemon requires --group / OA_DAVE_GROUP_CREDENTIAL and --runner-share / OA_DAVE_RUNNER_SHARE"
+      )
+    }
+    const rawRelays = flag(argv, "--relays") ?? readAgentEnvString("OA_DAVE_RELAYS")
+    const relayUrls = rawRelays
+      ? rawRelays
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : undefined
+    const healthHost = flag(argv, "--health-host") ?? "127.0.0.1"
+    const healthPort = intFlag(argv, "--health-port", 8794)
+    const archiveDir =
+      flag(argv, "--archive-dir") ??
+      path.join(os.homedir(), ".openagents", "sovereign", "dave-archive")
+    const maxPerTraceSats = intFlag(argv, "--max-per-trace-sats", 250)
+    const maxDailyGlobalSats = intFlag(argv, "--max-daily-sats", 25_000)
+
+    const running = await startDaveDaemonHost({
+      groupCredential: groupCred,
+      runnerShareCredential: runnerShare,
+      ...(policyShare ? { policyShareCredential: policyShare } : {}),
+      ...(relayUrls ? { relayUrls } : {}),
+      archiveDir,
+      healthHost,
+      healthPort,
+      ledgerOptions: {
+        maxPerTraceSats,
+        maxDailyGlobalSats
+      },
+      core
+    })
+
+    writeStdoutLine(
+      JSON.stringify({
+        ok: true,
+        event: "dave_daemon_started",
+        npub: running.npub,
+        healthUrl: running.healthUrl,
+        relays: running.getHealth().relaysConfigured,
+        coLocatedPolicySigner: running.getHealth().coLocatedPolicySigner
+      })
+    )
+
+    await new Promise<void>((resolve) => {
+      const shutdown = () => {
+        process.off("SIGINT", shutdown)
+        process.off("SIGTERM", shutdown)
+        resolve()
+      }
+      process.on("SIGINT", shutdown)
+      process.on("SIGTERM", shutdown)
+    })
+    await running.stop()
+    process.exit(0)
   }
 
   if (verb === "mainnet-log002") {

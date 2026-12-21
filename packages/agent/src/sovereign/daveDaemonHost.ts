@@ -1,0 +1,219 @@
+/**
+ * Always-On Multi-Relay Host Wrapper for Sovereign Agent #4 (Dave) (#14984).
+ *
+ * Connects `DaveSovereignBrokerDaemon` (and optional co-located Share 2
+ * `PolicyTreasurySigner` for single-host staging/dev) across the 6 canonical
+ * public `NIP-65` Nostr relays via `MultiRelayPool`, exposes a secret-free
+ * HTTP `/healthz` probe, and tears down all subscriptions & sockets cleanly.
+ */
+import http from "node:http"
+import { decodeGroupCredential, decodeShareCredential } from "./credentials.ts"
+import {
+  DavePolicyLedger,
+  DaveSovereignBrokerDaemon,
+  type DavePolicyLedgerOptions
+} from "./daveTraceBroker.ts"
+import {
+  DEFAULT_SOVEREIGN_RELAY_URLS,
+  MultiRelayPool,
+  resolveNostrRelayTarget
+} from "./multiRelayPool.ts"
+import type { NostrRelayTarget } from "./nostrRelayClient.ts"
+import {
+  PolicyTreasurySigner,
+  type SovereignTreasuryPolicyConfig
+} from "./policyTreasurySigner.ts"
+import { SovereignCoreEngine } from "./sovereignCoreWasm.ts"
+import type { LlmInferenceBackend } from "./x402ComputeBroker.ts"
+
+export interface DaveDaemonHostOptions {
+  readonly groupCredential: string
+  readonly runnerShareCredential: string
+  readonly policyShareCredential?: string | undefined
+  readonly relayUrls?: ReadonlyArray<string> | undefined
+  readonly relayTarget?: NostrRelayTarget | undefined
+  readonly archiveDir?: string | undefined
+  readonly llmBackend?: LlmInferenceBackend | undefined
+  readonly ledgerOptions?: DavePolicyLedgerOptions | undefined
+  readonly policySignerIndex?: number | undefined
+  readonly taprootPubkeyHex?: string | undefined
+  readonly taprootAddress?: string | undefined
+  readonly initialBalanceSats?: number | undefined
+  readonly treasuryPolicy?: SovereignTreasuryPolicyConfig | undefined
+  readonly healthHost?: string | undefined
+  readonly healthPort?: number | undefined
+  readonly core?: SovereignCoreEngine | undefined
+}
+
+export interface DaveDaemonHealthSnapshot {
+  readonly ok: boolean
+  readonly service: "oa-sovereign-dave-daemon"
+  readonly npub: string
+  readonly agentPubkeyHex: string
+  readonly relaysConfigured: ReadonlyArray<string>
+  readonly coLocatedPolicySigner: boolean
+  readonly uptimeSec: number
+  readonly stats: {
+    readonly activeQuotes: number
+    readonly settledQuotes: number
+    readonly purchasedTraces: number
+    readonly dailyGlobalSatsToday: number
+  }
+}
+
+export interface RunningDaveDaemonHost {
+  readonly npub: string
+  readonly agentPubkeyHex: string
+  readonly healthUrl: string | null
+  readonly daemon: DaveSovereignBrokerDaemon
+  readonly policySigner: PolicyTreasurySigner | null
+  readonly ledger: DavePolicyLedger
+  readonly getHealth: () => DaveDaemonHealthSnapshot
+  readonly stop: () => Promise<void>
+}
+
+export async function startDaveDaemonHost(
+  options: DaveDaemonHostOptions
+): Promise<RunningDaveDaemonHost> {
+  const core = options.core ?? SovereignCoreEngine.loadSync()
+  const relayUrls =
+    options.relayUrls && options.relayUrls.length > 0
+      ? [...options.relayUrls]
+      : [...DEFAULT_SOVEREIGN_RELAY_URLS]
+
+  const share = decodeShareCredential(options.runnerShareCredential)
+  const group = decodeGroupCredential(options.groupCredential)
+  const ledger = new DavePolicyLedger(options.ledgerOptions)
+
+  let ownedPool: MultiRelayPool | null = null
+  const relayTarget: NostrRelayTarget =
+    options.relayTarget ??
+    (ownedPool = await MultiRelayPool.connect({
+      relayUrls,
+      core,
+      authSecretHex: share.transportSecretHex
+    }))
+
+  let policySigner: PolicyTreasurySigner | null = null
+  let policyPool: MultiRelayPool | null = null
+  if (options.policyShareCredential) {
+    const policyShare = decodeShareCredential(options.policyShareCredential)
+    const policyTarget: NostrRelayTarget =
+      options.relayTarget ??
+      (policyPool = await MultiRelayPool.connect({
+        relayUrls,
+        core,
+        authSecretHex: policyShare.transportSecretHex
+      }))
+    const { relay: policyRelay } = await resolveNostrRelayTarget(policyTarget, core, {
+      authSecretHex: policyShare.transportSecretHex
+    })
+    policySigner = new PolicyTreasurySigner({
+      core,
+      relay: policyRelay,
+      group: options.groupCredential,
+      share: options.policyShareCredential,
+      taprootPubkeyHex: options.taprootPubkeyHex ?? group.agentPubkeyHex,
+      taprootAddress: options.taprootAddress ?? `bc1p${group.agentPubkeyHex.slice(0, 58)}`,
+      initialBalanceSats: options.initialBalanceSats ?? 1_000,
+      policy: options.treasuryPolicy ?? {
+        allowanceSats: ledger.maxDailyGlobalSats,
+        perOperationCapSats: ledger.maxPerTraceSats,
+        feeCeilingSats: 25,
+        reserveFloorSats: 100,
+        warnAtBps: 7_500,
+        conserveAtBps: 9_000,
+        startsAtSec: Math.floor(Date.now() / 1000) - 60,
+        expiresAtSec: Math.floor(Date.now() / 1000) + 365 * 86_400
+      },
+      customSpendValidator: ledger.createShare2SpendValidator()
+    })
+    policySigner.start()
+  }
+
+  const daemon = await DaveSovereignBrokerDaemon.start({
+    relayTarget,
+    groupCredential: options.groupCredential,
+    runnerShareCredential: options.runnerShareCredential,
+    ledger,
+    llmBackend: options.llmBackend,
+    archiveDir: options.archiveDir,
+    policySignerIndex: options.policySignerIndex ?? 1,
+    core
+  })
+
+  const startedAtMs = Date.now()
+  const getHealth = (): DaveDaemonHealthSnapshot => ({
+    ok: true,
+    service: "oa-sovereign-dave-daemon",
+    npub: daemon.npub,
+    agentPubkeyHex: daemon.agentPubkeyHex,
+    relaysConfigured: relayUrls,
+    coLocatedPolicySigner: policySigner !== null,
+    uptimeSec: Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000)),
+    stats: ledger.getStats()
+  })
+
+  let healthServer: http.Server | null = null
+  let healthUrl: string | null = null
+  if (options.healthPort !== undefined && options.healthPort >= 0) {
+    const host = options.healthHost ?? "127.0.0.1"
+    healthServer = http.createServer((req, res) => {
+      if (req.url === "/healthz" || req.url === "/health" || req.url === "/") {
+        const body = `${JSON.stringify(getHealth(), null, 2)}\n`
+        res.writeHead(200, {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store"
+        })
+        res.end(body)
+        return
+      }
+      res.writeHead(404, { "content-type": "application/json; charset=utf-8" })
+      res.end('{"ok":false,"error":"not_found"}\n')
+    })
+    await new Promise<void>((resolve, reject) => {
+      healthServer!.once("error", reject)
+      healthServer!.listen(options.healthPort, host, () => {
+        healthServer!.off("error", reject)
+        resolve()
+      })
+    })
+    const addr = healthServer.address()
+    const boundPort = typeof addr === "object" && addr ? addr.port : options.healthPort
+    healthUrl = `http://${host}:${boundPort}/healthz`
+  }
+
+  let stopped = false
+  const stop = async (): Promise<void> => {
+    if (stopped) return
+    stopped = true
+    if (healthServer) {
+      await new Promise<void>((resolve) => healthServer!.close(() => resolve()))
+      healthServer = null
+    }
+    await daemon.stop()
+    if (policySigner) {
+      policySigner.stop()
+      policySigner = null
+    }
+    if (policyPool) {
+      policyPool.close()
+      policyPool = null
+    }
+    if (ownedPool) {
+      ownedPool.close()
+      ownedPool = null
+    }
+  }
+
+  return {
+    npub: daemon.npub,
+    agentPubkeyHex: daemon.agentPubkeyHex,
+    healthUrl,
+    daemon,
+    policySigner,
+    ledger,
+    getHealth,
+    stop
+  }
+}

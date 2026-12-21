@@ -740,6 +740,21 @@ export class DavePolicyLedger {
       return { allowed: true }
     }
   }
+
+  getStats(): {
+    readonly activeQuotes: number
+    readonly settledQuotes: number
+    readonly purchasedTraces: number
+    readonly dailyGlobalSatsToday: number
+  } {
+    const today = utcDayKey(this.now())
+    return {
+      activeQuotes: this.quotesById.size,
+      settledQuotes: this.consumedQuoteIds.size,
+      purchasedTraces: this.purchasedDigests.size,
+      dailyGlobalSatsToday: this.dailyGlobalSats.get(today) ?? 0
+    }
+  }
 }
 
 /**
