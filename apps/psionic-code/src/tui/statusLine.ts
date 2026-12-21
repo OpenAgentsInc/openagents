@@ -20,17 +20,37 @@
  * - Clean `dispose()` tearing down timers and active child processes.
  */
 import { spawn, type ChildProcess } from "node:child_process"
-import { TextRenderable, type BoxRenderable, type CliRenderer } from "@opentui/core"
+import {
+  TextRenderable,
+  fg,
+  t,
+  type BoxRenderable,
+  type CliRenderer,
+  type StyledText
+} from "@opentui/core"
 import {
   formatCapabilityProvenancePill,
+  sanitizeCapabilityProvenanceList,
   type CapabilityProvenanceItem
 } from "@openagentsinc/shared/plugin-vnext.ts"
+import type { ChatEndpoint, ExecutionMode } from "../chat/provider.ts"
+import { resolveModelContextWindowTokens } from "../contracts/sessionView.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import {
   defaultTuiVoiceRegistry,
   formatTuiVoiceIndicator,
   type TuiVoiceSessionState
 } from "../modes/voiceCommands.ts"
+import {
+  PSIONIC_GLYPHS,
+  buildFooterLeftStyledText,
+  computeResponsiveFooterLayout,
+  formatContextWindowMeter,
+  formatDurationHuman,
+  formatFooterLeft,
+  type ContextWindowMeter,
+  type ResponsiveFooterLayout
+} from "./layout.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
 
 export const DEFAULT_STATUS_LINE_DEBOUNCE_MS = 300
@@ -131,7 +151,9 @@ export interface BuildStatusLineSnapshotInput {
   readonly streaming?: boolean | undefined
   readonly bareModelMode?: boolean | undefined
   readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
-  readonly voiceState?: Pick<TuiVoiceSessionState, "active" | "muted" | "speaking" | "mode"> | undefined
+  readonly voiceState?:
+    | Pick<TuiVoiceSessionState, "active" | "muted" | "speaking" | "mode">
+    | undefined
 }
 
 export type StatusLineRunStatus =
@@ -293,25 +315,27 @@ export function buildStatusLineSnapshot(
       ...(input.streaming !== undefined ? { streaming: input.streaming } : {}),
       ...(input.bareModelMode !== undefined ? { bare_model: input.bareModelMode } : {})
     },
-    ...(input.capabilityProvenance && input.capabilityProvenance.length > 0
-      ? {
-          capability_provenance: input.capabilityProvenance.map((item) => ({
-            kind: item.kind,
-            pillLabel: formatCapabilityProvenancePill(item),
-            ...(item.pluginId ? { pluginId: item.pluginId } : {}),
-            ...(item.capabilityId ? { capabilityId: item.capabilityId } : {}),
-            ...(item.shortDigest ? { shortDigest: item.shortDigest } : {}),
-            ...(item.usdMicros !== undefined ? { usdMicros: item.usdMicros } : {})
-          })),
-          provenance_pills: input.capabilityProvenance.map((item) =>
-            formatCapabilityProvenancePill(item)
-          )
-        }
-      : {}),
+    ...(() => {
+      const safeProvenance = sanitizeCapabilityProvenanceList(input.capabilityProvenance)
+      if (!safeProvenance || safeProvenance.length === 0) return {}
+      return {
+        capability_provenance: safeProvenance.map((safe) => ({
+          kind: safe.kind,
+          pillLabel: formatCapabilityProvenancePill(safe),
+          ...(safe.pluginId ? { pluginId: safe.pluginId } : {}),
+          ...(safe.capabilityId ? { capabilityId: safe.capabilityId } : {}),
+          ...(safe.shortDigest ? { shortDigest: safe.shortDigest } : {}),
+          ...(safe.usdMicros !== undefined ? { usdMicros: safe.usdMicros } : {})
+        })),
+        provenance_pills: safeProvenance.map((safe) => formatCapabilityProvenancePill(safe))
+      }
+    })(),
     ...(() => {
       const resolvedVoice =
         input.voiceState ??
-        (input.sessionId ? defaultTuiVoiceRegistry.getState(input.sessionId) : defaultTuiVoiceRegistry.getActiveState())
+        (input.sessionId
+          ? defaultTuiVoiceRegistry.getState(input.sessionId)
+          : defaultTuiVoiceRegistry.getActiveState())
       if (!resolvedVoice?.active) return {}
       return {
         voice: {
@@ -462,8 +486,10 @@ export const defaultStatusLineCommandExecutor: StatusLineCommandExecutor = ({
 
     const shell =
       process.platform === "win32"
-        ? (env["ComSpec"] || "cmd.exe")
-        : (env["SHELL"] && env["SHELL"].trim().length > 0 ? env["SHELL"] : "/bin/sh")
+        ? env["ComSpec"] || "cmd.exe"
+        : env["SHELL"] && env["SHELL"].trim().length > 0
+          ? env["SHELL"]
+          : "/bin/sh"
     const shellArgs = process.platform === "win32" ? ["/d", "/s", "/c", command] : ["-c", command]
 
     let child: ChildProcess
@@ -854,7 +880,9 @@ export class StatusLineController {
 
       const pad = " ".repeat(this.config.padding)
       const effectiveWidth =
-        this.maxWidth !== undefined ? Math.max(1, this.maxWidth - this.config.padding * 2) : undefined
+        this.maxWidth !== undefined
+          ? Math.max(1, this.maxWidth - this.config.padding * 2)
+          : undefined
       const sanitized = sanitizeStatusLineOutput(res.stdout, effectiveWidth)
       const paddedLine = sanitized.line.length > 0 ? `${pad}${sanitized.line}${pad}` : ""
       const paddedPlain = sanitized.plainText.length > 0 ? `${pad}${sanitized.plainText}${pad}` : ""
@@ -863,7 +891,8 @@ export class StatusLineController {
         status: "ok",
         line: paddedLine,
         plainText: paddedPlain,
-        visibleWidth: sanitized.visibleWidth + (sanitized.line.length > 0 ? this.config.padding * 2 : 0),
+        visibleWidth:
+          sanitized.visibleWidth + (sanitized.line.length > 0 ? this.config.padding * 2 : 0),
         updatedAtMs: this.now(),
         durationMs,
         exitCode: 0,
@@ -937,4 +966,284 @@ export function renderStatusLineSlot(
       truncate: true
     })
   )
+}
+
+export const SLOW_RESPONSE_NOTICE_MS = 45_000
+export const VERY_SLOW_RESPONSE_NOTICE_MS = 120_000
+
+export interface RetryCountdownSpec {
+  readonly attempt: number
+  readonly maxAttempts: number
+  readonly delayMs: number
+  readonly reason?: string | undefined
+}
+
+export function parseRetryCountdownNotice(summary: string): RetryCountdownSpec | undefined {
+  const m1 = /retry(?:ing)?\s+(\d+)\s*\/\s*(\d+)\s+in\s+(\d+(?:\.\d+)?)\s*(ms|s)/i.exec(summary)
+  if (m1) {
+    const attempt = Number.parseInt(m1[1]!, 10)
+    const maxAttempts = Number.parseInt(m1[2]!, 10)
+    const rawDelay = Number.parseFloat(m1[3]!)
+    const unit = (m1[4] ?? "ms").toLowerCase()
+    const delayMs = Math.max(0, Math.round(unit === "s" ? rawDelay * 1000 : rawDelay))
+    if (Number.isFinite(attempt) && Number.isFinite(maxAttempts) && delayMs > 0) {
+      return { attempt, maxAttempts, delayMs, reason: summary.trim() }
+    }
+  }
+  const m2 = /retry(?:ing)?\s+in\s+(\d+(?:\.\d+)?)\s*(ms|s)(?:\s*\((\d+)\s*\/\s*(\d+)\))?/i.exec(
+    summary
+  )
+  if (m2) {
+    const rawDelay = Number.parseFloat(m2[1]!)
+    const unit = (m2[2] ?? "s").toLowerCase()
+    const delayMs = Math.max(0, Math.round(unit === "s" ? rawDelay * 1000 : rawDelay))
+    const attempt = m2[3] ? Number.parseInt(m2[3], 10) : 1
+    const maxAttempts = m2[4] ? Number.parseInt(m2[4], 10) : 3
+    if (delayMs > 0) {
+      return { attempt, maxAttempts, delayMs, reason: summary.trim() }
+    }
+  }
+  return undefined
+}
+
+export interface StalledRetryState {
+  readonly retryCountdownLabel?: string | undefined
+  readonly stalledSeverity: "none" | "warning" | "error"
+  readonly stalledLabel?: string | undefined
+}
+
+export class StalledRetryTracker {
+  private lastChunkAtMs: number | undefined
+  private activeToolsCount = 0
+  private retryEndsAtMs: number | undefined
+  private retryAttempt = 0
+  private retryMaxAttempts = 0
+
+  startTurn(nowMs: number = Date.now()): void {
+    this.lastChunkAtMs = nowMs
+    this.activeToolsCount = 0
+    this.retryEndsAtMs = undefined
+  }
+
+  recordStreamActivity(nowMs: number = Date.now()): void {
+    this.lastChunkAtMs = nowMs
+    this.retryEndsAtMs = undefined
+  }
+
+  setActiveToolsCount(count: number, nowMs: number = Date.now()): void {
+    this.activeToolsCount = Math.max(0, count)
+    if (this.activeToolsCount === 0 && this.lastChunkAtMs !== undefined) {
+      this.lastChunkAtMs = nowMs
+    }
+  }
+
+  scheduleRetry(spec: RetryCountdownSpec, nowMs: number = Date.now()): void {
+    this.retryEndsAtMs = nowMs + spec.delayMs
+    this.retryAttempt = spec.attempt
+    this.retryMaxAttempts = spec.maxAttempts
+  }
+
+  reset(): void {
+    this.lastChunkAtMs = undefined
+    this.activeToolsCount = 0
+    this.retryEndsAtMs = undefined
+    this.retryAttempt = 0
+    this.retryMaxAttempts = 0
+  }
+
+  evaluate(nowMs: number = Date.now()): StalledRetryState {
+    if (this.retryEndsAtMs !== undefined) {
+      const remainingMs = this.retryEndsAtMs - nowMs
+      if (remainingMs > 0) {
+        const secs = Math.max(1, Math.ceil(remainingMs / 1000))
+        return {
+          retryCountdownLabel: `Retrying in ${secs}s (${this.retryAttempt}/${this.retryMaxAttempts})…`,
+          stalledSeverity: "warning"
+        }
+      }
+      this.retryEndsAtMs = undefined
+    }
+    if (this.lastChunkAtMs === undefined || this.activeToolsCount > 0) {
+      return { stalledSeverity: "none" }
+    }
+    const silentMs = Math.max(0, nowMs - this.lastChunkAtMs)
+    if (silentMs >= VERY_SLOW_RESPONSE_NOTICE_MS) {
+      return {
+        stalledSeverity: "warning",
+        stalledLabel: `no output for ${formatDurationHuman(silentMs)}`
+      }
+    }
+    if (silentMs >= SLOW_RESPONSE_NOTICE_MS) {
+      return {
+        stalledSeverity: "warning",
+        stalledLabel: "still working…"
+      }
+    }
+    return { stalledSeverity: "none" }
+  }
+}
+
+export interface HudFooterSnapshot {
+  readonly contextMeter?: ContextWindowMeter | undefined
+  readonly responsive: ResponsiveFooterLayout
+  readonly leftStyled: StyledText
+  readonly leftPlain: string
+  readonly rightText: string
+  readonly provenanceBadge?: string | undefined
+}
+
+export function formatFooterProvenanceBadge(
+  items: ReadonlyArray<CapabilityProvenanceItem> | undefined,
+  maxChars = 72
+): string | undefined {
+  const safeItems = sanitizeCapabilityProvenanceList(items)
+  if (!safeItems || safeItems.length === 0) return undefined
+  const pills = safeItems.map((item) => formatCapabilityProvenancePill(item))
+  const joined = pills.join(" · ")
+  if (joined.length <= maxChars) return joined
+  const head = pills[0] ?? "weights-only"
+  const extra = pills.length - 1
+  const compact = extra > 0 ? `${head} +${extra}` : head
+  return compact.length <= maxChars ? compact : `${compact.slice(0, Math.max(8, maxChars - 1))}…`
+}
+
+export function renderProvenancePillStrip(
+  renderer: CliRenderer,
+  container: BoxRenderable,
+  theme: PsionicThemeTokens,
+  items: ReadonlyArray<CapabilityProvenanceItem>
+): void {
+  for (const child of [...container.getChildren()]) {
+    container.remove(child)
+  }
+  const safeItems = sanitizeCapabilityProvenanceList(items)
+  if (!safeItems || safeItems.length === 0) {
+    container.visible = false
+    container.height = 0
+    return
+  }
+  const pillsText = safeItems.map((item) => formatCapabilityProvenancePill(item)).join(" · ")
+  const hasExternal = safeItems.some((i) => i.kind !== "weights-only")
+  const badgeColor = hasExternal ? theme.text.accent : theme.text.muted
+  container.visible = true
+  container.height = 1
+  container.add(
+    new TextRenderable(renderer, {
+      content: t`${fg(theme.text.subtle)(`${PSIONIC_GLYPHS.bullet} provenance `)}${fg(badgeColor)(pillsText)}`,
+      width: "100%",
+      height: 1,
+      truncate: true
+    })
+  )
+}
+
+export function buildHudFooterSnapshot(options: {
+  readonly endpoint?: ChatEndpoint | undefined
+  readonly mode: ExecutionMode
+  readonly cloudSignedIn?: boolean | undefined
+  readonly permissionMode?: string | undefined
+  readonly bashMode?: boolean | undefined
+  readonly coordinatorMode?: boolean | undefined
+  readonly untrustedWorkspace?: boolean | undefined
+  readonly gitBranch?: string | undefined
+  readonly worktreeName?: string | undefined
+  readonly backgroundBashCount?: number | undefined
+  readonly mcpConnectedCount?: number | undefined
+  readonly mcpFailedCount?: number | undefined
+  readonly estimatedContextTokens?: number | undefined
+  readonly contextWindowTokens?: number | undefined
+  readonly reasoningEffort?: string | undefined
+  readonly persistentMode?: boolean | undefined
+  readonly goalBadge?: string | undefined
+  readonly rsiBadge?: string | undefined
+  readonly tbenchBadge?: string | undefined
+  readonly todoSummary?: string | undefined
+  readonly usageBadge?: string | undefined
+  readonly bareModelMode?: boolean | undefined
+  readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
+  readonly rightText: string
+  readonly columns: number
+  readonly rows?: number | undefined
+  readonly theme: PsionicThemeTokens
+}): HudFooterSnapshot {
+  const contextWindow =
+    options.contextWindowTokens !== undefined &&
+    Number.isFinite(options.contextWindowTokens) &&
+    options.contextWindowTokens > 0
+      ? options.contextWindowTokens
+      : options.endpoint !== undefined
+        ? resolveModelContextWindowTokens(options.endpoint)
+        : undefined
+  const contextMeter =
+    contextWindow !== undefined && options.estimatedContextTokens !== undefined
+      ? formatContextWindowMeter({
+          usedTokens: options.estimatedContextTokens,
+          contextWindow
+        })
+      : undefined
+
+  const provenanceBadge = formatFooterProvenanceBadge(options.capabilityProvenance)
+  const bareBadge = options.bareModelMode ? "bare model · ctrl+x p" : undefined
+  const baseUsageBadge =
+    provenanceBadge && options.usageBadge
+      ? `${options.usageBadge} · ${provenanceBadge}`
+      : (options.usageBadge ?? provenanceBadge)
+  const effectiveUsageBadge =
+    bareBadge && baseUsageBadge ? `${bareBadge} · ${baseUsageBadge}` : (bareBadge ?? baseUsageBadge)
+
+  const rawLeftPlain = formatFooterLeft({
+    endpoint: options.endpoint,
+    mode: options.mode,
+    cloudSignedIn: options.cloudSignedIn,
+    reasoningEffort: options.reasoningEffort,
+    permissionMode: options.permissionMode,
+    todoSummary: options.todoSummary,
+    persistentMode: options.persistentMode,
+    goalBadge: options.goalBadge,
+    rsiBadge: options.rsiBadge,
+    tbenchBadge: options.tbenchBadge,
+    usageBadge: effectiveUsageBadge
+  })
+  const leftPlain =
+    bareBadge && !rawLeftPlain.includes(bareBadge) ? `${rawLeftPlain} · ${bareBadge}` : rawLeftPlain
+
+  const leftStyled = buildFooterLeftStyledText(
+    {
+      endpoint: options.endpoint,
+      mode: options.mode,
+      permissionMode: options.permissionMode,
+      bashMode: options.bashMode,
+      coordinatorMode: options.coordinatorMode,
+      gitBranch: options.gitBranch,
+      worktreeName: options.worktreeName,
+      backgroundBashCount: options.backgroundBashCount,
+      mcpConnectedCount: options.mcpConnectedCount,
+      mcpFailedCount: options.mcpFailedCount,
+      untrustedWorkspace: options.untrustedWorkspace,
+      contextMeter,
+      reasoningEffort: options.reasoningEffort,
+      persistentMode: options.persistentMode,
+      goalBadge: options.goalBadge,
+      rsiBadge: options.rsiBadge,
+      todoSummary: options.todoSummary,
+      usageBadge: effectiveUsageBadge
+    },
+    options.theme
+  )
+
+  const responsive = computeResponsiveFooterLayout({
+    columns: options.columns,
+    rows: options.rows,
+    leftText: leftPlain,
+    rightText: options.rightText
+  })
+
+  return {
+    ...(contextMeter ? { contextMeter } : {}),
+    ...(provenanceBadge ? { provenanceBadge } : {}),
+    responsive,
+    leftStyled,
+    leftPlain,
+    rightText: responsive.showRightHint ? responsive.rightText : ""
+  }
 }

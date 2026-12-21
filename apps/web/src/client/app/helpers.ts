@@ -18,24 +18,25 @@ import {
   FIREWORKS_DEEPSEEK_WIRE_MODEL,
   parseAppTurnStats
 } from "./schemas.ts"
-import { ActivityItem, ImageAttachment } from "@openagentsinc/shared/wire.ts"
+import { sanitizeCapabilityProvenanceList } from "@openagentsinc/shared/plugin-vnext.ts"
+import {
+  ActivityItem,
+  type CapabilityProvenanceItem,
+  ImageAttachment
+} from "@openagentsinc/shared/wire.ts"
 export { FIREWORKS_DEEPSEEK_WIRE_MODEL, formatPleMemorySplitSubtitle, formatQwen4LocalPickerLabel }
 
-export const LOCAL_MODEL_TEXT_ONLY_TOOLTIP =
-  "Inkling 2 Mini is text-only."
-export const ERGO_MODEL_TEXT_ONLY_TOOLTIP =
-  "Amazon Ergo 1.1T is text-only."
-export const ERGO_LOCAL_MODEL_TEXT_ONLY_TOOLTIP =
-  "Ergo E32 Maya-S is text-only."
+export const LOCAL_MODEL_TEXT_ONLY_TOOLTIP = "Inkling 2 Mini is text-only."
+export const ERGO_MODEL_TEXT_ONLY_TOOLTIP = "Amazon Ergo 1.1T is text-only."
+export const ERGO_LOCAL_MODEL_TEXT_ONLY_TOOLTIP = "Ergo E32 Maya-S is text-only."
 export const QWEN4_VISION_REQUIRED_TOOLTIP =
   "Install the Qwen4 Vision Encoder companion (0.90 GB) in Local Models settings to attach images."
-export const CONFIDENTIAL_QWEN4_TEXT_ONLY_TOOLTIP =
-  "Psionic Qwen 4 Abliterated is text-only."
-export const PSIONIC_DEEPSEEK_TEXT_ONLY_TOOLTIP =
-  "Psionic DeepSeek V4.1 Flash is text-only."
+export const CONFIDENTIAL_QWEN4_TEXT_ONLY_TOOLTIP = "Psionic Qwen 4 Abliterated is text-only."
+export const PSIONIC_DEEPSEEK_TEXT_ONLY_TOOLTIP = "Psionic DeepSeek V4.1 Flash is text-only."
 export const CONFIDENTIAL_QWEN4_MODEL_ID = "openagents/pq4a-confidential"
 export const PSIONIC_DEEPSEEK_V41_MODEL_ID = "openagents/psionic-deepseek-v41-1214"
-export const PSIONIC_DEEPSEEK_V41_UNCENSORED_MODEL_ID = "openagents/psionic-deepseek-v41-1214-uncensored"
+export const PSIONIC_DEEPSEEK_V41_UNCENSORED_MODEL_ID =
+  "openagents/psionic-deepseek-v41-1214-uncensored"
 export const QWEN4_LOCAL_MODEL_ID = "psionic/qwen4-35b-a3b"
 export const ERGO_MODEL_ID = "psionic/ergo-1.1t"
 export const SUBQ_MODEL_ID = "subq/subq-savant-latest"
@@ -194,11 +195,7 @@ export const isAgentQModel = (modelId: string): boolean => {
 
 export const isLocalPsionicModel = (modelId: string): boolean => {
   const lower = modelId.trim().toLowerCase()
-  if (
-    isPsionicErgoModel(lower) ||
-    isPsionicErgoLocalModel(lower) ||
-    isPsionicQwen4Model(lower)
-  ) {
+  if (isPsionicErgoModel(lower) || isPsionicErgoLocalModel(lower) || isPsionicQwen4Model(lower)) {
     return false
   }
   return (
@@ -229,10 +226,7 @@ export const isQwen4VisionReady = (lm: AppLocalModelSnapshot | null | undefined)
   return q4.server.visionReady || (q4.mmproj.installed && q4.mmproj.enabled)
 }
 
-export const isAppModelTextOnly = (
-  modelId: string,
-  lm?: AppLocalModelSnapshot | null
-): boolean => {
+export const isAppModelTextOnly = (modelId: string, lm?: AppLocalModelSnapshot | null): boolean => {
   if (isPsionicQwen4Model(modelId)) {
     return !isQwen4VisionReady(lm)
   }
@@ -243,9 +237,7 @@ export const isAppModelTextOnly = (
     return true
   }
   return (
-    isLocalPsionicModel(modelId) ||
-    isPsionicErgoModel(modelId) ||
-    isPsionicErgoLocalModel(modelId)
+    isLocalPsionicModel(modelId) || isPsionicErgoModel(modelId) || isPsionicErgoLocalModel(modelId)
   )
 }
 
@@ -255,15 +247,18 @@ export const psionicTextOnlyTooltip = (modelId: string): string =>
     : isPsionicDeepseekCloudModel(modelId)
       ? PSIONIC_DEEPSEEK_TEXT_ONLY_TOOLTIP
       : isPsionicQwen4Model(modelId) || isAgentQModel(modelId)
-    ? QWEN4_VISION_REQUIRED_TOOLTIP
-    : isPsionicErgoLocalModel(modelId)
-      ? ERGO_LOCAL_MODEL_TEXT_ONLY_TOOLTIP
-      : isPsionicErgoModel(modelId)
-        ? ERGO_MODEL_TEXT_ONLY_TOOLTIP
-        : LOCAL_MODEL_TEXT_ONLY_TOOLTIP
+        ? QWEN4_VISION_REQUIRED_TOOLTIP
+        : isPsionicErgoLocalModel(modelId)
+          ? ERGO_LOCAL_MODEL_TEXT_ONLY_TOOLTIP
+          : isPsionicErgoModel(modelId)
+            ? ERGO_MODEL_TEXT_ONLY_TOOLTIP
+            : LOCAL_MODEL_TEXT_ONLY_TOOLTIP
 
 export const isCloudAuthBypassModel = (modelId: string): boolean =>
-  isAgentQModel(modelId) || isAnyPsionicModel(modelId) || isSubqModel(modelId) || isFireworksModel(modelId)
+  isAgentQModel(modelId) ||
+  isAnyPsionicModel(modelId) ||
+  isSubqModel(modelId) ||
+  isFireworksModel(modelId)
 
 export const formatAppModelDisplayName = (rawModel: string | undefined): string | undefined => {
   const clean = rawModel?.trim() ?? ""
@@ -303,7 +298,11 @@ export const readCachedAppMsgStats = (
   conversationId: string,
   text: string
 ): AppTurnStats | undefined => {
-  if (typeof window === "undefined" || conversationId.trim().length === 0 || text.trim().length === 0) {
+  if (
+    typeof window === "undefined" ||
+    conversationId.trim().length === 0 ||
+    text.trim().length === 0
+  ) {
     return undefined
   }
   try {
@@ -358,16 +357,16 @@ export const formatAppMessageMetricsText = (msg: AppMessage): string | undefined
       : rawModel && isPsionicDeepseekCloudModel(rawModel)
         ? "Cloud TPU"
         : rawModel && isSubqModel(rawModel)
-      ? "SubQ"
-      : rawModel && isFireworksModel(rawModel)
-        ? "Fireworks"
-        : rawModel && (isPsionicErgoLocalModel(rawModel) || isPsionicQwen4Model(rawModel))
-          ? "Psionic Local"
-          : rawModel && isPsionicErgoModel(rawModel)
-            ? "Psionic"
-            : rawModel && isLocalPsionicModel(rawModel)
+          ? "SubQ"
+          : rawModel && isFireworksModel(rawModel)
+            ? "Fireworks"
+            : rawModel && (isPsionicErgoLocalModel(rawModel) || isPsionicQwen4Model(rawModel))
               ? "Psionic Local"
-              : undefined
+              : rawModel && isPsionicErgoModel(rawModel)
+                ? "Psionic"
+                : rawModel && isLocalPsionicModel(rawModel)
+                  ? "Psionic Local"
+                  : undefined
 
   if (!stats) return undefined
 
@@ -472,9 +471,7 @@ export const syncAvailableModelsWithLocalSnapshot = (
   }
   if (fireworksStatus !== undefined && fireworksStatus !== null) {
     const fwCtx =
-      fireworksStatus.maxCtx && fireworksStatus.maxCtx >= 4096
-        ? fireworksStatus.maxCtx
-        : 1_048_576
+      fireworksStatus.maxCtx && fireworksStatus.maxCtx >= 4096 ? fireworksStatus.maxCtx : 1_048_576
     const fwEntry: AppModelOption = {
       id: FIREWORKS_DEEPSEEK_MODEL_ID,
       name: "DeepSeek V4.1 Flash Ultra-fast (Fireworks)",
@@ -483,7 +480,7 @@ export const syncAvailableModelsWithLocalSnapshot = (
       local: false,
       ready: Boolean(
         fireworksStatus.reachable ||
-          (fireworksStatus.hasApiKey && fireworksStatus.checkedAtMs === 0)
+        (fireworksStatus.hasApiKey && fireworksStatus.checkedAtMs === 0)
       )
     }
     const existingFwIdx = base.findIndex((m) => isFireworksModel(m.id))
@@ -498,7 +495,10 @@ export const syncAvailableModelsWithLocalSnapshot = (
     const activeVariant =
       inklingVariants.find((v) => v.id === lm.activeVariantId) ?? inklingVariants[0] ?? null
     const ready = Boolean(
-      lm.hardware.supported && activeVariant && activeVariant.installed && activeVariant.supportedOnHardware
+      lm.hardware.supported &&
+      activeVariant &&
+      activeVariant.installed &&
+      activeVariant.supportedOnHardware
     )
     const ctx = Math.max(4096, lm.effectiveContextTokens || 32768)
     const out = Math.min(8192, Math.floor(ctx / 4))
@@ -521,10 +521,15 @@ export const syncAvailableModelsWithLocalSnapshot = (
     const existingQwen4Idx = base.findIndex((m) => isPsionicQwen4Model(m.id))
     if (q4 !== undefined || existingQwen4Idx >= 0) {
       const activeQ4Variant = q4
-        ? lm.variants.find((v) => v.id === q4.activeVariantId) ?? null
+        ? (lm.variants.find((v) => v.id === q4.activeVariantId) ?? null)
         : null
-      const q4Ready = q4 ? Boolean(q4.installed && q4.supported) : Boolean(base[existingQwen4Idx]?.ready)
-      const q4Ctx = Math.max(4096, q4?.effectiveContextTokens ?? base[existingQwen4Idx]?.contextLimit ?? 262_144)
+      const q4Ready = q4
+        ? Boolean(q4.installed && q4.supported)
+        : Boolean(base[existingQwen4Idx]?.ready)
+      const q4Ctx = Math.max(
+        4096,
+        q4?.effectiveContextTokens ?? base[existingQwen4Idx]?.contextLimit ?? 262_144
+      )
       const q4Out = Math.min(16_384, Math.floor(q4Ctx / 4))
       const q4Name = formatQwen4LocalPickerLabel({
         installed: q4Ready,
@@ -600,88 +605,425 @@ export const buildAppModelPickerOptions = (model: AppModel): Array<ModelPickerOp
   )
   const hideUnavailableAgentQ =
     model.authState !== "local_only" && !isLocalAgentQReady(model.localModel)
-  const source = hideUnavailableAgentQ
-    ? rawSource.filter((m) => !isAgentQModel(m.id))
-    : rawSource
+  const source = hideUnavailableAgentQ ? rawSource.filter((m) => !isAgentQModel(m.id)) : rawSource
   const lm = model.localModel
   const ergo = model.ergoStatus
   const subq = model.subqStatus
   const fw = model.fireworksStatus
-  const inklingVariants = lm
-    ? lm.variants.filter((v) => v.modelFamily !== "qwen4-35b-a3b")
-    : []
+  const inklingVariants = lm ? lm.variants.filter((v) => v.modelFamily !== "qwen4-35b-a3b") : []
   const activeVariant = lm
-    ? inklingVariants.find((v) => v.id === lm.activeVariantId) ?? inklingVariants[0] ?? null
+    ? (inklingVariants.find((v) => v.id === lm.activeVariantId) ?? inklingVariants[0] ?? null)
     : null
 
   return source.map((m): ModelPickerOption => {
     const raw = ((): ModelPickerOption => {
-    if (isAgentQModel(m.id)) {
-      const q4 = lm?.qwen4 ?? null
-      const activeQ4Variant = q4 && lm
-        ? lm.variants.find((v) => v.id === q4.activeVariantId) ?? null
-        : null
-      const q4Installed = Boolean(q4?.installed)
-      const visionReady = Boolean(q4Installed && q4?.server.visionReady)
-      const hardwareSummary =
-        lm && lm.hardware.probed ? formatLocalHardwareSummary(lm.hardware) : undefined
-      const q4TokPerSec = activeQ4Variant?.measuredTokPerSec
-      const q4VerifiedTools = activeQ4Variant?.verifiedTools
-      const q4VerifiedVision = activeQ4Variant?.verifiedVision
-      return {
-        id: m.id,
-        name: "Agent Q",
-        providerId: "agent-q",
-        providerName: "OpenAgents",
-        contextLimit: q4?.effectiveContextTokens ?? m.contextLimit ?? 262_144,
-        outputLimit: m.outputLimit ?? 32_768,
-        local: true,
-        ready: true,
-        supported: true,
-        ...(hardwareSummary !== undefined ? { hardwareSummary } : {}),
-        ...(q4TokPerSec !== undefined ? { measuredTokPerSec: q4TokPerSec } : {}),
-        ...(q4VerifiedTools !== undefined ? { verifiedTools: q4VerifiedTools } : {}),
-        ...(q4VerifiedVision !== undefined ? { verifiedVision: q4VerifiedVision } : {}),
-        detailNote: q4Installed
-          ? "Local-first coding agent · Psionic Qwen 4 Abliterated ($0.00)"
-          : "Local-first coding agent · Offline scaffold ($0.00)",
-        supportsImages: visionReady || !q4Installed,
-        supportsTools: true,
-        supportsReasoning: true,
-        searchTokens: [
-          "agent-q",
-          "agent q",
-          "q",
-          "qwen",
-          "qwen4",
-          "local",
-          "offline",
-          "openagents",
-          "ping"
-        ]
+      if (isAgentQModel(m.id)) {
+        const q4 = lm?.qwen4 ?? null
+        const activeQ4Variant =
+          q4 && lm ? (lm.variants.find((v) => v.id === q4.activeVariantId) ?? null) : null
+        const q4Installed = Boolean(q4?.installed)
+        const visionReady = Boolean(q4Installed && q4?.server.visionReady)
+        const hardwareSummary =
+          lm && lm.hardware.probed ? formatLocalHardwareSummary(lm.hardware) : undefined
+        const q4TokPerSec = activeQ4Variant?.measuredTokPerSec
+        const q4VerifiedTools = activeQ4Variant?.verifiedTools
+        const q4VerifiedVision = activeQ4Variant?.verifiedVision
+        return {
+          id: m.id,
+          name: "Agent Q",
+          providerId: "agent-q",
+          providerName: "OpenAgents",
+          contextLimit: q4?.effectiveContextTokens ?? m.contextLimit ?? 262_144,
+          outputLimit: m.outputLimit ?? 32_768,
+          local: true,
+          ready: true,
+          supported: true,
+          ...(hardwareSummary !== undefined ? { hardwareSummary } : {}),
+          ...(q4TokPerSec !== undefined ? { measuredTokPerSec: q4TokPerSec } : {}),
+          ...(q4VerifiedTools !== undefined ? { verifiedTools: q4VerifiedTools } : {}),
+          ...(q4VerifiedVision !== undefined ? { verifiedVision: q4VerifiedVision } : {}),
+          detailNote: q4Installed
+            ? "Local-first coding agent · Psionic Qwen 4 Abliterated ($0.00)"
+            : "Local-first coding agent · Offline scaffold ($0.00)",
+          supportsImages: visionReady || !q4Installed,
+          supportsTools: true,
+          supportsReasoning: true,
+          searchTokens: [
+            "agent-q",
+            "agent q",
+            "q",
+            "qwen",
+            "qwen4",
+            "local",
+            "offline",
+            "openagents",
+            "ping"
+          ]
+        }
       }
-    }
-    if (isPsionicQwen4Model(m.id)) {
-      const q4 = lm?.qwen4 ?? null
-      const activeQ4Variant = q4 && lm
-        ? lm.variants.find((v) => v.id === q4.activeVariantId) ?? null
-        : null
-      const hwSupported = q4 ? q4.supported : (lm ? lm.hardware.supported : true)
-      const dl = lm?.download ?? null
-      const dlTargetsQwen4 = Boolean(
-        dl?.variantId &&
+      if (isPsionicQwen4Model(m.id)) {
+        const q4 = lm?.qwen4 ?? null
+        const activeQ4Variant =
+          q4 && lm ? (lm.variants.find((v) => v.id === q4.activeVariantId) ?? null) : null
+        const hwSupported = q4 ? q4.supported : lm ? lm.hardware.supported : true
+        const dl = lm?.download ?? null
+        const dlTargetsQwen4 = Boolean(
+          dl?.variantId &&
           (dl.variantId.startsWith("qwen4-") ||
             dl.variantId === "qwen4-mtp-q4km" ||
             dl.variantId === "qwen4-mmproj-bf16")
-      )
-      const isDownloading = dlTargetsQwen4 && dl?.phase === "downloading"
-      const isVerifying = dlTargetsQwen4 && dl?.phase === "verifying"
-      const isPaused = dlTargetsQwen4 && dl?.phase === "paused"
-      const isRunning = q4?.server.state === "ready"
-      const isStarting = q4?.server.state === "starting"
-      const installed = Boolean(q4 ? q4.installed : m.ready)
-      const mtpActive = Boolean(installed && q4?.server.mtpActive)
-      const visionReady = Boolean(installed && q4?.server.visionReady)
+        )
+        const isDownloading = dlTargetsQwen4 && dl?.phase === "downloading"
+        const isVerifying = dlTargetsQwen4 && dl?.phase === "verifying"
+        const isPaused = dlTargetsQwen4 && dl?.phase === "paused"
+        const isRunning = q4?.server.state === "ready"
+        const isStarting = q4?.server.state === "starting"
+        const installed = Boolean(q4 ? q4.installed : m.ready)
+        const mtpActive = Boolean(installed && q4?.server.mtpActive)
+        const visionReady = Boolean(installed && q4?.server.visionReady)
+
+        let statusBadge: string | undefined
+        let statusTone: ModelPickerOption["statusTone"] = "neutral"
+        if (lm && !hwSupported) {
+          statusBadge = "Unsupported"
+          statusTone = "warning"
+        } else if (isDownloading && dl) {
+          statusBadge = `Downloading ${Math.round(dl.pct)}%`
+          statusTone = "info"
+        } else if (isVerifying && dl) {
+          statusBadge = `Verifying ${Math.round(dl.verifyPct)}%`
+          statusTone = "info"
+        } else if (isPaused) {
+          statusBadge = "Paused"
+          statusTone = "warning"
+        } else if (isStarting) {
+          statusBadge = "Starting"
+          statusTone = "info"
+        } else if (isRunning) {
+          statusBadge = "Running"
+          statusTone = "success"
+        } else if (installed) {
+          statusBadge = "Ready"
+          statusTone = "success"
+        } else if (lm !== null) {
+          statusBadge = "Download"
+          statusTone = "info"
+        } else {
+          statusBadge = "Not Installed"
+          statusTone = "neutral"
+        }
+
+        const displayLabel = q4
+          ? formatQwen4LocalPickerLabel({
+              installed: installed && hwSupported,
+              quantization: activeQ4Variant?.quantization ?? null,
+              mtpActive,
+              visionReady
+            })
+          : m.name || "Qwen4 35B-A3B"
+
+        const pleSubtitle = activeQ4Variant ? formatPleMemorySplitSubtitle(activeQ4Variant) : null
+        const modalityDetail = visionReady
+          ? "Multimodal Vision + Tools"
+          : "Text + Tools (install Vision Encoder for images)"
+        const detailParts = [
+          pleSubtitle ?? "35B-A3B MoE + QSA + PLE",
+          modalityDetail,
+          "Local · Free ($0.00)"
+        ]
+        const hardwareSummary =
+          lm && lm.hardware.probed ? formatLocalHardwareSummary(lm.hardware) : undefined
+        const bootstrapActive =
+          lm?.bootstrap &&
+          lm.bootstrap.phase !== "idle" &&
+          lm.bootstrap.phase !== "ready" &&
+          lm.bootstrap.statusText
+            ? lm.bootstrap.statusText
+            : undefined
+        const contentionWarningText =
+          lm?.hardware.verdict === "LM_HW_VRAM_CONTENTION" || lm?.hardware.temporarilyBlocked
+            ? lm.hardware.reason || "GPU VRAM temporarily occupied by another process"
+            : undefined
+        const q4TokPerSec = activeQ4Variant?.measuredTokPerSec
+        const q4VerifiedTools = activeQ4Variant?.verifiedTools
+        const q4VerifiedVision = activeQ4Variant?.verifiedVision
+
+        return {
+          id: m.id,
+          name: displayLabel,
+          providerId: "psionic",
+          providerName: "Local · Psionic",
+          contextLimit: q4?.effectiveContextTokens ?? m.contextLimit ?? 262_144,
+          outputLimit: m.outputLimit ?? 16_384,
+          local: true,
+          ready: installed && hwSupported,
+          supported: hwSupported,
+          costBadge: "$0.00",
+          ...(statusBadge !== undefined ? { statusBadge, statusTone } : {}),
+          ...(hardwareSummary !== undefined ? { hardwareSummary } : {}),
+          ...(q4TokPerSec !== undefined ? { measuredTokPerSec: q4TokPerSec } : {}),
+          ...(q4VerifiedTools !== undefined ? { verifiedTools: q4VerifiedTools } : {}),
+          ...(q4VerifiedVision !== undefined ? { verifiedVision: q4VerifiedVision } : {}),
+          ...(bootstrapActive !== undefined ? { bootstrapStatusText: bootstrapActive } : {}),
+          ...(contentionWarningText !== undefined ? { contentionWarningText } : {}),
+          detailNote: detailParts.join(" · "),
+          supportsImages: visionReady,
+          supportsTools: true,
+          supportsReasoning: true,
+          searchTokens: [
+            "qwen",
+            "qwen4",
+            "35b",
+            "a3b",
+            "moe",
+            "ple",
+            "qsa",
+            "psionic",
+            "local",
+            "offline",
+            "free",
+            "$0",
+            "$0.00",
+            ...(activeQ4Variant ? [activeQ4Variant.id, activeQ4Variant.quantization] : []),
+            ...(mtpActive ? ["mtp", "turbo"] : []),
+            ...(visionReady ? ["vision", "mmproj", "multimodal"] : [])
+          ]
+        }
+      }
+      if (isSubqModel(m.id)) {
+        const configured = Boolean(subq?.configured ?? m.ready)
+        const reachable = Boolean(subq?.reachable)
+        const statusBadge = reachable ? "Connected" : configured ? "API Key Set" : "Add API Key"
+        const statusTone: ModelPickerOption["statusTone"] = reachable
+          ? "success"
+          : configured
+            ? "info"
+            : "warning"
+        return {
+          id: m.id,
+          name: m.name || "SubQ Savant",
+          providerId: "subq",
+          providerName: "SubQ",
+          contextLimit: m.contextLimit ?? 4_000_000,
+          outputLimit: m.outputLimit ?? 128_000,
+          local: false,
+          ready: configured,
+          supported: true,
+          costBadge: "BYOK",
+          statusBadge,
+          statusTone,
+          detailNote: "4M context · SubQ API (BYOK)",
+          supportsImages: true,
+          supportsTools: true,
+          supportsReasoning: true,
+          searchTokens: ["subq", "savant", "4m", "byok", "openai-compatible"]
+        }
+      }
+      if (isFireworksModel(m.id)) {
+        const reachable = Boolean(fw?.reachable ?? m.ready)
+        const configured = Boolean(fw?.hasApiKey || fw?.configured)
+        const statusBadge = reachable
+          ? "Connected"
+          : configured
+            ? fw?.error
+              ? "Auth error"
+              : "Checking"
+            : "Add API key"
+        const statusTone: ModelPickerOption["statusTone"] = reachable
+          ? "success"
+          : configured
+            ? "warning"
+            : "info"
+        const detailParts = ["DeepSeek V4.1 Flash Ultra-fast"]
+        if (configured) detailParts.push("Fireworks API · BYOK")
+        else detailParts.push("Add Fireworks API key in Settings")
+        return {
+          id: m.id,
+          name: m.name,
+          providerId: "fireworks",
+          providerName: "Fireworks AI",
+          contextLimit: m.contextLimit ?? fw?.maxCtx ?? 1_048_576,
+          outputLimit: m.outputLimit ?? 16_000,
+          local: false,
+          ready: reachable,
+          supported: true,
+          costBadge: "BYOK",
+          statusBadge,
+          statusTone,
+          detailNote: detailParts.join(" · "),
+          supportsImages: true,
+          supportsTools: true,
+          supportsReasoning: true,
+          searchTokens: [
+            "fireworks",
+            "deepseek",
+            "v4.1",
+            "v4p1",
+            "flash",
+            "1017",
+            "ultrafast",
+            "ultra-fast",
+            "byok",
+            "fast"
+          ]
+        }
+      }
+      if (isPsionicErgoLocalModel(m.id)) {
+        const ready = Boolean(m.ready)
+        return {
+          id: m.id,
+          name: m.name,
+          providerId: "psionic",
+          providerName: "Local · Psionic",
+          contextLimit: m.contextLimit ?? 32_768,
+          outputLimit: m.outputLimit ?? 8_192,
+          local: true,
+          ready,
+          supported: true,
+          costBadge: "$0",
+          statusBadge: ready ? "Metal 4 · DSpark" : "Not Installed",
+          statusTone: ready ? "success" : "neutral",
+          detailNote: ready
+            ? "155B-A36B Sub-MoE · Offline"
+            : "Place Ergo-E32-Maya-S in ~/.openagents/models/ergo-e32-maya-s",
+          supportsImages: false,
+          supportsTools: true,
+          supportsReasoning: true,
+          searchTokens: [
+            "ergo",
+            "e32",
+            "maya",
+            "small",
+            "local",
+            "offline",
+            "metal",
+            "psionic",
+            "dspark",
+            "qpack"
+          ]
+        }
+      }
+      if (isPsionicErgoModel(m.id)) {
+        const reachable = Boolean(ergo?.reachable ?? m.ready)
+        const configured = Boolean(ergo?.configured)
+        const gpusLabel = ergo?.gpus ? `${ergo.gpus}× GPU` : "Psionic"
+        const statusBadge = reachable
+          ? `Connected · ${gpusLabel}`
+          : configured
+            ? "Offline"
+            : "Configure URL"
+        const statusTone: ModelPickerOption["statusTone"] = reachable
+          ? "success"
+          : configured
+            ? "warning"
+            : "info"
+        const detailParts = ["1.1T MoE · DSpark"]
+        if (ergo?.url) detailParts.push(ergo.url)
+        else detailParts.push("Connect Psionic Ergo server in Settings")
+        return {
+          id: m.id,
+          name: m.name,
+          providerId: "psionic",
+          providerName: "Psionic · Ergo 1.1T",
+          contextLimit: m.contextLimit ?? ergo?.maxCtx ?? 131_072,
+          outputLimit: m.outputLimit ?? 16_384,
+          local: false,
+          ready: reachable,
+          supported: true,
+          costBadge: "$0",
+          statusBadge,
+          statusTone,
+          detailNote: detailParts.join(" · "),
+          supportsImages: false,
+          supportsTools: true,
+          supportsReasoning: true,
+          searchTokens: ["ergo", "amazon", "1.1t", "psionic", "dspark", "moe", "a100", "tpu"]
+        }
+      }
+
+      if (isPsionicDeepseekCloudModel(m.id)) {
+        return {
+          id: m.id,
+          name: m.name || "Psionic DeepSeek V4.1 Flash",
+          providerId: "openagents",
+          providerName: "Cloud TPU",
+          contextLimit: m.contextLimit ?? 1_048_576,
+          outputLimit: m.outputLimit ?? 16_384,
+          local: false,
+          ready: true,
+          supported: true,
+          statusBadge: "Cloud TPU",
+          statusTone: "success",
+          detailNote: "Plane 2 Cloud TPU · DSpark",
+          supportsImages: false,
+          supportsTools: true,
+          supportsReasoning: true,
+          searchTokens: ["deepseek", "v4.1", "v41", "flash", "psionic", "tpu", "cloud", "dspark"]
+        }
+      }
+
+      if (isConfidentialCloudModel(m.id)) {
+        return {
+          id: m.id,
+          name: m.name || "Psionic Qwen 4 Abliterated",
+          providerId: "confidential",
+          providerName: "Confidential Cloud",
+          contextLimit: m.contextLimit ?? 1_048_576,
+          outputLimit: m.outputLimit ?? 16_384,
+          local: false,
+          ready: true,
+          supported: true,
+          statusBadge: "TDX · H100",
+          statusTone: "success",
+          detailNote: "Intel TDX + H100 CC · ZDR",
+          supportsImages: false,
+          supportsTools: true,
+          supportsReasoning: true,
+          searchTokens: [
+            "confidential",
+            "cloud",
+            "psionic",
+            "qwen",
+            "qwen4",
+            "abliterated",
+            "uncensored",
+            "v11a",
+            "35b",
+            "tdx",
+            "h100",
+            "tee",
+            "zdr"
+          ]
+        }
+      }
+
+      const isLocal = m.local === true || isLocalPsionicModel(m.id)
+      if (!isLocal) {
+        return {
+          id: m.id,
+          name: m.name,
+          providerId: "google",
+          providerName: "OpenAgents Cloud",
+          contextLimit: m.contextLimit ?? 1_000_000,
+          outputLimit: m.outputLimit ?? 65_536,
+          local: false,
+          ready: true,
+          supported: true,
+          supportsImages: true,
+          supportsTools: true,
+          supportsReasoning: true,
+          detailNote: "OpenAgents Cloud · Credits"
+        }
+      }
+
+      const hwSupported = lm ? lm.hardware.supported : true
+      const dl = lm?.download ?? null
+      const isDownloading = dl?.phase === "downloading"
+      const isVerifying = dl?.phase === "verifying"
+      const isPaused = dl?.phase === "paused"
+      const isRunning = lm?.server.state === "ready"
+      const isStarting = lm?.server.state === "starting"
+      const installed = Boolean(activeVariant?.installed ?? m.ready)
 
       let statusBadge: string | undefined
       let statusTone: ModelPickerOption["statusTone"] = "neutral"
@@ -709,398 +1051,41 @@ export const buildAppModelPickerOptions = (model: AppModel): Array<ModelPickerOp
       } else if (lm !== null) {
         statusBadge = "Download"
         statusTone = "info"
-      } else {
-        statusBadge = "Not Installed"
-        statusTone = "neutral"
       }
 
-      const displayLabel = q4
-        ? formatQwen4LocalPickerLabel({
-            installed: installed && hwSupported,
-            quantization: activeQ4Variant?.quantization ?? null,
-            mtpActive,
-            visionReady
-          })
-        : m.name || "Qwen4 35B-A3B"
-
-      const pleSubtitle = activeQ4Variant
-        ? formatPleMemorySplitSubtitle(activeQ4Variant)
-        : null
-      const modalityDetail = visionReady
-        ? "Multimodal Vision + Tools"
-        : "Text + Tools (install Vision Encoder for images)"
-      const detailParts = [
-        pleSubtitle ?? "35B-A3B MoE + QSA + PLE",
-        modalityDetail,
-        "Local · Free ($0.00)"
-      ]
+      const variantDetail = activeVariant
+        ? `${activeVariant.name}${activeVariant.expectedBytes > 0 ? ` (${formatLocalBytes(activeVariant.expectedBytes)})` : ""}`
+        : "Local weights"
       const hardwareSummary =
         lm && lm.hardware.probed ? formatLocalHardwareSummary(lm.hardware) : undefined
-      const bootstrapActive =
-        lm?.bootstrap &&
-        lm.bootstrap.phase !== "idle" &&
-        lm.bootstrap.phase !== "ready" &&
-        lm.bootstrap.statusText
-          ? lm.bootstrap.statusText
-          : undefined
-      const contentionWarningText =
-        lm?.hardware.verdict === "LM_HW_VRAM_CONTENTION" || lm?.hardware.temporarilyBlocked
-          ? lm.hardware.reason || "GPU VRAM temporarily occupied by another process"
-          : undefined
-      const q4TokPerSec = activeQ4Variant?.measuredTokPerSec
-      const q4VerifiedTools = activeQ4Variant?.verifiedTools
-      const q4VerifiedVision = activeQ4Variant?.verifiedVision
 
       return {
         id: m.id,
-        name: displayLabel,
+        name: m.name,
         providerId: "psionic",
         providerName: "Local · Psionic",
-        contextLimit: q4?.effectiveContextTokens ?? m.contextLimit ?? 262_144,
-        outputLimit: m.outputLimit ?? 16_384,
+        contextLimit: m.contextLimit ?? lm?.effectiveContextTokens ?? 32_768,
+        outputLimit: m.outputLimit ?? 8_192,
         local: true,
         ready: installed && hwSupported,
         supported: hwSupported,
-        costBadge: "$0.00",
+        costBadge: "$0",
         ...(statusBadge !== undefined ? { statusBadge, statusTone } : {}),
         ...(hardwareSummary !== undefined ? { hardwareSummary } : {}),
-        ...(q4TokPerSec !== undefined ? { measuredTokPerSec: q4TokPerSec } : {}),
-        ...(q4VerifiedTools !== undefined ? { verifiedTools: q4VerifiedTools } : {}),
-        ...(q4VerifiedVision !== undefined ? { verifiedVision: q4VerifiedVision } : {}),
-        ...(bootstrapActive !== undefined ? { bootstrapStatusText: bootstrapActive } : {}),
-        ...(contentionWarningText !== undefined ? { contentionWarningText } : {}),
-        detailNote: detailParts.join(" · "),
-        supportsImages: visionReady,
+        detailNote: `${variantDetail} · Text-only`,
+        supportsImages: false,
         supportsTools: true,
         supportsReasoning: true,
         searchTokens: [
-          "qwen",
-          "qwen4",
-          "35b",
-          "a3b",
-          "moe",
-          "ple",
-          "qsa",
+          "inkling",
           "psionic",
           "local",
           "offline",
           "free",
           "$0",
-          "$0.00",
-          ...(activeQ4Variant ? [activeQ4Variant.id, activeQ4Variant.quantization] : []),
-          ...(mtpActive ? ["mtp", "turbo"] : []),
-          ...(visionReady ? ["vision", "mmproj", "multimodal"] : [])
+          ...(activeVariant ? [activeVariant.id, activeVariant.name] : [])
         ]
       }
-    }
-    if (isSubqModel(m.id)) {
-      const configured = Boolean(subq?.configured ?? m.ready)
-      const reachable = Boolean(subq?.reachable)
-      const statusBadge = reachable
-        ? "Connected"
-        : configured
-          ? "API Key Set"
-          : "Add API Key"
-      const statusTone: ModelPickerOption["statusTone"] = reachable
-        ? "success"
-        : configured
-          ? "info"
-          : "warning"
-      return {
-        id: m.id,
-        name: m.name || "SubQ Savant",
-        providerId: "subq",
-        providerName: "SubQ",
-        contextLimit: m.contextLimit ?? 4_000_000,
-        outputLimit: m.outputLimit ?? 128_000,
-        local: false,
-        ready: configured,
-        supported: true,
-        costBadge: "BYOK",
-        statusBadge,
-        statusTone,
-        detailNote: "4M context · SubQ API (BYOK)",
-        supportsImages: true,
-        supportsTools: true,
-        supportsReasoning: true,
-        searchTokens: ["subq", "savant", "4m", "byok", "openai-compatible"]
-      }
-    }
-    if (isFireworksModel(m.id)) {
-      const reachable = Boolean(fw?.reachable ?? m.ready)
-      const configured = Boolean(fw?.hasApiKey || fw?.configured)
-      const statusBadge = reachable
-        ? "Connected"
-        : configured
-          ? fw?.error
-            ? "Auth error"
-            : "Checking"
-          : "Add API key"
-      const statusTone: ModelPickerOption["statusTone"] = reachable
-        ? "success"
-        : configured
-          ? "warning"
-          : "info"
-      const detailParts = ["DeepSeek V4.1 Flash Ultra-fast"]
-      if (configured) detailParts.push("Fireworks API · BYOK")
-      else detailParts.push("Add Fireworks API key in Settings")
-      return {
-        id: m.id,
-        name: m.name,
-        providerId: "fireworks",
-        providerName: "Fireworks AI",
-        contextLimit: m.contextLimit ?? fw?.maxCtx ?? 1_048_576,
-        outputLimit: m.outputLimit ?? 16_000,
-        local: false,
-        ready: reachable,
-        supported: true,
-        costBadge: "BYOK",
-        statusBadge,
-        statusTone,
-        detailNote: detailParts.join(" · "),
-        supportsImages: true,
-        supportsTools: true,
-        supportsReasoning: true,
-        searchTokens: [
-          "fireworks",
-          "deepseek",
-          "v4.1",
-          "v4p1",
-          "flash",
-          "1017",
-          "ultrafast",
-          "ultra-fast",
-          "byok",
-          "fast"
-        ]
-      }
-    }
-    if (isPsionicErgoLocalModel(m.id)) {
-      const ready = Boolean(m.ready)
-      return {
-        id: m.id,
-        name: m.name,
-        providerId: "psionic",
-        providerName: "Local · Psionic",
-        contextLimit: m.contextLimit ?? 32_768,
-        outputLimit: m.outputLimit ?? 8_192,
-        local: true,
-        ready,
-        supported: true,
-        costBadge: "$0",
-        statusBadge: ready ? "Metal 4 · DSpark" : "Not Installed",
-        statusTone: ready ? "success" : "neutral",
-        detailNote: ready
-          ? "155B-A36B Sub-MoE · Offline"
-          : "Place Ergo-E32-Maya-S in ~/.openagents/models/ergo-e32-maya-s",
-        supportsImages: false,
-        supportsTools: true,
-        supportsReasoning: true,
-        searchTokens: [
-          "ergo",
-          "e32",
-          "maya",
-          "small",
-          "local",
-          "offline",
-          "metal",
-          "psionic",
-          "dspark",
-          "qpack"
-        ]
-      }
-    }
-    if (isPsionicErgoModel(m.id)) {
-      const reachable = Boolean(ergo?.reachable ?? m.ready)
-      const configured = Boolean(ergo?.configured)
-      const gpusLabel = ergo?.gpus ? `${ergo.gpus}× GPU` : "Psionic"
-      const statusBadge = reachable
-        ? `Connected · ${gpusLabel}`
-        : configured
-          ? "Offline"
-          : "Configure URL"
-      const statusTone: ModelPickerOption["statusTone"] = reachable
-        ? "success"
-        : configured
-          ? "warning"
-          : "info"
-      const detailParts = ["1.1T MoE · DSpark"]
-      if (ergo?.url) detailParts.push(ergo.url)
-      else detailParts.push("Connect Psionic Ergo server in Settings")
-      return {
-        id: m.id,
-        name: m.name,
-        providerId: "psionic",
-        providerName: "Psionic · Ergo 1.1T",
-        contextLimit: m.contextLimit ?? ergo?.maxCtx ?? 131_072,
-        outputLimit: m.outputLimit ?? 16_384,
-        local: false,
-        ready: reachable,
-        supported: true,
-        costBadge: "$0",
-        statusBadge,
-        statusTone,
-        detailNote: detailParts.join(" · "),
-        supportsImages: false,
-        supportsTools: true,
-        supportsReasoning: true,
-        searchTokens: ["ergo", "amazon", "1.1t", "psionic", "dspark", "moe", "a100", "tpu"]
-      }
-    }
-
-    if (isPsionicDeepseekCloudModel(m.id)) {
-      return {
-        id: m.id,
-        name: m.name || "Psionic DeepSeek V4.1 Flash",
-        providerId: "openagents",
-        providerName: "Cloud TPU",
-        contextLimit: m.contextLimit ?? 1_048_576,
-        outputLimit: m.outputLimit ?? 16_384,
-        local: false,
-        ready: true,
-        supported: true,
-        statusBadge: "Cloud TPU",
-        statusTone: "success",
-        detailNote: "Plane 2 Cloud TPU · DSpark",
-        supportsImages: false,
-        supportsTools: true,
-        supportsReasoning: true,
-        searchTokens: [
-          "deepseek",
-          "v4.1",
-          "v41",
-          "flash",
-          "psionic",
-          "tpu",
-          "cloud",
-          "dspark"
-        ]
-      }
-    }
-
-    if (isConfidentialCloudModel(m.id)) {
-      return {
-        id: m.id,
-        name: m.name || "Psionic Qwen 4 Abliterated",
-        providerId: "confidential",
-        providerName: "Confidential Cloud",
-        contextLimit: m.contextLimit ?? 1_048_576,
-        outputLimit: m.outputLimit ?? 16_384,
-        local: false,
-        ready: true,
-        supported: true,
-        statusBadge: "TDX · H100",
-        statusTone: "success",
-        detailNote: "Intel TDX + H100 CC · ZDR",
-        supportsImages: false,
-        supportsTools: true,
-        supportsReasoning: true,
-        searchTokens: [
-          "confidential",
-          "cloud",
-          "psionic",
-          "qwen",
-          "qwen4",
-          "abliterated",
-          "uncensored",
-          "v11a",
-          "35b",
-          "tdx",
-          "h100",
-          "tee",
-          "zdr"
-        ]
-      }
-    }
-
-    const isLocal = m.local === true || isLocalPsionicModel(m.id)
-    if (!isLocal) {
-      return {
-        id: m.id,
-        name: m.name,
-        providerId: "google",
-        providerName: "OpenAgents Cloud",
-        contextLimit: m.contextLimit ?? 1_000_000,
-        outputLimit: m.outputLimit ?? 65_536,
-        local: false,
-        ready: true,
-        supported: true,
-        supportsImages: true,
-        supportsTools: true,
-        supportsReasoning: true,
-        detailNote: "OpenAgents Cloud · Credits"
-      }
-    }
-
-    const hwSupported = lm ? lm.hardware.supported : true
-    const dl = lm?.download ?? null
-    const isDownloading = dl?.phase === "downloading"
-    const isVerifying = dl?.phase === "verifying"
-    const isPaused = dl?.phase === "paused"
-    const isRunning = lm?.server.state === "ready"
-    const isStarting = lm?.server.state === "starting"
-    const installed = Boolean(activeVariant?.installed ?? m.ready)
-
-    let statusBadge: string | undefined
-    let statusTone: ModelPickerOption["statusTone"] = "neutral"
-    if (lm && !hwSupported) {
-      statusBadge = "Unsupported"
-      statusTone = "warning"
-    } else if (isDownloading && dl) {
-      statusBadge = `Downloading ${Math.round(dl.pct)}%`
-      statusTone = "info"
-    } else if (isVerifying && dl) {
-      statusBadge = `Verifying ${Math.round(dl.verifyPct)}%`
-      statusTone = "info"
-    } else if (isPaused) {
-      statusBadge = "Paused"
-      statusTone = "warning"
-    } else if (isStarting) {
-      statusBadge = "Starting"
-      statusTone = "info"
-    } else if (isRunning) {
-      statusBadge = "Running"
-      statusTone = "success"
-    } else if (installed) {
-      statusBadge = "Ready"
-      statusTone = "success"
-    } else if (lm !== null) {
-      statusBadge = "Download"
-      statusTone = "info"
-    }
-
-    const variantDetail = activeVariant
-      ? `${activeVariant.name}${activeVariant.expectedBytes > 0 ? ` (${formatLocalBytes(activeVariant.expectedBytes)})` : ""}`
-      : "Local weights"
-    const hardwareSummary = lm && lm.hardware.probed ? formatLocalHardwareSummary(lm.hardware) : undefined
-
-    return {
-      id: m.id,
-      name: m.name,
-      providerId: "psionic",
-      providerName: "Local · Psionic",
-      contextLimit: m.contextLimit ?? lm?.effectiveContextTokens ?? 32_768,
-      outputLimit: m.outputLimit ?? 8_192,
-      local: true,
-      ready: installed && hwSupported,
-      supported: hwSupported,
-      costBadge: "$0",
-      ...(statusBadge !== undefined ? { statusBadge, statusTone } : {}),
-      ...(hardwareSummary !== undefined ? { hardwareSummary } : {}),
-      detailNote: `${variantDetail} · Text-only`,
-      supportsImages: false,
-      supportsTools: true,
-      supportsReasoning: true,
-      searchTokens: [
-        "inkling",
-        "psionic",
-        "local",
-        "offline",
-        "free",
-        "$0",
-        ...(activeVariant ? [activeVariant.id, activeVariant.name] : [])
-      ]
-    }
     })()
     return { ...raw, disabled: false }
   })
@@ -1111,7 +1096,11 @@ export const defaultSidebarOpen = (): boolean => {
     const mobileOs = document.documentElement?.getAttribute("data-mobile-os")
     if (mobileOs === "ios" || mobileOs === "android") return false
   }
-  if (typeof window !== "undefined" && typeof window.innerWidth === "number" && window.innerWidth > 0) {
+  if (
+    typeof window !== "undefined" &&
+    typeof window.innerWidth === "number" &&
+    window.innerWidth > 0
+  ) {
     return window.innerWidth >= 768
   }
   return true
@@ -1122,7 +1111,11 @@ export const isNarrowViewport = (): boolean => {
     const mobileOs = document.documentElement?.getAttribute("data-mobile-os")
     if (mobileOs === "ios" || mobileOs === "android") return true
   }
-  if (typeof window !== "undefined" && typeof window.innerWidth === "number" && window.innerWidth > 0) {
+  if (
+    typeof window !== "undefined" &&
+    typeof window.innerWidth === "number" &&
+    window.innerWidth > 0
+  ) {
     return window.innerWidth < 768
   }
   return false
@@ -1218,7 +1211,6 @@ export const isValidEmail = (raw: string): boolean => {
   return !/[\s"\\]/.test(em)
 }
 
-
 export const toAppMessages = (
   saved: ReadonlyArray<{
     readonly id: string
@@ -1229,6 +1221,7 @@ export const toAppMessages = (
     readonly errorText: string
     readonly createdMs: number
     readonly streaming?: boolean | undefined
+    readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
   }>,
   conversationId = ""
 ): ReadonlyArray<AppMessage> =>
@@ -1237,6 +1230,7 @@ export const toAppMessages = (
       m.role === "assistant" && conversationId.length > 0
         ? readCachedAppMsgStats(conversationId, m.text)
         : undefined
+    const safeProvenance = sanitizeCapabilityProvenanceList(m.capabilityProvenance)
     return {
       id: m.id,
       role: m.role,
@@ -1249,6 +1243,7 @@ export const toAppMessages = (
       durationMs: null,
       ...(cachedStats?.model ? { model: cachedStats.model } : {}),
       ...(cachedStats !== undefined ? { stats: cachedStats } : {}),
+      ...(safeProvenance !== undefined ? { capabilityProvenance: [...safeProvenance] } : {}),
       streaming: m.streaming === true,
       fadeActive: false
     }
@@ -1263,7 +1258,10 @@ export const mergeAppMessageClientMetadata = (
   const assistantByNormText = new Map<string, Array<AppMessage>>()
   for (const msg of existing) {
     byId.set(msg.id, msg)
-    if (msg.role === "assistant" && (msg.stats !== undefined || msg.model !== undefined)) {
+    if (
+      msg.role === "assistant" &&
+      (msg.stats !== undefined || msg.model !== undefined || msg.capabilityProvenance !== undefined)
+    ) {
       const norm = msg.text.trim()
       if (norm.length > 0) {
         const bucket = assistantByNormText.get(norm)
@@ -1285,7 +1283,9 @@ export const mergeAppMessageClientMetadata = (
       idxCandidate &&
       idxCandidate.role === "assistant" &&
       !usedExisting.has(idxCandidate) &&
-      (idxCandidate.stats !== undefined || idxCandidate.model !== undefined) &&
+      (idxCandidate.stats !== undefined ||
+        idxCandidate.model !== undefined ||
+        idxCandidate.capabilityProvenance !== undefined) &&
       (norm.length === 0 || idxCandidate.text.trim() === norm)
     ) {
       prev = idxCandidate
@@ -1305,21 +1305,25 @@ export const mergeAppMessageClientMetadata = (
     const model = msg.model ?? prev?.model ?? stats?.model
     const durationMs = msg.durationMs ?? prev?.durationMs ?? null
     const firstTokenAtMs = msg.firstTokenAtMs ?? prev?.firstTokenAtMs
+    const rawCapabilityProvenance = msg.capabilityProvenance ?? prev?.capabilityProvenance
+    const capabilityProvenance = sanitizeCapabilityProvenanceList(rawCapabilityProvenance)
     if (
       stats === msg.stats &&
       model === msg.model &&
       durationMs === msg.durationMs &&
-      firstTokenAtMs === msg.firstTokenAtMs
+      firstTokenAtMs === msg.firstTokenAtMs &&
+      rawCapabilityProvenance === undefined
     ) {
       return msg
     }
+    const { capabilityProvenance: _origProv, ...msgBase } = msg
     return {
-      ...msg,
+      ...msgBase,
       durationMs,
       ...(firstTokenAtMs !== undefined ? { firstTokenAtMs } : {}),
       ...(model !== undefined ? { model } : {}),
-      ...(stats !== undefined ? { stats } : {})
+      ...(stats !== undefined ? { stats } : {}),
+      ...(capabilityProvenance !== undefined ? { capabilityProvenance } : {})
     }
   })
 }
-

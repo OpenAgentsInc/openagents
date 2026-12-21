@@ -1383,14 +1383,16 @@ describe("Wave 3 TC-06 (#14959) — Live Reference Economy, Nostr 3184/3185 Swar
     expect(sweeper.getHeldMsatForAuthor(atifContributorPubkey)).toBe(2_000)
 
     // Verify settled `$0.006` (`usdMicros: 6000`) flows onto `PluginSessionRuntime` turn `capabilityProvenance`
+    // already sanitized (`-x402` scrubbed, `pillLabel` carrying `· $0.006`)
     const turn1Provenance = session.getPluginRuntime().getCurrentTurnProvenance()
-    const drProvItem = turn1Provenance.find((p) => p.pluginId === "openagents/deep-research-x402")!
+    expect(JSON.stringify(turn1Provenance)).not.toMatch(FORBIDDEN_CRYPTO_UI_RE)
+    const drProvItem = turn1Provenance.find((p) => p.pluginId === "openagents/deep-research")!
     expect(drProvItem).toBeDefined()
     expect(drProvItem.usdMicros).toBe(6_000)
+    const expectedDrPill = `tool:openagents/deep-research.deep_research_synthesize@${drDigest.slice(0, 8)} · $0.006`
+    expect(drProvItem.pillLabel).toBe(expectedDrPill)
     const renderedPill = formatCapabilityProvenancePill(drProvItem)
-    expect(renderedPill).toBe(
-      `tool:openagents/deep-research.deep_research_synthesize@${drDigest.slice(0, 8)} · $0.006`
-    )
+    expect(renderedPill).toBe(expectedDrPill)
     expect(renderedPill).not.toMatch(FORBIDDEN_CRYPTO_UI_RE)
 
     // Verify `AuthorRoyaltySweeper` (`openagents.capability.payout.v1`):

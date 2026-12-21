@@ -1,29 +1,17 @@
-import type {
-  Plugin
-} from "./pluginContract.ts"
-import {
-  type ConvexTurnProjection
-} from "../convexSyncPlugin.ts"
+import type { CapabilityProvenanceItem } from "@openagentsinc/shared/plugin-vnext.ts"
+import type { Plugin } from "./pluginContract.ts"
+
+export type { CapabilityProvenanceItem }
+import { type ConvexTurnProjection } from "../convexSyncPlugin.ts"
 import {
   type PsionicProviderPluginOptions,
   type PsionicTurnTelemetry
 } from "../psionicProviderPlugin.ts"
-import {
-  type FireworksProviderPluginOptions
-} from "../fireworksProviderPlugin.ts"
-import {
-  type RsiOpenCodePluginOptions
-} from "../mcp/rsiOpenCodePlugin.ts"
-import {
-  type OaHarnessDiagnostics,
-  type OaWorkerHarnessConfig
-} from "../oaHarnessCore.ts"
-import type {
-  SpeculativeCompactionConfig
-} from "../speculativeCompaction.ts"
-import type {
-  OlmicroShadowSidecarCoordinator
-} from "../sidecars/olmicroLayer2Sidecars.ts"
+import { type FireworksProviderPluginOptions } from "../fireworksProviderPlugin.ts"
+import { type RsiOpenCodePluginOptions } from "../mcp/rsiOpenCodePlugin.ts"
+import { type OaHarnessDiagnostics, type OaWorkerHarnessConfig } from "../oaHarnessCore.ts"
+import type { SpeculativeCompactionConfig } from "../speculativeCompaction.ts"
+import type { OlmicroShadowSidecarCoordinator } from "../sidecars/olmicroLayer2Sidecars.ts"
 import type { GitHubToolsAuthConfig } from "../tools/githubTools.ts"
 
 export interface EngineImageAttachment {
@@ -90,7 +78,12 @@ export interface EngineDiagnosticsSnapshot {
   readonly activeSessionId: string | null
   readonly turnActive: boolean
   readonly usage: EngineUsageSnapshot
-  readonly recentTools: ReadonlyArray<{ readonly name: string; readonly command: string; readonly ok: boolean; readonly atMs: number }>
+  readonly recentTools: ReadonlyArray<{
+    readonly name: string
+    readonly command: string
+    readonly ok: boolean
+    readonly atMs: number
+  }>
   readonly harness: OaHarnessDiagnostics
   readonly localTelemetry: PsionicTurnTelemetry | null
 }
@@ -194,7 +187,12 @@ export interface EngineAutonomousWakeupTurn {
 
 export type EngineSubagentActivityDelta =
   | { readonly kind: "thought"; readonly text: string }
-  | { readonly kind: "ask"; readonly id: string; readonly command: string; readonly filePath: string }
+  | {
+      readonly kind: "ask"
+      readonly id: string
+      readonly command: string
+      readonly filePath: string
+    }
   | {
       readonly kind: "command"
       readonly id: string
@@ -206,7 +204,11 @@ export type EngineSubagentActivityDelta =
   | { readonly kind: "view"; readonly id: string; readonly path: string; readonly found: boolean }
   | { readonly kind: "reply"; readonly text: string }
   | { readonly kind: "moved"; readonly directory: string }
-  | { readonly kind: "status"; readonly status: EngineSubagentStatus; readonly errorText?: string | undefined }
+  | {
+      readonly kind: "status"
+      readonly status: EngineSubagentStatus
+      readonly errorText?: string | undefined
+    }
 
 export type OpenAgentsEngineEvent =
   | { readonly kind: "ready" }
@@ -223,8 +225,17 @@ export type OpenAgentsEngineEvent =
       readonly sessionId?: string | undefined
       readonly conversationId?: string | undefined
     }
-  | { readonly kind: "thought"; readonly text: string; readonly conversationId?: string | undefined }
-  | { readonly kind: "ask"; readonly command: string; readonly ticket: number; readonly conversationId?: string | undefined }
+  | {
+      readonly kind: "thought"
+      readonly text: string
+      readonly conversationId?: string | undefined
+    }
+  | {
+      readonly kind: "ask"
+      readonly command: string
+      readonly ticket: number
+      readonly conversationId?: string | undefined
+    }
   | {
       readonly kind: "command"
       readonly command: string
@@ -233,13 +244,19 @@ export type OpenAgentsEngineEvent =
       readonly output: string
       readonly conversationId?: string | undefined
     }
-  | { readonly kind: "view"; readonly path: string; readonly found: boolean; readonly conversationId?: string | undefined }
+  | {
+      readonly kind: "view"
+      readonly path: string
+      readonly found: boolean
+      readonly conversationId?: string | undefined
+    }
   | { readonly kind: "reply"; readonly text: string; readonly conversationId?: string | undefined }
   | {
       readonly kind: "ended"
       readonly ending: string
       readonly text: string
       readonly stats?: EngineTurnStats | undefined
+      readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
       readonly conversationId?: string | undefined
     }
   | {
@@ -352,9 +369,7 @@ export interface ExternalSubagentAdapter {
   readonly getDetail: (
     subagentId: string
   ) => Promise<EngineSubagentDetail | null> | EngineSubagentDetail | null
-  readonly stop: (
-    subagentId: string
-  ) => Promise<{ readonly ok: boolean; readonly error?: string }>
+  readonly stop: (subagentId: string) => Promise<{ readonly ok: boolean; readonly error?: string }>
   readonly sendMessage: (
     subagentId: string,
     text: string
@@ -407,12 +422,14 @@ export interface OpenAgentsEngineOptions {
   /** Optional terminal turn hook for Convex persistence. */
   readonly onTurnComplete?: ((turn: ConvexTurnProjection) => Promise<void> | void) | undefined
   /** Optional streaming delta hook for Convex live sync. */
-  readonly onStreamDelta?: ((delta: {
-    readonly conversationId: string
-    readonly sessionId: string
-    readonly kind: "text" | "reasoning"
-    readonly text: string
-  }) => void) | undefined
+  readonly onStreamDelta?:
+    | ((delta: {
+        readonly conversationId: string
+        readonly sessionId: string
+        readonly kind: "text" | "reasoning"
+        readonly text: string
+      }) => void)
+    | undefined
   /** Optional extra OpenCode Effect plugins (e.g. MCP, custom tools, providers). */
   readonly extraPlugins?: ReadonlyArray<Plugin.Plugin> | undefined
   /** Optional external subagent adapters routed by `idPrefix` (#14282). */
@@ -482,4 +499,3 @@ export interface OpenAgentsEngineOptions {
   readonly disableAllDefaults?: boolean | undefined
   readonly openagentsHomeDir?: string | undefined
 }
-

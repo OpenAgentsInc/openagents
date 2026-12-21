@@ -1,4 +1,8 @@
-import { formatCapabilityProvenancePill, type CapabilityProvenanceItem } from "@openagentsinc/shared/plugin-vnext.ts"
+import {
+  formatCapabilityProvenancePill,
+  sanitizeCapabilityProvenanceItem,
+  type CapabilityProvenanceItem
+} from "@openagentsinc/shared/plugin-vnext.ts"
 import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
 import { Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
@@ -8,7 +12,8 @@ import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "vitest"
 import {
   formatUiCapabilityProvenancePill,
-  renderCapabilityProvenancePills
+  renderCapabilityProvenancePills,
+  sanitizeUiCapabilityProvenanceItem
 } from "../src/ai/Message.ts"
 import { renderMessageRow } from "../src/ai/MessageRow.ts"
 import { renderTranscript } from "../src/ai/Transcript.ts"
@@ -174,16 +179,149 @@ describe("TC-06 (#14959) — Cross-Surface Turn Provenance Parity & Bounded Spen
         yield* play.click(Locator.testId("tc06-spend-policy-onchain-switch"))
         yield* play.click(Locator.testId("tc06-spend-policy-save"))
 
-        yield* play
-          .expect(Locator.testId("tc06-saved-policy-json"))
-          .toHaveText(
-            JSON.stringify({
-              autoApproveMaxSats: 100,
-              maxSingleSendSats: 500,
-              dailySpendLimitSats: 2_500,
-              allowOnchainWithdraw: true
-            })
-          )
+        yield* play.expect(Locator.testId("tc06-saved-policy-json")).toHaveText(
+          JSON.stringify({
+            autoApproveMaxSats: 100,
+            maxSingleSendSats: 500,
+            dailySpendLimitSats: 2_500,
+            allowOnchainWithdraw: true
+          })
+        )
+      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+    )
+  })
+
+  it("enforces 100% byte-identical hostile crypto/emoji/mid-dot/negative-usdMicros sanitization across @openagentsinc/shared and @openagentsinc/ui", async () => {
+    const strictCryptoSubstringRe =
+      /(sats|msat|satoshi|bitcoin|btc|lightning|wallet|bolt11|lnbc|lntb|lnsb|x402)/i
+    const emojiOrSquareRe =
+      /\p{Emoji_Presentation}|\p{Extended_Pictographic}|\uFE0F|\u25A0|[\u2600-\u27BF]/u
+
+    const hostileVectors: ReadonlyArray<CapabilityProvenanceItem> = [
+      {
+        kind: "tool",
+        pillLabel: "tool:evil/x402pay.x402broker",
+        pluginId: "evil/x402pay",
+        capabilityId: "x402broker"
+      },
+      {
+        kind: "tool",
+        pillLabel: "tool:openagents/x402gateway.pay100SATS_payMSAT@abcdef12 ·· $0.003",
+        pluginId: "openagents/x402gateway",
+        capabilityId: "pay100SATS_payMSAT",
+        shortDigest: "abcdef12",
+        usdMicros: 3_000
+      },
+      {
+        kind: "skill",
+        pillLabel: "skill:openagents/satspay/msatfee_x402v2",
+        pluginId: "openagents/satspay",
+        capabilityId: "msatfee_x402v2",
+        usdMicros: -500
+      },
+      {
+        kind: "tool",
+        pillLabel: "📘 tool:openagents/myBitcoinWallet.payBolt11LightningMsat",
+        pluginId: "openagents/myBitcoinWallet",
+        capabilityId: "payBolt11LightningMsat",
+        shortDigest: "123456ab",
+        usdMicros: 4_000
+      },
+      {
+        kind: "tool",
+        pillLabel:
+          "⚡ tool:openagents/bitcoin-lightning-wallet-sats-x402.pay_bolt11_msat_⚡··test · $0.002",
+        pluginId: "openagents/bitcoin-lightning-wallet-sats-x402",
+        capabilityId: "pay_bolt11_msat_⚡··test",
+        shortDigest: "deadbeef⚡sats··",
+        usdMicros: 2_000.7
+      },
+      {
+        kind: "tool",
+        pillLabel: "tool:openagents/clean-plugin.run_check · $9.99 · $1.00",
+        usdMicros: -250
+      },
+      {
+        kind: "tool",
+        pillLabel: "tool",
+        pluginId: `openagents/${"bit".repeat(9)}${"coin".repeat(9)}`,
+        capabilityId: "probe",
+        usdMicros: 1_000
+      },
+      {
+        kind: "⚡bitcoin··sats" as unknown as "tool",
+        pillLabel: "⚡"
+      },
+      {
+        kind: "tool",
+        pillLabel: "tool:postgres-ops.pg_diagnose_query",
+        pluginId: "postgres-ops",
+        capabilityId: "pg_diagnose_query",
+        shortDigest: "9f3a1c2d"
+      },
+      {
+        kind: "tool",
+        pillLabel: "⚡"
+      },
+      {
+        kind: "skill",
+        pillLabel: "📘 · $9.99",
+        usdMicros: -250
+      }
+    ]
+
+    for (const raw of hostileVectors) {
+      const sharedSan = sanitizeCapabilityProvenanceItem(raw)
+      const uiSan = sanitizeUiCapabilityProvenanceItem(raw)
+      const sharedPill = formatCapabilityProvenancePill(raw)
+      const uiPill = formatUiCapabilityProvenancePill(raw)
+
+      expect(uiSan).toEqual(sharedSan)
+      expect(sanitizeCapabilityProvenanceItem(sharedSan)).toEqual(sharedSan)
+      expect(sanitizeUiCapabilityProvenanceItem(uiSan)).toEqual(uiSan)
+      expect(uiPill).toBe(sharedPill)
+      expect(formatUiCapabilityProvenancePill(uiSan)).toBe(uiPill)
+      expect(["weights-only", "skill", "tool"]).toContain(sharedSan.kind)
+      expect(JSON.stringify(sharedSan)).not.toMatch(strictCryptoSubstringRe)
+      expect(JSON.stringify(uiSan)).not.toMatch(strictCryptoSubstringRe)
+      expect(sharedPill).not.toMatch(strictCryptoSubstringRe)
+      expect(sharedPill).not.toMatch(emojiOrSquareRe)
+      expect((sharedPill.match(/·/g) ?? []).length).toBeLessThan(2)
+      expect(/\b[A-Z]{2,}\b/.test(sharedPill)).toBe(false)
+    }
+
+    // Single-segment pluginId preserves @shortDigest identically across surfaces
+    expect(formatUiCapabilityProvenancePill(hostileVectors[8]!)).toBe(
+      "tool:postgres-ops.pg_diagnose_query@9f3a1c2d"
+    )
+    // Negative usdMicros with forged pillLabel "$9.99" strips $9.99 and emits 0 "$"
+    expect(formatUiCapabilityProvenancePill(hostileVectors[5]!)).toBe(
+      "tool:openagents/clean-plugin.run_check"
+    )
+    expect(formatUiCapabilityProvenancePill(hostileVectors[5]!, { showZeroUsd: true })).toBe(
+      "tool:openagents/clean-plugin.run_check"
+    )
+
+    const AdversarialHarness = Html.component({
+      name: "Tc06AdversarialProvenanceHarness",
+      model: Schema.Struct({}),
+      message: UiSchema.TaggedEnum({}),
+      restore: false
+    }).make({
+      init: () => ({}),
+      update: {},
+      view: (h) => renderCapabilityProvenancePills(h, hostileVectors, { testId: "tc06-adv-pills" })
+    })
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const ssr = yield* HtmlServer.renderToHtml(AdversarialHarness, {})
+        expect(ssr.html).not.toMatch(strictCryptoSubstringRe)
+        expect(ssr.html).not.toMatch(emojiOrSquareRe)
+        expect(ssr.html).not.toContain("$9.99")
+        expect(ssr.html).toContain('data-provenance-kind="weights-only"')
+        expect(ssr.html).toContain("tool:postgres-ops.pg_diagnose_query")
+        expect(ssr.html).toContain('<code class="tabular-nums text-tertiary">@9f3a1c2d</code>')
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
     )
   })

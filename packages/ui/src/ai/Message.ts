@@ -4,8 +4,8 @@ import { Schema } from "effect"
 import { extractMessageFromRawBody } from "@openagentsinc/shared/error-format.ts"
 import { GoalVerificationReport } from "@openagentsinc/shared/goal-verification.ts"
 import {
-  formatCapabilityProvenancePill,
   formatUsdMicrosExact,
+  sanitizeCapabilityProvenanceItem,
   type CapabilityProvenanceItem
 } from "@openagentsinc/shared/plugin-vnext.ts"
 import type { InferenceStats } from "@openagentsinc/shared/wire.ts"
@@ -85,10 +85,7 @@ export type BubbleVariant = "default" | "secondary" | "muted" | "outline" | "gho
 export const MessageGroup = <Msg>(
   h: Html.H<Msg>,
   options?: { readonly className?: string | undefined }
-) =>
-  h.div
-    .attrs({ "data-slot": "message-group" })
-    .class(options?.className ?? "")
+) => h.div.attrs({ "data-slot": "message-group" }).class(options?.className ?? "")
 
 export const Message = <Msg>(
   h: Html.H<Msg>,
@@ -109,18 +106,12 @@ export const Message = <Msg>(
 export const MessageContent = <Msg>(
   h: Html.H<Msg>,
   options?: { readonly className?: string | undefined }
-) =>
-  h.div
-    .attrs({ "data-slot": "message-content" })
-    .class(options?.className ?? "")
+) => h.div.attrs({ "data-slot": "message-content" }).class(options?.className ?? "")
 
 export const MessageHeader = <Msg>(
   h: Html.H<Msg>,
   options?: { readonly className?: string | undefined }
-) =>
-  h.div
-    .attrs({ "data-slot": "message-header" })
-    .class(options?.className ?? "")
+) => h.div.attrs({ "data-slot": "message-header" }).class(options?.className ?? "")
 
 export const MessageFooter = <Msg>(
   h: Html.H<Msg>,
@@ -174,10 +165,7 @@ const MessageInfoToggleMessage = UiSchema.TaggedEnum({
   Toggled: {}
 })
 
-const renderVerificationReceiptsDrawer = <Msg>(
-  h: Html.H<Msg>,
-  report: GoalVerificationReport
-) => {
+const renderVerificationReceiptsDrawer = <Msg>(h: Html.H<Msg>, report: GoalVerificationReport) => {
   const stageA = report.stageA
   const stageB = report.stageB
   return h.div
@@ -205,9 +193,7 @@ const renderVerificationReceiptsDrawer = <Msg>(
         h.div
           .attrs({ "data-testid": "verification-stage-a" })
           .class("font-medium text-primary")
-          .children(
-            `Stage A — Deterministic Oracles (${stageA.passed ? "passed" : "failed"})`
-          ),
+          .children(`Stage A — Deterministic Oracles (${stageA.passed ? "passed" : "failed"})`),
         ...stageA.checks.map((check) =>
           h.div
             .attrs({
@@ -216,12 +202,14 @@ const renderVerificationReceiptsDrawer = <Msg>(
             })
             .class("flex flex-col gap-0.5 rounded border border-subtle bg-surface px-2 py-1.5")
             .children(
-              h.div.class("flex flex-wrap items-center justify-between gap-2").children(
-                h.span
-                  .class(check.passed ? "font-medium text-primary" : "font-medium text-danger")
-                  .children(`${check.passed ? "PASS" : "FAIL"} · ${check.label}`),
-                h.span.class("font-mono text-tertiary").children(check.receiptId)
-              ),
+              h.div
+                .class("flex flex-wrap items-center justify-between gap-2")
+                .children(
+                  h.span
+                    .class(check.passed ? "font-medium text-primary" : "font-medium text-danger")
+                    .children(`${check.passed ? "PASS" : "FAIL"} · ${check.label}`),
+                  h.span.class("font-mono text-tertiary").children(check.receiptId)
+                ),
               h.div.class("text-secondary").children(check.summary),
               check.command
                 ? h.div
@@ -252,18 +240,20 @@ const renderVerificationReceiptsDrawer = <Msg>(
             .attrs({ "data-testid": "verification-stage-b" })
             .class("flex flex-col gap-1 border-t border-subtle pt-1.5")
             .children(
-              h.div.class("flex flex-wrap items-center justify-between gap-2").children(
-                h.span
-                  .class(
-                    stageB.verdict === "approved"
-                      ? "font-medium text-primary"
-                      : "font-medium text-danger"
-                  )
-                  .children(
-                    `Stage B (${stageB.verdict}${stageB.readOnlyEnforced ? " · RO" : ""})`
-                  ),
-                h.span.class("font-mono text-tertiary").children(stageB.receiptId)
-              ),
+              h.div
+                .class("flex flex-wrap items-center justify-between gap-2")
+                .children(
+                  h.span
+                    .class(
+                      stageB.verdict === "approved"
+                        ? "font-medium text-primary"
+                        : "font-medium text-danger"
+                    )
+                    .children(
+                      `Stage B (${stageB.verdict}${stageB.readOnlyEnforced ? " · RO" : ""})`
+                    ),
+                  h.span.class("font-mono text-tertiary").children(stageB.receiptId)
+                ),
               h.div.class("text-secondary").children(stageB.summary),
               stageB.citedReceipts.length > 0
                 ? h.div
@@ -272,9 +262,7 @@ const renderVerificationReceiptsDrawer = <Msg>(
                     .children(`Cited receipts: ${stageB.citedReceipts.join(", ")}`)
                 : null,
               stageB.failClosedReason
-                ? h.div
-                    .class("text-danger")
-                    .children(`Fail-closed: ${stageB.failClosedReason}`)
+                ? h.div.class("text-danger").children(`Fail-closed: ${stageB.failClosedReason}`)
                 : null
             )
         : null,
@@ -284,9 +272,9 @@ const renderVerificationReceiptsDrawer = <Msg>(
             .class("flex flex-col gap-0.5 border-t border-subtle pt-1.5")
             .children(
               h.div.class("font-medium text-danger").children("Failure checklist"),
-              h.ul.class("list-disc pl-4 text-secondary").children(
-                ...report.failureChecklist.map((item) => h.li.children(item))
-              )
+              h.ul
+                .class("list-disc pl-4 text-secondary")
+                .children(...report.failureChecklist.map((item) => h.li.children(item)))
             )
         : null
     )
@@ -357,14 +345,15 @@ export const WorkingRow = <Msg>(
     readonly showDetail?: boolean | undefined
   }
 ) => {
-  const visibleLabel = options.rawLabel === true
-    ? options.label.replace(/…|\.{3,}/g, "").trim() || "Working"
-    : plainStatusLine(options.label)
-  const detail = options.showDetail === true
-    ? (options.detail?.trim() || undefined)
-    : statusLineDetail(options.label, options.detail)
-  const tooltip =
-    detail !== undefined ? `${visibleLabel} · ${detail}` : visibleLabel
+  const visibleLabel =
+    options.rawLabel === true
+      ? options.label.replace(/…|\.{3,}/g, "").trim() || "Working"
+      : plainStatusLine(options.label)
+  const detail =
+    options.showDetail === true
+      ? options.detail?.trim() || undefined
+      : statusLineDetail(options.label, options.detail)
+  const tooltip = detail !== undefined ? `${visibleLabel} · ${detail}` : visibleLabel
   return h.div
     .attrs({
       "data-slot": "working-row",
@@ -408,7 +397,10 @@ export const MessageActions = <Msg>(
 /** The first line of an error, cut to 10 words. The full text goes in `detail`. */
 export const messageErrorLine = (raw: string): string => {
   const unwrapped = extractMessageFromRawBody(raw)
-  const line = ((unwrapped.length > 0 ? unwrapped : raw).split("\n").find((part) => part.trim().length > 0) ?? "").trim()
+  const line = (
+    (unwrapped.length > 0 ? unwrapped : raw).split("\n").find((part) => part.trim().length > 0) ??
+    ""
+  ).trim()
   const words = line.split(/\s+/).filter((word) => word.length > 0)
   return words.length <= MESSAGE_ERROR_WORDS
     ? line
@@ -445,13 +437,13 @@ export const MessageError = <Msg>(
       h.span.attrs({ "data-slot": "message-error-text" }).children(options.text),
       options.onRetry !== undefined
         ? primitiveButton(h)
-          .attrs({
-            type: "button",
-            "data-slot": "message-error-retry",
-            "data-testid": options.testId ? `${options.testId}-retry` : undefined
-          })
-          .on("click", options.onRetry)
-          .children(options.retryLabel ?? "Retry")
+            .attrs({
+              type: "button",
+              "data-slot": "message-error-retry",
+              "data-testid": options.testId ? `${options.testId}-retry` : undefined
+            })
+            .on("click", options.onRetry)
+            .children(options.retryLabel ?? "Retry")
         : null
     )
 }
@@ -478,147 +470,36 @@ export const MessageCopyAction = <Msg>(
 
 export type { CapabilityProvenanceItem }
 
-const SAFE_USD_AMOUNT_RE = /^\$\d+\.\d{2,6}$/
-const HEX_SHORT_DIGEST_RE = /^[0-9a-f]{4,64}$/i
-const CONTROL_AND_BIDI_RE = /[\x00-\x1f\x7f-\x9f\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]+/g
-const FORBIDDEN_CRYPTO_SUBSTRING_RE =
-  /(?:bitcoin|lightning|bolt11|millisatoshis?|satoshis?|lnbc[a-z0-9]*|lntb[a-z0-9]*|lnsb[a-z0-9]*|wallet)/gi
-const FORBIDDEN_CRYPTO_UNIT_TOKEN_RE =
-  /(?:(?<![A-Za-z])(?:\d+[\s._:-]*)?(?:msats?|sats?|btc)(?![A-Za-z])|(?<=[a-z0-9])(?:Msats?|Sats?|Btc)(?![a-z]))/g
-
-const scrubForbiddenUiCryptoTerms = (raw: string): string => {
-  let cur = raw.replace(CONTROL_AND_BIDI_RE, "")
-  for (let pass = 0; pass < 8; pass++) {
-    const next = cur
-      .replace(FORBIDDEN_CRYPTO_SUBSTRING_RE, "")
-      .replace(FORBIDDEN_CRYPTO_UNIT_TOKEN_RE, "")
-    if (next === cur) break
-    cur = next
-  }
-  return cur
-}
-
-const cleanIdentifierSlug = (raw: string, fallback: string): string => {
-  const head = (raw.split(/[·\s]/)[0] ?? "").trim()
-  const scrubbed = scrubForbiddenUiCryptoTerms(head)
-    .replace(/[^A-Za-z0-9_.-]+/g, "-")
-    .replace(/[-_.]{2,}/g, "-")
-    .replace(/^[-_.]+|[-_.]+$/g, "")
-  return scrubbed.length > 0 ? scrubbed : fallback
-}
-
-const sanitizeProvenancePluginId = (raw: string | undefined): string | undefined => {
-  if (raw === undefined) return undefined
-  const trimmed = stripLeadingTrailingSlashes(raw.split(/[·\s]/)[0] ?? "")
-  if (trimmed.length === 0) return undefined
-  const slashIdx = trimmed.indexOf("/")
-  if (slashIdx < 0) {
-    return cleanIdentifierSlug(trimmed, "plugin")
-  }
-  const ns = cleanIdentifierSlug(trimmed.slice(0, slashIdx), "plugin")
-  const name = cleanIdentifierSlug(trimmed.slice(slashIdx + 1), "capability")
-  return `${ns}/${name}`
-}
-
-const stripLeadingTrailingSlashes = (value: string): string =>
-  value.trim().replace(/^\/+|\/+$/g, "")
-
-const sanitizeProvenanceCapabilityId = (raw: string | undefined): string | undefined => {
-  if (raw === undefined) return undefined
-  const head = (raw.split(/[·\s@]/)[0] ?? "").trim()
-  if (head.length === 0) return undefined
-  return cleanIdentifierSlug(head, "action")
-}
-
-const sanitizeProvenanceShortDigest = (raw: string | undefined): string | undefined => {
-  if (raw === undefined) return undefined
-  const head = scrubForbiddenUiCryptoTerms((raw.split(/[·\s]/)[0] ?? "").trim()).replace(
-    /^@+/,
-    ""
-  )
-  if (!HEX_SHORT_DIGEST_RE.test(head)) return undefined
-  return head.toLowerCase()
-}
-
-const sanitizeProvenancePillHead = (rawHead: string, fallbackKind: "skill" | "tool"): string => {
-  const withoutControls = rawHead.replace(CONTROL_AND_BIDI_RE, "").trim()
-  const atIdx = withoutControls.indexOf("@")
-  const rawMain = atIdx >= 0 ? withoutControls.slice(0, atIdx) : withoutControls
-  const rawDigest = atIdx >= 0 ? withoutControls.slice(atIdx + 1) : undefined
-  const validDigest = sanitizeProvenanceShortDigest(rawDigest)
-
-  const scrubbedMain = scrubForbiddenUiCryptoTerms(rawMain)
-    .replace(/[^A-Za-z0-9_:./-]+/g, "-")
-    .replace(/[:./-]{2,}/g, (m) => m[0]!)
-    .replace(/^[:./-]+|[:./-]+$/g, "")
-
-  const base =
-    scrubbedMain.length > 0 && scrubbedMain !== "skill" && scrubbedMain !== "tool"
-      ? scrubbedMain
-      : fallbackKind
-  return validDigest ? `${base}@${validDigest}` : base
-}
-
 /**
- * Strict crypto-free sanitizer for UI capability provenance items (`SPEC.md` §1.4,
- * `C5-15`, `C5-16`): scrubs control characters and all non-USD crypto/unit terms across
- * `pluginId`, `capabilityId`, `shortDigest`, and `pillLabel`.
+ * Single-source crypto-free & emoji-free sanitizer for UI capability provenance items
+ * (`SPEC.md` §1.6, `#14959`), delegating directly to `@openagentsinc/shared` so TUI,
+ * Desktop, and Web produce byte-for-byte identical structured items and pill strings.
  */
 export const sanitizeUiCapabilityProvenanceItem = (
   item: CapabilityProvenanceItem
-): CapabilityProvenanceItem => {
-  if (item.kind === "weights-only") {
-    return {
-      kind: "weights-only",
-      pillLabel: "weights-only"
-    }
-  }
-
-  const segments = item.pillLabel
-    .replace(CONTROL_AND_BIDI_RE, "")
-    .split("·")
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0)
-  const rawHead = (segments[0] ?? "").split(/\s+/)[0] ?? ""
-  const safeHead = sanitizeProvenancePillHead(rawHead, item.kind)
-  const usdTail = segments.slice(1).find((seg) => SAFE_USD_AMOUNT_RE.test(seg))
-  const safeUsdMicros =
-    item.usdMicros !== undefined && Number.isFinite(item.usdMicros)
-      ? Math.max(0, Math.round(item.usdMicros))
-      : undefined
-  const safePluginId = sanitizeProvenancePluginId(item.pluginId)
-  const safeCapabilityId = sanitizeProvenanceCapabilityId(item.capabilityId)
-  const safeShortDigest = sanitizeProvenanceShortDigest(item.shortDigest)
-
-  return {
-    kind: item.kind,
-    pillLabel: usdTail && safeUsdMicros === undefined ? `${safeHead} · ${usdTail}` : safeHead,
-    ...(safePluginId !== undefined ? { pluginId: safePluginId } : {}),
-    ...(safeCapabilityId !== undefined ? { capabilityId: safeCapabilityId } : {}),
-    ...(safeShortDigest !== undefined ? { shortDigest: safeShortDigest } : {}),
-    ...(safeUsdMicros !== undefined ? { usdMicros: safeUsdMicros } : {})
-  }
-}
+): CapabilityProvenanceItem => sanitizeCapabilityProvenanceItem(item)
 
 export const formatUiCapabilityProvenancePill = (
   item: CapabilityProvenanceItem,
   options?: { readonly showZeroUsd?: boolean | undefined }
 ): string => {
-  const sanitized = sanitizeUiCapabilityProvenanceItem(item)
-  const formatted = scrubForbiddenUiCryptoTerms(formatCapabilityProvenancePill(sanitized))
+  const sanitized = sanitizeCapabilityProvenanceItem(item)
+  const formatted = sanitized.pillLabel
   if (
     options?.showZeroUsd === true &&
     sanitized.kind !== "weights-only" &&
-    sanitized.usdMicros === 0 &&
-    !formatted.includes("$")
+    typeof item === "object" &&
+    item !== null &&
+    item.usdMicros === 0 &&
+    sanitized.usdMicros === undefined
   ) {
-    return `${formatted} · ${formatUsdMicrosExact(0)}`
+    return `${formatted} \u00B7 ${formatUsdMicrosExact(0)}`
   }
   return formatted
 }
 
 const renderProvenancePillSegments = <Msg>(h: Html.H<Msg>, text: string) => {
-  const dotIdx = text.indexOf(" · $")
+  const dotIdx = text.indexOf(" \u00B7 $")
   const mainPart = dotIdx >= 0 ? text.slice(0, dotIdx) : text
   const usdPart = dotIdx >= 0 ? text.slice(dotIdx + 3) : null
   const atIdx = mainPart.indexOf("@")
@@ -627,8 +508,10 @@ const renderProvenancePillSegments = <Msg>(h: Html.H<Msg>, text: string) => {
 
   return [
     h.span.children(labelPrefix),
-    digestSuffix !== null ? h.code.class("tabular-nums text-tertiary").children(digestSuffix) : null,
-    usdPart !== null ? h.span.class("text-tertiary").children(" · ") : null,
+    digestSuffix !== null
+      ? h.code.class("tabular-nums text-tertiary").children(digestSuffix)
+      : null,
+    usdPart !== null ? h.span.class("text-tertiary").children(" \u00B7 ") : null,
     usdPart !== null ? h.code.class("tabular-nums text-secondary").children(usdPart) : null
   ]
 }
@@ -646,7 +529,11 @@ export const renderCapabilityProvenancePills = <Msg>(
     readonly showZeroUsd?: boolean | undefined
   }
 ) => {
-  if (!items || items.length === 0) return null
+  if (!Array.isArray(items) || items.length === 0) return null
+  const validInputs = items.filter(
+    (entry): entry is CapabilityProvenanceItem => typeof entry === "object" && entry !== null
+  )
+  if (validInputs.length === 0) return null
   const baseTestId = options?.testId ?? "capability-provenance-pills"
   return h.div
     .attrs({
@@ -657,13 +544,19 @@ export const renderCapabilityProvenancePills = <Msg>(
     })
     .class("flex flex-wrap items-center gap-1.5 oa-text-12 text-secondary")
     .children(
-      ...items.map((rawItem, idx) => {
+      ...validInputs.map((rawItem, idx) => {
         const sanitized = sanitizeUiCapabilityProvenanceItem(rawItem)
-        const formatted = formatUiCapabilityProvenancePill(sanitized, {
+        const formatted = formatUiCapabilityProvenancePill(rawItem, {
           showZeroUsd: options?.showZeroUsd
         })
         const formattedUsd =
-          sanitized.usdMicros !== undefined ? formatUsdMicrosExact(sanitized.usdMicros) : undefined
+          sanitized.usdMicros !== undefined
+            ? formatUsdMicrosExact(sanitized.usdMicros)
+            : options?.showZeroUsd === true &&
+                sanitized.kind !== "weights-only" &&
+                rawItem.usdMicros === 0
+              ? formatUsdMicrosExact(0)
+              : undefined
         return h.span
           .attrs({
             "data-slot": "capability-provenance-pill",

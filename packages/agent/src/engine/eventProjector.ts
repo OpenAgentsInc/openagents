@@ -1,9 +1,10 @@
+import {
+  sanitizeCapabilityProvenanceList,
+  type CapabilityProvenanceItem
+} from "@openagentsinc/shared/plugin-vnext.ts"
 import { Session } from "./pluginContract.ts"
 import { CALL_DYNAMIC_TOOL_NAME } from "../dynamicTools.ts"
-import {
-  OPENAGENTS_PROVIDER_ID,
-  SESSION_EXPIRED_ERROR_MESSAGE
-} from "../neonProviderPlugin.ts"
+import { OPENAGENTS_PROVIDER_ID, SESSION_EXPIRED_ERROR_MESSAGE } from "../neonProviderPlugin.ts"
 import { removeTerminalMirror } from "../sessionArtifacts.ts"
 import { unwrapContainerDisplayToolName } from "../sandbox/containerToolRouter.ts"
 import {
@@ -25,10 +26,7 @@ import {
 } from "./engineHelpers.ts"
 import type { OpenAgentsEngineContext } from "./engineInternals.ts"
 import { parseModelRef, resolveProviderDisplayLabel } from "./openCodeLayer.ts"
-import {
-  extractToolContentText,
-  formatToolCommandLabel
-} from "./sessionContextParsers.ts"
+import { extractToolContentText, formatToolCommandLabel } from "./sessionContextParsers.ts"
 import { persistSessionTranscriptMirrorEffect } from "./sessionOperations.ts"
 import { syncBackgroundParentWakeups } from "./subagentQueries.ts"
 import {
@@ -37,6 +35,13 @@ import {
   handleSubagentEvent,
   upsertSubagent
 } from "./subagentTracker.ts"
+
+function extractEventCapabilityProvenance(
+  raw: unknown
+): ReadonlyArray<CapabilityProvenanceItem> | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined
+  return sanitizeCapabilityProvenanceList(raw as ReadonlyArray<CapabilityProvenanceItem>)
+}
 
 export function handleOpenCodeEvent(
   ctx: OpenAgentsEngineContext,
@@ -120,7 +125,8 @@ export function handleOpenCodeEvent(
   if (event.type === "shell.exited") {
     const shellId = typeof data["id"] === "string" ? data["id"].trim() : ""
     if (shellId.length > 0) {
-      const exitCode = typeof data["exit"] === "number" && Number.isFinite(data["exit"]) ? data["exit"] : null
+      const exitCode =
+        typeof data["exit"] === "number" && Number.isFinite(data["exit"]) ? data["exit"] : null
       const rawStatus = typeof data["status"] === "string" ? data["status"] : "exited"
       const now = Date.now()
       const meta = ctx.shellInfoById.get(shellId)
@@ -170,9 +176,7 @@ export function handleOpenCodeEvent(
           )
         : []
       const matchesSession =
-        formSid === "global" ||
-        ctx.managedSessions.has(formSid) ||
-        formSid === ctx.activeSessionId
+        formSid === "global" || ctx.managedSessions.has(formSid) || formSid === ctx.activeSessionId
       if (formId.length > 0 && matchesSession) {
         const convIdForForm =
           formSid === "global"
@@ -195,9 +199,7 @@ export function handleOpenCodeEvent(
     const formId = typeof data["id"] === "string" ? data["id"].trim() : ""
     const formSid = typeof data["sessionID"] === "string" ? data["sessionID"].trim() : ""
     const matchesSession =
-      formSid === "global" ||
-      ctx.managedSessions.has(formSid) ||
-      formSid === ctx.activeSessionId
+      formSid === "global" || ctx.managedSessions.has(formSid) || formSid === ctx.activeSessionId
     if (formId.length > 0 && matchesSession) {
       const convIdForForm =
         formSid === "global"
@@ -234,7 +236,8 @@ export function handleOpenCodeEvent(
           tracked.name === "subagent" &&
           tracked.subagentInput &&
           !tracked.subagentChildId &&
-          (tracked.subagentInput.description === title || tracked.subagentInput.sessionId === sessionID)
+          (tracked.subagentInput.description === title ||
+            tracked.subagentInput.sessionId === sessionID)
         ) {
           tracked.subagentChildId = sessionID
           matchedPrompt = tracked.subagentInput.prompt
@@ -265,7 +268,11 @@ export function handleOpenCodeEvent(
   }
 
   // 4. Filter unrelated sessions, but still capture terminal wakeups for known background parent sessions.
-  if (sessionID.length > 0 && !ctx.managedSessions.has(sessionID) && sessionID !== ctx.activeSessionId) {
+  if (
+    sessionID.length > 0 &&
+    !ctx.managedSessions.has(sessionID) &&
+    sessionID !== ctx.activeSessionId
+  ) {
     if (
       event.type === "session.execution.succeeded" ||
       event.type === "session.execution.failed" ||
@@ -346,7 +353,10 @@ export function handleOpenCodeEvent(
         typeof data["input"] === "object" && data["input"] !== null
           ? (data["input"] as Record<string, unknown>)
           : {}
-      const calledRawName = typeof data["name"] === "string" && data["name"].length > 0 ? unwrapContainerDisplayToolName(data["name"]) : ""
+      const calledRawName =
+        typeof data["name"] === "string" && data["name"].length > 0
+          ? unwrapContainerDisplayToolName(data["name"])
+          : ""
       let tracked = trackedTools.get(id) ?? {
         id,
         name: calledRawName || "tool",
@@ -362,8 +372,7 @@ export function handleOpenCodeEvent(
       if (tracked.name === CALL_DYNAMIC_TOOL_NAME) {
         const dynToolName =
           typeof rawInput["toolName"] === "string" ? rawInput["toolName"].trim() : ""
-        const dynNs =
-          typeof rawInput["namespace"] === "string" ? rawInput["namespace"].trim() : ""
+        const dynNs = typeof rawInput["namespace"] === "string" ? rawInput["namespace"].trim() : ""
         const dynArgs =
           typeof rawInput["arguments"] === "object" && rawInput["arguments"] !== null
             ? (rawInput["arguments"] as Record<string, unknown>)
@@ -389,7 +398,8 @@ export function handleOpenCodeEvent(
             ? input["description"].trim()
             : "Subagent"
         const prompt = typeof input["prompt"] === "string" ? input["prompt"] : ""
-        const existingChildId = typeof input["sessionID"] === "string" ? input["sessionID"].trim() : ""
+        const existingChildId =
+          typeof input["sessionID"] === "string" ? input["sessionID"].trim() : ""
         const parentSid = sessionID || (ctx.activeSessionId ?? "")
         tracked.subagentInput = { agent, description, prompt, sessionId: existingChildId }
         if (existingChildId.length > 0) tracked.subagentChildId = existingChildId
@@ -572,7 +582,8 @@ export function handleOpenCodeEvent(
           meta["shellID"].trim().length > 0
         ) {
           const shellId = meta["shellID"].trim()
-          const pid = typeof meta["pid"] === "number" && Number.isFinite(meta["pid"]) ? meta["pid"] : null
+          const pid =
+            typeof meta["pid"] === "number" && Number.isFinite(meta["pid"]) ? meta["pid"] : null
           const outputPath = extractBackgroundOutputPathFromText(output)
           const bgJob = upsertBackgroundJob(ctx, shellId, {
             sessionId: sessionID || (ctx.activeSessionId ?? ""),
@@ -758,12 +769,11 @@ export function handleOpenCodeEvent(
       const cacheRead = num(cache?.["read"])
       const cacheWrite = num(cache?.["write"])
       const cost = num(data["cost"])
-      const usageModel = (sessionID ? ctx.sessionModel.get(sessionID) : undefined) ?? ctx.selectedModel
+      const usageModel =
+        (sessionID ? ctx.sessionModel.get(sessionID) : undefined) ?? ctx.selectedModel
       const nextSessionId = sessionID || (ctx.activeSessionId ?? "")
       const sameSession =
-        ctx.usage.sessionId === "" ||
-        nextSessionId === "" ||
-        ctx.usage.sessionId === nextSessionId
+        ctx.usage.sessionId === "" || nextSessionId === "" || ctx.usage.sessionId === nextSessionId
       const baseInput = sameSession ? ctx.usage.inputTokens : 0
       const baseOutput = sameSession ? ctx.usage.outputTokens : 0
       const baseReasoning = sameSession ? ctx.usage.reasoningTokens : 0
@@ -817,11 +827,15 @@ export function handleOpenCodeEvent(
           persistSessionTranscriptMirrorEffect(ctx, ctx.opencode, Session.ID.make(sessionID))
         )
       }
+      const capabilityProvenance = wasQuietAck
+        ? undefined
+        : extractEventCapabilityProvenance(data["capabilityProvenance"])
       const endedEvent = {
         kind: "ended" as const,
         ending: wasQuietAck ? ("acknowledged" as const) : ("finished" as const),
         text: "",
         ...(stats !== undefined ? { stats } : {}),
+        ...(capabilityProvenance !== undefined ? { capabilityProvenance } : {}),
         ...convField
       }
       if (ctx.suppressEndedSessions.delete(sessionID)) {
@@ -861,8 +875,7 @@ export function handleOpenCodeEvent(
         typeof data["error"] === "object" && data["error"] !== null
           ? (data["error"] as Record<string, unknown>)
           : null
-      const rawErrMsg =
-        typeof errObj?.["message"] === "string" ? errObj["message"] : ""
+      const rawErrMsg = typeof errObj?.["message"] === "string" ? errObj["message"] : ""
       if (
         rawErrMsg.includes("steer_preempted_idle_sample") ||
         ctx.preemptedSteerSessions.delete(sessionID)

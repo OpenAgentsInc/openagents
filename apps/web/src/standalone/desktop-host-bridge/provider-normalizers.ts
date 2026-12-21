@@ -1,5 +1,9 @@
 // Firm reason: 6 (Approved apps/web strict TypeScript standalone desktop-host-bridge module: provider-normalizers, #14322).
 import type http from "node:http"
+import {
+  sanitizeCapabilityProvenanceList,
+  type CapabilityProvenanceItem
+} from "@openagentsinc/shared/plugin-vnext.ts"
 import type { UnknownRecord } from "./bridge-types.ts"
 import { redactDesktopSecrets } from "./constants-and-env.ts"
 import {
@@ -77,12 +81,14 @@ export type DesktopTurnEvent =
       readonly kind: "completed"
       readonly text: string
       readonly stopReason?: string
+      readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
       readonly createdAtMs: number
     }
   | {
       readonly kind: "cancelled"
       readonly text: string
       readonly stopReason?: string
+      readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
       readonly createdAtMs: number
     }
   | {
@@ -92,6 +98,7 @@ export type DesktopTurnEvent =
       readonly stopReason?: string
       readonly resetAtMs?: number
       readonly usageLimit?: DesktopUsageLimitInfo
+      readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
       readonly createdAtMs: number
     }
 
@@ -247,6 +254,13 @@ export const createDesktopTerminalSettler = (): DesktopTerminalSettler => {
   }
 }
 
+const parseDesktopCapabilityProvenance = (
+  raw: unknown
+): ReadonlyArray<CapabilityProvenanceItem> | undefined =>
+  Array.isArray(raw)
+    ? sanitizeCapabilityProvenanceList(raw as ReadonlyArray<CapabilityProvenanceItem>)
+    : undefined
+
 export const normalizeDesktopOaWorkerLine = (
   rawLine: unknown,
   { provider = "openagents", providerAccountId = "" }: DesktopNormalizerOptions = {}
@@ -338,8 +352,12 @@ export const normalizeDesktopOaWorkerLine = (
     case "ended": {
       const ending = String(obj.ending || "finished")
       const text = String(obj.text || "")
+      const capabilityProvenance = parseDesktopCapabilityProvenance(
+        obj.capabilityProvenance ?? obj.capability_provenance
+      )
+      const provField = capabilityProvenance !== undefined ? { capabilityProvenance } : {}
       if (ending === "stopped" || ending === "cancelled") {
-        return [{ kind: "cancelled", text, stopReason: ending, createdAtMs: nowMs }]
+        return [{ kind: "cancelled", text, stopReason: ending, ...provField, createdAtMs: nowMs }]
       }
       const isLimitOrErrorEnding =
         ending === "usage_limit" ||
@@ -371,15 +389,25 @@ export const normalizeDesktopOaWorkerLine = (
               stopReason: "usage_limit",
               ...(limit.resetAtMs !== undefined ? { resetAtMs: limit.resetAtMs } : {}),
               usageLimit: limit,
+              ...provField,
               createdAtMs: nowMs
             }
           ]
         }
       }
       if (ending === "failed" || ending === "bad_replies" || ending === "no_capacity") {
-        return [{ kind: "failed", text, failed: true, stopReason: ending, createdAtMs: nowMs }]
+        return [
+          {
+            kind: "failed",
+            text,
+            failed: true,
+            stopReason: ending,
+            ...provField,
+            createdAtMs: nowMs
+          }
+        ]
       }
-      return [{ kind: "completed", text, stopReason: ending, createdAtMs: nowMs }]
+      return [{ kind: "completed", text, stopReason: ending, ...provField, createdAtMs: nowMs }]
     }
     default:
       return []
@@ -426,7 +454,8 @@ export const createDesktopClaudeNormalizer = ({
 
       if (type === "control_request") {
         const ticket = nextTicket++
-        const requestId = typeof obj.request_id === "string" && obj.request_id ? obj.request_id : `req_${ticket}`
+        const requestId =
+          typeof obj.request_id === "string" && obj.request_id ? obj.request_id : `req_${ticket}`
         requestIdByTicket.set(ticket, requestId)
         const req = asDesktopRec(obj.request) || {}
         const toolName = typeof req.tool_name === "string" ? req.tool_name : "Tool"
@@ -455,7 +484,8 @@ export const createDesktopClaudeNormalizer = ({
       if (type === "rate_limit_event") {
         const info = asDesktopRec(obj.rate_limit_info) || {}
         const resetsAt = info.resetsAt ?? info.resets_at
-        if (typeof resetsAt === "number" && resetsAt > 0) cachedResetAtMs = normalizeDesktopEpochMs(resetsAt)
+        if (typeof resetsAt === "number" && resetsAt > 0)
+          cachedResetAtMs = normalizeDesktopEpochMs(resetsAt)
         const limit = classifyDesktopUsageLimit({
           provider,
           providerAccountId,
@@ -549,7 +579,8 @@ export const createDesktopClaudeNormalizer = ({
             createdAtMs: nowMs
           })
         }
-        const isErr = obj.is_error === true || (typeof obj.subtype === "string" && obj.subtype !== "success")
+        const isErr =
+          obj.is_error === true || (typeof obj.subtype === "string" && obj.subtype !== "success")
         if (isErr) {
           const limit = classifyDesktopUsageLimit({
             provider,
@@ -657,7 +688,8 @@ export const createDesktopCodexNormalizer = ({
         const rl = asDesktopRec(params.rateLimits) || params
         const primary = asDesktopRec(rl.primary) || rl
         const resetsAt = primary.resetsAt ?? primary.resets_at
-        if (typeof resetsAt === "number" && resetsAt > 0) cachedResetAtMs = normalizeDesktopEpochMs(resetsAt)
+        if (typeof resetsAt === "number" && resetsAt > 0)
+          cachedResetAtMs = normalizeDesktopEpochMs(resetsAt)
         return []
       }
 
@@ -674,9 +706,14 @@ export const createDesktopCodexNormalizer = ({
       const startedItem = method === "item/started" ? asDesktopRec(params.item) : null
       if (startedItem) {
         const item = startedItem
-        const toolId = typeof item.id === "string" && item.id ? item.id : `codex-tool-${nextTicket++}`
+        const toolId =
+          typeof item.id === "string" && item.id ? item.id : `codex-tool-${nextTicket++}`
         const toolName =
-          item.type === "fileChange" ? "Edit" : item.type === "mcpToolCall" ? String(item.tool || "MCP") : "Bash"
+          item.type === "fileChange"
+            ? "Edit"
+            : item.type === "mcpToolCall"
+              ? String(item.tool || "MCP")
+              : "Bash"
         const toolArgs = Array.isArray(item.command)
           ? item.command.join(" ")
           : typeof item.command === "string"
@@ -841,7 +878,8 @@ export const createDesktopAcpNormalizer = (
           .map((o) => ({
             optionId: typeof o.optionId === "string" ? o.optionId : "",
             kind: typeof o.kind === "string" ? o.kind : "",
-            name: typeof o.name === "string" ? o.name : typeof o.optionId === "string" ? o.optionId : ""
+            name:
+              typeof o.name === "string" ? o.name : typeof o.optionId === "string" ? o.optionId : ""
           }))
           .filter((o) => o.optionId.length > 0)
         permissionByTicket.set(ticket, { rpcId, options })
@@ -875,7 +913,10 @@ export const createDesktopAcpNormalizer = (
           return text ? [{ kind: "text_delta", text, createdAtMs: nowMs }] : []
         }
         if (kind === "tool_call") {
-          const toolId = typeof u.toolCallId === "string" && u.toolCallId ? u.toolCallId : `acp-tool-${nextTicket++}`
+          const toolId =
+            typeof u.toolCallId === "string" && u.toolCallId
+              ? u.toolCallId
+              : `acp-tool-${nextTicket++}`
           const toolName = u.kind === "read" ? "Read" : u.kind === "edit" ? "Edit" : "Bash"
           const toolArgs = String(uRawInput?.command || uRawInput?.path || u.title || "")
           toolMetaById.set(toolId, { toolName, toolArgs })
@@ -893,7 +934,8 @@ export const createDesktopAcpNormalizer = (
               toolId,
               toolName: meta.toolName,
               toolArgs: meta.toolArgs,
-              text: typeof u.rawOutput === "string" ? u.rawOutput : JSON.stringify(u.rawOutput ?? ""),
+              text:
+                typeof u.rawOutput === "string" ? u.rawOutput : JSON.stringify(u.rawOutput ?? ""),
               failed: u.status !== "completed",
               createdAtMs: nowMs
             }
@@ -938,8 +980,12 @@ export const createDesktopAcpNormalizer = (
       const resObj = asDesktopRec(obj.result)
       if (resObj && typeof resObj.stopReason === "string") {
         const sr = resObj.stopReason
-        if (sr === "cancelled") return [{ kind: "cancelled", text: "", stopReason: sr, createdAtMs: nowMs }]
-        if (sr === "refusal") return [{ kind: "failed", text: "Refused", failed: true, stopReason: sr, createdAtMs: nowMs }]
+        if (sr === "cancelled")
+          return [{ kind: "cancelled", text: "", stopReason: sr, createdAtMs: nowMs }]
+        if (sr === "refusal")
+          return [
+            { kind: "failed", text: "Refused", failed: true, stopReason: sr, createdAtMs: nowMs }
+          ]
         return [{ kind: "completed", text: "", stopReason: sr, createdAtMs: nowMs }]
       }
       return []

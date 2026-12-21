@@ -59,6 +59,46 @@ function manifestFail(reason: string, message: string, pluginId?: string): never
   })
 }
 
+function assertManifest(cond: boolean, reason: string, message: string, pluginId?: string): void {
+  if (!cond) manifestFail(reason, message, pluginId)
+}
+
+function assertWire(cond: boolean, schemaId: string, reason: string, message: string): void {
+  if (!cond) wireFail(schemaId, reason, message)
+}
+
+function makeManifestDecodeEffect<A>(
+  reason: string,
+  validate: (raw: unknown) => A
+): (raw: unknown) => Effect.Effect<A, PluginManifestValidationError> {
+  return (raw) =>
+    Effect.try({
+      try: () => validate(raw),
+      catch: (err) =>
+        err instanceof PluginManifestValidationError
+          ? err
+          : new PluginManifestValidationError({ reason, message: String(err) })
+    })
+}
+
+function makeWireDecodeEffect<A>(
+  schemaId: string,
+  validate: (raw: unknown) => A
+): (raw: unknown) => Effect.Effect<A, PluginWireValidationError> {
+  return (raw) =>
+    Effect.try({
+      try: () => validate(raw),
+      catch: (err) =>
+        err instanceof PluginWireValidationError
+          ? err
+          : new PluginWireValidationError({
+              schemaId,
+              reason: "schema_decode_failed",
+              message: String(err)
+            })
+    })
+}
+
 function decodeSchemaOrManifestError<S extends Schema.Top & { readonly DecodingServices: never }>(
   schema: S,
   raw: unknown,
@@ -93,20 +133,14 @@ export const QuarantineItemSchema = Schema.Struct({
   reason: Schema.String,
   approvedAtMs: Schema.NullOr(Schema.Number)
 })
-
-export interface QuarantineItem {
-  readonly capabilityKey: string // "<pluginId>:<kind>:<capabilityId>"
-  readonly kind: "hook" | "mcp" | "mod" | "cli-shim"
-  readonly sha256: string
-  readonly markerFile: string // ".psionic-pending-hook-trust-<sha256>"
-  readonly reason: string
-  readonly approvedAtMs: number | null
-}
+export interface QuarantineItem extends Schema.Schema.Type<typeof QuarantineItemSchema> {}
 
 export function buildQuarantineMarkerFile(sha256: string): string {
-  if (!isNonZeroLowerHex64(sha256)) {
-    manifestFail("invalid_quarantine_sha256", "Quarantine marker requires a non-zero lowercase 64-hex SHA-256 digest.")
-  }
+  assertManifest(
+    isNonZeroLowerHex64(sha256),
+    "invalid_quarantine_sha256",
+    "Quarantine marker requires a non-zero lowercase 64-hex SHA-256 digest."
+  )
   return `${PSIONIC_PENDING_HOOK_TRUST_PREFIX}${sha256}`
 }
 
@@ -115,26 +149,19 @@ export function buildQuarantineCapabilityKey(
   kind: QuarantineKind,
   capabilityId: string
 ): string {
-  if (
-    !isValidPluginId(pluginId) ||
-    !QUARANTINE_KINDS.includes(kind) ||
-    typeof capabilityId !== "string" ||
-    !capabilityId.trim() ||
-    /[:\s\u0000]/.test(capabilityId) ||
-    hasLoneSurrogate(capabilityId)
-  ) {
-    manifestFail(
-      "invalid_quarantine_capability_key",
-      "Quarantine capabilityKey requires <namespace>/<name> pluginId and non-empty capabilityId without colons or whitespace.",
-      pluginId
-    )
-  }
+  assertManifest(
+    isValidPluginId(pluginId) &&
+      QUARANTINE_KINDS.includes(kind) &&
+      typeof capabilityId === "string" &&
+      capabilityId.trim().length > 0 &&
+      !/[:\s\u0000]/.test(capabilityId) &&
+      !hasLoneSurrogate(capabilityId),
+    "invalid_quarantine_capability_key",
+    "Quarantine capabilityKey requires <ns>/<name> pluginId and valid capabilityId.",
+    pluginId
+  )
   return `${pluginId}:${kind}:${capabilityId}`
 }
-
-// ---------------------------------------------------------------------------
-// Transitive Dependencies, Pricing Defaults & Source Formats
-// ---------------------------------------------------------------------------
 
 export const PluginDependencyRefSchema = Schema.Struct({
   pluginId: Schema.String,
@@ -142,13 +169,7 @@ export const PluginDependencyRefSchema = Schema.Struct({
   authorPubkey: Schema.String,
   weightBps: Schema.Number
 })
-
-export interface PluginDependencyRef {
-  readonly pluginId: string
-  readonly releaseDigest: string
-  readonly authorPubkey: string
-  readonly weightBps: number
-}
+export interface PluginDependencyRef extends Schema.Schema.Type<typeof PluginDependencyRefSchema> {}
 
 export const DEFAULT_FREE_PLUGIN_PRICING: PluginPricingSpec = {
   mode: "free",
@@ -165,32 +186,57 @@ export function validatePluginDependencies(
   let totalBps = 0
   const seen = new Set<string>()
   for (const dep of dependencies) {
-    if (!isValidPluginId(dep.pluginId)) {
-      manifestFail("invalid_dependency_plugin_id", `Invalid dependency pluginId "${dep.pluginId}" (expected <namespace>/<name>).`, pluginId)
-    }
-    if (pluginId !== undefined && dep.pluginId === pluginId) {
-      manifestFail("self_dependency_forbidden", `Plugin "${pluginId}" cannot declare a dependency on itself.`, pluginId)
-    }
-    if (seen.has(dep.pluginId)) {
-      manifestFail("duplicate_dependency", `Duplicate dependency "${dep.pluginId}" in dependencies[].`, pluginId)
-    }
+    assertManifest(
+      isValidPluginId(dep.pluginId),
+      "invalid_dependency_plugin_id",
+      "Invalid dep pluginId.",
+      pluginId
+    )
+    assertManifest(
+      pluginId === undefined || dep.pluginId !== pluginId,
+      "self_dependency_forbidden",
+      "Self dependency.",
+      pluginId
+    )
+    assertManifest(
+      !seen.has(dep.pluginId),
+      "duplicate_dependency",
+      "Duplicate dependency.",
+      pluginId
+    )
     seen.add(dep.pluginId)
-    if (!isNonZeroLowerHex64(dep.releaseDigest) || !isNonZeroLowerHex64(dep.authorPubkey)) {
-      manifestFail("invalid_dependency_digest_or_pubkey", `Dependency "${dep.pluginId}" requires non-zero 64-hex releaseDigest and authorPubkey.`, pluginId)
-    }
-    if (!isSafeNonNegativeInt(dep.weightBps, PLUGIN_MAX_BPS)) {
-      manifestFail("invalid_dependency_weight_bps", `Dependency "${dep.pluginId}" weightBps must be an integer in 0..10000.`, pluginId)
-    }
+    assertManifest(
+      isNonZeroLowerHex64(dep.releaseDigest) && isNonZeroLowerHex64(dep.authorPubkey),
+      "invalid_dependency_digest_or_pubkey",
+      "Dependency requires 64-hex releaseDigest and authorPubkey.",
+      pluginId
+    )
+    assertManifest(
+      isSafeNonNegativeInt(dep.weightBps, PLUGIN_MAX_BPS),
+      "invalid_dependency_weight_bps",
+      "Invalid weightBps.",
+      pluginId
+    )
     totalBps += dep.weightBps
   }
-  if (totalBps > PLUGIN_MAX_BPS) {
-    manifestFail("dependency_weights_exceed_10000_bps", `Sum of dependencies[].weightBps (${totalBps}) exceeds 10000.`, pluginId)
-  }
+  assertManifest(
+    totalBps <= PLUGIN_MAX_BPS,
+    "dependency_weights_exceed_10000_bps",
+    "Weights exceed 10000 bps.",
+    pluginId
+  )
   return dependencies
 }
 
 export const PLUGIN_SOURCE_FORMATS = [
-  "openagents-v2", "claude-plugin", "antigravity-plugin", "codex", "cursor", "gemini", "opencode", "kimi-code"
+  "openagents-v2",
+  "claude-plugin",
+  "antigravity-plugin",
+  "codex",
+  "cursor",
+  "gemini",
+  "opencode",
+  "kimi-code"
 ] as const
 export type PluginSourceFormat = (typeof PLUGIN_SOURCE_FORMATS)[number]
 export const PluginSourceFormatSchema = Schema.Literals(PLUGIN_SOURCE_FORMATS)
@@ -203,7 +249,11 @@ export const PluginUiSurfaceSchema = Schema.Literals(PLUGIN_UI_SURFACES)
 // 10 Capability Slot Schemas & Privilege-Tier Validation (`PLG-01`..`PLG-05`)
 // ---------------------------------------------------------------------------
 
-export const PluginSkillSlotSchema = Schema.Struct({ id: Schema.String, path: Schema.String, estimatedTokens: Schema.Number })
+export const PluginSkillSlotSchema = Schema.Struct({
+  id: Schema.String,
+  path: Schema.String,
+  estimatedTokens: Schema.Number
+})
 export interface PluginSkillSlot extends Schema.Schema.Type<typeof PluginSkillSlotSchema> {}
 
 export const PluginCommandSlotSchema = Schema.Struct({ id: Schema.String, path: Schema.String })
@@ -212,7 +262,11 @@ export interface PluginCommandSlot extends Schema.Schema.Type<typeof PluginComma
 export const PluginAgentSlotSchema = Schema.Struct({ id: Schema.String, path: Schema.String })
 export interface PluginAgentSlot extends Schema.Schema.Type<typeof PluginAgentSlotSchema> {}
 
-export const PluginHookSlotSchema = Schema.Struct({ id: Schema.String, event: Schema.String, sha256: Schema.String })
+export const PluginHookSlotSchema = Schema.Struct({
+  id: Schema.String,
+  event: Schema.String,
+  sha256: Schema.String
+})
 export interface PluginHookSlot extends Schema.Schema.Type<typeof PluginHookSlotSchema> {}
 
 export const PluginMcpServerSlotSchema = Schema.Struct({
@@ -238,7 +292,11 @@ export const PluginCliShimSlotSchema = Schema.Struct({
 })
 export interface PluginCliShimSlot extends Schema.Schema.Type<typeof PluginCliShimSlotSchema> {}
 
-export const PluginModSlotSchema = Schema.Struct({ id: Schema.String, entry: Schema.String, sha256: Schema.String })
+export const PluginModSlotSchema = Schema.Struct({
+  id: Schema.String,
+  entry: Schema.String,
+  sha256: Schema.String
+})
 export interface PluginModSlot extends Schema.Schema.Type<typeof PluginModSlotSchema> {}
 
 export const PluginUiAppSlotSchema = Schema.Struct({
@@ -248,7 +306,11 @@ export const PluginUiAppSlotSchema = Schema.Struct({
 })
 export interface PluginUiAppSlot extends Schema.Schema.Type<typeof PluginUiAppSlotSchema> {}
 
-export const PluginEvalSuiteSlotSchema = Schema.Struct({ id: Schema.String, path: Schema.String, suiteDigest: Schema.String })
+export const PluginEvalSuiteSlotSchema = Schema.Struct({
+  id: Schema.String,
+  path: Schema.String,
+  suiteDigest: Schema.String
+})
 export interface PluginEvalSuiteSlot extends Schema.Schema.Type<typeof PluginEvalSuiteSlotSchema> {}
 
 export const PluginCapabilitiesSpecSchema = Schema.Struct({
@@ -263,6 +325,9 @@ export const PluginCapabilitiesSpecSchema = Schema.Struct({
   uiApps: Schema.Array(PluginUiAppSlotSchema),
   evalSuites: Schema.Array(PluginEvalSuiteSlotSchema)
 })
+export interface PluginCapabilitiesSpec extends Schema.Schema.Type<
+  typeof PluginCapabilitiesSpecSchema
+> {}
 
 export const PartialPluginCapabilitiesSpecSchema = Schema.Struct({
   skills: Schema.optionalKey(Schema.Array(PluginSkillSlotSchema)),
@@ -277,22 +342,17 @@ export const PartialPluginCapabilitiesSpecSchema = Schema.Struct({
   evalSuites: Schema.optionalKey(Schema.Array(PluginEvalSuiteSlotSchema))
 })
 
-export interface PluginCapabilitiesSpec {
-  readonly skills: ReadonlyArray<PluginSkillSlot>
-  readonly commands: ReadonlyArray<PluginCommandSlot>
-  readonly agents: ReadonlyArray<PluginAgentSlot>
-  readonly hooks: ReadonlyArray<PluginHookSlot>
-  readonly mcpServers: ReadonlyArray<PluginMcpServerSlot>
-  readonly lspServers: ReadonlyArray<PluginLspServerSlot>
-  readonly cliShims: ReadonlyArray<PluginCliShimSlot>
-  readonly mods: ReadonlyArray<PluginModSlot>
-  readonly uiApps: ReadonlyArray<PluginUiAppSlot>
-  readonly evalSuites: ReadonlyArray<PluginEvalSuiteSlot>
-}
-
 export const EMPTY_PLUGIN_CAPABILITIES: PluginCapabilitiesSpec = {
-  skills: [], commands: [], agents: [], hooks: [], mcpServers: [],
-  lspServers: [], cliShims: [], mods: [], uiApps: [], evalSuites: []
+  skills: [],
+  commands: [],
+  agents: [],
+  hooks: [],
+  mcpServers: [],
+  lspServers: [],
+  cliShims: [],
+  mods: [],
+  uiApps: [],
+  evalSuites: []
 }
 
 export function normalizePluginCapabilities(
@@ -318,19 +378,25 @@ function assertNonEmptySlotIdAndSafePath(
   relPath: string | null,
   pluginId: string
 ): void {
-  if (!id.trim() || /[:\s/\\\u0000]/.test(id)) {
-    manifestFail("invalid_capability_id", `${slotKind} capability requires a non-empty id without colons, slashes, or whitespace.`, pluginId)
-  }
+  assertManifest(
+    Boolean(id.trim()) && !/[:\s/\\\u0000]/.test(id),
+    "invalid_capability_id",
+    `${slotKind} requires non-empty id without colons, slashes, or whitespace.`,
+    pluginId
+  )
   if (relPath !== null) {
-    if (
-      !relPath.trim() ||
-      relPath.startsWith("/") ||
-      relPath.includes("\\") ||
-      /^[A-Za-z]:/.test(relPath) ||
-      relPath.split("/").includes("..")
-    ) {
-      manifestFail("path_traversal_or_absolute_path", `${slotKind} "${id}" path "${relPath}" must be relative POSIX and must not contain ".." or "\\".`, pluginId)
-    }
+    const validRel =
+      Boolean(relPath.trim()) &&
+      !relPath.startsWith("/") &&
+      !relPath.includes("\\") &&
+      !/^[A-Za-z]:/.test(relPath) &&
+      !relPath.split("/").includes("..")
+    assertManifest(
+      validRel,
+      "path_traversal_or_absolute_path",
+      `${slotKind} "${id}" invalid path.`,
+      pluginId
+    )
   }
 }
 
@@ -341,63 +407,97 @@ export function assertCapabilitiesFitTrustTier(
 ): void {
   const rank = PLUGIN_TRUST_TIER_RANK[trustTier]
   if (rank < 1) {
-    const forbiddenTier0: Array<string> = []
-    if (capabilities.hooks.length > 0) forbiddenTier0.push("hooks")
-    if (capabilities.mcpServers.length > 0) forbiddenTier0.push("mcpServers")
-    if (capabilities.lspServers.length > 0) forbiddenTier0.push("lspServers")
-    if (capabilities.cliShims.length > 0) forbiddenTier0.push("cliShims")
-    if (capabilities.uiApps.length > 0) forbiddenTier0.push("uiApps")
-    if (capabilities.mods.length > 0) forbiddenTier0.push("mods")
-    if (forbiddenTier0.length > 0) {
-      manifestFail("privilege_exceeds_trust_tier", `Tier-0 ("data") plugin "${pluginId}" cannot declare executable/brokered capabilities: ${forbiddenTier0.join(", ")}.`, pluginId)
-    }
-  } else if (rank < 2 && capabilities.mods.length > 0) {
-    manifestFail("privilege_exceeds_trust_tier", `Tier-1 ("declarative") plugin "${pluginId}" cannot declare Tier-2 "mods".`, pluginId)
+    const forbiddenTier0 = (
+      ["hooks", "mcpServers", "lspServers", "cliShims", "uiApps", "mods"] as const
+    ).filter((k) => capabilities[k].length > 0)
+    assertManifest(
+      forbiddenTier0.length === 0,
+      "privilege_exceeds_trust_tier",
+      `Tier-0 plugin "${pluginId}" forbids: ${forbiddenTier0.join(", ")}.`,
+      pluginId
+    )
+  } else {
+    assertManifest(
+      rank >= 2 || capabilities.mods.length === 0,
+      "privilege_exceeds_trust_tier",
+      `Tier-1 plugin "${pluginId}" cannot declare Tier-2 mods.`,
+      pluginId
+    )
   }
-
   for (const s of capabilities.skills) {
     assertNonEmptySlotIdAndSafePath("skill", s.id, s.path, pluginId)
-    if (!isSafeNonNegativeInt(s.estimatedTokens)) {
-      manifestFail("invalid_skill_estimated_tokens", `Skill "${s.id}" estimatedTokens must be a non-negative integer.`, pluginId)
-    }
+    assertManifest(
+      isSafeNonNegativeInt(s.estimatedTokens),
+      "invalid_skill_estimated_tokens",
+      "Invalid skill tokens.",
+      pluginId
+    )
   }
-  for (const c of capabilities.commands) assertNonEmptySlotIdAndSafePath("command", c.id, c.path, pluginId)
-  for (const a of capabilities.agents) assertNonEmptySlotIdAndSafePath("agent", a.id, a.path, pluginId)
+  for (const c of capabilities.commands)
+    assertNonEmptySlotIdAndSafePath("command", c.id, c.path, pluginId)
+  for (const a of capabilities.agents)
+    assertNonEmptySlotIdAndSafePath("agent", a.id, a.path, pluginId)
   for (const h of capabilities.hooks) {
     assertNonEmptySlotIdAndSafePath("hook", h.id, null, pluginId)
-    if (!h.event.trim() || !isNonZeroLowerHex64(h.sha256)) {
-      manifestFail("invalid_hook_descriptor", `Hook "${h.id}" requires non-empty event and non-zero 64-hex sha256.`, pluginId)
-    }
+    assertManifest(
+      Boolean(h.event.trim()) && isNonZeroLowerHex64(h.sha256),
+      "invalid_hook_descriptor",
+      "Invalid hook.",
+      pluginId
+    )
   }
   for (const m of capabilities.mcpServers) {
     assertNonEmptySlotIdAndSafePath("mcpServer", m.id, null, pluginId)
-    if (!isNonZeroLowerHex64(m.sha256)) manifestFail("invalid_mcp_descriptor", `MCP server "${m.id}" requires non-zero 64-hex sha256.`, pluginId)
+    assertManifest(
+      isNonZeroLowerHex64(m.sha256),
+      "invalid_mcp_descriptor",
+      "Invalid MCP sha256.",
+      pluginId
+    )
   }
   for (const l of capabilities.lspServers) {
     assertNonEmptySlotIdAndSafePath("lspServer", l.id, null, pluginId)
-    if (!l.command.trim() || l.languages.length === 0 || l.languages.some((lang) => !lang.trim()) || !isNonZeroLowerHex64(l.sha256)) {
-      manifestFail("invalid_lsp_descriptor", `LSP server "${l.id}" requires command, >=1 non-empty language, and 64-hex sha256.`, pluginId)
-    }
+    const ok =
+      Boolean(l.command.trim()) &&
+      l.languages.length > 0 &&
+      l.languages.every((lang) => Boolean(lang.trim())) &&
+      isNonZeroLowerHex64(l.sha256)
+    assertManifest(ok, "invalid_lsp_descriptor", "Invalid LSP descriptor.", pluginId)
   }
   for (const sh of capabilities.cliShims) {
     assertNonEmptySlotIdAndSafePath("cliShim", sh.id, null, pluginId)
-    if (!SLUG_SEGMENT_RE.test(sh.binaryName) || sh.allowedSubcommands.some((sub) => !sub.trim()) || !isNonZeroLowerHex64(sh.sha256)) {
-      manifestFail("invalid_cli_shim_descriptor", `CLI shim "${sh.id}" requires slug binaryName, non-empty subcommands, and non-zero 64-hex sha256.`, pluginId)
-    }
+    const ok =
+      SLUG_SEGMENT_RE.test(sh.binaryName) &&
+      sh.allowedSubcommands.every((sub) => Boolean(sub.trim())) &&
+      isNonZeroLowerHex64(sh.sha256)
+    assertManifest(ok, "invalid_cli_shim_descriptor", "Invalid CLI shim descriptor.", pluginId)
   }
   for (const mod of capabilities.mods) {
     assertNonEmptySlotIdAndSafePath("mod", mod.id, mod.entry, pluginId)
-    if (!isNonZeroLowerHex64(mod.sha256)) manifestFail("invalid_mod_descriptor", `Mod "${mod.id}" requires relative entry and non-zero 64-hex sha256.`, pluginId)
+    assertManifest(
+      isNonZeroLowerHex64(mod.sha256),
+      "invalid_mod_descriptor",
+      "Invalid mod sha256.",
+      pluginId
+    )
   }
   for (const ui of capabilities.uiApps) {
     assertNonEmptySlotIdAndSafePath("uiApp", ui.id, null, pluginId)
-    if (!ui.resourceUri.startsWith("ui://") || ui.resourceUri.slice(5).trim().length === 0 || /\s/.test(ui.resourceUri) || ui.surfaces.length === 0) {
-      manifestFail("invalid_ui_app_descriptor", `UI app "${ui.id}" requires a valid "ui://..." resourceUri and >=1 surface.`, pluginId)
-    }
+    const ok =
+      ui.resourceUri.startsWith("ui://") &&
+      ui.resourceUri.slice(5).trim().length > 0 &&
+      !/\s/.test(ui.resourceUri) &&
+      ui.surfaces.length > 0
+    assertManifest(ok, "invalid_ui_app_descriptor", "Invalid UI app descriptor.", pluginId)
   }
   for (const ev of capabilities.evalSuites) {
     assertNonEmptySlotIdAndSafePath("evalSuite", ev.id, ev.path, pluginId)
-    if (!isNonZeroLowerHex64(ev.suiteDigest)) manifestFail("invalid_eval_suite_descriptor", `Eval suite "${ev.id}" requires non-zero 64-hex suiteDigest.`, pluginId)
+    assertManifest(
+      isNonZeroLowerHex64(ev.suiteDigest),
+      "invalid_eval_suite_descriptor",
+      "Invalid eval suite.",
+      pluginId
+    )
   }
 }
 
@@ -455,60 +555,81 @@ function validateManifestIdentityAndCoords(input: {
   readonly name: string
   readonly version: string
   readonly startupEstimatedTokens: number
-  readonly nipExtCoord: string | null | undefined
-  readonly evalClaimCoord: string | null | undefined
-  readonly signerPubkey: string | null | undefined
-  readonly signatureEd25519: string | null | undefined
+  readonly nipExtCoord?: string | null | undefined
+  readonly evalClaimCoord?: string | null | undefined
+  readonly signerPubkey?: string | null | undefined
+  readonly signatureEd25519?: string | null | undefined
 }): void {
-  if (!SLUG_SEGMENT_RE.test(input.namespace) || !SLUG_SEGMENT_RE.test(input.name)) {
-    manifestFail("invalid_namespace_or_name", "namespace and name must match lowercase [a-z0-9-]+.", input.pluginId)
-  }
-  const expectedPluginId = `${input.namespace}/${input.name}`
-  if (input.pluginId !== expectedPluginId) {
-    manifestFail("plugin_id_mismatch", `pluginId "${input.pluginId}" must equal "${expectedPluginId}".`, input.pluginId)
-  }
-  if (!isValidSemver(input.version)) {
-    manifestFail("invalid_semver", `version "${input.version}" must be valid semver.`, input.pluginId)
-  }
-  if (!isSafeNonNegativeInt(input.startupEstimatedTokens)) {
-    manifestFail("invalid_startup_estimated_tokens", "startupEstimatedTokens must be a non-negative integer.", input.pluginId)
-  }
-  if (input.nipExtCoord != null && !isValidNipExtCoord(input.nipExtCoord)) {
-    manifestFail("invalid_nip_ext_coord", `nipExtCoord "${input.nipExtCoord}" must match "3184:<64-hex-pubkey>:<d-tag>".`, input.pluginId)
-  }
-  if (input.evalClaimCoord != null && !isValidNipCapCoord(input.evalClaimCoord)) {
-    manifestFail("invalid_eval_claim_coord", `evalClaimCoord "${input.evalClaimCoord}" must match "30180:<64-hex-pubkey>:<d-tag>".`, input.pluginId)
-  }
-  if (input.signerPubkey != null && !isNonZeroLowerHex64(input.signerPubkey)) {
-    manifestFail("invalid_signer_pubkey", "signerPubkey must be null or a non-zero 64-hex Ed25519/x-only public key.", input.pluginId)
-  }
-  if (input.signatureEd25519 != null && !isLowerHex128(input.signatureEd25519)) {
-    manifestFail("invalid_signature_ed25519", "signatureEd25519 must be null or a 128-hex (64-byte) Ed25519 signature.", input.pluginId)
-  }
+  const { pluginId } = input
+  assertManifest(
+    SLUG_SEGMENT_RE.test(input.namespace) && SLUG_SEGMENT_RE.test(input.name),
+    "invalid_namespace_or_name",
+    "namespace and name must match lowercase [a-z0-9-]+.",
+    pluginId
+  )
+  assertManifest(
+    pluginId === `${input.namespace}/${input.name}`,
+    "plugin_id_mismatch",
+    `pluginId "${pluginId}" must equal "${input.namespace}/${input.name}".`,
+    pluginId
+  )
+  assertManifest(isValidSemver(input.version), "invalid_semver", "Invalid semver.", pluginId)
+  assertManifest(
+    isSafeNonNegativeInt(input.startupEstimatedTokens),
+    "invalid_startup_estimated_tokens",
+    "Invalid startup tokens.",
+    pluginId
+  )
+  assertManifest(
+    input.nipExtCoord == null || isValidNipExtCoord(input.nipExtCoord),
+    "invalid_nip_ext_coord",
+    "Invalid nipExtCoord.",
+    pluginId
+  )
+  assertManifest(
+    input.evalClaimCoord == null || isValidNipCapCoord(input.evalClaimCoord),
+    "invalid_eval_claim_coord",
+    "Invalid evalClaimCoord.",
+    pluginId
+  )
+  assertManifest(
+    input.signerPubkey == null || isNonZeroLowerHex64(input.signerPubkey),
+    "invalid_signer_pubkey",
+    "Invalid signerPubkey.",
+    pluginId
+  )
+  assertManifest(
+    input.signatureEd25519 == null || isLowerHex128(input.signatureEd25519),
+    "invalid_signature_ed25519",
+    "Invalid signatureEd25519.",
+    pluginId
+  )
 }
 
 export function validatePluginManifestV2(raw: unknown): PluginManifestV2 {
-  const decoded = decodeSchemaOrManifestError(PluginManifestV2Schema, raw, "schema_validation_failed") as PluginManifestV2
-  validateManifestIdentityAndCoords({
-    pluginId: decoded.pluginId,
-    namespace: decoded.namespace,
-    name: decoded.name,
-    version: decoded.version,
-    startupEstimatedTokens: decoded.startupEstimatedTokens,
-    nipExtCoord: decoded.nipExtCoord,
-    evalClaimCoord: decoded.evalClaimCoord,
-    signerPubkey: decoded.signerPubkey,
-    signatureEd25519: decoded.signatureEd25519
-  })
+  const decoded = decodeSchemaOrManifestError(
+    PluginManifestV2Schema,
+    raw,
+    "schema_validation_failed"
+  ) as PluginManifestV2
+  validateManifestIdentityAndCoords(decoded)
   validatePluginDependencies(decoded.dependencies ?? [], decoded.pluginId)
   if (decoded.pricing !== undefined) {
     try {
       validatePluginPricingSpec(decoded.pricing, PLUGIN_MANIFEST_V2_SCHEMA)
     } catch (err) {
-      manifestFail("invalid_pricing", err instanceof Error ? err.message : String(err), decoded.pluginId)
+      manifestFail(
+        "invalid_pricing",
+        err instanceof Error ? err.message : String(err),
+        decoded.pluginId
+      )
     }
   }
-  assertCapabilitiesFitTrustTier(decoded.trustTier, normalizePluginCapabilities(decoded.capabilities), decoded.pluginId)
+  assertCapabilitiesFitTrustTier(
+    decoded.trustTier,
+    normalizePluginCapabilities(decoded.capabilities),
+    decoded.pluginId
+  )
   return decoded
 }
 
@@ -518,11 +639,10 @@ export function encodePluginManifestV2Jcs(manifest: PluginManifestV2): string {
 export function decodePluginManifestV2Jcs(json: string): PluginManifestV2 {
   return validatePluginManifestV2(parseStrictJsonWire(json, PLUGIN_MANIFEST_V2_SCHEMA))
 }
-export const decodePluginManifestV2Effect = (raw: unknown): Effect.Effect<PluginManifestV2, PluginManifestValidationError> =>
-  Effect.try({
-    try: () => validatePluginManifestV2(raw),
-    catch: (err) => err instanceof PluginManifestValidationError ? err : new PluginManifestValidationError({ reason: "schema_validation_failed", message: String(err) })
-  })
+export const decodePluginManifestV2Effect = makeManifestDecodeEffect(
+  "schema_validation_failed",
+  validatePluginManifestV2
+)
 
 export const PluginQuarantineStateSchema = Schema.Struct({
   status: Schema.Literals(["clean", "quarantined", "revoked"]),
@@ -548,77 +668,77 @@ export const ResolvedPluginSnapshotSchema = Schema.Struct({
   capabilities: PluginCapabilitiesSpecSchema,
   quarantineState: PluginQuarantineStateSchema
 })
-
-export interface ResolvedPluginSnapshot {
-  readonly schema: "openagents.plugin.snapshot.v2"
-  readonly pluginId: string
-  readonly namespace: string
-  readonly name: string
-  readonly version: string
-  readonly releaseDigest: string
-  readonly signatureEd25519: string | null
-  readonly signerPubkey: string | null
-  readonly trustTier: PluginTrustTier
-  readonly sourceFormat: PluginSourceFormat
-  readonly startupEstimatedTokens: number
-  readonly nipExtCoord: string | null
-  readonly evalClaimCoord: string | null
-  readonly dependencies: ReadonlyArray<PluginDependencyRef>
-  readonly pricing: PluginPricingSpec
-  readonly capabilities: PluginCapabilitiesSpec
-  readonly quarantineState: {
-    readonly status: "clean" | "quarantined" | "revoked"
-    readonly pendingItems: ReadonlyArray<QuarantineItem>
-  }
-}
+export interface ResolvedPluginSnapshot extends Schema.Schema.Type<
+  typeof ResolvedPluginSnapshotSchema
+> {}
 
 export function validateResolvedPluginSnapshot(raw: unknown): ResolvedPluginSnapshot {
-  const decoded = decodeSchemaOrManifestError(ResolvedPluginSnapshotSchema, raw, "snapshot_schema_validation_failed") as ResolvedPluginSnapshot
-  if (!isNonZeroLowerHex64(decoded.releaseDigest)) {
-    manifestFail("invalid_release_digest", "releaseDigest must be a non-zero lowercase 64-hex SHA-256 digest.", decoded.pluginId)
-  }
-  validateManifestIdentityAndCoords({
-    pluginId: decoded.pluginId,
-    namespace: decoded.namespace,
-    name: decoded.name,
-    version: decoded.version,
-    startupEstimatedTokens: decoded.startupEstimatedTokens,
-    nipExtCoord: decoded.nipExtCoord,
-    evalClaimCoord: decoded.evalClaimCoord,
-    signerPubkey: decoded.signerPubkey,
-    signatureEd25519: decoded.signatureEd25519
-  })
+  const decoded = decodeSchemaOrManifestError(
+    ResolvedPluginSnapshotSchema,
+    raw,
+    "snapshot_schema_validation_failed"
+  ) as ResolvedPluginSnapshot
+  assertManifest(
+    isNonZeroLowerHex64(decoded.releaseDigest),
+    "invalid_release_digest",
+    "Invalid releaseDigest.",
+    decoded.pluginId
+  )
+  validateManifestIdentityAndCoords(decoded)
   validatePluginDependencies(decoded.dependencies, decoded.pluginId)
   try {
     validatePluginPricingSpec(decoded.pricing, PLUGIN_SNAPSHOT_V2_SCHEMA)
   } catch (err) {
-    manifestFail("invalid_pricing", err instanceof Error ? err.message : String(err), decoded.pluginId)
+    manifestFail(
+      "invalid_pricing",
+      err instanceof Error ? err.message : String(err),
+      decoded.pluginId
+    )
   }
   assertCapabilitiesFitTrustTier(decoded.trustTier, decoded.capabilities, decoded.pluginId)
 
   for (const item of decoded.quarantineState.pendingItems) {
-    if (!item.reason.trim()) {
-      manifestFail("empty_quarantine_reason", "QuarantineItem.reason must be a non-empty string.", decoded.pluginId)
-    }
-    if (item.approvedAtMs !== null && !isSafeNonNegativeInt(item.approvedAtMs)) {
-      manifestFail("invalid_quarantine_approved_at_ms", "QuarantineItem.approvedAtMs must be null or a non-negative safe integer.", decoded.pluginId)
-    }
+    assertManifest(
+      Boolean(item.reason.trim()),
+      "empty_quarantine_reason",
+      "Empty quarantine reason.",
+      decoded.pluginId
+    )
+    assertManifest(
+      item.approvedAtMs === null || isSafeNonNegativeInt(item.approvedAtMs),
+      "invalid_quarantine_approved_at_ms",
+      "Invalid approvedAtMs.",
+      decoded.pluginId
+    )
     const expectedMarker = buildQuarantineMarkerFile(item.sha256)
-    if (item.markerFile !== expectedMarker) {
-      manifestFail("invalid_quarantine_marker_file", `QuarantineItem markerFile "${item.markerFile}" must equal "${expectedMarker}".`, decoded.pluginId)
-    }
+    assertManifest(
+      item.markerFile === expectedMarker,
+      "invalid_quarantine_marker_file",
+      "Invalid markerFile.",
+      decoded.pluginId
+    )
     const keyPrefix = `${decoded.pluginId}:${item.kind}:`
-    if (!item.capabilityKey.startsWith(keyPrefix)) {
-      manifestFail("invalid_quarantine_capability_key", `QuarantineItem capabilityKey "${item.capabilityKey}" must start with "${keyPrefix}".`, decoded.pluginId)
-    }
+    assertManifest(
+      item.capabilityKey.startsWith(keyPrefix),
+      "invalid_quarantine_capability_key",
+      "Invalid capabilityKey prefix.",
+      decoded.pluginId
+    )
     const capSuffix = item.capabilityKey.slice(keyPrefix.length)
-    if (item.capabilityKey !== buildQuarantineCapabilityKey(decoded.pluginId, item.kind, capSuffix)) {
-      manifestFail("invalid_quarantine_capability_key", `QuarantineItem capabilityKey "${item.capabilityKey}" is malformed.`, decoded.pluginId)
-    }
+    assertManifest(
+      item.capabilityKey === buildQuarantineCapabilityKey(decoded.pluginId, item.kind, capSuffix),
+      "invalid_quarantine_capability_key",
+      "Malformed capabilityKey.",
+      decoded.pluginId
+    )
   }
-  if (decoded.quarantineState.status === "clean" && decoded.quarantineState.pendingItems.some((item) => item.approvedAtMs === null)) {
-    manifestFail("unapproved_items_in_clean_snapshot", 'quarantineState.status === "clean" cannot hold unapproved pendingItems.', decoded.pluginId)
-  }
+  assertManifest(
+    decoded.quarantineState.status !== "clean" ||
+      !decoded.quarantineState.pendingItems.some((item) => item.approvedAtMs === null),
+    "unapproved_items_in_clean_snapshot",
+    'quarantineState.status === "clean" cannot hold unapproved pendingItems.',
+    decoded.pluginId
+  )
   return decoded
 }
 
@@ -628,11 +748,10 @@ export function encodeResolvedPluginSnapshotJcs(snapshot: ResolvedPluginSnapshot
 export function decodeResolvedPluginSnapshotJcs(json: string): ResolvedPluginSnapshot {
   return validateResolvedPluginSnapshot(parseStrictJsonWire(json, PLUGIN_SNAPSHOT_V2_SCHEMA))
 }
-export const decodeResolvedPluginSnapshotEffect = (raw: unknown): Effect.Effect<ResolvedPluginSnapshot, PluginManifestValidationError> =>
-  Effect.try({
-    try: () => validateResolvedPluginSnapshot(raw),
-    catch: (err) => err instanceof PluginManifestValidationError ? err : new PluginManifestValidationError({ reason: "snapshot_schema_validation_failed", message: String(err) })
-  })
+export const decodeResolvedPluginSnapshotEffect = makeManifestDecodeEffect(
+  "snapshot_schema_validation_failed",
+  validateResolvedPluginSnapshot
+)
 
 export function normalizePluginManifestToSnapshot(input: {
   readonly manifest: PluginManifestV2
@@ -676,17 +795,7 @@ export const PluginGrantRecordSchema = Schema.Struct({
   approvedCapabilities: Schema.Array(Schema.String),
   grantedAtMs: Schema.Number
 })
-
-export interface PluginGrantRecord {
-  readonly pluginId: string
-  readonly releaseDigest: string
-  readonly grantedScopes: ReadonlyArray<string>
-  readonly allowedHosts: ReadonlyArray<string>
-  readonly maxCallMsat: number
-  readonly maxTurnUsdMicros: number
-  readonly approvedCapabilities: ReadonlyArray<string>
-  readonly grantedAtMs: number
-}
+export interface PluginGrantRecord extends Schema.Schema.Type<typeof PluginGrantRecordSchema> {}
 
 export function makeDefaultZeroSpendGrant(input: {
   readonly pluginId: string
@@ -709,13 +818,25 @@ export function makeDefaultZeroSpendGrant(input: {
 }
 
 export function validatePluginGrantRecord(raw: unknown): PluginGrantRecord {
-  const decoded = decodeSchemaOrManifestError(PluginGrantRecordSchema, raw, "invalid_grant_schema") as PluginGrantRecord
-  if (!isValidPluginId(decoded.pluginId) || !isNonZeroLowerHex64(decoded.releaseDigest)) {
-    manifestFail("invalid_grant_identity", "PluginGrantRecord requires valid <namespace>/<name> pluginId and 64-hex releaseDigest.", decoded.pluginId)
-  }
-  if (!isSafeNonNegativeInt(decoded.maxCallMsat, PLUGIN_MAX_MSAT) || !isSafeNonNegativeInt(decoded.maxTurnUsdMicros) || !isSafeNonNegativeInt(decoded.grantedAtMs)) {
-    manifestFail("invalid_grant_spend_caps", "maxCallMsat, maxTurnUsdMicros, and grantedAtMs must be non-negative integers.", decoded.pluginId)
-  }
+  const decoded = decodeSchemaOrManifestError(
+    PluginGrantRecordSchema,
+    raw,
+    "invalid_grant_schema"
+  ) as PluginGrantRecord
+  assertManifest(
+    isValidPluginId(decoded.pluginId) && isNonZeroLowerHex64(decoded.releaseDigest),
+    "invalid_grant_identity",
+    "Invalid grant pluginId or releaseDigest.",
+    decoded.pluginId
+  )
+  assertManifest(
+    isSafeNonNegativeInt(decoded.maxCallMsat, PLUGIN_MAX_MSAT) &&
+      isSafeNonNegativeInt(decoded.maxTurnUsdMicros) &&
+      isSafeNonNegativeInt(decoded.grantedAtMs),
+    "invalid_grant_spend_caps",
+    "Invalid grant spend caps.",
+    decoded.pluginId
+  )
   return decoded
 }
 
@@ -741,94 +862,213 @@ export interface CapabilityProvenanceItem {
   readonly usdMicros?: number | undefined
 }
 
-const CONTROL_CHARS_RE = /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]+/g
-const FORBIDDEN_UI_CRYPTO_WORD_RE =
-  /(^|[^a-z0-9])(msats?|sats?|satoshis?|millisatoshis?|bitcoin|btc|lightning|bolt11|lnbc[0-9a-z]*|lntb[0-9a-z]*|lnsb[0-9a-z]*|wallet|x402)(?=$|[^a-z0-9])/gi
-const SAFE_SHORT_DIGEST_RE = /^[0-9a-fA-F]{6,64}$/
-const SAFE_USD_TAIL_RE = /^\$\d+\.\d{2,6}$/
+const FORBIDDEN_CONTROL_EMOJI_AND_DOT_RE =
+  /[\x00-\x1f\x7f-\x9f\u00B7\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFE0E\uFE0F\uFEFF\u25A0\u2600-\u27BF]|\p{Extended_Pictographic}|\p{Emoji_Presentation}/gu
+const FORBIDDEN_UI_CRYPTO_SUBSTRING_RE =
+  /(?:\d+[\s._:-]*(?:x402|millisatoshis?|satoshis?|msats?|sats|btc)|\d+[\s._:-]*sat(?![a-z])|x402|millisatoshis?|satoshis?|bitcoin|lightning|bolt11|wallet|msats?|sats|btc|lnbc[0-9a-z]*|lntb[0-9a-z]*|lnsb[0-9a-z]*)/gi
+const FORBIDDEN_UI_SINGULAR_SAT_TOKEN_RE =
+  /(?:(?<![A-Za-z])sat(?![A-Za-z])|(?<=[a-z0-9])Sat(?![a-z]))/g
+const SAFE_HEX_DIGEST_RE = /^[0-9a-fA-F]{7,64}$/
 
-function scrubForbiddenUiCryptoWords(input: string, replacement: string): string {
-  let current = input.replace(CONTROL_CHARS_RE, " ").trim()
-  let prev = ""
-  while (current !== prev) {
-    prev = current
-    current = current.replace(FORBIDDEN_UI_CRYPTO_WORD_RE, (_match, prefix: string) => `${prefix}${replacement}`)
-  }
-  return current
+export function isValidCapabilityProvenanceKind(
+  kind: unknown
+): kind is CapabilityProvenanceItem["kind"] {
+  return kind === "weights-only" || kind === "skill" || kind === "tool"
 }
 
-const hasForbiddenUiCryptoWord = (value: string): boolean => {
-  FORBIDDEN_UI_CRYPTO_WORD_RE.lastIndex = 0
-  return FORBIDDEN_UI_CRYPTO_WORD_RE.test(value)
+function hasDirtyProvenanceCharsOrCrypto(value: string): boolean {
+  FORBIDDEN_CONTROL_EMOJI_AND_DOT_RE.lastIndex = 0
+  if (FORBIDDEN_CONTROL_EMOJI_AND_DOT_RE.test(value)) return true
+  FORBIDDEN_UI_CRYPTO_SUBSTRING_RE.lastIndex = 0
+  if (FORBIDDEN_UI_CRYPTO_SUBSTRING_RE.test(value)) return true
+  FORBIDDEN_UI_SINGULAR_SAT_TOKEN_RE.lastIndex = 0
+  return FORBIDDEN_UI_SINGULAR_SAT_TOKEN_RE.test(value)
+}
+
+function scrubForbiddenUiCryptoText(raw: string): string {
+  let cur = raw.replace(FORBIDDEN_CONTROL_EMOJI_AND_DOT_RE, "")
+  let prev = ""
+  while (cur !== prev) {
+    prev = cur
+    cur = cur
+      .replace(FORBIDDEN_UI_CRYPTO_SUBSTRING_RE, "")
+      .replace(FORBIDDEN_UI_SINGULAR_SAT_TOKEN_RE, "")
+  }
+  return cur
 }
 
 function sanitizeProvenanceSlugSegment(raw: string, fallback: string): string {
-  if (SLUG_SEGMENT_RE.test(raw) && !hasForbiddenUiCryptoWord(raw)) return raw
-  const scrubbed = scrubForbiddenUiCryptoWords(raw, "")
+  if (SLUG_SEGMENT_RE.test(raw) && !hasDirtyProvenanceCharsOrCrypto(raw)) return raw
+  const scrubbed = scrubForbiddenUiCryptoText(raw)
     .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/-{2,}/g, "-")
-    .replace(/^-+|-+$/g, "")
+    .replace(/[^a-z0-9_.-]+/g, "-")
+    .replace(/[-_.]{2,}/g, "-")
+    .replace(/^[-_.]+|[-_.]+$/g, "")
   return scrubbed.length > 0 ? scrubbed : fallback
 }
 
 function sanitizeProvenancePluginId(raw: string | undefined): string | undefined {
   if (typeof raw !== "string") return undefined
-  const head = raw.replace(CONTROL_CHARS_RE, " ").trim().split(/[\s·@]+/)[0] ?? ""
-  const slashIdx = head.indexOf("/")
-  if (slashIdx <= 0 || slashIdx >= head.length - 1) return undefined
-  return `${sanitizeProvenanceSlugSegment(head.slice(0, slashIdx), "plugin")}/${sanitizeProvenanceSlugSegment(head.slice(slashIdx + 1), "cap")}`
+  const token = (raw.trim().split(/[\s\u00B7@]+/)[0] ?? "").replace(/^\/+|\/+$/g, "")
+  if (token.length === 0) return undefined
+  const slashIdx = token.indexOf("/")
+  if (slashIdx < 0) {
+    return sanitizeProvenanceSlugSegment(token, "plugin")
+  }
+  const ns = sanitizeProvenanceSlugSegment(token.slice(0, slashIdx), "plugin")
+  const name = sanitizeProvenanceSlugSegment(token.slice(slashIdx + 1), "capability")
+  return `${ns}/${name}`
 }
 
 function sanitizeProvenanceCapabilityId(raw: string | undefined): string | undefined {
   if (typeof raw !== "string") return undefined
-  const head = raw.replace(CONTROL_CHARS_RE, " ").trim().split(/[\s·@/]+/)[0] ?? ""
-  if (head.length === 0) return undefined
-  if (/^[A-Za-z0-9_.-]+$/.test(head) && !hasForbiddenUiCryptoWord(head)) return head
-  const cleaned = scrubForbiddenUiCryptoWords(head, "")
+  const token = (raw.trim().split(/[\s\u00B7@/]+/)[0] ?? "").trim()
+  if (token.length === 0) return undefined
+  if (
+    /^[A-Za-z0-9_.-]+$/.test(token) &&
+    !/[A-Z]{2,}/.test(token) &&
+    !hasDirtyProvenanceCharsOrCrypto(token)
+  ) {
+    return token
+  }
+  const cleaned = scrubForbiddenUiCryptoText(token)
+    .replace(/[A-Z]{2,}/g, (m) => m.toLowerCase())
     .replace(/[^A-Za-z0-9_.-]+/g, "-")
-    .replace(/[-_.]{2,}/g, "-")
+    .replace(/[-_.]{2,}/g, (m) => (m.includes("_") ? "_" : "-"))
     .replace(/^[-_.]+|[-_.]+$/g, "")
-  return cleaned.length > 0 ? cleaned : "cap"
+  return cleaned.length > 0 ? cleaned : "capability"
 }
 
-function sanitizeProvenanceShortDigest(raw: string | undefined): string | undefined {
+export function normalizeProvenanceShortDigest(raw: string | undefined): string | undefined {
   if (typeof raw !== "string") return undefined
-  const trimmed = raw.replace(CONTROL_CHARS_RE, "").trim()
-  if (!SAFE_SHORT_DIGEST_RE.test(trimmed) || hasForbiddenUiCryptoWord(trimmed)) return undefined
-  return trimmed.toLowerCase()
+  const firstToken = raw.trim().split(/[\s\u00B7]+/)[0] ?? ""
+  const cleaned = scrubForbiddenUiCryptoText(firstToken).replace(/^@+/, "")
+  if (!SAFE_HEX_DIGEST_RE.test(cleaned)) return undefined
+  const lower = cleaned.toLowerCase()
+  return lower.length > 12 ? lower.slice(0, 8) : lower
 }
 
-function sanitizeProvenancePillLabel(
-  rawLabel: string,
+function parseStructuredFromPillLabel(
+  rawLabel: unknown,
+  kind: "skill" | "tool"
+): {
+  readonly pluginId?: string | undefined
+  readonly capabilityId?: string | undefined
+  readonly shortDigest?: string | undefined
+} {
+  if (typeof rawLabel !== "string") return {}
+  const firstPart = (rawLabel.split("\u00B7")[0] ?? "")
+    .replace(FORBIDDEN_CONTROL_EMOJI_AND_DOT_RE, "")
+    .trim()
+  const headToken = firstPart.split(/\s+/)[0] ?? ""
+  if (headToken.length === 0) return {}
+  const hasKindPrefix = /^(?:tool|skill):/i.test(headToken)
+  const body = hasKindPrefix ? headToken.replace(/^(?:tool|skill):/i, "") : headToken
+  const atIdx = body.indexOf("@")
+  const shortDigest = normalizeProvenanceShortDigest(atIdx >= 0 ? body.slice(atIdx + 1) : undefined)
+  if (!hasKindPrefix) return shortDigest !== undefined ? { shortDigest } : {}
+  const mainPart = (atIdx >= 0 ? body.slice(0, atIdx) : body).trim()
+  if (mainPart.length === 0) return shortDigest !== undefined ? { shortDigest } : {}
+  const firstSlash = mainPart.indexOf("/")
+  const sepIdx =
+    kind === "tool"
+      ? mainPart.indexOf(".", firstSlash >= 0 ? firstSlash + 1 : 0)
+      : firstSlash >= 0
+        ? mainPart.indexOf("/", firstSlash + 1)
+        : -1
+  const hasCapSplit =
+    kind === "tool" ? sepIdx > 0 && sepIdx < mainPart.length - 1 : sepIdx > firstSlash
+  const pluginId = sanitizeProvenancePluginId(hasCapSplit ? mainPart.slice(0, sepIdx) : mainPart)
+  const capabilityId = hasCapSplit
+    ? sanitizeProvenanceCapabilityId(mainPart.slice(sepIdx + 1))
+    : undefined
+  return {
+    ...(pluginId !== undefined ? { pluginId } : {}),
+    ...(capabilityId !== undefined ? { capabilityId } : {}),
+    ...(shortDigest !== undefined ? { shortDigest } : {})
+  }
+}
+
+function deriveCanonicalProvenancePillLabel(
   kind: CapabilityProvenanceItem["kind"],
-  hasExplicitUsdMicros: boolean
+  pluginId: string | undefined,
+  capabilityId: string | undefined,
+  shortDigest: string | undefined,
+  usdMicros: number | undefined
 ): string {
   if (kind === "weights-only") return "weights-only"
-  const parts = rawLabel.replace(CONTROL_CHARS_RE, " ").split("·").map((p) => p.trim()).filter((p) => p.length > 0)
-  const rawHead = parts[0] ?? ""
-  const headToken =
-    scrubForbiddenUiCryptoWords(rawHead, "")
-      .match(/[A-Za-z0-9_:./@-]+/)?.[0]
-      ?.replace(/[:./@-]{2,}/g, (m) => m[0]!)
-      ?.replace(/^[:./@_-]+|[:./@_-]+$/g, "") ?? ""
-  const safeHead = headToken.length > 0 ? headToken : kind
-  const usdTail = !hasExplicitUsdMicros ? parts.slice(1).find((p) => SAFE_USD_TAIL_RE.test(p)) : undefined
-  return usdTail ? `${safeHead} · ${usdTail}` : safeHead
+  const digestSuffix = shortDigest ? `@${shortDigest}` : ""
+  const base = scrubForbiddenUiCryptoText(
+    pluginId !== undefined && capabilityId !== undefined
+      ? kind === "skill"
+        ? `skill:${pluginId}/${capabilityId}${digestSuffix}`
+        : `tool:${pluginId}.${capabilityId}${digestSuffix}`
+      : pluginId !== undefined
+        ? `${kind}:${pluginId}${digestSuffix}`
+        : capabilityId !== undefined
+          ? `${kind}:${capabilityId}${digestSuffix}`
+          : `${kind}${digestSuffix}`
+  )
+  return usdMicros !== undefined && usdMicros > 0
+    ? `${base} \u00B7 ${formatUsdMicrosExact(usdMicros)}`
+    : base
 }
 
-export function sanitizeCapabilityProvenanceItem(item: CapabilityProvenanceItem): CapabilityProvenanceItem {
-  if (item.kind === "weights-only") return { kind: "weights-only", pillLabel: "weights-only" }
-  const safeUsdMicros =
-    typeof item.usdMicros === "number" && Number.isFinite(item.usdMicros) && item.usdMicros >= 0
-      ? Math.round(item.usdMicros)
-      : undefined
-  const pluginId = sanitizeProvenancePluginId(item.pluginId)
-  const capabilityId = sanitizeProvenanceCapabilityId(item.capabilityId)
-  const shortDigest = sanitizeProvenanceShortDigest(item.shortDigest)
-  const pillLabel = sanitizeProvenancePillLabel(item.pillLabel, item.kind, safeUsdMicros !== undefined)
+export function sanitizeCapabilityProvenanceItem(
+  item: CapabilityProvenanceItem
+): CapabilityProvenanceItem {
+  if (typeof item !== "object" || item === null) {
+    return { kind: "weights-only", pillLabel: "weights-only" }
+  }
+  const rawKind = (item as { readonly kind?: unknown }).kind
+  if (rawKind === "weights-only") {
+    return { kind: "weights-only", pillLabel: "weights-only" }
+  }
+  let safeKind: "skill" | "tool"
+  if (rawKind === "skill" || rawKind === "tool") {
+    safeKind = rawKind
+  } else {
+    const hasExplicitTarget =
+      (typeof item.pluginId === "string" && item.pluginId.trim().length > 0) ||
+      (typeof item.capabilityId === "string" && item.capabilityId.trim().length > 0)
+    if (!hasExplicitTarget) {
+      return { kind: "weights-only", pillLabel: "weights-only" }
+    }
+    safeKind = "tool"
+  }
+
+  const explicitPluginId = sanitizeProvenancePluginId(item.pluginId)
+  const explicitCapabilityId = sanitizeProvenanceCapabilityId(item.capabilityId)
+  const explicitShortDigest = normalizeProvenanceShortDigest(item.shortDigest)
+  const parsedFromLabel =
+    explicitPluginId === undefined && explicitCapabilityId === undefined
+      ? parseStructuredFromPillLabel(item.pillLabel, safeKind)
+      : explicitShortDigest === undefined
+        ? {
+            shortDigest: parseStructuredFromPillLabel(item.pillLabel, safeKind).shortDigest
+          }
+        : {}
+
+  const resolvedPluginId = explicitPluginId ?? parsedFromLabel.pluginId
+  const resolvedCapId = explicitCapabilityId ?? parsedFromLabel.capabilityId
+  const emptyTarget = resolvedPluginId === undefined && resolvedCapId === undefined
+  const pluginId = emptyTarget ? "plugin" : resolvedPluginId
+  const capabilityId = emptyTarget ? "capability" : resolvedCapId
+  const shortDigest = explicitShortDigest ?? parsedFromLabel.shortDigest
+  const rawUsd = item.usdMicros
+  const truncatedUsd =
+    typeof rawUsd === "number" && Number.isFinite(rawUsd) ? Math.trunc(rawUsd) : 0
+  const safeUsdMicros = truncatedUsd > 0 ? truncatedUsd : undefined
+
+  const pillLabel = deriveCanonicalProvenancePillLabel(
+    safeKind,
+    pluginId,
+    capabilityId,
+    shortDigest,
+    safeUsdMicros
+  )
   return {
-    kind: item.kind,
+    kind: safeKind,
     pillLabel,
     ...(pluginId !== undefined ? { pluginId } : {}),
     ...(capabilityId !== undefined ? { capabilityId } : {}),
@@ -837,14 +1077,24 @@ export function sanitizeCapabilityProvenanceItem(item: CapabilityProvenanceItem)
   }
 }
 
-/**
- * Formats integer `usdMicros` strictly as USD credits (`$0.00` or up to 6 decimals when sub-cent)
- * using exact `BigInt` quotient/remainder arithmetic (zero IEEE-754 float precision drift).
- */
+export function sanitizeCapabilityProvenanceList(
+  items: ReadonlyArray<CapabilityProvenanceItem> | undefined
+): ReadonlyArray<CapabilityProvenanceItem> | undefined {
+  if (!Array.isArray(items) || items.length === 0) return undefined
+  const out: Array<CapabilityProvenanceItem> = []
+  for (const item of items) {
+    if (typeof item !== "object" || item === null) continue
+    out.push(sanitizeCapabilityProvenanceItem(item))
+  }
+  return out.length > 0 ? out : undefined
+}
+
+/** Formats integer `usdMicros` strictly as USD credits using exact `BigInt` arithmetic. */
 export function formatUsdMicrosExact(usdMicros: number): string {
   if (typeof usdMicros !== "number" || !Number.isFinite(usdMicros) || usdMicros <= 0) return "$0.00"
-  const safeMicros = BigInt(Math.round(usdMicros))
-  if (safeMicros <= 0n) return "$0.00"
+  const truncated = Math.trunc(usdMicros)
+  if (truncated <= 0) return "$0.00"
+  const safeMicros = BigInt(truncated)
   const wholeDollars = safeMicros / 1_000_000n
   const remMicros = safeMicros % 1_000_000n
   if (remMicros % 10_000n === 0n) {
@@ -855,19 +1105,7 @@ export function formatUsdMicrosExact(usdMicros: number): string {
 }
 
 export function formatCapabilityProvenancePill(item: CapabilityProvenanceItem): string {
-  const safe = sanitizeCapabilityProvenanceItem(item)
-  if (safe.kind === "weights-only") return "weights-only"
-  const base =
-    safe.pluginId && safe.capabilityId
-      ? safe.kind === "skill"
-        ? `skill:${safe.pluginId}/${safe.capabilityId}${safe.shortDigest ? `@${safe.shortDigest}` : ""}`
-        : `tool:${safe.pluginId}.${safe.capabilityId}${safe.shortDigest ? `@${safe.shortDigest}` : ""}`
-      : safe.pillLabel
-  const rendered =
-    safe.usdMicros !== undefined && safe.usdMicros > 0
-      ? `${base} · ${formatUsdMicrosExact(safe.usdMicros)}`
-      : base
-  return scrubForbiddenUiCryptoWords(rendered, "cap")
+  return sanitizeCapabilityProvenanceItem(item).pillLabel
 }
 
 // ---------------------------------------------------------------------------
@@ -901,7 +1139,11 @@ export interface CapabilityClearingHandler {
 // Clearing Wire Codecs (`PLG-06`)
 // ---------------------------------------------------------------------------
 
-export const CapabilityReceiptOutcomeSchema = Schema.Literals(["served", "refunded", "failed_before_answer"])
+export const CapabilityReceiptOutcomeSchema = Schema.Literals([
+  "served",
+  "refunded",
+  "failed_before_answer"
+])
 export type CapabilityReceiptOutcome = typeof CapabilityReceiptOutcomeSchema.Type
 
 export const CapabilityReceiptV1Schema = Schema.Struct({
@@ -928,7 +1170,13 @@ export function selectPrimaryDependencyAuthorPubkey(
 ): string {
   if (depMsat <= 0 || dependencies.length === 0) return ""
   const sorted = [...dependencies].sort((a, b) =>
-    b.weightBps !== a.weightBps ? b.weightBps - a.weightBps : a.authorPubkey < b.authorPubkey ? -1 : a.authorPubkey > b.authorPubkey ? 1 : 0
+    b.weightBps !== a.weightBps
+      ? b.weightBps - a.weightBps
+      : a.authorPubkey < b.authorPubkey
+        ? -1
+        : a.authorPubkey > b.authorPubkey
+          ? 1
+          : 0
   )
   return sorted[0]?.authorPubkey ?? ""
 }
@@ -937,67 +1185,89 @@ export function computeBuyerRefundMsat(receipt: CapabilityReceiptV1): number {
   return receipt.outcome === "served" ? 0 : receipt.price_msat
 }
 
-export function validateCapabilityReceiptV1(raw: unknown): CapabilityReceiptV1 {
-  const decoded = decodeSchemaOrWireError(CapabilityReceiptV1Schema, raw, CAPABILITY_RECEIPT_V1_SCHEMA)
-  if (!isSafePositiveInt(decoded.price_msat, PLUGIN_MAX_MSAT)) {
-    throw new ConservationViolationError({
-      reason: "invalid_price_msat",
-      priceMsat: decoded.price_msat,
-      computedMsat: 0,
-      message: "price_msat must be an integer in 1..210_000_000_000_000."
-    })
+function assertConservation(
+  cond: boolean,
+  reason: string,
+  priceMsat: number,
+  computedMsat: number,
+  message: string
+): void {
+  if (!cond) {
+    throw new ConservationViolationError({ reason, priceMsat, computedMsat, message })
   }
-  if (
-    !isSafeNonNegativeInt(decoded.author_msat, PLUGIN_MAX_MSAT) ||
-    !isSafeNonNegativeInt(decoded.dep_msat, PLUGIN_MAX_MSAT) ||
-    !isSafeNonNegativeInt(decoded.platform_msat, PLUGIN_MAX_MSAT)
-  ) {
-    throw new ConservationViolationError({
-      reason: "negative_or_out_of_bounds_leg",
-      priceMsat: decoded.price_msat,
-      computedMsat: decoded.author_msat + decoded.dep_msat + decoded.platform_msat,
-      message: "author_msat, dep_msat, and platform_msat must be non-negative integers."
-    })
-  }
-  if (
-    !isNonZeroLowerHex64(decoded.author_pubkey) ||
-    !isNonZeroLowerHex64(decoded.payment_hash) ||
-    !isNonZeroLowerHex64(decoded.release_digest) ||
-    !RECEIPT_ID_RE.test(decoded.receipt_id) ||
-    !isSafePositiveInt(decoded.settled_at) ||
-    !isSafePositiveInt(decoded.utc_day)
-  ) {
-    wireFail(CAPABILITY_RECEIPT_V1_SCHEMA, "invalid_receipt_fields", "Invalid author_pubkey, payment_hash, release_digest, receipt_id, settled_at, or utc_day.")
-  }
+}
 
+export function validateCapabilityReceiptV1(raw: unknown): CapabilityReceiptV1 {
+  const decoded = decodeSchemaOrWireError(
+    CapabilityReceiptV1Schema,
+    raw,
+    CAPABILITY_RECEIPT_V1_SCHEMA
+  )
+  assertConservation(
+    isSafePositiveInt(decoded.price_msat, PLUGIN_MAX_MSAT),
+    "invalid_price_msat",
+    decoded.price_msat,
+    0,
+    "Invalid price_msat."
+  )
   const sellerSum = decoded.author_msat + decoded.dep_msat + decoded.platform_msat
+  assertConservation(
+    isSafeNonNegativeInt(decoded.author_msat, PLUGIN_MAX_MSAT) &&
+      isSafeNonNegativeInt(decoded.dep_msat, PLUGIN_MAX_MSAT) &&
+      isSafeNonNegativeInt(decoded.platform_msat, PLUGIN_MAX_MSAT),
+    "negative_or_out_of_bounds_leg",
+    decoded.price_msat,
+    sellerSum,
+    "Invalid seller leg bounds."
+  )
+  const fieldsOk =
+    isNonZeroLowerHex64(decoded.author_pubkey) &&
+    isNonZeroLowerHex64(decoded.payment_hash) &&
+    isNonZeroLowerHex64(decoded.release_digest) &&
+    RECEIPT_ID_RE.test(decoded.receipt_id) &&
+    isSafePositiveInt(decoded.settled_at) &&
+    isSafePositiveInt(decoded.utc_day)
+  assertWire(
+    fieldsOk,
+    CAPABILITY_RECEIPT_V1_SCHEMA,
+    "invalid_receipt_fields",
+    "Invalid receipt fields."
+  )
+
   if (decoded.outcome === "served") {
-    if (sellerSum !== decoded.price_msat) {
-      throw new ConservationViolationError({
-        reason: "served_split_mismatch",
-        priceMsat: decoded.price_msat,
-        computedMsat: sellerSum,
-        message: `Conservation violated on served receipt: price_msat (${decoded.price_msat}) !== author_msat + dep_msat + platform_msat (${sellerSum}).`
-      })
-    }
-    if (decoded.dep_msat === 0 && decoded.dep_author_pubkey !== "") {
-      wireFail(CAPABILITY_RECEIPT_V1_SCHEMA, "unexpected_dep_author_pubkey", 'dep_author_pubkey must be "" when dep_msat === 0.')
-    }
-    if (decoded.dep_msat > 0 && !isNonZeroLowerHex64(decoded.dep_author_pubkey)) {
-      wireFail(CAPABILITY_RECEIPT_V1_SCHEMA, "missing_dep_author_pubkey", "dep_author_pubkey must be a non-zero 64-hex pubkey when dep_msat > 0.")
-    }
+    assertConservation(
+      sellerSum === decoded.price_msat,
+      "served_split_mismatch",
+      decoded.price_msat,
+      sellerSum,
+      "Conservation violated on served receipt."
+    )
+    assertWire(
+      decoded.dep_msat !== 0 || decoded.dep_author_pubkey === "",
+      CAPABILITY_RECEIPT_V1_SCHEMA,
+      "unexpected_dep_author_pubkey",
+      "Unexpected dep_author_pubkey."
+    )
+    assertWire(
+      decoded.dep_msat <= 0 || isNonZeroLowerHex64(decoded.dep_author_pubkey),
+      CAPABILITY_RECEIPT_V1_SCHEMA,
+      "missing_dep_author_pubkey",
+      "Missing dep_author_pubkey."
+    )
   } else {
-    if (sellerSum !== 0) {
-      throw new ConservationViolationError({
-        reason: "unserved_nonzero_seller_leg",
-        priceMsat: decoded.price_msat,
-        computedMsat: sellerSum,
-        message: `Unserved receipt (${decoded.outcome}) must have zero seller legs (got ${sellerSum}).`
-      })
-    }
-    if (decoded.dep_author_pubkey !== "") {
-      wireFail(CAPABILITY_RECEIPT_V1_SCHEMA, "unserved_dep_author_pubkey_must_be_empty", 'Unserved receipt must set dep_author_pubkey to "".')
-    }
+    assertConservation(
+      sellerSum === 0,
+      "unserved_nonzero_seller_leg",
+      decoded.price_msat,
+      sellerSum,
+      "Unserved receipt must have zero seller legs."
+    )
+    assertWire(
+      decoded.dep_author_pubkey === "",
+      CAPABILITY_RECEIPT_V1_SCHEMA,
+      "unserved_dep_author_pubkey_must_be_empty",
+      "Unserved receipt dep_author_pubkey must be empty."
+    )
   }
   return decoded
 }
@@ -1009,7 +1279,12 @@ export function decodeCapabilityReceiptV1Jcs(json: string): CapabilityReceiptV1 
   return validateCapabilityReceiptV1(parseStrictJsonWire(json, CAPABILITY_RECEIPT_V1_SCHEMA))
 }
 
-export const AuthorRoyaltyNetworkSchema = Schema.Literals(["bitcoin", "testnet", "signet", "regtest"])
+export const AuthorRoyaltyNetworkSchema = Schema.Literals([
+  "bitcoin",
+  "testnet",
+  "signet",
+  "regtest"
+])
 export type AuthorRoyaltyNetwork = typeof AuthorRoyaltyNetworkSchema.Type
 
 export const AuthorRoyaltyV1Schema = Schema.Struct({
@@ -1029,21 +1304,41 @@ export interface AuthorRoyaltyV1 extends Schema.Schema.Type<typeof AuthorRoyalty
 
 export function validateAuthorRoyaltyV1(raw: unknown): AuthorRoyaltyV1 {
   const decoded = decodeSchemaOrWireError(AuthorRoyaltyV1Schema, raw, AUTHOR_ROYALTY_V1_SCHEMA)
-  if (!isSafePositiveInt(decoded.amount_sat, ARW_MAX_SAT)) {
-    wireFail(AUTHOR_ROYALTY_V1_SCHEMA, "amount_sat_out_of_bounds", "amount_sat must be an integer >= 1 within ARW_MAX_SAT.")
-  }
-  if (!isNonZeroLowerHex64(decoded.author_pubkey) || !isNonZeroLowerHex64(decoded.receipt_digest) || !isNonZeroLowerHex64(decoded.verdict_digest)) {
-    wireFail(AUTHOR_ROYALTY_V1_SCHEMA, "invalid_hex_digest", "author_pubkey, receipt_digest, and verdict_digest must be non-zero 64-hex.")
-  }
-  if (!COAX_PERIOD_ID_RE.test(decoded.period_id) || SECRET_PREFIX_RE.test(decoded.settlement_commitment)) {
-    wireFail(AUTHOR_ROYALTY_V1_SCHEMA, "invalid_period_or_secret_leak", "period_id must match Coax exw_period_ok (2000..2999-01..12-01..31) and settlement_commitment must never carry invoices/secrets.")
-  }
+  assertWire(
+    isSafePositiveInt(decoded.amount_sat, ARW_MAX_SAT),
+    AUTHOR_ROYALTY_V1_SCHEMA,
+    "amount_sat_out_of_bounds",
+    "Invalid amount_sat."
+  )
+  assertWire(
+    isNonZeroLowerHex64(decoded.author_pubkey) &&
+      isNonZeroLowerHex64(decoded.receipt_digest) &&
+      isNonZeroLowerHex64(decoded.verdict_digest),
+    AUTHOR_ROYALTY_V1_SCHEMA,
+    "invalid_hex_digest",
+    "Invalid 64-hex digest."
+  )
+  assertWire(
+    COAX_PERIOD_ID_RE.test(decoded.period_id) &&
+      !SECRET_PREFIX_RE.test(decoded.settlement_commitment),
+    AUTHOR_ROYALTY_V1_SCHEMA,
+    "invalid_period_or_secret_leak",
+    "Invalid period_id or secret leak."
+  )
   if (decoded.real_bitcoin_moved) {
-    if (!isSafePositiveInt(decoded.settled_at) || !isNonZeroLowerHex64(decoded.settlement_commitment)) {
-      wireFail(AUTHOR_ROYALTY_V1_SCHEMA, "untruthful_real_bitcoin_moved", "real_bitcoin_moved === true requires settled_at >= 1 and a non-zero 64-hex settlement_commitment.")
-    }
-  } else if (!isSafeNonNegativeInt(decoded.settled_at, 0) || decoded.settlement_commitment !== "") {
-    wireFail(AUTHOR_ROYALTY_V1_SCHEMA, "dry_run_nonzero_settlement", 'real_bitcoin_moved === false requires settled_at === 0 and settlement_commitment === "".')
+    assertWire(
+      isSafePositiveInt(decoded.settled_at) && isNonZeroLowerHex64(decoded.settlement_commitment),
+      AUTHOR_ROYALTY_V1_SCHEMA,
+      "untruthful_real_bitcoin_moved",
+      "real_bitcoin_moved requires settled_at >= 1 and 64-hex settlement_commitment."
+    )
+  } else {
+    assertWire(
+      isSafeNonNegativeInt(decoded.settled_at, 0) && decoded.settlement_commitment === "",
+      AUTHOR_ROYALTY_V1_SCHEMA,
+      "dry_run_nonzero_settlement",
+      "dry run requires zero settled_at and empty settlement_commitment."
+    )
   }
   return decoded
 }
@@ -1073,24 +1368,39 @@ export const CapabilityPayoutV1Schema = Schema.Struct({
 export interface CapabilityPayoutV1 extends Schema.Schema.Type<typeof CapabilityPayoutV1Schema> {}
 
 export function validateCapabilityPayoutV1(raw: unknown): CapabilityPayoutV1 {
-  const decoded = decodeSchemaOrWireError(CapabilityPayoutV1Schema, raw, CAPABILITY_PAYOUT_V1_SCHEMA)
-  if (
-    !isSafePositiveInt(decoded.amount_sat, PLUGIN_MAX_SAT) ||
-    !isSafeNonNegativeInt(decoded.held_after_msat) ||
-    !isNonZeroLowerHex64(decoded.author_pubkey) ||
-    !isNonZeroLowerHex64(decoded.receipts_digest) ||
-    decoded.payout_id.trim().length < 1 ||
-    decoded.payout_id.length > 64 ||
-    SECRET_PREFIX_RE.test(decoded.payout_id)
-  ) {
-    wireFail(CAPABILITY_PAYOUT_V1_SCHEMA, "invalid_payout_fields", "Invalid amount_sat, held_after_msat, author_pubkey, receipts_digest, or payout_id.")
-  }
+  const decoded = decodeSchemaOrWireError(
+    CapabilityPayoutV1Schema,
+    raw,
+    CAPABILITY_PAYOUT_V1_SCHEMA
+  )
+  const fieldsOk =
+    isSafePositiveInt(decoded.amount_sat, PLUGIN_MAX_SAT) &&
+    isSafeNonNegativeInt(decoded.held_after_msat) &&
+    isNonZeroLowerHex64(decoded.author_pubkey) &&
+    isNonZeroLowerHex64(decoded.receipts_digest) &&
+    decoded.payout_id.trim().length >= 1 &&
+    decoded.payout_id.length <= 64 &&
+    !SECRET_PREFIX_RE.test(decoded.payout_id)
+  assertWire(
+    fieldsOk,
+    CAPABILITY_PAYOUT_V1_SCHEMA,
+    "invalid_payout_fields",
+    "Invalid payout fields."
+  )
   if (decoded.real_bitcoin_moved) {
-    if (!isSafePositiveInt(decoded.settled_at) || !isNonZeroLowerHex64(decoded.settlement_commitment)) {
-      wireFail(CAPABILITY_PAYOUT_V1_SCHEMA, "untruthful_real_bitcoin_moved", "real_bitcoin_moved === true requires settled_at > 0 and non-zero 64-hex settlement_commitment.")
-    }
-  } else if (!isSafeNonNegativeInt(decoded.settled_at, 0) || decoded.settlement_commitment !== "") {
-    wireFail(CAPABILITY_PAYOUT_V1_SCHEMA, "dry_run_nonzero_settlement", 'real_bitcoin_moved === false requires settled_at === 0 and settlement_commitment === "".')
+    assertWire(
+      isSafePositiveInt(decoded.settled_at) && isNonZeroLowerHex64(decoded.settlement_commitment),
+      CAPABILITY_PAYOUT_V1_SCHEMA,
+      "untruthful_real_bitcoin_moved",
+      "real_bitcoin_moved requires settled_at > 0 and 64-hex settlement_commitment."
+    )
+  } else {
+    assertWire(
+      isSafeNonNegativeInt(decoded.settled_at, 0) && decoded.settlement_commitment === "",
+      CAPABILITY_PAYOUT_V1_SCHEMA,
+      "dry_run_nonzero_settlement",
+      "dry run requires zero settled_at and empty settlement_commitment."
+    )
   }
   return decoded
 }
@@ -1102,7 +1412,13 @@ export function decodeCapabilityPayoutV1Jcs(json: string): CapabilityPayoutV1 {
   return validateCapabilityPayoutV1(parseStrictJsonWire(json, CAPABILITY_PAYOUT_V1_SCHEMA))
 }
 
-export const UsdCreditV1WorkKindSchema = Schema.Literals(["inference", "sandbox", "audio", "voice_live", "slack"])
+export const UsdCreditV1WorkKindSchema = Schema.Literals([
+  "inference",
+  "sandbox",
+  "audio",
+  "voice_live",
+  "slack"
+])
 export type UsdCreditV1WorkKind = typeof UsdCreditV1WorkKindSchema.Type
 
 export const UsdCreditV1Schema = Schema.Struct({
@@ -1120,22 +1436,27 @@ export interface UsdCreditV1 extends Schema.Schema.Type<typeof UsdCreditV1Schema
 
 export function validateUsdCreditV1(raw: unknown): UsdCreditV1 {
   const decoded = decodeSchemaOrWireError(UsdCreditV1Schema, raw, USD_CREDIT_V1_SCHEMA)
-  if (
-    !isSafeNonNegativeInt(decoded.balance_usd_micros) ||
-    !isSafeNonNegativeInt(decoded.hold_usd_micros) ||
-    !isSafeNonNegativeInt(decoded.debit_usd_micros) ||
-    !isSafeNonNegativeInt(decoded.refund_usd_micros) ||
-    !isSafeNonNegativeInt(decoded.monthly_cap_usd_micros) ||
-    !isSafeNonNegativeInt(decoded.spent_month_usd_micros)
-  ) {
-    wireFail(USD_CREDIT_V1_SCHEMA, "negative_usd_micros", "All USD-micros fields in openagents.pay.usd-credit.v1 must be integers >= 0.")
-  }
-  if (decoded.mode === "local" && (decoded.debit_usd_micros !== 0 || decoded.hold_usd_micros !== 0)) {
-    wireFail(USD_CREDIT_V1_SCHEMA, "local_mode_nonzero_spend", 'mode === "local" enforces zero USD holds/debits (Local Zero-Spend Law).')
-  }
-  if (decoded.monthly_cap_usd_micros > 0 && decoded.spent_month_usd_micros + decoded.debit_usd_micros > decoded.monthly_cap_usd_micros) {
-    wireFail(USD_CREDIT_V1_SCHEMA, "monthly_cap_exceeded", "Cumulative monthly spend exceeds monthly_cap_usd_micros.")
-  }
+  const nonNegative =
+    isSafeNonNegativeInt(decoded.balance_usd_micros) &&
+    isSafeNonNegativeInt(decoded.hold_usd_micros) &&
+    isSafeNonNegativeInt(decoded.debit_usd_micros) &&
+    isSafeNonNegativeInt(decoded.refund_usd_micros) &&
+    isSafeNonNegativeInt(decoded.monthly_cap_usd_micros) &&
+    isSafeNonNegativeInt(decoded.spent_month_usd_micros)
+  assertWire(nonNegative, USD_CREDIT_V1_SCHEMA, "negative_usd_micros", "USD micros must be >= 0.")
+  assertWire(
+    decoded.mode !== "local" || (decoded.debit_usd_micros === 0 && decoded.hold_usd_micros === 0),
+    USD_CREDIT_V1_SCHEMA,
+    "local_mode_nonzero_spend",
+    "Local mode enforces zero USD (Local Zero-Spend Law)."
+  )
+  assertWire(
+    decoded.monthly_cap_usd_micros === 0 ||
+      decoded.spent_month_usd_micros + decoded.debit_usd_micros <= decoded.monthly_cap_usd_micros,
+    USD_CREDIT_V1_SCHEMA,
+    "monthly_cap_exceeded",
+    "Monthly cap exceeded."
+  )
   return decoded
 }
 
@@ -1154,23 +1475,22 @@ export const decodeCapabilityReceiptV1Effect = (
     catch: (err) =>
       err instanceof ConservationViolationError || err instanceof PluginWireValidationError
         ? err
-        : new PluginWireValidationError({ schemaId: CAPABILITY_RECEIPT_V1_SCHEMA, reason: "schema_decode_failed", message: String(err) })
+        : new PluginWireValidationError({
+            schemaId: CAPABILITY_RECEIPT_V1_SCHEMA,
+            reason: "schema_decode_failed",
+            message: String(err)
+          })
   })
 
-export const decodeAuthorRoyaltyV1Effect = (raw: unknown): Effect.Effect<AuthorRoyaltyV1, PluginWireValidationError> =>
-  Effect.try({
-    try: () => validateAuthorRoyaltyV1(raw),
-    catch: (err) => err instanceof PluginWireValidationError ? err : new PluginWireValidationError({ schemaId: AUTHOR_ROYALTY_V1_SCHEMA, reason: "schema_decode_failed", message: String(err) })
-  })
-
-export const decodeCapabilityPayoutV1Effect = (raw: unknown): Effect.Effect<CapabilityPayoutV1, PluginWireValidationError> =>
-  Effect.try({
-    try: () => validateCapabilityPayoutV1(raw),
-    catch: (err) => err instanceof PluginWireValidationError ? err : new PluginWireValidationError({ schemaId: CAPABILITY_PAYOUT_V1_SCHEMA, reason: "schema_decode_failed", message: String(err) })
-  })
-
-export const decodeUsdCreditV1Effect = (raw: unknown): Effect.Effect<UsdCreditV1, PluginWireValidationError> =>
-  Effect.try({
-    try: () => validateUsdCreditV1(raw),
-    catch: (err) => err instanceof PluginWireValidationError ? err : new PluginWireValidationError({ schemaId: USD_CREDIT_V1_SCHEMA, reason: "schema_decode_failed", message: String(err) })
-  })
+export const decodeAuthorRoyaltyV1Effect = makeWireDecodeEffect(
+  AUTHOR_ROYALTY_V1_SCHEMA,
+  validateAuthorRoyaltyV1
+)
+export const decodeCapabilityPayoutV1Effect = makeWireDecodeEffect(
+  CAPABILITY_PAYOUT_V1_SCHEMA,
+  validateCapabilityPayoutV1
+)
+export const decodeUsdCreditV1Effect = makeWireDecodeEffect(
+  USD_CREDIT_V1_SCHEMA,
+  validateUsdCreditV1
+)

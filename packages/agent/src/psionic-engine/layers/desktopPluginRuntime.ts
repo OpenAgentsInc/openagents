@@ -57,6 +57,11 @@ import {
 } from "../../sessionArtifacts.ts"
 import { FileStateCache } from "../../tools/fileStateCache.ts"
 import {
+  normalizeProvenanceShortDigest,
+  sanitizeCapabilityProvenanceList
+} from "@openagentsinc/shared/plugin-vnext.ts"
+import { WEIGHTS_ONLY_PROVENANCE_ITEM, type CapabilityProvenanceItem } from "../contracts.ts"
+import {
   CompactionService,
   compilePsionicEngineLayer,
   SessionEventBus,
@@ -102,11 +107,13 @@ import {
 
 import {
   buildDesktopWorkspaceToolsForSession,
+  DESKTOP_PLUGIN_PROVENANCE_META_PREFIX,
   engineMessagesToStoredItems,
   makeLazySessionCatalogBridge,
   makeSessionInferenceRegistry,
   runSessionHooksEffect,
   storedItemsToEngineHistory,
+  type DesktopPluginProvenanceMeta,
   type ManagedBackendSession,
   type SessionCatalogBridge
 } from "./desktopPluginSessionHelpers.ts"
@@ -194,6 +201,7 @@ function createManagedSessionEffect(input: {
       snapshots: Context.get(engineCtx, TurnSnapshotsService),
       fileStateCache: new FileStateCache(),
       taintedBatchCallIds: new Set(),
+      toolCallProvenanceByRootId: new Map(),
       activeTurnMessages: null,
       activeTurnUntrustedSources: new Set(),
       taskRuntime: Context.get(engineCtx, TaskRuntimeService),
@@ -262,6 +270,7 @@ function executeSessionTurnOnPsionicEngine(
         Effect.sync(() => {
           session.activeTurnMessages = null
           session.activeTurnUntrustedSources.clear()
+          session.toolCallProvenanceByRootId.clear()
         }).pipe(Effect.andThen(acquired.release))
       )
       if (deps.onSlotAcquired) {
@@ -280,7 +289,8 @@ function executeSessionTurnOnPsionicEngine(
 
       const finishTurn = (
         outcome: "succeeded" | "failed" | "interrupted",
-        err?: { readonly message: string; readonly status?: number | undefined }
+        err?: { readonly message: string; readonly status?: number | undefined },
+        capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem>
       ): Effect.Effect<void> =>
         Effect.gen(function* () {
           const now = Date.now()
@@ -292,20 +302,23 @@ function executeSessionTurnOnPsionicEngine(
             ...(err ? { error: err } : {}),
             time: { created: now }
           })
+          const safeProv = sanitizeCapabilityProvenanceList(capabilityProvenance)
+          const provPatch = safeProv !== undefined ? { capabilityProvenance: safeProv } : {}
           yield* session.bus.publish({
             sessionId: sid,
             kind: outcome === "interrupted" ? "turn.aborted" : "turn.completed",
             turnId,
-            payload: { outcome, ...(err ? { error: err.message } : {}) }
+            payload: { outcome, ...(err ? { error: err.message } : {}), ...provPatch }
           })
           deps.emitEvent({
             type: `session.execution.${outcome}`,
-            data: { sessionID: sid, ...(err ? { error: err } : {}) }
+            data: { sessionID: sid, ...(err ? { error: err } : {}), ...provPatch }
           })
           yield* deps.catalogBridge.syncSummary(session)
         })
 
       const runLoop = Effect.gen(function* () {
+        let lastTurnProvenance: ReadonlyArray<CapabilityProvenanceItem> | undefined
         while (true) {
           if (isAborted()) {
             yield* finishTurn("interrupted")
@@ -320,7 +333,7 @@ function executeSessionTurnOnPsionicEngine(
             return -1
           })()
           if (lastPromptIdx < 0) {
-            yield* finishTurn("succeeded")
+            yield* finishTurn("succeeded", undefined, lastTurnProvenance)
             return
           }
 
@@ -382,6 +395,11 @@ function executeSessionTurnOnPsionicEngine(
               history: baseHistory,
               fileStateCache: session.fileStateCache,
               taintedToolCallIds: session.taintedBatchCallIds,
+              drainToolCallCapabilityInvocations: (toolCallId) => {
+                const drained = session.toolCallProvenanceByRootId.get(toolCallId) ?? []
+                session.toolCallProvenanceByRootId.delete(toolCallId)
+                return drained
+              },
               disableEngineMicroCompact: true,
               enforceReadBeforeEdit: false,
               onHistoryCommitted: (nextHistory) => {
@@ -402,6 +420,18 @@ function executeSessionTurnOnPsionicEngine(
                     executedToolsInTurn.push(ev.name)
                   } else if (ev._tag === "Done") {
                     finalAssistantText = ev.text
+                    if (ev.capabilityProvenance && ev.capabilityProvenance.length > 0) {
+                      const prevNonWeights = (lastTurnProvenance ?? []).filter(
+                        (p) => p.kind !== "weights-only"
+                      )
+                      const nextNonWeights = ev.capabilityProvenance.filter(
+                        (p) => p.kind !== "weights-only"
+                      )
+                      const merged = [...prevNonWeights, ...nextNonWeights]
+                      lastTurnProvenance = merged.length > 0 ? merged : ev.capabilityProvenance
+                    } else if (!lastTurnProvenance) {
+                      lastTurnProvenance = [WEIGHTS_ONLY_PROVENANCE_ITEM]
+                    }
                   }
                 })
               ),
@@ -592,7 +622,11 @@ function executeSessionTurnOnPsionicEngine(
               time: { created: synNow }
             })
             if (nextText.includes("<background-result") && deps.onScheduleFollowupTurn) {
-              yield* finishTurn("succeeded")
+              yield* finishTurn(
+                "succeeded",
+                undefined,
+                lastTurnProvenance ?? [WEIGHTS_ONLY_PROVENANCE_ITEM]
+              )
               yield* acquired.release
               yield* deps.onScheduleFollowupTurn(session)
               return
@@ -600,7 +634,11 @@ function executeSessionTurnOnPsionicEngine(
             continue
           }
 
-          yield* finishTurn("succeeded")
+          yield* finishTurn(
+            "succeeded",
+            undefined,
+            lastTurnProvenance ?? [WEIGHTS_ONLY_PROVENANCE_ITEM]
+          )
           return
         }
       })
@@ -681,6 +719,9 @@ export interface SandboxedModPluginSpec {
   readonly pluginId: string
   readonly namespace: string
   readonly code: string
+  readonly releaseDigest?: string | undefined
+  readonly shortDigest?: string | undefined
+  readonly priceUsdMicros?: number | undefined
   readonly initialState?: unknown
   readonly quarantineStatus?: "clean" | "quarantined" | "revoked" | undefined
   readonly getInvocationHandles?: ((callID: string) => OpaqueHandleTable | undefined) | undefined
@@ -1394,6 +1435,24 @@ export function makeDesktopPluginRuntimeLayer(
         const activeRollbackRegistry = options.rollbackRegistry ?? createRollbackToolRegistry()
         const pluginCtx = buildPluginContext(pluginBridge)
         for (const modSpec of options.sandboxedMods) {
+          const cleanNs = modSpec.namespace.trim().toLowerCase()
+          const modShortDigest = normalizeProvenanceShortDigest(
+            modSpec.shortDigest ?? modSpec.releaseDigest
+          )
+          const modUsdMicros =
+            typeof modSpec.priceUsdMicros === "number" &&
+            Number.isFinite(modSpec.priceUsdMicros) &&
+            Math.trunc(modSpec.priceUsdMicros) > 0
+              ? Math.trunc(modSpec.priceUsdMicros)
+              : undefined
+          const modMeta: DesktopPluginProvenanceMeta = {
+            pluginId: modSpec.pluginId,
+            ...(modShortDigest !== undefined ? { shortDigest: modShortDigest } : {}),
+            ...(modUsdMicros !== undefined ? { usdMicros: modUsdMicros } : {})
+          }
+          if (cleanNs.length > 0) {
+            registries.storage.set(`${DESKTOP_PLUGIN_PROVENANCE_META_PREFIX}${cleanNs}`, modMeta)
+          }
           const bridged: Plugin.Plugin = bridgeSandboxedModToPlugin({
             pluginId: modSpec.pluginId,
             namespace: modSpec.namespace,

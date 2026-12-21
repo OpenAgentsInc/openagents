@@ -17,6 +17,7 @@
  * Pure local core — zero cloud imports, zero interior `Effect.runPromise`, zero `new Promise`.
  */
 import { makeLocationNode } from "@openagentsinc/shared/effect"
+import { sanitizeCapabilityProvenanceList } from "@openagentsinc/shared/plugin-vnext.ts"
 import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
@@ -40,6 +41,8 @@ import {
   makeToolCallId,
   ProviderRoundStreamEvent,
   repairEngineToolPairInvariants,
+  WEIGHTS_ONLY_PROVENANCE_ITEM,
+  type CapabilityProvenanceItem,
   type EngineChatMessage,
   type EngineImageAttachment,
   type EngineExecVmReceipt,
@@ -92,6 +95,7 @@ import { TurnStepExecutor, TurnStepExecutorNode } from "./TurnStepExecutor.ts"
 import {
   DEFAULT_ENGINE_SPILL_CHAR_LIMIT,
   DEFAULT_MAX_ENGINE_ROUNDS,
+  extractToolCallCapabilityInvocation,
   isContextOverflowMessage,
   makeRoundExecuteToolEffect,
   normalizeConstantRoundEffort,
@@ -1148,36 +1152,18 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
 
             // Append ordered `role: "tool"` messages
             for (const rec of roundResult.records) {
-              const matchedTool = toolMap.get(rec.call.name)
-              if (rec.call.name.startsWith("mcp__") || matchedTool?.origin === "mcp") {
-                const parts = rec.call.name.startsWith("mcp__")
-                  ? rec.call.name.slice("mcp__".length).split("__")
-                  : []
-                const pluginId = parts[0] && parts[0].length > 0 ? parts[0] : "mcp/external"
-                const capName = parts.length > 1 ? parts.slice(1).join("__") : rec.call.name
-                invokedCapabilities.push({
-                  kind: "tool",
-                  pluginId,
-                  capabilityId: capName
-                })
-              } else if (rec.call.name === "skill") {
-                try {
-                  const parsedSkill = JSON.parse(rec.call.arguments) as { skill?: unknown }
-                  const skillName =
-                    typeof parsedSkill.skill === "string" && parsedSkill.skill.trim().length > 0
-                      ? parsedSkill.skill.trim()
-                      : "skill"
-                  invokedCapabilities.push({
-                    kind: "skill",
-                    pluginId: "local/skills",
-                    capabilityId: skillName
-                  })
-                } catch {
-                  invokedCapabilities.push({
-                    kind: "skill",
-                    pluginId: "local/skills",
-                    capabilityId: "skill"
-                  })
+              const runtimeCaps = input.drainToolCallCapabilityInvocations?.(rec.call.id) ?? []
+              if (runtimeCaps.length > 0) {
+                invokedCapabilities.push(...runtimeCaps)
+              } else {
+                const matchedTool = toolMap.get(rec.call.name)
+                const capInvocation = extractToolCallCapabilityInvocation(
+                  rec.call.name,
+                  rec.call.arguments,
+                  matchedTool?.origin
+                )
+                if (capInvocation !== undefined) {
+                  invokedCapabilities.push(capInvocation)
                 }
               }
               const convertedImages: Array<EngineImageAttachment> | undefined =
@@ -1284,6 +1270,9 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                     ...(turnExecVmReceipts.length > 0 ? { execVmReceipts: turnExecVmReceipts } : {})
                   }
                 : undefined
+            const derivedProvenance = sanitizeCapabilityProvenanceList(
+              deriveTurnCapabilityProvenance(invokedCapabilities)
+            ) ?? [WEIGHTS_ONLY_PROVENANCE_ITEM]
             emitEventSync(
               EngineTurnEvent.cases.Done.make({
                 turnId,
@@ -1292,7 +1281,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                 usage: finalUsage,
                 roundsExecuted: completedRounds,
                 ...(mergedFinalMetrics !== undefined ? { metrics: mergedFinalMetrics } : {}),
-                capabilityProvenance: [...deriveTurnCapabilityProvenance(invokedCapabilities)]
+                capabilityProvenance: [...derivedProvenance]
               })
             )
           }
@@ -1367,6 +1356,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
     let finalText = ""
     let finalReasoning: string | undefined
     let finalUsage: EngineUsage = { inputTokens: 0, outputTokens: 0 }
+    let finalProvenance: ReadonlyArray<CapabilityProvenanceItem> | undefined
     let toolsExecuted = 0
     let roundsExecuted = 0
 
@@ -1383,6 +1373,9 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
           finalText = ev.text || finalText
           if (ev.reasoningText) finalReasoning = ev.reasoningText
           if (ev.usage) finalUsage = ev.usage
+          if (ev.capabilityProvenance && ev.capabilityProvenance.length > 0) {
+            finalProvenance = ev.capabilityProvenance
+          }
         }
       })
     )
@@ -1392,7 +1385,11 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
       ...(finalReasoning !== undefined ? { reasoningText: finalReasoning } : {}),
       usage: finalUsage,
       roundsExecuted: Math.max(1, roundsExecuted),
-      toolsExecuted
+      toolsExecuted,
+      capabilityProvenance:
+        finalProvenance && finalProvenance.length > 0
+          ? finalProvenance
+          : [WEIGHTS_ONLY_PROVENANCE_ITEM]
     } satisfies EngineTurnExecutionResult
   })
 

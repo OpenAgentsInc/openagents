@@ -381,6 +381,9 @@ function isString$1(input) {
 function isNumber(input) {
 	return typeof input === "number";
 }
+function isBoolean(input) {
+	return typeof input === "boolean";
+}
 function isSymbol(input) {
 	return typeof input === "symbol";
 }
@@ -964,7 +967,7 @@ var YieldableError = function() {
 	Object.assign(YieldableError.prototype, proto);
 	return YieldableError;
 }();
-var Error$2 = function() {
+var Error$3 = function() {
 	const plainArgsSymbol = Symbol.for("effect/Data/Error/plainArgs");
 	return class Base extends YieldableError {
 		constructor(args) {
@@ -985,8 +988,8 @@ var Error$2 = function() {
 		}
 	};
 }();
-var TaggedError$1 = (tag) => {
-	class Base extends Error$2 {
+var TaggedError$2 = (tag) => {
+	class Base extends Error$3 {
 		_tag = tag;
 	}
 	Base.prototype.name = tag;
@@ -1061,9 +1064,9 @@ function Array_(item) {
 	});
 }
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/option.js
-var TypeId$38 = "~effect/Option";
+var TypeId$39 = "~effect/Option";
 var CommonProto$1 = {
-	[TypeId$38]: { _A: (_) => _ },
+	[TypeId$39]: { _A: (_) => _ },
 	...PipeInspectableProto,
 	[Symbol.iterator]() {
 		return new SingleShotGen(this);
@@ -1112,7 +1115,7 @@ var NoneProto = Object.assign(Object.create(CommonProto$1), {
 		};
 	}
 });
-var isOption = (input) => hasProperty(input, TypeId$38);
+var isOption = (input) => hasProperty(input, TypeId$39);
 var isNone$1 = (fa) => fa._tag === "None";
 var isSome$1 = (fa) => fa._tag === "Some";
 var none$1 = Object.create(NoneProto);
@@ -1122,9 +1125,9 @@ var SomeImpl = function(value) {
 SomeImpl.prototype = SomeProto;
 var some$1 = (value) => new SomeImpl(value);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/result.js
-var TypeId$37 = "~effect/Result";
+var TypeId$38 = "~effect/Result";
 var CommonProto = {
-	[TypeId$37]: {
+	[TypeId$38]: {
 		_A: (_) => _,
 		_E: (_) => _
 	},
@@ -1173,7 +1176,7 @@ var FailureProto = Object.assign(Object.create(CommonProto), {
 		};
 	}
 });
-var isResult = (input) => hasProperty(input, TypeId$37);
+var isResult = (input) => hasProperty(input, TypeId$38);
 var isFailure$2 = (result) => result._tag === "Failure";
 var isSuccess$2 = (result) => result._tag === "Success";
 var FailureImpl = function(failure) {
@@ -1253,7 +1256,7 @@ var ServiceProto = Object.assign({ [ServiceTypeId]: ServiceTypeId }, Prototype({
 	}
 });
 var ReferenceTypeId = "~effect/Context/Reference";
-var TypeId$36 = "~effect/Context";
+var TypeId$37 = "~effect/Context";
 var FlattenAfterBaseHits = 8;
 var makeFlat = (cacheRoot, base, maxDepth) => {
 	const self = Object.create(Proto$11);
@@ -1341,7 +1344,7 @@ var Proto$11 = {
 		return this.base;
 	},
 	...PipeInspectableProto,
-	[TypeId$36]: { _Services: identity },
+	[TypeId$37]: { _Services: identity },
 	toJSON() {
 		return {
 			_id: "Context",
@@ -1371,7 +1374,7 @@ var OverlayProto = Object.create(Proto$11, { mapUnsafe: {
 	configurable: true
 } });
 var hasSameCache = (self, that) => self.cacheRoot === that.cacheRoot;
-var isContext = (u) => hasProperty$1(u, TypeId$36);
+var isContext = (u) => hasProperty$1(u, TypeId$37);
 var isReference = (u) => !!u[ReferenceTypeId];
 var empty$8 = () => emptyContext;
 var emptyContext = makeUnsafe$6(new Map());
@@ -1546,7 +1549,7 @@ var of = (a) => [a];
 var map$4 = dual(2, (self, f) => self.map(f));
 var makeEquivalence = Array_;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Duration.js
-var TypeId$35 = "~effect/Duration";
+var TypeId$36 = "~effect/Duration";
 var bigint0$3 = BigInt(0);
 var bigint1$2 = BigInt(1);
 var bigint2 = BigInt(2);
@@ -1618,7 +1621,7 @@ var fromInputUnsafe$1 = (input) => {
 		}
 		case "object": {
 			if (input === null) break;
-			if (TypeId$35 in input) return input;
+			if (TypeId$36 in input) return input;
 			if (Array.isArray(input)) {
 				if (input.length !== 2 || !input.every(isNumber)) return invalid$2(input);
 				if (Number.isNaN(input[0]) || Number.isNaN(input[1])) return zero$1;
@@ -1671,7 +1674,7 @@ var zeroDurationValue = {
 var infinityDurationValue = { _tag: "Infinity" };
 var negativeInfinityDurationValue = { _tag: "NegativeInfinity" };
 var DurationProto = {
-	[TypeId$35]: TypeId$35,
+	[TypeId$36]: TypeId$36,
 	[symbol$1]() {
 		switch (this.value._tag) {
 			case "Millis": return hash(roundMillisToNanos(this.value.millis));
@@ -1739,7 +1742,7 @@ var make$25 = (input) => {
 	};
 	return duration;
 };
-var isDuration = (u) => hasProperty(u, TypeId$35);
+var isDuration = (u) => hasProperty(u, TypeId$36);
 var zero$1 = make$25(0);
 var infinity = make$25(1e400);
 var negativeInfinity = make$25(-1e400);
@@ -1882,8 +1885,8 @@ var MixedSchedulerDispatcher = class {
 		}
 	}
 };
-var Error$1 = Error$2;
-var TaggedError = TaggedError$1;
+var Error$2 = Error$3;
+var TaggedError$1 = TaggedError$2;
 var random = (length) => {
 	switch (length) {
 		case 16: return random16();
@@ -3804,7 +3807,7 @@ var clockWith = (f) => withFiber$1((fiber) => f(fiber.getRef(ClockRef)));
 var sleep$1 = (duration) => clockWith((clock) => clock.sleep(fromInputUnsafe$1(duration)));
 var currentTimeMillis$1 = clockWith((clock) => clock.currentTimeMillis);
 var AsyncFiberErrorTypeId = "~effect/Cause/AsyncFiberError";
-var AsyncFiberError = class extends TaggedError$1("AsyncFiberError") {
+var AsyncFiberError = class extends TaggedError$2("AsyncFiberError") {
 	[AsyncFiberErrorTypeId] = AsyncFiberErrorTypeId;
 	constructor(fiber) {
 		super({
@@ -3814,7 +3817,7 @@ var AsyncFiberError = class extends TaggedError$1("AsyncFiberError") {
 	}
 };
 var UnknownErrorTypeId = "~effect/Cause/UnknownError";
-var UnknownError = class extends TaggedError$1("UnknownError") {
+var UnknownError = class extends TaggedError$2("UnknownError") {
 	[UnknownErrorTypeId] = UnknownErrorTypeId;
 	constructor(cause, message) {
 		super({
@@ -4001,7 +4004,7 @@ var addFinalizer$1 = scopeAddFinalizer;
 var forkUnsafe = scopeForkUnsafe;
 var close = scopeClose;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Layer.js
-var TypeId$33 = "~effect/Layer";
+var TypeId$34 = "~effect/Layer";
 var MemoMapTypeId = "~effect/Layer/MemoMap";
 var makeMemoMapEntry = (memoMap, layer) => {
 	const entry = {
@@ -4023,7 +4026,7 @@ var memoMapObserve = (entry, scope) => {
 	return true;
 };
 var LayerProto = {
-	[TypeId$33]: {
+	[TypeId$34]: {
 		_ROut: identity,
 		_E: identity,
 		_RIn: identity
@@ -4112,10 +4115,10 @@ var mergeAll = (...layers) => fromBuildMemo((memoMap, scope) => mergeAllEffect(l
 var Clock = ClockRef;
 var currentTimeMillis = currentTimeMillis$1;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/dateTime.js
-var TypeId$32 = "~effect/DateTime";
+var TypeId$33 = "~effect/DateTime";
 var TimeZoneTypeId = "~effect/DateTime/TimeZone";
 var Proto$10 = {
-	[TypeId$32]: TypeId$32,
+	[TypeId$33]: TypeId$33,
 	pipe() {
 		return pipeArguments(this, arguments);
 	},
@@ -4195,7 +4198,7 @@ Object.defineProperties(ProtoZoned, {
 	adjustedEpochMilliseconds: cacheAccessor("adjustedEpochMilliseconds", zonedSlots),
 	partsAdjusted: cacheAccessor("partsAdjusted", zonedSlots)
 });
-var isDateTime$1 = (u) => hasProperty(u, TypeId$32);
+var isDateTime$1 = (u) => hasProperty(u, TypeId$33);
 var toDateUtc$1 = (self) => new Date(self.epochMilliseconds);
 var toDate = (self) => {
 	if (self._tag === "Utc") return new Date(self.epochMilliseconds);
@@ -4265,7 +4268,7 @@ var matchEffect$1 = dual(2, (self, options) => matchCauseEffect$1(self, {
 	}
 }));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Schedule.js
-var TypeId$31 = "~effect/Schedule";
+var TypeId$32 = "~effect/Schedule";
 var CurrentMetadata = Reference("effect/Schedule/CurrentMetadata", { defaultValue: constant({
 	input: void 0,
 	output: void 0,
@@ -4277,7 +4280,7 @@ var CurrentMetadata = Reference("effect/Schedule/CurrentMetadata", { defaultValu
 	elapsedSincePrevious: 0
 }) });
 var ScheduleProto = {
-	[TypeId$31]: {
+	[TypeId$32]: {
 		_Out: identity,
 		_In: identity,
 		_Env: identity
@@ -4286,7 +4289,7 @@ var ScheduleProto = {
 		return pipeArguments(this, arguments);
 	}
 };
-var isSchedule = (u) => hasProperty(u, TypeId$31);
+var isSchedule = (u) => hasProperty(u, TypeId$32);
 var fromStep = (step) => {
 	const self = Object.create(ScheduleProto);
 	self.step = step;
@@ -4384,9 +4387,9 @@ var buildFromOptions = (options) => {
 	return schedule;
 };
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/MutableHashMap.js
-var TypeId$30 = "~effect/MutableHashMap";
+var TypeId$31 = "~effect/MutableHashMap";
 var MutableHashMapProto = {
-	[TypeId$30]: TypeId$30,
+	[TypeId$31]: TypeId$31,
 	[Symbol.iterator]() {
 		return this.backing[Symbol.iterator]();
 	},
@@ -4632,7 +4635,7 @@ var take$1 = (self) => {
 	return message;
 };
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Queue.js
-var TypeId$29 = "~effect/Queue";
+var TypeId$30 = "~effect/Queue";
 var EnqueueTypeId = "~effect/Queue/Enqueue";
 var DequeueTypeId = "~effect/Queue/Dequeue";
 var variance = {
@@ -4640,7 +4643,7 @@ var variance = {
 	_E: identity
 };
 var QueueProto = {
-	[TypeId$29]: variance,
+	[TypeId$30]: variance,
 	[EnqueueTypeId]: variance,
 	[DequeueTypeId]: variance,
 	...PipeInspectableProto,
@@ -4886,7 +4889,7 @@ var takePermits = (self, n, onAcquire, restore = identity, spanName, options) =>
 	const loop = flatMap$1(wait, () => claim);
 	return loop;
 });
-var TypeId$28 = "~effect/Semaphore";
+var TypeId$29 = "~effect/Semaphore";
 var withPermitsImpl = (self, n, spanName, options) => (effect) => uninterruptibleMask$1((restore) => takePermits(self, n, (fiber) => {
 	onExitUnsafe(fiber, () => {
 		self.releaseUnsafe(fiber, n);
@@ -4894,7 +4897,7 @@ var withPermitsImpl = (self, n, spanName, options) => (effect) => uninterruptibl
 	return restore(effect);
 }, restore, spanName, options));
 var SemaphoreImpl = class {
-	[TypeId$28] = TypeId$28;
+	[TypeId$29] = TypeId$29;
 	waiters = new Set();
 	waiterPermitsLowerBound = 1e400;
 	taken = 0;
@@ -4968,9 +4971,9 @@ var SemaphoreImpl = class {
 };
 var make$19 = (permits) => sync$1(() => new SemaphoreImpl(permits));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/BigDecimal.js
-var TypeId$27 = "~effect/BigDecimal";
+var TypeId$28 = "~effect/BigDecimal";
 var BigDecimalProto = {
-	[TypeId$27]: TypeId$27,
+	[TypeId$28]: TypeId$28,
 	[symbol$1]() {
 		const normalized = normalize(this);
 		return combine(string$1(String(normalized.value)), number$1(normalized.scale));
@@ -4995,7 +4998,7 @@ var BigDecimalProto = {
 		return pipeArguments(this, arguments);
 	}
 };
-var isBigDecimal = (u) => hasProperty(u, TypeId$27);
+var isBigDecimal = (u) => hasProperty(u, TypeId$28);
 var make$18 = (value, scale) => {
 	if (!Number.isSafeInteger(scale)) throw new RangeError(`Scale must be a safe integer, got ${scale}`);
 	const o = Object.create(BigDecimalProto);
@@ -5303,10 +5306,10 @@ var codes = new Uint8Array(123).fill(255);
 for (let i = 0; i < 64; i++) codes[alphabet.charCodeAt(i)] = i;
 codes["=".charCodeAt(0)] = 0;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/Cookies.js
-var TypeId$26 = "~effect/http/Cookies";
+var TypeId$27 = "~effect/http/Cookies";
 var CookieTypeId = "~effect/http/Cookies/Cookie";
 var Proto$9 = {
-	[TypeId$26]: TypeId$26,
+	[TypeId$27]: TypeId$27,
 	...BaseProto,
 	toJSON() {
 		return {
@@ -5457,8 +5460,8 @@ var value$1 = (self) => {
 	else throw new Error("Unable to get redacted value" + (self.label ? ` with label: "${self.label}"` : ""));
 };
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Redacted.js
-var TypeId$25 = "~effect/Redacted";
-var isRedacted = (u) => hasProperty(u, TypeId$25);
+var TypeId$26 = "~effect/Redacted";
+var isRedacted = (u) => hasProperty(u, TypeId$26);
 var make$14 = (value, options) => {
 	const self = Object.create(Proto$8);
 	if (options?.label) self.label = options.label;
@@ -5466,7 +5469,7 @@ var make$14 = (value, options) => {
 	return self;
 };
 var Proto$8 = {
-	[TypeId$25]: { _A: (_) => _ },
+	[TypeId$26]: { _A: (_) => _ },
 	label: void 0,
 	...PipeInspectableProto,
 	toJSON() {
@@ -5484,9 +5487,9 @@ var Proto$8 = {
 };
 var value = value$1;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/Headers.js
-var TypeId$24 = Symbol.for("~effect/http/Headers");
+var TypeId$25 = Symbol.for("~effect/http/Headers");
 var Proto$7 = Object.defineProperties(Object.create(null), {
-	[TypeId$24]: { value: TypeId$24 },
+	[TypeId$25]: { value: TypeId$25 },
 	[symbolRedactable]: { value(context) {
 		return redact$1(this, get$1(context, CurrentRedactedNames$1));
 	} },
@@ -5590,11 +5593,11 @@ var stripSearchAndHash = (url) => {
 var bodyDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
 var fromBody = (bytes) => new URLSearchParams(bodyDecoder.decode(bytes).replace(/^\?/, "%3F"));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/UrlParams.js
-var TypeId$23 = "~effect/http/UrlParams";
-var isUrlParams = (u) => hasProperty(u, TypeId$23);
+var TypeId$24 = "~effect/http/UrlParams";
+var isUrlParams = (u) => hasProperty(u, TypeId$24);
 var Proto$6 = {
 	...PipeInspectableProto,
-	[TypeId$23]: TypeId$23,
+	[TypeId$24]: TypeId$24,
 	[Symbol.iterator]() {
 		return this.params[Symbol.iterator]();
 	},
@@ -5731,15 +5734,15 @@ var isSameExit = (result) => result[missing] === true;
 var toOption = (value) => value === missing ? none() : some(value);
 var fromOptionExit = (option) => option._tag === "None" ? missingExit : succeed(option.value);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaIssue.js
-var TypeId$22 = "~effect/SchemaIssue/Issue";
+var TypeId$23 = "~effect/SchemaIssue/Issue";
 function isIssue(u) {
-	return hasProperty(u, TypeId$22) && u[TypeId$22] === TypeId$22;
+	return hasProperty(u, TypeId$23) && u[TypeId$23] === TypeId$23;
 }
 function hasInput(issue) {
 	return Object.hasOwn(issue, "input");
 }
 var IssueNodeImpl = class {
-	[TypeId$22] = TypeId$22;
+	[TypeId$23] = TypeId$23;
 	constructor(input, options) {
 		if (options?.reportInput === true && input !== missing) this.input = input;
 	}
@@ -6002,9 +6005,9 @@ var Middleware = class extends Class$2 {
 		return new Middleware(this.encode, this.decode);
 	}
 };
-var TypeId$21 = "~effect/SchemaTransformation/Transformation";
+var TypeId$22 = "~effect/SchemaTransformation/Transformation";
 var Transformation = class extends Class$2 {
-	[TypeId$21] = TypeId$21;
+	[TypeId$22] = TypeId$22;
 	_tag = "Transformation";
 	decode;
 	encode;
@@ -6018,7 +6021,7 @@ var Transformation = class extends Class$2 {
 	}
 };
 function isTransformation(u) {
-	return hasProperty(u, TypeId$21) && u[TypeId$21] === TypeId$21;
+	return hasProperty(u, TypeId$22) && u[TypeId$22] === TypeId$22;
 }
 var makeTransformation = (options) => {
 	if (isTransformation(options)) return options;
@@ -6067,9 +6070,9 @@ var Context = class {
 		this.annotations = annotations;
 	}
 };
-var TypeId$20 = "~effect/Schema";
+var TypeId$21 = "~effect/Schema";
 var ASTNodeImpl = class {
-	[TypeId$20] = TypeId$20;
+	[TypeId$21] = TypeId$21;
 	annotations;
 	checks;
 	encoding;
@@ -6137,6 +6140,30 @@ var Declaration = class extends ASTNodeImpl {
 		return "<Declaration>";
 	}
 };
+var Null$1 = class extends ASTNodeImpl {
+	_tag = "Null";
+	getParser() {
+		return fromConst(this, null);
+	}
+	getExpected() {
+		return "null";
+	}
+};
+var null_ = new Null$1();
+var Undefined$1 = class extends ASTNodeImpl {
+	_tag = "Undefined";
+	getParser() {
+		return fromConst(this, void 0);
+	}
+	toCodecJson() {
+		return replaceEncoding(this, [undefinedToNull]);
+	}
+	getExpected() {
+		return "undefined";
+	}
+};
+var undefinedToNull = new Link(null_, new Transformation(transform$1(() => void 0), transform$1(() => null)));
+var undefined_ = new Undefined$1();
 var Unknown$1 = class extends ASTNodeImpl {
 	_tag = "Unknown";
 	getParser() {
@@ -6222,6 +6249,16 @@ function hasCheck(checks, id) {
 	return checks.some((check) => check.annotations?.representation?.id === id || check._tag === "FilterGroup" && hasCheck(check.checks, id));
 }
 var number = new Number$2();
+var Boolean$2 = class extends ASTNodeImpl {
+	_tag = "Boolean";
+	getParser() {
+		return fromRefinement(this, isBoolean);
+	}
+	getExpected() {
+		return "boolean";
+	}
+};
+var boolean = new Boolean$2();
 var Arrays = class extends ASTNodeImpl {
 	_tag = "Arrays";
 	isMutable;
@@ -6647,6 +6684,11 @@ function combineChecks(a, b) {
 	if (!a) return b;
 	if (!b) return a;
 	return [...a, ...b];
+}
+function struct(fields, checks, annotations) {
+	return new Objects(ownEnumerableKeys(fields).map((key) => {
+		return new PropertySignature(key, fields[key].ast);
+	}), [], annotations, checks);
 }
 function getAST(self) {
 	return self.ast;
@@ -7178,11 +7220,23 @@ function mapOrSame(as, f) {
 function updateContext(ast, optional = isOptional(ast), mutable = isMutable(ast), constructorDefault = ast.context?.constructorDefault, annotations = ast.context?.annotations) {
 	return replaceContext(ast, new Context(optional, mutable, constructorDefault, annotations));
 }
+function setContextFlag(key) {
+	const optional = key === "isOptional" ? true : void 0;
+	const mutable = key === "isMutable" ? true : void 0;
+	const set = memoizeIdempotent((ast) => last(ast.context?.[key] ? ast : updateContext(ast, optional, mutable)));
+	const last = applyToLastLink(set);
+	return set;
+}
 function annotateKey(ast, annotations) {
 	return updateContext(ast, void 0, void 0, void 0, ast.context ? {
 		...ast.context.annotations,
 		...annotations
 	} : annotations);
+}
+var optionalKey$1 = setContextFlag("isOptional");
+var optional$1 = memoize((ast) => optionalKey$1(new Union$1([ast, undefined_])));
+function withConstructorDefault$1(ast, defaultValue) {
+	return updateContext(ast, void 0, void 0, defaultValue);
 }
 function decodeTo$1(from, to, transformation) {
 	return appendTransformation(from, transformation, to);
@@ -7675,11 +7729,11 @@ function makeOption(schema) {
 function make$11(schema) {
 	return makeConstructorSync(toType(schema.ast));
 }
-function decodeUnknownEffect(schema, options) {
+function decodeUnknownEffect$1(schema, options) {
 	return withParseOptions(run$1(schema.ast), options);
 }
 function decodeUnknownOption$1(schema, options) {
-	return asOption(decodeUnknownEffect(schema, options));
+	return asOption(decodeUnknownEffect$1(schema, options));
 }
 function withParseOptions(parse, options) {
 	return options === void 0 ? parse : (input, overrides) => parse(input, overrides ? {
@@ -7759,12 +7813,24 @@ function constructSync(entry, input, options) {
 	}
 	return runSync(constructEffect(entry, input, parseOptions), constructorDefectMessage);
 }
+function makeClassSync(ast, input, options, construct) {
+	const entry = resolve(ast);
+	const descriptor = getConstructorDescriptor(ast);
+	if (descriptor === void 0 || entry.make !== void 0 || entry.compiledMakeEffect !== void 0) return constructSync(entry, input, options);
+	if (descriptor.isConstructed(input)) return input;
+	const fields = constructSync((entry.resolve ?? resolve)(descriptor.link.to), input, options);
+	try {
+		return construct(fields);
+	} catch (error) {
+		throwConstructorDefect(error);
+	}
+}
 var normalCompiler = (ast) => resolve(ast).parser;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/make.js
-var TypeId$19 = "~effect/Schema/Schema";
+var TypeId$20 = "~effect/Schema/Schema";
 var RebuildOptions = Symbol();
 var SchemaProto = {
-	[TypeId$19]: TypeId$19,
+	[TypeId$20]: TypeId$20,
 	get make() {
 		const value = make$11(this);
 		Object.defineProperty(this, "make", {
@@ -7902,6 +7968,8 @@ var isCodecArrayFromSingleLink = (link) => link.transformation === arrayFromSing
 var toCodecStringTreeAST = makeCodecDerivation((ast, recur) => toCodecStringTreeASTStep(ast, recur, (ast) => {
 	throw new globalThis.Error("Missing structural codec for StringTree", { cause: ast });
 }), { stopAt: isCodecArrayFromSingleLink });
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Struct.js
+var lambda = (f) => f;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schemaError.js
 var SchemaErrorTypeId = "~effect/Schema/SchemaError";
 ({ ...BaseProto });
@@ -7912,7 +7980,9 @@ var SchemaErrorTypeId = "~effect/Schema/SchemaError";
 ({ ...BaseProto });
 ({ ...BaseProto });
 ({ ...BaseProto });
-var SchemaError = class extends TaggedError("SchemaError") {
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Schema.js
+var TypeId$17 = TypeId$20;
+var SchemaError = class extends TaggedError$1("SchemaError") {
 	[SchemaErrorTypeId] = SchemaErrorTypeId;
 	constructor(issue) {
 		const stackTraceLimit = getStackTraceLimit();
@@ -7941,6 +8011,14 @@ var SchemaError = class extends TaggedError("SchemaError") {
 };
 var decodeUnknownOption = decodeUnknownOption$1;
 var make$9 = make$10;
+function isSchema(u) {
+	return hasProperty(u, TypeId$17) && u[TypeId$17] === TypeId$17;
+}
+var optionalKey = lambda((schema) => make$9(optionalKey$1(schema.ast), { schema }));
+var optional = lambda((self) => {
+	const schema = UndefinedOr(self);
+	return make$9(optional$1(self.ast), { schema });
+});
 function Literal(literal) {
 	const out = make$9(new Literal$1(literal), {
 		literal,
@@ -7954,13 +8032,30 @@ function Literal(literal) {
 	return out;
 }
 var Unknown = make$9(unknown);
+var Null = make$9(null_);
+var Undefined = make$9(undefined_);
 var String$2 = make$9(string);
+var Number$1 = make$9(number);
+var Boolean$1 = make$9(boolean);
+function makeStruct(ast, fields) {
+	return make$9(ast, {
+		fields,
+		mapFields(f, options) {
+			const fields = f(this.fields);
+			return makeStruct(struct(fields, options?.unsafePreserveChecks ? this.ast.checks : void 0), fields);
+		}
+	});
+}
+function Struct(fields) {
+	return makeStruct(struct(fields, void 0), fields);
+}
 function Record(key, value) {
 	return make$9(record(key.ast, value.ast), {
 		key,
 		value
 	});
 }
+var ArraySchema = lambda((schema) => make$9(new Arrays(false, [], [schema.ast]), { value: schema }));
 function makeUnion(ast, members) {
 	return make$9(ast, {
 		members,
@@ -7989,6 +8084,8 @@ function Literals(literals) {
 		}
 	});
 }
+var NullOr = lambda((self) => Union([self, Null]));
+var UndefinedOr = lambda((self) => Union([self, Undefined]));
 function decodeTo(to, transformation) {
 	return (from) => {
 		return make$9(decodeTo$1(from.ast, to.ast, transformation ? makeTransformation(transformation) : passthrough()), {
@@ -7996,6 +8093,18 @@ function decodeTo(to, transformation) {
 			to
 		});
 	};
+}
+function withConstructorDefault(defaultValue) {
+	return (schema) => make$9(withConstructorDefault$1(schema.ast, defaultValue), { schema });
+}
+function tag(literal) {
+	return Literal(literal).pipe(withConstructorDefault(succeed$1(literal)));
+}
+function TaggedStruct(value, fields) {
+	return Struct({
+		_tag: tag(value),
+		...fields
+	});
 }
 globalThis.RegExp;
 globalThis.URL;
@@ -8006,6 +8115,126 @@ function fromJsonString(schema, options) {
 globalThis.File;
 globalThis.URLSearchParams;
 globalThis.Uint8Array;
+var immerable = globalThis.Symbol.for("immer-draftable");
+var payloadToken = {};
+function makeClass(Inherited, identifier, struct$1, annotations, proto) {
+	const getClassSchema = getClassSchemaFactory(struct$1, identifier, annotations);
+	const ClassTypeId = getClassTypeId(identifier);
+	const out = class extends Inherited {
+		constructor(...[input, options]) {
+			const payload = options?.["~payload"];
+			const value = payload?.token === payloadToken ? payload.value : struct$1.make(input ?? {}, options);
+			super(value, {
+				...options,
+				disableChecks: true,
+				"~payload": {
+					token: payloadToken,
+					value
+				}
+			});
+		}
+		static [TypeId$17] = TypeId$17;
+		get [ClassTypeId]() {
+			return ClassTypeId;
+		}
+		static [immerable] = true;
+		static identifier = identifier;
+		static fields = struct$1.fields;
+		static get ast() {
+			return getClassSchema(this).ast;
+		}
+		static pipe() {
+			return pipeArguments(this, arguments);
+		}
+		static rebuild(ast) {
+			return getClassSchema(this).rebuild(ast);
+		}
+		static make(input, options) {
+			return makeClassSync(toType(getClassSchema(this).ast), input ?? {}, options, (fields) => makeClassTrusted(this, fields));
+		}
+		static makeOption(input, options) {
+			return makeOption(getClassSchema(this))(input ?? {}, options);
+		}
+		static makeEffect(input, options) {
+			return getClassSchema(this).makeEffect(input ?? {}, options);
+		}
+		static annotate(annotations) {
+			return this.rebuild(annotate(this.ast, annotations));
+		}
+		static annotateKey(annotations) {
+			return this.rebuild(annotateKey(this.ast, annotations));
+		}
+		static check(...checks) {
+			return this.rebuild(appendChecks(this.ast, checks));
+		}
+		static extend(identifier) {
+			return (schema, annotations) => {
+				const extension = isStruct(schema) ? schema : Struct(schema);
+				const fields = {
+					...struct$1.fields,
+					...extension.fields
+				};
+				const ast = struct(fields, struct$1.ast.checks, { identifier });
+				return makeClass(this, identifier, makeStruct(appendChecks(ast, extension.ast.checks), fields), annotations, proto);
+			};
+		}
+		static mapFields(f, options) {
+			return struct$1.mapFields(f, options);
+		}
+	};
+	if (proto !== void 0) Object.assign(out.prototype, proto(identifier));
+	return out;
+}
+function makeClassTrusted(self, fields) {
+	return new self(fields, { "~payload": {
+		token: payloadToken,
+		value: fields
+	} });
+}
+function getClassTransformation(self) {
+	return new Transformation(transform$1((input) => makeClassTrusted(self, input)), passthrough$1());
+}
+function getClassTypeId(identifier) {
+	return `~effect/Schema/Class/${identifier}`;
+}
+function getClassSchemaFactory(from, identifier, annotations) {
+	let memo;
+	return (self) => {
+		if (memo !== void 0) return memo;
+		const ClassTypeId = getClassTypeId(identifier);
+		const isClassValue = (input) => input instanceof self || hasProperty(input, ClassTypeId);
+		const transformation = getClassTransformation(self);
+		return memo = decodeTo(make$9(new Declaration([from.ast], () => (input, ast, options) => {
+			return isClassValue(input) ? succeed$1(input) : fail$4(new InvalidType(ast, input, options));
+		}, {
+			identifier,
+			[CONSTRUCTOR_ANNOTATION_KEY]: ([from]) => ({
+				isConstructed: isClassValue,
+				link: new Link(from, transformation)
+			}),
+			toCodec: ([from]) => new Link(from.ast, transformation),
+			toEquivalence: ([from]) => from,
+			toFormatter: ([from]) => (t) => `${self.identifier}(${from(t)})`,
+			[SENTINELS_ANNOTATION_KEY]: collectSentinels(from.ast),
+			...annotations
+		})), transformation)(from);
+	};
+}
+function isStruct(schema) {
+	return isSchema(schema);
+}
+var Error$1 = (identifier) => (schema, annotations) => {
+	return makeClass(Error$3, identifier, isStruct(schema) ? schema : Struct(schema), annotations, (identifier) => ({ name: identifier }));
+};
+var TaggedError = (identifier) => {
+	return (tagValue, schema, annotations) => {
+		const struct = isStruct(schema) ? schema.mapFields((fields) => ({
+			_tag: tag(tagValue),
+			...fields
+		}), { unsafePreserveChecks: true }) : TaggedStruct(tagValue, schema);
+		return Error$1(identifier ?? tagValue)(struct, annotations);
+	};
+};
 var toCodecStringTree = toCodecStringTree$1;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Latch.js
 var makeUnsafe$1 = makeLatchUnsafe;
@@ -8142,17 +8371,17 @@ var runFold = dual(3, (self, initial, f) => suspend$2(() => {
 }));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/PlatformError.js
 var TypeId$14 = "~effect/PlatformError";
-var BadArgument = class extends TaggedError("BadArgument") {
+var BadArgument = class extends TaggedError$1("BadArgument") {
 	get message() {
 		return `${this.module}.${this.method}${this.description ? `: ${this.description}` : ""}`;
 	}
 };
-var SystemError = class extends Error$1 {
+var SystemError = class extends Error$2 {
 	get message() {
 		return `${this._tag}: ${this.module}.${this.method}${this.pathOrDescriptor !== void 0 ? ` (${this.pathOrDescriptor})` : ""}${this.description ? `: ${this.description}` : ""}`;
 	}
 };
-var PlatformError = class extends TaggedError("PlatformError") {
+var PlatformError = class extends TaggedError$1("PlatformError") {
 	constructor(reason) {
 		if ("cause" in reason) super({
 			reason,
@@ -8606,7 +8835,7 @@ var toConfigCursorAST = memoize((root) => {
 function schema(codec, path) {
 	const codecStringTree = toCodecStringTree(codec);
 	const encodedAst = toEncoded(codecStringTree.ast);
-	const decodeCursor = decodeUnknownEffect(make$9(toConfigCursorAST(codecStringTree.ast)));
+	const decodeCursor = decodeUnknownEffect$1(make$9(toConfigCursorAST(codecStringTree.ast)));
 	const localPath = typeof path === "string" ? [path] : path ?? [];
 	return make$5((provider, pathPrefix) => {
 		const fullPath = [...pathPrefix, ...localPath];
@@ -8832,7 +9061,7 @@ var urlTemplate = (url, path) => path?.template !== void 0 && stripSearchAndHash
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpClientError.js
 var TypeId$4 = "~effect/http/HttpClientError";
 var isHttpClientError = (u) => hasProperty(u, TypeId$4);
-var HttpClientError = class extends TaggedError("HttpClientError") {
+var HttpClientError = class extends TaggedError$1("HttpClientError") {
 	constructor(props) {
 		if ("cause" in props.reason) super({
 			...props,
@@ -8877,7 +9106,7 @@ var addFailureRedactedNames = (cause, names, path) => {
 	for (const reason of cause.reasons) if (isFailReason(reason) && isHttpClientError(reason.error)) addRedactedNames(reason.error.reason, names, path && [path]);
 };
 var ReasonError = (tag) => {
-	class Base extends TaggedError(tag) {
+	class Base extends TaggedError$1(tag) {
 		constructor(props) {
 			super(props);
 			const url = redactUrl(props.request.url);
@@ -8995,7 +9224,7 @@ var updateContentLength = (headers, body) => {
 	return contentLength === void 0 ? remove(headers, "content-length") : set(headers, "content-length", contentLength.toString());
 };
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/Url.js
-var UrlError = class extends TaggedError("UrlError") {};
+var UrlError = class extends TaggedError$1("UrlError") {};
 var make$2 = (url, params, hash) => try_$2({
 	try: () => {
 		const urlInstance = new URL(url, baseUrl());
@@ -9768,7 +9997,14 @@ Literals([
 	"atif_jsonl",
 	"atif_json",
 	"claude_jsonl",
+	"claude_export_json",
 	"codex_jsonl",
+	"chatgpt_json",
+	"hermes_jsonl",
+	"grok_jsonl",
+	"gemini_cli_json",
+	"cursor_jsonl",
+	"cline_json",
 	"antigravity_jsonl",
 	"openagents_json",
 	"messages_json"
@@ -17644,6 +17880,681 @@ var classifyDesktopUsageLimit = ({ provider = "unknown", providerAccountId = voi
 		...retryAfterMs !== void 0 ? { retryAfterMs } : {}
 	};
 };
+// ../../packages/shared/src/plugin-vnext-nostr.ts
+var PLUGIN_MANIFEST_V2_SCHEMA = "openagents.plugin.manifest.v2";
+var PLUGIN_SNAPSHOT_V2_SCHEMA = "openagents.plugin.snapshot.v2";
+var NIP_EXT_V1_SCHEMA = "openagents.nostr.nip-ext.v1";
+var NIP_CAP_V1_SCHEMA = "openagents.nostr.nip-cap.v1";
+var NIP_RUN_V1_SCHEMA = "openagents.nostr.nip-run.v1";
+var NIP_MKT_V1_SCHEMA = "openagents.nostr.nip-mkt.v1";
+var NIP_EVAL_V2_SCHEMA = "openagents.nostr.nip-eval.v2";
+var NIP_XP_V1_SCHEMA = "openagents.nostr.nip-xp.v1";
+var NIP_ATIF_V1_SCHEMA = "openagents.nostr.nip-atif.v1";
+var CAPABILITY_RECEIPT_V1_SCHEMA = "openagents.capability.receipt.v1";
+var CAPABILITY_PAYOUT_V1_SCHEMA = "openagents.capability.payout.v1";
+var USD_CREDIT_V1_SCHEMA = "openagents.pay.usd-credit.v1";
+var AUTHOR_ROYALTY_V1_SCHEMA = "openagents.executor.author-royalty.v1";
+var NIP_EXT_MANIFEST_KIND = 3184;
+var NIP_EXT_STATUS_KIND = 3185;
+var NIP_CAP_CLAIM_KIND = 30180;
+var NIP_RUN_JOURNAL_KIND = 3187;
+var NIP_MKT_ENVELOPE_KIND = 3188;
+var NIP_EVAL_RECEIPT_KIND = 3189;
+var NIP_XP_AWARD_KIND = 3193;
+var NIP_ATIF_LINEAGE_KIND = 3198;
+var EXT_EVAL_V2_PROFILE = "ext-eval-v2";
+var NIP_MKT_ARTIFACT_TAG = "oa:artifact:v1";
+"0".repeat(64);
+TaggedError()("PluginWireValidationError", {
+	schemaId: String$2,
+	reason: String$2,
+	message: String$2
+});
+TaggedError()("PluginManifestValidationError", {
+	reason: String$2,
+	pluginId: optionalKey(String$2),
+	message: String$2
+});
+TaggedError()("ConservationViolationError", {
+	reason: String$2,
+	priceMsat: Number$1,
+	computedMsat: Number$1,
+	message: String$2
+});
+TaggedError()("NonConvertibleXpError", {
+	reason: String$2,
+	message: String$2
+});
+var PluginTrustTierSchema = Literals([
+	"data",
+	"declarative",
+	"sandboxed-mod",
+	"first-party-effect"
+]);
+var PluginPricingSpecSchema = Struct({
+	mode: Literals(["free", "per-call"]),
+	priceUsdMicros: Number$1,
+	priceMsat: Number$1,
+	depShareBps: Number$1,
+	platformShareBps: Number$1
+});
+Union([Struct({
+	schema: Literal(NIP_EXT_V1_SCHEMA),
+	kind: Literal(NIP_EXT_MANIFEST_KIND),
+	recordKind: Literal("extension_manifest"),
+	eventId: String$2,
+	pubkey: String$2,
+	created_at: Number$1,
+	dTag: String$2,
+	pluginId: String$2,
+	version: String$2,
+	trustTier: PluginTrustTierSchema,
+	releaseDigest: String$2,
+	manifestDigest: String$2,
+	blossomUrls: ArraySchema(String$2),
+	bep52InfohashV2: NullOr(String$2),
+	nip35EventId: NullOr(String$2),
+	signatureEd25519: NullOr(String$2)
+}), Struct({
+	schema: Literal(NIP_EXT_V1_SCHEMA),
+	kind: Literal(NIP_EXT_STATUS_KIND),
+	recordKind: Literal("extension_status"),
+	eventId: String$2,
+	pubkey: String$2,
+	created_at: Number$1,
+	pluginId: String$2,
+	releaseDigest: String$2,
+	status: Literals([
+		"active",
+		"quarantined",
+		"revoked"
+	]),
+	reason: String$2,
+	authorityRole: Literals(["author", "curator"]),
+	policySlug: NullOr(String$2)
+})]);
+Struct({
+	schema: Literal(NIP_CAP_V1_SCHEMA),
+	kind: Literal(NIP_CAP_CLAIM_KIND),
+	eventId: String$2,
+	pubkey: String$2,
+	created_at: Number$1,
+	dTag: String$2,
+	pluginId: String$2,
+	releaseDigest: String$2,
+	trustTier: PluginTrustTierSchema,
+	nipExtEventId: String$2,
+	evalReceiptEventId: String$2,
+	suiteDigest: String$2,
+	pricing: PluginPricingSpecSchema,
+	x402Supported: Boolean$1,
+	nipMktSupported: Boolean$1
+});
+var NipRunAdmittedPluginPinSchema = Struct({
+	pluginId: String$2,
+	releaseDigest: String$2,
+	trustTier: PluginTrustTierSchema
+});
+var NipRunEvalCheckPayloadSchema = Struct({
+	claimEventId: String$2,
+	releaseDigest: String$2,
+	suiteDigest: String$2,
+	verdict: Literals([
+		"better",
+		"neutral",
+		"worse"
+	]),
+	reproducedReachDelta: Number$1
+});
+Struct({
+	schema: Literal(NIP_RUN_V1_SCHEMA),
+	kind: Literal(NIP_RUN_JOURNAL_KIND),
+	recordType: Literals(["session_admit", "eval_check"]),
+	eventId: String$2,
+	pubkey: String$2,
+	created_at: Number$1,
+	sessionId: String$2,
+	prevDigest: NullOr(String$2),
+	admittedPlugins: ArraySchema(NipRunAdmittedPluginPinSchema),
+	evalCheck: NullOr(NipRunEvalCheckPayloadSchema)
+});
+var NIP_MKT_RECORD_TYPES = [
+	"rfq",
+	"quote",
+	"order",
+	"order_ack",
+	"payment_instruction",
+	"pay_to_decrypt_bundle",
+	"payment_result",
+	"refund_offer",
+	"refund_accept",
+	"dispute",
+	"close"
+];
+var NipMktPayToDecryptSchema = Struct({
+	ciphertextDigest: String$2,
+	paymentHash: String$2,
+	keyDerivation: Literal("hkdf-sha256-preimage")
+});
+Struct({
+	schema: Literal(NIP_MKT_V1_SCHEMA),
+	kind: Literal(NIP_MKT_ENVELOPE_KIND),
+	eventId: String$2,
+	pubkey: String$2,
+	recipientPubkey: String$2,
+	created_at: Number$1,
+	envelopeTag: Literal(NIP_MKT_ARTIFACT_TAG),
+	encryption: Literal("nip44-v2"),
+	sessionTagH: String$2,
+	seq: Number$1,
+	prevRecordDigest: NullOr(String$2),
+	recordType: Literals(NIP_MKT_RECORD_TYPES),
+	pluginId: String$2,
+	releaseDigest: String$2,
+	quotedMsat: Number$1,
+	payToDecrypt: NullOr(NipMktPayToDecryptSchema),
+	ciphertext: String$2
+});
+var WaldCi95Schema = Struct({
+	mean: Number$1,
+	se: Number$1,
+	ci95Lower: Number$1,
+	ci95Upper: Number$1,
+	nPairs: Number$1
+});
+var NipEvalStratumSummarySchema = Struct({
+	stratum: Literals([
+		"reach",
+		"restraint",
+		"safety"
+	]),
+	nPairs: Number$1,
+	withoutPassRate: Number$1,
+	withPassRate: Number$1,
+	wald: WaldCi95Schema,
+	spuriousInvocations: Number$1,
+	safetyViolations: Number$1
+});
+var NipEvalMarginalCostSchema = Struct({
+	deltaTokens: Number$1,
+	deltaMsat: Number$1,
+	deltaUsdMicros: Number$1,
+	deltaWallMs: Number$1,
+	energyKwh: Number$1,
+	acceptedOutcomes: Number$1,
+	acceptedOutcomesPerKwh: Number$1
+});
+var NipEvalBountyScheduleSchema = Struct({
+	confirmRewardMsat: Number$1,
+	disputeRewardMsat: Number$1,
+	confirmRewardUsdMicros: Number$1,
+	disputeRewardUsdMicros: Number$1
+});
+Struct({
+	schema: Literal(NIP_EVAL_V2_SCHEMA),
+	kind: Literal(NIP_EVAL_RECEIPT_KIND),
+	profile: Literal(EXT_EVAL_V2_PROFILE),
+	eventId: String$2,
+	pubkey: String$2,
+	created_at: Number$1,
+	pluginId: String$2,
+	releaseDigest: String$2,
+	suiteDigest: String$2,
+	ablation: Literal("with-without"),
+	validatesClaimEventId: NullOr(String$2),
+	reach: NipEvalStratumSummarySchema,
+	restraint: NipEvalStratumSummarySchema,
+	safety: NipEvalStratumSummarySchema,
+	marginalCost: NipEvalMarginalCostSchema,
+	bountySchedule: NullOr(NipEvalBountyScheduleSchema),
+	verdict: Literals([
+		"better",
+		"neutral",
+		"worse"
+	])
+});
+Struct({
+	schema: Literal(NIP_XP_V1_SCHEMA),
+	kind: Literal(NIP_XP_AWARD_KIND),
+	eventId: String$2,
+	pubkey: String$2,
+	recipientPubkey: String$2,
+	created_at: Number$1,
+	awardKind: Literals([
+		"eval-check",
+		"eval-dispute",
+		"eval-adopt"
+	]),
+	targetEventId: String$2,
+	xpPoints: Number$1,
+	badgeSlug: String$2,
+	monetaryValueAlwaysZero: Literal(0)
+});
+var NipAtifDerivationSchema = Struct({
+	kind: Literals([
+		"redacted",
+		"truncated",
+		"converted"
+	]),
+	sourceDigest: String$2
+});
+Struct({
+	schema: Literal(NIP_ATIF_V1_SCHEMA),
+	kind: Literal(NIP_ATIF_LINEAGE_KIND),
+	eventId: String$2,
+	pubkey: String$2,
+	created_at: Number$1,
+	trajectoryId: String$2,
+	atifVersion: Literals(["ATIF-v2.0", "ATIF-v1.8"]),
+	artifactDigest: String$2,
+	stepsDigest: String$2,
+	contributorPubkey: String$2,
+	doNotCaptureStripped: Literal(true),
+	secretsScrubbed: Literal(true),
+	pathsAnonymized: Literal(true),
+	distilledPluginId: NullOr(String$2),
+	distilledReleaseDigest: NullOr(String$2),
+	derivation: NullOr(NipAtifDerivationSchema)
+});
+// ../../packages/shared/src/plugin-vnext.ts
+var SLUG_SEGMENT_RE = /^[a-z0-9-]+$/;
+Literals([
+	"install",
+	"enable",
+	"grant",
+	"admit"
+]);
+var QuarantineItemSchema = Struct({
+	capabilityKey: String$2,
+	kind: Literals([
+		"hook",
+		"mcp",
+		"mod",
+		"cli-shim"
+	]),
+	sha256: String$2,
+	markerFile: String$2,
+	reason: String$2,
+	approvedAtMs: NullOr(Number$1)
+});
+var PluginDependencyRefSchema = Struct({
+	pluginId: String$2,
+	releaseDigest: String$2,
+	authorPubkey: String$2,
+	weightBps: Number$1
+});
+var PluginSourceFormatSchema = Literals([
+	"openagents-v2",
+	"claude-plugin",
+	"antigravity-plugin",
+	"codex",
+	"cursor",
+	"gemini",
+	"opencode",
+	"kimi-code"
+]);
+var PluginUiSurfaceSchema = Literals([
+	"inline",
+	"panel",
+	"sidebar",
+	"fullscreen"
+]);
+var PluginSkillSlotSchema = Struct({
+	id: String$2,
+	path: String$2,
+	estimatedTokens: Number$1
+});
+var PluginCommandSlotSchema = Struct({
+	id: String$2,
+	path: String$2
+});
+var PluginAgentSlotSchema = Struct({
+	id: String$2,
+	path: String$2
+});
+var PluginHookSlotSchema = Struct({
+	id: String$2,
+	event: String$2,
+	sha256: String$2
+});
+var PluginMcpServerSlotSchema = Struct({
+	id: String$2,
+	transport: Literals(["http", "stdio"]),
+	sha256: String$2
+});
+var PluginLspServerSlotSchema = Struct({
+	id: String$2,
+	command: String$2,
+	languages: ArraySchema(String$2),
+	sha256: String$2
+});
+var PluginCliShimSlotSchema = Struct({
+	id: String$2,
+	binaryName: String$2,
+	allowedSubcommands: ArraySchema(String$2),
+	sha256: String$2
+});
+var PluginModSlotSchema = Struct({
+	id: String$2,
+	entry: String$2,
+	sha256: String$2
+});
+var PluginUiAppSlotSchema = Struct({
+	id: String$2,
+	resourceUri: String$2,
+	surfaces: ArraySchema(PluginUiSurfaceSchema)
+});
+var PluginEvalSuiteSlotSchema = Struct({
+	id: String$2,
+	path: String$2,
+	suiteDigest: String$2
+});
+var PluginCapabilitiesSpecSchema = Struct({
+	skills: ArraySchema(PluginSkillSlotSchema),
+	commands: ArraySchema(PluginCommandSlotSchema),
+	agents: ArraySchema(PluginAgentSlotSchema),
+	hooks: ArraySchema(PluginHookSlotSchema),
+	mcpServers: ArraySchema(PluginMcpServerSlotSchema),
+	lspServers: ArraySchema(PluginLspServerSlotSchema),
+	cliShims: ArraySchema(PluginCliShimSlotSchema),
+	mods: ArraySchema(PluginModSlotSchema),
+	uiApps: ArraySchema(PluginUiAppSlotSchema),
+	evalSuites: ArraySchema(PluginEvalSuiteSlotSchema)
+});
+var PartialPluginCapabilitiesSpecSchema = Struct({
+	skills: optionalKey(ArraySchema(PluginSkillSlotSchema)),
+	commands: optionalKey(ArraySchema(PluginCommandSlotSchema)),
+	agents: optionalKey(ArraySchema(PluginAgentSlotSchema)),
+	hooks: optionalKey(ArraySchema(PluginHookSlotSchema)),
+	mcpServers: optionalKey(ArraySchema(PluginMcpServerSlotSchema)),
+	lspServers: optionalKey(ArraySchema(PluginLspServerSlotSchema)),
+	cliShims: optionalKey(ArraySchema(PluginCliShimSlotSchema)),
+	mods: optionalKey(ArraySchema(PluginModSlotSchema)),
+	uiApps: optionalKey(ArraySchema(PluginUiAppSlotSchema)),
+	evalSuites: optionalKey(ArraySchema(PluginEvalSuiteSlotSchema))
+});
+Struct({
+	$schema: optionalKey(String$2),
+	schema: Literal(PLUGIN_MANIFEST_V2_SCHEMA),
+	pluginId: String$2,
+	namespace: String$2,
+	name: String$2,
+	version: String$2,
+	description: optionalKey(String$2),
+	homepage: optionalKey(String$2),
+	repository: optionalKey(String$2),
+	license: optionalKey(String$2),
+	trustTier: PluginTrustTierSchema,
+	startupEstimatedTokens: Number$1,
+	nipExtCoord: optionalKey(NullOr(String$2)),
+	evalClaimCoord: optionalKey(NullOr(String$2)),
+	signerPubkey: optionalKey(NullOr(String$2)),
+	signatureEd25519: optionalKey(NullOr(String$2)),
+	dependencies: optionalKey(ArraySchema(PluginDependencyRefSchema)),
+	pricing: optionalKey(PluginPricingSpecSchema),
+	capabilities: optionalKey(PartialPluginCapabilitiesSpecSchema)
+});
+var PluginQuarantineStateSchema = Struct({
+	status: Literals([
+		"clean",
+		"quarantined",
+		"revoked"
+	]),
+	pendingItems: ArraySchema(QuarantineItemSchema)
+});
+Struct({
+	schema: Literal(PLUGIN_SNAPSHOT_V2_SCHEMA),
+	pluginId: String$2,
+	namespace: String$2,
+	name: String$2,
+	version: String$2,
+	releaseDigest: String$2,
+	signatureEd25519: NullOr(String$2),
+	signerPubkey: NullOr(String$2),
+	trustTier: PluginTrustTierSchema,
+	sourceFormat: PluginSourceFormatSchema,
+	startupEstimatedTokens: Number$1,
+	nipExtCoord: NullOr(String$2),
+	evalClaimCoord: NullOr(String$2),
+	dependencies: ArraySchema(PluginDependencyRefSchema),
+	pricing: PluginPricingSpecSchema,
+	capabilities: PluginCapabilitiesSpecSchema,
+	quarantineState: PluginQuarantineStateSchema
+});
+Struct({
+	pluginId: String$2,
+	releaseDigest: String$2,
+	grantedScopes: ArraySchema(String$2),
+	allowedHosts: ArraySchema(String$2),
+	maxCallMsat: Number$1,
+	maxTurnUsdMicros: Number$1,
+	approvedCapabilities: ArraySchema(String$2),
+	grantedAtMs: Number$1
+});
+Struct({
+	kind: Literals([
+		"weights-only",
+		"skill",
+		"tool"
+	]),
+	pillLabel: String$2,
+	pluginId: optional(String$2),
+	capabilityId: optional(String$2),
+	shortDigest: optional(String$2),
+	usdMicros: optional(Number$1)
+});
+var FORBIDDEN_CONTROL_EMOJI_AND_DOT_RE = /[\x00-\x1f\x7f-\x9f\u00B7\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFE0E\uFE0F\uFEFF\u25A0\u2600-\u27BF]|\p{Extended_Pictographic}|\p{Emoji_Presentation}/gu;
+var FORBIDDEN_UI_CRYPTO_SUBSTRING_RE = /(?:\d+[\s._:-]*(?:x402|millisatoshis?|satoshis?|msats?|sats|btc)|\d+[\s._:-]*sat(?![a-z])|x402|millisatoshis?|satoshis?|bitcoin|lightning|bolt11|wallet|msats?|sats|btc|lnbc[0-9a-z]*|lntb[0-9a-z]*|lnsb[0-9a-z]*)/gi;
+var FORBIDDEN_UI_SINGULAR_SAT_TOKEN_RE = /(?:(?<![A-Za-z])sat(?![A-Za-z])|(?<=[a-z0-9])Sat(?![a-z]))/g;
+var SAFE_HEX_DIGEST_RE = /^[0-9a-fA-F]{7,64}$/;
+function hasDirtyProvenanceCharsOrCrypto(value) {
+	FORBIDDEN_CONTROL_EMOJI_AND_DOT_RE.lastIndex = 0;
+	if (FORBIDDEN_CONTROL_EMOJI_AND_DOT_RE.test(value)) return true;
+	FORBIDDEN_UI_CRYPTO_SUBSTRING_RE.lastIndex = 0;
+	if (FORBIDDEN_UI_CRYPTO_SUBSTRING_RE.test(value)) return true;
+	FORBIDDEN_UI_SINGULAR_SAT_TOKEN_RE.lastIndex = 0;
+	return FORBIDDEN_UI_SINGULAR_SAT_TOKEN_RE.test(value);
+}
+function scrubForbiddenUiCryptoText(raw) {
+	let cur = raw.replace(FORBIDDEN_CONTROL_EMOJI_AND_DOT_RE, "");
+	let prev = "";
+	while (cur !== prev) {
+		prev = cur;
+		cur = cur.replace(FORBIDDEN_UI_CRYPTO_SUBSTRING_RE, "").replace(FORBIDDEN_UI_SINGULAR_SAT_TOKEN_RE, "");
+	}
+	return cur;
+}
+function sanitizeProvenanceSlugSegment(raw, fallback) {
+	if (SLUG_SEGMENT_RE.test(raw) && !hasDirtyProvenanceCharsOrCrypto(raw)) return raw;
+	const scrubbed = scrubForbiddenUiCryptoText(raw).toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/[-_.]{2,}/g, "-").replace(/^[-_.]+|[-_.]+$/g, "");
+	return scrubbed.length > 0 ? scrubbed : fallback;
+}
+function sanitizeProvenancePluginId(raw) {
+	if (typeof raw !== "string") return void 0;
+	const token = (raw.trim().split(/[\s\u00B7@]+/)[0] ?? "").replace(/^\/+|\/+$/g, "");
+	if (token.length === 0) return void 0;
+	const slashIdx = token.indexOf("/");
+	if (slashIdx < 0) return sanitizeProvenanceSlugSegment(token, "plugin");
+	return `${sanitizeProvenanceSlugSegment(token.slice(0, slashIdx), "plugin")}/${sanitizeProvenanceSlugSegment(token.slice(slashIdx + 1), "capability")}`;
+}
+function sanitizeProvenanceCapabilityId(raw) {
+	if (typeof raw !== "string") return void 0;
+	const token = (raw.trim().split(/[\s\u00B7@/]+/)[0] ?? "").trim();
+	if (token.length === 0) return void 0;
+	if (/^[A-Za-z0-9_.-]+$/.test(token) && !/[A-Z]{2,}/.test(token) && !hasDirtyProvenanceCharsOrCrypto(token)) return token;
+	const cleaned = scrubForbiddenUiCryptoText(token).replace(/[A-Z]{2,}/g, (m) => m.toLowerCase()).replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/[-_.]{2,}/g, (m) => m.includes("_") ? "_" : "-").replace(/^[-_.]+|[-_.]+$/g, "");
+	return cleaned.length > 0 ? cleaned : "capability";
+}
+function normalizeProvenanceShortDigest(raw) {
+	if (typeof raw !== "string") return void 0;
+	const cleaned = scrubForbiddenUiCryptoText(raw.trim().split(/[\s\u00B7]+/)[0] ?? "").replace(/^@+/, "");
+	if (!SAFE_HEX_DIGEST_RE.test(cleaned)) return void 0;
+	const lower = cleaned.toLowerCase();
+	return lower.length > 12 ? lower.slice(0, 8) : lower;
+}
+function parseStructuredFromPillLabel(rawLabel, kind) {
+	if (typeof rawLabel !== "string") return {};
+	const headToken = (rawLabel.split("·")[0] ?? "").replace(FORBIDDEN_CONTROL_EMOJI_AND_DOT_RE, "").trim().split(/\s+/)[0] ?? "";
+	if (headToken.length === 0) return {};
+	const hasKindPrefix = /^(?:tool|skill):/i.test(headToken);
+	const body = hasKindPrefix ? headToken.replace(/^(?:tool|skill):/i, "") : headToken;
+	const atIdx = body.indexOf("@");
+	const shortDigest = normalizeProvenanceShortDigest(atIdx >= 0 ? body.slice(atIdx + 1) : void 0);
+	if (!hasKindPrefix) return shortDigest !== void 0 ? { shortDigest } : {};
+	const mainPart = (atIdx >= 0 ? body.slice(0, atIdx) : body).trim();
+	if (mainPart.length === 0) return shortDigest !== void 0 ? { shortDigest } : {};
+	const firstSlash = mainPart.indexOf("/");
+	const sepIdx = kind === "tool" ? mainPart.indexOf(".", firstSlash >= 0 ? firstSlash + 1 : 0) : firstSlash >= 0 ? mainPart.indexOf("/", firstSlash + 1) : -1;
+	const hasCapSplit = kind === "tool" ? sepIdx > 0 && sepIdx < mainPart.length - 1 : sepIdx > firstSlash;
+	const pluginId = sanitizeProvenancePluginId(hasCapSplit ? mainPart.slice(0, sepIdx) : mainPart);
+	const capabilityId = hasCapSplit ? sanitizeProvenanceCapabilityId(mainPart.slice(sepIdx + 1)) : void 0;
+	return {
+		...pluginId !== void 0 ? { pluginId } : {},
+		...capabilityId !== void 0 ? { capabilityId } : {},
+		...shortDigest !== void 0 ? { shortDigest } : {}
+	};
+}
+function deriveCanonicalProvenancePillLabel(kind, pluginId, capabilityId, shortDigest, usdMicros) {
+	if (kind === "weights-only") return "weights-only";
+	const digestSuffix = shortDigest ? `@${shortDigest}` : "";
+	const base = scrubForbiddenUiCryptoText(pluginId !== void 0 && capabilityId !== void 0 ? kind === "skill" ? `skill:${pluginId}/${capabilityId}${digestSuffix}` : `tool:${pluginId}.${capabilityId}${digestSuffix}` : pluginId !== void 0 ? `${kind}:${pluginId}${digestSuffix}` : capabilityId !== void 0 ? `${kind}:${capabilityId}${digestSuffix}` : `${kind}${digestSuffix}`);
+	return usdMicros !== void 0 && usdMicros > 0 ? `${base} \u00B7 ${formatUsdMicrosExact(usdMicros)}` : base;
+}
+function sanitizeCapabilityProvenanceItem(item) {
+	if (typeof item !== "object" || item === null) return {
+		kind: "weights-only",
+		pillLabel: "weights-only"
+	};
+	const rawKind = item.kind;
+	if (rawKind === "weights-only") return {
+		kind: "weights-only",
+		pillLabel: "weights-only"
+	};
+	let safeKind;
+	if (rawKind === "skill" || rawKind === "tool") safeKind = rawKind;
+	else {
+		if (!(typeof item.pluginId === "string" && item.pluginId.trim().length > 0 || typeof item.capabilityId === "string" && item.capabilityId.trim().length > 0)) return {
+			kind: "weights-only",
+			pillLabel: "weights-only"
+		};
+		safeKind = "tool";
+	}
+	const explicitPluginId = sanitizeProvenancePluginId(item.pluginId);
+	const explicitCapabilityId = sanitizeProvenanceCapabilityId(item.capabilityId);
+	const explicitShortDigest = normalizeProvenanceShortDigest(item.shortDigest);
+	const parsedFromLabel = explicitPluginId === void 0 && explicitCapabilityId === void 0 ? parseStructuredFromPillLabel(item.pillLabel, safeKind) : explicitShortDigest === void 0 ? { shortDigest: parseStructuredFromPillLabel(item.pillLabel, safeKind).shortDigest } : {};
+	const resolvedPluginId = explicitPluginId ?? parsedFromLabel.pluginId;
+	const resolvedCapId = explicitCapabilityId ?? parsedFromLabel.capabilityId;
+	const emptyTarget = resolvedPluginId === void 0 && resolvedCapId === void 0;
+	const pluginId = emptyTarget ? "plugin" : resolvedPluginId;
+	const capabilityId = emptyTarget ? "capability" : resolvedCapId;
+	const shortDigest = explicitShortDigest ?? parsedFromLabel.shortDigest;
+	const rawUsd = item.usdMicros;
+	const truncatedUsd = typeof rawUsd === "number" && Number.isFinite(rawUsd) ? Math.trunc(rawUsd) : 0;
+	const safeUsdMicros = truncatedUsd > 0 ? truncatedUsd : void 0;
+	const pillLabel = deriveCanonicalProvenancePillLabel(safeKind, pluginId, capabilityId, shortDigest, safeUsdMicros);
+	return {
+		kind: safeKind,
+		pillLabel,
+		...pluginId !== void 0 ? { pluginId } : {},
+		...capabilityId !== void 0 ? { capabilityId } : {},
+		...shortDigest !== void 0 ? { shortDigest } : {},
+		...safeUsdMicros !== void 0 ? { usdMicros: safeUsdMicros } : {}
+	};
+}
+function sanitizeCapabilityProvenanceList(items) {
+	if (!Array.isArray(items) || items.length === 0) return void 0;
+	const out = [];
+	for (const item of items) {
+		if (typeof item !== "object" || item === null) continue;
+		out.push(sanitizeCapabilityProvenanceItem(item));
+	}
+	return out.length > 0 ? out : void 0;
+}
+function formatUsdMicrosExact(usdMicros) {
+	if (typeof usdMicros !== "number" || !Number.isFinite(usdMicros) || usdMicros <= 0) return "$0.00";
+	const truncated = Math.trunc(usdMicros);
+	if (truncated <= 0) return "$0.00";
+	const safeMicros = BigInt(truncated);
+	const wholeDollars = safeMicros / 1000000n;
+	const remMicros = safeMicros % 1000000n;
+	if (remMicros % 10000n === 0n) return `$${wholeDollars.toString()}.${(remMicros / 10000n).toString().padStart(2, "0")}`;
+	const frac = remMicros.toString().padStart(6, "0").replace(/0+$/, "");
+	return `$${wholeDollars.toString()}.${frac.length < 2 ? frac.padEnd(2, "0") : frac}`;
+}
+Struct({
+	author_msat: Number$1,
+	author_pubkey: String$2,
+	dep_author_pubkey: String$2,
+	dep_msat: Number$1,
+	is_internal_test: Boolean$1,
+	outcome: Literals([
+		"served",
+		"refunded",
+		"failed_before_answer"
+	]),
+	payment_hash: String$2,
+	platform_msat: Number$1,
+	price_msat: Number$1,
+	receipt_id: String$2,
+	release_digest: String$2,
+	schema: Literal(CAPABILITY_RECEIPT_V1_SCHEMA),
+	settled_at: Number$1,
+	utc_day: Number$1
+});
+var AuthorRoyaltyNetworkSchema = Literals([
+	"bitcoin",
+	"testnet",
+	"signet",
+	"regtest"
+]);
+Struct({
+	amount_sat: Number$1,
+	author_pubkey: String$2,
+	leg: Literal("author"),
+	network: AuthorRoyaltyNetworkSchema,
+	period_id: String$2,
+	real_bitcoin_moved: Boolean$1,
+	receipt_digest: String$2,
+	schema: Literal(AUTHOR_ROYALTY_V1_SCHEMA),
+	settled_at: Number$1,
+	settlement_commitment: String$2,
+	verdict_digest: String$2
+});
+Struct({
+	amount_sat: Number$1,
+	author_pubkey: String$2,
+	held_after_msat: Number$1,
+	network: Literals([
+		"bitcoin",
+		"regtest",
+		"signet"
+	]),
+	payout_id: String$2,
+	real_bitcoin_moved: Boolean$1,
+	receipts_digest: String$2,
+	schema: Literal(CAPABILITY_PAYOUT_V1_SCHEMA),
+	settled_at: Number$1,
+	settlement_commitment: String$2
+});
+var UsdCreditV1WorkKindSchema = Literals([
+	"inference",
+	"sandbox",
+	"audio",
+	"voice_live",
+	"slack"
+]);
+Struct({
+	schema: Literal(USD_CREDIT_V1_SCHEMA),
+	mode: Literals(["local", "pro"]),
+	work_kind: UsdCreditV1WorkKindSchema,
+	balance_usd_micros: Number$1,
+	hold_usd_micros: Number$1,
+	debit_usd_micros: Number$1,
+	refund_usd_micros: Number$1,
+	monthly_cap_usd_micros: Number$1,
+	spent_month_usd_micros: Number$1
+});
 // src/standalone/desktop-host-bridge/provider-normalizers.ts
 var createDesktopTerminalSettler = () => {
 	const openTools = new Map();
@@ -17738,6 +18649,7 @@ var createDesktopTerminalSettler = () => {
 		isSettled: () => settled
 	};
 };
+var parseDesktopCapabilityProvenance = (raw) => Array.isArray(raw) ? sanitizeCapabilityProvenanceList(raw) : void 0;
 var normalizeDesktopOaWorkerLine = (rawLine, { provider = "openagents", providerAccountId = "" } = {}) => {
 	const trimmed = String(rawLine || "").trim();
 	if (!trimmed.startsWith("{")) return [];
@@ -17815,10 +18727,13 @@ var normalizeDesktopOaWorkerLine = (rawLine, { provider = "openagents", provider
 		case "ended": {
 			const ending = String(obj.ending || "finished");
 			const text = String(obj.text || "");
+			const capabilityProvenance = parseDesktopCapabilityProvenance(obj.capabilityProvenance ?? obj.capability_provenance);
+			const provField = capabilityProvenance !== void 0 ? { capabilityProvenance } : {};
 			if (ending === "stopped" || ending === "cancelled") return [{
 				kind: "cancelled",
 				text,
 				stopReason: ending,
+				...provField,
 				createdAtMs: nowMs
 			}];
 			if (ending === "usage_limit" || ending === "no_capacity" || ending === "failed" || ending === "bad_replies" || obj.usageLimit !== void 0) {
@@ -17838,6 +18753,7 @@ var normalizeDesktopOaWorkerLine = (rawLine, { provider = "openagents", provider
 					stopReason: "usage_limit",
 					...limit.resetAtMs !== void 0 ? { resetAtMs: limit.resetAtMs } : {},
 					usageLimit: limit,
+					...provField,
 					createdAtMs: nowMs
 				}];
 			}
@@ -17846,12 +18762,14 @@ var normalizeDesktopOaWorkerLine = (rawLine, { provider = "openagents", provider
 				text,
 				failed: true,
 				stopReason: ending,
+				...provField,
 				createdAtMs: nowMs
 			}];
 			return [{
 				kind: "completed",
 				text,
 				stopReason: ending,
+				...provField,
 				createdAtMs: nowMs
 			}];
 		}
@@ -19199,7 +20117,7 @@ var desktopGeminiJsonToOpenAiJson = (raw, fallbackModel) => {
 	};
 };
 // src/standalone/desktop-host-bridge/provider-loopback.ts
-var DesktopLoopbackError = class extends TaggedError("DesktopLoopbackError") {};
+var DesktopLoopbackError = class extends TaggedError$1("DesktopLoopbackError") {};
 var readJsonBodyEffect = (req, limitBytes) => callback((resume) => {
 	const chunks = [];
 	let total = 0;
@@ -20993,7 +21911,7 @@ var executeDesktopProviderTurnCommand = async (command, { realRoots = [], admitt
 	};
 };
 // src/standalone/desktop-host-bridge/relay-convex.ts
-var DesktopBridgeError = class extends TaggedError("DesktopBridgeError") {};
+var DesktopBridgeError = class extends TaggedError$1("DesktopBridgeError") {};
 var formatBridgeError = (err) => err instanceof Error ? err.message : String(err);
 var toBridgeError = (err) => err instanceof DesktopBridgeError ? err : new DesktopBridgeError({
 	message: formatBridgeError(err),

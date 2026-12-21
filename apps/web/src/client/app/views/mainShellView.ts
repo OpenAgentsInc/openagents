@@ -9,6 +9,7 @@ import {
   MessageError,
   messageErrorLine,
   ModelPicker,
+  renderCapabilityProvenancePills,
   WorkingDirPicker,
   WorkingRow
 } from "@openagentsinc/ui/ai"
@@ -18,10 +19,7 @@ import { Button, LoadingIndicator, MarkdownView } from "@openagentsinc/ui/primit
 import { PlatformConsoleShell } from "@openagentsinc/ui/showcase"
 import { renderChatAppShellFrame } from "../../shell/ChatAppShell.ts"
 import { EmbeddedMeshPage } from "../../pages/MeshPage.ts"
-import {
-  type AppModel,
-  isAppInteractiveAuth
-} from "../schemas.ts"
+import { type AppModel, isAppInteractiveAuth } from "../schemas.ts"
 import {
   buildAppModelPickerOptions,
   formatAppMessageMetricsText,
@@ -191,343 +189,361 @@ const renderInlineVoiceBar = (h: Html.H<AppMsg>, model: AppModel) => {
 }
 
 export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
-    setLatestAppVoiceModel(model)
-    if (model.authState === "checking") {
-      return h.main
-        .class("lw-page")
-        .attrs({ "data-testid": "app-auth-checking" })
-        .children(LoadingIndicator(h, { size: 18 }))
-    }
+  setLatestAppVoiceModel(model)
+  if (model.authState === "checking") {
+    return h.main
+      .class("lw-page")
+      .attrs({ "data-testid": "app-auth-checking" })
+      .children(LoadingIndicator(h, { size: 18 }))
+  }
 
-    if (!isAppInteractiveAuth(model.authState)) {
-      return renderLoginGate(h, model)
-    }
+  if (!isAppInteractiveAuth(model.authState)) {
+    return renderLoginGate(h, model)
+  }
 
-    const isLocalOnly = model.authState === "local_only"
-    const activeModelIsAgentQ = isAgentQModel(model.selectedModel)
-    const activeModelIsLocal = isLocalPsionicModel(model.selectedModel)
-    const activeModelIsQwen4 = isPsionicQwen4Model(model.selectedModel)
-    const activeModelIsErgo = isPsionicErgoModel(model.selectedModel)
-    const activeModelIsErgoLocal = isPsionicErgoLocalModel(model.selectedModel)
-    const activeModelIsSubq = isSubqModel(model.selectedModel)
-    const activeModelIsFireworks = isFireworksModel(model.selectedModel)
-    const activeModelIsPsionic =
-      activeModelIsLocal || activeModelIsQwen4 || activeModelIsErgo || activeModelIsErgoLocal
-    const activeModelBypassesCloudCredits =
-      activeModelIsAgentQ || activeModelIsPsionic || activeModelIsSubq || activeModelIsFireworks
-    const accountLabel = isLocalOnly
-      ? "Local"
-      : model.authLabel.trim() || model.authEmail.trim() || "Account"
-    const accountEmail = isLocalOnly
-      ? "$0.00 · Offline"
-      : model.authEmail.trim() || null
-    const accountInitials = isLocalOnly ? "LO" : getAppAccountInitials(accountLabel)
-    const hasMessages = model.messages.length > 0
-    const isLoadingConv = model.loadingConversationId.length > 0
-    const localActiveVariant =
-      model.localModel !== null
-        ? (model.localModel.variants.find((v) => v.id === model.localModel?.activeVariantId) ??
-            model.localModel.variants[0] ??
-            null)
-        : null
-    const localActiveInstalled =
-      activeModelIsAgentQ && model.localModel?.qwen4 !== undefined
-        ? Boolean(model.localModel.qwen4.installed)
-        : Boolean(localActiveVariant?.installed)
-    const hasActiveLocalDownload =
-      model.localModel !== null &&
-      (model.localModel.download.phase === "downloading" ||
-        model.localModel.download.phase === "verifying" ||
-        model.localModel.download.phase === "paused")
-    const showLocalOnlyHomeWidget =
-      isElectronLocalModelHost() &&
-      isLocalOnly &&
-      (activeModelIsLocal || activeModelIsAgentQ) &&
-      (model.localSetupRequested || activeModelIsLocal || hasActiveLocalDownload) &&
-      !hasMessages &&
-      !isLoadingConv &&
-      !localActiveInstalled
-    const showUnauthenticatedHomeStage =
-      isElectronLocalModelHost() &&
-      isLocalOnly &&
-      !showLocalOnlyHomeWidget &&
-      !hasMessages &&
-      !isLoadingConv &&
-      !localActiveInstalled
-    const isBusy = model.submitting || model.streaming
-    const activePendingQuestions = selectActivePendingQuestions(model)
-    const localCloudBlocked = isLocalOnly && !activeModelBypassesCloudCredits
+  const isLocalOnly = model.authState === "local_only"
+  const activeModelIsAgentQ = isAgentQModel(model.selectedModel)
+  const activeModelIsLocal = isLocalPsionicModel(model.selectedModel)
+  const activeModelIsQwen4 = isPsionicQwen4Model(model.selectedModel)
+  const activeModelIsErgo = isPsionicErgoModel(model.selectedModel)
+  const activeModelIsErgoLocal = isPsionicErgoLocalModel(model.selectedModel)
+  const activeModelIsSubq = isSubqModel(model.selectedModel)
+  const activeModelIsFireworks = isFireworksModel(model.selectedModel)
+  const activeModelIsPsionic =
+    activeModelIsLocal || activeModelIsQwen4 || activeModelIsErgo || activeModelIsErgoLocal
+  const activeModelBypassesCloudCredits =
+    activeModelIsAgentQ || activeModelIsPsionic || activeModelIsSubq || activeModelIsFireworks
+  const accountLabel = isLocalOnly
+    ? "Local"
+    : model.authLabel.trim() || model.authEmail.trim() || "Account"
+  const accountEmail = isLocalOnly ? "$0.00 · Offline" : model.authEmail.trim() || null
+  const accountInitials = isLocalOnly ? "LO" : getAppAccountInitials(accountLabel)
+  const hasMessages = model.messages.length > 0
+  const isLoadingConv = model.loadingConversationId.length > 0
+  const localActiveVariant =
+    model.localModel !== null
+      ? (model.localModel.variants.find((v) => v.id === model.localModel?.activeVariantId) ??
+        model.localModel.variants[0] ??
+        null)
+      : null
+  const localActiveInstalled =
+    activeModelIsAgentQ && model.localModel?.qwen4 !== undefined
+      ? Boolean(model.localModel.qwen4.installed)
+      : Boolean(localActiveVariant?.installed)
+  const hasActiveLocalDownload =
+    model.localModel !== null &&
+    (model.localModel.download.phase === "downloading" ||
+      model.localModel.download.phase === "verifying" ||
+      model.localModel.download.phase === "paused")
+  const showLocalOnlyHomeWidget =
+    isElectronLocalModelHost() &&
+    isLocalOnly &&
+    (activeModelIsLocal || activeModelIsAgentQ) &&
+    (model.localSetupRequested || activeModelIsLocal || hasActiveLocalDownload) &&
+    !hasMessages &&
+    !isLoadingConv &&
+    !localActiveInstalled
+  const showUnauthenticatedHomeStage =
+    isElectronLocalModelHost() &&
+    isLocalOnly &&
+    !showLocalOnlyHomeWidget &&
+    !hasMessages &&
+    !isLoadingConv &&
+    !localActiveInstalled
+  const isBusy = model.submitting || model.streaming
+  const activePendingQuestions = selectActivePendingQuestions(model)
+  const localCloudBlocked = isLocalOnly && !activeModelBypassesCloudCredits
 
-    const showChatInfoSidebar = !model.focusMode && model.chatInfoOpen
-    const rightPaneMode = showChatInfoSidebar ? ("chat_info" as const) : ("closed" as const)
+  const showChatInfoSidebar = !model.focusMode && model.chatInfoOpen
+  const rightPaneMode = showChatInfoSidebar ? ("chat_info" as const) : ("closed" as const)
 
-    const centerNode =
-      model.activeView === "swarm" || model.activeView === "mesh"
-        ? model.activeView === "swarm" && isElectronLocalModelHost()
-          ? h.main
-              .key("app-swarm-shell")
-              .class("oa-app-shell")
-              .attrs({ "data-active-view": "swarm", "data-testid": "app-swarm-shell" })
-              .children(renderSwarmClientPane(h, model))
-          : h.main
-              .key("app-mesh-shell")
-              .class("oa-app-shell")
-              .attrs({
-                "data-active-view": model.activeView,
-                "data-testid": "app-mesh-shell"
-              })
-              .children(
-                model.activeView === "swarm"
-                  ? PlatformConsoleShell(h, {
-                      testId: "mesh-workspace",
-                      className: "oa-mc-console-shell",
-                      orgLabel: "Model Mesh",
-                      orgHref: "/",
-                      title: "Swarm",
-                      leftOpen: true,
-                      mobileNavMode: "inline",
-                      navSections: [
-                        {
-                          key: "consume",
-                          label: "Consume",
-                          items: [
-                            { key: "playground", label: "Playground", icon: "terminal", href: "/playground" },
-                            { key: "api", label: "API Keys", icon: "key", href: "/mesh/api" },
-                            { key: "credits", label: "Credits", icon: "credit-card", href: "/mesh/credits" }
-                          ]
-                        },
-                        {
-                          key: "supply",
-                          label: "Supply",
-                          items: [
-                            { key: "network", label: "Swarm", icon: "rings", active: true, href: "/mesh/network" }
-                          ]
-                        }
-                      ],
-                      bottomLinks: [
-                        { key: "chat", label: "Chat", icon: "message-square", href: "/chat" },
-                        { key: "models", label: "Models", icon: "layers", href: "/models" },
-                        { key: "docs", label: "Docs", icon: "file-text", href: "/docs", native: true }
-                      ],
-                      main: renderSwarmReadOnlyPane(h, model)
-                    })
-                  : EmbeddedMeshPage(h, {
-                      key: "app-mesh-page",
-                      props: {
-                        routeTab: "network",
-                        authenticated: model.authState === "signed_in",
-                        authChecked: true,
-                        isDesktop: isElectronLocalModelHost(),
-                        embedded: true
-                      }
-                    })
-              )
-        : h.main
-            .key("app-shell")
+  const centerNode =
+    model.activeView === "swarm" || model.activeView === "mesh"
+      ? model.activeView === "swarm" && isElectronLocalModelHost()
+        ? h.main
+            .key("app-swarm-shell")
             .class("oa-app-shell")
-            .attrs({ "data-has-messages": hasMessages ? "true" : "false" })
-      .children(
-              isLoadingConv && !hasMessages
+            .attrs({ "data-active-view": "swarm", "data-testid": "app-swarm-shell" })
+            .children(renderSwarmClientPane(h, model))
+        : h.main
+            .key("app-mesh-shell")
+            .class("oa-app-shell")
+            .attrs({
+              "data-active-view": model.activeView,
+              "data-testid": "app-mesh-shell"
+            })
+            .children(
+              model.activeView === "swarm"
+                ? PlatformConsoleShell(h, {
+                    testId: "mesh-workspace",
+                    className: "oa-mc-console-shell",
+                    orgLabel: "Model Mesh",
+                    orgHref: "/",
+                    title: "Swarm",
+                    leftOpen: true,
+                    mobileNavMode: "inline",
+                    navSections: [
+                      {
+                        key: "consume",
+                        label: "Consume",
+                        items: [
+                          {
+                            key: "playground",
+                            label: "Playground",
+                            icon: "terminal",
+                            href: "/playground"
+                          },
+                          { key: "api", label: "API Keys", icon: "key", href: "/mesh/api" },
+                          {
+                            key: "credits",
+                            label: "Credits",
+                            icon: "credit-card",
+                            href: "/mesh/credits"
+                          }
+                        ]
+                      },
+                      {
+                        key: "supply",
+                        label: "Supply",
+                        items: [
+                          {
+                            key: "network",
+                            label: "Swarm",
+                            icon: "rings",
+                            active: true,
+                            href: "/mesh/network"
+                          }
+                        ]
+                      }
+                    ],
+                    bottomLinks: [
+                      { key: "chat", label: "Chat", icon: "message-square", href: "/chat" },
+                      { key: "models", label: "Models", icon: "layers", href: "/models" },
+                      { key: "docs", label: "Docs", icon: "file-text", href: "/docs", native: true }
+                    ],
+                    main: renderSwarmReadOnlyPane(h, model)
+                  })
+                : EmbeddedMeshPage(h, {
+                    key: "app-mesh-page",
+                    props: {
+                      routeTab: "network",
+                      authenticated: model.authState === "signed_in",
+                      authChecked: true,
+                      isDesktop: isElectronLocalModelHost(),
+                      embedded: true
+                    }
+                  })
+            )
+      : h.main
+          .key("app-shell")
+          .class("oa-app-shell")
+          .attrs({ "data-has-messages": hasMessages ? "true" : "false" })
+          .children(
+            isLoadingConv && !hasMessages
+              ? h.div
+                  .key("app-conv-loading")
+                  .class("oa-app-conv-loading")
+                  .attrs({ "data-testid": "app-conv-loading" })
+                  .children(LoadingIndicator(h, { size: 16, label: "Loading chat" }))
+              : hasMessages
                 ? h.div
-                    .key("app-conv-loading")
-                    .class("oa-app-conv-loading")
-                    .attrs({ "data-testid": "app-conv-loading" })
-                    .children(LoadingIndicator(h, { size: 16, label: "Loading chat" }))
-                : hasMessages
-                  ? h.div
-                      .key("app-thread")
-                      .class("oa-app-thread")
-                      .attrs({ "data-testid": "app-thread" })
-                      .children(
-                        h.div.class("oa-app-thread-inner").children(
-                          ...model.messages.map((msg, msgIndex) => {
-                            if (msg.role === "user") {
-                              const attachments = msg.attachments ?? []
-                              const trimmedText = msg.text.trim()
-                              const hideSyntheticCaption =
-                                attachments.length > 0 &&
-                                trimmedText === defaultImagePrompt(attachments.length)
-                              const displayText = hideSyntheticCaption ? "" : msg.text
-                              return h.div
-                                .key(msg.id)
-                                .class("oa-app-msg")
-                                .attrs({
-                                  "data-role": "user",
-                                  "data-message-id": msg.id,
-                                  "data-testid": "app-user-msg"
-                                })
-                                .children(
-                                  attachments.length > 0
-                                    ? MessageAttachmentGallery(h, {
-                                        key: `att-${msg.id}`,
-                                        props: { attachments: [...attachments] }
-                                      })
-                                    : null,
-                                  displayText.trim().length > 0
-                                    ? h.div.class("oa-app-user-text").children(displayText)
-                                    : null
-                                )
-                            }
-                            const hasActivity = msg.activity.length > 0
-                            const hasReply = msg.text.length > 0
-                            const runningTool = [...msg.activity]
-                              .reverse()
-                              .find(
-                                (item) =>
-                                  item.running === true &&
-                                  (item.kind === "command" || item.kind === "view")
-                              )
-                            const hasRunningThought = msg.activity.some(
-                              (item) => item.running === true && item.kind === "thought"
-                            )
-                            const msgModelId = msg.model || model.selectedModel
-                            const msgModelLabel =
-                              model.availableModels.find((m) => m.id === msgModelId)?.name ??
-                              msgModelId
-                            const q4Srv = model.localModel?.qwen4?.server
-                            const q4LiveStarting =
-                              activeModelIsQwen4 && q4Srv?.state === "starting"
-                            let workingLabel: string
-                            let workingDetail: string | undefined
-                            if (activePendingQuestions.length > 0) {
-                              workingLabel = "Waiting"
-                              workingDetail =
-                                activePendingQuestions[0]?.title || msgModelLabel
-                            } else if (runningTool) {
-                              const rawTarget =
-                                (runningTool.kind === "view"
-                                  ? runningTool.path
-                                  : runningTool.command) ?? ""
-                              const trimmedTarget = rawTarget.replace(/\s+/g, " ").trim()
-                              const isWebSearchTool =
-                                runningTool.kind === "command" &&
-                                /^websearch(?:\s+|$)/i.test(trimmedTarget)
-                              const isWebFetchTool =
-                                runningTool.kind === "command" &&
-                                /^webfetch(?:\s+|$)/i.test(trimmedTarget)
-                              workingLabel =
-                                runningTool.kind === "view"
-                                  ? "Reading"
-                                  : isWebSearchTool
-                                    ? "Searching"
-                                    : isWebFetchTool
-                                      ? "Fetching"
-                                      : "Running"
-                              const displayTarget = isWebSearchTool
-                                ? trimmedTarget.replace(/^websearch\s*/i, "").trim()
-                                : isWebFetchTool
-                                  ? trimmedTarget.replace(/^webfetch\s*/i, "").trim()
-                                  : trimmedTarget
-                              workingDetail =
-                                displayTarget || msgModelLabel
-                            } else if (hasReply) {
-                              workingLabel = "Responding"
-                              workingDetail = msgModelLabel
-                            } else if (hasRunningThought) {
-                              workingLabel = "Thinking"
-                              workingDetail = msgModelLabel
-                            } else if (msg.statusPhase && msg.statusPhase.length > 0) {
-                              workingLabel = msg.statusPhase
-                              workingDetail = msg.statusDetail || msgModelLabel
-                            } else if (q4LiveStarting) {
-                              workingLabel = q4Srv?.startupPhase || "Loading model"
-                              workingDetail =
-                                q4Srv?.startupDetail ||
-                                `Metal 4 · ${formatServerEngineLabel(
-                                  q4Srv?.engine ?? null,
-                                  model.localModel?.hardware.backend ?? "metal"
-                                )}`
-                            } else {
-                              workingLabel = "Starting"
-                              workingDetail = msgModelLabel
-                            }
-
+                    .key("app-thread")
+                    .class("oa-app-thread")
+                    .attrs({ "data-testid": "app-thread" })
+                    .children(
+                      h.div.class("oa-app-thread-inner").children(
+                        ...model.messages.map((msg, msgIndex) => {
+                          if (msg.role === "user") {
+                            const attachments = msg.attachments ?? []
+                            const trimmedText = msg.text.trim()
+                            const hideSyntheticCaption =
+                              attachments.length > 0 &&
+                              trimmedText === defaultImagePrompt(attachments.length)
+                            const displayText = hideSyntheticCaption ? "" : msg.text
                             return h.div
                               .key(msg.id)
                               .class("oa-app-msg")
                               .attrs({
-                                "data-role": "assistant",
+                                "data-role": "user",
                                 "data-message-id": msg.id,
-                                "data-testid": "app-assistant-msg"
+                                "data-testid": "app-user-msg"
                               })
                               .children(
-                                h.div.class("oa-app-assistant").children(
-                                  hasActivity
-                                    ? ActivityGroup(h, {
-                                        key: `act-${msg.id}`,
-                                        props: {
-                                          items: [...msg.activity],
-                                          streaming: msg.streaming,
-                                          openableSubagents: true,
-                                          ...(msg.durationMs !== null
-                                            ? { durationMs: msg.durationMs }
-                                            : {})
-                                        },
-                                        onEmit: {
-                                          SelectedSubagent: ({ id }) =>
-                                            AppMsg.OpenedSubagent({ id }),
-                                          StopSubagent: ({ id }) =>
-                                            AppMsg.RequestedStopSubagent({ id })
-                                        }
+                                attachments.length > 0
+                                  ? MessageAttachmentGallery(h, {
+                                      key: `att-${msg.id}`,
+                                      props: { attachments: [...attachments] }
+                                    })
+                                  : null,
+                                displayText.trim().length > 0
+                                  ? h.div.class("oa-app-user-text").children(displayText)
+                                  : null
+                              )
+                          }
+                          const hasActivity = msg.activity.length > 0
+                          const hasReply = msg.text.length > 0
+                          const runningTool = [...msg.activity]
+                            .reverse()
+                            .find(
+                              (item) =>
+                                item.running === true &&
+                                (item.kind === "command" || item.kind === "view")
+                            )
+                          const hasRunningThought = msg.activity.some(
+                            (item) => item.running === true && item.kind === "thought"
+                          )
+                          const msgModelId = msg.model || model.selectedModel
+                          const msgModelLabel =
+                            model.availableModels.find((m) => m.id === msgModelId)?.name ??
+                            msgModelId
+                          const q4Srv = model.localModel?.qwen4?.server
+                          const q4LiveStarting = activeModelIsQwen4 && q4Srv?.state === "starting"
+                          let workingLabel: string
+                          let workingDetail: string | undefined
+                          if (activePendingQuestions.length > 0) {
+                            workingLabel = "Waiting"
+                            workingDetail = activePendingQuestions[0]?.title || msgModelLabel
+                          } else if (runningTool) {
+                            const rawTarget =
+                              (runningTool.kind === "view"
+                                ? runningTool.path
+                                : runningTool.command) ?? ""
+                            const trimmedTarget = rawTarget.replace(/\s+/g, " ").trim()
+                            const isWebSearchTool =
+                              runningTool.kind === "command" &&
+                              /^websearch(?:\s+|$)/i.test(trimmedTarget)
+                            const isWebFetchTool =
+                              runningTool.kind === "command" &&
+                              /^webfetch(?:\s+|$)/i.test(trimmedTarget)
+                            workingLabel =
+                              runningTool.kind === "view"
+                                ? "Reading"
+                                : isWebSearchTool
+                                  ? "Searching"
+                                  : isWebFetchTool
+                                    ? "Fetching"
+                                    : "Running"
+                            const displayTarget = isWebSearchTool
+                              ? trimmedTarget.replace(/^websearch\s*/i, "").trim()
+                              : isWebFetchTool
+                                ? trimmedTarget.replace(/^webfetch\s*/i, "").trim()
+                                : trimmedTarget
+                            workingDetail = displayTarget || msgModelLabel
+                          } else if (hasReply) {
+                            workingLabel = "Responding"
+                            workingDetail = msgModelLabel
+                          } else if (hasRunningThought) {
+                            workingLabel = "Thinking"
+                            workingDetail = msgModelLabel
+                          } else if (msg.statusPhase && msg.statusPhase.length > 0) {
+                            workingLabel = msg.statusPhase
+                            workingDetail = msg.statusDetail || msgModelLabel
+                          } else if (q4LiveStarting) {
+                            workingLabel = q4Srv?.startupPhase || "Loading model"
+                            workingDetail =
+                              q4Srv?.startupDetail ||
+                              `Metal 4 · ${formatServerEngineLabel(
+                                q4Srv?.engine ?? null,
+                                model.localModel?.hardware.backend ?? "metal"
+                              )}`
+                          } else {
+                            workingLabel = "Starting"
+                            workingDetail = msgModelLabel
+                          }
+
+                          return h.div
+                            .key(msg.id)
+                            .class("oa-app-msg")
+                            .attrs({
+                              "data-role": "assistant",
+                              "data-message-id": msg.id,
+                              "data-testid": "app-assistant-msg"
+                            })
+                            .children(
+                              h.div.class("oa-app-assistant").children(
+                                hasActivity
+                                  ? ActivityGroup(h, {
+                                      key: `act-${msg.id}`,
+                                      props: {
+                                        items: [...msg.activity],
+                                        streaming: msg.streaming,
+                                        openableSubagents: true,
+                                        ...(msg.durationMs !== null
+                                          ? { durationMs: msg.durationMs }
+                                          : {})
+                                      },
+                                      onEmit: {
+                                        SelectedSubagent: ({ id }) => AppMsg.OpenedSubagent({ id }),
+                                        StopSubagent: ({ id }) =>
+                                          AppMsg.RequestedStopSubagent({ id })
+                                      }
+                                    })
+                                  : null,
+                                hasReply
+                                  ? h.div
+                                      .key(`reply-${msg.id}`)
+                                      .attrs({ "data-testid": "app-reply" })
+                                      .children(
+                                        MarkdownView(h, {
+                                          content: msg.text,
+                                          className: "oa-app-reply",
+                                          copyKey: `md-${msg.id}`,
+                                          streaming: msg.fadeActive
+                                        })
+                                      )
+                                  : null,
+                                msg.errorText.length > 0
+                                  ? (() => {
+                                      const asked = model.messages
+                                        .slice(0, msgIndex)
+                                        .reverse()
+                                        .find((prev) => prev.role === "user")
+                                      return MessageError(h, {
+                                        text: messageErrorLine(msg.errorText),
+                                        detail: msg.errorText,
+                                        testId: "app-error",
+                                        ...(asked !== undefined && !isBusy
+                                          ? {
+                                              onRetry: AppMsg.SubmittedRichComposer({
+                                                prompt: asked.text,
+                                                attachments: [...(asked.attachments ?? [])]
+                                              })
+                                            }
+                                          : {})
                                       })
-                                    : null,
-                                  hasReply
-                                    ? h.div
-                                        .key(`reply-${msg.id}`)
-                                        .attrs({ "data-testid": "app-reply" })
-                                        .children(
-                                          MarkdownView(h, {
-                                            content: msg.text,
-                                            className: "oa-app-reply",
-                                            copyKey: `md-${msg.id}`,
-                                            streaming: msg.fadeActive
-                                          })
-                                        )
-                                    : null,
-                                  msg.errorText.length > 0
-                                    ? (() => {
-                                        const asked = model.messages
-                                          .slice(0, msgIndex)
-                                          .reverse()
-                                          .find((prev) => prev.role === "user")
-                                        return MessageError(h, {
-                                          text: messageErrorLine(msg.errorText),
-                                          detail: msg.errorText,
-                                          testId: "app-error",
-                                          ...(asked !== undefined && !isBusy
-                                            ? {
-                                                onRetry: AppMsg.SubmittedRichComposer({
-                                                  prompt: asked.text,
-                                                  attachments: [...(asked.attachments ?? [])]
-                                                })
-                                              }
-                                            : {})
-                                        })
-                                      })()
-                                    : null,
-                                  msg.stopped === true && !msg.streaming && msg.errorText.length === 0
-                                    ? h.div
-                                        .key(`stopped-${msg.id}`)
-                                        .attrs({
-                                          "data-slot": "message-note",
-                                          "data-testid": "app-turn-stopped"
-                                        })
-                                        .children("Stopped")
-                                    : null,
-                                  // A running step on the rail already says what the turn is doing.
-                                  msg.streaming && (runningTool !== undefined || hasRunningThought)
-                                    ? null
-                                    : msg.streaming
+                                    })()
+                                  : null,
+                                msg.stopped === true && !msg.streaming && msg.errorText.length === 0
+                                  ? h.div
+                                      .key(`stopped-${msg.id}`)
+                                      .attrs({
+                                        "data-slot": "message-note",
+                                        "data-testid": "app-turn-stopped"
+                                      })
+                                      .children("Stopped")
+                                  : null,
+                                !msg.streaming &&
+                                  msg.capabilityProvenance !== undefined &&
+                                  msg.capabilityProvenance.length > 0
+                                  ? renderCapabilityProvenancePills(h, msg.capabilityProvenance, {
+                                      testId: `message-provenance-${msg.id}`
+                                    })
+                                  : null,
+                                // A running step on the rail already says what the turn is doing.
+                                msg.streaming && (runningTool !== undefined || hasRunningThought)
+                                  ? null
+                                  : msg.streaming
                                     ? WorkingRow(h, {
                                         label: workingLabel,
                                         ...(workingDetail ? { detail: workingDetail } : {}),
-                                        ...(q4LiveStarting ? { rawLabel: true, showDetail: true } : {})
+                                        ...(q4LiveStarting
+                                          ? { rawLabel: true, showDetail: true }
+                                          : {})
                                       })
                                     : (() => {
                                         const metricsText = formatAppMessageMetricsText(msg)
                                         const metricsTooltip = formatAppMessageMetricsTooltip(msg)
-                                        const showFooter =
-                                          hasReply || metricsText !== undefined
+                                        const showFooter = hasReply || metricsText !== undefined
                                         if (!showFooter) return null
                                         return h.div
                                           .key(`footer-${msg.id}`)
@@ -607,17 +623,20 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                             })
                                           )
                                       })()
-                                )
                               )
-                          })
-                        )
+                            )
+                        })
                       )
-                  : showLocalOnlyHomeWidget
-                    ? renderLocalOnlyHomeWidget(h, model)
-                    : showUnauthenticatedHomeStage
-                      ? renderUnauthenticatedHomeStage(h)
-                      : null,
-              h.div.key("app-composer").class("oa-app-composer-wrap").children(
+                    )
+                : showLocalOnlyHomeWidget
+                  ? renderLocalOnlyHomeWidget(h, model)
+                  : showUnauthenticatedHomeStage
+                    ? renderUnauthenticatedHomeStage(h)
+                    : null,
+            h.div
+              .key("app-composer")
+              .class("oa-app-composer-wrap")
+              .children(
                 h.div.class("oa-app-composer-col").children(
                   renderPendingQuestionsStrip(h, model, activePendingQuestions),
                   (() => {
@@ -632,7 +651,8 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                             label: opt.name,
                             provider: opt.providerName ?? opt.providerId ?? "OpenAgents",
                             providerIcon:
-                              opt.providerId === "agent-q" || opt.id.toLowerCase().startsWith("agent-q")
+                              opt.providerId === "agent-q" ||
+                              opt.id.toLowerCase().startsWith("agent-q")
                                 ? ("openagents" as const)
                                 : opt.local
                                   ? ("terminal" as const)
@@ -697,7 +717,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                               .children(
                                 h.span(model.attachmentError),
                                 model.attachmentError.includes("→ Claude Code") ||
-                                model.attachmentError.includes("Antigravity")
+                                  model.attachmentError.includes("Antigravity")
                                   ? Button(h, {
                                       color: "primary",
                                       variant: "ghost",
@@ -735,7 +755,9 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                             showModelPicker: false,
                             showModeSwitcher: isElectronLocalModelHost(),
                             openagentsMode:
-                              model.authState === "local_only" ? ("local" as const) : ("cloud" as const),
+                              model.authState === "local_only"
+                                ? ("local" as const)
+                                : ("cloud" as const),
                             allowFolderAttach: isElectronLocalModelHost(),
                             sendDisabled: localCloudBlocked,
                             ...(isAppModelTextOnly(model.selectedModel, model.localModel)
@@ -804,7 +826,12 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                 ...(action !== undefined ? { action } : {}),
                                 model: selected
                               }),
-                            SubmittedMultiModel: ({ prompt, attachments, fileAttachments, chips }) =>
+                            SubmittedMultiModel: ({
+                              prompt,
+                              attachments,
+                              fileAttachments,
+                              chips
+                            }) =>
                               AppMsg.SubmittedRichComposer({
                                 prompt,
                                 attachments: [...attachments],
@@ -830,8 +857,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                               AppMsg.ChangedComposerDispatchMode({ mode }),
                             RequestedSendQueuedNow: ({ id }) =>
                               AppMsg.RequestedSendQueuedNow({ id }),
-                            RequestedRemoveQueued: ({ id }) =>
-                              AppMsg.RequestedRemoveQueued({ id }),
+                            RequestedRemoveQueued: ({ id }) => AppMsg.RequestedRemoveQueued({ id }),
                             SavedQueuedEdit: ({ id, prompt }) =>
                               AppMsg.SavedQueuedEdit({ id, text: prompt }),
                             ExecutedSlashCommand: ({ command, args }) => {
@@ -843,13 +869,17 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                               if (command === "clear") return AppMsg.StartedNewConversation()
                               if (command === "settings") {
                                 return AppMsg.SubmittedRichComposer({
-                                  prompt: args.trim().length > 0 ? `/settings ${args.trim()}` : "/settings",
+                                  prompt:
+                                    args.trim().length > 0
+                                      ? `/settings ${args.trim()}`
+                                      : "/settings",
                                   attachments: []
                                 })
                               }
                               if (command === "tbench") {
                                 return AppMsg.SubmittedRichComposer({
-                                  prompt: args.trim().length > 0 ? `/tbench ${args.trim()}` : "/tbench",
+                                  prompt:
+                                    args.trim().length > 0 ? `/tbench ${args.trim()}` : "/tbench",
                                   attachments: []
                                 })
                               }
@@ -955,76 +985,78 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                   })()
                 )
               )
-            )
-    const rightPanelNode = showChatInfoSidebar
-      ? renderAppChatInfoSidebar(h, model, isBusy)
-      : null
+          )
+  const rightPanelNode = showChatInfoSidebar ? renderAppChatInfoSidebar(h, model, isBusy) : null
 
-    return renderChatAppShellFrame(h, {
-      platform: "desktop",
-      sidebarOpen: model.sidebarOpen,
-      focusMode: model.focusMode,
-      rightPaneMode,
-      header: renderAppHeader(h, model, isBusy),
-      sidebar: renderAppSidebar(h, model, {
-        isLocalOnly,
-        activeModelIsLocal:
-          activeModelIsLocal || activeModelIsQwen4 || activeModelIsErgoLocal || activeModelIsAgentQ,
-        isBusy,
-        accountLabel,
-        accountEmail,
-        accountInitials
-      }),
-      onCloseSidebar: AppMsg.ClosedSidebar(),
-      sidebarBackdropTestId: "app-sidebar-backdrop",
-      center: centerNode,
-      rightPanel: rightPanelNode,
-      recoveryModal: {
-        key: "app-account-recovery-modal",
-        open: model.recoveryModalOpen,
-        accountId: model.authAccountId.trim() || null,
-        signedIn: model.authState === "signed_in",
-        isDesktop: isElectronLocalModelHost(),
-        onClose: AppMsg.ClosedRecoveryModal()
-      },
-      overlays: [
-        ...(model.commandPaletteOpen ? [renderAppCommandPalette(h, model)] : []),
-        ...(model.settingsOpen ? [renderAppSettingsDialog(h, model)] : []),
-        ...(model.toastNotice !== null
-          ? [
-              h.div
-                .key(`app-toast-${model.toastGen}`)
-                .class("oa-toast-viewport")
-                .attrs({ "data-testid": "app-toast-viewport" })
-                .children(
-                  h.div
-                    .class("oa-toast-root")
-                    .attrs({ role: "status", "aria-live": "polite", "data-testid": "app-toast" })
-                    .children(
-                      h.div.class("oa-toast-content").children(
-                        h.div.class("flex min-w-0 items-center gap-2.5").children(
+  return renderChatAppShellFrame(h, {
+    platform: "desktop",
+    sidebarOpen: model.sidebarOpen,
+    focusMode: model.focusMode,
+    rightPaneMode,
+    header: renderAppHeader(h, model, isBusy),
+    sidebar: renderAppSidebar(h, model, {
+      isLocalOnly,
+      activeModelIsLocal:
+        activeModelIsLocal || activeModelIsQwen4 || activeModelIsErgoLocal || activeModelIsAgentQ,
+      isBusy,
+      accountLabel,
+      accountEmail,
+      accountInitials
+    }),
+    onCloseSidebar: AppMsg.ClosedSidebar(),
+    sidebarBackdropTestId: "app-sidebar-backdrop",
+    center: centerNode,
+    rightPanel: rightPanelNode,
+    recoveryModal: {
+      key: "app-account-recovery-modal",
+      open: model.recoveryModalOpen,
+      accountId: model.authAccountId.trim() || null,
+      signedIn: model.authState === "signed_in",
+      isDesktop: isElectronLocalModelHost(),
+      onClose: AppMsg.ClosedRecoveryModal()
+    },
+    overlays: [
+      ...(model.commandPaletteOpen ? [renderAppCommandPalette(h, model)] : []),
+      ...(model.settingsOpen ? [renderAppSettingsDialog(h, model)] : []),
+      ...(model.toastNotice !== null
+        ? [
+            h.div
+              .key(`app-toast-${model.toastGen}`)
+              .class("oa-toast-viewport")
+              .attrs({ "data-testid": "app-toast-viewport" })
+              .children(
+                h.div
+                  .class("oa-toast-root")
+                  .attrs({ role: "status", "aria-live": "polite", "data-testid": "app-toast" })
+                  .children(
+                    h.div.class("oa-toast-content").children(
+                      h.div
+                        .class("flex min-w-0 items-center gap-2.5")
+                        .children(
                           RingGlyph(h, { decorative: true }),
-                          h.div.class("oa-toast-copy").children(
-                            h.div.class("oa-toast-title truncate").children(model.toastNotice)
-                          )
+                          h.div
+                            .class("oa-toast-copy")
+                            .children(
+                              h.div.class("oa-toast-title truncate").children(model.toastNotice)
+                            )
                         ),
-                        Button(h, {
-                          variant: "ghost",
-                          color: "secondary",
-                          size: "2xs",
-                          className: "oa-toast-close",
-                          attrs: {
-                            "aria-label": "Dismiss notification",
-                            "data-testid": "app-toast-close"
-                          },
-                          onClick: AppMsg.DismissedToast({}),
-                          children: Icon(h, { name: "x", size: 14 })
-                        })
-                      )
+                      Button(h, {
+                        variant: "ghost",
+                        color: "secondary",
+                        size: "2xs",
+                        className: "oa-toast-close",
+                        attrs: {
+                          "aria-label": "Dismiss notification",
+                          "data-testid": "app-toast-close"
+                        },
+                        onClick: AppMsg.DismissedToast({}),
+                        children: Icon(h, { name: "x", size: 14 })
+                      })
                     )
-                )
-            ]
-          : [])
-      ]
-    })
+                  )
+              )
+          ]
+        : [])
+    ]
+  })
 }

@@ -5,6 +5,7 @@ import type {
   PsionicServerEvent
 } from "@openagentsinc/agent"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { sanitizeCapabilityProvenanceList } from "@openagentsinc/shared/plugin-vnext.ts"
 import type { DesktopRuntime } from "./desktopRuntime.ts"
 import type { getDesktopLogger } from "./logging.ts"
 import { showBackgroundNotification } from "./native.ts"
@@ -150,6 +151,7 @@ export function createDesktopEngineEventHandler(
       return
     }
     if (event.kind === "ended") {
+      const sanitizedProvenance = sanitizeCapabilityProvenanceList(event.capabilityProvenance)
       const engine = deps.getEngine()
       const previewKey = event.conversationId || "__default__"
       const finishedPreview = curRt.replyPreviewByConv.get(previewKey) ?? ""
@@ -179,6 +181,16 @@ export function createDesktopEngineEventHandler(
       if (engine) {
         windowBus.pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
       }
+      windowBus.flushCoalescedEvents?.()
+      const { capabilityProvenance: _rawProv, ...baseEnded } = event as unknown as Record<
+        string,
+        unknown
+      >
+      windowBus.pushEventToWeb({
+        ...baseEnded,
+        ...(sanitizedProvenance !== undefined ? { capabilityProvenance: sanitizedProvenance } : {})
+      })
+      return
     }
     if (COALESCIBLE_ENGINE_EVENT_KINDS.has(event.kind) && windowBus.pushCoalescedEventToWeb) {
       windowBus.pushCoalescedEventToWeb(event as unknown as Record<string, unknown>)

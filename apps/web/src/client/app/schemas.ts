@@ -1,7 +1,9 @@
 import { Schema } from "effect"
 import { ComposerTBenchTaskOption } from "@openagentsinc/shared/composer.ts"
+import { sanitizeCapabilityProvenanceList } from "@openagentsinc/shared/plugin-vnext.ts"
 import {
   ActivityItem,
+  CapabilityProvenanceItemSchema,
   ContextChipRecord,
   FileAttachmentRef,
   ImageAttachment
@@ -16,10 +18,7 @@ import { STARTER_MAX_CLAIMS } from "@openagentsinc/shared/credits.ts"
 import { isUiColorThemeId } from "@openagentsinc/ui/tokens"
 import { UiColorThemeId } from "@openagentsinc/ui/contracts"
 import { AppPendingQuestion } from "./questionSchemas.ts"
-import {
-  AppTeamsProjectsState,
-  AppWorkspaceView
-} from "./teamsProjectsState.ts"
+import { AppTeamsProjectsState, AppWorkspaceView } from "./teamsProjectsState.ts"
 import { AppEnvironmentsState } from "./environmentsState.ts"
 import { AppVoiceState } from "../services/AppVoiceRuntime.ts"
 import { AppLocalModelSnapshot } from "./localModelSchemas.ts"
@@ -30,16 +29,20 @@ export * from "./localModelSchemas.ts"
 export * from "./swarmSchemas.ts"
 export * from "./questionSchemas.ts"
 export * from "./chatInfoSchemas.ts"
-import {
-  AppChatInfoDiffFile,
-  AppChatInfoPreview,
-  AppMcpConnectorInfo
-} from "./chatInfoSchemas.ts"
+import { AppChatInfoDiffFile, AppChatInfoPreview, AppMcpConnectorInfo } from "./chatInfoSchemas.ts"
 
-export const asString = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback)
+export const asString = (v: unknown, fallback = ""): string =>
+  typeof v === "string" ? v : fallback
 export const asNumber = (v: unknown, fallback = 0): number =>
   typeof v === "number" && Number.isFinite(v) ? v : fallback
-export const asBool = (v: unknown, fallback = false): boolean => (typeof v === "boolean" ? v : fallback)
+export const asBool = (v: unknown, fallback = false): boolean =>
+  typeof v === "boolean" ? v : fallback
+const asRecord = (v: unknown): Record<string, unknown> | null =>
+  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+const strOrNull = (v: unknown): string | null =>
+  typeof v === "string" && v.trim().length > 0 ? v.trim() : null
+const numOrNull = (v: unknown): number | null =>
+  typeof v === "number" && Number.isFinite(v) ? v : null
 
 export const AppAuthState = Schema.Literals(["checking", "signed_out", "signed_in", "local_only"])
 export type AppAuthState = typeof AppAuthState.Type
@@ -52,30 +55,6 @@ export type AppOAuthProvider = typeof AppOAuthProvider.Type
 
 export const AppSubagentStatus = Schema.Literals(["running", "completed", "failed", "stopped"])
 export type AppSubagentStatus = typeof AppSubagentStatus.Type
-
-export const AppSubagentState = Schema.Struct({
-  id: Schema.String,
-  parentSessionId: Schema.String,
-  agent: Schema.String,
-  title: Schema.String,
-  description: Schema.String,
-  prompt: Schema.String,
-  directory: Schema.String,
-  status: AppSubagentStatus,
-  startedAtMs: Schema.Number,
-  endedAtMs: Schema.NullOr(Schema.Number),
-  toolCount: Schema.Number,
-  currentAction: Schema.String,
-  waitingPermission: Schema.Boolean,
-  reply: Schema.String,
-  errorText: Schema.String,
-  runtime: Schema.optional(Schema.String),
-  costUsd: Schema.optional(Schema.Number),
-  turns: Schema.optional(Schema.Number),
-  worktreePath: Schema.optional(Schema.String),
-  activity: Schema.Array(ActivityItem)
-})
-export type AppSubagentState = typeof AppSubagentState.Type
 
 export const AppSubagentSnapshot = Schema.Struct({
   id: Schema.String,
@@ -99,6 +78,12 @@ export const AppSubagentSnapshot = Schema.Struct({
   worktreePath: Schema.optional(Schema.String)
 })
 export type AppSubagentSnapshot = typeof AppSubagentSnapshot.Type
+
+export const AppSubagentState = Schema.Struct({
+  ...AppSubagentSnapshot.fields,
+  activity: Schema.Array(ActivityItem)
+})
+export type AppSubagentState = typeof AppSubagentState.Type
 
 export const AppSubagentActivityDelta = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("thought"), text: Schema.String }),
@@ -160,7 +145,9 @@ export const parseAppActivityItem = (raw: unknown, fallbackId: string): Activity
     ...(typeof r["command"] === "string" ? { command: r["command"] } : {}),
     ...(typeof r["path"] === "string" ? { path: r["path"] } : {}),
     ...(typeof r["found"] === "boolean" ? { found: r["found"] } : {}),
-    ...(typeof r["exit"] === "number" || r["exit"] === null ? { exit: r["exit"] as number | null } : {}),
+    ...(typeof r["exit"] === "number" || r["exit"] === null
+      ? { exit: r["exit"] as number | null }
+      : {}),
     ...(typeof r["timedOut"] === "boolean" ? { timedOut: r["timedOut"] } : {}),
     ...(typeof r["output"] === "string" ? { output: r["output"] } : {}),
     ...(typeof r["running"] === "boolean" ? { running: r["running"] } : {}),
@@ -263,24 +250,7 @@ export const AppBackgroundJobSnapshot = Schema.Struct({
 export type AppBackgroundJobSnapshot = typeof AppBackgroundJobSnapshot.Type
 
 export const AppBackgroundJobState = Schema.Struct({
-  id: Schema.String,
-  sessionId: Schema.String,
-  conversationId: Schema.String,
-  kind: AppBackgroundJobKind,
-  status: AppBackgroundJobStatus,
-  title: Schema.String,
-  command: Schema.String,
-  shellId: Schema.String,
-  cwd: Schema.String,
-  outputPath: Schema.String,
-  pid: Schema.NullOr(Schema.Number),
-  exitCode: Schema.NullOr(Schema.Number),
-  signal: Schema.String,
-  path: Schema.String,
-  model: Schema.String,
-  startedAtMs: Schema.Number,
-  endedAtMs: Schema.NullOr(Schema.Number),
-  outputPreview: Schema.String,
+  ...AppBackgroundJobSnapshot.fields,
   output: Schema.String,
   outputBytes: Schema.Number,
   outputTruncated: Schema.Boolean,
@@ -587,6 +557,7 @@ export const AppWorkerEvent = Schema.Union([
     ending: Schema.String,
     text: Schema.String,
     stats: Schema.optional(AppTurnStats),
+    capabilityProvenance: Schema.optional(Schema.Array(CapabilityProvenanceItemSchema)),
     conversationId: Schema.optional(Schema.String)
   }),
   Schema.Struct({
@@ -711,7 +682,12 @@ export const parseAppWorkerEvent = (raw: unknown): AppWorkerEvent | null => {
     case "thought":
       return { kind: "thought", text: asString(obj["text"]), ...convField }
     case "ask":
-      return { kind: "ask", command: asString(obj["command"]), ticket: asNumber(obj["ticket"]), ...convField }
+      return {
+        kind: "ask",
+        command: asString(obj["command"]),
+        ticket: asNumber(obj["ticket"]),
+        ...convField
+      }
     case "command":
       return {
         kind: "command",
@@ -732,11 +708,16 @@ export const parseAppWorkerEvent = (raw: unknown): AppWorkerEvent | null => {
       return { kind: "reply", text: asString(obj["text"]), ...convField }
     case "ended": {
       const stats = parseAppTurnStats(obj["stats"])
+      const rawProv = obj["capabilityProvenance"] ?? obj["capability_provenance"]
+      const capabilityProvenance = Array.isArray(rawProv)
+        ? sanitizeCapabilityProvenanceList(rawProv)
+        : undefined
       return {
         kind: "ended",
         ending: asString(obj["ending"], "finished"),
         text: asString(obj["text"]),
         ...(stats !== undefined ? { stats } : {}),
+        ...(capabilityProvenance !== undefined ? { capabilityProvenance } : {}),
         ...convField
       }
     }
@@ -915,6 +896,7 @@ export const AppMessage = Schema.Struct({
   durationMs: Schema.NullOr(Schema.Number),
   model: Schema.optional(Schema.String),
   stats: Schema.optional(AppTurnStats),
+  capabilityProvenance: Schema.optional(Schema.Array(CapabilityProvenanceItemSchema)),
   statusPhase: Schema.optional(Schema.String),
   statusDetail: Schema.optional(Schema.String),
   /** The turn was stopped before it finished. The thread says so under the reply. */
@@ -1103,13 +1085,8 @@ export const AppErgoEndpointStatus = Schema.Struct({
 export type AppErgoEndpointStatus = typeof AppErgoEndpointStatus.Type
 
 export const parseErgoEndpointStatus = (raw: unknown): AppErgoEndpointStatus | null => {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
-  const r = raw as Record<string, unknown>
-  if (typeof r["url"] !== "string" && typeof r["configured"] !== "boolean") return null
-  const strOrNull = (v: unknown): string | null =>
-    typeof v === "string" && v.trim().length > 0 ? v.trim() : null
-  const numOrNull = (v: unknown): number | null =>
-    typeof v === "number" && Number.isFinite(v) ? v : null
+  const r = asRecord(raw)
+  if (!r || (typeof r["url"] !== "string" && typeof r["configured"] !== "boolean")) return null
   return {
     url: asString(r["url"]).trim(),
     configured: asBool(r["configured"]),
@@ -1138,13 +1115,8 @@ export const AppSubqEndpointStatus = Schema.Struct({
 export type AppSubqEndpointStatus = typeof AppSubqEndpointStatus.Type
 
 export const parseSubqEndpointStatus = (raw: unknown): AppSubqEndpointStatus | null => {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
-  const r = raw as Record<string, unknown>
-  if (typeof r["configured"] !== "boolean" && typeof r["baseUrl"] !== "string") return null
-  const strOrNull = (v: unknown): string | null =>
-    typeof v === "string" && v.trim().length > 0 ? v.trim() : null
-  const numOrNull = (v: unknown): number | null =>
-    typeof v === "number" && Number.isFinite(v) ? v : null
+  const r = asRecord(raw)
+  if (!r || (typeof r["configured"] !== "boolean" && typeof r["baseUrl"] !== "string")) return null
   return {
     baseUrl: asString(r["baseUrl"], "https://api.subq.ai/v1").trim() || "https://api.subq.ai/v1",
     configured: asBool(r["configured"]),
@@ -1156,7 +1128,8 @@ export const parseSubqEndpointStatus = (raw: unknown): AppSubqEndpointStatus | n
   }
 }
 
-export const FIREWORKS_DEEPSEEK_WIRE_MODEL = "accounts/fireworks/routers/deepseek-v4p1-flash-1017-ultrafast"
+export const FIREWORKS_DEEPSEEK_WIRE_MODEL =
+  "accounts/fireworks/routers/deepseek-v4p1-flash-1017-ultrafast"
 
 export const AppFireworksEndpointStatus = Schema.Struct({
   baseUrl: Schema.String,
@@ -1174,13 +1147,9 @@ export const AppFireworksEndpointStatus = Schema.Struct({
 export type AppFireworksEndpointStatus = typeof AppFireworksEndpointStatus.Type
 
 export const parseFireworksEndpointStatus = (raw: unknown): AppFireworksEndpointStatus | null => {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
-  const r = raw as Record<string, unknown>
-  if (typeof r["configured"] !== "boolean" && typeof r["hasApiKey"] !== "boolean") return null
-  const strOrNull = (v: unknown): string | null =>
-    typeof v === "string" && v.trim().length > 0 ? v.trim() : null
-  const numOrNull = (v: unknown): number | null =>
-    typeof v === "number" && Number.isFinite(v) ? v : null
+  const r = asRecord(raw)
+  if (!r || (typeof r["configured"] !== "boolean" && typeof r["hasApiKey"] !== "boolean"))
+    return null
   const rawSource = asString(r["keySource"]).trim()
   const keySource: AppFireworksEndpointStatus["keySource"] =
     rawSource === "desktop_secret" || rawSource === "env" || rawSource === "opencode_auth"
@@ -1235,13 +1204,9 @@ export const AppClaudeDelegatePrefsSnapshot = Schema.Struct({
 export type AppClaudeDelegatePrefsSnapshot = typeof AppClaudeDelegatePrefsSnapshot.Type
 
 export const parseClaudeDelegateStatus = (raw: unknown): AppClaudeDelegateStatus | null => {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
-  const r = raw as Record<string, unknown>
-  if (typeof r["enabled"] !== "boolean" && typeof r["ready"] !== "boolean") return null
-  const strOrNull = (v: unknown): string | null =>
-    typeof v === "string" && v.trim().length > 0 ? v.trim() : null
-  const authMode: AppClaudeDelegateAuthMode =
-    r["authMode"] === "api_key" ? "api_key" : "local_cli"
+  const r = asRecord(raw)
+  if (!r || (typeof r["enabled"] !== "boolean" && typeof r["ready"] !== "boolean")) return null
+  const authMode: AppClaudeDelegateAuthMode = r["authMode"] === "api_key" ? "api_key" : "local_cli"
   return {
     enabled: asBool(r["enabled"]),
     configured: asBool(r["configured"]),
@@ -1292,11 +1257,38 @@ export const AppModelOption = Schema.Struct({
 export type AppModelOption = typeof AppModelOption.Type
 
 export const DEFAULT_APP_MODELS: ReadonlyArray<AppModelOption> = [
-  { id: "agent-q/agent-q", name: "Agent Q", contextLimit: 262_144, outputLimit: 32_768, local: true, ready: true },
-  { id: "google/gemini-helium", name: "Gemini Helium", contextLimit: 1_000_000, outputLimit: 65_536 },
-  { id: "google/gemini-4-neon", name: "Gemini 4 Neon", contextLimit: 1_000_000, outputLimit: 65_536 },
-  { id: "google/gemini-4-carbon", name: "Gemini 4 Carbon", contextLimit: 1_000_000, outputLimit: 65_536 },
-  { id: "google/gemini-4-hydrogen", name: "Gemini 4 Hydrogen", contextLimit: 1_000_000, outputLimit: 65_536 },
+  {
+    id: "agent-q/agent-q",
+    name: "Agent Q",
+    contextLimit: 262_144,
+    outputLimit: 32_768,
+    local: true,
+    ready: true
+  },
+  {
+    id: "google/gemini-helium",
+    name: "Gemini Helium",
+    contextLimit: 1_000_000,
+    outputLimit: 65_536
+  },
+  {
+    id: "google/gemini-4-neon",
+    name: "Gemini 4 Neon",
+    contextLimit: 1_000_000,
+    outputLimit: 65_536
+  },
+  {
+    id: "google/gemini-4-carbon",
+    name: "Gemini 4 Carbon",
+    contextLimit: 1_000_000,
+    outputLimit: 65_536
+  },
+  {
+    id: "google/gemini-4-hydrogen",
+    name: "Gemini 4 Hydrogen",
+    contextLimit: 1_000_000,
+    outputLimit: 65_536
+  },
   { id: "openagents/pq4a-confidential", name: "PQ4A", contextLimit: 1_048_576, outputLimit: 16_384 }
 ]
 
@@ -1478,7 +1470,9 @@ export const AppModel = Schema.Struct({
 })
 export type AppModel = typeof AppModel.Type
 
-export const parseTBenchTaskOptionsArray = (raw: unknown): ReadonlyArray<ComposerTBenchTaskOption> => {
+export const parseTBenchTaskOptionsArray = (
+  raw: unknown
+): ReadonlyArray<ComposerTBenchTaskOption> => {
   if (!Array.isArray(raw)) return []
   const out: Array<ComposerTBenchTaskOption> = []
   for (const item of raw) {

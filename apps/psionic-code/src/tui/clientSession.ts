@@ -17,6 +17,10 @@ import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import {
+  sanitizeCapabilityProvenanceList,
+  type CapabilityProvenanceItem
+} from "@openagentsinc/shared/plugin-vnext.ts"
+import {
   ServerConnection,
   makeSharedEvents,
   type PsionicClientShape,
@@ -266,6 +270,7 @@ export async function connectTuiClientSession(
   let lastObservedContextTokens: number | undefined =
     createdSummary.totalInputTokens > 0 ? createdSummary.totalInputTokens : undefined
   let history: Array<ChatMessage> = []
+  let lastTurnCapabilityProvenance: ReadonlyArray<CapabilityProvenanceItem> | undefined
   let turnSnapshotsCache: Array<TurnSnapshotSummary> = []
   let lastDoctorReport: DoctorReport | undefined
   let settingsCascade: SettingsCascadeResult = loadSettingsCascade({
@@ -788,11 +793,16 @@ export async function connectTuiClientSession(
     reloadPlugins: () => getRawHost()?.reloadPlugins?.(),
     isPluginEnabled: (pluginId: string) =>
       getRawHost()?.getActivePluginSnapshot?.()?.isPluginEnabled?.(pluginId) ?? true,
-    isBareModelMode: () =>
-      getRawHost()?.getActivePluginSnapshot?.()?.bareModelMode ?? false,
+    isBareModelMode: () => getRawHost()?.getActivePluginSnapshot?.()?.bareModelMode ?? false,
     getTools: () => getRawHost()?.getTools?.() ?? [],
-    getLastTurnCapabilityProvenance: () =>
-      getRawHost()?.getLastTurnCapabilityProvenance?.(),
+    getLastTurnCapabilityProvenance: () => {
+      const rawHostProv = getRawHost()?.getLastTurnCapabilityProvenance?.()
+      return (
+        sanitizeCapabilityProvenanceList(
+          rawHostProv && rawHostProv.length > 0 ? rawHostProv : lastTurnCapabilityProvenance
+        ) ?? []
+      )
+    },
     reloadHooks: () => {
       getRawHost()?.reloadHooks?.()
     },
@@ -836,6 +846,8 @@ export async function connectTuiClientSession(
           .some((d) => d.name === "clear")
       ) {
         history = []
+        lastTurnCapabilityProvenance = undefined
+        getRawHost()?.getPluginRuntime?.()?.resetSessionProvenance?.()
         turnsCount = 0
         totalInputTokens = 0
         totalOutputTokens = 0
@@ -1026,11 +1038,21 @@ export async function connectTuiClientSession(
                             ? rawEv["reasoningText"]
                             : ""
                       const normalizedText = typeof rawEv["text"] === "string" ? rawEv["text"] : ""
+                      const rawDoneProv = rawEv["capabilityProvenance"]
+                      const parsedDoneProv = Array.isArray(rawDoneProv)
+                        ? sanitizeCapabilityProvenanceList(
+                            rawDoneProv as ReadonlyArray<CapabilityProvenanceItem>
+                          )
+                        : undefined
+                      lastTurnCapabilityProvenance = parsedDoneProv ?? [
+                        { kind: "weights-only", pillLabel: "weights-only" }
+                      ]
                       ev = {
                         ...rawEv,
                         _tag: "Done",
                         text: normalizedText,
-                        reasoning: normalizedReasoning
+                        reasoning: normalizedReasoning,
+                        capabilityProvenance: [...lastTurnCapabilityProvenance]
                       } as ChatTurnEvent
                       finalReply = normalizedText
                       finalReasoning = normalizedReasoning

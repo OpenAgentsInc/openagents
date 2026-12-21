@@ -41,6 +41,8 @@ import {
   type EngineChatMessage,
   type EngineImageAttachment
 } from "../index.ts"
+import { sanitizeCapabilityProvenanceList } from "@openagentsinc/shared/plugin-vnext.ts"
+import { WEIGHTS_ONLY_PROVENANCE_ITEM, type CapabilityProvenanceItem } from "../contracts.ts"
 import {
   decodeJsonRecordOption,
   DEFAULT_CLOUD_CONTEXT_LIMIT_TOKENS,
@@ -92,6 +94,13 @@ export interface WebCloudSandboxDriverDeps {
   readonly getActiveCorePluginIds?: (() => ReadonlySet<string>) | undefined
   readonly consumeSeededRecall: (sessionId: string) => ReadonlyArray<WebCloudRecallPair>
   readonly registerJobEventForwarder: (onJob: (job: WorkerJobEntry) => void) => void
+  readonly recordTurnProvenance?:
+    | ((
+        sessionId: string,
+        turnNumber: number,
+        provenance: ReadonlyArray<CapabilityProvenanceItem>
+      ) => void)
+    | undefined
 }
 
 export const makeWebCloudSandboxDriver = (
@@ -456,6 +465,11 @@ export const makeWebCloudSandboxDriver = (
                 acquireSlot: false
               })
 
+              const resolvedProvenance = sanitizeCapabilityProvenanceList(
+                turnResult.capabilityProvenance
+              ) ?? [WEIGHTS_ONLY_PROVENANCE_ITEM]
+              deps.recordTurnProvenance?.(ctx.sessionID, turnCtx.turnNumber, resolvedProvenance)
+
               return {
                 text: turnResult.text,
                 usage: turnResult.usage
@@ -641,6 +655,21 @@ export const createWebCloudSandboxHost = Effect.fn("WebCloudSandbox.createHost")
     initialAuthHeader: authHeader
   })
 
+  const recordedTurnProvenance = new Map<string, ReadonlyArray<CapabilityProvenanceItem>>()
+  const turnProvenanceKey = (sid: string, turnNumber: number): string => `${sid}:${turnNumber}`
+  const consumeTurnProvenance = (
+    sid: string,
+    turnNumber: number | undefined
+  ): ReadonlyArray<CapabilityProvenanceItem> | undefined => {
+    if (turnNumber === undefined) return undefined
+    const key = turnProvenanceKey(sid, turnNumber)
+    const found = recordedTurnProvenance.get(key)
+    if (found !== undefined) {
+      recordedTurnProvenance.delete(key)
+    }
+    return found
+  }
+
   const driver = makeWebCloudSandboxDriver({
     getCwd: () => currentCwd,
     getPinnedContext: () => pinnedContext,
@@ -659,7 +688,16 @@ export const createWebCloudSandboxHost = Effect.fn("WebCloudSandbox.createHost")
       recallBySession.delete(sid)
       return pairs
     },
-    registerJobEventForwarder: () => undefined
+    registerJobEventForwarder: () => undefined,
+    recordTurnProvenance: (sid, turnNumber, provenance) => {
+      if (recordedTurnProvenance.size >= 256) {
+        const oldestKey = recordedTurnProvenance.keys().next().value
+        if (oldestKey !== undefined) {
+          recordedTurnProvenance.delete(oldestKey)
+        }
+      }
+      recordedTurnProvenance.set(turnProvenanceKey(sid, turnNumber), provenance)
+    }
   })
 
   const server = yield* makeWithContext({
@@ -716,15 +754,30 @@ export const createWebCloudSandboxHost = Effect.fn("WebCloudSandbox.createHost")
         break
       }
       case "turn_complete": {
-        options.onEvent({ kind: "ended", ending: "finished", text: "" })
+        const capabilityProvenance = consumeTurnProvenance(entry.sessionID, entry.turnNumber) ?? [
+          WEIGHTS_ONLY_PROVENANCE_ITEM
+        ]
+        options.onEvent({
+          kind: "ended",
+          ending: "finished",
+          text: "",
+          capabilityProvenance
+        })
         break
       }
       case "turn_aborted": {
+        consumeTurnProvenance(entry.sessionID, entry.turnNumber)
         options.onEvent({ kind: "ended", ending: "interrupted", text: "" })
         break
       }
       case "turn_error": {
-        options.onEvent(classifyTurnErrorToEndedEvent(entry.error ?? "Turn execution failed"))
+        const errProvenance = consumeTurnProvenance(entry.sessionID, entry.turnNumber)
+        const endedEv = classifyTurnErrorToEndedEvent(entry.error ?? "Turn execution failed")
+        options.onEvent(
+          errProvenance && errProvenance.length > 0
+            ? { ...endedEv, capabilityProvenance: errProvenance }
+            : endedEv
+        )
         break
       }
       default:

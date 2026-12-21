@@ -4,6 +4,7 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import { normalizeProvenanceShortDigest } from "@openagentsinc/shared/plugin-vnext.ts"
 import { isShellShimsDisabledByEnv } from "../sandbox/hostShellSandbox.ts"
 import type { ShellOutputWatchdog } from "../sandbox/shellOutputWatchdog.ts"
 import { computeFileContentHash, type FileStateCache } from "../tools/fileStateCache.ts"
@@ -26,12 +27,14 @@ import {
   EngineTurnEvent,
   makeAgentId,
   makeToolCallId,
+  type CapabilityProvenanceItem,
   type EngineChatMessage,
   type EngineFileDiff,
   type EngineImageAttachment,
   type EngineProvenance,
   type EngineToolCall,
   type EngineUsage,
+  type TurnCapabilityInvocationRecord,
   type TurnId
 } from "./contracts.ts"
 import {
@@ -141,6 +144,10 @@ export interface EngineTurnExecutionInput {
     | undefined
   /** Set `false` when caller (`SessionHost`) already holds `SessionRunner.acquireTurnSlot`. */
   readonly acquireSlot?: boolean | undefined
+  /** Drains runtime-observed capability invocations (direct + nested `execute_batch`) for `toolCallId`. */
+  readonly drainToolCallCapabilityInvocations?:
+    | ((toolCallId: string) => ReadonlyArray<TurnCapabilityInvocationRecord>)
+    | undefined
 }
 
 export interface EngineTurnExecutionResult {
@@ -149,6 +156,140 @@ export interface EngineTurnExecutionResult {
   readonly usage: EngineUsage
   readonly roundsExecuted: number
   readonly toolsExecuted: number
+  readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
+}
+
+const BUILTIN_DYNAMIC_NAMESPACES = new Set([
+  "openagents",
+  "swarm",
+  "rsi",
+  "automation",
+  "mcp",
+  "lsp",
+  "artifact",
+  "external_agents"
+])
+
+function normalizeProvenancePluginId(
+  raw: string,
+  fallbackScope: "mcp" | "plugin" | "local"
+): string {
+  const clean = raw.trim()
+  if (clean.length === 0) {
+    return fallbackScope === "mcp" ? "mcp/external" : `${fallbackScope}/cap`
+  }
+  return clean.includes("/") ? clean : `${fallbackScope}/${clean}`
+}
+
+export function extractToolCallCapabilityInvocation(
+  callName: string,
+  rawArgs: string,
+  toolOrigin?: WorkspaceTool["origin"] | undefined
+): TurnCapabilityInvocationRecord | undefined {
+  if (callName.startsWith("mcp__") || toolOrigin === "mcp" || toolOrigin === "plugin") {
+    if (callName.startsWith("mcp__")) {
+      const parts = callName.slice("mcp__".length).split("__")
+      const rawPlugin = parts[0] && parts[0].length > 0 ? parts[0] : "mcp/external"
+      const capName = parts.length > 1 ? parts.slice(1).join("__") : callName
+      return {
+        kind: "tool",
+        pluginId: normalizeProvenancePluginId(rawPlugin, "mcp"),
+        capabilityId: capName
+      }
+    }
+    const sepIdx = callName.indexOf("__")
+    if (sepIdx > 0 && sepIdx < callName.length - 2) {
+      return {
+        kind: "tool",
+        pluginId: normalizeProvenancePluginId(
+          callName.slice(0, sepIdx),
+          toolOrigin === "plugin" ? "plugin" : "mcp"
+        ),
+        capabilityId: callName.slice(sepIdx + 2)
+      }
+    }
+    const dotIdx = callName.indexOf(".")
+    if (dotIdx > 0 && dotIdx < callName.length - 1) {
+      return {
+        kind: "tool",
+        pluginId: normalizeProvenancePluginId(
+          callName.slice(0, dotIdx),
+          toolOrigin === "plugin" ? "plugin" : "mcp"
+        ),
+        capabilityId: callName.slice(dotIdx + 1)
+      }
+    }
+    return {
+      kind: "tool",
+      pluginId: toolOrigin === "plugin" ? "local/plugin" : "mcp/external",
+      capabilityId: callName
+    }
+  }
+  if (callName === "skill") {
+    try {
+      const parsedSkill = JSON.parse(rawArgs) as {
+        skill?: unknown
+        pluginId?: unknown
+        shortDigest?: unknown
+      }
+      const skillName =
+        typeof parsedSkill.skill === "string" && parsedSkill.skill.trim().length > 0
+          ? parsedSkill.skill.trim()
+          : "skill"
+      const pluginId =
+        typeof parsedSkill.pluginId === "string" && parsedSkill.pluginId.trim().length > 0
+          ? normalizeProvenancePluginId(parsedSkill.pluginId, "local")
+          : "local/skills"
+      const shortDigest =
+        typeof parsedSkill.shortDigest === "string"
+          ? normalizeProvenanceShortDigest(parsedSkill.shortDigest)
+          : undefined
+      return {
+        kind: "skill",
+        pluginId,
+        capabilityId: skillName,
+        ...(shortDigest !== undefined ? { shortDigest } : {})
+      }
+    } catch {
+      return { kind: "skill", pluginId: "local/skills", capabilityId: "skill" }
+    }
+  }
+  if (callName === "call_dynamic_tool") {
+    try {
+      const parsed = JSON.parse(rawArgs) as Record<string, unknown>
+      const ns = typeof parsed["namespace"] === "string" ? parsed["namespace"].trim() : ""
+      const innerToolRaw =
+        parsed["toolName"] ?? parsed["tool_name"] ?? parsed["tool"] ?? parsed["name"]
+      const innerTool = typeof innerToolRaw === "string" ? innerToolRaw.trim() : ""
+      const innerArgs =
+        typeof parsed["arguments"] === "object" && parsed["arguments"] !== null
+          ? (parsed["arguments"] as Record<string, unknown>)
+          : parsed
+      if (innerTool === "skill") {
+        const skillVal = innerArgs["skill"]
+        const skillName =
+          typeof skillVal === "string" && skillVal.trim().length > 0 ? skillVal.trim() : "skill"
+        return {
+          kind: "skill",
+          pluginId:
+            ns.length > 0 && !BUILTIN_DYNAMIC_NAMESPACES.has(ns)
+              ? normalizeProvenancePluginId(ns, "local")
+              : "local/skills",
+          capabilityId: skillName
+        }
+      }
+      if (ns.length > 0 && !BUILTIN_DYNAMIC_NAMESPACES.has(ns) && innerTool.length > 0) {
+        return {
+          kind: "tool",
+          pluginId: normalizeProvenancePluginId(ns, "mcp"),
+          capabilityId: innerTool
+        }
+      }
+    } catch {
+      return undefined
+    }
+  }
+  return undefined
 }
 
 export type EngineTurnError =

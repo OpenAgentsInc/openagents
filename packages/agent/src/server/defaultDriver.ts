@@ -10,6 +10,12 @@
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
+import { sanitizeCapabilityProvenanceList } from "@openagentsinc/shared/plugin-vnext.ts"
+import {
+  EngineTurnEvent,
+  WEIGHTS_ONLY_PROVENANCE_ITEM,
+  type CapabilityProvenanceItem
+} from "../psionic-engine/contracts.ts"
 import {
   CompactionService,
   PermissionService,
@@ -88,9 +94,7 @@ function toEngineImageAttachment(value: unknown): EngineImageAttachment | undefi
         : undefined
   if (typeof media !== "string" || !b64) return undefined
   const normalizedMedia: EngineImageAttachment["mediaType"] =
-    media === "image/jpeg" || media === "image/gif" || media === "image/webp"
-      ? media
-      : "image/png"
+    media === "image/jpeg" || media === "image/gif" || media === "image/webp" ? media : "image/png"
   return {
     mediaType: normalizedMedia,
     base64Data: b64
@@ -138,8 +142,7 @@ export function makePsionicEngineSessionDriver(
         const taskRuntime = Context.get(ctx.engineContext, TaskRuntimeService)
 
         let title = ctx.request.title?.trim() || "Psionic Session"
-        let model =
-          ctx.request.model?.trim() || options.defaultModel || DEFAULT_LOCAL_PSIONIC_MODEL
+        let model = ctx.request.model?.trim() || options.defaultModel || DEFAULT_LOCAL_PSIONIC_MODEL
         const requestedBaseUrl = ctx.request.baseUrl?.trim()
         const computeBaseUrl = (currentModel: string): string =>
           options.resolveBaseUrl
@@ -165,6 +168,7 @@ export function makePsionicEngineSessionDriver(
           DEFAULT_LOCAL_CONTEXT_WINDOW_TOKENS
 
         let history: Array<EngineChatMessage> = []
+        let lastSessionTurnProvenance: ReadonlyArray<CapabilityProvenanceItem> | undefined
         const fileStateCache = new FileStateCache()
         const shellWatchdog = new ShellOutputWatchdog({
           pollIntervalMs: 50,
@@ -274,7 +278,12 @@ export function makePsionicEngineSessionDriver(
                 return {
                   ok: true,
                   preview: `${done}/${next.length} completed`,
-                  content: JSON.stringify({ ok: true, completed: done, total: next.length, todos: next })
+                  content: JSON.stringify({
+                    ok: true,
+                    completed: done,
+                    total: next.length,
+                    todos: next
+                  })
                 }
               })
           },
@@ -396,6 +405,7 @@ export function makePsionicEngineSessionDriver(
 
               let finalText = ""
               let finalUsage: EngineUsage | undefined
+              let finalProvenance: ReadonlyArray<CapabilityProvenanceItem> | undefined
 
               const turnStream = turnLoop.streamTurn({
                 sessionId: ctx.sessionID,
@@ -436,17 +446,15 @@ export function makePsionicEngineSessionDriver(
                       kind: "permission"
                     })
                     .pipe(
-                      Effect.map(
-                        (settled): EngineApprovalDecision => ({
-                          kind:
-                            settled.decision === "deny"
-                              ? "deny"
-                              : settled.decision === "allow-session"
-                                ? "allow-session"
-                                : "allow",
-                          ...(settled.feedback !== undefined ? { feedback: settled.feedback } : {})
-                        })
-                      )
+                      Effect.map((settled): EngineApprovalDecision => ({
+                        kind:
+                          settled.decision === "deny"
+                            ? "deny"
+                            : settled.decision === "allow-session"
+                              ? "allow-session"
+                              : "allow",
+                        ...(settled.feedback !== undefined ? { feedback: settled.feedback } : {})
+                      }))
                     )
               })
 
@@ -459,6 +467,17 @@ export function makePsionicEngineSessionDriver(
                       finalText = ev.text
                     }
                     finalUsage = ev.usage
+                    finalProvenance = sanitizeCapabilityProvenanceList(ev.capabilityProvenance) ?? [
+                      WEIGHTS_ONLY_PROVENANCE_ITEM
+                    ]
+                    lastSessionTurnProvenance = finalProvenance
+                    yield* turnCtx.emitTurnEvent(
+                      EngineTurnEvent.cases.Done.make({
+                        ...ev,
+                        capabilityProvenance: [...finalProvenance]
+                      })
+                    )
+                    return
                   }
                   yield* turnCtx.emitTurnEvent(ev)
                 })
@@ -543,6 +562,7 @@ export function makePsionicEngineSessionDriver(
               const name = cmdReq.command.trim().replace(/^\/+/, "").toLowerCase()
               if (name === "clear") {
                 history = []
+                lastSessionTurnProvenance = undefined
                 fileStateCache.clear()
                 return {
                   ok: true,
@@ -585,7 +605,15 @@ export function makePsionicEngineSessionDriver(
             Effect.sync(() => ({
               history: [...history],
               turnSnapshots: snapshots.listTurns(),
-              slashCommands: ["clear", "compact", "tasks", "rewind", "model", "permissions", "effort"]
+              slashCommands: [
+                "clear",
+                "compact",
+                "tasks",
+                "rewind",
+                "model",
+                "permissions",
+                "effort"
+              ]
             })),
           dispose: () =>
             Effect.sync(() => {
@@ -593,6 +621,7 @@ export function makePsionicEngineSessionDriver(
             }),
           raw: {
             getHistory: (): ReadonlyArray<EngineChatMessage> => history,
+            getLastTurnCapabilityProvenance: () => lastSessionTurnProvenance,
             fileStateCache,
             engineContext: ctx.engineContext
           }

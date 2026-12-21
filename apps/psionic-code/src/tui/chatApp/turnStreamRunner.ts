@@ -4,6 +4,7 @@
  */
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
+import { sanitizeCapabilityProvenanceList } from "@openagentsinc/shared/plugin-vnext.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
 import type { StructuredToolApprovalDecision, ToolApprovalRequest } from "../../chat/permissions.ts"
 import { saveStoredPreferences } from "../../chat/preferences.ts"
@@ -1080,7 +1081,7 @@ export function createChatAppTurnAndSelectionController(
                       chrome.updateChrome()
                       renderer.requestRender()
                     },
-                    Done: ({ text, reasoning, metrics }) => {
+                    Done: ({ text, reasoning, metrics, capabilityProvenance }) => {
                       liveTurn.clearStreamFlushTimer()
                       draftToolCalls.clear()
                       transcript.blinkController.stop()
@@ -1124,7 +1125,13 @@ export function createChatAppTurnAndSelectionController(
                       terminalTitle.setState("idle")
                       tabProgress.clear()
                       desktopNotifier.notifyTurnComplete(Date.now() - turnStartedAt)
-                      const turnProvenance = session.getLastTurnCapabilityProvenance?.() ?? []
+                      const rawTurnProvenance =
+                        capabilityProvenance && capabilityProvenance.length > 0
+                          ? capabilityProvenance
+                          : (session.getLastTurnCapabilityProvenance?.() ?? [])
+                      const turnProvenance =
+                        sanitizeCapabilityProvenanceList(rawTurnProvenance) ?? []
+                      chrome.setProvenancePills(turnProvenance)
                       if (turnProvenance.length > 0) {
                         splitFooter.emitProvenancePills(turnProvenance)
                       }

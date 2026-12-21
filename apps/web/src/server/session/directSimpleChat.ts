@@ -18,10 +18,7 @@ import { loadDirectSimpleChatEnvConfig } from "../ServerEnvConfig.ts"
 import { logServerInfoSync, serverFetchCompat } from "../http/effectHttp.ts"
 import type { WorkerEvent } from "@openagentsinc/shared/wire.ts"
 import { applyWorkerEvent } from "./sessionEventReducer.ts"
-import {
-  inferStatusModelFamily,
-  recordGlobalStatusTokenSample
-} from "../lib/statusTokenRing.ts"
+import { inferStatusModelFamily, recordGlobalStatusTokenSample } from "../lib/statusTokenRing.ts"
 import type { ManagedSession } from "./sessionHubTypes.ts"
 import type { SessionStateManager } from "./sessionStateManager.ts"
 
@@ -59,7 +56,12 @@ const buildSystemPrompt = (input: DirectSimpleChatInput): string => {
 const registerVercelWaitUntil = (promise: Promise<void>): void => {
   try {
     const sym = Symbol.for("@vercel/request-context")
-    const ctxStore = (globalThis as Record<symbol, { get?: () => { waitUntil?: (p: Promise<unknown>) => void } } | undefined>)[sym]
+    const ctxStore = (
+      globalThis as Record<
+        symbol,
+        { get?: () => { waitUntil?: (p: Promise<unknown>) => void } } | undefined
+      >
+    )[sym]
     const ctx = ctxStore?.get?.()
     if (ctx && typeof ctx.waitUntil === "function") {
       ctx.waitUntil(promise)
@@ -194,10 +196,13 @@ const consumeSseStream = async (
       pendingThought.length < 48
     ) {
       if (flushTimer === null && (pendingReply.length > 0 || pendingThought.length > 0)) {
-        flushTimer = setTimeout(() => {
-          flushTimer = null
-          flushBuffers(true)
-        }, Math.max(1, 75 - elapsed))
+        flushTimer = setTimeout(
+          () => {
+            flushTimer = null
+            flushBuffers(true)
+          },
+          Math.max(1, 75 - elapsed)
+        )
       }
       return
     }
@@ -294,7 +299,10 @@ const consumeSseStream = async (
 
     flushBuffers(true)
     const finishedAtMs = Date.now()
-    const ttftMs = firstTokenAtMs !== null ? Math.max(0, firstTokenAtMs - startedAtMs) : Math.max(0, finishedAtMs - startedAtMs)
+    const ttftMs =
+      firstTokenAtMs !== null
+        ? Math.max(0, firstTokenAtMs - startedAtMs)
+        : Math.max(0, finishedAtMs - startedAtMs)
     const decodeMs = firstTokenAtMs !== null ? Math.max(0, finishedAtMs - firstTokenAtMs) : 0
     if (promptTokens > 0 || completionTokens > 0) {
       recordGlobalStatusTokenSample({
@@ -313,7 +321,12 @@ const consumeSseStream = async (
         ...(promptTokens > 0 ? { inputTokens: promptTokens } : {})
       })
     }
-    emitAndPersist(managed, stateMgr, { kind: "ended", ending: "end_turn", text: "" })
+    emitAndPersist(managed, stateMgr, {
+      kind: "ended",
+      ending: "end_turn",
+      text: "",
+      capabilityProvenance: [{ kind: "weights-only", pillLabel: "weights-only" }]
+    })
   } catch (err) {
     flushBuffers(true)
     const msg = err instanceof Error ? err.message : String(err)
@@ -352,9 +365,7 @@ export async function prepareDirectSimpleChatStream(
   )
   if (geminiKey.length === 0 && openRouterKey.length === 0) return null
 
-  const effectiveModel = isCanonicalAgentQModelId(input.model)
-    ? envCfg.defaultModel
-    : input.model
+  const effectiveModel = isCanonicalAgentQModelId(input.model) ? envCfg.defaultModel : input.model
 
   let stream: ProviderStream | null = null
   if (geminiKey.length > 0) {

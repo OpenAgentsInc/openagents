@@ -9,7 +9,10 @@ const hasEffectTsgo = Boolean(process.env["EFFECT_TSGO_OXLINT_BINDING"])
 const stripReactRules = (rules: Record<string, unknown> | undefined): Record<string, unknown> =>
   Object.fromEntries(
     Object.entries(rules ?? {}).filter(
-      ([rule]) => !rule.startsWith("react/") && !rule.startsWith("react-hooks/") && !rule.startsWith("jsx-a11y/")
+      ([rule]) =>
+        !rule.startsWith("react/") &&
+        !rule.startsWith("react-hooks/") &&
+        !rule.startsWith("jsx-a11y/")
     )
   )
 
@@ -37,7 +40,9 @@ const sharedIgnorePatterns = [
   "protocols/**",
   "evals/**",
   "docs/**",
-  "scripts/oxlint/anti-slop-effect/**"
+  "scripts/oxlint/anti-slop-effect/**",
+  "apps/web/public/*.mjs",
+  "apps/web/public/*.cjs"
 ]
 
 export default defineConfig({

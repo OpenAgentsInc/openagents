@@ -9,6 +9,7 @@ import {
   markInFlightToolsInterruptedForResume,
   settleMessageActivity
 } from "@openagentsinc/shared/activity-fold.ts"
+import { sanitizeCapabilityProvenanceList } from "@openagentsinc/shared/plugin-vnext.ts"
 import type {
   ChatMessage,
   SessionSnapshot,
@@ -119,10 +120,7 @@ export const appendSteerMessage = (
   return ensureActiveAssistant(session, next, turn, nowMs)
 }
 
-export const applyWorkerEvent = (
-  session: ManagedSession,
-  event: WorkerEvent
-): SessionSnapshot => {
+export const applyWorkerEvent = (session: ManagedSession, event: WorkerEvent): SessionSnapshot => {
   const cur = session.snapshot
   const seq = cur.seq + 1
 
@@ -223,9 +221,7 @@ export const applyWorkerEvent = (
       }
       const messages = ensureActiveAssistant(session, base, turn)
       const keepExistingPhase =
-        typeof cur.phase === "string" &&
-        cur.phase.length > 0 &&
-        cur.phase !== "Starting sandbox…"
+        typeof cur.phase === "string" && cur.phase.length > 0 && cur.phase !== "Starting sandbox…"
       return {
         ...cur,
         seq,
@@ -429,14 +425,19 @@ export const applyWorkerEvent = (
       session.activeTargetHostId = null
       session.activeTargetHostLabel = null
       session.activeTurnStartedAtMs = 0
+      const endedProvenance = sanitizeCapabilityProvenanceList(event.capabilityProvenance)
       const messages = [...cur.messages]
       const last = messages[messages.length - 1]
       if (last && last.role === "assistant" && last.streaming) {
-        messages[messages.length - 1] = settleMessageActivity(last, {
+        const settled = settleMessageActivity(last, {
           ending: event.ending,
           finalText: event.text,
           nowMs
         })
+        messages[messages.length - 1] =
+          endedProvenance !== undefined
+            ? { ...settled, capabilityProvenance: endedProvenance }
+            : settled
       } else if (event.text.length > 0) {
         session.nextMsgSeq += 1
         messages.push({
@@ -448,9 +449,15 @@ export const applyWorkerEvent = (
           tools: [],
           activity: [],
           ...(cur.model.length > 0 ? { model: cur.model } : {}),
+          ...(endedProvenance !== undefined ? { capabilityProvenance: endedProvenance } : {}),
           ending: event.ending,
           streaming: false
         })
+      } else if (last && last.role === "assistant" && endedProvenance !== undefined) {
+        messages[messages.length - 1] = {
+          ...last,
+          capabilityProvenance: endedProvenance
+        }
       }
       const failed =
         event.ending === "failed" ||

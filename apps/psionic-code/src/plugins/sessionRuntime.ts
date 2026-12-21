@@ -46,9 +46,10 @@ import {
 import type { NostrFaceWebSocketFactory } from "@openagentsinc/agent/sidecars/nostrfaceClient.ts"
 import type { CreateReadPdfToolOptions } from "@openagentsinc/agent/tools/readPdf.ts"
 import {
-  formatCapabilityProvenancePill,
   formatUsdMicrosExact,
   normalizePluginCapabilities,
+  sanitizeCapabilityProvenanceItem,
+  sanitizeCapabilityProvenanceList,
   type CapabilityProvenanceItem,
   type ResolvedPluginSnapshot
 } from "@openagentsinc/shared/plugin-vnext.ts"
@@ -906,54 +907,56 @@ export class PluginSessionRuntime {
     readonly settledUsdMicros: number
   }): void {
     const cleanPluginId = input.pluginId.trim().toLowerCase()
-    const nextItem: CapabilityProvenanceItem = {
+    const nextItem = sanitizeCapabilityProvenanceItem({
       kind: "tool",
       pillLabel: `tool:${cleanPluginId}.${input.capabilityId}@${input.shortDigest}`,
       pluginId: cleanPluginId,
       capabilityId: input.capabilityId,
       shortDigest: input.shortDigest,
       ...(input.settledUsdMicros > 0 ? { usdMicros: input.settledUsdMicros } : {})
-    }
+    })
     const exactIdx = this.currentTurnProvenance.findIndex(
       (item) =>
         item.kind === "tool" &&
-        item.pluginId?.toLowerCase() === cleanPluginId &&
-        item.capabilityId === input.capabilityId
+        item.pluginId === nextItem.pluginId &&
+        item.capabilityId === nextItem.capabilityId
     )
     if (exactIdx >= 0) {
       const prev = this.currentTurnProvenance[exactIdx]!
       const mergedUsd =
-        input.settledUsdMicros > 0
-          ? Math.max(prev.usdMicros ?? 0, input.settledUsdMicros)
+        nextItem.usdMicros !== undefined && nextItem.usdMicros > 0
+          ? Math.max(prev.usdMicros ?? 0, nextItem.usdMicros)
           : prev.usdMicros
-      this.currentTurnProvenance[exactIdx] = {
+      this.currentTurnProvenance[exactIdx] = sanitizeCapabilityProvenanceItem({
         ...nextItem,
-        ...(mergedUsd && mergedUsd > 0 ? { usdMicros: mergedUsd } : {})
-      }
+        ...(mergedUsd !== undefined && mergedUsd > 0 ? { usdMicros: mergedUsd } : {})
+      })
       return
     }
     this.recordCapabilityProvenance(nextItem)
   }
 
   recordCapabilityProvenance(item: CapabilityProvenanceItem): void {
-    const pill = formatCapabilityProvenancePill(item)
-    if (
-      this.currentTurnProvenance.some(
-        (existing) => formatCapabilityProvenancePill(existing) === pill
-      )
-    ) {
+    const safeItem = sanitizeCapabilityProvenanceItem(item)
+    if (this.currentTurnProvenance.some((existing) => existing.pillLabel === safeItem.pillLabel)) {
       return
     }
-    this.currentTurnProvenance.push(item)
+    this.currentTurnProvenance.push(safeItem)
   }
 
   finalizeTurnProvenance(): ReadonlyArray<CapabilityProvenanceItem> {
-    const finalized: ReadonlyArray<CapabilityProvenanceItem> =
-      this.currentTurnProvenance.length > 0
-        ? [...this.currentTurnProvenance]
-        : [{ kind: "weights-only", pillLabel: "weights-only" }]
+    const finalized: ReadonlyArray<CapabilityProvenanceItem> = sanitizeCapabilityProvenanceList(
+      this.currentTurnProvenance
+    ) ?? [{ kind: "weights-only", pillLabel: "weights-only" }]
     this.lastTurnProvenance = finalized
     return finalized
+  }
+
+  resetSessionProvenance(): void {
+    this.currentTurnProvenance = []
+    this.lastTurnProvenance = []
+    this.settledTurnUsdMicrosByCapKey.clear()
+    this.settledReceiptIdsInTurn.clear()
   }
 
   getCurrentTurnProvenance(): ReadonlyArray<CapabilityProvenanceItem> {

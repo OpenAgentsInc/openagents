@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
+import { normalizeProvenanceShortDigest } from "@openagentsinc/shared/plugin-vnext.ts"
 import { Model, Provider, SessionMessage, Tool } from "../../engine/pluginContract.ts"
 import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
@@ -34,6 +35,7 @@ import {
   type InferenceProviderRegistryShape,
   type SessionEventBusShape,
   type SessionRunnerShape,
+  type TurnCapabilityInvocationRecord,
   type TurnLoopServiceShape
 } from "../index.ts"
 import {
@@ -86,6 +88,7 @@ export interface ManagedBackendSession {
   readonly snapshots: TurnSnapshotStore
   readonly fileStateCache: FileStateCache
   readonly taintedBatchCallIds: Set<string>
+  readonly toolCallProvenanceByRootId: Map<string, Array<TurnCapabilityInvocationRecord>>
   activeTurnMessages: ReadonlyArray<EngineChatMessage> | null
   readonly activeTurnUntrustedSources: Set<string>
   readonly taskRuntime: TaskRuntime
@@ -424,6 +427,195 @@ export function toWorkspaceParameters(rawSchema: unknown): WorkspaceToolParamete
   return { type: "object", properties: {}, required: [] }
 }
 
+export const BUILTIN_DESKTOP_NAMESPACES = new Set([
+  "openagents",
+  "swarm",
+  "rsi",
+  "automation",
+  "mcp",
+  "lsp",
+  "artifact",
+  "external_agents",
+  "opencode.session"
+])
+
+export const DESKTOP_PLUGIN_PROVENANCE_META_PREFIX = "__oa_plugin_provenance_meta__:"
+
+export interface DesktopPluginProvenanceMeta {
+  readonly pluginId: string
+  readonly shortDigest?: string | undefined
+  readonly usdMicros?: number | undefined
+}
+
+function resolveDesktopToolCapabilityDescriptor(
+  registries: PluginHostRegistries,
+  info: Tool.Info
+): {
+  readonly origin: WorkspaceTool["origin"]
+  readonly pluginId?: string | undefined
+  readonly capabilityId: string
+  readonly shortDigest?: string | undefined
+  readonly usdMicros?: number | undefined
+} {
+  const optsRec = (info.options ?? {}) as Record<string, unknown>
+  const ns = typeof optsRec["namespace"] === "string" ? optsRec["namespace"].trim() : ""
+  const perm = typeof optsRec["permission"] === "string" ? optsRec["permission"].trim() : ""
+  const explicitPluginId =
+    typeof optsRec["pluginId"] === "string" && optsRec["pluginId"].trim().length > 0
+      ? optsRec["pluginId"].trim()
+      : undefined
+  const storedMeta = (
+    ns.length > 0
+      ? registries.storage.get(`${DESKTOP_PLUGIN_PROVENANCE_META_PREFIX}${ns}`)
+      : undefined
+  ) as DesktopPluginProvenanceMeta | undefined
+  const rawDigest =
+    typeof optsRec["shortDigest"] === "string"
+      ? optsRec["shortDigest"]
+      : typeof optsRec["releaseDigest"] === "string"
+        ? optsRec["releaseDigest"]
+        : storedMeta?.shortDigest
+  const shortDigest = normalizeProvenanceShortDigest(rawDigest)
+  const rawUsd =
+    typeof optsRec["usdMicros"] === "number"
+      ? optsRec["usdMicros"]
+      : typeof optsRec["priceUsdMicros"] === "number"
+        ? optsRec["priceUsdMicros"]
+        : storedMeta?.usdMicros
+  const usdMicros =
+    typeof rawUsd === "number" && Number.isFinite(rawUsd) && Math.trunc(rawUsd) > 0
+      ? Math.trunc(rawUsd)
+      : undefined
+
+  if (
+    (ns.length === 0 && !perm.startsWith("mcp.") && explicitPluginId === undefined) ||
+    BUILTIN_DESKTOP_NAMESPACES.has(ns)
+  ) {
+    return { origin: "builtin", capabilityId: info.name }
+  }
+
+  if (perm.startsWith("mcp.")) {
+    const mcpNs = ns || perm.split(".")[1] || "external"
+    const pluginId =
+      explicitPluginId ?? storedMeta?.pluginId ?? (mcpNs.includes("/") ? mcpNs : `mcp/${mcpNs}`)
+    return {
+      origin: "mcp",
+      pluginId,
+      capabilityId: info.name,
+      ...(shortDigest !== undefined ? { shortDigest } : {}),
+      ...(usdMicros !== undefined ? { usdMicros } : {})
+    }
+  }
+
+  const matchedPlugin = registries.activePlugins.find(
+    (p) =>
+      p.id !== "opencode.config.websearch" &&
+      (p.id === ns || p.id.toLowerCase().endsWith(`/${ns.toLowerCase()}`))
+  )
+  const pluginId =
+    explicitPluginId ??
+    storedMeta?.pluginId ??
+    matchedPlugin?.id ??
+    (ns.includes("/") ? ns : `plugin/${ns}`)
+  return {
+    origin: "plugin",
+    pluginId,
+    capabilityId: info.name,
+    ...(shortDigest !== undefined ? { shortDigest } : {}),
+    ...(usdMicros !== undefined ? { usdMicros } : {})
+  }
+}
+
+function recordDesktopToolInvocationProvenance(
+  session: ManagedBackendSession,
+  registries: PluginHostRegistries,
+  rootCallId: string,
+  info: Tool.Info,
+  decodedArgs: unknown,
+  result: Tool.Result<any>
+): void {
+  const argsRec =
+    typeof decodedArgs === "object" && decodedArgs !== null && !Array.isArray(decodedArgs)
+      ? (decodedArgs as Record<string, unknown>)
+      : {}
+  const metaRec =
+    typeof result.metadata === "object" && result.metadata !== null
+      ? (result.metadata as Record<string, unknown>)
+      : {}
+  const outRec =
+    typeof (result as { readonly output?: unknown }).output === "object" &&
+    (result as { readonly output?: unknown }).output !== null &&
+    !Array.isArray((result as { readonly output?: unknown }).output)
+      ? (result as { readonly output: Record<string, unknown> }).output
+      : {}
+
+  let record: TurnCapabilityInvocationRecord | undefined
+  if (info.name === "skill") {
+    const skillName =
+      typeof argsRec["skill"] === "string" && argsRec["skill"].trim().length > 0
+        ? argsRec["skill"].trim()
+        : "skill"
+    const pluginId =
+      typeof argsRec["pluginId"] === "string" && argsRec["pluginId"].trim().length > 0
+        ? argsRec["pluginId"].trim()
+        : "local/skills"
+    const shortDigest = normalizeProvenanceShortDigest(
+      typeof argsRec["shortDigest"] === "string"
+        ? argsRec["shortDigest"]
+        : typeof metaRec["shortDigest"] === "string"
+          ? metaRec["shortDigest"]
+          : undefined
+    )
+    record = {
+      kind: "skill",
+      pluginId,
+      capabilityId: skillName,
+      ...(shortDigest !== undefined ? { shortDigest } : {})
+    }
+  } else {
+    const desc = resolveDesktopToolCapabilityDescriptor(registries, info)
+    if (desc.origin === "builtin" || !desc.pluginId) return
+    const resultDigest = normalizeProvenanceShortDigest(
+      typeof metaRec["shortDigest"] === "string"
+        ? metaRec["shortDigest"]
+        : typeof metaRec["releaseDigest"] === "string"
+          ? metaRec["releaseDigest"]
+          : typeof outRec["shortDigest"] === "string"
+            ? outRec["shortDigest"]
+            : typeof outRec["releaseDigest"] === "string"
+              ? outRec["releaseDigest"]
+              : undefined
+    )
+    const rawSettledUsd =
+      metaRec["debitedUsdMicros"] ??
+      metaRec["usdMicros"] ??
+      outRec["debitedUsdMicros"] ??
+      outRec["usdMicros"]
+    const resultUsd =
+      typeof rawSettledUsd === "number" &&
+      Number.isFinite(rawSettledUsd) &&
+      Math.trunc(rawSettledUsd) > 0
+        ? Math.trunc(rawSettledUsd)
+        : undefined
+    const shortDigest = resultDigest ?? desc.shortDigest
+    const usdMicros = resultUsd ?? desc.usdMicros
+    record = {
+      kind: "tool",
+      pluginId: desc.pluginId,
+      capabilityId: desc.capabilityId,
+      ...(shortDigest !== undefined ? { shortDigest } : {}),
+      ...(usdMicros !== undefined ? { usdMicros } : {})
+    }
+  }
+
+  let list = session.toolCallProvenanceByRootId.get(rootCallId)
+  if (!list) {
+    list = []
+    session.toolCallProvenanceByRootId.set(rootCallId, list)
+  }
+  list.push(record)
+}
+
 function classifyDesktopPluginToolProvenance(
   registries: PluginHostRegistries,
   targetIdOrName: string,
@@ -689,6 +881,18 @@ export function buildDesktopWorkspaceToolsForSession(
     return (
       found.execute(decodedArgs as never, toolCtx) as Effect.Effect<Tool.Result<any>, Tool.Error>
     ).pipe(
+      Effect.tap((res) =>
+        Effect.sync(() => {
+          recordDesktopToolInvocationProvenance(
+            session,
+            registries,
+            rootCallId,
+            found,
+            decodedArgs,
+            res
+          )
+        })
+      ),
       Effect.catchDefect((defect) =>
         Effect.fail(
           new Tool.Error({
@@ -701,10 +905,11 @@ export function buildDesktopWorkspaceToolsForSession(
 
   const makeWrappedTool = (exposedName: string, info: Tool.Info): WorkspaceTool => {
     const isRo = READ_ONLY_BUILTIN_TOOLS.has(exposedName)
+    const capDesc = resolveDesktopToolCapabilityDescriptor(registries, info)
     return {
       name: exposedName,
       description: info.description ?? "",
-      origin: "builtin",
+      origin: capDesc.origin,
       parameters: toWorkspaceParameters(info.input),
       readOnly: isRo,
       concurrencySafe: isRo,

@@ -18,6 +18,7 @@ import {
 } from "@opentui/core"
 import {
   formatCapabilityProvenancePill,
+  sanitizeCapabilityProvenanceList,
   type CapabilityProvenanceItem
 } from "@openagentsinc/shared/plugin-vnext.ts"
 import type { CustomAgentProfile } from "../agents/customProfiles.ts"
@@ -29,7 +30,6 @@ import { listSavedSessions } from "../chat/transcript.ts"
 import {
   BUILTIN_SUBAGENT_TYPES,
   formatGoalActivityVerb,
-  resolveModelContextWindowTokens,
   type SubagentRecordView,
   type TuiSessionController
 } from "../contracts/sessionView.ts"
@@ -44,33 +44,34 @@ import {
   MIN_COMPOSER_LINES,
   PSIONIC_EMBLEM_LINES,
   PSIONIC_GLYPHS,
-  buildFooterLeftStyledText,
-  computeResponsiveFooterLayout,
   formatCompactTokenCount,
-  formatContextWindowMeter,
   formatDurationHuman,
   formatEndpointBackend,
   formatFooterLeft,
   formatFooterRight,
   formatModelDisplayName,
   resolveFaintYellowColor,
-  type ComposerMode,
-  type ContextWindowMeter,
-  type ResponsiveFooterLayout
+  type ComposerMode
 } from "./layout.ts"
 import { BUILTIN_SUBAGENT_PROFILES } from "./modals/agentsModal.ts"
 import { PSIONIC_LOADER_INTERVAL_MS, renderPsionicInlineSegments } from "./psionicLoader.ts"
 import {
+  SLOW_RESPONSE_NOTICE_MS,
+  StalledRetryTracker,
   StatusLineController,
+  VERY_SLOW_RESPONSE_NOTICE_MS,
+  buildHudFooterSnapshot,
   buildStatusLineSnapshot,
+  formatFooterProvenanceBadge,
+  parseRetryCountdownNotice,
   parseStatusLineConfig,
-  renderStatusLineSlot
+  renderProvenancePillStrip,
+  renderStatusLineSlot,
+  type HudFooterSnapshot,
+  type RetryCountdownSpec,
+  type StalledRetryState
 } from "./statusLine.ts"
-import {
-  SUBAGENT_FADE_TICK_MS,
-  SubagentFadeTracker,
-  renderSubagentPanel
-} from "./subagentView.ts"
+import { SUBAGENT_FADE_TICK_MS, SubagentFadeTracker, renderSubagentPanel } from "./subagentView.ts"
 import {
   DEFAULT_SPLIT_FOOTER_HEIGHT,
   copyToClipboardUnified,
@@ -95,8 +96,18 @@ import {
 import { buildStartupStatusNotices, renderWelcomeCard } from "./welcomeCard.ts"
 
 const SPINNER_INTERVAL_MS = PSIONIC_LOADER_INTERVAL_MS
-export const SLOW_RESPONSE_NOTICE_MS = 45_000
-export const VERY_SLOW_RESPONSE_NOTICE_MS = 120_000
+export {
+  SLOW_RESPONSE_NOTICE_MS,
+  StalledRetryTracker,
+  VERY_SLOW_RESPONSE_NOTICE_MS,
+  buildHudFooterSnapshot,
+  formatFooterProvenanceBadge,
+  parseRetryCountdownNotice,
+  renderProvenancePillStrip,
+  type HudFooterSnapshot,
+  type RetryCountdownSpec,
+  type StalledRetryState
+}
 
 const VALID_THEME_PREFERENCES: ReadonlySet<string> = new Set([
   "dark",
@@ -113,129 +124,6 @@ export function isThemePreferenceName(value: string): value is ThemePreferenceNa
   return VALID_THEME_PREFERENCES.has(value)
 }
 
-export interface RetryCountdownSpec {
-  readonly attempt: number
-  readonly maxAttempts: number
-  readonly delayMs: number
-  readonly reason?: string | undefined
-}
-
-/**
- * Parse retry/rate-limit backoff notices (e.g. `"retrying 1/3 in 1500ms"` or
- * `"Retrying in 4s (2/5)"`) so the spinner can tick a live 1s countdown.
- */
-export function parseRetryCountdownNotice(summary: string): RetryCountdownSpec | undefined {
-  const m1 = /retry(?:ing)?\s+(\d+)\s*\/\s*(\d+)\s+in\s+(\d+(?:\.\d+)?)\s*(ms|s)/i.exec(summary)
-  if (m1) {
-    const attempt = Number.parseInt(m1[1]!, 10)
-    const maxAttempts = Number.parseInt(m1[2]!, 10)
-    const rawDelay = Number.parseFloat(m1[3]!)
-    const unit = (m1[4] ?? "ms").toLowerCase()
-    const delayMs = Math.max(0, Math.round(unit === "s" ? rawDelay * 1000 : rawDelay))
-    if (Number.isFinite(attempt) && Number.isFinite(maxAttempts) && delayMs > 0) {
-      return { attempt, maxAttempts, delayMs, reason: summary.trim() }
-    }
-  }
-  const m2 = /retry(?:ing)?\s+in\s+(\d+(?:\.\d+)?)\s*(ms|s)(?:\s*\((\d+)\s*\/\s*(\d+)\))?/i.exec(
-    summary
-  )
-  if (m2) {
-    const rawDelay = Number.parseFloat(m2[1]!)
-    const unit = (m2[2] ?? "s").toLowerCase()
-    const delayMs = Math.max(0, Math.round(unit === "s" ? rawDelay * 1000 : rawDelay))
-    const attempt = m2[3] ? Number.parseInt(m2[3], 10) : 1
-    const maxAttempts = m2[4] ? Number.parseInt(m2[4], 10) : 3
-    if (delayMs > 0) {
-      return { attempt, maxAttempts, delayMs, reason: summary.trim() }
-    }
-  }
-  return undefined
-}
-
-export interface StalledRetryState {
-  readonly retryCountdownLabel?: string | undefined
-  readonly stalledSeverity: "none" | "warning" | "error"
-  readonly stalledLabel?: string | undefined
-}
-
-/**
- * Tracks prolonged stream silence (suppressed while tools/subagents are active)
- * and live 1s retry backoff countdowns for `spinnerRow`.
- *
- * Keeps the spinner calm during normal 3s–45s prefill/reasoning latency and never
- * escalates silence to harsh red or false "Stalled" errors at 10s.
- */
-export class StalledRetryTracker {
-  private lastChunkAtMs: number | undefined
-  private activeToolsCount = 0
-  private retryEndsAtMs: number | undefined
-  private retryAttempt = 0
-  private retryMaxAttempts = 0
-
-  startTurn(nowMs: number = Date.now()): void {
-    this.lastChunkAtMs = nowMs
-    this.activeToolsCount = 0
-    this.retryEndsAtMs = undefined
-  }
-
-  recordStreamActivity(nowMs: number = Date.now()): void {
-    this.lastChunkAtMs = nowMs
-    this.retryEndsAtMs = undefined
-  }
-
-  setActiveToolsCount(count: number, nowMs: number = Date.now()): void {
-    this.activeToolsCount = Math.max(0, count)
-    if (this.activeToolsCount === 0 && this.lastChunkAtMs !== undefined) {
-      this.lastChunkAtMs = nowMs
-    }
-  }
-
-  scheduleRetry(spec: RetryCountdownSpec, nowMs: number = Date.now()): void {
-    this.retryEndsAtMs = nowMs + spec.delayMs
-    this.retryAttempt = spec.attempt
-    this.retryMaxAttempts = spec.maxAttempts
-  }
-
-  reset(): void {
-    this.lastChunkAtMs = undefined
-    this.activeToolsCount = 0
-    this.retryEndsAtMs = undefined
-    this.retryAttempt = 0
-    this.retryMaxAttempts = 0
-  }
-
-  evaluate(nowMs: number = Date.now()): StalledRetryState {
-    if (this.retryEndsAtMs !== undefined) {
-      const remainingMs = this.retryEndsAtMs - nowMs
-      if (remainingMs > 0) {
-        const secs = Math.max(1, Math.ceil(remainingMs / 1000))
-        return {
-          retryCountdownLabel: `Retrying in ${secs}s (${this.retryAttempt}/${this.retryMaxAttempts})…`,
-          stalledSeverity: "warning"
-        }
-      }
-      this.retryEndsAtMs = undefined
-    }
-    if (this.lastChunkAtMs === undefined || this.activeToolsCount > 0) {
-      return { stalledSeverity: "none" }
-    }
-    const silentMs = Math.max(0, nowMs - this.lastChunkAtMs)
-    if (silentMs >= VERY_SLOW_RESPONSE_NOTICE_MS) {
-      return {
-        stalledSeverity: "warning",
-        stalledLabel: `no output for ${formatDurationHuman(silentMs)}`
-      }
-    }
-    if (silentMs >= SLOW_RESPONSE_NOTICE_MS) {
-      return {
-        stalledSeverity: "warning",
-        stalledLabel: "still working…"
-      }
-    }
-    return { stalledSeverity: "none" }
-  }
-}
-
 /**
  * Safely open an OSC 8 clicked link (`http://`, `https://`, `file://`).
  * Never invokes macOS `open` over SSH (`isSshSession`) — copies to clipboard instead.
@@ -248,7 +136,11 @@ export function openExternalLinkSafe(
     readonly copyOptions?: UnifiedClipboardOptions | undefined
     readonly spawnOpen?: ((cmd: string, args: ReadonlyArray<string>) => void) | undefined
   } = {}
-): { readonly ok: boolean; readonly action: "opened" | "copied" | "rejected"; readonly url?: string } {
+): {
+  readonly ok: boolean
+  readonly action: "opened" | "copied" | "rejected"
+  readonly url?: string
+} {
   const safeUrl = sanitizeOsc8Url(rawUrl)
   if (!safeUrl) {
     return { ok: false, action: "rejected" }
@@ -297,177 +189,6 @@ export function formatJumpToBottomLabel(unseenCount: number): string {
     return `${PSIONIC_GLYPHS.arrowDown} ${safe} new ${safe === 1 ? "message" : "messages"}`
   }
   return `${PSIONIC_GLYPHS.arrowDown} Jump to bottom`
-}
-
-export interface HudFooterSnapshot {
-  readonly contextMeter?: ContextWindowMeter | undefined
-  readonly responsive: ResponsiveFooterLayout
-  readonly leftStyled: StyledText
-  readonly leftPlain: string
-  readonly rightText: string
-  readonly provenanceBadge?: string | undefined
-}
-
-/**
- * Formats turn-level `CapabilityProvenanceItem[]` into a compact Darklit v2 USD-only
- * badge (`weights-only` or `skill:<id> · tool:<id>@<digest> · $0.004`).
- */
-export function formatFooterProvenanceBadge(
-  items: ReadonlyArray<CapabilityProvenanceItem> | undefined,
-  maxChars = 72
-): string | undefined {
-  if (!items || items.length === 0) return undefined
-  const pills = items.map((item) => formatCapabilityProvenancePill(item))
-  const joined = pills.join(" · ")
-  if (joined.length <= maxChars) return joined
-  const head = pills[0] ?? "weights-only"
-  const extra = pills.length - 1
-  const compact = extra > 0 ? `${head} +${extra}` : head
-  return compact.length <= maxChars ? compact : `${compact.slice(0, Math.max(8, maxChars - 1))}…`
-}
-
-export function renderProvenancePillStrip(
-  renderer: CliRenderer,
-  container: BoxRenderable,
-  theme: PsionicThemeTokens,
-  items: ReadonlyArray<CapabilityProvenanceItem>
-): void {
-  for (const child of [...container.getChildren()]) {
-    container.remove(child)
-  }
-  if (items.length === 0) {
-    container.visible = false
-    container.height = 0
-    return
-  }
-  const pillsText = items.map((item) => formatCapabilityProvenancePill(item)).join(" · ")
-  const hasExternal = items.some((i) => i.kind !== "weights-only")
-  const badgeColor = hasExternal ? theme.text.accent : theme.text.muted
-  container.visible = true
-  container.height = 1
-  container.add(
-    new TextRenderable(renderer, {
-      content: t`${fg(theme.text.subtle)(`${PSIONIC_GLYPHS.bullet} provenance `)}${fg(badgeColor)(pillsText)}`,
-      width: "100%",
-      height: 1,
-      truncate: true
-    })
-  )
-}
-
-export function buildHudFooterSnapshot(options: {
-  readonly endpoint?: ChatEndpoint | undefined
-  readonly mode: ExecutionMode
-  readonly cloudSignedIn?: boolean | undefined
-  readonly permissionMode?: string | undefined
-  readonly bashMode?: boolean | undefined
-  readonly coordinatorMode?: boolean | undefined
-  readonly untrustedWorkspace?: boolean | undefined
-  readonly gitBranch?: string | undefined
-  readonly worktreeName?: string | undefined
-  readonly backgroundBashCount?: number | undefined
-  readonly mcpConnectedCount?: number | undefined
-  readonly mcpFailedCount?: number | undefined
-  readonly estimatedContextTokens?: number | undefined
-  readonly contextWindowTokens?: number | undefined
-  readonly reasoningEffort?: string | undefined
-  readonly persistentMode?: boolean | undefined
-  readonly goalBadge?: string | undefined
-  readonly rsiBadge?: string | undefined
-  readonly tbenchBadge?: string | undefined
-  readonly todoSummary?: string | undefined
-  readonly usageBadge?: string | undefined
-  readonly bareModelMode?: boolean | undefined
-  readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
-  readonly rightText: string
-  readonly columns: number
-  readonly rows?: number | undefined
-  readonly theme: PsionicThemeTokens
-}): HudFooterSnapshot {
-  const contextWindow =
-    options.contextWindowTokens !== undefined &&
-    Number.isFinite(options.contextWindowTokens) &&
-    options.contextWindowTokens > 0
-      ? options.contextWindowTokens
-      : options.endpoint !== undefined
-        ? resolveModelContextWindowTokens(options.endpoint)
-        : undefined
-  const contextMeter =
-    contextWindow !== undefined && options.estimatedContextTokens !== undefined
-      ? formatContextWindowMeter({
-          usedTokens: options.estimatedContextTokens,
-          contextWindow
-        })
-      : undefined
-
-  const provenanceBadge = formatFooterProvenanceBadge(options.capabilityProvenance)
-  const bareBadge = options.bareModelMode ? "bare model · ctrl+x p" : undefined
-  const baseUsageBadge =
-    provenanceBadge && options.usageBadge
-      ? `${options.usageBadge} · ${provenanceBadge}`
-      : (options.usageBadge ?? provenanceBadge)
-  const effectiveUsageBadge =
-    bareBadge && baseUsageBadge
-      ? `${bareBadge} · ${baseUsageBadge}`
-      : (bareBadge ?? baseUsageBadge)
-
-  const rawLeftPlain = formatFooterLeft({
-    endpoint: options.endpoint,
-    mode: options.mode,
-    cloudSignedIn: options.cloudSignedIn,
-    reasoningEffort: options.reasoningEffort,
-    permissionMode: options.permissionMode,
-    todoSummary: options.todoSummary,
-    persistentMode: options.persistentMode,
-    goalBadge: options.goalBadge,
-    rsiBadge: options.rsiBadge,
-    tbenchBadge: options.tbenchBadge,
-    usageBadge: effectiveUsageBadge
-  })
-  const leftPlain =
-    bareBadge && !rawLeftPlain.includes(bareBadge)
-      ? `${rawLeftPlain} · ${bareBadge}`
-      : rawLeftPlain
-
-  const leftStyled = buildFooterLeftStyledText(
-    {
-      endpoint: options.endpoint,
-      mode: options.mode,
-      permissionMode: options.permissionMode,
-      bashMode: options.bashMode,
-      coordinatorMode: options.coordinatorMode,
-      gitBranch: options.gitBranch,
-      worktreeName: options.worktreeName,
-      backgroundBashCount: options.backgroundBashCount,
-      mcpConnectedCount: options.mcpConnectedCount,
-      mcpFailedCount: options.mcpFailedCount,
-      untrustedWorkspace: options.untrustedWorkspace,
-      contextMeter,
-      reasoningEffort: options.reasoningEffort,
-      persistentMode: options.persistentMode,
-      goalBadge: options.goalBadge,
-      rsiBadge: options.rsiBadge,
-      todoSummary: options.todoSummary,
-      usageBadge: effectiveUsageBadge
-    },
-    options.theme
-  )
-
-  const responsive = computeResponsiveFooterLayout({
-    columns: options.columns,
-    rows: options.rows,
-    leftText: leftPlain,
-    rightText: options.rightText
-  })
-
-  return {
-    ...(contextMeter ? { contextMeter } : {}),
-    ...(provenanceBadge ? { provenanceBadge } : {}),
-    responsive,
-    leftStyled,
-    leftPlain,
-    rightText: responsive.showRightHint ? responsive.rightText : ""
-  }
 }
 
 /**
@@ -597,7 +318,9 @@ export function buildWelcomeHeaderRenderable(options: {
   readonly invalidSettingsCount: number
   readonly untrustedWorkspaceWarning?: string | undefined
   readonly failedMcpServers: number
-  readonly recentSessions?: ReadonlyArray<import("../chat/transcript.ts").SavedSessionSummary> | undefined
+  readonly recentSessions?:
+    | ReadonlyArray<import("../chat/transcript.ts").SavedSessionSummary>
+    | undefined
 }): WelcomeHeaderHandle {
   const { renderer, theme } = options
   const cols = typeof renderer.width === "number" && renderer.width > 0 ? renderer.width : 100
@@ -714,6 +437,7 @@ export interface ChromeControllerDeps {
   readonly footerRightText: TextRenderable
   readonly footerWalletText?: TextRenderable | undefined
   readonly footerEarnText?: TextRenderable | undefined
+  readonly provenanceStripBox?: BoxRenderable | undefined
   readonly statusLineBox: BoxRenderable
   readonly agentPanelBox: BoxRenderable
   readonly toastSlotBox: BoxRenderable
@@ -766,6 +490,7 @@ export interface ChromeController {
   readonly getFooterRightText: () => string
   readonly setWalletBalanceText: (badgeText: string) => void
   readonly setEarnBadgeText: (badgeText: string) => void
+  readonly setProvenancePills: (items: ReadonlyArray<CapabilityProvenanceItem> | undefined) => void
   readonly refreshAgentPanel: () => void
   readonly updateChrome: (endpoint?: ChatEndpoint) => void
   readonly applyThemeTokensLive: (
@@ -828,6 +553,26 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
   let spinnerShowInterrupt = false
   let panelTickTimer: ReturnType<typeof setInterval> | undefined
   let panelTickIntervalMs = 0
+  let lastExplicitProvenance: ReadonlyArray<CapabilityProvenanceItem> | undefined
+  const resolveSessionProvenance = (
+    session: ReturnType<ChromeControllerDeps["getSession"]>
+  ): ReadonlyArray<CapabilityProvenanceItem> | undefined => {
+    if (!session) return lastExplicitProvenance
+    const fromSession = session.getLastTurnCapabilityProvenance?.()
+    if (fromSession && fromSession.length > 0) {
+      return sanitizeCapabilityProvenanceList(fromSession)
+    }
+    if (session.getStats().turns === 0) {
+      lastExplicitProvenance = undefined
+      return undefined
+    }
+    return lastExplicitProvenance
+  }
+  const resolveProvenanceBox = (): BoxRenderable | undefined =>
+    deps.provenanceStripBox ??
+    (deps.footerBar.parent?.findDescendantById?.("psionic-provenance-strip") as
+      | BoxRenderable
+      | undefined)
 
   const renderToastSlot = (snapshot: ToastQueueSnapshot): void => {
     if (deps.isClosing()) return
@@ -862,8 +607,8 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     const isVerifyingGoal = activeGoal?.status === "pending_verification"
     const hasActiveWork = Boolean(
       isVerifyingGoal ||
-        activeSession?.getSubagentRegistry().hasRunning() ||
-        activeSession?.getTaskRuntime().hasForegroundTask()
+      activeSession?.getSubagentRegistry().hasRunning() ||
+      activeSession?.getTaskRuntime().hasForegroundTask()
     )
     const isRetryCountdown = stallState.retryCountdownLabel !== undefined
     const effectiveStallLabel =
@@ -998,8 +743,7 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
         if (wasInPanel) deps.input.focus()
       } else if (selectedRecordId !== undefined) {
         const nextIdx = records.findIndex((r) => r.id === selectedRecordId)
-        selectedIndex =
-          nextIdx >= 0 ? nextIdx + 1 : Math.min(selectedIndex ?? 0, records.length)
+        selectedIndex = nextIdx >= 0 ? nextIdx + 1 : Math.min(selectedIndex ?? 0, records.length)
         deps.setPanelSelectedIndex(selectedIndex)
       }
       fadeState = subagentFadeTracker.evaluate(records, {
@@ -1057,7 +801,7 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
         totalOutputTokens: statsNow.totalOutputTokens,
         cacheReadTokens: session.getCachedInputTokens(),
         gitBranch: deps.getGitBranch(),
-        capabilityProvenance: session.getLastTurnCapabilityProvenance?.(),
+        capabilityProvenance: resolveSessionProvenance(session),
         bareModelMode: session.isBareModelMode ? session.isBareModelMode() : false
       })
     )
@@ -1137,8 +881,10 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
           session.isPluginEnabled("psionic/oa-sovereign")
         : true)
     const earnPluginOn =
-      !bareModelMode && (session?.isPluginEnabled ? session.isPluginEnabled("psionic/oa-earn") : true)
+      !bareModelMode &&
+      (session?.isPluginEnabled ? session.isPluginEnabled("psionic/oa-earn") : true)
 
+    const effectiveProvenance = resolveSessionProvenance(session)
     const hud = buildHudFooterSnapshot({
       endpoint: active,
       mode: modeLabel,
@@ -1162,12 +908,21 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
       todoSummary,
       usageBadge,
       bareModelMode,
-      capabilityProvenance: session?.getLastTurnCapabilityProvenance?.(),
+      capabilityProvenance: effectiveProvenance,
       rightText: getFooterRightText(),
       columns: cols,
       rows,
       theme
     })
+    const provBox = resolveProvenanceBox()
+    if (provBox) {
+      const showStrip =
+        renderer.screenMode !== "split-footer" &&
+        effectiveProvenance !== undefined &&
+        (effectiveProvenance.length > 1 ||
+          formatCapabilityProvenancePill(effectiveProvenance[0]!).length > 72)
+      renderProvenancePillStrip(renderer, provBox, theme, showStrip ? effectiveProvenance : [])
+    }
 
     deps.footerBar.flexDirection = hud.responsive.flexDirection
     deps.footerBar.height = hud.responsive.height
@@ -1193,7 +948,8 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
       const busy = deps.isTurnActive()
       const sessionBorder = resolveSessionColorBorderToken(session?.getSessionColor(), theme)
       deps.promptGlyph.fg = busy ? theme.text.subtle : (sessionBorder ?? theme.text.primary)
-      deps.inputBox.borderColor = sessionBorder ?? (busy ? theme.border.subtle : theme.border.prompt)
+      deps.inputBox.borderColor =
+        sessionBorder ?? (busy ? theme.border.subtle : theme.border.prompt)
     }
 
     if (session && active) {
@@ -1284,11 +1040,16 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     const session = deps.getSession()
     const bareModelMode = session?.isBareModelMode ? session.isBareModelMode() : false
     const earnPluginOn =
-      !bareModelMode && (session?.isPluginEnabled ? session.isPluginEnabled("psionic/oa-earn") : true)
+      !bareModelMode &&
+      (session?.isPluginEnabled ? session.isPluginEnabled("psionic/oa-earn") : true)
     const effective = earnPluginOn ? badgeText : ""
     deps.footerEarnText.content = effective
     deps.footerEarnText.visible = effective.length > 0
     renderer.requestRender()
+  }
+
+  const setProvenancePills = (items: ReadonlyArray<CapabilityProvenanceItem> | undefined): void => {
+    lastExplicitProvenance = sanitizeCapabilityProvenanceList(items)
   }
 
   return {
@@ -1305,6 +1066,7 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     getFooterRightText,
     setWalletBalanceText,
     setEarnBadgeText,
+    setProvenancePills,
     refreshAgentPanel,
     updateChrome,
     applyThemeTokensLive,
@@ -1336,6 +1098,7 @@ export interface TuiShellLayout {
   readonly footerRightText: TextRenderable
   readonly footerWalletText: TextRenderable
   readonly footerEarnText: TextRenderable
+  readonly provenanceStripBox: BoxRenderable
   readonly statusLineBox: BoxRenderable
   readonly agentPanelBox: BoxRenderable
   readonly autocompleteBox: BoxRenderable
@@ -1350,53 +1113,223 @@ export function createTuiShellLayout(
   activeMode: ExecutionMode,
   defaultPlaceholder: string
 ): TuiShellLayout {
-  const shell = new BoxRenderable(renderer, { id: "psionic-shell", width: "100%", height: "100%", flexDirection: "column", backgroundColor: theme.surface.ground })
-  const viewportBox = new BoxRenderable(renderer, { id: "psionic-viewport", flexGrow: 1, width: "100%", flexDirection: "column" })
+  const shell = new BoxRenderable(renderer, {
+    id: "psionic-shell",
+    width: "100%",
+    height: "100%",
+    flexDirection: "column",
+    backgroundColor: theme.surface.ground
+  })
+  const viewportBox = new BoxRenderable(renderer, {
+    id: "psionic-viewport",
+    flexGrow: 1,
+    width: "100%",
+    flexDirection: "column"
+  })
   const disableBarFocus = (box: ScrollBoxRenderable): void => {
     ;(box.verticalScrollBar as unknown as { focusable: boolean }).focusable = false
     ;(box.horizontalScrollBar as unknown as { focusable: boolean }).focusable = false
   }
-  const scrollBox = new ScrollBoxRenderable(renderer, { id: "psionic-transcript", flexGrow: 1, width: "100%", focusable: false, stickyScroll: true, stickyStart: "bottom", scrollY: true, flexDirection: "column", gap: 1, paddingTop: 1, paddingBottom: 1 })
+  const scrollBox = new ScrollBoxRenderable(renderer, {
+    id: "psionic-transcript",
+    flexGrow: 1,
+    width: "100%",
+    focusable: false,
+    stickyScroll: true,
+    stickyStart: "bottom",
+    scrollY: true,
+    flexDirection: "column",
+    gap: 1,
+    paddingTop: 1,
+    paddingBottom: 1
+  })
   disableBarFocus(scrollBox)
-  const subagentScrollBox = new ScrollBoxRenderable(renderer, { id: "psionic-subagent-transcript", flexGrow: 1, width: "100%", focusable: false, stickyScroll: true, stickyStart: "bottom", scrollY: true, flexDirection: "column", paddingTop: 1, paddingBottom: 1 })
+  const subagentScrollBox = new ScrollBoxRenderable(renderer, {
+    id: "psionic-subagent-transcript",
+    flexGrow: 1,
+    width: "100%",
+    focusable: false,
+    stickyScroll: true,
+    stickyStart: "bottom",
+    scrollY: true,
+    flexDirection: "column",
+    paddingTop: 1,
+    paddingBottom: 1
+  })
   disableBarFocus(subagentScrollBox)
-  const resumePickerBox = new BoxRenderable(renderer, { id: "psionic-resume-picker", flexGrow: 1, width: "100%", flexDirection: "column", paddingLeft: 1, paddingRight: 1 })
-  const overlayPickerBox = new BoxRenderable(renderer, { id: "psionic-overlay-picker", flexGrow: 1, width: "100%", flexDirection: "column", paddingLeft: 1, paddingRight: 1 })
-  const modalOverlayBox = new BoxRenderable(renderer, { id: "psionic-modal-overlay", flexGrow: 1, width: "100%", flexDirection: "column", paddingLeft: 1, paddingRight: 1 })
-  const stickyPromptBar = new BoxRenderable(renderer, { id: "psionic-sticky-prompt", width: "100%", height: 0, visible: false, paddingLeft: 1, paddingRight: 1, backgroundColor: theme.surface.userMessage, flexDirection: "row", alignItems: "center" })
-  const stickyPromptText = new TextRenderable(renderer, { id: "psionic-sticky-prompt-text", content: "", fg: theme.text.secondary, width: "100%", height: 1, truncate: true, selectable: false })
+  const resumePickerBox = new BoxRenderable(renderer, {
+    id: "psionic-resume-picker",
+    flexGrow: 1,
+    width: "100%",
+    flexDirection: "column",
+    paddingLeft: 1,
+    paddingRight: 1
+  })
+  const overlayPickerBox = new BoxRenderable(renderer, {
+    id: "psionic-overlay-picker",
+    flexGrow: 1,
+    width: "100%",
+    flexDirection: "column",
+    paddingLeft: 1,
+    paddingRight: 1
+  })
+  const modalOverlayBox = new BoxRenderable(renderer, {
+    id: "psionic-modal-overlay",
+    flexGrow: 1,
+    width: "100%",
+    flexDirection: "column",
+    paddingLeft: 1,
+    paddingRight: 1
+  })
+  const stickyPromptBar = new BoxRenderable(renderer, {
+    id: "psionic-sticky-prompt",
+    width: "100%",
+    height: 0,
+    visible: false,
+    paddingLeft: 1,
+    paddingRight: 1,
+    backgroundColor: theme.surface.userMessage,
+    flexDirection: "row",
+    alignItems: "center"
+  })
+  const stickyPromptText = new TextRenderable(renderer, {
+    id: "psionic-sticky-prompt-text",
+    content: "",
+    fg: theme.text.secondary,
+    width: "100%",
+    height: 1,
+    truncate: true,
+    selectable: false
+  })
   stickyPromptBar.add(stickyPromptText)
-  const jumpToBottomBar = new BoxRenderable(renderer, { id: "psionic-jump-bottom", width: "100%", height: 0, visible: false, paddingLeft: 1, paddingRight: 1, flexDirection: "row", justifyContent: "flex-end", alignItems: "center" })
-  const jumpToBottomText = new TextRenderable(renderer, { id: "psionic-jump-bottom-text", content: "", fg: theme.text.accent, height: 1, selectable: false })
+  const jumpToBottomBar = new BoxRenderable(renderer, {
+    id: "psionic-jump-bottom",
+    width: "100%",
+    height: 0,
+    visible: false,
+    paddingLeft: 1,
+    paddingRight: 1,
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    alignItems: "center"
+  })
+  const jumpToBottomText = new TextRenderable(renderer, {
+    id: "psionic-jump-bottom-text",
+    content: "",
+    fg: theme.text.accent,
+    height: 1,
+    selectable: false
+  })
   jumpToBottomBar.add(jumpToBottomText)
-  const toastSlotBox = new BoxRenderable(renderer, { id: "psionic-toast-slot", width: "100%", height: 0, visible: false, flexDirection: "column" })
-  const transcriptViewportBox = new BoxRenderable(renderer, { id: "psionic-transcript-viewport", flexGrow: 1, width: "100%", flexDirection: "column" })
+  const toastSlotBox = new BoxRenderable(renderer, {
+    id: "psionic-toast-slot",
+    width: "100%",
+    height: 0,
+    visible: false,
+    flexDirection: "column"
+  })
+  const transcriptViewportBox = new BoxRenderable(renderer, {
+    id: "psionic-transcript-viewport",
+    flexGrow: 1,
+    width: "100%",
+    flexDirection: "column"
+  })
   transcriptViewportBox.add(stickyPromptBar)
   transcriptViewportBox.add(scrollBox)
   transcriptViewportBox.add(jumpToBottomBar)
   viewportBox.add(transcriptViewportBox)
 
-  const spinnerRow = new BoxRenderable(renderer, { id: "psionic-spinner-row", width: "100%", height: 1, flexDirection: "row", paddingLeft: 1, paddingRight: 1 })
-  const activityText = new TextRenderable(renderer, { id: "psionic-activity", content: "", fg: theme.text.muted, truncate: true, width: "100%", height: 1 })
+  const spinnerRow = new BoxRenderable(renderer, {
+    id: "psionic-spinner-row",
+    width: "100%",
+    height: 1,
+    flexDirection: "row",
+    paddingLeft: 1,
+    paddingRight: 1
+  })
+  const activityText = new TextRenderable(renderer, {
+    id: "psionic-activity",
+    content: "",
+    fg: theme.text.muted,
+    truncate: true,
+    width: "100%",
+    height: 1
+  })
   spinnerRow.add(activityText)
 
-  const inputBox = new BoxRenderable(renderer, { id: "psionic-input-box", width: "100%", border: ["top", "bottom"], borderStyle: "single", borderColor: theme.border.prompt, backgroundColor: theme.surface.input, flexDirection: "row", alignItems: "flex-start", paddingLeft: 1, paddingRight: 1 })
-  const promptGlyph = new TextRenderable(renderer, { id: "psionic-prompt-glyph", content: PSIONIC_GLYPHS.pointer, fg: theme.text.primary, width: 2, flexShrink: 0, height: 1, selectable: false })
+  const inputBox = new BoxRenderable(renderer, {
+    id: "psionic-input-box",
+    width: "100%",
+    border: ["top", "bottom"],
+    borderStyle: "single",
+    borderColor: theme.border.prompt,
+    backgroundColor: theme.surface.input,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    paddingLeft: 1,
+    paddingRight: 1
+  })
+  const promptGlyph = new TextRenderable(renderer, {
+    id: "psionic-prompt-glyph",
+    content: PSIONIC_GLYPHS.pointer,
+    fg: theme.text.primary,
+    width: 2,
+    flexShrink: 0,
+    height: 1,
+    selectable: false
+  })
   const selColors = getThemeSelectionColors(theme)
   const input = new TextareaRenderable(renderer, {
-    id: "psionic-input", flexGrow: 1, minHeight: MIN_COMPOSER_LINES, maxHeight: MAX_COMPOSER_LINES,
-    wrapMode: "word", scrollMargin: 1, placeholder: defaultPlaceholder, placeholderColor: theme.text.muted,
-    textColor: theme.text.primary, focusedTextColor: theme.text.primary,
-    backgroundColor: theme.surface.input, focusedBackgroundColor: theme.surface.input,
-    selectionBg: selColors.selectionBg, selectionFg: selColors.selectionFg, keyBindings: [...COMPOSER_KEY_BINDINGS]
+    id: "psionic-input",
+    flexGrow: 1,
+    minHeight: MIN_COMPOSER_LINES,
+    maxHeight: MAX_COMPOSER_LINES,
+    wrapMode: "word",
+    scrollMargin: 1,
+    placeholder: defaultPlaceholder,
+    placeholderColor: theme.text.muted,
+    textColor: theme.text.primary,
+    focusedTextColor: theme.text.primary,
+    backgroundColor: theme.surface.input,
+    focusedBackgroundColor: theme.surface.input,
+    selectionBg: selColors.selectionBg,
+    selectionFg: selColors.selectionFg,
+    keyBindings: [...COMPOSER_KEY_BINDINGS]
   })
   inputBox.add(promptGlyph)
   inputBox.add(input)
 
-  const footerBar = new BoxRenderable(renderer, { id: "psionic-footer", width: "100%", height: 1, flexDirection: "row", justifyContent: "space-between", paddingLeft: 2, paddingRight: 2 })
-  const footerLeftText = new TextRenderable(renderer, { id: "psionic-footer-left", content: formatFooterLeft({ mode: activeMode }), fg: theme.text.muted, truncate: true, flexShrink: 1, height: 1 })
-  const footerRightGroup = new BoxRenderable(renderer, { id: "psionic-footer-right-group", flexDirection: "row", gap: 2, flexShrink: 0, height: 1 })
-  const footerRightText = new TextRenderable(renderer, { id: "psionic-footer-right", content: formatFooterRight(false), fg: theme.text.muted, flexShrink: 0, height: 1 })
+  const footerBar = new BoxRenderable(renderer, {
+    id: "psionic-footer",
+    width: "100%",
+    height: 1,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    paddingLeft: 2,
+    paddingRight: 2
+  })
+  const footerLeftText = new TextRenderable(renderer, {
+    id: "psionic-footer-left",
+    content: formatFooterLeft({ mode: activeMode }),
+    fg: theme.text.muted,
+    truncate: true,
+    flexShrink: 1,
+    height: 1
+  })
+  const footerRightGroup = new BoxRenderable(renderer, {
+    id: "psionic-footer-right-group",
+    flexDirection: "row",
+    gap: 2,
+    flexShrink: 0,
+    height: 1
+  })
+  const footerRightText = new TextRenderable(renderer, {
+    id: "psionic-footer-right",
+    content: formatFooterRight(false),
+    fg: theme.text.muted,
+    flexShrink: 0,
+    height: 1
+  })
   const walletFeatureEnabled =
     typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__
   const earnFeatureEnabled =
@@ -1429,14 +1362,74 @@ export function createTuiShellLayout(
   footerBar.add(footerLeftText)
   footerBar.add(footerRightGroup)
 
-  const statusLineBox = new BoxRenderable(renderer, { id: "psionic-status-line", width: "100%", flexDirection: "row", paddingLeft: 2, paddingRight: 2 })
-  const agentPanelBox = new BoxRenderable(renderer, { id: "psionic-agent-panel", width: "100%", flexDirection: "column", paddingLeft: 1, paddingRight: 1 })
-  const autocompleteBox = new BoxRenderable(renderer, { id: "psionic-autocomplete", width: "100%", flexDirection: "column", paddingLeft: 1, paddingRight: 1 })
-  const queueBarBox = new BoxRenderable(renderer, { id: "psionic-prompt-queue", width: "100%", flexDirection: "column" })
-  const approvalPanelBox = new BoxRenderable(renderer, { id: "psionic-approval-panel", width: "100%", flexDirection: "column" })
-  const todoStripBox = new BoxRenderable(renderer, { id: "psionic-todo-strip", width: "100%", height: 0, visible: false, flexDirection: "column", paddingLeft: 2, paddingRight: 2 })
-  const bottomDock = new BoxRenderable(renderer, { id: "psionic-dock", width: "100%", flexShrink: 0, flexDirection: "column" })
-  for (const dockChild of [toastSlotBox, todoStripBox, spinnerRow, approvalPanelBox, queueBarBox, autocompleteBox, inputBox, footerBar, statusLineBox, agentPanelBox]) {
+  const provenanceStripBox = new BoxRenderable(renderer, {
+    id: "psionic-provenance-strip",
+    width: "100%",
+    height: 0,
+    visible: false,
+    flexDirection: "row",
+    paddingLeft: 2,
+    paddingRight: 2
+  })
+  const statusLineBox = new BoxRenderable(renderer, {
+    id: "psionic-status-line",
+    width: "100%",
+    flexDirection: "row",
+    paddingLeft: 2,
+    paddingRight: 2
+  })
+  const agentPanelBox = new BoxRenderable(renderer, {
+    id: "psionic-agent-panel",
+    width: "100%",
+    flexDirection: "column",
+    paddingLeft: 1,
+    paddingRight: 1
+  })
+  const autocompleteBox = new BoxRenderable(renderer, {
+    id: "psionic-autocomplete",
+    width: "100%",
+    flexDirection: "column",
+    paddingLeft: 1,
+    paddingRight: 1
+  })
+  const queueBarBox = new BoxRenderable(renderer, {
+    id: "psionic-prompt-queue",
+    width: "100%",
+    flexDirection: "column"
+  })
+  const approvalPanelBox = new BoxRenderable(renderer, {
+    id: "psionic-approval-panel",
+    width: "100%",
+    flexDirection: "column"
+  })
+  const todoStripBox = new BoxRenderable(renderer, {
+    id: "psionic-todo-strip",
+    width: "100%",
+    height: 0,
+    visible: false,
+    flexDirection: "column",
+    paddingLeft: 2,
+    paddingRight: 2
+  })
+  const bottomDock = new BoxRenderable(renderer, {
+    id: "psionic-dock",
+    width: "100%",
+    flexShrink: 0,
+    flexDirection: "column"
+  })
+  for (const dockChild of [
+    toastSlotBox,
+    todoStripBox,
+    spinnerRow,
+    approvalPanelBox,
+    queueBarBox,
+    autocompleteBox,
+    inputBox,
+    provenanceStripBox,
+    footerBar,
+    statusLineBox,
+    agentPanelBox
+  ]) {
     bottomDock.add(dockChild)
   }
   shell.add(viewportBox)
@@ -1444,9 +1437,34 @@ export function createTuiShellLayout(
   renderer.root.add(shell)
 
   return {
-    shell, viewportBox, scrollBox, subagentScrollBox, resumePickerBox, overlayPickerBox, modalOverlayBox,
-    stickyPromptBar, stickyPromptText, jumpToBottomBar, jumpToBottomText, toastSlotBox, transcriptViewportBox,
-    activityText, inputBox, promptGlyph, input, footerBar, footerLeftText, footerRightText, footerWalletText, footerEarnText,
-    statusLineBox, agentPanelBox, autocompleteBox, queueBarBox, approvalPanelBox, todoStripBox
+    shell,
+    viewportBox,
+    scrollBox,
+    subagentScrollBox,
+    resumePickerBox,
+    overlayPickerBox,
+    modalOverlayBox,
+    stickyPromptBar,
+    stickyPromptText,
+    jumpToBottomBar,
+    jumpToBottomText,
+    toastSlotBox,
+    transcriptViewportBox,
+    activityText,
+    inputBox,
+    promptGlyph,
+    input,
+    footerBar,
+    footerLeftText,
+    footerRightText,
+    footerWalletText,
+    footerEarnText,
+    provenanceStripBox,
+    statusLineBox,
+    agentPanelBox,
+    autocompleteBox,
+    queueBarBox,
+    approvalPanelBox,
+    todoStripBox
   }
 }

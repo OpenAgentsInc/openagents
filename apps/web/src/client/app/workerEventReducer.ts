@@ -1,3 +1,4 @@
+import { sanitizeCapabilityProvenanceList } from "@openagentsinc/shared/plugin-vnext.ts"
 import { type ActivityItem } from "@openagentsinc/shared/wire.ts"
 import {
   ASSISTANT_DELIVERY_THROTTLE_MS,
@@ -62,8 +63,7 @@ import {
   type WorkerUpdateResult
 } from "./subagentsAndJobsReducer.ts"
 
-export const normalizeWakeupTextForMatch = (raw: string): string =>
-  raw.replace(/\s+/g, " ").trim()
+export const normalizeWakeupTextForMatch = (raw: string): string => raw.replace(/\s+/g, " ").trim()
 
 export const reconcileAutonomousWakeups = (
   model: AppModel,
@@ -149,7 +149,10 @@ export const reconcileAutonomousWakeups = (
       ? (() => {
           const existing = model.conversations.find((c) => c.id === conversationId)
           if (!existing) return model.conversations
-          const nextUpdated = Math.max(existing.updatedMs, latestMs > 0 ? latestMs : at > 0 ? at : Date.now())
+          const nextUpdated = Math.max(
+            existing.updatedMs,
+            latestMs > 0 ? latestMs : at > 0 ? at : Date.now()
+          )
           if (nextUpdated <= existing.updatedMs) return model.conversations
           return upsertConversationChronological(model.conversations, {
             ...existing,
@@ -319,8 +322,7 @@ export const applyWorkerEvent = (
       }
     }
 
-    const unlockLocalOnly =
-      model.authState === "signed_out" && isCloudAuthBypassModel(event.model)
+    const unlockLocalOnly = model.authState === "signed_out" && isCloudAuthBypassModel(event.model)
     const nextBackground: Record<string, AppThreadSnapshot> = { ...model.backgroundThreads }
     let baseMessages: ReadonlyArray<AppMessage> = model.messages
     if (model.conversationId !== event.conversationId) {
@@ -540,11 +542,7 @@ export const applyWorkerEvent = (
         ...model,
         cwd: nextCwd.length > 0 ? nextCwd : model.cwd,
         recentCwds:
-          nextRecent.length > 0
-            ? nextRecent
-            : nextCwd.length > 0
-              ? [nextCwd]
-              : model.recentCwds
+          nextRecent.length > 0 ? nextRecent : nextCwd.length > 0 ? [nextCwd] : model.recentCwds
       },
       commands: []
     }
@@ -588,7 +586,11 @@ export const applyWorkerEvent = (
 
   if (event.kind === "subagent_update") {
     const nextSubagents = upsertAppSubagentSnapshot(model.subagents, event.subagent)
-    const nextMessages = syncSubagentsOntoMessages(model.messages, nextSubagents, at > 0 ? at : Date.now())
+    const nextMessages = syncSubagentsOntoMessages(
+      model.messages,
+      nextSubagents,
+      at > 0 ? at : Date.now()
+    )
     return {
       model: {
         ...model,
@@ -608,7 +610,11 @@ export const applyWorkerEvent = (
     const updated = applyDeltaToSubagent(model.subagents[idx]!, event.delta, at)
     const nextSubagents = [...model.subagents]
     nextSubagents[idx] = updated
-    const nextMessages = syncSubagentsOntoMessages(model.messages, nextSubagents, at > 0 ? at : Date.now())
+    const nextMessages = syncSubagentsOntoMessages(
+      model.messages,
+      nextSubagents,
+      at > 0 ? at : Date.now()
+    )
     if (model.activeSubagentId === event.subagentId) {
       scrollSubagentPaneToBottom()
     }
@@ -624,10 +630,13 @@ export const applyWorkerEvent = (
 
   if (event.kind === "subagents_sync") {
     const nextSubagents = [...event.subagents].sort((a, b) => a.startedAtMs - b.startedAtMs)
-    const nextMessages = syncSubagentsOntoMessages(model.messages, nextSubagents, at > 0 ? at : Date.now())
+    const nextMessages = syncSubagentsOntoMessages(
+      model.messages,
+      nextSubagents,
+      at > 0 ? at : Date.now()
+    )
     const activeStillPresent =
-      model.activeSubagentId !== null &&
-      nextSubagents.some((s) => s.id === model.activeSubagentId)
+      model.activeSubagentId !== null && nextSubagents.some((s) => s.id === model.activeSubagentId)
     return {
       model: {
         ...model,
@@ -653,10 +662,8 @@ export const applyWorkerEvent = (
     }
     const prevJob = model.jobs.find((j) => j.id === event.job.id)
     const nextJobs = upsertAppBackgroundJobSnapshot(model.jobs, event.job)
-    const isViewingThisJob =
-      model.rightPaneMode === "jobs" && model.activeJobId === event.job.id
-    const transitionedToTerminal =
-      prevJob?.status === "running" && event.job.status !== "running"
+    const isViewingThisJob = model.rightPaneMode === "jobs" && model.activeJobId === event.job.id
+    const transitionedToTerminal = prevJob?.status === "running" && event.job.status !== "running"
     const previewChanged =
       event.job.outputPreview.length > 0 &&
       event.job.outputPreview !== (prevJob?.outputPreview ?? "")
@@ -669,9 +676,7 @@ export const applyWorkerEvent = (
           ? { jobStoppingId: null }
           : {})
       },
-      commands: shouldRefreshDetail
-        ? [fetchAppJobDetailCmd.make({ jobId: event.job.id })]
-        : []
+      commands: shouldRefreshDetail ? [fetchAppJobDetailCmd.make({ jobId: event.job.id })] : []
     }
   }
 
@@ -743,7 +748,10 @@ export const applyWorkerEvent = (
         existing !== undefined
           ? upsertConversationChronological(model.conversations, {
               ...existing,
-              updatedMs: Math.max(existing.updatedMs, latestMs > 0 ? latestMs : at > 0 ? at : Date.now())
+              updatedMs: Math.max(
+                existing.updatedMs,
+                latestMs > 0 ? latestMs : at > 0 ? at : Date.now()
+              )
             })
           : model.conversations
       return {
@@ -992,8 +1000,7 @@ export const applyWorkerEvent = (
       closeRunningThoughts(activity, at)
       replyRawText += event.text
 
-      const throttled =
-        lastDeliveryAt >= 0 && at - lastDeliveryAt < ASSISTANT_DELIVERY_THROTTLE_MS
+      const throttled = lastDeliveryAt >= 0 && at - lastDeliveryAt < ASSISTANT_DELIVERY_THROTTLE_MS
       const streamable = streamableAssistantPrefix(replyRawText)
       if (!throttled && streamable.length > replyText.length) {
         replyText = streamable
@@ -1213,6 +1220,10 @@ export const applyWorkerEvent = (
     }
   }
 
+  const sanitizedEndedProvenance =
+    event.kind === "ended"
+      ? sanitizeCapabilityProvenanceList(event.capabilityProvenance)
+      : undefined
   const nextMessages = [...workingModel.messages]
   const { statusPhase: _prevPhase, statusDetail: _prevDetail, ...lastBase } = last
   nextMessages[lastIdx] = {
@@ -1226,6 +1237,9 @@ export const applyWorkerEvent = (
     durationMs,
     ...(messageModel !== undefined ? { model: messageModel } : {}),
     ...(messageStats !== undefined ? { stats: messageStats } : {}),
+    ...(sanitizedEndedProvenance !== undefined
+      ? { capabilityProvenance: sanitizedEndedProvenance }
+      : {}),
     ...(statusPhase !== undefined ? { statusPhase } : {}),
     ...(statusDetail !== undefined ? { statusDetail } : {}),
     ...(event.kind === "ended" && (event.ending === "interrupted" || event.ending === "stopped")

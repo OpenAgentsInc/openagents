@@ -13,6 +13,7 @@ import {
   GOAL_VERIFICATION_RECEIPT_KIND,
   parseGoalVerificationReceipt
 } from "./goal-verification.ts"
+import { sanitizeCapabilityProvenanceList, type CapabilityProvenanceItem } from "./plugin-vnext.ts"
 import { stripInternalCoordinatorPreamble } from "./project-chats.ts"
 import {
   CC_EV_APPROVAL,
@@ -63,10 +64,7 @@ import {
   RUNTIME_HANDOFF_STOP_REASON,
   TARGET_HANDOFF_STOP_REASON
 } from "./context-handoff.ts"
-import {
-  ConversationAccessSchema,
-  type ConversationAccess
-} from "./conversation-access.ts"
+import { ConversationAccessSchema, type ConversationAccess } from "./conversation-access.ts"
 
 export { ConversationAccessSchema, type ConversationAccess }
 import {
@@ -154,11 +152,7 @@ export const CloudUsage = Schema.Struct({
 })
 export type CloudUsage = typeof CloudUsage.Type
 
-export const EncryptionTierWireSchema = Schema.Literals([
-  "e2ee_pq",
-  "pro_cloud_cmek",
-  "pro_tee"
-])
+export const EncryptionTierWireSchema = Schema.Literals(["e2ee_pq", "pro_cloud_cmek", "pro_tee"])
 export type EncryptionTierWire = typeof EncryptionTierWireSchema.Type
 
 export const CloudChatEvent = Schema.Struct({
@@ -392,8 +386,7 @@ const HEX_32 = /^[0-9a-f]{32}$/
 export const isConversationId = (id: string): boolean =>
   UUID_RE.test(id) || (id.startsWith("cnv_") && HEX_32.test(id.slice(4)))
 
-export const isTurnId = (id: string): boolean =>
-  id.startsWith("trn_") && HEX_32.test(id.slice(4))
+export const isTurnId = (id: string): boolean => id.startsWith("trn_") && HEX_32.test(id.slice(4))
 
 const randomHex16 = (): string => {
   const bytes = new Uint8Array(16)
@@ -480,7 +473,11 @@ export const admitSandboxTurn = (opts: {
   readonly ttlSeconds: number
   readonly spentMc: number
   readonly committedMc: number
-}): { readonly code: SandboxAdmissionCode; readonly effectiveTtlSeconds: number; readonly reason: string } => {
+}): {
+  readonly code: SandboxAdmissionCode
+  readonly effectiveTtlSeconds: number
+  readonly reason: string
+} => {
   if (opts.kind !== "person" && opts.kind !== "dev") {
     return {
       code: "unauth",
@@ -536,6 +533,41 @@ export const admitSandboxTurn = (opts: {
 }
 
 // ---- Mappers between mcworker-wire and openagents.chat.event.v2 ----
+
+export const CAPABILITY_PROVENANCE_TOOL_NAME = "capability_provenance" as const
+
+export const parseCapabilityProvenanceFromCloudEvent = (ev: {
+  readonly toolName?: string | undefined
+  readonly toolArgs?: string | undefined
+}): ReadonlyArray<CapabilityProvenanceItem> | undefined => {
+  if (!ev.toolArgs) return undefined
+  if (ev.toolName === CAPABILITY_PROVENANCE_TOOL_NAME) {
+    try {
+      const raw: unknown = JSON.parse(ev.toolArgs)
+      return Array.isArray(raw)
+        ? sanitizeCapabilityProvenanceList(raw as ReadonlyArray<CapabilityProvenanceItem>)
+        : undefined
+    } catch {
+      return undefined
+    }
+  }
+  if (ev.toolName === PROVIDER_USAGE_LIMIT_TOOL_NAME) {
+    try {
+      const raw: unknown = JSON.parse(ev.toolArgs)
+      if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+        const embedded = (raw as Record<string, unknown>)["capabilityProvenance"]
+        if (Array.isArray(embedded)) {
+          return sanitizeCapabilityProvenanceList(
+            embedded as ReadonlyArray<CapabilityProvenanceItem>
+          )
+        }
+      }
+    } catch {
+      return undefined
+    }
+  }
+  return undefined
+}
 
 export const workerEventToCloudEventInput = (
   ev: WorkerEvent,
@@ -609,16 +641,31 @@ export const workerEventToCloudEventInput = (
           decodeMs: ev.decodeMs,
           ...(ev.costUsdMicros !== undefined ? { costUsdMicros: ev.costUsdMicros } : {})
         },
-        ...(ev.costUsdMicros !== undefined ? { costMsat: Math.max(0, Math.trunc(ev.costUsdMicros)) } : {}),
+        ...(ev.costUsdMicros !== undefined
+          ? { costMsat: Math.max(0, Math.trunc(ev.costUsdMicros)) }
+          : {}),
         createdAtMs: nowMs
       }
     case "ended": {
+      const safeProvenance = sanitizeCapabilityProvenanceList(ev.capabilityProvenance)
+      const provFields =
+        safeProvenance !== undefined
+          ? {
+              toolName: CAPABILITY_PROVENANCE_TOOL_NAME,
+              toolArgs: JSON.stringify(safeProvenance)
+            }
+          : {}
       if (ev.ending === "cancelled" || ev.ending === "stopped") {
-        return { kind: "cancelled", text: ev.text, stopReason: ev.ending, createdAtMs: nowMs }
+        return {
+          kind: "cancelled",
+          text: ev.text,
+          stopReason: ev.ending,
+          ...provFields,
+          createdAtMs: nowMs
+        }
       }
       if (ev.ending === "usage_limit" || ev.usageLimit !== undefined) {
-        const limit =
-          ev.usageLimit ??
+        const limit = ev.usageLimit ??
           classifyProviderUsageLimit({
             ending: ev.ending,
             text: ev.text,
@@ -632,12 +679,31 @@ export const workerEventToCloudEventInput = (
             retryable: true,
             ...(ev.resetAtMs !== undefined ? { resetAtMs: ev.resetAtMs } : {})
           }
-        return encodeUsageLimitCloudEvent(limit, { createdAtMs: nowMs })
+        const encodedLimit = encodeUsageLimitCloudEvent(limit, { createdAtMs: nowMs })
+        return safeProvenance !== undefined
+          ? {
+              ...encodedLimit,
+              toolArgs: JSON.stringify({ ...limit, capabilityProvenance: safeProvenance })
+            }
+          : encodedLimit
       }
       if (ev.ending === "failed" || ev.ending === "bad_replies" || ev.ending === "no_capacity") {
-        return { kind: "failed", text: ev.text, stopReason: ev.ending, failed: true, createdAtMs: nowMs }
+        return {
+          kind: "failed",
+          text: ev.text,
+          stopReason: ev.ending,
+          failed: true,
+          ...provFields,
+          createdAtMs: nowMs
+        }
       }
-      return { kind: "completed", text: ev.text, stopReason: ev.ending, createdAtMs: nowMs }
+      return {
+        kind: "completed",
+        text: ev.text,
+        stopReason: ev.ending,
+        ...provFields,
+        createdAtMs: nowMs
+      }
     }
     case "subagent":
       return ev.status === "running"
@@ -702,12 +768,12 @@ export const foldCloudEventsToSnapshot = (
   sessionId: string,
   conv:
     | (Pick<ConversationSummary, "title" | "workspace" | "lastEventId" | "teamId" | "projectId"> & {
-      readonly executionTarget?: "cloud" | "desktop" | undefined
-      readonly desktopHostId?: string | undefined
-      readonly branchName?: string | undefined
-      readonly updatedAtMs?: number | undefined
-      readonly isShared?: boolean | undefined
-    })
+        readonly executionTarget?: "cloud" | "desktop" | undefined
+        readonly desktopHostId?: string | undefined
+        readonly branchName?: string | undefined
+        readonly updatedAtMs?: number | undefined
+        readonly isShared?: boolean | undefined
+      })
     | null,
   events: ReadonlyArray<CloudChatEvent>,
   opts?: {
@@ -839,11 +905,15 @@ export const foldCloudEventsToSnapshot = (
           phaseDetail = null
         } else if (ev.stopReason.startsWith("route:connected_device:")) {
           const targetLabel = ev.stopReason.slice("route:connected_device:".length).trim()
-          phase = targetLabel.length > 0 ? `Delegating to ${targetLabel}…` : "Delegating to connected computer…"
+          phase =
+            targetLabel.length > 0
+              ? `Delegating to ${targetLabel}…`
+              : "Delegating to connected computer…"
           phaseDetail = null
         } else if (ev.stopReason.startsWith("route:hybrid:")) {
           const targetLabel = ev.stopReason.slice("route:hybrid:".length).trim()
-          phase = targetLabel.length > 0 ? `Starting sandbox & ${targetLabel}…` : "Starting sandbox…"
+          phase =
+            targetLabel.length > 0 ? `Starting sandbox & ${targetLabel}…` : "Starting sandbox…"
           phaseDetail = null
         } else if (ev.stopReason === "desktop_only") {
           phase = "Checking connected computers…"
@@ -899,8 +969,7 @@ export const foldCloudEventsToSnapshot = (
       }
       case "tool_call":
       case "tool_progress": {
-        const isView =
-          ev.toolName.toLowerCase() === "read" || ev.toolName.toLowerCase() === "view"
+        const isView = ev.toolName.toLowerCase() === "read" || ev.toolName.toLowerCase() === "view"
         const cmd = isView ? "" : normalizeCloudToolCommand(ev.toolName, ev.toolArgs)
         const viewPath = isView ? ev.toolArgs : ""
         if (cmd.length > 0 || viewPath.length > 0) {
@@ -921,8 +990,7 @@ export const foldCloudEventsToSnapshot = (
       case "tool_result": {
         const tail = ensureAssistant(turnNum, eventTimeMs, eventModel)
         toolSeq += 1
-        const isView =
-          ev.toolName.toLowerCase() === "read" || ev.toolName.toLowerCase() === "view"
+        const isView = ev.toolName.toLowerCase() === "read" || ev.toolName.toLowerCase() === "view"
         const exitCode =
           ev.stopReason === "timeout"
             ? -1
@@ -1023,16 +1091,21 @@ export const foldCloudEventsToSnapshot = (
         const last = messages[messages.length - 1]
         const ending = ev.stopReason || (ev.kind === "completed" ? "finished" : ev.kind)
         const recordedStats = turnStats.get(turnNum)
+        const endedProvenance = parseCapabilityProvenanceFromCloudEvent(ev)
         if (last && last.role === "assistant" && last.streaming) {
           const settled = settleMessageActivity(last, {
             ending,
             finalText: ev.text,
             nowMs: eventTimeMs
           })
-          messages[messages.length - 1] =
+          const withStats =
             settled.stats === undefined && recordedStats !== undefined
               ? { ...settled, stats: recordedStats }
               : settled
+          messages[messages.length - 1] =
+            endedProvenance !== undefined
+              ? { ...withStats, capabilityProvenance: endedProvenance }
+              : withStats
         } else if (ev.text.length > 0) {
           msgSeq += 1
           messages.push({
@@ -1045,15 +1118,26 @@ export const foldCloudEventsToSnapshot = (
             activity: [],
             ...(eventModel.length > 0 ? { model: eventModel } : {}),
             ...(recordedStats !== undefined ? { stats: recordedStats } : {}),
+            ...(endedProvenance !== undefined ? { capabilityProvenance: endedProvenance } : {}),
             ending,
             streaming: false
           })
+        } else if (
+          last &&
+          last.role === "assistant" &&
+          last.turn === turnNum &&
+          endedProvenance !== undefined
+        ) {
+          messages[messages.length - 1] = {
+            ...last,
+            capabilityProvenance: endedProvenance
+          }
         }
         pendingPermit = null
         status = "ready"
         phase = null
         phaseDetail = null
-        lastError = ev.kind === "failed" ? (ev.text || ending) : null
+        lastError = ev.kind === "failed" ? ev.text || ending : null
         break
       }
       case "unknown": {
@@ -1258,13 +1342,12 @@ export const collectMessageParticipants = (
   return Array.from(byId.values())
 }
 
-export const formatMultiplayerSpeakerTask = (
-  task: string,
-  speaker: MessageAuthor
-): string => {
+export const formatMultiplayerSpeakerTask = (task: string, speaker: MessageAuthor): string => {
   const name = speaker.name.trim()
   if (name.length === 0) return task
-  const tag = speaker.email?.trim() ? `[Speaker: ${name} <${speaker.email.trim()}>]` : `[Speaker: ${name}]`
+  const tag = speaker.email?.trim()
+    ? `[Speaker: ${name} <${speaker.email.trim()}>]`
+    : `[Speaker: ${name}]`
   return `${tag}\n${task}`
 }
 

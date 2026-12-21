@@ -1,4 +1,5 @@
 import { type Command, type Component } from "effect/ui"
+import { sanitizeCapabilityProvenanceList } from "@openagentsinc/shared/plugin-vnext.ts"
 import { type ActivityItem } from "@openagentsinc/shared/wire.ts"
 import { generateAppUuid } from "../services/AppConvexSync.ts"
 import {
@@ -12,16 +13,9 @@ import {
   type AppThreadSnapshot,
   type AppWorkerEvent
 } from "./schemas.ts"
-import {
-  upsertConversationChronological,
-  writeCachedAppMsgStats
-} from "./helpers.ts"
+import { upsertConversationChronological, writeCachedAppMsgStats } from "./helpers.ts"
 import { type AppMsg } from "./msg.ts"
-import {
-  clearAppStreamDeltaBuffer,
-  queueAppStreamDelta,
-  scanByMessageId
-} from "./bridge.ts"
+import { clearAppStreamDeltaBuffer, queueAppStreamDelta, scanByMessageId } from "./bridge.ts"
 import {
   HydrateAppConvex,
   SaveAppAssistantTurn,
@@ -514,8 +508,7 @@ export const flushMessagesForStash = (
 export const stashForegroundIfBusy = (
   model: AppModel
 ): Readonly<Record<string, AppThreadSnapshot>> => {
-  const preserveOfflineThread =
-    model.authState === "local_only" && model.messages.length > 0
+  const preserveOfflineThread = model.authState === "local_only" && model.messages.length > 0
   if (
     model.conversationId.length === 0 ||
     (!model.submitting && !model.streaming && !preserveOfflineThread)
@@ -614,7 +607,55 @@ export const applyBackgroundWorkerEvent = (
   if (!bg || bg.messages.length === 0) return { model, commands: [] }
   const lastIdx = bg.messages.length - 1
   const last = bg.messages[lastIdx]
-  if (!last || last.role !== "assistant") return { model, commands: [] }
+  if (!last || last.role !== "assistant") {
+    if (event.kind !== "ended") return { model, commands: [] }
+    const appendedProv = sanitizeCapabilityProvenanceList(event.capabilityProvenance)
+    if (event.text.trim().length === 0 && appendedProv === undefined) {
+      return { model, commands: [] }
+    }
+    const appendedSeq = model.nextSeq + 1
+    const isErrAppend =
+      event.ending === "error" ||
+      event.ending === "failed" ||
+      event.ending === "usage_limit" ||
+      event.ending === "auth_required"
+    const resolvedModelAppend = event.stats?.model || model.selectedModel
+    const appendedMsg: AppMessage = {
+      id: `msg-${appendedSeq}`,
+      role: "assistant",
+      text: isErrAppend ? "" : event.text,
+      rawText: isErrAppend ? "" : event.text,
+      activity: [],
+      errorText: isErrAppend ? event.text.trim() : "",
+      startedAtMs: at > 0 ? at : Date.now(),
+      durationMs: null,
+      ...(resolvedModelAppend ? { model: resolvedModelAppend } : {}),
+      ...(event.stats !== undefined
+        ? { stats: { ...event.stats, model: resolvedModelAppend } }
+        : {}),
+      ...(appendedProv !== undefined ? { capabilityProvenance: appendedProv } : {}),
+      ...(event.ending === "interrupted" || event.ending === "stopped" ? { stopped: true } : {}),
+      streaming: false,
+      fadeActive: false
+    }
+    return {
+      model: {
+        ...model,
+        nextSeq: appendedSeq,
+        backgroundThreads: {
+          ...model.backgroundThreads,
+          [targetConvId]: {
+            ...bg,
+            activeTurnId: "",
+            submitting: false,
+            streaming: false,
+            messages: [...bg.messages, appendedMsg]
+          }
+        }
+      },
+      commands: []
+    }
+  }
 
   let nextSeq = model.nextSeq
   const activity = [...last.activity]
@@ -888,7 +929,11 @@ export const applyBackgroundWorkerEvent = (
           commands
         }
       }
-      if (model.authState === "signed_in" && bg.conversationId.length > 0 && bg.activeTurnId.length > 0) {
+      if (
+        model.authState === "signed_in" &&
+        bg.conversationId.length > 0 &&
+        bg.activeTurnId.length > 0
+      ) {
         commands.push(
           SaveAppAssistantTurn.make({
             conversationId: bg.conversationId,
@@ -914,6 +959,10 @@ export const applyBackgroundWorkerEvent = (
     }
   }
 
+  const sanitizedBgProvenance =
+    event.kind === "ended"
+      ? sanitizeCapabilityProvenanceList(event.capabilityProvenance)
+      : undefined
   const nextMessages = [...bg.messages]
   const { statusPhase: _prevBgPhase, statusDetail: _prevBgDetail, ...lastBgBase } = last
   nextMessages[lastIdx] = {
@@ -927,6 +976,7 @@ export const applyBackgroundWorkerEvent = (
     durationMs,
     ...(messageModel !== undefined ? { model: messageModel } : {}),
     ...(messageStats !== undefined ? { stats: messageStats } : {}),
+    ...(sanitizedBgProvenance !== undefined ? { capabilityProvenance: sanitizedBgProvenance } : {}),
     ...(statusPhase !== undefined ? { statusPhase } : {}),
     ...(statusDetail !== undefined ? { statusDetail } : {}),
     ...(event.kind === "ended" && (event.ending === "interrupted" || event.ending === "stopped")
