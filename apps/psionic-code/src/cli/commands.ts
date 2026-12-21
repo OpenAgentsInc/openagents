@@ -349,7 +349,8 @@ export const SharedFlags = {
     }
     return (["user", "project", "local"] as const).filter((s) => seen.has(s))
   }, "Restrict settings layers: user,project,local"),
-  worktree: CliFlag.optionalValue("worktree", "name").pipe(Flag.withAlias("w"), Flag.withDescription("Start session in an isolated git worktree")),
+  worktree: CliFlag.optionalValue("worktree", "name").pipe(Flag.withAlias("w"), Flag.withDescription("Start session in an isolated git worktree (headless runs report path, branch & merge/cleanup commands)")),
+  worktreeCleanup: CliFlag.boolOpt("worktree-cleanup", "Remove an isolated --worktree and branch on clean exit if no changes remain"),
   tmux: Flag.String("tmux").pipe(Flag.withOptionalValue(""), Flag.withMetavar("classic"), Flag.mapTryCatch((raw): true | "classic" => {
     const val = raw.trim().toLowerCase()
     if (val === "classic") return "classic"
@@ -457,13 +458,38 @@ const completionSubcommands = [
 ] as const
 const pluginSubcommands = [
   mcpSub("list", "List installed and workspace-discovered plugins"),
-  mcpSub("inspect", "Inspect plugin manifest tier, token budget, and quarantine state"),
+  Spec.make("inspect", {
+    description: "Inspect an installed or bundled plugin's manifest tier, token budget, and quarantine state",
+    params: {
+      args: Argument.String("plugin-id").pipe(
+        Argument.withDescription("Installed or bundled plugin ID (<namespace>/<name>, e.g. psionic/core-filesystem)"),
+        Argument.variadic()
+      )
+    },
+    examples: [
+      { command: `${PSIONIC_CODE_BIN} plugin inspect psionic/core-filesystem`, description: "Inspect a bundled or installed plugin by ID" },
+      { command: `${PSIONIC_CODE_BIN} plugin inspect acme/linter --json`, description: "Emit machine-readable plugin metadata JSON" }
+    ]
+  }),
   mcpSub("install", "Verify and unpack a plugin bundle into the local blob store"),
   mcpSub("enable", "Enable an installed plugin for a configuration scope"),
   mcpSub("disable", "Disable a plugin for a configuration scope"),
   mcpSub("approve", "Approve a quarantined hook, MCP stdio server, shim, or mod"),
   mcpSub("remove", "Uninstall a plugin and prune unreferenced blobs"),
-  mcpSub("validate", "Run Manifest v2, SkillScan, and sandbox smoke checks"),
+  Spec.make("validate", {
+    description: "Validate a local plugin directory path or installed plugin ID (Manifest v2, SkillScan, skills-guard-v19, and sandbox smoke checks)",
+    params: {
+      args: Argument.String("path-or-plugin-id").pipe(
+        Argument.withDescription("Plugin directory path (default: .) or installed/bundled plugin ID (<namespace>/<name>)"),
+        Argument.variadic()
+      )
+    },
+    examples: [
+      { command: `${PSIONIC_CODE_BIN} plugin validate ./my-plugin`, description: "Validate a local candidate plugin directory" },
+      { command: `${PSIONIC_CODE_BIN} plugin validate psionic/core-filesystem`, description: "Validate an installed or bundled plugin by ID" },
+      { command: `${PSIONIC_CODE_BIN} plugin validate ./my-plugin --json`, description: "Emit machine-readable validation report JSON" }
+    ]
+  }),
   mcpSub("test", "Run candidate plugin contract and rollback assertions"),
   mcpSub("eval", "Run Psionic Gym paired with-without ablation benchmark")
 ] as const
@@ -524,6 +550,10 @@ const SUBCOMMAND_RELEVANT_INHERITED_FLAGS: Readonly<Record<string, ReadonlyArray
   acp: ["cwd", "model", "effort", "permission-mode", "server", "standalone", "local", ...(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ ? ["cloud"] : [])],
   completion: ["output", "cwd"],
   doctor: ["cwd", "json", "verbose", "trust-workspace"],
+  plugin: ["json", "cwd"],
+  "plugin list": ["json", "cwd"],
+  "plugin inspect": ["json", "cwd"],
+  "plugin validate": ["json", "cwd"],
   daemon: ["daemon-dir", "port", "daemon-port", "json"],
   "daemon start": ["daemon-dir", "port", "daemon-port", "json"],
   "daemon status": ["daemon-dir", "json"],
@@ -834,7 +864,17 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
     Spec.make("replay-policy", { description: "Replay ATIF-v2.0 traces under a PolicyManifest ($0 executor)", params: { traces: CliFlag.rawOpt("traces", "Path to ATIF trace file or directory"), exportLora: CliFlag.rawOpt("export-lora", "Write calibration LoRA JSONL rows"), exportNipOpt: CliFlag.rawOpt("export-nip-opt", "Write signed NIP-OPT JSON record") } }),
     leafSub("acp", "Run bidirectional ACP JSON-RPC 2.0 server over stdio"),
     Spec.make("mcp", { description: "Manage MCP servers (mcp <add|add-json|remove|list|get|reset-project-choices> or serve)", commands: [leafSub("serve", "Run MCP stdio JSON-RPC 2.0 server exposing workspace tools"), mcpSub("add", "Register an MCP server"), mcpSub("add-json", "Register an MCP server from raw JSON"), mcpSub("remove", "Remove a configured MCP server"), mcpSub("list", "List configured MCP servers"), mcpSub("get", "Inspect a configured MCP server"), mcpSub("reset-project-choices", "Reset saved project MCP approval choices")] }),
-    Spec.make("plugin", { aliases: ["plugins"], description: "Manage 4-tier plugins, quarantine, and Psionic Gym verification", params: { args: Argument.String("args").pipe(Argument.variadic()) }, commands: pluginSubcommands }),
+    Spec.make("plugin", {
+      aliases: ["plugins"],
+      description: "Manage 4-tier plugins, quarantine, and Psionic Gym verification",
+      params: { args: Argument.String("args").pipe(Argument.variadic()) },
+      commands: pluginSubcommands,
+      examples: [
+        { command: `${PSIONIC_CODE_BIN} plugin list`, description: "List installed, bundled, and workspace-discovered plugins" },
+        { command: `${PSIONIC_CODE_BIN} plugin inspect psionic/core-filesystem`, description: "Inspect plugin manifest tier, digest, and quarantine state" },
+        { command: `${PSIONIC_CODE_BIN} plugin validate ./my-plugin`, description: "Validate a local plugin directory or installed plugin ID" }
+      ]
+    }),
     Spec.make("cap", { description: "Invoke or inspect admitted plugin capabilities (cap <list|schema|namespace fn>)", params: { args: Argument.String("args").pipe(Argument.variadic()) }, commands: capSubcommands }),
     Spec.make("completion", {
       aliases: ["completions"],

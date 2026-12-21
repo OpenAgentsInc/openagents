@@ -307,6 +307,7 @@ export interface ParsedCliArgs {
   readonly settingsArgs?: ReadonlyArray<string> | undefined
   readonly settingSources?: ReadonlyArray<SettingSourceName> | undefined
   readonly worktree?: string | true | undefined
+  readonly worktreeCleanup?: boolean | undefined
   readonly tmux?: true | "classic" | undefined
   readonly verbose?: boolean | undefined
   readonly debug?: string | true | undefined
@@ -449,6 +450,7 @@ export function extractSharedCliArgs(shared: SharedConfigInput): Omit<ParsedCliA
     settingsArgs: shared.settings.length > 0 ? [...shared.settings] : undefined,
     settingSources: opt(shared.settingSources),
     worktree: opt(shared.worktree),
+    worktreeCleanup: opt(shared.worktreeCleanup),
     tmux: opt(shared.tmux),
     verbose: opt(shared.verbose),
     debug: rawDebug !== undefined ? rawDebug : debugFile || debugToStderr ? true : undefined,

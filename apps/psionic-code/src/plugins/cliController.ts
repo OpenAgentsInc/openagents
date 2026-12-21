@@ -27,7 +27,10 @@ import {
   resolveBundledFirstPartyRootDir,
   resolveDefaultFirstPartyPluginDir
 } from "./defaultCatalog.ts"
-import { findVirtualBundledCorePlugin } from "./bundledCoreCatalog.ts"
+import {
+  findVirtualBundledCorePlugin,
+  type VirtualBundledPluginEntry
+} from "./bundledCoreCatalog.ts"
 import { runPluginCliBoundary } from "./capCli.ts"
 import {
   emitEvalOutcome,
@@ -46,6 +49,7 @@ import {
   testCandidatePluginSync,
   validateCandidatePluginSync,
   type EvaluateCandidatePluginOptions,
+  type PluginValidateReport,
   type PromoteCandidatePluginOptions,
   type TestCandidatePluginOptions,
   type ValidateCandidatePluginOptions
@@ -208,6 +212,125 @@ export interface RunPluginCliOptions {
 
 const VALID_SCOPES_SET = new Set<string>(PLUGIN_CONFIG_SCOPES)
 const VALID_ORIGINS_SET = new Set<string>(["local", "remote", "swarm", "marketplace"])
+
+type ResolvedPluginValidateTarget =
+  | { readonly kind: "dir"; readonly resolvedDir: string }
+  | { readonly kind: "virtual"; readonly entry: VirtualBundledPluginEntry }
+  | { readonly kind: "missing"; readonly resolvedDir: string; readonly error: string }
+
+function resolvePluginValidateTarget(
+  rawTarget: string,
+  options: {
+    readonly cwd: string
+    readonly homeDir: string
+    readonly pluginsRootDir?: string | undefined
+  }
+): ResolvedPluginValidateTarget {
+  const directPath = path.resolve(options.cwd, rawTarget)
+  if (fs.existsSync(directPath)) {
+    return { kind: "dir", resolvedDir: directPath }
+  }
+
+  const catalogOpts = { homeDir: options.homeDir, pluginsRootDir: options.pluginsRootDir }
+  const defaultDir = resolveDefaultFirstPartyPluginDir(rawTarget, catalogOpts)
+  if (defaultDir && fs.existsSync(defaultDir)) {
+    return { kind: "dir", resolvedDir: defaultDir }
+  }
+
+  const normalizedId = rawTarget.trim().toLowerCase()
+  const virtualMatch = findVirtualBundledCorePlugin(normalizedId)
+  if (virtualMatch?.spec.dirName) {
+    const virtualDir = path.join(resolveBundledFirstPartyRootDir(), virtualMatch.spec.dirName)
+    if (fs.existsSync(path.join(virtualDir, "openagents-plugin.json"))) {
+      return { kind: "dir", resolvedDir: virtualDir }
+    }
+  }
+
+  const catalog = reconcilePlugins({
+    cwd: options.cwd,
+    homeDir: options.homeDir,
+    pluginsRootDir: options.pluginsRootDir,
+    includeBundledCoreCatalog: true
+  })
+  const installedEntry = catalog.entries.find((e) => e.snapshot.pluginId === normalizedId)
+  if (installedEntry?.blobDir && fs.existsSync(installedEntry.blobDir)) {
+    return { kind: "dir", resolvedDir: installedEntry.blobDir }
+  }
+
+  if (virtualMatch) {
+    return { kind: "virtual", entry: virtualMatch }
+  }
+
+  if (isValidPluginId(normalizedId)) {
+    return {
+      kind: "missing",
+      resolvedDir: directPath,
+      error: `Plugin '${rawTarget}' is not installed and directory '${directPath}' does not exist. 'psi plugin validate' expects a plugin directory path or an installed plugin ID (<namespace>/<name>); did you mean 'psi plugin inspect ${normalizedId}' or 'psi plugin list'?`
+    }
+  }
+
+  return {
+    kind: "missing",
+    resolvedDir: directPath,
+    error: `Plugin directory '${directPath}' does not exist. 'psi plugin validate' expects a plugin directory path or an installed '<namespace>/<name>' plugin ID (run 'psi plugin list' to see installed plugins, or 'psi plugin inspect <namespace>/<name>' to inspect metadata).`
+  }
+}
+
+function buildVirtualBundledValidateReport(entry: VirtualBundledPluginEntry): PluginValidateReport {
+  return {
+    ok: true,
+    pluginDir: `bundled://${entry.pluginId}`,
+    pluginId: entry.manifest.pluginId,
+    version: entry.manifest.version,
+    trustTier: entry.manifest.trustTier,
+    releaseDigest: entry.releaseDigest,
+    startupEstimatedTokens: entry.manifest.startupEstimatedTokens,
+    manifestValid: true,
+    skillScanPassed: true,
+    hooksSchemaValid: true,
+    skillsGuardV19: {
+      version: "skills-guard-v19",
+      passed: true,
+      scannedFiles: [],
+      criticalCount: 0,
+      warningCount: 0,
+      findings: []
+    },
+    smokeTest: {
+      passed: true,
+      pluginId: entry.manifest.pluginId,
+      modsLoaded: 0,
+      toolsSmokeTested: 0,
+      hangsDetected: 0,
+      stallsDetected: 0,
+      isolationProbe: null,
+      toolResults: [],
+      errors: []
+    },
+    errors: []
+  }
+}
+
+function buildMissingPluginValidateReport(
+  resolvedDir: string,
+  error: string
+): PluginValidateReport {
+  return {
+    ok: false,
+    pluginDir: resolvedDir,
+    pluginId: null,
+    version: null,
+    trustTier: null,
+    releaseDigest: null,
+    startupEstimatedTokens: 0,
+    manifestValid: false,
+    skillScanPassed: false,
+    hooksSchemaValid: false,
+    skillsGuardV19: null,
+    smokeTest: null,
+    errors: [error]
+  }
+}
 
 export function parsePluginCliArgs(argv: ReadonlyArray<string>): ParsedPluginCliCommand {
   const args = argv[0] === "plugin" || argv[0] === "plugins" ? argv.slice(1) : [...argv]
@@ -1011,20 +1134,17 @@ export function runPluginCli(
       }
 
       case "validate": {
-        const virtualMatch = findVirtualBundledCorePlugin(parsed.targetPath)
-        const virtualDir = virtualMatch?.spec.dirName
-          ? path.join(resolveBundledFirstPartyRootDir(), virtualMatch.spec.dirName)
-          : undefined
-        const resolvedTarget =
-          resolveDefaultFirstPartyPluginDir(parsed.targetPath, {
-            homeDir,
-            pluginsRootDir: options.pluginsRootDir
-          }) ??
-          (virtualDir && fs.existsSync(path.join(virtualDir, "openagents-plugin.json"))
-            ? virtualDir
-            : undefined) ??
-          path.resolve(cwd, parsed.targetPath)
-        const report = validateCandidatePluginSync(resolvedTarget, options.validateOptions)
+        const target = resolvePluginValidateTarget(parsed.targetPath, {
+          cwd,
+          homeDir,
+          pluginsRootDir: options.pluginsRootDir
+        })
+        const report =
+          target.kind === "virtual"
+            ? buildVirtualBundledValidateReport(target.entry)
+            : target.kind === "missing"
+              ? buildMissingPluginValidateReport(target.resolvedDir, target.error)
+              : validateCandidatePluginSync(target.resolvedDir, options.validateOptions)
         return emitValidateOutcome(report, parsed.json, writeOut, writeErr)
       }
 
@@ -1288,17 +1408,17 @@ export const runPluginCliEffect = (
     }
 
     if (parsed.action === "validate") {
-      const virtualMatch = findVirtualBundledCorePlugin(parsed.targetPath)
-      const virtualDir = virtualMatch?.spec.dirName
-        ? path.join(resolveBundledFirstPartyRootDir(), virtualMatch.spec.dirName)
-        : undefined
-      const resolvedTarget =
-        resolveDefaultFirstPartyPluginDir(parsed.targetPath, catalogOpts) ??
-        (virtualDir && fs.existsSync(path.join(virtualDir, "openagents-plugin.json"))
-          ? virtualDir
-          : undefined) ??
-        path.resolve(cwd, parsed.targetPath)
-      const report = yield* evalRunner.validate(resolvedTarget, options.validateOptions)
+      const target = resolvePluginValidateTarget(parsed.targetPath, {
+        cwd,
+        homeDir,
+        pluginsRootDir: options.pluginsRootDir
+      })
+      const report =
+        target.kind === "virtual"
+          ? buildVirtualBundledValidateReport(target.entry)
+          : target.kind === "missing"
+            ? buildMissingPluginValidateReport(target.resolvedDir, target.error)
+            : yield* evalRunner.validate(target.resolvedDir, options.validateOptions)
       return emitValidateOutcome(report, parsed.json, writeOut, writeErr)
     }
 

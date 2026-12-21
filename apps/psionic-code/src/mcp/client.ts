@@ -483,13 +483,14 @@ export class McpManager {
           ]
         : [...this.ephemeralServers, ...pluginSpecs]
     } else {
+      const hasExplicitConfigDir = Boolean(this.env["PSIONIC_CONFIG_DIR"]?.trim())
       const localScopeServers =
-        this.allowManagedMcpServersOnly || !this.trustedWorkspace
+        this.allowManagedMcpServersOnly || (!this.trustedWorkspace && !hasExplicitConfigDir)
           ? []
-          : readLocalScopeMcpConfig(this.cwd)
+          : readLocalScopeMcpConfig(this.cwd, this.env)
       const psionicServers = this.allowManagedMcpServersOnly
         ? []
-        : readPsionicMcpConfig(this.homeDir)
+        : readPsionicMcpConfig(this.homeDir, this.env)
       const discovered = discoverLocalAgentMcpServers({
         ...(this.trustedWorkspace ? { workspaceDir: this.cwd } : {}),
         homeDir: this.homeDir,

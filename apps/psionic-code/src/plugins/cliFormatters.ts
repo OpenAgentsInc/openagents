@@ -35,7 +35,7 @@ export function formatPluginCliHelp(): string {
     "  accept-program <name> [path]  Pin or re-accept a host program SHA-256 digest in binary-pins.json",
     "  list-programs                 List accepted custom program SHA-256 pins",
     "  remove <namespace/name>       Uninstall a plugin and prune unreferenced blobs",
-    "  validate <dir>                Run Manifest v2, SkillScan, skills-guard-v19, and sandbox smoke checks",
+    "  validate <dir|namespace/name> Run Manifest v2, SkillScan, skills-guard-v19, and sandbox smoke checks on a plugin path or installed ID",
     "  test <dir>                    Run contract assertions, HookOnlyCopies, and RollbackToolRegistry checks",
     "  eval <dir>                    Run Psionic Gym paired --ablation with-without (95% Wald CI + ext-eval-v2)",
     "  promote <dir>                 Run 3-trainer Psionic Gym quorum + held-out suite into psionic-defaults",

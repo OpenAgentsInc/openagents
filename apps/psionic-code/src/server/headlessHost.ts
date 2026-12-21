@@ -42,6 +42,7 @@ import {
   HeadlessControlChannel,
   StreamJsonInputReader,
   attachHeadlessSessionObservers,
+  buildHeadlessWorktreeInfo,
   combinePromptWithStdin,
   createHeadlessEventEmitter,
   createObservingFetch,
@@ -49,6 +50,8 @@ import {
   dispatchHeadlessSlashCommandEffect,
   estimateUsageCostUsd,
   extractJsonFromModelOutput,
+  finalizeHeadlessWorktree,
+  formatHeadlessWorktreeNotice,
   installStdoutGuard,
   loadJsonSchemaInput,
   ndjsonSafeStringify,
@@ -63,7 +66,8 @@ import {
   type HeadlessRunOptions,
   type HeadlessSessionObserversHandle,
   type HeadlessSlashDispatchResult,
-  type HeadlessUsage
+  type HeadlessUsage,
+  type HeadlessWorktreeInfo
 } from "./headless/observersAndSlash.ts"
 
 export * from "./headless/observersAndSlash.ts"
@@ -109,6 +113,18 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     writeStdout(`${ndjsonSafeStringify(envelope)}\n`)
   }
 
+  let finalizedWorktreeInfo: HeadlessWorktreeInfo | undefined
+  const resolveWorktreeOnExit = (exitCode: number): HeadlessWorktreeInfo | undefined => {
+    if (!options.worktree) return undefined
+    if (!finalizedWorktreeInfo) {
+      finalizedWorktreeInfo = finalizeHeadlessWorktree(options.worktree, {
+        cleanup: options.worktreeCleanup,
+        exitCode
+      })
+    }
+    return finalizedWorktreeInfo
+  }
+
   const emitEarlyError = (
     exitCode: number,
     error: string,
@@ -116,6 +132,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     provider: string,
     model: string
   ): number => {
+    const wtInfo = resolveWorktreeOnExit(exitCode)
     if (isJsonEnvelope) {
       emitJsonEnvelope({
         schemaVersion: HEADLESS_SCHEMA_VERSION,
@@ -128,6 +145,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         turns: 0,
         usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
         estimatedCostUsd: 0,
+        ...(wtInfo !== undefined ? { worktree: wtInfo } : {}),
         stopReason,
         error
       })
@@ -140,6 +158,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       })
     } else {
       writeStderr(`${error}\n`)
+      if (wtInfo !== undefined) writeStderr(formatHeadlessWorktreeNotice(wtInfo))
     }
     return exitCode
   }
@@ -187,6 +206,8 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       const daemonOutcome = await tryRunAttachedDaemonHeadlessTurn({
         prompt: combinedPrompt,
         cwd: effectiveCwd,
+        worktree: options.worktree,
+        worktreeCleanup: options.worktreeCleanup,
         server: options.server,
         token: options.token,
         standalone: options.standalone,
@@ -619,6 +640,8 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             }
           : undefined
       const extraBudget = budgetState !== undefined ? { budget: budgetState } : {}
+      const wtInfo = resolveWorktreeOnExit(input.exitCode)
+      const extraWorktree = wtInfo !== undefined ? { worktree: wtInfo } : {}
       if (isJsonEnvelope) {
         emitJsonEnvelope({
           schemaVersion: HEADLESS_SCHEMA_VERSION,
@@ -633,6 +656,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           usage,
           estimatedCostUsd,
           ...extraBudget,
+          ...extraWorktree,
           stopReason: input.stopReason,
           ...extraError
         })
@@ -658,6 +682,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             usage,
             estimatedCostUsd,
             ...extraBudget,
+            ...extraWorktree,
             stopReason: input.stopReason,
             ...extraError
           })
@@ -685,6 +710,8 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         })
       } else {
         writeStderr(`\nAborted${receivedSignal ? ` (${receivedSignal})` : ""}.\n`)
+        const wtInfo = resolveWorktreeOnExit(code)
+        if (wtInfo !== undefined) writeStderr(formatHeadlessWorktreeNotice(wtInfo))
       }
       return code
     }
@@ -751,7 +778,8 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
                 mcpServers: connectedMcpServers,
                 mcpToolCount: mcpManager.getWorkspaceTools().length
               }
-            : {})
+            : {}),
+          ...(options.worktree ? { worktree: buildHeadlessWorktreeInfo(options.worktree) } : {})
         })
       }
 
@@ -872,6 +900,8 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           })
         } else {
           writeStderr(`${detail}\n`)
+          const wtInfo = resolveWorktreeOnExit(1)
+          if (wtInfo !== undefined) writeStderr(formatHeadlessWorktreeNotice(wtInfo))
         }
         return 1
       }
@@ -1204,6 +1234,8 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             })
           } else {
             writeStderr(`${exit.error.message}\n`)
+            const wtInfo = resolveWorktreeOnExit(1)
+            if (wtInfo !== undefined) writeStderr(formatHeadlessWorktreeNotice(wtInfo))
           }
           return 1
         }
@@ -1424,6 +1456,8 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
                 })
               } else {
                 writeStderr(`${errMsg}\n`)
+                const wtInfo = resolveWorktreeOnExit(1)
+                if (wtInfo !== undefined) writeStderr(formatHeadlessWorktreeNotice(wtInfo))
               }
               return 1
             }
@@ -1507,6 +1541,9 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           includeStructuredOutput: true,
           useActiveEndpoint: true
         })
+      } else {
+        const wtInfo = resolveWorktreeOnExit(0)
+        if (wtInfo !== undefined) writeStderr(formatHeadlessWorktreeNotice(wtInfo))
       }
 
       return 0

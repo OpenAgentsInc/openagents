@@ -13,6 +13,10 @@ import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { ServerConnection } from "@openagentsinc/agent/client/index.ts"
 import {
+  finalizeIsolatedWorktree,
+  type IsolatedWorktreeHandle
+} from "../chat/worktreeIsolation.ts"
+import {
   DEFAULT_CONTROL_REQUEST_TIMEOUT_MS,
   HEADLESS_SCHEMA_VERSION,
   parseHeadlessStreamInputLine,
@@ -26,7 +30,8 @@ import {
   type HeadlessNdjsonEvent,
   type HeadlessOutputFormat,
   type HeadlessUsage,
-  type HeadlessUserInputMessage
+  type HeadlessUserInputMessage,
+  type HeadlessWorktreeInfo
 } from "./streamJsonProtocol.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 
@@ -1070,9 +1075,65 @@ export class HeadlessControlChannel {
   }
 }
 
+function shellQuoteIfNeeded(arg: string): string {
+  return /^[A-Za-z0-9_./:@%+=,-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`
+}
+
+export function buildHeadlessWorktreeInfo(
+  handle: IsolatedWorktreeHandle,
+  finalized?: {
+    readonly cleanedUp: boolean
+    readonly changed?: boolean | undefined
+  }
+): HeadlessWorktreeInfo {
+  const quotedPath = shellQuoteIfNeeded(handle.worktreePath)
+  const quotedBranch = shellQuoteIfNeeded(handle.branchName)
+  return {
+    path: handle.worktreePath,
+    branch: handle.branchName,
+    repoRoot: handle.repoRoot,
+    cleanedUp: finalized?.cleanedUp ?? false,
+    ...(finalized?.changed !== undefined ? { changed: finalized.changed } : {}),
+    mergeCommand: `git merge ${quotedBranch}`,
+    cleanupCommand: `git worktree remove ${quotedPath} && git branch -d ${quotedBranch}`
+  }
+}
+
+export function finalizeHeadlessWorktree(
+  handle: IsolatedWorktreeHandle,
+  options: { readonly cleanup?: boolean | undefined; readonly exitCode: number }
+): HeadlessWorktreeInfo {
+  if (options.cleanup === true && options.exitCode === 0) {
+    const res = finalizeIsolatedWorktree(handle)
+    return buildHeadlessWorktreeInfo(handle, {
+      cleanedUp: res.removed,
+      changed: res.changed
+    })
+  }
+  return buildHeadlessWorktreeInfo(handle, { cleanedUp: false })
+}
+
+export function formatHeadlessWorktreeNotice(info: HeadlessWorktreeInfo): string {
+  if (info.cleanedUp) {
+    return `[worktree] Cleaned up unchanged worktree ${info.path} (branch ${info.branch} removed).\n`
+  }
+  const lines = [
+    `[worktree] Path:    ${info.path}`,
+    `[worktree] Branch:  ${info.branch}`,
+    ...(info.changed === true
+      ? ["[worktree] Status:  preserved (--worktree-cleanup skipped because changes exist)"]
+      : []),
+    `[worktree] Merge:   ${info.mergeCommand}`,
+    `[worktree] Cleanup: ${info.cleanupCommand}`
+  ]
+  return `${lines.join("\n")}\n`
+}
+
 export interface DaemonHeadlessTurnDispatchOptions {
   readonly prompt: string
   readonly cwd: string
+  readonly worktree?: IsolatedWorktreeHandle | undefined
+  readonly worktreeCleanup?: boolean | undefined
   readonly server?: string | undefined
   readonly token?: string | undefined
   readonly standalone?: boolean | undefined
@@ -1140,6 +1201,9 @@ export async function tryRunAttachedDaemonHeadlessTurn(
           reasoningEffort: opts.reasoningEffort
         })
 
+        const initialWorktreeInfo = opts.worktree
+          ? buildHeadlessWorktreeInfo(opts.worktree)
+          : undefined
         if (opts.outputFormat === "stream-json") {
           opts.emitNdjson({
             schemaVersion: HEADLESS_SCHEMA_VERSION,
@@ -1155,7 +1219,8 @@ export async function tryRunAttachedDaemonHeadlessTurn(
             baseUrl: created.baseUrl,
             reasoningEffort: (opts.reasoningEffort as "medium") ?? "medium",
             policyManifestDigest: "daemon",
-            workspaceTrusted: true
+            workspaceTrusted: true,
+            ...(initialWorktreeInfo !== undefined ? { worktree: initialWorktreeInfo } : {})
           })
         }
 
@@ -1249,7 +1314,16 @@ export async function tryRunAttachedDaemonHeadlessTurn(
           after.model
         )
 
+        const finalizeWt = (code: number): HeadlessWorktreeInfo | undefined =>
+          opts.worktree
+            ? finalizeHeadlessWorktree(opts.worktree, {
+                cleanup: opts.worktreeCleanup,
+                exitCode: code
+              })
+            : undefined
+
         if (wasAborted || opts.signal?.aborted) {
+          const wtInfo = finalizeWt(130)
           if (opts.outputFormat === "stream-json") {
             opts.emitNdjson({
               schemaVersion: HEADLESS_SCHEMA_VERSION,
@@ -1269,14 +1343,18 @@ export async function tryRunAttachedDaemonHeadlessTurn(
               turns: 1,
               usage,
               estimatedCostUsd,
+              ...(wtInfo !== undefined ? { worktree: wtInfo } : {}),
               stopReason: "aborted",
               error: "Aborted (ABORT)"
             })
+          } else if (wtInfo !== undefined) {
+            opts.writeStderr(formatHeadlessWorktreeNotice(wtInfo))
           }
           return { handled: true as const, exitCode: 130 }
         }
 
         if (turnError) {
+          const wtInfo = finalizeWt(1)
           if (opts.outputFormat === "stream-json") {
             opts.emitNdjson({
               schemaVersion: HEADLESS_SCHEMA_VERSION,
@@ -1296,15 +1374,18 @@ export async function tryRunAttachedDaemonHeadlessTurn(
               turns: 1,
               usage,
               estimatedCostUsd,
+              ...(wtInfo !== undefined ? { worktree: wtInfo } : {}),
               stopReason: "error",
               error: turnError
             })
           } else {
             opts.writeStderr(`${turnError}\n`)
+            if (wtInfo !== undefined) opts.writeStderr(formatHeadlessWorktreeNotice(wtInfo))
           }
           return { handled: true as const, exitCode: 1 }
         }
 
+        const wtInfo = finalizeWt(0)
         if (opts.outputFormat === "json") {
           opts.emitJsonEnvelope({
             schemaVersion: HEADLESS_SCHEMA_VERSION,
@@ -1317,6 +1398,7 @@ export async function tryRunAttachedDaemonHeadlessTurn(
             turns: 1,
             usage,
             estimatedCostUsd,
+            ...(wtInfo !== undefined ? { worktree: wtInfo } : {}),
             stopReason: "end_turn"
           })
         } else if (opts.outputFormat === "stream-json") {
@@ -1330,8 +1412,11 @@ export async function tryRunAttachedDaemonHeadlessTurn(
             turns: 1,
             usage,
             estimatedCostUsd,
+            ...(wtInfo !== undefined ? { worktree: wtInfo } : {}),
             stopReason: "end_turn"
           })
+        } else if (wtInfo !== undefined) {
+          opts.writeStderr(formatHeadlessWorktreeNotice(wtInfo))
         }
 
         return { handled: true as const, exitCode: 0 }
@@ -1346,6 +1431,9 @@ export async function tryRunAttachedDaemonHeadlessTurn(
 
   if (!outcome.ok) {
     const code = outcome.error._tag === "NonLoopbackForbiddenError" ? 2 : 1
+    const wtInfo = opts.worktree
+      ? finalizeHeadlessWorktree(opts.worktree, { cleanup: opts.worktreeCleanup, exitCode: code })
+      : undefined
     if (opts.outputFormat === "json") {
       opts.emitJsonEnvelope({
         schemaVersion: HEADLESS_SCHEMA_VERSION,
@@ -1358,6 +1446,7 @@ export async function tryRunAttachedDaemonHeadlessTurn(
         turns: 0,
         usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
         estimatedCostUsd: 0,
+        ...(wtInfo !== undefined ? { worktree: wtInfo } : {}),
         stopReason: "error",
         error: outcome.error.message
       })
@@ -1370,6 +1459,7 @@ export async function tryRunAttachedDaemonHeadlessTurn(
       })
     } else {
       opts.writeStderr(`${outcome.error.message}\n`)
+      if (wtInfo !== undefined) opts.writeStderr(formatHeadlessWorktreeNotice(wtInfo))
     }
     return { handled: true, exitCode: code }
   }

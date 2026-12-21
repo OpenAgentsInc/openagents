@@ -135,30 +135,64 @@ function canonicalProjectKey(cwd: string): string {
   }
 }
 
+function resolveExplicitConfigDir(options?: {
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly configDir?: string | undefined
+}): string | undefined {
+  const explicit = options?.configDir?.trim()
+  if (explicit && explicit.length > 0) return path.resolve(explicit)
+  const envMap = options?.env ?? process.env
+  const envDir = envMap["PSIONIC_CONFIG_DIR"]?.trim()
+  if (envDir && envDir.length > 0) return path.resolve(envDir)
+  return undefined
+}
+
 export function mcpConfigPathForScope(
   scope: McpConfigScope,
-  options: { readonly cwd?: string | undefined; readonly homeDir?: string | undefined } = {}
+  options: {
+    readonly cwd?: string | undefined
+    readonly homeDir?: string | undefined
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
+    readonly configDir?: string | undefined
+  } = {}
 ): string {
   const cwd = path.resolve(options.cwd ?? process.cwd())
   const homeDir = path.resolve(options.homeDir ?? os.homedir())
+  const overrideDir = resolveExplicitConfigDir(options)
   switch (scope) {
     case "local":
-      return path.join(cwd, ".psionic", "mcp.local.json")
+      return overrideDir
+        ? path.join(overrideDir, "mcp.local.json")
+        : path.join(cwd, ".psionic", "mcp.local.json")
     case "project":
       return path.join(cwd, ".mcp.json")
     case "user":
-      return path.join(homeDir, ".openagents", "psionic-code", "mcp.json")
+      return overrideDir
+        ? path.join(overrideDir, "mcp.json")
+        : path.join(homeDir, ".openagents", "psionic-code", "mcp.json")
   }
 }
 
-export function mcpProjectChoicesPath(homeDir: string = os.homedir()): string {
-  return path.join(path.resolve(homeDir), ".openagents", "psionic-code", "mcp-project-choices.json")
+export function mcpProjectChoicesPath(
+  homeDir: string = os.homedir(),
+  options?: {
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
+    readonly configDir?: string | undefined
+  }
+): string {
+  const overrideDir = resolveExplicitConfigDir(options)
+  const baseDir = overrideDir ?? path.join(path.resolve(homeDir), ".openagents", "psionic-code")
+  return path.join(baseDir, "mcp-project-choices.json")
 }
 
 function readAllProjectChoices(
-  homeDir: string
+  homeDir: string,
+  options?: {
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
+    readonly configDir?: string | undefined
+  }
 ): Record<string, ProjectMcpChoiceRecord> {
-  const filePath = mcpProjectChoicesPath(homeDir)
+  const filePath = mcpProjectChoicesPath(homeDir, options)
   if (!fs.existsSync(filePath)) return {}
   try {
     const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown
@@ -199,9 +233,13 @@ function writeAtomicJsonFile(filePath: string, data: unknown, mode: number = 0o6
 
 export function readProjectMcpChoices(
   cwd: string,
-  homeDir: string = os.homedir()
+  homeDir: string = os.homedir(),
+  options?: {
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
+    readonly configDir?: string | undefined
+  }
 ): ProjectMcpChoiceRecord | undefined {
-  const all = readAllProjectChoices(homeDir)
+  const all = readAllProjectChoices(homeDir, options)
   return all[canonicalProjectKey(cwd)]
 }
 
@@ -211,9 +249,13 @@ export function writeProjectMcpChoices(
     readonly approved?: ReadonlyArray<string> | undefined
     readonly rejected?: ReadonlyArray<string> | undefined
   },
-  homeDir: string = os.homedir()
+  homeDir: string = os.homedir(),
+  options?: {
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
+    readonly configDir?: string | undefined
+  }
 ): ProjectMcpChoiceRecord {
-  const all = readAllProjectChoices(homeDir)
+  const all = readAllProjectChoices(homeDir, options)
   const key = canonicalProjectKey(cwd)
   const record: ProjectMcpChoiceRecord = {
     approved: [...new Set(choices.approved ?? [])].sort(),
@@ -221,19 +263,23 @@ export function writeProjectMcpChoices(
     updatedAtMs: Date.now()
   }
   all[key] = record
-  writeAtomicJsonFile(mcpProjectChoicesPath(homeDir), all, 0o600)
+  writeAtomicJsonFile(mcpProjectChoicesPath(homeDir, options), all, 0o600)
   return record
 }
 
 export function resetProjectMcpChoices(
   cwd: string,
-  homeDir: string = os.homedir()
+  homeDir: string = os.homedir(),
+  options?: {
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
+    readonly configDir?: string | undefined
+  }
 ): boolean {
-  const all = readAllProjectChoices(homeDir)
+  const all = readAllProjectChoices(homeDir, options)
   const key = canonicalProjectKey(cwd)
   if (!(key in all)) return false
   delete all[key]
-  writeAtomicJsonFile(mcpProjectChoicesPath(homeDir), all, 0o600)
+  writeAtomicJsonFile(mcpProjectChoicesPath(homeDir, options), all, 0o600)
   return true
 }
 
@@ -394,7 +440,10 @@ export function formatMcpCliHelp(): string {
     "  list [-s|--scope SCOPE] [--json]      List configured MCP servers across scopes",
     "  get <name> [-s|--scope SCOPE] [--json] Show configuration details for one MCP server",
     "  reset-project-choices                 Reset approved/rejected .mcp.json choices for cwd",
-    "  serve [options]                       Run Psionic Code itself as an MCP stdio server"
+    "  serve [options]                       Run Psionic Code itself as an MCP stdio server",
+    "",
+    "Environment:",
+    "  PSIONIC_CONFIG_DIR                    Override config directory for local (mcp.local.json) and user (mcp.json) MCP configs"
   ].join("\n")
 }
 
@@ -708,6 +757,8 @@ export function parseMcpCliArgs(argv: ReadonlyArray<string>): ParsedMcpCliComman
 export function listConfiguredMcpServers(options: {
   readonly cwd?: string | undefined
   readonly homeDir?: string | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly configDir?: string | undefined
   readonly scope?: McpConfigScope | undefined
 } = {}): ReadonlyArray<McpResolvedServerEntry> {
   const scopes: ReadonlyArray<McpConfigScope> = options.scope
@@ -742,6 +793,7 @@ export async function runMcpCli(
 ): Promise<number> {
   const cwd = path.resolve(options.cwd ?? process.cwd())
   const homeDir = path.resolve(options.homeDir ?? os.homedir())
+  const env = options.env ?? process.env
   const writeStdout = options.writeStdout ?? ((s: string) => process.stdout.write(s))
   const writeStderr = options.writeStderr ?? ((s: string) => process.stderr.write(s))
 
@@ -788,7 +840,7 @@ export async function runMcpCli(
         }
       }
 
-      const filePath = mcpConfigPathForScope(parsed.scope, { cwd, homeDir })
+      const filePath = mcpConfigPathForScope(parsed.scope, { cwd, homeDir, env })
       const { rawRoot, servers } = readScopeConfigFile(filePath)
       servers[parsed.name] = entry
       writeScopeConfigFile(filePath, rawRoot, servers, parsed.scope)
@@ -823,7 +875,7 @@ export async function runMcpCli(
           return 2
         }
       }
-      const filePath = mcpConfigPathForScope(parsed.scope, { cwd, homeDir })
+      const filePath = mcpConfigPathForScope(parsed.scope, { cwd, homeDir, env })
       const { rawRoot, servers } = readScopeConfigFile(filePath)
       servers[parsed.name] = entry
       writeScopeConfigFile(filePath, rawRoot, servers, parsed.scope)
@@ -838,7 +890,7 @@ export async function runMcpCli(
         ? [parsed.scope]
         : ["local", "project", "user"]
       for (const scope of scopes) {
-        const filePath = mcpConfigPathForScope(scope, { cwd, homeDir })
+        const filePath = mcpConfigPathForScope(scope, { cwd, homeDir, env })
         if (!fs.existsSync(filePath)) continue
         const { rawRoot, servers } = readScopeConfigFile(filePath)
         const existingKey = Object.keys(servers).find(
@@ -857,7 +909,7 @@ export async function runMcpCli(
     }
 
     if (parsed.action === "list") {
-      const entries = listConfiguredMcpServers({ cwd, homeDir, scope: parsed.scope })
+      const entries = listConfiguredMcpServers({ cwd, homeDir, env, scope: parsed.scope })
       if (parsed.json) {
         writeStdout(`${JSON.stringify(entries, null, 2)}\n`)
         return 0
@@ -880,7 +932,7 @@ export async function runMcpCli(
     }
 
     if (parsed.action === "get") {
-      const entries = listConfiguredMcpServers({ cwd, homeDir, scope: parsed.scope })
+      const entries = listConfiguredMcpServers({ cwd, homeDir, env, scope: parsed.scope })
       const match = entries.find((e) => e.name.toLowerCase() === parsed.name.toLowerCase())
       if (!match) {
         const scopeHint = parsed.scope ? ` in ${parsed.scope} scope` : ""
@@ -922,7 +974,7 @@ export async function runMcpCli(
     }
 
     if (parsed.action === "reset-project-choices") {
-      const removed = resetProjectMcpChoices(cwd, homeDir)
+      const removed = resetProjectMcpChoices(cwd, homeDir, { env })
       if (removed) {
         writeStdout(`Reset project MCP approval choices for ${canonicalProjectKey(cwd)}.\n`)
       } else {

@@ -33,6 +33,7 @@ import {
 } from "../../chat/rsiMode.ts"
 import type { ChatSession } from "../../chat/session.ts"
 import type { RewindMode, RewindSelector } from "../../chat/turnSnapshots.ts"
+import type { IsolatedWorktreeHandle } from "../../chat/worktreeIsolation.ts"
 import {
   matchesHookSpec,
   type HookDefinition,
@@ -46,10 +47,13 @@ import {
   DEFAULT_STDIN_READINESS_TIMEOUT_MS,
   HeadlessControlChannel,
   StreamJsonInputReader,
+  buildHeadlessWorktreeInfo,
   combinePromptWithStdin,
   detectNonTtyAutoPrint,
   estimateUsageCostUsd,
   extractJsonFromModelOutput,
+  finalizeHeadlessWorktree,
+  formatHeadlessWorktreeNotice,
   loadJsonSchemaInput,
   readPipedStdin,
   shouldAutoEnterPrintMode,
@@ -71,6 +75,7 @@ import {
   HeadlessNdjsonEvent,
   HeadlessOutputFormatSchema,
   HeadlessUsageSchema,
+  HeadlessWorktreeInfoSchema,
   createHeadlessEventEmitter,
   extractUserMessageText,
   installStdoutGuard,
@@ -91,6 +96,7 @@ import {
   type HeadlessStreamInputMessage,
   type HeadlessUsage,
   type HeadlessUserInputMessage,
+  type HeadlessWorktreeInfo,
   type ParsedStreamInputLineResult,
   type StdoutGuardHandle,
   type StdoutGuardOptions
@@ -468,13 +474,17 @@ export {
   HeadlessNdjsonEvent,
   HeadlessOutputFormatSchema,
   HeadlessUsageSchema,
+  HeadlessWorktreeInfoSchema,
   StreamJsonInputReader,
+  buildHeadlessWorktreeInfo,
   combinePromptWithStdin,
   createHeadlessEventEmitter,
   detectNonTtyAutoPrint,
   estimateUsageCostUsd,
   extractJsonFromModelOutput,
   extractUserMessageText,
+  finalizeHeadlessWorktree,
+  formatHeadlessWorktreeNotice,
   installStdoutGuard,
   isPartialChatTurnEvent,
   loadJsonSchemaInput,
@@ -503,6 +513,7 @@ export {
   type HeadlessStreamInputMessage,
   type HeadlessUsage,
   type HeadlessUserInputMessage,
+  type HeadlessWorktreeInfo,
   type ParsedStreamInputLineResult,
   type ReadPipedStdinOptions,
   type StdoutGuardHandle,
@@ -936,6 +947,10 @@ export interface HeadlessRunOptions {
   /** Install `installStdoutGuard` in `json`/`stream-json` modes (default: `true`). */
   readonly enableStdoutGuard?: boolean | undefined
   readonly cwd?: string | undefined
+  /** Isolated Git worktree handle created via `--worktree` for this headless run. */
+  readonly worktree?: IsolatedWorktreeHandle | undefined
+  /** Remove an unchanged `--worktree` and branch on successful exit (`--worktree-cleanup`). */
+  readonly worktreeCleanup?: boolean | undefined
   readonly homeDir?: string | undefined
   readonly memoryDir?: string | undefined
   readonly enableCodeMode?: boolean | undefined

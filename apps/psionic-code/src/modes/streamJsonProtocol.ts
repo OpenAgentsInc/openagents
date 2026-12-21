@@ -53,6 +53,17 @@ export const HeadlessBudgetStateSchema = Schema.Struct({
 })
 export type HeadlessBudgetState = typeof HeadlessBudgetStateSchema.Type
 
+export const HeadlessWorktreeInfoSchema = Schema.Struct({
+  path: Schema.String,
+  branch: Schema.String,
+  repoRoot: Schema.String,
+  cleanedUp: Schema.Boolean,
+  changed: Schema.optionalKey(Schema.Boolean),
+  mergeCommand: Schema.String,
+  cleanupCommand: Schema.String
+})
+export type HeadlessWorktreeInfo = typeof HeadlessWorktreeInfoSchema.Type
+
 export const HeadlessJsonResultSchema = Schema.Struct({
   schemaVersion: Schema.Literal(HEADLESS_SCHEMA_VERSION),
   ok: Schema.Boolean,
@@ -66,6 +77,7 @@ export const HeadlessJsonResultSchema = Schema.Struct({
   usage: HeadlessUsageSchema,
   estimatedCostUsd: Schema.Number,
   budget: Schema.optionalKey(HeadlessBudgetStateSchema),
+  worktree: Schema.optionalKey(HeadlessWorktreeInfoSchema),
   stopReason: Schema.optionalKey(Schema.String),
   error: Schema.optionalKey(Schema.String)
 })
@@ -93,7 +105,8 @@ export const HeadlessNdjsonEvent = Schema.Union([
     includePartialMessages: Schema.optionalKey(Schema.Boolean),
     includeHookEvents: Schema.optionalKey(Schema.Boolean),
     mcpServers: Schema.optionalKey(Schema.Array(Schema.String)),
-    mcpToolCount: Schema.optionalKey(Schema.Number)
+    mcpToolCount: Schema.optionalKey(Schema.Number),
+    worktree: Schema.optionalKey(HeadlessWorktreeInfoSchema)
   }),
   Schema.Struct({
     schemaVersion: SchemaVersionField,
@@ -420,6 +433,7 @@ export const HeadlessNdjsonEvent = Schema.Union([
     usage: HeadlessUsageSchema,
     estimatedCostUsd: Schema.Number,
     budget: Schema.optionalKey(HeadlessBudgetStateSchema),
+    worktree: Schema.optionalKey(HeadlessWorktreeInfoSchema),
     stopReason: Schema.optionalKey(Schema.String),
     error: Schema.optionalKey(Schema.String)
   })

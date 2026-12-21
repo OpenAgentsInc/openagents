@@ -42,8 +42,13 @@ import {
   type SidecarConfinementAuditResult
 } from "../chat/localPsionic.ts"
 import type { McpServerState } from "../mcp/client.ts"
+import { mcpConfigPathForScope } from "./mcpCli.ts"
 import { resolveDefaultManagedSettingsDir } from "../policy/managedPolicy.ts"
-import { readSettingsFile, type SettingsLayerName } from "../runtime/settingsCascade.ts"
+import {
+  readSettingsFile,
+  resolvePsionicConfigDir,
+  type SettingsLayerName
+} from "../runtime/settingsCascade.ts"
 import { loadUserKeybindings } from "../tui/keymap.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 
@@ -868,9 +873,12 @@ function checkMcpConfigAndHealth(
 ): DoctorCheckResult {
   const startedAt = Date.now()
   const configPaths = [
-    path.join(homeDir, ".openagents", "psionic-code", "mcp.json"),
-    path.join(cwd, ".mcp.json"),
-    path.join(cwd, ".cursor", "mcp.json")
+    ...new Set([
+      mcpConfigPathForScope("local", { cwd, homeDir }),
+      path.join(resolvePsionicConfigDir({ homeDir }), "mcp.json"),
+      path.join(cwd, ".mcp.json"),
+      path.join(cwd, ".cursor", "mcp.json")
+    ])
   ]
 
   const parseErrors: Array<string> = []

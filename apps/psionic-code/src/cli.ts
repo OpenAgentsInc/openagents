@@ -248,6 +248,9 @@ async function prepareSessionContext(parsed: ParsedCliArgs, headless: boolean) {
     return t
   }
   let effectiveCwd = parsed.cwd ? path.resolve(expandCliHome(parsed.cwd)) : process.cwd()
+  let worktreeHandle:
+    | import("./chat/worktreeIsolation.ts").IsolatedWorktreeHandle
+    | undefined
   if (parsed.worktree !== undefined) {
     const wt = (await import("./chat/worktreeIsolation.ts")).createIsolatedWorktree({
       parentCwd: effectiveCwd,
@@ -257,6 +260,7 @@ async function prepareSessionContext(parsed: ParsedCliArgs, headless: boolean) {
       process.stderr.write(`${wt.error}\n`)
       return { ok: false as const, code: 2 }
     }
+    worktreeHandle = wt.worktree
     effectiveCwd = wt.worktree.childCwd
   }
   const promptResolution = await resolveEffectiveSystemPrompt(parsed, effectiveCwd)
@@ -279,6 +283,7 @@ async function prepareSessionContext(parsed: ParsedCliArgs, headless: boolean) {
   return {
     ok: true as const,
     effectiveCwd,
+    worktreeHandle,
     envOverrides,
     effectiveModel: parsed.model ?? envOverrides.model,
     effectiveEffort: parsed.reasoningEffort ?? envOverrides.effortLevel,
@@ -423,6 +428,8 @@ async function runChatOrPrint(
       stdinStream: isStreamJsonInput ? process.stdin : undefined,
       resumeSessionId: parsed.resume,
       cwd: ctx.effectiveCwd,
+      worktree: ctx.worktreeHandle,
+      worktreeCleanup: parsed.worktreeCleanup,
       model: ctx.effectiveModel,
       maxTurns: parsed.maxTurns,
       maxBudgetUsd: parsed.maxBudgetUsd,

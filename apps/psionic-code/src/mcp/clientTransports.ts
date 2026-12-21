@@ -31,6 +31,7 @@ import type {
 } from "@openagentsinc/shared/plugin-vnext.ts"
 import * as Schema from "effect/Schema"
 import { scrubSubprocessEnv } from "../runtime/secretScrub.ts"
+import { resolvePsionicConfigDir } from "../runtime/settings/envAndLayerPaths.ts"
 import {
   computeBackoffDelayMs,
   decodeGuardedJsonRpcFrame,
@@ -689,18 +690,36 @@ export class HttpMcpConnection implements McpTransportConnection {
   }
 }
 
-export function readLocalScopeMcpConfig(cwd: string): ReadonlyArray<DiscoveredLocalMcpServer> {
+export function readLocalScopeMcpConfig(
+  cwd: string,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): ReadonlyArray<DiscoveredLocalMcpServer> {
+  const overrideDir = env["PSIONIC_CONFIG_DIR"]?.trim()
+  const filePath =
+    overrideDir && overrideDir.length > 0
+      ? path.join(path.resolve(overrideDir), "mcp.local.json")
+      : path.join(cwd, ".psionic", "mcp.local.json")
+  const displayPath =
+    overrideDir && overrideDir.length > 0 ? filePath : ".psionic/mcp.local.json"
   return readScopedMcpServersFile({
-    filePath: path.join(cwd, ".psionic", "mcp.local.json"),
-    displayPath: ".psionic/mcp.local.json",
+    filePath,
+    displayPath,
     keyPrefix: "psionic-local"
   })
 }
 
-export function readPsionicMcpConfig(homeDir: string): ReadonlyArray<DiscoveredLocalMcpServer> {
+export function readPsionicMcpConfig(
+  homeDir: string,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): ReadonlyArray<DiscoveredLocalMcpServer> {
+  const configDir = resolvePsionicConfigDir({ homeDir, env })
+  const overrideDir = env["PSIONIC_CONFIG_DIR"]?.trim()
+  const filePath = path.join(configDir, "mcp.json")
+  const displayPath =
+    overrideDir && overrideDir.length > 0 ? filePath : "~/.openagents/psionic-code/mcp.json"
   return readScopedMcpServersFile({
-    filePath: path.join(homeDir, ".openagents", "psionic-code", "mcp.json"),
-    displayPath: "~/.openagents/psionic-code/mcp.json",
+    filePath,
+    displayPath,
     keyPrefix: "psionic"
   })
 }

@@ -9,7 +9,6 @@
  */
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import { HookRunnerService } from "@openagentsinc/agent/psionic-engine/HookRunnerService.ts"
 import {
@@ -29,7 +28,10 @@ import {
   extractManagedMcpServerNames,
   type EnterpriseManagedPolicy
 } from "../policy/managedPolicy.ts"
-import type { SettingsCascadeResult } from "../runtime/settingsCascade.ts"
+import {
+  resolvePsionicConfigDir,
+  type SettingsCascadeResult
+} from "../runtime/settingsCascade.ts"
 import {
   createSkillCatalogSessionTracker,
   type CatalogDeltaResult,
@@ -714,9 +716,10 @@ export function runTurnSkillsPreFlight(deps: {
           enterprisePolicy: deps.enterprisePolicy,
           strictMcpConfig
         })
-        const mcpConfigFilePath = deps.homeDir
-          ? path.join(deps.homeDir, ".openagents", "psionic-code", "mcp.json")
-          : path.join(os.homedir(), ".openagents", "psionic-code", "mcp.json")
+        const mcpConfigFilePath = path.join(
+          resolvePsionicConfigDir({ homeDir: deps.homeDir }),
+          "mcp.json"
+        )
 
         mcpOnboarding = yield* Effect.promise(() =>
           onboardMissingSkillMcpDependencies({
