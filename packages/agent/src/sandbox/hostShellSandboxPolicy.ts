@@ -532,6 +532,28 @@ export function detectProtectedShellWriteTargetWithPredicate(
 export function globLikePermissionMatch(pattern: string, text: string): boolean {
   const trimmed = pattern.trim()
   if (trimmed === "*" || trimmed.length === 0) return true
+  const colonWildcard = /^([^:*?]+):\*$/.exec(trimmed)
+  if (colonWildcard) {
+    const prefix = colonWildcard[1]!.trim()
+    const lowerPrefix = prefix.toLowerCase()
+    if (
+      prefix.length > 0 &&
+      lowerPrefix !== "http" &&
+      lowerPrefix !== "https" &&
+      lowerPrefix !== "file" &&
+      lowerPrefix !== "ssh" &&
+      lowerPrefix !== "git"
+    ) {
+      const lowerText = text.trim().toLowerCase()
+      if (
+        lowerText === lowerPrefix ||
+        lowerText.startsWith(`${lowerPrefix} `) ||
+        lowerText.startsWith(`${lowerPrefix}\t`)
+      ) {
+        return true
+      }
+    }
+  }
   const escaped = trimmed
     .replace(/[.+^${}()|[\]\\]/g, "\\$&")
     .replace(/\*/g, ".*")

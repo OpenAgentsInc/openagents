@@ -788,6 +788,63 @@ export class SessionHooksBridge {
     })
   }
 }
+const CANONICAL_TOOL_FLAG_NAMES: Readonly<Record<string, string>> = {
+  bash: "Bash",
+  read: "Read",
+  edit: "Edit",
+  write: "Write",
+  glob: "Glob",
+  grep: "Grep",
+  webfetch: "WebFetch",
+  websearch: "WebSearch"
+}
+
+export function suggestHeadlessAllowPattern(toolName: string, rawArgs: string): string {
+  const lower = toolName.trim().toLowerCase()
+  if (lower === "bash") {
+    let cmd = ""
+    try {
+      const parsed: unknown = JSON.parse(rawArgs)
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const rawCmd = (parsed as Record<string, unknown>)["command"]
+        if (typeof rawCmd === "string") cmd = rawCmd.trim()
+      }
+    } catch {
+      cmd = rawArgs.trim()
+    }
+    if (cmd.length > 0) {
+      const tokens = cmd.split(/\s+/).filter((t) => t.length > 0)
+      const executable = tokens.find((t) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(t))
+      if (executable && /^[a-zA-Z0-9_./-]+$/.test(executable)) {
+        const base = executable.includes("/") ? executable.split("/").pop() || executable : executable
+        if (base.length > 0) {
+          return `Bash(${base}:*)`
+        }
+      }
+    }
+    return "Bash"
+  }
+  return CANONICAL_TOOL_FLAG_NAMES[lower] ?? toolName
+}
+
+export function formatNonInteractiveApprovalDenial(input: {
+  readonly toolName: string
+  readonly summary: string
+  readonly rawArgs: string
+  readonly reason: string
+  readonly worktreeSafe: boolean
+}): string {
+  if (!input.worktreeSafe) {
+    return `Blocked '${input.toolName}(${input.summary})': ${input.reason}. This session is non-interactive; pass --add-dir <dir> to allow access outside the workspace.`
+  }
+  const pattern = suggestHeadlessAllowPattern(input.toolName, input.rawArgs)
+  return (
+    `Blocked '${input.toolName}(${input.summary})': explicit user approval is required (${input.reason}), ` +
+    `but this session is non-interactive. Permit it in headless mode with --allowedTools '${pattern}' ` +
+    `(or add "${pattern}" to permissions.allow in settings, or configure --permission-prompt-tool <mcp-tool>).`
+  )
+}
+
 export function authorizeToolTarget(
   target: AuthorizeToolTargetInput,
   callToolContext: WorkspaceToolContext,
@@ -974,9 +1031,16 @@ export function authorizeToolTarget(
             readOnlyMode: false
           })
         : { safe: true as const }
+    const allowedByExplicitRule =
+      permDecision.behavior === "allow" &&
+      (permDecision.reason._tag === "Rule" || permDecision.reason._tag === "SubcommandResults")
+    const effectiveSafetyAction =
+      allowedByExplicitRule && safetyDecision.action === "prompt_user"
+        ? ("allow" as const)
+        : safetyDecision.action
     const arbitrated = arbitratePreToolDecision({
       permissionDecision: permDecision,
-      safetyAction: safetyDecision.action,
+      safetyAction: effectiveSafetyAction,
       safetyReason: safetyDecision.reason,
       worktreeSafe: worktreeCheck.safe,
       worktreeReason: worktreeCheck.safe ? undefined : worktreeCheck.reason,
@@ -1094,7 +1158,13 @@ export function authorizeToolTarget(
         const previewLabel = !worktreeCheck.safe
           ? "blocked (worktree confinement)"
           : "denied (non-interactive)"
-        const denyContent = `Blocked '${target.effectiveName}(${currentSummary})': explicit user approval is required (${approvalReason}), but this session is non-interactive.`
+        const denyContent = formatNonInteractiveApprovalDenial({
+          toolName: target.effectiveName,
+          summary: currentSummary,
+          rawArgs: currentRawArgs,
+          reason: approvalReason,
+          worktreeSafe: worktreeCheck.safe
+        })
         yield* emitPermissionDenied(denyContent)
         return {
           allowed: false as const,
@@ -1296,10 +1366,17 @@ export function invokeAuditedInnerToolDirect(
               readOnlyMode: false
             })
           : { safe: true as const }
+      const allowedByExplicitRule =
+        permDecision.behavior === "allow" &&
+        (permDecision.reason._tag === "Rule" || permDecision.reason._tag === "SubcommandResults")
+      const effectiveSafetyAction =
+        allowedByExplicitRule && safetyDecision.action === "prompt_user"
+          ? ("allow" as const)
+          : safetyDecision.action
       const needsApproval =
         !worktreeCheck.safe ||
         permDecision.behavior === "ask" ||
-        safetyDecision.action === "prompt_user"
+        effectiveSafetyAction === "prompt_user"
       if (needsApproval) {
         const reason = !worktreeCheck.safe
           ? (worktreeCheck.reason ?? "worktree confinement violation")
@@ -1313,7 +1390,13 @@ export function invokeAuditedInnerToolDirect(
           preview: !worktreeCheck.safe
             ? "blocked (worktree confinement)"
             : "denied (non-interactive)",
-          content: `Blocked '${tool.name}(${summary})': explicit user approval is required (${reason}), but this session is non-interactive.`
+          content: formatNonInteractiveApprovalDenial({
+            toolName: tool.name,
+            summary,
+            rawArgs,
+            reason,
+            worktreeSafe: worktreeCheck.safe
+          })
         }
       }
     }

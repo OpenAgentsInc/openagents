@@ -99,11 +99,41 @@ function isUnsafeWriteRedirect(redirect: ShellRedirect): boolean {
   return !BENIGN_WRITE_REDIRECT_TARGETS.has(redirect.target)
 }
 
+export function matchToolNamePattern(ruleToolName: string, actualToolName: string): boolean {
+  return matchGlobOrExact(ruleToolName.toLowerCase(), actualToolName.toLowerCase())
+}
+
+function matchShellCommandPattern(pattern: string, value: string): boolean {
+  const colonWildcard = /^([^:*?]+):\*$/.exec(pattern)
+  if (colonWildcard) {
+    const cmdPrefix = colonWildcard[1]!.trim()
+    if (cmdPrefix.length > 0 && !URL_SCHEME_PREFIXES.has(cmdPrefix.toLowerCase())) {
+      return (
+        value === cmdPrefix ||
+        value.startsWith(`${cmdPrefix} `) ||
+        value.startsWith(`${cmdPrefix}\t`)
+      )
+    }
+  }
+  const colonArgGlob = /^([^:*?]+):(.+)$/.exec(pattern)
+  if (colonArgGlob) {
+    const cmdPrefix = colonArgGlob[1]!.trim()
+    const restPat = colonArgGlob[2]!.trim()
+    if (cmdPrefix.length > 0 && restPat.length > 0 && !URL_SCHEME_PREFIXES.has(cmdPrefix.toLowerCase())) {
+      return (
+        matchGlobOrExact(`${cmdPrefix} ${restPat}`, value) ||
+        matchGlobOrExact(pattern, value)
+      )
+    }
+  }
+  return matchGlobOrExact(pattern, value)
+}
+
 export function extractEffectiveRulePattern(
   rule: PermissionRule,
   toolName: string
 ): { readonly matchedTool: boolean; readonly effectivePattern?: string | undefined } {
-  if (!matchGlobOrExact(rule.toolName, toolName)) {
+  if (!matchToolNamePattern(rule.toolName, toolName)) {
     return { matchedTool: false }
   }
   const rawPattern = rule.pattern?.trim()
@@ -120,10 +150,14 @@ export function extractEffectiveRulePattern(
       /^[a-zA-Z0-9_*?-]+$/.test(prefix) &&
       !URL_SCHEME_PREFIXES.has(prefix.toLowerCase())
     ) {
-      if (!matchGlobOrExact(prefix, toolName)) {
-        return { matchedTool: false }
+      if (rule.toolName.trim() === "*") {
+        if (!matchToolNamePattern(prefix, toolName)) {
+          return { matchedTool: false }
+        }
+        effectivePattern = rest
+      } else if (matchToolNamePattern(prefix, toolName)) {
+        effectivePattern = rest
       }
-      effectivePattern = rest
     }
   }
   return { matchedTool: true, effectivePattern }
@@ -158,17 +192,23 @@ export function matchSubcommandAgainstPattern(
       return false
     }
     if (sub.envAssignments.length > 0) {
-      return matchGlobOrExact(effectivePat, sub.raw) || matchGlobOrExact(effectivePat, withEnvCommand)
+      return (
+        matchShellCommandPattern(effectivePat, sub.raw) ||
+        matchShellCommandPattern(effectivePat, withEnvCommand)
+      )
     }
-    return matchGlobOrExact(effectivePat, sub.raw) || matchGlobOrExact(effectivePat, sub.command)
+    return (
+      matchShellCommandPattern(effectivePat, sub.raw) ||
+      matchShellCommandPattern(effectivePat, sub.command)
+    )
   }
 
   return (
-    matchGlobOrExact(effectivePat, sub.raw) ||
-    matchGlobOrExact(effectivePat, withEnvCommand) ||
-    matchGlobOrExact(effectivePat, sub.command) ||
-    matchGlobOrExact(effectivePat, normalizedArgvCommand) ||
-    matchGlobOrExact(effectivePat, withEnvNormalizedCommand)
+    matchShellCommandPattern(effectivePat, sub.raw) ||
+    matchShellCommandPattern(effectivePat, withEnvCommand) ||
+    matchShellCommandPattern(effectivePat, sub.command) ||
+    matchShellCommandPattern(effectivePat, normalizedArgvCommand) ||
+    matchShellCommandPattern(effectivePat, withEnvNormalizedCommand)
   )
 }
 
@@ -400,33 +440,13 @@ export function ruleMatches(
   const req =
     typeof target === "string" ? { toolName: target, rawArgs: undefined, input: undefined } : target
 
-  if (!matchGlobOrExact(rule.toolName, req.toolName)) {
+  const extracted = extractEffectiveRulePattern(rule, req.toolName)
+  if (!extracted.matchedTool) {
     return false
   }
 
-  const rawPattern = rule.pattern?.trim()
-  if (rawPattern === undefined || rawPattern.length === 0) {
-    return true
-  }
-
-  let effectivePattern = rawPattern
-  const colonIdx = rawPattern.indexOf(":")
-  if (colonIdx > 0) {
-    const prefix = rawPattern.slice(0, colonIdx)
-    const rest = rawPattern.slice(colonIdx + 1).trim()
-    if (
-      rest.length > 0 &&
-      /^[a-zA-Z0-9_*?-]+$/.test(prefix) &&
-      !URL_SCHEME_PREFIXES.has(prefix.toLowerCase())
-    ) {
-      if (!matchGlobOrExact(prefix, req.toolName)) {
-        return false
-      }
-      effectivePattern = rest
-    }
-  }
-
-  if (effectivePattern === "*") {
+  const effectivePattern = extracted.effectivePattern
+  if (effectivePattern === undefined || effectivePattern === "*") {
     return true
   }
 

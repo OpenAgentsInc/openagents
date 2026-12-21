@@ -386,8 +386,16 @@ export const SharedFlags = {
     if (!m) throw new Error("auto, ask, manual, acceptEdits, dontAsk, or bypassPermissions")
     return m
   }, "Permission mode", "perm"),
-  allowedTools: CliFlag.trimmedList("allowedTools", "Allow tool pattern(s)", "allowed-tools"),
-  disallowedTools: CliFlag.trimmedList("disallowedTools", "Deny tool pattern(s)", "disallowed-tools"),
+  allowedTools: CliFlag.trimmedList(
+    "allowedTools",
+    "Allow tool pattern(s), e.g. 'Bash(node:*)', 'Bash(npm test:*)', 'Edit', or 'mcp__server__*'",
+    "allowed-tools"
+  ),
+  disallowedTools: CliFlag.trimmedList(
+    "disallowedTools",
+    "Deny tool pattern(s), e.g. 'Bash(rm:*)', 'WebFetch', or 'mcp__server__*'",
+    "disallowed-tools"
+  ),
   tools: Flag.String("tools").pipe(Flag.withDescription("Restrict built-in tool set ('', 'default', or comma-separated names)"), Flag.atMost(256)),
   dangerouslySkipPermissions: CliFlag.boolOpt("dangerously-skip-permissions", "Bypass all permission prompts"),
   allowDangerouslySkipPermissions: CliFlag.boolOpt("allow-dangerously-skip-permissions", "Permit switching into bypassPermissions"),

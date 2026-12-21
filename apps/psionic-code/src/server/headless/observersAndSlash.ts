@@ -895,6 +895,10 @@ export interface HeadlessRunOptions {
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly subagentEffort?: ReasoningEffortProfile | "inherit" | undefined
   readonly permissionMode?: AgentPermissionMode | undefined
+  readonly bare?: boolean | undefined
+  readonly allowedTools?: ReadonlyArray<string> | undefined
+  readonly disallowedTools?: ReadonlyArray<string> | undefined
+  readonly tools?: ReadonlyArray<string> | undefined
   readonly goal?: string | undefined
   readonly goalBudget?: number | undefined
   readonly rsi?: string | undefined

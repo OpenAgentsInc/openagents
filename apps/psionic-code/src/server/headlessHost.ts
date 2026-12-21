@@ -169,6 +169,14 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         options.mcpManager === undefined &&
         options.mcpServers === undefined &&
         options.hooks === undefined &&
+        options.maxBudgetUsd === undefined &&
+        options.maxTurns === undefined &&
+        options.policyPath === undefined &&
+        options.appendSystemPrompt === undefined &&
+        options.bare !== true &&
+        !(options.allowedTools && options.allowedTools.length > 0) &&
+        !(options.disallowedTools && options.disallowedTools.length > 0) &&
+        options.tools === undefined &&
         !combinedPrompt.trim().startsWith("/"))
 
     if (canRouteViaDaemon && combinedPrompt.trim().length > 0) {
@@ -383,6 +391,17 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         scrubEnv: options.scrubEnv,
         envAllowlist: options.envAllowlist,
         hooks: options.hooks,
+        ...(options.bare !== undefined ? { bare: options.bare } : {}),
+        ...(options.allowedTools || options.disallowedTools
+          ? {
+              cliSettingsFlags: {
+                ...(options.allowedTools ? { allowedTools: [...options.allowedTools] } : {}),
+                ...(options.disallowedTools
+                  ? { disallowedTools: [...options.disallowedTools] }
+                  : {})
+              }
+            }
+          : {}),
         ...(effectiveAppendSystemPrompt !== undefined
           ? { appendSystemPrompt: effectiveAppendSystemPrompt }
           : {}),
