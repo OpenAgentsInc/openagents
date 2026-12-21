@@ -11,8 +11,14 @@
  */
 import {
   EARN_CONCIERGE_MODEL_ID,
-  EARN_CONCIERGE_SURFACE_VALUE
+  EARN_CONCIERGE_SURFACE_VALUE,
+  mergeEarnAndTraceSellerReceipts
 } from "@openagentsinc/shared/earn-concierge.ts"
+import {
+  importForeignConversationsToDir,
+  readTraceLedgerReceipts,
+  resolveTraceSellerDir
+} from "@openagentsinc/trace-seller"
 import { formatSatsNumber } from "@openagentsinc/wallet"
 import {
   EarnConciergeSession,
@@ -34,12 +40,13 @@ const HELP_TEXT = [
   "Usage: psionic-code earn <subcommand> [options]",
   "",
   "Subcommands:",
-  "  status  [--json]             Show Earn Mode status, wallet balance, unsold traces, and 5 lanes",
-  "  on      [--json]             Enable Earn Mode (default-on; 0 silent uploads)",
-  "  off     [--json]             Pause Earn Mode and hide the ⚡ /earn rail hint",
-  "  scan    [--limit N] [--json] Scan local unsold coding sessions & estimate sats value",
-  "  history [--limit N] [--json] List settled Sovereign Agent #4 (Dave) Spark L2 payouts",
-  "  ask     <prompt...> [--json] Ask the $0.00 Cloud Gemini Helium Earn Concierge",
+  "  status  [--json]                     Show Earn Mode status, wallet balance, unsold traces, and 5 lanes",
+  "  on      [--json]                     Enable Earn Mode (default-on; 0 silent uploads)",
+  "  off     [--json]                     Pause Earn Mode and hide the ⚡ /earn rail hint",
+  "  scan    [--limit N] [--json]         Scan local & foreign coding sessions (Claude, Codex, Hermes, Cursor, Grok, Gemini) & estimate sats",
+  "  import  <file-or-dir> [--out <dir>]  Convert ChatGPT/Claude/Hermes/any conversation export to canonical ATIF-v2.0 locally",
+  "  history [--limit N] [--json]         List settled Sovereign Agent #4 (Dave) Spark L2 payouts",
+  "  ask     <prompt...> [--json]         Ask the $0.00 Cloud Gemini Helium Earn Concierge",
   ""
 ].join("\n")
 
@@ -49,6 +56,7 @@ interface ParsedEarnCli {
   readonly json: boolean
   readonly help: boolean
   readonly limit?: number | undefined
+  readonly outDir?: string | undefined
 }
 
 function parseEarnCliArgs(argv: ReadonlyArray<string>): ParsedEarnCli {
@@ -56,6 +64,7 @@ function parseEarnCliArgs(argv: ReadonlyArray<string>): ParsedEarnCli {
   let json = false
   let help = false
   let limit: number | undefined
+  let outDir: string | undefined
 
   for (let i = 0; i < argv.length; i += 1) {
     const tok = argv[i]!
@@ -81,6 +90,14 @@ function parseEarnCliArgs(argv: ReadonlyArray<string>): ParsedEarnCli {
       if (Number.isFinite(parsed) && parsed > 0) limit = parsed
       continue
     }
+    if (tok === "--out" && argv[i + 1] !== undefined) {
+      outDir = argv[++i]!.trim()
+      continue
+    }
+    if (tok.startsWith("--out=")) {
+      outDir = tok.slice("--out=".length).trim()
+      continue
+    }
     positionals.push(tok)
   }
 
@@ -90,7 +107,8 @@ function parseEarnCliArgs(argv: ReadonlyArray<string>): ParsedEarnCli {
     positionals: positionals.slice(1),
     json,
     help,
-    limit
+    limit,
+    outDir
   }
 }
 
@@ -173,22 +191,54 @@ export async function runEarnCli(
       out(
         [
           `Found ${traces.length} unsold eligible coding session(s) (~₿ ${formatSatsNumber(privTotal)} private / ~₿ ${formatSatsNumber(pubTotal)} public sats):`,
-          ...traces.map(
-            (t) =>
-              `  • ${t.sessionId} · ${t.stepCount} steps (${t.toolCallCount} tools) · ~₿ ${formatSatsNumber(t.estimatedPrivateSats)}–${formatSatsNumber(t.estimatedPublicSats)} sats`
-          ),
+          ...traces.map((t) => {
+            const reapTag =
+              t.expiresInDays !== undefined ? ` [reaps in ${t.expiresInDays}d]` : ""
+            return `  • [${t.sourceHarness}]${reapTag} ${t.sessionId} · ${t.stepCount} steps (${t.toolCallCount} tools) · ~₿ ${formatSatsNumber(t.estimatedPrivateSats)}–${formatSatsNumber(t.estimatedPublicSats)} sats`
+          }),
           "Open `/earn` in Psionic Code to scrub secrets, review the Dave NIP-44 v2 Offer Card, and settle 0-fee Spark sats."
         ].join("\n") + "\n"
       )
       return 0
     }
 
-    if (parsed.sub === "history" || parsed.sub === "receipts") {
-      const state = readEarnModeStateSync(deps.homeDir)
-      const limit = parsed.limit ?? 20
-      const receipts = state.receipts.slice(0, limit)
+    if (parsed.sub === "import") {
+      const targetPath = parsed.positionals[0]?.trim()
+      if (!targetPath) {
+        err("Usage: psionic-code earn import <file-or-dir> [--out <dir>] [--json]\n")
+        return 2
+      }
+      const res = await importForeignConversationsToDir({
+        inputPath: targetPath,
+        outputDir: parsed.outDir,
+        homeDir: deps.homeDir
+      })
       if (parsed.json) {
-        out(`${JSON.stringify({ stats: state.stats, receipts }, null, 2)}\n`)
+        out(`${JSON.stringify({ ok: true, ...res }, null, 2)}\n`)
+        return 0
+      }
+      const eligibleCount = res.imported.filter((x) => x.eligible).length
+      out(
+        [
+          `Imported ${res.imported.length} canonical ATIF-v2.0 trace(s) (${eligibleCount} eligible for sale, ${res.skipped} skipped) into ${res.outputDir}:`,
+          ...res.imported.slice(0, 20).map(
+            (x) =>
+              `  • [${x.sourceHarness}] ${x.sessionId} (${x.detectedFormat}) · ${x.stepCount} steps (${x.toolCallCount} tools)${x.eligible ? " · eligible" : ""}`
+          ),
+          "0 bytes uploaded. Run `psionic-code earn traces` or open `/earn` to scrub secrets & negotiate with Dave."
+        ].join("\n") + "\n"
+      )
+      return 0
+    }
+
+    if (parsed.sub === "history" || parsed.sub === "receipts") {
+      const rawState = readEarnModeStateSync(deps.homeDir)
+      const ledger = await readTraceLedgerReceipts(deps.traceSellerDir ?? resolveTraceSellerDir())
+      const reconciled = mergeEarnAndTraceSellerReceipts(rawState.receipts, ledger)
+      const limit = parsed.limit ?? 20
+      const receipts = reconciled.receipts.slice(0, limit)
+      if (parsed.json) {
+        out(`${JSON.stringify({ stats: reconciled.stats, receipts }, null, 2)}\n`)
         return 0
       }
       if (receipts.length === 0) {
@@ -197,10 +247,10 @@ export async function runEarnCli(
       }
       out(
         [
-          `Earn Mode Payout History · ₿ ${formatSatsNumber(state.stats.totalEarnedSats)} sats (${state.stats.settledTraceCount} traces):`,
+          `Earn Mode Payout History · ₿ ${formatSatsNumber(reconciled.stats.totalEarnedSats)} sats (${reconciled.stats.settledTraceCount} traces):`,
           ...receipts.map(
             (r) =>
-              `  • +₿ ${formatSatsNumber(r.settledSats)} sats · ${r.acceptedCount} trace(s) (${r.visibility}) · ${r.buyerLabel} · ${new Date(r.settledAtMs).toISOString()}`
+              `  • +₿ ${formatSatsNumber(r.settledSats)} sats · ${r.acceptedCount} trace(s) (${r.visibility}) · ${r.buyerLabel}${r.sparkTransferId ? ` · ${r.sparkTransferId}` : ""} · ${new Date(r.settledAtMs).toISOString()}`
           )
         ].join("\n") + "\n"
       )

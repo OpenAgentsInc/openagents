@@ -144,6 +144,17 @@ import {
   type RawAtifStep,
   type RawAtifToolCall
 } from "./atif-conversation-adapters.ts"
+import {
+  convertChatGptJsonToAtif,
+  convertClaudeExportJsonToAtif,
+  convertClineJsonToAtif,
+  convertCursorTranscriptToAtif,
+  convertGeminiCliJsonToAtif,
+  convertGrokJsonlToAtif,
+  convertHermesJsonlToAtif,
+  defaultSourceForForeignFormat
+} from "./atif-foreign-adapters.ts"
+export { splitMultiConversationExport, type SplitConversationEntry } from "./atif-foreign-adapters.ts"
 export { detectConversationImportFormat } from "./atif-conversation-adapters.ts"
 
 const extractRawAtifStepsFromCanonicalJsonl = (canonicalJsonl: string): Array<RawAtifStep> => {
@@ -807,7 +818,7 @@ export const convertConversationImport = (
       status: 400,
       code: "unsupported_format",
       message:
-        "Could not recognize conversation format. Supported: ATIF-v2.0 (.atif.jsonl / .atif-e.jsonl), ATIF-v1.x (.atif.json / .atif.jsonl), Claude Code (.jsonl), Codex (.jsonl), Antigravity (transcript.jsonl), OpenAgents (.json), or { messages } JSON."
+        "Could not recognize conversation format. Supported: ATIF-v2.0 (.atif.jsonl / .atif-e.jsonl), ATIF-v1.x (.atif.json), Claude Code (.jsonl), Claude Desktop/Claude.ai (.json), ChatGPT (conversations.json), Codex (.jsonl), Hermes (.jsonl), Grok Build (updates.jsonl), Gemini CLI (.json), Cursor (.jsonl/.json), Cline (.json), Antigravity (transcript.jsonl), OpenAgents (.json), or { messages } JSON."
     }
   }
 
@@ -843,9 +854,37 @@ export const convertConversationImport = (
       atifInput = convertClaudeJsonlToAtif(preparedText, nowMs)
       defaultSource = "claude"
       break
+    case "claude_export_json":
+      atifInput = convertClaudeExportJsonToAtif(preparedText, nowMs)
+      defaultSource = "claude"
+      break
     case "codex_jsonl":
       atifInput = convertCodexJsonlToAtif(preparedText, nowMs)
       defaultSource = "codex"
+      break
+    case "chatgpt_json":
+      atifInput = convertChatGptJsonToAtif(preparedText, nowMs)
+      defaultSource = defaultSourceForForeignFormat(detectedFormat)
+      break
+    case "hermes_jsonl":
+      atifInput = convertHermesJsonlToAtif(preparedText, nowMs)
+      defaultSource = defaultSourceForForeignFormat(detectedFormat)
+      break
+    case "grok_jsonl":
+      atifInput = convertGrokJsonlToAtif(preparedText, nowMs)
+      defaultSource = defaultSourceForForeignFormat(detectedFormat)
+      break
+    case "gemini_cli_json":
+      atifInput = convertGeminiCliJsonToAtif(preparedText, nowMs)
+      defaultSource = defaultSourceForForeignFormat(detectedFormat)
+      break
+    case "cursor_jsonl":
+      atifInput = convertCursorTranscriptToAtif(preparedText, nowMs)
+      defaultSource = defaultSourceForForeignFormat(detectedFormat)
+      break
+    case "cline_json":
+      atifInput = convertClineJsonToAtif(preparedText, nowMs)
+      defaultSource = defaultSourceForForeignFormat(detectedFormat)
       break
     case "antigravity_jsonl":
       atifInput = convertAntigravityJsonlToAtif(preparedText, nowMs)
@@ -971,5 +1010,94 @@ export const previewConversationImport = (
     stepCount: res.plan.stepCount,
     messageCount: res.plan.importedMessages,
     byteLength: res.plan.byteLength
+  }
+}
+
+export interface UniversalAtifConversionResult {
+  readonly detectedFormat: DetectedImportFormat
+  readonly source: AtifTraceSource
+  readonly canonicalAtifJsonl: string
+}
+
+/**
+ * Convert ANY supported coding/chat agent conversation (ATIF, Claude Code, Claude Desktop/Claude.ai,
+ * ChatGPT, Codex, Hermes, Grok Build, Gemini CLI, Cursor, Cline, Antigravity, OpenAgents, generic JSON)
+ * directly to validated canonical ATIF-v2.0 JSONL (without cloud turnEvent mapping or secret mutation;
+ * callers run `#authority` Coax Wasm `secret-scrub` before upload/sale).
+ */
+export const convertAnyConversationToAtifJsonl = (
+  rawText: string,
+  nowMs: number = Date.now()
+): UniversalAtifConversionResult | null => {
+  const detectedFormat = detectConversationImportFormat(rawText)
+  if (!detectedFormat) return null
+  let atifInput: string | null = null
+  let defaultSource: AtifTraceSource = "custom"
+  switch (detectedFormat) {
+    case "atif_jsonl":
+      atifInput = normalizeFlatAtifJsonlIfNeeded(rawText, nowMs)
+      defaultSource = "custom"
+      break
+    case "atif_json":
+      atifInput = rawText
+      defaultSource = "custom"
+      break
+    case "claude_jsonl":
+      atifInput = convertClaudeJsonlToAtif(rawText, nowMs)
+      defaultSource = "claude"
+      break
+    case "claude_export_json":
+      atifInput = convertClaudeExportJsonToAtif(rawText, nowMs)
+      defaultSource = "claude"
+      break
+    case "codex_jsonl":
+      atifInput = convertCodexJsonlToAtif(rawText, nowMs)
+      defaultSource = "codex"
+      break
+    case "chatgpt_json":
+      atifInput = convertChatGptJsonToAtif(rawText, nowMs)
+      defaultSource = defaultSourceForForeignFormat(detectedFormat)
+      break
+    case "hermes_jsonl":
+      atifInput = convertHermesJsonlToAtif(rawText, nowMs)
+      defaultSource = defaultSourceForForeignFormat(detectedFormat)
+      break
+    case "grok_jsonl":
+      atifInput = convertGrokJsonlToAtif(rawText, nowMs)
+      defaultSource = defaultSourceForForeignFormat(detectedFormat)
+      break
+    case "gemini_cli_json":
+      atifInput = convertGeminiCliJsonToAtif(rawText, nowMs)
+      defaultSource = defaultSourceForForeignFormat(detectedFormat)
+      break
+    case "cursor_jsonl":
+      atifInput = convertCursorTranscriptToAtif(rawText, nowMs)
+      defaultSource = defaultSourceForForeignFormat(detectedFormat)
+      break
+    case "cline_json":
+      atifInput = convertClineJsonToAtif(rawText, nowMs)
+      defaultSource = defaultSourceForForeignFormat(detectedFormat)
+      break
+    case "antigravity_jsonl":
+      atifInput = convertAntigravityJsonlToAtif(rawText, nowMs)
+      defaultSource = "antigravity"
+      break
+    case "openagents_json":
+    case "messages_json":
+      atifInput = convertOpenAgentsOrMessagesJsonToAtif(rawText, detectedFormat, nowMs)
+      defaultSource = detectedFormat === "openagents_json" ? "openagents" : "custom"
+      break
+  }
+  if (!atifInput) return null
+  const validated = parseAndValidateAtif(atifInput, {
+    ...(defaultSource !== "custom" ? { source: defaultSource } : {}),
+    skipSecretScan: true,
+    maxBytes: MAX_CONVERSATION_IMPORT_BYTES
+  })
+  if (!validated.ok) return null
+  return {
+    detectedFormat,
+    source: validated.parsed.sourceHarness,
+    canonicalAtifJsonl: validated.parsed.canonicalAtifJsonl
   }
 }

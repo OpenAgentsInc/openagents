@@ -14,6 +14,7 @@ import path from "node:path"
 import { scanAtifForSecrets } from "@openagentsinc/shared/atif-traces.ts"
 import {
   EARN_CONCIERGE_ALLOWED_TOOLS,
+  mergeEarnAndTraceSellerReceipts,
   type EarnApprovalTokenVault,
   type EarnConciergeToolName,
   type EarnModeStateV1
@@ -62,6 +63,8 @@ export interface ScannedEarnTraceSummary {
   readonly sessionId: string
   readonly trajectoryId: string
   readonly filePath: string
+  readonly sourceHarness: string
+  readonly expiresInDays?: number | undefined
   readonly stepCount: number
   readonly toolCallCount: number
   readonly hasVerifiedPassAfterEdit: boolean
@@ -152,7 +155,8 @@ export async function scanEarnUnsoldTraces(options?: {
   const raw = await scanLocalSessions({
     sessionDirs: options?.sessionDirs,
     traceSellerDir: options?.traceSellerDir,
-    limit: options?.limit ?? 40
+    limit: options?.limit ?? 40,
+    onlyEligibleUnsold: true
   })
   const eligibleCandidates: ReadonlyArray<ScannedSessionCandidate> = raw.filter(
     (c) => c.eligible && !c.alreadySold
@@ -181,6 +185,8 @@ export async function scanEarnUnsoldTraces(options?: {
         sessionId: cand.sessionId,
         trajectoryId: cand.trajectoryId,
         filePath: cand.filePath,
+        sourceHarness: cand.sourceHarness,
+        ...(cand.expiresInDays !== undefined ? { expiresInDays: cand.expiresInDays } : {}),
         stepCount: extracted.features.stepCount,
         toolCallCount: extracted.features.toolCallCount,
         hasVerifiedPassAfterEdit: extracted.features.hasVerifiedPassAfterEdit,
@@ -201,7 +207,15 @@ export async function computeEarnLocalOverview(
   opts: EarnToolRuntimeOptions = {}
 ): Promise<EarnLocalOverview> {
   const homeDir = opts.homeDir ?? os.homedir()
-  const state = readEarnModeStateSync(homeDir)
+  const rawState = readEarnModeStateSync(homeDir)
+  const traceSellerDir = opts.traceSellerDir ?? resolveTraceSellerDir()
+  const ledgerReceipts = await readTraceLedgerReceipts(traceSellerDir)
+  const reconciled = mergeEarnAndTraceSellerReceipts(rawState.receipts, ledgerReceipts)
+  const state: EarnModeStateV1 = {
+    ...rawState,
+    stats: reconciled.stats,
+    receipts: [...reconciled.receipts]
+  }
   const storedAuth = readStoredOpenAgentsAuth(homeDir)
   let walletInitialized = false
   let walletBalanceSats = 0
@@ -991,10 +1005,11 @@ export class EarnToolController {
         case "earn_list_history": {
           const state = readEarnModeStateSync(homeDir)
           const ledger = await readTraceLedgerReceipts(traceSellerDir)
+          const reconciled = mergeEarnAndTraceSellerReceipts(state.receipts, ledger)
           return JSON.stringify({
             ok: true,
-            stats: state.stats,
-            receipts: state.receipts,
+            stats: reconciled.stats,
+            receipts: reconciled.receipts,
             traceLedgerCount: ledger.length
           })
         }

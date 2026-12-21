@@ -402,7 +402,17 @@ export const redactAtifContentWithCount = (
 export const normalizeAtifSource = (raw: string | undefined | null): AtifTraceSource => {
   const s = (raw ?? "").trim().toLowerCase()
   if (s === "antigravity" || s === "antigravity-cli" || s === "agy") return "antigravity"
-  if (s === "claude" || s === "claude-code" || s === "claude_code") return "claude"
+  if (
+    s === "claude" ||
+    s === "claude-code" ||
+    s === "claude_code" ||
+    s === "claude-desktop" ||
+    s === "claude_desktop" ||
+    s === "claude-ai" ||
+    s === "claude-export"
+  ) {
+    return "claude"
+  }
   if (s === "codex" || s === "codex-cli") return "codex"
   if (
     s === "openagents" ||

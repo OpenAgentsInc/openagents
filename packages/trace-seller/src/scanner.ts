@@ -2,6 +2,10 @@ import type { Dirent } from "node:fs"
 import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import {
+  convertAnyConversationToAtifJsonl,
+  splitMultiConversationExport
+} from "@openagentsinc/shared/atif-conversation-import.ts"
 import { parseAndValidateAtif } from "@openagentsinc/shared/atif-traces.ts"
 import {
   ATIF_EXT_OPENAGENTS_TRACE,
@@ -18,10 +22,15 @@ import { sha256Hex } from "@openagentsinc/shared/sha256.ts"
 import { extractAtifValuationFeatures } from "@openagentsinc/shared/trace-broker.ts"
 import { readTraceLedgerReceipts } from "./config.ts"
 
+/** Claude Code's `utils/cleanup.ts` `DEFAULT_CLEANUP_PERIOD_DAYS = 30` reaper window. */
+export const CLAUDE_CODE_CLEANUP_PERIOD_DAYS = 30
+
 export interface ScannedSessionCandidate {
   readonly sessionId: string
   readonly trajectoryId: string
   readonly filePath: string
+  readonly sourceHarness: string
+  readonly expiresInDays?: number | undefined
   readonly updatedAtMs: number
   readonly byteLength: number
   readonly stepCount: number
@@ -36,24 +45,95 @@ export interface ScanSessionsOptions {
   readonly sessionDirs?: ReadonlyArray<string> | undefined
   readonly traceSellerDir?: string | undefined
   readonly limit?: number | undefined
+  readonly onlyEligibleUnsold?: boolean | undefined
+  readonly includeForeign?: boolean | undefined
+  readonly homeDir?: string | undefined
+  readonly nowMs?: number | undefined
 }
 
-export const defaultPsionicSessionDirs = (): ReadonlyArray<string> => {
+export interface ForeignSessionSourceDir {
+  readonly dir: string
+  readonly sourceHarness: string
+  readonly includeJson?: boolean | undefined
+  readonly claudeReaperDays?: number | undefined
+}
+
+export const defaultPsionicSessionDirs = (homeDir: string = os.homedir()): ReadonlyArray<string> => {
   const explicit = process.env["PSIONIC_SESSIONS_DIR"]
   if (explicit && explicit.trim().length > 0) {
     return [explicit.trim()]
   }
-  const home = os.homedir()
   return [
-    path.join(home, ".openagents", "psionic-code", "sessions"),
-    path.join(home, ".openagents", "exports"),
-    path.join(home, ".psionic", "sessions"),
-    path.join(home, ".openagents", "coder", "sessions")
+    path.join(homeDir, ".openagents", "psionic-code", "sessions"),
+    path.join(homeDir, ".openagents", "exports"),
+    path.join(homeDir, ".openagents", "imports"),
+    path.join(homeDir, ".psionic", "sessions"),
+    path.join(homeDir, ".openagents", "coder", "sessions")
+  ]
+}
+
+/**
+ * Default local foreign-agent session discovery roots (inspired by Grok Build's
+ * `xai-grok-foreign-sessions` bounded discovery + Claude 30-day deletion rescue).
+ * Every missing or unreadable root fails soft.
+ */
+export const defaultForeignSessionSources = (
+  homeDir: string = os.homedir()
+): ReadonlyArray<ForeignSessionSourceDir> => {
+  const claudeAppSupport =
+    process.platform === "darwin"
+      ? path.join(homeDir, "Library", "Application Support", "Claude")
+      : process.platform === "win32"
+        ? path.join(process.env["APPDATA"] ?? path.join(homeDir, "AppData", "Roaming"), "Claude")
+        : path.join(homeDir, ".config", "Claude")
+
+  return [
+    {
+      dir: path.join(homeDir, ".claude", "projects"),
+      sourceHarness: "claude-code",
+      claudeReaperDays: CLAUDE_CODE_CLEANUP_PERIOD_DAYS
+    },
+    {
+      dir: path.join(claudeAppSupport, "local-agent-mode-sessions"),
+      sourceHarness: "claude-desktop",
+      includeJson: true
+    },
+    {
+      dir: path.join(claudeAppSupport, "claude-code-sessions"),
+      sourceHarness: "claude-desktop"
+    },
+    {
+      dir: path.join(homeDir, ".codex", "sessions"),
+      sourceHarness: "codex"
+    },
+    {
+      dir: path.join(homeDir, ".hermes", "sessions"),
+      sourceHarness: "hermes",
+      includeJson: true
+    },
+    {
+      dir: path.join(homeDir, ".hermes", "trajectories"),
+      sourceHarness: "hermes",
+      includeJson: true
+    },
+    {
+      dir: path.join(homeDir, ".cursor", "projects"),
+      sourceHarness: "cursor"
+    },
+    {
+      dir: path.join(homeDir, ".grok", "sessions"),
+      sourceHarness: "grok-build"
+    },
+    {
+      dir: path.join(homeDir, ".gemini", "tmp"),
+      sourceHarness: "gemini-cli",
+      includeJson: true
+    }
   ]
 }
 
 const stripAtifSessionExt = (fileName: string): string =>
-  fileName.replace(/\.(?:atif-e\.jsonl|atif\.jsonl|atif\.json|jsonl)$/i, "")
+  fileName.replace(/\.(?:atif-e\.jsonl|atif\.jsonl|atif\.json|jsonl|json)$/i, "")
 
 const asRecord = (v: unknown): Record<string, unknown> | undefined =>
   typeof v === "object" && v !== null && !Array.isArray(v)
@@ -67,6 +147,13 @@ export const coerceSessionFileToAtifString = (
   const direct = parseAndValidateAtif(rawContent, { skipSecretScan: true })
   if (direct.ok) {
     return direct.parsed.canonicalAtifJsonl
+  }
+
+  // Try universal isomorphic multi-harness ATIF-v2.0 adapters first (Claude Code, Claude Desktop/Export,
+  // ChatGPT, Codex, Hermes, Grok Build, Gemini CLI, Cursor, Cline, Antigravity, OpenAgents, generic JSON).
+  const universal = convertAnyConversationToAtifJsonl(rawContent)
+  if (universal) {
+    return universal.canonicalAtifJsonl
   }
 
   const lines = rawContent
@@ -239,7 +326,24 @@ export const coerceSessionFileToAtifString = (
   return validated.ok ? validated.parsed.canonicalAtifJsonl : null
 }
 
-const collectSessionFiles = async (dir: string, maxFiles: number): Promise<Array<string>> => {
+const SKIP_DIR_NAMES = new Set([
+  "node_modules",
+  ".git",
+  "blobs",
+  "cache",
+  "Cache",
+  "GPUCache",
+  "Code Cache",
+  "tool-results",
+  "file-history",
+  "paste-cache"
+])
+
+const collectSessionFiles = async (
+  dir: string,
+  maxFiles: number,
+  includeJson: boolean = false
+): Promise<Array<string>> => {
   const found: Array<string> = []
   const stack = [dir]
   while (stack.length > 0 && found.length < maxFiles) {
@@ -252,17 +356,21 @@ const collectSessionFiles = async (dir: string, maxFiles: number): Promise<Array
       continue
     }
     for (const ent of entries) {
-      const full = path.join(cur, ent.name)
       if (ent.isDirectory()) {
-        stack.push(full)
-      } else if (
-        ent.isFile() &&
-        (ent.name.endsWith(".atif-e.jsonl") ||
-          ent.name.endsWith(".atif.jsonl") ||
-          ent.name.endsWith(".atif.json") ||
-          ent.name.endsWith(".jsonl"))
-      ) {
-        found.push(full)
+        if (!SKIP_DIR_NAMES.has(ent.name)) {
+          stack.push(path.join(cur, ent.name))
+        }
+        continue
+      }
+      if (!ent.isFile()) continue
+      const isMatch =
+        ent.name.endsWith(".atif-e.jsonl") ||
+        ent.name.endsWith(".atif.jsonl") ||
+        ent.name.endsWith(".atif.json") ||
+        ent.name.endsWith(".jsonl") ||
+        (includeJson && ent.name.endsWith(".json"))
+      if (isMatch) {
+        found.push(path.join(cur, ent.name))
         if (found.length >= maxFiles) break
       }
     }
@@ -270,10 +378,42 @@ const collectSessionFiles = async (dir: string, maxFiles: number): Promise<Array
   return found
 }
 
+const inferSourceHarnessFromCanonical = (
+  canonicalAtifJsonl: string,
+  fallbackHarness: string
+): string => {
+  const lines = canonicalAtifJsonl.split("\n", 8)
+  for (const line of lines) {
+    if (!line.trim()) continue
+    try {
+      const rec = asRecord(JSON.parse(line))
+      const traj = rec?.["type"] === "trajectory" ? asRecord(rec["trajectory"]) : undefined
+      if (traj) {
+        const ext = asRecord(asRecord(traj["extensions"])?.[ATIF_EXT_OPENAGENTS_TRACE])
+        if (typeof ext?.["source_agent"] === "string" && ext["source_agent"].trim().length > 0) {
+          return ext["source_agent"].trim()
+        }
+        const agent = asRecord(traj["agent"])
+        if (typeof agent?.["name"] === "string" && agent["name"].trim().length > 0) {
+          const name = agent["name"].trim()
+          if (name !== "imported") return name
+        }
+        if (typeof ext?.["source_harness"] === "string" && ext["source_harness"].trim().length > 0) {
+          return ext["source_harness"].trim()
+        }
+      }
+    } catch {
+      continue
+    }
+  }
+  return fallbackHarness
+}
+
 export const scanLocalSessions = async (
   options?: ScanSessionsOptions
 ): Promise<ReadonlyArray<ScannedSessionCandidate>> => {
-  const dirs = options?.sessionDirs ?? defaultPsionicSessionDirs()
+  const homeDir = options?.homeDir ?? os.homedir()
+  const nowMs = options?.nowMs ?? Date.now()
   const limit = Math.max(1, Math.min(200, options?.limit ?? 50))
   const receipts = await readTraceLedgerReceipts(options?.traceSellerDir)
   const soldDigests = new Set<string>()
@@ -283,13 +423,49 @@ export const scanLocalSessions = async (
     for (const t of r.trajectoryIds) soldTrajectories.add(t)
   }
 
-  const allFiles: Array<{ readonly filePath: string; readonly mtimeMs: number; readonly size: number }> = []
-  for (const dir of dirs) {
-    for (const f of await collectSessionFiles(dir, limit * 3)) {
+  const explicitEnv = process.env["PSIONIC_SESSIONS_DIR"]?.trim()
+  const sources: Array<ForeignSessionSourceDir> = []
+  if (options?.sessionDirs) {
+    for (const dir of options.sessionDirs) {
+      sources.push({ dir, sourceHarness: "psionic-code", includeJson: true })
+    }
+  } else {
+    for (const dir of defaultPsionicSessionDirs(homeDir)) {
+      sources.push({
+        dir,
+        sourceHarness: dir.includes(`${path.sep}imports`) ? "imported" : "psionic-code",
+        includeJson: dir.includes(`${path.sep}imports`) || dir.includes(`${path.sep}exports`)
+      })
+    }
+    if (!explicitEnv && options?.includeForeign !== false) {
+      sources.push(...defaultForeignSessionSources(homeDir))
+    }
+  }
+
+  const allFiles: Array<{
+    readonly filePath: string
+    readonly mtimeMs: number
+    readonly size: number
+    readonly sourceHarness: string
+    readonly claudeReaperDays?: number | undefined
+  }> = []
+  const seenPaths = new Set<string>()
+
+  for (const src of sources) {
+    const perSourceCap = Math.max(30, limit * 2)
+    for (const f of await collectSessionFiles(src.dir, perSourceCap, src.includeJson === true)) {
+      if (seenPaths.has(f)) continue
+      seenPaths.add(f)
       try {
         const st = await fsp.stat(f)
         if (st.size > 0 && st.size <= 16 * 1024 * 1024) {
-          allFiles.push({ filePath: f, mtimeMs: st.mtimeMs, size: st.size })
+          allFiles.push({
+            filePath: f,
+            mtimeMs: st.mtimeMs,
+            size: st.size,
+            sourceHarness: src.sourceHarness,
+            ...(src.claudeReaperDays !== undefined ? { claudeReaperDays: src.claudeReaperDays } : {})
+          })
         }
       } catch (err) {
         if (err) continue
@@ -321,10 +497,21 @@ export const scanLocalSessions = async (
         extracted.features.stepCount >= 4 && extracted.features.toolCallCount >= 2
       const alreadySold =
         soldDigests.has(extracted.stepsDigest) || soldTrajectories.has(extracted.trajectoryId)
+      if (options?.onlyEligibleUnsold && (!eligible || alreadySold)) continue
+      const sourceHarness = inferSourceHarnessFromCanonical(canonical, item.sourceHarness)
+      const expiresInDays =
+        item.claudeReaperDays !== undefined
+          ? Math.max(
+              0,
+              Math.ceil((item.mtimeMs + item.claudeReaperDays * 86_400_000 - nowMs) / 86_400_000)
+            )
+          : undefined
       candidates.push({
         sessionId: baseSessionId,
         trajectoryId: extracted.trajectoryId,
         filePath: item.filePath,
+        sourceHarness,
+        ...(expiresInDays !== undefined ? { expiresInDays } : {}),
         updatedAtMs: Math.round(item.mtimeMs),
         byteLength: item.size,
         stepCount: extracted.features.stepCount,
@@ -341,4 +528,113 @@ export const scanLocalSessions = async (
     }
   }
   return candidates
+}
+
+export interface ImportedForeignTraceFile {
+  readonly sourcePath: string
+  readonly outputPath: string
+  readonly sessionId: string
+  readonly detectedFormat: string
+  readonly sourceHarness: string
+  readonly stepCount: number
+  readonly toolCallCount: number
+  readonly eligible: boolean
+}
+
+export interface ImportForeignConversationsResult {
+  readonly outputDir: string
+  readonly filesRead: number
+  readonly imported: ReadonlyArray<ImportedForeignTraceFile>
+  readonly skipped: number
+}
+
+const sanitizeFileSlug = (raw: string): string =>
+  raw
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80) || "trace"
+
+/**
+ * Import ANY foreign coding/chat agent conversation file or directory (including multi-conversation
+ * ChatGPT `conversations.json` or Claude.ai `conversations.json` exports) into canonical ATIF-v2.0
+ * `.atif.jsonl` files under `outputDir` (defaults to `~/.openagents/exports/imported`).
+ * Zero bytes are uploaded; imported files are immediately discoverable by `/earn` for local Wasm
+ * secret redaction and Dave negotiation.
+ */
+export const importForeignConversationsToDir = async (options: {
+  readonly inputPath: string
+  readonly outputDir?: string | undefined
+  readonly homeDir?: string | undefined
+  readonly maxFiles?: number | undefined
+}): Promise<ImportForeignConversationsResult> => {
+  const homeDir = options.homeDir ?? os.homedir()
+  const outputDir =
+    options.outputDir ?? path.join(homeDir, ".openagents", "exports", "imported")
+  await fsp.mkdir(outputDir, { recursive: true, mode: 0o700 })
+
+  const st = await fsp.stat(options.inputPath)
+  const files = st.isDirectory()
+    ? await collectSessionFiles(options.inputPath, options.maxFiles ?? 250, true)
+    : [options.inputPath]
+
+  const imported: Array<ImportedForeignTraceFile> = []
+  let skipped = 0
+  const seenDigests = new Set<string>()
+
+  for (const filePath of files) {
+    let rawContent: string
+    try {
+      rawContent = await fsp.readFile(filePath, "utf8")
+    } catch {
+      skipped += 1
+      continue
+    }
+
+    const multi = splitMultiConversationExport(rawContent)
+    const slices: ReadonlyArray<{ readonly id: string; readonly rawText: string }> =
+      multi.length > 0
+        ? multi.map((m) => ({ id: m.id, rawText: m.rawText }))
+        : [{ id: stripAtifSessionExt(path.basename(filePath)), rawText: rawContent }]
+
+    for (const slice of slices) {
+      const converted = convertAnyConversationToAtifJsonl(slice.rawText)
+      const canonical =
+        converted?.canonicalAtifJsonl ?? coerceSessionFileToAtifString(slice.rawText, slice.id)
+      if (!canonical) {
+        skipped += 1
+        continue
+      }
+      try {
+        const extracted = extractAtifValuationFeatures(canonical)
+        if (seenDigests.has(extracted.stepsDigest)) continue
+        seenDigests.add(extracted.stepsDigest)
+        const sourceHarness = inferSourceHarnessFromCanonical(canonical, converted?.source ?? "custom")
+        const fileName = `${sanitizeFileSlug(sourceHarness)}-${sanitizeFileSlug(slice.id)}-${extracted.stepsDigest.slice(0, 8)}.atif.jsonl`
+        const outPath = path.join(outputDir, fileName)
+        await fsp.writeFile(outPath, `${canonical.trimEnd()}\n`, {
+          encoding: "utf8",
+          mode: 0o600
+        })
+        imported.push({
+          sourcePath: filePath,
+          outputPath: outPath,
+          sessionId: slice.id,
+          detectedFormat: converted?.detectedFormat ?? "atif_jsonl",
+          sourceHarness,
+          stepCount: extracted.features.stepCount,
+          toolCallCount: extracted.features.toolCallCount,
+          eligible: extracted.features.stepCount >= 4 && extracted.features.toolCallCount >= 2
+        })
+      } catch {
+        skipped += 1
+      }
+    }
+  }
+
+  return {
+    outputDir,
+    filesRead: files.length,
+    imported,
+    skipped
+  }
 }

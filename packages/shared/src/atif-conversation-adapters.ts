@@ -29,7 +29,14 @@ export const IMPORT_CONVERSATION_FORMATS = [
   "atif_jsonl",
   "atif_json",
   "claude_jsonl",
+  "claude_export_json",
   "codex_jsonl",
+  "chatgpt_json",
+  "hermes_jsonl",
+  "grok_jsonl",
+  "gemini_cli_json",
+  "cursor_jsonl",
+  "cline_json",
   "antigravity_jsonl",
   "openagents_json",
   "messages_json"
@@ -134,7 +141,7 @@ export const parseJsonlRecords = (rawText: string): Array<Record<string, unknown
   return out
 }
 
-const extractTextFromContentBlocks = (content: unknown): {
+export const extractTextFromContentBlocks = (content: unknown): {
   readonly text: string
   readonly thinking: string
   readonly toolCalls: Array<RawAtifToolCall>
@@ -234,8 +241,27 @@ export const detectConversationImportFormat = (rawText: string): DetectedImportF
     if (sv && sv.startsWith("ATIF-v1.") && Array.isArray(whole["steps"])) {
       return "atif_json"
     }
+    if (isRecord(whole["mapping"])) {
+      return "chatgpt_json"
+    }
+    if (Array.isArray(whole["chat_messages"])) {
+      return "claude_export_json"
+    }
+    if (
+      (typeof whole["localSessionId"] === "string" || typeof whole["cliSessionId"] === "string") &&
+      (Array.isArray(whole["messages"]) || Array.isArray(whole["transcript"]))
+    ) {
+      return "claude_export_json"
+    }
+    if (Array.isArray(whole["conversation"]) || Array.isArray(whole["bubbles"])) {
+      return "cursor_jsonl"
+    }
     if (Array.isArray(whole["messages"])) {
       const msgs = whole["messages"]
+      const looksGeminiCli = msgs.some(
+        (m) => isRecord(m) && (m["type"] === "gemini" || (m["type"] === "user" && ("thoughts" in m || "toolCalls" in m)))
+      )
+      if (looksGeminiCli) return "gemini_cli_json"
       const looksOpenAgents = msgs.some(
         (m) =>
           isRecord(m) &&
@@ -249,6 +275,19 @@ export const detectConversationImportFormat = (rawText: string): DetectedImportF
       return "openagents_json"
     }
   } else if (Array.isArray(whole)) {
+    const firstObj = whole.find(isRecord)
+    if (firstObj && isRecord(firstObj["mapping"])) return "chatgpt_json"
+    if (firstObj && Array.isArray(firstObj["chat_messages"])) return "claude_export_json"
+    const looksCline = whole.some(
+      (m) =>
+        isRecord(m) &&
+        (m["role"] === "assistant" || m["role"] === "user") &&
+        Array.isArray(m["content"]) &&
+        m["content"].some(
+          (b) => isRecord(b) && (b["type"] === "tool_use" || b["type"] === "tool_result")
+        )
+    )
+    if (looksCline) return "cline_json"
     const looksMessages = whole.some(
       (m) => isRecord(m) && typeof m["role"] === "string" && ("content" in m || "text" in m)
     )
@@ -294,6 +333,55 @@ export const detectConversationImportFormat = (rawText: string): DetectedImportF
   })
   if (looksClaude) return "claude_jsonl"
 
+  // Check Grok Build updates.jsonl signatures
+  const looksGrok = records.some((r) => {
+    const env = isRecord(r["update"]) ? r["update"] : r
+    const kind = (
+      asNonEmptyString(env["sessionUpdate"]) ??
+      asNonEmptyString(env["type"]) ??
+      asNonEmptyString(env["kind"]) ??
+      ""
+    ).toLowerCase()
+    return (
+      kind === "user_message" ||
+      kind === "user_message_chunk" ||
+      kind === "assistant_message" ||
+      kind === "agent_message_chunk" ||
+      kind === "agent_thought" ||
+      kind === "agent_thought_chunk" ||
+      kind === "tool_call" ||
+      kind === "tool_call_update"
+    )
+  })
+  if (looksGrok) return "grok_jsonl"
+
+  // Check Hermes / OpenAI-compatible tool-call JSONL signatures
+  const looksHermes = records.some((r) => {
+    const role = (asNonEmptyString(r["role"]) ?? "").toLowerCase()
+    if (role === "tool" && (typeof r["tool_call_id"] === "string" || typeof r["toolCallId"] === "string")) {
+      return true
+    }
+    if (role === "assistant" && Array.isArray(r["tool_calls"])) return true
+    if (Array.isArray(r["messages"]) && r["messages"].some((m) => isRecord(m) && typeof m["role"] === "string")) {
+      return true
+    }
+    return false
+  })
+  if (looksHermes) return "hermes_jsonl"
+
+  // Check Cursor agent-transcripts JSONL signatures
+  const looksCursor = records.some(
+    (r) =>
+      typeof r["bubbleId"] === "string" ||
+      typeof r["composerId"] === "string" ||
+      ((r["role"] === "assistant" || r["role"] === "user") &&
+        Array.isArray(r["content"]) &&
+        r["content"].some(
+          (b) => isRecord(b) && (b["type"] === "tool_use" || b["type"] === "tool_result")
+        ))
+  )
+  if (looksCursor) return "cursor_jsonl"
+
   // Check Antigravity transcript JSONL signatures (both real brain transcript.jsonl and simplified role-based JSONL)
   const looksAntigravity = records.some((r) => {
     const type = asNonEmptyString(r["type"])
@@ -330,8 +418,9 @@ const providerFlavorForSource = (source: AtifTraceSource): AtifTokenProviderFlav
   return "inclusive"
 }
 
-const buildCanonicalAtifFromSteps = (opts: {
+export const buildCanonicalAtifFromSteps = (opts: {
   readonly source: AtifTraceSource
+  readonly sourceAgent?: string | undefined
   readonly sessionId: string
   readonly title?: string | undefined
   readonly cwd?: string | undefined
@@ -468,6 +557,7 @@ const buildCanonicalAtifFromSteps = (opts: {
           extensions: {
             [ATIF_EXT_OPENAGENTS_TRACE]: {
               source_harness: opts.source,
+              ...(opts.sourceAgent ? { source_agent: opts.sourceAgent } : {}),
               started_at: isoFromMs(opts.startedAtMs),
               ended_at: isoFromMs(opts.endedAtMs)
             }
