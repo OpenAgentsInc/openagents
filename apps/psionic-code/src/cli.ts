@@ -39,7 +39,7 @@ import {
   type WriteCliDebugLogOptions
 } from "./cliArgs.ts"
 import { isWorkspaceTrustFeatureEnabled } from "./features.ts"
-import { ensureLoopbackNoProxy } from "./runtime/network.ts"
+import { ensureLoopbackNoProxy, installHardenedNetworkFetch } from "./runtime/network.ts"
 import { ShutdownDeadline, restoreTerminalSync } from "./runtime/shutdown.ts"
 import { StartupProfiler } from "./telemetry/startupProfiler.ts"
 import { PSIONIC_CODE_BIN, PSIONIC_CODE_VERSION } from "./version.ts"
@@ -229,6 +229,7 @@ function applyDebugAndRuntimeEnv(p: ParsedCliArgs, resolvedAppend?: string): voi
 
 async function ensureNetworkGuards(): Promise<void> {
   ensureLoopbackNoProxy()
+  installHardenedNetworkFetch()
   if (!(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__)) {
     ;(await import("./runtime/localInferenceGuard.ts")).installLocalInferenceFetchGuard()
   }
@@ -714,7 +715,7 @@ const cloudSubHandler = (subPath: ReadonlyArray<string>) =>
         const mod = yield* Effect.promise(() => import("./modes/cloudCli.ts"))
         return yield* mod.runCloudCliEffect(p.cloudArgs ?? [], { cwd: p.cwd })
       }),
-    false
+    true
   )
 const walletSubHandler = (subPath: ReadonlyArray<string>) =>
   routeEffectHandler(

@@ -12,6 +12,7 @@ import http from "node:http"
 import https from "node:https"
 import path from "node:path"
 import tls from "node:tls"
+import zlib from "node:zlib"
 
 export const LOOPBACK_NO_PROXY_HOSTS: ReadonlyArray<string> = [
   "127.0.0.1",
@@ -43,6 +44,7 @@ export class NetworkConfigError extends Error {
 export interface NetworkConfigOverrides {
   readonly httpProxy?: string | undefined
   readonly httpsProxy?: string | undefined
+  readonly allProxy?: string | undefined
   readonly noProxy?: string | undefined
   readonly caCertPaths?: ReadonlyArray<string> | undefined
   readonly clientCertPath?: string | undefined
@@ -53,6 +55,7 @@ export interface NetworkConfigOverrides {
 export interface ResolvedNetworkConfig {
   readonly httpProxy?: string | undefined
   readonly httpsProxy?: string | undefined
+  readonly allProxy?: string | undefined
   readonly noProxy: string
   readonly caCertPaths: ReadonlyArray<string>
   readonly caCerts: ReadonlyArray<string>
@@ -195,7 +198,10 @@ export function shouldBypassProxy(
   }
 
   const effectiveNoProxy =
-    noProxy ?? process.env["NO_PROXY"] ?? process.env["no_proxy"] ?? ""
+    noProxy ??
+    [process.env["NO_PROXY"], process.env["no_proxy"]]
+      .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+      .join(",")
   const entries = splitNoProxyList(effectiveNoProxy)
   const port = parsed.port || defaultPortForProtocol(parsed.protocol)
 
@@ -269,6 +275,21 @@ function loadPemFile(
   return { ok: true, pem }
 }
 
+function firstNonEmptyEnv(...values: ReadonlyArray<string | undefined>): string | undefined {
+  for (const raw of values) {
+    const trimmed = raw?.trim()
+    if (trimmed && trimmed.length > 0) return trimmed
+  }
+  return undefined
+}
+
+function normalizeProxyUrl(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim()
+  if (!trimmed || trimmed.length === 0) return undefined
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) return trimmed
+  return `http://${trimmed}`
+}
+
 /**
  * Resolve proxy, loopback `NO_PROXY`, custom CA bundles (`NODE_EXTRA_CA_CERTS` /
  * `PSIONIC_CA_CERT`), and client mTLS certificates (`PSIONIC_CLIENT_CERT` + `PSIONIC_CLIENT_KEY`).
@@ -277,8 +298,15 @@ export function resolveNetworkConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
   overrides: NetworkConfigOverrides = {}
 ): ResolvedNetworkConfig {
-  const httpProxy = (overrides.httpProxy ?? env["HTTP_PROXY"] ?? env["http_proxy"])?.trim() || undefined
-  const httpsProxy = (overrides.httpsProxy ?? env["HTTPS_PROXY"] ?? env["https_proxy"])?.trim() || undefined
+  const httpProxy = normalizeProxyUrl(
+    firstNonEmptyEnv(overrides.httpProxy, env["HTTP_PROXY"], env["http_proxy"])
+  )
+  const httpsProxy = normalizeProxyUrl(
+    firstNonEmptyEnv(overrides.httpsProxy, env["HTTPS_PROXY"], env["https_proxy"])
+  )
+  const allProxy = normalizeProxyUrl(
+    firstNonEmptyEnv(overrides.allProxy, env["ALL_PROXY"], env["all_proxy"])
+  )
 
   const noProxyScratch: Record<string, string | undefined> = {
     NO_PROXY: overrides.noProxy ?? env["NO_PROXY"],
@@ -370,6 +398,7 @@ export function resolveNetworkConfig(
   return {
     ...(httpProxy !== undefined ? { httpProxy } : {}),
     ...(httpsProxy !== undefined ? { httpsProxy } : {}),
+    ...(allProxy !== undefined ? { allProxy } : {}),
     noProxy,
     caCertPaths,
     caCerts,
@@ -378,7 +407,7 @@ export function resolveNetworkConfig(
     ...(clientCert !== undefined ? { clientCert } : {}),
     ...(clientKey !== undefined ? { clientKey } : {}),
     tlsOptions,
-    hasProxy: httpProxy !== undefined || httpsProxy !== undefined,
+    hasProxy: httpProxy !== undefined || httpsProxy !== undefined || allProxy !== undefined,
     hasCustomTls,
     errors
   }
@@ -386,7 +415,9 @@ export function resolveNetworkConfig(
 
 export function selectProxyUrl(
   targetUrl: string | URL,
-  config: Pick<ResolvedNetworkConfig, "httpProxy" | "httpsProxy" | "noProxy">
+  config: Pick<ResolvedNetworkConfig, "httpProxy" | "httpsProxy" | "noProxy"> & {
+    readonly allProxy?: string | undefined
+  }
 ): string | undefined {
   if (shouldBypassProxy(targetUrl, config.noProxy)) {
     return undefined
@@ -398,10 +429,10 @@ export function selectProxyUrl(
     return undefined
   }
   if (parsed.protocol === "https:") {
-    return config.httpsProxy ?? config.httpProxy
+    return config.httpsProxy ?? config.allProxy ?? config.httpProxy
   }
   if (parsed.protocol === "http:") {
-    return config.httpProxy
+    return config.httpProxy ?? config.allProxy
   }
   return undefined
 }
@@ -427,7 +458,34 @@ async function normalizeRequestBody(body: BodyInit | null | undefined): Promise<
   return Buffer.concat(chunks)
 }
 
-function incomingMessageToResponse(res: http.IncomingMessage): Response {
+function toAbortError(signal: AbortSignal | undefined): Error {
+  if (signal?.reason instanceof Error) return signal.reason
+  const err = new Error(
+    typeof signal?.reason === "string" && signal.reason.length > 0
+      ? signal.reason
+      : "The operation was aborted."
+  )
+  err.name = "AbortError"
+  return err
+}
+
+function buildTlsRequestOptions(
+  config: ResolvedNetworkConfig
+): Pick<tls.ConnectionOptions, "ca" | "cert" | "key" | "rejectUnauthorized"> {
+  return {
+    rejectUnauthorized: config.tlsOptions.rejectUnauthorized,
+    ...(config.tlsOptions.ca !== undefined ? { ca: config.tlsOptions.ca } : {}),
+    ...(config.tlsOptions.cert !== undefined ? { cert: config.tlsOptions.cert } : {}),
+    ...(config.tlsOptions.key !== undefined ? { key: config.tlsOptions.key } : {})
+  }
+}
+
+function incomingMessageToResponse(
+  res: http.IncomingMessage,
+  method: string,
+  responseUrl: string,
+  redirected: boolean
+): Response {
   const headers = new Headers()
   for (const [k, v] of Object.entries(res.headers)) {
     if (v === undefined) continue
@@ -440,30 +498,75 @@ function incomingMessageToResponse(res: http.IncomingMessage): Response {
 
   const status = res.statusCode ?? 200
   const statusText = res.statusMessage ?? ""
-  const nullBodyStatus = status === 101 || status === 204 || status === 205 || status === 304
-  if (nullBodyStatus) {
-    res.resume()
-    return new Response(null, { status, statusText, headers })
+  const nullBodyStatus =
+    method === "HEAD" || status === 101 || status === 204 || status === 205 || status === 304
+
+  const attachMeta = (response: Response): Response => {
+    try {
+      Object.defineProperty(response, "url", { value: responseUrl, configurable: true })
+      Object.defineProperty(response, "redirected", { value: redirected, configurable: true })
+    } catch {
+      // ignore read-only Response metadata in strict runtimes
+    }
+    return response
   }
 
+  if (nullBodyStatus) {
+    res.resume()
+    return attachMeta(new Response(null, { status, statusText, headers }))
+  }
+
+  const encoding = (headers.get("content-encoding") ?? "").trim().toLowerCase()
+  let bodyStream: NodeJS.ReadableStream = res
+  if (encoding === "gzip" || encoding === "x-gzip") {
+    headers.delete("content-encoding")
+    headers.delete("content-length")
+    bodyStream = res.pipe(zlib.createGunzip())
+  } else if (encoding === "deflate") {
+    headers.delete("content-encoding")
+    headers.delete("content-length")
+    bodyStream = res.pipe(zlib.createInflate())
+  } else if (encoding === "br") {
+    headers.delete("content-encoding")
+    headers.delete("content-length")
+    bodyStream = res.pipe(zlib.createBrotliDecompress())
+  }
+
+  let closed = false
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      res.on("data", (chunk: Buffer | string) => {
+      bodyStream.on("data", (chunk: Buffer | string) => {
+        if (closed) return
         controller.enqueue(typeof chunk === "string" ? Buffer.from(chunk) : new Uint8Array(chunk))
       })
-      res.on("end", () => {
+      bodyStream.on("end", () => {
+        if (closed) return
+        closed = true
         controller.close()
       })
-      res.on("error", (err) => {
+      bodyStream.on("error", (err) => {
+        if (closed) return
+        closed = true
         controller.error(err)
       })
+      if (bodyStream !== res) {
+        res.on("error", (err) => {
+          if (closed) return
+          closed = true
+          controller.error(err)
+        })
+      }
     },
     cancel() {
+      closed = true
       res.destroy()
+      if (bodyStream !== res && "destroy" in bodyStream && typeof bodyStream.destroy === "function") {
+        bodyStream.destroy()
+      }
     }
   })
 
-  return new Response(stream, { status, statusText, headers })
+  return attachMeta(new Response(stream, { status, statusText, headers }))
 }
 
 function proxyAuthHeader(proxyUrl: URL): string | undefined {
@@ -472,72 +575,89 @@ function proxyAuthHeader(proxyUrl: URL): string | undefined {
   return `Basic ${Buffer.from(creds, "utf8").toString("base64")}`
 }
 
-async function performNodeHttpRequest(
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+const MAX_REDIRECTS = 20
+
+async function performSingleNodeHttpRequest(
   targetUrl: URL,
-  init: RequestInit,
+  method: string,
+  rawHeaders: Record<string, string>,
+  bodyBuf: Buffer | undefined,
+  signal: AbortSignal | undefined,
   config: ResolvedNetworkConfig,
-  proxyUrlStr: string | undefined
+  proxyUrlStr: string | undefined,
+  redirected: boolean
 ): Promise<Response> {
-  const method = (init.method ?? "GET").toUpperCase()
-  const headers = new Headers(init.headers)
-  const rawHeaders: Record<string, string> = {}
-  headers.forEach((value, key) => {
-    rawHeaders[key] = value
-  })
-  const bodyBuf = await normalizeRequestBody(init.body)
-  if (bodyBuf && !headers.has("content-length")) {
-    rawHeaders["content-length"] = String(bodyBuf.byteLength)
-  }
-
-  const signal = init.signal ?? undefined
   if (signal?.aborted) {
-    throw signal.reason instanceof Error ? signal.reason : new Error("Request aborted")
+    throw toAbortError(signal)
   }
 
-  // Case 1: Direct HTTPS with custom CA / client mTLS
+  const tlsReqOpts = buildTlsRequestOptions(config)
+
+  // Case 1: Direct HTTP/HTTPS (with optional custom CA / client mTLS)
   if (!proxyUrlStr) {
     return new Promise<Response>((resolve, reject) => {
+      let settled = false
+      const settleResolve = (response: Response): void => {
+        if (settled) return
+        settled = true
+        signal?.removeEventListener("abort", onAbort)
+        resolve(response)
+      }
+      const settleReject = (err: unknown): void => {
+        if (settled) return
+        settled = true
+        signal?.removeEventListener("abort", onAbort)
+        reject(err)
+      }
       const mod = targetUrl.protocol === "https:" ? https : http
       const req = mod.request(
         targetUrl,
         {
           method,
           headers: rawHeaders,
-          ...(targetUrl.protocol === "https:"
-            ? {
-                ca: config.tlsOptions.ca,
-                cert: config.tlsOptions.cert,
-                key: config.tlsOptions.key,
-                rejectUnauthorized: config.tlsOptions.rejectUnauthorized
-              }
-            : {})
+          ...(targetUrl.protocol === "https:" ? tlsReqOpts : {})
         },
-        (res) => resolve(incomingMessageToResponse(res))
+        (res) => settleResolve(incomingMessageToResponse(res, method, targetUrl.toString(), redirected))
       )
       const onAbort = (): void => {
-        req.destroy(signal?.reason instanceof Error ? signal.reason : new Error("Request aborted"))
+        const err = toAbortError(signal)
+        req.destroy(err)
+        settleReject(err)
       }
       signal?.addEventListener("abort", onAbort, { once: true })
-      req.on("error", (err) => {
-        signal?.removeEventListener("abort", onAbort)
-        reject(err)
-      })
-      req.on("response", () => {
-        signal?.removeEventListener("abort", onAbort)
-      })
+      req.on("error", settleReject)
       if (bodyBuf) req.write(bodyBuf)
       req.end()
     })
   }
 
   const proxyUrl = new URL(proxyUrlStr)
+  if (proxyUrl.protocol !== "http:" && proxyUrl.protocol !== "https:") {
+    throw new Error(
+      `Unsupported proxy protocol '${proxyUrl.protocol}' in proxy configuration. Use an http:// or https:// proxy.`
+    )
+  }
   const proxyAuth = proxyAuthHeader(proxyUrl)
   const proxyPort =
     proxyUrl.port ? Number.parseInt(proxyUrl.port, 10) : proxyUrl.protocol === "https:" ? 443 : 80
 
-  // Case 2: Plain HTTP request via HTTP proxy
+  // Case 2: Plain HTTP request via HTTP/HTTPS proxy
   if (targetUrl.protocol === "http:") {
     return new Promise<Response>((resolve, reject) => {
+      let settled = false
+      const settleResolve = (response: Response): void => {
+        if (settled) return
+        settled = true
+        signal?.removeEventListener("abort", onAbort)
+        resolve(response)
+      }
+      const settleReject = (err: unknown): void => {
+        if (settled) return
+        settled = true
+        signal?.removeEventListener("abort", onAbort)
+        reject(err)
+      }
       const reqHeaders: Record<string, string> = {
         host: targetUrl.host,
         ...rawHeaders,
@@ -551,28 +671,17 @@ async function performNodeHttpRequest(
           method,
           path: targetUrl.toString(),
           headers: reqHeaders,
-          ...(proxyUrl.protocol === "https:"
-            ? {
-                ca: config.tlsOptions.ca,
-                cert: config.tlsOptions.cert,
-                key: config.tlsOptions.key,
-                rejectUnauthorized: config.tlsOptions.rejectUnauthorized
-              }
-            : {})
+          ...(proxyUrl.protocol === "https:" ? tlsReqOpts : {})
         },
-        (res) => resolve(incomingMessageToResponse(res))
+        (res) => settleResolve(incomingMessageToResponse(res, method, targetUrl.toString(), redirected))
       )
       const onAbort = (): void => {
-        req.destroy(signal?.reason instanceof Error ? signal.reason : new Error("Request aborted"))
+        const err = toAbortError(signal)
+        req.destroy(err)
+        settleReject(err)
       }
       signal?.addEventListener("abort", onAbort, { once: true })
-      req.on("error", (err) => {
-        signal?.removeEventListener("abort", onAbort)
-        reject(err)
-      })
-      req.on("response", () => {
-        signal?.removeEventListener("abort", onAbort)
-      })
+      req.on("error", settleReject)
       if (bodyBuf) req.write(bodyBuf)
       req.end()
     })
@@ -583,43 +692,68 @@ async function performNodeHttpRequest(
   const connectAuthority = `${targetUrl.hostname}:${targetPort}`
 
   return new Promise<Response>((resolve, reject) => {
+    let settled = false
+    let activeSocket: import("node:stream").Duplex | undefined
+    let activeTlsSocket: tls.TLSSocket | undefined
+    let activeInnerReq: http.ClientRequest | undefined
+
+    const settleResolve = (response: Response): void => {
+      if (settled) return
+      settled = true
+      signal?.removeEventListener("abort", onAbort)
+      resolve(response)
+    }
+    const settleReject = (err: unknown): void => {
+      if (settled) return
+      settled = true
+      signal?.removeEventListener("abort", onAbort)
+      activeInnerReq?.destroy()
+      activeTlsSocket?.destroy()
+      activeSocket?.destroy()
+      reject(err)
+    }
+
     const connectMod = proxyUrl.protocol === "https:" ? https : http
     const connectReq = connectMod.request({
       hostname: proxyUrl.hostname,
       port: proxyPort,
       method: "CONNECT",
       path: connectAuthority,
+      agent: false,
       headers: {
         host: connectAuthority,
         ...(proxyAuth ? { "proxy-authorization": proxyAuth } : {})
       },
-      ...(proxyUrl.protocol === "https:"
-        ? {
-            ca: config.tlsOptions.ca,
-            cert: config.tlsOptions.cert,
-            key: config.tlsOptions.key,
-            rejectUnauthorized: config.tlsOptions.rejectUnauthorized
-          }
-        : {})
+      ...(proxyUrl.protocol === "https:" ? tlsReqOpts : {})
     })
 
     const onAbort = (): void => {
-      connectReq.destroy(
-        signal?.reason instanceof Error ? signal.reason : new Error("Request aborted")
-      )
+      const err = toAbortError(signal)
+      connectReq.destroy(err)
+      activeInnerReq?.destroy(err)
+      activeTlsSocket?.destroy(err)
+      activeSocket?.destroy(err)
+      settleReject(err)
     }
     signal?.addEventListener("abort", onAbort, { once: true })
 
-    connectReq.on("error", (err) => {
-      signal?.removeEventListener("abort", onAbort)
-      reject(err)
+    connectReq.on("error", settleReject)
+
+    // Some proxies emit a regular HTTP response (e.g. 407/403/502) instead of upgrading to CONNECT
+    connectReq.on("response", (proxyRes) => {
+      proxyRes.resume()
+      settleReject(
+        new Error(
+          `HTTP proxy CONNECT to ${connectAuthority} failed with status ${proxyRes.statusCode ?? "unknown"}`
+        )
+      )
     })
 
-    connectReq.on("connect", (proxyRes, socket) => {
+    connectReq.on("connect", (proxyRes, socket, head) => {
+      activeSocket = socket
       if (proxyRes.statusCode !== 200) {
         socket.destroy()
-        signal?.removeEventListener("abort", onAbort)
-        reject(
+        settleReject(
           new Error(
             `HTTP proxy CONNECT to ${connectAuthority} failed with status ${proxyRes.statusCode ?? "unknown"}`
           )
@@ -627,14 +761,28 @@ async function performNodeHttpRequest(
         return
       }
 
+      if (signal?.aborted) {
+        socket.destroy()
+        settleReject(toAbortError(signal))
+        return
+      }
+
+      if (head && head.length > 0) {
+        socket.unshift(head)
+      }
+
+      socket.on("error", settleReject)
+
       const tlsSocket = tls.connect({
         socket,
         servername: targetUrl.hostname,
-        ca: config.tlsOptions.ca,
-        cert: config.tlsOptions.cert,
-        key: config.tlsOptions.key,
-        rejectUnauthorized: config.tlsOptions.rejectUnauthorized
+        ...tlsReqOpts
       })
+      activeTlsSocket = tlsSocket
+      tlsSocket.on("error", settleReject)
+
+      const tunnelAgent = new https.Agent({ keepAlive: false })
+      tunnelAgent.createConnection = () => tlsSocket
 
       const innerReq = https.request(
         {
@@ -642,22 +790,18 @@ async function performNodeHttpRequest(
           port: targetPort,
           method,
           path: `${targetUrl.pathname}${targetUrl.search}`,
+          agent: tunnelAgent,
           headers: {
             host: targetUrl.host,
             ...rawHeaders
-          },
-          createConnection: () => tlsSocket
+          }
         },
         (res) => {
-          signal?.removeEventListener("abort", onAbort)
-          resolve(incomingMessageToResponse(res))
+          settleResolve(incomingMessageToResponse(res, method, targetUrl.toString(), redirected))
         }
       )
-
-      innerReq.on("error", (err) => {
-        signal?.removeEventListener("abort", onAbort)
-        reject(err)
-      })
+      activeInnerReq = innerReq
+      innerReq.on("error", settleReject)
       if (bodyBuf) innerReq.write(bodyBuf)
       innerReq.end()
     })
@@ -666,10 +810,111 @@ async function performNodeHttpRequest(
   })
 }
 
+async function performNodeHttpRequest(
+  initialUrl: URL,
+  init: RequestInit,
+  config: ResolvedNetworkConfig,
+  initialProxyUrlStr: string | undefined
+): Promise<Response> {
+  let method = (init.method ?? "GET").toUpperCase()
+  const headers = new Headers(init.headers)
+  let bodyBuf = await normalizeRequestBody(init.body)
+  const signal = init.signal ?? undefined
+  const redirectMode = init.redirect ?? "follow"
+
+  let currentUrl = initialUrl
+  let currentProxyUrlStr = initialProxyUrlStr
+
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+    const rawHeaders: Record<string, string> = {}
+    headers.forEach((value, key) => {
+      rawHeaders[key] = value
+    })
+    if (bodyBuf && !headers.has("content-length")) {
+      rawHeaders["content-length"] = String(bodyBuf.byteLength)
+    }
+
+    const res = await performSingleNodeHttpRequest(
+      currentUrl,
+      method,
+      rawHeaders,
+      bodyBuf,
+      signal,
+      config,
+      currentProxyUrlStr,
+      hop > 0
+    )
+
+    const location = res.headers.get("location")
+    if (!REDIRECT_STATUSES.has(res.status) || !location) {
+      return res
+    }
+
+    if (redirectMode === "manual") {
+      return res
+    }
+    if (redirectMode === "error") {
+      res.body?.cancel().catch(() => {})
+      throw new TypeError("fetch failed: redirect mode is set to error")
+    }
+    if (hop >= MAX_REDIRECTS) {
+      res.body?.cancel().catch(() => {})
+      throw new TypeError("fetch failed: maximum redirect count exceeded")
+    }
+
+    res.body?.cancel().catch(() => {})
+    const nextUrl = new URL(location, currentUrl)
+    if (nextUrl.origin !== currentUrl.origin) {
+      headers.delete("authorization")
+      headers.delete("cookie")
+      headers.delete("proxy-authorization")
+    }
+    if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
+      method = "GET"
+      bodyBuf = undefined
+      headers.delete("content-length")
+      headers.delete("content-type")
+    }
+    currentUrl = nextUrl
+    currentProxyUrlStr = selectProxyUrl(currentUrl, config)
+  }
+
+  throw new TypeError("fetch failed: maximum redirect count exceeded")
+}
+
+const HARDENED_FETCH_SYMBOL = Symbol.for("psionic.hardenedNetworkFetch")
+const RAW_BASE_FETCH_SYMBOL = Symbol.for("psionic.rawBaseFetch")
+const HARDENED_FETCH_INSTALLED_SYMBOL = Symbol.for("psionic.hardenedNetworkFetchInstalled")
+
+function unwrapRawBaseFetch(candidate: typeof fetch): typeof fetch {
+  const rec = candidate as unknown as Record<PropertyKey, unknown>
+  if (typeof rec[RAW_BASE_FETCH_SYMBOL] === "function") {
+    return rec[RAW_BASE_FETCH_SYMBOL] as typeof fetch
+  }
+  const g = globalThis as Record<PropertyKey, unknown>
+  if (rec[HARDENED_FETCH_SYMBOL] === true && typeof g[RAW_BASE_FETCH_SYMBOL] === "function") {
+    return g[RAW_BASE_FETCH_SYMBOL] as typeof fetch
+  }
+  return candidate
+}
+
+function copyFetchMetadata(wrapped: typeof fetch, baseFetch: typeof fetch): typeof fetch {
+  if ("preconnect" in baseFetch && typeof baseFetch.preconnect === "function") {
+    ;(wrapped as unknown as { preconnect: unknown }).preconnect = baseFetch.preconnect.bind(
+      baseFetch
+    )
+  }
+  ;(wrapped as unknown as Record<PropertyKey, unknown>)[HARDENED_FETCH_SYMBOL] = true
+  ;(wrapped as unknown as Record<PropertyKey, unknown>)[RAW_BASE_FETCH_SYMBOL] =
+    unwrapRawBaseFetch(baseFetch)
+  return wrapped
+}
+
 /**
- * Create a `fetch`-compatible function enforcing loopback proxy bypass, HTTP/HTTPS
- * proxy routing, custom CA bundles (`NODE_EXTRA_CA_CERTS` / `PSIONIC_CA_CERT`), and
- * client mTLS certificates (`PSIONIC_CLIENT_CERT` + `PSIONIC_CLIENT_KEY`).
+ * Create a `fetch`-compatible function enforcing loopback proxy bypass, HTTP/HTTPS/ALL
+ * proxy routing (including proxy Basic auth & CONNECT tunneling), custom CA bundles
+ * (`NODE_EXTRA_CA_CERTS` / `PSIONIC_CA_CERT`), and client mTLS certificates
+ * (`PSIONIC_CLIENT_CERT` + `PSIONIC_CLIENT_KEY`).
  */
 export function createHardenedFetch(
   config?: ResolvedNetworkConfig,
@@ -683,7 +928,9 @@ export function createHardenedFetch(
     )
   }
 
-  return async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+  const underlyingFetch = unwrapRawBaseFetch(baseFetch)
+
+  const wrapped = (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     let urlStr: string
     let mergedInit: RequestInit = init ?? {}
     if (input instanceof Request) {
@@ -697,6 +944,7 @@ export function createHardenedFetch(
       mergedInit = {
         method: init?.method ?? input.method,
         headers: reqHeaders,
+        redirect: init?.redirect ?? input.redirect,
         ...(resolvedBody !== null ? { body: resolvedBody } : {}),
         ...(resolvedSignal !== null ? { signal: resolvedSignal } : {})
       }
@@ -710,9 +958,125 @@ export function createHardenedFetch(
       proxyUrl !== undefined || (parsed.protocol === "https:" && resolved.hasCustomTls)
 
     if (!needsCustomTransport) {
-      return baseFetch(input, init)
+      return underlyingFetch(input, init)
     }
 
     return performNodeHttpRequest(parsed, mergedInit, resolved, proxyUrl)
+  }) as typeof fetch
+
+  return copyFetchMetadata(wrapped, underlyingFetch)
+}
+
+const ENV_NETWORK_KEYS = [
+  "HTTP_PROXY",
+  "http_proxy",
+  "HTTPS_PROXY",
+  "https_proxy",
+  "ALL_PROXY",
+  "all_proxy",
+  "NO_PROXY",
+  "no_proxy",
+  "NODE_EXTRA_CA_CERTS",
+  "PSIONIC_CA_CERT",
+  "PSIONIC_CLIENT_CERT",
+  "PSIONIC_CLIENT_KEY"
+] as const
+
+function computeNetworkEnvSignature(
+  env: Readonly<Record<string, string | undefined>>
+): { readonly hasAny: boolean; readonly key: string } {
+  let hasAny = false
+  const parts: Array<string> = []
+  for (const name of ENV_NETWORK_KEYS) {
+    const val = env[name]?.trim() ?? ""
+    if (
+      val.length > 0 &&
+      name !== "NO_PROXY" &&
+      name !== "no_proxy"
+    ) {
+      hasAny = true
+    }
+    parts.push(val)
   }
+  return { hasAny, key: parts.join("\0") }
+}
+
+let cachedEnvSig = ""
+let cachedResolvedConfig: ResolvedNetworkConfig | undefined
+
+function getCachedResolvedNetworkConfig(
+  env: Readonly<Record<string, string | undefined>>
+): ResolvedNetworkConfig | undefined {
+  const sig = computeNetworkEnvSignature(env)
+  if (!sig.hasAny) return undefined
+  if (sig.key === cachedEnvSig && cachedResolvedConfig !== undefined) {
+    return cachedResolvedConfig
+  }
+  const resolved = resolveNetworkConfig(env)
+  cachedEnvSig = sig.key
+  cachedResolvedConfig = resolved
+  return resolved
+}
+
+/**
+ * Resolve a `fetch` implementation that honors `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/
+ * `NO_PROXY` and custom CA/mTLS settings from `env`. Returns `baseFetch` untouched when
+ * no proxy or custom TLS env vars are configured.
+ */
+export function resolveNetworkFetch(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  baseFetch: typeof fetch = fetch
+): typeof fetch {
+  const resolved = getCachedResolvedNetworkConfig(env)
+  if (!resolved || (!resolved.hasProxy && !resolved.hasCustomTls)) {
+    return baseFetch
+  }
+  const underlyingFetch = unwrapRawBaseFetch(baseFetch)
+  if (resolved.errors.length > 0) {
+    const errorMsg = `Invalid network/TLS configuration: ${resolved.errors.join("; ")}`
+    return copyFetchMetadata(
+      (async () => {
+        throw new NetworkConfigError(errorMsg, { code: "INVALID_NETWORK_CONFIG" })
+      }) as typeof fetch,
+      underlyingFetch
+    )
+  }
+  return createHardenedFetch(resolved, underlyingFetch)
+}
+
+/**
+ * Install the env-aware hardened proxy/TLS fetch wrapper on `globalThis.fetch` (idempotent).
+ * Every `fetch()` / `globalThis.fetch()` call across auth, Cloud inference, and tools
+ * automatically honors `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, custom CAs,
+ * and client mTLS across both Node and Bun runtimes (including compiled Bun binaries).
+ */
+export function installHardenedNetworkFetch(): boolean {
+  const g = globalThis as Record<PropertyKey, unknown>
+  if (g[HARDENED_FETCH_INSTALLED_SYMBOL] === true) {
+    return false
+  }
+  if (typeof globalThis.fetch !== "function") {
+    return false
+  }
+  const rawBaseFetch = unwrapRawBaseFetch(globalThis.fetch)
+  g[RAW_BASE_FETCH_SYMBOL] = rawBaseFetch
+
+  const dynamicWrapped = ((input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const resolved = getCachedResolvedNetworkConfig(process.env)
+    if (!resolved || (!resolved.hasProxy && !resolved.hasCustomTls)) {
+      return rawBaseFetch(input, init)
+    }
+    if (resolved.errors.length > 0) {
+      return Promise.reject(
+        new NetworkConfigError(`Invalid network/TLS configuration: ${resolved.errors.join("; ")}`, {
+          code: "INVALID_NETWORK_CONFIG"
+        })
+      )
+    }
+    return createHardenedFetch(resolved, rawBaseFetch)(input, init)
+  }) as typeof fetch
+
+  globalThis.fetch = copyFetchMetadata(dynamicWrapped, rawBaseFetch)
+  g[HARDENED_FETCH_INSTALLED_SYMBOL] = true
+  return true
 }

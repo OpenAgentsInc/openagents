@@ -1,11 +1,17 @@
 import fs from "node:fs"
+import http from "node:http"
+import https from "node:https"
+import net from "node:net"
 import os from "node:os"
 import path from "node:path"
+import type { AddressInfo } from "node:net"
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
+import { EphemeralSessionCa } from "@openagentsinc/agent/sandbox/lastHopTlsAndSsrf.ts"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   clearStoredOpenAgentsAuth,
+  fetchOpenAgentsWhoami,
   loadValidOpenAgentsAuth,
   startMagicEmailLogin,
   loginWithApiKey,
@@ -217,5 +223,171 @@ describe("Layer 4/8 — OpenAgents Cloud Auth & Cloud/Local Mode", () => {
     expect(localOnly.endpoint.provider).toBe("psionic-pq4a")
     expect(localOnly.endpoint.model).toBe("local/pq4a")
     expect(localOnly.catalog.every((m) => m.status !== "cloud")).toBe(true)
+  })
+
+  it("honors authenticated HTTPS_PROXY / https_proxy / ALL_PROXY + NO_PROXY across auth and Cloud discovery (#14986)", async () => {
+    const tmpHome = makeTempHome("psi-auth-proxy-")
+    const ca = new EphemeralSessionCa("auth-proxy-test")
+    const caPath = path.join(tmpHome, "ca.pem")
+    fs.writeFileSync(caPath, ca.caCertPem, "utf8")
+
+    const apiRequests: Array<string> = []
+    const httpsServer = https.createServer(
+      {
+        SNICallback: (servername, cb) => {
+          try {
+            cb(null, ca.getLeafSecureContext(servername || "openagents.com"))
+          } catch (err) {
+            cb(err as Error)
+          }
+        }
+      },
+      (req, res) => {
+        apiRequests.push(`${req.method} ${req.url}`)
+        if (req.url === "/api/auth/workos/magic/start") {
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(JSON.stringify({ ok: true }))
+          return
+        }
+        if (req.url === "/api/auth/workos/magic/verify") {
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(
+            JSON.stringify({
+              ok: true,
+              account: "wos_proxied_1",
+              access_token: "oa_at_proxied_tok",
+              refresh_token: "oa_rt_proxied_tok",
+              expires_in: 3600,
+              user: { id: "u1", email: "proxy@openagents.com", label: "Proxy User" }
+            })
+          )
+          return
+        }
+        if (req.url === "/api/auth/me") {
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(
+            JSON.stringify({
+              authenticated: true,
+              account: "wos_proxied_1",
+              email: "proxy@openagents.com",
+              label: "Proxy User",
+              usd_credits_micros: 12_500_000
+            })
+          )
+          return
+        }
+        if (req.url === "/api/v1/models") {
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(JSON.stringify({ data: [{ id: "google/gemini-helium", label: "Gemini Helium" }] }))
+          return
+        }
+        res.writeHead(404)
+        res.end("not found")
+      }
+    )
+
+    await new Promise<void>((resolve) => httpsServer.listen(0, "127.0.0.1", () => resolve()))
+    const targetPort = (httpsServer.address() as AddressInfo).port
+
+    const expectedAuth = `Basic ${Buffer.from("agent@box:p@ss:word/123", "utf8").toString("base64")}`
+    const connectLog: Array<{ readonly target: string; readonly authOk: boolean }> = []
+    const openSockets = new Set<net.Socket>()
+
+    const proxyServer = http.createServer((_req, res) => {
+      res.writeHead(405)
+      res.end("CONNECT only")
+    })
+    proxyServer.on("connect", (req, clientSocket: net.Socket, head) => {
+      openSockets.add(clientSocket)
+      clientSocket.on("close", () => openSockets.delete(clientSocket))
+      const authOk = req.headers["proxy-authorization"] === expectedAuth
+      connectLog.push({ target: req.url ?? "", authOk })
+      if (!authOk) {
+        clientSocket.write(
+          'HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="sandbox"\r\n\r\n'
+        )
+        clientSocket.destroy()
+        return
+      }
+      const upstream = net.connect(targetPort, "127.0.0.1", () => {
+        clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n")
+        if (head && head.length > 0) upstream.write(head)
+        upstream.pipe(clientSocket)
+        clientSocket.pipe(upstream)
+      })
+      openSockets.add(upstream)
+      upstream.on("close", () => openSockets.delete(upstream))
+      upstream.on("error", () => clientSocket.destroy())
+      clientSocket.on("error", () => upstream.destroy())
+    })
+
+    await new Promise<void>((resolve) => proxyServer.listen(0, "127.0.0.1", () => resolve()))
+    const proxyPort = (proxyServer.address() as AddressInfo).port
+    const authedProxyUrl = `http://${encodeURIComponent("agent@box")}:${encodeURIComponent("p@ss:word/123")}@127.0.0.1:${proxyPort}`
+
+    try {
+      // 1. Magic email start via uppercase HTTPS_PROXY (no OPENAGENTS_API_ORIGIN forwarder)
+      await Effect.runPromise(
+        startMagicEmailLogin("proxy@openagents.com", {
+          env: { HTTPS_PROXY: authedProxyUrl, PSIONIC_CA_CERT: caPath }
+        })
+      )
+      expect(apiRequests).toContain("POST /api/auth/workos/magic/start")
+
+      // 2. Magic email verify via lowercase https_proxy
+      const verified = await Effect.runPromise(
+        verifyMagicEmailLogin("proxy@openagents.com", "654321", {
+          env: { https_proxy: authedProxyUrl, PSIONIC_CA_CERT: caPath },
+          homeDir: tmpHome
+        })
+      )
+      expect(verified.accessToken).toBe("oa_at_proxied_tok")
+      expect(verified.origin).toBe("https://openagents.com")
+
+      // 3. Whoami via ALL_PROXY only (HTTPS_PROXY / HTTP_PROXY unset)
+      const whoami = await fetchOpenAgentsWhoami({
+        env: { ALL_PROXY: authedProxyUrl, PSIONIC_CA_CERT: caPath },
+        homeDir: tmpHome
+      })
+      expect(whoami.loggedIn).toBe(true)
+      expect(whoami.email).toBe("proxy@openagents.com")
+      expect(whoami.usdCredits).toBe(12.5)
+
+      // 4. Cloud model discovery via all_proxy (lowercase)
+      const selection = await Effect.runPromise(
+        resolveChatSelection({
+          mode: "cloud",
+          env: { all_proxy: authedProxyUrl, PSIONIC_CA_CERT: caPath },
+          homeDir: tmpHome
+        })
+      )
+      expect(selection.endpoint.provider).toBe("openagents")
+      expect(selection.endpoint.baseUrl).toBe("https://openagents.com/api/v1")
+      expect(apiRequests).toContain("GET /api/v1/models")
+
+      // All 4 calls tunneled through the mock authenticated proxy
+      expect(connectLog.length).toBeGreaterThanOrEqual(4)
+      expect(connectLog.every((c) => c.target === "openagents.com:443" && c.authOk)).toBe(true)
+
+      // 5. Wrong proxy credentials -> fails with 407 cause, never bare HTTP 0
+      const badProxyUrl = `http://agent:wrongpass@127.0.0.1:${proxyPort}`
+      const badExit = await Effect.runPromiseExit(
+        startMagicEmailLogin("proxy@openagents.com", {
+          env: { HTTPS_PROXY: badProxyUrl, PSIONIC_CA_CERT: caPath }
+        })
+      )
+      expect(badExit._tag).toBe("Failure")
+      if (badExit._tag === "Failure") {
+        const msg = (Cause.squash(badExit.cause) as { message?: string }).message ?? ""
+        expect(msg).toContain("407")
+        expect(msg).toContain("HTTPS_PROXY")
+        expect(msg).not.toContain("(HTTP 0)")
+      }
+    } finally {
+      ca.dispose()
+      for (const s of openSockets) s.destroy()
+      await new Promise<void>((resolve) => proxyServer.close(() => resolve()))
+      await new Promise<void>((resolve) => httpsServer.close(() => resolve()))
+    }
   })
 })

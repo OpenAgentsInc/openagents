@@ -28,6 +28,7 @@ import {
   assertLocalPsionicEndpointUrl,
   isForbiddenCloudEndpointUrl
 } from "../runtime/localInferenceGuard.ts"
+import { resolveNetworkFetch } from "../runtime/network.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 import {
   discoverInstalledLocalPsionicModels,
@@ -163,7 +164,7 @@ export async function discoverAvailableModelsDetailed(
   const mode: ExecutionMode = cloudCapabilities.cloudEnabled ? (options.mode ?? "auto") : "local"
   const env = options.env ?? process.env
   const homeDir = options.homeDir ?? os.homedir()
-  const fetchImpl = options.fetchImpl ?? fetch
+  const fetchImpl = options.fetchImpl ?? resolveNetworkFetch(env)
   const includeLocal = mode !== "cloud"
   const includeCloud = cloudCapabilities.cloudEnabled && mode !== "local"
   const catalog: Array<AvailableModelOption> = []

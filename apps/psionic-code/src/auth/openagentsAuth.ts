@@ -27,6 +27,7 @@ import {
   resetOpenAgentsOriginWarningsForTest,
   resolveOpenAgentsOrigin
 } from "./openagentsOrigin.ts"
+import { resolveNetworkFetch } from "../runtime/network.ts"
 
 export {
   ALLOWED_OPENAGENTS_ORIGINS_SUMMARY,
@@ -378,7 +379,7 @@ export async function loadValidOpenAgentsAuth(
 ): Promise<OpenAgentsStoredAuth | undefined> {
   const env = options.env ?? process.env
   const homeDir = options.homeDir ?? os.homedir()
-  const fetchImpl = options.fetchImpl ?? fetch
+  const fetchImpl = options.fetchImpl ?? resolveNetworkFetch(env)
   const origin = resolveOpenAgentsOrigin(env)
 
   const envToken = env["OPENAGENTS_TOKEN"]?.trim() || env["OPENAGENTS_API_KEY"]?.trim()
@@ -462,7 +463,7 @@ export async function fetchOpenAgentsWhoami(
   } = {}
 ): Promise<OpenAgentsWhoamiResult> {
   const env = options.env ?? process.env
-  const fetchImpl = options.fetchImpl ?? fetch
+  const fetchImpl = options.fetchImpl ?? resolveNetworkFetch(env)
   const origin = resolveOpenAgentsOrigin(env)
   const auth = await loadValidOpenAgentsAuth(options)
   if (!auth) {
@@ -538,7 +539,7 @@ export const loginWithBrowserOAuth = (
     try: async (): Promise<OpenAgentsStoredAuth> => {
       const env = options.env ?? process.env
       const homeDir = options.homeDir ?? os.homedir()
-      const fetchImpl = options.fetchImpl ?? fetch
+      const fetchImpl = options.fetchImpl ?? resolveNetworkFetch(env)
       const origin = resolveOpenAgentsOrigin(env)
       const provider = normalizeOAuthProvider(options.provider)
 
@@ -725,8 +726,9 @@ export const startMagicEmailLogin = (
 ): Effect.Effect<void, OpenAgentsAuthError> =>
   Effect.tryPromise({
     try: async () => {
-      const origin = resolveOpenAgentsOrigin(options.env)
-      const fetchImpl = options.fetchImpl ?? fetch
+      const env = options.env ?? process.env
+      const origin = resolveOpenAgentsOrigin(env)
+      const fetchImpl = options.fetchImpl ?? resolveNetworkFetch(env)
       const res = await fetchText(
         `${origin}/api/auth/workos/magic/start`,
         {
@@ -768,9 +770,10 @@ export const verifyMagicEmailLogin = (
 ): Effect.Effect<OpenAgentsStoredAuth, OpenAgentsAuthError> =>
   Effect.tryPromise({
     try: async () => {
-      const origin = resolveOpenAgentsOrigin(options.env)
+      const env = options.env ?? process.env
+      const origin = resolveOpenAgentsOrigin(env)
       const homeDir = options.homeDir ?? os.homedir()
-      const fetchImpl = options.fetchImpl ?? fetch
+      const fetchImpl = options.fetchImpl ?? resolveNetworkFetch(env)
       const res = await fetchText(
         `${origin}/api/auth/workos/magic/verify`,
         {
@@ -821,9 +824,10 @@ export const loginWithApiKey = (
       if (trimmed.length === 0) {
         throw new OpenAgentsAuthError({ message: "API key cannot be empty." })
       }
-      const origin = resolveOpenAgentsOrigin(options.env)
+      const env = options.env ?? process.env
+      const origin = resolveOpenAgentsOrigin(env)
       const homeDir = options.homeDir ?? os.homedir()
-      const fetchImpl = options.fetchImpl ?? fetch
+      const fetchImpl = options.fetchImpl ?? resolveNetworkFetch(env)
       const res = await fetchText(
         `${origin}/api/auth/me`,
         {
@@ -873,12 +877,14 @@ export const loginWithApiKey = (
  */
 export async function logoutOpenAgents(
   options: {
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
     readonly homeDir?: string | undefined
     readonly fetchImpl?: typeof fetch | undefined
   } = {}
 ): Promise<boolean> {
+  const env = options.env ?? process.env
   const homeDir = options.homeDir ?? os.homedir()
-  const fetchImpl = options.fetchImpl ?? fetch
+  const fetchImpl = options.fetchImpl ?? resolveNetworkFetch(env)
   const stored = readStoredOpenAgentsAuth(homeDir)
   if (!stored) return false
 
@@ -978,7 +984,7 @@ export async function fetchOpenAgentsCreditStatus(
   } = {}
 ): Promise<OpenAgentsCreditStatusResult> {
   const env = options.env ?? process.env
-  const fetchImpl = options.fetchImpl ?? fetch
+  const fetchImpl = options.fetchImpl ?? resolveNetworkFetch(env)
   const origin = resolveOpenAgentsOrigin(env)
   const auth = await loadValidOpenAgentsAuth(options)
   if (!auth) {
@@ -1054,7 +1060,7 @@ export async function claimOpenAgentsCredits(
   } = {}
 ): Promise<OpenAgentsClaimCreditsResult> {
   const env = options.env ?? process.env
-  const fetchImpl = options.fetchImpl ?? fetch
+  const fetchImpl = options.fetchImpl ?? resolveNetworkFetch(env)
   const origin = resolveOpenAgentsOrigin(env)
   const auth = await loadValidOpenAgentsAuth(options)
   if (!auth) {

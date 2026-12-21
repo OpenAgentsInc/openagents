@@ -19,6 +19,8 @@ import {
   createHardenedFetch,
   ensureLoopbackNoProxy,
   resolveNetworkConfig,
+  resolveNetworkFetch,
+  selectProxyUrl,
   shouldBypassProxy
 } from "../src/runtime/network.ts"
 import { scrubSubprocessEnv, scrubSubprocessEnvWithReport } from "../src/runtime/secretScrub.ts"
@@ -934,6 +936,59 @@ describe("Issue #14761 — Pillar 4: Network / TLS / Proxy Hardening", () => {
       expect(proxiedRequests).toEqual(["http://example.invalid/ping"])
     } finally {
       await new Promise<void>((resolve) => proxyServer.close(() => resolve()))
+    }
+  })
+
+  it("supports ALL_PROXY/all_proxy precedence, NO_PROXY bypass, empty uppercase fallback, and rejects unsupported proxy schemes (#14986)", async () => {
+    const cfgAllOnly = resolveNetworkConfig({
+      ALL_PROXY: "http://user:pass@proxy.internal:8080",
+      NO_PROXY: "bypass.internal",
+      no_proxy: ".corp.local"
+    })
+    expect(cfgAllOnly.hasProxy).toBe(true)
+    expect(cfgAllOnly.allProxy).toBe("http://user:pass@proxy.internal:8080")
+    expect(selectProxyUrl("https://openagents.com/api/v1", cfgAllOnly)).toBe(
+      "http://user:pass@proxy.internal:8080"
+    )
+    expect(selectProxyUrl("http://example.org/test", cfgAllOnly)).toBe(
+      "http://user:pass@proxy.internal:8080"
+    )
+    expect(selectProxyUrl("https://bypass.internal/v1", cfgAllOnly)).toBeUndefined()
+    expect(selectProxyUrl("https://api.corp.local/v1", cfgAllOnly)).toBeUndefined()
+    expect(selectProxyUrl("http://127.0.0.1:8093/v1", cfgAllOnly)).toBeUndefined()
+
+    // Empty uppercase HTTPS_PROXY falls through to lowercase https_proxy; HTTPS_PROXY wins over ALL_PROXY
+    const cfgLowerFallback = resolveNetworkConfig({
+      HTTPS_PROXY: "   ",
+      https_proxy: "proxy-lower.internal:3128",
+      ALL_PROXY: "http://all.internal:8080"
+    })
+    expect(selectProxyUrl("https://openagents.com/api/v1", cfgLowerFallback)).toBe(
+      "http://proxy-lower.internal:3128"
+    )
+    expect(selectProxyUrl("http://example.org/v1", cfgLowerFallback)).toBe(
+      "http://all.internal:8080"
+    )
+
+    // resolveNetworkFetch returns baseFetch untouched when no proxy/TLS env vars are configured
+    const sentinelFetch = (async () => new Response("ok")) as typeof fetch
+    expect(resolveNetworkFetch({}, sentinelFetch)).toBe(sentinelFetch)
+
+    // Unsupported proxy scheme fails clearly without leaking credentials
+    const socksFetch = createHardenedFetch(
+      resolveNetworkConfig({
+        ALL_PROXY: "socks5://secretuser:supersecret@127.0.0.1:1080"
+      })
+    )
+    await expect(socksFetch("https://openagents.com/api/v1")).rejects.toThrow(
+      /Unsupported proxy protocol 'socks5:'/
+    )
+    try {
+      await socksFetch("https://openagents.com/api/v1")
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      expect(msg).not.toContain("supersecret")
+      expect(msg).not.toContain("secretuser")
     }
   })
 })

@@ -36,7 +36,7 @@ import {
 } from "../../chat/transcript.ts"
 import type { TuiSessionController } from "../../contracts/sessionView.ts"
 import { isWorkspaceTrustFeatureEnabled } from "../../features.ts"
-import { ensureLoopbackNoProxy } from "../../runtime/network.ts"
+import { ensureLoopbackNoProxy, installHardenedNetworkFetch } from "../../runtime/network.ts"
 import {
   ShutdownCoordinator,
   applyTerminalFullBleedBackground,
@@ -137,6 +137,7 @@ export async function launchChatTui(
   const profiler = options.profiler
   const isInjectedRenderer = options.renderer !== undefined
   ensureLoopbackNoProxy()
+  installHardenedNetworkFetch()
   if (!isInjectedRenderer) configureBundledOpenTuiRenderLib()
   const initialSavedPrefs = readStoredPreferences()
   let activeThemePreference: ThemePreferenceName =
