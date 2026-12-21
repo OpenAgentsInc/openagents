@@ -18,7 +18,8 @@ import * as CliError from "effect/cli/CliError"
 import * as CliOutput from "effect/cli/CliOutput"
 import * as GlobalFlag from "effect/cli/GlobalFlag"
 import type { ExecutionMode } from "./chat/provider.ts"
-import { Commands, normalizeCliArgv } from "./cli/commands.ts"
+import { resolveOpenAgentsOrigin } from "./auth/openagentsOrigin.ts"
+import { Commands, enrichSubcommandHelpDoc, normalizeCliArgv } from "./cli/commands.ts"
 import { Runtime } from "./cli/runtime.ts"
 import {
   buildCliSettingsContext,
@@ -676,7 +677,61 @@ const daemonActionHandler = (
     })
   )
 
+const modelsSubHandler = (subPath: ReadonlyArray<string>) =>
+  routeHandler(subPath, async (p) =>
+    (await import("./modes/setupCli.ts")).runModelsCli({
+      subcommand: p.modelsSubcommand,
+      packId: p.modelsPackId
+    })
+  )
+const providerSubHandler = (subPath: ReadonlyArray<string>) =>
+  routeHandler(subPath, async (p) => {
+    const res = (await import("./chat/customProviders.ts")).executeCustomProviderCommand(
+      p.providerArgs ?? []
+    )
+    ;(res.ok ? process.stdout : process.stderr).write(`${res.output}\n`)
+    return res.ok ? 0 : 2
+  })
+const cloudSubHandler = (subPath: ReadonlyArray<string>) =>
+  routeEffectHandler(
+    subPath,
+    (p) =>
+      Effect.gen(function* () {
+        const mod = yield* Effect.promise(() => import("./modes/cloudCli.ts"))
+        return yield* mod.runCloudCliEffect(p.cloudArgs ?? [], { cwd: p.cwd })
+      }),
+    false
+  )
+const walletSubHandler = (subPath: ReadonlyArray<string>) =>
+  routeEffectHandler(
+    subPath,
+    (p) =>
+      Effect.gen(function* () {
+        const [{ runWalletCliEffect }, { WalletRuntimeDefaultLayer }] = yield* Effect.promise(() =>
+          Promise.all([import("./modes/walletCli.ts"), import("./wallet/walletRuntime.ts")])
+        )
+        return yield* runWalletCliEffect(p.walletArgs ?? []).pipe(
+          Effect.provide(WalletRuntimeDefaultLayer)
+        )
+      }),
+    false
+  )
+const earnSubHandler = (subPath: ReadonlyArray<string>) =>
+  routeHandler(
+    subPath,
+    async (p) =>
+      (await import("#capabilities/earn")).earnCapabilities.runEarnCli(p.earnArgs ?? []),
+    false
+  )
+const completionSubHandler = (subPath: ReadonlyArray<string>) =>
+  routeHandler(subPath, async (p) =>
+    (await import("./modes/completionCli.ts")).runCompletionCli(p.completionArgs ?? [], {
+      cwd: p.cwd
+    })
+  )
+
 type DeadLoader = () => Promise<{ default: (input: any) => Effect.Effect<void> }>
+type DeadSubTree<K extends string> = { readonly $: DeadLoader } & Readonly<Record<K, DeadLoader>>
 
 export const Handlers = Runtime.handlers(Commands, {
   $: routeEffectHandler([], (p, s, ctx) =>
@@ -707,30 +762,39 @@ export const Handlers = Runtime.handlers(Commands, {
       })
     )
   ),
-  models: routeHandler(["models"], async (p) =>
-    (await import("./modes/setupCli.ts")).runModelsCli({
-      subcommand: p.modelsSubcommand,
-      packId: p.modelsPackId
-    })
-  ),
+  models: {
+    $: modelsSubHandler(["models"]),
+    list: modelsSubHandler(["models", "list"]),
+    check: modelsSubHandler(["models", "check"]),
+    upgrade: modelsSubHandler(["models", "upgrade"]),
+    install: modelsSubHandler(["models", "install"]),
+    unload: modelsSubHandler(["models", "unload"]),
+    delete: modelsSubHandler(["models", "delete"])
+  },
   ...(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
     ? {
-        provider: routeHandler(["provider"], async (p) => {
-          const res = (await import("./chat/customProviders.ts")).executeCustomProviderCommand(
-            p.providerArgs ?? []
-          )
-          ;(res.ok ? process.stdout : process.stderr).write(`${res.output}\n`)
-          return res.ok ? 0 : 2
-        }),
-        cloud: routeEffectHandler(
-          ["cloud"],
-          (p) =>
-            Effect.gen(function* () {
-              const mod = yield* Effect.promise(() => import("./modes/cloudCli.ts"))
-              return yield* mod.runCloudCliEffect(p.cloudArgs ?? [], { cwd: p.cwd })
-            }),
-          false
-        ),
+        provider: {
+          $: providerSubHandler(["provider"]),
+          list: providerSubHandler(["provider", "list"]),
+          presets: providerSubHandler(["provider", "presets"]),
+          add: providerSubHandler(["provider", "add"]),
+          remove: providerSubHandler(["provider", "remove"]),
+          test: providerSubHandler(["provider", "test"])
+        },
+        cloud: {
+          $: cloudSubHandler(["cloud"]),
+          whoami: cloudSubHandler(["cloud", "whoami"]),
+          status: cloudSubHandler(["cloud", "status"]),
+          teams: cloudSubHandler(["cloud", "teams"]),
+          team: cloudSubHandler(["cloud", "team"]),
+          envs: cloudSubHandler(["cloud", "envs"]),
+          env: cloudSubHandler(["cloud", "env"]),
+          hosts: cloudSubHandler(["cloud", "hosts"]),
+          conversations: cloudSubHandler(["cloud", "conversations"]),
+          use: cloudSubHandler(["cloud", "use"]),
+          unbind: cloudSubHandler(["cloud", "unbind"]),
+          api: cloudSubHandler(["cloud", "api"])
+        },
         login: routeEffectHandler(["login"], (p) =>
           Effect.gen(function* () {
             const mod = yield* Effect.promise(() => import("./modes/authCli.ts"))
@@ -750,40 +814,59 @@ export const Handlers = Runtime.handlers(Commands, {
         )
       }
     : ({} as {
-        readonly provider: DeadLoader
-        readonly cloud: DeadLoader
+        readonly provider: DeadSubTree<"list" | "presets" | "add" | "remove" | "test">
+        readonly cloud: DeadSubTree<
+          | "whoami"
+          | "status"
+          | "teams"
+          | "team"
+          | "envs"
+          | "env"
+          | "hosts"
+          | "conversations"
+          | "use"
+          | "unbind"
+          | "api"
+        >
         readonly login: DeadLoader
         readonly logout: DeadLoader
         readonly whoami: DeadLoader
       })),
   ...(typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__
     ? {
-        wallet: routeEffectHandler(
-          ["wallet"],
-          (p) =>
-            Effect.gen(function* () {
-              const [{ runWalletCliEffect }, { WalletRuntimeDefaultLayer }] = yield* Effect.promise(
-                () =>
-                  Promise.all([import("./modes/walletCli.ts"), import("./wallet/walletRuntime.ts")])
-              )
-              return yield* runWalletCliEffect(p.walletArgs ?? []).pipe(
-                Effect.provide(WalletRuntimeDefaultLayer)
-              )
-            }),
-          false
-        )
+        wallet: {
+          $: walletSubHandler(["wallet"]),
+          status: walletSubHandler(["wallet", "status"]),
+          create: walletSubHandler(["wallet", "create"]),
+          import: walletSubHandler(["wallet", "import"]),
+          receive: walletSubHandler(["wallet", "receive"]),
+          send: walletSubHandler(["wallet", "send"]),
+          history: walletSubHandler(["wallet", "history"]),
+          deposits: walletSubHandler(["wallet", "deposits"]),
+          policy: walletSubHandler(["wallet", "policy"])
+        }
       }
-    : ({} as { readonly wallet: DeadLoader })),
+    : ({} as {
+        readonly wallet: DeadSubTree<
+          "status" | "create" | "import" | "receive" | "send" | "history" | "deposits" | "policy"
+        >
+      })),
   ...(typeof __PSIONIC_FEATURE_EARN__ !== "undefined" && __PSIONIC_FEATURE_EARN__
     ? {
-        earn: routeHandler(
-          ["earn"],
-          async (p) =>
-            (await import("#capabilities/earn")).earnCapabilities.runEarnCli(p.earnArgs ?? []),
-          false
-        )
+        earn: {
+          $: earnSubHandler(["earn"]),
+          status: earnSubHandler(["earn", "status"]),
+          on: earnSubHandler(["earn", "on"]),
+          off: earnSubHandler(["earn", "off"]),
+          scan: earnSubHandler(["earn", "scan"]),
+          import: earnSubHandler(["earn", "import"]),
+          history: earnSubHandler(["earn", "history"]),
+          ask: earnSubHandler(["earn", "ask"])
+        }
       }
-    : ({} as { readonly earn: DeadLoader })),
+    : ({} as {
+        readonly earn: DeadSubTree<"status" | "on" | "off" | "scan" | "import" | "history" | "ask">
+      })),
   resume: routeEffectHandler(["resume"], (p, s, ctx) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -914,11 +997,12 @@ export const Handlers = Runtime.handlers(Commands, {
     list: capSubHandler(["cap", "list"]),
     schema: capSubHandler(["cap", "schema"])
   },
-  completion: routeHandler(["completion"], async (p) =>
-    (await import("./modes/completionCli.ts")).runCompletionCli(p.completionArgs ?? [], {
-      cwd: p.cwd
-    })
-  ),
+  completion: {
+    $: completionSubHandler(["completion"]),
+    bash: completionSubHandler(["completion", "bash"]),
+    zsh: completionSubHandler(["completion", "zsh"]),
+    fish: completionSubHandler(["completion", "fish"])
+  },
   doctor: routeEffectHandler(["doctor"], (p) =>
     Effect.gen(function* () {
       const mod = yield* Effect.promise(() => import("./modes/doctorCli.ts"))
@@ -1001,7 +1085,7 @@ function buildCliEffect(
           })
         else if (ev._tag === "Help")
           state.profiler.measureSync("help-fast-path", () => {
-            process.stdout.write(`${formatter.formatHelpDoc(ev.helpDoc)}\n`)
+            process.stdout.write(`${formatter.formatHelpDoc(enrichSubcommandHelpDoc(ev.helpDoc))}\n`)
           })
         else if (ev._tag === "InvalidInvocation")
           process.stderr.write(`${ev.errors.map((e) => e.message).join("\n")}\n`)
@@ -1009,6 +1093,13 @@ function buildCliEffect(
       })
   })
   return Effect.gen(function* () {
+    if (
+      typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" &&
+      __PSIONIC_FEATURE_CLOUD__ &&
+      process.env["OPENAGENTS_API_ORIGIN"]?.trim()
+    ) {
+      resolveOpenAgentsOrigin(process.env)
+    }
     if (
       typeof __PSIONIC_FEATURE_TRACE_SELLER__ !== "undefined" &&
       __PSIONIC_FEATURE_TRACE_SELLER__ &&
@@ -1074,6 +1165,13 @@ const isDirectExecution =
   import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
 
 if (isDirectExecution) {
+  if (
+    typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" &&
+    __PSIONIC_FEATURE_CLOUD__ &&
+    process.env["OPENAGENTS_API_ORIGIN"]?.trim()
+  ) {
+    resolveOpenAgentsOrigin(process.env)
+  }
   const rawArgs = process.argv.slice(2)
   if (
     rawArgs.length === 1 &&

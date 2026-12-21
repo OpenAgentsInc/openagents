@@ -1,12 +1,28 @@
 /**
- * Layer 3 — Shell completion script generator CLI (`psionic-code completion bash|zsh|fish`)
- * for Psionic Code v0.2 (`R2-30`).
+ * Layer 3 — Shell completion script generator CLI (`psionic-code completion bash|zsh|fish`).
  *
- * Emits strictly v0.2 local-Psionic CLI subcommands & flags — zero cloud/BYOK/remote/
- * updater/tbench subcommands or flags.
+ * Generated directly from the declarative `Commands` / `HelpDoc` specification in
+ * `src/cli/commands.ts` & `src/cliArgs.ts` so subcommands, nested actions, flags,
+ * allowed option values (e.g. `--effort`), and CLI version stay in lockstep with `--help`.
  */
 import fs from "node:fs"
 import path from "node:path"
+import * as Option from "effect/Option"
+import type * as HelpDoc from "effect/cli/HelpDoc"
+import {
+  CLI_EFFORT_VALUES,
+  CLI_EXPORT_FORMAT_VALUES,
+  CLI_INPUT_FORMAT_VALUES,
+  CLI_MODE_VALUES,
+  CLI_OUTPUT_FORMAT_VALUES,
+  CLI_PERMISSION_MODE_VALUES,
+  CLI_SANDBOX_NET_VALUES,
+  CLI_SETTING_SOURCE_VALUES,
+  CLI_SUBAGENT_EFFORT_VALUES,
+  CLI_THEME_VALUES
+} from "../cli/commands.ts"
+import { getCommandHelpDoc } from "../cliArgs.ts"
+import { PSIONIC_CODE_BIN, PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 
 export const SUPPORTED_COMPLETION_SHELLS = ["bash", "zsh", "fish"] as const
 export type CompletionShell = (typeof SUPPORTED_COMPLETION_SHELLS)[number]
@@ -27,194 +43,147 @@ export interface CompletionFlagSpec {
   readonly takesArg?: boolean | undefined
 }
 
-/**
- * Canonical v0.2 local-Psionic CLI subcommands (strictly excludes cloud/remote/updater).
- */
-export const V02_CLI_SUBCOMMANDS: ReadonlyArray<CompletionSubcommandSpec> = [
-  { name: "setup", description: "Run local Psionic PQ4A first-run setup wizard" },
-  {
-    name: "models",
-    description: "List or install local Psionic model packs",
-    subcommands: [
-      { name: "list", description: "List installed and available local Psionic model packs" },
-      { name: "install", description: "Download and install a local Psionic model pack" }
-    ]
-  },
-  { name: "resume", description: "Resume a saved local session or import an ATIF trajectory" },
-  { name: "export", description: "Export a saved session as ATIF-v2.0, event stream, or Markdown" },
-  { name: "replay-policy", description: "Replay ATIF-v2.0 traces under a PolicyManifest" },
-  { name: "acp", description: "Run bidirectional ACP JSON-RPC 2.0 server over stdio" },
-  {
-    name: "mcp",
-    description: "Manage MCP servers or run the built-in MCP stdio server",
-    subcommands: [
-      { name: "serve", description: "Run MCP stdio JSON-RPC 2.0 workspace tool server" },
-      { name: "add", description: "Add an MCP server configuration" },
-      { name: "add-json", description: "Add an MCP server from inline JSON" },
-      { name: "remove", description: "Remove a configured MCP server" },
-      { name: "list", description: "List configured MCP servers" },
-      { name: "get", description: "Inspect a single MCP server configuration" },
-      { name: "reset-project-choices", description: "Reset project-level MCP trust choices" }
-    ]
-  },
-  { name: "doctor", description: "Run local Psionic runtime, tools, settings & MCP diagnostics" },
-  {
-    name: "completion",
-    description: "Generate shell completion scripts for bash, zsh, or fish",
-    subcommands: [
-      { name: "bash", description: "Generate bash completion script" },
-      { name: "zsh", description: "Generate zsh completion script" },
-      { name: "fish", description: "Generate fish completion script" }
-    ]
-  },
-  {
-    name: "daemon",
-    description: "Manage background loopback session daemon",
-    subcommands: [
-      { name: "start", description: "Start the loopback session daemon" },
-      { name: "status", description: "Check daemon status" },
-      { name: "stop", description: "Stop the running daemon" }
-    ]
-  },
-  { name: "ps", description: "List sessions running on the managed daemon" },
-  { name: "attach", description: "Attach to a managed daemon session stream" },
-  { name: "logs", description: "Inspect buffered event logs for a daemon session" },
-  { name: "stop", description: "Stop a managed daemon session" },
-  { name: "respawn", description: "Respawn a managed daemon session" },
-  { name: "rm", description: "Remove a managed daemon session" }
-]
+interface FlagCompletionHint {
+  readonly values?: ReadonlyArray<string> | undefined
+  readonly takesPath?: boolean | undefined
+  readonly takesDir?: boolean | undefined
+}
+
+const FLAG_COMPLETION_HINTS: Readonly<Record<string, FlagCompletionHint>> = {
+  mode: { values: CLI_MODE_VALUES },
+  effort: { values: CLI_EFFORT_VALUES },
+  "subagent-effort": { values: CLI_SUBAGENT_EFFORT_VALUES },
+  theme: { values: CLI_THEME_VALUES },
+  "setting-sources": { values: CLI_SETTING_SOURCE_VALUES },
+  "sandbox-net": { values: CLI_SANDBOX_NET_VALUES },
+  "permission-mode": { values: CLI_PERMISSION_MODE_VALUES },
+  perm: { values: CLI_PERMISSION_MODE_VALUES },
+  "output-format": { values: CLI_OUTPUT_FORMAT_VALUES },
+  "input-format": { values: CLI_INPUT_FORMAT_VALUES },
+  format: { values: CLI_EXPORT_FORMAT_VALUES },
+  policy: { takesPath: true },
+  "mcp-config": { takesPath: true },
+  "add-dir": { takesDir: true },
+  settings: { takesPath: true },
+  "system-prompt-file": { takesPath: true },
+  "append-system-prompt-file": { takesPath: true },
+  "json-schema": { takesPath: true },
+  cwd: { takesDir: true },
+  output: { takesPath: true },
+  upgrade: { takesPath: true },
+  traces: { takesPath: true },
+  "daemon-dir": { takesDir: true },
+  "debug-file": { takesPath: true },
+  ...(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
+    ? { provider: { values: ["authkit", "google", "apple"] } }
+    : {})
+}
+
+function buildCompletionSpecsFromHelp(): {
+  readonly subcommands: ReadonlyArray<CompletionSubcommandSpec>
+  readonly flags: ReadonlyArray<CompletionFlagSpec>
+} {
+  const rootDoc = getCommandHelpDoc([])
+  if (!rootDoc) return { subcommands: [], flags: [] }
+
+  const subcommands: Array<CompletionSubcommandSpec> = []
+  const seenSubs = new Set<string>()
+  const extraSubFlags: Array<HelpDoc.FlagDoc> = []
+
+  for (const group of rootDoc.subcommands ?? []) {
+    for (const sub of group.commands) {
+      if (seenSubs.has(sub.name)) continue
+      seenSubs.add(sub.name)
+      const childDoc = getCommandHelpDoc([sub.name])
+      const nested: Array<CompletionSubcommandSpec> = []
+      const seenNested = new Set<string>()
+      for (const childGroup of childDoc?.subcommands ?? []) {
+        for (const item of childGroup.commands) {
+          if (seenNested.has(item.name)) continue
+          seenNested.add(item.name)
+          nested.push({ name: item.name, description: item.description })
+        }
+      }
+      if (childDoc?.flags) {
+        extraSubFlags.push(...childDoc.flags)
+      }
+      subcommands.push({
+        name: sub.name,
+        description: sub.description,
+        ...(nested.length > 0 ? { subcommands: nested } : {})
+      })
+    }
+  }
+
+  const flags: Array<CompletionFlagSpec> = []
+  const seenFlags = new Set<string>()
+
+  const pushFlagDoc = (flagDoc: HelpDoc.FlagDoc): void => {
+    const longName = `--${flagDoc.name}`
+    if (seenFlags.has(longName)) return
+    seenFlags.add(longName)
+
+    const desc = Option.getOrUndefined(flagDoc.description) ?? ""
+    const shortAlias = flagDoc.aliases.find((a) => /^-[^-]$/.test(a))
+    const longAliases = flagDoc.aliases.filter((a) => a.startsWith("--"))
+    const hint = FLAG_COMPLETION_HINTS[flagDoc.name]
+    const takesArg =
+      flagDoc.type !== "boolean" && !hint?.values && !hint?.takesPath && !hint?.takesDir
+
+    flags.push({
+      long: longName,
+      ...(shortAlias ? { short: shortAlias } : {}),
+      description: desc,
+      ...(hint?.values ? { values: hint.values } : {}),
+      ...(hint?.takesPath ? { takesPath: true } : {}),
+      ...(hint?.takesDir ? { takesDir: true } : {}),
+      ...(takesArg ? { takesArg: true } : {})
+    })
+
+    for (const alias of longAliases) {
+      if (seenFlags.has(alias)) continue
+      seenFlags.add(alias)
+      const aliasHint = FLAG_COMPLETION_HINTS[alias.slice(2)] ?? hint
+      const aliasTakesArg =
+        flagDoc.type !== "boolean" &&
+        !aliasHint?.values &&
+        !aliasHint?.takesPath &&
+        !aliasHint?.takesDir
+      flags.push({
+        long: alias,
+        description: desc || `Alias for ${longName}`,
+        ...(aliasHint?.values ? { values: aliasHint.values } : {}),
+        ...(aliasHint?.takesPath ? { takesPath: true } : {}),
+        ...(aliasHint?.takesDir ? { takesDir: true } : {}),
+        ...(aliasTakesArg ? { takesArg: true } : {})
+      })
+    }
+  }
+
+  for (const f of rootDoc.flags) pushFlagDoc(f)
+  for (const f of rootDoc.globalFlags ?? []) pushFlagDoc(f)
+  for (const f of extraSubFlags) pushFlagDoc(f)
+
+  return { subcommands, flags }
+}
+
+const DERIVED_COMPLETION_SPECS = buildCompletionSpecsFromHelp()
 
 /**
- * Canonical v0.2 local-Psionic CLI flags (strictly excludes cloud/remote/updater/tbench flags).
+ * Canonical CLI subcommands derived from the declarative `Commands` tree (`--help` source of truth).
  */
-export const V02_CLI_FLAGS: ReadonlyArray<CompletionFlagSpec> = [
-  { long: "--local", description: "Use local Psionic inference mode (default in v0.2)" },
-  { long: "--server", description: "Connect via managed background daemon thin-client" },
-  { long: "--standalone", description: "Run standalone single-process mode (bypass daemon)" },
-  { long: "--model", short: "-m", description: "Select local Psionic model ID or alias", takesArg: true },
-  { long: "--fallback-model", description: "Fallback local Psionic model on overload", takesArg: true },
-  { long: "--subagent-model", description: "Default local model for subagents", takesArg: true },
-  { long: "--base-url", description: "Explicit local Psionic loopback URL", takesArg: true },
-  {
-    long: "--effort",
-    description: "Local Psionic reasoning effort level",
-    values: ["off", "low", "medium", "high", "xhigh", "max", "auto"]
-  },
-  {
-    long: "--subagent-effort",
-    description: "Default subagent reasoning effort level",
-    values: ["off", "low", "medium", "high", "xhigh", "max", "auto", "inherit"]
-  },
-  {
-    long: "--theme",
-    description: "Color theme preset",
-    values: [
-      "dark",
-      "light",
-      "none",
-      "auto",
-      "dark-daltonized",
-      "light-daltonized",
-      "dark-ansi",
-      "light-ansi"
-    ]
-  },
-  { long: "--fullscreen", description: "Run TUI in alternate-screen fullscreen mode" },
-  { long: "--classic", description: "Run TUI in classic split-footer scrollback mode" },
-  { long: "--split-footer", description: "Alias for --classic split-footer TUI mode" },
-  { long: "--goal", description: "Start an autonomous multi-turn thread goal", takesArg: true },
-  { long: "--goal-budget", description: "Token budget for --goal / --rsi", takesArg: true },
-  { long: "--rsi", description: "Start a local recursive self-improvement loop", takesArg: true },
-  { long: "--max-continuations", description: "Max automatic continuation turns", takesArg: true },
-  { long: "--persistent", description: "Start session in persistent mode" },
-  { long: "--coordinator", description: "Start session in multi-agent Coordinator Mode" },
-  { long: "--policy", description: "Load a custom System One PolicyManifest JSON file", takesPath: true },
-  { long: "--mcp", description: "Connect discovered MCP server(s)", takesArg: true },
-  { long: "--mcp-config", description: "Load ephemeral MCP server JSON file or inline JSON", takesPath: true },
-  { long: "--strict-mcp-config", description: "Ignore all discovered MCP configs except --mcp-config" },
-  { long: "--add-dir", description: "Grant workspace tool access to an extra directory", takesDir: true },
-  { long: "--agents", description: "Inline JSON object of custom subagent definitions", takesArg: true },
-  { long: "--agent", description: "Run main thread with a named agent profile", takesArg: true },
-  { long: "--settings", description: "Inject ephemeral settings JSON file or inline JSON", takesPath: true },
-  {
-    long: "--setting-sources",
-    description: "Restrict settings layers (user,project,local)",
-    values: ["user", "project", "local", "user,project", "user,project,local"]
-  },
-  { long: "--worktree", short: "-w", description: "Start session in an isolated git worktree", takesArg: true },
-  { long: "--tmux", description: "Launch worktree session in a tmux pane" },
-  ...(typeof __PSIONIC_FEATURE_WORKSPACE_TRUST__ !== "undefined" &&
-  __PSIONIC_FEATURE_WORKSPACE_TRUST__
-    ? [{ long: "--trust-workspace", description: "Explicitly trust the current workspace" }]
-    : []),
-  { long: "--continue", short: "-c", description: "Continue the most recent session in cwd" },
-  { long: "--resume", short: "-r", description: "Resume a saved session by ID or index", takesArg: true },
-  { long: "--fork-session", description: "Fork a new session ID when resuming" },
-  { long: "--session-id", description: "Pin an explicit session ID", takesArg: true },
-  { long: "--name", short: "-n", description: "Set a display name for this session", takesArg: true },
-  { long: "--no-session-persistence", description: "Disable saving session transcript to disk" },
-  { long: "--system", description: "Replace default system prompt", takesArg: true },
-  { long: "--system-prompt", description: "Replace default system prompt", takesArg: true },
-  { long: "--append-system-prompt", description: "Append text to default system prompt", takesArg: true },
-  { long: "--system-prompt-file", description: "Load replacement system prompt from file", takesPath: true },
-  { long: "--append-system-prompt-file", description: "Append system prompt loaded from file", takesPath: true },
-  {
-    long: "--permission-mode",
-    description: "Set tool permission mode",
-    values: ["auto", "ask", "manual", "acceptEdits", "dontAsk", "bypassPermissions"]
-  },
-  {
-    long: "--perm",
-    description: "Alias for --permission-mode",
-    values: ["auto", "ask", "manual", "acceptEdits", "dontAsk", "bypassPermissions"]
-  },
-  { long: "--allowedTools", description: "Allow tool pattern(s)", takesArg: true },
-  { long: "--disallowedTools", description: "Deny tool pattern(s)", takesArg: true },
-  { long: "--tools", description: "Restrict built-in tool set", takesArg: true },
-  { long: "--dangerously-skip-permissions", description: "Bypass all permission prompts" },
-  { long: "--allow-dangerously-skip-permissions", description: "Permit switching into bypassPermissions" },
-  { long: "--permission-prompt-tool", description: "Delegate headless approvals to a named MCP tool", takesArg: true },
-  { long: "--print", short: "-p", description: "Run a non-interactive headless prompt", takesArg: true },
-  {
-    long: "--output-format",
-    description: "Headless output format",
-    values: ["text", "json", "stream-json"]
-  },
-  {
-    long: "--input-format",
-    description: "Headless stdin format",
-    values: ["text", "stream-json"]
-  },
-  { long: "--include-partial-messages", description: "Include streaming deltas in stream-json output" },
-  { long: "--include-hook-events", description: "Include hook lifecycle events in stream-json output" },
-  { long: "--json", description: "Emit JSON / stream-json output" },
-  { long: "--json-schema", description: "JSON Schema or path for structured final output", takesPath: true },
-  { long: "--max-turns", description: "Maximum turn cap in headless mode", takesArg: true },
-  { long: "--cwd", description: "Working directory override", takesDir: true },
-  { long: "--output", short: "-o", description: "Output file path", takesPath: true },
-  {
-    long: "--format",
-    short: "-f",
-    description: "Export format",
-    values: ["atif", "jsonl", "events", "md"]
-  },
-  { long: "--atif", description: "Export as ATIF-v2.0 JSONL" },
-  { long: "--jsonl", description: "Export as ATIF-v2.0 JSONL" },
-  { long: "--events", description: "Export as ATIF-v2.0 event stream (.atif-e.jsonl)" },
-  { long: "--upgrade", description: "Upgrade an ATIF file or directory to ATIF-v2.0", takesPath: true },
-  { long: "--md", description: "Export as Markdown" },
-  { long: "--no-redact", description: "Skip default secret redaction on export" },
-  { long: "--raw", description: "Alias for --no-redact on export" },
-  { long: "--force", description: "Overwrite existing output file" },
-  { long: "--traces", description: "Path to ATIF trace file or directory for replay-policy", takesPath: true },
-  { long: "--since-seq", description: "Start streaming daemon events from sequence N", takesArg: true },
-  { long: "--bare", description: "Isolated startup (skip settings, hooks & MCP)" },
-  { long: "--verbose", description: "Enable verbose diagnostics" },
-  { long: "--debug", short: "-d", description: "Enable debug logging", takesArg: true },
-  { long: "--debug-file", description: "Write debug logs to a file", takesPath: true },
-  { long: "--version", short: "-v", description: "Print version and exit" },
-  { long: "--help", short: "-h", description: "Print help message and exit" }
-]
+export const CLI_COMPLETION_SUBCOMMANDS: ReadonlyArray<CompletionSubcommandSpec> =
+  DERIVED_COMPLETION_SPECS.subcommands
+
+/**
+ * Canonical CLI flags derived from the declarative `Commands` tree (`--help` source of truth).
+ */
+export const CLI_COMPLETION_FLAGS: ReadonlyArray<CompletionFlagSpec> =
+  DERIVED_COMPLETION_SPECS.flags
+
+/** Backwards-compatible aliases kept for existing purity & unit tests. */
+export const V02_CLI_SUBCOMMANDS = CLI_COMPLETION_SUBCOMMANDS
+export const V02_CLI_FLAGS = CLI_COMPLETION_FLAGS
 
 export function isCompletionShell(value: string | undefined): value is CompletionShell {
   return value === "bash" || value === "zsh" || value === "fish"
@@ -234,11 +203,11 @@ export interface GenerateShellCompletionOptions {
 }
 
 function generateBashCompletion(binNames: ReadonlyArray<string>): string {
-  const subcmds = V02_CLI_SUBCOMMANDS.map((s) => s.name).join(" ")
-  const allFlags = V02_CLI_FLAGS.flatMap((f) => (f.short ? [f.short, f.long] : [f.long])).join(" ")
+  const subcmds = CLI_COMPLETION_SUBCOMMANDS.map((s) => s.name).join(" ")
+  const allFlags = CLI_COMPLETION_FLAGS.flatMap((f) => (f.short ? [f.short, f.long] : [f.long])).join(" ")
 
   const valueCases: Array<string> = []
-  for (const flag of V02_CLI_FLAGS) {
+  for (const flag of CLI_COMPLETION_FLAGS) {
     const patterns = flag.short ? `${flag.short}|${flag.long}` : flag.long
     if (flag.values && flag.values.length > 0) {
       valueCases.push(
@@ -265,7 +234,7 @@ function generateBashCompletion(binNames: ReadonlyArray<string>): string {
   }
 
   const nestedCases: Array<string> = []
-  for (const sub of V02_CLI_SUBCOMMANDS) {
+  for (const sub of CLI_COMPLETION_SUBCOMMANDS) {
     if (!sub.subcommands || sub.subcommands.length === 0) continue
     const nestedNames = sub.subcommands.map((n) => n.name).join(" ")
     nestedCases.push(
@@ -283,12 +252,12 @@ function generateBashCompletion(binNames: ReadonlyArray<string>): string {
   )
 
   return [
-    "# Psionic Code v0.2 bash shell completions",
-    "# Install: eval \"$(psionic-code completion bash)\"",
+    `# ${PSIONIC_CODE_NAME} v${PSIONIC_CODE_VERSION} bash shell completions`,
+    `# Install: eval "$(${PSIONIC_CODE_BIN} completion bash)"`,
     "",
     "_psionic_code_completions() {",
-    '  local cur prev cmd',
-    '  COMPREPLY=()',
+    "  local cur prev cmd",
+    "  COMPREPLY=()",
     '  cur="${COMP_WORDS[COMP_CWORD]}"',
     '  prev="${COMP_WORDS[COMP_CWORD-1]}"',
     '  cmd="${COMP_WORDS[1]:-}"',
@@ -320,11 +289,11 @@ function generateBashCompletion(binNames: ReadonlyArray<string>): string {
 }
 
 function generateZshCompletion(binNames: ReadonlyArray<string>): string {
-  const subcmdEntries = V02_CLI_SUBCOMMANDS.map(
+  const subcmdEntries = CLI_COMPLETION_SUBCOMMANDS.map(
     (s) => `    '${s.name}:${escapeZshDesc(s.description)}'`
   )
 
-  const flagEntries = V02_CLI_FLAGS.flatMap((f) => {
+  const flagEntries = CLI_COMPLETION_FLAGS.flatMap((f) => {
     const desc = escapeZshDesc(f.description)
     const valueSpec = f.values
       ? `:value:(${f.values.join(" ")})`
@@ -345,7 +314,7 @@ function generateZshCompletion(binNames: ReadonlyArray<string>): string {
   })
 
   const nestedCases: Array<string> = []
-  for (const sub of V02_CLI_SUBCOMMANDS) {
+  for (const sub of CLI_COMPLETION_SUBCOMMANDS) {
     if (!sub.subcommands || sub.subcommands.length === 0) continue
     const items = sub.subcommands
       .map((n) => `'${n.name}:${escapeZshDesc(n.description)}'`)
@@ -360,8 +329,8 @@ function generateZshCompletion(binNames: ReadonlyArray<string>): string {
 
   return [
     `#compdef ${binNames.join(" ")}`,
-    "# Psionic Code v0.2 zsh shell completions",
-    '# Install: eval "$(psionic-code completion zsh)"',
+    `# ${PSIONIC_CODE_NAME} v${PSIONIC_CODE_VERSION} zsh shell completions`,
+    `# Install: eval "$(${PSIONIC_CODE_BIN} completion zsh)"`,
     "",
     "_psionic_code() {",
     "  local -a commands",
@@ -393,14 +362,14 @@ function generateZshCompletion(binNames: ReadonlyArray<string>): string {
 
 function generateFishCompletion(binNames: ReadonlyArray<string>): string {
   const lines: Array<string> = [
-    "# Psionic Code v0.2 fish shell completions",
-    "# Install: psionic-code completion fish | source",
+    `# ${PSIONIC_CODE_NAME} v${PSIONIC_CODE_VERSION} fish shell completions`,
+    `# Install: ${PSIONIC_CODE_BIN} completion fish | source`,
     ""
   ]
 
   for (const bin of binNames) {
     lines.push(`# --- ${bin} subcommands ---`)
-    for (const sub of V02_CLI_SUBCOMMANDS) {
+    for (const sub of CLI_COMPLETION_SUBCOMMANDS) {
       lines.push(
         `complete -c ${bin} -n "__fish_use_subcommand" -f -a "${sub.name}" -d '${escapeSingleQuoted(sub.description)}'`
       )
@@ -414,7 +383,7 @@ function generateFishCompletion(binNames: ReadonlyArray<string>): string {
     }
 
     lines.push("", `# --- ${bin} flags ---`)
-    for (const flag of V02_CLI_FLAGS) {
+    for (const flag of CLI_COMPLETION_FLAGS) {
       const longName = flag.long.replace(/^--/, "")
       const shortPart = flag.short ? ` -s ${flag.short.replace(/^-/, "")}` : ""
       const descPart = `-d '${escapeSingleQuoted(flag.description)}'`
@@ -454,7 +423,7 @@ export function generateShellCompletion(
   const binNames =
     options.binNames && options.binNames.length > 0
       ? options.binNames
-      : ["psionic-code", "psi"]
+      : [PSIONIC_CODE_BIN, "psi"]
 
   switch (shell) {
     case "bash":
@@ -468,15 +437,15 @@ export function generateShellCompletion(
 
 export function formatCompletionCliHelp(): string {
   return [
-    "Usage: psionic-code completion <bash|zsh|fish> [--output PATH] [--bin NAME]",
+    `Usage: ${PSIONIC_CODE_BIN} completion <bash|zsh|fish> [--output PATH] [--bin NAME]`,
     "",
-    "Generate shell completion scripts for Psionic Code v0.2.",
+    `Generate shell completion scripts for ${PSIONIC_CODE_NAME} v${PSIONIC_CODE_VERSION}.`,
     "",
     "Examples:",
-    '  eval "$(psionic-code completion bash)"',
-    '  eval "$(psionic-code completion zsh)"',
-    "  psionic-code completion fish | source",
-    "  psionic-code completion zsh --output ~/.zsh/completions/_psionic-code",
+    `  eval "$(${PSIONIC_CODE_BIN} completion bash)"`,
+    `  eval "$(${PSIONIC_CODE_BIN} completion zsh)"`,
+    `  ${PSIONIC_CODE_BIN} completion fish | source`,
+    `  ${PSIONIC_CODE_BIN} completion zsh --output ~/.zsh/completions/_${PSIONIC_CODE_BIN}`,
     "",
     "Options:",
     "  -o, --output PATH  Write the generated completion script to PATH instead of stdout",

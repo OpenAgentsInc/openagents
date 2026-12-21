@@ -21,6 +21,7 @@ import * as CliError from "effect/cli/CliError"
 import * as CliOutput from "effect/cli/CliOutput"
 import * as Command from "effect/cli/Command"
 import * as GlobalFlag from "effect/cli/GlobalFlag"
+import type * as HelpDoc from "effect/cli/HelpDoc"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import type { ExportFormat } from "./chat/atif.ts"
 import type { AgentPermissionMode } from "./chat/permissions.ts"
@@ -30,7 +31,13 @@ import type {
   ReasoningEffortProfile
 } from "./chat/preferences.ts"
 import type { ExecutionMode } from "./chat/provider.ts"
-import { Commands, PrintLogs, normalizeCliArgv, splitCommaEntries } from "./cli/commands.ts"
+import {
+  Commands,
+  PrintLogs,
+  enrichSubcommandHelpDoc,
+  normalizeCliArgv,
+  splitCommaEntries
+} from "./cli/commands.ts"
 import type { Input } from "./cli/runtime.ts"
 import type { Spec } from "./cli/spec.ts"
 import type { HeadlessInputFormat, HeadlessOutputFormat } from "./modes/streamJsonProtocol.ts"
@@ -515,18 +522,22 @@ export function resolveCapturedInvocation(
     }
   }
   if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
-    if (sub === "provider" || sub === "providers")
+    if (sub === "provider" || sub === "providers") {
+      const rawArgs = (input["args"] as ReadonlyArray<string> | undefined) ?? []
       return {
         ...base,
         mode: "provider",
-        providerArgs: (input["args"] as ReadonlyArray<string> | undefined) ?? []
+        providerArgs: subChild ? [subChild, ...rawArgs] : [...rawArgs]
       }
-    if (sub === "cloud")
+    }
+    if (sub === "cloud") {
+      const rawArgs = (input["args"] as ReadonlyArray<string> | undefined) ?? []
       return {
         ...base,
         mode: "cloud",
-        cloudArgs: (input["args"] as ReadonlyArray<string> | undefined) ?? []
+        cloudArgs: subChild ? [subChild, ...rawArgs] : [...rawArgs]
       }
+    }
     if (sub === "login" || sub === "logout" || sub === "whoami") return { ...base, mode: sub }
   }
   if (
@@ -534,10 +545,11 @@ export function resolveCapturedInvocation(
     __PSIONIC_FEATURE_WALLET__ &&
     sub === "wallet"
   ) {
+    const rawArgs = (input["args"] as ReadonlyArray<string> | undefined) ?? []
     return {
       ...base,
       mode: "wallet",
-      walletArgs: (input["args"] as ReadonlyArray<string> | undefined) ?? []
+      walletArgs: subChild ? [subChild, ...rawArgs] : [...rawArgs]
     }
   }
   if (
@@ -545,10 +557,11 @@ export function resolveCapturedInvocation(
     __PSIONIC_FEATURE_EARN__ &&
     sub === "earn"
   ) {
+    const rawArgs = (input["args"] as ReadonlyArray<string> | undefined) ?? []
     return {
       ...base,
       mode: "earn",
-      earnArgs: (input["args"] as ReadonlyArray<string> | undefined) ?? []
+      earnArgs: subChild ? [subChild, ...rawArgs] : [...rawArgs]
     }
   }
   if (
@@ -570,7 +583,7 @@ export function resolveCapturedInvocation(
     return {
       ...base,
       mode: "models",
-      modelsSubcommand: opt(input["subcommand"] as Option.Option<string>),
+      modelsSubcommand: subChild ?? opt(input["subcommand"] as Option.Option<string>),
       modelsPackId: opt(input["packId"] as Option.Option<string>)
     }
   if (sub === "export")
@@ -619,12 +632,14 @@ export function resolveCapturedInvocation(
       capCliArgs: subChild ? [subChild, ...rawArgs] : rawArgs.length > 0 ? [...rawArgs] : ["--help"]
     }
   }
-  if (sub === "completion" || sub === "completions")
+  if (sub === "completion" || sub === "completions") {
+    const rawArgs = (input["args"] as ReadonlyArray<string> | undefined) ?? []
     return {
       ...base,
       mode: "completion",
-      completionArgs: (input["args"] as ReadonlyArray<string> | undefined) ?? []
+      completionArgs: subChild ? [subChild, ...rawArgs] : [...rawArgs]
     }
+  }
   if (sub === "daemon")
     return {
       ...base,
@@ -672,6 +687,12 @@ function buildCaptureTree(
   const children = Object.values(node.commands)
   const withCapture =
     prefix.length === 0 ||
+    node.name === "models" ||
+    node.name === "provider" ||
+    node.name === "cloud" ||
+    node.name === "wallet" ||
+    node.name === "earn" ||
+    node.name === "completion" ||
     node.name === "mcp" ||
     node.name === "plugin" ||
     node.name === "cap" ||
@@ -701,19 +722,22 @@ function buildCaptureTree(
   ) as Command.Command.Any
 }
 
-let cachedHelpText: string | undefined
-export function formatHelp(): string {
-  if (cachedHelpText !== undefined) return cachedHelpText
-  let rendered = ""
+export function getCommandHelpDoc(
+  commandPath: ReadonlyArray<string> = []
+): HelpDoc.HelpDoc | undefined {
+  let doc: HelpDoc.HelpDoc | undefined
   const tree = buildCaptureTree(Commands, [], () => {}).pipe(Command.withGlobalFlags([PrintLogs]))
   syncPersistenceRuntime.runSyncExit(
-    Command.runWith(tree, { version: PSIONIC_CODE_VERSION, renderErrors: false })(["--help"]).pipe(
+    Command.runWith(tree, { version: PSIONIC_CODE_VERSION, renderErrors: false })([
+      ...commandPath,
+      "--help"
+    ]).pipe(
       Effect.provide(
         Layer.merge(
           CliOutput.layerPresenter({
             present: (ev) =>
               Effect.sync(() => {
-                if (ev._tag === "Help") rendered = plainHelpFormatter.formatHelpDoc(ev.helpDoc)
+                if (ev._tag === "Help") doc = enrichSubcommandHelpDoc(ev.helpDoc)
               })
           }),
           SyncCliBaseLayer
@@ -721,7 +745,19 @@ export function formatHelp(): string {
       )
     ) as Effect.Effect<void, unknown, never>
   )
-  return (cachedHelpText = rendered)
+  return doc
+}
+
+export function formatSubcommandHelp(commandPath: ReadonlyArray<string>): string {
+  const doc = getCommandHelpDoc(commandPath)
+  return doc ? plainHelpFormatter.formatHelpDoc(doc) : ""
+}
+
+let cachedHelpText: string | undefined
+export function formatHelp(): string {
+  if (cachedHelpText !== undefined) return cachedHelpText
+  const doc = getCommandHelpDoc([])
+  return (cachedHelpText = doc ? plainHelpFormatter.formatHelpDoc(doc) : "")
 }
 
 export function parseCliArgs(

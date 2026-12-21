@@ -282,8 +282,10 @@ describe("Wave 3H — /terminal-setup Wizard Modal", () => {
 })
 
 describe("Wave 3H — Shell Completions CLI (bash | zsh | fish)", () => {
-  it("generates valid v0.2 local-only scripts for bash, zsh, and fish with zero cloud subcommands/flags", async () => {
-    const forbiddenTokens = [
+  it("generates valid profile-accurate scripts for bash, zsh, and fish from the --help source of truth", async () => {
+    const isCloudProfile =
+      typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
+    const forbiddenLocalOnlyTokens = [
       "login",
       "logout",
       "whoami",
@@ -315,8 +317,14 @@ describe("Wave 3H — Shell Completions CLI (bash | zsh | fish)", () => {
       }
 
       const lower = script.toLowerCase()
-      for (const bad of forbiddenTokens) {
-        expect(lower).not.toContain(bad)
+      if (!isCloudProfile) {
+        for (const bad of forbiddenLocalOnlyTokens) {
+          expect(lower).not.toContain(bad)
+        }
+      } else {
+        expect(lower).toContain("login")
+        expect(lower).toContain("whoami")
+        expect(lower).toContain("cloud")
       }
     }
 

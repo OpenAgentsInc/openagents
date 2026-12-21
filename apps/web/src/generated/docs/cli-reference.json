@@ -8,35 +8,31 @@
       "install": "npm install -g psionic-code",
       "docsPath": "/docs/psionic-code",
       "summary": "Effect v4 terminal coding agent & ACP/MCP/session daemon with local PQ4A Metal and OpenAgents Cloud inference.",
-      "commandCount": 27,
+      "commandCount": 26,
       "commands": [
         {
-          "name": "setup",
-          "summary": "Run local Psionic PQ4A first-run setup wizard"
-        },
-        {
           "name": "models",
-          "summary": "List or install local PQ4A + DFlash2 model pack"
+          "summary": "List, check, upgrade, install, unload, or delete local Psionic model packs & on-demand CUDA kernels"
         },
         {
           "name": "provider",
-          "summary": "Manage custom providers"
+          "summary": "Manage custom OpenAI/Anthropic-compatible providers"
         },
         {
           "name": "cloud",
-          "summary": "Inspect and bind OpenAgents Cloud teams, environments, and APIs"
+          "summary": "Inspect and bind OpenAgents Cloud teams, environments, hosts, conversations, and APIs"
         },
         {
           "name": "login",
-          "summary": "Log in to OpenAgents Cloud"
+          "summary": "Log in to OpenAgents Cloud (browser PKCE OAuth by default, or headless --email / --api-key)"
         },
         {
           "name": "logout",
-          "summary": "Log out of OpenAgents Cloud"
+          "summary": "Log out of OpenAgents Cloud and remove stored credentials"
         },
         {
           "name": "whoami",
-          "summary": "Show logged-in OpenAgents account & credits"
+          "summary": "Show logged-in OpenAgents Cloud account, origin, and USD credits"
         },
         {
           "name": "wallet",
@@ -92,7 +88,7 @@
         },
         {
           "name": "ps",
-          "summary": "List sessions running on the managed daemon"
+          "summary": "List sessions running on the managed daemon (exits 0 with empty list when no daemon is running)"
         },
         {
           "name": "attach",

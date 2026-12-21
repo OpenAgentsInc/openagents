@@ -21,8 +21,19 @@ import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import {
+  ALLOWED_OPENAGENTS_ORIGINS_SUMMARY,
+  DEFAULT_OPENAGENTS_ORIGIN,
+  resetOpenAgentsOriginWarningsForTest,
+  resolveOpenAgentsOrigin
+} from "./openagentsOrigin.ts"
 
-export const DEFAULT_OPENAGENTS_ORIGIN = "https://openagents.com" as const
+export {
+  ALLOWED_OPENAGENTS_ORIGINS_SUMMARY,
+  DEFAULT_OPENAGENTS_ORIGIN,
+  resetOpenAgentsOriginWarningsForTest,
+  resolveOpenAgentsOrigin
+}
 const WORKOS_ORIGIN = "https://api.workos.com" as const
 const DEFAULT_OAUTH_TIMEOUT_MS = 5 * 60 * 1000
 const REFRESH_LEAD_MS = 90 * 1000
@@ -137,20 +148,6 @@ function constantTimeEqual(a: string, b: string): boolean {
   const ab = Buffer.from(a, "utf8")
   const bb = Buffer.from(b, "utf8")
   return ab.length > 0 && ab.length === bb.length && timingSafeEqual(ab, bb)
-}
-
-export function resolveOpenAgentsOrigin(
-  env: Readonly<Record<string, string | undefined>> = process.env
-): string {
-  const raw = env["OPENAGENTS_API_ORIGIN"]?.trim().replace(/\/+$/, "")
-  if (
-    raw === "https://staging.openagents.com" ||
-    raw?.startsWith("http://127.0.0.1:") ||
-    raw?.startsWith("http://localhost:")
-  ) {
-    return raw
-  }
-  return DEFAULT_OPENAGENTS_ORIGIN
 }
 
 export function resolveAuthFilePath(homeDir: string = os.homedir()): string {

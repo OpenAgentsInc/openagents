@@ -881,19 +881,58 @@ export async function runDaemonCliCommand(options: {
     return 0
   }
 
-  const client = PsionicDaemonClient.fromStateFile(daemonDir)
-  if (!client) {
+  const emitIdleStatus = (staleStateFile = false): number => {
+    if (options.action === "status") {
+      if (options.json) {
+        process.stdout.write(
+          `${JSON.stringify({
+            running: false,
+            status: "stopped",
+            daemonDir,
+            ...(staleStateFile ? { staleStateFile: true } : {})
+          })}\n`
+        )
+      } else {
+        process.stdout.write(
+          `Daemon status: stopped (${staleStateFile ? "stale state file; " : ""}not running; state dir: ${daemonDir}). Start with: psionic-code daemon start\n`
+        )
+      }
+      return 0
+    }
+    if (options.action === "ps") {
+      if (options.json) {
+        process.stdout.write(
+          `${JSON.stringify({
+            running: false,
+            sessions: [],
+            ...(staleStateFile ? { staleStateFile: true } : {})
+          })}\n`
+        )
+      } else {
+        process.stdout.write(
+          `Daemon status: stopped (no running Psionic Code daemon; 0 managed sessions). Start with: psionic-code daemon start\n`
+        )
+      }
+      return 0
+    }
     process.stderr.write(
       `No running Psionic Code daemon found (state dir: ${daemonDir}). Start with: psionic-code daemon start\n`
     )
     return 1
   }
 
+  const client = PsionicDaemonClient.fromStateFile(daemonDir)
+  if (!client) {
+    return emitIdleStatus(false)
+  }
+
   try {
     if (options.action === "status") {
       const health = await client.health()
       if (options.json) {
-        process.stdout.write(`${JSON.stringify({ url: client.url, health })}\n`)
+        process.stdout.write(
+          `${JSON.stringify({ running: true, status: "running", url: client.url, health })}\n`
+        )
       } else {
         process.stdout.write(
           `Daemon running at ${client.url} (pid ${health.pid}, uptime ${Math.round(health.uptimeMs / 1000)}s, sessions=${health.sessionCount}, running=${health.runningSessionCount}).\n`
@@ -915,7 +954,7 @@ export async function runDaemonCliCommand(options: {
     if (options.action === "ps") {
       const sessions = await client.listSessions()
       if (options.json) {
-        process.stdout.write(`${JSON.stringify({ sessions })}\n`)
+        process.stdout.write(`${JSON.stringify({ running: true, sessions })}\n`)
       } else if (sessions.length === 0) {
         process.stdout.write("No managed sessions on daemon.\n")
       } else {
@@ -1003,6 +1042,13 @@ export async function runDaemonCliCommand(options: {
 
     return 2
   } catch (err) {
+    if (
+      (options.action === "status" || options.action === "ps") &&
+      err instanceof DaemonClientError &&
+      err.statusCode === 502
+    ) {
+      return emitIdleStatus(true)
+    }
     process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`)
     return 1
   }

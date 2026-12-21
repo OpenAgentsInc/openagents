@@ -6,6 +6,7 @@ import type * as Option from "effect/Option"
 import * as Argument from "effect/cli/Argument"
 import * as Flag from "effect/cli/Flag"
 import * as GlobalFlag from "effect/cli/GlobalFlag"
+import type * as HelpDoc from "effect/cli/HelpDoc"
 import type { ExportFormat } from "../chat/atif.ts"
 import type { AgentPermissionMode } from "../chat/permissions.ts"
 import type { PreferenceThemeName, ReasoningEffortProfile } from "../chat/preferences.ts"
@@ -29,14 +30,73 @@ const choiceOpt = <A extends string>(name: string, allowed: ReadonlySet<A>, expe
 
 export const PrintLogs = GlobalFlag.Setting("print-logs")({ flag: CliFlag.boolDef("print-logs", "Print diagnostic logs to stderr") })
 
+export const CLI_EFFORT_VALUES: ReadonlyArray<ReasoningEffortProfile> = [
+  "off",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "auto"
+]
+export const CLI_SUBAGENT_EFFORT_VALUES: ReadonlyArray<ReasoningEffortProfile | "inherit"> = [
+  ...CLI_EFFORT_VALUES,
+  "inherit"
+]
+export const CLI_THEME_VALUES: ReadonlyArray<PreferenceThemeName> = [
+  "dark",
+  "light",
+  "dark-daltonized",
+  "light-daltonized",
+  "dark-ansi",
+  "light-ansi",
+  "none",
+  "auto"
+]
+export const CLI_PERMISSION_MODE_VALUES: ReadonlyArray<AgentPermissionMode> = [
+  "auto",
+  "ask",
+  "manual",
+  "acceptEdits",
+  "dontAsk",
+  "bypassPermissions"
+]
+export const CLI_OUTPUT_FORMAT_VALUES: ReadonlyArray<HeadlessOutputFormat> = [
+  "text",
+  "json",
+  "stream-json"
+]
+export const CLI_INPUT_FORMAT_VALUES: ReadonlyArray<HeadlessInputFormat> = [
+  "text",
+  "stream-json"
+]
+export const CLI_EXPORT_FORMAT_VALUES: ReadonlyArray<ExportFormat | "md"> = [
+  "atif",
+  "jsonl",
+  "events",
+  "atif-v1",
+  "md"
+]
+export const CLI_SANDBOX_NET_VALUES = ["default", "isolated"] as const
+export const CLI_SETTING_SOURCE_VALUES = [
+  "user",
+  "project",
+  "local",
+  "user,project",
+  "user,project,local"
+] as const
+export const CLI_MODE_VALUES: ReadonlyArray<ExecutionMode> =
+  typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
+    ? ["auto", "cloud", "local"]
+    : ["local"]
+
 const PERM_MAP: Readonly<Record<string, AgentPermissionMode>> = {
   auto: "auto", ask: "ask", manual: "manual",
   acceptedits: "acceptEdits", "accept-edits": "acceptEdits", accept_edits: "acceptEdits",
   dontask: "dontAsk", "dont-ask": "dontAsk", dont_ask: "dontAsk",
   bypasspermissions: "bypassPermissions", "bypass-permissions": "bypassPermissions", bypass_permissions: "bypassPermissions"
 }
-const EFFORT_SET = new Set<ReasoningEffortProfile>(["off", "low", "medium", "high", "xhigh", "auto"])
-const THEME_SET = new Set<PreferenceThemeName>(["dark", "light", "dark-daltonized", "light-daltonized", "dark-ansi", "light-ansi", "none", "auto"])
+const EFFORT_SET = new Set<ReasoningEffortProfile>(CLI_EFFORT_VALUES)
+const THEME_SET = new Set<PreferenceThemeName>(CLI_THEME_VALUES)
 const MCP_PASSTHROUGH = new Set(["add", "add-json", "remove", "list", "get", "reset-project-choices"])
 const PLUGIN_SUB_ALIAS: Readonly<Record<string, string>> = {
   list: "list", ls: "list",
@@ -46,6 +106,42 @@ const PLUGIN_SUB_ALIAS: Readonly<Record<string, string>> = {
   remove: "remove", uninstall: "remove", rm: "remove",
   validate: "validate", test: "test", eval: "eval"
 }
+const MODELS_SUB_ALIAS: Readonly<Record<string, string>> = {
+  list: "list", status: "list",
+  check: "check",
+  upgrade: "upgrade",
+  install: "install", download: "install",
+  unload: "unload",
+  delete: "delete", remove: "delete", rm: "delete"
+}
+const COMPLETION_SUB_ALIAS: Readonly<Record<string, string>> = {
+  bash: "bash", zsh: "zsh", fish: "fish"
+}
+const CLOUD_SUB_ALIAS: Readonly<Record<string, string>> =
+  typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
+    ? {
+        whoami: "whoami", status: "status", teams: "teams", team: "team",
+        envs: "envs", environments: "envs", env: "env", environment: "env",
+        hosts: "hosts", conversations: "conversations", sessions: "conversations",
+        use: "use", unbind: "unbind", api: "api"
+      }
+    : {}
+const PROVIDER_SUB_ALIAS: Readonly<Record<string, string>> =
+  typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
+    ? { list: "list", ls: "list", presets: "presets", add: "add", set: "add", remove: "remove", rm: "remove", delete: "remove", test: "test" }
+    : {}
+const WALLET_SUB_ALIAS: Readonly<Record<string, string>> =
+  typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__
+    ? {
+        status: "status", balance: "status", create: "create", init: "create",
+        import: "import", receive: "receive", recv: "receive", invoice: "receive",
+        send: "send", pay: "send", history: "history", deposits: "deposits", policy: "policy"
+      }
+    : {}
+const EARN_SUB_ALIAS: Readonly<Record<string, string>> =
+  typeof __PSIONIC_FEATURE_EARN__ !== "undefined" && __PSIONIC_FEATURE_EARN__
+    ? { status: "status", on: "on", off: "off", scan: "scan", import: "import", history: "history", ask: "ask" }
+    : {}
 
 function parseEffort(raw: string): ReasoningEffortProfile {
   const norm = (raw.trim().toLowerCase() === "max" ? "xhigh" : raw.trim().toLowerCase()) as ReasoningEffortProfile
@@ -70,9 +166,32 @@ function splitPassthroughTail(prefix: ReadonlyArray<string>, rest: ReadonlyArray
   return [...prefix, ...(cwdOpt ? [cwdOpt] : []), "--", ...kept]
 }
 
+function normalizeSubcommandGroup(
+  canonicalName: string,
+  rest: ReadonlyArray<string>,
+  aliasMap: Readonly<Record<string, string>>,
+  extractCwd: boolean
+): ReadonlyArray<string> {
+  const rawSub = rest[0]?.trim().toLowerCase() ?? ""
+  if (rawSub === "help") return [canonicalName, "--help"]
+  if (rawSub === "--help" || rawSub === "-h") return [canonicalName, rawSub]
+  const canonicalSub = aliasMap[rawSub]
+  if (canonicalSub) return splitPassthroughTail([canonicalName, canonicalSub], rest.slice(1), extractCwd)
+  if (rawSub.length > 0 && !rawSub.startsWith("-")) return splitPassthroughTail([canonicalName], rest, extractCwd)
+  if (rest.length === 0) return [canonicalName]
+  return splitPassthroughTail([canonicalName], rest, extractCwd)
+}
+
 export function normalizeCliArgv(argv: ReadonlyArray<string>): ReadonlyArray<string> {
   const args = argv[0] === "--" ? argv.slice(1) : argv, first = args[0]
   if (first === "mcp" && args[1] && MCP_PASSTHROUGH.has(args[1])) return splitPassthroughTail(["mcp", args[1]], args.slice(2), true)
+  if (first === "models") {
+    const rawSub = args[1]?.trim().toLowerCase() ?? ""
+    if (rawSub === "help") return ["models", "--help"]
+    const canonicalSub = MODELS_SUB_ALIAS[rawSub]
+    if (canonicalSub) return ["models", canonicalSub, ...args.slice(2)]
+    return args
+  }
   if (first === "plugin" || first === "plugins") {
     const rawSub = args[1]?.trim().toLowerCase() ?? ""
     if (rawSub === "help") return ["plugin", "--help"]
@@ -89,11 +208,21 @@ export function normalizeCliArgv(argv: ReadonlyArray<string>): ReadonlyArray<str
     if (rawSub.length > 0 && rawSub !== "--help" && rawSub !== "-h") return splitPassthroughTail(["cap"], args.slice(1), true)
     return args
   }
-  if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ && (first === "provider" || first === "providers")) return splitPassthroughTail([first], args.slice(1), false)
-  if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ && first === "cloud") return splitPassthroughTail(["cloud"], args.slice(1), true)
-  if (typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__ && first === "wallet") return splitPassthroughTail(["wallet"], args.slice(1), true)
-  if (typeof __PSIONIC_FEATURE_EARN__ !== "undefined" && __PSIONIC_FEATURE_EARN__ && first === "earn") return splitPassthroughTail(["earn"], args.slice(1), true)
-  if (first === "completion" || first === "completions") return splitPassthroughTail([first], args.slice(1), true)
+  if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ && (first === "provider" || first === "providers")) {
+    return normalizeSubcommandGroup("provider", args.slice(1), PROVIDER_SUB_ALIAS, false)
+  }
+  if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ && first === "cloud") {
+    return normalizeSubcommandGroup("cloud", args.slice(1), CLOUD_SUB_ALIAS, true)
+  }
+  if (typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__ && first === "wallet") {
+    return normalizeSubcommandGroup("wallet", args.slice(1), WALLET_SUB_ALIAS, true)
+  }
+  if (typeof __PSIONIC_FEATURE_EARN__ !== "undefined" && __PSIONIC_FEATURE_EARN__ && first === "earn") {
+    return normalizeSubcommandGroup("earn", args.slice(1), EARN_SUB_ALIAS, true)
+  }
+  if (first === "completion" || first === "completions") {
+    return normalizeSubcommandGroup("completion", args.slice(1), COMPLETION_SUB_ALIAS, true)
+  }
   const isRunner = typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__ && first === "self-hosted-runner"
   const out: Array<string> = []
   for (let i = 0; i < args.length; i += 1) {
@@ -169,8 +298,8 @@ export const SharedFlags = {
     }
     return val
   }, "Explicit local Psionic loopback URL (e.g. http://127.0.0.1:8093/v1)"),
-  effort: CliFlag.parsedOpt("effort", parseEffort, "Reasoning level: off, low, medium, high, xhigh, auto"),
-  subagentEffort: CliFlag.parsedOpt("subagent-effort", (raw): ReasoningEffortProfile | "inherit" => raw.trim().toLowerCase() === "inherit" ? "inherit" : parseEffort(raw), "Subagent reasoning level: off, low, medium, high, xhigh, auto, inherit"),
+  effort: CliFlag.parsedOpt("effort", parseEffort, `Reasoning level: ${CLI_EFFORT_VALUES.join(", ")}`),
+  subagentEffort: CliFlag.parsedOpt("subagent-effort", (raw): ReasoningEffortProfile | "inherit" => raw.trim().toLowerCase() === "inherit" ? "inherit" : parseEffort(raw), `Subagent reasoning level: ${CLI_SUBAGENT_EFFORT_VALUES.join(", ")}`),
   theme: choiceOpt("theme", THEME_SET, "dark, light, dark-daltonized, light-daltonized, dark-ansi, light-ansi, none, or auto", "Color theme preset"),
   fullscreen: CliFlag.boolDef("fullscreen", "Run TUI in alternate-screen fullscreen mode"),
   classic: CliFlag.boolDef("classic", "Run TUI in classic split-footer mode", "split-footer"),
@@ -304,6 +433,20 @@ export const SharedFlags = {
 const mcpSub = <const Name extends string>(name: Name, description: string) => Spec.make(name, { description, params: { args: Argument.String("args").pipe(Argument.variadic()) } })
 const daemonSessionSub = <const Name extends string>(name: Name, description: string) => Spec.make(name, { description, params: { sessionId: Argument.String("session-id").pipe(Argument.withDescription("Managed daemon session ID")) } })
 const leafSub = <const Name extends string>(name: Name, description: string) => Spec.make(name, { description })
+const modelsPackArg = (desc: string) => ({ packId: Argument.String("pack").pipe(Argument.withDescription(desc), Argument.optional) })
+const modelsSubcommands = [
+  leafSub("list", "List installed and available local Psionic model packs (default; alias: status)"),
+  leafSub("check", "Inspect hardware compatibility and local checkpoint status"),
+  leafSub("upgrade", "Download and SHA-256 verify the latest PQ4A checkpoint upgrade"),
+  Spec.make("install", { description: "Download and install a local model pack (alias: download)", params: modelsPackArg("Model pack: pq4a | mistral-5-nano | muse-glimmer-1.5 | all (default: pq4a)") }),
+  Spec.make("unload", { description: "Stop a running local Psionic model server", params: modelsPackArg("Model pack or 'all' (default: all)") }),
+  Spec.make("delete", { description: "Delete a managed local model pack from disk (aliases: remove, rm)", params: modelsPackArg("Model pack: pq4a | mistral-5-nano | muse-glimmer-1.5") })
+] as const
+const completionSubcommands = [
+  mcpSub("bash", "Generate bash shell completion script ([--output PATH] [--bin NAME])"),
+  mcpSub("zsh", "Generate zsh shell completion script ([--output PATH] [--bin NAME])"),
+  mcpSub("fish", "Generate fish shell completion script ([--output PATH] [--bin NAME])")
+] as const
 const pluginSubcommands = [
   mcpSub("list", "List installed and workspace-discovered plugins"),
   mcpSub("inspect", "Inspect plugin manifest tier, token budget, and quarantine state"),
@@ -321,6 +464,94 @@ const capSubcommands = [
   mcpSub("schema", "Print JSON Schema for an admitted capability")
 ] as const
 
+const SUBCOMMAND_RELEVANT_INHERITED_FLAGS: Readonly<Record<string, ReadonlyArray<string>>> = {
+  setup: ["local", ...(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ ? ["cloud", "mode"] : [])],
+  models: ["local"],
+  ...(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
+    ? {
+        login: ["email", "provider", "api-key", "no-browser"],
+        whoami: ["json"],
+        cloud: ["json", "cwd"],
+        "cloud whoami": ["json"],
+        "cloud status": ["json", "cwd"],
+        "cloud teams": ["json"],
+        "cloud team": ["json"],
+        "cloud envs": ["json"],
+        "cloud env": ["json"],
+        "cloud hosts": ["json"],
+        "cloud conversations": ["json"],
+        "cloud use": ["json", "cwd"],
+        "cloud unbind": ["json", "cwd"],
+        "cloud api": ["json"]
+      }
+    : {}),
+  ...(typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__
+    ? {
+        wallet: ["json"],
+        "wallet status": ["json"],
+        "wallet create": ["force", "json"],
+        "wallet import": ["force", "json"],
+        "wallet receive": ["json"],
+        "wallet send": ["json"],
+        "wallet history": ["json"],
+        "wallet deposits": ["json"],
+        "wallet policy": ["json"]
+      }
+    : {}),
+  ...(typeof __PSIONIC_FEATURE_EARN__ !== "undefined" && __PSIONIC_FEATURE_EARN__
+    ? {
+        earn: ["json"],
+        "earn status": ["json"],
+        "earn on": ["json"],
+        "earn off": ["json"],
+        "earn scan": ["json"],
+        "earn import": ["json"],
+        "earn history": ["json"],
+        "earn ask": ["json"]
+      }
+    : {}),
+  resume: ["model", "effort", "fork-session", "print", "cwd", "local", ...(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ ? ["cloud"] : [])],
+  export: ["output", "format", "upgrade", "no-redact", "force", "cwd", "json"],
+  "replay-policy": ["policy", "json"],
+  acp: ["cwd", "model", "effort", "permission-mode", "server", "standalone", "local", ...(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ ? ["cloud"] : [])],
+  completion: ["output", "cwd"],
+  doctor: ["cwd", "json", "verbose", "trust-workspace"],
+  daemon: ["daemon-dir", "port", "daemon-port", "json"],
+  "daemon start": ["daemon-dir", "port", "daemon-port", "json"],
+  "daemon status": ["daemon-dir", "json"],
+  "daemon stop": ["daemon-dir", "json"],
+  ps: ["daemon-dir", "json"],
+  attach: ["daemon-dir", "since-seq", "json"],
+  logs: ["daemon-dir", "since-seq", "limit", "json"],
+  stop: ["daemon-dir", "json"],
+  respawn: ["daemon-dir", "json"],
+  rm: ["daemon-dir", "json"]
+}
+
+/**
+ * Promotes subcommand-relevant inherited flags from `helpDoc.inheritedFlags` into
+ * `helpDoc.flags` so `<subcommand> --help` is self-contained without needing root `--help`.
+ */
+export function enrichSubcommandHelpDoc(helpDoc: HelpDoc.HelpDoc): HelpDoc.HelpDoc {
+  const pathParts = helpDoc.commandPath?.slice(1) ?? []
+  if (pathParts.length === 0 || !helpDoc.inheritedFlags || helpDoc.inheritedFlags.length === 0) {
+    return helpDoc
+  }
+  const key = pathParts.join(" ")
+  const relevant = SUBCOMMAND_RELEVANT_INHERITED_FLAGS[key]
+  if (!relevant || relevant.length === 0) return helpDoc
+  const existing = new Set(helpDoc.flags.map((f) => f.name))
+  const byName = new Map(helpDoc.inheritedFlags.map((f) => [f.name, f]))
+  const promoted: Array<HelpDoc.FlagDoc> = []
+  for (const name of relevant) {
+    if (existing.has(name)) continue
+    const found = byName.get(name)
+    if (found) promoted.push(found)
+  }
+  if (promoted.length === 0) return helpDoc
+  return { ...helpDoc, flags: [...helpDoc.flags, ...promoted] }
+}
+
 export const Commands = Spec.make(PSIONIC_CODE_BIN, {
   description: `${PSIONIC_CODE_NAME} — Effect v4 terminal coding agent`,
   params: { prompt: Argument.String("prompt").pipe(Argument.withDescription("Prompt text to run"), Argument.variadic({ min: 0 })) },
@@ -330,25 +561,135 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
     { command: `PSIONIC_CONFIG_DIR=~/.openagents/psionic-code PSIONIC_MODEL=local/pq4a PSIONIC_EFFORT_LEVEL=high PSIONIC_API_TIMEOUT_MS=120000 ${PSIONIC_CODE_BIN}`, description: "Environment variable overrides" }
   ],
   commands: [
-    leafSub("setup", "Run local Psionic setup wizard (fetches local model weights & on-demand CUDA kernels)"),
-    Spec.make("models", { description: "List or install local model packs & on-demand CUDA kernels (pq4a, mistral-5-nano, muse-glimmer-1.5)", params: { subcommand: Argument.String("action").pipe(Argument.optional), packId: Argument.String("pack").pipe(Argument.optional) } }),
+    Spec.make("setup", {
+      description:
+        typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
+          ? "Run first-run setup wizard (theme preview, terminal check, local PQ4A weights & on-demand CUDA kernels or OpenAgents Cloud login; set PSIONIC_PLAIN_SETUP=1 for plain prompts)"
+          : "Run local Psionic PQ4A first-run setup wizard (theme preview, terminal check, and local model weights & on-demand CUDA kernels; set PSIONIC_PLAIN_SETUP=1 for plain prompts)",
+      examples: [
+        { command: `${PSIONIC_CODE_BIN} setup`, description: "Launch interactive first-run setup wizard" },
+        { command: `${PSIONIC_CODE_BIN} setup --local`, description: "Configure local Psionic inference only" },
+        ...(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
+          ? [{ command: `${PSIONIC_CODE_BIN} setup --cloud`, description: "Configure OpenAgents Cloud authentication" }]
+          : [])
+      ]
+    }),
+    Spec.make("models", {
+      description: "List, check, upgrade, install, unload, or delete local Psionic model packs & on-demand CUDA kernels",
+      commands: modelsSubcommands,
+      examples: [
+        { command: `${PSIONIC_CODE_BIN} models list`, description: "List installed and available local model packs" },
+        { command: `${PSIONIC_CODE_BIN} models install pq4a`, description: "Download and verify PQ4A + DFlash2 pack" },
+        { command: `${PSIONIC_CODE_BIN} models upgrade`, description: "Upgrade PQ4A to the latest verified checkpoint" },
+        { command: `${PSIONIC_CODE_BIN} models unload all`, description: "Stop running local Psionic model servers" }
+      ]
+    }),
     ...(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
       ? [
-          Spec.make("provider", { aliases: ["providers"], description: "Manage custom providers", params: { args: Argument.String("args").pipe(Argument.variadic()) } }),
-          Spec.make("cloud", { description: "Inspect and bind OpenAgents Cloud teams, environments, and APIs", params: { args: Argument.String("args").pipe(Argument.variadic()) } }),
-          leafSub("login", "Log in to OpenAgents Cloud"),
-          leafSub("logout", "Log out of OpenAgents Cloud"),
-          leafSub("whoami", "Show logged-in OpenAgents account & credits")
+          Spec.make("provider", {
+            aliases: ["providers"],
+            description: "Manage custom OpenAI/Anthropic-compatible providers",
+            params: { args: Argument.String("args").pipe(Argument.variadic()) },
+            commands: [
+              mcpSub("list", "List configured custom providers"),
+              mcpSub("presets", "List built-in provider presets"),
+              mcpSub("add", "Add or update a custom provider (<id> <apiKey|url> [--base-url URL] [--models LIST] [--protocol openai|anthropic] [--wire-api chat|responses])"),
+              mcpSub("remove", "Remove a configured custom provider (<id>)"),
+              mcpSub("test", "Test connectivity to a configured custom provider (<id>)")
+            ],
+            examples: [
+              { command: `${PSIONIC_CODE_BIN} provider list`, description: "Show configured custom providers" },
+              { command: `${PSIONIC_CODE_BIN} provider presets`, description: "List built-in provider presets" }
+            ]
+          }),
+          Spec.make("cloud", {
+            description: "Inspect and bind OpenAgents Cloud teams, environments, hosts, conversations, and APIs",
+            params: { args: Argument.String("args").pipe(Argument.variadic()) },
+            commands: [
+              mcpSub("whoami", "Show logged-in account, GitHub login, and USD credits [--json]"),
+              mcpSub("status", "Show cloud login + current workspace .openagents/cloud.json binding [--json]"),
+              mcpSub("teams", "List teams accessible to your OpenAgents Cloud account [--json]"),
+              mcpSub("team", "Inspect a team, its members, and default environment (<slug-or-id> [--json])"),
+              mcpSub("envs", "List sandbox environments and attached repositories [--json] (alias: environments)"),
+              mcpSub("env", "Inspect a single sandbox environment and its repos (<name-or-id> [--json]) (alias: environment)"),
+              mcpSub("hosts", "List registered desktop/remote host environments [--json]"),
+              mcpSub("conversations", "List recent OpenAgents Cloud conversations ([--limit N] [--json]) (alias: sessions)"),
+              mcpSub("use", "Bind this workspace (.openagents/cloud.json) to a team & environment (<team> [--env <env>] [--json])"),
+              mcpSub("unbind", "Remove .openagents/cloud.json workspace binding [--json]"),
+              mcpSub("api", "Send an authenticated request to the OpenAgents API (<GET|POST|PATCH|PUT|DELETE> <path> [--data <json>] [--json])")
+            ],
+            examples: [
+              { command: `${PSIONIC_CODE_BIN} cloud status --json`, description: "Show cloud login and workspace team binding" },
+              { command: `${PSIONIC_CODE_BIN} cloud teams`, description: "List accessible OpenAgents Cloud teams" },
+              { command: `${PSIONIC_CODE_BIN} cloud use <team-slug> --env <env-name>`, description: "Bind workspace to a team and environment" },
+              { command: `${PSIONIC_CODE_BIN} cloud api GET /api/auth/me --json`, description: "Call an authenticated OpenAgents API endpoint" }
+            ]
+          }),
+          Spec.make("login", {
+            description: "Log in to OpenAgents Cloud (browser PKCE OAuth by default, or headless --email / --api-key)",
+            examples: [
+              { command: `${PSIONIC_CODE_BIN} login`, description: "Log in via browser OAuth (WorkOS AuthKit)" },
+              { command: `${PSIONIC_CODE_BIN} login --provider google --no-browser`, description: "Print Google OAuth login URL without auto-opening browser" },
+              { command: `${PSIONIC_CODE_BIN} login --email you@domain.com`, description: "Headless 6-digit Magic Auth email login" },
+              { command: `${PSIONIC_CODE_BIN} login --api-key oa_live_...`, description: "Authenticate directly with an OpenAgents API key" }
+            ]
+          }),
+          Spec.make("logout", {
+            description: "Log out of OpenAgents Cloud and remove stored credentials",
+            examples: [{ command: `${PSIONIC_CODE_BIN} logout`, description: "Clear saved OpenAgents Cloud session" }]
+          }),
+          Spec.make("whoami", {
+            description: "Show logged-in OpenAgents Cloud account, origin, and USD credits",
+            examples: [
+              { command: `${PSIONIC_CODE_BIN} whoami`, description: "Display active account and USD credit balance" },
+              { command: `${PSIONIC_CODE_BIN} whoami --json`, description: "Emit machine-readable account status JSON" }
+            ]
+          })
         ]
       : []),
     ...(typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__
       ? [
-          Spec.make("wallet", { description: "Manage self-custodial Bitcoin / Lightning / Spark wallet", params: { args: Argument.String("args").pipe(Argument.variadic()) } })
+          Spec.make("wallet", {
+            description: "Manage self-custodial Bitcoin / Lightning / Spark wallet",
+            params: { args: Argument.String("args").pipe(Argument.variadic()) },
+            commands: [
+              mcpSub("status", "Show wallet balance, custody, and spend policy ([--sync] [--json]) (alias: balance)"),
+              mcpSub("create", "Create a new 12-word self-custodial Spark wallet ([--force] [--json]) (alias: init)"),
+              mcpSub("import", "Import an existing 12/24-word BIP39 mnemonic (<words...> [--force] [--json])"),
+              mcpSub("receive", "Generate invoice/address with terminal QR ([--method lightning|spark|onchain] [--amount N] [--memo TEXT] [--qr|--no-qr] [--json])"),
+              mcpSub("send", "Quote or send Bitcoin/Lightning/Spark payment (<dest> [--amount N] [--speed fast|medium|slow] [--memo TEXT] [--dry-run] [--yes] [--json])"),
+              mcpSub("history", "List recent wallet payments ([--limit N] [--json])"),
+              mcpSub("deposits", "List or claim pending on-chain deposits ([--claim] [--json])"),
+              mcpSub("policy", "Inspect or update agent spend policy ([--auto-approve N] [--max-single N] [--daily-limit N] [--allow-onchain true|false] [--json])")
+            ],
+            examples: [
+              { command: `${PSIONIC_CODE_BIN} wallet status --json`, description: "Inspect wallet balance and spend policy" },
+              { command: `${PSIONIC_CODE_BIN} wallet receive --method lightning --amount 1000`, description: "Generate a 1,000-sat Lightning invoice" },
+              { command: `${PSIONIC_CODE_BIN} wallet send <dest> --amount 500 --dry-run`, description: "Preview payment fees before sending" }
+            ]
+          })
         ]
       : []),
     ...(typeof __PSIONIC_FEATURE_EARN__ !== "undefined" && __PSIONIC_FEATURE_EARN__
       ? [
-          Spec.make("earn", { description: "Open zero-cost Gemini Helium Earn Mode (sell traces, preview upcoming lanes)", params: { args: Argument.String("args").pipe(Argument.variadic()) } })
+          Spec.make("earn", {
+            description: "Open zero-cost Gemini Helium Earn Mode (sell traces, preview upcoming lanes)",
+            params: { args: Argument.String("args").pipe(Argument.variadic()) },
+            commands: [
+              mcpSub("status", "Show Earn Mode status, wallet balance, unsold traces, and 5 lanes [--json]"),
+              mcpSub("on", "Enable Earn Mode (0 silent uploads; passive readiness active) [--json]"),
+              mcpSub("off", "Pause Earn Mode and hide the /earn rail hint [--json]"),
+              mcpSub("scan", "Scan local & foreign coding sessions and estimate sats ([--limit N] [--json])"),
+              mcpSub("import", "Convert conversation export to canonical ATIF-v2.0 locally (<file-or-dir> [--out <dir>] [--json])"),
+              mcpSub("history", "List settled trace-sale Spark L2 payouts ([--limit N] [--json])"),
+              mcpSub("ask", "Ask the $0.00 Cloud Gemini Helium Earn Concierge (<prompt...> [--json])")
+            ],
+            examples: [
+              { command: `${PSIONIC_CODE_BIN} earn status --json`, description: "Show Earn Mode status and 5-lane overview" },
+              { command: `${PSIONIC_CODE_BIN} earn scan --limit 10`, description: "Estimate sats for recent unsold local traces" },
+              { command: `${PSIONIC_CODE_BIN} earn ask "how many unsold traces do I have?"`, description: "Query the $0.00 Gemini Helium Earn Concierge" }
+            ]
+          })
         ]
       : []),
     Spec.make("resume", { description: "Resume a saved session or import an ATIF trajectory", params: { target: Argument.String("id").pipe(Argument.optional), prompt: Argument.String("prompt").pipe(Argument.variadic()) } }),
@@ -358,13 +699,54 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
     Spec.make("mcp", { description: "Manage MCP servers (mcp <add|add-json|remove|list|get|reset-project-choices> or serve)", commands: [leafSub("serve", "Run MCP stdio JSON-RPC 2.0 server exposing workspace tools"), mcpSub("add", "Register an MCP server"), mcpSub("add-json", "Register an MCP server from raw JSON"), mcpSub("remove", "Remove a configured MCP server"), mcpSub("list", "List configured MCP servers"), mcpSub("get", "Inspect a configured MCP server"), mcpSub("reset-project-choices", "Reset saved project MCP approval choices")] }),
     Spec.make("plugin", { aliases: ["plugins"], description: "Manage 4-tier plugins, quarantine, and Psionic Gym verification", params: { args: Argument.String("args").pipe(Argument.variadic()) }, commands: pluginSubcommands }),
     Spec.make("cap", { description: "Invoke or inspect admitted plugin capabilities (cap <list|schema|namespace fn>)", params: { args: Argument.String("args").pipe(Argument.variadic()) }, commands: capSubcommands }),
-    Spec.make("completion", { aliases: ["completions"], description: "Generate shell completion scripts (completion <bash|zsh|fish>)", params: { args: Argument.String("shell").pipe(Argument.variadic()) } }),
+    Spec.make("completion", {
+      aliases: ["completions"],
+      description: "Generate shell completion scripts (completion <bash|zsh|fish>)",
+      params: {
+        bin: CliFlag.trimmedList("bin", "Override binary command name (default: psionic-code, psi)"),
+        args: Argument.String("shell").pipe(Argument.variadic())
+      },
+      commands: completionSubcommands,
+      examples: [
+        { command: `eval "$(${PSIONIC_CODE_BIN} completion bash)"`, description: "Load bash completions in current shell" },
+        { command: `eval "$(${PSIONIC_CODE_BIN} completion zsh)"`, description: "Load zsh completions in current shell" },
+        { command: `${PSIONIC_CODE_BIN} completion fish | source`, description: "Load fish completions in current shell" },
+        { command: `${PSIONIC_CODE_BIN} completion zsh --output ~/.zsh/completions/_psionic-code`, description: "Write completion script to file" }
+      ]
+    }),
     leafSub("doctor", "Run local Psionic runtime, tools, settings & MCP diagnostics"),
     ...(typeof __PSIONIC_FEATURE_UPDATER__ !== "undefined" && __PSIONIC_FEATURE_UPDATER__
       ? [Spec.make("update", { description: "Check for or install a verified Psionic Code binary update", params: { check: CliFlag.boolDef("check", "Check for updates without installing"), targetVersion: CliFlag.trimmedOpt("version", "Target release version"), releaseUrl: CliFlag.trimmedOpt("release-url", "Custom release manifest URL") } })]
       : []),
-    Spec.make("daemon", { description: "Manage background session daemon (start|status|stop)", commands: [Spec.make("start", { description: "Start background session daemon", params: { foreground: CliFlag.boolDef("foreground", "Run daemon in the foreground"), stdioLease: CliFlag.boolDef("stdio", "Run with stdin EOF lease").pipe(Flag.withHidden) } }), leafSub("status", "Show background session daemon status"), leafSub("stop", "Stop background session daemon")] }),
-    leafSub("ps", "List sessions running on the managed daemon"),
+    Spec.make("daemon", {
+      description: "Manage background session daemon (start|status|stop)",
+      commands: [
+        Spec.make("start", {
+          description: "Start background session daemon",
+          params: {
+            foreground: CliFlag.boolDef("foreground", "Run daemon in the foreground"),
+            stdioLease: CliFlag.boolDef("stdio", "Run with stdin EOF lease").pipe(Flag.withHidden)
+          }
+        }),
+        Spec.make("status", {
+          description: "Show background session daemon status (exits 0 when running or stopped; --json emits { running, status })",
+          examples: [
+            { command: `${PSIONIC_CODE_BIN} daemon status`, description: "Print running or stopped status (exit 0)" },
+            { command: `${PSIONIC_CODE_BIN} daemon status --json`, description: "Emit machine-readable daemon status JSON" }
+          ]
+        }),
+        Spec.make("stop", {
+          description: "Stop background session daemon (exits 1 if no daemon is running)"
+        })
+      ]
+    }),
+    Spec.make("ps", {
+      description: "List sessions running on the managed daemon (exits 0 with empty list when no daemon is running)",
+      examples: [
+        { command: `${PSIONIC_CODE_BIN} ps`, description: "List active daemon sessions (exit 0 when idle)" },
+        { command: `${PSIONIC_CODE_BIN} ps --json`, description: "Emit machine-readable { running, sessions } JSON" }
+      ]
+    }),
     daemonSessionSub("attach", "Attach to a managed daemon session stream"), daemonSessionSub("logs", "Inspect buffered event logs for a daemon session"),
     daemonSessionSub("stop", "Stop a managed daemon session"), daemonSessionSub("respawn", "Respawn a managed daemon session"), daemonSessionSub("rm", "Remove a managed daemon session"),
     ...(typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__
