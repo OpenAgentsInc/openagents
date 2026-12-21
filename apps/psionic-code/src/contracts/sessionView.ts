@@ -444,6 +444,7 @@ export interface TuiSessionController {
   getSettingsWarnings(): ReadonlyArray<SettingsWarning>
   reloadSettingsCascade(): void
   reloadPlugins?(): unknown
+  isPluginEnabled?(pluginId: string): boolean
   getTools?(): ReadonlyArray<{ readonly name: string }>
   reloadHooks(): void
   getHookRunner?(): { getSnapshot(): ReadonlyArray<HookDefinition> } | undefined

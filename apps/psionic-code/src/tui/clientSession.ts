@@ -1190,6 +1190,12 @@ export async function connectTuiClientSession(
       workspaceInstructions = discoverWorkspaceInstructions(cwd)
       getRawHost()?.reloadSettingsCascade?.()
     },
+    reloadPlugins: () => getRawHost()?.reloadPlugins?.(),
+    isPluginEnabled: (pluginId: string) =>
+      getRawHost()?.getActivePluginSnapshot?.()?.isPluginEnabled?.(pluginId) ?? true,
+    getTools: () => getRawHost()?.getTools?.() ?? [],
+    getLastTurnCapabilityProvenance: () =>
+      getRawHost()?.getLastTurnCapabilityProvenance?.(),
     reloadHooks: () => {
       getRawHost()?.reloadHooks?.()
     },

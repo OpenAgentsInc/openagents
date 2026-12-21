@@ -656,12 +656,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       void wave3Modals.openModalAsync("wallet")
     }
   }
-  const hydrateWalletFooterBadgeAsync = async (opts?: {
-    readonly allowLiveSync?: boolean | undefined
-  }): Promise<void> => {
-    if (typeof __PSIONIC_FEATURE_WALLET__ === "undefined" || !__PSIONIC_FEATURE_WALLET__) {
-      return
-    }
+  const hydrateWalletFooterBadgeAsync = async (opts?: { readonly allowLiveSync?: boolean | undefined }): Promise<void> => {
+    if (typeof __PSIONIC_FEATURE_WALLET__ === "undefined" || !__PSIONIC_FEATURE_WALLET__) return
+    if (session?.isPluginEnabled?.("psionic/oa-sovereign") === false) return
     try {
       const bridgeWithUrl = activeServerBridge as
         | (ClientServerBridgeLike & { readonly url?: string | undefined })
@@ -1679,7 +1676,6 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         if (!activeServerBridge && options.resolveServerBridge) {
           activeServerBridge = await options.resolveServerBridge()
         }
-        void hydrateWalletFooterBadgeAsync({ allowLiveSync: true })
         const persistEnabled = options.noSessionPersistence !== true && process.env["PSIONIC_NO_SESSION_PERSISTENCE"] !== "1"
         const transcriptWriter = createSessionTranscript({ cwd: process.cwd(), endpoint, sessionId: options.sessionId, enabled: persistEnabled })
         session = await connectTuiClientSession({
@@ -1707,6 +1703,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           bootLocalPsionicModel: options.bootLocalPsionicModel,
           ensureLocalPsionicPort: options.ensureLocalPsionicPort
         })
+        void hydrateWalletFooterBadgeAsync({ allowLiveSync: true })
         transcript.sessionStore.setSessionId(session.getSessionId())
         todoOverlay.bindStore(session.getTodoStore())
         bindWave2BSessionHandlers(session)

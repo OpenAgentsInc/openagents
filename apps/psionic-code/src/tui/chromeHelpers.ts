@@ -1127,11 +1127,15 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     const cols = typeof renderer.width === "number" && renderer.width > 16 ? renderer.width : 100
     const rows = typeof renderer.height === "number" && renderer.height > 8 ? renderer.height : 30
 
+    const bareModelMode = session?.getTools ? session.getTools().length === 0 : false
+    const walletPluginOn =
+      !bareModelMode && (session?.isPluginEnabled ? session.isPluginEnabled("psionic/oa-sovereign") : true)
+
     const hud = buildHudFooterSnapshot({
       endpoint: active,
       mode: modeLabel,
       cloudSignedIn,
-      permissionMode: session?.getPermissionMode(),
+      permissionMode: bareModelMode ? undefined : session?.getPermissionMode(),
       bashMode: deps.getActiveComposerMode() === "bash",
       coordinatorMode: session?.isCoordinatorMode(),
       untrustedWorkspace: deps.workspaceTrustEnabled && !deps.isWorkspaceTrusted(),
@@ -1149,7 +1153,7 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
       tbenchBadge: deps.getTBenchFooterBadge(),
       todoSummary,
       usageBadge,
-      bareModelMode: session?.getTools ? session.getTools().length === 0 : false,
+      bareModelMode,
       capabilityProvenance: session?.getLastTurnCapabilityProvenance?.(),
       rightText: getFooterRightText(),
       columns: cols,
@@ -1161,6 +1165,16 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     deps.footerBar.height = hud.responsive.height
     deps.footerLeftText.content = hud.leftStyled
     deps.footerRightText.content = hud.rightText
+    if (deps.footerWalletText) {
+      const nextWalletContent = walletPluginOn ? lastWalletBadgeText : ""
+      deps.footerWalletText.content = nextWalletContent
+      deps.footerWalletText.visible = nextWalletContent.length > 0
+    }
+    if (deps.getActiveComposerMode() !== "bash") {
+      deps.input.placeholder = bareModelMode
+        ? "Ask anything or /plugins"
+        : 'Try "explain this codebase" or /help'
+    }
 
     if (deps.getActiveComposerMode() !== "bash") {
       const busy = deps.isTurnActive()
@@ -1229,9 +1243,17 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     statusLineController = undefined
   }
 
+  let lastWalletBadgeText = ""
   const setWalletBalanceText = (badgeText: string): void => {
+    lastWalletBadgeText = badgeText
     if (deps.isClosing() || !deps.footerWalletText) return
-    deps.footerWalletText.content = badgeText
+    const session = deps.getSession()
+    const bareModelMode = session?.getTools ? session.getTools().length === 0 : false
+    const walletPluginOn =
+      !bareModelMode && (session?.isPluginEnabled ? session.isPluginEnabled("psionic/oa-sovereign") : true)
+    const effective = walletPluginOn ? badgeText : ""
+    deps.footerWalletText.content = effective
+    deps.footerWalletText.visible = effective.length > 0
     renderer.requestRender()
   }
 
@@ -1343,7 +1365,8 @@ export function createTuiShellLayout(
     typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__
   const footerWalletText = new TextRenderable(renderer, {
     id: "psionic-footer-wallet",
-    content: walletFeatureEnabled ? "₿ 0 sats" : "",
+    content: "",
+    visible: false,
     fg: theme.text.accent,
     flexShrink: 0,
     height: 1,

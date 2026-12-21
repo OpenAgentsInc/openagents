@@ -4596,6 +4596,7 @@ async function* iterateSseEvents(
   let activeExtraSpecOptions: BuildProviderRequestSpecExtraOptions | undefined = extraSpecOptions
   let consecutiveOverloads = 0
   let consecutiveNetworkErrors = 0
+  let preHeaderStallRetries = 0
   abortInFlightPsionicPrewarm(
     endpoint.baseUrl,
     isLocalPsionicMetalEndpoint(endpoint)
@@ -4856,6 +4857,7 @@ async function* iterateSseEvents(
     ttftWatchdogSettled = false
     ttftWatchdogState.wedged = undefined
     armTtftWatchdog()
+    let preHeaderTimedOut = false
     try {
       if (isLocalMetal) {
         const fetchStartedAtMs = Date.now()
@@ -4915,17 +4917,30 @@ async function* iterateSseEvents(
           }
         }
       } else {
-        response = await fetchImpl(spec.url, {
-          method: "POST",
-          headers: spec.headers,
-          body: spec.body,
-          signal: requestAbort.signal
-        })
+        const useFreshNetSocket = fetchImpl === fetch
+        const reqHeaders = useFreshNetSocket ? new Headers(spec.headers) : spec.headers
+        if (useFreshNetSocket) reqHeaders.set("connection", "close")
+        const headerAbort = new AbortController()
+        const onReqAbort = (): void => headerAbort.abort()
+        if (requestAbort.signal.aborted) headerAbort.abort()
+        else requestAbort.signal.addEventListener("abort", onReqAbort, { once: true })
+        const headerTimer = useFreshNetSocket ? setTimeout(() => { preHeaderTimedOut = true; headerAbort.abort() }, 12_000) : undefined
+        try {
+          response = await fetchImpl(spec.url, { method: "POST", headers: reqHeaders, body: spec.body, signal: headerAbort.signal })
+        } finally {
+          if (headerTimer !== undefined) clearTimeout(headerTimer)
+          requestAbort.signal.removeEventListener("abort", onReqAbort)
+        }
       }
     } catch (err) {
       if (idleTimer !== undefined) clearTimeout(idleTimer)
       clearTtftWatchdog()
       if (inFlightHealthProbe) await inFlightHealthProbe
+      if (preHeaderTimedOut && !signal.aborted && preHeaderStallRetries < 2) {
+        preHeaderStallRetries += 1
+        yield ChatTurnEvent.cases.SystemOneNotice.make({ component: "provider_retry", summary: `Upstream connection stalled before response headers; reconnecting (${preHeaderStallRetries}/2)…`, latencyMs: 0, fallback: false })
+        continue
+      }
       const wedged = readWedgedWatchdog()
       if (wedged && !signal.aborted) {
         signal.removeEventListener("abort", onParentAbort)
@@ -5810,54 +5825,29 @@ async function* iterateSseEvents(
           }
         }
         if (chunk.reasoningDelta && chunk.reasoningDelta.length > 0) {
-          const cleanedReasoning = isPsionicWireV2
-            ? chunk.reasoningDelta
-            : sanitizeStreamedReasoningChunk(
-                chunk.reasoningDelta,
-                fullReasoning.length === 0
-              )
+          const cleanedReasoning = isPsionicWireV2 ? chunk.reasoningDelta : sanitizeStreamedReasoningChunk(chunk.reasoningDelta, fullReasoning.length === 0)
           if (cleanedReasoning.length > 0) {
-            markFirstToken()
-            fullReasoning += cleanedReasoning
+            markFirstToken(); fullReasoning += cleanedReasoning
             yield ChatTurnEvent.cases.ReasoningDelta.make({ text: cleanedReasoning })
           }
           if (shouldBreakRunawayThinking()) {
-            thinkingLoopBroken = true
-            fullReasoning = stripTrailingRepetitionLoop(fullReasoning)
-            latestFinishReason = "thinking_loop"
-            break
+            thinkingLoopBroken = true; fullReasoning = stripTrailingRepetitionLoop(fullReasoning); latestFinishReason = "thinking_loop"; break
           }
         }
         if (chunk.delta && chunk.delta.length > 0) {
-          if (thinkSplitter) {
-            yield* emitThinkParts(thinkSplitter.push(chunk.delta))
-          } else {
-            yield* emitVisibleTextPart(chunk.delta)
-          }
+          if (thinkSplitter) yield* emitThinkParts(thinkSplitter.push(chunk.delta))
+          else yield* emitVisibleTextPart(chunk.delta)
           if (shouldBreakRunawayThinking()) {
-            thinkingLoopBroken = true
-            fullReasoning = stripTrailingRepetitionLoop(fullReasoning)
-            latestFinishReason = "thinking_loop"
-            break
+            thinkingLoopBroken = true; fullReasoning = stripTrailingRepetitionLoop(fullReasoning); latestFinishReason = "thinking_loop"; break
           }
           if (shouldBreakRunawayOutput()) {
-            outputLoopBroken = true
-            fullText = stripTrailingRepetitionLoop(fullText)
-            latestFinishReason = "output_loop"
-            break
+            outputLoopBroken = true; fullText = stripTrailingRepetitionLoop(fullText); latestFinishReason = "output_loop"; break
           }
         }
-        if (chunk.finishReason !== undefined || chunk.done) {
-          yield* flushXmlToolNormalizerAtEnd(true)
-        }
-        if (chunk.done) {
-          streamFinishedCleanly = true
-          break
-        }
+        if (chunk.finishReason !== undefined || chunk.done) yield* flushXmlToolNormalizerAtEnd(true)
+        if (chunk.done) { streamFinishedCleanly = true; break }
       }
-      if (thinkingLoopBroken || outputLoopBroken) {
-        break
-      }
+      if (thinkingLoopBroken || outputLoopBroken) break
       if (done || streamFinishedCleanly) {
         if (responsesStateMachine?.hasCompletedItems() && !sawTerminalSignal) {
           sawTerminalSignal = true
