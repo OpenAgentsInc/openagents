@@ -1181,6 +1181,7 @@ export interface TurnLoopHost {
   }) => void
   readonly recordToolCallResultMeta: (toolCallId: string, meta: RichToolCallResultMetadata) => void
   readonly getAdmittedPlugins?: (() => ReadonlyArray<ResolvedPluginSnapshot>) | undefined
+  readonly getActivePluginSnapshot?: (() => import("../plugins/corePluginContributors.ts").SessionActivePluginSnapshot) | undefined
   readonly isInHistorySelectToolsEnabled?: (() => boolean) | undefined
   readonly beginTurnProvenance?: (() => void) | undefined
   readonly recordCapabilityProvenance?: ((item: CapabilityProvenanceItem) => void) | undefined

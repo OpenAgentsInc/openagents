@@ -3,6 +3,11 @@
  * post-turn background diff review & memory extraction/consolidation, and
  * Terminal-Bench container Tactic A/B/C phase monitor & verify-repair helpers.
  */
+import {
+  CORE_PLUGIN_IDS,
+  isBundledCorePluginId
+} from "@openagentsinc/shared/core-plugin-catalog.ts"
+import { filterTurnAttachmentsByPlugins } from "../plugins/corePromptContributors.ts"
 import { execFileSync } from "node:child_process"
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
@@ -158,7 +163,10 @@ export function schedulePostTurnBackgroundTasks(
   }
 ): void {
   const decisionSettings = host.getDecisionSettings()
+  const systemOneEnabled =
+    host.getActivePluginSnapshot?.().isPluginEnabled(CORE_PLUGIN_IDS.systemOne) !== false
   const shouldScheduleSystemOneReview =
+    systemOneEnabled &&
     host.depth === 0 &&
     host.getContainerBinding() === null &&
     input.hadMutationThisTurn &&
@@ -340,6 +348,11 @@ export function prepareSystemOnePreTurn(
   }
 ): Effect.Effect<SystemOnePreTurnResult> {
   return Effect.gen(function* () {
+    const pluginState = host.getActivePluginSnapshot?.()
+    const systemOneEnabled = pluginState ? pluginState.isPluginEnabled(CORE_PLUGIN_IDS.systemOne) : true
+    const instructionsEnabled = pluginState
+      ? pluginState.isPluginEnabled(CORE_PLUGIN_IDS.projectInstructions)
+      : true
     const decisionSettings = host.getDecisionSettings()
     const cloudAuth = host.getCloudAuth()
     const endpoint = decisionSettings.enabled
@@ -417,7 +430,7 @@ export function prepareSystemOnePreTurn(
       )
     }
 
-    if (input.shouldBriefTurn) {
+    if (input.shouldBriefTurn && systemOneEnabled) {
       const briefing = yield* buildTurnBriefing(
         turnOneEndpoint,
         {
@@ -471,13 +484,19 @@ export function prepareSystemOnePreTurn(
       }
     }
 
+    const externalAdmittedPlugins = (input.admittedPlugins ?? []).filter(
+      (snap) => !isBundledCorePluginId(snap.pluginId)
+    )
     let capabilityShortlist: TurnCapabilityShortlistDecision | undefined
-    if ((input.admittedPlugins && input.admittedPlugins.length > 0) || input.epochPinnedSnapshotA) {
+    if (
+      systemOneEnabled &&
+      (externalAdmittedPlugins.length > 0 || input.epochPinnedSnapshotA)
+    ) {
       capabilityShortlist = yield* buildTurnCapabilityShortlistBriefing(
         turnOneEndpoint,
         {
           userPrompt: input.userPrompt,
-          admittedPlugins: input.admittedPlugins,
+          admittedPlugins: externalAdmittedPlugins,
           skills: host.getSkills(),
           mcpTools: input.dynamicToolCandidates
             .filter((t) => t.origin === "mcp" || t.name.startsWith("mcp__"))
@@ -505,9 +524,10 @@ export function prepareSystemOnePreTurn(
       }
     }
 
-    const discoveredGotchas = host.skipInstructions()
-      ? []
-      : discoverSubdirectoryGotchas(host.getCwd(), touchedPaths)
+    const discoveredGotchas =
+      host.skipInstructions() || !instructionsEnabled
+        ? []
+        : discoverSubdirectoryGotchas(host.getCwd(), touchedPaths)
     if (discoveredGotchas.length > 0) {
       const gotchaSel = yield* selectRelevantGotchasDecision(
         turnOneEndpoint,
@@ -538,7 +558,10 @@ export function prepareSystemOnePreTurn(
       }
     }
 
-    if (host.getFrozenSystemPrompt?.() !== undefined) {
+    if (
+      host.getFrozenSystemPrompt?.() !== undefined &&
+      pluginState?.bareModelMode !== true
+    ) {
       const postPrepDelta = host.consumeContextDeltaBlock?.() ?? ""
       if (postPrepDelta.length > 0) {
         if (input.appendUserTurnSuffix) {
@@ -1198,59 +1221,87 @@ export function initializeTurnContext(
       fileStateCacheBefore: host.fileStateCache.clone()
     })
   }
-  const expanded = expandPromptFileMentions(userPrompt, host.getCwd())
+  const pluginState = host.getActivePluginSnapshot?.()
+  const allowPlugin = (id: string): boolean =>
+    pluginState ? pluginState.isPluginEnabled(id) : true
+
+  const expanded = allowPlugin(CORE_PLUGIN_IDS.filesystem)
+    ? expandPromptFileMentions(userPrompt, host.getCwd())
+    : {
+        promptForModel: userPrompt,
+        mentions: [],
+        attachedPaths: [],
+        warnings: []
+      }
   const memoryPrefetch: MemoryPrefetchHandle | undefined =
-    host.depth === 0 && host.memoryStore.enabled
+    host.depth === 0 && host.memoryStore.enabled && allowPlugin(CORE_PLUGIN_IDS.memory)
       ? prefetchRelevantMemories({
           query: rawPromptForTranscript,
           memoryStore: host.memoryStore,
           signal: options.signal
         })
       : undefined
-  const preTurnNotifications = host.taskRuntime.drainPendingNotifications(host.agentId)
+  const preTurnNotifications = allowPlugin(CORE_PLUGIN_IDS.tasksWorkflows)
+    ? host.taskRuntime.drainPendingNotifications(host.agentId)
+    : []
   const preTurnNotificationBlock = formatTaskNotificationsBlock(preTurnNotifications)
-  host.contextNotesStore?.observeUserPrompt(userPrompt)
-  host.contextNotesStore?.syncTodos(
-    host.todoStore.list().map((t) => ({
-      id: t.id,
-      content: t.content,
-      status: t.status
-    }))
-  )
+  if (allowPlugin(CORE_PLUGIN_IDS.codingHarness)) {
+    host.contextNotesStore?.observeUserPrompt(userPrompt)
+    if (allowPlugin(CORE_PLUGIN_IDS.tasksWorkflows)) {
+      host.contextNotesStore?.syncTodos(
+        host.todoStore.list().map((t) => ({
+          id: t.id,
+          content: t.content,
+          status: t.status
+        }))
+      )
+    }
+  }
   let turnAttachmentBlock = ""
-  if (host.turnAttachmentsEnabled) {
-    const attachmentRes = host.turnAttachmentTracker.collect({
+  if (host.turnAttachmentsEnabled && pluginState?.bareModelMode !== true) {
+    const rawAttachmentRes = host.turnAttachmentTracker.collect({
       cwd: host.getCwd(),
       fileStateCache: host.fileStateCache,
-      previousFileContents: host.cachedFileContents,
-      todos: host.todoStore.list().map((t) => ({
-        id: t.id,
-        content: t.content,
-        status: t.status,
-        priority: t.priority
-      })),
+      previousFileContents: allowPlugin(CORE_PLUGIN_IDS.filesystem)
+        ? host.cachedFileContents
+        : new Map(),
+      todos: allowPlugin(CORE_PLUGIN_IDS.tasksWorkflows)
+        ? host.todoStore.list().map((t) => ({
+            id: t.id,
+            content: t.content,
+            status: t.status,
+            priority: t.priority
+          }))
+        : [],
       todoUpdatedThisTurn: host.getTodoUpdatedSinceLastTurn(),
-      mcpServers: host.collectMcpServerAttachments()
+      mcpServers: allowPlugin(CORE_PLUGIN_IDS.mcp) ? host.collectMcpServerAttachments() : []
     })
+    const attachmentRes = filterTurnAttachmentsByPlugins(rawAttachmentRes, pluginState)
     host.setTodoUpdatedSinceLastTurn(false)
     host.setLastTurnAttachments(attachmentRes)
     turnAttachmentBlock = attachmentRes.formattedBlock
   }
-  const preTurnAsyncHookBlock = host.hooks.drainAsyncHookAttachment() ?? ""
-  const pinnedNotesPreTurnBlock = (() => {
-    const store = host.contextNotesStore
-    if (!store || !store.hasUnrenderedPinnedUpdate()) return ""
-    return store.formatBlock() ?? ""
-  })()
+  const preTurnAsyncHookBlock = allowPlugin(CORE_PLUGIN_IDS.hooksRules)
+    ? (host.hooks.drainAsyncHookAttachment() ?? "")
+    : ""
+  const pinnedNotesPreTurnBlock = allowPlugin(CORE_PLUGIN_IDS.codingHarness)
+    ? (() => {
+        const store = host.contextNotesStore
+        if (!store || !store.hasUnrenderedPinnedUpdate()) return ""
+        return store.formatBlock() ?? ""
+      })()
+    : ""
   const skillCatalogBlock =
-    host.depth === 0 && host.hasSkillToolSurface() ? host.collectSkillCatalogTurnBlock() : ""
+    host.depth === 0 && allowPlugin(CORE_PLUGIN_IDS.skills) && host.hasSkillToolSurface()
+      ? host.collectSkillCatalogTurnBlock()
+      : ""
   const preTurnBlocks = [
     preTurnNotificationBlock,
     preTurnAsyncHookBlock,
     turnAttachmentBlock,
     pinnedNotesPreTurnBlock,
     skillCatalogBlock,
-    ...(input.preTurnSkillBlocks ?? [])
+    ...(allowPlugin(CORE_PLUGIN_IDS.skills) ? (input.preTurnSkillBlocks ?? []) : [])
   ].filter((b) => b.length > 0)
   const withPreTurnBlocks =
     preTurnBlocks.length > 0
@@ -1258,7 +1309,9 @@ export function initializeTurnContext(
       : expanded.promptForModel
   const frozenSystemPrompt = host.getFrozenSystemPrompt?.()
   const preTurnContextDelta =
-    frozenSystemPrompt !== undefined ? (host.consumeContextDeltaBlock?.() ?? "") : ""
+    frozenSystemPrompt !== undefined && pluginState?.bareModelMode !== true
+      ? (host.consumeContextDeltaBlock?.() ?? "")
+      : ""
   const initialUserPromptForModel =
     preTurnContextDelta.length > 0
       ? `${withPreTurnBlocks}\n\n${preTurnContextDelta}`
@@ -1477,6 +1530,7 @@ export interface SessionTurnLoopTarget {
   getBackgroundRetryOptions: TurnLoopHost["getBackgroundRetryOptions"]
   getBareIsolation(): { readonly skipInstructions: boolean; readonly skipAutoMemory: boolean }
   getAdmittedPlugins?(): ReturnType<NonNullable<TurnLoopHost["getAdmittedPlugins"]>>
+  getActivePluginSnapshot?(): ReturnType<NonNullable<TurnLoopHost["getActivePluginSnapshot"]>>
   isInHistorySelectToolsEnabled?(): boolean
   beginTurnProvenance?(): void
   recordCapabilityProvenance?: TurnLoopHost["recordCapabilityProvenance"]
@@ -1596,6 +1650,9 @@ export function buildSessionTurnLoopHost(
     skipAutoMemory: () => session.getBareIsolation().skipAutoMemory,
     ...(session.getAdmittedPlugins
       ? { getAdmittedPlugins: () => session.getAdmittedPlugins!() }
+      : {}),
+    ...(session.getActivePluginSnapshot
+      ? { getActivePluginSnapshot: () => session.getActivePluginSnapshot!() }
       : {}),
     ...(session.isInHistorySelectToolsEnabled
       ? { isInHistorySelectToolsEnabled: () => session.isInHistorySelectToolsEnabled!() }

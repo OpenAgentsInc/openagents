@@ -1,3 +1,7 @@
+import {
+  CORE_PLUGIN_IDS,
+  resolveActiveCorePluginIds
+} from "@openagentsinc/shared/core-plugin-catalog.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { Model, Plugin } from "../engine/pluginContract.ts"
 import { Effect } from "effect"
@@ -455,6 +459,25 @@ export const registerHarnessPromptAndContextHooks = (
                 }
               }
 
+              const activePluginIds = options.getActiveCorePluginIds
+                ? options.getActiveCorePluginIds()
+                : resolveActiveCorePluginIds({
+                    enabledPlugins: options.enabledPlugins,
+                    disabledPlugins: options.disabledPlugins,
+                    disableAllDefaults: options.disableAllDefaults,
+                    bareModel: options.bareModel,
+                    includeDomainDefaults: true
+                  })
+              if (
+                activePluginIds.size === 0 ||
+                (!activePluginIds.has(CORE_PLUGIN_IDS.persona) &&
+                  !activePluginIds.has(CORE_PLUGIN_IDS.environment) &&
+                  !activePluginIds.has(CORE_PLUGIN_IDS.codingHarness))
+              ) {
+                return
+              }
+              const hasCorePlugin = (id: string): boolean => activePluginIds.has(id)
+
               const modelRefId = String(
                 (event.model as unknown as Record<string, unknown>)["id"] ??
                   (event.model as unknown as Record<string, unknown>)["modelID"] ??
@@ -483,13 +506,29 @@ export const registerHarnessPromptAndContextHooks = (
 
               // Cache session-start multi-repo & git snapshots ONCE per session so the static prefix stays byte-stable
               // (omitted on `explore` / `past_chat` scouts to keep scout prompts strictly < 800 tokens, #14266).
-              if (includeWorkspaceDumps && cfg.multiRepoDiscovery && st.staticMultiRepoSection === null) {
+              if (
+                includeWorkspaceDumps &&
+                hasCorePlugin(CORE_PLUGIN_IDS.environment) &&
+                cfg.multiRepoDiscovery &&
+                st.staticMultiRepoSection === null
+              ) {
                 st.staticMultiRepoSection = discoverMultiRepoWorkspaceSection(st.cwd)
               }
-              if (!isLocalQwen && includeWorkspaceDumps && cfg.gitSnapshot && st.staticGitSnapshotSection === null) {
+              if (
+                !isLocalQwen &&
+                includeWorkspaceDumps &&
+                hasCorePlugin(CORE_PLUGIN_IDS.shell) &&
+                cfg.gitSnapshot &&
+                st.staticGitSnapshotSection === null
+              ) {
                 st.staticGitSnapshotSection = captureCacheStableGitSnapshot(st.cwd)
               }
-              if (includeWorkspaceDumps && cfg.workspaceIndex && st.staticLandmarkSection === null) {
+              if (
+                includeWorkspaceDumps &&
+                hasCorePlugin(CORE_PLUGIN_IDS.search) &&
+                cfg.workspaceIndex &&
+                st.staticLandmarkSection === null
+              ) {
                 st.staticLandmarkSection = captureCacheStableWorkspaceLandmarks(
                   st.cwd,
                   options.indexDir ? { indexRootDir: options.indexDir } : undefined
@@ -497,13 +536,16 @@ export const registerHarnessPromptAndContextHooks = (
               }
 
               const activeMemorySection =
-                !isScoutRole && cfg.memoryTools
+                !isScoutRole && cfg.memoryTools && hasCorePlugin(CORE_PLUGIN_IDS.memory)
                   ? ledger.buildActiveMemorySection({
                       projectRoot: st.cwd,
                       sessionId: event.sessionID
                     })
                   : ""
-              const currentPinnedContext = isScoutRole ? "" : (options.getPinnedContext?.() ?? "")
+              const currentPinnedContext =
+                isScoutRole || !hasCorePlugin(CORE_PLUGIN_IDS.projectInstructions)
+                  ? ""
+                  : (options.getPinnedContext?.() ?? "")
               const currentTimezone = resolveActiveTimezone(options.getTimezone)
               const isCompactMicroLocal = isPsionic && active.contextTokens <= 32_768
               const activeExternalDelegates: Array<string> = []
@@ -516,7 +558,10 @@ export const registerHarnessPromptAndContextHooks = (
                 ? `enabled:${activeGitHubAuth?.login?.trim() || "token"}`
                 : "disabled"
               const currentDynamicCatalog =
-                !isScoutRole && !isCompactMicroLocal && cfg.dynamicTools
+                !isScoutRole &&
+                !isCompactMicroLocal &&
+                cfg.dynamicTools &&
+                hasCorePlugin(CORE_PLUGIN_IDS.batchRouter)
                   ? dynamicRegistry.buildCatalogSection({
                       omitOnDemandBatchFromSystem: true,
                       omitDelegateAgentFromSystem: true

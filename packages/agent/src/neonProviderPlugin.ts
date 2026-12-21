@@ -8,6 +8,10 @@
  */
 import { promisify } from "node:util"
 import zlib from "node:zlib"
+import {
+  CORE_PLUGIN_IDS,
+  resolveActiveCorePluginIds
+} from "@openagentsinc/shared/core-plugin-catalog.ts"
 import { Model, Plugin, Provider } from "./engine/pluginContract.ts"
 import { Effect, Option, Stream } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
@@ -306,6 +310,11 @@ export interface NeonProviderPluginOptions {
    * is disabled (default: true when used standalone; `OpenAgentsEngine` sets false when harness is enabled).
    */
   readonly includeDefaultSystemNotice?: boolean | undefined
+  readonly enabledPlugins?: ReadonlyArray<string> | undefined
+  readonly disabledPlugins?: ReadonlyArray<string> | undefined
+  readonly disableAllDefaults?: boolean | undefined
+  readonly bareModel?: boolean | undefined
+  readonly getActiveCorePluginIds?: (() => ReadonlySet<string>) | undefined
   /** Optional per-request HTTP TTFT/decode telemetry listener for message footers & diagnostics. */
   readonly onTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
   /** Optional live SSE `: oa-status` progress callback (e.g. Confidential Cloud Psionic Qwen 4 prefill status). */
@@ -447,8 +456,21 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
             "context",
             (event) =>
               Effect.sync(() => {
+                const activeSet = options.getActiveCorePluginIds
+                  ? options.getActiveCorePluginIds()
+                  : resolveActiveCorePluginIds({
+                      enabledPlugins: options.enabledPlugins,
+                      disabledPlugins: options.disabledPlugins,
+                      disableAllDefaults: options.disableAllDefaults,
+                      bareModel: options.bareModel
+                    })
+                if (!activeSet.has(CORE_PLUGIN_IDS.persona)) {
+                  return
+                }
                 const notice = buildOpenAgentsSystemNotice({
-                  pinnedContext: options.getPinnedContext?.()
+                  pinnedContext: activeSet.has(CORE_PLUGIN_IDS.projectInstructions)
+                    ? options.getPinnedContext?.()
+                    : undefined
                 })
                 event.system.push({ type: "text", text: notice })
               }),

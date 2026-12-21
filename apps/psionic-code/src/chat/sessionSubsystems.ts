@@ -57,7 +57,11 @@ import {
   discoverCascadeAwareSessionSkills
 } from "./turnSkillsPipeline.ts"
 import {
-  buildHeadlessSystemPrompt,
+  CORE_PLUGIN_IDS,
+  type SessionActivePluginSnapshot
+} from "../plugins/corePluginContributors.ts"
+import { buildPluginOwnedBaseSystemPrompt } from "../plugins/corePromptContributors.ts"
+import {
   formatCompactionImmuneGotchasBlock,
   formatDynamicToolCatalogBlock,
   mergeDeferredToolCandidates,
@@ -116,7 +120,6 @@ import {
   OPENAGENTS_CARBON_MODEL_ID,
   OPENAGENTS_NEON_MODEL_ID,
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
-  buildDefaultSystemPrompt,
   buildOpenAgentsCloudEndpoint,
   buildSessionRetryOptions,
   isLocalPsionicMetalEndpoint,
@@ -367,13 +370,22 @@ export function buildSessionSystemPrompt(deps: {
   readonly goalStore: GoalStore
   readonly rsiStore: RsiLoopStore
   readonly containerBinding: SessionContainerBinding | null
+  readonly pluginState?: SessionActivePluginSnapshot | undefined
 }): string {
-  const invokedSkillsBlock = formatInvokedSkillsBlock(deps.invokedSkills)
-  const outputStyleBlock = formatOutputStyleBlock(deps.activeOutputStyleDefinition)
+  const ps = deps.pluginState
+  const allow = (id: string): boolean => (ps ? ps.isPluginEnabled(id) : true)
+  const allowContainers = ps ? ps.isContainerToolsAllowed : true
+
+  const invokedSkillsBlock = allow(CORE_PLUGIN_IDS.skills)
+    ? formatInvokedSkillsBlock(deps.invokedSkills)
+    : ""
+  const outputStyleBlock = allow(CORE_PLUGIN_IDS.persona)
+    ? formatOutputStyleBlock(deps.activeOutputStyleDefinition)
+    : ""
 
   if (deps.explicitSystemPrompt !== undefined) {
     const dynamicExtras: Array<string> = []
-    if (deps.coordinatorMode) {
+    if (deps.coordinatorMode && allow(CORE_PLUGIN_IDS.subagents)) {
       dynamicExtras.push(
         buildPsionicCoordinatorSystemPrompt({
           cwd: deps.cwd,
@@ -381,10 +393,14 @@ export function buildSessionSystemPrompt(deps: {
         })
       )
     }
-    if (deps.containerBinding) {
+    if (deps.containerBinding && allowContainers) {
       dynamicExtras.push(formatActiveContainerBindingPromptBlock(deps.containerBinding))
     }
-    if (deps.activeProfile && deps.activeProfile.systemPrompt.trim().length > 0) {
+    if (
+      allow(CORE_PLUGIN_IDS.persona) &&
+      deps.activeProfile &&
+      deps.activeProfile.systemPrompt.trim().length > 0
+    ) {
       dynamicExtras.push(
         `<agent_profile name="${deps.activeProfile.name}">\n${deps.activeProfile.systemPrompt.trim()}\n</agent_profile>`
       )
@@ -395,10 +411,15 @@ export function buildSessionSystemPrompt(deps: {
     if (invokedSkillsBlock.length > 0) dynamicExtras.push(invokedSkillsBlock)
     if (outputStyleBlock.length > 0) dynamicExtras.push(outputStyleBlock)
     if (dynamicExtras.length === 0) return deps.explicitSystemPrompt
+    if (deps.explicitSystemPrompt.length === 0) return dynamicExtras.join("\n\n")
     const sep = deps.explicitSystemPrompt.includes(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
       ? "\n\n"
       : `\n${PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY}\n\n`
     return `${deps.explicitSystemPrompt}${sep}${dynamicExtras.join("\n\n")}`
+  }
+
+  if (ps?.bareModelMode && !deps.appendSystemPromptText) {
+    return ""
   }
 
   const identity = {
@@ -412,11 +433,14 @@ export function buildSessionSystemPrompt(deps: {
     subagentEffort: deps.subagentEffort,
     availableCloudSubagentModels: deps.availableCloudSubagentModels
   }
-  const base = deps.headlessMode
-    ? buildHeadlessSystemPrompt(deps.cwd, identity)
-    : buildDefaultSystemPrompt(deps.cwd, identity)
-  const sections: Array<string> = [base]
-  if (deps.coordinatorMode) {
+  const base = buildPluginOwnedBaseSystemPrompt({
+    cwd: deps.cwd,
+    headlessMode: deps.headlessMode,
+    identity,
+    pluginState: ps
+  })
+  const sections: Array<string> = base.length > 0 ? [base] : []
+  if (deps.coordinatorMode && allow(CORE_PLUGIN_IDS.subagents)) {
     sections.push(
       buildPsionicCoordinatorSystemPrompt({
         cwd: deps.cwd,
@@ -424,42 +448,54 @@ export function buildSessionSystemPrompt(deps: {
       })
     )
   }
-  const instructionsBlock = formatWorkspaceInstructionsBlock(deps.workspaceInstructions)
-  if (instructionsBlock.length > 0) sections.push(instructionsBlock)
-  const gotchasBlock = formatCompactionImmuneGotchasBlock(deps.pinnedGotchas)
-  if (gotchasBlock.length > 0) sections.push(gotchasBlock)
+  if (allow(CORE_PLUGIN_IDS.projectInstructions)) {
+    const instructionsBlock = formatWorkspaceInstructionsBlock(deps.workspaceInstructions)
+    if (instructionsBlock.length > 0) sections.push(instructionsBlock)
+    const gotchasBlock = formatCompactionImmuneGotchasBlock(deps.pinnedGotchas)
+    if (gotchasBlock.length > 0) sections.push(gotchasBlock)
+  }
   if (invokedSkillsBlock.length > 0) sections.push(invokedSkillsBlock)
-  if (deps.memoryPromptSectionSnapshot.length > 0) {
+  if (allow(CORE_PLUGIN_IDS.memory) && deps.memoryPromptSectionSnapshot.length > 0) {
     sections.push(deps.memoryPromptSectionSnapshot)
   }
-  const effectiveDelegationSection = filterIdleDefaultDelegationSection(
-    deps.delegationPromptSection,
-    deps.toolSurfaceMode,
-    deps.depth,
-    deps.endpoint
-  )
-  if (effectiveDelegationSection && effectiveDelegationSection.length > 0) {
-    sections.push(effectiveDelegationSection)
+  if (allow(CORE_PLUGIN_IDS.cloudCommerce)) {
+    const effectiveDelegationSection = filterIdleDefaultDelegationSection(
+      deps.delegationPromptSection,
+      deps.toolSurfaceMode,
+      deps.depth,
+      deps.endpoint
+    )
+    if (effectiveDelegationSection && effectiveDelegationSection.length > 0) {
+      sections.push(effectiveDelegationSection)
+    }
   }
-  const catalogTools =
-    deps.toolSurfaceMode === "lean" && deps.depth === 0
-      ? mergeDeferredToolCandidates(deps.dynamicToolCandidates, [])
-      : deps.dynamicTools.filter((t) => !deps.blanketDeniedDynamic.has(t.name))
-  const dynamicCatalogBlock = formatDynamicToolCatalogBlock(catalogTools)
-  if (dynamicCatalogBlock.length > 0) sections.push(dynamicCatalogBlock)
-  if (deps.persistentMode) sections.push(buildPersistentModeInstructions())
-  const activeGoal = deps.goalStore.getGoal()
-  if (activeGoal && activeGoal.status !== "complete") {
-    sections.push(buildActiveGoalSystemContext(activeGoal))
+  if (allow(CORE_PLUGIN_IDS.batchRouter)) {
+    const catalogTools =
+      deps.toolSurfaceMode === "lean" && deps.depth === 0
+        ? mergeDeferredToolCandidates(deps.dynamicToolCandidates, [])
+        : deps.dynamicTools.filter((t) => !deps.blanketDeniedDynamic.has(t.name))
+    const dynamicCatalogBlock = formatDynamicToolCatalogBlock(catalogTools)
+    if (dynamicCatalogBlock.length > 0) sections.push(dynamicCatalogBlock)
   }
-  const activeRsi = deps.rsiStore.getLoop()
-  if (activeRsi && activeRsi.status !== "complete") {
-    sections.push(buildActiveRsiSystemContext(activeRsi))
+  if (allow(CORE_PLUGIN_IDS.goalsRsi)) {
+    if (deps.persistentMode) sections.push(buildPersistentModeInstructions())
+    const activeGoal = deps.goalStore.getGoal()
+    if (activeGoal && activeGoal.status !== "complete") {
+      sections.push(buildActiveGoalSystemContext(activeGoal))
+    }
+    const activeRsi = deps.rsiStore.getLoop()
+    if (activeRsi && activeRsi.status !== "complete") {
+      sections.push(buildActiveRsiSystemContext(activeRsi))
+    }
   }
-  if (deps.containerBinding) {
+  if (deps.containerBinding && allowContainers) {
     sections.push(formatActiveContainerBindingPromptBlock(deps.containerBinding))
   }
-  if (deps.activeProfile && deps.activeProfile.systemPrompt.trim().length > 0) {
+  if (
+    allow(CORE_PLUGIN_IDS.persona) &&
+    deps.activeProfile &&
+    deps.activeProfile.systemPrompt.trim().length > 0
+  ) {
     sections.push(
       `<agent_profile name="${deps.activeProfile.name}">\n${deps.activeProfile.systemPrompt.trim()}\n</agent_profile>`
     )
@@ -508,17 +544,28 @@ export function captureSessionContextDeltaSnapshot(deps: {
   readonly goalStore: GoalStore
   readonly rsiStore: RsiLoopStore
   readonly containerBinding: SessionContainerBinding | null
+  readonly pluginState?: SessionActivePluginSnapshot | undefined
 }): SessionContextDeltaSnapshot {
-  const catalogTools =
-    deps.toolSurfaceMode === "lean" && deps.depth === 0
+  const ps = deps.pluginState
+  const allow = (id: string): boolean => (ps ? ps.isPluginEnabled(id) : true)
+  const allowContainers = ps ? ps.isContainerToolsAllowed : true
+  const catalogTools = allow(CORE_PLUGIN_IDS.batchRouter)
+    ? deps.toolSurfaceMode === "lean" && deps.depth === 0
       ? mergeDeferredToolCandidates(deps.dynamicToolCandidates, [])
       : deps.dynamicTools.filter((t) => !deps.blanketDeniedDynamic.has(t.name))
-  const activeGoal = deps.goalStore.getGoal()
-  const activeRsi = deps.rsiStore.getLoop()
+    : []
+  const activeGoal = allow(CORE_PLUGIN_IDS.goalsRsi) ? deps.goalStore.getGoal() : undefined
+  const activeRsi = allow(CORE_PLUGIN_IDS.goalsRsi) ? deps.rsiStore.getLoop() : undefined
   return {
-    invokedSkillsBlock: formatInvokedSkillsBlock(deps.invokedSkills),
-    dynamicCatalogBlock: formatDynamicToolCatalogBlock(catalogTools),
-    gotchasBlock: formatCompactionImmuneGotchasBlock(deps.pinnedGotchas),
+    invokedSkillsBlock: allow(CORE_PLUGIN_IDS.skills)
+      ? formatInvokedSkillsBlock(deps.invokedSkills)
+      : "",
+    dynamicCatalogBlock: allow(CORE_PLUGIN_IDS.batchRouter)
+      ? formatDynamicToolCatalogBlock(catalogTools)
+      : "",
+    gotchasBlock: allow(CORE_PLUGIN_IDS.projectInstructions)
+      ? formatCompactionImmuneGotchasBlock(deps.pinnedGotchas)
+      : "",
     goalBlock:
       activeGoal && activeGoal.status !== "complete"
         ? buildActiveGoalSystemContext(activeGoal)
@@ -527,28 +574,40 @@ export function captureSessionContextDeltaSnapshot(deps: {
       activeRsi && activeRsi.status !== "complete"
         ? buildActiveRsiSystemContext(activeRsi)
         : "",
-    persistentModeBlock: deps.persistentMode ? buildPersistentModeInstructions() : "",
-    delegationBlock:
-      filterIdleDefaultDelegationSection(
-        deps.delegationPromptSection,
-        deps.toolSurfaceMode,
-        deps.depth,
-        deps.endpoint
-      ) ?? "",
-    outputStyleBlock: formatOutputStyleBlock(deps.activeOutputStyleDefinition),
-    verifiedMemoryBlock: deps.memoryPromptSectionSnapshot,
-    workspaceInstructionsBlock: formatWorkspaceInstructionsBlock(deps.workspaceInstructions),
-    coordinatorBlock: deps.coordinatorMode
-      ? buildPsionicCoordinatorSystemPrompt({
-          cwd: deps.cwd,
-          modelIdentity: deps.modelLabel ?? deps.endpoint.model
-        })
+    persistentModeBlock:
+      allow(CORE_PLUGIN_IDS.goalsRsi) && deps.persistentMode
+        ? buildPersistentModeInstructions()
+        : "",
+    delegationBlock: allow(CORE_PLUGIN_IDS.cloudCommerce)
+      ? (filterIdleDefaultDelegationSection(
+          deps.delegationPromptSection,
+          deps.toolSurfaceMode,
+          deps.depth,
+          deps.endpoint
+        ) ?? "")
       : "",
-    containerBindingBlock: deps.containerBinding
-      ? formatActiveContainerBindingPromptBlock(deps.containerBinding)
+    outputStyleBlock: allow(CORE_PLUGIN_IDS.persona)
+      ? formatOutputStyleBlock(deps.activeOutputStyleDefinition)
       : "",
+    verifiedMemoryBlock: allow(CORE_PLUGIN_IDS.memory) ? deps.memoryPromptSectionSnapshot : "",
+    workspaceInstructionsBlock: allow(CORE_PLUGIN_IDS.projectInstructions)
+      ? formatWorkspaceInstructionsBlock(deps.workspaceInstructions)
+      : "",
+    coordinatorBlock:
+      deps.coordinatorMode && allow(CORE_PLUGIN_IDS.subagents)
+        ? buildPsionicCoordinatorSystemPrompt({
+            cwd: deps.cwd,
+            modelIdentity: deps.modelLabel ?? deps.endpoint.model
+          })
+        : "",
+    containerBindingBlock:
+      deps.containerBinding && allowContainers
+        ? formatActiveContainerBindingPromptBlock(deps.containerBinding)
+        : "",
     activeProfileBlock:
-      deps.activeProfile && deps.activeProfile.systemPrompt.trim().length > 0
+      allow(CORE_PLUGIN_IDS.persona) &&
+      deps.activeProfile &&
+      deps.activeProfile.systemPrompt.trim().length > 0
         ? `<agent_profile name="${deps.activeProfile.name}">\n${deps.activeProfile.systemPrompt.trim()}\n</agent_profile>`
         : ""
   }

@@ -41,7 +41,7 @@ import {
   selectNextPrimaryModel,
   type CyclePrimaryModelResult
 } from "./primaryModelCycle.ts"
-import { computeSessionActivePluginSnapshot, filterWorkspaceToolsByPluginSnapshot, type SessionActivePluginSnapshot } from "../plugins/corePluginContributors.ts"
+import { CORE_PLUGIN_IDS, computeSessionActivePluginSnapshot, filterWorkspaceToolsByPluginSnapshot, type SessionActivePluginSnapshot } from "../plugins/corePluginContributors.ts"
 import { applyLiveSessionPluginRebind, computePluginExcludedBuiltins, rebuildSessionNestedInstructionTracker, rebuildSessionToolsWithPlugins } from "./sessionPluginRebind.ts"
 import { discoverCustomAgentProfiles, type CustomAgentProfile } from "../agents/customProfiles.ts"
 import type { ImplicitTeamManager } from "../agents/team.ts"
@@ -1422,7 +1422,9 @@ export class ChatSession {
           cwd: this.cwd,
           homeDir: this.homeDir,
           trustedWorkspace: this.workspaceTrusted,
-          enabledSkills: this.skills,
+          enabledSkills: this.getActivePluginSnapshot().isPluginEnabled(CORE_PLUGIN_IDS.skills)
+            ? this.skills
+            : [],
           cascade: this.settingsCascade,
           enterprisePolicy: this.enterprisePolicy,
           mcpManager: this.mcpManager,
@@ -1570,74 +1572,44 @@ export class ChatSession {
     return resolveAvailableCloudSubagentModels(this.mode, this.catalog, this.cloudAuth)
   }
 
-  private getSystemPrompt(): string {
-    return buildSessionSystemPrompt({
-      explicitSystemPrompt: this.explicitSystemPrompt,
-      cwd: this.cwd,
-      endpoint: this.endpoint,
-      modelLabel: this.getActiveModelLabel(),
-      mode: this.mode,
-      reasoningEffort: this.reasoningEffort,
-      subagentModel: this.subagentModel,
-      subagentEffort: this.subagentEffort,
-      availableCloudSubagentModels: this.getAvailableCloudSubagentModels(),
-      headlessMode: this.headlessMode,
-      coordinatorMode: this.coordinatorMode,
-      activeProfile: this.getActiveAgentProfile(),
-      appendSystemPromptText: this.appendSystemPromptText,
+  private buildCommonPromptDeps() {
+    const pluginState = this.getActivePluginSnapshot()
+    return {
+      cwd: this.cwd, endpoint: this.endpoint, modelLabel: this.getActiveModelLabel(),
+      coordinatorMode: this.coordinatorMode, activeProfile: this.getActiveAgentProfile(),
       invokedSkills: [...this.invokedSkills.values()],
       activeOutputStyleDefinition: this.getActiveOutputStyleDefinition(),
-      workspaceInstructions: this.workspaceInstructions,
-      pinnedGotchas: this.pinnedGotchas,
+      workspaceInstructions: this.workspaceInstructions, pinnedGotchas: this.pinnedGotchas,
       memoryPromptSectionSnapshot: this.memoryPromptSectionSnapshot,
       delegationPromptSection:
         [this.delegationHost?.formatPromptSection(), this.traceSellerHost?.formatPromptSection()]
           .filter((s): s is string => Boolean(s && s.trim().length > 0))
           .join("\n\n") || undefined,
-      toolSurfaceMode: this.toolSurfaceMode,
-      depth: this.depth,
+      toolSurfaceMode: this.toolSurfaceMode, depth: this.depth,
       dynamicToolCandidates:
         this.toolSurfaceMode === "lean" && this.depth === 0
           ? this.resolveTurnToolSurface({ commitEpochPin: false }).dynamicToolCandidates
           : [],
       dynamicTools: this.dynamicTools,
       blanketDeniedDynamic: this.getBlanketDeniedToolNames(this.dynamicTools),
-      persistentMode: this.persistentMode,
-      goalStore: this.goalStore,
-      rsiStore: this.rsiStore,
-      containerBinding: this.containerBinding
+      persistentMode: this.persistentMode, goalStore: this.goalStore, rsiStore: this.rsiStore,
+      containerBinding: this.containerBinding, pluginState
+    }
+  }
+
+  private getSystemPrompt(): string {
+    return buildSessionSystemPrompt({
+      explicitSystemPrompt: this.explicitSystemPrompt, mode: this.mode,
+      reasoningEffort: this.reasoningEffort, subagentModel: this.subagentModel,
+      subagentEffort: this.subagentEffort,
+      availableCloudSubagentModels: this.getAvailableCloudSubagentModels(),
+      headlessMode: this.headlessMode, appendSystemPromptText: this.appendSystemPromptText,
+      ...this.buildCommonPromptDeps()
     })
   }
 
   private captureContextDeltaSnapshot(): SessionContextDeltaSnapshot {
-    return captureSessionContextDeltaSnapshot({
-      cwd: this.cwd,
-      endpoint: this.endpoint,
-      modelLabel: this.getActiveModelLabel(),
-      coordinatorMode: this.coordinatorMode,
-      activeProfile: this.getActiveAgentProfile(),
-      invokedSkills: [...this.invokedSkills.values()],
-      activeOutputStyleDefinition: this.getActiveOutputStyleDefinition(),
-      workspaceInstructions: this.workspaceInstructions,
-      pinnedGotchas: this.pinnedGotchas,
-      memoryPromptSectionSnapshot: this.memoryPromptSectionSnapshot,
-      delegationPromptSection:
-        [this.delegationHost?.formatPromptSection(), this.traceSellerHost?.formatPromptSection()]
-          .filter((s): s is string => Boolean(s && s.trim().length > 0))
-          .join("\n\n") || undefined,
-      toolSurfaceMode: this.toolSurfaceMode,
-      depth: this.depth,
-      dynamicToolCandidates:
-        this.toolSurfaceMode === "lean" && this.depth === 0
-          ? this.resolveTurnToolSurface({ commitEpochPin: false }).dynamicToolCandidates
-          : [],
-      dynamicTools: this.dynamicTools,
-      blanketDeniedDynamic: this.getBlanketDeniedToolNames(this.dynamicTools),
-      persistentMode: this.persistentMode,
-      goalStore: this.goalStore,
-      rsiStore: this.rsiStore,
-      containerBinding: this.containerBinding
-    })
+    return captureSessionContextDeltaSnapshot(this.buildCommonPromptDeps())
   }
 
   getFrozenSystemPrompt(): string | undefined {

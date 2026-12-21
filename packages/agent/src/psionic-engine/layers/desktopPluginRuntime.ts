@@ -16,6 +16,7 @@ import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import {
+  CORE_PLUGIN_IDS,
   isBuiltInToolAllowedByPlugins,
   resolveActiveCorePluginIds
 } from "@openagentsinc/shared/core-plugin-catalog.ts"
@@ -223,6 +224,7 @@ function executeSessionTurnOnPsionicEngine(
     readonly fetchImpl: typeof fetch
     readonly emitEvent: (ev: BackendBusEvent) => void
     readonly jobs: Map<string, TrackedJobEntry>
+    readonly isAutoTitleEnabled?: (() => boolean) | undefined
     readonly assertPermission?: ((input: {
       readonly sessionID: string
       readonly action: string
@@ -473,7 +475,10 @@ function executeSessionTurnOnPsionicEngine(
               const tApiKey = typeof tSettings["apiKey"] === "string" ? tSettings["apiKey"] : ""
               const tEndpoint = tBaseUrl.endsWith("/chat/completions") ? tBaseUrl : `${tBaseUrl}/chat/completions`
               const firstUserPrompt = session.items.find((i) => i.type === "user")?.text ?? ""
-              if (firstUserPrompt.trim().length > 0) {
+              if (
+                deps.isAutoTitleEnabled?.() !== false &&
+                firstUserPrompt.trim().length > 0
+              ) {
                 const tHeaders: Record<string, string> = { "content-type": "application/json" }
                 if (tApiKey.trim().length > 0) tHeaders["authorization"] = `Bearer ${tApiKey.trim()}`
                 const tReqEv: Record<string, unknown> = {
@@ -784,6 +789,8 @@ export function makeDesktopPluginRuntimeLayer(
               fetchImpl,
               emitEvent,
               jobs,
+              isAutoTitleEnabled: () =>
+                resolveDesktopActivePlugins().has(CORE_PLUGIN_IDS.sessionCommands),
               assertPermission: (inp) => evaluateAndAssertPermissionEffect(pluginBridge, inp),
               onSlotAcquired: () => Deferred.succeed(slotAcquired, undefined).pipe(Effect.asVoid),
               onScheduleFollowupTurn: (s) => startTurnOnSession(s)

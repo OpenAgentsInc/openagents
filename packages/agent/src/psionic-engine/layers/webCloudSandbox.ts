@@ -9,6 +9,7 @@ import * as Option from "effect/Option"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import {
+  CORE_PLUGIN_IDS,
   isBuiltInToolAllowedByPlugins,
   resolveActiveCorePluginIds
 } from "@openagentsinc/shared/core-plugin-catalog.ts"
@@ -346,15 +347,31 @@ export const makeWebCloudSandboxDriver = (
                 userPrompt: turnCtx.prompt,
                 build: () =>
                   Effect.sync(() => {
-                    const pinned = deps.getPinnedContext().trim()
-                    const sysLines = [
-                      "# OpenAgents Cloud Runtime",
-                      `Workspace root: ${activeCwd}`,
-                      `Active model: ${model}`,
-                      "Use workspace tools (`read`, `list`, `glob`, `grep`, `write`, `edit`, `bash`, `task`, `todowrite`) directly when needed."
-                    ]
-                    if (pinned.length > 0) {
-                      sysLines.push("", "# Pinned Workspace Context", pinned)
+                    if (activeWebPluginIds.size === 0) {
+                      return { systemPrompt: "" }
+                    }
+                    const sysLines: Array<string> = []
+                    if (activeWebPluginIds.has(CORE_PLUGIN_IDS.environment)) {
+                      sysLines.push(
+                        "# OpenAgents Cloud Runtime",
+                        `Workspace root: ${activeCwd}`,
+                        `Active model: ${model}`
+                      )
+                    }
+                    if (
+                      activeWebPluginIds.has(CORE_PLUGIN_IDS.persona) &&
+                      tools.length > 0
+                    ) {
+                      sysLines.push(
+                        `Use workspace tools (${tools.map((t) => `\`${t.name}\``).join(", ")}) directly when needed.`
+                      )
+                    }
+                    if (activeWebPluginIds.has(CORE_PLUGIN_IDS.projectInstructions)) {
+                      const pinned = deps.getPinnedContext().trim()
+                      if (pinned.length > 0) {
+                        if (sysLines.length > 0) sysLines.push("")
+                        sysLines.push("# Pinned Workspace Context", pinned)
+                      }
                     }
                     return { systemPrompt: sysLines.join("\n") }
                   })

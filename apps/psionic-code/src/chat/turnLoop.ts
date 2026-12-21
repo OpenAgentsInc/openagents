@@ -612,7 +612,8 @@ export function runMultiStepTurn(
   let lastToolErrorSummary = ""
   const turnStartedAtMs = Date.now()
   const stallWatchdog = new StallWatchdog(host.stallWatchdogOptions)
-  const ttsrCoordinator = new TtsrCoordinator(host.ttsrOptions)
+  const hooksRulesOn = host.getActivePluginSnapshot?.().isPluginEnabled("psionic/core-hooks-rules") !== false
+  const ttsrCoordinator = new TtsrCoordinator(hooksRulesOn ? host.ttsrOptions : { ...host.ttsrOptions, enabled: false })
   let pausedByWatchdog = false
   const effectiveTurnBudgetMs =
     effectiveOptions.turnBudgetMs !== undefined &&
@@ -2853,8 +2854,7 @@ export function runMultiStepTurn(
     ? Stream.unwrap(
         Effect.gen(function* () {
           const admittedPlugins = host.getAdmittedPlugins?.()
-          const epochPinnedSnapshotA =
-            (admittedPlugins?.length ?? 0) > 0 || host.isInHistorySelectToolsEnabled?.() === true
+          const epochPinnedSnapshotA = host.isInHistorySelectToolsEnabled?.() === true
           const prep = yield* prepareSystemOnePreTurn(host, {
             userPrompt,
             expandedPromptForModel: expanded.promptForModel,
@@ -2930,15 +2930,10 @@ export function runMultiStepTurn(
         fetchImpl: effectiveOptions.fetchImpl,
         signal: effectiveOptions.signal
       }
-      const sessionStartRes = yield* host.hooks.emitSessionStartIfNeeded(
-        {
-          turnId,
-          mode: host.getMode(),
-          model: host.getEndpoint().model,
-          permissionMode: host.getPermissionMode()
-        },
+      const sessionStartRes = hooksRulesOn ? yield* host.hooks.emitSessionStartIfNeeded(
+        { turnId, mode: host.getMode(), model: host.getEndpoint().model, permissionMode: host.getPermissionMode() },
         hookOverrides
-      )
+      ) : undefined
       if (sessionStartRes?.composed.additionalContext) {
         const sessionStartBlock = `<session_start_hook_context>\n${sessionStartRes.composed.additionalContext}\n</session_start_hook_context>`
         if (host.getFrozenSystemPrompt?.() !== undefined) {
@@ -2952,14 +2947,10 @@ export function runMultiStepTurn(
         }
       }
 
-      const promptHookRes = yield* host.hooks.emitUserPromptSubmit(
-        {
-          turnId,
-          prompt: userPrompt,
-          turn: turnNumber
-        },
+      const promptHookRes = hooksRulesOn ? yield* host.hooks.emitUserPromptSubmit(
+        { turnId, prompt: userPrompt, turn: turnNumber },
         hookOverrides
-      )
+      ) : { composed: { continue: true, decision: undefined, reason: undefined, additionalContext: undefined } }
       if (promptHookRes.composed.decision === "deny" || !promptHookRes.composed.continue) {
         return Stream.fail(
           new ChatProviderError({
@@ -2985,13 +2976,9 @@ export function runMultiStepTurn(
         }
       }
 
-      const prefetchedMemorySection = yield* Effect.promise(() =>
-        resolveTurnMemoryPrefetchSection(memoryPrefetch, {
-          query: userPrompt,
-          budgetMs: 50,
-          memoryStore: host.memoryStore
-        })
-      )
+      const prefetchedMemorySection = memoryPrefetch ? yield* Effect.promise(() =>
+        resolveTurnMemoryPrefetchSection(memoryPrefetch, { query: userPrompt, budgetMs: 50, memoryStore: host.memoryStore })
+      ) : ""
       if (prefetchedMemorySection.length > 0) {
         appendSuffixToCurrentUserTurn(prefetchedMemorySection)
       }
