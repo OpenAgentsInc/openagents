@@ -2,6 +2,21 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.6.0-rc.5] - 2026-12-21
+
+### Release Candidate (`rc` — `latest` remains `0.5.1` GA)
+- **Lean Base npm Installs (~545 MB → 227 MB on `linux-x64`) & Lazy CUDA Kernel Delivery (`#14990`):**
+  - Excludes CUDA `.ptxb` kernel blobs (~331 MiB combined) from base `@openagentsinc/psionic-code-{linux-x64,linux-arm64,win32-x64}` packages so Cloud-only / headless / CI installs never download unused GPU kernels; fetches SHA-256-verified kernels on demand during `setup`, `models install <pack>`, `/models`, or first local CUDA boot.
+- **Authenticated Proxy & Cloud Endpoint Hygiene (`#14986`, `#14988`, `#15005`):**
+  - Honors `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` (including `Proxy-Authorization: Basic` CONNECT tunneling and `PSIONIC_CA_CERT`) across `login`, `whoami`, Cloud turns, and `update --check` / binary self-update; skips local `/server_info`/`/props`/`/health`/`/` probing on Cloud and remote endpoints; caches per-origin capability detection; displays canonical `https://openagents.com` in `login`/`whoami` even when using a loopback override.
+- **Headless Core, Tool Encoding, Permissions, Budget & Goal Loop (`#14987`, `#14992`, `#14993`, `#14995`, `#14997`):**
+  - Guards missing `parameters.required`/`properties` in `validateToolParameters`; legalizes replayed `tool_calls[].function.arguments` and normalizes wire tool schemas with actionable HTTP 400 diagnostics naming suspect tools and `--bare`/`--strict-mcp-config`.
+  - Honors case-insensitive `--allowedTools` and colon command-prefix patterns (`Bash(node:*)`) in headless `acceptEdits` mode without decision-server fail-closed override, surfaces exact flag/setting hints on denial, and enforces `--max-budget-usd` pre-flight (0 calls) and mid-stream with structured `budget` JSON state.
+  - Fixes headless `--goal` verification loop: permits safe `node <test>` scripts in `verifyBashClassifier`, guarantees specific verifier rejection diagnostics in agent feedback / `stream-json` / text stderr, enforces `--goal-budget` mid-turn with `stopReason: "goal_budget"`, reports accurate multi-round `turns`/`usage`, and preserves `partialProgress` on mid-goal abort.
+- **ACP Cloud Model Discovery & CLI Surface Polish (`#14989`, `#14994`, `#15002`, `#15004`, `#15005`):**
+  - Discovers OpenAgents Cloud models by default in ACP `session/new` / `session/options` with live `session/set_config_option` model switching and actionable unreachable-endpoint errors.
+  - Enriches subcommand `--help` (`models`, `cloud`, `wallet`, `earn`, `setup`, `login`, `completion`, `plugin validate/inspect`), generates shell completions from the single `--help` source of truth, makes idle `daemon status`/`ps` exit `0`, warns on rejected `OPENAGENTS_API_ORIGIN`, adds local exit-2 did-you-mean detection for near-miss subcommand typos without a 3s piped-stdin stall, resolves installed/quarantined/blocked plugins in `plugin inspect` & `plugin validate`, honors `PSIONIC_CONFIG_DIR` across `mcp add/list/get/remove`, surfaces headless `--worktree` cleanup/merge commands + `--worktree-cleanup`, and masks provider API keys to `<= 4` chars.
+
 ## [0.6.0-rc.4] - 2026-12-21
 
 ### Release Candidate (`rc` — `latest` remains `0.5.1` GA)
