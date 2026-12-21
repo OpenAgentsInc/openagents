@@ -193,7 +193,7 @@ export function hookContextToOpenAiPayload(input: {
   const openAiMessages: Array<Record<string, unknown>> = []
   const systemText = input.system
     .map((s) => (typeof s.text === "string" ? s.text : ""))
-    .filter((s) => s.length > 0)
+    .filter((s) => s.trim().length > 0)
     .join("\n\n")
   if (systemText.length > 0) {
     openAiMessages.push({ role: "system", content: systemText })
@@ -205,7 +205,7 @@ export function hookContextToOpenAiPayload(input: {
     const content = msg["content"]
     if (role === "system") {
       const txt = typeof content === "string" ? content : ""
-      if (txt) openAiMessages.push({ role: "system", content: txt })
+      if (txt.trim().length > 0) openAiMessages.push({ role: "system", content: txt })
       continue
     }
     if (role === "user") {
@@ -318,9 +318,13 @@ export function hookContextToOpenAiPayload(input: {
   return {
     model: input.modelId,
     messages: openAiMessages,
-    ...(openAiTools.length > 0 ? { tools: openAiTools } : {}),
-    ...(input.toolChoice !== undefined && input.toolChoice !== "auto"
-      ? { tool_choice: input.toolChoice }
+    ...(openAiTools.length > 0
+      ? {
+          tools: openAiTools,
+          ...(input.toolChoice !== undefined && input.toolChoice !== "auto"
+            ? { tool_choice: input.toolChoice }
+            : {})
+        }
       : {}),
     stream: true,
     stream_options: { include_usage: true }

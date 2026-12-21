@@ -387,7 +387,8 @@ export function serializeVisionOpenAiMessagesImpl(
       continue
     }
     if (m.role === "system") {
-      out.push({ role: "system", content: stripSystemPromptDynamicBoundary(m.content) })
+      const cleanedSys = stripSystemPromptDynamicBoundary(m.content)
+      if (cleanedSys.trim().length > 0) out.push({ role: "system", content: cleanedSys })
       continue
     }
     if (m.role === "user") {

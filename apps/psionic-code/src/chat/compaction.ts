@@ -2996,28 +2996,9 @@ export function compactMidTurnMessages(
       spillLogRefs: shaken.spillLogRefs
     }
   }
-  const systemMsg = turnMessages[0]
-  if (!systemMsg || systemMsg.role !== "system") {
-    const tokens = estimateTurnPromptTokensConservative(turnMessages)
-    return {
-      compacted: false,
-      reason: "missing_system",
-      compactedMessages: repairToolPairInvariants(turnMessages),
-      ledger: "",
-      beforeMessages: turnMessages.length,
-      afterMessages: turnMessages.length,
-      beforeTokens: tokens,
-      afterTokens: tokens,
-      archivedRounds: 0,
-      archivedToolOutputs: 0,
-      keptRecentRounds: 0,
-      filesRead: [],
-      filesEdited: [],
-      spillLogRefs: []
-    }
-  }
-
-  const nonSystem = turnMessages.slice(1)
+  const hasLeadingSystem = turnMessages.length > 0 && turnMessages[0]?.role === "system"
+  const systemMsg = hasLeadingSystem ? turnMessages[0] : undefined
+  const nonSystem = hasLeadingSystem ? turnMessages.slice(1) : turnMessages
   const beforeTokens =
     options.reportedBeforeTokens !== undefined &&
     Number.isFinite(options.reportedBeforeTokens) &&
@@ -3373,7 +3354,9 @@ export function compactMidTurnMessages(
           ...recentMessages
         ]
   const repairedNonSystem = repairToolPairInvariants(rawNonSystem)
-  const afterTokens = estimateTurnPromptTokensConservative([systemMsg, ...repairedNonSystem])
+  const afterTokens = estimateTurnPromptTokensConservative(
+    systemMsg ? [systemMsg, ...repairedNonSystem] : repairedNonSystem
+  )
 
   if (afterTokens >= beforeTokens) {
     return {

@@ -15,6 +15,7 @@ import type { McpManager } from "../mcp/client.ts"
 import { formatInvokedSkillsBlock, type InvokedSkillRecord } from "../skills/discovery.ts"
 import type { TodoStore } from "../tools/extraTools.ts"
 import type { FileStateCache } from "../tools/workspaceTools.ts"
+import { splitOptionalLeadingSystemMessage } from "./zeroCoreWireHelpers.ts"
 import {
   AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES,
   AUTO_COMPACT_RAPID_REFILL_LIMIT,
@@ -662,7 +663,7 @@ function commitCompactedTurnMessages(
   host: CompactionHostState,
   turn: TurnCompactionMutableState,
   input: {
-    readonly systemMsg: ChatMessage
+    readonly systemMsg: ChatMessage | undefined
     readonly nextMessages: ReadonlyArray<ChatMessage>
     readonly beforeMessages: number
     readonly beforeTokens: number
@@ -678,7 +679,8 @@ function commitCompactedTurnMessages(
 ): Effect.Effect<void> {
   return Effect.gen(function* () {
     turn.turnMessages.length = 0
-    turn.turnMessages.push(input.systemMsg, ...input.nextMessages)
+    if (input.systemMsg) turn.turnMessages.push(input.systemMsg)
+    turn.turnMessages.push(...input.nextMessages)
     host.setHistory([...input.nextMessages])
     host.microCompactState.clear()
     turn.newHistoryEntries.length = 0
@@ -747,9 +749,8 @@ export function runTurnCompaction(
   overflowAttempt = 1
 ): Effect.Effect<CompactionStepResult> {
   return Effect.gen(function* () {
-    const systemMsg = turn.turnMessages[0]
-    const nonSystem = turn.turnMessages.slice(1)
-    if (!systemMsg || (kind === "auto_compact" && nonSystem.length <= 1) || nonSystem.length === 0) {
+    const { systemMsg, nonSystem } = splitOptionalLeadingSystemMessage(turn.turnMessages)
+    if ((kind === "auto_compact" && nonSystem.length <= 1) || nonSystem.length === 0) {
       host.setConsecutiveCompactionFailures(host.getConsecutiveCompactionFailures() + 1)
       return { compacted: false }
     }
@@ -783,7 +784,7 @@ export function runTurnCompaction(
     // size reliably even on small max_seq slots (e.g. 8K TPU/local servers).
     if (kind === "reactive_compact") {
       const recovered = compactForOverflowRecovery(nonSystem, {
-        systemContent: systemMsg.content,
+        systemContent: systemMsg?.content ?? "",
         userPrompt: turn.userPrompt,
         attempt: overflowAttempt
       })
@@ -791,8 +792,10 @@ export function runTurnCompaction(
         host.setConsecutiveCompactionFailures(host.getConsecutiveCompactionFailures() + 1)
         return { compacted: false }
       }
-      const nextSystemMsg: ChatMessage = recovered.trimmedSystem
-        ? { role: "system", content: recovered.systemContent }
+      const nextSystemMsg: ChatMessage | undefined = recovered.trimmedSystem
+        ? recovered.systemContent.trim().length > 0
+          ? { role: "system", content: recovered.systemContent }
+          : undefined
         : systemMsg
       const baseReactive = stripStaleContextNotesMessages(host, recovered.compactedMessages)
       const restoredReactive = buildPostCompactionMessages(
@@ -941,7 +944,9 @@ export function runTurnCompaction(
         host.contextWindowTokensOverride ?? resolveModelContextWindowTokens(turn.activeTurnEndpoint)
       const learnedWin = host.getLearnedContextWindowTokens()
       const effWin = learnedWin !== undefined ? Math.min(configuredWin, learnedWin) : configuredWin
-      const shaken = planProgressiveShakeCompaction([systemMsg, ...nonSystem], {
+      const shaken = planProgressiveShakeCompaction(
+        systemMsg ? [systemMsg, ...nonSystem] : nonSystem,
+        {
         targetTokens: Math.min(Math.floor(0.45 * effWin), Math.floor(0.55 * beforeTokens)),
         keepRecentRounds: aggressive ? 1 : 2,
         protectActiveUserPrompt: true,
@@ -1015,8 +1020,8 @@ export function runMidTurnCompaction(
   }
 ): Effect.Effect<CompactionStepResult> {
   return Effect.gen(function* () {
-    const systemMsg = turn.turnMessages[0]
-    if (!systemMsg || systemMsg.role !== "system" || turn.turnMessages.length <= 3) {
+    const { systemMsg, nonSystem } = splitOptionalLeadingSystemMessage(turn.turnMessages)
+    if (nonSystem.length <= 2) {
       return { compacted: false }
     }
     const learnedWindow = host.getLearnedContextWindowTokens()
@@ -1052,7 +1057,7 @@ export function runMidTurnCompaction(
     if (!candidate.compacted) {
       return { compacted: false }
     }
-    const beforeNonSystemCount = turn.turnMessages.length - 1
+    const beforeNonSystemCount = nonSystem.length
     const preCompactHook = yield* host.hooks.emitPreCompact(
       {
         turnId: turn.turnId,
@@ -1080,7 +1085,9 @@ export function runMidTurnCompaction(
         : candidate.compactedMessages
     const finalAfterTokens =
       restoredMidTurn.length > 0
-        ? estimateTurnPromptTokensConservative([systemMsg, ...nextMidTurnMessages])
+        ? estimateTurnPromptTokensConservative(
+            systemMsg ? [systemMsg, ...nextMidTurnMessages] : nextMidTurnMessages
+          )
         : candidate.afterTokens
     const noticeSummary = formatMidTurnCompactionNoticeSummary({
       beforeTokens: candidate.beforeTokens,
@@ -1119,8 +1126,8 @@ export function runSpeculativeCutover(
   specOutcome: SpeculativeCutoverOutcome
 ): Effect.Effect<CompactionStepResult> {
   return Effect.gen(function* () {
-    const systemMsg = turn.turnMessages[0]
-    if (!systemMsg) {
+    const { systemMsg, nonSystem } = splitOptionalLeadingSystemMessage(turn.turnMessages)
+    if (nonSystem.length === 0) {
       return { compacted: false }
     }
     const preCompactHook = yield* host.hooks.emitPreCompact(
@@ -1263,7 +1270,7 @@ export function evaluateRoundCompactionPlan(
     host.speculativeCompaction.enabled &&
     input.turnMessages.length > 2
   ) {
-    const nonSystem = input.turnMessages.slice(1)
+    const { nonSystem } = splitOptionalLeadingSystemMessage(input.turnMessages)
     const specOutcome = host.speculativeCompaction.evaluateStep({
       sessionId: host.workspaceSessionId,
       historyMessages: nonSystem,
@@ -1282,7 +1289,7 @@ export function evaluateRoundCompactionPlan(
       specOutcome.action === "committed_cutover" &&
       canProactivelyCompact &&
       specOutcome.afterTokens < specOutcome.beforeTokens &&
-      input.turnMessages[0]
+      nonSystem.length > 0
     ) {
       pendingSpeculativeCutover = specOutcome
     }

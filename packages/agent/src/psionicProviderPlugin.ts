@@ -10,6 +10,7 @@ import { Plugin, Provider } from "./engine/pluginContract.ts"
 import { Effect, Option, Redacted } from "effect"
 import { loadPsionicProviderEnvConfigEffect } from "./agentEnvConfig.ts"
 import { stripForeignGoogleThoughtSignatures } from "@openagentsinc/shared/vertex-thoughts.ts"
+import { stripEmptyWireToolsAndSystemInBody } from "./providers/wireToolSanitizer.ts"
 import {
   canonicalizeOpenAiToolsForPrefix,
   detectReasoningRepeatSeverity,
@@ -604,6 +605,7 @@ export const normalizePsionicQwen4RequestBody = (
     next["preserve_thinking"] = true
   }
 
+  stripEmptyWireToolsAndSystemInBody(next)
   if (Array.isArray(next["tools"]) && next["tools"].length > 0) {
     next["tools"] = canonicalizeOpenAiToolsForPrefix(next["tools"])
   }

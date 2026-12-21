@@ -1,8 +1,4 @@
-/**
- * Multi-round `streamTurn` execution engine: round-by-round compaction triggers, parallel
- * read-only vs serial mutating tool batch execution, continuation recovery, passive diagnostics,
- * SystemOne routing/briefing integration, and aborted-turn history commit.
- */
+/** Multi-round `streamTurn` execution engine. */
 import {
   HookRunnerService,
   SessionEventBus,
@@ -28,6 +24,11 @@ import { resolveTurnMemoryPrefetchSection } from "../memory/index.ts"
 import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import type { VerifyJudgeDedupState } from "../systemone/containerTactics.ts"
 import { attachConcurrentTurnMonitor } from "../systemone/monitor.ts"
+import {
+  hasMutatingWorkspaceTools,
+  splitOptionalLeadingSystemMessage,
+  upsertOrPrependLeadingSystemBlock
+} from "./zeroCoreWireHelpers.ts"
 import {
   toWireToolDefinitions,
   type WorkspaceTool,
@@ -685,7 +686,7 @@ export function runMultiStepTurn(
 
   let briefingApplied = false
   const injectBriefingIntoTurn = (briefingBlock: string): void => {
-    if (briefingApplied || briefingBlock.length === 0 || !turnMessages[0]) return
+    if (briefingApplied || briefingBlock.length === 0) return
     if (
       isLocalPsionicMetalEndpoint(activeTurnEndpoint) ||
       host.getFrozenSystemPrompt?.() !== undefined
@@ -694,14 +695,11 @@ export function runMultiStepTurn(
       briefingApplied = true
       return
     }
-    const currentSystem = turnMessages[0].content
-    const separator = currentSystem.includes(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
-      ? "\n\n"
-      : `\n${PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY}\n`
-    turnMessages[0] = {
-      role: "system",
-      content: `${currentSystem}${separator}${briefingBlock}`
-    }
+    upsertOrPrependLeadingSystemBlock(
+      turnMessages,
+      briefingBlock,
+      PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY
+    )
     briefingApplied = true
   }
 
@@ -1213,9 +1211,12 @@ export function runMultiStepTurn(
 
       const effectiveWireTools =
         consecutiveRoundOverflowAttempts >= 3 && wireTools.length > 6
-          ? wireTools.filter((t) =>
-              ["bash", "read", "edit", "write", "glob", "grep"].includes(t.name)
-            )
+          ? (() => {
+              const core = wireTools.filter((t) =>
+                ["bash", "read", "edit", "write", "glob", "grep"].includes(t.name)
+              )
+              return core.length > 0 ? core : wireTools.slice(0, 6)
+            })()
           : wireTools
       inFlightPartialText = ""
       inFlightPartialReasoning = ""
@@ -1745,13 +1746,11 @@ export function runMultiStepTurn(
               Stream.suspend(() => runRound(round + 1, "normal"))
             )
           }
-          // Host-workspace premature confirmation recovery: when the user already instructed
-          // us to make code changes and the model stops with 0 edits asking "Want me to proceed?"
-          // / "Should I apply these changes?", discard the aborted confirmation round and force
-          // immediate tool execution instead of prompting the user a second time.
+          // Premature confirmation recovery when mutating workspace tools are active:
           if (
             activeBinding === null &&
             done.toolCalls.length === 0 &&
+            hasMutatingWorkspaceTools(wireTools) &&
             synthesisMode === "normal" &&
             !effectiveOptions.signal?.aborted &&
             !hadMutationThisTurn &&
@@ -1778,10 +1777,7 @@ export function runMultiStepTurn(
               Stream.suspend(() => runRound(round + 1, "normal"))
             )
           }
-          // Host-workspace AGENTS.md auto-commit/push enforcement: when workspace instructions
-          // explicitly direct always committing & pushing completed verified work and the model
-          // stops after editing to ask "Would you like me to commit/push these changes?",
-          // discard that confirmation prompt and continue immediately to commit & push.
+          // Workspace instructions auto-commit/push enforcement:
           const currentSystemContent =
             turnMessages[0]?.role === "system" ? turnMessages[0].content : ""
           if (
@@ -2159,12 +2155,13 @@ export function runMultiStepTurn(
           Stream.callback<ChatTurnEvent, ChatProviderError>((queue) =>
             Effect.forkScoped(
               Effect.gen(function* () {
+                const forkSplit = splitOptionalLeadingSystemMessage(turnMessages)
                 roundForkSnapshot = {
                   provider: activeTurnEndpoint.provider,
                   model: activeTurnEndpoint.model,
                   baseUrl: activeTurnEndpoint.baseUrl,
-                  systemPrompt: turnMessages[0]?.content ?? host.getSystemPrompt(),
-                  messages: turnMessages.slice(1).map((m) => ({
+                  systemPrompt: forkSplit.systemMsg?.content ?? host.getSystemPrompt(),
+                  messages: forkSplit.nonSystem.map((m) => ({
                     ...m,
                     ...(m.toolCalls ? { toolCalls: m.toolCalls.map((tc) => ({ ...tc })) } : {})
                   }))
@@ -2358,10 +2355,12 @@ export function runMultiStepTurn(
                   consecutiveReadOnlyRounds += 1
                 }
 
-                // Host-workspace read-only spin & compaction-thrash guard:
-                // Prevents unbounded 30+ round inspection loops after repeated compactions and
-                // nudges direct action requests into editing before hitting the round cap.
-                if (currentContainerBinding === null && !hadMutationThisTurn) {
+                // Read-only spin & compaction-thrash guard (requires active mutating tools):
+                if (
+                  currentContainerBinding === null &&
+                  !hadMutationThisTurn &&
+                  hasMutatingWorkspaceTools(wireTools)
+                ) {
                   const totalCompactionsThisTurn =
                     midTurnCompactsThisTurn + autoCompactsThisTurn + totalReactiveCompactionsThisTurn
                   const wantsDirectAction = userPromptRequestsDirectAction(userPrompt)
@@ -2894,9 +2893,10 @@ export function runMultiStepTurn(
                 activeWorktree: host.compactionHost.getActiveWorktreePath?.()
               })
               if (shakenRouted.compacted && shakenRouted.compactedMessages.length > 0) {
-                const sys = turnMessages[0]!
+                const sys = turnMessages[0]?.role === "system" ? turnMessages[0] : undefined
                 turnMessages.length = 0
-                turnMessages.push(sys, ...shakenRouted.compactedMessages)
+                if (sys) turnMessages.push(sys)
+                turnMessages.push(...shakenRouted.compactedMessages)
                 host.setHistory([...shakenRouted.compactedMessages])
                 newHistoryEntries.length = 0
                 extraPreEvents.push(
@@ -2939,19 +2939,16 @@ export function runMultiStepTurn(
         },
         hookOverrides
       )
-      if (sessionStartRes?.composed.additionalContext && turnMessages[0]) {
+      if (sessionStartRes?.composed.additionalContext) {
         const sessionStartBlock = `<session_start_hook_context>\n${sessionStartRes.composed.additionalContext}\n</session_start_hook_context>`
         if (host.getFrozenSystemPrompt?.() !== undefined) {
           appendSuffixToCurrentUserTurn(sessionStartBlock)
         } else {
-          const currentSystem = turnMessages[0].content
-          const separator = currentSystem.includes(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
-            ? "\n\n"
-            : `\n${PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY}\n`
-          turnMessages[0] = {
-            role: "system",
-            content: `${currentSystem}${separator}${sessionStartBlock}`
-          }
+          upsertOrPrependLeadingSystemBlock(
+            turnMessages,
+            sessionStartBlock,
+            PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY
+          )
         }
       }
 

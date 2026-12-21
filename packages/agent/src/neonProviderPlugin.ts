@@ -12,6 +12,7 @@ import { Model, Plugin, Provider } from "./engine/pluginContract.ts"
 import { Effect, Option, Stream } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { recordNonFatalError, recordNonFatalErrorEffect } from "@openagentsinc/shared/error-format.ts"
+import { stripEmptyWireToolsAndSystemInBody } from "./providers/wireToolSanitizer.ts"
 import {
   isUpstreamMalformedMediaError,
   sanitizeMultimodalMessages
@@ -652,6 +653,9 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                         bodyObj["messages"] = nextMsgs
                         changed = true
                       }
+                    }
+                    if (stripEmptyWireToolsAndSystemInBody(bodyObj)) {
+                      changed = true
                     }
                     if (Array.isArray(bodyObj["tools"]) && bodyObj["tools"].length > 0) {
                       const canonicalTools = canonicalizeOpenAiToolsForPrefix(bodyObj["tools"])

@@ -786,7 +786,9 @@ export const translateResponsesToChat = (
             : "user"
       const content = obj["content"]
       if (typeof content === "string") {
-        messages.push({ role, content })
+        if (role !== "system" || content.trim().length > 0) {
+          messages.push({ role, content })
+        }
       } else if (Array.isArray(content)) {
         const text = content
           .map((part) => {
@@ -797,7 +799,9 @@ export const translateResponsesToChat = (
           })
           .filter(Boolean)
           .join("\n")
-        messages.push({ role, content: text })
+        if (role !== "system" || text.trim().length > 0) {
+          messages.push({ role, content: text })
+        }
       }
     }
   }

@@ -2752,7 +2752,8 @@ export function serializeOpenAiMessages(
         continue
       }
       if (m.role === "system") {
-        out.push({ role: "system", content: stripSystemPromptDynamicBoundary(m.content) })
+        const cleanedSys = stripSystemPromptDynamicBoundary(m.content)
+        if (cleanedSys.trim().length > 0) out.push({ role: "system", content: cleanedSys })
         continue
       }
       if (m.role === "user" && ((m.images && m.images.length > 0) || pendingToolImages.length > 0)) {
@@ -2782,7 +2783,11 @@ export function serializeOpenAiMessages(
     return out
   }
 
-  return preparedMessages.map((m): object => {
+  return preparedMessages.flatMap((m): ReadonlyArray<object> => {
+    if (m.role === "system") {
+      const cleanedSys = stripSystemPromptDynamicBoundary(m.content)
+      return cleanedSys.trim().length > 0 ? [{ role: "system", content: cleanedSys }] : []
+    }
     if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
       const wireToolCalls: ReadonlyArray<OpenAiWireToolCall> = m.toolCalls.map((tc) => ({
         id: tc.id,
@@ -2797,22 +2802,15 @@ export function serializeOpenAiMessages(
           ? { extra_content: { google: { thought_signature: tc.thoughtSignature } } }
           : {})
       }))
-      return {
+      return [{
         role: "assistant",
         content: m.content.length > 0 ? m.content : null,
-        ...(preserveReasoning && m.reasoningContent
-          ? { reasoning_content: m.reasoningContent }
-          : {}),
-        ...(shouldReplayThoughtSignature(
-          m.thoughtSignature,
-          m.thoughtSignatureModelId,
-          isGeminiTarget,
-          targetModelId
-        )
+        ...(preserveReasoning && m.reasoningContent ? { reasoning_content: m.reasoningContent } : {}),
+        ...(shouldReplayThoughtSignature(m.thoughtSignature, m.thoughtSignatureModelId, isGeminiTarget, targetModelId)
           ? { extra_content: { google: { thought_signature: m.thoughtSignature } } }
           : {}),
         tool_calls: wireToolCalls
-      } satisfies OpenAiAssistantToolCallMessage
+      } satisfies OpenAiAssistantToolCallMessage]
     }
     if (m.role === "assistant") {
       const cleanedContent =
@@ -2826,26 +2824,18 @@ export function serializeOpenAiMessages(
         preserveReasoning &&
         cleanedReasoning.trim().length > 0 &&
         !detectReasoningRepetitionLoop(cleanedReasoning)
-      const hasSig = shouldReplayThoughtSignature(
-        m.thoughtSignature,
-        m.thoughtSignatureModelId,
-        isGeminiTarget,
-        targetModelId
-      )
-      return {
+      const hasSig = shouldReplayThoughtSignature(m.thoughtSignature, m.thoughtSignatureModelId, isGeminiTarget, targetModelId)
+      return [{
         role: "assistant",
         content: contentWasPureLoop ? USER_INTERRUPTED_TURN_NOTE : cleanedContent,
         ...(hasReasoning ? { reasoning_content: cleanedReasoning } : {}),
         ...(hasSig ? { extra_content: { google: { thought_signature: m.thoughtSignature } } } : {})
-      }
+      }]
     }
     if (m.role === "tool") {
-      return { role: "tool", tool_call_id: m.toolCallId ?? "call_0", content: m.content }
+      return [{ role: "tool", tool_call_id: m.toolCallId ?? "call_0", content: m.content }]
     }
-    if (m.role === "system") {
-      return { role: "system", content: stripSystemPromptDynamicBoundary(m.content) }
-    }
-    return { role: m.role, content: m.content }
+    return [{ role: m.role, content: m.content }]
   })
 }
 
@@ -5154,7 +5144,7 @@ async function* iterateSseEvents(
       ? extractQwen4ToolParamTypes(tools)
       : undefined
   const xmlToolNormalizer =
-    !isAnthropic && !isPsionicWireV2
+    !isAnthropic && !isPsionicWireV2 && tools.length > 0
       ? createQwen4XmlToolCallStreamNormalizer(qwen4ToolParamTypes)
       : undefined
   const toolCallAccumulators = new Map<number, MutableToolCallAccumulator>()
@@ -6467,6 +6457,9 @@ export async function seedPsionicPromptPrefix(
     homeDir: options.homeDir
   }
   const normalizedSystem = stripSystemPromptDynamicBoundary(options.systemPrompt)
+  if (normalizedSystem.trim().length === 0 && tools.length === 0) {
+    return { ok: true, skipped: true, elapsedMs: 0 }
+  }
   if (isPsionicPrefixWarmed(endpoint.baseUrl, endpoint.model, normalizedSystem, tools, strictOpts)) {
     return { ok: true, skipped: true, elapsedMs: 0 }
   }
@@ -6596,6 +6589,7 @@ export async function prewarmPsionicQwen4Prefix(
     strictOptions ??
     (endpoint.strictTools !== undefined ? { strictTools: endpoint.strictTools } : undefined)
   const normalizedSystemPrompt = stripSystemPromptDynamicBoundary(systemPrompt)
+  if (normalizedSystemPrompt.trim().length === 0 && tools.length === 0) return
   const baseKey = normalizeBaseUrl(endpoint.baseUrl)
   const key = buildPsionicPrewarmKey(
     endpoint.baseUrl,
@@ -6687,8 +6681,11 @@ export async function prewarmPsionicQwen4Prefix(
           model: endpoint.model,
           system_only: isLocalGlimmer,
           reasoning_effort: prewarmEffort,
-          messages: [{ role: "system", content: normalizedSystemPrompt }],
-          tools: wireTools
+          messages:
+            normalizedSystemPrompt.trim().length > 0
+              ? [{ role: "system", content: normalizedSystemPrompt }]
+              : [],
+          ...(wireTools.length > 0 ? { tools: wireTools } : {})
         }),
         signal: controller.signal
       })

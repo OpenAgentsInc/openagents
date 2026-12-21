@@ -10,6 +10,7 @@
  */
 import { type Model, Plugin, Provider } from "./engine/pluginContract.ts"
 import { Effect } from "effect"
+import { stripEmptyWireToolsAndSystemInBody } from "./providers/wireToolSanitizer.ts"
 import {
   buildOpenAiCompatibleHeaders,
   buildOpenAiCompatibleModelInfo,
@@ -172,6 +173,7 @@ export const normalizeFireworksRequestBody = (
 
   ensureStreamIncludeUsage(next)
   stripForeignThoughtSignaturesInBody(next)
+  stripEmptyWireToolsAndSystemInBody(next)
 
   return next
 }

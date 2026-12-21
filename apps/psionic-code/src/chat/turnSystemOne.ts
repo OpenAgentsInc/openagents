@@ -28,6 +28,7 @@ import {
 } from "../memory/index.ts"
 import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import { formatTaskNotificationsBlock } from "../runtime/taskRuntime.ts"
+import { upsertOrPrependLeadingSystemBlock } from "./zeroCoreWireHelpers.ts"
 import { harvestGotchaCandidate, runBackgroundDiffRiskReview } from "../systemone/background.ts"
 import type {
   ContainerPhaseDecision,
@@ -521,20 +522,18 @@ export function prepareSystemOnePreTurn(
         host.nestedInstructionTracker.markGotchasInjected(nextPinned.map((g) => g.filePath))
         const gotchasBlock = formatCompactionImmuneGotchasBlock(nextPinned)
         const hasFrozenSystem = host.getFrozenSystemPrompt?.() !== undefined
+        const currentSysText =
+          input.turnMessages[0]?.role === "system" ? input.turnMessages[0].content : ""
         if (
           !hasFrozenSystem &&
           gotchasBlock.length > 0 &&
-          input.turnMessages[0] &&
-          !input.turnMessages[0].content.includes("<compaction_immune_gotchas>")
+          !currentSysText.includes("<compaction_immune_gotchas>")
         ) {
-          const currentSystem = input.turnMessages[0].content
-          const separator = currentSystem.includes(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
-            ? "\n\n"
-            : `\n${PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY}\n`
-          input.turnMessages[0] = {
-            role: "system",
-            content: `${currentSystem}${separator}${gotchasBlock}`
-          }
+          upsertOrPrependLeadingSystemBlock(
+            input.turnMessages,
+            gotchasBlock,
+            PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY
+          )
         }
       }
     }
@@ -1315,8 +1314,11 @@ export function initializeTurnContext(
       }
     }
   }
+  const initialSystemPrompt = frozenSystemPrompt ?? host.getSystemPrompt()
   const turnMessages: Array<ChatMessage> = [
-    { role: "system", content: frozenSystemPrompt ?? host.getSystemPrompt() },
+    ...(initialSystemPrompt.trim().length > 0
+      ? [{ role: "system" as const, content: initialSystemPrompt }]
+      : []),
     ...historyForTurn,
     initialUserMsg
   ]

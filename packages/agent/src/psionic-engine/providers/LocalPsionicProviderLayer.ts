@@ -503,9 +503,10 @@ export function makeLocalPsionicProviderRegistry(
         }
 
         // Under `X-Psionic-Wire: v2` (#14914), completely bypass client XML/tag string scanning!
-        const xmlNormalizer = isPsionicWireV2
-          ? undefined
-          : createQwen4XmlToolCallStreamNormalizer(extractQwen4ToolParamTypes(wireTools))
+        const xmlNormalizer =
+          isPsionicWireV2 || !wireTools || wireTools.length === 0
+            ? undefined
+            : createQwen4XmlToolCallStreamNormalizer(extractQwen4ToolParamTypes(wireTools))
         const thinkSplitter = isPsionicWireV2 ? undefined : makeLocalThinkTagSplitter()
 
         interface ToolAccumulator {
@@ -1239,6 +1240,8 @@ export function makeLocalPsionicProviderRegistry(
       }
     )
     const wireTools = serializeLocalOpenAiWireTools(req.tools, prewarmConstrained.strictTools)
+    const prewarmMsgs = serializeLocalChatMessages(req.messages ?? [], req.systemPrompt)
+    if (prewarmMsgs.length === 0 && (!wireTools || wireTools.length === 0)) return
 
     yield* Effect.tryPromise({
       try: () =>
@@ -1250,8 +1253,8 @@ export function makeLocalPsionicProviderRegistry(
           },
           body: JSON.stringify({
             model: req.model,
-            messages: [{ role: "system", content: req.systemPrompt }, ...(req.messages ?? [])],
-            ...(wireTools ? { tools: wireTools } : {})
+            messages: prewarmMsgs,
+            ...(wireTools && wireTools.length > 0 ? { tools: wireTools } : {})
           }),
           signal: ctrl.signal
         }),
@@ -1286,6 +1289,8 @@ export function makeLocalPsionicProviderRegistry(
       }
     )
     const wireTools = serializeLocalOpenAiWireTools(req.tools, seedConstrained.strictTools)
+    const seedMsgs = serializeLocalChatMessages(req.messages ?? [], req.systemPrompt)
+    if (seedMsgs.length === 0 && (!wireTools || wireTools.length === 0)) return
 
     yield* Effect.tryPromise({
       try: () =>
@@ -1294,8 +1299,8 @@ export function makeLocalPsionicProviderRegistry(
           headers: { "content-type": "application/json", ...(req.headers ?? {}) },
           body: JSON.stringify({
             model: req.model, stream: false, max_tokens: 0, max_new_tokens: 0,
-            messages: serializeLocalChatMessages(req.messages ?? [], req.systemPrompt),
-            ...(wireTools ? { tools: wireTools, parallel_tool_calls: true } : {})
+            messages: seedMsgs,
+            ...(wireTools && wireTools.length > 0 ? { tools: wireTools, parallel_tool_calls: true } : {})
           }),
           signal: ctrl.signal
         }),

@@ -14,6 +14,7 @@ import { stripForeignGoogleThoughtSignatures } from "@openagentsinc/shared/verte
 import { Model, Plugin, Provider } from "../engine/pluginContract.ts"
 import { Money } from "../engine/pluginContract.ts"
 import { Effect } from "effect"
+import { stripEmptyWireToolsAndSystemInBody } from "./wireToolSanitizer.ts"
 
 export interface ProviderTurnTelemetry {
   readonly decodeTokPerSec: number
@@ -876,6 +877,7 @@ export function createDescriptorProviderPlugin(
               if (parsedBody !== null) {
                 const nextBody: Record<string, unknown> = { ...parsedBody }
                 stripForeignThoughtSignaturesInBody(nextBody)
+                stripEmptyWireToolsAndSystemInBody(nextBody)
                 const rawModel =
                   typeof nextBody["model"] === "string" ? nextBody["model"].trim() : ""
                 if (rawModel.length > 0) {
