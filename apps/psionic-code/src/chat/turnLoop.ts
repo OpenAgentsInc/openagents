@@ -2842,12 +2842,16 @@ export function runMultiStepTurn(
     return executeRoundBody()
   }
 
+  const systemOneOn = host.getActivePluginSnapshot?.().isPluginEnabled("psionic/core-system-one") !== false
   const shouldBriefTurn =
+    systemOneOn &&
     host.depth === 0 &&
     host.getContainerBinding() === null &&
     host.getDecisionSettings().enabled &&
     (turnNumber === 1 || host.getHistory().length === 0)
-  const shouldPrepareSystemOne = host.depth === 0
+  const shouldPrepareSystemOne =
+    host.depth === 0 &&
+    (systemOneOn || dynamicToolCandidates.length > 0 || host.getEndpoint().model === "openagents")
   host.beginTurnProvenance?.()
 
   const turnStream: Stream.Stream<ChatTurnEvent, ChatProviderError> = shouldPrepareSystemOne
@@ -3005,7 +3009,7 @@ export function runMultiStepTurn(
   )
 
   const monitoredStream =
-    host.depth === 0
+    host.depth === 0 && systemOneOn
       ? attachConcurrentTurnMonitor(hookWrappedTurnStream, {
           userPrompt,
           decisionEndpoint: host.getLastDecisionEndpoint(),

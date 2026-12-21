@@ -4917,16 +4917,15 @@ async function* iterateSseEvents(
           }
         }
       } else {
-        const useFreshNetSocket = fetchImpl === fetch
-        const reqHeaders = useFreshNetSocket ? new Headers(spec.headers) : spec.headers
-        if (useFreshNetSocket) reqHeaders.set("connection", "close")
+        const useHeaderGuard = fetchImpl === fetch
+        const headerTimeoutMs = reasoningEffort === "low" || reasoningEffort === "off" ? 10_000 : 25_000
         const headerAbort = new AbortController()
         const onReqAbort = (): void => headerAbort.abort()
         if (requestAbort.signal.aborted) headerAbort.abort()
         else requestAbort.signal.addEventListener("abort", onReqAbort, { once: true })
-        const headerTimer = useFreshNetSocket ? setTimeout(() => { preHeaderTimedOut = true; headerAbort.abort() }, 12_000) : undefined
+        const headerTimer = useHeaderGuard ? setTimeout(() => { preHeaderTimedOut = true; headerAbort.abort() }, headerTimeoutMs) : undefined
         try {
-          response = await fetchImpl(spec.url, { method: "POST", headers: reqHeaders, body: spec.body, signal: headerAbort.signal })
+          response = await fetchImpl(spec.url, { method: "POST", headers: spec.headers, body: spec.body, signal: headerAbort.signal })
         } finally {
           if (headerTimer !== undefined) clearTimeout(headerTimer)
           requestAbort.signal.removeEventListener("abort", onReqAbort)
