@@ -41,10 +41,8 @@ import {
   type PublishedDiscoverySuite
 } from "./sovereignDiscoveryAndSpawning.ts"
 import { sendPeerSparkPayment } from "./thresholdSparkVault.ts"
-import {
-  makeOpenAgentsCloudBackend,
-  X402ComputeBroker
-} from "./x402ComputeBroker.ts"
+import { makeOpenAgentsCloudBackend } from "./sovereignCloudBackend.ts"
+import { X402ComputeBroker } from "./x402ComputeBroker.ts"
 
 interface RecoveryAgentSlot {
   readonly npub: string

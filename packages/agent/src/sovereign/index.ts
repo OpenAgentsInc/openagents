@@ -8,6 +8,11 @@ export * from "./bifrostNode.ts"
 export * from "./realSparkRail.ts"
 export * from "./policyTreasurySigner.ts"
 export * from "./x402ComputeBroker.ts"
+export {
+  assertOpenAgentsGatewayForGoogleModel,
+  makeOpenAgentsCloudBackend,
+  resolveOpenAgentsCloudBearer
+} from "./sovereignCloudBackend.ts"
 export * from "./nip90ComputeDvm.ts"
 export * from "./relayDkgAndReshare.ts"
 export * from "./thresholdSparkVault.ts"
@@ -17,3 +22,4 @@ export * from "./daveTraceBroker.ts"
 export * from "./multiAgentTrio.ts"
 export * from "./mainnetTrioCoordinator.ts"
 export * from "./mainnetMissionRunner.ts"
+export * from "./pluginHostBridge.ts"

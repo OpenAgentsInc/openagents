@@ -36,7 +36,9 @@ export const DOMAIN_FIRST_PARTY_PLUGIN_IDS = {
   notebooks: "psionic/oa-notebooks",
   pdf: "psionic/oa-pdf",
   scheduler: "psionic/oa-scheduler",
-  containers: "psionic/oa-containers"
+  containers: "psionic/oa-containers",
+  sovereign: "psionic/oa-sovereign",
+  traceSeller: "psionic/oa-trace-seller"
 } as const
 
 export type DomainFirstPartyPluginId =
@@ -370,7 +372,17 @@ export function getToolOwnerPluginId(toolName: string): AnyFirstPartyPluginId | 
   if (clean.startsWith("rsi_")) {
     return CORE_PLUGIN_IDS.goalsRsi
   }
-  if (clean.startsWith("wallet_") || clean.startsWith("trace_seller")) {
+  if (clean.startsWith("sovereign_")) {
+    return DOMAIN_FIRST_PARTY_PLUGIN_IDS.sovereign
+  }
+  if (
+    clean.startsWith("dave_") ||
+    clean.startsWith("trace_seller") ||
+    clean.startsWith("spark_wallet_")
+  ) {
+    return DOMAIN_FIRST_PARTY_PLUGIN_IDS.traceSeller
+  }
+  if (clean.startsWith("wallet_")) {
     return CORE_PLUGIN_IDS.cloudCommerce
   }
   return undefined

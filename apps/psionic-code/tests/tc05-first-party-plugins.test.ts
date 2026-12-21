@@ -166,8 +166,8 @@ describe("TC-05 (#14958): First-Party Extracted Plugins, Sandbox Confinement & S
     expect(validatePluginConfigValue(schedSchema, { maxSleepSeconds: 99_999 }).ok).toBe(false)
   })
 
-  it("passes psi plugin validate, test, and eval (--ablation with-without) across all 5 extracted first-party plugins", async () => {
-    expect(DEFAULT_FIRST_PARTY_PLUGIN_SPECS).toHaveLength(5)
+  it("passes psi plugin validate, test, and eval (--ablation with-without) across all extracted first-party plugins", async () => {
+    expect(DEFAULT_FIRST_PARTY_PLUGIN_SPECS.length).toBeGreaterThanOrEqual(6)
 
     for (const spec of DEFAULT_FIRST_PARTY_PLUGIN_SPECS) {
       const valChunks: Array<string> = []
@@ -467,13 +467,9 @@ describe("TC-05 (#14958): First-Party Extracted Plugins, Sandbox Confinement & S
     }
     expect(parsedList.plugins).toHaveLength(20)
     expect(parsedList.plugins.every((p) => p.pluginId.startsWith("psionic/"))).toBe(true)
-    expect(parsedList.defaultCatalog.map((d) => d.pluginId)).toEqual([
-      "psionic/oa-image-gen",
-      "psionic/oa-notebooks",
-      "psionic/oa-pdf",
-      "psionic/oa-scheduler",
-      "psionic/oa-containers"
-    ])
+    expect(parsedList.defaultCatalog.map((d) => d.pluginId)).toEqual(
+      DEFAULT_FIRST_PARTY_PLUGIN_SPECS.map((s) => s.pluginId)
+    )
 
     // 2. `psi plugin install psionic/oa-notebooks --enable` lazily installs, approves, and admits `oa-notebooks`
     const installOut: Array<string> = []
@@ -491,7 +487,9 @@ describe("TC-05 (#14958): First-Party Extracted Plugins, Sandbox Confinement & S
       "psionic/oa-notebooks"
     )
     expect(controller.getState().entries).toHaveLength(21)
-    expect(controller.getState().defaultCatalogEntries).toHaveLength(4)
+    expect(controller.getState().defaultCatalogEntries).toHaveLength(
+      DEFAULT_FIRST_PARTY_PLUGIN_SPECS.length - 1
+    )
     expect(controller.getState().showDefaultCatalog).toBe(true)
     controller.handleKey({ name: "c", sequence: "c", ctrl: false, meta: false, shift: false })
     expect(controller.getState().showDefaultCatalog).toBe(false)

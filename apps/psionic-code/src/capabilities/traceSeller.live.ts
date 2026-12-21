@@ -45,7 +45,9 @@ import {
   type PluginEvalReport, type PluginValidateReport, type PsionicGymEvalCase, type PsionicGymEvalSuite
 } from "../plugins/eval/runner.ts"
 import { computeManifestStartupEstimatedTokens, estimatePluginTokens, sanitizeSlugSegment, sha256HexUtf8 } from "../plugins/manifest.ts"
+import { installDefaultFirstPartyPlugin } from "../plugins/defaultCatalog.ts"
 import { scanSkillMarkdown, scrubUntrustedMarkdownInterpolations } from "../plugins/skillScan.ts"
+import { loadHostTrustLedger, setHostPluginEnablement } from "../plugins/trustStore.ts"
 import type { WorkspaceTool, WorkspaceToolContext, WorkspaceToolOutput, WorkspaceToolParameters } from "../tools/workspaceTools.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import type {
@@ -1323,8 +1325,69 @@ function makeSessionTraceSellerHost(options: CreateSessionTraceSellerHostOptions
     return activeOrchestratorPromise
   }
 
+  const isDisabledInHostPluginLedger = (): boolean => {
+    if (options.skipPlugins) return false
+    try {
+      const ledger = loadHostTrustLedger({ homeDir: effectiveHome })
+      if (
+        ledger.scopedRules.admin.disabled.includes("psionic/oa-trace-seller") ||
+        ledger.scopedRules.user.disabled.includes("psionic/oa-trace-seller") ||
+        ledger.scopedRules.profile.disabled.includes("psionic/oa-trace-seller")
+      ) {
+        return true
+      }
+      return (
+        ledger.disableAllDefaults === true &&
+        !ledger.scopedRules.user.enabled.includes("psionic/oa-trace-seller") &&
+        !ledger.scopedRules.admin.enabled.includes("psionic/oa-trace-seller")
+      )
+    } catch {
+      return false
+    }
+  }
+
   const isPluginEnabled = (): boolean =>
-    isTraceSellerFeatureEnabled(effectivePsionicVersion(), process.env) && readConfigSyncFromDir(dir).enabled === true
+    isTraceSellerFeatureEnabled(effectivePsionicVersion(), process.env) &&
+    !isDisabledInHostPluginLedger() &&
+    readConfigSyncFromDir(dir).enabled === true
+
+  const dispatchModTool = (
+    toolName: string,
+    parsedArgs: Record<string, unknown>
+  ): Effect.Effect<unknown, string> =>
+    Effect.gen(function* () {
+      if (options.getDepth() > 0) {
+        return yield* Effect.fail(`${toolName} is restricted to the top-level session.`)
+      }
+      if (!isPluginEnabled()) {
+        return yield* Effect.fail(
+          "Trace Seller plugin is currently disabled. Run `/trace-seller enable` or enable `psionic/oa-trace-seller` in `/plugins` first."
+        )
+      }
+      const orchestrator = yield* Effect.tryPromise({
+        try: () => getOrBootOrchestrator(),
+        catch: (err) => (err instanceof Error ? err.message : String(err))
+      })
+      return yield* dispatchTraceSellerToolCall(orchestrator, toolName, parsedArgs).pipe(
+        Effect.tap(() =>
+          toolName === "dave_sell" || toolName === "trace_seller_sell"
+            ? Effect.promise(() =>
+                refreshMainPsionicWalletAfterSettlement({
+                  dir,
+                  isSimulated: Boolean(testSimulatedSparkHubOverride)
+                })
+              )
+            : Effect.void
+        ),
+        Effect.mapError((err) =>
+          err instanceof Error
+            ? err.message
+            : typeof err === "object" && err !== null && "message" in err
+              ? String((err as { readonly message: unknown }).message)
+              : String(err)
+        )
+      )
+    })
 
   const tools: ReadonlyArray<WorkspaceTool> = TRACE_SELLER_MCP_TOOLS.map((spec) => {
     const readOnly = spec.name === "trace_seller_status" || spec.name === "trace_seller_scan" || spec.name === "spark_wallet_status" || spec.name === "dave_discover"
@@ -1407,6 +1470,9 @@ function makeSessionTraceSellerHost(options: CreateSessionTraceSellerHostOptions
           acceptedTermsVersion: TRACE_PURCHASE_TERMS_VERSION, acceptedTermsSha256: TRACE_PURCHASE_TERMS_V1_SHA256,
           acceptedTermsAtMs: Date.now(), agentPubkeyHex: id.pubkeyHex, agentNpub: id.npub
         })
+        if (!options.skipPlugins) {
+          try { installDefaultFirstPartyPlugin("psionic/oa-trace-seller", { homeDir: effectiveHome, enable: true, approveCapabilities: true }) } catch { /* ignore */ }
+        }
         void resetOrchestrator()
         options.onPluginStateChanged?.()
         return {
@@ -1421,6 +1487,9 @@ function makeSessionTraceSellerHost(options: CreateSessionTraceSellerHostOptions
       }
       if (sub === "disable") {
         writeConfigSyncToDir(dir, { ...readConfigSyncFromDir(dir), enabled: false })
+        if (!options.skipPlugins) {
+          try { setHostPluginEnablement({ pluginId: "psionic/oa-trace-seller", scope: "user", enabled: false }, { homeDir: effectiveHome }) } catch { /* ignore */ }
+        }
         void resetOrchestrator()
         options.onPluginStateChanged?.()
         return { kind: "output", text: "Trace Seller plugin disabled. Trace Seller & Spark wallet tools are now unmounted." }
@@ -1459,6 +1528,7 @@ function makeSessionTraceSellerHost(options: CreateSessionTraceSellerHostOptions
         isEnabled: isPluginEnabled(),
         defaultVisibility: readConfigSyncFromDir(dir).defaultVisibility
       }),
+    dispatchModTool,
     dispose: resetOrchestrator
   }
 }

@@ -8,10 +8,8 @@ import {
 } from "./policyTreasurySigner.ts"
 import type { SovereignSettlementRail } from "./realSparkRail.ts"
 import type { SovereignCoreEngine } from "./sovereignCoreWasm.ts"
-import {
-  makeOpenAiCompatibleBackend,
-  type LlmInferenceBackend
-} from "./x402ComputeBroker.ts"
+import { makeOpenAiCompatibleBackend } from "./sovereignCloudBackend.ts"
+import type { LlmInferenceBackend } from "./x402ComputeBroker.ts"
 
 export { makeOpenAiCompatibleBackend, type LlmInferenceBackend }
 

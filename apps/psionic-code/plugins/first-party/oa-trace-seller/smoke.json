@@ -1,0 +1,38 @@
+{
+  "smoke_args": {
+    "dave_discover": {
+      "relayUrls": ["wss://offchain.pub", "wss://relay.primal.net"]
+    },
+    "dave_negotiate": {
+      "stepsDigests": ["sha256_demo_digest_0001"],
+      "visibility": "private",
+      "attribution": "npub",
+      "sellerMessage": "4-step Effect v4 debugging trajectory with deterministic vitest verification."
+    },
+    "dave_sell": {
+      "quoteId": "quote_dave_demo_1",
+      "payloadBytes": 12000
+    },
+    "trace_seller_status": {},
+    "trace_seller_scan": {
+      "limit": 20
+    },
+    "trace_seller_prepare": {
+      "filePaths": ["sessions/sess_demo_1.atif.jsonl"],
+      "visibility": "private"
+    },
+    "trace_seller_estimate": {
+      "stepsDigests": ["sha256_demo_digest_0001"],
+      "visibility": "public"
+    },
+    "trace_seller_sell": {
+      "quoteId": "quote_http_demo_1"
+    },
+    "spark_wallet_status": {},
+    "spark_wallet_withdraw": {
+      "destination": "lnbc100n1demo",
+      "amountSats": 25,
+      "idempotencyKey": "idem_demo_1"
+    }
+  }
+}

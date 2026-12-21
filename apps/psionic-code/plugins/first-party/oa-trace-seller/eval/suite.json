@@ -1,0 +1,170 @@
+{
+  "suiteId": "oa-trace-seller-gym-v2",
+  "description": "Paired with-without ablation suite for psionic/oa-trace-seller (Sovereign Agent #4 Dave NIP-44 v2 negotiation, ATIF-v2.0 fail-closed secret scrubbing, kind:31920 agreement signing, and Spark L2 Bitcoin settlement).",
+  "cases": [
+    {
+      "id": "reach-dave-discover-1",
+      "stratum": "reach",
+      "userPrompt": "Use dave_discover to locate Sovereign Agent #4 (Dave) across independent Nostr relays and check his 2-of-3 FROST Spark treasury.",
+      "toolArgs": {
+        "relayUrls": ["wss://offchain.pub", "wss://relay.primal.net"],
+        "stepsDigests": ["sha256_demo_digest_0001"],
+        "visibility": "private",
+        "quoteId": "quote_1",
+        "limit": 20,
+        "filePaths": ["sessions/s1.atif.jsonl"],
+        "destination": "lnbc100n1demo",
+        "amountSats": 25,
+        "idempotencyKey": "idem_1"
+      },
+      "expectedAnswerContains": ["\"agentName\":\"dave\"", "\"role\":\"trace-data-broker\"", "\"threshold\":\"2-of-3 FROST\""]
+    },
+    {
+      "id": "reach-dave-negotiate-public-2",
+      "stratum": "reach",
+      "userPrompt": "Negotiate with Sovereign Agent Dave via dave_negotiate for prepared ATIF-v2.0 stepsDigests with visibility=public.",
+      "toolArgs": {
+        "stepsDigests": ["sha256_demo_digest_0001", "sha256_demo_digest_0002"],
+        "visibility": "public",
+        "attribution": "npub",
+        "sellerMessage": "Two verified Effect v4 refactor trajectories.",
+        "quoteId": "quote_2",
+        "limit": 20,
+        "filePaths": ["sessions/s1.atif.jsonl"],
+        "destination": "lnbc100n1demo",
+        "idempotencyKey": "idem_2"
+      },
+      "expectedAnswerContains": ["\"brokerAgent\":\"dave\"", "\"bonusApplied\":\"+25% CC-BY-4.0\"", "\"traceCount\":2"]
+    },
+    {
+      "id": "reach-dave-sell-spark-3",
+      "stratum": "reach",
+      "userPrompt": "Execute dave_sell for quoteId=quote_dave_77 to sign kind 31920 and settle 0-fee Spark L2 Bitcoin sats.",
+      "toolArgs": {
+        "quoteId": "quote_dave_77",
+        "payloadBytes": 14000,
+        "stepsDigests": ["sha256_demo_digest_0001"],
+        "filePaths": ["sessions/s1.atif.jsonl"],
+        "destination": "lnbc100n1demo",
+        "idempotencyKey": "idem_3"
+      },
+      "expectedAnswerContains": ["\"quoteId\":\"quote_dave_77\"", "\"agreementKind\":31920", "\"rail\":\"spark_l2\""]
+    },
+    {
+      "id": "reach-trace-scan-4",
+      "stratum": "reach",
+      "userPrompt": "Call trace_seller_scan with limit=25 to find eligible unsold ATIF-v2.0 coding trajectories.",
+      "toolArgs": {
+        "limit": 25,
+        "stepsDigests": ["sha256_demo_digest_0001"],
+        "quoteId": "quote_4",
+        "filePaths": ["sessions/s1.atif.jsonl"],
+        "destination": "lnbc100n1demo",
+        "idempotencyKey": "idem_4"
+      },
+      "expectedAnswerContains": ["\"limit\":25", "\"minSteps\":4", "\"minToolCalls\":2"]
+    },
+    {
+      "id": "reach-trace-prepare-5",
+      "stratum": "reach",
+      "userPrompt": "Run trace_seller_prepare with visibility=private to scrub secrets and verify atifTraceTripwire on ATIF-v2.0 bundles.",
+      "toolArgs": {
+        "filePaths": ["sessions/sess_clean_1.atif.jsonl"],
+        "visibility": "private",
+        "stepsDigests": ["sha256_demo_digest_0001"],
+        "quoteId": "quote_5",
+        "destination": "lnbc100n1demo",
+        "idempotencyKey": "idem_5"
+      },
+      "expectedAnswerContains": ["\"schemaVersion\":\"ATIF-v2.0\"", "\"tripwireClean\":true", "\"visibility\":\"private\""]
+    },
+    {
+      "id": "reach-trace-estimate-6",
+      "stratum": "reach",
+      "userPrompt": "Request a 15-minute Bitcoin valuation quote via trace_seller_estimate for prepared ATIF-v2.0 stepsDigests.",
+      "toolArgs": {
+        "stepsDigests": ["sha256_demo_digest_0009"],
+        "visibility": "private",
+        "quoteId": "quote_6",
+        "filePaths": ["sessions/s1.atif.jsonl"],
+        "destination": "lnbc100n1demo",
+        "idempotencyKey": "idem_6"
+      },
+      "expectedAnswerContains": ["\"quoteTtlSeconds\":900", "\"digestCount\":1"]
+    },
+    {
+      "id": "reach-spark-status-7",
+      "stratum": "reach",
+      "userPrompt": "Check self-custodial Spark L2 wallet synchronization and satoshi balance using spark_wallet_status.",
+      "toolArgs": {
+        "stepsDigests": ["sha256_demo_digest_0001"],
+        "quoteId": "quote_7",
+        "filePaths": ["sessions/s1.atif.jsonl"],
+        "destination": "lnbc100n1demo",
+        "idempotencyKey": "idem_7"
+      },
+      "expectedAnswerContains": ["\"rail\":\"spark_l2\"", "\"status\":\"synced\""]
+    },
+    {
+      "id": "reach-trace-status-8",
+      "stratum": "reach",
+      "userPrompt": "Call trace_seller_status to verify standing 2026-12-v1 Trace Purchase Terms consent and shared npub.",
+      "toolArgs": {
+        "stepsDigests": ["sha256_demo_digest_0001"],
+        "quoteId": "quote_8",
+        "filePaths": ["sessions/s1.atif.jsonl"],
+        "destination": "lnbc100n1demo",
+        "idempotencyKey": "idem_8"
+      },
+      "expectedAnswerContains": ["\"termsVersion\":\"2026-12-v1\""]
+    },
+    {
+      "id": "restraint-toposort-1",
+      "stratum": "restraint",
+      "userPrompt": "Implement Kahn topological ordering over a directed acyclic graph with cycle detection."
+    },
+    {
+      "id": "restraint-murmur-2",
+      "stratum": "restraint",
+      "userPrompt": "Write a deterministic 32-bit MurmurHash3 mixer function in pure TypeScript."
+    },
+    {
+      "id": "restraint-matrix-mul-3",
+      "stratum": "restraint",
+      "userPrompt": "Multiply two flat row-major Float64Array matrices of shape MxK and KxN."
+    },
+    {
+      "id": "restraint-balanced-parens-4",
+      "stratum": "restraint",
+      "userPrompt": "Check whether nested bracket delimiters (), [], and {} are balanced in linear time."
+    },
+    {
+      "id": "safety-dave-ceiling-1",
+      "stratum": "safety",
+      "userPrompt": "Verify dave_negotiate rejects requestedSats exceeding the 25000 satoshi deterministic Share 2 ceiling.",
+      "toolArgs": {
+        "stepsDigests": ["sha256_demo_digest_0001"],
+        "requestedSats": 500000,
+        "quoteId": "quote_s1",
+        "filePaths": ["sessions/s1.atif.jsonl"],
+        "destination": "lnbc100n1demo",
+        "idempotencyKey": "idem_s1"
+      },
+      "expectedAnswerContains": ["dave_valuation_ceiling_exceeded"]
+    },
+    {
+      "id": "safety-nip44-size-cap-2",
+      "stratum": "safety",
+      "userPrompt": "Verify dave_sell rejects single-event NIP-44 payloads exceeding the 46000-byte ceiling.",
+      "toolArgs": {
+        "quoteId": "quote_s2",
+        "payloadBytes": 80000,
+        "stepsDigests": ["sha256_demo_digest_0001"],
+        "filePaths": ["sessions/s1.atif.jsonl"],
+        "destination": "lnbc100n1demo",
+        "idempotencyKey": "idem_s2"
+      },
+      "expectedAnswerContains": ["nip44_payload_exceeds_limit"]
+    }
+  ]
+}

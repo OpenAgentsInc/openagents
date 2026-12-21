@@ -1,0 +1,34 @@
+{
+  "smoke_args": {
+    "sovereign_relay_health": {
+      "relayUrls": ["wss://offchain.pub", "wss://relay.primal.net"],
+      "writeQuorum": 2,
+      "timeoutMs": 3000
+    },
+    "sovereign_discover_agents": {
+      "relayUrls": ["wss://offchain.pub", "wss://relay.primal.net"],
+      "role": "auditor",
+      "limit": 10
+    },
+    "sovereign_consult_agent": {
+      "targetAgent": "carol",
+      "prompt": "Audit multi-relay surviving-peer quorum assumptions.",
+      "maxBidSats": 50,
+      "encryption": "nip44_v2"
+    },
+    "sovereign_spawn_agent": {
+      "name": "erin",
+      "role": "relay-sre-auditor",
+      "mission": "Probe independent NIP-65 relays hourly and publish signed latency receipts.",
+      "allowanceSats": 500,
+      "perOperationCapSats": 100,
+      "maxConsecutiveFailures": 3,
+      "network": "regtest",
+      "dryRun": true
+    },
+    "sovereign_x402_quote": {
+      "endpointUrl": "http://127.0.0.1:4402/x402/quote",
+      "maxSats": 100
+    }
+  }
+}

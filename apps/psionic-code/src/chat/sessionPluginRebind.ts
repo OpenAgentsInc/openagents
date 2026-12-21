@@ -22,6 +22,7 @@ import {
 } from "../plugins/corePluginContributors.ts"
 import { extractPluginMcpRegistrations } from "../plugins/mcpLoader.ts"
 import type { ReconciledPluginEntry } from "../plugins/reconciler.ts"
+import { loadHostTrustLedger } from "../plugins/trustStore.ts"
 import {
   discoverCustomSlashCommands,
   type DiscoveredCustomCommand,
@@ -65,6 +66,26 @@ export interface SessionPluginRebindCallbacks {
   readonly invalidateFrozenPrefixAndBumpEpoch: () => void
 }
 
+export function computePluginExcludedBuiltins(
+  homeDir: string | undefined,
+  skipPlugins: boolean
+): ReadonlySet<string> | undefined {
+  if (skipPlugins) return undefined
+  try {
+    const ledger = loadHostTrustLedger({ homeDir })
+    const tsDisabled =
+      ledger.scopedRules.admin.disabled.includes("psionic/oa-trace-seller") ||
+      ledger.scopedRules.user.disabled.includes("psionic/oa-trace-seller") ||
+      ledger.scopedRules.profile.disabled.includes("psionic/oa-trace-seller") ||
+      (ledger.disableAllDefaults === true &&
+        !ledger.scopedRules.user.enabled.includes("psionic/oa-trace-seller") &&
+        !ledger.scopedRules.admin.enabled.includes("psionic/oa-trace-seller"))
+    return tsDisabled ? new Set(["dave", "broker", "sell-traces", "trace-seller"]) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Atomically rebinds `ChatSession` hooks, MCP servers, slash commands, skills, agents,
  * assembled tools, and frozen Turn-0 prefix cache when plugins are enabled/disabled mid-session.
@@ -101,6 +122,7 @@ export function applyLiveSessionPluginRebind(
   cb.reloadSkills()
   cb.setCommandRegistry(
     new CommandRegistry({
+      excludedBuiltins: computePluginExcludedBuiltins(cb.homeDir, cb.skipPluginsOrBare),
       customCommands: nextCustomCommands,
       skills: cb.getAllDiscoveredSkills()
     })

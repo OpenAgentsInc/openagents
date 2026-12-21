@@ -41,16 +41,8 @@ import {
   selectNextPrimaryModel,
   type CyclePrimaryModelResult
 } from "./primaryModelCycle.ts"
-import {
-  computeSessionActivePluginSnapshot,
-  filterWorkspaceToolsByPluginSnapshot,
-  type SessionActivePluginSnapshot
-} from "../plugins/corePluginContributors.ts"
-import {
-  applyLiveSessionPluginRebind,
-  rebuildSessionNestedInstructionTracker,
-  rebuildSessionToolsWithPlugins
-} from "./sessionPluginRebind.ts"
+import { computeSessionActivePluginSnapshot, filterWorkspaceToolsByPluginSnapshot, type SessionActivePluginSnapshot } from "../plugins/corePluginContributors.ts"
+import { applyLiveSessionPluginRebind, computePluginExcludedBuiltins, rebuildSessionNestedInstructionTracker, rebuildSessionToolsWithPlugins } from "./sessionPluginRebind.ts"
 import { discoverCustomAgentProfiles, type CustomAgentProfile } from "../agents/customProfiles.ts"
 import type { ImplicitTeamManager } from "../agents/team.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
@@ -856,7 +848,7 @@ export class ChatSession {
       enterprisePolicy: this.enterprisePolicy,
       getPermissionMode: () => this.permissionMode,
       getConfiguredRules: () => this.configuredPermissionRules,
-      credentialVault: this.credentialVault, cronScheduler: this.cronScheduler, sleepWakeupBus: this.sleepWakeupBus, taskRuntime: this.taskRuntime, readPdfOptions: sessionOptions?.readPdfOptions as CreateReadPdfToolOptions | undefined, getEndpointProvider: () => this.endpoint.provider,
+      credentialVault: this.credentialVault, cronScheduler: this.cronScheduler, sleepWakeupBus: this.sleepWakeupBus, taskRuntime: this.taskRuntime, readPdfOptions: sessionOptions?.readPdfOptions as CreateReadPdfToolOptions | undefined, getEndpointProvider: () => this.endpoint.provider, getFetchImpl: () => this.activeTurnFetchImpl ?? this.hookFetchImpl, getTraceSellerHost: () => this.traceSellerHost,
       onPluginsChanged: (entries) => {
         this.handlePluginsChanged(entries)
       }
@@ -1092,6 +1084,7 @@ export class ChatSession {
       this.permissionMode = startupArtifacts.startupPermissionModeOverride
     }
     this.commandRegistry = new CommandRegistry({
+      excludedBuiltins: computePluginExcludedBuiltins(this.homeDir, this.depth > 0 || bareIsolation.enabled),
       customCommands: this.customCommands,
       skills: this.allDiscoveredSkills
     })
@@ -1128,7 +1121,7 @@ export class ChatSession {
       hookFetchImpl: this.hookFetchImpl,
       hookLookupImpl: this.hookLookupImpl,
       getActiveTurnFetchImpl: () => this.activeTurnFetchImpl,
-      getActiveTurnApprovalHandler: () => this.activeTurnApprovalHandler,
+      getActiveTurnApprovalHandler: () => this.activeTurnApprovalHandler, getPermissionMode: () => this.permissionMode,
       getEndpoint: () => this.endpoint,
       getCloudAuth: () => this.cloudAuth,
       getCwd: () => this.cwd,
@@ -1231,14 +1224,10 @@ export class ChatSession {
     this.traceSellerHost =
       typeof __PSIONIC_FEATURE_TRACE_SELLER__ !== "undefined" && __PSIONIC_FEATURE_TRACE_SELLER__
         ? traceSellerCapabilities.createSessionTraceSellerHost({
-            cwd: this.cwd,
-            homeDir: this.homeDir,
-            getDepth: () => this.depth,
-            getCloudAuth: () => this.cloudAuth,
-            getPermissionMode: () => this.permissionMode,
-            getActiveApprovalHandler: () => this.activeTurnApprovalHandler,
-            getFetchImpl: () => this.activeTurnFetchImpl,
-            onPluginStateChanged: () => this.rebuildTools()
+            cwd: this.cwd, homeDir: this.homeDir, getDepth: () => this.depth, getCloudAuth: () => this.cloudAuth,
+            getPermissionMode: () => this.permissionMode, getActiveApprovalHandler: () => this.activeTurnApprovalHandler,
+            getFetchImpl: () => this.activeTurnFetchImpl, skipPlugins: this.depth > 0 || bareIsolation.enabled,
+            onPluginStateChanged: () => { this.pluginRuntime.reload() }
           })
         : undefined
 
@@ -1285,6 +1274,7 @@ export class ChatSession {
       createChildSession: createManagedChildSession,
       delegationHost: this.delegationHost,
       traceSellerHost: this.traceSellerHost,
+      isTraceSellerPluginAdmitted: () => this.pluginRuntime.getAdmittedSnapshots().some((s) => s.pluginId === "psionic/oa-trace-seller"),
       modWorker: () => this.pluginRuntime.getModWorkerSupervisor(),
       ensurePluginRuntimeReady: () => this.ensurePluginRuntimeSubsystems(),
       credentialVault: this.credentialVault

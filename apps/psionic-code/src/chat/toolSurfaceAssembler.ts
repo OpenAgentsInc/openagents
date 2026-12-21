@@ -406,6 +406,7 @@ export interface CreateStaticExtraBuiltinsDeps {
   readonly hookLookupImpl: WebFetchDnsLookup | undefined
   readonly getActiveTurnFetchImpl: () => typeof fetch | undefined
   readonly getActiveTurnApprovalHandler?: (() => StructuredToolApprovalHandler | undefined) | undefined
+  readonly getPermissionMode?: (() => string) | undefined
   readonly getEndpoint: () => ChatEndpoint
   readonly getCloudAuth: () => OpenAgentsStoredAuth | undefined
   readonly getCwd: () => string
@@ -699,7 +700,10 @@ export function createStaticExtraBuiltins(
       taskRuntime: deps.taskRuntime,
       getCloudAuth: deps.getCloudAuth,
       homeDir: deps.homeDir,
-      getFetchImpl: () => deps.getActiveTurnFetchImpl() ?? deps.hookFetchImpl
+      getFetchImpl: () => deps.getActiveTurnFetchImpl() ?? deps.hookFetchImpl,
+      getDepth: () => deps.depth,
+      getPermissionMode: deps.getPermissionMode,
+      getActiveApprovalHandler: deps.getActiveTurnApprovalHandler
     })
   }
   if (deps.depth !== 0) return { extraBuiltins, getAdmittedFirstPartyTools }

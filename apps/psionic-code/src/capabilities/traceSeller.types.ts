@@ -10,6 +10,7 @@
  *
  * CRITICAL: Uses `import type` ONLY (`0` runtime bytes, `0` wire schema literals).
  */
+import type * as Effect from "effect/Effect"
 import type {
   NipAtifLineageV1,
   PluginDependencyRef,
@@ -42,12 +43,16 @@ export interface SessionTraceSellerHost {
   readonly executeTraceSellerSlashSync: (rawArgs: string) => TraceSellerSlashOutcome
   readonly executeSellTracesSlashSync: (rawArgs: string) => TraceSellerSlashOutcome
   readonly executeDaveSlashSync: (rawArgs: string) => TraceSellerSlashOutcome
+  readonly dispatchModTool?:
+    | ((toolName: string, args: Record<string, unknown>) => Effect.Effect<unknown, string>)
+    | undefined
   readonly dispose: () => Promise<void>
 }
 
 export interface CreateSessionTraceSellerHostOptions {
   readonly cwd: string
   readonly homeDir?: string | undefined
+  readonly skipPlugins?: boolean | undefined
   readonly getDepth: () => number
   readonly getCloudAuth: () => OpenAgentsStoredAuth | undefined
   readonly getPermissionMode: () => AgentPermissionMode

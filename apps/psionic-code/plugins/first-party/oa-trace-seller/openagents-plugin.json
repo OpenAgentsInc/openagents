@@ -1,0 +1,59 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/oa-trace-seller",
+  "namespace": "psionic",
+  "name": "oa-trace-seller",
+  "version": "1.0.0",
+  "description": "Sovereign Agent #4 (Dave) NIP-44 v2 trace negotiation, fail-closed ATIF-v2.0 secret redaction, kind:31920 BIP-340 sale agreements, and 0-fee Spark L2 Bitcoin settlement.",
+  "license": "MITNC-1.0",
+  "trustTier": "sandboxed-mod",
+  "startupEstimatedTokens": 609,
+  "pricing": {
+    "mode": "free",
+    "priceUsdMicros": 0,
+    "priceMsat": 0,
+    "depShareBps": 0,
+    "platformShareBps": 0
+  },
+  "capabilities": {
+    "skills": [
+      {
+        "id": "sell-traces",
+        "path": "skills/sell-traces/SKILL.md",
+        "estimatedTokens": 466
+      }
+    ],
+    "commands": [
+      {
+        "id": "dave",
+        "path": "commands/dave.md"
+      },
+      {
+        "id": "broker",
+        "path": "commands/broker.md"
+      },
+      {
+        "id": "sell-traces",
+        "path": "commands/sell-traces.md"
+      },
+      {
+        "id": "trace-seller",
+        "path": "commands/trace-seller.md"
+      }
+    ],
+    "mods": [
+      {
+        "id": "trace-seller-mod",
+        "entry": "mods/index.js",
+        "sha256": "aa9c67b7a010a5574190448afad516d74522c8bbe95b49a53e2e125f6e4938f0"
+      }
+    ],
+    "evalSuites": [
+      {
+        "id": "gym-v2",
+        "path": "eval/suite.json",
+        "suiteDigest": "9b4cc7ce75e6bc93e5f0da96a3be24714ba5694b020798805e3cf3cdb1627f8f"
+      }
+    ]
+  }
+}

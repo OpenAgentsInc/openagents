@@ -192,13 +192,9 @@ function isBundledFirstPartyReleaseDigest(pluginId: string, releaseDigest: strin
       fs.existsSync(path.join(c, "oa-notebooks", "openagents-plugin.json"))
     )
     if (root) {
-      for (const slug of [
-        "oa-image-gen",
-        "oa-notebooks",
-        "oa-pdf",
-        "oa-scheduler",
-        "oa-containers"
-      ]) {
+      for (const ent of fs.readdirSync(root, { withFileTypes: true })) {
+        if (!ent.isDirectory()) continue
+        const slug = ent.name
         const dir = path.join(root, slug)
         if (fs.existsSync(path.join(dir, "openagents-plugin.json"))) {
           try {

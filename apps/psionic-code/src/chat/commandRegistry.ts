@@ -3280,6 +3280,7 @@ export class CommandRegistry {
 
   constructor(options: {
     readonly builtins?: ReadonlyArray<CommandDescriptor> | undefined
+    readonly excludedBuiltins?: ReadonlySet<string> | undefined
     readonly customCommands?: ReadonlyArray<DiscoveredCustomCommand> | undefined
     readonly skills?: ReadonlyArray<DiscoveredSkillEntry> | undefined
     readonly modalHandlers?: ReadonlyMap<string, CommandModalDispatcher> | undefined
@@ -3291,6 +3292,7 @@ export class CommandRegistry {
     }
     const builtins = options.builtins ?? BUILTIN_COMMANDS
     for (const descriptor of builtins) {
+      if (options.excludedBuiltins?.has(descriptor.name)) continue
       const handler =
         BUILTIN_COMMAND_HANDLERS[descriptor.name] ??
         (descriptor.name === "trust" ? TRUST_COMMAND_HANDLER : undefined) ??

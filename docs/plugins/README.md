@@ -68,15 +68,17 @@ Every manifest declares an explicit `trustTier` validated by `assertCapabilities
 
 ## 5. Curated `psionic-defaults` First-Party Plugins
 
-To keep Psionic Code's cold-start graph and Turn-0 tool catalog lean (`TC-05`), five specialized tool groups ship as decoupled `sandboxed-mod` packages under `apps/psionic-code/plugins/first-party/` (`src/cli.ts` imports `0` plugin source modules at boot):
+To keep Psionic Code's cold-start graph and Turn-0 tool catalog lean (`TC-05`, `ZC-07`, `ZC-08`), seven specialized tool groups ship as decoupled `sandboxed-mod` packages under `apps/psionic-code/plugins/first-party/` (`src/cli.ts` imports `0` plugin source modules at boot, and `local-psionic` dead-code-eliminates `psionic/oa-trace-seller` via `__PSIONIC_FEATURE_TRACE_SELLER__`):
 
-| Plugin ID | Directory | Registered Tools | Bundled Skill |
+| Plugin ID | Directory | Registered Tools | Bundled Skill & Commands |
 |---|---|---|---|
 | `psionic/oa-image-gen` | `plugins/first-party/oa-image-gen/` | `generate_image` | `skills/image-gen/SKILL.md` |
 | `psionic/oa-notebooks` | `plugins/first-party/oa-notebooks/` | `notebook_read`, `notebook_edit` | `skills/notebooks/SKILL.md` |
 | `psionic/oa-pdf` | `plugins/first-party/oa-pdf/` | `read_pdf` | `skills/pdf-reader/SKILL.md` |
 | `psionic/oa-scheduler` | `plugins/first-party/oa-scheduler/` | `cron_create`, `cron_list`, `cron_delete`, `sleep` | `skills/scheduler/SKILL.md` |
 | `psionic/oa-containers` | `plugins/first-party/oa-containers/` | `container_logs`, `read_image`, `vnc_screenshot`, `vnc_action` | `skills/container-ops/SKILL.md` |
+| `psionic/oa-sovereign` | `plugins/first-party/oa-sovereign/` | `sovereign_relay_health`, `sovereign_discover_agents`, `sovereign_consult_agent`, `sovereign_spawn_agent`, `sovereign_x402_quote` | `skills/sovereign-agents/SKILL.md`, `/sovereign`, `/spawn-agent`, `/consult-trio` |
+| `psionic/oa-trace-seller` | `plugins/first-party/oa-trace-seller/` | `dave_discover`, `dave_negotiate`, `dave_sell`, `trace_seller_status`, `trace_seller_scan`, `trace_seller_prepare`, `trace_seller_estimate`, `trace_seller_sell`, `spark_wallet_status`, `spark_wallet_withdraw` | `skills/sell-traces/SKILL.md`, `/dave`, `/broker`, `/sell-traces`, `/trace-seller` |
 
 Every first-party package ships a full production layout (`openagents-plugin.json`, `config.schema.json`, `mods/index.js`, `skills/*/SKILL.md`, `smoke.json`, `tests/contracts.json`, and `eval/suite.json`).
 

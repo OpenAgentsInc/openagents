@@ -1348,6 +1348,7 @@ export function createSessionTeamAndSubagentSubsystems(deps: {
   ) => import("./subagent.ts").SubagentSessionLike
   readonly delegationHost?: SessionDelegationHost | undefined
   readonly traceSellerHost?: SessionTraceSellerHost | undefined
+  readonly isTraceSellerPluginAdmitted?: (() => boolean) | undefined
   readonly modWorker?: (() => ModWorkerSupervisor | undefined) | ModWorkerSupervisor | undefined
   readonly ensurePluginRuntimeReady?: (() => Promise<void>) | undefined
   readonly credentialVault?: SessionCredentialVaultManager | undefined
@@ -1529,7 +1530,8 @@ export function createSessionTeamAndSubagentSubsystems(deps: {
     __PSIONIC_FEATURE_TRACE_SELLER__ &&
     depth === 0 &&
     traceSellerCapabilities.traceSellerEnabled &&
-    deps.traceSellerHost
+    deps.traceSellerHost &&
+    !deps.isTraceSellerPluginAdmitted?.()
   ) {
     for (const tsTool of deps.traceSellerHost.getTools()) {
       if (!resolvedTools.some((t) => t.name === tsTool.name)) {

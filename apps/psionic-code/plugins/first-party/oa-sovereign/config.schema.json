@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "psionic/oa-sovereign settings",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "defaultNetwork": {
+      "type": "string",
+      "enum": ["mainnet", "regtest"],
+      "default": "mainnet"
+    },
+    "relayUrls": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 16
+    },
+    "writeQuorum": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 8,
+      "default": 2
+    },
+    "probeTimeoutMs": {
+      "type": "integer",
+      "minimum": 500,
+      "maximum": 30000,
+      "default": 5000
+    },
+    "maxConsultationSats": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000,
+      "default": 1000
+    },
+    "maxSpawnSeedSats": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 250000,
+      "default": 5000
+    }
+  }
+}

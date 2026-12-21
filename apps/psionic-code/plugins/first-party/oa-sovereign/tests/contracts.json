@@ -1,0 +1,69 @@
+{
+  "assertions": [
+    {
+      "id": "sov-relay-bad-scheme",
+      "toolName": "sovereign_relay_health",
+      "args": { "relayUrls": ["https://not-a-ws-relay.example"] },
+      "expectError": true
+    },
+    {
+      "id": "sov-vault-kind-blocked",
+      "toolName": "sovereign_relay_health",
+      "args": { "probeKinds": [38005] },
+      "expectError": true
+    },
+    {
+      "id": "sov-nip04-refused",
+      "toolName": "sovereign_consult_agent",
+      "args": {
+        "targetAgent": "bob",
+        "prompt": "Check Bifrost signing nonce cache",
+        "encryption": "nip04"
+      },
+      "expectError": true
+    },
+    {
+      "id": "sov-spawn-vague-mission",
+      "toolName": "sovereign_spawn_agent",
+      "args": {
+        "name": "bot1",
+        "role": "assistant",
+        "mission": "general assistant"
+      },
+      "expectError": true
+    },
+    {
+      "id": "sov-spawn-widening-cap",
+      "toolName": "sovereign_spawn_agent",
+      "args": {
+        "name": "erin",
+        "role": "auditor",
+        "mission": "Verify deterministic Coax mutation scores on PRs and sign attestations.",
+        "allowanceSats": 2000,
+        "perOperationCapSats": 250,
+        "sponsorMaxAllowanceSats": 500
+      },
+      "expectError": true
+    },
+    {
+      "id": "sov-spawn-valid-lineage",
+      "toolName": "sovereign_spawn_agent",
+      "args": {
+        "name": "erin",
+        "role": "relay-sre",
+        "mission": "Continuously benchmark NIP-65 relay quorum latency and publish NIP-66 metrics.",
+        "allowanceSats": 600,
+        "perOperationCapSats": 150,
+        "sponsorMaxAllowanceSats": 1000,
+        "network": "regtest",
+        "dryRun": true
+      },
+      "expectedSubset": {
+        "ok": true,
+        "lineageSchema": "openagents.sovereign-lineage.v1",
+        "threshold": "2-of-3 FROST",
+        "name": "erin"
+      }
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "assertions": [
+    {
+      "id": "dave-negotiate-empty-digests",
+      "toolName": "dave_negotiate",
+      "args": { "stepsDigests": [] },
+      "expectError": true
+    },
+    {
+      "id": "dave-negotiate-over-ceiling",
+      "toolName": "dave_negotiate",
+      "args": {
+        "stepsDigests": ["sha256_demo_digest_0001"],
+        "requestedSats": 999999
+      },
+      "expectError": true
+    },
+    {
+      "id": "dave-sell-oversized-nip44",
+      "toolName": "dave_sell",
+      "args": {
+        "quoteId": "quote_1",
+        "payloadBytes": 90000
+      },
+      "expectError": true
+    },
+    {
+      "id": "prepare-traversal-blocked",
+      "toolName": "trace_seller_prepare",
+      "args": {
+        "filePaths": ["../outside/secret.jsonl"]
+      },
+      "expectError": true
+    },
+    {
+      "id": "dave-negotiate-public-bonus",
+      "toolName": "dave_negotiate",
+      "args": {
+        "stepsDigests": ["sha256_demo_digest_0001"],
+        "visibility": "public",
+        "attribution": "npub",
+        "sellerMessage": "Verified multi-file TypeScript refactor trace."
+      },
+      "expectedSubset": {
+        "ok": true,
+        "brokerAgent": "dave",
+        "visibility": "public",
+        "deterministicShare2Verified": true
+      }
+    }
+  ]
+}

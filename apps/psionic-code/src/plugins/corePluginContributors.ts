@@ -189,6 +189,22 @@ export function computeSessionActivePluginSnapshot(input: {
       activeSet.has(CORE_PLUGIN_IDS.shell) ||
       activeSet.has(CORE_PLUGIN_IDS.filesystem))
 
+  const traceSellerExplicitlyDisabled =
+    cliSettings.disabled.some((pat) =>
+      matchesPluginSelector(pat, DOMAIN_FIRST_PARTY_PLUGIN_IDS.traceSeller)
+    ) ||
+    Boolean(
+      input.reconciledCatalog?.diagnostics.some(
+        (d) =>
+          d.code === "DISABLED_BY_SCOPE" &&
+          d.pluginId === DOMAIN_FIRST_PARTY_PLUGIN_IDS.traceSeller
+      )
+    )
+  const isTraceSellerAllowed =
+    !traceSellerExplicitlyDisabled &&
+    (activeSet.has(DOMAIN_FIRST_PARTY_PLUGIN_IDS.traceSeller) ||
+      activeSet.has(CORE_PLUGIN_IDS.cloudCommerce))
+
   const bareModelMode = activeSet.size === 0
   const isBatchRouterEnabled = activeSet.has(CORE_PLUGIN_IDS.batchRouter)
 
@@ -204,6 +220,9 @@ export function computeSessionActivePluginSnapshot(input: {
       }
       if (owner === DOMAIN_FIRST_PARTY_PLUGIN_IDS.containers) {
         return isContainerToolsAllowed
+      }
+      if (owner === DOMAIN_FIRST_PARTY_PLUGIN_IDS.traceSeller) {
+        return isTraceSellerAllowed
       }
       return activeSet.has(owner)
     },

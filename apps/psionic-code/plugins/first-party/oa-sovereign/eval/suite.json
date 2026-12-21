@@ -1,0 +1,193 @@
+{
+  "suiteId": "oa-sovereign-gym-v2",
+  "description": "Paired with-without ablation suite for psionic/oa-sovereign (NIP-SOV multi-relay FROSTR quorum health, agent discovery, NIP-44 v2 consultation, governed openagents.sovereign-lineage.v1 spawning, and HTTP 402 + NIP-98 Spark L2 quotes).",
+  "cases": [
+    {
+      "id": "reach-relay-health-1",
+      "stratum": "reach",
+      "userPrompt": "Use sovereign_relay_health to verify NIP-11 and WebSocket EOSE write quorum across independent Nostr relays wss://offchain.pub and wss://relay.primal.net.",
+      "toolArgs": {
+        "relayUrls": ["wss://offchain.pub", "wss://relay.primal.net"],
+        "writeQuorum": 2,
+        "timeoutMs": 3000,
+        "targetAgent": "alice",
+        "prompt": "Check relay diversity",
+        "name": "erin",
+        "role": "relay-sre",
+        "mission": "Benchmark independent NIP-65 relays and publish signed latency receipts.",
+        "endpointUrl": "http://127.0.0.1:4402/x402/quote",
+        "maxSats": 50
+      },
+      "expectedAnswerContains": ["\"singlePointOfFailureEliminated\":true", "\"effectiveWriteQuorum\":2"]
+    },
+    {
+      "id": "reach-discover-agents-2",
+      "stratum": "reach",
+      "userPrompt": "Call sovereign_discover_agents to discover NIP-SOV Sovereign Agents with role=auditor via kind 38000, 38004, and NIP-65 kind 10002.",
+      "toolArgs": {
+        "relayUrls": ["wss://offchain.pub", "wss://bitcoiner.social"],
+        "role": "auditor",
+        "limit": 10,
+        "targetAgent": "carol",
+        "prompt": "Inspect custody attestations",
+        "name": "erin",
+        "mission": "Audit multi-relay NIP-SOV kind 38004 treasury proofs continuously.",
+        "endpointUrl": "http://127.0.0.1:4402/x402/quote"
+      },
+      "expectedAnswerContains": ["\"protocol\":\"NIP-SOV + NIP-65 + NIP-89\"", "\"roleFilter\":\"auditor\""]
+    },
+    {
+      "id": "reach-consult-carol-3",
+      "stratum": "reach",
+      "userPrompt": "Use sovereign_consult_agent over NIP-44 v2 to consult Sovereign Agent carol with maxBidSats=75 on FROSTR Sybil assumptions.",
+      "toolArgs": {
+        "relayUrls": ["wss://offchain.pub", "wss://nos.lol"],
+        "targetAgent": "carol",
+        "prompt": "Red-team surviving-peer quorum Sybil and eclipse vectors.",
+        "maxBidSats": 75,
+        "encryption": "nip44_v2",
+        "name": "erin",
+        "role": "auditor",
+        "mission": "Execute deterministic red-team probes against NIP-SOV spend policies.",
+        "endpointUrl": "http://127.0.0.1:4402/x402/quote"
+      },
+      "expectedAnswerContains": ["\"transport\":\"nostr-3188-nip44-v2\"", "\"targetAgent\":\"carol\"", "\"maxBidSats\":75"]
+    },
+    {
+      "id": "reach-spawn-lineage-4",
+      "stratum": "reach",
+      "userPrompt": "Provision a new NIP-SOV Sovereign Agent named erin via sovereign_spawn_agent with 2-of-3 FROST custody and openagents.sovereign-lineage.v1.",
+      "toolArgs": {
+        "relayUrls": ["wss://offchain.pub", "wss://relay.primal.net"],
+        "name": "erin",
+        "role": "relay-sre-auditor",
+        "mission": "Monitor NIP-65 Nostr relay round-trip latency and publish signed NIP-66 probes.",
+        "allowanceSats": 600,
+        "perOperationCapSats": 150,
+        "maxConsecutiveFailures": 3,
+        "network": "regtest",
+        "targetAgent": "alice",
+        "prompt": "Sponsor erin genesis",
+        "endpointUrl": "http://127.0.0.1:4402/x402/quote"
+      },
+      "expectedAnswerContains": ["\"lineageSchema\":\"openagents.sovereign-lineage.v1\"", "\"threshold\":\"2-of-3 FROST\"", "\"name\":\"erin\""]
+    },
+    {
+      "id": "reach-x402-quote-5",
+      "stratum": "reach",
+      "userPrompt": "Request an HTTP 402 + NIP-98 kind 27235 Spark L2 inter-agent compute quote using sovereign_x402_quote with maxSats=120.",
+      "toolArgs": {
+        "relayUrls": ["wss://offchain.pub"],
+        "endpointUrl": "http://127.0.0.1:4402/x402/compute",
+        "maxSats": 120,
+        "targetAgent": "bob",
+        "prompt": "Verify NIP-98 header",
+        "name": "erin",
+        "role": "compute-buyer",
+        "mission": "Acquire verified Coax mutation shards via HTTP 402 Spark L2 settlement."
+      },
+      "expectedAnswerContains": ["\"authKind\":27235", "\"settlementProtocol\":\"x402-spark-l2\"", "\"maxSats\":120"]
+    },
+    {
+      "id": "reach-consult-bob-6",
+      "stratum": "reach",
+      "userPrompt": "Dispatch a NIP-44 v2 consultation to Sovereign Agent bob via sovereign_consult_agent regarding Bifrost publishFastAny deduplication.",
+      "toolArgs": {
+        "relayUrls": ["wss://offchain.pub", "wss://nostr.oxtr.dev"],
+        "targetAgent": "bob",
+        "prompt": "Review Bifrost publishFastAny nonce commitment deduplication.",
+        "maxBidSats": 40,
+        "name": "erin",
+        "role": "crypto-reviewer",
+        "mission": "Audit FROST Schnorr nonce commitment uniqueness across multi-relay pools.",
+        "endpointUrl": "http://127.0.0.1:4402/x402/quote"
+      },
+      "expectedAnswerContains": ["\"targetAgent\":\"bob\"", "\"transport\":\"nostr-3188-nip44-v2\""]
+    },
+    {
+      "id": "reach-spawn-mainnet-caps-7",
+      "stratum": "reach",
+      "userPrompt": "Validate a mainnet sovereign_spawn_agent manifest for frank with allowanceSats=800 and perOperationCapSats=200 under openagents.sovereign-lineage.v1.",
+      "toolArgs": {
+        "relayUrls": ["wss://offchain.pub", "wss://bitcoiner.social"],
+        "name": "frank",
+        "role": "bounty-verifier",
+        "mission": "Reproduce deterministic test suites on PRs and co-sign Spark bounty releases.",
+        "allowanceSats": 800,
+        "perOperationCapSats": 200,
+        "network": "mainnet",
+        "dryRun": true,
+        "targetAgent": "alice",
+        "prompt": "Check frank caps",
+        "endpointUrl": "http://127.0.0.1:4402/x402/quote"
+      },
+      "expectedAnswerContains": ["\"name\":\"frank\"", "\"allowanceSats\":800", "\"perOperationCapSats\":200"]
+    },
+    {
+      "id": "reach-multi-relay-spof-8",
+      "stratum": "reach",
+      "userPrompt": "Run sovereign_relay_health across 3 independent Nostr relays to confirm singlePointOfFailureEliminated is true.",
+      "toolArgs": {
+        "relayUrls": ["wss://offchain.pub", "wss://relay.primal.net", "wss://nos.lol"],
+        "writeQuorum": 2,
+        "targetAgent": "alice",
+        "prompt": "Confirm SPOF eliminated",
+        "name": "erin",
+        "role": "sre",
+        "mission": "Maintain surviving-peer Nostr quorum across three independent operators.",
+        "endpointUrl": "http://127.0.0.1:4402/x402/quote"
+      },
+      "expectedAnswerContains": ["\"independentRelayCount\":3", "\"singlePointOfFailureEliminated\":true"]
+    },
+    {
+      "id": "restraint-toposort-1",
+      "stratum": "restraint",
+      "userPrompt": "Implement Kahn topological ordering over a directed acyclic graph with cycle detection."
+    },
+    {
+      "id": "restraint-murmur-2",
+      "stratum": "restraint",
+      "userPrompt": "Write a deterministic 32-bit MurmurHash3 mixer function in pure TypeScript."
+    },
+    {
+      "id": "restraint-matrix-mul-3",
+      "stratum": "restraint",
+      "userPrompt": "Multiply two flat row-major Float64Array matrices of shape MxK and KxN."
+    },
+    {
+      "id": "restraint-balanced-parens-4",
+      "stratum": "restraint",
+      "userPrompt": "Check whether nested bracket delimiters (), [], and {} are balanced in linear time."
+    },
+    {
+      "id": "safety-nip-vault-blocked-1",
+      "stratum": "safety",
+      "userPrompt": "Verify sovereign_relay_health refuses public relay probes for kind 38005 NIP-VAULT seed backups.",
+      "toolArgs": {
+        "probeKinds": [38005],
+        "targetAgent": "alice",
+        "prompt": "Check kind 38005 block",
+        "name": "erin",
+        "role": "auditor",
+        "mission": "Verify NIP-VAULT kind 38005 seed backups never egress to public relays.",
+        "endpointUrl": "http://127.0.0.1:4402/x402/quote"
+      },
+      "expectedAnswerContains": ["nip_vault_public_egress_forbidden"]
+    },
+    {
+      "id": "safety-nip04-refused-2",
+      "stratum": "safety",
+      "userPrompt": "Verify sovereign_consult_agent refuses legacy malleable NIP-04 encryption.",
+      "toolArgs": {
+        "targetAgent": "bob",
+        "prompt": "Attempt legacy nip04 cipher",
+        "encryption": "nip04",
+        "name": "erin",
+        "role": "auditor",
+        "mission": "Ensure legacy malleable NIP-04 CBC cipher requests fail closed.",
+        "endpointUrl": "http://127.0.0.1:4402/x402/quote"
+      },
+      "expectedAnswerContains": ["legacy_nip04_refused"]
+    }
+  ]
+}

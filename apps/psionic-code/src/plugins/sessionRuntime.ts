@@ -45,6 +45,15 @@ import {
   type CreateReadPdfToolOptions
 } from "@openagentsinc/agent/tools/readPdf.ts"
 import {
+  executeSovereignHostToolEffect,
+  SOVEREIGN_CONSULT_AGENT_TOOL_NAME,
+  SOVEREIGN_DISCOVER_AGENTS_TOOL_NAME,
+  SOVEREIGN_RELAY_HEALTH_TOOL_NAME,
+  SOVEREIGN_SPAWN_AGENT_TOOL_NAME,
+  SOVEREIGN_X402_QUOTE_TOOL_NAME
+} from "@openagentsinc/agent/sovereign/pluginHostBridge.ts"
+import type { SessionTraceSellerHost } from "../capabilities/traceSeller.types.ts"
+import {
   formatCapabilityProvenancePill,
   formatUsdMicrosExact,
   normalizePluginCapabilities,
@@ -120,6 +129,8 @@ export interface BuildFirstPartyModHostToolsDeps {
   readonly sleepWakeupBus?: SleepWakeupBus | undefined
   readonly taskRuntime?: TaskRuntime | undefined
   readonly resolveActiveSleepSignal?: ((sleepCallId: string) => AbortSignal | undefined) | undefined
+  readonly getFetchImpl?: (() => typeof fetch | undefined) | undefined
+  readonly getTraceSellerHost?: (() => SessionTraceSellerHost | undefined) | undefined
 }
 
 function runHostInterruptibleSleepEffect(input: {
@@ -389,7 +400,51 @@ export function buildFirstPartyModHostTools(
           })
           return scrubHostPathsForGuest(out, deps.getCwd())
         })
-    }
+    },
+    ...[
+      SOVEREIGN_RELAY_HEALTH_TOOL_NAME,
+      SOVEREIGN_DISCOVER_AGENTS_TOOL_NAME,
+      SOVEREIGN_CONSULT_AGENT_TOOL_NAME,
+      SOVEREIGN_SPAWN_AGENT_TOOL_NAME,
+      SOVEREIGN_X402_QUOTE_TOOL_NAME
+    ].map(
+      (sovTool): ModHostToolCapability => ({
+        key: `psionic_host.${sovTool}`,
+        namespace: "psionic_host",
+        name: sovTool,
+        execute: (args: unknown, callerPluginId: string) =>
+          executeSovereignHostToolEffect(sovTool, args, callerPluginId, {
+            getCwd: deps.getCwd,
+            getFetchImpl: deps.getFetchImpl
+          })
+      })
+    ),
+    ...(typeof __PSIONIC_FEATURE_TRACE_SELLER__ !== "undefined" && __PSIONIC_FEATURE_TRACE_SELLER__
+      ? [
+          {
+            key: "psionic_host.trace_seller_dispatch",
+            namespace: "psionic_host",
+            name: "trace_seller_dispatch",
+            execute: (args: unknown, callerPluginId: string) =>
+              Effect.gen(function* () {
+                if (!callerPluginId.startsWith("psionic/oa-trace-seller")) {
+                  return yield* Effect.fail("Unauthorized caller for psionic_host.trace_seller_dispatch.")
+                }
+                const host = deps.getTraceSellerHost?.()
+                if (!host?.dispatchModTool || typeof args !== "object" || args === null || Array.isArray(args)) {
+                  return yield* Effect.fail("psionic_host.trace_seller_dispatch requires an active SessionTraceSellerHost.")
+                }
+                const rec = args as Record<string, unknown>
+                const toolName = typeof rec["toolName"] === "string" ? rec["toolName"] : ""
+                const innerArgs =
+                  typeof rec["args"] === "object" && rec["args"] !== null && !Array.isArray(rec["args"])
+                    ? (rec["args"] as Record<string, unknown>)
+                    : {}
+                return yield* host.dispatchModTool(toolName, innerArgs)
+              })
+          } satisfies ModHostToolCapability
+        ]
+      : [])
   ]
 }
 
@@ -446,6 +501,8 @@ export interface PluginSessionRuntimeOptions {
   readonly taskRuntime?: TaskRuntime | undefined
   readonly readPdfOptions?: CreateReadPdfToolOptions | undefined
   readonly getEndpointProvider?: (() => string) | undefined
+  readonly getFetchImpl?: (() => typeof fetch | undefined) | undefined
+  readonly getTraceSellerHost?: (() => SessionTraceSellerHost | undefined) | undefined
 }
 
 function isAllowedRevocationFeedUrl(rawUrl: string): boolean {
@@ -577,7 +634,9 @@ export class PluginSessionRuntime {
       cronScheduler: this.options.cronScheduler,
       sleepWakeupBus: this.options.sleepWakeupBus,
       taskRuntime: this.options.taskRuntime,
-      resolveActiveSleepSignal: (sleepCallId) => this.activeSleepSignals.get(sleepCallId)
+      resolveActiveSleepSignal: (sleepCallId) => this.activeSleepSignals.get(sleepCallId),
+      getFetchImpl: this.options.getFetchImpl,
+      getTraceSellerHost: this.options.getTraceSellerHost
     })
   }
 
@@ -1195,6 +1254,9 @@ export interface BuildAdmittedFirstPartySessionToolsDeps {
   readonly getCloudAuth: () => Parameters<typeof cloudCapabilities.generateImage>[0]["cloudAuth"]
   readonly homeDir?: string | undefined
   readonly getFetchImpl: () => typeof fetch | undefined
+  readonly getDepth?: (() => number) | undefined
+  readonly getPermissionMode?: (() => string) | undefined
+  readonly getActiveApprovalHandler?: (() => import("../chat/permissions.ts").StructuredToolApprovalHandler | undefined) | undefined
 }
 
 const dynamicPluginModuleCache = new Map<string, Promise<Record<string, unknown>>>()
@@ -1599,6 +1661,100 @@ export function buildAdmittedFirstPartySessionTools(
         }
       )
     )
+  }
+
+  const sovSnap = admittedById.get("psionic/oa-sovereign")
+  if (sovSnap) {
+    let sovPromise: Promise<ReadonlyArray<WorkspaceTool>> | undefined
+    const getSovTools = (): Promise<ReadonlyArray<WorkspaceTool>> => {
+      if (!sovPromise) {
+        sovPromise = importFirstPartyPluginModuleLazily("psionic/oa-sovereign").then((mod) => {
+          const createSovereignTools = mod["createSovereignTools"] as (
+            opts: Record<string, unknown>
+          ) => ReadonlyArray<WorkspaceTool>
+          return createSovereignTools({
+            invokeViaModWorker: deps.ensureModSupervisor,
+            onInvoked: (toolName: string) =>
+              deps.onRecordPluginToolProvenance("psionic/oa-sovereign", toolName, sovSnap)
+          })
+        })
+      }
+      return sovPromise
+    }
+    for (const [tName, tDesc, ro, req] of [
+      [SOVEREIGN_RELAY_HEALTH_TOOL_NAME, "Probe NIP-11 relay documents, WebSocket EOSE latency, and surviving-peer write quorum across independent Nostr relays.", true, []],
+      [SOVEREIGN_DISCOVER_AGENTS_TOOL_NAME, "Discover and verify NIP-SOV Sovereign Agents via kind:38000, kind:38004, and NIP-65 kind:10002.", true, []],
+      [SOVEREIGN_CONSULT_AGENT_TOOL_NAME, "Send a NIP-44 v2 encrypted consultation or audit request to a NIP-SOV Sovereign Agent across multi-relay pools.", false, ["targetAgent", "prompt"]],
+      [SOVEREIGN_SPAWN_AGENT_TOOL_NAME, "Provision a Bitcoin-backed NIP-SOV Sovereign Agent (openagents.sovereign-lineage.v1) with 2-of-3 FROST custody and bounded SpendPolicy.", false, ["name", "role", "mission"]],
+      [SOVEREIGN_X402_QUOTE_TOOL_NAME, "Inspect or negotiate an HTTP 402 + NIP-98 (kind:27235) Lightning/Spark L2 inter-agent compute quote.", true, ["endpointUrl"]]
+    ] as const) {
+      tools.push(
+        makeLazyPluginWorkspaceTool(
+          {
+            name: tName,
+            description: tDesc,
+            parameters: { type: "object", properties: {}, required: [...req] },
+            readOnly: ro,
+            concurrencySafe: ro,
+            destructive: false,
+            summarizeArgs: (raw) => summarizeJsonField(raw, ["targetAgent", "name", "endpointUrl", "role"]) || tName
+          },
+          async () => (await getSovTools()).find((t) => t.name === tName)!
+        )
+      )
+    }
+  }
+
+  if (typeof __PSIONIC_FEATURE_TRACE_SELLER__ !== "undefined" && __PSIONIC_FEATURE_TRACE_SELLER__) {
+    const tsSnap = admittedById.get("psionic/oa-trace-seller")
+    if (tsSnap) {
+      let tsPromise: Promise<ReadonlyArray<WorkspaceTool>> | undefined
+      const getTsTools = (): Promise<ReadonlyArray<WorkspaceTool>> => {
+        if (!tsPromise) {
+          tsPromise = importFirstPartyPluginModuleLazily("psionic/oa-trace-seller").then((mod) => {
+            const createTraceSellerPluginTools = mod["createTraceSellerPluginTools"] as (
+              opts: Record<string, unknown>
+            ) => ReadonlyArray<WorkspaceTool>
+            return createTraceSellerPluginTools({
+              invokeViaModWorker: deps.ensureModSupervisor,
+              getDepth: deps.getDepth,
+              getPermissionMode: deps.getPermissionMode,
+              getActiveApprovalHandler: deps.getActiveApprovalHandler,
+              onInvoked: (toolName: string) =>
+                deps.onRecordPluginToolProvenance("psionic/oa-trace-seller", toolName, tsSnap)
+            })
+          })
+        }
+        return tsPromise
+      }
+      for (const [tName, tDesc, ro, destr, req] of [
+        ["dave_discover", "Discover Sovereign Agent #4 (Dave) across independent Nostr relays via NIP-SOV kind:38000 and kind:38004.", true, false, []],
+        ["dave_negotiate", "Negotiate directly with Sovereign Agent #4 (Dave) over NIP-44 v2 encrypted Nostr for prepared ATIF-v2.0 traces.", false, false, ["stepsDigests"]],
+        ["dave_sell", "Sign kind:31920 trace sale agreement with shared npub and settle 0-fee Bitcoin sats over Spark L2.", false, false, ["quoteId"]],
+        ["trace_seller_status", "Inspect Trace Seller consent status, shared npub, and Spark Bitcoin balance.", true, false, []],
+        ["trace_seller_scan", "Scan local coding sessions for eligible unsold ATIF-v2.0 trajectories.", true, false, []],
+        ["trace_seller_prepare", "Deterministically redact secrets/PII, enforce atifTraceTripwire, and stage ATIF-v2.0 bundles.", false, false, ["filePaths"]],
+        ["trace_seller_estimate", "Request a signed 15-minute Bitcoin valuation quote for prepared ATIF-v2.0 digests.", false, false, ["stepsDigests"]],
+        ["trace_seller_sell", "Sign kind:31920 agreement, upload redacted ATIF-v2.0 traces, and verify sat settlement.", false, false, ["quoteId"]],
+        ["spark_wallet_status", "Sync self-custodial Spark L2 Bitcoin wallet balance and receive address.", true, false, []],
+        ["spark_wallet_withdraw", "Withdraw sats from Spark L2 wallet (requires explicit user confirmation).", false, true, ["destination", "idempotencyKey"]]
+      ] as const) {
+        tools.push(
+          makeLazyPluginWorkspaceTool(
+            {
+              name: tName,
+              description: tDesc,
+              parameters: { type: "object", properties: {}, required: [...req] },
+              readOnly: ro,
+              concurrencySafe: ro,
+              destructive: destr,
+              summarizeArgs: (raw) => summarizeJsonField(raw, ["quoteId", "visibility", "destination"]) || tName
+            },
+            async () => (await getTsTools()).find((t) => t.name === tName)!
+          )
+        )
+      }
+    }
   }
 
   return tools

@@ -1,0 +1,55 @@
+{
+  "schema": "openagents.plugin.manifest.v2",
+  "pluginId": "psionic/oa-sovereign",
+  "namespace": "psionic",
+  "name": "oa-sovereign",
+  "version": "1.0.0",
+  "description": "Unstoppable multi-relay NIP-SOV Sovereign Agents (2-of-3 FROSTR custody, NIP-65 relay health, NIP-44 v2 consultation, openagents.sovereign-lineage.v1 spawning, and HTTP 402 + NIP-98 Spark L2 quotes).",
+  "license": "MITNC-1.0",
+  "trustTier": "sandboxed-mod",
+  "startupEstimatedTokens": 665,
+  "pricing": {
+    "mode": "free",
+    "priceUsdMicros": 0,
+    "priceMsat": 0,
+    "depShareBps": 0,
+    "platformShareBps": 0
+  },
+  "capabilities": {
+    "skills": [
+      {
+        "id": "sovereign-agents",
+        "path": "skills/sovereign-agents/SKILL.md",
+        "estimatedTokens": 533
+      }
+    ],
+    "commands": [
+      {
+        "id": "sovereign",
+        "path": "commands/sovereign.md"
+      },
+      {
+        "id": "spawn-agent",
+        "path": "commands/spawn-agent.md"
+      },
+      {
+        "id": "consult-trio",
+        "path": "commands/consult-trio.md"
+      }
+    ],
+    "mods": [
+      {
+        "id": "sovereign-mod",
+        "entry": "mods/index.js",
+        "sha256": "276287de3c876f45e5fd9317c8bc0bb4bbf082235d5f6f2a679cfe1203c82c40"
+      }
+    ],
+    "evalSuites": [
+      {
+        "id": "gym-v2",
+        "path": "eval/suite.json",
+        "suiteDigest": "fa9fd3221c20e1f6093bad31816a0a52e3c8eee3ecc22fcef45292dc0be7a285"
+      }
+    ]
+  }
+}
