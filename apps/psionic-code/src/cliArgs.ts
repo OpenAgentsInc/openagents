@@ -86,13 +86,14 @@ export function writeCliDebugLog(category: string, message: string, options?: Wr
 export interface CliResult { readonly exitCode: number; readonly stdout: string; readonly stderr: string }
 export interface ParseCliArgsOptions { readonly stdinIsPiped?: boolean | undefined }
 export type CliMode =
-  | "version" | "help" | "print" | "tui" | "acp" | "mcp-serve" | "mcp-cli" | "plugin" | "cap" | "completion" | "doctor"
+  | "version" | "help" | "print" | "tui" | "serve" | "acp" | "mcp-serve" | "mcp-cli" | "plugin" | "cap" | "completion" | "doctor"
   | "login" | "logout" | "whoami" | "cloud" | "wallet" | "export" | "setup" | "models" | "provider" | "replay-policy" | "update"
   | "daemon" | "ps" | "attach" | "logs" | "stop" | "respawn" | "rm" | "self-hosted-runner" | "error"
 
 export interface ParsedCliArgs {
   readonly mode: CliMode; readonly executionMode: ExecutionMode; readonly explicitMode: boolean
   readonly bare?: boolean | undefined; readonly updateCheckOnly?: boolean | undefined; readonly updateVersion?: string | undefined; readonly updateReleaseUrl?: string | undefined
+  readonly serve?: boolean | undefined; readonly noWeb?: boolean | undefined; readonly allowHosts?: ReadonlyArray<string> | undefined
   readonly serverMode?: boolean | undefined; readonly serverUrl?: string | undefined; readonly standalone?: boolean | undefined; readonly daemonSubcommand?: "start" | "status" | "stop" | undefined; readonly daemonForeground?: boolean | undefined; readonly daemonStdioLease?: boolean | undefined
   readonly daemonSessionId?: string | undefined; readonly daemonDir?: string | undefined; readonly daemonPort?: number | undefined; readonly sinceSeq?: number | undefined; readonly logsLimit?: number | undefined
   readonly runnerCoordinatorUrl?: string | undefined; readonly runnerAuthToken?: string | undefined; readonly runnerMode?: RunnerExecutionMode | undefined; readonly runnerPollIntervalMs?: number | undefined; readonly runnerOnce?: boolean | undefined
@@ -134,8 +135,9 @@ export function extractSharedCliArgs(shared: SharedConfigInput): Omit<ParsedCliA
 
   return {
     executionMode, explicitMode: explicitModeOption !== undefined || cloudFlag || shared.local, bare: opt(shared.bare),
+    serve: opt(shared.serve), noWeb: opt(shared.noWeb), allowHosts: nonEmptyComma(shared.allowHost),
     serverMode: hasServer ? true : hasStandalone ? false : undefined, serverUrl, standalone: hasStandalone ? true : hasServer ? false : undefined,
-    daemonDir: opt(shared.daemonDir), daemonPort: opt(shared.daemonPort), sinceSeq: opt(shared.sinceSeq), logsLimit: opt(shared.limit),
+    daemonDir: opt(shared.daemonDir), daemonPort: opt(shared.port) ?? opt(shared.daemonPort), sinceSeq: opt(shared.sinceSeq), logsLimit: opt(shared.limit),
     model: opt(shared.model), fallbackModel: opt(shared.fallbackModel), subagentModel: opt(shared.subagentModel), baseUrl: opt(shared.baseUrl),
     systemPrompt: opt(shared.systemPrompt), appendSystemPrompt: shared.appendSystemPrompt.length > 0 ? shared.appendSystemPrompt.join("\n\n") : undefined,
     systemPromptFile: opt(shared.systemPromptFile), appendSystemPromptFile: opt(shared.appendSystemPromptFile),
@@ -171,7 +173,18 @@ export function resolveCapturedInvocation(captured: CapturedInvocation, options:
   const input = captured.input
   const fail = (error: string): ParsedCliArgs => ({ ...base, mode: "error", error })
   if (base.serverMode && base.standalone) return fail("--server and --standalone cannot be combined")
+  if (base.serve && base.serverMode) return fail("--serve and --server cannot be combined")
   if (base.serverUrl !== undefined && !isStrictLoopbackUrl(base.serverUrl)) return fail(`Blocked non-loopback --server URL '${base.serverUrl}'.`)
+  for (const h of base.allowHosts ?? []) {
+    if (h.includes("*") || /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(h) || /[\s@/?#\\]/.test(h)) {
+      return fail(`Invalid --allow-host '${h}': expected explicit hostname or host:port.`)
+    }
+  }
+
+  if (!sub && base.serve) {
+    if (captured.shared.print) return fail("--serve and -p/--print cannot be combined")
+    return { ...base, mode: "serve" }
+  }
 
   if (!sub || sub === "resume") {
     const resumeTarget = sub === "resume" ? opt(input["target"] as Option.Option<string>) ?? "latest" : base.resume

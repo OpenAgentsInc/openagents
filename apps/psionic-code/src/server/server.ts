@@ -28,7 +28,9 @@ import {
   resolveDefaultPsionicServiceDir,
   resolveServiceFilePath,
   writeServiceRegistrationAtomicSync,
-  type StartedServerProcess
+  type LoopbackWebServeOptions,
+  type StartedServerProcess,
+  type StdinLikeStream
 } from "@openagentsinc/agent/server/index.ts"
 import { PSIONIC_DIRECTORY_HEADER, type SessionLogEntry, type SessionSummaryInfo } from "@openagentsinc/agent/protocol/index.ts"
 import { walletCapabilities } from "#capabilities/wallet"
@@ -75,6 +77,9 @@ export interface PsionicDaemonServerOptions {
   readonly daemonDir?: string | undefined
   readonly port?: number | undefined
   readonly token?: string | undefined
+  readonly webServe?: LoopbackWebServeOptions | undefined
+  readonly stdinLease?: boolean | undefined
+  readonly stdin?: StdinLikeStream | undefined
   readonly maxEventBufferSize?: number | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly sessionFactory?: DaemonSessionFactory | undefined
@@ -351,6 +356,9 @@ export class PsionicDaemonServer {
           hostname: "127.0.0.1",
           port: self.options.port ?? 0,
           token: self.options.token,
+          webServe: self.options.webServe,
+          stdinLease: self.options.stdinLease,
+          stdin: self.options.stdin,
           version: PSIONIC_CODE_VERSION,
           maxEventBufferSize: self.options.maxEventBufferSize,
           serviceFile: self.serviceFile,

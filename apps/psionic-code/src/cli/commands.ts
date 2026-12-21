@@ -152,6 +152,9 @@ export const SharedFlags = {
       }
     : ({} as CloudOnlyFlagTypes)),
   server: CliFlag.optionalValue("server", "url").pipe(Flag.withDescription("Run or connect via managed background daemon")),
+  serve: CliFlag.boolOpt("serve", "Start unified 127.0.0.1 daemon with Web UI and /mcp"),
+  noWeb: CliFlag.boolOpt("no-web", "Disable --serve browser UI and session cookies"),
+  allowHost: CliFlag.trimmedList("allow-host", "Allow extra Host header for --serve"),
   standalone: CliFlag.boolOpt("standalone", "Force standalone single-process mode (bypass daemon)"),
   bare: CliFlag.boolOpt("bare", "Isolated startup (skips user/project settings, instructions, hooks & MCP)"),
   model: CliFlag.trimmedOpt("model", "Select local PQ4A model (default: local/pq4a)", "m"),
@@ -287,6 +290,7 @@ export const SharedFlags = {
   noRedact: CliFlag.boolDef("no-redact", "Skip default secret redaction on export", "raw"),
   force: CliFlag.boolDef("force", "Overwrite an existing file at an explicit --output path"),
   daemonDir: CliFlag.trimmedOpt("daemon-dir", "Managed daemon state directory"),
+  port: intOpt("port", (n) => n >= 0 && n <= 65535, "integer 0..65535", "Loopback HTTP port for --serve or daemon"),
   daemonPort: intOpt("daemon-port", (n) => n >= 0 && n <= 65535, "integer 0..65535", "Managed daemon loopback HTTP port"),
   sinceSeq: intOpt("since-seq", (n) => n >= 0, "non-negative integer", "Event sequence cursor", true),
   limit: intOpt("limit", (n) => n >= 1, "positive integer", "Maximum log entries", true),

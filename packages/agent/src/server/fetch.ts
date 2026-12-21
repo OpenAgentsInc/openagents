@@ -38,6 +38,13 @@ import {
   SessionHost,
   makeSessionHostLayer
 } from "./sessionHost.ts"
+import { handleLoopbackMcpHttpEffect } from "./loopbackMcpHttp.ts"
+import {
+  createLoopbackWebServeController,
+  isMutatingHttpMethod,
+  type LoopbackWebServeController,
+  type LoopbackWebServeOptions
+} from "./loopbackWebServe.ts"
 import type { SessionHostOptions, SessionHostShape } from "./sessionTypes.ts"
 
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000
@@ -45,6 +52,8 @@ export const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000
 export interface ServerFetchOptions extends SessionHostOptions {
   /** Optional bearer secret (`Authorization: Bearer <token>`). Unauthenticated when omitted. */
   readonly token?: string | undefined
+  /** Optional `--serve` session-gated browser UI & cookie auth configuration (disabled by default). */
+  readonly webServe?: LoopbackWebServeOptions | undefined
   /** Tier 1 `EventFeed` dropping queue capacity (default: `4096`). */
   readonly subscriberCapacity?: number | undefined
   /** SSE `: heartbeat\n\n` comment interval in ms (default: `15000`). */
@@ -90,7 +99,8 @@ function decodeHeaderComponent(raw: string): string {
 }
 
 export const makeServerAuthMiddlewareLayer = (
-  expectedToken?: string
+  expectedToken?: string,
+  webController?: LoopbackWebServeController
 ): Layer.Layer<ServerAuthMiddleware> =>
   Layer.succeed(
     ServerAuthMiddleware,
@@ -99,13 +109,25 @@ export const makeServerAuthMiddlewareLayer = (
       : ServerAuthMiddleware.of((effect) =>
           Effect.gen(function* () {
             const req = yield* HttpServerRequest.HttpServerRequest
-            const provided = extractBearerToken(req.headers["authorization"])
-            if (!provided || !constantTimeEquals(provided, expectedToken)) {
-              return yield* new UnauthorizedServerError({
-                message: "Valid Authorization bearer token is required"
-              })
+            const authHeader = req.headers["authorization"]
+            if (authHeader !== undefined) {
+              const provided = extractBearerToken(authHeader)
+              if (!provided || !constantTimeEquals(provided, expectedToken)) {
+                return yield* new UnauthorizedServerError({
+                  message: "Valid Authorization bearer token is required"
+                })
+              }
+              return yield* effect
             }
-            return yield* effect
+            if (webController?.enabled === true) {
+              const nowMs = yield* Clock.currentTimeMillis
+              if (webController.verifySessionCookie(req.headers["cookie"], nowMs)) {
+                return yield* effect
+              }
+            }
+            return yield* new UnauthorizedServerError({
+              message: "Valid Authorization bearer token is required"
+            })
           })
         )
   )
@@ -145,7 +167,10 @@ const SSE_HEADERS = {
   "X-Content-Type-Options": "nosniff"
 } as const
 
-export const makePsionicRoutesLayer = (options: ServerFetchOptions = {}) => {
+export const makePsionicRoutesLayer = (
+  options: ServerFetchOptions = {},
+  sharedWebController?: LoopbackWebServeController
+) => {
   const defaultDirectory =
     options.defaultDirectory ?? (typeof process === "object" ? process.cwd() : "/")
   const deadlineMs = Math.max(50, options.shutdownDeadlineMs ?? DEFAULT_SHUTDOWN_DEADLINE_MS)
@@ -329,9 +354,12 @@ export const makePsionicRoutesLayer = (options: ServerFetchOptions = {}) => {
     Layer.provide(hostLayer)
   )
 
+  const webController =
+    sharedWebController ?? createLoopbackWebServeController(options.token, options.webServe)
+
   return HttpApiBuilder.layer(PsionicApi).pipe(
     Layer.provide(handlersLayer),
-    Layer.provide(makeServerAuthMiddlewareLayer(options.token)),
+    Layer.provide(makeServerAuthMiddlewareLayer(options.token, webController)),
     Layer.provide(makeDirectoryMiddlewareLayer(defaultDirectory)),
     Layer.provideMerge(hostLayer),
     Layer.provideMerge(
@@ -342,12 +370,122 @@ export const makePsionicRoutesLayer = (options: ServerFetchOptions = {}) => {
   )
 }
 
+async function maybeRewriteShorthandApiRequest(request: Request): Promise<Request> {
+  const urlObj = new URL(request.url, "http://127.0.0.1")
+  const p = urlObj.pathname
+  if (
+    p !== "/health" &&
+    p !== "/shutdown" &&
+    p !== "/event" &&
+    p !== "/session" &&
+    !p.startsWith("/session/")
+  ) {
+    return request
+  }
+  urlObj.pathname = `/api${p}`
+  if (request.method === "GET" || request.method === "HEAD") {
+    return new Request(urlObj.toString(), {
+      method: request.method,
+      headers: request.headers,
+      signal: request.signal
+    })
+  }
+  const buf = await request.arrayBuffer()
+  return new Request(urlObj.toString(), {
+    method: request.method,
+    headers: request.headers,
+    ...(buf.byteLength > 0 ? { body: new Uint8Array(buf) } : {}),
+    signal: request.signal
+  })
+}
+
+function authorizeWebRequestSync(
+  request: Request,
+  expectedToken: string | undefined,
+  webController: LoopbackWebServeController,
+  nowMs: number
+): Response | null {
+  const hostHeader = request.headers.get("host") ?? undefined
+  const hostCheck = webController.enabled
+    ? webController.validateRequestHost(hostHeader, request.url)
+    : undefined
+  if (hostCheck && !hostCheck.ok) {
+    return new Response(
+      JSON.stringify({
+        _tag: "NonLoopbackForbiddenError",
+        url: request.url,
+        message: hostCheck.message
+      }),
+      { status: 403, headers: { "content-type": "application/json" } }
+    )
+  }
+
+  if (!expectedToken) return null
+
+  const authHeader = request.headers.get("authorization") ?? undefined
+  if (authHeader !== undefined) {
+    if (!webController.verifyBearerToken(authHeader)) {
+      return new Response(
+        JSON.stringify({
+          _tag: "UnauthorizedServerError",
+          message: "Valid Authorization bearer token is required"
+        }),
+        { status: 401, headers: { "content-type": "application/json" } }
+      )
+    }
+    return null
+  }
+
+  if (webController.enabled && hostCheck && hostCheck.ok) {
+    const cookieHeader = request.headers.get("cookie") ?? undefined
+    if (!webController.verifySessionCookie(cookieHeader, nowMs)) {
+      return new Response(
+        JSON.stringify({
+          _tag: "UnauthorizedServerError",
+          message: "Valid Authorization bearer token or session cookie is required"
+        }),
+        { status: 401, headers: { "content-type": "application/json" } }
+      )
+    }
+    if (isMutatingHttpMethod(request.method)) {
+      const originCheck = webController.validateMutationOrigin(
+        request.headers.get("origin") ?? undefined,
+        hostCheck.authority,
+        hostCheck.syntheticPortZero
+      )
+      if (!originCheck.ok) {
+        return new Response(
+          JSON.stringify({
+            _tag: "NonLoopbackForbiddenError",
+            url: request.url,
+            message: originCheck.message
+          }),
+          { status: 403, headers: { "content-type": "application/json" } }
+        )
+      }
+    }
+    return null
+  }
+
+  return new Response(
+    JSON.stringify({
+      _tag: "UnauthorizedServerError",
+      message: "Valid Authorization bearer token is required"
+    }),
+    { status: 401, headers: { "content-type": "application/json" } }
+  )
+}
+
 export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function* (
   options: ServerFetchOptions = {}
 ) {
+  const defaultDirectory =
+    options.defaultDirectory ?? (typeof process === "object" ? process.cwd() : "/")
+  const heartbeatMs = Math.max(25, options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS)
+  const webController = createLoopbackWebServeController(options.token, options.webServe)
   const scope = yield* Scope.Scope
   const memoMap = yield* Layer.makeMemoMap
-  const routesLayer = makePsionicRoutesLayer(options)
+  const routesLayer = makePsionicRoutesLayer(options, webController)
   const context = yield* Layer.buildWithMemoMap(
     routesLayer.pipe(Layer.provide(HttpServer.layerServices)),
     memoMap,
@@ -356,11 +494,32 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
   const router = Context.get(context, HttpRouter.HttpRouter)
   const host = Context.get(context, SessionHost)
   const feed = Context.get(context, EventFeed)
-  const appEffect = options.token
-    ? Effect.gen(function* () {
-        const req = yield* HttpServerRequest.HttpServerRequest
-        const provided = extractBearerToken(req.headers["authorization"])
-        if (!provided || !constantTimeEquals(provided, options.token!)) {
+
+  const appEffect = Effect.gen(function* () {
+    const webRouteRes = yield* webController.handleWebRouteEffect
+    if (webRouteRes !== null) {
+      return webRouteRes
+    }
+
+    const req = yield* HttpServerRequest.HttpServerRequest
+    const hostCheck = webController.enabled
+      ? webController.validateRequestHost(req.headers["host"], req.url)
+      : undefined
+    if (hostCheck && !hostCheck.ok) {
+      return HttpServerResponse.jsonUnsafe(
+        {
+          _tag: "NonLoopbackForbiddenError",
+          url: req.url,
+          message: hostCheck.message
+        },
+        { status: 403 }
+      )
+    }
+
+    if (options.token) {
+      const authHeader = req.headers["authorization"]
+      if (authHeader !== undefined) {
+        if (!webController.verifyBearerToken(authHeader)) {
           return HttpServerResponse.jsonUnsafe(
             {
               _tag: "UnauthorizedServerError",
@@ -369,29 +528,80 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
             { status: 401 }
           )
         }
-        return yield* router.asHttpEffect()
-      })
-    : router.asHttpEffect()
-  const coreHandler = appEffect.pipe(Effect.interruptible, HttpEffect.toWebHandlerWith(context))
-  const handler = options.fallbackWebHandler
-    ? async (request: Request): Promise<Response> => {
-        if (options.token) {
-          const provided = extractBearerToken(request.headers.get("authorization") ?? undefined)
-          if (!provided || !constantTimeEquals(provided, options.token)) {
-            return new Response(
-              JSON.stringify({
-                _tag: "UnauthorizedServerError",
-                message: "Valid Authorization bearer token is required"
-              }),
-              { status: 401, headers: { "content-type": "application/json" } }
+      } else if (webController.enabled && hostCheck && hostCheck.ok) {
+        const nowMs = yield* Clock.currentTimeMillis
+        if (!webController.verifySessionCookie(req.headers["cookie"], nowMs)) {
+          return HttpServerResponse.jsonUnsafe(
+            {
+              _tag: "UnauthorizedServerError",
+              message: "Valid Authorization bearer token or session cookie is required"
+            },
+            { status: 401 }
+          )
+        }
+        if (isMutatingHttpMethod(req.method)) {
+          const originCheck = webController.validateMutationOrigin(
+            req.headers["origin"],
+            hostCheck.authority,
+            hostCheck.syntheticPortZero
+          )
+          if (!originCheck.ok) {
+            return HttpServerResponse.jsonUnsafe(
+              {
+                _tag: "NonLoopbackForbiddenError",
+                url: req.url,
+                message: originCheck.message
+              },
+              { status: 403 }
             )
           }
         }
-        const custom = await options.fallbackWebHandler!(request)
-        if (custom !== null) return custom
-        return coreHandler(request)
+      } else {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            _tag: "UnauthorizedServerError",
+            message: "Valid Authorization bearer token is required"
+          },
+          { status: 401 }
+        )
       }
-    : coreHandler
+    }
+
+    const pathname = new URL(req.url, "http://127.0.0.1").pathname
+    if (pathname === "/mcp") {
+      return yield* handleLoopbackMcpHttpEffect({
+        defaultDirectory,
+        heartbeatIntervalMs: heartbeatMs
+      })
+    }
+
+    return yield* router.asHttpEffect()
+  })
+
+  const coreHandler = appEffect.pipe(Effect.interruptible, HttpEffect.toWebHandlerWith(context))
+  const handler = async (request: Request): Promise<Response> => {
+    const pathname = new URL(request.url, "http://127.0.0.1").pathname
+    if (
+      options.fallbackWebHandler &&
+      pathname !== "/" &&
+      pathname !== "/favicon.ico" &&
+      pathname !== "/auth/session" &&
+      pathname !== "/mcp"
+    ) {
+      const authReject = authorizeWebRequestSync(
+        request,
+        options.token,
+        webController,
+        Date.now()
+      )
+      if (authReject !== null) return authReject
+      const custom = await options.fallbackWebHandler(request)
+      if (custom !== null) return custom
+    }
+    const normalizedReq = await maybeRewriteShorthandApiRequest(request)
+    return coreHandler(normalizedReq)
+  }
+
   return {
     handler,
     context,

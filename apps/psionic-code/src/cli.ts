@@ -149,11 +149,20 @@ async function runChatOrPrint(
   effectContext: Context.Context<never>
 ): Promise<number> {
   if (parsed.mode === "error") { process.stderr.write(`${parsed.error ?? "Invalid arguments"}\n`); return 2 }
-  const stdinIsPiped = process.stdin.isTTY !== true, stdoutIsTTY = process.stdout.isTTY === true, printRequested = parsed.mode === "print"
+  const stdinIsPiped = process.stdin.isTTY !== true, stdoutIsTTY = process.stdout.isTTY === true, printRequested = parsed.mode === "print", serveRequested = parsed.mode === "serve"
   applyDebugAndRuntimeEnv(parsed)
-  writeCliDebugLog("startup", `parsed mode=${parsed.mode} executionMode=${parsed.executionMode} cwd=${parsed.cwd ?? process.cwd()}`, { headless: printRequested })
-  const ctx = await prepareSessionContext(parsed, printRequested)
+  writeCliDebugLog("startup", `parsed mode=${parsed.mode} executionMode=${parsed.executionMode} cwd=${parsed.cwd ?? process.cwd()}`, { headless: printRequested || serveRequested })
+  const ctx = await prepareSessionContext(parsed, printRequested || serveRequested)
   if (!ctx.ok) return ctx.code
+  if (serveRequested) {
+    writeCliDebugLog("mode", `dispatching unified --serve daemon noWeb=${Boolean(parsed.noWeb)}`, { headless: true })
+    return (await import("./modes/serveMode.ts")).runServeMode({
+      cwd: ctx.effectiveCwd, daemonDir: parsed.daemonDir, port: parsed.daemonPort, noWeb: parsed.noWeb,
+      allowHosts: parsed.allowHosts, standalone: parsed.standalone, json: parsed.json, model: ctx.effectiveModel,
+      baseUrl: parsed.baseUrl, systemPrompt: ctx.promptResolution.systemPrompt, permissionMode: parsed.permissionMode,
+      reasoningEffort: ctx.effectiveEffort
+    })
+  }
 
   const sharedTurnOpts = {
     baseUrl: parsed.baseUrl, subagentModel: parsed.subagentModel,

@@ -32,6 +32,10 @@ import {
   sessionCatalogLayer
 } from "../psionic-engine/sqlite/index.ts"
 import { resolveDefaultPsionicServiceDir } from "../server/serverProcess.ts"
+import {
+  buildUnifiedLoopbackDaemonDescriptor,
+  type UnifiedLoopbackDaemonDescriptor
+} from "../server/unifiedDaemonDiscovery.ts"
 import type {
   PsionicSessionDriver,
   PsionicSessionInstance
@@ -293,6 +297,15 @@ export class DesktopPsionicServerAttachment {
 
   getConnection(): ResolvedServerConnection | null {
     return this.connection
+  }
+
+  getUnifiedDaemonDescriptor(directory?: string): UnifiedLoopbackDaemonDescriptor | null {
+    const conn = this.connection
+    if (!conn || this.disposed || !conn.registration) return null
+    return buildUnifiedLoopbackDaemonDescriptor(conn.registration, {
+      directory: directory ?? conn.client.directory,
+      health: conn.health
+    })
   }
 
   getLastSeenSeq(sessionID: string): number {
