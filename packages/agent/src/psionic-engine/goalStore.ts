@@ -83,12 +83,7 @@ export interface VerifySubagentOutcome {
   readonly verifierBashCheckCount: number
   readonly gaps?: ReadonlyArray<string> | undefined
   readonly roundsExecuted?: number | undefined
-  readonly usage?:
-    | {
-        readonly inputTokens: number
-        readonly outputTokens: number
-      }
-    | undefined
+  readonly usage?: { readonly inputTokens: number; readonly outputTokens: number } | undefined
 }
 
 export interface GoalVerificationRejectedEvent {
@@ -119,12 +114,8 @@ export interface UpdateGoalInput {
   readonly modifiedFiles?: ReadonlyArray<string> | undefined
   readonly requireVerifier?: boolean | undefined
   readonly runVerifierAfterChecks?: boolean | undefined
-  readonly runVerificationCommand?:
-    | ((command: string, cwd: string) => Effect.Effect<GoalGateCommandOutput>)
-    | undefined
-  readonly runVerifySubagent?:
-    | ((req: VerifySubagentRequest) => Effect.Effect<VerifySubagentOutcome>)
-    | undefined
+  readonly runVerificationCommand?: ((command: string, cwd: string) => Effect.Effect<GoalGateCommandOutput>) | undefined
+  readonly runVerifySubagent?: ((req: VerifySubagentRequest) => Effect.Effect<VerifySubagentOutcome>) | undefined
   readonly onTransition?: ((status: GoalLifecycleStatus, goal: EngineGoal) => void) | undefined
   readonly signal?: AbortSignal | undefined
 }
