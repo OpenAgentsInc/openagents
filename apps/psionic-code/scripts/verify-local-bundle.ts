@@ -375,6 +375,38 @@ function runSmokeTests(hostBinaryPath: string | null): {
       : `status=${benchHelpRes.status} stdout=${benchHelpRes.stdout.trim().slice(0, 80)} stderr=${benchHelpRes.stderr.trim().slice(0, 80)}`
   })
 
+  // 6. Zero-Core Bare Model Mode (`disabledPlugins: ["*"]`) disables non-kernel `/help` while keeping `/plugins` active
+  const bareHelpRes = runBin([
+    "-p",
+    "/help",
+    "--standalone",
+    "--bare",
+    "--settings",
+    '{"disabledPlugins":["*"]}',
+    "--no-session-persistence"
+  ])
+  const barePluginsRes = runBin([
+    "-p",
+    "/plugins",
+    "--standalone",
+    "--bare",
+    "--settings",
+    '{"disabledPlugins":["*"]}',
+    "--no-session-persistence"
+  ])
+  const bareSmokeOk =
+    bareHelpRes.status === 0 &&
+    bareHelpRes.stdout.includes("is disabled") &&
+    barePluginsRes.status === 0
+  checks.push({
+    name: "bare-model-zero-core-smoke",
+    passed: bareSmokeOk,
+    exitCode: bareHelpRes.status,
+    detail: bareSmokeOk
+      ? "zero-core disabledPlugins=['*'] verified (/help disabled, /plugins active)"
+      : `helpStatus=${bareHelpRes.status} (${bareHelpRes.stdout.trim().slice(0, 60)}) pluginsStatus=${barePluginsRes.status}`
+  })
+
   const passedCount = checks.filter((c) => c.passed).length
   return {
     ok: passedCount === checks.length,

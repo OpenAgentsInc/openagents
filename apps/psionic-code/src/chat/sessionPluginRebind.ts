@@ -9,6 +9,7 @@
  *   4. Re-pinning of `(turn0SentSystemPrompt, turn0SentInlineTools)` on the next turn
  */
 import path from "node:path"
+import { traceSellerCapabilities } from "#capabilities/trace-seller"
 import {
   discoverCustomAgentProfiles,
   type CustomAgentProfile
@@ -72,6 +73,9 @@ export function computePluginExcludedBuiltins(
   homeDir: string | undefined,
   skipPlugins: boolean
 ): ReadonlySet<string> | undefined {
+  if (typeof __PSIONIC_FEATURE_TRACE_SELLER__ === "undefined" || !__PSIONIC_FEATURE_TRACE_SELLER__) {
+    return undefined
+  }
   if (skipPlugins) return undefined
   try {
     const ledger = loadHostTrustLedger({ homeDir })
@@ -82,7 +86,9 @@ export function computePluginExcludedBuiltins(
       (ledger.disableAllDefaults === true &&
         !ledger.scopedRules.user.enabled.includes("psionic/oa-trace-seller") &&
         !ledger.scopedRules.admin.enabled.includes("psionic/oa-trace-seller"))
-    return tsDisabled ? new Set(["dave", "broker", "sell-traces", "trace-seller"]) : undefined
+    return tsDisabled
+      ? new Set(traceSellerCapabilities.getBuiltinSlashCommands().map((c) => c.name))
+      : undefined
   } catch {
     return undefined
   }

@@ -137,7 +137,8 @@ describe("TC-05 (#14958): First-Party Extracted Plugins, Sandbox Confinement & S
       expect(countLines(f)).toBeLessThanOrEqual(1_500)
     }
 
-    expect(countLines(path.join(APP_ROOT, "src", "chat", "session.ts"))).toBeLessThanOrEqual(3_516)
+    expect(countLines(path.join(APP_ROOT, "src", "chat", "session.ts"))).toBeLessThanOrEqual(3_485)
+    expect(countLines(path.join(APP_ROOT, "src", "chat", "commandRegistry.ts"))).toBeLessThanOrEqual(900)
 
     const schemaBytes = getCanonicalCoreConfigSchemaByteLength()
     expect(schemaBytes).toBeGreaterThan(200)

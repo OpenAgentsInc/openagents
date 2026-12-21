@@ -1,6 +1,8 @@
-# 04 — Zero-Core ("Everything Is a Toggleable Plugin") Audit & Architecture Plan
+# 04 — Zero-Core ("Everything Is a Toggleable Plugin") Architecture & Audit (`ZC-01`–`ZC-08`, Shipped)
 
-This audit maps every hardcoded tool, slash command, system-prompt block, per-turn synthetic injection, wire serializer assumption, and mid-session reload seam across `apps/psionic-code`, `@openagentsinc/agent`, `@openagentsinc/shared`, `@openagentsinc/ui`, `apps/desktop`, and `apps/web` (`origin/main` @ `219bbe9864`).
+> **Status: Shipped on `main` (Epic `#14974`: `#14968` `ZC-01`, `#14969` `ZC-02`, `#14970` `ZC-03`, `#14971` `ZC-04`, `#14972` `ZC-05`, `#14973` `ZC-06`, `#14975` `ZC-07`, `#14976` `ZC-08`).**
+
+This reference documents the Zero-Core decomposition across `apps/psionic-code`, `@openagentsinc/agent`, `@openagentsinc/shared`, `@openagentsinc/ui`, `apps/desktop`, and `apps/web`: every built-in tool, non-kernel slash command, system-prompt section, and per-turn synthetic injection is owned by a toggleable `psionic/*` plugin.
 
 **Target Invariant ("Bare Model Mode"):**
 > If an operator opens the Plugins Control Center and disables **every** plugin, the host sends literally `[{ role: "user", content: "<prompt>" }]` to the selected model — **`0` system prompt bytes** (`system` / `instructions` omitted), **`0` tool schemas** (`tools` & `tool_choice` omitted), **`0` per-turn `<system-reminder>` / `<context-delta>` / nudge injections**, and **`0` non-kernel slash commands** — while keeping a fresh install 100% batteries-included (`defaultEnabled: true`) and preserving an unbreakable host escape hatch (`Ctrl+X P`, `Settings › Extensions`, `psi plugin enable`, and irreducible `/plugins` + `/exit`).
@@ -101,6 +103,6 @@ This audit maps every hardcoded tool, slash command, system-prompt block, per-tu
 
 ---
 
-## 4. `TC-01` Anti-Bloat & Grandfathered LOC Constraints
+## 4. `TC-01` Anti-Bloat & Ratcheted LOC Outcomes
 
-`scripts/ci/check-thin-core.mjs` enforces strict non-growing ceilings on `chatApp.ts` (`3,295/3,295`), `modalDispatcher.ts` (`2,625/2,625`), `session.ts` (`3,508/3,516`), and `commandRegistry.ts` (`3,578/3,590`), plus `< 150ms` CLI cold start. Extracting hardcoded commands, prompt builders, and tool factories out of those 4 files into modular `psionic/core-*` plugin contributors **reduces** their line counts substantially while preserving `< 150ms` lazy startup.
+Extracting hardcoded commands, prompt builders, and tool contributors into modular `psionic/*` plugin contributors (`corePluginContributors.ts`, `corePromptContributors.ts`, `coreCommandContributors.ts`, `coreSessionCommandHandlers.ts`, `coreHarnessAndDomainCommandHandlers.ts`) retired `commandRegistry.ts` from the `>2,000` LOC allowlist completely (`3,580 -> 837` LOC) and ratcheted down `session.ts` (`3,516 -> 3,485`), `turnLoop.ts` (`3,066 -> 3,055`), `chatApp.ts` (`3,295 -> 3,290`), and `modalDispatcher.ts` (`2,625 -> 2,620`) in `scripts/ci/allowlist-tc02-files.json` and `scripts/ci/allowlist-tc03-files.json` while maintaining `< 150ms` CLI cold start.

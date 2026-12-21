@@ -40,7 +40,7 @@ flowchart TD
 | **[01-manifest-tiers-and-authoring.md](./01-manifest-tiers-and-authoring.md)** | `openagents.plugin.manifest.v2` schema, the 4 trust tiers, all 10 capability slots, authoring Tier-2 `activate($)` mods & Tier-3 `Plugin.define` engine plugins, quarantine keys, Ed25519 signing, and data-only foreign directory ingestion. |
 | **[02-runtime-sandboxes-brokers-and-routing.md](./02-runtime-sandboxes-brokers-and-routing.md)** | `ModWorkerSupervisor` (`256 MiB` isolate, `SharedArrayBuffer` hang blame, opaque `HandleId`s), `execute_batch` (`V.Taint` + LIFO rollback), `SessionNonceSecretVault` + `LastHopCredentialProxy`, `PluginCliShimBroker` + `binaryPins` TOFU, `DPoP`/`id-jag` OAuth, KV-safe `Snapshot A` routing, TUI slots, and OOP `oa-mcp-app://` sandboxing. |
 | **[03-psionic-gym-evals-and-royalty-clearing.md](./03-psionic-gym-evals-and-royalty-clearing.md)** | `psi plugin validate \| test \| eval`, `ext-eval-v2` Reach/Restraint/Safety scoring, Wald 95% CIs, dispute payout parity, `/plugin-studio` & `ATIF` trace distillation, Nostr wire kinds (`3184`–`3198`), conservation-checked royalty sweeping, and Blossom/BEP-52 distribution. |
-| **[04-zero-core-all-plugins-audit.md](./04-zero-core-all-plugins-audit.md)** | Line-exact audit & roadmap for **Zero-Core ("Bare Model") Mode**: decomposing all remaining core tools, 85 slash commands, system-prompt blocks, and per-turn injections into toggleable `psionic/*` plugins so disabling everything yields raw base-model chat with `0` prompt/tool overhead. |
+| **[04-zero-core-all-plugins-audit.md](./04-zero-core-all-plugins-audit.md)** | Shipped architecture & audit reference for **Zero-Core ("Bare Model") Mode** (`ZC-01`–`ZC-08`, Epic `#14974`): all 20 bundled `first-party-effect` `psionic/*` plugins, toggleable tools, 85+ slash commands, system-prompt contributors, per-turn injections, and permanent host escape hatches (`Ctrl+X P`, `/plugins`, `/exit`, `Settings › Extensions`). |
 
 ---
 
@@ -108,6 +108,9 @@ psi plugin install <path-or-default-id> [--enable] [--origin local|remote]
 psi plugin approve <namespace>/<name>:<hook|mcp|mod|cli-shim>:<capabilityId>
 psi plugin enable <namespace>/<name> [--scope user|workspace]
 psi plugin disable <namespace>/<name>
+psi plugin disable --all          # Enter Bare Model Mode (0 tools, 0 system prompt, 0 non-kernel slash commands)
+psi plugin enable --all           # Enable all installed & bundled plugins
+psi plugin reset-defaults         # Restore default psionic/* core plugin enablement
 psi plugin remove <namespace>/<name>
 
 # Pin or inspect custom CLI executables (TOFU SHA-256 + realpath + inode)
