@@ -129,7 +129,7 @@ export function createOpenAgentsCloudTool(
       return "cloud"
     },
     executeRaw: (rawInput) =>
-      Effect.promise(async () => {
+      Effect.gen(function* () {
         const decoded = Schema.decodeOption(OpenAgentsCloudInputJson)(rawInput)
         if (Option.isNone(decoded)) {
           return {
@@ -146,20 +146,18 @@ export function createOpenAgentsCloudTool(
         const clientOpts = getClientOpts()
         const cwd = options.getCwd()
 
-        const run = async <A>(
+        const run = <A>(
           eff: Effect.Effect<A, { readonly code: string; readonly message: string; readonly status?: number | undefined }>
         ) =>
-          Effect.runPromise(
-            eff.pipe(
-              Effect.match({
-                onSuccess: (value) => ({ ok: true as const, value }),
-                onFailure: (error) => ({ ok: false as const, error })
-              })
-            )
+          eff.pipe(
+            Effect.match({
+              onSuccess: (value) => ({ ok: true as const, value }),
+              onFailure: (error) => ({ ok: false as const, error })
+            })
           )
 
         if (args.action === "status") {
-          const summary = await fetchCloudStatusSummary(cwd, clientOpts)
+          const summary = yield* Effect.promise(() => fetchCloudStatusSummary(cwd, clientOpts))
           return {
             ok: summary.whoami.loggedIn,
             content: JSON.stringify(summary, null, 2),
@@ -170,7 +168,7 @@ export function createOpenAgentsCloudTool(
         }
 
         if (args.action === "teams") {
-          const res = await run(listCloudTeams(clientOpts))
+          const res = yield* run(listCloudTeams(clientOpts))
           if (!res.ok) {
             return { ok: false, content: JSON.stringify(res, null, 2), preview: res.error.message }
           }
@@ -185,7 +183,7 @@ export function createOpenAgentsCloudTool(
           if (!args.team) {
             return { ok: false, content: JSON.stringify({ ok: false, error: "team is required" }), preview: "missing team" }
           }
-          const res = await run(getCloudTeam(args.team, clientOpts))
+          const res = yield* run(getCloudTeam(args.team, clientOpts))
           if (!res.ok) {
             return { ok: false, content: JSON.stringify(res, null, 2), preview: res.error.message }
           }
@@ -197,7 +195,7 @@ export function createOpenAgentsCloudTool(
         }
 
         if (args.action === "envs") {
-          const res = await run(listCloudEnvironments(clientOpts))
+          const res = yield* run(listCloudEnvironments(clientOpts))
           if (!res.ok) {
             return { ok: false, content: JSON.stringify(res, null, 2), preview: res.error.message }
           }
@@ -212,7 +210,7 @@ export function createOpenAgentsCloudTool(
           if (!args.env) {
             return { ok: false, content: JSON.stringify({ ok: false, error: "env is required" }), preview: "missing env" }
           }
-          const res = await run(getCloudEnvironment(args.env, clientOpts))
+          const res = yield* run(getCloudEnvironment(args.env, clientOpts))
           if (!res.ok) {
             return { ok: false, content: JSON.stringify(res, null, 2), preview: res.error.message }
           }
@@ -224,7 +222,7 @@ export function createOpenAgentsCloudTool(
         }
 
         if (args.action === "hosts") {
-          const res = await run(listCloudHostEnvironments(clientOpts))
+          const res = yield* run(listCloudHostEnvironments(clientOpts))
           if (!res.ok) {
             return { ok: false, content: JSON.stringify(res, null, 2), preview: res.error.message }
           }
@@ -236,7 +234,7 @@ export function createOpenAgentsCloudTool(
         }
 
         if (args.action === "conversations") {
-          const res = await run(listCloudConversations({ limit: args.limit }, clientOpts))
+          const res = yield* run(listCloudConversations({ limit: args.limit }, clientOpts))
           if (!res.ok) {
             return { ok: false, content: JSON.stringify(res, null, 2), preview: res.error.message }
           }
@@ -251,7 +249,7 @@ export function createOpenAgentsCloudTool(
           if (!args.team) {
             return { ok: false, content: JSON.stringify({ ok: false, error: "team is required" }), preview: "missing team" }
           }
-          const res = await run(
+          const res = yield* run(
             bindWorkspaceToCloudTeam({ cwd, teamSelector: args.team, envSelector: args.env }, clientOpts)
           )
           if (!res.ok) {
@@ -269,7 +267,7 @@ export function createOpenAgentsCloudTool(
           return { ok: false, content: JSON.stringify({ ok: false, error: "path is required for action='api'" }), preview: "missing path" }
         }
         const method = args.method ?? "GET"
-        const res = await run(callOpenAgentsApi({ method, path: args.path, body: args.body }, clientOpts))
+        const res = yield* run(callOpenAgentsApi({ method, path: args.path, body: args.body }, clientOpts))
         if (!res.ok) {
           return { ok: false, content: JSON.stringify(res, null, 2), preview: res.error.message }
         }

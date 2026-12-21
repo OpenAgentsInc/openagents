@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import {
   makePsionicClient,
+  normalizeFetch,
   PsionicTransportError,
   type FetchLike,
   type PsionicClientError,
@@ -80,13 +81,6 @@ function hasOwnerOnlyPermissions(filePath: string): boolean {
   } catch {
     return false
   }
-}
-
-function normalizeFetch(custom?: FetchLike): (request: Request) => Promise<Response> {
-  if (!custom) {
-    return (req) => globalThis.fetch(req)
-  }
-  return (req) => (custom as (request: Request) => Promise<Response>)(req)
 }
 
 export function buildUnifiedLoopbackDaemonDescriptor(

@@ -1,4 +1,6 @@
 import crypto from "node:crypto"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { createAsyncMutex } from "./asyncRuntime.ts"
 import {
   BifrostNode,
   type BifrostSignContext,
@@ -229,7 +231,7 @@ export class PolicyTreasurySigner {
   private readonly claimedSparkTransferIds = new Set<string>()
   private readonly claimedRealPaymentIds = new Set<string>()
   private deliverySub: NostrSubscriptionHandle | null = null
-  private ingestTail: Promise<void> = Promise.resolve()
+  private readonly ingestMutex = createAsyncMutex("sovereign/policyTreasurySigner")
 
   get group(): FrostrGroupCredential {
     return this._group
@@ -343,7 +345,9 @@ export class PolicyTreasurySigner {
           }
         ],
         (ev) => {
-          void this.ingestSparkDeliveryEvent(ev).catch(() => {})
+          void this.ingestSparkDeliveryEvent(ev).catch((err) => {
+            recordNonFatalError("sovereign/policyTreasurySigner", err, "ingestSparkDeliveryEvent")
+          })
         }
       )
     }
@@ -356,17 +360,7 @@ export class PolicyTreasurySigner {
   }
 
   async ingestSparkDeliveryEvent(ev: SignedNostrEvent): Promise<boolean> {
-    const prev = this.ingestTail
-    let release!: () => void
-    this.ingestTail = new Promise<void>((r) => {
-      release = r
-    })
-    await prev.catch(() => {})
-    try {
-      return await this.ingestSparkDeliveryEventLocked(ev)
-    } finally {
-      release()
-    }
+    return await this.ingestMutex.runExclusive(() => this.ingestSparkDeliveryEventLocked(ev))
   }
 
   private async ingestSparkDeliveryEventLocked(ev: SignedNostrEvent): Promise<boolean> {

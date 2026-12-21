@@ -1,4 +1,5 @@
 import crypto from "node:crypto"
+import { makeDeferredPromise, startCancellableDeadline } from "./asyncRuntime.ts"
 import {
   bytesToHex,
   computeNostrEventId,
@@ -627,56 +628,58 @@ export class BifrostNode {
     readonly timeoutMs: number
   }): Promise<ReadonlyMap<number, Extract<BifrostWireMessage, { readonly type: T }>>> {
     this.start()
-    return await new Promise((resolve, reject) => {
-      const results = new Map<
-        number,
-        Extract<BifrostWireMessage, { readonly type: T }>
-      >()
-      const needed = new Set(opts.peerIndices)
-      const timer = setTimeout(() => {
+    const { promise, resolve, reject } = makeDeferredPromise<
+      ReadonlyMap<number, Extract<BifrostWireMessage, { readonly type: T }>>
+    >()
+    const results = new Map<
+      number,
+      Extract<BifrostWireMessage, { readonly type: T }>
+    >()
+    const needed = new Set(opts.peerIndices)
+    const timer = startCancellableDeadline(opts.timeoutMs, () => {
+      this.sessionWaiters.delete(opts.sessionId)
+      reject(
+        new SovereignBifrostError({
+          sessionId: opts.sessionId,
+          reason: "timeout",
+          message: `Timed out awaiting ${opts.expectedType} from peers [${Array.from(needed).join(",")}]`
+        })
+      )
+    })
+
+    this.sessionWaiters.set(opts.sessionId, (msg, senderIndex) => {
+      if (!needed.has(senderIndex)) return
+      if (msg.type === opts.errorType) {
+        timer.cancel()
         this.sessionWaiters.delete(opts.sessionId)
         reject(
           new SovereignBifrostError({
             sessionId: opts.sessionId,
-            reason: "timeout",
-            message: `Timed out awaiting ${opts.expectedType} from peers [${Array.from(needed).join(",")}]`
+            reason: msg.code,
+            message: `Peer ${senderIndex} refused (${msg.code}): ${msg.message}`
           })
         )
-      }, opts.timeoutMs)
-
-      this.sessionWaiters.set(opts.sessionId, (msg, senderIndex) => {
-        if (!needed.has(senderIndex)) return
-        if (msg.type === opts.errorType) {
-          clearTimeout(timer)
+        return
+      }
+      if (msg.type === opts.expectedType) {
+        results.set(
+          senderIndex,
+          msg as Extract<BifrostWireMessage, { readonly type: T }>
+        )
+        if (results.size === needed.size) {
+          timer.cancel()
           this.sessionWaiters.delete(opts.sessionId)
-          reject(
-            new SovereignBifrostError({
-              sessionId: opts.sessionId,
-              reason: msg.code,
-              message: `Peer ${senderIndex} refused (${msg.code}): ${msg.message}`
-            })
-          )
-          return
+          resolve(results)
         }
-        if (msg.type === opts.expectedType) {
-          results.set(
-            senderIndex,
-            msg as Extract<BifrostWireMessage, { readonly type: T }>
-          )
-          if (results.size === needed.size) {
-            clearTimeout(timer)
-            this.sessionWaiters.delete(opts.sessionId)
-            resolve(results)
-          }
-        }
-      })
-
-      opts.sendRequests().catch((err) => {
-        clearTimeout(timer)
-        this.sessionWaiters.delete(opts.sessionId)
-        reject(err instanceof Error ? err : new Error(String(err)))
-      })
+      }
     })
+
+    opts.sendRequests().catch((err) => {
+      timer.cancel()
+      this.sessionWaiters.delete(opts.sessionId)
+      reject(err instanceof Error ? err : new Error(String(err)))
+    })
+    return await promise
   }
 
   async pingPeer(peerIndex: number, timeoutMs = 5_000): Promise<boolean> {

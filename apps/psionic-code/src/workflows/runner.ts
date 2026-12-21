@@ -13,6 +13,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import * as nodeModule from "node:module"
 import vm from "node:vm"
+import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
 import * as Effect from "effect/Effect"
 import type {
   SubagentIsolation,
@@ -873,7 +874,7 @@ export function runWorkflowScript(
 
       deps.onProgress?.(`step ${stepKey} (${subagentType}) running…`)
 
-      const outcome = await Effect.runPromise(
+      const outcome = await agentEnvRuntime.runPromise(
         deps.runAgentStep(normalizedSpec, {
           signal: workflowAbort.signal,
           onProgress: (detail) => {

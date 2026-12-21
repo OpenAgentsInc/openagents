@@ -1,10 +1,22 @@
 #!/usr/bin/env node
 import { spawn, type ChildProcess } from "node:child_process"
-import fs from "node:fs"
+import { once } from "node:events"
+import fsPromises from "node:fs/promises"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { readAgentEnvString } from "../src/agentEnvConfig.ts"
+import {
+  closeLoopbackServer,
+  executeSovereignFetch,
+  listenLoopbackServer,
+  makeDeferredPromise,
+  pathExistsAsync,
+  sleepMs,
+  startCancellableDeadline
+} from "../src/sovereign/asyncRuntime.ts"
 import {
   decodeShareCredential,
   deployAndRunSovereignTrio,
@@ -40,30 +52,37 @@ function intFlag(args: ReadonlyArray<string>, name: string, fallback: number): n
   return Number.isSafeInteger(v) ? v : fallback
 }
 
+function writeStdoutLine(line: string): void {
+  process.stdout.write(`${line}\n`)
+}
+
+function writeStderrLine(line: string): void {
+  process.stderr.write(`${line}\n`)
+}
+
 async function allocateFreePort(): Promise<number> {
-  return await new Promise((resolve, reject) => {
-    const srv = net.createServer()
-    srv.once("error", reject)
-    srv.listen(0, "127.0.0.1", () => {
-      const addr = srv.address()
-      const port = typeof addr === "object" && addr ? addr.port : 0
-      srv.close(() => resolve(port))
-    })
-  })
+  const srv = net.createServer()
+  await listenLoopbackServer(srv, 0, "127.0.0.1")
+  const addr = srv.address()
+  const port = typeof addr === "object" && addr ? addr.port : 0
+  await closeLoopbackServer(srv)
+  return port
 }
 
 async function waitForHttpOk(url: string, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs
+  let lastError: unknown = null
   while (Date.now() < deadline) {
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(1_500) })
+      const res = await executeSovereignFetch(url, { signal: AbortSignal.timeout(1_500) })
       if (res.ok) return
-    } catch {
-      // retry until ready
+    } catch (err) {
+      lastError = err
     }
-    await new Promise((r) => setTimeout(r, 200))
+    await sleepMs(200)
   }
-  throw new Error(`Timed out waiting for ${url} after ${timeoutMs}ms`)
+  const suffix = lastError instanceof Error ? ` (${lastError.message})` : ""
+  throw new Error(`Timed out waiting for ${url} after ${timeoutMs}ms${suffix}`)
 }
 
 async function waitForWsReady(wsUrl: string, core: SovereignCoreEngine, timeoutMs: number): Promise<void> {
@@ -74,7 +93,7 @@ async function waitForWsReady(wsUrl: string, core: SovereignCoreEngine, timeoutM
       c.close()
       return
     } catch {
-      await new Promise((r) => setTimeout(r, 150))
+      await sleepMs(150)
     }
   }
   throw new Error(`Timed out waiting for Nostr relay ${wsUrl} after ${timeoutMs}ms`)
@@ -90,7 +109,7 @@ async function runSubprocessStatelessTick(opts: {
   readonly taskInstruction?: string
 }): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string; readonly filesWritten: number }> {
   const scriptPath = fileURLToPath(import.meta.url)
-  const emptyWorkdir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-sov-zero-disk-"))
+  const emptyWorkdir = await fsPromises.mkdtemp(path.join(os.tmpdir(), "oa-sov-zero-disk-"))
   try {
     const cliArgs = [
       "--experimental-strip-types",
@@ -117,43 +136,45 @@ async function runSubprocessStatelessTick(opts: {
     if (opts.taskInstruction) {
       cliArgs.push("--instruction", opts.taskInstruction)
     }
-    const res = await new Promise<{ exitCode: number; stdout: string; stderr: string }>(
-      (resolve, reject) => {
-        const child = spawn(process.execPath, cliArgs, {
-          cwd: emptyWorkdir,
-          env: {
-            PATH: process.env["PATH"] ?? "",
-            HOME: emptyWorkdir,
-            TMPDIR: emptyWorkdir
-          },
-          stdio: ["ignore", "pipe", "pipe"]
-        })
-        const timer = setTimeout(() => {
-          child.kill("SIGKILL")
-          reject(new Error("Stateless tick subprocess timed out after 90s"))
-        }, 90_000)
-        let stdout = ""
-        let stderr = ""
-        child.stdout.on("data", (d: Buffer) => {
-          stdout += d.toString("utf8")
-        })
-        child.stderr.on("data", (d: Buffer) => {
-          stderr += d.toString("utf8")
-        })
-        child.on("error", (err) => {
-          clearTimeout(timer)
-          reject(err)
-        })
-        child.on("close", (code) => {
-          clearTimeout(timer)
-          resolve({ exitCode: code ?? 1, stdout: stdout.trim(), stderr: stderr.trim() })
-        })
-      }
-    )
-    const entries = fs.readdirSync(emptyWorkdir)
+    const { promise, resolve, reject } = makeDeferredPromise<{
+      exitCode: number
+      stdout: string
+      stderr: string
+    }>()
+    const child = spawn(process.execPath, cliArgs, {
+      cwd: emptyWorkdir,
+      env: {
+        PATH: readAgentEnvString("PATH") ?? "",
+        HOME: emptyWorkdir,
+        TMPDIR: emptyWorkdir
+      },
+      stdio: ["ignore", "pipe", "pipe"]
+    })
+    const watchdog = startCancellableDeadline(90_000, () => {
+      child.kill("SIGKILL")
+      reject(new Error("Stateless tick subprocess timed out after 90s"))
+    })
+    let stdout = ""
+    let stderr = ""
+    child.stdout.on("data", (d: Buffer) => {
+      stdout += d.toString("utf8")
+    })
+    child.stderr.on("data", (d: Buffer) => {
+      stderr += d.toString("utf8")
+    })
+    child.on("error", (err) => {
+      watchdog.cancel()
+      reject(err)
+    })
+    child.on("close", (code) => {
+      watchdog.cancel()
+      resolve({ exitCode: code ?? 1, stdout: stdout.trim(), stderr: stderr.trim() })
+    })
+    const res = await promise
+    const entries = await fsPromises.readdir(emptyWorkdir)
     return { ...res, filesWritten: entries.length }
   } finally {
-    fs.rmSync(emptyWorkdir, { recursive: true, force: true })
+    await fsPromises.rm(emptyWorkdir, { recursive: true, force: true })
   }
 }
 
@@ -162,7 +183,7 @@ async function main(): Promise<void> {
   const verb = argv[0]
 
   if (!verb || verb === "--help" || verb === "-h") {
-    console.log(
+    writeStdoutLine(
       [
         "Usage: oa-sovereign <command> [options]",
         "",
@@ -216,7 +237,7 @@ async function main(): Promise<void> {
       },
       core
     })
-    console.log(JSON.stringify(bundle, null, 2))
+    writeStdoutLine(JSON.stringify(bundle, null, 2))
     if (!argv.includes("--keep-signer")) {
       policySigner.stop()
       policyRelay.close()
@@ -259,8 +280,8 @@ async function main(): Promise<void> {
     })
     signer.start()
     await signer.publishStatement()
-    console.log(JSON.stringify({ status: "listening", statement: signer.getStatement() }))
-    await new Promise(() => {})
+    writeStdoutLine(JSON.stringify({ status: "listening", statement: signer.getStatement() }))
+    await once(process, "SIGINT")
     return
   }
 
@@ -278,7 +299,7 @@ async function main(): Promise<void> {
       priceSats
     })
     dvm.start()
-    console.log(
+    writeStdoutLine(
       JSON.stringify({
         status: "listening",
         dvmPubkeyHex: dvm.dvmPubkeyHex,
@@ -287,7 +308,7 @@ async function main(): Promise<void> {
         modelId
       })
     )
-    await new Promise(() => {})
+    await once(process, "SIGINT")
     return
   }
 
@@ -318,7 +339,7 @@ async function main(): Promise<void> {
       ...(taskInstruction ? { taskInstruction } : {}),
       core
     })
-    console.log(JSON.stringify(res, null, 2))
+    writeStdoutLine(JSON.stringify(res, null, 2))
     return
   }
 
@@ -341,7 +362,7 @@ async function main(): Promise<void> {
       ...(inReplyToEventId ? { inReplyToEventId } : {}),
       core
     })
-    console.log(JSON.stringify(out, null, 2))
+    writeStdoutLine(JSON.stringify(out, null, 2))
     return
   }
 
@@ -365,7 +386,7 @@ async function main(): Promise<void> {
       if (!llmUrl) {
         // Prefer live local Psionic Qwen4-35B-A3B Metal server when available
         try {
-          const probe = await fetch("http://127.0.0.1:8093/v1/models", {
+          const probe = await executeSovereignFetch("http://127.0.0.1:8093/v1/models", {
             signal: AbortSignal.timeout(1_500)
           })
           if (probe.ok) {
@@ -376,8 +397,8 @@ async function main(): Promise<void> {
               modelId = modelId ?? discovered
             }
           }
-        } catch {
-          // fall through to Inkling-2-Mini llama-server
+        } catch (err) {
+          recordNonFatalError("oa-sovereign", err, "probe-local-qwen4-run-trio")
         }
       }
 
@@ -413,7 +434,7 @@ async function main(): Promise<void> {
         }),
         keepAliveMs: keepAliveSec * 1_000,
         onProgress: (line) => {
-          console.error(line)
+          writeStderrLine(line)
         },
         executeTick: async (req) => {
           if (argv.includes("--subprocess-ticks")) {
@@ -452,7 +473,7 @@ async function main(): Promise<void> {
         core
       })
 
-      console.log(JSON.stringify(summary, null, 2))
+      writeStdoutLine(JSON.stringify(summary, null, 2))
     } finally {
       if (llamaChild) llamaChild.kill("SIGTERM")
       if (embeddedRelay) await embeddedRelay.close()
@@ -470,7 +491,7 @@ async function main(): Promise<void> {
     let modelId = flag(argv, "--model")
     if (!llmUrl) {
       try {
-        const probe = await fetch("http://127.0.0.1:8093/v1/models", {
+        const probe = await executeSovereignFetch("http://127.0.0.1:8093/v1/models", {
           signal: AbortSignal.timeout(1_500)
         })
         if (probe.ok) {
@@ -483,8 +504,8 @@ async function main(): Promise<void> {
             modelId = modelId ?? discovered
           }
         }
-      } catch {
-        // fall through
+      } catch (err) {
+        recordNonFatalError("oa-sovereign", err, "probe-local-qwen4-fund-trio")
       }
     }
 
@@ -525,10 +546,10 @@ async function main(): Promise<void> {
         resume: argv.includes("--resume"),
         fresh: argv.includes("--fresh"),
         onFundingReady: (ticket) => {
-          console.log(`FUNDING_TICKET_JSON:${JSON.stringify(ticket)}`)
+          writeStdoutLine(`FUNDING_TICKET_JSON:${JSON.stringify(ticket)}`)
         },
         onProgress: (line) => {
-          console.error(line)
+          writeStderrLine(line)
         },
         executeTick: async (req) => {
           if (argv.includes("--subprocess-ticks")) {
@@ -567,7 +588,7 @@ async function main(): Promise<void> {
         core
       })
 
-      console.log(JSON.stringify(finalReport, null, 2))
+      writeStdoutLine(JSON.stringify(finalReport, null, 2))
     } finally {
       if (llamaChild) llamaChild.kill("SIGTERM")
     }
@@ -580,7 +601,7 @@ async function main(): Promise<void> {
       throw new Error("sweep-mainnet requires --to <lnbc... | spark1p...>")
     }
     const res = await sweepMainnetTrioWallets({ destination: dest })
-    console.log(JSON.stringify(res, null, 2))
+    writeStdoutLine(JSON.stringify(res, null, 2))
     process.exit(0)
   }
 
@@ -612,7 +633,7 @@ async function main(): Promise<void> {
     try {
       let relayUrl: string
       let relayKind: "coax-native-relay" | "embedded-relay"
-      if (fs.existsSync(nativeRelayBin)) {
+      if (await pathExistsAsync(nativeRelayBin)) {
         const relayPort = await allocateFreePort()
         relayUrl = `ws://127.0.0.1:${relayPort}`
         relayChild = spawn(
@@ -640,7 +661,7 @@ async function main(): Promise<void> {
       let llmUrl = explicitLlmUrl
       let modelId = flag(argv, "--model") ?? "Inkling-2-Mini"
       if (!llmUrl) {
-        if (!fs.existsSync(llamaBin) || !fs.existsSync(modelPath)) {
+        if (!(await pathExistsAsync(llamaBin)) || !(await pathExistsAsync(modelPath))) {
           throw new Error(
             `Real LLM binary/model missing (${llamaBin}, ${modelPath}); pass --llm-url`
           )
@@ -780,7 +801,7 @@ async function main(): Promise<void> {
         runnerShare: rotated.runnerShareCredential
       })
 
-      console.log(
+      writeStdoutLine(
         JSON.stringify(
           {
             ok: true,
@@ -850,9 +871,9 @@ async function main(): Promise<void> {
     const modelId = flag(argv, "--model") ?? "google/gemini-4-carbon"
     const receipt = await runMainnetUnstoppableAndDaveMission({
       modelId,
-      onProgress: (line) => process.stderr.write(`${line}\n`)
+      onProgress: (line) => writeStderrLine(line)
     })
-    console.log(JSON.stringify(receipt, null, 2))
+    writeStdoutLine(JSON.stringify(receipt, null, 2))
     process.exit(0)
   }
 
@@ -860,6 +881,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error(err instanceof Error ? err.stack ?? err.message : String(err))
+  writeStderrLine(err instanceof Error ? err.stack ?? err.message : String(err))
   process.exit(1)
 })

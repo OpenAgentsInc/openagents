@@ -1,0 +1,6 @@
+export * from "./transcriptPart1.ts"
+export * from "./transcriptPart2.ts"
+export * from "./transcriptPart3.ts"
+export * from "./transcriptPart4.ts"
+export * from "./transcriptPart5.ts"
+export * from "./transcriptPart6.ts"

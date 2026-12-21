@@ -7,6 +7,7 @@
  * interactive approval gate.
  */
 import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
 import {
   formatSatsNumber,
   type OnchainConfirmationSpeed,
@@ -17,9 +18,14 @@ import type {
   WorkspaceToolOutput
 } from "../tools/workspaceTools.ts"
 import {
+  WalletRuntimeService,
   getPsionicWalletRuntime,
-  type PsionicWalletRuntime
+  makeWalletRuntimeServiceFromRuntime,
+  type PsionicWalletRuntime,
+  type WalletRuntimeServiceShape
 } from "./walletRuntime.ts"
+
+export { WalletRuntimeService, makeWalletRuntimeServiceFromRuntime, type WalletRuntimeServiceShape }
 
 export const WALLET_BALANCE_TOOL_NAME = "wallet_balance" as const
 export const WALLET_RECEIVE_TOOL_NAME = "wallet_receive" as const
@@ -103,8 +109,18 @@ function normalizeConfirmationSpeed(raw: string | undefined): OnchainConfirmatio
 export function createWalletWorkspaceTools(
   deps: WalletToolsDependencies = {}
 ): ReadonlyArray<WorkspaceTool> {
+  const resolveRuntimeEffect: Effect.Effect<PsionicWalletRuntime> = Effect.map(
+    Effect.serviceOption(WalletRuntimeService),
+    (opt) =>
+      Option.isSome(opt)
+        ? opt.value.runtime
+        : deps.getRuntime
+          ? deps.getRuntime()
+          : getPsionicWalletRuntime()
+  )
   const resolveRuntime = (): PsionicWalletRuntime =>
     deps.getRuntime ? deps.getRuntime() : getPsionicWalletRuntime()
+  void resolveRuntimeEffect
 
   const walletBalanceTool: WorkspaceTool = {
     name: WALLET_BALANCE_TOOL_NAME,

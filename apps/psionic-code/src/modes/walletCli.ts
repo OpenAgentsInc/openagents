@@ -11,6 +11,9 @@
  * - deposits [--claim] [--json]
  * - policy   [--auto-approve <sats>] [--max-single <sats>] [--daily-limit <sats>] [--allow-onchain true|false] [--json]
  */
+import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
+import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
 import {
   formatDestinationKindLabel,
   formatSatsAsBtc,
@@ -21,9 +24,14 @@ import {
 } from "@openagentsinc/wallet"
 import { renderTerminalQrLines } from "../tui/modals/walletQr.ts"
 import {
+  WalletRuntimeService,
   getPsionicWalletRuntime,
-  type PsionicWalletRuntime
+  makeWalletRuntimeServiceFromRuntime,
+  type PsionicWalletRuntime,
+  type WalletRuntimeServiceShape
 } from "../wallet/walletRuntime.ts"
+
+export { WalletRuntimeService, type WalletRuntimeServiceShape }
 
 export interface WalletCliDependencies {
   readonly getRuntime?: (() => PsionicWalletRuntime) | undefined
@@ -147,7 +155,34 @@ function parseConfirmationSpeed(
   throw new Error(`Invalid --speed '${raw}': expected fast, medium, or slow.`)
 }
 
+export const runWalletCliEffect = (
+  argv: ReadonlyArray<string>,
+  deps: WalletCliDependencies = {}
+): Effect.Effect<number> =>
+  Effect.gen(function* () {
+    const svcOpt = yield* Effect.serviceOption(WalletRuntimeService)
+    const effectiveDeps: WalletCliDependencies =
+      deps.getRuntime === undefined && Option.isSome(svcOpt)
+        ? { ...deps, getRuntime: () => svcOpt.value.runtime }
+        : deps
+    return yield* Effect.promise(() => runWalletCliWithRuntime(argv, effectiveDeps))
+  })
+
 export async function runWalletCli(
+  argv: ReadonlyArray<string>,
+  deps: WalletCliDependencies = {}
+): Promise<number> {
+  return agentEnvRuntime.runPromise(
+    runWalletCliEffect(argv, deps).pipe(
+      Effect.provideService(
+        WalletRuntimeService,
+        makeWalletRuntimeServiceFromRuntime((deps.getRuntime ?? getPsionicWalletRuntime)())
+      )
+    )
+  )
+}
+
+async function runWalletCliWithRuntime(
   argv: ReadonlyArray<string>,
   deps: WalletCliDependencies = {}
 ): Promise<number> {

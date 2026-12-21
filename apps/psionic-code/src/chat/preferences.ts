@@ -75,17 +75,11 @@ export function resolvePreferenceTuiScreenMode(
   return undefined
 }
 
-export const ReasoningEffortProfile = Schema.Literals([
-  "off",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "auto"
-])
-export type ReasoningEffortProfile = typeof ReasoningEffortProfile.Type
-
-export const DEFAULT_REASONING_EFFORT: ReasoningEffortProfile = "auto"
+import {
+  DEFAULT_REASONING_EFFORT,
+  ReasoningEffortProfile
+} from "@openagentsinc/agent/psionic-engine/providers/index.ts"
+export { DEFAULT_REASONING_EFFORT, ReasoningEffortProfile }
 
 export const PsionicPreferences = Schema.Struct({
   mode: Schema.optionalKey(PreferenceExecutionMode),

@@ -233,7 +233,10 @@ export class DesktopPsionicServerAttachment {
   private sharedEventsFiber: Fiber.Fiber<void, unknown> | null = null
   private readonly logStreams = new Map<
     string,
-    { readonly fiber: Fiber.Fiber<void, unknown>; readonly abort: AbortController }
+    {
+      readonly fiberPromise: Promise<Fiber.Fiber<void, unknown> | null>
+      readonly abort: AbortController
+    }
   >()
   private readonly lastSeenSeqBySession = new Map<string, number>()
   private readonly mcpClosers = new Set<() => Promise<void> | void>()
@@ -244,8 +247,6 @@ export class DesktopPsionicServerAttachment {
   async attach(options: DesktopServerAttachmentOptions): Promise<ResolvedServerConnection> {
     if (this.connection && !this.disposed) return this.connection
     this.disposed = false
-    const scope = Effect.runSync(Scope.make())
-    this.scope = scope
 
     const sessionsDir =
       options.sessionsDir ?? resolveDefaultPsionicSessionsDir(options.homeDir)
@@ -255,44 +256,48 @@ export class DesktopPsionicServerAttachment {
         ? makeEnginePsionicSessionDriver(options.engine, { sessionsDir })
         : undefined)
 
-    const conn = await runAttachmentBoundary(
-      resolveServerConnection({
-        autostart: options.autostart !== false,
-        mismatch: options.mismatch ?? "evict-older",
-        directory: options.directory,
-        version: options.version ?? "1.0.0",
-        serviceFile: options.serviceFile,
-        serviceDir: options.serviceDir,
-        homeDir: options.homeDir,
-        serverOptions: {
+    const attached = await runAttachmentBoundary(
+      Effect.gen(function* () {
+        const scope = yield* Scope.make()
+        const conn = yield* resolveServerConnection({
+          autostart: options.autostart !== false,
+          mismatch: options.mismatch ?? "evict-older",
+          directory: options.directory,
           version: options.version ?? "1.0.0",
-          defaultDirectory: options.directory,
-          ...(driver ? { driver } : {})
-        }
-      }).pipe(Scope.provide(scope))
-    )
-    this.connection = conn
+          serviceFile: options.serviceFile,
+          serviceDir: options.serviceDir,
+          homeDir: options.homeDir,
+          serverOptions: {
+            version: options.version ?? "1.0.0",
+            defaultDirectory: options.directory,
+            ...(driver ? { driver } : {})
+          }
+        }).pipe(Scope.provide(scope))
 
-    const shared = await runAttachmentBoundary(
-      makeSharedEvents(conn.client, {
-        reconnectDelayMs: 250,
-        maxAttempts: 8
-      }).pipe(Scope.provide(scope))
-    )
+        const shared = yield* makeSharedEvents(conn.client, {
+          reconnectDelayMs: 250,
+          maxAttempts: 8
+        }).pipe(Scope.provide(scope))
 
-    this.sharedEventsFiber = Effect.runFork(
-      shared.events.pipe(
-        Stream.runForEach((ev) =>
-          Effect.sync(() => {
-            options.onServerEvent?.(ev)
-          })
-        ),
-        Effect.ignore,
-        Scope.provide(scope)
-      )
+        const fiber = yield* Effect.forkIn(
+          shared.events.pipe(
+            Stream.runForEach((ev) =>
+              Effect.sync(() => {
+                options.onServerEvent?.(ev)
+              })
+            ),
+            Effect.ignore
+          ),
+          scope
+        )
+        return { scope, conn, fiber }
+      })
     )
+    this.scope = attached.scope
+    this.connection = attached.conn
+    this.sharedEventsFiber = attached.fiber
 
-    return conn
+    return attached.conn
   }
 
   getConnection(): ResolvedServerConnection | null {
@@ -387,40 +392,58 @@ export class DesktopPsionicServerAttachment {
     const abort = new AbortController()
     const startAfter = opts?.afterSeq ?? this.getLastSeenSeq(sessionID)
     const conn = this.connection
-    const fiber = Effect.runFork(
-      conn.client
-        .followSessionLog(sessionID, {
-          afterSeq: startAfter,
-          follow: opts?.follow ?? true,
-          reconnect: opts?.follow !== false,
-          signal: abort.signal
-        })
-        .pipe(
-          Stream.runForEach((entry) =>
-            Effect.sync(() => {
-              const prev = this.lastSeenSeqBySession.get(sessionID) ?? 0
-              if (entry.seq > prev) {
-                this.lastSeenSeqBySession.set(sessionID, entry.seq)
-              }
-              opts?.onEntry?.(entry)
-            })
+    const scope = this.scope
+    const fiberPromise = runAttachmentBoundary(
+      Effect.forkIn(
+        conn.client
+          .followSessionLog(sessionID, {
+            afterSeq: startAfter,
+            follow: opts?.follow ?? true,
+            reconnect: opts?.follow !== false,
+            signal: abort.signal
+          })
+          .pipe(
+            Stream.runForEach((entry) =>
+              Effect.sync(() => {
+                const prev = this.lastSeenSeqBySession.get(sessionID) ?? 0
+                if (entry.seq > prev) {
+                  this.lastSeenSeqBySession.set(sessionID, entry.seq)
+                }
+                opts?.onEntry?.(entry)
+              })
+            ),
+            Effect.ignore,
+            Effect.ensuring(
+              Effect.sync(() => {
+                const cur = this.logStreams.get(sessionID)
+                if (cur?.abort === abort) {
+                  this.logStreams.delete(sessionID)
+                }
+              })
+            )
           ),
-          Effect.ignore,
-          Effect.ensuring(
-            Effect.sync(() => {
-              const cur = this.logStreams.get(sessionID)
-              if (cur?.abort === abort) {
-                this.logStreams.delete(sessionID)
-              }
-            })
-          )
-        )
+        scope
+      )
     )
-    this.logStreams.set(sessionID, { fiber, abort })
+      .then((fiber) => {
+        if (abort.signal.aborted || this.disposed) {
+          void runAttachmentBoundary(Fiber.interrupt(fiber).pipe(Effect.ignore))
+          return null
+        }
+        return fiber
+      })
+      .catch((err) => {
+        void err
+        return null
+      })
+    this.logStreams.set(sessionID, { fiberPromise, abort })
     return async () => {
       abort.abort()
       this.logStreams.delete(sessionID)
-      await runAttachmentBoundary(Fiber.interrupt(fiber).pipe(Effect.ignore))
+      const fiber = await fiberPromise
+      if (fiber) {
+        await runAttachmentBoundary(Fiber.interrupt(fiber).pipe(Effect.ignore))
+      }
     }
   }
 
@@ -521,9 +544,12 @@ export class DesktopPsionicServerAttachment {
       item.abort.abort()
     }
     if (logEntries.length > 0) {
-      await runAttachmentBoundary(
-        Fiber.interruptAll(logEntries.map((i) => i.fiber)).pipe(Effect.ignore)
+      const fibers = (await Promise.all(logEntries.map((i) => i.fiberPromise))).filter(
+        (f): f is Fiber.Fiber<void, unknown> => f !== null
       )
+      if (fibers.length > 0) {
+        await runAttachmentBoundary(Fiber.interruptAll(fibers).pipe(Effect.ignore))
+      }
     }
 
     const evFiber = this.sharedEventsFiber

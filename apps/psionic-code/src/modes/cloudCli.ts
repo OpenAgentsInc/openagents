@@ -14,6 +14,7 @@
  *   psi cloud unbind [--json]
  *   psi cloud api <GET|POST|PATCH|PUT|DELETE> <path> [--data <json>] [--json]
  */
+import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
 import * as Effect from "effect/Effect"
 import {
   bindWorkspaceToCloudTeam,
@@ -125,7 +126,7 @@ export async function runCloudCli(
   const runEffect = async <A>(eff: Effect.Effect<A, { readonly code: string; readonly message: string; readonly status?: number | undefined }>): Promise<
     { readonly ok: true; readonly value: A } | { readonly ok: false; readonly error: { readonly code: string; readonly message: string; readonly status?: number | undefined } }
   > =>
-    Effect.runPromise(
+    agentEnvRuntime.runPromise(
       eff.pipe(
         Effect.match({
           onSuccess: (value) => ({ ok: true as const, value }),

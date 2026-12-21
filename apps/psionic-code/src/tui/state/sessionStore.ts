@@ -8,7 +8,10 @@
  * toggles, virtualized scroll-eviction remounts, `/rewind`, and `--resume`
  * JSONL turn replays project losslessly without fragile `preToolSteps` cursor drift.
  */
+import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
 import * as Stream from "effect/Stream"
 import * as SubscriptionRef from "effect/SubscriptionRef"
 import type { ChatMessage, ChatTurnMetrics } from "../../chat/provider.ts"
@@ -629,10 +632,23 @@ export const makeTuiSessionStore = (
     bindTuiSessionStore(ref)
   )
 
+export class TuiSessionStoreService extends Context.Service<
+  TuiSessionStoreService,
+  TuiSessionStore
+>()("@openagentsinc/psionic-code/TuiSessionStoreService") {}
+
+export const makeTuiSessionStoreLayer = (
+  options: CreateTuiSessionStoreOptions = {}
+): Layer.Layer<TuiSessionStoreService> =>
+  Layer.effect(TuiSessionStoreService, makeTuiSessionStore(options))
+
+export const TuiSessionStoreDefaultLayer: Layer.Layer<TuiSessionStoreService> =
+  makeTuiSessionStoreLayer()
+
 export function createTuiSessionStore(
   options: CreateTuiSessionStoreOptions = {}
 ): TuiSessionStore {
-  return Effect.runSync(makeTuiSessionStore(options))
+  return agentEnvRuntime.runSync(makeTuiSessionStore(options))
 }
 
 function bindTuiSessionStore(
@@ -642,7 +658,7 @@ function bindTuiSessionStore(
   const nextId = (turnId: string, kind: string): string => `${turnId}-${kind}-${++partCounter}`
 
   const update = (updater: (state: TuiSessionState) => TuiSessionState): TuiSessionState =>
-    Effect.runSync(SubscriptionRef.updateAndGet(ref, updater))
+    agentEnvRuntime.runSync(SubscriptionRef.updateAndGet(ref, updater))
 
   const getTurn = (turnId: string): TurnRecord | undefined =>
     SubscriptionRef.getUnsafe(ref).turns.find((t) => t.turnId === turnId)

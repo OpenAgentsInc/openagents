@@ -1,4 +1,6 @@
 import crypto from "node:crypto"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { createAsyncMutex } from "./asyncRuntime.ts"
 import type { SignedNostrEvent } from "./credentials.ts"
 import type { NostrRelayLike, NostrSubscriptionHandle } from "./nostrRelayClient.ts"
 import {
@@ -58,7 +60,7 @@ export class Nip90ComputeDvm {
   private readonly spentUtxos = new Set<string>()
   private readonly claimedRealPaymentIds = new Set<string>()
   private readonly settlementRail: SovereignSettlementRail | undefined
-  private generationTail: Promise<void> = Promise.resolve()
+  private readonly generationMutex = createAsyncMutex("sovereign/nip90ComputeDvm")
 
   constructor(opts: {
     readonly core: SovereignCoreEngine
@@ -93,7 +95,9 @@ export class Nip90ComputeDvm {
         .then((ids) => {
           for (const id of ids) this.claimedRealPaymentIds.add(id)
         })
-        .catch(() => {})
+        .catch((err) => {
+          recordNonFatalError("sovereign/nip90ComputeDvm", err, "listCompletedReceivePaymentIds")
+        })
     }
     const since = Math.floor(Date.now() / 1000) - 5
     this.reqSub = this.relay.subscribe(
@@ -285,22 +289,14 @@ export class Nip90ComputeDvm {
         ],
         content: ""
       })
-      await this.relay.publishEvent(errEv).catch(() => {})
+      await this.relay.publishEvent(errEv).catch((pubErr) => {
+        recordNonFatalError("sovereign/nip90ComputeDvm", pubErr, "publish-error-feedback")
+      })
     }
   }
 
   private async enqueueGeneration<T>(fn: () => Promise<T>): Promise<T> {
-    const prev = this.generationTail
-    let release!: () => void
-    this.generationTail = new Promise<void>((r) => {
-      release = r
-    })
-    await prev.catch(() => {})
-    try {
-      return await fn()
-    } finally {
-      release()
-    }
+    return await this.generationMutex.runExclusive(fn)
   }
 
   private verifyPaymentProofOrThrow(

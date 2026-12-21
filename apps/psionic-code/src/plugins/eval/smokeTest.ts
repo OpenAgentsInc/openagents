@@ -16,6 +16,7 @@ import nodeModule from "node:module"
 import os from "node:os"
 import path from "node:path"
 import vm from "node:vm"
+import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
 import {
   createModWorkerSupervisor,
   ModWorkerError,
@@ -440,7 +441,7 @@ export async function runPluginSandboxSmokeTests(
   manifest: PluginManifestV2,
   options: RunPluginSmokeTestOptions = {}
 ): Promise<PluginSmokeTestReport> {
-  return Effect.runPromise(runPluginSandboxSmokeTestsEffect(pluginDir, manifest, options))
+  return agentEnvRuntime.runPromise(runPluginSandboxSmokeTestsEffect(pluginDir, manifest, options))
 }
 
 type StripTsFn = (code: string, opts?: { readonly mode?: "strip" }) => string
@@ -1404,7 +1405,7 @@ export function runModContractsAndRollbackChecksSync(input: {
       }
       const preTreeDigest = computeSyncWorkspaceTreeDigest(scratchWs)
       const callArgs = isPlainRecord(extra.testArgs) ? { ...extra.testArgs, workspaceDir: scratchWs } : extra.testArgs
-      const fwdExit = Effect.runSyncExit(extra.registration.execute(callArgs))
+      const fwdExit = agentEnvRuntime.runSyncExit(extra.registration.execute(callArgs))
       if (Exit.isFailure(fwdExit)) {
         const msg = String(fwdExit.cause)
         errors.push(`Rollback round-trip failed for '${toolKey}': ${msg}`)
@@ -1415,7 +1416,7 @@ export function runModContractsAndRollbackChecksSync(input: {
       if (!extra.registration.compensate) {
         compErr = "no_compensate_handler"
       } else {
-        const cExit = Effect.runSyncExit(extra.registration.compensate(callArgs, fwdExit.value, { stepIndex: 0, toolKey, failureReason: "roundtrip_verification", cwd: scratchWs }))
+        const cExit = agentEnvRuntime.runSyncExit(extra.registration.compensate(callArgs, fwdExit.value, { stepIndex: 0, toolKey, failureReason: "roundtrip_verification", cwd: scratchWs }))
         if (Exit.isFailure(cExit)) compErr = String(cExit.cause)
       }
       const postRollbackTreeDigest = computeSyncWorkspaceTreeDigest(scratchWs)

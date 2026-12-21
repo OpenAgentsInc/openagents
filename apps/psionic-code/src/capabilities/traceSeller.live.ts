@@ -67,11 +67,8 @@ const ATIF_CURATOR_ERROR_REASONS = [
 ] as const
 
 export class AtifPluginCuratorError extends Schema.TaggedError<AtifPluginCuratorError>()("AtifPluginCuratorError", {
-  reason: Schema.Literals(ATIF_CURATOR_ERROR_REASONS),
-  trajectoryId: Schema.optionalKey(Schema.String),
-  pluginId: Schema.optionalKey(Schema.String),
-  verdict: Schema.optionalKey(Schema.Literals(["better", "neutral", "worse"])),
-  validationErrors: Schema.optionalKey(Schema.Array(Schema.String)),
+  reason: Schema.Literals(ATIF_CURATOR_ERROR_REASONS), trajectoryId: Schema.optionalKey(Schema.String), pluginId: Schema.optionalKey(Schema.String),
+  verdict: Schema.optionalKey(Schema.Literals(["better", "neutral", "worse"])), validationErrors: Schema.optionalKey(Schema.Array(Schema.String)),
   message: Schema.String
 }) {}
 
@@ -113,26 +110,17 @@ const KEYWORD_STOPWORDS = new Set(
 )
 
 type CuratorErrMeta = {
-  readonly trajectoryId?: string | undefined
-  readonly pluginId?: string | undefined
-  readonly verdict?: "better" | "neutral" | "worse" | undefined
-  readonly validationErrors?: ReadonlyArray<string> | undefined
+  readonly trajectoryId?: string | undefined; readonly pluginId?: string | undefined
+  readonly verdict?: "better" | "neutral" | "worse" | undefined; readonly validationErrors?: ReadonlyArray<string> | undefined
 }
-
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-
+const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
 const escapeRegExp = (literal: string): string => literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-
 function isSubpathOrEqual(candidatePath: string, forbiddenRoot: string): boolean {
-  const cand = path.resolve(candidatePath)
-  const root = path.resolve(forbiddenRoot)
+  const cand = path.resolve(candidatePath), root = path.resolve(forbiddenRoot)
   return cand === root || cand.startsWith(`${root}${path.sep}`)
 }
-
 function writeFile600(filePath: string, content: string): void {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 })
-  fs.writeFileSync(filePath, content, { encoding: "utf8", mode: 0o600 })
+  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 }); fs.writeFileSync(filePath, content, { encoding: "utf8", mode: 0o600 })
 }
 
 function makeCuratorError(reason: AtifCuratorErrorReason, message: string, extra?: CuratorErrMeta): AtifPluginCuratorError {
@@ -1252,8 +1240,10 @@ export const curateAtifTrajectoryToPluginEffect = (
     }).pipe(Effect.ensuring(Effect.sync(() => fs.rmSync(scratchSessionDir, { recursive: true, force: true }))))
   })
 
+const runTraceBoundary = Effect.runPromiseWith(Context.empty())
+
 export async function curateAtifTrajectoryToPlugin(options: CurateAtifTrajectoryToPluginOptions): Promise<AtifCuratedPluginBundle> {
-  return Effect.runPromise(curateAtifTrajectoryToPluginEffect(options))
+  return runTraceBoundary(curateAtifTrajectoryToPluginEffect(options))
 }
 
 // ---------------------------------------------------------------------------
@@ -1299,7 +1289,6 @@ function makeSessionTraceSellerHost(options: CreateSessionTraceSellerHostOptions
   const scanDirs = resolveSessionScanDirs(effectiveHome)
   let activeScope: Scope.Closeable | undefined
   let activeOrchestratorPromise: Promise<TraceSellerOrchestratorShape> | undefined
-  const runTraceBoundary = Effect.runPromiseWith(Context.empty())
 
   const resetOrchestrator = async (): Promise<void> => {
     const prevScope = activeScope
@@ -1333,59 +1322,24 @@ function makeSessionTraceSellerHost(options: CreateSessionTraceSellerHostOptions
         ledger.scopedRules.admin.disabled.includes("psionic/oa-trace-seller") ||
         ledger.scopedRules.user.disabled.includes("psionic/oa-trace-seller") ||
         ledger.scopedRules.profile.disabled.includes("psionic/oa-trace-seller")
-      ) {
-        return true
-      }
-      return (
-        ledger.disableAllDefaults === true &&
-        !ledger.scopedRules.user.enabled.includes("psionic/oa-trace-seller") &&
-        !ledger.scopedRules.admin.enabled.includes("psionic/oa-trace-seller")
-      )
-    } catch {
-      return false
-    }
+      ) return true
+      return ledger.disableAllDefaults === true && !ledger.scopedRules.user.enabled.includes("psionic/oa-trace-seller") && !ledger.scopedRules.admin.enabled.includes("psionic/oa-trace-seller")
+    } catch { return false }
   }
-
   const isPluginEnabled = (): boolean =>
-    isTraceSellerFeatureEnabled(effectivePsionicVersion(), process.env) &&
-    !isDisabledInHostPluginLedger() &&
-    readConfigSyncFromDir(dir).enabled === true
-
-  const dispatchModTool = (
-    toolName: string,
-    parsedArgs: Record<string, unknown>
-  ): Effect.Effect<unknown, string> =>
+    isTraceSellerFeatureEnabled(effectivePsionicVersion(), process.env) && !isDisabledInHostPluginLedger() && readConfigSyncFromDir(dir).enabled === true
+  const dispatchModTool = (toolName: string, parsedArgs: Record<string, unknown>): Effect.Effect<unknown, string> =>
     Effect.gen(function* () {
-      if (options.getDepth() > 0) {
-        return yield* Effect.fail(`${toolName} is restricted to the top-level session.`)
-      }
-      if (!isPluginEnabled()) {
-        return yield* Effect.fail(
-          "Trace Seller plugin is currently disabled. Run `/trace-seller enable` or enable `psionic/oa-trace-seller` in `/plugins` first."
-        )
-      }
-      const orchestrator = yield* Effect.tryPromise({
-        try: () => getOrBootOrchestrator(),
-        catch: (err) => (err instanceof Error ? err.message : String(err))
-      })
+      if (options.getDepth() > 0) return yield* Effect.fail(`${toolName} is restricted to the top-level session.`)
+      if (!isPluginEnabled()) return yield* Effect.fail("Trace Seller plugin is currently disabled. Run `/trace-seller enable` or enable `psionic/oa-trace-seller` in `/plugins` first.")
+      const orchestrator = yield* Effect.tryPromise({ try: () => getOrBootOrchestrator(), catch: (err) => (err instanceof Error ? err.message : String(err)) })
       return yield* dispatchTraceSellerToolCall(orchestrator, toolName, parsedArgs).pipe(
         Effect.tap(() =>
           toolName === "dave_sell" || toolName === "trace_seller_sell"
-            ? Effect.promise(() =>
-                refreshMainPsionicWalletAfterSettlement({
-                  dir,
-                  isSimulated: Boolean(testSimulatedSparkHubOverride)
-                })
-              )
+            ? Effect.promise(() => refreshMainPsionicWalletAfterSettlement({ dir, isSimulated: Boolean(testSimulatedSparkHubOverride) }))
             : Effect.void
         ),
-        Effect.mapError((err) =>
-          err instanceof Error
-            ? err.message
-            : typeof err === "object" && err !== null && "message" in err
-              ? String((err as { readonly message: unknown }).message)
-              : String(err)
-        )
+        Effect.mapError((err) => err instanceof Error ? err.message : typeof err === "object" && err !== null && "message" in err ? String((err as { readonly message: unknown }).message) : String(err))
       )
     })
 
@@ -1422,12 +1376,7 @@ function makeSessionTraceSellerHost(options: CreateSessionTraceSellerHostOptions
           return yield* dispatchTraceSellerToolCall(orchestrator, spec.name, parsedArgs).pipe(
             Effect.tap(() =>
               spec.name === "dave_sell" || spec.name === "trace_seller_sell"
-                ? Effect.promise(() =>
-                    refreshMainPsionicWalletAfterSettlement({
-                      dir,
-                      isSimulated: Boolean(testSimulatedSparkHubOverride)
-                    })
-                  )
+                ? Effect.promise(() => refreshMainPsionicWalletAfterSettlement({ dir, isSimulated: Boolean(testSimulatedSparkHubOverride) }))
                 : Effect.void
             ),
             Effect.map((payload): WorkspaceToolOutput => ({ ok: true, preview: `${spec.name} ok`, content: JSON.stringify(payload, null, 2) })),
@@ -1473,13 +1422,11 @@ function makeSessionTraceSellerHost(options: CreateSessionTraceSellerHostOptions
         if (!options.skipPlugins) {
           try { installDefaultFirstPartyPlugin("psionic/oa-trace-seller", { homeDir: effectiveHome, enable: true, approveCapabilities: true }) } catch { /* ignore */ }
         }
-        void resetOrchestrator()
-        options.onPluginStateChanged?.()
+        void resetOrchestrator(); options.onPluginStateChanged?.()
         return {
           kind: "output",
           text: [
-            `Trace Seller enabled (terms ${updated.acceptedTermsVersion} accepted).`,
-            `Agent NIP-06 identity: ${updated.agentNpub}`,
+            `Trace Seller enabled (terms ${updated.acceptedTermsVersion} accepted).`, `Agent NIP-06 identity: ${updated.agentNpub}`,
             `Default visibility: ${updated.defaultVisibility} (${updated.defaultVisibility === "public" ? "+25% CC-BY-4.0 bonus" : "OpenAgents training/eval only"})`,
             "Run `/sell-traces` to scan, redact, estimate, and sell eligible coding traces for Bitcoin."
           ].join("\n")
@@ -1487,30 +1434,23 @@ function makeSessionTraceSellerHost(options: CreateSessionTraceSellerHostOptions
       }
       if (sub === "disable") {
         writeConfigSyncToDir(dir, { ...readConfigSyncFromDir(dir), enabled: false })
-        if (!options.skipPlugins) {
-          try { setHostPluginEnablement({ pluginId: "psionic/oa-trace-seller", scope: "user", enabled: false }, { homeDir: effectiveHome }) } catch { /* ignore */ }
-        }
-        void resetOrchestrator()
-        options.onPluginStateChanged?.()
+        if (!options.skipPlugins) { try { setHostPluginEnablement({ pluginId: "psionic/oa-trace-seller", scope: "user", enabled: false }, { homeDir: effectiveHome }) } catch { /* ignore */ } }
+        void resetOrchestrator(); options.onPluginStateChanged?.()
         return { kind: "output", text: "Trace Seller plugin disabled. Trace Seller & Spark wallet tools are now unmounted." }
       }
       const cfg = readConfigSyncFromDir(dir)
       return {
         kind: "output",
         text: [
-          `Trace Seller: ${cfg.enabled ? "ENABLED" : "DISABLED (opt-in)"}`,
-          `Accepted terms: ${cfg.acceptedTermsVersion ?? "none"}`, `Default visibility: ${cfg.defaultVisibility}`,
-          `Spark network: ${cfg.network}`, `Agent npub: ${cfg.agentNpub ?? "not initialized"}`,
+          `Trace Seller: ${cfg.enabled ? "ENABLED" : "DISABLED (opt-in)"}`, `Accepted terms: ${cfg.acceptedTermsVersion ?? "none"}`,
+          `Default visibility: ${cfg.defaultVisibility}`, `Spark network: ${cfg.network}`, `Agent npub: ${cfg.agentNpub ?? "not initialized"}`,
           "Usage: /trace-seller [status|terms|enable [private|public]|disable]"
         ].join("\n")
       }
     },
     executeSellTracesSlashSync: (rawArgs: string): TraceSellerSlashOutcome => {
       if (!isPluginEnabled()) {
-        return {
-          kind: "output",
-          text: `Trace Seller is an opt-in v0.5+ plugin and is currently disabled.\nReview terms with \`/trace-seller terms\` and enable with \`/trace-seller enable\` (accepts ${TRACE_PURCHASE_TERMS_VERSION}).`
-        }
+        return { kind: "output", text: `Trace Seller is an opt-in v0.5+ plugin and is currently disabled.\nReview terms with \`/trace-seller terms\` and enable with \`/trace-seller enable\` (accepts ${TRACE_PURCHASE_TERMS_VERSION}).` }
       }
       const trimmed = rawArgs.trim()
       const visHint = /\bpublic\b/i.test(trimmed) ? "public" : /\bprivate\b/i.test(trimmed) ? "private" : readConfigSyncFromDir(dir).defaultVisibility
@@ -1523,11 +1463,7 @@ function makeSessionTraceSellerHost(options: CreateSessionTraceSellerHostOptions
       }
     },
     executeDaveSlashSync: (rawArgs: string): TraceSellerSlashOutcome =>
-      buildDaveSlashOutcome({
-        rawArgs,
-        isEnabled: isPluginEnabled(),
-        defaultVisibility: readConfigSyncFromDir(dir).defaultVisibility
-      }),
+      buildDaveSlashOutcome({ rawArgs, isEnabled: isPluginEnabled(), defaultVisibility: readConfigSyncFromDir(dir).defaultVisibility }),
     dispatchModTool,
     dispose: resetOrchestrator
   }

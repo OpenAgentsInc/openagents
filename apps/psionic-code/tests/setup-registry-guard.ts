@@ -4,13 +4,29 @@
  * and local team configs) in the user's real `os.homedir()` instead of an isolated
  * temporary `homeDir` or `teamsDir`.
  */
+import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { afterEach, beforeEach } from "vitest"
+import { afterAll, afterEach, beforeEach } from "vitest"
 import { setTeamsWriteGuardForTests } from "../src/agents/mailbox.ts"
 
+const REAL_USER_HOME = path.resolve(os.homedir())
+const ISOLATED_VITEST_PLUGINS_ROOT = fs.mkdtempSync(
+  path.join(os.tmpdir(), "psionic-vitest-plugins-root-")
+)
+process.env["PSIONIC_REAL_USER_HOME"] = REAL_USER_HOME
+process.env["PSIONIC_DEFAULT_PLUGINS_ROOT_DIR"] = ISOLATED_VITEST_PLUGINS_ROOT
+
+afterAll(() => {
+  try {
+    fs.rmSync(ISOLATED_VITEST_PLUGINS_ROOT, { recursive: true, force: true })
+  } catch {
+    // Best-effort cleanup
+  }
+})
+
 const REAL_OPENAGENTS_TEAMS_DIR = path.resolve(
-  path.join(os.homedir(), ".openagents", "psionic-code", "teams")
+  path.join(REAL_USER_HOME, ".openagents", "psionic-code", "teams")
 )
 
 interface TeamsGuardViolation {
@@ -41,6 +57,12 @@ setTeamsWriteGuardForTests((targetPath, operation) => {
 
 beforeEach(() => {
   violations.length = 0
+  try {
+    fs.rmSync(ISOLATED_VITEST_PLUGINS_ROOT, { recursive: true, force: true })
+    fs.mkdirSync(ISOLATED_VITEST_PLUGINS_ROOT, { recursive: true })
+  } catch {
+    // Best-effort per-test default plugin root reset
+  }
 })
 
 afterEach(() => {

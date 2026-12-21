@@ -6,8 +6,6 @@
 import os from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
-import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
-import * as NodeServices from "@effect/platform-node/NodeServices"
 import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
@@ -18,8 +16,6 @@ import * as CliConfig from "effect/cli/CliConfig"
 import * as CliError from "effect/cli/CliError"
 import * as CliOutput from "effect/cli/CliOutput"
 import * as GlobalFlag from "effect/cli/GlobalFlag"
-import { traceSellerCapabilities } from "#capabilities/trace-seller"
-import { walletCapabilities } from "#capabilities/wallet"
 import type { ExecutionMode } from "./chat/provider.ts"
 import { Commands, normalizeCliArgv } from "./cli/commands.ts"
 import { Runtime } from "./cli/runtime.ts"
@@ -315,7 +311,7 @@ export const Handlers = Runtime.handlers(Commands, {
     : ({} as { readonly provider: DeadLoader; readonly cloud: DeadLoader; readonly login: DeadLoader; readonly logout: DeadLoader; readonly whoami: DeadLoader })),
   ...(typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__
     ? {
-        wallet: routeHandler(["wallet"], async (p) => walletCapabilities.runWalletCli(p.walletArgs ?? []), false)
+        wallet: routeHandler(["wallet"], async (p) => (await import("#capabilities/wallet")).walletCapabilities.runWalletCli(p.walletArgs ?? []), false)
       }
     : ({} as { readonly wallet: DeadLoader })),
   resume: routeHandler(["resume"], runChatOrPrint),
@@ -406,7 +402,7 @@ function buildCliEffect(argv: ReadonlyArray<string>, state: { code: number; tuiA
       (argv[0] === "trace-seller" || (argv[0] === "--" && argv[1] === "trace-seller"))
     ) {
       const subArgs = argv[0] === "--" ? argv.slice(2) : argv.slice(1)
-      state.code = yield* Effect.promise(() => traceSellerCapabilities.runCliSubcommand(subArgs))
+      state.code = yield* Effect.promise(async () => (await import("#capabilities/trace-seller")).traceSellerCapabilities.runCliSubcommand(subArgs))
       state.profiler.writeReport()
       return
     }
@@ -421,6 +417,7 @@ function buildCliEffect(argv: ReadonlyArray<string>, state: { code: number; tuiA
 }
 
 export async function main(argv: ReadonlyArray<string>): Promise<number> {
+  const NodeServices = await import("@effect/platform-node/NodeServices")
   const state = { code: 0, tuiActive: false, profiler: new StartupProfiler() }
   const exit = await Effect.runPromiseExit(buildCliEffect(argv, state).pipe(Effect.provide(NodeServices.layer)))
   if (Exit.isFailure(exit)) {
@@ -435,40 +432,60 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
 const isDirectExecution = process.argv[1] !== undefined && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
 
 if (isDirectExecution) {
-  const rawArgs = process.argv.slice(2), loggedArgs = redactCliArgsForLog(rawArgs)
-  const state = { code: 0, tuiActive: false, profiler: new StartupProfiler() }
-  let terminated = false
-
-  Effect.gen(function* () {
-    yield* ShutdownDeadline.install()
-    const onSigterm = (): void => { terminated = true }
-    process.once("SIGTERM", onSigterm)
-    const runFork = Effect.runForkWith(yield* Effect.context<never>())
-    const onUncaught = (cause: Error, origin: string): void => { if (state.tuiActive) restoreTerminalSync(); runFork(Effect.logError("uncaught exception", { cause, origin, args: loggedArgs })) }
-    const onUnhandled = (cause: unknown): void => { runFork(Effect.logError("unhandled rejection", { cause, args: loggedArgs })) }
-    process.on("uncaughtException", onUncaught); process.on("unhandledRejection", onUnhandled)
-    yield* Effect.addFinalizer(() => Effect.sync(() => { process.off("SIGTERM", onSigterm); process.off("uncaughtException", onUncaught); process.off("unhandledRejection", onUnhandled) }))
-    yield* buildCliEffect(rawArgs, state)
-  }).pipe(
-    Effect.provide(NodeServices.layer), Effect.scoped,
-    Effect.tapCause((cause) => Effect.sync(() => {
-      if (state.tuiActive) restoreTerminalSync()
-      if (!Cause.hasInterruptsOnly(cause) && !CliError.isCliError(Cause.squash(cause))) process.stderr.write(`${Cause.pretty(cause)}\n`)
-    })),
-    NodeRuntime.runMain({
-      disableErrorReporting: true,
-      teardown: (exit) => {
-        const isCliErr = Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause) && CliError.isCliError(Cause.squash(exit.cause))
-        defaultTeardown(exit, (code) => {
-          const status = isCliErr ? 2 : code === 0 ? state.code || (process.exitCode ?? 0) : code === 130 && terminated ? 143 : code
-          if (state.tuiActive && status !== 0) restoreTerminalSync()
-          const exitNow = (): void => process.exit(status)
-          if (process.stdout.writableLength > 0 || process.stderr.writableLength > 0) {
-            setTimeout(exitNow, 250).unref?.()
-            process.stdout.write("", () => { process.stderr.write("", exitNow) })
-          } else exitNow()
-        })
+  const rawArgs = process.argv.slice(2)
+  if (rawArgs.length === 1 && (rawArgs[0] === "--version" || rawArgs[0] === "-v" || rawArgs[0] === "--help" || rawArgs[0] === "-h")) {
+    const profiler = new StartupProfiler()
+    const fast = profiler.measureSync("parse-args", () => runCli(rawArgs))
+    profiler.measureSync(
+      rawArgs[0] === "--version" || rawArgs[0] === "-v" ? "version-fast-path" : "help-fast-path",
+      () => {
+        if (fast.stdout) process.stdout.write(fast.stdout)
+        if (fast.stderr) process.stderr.write(fast.stderr)
       }
+    )
+    profiler.writeReport()
+    process.exitCode = fast.exitCode
+  } else {
+    void Promise.all([
+      import("@effect/platform-node/NodeRuntime"),
+      import("@effect/platform-node/NodeServices")
+    ]).then(([NodeRuntime, NodeServices]) => {
+      const loggedArgs = redactCliArgsForLog(rawArgs)
+      const state = { code: 0, tuiActive: false, profiler: new StartupProfiler() }
+      let terminated = false
+
+      Effect.gen(function* () {
+        yield* ShutdownDeadline.install()
+        const onSigterm = (): void => { terminated = true }
+        process.once("SIGTERM", onSigterm)
+        const runFork = Effect.runForkWith(yield* Effect.context<never>())
+        const onUncaught = (cause: Error, origin: string): void => { if (state.tuiActive) restoreTerminalSync(); runFork(Effect.logError("uncaught exception", { cause, origin, args: loggedArgs })) }
+        const onUnhandled = (cause: unknown): void => { runFork(Effect.logError("unhandled rejection", { cause, args: loggedArgs })) }
+        process.on("uncaughtException", onUncaught); process.on("unhandledRejection", onUnhandled)
+        yield* Effect.addFinalizer(() => Effect.sync(() => { process.off("SIGTERM", onSigterm); process.off("uncaughtException", onUncaught); process.off("unhandledRejection", onUnhandled) }))
+        yield* buildCliEffect(rawArgs, state)
+      }).pipe(
+        Effect.provide(NodeServices.layer), Effect.scoped,
+        Effect.tapCause((cause) => Effect.sync(() => {
+          if (state.tuiActive) restoreTerminalSync()
+          if (!Cause.hasInterruptsOnly(cause) && !CliError.isCliError(Cause.squash(cause))) process.stderr.write(`${Cause.pretty(cause)}\n`)
+        })),
+        NodeRuntime.runMain({
+          disableErrorReporting: true,
+          teardown: (exit) => {
+            const isCliErr = Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause) && CliError.isCliError(Cause.squash(exit.cause))
+            defaultTeardown(exit, (code) => {
+              const status = isCliErr ? 2 : code === 0 ? state.code || (process.exitCode ?? 0) : code === 130 && terminated ? 143 : code
+              if (state.tuiActive && status !== 0) restoreTerminalSync()
+              const exitNow = (): void => process.exit(status)
+              if (process.stdout.writableLength > 0 || process.stderr.writableLength > 0) {
+                setTimeout(exitNow, 250).unref?.()
+                process.stdout.write("", () => { process.stderr.write("", exitNow) })
+              } else exitNow()
+            })
+          }
+        })
+      )
     })
-  )
+  }
 }

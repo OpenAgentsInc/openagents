@@ -4,6 +4,7 @@
  * Strictly imported via `#capabilities/delegates` (`delegates.live.ts`) so v0.2
  * `local-psionic` builds dead-code-eliminate 100% of this module (0 bytes).
  */
+import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
@@ -69,7 +70,7 @@ export function executeDelegationSlashCommandSync(
     readonly getAntigravitySetupReportSync?: (() => string) | undefined
   }
 ): DelegationSlashCommandResult {
-  return Effect.runSync(
+  return agentEnvRuntime.runSync(
     executeDelegationSlashCommandEffect(rawArgs, {
       store: deps.store,
       getSessionSpentUsd: deps.getSessionSpentUsd,

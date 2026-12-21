@@ -6,7 +6,9 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { EffectPubSubEmitter } from "./effectEventBus.ts";
-import { Effect, PubSub, Stream } from "effect";
+import { PubSub, Stream } from "effect";
+import { agentEnvRuntime } from "../agentEnvConfig.ts";
+import { makeDeferredPromise } from "../sovereign/asyncRuntime.ts";
 import { preflightHuggingFaceGguf, type HfGgufPreflightOptions, type HfGgufPreflightResult } from "./ggufInspector.ts";
 import { validateHFToken, writeAtomicFile } from "./storeHelpers.ts";
 import {
@@ -90,8 +92,8 @@ export class PsionicModelStore extends EffectPubSubEmitter {
 
   constructor(opts: PsionicStoreOptions = {}) {
     super();
-    this.progressPubSub = Effect.runSync(PubSub.sliding<PsionicDownloadProgress>(64));
-    this.statusPubSub = Effect.runSync(PubSub.sliding<PsionicVariantStatus>(64));
+    this.progressPubSub = agentEnvRuntime.runSync(PubSub.sliding<PsionicDownloadProgress>(64));
+    this.statusPubSub = agentEnvRuntime.runSync(PubSub.sliding<PsionicVariantStatus>(64));
     this.progressStream = Stream.fromPubSub(this.progressPubSub);
     this.statusStream = Stream.fromPubSub(this.statusPubSub);
     this.on("progress", (progress: PsionicDownloadProgress) => {
@@ -794,10 +796,7 @@ export class PsionicModelStore extends EffectPubSubEmitter {
     }
 
     const controller = new AbortController();
-    let resolveDone!: () => void;
-    const donePromise = new Promise<void>((res) => {
-      resolveDone = res;
-    });
+    const { promise: donePromise, resolve: resolveDone } = makeDeferredPromise<void>();
 
     this.activeDownload = {
       variantId: variant.id,
@@ -867,10 +866,7 @@ export class PsionicModelStore extends EffectPubSubEmitter {
     this.variantErrors.delete(companion.id);
 
     const controller = new AbortController();
-    let resolveDone!: () => void;
-    const donePromise = new Promise<void>((res) => {
-      resolveDone = res;
-    });
+    const { promise: donePromise, resolve: resolveDone } = makeDeferredPromise<void>();
 
     const pPath = this.companionPartPath(companion);
     const cPath = this.companionPath(companion);

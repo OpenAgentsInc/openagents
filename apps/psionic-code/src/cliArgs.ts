@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
+import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -258,7 +259,7 @@ export function formatHelp(): string {
   if (cachedHelpText !== undefined) return cachedHelpText
   let rendered = ""
   const tree = buildCaptureTree(Commands, [], () => {}).pipe(Command.withGlobalFlags([PrintLogs]))
-  Effect.runSyncExit(Command.runWith(tree, { version: PSIONIC_CODE_VERSION, renderErrors: false })(["--help"]).pipe(
+  agentEnvRuntime.runSyncExit(Command.runWith(tree, { version: PSIONIC_CODE_VERSION, renderErrors: false })(["--help"]).pipe(
     Effect.provide(Layer.merge(
       CliOutput.layerPresenter({ present: (ev) => Effect.sync(() => { if (ev._tag === "Help") rendered = plainHelpFormatter.formatHelpDoc(ev.helpDoc) }) }),
       SyncCliBaseLayer
@@ -277,7 +278,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>, options: ParseCliArgsO
   let action: "help" | "version" | undefined
   let errors: ReadonlyArray<CliError.CliError> | undefined
   const tree = buildCaptureTree(Commands, [], (item) => { captured = item }).pipe(Command.withGlobalFlags([PrintLogs]))
-  const exit = Effect.runSyncExit(Command.runWith(tree, { version: PSIONIC_CODE_VERSION, renderErrors: true })(normalizeCliArgv(argv)).pipe(
+  const exit = agentEnvRuntime.runSyncExit(Command.runWith(tree, { version: PSIONIC_CODE_VERSION, renderErrors: true })(normalizeCliArgv(argv)).pipe(
     Effect.provide(Layer.merge(
       CliOutput.layerPresenter({ present: (ev) => Effect.sync(() => {
         if (ev._tag === "Help") action = "help"; else if (ev._tag === "Version") action = "version"; else if (ev._tag === "InvalidInvocation") errors = ev.errors

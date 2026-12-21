@@ -12,7 +12,7 @@ import {
   MICROCOMPACT_OPEN_TAG,
   MicroCompactState,
   microCompactMessages
-} from "../src/chat/microCompact.ts"
+} from "../src/chat/compaction.ts"
 import { ChatTurnEvent, type ChatEndpoint, type ChatMessage } from "../src/chat/provider.ts"
 import { ChatSession } from "../src/chat/session.ts"
 import { extractRichToolCallResultMetadata } from "../src/chat/sessionTypes.ts"

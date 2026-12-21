@@ -9,11 +9,24 @@ import { isWalletFeatureEnabled } from "../features.ts"
 import { createWalletWorkspaceTools } from "../wallet/walletTools.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import {
+  WalletRuntimeDefaultLayer,
+  WalletRuntimeService,
   getPsionicWalletRuntime,
   handleDaemonWalletHttpRequest,
-  setDaemonProxiedWalletRuntime
+  makeWalletRuntimeLayer,
+  makeWalletRuntimeServiceFromRuntime,
+  setDaemonProxiedWalletRuntime,
+  type WalletRuntimeServiceShape
 } from "../wallet/walletRuntime.ts"
 import type { WalletCapabilities } from "./wallet.types.ts"
+
+export {
+  WalletRuntimeDefaultLayer,
+  WalletRuntimeService,
+  makeWalletRuntimeLayer,
+  makeWalletRuntimeServiceFromRuntime,
+  type WalletRuntimeServiceShape
+}
 
 function effectivePsionicVersion(): string {
   return (

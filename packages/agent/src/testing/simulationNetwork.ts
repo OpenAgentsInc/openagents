@@ -9,6 +9,7 @@
  */
 import * as Clock from "effect/Clock"
 import * as Effect from "effect/Effect"
+import { agentEnvRuntime } from "../agentEnvConfig.ts"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Ref from "effect/Ref"
@@ -227,7 +228,7 @@ function makeFetchFromClient(
   options?: RunOptions
 ): typeof globalThis.fetch {
   const runPromise = <A, E>(eff: Effect.Effect<A, E>): Promise<A> =>
-    options?.runEffect ? options.runEffect(eff) : Effect.runPromise(eff)
+    options?.runEffect ? options.runEffect(eff) : agentEnvRuntime.runPromise(eff)
 
   const simulatedFetch = async (
     input: string | URL | Request,
@@ -367,7 +368,7 @@ export const make = Effect.fn("SimulationNetwork.make")(function* (
 export const makeSync = (
   routes: ReadonlyArray<Route> = [],
   options?: RunOptions
-): Run => Effect.runSync(make(routes, options))
+): Run => agentEnvRuntime.runSync(make(routes, options))
 
 export const layer = (
   routes: ReadonlyArray<Route> = [],

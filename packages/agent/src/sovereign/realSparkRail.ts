@@ -1,7 +1,12 @@
-import fs from "node:fs"
+import fsPromises from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { normalizeSparkTransferId } from "@openagentsinc/shared/trace-broker.ts"
+import * as Option from "effect/Option"
+import * as Redacted from "effect/Redacted"
+import { loadSparkRailEnvConfig } from "../agentEnvConfig.ts"
+import { makeDeferredPromise, startCancellableDeadline } from "./asyncRuntime.ts"
 import {
   buildBitcoinOnlySparkConfig,
   DEFAULT_BREEZ_SPARK_API_KEY,
@@ -138,10 +143,11 @@ export async function connectRealSparkSettlementRail(opts: {
   installBetterSqliteNodeCompat({ forceInMemory: useInMemory })
 
   const breez = (await loadBreezSparkSdkModule()) as unknown as RawBreezModule
+  const sparkEnv = loadSparkRailEnvConfig()
   const resolvedApiKey =
     opts.apiKey?.trim() ||
-    process.env["BREEZ_API_KEY"]?.trim() ||
-    process.env["SPARK_API_KEY"]?.trim() ||
+    Option.getOrUndefined(Option.map(sparkEnv.breezApiKey, Redacted.value)) ||
+    Option.getOrUndefined(Option.map(sparkEnv.sparkApiKey, Redacted.value)) ||
     DEFAULT_BREEZ_SPARK_API_KEY
 
   const config = buildBitcoinOnlySparkConfig(breez.defaultConfig, {
@@ -152,9 +158,9 @@ export async function connectRealSparkSettlementRail(opts: {
 
   const tempDir = useInMemory
     ? (opts.storageDir ?? os.tmpdir())
-    : (opts.storageDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "oa-sov-spark-")))
+    : (opts.storageDir ?? (await fsPromises.mkdtemp(path.join(os.tmpdir(), "oa-sov-spark-"))))
   if (!useInMemory) {
-    fs.mkdirSync(tempDir, { recursive: true, mode: 0o700 })
+    await fsPromises.mkdir(tempDir, { recursive: true, mode: 0o700 })
   }
 
   registerBreezSdkConnection()
@@ -187,7 +193,9 @@ export async function connectRealSparkSettlementRail(opts: {
             const txid = String(d["txid"] ?? "")
             const vout = toNum(d["vout"], 0)
             if (txid) {
-              void sdk.claimDeposit({ txid, vout }).catch(() => {})
+              void sdk.claimDeposit({ txid, vout }).catch((err) => {
+                recordNonFatalError("sovereign/realSparkRail", err, "claimDeposit")
+              })
             }
           }
         }
@@ -205,11 +213,26 @@ export async function connectRealSparkSettlementRail(opts: {
   const syncAndGetBalanceSats = async (): Promise<number> => {
     try {
       await sdk.syncWallet({})
-    } catch {
-      // fall through to cached getInfo observation
+    } catch (err) {
+      recordNonFatalError("sovereign/realSparkRail", err, "syncAndGetBalanceSats")
     }
     const info = await sdk.getInfo({})
     return toNum(info.balanceSats, 0)
+  }
+
+  const waitForWakeupOrTimeout = async (ms: number): Promise<void> => {
+    const { promise, resolve } = makeDeferredPromise<void>()
+    const wake = () => {
+      timer.cancel()
+      eventWakeups.delete(wake)
+      resolve()
+    }
+    const timer = startCancellableDeadline(ms, () => {
+      eventWakeups.delete(wake)
+      resolve()
+    })
+    eventWakeups.add(wake)
+    await promise
   }
 
   return {
@@ -251,18 +274,7 @@ export async function connectRealSparkSettlementRail(opts: {
         const bal = await syncAndGetBalanceSats()
         onObservation?.(bal)
         if (bal >= minSats) return bal
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(() => {
-            eventWakeups.delete(wake)
-            resolve()
-          }, 2_000)
-          const wake = () => {
-            clearTimeout(timer)
-            eventWakeups.delete(wake)
-            resolve()
-          }
-          eventWakeups.add(wake)
-        })
+        await waitForWakeupOrTimeout(2_000)
       }
       throw new Error(`Timed out waiting for real Spark balance >= ${minSats} sats`)
     },
@@ -293,8 +305,8 @@ export async function connectRealSparkSettlementRail(opts: {
     listCompletedReceivePaymentIds: async () => {
       try {
         await sdk.syncWallet({})
-      } catch {
-        // continue with cached state
+      } catch (err) {
+        recordNonFatalError("sovereign/realSparkRail", err, "listCompletedReceivePaymentIds")
       }
       const listed = await sdk.listPayments({
         typeFilter: ["receive"],
@@ -309,8 +321,8 @@ export async function connectRealSparkSettlementRail(opts: {
       while (Date.now() < deadline) {
         try {
           await sdk.syncWallet({})
-        } catch {
-          // continue to listPayments
+        } catch (err) {
+          recordNonFatalError("sovereign/realSparkRail", err, "waitForIncomingPayment-sync")
         }
         const listed = await sdk.listPayments({
           typeFilter: ["receive"],
@@ -328,18 +340,7 @@ export async function connectRealSparkSettlementRail(opts: {
             }
           }
         }
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(() => {
-            eventWakeups.delete(wake)
-            resolve()
-          }, 1_000)
-          const wake = () => {
-            clearTimeout(timer)
-            eventWakeups.delete(wake)
-            resolve()
-          }
-          eventWakeups.add(wake)
-        })
+        await waitForWakeupOrTimeout(1_000)
       }
       throw new Error(
         `Timed out verifying incoming real mainnet payment >= ${req.minAmountSats} sats`
@@ -355,7 +356,7 @@ export async function connectRealSparkSettlementRail(opts: {
           unregisterBreezSdkConnection()
         }
         if (!opts.storageDir && !useInMemory) {
-          fs.rmSync(tempDir, { recursive: true, force: true })
+          await fsPromises.rm(tempDir, { recursive: true, force: true })
         }
       }
     }

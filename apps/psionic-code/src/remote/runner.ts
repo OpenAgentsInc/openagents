@@ -416,7 +416,9 @@ export class SelfHostedRunner {
           const logAbort = new AbortController()
           const onExtAbort = (): void => {
             logAbort.abort()
-            Effect.runFork(client.abort(created.id, { reason: "user", stopSession: false }).pipe(Effect.ignore))
+            void runRunnerBoundary(
+              client.abort(created.id, { reason: "user", stopSession: false }).pipe(Effect.ignore)
+            )
           }
           signal.addEventListener("abort", onExtAbort, { once: true })
 

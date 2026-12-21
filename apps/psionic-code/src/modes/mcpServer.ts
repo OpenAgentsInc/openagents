@@ -10,7 +10,7 @@
  *     secret env scrubbing, workspace trust gate, and active permission mode / rules!
  */
 import crypto from "node:crypto"
-import * as Effect from "effect/Effect"
+import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
 import {
   evaluatePermission,
   extractBlanketDeniedToolNames,
@@ -359,7 +359,7 @@ export function createPsionicMcpServer(
     }
 
     try {
-      const output = await Effect.runPromise(tool.executeRaw(rawArgsJson, toolContext))
+      const output = await agentEnvRuntime.runPromise(tool.executeRaw(rawArgsJson, toolContext))
       return {
         ok: true,
         result: {

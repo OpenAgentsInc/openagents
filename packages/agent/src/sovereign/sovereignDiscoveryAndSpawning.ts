@@ -1,4 +1,6 @@
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { canonicalizeJcs } from "@openagentsinc/shared/plugin-vnext.ts"
+import { sleepMs } from "./asyncRuntime.ts"
 import { BifrostNode } from "./bifrostNode.ts"
 import {
   bytesToHex,
@@ -292,8 +294,8 @@ export async function publishSovereignDiscoverySuite(opts: {
           } finally {
             idxClient.close()
           }
-        } catch {
-          // Outbox indexer push is best-effort
+        } catch (err) {
+          recordNonFatalError("sovereign/discovery", err, `outbox-indexer:${idxUrl}`)
         }
       }
     }
@@ -497,7 +499,7 @@ export async function spawnSovereignAgent(opts: {
         if (deployed.policySigner.getStatement().balanceSats >= opts.manifest.seedCapitalSats) {
           break
         }
-        await new Promise((r) => setTimeout(r, 750))
+        await sleepMs(750)
       }
     }
 

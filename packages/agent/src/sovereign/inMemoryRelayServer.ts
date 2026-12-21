@@ -2,6 +2,7 @@ import crypto from "node:crypto"
 import http from "node:http"
 import type { AddressInfo } from "node:net"
 import type { Duplex } from "node:stream"
+import { closeLoopbackServer, listenLoopbackServer } from "./asyncRuntime.ts"
 import type { SignedNostrEvent } from "./credentials.ts"
 import type { NostrFilter } from "./nostrRelayClient.ts"
 import { SovereignCoreEngine } from "./sovereignCoreWasm.ts"
@@ -247,10 +248,7 @@ export async function startEmbeddedNostrRelay(opts?: {
     socket.on("error", cleanup)
   })
 
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject)
-    server.listen(opts?.port ?? 0, "127.0.0.1", () => resolve())
-  })
+  await listenLoopbackServer(server, opts?.port ?? 0, "127.0.0.1")
 
   const addr = server.address() as AddressInfo
   return {
@@ -263,7 +261,7 @@ export async function startEmbeddedNostrRelay(opts?: {
       }
       sockets.clear()
       clientSubs.clear()
-      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await closeLoopbackServer(server)
     }
   }
 }

@@ -354,28 +354,48 @@ export class StreamingSecretScrubber implements StreamingSecretMask {
     }
 
     let cut = buf.length - hardHoldback
-    for (const m of merged) {
-      const guardStart = m.guardStart ?? m.start
-      if (m.end === buf.length && buf.length - guardStart <= MAX_EXTENDED_CONSTRUCT_HOLDBACK_CHARS) {
-        cut = Math.min(cut, guardStart)
-      } else if (guardStart < cut && m.end > cut) {
-        cut = Math.min(cut, guardStart)
-      }
-    }
-
     let stepBackBudget = 96
-    while (
-      cut > 0 &&
-      stepBackBudget > 0 &&
-      (hasDanglingMultiTokenConstructAtTail(buf.slice(0, cut)) ||
-        /[A-Za-z0-9_%":-]$/.test(buf[cut - 1]!))
-    ) {
-      cut -= 1
-      stepBackBudget -= 1
-    }
+    while (cut > 0) {
+      let adjusted = false
+      for (const m of merged) {
+        const guardStart = m.guardStart ?? m.start
+        if (
+          m.end === buf.length &&
+          buf.length - guardStart <= MAX_EXTENDED_CONSTRUCT_HOLDBACK_CHARS &&
+          cut > guardStart
+        ) {
+          cut = guardStart
+          adjusted = true
+        } else if (guardStart < cut && m.end > cut) {
+          cut = guardStart
+          adjusted = true
+        }
+      }
+      if (cut <= 0) break
+      if (adjusted) continue
 
-    if (cut > 0 && isHighSurrogateCode(buf.charCodeAt(cut - 1))) {
-      cut -= 1
+      if (isHighSurrogateCode(buf.charCodeAt(cut - 1))) {
+        cut -= 1
+        continue
+      }
+
+      const prefix = buf.slice(0, cut)
+      if (this.exactIndex.hasStrictPrefixAtTail(prefix)) {
+        cut -= 1
+        continue
+      }
+
+      if (
+        stepBackBudget > 0 &&
+        (hasDanglingMultiTokenConstructAtTail(prefix) ||
+          /[A-Za-z0-9_.~+/=%":-]$/.test(buf[cut - 1]!))
+      ) {
+        cut -= 1
+        stepBackBudget -= 1
+        continue
+      }
+
+      break
     }
     return Math.max(0, cut)
   }

@@ -44,10 +44,6 @@ function repairPartialJsonObjectString(raw: string): string {
 import { parsePsionicQwen4SseStatusLine } from "../../providers/qwen4SseStatus.ts"
 import * as qwen4XmlToolCalls from "../../providers/qwen4XmlToolCalls.ts"
 import {
-  extractQwen4ToolParamTypes,
-  parsePsionicQwen4XmlToolCalls
-} from "../../providers/qwen4XmlToolCalls.ts"
-import {
   isPsionicWireV2Header,
   parsePsionicWireDecoderLine,
   ProviderRoundStreamEvent,
@@ -422,9 +418,9 @@ export function makeLocalPsionicProviderRegistry(
             }
           }
           let cleanedContent = rawContent
-          if (!isPsionicWireV2) {
-            const paramTypes = extractQwen4ToolParamTypes(wireTools)
-            const xmlExtracted = parsePsionicQwen4XmlToolCalls(rawContent, paramTypes)
+          if (!isPsionicWireV2 && !(Array.isArray(request.tools) && request.tools.length === 0)) {
+            const paramTypes = qwen4XmlToolCalls.extractQwen4ToolParamTypes(wireTools)
+            const xmlExtracted = qwen4XmlToolCalls.parsePsionicQwen4XmlToolCalls(rawContent, paramTypes)
             cleanedContent = xmlExtracted.cleanedContent
             for (const xmlTc of xmlExtracted.toolCalls) {
               toolCalls.push({
@@ -502,12 +498,13 @@ export function makeLocalPsionicProviderRegistry(
           request.signal.addEventListener("abort", onExtAbort, { once: true })
         }
 
-        // Under `X-Psionic-Wire: v2` (#14914), completely bypass client XML/tag string scanning!
+        // Under `X-Psionic-Wire: v2` (#14914) or explicit empty `tools: []` (#14968), skip client XML/tag string scanning!
+        const hasExplicitEmptyTools = Array.isArray(request.tools) && request.tools.length === 0
         const xmlNormalizer =
-          isPsionicWireV2 || !wireTools || wireTools.length === 0
+          isPsionicWireV2 || hasExplicitEmptyTools
             ? undefined
             : qwen4XmlToolCalls.createQwen4XmlToolCallStreamNormalizer(
-                extractQwen4ToolParamTypes(wireTools)
+                qwen4XmlToolCalls.extractQwen4ToolParamTypes(wireTools)
               )
         const thinkSplitter = isPsionicWireV2 ? undefined : makeLocalThinkTagSplitter()
 

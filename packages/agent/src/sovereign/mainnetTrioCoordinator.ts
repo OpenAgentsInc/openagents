@@ -1,6 +1,13 @@
-import fs from "node:fs"
+import fsPromises from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import {
+  executeSovereignFetch,
+  pathExistsAsync,
+  sleepMs,
+  writeAtomicFile0600
+} from "./asyncRuntime.ts"
 import { decodeGroupCredential, decodeShareCredential } from "./credentials.ts"
 import type { StatelessTickExecutor, TrioConversationTurnReceipt } from "./multiAgentTrio.ts"
 import { Nip90ComputeDvm, type LlmInferenceBackend } from "./nip90ComputeDvm.ts"
@@ -102,32 +109,23 @@ function defaultMainnetStateDir(): string {
   return path.join(os.homedir(), ".openagents", "sovereign-mainnet")
 }
 
-function writeAtomicRecoveryJson(filePath: string, data: unknown): void {
-  const dir = path.dirname(filePath)
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const body = JSON.stringify(data, null, 2)
-  try {
-    const tmp = `${filePath}.tmp.${process.pid}`
-    fs.writeFileSync(tmp, body, { mode: 0o600 })
-    fs.renameSync(tmp, filePath)
-  } catch {
-    fs.writeFileSync(filePath, body, { mode: 0o600 })
-  }
+async function writeAtomicRecoveryJson(filePath: string, data: unknown): Promise<void> {
+  await writeAtomicFile0600(filePath, JSON.stringify(data, null, 2))
 }
 
 function bestEffortFlushStatus(statusPath: string, data: unknown): void {
   const body = JSON.stringify(data, null, 2)
-  try {
-    fs.writeFileSync(statusPath, body, { mode: 0o600 })
-  } catch {
-    // Host disk may be temporarily full; push to in-memory dashboard below
-  }
-  void fetch("http://127.0.0.1:48190/api/push-status", {
+  void fsPromises.writeFile(statusPath, body, { mode: 0o600 }).catch((err) => {
+    recordNonFatalError("sovereign/mainnetTrioCoordinator", err, "write-status")
+  })
+  void executeSovereignFetch("http://127.0.0.1:48190/api/push-status", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body,
     signal: AbortSignal.timeout(1_500)
-  }).catch(() => {})
+  }).catch((err) => {
+    recordNonFatalError("sovereign/mainnetTrioCoordinator", err, "push-status-dashboard")
+  })
 }
 
 async function waitForSignerBalanceAtLeast(
@@ -138,7 +136,7 @@ async function waitForSignerBalanceAtLeast(
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     if (signer.getStatement().balanceSats >= minBalanceSats) return
-    await new Promise((r) => setTimeout(r, 200))
+    await sleepMs(200)
   }
   throw new Error(
     `Timed out waiting for real Spark payment >= ${minBalanceSats} sats to settle on ${signer.sparkAddress ?? signer.taprootAddress} (current=${signer.getStatement().balanceSats})`
@@ -295,17 +293,19 @@ export async function runLiveMainnetSovereignTrio(opts: {
   const recoveryPath = path.join(stateDir, "trio-recovery.json")
   const log = opts.onProgress ?? (() => {})
 
-  fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+  await fsPromises.mkdir(stateDir, { recursive: true, mode: 0o700 })
 
   let existingRec: PrivateMainnetRecoveryRecord | null = null
-  if (!opts.fresh && fs.existsSync(recoveryPath)) {
+  if (!opts.fresh && (await pathExistsAsync(recoveryPath))) {
     try {
-      const parsed = JSON.parse(fs.readFileSync(recoveryPath, "utf8")) as PrivateMainnetRecoveryRecord
+      const parsed = JSON.parse(
+        await fsPromises.readFile(recoveryPath, "utf8")
+      ) as PrivateMainnetRecoveryRecord
       if (parsed.alice?.mnemonic && parsed.bob?.mnemonic && parsed.carol?.mnemonic && parsed.dvm?.mnemonic) {
         existingRec = parsed
       }
-    } catch {
-      // ignore unreadable file
+    } catch (err) {
+      recordNonFatalError("sovereign/mainnetTrioCoordinator", err, "read-existing-recovery")
     }
   }
 
@@ -454,7 +454,7 @@ export async function runLiveMainnetSovereignTrio(opts: {
             mnemonic: dvmMnemonic
           }
         }
-        writeAtomicRecoveryJson(recoveryPath, updatedRecovery)
+        await writeAtomicRecoveryJson(recoveryPath, updatedRecovery)
       }
     } else {
       log(`[pedersen-dkg] Deploying Alice, Bob, and Carol via 3-party dealerless Pedersen DKG on ${opts.relayUrl}…`)
@@ -557,8 +557,10 @@ export async function runLiveMainnetSovereignTrio(opts: {
           mnemonic: dvmMnemonic
         }
       }
-      writeAtomicRecoveryJson(recoveryPath, recoveryRecord)
-      const verifyRead = JSON.parse(fs.readFileSync(recoveryPath, "utf8")) as PrivateMainnetRecoveryRecord
+      await writeAtomicRecoveryJson(recoveryPath, recoveryRecord)
+      const verifyRead = JSON.parse(
+        await fsPromises.readFile(recoveryPath, "utf8")
+      ) as PrivateMainnetRecoveryRecord
       if (!verifyRead.alice.mnemonic || !verifyRead.bob.mnemonic || !verifyRead.carol.mnemonic) {
         throw new Error("Failed to verify Guardian recovery record before issuing invoice")
       }
@@ -572,20 +574,20 @@ export async function runLiveMainnetSovereignTrio(opts: {
     }
     const loadPriorStatus = async (): Promise<PriorMainnetStatus | null> => {
       try {
-        const dashRes = await fetch("http://127.0.0.1:48190/api/status", {
+        const dashRes = await executeSovereignFetch("http://127.0.0.1:48190/api/status", {
           signal: AbortSignal.timeout(1_500)
         })
         if (dashRes.ok) {
           return (await dashRes.json()) as PriorMainnetStatus
         }
-      } catch {
-        // fall back to statusPath
+      } catch (err) {
+        recordNonFatalError("sovereign/mainnetTrioCoordinator", err, "loadPriorStatus-dashboard")
       }
-      if (fs.existsSync(statusPath)) {
+      if (await pathExistsAsync(statusPath)) {
         try {
-          return JSON.parse(fs.readFileSync(statusPath, "utf8")) as PriorMainnetStatus
-        } catch {
-          // ignore
+          return JSON.parse(await fsPromises.readFile(statusPath, "utf8")) as PriorMainnetStatus
+        } catch (err) {
+          recordNonFatalError("sovereign/mainnetTrioCoordinator", err, "loadPriorStatus-file")
         }
       }
       return null
@@ -1027,7 +1029,9 @@ export async function runLiveMainnetSovereignTrio(opts: {
       dep.policySigner.currentRelay.close()
     }
     for (const r of rails) {
-      await r.disconnect().catch(() => {})
+      await r.disconnect().catch((err) => {
+        recordNonFatalError("sovereign/mainnetTrioCoordinator", err, "rail-disconnect")
+      })
     }
   }
 }
@@ -1042,7 +1046,9 @@ export async function sweepMainnetTrioWallets(opts: {
 }): Promise<ReadonlyArray<{ readonly wallet: string; readonly sweptSats: number; readonly paymentId?: string }>> {
   const stateDir = opts.stateDir ?? defaultMainnetStateDir()
   const recoveryPath = path.join(stateDir, "trio-recovery.json")
-  const rec = JSON.parse(fs.readFileSync(recoveryPath, "utf8")) as PrivateMainnetRecoveryRecord
+  const rec = JSON.parse(
+    await fsPromises.readFile(recoveryPath, "utf8")
+  ) as PrivateMainnetRecoveryRecord
 
   const entries: ReadonlyArray<{ readonly label: string; readonly mnemonic: string }> = [
     { label: "alice", mnemonic: rec.alice.mnemonic },
@@ -1071,7 +1077,9 @@ export async function sweepMainnetTrioWallets(opts: {
       })
       results.push({ wallet: e.label, sweptSats: sent.amountSats, paymentId: sent.paymentId })
     } finally {
-      await rail.disconnect().catch(() => {})
+      await rail.disconnect().catch((err) => {
+        recordNonFatalError("sovereign/mainnetTrioCoordinator", err, "sweep-rail-disconnect")
+      })
     }
   }
   return results

@@ -1,4 +1,4 @@
 {
-  "liveHeadlessMaxChars": 16480,
-  "liveLeanMaxChars": 19820
+  "liveHeadlessMaxChars": 14000,
+  "liveLeanMaxChars": 14000
 }

@@ -123,24 +123,29 @@ export class DetachedAgentRunnerClient {
       })
     }
 
-    const scope = Effect.runSync(Scope.make())
-    this.clientScope = scope
-
-    const conn = await Effect.runPromise(
-      resolveServerConnection({
-        autostart: true,
-        mismatch: "replace",
-        version: this.opts.version,
-        directory: this.stateRootDir,
-        serviceFile: this.serviceFilePath,
-        detachedDaemonCommand: [
-          resolveRunnerNodeExecutable(),
-          HOST_ENTRY_PATH,
-          this.stateRootDir,
-          this.opts.version
-        ]
-      }).pipe(Scope.provide(scope))
+    const { scope, conn } = await syncPersistenceRuntime.runPromise(
+      Effect.gen(
+        { self: this },
+        function* () {
+          const nextScope = yield* Scope.make()
+          const nextConn = yield* resolveServerConnection({
+            autostart: true,
+            mismatch: "replace",
+            version: this.opts.version,
+            directory: this.stateRootDir,
+            serviceFile: this.serviceFilePath,
+            detachedDaemonCommand: [
+              resolveRunnerNodeExecutable(),
+              HOST_ENTRY_PATH,
+              this.stateRootDir,
+              this.opts.version
+            ]
+          }).pipe(Scope.provide(nextScope))
+          return { scope: nextScope, conn: nextConn }
+        }
+      )
     )
+    this.clientScope = scope
     this.connection = conn
 
     const parsedPort = Number.parseInt(new URL(conn.url).port, 10) || 0
@@ -169,22 +174,24 @@ export class DetachedAgentRunnerClient {
       this.deliverEvent(ev)
     }
 
-    this.eventStreamFiber = Effect.runFork(
-      conn.client
-        .subscribeEvents({ types: ["session.log"] })
-        .pipe(
-          Stream.runForEach((ev) =>
-            Effect.sync(() => {
-              const runnerEv = (ev.data as { runnerEvent?: RunnerOutboxEvent } | undefined)
-                ?.runnerEvent
-              if (runnerEv) {
-                this.deliverEvent(runnerEv)
-              }
-            })
+    this.eventStreamFiber = await syncPersistenceRuntime.runPromise(
+      Effect.forkIn(
+        conn.client
+          .subscribeEvents({ types: ["session.log"] })
+          .pipe(
+            Stream.runForEach((ev) =>
+              Effect.sync(() => {
+                const runnerEv = (ev.data as { runnerEvent?: RunnerOutboxEvent } | undefined)
+                  ?.runnerEvent
+                if (runnerEv) {
+                  this.deliverEvent(runnerEv)
+                }
+              })
+            ),
+            Effect.ignore
           ),
-          Effect.ignore,
-          Scope.provide(scope)
-        )
+        scope
+      )
     )
 
     return desc
@@ -297,7 +304,7 @@ export class DetachedAgentRunnerClient {
     const fiber = this.eventStreamFiber
     this.eventStreamFiber = null
     if (fiber) {
-      await Effect.runPromise(Fiber.interrupt(fiber).pipe(Effect.ignore))
+      await syncPersistenceRuntime.runPromise(Fiber.interrupt(fiber).pipe(Effect.ignore))
     }
     const targetUrl = conn?.url ?? reg?.url
     const targetToken = conn?.token ?? reg?.token
@@ -325,7 +332,7 @@ export class DetachedAgentRunnerClient {
     const scope = this.clientScope
     this.clientScope = null
     if (scope) {
-      await Effect.runPromise(Scope.close(scope, Exit.void).pipe(Effect.ignore))
+      await syncPersistenceRuntime.runPromise(Scope.close(scope, Exit.void).pipe(Effect.ignore))
     }
   }
 }

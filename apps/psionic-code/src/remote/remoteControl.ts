@@ -9,6 +9,7 @@
  *   prompts, file attachments, and approval forwarding over `ResilientRemoteBridge`.
  */
 import crypto from "node:crypto"
+import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import type {
@@ -607,7 +608,7 @@ export class RemoteControlBridge {
         ...(images.length > 0 ? { images } : {})
       })
 
-      await Effect.runPromise(
+      await agentEnvRuntime.runPromise(
         Stream.runForEach(stream, (event) =>
           Effect.sync(() => {
             this.transport.enqueueOutbound("event", {

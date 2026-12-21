@@ -586,19 +586,17 @@ export const buildWebSandboxSessionTools = (
             signal: subReq.signal,
             onProgress: (detail) => {
               observedTools += 1
-              Effect.runSync(
-                opts.emitWorkerEvent({
-                  kind: "subagent",
-                  subagentId: subId,
-                  agent: subReq.agent,
-                  description: subReq.description,
-                  directory: cwd,
-                  status: "running",
-                  toolCount: observedTools,
-                  currentAction: detail,
-                  startedAtMs
-                })
-              )
+              return opts.emitWorkerEvent({
+                kind: "subagent",
+                subagentId: subId,
+                agent: subReq.agent,
+                description: subReq.description,
+                directory: cwd,
+                status: "running",
+                toolCount: observedTools,
+                currentAction: detail,
+                startedAtMs
+              })
             }
           })
         )

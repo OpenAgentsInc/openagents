@@ -1,5 +1,12 @@
 import crypto from "node:crypto"
 import http from "node:http"
+import type { FetchLike } from "../client/psionicClient.ts"
+import {
+  closeLoopbackServer,
+  createAsyncMutex,
+  executeSovereignFetch,
+  listenLoopbackServer
+} from "./asyncRuntime.ts"
 import type { BifrostNode } from "./bifrostNode.ts"
 import { bytesToHex, sha256Bytes, type SignedNostrEvent } from "./credentials.ts"
 import { SovereignComputeError } from "./errors.ts"
@@ -99,7 +106,7 @@ export class X402ComputeBroker {
   private readonly consumedChallenges = new Set<string>()
   private readonly settledPurchases = new Set<string>()
   private readonly claimedRealPaymentIds = new Set<string>()
-  private generationTail: Promise<void> = Promise.resolve()
+  private readonly generationMutex = createAsyncMutex("sovereign/x402ComputeBroker")
 
   constructor(opts: {
     readonly core: SovereignCoreEngine
@@ -134,10 +141,7 @@ export class X402ComputeBroker {
     const srv = http.createServer((req, res) => {
       void this.handleHttp(req, res)
     })
-    await new Promise<void>((resolve, reject) => {
-      srv.once("error", reject)
-      srv.listen(port, "127.0.0.1", () => resolve())
-    })
+    await listenLoopbackServer(srv, port, "127.0.0.1")
     const addr = srv.address()
     const actualPort = typeof addr === "object" && addr ? addr.port : port
     this.server = srv
@@ -150,7 +154,7 @@ export class X402ComputeBroker {
     this.server = null
     this.boundUrl = ""
     if (!srv) return
-    await new Promise<void>((resolve) => srv.close(() => resolve()))
+    await closeLoopbackServer(srv)
   }
 
   private verifyNip98Header(authHeader: string | undefined, expectedUrl: string): string | null {
@@ -410,17 +414,7 @@ export class X402ComputeBroker {
   }
 
   private async enqueueGeneration<T>(fn: () => Promise<T>): Promise<T> {
-    const prev = this.generationTail
-    let release!: () => void
-    this.generationTail = new Promise<void>((r) => {
-      release = r
-    })
-    await prev.catch(() => {})
-    try {
-      return await fn()
-    } finally {
-      release()
-    }
+    return await this.generationMutex.runExclusive(fn)
   }
 }
 
@@ -448,6 +442,7 @@ export async function executeX402ComputeWithFrostSpend(opts: {
   readonly runnerNode: BifrostNode
   readonly core: SovereignCoreEngine
   readonly timeoutMs?: number | undefined
+  readonly fetch?: FetchLike | undefined
 }): Promise<{
   readonly challengeId: string
   readonly completion: string
@@ -489,15 +484,19 @@ export async function executeX402ComputeWithFrostSpend(opts: {
   }
 
   const probeAuth = await signNip98()
-  const probeRes = await fetch(endpointUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: probeAuth
+  const probeRes = await executeSovereignFetch(
+    endpointUrl,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: probeAuth
+      },
+      body: JSON.stringify(reqBody),
+      signal: AbortSignal.timeout(timeoutMs)
     },
-    body: JSON.stringify(reqBody),
-    signal: AbortSignal.timeout(timeoutMs)
-  })
+    opts.fetch
+  )
   if (probeRes.status !== 402) {
     const txt = await probeRes.text().catch(() => "")
     throw new SovereignComputeError({
@@ -585,16 +584,20 @@ export async function executeX402ComputeWithFrostSpend(opts: {
   }
 
   const paidAuth = await signNip98()
-  const paidRes = await fetch(endpointUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: paidAuth,
-      "PAYMENT-SIGNATURE": Buffer.from(JSON.stringify(proof), "utf8").toString("base64")
+  const paidRes = await executeSovereignFetch(
+    endpointUrl,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: paidAuth,
+        "PAYMENT-SIGNATURE": Buffer.from(JSON.stringify(proof), "utf8").toString("base64")
+      },
+      body: JSON.stringify(reqBody),
+      signal: AbortSignal.timeout(timeoutMs)
     },
-    body: JSON.stringify(reqBody),
-    signal: AbortSignal.timeout(timeoutMs)
-  })
+    opts.fetch
+  )
   if (!paidRes.ok) {
     const errText = await paidRes.text().catch(() => "")
     throw new SovereignComputeError({

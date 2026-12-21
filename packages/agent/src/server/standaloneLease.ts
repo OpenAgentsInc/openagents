@@ -9,6 +9,7 @@
  */
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
+import { getAgentProcessEnv } from "../agentEnvConfig.ts"
 
 export const SANITIZED_SERVER_AUTH_ENV_KEYS = [
   "PSIONIC_SERVER_TOKEN",
@@ -22,7 +23,7 @@ export const SANITIZED_SERVER_AUTH_ENV_KEYS = [
  * child tool or subprocess can inherit them.
  */
 export function stripServerAuthEnv(
-  env: Record<string, string | undefined> = process.env
+  env: Record<string, string | undefined> = getAgentProcessEnv()
 ): void {
   for (const key of SANITIZED_SERVER_AUTH_ENV_KEYS) {
     delete env[key]

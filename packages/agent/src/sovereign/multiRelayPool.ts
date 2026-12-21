@@ -1,4 +1,10 @@
 import crypto from "node:crypto"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import {
+  executeSovereignFetch,
+  makeDeferredPromise,
+  startCancellableDeadline
+} from "./asyncRuntime.ts"
 import { bytesToHex, hexToBytes, sha256Bytes, type SignedNostrEvent } from "./credentials.ts"
 import { SovereignRelayError } from "./errors.ts"
 import {
@@ -123,7 +129,7 @@ export async function probeRelayHealth(
   if (!isLocal && !opts?.skipNip11) {
     try {
       const httpUrl = relayUrl.replace(/^wss:/, "https:").replace(/^ws:/, "http:")
-      const res = await fetch(httpUrl, {
+      const res = await executeSovereignFetch(httpUrl, {
         headers: { Accept: "application/nostr+json" },
         signal: AbortSignal.timeout(Math.min(3_500, timeoutMs))
       })
@@ -180,8 +186,8 @@ export async function probeRelayHealth(
           }
         }
       }
-    } catch {
-      // NIP-11 HTTP endpoint is optional on some relays; fall through to WS probe
+    } catch (err) {
+      recordNonFatalError("sovereign/multiRelayPool", err, `nip11-probe:${relayUrl}`)
     }
   }
 
@@ -189,43 +195,43 @@ export async function probeRelayHealth(
   let rttOpenMs = -1
   let rttReadMs = -1
   try {
-    await new Promise<void>((resolve, reject) => {
-      const ws = new WebSocket(relayUrl)
-      const subId = `probe-${crypto.randomUUID().slice(0, 8)}`
-      const timer = setTimeout(() => {
-        try {
-          ws.close()
-        } catch {
-          // ignore
-        }
-        reject(new Error("ws_probe_timeout"))
-      }, timeoutMs)
-
-      ws.addEventListener("open", () => {
-        rttOpenMs = Date.now() - t0
-        ws.send(JSON.stringify(["REQ", subId, { kinds: [NIP65_KIND_RELAY_LIST], limit: 1 }]))
-      })
-
-      ws.addEventListener("message", (m) => {
-        try {
-          const parsed = JSON.parse(String(m.data)) as ReadonlyArray<unknown>
-          if (parsed[0] === "EOSE" && parsed[1] === subId) {
-            rttReadMs = Date.now() - t0
-            clearTimeout(timer)
-            ws.send(JSON.stringify(["CLOSE", subId]))
-            ws.close()
-            resolve()
-          }
-        } catch {
-          // ignore non-JSON frame
-        }
-      })
-
-      ws.addEventListener("error", () => {
-        clearTimeout(timer)
-        reject(new Error("ws_probe_error"))
-      })
+    const { promise, resolve, reject } = makeDeferredPromise<void>()
+    const ws = new WebSocket(relayUrl)
+    const subId = `probe-${crypto.randomUUID().slice(0, 8)}`
+    const timer = startCancellableDeadline(timeoutMs, () => {
+      try {
+        ws.close()
+      } catch (closeErr) {
+        recordNonFatalError("sovereign/multiRelayPool", closeErr, "ws-probe-timeout-close")
+      }
+      reject(new Error("ws_probe_timeout"))
     })
+
+    ws.addEventListener("open", () => {
+      rttOpenMs = Date.now() - t0
+      ws.send(JSON.stringify(["REQ", subId, { kinds: [NIP65_KIND_RELAY_LIST], limit: 1 }]))
+    })
+
+    ws.addEventListener("message", (m) => {
+      try {
+        const parsed = JSON.parse(String(m.data)) as ReadonlyArray<unknown>
+        if (parsed[0] === "EOSE" && parsed[1] === subId) {
+          rttReadMs = Date.now() - t0
+          timer.cancel()
+          ws.send(JSON.stringify(["CLOSE", subId]))
+          ws.close()
+          resolve()
+        }
+      } catch (parseErr) {
+        recordNonFatalError("sovereign/multiRelayPool", parseErr, "ws-probe-parse")
+      }
+    })
+
+    ws.addEventListener("error", () => {
+      timer.cancel()
+      reject(new Error("ws_probe_error"))
+    })
+    await promise
 
     return {
       relayUrl,
@@ -578,52 +584,52 @@ export class MultiRelayPool implements NostrRelayLike {
     }
 
     const needed = Math.min(minAccepts, targets.length)
-    return await new Promise<NostrPublishResult>((resolve) => {
-      let settled = false
-      let pending = targets.length
-      const confirmed: Array<string> = []
-      const errors: Array<string> = []
+    const { promise, resolve } = makeDeferredPromise<NostrPublishResult>()
+    let settled = false
+    let pending = targets.length
+    const confirmed: Array<string> = []
+    const errors: Array<string> = []
 
-      for (const url of targets) {
-        const client = this.clients.get(url)!
-        client
-          .publishEvent(ev, timeoutMs)
-          .then((res) => {
-            if (res.accepted || res.message.startsWith("duplicate:")) {
-              confirmed.push(url)
-              if (!settled && confirmed.length >= needed) {
-                settled = true
-                resolve({
-                  accepted: true,
-                  message: `fast_ok:${confirmed.join(",")}`,
-                  confirmedRelays: [...confirmed],
-                  independentConfirmedCount: confirmed.filter((u) => !isOpenAgentsOperatedRelay(u)).length
-                })
-              }
-            } else {
-              errors.push(`${url}:${res.message}`)
-            }
-          })
-          .catch((err) => {
-            errors.push(`${url}:${err instanceof Error ? err.message : String(err)}`)
-          })
-          .finally(() => {
-            pending -= 1
-            if (!settled && pending === 0) {
+    for (const url of targets) {
+      const client = this.clients.get(url)!
+      client
+        .publishEvent(ev, timeoutMs)
+        .then((res) => {
+          if (res.accepted || res.message.startsWith("duplicate:")) {
+            confirmed.push(url)
+            if (!settled && confirmed.length >= needed) {
               settled = true
               resolve({
-                accepted: confirmed.length >= needed,
-                message:
-                  confirmed.length >= needed
-                    ? `fast_ok:${confirmed.join(",")}`
-                    : `fast_failed:${errors.join("; ")}`,
+                accepted: true,
+                message: `fast_ok:${confirmed.join(",")}`,
                 confirmedRelays: [...confirmed],
                 independentConfirmedCount: confirmed.filter((u) => !isOpenAgentsOperatedRelay(u)).length
               })
             }
-          })
-      }
-    })
+          } else {
+            errors.push(`${url}:${res.message}`)
+          }
+        })
+        .catch((err) => {
+          errors.push(`${url}:${err instanceof Error ? err.message : String(err)}`)
+        })
+        .finally(() => {
+          pending -= 1
+          if (!settled && pending === 0) {
+            settled = true
+            resolve({
+              accepted: confirmed.length >= needed,
+              message:
+                confirmed.length >= needed
+                  ? `fast_ok:${confirmed.join(",")}`
+                  : `fast_failed:${errors.join("; ")}`,
+              confirmedRelays: [...confirmed],
+              independentConfirmedCount: confirmed.filter((u) => !isOpenAgentsOperatedRelay(u)).length
+            })
+          }
+        })
+    }
+    return await promise
   }
 
   subscribe(
@@ -686,8 +692,8 @@ export class MultiRelayPool implements NostrRelayLike {
         for (const h of handles) {
           try {
             h.close()
-          } catch {
-            // ignore
+          } catch (err) {
+            recordNonFatalError("sovereign/multiRelayPool", err, "sub-close")
           }
         }
       }
@@ -717,8 +723,8 @@ export class MultiRelayPool implements NostrRelayLike {
               merged.set(ev.id, ev)
             }
           }
-        } catch {
-          // Individual relay timeout/drop is tolerated as long as >=1 healthy relay answers
+        } catch (err) {
+          recordNonFatalError("sovereign/multiRelayPool", err, `queryEvents:${url}`)
         }
       })
     )

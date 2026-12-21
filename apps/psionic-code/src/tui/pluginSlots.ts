@@ -20,12 +20,12 @@ import {
   t,
   type CliRenderer
 } from "@opentui/core"
+import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
 import type { ModWorkerSupervisor } from "@openagentsinc/agent/plugin/modWorker.ts"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { PSIONIC_GLYPHS } from "./layout.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
-import { createUiEffectRunner, type UiEffectRunner } from "./uiEffectRunner.ts"
 
 // ---------------------------------------------------------------------------
 // Closed 18-Token Semantic Theme Palette (`SPEC.md` §2.5)
@@ -858,7 +858,6 @@ export class PluginTuiSlotRegistry {
   private readonly slots = new Map<string, RegisteredPluginSlot>()
   private readonly listeners = new Set<() => void>()
   private readonly onAction: ((event: PluginSlotActionEvent) => void | Promise<void>) | undefined
-  private readonly effectRunner: UiEffectRunner = createUiEffectRunner()
   private modWorkerSource:
     | ModWorkerSupervisor
     | (() => ModWorkerSupervisor | undefined)
@@ -983,61 +982,62 @@ export class PluginTuiSlotRegistry {
     return active.length
   }
 
-  async dispatchResolveToModWorker(event: PluginSlotActionEvent): Promise<unknown> {
-    const supervisor =
-      typeof this.modWorkerSource === "function" ? this.modWorkerSource() : this.modWorkerSource
-    if (!supervisor) return undefined
-    const args = { slotId: event.slotId, actionId: event.actionId }
-    const primary = await this.effectRunner.run(
-      "pluginSlot.resolve.primary",
-      Effect.result(
+  dispatchResolveToModWorkerEffect(event: PluginSlotActionEvent): Effect.Effect<unknown> {
+    const self = this
+    return Effect.gen(function* () {
+      const supervisor =
+        typeof self.modWorkerSource === "function" ? self.modWorkerSource() : self.modWorkerSource
+      if (!supervisor) return undefined
+      const args = { slotId: event.slotId, actionId: event.actionId }
+      const primary = yield* Effect.result(
         supervisor.invokeModToolEffect({
           pluginId: event.pluginId,
           toolName: "ui.resolve",
           args
         })
       )
-    )
-    let resolvedValue: unknown
-    if (primary._tag === "Success") {
-      resolvedValue = primary.success
-    } else if (
-      primary.failure._tag === "ModWorkerError" &&
-      primary.failure.message.includes("Unknown mod tool")
-    ) {
-      const fallback = await this.effectRunner.run(
-        "pluginSlot.resolve.fallback",
-        Effect.result(
+      let resolvedValue: unknown
+      if (primary._tag === "Success") {
+        resolvedValue = primary.success
+      } else if (
+        primary.failure._tag === "ModWorkerError" &&
+        primary.failure.message.includes("Unknown mod tool")
+      ) {
+        const fallback = yield* Effect.result(
           supervisor.invokeModToolEffect({
             pluginId: event.pluginId,
             toolName: "__ui_resolve",
             args
           })
         )
-      )
-      if (fallback._tag === "Success") {
-        resolvedValue = fallback.success
-      }
-    }
-    if (resolvedValue && typeof resolvedValue === "object" && !Array.isArray(resolvedValue)) {
-      const rec = resolvedValue as Record<string, unknown>
-      const nextTree =
-        rec["tree"] !== undefined
-          ? rec["tree"]
-          : typeof rec["kind"] === "string"
-            ? resolvedValue
-            : undefined
-      if (nextTree === null) {
-        this.unmountSlot(event.pluginId, event.slotId)
-      } else if (nextTree !== undefined) {
-        try {
-          this.mountSlot(event.pluginId, event.slotId, nextTree)
-        } catch {
-          // Ignore invalid slot update from guest mod
+        if (fallback._tag === "Success") {
+          resolvedValue = fallback.success
         }
       }
-    }
-    return resolvedValue
+      if (resolvedValue && typeof resolvedValue === "object" && !Array.isArray(resolvedValue)) {
+        const rec = resolvedValue as Record<string, unknown>
+        const nextTree =
+          rec["tree"] !== undefined
+            ? rec["tree"]
+            : typeof rec["kind"] === "string"
+              ? resolvedValue
+              : undefined
+        if (nextTree === null) {
+          self.unmountSlot(event.pluginId, event.slotId)
+        } else if (nextTree !== undefined) {
+          try {
+            self.mountSlot(event.pluginId, event.slotId, nextTree)
+          } catch {
+            // Ignore invalid slot update from guest mod
+          }
+        }
+      }
+      return resolvedValue
+    })
+  }
+
+  async dispatchResolveToModWorker(event: PluginSlotActionEvent): Promise<unknown> {
+    return agentEnvRuntime.runPromise(this.dispatchResolveToModWorkerEffect(event))
   }
 
   dispatchAction(

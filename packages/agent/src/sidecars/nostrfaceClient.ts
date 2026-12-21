@@ -7,7 +7,10 @@
  * decentralized NostrFace relays (`wss://relay.nostrface.co`, `wss://relay2.nostrface.co`).
  */
 import { createHash } from "node:crypto";
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts";
 import { Effect } from "effect";
+import { agentEnvRuntime } from "../agentEnvConfig.ts";
+import { makeDeferredPromise, startCancellableDeadline } from "../sovereign/asyncRuntime.ts";
 import type { SwarmLocator } from "./catalog.ts";
 import { PirateFaceClient } from "./piratefaceClient.ts";
 
@@ -198,67 +201,69 @@ function queryRelayForKind2003(
   timeoutMs: number,
   wsFactory: NostrFaceWebSocketFactory,
 ): Promise<readonly unknown[]> {
-  return new Promise((resolve) => {
-    const events: unknown[] = [];
-    let settled = false;
-    let ws: NostrFaceWebSocketLike;
+  const { promise, resolve } = makeDeferredPromise<readonly unknown[]>();
+  const events: unknown[] = [];
+  let settled = false;
+  let ws: NostrFaceWebSocketLike;
+  try {
+    ws = wsFactory(relayUrl);
+  } catch (err) {
+    recordNonFatalError("sidecars/nostrfaceClient", err, `wsFactory:${relayUrl}`);
+    resolve(events);
+    return promise;
+  }
+  const subId = `oa-nf-${Math.random().toString(36).slice(2, 10)}`;
+  const finish = () => {
+    if (settled) return;
+    settled = true;
+    timer.cancel();
     try {
-      ws = wsFactory(relayUrl);
-    } catch {
-      resolve(events);
-      return;
+      ws.send(JSON.stringify(["CLOSE", subId]));
+    } catch (err) {
+      recordNonFatalError("sidecars/nostrfaceClient", err, "ws-send-close");
     }
-    const subId = `oa-nf-${Math.random().toString(36).slice(2, 10)}`;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      try {
-        ws.send(JSON.stringify(["CLOSE", subId]));
-      } catch {
-        // ignore close failure
-      }
-      try {
-        ws.close();
-      } catch {
-        // ignore close failure
-      }
-      resolve(events);
-    };
-    const timer = setTimeout(finish, timeoutMs);
-    const onOpen = () => {
-      try {
-        ws.send(JSON.stringify(["REQ", subId, { kinds: [NOSTRFACE_MODEL_KIND], limit }]));
-      } catch {
+    try {
+      ws.close();
+    } catch (err) {
+      recordNonFatalError("sidecars/nostrfaceClient", err, "ws-close");
+    }
+    resolve(events);
+  };
+  const timer = startCancellableDeadline(timeoutMs, finish);
+  const onOpen = () => {
+    try {
+      ws.send(JSON.stringify(["REQ", subId, { kinds: [NOSTRFACE_MODEL_KIND], limit }]));
+    } catch (err) {
+      recordNonFatalError("sidecars/nostrfaceClient", err, "ws-send-req");
+      finish();
+    }
+  };
+  const onMessage = (ev: { readonly data?: unknown }) => {
+    try {
+      const text = typeof ev.data === "string" ? ev.data : String(ev.data ?? "");
+      const frame = JSON.parse(text) as unknown;
+      if (!Array.isArray(frame)) return;
+      if (frame[0] === "EVENT" && frame[1] === subId && frame[2] !== undefined) {
+        events.push(frame[2]);
+      } else if (frame[0] === "EOSE" && frame[1] === subId) {
         finish();
       }
-    };
-    const onMessage = (ev: { readonly data?: unknown }) => {
-      try {
-        const text = typeof ev.data === "string" ? ev.data : String(ev.data ?? "");
-        const frame = JSON.parse(text) as unknown;
-        if (!Array.isArray(frame)) return;
-        if (frame[0] === "EVENT" && frame[1] === subId && frame[2] !== undefined) {
-          events.push(frame[2]);
-        } else if (frame[0] === "EOSE" && frame[1] === subId) {
-          finish();
-        }
-      } catch {
-        // ignore malformed relay frames
-      }
-    };
-    if (typeof ws.addEventListener === "function") {
-      ws.addEventListener("open", onOpen);
-      ws.addEventListener("message", onMessage);
-      ws.addEventListener("error", finish);
-      ws.addEventListener("close", finish);
-    } else {
-      ws.onopen = onOpen;
-      ws.onmessage = onMessage;
-      ws.onerror = finish;
-      ws.onclose = finish;
+    } catch (err) {
+      recordNonFatalError("sidecars/nostrfaceClient", err, "ws-message-parse");
     }
-  });
+  };
+  if (typeof ws.addEventListener === "function") {
+    ws.addEventListener("open", onOpen);
+    ws.addEventListener("message", onMessage);
+    ws.addEventListener("error", finish);
+    ws.addEventListener("close", finish);
+  } else {
+    ws.onopen = onOpen;
+    ws.onmessage = onMessage;
+    ws.onerror = finish;
+    ws.onclose = finish;
+  }
+  return promise;
 }
 
 export function queryNostrFaceModelListings(
@@ -298,17 +303,13 @@ export function queryNostrFaceModelListings(
   });
 }
 
-/**
- * Resolve a BEP 52 `SwarmLocator` for a file SHA-256 directly from NostrFace `kind:2003` relays.
- */
-export async function resolveSwarmLocatorViaNostrFace(
-  sha256: string,
-  opts: NostrFaceLookupOptions = {},
-): Promise<SwarmLocator | undefined> {
+export const resolveSwarmLocatorViaNostrFaceEffect = Effect.fn(
+  "NostrFace.resolveSwarmLocator",
+)(function* (sha256: string, opts: NostrFaceLookupOptions = {}) {
   const normalized = sha256.trim().toLowerCase();
   if (!HEX_64_RE.test(normalized)) return undefined;
 
-  const listings = await Effect.runPromise(queryNostrFaceModelListings(opts));
+  const listings = yield* queryNostrFaceModelListings(opts);
   for (const listing of listings) {
     for (const file of listing.files) {
       if (file.sha256 !== normalized) continue;
@@ -319,10 +320,20 @@ export async function resolveSwarmLocatorViaNostrFace(
         ...(listing.btmh ? { infohashV2: listing.btmh } : {}),
         repoInfohashV1: listing.btih,
         pathInRepoTorrent: file.path,
-      };
+      } satisfies SwarmLocator;
     }
   }
   return undefined;
+});
+
+/**
+ * Resolve a BEP 52 `SwarmLocator` for a file SHA-256 directly from NostrFace `kind:2003` relays.
+ */
+export async function resolveSwarmLocatorViaNostrFace(
+  sha256: string,
+  opts: NostrFaceLookupOptions = {},
+): Promise<SwarmLocator | undefined> {
+  return agentEnvRuntime.runPromise(resolveSwarmLocatorViaNostrFaceEffect(sha256, opts));
 }
 
 export interface UnifiedSwarmLocatorOptions {

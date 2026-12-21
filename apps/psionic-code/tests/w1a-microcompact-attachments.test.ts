@@ -12,7 +12,7 @@ import {
   decideMicroCompactMode,
   isMicroCompactedMessage,
   microCompactMessages
-} from "../src/chat/microCompact.ts"
+} from "../src/chat/compaction.ts"
 import {
   TurnAttachmentTracker,
   collectTurnStartAttachments,

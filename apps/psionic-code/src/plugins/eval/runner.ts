@@ -16,79 +16,27 @@
  */
 import fs from "node:fs"
 import path from "node:path"
+import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
 import { parseGuardedMcpJson } from "@openagentsinc/agent/mcp/mcpWireGuard.ts"
-import {
-  DynamicCapabilityDisclosureController,
-  FakeModelContinuityLedger,
-  SNAPSHOT_A_COMPACT_CORE_TOOL_NAMES,
-  appendCapabilityShortlistToUserSuffix,
-  pinEpochToolCatalog,
-  type WireToolSchemaLike
-} from "@openagentsinc/agent/plugin/dynamicCapabilityDisclosure.ts"
-import {
-  createModWorkerSupervisor,
-  type ModWorkerSupervisor
-} from "@openagentsinc/agent/plugin/modWorker.ts"
+import { DynamicCapabilityDisclosureController, FakeModelContinuityLedger, SNAPSHOT_A_COMPACT_CORE_TOOL_NAMES, appendCapabilityShortlistToUserSuffix, pinEpochToolCatalog, type WireToolSchemaLike } from "@openagentsinc/agent/plugin/dynamicCapabilityDisclosure.ts"
+import { createModWorkerSupervisor, type ModWorkerSupervisor } from "@openagentsinc/agent/plugin/modWorker.ts"
 import type { RollbackToolRegistration } from "@openagentsinc/agent/plugin/rollbackRegistry.ts"
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
-import {
-  EXT_EVAL_V2_PROFILE,
-  isNonZeroLowerHex64,
-  normalizePluginCapabilities,
-  normalizePluginManifestToSnapshot,
-  sha256HexJcs,
-  type NipEvalBountySchedule,
-  type NipEvalReceiptV2,
-  type PluginManifestV2,
-  type ResolvedPluginSnapshot
-} from "@openagentsinc/shared/plugin-vnext.ts"
+import { EXT_EVAL_V2_PROFILE, isNonZeroLowerHex64, normalizePluginCapabilities, normalizePluginManifestToSnapshot, sha256HexJcs, type NipEvalBountySchedule, type NipEvalReceiptV2, type PluginManifestV2, type ResolvedPluginSnapshot } from "@openagentsinc/shared/plugin-vnext.ts"
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
 import { parsePluginHooksJson } from "../../hooks/schema.ts"
-import {
-  rankTurnCapabilities,
-  routeTurnCapabilityShortlist,
-  type TurnCapabilityShortlistDecision
-} from "../../systemone/router.ts"
+import { rankTurnCapabilities, routeTurnCapabilityShortlist, type TurnCapabilityShortlistDecision } from "../../systemone/router.ts"
 import { computeDirectoryReleaseDigest } from "../blobStore.ts"
 import { parseBoundedYamlFrontmatter } from "../foreignAdapters.ts"
-import {
-  loadPluginManifestFile,
-  resolvePluginManifestPath,
-  sha256HexUtf8
-} from "../manifest.ts"
+import { loadPluginManifestFile, resolvePluginManifestPath, sha256HexUtf8 } from "../manifest.ts"
 import { scanSkillMarkdown } from "../skillScan.ts"
-import {
-  buildNipEvalReceiptV2,
-  scoreExtEvalV2,
-  type EvalStratumName,
-  type ExtEvalV2ScoreReport,
-  type PairedCaseTrialOutcome
-} from "./extEvalV2.ts"
-import {
-  runSkillsGuardV19OnPluginDir,
-  type SkillsGuardV19Report
-} from "./skillsGuardV19.ts"
-import {
-  createSyncModCompartmentExecutor,
-  loadContractSuiteFromDisk,
-  runHookOnlyCopiesDryRun,
-  runModContractsAndRollbackChecksEffect,
-  runModContractsAndRollbackChecksSync,
-  runPluginSandboxSmokeTestsEffect,
-  runPluginSandboxSmokeTestsSync,
-  type HookOnlyCopiesDryRunSummary,
-  type PluginContractSuiteFile,
-  type PluginSmokeTestReport,
-  type RollbackRoundTripCaseSpec,
-  type RollbackRoundTripResult,
-  type ToolContractAssertionResult,
-  type ToolContractAssertionSpec
-} from "./smokeTest.ts"
-import {
-  SequentialWaldTracker,
-  type SequentialWaldStep
-} from "./waldCi.ts"
+import { buildNipEvalReceiptV2, scoreExtEvalV2, type EvalStratumName, type ExtEvalV2ScoreReport, type PairedCaseTrialOutcome } from "./extEvalV2.ts"
+import { runSkillsGuardV19OnPluginDir, type SkillsGuardV19Report } from "./skillsGuardV19.ts"
+import { createSyncModCompartmentExecutor, loadContractSuiteFromDisk, runHookOnlyCopiesDryRun, runModContractsAndRollbackChecksEffect, runModContractsAndRollbackChecksSync, runPluginSandboxSmokeTestsEffect, runPluginSandboxSmokeTestsSync, type HookOnlyCopiesDryRunSummary, type PluginContractSuiteFile, type PluginSmokeTestReport, type RollbackRoundTripCaseSpec, type RollbackRoundTripResult, type ToolContractAssertionResult, type ToolContractAssertionSpec } from "./smokeTest.ts"
+import { SequentialWaldTracker, type SequentialWaldStep } from "./waldCi.ts"
 
 export type {
   HookOnlyCopiesDryRunSummary,
@@ -410,7 +358,7 @@ export async function validateCandidatePlugin(
   pluginDir: string,
   options: ValidateCandidatePluginOptions = {}
 ): Promise<PluginValidateReport> {
-  return Effect.runPromise(validateCandidatePluginEffect(pluginDir, options))
+  return agentEnvRuntime.runPromise(validateCandidatePluginEffect(pluginDir, options))
 }
 
 export function validateCandidatePluginSync(
@@ -511,7 +459,7 @@ export async function testCandidatePlugin(
   pluginDir: string,
   options: TestCandidatePluginOptions = {}
 ): Promise<PluginTestReport> {
-  return Effect.runPromise(testCandidatePluginEffect(pluginDir, options))
+  return agentEnvRuntime.runPromise(testCandidatePluginEffect(pluginDir, options))
 }
 
 export function testCandidatePluginSync(
@@ -1088,17 +1036,29 @@ export const evaluateCandidatePluginWithWithoutEffect = (
         armCtx: PsionicGymArmTurnContext
       ): Effect.Effect<PsionicGymArmTurnOutput, PsionicGymError> => {
         if (!options.taskExecutor) return runDefaultDeterministicArmTurn(armCtx, manifest.pricing)
-        return Effect.tryPromise({
-          try: async () => {
+        const toGymErr = (err: unknown) =>
+          err instanceof PsionicGymError
+            ? err
+            : new PsionicGymError({
+                reason: "execution_failed",
+                pluginId: manifest.pluginId,
+                message: err instanceof Error ? err.message : String(err)
+              })
+        return Effect.suspend(() => {
+          try {
             const raw = options.taskExecutor!(armCtx)
-            return Effect.isEffect(raw) ? await Effect.runPromise(raw) : await raw
-          },
-          catch: (err) =>
-            new PsionicGymError({
-              reason: "execution_failed",
-              pluginId: manifest.pluginId,
-              message: err instanceof Error ? err.message : String(err)
+            if (Effect.isEffect(raw)) {
+              return (raw as Effect.Effect<PsionicGymArmTurnOutput, unknown>).pipe(
+                Effect.mapError(toGymErr)
+              )
+            }
+            return Effect.tryPromise({
+              try: () => Promise.resolve(raw),
+              catch: toGymErr
             })
+          } catch (err) {
+            return Effect.fail(toGymErr(err))
+          }
         })
       }
 
@@ -1293,7 +1253,7 @@ export async function evaluateCandidatePluginWithWithout(
   pluginDir: string,
   options: EvaluateCandidatePluginOptions = {}
 ): Promise<PluginEvalReport> {
-  return Effect.runPromise(evaluateCandidatePluginWithWithoutEffect(pluginDir, options))
+  return agentEnvRuntime.runPromise(evaluateCandidatePluginWithWithoutEffect(pluginDir, options))
 }
 
 export function evaluateCandidatePluginWithWithoutSync(
@@ -1428,7 +1388,7 @@ export function evaluateCandidatePluginWithWithoutSync(
       disclosure,
       invokeCandidateModTools
     }
-    const withoutOut = Effect.runSync(
+    const withoutOut = agentEnvRuntime.runSync(
       runDefaultDeterministicArmTurn(
         {
           ...baseCtx,
@@ -1443,7 +1403,7 @@ export function evaluateCandidatePluginWithWithoutSync(
         manifest.pricing
       )
     )
-    const withOut = Effect.runSync(
+    const withOut = agentEnvRuntime.runSync(
       runDefaultDeterministicArmTurn(
         {
           ...baseCtx,
@@ -1493,3 +1453,36 @@ export function evaluateCandidatePluginWithWithoutSync(
     options
   })
 }
+
+export interface PluginEvalRunnerServiceShape {
+  readonly validate: (
+    pluginDir: string,
+    options?: ValidateCandidatePluginOptions
+  ) => Effect.Effect<PluginValidateReport>
+  readonly test: (
+    pluginDir: string,
+    options?: TestCandidatePluginOptions
+  ) => Effect.Effect<PluginTestReport>
+  readonly evaluateWithWithout: (
+    pluginDir: string,
+    options?: EvaluateCandidatePluginOptions
+  ) => Effect.Effect<PluginEvalReport, PsionicGymError>
+}
+
+export class PluginEvalRunnerService extends Context.Service<
+  PluginEvalRunnerService,
+  PluginEvalRunnerServiceShape
+>()("@openagentsinc/psionic-code/PluginEvalRunnerService") {}
+
+export const makePluginEvalRunnerService = (): PluginEvalRunnerServiceShape =>
+  PluginEvalRunnerService.of({
+    validate: (pluginDir, options) => validateCandidatePluginEffect(pluginDir, options),
+    test: (pluginDir, options) => testCandidatePluginEffect(pluginDir, options),
+    evaluateWithWithout: (pluginDir, options) =>
+      evaluateCandidatePluginWithWithoutEffect(pluginDir, options)
+  })
+
+export const PluginEvalRunnerLayer: Layer.Layer<PluginEvalRunnerService> = Layer.sync(
+  PluginEvalRunnerService,
+  makePluginEvalRunnerService
+)

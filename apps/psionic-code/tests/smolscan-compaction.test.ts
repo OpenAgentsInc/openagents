@@ -27,7 +27,7 @@ import {
   requestSmolscanMarks,
   runSmolscanCompaction,
   type SmolscanKeepMark
-} from "../src/chat/smolscanCompaction.ts"
+} from "../src/chat/compaction.ts"
 
 const LOCAL_TEST_ENDPOINT: ChatEndpoint = {
   provider: "openai",

@@ -38,7 +38,7 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
-import { MICROCOMPACT_OPEN_TAG } from "../../src/chat/microCompact.ts"
+import { MICROCOMPACT_OPEN_TAG } from "../../src/chat/compaction.ts"
 import type { AgentPermissionMode } from "../../src/chat/permissions.ts"
 import {
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,

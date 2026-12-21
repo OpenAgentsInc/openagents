@@ -18,6 +18,7 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
 import {
   MCP_APP_CONNECTION_ALLOWLIST_HEADER,
   MCP_APP_MIME_TYPE,
@@ -869,5 +870,5 @@ export const draftPluginInStudioScratchEffect = (
 export async function draftPluginInStudioScratch(
   request: PluginStudioScaffoldRequest
 ): Promise<PluginStudioDraftSession> {
-  return Effect.runPromise(draftPluginInStudioScratchEffect(request))
+  return agentEnvRuntime.runPromise(draftPluginInStudioScratchEffect(request))
 }

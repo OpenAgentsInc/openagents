@@ -1,4 +1,6 @@
 import crypto from "node:crypto"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { sleepMs } from "./asyncRuntime.ts"
 import { BIFROST_TRANSPORT_KIND } from "./bifrostNode.ts"
 import {
   bytesToHex,
@@ -72,7 +74,7 @@ async function pollRelayUntil<T>(opts: {
     const evs = await opts.query()
     const got = opts.parse(evs)
     if (got !== null) return got
-    await new Promise((r) => setTimeout(r, stepMs))
+    await sleepMs(stepMs)
   }
   throw new Error(`Timed out waiting for ${opts.label} after ${opts.timeoutMs}ms`)
 }
@@ -206,8 +208,8 @@ export async function runRelayPedersenDkgParticipant(opts: {
             ) {
               map.set(p.senderIndex, p)
             }
-          } catch {
-            // ignore malformed
+          } catch (err) {
+            recordNonFatalError("sovereign/relayDkgAndReshare", err, "dkg-commit-parse")
           }
         }
         return map.size === n ? map : null
@@ -241,8 +243,8 @@ export async function runRelayPedersenDkgParticipant(opts: {
             ) {
               map.set(senderIdx, p.share32Hex)
             }
-          } catch {
-            // ignore other 3188 messages
+          } catch (err) {
+            recordNonFatalError("sovereign/relayDkgAndReshare", err, "dkg-share-decrypt")
           }
         }
         return map.size === n ? map : null
@@ -511,8 +513,8 @@ export async function runRelayProactiveReshare(opts: {
                 ) {
                   map.set(p.senderOldIndex, p.commitHex)
                 }
-              } catch {
-                // ignore
+              } catch (err) {
+                recordNonFatalError("sovereign/relayDkgAndReshare", err, "reshare-parse")
               }
             }
             return map.size === oldIds.length ? map : null
@@ -546,8 +548,8 @@ export async function runRelayProactiveReshare(opts: {
                 ) {
                   map.set(p.senderOldIndex, p.subshare32Hex)
                 }
-              } catch {
-                // ignore
+              } catch (err) {
+                recordNonFatalError("sovereign/relayDkgAndReshare", err, "reshare-parse")
               }
             }
             return map.size === oldIds.length ? map : null

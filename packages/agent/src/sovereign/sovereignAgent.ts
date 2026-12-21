@@ -1,4 +1,6 @@
 import crypto from "node:crypto"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { makeDeferredPromise, startCancellableDeadline } from "./asyncRuntime.ts"
 import { BifrostNode } from "./bifrostNode.ts"
 import {
   bytesToHex,
@@ -502,8 +504,8 @@ export async function runStatelessSovereignTick(opts: {
         ) {
           unreadDeliveries.push({ ev, payload: parsed })
         }
-      } catch {
-        // ignore malformed delivery
+      } catch (err) {
+        recordNonFatalError("sovereign/sovereignAgent", err, "parse-delivery-event")
       }
     }
 
@@ -527,8 +529,8 @@ export async function runStatelessSovereignTick(opts: {
           try {
             const p = JSON.parse(latest.content) as SovereignAgentProfilePayload
             if (p.name) peerNames.set(pk, p.name)
-          } catch {
-            // ignore
+          } catch (err) {
+            recordNonFatalError("sovereign/sovereignAgent", err, "parse-peer-profile")
           }
         }
       }
@@ -622,174 +624,174 @@ export async function runStatelessSovereignTick(opts: {
     } else {
       computeRail = "legacy_nip90"
       let paid = false
-      dvmResponseText = await new Promise<string>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          reject(
-            new SovereignComputeError({
-              jobId: jobEventId || "pending",
-              message: `Timed out awaiting compute payment/result after ${timeoutMs}ms`
-            })
-          )
-        }, timeoutMs)
+      const { promise: dvmPromise, resolve, reject } = makeDeferredPromise<string>()
+      const timer = startCancellableDeadline(timeoutMs, () => {
+        reject(
+          new SovereignComputeError({
+            jobId: jobEventId || "pending",
+            message: `Timed out awaiting compute payment/result after ${timeoutMs}ms`
+          })
+        )
+      })
 
-        dvmSub = relay.subscribe(
-          [
-            {
-              kinds: [NIP90_KIND_FEEDBACK, NIP90_KIND_TEXT_GEN_RES],
-              "#p": [agentPubkeyHex],
-              since: Math.floor(Date.now() / 1000) - 5
-            }
-          ],
-          (ev) => {
-            if (!jobEventId) return
-            const eTag = ev.tags.find((t) => t[0] === "e")?.[1]
-            if (eTag !== jobEventId) return
+      dvmSub = relay.subscribe(
+        [
+          {
+            kinds: [NIP90_KIND_FEEDBACK, NIP90_KIND_TEXT_GEN_RES],
+            "#p": [agentPubkeyHex],
+            since: Math.floor(Date.now() / 1000) - 5
+          }
+        ],
+        (ev) => {
+          if (!jobEventId) return
+          const eTag = ev.tags.find((t) => t[0] === "e")?.[1]
+          if (eTag !== jobEventId) return
 
-            if (ev.kind === NIP90_KIND_FEEDBACK) {
-              const statusTag = ev.tags.find((t) => t[0] === "status")
-              if (statusTag?.[1] === "error") {
-                clearTimeout(timer)
-                reject(
-                  new SovereignComputeError({
-                    jobId: jobEventId,
-                    message: statusTag[2] ?? "DVM reported error"
-                  })
-                )
-                return
-              }
-              if (statusTag?.[1] === "payment-required" && !paid) {
-                paid = true
-                void (async () => {
-                  try {
-                    const amountTag = ev.tags.find((t) => t[0] === "amount")
-                    const amountMsat = Number(amountTag?.[1] ?? "0")
-                    const priceSats = Math.ceil(amountMsat / 1000)
-                    const destination = amountTag?.[2] ?? ""
-                    if (priceSats <= 0 || !destination) {
-                      throw new Error("Malformed payment-required amount tag")
-                    }
-                    const changeSats = treasuryStmt.balanceSats - priceSats - feeSats
-                    if (changeSats < 0) {
-                      throw new Error(
-                        `Insufficient sovereign wallet balance (${treasuryStmt.balanceSats} sats) for ${priceSats}+${feeSats} sats`
-                      )
-                    }
-                    const purchaseId = `pur-${jobEventId.slice(0, 16)}`
-                    const spendIntent: SovereignTaprootSpendIntent = {
-                      purchaseId,
-                      prevUtxoId: treasuryStmt.currentUtxoId,
-                      inputBalanceSats: treasuryStmt.balanceSats,
-                      destination,
-                      amountSats: priceSats,
-                      feeSats,
-                      changeTaprootAddress: profile.taprootAddress,
-                      changeSats,
-                      reason: "nip90_inference",
-                      dvmJobEventId: jobEventId
-                    }
-                    const sighashHex = computeSovereignTaprootSighash(spendIntent)
-                    const spendOutcome = await runnerNode!.thresholdSignDigest({
-                      msg32Hex: sighashHex,
-                      peerIndices: [policyIndex],
-                      taprootTweaked: true,
-                      context: {
-                        kind: "taproot_spend",
-                        spendRequest: {
-                          purchaseId,
-                          destination,
-                          amountSats: priceSats,
-                          feeSats,
-                          reason: "nip90_inference",
-                          dvmJobEventId: jobEventId
-                        }
-                      },
-                      timeoutMs
-                    })
-                    const receiptJson = spendOutcome.treasuryReceiptsJson[0]
-                    if (!receiptJson) {
-                      throw new Error("Policy signer did not return signed treasury receipt")
-                    }
-                    const policyReceiptEvent = JSON.parse(receiptJson) as SignedNostrEvent
-                    const parsedReceipt = JSON.parse(
-                      policyReceiptEvent.content
-                    ) as SovereignTreasuryReceiptV2
-                    spentSats = priceSats
-                    remainingBalanceSats = parsedReceipt.remainingBalanceSats
-                    taprootSpendSighashHex = sighashHex
-                    taprootSig64Hex = spendOutcome.sig64Hex
-                    realPaymentId = parsedReceipt.realPaymentId
-                    realBitcoinMoved = parsedReceipt.realBitcoinMoved
-
-                    const proofPayload: SovereignPaymentProofPayload = {
-                      schema: "openagents.sovereign-nip90-payment.v1",
-                      jobEventId,
-                      taprootPubkeyHex: profile.taprootPubkeyHex,
-                      spendIntent,
-                      taprootSig64Hex,
-                      policyReceiptEvent
-                    }
-                    const proofEv = await runnerNode!.thresholdSignNostrEvent(
-                      {
-                        created_at: Math.floor(Date.now() / 1000),
-                        kind: SOV_KIND_PAYMENT_PROOF,
-                        tags: [
-                          ["p", ev.pubkey],
-                          ["e", jobEventId]
-                        ],
-                        content: JSON.stringify(proofPayload)
-                      },
-                      [policyIndex],
-                      timeoutMs
-                    )
-                    await relay.publishEvent(proofEv, timeoutMs)
-                  } catch (err) {
-                    clearTimeout(timer)
-                    reject(err instanceof Error ? err : new Error(String(err)))
-                  }
-                })()
-              }
+          if (ev.kind === NIP90_KIND_FEEDBACK) {
+            const statusTag = ev.tags.find((t) => t[0] === "status")
+            if (statusTag?.[1] === "error") {
+              timer.cancel()
+              reject(
+                new SovereignComputeError({
+                  jobId: jobEventId,
+                  message: statusTag[2] ?? "DVM reported error"
+                })
+              )
               return
             }
+            if (statusTag?.[1] === "payment-required" && !paid) {
+              paid = true
+              void (async () => {
+                try {
+                  const amountTag = ev.tags.find((t) => t[0] === "amount")
+                  const amountMsat = Number(amountTag?.[1] ?? "0")
+                  const priceSats = Math.ceil(amountMsat / 1000)
+                  const destination = amountTag?.[2] ?? ""
+                  if (priceSats <= 0 || !destination) {
+                    throw new Error("Malformed payment-required amount tag")
+                  }
+                  const changeSats = treasuryStmt.balanceSats - priceSats - feeSats
+                  if (changeSats < 0) {
+                    throw new Error(
+                      `Insufficient sovereign wallet balance (${treasuryStmt.balanceSats} sats) for ${priceSats}+${feeSats} sats`
+                    )
+                  }
+                  const purchaseId = `pur-${jobEventId.slice(0, 16)}`
+                  const spendIntent: SovereignTaprootSpendIntent = {
+                    purchaseId,
+                    prevUtxoId: treasuryStmt.currentUtxoId,
+                    inputBalanceSats: treasuryStmt.balanceSats,
+                    destination,
+                    amountSats: priceSats,
+                    feeSats,
+                    changeTaprootAddress: profile.taprootAddress,
+                    changeSats,
+                    reason: "nip90_inference",
+                    dvmJobEventId: jobEventId
+                  }
+                  const sighashHex = computeSovereignTaprootSighash(spendIntent)
+                  const spendOutcome = await runnerNode!.thresholdSignDigest({
+                    msg32Hex: sighashHex,
+                    peerIndices: [policyIndex],
+                    taprootTweaked: true,
+                    context: {
+                      kind: "taproot_spend",
+                      spendRequest: {
+                        purchaseId,
+                        destination,
+                        amountSats: priceSats,
+                        feeSats,
+                        reason: "nip90_inference",
+                        dvmJobEventId: jobEventId
+                      }
+                    },
+                    timeoutMs
+                  })
+                  const receiptJson = spendOutcome.treasuryReceiptsJson[0]
+                  if (!receiptJson) {
+                    throw new Error("Policy signer did not return signed treasury receipt")
+                  }
+                  const policyReceiptEvent = JSON.parse(receiptJson) as SignedNostrEvent
+                  const parsedReceipt = JSON.parse(
+                    policyReceiptEvent.content
+                  ) as SovereignTreasuryReceiptV2
+                  spentSats = priceSats
+                  remainingBalanceSats = parsedReceipt.remainingBalanceSats
+                  taprootSpendSighashHex = sighashHex
+                  taprootSig64Hex = spendOutcome.sig64Hex
+                  realPaymentId = parsedReceipt.realPaymentId
+                  realBitcoinMoved = parsedReceipt.realBitcoinMoved
 
-            if (ev.kind === NIP90_KIND_TEXT_GEN_RES) {
-              clearTimeout(timer)
-              resolve(ev.content)
+                  const proofPayload: SovereignPaymentProofPayload = {
+                    schema: "openagents.sovereign-nip90-payment.v1",
+                    jobEventId,
+                    taprootPubkeyHex: profile.taprootPubkeyHex,
+                    spendIntent,
+                    taprootSig64Hex,
+                    policyReceiptEvent
+                  }
+                  const proofEv = await runnerNode!.thresholdSignNostrEvent(
+                    {
+                      created_at: Math.floor(Date.now() / 1000),
+                      kind: SOV_KIND_PAYMENT_PROOF,
+                      tags: [
+                        ["p", ev.pubkey],
+                        ["e", jobEventId]
+                      ],
+                      content: JSON.stringify(proofPayload)
+                    },
+                    [policyIndex],
+                    timeoutMs
+                  )
+                  await relay.publishEvent(proofEv, timeoutMs)
+                } catch (err) {
+                  timer.cancel()
+                  reject(err instanceof Error ? err : new Error(String(err)))
+                }
+              })()
             }
+            return
           }
-        )
 
-        void (async () => {
-          try {
-            const tags: Array<Array<string>> = [
-              ["i", prompt, "text"],
-              ["bid", String(maxBidSats * 1000)],
-              ["param", "max_tokens", "480"]
-            ]
-            if (opts.dvmPubkeyHex) {
-              tags.push(["p", opts.dvmPubkeyHex])
-            }
-            const jobEv = await runnerNode!.thresholdSignNostrEvent(
-              {
-                created_at: Math.floor(Date.now() / 1000),
-                kind: NIP90_KIND_TEXT_GEN_REQ,
-                tags,
-                content: ""
-              },
-              [policyIndex],
-              timeoutMs
-            )
-            jobEventId = jobEv.id
-            const pub = await relay.publishEvent(jobEv, timeoutMs)
-            if (!pub.accepted) {
-              clearTimeout(timer)
-              reject(new Error(`Relay rejected job request: ${pub.message}`))
-            }
-          } catch (err) {
-            clearTimeout(timer)
-            reject(err instanceof Error ? err : new Error(String(err)))
+          if (ev.kind === NIP90_KIND_TEXT_GEN_RES) {
+            timer.cancel()
+            resolve(ev.content)
           }
-        })()
-      })
+        }
+      )
+
+      void (async () => {
+        try {
+          const tags: Array<Array<string>> = [
+            ["i", prompt, "text"],
+            ["bid", String(maxBidSats * 1000)],
+            ["param", "max_tokens", "480"]
+          ]
+          if (opts.dvmPubkeyHex) {
+            tags.push(["p", opts.dvmPubkeyHex])
+          }
+          const jobEv = await runnerNode!.thresholdSignNostrEvent(
+            {
+              created_at: Math.floor(Date.now() / 1000),
+              kind: NIP90_KIND_TEXT_GEN_REQ,
+              tags,
+              content: ""
+            },
+            [policyIndex],
+            timeoutMs
+          )
+          jobEventId = jobEv.id
+          const pub = await relay.publishEvent(jobEv, timeoutMs)
+          if (!pub.accepted) {
+            timer.cancel()
+            reject(new Error(`Relay rejected job request: ${pub.message}`))
+          }
+        } catch (err) {
+          timer.cancel()
+          reject(err instanceof Error ? err : new Error(String(err)))
+        }
+      })()
+      dvmResponseText = await dvmPromise
     }
 
     const nowAfterSec = Math.max(Math.floor(Date.now() / 1000), stateEv.created_at + 1)

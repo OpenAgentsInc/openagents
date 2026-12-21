@@ -1,4 +1,5 @@
 import crypto from "node:crypto"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { BifrostNode } from "./bifrostNode.ts"
 import {
   bytesToHex,
@@ -528,8 +529,8 @@ export async function sendPeerSparkPayment(opts: {
         xfer.transferPackage.policyReceiptEvent.content
       ) as SovereignTreasuryReceiptV2
       realPaymentId = parsedReceipt.realPaymentId
-    } catch {
-      // optional receipt metadata
+    } catch (err) {
+      recordNonFatalError("sovereign/thresholdSparkVault", err, "parse-receipt-metadata")
     }
     return {
       deliveryEventId: deliveryEv.id,

@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
 import { NonLoopbackForbiddenError } from "../protocol/errors.ts"
+import { getAgentProcessEnv, readAgentEnvString } from "../agentEnvConfig.ts"
 import { isStrictLoopbackHost, isStrictLoopbackUrl } from "../protocol/loopback.ts"
 import { makeWithContext, type ServerFetchHandle, type ServerFetchOptions } from "./fetch.ts"
 import { DEFAULT_SHUTDOWN_DEADLINE_MS } from "./sessionHost.ts"
@@ -59,7 +60,7 @@ const ServiceRegistrationJson = Schema.fromJsonString(ServiceRegistrationSchema)
 const decodeServiceRegistrationOption = Schema.decodeUnknownOption(ServiceRegistrationJson)
 
 export function resolveDefaultPsionicServiceDir(homeDir: string = os.homedir()): string {
-  const envDir = process.env["PSIONIC_CONFIG_DIR"]?.trim()
+  const envDir = readAgentEnvString("PSIONIC_CONFIG_DIR")
   if (envDir && envDir.length > 0) {
     return path.resolve(envDir)
   }
@@ -74,7 +75,7 @@ export function resolveServiceFilePath(options?: {
   if (options?.serviceFile && options.serviceFile.trim().length > 0) {
     return path.resolve(options.serviceFile.trim())
   }
-  const envFile = process.env["PSIONIC_SERVICE_FILE"]?.trim()
+  const envFile = readAgentEnvString("PSIONIC_SERVICE_FILE")
   if (envFile && envFile.length > 0) {
     return path.resolve(envFile)
   }
@@ -307,7 +308,7 @@ export const start = Effect.fn("ServerProcess.start")(function* (
   }
 
   if (options.sanitizeEnv !== false) {
-    stripServerAuthEnv(process.env)
+    stripServerAuthEnv(getAgentProcessEnv())
   }
 
   const token = options.token?.trim() || crypto.randomBytes(32).toString("hex")

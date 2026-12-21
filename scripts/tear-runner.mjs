@@ -45,6 +45,7 @@ export const MODEL_SUITES = [
   "apps/psionic-code/tests/tear/compaction-shake.tear.ts",
   "apps/psionic-code/tests/tear/stall-watchdog.tear.ts",
   "packages/agent/src/psionic-engine/__tests__/goalVerificationGate.tear.ts",
+  "packages/agent/src/psionic-engine/__tests__/scopeTeardown.tear.ts",
   "packages/wallet/tests/wallet.tear.ts",
   "apps/psionic-code/tests/pluginTrustQuarantine.tear.ts",
   "packages/agent/src/sandbox/__tests__/mcpWireGuard.tear.ts",

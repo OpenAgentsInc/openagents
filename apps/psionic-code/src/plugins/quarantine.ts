@@ -67,8 +67,16 @@ export function resolvePluginsRootDir(options: QuarantineOptions = {}): string {
   if (options.pluginsRootDir && options.pluginsRootDir.trim().length > 0) {
     return path.resolve(options.pluginsRootDir)
   }
-  const home = options.homeDir && options.homeDir.trim().length > 0 ? options.homeDir : os.homedir()
-  return path.join(path.resolve(home), ".openagents", "plugins")
+  if (options.homeDir && options.homeDir.trim().length > 0) {
+    return path.join(path.resolve(options.homeDir), ".openagents", "plugins")
+  }
+  const currentHome = os.homedir()
+  const testIsolatedRoot = process.env["PSIONIC_DEFAULT_PLUGINS_ROOT_DIR"]?.trim()
+  const realUserHome = process.env["PSIONIC_REAL_USER_HOME"]?.trim()
+  if (testIsolatedRoot && (!realUserHome || path.resolve(currentHome) === path.resolve(realUserHome))) {
+    return path.resolve(testIsolatedRoot)
+  }
+  return path.join(path.resolve(currentHome), ".openagents", "plugins")
 }
 
 export function resolvePluginQuarantineDir(

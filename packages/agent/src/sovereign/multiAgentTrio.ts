@@ -1,3 +1,4 @@
+import { sleepMs } from "./asyncRuntime.ts"
 import {
   deploySovereignAgent,
   runStatelessSovereignTick,
@@ -87,7 +88,7 @@ async function waitForSignerReplenished(
     if (signer.getStatement().replenishedSats >= minReplenishedSats) {
       return
     }
-    await new Promise((r) => setTimeout(r, 40))
+    await sleepMs(40)
   }
   throw new Error(
     `Timed out waiting for PolicySigner (${signer.taprootAddress}) to credit ${minReplenishedSats} sats`
@@ -391,7 +392,7 @@ export async function deployAndRunSovereignTrio(opts: {
 
     if (opts.keepAliveMs && opts.keepAliveMs > 0) {
       log(`[keep-alive] Keeping Alice/Bob/Carol PolicySigners + NIP-90 DVM online for ${opts.keepAliveMs}ms…`)
-      await new Promise((r) => setTimeout(r, opts.keepAliveMs))
+      await sleepMs(opts.keepAliveMs)
     }
 
     const toDescriptor = (

@@ -1,4 +1,6 @@
 import crypto from "node:crypto"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { makeDeferredPromise, startCancellableDeadline } from "./asyncRuntime.ts"
 import { SovereignRelayError } from "./errors.ts"
 import type { SignedNostrEvent } from "./credentials.ts"
 import type { SovereignCoreEngine } from "./sovereignCoreWasm.ts"
@@ -83,7 +85,7 @@ export class NostrRelayClient implements NostrRelayLike {
     {
       readonly resolve: (res: NostrPublishResult) => void
       readonly reject: (err: Error) => void
-      readonly timer: ReturnType<typeof setTimeout>
+      readonly cancelTimer: () => void
     }
   >()
   private readonly subs = new Map<
@@ -130,78 +132,78 @@ export class NostrRelayClient implements NostrRelayLike {
 
   private async waitForInitialAuthChallenge(maxWaitMs: number): Promise<void> {
     if (this.authPromise) return
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        this.onAuthChallengeArrived = null
-        resolve()
-      }, maxWaitMs)
-      this.onAuthChallengeArrived = () => {
-        clearTimeout(timer)
-        this.onAuthChallengeArrived = null
-        resolve()
-      }
+    const { promise, resolve } = makeDeferredPromise<void>()
+    const timer = startCancellableDeadline(maxWaitMs, () => {
+      this.onAuthChallengeArrived = null
+      resolve()
     })
+    this.onAuthChallengeArrived = () => {
+      timer.cancel()
+      this.onAuthChallengeArrived = null
+      resolve()
+    }
+    await promise
   }
 
   private async open(timeoutMs: number): Promise<void> {
-    await new Promise<void>((resolve, reject) => {
-      const ws = new WebSocket(this.relayUrl)
-      const timer = setTimeout(() => {
-        try {
-          ws.close()
-        } catch {
-          // ignore close error on timeout
-        }
-        reject(
-          new SovereignRelayError({
-            relayUrl: this.relayUrl,
-            code: "connect_timeout",
-            message: `Timed out connecting to relay after ${timeoutMs}ms`
-          })
-        )
-      }, timeoutMs)
-
-      ws.addEventListener("open", () => {
-        clearTimeout(timer)
-        this.ws = ws
-        resolve()
-      })
-
-      ws.addEventListener("error", () => {
-        clearTimeout(timer)
-        reject(
-          new SovereignRelayError({
-            relayUrl: this.relayUrl,
-            code: "ws_error",
-            message: `WebSocket error connecting to ${this.relayUrl}`
-          })
-        )
-      })
-
-      ws.addEventListener("message", (msg) => {
-        const raw =
-          typeof msg.data === "string"
-            ? msg.data
-            : msg.data instanceof ArrayBuffer
-              ? Buffer.from(msg.data).toString("utf8")
-              : String(msg.data)
-        this.handleRawFrame(raw)
-      })
-
-      ws.addEventListener("close", () => {
-        for (const [, w] of this.okWaiters) {
-          clearTimeout(w.timer)
-          w.reject(
-            new SovereignRelayError({
-              relayUrl: this.relayUrl,
-              code: "closed_before_ok",
-              message: "Relay WebSocket closed before OK confirmation"
-            })
-          )
-        }
-        this.okWaiters.clear()
-      })
+    const { promise, resolve, reject } = makeDeferredPromise<void>()
+    const ws = new WebSocket(this.relayUrl)
+    const timer = startCancellableDeadline(timeoutMs, () => {
+      try {
+        ws.close()
+      } catch (closeErr) {
+        recordNonFatalError("sovereign/nostrRelayClient", closeErr, "open-timeout-close")
+      }
+      reject(
+        new SovereignRelayError({
+          relayUrl: this.relayUrl,
+          code: "connect_timeout",
+          message: `Timed out connecting to relay after ${timeoutMs}ms`
+        })
+      )
     })
+
+    ws.addEventListener("open", () => {
+      timer.cancel()
+      this.ws = ws
+      resolve()
+    })
+
+    ws.addEventListener("error", () => {
+      timer.cancel()
+      reject(
+        new SovereignRelayError({
+          relayUrl: this.relayUrl,
+          code: "ws_error",
+          message: `WebSocket error connecting to ${this.relayUrl}`
+        })
+      )
+    })
+
+    ws.addEventListener("message", (msg) => {
+      const raw =
+        typeof msg.data === "string"
+          ? msg.data
+          : msg.data instanceof ArrayBuffer
+            ? Buffer.from(msg.data).toString("utf8")
+            : String(msg.data)
+      this.handleRawFrame(raw)
+    })
+
+    ws.addEventListener("close", () => {
+      for (const [, w] of this.okWaiters) {
+        w.cancelTimer()
+        w.reject(
+          new SovereignRelayError({
+            relayUrl: this.relayUrl,
+            code: "closed_before_ok",
+            message: "Relay WebSocket closed before OK confirmation"
+          })
+        )
+      }
+      this.okWaiters.clear()
+    })
+    await promise
   }
 
   private handleRawFrame(raw: string): void {
@@ -216,7 +218,9 @@ export class NostrRelayClient implements NostrRelayLike {
 
     if (verb === "AUTH" && typeof parsed[1] === "string") {
       const challenge = parsed[1]
-      this.authPromise = this.respondNip42Auth(challenge).catch(() => {})
+      this.authPromise = this.respondNip42Auth(challenge).catch((err) => {
+        recordNonFatalError("sovereign/nostrRelayClient", err, "respondNip42Auth")
+      })
       this.onAuthChallengeArrived?.()
       return
     }
@@ -227,7 +231,7 @@ export class NostrRelayClient implements NostrRelayLike {
       const message = typeof parsed[3] === "string" ? parsed[3] : ""
       const waiter = this.okWaiters.get(eventId)
       if (waiter) {
-        clearTimeout(waiter.timer)
+        waiter.cancelTimer()
         this.okWaiters.delete(eventId)
         waiter.resolve({
           accepted,
@@ -285,61 +289,62 @@ export class NostrRelayClient implements NostrRelayLike {
       ],
       content: ""
     })
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.okWaiters.delete(authEv.id)
-        reject(
-          new SovereignRelayError({
-            relayUrl: this.relayUrl,
-            code: "nip42_timeout",
-            message: "Timed out awaiting NIP-42 AUTH OK"
-          })
-        )
-      }, 5_000)
-      this.okWaiters.set(authEv.id, {
-        resolve: (res) => {
-          if (res.accepted) resolve()
-          else
-            reject(
-              new SovereignRelayError({
-                relayUrl: this.relayUrl,
-                code: "nip42_rejected",
-                message: `NIP-42 AUTH rejected: ${res.message}`
-              })
-            )
-        },
-        reject,
-        timer
-      })
-      this.sendJson(["AUTH", authEv])
+    const { promise, resolve, reject } = makeDeferredPromise<void>()
+    const timer = startCancellableDeadline(5_000, () => {
+      this.okWaiters.delete(authEv.id)
+      reject(
+        new SovereignRelayError({
+          relayUrl: this.relayUrl,
+          code: "nip42_timeout",
+          message: "Timed out awaiting NIP-42 AUTH OK"
+        })
+      )
     })
+    this.okWaiters.set(authEv.id, {
+      resolve: (res) => {
+        if (res.accepted) resolve()
+        else
+          reject(
+            new SovereignRelayError({
+              relayUrl: this.relayUrl,
+              code: "nip42_rejected",
+              message: `NIP-42 AUTH rejected: ${res.message}`
+            })
+          )
+      },
+      reject,
+      cancelTimer: timer.cancel
+    })
+    this.sendJson(["AUTH", authEv])
+    await promise
   }
 
   async publishEvent(ev: SignedNostrEvent, timeoutMs = 8_000): Promise<NostrPublishResult> {
     if (this.authPromise) {
       await this.authPromise
     }
-    const attempt = () =>
-      new Promise<NostrPublishResult>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          this.okWaiters.delete(ev.id)
-          reject(
-            new SovereignRelayError({
-              relayUrl: this.relayUrl,
-              code: "ok_timeout",
-              message: `Timed out awaiting OK for event ${ev.id}`
-            })
-          )
-        }, timeoutMs)
-        this.okWaiters.set(ev.id, { resolve, reject, timer })
-        try {
-          this.sendJson(["EVENT", ev])
-        } catch (err) {
-          clearTimeout(timer)
-          this.okWaiters.delete(ev.id)
-          reject(err instanceof Error ? err : new Error(String(err)))
-        }
+    const attempt = async (): Promise<NostrPublishResult> => {
+      const { promise, resolve, reject } = makeDeferredPromise<NostrPublishResult>()
+      const timer = startCancellableDeadline(timeoutMs, () => {
+        this.okWaiters.delete(ev.id)
+        reject(
+          new SovereignRelayError({
+            relayUrl: this.relayUrl,
+            code: "ok_timeout",
+            message: `Timed out awaiting OK for event ${ev.id}`
+          })
+        )
       })
+      this.okWaiters.set(ev.id, { resolve, reject, cancelTimer: timer.cancel })
+      try {
+        this.sendJson(["EVENT", ev])
+      } catch (err) {
+        timer.cancel()
+        this.okWaiters.delete(ev.id)
+        reject(err instanceof Error ? err : new Error(String(err)))
+      }
+      return await promise
+    }
 
     const first = await attempt()
     if (!first.accepted && first.message.startsWith("auth-required:") && this.authPromise) {
@@ -376,50 +381,50 @@ export class NostrRelayClient implements NostrRelayLike {
     filters: ReadonlyArray<NostrFilter>,
     timeoutMs = 8_000
   ): Promise<ReadonlyArray<SignedNostrEvent>> {
-    return await new Promise((resolve, reject) => {
-      const collected: Array<SignedNostrEvent> = []
-      let handle: NostrSubscriptionHandle | null = null
-      const timer = setTimeout(() => {
-        handle?.close()
-        reject(
-          new SovereignRelayError({
-            relayUrl: this.relayUrl,
-            code: "eose_timeout",
-            message: `Timed out awaiting EOSE after ${timeoutMs}ms`
-          })
-        )
-      }, timeoutMs)
-      try {
-        handle = this.subscribe(
-          filters,
-          (ev) => {
-            collected.push(ev)
-          },
-          () => {
-            clearTimeout(timer)
-            handle?.close()
-            resolve(collected)
-          }
-        )
-      } catch (err) {
-        clearTimeout(timer)
-        handle?.close()
-        reject(err instanceof Error ? err : new Error(String(err)))
-      }
+    const { promise, resolve, reject } = makeDeferredPromise<ReadonlyArray<SignedNostrEvent>>()
+    const collected: Array<SignedNostrEvent> = []
+    let handle: NostrSubscriptionHandle | null = null
+    const timer = startCancellableDeadline(timeoutMs, () => {
+      handle?.close()
+      reject(
+        new SovereignRelayError({
+          relayUrl: this.relayUrl,
+          code: "eose_timeout",
+          message: `Timed out awaiting EOSE after ${timeoutMs}ms`
+        })
+      )
     })
+    try {
+      handle = this.subscribe(
+        filters,
+        (ev) => {
+          collected.push(ev)
+        },
+        () => {
+          timer.cancel()
+          handle?.close()
+          resolve(collected)
+        }
+      )
+    } catch (err) {
+      timer.cancel()
+      handle?.close()
+      reject(err instanceof Error ? err : new Error(String(err)))
+    }
+    return await promise
   }
 
   close(): void {
     for (const [, w] of this.okWaiters) {
-      clearTimeout(w.timer)
+      w.cancelTimer()
     }
     this.okWaiters.clear()
     this.subs.clear()
     if (this.ws) {
       try {
         this.ws.close()
-      } catch {
-        // ignore
+      } catch (err) {
+        recordNonFatalError("sovereign/nostrRelayClient", err, "close")
       }
       this.ws = null
     }

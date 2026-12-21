@@ -17,7 +17,7 @@ import {
 import {
   compactHistoryWithDecision,
   runTurnCompaction
-} from "../src/chat/compactionCoordinator.ts"
+} from "../src/chat/compaction.ts"
 import {
   CONTEXT_NOTES_OPEN_TAG,
   ContextNotesStore,
@@ -583,7 +583,7 @@ describe("OMP-02 (#14885): Multi-Stage Deterministic Shake Compaction, Pinned Co
 
     // 2. Manual `/compact` preserves `<context_notes>`
     await Effect.runPromise(
-      compactHistoryWithDecision((session as unknown as { getCompactionHostState: () => import("../src/chat/compactionCoordinator.ts").CompactionHostState }).getCompactionHostState(), "preserve state", {
+      compactHistoryWithDecision((session as unknown as { getCompactionHostState: () => import("../src/chat/compaction.ts").CompactionHostState }).getCompactionHostState(), "preserve state", {
         fetchImpl: async () =>
           createMockSseResponse([
             `data: ${JSON.stringify({
@@ -627,7 +627,7 @@ describe("OMP-02 (#14885): Multi-Stage Deterministic Shake Compaction, Pinned Co
 
     // Also verify `runTurnCompaction("reactive_compact")` via coordinator
     const compHost = (session as unknown as {
-      getCompactionHostState: () => import("../src/chat/compactionCoordinator.ts").CompactionHostState
+      getCompactionHostState: () => import("../src/chat/compaction.ts").CompactionHostState
     }).getCompactionHostState()
     const turnMsgs: Array<ChatMessage> = [{ role: "system", content: "SYSTEM_NOTES_TEST" }, ...overflowInput]
     const reactiveStep = await Effect.runPromise(

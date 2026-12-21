@@ -1,7 +1,25 @@
 // Firm reason: 6 (Typed Effect v4 Config & Config.Redacted parser for @openagentsinc/agent runtime environment #14544).
-import { Config, ConfigProvider, Effect, Layer, ManagedRuntime, Option, Redacted } from "effect"
+import * as Config from "effect/Config"
+import * as ConfigProvider from "effect/ConfigProvider"
+import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
+import * as ManagedRuntime from "effect/ManagedRuntime"
+import * as Option from "effect/Option"
+import * as Redacted from "effect/Redacted"
 
-const agentEnvRuntime = ManagedRuntime.make(Layer.empty)
+let _agentEnvRuntime: ManagedRuntime.ManagedRuntime<never, never> | undefined
+const getAgentEnvRuntime = (): ManagedRuntime.ManagedRuntime<never, never> =>
+  (_agentEnvRuntime ??= ManagedRuntime.make(Layer.empty))
+
+export const agentEnvRuntime = {
+  runSync: <A, E>(effect: Effect.Effect<A, E, never>): A => getAgentEnvRuntime().runSync(effect),
+  runSyncExit: <A, E>(effect: Effect.Effect<A, E, never>) => getAgentEnvRuntime().runSyncExit(effect),
+  runPromise: <A, E>(effect: Effect.Effect<A, E, never>, options?: { readonly signal?: AbortSignal | undefined }): Promise<A> =>
+    getAgentEnvRuntime().runPromise(effect, options),
+  runPromiseExit: <A, E>(effect: Effect.Effect<A, E, never>, options?: { readonly signal?: AbortSignal | undefined }) =>
+    getAgentEnvRuntime().runPromiseExit(effect, options),
+  runFork: <A, E>(effect: Effect.Effect<A, E, never>) => getAgentEnvRuntime().runFork(effect)
+} as const
 
 const optString = (name: string): Config.Config<Option.Option<string>> =>
   Config.option(Config.String(name)).pipe(
@@ -66,7 +84,7 @@ export const loadPsionicProviderEnvConfigEffect = (
 
 export const loadPsionicProviderEnvConfig = (
   env: Readonly<Record<string, string | undefined>> = process.env
-): PsionicProviderEnvConfig => Effect.runSync(loadPsionicProviderEnvConfigEffect(env))
+): PsionicProviderEnvConfig => agentEnvRuntime.runSync(loadPsionicProviderEnvConfigEffect(env))
 
 // ---------------------------------------------------------------------------
 // Terminal-Bench Container Runtime Env Config
@@ -93,7 +111,7 @@ export const loadTBenchRuntimeEnvConfigEffect = (
 
 export const loadTBenchRuntimeEnvConfig = (
   env: Readonly<Record<string, string | undefined>> = process.env
-): TBenchRuntimeEnvConfig => Effect.runSync(loadTBenchRuntimeEnvConfigEffect(env))
+): TBenchRuntimeEnvConfig => agentEnvRuntime.runSync(loadTBenchRuntimeEnvConfigEffect(env))
 
 export const readAgentEnvString = (name: string): string | undefined =>
   Option.getOrUndefined(
@@ -109,3 +127,37 @@ export const buildAgentChildEnv = (
   ...env,
   ...overrides
 })
+
+// ---------------------------------------------------------------------------
+// Sovereign Cloud & Spark Settlement Env Config
+// ---------------------------------------------------------------------------
+
+export interface SovereignCloudEnvConfig {
+  readonly openagentsApiKey: Option.Option<Redacted.Redacted<string>>
+  readonly openagentsToken: Option.Option<Redacted.Redacted<string>>
+  readonly oaApiKey: Option.Option<Redacted.Redacted<string>>
+  readonly openagentsOrigin: Option.Option<string>
+}
+
+export const sovereignCloudEnvConfig: Config.Config<SovereignCloudEnvConfig> = Config.all({
+  openagentsApiKey: optRedacted("OPENAGENTS_API_KEY"),
+  openagentsToken: optRedacted("OPENAGENTS_TOKEN"),
+  oaApiKey: optRedacted("OA_API_KEY"),
+  openagentsOrigin: optString("OPENAGENTS_ORIGIN")
+})
+
+export const loadSovereignCloudEnvConfig = (): SovereignCloudEnvConfig =>
+  agentEnvRuntime.runSync(sovereignCloudEnvConfig.parse(ConfigProvider.fromEnv()).pipe(Effect.orDie))
+
+export interface SparkRailEnvConfig {
+  readonly breezApiKey: Option.Option<Redacted.Redacted<string>>
+  readonly sparkApiKey: Option.Option<Redacted.Redacted<string>>
+}
+
+export const sparkRailEnvConfig: Config.Config<SparkRailEnvConfig> = Config.all({
+  breezApiKey: optRedacted("BREEZ_API_KEY"),
+  sparkApiKey: optRedacted("SPARK_API_KEY")
+})
+
+export const loadSparkRailEnvConfig = (): SparkRailEnvConfig =>
+  agentEnvRuntime.runSync(sparkRailEnvConfig.parse(ConfigProvider.fromEnv()).pipe(Effect.orDie))

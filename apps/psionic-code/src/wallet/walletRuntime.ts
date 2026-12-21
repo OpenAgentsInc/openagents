@@ -14,7 +14,10 @@
 import * as fs from "node:fs"
 import { createRequire } from "node:module"
 import * as path from "node:path"
-import { Effect } from "effect"
+import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
+import * as Context from "effect/Context"
+import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
 import {
   computeSpentLast24hSats,
   createSparkWalletClient,
@@ -336,6 +339,174 @@ export function createPsionicWalletRuntime(options?: {
     }
   }
 
+  const refreshEffect = Effect.fn("WalletRuntime.refresh")(function* () {
+    emit({ ...snapshot, loading: true, lastError: undefined })
+    return yield* client.getStatus({ sync: true }).pipe(
+      Effect.map((status) => emit(buildSnapshot(status, { loading: false }))),
+      Effect.tapError((err) =>
+        Effect.sync(() => {
+          const msg = err instanceof Error ? err.message : String(err)
+          emit({ ...snapshot, loading: false, lastError: msg })
+        })
+      )
+    )
+  })
+
+  const createWalletEffect = Effect.fn("WalletRuntime.createWallet")(function* () {
+    emit({ ...snapshot, loading: true, lastError: undefined })
+    return yield* client.initWallet().pipe(
+      Effect.map((res) => ({
+        snapshot: emit(buildSnapshot(res.status, { loading: false })),
+        mnemonic: res.mnemonic,
+        newlyCreated: res.newlyCreated
+      })),
+      Effect.tapError((err) =>
+        Effect.sync(() => {
+          const msg = err instanceof Error ? err.message : String(err)
+          emit({ ...snapshot, loading: false, lastError: msg })
+        })
+      )
+    )
+  })
+
+  const importWalletEffect = Effect.fn("WalletRuntime.importWallet")(function* (
+    mnemonic: string,
+    force = true
+  ) {
+    emit({ ...snapshot, loading: true, lastError: undefined })
+    return yield* client.importMnemonic(mnemonic, { force }).pipe(
+      Effect.map((status) => emit(buildSnapshot(status, { loading: false }))),
+      Effect.tapError((err) =>
+        Effect.sync(() => {
+          const msg = err instanceof Error ? err.message : String(err)
+          emit({ ...snapshot, loading: false, lastError: msg })
+        })
+      )
+    )
+  })
+
+  const revealMnemonicEffect = Effect.fn("WalletRuntime.revealMnemonic")(() =>
+    client.revealMnemonic()
+  )
+
+  const receiveEffect = Effect.fn("WalletRuntime.receive")(function* (
+    request: WalletReceiveRequest
+  ) {
+    const result = yield* client.receive(request)
+    yield* client.getStatus({ sync: false }).pipe(
+      Effect.tap((status) => Effect.sync(() => emit(buildSnapshot(status)))),
+      Effect.ignore
+    )
+    return result
+  })
+
+  const prepareSendEffect = Effect.fn("WalletRuntime.prepareSend")(
+    (req: {
+      readonly destination: string
+      readonly amountSats?: number | undefined
+      readonly confirmationSpeed?: OnchainConfirmationSpeed | undefined
+      readonly comment?: string | undefined
+      readonly source?: WalletActionSource | undefined
+    }) =>
+      client.prepareSend({
+        destination: req.destination,
+        amountSats: req.amountSats,
+        confirmationSpeed: req.confirmationSpeed,
+        comment: req.comment,
+        source: req.source ?? "user_tui"
+      })
+  )
+
+  const sendEffect = Effect.fn("WalletRuntime.send")(function* (req: WalletRuntimeSendOptions) {
+    const sendReq: WalletSendRequest & {
+      readonly maxApprovedTotalSats?: number | undefined
+      readonly maxApprovedFeeSats?: number | undefined
+    } = {
+      destination: req.destination,
+      amountSats: req.amountSats,
+      confirmationSpeed: req.confirmationSpeed,
+      comment: req.comment,
+      idempotencyKey: req.idempotencyKey,
+      source: req.source ?? "user_tui",
+      ...(req.maxApprovedTotalSats !== undefined
+        ? { maxApprovedTotalSats: req.maxApprovedTotalSats }
+        : {}),
+      ...(req.maxApprovedFeeSats !== undefined
+        ? { maxApprovedFeeSats: req.maxApprovedFeeSats }
+        : {})
+    }
+    const result = yield* client.send(sendReq)
+    const cached = client.getCachedStatus()
+    emit(buildSnapshot({ ...cached, balanceSats: result.balanceAfterSats }))
+    yield* client.getStatus({ sync: false }).pipe(
+      Effect.tap((status) => Effect.sync(() => emit(buildSnapshot(status)))),
+      Effect.ignore
+    )
+    return result
+  })
+
+  const listPaymentsEffect = Effect.fn("WalletRuntime.listPayments")((limit = 25) =>
+    client.listPayments({ limit })
+  )
+
+  const listUnclaimedDepositsEffect = Effect.fn("WalletRuntime.listUnclaimedDeposits")(() =>
+    client.listUnclaimedDeposits()
+  )
+
+  const claimDepositsEffect = Effect.fn("WalletRuntime.claimDeposits")(function* () {
+    const deposits = yield* client.listUnclaimedDeposits()
+    const claimed: Array<{
+      readonly txid: string
+      readonly vout: number
+      readonly paymentId: string
+      readonly amountSats: number
+      readonly feeSats: number
+    }> = []
+    const failed: Array<{
+      readonly txid: string
+      readonly vout: number
+      readonly error: string
+    }> = []
+    let claimedSats = 0
+    for (const dep of deposits) {
+      const outcome = yield* client.claimDeposit({ txid: dep.txid, vout: dep.vout }).pipe(
+        Effect.match({
+          onSuccess: (res) => ({ ok: true as const, res }),
+          onFailure: (err) => ({
+            ok: false as const,
+            error: err instanceof Error ? err.message : String(err)
+          })
+        })
+      )
+      if (outcome.ok) {
+        claimed.push({
+          txid: dep.txid,
+          vout: dep.vout,
+          paymentId: outcome.res.paymentId,
+          amountSats: outcome.res.amountSats,
+          feeSats: outcome.res.feeSats
+        })
+        claimedSats += outcome.res.amountSats
+      } else {
+        failed.push({ txid: dep.txid, vout: dep.vout, error: outcome.error })
+      }
+    }
+    if (claimed.length > 0) {
+      yield* client.getStatus({ sync: true }).pipe(
+        Effect.tap((status) => Effect.sync(() => emit(buildSnapshot(status)))),
+        Effect.ignore
+      )
+    }
+    return { claimed, failed, claimedSats } satisfies ClaimAllDepositsSummary
+  })
+
+  const disconnectEffect = Effect.fn("WalletRuntime.disconnect")(function* () {
+    disposed = true
+    stopStateWatcher()
+    yield* client.disconnect().pipe(Effect.ignore)
+    emit({ ...snapshot, connected: false, loading: false })
+  })
+
   return {
     getSnapshot: () => snapshot,
 
@@ -358,161 +529,17 @@ export function createPsionicWalletRuntime(options?: {
         syncing: snapshot.loading
       }),
 
-    async refresh(): Promise<WalletRuntimeSnapshot> {
-      emit({ ...snapshot, loading: true, lastError: undefined })
-      try {
-        const status = await Effect.runPromise(client.getStatus({ sync: true }))
-        return emit(buildSnapshot(status, { loading: false }))
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        emit({ ...snapshot, loading: false, lastError: msg })
-        throw err
-      }
-    },
-
-    async createWallet(): Promise<{
-      readonly snapshot: WalletRuntimeSnapshot
-      readonly mnemonic: string
-      readonly newlyCreated: boolean
-    }> {
-      emit({ ...snapshot, loading: true, lastError: undefined })
-      try {
-        const res = await Effect.runPromise(client.initWallet())
-        const next = emit(buildSnapshot(res.status, { loading: false }))
-        return {
-          snapshot: next,
-          mnemonic: res.mnemonic,
-          newlyCreated: res.newlyCreated
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        emit({ ...snapshot, loading: false, lastError: msg })
-        throw err
-      }
-    },
-
-    async importWallet(mnemonic: string, force = true): Promise<WalletRuntimeSnapshot> {
-      emit({ ...snapshot, loading: true, lastError: undefined })
-      try {
-        const status = await Effect.runPromise(client.importMnemonic(mnemonic, { force }))
-        return emit(buildSnapshot(status, { loading: false }))
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        emit({ ...snapshot, loading: false, lastError: msg })
-        throw err
-      }
-    },
-
-    async revealMnemonic(): Promise<string> {
-      return Effect.runPromise(client.revealMnemonic())
-    },
-
-    async receive(request: WalletReceiveRequest): Promise<WalletReceiveResult> {
-      const result = await Effect.runPromise(client.receive(request))
-      // Refresh cached address/status without failing the receive request.
-      await Effect.runPromise(client.getStatus({ sync: false }))
-        .then((status) => emit(buildSnapshot(status)))
-        .catch(() => {})
-      return result
-    },
-
-    async prepareSend(req): Promise<WalletSendQuote> {
-      return Effect.runPromise(
-        client.prepareSend({
-          destination: req.destination,
-          amountSats: req.amountSats,
-          confirmationSpeed: req.confirmationSpeed,
-          comment: req.comment,
-          source: req.source ?? "user_tui"
-        })
-      )
-    },
-
-    async send(req): Promise<WalletSendResult> {
-      const sendReq: WalletSendRequest & {
-        readonly maxApprovedTotalSats?: number | undefined
-        readonly maxApprovedFeeSats?: number | undefined
-      } = {
-        destination: req.destination,
-        amountSats: req.amountSats,
-        confirmationSpeed: req.confirmationSpeed,
-        comment: req.comment,
-        idempotencyKey: req.idempotencyKey,
-        source: req.source ?? "user_tui",
-        ...(req.maxApprovedTotalSats !== undefined
-          ? { maxApprovedTotalSats: req.maxApprovedTotalSats }
-          : {}),
-        ...(req.maxApprovedFeeSats !== undefined
-          ? { maxApprovedFeeSats: req.maxApprovedFeeSats }
-          : {})
-      }
-      const result = await Effect.runPromise(client.send(sendReq))
-      // Immediately update badge balance & daily spend from live status
-      const cached = client.getCachedStatus()
-      emit(
-        buildSnapshot({
-          ...cached,
-          balanceSats: result.balanceAfterSats
-        })
-      )
-      await Effect.runPromise(client.getStatus({ sync: false }))
-        .then((status) => emit(buildSnapshot(status)))
-        .catch(() => {})
-      return result
-    },
-
-    async listPayments(limit = 25): Promise<ReadonlyArray<WalletPaymentItem>> {
-      return Effect.runPromise(client.listPayments({ limit }))
-    },
-
-    async listUnclaimedDeposits(): Promise<ReadonlyArray<WalletUnclaimedDeposit>> {
-      return Effect.runPromise(client.listUnclaimedDeposits())
-    },
-
-    async claimDeposits(): Promise<ClaimAllDepositsSummary> {
-      const deposits = await Effect.runPromise(client.listUnclaimedDeposits())
-      const claimed: Array<{
-        readonly txid: string
-        readonly vout: number
-        readonly paymentId: string
-        readonly amountSats: number
-        readonly feeSats: number
-      }> = []
-      const failed: Array<{
-        readonly txid: string
-        readonly vout: number
-        readonly error: string
-      }> = []
-      let claimedSats = 0
-      for (const dep of deposits) {
-        try {
-          const res = await Effect.runPromise(
-            client.claimDeposit({ txid: dep.txid, vout: dep.vout })
-          )
-          claimed.push({
-            txid: dep.txid,
-            vout: dep.vout,
-            paymentId: res.paymentId,
-            amountSats: res.amountSats,
-            feeSats: res.feeSats
-          })
-          claimedSats += res.amountSats
-        } catch (err) {
-          failed.push({
-            txid: dep.txid,
-            vout: dep.vout,
-            error: err instanceof Error ? err.message : String(err)
-          })
-        }
-      }
-      if (claimed.length > 0) {
-        await Effect.runPromise(client.getStatus({ sync: true }))
-          .then((status) => emit(buildSnapshot(status)))
-          .catch(() => {})
-      }
-      return { claimed, failed, claimedSats }
-    },
-
+    refresh: () => agentEnvRuntime.runPromise(refreshEffect()),
+    createWallet: () => agentEnvRuntime.runPromise(createWalletEffect()),
+    importWallet: (mnemonic: string, force = true) =>
+      agentEnvRuntime.runPromise(importWalletEffect(mnemonic, force)),
+    revealMnemonic: () => agentEnvRuntime.runPromise(revealMnemonicEffect()),
+    receive: (request: WalletReceiveRequest) => agentEnvRuntime.runPromise(receiveEffect(request)),
+    prepareSend: (req) => agentEnvRuntime.runPromise(prepareSendEffect(req)),
+    send: (req) => agentEnvRuntime.runPromise(sendEffect(req)),
+    listPayments: (limit = 25) => agentEnvRuntime.runPromise(listPaymentsEffect(limit)),
+    listUnclaimedDeposits: () => agentEnvRuntime.runPromise(listUnclaimedDepositsEffect()),
+    claimDeposits: () => agentEnvRuntime.runPromise(claimDepositsEffect()),
     getPolicy: () => client.getPolicy(),
 
     updatePolicy(patch: Partial<WalletSpendPolicy>): WalletSpendPolicy {
@@ -525,12 +552,7 @@ export function createPsionicWalletRuntime(options?: {
       return updated
     },
 
-    async disconnect(): Promise<void> {
-      disposed = true
-      stopStateWatcher()
-      await Effect.runPromise(client.disconnect())
-      emit({ ...snapshot, connected: false, loading: false })
-    }
+    disconnect: () => agentEnvRuntime.runPromise(disconnectEffect())
   }
 }
 
@@ -1098,3 +1120,104 @@ export function setPsionicWalletRuntimeForTesting(
   proxiedRuntime = undefined
   singletonRuntime = runtime
 }
+
+export interface WalletRuntimeServiceShape {
+  readonly runtime: PsionicWalletRuntime
+  readonly getSnapshot: () => Effect.Effect<WalletRuntimeSnapshot>
+  readonly refresh: () => Effect.Effect<WalletRuntimeSnapshot, Error>
+  readonly createWallet: () => Effect.Effect<
+    {
+      readonly snapshot: WalletRuntimeSnapshot
+      readonly mnemonic: string
+      readonly newlyCreated: boolean
+    },
+    Error
+  >
+  readonly importWallet: (
+    mnemonic: string,
+    force?: boolean
+  ) => Effect.Effect<WalletRuntimeSnapshot, Error>
+  readonly revealMnemonic: () => Effect.Effect<string, Error>
+  readonly receive: (request: WalletReceiveRequest) => Effect.Effect<WalletReceiveResult, Error>
+  readonly prepareSend: (options: {
+    readonly destination: string
+    readonly amountSats?: number | undefined
+    readonly confirmationSpeed?: OnchainConfirmationSpeed | undefined
+    readonly comment?: string | undefined
+    readonly source?: WalletActionSource | undefined
+  }) => Effect.Effect<WalletSendQuote, Error>
+  readonly send: (options: WalletRuntimeSendOptions) => Effect.Effect<WalletSendResult, Error>
+  readonly listPayments: (
+    limit?: number
+  ) => Effect.Effect<ReadonlyArray<WalletPaymentItem>, Error>
+  readonly listUnclaimedDeposits: () => Effect.Effect<
+    ReadonlyArray<WalletUnclaimedDeposit>,
+    Error
+  >
+  readonly claimDeposits: () => Effect.Effect<ClaimAllDepositsSummary, Error>
+  readonly getPolicy: () => Effect.Effect<WalletSpendPolicy>
+  readonly updatePolicy: (patch: Partial<WalletSpendPolicy>) => Effect.Effect<WalletSpendPolicy>
+  readonly disconnect: () => Effect.Effect<void>
+}
+
+export class WalletRuntimeService extends Context.Service<
+  WalletRuntimeService,
+  WalletRuntimeServiceShape
+>()("@openagentsinc/psionic-code/WalletRuntimeService") {}
+
+const toWalletError = (err: unknown): Error =>
+  err instanceof Error ? err : new Error(String(err))
+
+export function makeWalletRuntimeServiceFromRuntime(
+  runtime: PsionicWalletRuntime
+): WalletRuntimeServiceShape {
+  return WalletRuntimeService.of({
+    runtime,
+    getSnapshot: () => Effect.sync(() => runtime.getSnapshot()),
+    refresh: () => Effect.tryPromise({ try: () => runtime.refresh(), catch: toWalletError }),
+    createWallet: () =>
+      Effect.tryPromise({ try: () => runtime.createWallet(), catch: toWalletError }),
+    importWallet: (mnemonic, force) =>
+      Effect.tryPromise({ try: () => runtime.importWallet(mnemonic, force), catch: toWalletError }),
+    revealMnemonic: () =>
+      Effect.tryPromise({ try: () => runtime.revealMnemonic(), catch: toWalletError }),
+    receive: (req) => Effect.tryPromise({ try: () => runtime.receive(req), catch: toWalletError }),
+    prepareSend: (opts) =>
+      Effect.tryPromise({ try: () => runtime.prepareSend(opts), catch: toWalletError }),
+    send: (opts) => Effect.tryPromise({ try: () => runtime.send(opts), catch: toWalletError }),
+    listPayments: (limit) =>
+      Effect.tryPromise({ try: () => runtime.listPayments(limit), catch: toWalletError }),
+    listUnclaimedDeposits: () =>
+      Effect.tryPromise({ try: () => runtime.listUnclaimedDeposits(), catch: toWalletError }),
+    claimDeposits: () =>
+      Effect.tryPromise({ try: () => runtime.claimDeposits(), catch: toWalletError }),
+    getPolicy: () => Effect.sync(() => runtime.getPolicy()),
+    updatePolicy: (patch) => Effect.sync(() => runtime.updatePolicy(patch)),
+    disconnect: () => Effect.promise(() => runtime.disconnect()).pipe(Effect.ignore)
+  })
+}
+
+export const makeWalletRuntimeLayer = (options?: {
+  readonly runtime?: PsionicWalletRuntime | undefined
+  readonly config?: SparkWalletRuntimeOptions | undefined
+  readonly clientOverride?: SparkWalletApi | undefined
+  readonly stateWatchPollMs?: number | undefined
+  readonly closeOnScopeExit?: boolean | undefined
+}): Layer.Layer<WalletRuntimeService> =>
+  Layer.effect(
+    WalletRuntimeService,
+    Effect.gen(function* () {
+      const runtime =
+        options?.runtime ??
+        (options?.config || options?.clientOverride || options?.stateWatchPollMs !== undefined
+          ? createPsionicWalletRuntime(options)
+          : getPsionicWalletRuntime())
+      const service = makeWalletRuntimeServiceFromRuntime(runtime)
+      if (options?.closeOnScopeExit === true || (!options?.runtime && (options?.config || options?.clientOverride))) {
+        yield* Effect.addFinalizer(() => service.disconnect())
+      }
+      return service
+    })
+  )
+
+export const WalletRuntimeDefaultLayer: Layer.Layer<WalletRuntimeService> = makeWalletRuntimeLayer()

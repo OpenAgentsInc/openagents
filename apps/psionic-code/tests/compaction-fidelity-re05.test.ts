@@ -48,7 +48,7 @@ import {
   disarmEvictedReadCacheEntries,
   isMicroCompactedMessage,
   microCompactMessages
-} from "../src/chat/microCompact.ts"
+} from "../src/chat/compaction.ts"
 import { ChatTurnEvent, type ChatEndpoint, type ChatMessage } from "../src/chat/provider.ts"
 import { ChatSession } from "../src/chat/session.ts"
 import { createDefaultWorkspaceTools } from "../src/tools/workspaceTools.ts"

@@ -10,6 +10,7 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import {
@@ -964,7 +965,7 @@ export async function extractTurnMemoriesWithLocalLlm(
       assertLocalPsionicEndpointUrl(endpoint.baseUrl, {
         context: "Local-LLM memory extraction"
       })
-      const completion = await Effect.runPromise(
+      const completion = await agentEnvRuntime.runPromise(
         requestNonStreamingChatTurn(endpoint, messages, {
           toolChoice: "none",
           signal: timed.signal,

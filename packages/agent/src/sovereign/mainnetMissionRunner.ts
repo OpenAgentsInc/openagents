@@ -1,6 +1,8 @@
-import fs from "node:fs"
+import fsPromises from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { pathExistsAsync, writeAtomicFile0600 } from "./asyncRuntime.ts"
 import { decodeGroupCredential, decodeShareCredential, encodeNpub } from "./credentials.ts"
 import { DavePolicyLedger, DaveSovereignBrokerDaemon } from "./daveTraceBroker.ts"
 import {
@@ -70,11 +72,11 @@ interface ExtendedMainnetRecoveryRecord {
   }
 }
 
-function writeAtomicRecovery600(filePath: string, rec: ExtendedMainnetRecoveryRecord): void {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 })
-  const tmp = `${filePath}.tmp.${process.pid}`
-  fs.writeFileSync(tmp, `${JSON.stringify(rec, null, 2)}\n`, { mode: 0o600 })
-  fs.renameSync(tmp, filePath)
+async function writeAtomicRecovery600(
+  filePath: string,
+  rec: ExtendedMainnetRecoveryRecord
+): Promise<void> {
+  await writeAtomicFile0600(filePath, `${JSON.stringify(rec, null, 2)}\n`)
 }
 
 async function rehydrateAgentOnPool(opts: {
@@ -310,10 +312,12 @@ export async function runMainnetUnstoppableAndDaveMission(opts?: {
   const daveSeedGrantSats = opts?.daveSeedGrantSats ?? 500
   const log = opts?.onProgress ?? ((line: string) => process.stderr.write(`${line}\n`))
 
-  if (!fs.existsSync(recoveryPath)) {
+  if (!(await pathExistsAsync(recoveryPath))) {
     throw new Error(`Missing mainnet recovery file at ${recoveryPath}`)
   }
-  let rec = JSON.parse(fs.readFileSync(recoveryPath, "utf8")) as ExtendedMainnetRecoveryRecord
+  let rec = JSON.parse(
+    await fsPromises.readFile(recoveryPath, "utf8")
+  ) as ExtendedMainnetRecoveryRecord
 
   // 1. Live relay health audit
   const candidateRelays = [...CURATED_INDEPENDENT_RELAYS, OPENAGENTS_PEER_RELAY]
@@ -358,7 +362,7 @@ export async function runMainnetUnstoppableAndDaveMission(opts?: {
         guardianShareCredential: ""
       }
     }
-    writeAtomicRecovery600(recoveryPath, rec)
+    await writeAtomicRecovery600(recoveryPath, rec)
   }
 
   const rails: Array<SovereignSettlementRail> = []
@@ -427,7 +431,10 @@ export async function runMainnetUnstoppableAndDaveMission(opts?: {
 
     let sourceCanonicalEvents = [] as Awaited<ReturnType<NostrRelayClient["queryEvents"]>>
     const oaClient = await NostrRelayClient.connect(OPENAGENTS_PEER_RELAY, core, 8_000).catch(
-      () => null
+      (err) => {
+        recordNonFatalError("sovereign/mainnetMissionRunner", err, "connect-oa-peer-relay")
+        return null
+      }
     )
     if (oaClient) {
       try {
@@ -520,7 +527,7 @@ export async function runMainnetUnstoppableAndDaveMission(opts?: {
       bob: bobReh.updatedSlot,
       carol: carolReh.updatedSlot
     }
-    writeAtomicRecovery600(recoveryPath, rec)
+    await writeAtomicRecovery600(recoveryPath, rec)
 
     // Publish NIP-65 + NIP-89 + NIP-CAP + NIP-MKT discovery suites for Alice, Bob, Carol
     log(`[step-2] Publishing NIP-65/89/CAP/MKT discovery suites for Alice, Bob & Carol (+ purplepag.es)…`)
@@ -868,7 +875,7 @@ export async function runMainnetUnstoppableAndDaveMission(opts?: {
           guardianShareCredential: daveBundle.guardianShareCredential
         }
       }
-      writeAtomicRecovery600(recoveryPath, rec)
+      await writeAtomicRecovery600(recoveryPath, rec)
       log(`[step-5] Spawned Dave (${daveBundle.npub}, treasury=${spawned.policySigner.getStatement().balanceSats} sats)!`)
     }
 
@@ -970,16 +977,32 @@ export async function runMainnetUnstoppableAndDaveMission(opts?: {
       }
     }
 
-    fs.writeFileSync(receiptOutPath, `${JSON.stringify(receipt, null, 2)}\n`, { mode: 0o600 })
+    await fsPromises.writeFile(receiptOutPath, `${JSON.stringify(receipt, null, 2)}\n`, {
+      mode: 0o600
+    })
     return receipt
   } finally {
-    if (daveDaemon) await daveDaemon.stop().catch(() => {})
-    if (x402) await x402.stop().catch(() => {})
+    if (daveDaemon) {
+      await daveDaemon.stop().catch((err) => {
+        recordNonFatalError("sovereign/mainnetMissionRunner", err, "daveDaemon-stop")
+      })
+    }
+    if (x402) {
+      await x402.stop().catch((err) => {
+        recordNonFatalError("sovereign/mainnetMissionRunner", err, "x402-stop")
+      })
+    }
     for (const s of signersToStop) {
       s.stop()
       s.currentRelay.close()
     }
     pool?.close()
-    await Promise.all(rails.map((r) => r.disconnect().catch(() => {})))
+    await Promise.all(
+      rails.map((r) =>
+        r.disconnect().catch((err) => {
+          recordNonFatalError("sovereign/mainnetMissionRunner", err, "rail-disconnect")
+        })
+      )
+    )
   }
 }

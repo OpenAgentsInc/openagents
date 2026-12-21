@@ -1,7 +1,8 @@
 import crypto from "node:crypto"
-import fs from "node:fs"
+import fsPromises from "node:fs/promises"
 import path from "node:path"
 import zlib from "node:zlib"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   canonicalizeAtifJson,
   parseAndValidateAtif,
@@ -931,7 +932,9 @@ export class DaveSovereignBrokerDaemon {
         sessionId: msg.sessionId,
         code: err instanceof SovereignBrokerError ? err.code : "broker_error",
         message: err instanceof Error ? err.message : String(err)
-      }).catch(() => {})
+      }).catch((replyErr) => {
+        recordNonFatalError("sovereign/daveTraceBroker", replyErr, "sendReplyToSeller-error")
+      })
     }
   }
 
@@ -1053,13 +1056,13 @@ export class DaveSovereignBrokerDaemon {
     ) as SovereignTreasuryReceiptV2
 
     if (this.archiveDir) {
-      fs.mkdirSync(this.archiveDir, { recursive: true, mode: 0o700 })
+      await fsPromises.mkdir(this.archiveDir, { recursive: true, mode: 0o700 })
       for (const [digest, canonicalAtif] of preCheck.verifiedCanonicalByDigest.entries()) {
         const outPath = path.join(this.archiveDir, `${digest}.atif.jsonl`)
-        fs.writeFileSync(outPath, canonicalAtif, { mode: 0o600 })
+        await fsPromises.writeFile(outPath, canonicalAtif, { mode: 0o600 })
       }
       const agPath = path.join(this.archiveDir, `${req.quoteId}.agreement.json`)
-      fs.writeFileSync(agPath, JSON.stringify(req.agreementEvent, null, 2), { mode: 0o600 })
+      await fsPromises.writeFile(agPath, JSON.stringify(req.agreementEvent, null, 2), { mode: 0o600 })
     }
 
     const purchaseId = xfer.transferPackage.transferId

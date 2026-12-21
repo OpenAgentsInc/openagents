@@ -20,7 +20,7 @@ import {
   estimateTurnPromptTokensConservative,
   repairToolPairInvariants
 } from "../../src/chat/compaction.ts"
-import { compactHistoryWithDecision } from "../../src/chat/compactionCoordinator.ts"
+import { compactHistoryWithDecision } from "../../src/chat/compaction.ts"
 import { CONTEXT_NOTES_OPEN_TAG } from "../../src/chat/contextNotes.ts"
 import { ChatTurnEvent, type ChatEndpoint, type ChatMessage } from "../../src/chat/provider.ts"
 import { ChatSession } from "../../src/chat/session.ts"
@@ -217,7 +217,7 @@ function createHarnessApp(plantBug: boolean): HarnessApp {
         }
       } else if (action.op === "manualCompact") {
         const compHost = (session as unknown as {
-          getCompactionHostState: () => import("../../src/chat/compactionCoordinator.ts").CompactionHostState
+          getCompactionHostState: () => import("../../src/chat/compaction.ts").CompactionHostState
         }).getCompactionHostState()
         if (session.getHistory().length > 0) {
           await Effect.runPromise(

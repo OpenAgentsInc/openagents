@@ -224,7 +224,7 @@ function parseRawSseFrame(rawFrame: string): ParsedSseFrame {
   }
 }
 
-function normalizeFetch(custom?: FetchLike): (request: Request) => Promise<Response> {
+export function normalizeFetch(custom?: FetchLike): (request: Request) => Promise<Response> {
   if (!custom) {
     return (req) => globalThis.fetch(req)
   }

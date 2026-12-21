@@ -1150,7 +1150,9 @@ export async function tryRunAttachedDaemonHeadlessTurn(
         const logAbort = new AbortController()
         const onExternalAbort = (): void => {
           logAbort.abort()
-          Effect.runFork(client.abort(created.id, { reason: "user", stopSession: false }).pipe(Effect.ignore))
+          void runSupportBoundary(
+            client.abort(created.id, { reason: "user", stopSession: false }).pipe(Effect.ignore)
+          )
         }
         opts.signal?.addEventListener("abort", onExternalAbort, { once: true })
 

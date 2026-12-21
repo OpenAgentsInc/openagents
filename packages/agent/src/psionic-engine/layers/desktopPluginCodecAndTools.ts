@@ -8,6 +8,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
+import { agentEnvRuntime } from "../../agentEnvConfig.ts"
 import { Form, Shell as ShellSchema, Tool, type WebSearch } from "../../engine/pluginContract.ts"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
@@ -676,7 +677,7 @@ function executeTaskRuntimeShellCommand(
         },
         time: { started: startedAt },
         kill: () => {
-          void Effect.runFork(taskRt.stopTask(launched.id).pipe(Effect.ignore))
+          void agentEnvRuntime.runPromise(taskRt.stopTask(launched.id).pipe(Effect.ignore))
         }
       }
       bridge.shells.set(shellId, tracked)

@@ -11,6 +11,7 @@ import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
+import { agentEnvRuntime } from "../agentEnvConfig.ts"
 import {
   removeServiceRegistrationIfOwnedSync,
   start as startServerProcess,
@@ -45,7 +46,10 @@ export async function runPsionicRunnerServiceHost(opts: {
   readonly stateRootDir: string
   readonly version: string
   readonly runnerId?: string | undefined
-}): Promise<{ readonly stop: () => Promise<void> }> {
+}): Promise<{
+  readonly stop: () => Promise<void>
+  readonly awaitExitGateEffect: Effect.Effect<void>
+}> {
   const stateRootDir = path.resolve(opts.stateRootDir)
   const serviceFile = path.join(stateRootDir, "service.json")
   const runnerId =
@@ -66,8 +70,13 @@ export async function runPsionicRunnerServiceHost(opts: {
   let supersededAtMs: number | null = null
   let stoppingAtMs: number | null = null
   let startedRef: StartedServerProcess | null = null
-  const scope = Effect.runSync(Scope.make())
-  const exitGate = Effect.runSync(Deferred.make<void>())
+  const { scope, exitGate } = agentEnvRuntime.runSync(
+    Effect.gen(function* () {
+      const createdScope = yield* Scope.make()
+      const createdGate = yield* Deferred.make<void>()
+      return { scope: createdScope, exitGate: createdGate }
+    })
+  )
 
   const emitOutboxEvent = (
     sessionId: string,
@@ -88,7 +97,7 @@ export async function runPsionicRunnerServiceHost(opts: {
     const hasRunning = [...sessions.values()].some((s) => s.status === "running")
     if (!hasRunning) {
       outbox.markDrained()
-      Effect.runSync(Deferred.succeed(exitGate, undefined))
+      Deferred.doneUnsafe(exitGate, Exit.void)
     }
   }
 
@@ -267,7 +276,7 @@ export async function runPsionicRunnerServiceHost(opts: {
     }
   }
 
-  startedRef = await Effect.runPromise(
+  startedRef = await agentEnvRuntime.runPromise(
     startServerProcess({
       serverId: runnerId,
       version: opts.version,
@@ -304,7 +313,7 @@ export async function runPsionicRunnerServiceHost(opts: {
               }
             }
             outbox.markDrained()
-            Effect.runSync(Deferred.succeed(exitGate, undefined))
+            Deferred.doneUnsafe(exitGate, Exit.void)
           }
           return Response.json({ ok: true })
         }
@@ -313,26 +322,34 @@ export async function runPsionicRunnerServiceHost(opts: {
     }).pipe(Scope.provide(scope))
   )
 
-  const stop = async (): Promise<void> => {
+  const stopEffect: Effect.Effect<void> = Effect.gen(function* () {
     if (startedRef) {
-      await Effect.runPromise(startedRef.stop.pipe(Effect.ignore))
+      yield* startedRef.stop.pipe(Effect.ignore)
       startedRef = null
     }
-    await Effect.runPromise(Scope.close(scope, Exit.void).pipe(Effect.ignore))
-  }
-
-  void Effect.runPromise(Deferred.await(exitGate)).then(async () => {
-    await stop()
-    if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-      process.exit(0)
-    }
+    yield* Scope.close(scope, Exit.void).pipe(Effect.ignore)
   })
 
-  return { stop }
+  const stop = (): Promise<void> => agentEnvRuntime.runPromise(stopEffect)
+
+  const awaitExitGateEffect: Effect.Effect<void> = Deferred.await(exitGate).pipe(
+    Effect.flatMap(() => stopEffect)
+  )
+
+  if (!(process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))) {
+    void agentEnvRuntime.runPromise(awaitExitGateEffect)
+  }
+
+  return { stop, awaitExitGateEffect }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const stateRootDir = process.argv[2] ?? process.cwd()
   const version = process.argv[3] ?? "1.0.0"
-  void runPsionicRunnerServiceHost({ stateRootDir, version })
+  void Effect.runPromise(
+    Effect.promise(() => runPsionicRunnerServiceHost({ stateRootDir, version })).pipe(
+      Effect.flatMap((host) => host.awaitExitGateEffect),
+      Effect.tap(() => Effect.sync(() => process.exit(0)))
+    )
+  )
 }

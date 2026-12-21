@@ -31,6 +31,7 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
+import { agentEnvRuntime } from "../agentEnvConfig.ts"
 import type { PluginAccountBrokerShape } from "./pluginAccountBroker.ts"
 import { isSensitiveEnvKey } from "./secretScrub.ts"
 import {
@@ -818,7 +819,7 @@ async function acquirePluginCliShimBrokerAsync(
         }
         let prevCount = stdinChunks.length
         while (!stdinEof) {
-          await Effect.runPromise(Effect.sleep(`${idleMs} millis`))
+          await agentEnvRuntime.runPromise(Effect.sleep(`${idleMs} millis`))
           if (stdinEof) break
           if (stdinChunks.length === prevCount) {
             // No bytes arrived during the idle window on an unclosed pipe (`C3-12`)

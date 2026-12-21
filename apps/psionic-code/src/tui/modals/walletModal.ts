@@ -40,7 +40,13 @@ import { renderTerminalQrLines } from "./walletQr.ts"
 function formatWalletRailBadge(sats: number): string {
   return `₿ ${formatSatsNumber(sats)} sats`
 }
-import type { WalletRuntimeSnapshot } from "../../wallet/walletRuntime.ts"
+import type {
+  PsionicWalletRuntime,
+  WalletRuntimeServiceShape,
+  WalletRuntimeSnapshot
+} from "../../wallet/walletRuntime.ts"
+
+export type { PsionicWalletRuntime, WalletRuntimeServiceShape, WalletRuntimeSnapshot }
 import { PSIONIC_GLYPHS } from "../layout.ts"
 import {
   cycleModalTab,

@@ -11,6 +11,7 @@
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
+import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
 import * as Effect from "effect/Effect"
 import type { MemoryScope, VerifiedMemoryFact } from "@openagentsinc/agent/verifiedMemory.ts"
 import type { PsionicMemoryStore } from "../chat/memoryStore.ts"
@@ -1030,7 +1031,7 @@ export async function planLocalLlmMemoryConsolidation(
       assertLocalPsionicEndpointUrl(endpoint.baseUrl, {
         context: "Local-LLM memory consolidation"
       })
-      const completion = await Effect.runPromise(
+      const completion = await agentEnvRuntime.runPromise(
         requestNonStreamingChatTurn(endpoint, messages, {
           toolChoice: "none",
           signal: controller.signal,

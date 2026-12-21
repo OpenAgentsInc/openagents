@@ -1,5 +1,6 @@
 // Firm reason: 6 (Effect v4 PubSub-backed typed event hub replacing Node EventEmitter across sidecars #14517).
-import { Effect, PubSub, Stream } from "effect"
+import { PubSub, Stream } from "effect"
+import { agentEnvRuntime } from "../agentEnvConfig.ts"
 
 export interface EffectPubSubEventEnvelope {
   readonly event: string
@@ -17,7 +18,7 @@ export class EffectPubSubEmitter {
   private readonly listenersByEvent = new Map<string, Set<(...args: Array<any>) => void>>()
 
   constructor(capacity = 128) {
-    this.pubsub = Effect.runSync(PubSub.sliding<EffectPubSubEventEnvelope>(capacity))
+    this.pubsub = agentEnvRuntime.runSync(PubSub.sliding<EffectPubSubEventEnvelope>(capacity))
   }
 
   /** Reactive Effect `Stream` of all events published on this emitter. */

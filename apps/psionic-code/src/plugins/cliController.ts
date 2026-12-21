@@ -19,6 +19,7 @@ import {
   acceptProgramBinaryPin,
   listAcceptedProgramPins
 } from "@openagentsinc/agent/sandbox/binaryPins.ts"
+import { agentEnvRuntime } from "@openagentsinc/agent/agentEnvConfig.ts"
 import * as Effect from "effect/Effect"
 import {
   buildUninstalledDefaultCatalogEntries,
@@ -1176,5 +1177,5 @@ export async function runPluginCliAsync(
   argv: ReadonlyArray<string>,
   options: RunPluginCliOptions = {}
 ): Promise<number> {
-  return Effect.runPromise(runPluginCliEffect(argv, options))
+  return agentEnvRuntime.runPromise(runPluginCliEffect(argv, options))
 }

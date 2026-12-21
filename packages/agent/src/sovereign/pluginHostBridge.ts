@@ -1,3 +1,4 @@
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { scrubHostPathsForGuest } from "../plugin/opaqueHandles.ts"
 import {
   DEFAULT_SOVEREIGN_RELAY_URLS,
@@ -165,8 +166,8 @@ export function executeSovereignHostToolEffect(
                     ) {
                       targetPubkey = treasuryParsed["agentPubkeyHex"]
                     }
-                  } catch {
-                    // ignore malformed treasury JSON
+                  } catch (err) {
+                    recordNonFatalError("sovereign/pluginHostBridge", err, "parse-treasury-json")
                   }
                 }
                 const cur = byPubkey.get(targetPubkey) ?? {
@@ -187,8 +188,8 @@ export function executeSovereignHostToolEffect(
                       cur.taprootAddress = parsed["taprootAddress"]
                     if (typeof parsed["sparkAddress"] === "string")
                       cur.sparkAddress = parsed["sparkAddress"]
-                  } catch {
-                    // ignore malformed profile JSON
+                  } catch (err) {
+                    recordNonFatalError("sovereign/pluginHostBridge", err, "parse-profile-json")
                   }
                 } else if (ev.kind === NIP89_KIND_HANDLER_INFO) {
                   cur.hasProfile = true
@@ -419,8 +420,8 @@ export function executeSovereignHostToolEffect(
             let parsedBody: unknown = text.slice(0, 512)
             try {
               parsedBody = JSON.parse(text)
-            } catch {
-              // keep text preview
+            } catch (err) {
+              recordNonFatalError("sovereign/pluginHostBridge", err, "parse-x402-body")
             }
             const rec = asRecord(parsedBody)
             const priceSats =

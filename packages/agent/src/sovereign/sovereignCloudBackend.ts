@@ -1,6 +1,16 @@
-import fs from "node:fs"
+import fsPromises from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import * as Option from "effect/Option"
+import * as Redacted from "effect/Redacted"
+import { loadSovereignCloudEnvConfig } from "../agentEnvConfig.ts"
+import type { FetchLike } from "../client/psionicClient.ts"
+import {
+  executeSovereignFetch,
+  pathExistsAsync,
+  sleepMs,
+  writeAtomicFile0600
+} from "./asyncRuntime.ts"
 import type { LlmInferenceBackend } from "./x402ComputeBroker.ts"
 
 function isGoogleOrGeminiModel(modelId: string): boolean {
@@ -65,15 +75,16 @@ interface StoredPsionicAuthFile {
 export async function resolveOpenAgentsCloudBearer(opts?: {
   readonly homeDir?: string | undefined
   readonly forceRefresh?: boolean | undefined
+  readonly fetch?: FetchLike | undefined
 }): Promise<{ readonly origin: string; readonly apiBaseUrl: string; readonly accessToken: string }> {
+  const cloudEnv = loadSovereignCloudEnvConfig()
   const envToken =
-    process.env["OPENAGENTS_API_KEY"]?.trim() ||
-    process.env["OPENAGENTS_TOKEN"]?.trim() ||
-    process.env["OA_API_KEY"]?.trim()
-  const envOrigin = (process.env["OPENAGENTS_ORIGIN"]?.trim() || "https://openagents.com").replace(
-    /\/+$/,
-    ""
-  )
+    Option.getOrUndefined(Option.map(cloudEnv.openagentsApiKey, Redacted.value)) ||
+    Option.getOrUndefined(Option.map(cloudEnv.openagentsToken, Redacted.value)) ||
+    Option.getOrUndefined(Option.map(cloudEnv.oaApiKey, Redacted.value))
+  const envOrigin = (
+    Option.getOrUndefined(cloudEnv.openagentsOrigin) || "https://openagents.com"
+  ).replace(/\/+$/, "")
   if (envToken) {
     return {
       origin: envOrigin,
@@ -84,13 +95,13 @@ export async function resolveOpenAgentsCloudBearer(opts?: {
 
   const home = opts?.homeDir ?? os.homedir()
   const authPath = path.join(home, ".openagents", "psionic-code", "auth.json")
-  if (!fs.existsSync(authPath)) {
+  if (!(await pathExistsAsync(authPath))) {
     throw new Error(
       "Missing OpenAgents Cloud auth (~/.openagents/psionic-code/auth.json). Cannot fall back to direct Google API keys per AGENTS.md."
     )
   }
 
-  const raw = JSON.parse(fs.readFileSync(authPath, "utf8")) as StoredPsionicAuthFile
+  const raw = JSON.parse(await fsPromises.readFile(authPath, "utf8")) as StoredPsionicAuthFile
   const origin = (raw.origin?.trim() || "https://openagents.com").replace(/\/+$/, "")
   const needsRefresh =
     opts?.forceRefresh === true ||
@@ -100,15 +111,19 @@ export async function resolveOpenAgentsCloudBearer(opts?: {
       raw.expiresAtMs <= Date.now() + 90_000)
 
   if (needsRefresh && raw.refreshToken) {
-    const res = await fetch(`${origin}/api/auth/refresh`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json"
+    const res = await executeSovereignFetch(
+      `${origin}/api/auth/refresh`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json"
+        },
+        body: JSON.stringify({ refresh_token: raw.refreshToken }),
+        signal: AbortSignal.timeout(15_000)
       },
-      body: JSON.stringify({ refresh_token: raw.refreshToken }),
-      signal: AbortSignal.timeout(15_000)
-    })
+      opts?.fetch
+    )
     if (!res.ok) {
       throw new Error(
         `OpenAgents Cloud OAuth token refresh failed (HTTP ${res.status}). Re-authenticate psionic-code.`
@@ -132,9 +147,7 @@ export async function resolveOpenAgentsCloudBearer(opts?: {
       expiresAtMs: Date.now() + (refreshed.expires_in ?? 3600) * 1_000,
       accountId: refreshed.account?.trim() || raw.accountId || ""
     }
-    const tmpPath = `${authPath}.tmp.${process.pid}`
-    fs.writeFileSync(tmpPath, `${JSON.stringify(updated, null, 2)}\n`, { mode: 0o600 })
-    fs.renameSync(tmpPath, authPath)
+    await writeAtomicFile0600(authPath, `${JSON.stringify(updated, null, 2)}\n`)
     return {
       origin,
       apiBaseUrl: `${origin}/api`,
@@ -160,6 +173,7 @@ export function makeOpenAiCompatibleBackend(opts: {
   readonly systemPrompt?: string | undefined
   readonly disableThinking?: boolean | undefined
   readonly timeoutMs?: number | undefined
+  readonly fetch?: FetchLike | undefined
 }): LlmInferenceBackend {
   assertOpenAgentsGatewayForGoogleModel(opts.baseUrl, opts.modelId)
   const timeoutMs = opts.timeoutMs ?? 90_000
@@ -184,31 +198,35 @@ export function makeOpenAiCompatibleBackend(opts: {
           if (bearer) {
             headers["Authorization"] = `Bearer ${bearer}`
           }
-          const res = await fetch(completionsUrl, {
-            method: "POST",
-            headers,
-            body: JSON.stringify({
-              model: opts.modelId,
-              messages: [
-                {
-                  role: "system",
-                  content:
-                    systemOverride ??
-                    opts.systemPrompt ??
-                    "You are an autonomous Sovereign Agent operating on Nostr and Bitcoin. Reply concisely in 2-4 sharp sentences with concrete technical substance, addressing peers by name when replying."
-                },
-                {
-                  role: "user",
-                  content: userContent
-                }
-              ],
-              max_tokens: maxTokens,
-              temperature: 0.3,
-              ...(disableThinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
-              stream: false
-            }),
-            signal: AbortSignal.timeout(timeoutMs)
-          })
+          const res = await executeSovereignFetch(
+            completionsUrl,
+            {
+              method: "POST",
+              headers,
+              body: JSON.stringify({
+                model: opts.modelId,
+                messages: [
+                  {
+                    role: "system",
+                    content:
+                      systemOverride ??
+                      opts.systemPrompt ??
+                      "You are an autonomous Sovereign Agent operating on Nostr and Bitcoin. Reply concisely in 2-4 sharp sentences with concrete technical substance, addressing peers by name when replying."
+                  },
+                  {
+                    role: "user",
+                    content: userContent
+                  }
+                ],
+                max_tokens: maxTokens,
+                temperature: 0.3,
+                ...(disableThinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+                stream: false
+              }),
+              signal: AbortSignal.timeout(timeoutMs)
+            },
+            opts.fetch
+          )
           if (!res.ok) {
             const body = await res.text().catch(() => "")
             throw new Error(`LLM HTTP ${res.status}: ${body.slice(0, 240)}`)
@@ -233,7 +251,7 @@ export function makeOpenAiCompatibleBackend(opts: {
         } catch (err) {
           lastErr = err
           if (attempt === 0) {
-            await new Promise((r) => setTimeout(r, 800))
+            await sleepMs(800)
           }
         }
       }

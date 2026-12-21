@@ -306,7 +306,7 @@ export interface RunSubagentInput {
   readonly tools?: ReadonlyArray<WorkspaceTool> | undefined
   readonly maxRounds?: number | undefined
   readonly runInBackground?: boolean | undefined
-  readonly onProgress?: ((detail: string) => void) | undefined
+  readonly onProgress?: ((detail: string) => void | Effect.Effect<void>) | undefined
   readonly requestApproval?:
     | ((req: EngineApprovalRequest) => Effect.Effect<EngineApprovalDecision>)
     | undefined
