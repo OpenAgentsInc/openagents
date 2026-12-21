@@ -369,3 +369,101 @@ export class EarnApprovalTokenVault {
     return { ok: true }
   }
 }
+
+// ---------------------------------------------------------------------------
+// Unified Earn + Trace-Seller Receipt Reconciliation (#14982)
+// ---------------------------------------------------------------------------
+
+export interface TraceSellerLedgerReceiptLike {
+  readonly purchaseId: string
+  readonly quoteId: string
+  readonly soldAtMs: number
+  readonly visibility: TraceVisibility
+  readonly totalPayoutSats: number
+  readonly paymentHash: string
+  readonly paymentPreimage?: string | null | undefined
+  readonly agreementEventId: string
+  readonly trajectoryIds: ReadonlyArray<string>
+}
+
+export interface ReconciledEarnReceiptsResult {
+  readonly receipts: ReadonlyArray<EarnSettledReceiptEntry>
+  readonly stats: {
+    readonly settledTraceCount: number
+    readonly totalEarnedSats: number
+    readonly lastSoldAtMs: number | null
+  }
+}
+
+/**
+ * Pure, deterministic reconciliation between `~/.openagents/psionic-code/earn.json`
+ * settled receipts and `~/.openagents/trace-seller/ledger.jsonl` receipts (`#14982`).
+ *
+ * Deduplicates by `sparkTransferId` (when present) -> `purchaseId` -> `quoteId`,
+ * sorts newest-first, and computes exact conserved `totalEarnedSats` and `settledTraceCount`.
+ */
+export function mergeEarnAndTraceSellerReceipts(
+  earnReceipts: ReadonlyArray<EarnSettledReceiptEntry>,
+  ledgerReceipts: ReadonlyArray<TraceSellerLedgerReceiptLike>
+): ReconciledEarnReceiptsResult {
+  const byKey = new Map<string, EarnSettledReceiptEntry>()
+  const seenSparkIds = new Set<string>()
+  const seenPurchaseIds = new Set<string>()
+  const seenQuoteIds = new Set<string>()
+
+  const addIfNew = (entry: EarnSettledReceiptEntry): void => {
+    const sparkId = entry.sparkTransferId?.trim() || ""
+    const purchaseId = entry.purchaseId.trim()
+    const quoteId = entry.quoteId.trim()
+    if (sparkId && seenSparkIds.has(sparkId)) return
+    if (purchaseId && seenPurchaseIds.has(purchaseId)) return
+    if (quoteId && seenQuoteIds.has(quoteId)) return
+
+    const primaryKey = sparkId || purchaseId || quoteId || `receipt_${byKey.size}`
+    byKey.set(primaryKey, entry)
+    if (sparkId) seenSparkIds.add(sparkId)
+    if (purchaseId) seenPurchaseIds.add(purchaseId)
+    if (quoteId) seenQuoteIds.add(quoteId)
+  }
+
+  // Prefer richer EarnModeState entries first, then backfill any trace-seller ledger entries
+  for (const r of earnReceipts) {
+    addIfNew(r)
+  }
+  for (const l of ledgerReceipts) {
+    const sparkId = l.paymentHash && l.paymentHash.trim().length > 0 ? l.paymentHash.trim() : null
+    addIfNew({
+      purchaseId: l.purchaseId,
+      quoteId: l.quoteId,
+      lane: "traces",
+      visibility: l.visibility,
+      acceptedCount: Math.max(1, l.trajectoryIds.length),
+      settledSats: Math.max(0, Math.trunc(l.totalPayoutSats)),
+      agreementEventId: l.agreementEventId,
+      sparkTransferId: sparkId,
+      buyerLabel: "Dave (Sovereign Agent #4)",
+      settledAtMs: l.soldAtMs
+    })
+  }
+
+  const merged = [...byKey.values()].sort((a, b) => b.settledAtMs - a.settledAtMs)
+  let totalEarnedSats = 0
+  let settledTraceCount = 0
+  let lastSoldAtMs: number | null = null
+  for (const r of merged) {
+    totalEarnedSats += Math.max(0, Math.trunc(r.settledSats))
+    settledTraceCount += Math.max(0, Math.trunc(r.acceptedCount))
+    if (lastSoldAtMs === null || r.settledAtMs > lastSoldAtMs) {
+      lastSoldAtMs = r.settledAtMs
+    }
+  }
+
+  return {
+    receipts: merged,
+    stats: {
+      settledTraceCount,
+      totalEarnedSats,
+      lastSoldAtMs
+    }
+  }
+}

@@ -18,6 +18,7 @@ import {
   EARN_CONCIERGE_SYSTEM_PROMPT_V1,
   EarnApprovalTokenVault,
   formatEarnRailPill,
+  mergeEarnAndTraceSellerReceipts,
   validateEarnConciergeGatewayRequest
 } from "../src/earn-concierge.ts"
 
@@ -176,6 +177,65 @@ describe("Earn Mode Concierge Contracts & Approval Vault PBT (#14979)", () => {
         const expiredUse = vault.consumeApprovalToken(token2, binding, nowMs + ttlMs + 1)
         expect(expiredUse.ok).toBe(false)
         if (!expiredUse.ok) expect(expiredUse.code).toBe("expired_token")
+      }
+    )
+  )
+
+  propTest(
+    "mergeEarnAndTraceSellerReceipts deduplicates cleanly, is idempotent, and conserves total sats (#14982)",
+    property(
+      gen.int({ min: 1, max: 500 }),
+      gen.int({ min: 1, max: 500 }),
+      gen.int({ min: 1, max: 5 }),
+      visibilityGen,
+      (satsA, satsB, trajCount, vis) => {
+        const sharedSparkId = "5f8747d9-769b-5aab-b442-1cb41c7793e3"
+        const earnEntry = {
+          purchaseId: "purch_a",
+          quoteId: "quote_a",
+          lane: "traces" as const,
+          visibility: vis,
+          acceptedCount: 1,
+          settledSats: satsA,
+          agreementEventId: "ev_a",
+          sparkTransferId: sharedSparkId,
+          buyerLabel: "Dave (Sovereign Agent #4)",
+          settledAtMs: 1_797_850_000_000
+        }
+        const duplicateLedger = {
+          purchaseId: "purch_a_dup",
+          quoteId: "quote_a_dup",
+          soldAtMs: 1_797_850_000_000,
+          visibility: vis,
+          totalPayoutSats: satsA,
+          paymentHash: sharedSparkId,
+          agreementEventId: "ev_a",
+          trajectoryIds: ["traj_1"]
+        }
+        const distinctLedger = {
+          purchaseId: "purch_b",
+          quoteId: "quote_b",
+          soldAtMs: 1_797_840_000_000,
+          visibility: vis,
+          totalPayoutSats: satsB,
+          paymentHash: "tx_distinct_b",
+          agreementEventId: "ev_b",
+          trajectoryIds: Array.from({ length: trajCount }, (_, i) => `traj_b_${i}`)
+        }
+
+        const merged = mergeEarnAndTraceSellerReceipts(
+          [earnEntry],
+          [duplicateLedger, distinctLedger]
+        )
+        expect(merged.receipts).toHaveLength(2)
+        expect(merged.stats.totalEarnedSats).toBe(satsA + satsB)
+        expect(merged.stats.settledTraceCount).toBe(1 + trajCount)
+        const mergedAgain = mergeEarnAndTraceSellerReceipts(
+          merged.receipts,
+          [duplicateLedger, distinctLedger]
+        )
+        expect(mergedAgain.stats).toEqual(merged.stats)
+        expect(mergedAgain.receipts).toHaveLength(2)
       }
     )
   )
