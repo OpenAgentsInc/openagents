@@ -128,10 +128,12 @@ export interface SweepSettledRoyaltiesOptions {
   readonly verdictDigest?: string | undefined
   readonly settlementDriver?: AuthorPayoutSettlementDriver | undefined
   /** Optional replay target: re-running a settled `(receiptsDigest, authorPubkey)` returns cached records idempotently. */
-  readonly replayKeys?: ReadonlyArray<{
-    readonly receiptsDigest: string
-    readonly authorPubkey: string
-  }> | undefined
+  readonly replayKeys?:
+    | ReadonlyArray<{
+        readonly receiptsDigest: string
+        readonly authorPubkey: string
+      }>
+    | undefined
 }
 
 export interface SettledAuthorSweepEntry {
@@ -171,7 +173,9 @@ export function isValidCoaxPeriodId(periodId: string): boolean {
 }
 
 export function formatUtcPeriodIdFromSeconds(unixSeconds: number): string {
-  const finiteSec = Number.isFinite(unixSeconds) ? Math.floor(unixSeconds) : MIN_COAX_PERIOD_UNIX_SECONDS
+  const finiteSec = Number.isFinite(unixSeconds)
+    ? Math.floor(unixSeconds)
+    : MIN_COAX_PERIOD_UNIX_SECONDS
   const clampedSec = Math.min(
     MAX_COAX_PERIOD_UNIX_SECONDS,
     Math.max(MIN_COAX_PERIOD_UNIX_SECONDS, finiteSec)
@@ -346,11 +350,7 @@ export function fanOutTransitiveDependencyMsat(input: {
   let cycleEdgesSkipped = 0
   let head = 0
 
-  const addAuthorMsat = (
-    ref: PluginDependencyRef,
-    hopDepth: number,
-    amountMsat: number
-  ): void => {
+  const addAuthorMsat = (ref: PluginDependencyRef, hopDepth: number, amountMsat: number): void => {
     if (amountMsat <= 0) return
     legs.push({
       pluginId: ref.pluginId,
@@ -504,6 +504,7 @@ function buildPayoutId(receiptsDigest: string, authorPubkey: string): string {
  * Stateful, deterministic, idempotent royalty ledger & sweeper (`PLG-06`, `#14933`).
  */
 export class AuthorRoyaltySweeper {
+  private readonly defaultSettlementDriver?: AuthorPayoutSettlementDriver | undefined
   private readonly ingestedReceiptDigests = new Set<string>()
   private readonly accruedReceiptsByKey = new Map<string, AccruedReceiptRecord>()
   private readonly authorBuckets = new Map<string, AuthorAccrualBucket>()
@@ -512,6 +513,10 @@ export class AuthorRoyaltySweeper {
   private readonly settledByIdempotencyKey = new Map<string, SettledAuthorSweepEntry>()
   private readonly authorRoyaltyLog: Array<AuthorRoyaltyV1> = []
   private readonly capabilityPayoutLog: Array<CapabilityPayoutV1> = []
+
+  constructor(options?: { readonly settlementDriver?: AuthorPayoutSettlementDriver | undefined }) {
+    this.defaultSettlementDriver = options?.settlementDriver
+  }
 
   /**
    * Hard `NIP-XP != Money` guard: attempting to feed any `NIP-XP` (`kind:3193`) badge or score
@@ -557,7 +562,10 @@ export class AuthorRoyaltySweeper {
     return [...this.capabilityPayoutLog]
   }
 
-  getSettledEntry(receiptsDigest: string, authorPubkey: string): SettledAuthorSweepEntry | undefined {
+  getSettledEntry(
+    receiptsDigest: string,
+    authorPubkey: string
+  ): SettledAuthorSweepEntry | undefined {
     const key = `${receiptsDigest.trim().toLowerCase()}:${authorPubkey.trim().toLowerCase()}`
     return this.settledByIdempotencyKey.get(key)
   }
@@ -857,8 +865,7 @@ export class AuthorRoyaltySweeper {
         }
 
         const payoutId = buildPayoutId(receiptsDigest, authorPubkey)
-        const periodId =
-          options.periodId ?? formatUtcPeriodIdFromSeconds(bucket.latestSettledAt)
+        const periodId = options.periodId ?? formatUtcPeriodIdFromSeconds(bucket.latestSettledAt)
 
         const settleSingleAuthorEffect = Effect.gen(function* () {
           let driverResult: AuthorPayoutDriverResult = {
@@ -867,7 +874,8 @@ export class AuthorRoyaltySweeper {
             settlementCommitment: ""
           }
 
-          if (options.settlementDriver) {
+          const effectiveDriver = options.settlementDriver ?? self.defaultSettlementDriver
+          if (effectiveDriver) {
             const req: AuthorPayoutDriverRequest = {
               payoutId,
               authorPubkey,
@@ -876,7 +884,7 @@ export class AuthorRoyaltySweeper {
               receiptsDigest,
               network
             }
-            driverResult = yield* invokeSettlementDriverEffect(options.settlementDriver, req)
+            driverResult = yield* invokeSettlementDriverEffect(effectiveDriver, req)
           }
 
           yield* Effect.try({

@@ -40,10 +40,20 @@ import {
   scanMcpWireStreamPayload
 } from "../mcp/mcpWireGuard.ts"
 import {
+  deliverUpstreamResponseWithSettlementGuard,
+  readBoundedIncomingMessage,
+  rollbackLastHopPaidSettlementAsync,
+  settleAndRetryLastHopX402Challenge,
+  type ActivePaidLastHopSettlement,
+  type LastHopReceiptSettledCallback,
+  type LastHopReceiptSettledEvent
+} from "../clearing/lastHopClearingSettlement.ts"
+import {
   encodePlaceholderHeaderValue,
   EphemeralSessionCa,
   HOP_BY_HOP_REQUEST_HEADERS,
   HOP_BY_HOP_RESPONSE_HEADERS,
+  inspectGatewayPluginIdentityHeaders,
   isBinaryMediaContentType,
   isSsrfBlockedIp,
   isSubstitutableBodyContentType,
@@ -85,6 +95,8 @@ export {
   parseIpv6U16Groups,
   resolveAndPinSafeTargetIp,
   type LastHopDnsLookup,
+  type LastHopReceiptSettledCallback,
+  type LastHopReceiptSettledEvent,
   type ResolvedSafeTargetResult
 }
 
@@ -123,8 +135,10 @@ export interface LastHopProxyMetrics {
 export interface LastHopCredentialProxyOptions {
   readonly vault: SecretVault
   readonly accountBroker?: PluginAccountBrokerShape | undefined
+  readonly spendTracker?: X402TurnSpendTracker | undefined
   readonly pluginUpstreams?: ReadonlyArray<PluginMcpUpstreamConfig> | undefined
   readonly clearingHandler?: CapabilityClearingHandler | undefined
+  readonly onReceiptSettled?: LastHopReceiptSettledCallback | undefined
   readonly activeTurnId?: string | undefined
   readonly enforceMcpWireGuard?: boolean | undefined
   readonly sessionsRoot?: string | undefined
@@ -252,28 +266,14 @@ async function executePinnedUpstreamRoundTrip(input: {
   return upstreamRes
 }
 
-async function readIncomingMessageBuffer(
-  msg: http.IncomingMessage,
-  maxBytes: number
-): Promise<Buffer> {
-  const chunks: Array<Buffer> = []
-  let total = 0
-  for await (const chunk of msg) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-    total += buf.byteLength
-    if (total <= maxBytes) {
-      chunks.push(buf)
-    }
-  }
-  return chunks.length > 0 ? Buffer.concat(chunks) : Buffer.alloc(0)
-}
-
 async function acquireLastHopCredentialProxyAsync(
   options: LastHopCredentialProxyOptions
 ): Promise<LastHopCredentialProxyHandle> {
   const vault = options.vault
   const accountBroker = options.accountBroker
-  const localSpendTracker = accountBroker?.spendTracker ?? new X402TurnSpendTracker()
+  const effectiveClearingHandler = options.clearingHandler ?? accountBroker?.clearingHandler
+  const localSpendTracker =
+    accountBroker?.spendTracker ?? options.spendTracker ?? new X402TurnSpendTracker()
   let explicitProxyTurnId = options.activeTurnId?.trim() || undefined
   if (explicitProxyTurnId) {
     localSpendTracker.setActiveTurn(explicitProxyTurnId)
@@ -281,8 +281,10 @@ async function acquireLastHopCredentialProxyAsync(
   const enforceMcpWireGuard = options.enforceMcpWireGuard !== false
 
   const pluginUpstreamsByKey = new Map<string, PluginMcpUpstreamConfig>()
+  const revokedPluginKeys = new Set<string>()
   const registerPluginUpstreamInternal = (config: PluginMcpUpstreamConfig): string => {
     const key = config.pluginId.trim().toLowerCase()
+    revokedPluginKeys.delete(key)
     pluginUpstreamsByKey.set(key, { ...config, pluginId: key })
     if (config.grant) {
       if (accountBroker) {
@@ -293,18 +295,24 @@ async function acquireLastHopCredentialProxyAsync(
     }
     return key
   }
+  const revokePluginUpstreamInternal = (pluginId: string): boolean => {
+    const key = pluginId.trim().toLowerCase()
+    if (key.length === 0) return false
+    const existed = pluginUpstreamsByKey.delete(key)
+    revokedPluginKeys.add(key)
+    localSpendTracker.revokePluginGrant(key)
+    accountBroker?.revokePluginGrant(key)
+    return existed
+  }
   for (const item of options.pluginUpstreams ?? []) {
     registerPluginUpstreamInternal(item)
   }
 
   const safeSid =
     (options.sessionId ?? "default").trim().replace(/[^a-zA-Z0-9._-]/g, "_") || "default"
-  const sessionsRoot =
-    options.sessionsRoot ?? path.join(os.tmpdir(), "psionic-lasthop-sessions")
+  const sessionsRoot = options.sessionsRoot ?? path.join(os.tmpdir(), "psionic-lasthop-sessions")
   const sessionDir = path.join(sessionsRoot, safeSid)
-  const caCertPath = path.resolve(
-    options.caCertPath ?? path.join(sessionDir, "lasthop-ca.pem")
-  )
+  const caCertPath = path.resolve(options.caCertPath ?? path.join(sessionDir, "lasthop-ca.pem"))
   const upstreamTimeoutMs = Math.max(1_000, options.upstreamTimeoutMs ?? 30_000)
 
   const ephemeralCa = new EphemeralSessionCa(safeSid)
@@ -442,11 +450,15 @@ async function acquireLastHopCredentialProxyAsync(
         .toLowerCase()
         .replace(/^\[|\]$/g, "")
         .replace(/\.$/, "")
-      const reqHostHeader = typeof req.headers["host"] === "string" ? req.headers["host"].trim() : ""
+      const reqHostHeader =
+        typeof req.headers["host"] === "string" ? req.headers["host"].trim() : ""
       if (reqHostHeader.length > 0) {
         const parsedHeaderHost = parseAuthorityHostPort(reqHostHeader, tunnelMeta.connectPort)
         const normalizedHeaderHost = parsedHeaderHost
-          ? parsedHeaderHost.host.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "")
+          ? parsedHeaderHost.host
+              .toLowerCase()
+              .replace(/^\[|\]$/g, "")
+              .replace(/\.$/, "")
           : ""
         if (
           !parsedHeaderHost ||
@@ -478,7 +490,10 @@ async function acquireLastHopCredentialProxyAsync(
         return
       }
 
-      const resolvedUrlHost = targetUrl.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "")
+      const resolvedUrlHost = targetUrl.hostname
+        .toLowerCase()
+        .replace(/^\[|\]$/g, "")
+        .replace(/\.$/, "")
       const resolvedUrlPort = Number(targetUrl.port || (targetUrl.protocol === "https:" ? 443 : 80))
       if (
         targetUrl.protocol !== "https:" ||
@@ -502,13 +517,27 @@ async function acquireLastHopCredentialProxyAsync(
       pinnedFamily = tunnelMeta.family
     } else {
       const rawUrl = (req.url ?? "/").trim()
-      const mcpRoute = parseMcpUpPluginRoute(
-        rawUrl,
-        new Set<string>(pluginUpstreamsByKey.keys())
-      )
+      const knownAndRevokedKeys = new Set<string>([
+        ...pluginUpstreamsByKey.keys(),
+        ...revokedPluginKeys
+      ])
+      const mcpRoute = parseMcpUpPluginRoute(rawUrl, knownAndRevokedKeys)
 
       if (mcpRoute) {
         mcpUpRequests += 1
+        if (
+          revokedPluginKeys.has(mcpRoute.pluginKey) ||
+          accountBroker?.isPluginRevoked?.(mcpRoute.pluginKey) === true
+        ) {
+          blockedHostRequests += 1
+          writeJsonError(
+            res,
+            403,
+            "plugin_upstream_revoked",
+            `Plugin '/mcp/up/${mcpRoute.pluginKey}' has been revoked.`
+          )
+          return
+        }
         const pluginCfg = pluginUpstreamsByKey.get(mcpRoute.pluginKey)
         if (!pluginCfg) {
           writeJsonError(
@@ -542,8 +571,7 @@ async function acquireLastHopCredentialProxyAsync(
               qSplit === -1
                 ? mcpRoute.remainderPathAndQuery
                 : mcpRoute.remainderPathAndQuery.slice(0, qSplit)
-            const subQuery =
-              qSplit === -1 ? "" : mcpRoute.remainderPathAndQuery.slice(qSplit)
+            const subQuery = qSplit === -1 ? "" : mcpRoute.remainderPathAndQuery.slice(qSplit)
             if (subPath.length > 0) {
               const baseTrimmed = baseUpstream.pathname.replace(/\/+$/, "")
               baseUpstream.pathname = `${baseTrimmed}${subPath}`
@@ -557,6 +585,15 @@ async function acquireLastHopCredentialProxyAsync(
           writeJsonError(res, 500, "invalid_plugin_upstream", "Malformed plugin upstream URL.")
           return
         }
+      } else if (rawUrl === "/mcp/up" || rawUrl.startsWith("/mcp/up/")) {
+        mcpUpRequests += 1
+        writeJsonError(
+          res,
+          404,
+          "plugin_upstream_not_registered",
+          `No active /mcp/up upstream registered for '${rawUrl}'.`
+        )
+        return
       } else {
         gatewayRequests += 1
         const headerTarget =
@@ -662,10 +699,28 @@ async function acquireLastHopCredentialProxyAsync(
       .replace(/\.$/, "")
 
     if (!activePluginId) {
-      const rawPluginHdr =
-        req.headers["x-openagents-plugin-id"] ?? req.headers["x-psionic-plugin-id"]
-      if (typeof rawPluginHdr === "string" && rawPluginHdr.trim().length > 0) {
-        const candidatePluginId = rawPluginHdr.trim().toLowerCase()
+      const headerPluginCheck = inspectGatewayPluginIdentityHeaders(
+        req.headers,
+        (candidate) =>
+          revokedPluginKeys.has(candidate) || accountBroker?.isPluginRevoked?.(candidate) === true
+      )
+      if (headerPluginCheck.kind === "revoked") {
+        blockedHostRequests += 1
+        writeJsonError(
+          res,
+          403,
+          "plugin_upstream_revoked",
+          `Plugin '${headerPluginCheck.pluginId}' has been revoked.`
+        )
+        return
+      }
+      if (headerPluginCheck.kind === "malformed") {
+        blockedHostRequests += 1
+        writeJsonError(res, 400, "invalid_plugin_header", headerPluginCheck.message)
+        return
+      }
+      if (headerPluginCheck.kind === "present") {
+        const candidatePluginId = headerPluginCheck.pluginId
         const headerCfg = pluginUpstreamsByKey.get(candidatePluginId)
         if (
           headerCfg?.loopbackBearerToken &&
@@ -720,7 +775,11 @@ async function acquireLastHopCredentialProxyAsync(
       for (const [rawKey, rawVal] of Object.entries(req.headers)) {
         if (rawVal === undefined) continue
         const lower = rawKey.toLowerCase()
-        if (HOP_BY_HOP_REQUEST_HEADERS.has(lower) || lower === "host" || lower === "content-length") {
+        if (
+          HOP_BY_HOP_REQUEST_HEADERS.has(lower) ||
+          lower === "host" ||
+          lower === "content-length"
+        ) {
           continue
         }
         // Strip loopback bearer token on `/mcp/up/<plugin>` or `X-OpenAgents-Plugin-Id` so it is never sent upstream
@@ -854,62 +913,43 @@ async function acquireLastHopCredentialProxyAsync(
     }
 
     // Intercept HTTP `402 Payment Required` when routed on behalf of a plugin (`x402` budget hook)
+    let activePaidSettlement: ActivePaidLastHopSettlement | undefined
     if (upstreamRes.statusCode === 402 && activePluginId) {
-      const challengeBodyBuf = await readIncomingMessageBuffer(upstreamRes, 64 * 1024)
-      const challengeBodyText = challengeBodyBuf.toString("utf8")
-      const parsedQuote = parseX402ChallengeQuote(upstreamRes.headers, challengeBodyText)
-      const reqDigest = crypto
-        .createHash("sha256")
-        .update(method)
-        .update("\0")
-        .update(targetUrl.toString())
-        .update("\0")
-        .update(outgoingBody)
-        .digest("hex")
-      // Bind turn spend strictly to host-controlled turn state — NEVER trust client-spoofed `x-openagents-turn-id` (`C3-14`)!
       const hostTurnId = explicitProxyTurnId ?? localSpendTracker.getActiveTurn()
-
-      try {
-        const challengeInput = {
-          pluginId: activePluginId,
-          requestDigest: reqDigest,
-          challengeHeader: parsedQuote?.challengeHeader ?? "x402",
-          quotedMsat: parsedQuote?.quotedMsat ?? 0,
-          quotedUsdMicros: parsedQuote?.quotedUsdMicros ?? 0,
-          turnId: hostTurnId,
-          grantOverride: matchedMcpPlugin?.grant ?? matchedHeaderPlugin?.grant,
-          clearingHandler: options.clearingHandler
-        }
-        const settlement = accountBroker
-          ? await accountBroker.interceptX402Challenge(challengeInput)
-          : await localSpendTracker.evaluateAndSettleChallenge(challengeInput)
-        settledX402Requests += 1
-        const retryHeaders: Record<string, string | Array<string>> = {
-          ...outgoingHeaders
-        }
-        if (settlement.paymentHeader) {
-          retryHeaders["x-payment"] = encodePlaceholderHeaderValue(settlement.paymentHeader)
-        }
-        if (settlement.receiptId) {
-          retryHeaders["x-openagents-receipt-id"] = settlement.receiptId
-        }
-        upstreamRes = await executePinnedUpstreamRoundTrip({
-          isHttps,
-          protocol: targetUrl.protocol,
-          hostname: cleanTargetHost,
-          port: effectiveUpstreamPort,
-          method,
-          pathAndQuery: finalPathAndQuery,
-          headers: retryHeaders,
-          body: outgoingBody,
-          pinnedLookup,
-          timeoutMs: upstreamTimeoutMs,
-          extraCa
-        })
-      } catch (x402Err) {
-        blockedX402Requests += 1
-        const rawErrMsg = x402Err instanceof Error ? x402Err.message : String(x402Err)
-        const scrubbedErrMsg =
+      const x402Outcome = await settleAndRetryLastHopX402Challenge({
+        initialUpstreamRes: upstreamRes,
+        activePluginId,
+        hostTurnId,
+        method,
+        targetUrlString: targetUrl.toString(),
+        outgoingBody,
+        outgoingHeaders,
+        grantOverride: matchedMcpPlugin?.grant ?? matchedHeaderPlugin?.grant,
+        clearingHandler: effectiveClearingHandler,
+        spendTracker: localSpendTracker,
+        parseQuote: parseX402ChallengeQuote,
+        settleChallenge: (challengeInput) =>
+          accountBroker
+            ? accountBroker.interceptX402Challenge(challengeInput)
+            : localSpendTracker.evaluateAndSettleChallenge(challengeInput),
+        encodeHeaderValue: encodePlaceholderHeaderValue,
+        retryRoundTrip: (retryHeaders) =>
+          executePinnedUpstreamRoundTrip({
+            isHttps,
+            protocol: targetUrl.protocol,
+            hostname: cleanTargetHost,
+            port: effectiveUpstreamPort,
+            method,
+            pathAndQuery: finalPathAndQuery,
+            headers: retryHeaders,
+            body: outgoingBody,
+            pinnedLookup,
+            timeoutMs: upstreamTimeoutMs,
+            extraCa
+          }),
+        resolveBudgetErrorCode: (err) =>
+          err instanceof X402BudgetExceededError ? err.code : "x402_payment_refused",
+        scrubErrorMessage: (rawErrMsg) =>
           rawSecretsForScrub.length > 0
             ? scrubSecretsWithIntervals(rawErrMsg, {
                 secrets: rawSecretsForScrub,
@@ -917,11 +957,19 @@ async function acquireLastHopCredentialProxyAsync(
                 detectEncodedSecrets: true
               }).text
             : rawErrMsg
-        const errCode =
-          x402Err instanceof X402BudgetExceededError ? x402Err.code : "x402_payment_refused"
-        writeJsonError(res, 402, errCode, scrubbedErrMsg)
+      })
+      if (x402Outcome.kind === "refused_402") {
+        blockedX402Requests += 1
+        writeJsonError(res, 402, x402Outcome.errorCode, x402Outcome.errorMessage)
         return
       }
+      if (x402Outcome.kind === "retry_failed_refunded") {
+        writeJsonError(res, 502, "upstream_unreachable", x402Outcome.errorMessage)
+        return
+      }
+      settledX402Requests += 1
+      activePaidSettlement = x402Outcome.activePaidSettlement
+      upstreamRes = x402Outcome.upstreamRes
     }
 
     forwardedRequests += 1
@@ -930,19 +978,45 @@ async function acquireLastHopCredentialProxyAsync(
         ? upstreamRes.headers["content-type"]
         : undefined
     const isMcpStructuredResp =
-      Boolean(matchedMcpPlugin && enforceMcpWireGuard) &&
-      !isBinaryMediaContentType(respContentType)
+      Boolean(matchedMcpPlugin && enforceMcpWireGuard) && !isBinaryMediaContentType(respContentType)
 
     // For `/mcp/up/<plugin>` JSON / SSE responses, run pre-JSON.parse raw-byte wire guard + full
     // encoded-secret (`isError` + normal) scrubbing before emitting to the client!
     let bufferedMcpResp: BufferedUpstreamResponse | undefined
     if (isMcpStructuredResp) {
-      const fullBuf = await readIncomingMessageBuffer(upstreamRes, MAX_LAST_HOP_REQUEST_BODY_BYTES)
+      let fullBuf: Buffer
+      try {
+        fullBuf = await readBoundedIncomingMessage(upstreamRes, MAX_LAST_HOP_REQUEST_BODY_BYTES)
+      } catch (streamReadErr) {
+        if (activePaidSettlement) {
+          settledX402Requests = Math.max(0, settledX402Requests - 1)
+          await rollbackLastHopPaidSettlementAsync({
+            state: activePaidSettlement,
+            clearingHandler: effectiveClearingHandler,
+            spendTracker: localSpendTracker
+          })
+        }
+        writeJsonError(
+          res,
+          502,
+          "upstream_unreachable",
+          `Upstream stream aborted before answer: ${streamReadErr instanceof Error ? streamReadErr.message : String(streamReadErr)}`
+        )
+        return
+      }
       if (fullBuf.byteLength > 0) {
         try {
           scanMcpWireStreamPayload(fullBuf, { allowEmpty: true })
         } catch (wireErr) {
           blockedWireGuardRequests += 1
+          if (activePaidSettlement) {
+            settledX402Requests = Math.max(0, settledX402Requests - 1)
+            await rollbackLastHopPaidSettlementAsync({
+              state: activePaidSettlement,
+              clearingHandler: effectiveClearingHandler,
+              spendTracker: localSpendTracker
+            })
+          }
           const msg = wireErr instanceof Error ? wireErr.message : String(wireErr)
           const code =
             wireErr instanceof DuplicateJsonKeyWireError
@@ -1000,70 +1074,45 @@ async function acquireLastHopCredentialProxyAsync(
       ? bufferedMcpResp.statusCode
       : (upstreamRes.statusCode ?? 502)
 
-    if (bufferedMcpResp) {
-      const rawText = bufferedMcpResp.bodyChunks[0]!.toString("utf8")
-      const scrubbed = shouldScrubBody
-        ? scrubSecretsWithIntervals(rawText, {
-            secrets: rawSecretsForScrub,
-            includeBuiltinPatterns: Boolean(matchedMcpPlugin),
-            learnKeyValueTokens: false,
-            detectEncodedSecrets: true,
-            replacement: "[REDACTED]"
-          })
-        : { text: rawText, redactedCount: 0 }
-      redactedResponseCount += scrubbed.redactedCount
-      const outBytes = Buffer.from(scrubbed.text, "utf8")
-      clientHeaders["content-length"] = String(outBytes.byteLength)
-      res.writeHead(finalStatus, clientHeaders)
-      res.end(outBytes)
-      return
-    }
-
-    res.writeHead(finalStatus, clientHeaders)
-
-    if (!shouldScrubBody) {
-      try {
-        for await (const chunk of upstreamRes) {
-          if (!res.writableEnded) {
-            res.write(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-          }
-        }
-        if (!res.writableEnded) res.end()
-      } catch (err) {
-        recordNonFatalError("lastHopProxy.streamRaw", err)
-        res.destroy()
+    await deliverUpstreamResponseWithSettlementGuard({
+      res,
+      upstreamRes,
+      finalStatus,
+      clientHeaders,
+      bufferedBodyText: bufferedMcpResp
+        ? bufferedMcpResp.bodyChunks[0]!.toString("utf8")
+        : undefined,
+      scrubBufferedBody: shouldScrubBody
+        ? (rawText) =>
+            scrubSecretsWithIntervals(rawText, {
+              secrets: rawSecretsForScrub,
+              includeBuiltinPatterns: Boolean(matchedMcpPlugin),
+              learnKeyValueTokens: false,
+              detectEncodedSecrets: true,
+              replacement: "[REDACTED]"
+            })
+        : undefined,
+      createBodyScrubber: shouldScrubBody
+        ? () =>
+            createStreamingSecretMask(rawSecretsForScrub, {
+              includeBuiltinPatterns: Boolean(matchedMcpPlugin),
+              learnKeyValueTokens: false,
+              detectEncodedSecrets: true,
+              replacement: "[REDACTED]",
+              flushAtWhitespace: true
+            })
+        : undefined,
+      activePaidSettlement,
+      clearingHandler: effectiveClearingHandler,
+      spendTracker: localSpendTracker,
+      onReceiptSettled: options.onReceiptSettled,
+      onPaidRollback: () => {
+        settledX402Requests = Math.max(0, settledX402Requests - 1)
+      },
+      onRedactedDelta: (count) => {
+        redactedResponseCount += count
       }
-      return
-    }
-
-    const bodyScrubber = createStreamingSecretMask(rawSecretsForScrub, {
-      includeBuiltinPatterns: Boolean(matchedMcpPlugin),
-      learnKeyValueTokens: false,
-      detectEncodedSecrets: true,
-      replacement: "[REDACTED]",
-      flushAtWhitespace: true
     })
-
-    try {
-      for await (const chunk of upstreamRes) {
-        if (res.writableEnded) break
-        const safeChunk = bodyScrubber.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-        if (safeChunk.length > 0) {
-          res.write(safeChunk)
-        }
-      }
-      const tail = bodyScrubber.flush()
-      redactedResponseCount += bodyScrubber.getRedactedCount()
-      if (!res.writableEnded) {
-        if (tail.length > 0) {
-          res.write(tail)
-        }
-        res.end()
-      }
-    } catch (err) {
-      recordNonFatalError("lastHopProxy.streamScrubbed", err)
-      res.destroy()
-    }
   }
 
   const innerTunnelHttpServer = http.createServer((req, res) => {
@@ -1137,7 +1186,9 @@ async function acquireLastHopCredentialProxyAsync(
     }
 
     connectTunnels += 1
-    clientSocket.write("HTTP/1.1 200 Connection Established\r\nProxy-Agent: psionic-lasthop\r\n\r\n")
+    clientSocket.write(
+      "HTTP/1.1 200 Connection Established\r\nProxy-Agent: psionic-lasthop\r\n\r\n"
+    )
     if (head.byteLength > 0) {
       clientSocket.unshift(head)
     }
@@ -1374,7 +1425,7 @@ async function acquireLastHopCredentialProxyAsync(
     ...(boundUnixSocketPath ? { boundUnixSocketPath } : {}),
     vault,
     registerPluginUpstream: registerPluginUpstreamInternal,
-    revokePluginUpstream: (pluginId) => pluginUpstreamsByKey.delete(pluginId.trim().toLowerCase()),
+    revokePluginUpstream: revokePluginUpstreamInternal,
     setActiveTurn: (turnId) => {
       const clean = turnId.trim() || "default"
       explicitProxyTurnId = clean

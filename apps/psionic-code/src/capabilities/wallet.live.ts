@@ -5,7 +5,17 @@
  * Physically absent (0 bytes) from `v0.2`, `v0.3`, and `v0.4.x` builds.
  */
 import { formatSatsNumber, formatWalletRailBadge } from "@openagentsinc/wallet"
+import {
+  AuthorRoyaltySweeper,
+  type AuthorPayoutSettlementDriver
+} from "@openagentsinc/agent/clearing/authorRoyaltySweeper.ts"
+import type { X402PaymentRailDriver } from "@openagentsinc/agent/clearing/x402Broker.ts"
+import { isNonZeroLowerHex64 } from "@openagentsinc/shared/plugin-vnext.ts"
 import { isWalletFeatureEnabled } from "../features.ts"
+import {
+  registerLiveWalletClearingBridge,
+  type WalletSpendPolicyCaps
+} from "../plugins/clearingRuntimeHooks.ts"
 import { createWalletWorkspaceTools } from "../wallet/walletTools.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import {
@@ -198,3 +208,144 @@ export const walletCapabilities: WalletCapabilities = {
     return runWalletCli(argv)
   }
 }
+
+function toWalletSpendPolicyCaps(
+  snap: ReturnType<ReturnType<typeof getPsionicWalletRuntime>["getSnapshot"]>
+): WalletSpendPolicyCaps {
+  return {
+    autoApproveMaxSats: snap.policy.autoApproveMaxSats,
+    maxSingleSendSats: snap.policy.maxSingleSendSats,
+    dailySpendLimitSats: snap.policy.dailySpendLimitSats,
+    allowOnchainWithdraw: snap.policy.allowOnchainWithdraw,
+    spentLast24hSats: snap.spentLast24hSats,
+    remainingDailySats: snap.remainingDailySats,
+    balanceSats: snap.balanceSats,
+    initialized: snap.initialized
+  }
+}
+
+interface ExtendedWalletSendCommitment {
+  readonly paymentId?: string | undefined
+  readonly txId?: string | undefined
+  readonly preimageHex?: string | undefined
+  readonly paymentHash?: string | undefined
+  readonly status?: string | undefined
+}
+
+function extractVerified64HexCommitment(sent: ExtendedWalletSendCommitment): string | undefined {
+  for (const raw of [sent.preimageHex, sent.txId, sent.paymentHash, sent.paymentId]) {
+    if (typeof raw !== "string") continue
+    const clean = raw.trim().toLowerCase()
+    if (isNonZeroLowerHex64(clean)) {
+      return clean
+    }
+  }
+  return undefined
+}
+
+const liveSparkRailDriver: X402PaymentRailDriver = {
+  async payChallenge(req) {
+    const rt = getPsionicWalletRuntime()
+    const snap = rt.getSnapshot()
+    if (!snap.initialized || !req.invoice) {
+      return {
+        ok: false,
+        reason: "Live Spark wallet not initialized or x402 challenge missing invoice."
+      }
+    }
+    const amountSats = Math.max(1, Math.ceil(req.quotedMsat / 1_000))
+    const paid = await rt.send({
+      destination: req.invoice,
+      amountSats,
+      source: "agent_tool",
+      idempotencyKey: `x402:${req.bindingDigest}`,
+      comment: `x402 ${req.pluginId}`
+    })
+    if (paid.status === "failed") {
+      return {
+        ok: false,
+        reason: `Spark x402 payment '${paid.paymentId}' failed.`
+      }
+    }
+    const rawPre = ((paid as ExtendedWalletSendCommitment).preimageHex ?? "").trim().toLowerCase()
+    if (!isNonZeroLowerHex64(rawPre)) {
+      return {
+        ok: false,
+        reason: `Spark payment '${paid.txId ?? paid.paymentId}' completed without a verified 64-hex HTLC preimage.`
+      }
+    }
+    return {
+      ok: true,
+      preimageHex: rawPre,
+      settledAtSeconds: Math.max(1, Math.floor(Date.now() / 1_000))
+    }
+  }
+}
+
+const liveSparkPayoutSettlementDriver: AuthorPayoutSettlementDriver = {
+  async settleAuthorPayout(req) {
+    const rt = getPsionicWalletRuntime()
+    const snap = rt.getSnapshot()
+    if (process.env["OA_LIVE_SPARK_SETTLE"] !== "1" || !snap.initialized) {
+      return {
+        realBitcoinMoved: false,
+        settledAt: 0,
+        settlementCommitment: ""
+      }
+    }
+    const sent = await rt.send({
+      destination: req.authorPubkey,
+      amountSats: req.amountSat,
+      source: "agent_tool",
+      idempotencyKey: `royalty:${req.payoutId}`,
+      comment: `royalty ${req.payoutId}`
+    })
+    const commitment =
+      sent.status === "completed"
+        ? extractVerified64HexCommitment(sent as ExtendedWalletSendCommitment)
+        : undefined
+    if (commitment) {
+      return {
+        realBitcoinMoved: true,
+        settledAt: Math.max(1, Math.floor(Date.now() / 1_000)),
+        settlementCommitment: commitment
+      }
+    }
+    return {
+      realBitcoinMoved: false,
+      settledAt: 0,
+      settlementCommitment: ""
+    }
+  }
+}
+
+let sharedWalletRoyaltySweeper: AuthorRoyaltySweeper | undefined
+
+registerLiveWalletClearingBridge({
+  isEnabled: () => isWalletFeatureEnabled(effectivePsionicVersion()),
+  getSpendPolicyCaps: () => {
+    if (!isWalletFeatureEnabled(effectivePsionicVersion())) return undefined
+    try {
+      return toWalletSpendPolicyCaps(getPsionicWalletRuntime().getSnapshot())
+    } catch {
+      return undefined
+    }
+  },
+  subscribeSpendPolicy: (listener) => {
+    if (!isWalletFeatureEnabled(effectivePsionicVersion())) return () => {}
+    return getPsionicWalletRuntime().subscribe((snap) => {
+      listener(toWalletSpendPolicyCaps(snap))
+    })
+  },
+  getOptionalRailDriver: () =>
+    process.env["OA_LIVE_SPARK_SETTLE"] === "1" ? liveSparkRailDriver : undefined,
+  getOptionalPayoutSettlementDriver: () =>
+    process.env["OA_LIVE_SPARK_SETTLE"] === "1" ? liveSparkPayoutSettlementDriver : undefined,
+  getSharedRoyaltySweeper: () => {
+    if (!isWalletFeatureEnabled(effectivePsionicVersion())) return undefined
+    sharedWalletRoyaltySweeper ??= new AuthorRoyaltySweeper({
+      settlementDriver: liveSparkPayoutSettlementDriver
+    })
+    return sharedWalletRoyaltySweeper
+  }
+})

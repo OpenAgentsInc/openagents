@@ -16,6 +16,7 @@ import {
   type SessionContextDeltaSnapshot
 } from "@openagentsinc/agent/psionic-engine/context/sessionContextDelta.ts"
 import type { ModWorkerSupervisor } from "@openagentsinc/agent/plugin/modWorker.ts"
+import type { RollbackToolRegistry } from "@openagentsinc/agent/plugin/rollbackRegistry.ts"
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 import * as Effect from "effect/Effect"
@@ -65,6 +66,7 @@ import {
   CORE_PLUGIN_IDS,
   type SessionActivePluginSnapshot
 } from "../plugins/corePluginContributors.ts"
+import { resolveSessionRollbackRegistryForSupervisor } from "../plugins/clearingRuntimeHooks.ts"
 import { buildPluginOwnedBaseSystemPrompt } from "../plugins/corePromptContributors.ts"
 import {
   formatCompactionImmuneGotchasBlock,
@@ -967,14 +969,22 @@ export function createSessionTeamAndSubagentSubsystems(deps: {
           }
           const fallbackBatchTool = createExecuteBatchWorkspaceTool(sharedBatchOptions)
           let cachedSupervisor: ModWorkerSupervisor | undefined
+          let cachedRollbackRegistry: RollbackToolRegistry | undefined
           let cachedWorkerBatchTool: ExecuteBatchWorkspaceTool | undefined
           const resolveActiveBatchTool = (): ExecuteBatchWorkspaceTool => {
             const sup = resolveModWorker()
             if (!sup) return fallbackBatchTool
-            if (sup !== cachedSupervisor || !cachedWorkerBatchTool) {
+            const rollbackRegistry = resolveSessionRollbackRegistryForSupervisor(sup)
+            if (
+              sup !== cachedSupervisor ||
+              rollbackRegistry !== cachedRollbackRegistry ||
+              !cachedWorkerBatchTool
+            ) {
               cachedSupervisor = sup
+              cachedRollbackRegistry = rollbackRegistry
               cachedWorkerBatchTool = createExecuteBatchWorkspaceTool({
                 ...sharedBatchOptions,
+                ...(rollbackRegistry ? { rollbackRegistry } : {}),
                 modWorker: sup
               })
             }

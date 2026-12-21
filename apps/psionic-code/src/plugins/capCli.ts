@@ -374,9 +374,7 @@ export const runCapCliEffect = (
 
     if (parsed.action === "list") {
       const all = options.registry.listCapabilities()
-      const filtered = parsed.namespace
-        ? all.filter((c) => c.namespace === parsed.namespace)
-        : all
+      const filtered = parsed.namespace ? all.filter((c) => c.namespace === parsed.namespace) : all
       if (parsed.json) {
         return {
           exitCode: 0,
@@ -391,9 +389,7 @@ export const runCapCliEffect = (
           stderr: ""
         }
       }
-      const lines = filtered.map(
-        (c) => `${c.namespace}.${c.name} — ${c.description}`
-      )
+      const lines = filtered.map((c) => `${c.namespace}.${c.name} — ${c.description}`)
       return {
         exitCode: 0,
         stdout: `${lines.join("\n")}\n`,
@@ -461,6 +457,9 @@ export const runCapCliEffect = (
   })
 
 const runCapCliBoundary = Effect.runPromiseWith(Context.empty())
+
+export const runPluginCliBoundary = <A, E>(eff: Effect.Effect<A, E>): Promise<A> =>
+  runCapCliBoundary(eff)
 
 export async function runCapCli(
   argv: ReadonlyArray<string>,
@@ -609,7 +608,8 @@ export async function runStandaloneCapCli(
               pluginId: entry.effectiveSnapshot.pluginId,
               namespace: entry.effectiveSnapshot.namespace,
               name: tool.name,
-              description: tool.description || `Capability ${entry.effectiveSnapshot.namespace}.${tool.name}`,
+              description:
+                tool.description || `Capability ${entry.effectiveSnapshot.namespace}.${tool.name}`,
               inputSchema: AnyJsonStructSchema,
               pricing: {
                 priceMsat: entry.effectiveSnapshot.pricing.priceMsat,

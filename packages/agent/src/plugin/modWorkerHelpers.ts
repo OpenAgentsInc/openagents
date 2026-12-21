@@ -138,6 +138,7 @@ export interface PendingReqEntry {
   readonly reqId: number
   readonly pluginId: string
   readonly hookName: string
+  readonly worker?: import("node:worker_threads").Worker | undefined
   readonly handles?: OpaqueHandleTable | undefined
   readonly onBatchToolCall?:
     | ((

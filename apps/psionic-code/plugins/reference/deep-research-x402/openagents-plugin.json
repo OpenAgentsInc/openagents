@@ -8,8 +8,7 @@
   "license": "MITNC-1.0",
   "trustTier": "sandboxed-mod",
   "startupEstimatedTokens": 371,
-  "signerPubkey": "d937b34cc1a540ec739049c6abc153e1699888fb27c2e036646ba0c330ea779a",
-  "signatureEd25519": "9f20a21a3462e92fb21ff9c14030bdd275deb8d0389fd7016f0fe5d3b7880390c77d24205c453f102eaff7144b2389c2b371fcaa895fec29795654b9981c2000",
+  "signerPubkey": "071afb2099423e593661bbf5f3a6a81643780069bec22140d8febe9d17eb5ece",
   "dependencies": [
     {
       "pluginId": "openagents/citation-graph-index",
@@ -49,7 +48,7 @@
       {
         "id": "deep-research-mod",
         "entry": "mods/index.js",
-        "sha256": "95de53bff817e2172369ff3832806c416955d08401bd1e415c9516aa601bc5eb"
+        "sha256": "05afd3fc1046dd4b0f2f4af6f4717971c3e32de76e5a403732c5effcc5dea1d8"
       }
     ],
     "evalSuites": [
@@ -64,5 +63,6 @@
         "suiteDigest": "a75df104ae2b940f49be174f559564ac28290ff953a722cd2e347fbd6c31051c"
       }
     ]
-  }
+  },
+  "signatureEd25519": "51f7a21b0af1dd8df3f33dcd4231da744272bcfbbc680571a55bc4d685d45a0cdab2f1dbcaff96c573349e1186b578f2a2cf528d90d9505b07059ecd20cf5b02"
 }

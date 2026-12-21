@@ -1,0 +1,6 @@
+{
+  "id": "kubectl-ro",
+  "binaryName": "kubectl",
+  "allowedSubcommands": ["get", "describe", "logs", "top", "events"],
+  "rawCredentialsInChildEnv": 0
+}

@@ -8,8 +8,8 @@
   "license": "MITNC-1.0",
   "trustTier": "sandboxed-mod",
   "startupEstimatedTokens": 275,
-  "signerPubkey": "d937b34cc1a540ec739049c6abc153e1699888fb27c2e036646ba0c330ea779a",
-  "signatureEd25519": "8e98d91dde476bc9d862ab010250f26f3082ff30e47e464425effa1b19e25d4968cc3e553e6f265a93998e1c476039bcfc0838eb77547b2a9bc1e9d1c0cafc0e",
+  "signerPubkey": "0f9809fd1cdd9cc61197d239a6141b16c26a45209da7785946dce84ab26405d6",
+  "signatureEd25519": "c2c44528114854c3bdcce200528dbf0514c23d1ab33387c7b49a80c1de9e0278cadc96ba5df8306f09b82bb857909d3d1c410e9505fa880d63f0f6e965323705",
   "pricing": {
     "mode": "per-call",
     "priceUsdMicros": 1500,
@@ -35,7 +35,7 @@
       {
         "id": "browser-cdp-mod",
         "entry": "mods/index.js",
-        "sha256": "7c60b91919cbb29b7f90cd7191428ae2d0527ef9645236cb721b59b75d2f384a"
+        "sha256": "d14a93442491058d6a964deb5c3296292890c8c97829d52367ff9b1f2d0df7f3"
       }
     ],
     "evalSuites": [

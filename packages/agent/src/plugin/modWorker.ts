@@ -207,7 +207,7 @@ export interface ModWorkerSupervisor {
   readonly evictPluginEffect: (
     pluginId: string,
     reason?: "manual_revocation" | "security_violation"
-  ) => Effect.Effect<ModEvictionRecord>
+  ) => Effect.Effect<ModEvictionRecord, ModInvocationFailure>
   readonly mintFsHandle: (
     handles: OpaqueHandleTable,
     spec: Parameters<OpaqueHandleTable["mintFsHandle"]>[0]
@@ -261,6 +261,30 @@ export function createModWorkerSupervisor(
   const hookNameBySlot = new Map<number, string>()
   const evictedByPluginId = new Map<string, ModEvictionRecord>()
   const pendingReqs = new Map<number, PendingReqEntry>()
+  const inFlightBootWorkers = new Set<Worker>()
+
+  const getEvictionRecord = (pluginId: string): ModEvictionRecord | undefined => {
+    const direct = evictedByPluginId.get(pluginId)
+    if (direct) return direct
+    const hashIdx = pluginId.indexOf("#")
+    return hashIdx > 0 ? evictedByPluginId.get(pluginId.slice(0, hashIdx)) : undefined
+  }
+
+  const rejectStrandedWorkerRequests = (
+    targetWorker: Worker,
+    buildFailure: (req: PendingReqEntry) => ModInvocationFailure
+  ): void => {
+    const matching: Array<PendingReqEntry> = []
+    for (const [reqId, entry] of pendingReqs.entries()) {
+      if (!entry.worker || entry.worker === targetWorker) {
+        pendingReqs.delete(reqId)
+        matching.push(entry)
+      }
+    }
+    for (const req of matching) {
+      req.reject(buildFailure(req))
+    }
+  }
 
   let nextPluginSlot = 0
   let nextHookSlot = 1
@@ -514,6 +538,7 @@ export function createModWorkerSupervisor(
       reqId,
       pluginId,
       hookName,
+      worker,
       handles,
       ...(batchHooks?.onBatchToolCall ? { onBatchToolCall: batchHooks.onBatchToolCall } : {}),
       ...(batchHooks?.onBatchCheckpoint ? { onBatchCheckpoint: batchHooks.onBatchCheckpoint } : {}),
@@ -617,6 +642,12 @@ export function createModWorkerSupervisor(
   }
 
   const spawnFreshWorker = async (): Promise<Worker> => {
+    if (closed) {
+      throw new ModWorkerError({
+        code: "worker_closed",
+        message: "modWorker supervisor has been closed."
+      })
+    }
     const sabBuf = createSabWatchdogBuffer()
     activeSab = sabBuf
 
@@ -634,6 +665,7 @@ export function createModWorkerSupervisor(
         stackHeadroomFrames: options?.stackHeadroomFrames
       }
     })
+    inFlightBootWorkers.add(worker)
 
     const bootGate = makeDeferredPromise<void>()
     let booted = false
@@ -665,32 +697,94 @@ export function createModWorkerSupervisor(
         return
       }
       if ((activeWorker === worker || activeWorker === null) && !handlingHang) {
-        const stranded = Array.from(pendingReqs.values())
-        pendingReqs.clear()
         if (activeWorker === worker) {
           activeWorker = null
           stopWatchdogTimer()
         }
         activeBootPromise = null
-        for (const req of stranded) {
-          req.reject(
+        rejectStrandedWorkerRequests(
+          worker,
+          (req) =>
             new ModWorkerError({
               code: "worker_crashed",
               pluginId: req.pluginId,
               hookName: req.hookName,
               message: err instanceof Error ? err.message : String(err)
             })
-          )
-        }
+        )
       }
     })
-    await bootGate.promise
-
-    for (const rec of pluginsById.values()) {
-      if (evictedByPluginId.has(rec.pluginId)) {
-        continue
+    worker.once("exit", (exitCode) => {
+      inFlightBootWorkers.delete(worker)
+      if (!booted) {
+        booted = true
+        bootGate.reject(
+          new ModWorkerError({
+            code: closed ? "worker_closed" : "worker_crashed",
+            message: closed
+              ? "modWorker closed."
+              : `modWorker exited during boot (code ${exitCode}).`
+          })
+        )
+        return
       }
-      await loadPluginOntoSpecificWorker(worker, rec)
+      if (activeWorker === worker && !handlingHang) {
+        activeWorker = null
+        stopWatchdogTimer()
+        activeBootPromise = null
+      }
+      if (!handlingHang) {
+        rejectStrandedWorkerRequests(worker, (req) =>
+          closed
+            ? new ModWorkerError({
+                code: "worker_closed",
+                pluginId: req.pluginId,
+                hookName: req.hookName,
+                message: "modWorker closed."
+              })
+            : new ModWorkerError({
+                code: "worker_crashed",
+                pluginId: req.pluginId,
+                hookName: req.hookName,
+                message: `modWorker exited (code ${exitCode}).`
+              })
+        )
+      }
+    })
+
+    try {
+      await bootGate.promise
+      if (closed) {
+        await worker.terminate().catch(() => 0)
+        throw new ModWorkerError({
+          code: "worker_closed",
+          message: "modWorker supervisor has been closed."
+        })
+      }
+
+      for (const rec of pluginsById.values()) {
+        if (closed) {
+          await worker.terminate().catch(() => 0)
+          throw new ModWorkerError({
+            code: "worker_closed",
+            message: "modWorker supervisor has been closed."
+          })
+        }
+        if (getEvictionRecord(rec.pluginId)) {
+          continue
+        }
+        await loadPluginOntoSpecificWorker(worker, rec)
+      }
+
+      if (closed) {
+        await worker.terminate().catch(() => 0)
+        throw new ModWorkerError({
+          code: "worker_closed",
+          message: "modWorker supervisor has been closed."
+        })
+      }
+    } finally {
+      inFlightBootWorkers.delete(worker)
     }
 
     activeWorker = worker
@@ -749,6 +843,12 @@ export function createModWorkerSupervisor(
       )
     }
     return activeBootPromise.then(() => {
+      if (closed) {
+        throw new ModWorkerError({
+          code: "worker_closed",
+          message: "modWorker supervisor has been closed."
+        })
+      }
       if (!activeWorker) {
         throw new ModWorkerError({
           code: "worker_crashed",
@@ -760,7 +860,7 @@ export function createModWorkerSupervisor(
   }
 
   const assertNotEvicted = (pluginId: string): void => {
-    const evicted = evictedByPluginId.get(pluginId)
+    const evicted = getEvictionRecord(pluginId)
     if (evicted) {
       throw new ModQuarantinedError({
         pluginId,
@@ -1009,9 +1109,12 @@ export function createModWorkerSupervisor(
         ? (() => {
             assertNotEvicted(input.pluginId)
             const single = pluginsById.get(input.pluginId)
-            return single ? [single] : []
+            if (single) return [single]
+            return Array.from(pluginsById.values()).filter(
+              (r) => r.pluginId.startsWith(`${input.pluginId}#`) && !getEvictionRecord(r.pluginId)
+            )
           })()
-        : Array.from(pluginsById.values()).filter((r) => !evictedByPluginId.has(r.pluginId))
+        : Array.from(pluginsById.values()).filter((r) => !getEvictionRecord(r.pluginId))
 
       for (const rec of targetRecords) {
         const matchingHooks = rec.hooks.filter((h) => h.stage === input.stage)
@@ -1143,22 +1246,57 @@ export function createModWorkerSupervisor(
     pluginId: string,
     reason: "manual_revocation" | "security_violation" = "manual_revocation"
   ): Promise<ModEvictionRecord> => {
+    const evictedAtMs = Date.now()
     const record: ModEvictionRecord = {
       pluginId,
       reason,
-      evictedAtMs: Date.now()
+      evictedAtMs
     }
     evictedByPluginId.set(pluginId, record)
+    let matchedRegistered = pluginsById.has(pluginId)
+    for (const regKey of pluginsById.keys()) {
+      if (regKey.startsWith(`${pluginId}#`)) {
+        matchedRegistered = true
+        evictedByPluginId.set(regKey, {
+          pluginId: regKey,
+          reason,
+          evictedAtMs
+        })
+      }
+    }
     options?.onPluginEvicted?.(record)
-    if (activeWorker && pluginsById.has(pluginId)) {
+    if (closed) {
+      return record
+    }
+    if (activeWorker && matchedRegistered) {
       const old = activeWorker
       activeWorker = null
       activeBootPromise = null
       stopWatchdogTimer()
+      rejectStrandedWorkerRequests(old, (req) =>
+        req.pluginId === pluginId || req.pluginId.startsWith(`${pluginId}#`)
+          ? new ModQuarantinedError({
+              pluginId: req.pluginId,
+              reason,
+              evictedAtMs,
+              message: `Plugin '${req.pluginId}' was evicted while '${req.hookName}' was in flight (${reason}).`
+            })
+          : new ModWorkerError({
+              code: "worker_crashed",
+              pluginId: req.pluginId,
+              hookName: req.hookName,
+              message: `Worker restarted because sibling plugin '${pluginId}' was evicted.`
+            })
+      )
       await old.terminate().catch(() => 0)
       totalRespawns += 1
       if (!closed) {
-        await ensureWorkerReady()
+        await ensureWorkerReady().catch((err) => {
+          if (closed || (err instanceof ModWorkerError && err.code === "worker_closed")) {
+            return
+          }
+          throw err
+        })
       }
     }
     return record
@@ -1169,6 +1307,8 @@ export function createModWorkerSupervisor(
     closed = true
     stopWatchdogTimer()
     const w = activeWorker
+    const booting = Array.from(inFlightBootWorkers)
+    inFlightBootWorkers.clear()
     activeWorker = null
     activeBootPromise = null
     const stranded = Array.from(pendingReqs.values())
@@ -1185,6 +1325,11 @@ export function createModWorkerSupervisor(
     }
     if (w) {
       await w.terminate().catch(() => 0)
+    }
+    for (const bw of booting) {
+      if (bw !== w) {
+        await bw.terminate().catch(() => 0)
+      }
     }
   }
 
@@ -1224,9 +1369,10 @@ export function createModWorkerSupervisor(
       return rec ? structuredClone(rec.committedState) : undefined
     },
     listEvictedPlugins: () => Array.from(evictedByPluginId.values()),
-    isPluginEvicted: (pluginId) => evictedByPluginId.has(pluginId),
+    isPluginEvicted: (pluginId) => Boolean(getEvictionRecord(pluginId)),
     evictPlugin,
-    evictPluginEffect: (pluginId, reason) => Effect.promise(() => evictPlugin(pluginId, reason)),
+    evictPluginEffect: (pluginId, reason) =>
+      wrapSupervisorPromise(pluginId, "evict", () => evictPlugin(pluginId, reason)),
     mintFsHandle: (handles, spec) => runHostCapBoundary(handles.mintFsHandle(spec)),
     respawnCount: () => totalRespawns,
     close,

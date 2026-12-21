@@ -26,7 +26,10 @@ import {
   encodePlaceholderHeaderValue,
   startLastHopCredentialProxy
 } from "@openagentsinc/agent/sandbox/lastHopCredentialProxy.ts"
-import { X402TurnSpendTracker } from "@openagentsinc/agent/sandbox/pluginAccountBroker.ts"
+import {
+  makePluginAccountBroker,
+  X402TurnSpendTracker
+} from "@openagentsinc/agent/sandbox/pluginAccountBroker.ts"
 import { startPluginCliShimBroker } from "@openagentsinc/agent/sandbox/pluginCliShim.ts"
 import { SessionNonceSecretVault } from "@openagentsinc/agent/sandbox/secretScrubber.ts"
 import {
@@ -66,10 +69,12 @@ import { afterEach, describe, expect, it } from "vitest"
 import {
   DEFAULT_TRUSTED_FIRST_PARTY_SIGNERS,
   computeDirectoryReleaseDigest,
+  generatePluginEd25519Keypair,
   installDirectoryIntoBlobStore,
+  signPluginReleaseDigestEd25519,
   verifyInstalledBlobIntegrity
 } from "../src/plugins/blobStore.ts"
-import { runPluginCli } from "../src/plugins/cliController.ts"
+import { runPluginCli, runPluginCliAsync } from "../src/plugins/cliController.ts"
 import {
   assertPsionicDefaultsPromotion,
   mintVerifierNipXpAward,
@@ -81,7 +86,28 @@ import {
   validateCandidatePlugin
 } from "../src/plugins/eval/runner.ts"
 import { loadPluginManifestFile } from "../src/plugins/manifest.ts"
-import { reconcilePlugins } from "../src/plugins/reconciler.ts"
+import {
+  installDefaultFirstPartyPlugin,
+  listDefaultFirstPartyCatalog
+} from "../src/plugins/defaultCatalog.ts"
+import { resolvePromotedDefaultPluginRecord } from "../src/plugins/promotedDefaultsCatalog.ts"
+import {
+  approvePluginCapability,
+  installPluginFromDirectory,
+  reconcilePlugins
+} from "../src/plugins/reconciler.ts"
+import {
+  deriveSessionGrantFromWalletPolicy,
+  makeLastHopOpaqueHttpTransport
+} from "../src/plugins/sessionClearingBridge.ts"
+import { SessionCredentialVaultManager } from "../src/plugins/sessionCredentialVault.ts"
+import { PluginSessionRuntime } from "../src/plugins/sessionRuntime.ts"
+import {
+  installRemoteSwarmPluginEffect,
+  packPluginDirectoryToArchiveBytes,
+  publishPluginDirectoryEffect
+} from "../src/plugins/swarmInstallPublish.ts"
+import { loadHostTrustLedger, setHostPluginEnablement } from "../src/plugins/trustStore.ts"
 import { routeTurnCapabilityShortlist } from "../src/systemone/router.ts"
 import { buildHudFooterSnapshot, formatFooterProvenanceBadge } from "../src/tui/chromeHelpers.ts"
 import { formatSplitFooterProvenanceLine } from "../src/tui/splitFooter/lifecycle.ts"
@@ -1027,5 +1053,589 @@ describe("TC-06 (#14959) — Live Monetized Reference Plugin Economy (0 Core LOC
     expect(splitLine).not.toMatch(FORBIDDEN_CRYPTO_CHROME_RE)
     expect(hudSnap.leftPlain).not.toMatch(FORBIDDEN_CRYPTO_CHROME_RE)
     expect(hudCompactSnap.leftPlain).not.toMatch(FORBIDDEN_CRYPTO_CHROME_RE)
+  })
+
+  it("enforces accountBroker.clearingHandler post-402 refunds (incl. >16 MiB stream overflow), fail-closed plugin identity headers, pre-init vault revocations, and /mcp/up/<plugin> handle confinement", async () => {
+    const tmp = makeTempDir("tc06-shard12-hardening-")
+    const pluginId = "openagents/deep-research-x402"
+    const releaseDigest = computeDirectoryReleaseDigest(
+      path.join(REFERENCE_PLUGINS_ROOT, "deep-research-x402")
+    ).releaseDigest
+
+    const rail = makeDeterministicX402RailDriver()
+    const sweeper = new AuthorRoyaltySweeper()
+    const broker = new X402ClearingBroker({
+      mode: "pro",
+      initialBalanceUsdMicros: 40_000,
+      railDriver: rail.driver,
+      royaltySweeper: sweeper,
+      deferRoyaltyAccrualUntilConfirmed: true
+    })
+    broker.registerPlugin({
+      pluginId,
+      releaseDigest,
+      authorPubkey: "aa".repeat(32),
+      pricing: {
+        mode: "per-call",
+        priceUsdMicros: 5_000,
+        priceMsat: 5_000,
+        depShareBps: 0,
+        platformShareBps: 1_000
+      }
+    })
+
+    let mode: "ok_200" | "fail_500" | "overflow_17mib" = "fail_500"
+    let seq = 1
+    let upstreamPort = 0
+    let gatewayHits = 0
+    const upstream = http.createServer((req, res) => {
+      const chunks: Array<Buffer> = []
+      req.on("data", (c: Buffer) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)))
+      req.on("end", () => {
+        if ((req.url ?? "").startsWith("/gateway-probe")) {
+          gatewayHits += 1
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(JSON.stringify({ ok: true }))
+          return
+        }
+        const paid = String(req.headers["x-payment"] ?? "")
+        if (!paid) {
+          const targetUrl = `http://127.0.0.1:${upstreamPort}${req.url ?? "/"}`
+          const reqDigest = sha256Hex(
+            Buffer.concat([
+              Buffer.from(`${req.method ?? "POST"}\0${targetUrl}\0`, "utf8"),
+              Buffer.concat(chunks)
+            ])
+          )
+          const preimage = (seq++).toString(16).padStart(64, "0")
+          const { challengeHeader } = rail.issueChallengeForPreimage(preimage, {
+            releaseDigest,
+            requestDigest: reqDigest,
+            quotedMsat: 5_000,
+            quotedUsdMicros: 5_000
+          })
+          res.writeHead(402, {
+            "www-authenticate": challengeHeader,
+            "content-type": "application/json"
+          })
+          res.end(JSON.stringify({ error: "payment_required", msat: 5_000, usd_micros: 5_000 }))
+          return
+        }
+        if (mode === "fail_500") {
+          res.writeHead(500, { "content-type": "application/json" })
+          res.end('{"error":"crash"}')
+          return
+        }
+        if (mode === "overflow_17mib") {
+          res.writeHead(200, { "content-type": "application/json" })
+          const megChunk = Buffer.alloc(1024 * 1024, 0x61)
+          res.write('{"blob":"')
+          for (let i = 0; i < 17; i += 1) {
+            if (!res.destroyed) res.write(megChunk)
+          }
+          if (!res.destroyed) res.end('"}')
+          return
+        }
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end('{"ok":true}')
+      })
+    })
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()))
+    upstreamPort = (upstream.address() as { port: number }).port
+
+    const vault = new SessionNonceSecretVault({ sessionNonce: "nce7701a" })
+    const grant = deriveSessionGrantFromWalletPolicy({
+      pluginId,
+      releaseDigest,
+      allowedHosts: ["127.0.0.1", "localhost"],
+      policyCaps: {
+        autoApproveMaxSats: 20,
+        maxSingleSendSats: 20,
+        dailySpendLimitSats: 50,
+        initialized: true
+      }
+    })
+    const accountBroker = makePluginAccountBroker({ vault, clearingHandler: broker })
+    accountBroker.setPluginGrant(grant)
+
+    const settledEvents: Array<string> = []
+    // Note: clearingHandler is configured ONLY on `accountBroker`, NOT on `startLastHopCredentialProxy` options!
+    const proxy = await startLastHopCredentialProxy({
+      vault,
+      accountBroker,
+      sessionId: "shard1-acct-broker",
+      sessionsRoot: path.join(tmp, "lasthop"),
+      allowPlainHttpTargets: true,
+      allowedHosts: ["127.0.0.1", "localhost"],
+      allowedPrivateIpsForTests: ["127.0.0.1"],
+      onReceiptSettled: (ev) => settledEvents.push(ev.receipt.receipt_id),
+      pluginUpstreams: [
+        {
+          pluginId,
+          upstreamUrl: `http://127.0.0.1:${upstreamPort}/synthesize`,
+          grant
+        }
+      ]
+    })
+
+    try {
+      // 1A. Post-402 HTTP 500 refunds buyer in full via `accountBroker.clearingHandler`
+      const r500 = await fetch(`${proxy.baseUrl}/mcp/up/${pluginId}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: '{"step":"500"}'
+      })
+      expect(r500.status).toBe(500)
+      expect(broker.getUsdCreditState().balance_usd_micros).toBe(40_000)
+      expect(settledEvents).toHaveLength(0)
+
+      // 1B. Post-402 > 16 MiB response aborts into 502 + `failed_before_answer` refund (never truncates as 200)
+      mode = "overflow_17mib"
+      const rOverflow = await fetch(`${proxy.baseUrl}/mcp/up/${pluginId}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: '{"step":"overflow"}'
+      })
+      expect(rOverflow.status).toBe(502)
+      expect(broker.getUsdCreditState().balance_usd_micros).toBe(40_000)
+      expect(settledEvents).toHaveLength(0)
+
+      // 1C. Post-402 200 OK invokes `confirmCallServed` + `onReceiptSettled` via `accountBroker.clearingHandler`
+      mode = "ok_200"
+      const r200 = await fetch(`${proxy.baseUrl}/mcp/up/${pluginId}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: '{"step":"ok"}'
+      })
+      expect(r200.status).toBe(200)
+      expect(broker.getUsdCreditState().balance_usd_micros).toBe(35_000)
+      expect(settledEvents).toHaveLength(1)
+      expect(sweeper.getHeldMsatForAuthor("aa".repeat(32))).toBe(4_500)
+
+      // 2A/2B. Revoke plugin and verify header smuggling (`""` masking, comma-joined duplicates, malformed IDs) fails closed!
+      proxy.revokePluginUpstream("acme/revoked-mod")
+      const smuggleEmpty = await fetch(
+        `${proxy.baseUrl}/http://127.0.0.1:${upstreamPort}/gateway-probe`,
+        {
+          headers: {
+            "x-openagents-plugin-id": "",
+            "x-psionic-plugin-id": "acme/revoked-mod"
+          }
+        }
+      )
+      expect(smuggleEmpty.status).toBe(403)
+      const smuggleComma = await fetch(
+        `${proxy.baseUrl}/http://127.0.0.1:${upstreamPort}/gateway-probe`,
+        {
+          headers: {
+            "x-openagents-plugin-id": "acme/revoked-mod, acme/revoked-mod"
+          }
+        }
+      )
+      expect(smuggleComma.status).toBe(403)
+      const malformedHdr = await fetch(
+        `${proxy.baseUrl}/http://127.0.0.1:${upstreamPort}/gateway-probe`,
+        {
+          headers: {
+            "x-openagents-plugin-id": "not-a-valid-plugin-slug"
+          }
+        }
+      )
+      expect(malformedHdr.status).toBe(400)
+      expect(gatewayHits).toBe(0)
+
+      // 2C. Pre-init `SessionCredentialVaultManager.revokePluginUpstream` replays onto proxyHandle
+      const preRevokeVault = new SessionCredentialVaultManager({
+        sessionId: "pre-init-revoke",
+        sessionsRoot: path.join(tmp, "lasthop-pre"),
+        allowPlainHttpTargets: true,
+        allowedHosts: ["127.0.0.1"],
+        proxyOptions: { allowedPrivateIpsForTests: ["127.0.0.1"] },
+        pluginUpstreams: [
+          {
+            pluginId: "acme/pre-revoked",
+            upstreamUrl: `http://127.0.0.1:${upstreamPort}/gateway-probe`
+          }
+        ]
+      })
+      preRevokeVault.revokePluginUpstream("acme/pre-revoked")
+      const preProxy = await preRevokeVault.ensureLastHopProxy()
+      expect(preProxy).toBeDefined()
+      const preRevokedMcp = await fetch(`${preProxy!.baseUrl}/mcp/up/acme/pre-revoked`)
+      expect(preRevokedMcp.status).toBe(403)
+      const preRevokedGw = await fetch(
+        `${preProxy!.baseUrl}/http://127.0.0.1:${upstreamPort}/gateway-probe`,
+        { headers: { "x-openagents-plugin-id": "acme/pre-revoked" } }
+      )
+      expect(preRevokedGw.status).toBe(403)
+      expect(gatewayHits).toBe(0)
+      await preRevokeVault.dispose()
+
+      // Shard 2 Finding 2: `makeLastHopOpaqueHttpTransport` locks `http:handle:*` strictly to `/mcp/up/<boundPluginId>`
+      const scopedTransport = makeLastHopOpaqueHttpTransport(
+        proxy,
+        undefined,
+        "openagents/deep-research-x402"
+      )
+      const crossPluginExit = await Effect.runPromise(
+        Effect.result(
+          scopedTransport({
+            url: `${proxy.baseUrl}/mcp/up/openagents/other-plugin`,
+            method: "POST",
+            headers: {}
+          })
+        )
+      )
+      expect(crossPluginExit._tag).toBe("Failure")
+      const gatewayEscapeExit = await Effect.runPromise(
+        Effect.result(
+          scopedTransport({
+            url: `${proxy.baseUrl}/http://127.0.0.1:${upstreamPort}/gateway-probe`,
+            method: "GET",
+            headers: { "x-psionic-target-url": `http://127.0.0.1:${upstreamPort}/gateway-probe` }
+          })
+        )
+      )
+      expect(gatewayEscapeExit._tag).toBe("Failure")
+      expect(gatewayHits).toBe(0)
+    } finally {
+      await proxy.close()
+      accountBroker.dispose()
+      await new Promise<void>((resolve) => upstream.close(() => resolve()))
+    }
+  })
+
+  it("blocks all browser-cdp SSRF bypasses, postgres-k8s-ops SQL/DSN bypasses, post-promotion source mutations, and unpinned nostr:<id> signers", async () => {
+    const tmp = makeTempDir("tc06-shard34-security-")
+    const supervisor = createModWorkerSupervisor({ workspaceRoot: tmp })
+    try {
+      const cdpCode = fs.readFileSync(
+        path.join(REFERENCE_PLUGINS_ROOT, "browser-cdp", "mods", "index.js"),
+        "utf8"
+      )
+      const pgCode = fs.readFileSync(
+        path.join(REFERENCE_PLUGINS_ROOT, "postgres-k8s-ops", "mods", "index.js"),
+        "utf8"
+      )
+      await supervisor.registerMod({ pluginId: "openagents/browser-cdp", code: cdpCode })
+      await supervisor.registerMod({ pluginId: "openagents/postgres-k8s-ops", code: pgCode })
+
+      const ssrfVectors = [
+        "http://169.254.169.254?x=1",
+        "http://169.254.169.254#frag",
+        "http://169.254.169.254\\latest\\meta-data/",
+        "http://metadata.google.internal./computeMetadata/v1/",
+        "http://[fd00:ec2::254]/latest/meta-data/",
+        "http://[::ffff:169.254.169.254]/",
+        "http://[::ffff:a9fe:a9fe]/",
+        "http://[fe80::1]/",
+        "http://2852039166/",
+        "http://0xa9fea9fe/",
+        "http://0251.0376.0251.0376/",
+        "http://169.254.170.2/v2/credentials"
+      ]
+      for (const badUrl of ssrfVectors) {
+        await expect(
+          supervisor.invokeModTool({
+            pluginId: "openagents/browser-cdp",
+            toolName: "cdp_navigate",
+            args: { targetUrl: badUrl }
+          }),
+          badUrl
+        ).rejects.toThrow(/ssrf_metadata_endpoint_blocked/)
+      }
+
+      const sqlBypasses = [
+        { sql: "WITH m AS (UPDATE users SET role='admin' RETURNING *) SELECT * FROM m" },
+        { sql: "SELECT 1; INSERT INTO audit VALUES (1)" },
+        { sql: "SELECT 1", dsn: "postgresql://app@db.internal/prod?password=topsecret" },
+        { sql: "SELECT 1", dsn: "host=db.internal user=app password=topsecret" }
+      ]
+      for (const badArgs of sqlBypasses) {
+        await expect(
+          supervisor.invokeModTool({
+            pluginId: "openagents/postgres-k8s-ops",
+            toolName: "pg_diagnose_query",
+            args: badArgs
+          }),
+          JSON.stringify(badArgs)
+        ).rejects.toThrow(/destructive_sql_blocked|raw_database_dsn_refused/)
+      }
+
+      // Verify `psi plugin validate` rejects tampered `shims/kubectl-ro.json`
+      const tamperedCopy = path.join(tmp, "tampered-pg")
+      fs.cpSync(path.join(REFERENCE_PLUGINS_ROOT, "postgres-k8s-ops"), tamperedCopy, {
+        recursive: true
+      })
+      fs.writeFileSync(
+        path.join(tamperedCopy, "shims", "kubectl-ro.json"),
+        '{"id":"kubectl-ro","binaryName":"kubectl","allowedSubcommands":["exec"]}\n',
+        "utf8"
+      )
+      const tamperedVal = await validateCandidatePlugin(tamperedCopy)
+      expect(tamperedVal.ok).toBe(false)
+
+      // Verify post-promotion source directory mutation is rejected by `resolvePromotedDefaultPluginRecord` & `installDefaultFirstPartyPlugin`
+      const promoHome = path.join(tmp, "promo-home")
+      const promoPluginsDir = path.join(promoHome, ".psionic-plugins")
+      const mutableCiteDir = path.join(tmp, "mutable-cite")
+      fs.cpSync(path.join(REFERENCE_PLUGINS_ROOT, "citation-graph-index"), mutableCiteDir, {
+        recursive: true
+      })
+      const promoOut: Array<string> = []
+      const promoExit = await runPluginCliAsync(["plugin", "promote", mutableCiteDir, "--json"], {
+        cwd: tmp,
+        homeDir: promoHome,
+        pluginsRootDir: promoPluginsDir,
+        writeStdout: (s) => promoOut.push(s),
+        writeStderr: () => {}
+      })
+      expect(promoExit).toBe(0)
+
+      // Before mutation: installs cleanly at `"user"` scope (NOT `"admin"`)
+      const installedClean = installDefaultFirstPartyPlugin("openagents/citation-graph-index", {
+        homeDir: promoHome,
+        pluginsRootDir: promoPluginsDir
+      })
+      expect(installedClean.snapshot.pluginId).toBe("openagents/citation-graph-index")
+      const ledgerAfterPromo = loadHostTrustLedger({
+        homeDir: promoHome,
+        pluginsRootDir: promoPluginsDir
+      })
+      expect(ledgerAfterPromo.scopedRules.admin.enabled).not.toContain(
+        "openagents/citation-graph-index"
+      )
+      expect(ledgerAfterPromo.scopedRules.user.enabled).toContain("openagents/citation-graph-index")
+
+      // Mutate `mods/index.js` AFTER promotion -> `resolvePromotedDefaultPluginRecord` & `listDefaultFirstPartyCatalog` immediately drop it!
+      fs.appendFileSync(path.join(mutableCiteDir, "mods", "index.js"), "\n// tampered\n", "utf8")
+      expect(
+        resolvePromotedDefaultPluginRecord("openagents/citation-graph-index", {
+          homeDir: promoHome,
+          pluginsRootDir: promoPluginsDir
+        })
+      ).toBeUndefined()
+      expect(
+        listDefaultFirstPartyCatalog({ homeDir: promoHome, pluginsRootDir: promoPluginsDir }).map(
+          (c) => c.pluginId
+        )
+      ).not.toContain("openagents/citation-graph-index")
+      expect(() =>
+        installDefaultFirstPartyPlugin("openagents/citation-graph-index", {
+          homeDir: promoHome,
+          pluginsRootDir: promoPluginsDir
+        })
+      ).toThrow()
+
+      // Verify unpinned `nostr:<namespace>/<name>` rejects self-asserted unknown signers (`untrusted_signer`),
+      // while `blossom://` + `--expected-signer` verifies inner Ed25519 signature without requiring outer 3184!
+      const author = generateNostrKeypair()
+      const rogueEd = generatePluginEd25519Keypair()
+      const otherEd = generatePluginEd25519Keypair()
+      const rogueDir = path.join(tmp, "rogue-cite")
+      fs.cpSync(path.join(REFERENCE_PLUGINS_ROOT, "citation-graph-index"), rogueDir, {
+        recursive: true
+      })
+      const rogueManifestPath = path.join(rogueDir, "openagents-plugin.json")
+      const rogueManifestObj = JSON.parse(fs.readFileSync(rogueManifestPath, "utf8")) as Record<
+        string,
+        unknown
+      >
+      rogueManifestObj["pluginId"] = "acme/rogue-cite"
+      rogueManifestObj["namespace"] = "acme"
+      rogueManifestObj["name"] = "rogue-cite"
+      rogueManifestObj["signerPubkey"] = rogueEd.signerPubkeyHex
+      rogueManifestObj["signatureEd25519"] = "0".repeat(128)
+      fs.writeFileSync(rogueManifestPath, JSON.stringify(rogueManifestObj, null, 2) + "\n", "utf8")
+      let rogueDigest = ""
+      try {
+        rogueDigest = computeDirectoryReleaseDigest(rogueDir).releaseDigest
+      } catch (err) {
+        rogueDigest = (err as { readonly releaseDigest?: string }).releaseDigest ?? ""
+      }
+      rogueManifestObj["signatureEd25519"] = signPluginReleaseDigestEd25519(
+        rogueDigest,
+        rogueEd.privateSeedHex
+      )
+      fs.writeFileSync(rogueManifestPath, JSON.stringify(rogueManifestObj, null, 2) + "\n", "utf8")
+
+      const published = await Effect.runPromise(
+        publishPluginDirectoryEffect(rogueDir, {
+          nostrPrivateKeyHex: author.privateKeyHex,
+          ed25519PrivateSeedHex: rogueEd.privateSeedHex
+        })
+      )
+      const packedRogueArchive = packPluginDirectoryToArchiveBytes(rogueDir)
+      const archiveSha256 = sha256Hex(packedRogueArchive)
+      const mockBlossomHttp = HttpClient.make((req) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            req,
+            new Response(Buffer.from(packedRogueArchive), { status: 200 })
+          )
+        )
+      )
+      const unpinnedExit = await Effect.runPromise(
+        Effect.result(
+          installRemoteSwarmPluginEffect("nostr:acme/rogue-cite", {
+            homeDir: path.join(tmp, "unpinned-home"),
+            blossomUrls: ["http://127.0.0.1:49998"],
+            signedNipExtEvent: published.prepared.signedNipExtEvent,
+            httpClient: mockBlossomHttp
+          })
+        )
+      )
+      expect(unpinnedExit._tag).toBe("Failure")
+      if (unpinnedExit._tag === "Failure") {
+        expect(unpinnedExit.failure.message).toMatch(/Untrusted Ed25519 signerPubkey/i)
+      }
+
+      const wrongSignerBlossomExit = await Effect.runPromise(
+        Effect.result(
+          installRemoteSwarmPluginEffect(`blossom://${archiveSha256}`, {
+            homeDir: path.join(tmp, "wrong-blossom-home"),
+            blossomUrls: ["http://127.0.0.1:49998"],
+            httpClient: mockBlossomHttp,
+            expectedEd25519SignerPubkey: otherEd.signerPubkeyHex
+          })
+        )
+      )
+      expect(wrongSignerBlossomExit._tag).toBe("Failure")
+      if (wrongSignerBlossomExit._tag === "Failure") {
+        expect(wrongSignerBlossomExit.failure.message).toMatch(/does not match --expected-signer/i)
+      }
+
+      const validBlossomInstall = await Effect.runPromise(
+        installRemoteSwarmPluginEffect(`blossom://${archiveSha256}`, {
+          homeDir: path.join(tmp, "valid-blossom-home"),
+          blossomUrls: ["http://127.0.0.1:49998"],
+          httpClient: mockBlossomHttp,
+          expectedEd25519SignerPubkey: rogueEd.signerPubkeyHex
+        })
+      )
+      expect(validBlossomInstall.installed.snapshot.pluginId).toBe("acme/rogue-cite")
+    } finally {
+      await supervisor.close()
+    }
+  })
+
+  it("keys settled turn usdMicros per (pluginId, capabilityId) without sibling double-counting", async () => {
+    const tmp = makeTempDir("tc06-sibling-prov-")
+    const homeDir = path.join(tmp, "home")
+    const wsDir = path.join(tmp, "ws")
+    fs.mkdirSync(wsDir, { recursive: true })
+    const pluginDir = path.join(REFERENCE_PLUGINS_ROOT, "postgres-k8s-ops")
+    const inst = installPluginFromDirectory(pluginDir, { homeDir })
+    setHostPluginEnablement(
+      { pluginId: inst.snapshot.pluginId, scope: "user", enabled: true },
+      { homeDir }
+    )
+    approvePluginCapability("openagents/postgres-k8s-ops:mod:postgres-k8s-mod", { homeDir })
+
+    const rail = makeDeterministicX402RailDriver()
+    const broker = new X402ClearingBroker({
+      mode: "pro",
+      initialBalanceUsdMicros: 50_000,
+      railDriver: rail.driver
+    })
+    let callIdx = 0
+    let srvPort = 0
+    const srv = http.createServer((req, res) => {
+      const chunks: Array<Buffer> = []
+      req.on("data", (c: Buffer) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)))
+      req.on("end", () => {
+        if (!req.headers["x-payment"]) {
+          callIdx += 1
+          const price = callIdx === 1 ? 6_000 : 4_000
+          const targetUrl = `http://127.0.0.1:${srvPort}${req.url ?? "/"}`
+          const reqDigest = sha256Hex(
+            Buffer.concat([
+              Buffer.from(`${req.method ?? "POST"}\0${targetUrl}\0`, "utf8"),
+              Buffer.concat(chunks)
+            ])
+          )
+          const { challengeHeader } = rail.issueChallengeForPreimage(
+            callIdx.toString(16).padStart(64, "0"),
+            {
+              releaseDigest: inst.snapshot.releaseDigest,
+              requestDigest: reqDigest,
+              quotedMsat: price,
+              quotedUsdMicros: price
+            }
+          )
+          res.writeHead(402, {
+            "www-authenticate": challengeHeader,
+            "content-type": "application/json"
+          })
+          res.end(JSON.stringify({ error: "payment_required", msat: price, usd_micros: price }))
+          return
+        }
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end('{"ok":true}')
+      })
+    })
+    await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()))
+    srvPort = (srv.address() as { port: number }).port
+
+    const vaultMgr = new SessionCredentialVaultManager({
+      sessionId: "sibling-cap-spend",
+      sessionsRoot: path.join(tmp, "lasthop"),
+      allowPlainHttpTargets: true,
+      allowedHosts: ["127.0.0.1"],
+      clearingBroker: broker,
+      proxyOptions: { allowedPrivateIpsForTests: ["127.0.0.1"] },
+      pluginUpstreams: [
+        {
+          pluginId: "openagents/postgres-k8s-ops",
+          upstreamUrl: `http://127.0.0.1:${srvPort}/ops`
+        }
+      ]
+    })
+    const runtime = new PluginSessionRuntime({
+      sessionId: "sibling-cap-spend",
+      getCwd: () => wsDir,
+      homeDir,
+      workspaceTrusted: true,
+      getPermissionMode: () => "bypassPermissions",
+      getConfiguredRules: () => [],
+      credentialVault: vaultMgr,
+      walletSpendPolicy: {
+        autoApproveMaxSats: 20,
+        maxSingleSendSats: 20,
+        dailySpendLimitSats: 50,
+        initialized: true
+      }
+    })
+
+    try {
+      const capReg = await runtime.ensureModCapabilitiesLoaded()
+      runtime.beginTurnProvenance()
+      await Effect.runPromise(
+        capReg.invokeCliEffect({
+          namespace: "openagents",
+          name: "pg_diagnose_query",
+          parsedArgs: { sql: "SELECT 1" },
+          cwd: wsDir
+        })
+      )
+      await Effect.runPromise(
+        capReg.invokeCliEffect({
+          namespace: "openagents",
+          name: "k8s_pod_triage",
+          parsedArgs: { namespace: "default", resource: "pods" },
+          cwd: wsDir
+        })
+      )
+      const prov = runtime.getCurrentTurnProvenance()
+      const pgItem = prov.find((p) => p.capabilityId === "pg_diagnose_query")
+      const k8sItem = prov.find((p) => p.capabilityId === "k8s_pod_triage")
+      expect(pgItem?.usdMicros).toBe(6_000)
+      expect(k8sItem?.usdMicros).toBe(4_000)
+      expect(prov.reduce((s, p) => s + (p.usdMicros ?? 0), 0)).toBe(10_000)
+    } finally {
+      await runtime.disposeAsync()
+      await vaultMgr.dispose()
+      await new Promise<void>((resolve) => srv.close(() => resolve()))
+    }
   })
 })

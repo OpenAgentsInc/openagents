@@ -82,10 +82,7 @@ export class SwarmPluginFetchError extends Schema.TaggedError<SwarmPluginFetchEr
   }
 ) {}
 
-export type VerifiedArchiveSourceKind =
-  | "blossom_http"
-  | "pirateface_webseed"
-  | "bep52_swarm_peer"
+export type VerifiedArchiveSourceKind = "blossom_http" | "pirateface_webseed" | "bep52_swarm_peer"
 
 export interface SwarmBep52PeerTransferRequest {
   readonly releaseDigest: string
@@ -97,10 +94,7 @@ export interface SwarmBep52PeerTransferRequest {
 export interface SwarmBep52PeerTransferDriver {
   readonly downloadFromSwarmPeer: (
     request: SwarmBep52PeerTransferRequest
-  ) =>
-    | Effect.Effect<Uint8Array, SwarmPluginFetchError>
-    | Promise<Uint8Array>
-    | Uint8Array
+  ) => Effect.Effect<Uint8Array, SwarmPluginFetchError> | Promise<Uint8Array> | Uint8Array
 }
 
 export interface SwarmPluginSeederDriver {
@@ -306,10 +300,7 @@ export function verifyFetchedPluginArchiveBytes(input: {
   }
 
   const bep52PiecesRoot = computeBep52PiecesRootHex(input.bytes)
-  if (
-    input.expectedBep52PiecesRoot != null &&
-    input.expectedBep52PiecesRoot.trim() !== ""
-  ) {
+  if (input.expectedBep52PiecesRoot != null && input.expectedBep52PiecesRoot.trim() !== "") {
     const cleanRoot = input.expectedBep52PiecesRoot.trim().toLowerCase()
     if (cleanRoot !== bep52PiecesRoot) {
       throw new SwarmPluginFetchError({
@@ -536,9 +527,7 @@ const resolvePluginSwarmLocatorEffect = (input: {
                 },
                 webSeeds: [],
                 trackers:
-                  listing.trackers.length > 0
-                    ? listing.trackers
-                    : [...DEFAULT_NOSTRFACE_TRACKERS]
+                  listing.trackers.length > 0 ? listing.trackers : [...DEFAULT_NOSTRFACE_TRACKERS]
               }
             }
           }
@@ -547,10 +536,7 @@ const resolvePluginSwarmLocatorEffect = (input: {
     }
 
     // Tier 3: Manifest-embedded `bep52InfohashV2`
-    if (
-      input.manifest?.bep52InfohashV2 &&
-      isNonZeroLowerHex64(input.manifest.bep52InfohashV2)
-    ) {
+    if (input.manifest?.bep52InfohashV2 && isNonZeroLowerHex64(input.manifest.bep52InfohashV2)) {
       return {
         locator: {
           piecesRoot: input.manifest.bep52InfohashV2,
@@ -643,16 +629,16 @@ export const fetchPluginArchiveEffect = (
         return yield* new SwarmPluginFetchError({
           code: "nostr_event_invalid",
           releaseDigest: expectedDigest,
-          message: sigRes.ok
-            ? `Expected kind:${NIP_EXT_MANIFEST_KIND} Nostr event.`
-            : sigRes.reason
+          message: sigRes.ok ? `Expected kind:${NIP_EXT_MANIFEST_KIND} Nostr event.` : sigRes.reason
         })
       }
     }
 
     const maxBytes = input.maxArchiveBytes ?? DEFAULT_MAX_PLUGIN_ARCHIVE_BYTES
     const expectedSig =
-      input.signatureEd25519 ?? validatedManifest?.signatureEd25519 ?? null
+      input.signatureEd25519 !== undefined
+        ? input.signatureEd25519
+        : (validatedManifest?.signatureEd25519 ?? null)
     const expectedBep52Root =
       input.expectedBep52PiecesRoot ?? validatedManifest?.bep52InfohashV2 ?? null
 
@@ -721,9 +707,7 @@ export const fetchPluginArchiveEffect = (
         lastVerifyOrFetchError = httpRes.failure
         continue
       }
-      const verifyRes = yield* Effect.result(
-        tryAcceptBytes(httpRes.success, "blossom_http", url)
-      )
+      const verifyRes = yield* Effect.result(tryAcceptBytes(httpRes.success, "blossom_http", url))
       if (verifyRes._tag === "Success") {
         return verifyRes.success
       }
@@ -1010,7 +994,8 @@ export function prepareNipExtSwarmSeedBundle(
   if (!isValidPluginId(input.pluginId) || !isValidSemver(input.version)) {
     throw new SwarmPluginFetchError({
       code: "invalid_manifest",
-      message: "prepareNipExtSwarmSeedBundle requires valid <namespace>/<name> pluginId and semver version."
+      message:
+        "prepareNipExtSwarmSeedBundle requires valid <namespace>/<name> pluginId and semver version."
     })
   }
   const releaseDigest = sha256Hex(input.archiveBytes)
@@ -1023,9 +1008,7 @@ export function prepareNipExtSwarmSeedBundle(
   const archiveFileName =
     input.archiveFileName ?? `${input.pluginId.replace("/", "-")}-${input.version}.tar.zst`
   const trackers =
-    input.trackers && input.trackers.length > 0
-      ? input.trackers
-      : [...DEFAULT_NOSTRFACE_TRACKERS]
+    input.trackers && input.trackers.length > 0 ? input.trackers : [...DEFAULT_NOSTRFACE_TRACKERS]
   const pubkey = getPublicKeyHex(input.nostrPrivateKeyHex)
 
   const nip35Tags: Array<Array<string>> = [

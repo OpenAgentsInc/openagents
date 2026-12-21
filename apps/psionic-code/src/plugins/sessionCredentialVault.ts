@@ -13,12 +13,19 @@
  * - Scrubs plaintext, URL-encoded, Base64, Base64url, and Hex secret variants from all tool
  *   outputs (`content`, `preview`, `rawOutput`) before LLM ingestion.
  */
+import { AuthorRoyaltySweeper } from "@openagentsinc/agent/clearing/authorRoyaltySweeper.ts"
+import {
+  X402ClearingBroker,
+  type X402PaymentRailDriver
+} from "@openagentsinc/agent/clearing/x402Broker.ts"
 import {
   startLastHopCredentialProxy,
   type LastHopCredentialProxyHandle,
   type LastHopCredentialProxyOptions,
+  type LastHopReceiptSettledCallback,
   type PluginMcpUpstreamConfig
 } from "@openagentsinc/agent/sandbox/lastHopCredentialProxy.ts"
+import { X402TurnSpendTracker } from "@openagentsinc/agent/sandbox/pluginAccountBroker.ts"
 import { isSensitiveEnvKey } from "@openagentsinc/agent/sandbox/secretScrub.ts"
 import {
   scrubSecretsWithIntervals,
@@ -32,6 +39,8 @@ import type {
   WorkspaceToolOutput,
   WorkspaceToolSandboxOptions
 } from "@openagentsinc/agent/tools/workspace/types.ts"
+import type { PluginGrantRecord } from "@openagentsinc/shared/plugin-vnext.ts"
+import { getLiveWalletClearingBridge, type WalletSpendPolicyCaps } from "./clearingRuntimeHooks.ts"
 
 export interface SessionSecretSpec {
   readonly value: string
@@ -50,6 +59,14 @@ export interface SessionCredentialVaultOptions {
   readonly allowedHosts?: ReadonlyArray<string> | undefined
   readonly allowPlainHttpTargets?: boolean | undefined
   readonly pluginUpstreams?: ReadonlyArray<PluginMcpUpstreamConfig> | undefined
+  readonly clearingBroker?: X402ClearingBroker | undefined
+  readonly spendTracker?: X402TurnSpendTracker | undefined
+  readonly walletSpendPolicy?: WalletSpendPolicyCaps | undefined
+  readonly railDriver?: X402PaymentRailDriver | undefined
+  readonly royaltySweeper?: AuthorRoyaltySweeper | undefined
+  readonly initialBalanceUsdMicros?: number | undefined
+  readonly monthlyCapUsdMicros?: number | undefined
+  readonly onReceiptSettled?: LastHopReceiptSettledCallback | undefined
   readonly proxyOptions?: Omit<LastHopCredentialProxyOptions, "vault"> | undefined
 }
 
@@ -88,6 +105,13 @@ export class SessionCredentialVaultManager {
   private proxyHandle: LastHopCredentialProxyHandle | undefined
   private proxyInitPromise: Promise<LastHopCredentialProxyHandle | undefined> | null = null
   private pendingUpstreams: Array<PluginMcpUpstreamConfig>
+  private readonly upstreamsByKey = new Map<string, PluginMcpUpstreamConfig>()
+  private readonly baseGrantByKey = new Map<string, PluginGrantRecord | undefined>()
+  private readonly revokedPluginIds = new Set<string>()
+  private clearingBrokerInstance: X402ClearingBroker | undefined
+  private spendTrackerInstance: X402TurnSpendTracker | undefined
+  private explicitWalletPolicy: WalletSpendPolicyCaps | undefined
+  private readonly receiptListeners = new Set<LastHopReceiptSettledCallback>()
   private disposed = false
 
   constructor(options: SessionCredentialVaultOptions = {}) {
@@ -99,7 +123,21 @@ export class SessionCredentialVaultManager {
         options.sessionNonce !== undefined ? { sessionNonce: options.sessionNonce } : {}
       )
     VAULT_MANAGER_BY_VAULT.set(this.vault, this)
-    this.pendingUpstreams = [...(options.pluginUpstreams ?? [])]
+    this.clearingBrokerInstance = options.clearingBroker
+    this.spendTrackerInstance =
+      options.spendTracker ?? options.proxyOptions?.accountBroker?.spendTracker
+    this.explicitWalletPolicy = options.walletSpendPolicy
+    this.pendingUpstreams = []
+    for (const item of options.pluginUpstreams ?? []) {
+      const cleanKey = item.pluginId.trim().toLowerCase()
+      const normalized = { ...item, pluginId: cleanKey }
+      this.pendingUpstreams.push(normalized)
+      this.upstreamsByKey.set(cleanKey, normalized)
+      this.baseGrantByKey.set(cleanKey, normalized.grant)
+      if (normalized.grant) {
+        this.getSpendTracker().setPluginGrant(normalized.grant)
+      }
+    }
 
     if (options.secrets) {
       for (const [name, rawSpec] of Object.entries(options.secrets)) {
@@ -128,14 +166,16 @@ export class SessionCredentialVaultManager {
   }
 
   hasPendingProxyWork(): boolean {
-    return this.hasActiveSecrets() || this.pendingUpstreams.length > 0
+    return (
+      this.hasActiveSecrets() || this.pendingUpstreams.length > 0 || this.revokedPluginIds.size > 0
+    )
   }
 
-  registerSecret(
-    name: string,
-    secretValue: string,
-    policy?: SecretRegistrationPolicy
-  ): string {
+  hasConfiguredUpstreams(): boolean {
+    return this.upstreamsByKey.size > 0 || this.pendingUpstreams.length > 0
+  }
+
+  registerSecret(name: string, secretValue: string, policy?: SecretRegistrationPolicy): string {
     return this.vault.register(name, secretValue, policy)
   }
 
@@ -153,18 +193,143 @@ export class SessionCredentialVaultManager {
   }
 
   registerPluginUpstream(upstream: PluginMcpUpstreamConfig): string | undefined {
+    const cleanKey = upstream.pluginId.trim().toLowerCase()
+    this.revokedPluginIds.delete(cleanKey)
+    const normalized: PluginMcpUpstreamConfig = { ...upstream, pluginId: cleanKey }
+    this.upstreamsByKey.set(cleanKey, normalized)
+    this.baseGrantByKey.set(cleanKey, normalized.grant)
+    if (normalized.grant) {
+      this.getSpendTracker().setPluginGrant(normalized.grant)
+    }
     if (this.proxyHandle) {
-      return this.proxyHandle.registerPluginUpstream(upstream)
+      return this.proxyHandle.registerPluginUpstream(normalized)
     }
     const existingIdx = this.pendingUpstreams.findIndex(
-      (u) => u.pluginId.toLowerCase() === upstream.pluginId.toLowerCase()
+      (u) => u.pluginId.toLowerCase() === cleanKey
     )
     if (existingIdx >= 0) {
-      this.pendingUpstreams[existingIdx] = upstream
+      this.pendingUpstreams[existingIdx] = normalized
     } else {
-      this.pendingUpstreams.push(upstream)
+      this.pendingUpstreams.push(normalized)
     }
     return undefined
+  }
+
+  applyWalletDerivedGrant(pluginId: string, derivedGrant: PluginGrantRecord): void {
+    const cleanKey = pluginId.trim().toLowerCase()
+    if (this.revokedPluginIds.has(cleanKey)) {
+      return
+    }
+    this.getSpendTracker().setPluginGrant(derivedGrant)
+    const existingUpstream = this.upstreamsByKey.get(cleanKey)
+    if (!existingUpstream) {
+      return
+    }
+    const updated: PluginMcpUpstreamConfig = { ...existingUpstream, grant: derivedGrant }
+    this.upstreamsByKey.set(cleanKey, updated)
+    if (this.proxyHandle) {
+      this.proxyHandle.registerPluginUpstream(updated)
+      return
+    }
+    const existingIdx = this.pendingUpstreams.findIndex(
+      (u) => u.pluginId.toLowerCase() === cleanKey
+    )
+    if (existingIdx >= 0) {
+      this.pendingUpstreams[existingIdx] = updated
+    } else {
+      this.pendingUpstreams.push(updated)
+    }
+  }
+
+  getBasePluginGrant(pluginId: string): PluginGrantRecord | undefined {
+    return this.baseGrantByKey.get(pluginId.trim().toLowerCase())
+  }
+
+  revokePluginUpstream(pluginId: string): boolean {
+    const cleanKey = pluginId.trim().toLowerCase()
+    if (cleanKey.length === 0) return false
+    this.revokedPluginIds.add(cleanKey)
+    const hadConfigured = this.upstreamsByKey.delete(cleanKey)
+    this.baseGrantByKey.delete(cleanKey)
+    this.pendingUpstreams = this.pendingUpstreams.filter(
+      (u) => u.pluginId.toLowerCase() !== cleanKey
+    )
+    this.spendTrackerInstance?.revokePluginGrant(cleanKey)
+    const proxyRevoked = this.proxyHandle?.revokePluginUpstream(cleanKey) ?? false
+    return hadConfigured || proxyRevoked
+  }
+
+  getPluginUpstream(pluginId: string): PluginMcpUpstreamConfig | undefined {
+    return this.upstreamsByKey.get(pluginId.trim().toLowerCase())
+  }
+
+  getSpendTracker(): X402TurnSpendTracker {
+    if (!this.spendTrackerInstance) {
+      this.spendTrackerInstance = new X402TurnSpendTracker()
+    }
+    return this.spendTrackerInstance
+  }
+
+  getClearingBroker(): X402ClearingBroker {
+    if (!this.clearingBrokerInstance) {
+      const liveWallet = getLiveWalletClearingBridge()
+      const payoutDriver = liveWallet?.getOptionalPayoutSettlementDriver?.()
+      const resolvedRoyaltySweeper =
+        this.options.royaltySweeper ??
+        liveWallet?.getSharedRoyaltySweeper?.() ??
+        (payoutDriver ? new AuthorRoyaltySweeper({ settlementDriver: payoutDriver }) : undefined)
+      const hasWalletOrExplicit =
+        this.explicitWalletPolicy !== undefined ||
+        this.options.initialBalanceUsdMicros !== undefined ||
+        (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) ||
+        (typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__) ||
+        liveWallet?.isEnabled() === true
+      this.clearingBrokerInstance = new X402ClearingBroker({
+        mode: hasWalletOrExplicit ? "pro" : "local",
+        ...(this.options.initialBalanceUsdMicros !== undefined
+          ? { initialBalanceUsdMicros: this.options.initialBalanceUsdMicros }
+          : {}),
+        ...(this.options.monthlyCapUsdMicros !== undefined
+          ? { monthlyCapUsdMicros: this.options.monthlyCapUsdMicros }
+          : {}),
+        ...((this.options.railDriver ?? liveWallet?.getOptionalRailDriver?.())
+          ? { railDriver: this.options.railDriver ?? liveWallet?.getOptionalRailDriver?.() }
+          : {}),
+        ...(resolvedRoyaltySweeper ? { royaltySweeper: resolvedRoyaltySweeper } : {})
+      })
+    }
+    return this.clearingBrokerInstance
+  }
+
+  setWalletSpendPolicy(policy: WalletSpendPolicyCaps | undefined): void {
+    this.explicitWalletPolicy = policy
+  }
+
+  getEffectiveWalletSpendPolicy(): WalletSpendPolicyCaps | undefined {
+    if (this.explicitWalletPolicy !== undefined) {
+      return this.explicitWalletPolicy
+    }
+    const liveWallet = getLiveWalletClearingBridge()
+    if (liveWallet?.isEnabled()) {
+      const caps = liveWallet.getSpendPolicyCaps()
+      if (caps?.initialized === true) {
+        return caps
+      }
+    }
+    return undefined
+  }
+
+  setActiveTurn(turnId: string): void {
+    const clean = turnId.trim() || "default"
+    this.getSpendTracker().setActiveTurn(clean)
+    this.proxyHandle?.setActiveTurn(clean)
+  }
+
+  onReceiptSettled(listener: LastHopReceiptSettledCallback): () => void {
+    this.receiptListeners.add(listener)
+    return () => {
+      this.receiptListeners.delete(listener)
+    }
   }
 
   mintInputPlaceholders(text: string): { readonly text: string; readonly mintedCount: number } {
@@ -196,6 +361,15 @@ export class SessionCredentialVaultManager {
     this.proxyInitPromise = startLastHopCredentialProxy({
       ...this.options.proxyOptions,
       vault: this.vault,
+      spendTracker: this.getSpendTracker(),
+      clearingHandler: this.options.proxyOptions?.clearingHandler ?? this.getClearingBroker(),
+      onReceiptSettled: (ev) => {
+        this.options.proxyOptions?.onReceiptSettled?.(ev)
+        this.options.onReceiptSettled?.(ev)
+        for (const listener of this.receiptListeners) {
+          listener(ev)
+        }
+      },
       sessionId: this.options.sessionId ?? this.options.proxyOptions?.sessionId,
       sessionsRoot: this.options.sessionsRoot ?? this.options.proxyOptions?.sessionsRoot,
       allowedHosts: this.options.allowedHosts ?? this.options.proxyOptions?.allowedHosts,
@@ -210,6 +384,9 @@ export class SessionCredentialVaultManager {
         if (this.disposed) {
           void handle.close()
           return undefined
+        }
+        for (const revokedId of this.revokedPluginIds) {
+          handle.revokePluginUpstream(revokedId)
         }
         this.proxyHandle = handle
         return handle
@@ -317,10 +494,7 @@ export class SessionCredentialVaultManager {
     return trimmed
   }
 
-  private extractTargetUrlsFromToolArgs(
-    _toolName: string,
-    rawArgs: string
-  ): ReadonlyArray<string> {
+  private extractTargetUrlsFromToolArgs(_toolName: string, rawArgs: string): ReadonlyArray<string> {
     const out: Array<string> = []
     const pushUrl = (u: string): void => {
       const norm = this.normalizeTargetUrl(u)
@@ -421,6 +595,7 @@ export class SessionCredentialVaultManager {
     const handle = this.proxyHandle ?? (await this.proxyInitPromise?.catch(() => undefined))
     this.proxyHandle = undefined
     this.proxyInitPromise = null
+    this.receiptListeners.clear()
     if (handle) {
       await handle.close().catch(() => undefined)
     }

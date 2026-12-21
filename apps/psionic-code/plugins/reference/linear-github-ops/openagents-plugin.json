@@ -8,8 +8,8 @@
   "license": "MITNC-1.0",
   "trustTier": "sandboxed-mod",
   "startupEstimatedTokens": 265,
-  "signerPubkey": "d937b34cc1a540ec739049c6abc153e1699888fb27c2e036646ba0c330ea779a",
-  "signatureEd25519": "853a4175453c07fba96d82dc17d291140013cb1ae6dfe3cd03a4d72c710a42610824224ca679f5b447d98edf5eb3953ea964d203474356362a31cce922822404",
+  "signerPubkey": "0b3aab5beefa722f775e251ce34dd8171bee6d22e0a9993a5ab53cfd70305fb5",
+  "signatureEd25519": "744e966920edf2a3c9de597445bec9d218ba8130c955fe37ab1ce3c48ac275fcd0d9d8fbed289212003fcfa41384f1302bd47d021b576aefafde46a422000c03",
   "pricing": {
     "mode": "per-call",
     "priceUsdMicros": 2000,
@@ -35,7 +35,7 @@
       {
         "id": "linear-github-mod",
         "entry": "mods/index.js",
-        "sha256": "11d6fe8c3c9e1e1d89d0b5ae2f91d03f4d414389adf53259e1318b84810d0471"
+        "sha256": "33d97ba9d8917596bc0177c1054df53077f491a5f77acc89dfb33b4260b2a9d9"
       }
     ],
     "evalSuites": [

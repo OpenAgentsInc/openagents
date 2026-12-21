@@ -25,10 +25,7 @@ import {
   validateNipRunRecordV1,
   type NipRunRecordV1
 } from "@openagentsinc/shared/plugin-vnext.ts"
-import {
-  isVirtualBundledPluginId,
-  listVirtualBundledCorePlugins
-} from "./bundledCoreCatalog.ts"
+import { isVirtualBundledPluginId, listVirtualBundledCorePlugins } from "./bundledCoreCatalog.ts"
 
 export { isVirtualBundledPluginId }
 import {
@@ -80,6 +77,10 @@ export interface InstalledPluginLedgerEntry {
   readonly sourceFormat: PluginSourceFormat
   readonly blobDir: string
   readonly installedAtMs: number
+  readonly nipExtCoord?: string | null | undefined
+  readonly nipCapCoord?: string | null | undefined
+  readonly signerPubkey?: string | null | undefined
+  readonly pinnedSwarmSigner?: boolean | undefined
   readonly revoked?: boolean | undefined
   readonly revocationReason?: string | undefined
 }
@@ -234,6 +235,18 @@ export function loadHostTrustLedger(options: QuarantineOptions = {}): HostTrustL
           sourceFormat: rawEntry["sourceFormat"] as PluginSourceFormat,
           blobDir: rawEntry["blobDir"],
           installedAtMs: rawEntry["installedAtMs"],
+          ...(typeof rawEntry["nipExtCoord"] === "string" || rawEntry["nipExtCoord"] === null
+            ? { nipExtCoord: rawEntry["nipExtCoord"] }
+            : {}),
+          ...(typeof rawEntry["nipCapCoord"] === "string" || rawEntry["nipCapCoord"] === null
+            ? { nipCapCoord: rawEntry["nipCapCoord"] }
+            : {}),
+          ...(typeof rawEntry["signerPubkey"] === "string" || rawEntry["signerPubkey"] === null
+            ? { signerPubkey: rawEntry["signerPubkey"] }
+            : {}),
+          ...(typeof rawEntry["pinnedSwarmSigner"] === "boolean"
+            ? { pinnedSwarmSigner: rawEntry["pinnedSwarmSigner"] }
+            : {}),
           ...(typeof rawEntry["revoked"] === "boolean" ? { revoked: rawEntry["revoked"] } : {}),
           ...(typeof rawEntry["revocationReason"] === "string"
             ? { revocationReason: rawEntry["revocationReason"] }
@@ -1021,8 +1034,7 @@ function verifySingleDotGitContainer(repoRoot: string): GitWorktreeIntegrityResu
   if (path.basename(parentDir) !== "worktrees" && modulesIdx > 0) {
     const superGitRoot = adminSegments.slice(0, modulesIdx).join(path.sep) || path.sep
     const isUnderDotGit =
-      path.basename(superGitRoot) === ".git" ||
-      adminSegments.slice(0, modulesIdx).includes(".git")
+      path.basename(superGitRoot) === ".git" || adminSegments.slice(0, modulesIdx).includes(".git")
     const configFile = path.join(canonicalAdminDir, "config")
     const headFile = path.join(canonicalAdminDir, "HEAD")
     let configStat: fs.Stats | undefined

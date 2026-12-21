@@ -28,6 +28,7 @@ import * as Schema from "effect/Schema"
 import { parsePluginHooksJson } from "../../hooks/schema.ts"
 import type { TurnCapabilityShortlistDecision } from "../../systemone/router.ts"
 import { computeDirectoryReleaseDigest } from "../blobStore.ts"
+import { verifyAndSyncBundleArtifactDigests } from "../bundleArtifactVerify.ts"
 import { parseBoundedYamlFrontmatter } from "../foreignAdapters.ts"
 import { loadPluginManifestFile, resolvePluginManifestPath, sha256HexUtf8 } from "../manifest.ts"
 import { scanSkillMarkdown } from "../skillScan.ts"
@@ -372,6 +373,15 @@ export function runStaticValidateChecks(
 
   const hooksCheck = validateHooksJsonIfDeclared(resolvedDir, manifest)
   if (!hooksCheck.ok) errors.push(...hooksCheck.errors)
+
+  try {
+    verifyAndSyncBundleArtifactDigests(fs.realpathSync(resolvedDir), manifest, {
+      isSignedBundle: Boolean(manifest.signerPubkey || manifest.signatureEd25519),
+      requireAllDeclaredFiles: true
+    })
+  } catch (err) {
+    errors.push(err instanceof Error ? err.message : String(err))
+  }
 
   const explicitCapabilityPaths = [
     ...caps.skills.map((s) => s.path),

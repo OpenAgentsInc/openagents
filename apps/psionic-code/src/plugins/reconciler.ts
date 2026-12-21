@@ -32,6 +32,7 @@ import {
   hasTestBundledCoreSpecsOverride,
   listVirtualBundledCorePlugins
 } from "./bundledCoreCatalog.ts"
+import { verifyAndSyncBundleArtifactDigests } from "./bundleArtifactVerify.ts"
 import {
   detectForeignPluginRoots,
   ingestForeignPluginRoot,
@@ -147,6 +148,9 @@ export interface InstallPluginOptions extends QuarantineOptions {
   readonly trustedFirstPartySigners?: ReadonlySet<string> | undefined
   readonly enforceTrustedSigner?: boolean | undefined
   readonly inheritedParentMcpServers?: ReadonlySet<string> | undefined
+  readonly nipExtCoord?: string | null | undefined
+  readonly nipCapCoord?: string | null | undefined
+  readonly pinnedSwarmSigner?: boolean | undefined
   readonly nowMs?: number | undefined
 }
 export interface InstallPluginResult {
@@ -181,6 +185,19 @@ function isBundledFirstPartyReleaseDigest(pluginId: string, releaseDigest: strin
           try {
             map.set(`psionic/${slug}`, computeDirectoryReleaseDigest(dir).releaseDigest)
           } catch {}
+        }
+      }
+      const refRoot = path.resolve(root, "../reference")
+      if (fs.existsSync(refRoot)) {
+        for (const ent of fs.readdirSync(refRoot, { withFileTypes: true })) {
+          if (!ent.isDirectory()) continue
+          const slug = ent.name
+          const dir = path.join(refRoot, slug)
+          if (fs.existsSync(path.join(dir, "openagents-plugin.json"))) {
+            try {
+              map.set(`openagents/${slug}`, computeDirectoryReleaseDigest(dir).releaseDigest)
+            } catch {}
+          }
         }
       }
     }
@@ -483,12 +500,9 @@ function scanAndValidateNativeBundleFiles(
     }
     return effectiveTransport === m.transport ? m : { ...m, transport: effectiveTransport }
   })
-  const updatedMods = caps.mods.map((m) => {
-    const modPath = assertConfinedExistingFile(m.entry)
-    if (modPath && !isSignedBundle) {
-      return { ...m, sha256: sha256HexUtf8(fs.readFileSync(modPath)) }
-    }
-    return m
+  const verifiedSlots = verifyAndSyncBundleArtifactDigests(realRoot, manifest, {
+    isSignedBundle,
+    requireAllDeclaredFiles: isSignedBundle
   })
   const nextCaps: Partial<PluginCapabilitiesSpec> = {
     ...(updatedSkills.length > 0 ? { skills: updatedSkills } : {}),
@@ -497,10 +511,10 @@ function scanAndValidateNativeBundleFiles(
     ...(updatedHooks.length > 0 ? { hooks: updatedHooks } : {}),
     ...(updatedMcpServers.length > 0 ? { mcpServers: updatedMcpServers } : {}),
     ...(caps.lspServers.length > 0 ? { lspServers: caps.lspServers } : {}),
-    ...(caps.cliShims.length > 0 ? { cliShims: caps.cliShims } : {}),
-    ...(updatedMods.length > 0 ? { mods: updatedMods } : {}),
+    ...(verifiedSlots.cliShims.length > 0 ? { cliShims: verifiedSlots.cliShims } : {}),
+    ...(verifiedSlots.mods.length > 0 ? { mods: verifiedSlots.mods } : {}),
     ...(caps.uiApps.length > 0 ? { uiApps: caps.uiApps } : {}),
-    ...(caps.evalSuites.length > 0 ? { evalSuites: caps.evalSuites } : {})
+    ...(verifiedSlots.evalSuites.length > 0 ? { evalSuites: verifiedSlots.evalSuites } : {})
   }
   const recomputedTokens =
     manifest.startupEstimatedTokens > 0
@@ -606,7 +620,11 @@ export function installPluginFromDirectory(
       writeMarkers: true
     })
     const snapshot = normalizePluginManifestToSnapshot({
-      manifest: effectiveManifest,
+      manifest: {
+        ...effectiveManifest,
+        ...(options.nipExtCoord !== undefined ? { nipExtCoord: options.nipExtCoord } : {}),
+        ...(options.nipCapCoord !== undefined ? { evalClaimCoord: options.nipCapCoord } : {})
+      },
       releaseDigest: blobHandle.releaseDigest,
       sourceFormat: "openagents-v2",
       quarantineState: quarantineEval.quarantineState
@@ -619,7 +637,11 @@ export function installPluginFromDirectory(
         trustTier: snapshot.trustTier,
         sourceFormat: snapshot.sourceFormat,
         blobDir: blobHandle.blobDir,
-        installedAtMs: options.nowMs ?? Date.now()
+        installedAtMs: options.nowMs ?? Date.now(),
+        ...(snapshot.nipExtCoord !== null ? { nipExtCoord: snapshot.nipExtCoord } : {}),
+        ...(snapshot.evalClaimCoord !== null ? { nipCapCoord: snapshot.evalClaimCoord } : {}),
+        ...(snapshot.signerPubkey !== null ? { signerPubkey: snapshot.signerPubkey } : {}),
+        ...(options.pinnedSwarmSigner === true ? { pinnedSwarmSigner: true } : {})
       },
       options
     )
@@ -840,9 +862,15 @@ export function reconcilePlugins(options: ReconcilePluginsOptions = {}): Reconci
     options.trustedFirstPartySigners ?? DEFAULT_TRUSTED_FIRST_PARTY_SIGNERS
   const effectiveRequireRemoteSig = options.requireSignatureForRemoteOrigin ?? true
   for (const inst of Object.values(ledger.installed)) {
+    const entryTrustedSigners =
+      options.trustedFirstPartySigners === undefined &&
+      (inst.nipExtCoord || inst.pinnedSwarmSigner) &&
+      inst.signerPubkey
+        ? new Set([...effectiveTrustedSigners, inst.signerPubkey.toLowerCase()])
+        : effectiveTrustedSigners
     const integrityCheck = verifyInstalledBlobIntegrity(inst.releaseDigest, {
       ...options,
-      trustedSigners: effectiveTrustedSigners,
+      trustedSigners: entryTrustedSigners,
       requireSignatureForRemoteOrigin: effectiveRequireRemoteSig
     })
     const manifestPath = resolvePluginManifestPath(inst.blobDir)
@@ -901,7 +929,11 @@ export function reconcilePlugins(options: ReconcilePluginsOptions = {}): Reconci
       })
     }
     const snapshot = normalizePluginManifestToSnapshot({
-      manifest,
+      manifest: {
+        ...manifest,
+        ...(inst.nipExtCoord !== undefined ? { nipExtCoord: inst.nipExtCoord } : {}),
+        ...(inst.nipCapCoord !== undefined ? { evalClaimCoord: inst.nipCapCoord } : {})
+      },
       releaseDigest: inst.releaseDigest,
       sourceFormat: inst.sourceFormat,
       quarantineState
@@ -928,7 +960,8 @@ export function reconcilePlugins(options: ReconcilePluginsOptions = {}): Reconci
       signerTrusted
     const isVerifiedBundledFirstParty =
       integrityCheck.ok &&
-      isBundledFirstPartyReleaseDigest(snapshot.pluginId, snapshot.releaseDigest)
+      (isBundledFirstPartyReleaseDigest(snapshot.pluginId, snapshot.releaseDigest) ||
+        Boolean(inst.nipCapCoord))
     candidates.push({
       snapshot,
       discoveryScope,
@@ -1162,7 +1195,14 @@ export function approvePluginCapability(
       message: `Plugin '${parsedKey.pluginId}' is not installed.`
     })
   }
-  const integrityCheck = verifyInstalledBlobIntegrity(installed.releaseDigest, options)
+  const integrityTrustedSigners =
+    (installed.nipExtCoord || installed.pinnedSwarmSigner) && installed.signerPubkey
+      ? new Set([...DEFAULT_TRUSTED_FIRST_PARTY_SIGNERS, installed.signerPubkey.toLowerCase()])
+      : undefined
+  const integrityCheck = verifyInstalledBlobIntegrity(installed.releaseDigest, {
+    ...options,
+    ...(integrityTrustedSigners ? { trustedSigners: integrityTrustedSigners } : {})
+  })
   if (!integrityCheck.ok) {
     throw new PluginBlobStoreError({
       reason: "integrity_mismatch",

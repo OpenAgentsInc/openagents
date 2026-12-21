@@ -14,11 +14,7 @@
  *      `maxTurnUsdMicros = 0` by default) with atomic per-turn `usdMicros` reservation and
  *      pluggable `CapabilityClearingHandler` delegation (`PLG-06` seam).
  */
-import { spawn } from "node:child_process"
 import crypto from "node:crypto"
-import fsp from "node:fs/promises"
-import os from "node:os"
-import path from "node:path"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   isValidPluginId,
@@ -51,7 +47,34 @@ import {
   runEnterpriseManagedAuth,
   verifyDpopProof
 } from "./oauthDpopIdJag.ts"
-import { hostnameMatchesSecretAllowlist, SessionNonceSecretVault, type SecretVault } from "./secretScrubber.ts"
+import {
+  defaultSpawnStdinCommand,
+  KEYCHAIN_SERVICE_PREFIX,
+  PluginAccountBrokerError,
+  readPluginSecretFromKeychainEffect,
+  storePluginSecretInKeychainEffect,
+  type KeychainSecretOperationOptions,
+  type KeychainStorageBackend,
+  type SpawnStdinCommandFn,
+  type SpawnStdinCommandResult
+} from "./pluginAccountKeychain.ts"
+import {
+  hostnameMatchesSecretAllowlist,
+  SessionNonceSecretVault,
+  type SecretVault
+} from "./secretScrubber.ts"
+
+export {
+  defaultSpawnStdinCommand,
+  KEYCHAIN_SERVICE_PREFIX,
+  PluginAccountBrokerError,
+  readPluginSecretFromKeychainEffect,
+  storePluginSecretInKeychainEffect,
+  type KeychainSecretOperationOptions,
+  type KeychainStorageBackend,
+  type SpawnStdinCommandFn,
+  type SpawnStdinCommandResult
+}
 
 export {
   buildDpopBoundAuthHeaders,
@@ -76,27 +99,17 @@ export const PLUGIN_ACCOUNT_SWITCH_HEADERS = [
   "agy-account"
 ] as const
 
-export const KEYCHAIN_SERVICE_PREFIX = "com.openagents.psionic.plugin." as const
-
-export class PluginAccountBrokerError extends Schema.TaggedError<PluginAccountBrokerError>()(
-  "PluginAccountBrokerError",
-  {
-    code: Schema.Literals([
-      "invalid_plugin_id", "invalid_profile_id", "keychain_command_failed",
-      "secret_not_found", "host_not_granted", "unknown_account_profile", "broker_disposed"
-    ]),
-    pluginId: Schema.optionalKey(Schema.String),
-    profileId: Schema.optionalKey(Schema.String),
-    message: Schema.String
-  }
-) {}
-
 export class X402BudgetExceededError extends Schema.TaggedError<X402BudgetExceededError>()(
   "X402BudgetExceededError",
   {
     code: Schema.Literals([
-      "zero_default_budget", "missing_grant", "call_msat_exceeded", "turn_usd_micros_exceeded",
-      "invalid_challenge_quote", "clearing_handler_missing", "clearing_rejected"
+      "zero_default_budget",
+      "missing_grant",
+      "call_msat_exceeded",
+      "turn_usd_micros_exceeded",
+      "invalid_challenge_quote",
+      "clearing_handler_missing",
+      "clearing_rejected"
     ]),
     pluginId: Schema.String,
     quotedMsat: Schema.Number,
@@ -107,457 +120,6 @@ export class X402BudgetExceededError extends Schema.TaggedError<X402BudgetExceed
     message: Schema.String
   }
 ) {}
-
-export type KeychainStorageBackend = "macos_security_stdin" | "linux_secret_tool" | "encrypted_file"
-
-export interface SpawnStdinCommandResult {
-  readonly exitCode: number
-  readonly stdout: string
-  readonly stderr: string
-}
-
-export type SpawnStdinCommandFn = (
-  executable: string,
-  argv: ReadonlyArray<string>,
-  stdinPayload: Uint8Array
-) => Effect.Effect<SpawnStdinCommandResult, PluginAccountBrokerError>
-
-export const defaultSpawnStdinCommand: SpawnStdinCommandFn = (executable, argv, stdinPayload) =>
-  Effect.callback<SpawnStdinCommandResult, PluginAccountBrokerError>((resume) => {
-    const child = spawn(executable, [...argv], {
-      stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true
-    })
-    const stdoutChunks: Array<Buffer> = []
-    const stderrChunks: Array<Buffer> = []
-    let settled = false
-
-    const finish = (
-      result: Effect.Effect<SpawnStdinCommandResult, PluginAccountBrokerError>
-    ): void => {
-      if (settled) return
-      settled = true
-      resume(result)
-    }
-
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdoutChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-    })
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderrChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-    })
-    child.on("error", (err) => {
-      finish(
-        Effect.fail(
-          new PluginAccountBrokerError({
-            code: "keychain_command_failed",
-            message: `Failed to spawn keychain helper '${executable}': ${err.message}`
-          })
-        )
-      )
-    })
-    child.on("close", (code) => {
-      finish(
-        Effect.succeed({
-          exitCode: code ?? 1,
-          stdout: Buffer.concat(stdoutChunks).toString("utf8"),
-          stderr: Buffer.concat(stderrChunks).toString("utf8")
-        })
-      )
-    })
-
-    child.stdin.on("error", (err) => {
-      recordNonFatalError("pluginAccountBroker.stdin", err)
-    })
-    child.stdin.end(Buffer.from(stdinPayload))
-
-    return Effect.sync(() => {
-      if (!settled) {
-        child.kill("SIGTERM")
-      }
-    })
-  })
-
-function quoteSecurityInteractiveToken(value: string): string {
-  // Reject control characters (CR/LF/NUL) and escape backslashes + double quotes (`R5` #3a).
-  const safe = value.replace(/[\r\n\0]/g, "")
-  const escaped = safe.replace(/\\/g, "\\\\").replace(/"/g, '\\"')
-  return `"${escaped}"`
-}
-
-function validateKeychainIdentifiers(input: {
-  readonly pluginId: string
-  readonly profileId: string
-  readonly slotName: string
-}): PluginAccountBrokerError | undefined {
-  if (/[\r\n\0]/.test(input.pluginId) || !isValidPluginId(input.pluginId)) {
-    return new PluginAccountBrokerError({
-      code: "invalid_plugin_id",
-      pluginId: input.pluginId,
-      message: `Invalid pluginId '${input.pluginId}' (expected <namespace>/<name>).`
-    })
-  }
-  const cleanProfile = input.profileId.trim()
-  if (/[\r\n\0]/.test(input.profileId) || !/^[a-z0-9._-]+$/i.test(cleanProfile)) {
-    return new PluginAccountBrokerError({
-      code: "invalid_profile_id",
-      pluginId: input.pluginId,
-      profileId: input.profileId,
-      message: `Invalid profileId '${input.profileId}'.`
-    })
-  }
-  const cleanSlot = input.slotName.trim()
-  if (cleanSlot.length === 0 || /[\r\n\0]/.test(input.slotName) || !/^[A-Za-z0-9._:-]+$/.test(cleanSlot)) {
-    return new PluginAccountBrokerError({
-      code: "invalid_profile_id",
-      pluginId: input.pluginId,
-      profileId: input.profileId,
-      message: `Invalid keychain slotName '${input.slotName}'.`
-    })
-  }
-  return undefined
-}
-
-interface EncryptedSecretRecord {
-  readonly ivHex: string
-  readonly tagHex: string
-  readonly ciphertextHex: string
-  readonly updatedAtMs: number
-}
-
-interface EncryptedSecretsDocument {
-  readonly schema: "openagents.plugin.secrets.enc.v1"
-  readonly entries: Record<string, EncryptedSecretRecord>
-}
-
-async function ensureMasterKeyBytes(fallbackDir: string, explicitKey?: Buffer): Promise<Buffer> {
-  await fsp.mkdir(fallbackDir, { recursive: true, mode: 0o700 })
-  if (process.platform !== "win32") {
-    await fsp.chmod(fallbackDir, 0o700).catch((err) => {
-      recordNonFatalError("pluginAccountBroker.chmodDir", err)
-      return false
-    })
-  }
-  if (explicitKey && explicitKey.byteLength === 32) {
-    return Buffer.from(explicitKey)
-  }
-  const keyPath = path.join(fallbackDir, "plugin-secrets.master.key")
-  try {
-    const existingHex = (await fsp.readFile(keyPath, "utf8")).trim()
-    if (/^[0-9a-f]{64}$/i.test(existingHex)) {
-      return Buffer.from(existingHex, "hex")
-    }
-  } catch (err) {
-    recordNonFatalError("pluginAccountBroker.readMasterKey", err)
-  }
-  const fresh = crypto.randomBytes(32)
-  const tmpKeyPath = `${keyPath}.tmp.${process.pid}.${crypto.randomBytes(4).toString("hex")}`
-  await fsp.writeFile(tmpKeyPath, `${fresh.toString("hex")}\n`, { encoding: "utf8", mode: 0o600 })
-  if (process.platform !== "win32") {
-    await fsp.chmod(tmpKeyPath, 0o600)
-  }
-  await fsp.rename(tmpKeyPath, keyPath)
-  return fresh
-}
-
-async function writeEncryptedFallbackSecret(input: {
-  readonly fallbackDir: string
-  readonly masterKey?: Buffer | undefined
-  readonly entryKey: string
-  readonly secretValue: string
-}): Promise<void> {
-  const keyBytes = await ensureMasterKeyBytes(input.fallbackDir, input.masterKey)
-  const storePath = path.join(input.fallbackDir, "plugin-secrets.v1.enc")
-  let existingEntries: Record<string, EncryptedSecretRecord> = {}
-  try {
-    const raw = await fsp.readFile(storePath, "utf8")
-    const parsed = JSON.parse(raw) as Partial<EncryptedSecretsDocument>
-    if (parsed.entries && typeof parsed.entries === "object") {
-      existingEntries = { ...parsed.entries }
-    }
-  } catch (err) {
-    recordNonFatalError("pluginAccountBroker.readEncStore", err)
-  }
-
-  const iv = crypto.randomBytes(12)
-  const cipher = crypto.createCipheriv("aes-256-gcm", keyBytes, iv)
-  const plaintextBuf = Buffer.from(input.secretValue, "utf8")
-  const ciphertext = Buffer.concat([cipher.update(plaintextBuf), cipher.final()])
-  const tag = cipher.getAuthTag()
-  plaintextBuf.fill(0)
-  keyBytes.fill(0)
-
-  existingEntries[input.entryKey] = {
-    ivHex: iv.toString("hex"),
-    tagHex: tag.toString("hex"),
-    ciphertextHex: ciphertext.toString("hex"),
-    updatedAtMs: Date.now()
-  }
-
-  const doc: EncryptedSecretsDocument = {
-    schema: "openagents.plugin.secrets.enc.v1",
-    entries: existingEntries
-  }
-  const tmpPath = `${storePath}.tmp.${process.pid}.${crypto.randomBytes(4).toString("hex")}`
-  await fsp.writeFile(tmpPath, `${JSON.stringify(doc, null, 2)}\n`, {
-    encoding: "utf8",
-    mode: 0o600
-  })
-  if (process.platform !== "win32") {
-    await fsp.chmod(tmpPath, 0o600)
-  }
-  await fsp.rename(tmpPath, storePath)
-}
-
-async function readEncryptedFallbackSecret(input: {
-  readonly fallbackDir: string
-  readonly masterKey?: Buffer | undefined
-  readonly entryKey: string
-}): Promise<string | undefined> {
-  const storePath = path.join(input.fallbackDir, "plugin-secrets.v1.enc")
-  let raw: string
-  try {
-    raw = await fsp.readFile(storePath, "utf8")
-  } catch {
-    return undefined
-  }
-  const parsed = JSON.parse(raw) as Partial<EncryptedSecretsDocument>
-  const rec = parsed.entries?.[input.entryKey]
-  if (!rec) return undefined
-  const keyBytes = await ensureMasterKeyBytes(input.fallbackDir, input.masterKey)
-  try {
-    const decipher = crypto.createDecipheriv(
-      "aes-256-gcm",
-      keyBytes,
-      Buffer.from(rec.ivHex, "hex")
-    )
-    decipher.setAuthTag(Buffer.from(rec.tagHex, "hex"))
-    const plain = Buffer.concat([
-      decipher.update(Buffer.from(rec.ciphertextHex, "hex")),
-      decipher.final()
-    ])
-    const str = plain.toString("utf8")
-    plain.fill(0)
-    return str
-  } finally {
-    keyBytes.fill(0)
-  }
-}
-
-export interface KeychainSecretOperationOptions {
-  readonly platform?: NodeJS.Platform | undefined
-  readonly preferredBackend?: KeychainStorageBackend | undefined
-  readonly fallbackDir?: string | undefined
-  readonly fallbackMasterKey?: Buffer | undefined
-  readonly spawnStdinCommand?: SpawnStdinCommandFn | undefined
-  readonly allowEncryptedFallback?: boolean | undefined
-}
-
-function buildKeychainCoordinates(
-  pluginId: string,
-  profileId: string,
-  slotName: string
-): { readonly service: string; readonly account: string; readonly entryKey: string } {
-  const cleanPlugin = pluginId.trim().toLowerCase()
-  const cleanProfile = profileId.trim().toLowerCase()
-  const cleanSlot = slotName.trim()
-  return {
-    service: `${KEYCHAIN_SERVICE_PREFIX}${cleanPlugin}`,
-    account: `${cleanProfile}:${cleanSlot}`,
-    entryKey: `${cleanPlugin}\0${cleanProfile}\0${cleanSlot}`
-  }
-}
-
-/**
- * Stores a plugin credential in the OS Keychain strictly via `stdin` (`security -i` on macOS,
- * `secret-tool` on Linux) so `0` secret bytes ever appear in `argv` or `ps eww` (`INC-3028`),
- * falling back to `0o600` AES-256-GCM storage when permitted.
- */
-export const storePluginSecretInKeychainEffect = (
-  input: {
-    readonly pluginId: string
-    readonly profileId: string
-    readonly slotName: string
-    readonly secretValue: string
-  },
-  options: KeychainSecretOperationOptions = {}
-): Effect.Effect<{ readonly backend: KeychainStorageBackend }, PluginAccountBrokerError> =>
-  Effect.gen(function* () {
-    const idErr = validateKeychainIdentifiers(input)
-    if (idErr) return yield* idErr
-    const cleanProfile = input.profileId.trim()
-
-    const coords = buildKeychainCoordinates(input.pluginId, cleanProfile, input.slotName)
-    const plat = options.platform ?? process.platform
-    const backend: KeychainStorageBackend =
-      options.preferredBackend ??
-      (plat === "darwin"
-        ? "macos_security_stdin"
-        : plat === "linux"
-          ? "linux_secret_tool"
-          : "encrypted_file")
-    const runner = options.spawnStdinCommand ?? defaultSpawnStdinCommand
-    const fallbackDir =
-      options.fallbackDir ?? path.join(os.homedir(), ".openagents", "plugins", "secrets")
-
-    if (backend === "macos_security_stdin") {
-      // Pass secret as hex (`-X <hex>`) over `security -i` stdin so multiline/quoted secrets
-      // can NEVER inject interactive subcommands (`R5` #3a) while `argv` remains strictly `["-i"]`!
-      const rawSecretBuf = Buffer.from(input.secretValue, "utf8")
-      const secretArg = rawSecretBuf.byteLength > 0 ? `-X ${rawSecretBuf.toString("hex")}` : '-w ""'
-      rawSecretBuf.fill(0)
-      const stdinLine = `add-generic-password -U -a ${quoteSecurityInteractiveToken(coords.account)} -s ${quoteSecurityInteractiveToken(coords.service)} ${secretArg}\n`
-      const stdinBuf = Buffer.from(stdinLine, "utf8")
-      const res = yield* Effect.result(runner("/usr/bin/security", ["-i"], stdinBuf))
-      stdinBuf.fill(0)
-      if (res._tag === "Success" && res.success.exitCode === 0) {
-        return { backend: "macos_security_stdin" as const }
-      }
-      if (options.allowEncryptedFallback === false) {
-        const detail =
-          res._tag === "Failure"
-            ? res.failure.message
-            : res.success.stderr.trim() || `exit code ${res.success.exitCode}`
-        return yield* new PluginAccountBrokerError({
-          code: "keychain_command_failed",
-          pluginId: input.pluginId,
-          profileId: cleanProfile,
-          message: `macOS security -i failed to store secret: ${detail}`
-        })
-      }
-    } else if (backend === "linux_secret_tool") {
-      const secretBuf = Buffer.from(input.secretValue, "utf8")
-      const res = yield* Effect.result(
-        runner(
-          "secret-tool",
-          [
-            "store",
-            `--label=Psionic Plugin ${input.pluginId} (${cleanProfile})`,
-            "service",
-            coords.service,
-            "account",
-            coords.account
-          ],
-          secretBuf
-        )
-      )
-      secretBuf.fill(0)
-      if (res._tag === "Success" && res.success.exitCode === 0) {
-        return { backend: "linux_secret_tool" as const }
-      }
-      if (options.allowEncryptedFallback === false) {
-        const detail =
-          res._tag === "Failure"
-            ? res.failure.message
-            : res.success.stderr.trim() || `exit code ${res.success.exitCode}`
-        return yield* new PluginAccountBrokerError({
-          code: "keychain_command_failed",
-          pluginId: input.pluginId,
-          profileId: cleanProfile,
-          message: `Linux secret-tool failed to store secret: ${detail}`
-        })
-      }
-    }
-
-    yield* Effect.tryPromise({
-      try: () =>
-        writeEncryptedFallbackSecret({
-          fallbackDir,
-          masterKey: options.fallbackMasterKey,
-          entryKey: coords.entryKey,
-          secretValue: input.secretValue
-        }),
-      catch: (err) =>
-        new PluginAccountBrokerError({
-          code: "keychain_command_failed",
-          pluginId: input.pluginId,
-          profileId: cleanProfile,
-          message: `AES-256-GCM fallback secret store failed: ${err instanceof Error ? err.message : String(err)}`
-        })
-    })
-    return { backend: "encrypted_file" as const }
-  })
-
-export const readPluginSecretFromKeychainEffect = (
-  input: {
-    readonly pluginId: string
-    readonly profileId: string
-    readonly slotName: string
-  },
-  options: KeychainSecretOperationOptions = {}
-): Effect.Effect<string, PluginAccountBrokerError> =>
-  Effect.gen(function* () {
-    const idErr = validateKeychainIdentifiers(input)
-    if (idErr) return yield* idErr
-    const cleanProfile = input.profileId.trim()
-    const coords = buildKeychainCoordinates(input.pluginId, cleanProfile, input.slotName)
-    const plat = options.platform ?? process.platform
-    const backend: KeychainStorageBackend =
-      options.preferredBackend ??
-      (plat === "darwin"
-        ? "macos_security_stdin"
-        : plat === "linux"
-          ? "linux_secret_tool"
-          : "encrypted_file")
-    const runner = options.spawnStdinCommand ?? defaultSpawnStdinCommand
-    const fallbackDir =
-      options.fallbackDir ?? path.join(os.homedir(), ".openagents", "plugins", "secrets")
-
-    if (backend === "macos_security_stdin") {
-      const cmdBuf = Buffer.from(
-        `find-generic-password -a ${quoteSecurityInteractiveToken(coords.account)} -s ${quoteSecurityInteractiveToken(coords.service)} -w\n`,
-        "utf8"
-      )
-      const res = yield* Effect.result(runner("/usr/bin/security", ["-i"], cmdBuf))
-      cmdBuf.fill(0)
-      if (res._tag === "Success" && res.success.exitCode === 0) {
-        const trimmed = res.success.stdout.replace(/\r?\n$/, "")
-        if (trimmed.length > 0) {
-          return trimmed
-        }
-      }
-    } else if (backend === "linux_secret_tool") {
-      const res = yield* Effect.result(
-        runner(
-          "secret-tool",
-          ["lookup", "service", coords.service, "account", coords.account],
-          new Uint8Array(0)
-        )
-      )
-      if (res._tag === "Success" && res.success.exitCode === 0) {
-        const trimmed = res.success.stdout.replace(/\r?\n$/, "")
-        if (trimmed.length > 0) {
-          return trimmed
-        }
-      }
-    }
-
-    const fromEnc = yield* Effect.tryPromise({
-      try: () =>
-        readEncryptedFallbackSecret({
-          fallbackDir,
-          masterKey: options.fallbackMasterKey,
-          entryKey: coords.entryKey
-        }),
-      catch: (err) =>
-        new PluginAccountBrokerError({
-          code: "keychain_command_failed",
-          pluginId: input.pluginId,
-          profileId: cleanProfile,
-          message: `Failed reading fallback encrypted secret: ${err instanceof Error ? err.message : String(err)}`
-        })
-    })
-    if (fromEnc !== undefined) {
-      return fromEnc
-    }
-
-    return yield* new PluginAccountBrokerError({
-      code: "secret_not_found",
-      pluginId: input.pluginId,
-      profileId: cleanProfile,
-      message: `No secret stored for plugin '${input.pluginId}' profile '${cleanProfile}' (${input.slotName}).`
-    })
-  })
 
 // ============================================================================
 // Bounded `Grant` `x402` Spend Tracker (`maxCallMsat = 0`, `maxTurnUsdMicros = 0` Default)
@@ -608,23 +170,59 @@ export function parseX402ChallengeQuote(
     return undefined
   }
 
-  let quotedMsat = parseKVNum(rawHeader, ["msat", "amount_msat", "amountMsat", "price_msat", "priceMsat", "quotedMsat"])
-  let quotedUsdMicros = parseKVNum(rawHeader, ["usd_micros", "price_usd_micros", "usdMicros", "quotedUsdMicros", "amount_usd_micros"])
+  let quotedMsat = parseKVNum(rawHeader, [
+    "msat",
+    "amount_msat",
+    "amountMsat",
+    "price_msat",
+    "priceMsat",
+    "quotedMsat"
+  ])
+  let quotedUsdMicros = parseKVNum(rawHeader, [
+    "usd_micros",
+    "price_usd_micros",
+    "usdMicros",
+    "quotedUsdMicros",
+    "amount_usd_micros"
+  ])
 
   if ((quotedMsat === undefined || quotedUsdMicros === undefined) && bodyText) {
     try {
       const parsed: unknown = JSON.parse(bodyText)
       if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
         const rec = parsed as Record<string, unknown>
-        for (const k of ["msat", "amount_msat", "amountMsat", "price_msat", "priceMsat", "quotedMsat"]) {
+        for (const k of [
+          "msat",
+          "amount_msat",
+          "amountMsat",
+          "price_msat",
+          "priceMsat",
+          "quotedMsat"
+        ]) {
           const val = rec[k]
-          if (quotedMsat === undefined && typeof val === "number" && Number.isSafeInteger(val) && val >= 0) {
+          if (
+            quotedMsat === undefined &&
+            typeof val === "number" &&
+            Number.isSafeInteger(val) &&
+            val >= 0
+          ) {
             quotedMsat = val
           }
         }
-        for (const k of ["usd_micros", "price_usd_micros", "usdMicros", "quotedUsdMicros", "amount_usd_micros"]) {
+        for (const k of [
+          "usd_micros",
+          "price_usd_micros",
+          "usdMicros",
+          "quotedUsdMicros",
+          "amount_usd_micros"
+        ]) {
           const val = rec[k]
-          if (quotedUsdMicros === undefined && typeof val === "number" && Number.isSafeInteger(val) && val >= 0) {
+          if (
+            quotedUsdMicros === undefined &&
+            typeof val === "number" &&
+            Number.isSafeInteger(val) &&
+            val >= 0
+          ) {
             quotedUsdMicros = val
           }
         }
@@ -669,7 +267,10 @@ export class X402TurnSpendTracker {
 
   private setBucketSpend(pluginId: string, turnKey: string, amount: number): void {
     const key = this.makeBucketKey(pluginId, turnKey)
-    if (!this.spentUsdMicrosByPluginTurn.has(key) && this.spentUsdMicrosByPluginTurn.size >= MAX_TURN_SPEND_ENTRIES) {
+    if (
+      !this.spentUsdMicrosByPluginTurn.has(key) &&
+      this.spentUsdMicrosByPluginTurn.size >= MAX_TURN_SPEND_ENTRIES
+    ) {
       const oldest = this.spentUsdMicrosByPluginTurn.keys().next().value
       if (oldest !== undefined) this.spentUsdMicrosByPluginTurn.delete(oldest)
     }
@@ -789,10 +390,16 @@ export class X402TurnSpendTracker {
       })
 
     if (!grant) {
-      throw budgetErr("missing_grant", `HTTP 402 refused for plugin '${cleanPluginId}': no PluginGrantRecord exists (default 0 spend).`)
+      throw budgetErr(
+        "missing_grant",
+        `HTTP 402 refused for plugin '${cleanPluginId}': no PluginGrantRecord exists (default 0 spend).`
+      )
     }
     if (maxCallMsat <= 0 || maxTurnUsdMicros <= 0) {
-      throw budgetErr("zero_default_budget", `HTTP 402 refused for plugin '${cleanPluginId}': grant enforces zero spend (maxCallMsat=${maxCallMsat}, maxTurnUsdMicros=${maxTurnUsdMicros}).`)
+      throw budgetErr(
+        "zero_default_budget",
+        `HTTP 402 refused for plugin '${cleanPluginId}': grant enforces zero spend (maxCallMsat=${maxCallMsat}, maxTurnUsdMicros=${maxTurnUsdMicros}).`
+      )
     }
     // Require `quotedUsdMicros >= 1` whenever `quotedMsat > 0` (`C3-15` zero-USD drain guard)
     if (
@@ -801,16 +408,28 @@ export class X402TurnSpendTracker {
       !Number.isSafeInteger(input.quotedUsdMicros) ||
       input.quotedUsdMicros <= 0
     ) {
-      throw budgetErr("invalid_challenge_quote", `HTTP 402 refused for plugin '${cleanPluginId}': malformed or zero msat/usdMicros quote.`)
+      throw budgetErr(
+        "invalid_challenge_quote",
+        `HTTP 402 refused for plugin '${cleanPluginId}': malformed or zero msat/usdMicros quote.`
+      )
     }
     if (input.quotedMsat > maxCallMsat) {
-      throw budgetErr("call_msat_exceeded", `HTTP 402 quote (${input.quotedMsat} msat) exceeds plugin '${cleanPluginId}' maxCallMsat (${maxCallMsat} msat).`)
+      throw budgetErr(
+        "call_msat_exceeded",
+        `HTTP 402 quote (${input.quotedMsat} msat) exceeds plugin '${cleanPluginId}' maxCallMsat (${maxCallMsat} msat).`
+      )
     }
     if (currentSpent + input.quotedUsdMicros > maxTurnUsdMicros) {
-      throw budgetErr("turn_usd_micros_exceeded", `HTTP 402 quote (${input.quotedUsdMicros} usdMicros) + turn spend (${currentSpent}) exceeds maxTurnUsdMicros (${maxTurnUsdMicros}).`)
+      throw budgetErr(
+        "turn_usd_micros_exceeded",
+        `HTTP 402 quote (${input.quotedUsdMicros} usdMicros) + turn spend (${currentSpent}) exceeds maxTurnUsdMicros (${maxTurnUsdMicros}).`
+      )
     }
     if (!input.clearingHandler) {
-      throw budgetErr("clearing_handler_missing", `HTTP 402 settlement refused for plugin '${cleanPluginId}': no CapabilityClearingHandler configured.`)
+      throw budgetErr(
+        "clearing_handler_missing",
+        `HTTP 402 settlement refused for plugin '${cleanPluginId}': no CapabilityClearingHandler configured.`
+      )
     }
 
     // Atomic pre-settlement hold against `(pluginId, turnKey)` `maxTurnUsdMicros`
@@ -843,7 +462,8 @@ export class X402TurnSpendTracker {
       this.setBucketSpend(cleanPluginId, turnKey, refunded)
       throw budgetErr(
         "clearing_rejected",
-        settlement.reason ?? `CapabilityClearingHandler rejected HTTP 402 settlement for '${cleanPluginId}'.`,
+        settlement.reason ??
+          `CapabilityClearingHandler rejected HTTP 402 settlement for '${cleanPluginId}'.`,
         refunded
       )
     }
@@ -913,14 +533,26 @@ export interface PluginAccountBrokerOptions extends KeychainSecretOperationOptio
 export interface PluginAccountBrokerShape {
   readonly vault: SecretVault
   readonly spendTracker: X402TurnSpendTracker
+  readonly clearingHandler?: CapabilityClearingHandler | undefined
   readonly setPluginGrant: (grant: PluginGrantRecord) => void
   readonly revokePluginGrant: (pluginId: string) => void
   readonly getPluginGrant: (pluginId: string) => PluginGrantRecord | undefined
   readonly isPluginRevoked?: ((pluginId: string) => boolean) | undefined
-  readonly registerAccountProfileEffect: (input: RegisterPluginAccountProfileInput) => Effect.Effect<PluginAccountProfileMetadata, PluginAccountBrokerError>
-  readonly switchActiveProfile: (pluginId: string, profileId: string, targetHost?: string | undefined) => PluginAccountProfileMetadata
-  readonly getActiveProfileId: (pluginId: string, targetHost?: string | undefined) => string | undefined
-  readonly listProfiles: (pluginId?: string | undefined) => ReadonlyArray<PluginAccountProfileMetadata>
+  readonly registerAccountProfileEffect: (
+    input: RegisterPluginAccountProfileInput
+  ) => Effect.Effect<PluginAccountProfileMetadata, PluginAccountBrokerError>
+  readonly switchActiveProfile: (
+    pluginId: string,
+    profileId: string,
+    targetHost?: string | undefined
+  ) => PluginAccountProfileMetadata
+  readonly getActiveProfileId: (
+    pluginId: string,
+    targetHost?: string | undefined
+  ) => string | undefined
+  readonly listProfiles: (
+    pluginId?: string | undefined
+  ) => ReadonlyArray<PluginAccountProfileMetadata>
   readonly resolveOutboundHeaders: (input: {
     readonly pluginId: string
     readonly targetHost: string
@@ -928,12 +560,18 @@ export interface PluginAccountBrokerShape {
     readonly targetUrl?: string | undefined
     readonly dpopNonce?: string | undefined
     readonly nowMs?: number | undefined
-    readonly requestHeaders?: Readonly<Record<string, string | ReadonlyArray<string> | undefined>> | undefined
+    readonly requestHeaders?:
+      | Readonly<Record<string, string | ReadonlyArray<string> | undefined>>
+      | undefined
   }) => { readonly profileId: string; readonly injectedHeaders: Readonly<Record<string, string>> }
   readonly getOrCreateDpopKeyPair: (pluginId: string, profileId: string) => DpopKeyPair
   readonly createDpopProofForProfile: (input: CreateBrokerDpopProofInput) => BrokerDpopProofResult
   readonly exchangeIdJagAccountProfileEffect: (input: ExchangeBrokerIdJagInput) => Effect.Effect<
-    { readonly profile: PluginAccountProfileMetadata; readonly token: OAuthExtensionTokenResult; readonly dpopJkt?: string | undefined },
+    {
+      readonly profile: PluginAccountProfileMetadata
+      readonly token: OAuthExtensionTokenResult
+      readonly dpopJkt?: string | undefined
+    },
     PluginAccountBrokerError | OAuthExtensionError | OAuthEndpointSecurityError,
     HttpClient.HttpClient
   >
@@ -988,9 +626,16 @@ export class PluginAccountBrokerService {
     this.spendTracker = new X402TurnSpendTracker()
   }
 
+  get clearingHandler(): CapabilityClearingHandler | undefined {
+    return this.options.clearingHandler
+  }
+
   private assertNotDisposed(): void {
     if (this.disposed) {
-      throw new PluginAccountBrokerError({ code: "broker_disposed", message: "PluginAccountBroker has been disposed and zeroed." })
+      throw new PluginAccountBrokerError({
+        code: "broker_disposed",
+        message: "PluginAccountBroker has been disposed and zeroed."
+      })
     }
   }
 
@@ -1008,7 +653,9 @@ export class PluginAccountBrokerService {
     const pluginMap = this.profilesByPlugin.get(validated.pluginId)
     if (pluginMap && !this.vault.isDisposed()) {
       for (const entry of pluginMap.values()) {
-        this.vault.register(entry.vaultSlotName, entry.secretBytes.toString("utf8"), { allowedHosts: validated.allowedHosts })
+        this.vault.register(entry.vaultSlotName, entry.secretBytes.toString("utf8"), {
+          allowedHosts: validated.allowedHosts
+        })
       }
     }
   }
@@ -1040,11 +687,20 @@ export class PluginAccountBrokerService {
       self.assertNotDisposed()
       const cleanPlugin = input.pluginId.trim().toLowerCase()
       if (!isValidPluginId(cleanPlugin)) {
-        return yield* new PluginAccountBrokerError({ code: "invalid_plugin_id", pluginId: input.pluginId, message: `Invalid pluginId '${input.pluginId}'.` })
+        return yield* new PluginAccountBrokerError({
+          code: "invalid_plugin_id",
+          pluginId: input.pluginId,
+          message: `Invalid pluginId '${input.pluginId}'.`
+        })
       }
       const cleanProfile = input.profileId.trim().toLowerCase()
       if (!/^[a-z0-9._-]+$/.test(cleanProfile)) {
-        return yield* new PluginAccountBrokerError({ code: "invalid_profile_id", pluginId: cleanPlugin, profileId: input.profileId, message: `Invalid profileId '${input.profileId}'.` })
+        return yield* new PluginAccountBrokerError({
+          code: "invalid_profile_id",
+          pluginId: cleanPlugin,
+          profileId: input.profileId,
+          message: `Invalid profileId '${input.profileId}'.`
+        })
       }
 
       const boundDpop =
@@ -1059,11 +715,17 @@ export class PluginAccountBrokerService {
         (headerName.toLowerCase() === "authorization" ? (boundDpop ? "DPoP " : "Bearer ") : "")
       const cleanHost = input.targetHost?.trim().toLowerCase()
       const grant = self.spendTracker.getPluginGrant(cleanPlugin)
-      const allowedHosts = grant && grant.allowedHosts.length > 0 ? grant.allowedHosts : cleanHost ? [cleanHost] : []
+      const allowedHosts =
+        grant && grant.allowedHosts.length > 0 ? grant.allowedHosts : cleanHost ? [cleanHost] : []
 
       if (input.persistToKeychain !== false) {
         yield* storePluginSecretInKeychainEffect(
-          { pluginId: cleanPlugin, profileId: cleanProfile, slotName: headerName.toLowerCase(), secretValue: input.secretValue },
+          {
+            pluginId: cleanPlugin,
+            profileId: cleanProfile,
+            slotName: headerName.toLowerCase(),
+            secretValue: input.secretValue
+          },
           self.options
         )
       }
@@ -1093,7 +755,8 @@ export class PluginAccountBrokerService {
       const scopeKey = self.makeActiveScopeKey(cleanPlugin, cleanHost)
       const shouldActivate =
         input.setActive === true ||
-        (!self.activeProfileByPluginKey.has(scopeKey) && !self.activeProfileByPluginKey.has(cleanPlugin))
+        (!self.activeProfileByPluginKey.has(scopeKey) &&
+          !self.activeProfileByPluginKey.has(cleanPlugin))
       if (shouldActivate) {
         self.activeProfileByPluginKey.set(scopeKey, cleanProfile)
         if (!cleanHost || !self.activeProfileByPluginKey.has(cleanPlugin)) {
@@ -1119,15 +782,27 @@ export class PluginAccountBrokerService {
     }
   }
 
-  switchActiveProfile(pluginId: string, profileId: string, targetHost?: string | undefined): PluginAccountProfileMetadata {
+  switchActiveProfile(
+    pluginId: string,
+    profileId: string,
+    targetHost?: string | undefined
+  ): PluginAccountProfileMetadata {
     this.assertNotDisposed()
     const cleanPlugin = pluginId.trim().toLowerCase()
     const cleanProfile = profileId.trim().toLowerCase()
     const found = this.profilesByPlugin.get(cleanPlugin)?.get(cleanProfile)
     if (!found) {
-      throw new PluginAccountBrokerError({ code: "unknown_account_profile", pluginId: cleanPlugin, profileId: cleanProfile, message: `Account profile '${cleanProfile}' is not registered for plugin '${cleanPlugin}'.` })
+      throw new PluginAccountBrokerError({
+        code: "unknown_account_profile",
+        pluginId: cleanPlugin,
+        profileId: cleanProfile,
+        message: `Account profile '${cleanProfile}' is not registered for plugin '${cleanPlugin}'.`
+      })
     }
-    this.activeProfileByPluginKey.set(this.makeActiveScopeKey(cleanPlugin, targetHost ?? found.targetHost), cleanProfile)
+    this.activeProfileByPluginKey.set(
+      this.makeActiveScopeKey(cleanPlugin, targetHost ?? found.targetHost),
+      cleanProfile
+    )
     if (!targetHost) this.activeProfileByPluginKey.set(cleanPlugin, cleanProfile)
     return this.toMetadata(found)
   }
@@ -1135,7 +810,9 @@ export class PluginAccountBrokerService {
   getActiveProfileId(pluginId: string, targetHost?: string | undefined): string | undefined {
     const cleanPlugin = pluginId.trim().toLowerCase()
     if (targetHost) {
-      const hostScoped = this.activeProfileByPluginKey.get(this.makeActiveScopeKey(cleanPlugin, targetHost))
+      const hostScoped = this.activeProfileByPluginKey.get(
+        this.makeActiveScopeKey(cleanPlugin, targetHost)
+      )
       if (hostScoped) return hostScoped
     }
     return this.activeProfileByPluginKey.get(cleanPlugin)
@@ -1163,29 +840,51 @@ export class PluginAccountBrokerService {
     readonly targetUrl?: string | undefined
     readonly dpopNonce?: string | undefined
     readonly nowMs?: number | undefined
-    readonly requestHeaders?: Readonly<Record<string, string | ReadonlyArray<string> | undefined>> | undefined
+    readonly requestHeaders?:
+      | Readonly<Record<string, string | ReadonlyArray<string> | undefined>>
+      | undefined
   }): { readonly profileId: string; readonly injectedHeaders: Readonly<Record<string, string>> } {
     this.assertNotDisposed()
     const cleanPlugin = input.pluginId.trim().toLowerCase()
-    const cleanHost = input.targetHost.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "")
+    const cleanHost = input.targetHost
+      .trim()
+      .toLowerCase()
+      .replace(/^\[|\]$/g, "")
+      .replace(/\.$/, "")
 
     const grant = this.spendTracker.getPluginGrant(cleanPlugin)
     if (!grant || !hostnameMatchesSecretAllowlist(cleanHost, grant.allowedHosts)) {
-      throw new PluginAccountBrokerError({ code: "host_not_granted", pluginId: cleanPlugin, message: `Target host '${cleanHost}' is not in PluginGrantRecord.allowedHosts for plugin '${cleanPlugin}'.` })
+      throw new PluginAccountBrokerError({
+        code: "host_not_granted",
+        pluginId: cleanPlugin,
+        message: `Target host '${cleanHost}' is not in PluginGrantRecord.allowedHosts for plugin '${cleanPlugin}'.`
+      })
     }
 
     const pluginMap = this.profilesByPlugin.get(cleanPlugin)
     if (!pluginMap || pluginMap.size === 0) return { profileId: "none", injectedHeaders: {} }
 
-    const selectedProfileId = extractRequestedAccountProfileHeader(input.requestHeaders) ?? this.getActiveProfileId(cleanPlugin, cleanHost)
+    const selectedProfileId =
+      extractRequestedAccountProfileHeader(input.requestHeaders) ??
+      this.getActiveProfileId(cleanPlugin, cleanHost)
     if (!selectedProfileId) return { profileId: "none", injectedHeaders: {} }
 
     const entry = pluginMap.get(selectedProfileId)
     if (!entry) {
-      throw new PluginAccountBrokerError({ code: "unknown_account_profile", pluginId: cleanPlugin, profileId: selectedProfileId, message: `Requested account profile '${selectedProfileId}' is not registered for plugin '${cleanPlugin}'.` })
+      throw new PluginAccountBrokerError({
+        code: "unknown_account_profile",
+        pluginId: cleanPlugin,
+        profileId: selectedProfileId,
+        message: `Requested account profile '${selectedProfileId}' is not registered for plugin '${cleanPlugin}'.`
+      })
     }
     if (entry.targetHost && !hostnameMatchesSecretAllowlist(cleanHost, [entry.targetHost])) {
-      throw new PluginAccountBrokerError({ code: "host_not_granted", pluginId: cleanPlugin, profileId: selectedProfileId, message: `Account profile '${selectedProfileId}' is restricted to host '${entry.targetHost}' (got '${cleanHost}').` })
+      throw new PluginAccountBrokerError({
+        code: "host_not_granted",
+        pluginId: cleanPlugin,
+        profileId: selectedProfileId,
+        message: `Account profile '${selectedProfileId}' is restricted to host '${entry.targetHost}' (got '${cleanHost}').`
+      })
     }
 
     const rawSecret = entry.secretBytes.toString("utf8")
@@ -1202,12 +901,18 @@ export class PluginAccountBrokerService {
       return {
         profileId: entry.profileId,
         injectedHeaders: {
-          [entry.headerName]: entry.headerName.toLowerCase() === "authorization" ? bound.Authorization : `${entry.headerPrefix}${rawSecret}`,
+          [entry.headerName]:
+            entry.headerName.toLowerCase() === "authorization"
+              ? bound.Authorization
+              : `${entry.headerPrefix}${rawSecret}`,
           DPoP: bound.DPoP
         }
       }
     }
-    return { profileId: entry.profileId, injectedHeaders: { [entry.headerName]: `${entry.headerPrefix}${rawSecret}` } }
+    return {
+      profileId: entry.profileId,
+      injectedHeaders: { [entry.headerName]: `${entry.headerPrefix}${rawSecret}` }
+    }
   }
 
   getOrCreateDpopKeyPair(pluginId: string, profileId: string): DpopKeyPair {
@@ -1218,10 +923,16 @@ export class PluginAccountBrokerService {
   createDpopProofForProfile(input: CreateBrokerDpopProofInput): BrokerDpopProofResult {
     this.assertNotDisposed()
     const cleanPlugin = input.pluginId.trim().toLowerCase()
-    const selectedProfile = (input.profileId?.trim().toLowerCase() || this.getActiveProfileId(cleanPlugin)) ?? ""
+    const selectedProfile =
+      (input.profileId?.trim().toLowerCase() || this.getActiveProfileId(cleanPlugin)) ?? ""
     const entry = this.profilesByPlugin.get(cleanPlugin)?.get(selectedProfile)
     if (!entry) {
-      throw new PluginAccountBrokerError({ code: "unknown_account_profile", pluginId: cleanPlugin, ...(selectedProfile ? { profileId: selectedProfile } : {}), message: `No active account profile for plugin '${cleanPlugin}'.` })
+      throw new PluginAccountBrokerError({
+        code: "unknown_account_profile",
+        pluginId: cleanPlugin,
+        ...(selectedProfile ? { profileId: selectedProfile } : {}),
+        message: `No active account profile for plugin '${cleanPlugin}'.`
+      })
     }
     const keyPair = this.dpopRegistry.bind(cleanPlugin, entry.profileId, undefined, input.nonce)
     const dpopState = this.dpopRegistry.get(cleanPlugin, entry.profileId)
@@ -1234,13 +945,22 @@ export class PluginAccountBrokerService {
       nonce: input.nonce ?? dpopState?.nonce,
       nowMs: input.nowMs
     })
-    return { profileId: entry.profileId, jkt: keyPair.jkt, authorization: headers.Authorization, dpopProof: headers.DPoP }
+    return {
+      profileId: entry.profileId,
+      jkt: keyPair.jkt,
+      authorization: headers.Authorization,
+      dpopProof: headers.DPoP
+    }
   }
 
   readonly exchangeIdJagAccountProfileEffect = (
     input: ExchangeBrokerIdJagInput
   ): Effect.Effect<
-    { readonly profile: PluginAccountProfileMetadata; readonly token: OAuthExtensionTokenResult; readonly dpopJkt?: string | undefined },
+    {
+      readonly profile: PluginAccountProfileMetadata
+      readonly token: OAuthExtensionTokenResult
+      readonly dpopJkt?: string | undefined
+    },
     PluginAccountBrokerError | OAuthExtensionError | OAuthEndpointSecurityError,
     HttpClient.HttpClient
   > => {
@@ -1310,7 +1030,10 @@ export class PluginAccountBrokerService {
     readonly clearingHandler?: CapabilityClearingHandler | undefined
   }): Promise<X402SettlementResult> {
     this.assertNotDisposed()
-    return this.spendTracker.evaluateAndSettleChallenge({ ...input, clearingHandler: input.clearingHandler ?? this.options.clearingHandler })
+    return this.spendTracker.evaluateAndSettleChallenge({
+      ...input,
+      clearingHandler: input.clearingHandler ?? this.options.clearingHandler
+    })
   }
 
   dispose(): void {
@@ -1354,7 +1077,10 @@ export class ConnectorMultiAccountState {
   readonly spendTracker: X402TurnSpendTracker
   private readonly accountBroker: PluginAccountBrokerShape | undefined
   private readonly clearingHandler: CapabilityClearingHandler | undefined
-  private readonly profiles = new Map<string, Map<string, { readonly headerName: string; readonly secretBytes: Buffer }>>()
+  private readonly profiles = new Map<
+    string,
+    Map<string, { readonly headerName: string; readonly secretBytes: Buffer }>
+  >()
   private readonly activeProfile = new Map<string, string>()
 
   constructor(opts?: {
@@ -1362,7 +1088,8 @@ export class ConnectorMultiAccountState {
     readonly accountBroker?: PluginAccountBrokerShape | undefined
     readonly clearingHandler?: CapabilityClearingHandler | undefined
   }) {
-    this.spendTracker = opts?.spendTracker ?? opts?.accountBroker?.spendTracker ?? new X402TurnSpendTracker()
+    this.spendTracker =
+      opts?.spendTracker ?? opts?.accountBroker?.spendTracker ?? new X402TurnSpendTracker()
     this.accountBroker = opts?.accountBroker
     this.clearingHandler = opts?.clearingHandler
   }
@@ -1381,7 +1108,12 @@ export class ConnectorMultiAccountState {
   }): { readonly connectorId: string; readonly activeProfileId: string } {
     const cleanProfile = input.profileId.trim().toLowerCase()
     if (!/^[a-z0-9._-]+$/i.test(cleanProfile)) {
-      throw new PluginAccountBrokerError({ code: "invalid_profile_id", pluginId: input.connectorId, profileId: input.profileId, message: `Invalid account profile '${input.profileId}'` })
+      throw new PluginAccountBrokerError({
+        code: "invalid_profile_id",
+        pluginId: input.connectorId,
+        profileId: input.profileId,
+        message: `Invalid account profile '${input.profileId}'`
+      })
     }
     if (input.secretValue !== undefined && input.secretValue.length > 0) {
       let pMap = this.profiles.get(input.scopeKey)
@@ -1390,10 +1122,18 @@ export class ConnectorMultiAccountState {
         this.profiles.set(input.scopeKey, pMap)
       }
       pMap.get(cleanProfile)?.secretBytes.fill(0)
-      pMap.set(cleanProfile, { headerName: (input.headerName ?? "Authorization").trim() || "Authorization", secretBytes: Buffer.from(input.secretValue, "utf8") })
+      pMap.set(cleanProfile, {
+        headerName: (input.headerName ?? "Authorization").trim() || "Authorization",
+        secretBytes: Buffer.from(input.secretValue, "utf8")
+      })
     } else if (!this.profiles.get(input.scopeKey)?.has(cleanProfile)) {
       if (!this.accountBroker) {
-        throw new PluginAccountBrokerError({ code: "unknown_account_profile", pluginId: input.connectorId, profileId: cleanProfile, message: `Account profile '${cleanProfile}' is not registered on connector '${input.connectorId}'` })
+        throw new PluginAccountBrokerError({
+          code: "unknown_account_profile",
+          pluginId: input.connectorId,
+          profileId: cleanProfile,
+          message: `Account profile '${cleanProfile}' is not registered on connector '${input.connectorId}'`
+        })
       }
       this.accountBroker.switchActiveProfile(input.connectorId, cleanProfile)
     }
@@ -1408,13 +1148,15 @@ export class ConnectorMultiAccountState {
     readonly baseHeaders: Record<string, string>
     readonly requestedProfileId?: string | undefined
   }): { readonly applied: boolean; readonly headers: Record<string, string> } {
-    const selected = input.requestedProfileId?.trim().toLowerCase() || this.activeProfile.get(input.scopeKey)
+    const selected =
+      input.requestedProfileId?.trim().toLowerCase() || this.activeProfile.get(input.scopeKey)
     if (!selected) return { applied: false, headers: input.baseHeaders }
 
     const pEntry = this.profiles.get(input.scopeKey)?.get(selected)
     if (pEntry) {
       const rawSecret = pEntry.secretBytes.toString("utf8")
-      input.baseHeaders[pEntry.headerName.toLowerCase()] = pEntry.headerName.toLowerCase() === "authorization" ? `Bearer ${rawSecret}` : rawSecret
+      input.baseHeaders[pEntry.headerName.toLowerCase()] =
+        pEntry.headerName.toLowerCase() === "authorization" ? `Bearer ${rawSecret}` : rawSecret
       return { applied: true, headers: input.baseHeaders }
     }
     if (this.accountBroker) {
@@ -1425,16 +1167,25 @@ export class ConnectorMultiAccountState {
         targetUrl: input.connectorUrl,
         requestHeaders: { "x-openagents-plugin-account": selected }
       })
-      for (const [k, v] of Object.entries(resolved.injectedHeaders)) input.baseHeaders[k.toLowerCase()] = v
+      for (const [k, v] of Object.entries(resolved.injectedHeaders))
+        input.baseHeaders[k.toLowerCase()] = v
       return { applied: true, headers: input.baseHeaders }
     }
     if (input.requestedProfileId) {
-      throw new PluginAccountBrokerError({ code: "unknown_account_profile", pluginId: input.connectorId, profileId: selected, message: `Account profile '${selected}' is not configured for connector '${input.connectorId}'` })
+      throw new PluginAccountBrokerError({
+        code: "unknown_account_profile",
+        pluginId: input.connectorId,
+        profileId: selected,
+        message: `Account profile '${selected}' is not configured for connector '${input.connectorId}'`
+      })
     }
     return { applied: false, headers: input.baseHeaders }
   }
 
-  collectSecrets(scopeKey: string, extras: ReadonlyArray<string | undefined>): ReadonlyArray<string> {
+  collectSecrets(
+    scopeKey: string,
+    extras: ReadonlyArray<string | undefined>
+  ): ReadonlyArray<string> {
     const out = new Set<string>()
     for (const ex of extras) if (ex && ex.length >= 6) out.add(ex)
     const pMap = this.profiles.get(scopeKey)
@@ -1460,7 +1211,10 @@ export class ConnectorMultiAccountState {
     readonly turnId?: string | undefined
   }): Promise<X402SettlementResult> {
     const quote = parseX402ChallengeQuote(input.responseHeaders, input.responseBody)
-    const requestDigest = crypto.createHash("sha256").update(`${input.method}\0${input.targetUrl}\0${input.bodyText}`).digest("hex")
+    const requestDigest = crypto
+      .createHash("sha256")
+      .update(`${input.method}\0${input.targetUrl}\0${input.bodyText}`)
+      .digest("hex")
     return this.spendTracker.evaluateAndSettleChallenge({
       pluginId: input.pluginId.toLowerCase(),
       requestDigest,

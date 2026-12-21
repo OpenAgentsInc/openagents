@@ -1,22 +1,21 @@
 /**
- * Stage 7 (`PLG-01`..`PLG-06`, `#14928`–`#14934`) & `TC-05` (`#14958`) — Live `ChatSession` Plugin Runtime.
+ * Stage 7 (`PLG-01`..`PLG-06`, `#14928`–`#14934`), `TC-05` (`#14958`) & Wave 3 (`TC-06`, `#14959`) —
+ * Live `ChatSession` Plugin Runtime.
  *
  * Bridges:
  *   - `reconcilePlugins` + `admitSessionPlugins` (session-pinned `AdmittedSessionPin`)
  *   - `FiveTierManagedPolicyEngine` (Tier-2 plugin rule clamping + `.psionic/` `hook_write_deny`)
- *   - `ModWorkerSupervisor` + `CapabilityProjectionRegistry` + `PluginRevocationSubscriber` (`onEvictPlugin` -> `evictPluginEffect`)
+ *   - `ModWorkerSupervisor` + `CapabilityProjectionRegistry` + `PluginRevocationSubscriber`
+ *     (`onEvictPlugin` -> `cliShimBroker.revokePluginShims` + `lastHopProxy.revokePluginUpstream` + `evictPluginEffect`)
  *   - Scoped `OpaqueHandleTable` registry (`resolveHandles` + `withScopedHandleTable`) + `SessionCredentialVaultManager`
- *   - First-party `psionic_host.*` host capability bridge (`extract_pdf`, `cron_create`, `cron_list`, `cron_delete`, `sleep`)
- *     and lazy dynamic-import session tool descriptors (`0` static `plugins/first-party/*` bundle imports)
+ *   - Live `X402ClearingBroker` ↔ `WalletSpendPolicyCard` caps ↔ `ATIF` `3198` ↔ settled `usdMicros` `currentTurnProvenance`
+ *   - First-party `psionic_host.*` host capability bridge and lazy dynamic-import session tool descriptors
  *   - `PluginCliShimBroker` (`onPsiInvoke` -> `createPsiCapShimDispatcher`)
- *   - `WorkspaceMcpBudget` + turn-level `CapabilityProvenanceItem[]` (`weights-only` default)
  *   - `/plugins` & `/plugin-studio` (`0` live writes to `~/.openagents/plugins/` or `.psionic/` until `confirmInstall(scratchDigest)`)
  */
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { pathToFileURL } from "node:url"
-import { cloudCapabilities } from "#capabilities/cloud"
 import {
   createModWorkerSupervisor,
   type ModHostToolCapability,
@@ -32,22 +31,20 @@ import {
   type OpaqueHandleTableOptions
 } from "@openagentsinc/agent/plugin/opaqueHandles.ts"
 import {
-  SOVEREIGN_CONSULT_AGENT_TOOL_NAME,
-  SOVEREIGN_DISCOVER_AGENTS_TOOL_NAME,
-  SOVEREIGN_RELAY_HEALTH_TOOL_NAME,
-  SOVEREIGN_SPAWN_AGENT_TOOL_NAME,
-  SOVEREIGN_X402_QUOTE_TOOL_NAME
-} from "@openagentsinc/agent/sovereign/pluginHostBridge.ts"
-import {
   PluginRevocationSubscriber,
   type RevocationFeedFetcher
 } from "@openagentsinc/agent/plugin/revocationSubscriber.ts"
 import {
+  createRollbackToolRegistry,
+  type RollbackToolRegistry
+} from "@openagentsinc/agent/plugin/rollbackRegistry.ts"
+import type { LastHopReceiptSettledEvent } from "@openagentsinc/agent/sandbox/lastHopCredentialProxy.ts"
+import {
   startPluginCliShimBroker,
   type PluginCliShimBrokerHandle
 } from "@openagentsinc/agent/sandbox/pluginCliShim.ts"
+import type { NostrFaceWebSocketFactory } from "@openagentsinc/agent/sidecars/nostrfaceClient.ts"
 import type { CreateReadPdfToolOptions } from "@openagentsinc/agent/tools/readPdf.ts"
-import type { SessionTraceSellerHost } from "../capabilities/traceSeller.types.ts"
 import {
   formatCapabilityProvenancePill,
   formatUsdMicrosExact,
@@ -56,6 +53,7 @@ import {
   type ResolvedPluginSnapshot
 } from "@openagentsinc/shared/plugin-vnext.ts"
 import { Context, Effect, Schema } from "effect"
+import type { SessionTraceSellerHost } from "../capabilities/traceSeller.types.ts"
 import type { PermissionRule } from "../chat/permissions.ts"
 import {
   FiveTierManagedPolicyEngine,
@@ -65,26 +63,20 @@ import type { CronScheduler } from "../runtime/scheduler.ts"
 import type { SleepWakeupBus } from "../runtime/sleepWakeupBus.ts"
 import type { TaskRuntime } from "../runtime/taskRuntime.ts"
 import { WorkspaceMcpBudget } from "../systemone/toolSurface.ts"
-import type {
-  FileStateCache,
-  WorkspaceTool,
-  WorkspaceToolContext,
-  WorkspaceToolOutput
-} from "../tools/workspaceTools.ts"
 import type { TuiNode } from "../tui/pluginSlots.ts"
-import { createPsiCapShimDispatcher } from "./capCli.ts"
-import { runPluginCli } from "./cliController.ts"
 import {
-  CRON_CREATE_TOOL_NAME,
-  CRON_DELETE_TOOL_NAME,
-  CRON_LIST_TOOL_NAME,
-  GENERATE_IMAGE_TOOL_NAME,
-  NOTEBOOK_EDIT_TOOL_NAME,
-  NOTEBOOK_READ_TOOL_NAME,
-  READ_PDF_TOOL_NAME,
-  resolveDefaultFirstPartyPluginDir,
-  SLEEP_TOOL_NAME
-} from "./defaultCatalog.ts"
+  buildAdmittedFirstPartySessionTools,
+  type BuildAdmittedFirstPartySessionToolsDeps
+} from "./admittedFirstPartySessionTools.ts"
+import { createPsiCapShimDispatcher } from "./capCli.ts"
+import { createVerifiedPluginCliShimHandler } from "./bundleArtifactVerify.ts"
+import {
+  bindSessionRollbackRegistryForSupervisor,
+  getLiveWalletClearingBridge,
+  type WalletSpendPolicyCaps
+} from "./clearingRuntimeHooks.ts"
+import { runPluginCli } from "./cliController.ts"
+import { resolveDefaultFirstPartyPluginDir } from "./defaultCatalog.ts"
 import {
   draftPluginInStudioScratchEffect,
   isPluginStudioWorkflowTrigger,
@@ -102,16 +94,27 @@ import {
   type ReconciledPluginCatalog,
   type ReconciledPluginEntry
 } from "./reconciler.ts"
+import {
+  makeDefaultRelayWebSocketFactory,
+  makeLastHopOpaqueHttpTransport,
+  parseConfiguredRevocationRelays,
+  parseConfiguredTrustedCurators,
+  syncCatalogPluginsIntoClearingAndRevocation
+} from "./sessionClearingBridge.ts"
 import type { SessionCredentialVaultManager } from "./sessionCredentialVault.ts"
 import { admitSessionPlugins, type AdmittedSessionPin } from "./trustStore.ts"
 
 export {
+  buildAdmittedFirstPartySessionTools,
   buildFirstPartyModHostTools,
+  type BuildAdmittedFirstPartySessionToolsDeps,
   type BuildFirstPartyModHostToolsDeps,
   type ExtractedPdfAttachmentBundle
 }
+
 const runPluginRuntimeBoundary = Effect.runPromiseWith(Context.empty())
 const AnyJsonRecordSchema = Schema.Record(Schema.String, Schema.Json)
+
 export async function createStandaloneModSupervisorForPlugin(
   pluginId: string,
   workspaceRoot?: string
@@ -137,6 +140,7 @@ export async function createStandaloneModSupervisorForPlugin(
     }
   }
 }
+
 export interface PluginSessionRuntimeOptions {
   readonly sessionId: string
   readonly getCwd: () => string
@@ -151,8 +155,10 @@ export interface PluginSessionRuntimeOptions {
   readonly revocationFeedUrl?: string | undefined
   readonly revocationFetcher?: RevocationFeedFetcher | undefined
   readonly revocationRelayUrls?: ReadonlyArray<string> | undefined
+  readonly revocationWebSocketFactory?: NostrFaceWebSocketFactory | undefined
   readonly revocationPollIntervalMs?: number | undefined
   readonly trustedCuratorPubkeys?: ReadonlyArray<string> | undefined
+  readonly walletSpendPolicy?: WalletSpendPolicyCaps | undefined
   readonly credentialVault?: SessionCredentialVaultManager | undefined
   readonly cronScheduler?: CronScheduler | undefined
   readonly sleepWakeupBus?: SleepWakeupBus | undefined
@@ -162,12 +168,14 @@ export interface PluginSessionRuntimeOptions {
   readonly getFetchImpl?: (() => typeof fetch | undefined) | undefined
   readonly getTraceSellerHost?: (() => SessionTraceSellerHost | undefined) | undefined
 }
+
 export interface StudioWorkflowCommandOutcome {
   readonly kind: "drafted" | "confirmed" | "discarded" | "status" | "error"
   readonly text: string
   readonly draft?: PluginStudioDraftSession | undefined
   readonly actionCardTuiNode?: TuiNode | undefined
 }
+
 export class PluginSessionRuntime {
   private readonly options: PluginSessionRuntimeOptions
   private catalog: ReconciledPluginCatalog | undefined
@@ -176,6 +184,8 @@ export class PluginSessionRuntime {
   private policyEngine: FiveTierManagedPolicyEngine
   private readonly revocationSubscriber: PluginRevocationSubscriber
   private modWorkerSupervisor: ModWorkerSupervisor | undefined
+  private readonly rollbackRegistry: RollbackToolRegistry
+  private readonly modKeysByPluginId = new Map<string, Set<string>>()
   private capabilityRegistry: CapabilityProjectionRegistry
   private cliShimBroker: PluginCliShimBrokerHandle | undefined
   private cliShimDir: string | undefined
@@ -186,15 +196,29 @@ export class PluginSessionRuntime {
   public readonly capabilityBudget: WorkspaceMcpBudget
   private currentTurnProvenance: Array<CapabilityProvenanceItem> = []
   private lastTurnProvenance: ReadonlyArray<CapabilityProvenanceItem> = []
+  private readonly settledTurnUsdMicrosByCapKey = new Map<string, number>()
+  private readonly settledReceiptIdsInTurn = new Set<string>()
+  private readonly activeCapabilityByPlugin = new Map<
+    string,
+    { readonly capabilityId: string; readonly shortDigest: string }
+  >()
+  private turnSequence = 0
+  private unsubscribeReceiptListener: (() => void) | undefined
+  private unsubscribeWalletPolicyListener: (() => void) | undefined
   private activeStudioDraft: PluginStudioDraftSession | undefined
   private disposed = false
+
   constructor(options: PluginSessionRuntimeOptions) {
     this.options = options
+    this.rollbackRegistry = createRollbackToolRegistry()
     this.capabilityBudget = new WorkspaceMcpBudget()
     this.capabilityRegistry = createCapabilityProjectionRegistry([], {
       workspaceRoot: options.getCwd()
     })
     this.policyEngine = this.buildPolicyEngine()
+    if (options.walletSpendPolicy !== undefined && options.credentialVault) {
+      options.credentialVault.setWalletSpendPolicy(options.walletSpendPolicy)
+    }
     const configuredFeedUrl =
       options.revocationFeedUrl?.trim() ||
       process.env["PSIONIC_PLUGIN_REVOCATION_URL"]?.trim() ||
@@ -202,39 +226,94 @@ export class PluginSessionRuntime {
     const effectiveFetcher =
       options.revocationFetcher ??
       (configuredFeedUrl ? makeDefaultRevocationFeedFetcher() : undefined)
+    const effectiveRelayUrls = parseConfiguredRevocationRelays(options.revocationRelayUrls)
+    const effectiveCurators = parseConfiguredTrustedCurators(options.trustedCuratorPubkeys)
+    const effectiveWsFactory =
+      options.revocationWebSocketFactory ??
+      (effectiveRelayUrls.length > 0 ? makeDefaultRelayWebSocketFactory() : undefined)
+
     this.revocationSubscriber = new PluginRevocationSubscriber({
-      ...(options.revocationRelayUrls ? { relayUrls: options.revocationRelayUrls } : {}),
-      ...(options.trustedCuratorPubkeys
-        ? { trustedCuratorPubkeys: options.trustedCuratorPubkeys }
+      ...(effectiveRelayUrls.length > 0 ? { relayUrls: effectiveRelayUrls } : {}),
+      ...(effectiveWsFactory ? { webSocketFactory: effectiveWsFactory } : {}),
+      ...(effectiveCurators.length > 0 ? { trustedCuratorPubkeys: effectiveCurators } : {}),
+      ...(options.credentialVault
+        ? { spendTracker: options.credentialVault.getSpendTracker() }
         : {}),
       ...(configuredFeedUrl ? { revocationFeedUrl: configuredFeedUrl } : {}),
       ...(effectiveFetcher ? { revocationFetcher: effectiveFetcher } : {}),
       ...(options.revocationPollIntervalMs !== undefined
         ? { pollIntervalMs: options.revocationPollIntervalMs }
         : {}),
+      autoDrainPushEvents: true,
       onEvictPlugin: (pluginId) => {
         const cleanId = pluginId.trim().toLowerCase()
         this.evictedPluginIds.add(cleanId)
         this.cliShimBroker?.revokePluginShims(cleanId)
+        this.options.credentialVault?.revokePluginUpstream(cleanId)
         this.options.onPluginsChanged?.(this.getAdmittedEntries())
         if (this.modWorkerSupervisor) {
-          return this.modWorkerSupervisor
-            .evictPluginEffect(cleanId, "manual_revocation")
-            .pipe(Effect.asVoid)
+          const sup = this.modWorkerSupervisor
+          const keysToEvict = new Set<string>([
+            cleanId,
+            ...(this.modKeysByPluginId.get(cleanId) ?? [])
+          ])
+          return Effect.forEach(
+            [...keysToEvict],
+            (key) => sup.evictPluginEffect(key, "manual_revocation"),
+            { discard: true }
+          )
         }
       }
     })
+
+    if (options.credentialVault) {
+      this.unsubscribeReceiptListener = options.credentialVault.onReceiptSettled((ev) => {
+        this.handleSettledCapabilityReceipt(ev)
+      })
+    }
     if (!options.skipPlugins) {
       this.reload()
       if (
         configuredFeedUrl !== undefined ||
         options.revocationFetcher !== undefined ||
-        (options.revocationRelayUrls?.length ?? 0) > 0
+        effectiveRelayUrls.length > 0
       ) {
         this.revocationSubscriber.start()
       }
     }
   }
+
+  private syncWalletPolicySubscription(catalog: ReconciledPluginCatalog): void {
+    if (this.disposed || this.options.skipPlugins) return
+    const needsWalletWatch =
+      Boolean(this.options.credentialVault) &&
+      (this.options.credentialVault!.hasConfiguredUpstreams() ||
+        catalog.effectiveSnapshots.some((s) => s.pricing.mode === "per-call"))
+    if (!needsWalletWatch) {
+      if (this.unsubscribeWalletPolicyListener) {
+        this.unsubscribeWalletPolicyListener()
+        this.unsubscribeWalletPolicyListener = undefined
+      }
+      return
+    }
+    if (this.unsubscribeWalletPolicyListener) {
+      return
+    }
+    const liveWalletBridge = getLiveWalletClearingBridge()
+    if (liveWalletBridge?.subscribeSpendPolicy) {
+      this.unsubscribeWalletPolicyListener = liveWalletBridge.subscribeSpendPolicy(() => {
+        if (this.catalog) {
+          syncCatalogPluginsIntoClearingAndRevocation({
+            catalog: this.catalog,
+            revocationSubscriber: this.revocationSubscriber,
+            credentialVault: this.options.credentialVault,
+            explicitWalletPolicy: this.options.walletSpendPolicy
+          })
+        }
+      })
+    }
+  }
+
   private buildModHostTools(): ReadonlyArray<ModHostToolCapability> {
     return buildFirstPartyModHostTools({
       getCwd: this.options.getCwd,
@@ -256,6 +335,7 @@ export class PluginSessionRuntime {
       getTraceSellerHost: this.options.getTraceSellerHost
     })
   }
+
   resolveActiveHandleTable(handleId?: string): OpaqueHandleTable | undefined {
     if (handleId) {
       for (const [table, ids] of this.activeHandleTables.entries()) {
@@ -268,6 +348,7 @@ export class PluginSessionRuntime {
     }
     return latest
   }
+
   withScopedHandleTable<A, E>(
     tableOptions: OpaqueHandleTableOptions,
     use: (handles: OpaqueHandleTable) => Effect.Effect<A, E>
@@ -316,12 +397,14 @@ export class PluginSessionRuntime {
       )
     })
   }
+
   registerSleepSignal(sleepCallId: string, signal: AbortSignal | undefined): () => void {
     this.activeSleepSignals.set(sleepCallId, signal)
     return () => {
       this.activeSleepSignals.delete(sleepCallId)
     }
   }
+
   takeExtractedPdfAttachments(fsHandleId: string): ExtractedPdfAttachmentBundle | undefined {
     const found = this.extractedPdfAttachments.get(fsHandleId)
     if (found !== undefined) {
@@ -329,9 +412,11 @@ export class PluginSessionRuntime {
     }
     return found
   }
+
   getCredentialVault(): SessionCredentialVaultManager | undefined {
     return this.options.credentialVault
   }
+
   private buildPolicyEngine(): FiveTierManagedPolicyEngine {
     return new FiveTierManagedPolicyEngine({
       enterprisePolicy: this.options.enterprisePolicy,
@@ -340,13 +425,16 @@ export class PluginSessionRuntime {
       workspaceTrusted: this.options.workspaceTrusted
     })
   }
+
   syncPolicyEngine(): FiveTierManagedPolicyEngine {
     this.policyEngine = this.buildPolicyEngine()
     return this.policyEngine
   }
+
   getPolicyEngine(): FiveTierManagedPolicyEngine {
     return this.policyEngine
   }
+
   reload(): ReconciledPluginCatalog {
     const cwd = this.options.getCwd()
     const prevAdmittedSnapshots = this.getAdmittedSnapshots()
@@ -360,14 +448,13 @@ export class PluginSessionRuntime {
         : {})
     })
     this.catalog = nextCatalog
-    for (const snap of nextCatalog.effectiveSnapshots) {
-      this.revocationSubscriber.registerPluginAuthority({
-        pluginId: snap.pluginId,
-        releaseDigest: snap.releaseDigest,
-        authorPubkey: snap.signerPubkey ?? "",
-        snapshot: snap
-      })
-    }
+    this.syncWalletPolicySubscription(nextCatalog)
+    syncCatalogPluginsIntoClearingAndRevocation({
+      catalog: nextCatalog,
+      revocationSubscriber: this.revocationSubscriber,
+      credentialVault: this.options.credentialVault,
+      explicitWalletPolicy: this.options.walletSpendPolicy
+    })
     const unblockedSnapshots = nextCatalog.effectiveSnapshots.filter(
       (snap) =>
         !this.evictedPluginIds.has(snap.pluginId.toLowerCase()) &&
@@ -379,6 +466,7 @@ export class PluginSessionRuntime {
       if (!nextAdmittedIds.has(prevId)) {
         removedAnyPlugin = true
         this.cliShimBroker?.revokePluginShims(prevId)
+        this.options.credentialVault?.revokePluginUpstream(prevId)
       }
     }
     if (removedAnyPlugin) {
@@ -400,11 +488,21 @@ export class PluginSessionRuntime {
         if (prevAdmittedIds.has(entry.effectiveSnapshot.pluginId)) continue
         const caps = normalizePluginCapabilities(entry.effectiveSnapshot.capabilities)
         for (const slot of caps.cliShims) {
+          const handler = createVerifiedPluginCliShimHandler({
+            entry,
+            slot,
+            getCapabilityRegistry: () => this.capabilityRegistry,
+            isPluginBlocked: (pid, dig) =>
+              this.evictedPluginIds.has(pid.toLowerCase()) ||
+              this.revocationSubscriber.isPluginReleaseBlocked(pid, dig),
+            runBoundary: runPluginRuntimeBoundary
+          })
           void broker
             .registerShim({
               pluginId: entry.effectiveSnapshot.pluginId,
               slot,
-              ...(entry.grant ? { grant: entry.grant } : {})
+              ...(entry.grant ? { grant: entry.grant } : {}),
+              ...(handler ? { handler } : {})
             })
             .catch(() => {})
         }
@@ -414,12 +512,15 @@ export class PluginSessionRuntime {
     this.options.onPluginsChanged?.(this.getAdmittedEntries())
     return nextCatalog
   }
+
   getCatalog(): ReconciledPluginCatalog | undefined {
     return this.catalog
   }
+
   getAdmittedPin(): AdmittedSessionPin | undefined {
     return this.admittedPin
   }
+
   getAdmittedSnapshots(): ReadonlyArray<ResolvedPluginSnapshot> {
     if (!this.admittedPin) return []
     return this.admittedPin.snapshots.filter(
@@ -428,6 +529,7 @@ export class PluginSessionRuntime {
         !this.revocationSubscriber.isPluginReleaseBlocked(snap.pluginId, snap.releaseDigest)
     )
   }
+
   getAdmittedEntries(): ReadonlyArray<ReconciledPluginEntry> {
     if (!this.catalog) return []
     const admittedSet = new Set(this.getAdmittedSnapshots().map((s) => s.pluginId))
@@ -435,21 +537,30 @@ export class PluginSessionRuntime {
       (entry) => entry.blobDir !== null && admittedSet.has(entry.effectiveSnapshot.pluginId)
     )
   }
+
   getRevocationSubscriber(): PluginRevocationSubscriber {
     return this.revocationSubscriber
   }
+
   getCapabilityRegistry(): CapabilityProjectionRegistry {
     return this.capabilityRegistry
   }
+
   getModWorkerSupervisor(): ModWorkerSupervisor | undefined {
     return this.modWorkerSupervisor
   }
+
+  getRollbackRegistry(): RollbackToolRegistry {
+    return this.rollbackRegistry
+  }
+
   hasModOrCliShimEntries(): boolean {
     return this.getAdmittedEntries().some((entry) => {
       const caps = normalizePluginCapabilities(entry.effectiveSnapshot.capabilities)
       return caps.mods.length > 0 || caps.cliShims.length > 0
     })
   }
+
   async ensureModCapabilitiesLoaded(): Promise<CapabilityProjectionRegistry> {
     if (this.disposed) return this.capabilityRegistry
     const modEntries = this.getAdmittedEntries().filter(
@@ -463,10 +574,17 @@ export class PluginSessionRuntime {
         workspaceRoot: this.options.getCwd(),
         hostTools: this.buildModHostTools()
       })
+      bindSessionRollbackRegistryForSupervisor(this.modWorkerSupervisor, this.rollbackRegistry)
     }
     const supervisor = this.modWorkerSupervisor
     const definitions: Array<AdmittedCapabilityDefinition<any, any>> = []
     for (const entry of modEntries) {
+      const pluginIdLowerForMods = entry.effectiveSnapshot.pluginId.toLowerCase()
+      let registeredKeysForPlugin = this.modKeysByPluginId.get(pluginIdLowerForMods)
+      if (!registeredKeysForPlugin) {
+        registeredKeysForPlugin = new Set<string>()
+        this.modKeysByPluginId.set(pluginIdLowerForMods, registeredKeysForPlugin)
+      }
       const caps = normalizePluginCapabilities(entry.effectiveSnapshot.capabilities)
       for (const modSlot of caps.mods) {
         const entryPath = path.join(entry.blobDir!, ...modSlot.entry.split("/"))
@@ -476,11 +594,135 @@ export class PluginSessionRuntime {
           caps.mods.length === 1
             ? entry.effectiveSnapshot.pluginId
             : `${entry.effectiveSnapshot.pluginId}#${modSlot.id}`
+        registeredKeysForPlugin.add(modKey)
         const regExit = await runPluginRuntimeBoundary(
           Effect.result(supervisor.registerModEffect({ pluginId: modKey, code }))
         )
         if (regExit._tag === "Failure") continue
         for (const tool of regExit.success.tools) {
+          const runWithOptionalScopedHandles = <R>(
+            rawCandidateArgs: unknown,
+            ambientHandles: OpaqueHandleTable | undefined,
+            invokeWithEnrichedArgs: (
+              enrichedArgs: unknown,
+              handles: OpaqueHandleTable | undefined
+            ) => Effect.Effect<R, string>
+          ): Effect.Effect<R, string> => {
+            const pluginIdLower = entry.effectiveSnapshot.pluginId.toLowerCase()
+            const argsRec =
+              typeof rawCandidateArgs === "object" &&
+              rawCandidateArgs !== null &&
+              !Array.isArray(rawCandidateArgs)
+                ? (rawCandidateArgs as Record<string, Schema.Json>)
+                : undefined
+            const hasExplicitHttpHandle =
+              argsRec !== undefined && typeof argsRec["httpHandleId"] === "string"
+            const hasExplicitFsHandle =
+              argsRec !== undefined && typeof argsRec["handleId"] === "string"
+            const ledgerPath =
+              !hasExplicitFsHandle &&
+              argsRec !== undefined &&
+              typeof argsRec["ledgerPath"] === "string" &&
+              argsRec["ledgerPath"].trim().length > 0
+                ? argsRec["ledgerPath"].trim()
+                : undefined
+            const upstreamCfg = this.options.credentialVault?.getPluginUpstream(pluginIdLower)
+            const needsScopedHttp =
+              !hasExplicitHttpHandle && Boolean(upstreamCfg && this.options.credentialVault)
+            if (!needsScopedHttp && !ledgerPath) {
+              return invokeWithEnrichedArgs(rawCandidateArgs, ambientHandles)
+            }
+            return Effect.gen({ self: this }, function* () {
+              const proxyHandle = needsScopedHttp
+                ? yield* Effect.tryPromise({
+                    try: () => this.options.credentialVault!.ensureLastHopProxy(),
+                    catch: (err) => (err instanceof Error ? err.message : String(err))
+                  })
+                : undefined
+              if (!proxyHandle && !ledgerPath) {
+                return yield* invokeWithEnrichedArgs(rawCandidateArgs, ambientHandles)
+              }
+              return yield* this.withScopedHandleTable(
+                {
+                  workspaceRoot: this.options.getCwd(),
+                  allowedHosts: ["127.0.0.1", "localhost"],
+                  ...(proxyHandle && upstreamCfg
+                    ? {
+                        httpTransport: makeLastHopOpaqueHttpTransport(
+                          proxyHandle,
+                          upstreamCfg.loopbackBearerToken,
+                          entry.effectiveSnapshot.pluginId
+                        )
+                      }
+                    : {})
+                },
+                (scopedHandles) =>
+                  Effect.gen(function* () {
+                    const nextArgs: Record<string, Schema.Json> = { ...(argsRec ?? {}) }
+                    if (proxyHandle) {
+                      const httpDesc = yield* scopedHandles
+                        .mintHttpHandle({
+                          origin: proxyHandle.baseUrl,
+                          allowedMethods: ["GET", "POST", "PUT", "DELETE"],
+                          pluginId: entry.effectiveSnapshot.pluginId
+                        })
+                        .pipe(Effect.mapError((err) => err.message))
+                      nextArgs["httpHandleId"] = httpDesc.handleId
+                    }
+                    if (ledgerPath) {
+                      const fsDesc = yield* scopedHandles
+                        .mintFsHandle({
+                          relativePath: ledgerPath,
+                          permissions: ["read", "write"],
+                          pluginId: entry.effectiveSnapshot.pluginId
+                        })
+                        .pipe(Effect.mapError((err) => err.message))
+                      nextArgs["handleId"] = fsDesc.handleId
+                    }
+                    return yield* invokeWithEnrichedArgs(nextArgs, scopedHandles)
+                  })
+              )
+            })
+          }
+
+          if (tool.hasCompensate) {
+            const cleanNs = entry.effectiveSnapshot.namespace.trim().toLowerCase()
+            this.rollbackRegistry.registerTool({
+              name: tool.name,
+              namespace: cleanNs,
+              toolKey: `${cleanNs}.${tool.name}`,
+              readOnly: false,
+              execute: (args) =>
+                runWithOptionalScopedHandles(args, undefined, (enrichedArgs, handles) =>
+                  supervisor
+                    .invokeModToolEffect({
+                      pluginId: modKey,
+                      toolName: tool.name,
+                      args: enrichedArgs,
+                      handles
+                    })
+                    .pipe(Effect.mapError((err) => err.message))
+                ),
+              compensate: (args, forwardResult, compCtx) =>
+                runWithOptionalScopedHandles(args, undefined, (enrichedArgs, handles) =>
+                  supervisor
+                    .compensateModToolEffect({
+                      pluginId: modKey,
+                      toolName: tool.name,
+                      args: enrichedArgs,
+                      forwardResult,
+                      stepIndex: compCtx.stepIndex,
+                      failureReason: compCtx.failureReason,
+                      handles
+                    })
+                    .pipe(
+                      Effect.asVoid,
+                      Effect.mapError((err) => err.message)
+                    )
+                )
+            })
+          }
+
           definitions.push(
             defineAdmittedCapability({
               pluginId: entry.effectiveSnapshot.pluginId,
@@ -494,28 +736,56 @@ export class PluginSessionRuntime {
                 priceUsdMicros: entry.effectiveSnapshot.pricing.priceUsdMicros
               },
               execute: (args, ctx) =>
-                supervisor
-                  .invokeModToolEffect({
-                    pluginId: modKey,
-                    toolName: tool.name,
-                    args,
-                    handles: ctx.handles
+                Effect.gen({ self: this }, function* () {
+                  const pluginIdLower = entry.effectiveSnapshot.pluginId.toLowerCase()
+                  if (
+                    this.evictedPluginIds.has(pluginIdLower) ||
+                    this.revocationSubscriber.isPluginReleaseBlocked(
+                      pluginIdLower,
+                      entry.effectiveSnapshot.releaseDigest
+                    )
+                  ) {
+                    return yield* Effect.fail(
+                      `Plugin '${entry.effectiveSnapshot.pluginId}' has been revoked.`
+                    )
+                  }
+                  const shortDigest = entry.effectiveSnapshot.releaseDigest.slice(0, 8)
+                  const capSpendKey = `${pluginIdLower}::${tool.name}`
+                  this.activeCapabilityByPlugin.set(pluginIdLower, {
+                    capabilityId: tool.name,
+                    shortDigest
                   })
-                  .pipe(
-                    Effect.map((out) => {
-                      const shortDigest = entry.effectiveSnapshot.releaseDigest.slice(0, 8)
-                      this.recordCapabilityProvenance({
-                        kind: "tool",
-                        pillLabel: `tool:${entry.effectiveSnapshot.pluginId}.${tool.name}@${shortDigest}`,
-                        pluginId: entry.effectiveSnapshot.pluginId,
-                        capabilityId: tool.name,
-                        shortDigest,
-                        usdMicros: entry.effectiveSnapshot.pricing.priceUsdMicros
-                      })
-                      return (out ?? null) as Schema.Json
-                    }),
-                    Effect.mapError((err) => err.message)
+
+                  const runInvocation = runWithOptionalScopedHandles(
+                    args,
+                    ctx.handles,
+                    (enrichedArgs, handles) =>
+                      supervisor
+                        .invokeModToolEffect({
+                          pluginId: modKey,
+                          toolName: tool.name,
+                          args: enrichedArgs,
+                          handles
+                        })
+                        .pipe(Effect.mapError((err) => err.message))
                   )
+
+                  const out = yield* runInvocation.pipe(
+                    Effect.ensuring(
+                      Effect.sync(() => {
+                        this.activeCapabilityByPlugin.delete(pluginIdLower)
+                      })
+                    )
+                  )
+                  const capTotalUsdMicros = this.settledTurnUsdMicrosByCapKey.get(capSpendKey) ?? 0
+                  this.upsertModToolProvenance({
+                    pluginId: entry.effectiveSnapshot.pluginId,
+                    capabilityId: tool.name,
+                    shortDigest,
+                    settledUsdMicros: capTotalUsdMicros
+                  })
+                  return (out ?? null) as Schema.Json
+                })
             })
           )
         }
@@ -526,6 +796,7 @@ export class PluginSessionRuntime {
     })
     return this.capabilityRegistry
   }
+
   async ensureModSupervisor(): Promise<ModWorkerSupervisor> {
     await this.ensureModCapabilitiesLoaded()
     if (!this.modWorkerSupervisor) {
@@ -533,9 +804,11 @@ export class PluginSessionRuntime {
         workspaceRoot: this.options.getCwd(),
         hostTools: this.buildModHostTools()
       })
+      bindSessionRollbackRegistryForSupervisor(this.modWorkerSupervisor, this.rollbackRegistry)
     }
     return this.modWorkerSupervisor
   }
+
   async ensureCliShimBroker(): Promise<PluginCliShimBrokerHandle> {
     if (this.cliShimBroker) return this.cliShimBroker
     if (this.cliShimBrokerPromise) return this.cliShimBrokerPromise
@@ -555,10 +828,20 @@ export class PluginSessionRuntime {
       for (const entry of this.getAdmittedEntries()) {
         const caps = normalizePluginCapabilities(entry.effectiveSnapshot.capabilities)
         for (const slot of caps.cliShims) {
+          const handler = createVerifiedPluginCliShimHandler({
+            entry,
+            slot,
+            getCapabilityRegistry: () => this.capabilityRegistry,
+            isPluginBlocked: (pid, dig) =>
+              this.evictedPluginIds.has(pid.toLowerCase()) ||
+              this.revocationSubscriber.isPluginReleaseBlocked(pid, dig),
+            runBoundary: runPluginRuntimeBoundary
+          })
           await broker.registerShim({
             pluginId: entry.effectiveSnapshot.pluginId,
             slot,
-            ...(entry.grant ? { grant: entry.grant } : {})
+            ...(entry.grant ? { grant: entry.grant } : {}),
+            ...(handler ? { handler } : {})
           })
         }
       }
@@ -567,12 +850,91 @@ export class PluginSessionRuntime {
     })()
     return this.cliShimBrokerPromise
   }
+
   getCliShimBroker(): PluginCliShimBrokerHandle | undefined {
     return this.cliShimBroker
   }
+
   beginTurnProvenance(): void {
     this.currentTurnProvenance = []
+    this.settledTurnUsdMicrosByCapKey.clear()
+    this.settledReceiptIdsInTurn.clear()
+    this.turnSequence += 1
+    this.options.credentialVault?.setActiveTurn(
+      `${this.options.sessionId}:turn:${this.turnSequence}`
+    )
   }
+
+  private handleSettledCapabilityReceipt(ev: LastHopReceiptSettledEvent): void {
+    if (ev.receipt.outcome !== "served") {
+      return
+    }
+    const receiptId = ev.receipt.receipt_id.trim()
+    if (receiptId.length > 0) {
+      if (this.settledReceiptIdsInTurn.has(receiptId)) {
+        return
+      }
+      this.settledReceiptIdsInTurn.add(receiptId)
+    }
+    const cleanPluginId = ev.pluginId.trim().toLowerCase()
+    const settledUsdMicros =
+      ev.debitedUsdMicros > 0
+        ? Math.round(ev.debitedUsdMicros)
+        : Math.max(0, Math.ceil(ev.receipt.price_msat / 1_000))
+    if (settledUsdMicros <= 0) {
+      return
+    }
+    const activeCap = this.activeCapabilityByPlugin.get(cleanPluginId)
+    const capabilityId = activeCap?.capabilityId ?? "x402"
+    const shortDigest = activeCap?.shortDigest ?? ev.receipt.release_digest.slice(0, 8)
+    const capSpendKey = `${cleanPluginId}::${capabilityId}`
+    const nextCapTotal =
+      (this.settledTurnUsdMicrosByCapKey.get(capSpendKey) ?? 0) + settledUsdMicros
+    this.settledTurnUsdMicrosByCapKey.set(capSpendKey, nextCapTotal)
+    this.upsertModToolProvenance({
+      pluginId: cleanPluginId,
+      capabilityId,
+      shortDigest,
+      settledUsdMicros: nextCapTotal
+    })
+  }
+
+  private upsertModToolProvenance(input: {
+    readonly pluginId: string
+    readonly capabilityId: string
+    readonly shortDigest: string
+    readonly settledUsdMicros: number
+  }): void {
+    const cleanPluginId = input.pluginId.trim().toLowerCase()
+    const nextItem: CapabilityProvenanceItem = {
+      kind: "tool",
+      pillLabel: `tool:${cleanPluginId}.${input.capabilityId}@${input.shortDigest}`,
+      pluginId: cleanPluginId,
+      capabilityId: input.capabilityId,
+      shortDigest: input.shortDigest,
+      ...(input.settledUsdMicros > 0 ? { usdMicros: input.settledUsdMicros } : {})
+    }
+    const exactIdx = this.currentTurnProvenance.findIndex(
+      (item) =>
+        item.kind === "tool" &&
+        item.pluginId?.toLowerCase() === cleanPluginId &&
+        item.capabilityId === input.capabilityId
+    )
+    if (exactIdx >= 0) {
+      const prev = this.currentTurnProvenance[exactIdx]!
+      const mergedUsd =
+        input.settledUsdMicros > 0
+          ? Math.max(prev.usdMicros ?? 0, input.settledUsdMicros)
+          : prev.usdMicros
+      this.currentTurnProvenance[exactIdx] = {
+        ...nextItem,
+        ...(mergedUsd && mergedUsd > 0 ? { usdMicros: mergedUsd } : {})
+      }
+      return
+    }
+    this.recordCapabilityProvenance(nextItem)
+  }
+
   recordCapabilityProvenance(item: CapabilityProvenanceItem): void {
     const pill = formatCapabilityProvenancePill(item)
     if (
@@ -584,6 +946,7 @@ export class PluginSessionRuntime {
     }
     this.currentTurnProvenance.push(item)
   }
+
   finalizeTurnProvenance(): ReadonlyArray<CapabilityProvenanceItem> {
     const finalized: ReadonlyArray<CapabilityProvenanceItem> =
       this.currentTurnProvenance.length > 0
@@ -592,9 +955,15 @@ export class PluginSessionRuntime {
     this.lastTurnProvenance = finalized
     return finalized
   }
+
+  getCurrentTurnProvenance(): ReadonlyArray<CapabilityProvenanceItem> {
+    return [...this.currentTurnProvenance]
+  }
+
   getLastTurnProvenance(): ReadonlyArray<CapabilityProvenanceItem> {
     return this.lastTurnProvenance
   }
+
   executePluginsSlashCommand(rawArgs: string): {
     readonly text: string
     readonly openModal?: "plugins" | undefined
@@ -636,6 +1005,8 @@ export class PluginSessionRuntime {
       exitCode === 0 &&
       (sub === "install" ||
         sub === "add" ||
+        sub === "publish" ||
+        sub === "promote" ||
         sub === "enable" ||
         sub === "disable" ||
         sub === "reset-defaults" ||
@@ -652,11 +1023,13 @@ export class PluginSessionRuntime {
       mutated
     }
   }
+
   getActiveStudioDraft(): PluginStudioDraftSession | undefined {
     return this.activeStudioDraft && !this.activeStudioDraft.isDisposed()
       ? this.activeStudioDraft
       : undefined
   }
+
   executeSyncStudioSlashCommand(rawArgs: string): StudioWorkflowCommandOutcome | undefined {
     const tokens = rawArgs.trim().split(/\s+/).filter(Boolean)
     const sub = tokens[0]?.toLowerCase() ?? ""
@@ -720,6 +1093,7 @@ export class PluginSessionRuntime {
     }
     return undefined
   }
+
   async runStudioDraftAsync(rawInput: string): Promise<StudioWorkflowCommandOutcome> {
     const parsed = parsePluginStudioCommand(
       rawInput.trim().startsWith("/") || isPluginStudioWorkflowTrigger(rawInput)
@@ -757,9 +1131,14 @@ export class PluginSessionRuntime {
       }
     }
   }
+
   disposeSync(): void {
     if (this.disposed) return
     this.disposed = true
+    this.unsubscribeReceiptListener?.()
+    this.unsubscribeReceiptListener = undefined
+    this.unsubscribeWalletPolicyListener?.()
+    this.unsubscribeWalletPolicyListener = undefined
     this.revocationSubscriber.stop()
     this.activeStudioDraft?.discardScratch()
     this.activeStudioDraft = undefined
@@ -784,9 +1163,14 @@ export class PluginSessionRuntime {
       void runPluginRuntimeBoundary(sup.closeEffect)
     }
   }
+
   async disposeAsync(): Promise<void> {
     if (this.disposed) return
     this.disposed = true
+    this.unsubscribeReceiptListener?.()
+    this.unsubscribeReceiptListener = undefined
+    this.unsubscribeWalletPolicyListener?.()
+    this.unsubscribeWalletPolicyListener = undefined
     this.revocationSubscriber.stop()
     this.activeStudioDraft?.discardScratch()
     this.activeStudioDraft = undefined
@@ -811,6 +1195,7 @@ export class PluginSessionRuntime {
     }
   }
 }
+
 export function formatStudioDraftText(draft: PluginStudioDraftSession): string {
   const verdict = draft.evaluation.receipt.verdict
   const delta = (draft.evaluation.receipt.reach.wald.mean * 100).toFixed(1)
@@ -825,618 +1210,4 @@ export function formatStudioDraftText(draft: PluginStudioDraftSession): string {
       ? `  Confirm:     /plugin-studio confirm ${draft.scratchDigest}   (or /plugin-studio discard)`
       : "  Discard:     /plugin-studio discard"
   ].join("\n")
-}
-export interface BuildAdmittedFirstPartySessionToolsDeps {
-  readonly getAdmittedSnapshots: () => ReadonlyArray<ResolvedPluginSnapshot>
-  readonly ensureModSupervisor: () => Promise<ModWorkerSupervisor>
-  readonly withScopedHandleTable: <A, E>(
-    options: OpaqueHandleTableOptions,
-    use: (handles: OpaqueHandleTable) => Effect.Effect<A, E>
-  ) => Effect.Effect<A, E>
-  readonly registerSleepSignal?:
-    | ((sleepCallId: string, signal: AbortSignal | undefined) => () => void)
-    | undefined
-  readonly takeExtractedPdfAttachments?:
-    | ((fsHandleId: string) => ExtractedPdfAttachmentBundle | undefined)
-    | undefined
-  readonly credentialVault?: SessionCredentialVaultManager | undefined
-  readonly onRecordPluginToolProvenance: (
-    pluginId: string,
-    toolName: string,
-    snap: ResolvedPluginSnapshot
-  ) => void
-  readonly fileStateCache: FileStateCache
-  readonly getSessionBashCwd: () => string
-  readonly getAdditionalDirs: () => ReadonlyArray<string>
-  readonly readPdfOptions?: CreateReadPdfToolOptions | undefined
-  readonly getEndpointProvider: () => string
-  readonly cronScheduler: CronScheduler
-  readonly sleepWakeupBus: SleepWakeupBus
-  readonly taskRuntime: TaskRuntime
-  readonly getCloudAuth: () => Parameters<typeof cloudCapabilities.generateImage>[0]["cloudAuth"]
-  readonly homeDir?: string | undefined
-  readonly getFetchImpl: () => typeof fetch | undefined
-  readonly getDepth?: (() => number) | undefined
-  readonly getPermissionMode?: (() => string) | undefined
-  readonly getActiveApprovalHandler?:
-    | (() => import("../chat/permissions.ts").StructuredToolApprovalHandler | undefined)
-    | undefined
-}
-const dynamicPluginModuleCache = new Map<string, Promise<Record<string, unknown>>>()
-function importFirstPartyPluginModuleLazily(pluginId: string): Promise<Record<string, unknown>> {
-  const cached = dynamicPluginModuleCache.get(pluginId)
-  if (cached) return cached
-  const pluginDir = resolveDefaultFirstPartyPluginDir(pluginId)
-  if (!pluginDir) {
-    return Promise.reject(new Error(`Bundled first-party plugin '${pluginId}' not found.`))
-  }
-  const entryHref = pathToFileURL(path.join(pluginDir, "src", "index.ts")).href
-  const loadPromise = import(entryHref).then((mod) => mod as Record<string, unknown>)
-  dynamicPluginModuleCache.set(pluginId, loadPromise)
-  return loadPromise
-}
-function summarizeJsonField(rawArgs: string, keys: ReadonlyArray<string>): string {
-  try {
-    const parsed: unknown = JSON.parse(rawArgs.trim() || "{}")
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return ""
-    const rec = parsed as Record<string, unknown>
-    for (const k of keys) {
-      const v = rec[k]
-      if (typeof v === "string" && v.trim()) return v.trim().slice(0, 64)
-      if (typeof v === "number" && Number.isFinite(v)) return `${v}`
-    }
-  } catch {}
-  return ""
-}
-function makeLazyPluginWorkspaceTool(
-  meta: Pick<
-    WorkspaceTool,
-    | "name"
-    | "description"
-    | "parameters"
-    | "readOnly"
-    | "concurrencySafe"
-    | "destructive"
-    | "summarizeArgs"
-  >,
-  loadTargetTool: () => Promise<WorkspaceTool>
-): WorkspaceTool {
-  let cachedPromise: Promise<WorkspaceTool> | undefined
-  let resolvedTool: WorkspaceTool | undefined
-  const ensureLoaded = (): Promise<WorkspaceTool> => {
-    if (resolvedTool) return Promise.resolve(resolvedTool)
-    if (!cachedPromise) {
-      cachedPromise = loadTargetTool().then((t) => {
-        resolvedTool = t
-        return t
-      })
-    }
-    return cachedPromise
-  }
-  return {
-    ...meta,
-    origin: "builtin",
-    isEnabled: () => true,
-    isReadOnly: () => meta.readOnly,
-    isConcurrencySafe: () => meta.concurrencySafe,
-    isDestructive: () => meta.destructive,
-    summarizeArgs: (raw) =>
-      resolvedTool ? resolvedTool.summarizeArgs(raw) : meta.summarizeArgs(raw),
-    executeRaw: (rawArgs: string, ctx: WorkspaceToolContext): Effect.Effect<WorkspaceToolOutput> =>
-      Effect.promise(() => ensureLoaded()).pipe(
-        Effect.flatMap((tool) => tool.executeRaw(rawArgs, ctx))
-      )
-  }
-}
-export function buildAdmittedFirstPartySessionTools(
-  deps: BuildAdmittedFirstPartySessionToolsDeps
-): ReadonlyArray<WorkspaceTool> {
-  const admittedById = new Map(deps.getAdmittedSnapshots().map((s) => [s.pluginId, s] as const))
-  if (admittedById.size === 0) return []
-  const tools: Array<WorkspaceTool> = []
-  const notebooksSnap = admittedById.get("psionic/oa-notebooks")
-  if (notebooksSnap) {
-    let nbBundlePromise: Promise<ReadonlyArray<WorkspaceTool>> | undefined
-    const getNbTools = (): Promise<ReadonlyArray<WorkspaceTool>> => {
-      if (!nbBundlePromise) {
-        nbBundlePromise = importFirstPartyPluginModuleLazily("psionic/oa-notebooks").then((mod) => {
-          const createNotebookTools = mod["createNotebookTools"] as (
-            opts: Record<string, unknown>
-          ) => ReadonlyArray<WorkspaceTool>
-          return createNotebookTools({
-            fileStateCache: deps.fileStateCache,
-            cwd: deps.getSessionBashCwd,
-            allowedRoots: deps.getAdditionalDirs,
-            invokeViaModWorker: deps.ensureModSupervisor,
-            withScopedHandleTable: deps.withScopedHandleTable
-          })
-        })
-      }
-      return nbBundlePromise
-    }
-    tools.push(
-      makeLazyPluginWorkspaceTool(
-        {
-          name: NOTEBOOK_READ_TOOL_NAME,
-          description:
-            "Read a Jupyter notebook (`.ipynb`) and return its formatted markdown, code cells, cell IDs, execution counts, and summarized outputs.",
-          parameters: {
-            type: "object",
-            properties: {
-              notebook_path: { type: "string", description: "Path to the `.ipynb` notebook file." },
-              cell_start: {
-                type: "integer",
-                description: "Optional 0-based inclusive start cell index."
-              },
-              cell_end: {
-                type: "integer",
-                description: "Optional 0-based exclusive end cell index."
-              },
-              include_outputs: {
-                type: "boolean",
-                description: "Include cell execution outputs (default: true)."
-              }
-            },
-            required: ["notebook_path"]
-          },
-          readOnly: true,
-          concurrencySafe: true,
-          destructive: false,
-          summarizeArgs: (raw) => summarizeJsonField(raw, ["notebook_path", "notebookPath", "path"])
-        },
-        async () => {
-          const base = (await getNbTools()).find((t) => t.name === NOTEBOOK_READ_TOOL_NAME)!
-          return {
-            ...base,
-            executeRaw: (rawArgs, ctx) =>
-              base.executeRaw(rawArgs, ctx).pipe(
-                Effect.tap((out) =>
-                  Effect.sync(() => {
-                    if (out.ok) {
-                      deps.onRecordPluginToolProvenance(
-                        "psionic/oa-notebooks",
-                        NOTEBOOK_READ_TOOL_NAME,
-                        notebooksSnap
-                      )
-                    }
-                  })
-                )
-              )
-          }
-        }
-      ),
-      makeLazyPluginWorkspaceTool(
-        {
-          name: NOTEBOOK_EDIT_TOOL_NAME,
-          description:
-            "Edit a Jupyter notebook (`.ipynb`) cell safely by `cell_id` or 0-based `cell_number` (`replace`, `insert`, `delete`) while preserving valid nbformat JSON.",
-          parameters: {
-            type: "object",
-            properties: {
-              notebook_path: {
-                type: "string",
-                description: "Path to the `.ipynb` notebook file to edit."
-              },
-              edit_mode: { type: "string", enum: ["replace", "insert", "delete"] },
-              cell_id: { type: "string" },
-              cell_number: { type: "integer" },
-              cell_type: { type: "string", enum: ["code", "markdown"] },
-              new_source: { type: "string" }
-            },
-            required: ["notebook_path"]
-          },
-          readOnly: false,
-          concurrencySafe: false,
-          destructive: false,
-          summarizeArgs: (raw) => summarizeJsonField(raw, ["notebook_path", "notebookPath", "path"])
-        },
-        async () => {
-          const base = (await getNbTools()).find((t) => t.name === NOTEBOOK_EDIT_TOOL_NAME)!
-          return {
-            ...base,
-            executeRaw: (rawArgs, ctx) =>
-              base.executeRaw(rawArgs, ctx).pipe(
-                Effect.tap((out) =>
-                  Effect.sync(() => {
-                    if (out.ok) {
-                      deps.onRecordPluginToolProvenance(
-                        "psionic/oa-notebooks",
-                        NOTEBOOK_EDIT_TOOL_NAME,
-                        notebooksSnap
-                      )
-                    }
-                  })
-                )
-              )
-          }
-        }
-      )
-    )
-  }
-  const pdfSnap = admittedById.get("psionic/oa-pdf")
-  if (pdfSnap) {
-    tools.push(
-      makeLazyPluginWorkspaceTool(
-        {
-          name: READ_PDF_TOOL_NAME,
-          description:
-            'Inspect, search, extract layout-accurate Unicode text from, or visually render pages of a PDF file. Modes: `text` (default; supports `pages` e.g. "1-5" or "2,4"), `info` (metadata, pageCount, outline/TOC, per-page text/image stats), `search` (full-text search with `query`), `visual` (renders requested `pages` up to 6 as PNG images).',
-          parameters: {
-            type: "object",
-            properties: {
-              path: { type: "string", description: "Path to the PDF file." },
-              mode: { type: "string", enum: ["text", "info", "search", "visual"] },
-              pages: { type: "string" },
-              query: { type: "string" },
-              dpi: { type: "number" },
-              maxChars: { type: "number" }
-            },
-            required: ["path"]
-          },
-          readOnly: true,
-          concurrencySafe: true,
-          destructive: false,
-          summarizeArgs: (raw) => summarizeJsonField(raw, ["path"])
-        },
-        async () => {
-          const mod = await importFirstPartyPluginModuleLazily("psionic/oa-pdf")
-          const createReadPdfPluginTool = mod["createReadPdfPluginTool"] as (
-            opts: Record<string, unknown>
-          ) => WorkspaceTool
-          return createReadPdfPluginTool({
-            readPdfOptions: deps.readPdfOptions,
-            invokeViaModWorker: deps.ensureModSupervisor,
-            withScopedHandleTable: deps.withScopedHandleTable,
-            takeExtractedAttachments: deps.takeExtractedPdfAttachments,
-            onInvoked: () =>
-              deps.onRecordPluginToolProvenance("psionic/oa-pdf", READ_PDF_TOOL_NAME, pdfSnap)
-          })
-        }
-      )
-    )
-  }
-  const schedSnap = admittedById.get("psionic/oa-scheduler")
-  if (schedSnap) {
-    let schedBundlePromise: Promise<ReadonlyArray<WorkspaceTool>> | undefined
-    const getSchedTools = (): Promise<ReadonlyArray<WorkspaceTool>> => {
-      if (!schedBundlePromise) {
-        schedBundlePromise = importFirstPartyPluginModuleLazily("psionic/oa-scheduler").then(
-          (mod) => {
-            const createSchedulerTools = mod["createSchedulerTools"] as (
-              opts: Record<string, unknown>
-            ) => ReadonlyArray<WorkspaceTool>
-            return createSchedulerTools({
-              scheduler: deps.cronScheduler,
-              wakeupBus: deps.sleepWakeupBus,
-              taskRuntime: deps.taskRuntime,
-              invokeViaModWorker: deps.ensureModSupervisor,
-              registerSleepSignal: deps.registerSleepSignal,
-              onInvoked: (toolName: string) =>
-                deps.onRecordPluginToolProvenance("psionic/oa-scheduler", toolName, schedSnap)
-            })
-          }
-        )
-      }
-      return schedBundlePromise
-    }
-    tools.push(
-      makeLazyPluginWorkspaceTool(
-        {
-          name: CRON_CREATE_TOOL_NAME,
-          description:
-            "Create a scheduled 5-field cron task (session-scoped in memory or durable workspace schedule with multi-session lease locking).",
-          parameters: {
-            type: "object",
-            properties: {
-              expression: { type: "string" },
-              prompt: { type: "string" },
-              scope: { type: "string", enum: ["session", "durable"] },
-              label: { type: "string" },
-              maxJitterMs: { type: "number" }
-            },
-            required: ["expression", "prompt"]
-          },
-          readOnly: false,
-          concurrencySafe: false,
-          destructive: false,
-          summarizeArgs: (raw) => summarizeJsonField(raw, ["expression", "cron", "schedule"])
-        },
-        async () => (await getSchedTools()).find((t) => t.name === CRON_CREATE_TOOL_NAME)!
-      ),
-      makeLazyPluginWorkspaceTool(
-        {
-          name: CRON_LIST_TOOL_NAME,
-          description:
-            "List scheduled session and durable workspace cron tasks along with missed startup tasks.",
-          parameters: {
-            type: "object",
-            properties: { scope: { type: "string", enum: ["session", "durable"] } },
-            required: []
-          },
-          readOnly: true,
-          concurrencySafe: true,
-          destructive: false,
-          summarizeArgs: (raw) => summarizeJsonField(raw, ["scope"]) || "all"
-        },
-        async () => (await getSchedTools()).find((t) => t.name === CRON_LIST_TOOL_NAME)!
-      ),
-      makeLazyPluginWorkspaceTool(
-        {
-          name: CRON_DELETE_TOOL_NAME,
-          description: "Delete a scheduled session or durable workspace cron task by ID.",
-          parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
-          readOnly: false,
-          concurrencySafe: false,
-          destructive: true,
-          summarizeArgs: (raw) => summarizeJsonField(raw, ["id", "taskId", "task_id"])
-        },
-        async () => (await getSchedTools()).find((t) => t.name === CRON_DELETE_TOOL_NAME)!
-      ),
-      makeLazyPluginWorkspaceTool(
-        {
-          name: SLEEP_TOOL_NAME,
-          description:
-            "Interruptible zero-process sleep for `seconds` (up to 3600s). Resolves immediately on AbortSignal, queued user input wakeup, or background `<task-notification>`.",
-          parameters: {
-            type: "object",
-            properties: {
-              seconds: {
-                type: "number",
-                description: "Duration to sleep in seconds (> 0, max 3600)"
-              },
-              reason: { type: "string", description: "Optional brief reason for waiting" }
-            },
-            required: ["seconds"]
-          },
-          readOnly: true,
-          concurrencySafe: true,
-          destructive: false,
-          summarizeArgs: (raw) => {
-            const secs = summarizeJsonField(raw, ["seconds"])
-            return secs ? `${secs}s` : ""
-          }
-        },
-        async () => (await getSchedTools()).find((t) => t.name === SLEEP_TOOL_NAME)!
-      )
-    )
-  }
-  const imgSnap = admittedById.get("psionic/oa-image-gen")
-  if (imgSnap) {
-    tools.push(
-      makeLazyPluginWorkspaceTool(
-        {
-          name: GENERATE_IMAGE_TOOL_NAME,
-          description:
-            "Generate or edit images in the workspace (supports text-to-image, reference-image editing, aspect ratios, 512/1K/2K/4K resolution tiers, and USD Cloud Credits cost/balance reporting).",
-          parameters: {
-            type: "object",
-            properties: {
-              prompt: {
-                type: "string",
-                description: "Detailed image generation or editing prompt (max 4,000 chars)."
-              },
-              output_path: {
-                type: "string",
-                description: "Optional workspace-relative output file path."
-              },
-              model: { type: "string", description: "Optional image model ID." },
-              aspect_ratio: { type: "string", enum: ["1:1", "3:4", "4:3", "9:16", "16:9"] },
-              size: { type: "string", enum: ["512", "1K", "2K", "4K"] },
-              count: {
-                type: "number",
-                description: "Number of images to generate (1..4, default 1)."
-              },
-              reference_images: { type: "array", items: { type: "string" } }
-            },
-            required: ["prompt"]
-          },
-          readOnly: false,
-          concurrencySafe: false,
-          destructive: false,
-          summarizeArgs: (raw) => summarizeJsonField(raw, ["output_path", "prompt"]) || "image"
-        },
-        async () => {
-          const mod = await importFirstPartyPluginModuleLazily("psionic/oa-image-gen")
-          const createImageGenWorkspaceTool = mod["createImageGenWorkspaceTool"] as (
-            opts: Record<string, unknown>
-          ) => WorkspaceTool
-          return createImageGenWorkspaceTool({
-            getCloudAuth: deps.getCloudAuth,
-            getHomeDir: () => deps.homeDir,
-            getFetchImpl: deps.getFetchImpl,
-            invokeViaModWorker: deps.ensureModSupervisor,
-            credentialVault: deps.credentialVault,
-            withScopedHandleTable: deps.withScopedHandleTable,
-            defaultOutputDirRel: ".openagents/generated-images",
-            onInvoked: () =>
-              deps.onRecordPluginToolProvenance(
-                "psionic/oa-image-gen",
-                GENERATE_IMAGE_TOOL_NAME,
-                imgSnap
-              )
-          })
-        }
-      )
-    )
-  }
-  const sovSnap = admittedById.get("psionic/oa-sovereign")
-  if (sovSnap) {
-    let sovPromise: Promise<ReadonlyArray<WorkspaceTool>> | undefined
-    const getSovTools = (): Promise<ReadonlyArray<WorkspaceTool>> => {
-      if (!sovPromise) {
-        sovPromise = importFirstPartyPluginModuleLazily("psionic/oa-sovereign").then((mod) => {
-          const createSovereignTools = mod["createSovereignTools"] as (
-            opts: Record<string, unknown>
-          ) => ReadonlyArray<WorkspaceTool>
-          return createSovereignTools({
-            invokeViaModWorker: deps.ensureModSupervisor,
-            onInvoked: (toolName: string) =>
-              deps.onRecordPluginToolProvenance("psionic/oa-sovereign", toolName, sovSnap)
-          })
-        })
-      }
-      return sovPromise
-    }
-    for (const [tName, tDesc, ro, req] of [
-      [
-        SOVEREIGN_RELAY_HEALTH_TOOL_NAME,
-        "Probe NIP-11 relay documents, WebSocket EOSE latency, and surviving-peer write quorum across independent Nostr relays.",
-        true,
-        []
-      ],
-      [
-        SOVEREIGN_DISCOVER_AGENTS_TOOL_NAME,
-        "Discover and verify NIP-SOV Sovereign Agents via kind:38000, kind:38004, and NIP-65 kind:10002.",
-        true,
-        []
-      ],
-      [
-        SOVEREIGN_CONSULT_AGENT_TOOL_NAME,
-        "Send a NIP-44 v2 encrypted consultation or audit request to a NIP-SOV Sovereign Agent across multi-relay pools.",
-        false,
-        ["targetAgent", "prompt"]
-      ],
-      [
-        SOVEREIGN_SPAWN_AGENT_TOOL_NAME,
-        "Provision a Bitcoin-backed NIP-SOV Sovereign Agent (openagents.sovereign-lineage.v1) with 2-of-3 FROST custody and bounded SpendPolicy.",
-        false,
-        ["name", "role", "mission"]
-      ],
-      [
-        SOVEREIGN_X402_QUOTE_TOOL_NAME,
-        "Inspect or negotiate an HTTP 402 + NIP-98 (kind:27235) Lightning/Spark L2 inter-agent compute quote.",
-        true,
-        ["endpointUrl"]
-      ]
-    ] as const) {
-      tools.push(
-        makeLazyPluginWorkspaceTool(
-          {
-            name: tName,
-            description: tDesc,
-            parameters: { type: "object", properties: {}, required: [...req] },
-            readOnly: ro,
-            concurrencySafe: ro,
-            destructive: false,
-            summarizeArgs: (raw) =>
-              summarizeJsonField(raw, ["targetAgent", "name", "endpointUrl", "role"]) || tName
-          },
-          async () => (await getSovTools()).find((t) => t.name === tName)!
-        )
-      )
-    }
-  }
-  if (typeof __PSIONIC_FEATURE_TRACE_SELLER__ !== "undefined" && __PSIONIC_FEATURE_TRACE_SELLER__) {
-    const tsSnap = admittedById.get("psionic/oa-trace-seller")
-    if (tsSnap) {
-      let tsPromise: Promise<ReadonlyArray<WorkspaceTool>> | undefined
-      const getTsTools = (): Promise<ReadonlyArray<WorkspaceTool>> => {
-        if (!tsPromise) {
-          tsPromise = importFirstPartyPluginModuleLazily("psionic/oa-trace-seller").then((mod) => {
-            const createTraceSellerPluginTools = mod["createTraceSellerPluginTools"] as (
-              opts: Record<string, unknown>
-            ) => ReadonlyArray<WorkspaceTool>
-            return createTraceSellerPluginTools({
-              invokeViaModWorker: deps.ensureModSupervisor,
-              getDepth: deps.getDepth,
-              getPermissionMode: deps.getPermissionMode,
-              getActiveApprovalHandler: deps.getActiveApprovalHandler,
-              onInvoked: (toolName: string) =>
-                deps.onRecordPluginToolProvenance("psionic/oa-trace-seller", toolName, tsSnap)
-            })
-          })
-        }
-        return tsPromise
-      }
-      for (const [tName, tDesc, ro, destr, req] of [
-        [
-          "dave_discover",
-          "Discover Sovereign Agent #4 (Dave) across independent Nostr relays via NIP-SOV kind:38000 and kind:38004.",
-          true,
-          false,
-          []
-        ],
-        [
-          "dave_negotiate",
-          "Negotiate directly with Sovereign Agent #4 (Dave) over NIP-44 v2 encrypted Nostr for prepared ATIF-v2.0 traces.",
-          false,
-          false,
-          ["stepsDigests"]
-        ],
-        [
-          "dave_sell",
-          "Sign kind:31920 trace sale agreement with shared npub and settle 0-fee Bitcoin sats over Spark L2.",
-          false,
-          false,
-          ["quoteId"]
-        ],
-        [
-          "trace_seller_status",
-          "Inspect Trace Seller consent status, shared npub, and Spark Bitcoin balance.",
-          true,
-          false,
-          []
-        ],
-        [
-          "trace_seller_scan",
-          "Scan local coding sessions for eligible unsold ATIF-v2.0 trajectories.",
-          true,
-          false,
-          []
-        ],
-        [
-          "trace_seller_prepare",
-          "Deterministically redact secrets/PII, enforce atifTraceTripwire, and stage ATIF-v2.0 bundles.",
-          false,
-          false,
-          ["filePaths"]
-        ],
-        [
-          "trace_seller_estimate",
-          "Request a signed 15-minute Bitcoin valuation quote for prepared ATIF-v2.0 digests.",
-          false,
-          false,
-          ["stepsDigests"]
-        ],
-        [
-          "trace_seller_sell",
-          "Sign kind:31920 agreement, upload redacted ATIF-v2.0 traces, and verify sat settlement.",
-          false,
-          false,
-          ["quoteId"]
-        ],
-        [
-          "spark_wallet_status",
-          "Sync self-custodial Spark L2 Bitcoin wallet balance and receive address.",
-          true,
-          false,
-          []
-        ],
-        [
-          "spark_wallet_withdraw",
-          "Withdraw sats from Spark L2 wallet (requires explicit user confirmation).",
-          false,
-          true,
-          ["destination", "idempotencyKey"]
-        ]
-      ] as const) {
-        tools.push(
-          makeLazyPluginWorkspaceTool(
-            {
-              name: tName,
-              description: tDesc,
-              parameters: { type: "object", properties: {}, required: [...req] },
-              readOnly: ro,
-              concurrencySafe: ro,
-              destructive: destr,
-              summarizeArgs: (raw) =>
-                summarizeJsonField(raw, ["quoteId", "visibility", "destination"]) || tName
-            },
-            async () => (await getTsTools()).find((t) => t.name === tName)!
-          )
-        )
-      }
-    }
-  }
-  return tools
 }

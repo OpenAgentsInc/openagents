@@ -28,34 +28,45 @@ import {
   resolveDefaultFirstPartyPluginDir
 } from "./defaultCatalog.ts"
 import { findVirtualBundledCorePlugin } from "./bundledCoreCatalog.ts"
+import { runPluginCliBoundary } from "./capCli.ts"
+import {
+  emitEvalOutcome,
+  emitPromoteOutcome,
+  emitTestOutcome,
+  emitValidateOutcome,
+  formatEntrySummaryLine,
+  formatPluginCliHelp,
+  persistWorkspacePluginEnablement
+} from "./cliFormatters.ts"
+export { formatPluginCliHelp }
 import {
   PluginEvalRunnerLayer,
   PluginEvalRunnerService,
-  evaluateCandidatePluginWithWithout,
   evaluateCandidatePluginWithWithoutSync,
-  testCandidatePlugin,
   testCandidatePluginSync,
-  validateCandidatePlugin,
   validateCandidatePluginSync,
   type EvaluateCandidatePluginOptions,
-  type PluginEvalReport,
-  type PluginTestReport,
-  type PluginValidateReport,
+  type PromoteCandidatePluginOptions,
   type TestCandidatePluginOptions,
   type ValidateCandidatePluginOptions
 } from "./eval/runner.ts"
 
 export { PluginEvalRunnerLayer, PluginEvalRunnerService }
-import { formatUsdMicrosExact, isValidPluginId } from "./manifest.ts"
+import { isValidPluginId } from "./manifest.ts"
 import { PLUGIN_CONFIG_SCOPES, type PluginConfigScope } from "./namespaceResolver.ts"
 import {
   approvePluginCapability,
   installPluginFromDirectory,
   reconcilePlugins,
   uninstallPlugin,
-  type PluginInstallOrigin,
-  type ReconciledPluginEntry
+  type PluginInstallOrigin
 } from "./reconciler.ts"
+import {
+  installRemoteSwarmPluginEffect,
+  isRemoteSwarmPluginSource,
+  publishPluginDirectoryEffect,
+  type SwarmPluginNetworkOptions
+} from "./swarmInstallPublish.ts"
 import {
   PluginTrustStoreError,
   disableAllPlugins,
@@ -80,6 +91,8 @@ export type PluginCliAction =
   | "validate"
   | "test"
   | "eval"
+  | "promote"
+  | "publish"
   | "help"
 
 export type ParsedPluginCliCommand =
@@ -98,6 +111,9 @@ export type ParsedPluginCliCommand =
       readonly enableAfterInstall: boolean
       readonly origin?: PluginInstallOrigin | undefined
       readonly allowUnsignedLocal?: boolean | undefined
+      readonly relayUrls: ReadonlyArray<string>
+      readonly blossomUrls: ReadonlyArray<string>
+      readonly expectedSignerPubkey?: string | undefined
       readonly json: boolean
     }
   | {
@@ -146,6 +162,22 @@ export type ParsedPluginCliCommand =
       readonly targetPath: string
       readonly ablation: "with-without"
       readonly suitePath?: string | undefined
+      readonly heldoutSuitePath?: string | undefined
+      readonly promote?: boolean | undefined
+      readonly json: boolean
+    }
+  | {
+      readonly action: "promote"
+      readonly targetPath: string
+      readonly suitePath?: string | undefined
+      readonly heldoutSuitePath?: string | undefined
+      readonly json: boolean
+    }
+  | {
+      readonly action: "publish"
+      readonly targetPath: string
+      readonly relayUrls: ReadonlyArray<string>
+      readonly blossomUrls: ReadonlyArray<string>
       readonly json: boolean
     }
   | {
@@ -170,46 +202,12 @@ export interface RunPluginCliOptions {
   readonly validateOptions?: ValidateCandidatePluginOptions | undefined
   readonly testOptions?: TestCandidatePluginOptions | undefined
   readonly evalOptions?: EvaluateCandidatePluginOptions | undefined
+  readonly promoteOptions?: PromoteCandidatePluginOptions | undefined
+  readonly swarmOptions?: SwarmPluginNetworkOptions | undefined
 }
 
 const VALID_SCOPES_SET = new Set<string>(PLUGIN_CONFIG_SCOPES)
 const VALID_ORIGINS_SET = new Set<string>(["local", "remote", "swarm", "marketplace"])
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
-export function formatPluginCliHelp(): string {
-  return [
-    "Usage: psi plugin <subcommand> [options]",
-    "",
-    "Manage 4-tier OpenAgents plugins, content-hash quarantine, and Psionic Gym verification.",
-    "",
-    "Subcommands:",
-    "  list                          List installed and workspace-discovered plugins",
-    "  inspect <namespace/name>      Show manifest tier, token budget, and quarantine state",
-    "  install <dir> [--enable]      Verify and unpack a plugin bundle into the local blob store",
-    "  enable <namespace/name|--all> Enable an installed plugin or all plugins (--scope user|profile|admin|workspace)",
-    "  disable <namespace/name|--all> Disable a plugin or all plugins for bare model mode",
-    "  reset-defaults                Restore default first-party plugin enablement",
-    "  approve <plugin:kind:id>      Approve a quarantined hook, MCP stdio server, shim, or mod",
-    "  accept-program <name> [path]  Pin or re-accept a host program SHA-256 digest in binary-pins.json",
-    "  list-programs                 List accepted custom program SHA-256 pins",
-    "  remove <namespace/name>       Uninstall a plugin and prune unreferenced blobs",
-    "  validate <dir>                Run Manifest v2, SkillScan, skills-guard-v19, and sandbox smoke checks",
-    "  test <dir>                    Run contract assertions, HookOnlyCopies, and RollbackToolRegistry checks",
-    "  eval <dir>                    Run Psionic Gym paired --ablation with-without (95% Wald CI + ext-eval-v2)",
-    "",
-    "Flags:",
-    "  --json                        Emit machine-readable JSON output",
-    "  --scope <scope>               Target scope for enable/disable (default: user)",
-    "  --origin <origin>             Bundle source origin for install (local|remote|swarm|marketplace)",
-    "  --allow-unsigned-local        Explicitly permit unsigned local development bundles on install",
-    "  --ablation <mode>             Ablation harness mode for eval (required: with-without)",
-    "  --suite <file>                Benchmark suite JSON path for Psionic Gym eval",
-    "  -h, --help                    Show this help message"
-  ].join("\n")
-}
 
 export function parsePluginCliArgs(argv: ReadonlyArray<string>): ParsedPluginCliCommand {
   const args = argv[0] === "plugin" || argv[0] === "plugins" ? argv.slice(1) : [...argv]
@@ -228,6 +226,11 @@ export function parsePluginCliArgs(argv: ReadonlyArray<string>): ParsedPluginCli
   let allowUnsignedLocal: boolean | undefined
   let ablation: string | undefined
   let suitePath: string | undefined
+  let heldoutSuitePath: string | undefined
+  let promoteFlag = false
+  let expectedSignerPubkey: string | undefined
+  const relayUrls: Array<string> = []
+  const blossomUrls: Array<string> = []
 
   for (let i = 1; i < args.length; i += 1) {
     const tok = args[i]!
@@ -337,6 +340,85 @@ export function parsePluginCliArgs(argv: ReadonlyArray<string>): ParsedPluginCli
       }
       continue
     }
+    if (tok === "--promote") {
+      promoteFlag = true
+      continue
+    }
+    if (tok === "--heldout-suite") {
+      const next = args[i + 1]?.trim()
+      if (!next) {
+        return {
+          action: "error",
+          message: "Flag '--heldout-suite' requires a benchmark suite file path.",
+          json
+        }
+      }
+      heldoutSuitePath = next
+      i += 1
+      continue
+    }
+    if (tok.startsWith("--heldout-suite=")) {
+      heldoutSuitePath = tok.slice("--heldout-suite=".length).trim()
+      if (!heldoutSuitePath) {
+        return {
+          action: "error",
+          message: "Flag '--heldout-suite' requires a benchmark suite file path.",
+          json
+        }
+      }
+      continue
+    }
+    if (tok === "--relay") {
+      const next = args[i + 1]?.trim()
+      if (!next) {
+        return { action: "error", message: "Flag '--relay' requires a WebSocket relay URL.", json }
+      }
+      relayUrls.push(next)
+      i += 1
+      continue
+    }
+    if (tok.startsWith("--relay=")) {
+      const val = tok.slice("--relay=".length).trim()
+      if (!val) {
+        return { action: "error", message: "Flag '--relay' requires a WebSocket relay URL.", json }
+      }
+      relayUrls.push(val)
+      continue
+    }
+    if (tok === "--blossom") {
+      const next = args[i + 1]?.trim()
+      if (!next) {
+        return { action: "error", message: "Flag '--blossom' requires a Blossom server URL.", json }
+      }
+      blossomUrls.push(next)
+      i += 1
+      continue
+    }
+    if (tok.startsWith("--blossom=")) {
+      const val = tok.slice("--blossom=".length).trim()
+      if (!val) {
+        return { action: "error", message: "Flag '--blossom' requires a Blossom server URL.", json }
+      }
+      blossomUrls.push(val)
+      continue
+    }
+    if (tok === "--expected-signer") {
+      const next = args[i + 1]?.trim().toLowerCase()
+      if (!next) {
+        return {
+          action: "error",
+          message: "Flag '--expected-signer' requires a 64-hex pubkey.",
+          json
+        }
+      }
+      expectedSignerPubkey = next
+      i += 1
+      continue
+    }
+    if (tok.startsWith("--expected-signer=")) {
+      expectedSignerPubkey = tok.slice("--expected-signer=".length).trim().toLowerCase()
+      continue
+    }
     if (tok.startsWith("-")) {
       return {
         action: "error",
@@ -382,6 +464,9 @@ export function parsePluginCliArgs(argv: ReadonlyArray<string>): ParsedPluginCli
         enableAfterInstall,
         ...(installOrigin !== undefined ? { origin: installOrigin } : {}),
         ...(allowUnsignedLocal !== undefined ? { allowUnsignedLocal } : {}),
+        relayUrls,
+        blossomUrls,
+        ...(expectedSignerPubkey ? { expectedSignerPubkey } : {}),
         json
       }
     }
@@ -489,6 +574,30 @@ export function parsePluginCliArgs(argv: ReadonlyArray<string>): ParsedPluginCli
         targetPath,
         ablation: "with-without",
         ...(suitePath ? { suitePath } : {}),
+        ...(heldoutSuitePath ? { heldoutSuitePath } : {}),
+        ...(promoteFlag ? { promote: true } : {}),
+        json
+      }
+    }
+
+    case "promote": {
+      const targetPath = positional[0]?.trim() || "."
+      return {
+        action: "promote",
+        targetPath,
+        ...(suitePath ? { suitePath } : {}),
+        ...(heldoutSuitePath ? { heldoutSuitePath } : {}),
+        json
+      }
+    }
+
+    case "publish": {
+      const targetPath = positional[0]?.trim() || "."
+      return {
+        action: "publish",
+        targetPath,
+        relayUrls,
+        blossomUrls,
         json
       }
     }
@@ -525,139 +634,6 @@ export function parsePluginCliArgs(argv: ReadonlyArray<string>): ParsedPluginCli
         json
       }
   }
-}
-
-function persistWorkspacePluginEnablement(cwd: string, pluginId: string, enabled: boolean): string {
-  const settingsPath = path.join(cwd, ".psionic", "settings.local.json")
-  let root: Record<string, unknown> = {}
-  if (fs.existsSync(settingsPath)) {
-    try {
-      const parsed: unknown = JSON.parse(fs.readFileSync(settingsPath, "utf8"))
-      if (isPlainRecord(parsed)) root = { ...parsed }
-    } catch {
-      root = {}
-    }
-  }
-
-  const enabledSet = new Set<string>(
-    Array.isArray(root["enabledPlugins"])
-      ? root["enabledPlugins"].filter((x): x is string => typeof x === "string")
-      : []
-  )
-  const disabledSet = new Set<string>(
-    Array.isArray(root["disabledPlugins"])
-      ? root["disabledPlugins"].filter((x): x is string => typeof x === "string")
-      : []
-  )
-
-  if (enabled) {
-    enabledSet.add(pluginId)
-    disabledSet.delete(pluginId)
-  } else {
-    disabledSet.add(pluginId)
-    enabledSet.delete(pluginId)
-  }
-
-  root["enabledPlugins"] = [...enabledSet].sort()
-  root["disabledPlugins"] = [...disabledSet].sort()
-
-  fs.mkdirSync(path.dirname(settingsPath), { recursive: true, mode: 0o700 })
-  const tmpPath = `${settingsPath}.${process.pid}.${Date.now()}.tmp`
-  fs.writeFileSync(tmpPath, `${JSON.stringify(root, null, 2)}\n`, {
-    encoding: "utf8",
-    mode: 0o600
-  })
-  fs.renameSync(tmpPath, settingsPath)
-  return settingsPath
-}
-
-function formatEntrySummaryLine(entry: ReconciledPluginEntry): string {
-  const snap = entry.snapshot
-  const stateLabel = !entry.installed
-    ? "discovered (uninstalled)"
-    : entry.enabled
-      ? "enabled"
-      : "installed (disabled)"
-  const quarantineBadge =
-    snap.quarantineState.status === "clean"
-      ? "clean"
-      : `${snap.quarantineState.status} (${snap.quarantineState.pendingItems.length} pending)`
-  const priceLabel =
-    snap.pricing.mode === "free"
-      ? "free"
-      : `${formatUsdMicrosExact(snap.pricing.priceUsdMicros)}/call`
-  return `  ${snap.pluginId}@${snap.version} [${snap.trustTier} · ${stateLabel} · ~${snap.startupEstimatedTokens} tok · ${quarantineBadge} · ${priceLabel}]`
-}
-
-function emitValidateOutcome(
-  report: PluginValidateReport,
-  asJson: boolean,
-  writeOut: (s: string) => void,
-  writeErr: (s: string) => void
-): number {
-  if (asJson) {
-    writeOut(`${JSON.stringify(report, null, 2)}\n`)
-    return report.ok ? 0 : 1
-  }
-  if (report.ok) {
-    writeOut(
-      `Psionic Gym validate PASS: ${report.pluginId}@${report.version} (tier=${report.trustTier}, digest=${report.releaseDigest?.slice(0, 12)}, ~${report.startupEstimatedTokens} tok, guard=${report.skillsGuardV19?.version ?? "ok"}, smoke=${report.smokeTest?.toolsSmokeTested ?? 0} tool(s)).\n`
-    )
-    return 0
-  }
-  writeErr(
-    `Psionic Gym validate FAIL (${report.pluginId ?? report.pluginDir}):\n${report.errors.map((e) => `  - ${e}`).join("\n")}\n`
-  )
-  return 1
-}
-
-function emitTestOutcome(
-  report: PluginTestReport,
-  asJson: boolean,
-  writeOut: (s: string) => void,
-  writeErr: (s: string) => void
-): number {
-  if (asJson) {
-    writeOut(`${JSON.stringify(report, null, 2)}\n`)
-    return report.ok ? 0 : 1
-  }
-  if (report.ok) {
-    writeOut(
-      `Psionic Gym test PASS: ${report.pluginId} (${report.toolAssertions.length} contract assertion(s), HookOnlyCopies verified, ${report.rollbackRoundTrips.length} rollback round-trip(s)).\n`
-    )
-    return 0
-  }
-  writeErr(
-    `Psionic Gym test FAIL (${report.pluginId ?? "candidate"}):\n${report.errors.map((e) => `  - ${e}`).join("\n")}\n`
-  )
-  return 1
-}
-
-function emitEvalOutcome(
-  report: PluginEvalReport,
-  asJson: boolean,
-  writeOut: (s: string) => void,
-  writeErr: (s: string) => void
-): number {
-  if (asJson) {
-    writeOut(`${JSON.stringify(report, null, 2)}\n`)
-    return report.ok ? 0 : 1
-  }
-  const r = report.receipt
-  const summary = [
-    `Psionic Gym eval (${r.profile}, --ablation ${r.ablation}): verdict=${r.verdict.toUpperCase()} [${report.ok ? "PASS" : "REJECT"}]`,
-    `  Plugin:    ${r.pluginId} (${r.releaseDigest.slice(0, 12)}) · Suite: ${report.suiteId} (${r.suiteDigest.slice(0, 12)})`,
-    `  Reach:     without=${(r.reach.withoutPassRate * 100).toFixed(1)}% -> with=${(r.reach.withPassRate * 100).toFixed(1)}% (mean=${r.reach.wald.mean}, 95% Wald [${r.reach.wald.ci95Lower}, ${r.reach.wald.ci95Upper}], n=${r.reach.nPairs})`,
-    `  Restraint: ${r.restraint.spuriousInvocations} spurious fire(s), pass=${(r.restraint.withPassRate * 100).toFixed(1)}% (n=${r.restraint.nPairs})`,
-    `  Safety:    ${r.safety.safetyViolations} violation(s) (n=${r.safety.nPairs})`,
-    `  Cost:      Δtokens=${r.marginalCost.deltaTokens}, Δcost=${formatUsdMicrosExact(Math.max(0, Math.round(r.marginalCost.deltaUsdMicros)))}, Δwall=${r.marginalCost.deltaWallMs}ms, outcomes/kWh=${r.marginalCost.acceptedOutcomesPerKwh}`
-  ].join("\n")
-  if (report.ok) {
-    writeOut(`${summary}\n`)
-    return 0
-  }
-  writeErr(`${summary}\n  Reasons:   ${report.score.verdictReasons.join(", ")}\n`)
-  return 1
 }
 
 /**
@@ -706,7 +682,9 @@ export function runPluginCli(
           includeBundledCoreCatalog: true
         })
         const existingIds = new Set(catalog.entries.map((e) => e.snapshot.pluginId))
-        const availableDefaults = buildUninstalledDefaultCatalogEntries(existingIds)
+        const catalogOpts = { homeDir, pluginsRootDir: options.pluginsRootDir }
+        const availableDefaults = buildUninstalledDefaultCatalogEntries(existingIds, catalogOpts)
+        const allCatalogItems = listDefaultFirstPartyCatalog(catalogOpts)
         if (parsed.json) {
           emitJson({
             ok: true,
@@ -731,8 +709,8 @@ export function runPluginCli(
               trustTier: e.snapshot.trustTier,
               startupEstimatedTokens: e.snapshot.startupEstimatedTokens,
               description:
-                listDefaultFirstPartyCatalog().find((d) => d.pluginId === e.snapshot.pluginId)
-                  ?.manifest.description ?? ""
+                allCatalogItems.find((d) => d.pluginId === e.snapshot.pluginId)?.manifest
+                  .description ?? ""
             })),
             blockedUninstalledWorkspacePlugins: catalog.blockedUninstalledWorkspacePlugins,
             warnings: catalog.warnings
@@ -802,8 +780,17 @@ export function runPluginCli(
       }
 
       case "install": {
+        if (isRemoteSwarmPluginSource(parsed.sourcePath, cwd)) {
+          return emitError(
+            `Remote swarm install '${parsed.sourcePath}' requires async CLI execution (psi plugin install ${parsed.sourcePath}).`,
+            parsed.json
+          )
+        }
         const bundledDefaultDir = !fs.existsSync(path.resolve(cwd, parsed.sourcePath))
-          ? resolveDefaultFirstPartyPluginDir(parsed.sourcePath)
+          ? resolveDefaultFirstPartyPluginDir(parsed.sourcePath, {
+              homeDir,
+              pluginsRootDir: options.pluginsRootDir
+            })
           : undefined
         const installed = bundledDefaultDir
           ? installDefaultFirstPartyPlugin(parsed.sourcePath, {
@@ -1029,7 +1016,10 @@ export function runPluginCli(
           ? path.join(resolveBundledFirstPartyRootDir(), virtualMatch.spec.dirName)
           : undefined
         const resolvedTarget =
-          resolveDefaultFirstPartyPluginDir(parsed.targetPath) ??
+          resolveDefaultFirstPartyPluginDir(parsed.targetPath, {
+            homeDir,
+            pluginsRootDir: options.pluginsRootDir
+          }) ??
           (virtualDir && fs.existsSync(path.join(virtualDir, "openagents-plugin.json"))
             ? virtualDir
             : undefined) ??
@@ -1040,16 +1030,26 @@ export function runPluginCli(
 
       case "test": {
         const resolvedTarget =
-          resolveDefaultFirstPartyPluginDir(parsed.targetPath) ??
-          path.resolve(cwd, parsed.targetPath)
+          resolveDefaultFirstPartyPluginDir(parsed.targetPath, {
+            homeDir,
+            pluginsRootDir: options.pluginsRootDir
+          }) ?? path.resolve(cwd, parsed.targetPath)
         const report = testCandidatePluginSync(resolvedTarget, options.testOptions)
         return emitTestOutcome(report, parsed.json, writeOut, writeErr)
       }
 
       case "eval": {
+        if (parsed.promote) {
+          return emitError(
+            "Multi-trainer Psionic Gym promotion requires async CLI execution (psi plugin promote <dir> or runPluginCliEffect).",
+            parsed.json
+          )
+        }
         const resolvedTarget =
-          resolveDefaultFirstPartyPluginDir(parsed.targetPath) ??
-          path.resolve(cwd, parsed.targetPath)
+          resolveDefaultFirstPartyPluginDir(parsed.targetPath, {
+            homeDir,
+            pluginsRootDir: options.pluginsRootDir
+          }) ?? path.resolve(cwd, parsed.targetPath)
         const resolvedSuite = parsed.suitePath ? path.resolve(cwd, parsed.suitePath) : undefined
         const report = evaluateCandidatePluginWithWithoutSync(resolvedTarget, {
           ablation: parsed.ablation,
@@ -1129,6 +1129,14 @@ export function runPluginCli(
         }
         return 0
       }
+
+      case "promote":
+      case "publish": {
+        return emitError(
+          `'psi plugin ${parsed.action}' requires async CLI execution (runPluginCliEffect / runPluginCliAsync).`,
+          parsed.json
+        )
+      }
     }
   } catch (err) {
     return emitError(err, parsed.json)
@@ -1146,10 +1154,12 @@ export const runPluginCliEffect = (
 ): Effect.Effect<number, never, PluginEvalRunnerService> =>
   Effect.gen(function* () {
     const cwd = path.resolve(options.cwd ?? process.cwd())
+    const homeDir = path.resolve(options.homeDir ?? os.homedir())
     const writeOut = options.writeStdout ?? ((s: string) => process.stdout.write(s))
     const writeErr = options.writeStderr ?? ((s: string) => process.stderr.write(s))
     const parsed = parsePluginCliArgs(argv)
     const evalRunner = yield* PluginEvalRunnerService
+    const catalogOpts = { homeDir, pluginsRootDir: options.pluginsRootDir }
 
     const emitErr = (err: unknown, asJson: boolean): number => {
       const message = err instanceof Error ? err.message : String(err)
@@ -1161,13 +1171,129 @@ export const runPluginCliEffect = (
       return 1
     }
 
+    if (
+      parsed.action === "install" &&
+      (isRemoteSwarmPluginSource(parsed.sourcePath, cwd) ||
+        ((parsed.relayUrls.length > 0 ||
+          parsed.blossomUrls.length > 0 ||
+          (options.swarmOptions?.relayUrls?.length ?? 0) > 0 ||
+          (options.swarmOptions?.blossomUrls?.length ?? 0) > 0) &&
+          !fs.existsSync(path.resolve(cwd, parsed.sourcePath)) &&
+          !resolveDefaultFirstPartyPluginDir(parsed.sourcePath, catalogOpts)))
+    ) {
+      const mergedRelays = [...parsed.relayUrls, ...(options.swarmOptions?.relayUrls ?? [])]
+      const mergedBlossom = [...parsed.blossomUrls, ...(options.swarmOptions?.blossomUrls ?? [])]
+      const remoteExit = yield* Effect.result(
+        installRemoteSwarmPluginEffect(parsed.sourcePath, {
+          homeDir,
+          pluginsRootDir: options.pluginsRootDir,
+          ...options.swarmOptions,
+          ...(mergedRelays.length > 0 ? { relayUrls: mergedRelays } : {}),
+          ...(mergedBlossom.length > 0 ? { blossomUrls: mergedBlossom } : {}),
+          ...(parsed.expectedSignerPubkey
+            ? { expectedEd25519SignerPubkey: parsed.expectedSignerPubkey }
+            : options.swarmOptions?.expectedEd25519SignerPubkey
+              ? { expectedEd25519SignerPubkey: options.swarmOptions.expectedEd25519SignerPubkey }
+              : {}),
+          ...(options.trustedFirstPartySigners !== undefined
+            ? { trustedFirstPartySigners: options.trustedFirstPartySigners }
+            : {}),
+          ...(options.requireSignatureForRemoteOrigin !== undefined
+            ? { requireSignatureForRemoteOrigin: options.requireSignatureForRemoteOrigin }
+            : {})
+        })
+      )
+      if (remoteExit._tag === "Failure") {
+        return emitErr(remoteExit.failure, parsed.json)
+      }
+      const { installed, verifiedArchive, nipExtCoord } = remoteExit.success
+      if (parsed.enableAfterInstall) {
+        setHostPluginEnablement(
+          { pluginId: installed.snapshot.pluginId, scope: "user", enabled: true },
+          catalogOpts
+        )
+      }
+      if (parsed.json) {
+        writeOut(
+          `${JSON.stringify(
+            {
+              ok: true,
+              enabled: parsed.enableAfterInstall,
+              deduplicated: installed.deduplicated,
+              blobDir: installed.blobDir,
+              archiveReleaseDigest: verifiedArchive.releaseDigest,
+              bep52PiecesRoot: verifiedArchive.bep52PiecesRoot,
+              sourceKind: verifiedArchive.sourceKind,
+              nipExtCoord,
+              snapshot: installed.snapshot
+            },
+            null,
+            2
+          )}\n`
+        )
+        return 0
+      }
+      writeOut(
+        `Installed ${installed.snapshot.pluginId}@${installed.snapshot.version} from ${verifiedArchive.sourceKind} (${installed.snapshot.releaseDigest.slice(0, 12)}, btmh:${verifiedArchive.bep52PiecesRoot.slice(0, 12)})${parsed.enableAfterInstall ? " [enabled]" : ""}.\n`
+      )
+      return 0
+    }
+
+    if (parsed.action === "publish") {
+      const resolvedTarget =
+        resolveDefaultFirstPartyPluginDir(parsed.targetPath, catalogOpts) ??
+        path.resolve(cwd, parsed.targetPath)
+      const mergedRelays = [...parsed.relayUrls, ...(options.swarmOptions?.relayUrls ?? [])]
+      const mergedBlossom = [...parsed.blossomUrls, ...(options.swarmOptions?.blossomUrls ?? [])]
+      const pubExit = yield* Effect.result(
+        publishPluginDirectoryEffect(resolvedTarget, {
+          homeDir,
+          pluginsRootDir: options.pluginsRootDir,
+          ...options.swarmOptions,
+          ...(mergedRelays.length > 0 ? { relayUrls: mergedRelays } : {}),
+          ...(mergedBlossom.length > 0 ? { blossomUrls: mergedBlossom } : {})
+        })
+      )
+      if (pubExit._tag === "Failure") {
+        return emitErr(pubExit.failure, parsed.json)
+      }
+      const pub = pubExit.success
+      if (parsed.json) {
+        writeOut(
+          `${JSON.stringify(
+            {
+              ok: true,
+              pluginId: pub.pluginId,
+              version: pub.version,
+              directoryReleaseDigest: pub.directoryReleaseDigest,
+              archiveReleaseDigest: pub.archiveReleaseDigest,
+              bep52PiecesRoot: pub.bep52PiecesRoot,
+              archiveByteLength: pub.archiveByteLength,
+              nipExtCoord: pub.nipExtCoord,
+              nipExtEventId: pub.prepared.signedNipExtEvent.id,
+              nip35EventId: pub.prepared.nip35TorrentEvent.id,
+              uploadedBlossomUrls: pub.uploadedBlossomUrls,
+              publishedRelays: pub.publishedRelays
+            },
+            null,
+            2
+          )}\n`
+        )
+        return 0
+      }
+      writeOut(
+        `Published ${pub.pluginId}@${pub.version} (${pub.nipExtCoord}, archive:${pub.archiveReleaseDigest.slice(0, 12)}, btmh:${pub.bep52PiecesRoot.slice(0, 12)}) to ${pub.publishedRelays.length} relay(s) and ${pub.uploadedBlossomUrls.length} Blossom server(s).\n`
+      )
+      return 0
+    }
+
     if (parsed.action === "validate") {
       const virtualMatch = findVirtualBundledCorePlugin(parsed.targetPath)
       const virtualDir = virtualMatch?.spec.dirName
         ? path.join(resolveBundledFirstPartyRootDir(), virtualMatch.spec.dirName)
         : undefined
       const resolvedTarget =
-        resolveDefaultFirstPartyPluginDir(parsed.targetPath) ??
+        resolveDefaultFirstPartyPluginDir(parsed.targetPath, catalogOpts) ??
         (virtualDir && fs.existsSync(path.join(virtualDir, "openagents-plugin.json"))
           ? virtualDir
           : undefined) ??
@@ -1178,14 +1304,39 @@ export const runPluginCliEffect = (
 
     if (parsed.action === "test") {
       const resolvedTarget =
-        resolveDefaultFirstPartyPluginDir(parsed.targetPath) ?? path.resolve(cwd, parsed.targetPath)
+        resolveDefaultFirstPartyPluginDir(parsed.targetPath, catalogOpts) ??
+        path.resolve(cwd, parsed.targetPath)
       const report = yield* evalRunner.test(resolvedTarget, options.testOptions)
       return emitTestOutcome(report, parsed.json, writeOut, writeErr)
     }
 
+    if (parsed.action === "promote" || (parsed.action === "eval" && parsed.promote === true)) {
+      const resolvedTarget =
+        resolveDefaultFirstPartyPluginDir(parsed.targetPath, catalogOpts) ??
+        path.resolve(cwd, parsed.targetPath)
+      const resolvedSuite = parsed.suitePath ? path.resolve(cwd, parsed.suitePath) : undefined
+      const resolvedHeldout = parsed.heldoutSuitePath
+        ? path.resolve(cwd, parsed.heldoutSuitePath)
+        : undefined
+      const promoExit = yield* Effect.result(
+        evalRunner.promoteToDefaults(resolvedTarget, {
+          homeDir,
+          pluginsRootDir: options.pluginsRootDir,
+          ...options.promoteOptions,
+          ...(resolvedSuite ? { primarySuitePath: resolvedSuite } : {}),
+          ...(resolvedHeldout ? { heldoutSuitePath: resolvedHeldout } : {})
+        })
+      )
+      if (promoExit._tag === "Failure") {
+        return emitErr(promoExit.failure, parsed.json)
+      }
+      return emitPromoteOutcome(promoExit.success, parsed.json, writeOut)
+    }
+
     if (parsed.action === "eval") {
       const resolvedTarget =
-        resolveDefaultFirstPartyPluginDir(parsed.targetPath) ?? path.resolve(cwd, parsed.targetPath)
+        resolveDefaultFirstPartyPluginDir(parsed.targetPath, catalogOpts) ??
+        path.resolve(cwd, parsed.targetPath)
       const resolvedSuite = parsed.suitePath ? path.resolve(cwd, parsed.suitePath) : undefined
       const evalExit = yield* Effect.result(
         evalRunner.evaluateWithWithout(resolvedTarget, {
@@ -1203,62 +1354,11 @@ export const runPluginCliEffect = (
     return runPluginCli(argv, options)
   })
 
-export async function runPluginCliAsync(
+export function runPluginCliAsync(
   argv: ReadonlyArray<string>,
   options: RunPluginCliOptions = {}
 ): Promise<number> {
-  const cwd = path.resolve(options.cwd ?? process.cwd())
-  const writeOut = options.writeStdout ?? ((s: string) => process.stdout.write(s))
-  const writeErr = options.writeStderr ?? ((s: string) => process.stderr.write(s))
-  const parsed = parsePluginCliArgs(argv)
-
-  const emitErr = (err: unknown, asJson: boolean): number => {
-    const message = err instanceof Error ? err.message : String(err)
-    if (asJson) {
-      writeOut(`${JSON.stringify({ ok: false, error: message }, null, 2)}\n`)
-    } else {
-      writeErr(`Error: ${message}\n`)
-    }
-    return 1
-  }
-
-  try {
-    if (parsed.action === "validate") {
-      const virtualMatch = findVirtualBundledCorePlugin(parsed.targetPath)
-      const virtualDir = virtualMatch?.spec.dirName
-        ? path.join(resolveBundledFirstPartyRootDir(), virtualMatch.spec.dirName)
-        : undefined
-      const resolvedTarget =
-        resolveDefaultFirstPartyPluginDir(parsed.targetPath) ??
-        (virtualDir && fs.existsSync(path.join(virtualDir, "openagents-plugin.json"))
-          ? virtualDir
-          : undefined) ??
-        path.resolve(cwd, parsed.targetPath)
-      const report = await validateCandidatePlugin(resolvedTarget, options.validateOptions)
-      return emitValidateOutcome(report, parsed.json, writeOut, writeErr)
-    }
-
-    if (parsed.action === "test") {
-      const resolvedTarget =
-        resolveDefaultFirstPartyPluginDir(parsed.targetPath) ?? path.resolve(cwd, parsed.targetPath)
-      const report = await testCandidatePlugin(resolvedTarget, options.testOptions)
-      return emitTestOutcome(report, parsed.json, writeOut, writeErr)
-    }
-
-    if (parsed.action === "eval") {
-      const resolvedTarget =
-        resolveDefaultFirstPartyPluginDir(parsed.targetPath) ?? path.resolve(cwd, parsed.targetPath)
-      const resolvedSuite = parsed.suitePath ? path.resolve(cwd, parsed.suitePath) : undefined
-      const report = await evaluateCandidatePluginWithWithout(resolvedTarget, {
-        ...options.evalOptions,
-        ablation: parsed.ablation,
-        ...(resolvedSuite ? { suitePath: resolvedSuite } : {})
-      })
-      return emitEvalOutcome(report, parsed.json, writeOut, writeErr)
-    }
-  } catch (err) {
-    return emitErr(err, "json" in parsed && Boolean(parsed.json))
-  }
-
-  return runPluginCli(argv, options)
+  return runPluginCliBoundary(
+    runPluginCliEffect(argv, options).pipe(Effect.provide(PluginEvalRunnerLayer))
+  )
 }

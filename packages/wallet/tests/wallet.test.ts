@@ -68,6 +68,7 @@ interface StubBreezControls {
   setNextClaimOutcome(outcome: BreezSdkTypes.ClaimDepositOutcome): void
   setNextSendError(error: Error | null): void
   setNextBolt11Fee(feeSats: number): void
+  setNextPaymentPreimage(preimage: string | undefined): void
   setSendDelayMs(ms: number): void
   setConnectDelayMs(ms: number): void
 }
@@ -95,6 +96,7 @@ function createStubBreezModule(initialBalanceSats = 50_000): StubBreezControls {
   let nextClaimOutcome: BreezSdkTypes.ClaimDepositOutcome | null = null
   let nextSendError: Error | null = null
   let bolt11FeeSats = 12
+  let nextPaymentPreimage: string | undefined
   let sendDelayMs = 0
   let connectDelayMs = 0
 
@@ -281,6 +283,9 @@ function createStubBreezModule(initialBalanceSats = 50_000): StubBreezControls {
               : pm.type === "sparkAddress"
                 ? "spark"
                 : "lightning"
+          const consumedPreimage = nextPaymentPreimage
+          nextPaymentPreimage = undefined
+          const nowSecs = Math.floor(Date.now() / 1000)
           const details: BreezSdkTypes.PaymentDetails | undefined =
             method === "withdraw"
               ? {
@@ -289,7 +294,29 @@ function createStubBreezModule(initialBalanceSats = 50_000): StubBreezControls {
                   vout: 0,
                   destinationAddress: "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh"
                 }
-              : undefined
+              : consumedPreimage !== undefined && method === "lightning"
+                ? {
+                    type: "lightning",
+                    invoice: "lnbc10u1p0preimage",
+                    destinationPubkey: "02" + "1".repeat(64),
+                    htlcDetails: {
+                      paymentHash: "b".repeat(64),
+                      preimage: consumedPreimage,
+                      expiryTime: nowSecs + 3600,
+                      status: "preimageShared"
+                    }
+                  }
+                : consumedPreimage !== undefined && method === "spark"
+                  ? {
+                      type: "spark",
+                      htlcDetails: {
+                        paymentHash: "b".repeat(64),
+                        preimage: consumedPreimage,
+                        expiryTime: nowSecs + 3600,
+                        status: "preimageShared"
+                      }
+                    }
+                  : undefined
           const payment: BreezSdkTypes.Payment = {
             id,
             paymentType: "send",
@@ -320,14 +347,32 @@ function createStubBreezModule(initialBalanceSats = 50_000): StubBreezControls {
             balanceSats - req.prepareResponse.amountSats - req.prepareResponse.feeSats
           )
           const id = `pay-lnurl-${payments.length + 1}`
+          const consumedPreimage = nextPaymentPreimage
+          nextPaymentPreimage = undefined
+          const nowSecs = Math.floor(Date.now() / 1000)
           const payment: BreezSdkTypes.Payment = {
             id,
             paymentType: "send",
             status: "completed",
             amount: BigInt(req.prepareResponse.amountSats),
             fees: BigInt(req.prepareResponse.feeSats),
-            timestamp: Math.floor(Date.now() / 1000),
-            method: "lightning"
+            timestamp: nowSecs,
+            method: "lightning",
+            ...(consumedPreimage !== undefined
+              ? {
+                  details: {
+                    type: "lightning",
+                    invoice: "lnbc1lnurl",
+                    destinationPubkey: "02" + "1".repeat(64),
+                    htlcDetails: {
+                      paymentHash: "b".repeat(64),
+                      preimage: consumedPreimage,
+                      expiryTime: nowSecs + 3600,
+                      status: "preimageShared"
+                    }
+                  }
+                }
+              : {})
           }
           payments.unshift(payment)
           return { payment }
@@ -375,6 +420,9 @@ function createStubBreezModule(initialBalanceSats = 50_000): StubBreezControls {
     },
     setNextBolt11Fee: (feeSats) => {
       bolt11FeeSats = feeSats
+    },
+    setNextPaymentPreimage: (preimage) => {
+      nextPaymentPreimage = preimage
     },
     setSendDelayMs: (ms) => {
       sendDelayMs = ms
@@ -468,11 +516,15 @@ describe("@openagentsinc/wallet BIP-39 / NIP-06 custody (#14938)", () => {
     expect(kp.pubkeyHex).toHaveLength(64)
 
     // Initially empty
-    const none = await Effect.runPromise(readExistingWalletSeed({ walletDir: dir, allowKeychain: false }))
+    const none = await Effect.runPromise(
+      readExistingWalletSeed({ walletDir: dir, allowKeychain: false })
+    )
     expect(none).toBeNull()
 
     // Create -> writes AES-256-GCM seed-v1.enc (0600), NEVER seed.mnemonic
-    const created = await Effect.runPromise(loadOrCreateWalletSeed({ walletDir: dir, allowKeychain: false }))
+    const created = await Effect.runPromise(
+      loadOrCreateWalletSeed({ walletDir: dir, allowKeychain: false })
+    )
     expect(created.newlyCreated).toBe(true)
     expect(created.storageBackend).toBe("file")
     expect(path.basename(created.seedPath)).toBe("seed-v1.enc")
@@ -492,7 +544,9 @@ describe("@openagentsinc/wallet BIP-39 / NIP-06 custody (#14938)", () => {
     expect(() => openMnemonicEnvelope(sealedPass, "wrong-pass")).toThrow()
 
     // Reload returns identical seed
-    const reloaded = await Effect.runPromise(loadOrCreateWalletSeed({ walletDir: dir, allowKeychain: false }))
+    const reloaded = await Effect.runPromise(
+      loadOrCreateWalletSeed({ walletDir: dir, allowKeychain: false })
+    )
     expect(reloaded.newlyCreated).toBe(false)
     expect(reloaded.mnemonic).toBe(created.mnemonic)
     expect(reloaded.npub).toBe(created.npub)
@@ -531,9 +585,9 @@ describe("@openagentsinc/wallet BIP-39 / NIP-06 custody (#14938)", () => {
     expect(cmd).toBe(
       `add-generic-password -U -s "openagents.wallet.test" -a "primary" -w "abandon ability \\"quote\\" 'single' \\\\slash"\n`
     )
-    expect(() =>
-      buildSecurityAddGenericPasswordStdin("svc", "acct", "bad\nline")
-    ).toThrow(/CR, LF, or NUL/)
+    expect(() => buildSecurityAddGenericPasswordStdin("svc", "acct", "bad\nline")).toThrow(
+      /CR, LF, or NUL/
+    )
 
     if (process.platform === "darwin") {
       const tempService = `openagents.wallet.test.${process.pid}`
@@ -552,18 +606,15 @@ describe("@openagentsinc/wallet BIP-39 / NIP-06 custody (#14938)", () => {
   })
 
   it("scrubs BIP-39 mnemonics from error messages even without the literal word 'mnemonic'", async () => {
-    const phrase =
-      "leader monkey parrot ring guide accident before fence cannon height naive bean"
+    const phrase = "leader monkey parrot ring guide accident before fence cannon height naive bean"
     const scrubbed = normalizeErrorMessage(new Error(`RPC failed with payload ${phrase} at line 9`))
     expect(scrubbed).not.toContain("leader monkey parrot")
     expect(scrubbed).toContain("[REDACTED:bip39_mnemonic]")
 
     const dir = makeTempDir()
-    fs.writeFileSync(
-      path.join(dir, "seed-v1.enc"),
-      JSON.stringify({ version: phrase }),
-      { mode: 0o600 }
-    )
+    fs.writeFileSync(path.join(dir, "seed-v1.enc"), JSON.stringify({ version: phrase }), {
+      mode: 0o600
+    })
     const exit = await Effect.runPromise(
       Effect.exit(readExistingWalletSeed({ walletDir: dir, allowKeychain: false }))
     )
@@ -848,7 +899,9 @@ describe("@openagentsinc/wallet SparkWallet client lifecycle (#14937, #14938, #1
     expect(stub.recorded.disconnectCount).toBe(0)
 
     // Invalid mnemonic fails BEFORE disconnecting or clearing storage
-    const badExit = await Effect.runPromise(Effect.exit(client.importMnemonic("not a valid phrase")))
+    const badExit = await Effect.runPromise(
+      Effect.exit(client.importMnemonic("not a valid phrase"))
+    )
     expect(Exit.isFailure(badExit)).toBe(true)
     expect(stub.recorded.disconnectCount).toBe(0)
     expect(client.getCachedStatus().connected).toBe(true)
@@ -1027,10 +1080,69 @@ describe("@openagentsinc/wallet SparkWallet client lifecycle (#14937, #14938, #1
     )
     expect(reconciled.status).toBe("completed")
     const policyAfterReconcile = readWalletPolicyFileSync(client.paths.policyPath)
-    expect(computeSpentLast24hSats(policyAfterReconcile.ledger, Date.now(), "agent_tool")).toBe(3_524)
-    expect(
-      policyAfterReconcile.ledger.find((e) => e.idempotencyUuid === idemKey)?.status
-    ).toBe("settled")
+    expect(computeSpentLast24hSats(policyAfterReconcile.ledger, Date.now(), "agent_tool")).toBe(
+      3_524
+    )
+    expect(policyAfterReconcile.ledger.find((e) => e.idempotencyUuid === idemKey)?.status).toBe(
+      "settled"
+    )
+
+    await Effect.runPromise(client.disconnect())
+  })
+
+  it("extracts verified lowercase 64-hex HTLC preimageHex on lightning and spark sends while omitting invalid or zero preimages", async () => {
+    const dir = makeTempDir("oa-preimage-send-")
+    const stub = createStubBreezModule(50_000)
+    const client = createSparkWalletClient({
+      walletDir: dir,
+      allowKeychain: false,
+      env: {},
+      loadSdkModule: async () => stub.module
+    })
+
+    await Effect.runPromise(client.initWallet())
+    client.updatePolicy({
+      autoApproveMaxSats: 10_000,
+      maxSingleSendSats: 10_000,
+      dailySpendLimitSats: 25_000,
+      allowOnchainWithdraw: true
+    })
+
+    const upperPreimage = "A1B2C3D4".repeat(8)
+    stub.setNextPaymentPreimage(upperPreimage)
+    const lnPaid = await Effect.runPromise(
+      client.send({
+        destination: "lnbc10u1p0x402pre",
+        amountSats: 500,
+        source: "agent_tool"
+      })
+    )
+    expect(lnPaid.status).toBe("completed")
+    expect(lnPaid.txId).toBe("b".repeat(64))
+    expect(lnPaid.preimageHex).toBe(upperPreimage.toLowerCase())
+
+    const sparkPreimage = "9f8e7d6c".repeat(8)
+    stub.setNextPaymentPreimage(sparkPreimage)
+    const sparkPaid = await Effect.runPromise(
+      client.send({
+        destination: "sp1pgss88testsparkaddress",
+        amountSats: 400,
+        source: "agent_tool"
+      })
+    )
+    expect(sparkPaid.status).toBe("completed")
+    expect(sparkPaid.preimageHex).toBe(sparkPreimage)
+
+    // All-zero or malformed preimages must never be surfaced as verified preimageHex
+    stub.setNextPaymentPreimage("0".repeat(64))
+    const zeroPre = await Effect.runPromise(
+      client.send({
+        destination: "lnbc10u1p0zeropre",
+        amountSats: 100,
+        source: "agent_tool"
+      })
+    )
+    expect(zeroPre.preimageHex).toBeUndefined()
 
     await Effect.runPromise(client.disconnect())
   })

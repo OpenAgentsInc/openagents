@@ -20,12 +20,14 @@ import {
   isSafePositiveInt,
   isValidPluginId,
   sha256HexJcs,
+  validateNipAtifLineageV1,
   validatePluginDependencies,
   validatePluginPricingSpec,
   validateUsdCreditV1,
   type CapabilityClearingHandler,
   type CapabilityReceiptOutcome,
   type CapabilityReceiptV1,
+  type NipAtifLineageV1,
   type PluginDependencyRef,
   type PluginPricingSpec,
   type UsdCreditV1,
@@ -131,6 +133,11 @@ export interface SettledX402CallRecord {
   readonly usdCreditSnapshot: UsdCreditV1
   readonly paymentHeader?: string | undefined
   readonly royaltyAccrued: boolean
+  readonly confirmedServed?: boolean | undefined
+}
+
+export interface X402SpendEvaluation extends X402SettlementResult {
+  readonly deduplicated?: boolean | undefined
 }
 
 export interface X402ClearingBrokerOptions {
@@ -327,7 +334,8 @@ export class X402ClearingBroker implements CapabilityClearingHandler {
   private spentMonthUsdMicros: number
   private readonly railDriver: X402PaymentRailDriver
   readonly royaltySweeper: AuthorRoyaltySweeper
-  private readonly dependencyGraph: ReadonlyMap<string, ReadonlyArray<PluginDependencyRef>> | undefined
+  private readonly dependencyGraph = new Map<string, ReadonlyArray<PluginDependencyRef>>()
+  private readonly atifLineagesById = new Map<string, NipAtifLineageV1>()
   private readonly nowSeconds: () => number
   private readonly signerPrivateKeyHex: string | undefined
   private readonly deferRoyaltyAccrual: boolean
@@ -345,10 +353,42 @@ export class X402ClearingBroker implements CapabilityClearingHandler {
     this.spentMonthUsdMicros = options.initialSpentMonthUsdMicros ?? 0
     this.railDriver = options.railDriver ?? makeDeterministicX402RailDriver().driver
     this.royaltySweeper = options.royaltySweeper ?? new AuthorRoyaltySweeper()
-    this.dependencyGraph = options.dependencyGraph
+    if (options.dependencyGraph) {
+      for (const [k, deps] of options.dependencyGraph.entries()) {
+        this.dependencyGraph.set(k.trim().toLowerCase(), deps)
+      }
+    }
     this.nowSeconds = options.nowSeconds ?? (() => Math.max(1, Math.floor(Date.now() / 1_000)))
     this.signerPrivateKeyHex = options.signerPrivateKeyHex
     this.deferRoyaltyAccrual = options.deferRoyaltyAccrualUntilConfirmed ?? false
+  }
+
+  private mergeStaticAndAtifDependencies(
+    staticDeps: ReadonlyArray<PluginDependencyRef>,
+    existingGraphDeps: ReadonlyArray<PluginDependencyRef>,
+    cleanPluginId: string
+  ): ReadonlyArray<PluginDependencyRef> {
+    const merged: Array<PluginDependencyRef> = [...staticDeps]
+    let totalBps = merged.reduce((sum, dep) => sum + dep.weightBps, 0)
+    for (const candidate of existingGraphDeps) {
+      if (!candidate.pluginId.startsWith("atif/")) continue
+      const alreadyPresent = merged.some(
+        (d) =>
+          d.pluginId === candidate.pluginId ||
+          (d.pluginId.startsWith("atif/") &&
+            d.releaseDigest === candidate.releaseDigest &&
+            d.authorPubkey === candidate.authorPubkey)
+      )
+      if (alreadyPresent) continue
+      if (
+        totalBps + candidate.weightBps <= PLUGIN_MAX_MSAT &&
+        totalBps + candidate.weightBps <= 10_000
+      ) {
+        merged.push(candidate)
+        totalBps += candidate.weightBps
+      }
+    }
+    return validatePluginDependencies(merged, cleanPluginId)
   }
 
   registerPlugin(registration: PluginClearingRegistration): void {
@@ -363,11 +403,17 @@ export class X402ClearingBroker implements CapabilityClearingHandler {
       throw new X402ClearingBrokerError({
         code: "invalid_plugin_registration",
         pluginId: registration.pluginId,
-        message: "PluginClearingRegistration requires valid pluginId, 64-hex releaseDigest, and 64-hex authorPubkey."
+        message:
+          "PluginClearingRegistration requires valid pluginId, 64-hex releaseDigest, and 64-hex authorPubkey."
       })
     }
     validatePluginPricingSpec(registration.pricing, "openagents.clearing.registration.v1")
-    const deps = validatePluginDependencies(registration.dependencies ?? [], cleanId)
+    const staticDeps = validatePluginDependencies(registration.dependencies ?? [], cleanId)
+    const existingGraphDeps =
+      this.dependencyGraph.get(`${cleanId}@${cleanDigest}`) ??
+      this.dependencyGraph.get(cleanId) ??
+      []
+    const deps = this.mergeStaticAndAtifDependencies(staticDeps, existingGraphDeps, cleanId)
     this.registrations.set(`${cleanId}@${cleanDigest}`, {
       pluginId: cleanId,
       releaseDigest: cleanDigest,
@@ -382,6 +428,74 @@ export class X402ClearingBroker implements CapabilityClearingHandler {
       pricing: registration.pricing,
       dependencies: deps
     })
+    if (deps.length > 0) {
+      this.dependencyGraph.set(`${cleanId}@${cleanDigest}`, deps)
+      this.dependencyGraph.set(cleanId, deps)
+    } else {
+      this.dependencyGraph.delete(`${cleanId}@${cleanDigest}`)
+      this.dependencyGraph.delete(cleanId)
+    }
+  }
+
+  registerAtifLineage(lineage: NipAtifLineageV1, weightBps = 5_000): NipAtifLineageV1 {
+    const validated = validateNipAtifLineageV1(lineage)
+    this.atifLineagesById.set(validated.eventId, validated)
+    if (validated.distilledPluginId && validated.distilledReleaseDigest) {
+      const cleanPlugin = validated.distilledPluginId.toLowerCase()
+      const cleanDigest = validated.distilledReleaseDigest.toLowerCase()
+      const safeTrajSlug =
+        validated.trajectoryId
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 48) || "trace"
+      const atifDep: PluginDependencyRef = {
+        pluginId: `atif/${safeTrajSlug}`,
+        releaseDigest: validated.artifactDigest.toLowerCase(),
+        authorPubkey: validated.contributorPubkey.toLowerCase(),
+        weightBps: Math.max(1, Math.min(10_000, Math.trunc(weightBps)))
+      }
+      const existing =
+        this.dependencyGraph.get(`${cleanPlugin}@${cleanDigest}`) ??
+        this.registrations.get(`${cleanPlugin}@${cleanDigest}`)?.dependencies ??
+        this.dependencyGraph.get(cleanPlugin) ??
+        this.registrations.get(cleanPlugin)?.dependencies ??
+        []
+      const alreadyPresent = existing.some(
+        (d) =>
+          d.pluginId === atifDep.pluginId ||
+          (d.pluginId.startsWith("atif/") &&
+            d.releaseDigest === atifDep.releaseDigest &&
+            d.authorPubkey === atifDep.authorPubkey)
+      )
+      if (!alreadyPresent) {
+        const currentTotal = existing.reduce((s, d) => s + d.weightBps, 0)
+        if (currentTotal + atifDep.weightBps <= 10_000) {
+          const merged = validatePluginDependencies([...existing, atifDep], cleanPlugin)
+          this.dependencyGraph.set(`${cleanPlugin}@${cleanDigest}`, merged)
+          this.dependencyGraph.set(cleanPlugin, merged)
+          const pinnedReg = this.registrations.get(`${cleanPlugin}@${cleanDigest}`)
+          if (pinnedReg) {
+            this.registrations.set(`${cleanPlugin}@${cleanDigest}`, {
+              ...pinnedReg,
+              dependencies: merged
+            })
+          }
+          const bareReg = this.registrations.get(cleanPlugin)
+          if (bareReg && bareReg.releaseDigest === cleanDigest) {
+            this.registrations.set(cleanPlugin, {
+              ...bareReg,
+              dependencies: merged
+            })
+          }
+        }
+      }
+    }
+    return validated
+  }
+
+  listAtifLineages(): ReadonlyArray<NipAtifLineageV1> {
+    return [...this.atifLineagesById.values()]
   }
 
   getUsdCreditState(): UsdCreditV1 {
@@ -418,7 +532,7 @@ export class X402ClearingBroker implements CapabilityClearingHandler {
    * Atomically validates `Grant` caps, `(requestDigest, releaseDigest)` binding, buyer `usd_micros`
    * balance, and Lightning/Spark preimage SHA-256 conservation.
    */
-  async settleX402Challenge(ctx: X402ChallengeContext): Promise<X402SettlementResult> {
+  async settleX402Challenge(ctx: X402ChallengeContext): Promise<X402SpendEvaluation> {
     const cleanPluginId = ctx.pluginId.trim().toLowerCase()
     const cleanReleaseDigest = ctx.releaseDigest.trim().toLowerCase()
     const normalizedReqDigest = normalizeRequestDigestHex(ctx.requestDigest)
@@ -482,7 +596,8 @@ export class X402ClearingBroker implements CapabilityClearingHandler {
       return {
         approved: false,
         debitedUsdMicros: 0,
-        reason: "challenge_binding_mismatch: challenge request_digest does not match outbound requestDigest."
+        reason:
+          "challenge_binding_mismatch: challenge request_digest does not match outbound requestDigest."
       }
     }
 
@@ -494,7 +609,8 @@ export class X402ClearingBroker implements CapabilityClearingHandler {
           approved: true,
           paymentHeader: existing.paymentHeader,
           receiptId: existing.receiptEnvelope.receipt.receipt_id,
-          debitedUsdMicros: existing.debitedUsdMicros
+          debitedUsdMicros: 0,
+          deduplicated: true
         }
       }
       return {
@@ -507,7 +623,8 @@ export class X402ClearingBroker implements CapabilityClearingHandler {
 
     const existingInFlight = this.inFlightByIdempotencyKey.get(idempotencyKey)
     if (existingInFlight) {
-      return await existingInFlight
+      const primary = await existingInFlight
+      return primary.approved ? { ...primary, debitedUsdMicros: 0, deduplicated: true } : primary
     }
 
     const settlementTask = this.executeSingleX402Settlement({
@@ -584,7 +701,14 @@ export class X402ClearingBroker implements CapabilityClearingHandler {
         : DEFAULT_FALLBACK_AUTHOR_PUBKEY)
     const depShareBps = reg?.pricing.depShareBps ?? 0
     const platformShareBps = reg?.pricing.platformShareBps ?? 0
-    const dependencies = reg?.dependencies ?? []
+    const graphDeps =
+      this.dependencyGraph.get(`${cleanPluginId}@${cleanReleaseDigest}`) ??
+      this.dependencyGraph.get(cleanPluginId)
+    const dependencies = this.mergeStaticAndAtifDependencies(
+      reg?.dependencies ?? [],
+      graphDeps ?? [],
+      cleanPluginId
+    )
 
     // Atomic pre-flight USD hold
     const priorBalance = this.balanceUsdMicros
@@ -767,19 +891,40 @@ export class X402ClearingBroker implements CapabilityClearingHandler {
         message: `Unknown receiptId "${receiptId}".`
       })
     }
-    if (existing.receiptEnvelope.receipt.outcome !== "served" || existing.royaltyAccrued) {
+    if (existing.receiptEnvelope.receipt.outcome !== "served") {
       return existing
+    }
+    if (existing.royaltyAccrued) {
+      if (existing.confirmedServed) {
+        return existing
+      }
+      const confirmed: SettledX402CallRecord = { ...existing, confirmedServed: true }
+      this.recordsByReceiptId.set(receiptId.trim(), confirmed)
+      this.settledByIdempotencyKey.set(existing.idempotencyKey, confirmed)
+      return confirmed
     }
     const reg =
       this.registrations.get(`${existing.pluginId}@${existing.releaseDigest}`) ??
       this.registrations.get(existing.pluginId)
+    const graphDeps =
+      this.dependencyGraph.get(`${existing.pluginId}@${existing.releaseDigest}`) ??
+      this.dependencyGraph.get(existing.pluginId)
+    const dependencies = this.mergeStaticAndAtifDependencies(
+      reg?.dependencies ?? [],
+      graphDeps ?? [],
+      existing.pluginId
+    )
     this.royaltySweeper.accrueCapabilityReceipt({
       receipt: existing.receiptEnvelope.receipt,
       rootPluginId: existing.pluginId,
-      dependencies: reg?.dependencies ?? [],
+      dependencies,
       dependencyGraph: this.dependencyGraph
     })
-    const updated: SettledX402CallRecord = { ...existing, royaltyAccrued: true }
+    const updated: SettledX402CallRecord = {
+      ...existing,
+      royaltyAccrued: true,
+      confirmedServed: true
+    }
     this.recordsByReceiptId.set(receiptId.trim(), updated)
     this.settledByIdempotencyKey.set(existing.idempotencyKey, updated)
     return updated
@@ -850,7 +995,8 @@ export class X402ClearingBroker implements CapabilityClearingHandler {
       refundedUsdMicros: reconciled.refundedUsdMicros,
       receiptEnvelope: unservedEnvelope,
       usdCreditSnapshot: reconciled.usdCredit,
-      royaltyAccrued: false
+      royaltyAccrued: false,
+      confirmedServed: false
     }
 
     this.recordsByReceiptId.set(unservedEnvelope.receipt.receipt_id, refundedRecord)

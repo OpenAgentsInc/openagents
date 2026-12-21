@@ -86,6 +86,12 @@ import {
   type ToolContractAssertionResult,
   type ToolContractAssertionSpec
 } from "./smokeTest.ts"
+import {
+  createMultiTrainerPromotionEffect,
+  type MultiTrainerPromotionReport,
+  type PromoteCandidatePluginOptions
+} from "./multiTrainerPromotion.ts"
+import type { PromotionGateRejectedError } from "./promotionGate.ts"
 import { SequentialWaldTracker } from "./waldCi.ts"
 
 export {
@@ -96,11 +102,13 @@ export {
   validateCandidatePlugin,
   type EvaluateCandidatePluginOptions,
   type HookOnlyCopiesDryRunSummary,
+  type MultiTrainerPromotionReport,
   type PluginContractSuiteFile,
   type PluginEvalReport,
   type PluginSmokeTestReport,
   type PluginTestReport,
   type PluginValidateReport,
+  type PromoteCandidatePluginOptions,
   type PsionicGymArmTurnContext,
   type PsionicGymArmTurnOutput,
   type PsionicGymEvalCase,
@@ -727,6 +735,11 @@ export function evaluateCandidatePluginWithWithoutSync(
   })
 }
 
+export const promoteCandidatePluginToDefaultsEffect = createMultiTrainerPromotionEffect({
+  validate: validateCandidatePluginEffect,
+  evaluateWithWithout: evaluateCandidatePluginWithWithoutEffect
+})
+
 export interface PluginEvalRunnerServiceShape {
   readonly validate: (
     pluginDir: string,
@@ -740,6 +753,10 @@ export interface PluginEvalRunnerServiceShape {
     pluginDir: string,
     options?: EvaluateCandidatePluginOptions
   ) => Effect.Effect<PluginEvalReport, PsionicGymError>
+  readonly promoteToDefaults: (
+    pluginDir: string,
+    options?: PromoteCandidatePluginOptions
+  ) => Effect.Effect<MultiTrainerPromotionReport, PsionicGymError | PromotionGateRejectedError>
 }
 
 export class PluginEvalRunnerService extends Context.Service<
@@ -752,7 +769,9 @@ export const makePluginEvalRunnerService = (): PluginEvalRunnerServiceShape =>
     validate: (pluginDir, options) => validateCandidatePluginEffect(pluginDir, options),
     test: (pluginDir, options) => testCandidatePluginEffect(pluginDir, options),
     evaluateWithWithout: (pluginDir, options) =>
-      evaluateCandidatePluginWithWithoutEffect(pluginDir, options)
+      evaluateCandidatePluginWithWithoutEffect(pluginDir, options),
+    promoteToDefaults: (pluginDir, options) =>
+      promoteCandidatePluginToDefaultsEffect(pluginDir, options)
   })
 
 export const PluginEvalRunnerLayer: Layer.Layer<PluginEvalRunnerService> = Layer.sync(

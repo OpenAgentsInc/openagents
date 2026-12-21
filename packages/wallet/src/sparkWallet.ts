@@ -26,11 +26,7 @@ import {
   WalletValidationError,
   type WalletError
 } from "./errors.ts"
-import {
-  classifyWalletDestination,
-  truncateMiddle,
-  type WalletDestinationKind
-} from "./format.ts"
+import { classifyWalletDestination, truncateMiddle, type WalletDestinationKind } from "./format.ts"
 import {
   installBetterSqliteNodeCompat,
   registerBreezSdkConnection,
@@ -132,6 +128,7 @@ export interface WalletSendResult {
   readonly feeSats: number
   readonly balanceAfterSats: number
   readonly txId?: string | undefined
+  readonly preimageHex?: string | undefined
 }
 
 export interface WalletPaymentItem {
@@ -186,7 +183,9 @@ export type BreezSdkInstance = Pick<
 
 export interface BreezSdkModule {
   readonly defaultConfig: (network: BreezSdkTypes.Network) => BreezSdkTypes.Config
-  readonly defaultServerConfig?: ((network: BreezSdkTypes.Network) => BreezSdkTypes.Config) | undefined
+  readonly defaultServerConfig?:
+    | ((network: BreezSdkTypes.Network) => BreezSdkTypes.Config)
+    | undefined
   readonly connect: (request: BreezSdkTypes.ConnectRequest) => Promise<BreezSdkInstance>
 }
 
@@ -205,8 +204,7 @@ export function buildBitcoinOnlySparkConfig<T extends object = BreezSdkTypes.Con
   baseFactory: (network: "mainnet" | "regtest") => T,
   options: SparkConfigOptions
 ): T {
-  const sdkNet: "mainnet" | "regtest" =
-    options.network === "regtest" ? "regtest" : "mainnet"
+  const sdkNet: "mainnet" | "regtest" = options.network === "regtest" ? "regtest" : "mainnet"
   const raw: Record<string, unknown> = { ...(baseFactory(sdkNet) as Record<string, unknown>) }
   delete raw["crossChainConfig"]
   delete raw["stableBalanceConfig"]
@@ -244,7 +242,9 @@ function toNumberSats(value: bigint | number | undefined | null): number {
   return 0
 }
 
-function mapPaymentStatus(raw: BreezSdkTypes.PaymentStatus | string): "completed" | "pending" | "failed" {
+function mapPaymentStatus(
+  raw: BreezSdkTypes.PaymentStatus | string
+): "completed" | "pending" | "failed" {
   const lower = String(raw).toLowerCase()
   if (lower === "completed" || lower === "succeeded") return "completed"
   if (lower === "failed") return "failed"
@@ -263,7 +263,9 @@ function mapPaymentMethod(
   return "unknown"
 }
 
-function extractPaymentDescription(details: BreezSdkTypes.PaymentDetails | undefined): string | undefined {
+function extractPaymentDescription(
+  details: BreezSdkTypes.PaymentDetails | undefined
+): string | undefined {
   if (!details) return undefined
   switch (details.type) {
     case "lightning":
@@ -297,7 +299,9 @@ function extractPaymentTxId(details: BreezSdkTypes.PaymentDetails | undefined): 
     case "deposit":
       return details.txId.length > 0 ? details.txId : undefined
     case "lightning":
-      return details.htlcDetails.paymentHash.length > 0 ? details.htlcDetails.paymentHash : undefined
+      return details.htlcDetails.paymentHash.length > 0
+        ? details.htlcDetails.paymentHash
+        : undefined
     case "spark":
       return details.htlcDetails?.paymentHash && details.htlcDetails.paymentHash.length > 0
         ? details.htlcDetails.paymentHash
@@ -305,6 +309,27 @@ function extractPaymentTxId(details: BreezSdkTypes.PaymentDetails | undefined): 
     case "token":
       return details.txHash.length > 0 ? details.txHash : undefined
   }
+}
+
+function normalizeHex64Preimage(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined
+  const trimmed = raw.trim()
+  return /^[0-9a-f]{64}$/i.test(trimmed) && !/^0+$/.test(trimmed)
+    ? trimmed.toLowerCase()
+    : undefined
+}
+
+function extractPaymentPreimageHex(
+  details: BreezSdkTypes.PaymentDetails | undefined
+): string | undefined {
+  if (!details) return undefined
+  if (details.type === "lightning" || details.type === "spark") {
+    return (
+      normalizeHex64Preimage(details.htlcDetails?.preimage) ??
+      normalizeHex64Preimage((details as unknown as Record<string, unknown>)["preimage"])
+    )
+  }
+  return undefined
 }
 
 const RETRYABLE_SDK_ERROR_KINDS: ReadonlySet<BreezSdkTypes.SdkErrorKind> = new Set([
@@ -410,7 +435,9 @@ function resolveBreezApiKey(config: WalletConfig): string {
 export interface SparkWalletApi {
   readonly paths: WalletPaths
   readonly getCachedStatus: () => WalletStatus
-  readonly getStatus: (opts?: { readonly sync?: boolean | undefined }) => Effect.Effect<WalletStatus, WalletError>
+  readonly getStatus: (opts?: {
+    readonly sync?: boolean | undefined
+  }) => Effect.Effect<WalletStatus, WalletError>
   readonly initWallet: () => Effect.Effect<
     { readonly status: WalletStatus; readonly mnemonic: string; readonly newlyCreated: boolean },
     WalletError
@@ -422,13 +449,18 @@ export interface SparkWalletApi {
   readonly revealMnemonic: () => Effect.Effect<string, WalletError>
   readonly syncBalance: () => Effect.Effect<WalletStatus, WalletError>
   readonly receive: (req: WalletReceiveRequest) => Effect.Effect<WalletReceiveResult, WalletError>
-  readonly prepareSend: (req: WalletSendPrepareRequest) => Effect.Effect<WalletSendQuote, WalletError>
+  readonly prepareSend: (
+    req: WalletSendPrepareRequest
+  ) => Effect.Effect<WalletSendQuote, WalletError>
   readonly send: (req: WalletSendRequest) => Effect.Effect<WalletSendResult, WalletError>
   readonly listPayments: (opts?: {
     readonly limit?: number | undefined
     readonly offset?: number | undefined
   }) => Effect.Effect<ReadonlyArray<WalletPaymentItem>, WalletError>
-  readonly listUnclaimedDeposits: () => Effect.Effect<ReadonlyArray<WalletUnclaimedDeposit>, WalletError>
+  readonly listUnclaimedDeposits: () => Effect.Effect<
+    ReadonlyArray<WalletUnclaimedDeposit>,
+    WalletError
+  >
   readonly claimDeposit: (req: {
     readonly txid: string
     readonly vout: number
@@ -888,7 +920,9 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
     }
   }
 
-  function resolveSpendRecordKind(prepared: PreparedSendPlan): "lightning" | "spark" | "onchain" | "lnurl" {
+  function resolveSpendRecordKind(
+    prepared: PreparedSendPlan
+  ): "lightning" | "spark" | "onchain" | "lnurl" {
     if (prepared.isOnchain) return "onchain"
     if (prepared.mode === "lnurl") return "lnurl"
     if (
@@ -908,8 +942,7 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
     getStatus: (opts) =>
       Effect.gen(function* () {
         const existing =
-          cachedSeed ??
-          (yield* readExistingWalletSeed({ ...options, env: effectiveEnv, network }))
+          cachedSeed ?? (yield* readExistingWalletSeed({ ...options, env: effectiveEnv, network }))
         if (!existing) {
           return buildStatusSnapshot(false)
         }
@@ -1032,7 +1065,9 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
                     type: "memo",
                     memo: req.description?.trim() || "Psionic Code Lightning Invoice"
                   },
-                  ...(req.amountSats !== undefined ? { amountSats: Math.floor(req.amountSats) } : {})
+                  ...(req.amountSats !== undefined
+                    ? { amountSats: Math.floor(req.amountSats) }
+                    : {})
                 }
               }),
             catch: (error) =>
@@ -1193,10 +1228,7 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
               })
             )
           }
-          if (
-            req.maxApprovedTotalSats !== undefined &&
-            liveTotalSats > req.maxApprovedTotalSats
-          ) {
+          if (req.maxApprovedTotalSats !== undefined && liveTotalSats > req.maxApprovedTotalSats) {
             return yield* Effect.fail(
               new WalletPolicyError({
                 code: "quote_exceeded",
@@ -1288,6 +1320,7 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
           )
 
           const txId = extractPaymentTxId(sent.payment.details)
+          const preimageHex = extractPaymentPreimageHex(sent.payment.details)
           return {
             paymentId: sent.payment.id,
             idempotencyKey,
@@ -1296,7 +1329,8 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
             amountSats,
             feeSats,
             balanceAfterSats: afterStatus.balanceSats,
-            ...(txId !== undefined ? { txId } : {})
+            ...(txId !== undefined ? { txId } : {}),
+            ...(preimageHex !== undefined ? { preimageHex } : {})
           }
         })
       ),

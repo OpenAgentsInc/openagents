@@ -71,17 +71,17 @@ export class PluginRevocationError extends Schema.TaggedError<PluginRevocationEr
 export type EvictPluginCallback = (
   pluginId: string,
   releaseDigest: string
-) => Effect.Effect<void> | Promise<void> | void
+) => Effect.Effect<unknown, unknown> | Promise<unknown> | void
 
 export type RevokeGrantCallback = (
   pluginId: string,
   releaseDigest: string
-) => Effect.Effect<void> | Promise<void> | void
+) => Effect.Effect<unknown, unknown> | Promise<unknown> | void
 
 export type RemoveExecutableBlobCallback = (
   pluginId: string,
   releaseDigest: string
-) => Effect.Effect<void> | Promise<void> | void
+) => Effect.Effect<unknown, unknown> | Promise<unknown> | void
 
 export interface RegisteredPluginAuthority {
   readonly pluginId: string
@@ -137,6 +137,8 @@ export interface PluginRevocationSubscriberOptions {
   readonly revocationFeedUrl?: string | undefined
   readonly revocationFetcher?: RevocationFeedFetcher | undefined
   readonly pollIntervalMs?: number | undefined
+  /** Automatically drains and applies verified WebSocket push events (`true` when started via `start()`). */
+  readonly autoDrainPushEvents?: boolean | undefined
 }
 
 const runRevocationBoundary = Effect.runPromiseWith(Context.empty())
@@ -301,7 +303,7 @@ export function verifySignedRevocationEvent(input: {
 }
 
 function runOptionalCallbackEffect(
-  fn: ((pluginId: string, releaseDigest: string) => Effect.Effect<void> | Promise<void> | void) | undefined,
+  fn: EvictPluginCallback | undefined,
   pluginId: string,
   releaseDigest: string
 ): Effect.Effect<boolean, PluginRevocationError> {
@@ -463,6 +465,7 @@ export class PluginRevocationSubscriber {
   private pollInFlight = false
   private rejectedEventsCount = 0
   private started = false
+  private autoDrainActive = false
 
   constructor(options: PluginRevocationSubscriberOptions = {}) {
     this.options = options
@@ -574,10 +577,11 @@ export class PluginRevocationSubscriber {
    * is configured, an `.unref()`'d background conditional-ETag revocation polling timer.
    */
   start(): void {
+    this.autoDrainActive = this.options.autoDrainPushEvents !== false
     this.startPassiveRelaySubscriptions()
     const hasFeed = Boolean(
       this.options.revocationFetcher &&
-        (this.options.revocationFeedUrl?.trim() || "in-memory://revocation-feed")
+      (this.options.revocationFeedUrl?.trim() || "in-memory://revocation-feed")
     )
     if (hasFeed && this.pollTimer === undefined) {
       const intervalMs = Math.max(
@@ -616,7 +620,11 @@ export class PluginRevocationSubscriber {
         return []
       }
       let rawEvents: ReadonlyArray<unknown> = res.events ?? []
-      if (rawEvents.length === 0 && typeof res.bodyText === "string" && res.bodyText.trim().length > 0) {
+      if (
+        rawEvents.length === 0 &&
+        typeof res.bodyText === "string" &&
+        res.bodyText.trim().length > 0
+      ) {
         const parsed: unknown = JSON.parse(res.bodyText)
         rawEvents = Array.isArray(parsed)
           ? parsed
@@ -667,6 +675,7 @@ export class PluginRevocationSubscriber {
     }
     this.activeSockets.length = 0
     this.started = false
+    this.autoDrainActive = false
   }
 
   private enqueueSignedPushFrame(event: SignedNostrEvent): void {
@@ -690,6 +699,13 @@ export class PluginRevocationSubscriber {
         }
       }
       this.queuedPushEvents.push(event)
+      if (this.autoDrainActive || this.options.autoDrainPushEvents === true) {
+        void runRevocationBoundary(Effect.result(this.drainQueuedPushEventsEffect())).catch(
+          (err) => {
+            recordNonFatalError("revocationSubscriber.drainQueuedPushEvents", err)
+          }
+        )
+      }
     } catch {
       this.rejectedEventsCount += 1
     }
@@ -803,9 +819,7 @@ export class PluginRevocationSubscriber {
    * Conditional `If-None-Match` ETag push handler (invoked ONLY on explicit CDN/push hint,
    * NEVER on startup).
    */
-  applyConditionalEtagPushEffect(
-    feedUrl: string
-  ): Effect.Effect<
+  applyConditionalEtagPushEffect(feedUrl: string): Effect.Effect<
     {
       readonly notModified: boolean
       readonly etag: string | null
@@ -875,7 +889,7 @@ export class PluginRevocationSubscriber {
         : typeof parsed === "object" &&
             parsed !== null &&
             Array.isArray((parsed as { readonly events?: unknown }).events)
-          ? ((parsed as { readonly events: ReadonlyArray<unknown> }).events)
+          ? (parsed as { readonly events: ReadonlyArray<unknown> }).events
           : []
 
       const applied: Array<ForceRemoveDeletedPluginsResult> = []

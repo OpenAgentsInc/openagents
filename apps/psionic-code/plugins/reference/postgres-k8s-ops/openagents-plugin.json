@@ -8,8 +8,7 @@
   "license": "MITNC-1.0",
   "trustTier": "sandboxed-mod",
   "startupEstimatedTokens": 299,
-  "signerPubkey": "d937b34cc1a540ec739049c6abc153e1699888fb27c2e036646ba0c330ea779a",
-  "signatureEd25519": "ba15b55a1bf225afc4498aab5b7a7e6bc04769c5f058586d63f0db0606dfce4f2092fd9bd64a867a85c2c7609712837a349fc0e88916f1d3f44a4378ecd3fc09",
+  "signerPubkey": "0f9809fd1cdd9cc61197d239a6141b16c26a45209da7785946dce84ab26405d6",
   "pricing": {
     "mode": "per-call",
     "priceUsdMicros": 2500,
@@ -35,31 +34,21 @@
       {
         "id": "kubectl-ro",
         "binaryName": "kubectl",
-        "allowedSubcommands": [
-          "get",
-          "describe",
-          "logs",
-          "top",
-          "events"
-        ],
-        "sha256": "dc38655271855816dd0235e5d9d2916235ddc68854f7eb4aaf470999a296adfc"
+        "allowedSubcommands": ["get", "describe", "logs", "top", "events"],
+        "sha256": "aeefe62ce17e50d74092b43b9d3bfc5d3dcabca848ae3f4375d04b489a066268"
       },
       {
         "id": "psql-ro",
         "binaryName": "psql-ro",
-        "allowedSubcommands": [
-          "explain",
-          "stat-activity",
-          "locks"
-        ],
-        "sha256": "682d8edd08f9d80c0a62dea5ceaa081e5daf4e7711c6487b6c8d2a4b373f5f04"
+        "allowedSubcommands": ["explain", "stat-activity", "locks"],
+        "sha256": "ab2ab217def11cc9fb91d05cdda9a91c2e7b7d277b263d7b6f4f3e9bcef284a0"
       }
     ],
     "mods": [
       {
         "id": "postgres-k8s-mod",
         "entry": "mods/index.js",
-        "sha256": "f1f590b80897bfe01c8097c13b8fd609f676bb22c1c7a800d312de3859b58e2f"
+        "sha256": "b11ce0c071a6b340767e175afed0166dbf76ca61400e320f792bf4babef8c512"
       }
     ],
     "evalSuites": [
@@ -74,5 +63,6 @@
         "suiteDigest": "66266afff75ec7e1539cef923dcf758d64d45ee9b764a19535ebf3d6f90217e8"
       }
     ]
-  }
+  },
+  "signatureEd25519": "6a1c5691917e3ade8311d50ef77df6a6ee92279e691a87a4a931269d3a563845516bd886e13d2ccbff4d447f5633410ffd85ad00eb3ccc082700ec5d4baa180c"
 }

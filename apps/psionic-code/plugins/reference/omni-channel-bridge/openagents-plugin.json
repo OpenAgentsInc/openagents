@@ -8,8 +8,8 @@
   "license": "MITNC-1.0",
   "trustTier": "sandboxed-mod",
   "startupEstimatedTokens": 359,
-  "signerPubkey": "d937b34cc1a540ec739049c6abc153e1699888fb27c2e036646ba0c330ea779a",
-  "signatureEd25519": "44b7d15bd7608b3ae47ded3e1e01f206ecede3abace94fcf2c114b4f93548c2118af5fd05fea7e29e70b758328499aac2ce32356643b31850f492042245d7c07",
+  "signerPubkey": "0f9809fd1cdd9cc61197d239a6141b16c26a45209da7785946dce84ab26405d6",
+  "signatureEd25519": "104af3e9e7f0acfa3ffb64eae4ac650204f5391f4eceb0d0b8c8c621dc88bc84c5bba3d3d790d52b257b554b110764ad91c804e967e3fe9fcdb1ca7c81b6850c",
   "pricing": {
     "mode": "per-call",
     "priceUsdMicros": 1000,
@@ -35,7 +35,7 @@
       {
         "id": "omni-bridge-mod",
         "entry": "mods/index.js",
-        "sha256": "1babc9d530c0836b1571922f6ea7a237067c3e93d5e113a32ab721800fad9848"
+        "sha256": "648a679c0c3cc7e43b3a5a277565218cad23dd333159872466bed8278accd9ff"
       }
     ],
     "evalSuites": [

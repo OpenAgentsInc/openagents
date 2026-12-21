@@ -4,6 +4,8 @@
  * Re-exports canonical TLS/SSRF primitives from `./lastHopTlsAndSsrf.ts` while extending
  * `HOP_BY_HOP_REQUEST_HEADERS` with internal plugin/account/turn control headers.
  */
+import type http from "node:http"
+import { isValidPluginId } from "@openagentsinc/shared/plugin-vnext.ts"
 import * as Schema from "effect/Schema"
 import {
   encodePlaceholderHeaderValue,
@@ -86,7 +88,7 @@ export function parseMcpUpPluginRoute(
 
   if (segments.length >= 2) {
     const twoSeg = `${segments[0]!.toLowerCase()}/${segments[1]!.toLowerCase()}`
-    if (knownPluginKeys.has(twoSeg)) {
+    if (knownPluginKeys.has(twoSeg) || isValidPluginId(twoSeg)) {
       const restSegments = segments.slice(2)
       const restPath = restSegments.length > 0 ? `/${restSegments.join("/")}` : ""
       return {
@@ -102,6 +104,92 @@ export function parseMcpUpPluginRoute(
     pluginKey: decodedFirst,
     remainderPathAndQuery: `${restPath}${rawSearch}`
   }
+}
+
+export type GatewayPluginHeaderInspectionResult =
+  | { readonly kind: "absent" }
+  | { readonly kind: "present"; readonly pluginId: string }
+  | { readonly kind: "revoked"; readonly pluginId: string }
+  | { readonly kind: "malformed"; readonly message: string }
+
+/**
+ * Inspects `X-OpenAgents-Plugin-Id` and `X-Psionic-Plugin-Id` headers fail-closed:
+ *   - Treats empty/whitespace-only, duplicate/comma-joined, conflicting, or non-`<ns>/<name>`
+ *     values as malformed (`400`) when either header is present (preventing `X-OpenAgents-Plugin-Id: ""`
+ *     masking `X-Psionic-Plugin-Id: <revoked>` or duplicate header comma-join bypasses).
+ *   - Immediately reports `"revoked"` (`403`) if any referenced token matches `isRevoked`.
+ */
+export function inspectGatewayPluginIdentityHeaders(
+  headers: http.IncomingHttpHeaders,
+  isRevoked: (pluginId: string) => boolean
+): GatewayPluginHeaderInspectionResult {
+  const rawOpenAgents = headers["x-openagents-plugin-id"]
+  const rawPsionic = headers["x-psionic-plugin-id"]
+  if (rawOpenAgents === undefined && rawPsionic === undefined) {
+    return { kind: "absent" }
+  }
+
+  let hasMalformed = false
+  let malformedMessage = "Malformed or conflicting plugin identity header."
+  const validSeen = new Set<string>()
+
+  for (const [hdrName, rawVal] of [
+    ["X-OpenAgents-Plugin-Id", rawOpenAgents],
+    ["X-Psionic-Plugin-Id", rawPsionic]
+  ] as const) {
+    if (rawVal === undefined) continue
+    if (Array.isArray(rawVal)) {
+      hasMalformed = true
+      malformedMessage = `Duplicate '${hdrName}' headers are forbidden.`
+      for (const item of rawVal) {
+        for (const tok of item.split(",")) {
+          const clean = tok.trim().toLowerCase()
+          if (clean.length > 0 && isRevoked(clean)) {
+            return { kind: "revoked", pluginId: clean }
+          }
+        }
+      }
+      continue
+    }
+    if (rawVal.includes(",")) {
+      hasMalformed = true
+      malformedMessage = `Multiple or comma-joined '${hdrName}' values are forbidden.`
+      for (const tok of rawVal.split(",")) {
+        const clean = tok.trim().toLowerCase()
+        if (clean.length > 0 && isRevoked(clean)) {
+          return { kind: "revoked", pluginId: clean }
+        }
+      }
+      continue
+    }
+    const clean = rawVal.trim().toLowerCase()
+    if (clean.length === 0) {
+      hasMalformed = true
+      malformedMessage = `Empty '${hdrName}' header is forbidden.`
+      continue
+    }
+    if (isRevoked(clean)) {
+      return { kind: "revoked", pluginId: clean }
+    }
+    if (!isValidPluginId(clean)) {
+      hasMalformed = true
+      malformedMessage = `Malformed plugin ID '${clean}' in '${hdrName}' (expected <namespace>/<name>).`
+      continue
+    }
+    validSeen.add(clean)
+  }
+
+  if (hasMalformed) {
+    return { kind: "malformed", message: malformedMessage }
+  }
+  if (validSeen.size !== 1) {
+    return {
+      kind: "malformed",
+      message: "Conflicting plugin IDs across X-OpenAgents-Plugin-Id and X-Psionic-Plugin-Id."
+    }
+  }
+  const [resolvedPluginId] = [...validSeen]
+  return { kind: "present", pluginId: resolvedPluginId! }
 }
 
 export function writeJsonError(

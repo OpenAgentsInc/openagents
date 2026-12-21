@@ -1,0 +1,6 @@
+{
+  "id": "psql-ro",
+  "binaryName": "psql-ro",
+  "allowedSubcommands": ["explain", "stat-activity", "locks"],
+  "rawCredentialsInChildEnv": 0
+}
