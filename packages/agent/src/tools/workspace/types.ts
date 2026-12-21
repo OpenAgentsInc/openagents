@@ -67,7 +67,7 @@ export interface WorkspaceToolJsonProperty {
 export interface WorkspaceToolParameters {
   readonly type: "object"
   readonly properties: Readonly<Record<string, WorkspaceToolJsonProperty>>
-  readonly required: ReadonlyArray<string>
+  readonly required?: ReadonlyArray<string> | undefined
   readonly additionalProperties?: boolean | WorkspaceToolJsonProperty | undefined
 }
 
@@ -412,12 +412,14 @@ function validateJsonProperty(
   value: unknown,
   schema: WorkspaceToolJsonProperty
 ): WorkspaceToolValidationResult {
-  const allowedTypes = Array.isArray(schema.type) ? schema.type : [schema.type]
-  const typeOk = allowedTypes.some((t) => matchesJsonSchemaType(value, t))
-  if (!typeOk) {
-    return {
-      ok: false,
-      error: `Invalid parameter '${keyPath}': expected ${allowedTypes.join(" | ")}.`
+  if (schema.type !== undefined) {
+    const allowedTypes = Array.isArray(schema.type) ? schema.type : [schema.type]
+    const typeOk = allowedTypes.some((t) => matchesJsonSchemaType(value, t))
+    if (!typeOk) {
+      return {
+        ok: false,
+        error: `Invalid parameter '${keyPath}': expected ${allowedTypes.join(" | ")}.`
+      }
     }
   }
   if (schema.enum && !schema.enum.includes(value as string | number | boolean | null)) {
@@ -436,10 +438,10 @@ function validateJsonProperty(
     typeof value === "object" &&
     value !== null &&
     !Array.isArray(value) &&
-    schema.properties
+    (schema.properties || Array.isArray(schema.required) || schema.additionalProperties === false)
   ) {
     const rec = value as Record<string, unknown>
-    if (schema.required) {
+    if (Array.isArray(schema.required)) {
       for (const req of schema.required) {
         if (!(req in rec) || rec[req] === undefined) {
           return { ok: false, error: `Missing required parameter '${keyPath}.${req}'.` }
@@ -448,7 +450,7 @@ function validateJsonProperty(
     }
     for (const [k, v] of Object.entries(rec)) {
       if (v === undefined) continue
-      const propSchema = schema.properties[k]
+      const propSchema = schema.properties?.[k]
       if (propSchema) {
         const sub = validateJsonProperty(`${keyPath}.${k}`, v, propSchema)
         if (!sub.ok) return sub
@@ -465,21 +467,26 @@ function validateJsonProperty(
  * invalid arguments fail fast without triggering user approval prompts).
  */
 export function validateToolParameters(
-  parameters: WorkspaceToolParameters,
+  parameters: WorkspaceToolParameters | undefined,
   input: unknown
 ): WorkspaceToolValidationResult {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
     return { ok: false, error: "Expected a JSON object for tool arguments." }
   }
+  if (!parameters || typeof parameters !== "object") {
+    return { ok: true }
+  }
   const rec = input as Record<string, unknown>
-  for (const req of parameters.required) {
+  const required = Array.isArray(parameters.required) ? parameters.required : []
+  for (const req of required) {
     if (!(req in rec) || rec[req] === undefined) {
       return { ok: false, error: `Missing required parameter '${req}'.` }
     }
   }
+  const properties = parameters.properties
   for (const [key, value] of Object.entries(rec)) {
     if (value === undefined) continue
-    const propSchema = parameters.properties[key]
+    const propSchema = properties?.[key]
     if (propSchema) {
       const propRes = validateJsonProperty(key, value, propSchema)
       if (!propRes.ok) return propRes

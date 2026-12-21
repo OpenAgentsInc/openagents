@@ -174,8 +174,8 @@ export function createPsionicMcpServer(options: PsionicMcpServerOptions = {}): P
       description: tool.description,
       inputSchema: {
         type: "object",
-        properties: tool.parameters.properties,
-        required: tool.parameters.required,
+        properties: tool.parameters.properties ?? {},
+        required: tool.parameters.required ?? [],
         ...(tool.parameters.additionalProperties !== undefined
           ? { additionalProperties: tool.parameters.additionalProperties }
           : {})

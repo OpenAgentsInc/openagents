@@ -450,4 +450,53 @@ describe("ToolInputRepair — pre-validation JSON-Schema repair & aliases", () =
       }
     ])
   )
+
+  it("validateToolParameters handles schemas omitting required, properties, or parameters (#14987)", () => {
+    const daveDiscoverSchema = {
+      type: "object",
+      properties: {
+        daveNpub: { type: "string" },
+        relayUrls: { type: "array", items: { type: "string" } }
+      },
+      additionalProperties: false
+    } as unknown as WorkspaceToolParameters
+
+    expect(validateToolParameters(daveDiscoverSchema, {})).toEqual({ ok: true })
+    expect(
+      validateToolParameters(daveDiscoverSchema, {
+        daveNpub: "npub1example",
+        relayUrls: ["wss://relay.example.com"]
+      })
+    ).toEqual({ ok: true })
+    expect(validateToolParameters(daveDiscoverSchema, { unexpectedKey: 123 })).toEqual({
+      ok: false,
+      error: "Unexpected parameter 'unexpectedKey'."
+    })
+    expect(validateToolParameters(daveDiscoverSchema, { relayUrls: [123] })).toEqual({
+      ok: false,
+      error: "Invalid parameter 'relayUrls[0]': expected string."
+    })
+
+    const noPropertiesOpen = {
+      type: "object"
+    } as unknown as WorkspaceToolParameters
+    expect(validateToolParameters(noPropertiesOpen, {})).toEqual({ ok: true })
+    expect(validateToolParameters(noPropertiesOpen, { anyKey: "ok" })).toEqual({ ok: true })
+
+    const noPropertiesClosed = {
+      type: "object",
+      additionalProperties: false
+    } as unknown as WorkspaceToolParameters
+    expect(validateToolParameters(noPropertiesClosed, {})).toEqual({ ok: true })
+    expect(validateToolParameters(noPropertiesClosed, { extra: 1 })).toEqual({
+      ok: false,
+      error: "Unexpected parameter 'extra'."
+    })
+
+    expect(validateToolParameters(undefined, {})).toEqual({ ok: true })
+    expect(validateToolParameters(undefined, "not-an-object")).toEqual({
+      ok: false,
+      error: "Expected a JSON object for tool arguments."
+    })
+  })
 })

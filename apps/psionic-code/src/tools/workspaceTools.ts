@@ -85,9 +85,12 @@ import { assembleToolPool } from "../contracts/tool.ts"
  * fail-closed JSON-Schema validation.
  */
 export function validateToolParameters(
-  parameters: WorkspaceToolParameters,
+  parameters: WorkspaceToolParameters | undefined,
   input: unknown
 ): WorkspaceToolValidationResult {
+  if (!parameters || typeof parameters !== "object") {
+    return validateToolParametersStrict(parameters, input)
+  }
   const repaired = repairToolInput(input, parameters as unknown as JsonSchemaLike)
   return validateToolParametersStrict(parameters, repaired.value)
 }
