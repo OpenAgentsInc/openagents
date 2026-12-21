@@ -17,7 +17,24 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { Effect } from "effect";
+import {
+  GGUF_HEADER_WASM_BYTE_LENGTH,
+  GGUF_HEADER_WASM_SHA256,
+  getGgufHeaderWasmBytes,
+  scanGgufHeaderWithCoax,
+  type GgufKernelScanResult,
+  type GgufKernelStatus,
+} from "./ggufHeaderKernel.ts";
 import { validateHFToken } from "./storeHelpers.ts";
+
+export {
+  GGUF_HEADER_WASM_BYTE_LENGTH,
+  GGUF_HEADER_WASM_SHA256,
+  getGgufHeaderWasmBytes,
+  scanGgufHeaderWithCoax,
+  type GgufKernelScanResult,
+  type GgufKernelStatus,
+};
 
 const execFileAsync = promisify(nodeExecFile);
 
@@ -35,8 +52,6 @@ export const INITIAL_HF_RANGE_BYTES = 2 * 1024 * 1024; // 2 MiB (0..2097151)
 export const ESCALATED_HF_RANGE_BYTES = 16 * 1024 * 1024; // 16 MiB (0..16777215)
 export const DEFAULT_HF_PREFLIGHT_TIMEOUT_MS = 10_000;
 
-const MAX_KV_COUNT = 1_000_000;
-const MAX_TENSOR_COUNT = 10_000_000;
 const MAX_KEY_BYTES = 65_536;
 const MAX_SINGLE_STRING_BYTES = 64 * 1024 * 1024;
 const MAX_ARRAY_ELEMENTS = 16_777_216;
@@ -334,10 +349,6 @@ function asFiniteNumber(val: ParsedKvValue | undefined): number | null {
   return typeof val === "number" && Number.isFinite(val) ? val : null;
 }
 
-function asNonEmptyString(val: ParsedKvValue | undefined): string | null {
-  return typeof val === "string" && val.length > 0 ? val : null;
-}
-
 function asNumericArray(val: ParsedKvValue | undefined): ReadonlyArray<number> | null {
   if (!Array.isArray(val)) return null;
   const out: number[] = [];
@@ -358,57 +369,6 @@ function asBooleanArray(val: ParsedKvValue | undefined): ReadonlyArray<boolean> 
   return out;
 }
 
-function classifyGgufArtifactKind(
-  kv: ReadonlyMap<string, ParsedKvValue>,
-  architecture: string | null,
-  generalType: string | null,
-): GgufArtifactKind {
-  const archLower = architecture?.toLowerCase() ?? "";
-  const typeLower = generalType?.toLowerCase() ?? "";
-
-  if (archLower === "clip" || typeLower === "mmproj" || typeLower === "projector") {
-    return "vision_projector";
-  }
-  for (const key of kv.keys()) {
-    if (key.startsWith("clip.")) {
-      return "vision_projector";
-    }
-  }
-
-  const adapterType = asNonEmptyString(kv.get("adapter.type"))?.toLowerCase() ?? "";
-  if (typeLower === "adapter" || adapterType === "lora") {
-    return "lora_adapter";
-  }
-  for (const key of kv.keys()) {
-    if (key.startsWith("adapter.lora")) {
-      return "lora_adapter";
-    }
-  }
-
-  if (kv.has("tokenizer.chat_template.rerank")) {
-    return "reranker";
-  }
-  for (const [key, value] of kv.entries()) {
-    if (key.endsWith(".classifier.output_labels")) {
-      return "reranker";
-    }
-    if (key.endsWith(".pooling_type") && value === 4) {
-      return "reranker";
-    }
-  }
-
-  for (const [key, value] of kv.entries()) {
-    if (key.endsWith(".pooling_type") && (value === 1 || value === 2 || value === 3)) {
-      return "embedding";
-    }
-    if (key.endsWith(".attention.causal") && value === false) {
-      return "embedding";
-    }
-  }
-
-  return "chat";
-}
-
 /**
  * Pure zero-dependency GGUF v3 metadata header parser.
  */
@@ -417,36 +377,50 @@ export function parseGgufHeaderBytes(
   opts?: { readonly totalFileBytes?: number | undefined; readonly path?: string | undefined },
 ): GgufInspectResult {
   const label = opts?.path ? path.basename(opts.path) : "buffer";
-  if (buf.byteLength < 24) {
+  const kernelScan = scanGgufHeaderWithCoax(buf, { totalFileBytes: opts?.totalFileBytes });
+  if (!kernelScan.ok) {
+    const errorCode: GgufInspectErrorCode = kernelScan.inspectErrorCode ?? "corrupt_header";
+    let message: string;
+    switch (errorCode) {
+      case "too_small":
+        message = `${label} is too small (${buf.byteLength} bytes; expected at least 24-byte GGUF v3 header).`;
+        break;
+      case "invalid_magic":
+        message = `${label} is not a valid GGUF file (bad magic header).`;
+        break;
+      case "unsupported_version":
+        message = `${label} uses unsupported GGUF version v${kernelScan.version} (expected GGUF v3).`;
+        break;
+      case "array_depth_exceeded":
+        message = `GGUF array nesting depth exceeded MAX_ARRAY_DEPTH (${MAX_ARRAY_DEPTH}).`;
+        break;
+      case "invalid_value_type":
+        message = `Unsupported GGUF metadata value_type in ${label}.`;
+        break;
+      case "truncated_header":
+        message = `GGUF_TRUNCATED_HEADER: unexpected end of header window (${buf.byteLength} bytes) in ${label}.`;
+        break;
+      default:
+        message = `Corrupt GGUF header in ${label}.`;
+        break;
+    }
     return {
       ok: false,
-      errorCode: "too_small",
-      message: `${label} is too small (${buf.byteLength} bytes; expected at least 24-byte GGUF v3 header).`,
+      errorCode,
+      message,
     };
   }
 
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  const magic = dv.getUint32(0, true);
-  if (magic !== GGUF_MAGIC_UINT32_LE) {
-    return {
-      ok: false,
-      errorCode: "invalid_magic",
-      message: `${label} is not a valid GGUF file (bad magic header).`,
-    };
-  }
-
-  const version = dv.getUint32(4, true);
-  if (version !== GGUF_SUPPORTED_VERSION) {
-    return {
-      ok: false,
-      errorCode: "unsupported_version",
-      message: `${label} uses unsupported GGUF version v${version} (expected GGUF v3).`,
-    };
-  }
 
   try {
-    const tensorCount = readBoundedUint64(dv, 8, MAX_TENSOR_COUNT, "tensor_count");
-    const metadataKvCount = readBoundedUint64(dv, 16, MAX_KV_COUNT, "metadata_kv_count");
+    const tensorCount = kernelScan.tensorCount;
+    const metadataKvCount = kernelScan.metadataKvCount;
+    const architecture = kernelScan.architecture;
+    const generalName = kernelScan.generalName;
+    const generalType = kernelScan.generalType;
+    const archPrefix = architecture ?? "";
+    const archDotPrefix = archPrefix ? `${archPrefix}.` : "";
     let offset = 24;
 
     const readScalar = (valueType: number): number | boolean => {
@@ -638,6 +612,55 @@ export function parseGgufHeaderBytes(
       return readScalar(valueType);
     };
 
+    const skipValue = (valueType: number, depth: number): void => {
+      if (valueType === 8) {
+        readString(false);
+        return;
+      }
+      if (valueType === 9) {
+        const nextDepth = depth + 1;
+        if (nextDepth > MAX_ARRAY_DEPTH) {
+          throw new ParseAbort(
+            "array_depth_exceeded",
+            `GGUF array nesting depth exceeded MAX_ARRAY_DEPTH (${MAX_ARRAY_DEPTH}).`,
+          );
+        }
+        const elemType = dv.getUint32(offset, true);
+        offset += 4;
+        const count = readBoundedUint64(dv, offset, MAX_ARRAY_ELEMENTS, "array_count");
+        offset += 8;
+        const elemWidth = FIXED_SCALAR_BYTE_WIDTH[elemType];
+        if (elemWidth !== undefined) {
+          offset += count * elemWidth;
+          return;
+        }
+        if (elemType === 8) {
+          for (let i = 0; i < count; i += 1) {
+            readString(false);
+          }
+          return;
+        }
+        if (elemType === 9) {
+          for (let i = 0; i < count; i += 1) {
+            skipValue(9, nextDepth);
+          }
+          return;
+        }
+        throw new ParseAbort(
+          "invalid_value_type",
+          `Unsupported GGUF array element type ${elemType} at byte ${offset}.`,
+        );
+      }
+      const width = FIXED_SCALAR_BYTE_WIDTH[valueType];
+      if (width === undefined) {
+        throw new ParseAbort(
+          "invalid_value_type",
+          `Unsupported GGUF metadata value_type ${valueType} at byte ${offset}.`,
+        );
+      }
+      offset += width;
+    };
+
     const kv = new Map<string, ParsedKvValue>();
     for (let i = 0; i < metadataKvCount; i += 1) {
       const keyBytes = readBoundedUint64(dv, offset, MAX_KEY_BYTES, "kv_key_length");
@@ -652,21 +675,26 @@ export function parseGgufHeaderBytes(
       offset += keyBytes;
       const valueType = dv.getUint32(offset, true);
       offset += 4;
-      const value = readValue(valueType, 0);
-      kv.set(key, value);
+      const shouldRetainValue =
+        (archDotPrefix.length > 0 && key.startsWith(archDotPrefix)) ||
+        key.startsWith("clip.vision.") ||
+        key === "general.file_type" ||
+        key === "split.no" ||
+        key === "split.count";
+      if (shouldRetainValue) {
+        kv.set(key, readValue(valueType, 0));
+      } else {
+        skipValue(valueType, 0);
+      }
     }
 
-    const architecture = asNonEmptyString(kv.get("general.architecture"));
-    const generalName = asNonEmptyString(kv.get("general.name"));
-    const generalType = asNonEmptyString(kv.get("general.type"));
-    const fileType = asFiniteNumber(kv.get("general.file_type"));
-    const kind = classifyGgufArtifactKind(kv, architecture, generalType);
+    const fileType = kernelScan.fileType ?? asFiniteNumber(kv.get("general.file_type"));
+    const kind = kernelScan.kind;
     const refusalReason = describeNonChatArtifactRefusal(kind, architecture);
 
     const quantizationLabel =
       resolveLlamaFileTypeLabel(fileType) ?? (kind === "lora_adapter" ? "LORA" : null);
 
-    const archPrefix = architecture ?? "";
     const archKey = (suffix: string): ParsedKvValue | undefined =>
       archPrefix ? kv.get(`${archPrefix}.${suffix}`) : undefined;
 
@@ -797,7 +825,7 @@ export function parseGgufHeaderBytes(
     const splitNo = asFiniteNumber(kv.get("split.no")) ?? pathSplit.splitNo;
     const splitCount = asFiniteNumber(kv.get("split.count")) ?? pathSplit.splitCount;
 
-    const chatTemplateRaw = asNonEmptyString(kv.get("tokenizer.chat_template"));
+    const chatTemplateRaw = kernelScan.chatTemplate;
     const templateSignals = extractTemplateSignals(chatTemplateRaw);
 
     return {
@@ -806,7 +834,7 @@ export function parseGgufHeaderBytes(
         ggufVersion: 3,
         tensorCount,
         metadataKvCount,
-        headerBytesRead: offset,
+        headerBytesRead: kernelScan.headerBytesConsumed,
         totalFileBytes: opts?.totalFileBytes ?? null,
         kind,
         refusalReason,

@@ -1,6 +1,6 @@
 # Invariants — apps/INVARIANTS.md
 
-> Scope: Psionic Code, Desktop, Web & sandbox worker (13 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Psionic Code, Desktop, Web & sandbox worker (14 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
 ## Session-history readers treat foreign conversations as bounded inert data
 
@@ -97,3 +97,10 @@ Checks: `pnpm --dir packages/shared exec vitest run tests/plugin-vnext-acceptanc
 - **Default-off `--serve` browser surface, constant-time `HttpOnly; SameSite=Strict` cookies, and `Host`/`Origin` CSRF confinement (`loopbackWebServe.ts`, `apps/psionic-code/src/modes/serveMode.ts`).** `webServe` defaults to disabled (`--no-web` keeps strict bearer-only mode where `/` and cookie requests return `401`/`404`). When enabled (`psi --serve`), every browser/cookie request validates `Host` against `127.0.0.1`, `localhost`, `[::1]`, plus explicit `--allow-host` entries; `POST /auth/session` exchanges `{ token }` in constant time for an HMAC-signed server-revocable `psionic_loopback_session` cookie (`DELETE /auth/session` revokes immediately); cookie-authenticated mutations require a matching `Origin` (`403 Forbidden` otherwise); and `GET /` serves a `< 25 KiB` Darklit v2 UI under a per-response nonce CSP (`0` `'unsafe-inline'`, `0` `localStorage` tokens).
 
 Checks: `pnpm exec tear test packages/agent/src/server/__tests__/unifiedLoopbackDaemon.tear.ts --fixed --schedule pct --runs 25`, `pnpm --dir apps/psionic-code exec vitest run --config vitest.local.config.ts tests/unified-loopback-daemon.test.ts`, and `pnpm --dir apps/psionic-code verify:purity`.
+
+## Freestanding `#authority` Coax C11/Wasm leaf kernels enforce zero-mutant, zero-import fast-path parity for GGUF v3 preflight, ATIF secret scrubbing, and fuzzy picker ranking (`#14966`)
+
+- **Freestanding zero-import Wasm compilation & zero surviving mutants (`runtime/local/kernels/{gguf-header,secret-scrub,fuzzy-kernel}.coax`).** Leaf kernels compile via `coax c --release --freestanding --no-float --library` + `clang --target=wasm32 -nostdlib` + `wasm-opt -Oz` (`runtime/local/kernels/build-wasm.sh`) into standalone WebAssembly modules (`0` WASI/host imports, bounded linear-memory reset above `8 MiB`), with `0` surviving mutants under `./vendor/coax/coax/bin/coax mutate ... --library`.
+- **Bounded zero-tensor GGUF v3 header scanning, linear ATIF secret tripwires, and Smith-Waterman `fzf` ranking (`ggufHeaderKernel.ts`, `coaxSecretScrub.ts`, `coaxFuzzyRanker.ts`).** `gguf-header` enforces `version === 3`, `tensor_count <= 10,000,000`, `metadata_kv_count <= 1,000,000`, `MAX_ARRAY_DEPTH = 64`, `MAX_KEY_BYTES = 65,536`, `MAX_SINGLE_STRING_BYTES = 64 MiB`, and `MAX_ARRAY_ELEMENTS = 16,777,216` while distinguishing partial HTTP `Range` windows (`need_more_bytes`) from EOF truncation (`truncated_eof`) and non-chat artifacts (`vision_projector`, `lora_adapter`, `embedding`, `reranker`); `secret-scrub` and `fuzzy-kernel` stay strictly browser/local-psionic safe (`0` `node:*` or `Buffer` references) and maintain bit-exact differential parity against their TypeScript reference twins under Tear MBT + PBT.
+
+Checks: `./vendor/coax/coax/bin/coax mutate runtime/local/kernels/gguf-header.coax --library --native`, `./vendor/coax/coax/bin/coax mutate runtime/local/kernels/secret-scrub.coax --library --native`, `./vendor/coax/coax/bin/coax mutate runtime/local/kernels/fuzzy-kernel.coax --library --native`, `pnpm --dir packages/shared exec vitest run tests/coax-leaf-kernels.pbt.test.ts`, `pnpm --dir packages/agent exec vitest run tests/gguf-inspector.test.ts`, and `pnpm exec tear test packages/shared/src/__tests__/coaxLeafKernels.tear.ts --fixed --schedule pct --runs 25`.

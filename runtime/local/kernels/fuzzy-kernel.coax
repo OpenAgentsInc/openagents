@@ -1,0 +1,423 @@
+// Zero-allocation, caller-owned #authority Smith-Waterman fuzzy subsequence
+// matcher, match-position tracer, and fzf-compatible multi-term ranker (#14966).
+// Supports 'exact, ^prefix, suffix$, ^whole$, !exact-neg, !'fuzzy-neg, !^prefix,
+// !suffix$, !^whole$, and smart / sensitive / insensitive case modes.
+#load "tests/fuzzy-kernel-checks.coax" #test;
+#authority;
+
+FUZZY_NO_MATCH :: -1073741824;
+
+FUZZY_CASE_SMART :: 0;
+FUZZY_CASE_SENSITIVE :: 1;
+FUZZY_CASE_INSENSITIVE :: 2;
+
+FUZZY_MAX_PATTERN :: 64;
+FUZZY_MAX_TEXT :: 512;
+FUZZY_MAX_TERMS :: 16;
+
+FUZZY_SCORE_MATCH :: 16;
+FUZZY_SCORE_GAP_START :: -3;
+FUZZY_SCORE_GAP_EXTEND :: -1;
+FUZZY_BONUS_PREFIX :: 12;
+FUZZY_BONUS_PATH_SEP :: 10;
+FUZZY_BONUS_BOUNDARY :: 8;
+FUZZY_BONUS_CAMEL :: 7;
+FUZZY_BONUS_CONSECUTIVE :: 6;
+FUZZY_BONUS_WHOLE :: 8;
+
+FuzzyTermKind :: enum u8 {
+  fuzzy;
+  exact;
+  prefix;
+  suffix;
+  whole;
+}
+
+FuzzyTerm :: struct {
+  kind: FuzzyTermKind;
+  negated: bool;
+  off: int;
+  len: int;
+}
+
+FuzzyEval :: struct {
+  matched: bool;
+  score: int = FUZZY_NO_MATCH;
+}
+
+fz_is_upper :: (c: u8) -> bool #effects() {
+  return c >= 'A' && c <= 'Z';
+}
+
+fz_is_lower :: (c: u8) -> bool #effects() {
+  return c >= 'a' && c <= 'z';
+}
+
+fz_fold :: (c: u8, fold: bool) -> u8 #effects() {
+  return ifx fold && fz_is_upper(c) then c | 32 else c;
+}
+
+fz_should_fold :: (term: [] const u8, case_mode: int) -> bool #effects(reads, traps) {
+  if case_mode == FUZZY_CASE_SENSITIVE { return false; }
+  if case_mode == FUZZY_CASE_INSENSITIVE { return true; }
+  for i: 0..<term.count {
+    if fz_is_upper(term[i]) { return false; }
+  }
+  return true;
+}
+
+fz_lead_penalty :: (start: int) -> int #effects() {
+  return ifx start < 8 then start else 8; // mutant: equivalent (equal when start == 8)
+}
+
+fz_char_bonus :: (text: [] const u8, idx: int) -> int #effects(reads, traps) {
+  if idx == 0 { return FUZZY_BONUS_PREFIX; }
+  prev := text[idx - 1];
+  if prev == '/' || prev == '\\' { return FUZZY_BONUS_PATH_SEP; }
+  if prev == '_' || prev == '-' || prev == '.' || prev == ' ' || prev == '\t' || prev == ':' {
+    return FUZZY_BONUS_BOUNDARY;
+  }
+  if fz_is_lower(prev) && fz_is_upper(text[idx]) {
+    return FUZZY_BONUS_CAMEL;
+  }
+  return 0;
+}
+
+fz_slice_eq_folded :: (a: [] const u8, b: [] const u8, fold: bool) -> bool #effects(reads, traps) {
+  for i: 0..<a.count {
+    if fz_fold(a[i], fold) != fz_fold(b[i], fold) { return false; }
+  }
+  return true;
+}
+
+fz_contiguous_score :: (text: [] const u8, start: int, span_len: int) -> int #effects(reads, traps) {
+  score := FUZZY_SCORE_MATCH + 2 * fz_char_bonus(text, start) - fz_lead_penalty(start);
+  for k: 1..<span_len {
+    b := fz_char_bonus(text, start + k);
+    step := ifx b == 0 then FUZZY_BONUS_CONSECUTIVE else b;
+    score += FUZZY_SCORE_MATCH + step;
+  }
+  return score;
+}
+
+fz_mark_range :: (mask: [] bool, start: int, span_len: int) #effects(writes, traps) {
+  for k: 0..<span_len {
+    mask[start + k] = true;
+  }
+}
+
+fz_dp_fuzzy :: (pat: [] const u8, text: [] const u8, fold: bool, mask: [] bool, want_pos: bool) -> FuzzyEval #effects(reads, writes, traps) {
+  m := pat.count;
+  n := text.count;
+  if m > FUZZY_MAX_PATTERN || m > n {
+    return FuzzyEval.{};
+  }
+
+  p := 0;
+  for j: 0..<n {
+    if fz_fold(text[j], fold) == fz_fold(pat[p], fold) {
+      p += 1;
+      if p == m { break; }
+    }
+  }
+  if p != m {
+    return FuzzyEval.{};
+  }
+
+  prev_ok: [FUZZY_MAX_TEXT] bool;
+  prev_m: [FUZZY_MAX_TEXT] int;
+  bt: [FUZZY_MAX_PATTERN * FUZZY_MAX_TEXT] s16;
+
+  p0 := fz_fold(pat[0], fold);
+  for j: 0..<n {
+    if fz_fold(text[j], fold) == p0 {
+      prev_ok[j] = true;
+      prev_m[j] = FUZZY_SCORE_MATCH + 2 * fz_char_bonus(text, j) - fz_lead_penalty(j);
+    }
+  }
+
+  for i: 1..<m {
+    curr_ok: [FUZZY_MAX_TEXT] bool;
+    curr_m: [FUZZY_MAX_TEXT] int;
+    pi := fz_fold(pat[i], fold);
+    gap_ok: bool;
+    gap_sc: int;
+    gap_col: int;
+    row_base := i * FUZZY_MAX_TEXT;
+
+    for j: i..<n {
+      if j > i {
+        has_open := prev_ok[j - 2];
+        open_sc := prev_m[j - 2] + FUZZY_SCORE_GAP_START;
+        ext_sc := gap_sc + FUZZY_SCORE_GAP_EXTEND;
+        if has_open && (!gap_ok || open_sc >= ext_sc) {
+          gap_ok = true;
+          gap_sc = open_sc;
+          gap_col = j - 2;
+        } else if gap_ok {
+          gap_sc = ext_sc;
+        }
+      }
+
+      has_consec := prev_ok[j - 1];
+      if fz_fold(text[j], fold) == pi && (has_consec || gap_ok) {
+        b := fz_char_bonus(text, j);
+        cb := ifx b == 0 then FUZZY_BONUS_CONSECUTIVE else b;
+        consec_sc := prev_m[j - 1] + FUZZY_SCORE_MATCH + cb;
+        from_gap := gap_sc + FUZZY_SCORE_MATCH + b;
+        curr_ok[j] = true;
+        if has_consec && (!gap_ok || consec_sc >= from_gap) {
+          curr_m[j] = consec_sc;
+          if want_pos { bt[row_base + j] = cast,trunc(s16) (j - 1); }
+        } else {
+          curr_m[j] = from_gap;
+          if want_pos { bt[row_base + j] = cast,trunc(s16) gap_col; }
+        }
+      }
+    }
+
+    prev_ok = curr_ok;
+    prev_m = curr_m;
+  }
+
+  best_ok: bool;
+  best_sc: int;
+  best_j: int;
+  for j: 0..<n {
+    if prev_ok[j] && (!best_ok || prev_m[j] > best_sc) {
+      best_ok = true;
+      best_sc = prev_m[j];
+      best_j = j;
+    }
+  }
+
+  if want_pos {
+    col := best_j;
+    mask[col] = true;
+    for step: 1..<m {
+      r := m - step;
+      col = cast(int) bt[r * FUZZY_MAX_TEXT + col];
+      mask[col] = true;
+    }
+  }
+
+  return FuzzyEval.{ matched = true, score = best_sc };
+}
+
+fz_eval_term :: (term: FuzzyTerm, query: [] const u8, text: [] const u8, case_mode: int, mask: [] bool, want_pos: bool) -> FuzzyEval #effects(reads, writes, traps) {
+  pat := query[term.off..<term.off + term.len];
+  fold := fz_should_fold(pat, case_mode);
+
+  if term.kind == FuzzyTermKind.fuzzy {
+    return fz_dp_fuzzy(pat, text, fold, mask, want_pos);
+  }
+
+  if pat.count > text.count {
+    return FuzzyEval.{};
+  }
+
+  if term.kind == FuzzyTermKind.whole {
+    if pat.count != text.count || !fz_slice_eq_folded(text, pat, fold) {
+      return FuzzyEval.{};
+    }
+    if want_pos { fz_mark_range(mask, 0, pat.count); }
+    return FuzzyEval.{ matched = true, score = fz_contiguous_score(text, 0, pat.count) + FUZZY_BONUS_WHOLE };
+  }
+
+  if term.kind == FuzzyTermKind.prefix {
+    if !fz_slice_eq_folded(text[0..<pat.count], pat, fold) {
+      return FuzzyEval.{};
+    }
+    if want_pos { fz_mark_range(mask, 0, pat.count); }
+    return FuzzyEval.{ matched = true, score = fz_contiguous_score(text, 0, pat.count) };
+  }
+
+  if term.kind == FuzzyTermKind.suffix {
+    start := text.count - pat.count;
+    if !fz_slice_eq_folded(text[start..<text.count], pat, fold) {
+      return FuzzyEval.{};
+    }
+    if want_pos { fz_mark_range(mask, start, pat.count); }
+    return FuzzyEval.{ matched = true, score = fz_contiguous_score(text, start, pat.count) };
+  }
+
+  best_sc: int;
+  best_at := -1;
+  limit := text.count - pat.count + 1;
+  for at: 0..<limit {
+    if fz_slice_eq_folded(text[at..<at + pat.count], pat, fold) {
+      sc := fz_contiguous_score(text, at, pat.count);
+      if sc > best_sc {
+        best_sc = sc;
+        best_at = at;
+      }
+    }
+  }
+  if best_at < 0 {
+    return FuzzyEval.{};
+  }
+  if want_pos { fz_mark_range(mask, best_at, pat.count); }
+  return FuzzyEval.{ matched = true, score = best_sc };
+}
+
+fz_parse_token :: (query: [] const u8, tok_off: int, tok_end: int) -> FuzzyTerm #effects(reads, traps) {
+  a := tok_off;
+  b := tok_end;
+  neg := false;
+  if query[a] == '!' {
+    neg = true;
+    a += 1;
+  }
+  if a < b && query[a] == '\'' {
+    return FuzzyTerm.{
+      kind = ifx neg then FuzzyTermKind.fuzzy else FuzzyTermKind.exact,
+      negated = neg,
+      off = a + 1,
+      len = b - (a + 1)
+    };
+  }
+  has_hat := a < b && query[a] == '^';
+  if has_hat { a += 1; }
+  has_dollar := a < b && query[b - 1] == '$'; // mutant: equivalent (when a == b, query[b - 1] is '!' or '^', never '$')
+  if has_dollar { b -= 1; }
+
+  kind := ifx has_hat && has_dollar then FuzzyTermKind.whole
+          else ifx has_hat then FuzzyTermKind.prefix
+          else ifx has_dollar then FuzzyTermKind.suffix
+          else ifx neg then FuzzyTermKind.exact
+          else FuzzyTermKind.fuzzy;
+
+  return FuzzyTerm.{ kind = kind, negated = neg, off = a, len = b - a };
+}
+
+fz_run_query :: (query: [] const u8, text: [] const u8, case_mode: int, mask: [] bool, want_pos: bool) -> FuzzyEval #effects(reads, writes, traps) {
+  if text.count > FUZZY_MAX_TEXT {
+    return FuzzyEval.{};
+  }
+  total := 0;
+  terms_seen := 0;
+  i := 0;
+  while i < query.count {
+    c := query[i];
+    if c == ' ' || c == '\t' {
+      i += 1;
+      continue;
+    }
+    start := i;
+    while i < query.count && query[i] != ' ' && query[i] != '\t' {
+      i += 1;
+    }
+    terms_seen += 1;
+    if terms_seen > FUZZY_MAX_TERMS {
+      return FuzzyEval.{};
+    }
+    term := fz_parse_token(query, start, i);
+    if term.len == 0 {
+      continue;
+    }
+    if term.negated {
+      unused_mask: [1] bool;
+      ev_neg := fz_eval_term(term, query, text, case_mode, unused_mask[..], false);
+      if ev_neg.matched {
+        return FuzzyEval.{};
+      }
+    } else {
+      ev := fz_eval_term(term, query, text, case_mode, mask, want_pos);
+      if !ev.matched {
+        return FuzzyEval.{};
+      }
+      total += ev.score;
+    }
+  }
+  return FuzzyEval.{ matched = true, score = total };
+}
+
+fuzzy_score :: (query: [] const u8, text: [] const u8, case_mode: int) -> int #effects(reads, writes, traps) {
+  unused_mask: [1] bool;
+  ev := fz_run_query(query, text, case_mode, unused_mask[..], false);
+  return ifx ev.matched then ev.score else FUZZY_NO_MATCH;
+}
+
+fz_beats :: (sc_a: s32, len_a: s32, sc_b: s32, len_b: s32) -> bool #effects() {
+  return sc_a > sc_b || (sc_a == sc_b && len_a < len_b);
+}
+
+fuzzy_score_flat :: (query: [] const u8, text: [] const u8, case_mode: s32) -> s32 #export_c #effects(reads, writes, traps) {
+  return cast,trunc(s32) fuzzy_score(query, text, cast(int) case_mode);
+}
+
+fuzzy_match_positions_flat :: (query: [] const u8, text: [] const u8, case_mode: s32, out_positions: [] s32) -> s32 #export_c #effects(reads, writes, traps) {
+  mask: [FUZZY_MAX_TEXT] bool;
+  ev := fz_run_query(query, text, cast(int) case_mode, mask[..], true);
+  if !ev.matched {
+    return -1;
+  }
+  written := 0;
+  for j: 0..<text.count {
+    if mask[j] {
+      if written >= out_positions.count {
+        break;
+      }
+      out_positions[written] = cast,trunc(s32) j;
+      written += 1;
+    }
+  }
+  return cast,trunc(s32) written;
+}
+
+fuzzy_rank_flat :: (
+  query: [] const u8,
+  candidates_blob: [] const u8,
+  offsets: [] const s32,
+  lengths: [] const s32,
+  candidate_count: s32,
+  case_mode: s32,
+  limit: s32,
+  out_indices: [] s32,
+  out_scores: [] s32
+) -> s32 #export_c #effects(reads, writes, traps) {
+  n_cand := cast(int) candidate_count;
+  if n_cand < 0 || offsets.count < n_cand || lengths.count < n_cand {
+    return -1;
+  }
+  cap := cast(int) limit;
+  if out_indices.count < cap { cap = out_indices.count; } // mutant: equivalent (equal when out_indices.count == cap)
+  if out_scores.count < cap { cap = out_scores.count; }   // mutant: equivalent (equal when out_scores.count == cap)
+  if cap <= 0 || n_cand == 0 {
+    return 0;
+  }
+
+  filled := 0;
+  cm := cast(int) case_mode;
+  for idx: 0..<n_cand {
+    off := cast(int) offsets[idx];
+    clen := cast(int) lengths[idx];
+    if off < 0 || clen < 0 || off + clen > candidates_blob.count {
+      return -1;
+    }
+    sc := fuzzy_score(query, candidates_blob[off..<off + clen], cm);
+    if sc == FUZZY_NO_MATCH {
+      continue;
+    }
+    sc32 := cast,trunc(s32) sc;
+    len32 := lengths[idx];
+
+    if filled == cap && !fz_beats(sc32, len32, out_scores[cap - 1], lengths[cast(int) out_indices[cap - 1]]) {
+      continue;
+    }
+
+    pos := ifx filled < cap then filled else cap - 1;
+    if filled < cap {
+      filled += 1;
+    }
+    while pos > 0 && fz_beats(sc32, len32, out_scores[pos - 1], lengths[cast(int) out_indices[pos - 1]]) {
+      out_indices[pos] = out_indices[pos - 1];
+      out_scores[pos] = out_scores[pos - 1];
+      pos -= 1;
+    }
+    out_indices[pos] = cast,trunc(s32) idx;
+    out_scores[pos] = sc32;
+  }
+
+  return cast,trunc(s32) filled;
+}

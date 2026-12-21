@@ -1,0 +1,385 @@
+// Zero-allocation, caller-owned #authority GGUF v3 header & artifact preflight
+// kernel (#14966). Validates GGUF magic/version, tensor/KV ceiling bounds,
+// nested array headers (MAX_ARRAY_DEPTH = 64), O(1) fixed-width scalar array
+// skipping, truncated window vs EOF detection, and artifact kind classification.
+#load "tests/gguf-header-checks.coax" #test;
+#authority;
+
+GGUF_HEADER_MIN_BYTES :: 24;
+GGUF_MAGIC_LE :: 0x46554747;
+GGUF_VERSION_V3 :: 3;
+GGUF_MAX_TENSOR_COUNT :: 10000000;
+GGUF_MAX_KV_COUNT :: 1000000;
+GGUF_MAX_ARRAY_DEPTH :: 64;
+GGUF_MAX_KEY_BYTES :: 65536;
+GGUF_MAX_STRING_BYTES :: 67108864;
+GGUF_MAX_ARRAY_ELEMENTS :: 16777216;
+GGUF_MAX_FULL_BOOL_CHECK :: 256;
+GGUF_BOOL_SAMPLE_COUNT :: 64;
+GGUF_OUT_WORDS :: 15;
+
+GGUF_STATUS_OK :: 0;
+GGUF_STATUS_TOO_SMALL :: 1;
+GGUF_STATUS_NEED_MORE_BYTES :: 2;
+GGUF_STATUS_TRUNCATED_EOF :: 3;
+GGUF_STATUS_INVALID_MAGIC :: 4;
+GGUF_STATUS_UNSUPPORTED_VERSION :: 5;
+GGUF_STATUS_ARRAY_DEPTH_EXCEEDED :: 6;
+GGUF_STATUS_INVALID_VALUE_TYPE :: 7;
+GGUF_STATUS_CORRUPT_HEADER :: 8;
+
+GGUF_KIND_CHAT :: 0;
+GGUF_KIND_VISION_PROJECTOR :: 1;
+GGUF_KIND_LORA_ADAPTER :: 2;
+GGUF_KIND_EMBEDDING :: 3;
+GGUF_KIND_RERANKER :: 4;
+
+GgufSpan :: struct {
+  off: int;
+  len: int;
+}
+
+GgufStrStep :: struct {
+  status: int;
+  str_off: int;
+  str_len: int;
+  next_off: int;
+}
+
+GgufHeaderScan :: struct {
+  status: int;
+  version: u32;
+  tensor_count: int;
+  metadata_kv_count: int;
+  header_bytes_consumed: int;
+  artifact_kind: int;
+  file_type: int = -1;
+  arch: GgufSpan;
+  general_type: GgufSpan;
+  general_name: GgufSpan;
+  chat_template: GgufSpan;
+}
+
+gguf_ascii_lower :: (c: u8) -> u8 #effects() {
+  return ifx c >= 'A' && c <= 'Z' then c | 32 else c;
+}
+
+gguf_eq :: (s: [] const u8, lit: string) -> bool #effects(reads, traps) {
+  if s.count != lit.count { return false; }
+  for i: 0..<lit.count {
+    if s[i] != lit[i] { return false; }
+  }
+  return true;
+}
+
+gguf_eq_ci :: (s: [] const u8, lit_lower: string) -> bool #effects(reads, traps) {
+  if s.count != lit_lower.count { return false; }
+  for i: 0..<lit_lower.count {
+    if gguf_ascii_lower(s[i]) != lit_lower[i] { return false; }
+  }
+  return true;
+}
+
+gguf_starts_with :: (s: [] const u8, prefix: string) -> bool #effects(reads, traps) {
+  if s.count < prefix.count { return false; }
+  for i: 0..<prefix.count {
+    if s[i] != prefix[i] { return false; }
+  }
+  return true;
+}
+
+gguf_ends_with :: (s: [] const u8, suffix: string) -> bool #effects(reads, traps) {
+  if s.count < suffix.count { return false; }
+  base := s.count - suffix.count;
+  for i: 0..<suffix.count {
+    if s[base + i] != suffix[i] { return false; }
+  }
+  return true;
+}
+
+gguf_u32_le :: (b: [] const u8, off: int) -> u32 #effects(reads, traps) {
+  return cast(u32) b[off] |
+         (cast(u32) b[off + 1] << 8) |
+         (cast(u32) b[off + 2] << 16) |
+         (cast(u32) b[off + 3] << 24);
+}
+
+gguf_u64_bounded :: (b: [] const u8, off: int, max_val: u32) -> int #effects(reads, traps) {
+  lo := gguf_u32_le(b, off);
+  hi := gguf_u32_le(b, off + 4);
+  if hi != 0 || lo > max_val { return -1; }
+  return cast(int) lo;
+}
+
+gguf_scalar_width :: (vtype: u32) -> int #effects() {
+  if vtype == 0 || vtype == 1 || vtype == 7 { return 1; }
+  if vtype == 2 || vtype == 3 { return 2; }
+  if vtype == 4 || vtype == 5 || vtype == 6 { return 4; }
+  if vtype == 10 || vtype == 11 || vtype == 12 { return 8; }
+  return 0;
+}
+
+gguf_read_small_int :: (b: [] const u8, off: int, vtype: u32) -> int #effects(reads, traps) {
+  if vtype == 0 { return cast(int) b[off]; }
+  if vtype == 2 { return cast(int) b[off] | (cast(int) b[off + 1] << 8); }
+  if vtype == 4 { return cast(int) gguf_u32_le(b, off); }
+  if vtype == 5 {
+    u := gguf_u32_le(b, off);
+    return ifx u >= 0x80000000 then cast(int) u - 4294967296 else cast(int) u;
+  }
+  if vtype == 10 { return gguf_u64_bounded(b, off, 1000000); }
+  return -2;
+}
+
+gguf_trunc_status :: (have_bytes: int, total_file_bytes: int) -> int #effects() {
+  if total_file_bytes >= 0 && have_bytes >= total_file_bytes {
+    return GGUF_STATUS_TRUNCATED_EOF;
+  }
+  return GGUF_STATUS_NEED_MORE_BYTES;
+}
+
+gguf_make_span :: (off: int, slen: int) -> GgufSpan #effects() {
+  return ifx slen > 0 then GgufSpan.{ off = off, len = slen } else GgufSpan.{};
+}
+
+gguf_step_string :: (buf: [] const u8, off: int, max_bytes: u32, trunc: int) -> GgufStrStep #effects(reads, traps) {
+  if off + 8 > buf.count {
+    return GgufStrStep.{ status = trunc };
+  }
+  slen := gguf_u64_bounded(buf, off, max_bytes);
+  if slen < 0 {
+    return GgufStrStep.{ status = GGUF_STATUS_CORRUPT_HEADER };
+  }
+  body := off + 8;
+  end_off := body + slen;
+  if end_off > buf.count {
+    return GgufStrStep.{ status = trunc };
+  }
+  return GgufStrStep.{ status = GGUF_STATUS_OK, str_off = body, str_len = slen, next_off = end_off };
+}
+
+gguf_scan_header :: (buf: [] const u8, total_file_bytes: int) -> GgufHeaderScan #effects(reads, traps) {
+  if buf.count < GGUF_HEADER_MIN_BYTES {
+    st := ifx total_file_bytes >= GGUF_HEADER_MIN_BYTES then GGUF_STATUS_NEED_MORE_BYTES else GGUF_STATUS_TOO_SMALL;
+    return GgufHeaderScan.{ status = st };
+  }
+
+  if gguf_u32_le(buf, 0) != GGUF_MAGIC_LE {
+    return GgufHeaderScan.{ status = GGUF_STATUS_INVALID_MAGIC };
+  }
+
+  ver := gguf_u32_le(buf, 4);
+  if ver != GGUF_VERSION_V3 {
+    return GgufHeaderScan.{ status = GGUF_STATUS_UNSUPPORTED_VERSION, version = ver };
+  }
+
+  tensors := gguf_u64_bounded(buf, 8, GGUF_MAX_TENSOR_COUNT);
+  if tensors < 0 {
+    return GgufHeaderScan.{ status = GGUF_STATUS_CORRUPT_HEADER, version = ver };
+  }
+
+  kvs := gguf_u64_bounded(buf, 16, GGUF_MAX_KV_COUNT);
+  if kvs < 0 {
+    return GgufHeaderScan.{ status = GGUF_STATUS_CORRUPT_HEADER, version = ver };
+  }
+
+  trunc := gguf_trunc_status(buf.count, total_file_bytes);
+  off := GGUF_HEADER_MIN_BYTES;
+
+  arch: GgufSpan;
+  gtype: GgufSpan;
+  gname: GgufSpan;
+  adapter: GgufSpan;
+  tpl: GgufSpan;
+  file_type := -1;
+
+  has_clip_key := false;
+  has_lora_key := false;
+  has_rerank_key := false;
+  has_embed_signal := false;
+
+  frames: [GGUF_MAX_ARRAY_DEPTH] int;
+
+  for kv_i: 0..<kvs {
+    ks := gguf_step_string(buf, off, GGUF_MAX_KEY_BYTES, trunc);
+    if ks.status != GGUF_STATUS_OK {
+      return GgufHeaderScan.{ status = ks.status, version = ver };
+    }
+    off = ks.next_off;
+    if off + 4 > buf.count {
+      return GgufHeaderScan.{ status = trunc, version = ver };
+    }
+    key := buf[ks.str_off..<ks.next_off];
+    vtype := gguf_u32_le(buf, off);
+    off += 4;
+
+    if gguf_starts_with(key, "clip.") { has_clip_key = true; }
+    if gguf_starts_with(key, "adapter.lora") { has_lora_key = true; }
+    if gguf_eq(key, "tokenizer.chat_template.rerank") || gguf_ends_with(key, ".classifier.output_labels") {
+      has_rerank_key = true;
+    }
+
+    is_arch := gguf_eq(key, "general.architecture");
+    is_gtype := gguf_eq(key, "general.type");
+    is_gname := gguf_eq(key, "general.name");
+    is_adapter := gguf_eq(key, "adapter.type");
+    is_tpl := gguf_eq(key, "tokenizer.chat_template");
+    is_ftype := gguf_eq(key, "general.file_type");
+    is_pool := gguf_ends_with(key, ".pooling_type");
+    is_causal := gguf_ends_with(key, ".attention.causal");
+
+    if vtype == 8 {
+      vs := gguf_step_string(buf, off, GGUF_MAX_STRING_BYTES, trunc);
+      if vs.status != GGUF_STATUS_OK {
+        return GgufHeaderScan.{ status = vs.status, version = ver };
+      }
+      sp := gguf_make_span(vs.str_off, vs.str_len);
+      if is_arch { arch = sp; }
+      if is_gtype { gtype = sp; }
+      if is_gname { gname = sp; }
+      if is_adapter { adapter = sp; }
+      if is_tpl { tpl = sp; }
+      off = vs.next_off;
+    } else {
+      if is_arch { arch = GgufSpan.{}; }
+      if is_gtype { gtype = GgufSpan.{}; }
+      if is_gname { gname = GgufSpan.{}; }
+      if is_adapter { adapter = GgufSpan.{}; }
+      if is_tpl { tpl = GgufSpan.{}; }
+
+      if vtype == 9 {
+        depth := 0;
+        while true {
+          if off + 12 > buf.count {
+            return GgufHeaderScan.{ status = trunc, version = ver };
+          }
+          etype := gguf_u32_le(buf, off);
+          off += 4;
+          acount := gguf_u64_bounded(buf, off, GGUF_MAX_ARRAY_ELEMENTS);
+          if acount < 0 {
+            return GgufHeaderScan.{ status = GGUF_STATUS_CORRUPT_HEADER, version = ver };
+          }
+          off += 8;
+
+          ew := gguf_scalar_width(etype);
+          if ew > 0 {
+            span := acount * ew;
+            if off + span > buf.count {
+              return GgufHeaderScan.{ status = trunc, version = ver };
+            }
+            if etype == 7 {
+              chk := ifx acount <= GGUF_MAX_FULL_BOOL_CHECK then acount else GGUF_BOOL_SAMPLE_COUNT;
+              for bi: 0..<chk {
+                if buf[off + bi] > 1 {
+                  return GgufHeaderScan.{ status = GGUF_STATUS_CORRUPT_HEADER, version = ver };
+                }
+              }
+            }
+            off += span;
+          } else if etype == 8 {
+            for si: 0..<acount {
+              es := gguf_step_string(buf, off, GGUF_MAX_STRING_BYTES, trunc);
+              if es.status != GGUF_STATUS_OK {
+                return GgufHeaderScan.{ status = es.status, version = ver };
+              }
+              off = es.next_off;
+            }
+          } else if etype == 9 {
+            if acount > 0 {
+              next_d := depth + 1;
+              if next_d >= GGUF_MAX_ARRAY_DEPTH {
+                return GgufHeaderScan.{ status = GGUF_STATUS_ARRAY_DEPTH_EXCEEDED, version = ver };
+              }
+              frames[depth] = acount - 1;
+              depth = next_d;
+              continue;
+            }
+          } else {
+            return GgufHeaderScan.{ status = GGUF_STATUS_INVALID_VALUE_TYPE, version = ver };
+          }
+
+          while depth > 0 && frames[depth - 1] == 0 {
+            depth -= 1;
+          }
+          if depth == 0 {
+            break;
+          }
+          frames[depth - 1] -= 1;
+        }
+      } else {
+        sw := gguf_scalar_width(vtype);
+        if sw == 0 {
+          return GgufHeaderScan.{ status = GGUF_STATUS_INVALID_VALUE_TYPE, version = ver };
+        }
+        if off + sw > buf.count {
+          return GgufHeaderScan.{ status = trunc, version = ver };
+        }
+        if vtype == 7 {
+          bval := buf[off];
+          if bval > 1 {
+            return GgufHeaderScan.{ status = GGUF_STATUS_CORRUPT_HEADER, version = ver };
+          }
+          if is_causal && bval == 0 { has_embed_signal = true; }
+        } else {
+          ival := gguf_read_small_int(buf, off, vtype);
+          if is_ftype && ival >= 0 { file_type = ival; }
+          if is_pool {
+            if ival >= 1 && ival <= 3 { has_embed_signal = true; }
+            else if ival == 4 { has_rerank_key = true; }
+          }
+        }
+        off += sw;
+      }
+    }
+  }
+
+  arch_slice := buf[arch.off..<arch.off + arch.len];
+  gtype_slice := buf[gtype.off..<gtype.off + gtype.len];
+  adapter_slice := buf[adapter.off..<adapter.off + adapter.len];
+
+  kind := GGUF_KIND_CHAT;
+  if has_clip_key || gguf_eq_ci(arch_slice, "clip") || gguf_eq_ci(gtype_slice, "mmproj") || gguf_eq_ci(gtype_slice, "projector") {
+    kind = GGUF_KIND_VISION_PROJECTOR;
+  } else if has_lora_key || gguf_eq_ci(gtype_slice, "adapter") || gguf_eq_ci(adapter_slice, "lora") {
+    kind = GGUF_KIND_LORA_ADAPTER;
+  } else if has_rerank_key {
+    kind = GGUF_KIND_RERANKER;
+  } else if has_embed_signal {
+    kind = GGUF_KIND_EMBEDDING;
+  }
+
+  return GgufHeaderScan.{
+    status = GGUF_STATUS_OK,
+    version = ver,
+    tensor_count = tensors,
+    metadata_kv_count = kvs,
+    header_bytes_consumed = off,
+    artifact_kind = kind,
+    file_type = file_type,
+    arch = arch,
+    general_type = gtype,
+    general_name = gname,
+    chat_template = tpl
+  };
+}
+
+gguf_scan_header_flat :: (buf: [] const u8, total_file_bytes: int, out: [] s32) -> s32 #export_c #effects(reads, writes, traps) {
+  if out.count < GGUF_OUT_WORDS { return -1; }
+  r := gguf_scan_header(buf, total_file_bytes);
+  out[0] = cast,trunc(s32) r.status;
+  out[1] = cast,trunc(s32) r.version;
+  out[2] = cast,trunc(s32) r.tensor_count;
+  out[3] = cast,trunc(s32) r.metadata_kv_count;
+  out[4] = cast,trunc(s32) r.header_bytes_consumed;
+  out[5] = cast,trunc(s32) r.artifact_kind;
+  out[6] = cast,trunc(s32) r.file_type;
+  out[7] = cast,trunc(s32) r.arch.off;
+  out[8] = cast,trunc(s32) r.arch.len;
+  out[9] = cast,trunc(s32) r.general_type.off;
+  out[10] = cast,trunc(s32) r.general_type.len;
+  out[11] = cast,trunc(s32) r.general_name.off;
+  out[12] = cast,trunc(s32) r.general_name.len;
+  out[13] = cast,trunc(s32) r.chat_template.off;
+  out[14] = cast,trunc(s32) r.chat_template.len;
+  return cast,trunc(s32) r.status;
+}

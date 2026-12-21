@@ -118,6 +118,8 @@ export * from "./pq-zk-membership.ts"
 export * from "./mesh.ts"
 export * from "./image-generation.ts"
 export * from "./pasteAntiForgery.ts"
+export * from "./security/coaxSecretScrub.ts"
+export * from "./search/coaxFuzzyRanker.ts"
 export {
   detectCredentialInputHtml,
   isSecretInputTaintMessage,

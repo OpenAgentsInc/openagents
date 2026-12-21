@@ -1,0 +1,459 @@
+// Exhaustive #test and #forall checks for runtime/local/kernels/gguf-header.coax (#14966).
+
+gguf_put_u32 :: (out: [] u8, off: int, v: u32) -> int #effects(writes, traps) {
+  out[off] = cast,trunc(u8) v;
+  out[off + 1] = cast,trunc(u8) (v >> 8);
+  out[off + 2] = cast,trunc(u8) (v >> 16);
+  out[off + 3] = cast,trunc(u8) (v >> 24);
+  return off + 4;
+}
+
+gguf_put_u64 :: (out: [] u8, off: int, lo: u32, hi: u32) -> int #effects(writes, traps) {
+  p := gguf_put_u32(out, off, lo);
+  return gguf_put_u32(out, p, hi);
+}
+
+gguf_put_str :: (out: [] u8, off: int, s: string) -> int #effects(reads, writes, traps) {
+  p := gguf_put_u64(out, off, cast(u32) s.count, 0);
+  for i: 0..<s.count { out[p + i] = s[i]; }
+  return p + s.count;
+}
+
+gguf_put_hdr :: (out: [] u8, magic: u32, ver: u32, tensors: u32, kvs: u32) -> int #effects(writes, traps) {
+  p := gguf_put_u32(out, 0, magic);
+  p = gguf_put_u32(out, p, ver);
+  p = gguf_put_u64(out, p, tensors, 0);
+  return gguf_put_u64(out, p, kvs, 0);
+}
+
+gguf_put_kv_str :: (out: [] u8, off: int, k: string, v: string) -> int #effects(reads, writes, traps) {
+  p := gguf_put_str(out, off, k);
+  p = gguf_put_u32(out, p, 8);
+  return gguf_put_str(out, p, v);
+}
+
+gguf_put_kv_word32 :: (out: [] u8, off: int, k: string, vtype: u32, v: u32) -> int #effects(reads, writes, traps) {
+  p := gguf_put_str(out, off, k);
+  p = gguf_put_u32(out, p, vtype);
+  return gguf_put_u32(out, p, v);
+}
+
+gguf_put_kv_bool :: (out: [] u8, off: int, k: string, v: u8) -> int #effects(reads, writes, traps) {
+  p := gguf_put_str(out, off, k);
+  p = gguf_put_u32(out, p, 7);
+  out[p] = v;
+  return p + 1;
+}
+
+#forall "gguf_ascii_lower folds A..Z only and preserves all other bytes" b: 0..<256 {
+  c := cast(u8) b;
+  got := gguf_ascii_lower(c);
+  if b >= 65 && b <= 90 {
+    #assert got == cast(u8) (b + 32);
+  } else {
+    #assert got == c;
+  }
+}
+
+#forall "gguf_scalar_width exact GGUF v3 type width table" vt: 0..<20 {
+  w := gguf_scalar_width(cast(u32) vt);
+  if vt == 0 || vt == 1 || vt == 7 {
+    #assert w == 1;
+  } else if vt == 2 || vt == 3 {
+    #assert w == 2;
+  } else if vt == 4 || vt == 5 || vt == 6 {
+    #assert w == 4;
+  } else if vt == 10 || vt == 11 || vt == 12 {
+    #assert w == 8;
+  } else {
+    #assert w == 0;
+  }
+}
+
+#test "LE readers, string matchers, trunc status, span helper, and small-int decode exact boundaries" {
+  b := [16] u8.[0x78, 0x56, 0x34, 0x12, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x7f];
+  #assert gguf_u32_le(b[..], 0) == 0x12345678;
+  #assert gguf_u32_le(b[..], 4) == 5;
+  #assert gguf_u64_bounded(b[..], 4, 5) == 5;
+  #assert gguf_u64_bounded(b[..], 4, 4) == -1;
+  b[8] = 1;
+  #assert gguf_u64_bounded(b[..], 4, 100) == -1;
+  b[8] = 0;
+
+  // gguf_read_small_int across types 0, 2, 4, 5 (0x7fffffff vs 0x80000000), 10 (1000000 vs 1000001), and 6
+  s := [8] u8.[42, 1, 0, 0, 0, 0, 0, 0];
+  #assert gguf_read_small_int(s[..], 0, 0) == 42;
+  #assert gguf_read_small_int(s[..], 0, 2) == 298;
+  #assert gguf_read_small_int(s[..], 0, 4) == 298;
+  #assert gguf_read_small_int(s[..], 0, 5) == 298;
+  #assert gguf_read_small_int(b[..], 12, 5) == 2147483647;
+  b[12] = 0x00; b[13] = 0x00; b[14] = 0x00; b[15] = 0x80;
+  #assert gguf_read_small_int(b[..], 12, 5) == -2147483648;
+  _ = gguf_put_u64(s[..], 0, 1000000, 0);
+  #assert gguf_read_small_int(s[..], 0, 10) == 1000000;
+  _ = gguf_put_u64(s[..], 0, 1000001, 0);
+  #assert gguf_read_small_int(s[..], 0, 10) == -1;
+  #assert gguf_read_small_int(s[..], 0, 6) == -2;
+
+  // gguf_trunc_status exact 0 / -1 / have_bytes boundaries
+  #assert gguf_trunc_status(0, 0) == GGUF_STATUS_TRUNCATED_EOF;
+  #assert gguf_trunc_status(0, -1) == GGUF_STATUS_NEED_MORE_BYTES;
+  #assert gguf_trunc_status(10, 11) == GGUF_STATUS_NEED_MORE_BYTES;
+  #assert gguf_trunc_status(11, 11) == GGUF_STATUS_TRUNCATED_EOF;
+
+  // gguf_make_span exact slen == 0 vs slen == 1
+  sp0 := gguf_make_span(50, 0);
+  #assert sp0.off == 0 && sp0.len == 0;
+  sp1 := gguf_make_span(50, 1);
+  #assert sp1.off == 50 && sp1.len == 1;
+
+  // String slice matchers: equal length, index 0 mismatch, last index mismatch
+  txt := "Clip.Vision.Pooling_Type";
+  tb: [24] u8;
+  for i: 0..<txt.count { tb[i] = txt[i]; }
+  #assert gguf_eq(tb[0..<4], "Clip") && !gguf_eq(tb[0..<4], "clip") && !gguf_eq(tb[0..<3], "Clip");
+  #assert gguf_eq_ci(tb[0..<4], "clip") && !gguf_eq_ci(tb[0..<4], "xlip") && !gguf_eq_ci(tb[0..<4], "clix") && !gguf_eq_ci(tb[0..<3], "clip");
+  #assert gguf_starts_with(tb[0..<5], "Clip.") && !gguf_starts_with(tb[0..<4], "Clip.") && !gguf_starts_with(tb[..], "Xlip.") && !gguf_starts_with(tb[..], "ClipX");
+  #assert gguf_ends_with(tb[19..<24], "_Type") && !gguf_ends_with(tb[20..<24], "_Type") && !gguf_ends_with(tb[..], "XType") && !gguf_ends_with(tb[..], "_Typx");
+}
+
+#test "GGUF header magic, version, 24-byte window, tensor/KV ceiling bounds, and truncation vs EOF" {
+  buf: [256] u8;
+  _ = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 12, 0);
+
+  // < 24 bytes: need_more_bytes when total_file_bytes >= 24, too_small at <= 23
+  r_short_eof := gguf_scan_header(buf[0..<23], 23);
+  #assert r_short_eof.status == GGUF_STATUS_TOO_SMALL && r_short_eof.file_type == -1;
+  #assert gguf_scan_header(buf[0..<23], -1).status == GGUF_STATUS_TOO_SMALL;
+  #assert gguf_scan_header(buf[0..<23], 24).status == GGUF_STATUS_NEED_MORE_BYTES;
+
+  // Exact 24-byte empty KV GGUF v3 succeeds with zeroed spans and file_type = -1
+  r_ok24 := gguf_scan_header(buf[0..<24], 24);
+  #assert r_ok24.status == GGUF_STATUS_OK;
+  #assert r_ok24.version == 3 && r_ok24.tensor_count == 12 && r_ok24.metadata_kv_count == 0;
+  #assert r_ok24.header_bytes_consumed == 24 && r_ok24.artifact_kind == GGUF_KIND_CHAT && r_ok24.file_type == -1;
+  #assert r_ok24.arch.off == 0 && r_ok24.arch.len == 0;
+
+  // Mutate each byte of GGUF magic
+  for m_idx: 0..<4 {
+    orig := buf[m_idx];
+    buf[m_idx] = orig ^ 1;
+    #assert gguf_scan_header(buf[0..<24], 100).status == GGUF_STATUS_INVALID_MAGIC;
+    buf[m_idx] = orig;
+  }
+
+  // Unsupported versions
+  _ = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 2, 0, 0);
+  r_v2 := gguf_scan_header(buf[0..<24], 100);
+  #assert r_v2.status == GGUF_STATUS_UNSUPPORTED_VERSION && r_v2.version == 2 && r_v2.file_type == -1;
+  _ = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 4, 0, 0);
+  #assert gguf_scan_header(buf[0..<24], 100).status == GGUF_STATUS_UNSUPPORTED_VERSION;
+
+  // Tensor count exact bound: 10_000_000 ok, 10_000_001 corrupt, hi!=0 corrupt
+  _ = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, GGUF_MAX_TENSOR_COUNT, 0);
+  #assert gguf_scan_header(buf[0..<24], 24).status == GGUF_STATUS_OK;
+  #assert gguf_scan_header(buf[0..<24], 24).tensor_count == 10000000;
+  _ = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, GGUF_MAX_TENSOR_COUNT + 1, 0);
+  #assert gguf_scan_header(buf[0..<24], 24).status == GGUF_STATUS_CORRUPT_HEADER;
+  _ = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 1, 0);
+  buf[12] = 1;
+  #assert gguf_scan_header(buf[0..<24], 24).status == GGUF_STATUS_CORRUPT_HEADER;
+
+  // KV count exact bound
+  _ = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 0, GGUF_MAX_KV_COUNT);
+  #assert gguf_scan_header(buf[0..<24], 1000).status == GGUF_STATUS_NEED_MORE_BYTES;
+  #assert gguf_scan_header(buf[0..<24], 24).status == GGUF_STATUS_TRUNCATED_EOF;
+  _ = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 0, GGUF_MAX_KV_COUNT + 1);
+  #assert gguf_scan_header(buf[0..<24], 1000).status == GGUF_STATUS_CORRUPT_HEADER;
+
+  // Empty key (klen == 0) + missing 4-byte vtype vs complete empty-key KV!
+  p0 := gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 0, 1);
+  p0 = gguf_put_str(buf[..], p0, "");
+  #assert gguf_scan_header(buf[0..<p0 + 3], p0 + 8).status == GGUF_STATUS_NEED_MORE_BYTES;
+  #assert gguf_scan_header(buf[0..<p0 + 3], p0 + 3).status == GGUF_STATUS_TRUNCATED_EOF;
+  p0 = gguf_put_u32(buf[..], p0, 0);
+  buf[p0] = 7;
+  #assert gguf_scan_header(buf[0..<p0 + 1], p0 + 1).status == GGUF_STATUS_OK;
+
+  // Key length > 65536 -> corrupt; == 65536 -> need_more_bytes
+  _ = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 0, 1);
+  _ = gguf_put_u64(buf[..], 24, GGUF_MAX_KEY_BYTES, 0);
+  #assert gguf_scan_header(buf[0..<32], 100000).status == GGUF_STATUS_NEED_MORE_BYTES;
+  #assert gguf_scan_header(buf[0..<31], 100000).status == GGUF_STATUS_NEED_MORE_BYTES;
+  _ = gguf_put_u64(buf[..], 24, GGUF_MAX_KEY_BYTES + 1, 0);
+  #assert gguf_scan_header(buf[0..<32], 100000).status == GGUF_STATUS_CORRUPT_HEADER;
+}
+
+#test "GGUF scalar types, bool validation, string bounds, O(1) array skip, and MAX_ARRAY_DEPTH = 64" {
+  buf: [4096] u8;
+
+  // Test all scalar value types (0,1,2,3,4,5,6,7,10,11,12)
+  p := gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 5, 11);
+  vtypes := [11] u32.[0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12];
+  for idx: 0..<11 {
+    p = gguf_put_str(buf[..], p, "k");
+    vt := vtypes[idx];
+    p = gguf_put_u32(buf[..], p, vt);
+    w := gguf_scalar_width(vt);
+    for j: 0..<w { buf[p + j] = ifx vt == 7 then cast(u8) 1 else cast(u8) j; }
+    p += w;
+  }
+  r_all := gguf_scan_header(buf[0..<p], p + 64);
+  #assert r_all.status == GGUF_STATUS_OK && r_all.header_bytes_consumed == p && r_all.file_type == -1;
+  #assert gguf_scan_header(buf[0..<p - 1], p).status == GGUF_STATUS_NEED_MORE_BYTES;
+  #assert gguf_scan_header(buf[0..<p - 1], p - 1).status == GGUF_STATUS_TRUNCATED_EOF;
+
+  // Invalid scalar bool byte (2) -> CORRUPT_HEADER; 0 and 1 -> OK
+  p = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 0, 1);
+  p = gguf_put_kv_bool(buf[..], p, "flag", 0);
+  #assert gguf_scan_header(buf[0..<p], p).status == GGUF_STATUS_OK;
+  buf[p - 1] = 1;
+  #assert gguf_scan_header(buf[0..<p], p).status == GGUF_STATUS_OK;
+  buf[p - 1] = 2;
+  #assert gguf_scan_header(buf[0..<p], p).status == GGUF_STATUS_CORRUPT_HEADER;
+
+  // Invalid top-level value_type (13) -> INVALID_VALUE_TYPE
+  p = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 0, 1);
+  p = gguf_put_str(buf[..], p, "bad");
+  p = gguf_put_u32(buf[..], p, 13);
+  #assert gguf_scan_header(buf[0..<p], p).status == GGUF_STATUS_INVALID_VALUE_TYPE;
+
+  // String length bounds: MAX_STRING_BYTES (67108864) -> NEED_MORE_BYTES; +1 -> CORRUPT_HEADER
+  p = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 0, 1);
+  p = gguf_put_str(buf[..], p, "s");
+  p = gguf_put_u32(buf[..], p, 8);
+  #assert gguf_scan_header(buf[0..<p + 7], 1000).status == GGUF_STATUS_NEED_MORE_BYTES;
+  p_len := gguf_put_u64(buf[..], p, GGUF_MAX_STRING_BYTES, 0);
+  #assert gguf_scan_header(buf[0..<p_len], 100000000).status == GGUF_STATUS_NEED_MORE_BYTES;
+  p_len = gguf_put_u64(buf[..], p, GGUF_MAX_STRING_BYTES + 1, 0);
+  #assert gguf_scan_header(buf[0..<p_len], 100000000).status == GGUF_STATUS_CORRUPT_HEADER;
+
+  // Array bounds: truncated 12B array header, MAX_ARRAY_ELEMENTS, invalid elem_type
+  p = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 0, 1);
+  p = gguf_put_str(buf[..], p, "arr");
+  p = gguf_put_u32(buf[..], p, 9);
+  #assert gguf_scan_header(buf[0..<p + 11], 1000).status == GGUF_STATUS_NEED_MORE_BYTES;
+  p_arr := gguf_put_u32(buf[..], p, 4);
+  p_arr = gguf_put_u64(buf[..], p_arr, GGUF_MAX_ARRAY_ELEMENTS, 0);
+  #assert gguf_scan_header(buf[0..<p_arr], 100000000).status == GGUF_STATUS_NEED_MORE_BYTES;
+  p_arr = gguf_put_u32(buf[..], p, 4);
+  p_arr = gguf_put_u64(buf[..], p_arr, GGUF_MAX_ARRAY_ELEMENTS + 1, 0);
+  #assert gguf_scan_header(buf[0..<p_arr], 100000000).status == GGUF_STATUS_CORRUPT_HEADER;
+  p_arr = gguf_put_u32(buf[..], p, 13);
+  p_arr = gguf_put_u64(buf[..], p_arr, 0, 0);
+  #assert gguf_scan_header(buf[0..<p_arr], p_arr).status == GGUF_STATUS_INVALID_VALUE_TYPE;
+
+  // Non-empty scalar array advances offset accurately (verified via header_bytes_consumed + following KV)
+  p_sc := gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 0, 2);
+  p_sc = gguf_put_str(buf[..], p_sc, "nums");
+  p_sc = gguf_put_u32(buf[..], p_sc, 9);
+  p_sc = gguf_put_u32(buf[..], p_sc, 4);
+  p_sc = gguf_put_u64(buf[..], p_sc, 2, 0);
+  p_sc = gguf_put_u32(buf[..], p_sc, 10);
+  p_sc = gguf_put_u32(buf[..], p_sc, 20);
+  p_sc = gguf_put_kv_str(buf[..], p_sc, "general.architecture", "clip");
+  r_sc := gguf_scan_header(buf[0..<p_sc], p_sc);
+  #assert r_sc.status == GGUF_STATUS_OK && r_sc.header_bytes_consumed == p_sc && r_sc.artifact_kind == GGUF_KIND_VISION_PROJECTOR;
+
+  // Bool array: 256 items checks index 0 AND index 255; 257 items samples 0..63 and skips 64..256
+  p = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 0, 1);
+  p = gguf_put_str(buf[..], p, "arr");
+  p = gguf_put_u32(buf[..], p, 9);
+  p_b256 := gguf_put_u32(buf[..], p, 7);
+  p_b256 = gguf_put_u64(buf[..], p_b256, 256, 0);
+  for i: 0..<256 { buf[p_b256 + i] = 0; }
+  #assert gguf_scan_header(buf[0..<p_b256 + 256], p_b256 + 256).status == GGUF_STATUS_OK;
+  #assert gguf_scan_header(buf[0..<p_b256 + 255], p_b256 + 256).status == GGUF_STATUS_NEED_MORE_BYTES;
+  buf[p_b256] = 2;
+  #assert gguf_scan_header(buf[0..<p_b256 + 256], p_b256 + 256).status == GGUF_STATUS_CORRUPT_HEADER;
+  buf[p_b256] = 0;
+  buf[p_b256 + 255] = 2;
+  #assert gguf_scan_header(buf[0..<p_b256 + 256], p_b256 + 256).status == GGUF_STATUS_CORRUPT_HEADER;
+
+  p_b257 := gguf_put_u32(buf[..], p, 7);
+  p_b257 = gguf_put_u64(buf[..], p_b257, 257, 0);
+  for i: 0..<257 { buf[p_b257 + i] = 1; }
+  buf[p_b257 + 63] = 2;
+  #assert gguf_scan_header(buf[0..<p_b257 + 257], p_b257 + 257).status == GGUF_STATUS_CORRUPT_HEADER;
+  buf[p_b257 + 63] = 1;
+  buf[p_b257 + 64] = 2;
+  #assert gguf_scan_header(buf[0..<p_b257 + 257], p_b257 + 257).status == GGUF_STATUS_OK;
+
+  // String array (valid, truncated, and corrupt > MAX_STRING_BYTES)
+  p_sa := gguf_put_u32(buf[..], p, 8);
+  p_sa = gguf_put_u64(buf[..], p_sa, 2, 0);
+  p_sa = gguf_put_str(buf[..], p_sa, "tok0");
+  p_sa_bad := gguf_put_u64(buf[..], p_sa, GGUF_MAX_STRING_BYTES + 1, 0);
+  #assert gguf_scan_header(buf[0..<p_sa_bad], 100000000).status == GGUF_STATUS_CORRUPT_HEADER;
+  p_sa = gguf_put_str(buf[..], p_sa, "tok1");
+  #assert gguf_scan_header(buf[0..<p_sa], p_sa).status == GGUF_STATUS_OK;
+  #assert gguf_scan_header(buf[0..<p_sa], p_sa).header_bytes_consumed == p_sa;
+  #assert gguf_scan_header(buf[0..<p_sa - 1], p_sa).status == GGUF_STATUS_NEED_MORE_BYTES;
+
+  // 3-level nested array [[[11]], [[22]]] (verifies multi-level pop stops at non-zero ancestor!)
+  p_3nest := gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 0, 1);
+  p_3nest = gguf_put_str(buf[..], p_3nest, "n3");
+  p_3nest = gguf_put_u32(buf[..], p_3nest, 9);
+  p_3nest = gguf_put_u32(buf[..], p_3nest, 9);
+  p_3nest = gguf_put_u64(buf[..], p_3nest, 2, 0);
+  p_3nest = gguf_put_u32(buf[..], p_3nest, 9);
+  p_3nest = gguf_put_u64(buf[..], p_3nest, 1, 0);
+  p_3nest = gguf_put_u32(buf[..], p_3nest, 4);
+  p_3nest = gguf_put_u64(buf[..], p_3nest, 1, 0);
+  p_3nest = gguf_put_u32(buf[..], p_3nest, 11);
+  p_3nest = gguf_put_u32(buf[..], p_3nest, 9);
+  p_3nest = gguf_put_u64(buf[..], p_3nest, 1, 0);
+  p_3nest = gguf_put_u32(buf[..], p_3nest, 4);
+  p_3nest = gguf_put_u64(buf[..], p_3nest, 1, 0);
+  p_3nest = gguf_put_u32(buf[..], p_3nest, 22);
+  r_3nest := gguf_scan_header(buf[0..<p_3nest], p_3nest);
+  #assert r_3nest.status == GGUF_STATUS_OK && r_3nest.header_bytes_consumed == p_3nest;
+
+  // Nested array depth exact boundary: depth 64 passes, depth 65 fails ARRAY_DEPTH_EXCEEDED
+  p = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 0, 1);
+  p = gguf_put_str(buf[..], p, "nest");
+  p = gguf_put_u32(buf[..], p, 9);
+  p64 := p;
+  for d: 0..<63 {
+    p64 = gguf_put_u32(buf[..], p64, 9);
+    p64 = gguf_put_u64(buf[..], p64, 1, 0);
+  }
+  p64_empty := gguf_put_u32(buf[..], p64, 9);
+  p64_empty = gguf_put_u64(buf[..], p64_empty, 0, 0);
+  #assert gguf_scan_header(buf[0..<p64_empty], p64_empty).status == GGUF_STATUS_OK;
+
+  p64 = gguf_put_u32(buf[..], p64, 4);
+  p64 = gguf_put_u64(buf[..], p64, 1, 0);
+  p64 = gguf_put_u32(buf[..], p64, 99);
+  #assert gguf_scan_header(buf[0..<p64], p64).status == GGUF_STATUS_OK;
+
+  p65 := p;
+  for d: 0..<64 {
+    p65 = gguf_put_u32(buf[..], p65, 9);
+    p65 = gguf_put_u64(buf[..], p65, 1, 0);
+  }
+  p65 = gguf_put_u32(buf[..], p65, 4);
+  p65 = gguf_put_u64(buf[..], p65, 1, 0);
+  p65 = gguf_put_u32(buf[..], p65, 99);
+  #assert gguf_scan_header(buf[0..<p65], p65).status == GGUF_STATUS_ARRAY_DEPTH_EXCEEDED;
+}
+
+#test "GGUF artifact classification precedence, overwrite resets, file_type boundaries, and #export_c ABI" {
+  buf: [1024] u8;
+  out: [15] s32;
+
+  // 1. Chat checkpoint with file_type = 0 (F32) and non-zero spans, prefilling out with -99
+  for i: 0..<15 { out[i] = -99; }
+  p := gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 40, 5);
+  p = gguf_put_kv_str(buf[..], p, "general.architecture", "qwen4exp");
+  p = gguf_put_kv_str(buf[..], p, "general.type", "model");
+  p = gguf_put_kv_str(buf[..], p, "general.name", "Qwen4-35B");
+  p = gguf_put_kv_str(buf[..], p, "tokenizer.chat_template", "<tool_call>");
+  p = gguf_put_kv_word32(buf[..], p, "general.file_type", 4, 0);
+  rc := gguf_scan_header_flat(buf[0..<p], p + 1024, out[..]);
+  #assert rc == GGUF_STATUS_OK && out[0] == GGUF_STATUS_OK && out[1] == 3;
+  #assert out[2] == 40 && out[3] == 5 && out[4] == cast(s32) p;
+  #assert out[5] == GGUF_KIND_CHAT && out[6] == 0;
+  #assert cast(string) buf[out[7]..<out[7] + out[8]] == "qwen4exp";
+  #assert cast(string) buf[out[9]..<out[9] + out[10]] == "model";
+  #assert cast(string) buf[out[11]..<out[11] + out[12]] == "Qwen4-35B";
+  #assert cast(string) buf[out[13]..<out[13] + out[14]] == "<tool_call>";
+
+  // Negative i32 general.file_type (-1 = 0xffffffff with vtype=5) is ignored (stays -1);
+  // also verify non-zero status and non-zero artifact_kind through flat ABI!
+  p_neg := gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 1, 1);
+  p_neg = gguf_put_kv_word32(buf[..], p_neg, "general.file_type", 5, 0xffffffff);
+  #assert gguf_scan_header(buf[0..<p_neg], p_neg).file_type == -1;
+
+  p_bad_ver := gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 2, 0, 0);
+  #assert gguf_scan_header_flat(buf[0..<p_bad_ver], p_bad_ver, out[..]) == GGUF_STATUS_UNSUPPORTED_VERSION;
+  #assert out[0] == GGUF_STATUS_UNSUPPORTED_VERSION;
+
+  // Output buffer too small (< 15) fails closed with -1
+  #assert gguf_scan_header_flat(buf[0..<p], p, out[0..<14]) == -1;
+
+  // Overwriting string fields with non-string scalars resets all 5 tracked string spans
+  p_ow := gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 1, 10);
+  p_ow = gguf_put_kv_str(buf[..], p_ow, "general.architecture", "clip");
+  p_ow = gguf_put_kv_str(buf[..], p_ow, "general.type", "mmproj");
+  p_ow = gguf_put_kv_str(buf[..], p_ow, "general.name", "Name");
+  p_ow = gguf_put_kv_str(buf[..], p_ow, "adapter.type", "lora");
+  p_ow = gguf_put_kv_str(buf[..], p_ow, "tokenizer.chat_template", "tpl");
+  p_ow = gguf_put_kv_bool(buf[..], p_ow, "general.architecture", 1);
+  p_ow = gguf_put_kv_bool(buf[..], p_ow, "general.type", 1);
+  p_ow = gguf_put_kv_bool(buf[..], p_ow, "general.name", 1);
+  p_ow = gguf_put_kv_bool(buf[..], p_ow, "adapter.type", 1);
+  p_ow = gguf_put_kv_bool(buf[..], p_ow, "tokenizer.chat_template", 1);
+  r_ow := gguf_scan_header(buf[0..<p_ow], p_ow);
+  #assert r_ow.status == GGUF_STATUS_OK && r_ow.artifact_kind == GGUF_KIND_CHAT;
+  #assert r_ow.arch.len == 0 && r_ow.general_type.len == 0 && r_ow.general_name.len == 0 && r_ow.chat_template.len == 0;
+
+  // 2. Vision projector: architecture=CLIP, general.type=mmproj, general.type=Projector, clip.*
+  p = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 1, 1);
+  p = gguf_put_kv_str(buf[..], p, "general.architecture", "CLIP");
+  #assert gguf_scan_header(buf[0..<p], p).artifact_kind == GGUF_KIND_VISION_PROJECTOR;
+
+  p = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 1, 1);
+  p = gguf_put_kv_str(buf[..], p, "general.type", "MMPROJ");
+  #assert gguf_scan_header(buf[0..<p], p).artifact_kind == GGUF_KIND_VISION_PROJECTOR;
+
+  p = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 1, 1);
+  p = gguf_put_kv_str(buf[..], p, "general.type", "Projector");
+  #assert gguf_scan_header(buf[0..<p], p).artifact_kind == GGUF_KIND_VISION_PROJECTOR;
+
+  p = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 1, 2);
+  p = gguf_put_kv_bool(buf[..], p, "clip.has_vision_encoder", 1);
+  p = gguf_put_kv_str(buf[..], p, "general.type", "adapter");
+  #assert gguf_scan_header(buf[0..<p], p).artifact_kind == GGUF_KIND_VISION_PROJECTOR;
+
+  // 3. LoRA adapter: general.type=adapter, adapter.type=LoRA, adapter.lora.*
+  p = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 1, 1);
+  p = gguf_put_kv_str(buf[..], p, "general.type", "Adapter");
+  #assert gguf_scan_header_flat(buf[0..<p], p, out[..]) == GGUF_STATUS_OK && out[5] == GGUF_KIND_LORA_ADAPTER;
+
+  p = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 1, 2);
+  p = gguf_put_kv_str(buf[..], p, "adapter.type", "LoRA");
+  p = gguf_put_kv_bool(buf[..], p, "other.flag", 1);
+  #assert gguf_scan_header(buf[0..<p], p).artifact_kind == GGUF_KIND_LORA_ADAPTER;
+
+  p = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 1, 2);
+  p = gguf_put_kv_word32(buf[..], p, "adapter.lora.alpha", 4, 16);
+  p = gguf_put_kv_word32(buf[..], p, "bert.pooling_type", 4, 4);
+  #assert gguf_scan_header(buf[0..<p], p).artifact_kind == GGUF_KIND_LORA_ADAPTER;
+
+  // 4. Reranker: tokenizer.chat_template.rerank, *.classifier.output_labels, *.pooling_type == 4
+  p = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 1, 1);
+  p = gguf_put_kv_str(buf[..], p, "tokenizer.chat_template.rerank", "yes");
+  #assert gguf_scan_header(buf[0..<p], p).artifact_kind == GGUF_KIND_RERANKER;
+
+  p = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 1, 1);
+  p = gguf_put_kv_str(buf[..], p, "bge.classifier.output_labels", "lbl");
+  #assert gguf_scan_header(buf[0..<p], p).artifact_kind == GGUF_KIND_RERANKER;
+
+  p = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 1, 2);
+  p = gguf_put_kv_word32(buf[..], p, "qwen3.pooling_type", 4, 4);
+  p = gguf_put_kv_bool(buf[..], p, "qwen3.attention.causal", 0);
+  #assert gguf_scan_header(buf[0..<p], p).artifact_kind == GGUF_KIND_RERANKER;
+
+  // 5. Embedding: *.pooling_type in 1..3 (0 and 5 stay chat), *.attention.causal == false
+  for pool_v: 0..<6 {
+    p = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 1, 1);
+    p = gguf_put_kv_word32(buf[..], p, "bert.pooling_type", 4, cast(u32) pool_v);
+    got_k := gguf_scan_header(buf[0..<p], p).artifact_kind;
+    if pool_v >= 1 && pool_v <= 3 {
+      #assert got_k == GGUF_KIND_EMBEDDING;
+    } else if pool_v == 4 {
+      #assert got_k == GGUF_KIND_RERANKER;
+    } else {
+      #assert got_k == GGUF_KIND_CHAT;
+    }
+  }
+
+  p = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 1, 1);
+  p = gguf_put_kv_bool(buf[..], p, "nomic.attention.causal", 0);
+  #assert gguf_scan_header(buf[0..<p], p).artifact_kind == GGUF_KIND_EMBEDDING;
+
+  p = gguf_put_hdr(buf[..], GGUF_MAGIC_LE, 3, 1, 1);
+  p = gguf_put_kv_bool(buf[..], p, "nomic.attention.causal", 1);
+  #assert gguf_scan_header(buf[0..<p], p).artifact_kind == GGUF_KIND_CHAT;
+}

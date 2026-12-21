@@ -13,9 +13,22 @@ import {
   type ConversationAccess
 } from "./conversation-access.ts"
 import { redactProviderSecrets } from "./provider-security.ts"
+import {
+  scanSecretBytesWithCoax,
+  scanSecretTextWithCoax,
+  type CoaxSecretKind,
+  type CoaxSecretScrubScanResult
+} from "./security/coaxSecretScrub.ts"
 import { Sha256, sha256Hex, utf8ByteLength, utf8Compare } from "./sha256.ts"
 
-export { ConversationAccessSchema, type ConversationAccess }
+export {
+  ConversationAccessSchema,
+  scanSecretBytesWithCoax,
+  scanSecretTextWithCoax,
+  type CoaxSecretKind,
+  type CoaxSecretScrubScanResult,
+  type ConversationAccess
+}
 export * from "./atif-v2.ts"
 
 /**
@@ -303,12 +316,36 @@ const SECRET_RULES: ReadonlyArray<SecretRule> = [
   }
 ]
 
+const ENV_ONLY_SECRET_RULES: ReadonlyArray<SecretRule> = SECRET_RULES.filter(
+  (r) => r.name === "claude_oauth_env" || r.name === "env_secret_assignment"
+)
+
 export const scanAtifForSecrets = (rawText: string): SecretTripwireResult => {
+  if (rawText.length === 0) return { ok: true }
+
+  const hasNonStandardWs = /[\r\f\v\u00a0]/.test(rawText)
+  const coaxPrepassClean = !hasNonStandardWs && scanSecretTextWithCoax(rawText).clean
+  if (
+    coaxPrepassClean &&
+    !rawText.includes("=") &&
+    !rawText.includes("CLAUDE_CODE_OAUTH_TOKEN")
+  ) {
+    return { ok: true }
+  }
+
+  const activeRules = coaxPrepassClean ? ENV_ONLY_SECRET_RULES : SECRET_RULES
   const lines = rawText.split("\n")
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!
     if (line.length === 0) continue
-    for (const rule of SECRET_RULES) {
+    if (
+      coaxPrepassClean &&
+      !line.includes("=") &&
+      !line.includes("CLAUDE_CODE_OAUTH_TOKEN")
+    ) {
+      continue
+    }
+    for (const rule of activeRules) {
       if (rule.pattern.test(line)) {
         return {
           ok: false,

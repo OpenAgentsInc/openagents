@@ -1,8 +1,15 @@
 // Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception #14359)
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+  GGUF_HEADER_WASM_BYTE_LENGTH,
+  GGUF_HEADER_WASM_SHA256,
+  getGgufHeaderWasmBytes,
+  scanGgufHeaderWithCoax,
+} from "../src/sidecars/ggufHeaderKernel.ts";
 import {
   GGUF_MAGIC_UINT32_LE,
   inspectGgufViaSidecarOrNative,
@@ -651,5 +658,46 @@ describe("GGUF v3 Binary Inspector & Hugging Face Range Preflight (#14359)", () 
       expect(viaFallback.inspection.quantizationLabel).toBe("Q4_K_M");
       expect(viaFallback.inspection.blockCount).toBe(40);
     }
+  });
+
+  it("executes freestanding zero-import Coax gguf-header.wasm kernel with exact Range need_more_bytes vs EOF discrimination", () => {
+    const wasmBytes = getGgufHeaderWasmBytes();
+    expect(wasmBytes.byteLength).toBe(GGUF_HEADER_WASM_BYTE_LENGTH);
+    expect(crypto.createHash("sha256").update(wasmBytes).digest("hex")).toBe(
+      GGUF_HEADER_WASM_SHA256,
+    );
+    const mod = new WebAssembly.Module(wasmBytes as BufferSource);
+    expect(WebAssembly.Module.imports(mod)).toEqual([]);
+
+    const fullHeader = buildSyntheticGgufHeader([
+      { key: "general.architecture", type: "string", value: "qwen3moe" },
+      { key: "general.name", type: "string", value: "Qwen4-35B-A3B" },
+      { key: "general.file_type", type: "u32", value: 15 },
+      { key: "tokenizer.chat_template", type: "string", value: "{{ messages }}" },
+      { key: "qwen3moe.rope.dims", type: "array_u32", values: [16, 24, 24, 24] },
+    ]);
+    const padded = Buffer.concat([Buffer.from(fullHeader), Buffer.alloc(128)]);
+    const okRes = scanGgufHeaderWithCoax(padded, { totalFileBytes: padded.byteLength });
+    expect(okRes.ok).toBe(true);
+    expect(okRes.status).toBe("ok");
+    expect(okRes.headerBytesConsumed).toBe(fullHeader.byteLength);
+    expect(okRes.kind).toBe("chat");
+    expect(okRes.architecture).toBe("qwen3moe");
+    expect(okRes.fileType).toBe(15);
+
+    const partialWindow = fullHeader.subarray(0, 40);
+    const rangeRes = scanGgufHeaderWithCoax(partialWindow, { totalFileBytes: 1_048_576 });
+    expect(rangeRes.ok).toBe(false);
+    expect(rangeRes.status).toBe("need_more_bytes");
+    expect(rangeRes.needsMoreBytes).toBe(true);
+    expect(rangeRes.inspectErrorCode).toBe("truncated_header");
+
+    const eofRes = scanGgufHeaderWithCoax(partialWindow, {
+      totalFileBytes: partialWindow.byteLength,
+    });
+    expect(eofRes.ok).toBe(false);
+    expect(eofRes.status).toBe("truncated_eof");
+    expect(eofRes.needsMoreBytes).toBe(false);
+    expect(eofRes.inspectErrorCode).toBe("truncated_header");
   });
 });

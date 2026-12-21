@@ -12,6 +12,10 @@
     "./effect/index.ts": "./src/effect/index.ts",
     "./effect/*.ts": "./src/effect/*.ts",
     "./effect/*": "./src/effect/*.ts",
+    "./security/*.ts": "./src/security/*.ts",
+    "./security/*": "./src/security/*.ts",
+    "./search/*.ts": "./src/search/*.ts",
+    "./search/*": "./src/search/*.ts",
     "./*.ts": "./src/*.ts",
     "./*": "./src/*.ts"
   },

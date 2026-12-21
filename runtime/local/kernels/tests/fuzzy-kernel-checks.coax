@@ -1,0 +1,328 @@
+// Exhaustive #test and #forall checks for runtime/local/kernels/fuzzy-kernel.coax (#14966).
+
+fz_score_s :: (q: string, t: string, cm: int) -> int #effects(reads, writes, traps) {
+  qb: [256] u8;
+  tb: [600] u8;
+  for i: 0..<q.count { qb[i] = q[i]; }
+  for i: 0..<t.count { tb[i] = t[i]; }
+  return fuzzy_score(qb[0..<q.count], tb[0..<t.count], cm);
+}
+
+fz_pos_s :: (q: string, t: string, cm: int, out: [] s32) -> int #effects(reads, writes, traps) {
+  qb: [256] u8;
+  tb: [600] u8;
+  for i: 0..<q.count { qb[i] = q[i]; }
+  for i: 0..<t.count { tb[i] = t[i]; }
+  return cast(int) fuzzy_match_positions_flat(qb[0..<q.count], tb[0..<t.count], cast,trunc(s32) cm, out);
+}
+
+#forall "ASCII classifiers and case folding hold across all 256 byte values" code: 0..<256 {
+  c := cast(u8) code;
+  up := code >= 65 && code <= 90;
+  lo := code >= 97 && code <= 122;
+  #assert fz_is_upper(c) == up;
+  #assert fz_is_lower(c) == lo;
+  #assert fz_fold(c, false) == c;
+  #assert fz_fold(c, true) == (ifx up then cast(u8) (code + 32) else c);
+}
+
+#forall "fz_lead_penalty caps strictly at 8 across 0..24" off: 0..<25 {
+  want := ifx off <= 8 then off else 8;
+  #assert fz_lead_penalty(off) == want;
+}
+
+#test "fz_char_bonus, fz_should_fold, fz_contiguous_score, and fz_beats exact boundaries" {
+  s := "a/b\\c_d-e.f g\th:iJkLM";
+  b: [21] u8;
+  for i: 0..<21 { b[i] = s[i]; }
+
+  #assert fz_char_bonus(b[..], 0) == FUZZY_BONUS_PREFIX;
+  #assert fz_char_bonus(b[..], 2) == FUZZY_BONUS_PATH_SEP;
+  #assert fz_char_bonus(b[..], 4) == FUZZY_BONUS_PATH_SEP;
+  #assert fz_char_bonus(b[..], 6) == FUZZY_BONUS_BOUNDARY;
+  #assert fz_char_bonus(b[..], 8) == FUZZY_BONUS_BOUNDARY;
+  #assert fz_char_bonus(b[..], 10) == FUZZY_BONUS_BOUNDARY;
+  #assert fz_char_bonus(b[..], 12) == FUZZY_BONUS_BOUNDARY;
+  #assert fz_char_bonus(b[..], 14) == FUZZY_BONUS_BOUNDARY;
+  #assert fz_char_bonus(b[..], 16) == FUZZY_BONUS_BOUNDARY;
+  #assert fz_char_bonus(b[..], 17) == FUZZY_BONUS_CAMEL;
+  #assert fz_char_bonus(b[..], 18) == 0;
+  #assert fz_char_bonus(b[..], 19) == FUZZY_BONUS_CAMEL;
+  #assert fz_char_bonus(b[..], 20) == 0;
+
+  // Exact numeric verification of fz_contiguous_score (start > 0, consecutive vs camel boundary)
+  // At idx 16 ('i' after ':'): 16 + 2*8 - 8 = 24; k=1 ('J' camel 7): +23 = 47; k=2 ('k' non-boundary -> consec 6): +22 = 69
+  #assert fz_contiguous_score(b[..], 16, 1) == 24;
+  #assert fz_contiguous_score(b[..], 16, 2) == 47;
+  #assert fz_contiguous_score(b[..], 16, 3) == 69;
+
+  low_s := [3] u8.['a', 'b', 'c'];
+  mix_s := [3] u8.['a', 'B', 'c'];
+  #assert fz_should_fold(low_s[..], FUZZY_CASE_SMART) == true;
+  #assert fz_should_fold(mix_s[..], FUZZY_CASE_SMART) == false;
+  #assert fz_should_fold(low_s[..], FUZZY_CASE_SENSITIVE) == false;
+  #assert fz_should_fold(mix_s[..], FUZZY_CASE_SENSITIVE) == false;
+  #assert fz_should_fold(low_s[..], FUZZY_CASE_INSENSITIVE) == true;
+  #assert fz_should_fold(mix_s[..], FUZZY_CASE_INSENSITIVE) == true;
+
+  #assert fz_beats(20, 10, 19, 5) == true;
+  #assert fz_beats(19, 5, 20, 10) == false;
+  #assert fz_beats(20, 4, 20, 5) == true;
+  #assert fz_beats(20, 5, 20, 5) == false;
+  #assert fz_beats(20, 6, 20, 5) == false;
+}
+
+#test "Smith-Waterman DP exact scores, gap bonuses, curr_ok[0] reset, tie-breaking, and bounds (64 / 512)" {
+  pos: [16] s32;
+
+  #assert fz_score_s("", "abc", FUZZY_CASE_SMART) == 0;
+  #assert fz_score_s("  \t ", "abc", FUZZY_CASE_SMART) == 0;
+  #assert fz_pos_s("", "abc", FUZZY_CASE_SMART, pos[..]) == 0;
+
+  #assert fz_score_s("a", "abc", FUZZY_CASE_SMART) == 40;
+  #assert fz_score_s("ab", "abc", FUZZY_CASE_SMART) == 62;
+  #assert fz_score_s("ab", "x/ab", FUZZY_CASE_SMART) == 56;
+  #assert fz_score_s("aB", "aB", FUZZY_CASE_SMART) == 63;
+
+  // Gap landing on boundary ("ab" on "ax/b"): 'a' at 0 (40) + gap 2 (-4) + 'b' after '/' (16 + 10) = 62
+  #assert fz_score_s("ab", "ax/b", FUZZY_CASE_SMART) == 62;
+  n_gap0 := fz_pos_s("ab", "ax/b", FUZZY_CASE_SMART, pos[..]);
+  #assert n_gap0 == 2 && pos[0] == 0 && pos[1] == 3;
+
+  // Multi-row curr_ok[0] reset ("aab" on "ab" fails; "aab" on "aab" scores 40 + 22 + 22 = 84, NOT matching at j=1 for i=2!)
+  #assert fz_score_s("aab", "ab", FUZZY_CASE_SMART) == FUZZY_NO_MATCH;
+  #assert fz_score_s("aab", "aab", FUZZY_CASE_SMART) == 84;
+  // Also test match starting at j > 0 for 3-char pattern ("abc" on "zabc"): verifies prev_ok[0] = false!
+  #assert fz_score_s("abc", "zabc", FUZZY_CASE_SMART) == (16 - 1) + 22 + 22;
+
+  // Negative-scoring wide-gap match ("ab" on "xxxxxxxxxa" + 30 'x's + "b"):
+  // 'a' at 9 (+8), gap of 30 chars (-3 - 29 = -32), 'b' at 40 (+16) => -8 (< 0)!
+  #assert fz_score_s("ab", "xxxxxxxxxaxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxb", FUZZY_CASE_SMART) == -8;
+
+  // Early 'b' BEFORE 'a' ("z/bxxxxaxxxxxxb" for "ab"): 'b' at 2 must NOT match before 'a' at 7!
+  // 'a' at 7 (16 - 7 = 9), gap of 6 chars (-8), 'b' at 14 (+16) = 17, positions [7, 14]!
+  #assert fz_score_s("ab", "z/bxxxxaxxxxxxb", FUZZY_CASE_SMART) == 17;
+  n_ord := fz_pos_s("ab", "z/bxxxxaxxxxxxb", FUZZY_CASE_SMART, pos[..]);
+  #assert n_ord == 2 && pos[0] == 7 && pos[1] == 14;
+
+  // Gap start (-3) vs gap extend (-1):
+  #assert fz_score_s("ac", "abc", FUZZY_CASE_SMART) == 53;
+  #assert fz_score_s("ad", "abcd", FUZZY_CASE_SMART) == 52;
+
+  // Tie-break #1: open_sc >= ext_sc prefers tighter span [3, 5] over [2, 5] on "xxaa_y" for "ay"
+  n_ay := fz_pos_s("ay", "xxaa_y", FUZZY_CASE_INSENSITIVE, pos[..]);
+  #assert n_ay == 2 && pos[0] == 3 && pos[1] == 5;
+  // Also test when ext_sc STRICTLY beats open_sc ("ay" on "a_xxy": 'a' at 0 = 40, no 'a' at 3, 'y' at 4 -> [0, 4]!)
+  n_ay2 := fz_pos_s("ay", "a_xxy", FUZZY_CASE_INSENSITIVE, pos[..]);
+  #assert n_ay2 == 2 && pos[0] == 0 && pos[1] == 4;
+
+  // Tie-break #2: consec_sc >= from_gap prefers consecutive [0, 4, 5] over [0, 3, 5] on "x__aab" for "xab"
+  #assert fz_score_s("xab", "x__aab", FUZZY_CASE_INSENSITIVE) == 73;
+  n_xab := fz_pos_s("xab", "x__aab", FUZZY_CASE_INSENSITIVE, pos[..]);
+  #assert n_xab == 3 && pos[0] == 0 && pos[1] == 4 && pos[2] == 5;
+
+  // Tie-break #3: leftmost final match wins when two positions tie ("xxxxxxxx_a_a" for "a": both score 24)
+  #assert fz_score_s("a", "xxxxxxxx_a_a", FUZZY_CASE_INSENSITIVE) == 24;
+  n_left := fz_pos_s("a", "xxxxxxxx_a_a", FUZZY_CASE_INSENSITIVE, pos[..]);
+  #assert n_left == 1 && pos[0] == 9;
+  // And when best_j == 0 wins ("a_b" for "a" -> pos[0] == 0)
+  n_zero := fz_pos_s("a", "a_b", FUZZY_CASE_INSENSITIVE, pos[..]);
+  #assert n_zero == 1 && pos[0] == 0;
+
+  // Non-subsequence, pattern > text, pattern 64 vs 65, text 512 vs 513
+  #assert fz_score_s("az", "abc", FUZZY_CASE_SMART) == FUZZY_NO_MATCH;
+  #assert fz_score_s("abcd", "abc", FUZZY_CASE_SMART) == FUZZY_NO_MATCH;
+  #assert fz_pos_s("az", "abc", FUZZY_CASE_SMART, pos[..]) == -1;
+
+  pat65: [65] u8;
+  txt513: [513] u8;
+  for i: 0..<65 { pat65[i] = 'a'; }
+  for i: 0..<513 { txt513[i] = 'a'; }
+  #assert fuzzy_score(pat65[0..<64], txt513[0..<512], FUZZY_CASE_INSENSITIVE) > 0;
+  #assert fuzzy_score(pat65[0..<65], txt513[0..<512], FUZZY_CASE_INSENSITIVE) == FUZZY_NO_MATCH;
+  #assert fuzzy_score(pat65[0..<64], txt513[0..<513], FUZZY_CASE_INSENSITIVE) == FUZZY_NO_MATCH;
+
+  small_pos: [2] s32;
+  #assert fz_pos_s("abc", "abcdef", FUZZY_CASE_SMART, small_pos[..]) == 2;
+  #assert small_pos[0] == 0 && small_pos[1] == 1;
+}
+
+#test "fzf multi-term operators ('exact, ^prefix, suffix$, ^whole$, !neg, !'neg-fuzzy, !^, !$) and positions" {
+  pos: [16] s32;
+
+  #assert fz_score_s("Gguf", "gguf.ts", FUZZY_CASE_SMART) == FUZZY_NO_MATCH;
+  #assert fz_score_s("Gguf", "gguf.ts", FUZZY_CASE_INSENSITIVE) > 0;
+  #assert fz_score_s("gguf", "Gguf.ts", FUZZY_CASE_SMART) > 0;
+  #assert fz_score_s("gguf", "Gguf.ts", FUZZY_CASE_SENSITIVE) == FUZZY_NO_MATCH;
+
+  // 'exact substring: match at 0 ("ab_ab"), match at end ("xxab"), highest score, leftmost tie-break
+  #assert fz_score_s("'gguf", "g_g_u_f.ts", FUZZY_CASE_SMART) == FUZZY_NO_MATCH;
+  #assert fz_score_s("'ab", "ab_ab", FUZZY_CASE_SMART) == 62;
+  #assert fz_score_s("'ab", "xxab", FUZZY_CASE_SMART) == 36;
+  n_ex := fz_pos_s("'gguf", "zgguf/gguf.ts", FUZZY_CASE_SMART, pos[..]);
+  #assert n_ex == 4 && pos[0] == 6 && pos[3] == 9;
+  n_ex_tie := fz_pos_s("'ab", "xxxxxxxx_ab_ab", FUZZY_CASE_SMART, pos[..]);
+  #assert n_ex_tie == 2 && pos[0] == 9 && pos[1] == 10;
+
+  // ^prefix (including match positions!)
+  #assert fz_score_s("^src/", "src/index.ts", FUZZY_CASE_SMART) > 0;
+  #assert fz_score_s("^src/", "app/src/index.ts", FUZZY_CASE_SMART) == FUZZY_NO_MATCH;
+  #assert fz_score_s("^src/", "sr", FUZZY_CASE_SMART) == FUZZY_NO_MATCH;
+  n_pr := fz_pos_s("^ab", "abcd", FUZZY_CASE_SMART, pos[..]);
+  #assert n_pr == 2 && pos[0] == 0 && pos[1] == 1;
+
+  // suffix$ (including match positions!)
+  #assert fz_score_s(".tear.ts$", "foo.tear.ts", FUZZY_CASE_SMART) > 0;
+  #assert fz_score_s(".tear.ts$", "foo.tear.tsx", FUZZY_CASE_SMART) == FUZZY_NO_MATCH;
+  #assert fz_score_s(".tear.ts$", ".ts", FUZZY_CASE_SMART) == FUZZY_NO_MATCH;
+  n_sf := fz_pos_s("cd$", "abcd", FUZZY_CASE_SMART, pos[..]);
+  #assert n_sf == 2 && pos[0] == 2 && pos[1] == 3;
+
+  // ^whole$
+  sc_whole := fz_score_s("^AGENTS.md$", "AGENTS.md", FUZZY_CASE_SMART);
+  sc_pref := fz_score_s("^AGENTS.md", "AGENTS.md", FUZZY_CASE_SMART);
+  #assert sc_whole == sc_pref + 8;
+  #assert fz_score_s("^AGENTS.md$", "AGENTS.md.bak", FUZZY_CASE_SMART) == FUZZY_NO_MATCH;
+  n_wh := fz_pos_s("^ab$", "ab", FUZZY_CASE_SMART, pos[..]);
+  #assert n_wh == 2 && pos[0] == 0 && pos[1] == 1;
+
+  // Negations & tab-separated terms
+  #assert fz_score_s("gguf\t!test", "src/ggufInspector.ts", FUZZY_CASE_SMART) > 0;
+  #assert fz_score_s("gguf\t!test", "tests/gguf-inspector.test.ts", FUZZY_CASE_SMART) == FUZZY_NO_MATCH;
+  #assert fz_score_s("gguf !gt", "gguf.ts", FUZZY_CASE_SMART) > 0;
+  #assert fz_score_s("gguf !'gt", "gguf.ts", FUZZY_CASE_SMART) == FUZZY_NO_MATCH;
+  #assert fz_score_s("ts !^apps/", "packages/shared/index.ts", FUZZY_CASE_SMART) > 0;
+  #assert fz_score_s("ts !^apps/", "apps/web/index.ts", FUZZY_CASE_SMART) == FUZZY_NO_MATCH;
+  #assert fz_score_s("index !.tsx$", "index.ts", FUZZY_CASE_SMART) > 0;
+  #assert fz_score_s("index !.tsx$", "index.tsx", FUZZY_CASE_SMART) == FUZZY_NO_MATCH;
+  #assert fz_score_s("readme !^README.md$", "docs/README.md", FUZZY_CASE_INSENSITIVE) > 0;
+  #assert fz_score_s("readme !^README.md$", "README.md", FUZZY_CASE_INSENSITIVE) == FUZZY_NO_MATCH;
+
+  // Lone operator tokens at exact end of slice ("!", "^", "'", "$") so a < b is exercised at slice boundary!
+  #assert fz_score_s("!", "abc", FUZZY_CASE_SMART) == 0;
+  #assert fz_score_s("^", "abc", FUZZY_CASE_SMART) == 0;
+  #assert fz_score_s("'", "abc", FUZZY_CASE_SMART) == 0;
+  #assert fz_score_s("$", "abc", FUZZY_CASE_SMART) == 0;
+  #assert fz_score_s("!'", "abc", FUZZY_CASE_SMART) == 0;
+  #assert fz_score_s("!^$", "abc", FUZZY_CASE_SMART) == 0;
+
+  n_dup := fz_pos_s("^src 'src/a", "src/app.ts", FUZZY_CASE_SMART, pos[..]);
+  #assert n_dup == 5 && pos[0] == 0 && pos[3] == 3 && pos[4] == 4;
+
+  #assert fz_score_s("a a a a a a a a a a a a a a a a", "a", FUZZY_CASE_SMART) > 0;
+  #assert fz_score_s("a a a a a a a a a a a a a a a a a", "a", FUZZY_CASE_SMART) == FUZZY_NO_MATCH;
+}
+
+#test "fuzzy_rank_flat ranking order, empty candidate, top-K tie-break eviction, and slice caps" {
+  c0 := "";
+  c1 := "packages/agent/src/sidecars/ggufInspector.ts";
+  c2 := "tests/gguf.test.ts";
+  c3 := "gguf.ts";
+  c4 := "a/gguf.ts";
+  c5 := "b/gguf.ts";
+
+  blob: [256] u8;
+  offs: [6] s32;
+  lens: [6] s32;
+  at := 0;
+  items := [6] string.[c0, c1, c2, c3, c4, c5];
+  for idx: 0..<6 {
+    s := items[idx];
+    offs[idx] = cast,trunc(s32) at;
+    lens[idx] = cast,trunc(s32) s.count;
+    for j: 0..<s.count { blob[at + j] = s[j]; }
+    at += s.count;
+  }
+
+  q := "gguf !test";
+  qb: [16] u8;
+  for i: 0..<q.count { qb[i] = q[i]; }
+
+  out_idx: [6] s32 = [6] s32.[-1, -1, -1, -1, -1, -1];
+  out_sc: [6] s32 = [6] s32.[-1, -1, -1, -1, -1, -1];
+
+  n := fuzzy_rank_flat(qb[0..<q.count], blob[0..<at], offs[..], lens[..], 6, FUZZY_CASE_SMART, 10, out_idx[..], out_sc[..]);
+  #assert n == 4;
+  #assert out_idx[0] == 3 && out_idx[1] == 4 && out_idx[2] == 5 && out_idx[3] == 1;
+  #assert out_sc[0] > out_sc[1] && out_sc[1] == out_sc[2] && out_sc[2] > out_sc[3];
+
+  // Empty query matches even empty candidate c0 ("" len 0), testing clen == 0!
+  n_emp := fuzzy_rank_flat(qb[0..<0], blob[0..<at], offs[..], lens[..], 6, FUZZY_CASE_SMART, 6, out_idx[..], out_sc[..]);
+  #assert n_emp == 6 && out_idx[0] == 0;
+
+  // Top-K = 2 tie-break check against out_indices[cap - 1] specifically:
+  // [0] "gguf.ts" (score 106, len 7)
+  // [1] "xxxxxxxx/gguf_b.ts" (score 84, len 18) -> sits at cap - 1 (idx 1)
+  // [2] "xxxxxxxx/gguf_aa.ts" (score 84, len 19) -> ties out_scores[1] (84), loses length to out_indices[1] (18), NOT out_indices[0] (7)!
+  // Wait: to distinguish cap - 1 from cap - 2:
+  // Make [0] LONG with HIGH score: "gguf_very_long_filename_here.ts" (score 106, len 31) -> sits at pos 0!
+  // Make [1] MEDIUM with LOWER score: "xxxxxxxx/gguf_bb.ts" (score 84, len 19) -> sits at pos 1 (cap - 1)!
+  // Make [2] SHORTER than [0] (len 20 < 31) but LONGER than [1] (len 20 > 19) with score 84: "xxxxxxxx/gguf_ccc.ts" (score 84, len 20)!
+  // Against cap - 1 ([1], len 19): len 20 > 19 -> REJECTED!
+  // If cap - 1 mutated to cap - 2 ([0], len 31): len 20 < 31 -> WRONGLY ACCEPTED!
+  k0 := "gguf_very_long_filename_here.ts";
+  k1 := "xxxxxxxx/gguf_bb.ts";
+  k2 := "xxxxxxxx/gguf_ccc.ts";
+  kblob: [128] u8;
+  koffs: [3] s32;
+  klens: [3] s32;
+  kat := 0;
+  kitems := [3] string.[k0, k1, k2];
+  for idx: 0..<3 {
+    s := kitems[idx];
+    koffs[idx] = cast,trunc(s32) kat;
+    klens[idx] = cast,trunc(s32) s.count;
+    for j: 0..<s.count { kblob[kat + j] = s[j]; }
+    kat += s.count;
+  }
+  nk := fuzzy_rank_flat(qb[0..<4], kblob[0..<kat], koffs[..], klens[..], 3, FUZZY_CASE_SMART, 2, out_idx[..], out_sc[..]);
+  #assert nk == 2 && out_idx[0] == 0 && out_idx[1] == 1;
+
+  // Ascending insertion order + intermediate score eviction at cap=2 (kills out_scores[cap-1] 1->2 and shift!)
+  // m0: "xxxxxxxx/g_g_u_f.ts" (lowest score), m1: "xxxx/gguf.ts" (middle score), m2: "gguf.ts" (highest score)
+  m0 := "xxxxxxxx/g_g_u_f.ts";
+  m1 := "xxxxxxxx/gguf.ts";
+  m2 := "a/gguf.ts";
+  mblob: [128] u8;
+  moffs: [3] s32;
+  mlens: [3] s32;
+  mat := 0;
+  mitems := [3] string.[m0, m1, m2];
+  for idx: 0..<3 {
+    s := mitems[idx];
+    moffs[idx] = cast,trunc(s32) mat;
+    mlens[idx] = cast,trunc(s32) s.count;
+    for j: 0..<s.count { mblob[mat + j] = s[j]; }
+    mat += s.count;
+  }
+  nm3 := fuzzy_rank_flat(qb[0..<4], mblob[0..<mat], moffs[..], mlens[..], 3, FUZZY_CASE_SMART, 3, out_idx[..], out_sc[..]);
+  #assert nm3 == 3 && out_idx[0] == 2 && out_idx[1] == 1 && out_idx[2] == 0;
+  #assert out_sc[0] > out_sc[1] && out_sc[1] > out_sc[2];
+
+  // Intermediate score at [2] (m1 between m2 at [0] and m0 at [1] when cap = 2): m1 beats m0 (cap-1) even though m1 < m2 (cap-2)!
+  moffs2 := [3] s32.[moffs[2], moffs[0], moffs[1]];
+  mlens2 := [3] s32.[mlens[2], mlens[0], mlens[1]];
+  nm2 := fuzzy_rank_flat(qb[0..<4], mblob[0..<mat], moffs2[..], mlens2[..], 3, FUZZY_CASE_SMART, 2, out_idx[..], out_sc[..]);
+  #assert nm2 == 2 && out_idx[0] == 0 && out_idx[1] == 2 && out_sc[0] > out_sc[1];
+
+  // Test BOTH out_indices.count < limit AND out_scores.count < limit
+  #assert fuzzy_rank_flat(qb[0..<4], blob[0..<at], offs[..], lens[..], 6, FUZZY_CASE_SMART, 4, out_idx[0..<2], out_sc[..]) == 2;
+  #assert fuzzy_rank_flat(qb[0..<4], blob[0..<at], offs[..], lens[..], 6, FUZZY_CASE_SMART, 4, out_idx[..], out_sc[0..<2]) == 2;
+  #assert fuzzy_rank_flat(qb[0..<q.count], blob[0..<at], offs[..], lens[..], 6, FUZZY_CASE_SMART, 0, out_idx[..], out_sc[..]) == 0;
+  #assert fuzzy_rank_flat(qb[0..<q.count], blob[0..<at], offs[..], lens[..], 0, FUZZY_CASE_SMART, 5, out_idx[..], out_sc[..]) == 0;
+
+  #assert fuzzy_rank_flat(qb[0..<4], blob[0..<at], offs[..], lens[..], -1, FUZZY_CASE_SMART, 2, out_idx[..], out_sc[..]) == -1;
+  #assert fuzzy_rank_flat(qb[0..<4], blob[0..<at], offs[0..<5], lens[..], 6, FUZZY_CASE_SMART, 2, out_idx[..], out_sc[..]) == -1;
+  #assert fuzzy_rank_flat(qb[0..<4], blob[0..<at], offs[..], lens[0..<5], 6, FUZZY_CASE_SMART, 2, out_idx[..], out_sc[..]) == -1;
+
+  bad_offs := [1] s32.[-1];
+  good_len := [1] s32.[1];
+  #assert fuzzy_rank_flat(qb[0..<4], blob[0..<at], bad_offs[..], good_len[..], 1, FUZZY_CASE_SMART, 1, out_idx[..], out_sc[..]) == -1;
+  bad_offs[0] = 0;
+  bad_len := [1] s32.[-1];
+  #assert fuzzy_rank_flat(qb[0..<4], blob[0..<at], bad_offs[..], bad_len[..], 1, FUZZY_CASE_SMART, 1, out_idx[..], out_sc[..]) == -1;
+  bad_len[0] = cast,trunc(s32) (at + 1);
+  #assert fuzzy_rank_flat(qb[0..<4], blob[0..<at], bad_offs[..], bad_len[..], 1, FUZZY_CASE_SMART, 1, out_idx[..], out_sc[..]) == -1;
+
+  #assert fuzzy_score_flat(qb[0..<4], blob[offs[3]..<offs[3] + lens[3]], FUZZY_CASE_SMART) == out_sc[0];
+}

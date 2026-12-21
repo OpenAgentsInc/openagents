@@ -25,6 +25,7 @@ export const MODEL_SUITES = [
   "packages/agent/src/sidecars/sidecarAbortDrain.tear.ts",
   "packages/shared/tests/effectFlock.tear.ts",
   "packages/shared/tests/sqliteStorageGate.tear.ts",
+  "packages/shared/src/__tests__/coaxLeafKernels.tear.ts",
   "apps/desktop/src/main/authModeCoordinator.tear.ts",
   "apps/desktop/src/main/engineEventBridge.tear.ts",
   "apps/desktop/src/main/computer-use/computerUseGate.tear.ts",
