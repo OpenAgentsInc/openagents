@@ -164,6 +164,14 @@ export class ChatSession extends ChatSessionControlsBase {
       incrementTurns: () => {
         this.turns += 1
       },
+      incrementModelRounds: (count = 1) => {
+        this.executedModelRounds += Math.max(1, Math.floor(count))
+      },
+      getGoalBudgetLiveTokens: () => {
+        const stats = this.getExportStats()
+        return stats.totalInputTokens + stats.totalOutputTokens
+      },
+      getActiveGoal: () => this.goalStore.getGoal(),
       addTokenUsage: (input, output, cachedInput) => {
         this.totalInputTokens += input
         this.totalOutputTokens += output

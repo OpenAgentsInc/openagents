@@ -64,6 +64,26 @@ export const HeadlessWorktreeInfoSchema = Schema.Struct({
 })
 export type HeadlessWorktreeInfo = typeof HeadlessWorktreeInfoSchema.Type
 
+export const HeadlessGoalBudgetStateSchema = Schema.Struct({
+  maxTokens: Schema.Number,
+  usedTokens: Schema.Number,
+  exceeded: Schema.Boolean
+})
+export type HeadlessGoalBudgetState = typeof HeadlessGoalBudgetStateSchema.Type
+
+export const HeadlessGoalPartialProgressSchema = Schema.Struct({
+  goalId: Schema.String,
+  goalStatus: Schema.String,
+  objective: Schema.String,
+  roundsCompleted: Schema.Number,
+  modifiedFiles: Schema.Array(Schema.String),
+  passingChecks: Schema.Array(Schema.String),
+  tokensUsed: Schema.Number,
+  tokenBudget: Schema.optionalKey(Schema.Number),
+  verificationGaps: Schema.optionalKey(Schema.Unknown)
+})
+export type HeadlessGoalPartialProgress = typeof HeadlessGoalPartialProgressSchema.Type
+
 export const HeadlessJsonResultSchema = Schema.Struct({
   schemaVersion: Schema.Literal(HEADLESS_SCHEMA_VERSION),
   ok: Schema.Boolean,
@@ -78,6 +98,8 @@ export const HeadlessJsonResultSchema = Schema.Struct({
   estimatedCostUsd: Schema.Number,
   budget: Schema.optionalKey(HeadlessBudgetStateSchema),
   worktree: Schema.optionalKey(HeadlessWorktreeInfoSchema),
+  goalBudget: Schema.optionalKey(HeadlessGoalBudgetStateSchema),
+  partialProgress: Schema.optionalKey(HeadlessGoalPartialProgressSchema),
   stopReason: Schema.optionalKey(Schema.String),
   error: Schema.optionalKey(Schema.String)
 })
@@ -223,6 +245,14 @@ export const HeadlessNdjsonEvent = Schema.Union([
   }),
   Schema.Struct({
     schemaVersion: SchemaVersionField,
+    type: Schema.Literal("goal_verification_rejected"),
+    goalId: Schema.String,
+    preview: Schema.String,
+    reason: Schema.String,
+    gaps: Schema.Unknown
+  }),
+  Schema.Struct({
+    schemaVersion: SchemaVersionField,
     type: Schema.Literal("goal_finished"),
     reason: Schema.String,
     goal: Schema.Unknown
@@ -254,7 +284,8 @@ export const HeadlessNdjsonEvent = Schema.Union([
     schemaVersion: SchemaVersionField,
     type: Schema.Literal("verification_repair"),
     failedCount: Schema.Number,
-    verdict: Schema.String
+    verdict: Schema.String,
+    reasons: Schema.optionalKey(Schema.Array(Schema.String))
   }),
   Schema.Struct({
     schemaVersion: SchemaVersionField,
@@ -413,7 +444,8 @@ export const HeadlessNdjsonEvent = Schema.Union([
     schemaVersion: SchemaVersionField,
     type: Schema.Literal("aborted"),
     signal: Schema.String,
-    exitCode: Schema.Number
+    exitCode: Schema.Number,
+    partialProgress: Schema.optionalKey(HeadlessGoalPartialProgressSchema)
   }),
   Schema.Struct({
     schemaVersion: SchemaVersionField,
@@ -434,6 +466,8 @@ export const HeadlessNdjsonEvent = Schema.Union([
     estimatedCostUsd: Schema.Number,
     budget: Schema.optionalKey(HeadlessBudgetStateSchema),
     worktree: Schema.optionalKey(HeadlessWorktreeInfoSchema),
+    goalBudget: Schema.optionalKey(HeadlessGoalBudgetStateSchema),
+    partialProgress: Schema.optionalKey(HeadlessGoalPartialProgressSchema),
     stopReason: Schema.optionalKey(Schema.String),
     error: Schema.optionalKey(Schema.String)
   })

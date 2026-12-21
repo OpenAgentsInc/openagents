@@ -802,6 +802,16 @@ export class GoalVerificationGateCache {
     return matches
   }
 
+  listPassingCommands(): ReadonlyArray<string> {
+    const passed = new Set<string>()
+    for (const entry of this.entries.values()) {
+      if (entry.ok) {
+        passed.add(entry.command)
+      }
+    }
+    return [...passed]
+  }
+
   hasReceiptAtOtherSnapshot(command: string | undefined, currentDigest: string): boolean {
     const normalized = command?.trim()
     for (const entry of this.entries.values()) {

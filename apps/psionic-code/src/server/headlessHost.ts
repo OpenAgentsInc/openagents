@@ -35,7 +35,9 @@ import { resolveWorkspaceTrustGate } from "../runtime/trust.ts"
 import { loadPolicyManifestFile, type PolicyManifest } from "../systemone/manifest.ts"
 import type {
   HeadlessBudgetAbortPhase,
-  HeadlessBudgetState
+  HeadlessBudgetState,
+  HeadlessGoalBudgetState,
+  HeadlessGoalPartialProgress
 } from "../modes/streamJsonProtocol.ts"
 import {
   HEADLESS_SCHEMA_VERSION,
@@ -465,7 +467,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       readonly usage: HeadlessUsage
       readonly estimatedCostUsd: number
     } => {
-      const stats = session.getStats()
+      const stats = session.getExportStats()
       const usage: HeadlessUsage = {
         inputTokens: stats.totalInputTokens,
         outputTokens: stats.totalOutputTokens,
@@ -606,7 +608,59 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     let lastTurnText = ""
     let structuredOutput: unknown = undefined
     let schemaRepairAttempts = 0
+    let terminalStopReason = "end_turn"
     const maxSchemaRetries = Math.max(0, Math.floor(options.maxSchemaRetries ?? 2))
+    const goalTokenBudget =
+      options.goal &&
+      options.goalBudget !== undefined &&
+      Number.isFinite(options.goalBudget) &&
+      options.goalBudget > 0
+        ? Math.round(options.goalBudget)
+        : undefined
+    const getReportedTurns = (): number =>
+      options.goal || options.rsi
+        ? Math.max(turnsExecuted, session.getExecutedModelRounds())
+        : turnsExecuted
+
+    const isTurnAbortError = (message: string): boolean =>
+      /\b(?:operation was aborted|aborted|abortError|cancelled)\b/i.test(message) &&
+      !/stream interrupted before completion/i.test(message)
+
+    const buildGoalPartialProgress = (): HeadlessGoalPartialProgress | undefined => {
+      const activeGoal = session.getGoalStore().getGoal()
+      if (!activeGoal) return undefined
+      const { usage } = getCurrentUsageAndCost()
+      return {
+        goalId: activeGoal.goalId,
+        goalStatus: activeGoal.status,
+        objective: activeGoal.objective,
+        roundsCompleted: getReportedTurns(),
+        modifiedFiles: [...session.getGoalStore().getRecordedModifiedFiles()],
+        passingChecks: [...session.getGoalStore().getGateCache().listPassingCommands()],
+        tokensUsed: Math.max(activeGoal.tokensUsed, usage.totalTokens),
+        ...(activeGoal.tokenBudget !== undefined ? { tokenBudget: activeGoal.tokenBudget } : {}),
+        ...(activeGoal.verificationGaps && activeGoal.verificationGaps.length > 0
+          ? { verificationGaps: activeGoal.verificationGaps }
+          : {})
+      }
+    }
+
+    const unsubGoalVerificationRejected = options.goal
+      ? session.getGoalStore().subscribeVerificationRejected((ev) => {
+          if (isStreamJson) {
+            emitNdjson({
+              schemaVersion: HEADLESS_SCHEMA_VERSION,
+              type: "goal_verification_rejected",
+              goalId: ev.goalId,
+              preview: ev.preview,
+              reason: ev.message,
+              gaps: ev.gaps
+            })
+          } else if (outputFormat === "text") {
+            writeStderr(`[goal verification rejected: ${ev.message}]\n`)
+          }
+        })
+      : undefined
 
     const emitTerminalResult = (input: {
       readonly ok: boolean
@@ -621,9 +675,12 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       readonly budgetExceeded?: boolean | undefined
       readonly budgetEstimatedUsd?: number | undefined
       readonly budgetAbortedAt?: HeadlessBudgetAbortPhase | undefined
+      readonly goalBudgetExceeded?: boolean | undefined
+      readonly partialProgress?: HeadlessGoalPartialProgress | undefined
     }): void => {
       const { usage, estimatedCostUsd } = getCurrentUsageAndCost()
       const ep = input.useActiveEndpoint ? session.getEndpoint() : endpoint
+      const reportedTurns = getReportedTurns()
       const extraStructured =
         input.includeStructuredOutput && structuredOutput !== undefined ? { structuredOutput } : {}
       const extraError = input.error !== undefined ? { error: input.error } : {}
@@ -642,6 +699,23 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       const extraBudget = budgetState !== undefined ? { budget: budgetState } : {}
       const wtInfo = resolveWorktreeOnExit(input.exitCode)
       const extraWorktree = wtInfo !== undefined ? { worktree: wtInfo } : {}
+      const activeGoalForBudget = session.getGoalStore().getGoal()
+      const goalBudgetState: HeadlessGoalBudgetState | undefined =
+        goalTokenBudget !== undefined
+          ? {
+              maxTokens: goalTokenBudget,
+              usedTokens: Math.max(usage.totalTokens, activeGoalForBudget?.tokensUsed ?? 0),
+              exceeded:
+                input.goalBudgetExceeded ??
+                (activeGoalForBudget?.status === "budget_limited" ||
+                  (activeGoalForBudget?.status !== "complete" &&
+                    Math.max(usage.totalTokens, activeGoalForBudget?.tokensUsed ?? 0) >=
+                      goalTokenBudget))
+            }
+          : undefined
+      const extraGoalBudget = goalBudgetState !== undefined ? { goalBudget: goalBudgetState } : {}
+      const extraPartialProgress =
+        input.partialProgress !== undefined ? { partialProgress: input.partialProgress } : {}
       if (isJsonEnvelope) {
         emitJsonEnvelope({
           schemaVersion: HEADLESS_SCHEMA_VERSION,
@@ -652,11 +726,13 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           model: ep.model,
           text: input.text,
           ...extraStructured,
-          turns: turnsExecuted,
+          turns: reportedTurns,
           usage,
           estimatedCostUsd,
           ...extraBudget,
           ...extraWorktree,
+          ...extraGoalBudget,
+          ...extraPartialProgress,
           stopReason: input.stopReason,
           ...extraError
         })
@@ -678,11 +754,13 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             sessionId: String(session.getSessionId()),
             text: input.text,
             ...extraStructured,
-            turns: turnsExecuted,
+            turns: reportedTurns,
             usage,
             estimatedCostUsd,
             ...extraBudget,
             ...extraWorktree,
+            ...extraGoalBudget,
+            ...extraPartialProgress,
             stopReason: input.stopReason,
             ...extraError
           })
@@ -690,26 +768,56 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       }
     }
 
-    const emitAbortedAndReturn = (): number => {
+    const emitAbortedAndReturn = (abortDetail?: string): number => {
       const code = receivedSignal ? SIGNAL_EXIT_CODES[receivedSignal] : 130
+      const activeGoal = session.getGoalStore().getGoal()
+      if (
+        activeGoal &&
+        (activeGoal.status === "active" || activeGoal.status === "pending_verification")
+      ) {
+        session.getGoalStore().setStatus("paused", abortDetail ?? "Aborted mid-goal")
+      }
+      const activeRsi = session.getRsiStore().getLoop()
+      if (activeRsi && activeRsi.status === "active") {
+        session.getRsiStore().setStatus("paused")
+      }
+      const partialProgress = buildGoalPartialProgress()
+      const errMsg = abortDetail ?? `Aborted (${receivedSignal ?? "ABORT"})`
       if (isStreamJson) {
         emitNdjson({
           schemaVersion: HEADLESS_SCHEMA_VERSION,
           type: "aborted",
           signal: receivedSignal ?? "ABORT",
-          exitCode: code
+          exitCode: code,
+          ...(partialProgress !== undefined ? { partialProgress } : {})
         })
+        if (partialProgress !== undefined) {
+          emitTerminalResult({
+            ok: false,
+            exitCode: code,
+            text: lastTurnText,
+            stopReason: "aborted",
+            error: errMsg,
+            partialProgress,
+            useActiveEndpoint: true
+          })
+        }
       } else if (isJsonEnvelope) {
         emitTerminalResult({
           ok: false,
           exitCode: code,
           text: lastTurnText,
           stopReason: "aborted",
-          error: `Aborted (${receivedSignal ?? "ABORT"})`,
+          error: errMsg,
+          partialProgress,
           useActiveEndpoint: true
         })
       } else {
-        writeStderr(`\nAborted${receivedSignal ? ` (${receivedSignal})` : ""}.\n`)
+        const progressNote =
+          partialProgress !== undefined
+            ? ` Partial progress preserved (${partialProgress.roundsCompleted} round(s), ${partialProgress.modifiedFiles.length} modified file(s), ${partialProgress.passingChecks.length} passing check(s)).`
+            : ""
+        writeStderr(`\nAborted${receivedSignal ? ` (${receivedSignal})` : ""}.${progressNote}\n`)
         const wtInfo = resolveWorktreeOnExit(code)
         if (wtInfo !== undefined) writeStderr(formatHeadlessWorktreeNotice(wtInfo))
       }
@@ -951,6 +1059,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       }
 
       const runWrapupTurn = async (wrapupPrompt: string): Promise<void> => {
+        turnsExecuted += 1
         await runHeadlessBoundary(
           session.streamTurn(wrapupPrompt, { fetchImpl: turnFetch }).pipe(
             Stream.runForEach((event: ChatTurnEvent) =>
@@ -1082,8 +1191,41 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           return emitBudgetExceededAndReturn("max_turns")
         }
 
+        if (goalTokenBudget !== undefined) {
+          const currentGoal = session.getGoalStore().getGoal()
+          const currentTokens = getCurrentUsageAndCost().usage.totalTokens
+          if (
+            currentGoal &&
+            (currentGoal.status === "active" || currentGoal.status === "pending_verification") &&
+            currentTokens >= goalTokenBudget
+          ) {
+            const deltaToAccount = Math.max(0, currentTokens - currentGoal.tokensUsed)
+            const accounted = session.getGoalStore().accountTurnUsage({
+              tokensDelta: deltaToAccount,
+              elapsedSeconds: 0,
+              emptyResponse: false
+            })
+            const limitedGoal = accounted.goal ?? session.getGoalStore().setStatus("budget_limited")
+            terminalStopReason = "goal_budget"
+            if (isStreamJson) {
+              emitNdjson({
+                schemaVersion: HEADLESS_SCHEMA_VERSION,
+                type: "goal_budget_limited",
+                goal: limitedGoal ?? currentGoal
+              })
+            } else if (outputFormat === "text") {
+              writeStderr(
+                `[goal budget_limited: ${currentTokens.toLocaleString("en-US")} / ${goalTokenBudget.toLocaleString("en-US")} tokens]\n`
+              )
+            }
+            currentPrompt = undefined
+            break
+          }
+        }
+
         const PREFLIGHT_MIN_OUTPUT_TOKENS = 64
-        const statsBefore = session.getStats()
+        const statsBefore = session.getExportStats()
+        const modelRoundsBeforeTurn = session.getExecutedModelRounds()
         const spentBeforeTurnUsd = computeCostUsd(
           statsBefore.totalInputTokens,
           statsBefore.totalOutputTokens
@@ -1107,6 +1249,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         let turnText = ""
         let streamedOutputChars = 0
         let streamBudgetAbort: { readonly estimatedUsd: number } | undefined
+        let goalBudgetStreamAbort: { readonly usedTokens: number } | undefined
         turnsExecuted += 1
         writeCliDebugLog("turn", `turn #${turnsExecuted} start`, {
           headless: true,
@@ -1128,15 +1271,16 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             .streamTurn(currentPrompt, {
               fetchImpl: turnFetch,
               signal: perTurnAbort.signal,
+              commitPartialOnAbort: Boolean(options.goal || options.rsi),
               onApprovalRequest: buildBidirectionalApprovalHandler(perTurnAbort.signal)
             })
             .pipe(
               Stream.runForEach((event: ChatTurnEvent) =>
                 Effect.sync(() => {
-                  if (streamBudgetAbort !== undefined) {
+                  if (streamBudgetAbort !== undefined || goalBudgetStreamAbort !== undefined) {
                     return
                   }
-                  if (maxBudgetUsdCap !== undefined) {
+                  if (maxBudgetUsdCap !== undefined || goalTokenBudget !== undefined) {
                     if (ChatTurnEvent.guards.Delta(event)) {
                       streamedOutputChars += event.text.length
                     } else if (ChatTurnEvent.guards.ReasoningDelta(event)) {
@@ -1144,7 +1288,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
                     } else if (ChatTurnEvent.guards.ToolCallDraft(event)) {
                       streamedOutputChars += event.deltaChars
                     }
-                    const liveStats = session.getStats()
+                    const liveStats = session.getExportStats()
                     const liveInputTokens = Math.max(
                       liveStats.totalInputTokens,
                       statsBefore.totalInputTokens + preflightInputTokens
@@ -1153,11 +1297,45 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
                       liveStats.totalOutputTokens,
                       statsBefore.totalOutputTokens + Math.ceil(streamedOutputChars / 3.8)
                     )
-                    const liveEstimatedUsd = computeCostUsd(liveInputTokens, liveOutputTokens)
-                    if (liveEstimatedUsd > maxBudgetUsdCap) {
-                      streamBudgetAbort = { estimatedUsd: liveEstimatedUsd }
-                      perTurnAbort.abort()
-                      return
+                    if (maxBudgetUsdCap !== undefined) {
+                      const liveEstimatedUsd = computeCostUsd(liveInputTokens, liveOutputTokens)
+                      if (liveEstimatedUsd > maxBudgetUsdCap) {
+                        streamBudgetAbort = { estimatedUsd: liveEstimatedUsd }
+                        perTurnAbort.abort()
+                        return
+                      }
+                    }
+                    const isStreamingGenEvent =
+                      ChatTurnEvent.guards.Delta(event) ||
+                      ChatTurnEvent.guards.ReasoningDelta(event) ||
+                      ChatTurnEvent.guards.ToolCallDraft(event)
+                    if (goalTokenBudget !== undefined) {
+                      const liveGoal = session.getGoalStore().getGoal()
+                      if (
+                        liveGoal &&
+                        (liveGoal.status === "active" ||
+                          liveGoal.status === "pending_verification")
+                      ) {
+                        const streamedDeltaTokens = Math.ceil(streamedOutputChars / 3.8)
+                        const liveStreamingTokens =
+                          statsBefore.totalInputTokens +
+                          statsBefore.totalOutputTokens +
+                          streamedDeltaTokens
+                        const liveCompletedTokens =
+                          liveStats.totalInputTokens + liveStats.totalOutputTokens
+                        const crossedMidStream =
+                          isStreamingGenEvent && liveStreamingTokens >= goalTokenBudget
+                        const crossedBetweenTools =
+                          ChatTurnEvent.guards.ToolCallResult(event) &&
+                          liveCompletedTokens >= goalTokenBudget
+                        if (crossedMidStream || crossedBetweenTools) {
+                          goalBudgetStreamAbort = {
+                            usedTokens: Math.max(liveStreamingTokens, liveCompletedTokens)
+                          }
+                          perTurnAbort.abort()
+                          return
+                        }
+                      }
                     }
                   }
                   if (ChatTurnEvent.guards.Delta(event)) {
@@ -1197,6 +1375,52 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           })
         }
 
+        if (goalBudgetStreamAbort !== undefined) {
+          if (outputFormat === "text" && wroteText) {
+            writeStdout("\n")
+            wroteText = false
+          }
+          const currentGoal = session.getGoalStore().getGoal()
+          const statsAtAbort = session.getExportStats()
+          const totalUsed = Math.max(
+            goalBudgetStreamAbort.usedTokens,
+            statsAtAbort.totalInputTokens + statsAtAbort.totalOutputTokens
+          )
+          const deltaToAccount = Math.max(0, totalUsed - (currentGoal?.tokensUsed ?? 0))
+          const accounted = session.getGoalStore().accountTurnUsage({
+            tokensDelta: deltaToAccount,
+            elapsedSeconds: Math.max(0, Math.round((Date.now() - turnStartedAt) / 1000)),
+            emptyResponse: false
+          })
+          const limitedGoal = accounted.goal ?? session.getGoalStore().setStatus("budget_limited")
+          terminalStopReason = "goal_budget"
+          if (isStreamJson) {
+            emitNdjson({
+              schemaVersion: HEADLESS_SCHEMA_VERSION,
+              type: "goal_budget_limited",
+              goal: limitedGoal ?? currentGoal ?? null
+            })
+          } else if (outputFormat === "text") {
+            writeStderr(
+              `[goal budget_limited: stopped mid-turn at ${totalUsed.toLocaleString("en-US")} / ${goalTokenBudget!.toLocaleString("en-US")} tokens]\n`
+            )
+          }
+          const partialProgress = buildGoalPartialProgress()
+          if (isMachineOutput) {
+            emitTerminalResult({
+              ok: false,
+              exitCode: 1,
+              text: lastTurnText,
+              stopReason: "goal_budget",
+              error: `Exceeded --goal-budget limit (${totalUsed.toLocaleString("en-US")} >= ${goalTokenBudget!.toLocaleString("en-US")} tokens).`,
+              goalBudgetExceeded: true,
+              partialProgress,
+              useActiveEndpoint: true
+            })
+          }
+          return 1
+        }
+
         if (isBidirectional && activeTurnInterruptedByControl && !processAbort.signal.aborted) {
           activeTurnInterruptedByControl = false
           if (isStreamJson) {
@@ -1216,12 +1440,16 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         }
 
         if (!exit.ok) {
+          if (isTurnAbortError(exit.error.message)) {
+            return emitAbortedAndReturn(exit.error.message)
+          }
           if (session.getGoalStore().getGoal()?.status === "active") {
             session.getGoalStore().setStatus("blocked")
           }
           if (session.getRsiStore().getLoop()?.status === "active") {
             session.getRsiStore().setStatus("blocked")
           }
+          const partialProgress = buildGoalPartialProgress()
           if (isMachineOutput) {
             emitTerminalResult({
               ok: false,
@@ -1229,6 +1457,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
               text: lastTurnText,
               stopReason: "error",
               error: exit.error.message,
+              partialProgress,
               emitNdjsonError: true,
               emitNdjsonResult: false
             })
@@ -1255,7 +1484,8 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           }
         }
 
-        const statsAfter = session.getStats()
+        const statsAfter = session.getExportStats()
+        const roundsInThisTurn = Math.max(1, session.getExecutedModelRounds() - modelRoundsBeforeTurn)
         const tokensDelta =
           statsAfter.totalInputTokens +
           statsAfter.totalOutputTokens -
@@ -1290,6 +1520,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         }
 
         if (nextStep.kind === "goal-budget-wrapup") {
+          terminalStopReason = "goal_budget"
           if (isStreamJson) {
             emitNdjson({
               schemaVersion: HEADLESS_SCHEMA_VERSION,
@@ -1297,9 +1528,15 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
               goal: nextStep.goal
             })
           } else if (outputFormat === "text") {
-            writeStderr(`[goal budget_limited — running wrap-up summary]\n`)
+            writeStderr(
+              roundsInThisTurn <= 1
+                ? `[goal budget_limited — running wrap-up summary]\n`
+                : `[goal budget_limited (${nextStep.goal.tokensUsed.toLocaleString("en-US")} / ${(nextStep.goal.tokenBudget ?? 0).toLocaleString("en-US")} tok) — stopping]\n`
+            )
           }
-          await runWrapupTurn(nextStep.prompt)
+          if (roundsInThisTurn <= 1) {
+            await runWrapupTurn(nextStep.prompt)
+          }
           currentPrompt = await pullNextBidirectionalPrompt()
           continue
         }
@@ -1376,16 +1613,22 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
               if (maxTurnsCap !== undefined && turnsExecuted >= maxTurnsCap) {
                 return emitBudgetExceededAndReturn("max_turns")
               }
+              const failedReasons = verification.failedRequirements.map((r) =>
+                r.observation?.summary
+                  ? `${r.requirement.text}: ${r.observation.summary}`
+                  : r.requirement.text
+              )
               if (isStreamJson) {
                 emitNdjson({
                   schemaVersion: HEADLESS_SCHEMA_VERSION,
                   type: "verification_repair",
                   failedCount: verification.failedRequirements.length,
-                  verdict: verification.receipt.verdict
+                  verdict: verification.receipt.verdict,
+                  ...(failedReasons.length > 0 ? { reasons: failedReasons } : {})
                 })
               } else if (outputFormat === "text") {
                 writeStderr(
-                  `[system one verification: ${verification.failedRequirements.length} unmet requirement(s) — running 1 bounded repair pass]\n`
+                  `[system one verification: ${verification.failedRequirements.length} unmet requirement(s)${failedReasons.length > 0 ? ` (${failedReasons.join("; ")})` : ""} — running 1 bounded repair pass]\n`
                 )
               }
               currentPrompt = verification.repairPrompt
@@ -1533,11 +1776,17 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       }
 
       if (isMachineOutput) {
+        const finalGoal = session.getGoalStore().getGoal()
+        const endedByGoalBudget =
+          terminalStopReason === "goal_budget" || finalGoal?.status === "budget_limited"
         emitTerminalResult({
           ok: true,
           exitCode: 0,
           text: lastTurnText,
-          stopReason: "end_turn",
+          stopReason: endedByGoalBudget ? "goal_budget" : terminalStopReason,
+          ...(endedByGoalBudget
+            ? { goalBudgetExceeded: true, partialProgress: buildGoalPartialProgress() }
+            : {}),
           includeStructuredOutput: true,
           useActiveEndpoint: true
         })
@@ -1548,6 +1797,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
 
       return 0
     } finally {
+      unsubGoalVerificationRejected?.()
       if (tbenchController) {
         await tbenchController.stopActiveSession().catch(() => null)
       }

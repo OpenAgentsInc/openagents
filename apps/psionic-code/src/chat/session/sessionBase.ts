@@ -404,6 +404,7 @@ export class ChatSessionBase {
       }
     | undefined = undefined
   protected turns = 0
+  protected executedModelRounds = 0
   protected totalInputTokens = 0
   protected totalOutputTokens = 0
   protected totalCachedInputTokens = 0
@@ -895,6 +896,13 @@ export class ChatSessionBase {
       runSessionEffectPromise: (eff) => this.runEngineEffectPromise(eff),
       onApplyConfigSetting: (key, value) => applySessionConfigSetting(this as any, key, value),
       isToolAllowedByPlugins: (toolName) => this.getActivePluginSnapshot().isToolAllowed(toolName),
+      onGoalVerifierCompleted: (outcome) => {
+        this.executedModelRounds += Math.max(1, outcome.roundsExecuted ?? 1)
+        if (outcome.usage) {
+          this.totalInputTokens += Math.max(0, outcome.usage.inputTokens)
+          this.totalOutputTokens += Math.max(0, outcome.usage.outputTokens)
+        }
+      },
       ...(sessionOptions?.runGoalVerificationCommand !== undefined
         ? { runGoalVerificationCommand: sessionOptions.runGoalVerificationCommand }
         : {}),
@@ -1439,6 +1447,9 @@ export class ChatSessionBase {
       totalInputTokens: this.totalInputTokens,
       totalOutputTokens: this.totalOutputTokens
     }
+  }
+  getExecutedModelRounds(): number {
+    return this.executedModelRounds
   }
   getSessionId(): SessionId {
     return this.transcript?.sessionId ?? this.workspaceSessionId

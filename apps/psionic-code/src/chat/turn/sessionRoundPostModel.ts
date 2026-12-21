@@ -285,6 +285,8 @@ export function completeDrivenModelRound(ctx: {
       })
     }
 
+    host.incrementModelRounds?.(1)
+
     if (done.text.trim().length > 0 && done.finishReason !== "output_loop") {
       state.lastNonEmptyText =
         roundWireVersion === 2 ? done.text : stripTrailingRepetitionLoop(done.text)
@@ -1231,6 +1233,31 @@ export function completeDrivenModelRound(ctx: {
         forcedSynthesis: false,
         schedulePostTurnWork: true
       })
+    }
+
+    const activeGoalAfterRound = host.getActiveGoal?.()
+    if (
+      activeGoalAfterRound !== undefined &&
+      activeGoalAfterRound.tokenBudget !== undefined &&
+      (activeGoalAfterRound.status === "active" ||
+        activeGoalAfterRound.status === "pending_verification")
+    ) {
+      const liveGoalTokens = Math.max(
+        activeGoalAfterRound.tokensUsed + state.totalInput + state.totalOutput,
+        host.getGoalBudgetLiveTokens?.() ?? 0
+      )
+      if (liveGoalTokens >= activeGoalAfterRound.tokenBudget) {
+        return makeDoneStep({
+          finalText:
+            state.lastNonEmptyText.trim().length > 0
+              ? state.lastNonEmptyText
+              : `Stopped: goal token budget reached (${liveGoalTokens.toLocaleString("en-US")} / ${activeGoalAfterRound.tokenBudget.toLocaleString("en-US")} tokens).`,
+          reasoning: "",
+          round,
+          forcedSynthesis: false,
+          schedulePostTurnWork: false
+        })
+      }
     }
 
     return {

@@ -286,9 +286,62 @@ export function runSessionReadOnlyVerifySubagent(
       { role: "user", content: req.verificationPrompt }
     ]
     let lastReply = ""
+    let lastReasoning = ""
+    let roundsExecuted = 0
+    let verifyInputTokens = 0
+    let verifyOutputTokens = 0
+    let lastRoundHadToolCalls = false
+    const traceEntries: Array<string> = []
+    const recordTrace = (entry: string): void => {
+      const compact = entry.replace(/\s+/g, " ").trim()
+      if (compact.length === 0) return
+      traceEntries.push(compact.length > 220 ? `${compact.slice(0, 219)}…` : compact)
+      if (traceEntries.length > 10) traceEntries.shift()
+    }
+    const buildConcreteOutcome = (rawText: string): VerifySubagentOutcome => {
+      const verdict = parseVerifySubagentVerdict(rawText)
+      if (verdict.passed) {
+        flushVerifiedGateReceipts()
+      }
+      let summary = verdict.summary
+      let gaps = [...verdict.gaps]
+      if (!verdict.passed && gaps.length === 0) {
+        if (summary.length > 0) {
+          gaps = [summary.slice(0, 500)]
+        } else {
+          const parts: Array<string> = [
+            `Verify subagent did not emit [VERIFY_PASSED] after ${roundsExecuted} round(s) (reads=${verifierReadCount}, bashChecks=${verifierBashCheckCount}).`
+          ]
+          if (lastReasoning.trim().length > 0) {
+            parts.push(`Verifier reasoning: ${lastReasoning.trim().slice(0, 400)}`)
+          }
+          if (traceEntries.length > 0) {
+            parts.push(`Observed checks: ${traceEntries.slice(-4).join(" | ")}`)
+          }
+          const diag = parts.join(" ")
+          summary = diag
+          gaps = [diag]
+        }
+      }
+      return {
+        passed: verdict.passed,
+        summary,
+        verifierReadCount,
+        verifierBashCheckCount,
+        gaps,
+        roundsExecuted,
+        ...(verifyInputTokens > 0 || verifyOutputTokens > 0
+          ? { usage: { inputTokens: verifyInputTokens, outputTokens: verifyOutputTokens } }
+          : {})
+      } satisfies VerifySubagentOutcome
+    }
+
     for (let round = 0; round < MAX_VERIFY_SUBAGENT_ROUNDS; round += 1) {
       let roundText = ""
+      let roundReasoning = ""
+      let roundThoughtSignature: string | undefined
       let roundCalls: ReadonlyArray<ChatToolCall> = []
+      roundsExecuted += 1
       yield* streamChatTurn(endpoint, messages, {
         tools: wireTools,
         reasoningEffort: "medium",
@@ -301,32 +354,42 @@ export function runSessionReadOnlyVerifySubagent(
           Effect.sync(() => {
             if (ChatTurnEvent.guards.Delta(ev)) {
               roundText += ev.text
+            } else if (ChatTurnEvent.guards.ReasoningDelta(ev)) {
+              roundReasoning += ev.text
             } else if (ChatTurnEvent.guards.Done(ev)) {
               if (ev.text.trim().length > 0) {
                 roundText = ev.text
+              }
+              if (ev.reasoning.trim().length > 0) {
+                roundReasoning = ev.reasoning
+              }
+              if (ev.thoughtSignature) {
+                roundThoughtSignature = ev.thoughtSignature
+              }
+              if (ev.usage) {
+                verifyInputTokens += Math.max(0, ev.usage.inputTokens)
+                verifyOutputTokens += Math.max(0, ev.usage.outputTokens)
               }
               roundCalls = ev.toolCalls ?? []
             }
           })
         )
       )
-      lastReply = roundText
+      if (roundText.trim().length > 0) {
+        lastReply = roundText
+      }
+      if (roundReasoning.trim().length > 0) {
+        lastReasoning = roundReasoning
+      }
+      lastRoundHadToolCalls = roundCalls.length > 0
       if (roundCalls.length === 0) {
-        const verdict = parseVerifySubagentVerdict(roundText)
-        if (verdict.passed) {
-          flushVerifiedGateReceipts()
-        }
-        return {
-          passed: verdict.passed,
-          summary: verdict.summary,
-          verifierReadCount,
-          verifierBashCheckCount,
-          gaps: verdict.gaps
-        } satisfies VerifySubagentOutcome
+        return buildConcreteOutcome(roundText)
       }
       messages.push({
         role: "assistant",
         content: roundText,
+        ...(roundReasoning.length > 0 ? { reasoningContent: roundReasoning } : {}),
+        ...(roundThoughtSignature ? { thoughtSignature: roundThoughtSignature } : {}),
         toolCalls: roundCalls.map((c) => ({ ...c }))
       })
       for (const call of roundCalls) {
@@ -337,6 +400,10 @@ export function runSessionReadOnlyVerifySubagent(
               ok: false,
               content: `Tool '${call.name}' is prohibited for read-only 'verify' subagent.`
             }
+        const argSummary = targetTool ? targetTool.summarizeArgs(call.arguments) : call.arguments
+        recordTrace(
+          `${call.name}(${argSummary.slice(0, 80)}) -> ${out.ok ? "ok" : `error: ${out.content.slice(0, 120)}`}`
+        )
         messages.push({
           role: "tool",
           toolCallId: call.id,
@@ -345,17 +412,57 @@ export function runSessionReadOnlyVerifySubagent(
         })
       }
     }
-    const fallbackVerdict = parseVerifySubagentVerdict(lastReply)
-    if (fallbackVerdict.passed) {
-      flushVerifiedGateReceipts()
+
+    // If the tool loop exhausted its round cap while still issuing tool calls (or produced
+    // an empty reply), run ONE final tool-less synthesis round so the verifier always emits
+    // an explicit `[VERIFY_PASSED]` or `[VERIFY_FAILED]` verdict with concrete reasons.
+    if (lastRoundHadToolCalls || lastReply.trim().length === 0) {
+      messages.push({
+        role: "user",
+        content:
+          "Verification tool round limit reached. Based ONLY on the files you read and checks you executed above, output your final verdict now: conclude with `[VERIFY_PASSED]` if direct evidence proves every requirement passes, or `[VERIFY_FAILED]` followed by concise bulleted gaps specifying exactly what failed (expected vs actual / exact file or command evidence)."
+      })
+      let synthText = ""
+      let synthReasoning = ""
+      roundsExecuted += 1
+      yield* streamChatTurn(endpoint, messages, {
+        tools: [],
+        reasoningEffort: "medium",
+        homeDir: deps.homeDir,
+        retry: BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS,
+        signal: req.signal,
+        fetchImpl: deps.getActiveTurnFetchImpl() ?? deps.hookFetchImpl
+      }).pipe(
+        Stream.runForEach((ev) =>
+          Effect.sync(() => {
+            if (ChatTurnEvent.guards.Delta(ev)) {
+              synthText += ev.text
+            } else if (ChatTurnEvent.guards.ReasoningDelta(ev)) {
+              synthReasoning += ev.text
+            } else if (ChatTurnEvent.guards.Done(ev)) {
+              if (ev.text.trim().length > 0) {
+                synthText = ev.text
+              }
+              if (ev.reasoning.trim().length > 0) {
+                synthReasoning = ev.reasoning
+              }
+              if (ev.usage) {
+                verifyInputTokens += Math.max(0, ev.usage.inputTokens)
+                verifyOutputTokens += Math.max(0, ev.usage.outputTokens)
+              }
+            }
+          })
+        )
+      )
+      if (synthText.trim().length > 0) {
+        lastReply = synthText
+      }
+      if (synthReasoning.trim().length > 0) {
+        lastReasoning = synthReasoning
+      }
     }
-    return {
-      passed: fallbackVerdict.passed,
-      summary: fallbackVerdict.summary,
-      verifierReadCount,
-      verifierBashCheckCount,
-      gaps: fallbackVerdict.gaps
-    } satisfies VerifySubagentOutcome
+
+    return buildConcreteOutcome(lastReply)
   }).pipe(
     Effect.catch((err) =>
       Effect.succeed<VerifySubagentOutcome>({

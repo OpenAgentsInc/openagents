@@ -82,6 +82,21 @@ export interface VerifySubagentOutcome {
   readonly verifierReadCount: number
   readonly verifierBashCheckCount: number
   readonly gaps?: ReadonlyArray<string> | undefined
+  readonly roundsExecuted?: number | undefined
+  readonly usage?:
+    | {
+        readonly inputTokens: number
+        readonly outputTokens: number
+      }
+    | undefined
+}
+
+export interface GoalVerificationRejectedEvent {
+  readonly goalId: string
+  readonly preview: string
+  readonly message: string
+  readonly gaps: ReadonlyArray<GoalVerificationGap>
+  readonly snapshotDigest?: string | undefined
 }
 
 export interface CreateGoalOptions {
@@ -201,6 +216,9 @@ export class GoalStore {
   private readonly certifiedDigests = new Map<string, boolean>()
   private readonly gateCache = new GoalVerificationGateCache()
   private readonly listeners = new Set<() => void>()
+  private readonly verificationRejectedListeners = new Set<
+    (event: GoalVerificationRejectedEvent) => void
+  >()
 
   constructor(options: GoalStoreOptions) {
     this.sessionId = options.sessionId
@@ -397,6 +415,35 @@ export class GoalStore {
     this.listeners.add(listener)
     return () => {
       this.listeners.delete(listener)
+    }
+  }
+
+  subscribeVerificationRejected(
+    listener: (event: GoalVerificationRejectedEvent) => void
+  ): () => void {
+    this.verificationRejectedListeners.add(listener)
+    return () => {
+      this.verificationRejectedListeners.delete(listener)
+    }
+  }
+
+  private emitVerificationRejected(event: GoalVerificationRejectedEvent): void {
+    if (this.eventBus) {
+      this.eventBus.publishSync({
+        sessionId: this.sessionId,
+        kind: "state.updated",
+        payload: {
+          type: "goal.verification_rejected",
+          goalId: event.goalId,
+          preview: event.preview,
+          message: event.message,
+          gaps: event.gaps,
+          ...(event.snapshotDigest !== undefined ? { snapshotDigest: event.snapshotDigest } : {})
+        }
+      })
+    }
+    for (const listener of this.verificationRejectedListeners) {
+      listener(event)
     }
   }
 
@@ -927,12 +974,32 @@ export class GoalStore {
       self.persistCurrent()
       self.notify()
       input.onTransition?.("active", reverted)
+      const detailedMessage = gaps
+        .map((g) => (g.detail && g.detail.trim().length > 0 ? `${g.summary} Details: ${g.detail.trim()}` : g.summary))
+        .join(" ")
+      const firstSpecific = (gaps[0]?.detail ?? gaps[0]?.summary ?? "")
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find((line) => line.length > 0)
+      const enrichedPreview =
+        firstSpecific && firstSpecific !== preview && !preview.includes(firstSpecific)
+          ? `${preview}: ${firstSpecific.length > 100 ? `${firstSpecific.slice(0, 99)}…` : firstSpecific}`
+          : preview
+      self.emitVerificationRejected({
+        goalId: reverted.goalId,
+        preview: enrichedPreview,
+        message: detailedMessage,
+        gaps: [...gaps],
+        ...(gaps[0]?.snapshotDigest !== undefined
+          ? { snapshotDigest: gaps[0].snapshotDigest }
+          : {})
+      })
       return {
         ok: false,
         goal: reverted,
         status: "active",
-        preview,
-        message: gaps.map((g) => g.summary).join(" "),
+        preview: enrichedPreview,
+        message: detailedMessage,
         deduplicated,
         gaps
       }
@@ -1335,13 +1402,20 @@ export class GoalStore {
 
       if (!outcome.passed) {
         const rawGapDetail =
-          outcome.gaps && outcome.gaps.length > 0 ? outcome.gaps.join("\n") : outcome.summary
+          outcome.gaps && outcome.gaps.length > 0
+            ? outcome.gaps.join("\n")
+            : outcome.summary.trim().length > 0
+              ? outcome.summary.trim()
+              : `Verify subagent did not emit [VERIFY_PASSED] (reads=${outcome.verifierReadCount}, bashChecks=${outcome.verifierBashCheckCount}, rounds=${outcome.roundsExecuted ?? 1}).`
+        const cleanDetail =
+          truncateGapDetail(rawGapDetail) ??
+          `Verify subagent did not emit [VERIFY_PASSED] (reads=${outcome.verifierReadCount}, bashChecks=${outcome.verifierBashCheckCount}).`
         return rejectToActive("verifier rejected completion", [
           {
             code: "verifier_rejected",
             summary: "Independent read-only verify subagent found unmet requirements.",
             snapshotDigest: currentDigest,
-            ...(truncateGapDetail(rawGapDetail) ? { detail: truncateGapDetail(rawGapDetail)! } : {})
+            detail: cleanDetail
           }
         ])
       }

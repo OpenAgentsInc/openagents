@@ -998,8 +998,17 @@ export function executeSingleToolCall(
       const mutatedTargets =
         resolvedMutatedTargetPaths ?? (resolvedMutatedTargetPath ? [resolvedMutatedTargetPath] : [])
       if (output.ok && output.mutated && mutatedTargets.length > 0) {
+        let canonicalCwd = callToolContext.cwd
+        try {
+          canonicalCwd = fs.realpathSync(callToolContext.cwd)
+        } catch {
+          // Keep raw cwd if unavailable
+        }
         for (const mp of mutatedTargets) {
-          const rel = path.relative(callToolContext.cwd, mp)
+          let rel = path.relative(callToolContext.cwd, mp)
+          if (rel.startsWith("..") && canonicalCwd !== callToolContext.cwd) {
+            rel = path.relative(canonicalCwd, mp)
+          }
           deps.goalStore.recordFileMutation(rel.startsWith("..") ? mp : rel)
         }
       } else if (

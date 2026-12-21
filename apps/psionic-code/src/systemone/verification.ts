@@ -112,7 +112,17 @@ export function extractRequirements(
   const fileMatches = objective.match(/(?<![A-Za-z0-9_/:])([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.[A-Za-z0-9]{1,8})\b/g) ?? []
   for (const raw of fileMatches) {
     const clean = raw.replace(/^\.\//, "")
-    if (clean.startsWith("http") || clean.endsWith(".com") || clean.endsWith(".org")) continue
+    if (
+      clean.includes("..") ||
+      clean.startsWith(".") ||
+      clean.startsWith("http") ||
+      clean.endsWith(".com") ||
+      clean.endsWith(".org")
+    ) {
+      continue
+    }
+    const ext = clean.slice(clean.lastIndexOf(".") + 1)
+    if (/^\d+$/.test(ext)) continue
     add({
       kind: "file_artifact",
       text: `File artifact '${clean}' exists and reflects the requested change`,

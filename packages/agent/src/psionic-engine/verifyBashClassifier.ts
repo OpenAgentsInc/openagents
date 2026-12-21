@@ -348,6 +348,26 @@ function isForbiddenJsRuntimeCodeExecFlag(arg: string): boolean {
   return false
 }
 
+const SAFE_NODE_TEST_FILE_RE =
+  /(?:^|\/)(?:[^/]+\.(?:test|spec)\.[cm]?[jt]sx?|test[_-][^/]+\.[cm]?[jt]sx?|(?:test|tests|__tests__)\/[^/]+\.[cm]?[jt]sx?)$/i
+
+function isAllowedNodeTestInvocation(args: ReadonlyArray<string>): boolean {
+  if (args.some(isForbiddenJsRuntimeCodeExecFlag)) {
+    return false
+  }
+  if (args.includes("--test")) {
+    return true
+  }
+  const firstPositional = args.find((a) => !a.startsWith("-"))
+  if (!firstPositional) {
+    return false
+  }
+  if (firstPositional.split(/[\\/]/).includes("..")) {
+    return false
+  }
+  return SAFE_NODE_TEST_FILE_RE.test(firstPositional)
+}
+
 function isAllowedVerifyDirectCheckRunner(binBase: string, args: ReadonlyArray<string>): boolean {
   if (binBase === "vitest") {
     return !args.some(
@@ -386,7 +406,7 @@ function isAllowedVerifyDirectCheckRunner(binBase: string, args: ReadonlyArray<s
     )
   }
   if (binBase === "node") {
-    return args.includes("--test") && !args.some(isForbiddenJsRuntimeCodeExecFlag)
+    return isAllowedNodeTestInvocation(args)
   }
   if (binBase === "bun") {
     return (
@@ -461,6 +481,10 @@ function isAllowedVerifySegment(segment: string): {
   const rawBin = unwrapped[0]!
   const binBase = path.basename(rawBin)
   const rest = unwrapped.slice(1)
+
+  if (binBase === "cd" && rest.length === 1 && !rest[0]!.startsWith("-")) {
+    return { allowed: true }
+  }
 
   if (isReadOnlyShellCommand(unwrapped.join(" "))) {
     return { allowed: true }
@@ -707,13 +731,21 @@ export function parseVerifySubagentVerdict(rawText: string): {
   const hasFailed = /\[VERIFY_FAILED\]/i.test(stripped)
   const hasPassed = /\[VERIFY_PASSED\]/i.test(stripped)
   const passed = hasPassed && !hasFailed
-  const gaps = stripped
+  const bulletedGaps = stripped
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => /^(?:[-*•]|\d+[.)])\s+/.test(line))
     .map((line) => line.replace(/^(?:[-*•]|\d+[.)])\s+/, "").trim())
     .filter((line) => line.length > 0)
     .slice(0, 12)
+  const gaps =
+    bulletedGaps.length > 0 || passed
+      ? bulletedGaps
+      : stripped
+          .split(/\r?\n/)
+          .map((line) => line.replace(/\[VERIFY_(?:FAILED|PASSED)\]/gi, "").trim())
+          .filter((line) => line.length > 0)
+          .slice(0, 6)
   return {
     passed,
     summary: stripped,

@@ -474,6 +474,17 @@ export interface TurnLoopHost {
   readonly setHistory: (next: Array<ChatMessage>) => void
   readonly getTurns: () => number
   readonly incrementTurns: () => void
+  readonly incrementModelRounds?: ((count?: number) => void) | undefined
+  readonly getGoalBudgetLiveTokens?: (() => number) | undefined
+  readonly getActiveGoal?:
+    | (() =>
+        | {
+            readonly status: string
+            readonly tokensUsed: number
+            readonly tokenBudget?: number | undefined
+          }
+        | undefined)
+    | undefined
   readonly addTokenUsage: (input: number, output: number, cachedInput?: number) => void
   readonly getSystemPrompt: () => string
   readonly getEffectiveContextWindowTokens: () => number

@@ -86,12 +86,25 @@ export function buildSubagentVerifyRunner(
         fetchImpl: target.fetchImpl
       })
       const parsed = parseVerifySubagentVerdict(res.text)
+      const fallbackDetail =
+        !parsed.passed && parsed.gaps.length === 0 && parsed.summary.length === 0
+          ? `Verify subagent finished without [VERIFY_PASSED] (reads=${res.verifyTrace?.verifierReadCount ?? 0}, bashChecks=${res.verifyTrace?.verifierBashCheckCount ?? 0}, toolsExecuted=${res.toolsExecuted}${res.error ? `, error=${res.error}` : ""}).`
+          : undefined
       return {
         passed: parsed.passed,
-        summary: parsed.summary,
+        summary: parsed.summary || fallbackDetail || "",
         verifierReadCount: res.verifyTrace?.verifierReadCount ?? 0,
         verifierBashCheckCount: res.verifyTrace?.verifierBashCheckCount ?? 0,
-        gaps: parsed.gaps
+        gaps: parsed.gaps.length > 0 ? parsed.gaps : fallbackDetail ? [fallbackDetail] : [],
+        roundsExecuted: Math.max(1, res.toolsExecuted > 0 ? res.toolsExecuted + 1 : 1),
+        ...(res.usage
+          ? {
+              usage: {
+                inputTokens: res.usage.inputTokens,
+                outputTokens: res.usage.outputTokens
+              }
+            }
+          : {})
       } satisfies VerifySubagentOutcome
     })
 }

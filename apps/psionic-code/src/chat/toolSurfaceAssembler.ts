@@ -358,6 +358,7 @@ export interface CreateStaticExtraBuiltinsDeps {
   readonly runGoalVerifySubagent?:
     | ((req: VerifySubagentRequest) => Effect.Effect<VerifySubagentOutcome>)
     | undefined
+  readonly onGoalVerifierCompleted?: ((outcome: VerifySubagentOutcome) => void) | undefined
   readonly isToolAllowedByPlugins?: ((toolName: string) => boolean) | undefined
 }
 export function createStaticExtraBuiltins(deps: CreateStaticExtraBuiltinsDeps): {
@@ -495,9 +496,17 @@ export function createStaticExtraBuiltins(deps: CreateStaticExtraBuiltinsDeps): 
       countOutstandingGoalTasks(deps.taskRuntime.listTasks({ status: "running" }))
     const runVerificationCommand =
       deps.runGoalVerificationCommand ?? executeReadOnlyGoalVerificationCommand
-    const runVerifySubagent =
+    const baseRunVerifySubagent =
       deps.runGoalVerifySubagent ??
       ((req: VerifySubagentRequest) => runSessionReadOnlyVerifySubagent(deps, req))
+    const runVerifySubagent = (req: VerifySubagentRequest): Effect.Effect<VerifySubagentOutcome> =>
+      baseRunVerifySubagent(req).pipe(
+        Effect.tap((outcome) =>
+          Effect.sync(() => {
+            deps.onGoalVerifierCompleted?.(outcome)
+          })
+        )
+      )
     deps.goalStore.bindRuntimeHooks({
       cwd: () => deps.getCwd(),
       getOutstandingBackgroundTasks,
