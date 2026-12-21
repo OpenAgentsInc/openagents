@@ -1047,6 +1047,29 @@ export class ChatSessionControlsBase extends ChatSessionBase {
       { reasoningEffort: this.reasoningEffort }
     )
   }
+  /**
+   * Estimates the input token footprint for the next turn before dispatching to the model,
+   * accounting for active system prompt, serialized wire tools (including `--json-schema` full
+   * tool surface), prior conversation history, and the new user prompt (#14993).
+   */
+  estimateNextTurnPreflightInputTokens(nextUserPrompt: string): number {
+    const sysPrompt = this.getFrozenSystemPrompt() ?? this.getSystemPrompt()
+    const wireTools = this.resolveEffectiveTurnWireTools(this.getVisibleTools())
+    let totalChars = sysPrompt.length + nextUserPrompt.length
+    if (wireTools.length > 0) {
+      totalChars += JSON.stringify(wireTools).length
+    }
+    for (const msg of this.history) {
+      totalChars += msg.content.length + 16
+      if (msg.reasoningContent) totalChars += msg.reasoningContent.length
+      if (msg.toolCalls) {
+        for (const tc of msg.toolCalls) {
+          totalChars += tc.name.length + tc.arguments.length + 24
+        }
+      }
+    }
+    return Math.max(1, Math.ceil(totalChars / 3.8))
+  }
   getCloudAuth(): OpenAgentsStoredAuth | undefined {
     return this.cloudAuth
   }

@@ -37,6 +37,22 @@ export const HeadlessUsageSchema = Schema.Struct({
 })
 export type HeadlessUsage = typeof HeadlessUsageSchema.Type
 
+export const HeadlessBudgetAbortPhaseSchema = Schema.Literals([
+  "preflight",
+  "stream",
+  "post_turn"
+])
+export type HeadlessBudgetAbortPhase = typeof HeadlessBudgetAbortPhaseSchema.Type
+
+export const HeadlessBudgetStateSchema = Schema.Struct({
+  maxUsd: Schema.Number,
+  spentUsd: Schema.Number,
+  estimatedUsd: Schema.optionalKey(Schema.Number),
+  exceeded: Schema.Boolean,
+  abortedAt: Schema.optionalKey(HeadlessBudgetAbortPhaseSchema)
+})
+export type HeadlessBudgetState = typeof HeadlessBudgetStateSchema.Type
+
 export const HeadlessJsonResultSchema = Schema.Struct({
   schemaVersion: Schema.Literal(HEADLESS_SCHEMA_VERSION),
   ok: Schema.Boolean,
@@ -49,6 +65,7 @@ export const HeadlessJsonResultSchema = Schema.Struct({
   turns: Schema.Number,
   usage: HeadlessUsageSchema,
   estimatedCostUsd: Schema.Number,
+  budget: Schema.optionalKey(HeadlessBudgetStateSchema),
   stopReason: Schema.optionalKey(Schema.String),
   error: Schema.optionalKey(Schema.String)
 })
@@ -240,7 +257,9 @@ export const HeadlessNdjsonEvent = Schema.Union([
     turns: Schema.Number,
     maxTurns: Schema.optionalKey(Schema.Number),
     estimatedCostUsd: Schema.Number,
-    maxBudgetUsd: Schema.optionalKey(Schema.Number)
+    maxBudgetUsd: Schema.optionalKey(Schema.Number),
+    abortedAt: Schema.optionalKey(HeadlessBudgetAbortPhaseSchema),
+    budget: Schema.optionalKey(HeadlessBudgetStateSchema)
   }),
   Schema.Struct({
     schemaVersion: SchemaVersionField,
@@ -400,6 +419,7 @@ export const HeadlessNdjsonEvent = Schema.Union([
     turns: Schema.Number,
     usage: HeadlessUsageSchema,
     estimatedCostUsd: Schema.Number,
+    budget: Schema.optionalKey(HeadlessBudgetStateSchema),
     stopReason: Schema.optionalKey(Schema.String),
     error: Schema.optionalKey(Schema.String)
   })

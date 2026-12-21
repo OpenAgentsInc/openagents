@@ -274,7 +274,7 @@ export const SharedFlags = {
           const d = Number.parseFloat(raw.trim().replace(/^\$/, ""))
           if (!Number.isFinite(d) || d <= 0) throw new Error("positive USD number (e.g. 0.50 or $2)")
           return d
-        }, "Maximum estimated USD spend cap in headless mode"),
+        }, "Max estimated USD spend in headless mode: refuses pre-flight (0 calls, no stdout) or aborts mid-stream (~10% est. tolerance, partial stdout) with exit 1; --output-format json includes budget.{maxUsd,spentUsd,estimatedUsd,exceeded,abortedAt}"),
         email: CliFlag.rawOpt("email", "Headless 6-digit Magic Auth email login"),
         oauthProvider: CliFlag.rawOpt("provider", "OAuth provider: authkit, google, or apple"),
         apiKey: CliFlag.rawOpt("api-key", "Save an OpenAgents API key"),

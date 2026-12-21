@@ -33,6 +33,10 @@ import { listAutoConnectablePluginMcpServerNames } from "../plugins/mcpLoader.ts
 import { SIGNAL_EXIT_CODES, ShutdownCoordinator, type ShutdownSignal } from "../runtime/shutdown.ts"
 import { resolveWorkspaceTrustGate } from "../runtime/trust.ts"
 import { loadPolicyManifestFile, type PolicyManifest } from "../systemone/manifest.ts"
+import type {
+  HeadlessBudgetAbortPhase,
+  HeadlessBudgetState
+} from "../modes/streamJsonProtocol.ts"
 import {
   HEADLESS_SCHEMA_VERSION,
   HeadlessControlChannel,
@@ -593,12 +597,28 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       readonly emitNdjsonError?: boolean | undefined
       readonly emitNdjsonResult?: boolean | undefined
       readonly useActiveEndpoint?: boolean | undefined
+      readonly budgetExceeded?: boolean | undefined
+      readonly budgetEstimatedUsd?: number | undefined
+      readonly budgetAbortedAt?: HeadlessBudgetAbortPhase | undefined
     }): void => {
       const { usage, estimatedCostUsd } = getCurrentUsageAndCost()
       const ep = input.useActiveEndpoint ? session.getEndpoint() : endpoint
       const extraStructured =
         input.includeStructuredOutput && structuredOutput !== undefined ? { structuredOutput } : {}
       const extraError = input.error !== undefined ? { error: input.error } : {}
+      const budgetState: HeadlessBudgetState | undefined =
+        maxBudgetUsdCap !== undefined
+          ? {
+              maxUsd: maxBudgetUsdCap,
+              spentUsd: estimatedCostUsd,
+              ...(input.budgetEstimatedUsd !== undefined
+                ? { estimatedUsd: input.budgetEstimatedUsd }
+                : {}),
+              exceeded: input.budgetExceeded ?? estimatedCostUsd > maxBudgetUsdCap,
+              ...(input.budgetAbortedAt !== undefined ? { abortedAt: input.budgetAbortedAt } : {})
+            }
+          : undefined
+      const extraBudget = budgetState !== undefined ? { budget: budgetState } : {}
       if (isJsonEnvelope) {
         emitJsonEnvelope({
           schemaVersion: HEADLESS_SCHEMA_VERSION,
@@ -612,6 +632,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           turns: turnsExecuted,
           usage,
           estimatedCostUsd,
+          ...extraBudget,
           stopReason: input.stopReason,
           ...extraError
         })
@@ -636,6 +657,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             turns: turnsExecuted,
             usage,
             estimatedCostUsd,
+            ...extraBudget,
             stopReason: input.stopReason,
             ...extraError
           })
@@ -792,12 +814,36 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         currentPrompt = firstUser?.prompt
       }
 
-      const emitBudgetExceededAndReturn = (reason: "max_turns" | "max_budget_usd"): number => {
+      const emitBudgetExceededAndReturn = (
+        reason: "max_turns" | "max_budget_usd",
+        budgetMeta?: {
+          readonly abortedAt?: HeadlessBudgetAbortPhase | undefined
+          readonly estimatedUsd?: number | undefined
+          readonly detail?: string | undefined
+        }
+      ): number => {
         const { estimatedCostUsd } = getCurrentUsageAndCost()
+        const effectiveEstimateUsd = budgetMeta?.estimatedUsd ?? estimatedCostUsd
+        const abortedAt = budgetMeta?.abortedAt
         const detail =
-          reason === "max_turns"
+          budgetMeta?.detail ??
+          (reason === "max_turns"
             ? `Exceeded --max-turns limit (${turnsExecuted}/${maxTurnsCap}).`
-            : `Exceeded --max-budget-usd limit ($${estimatedCostUsd.toFixed(6)} > $${maxBudgetUsdCap!.toFixed(6)}).`
+            : abortedAt === "preflight"
+              ? `Refused pre-flight: estimated turn cost ($${effectiveEstimateUsd.toFixed(6)}) exceeds --max-budget-usd limit ($${maxBudgetUsdCap!.toFixed(6)}). No model call made.`
+              : abortedAt === "stream"
+                ? `Aborted mid-stream: estimated spend ($${effectiveEstimateUsd.toFixed(6)}) exceeded --max-budget-usd limit ($${maxBudgetUsdCap!.toFixed(6)}).`
+                : `Exceeded --max-budget-usd limit ($${estimatedCostUsd.toFixed(6)} > $${maxBudgetUsdCap!.toFixed(6)}).`)
+        const budgetState: HeadlessBudgetState | undefined =
+          maxBudgetUsdCap !== undefined
+            ? {
+                maxUsd: maxBudgetUsdCap,
+                spentUsd: estimatedCostUsd,
+                estimatedUsd: effectiveEstimateUsd,
+                exceeded: reason === "max_budget_usd" || estimatedCostUsd > maxBudgetUsdCap,
+                ...(abortedAt !== undefined ? { abortedAt } : {})
+              }
+            : undefined
         if (isStreamJson) {
           emitNdjson({
             schemaVersion: HEADLESS_SCHEMA_VERSION,
@@ -805,8 +851,10 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             reason,
             turns: turnsExecuted,
             ...(maxTurnsCap !== undefined ? { maxTurns: maxTurnsCap } : {}),
-            estimatedCostUsd,
-            ...(maxBudgetUsdCap !== undefined ? { maxBudgetUsd: maxBudgetUsdCap } : {})
+            estimatedCostUsd: effectiveEstimateUsd,
+            ...(maxBudgetUsdCap !== undefined ? { maxBudgetUsd: maxBudgetUsdCap } : {}),
+            ...(abortedAt !== undefined ? { abortedAt } : {}),
+            ...(budgetState !== undefined ? { budget: budgetState } : {})
           })
         }
         if (isMachineOutput) {
@@ -815,7 +863,12 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             exitCode: 1,
             text: lastTurnText,
             stopReason: reason,
-            error: detail
+            error: detail,
+            budgetExceeded:
+              reason === "max_budget_usd" ||
+              (maxBudgetUsdCap !== undefined && estimatedCostUsd > maxBudgetUsdCap),
+            budgetEstimatedUsd: effectiveEstimateUsd,
+            ...(abortedAt !== undefined ? { budgetAbortedAt: abortedAt } : {})
           })
         } else {
           writeStderr(`${detail}\n`)
@@ -999,9 +1052,31 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           return emitBudgetExceededAndReturn("max_turns")
         }
 
-        const turnStartedAt = Date.now()
+        const PREFLIGHT_MIN_OUTPUT_TOKENS = 64
         const statsBefore = session.getStats()
+        const spentBeforeTurnUsd = computeCostUsd(
+          statsBefore.totalInputTokens,
+          statsBefore.totalOutputTokens
+        )
+        const preflightInputTokens =
+          maxBudgetUsdCap !== undefined
+            ? session.estimateNextTurnPreflightInputTokens(currentPrompt)
+            : 0
+        if (maxBudgetUsdCap !== undefined) {
+          const preflightTotalEstimatedUsd =
+            spentBeforeTurnUsd + computeCostUsd(preflightInputTokens, PREFLIGHT_MIN_OUTPUT_TOKENS)
+          if (preflightTotalEstimatedUsd > maxBudgetUsdCap) {
+            return emitBudgetExceededAndReturn("max_budget_usd", {
+              abortedAt: "preflight",
+              estimatedUsd: preflightTotalEstimatedUsd
+            })
+          }
+        }
+
+        const turnStartedAt = Date.now()
         let turnText = ""
+        let streamedOutputChars = 0
+        let streamBudgetAbort: { readonly estimatedUsd: number } | undefined
         turnsExecuted += 1
         writeCliDebugLog("turn", `turn #${turnsExecuted} start`, {
           headless: true,
@@ -1028,6 +1103,33 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             .pipe(
               Stream.runForEach((event: ChatTurnEvent) =>
                 Effect.sync(() => {
+                  if (streamBudgetAbort !== undefined) {
+                    return
+                  }
+                  if (maxBudgetUsdCap !== undefined) {
+                    if (ChatTurnEvent.guards.Delta(event)) {
+                      streamedOutputChars += event.text.length
+                    } else if (ChatTurnEvent.guards.ReasoningDelta(event)) {
+                      streamedOutputChars += event.text.length
+                    } else if (ChatTurnEvent.guards.ToolCallDraft(event)) {
+                      streamedOutputChars += event.deltaChars
+                    }
+                    const liveStats = session.getStats()
+                    const liveInputTokens = Math.max(
+                      liveStats.totalInputTokens,
+                      statsBefore.totalInputTokens + preflightInputTokens
+                    )
+                    const liveOutputTokens = Math.max(
+                      liveStats.totalOutputTokens,
+                      statsBefore.totalOutputTokens + Math.ceil(streamedOutputChars / 3.8)
+                    )
+                    const liveEstimatedUsd = computeCostUsd(liveInputTokens, liveOutputTokens)
+                    if (liveEstimatedUsd > maxBudgetUsdCap) {
+                      streamBudgetAbort = { estimatedUsd: liveEstimatedUsd }
+                      perTurnAbort.abort()
+                      return
+                    }
+                  }
                   if (ChatTurnEvent.guards.Delta(event)) {
                     turnText += event.text
                   } else if (ChatTurnEvent.guards.Done(event)) {
@@ -1053,6 +1155,17 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         activeTurnAbort = undefined
         processAbort.signal.removeEventListener("abort", onProcessAbort)
         lastTurnText = turnText
+
+        if (streamBudgetAbort !== undefined) {
+          if (outputFormat === "text" && wroteText) {
+            writeStdout("\n")
+            wroteText = false
+          }
+          return emitBudgetExceededAndReturn("max_budget_usd", {
+            abortedAt: "stream",
+            estimatedUsd: streamBudgetAbort.estimatedUsd
+          })
+        }
 
         if (isBidirectional && activeTurnInterruptedByControl && !processAbort.signal.aborted) {
           activeTurnInterruptedByControl = false
@@ -1103,7 +1216,10 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         if (maxBudgetUsdCap !== undefined) {
           const { estimatedCostUsd } = getCurrentUsageAndCost()
           if (estimatedCostUsd > maxBudgetUsdCap) {
-            return emitBudgetExceededAndReturn("max_budget_usd")
+            return emitBudgetExceededAndReturn("max_budget_usd", {
+              abortedAt: "post_turn",
+              estimatedUsd: estimatedCostUsd
+            })
           }
         }
 
