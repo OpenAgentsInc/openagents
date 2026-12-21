@@ -15,11 +15,17 @@ export {
 import {
   BUILTIN_SLASH_COMMANDS,
   ComposerSlashCommandName,
+  filterComposerSlashCommands,
+  getComposerSlashCommandPluginId,
+  isComposerSlashCommandEnabled,
   type ComposerSlashCommandDef
 } from "./composer-slash.ts"
 export {
   BUILTIN_SLASH_COMMANDS,
   ComposerSlashCommandName,
+  filterComposerSlashCommands,
+  getComposerSlashCommandPluginId,
+  isComposerSlashCommandEnabled,
   type ComposerSlashCommandDef
 }
 import {
@@ -653,13 +659,25 @@ export const buildMentionPopoverItems = (input: {
   readonly models: ReadonlyArray<{ readonly id: string; readonly label: string; readonly provider: string }>
   readonly externalDelegates?: ReadonlyArray<ComposerExternalDelegate> | undefined
   readonly tbenchTasks?: ReadonlyArray<ComposerTBenchTaskOption> | undefined
+  readonly enabledPluginIds?: ReadonlySet<string> | ReadonlyArray<string> | null | undefined
+  readonly bareModelMode?: boolean | undefined
   readonly limit?: number | undefined
 }): ReadonlyArray<ComposerPopoverItem> => {
   const { trigger } = input
+  if (input.bareModelMode === true) {
+    return []
+  }
+  const activePluginSet: ReadonlySet<string> | undefined =
+    input.enabledPluginIds !== undefined && input.enabledPluginIds !== null
+      ? new Set(Array.from(input.enabledPluginIds, (id) => id.trim().toLowerCase()))
+      : undefined
   const limit = input.limit ?? (trigger.kind === "tbench-arg" ? 200 : 16)
   const delegates = input.externalDelegates ?? []
 
   if (trigger.kind === "tbench-arg") {
+    if (activePluginSet && !filterComposerSlashCommands([{ command: "tbench" }], activePluginSet).length) {
+      return []
+    }
     return buildTBenchArgPopoverItems({
       query: trigger.query,
       suiteFilter: trigger.tbenchSuite,
@@ -672,10 +690,13 @@ export const buildMentionPopoverItems = (input: {
 
   if (trigger.kind === "slash-command") {
     const q = trigger.query.trim().toLowerCase()
-    const baseCommands =
+    const rawCommands =
       trigger.atPromptStart && delegates.length > 0
         ? [...BUILTIN_SLASH_COMMANDS, ...EXTERNAL_DELEGATE_SLASH_COMMANDS]
         : BUILTIN_SLASH_COMMANDS
+    const baseCommands = activePluginSet
+      ? filterComposerSlashCommands(rawCommands, activePluginSet)
+      : rawCommands
     const eligible = trigger.atPromptStart
       ? baseCommands
       : baseCommands.filter(

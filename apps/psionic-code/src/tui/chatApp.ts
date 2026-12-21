@@ -93,18 +93,11 @@ import {
   SplitFooterController, buildSplitFooterRendererInit, shutdownSplitFooterRenderer
 } from "./splitFooter/index.ts"
 import { clampThemeToColorDepth, detectTerminalColorDepth, resolveThemePreset, type PsionicThemeTokens, type ThemePreferenceName, type ThemePresetName } from "./theme.ts"
-import {
-  TodoOverlayController,
-  createTodosModalDescriptor,
-  renderTodosModal
-} from "./todoOverlay.ts"
+import { TodoOverlayController, createTodosModalDescriptor, renderTodosModal } from "./todoOverlay.ts"
 import { createToolCallRenderable, renderToolCall, type ToolRenderInput } from "./toolRenderers.ts"
 import { ChatAppToolStreamManager, createTranscriptController } from "./transcriptController.ts"
-import {
-  connectTuiClientSession,
-  createUnconnectedSlashController,
-  type ClientServerBridgeLike
-} from "./clientSession.ts"
+import { connectTuiClientSession, createUnconnectedSlashController, type ClientServerBridgeLike } from "./clientSession.ts"
+import { isHostSlashCommandEnabled } from "../plugins/coreCommandContributors.ts"
 import { PluginTuiSlotRegistry } from "./pluginSlots.ts"
 import { createUiEffectRunner, type UiEffectRunner } from "./uiEffectRunner.ts"
 
@@ -2379,9 +2372,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   const executeSafeImmediateSlashCommand = async (trimmed: string): Promise<void> => {
-    if (/^\/(?:rewind|undo)\s*$/i.test(trimmed)) { openRewindModal(); return }
-    if (/^\/status\s*$/i.test(trimmed) && (await wave3Modals.openModalAsync("config", { initialTab: "status" }))) return
-    if (/^\/usage\s*$/i.test(trimmed) && (await wave3Modals.openModalAsync("config", { initialTab: "usage" }))) return
+    if (isHostSlashCommandEnabled("rewind", session) && /^\/(?:rewind|undo)\s*$/i.test(trimmed)) { openRewindModal(); return }
+    if (isHostSlashCommandEnabled("status", session) && /^\/status\s*$/i.test(trimmed) && (await wave3Modals.openModalAsync("config", { initialTab: "status" }))) return
+    if (isHostSlashCommandEnabled("usage", session) && /^\/usage\s*$/i.test(trimmed) && (await wave3Modals.openModalAsync("config", { initialTab: "usage" }))) return
     const activeOrFallback = session ?? (await createUnconnectedFallbackSession())
     const action = activeOrFallback.handleInput(trimmed)
     if (await handleSharedSlashAction(action, true)) return
@@ -2426,7 +2419,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     const trimmed = raw.trim()
     if (trimmed.length === 0) return
     const handleBusySubmission = async (): Promise<void> => {
-      if (isSafeImmediateSlashCommand(trimmed)) { await executeSafeImmediateSlashCommand(trimmed); return }
+      if (isSafeImmediateSlashCommand(trimmed, session?.getSlashCommandDescriptors())) { await executeSafeImmediateSlashCommand(trimmed); return }
       const delivery: PromptDeliveryMode =
         activeBusyTaskLabel !== undefined ? "queue" : (opts?.delivery ?? "steer")
       if (delivery === "queue") {
@@ -2474,9 +2467,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   ): Promise<{ readonly wasInterrupted?: boolean | undefined } | void> => {
     if (!session) await endpointPromise
     if (steerController.isGenerationSteered(turnGen)) return { wasInterrupted: true }
-    if (/^\/(?:rewind|undo)\s*$/i.test(trimmed)) { openRewindModal(); return }
-    if (session && /^\/status\s*$/i.test(trimmed) && (await wave3Modals.openModalAsync("config", { initialTab: "status" }))) return
-    if (session && /^\/usage\s*$/i.test(trimmed) && (await wave3Modals.openModalAsync("config", { initialTab: "usage" }))) return
+    if (isHostSlashCommandEnabled("rewind", session) && /^\/(?:rewind|undo)\s*$/i.test(trimmed)) { openRewindModal(); return }
+    if (session && isHostSlashCommandEnabled("status", session) && /^\/status\s*$/i.test(trimmed) && (await wave3Modals.openModalAsync("config", { initialTab: "status" }))) return
+    if (session && isHostSlashCommandEnabled("usage", session) && /^\/usage\s*$/i.test(trimmed) && (await wave3Modals.openModalAsync("config", { initialTab: "usage" }))) return
 
     const activeOrFallback = session ?? (await createUnconnectedFallbackSession())
     const action = activeOrFallback.handleInput(trimmed)

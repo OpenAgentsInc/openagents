@@ -6,6 +6,9 @@
  * to its owning `psionic/*` first-party plugin.
  */
 
+declare const __PSIONIC_FEATURE_DELEGATES__: boolean | undefined
+declare const __PSIONIC_FEATURE_TRACE_SELLER__: boolean | undefined
+
 export const CORE_PLUGIN_IDS = {
   persona: "psionic/core-persona",
   environment: "psionic/core-environment",
@@ -313,8 +316,9 @@ export const BUNDLED_CORE_PLUGIN_MANIFEST_SPECS: ReadonlyArray<CanonicalCorePlug
     startupEstimatedTokens: 48,
     toolNames: [
       "openagents_cloud",
-      "get_delegation_policy",
-      "update_delegation_policy",
+      ...(typeof __PSIONIC_FEATURE_DELEGATES__ === "undefined" || __PSIONIC_FEATURE_DELEGATES__
+        ? ["get_delegation_policy", "update_delegation_policy"]
+        : []),
       "wallet_balance",
       "wallet_receive",
       "wallet_send",
@@ -376,9 +380,10 @@ export function getToolOwnerPluginId(toolName: string): AnyFirstPartyPluginId | 
     return DOMAIN_FIRST_PARTY_PLUGIN_IDS.sovereign
   }
   if (
-    clean.startsWith("dave_") ||
-    clean.startsWith("trace_seller") ||
-    clean.startsWith("spark_wallet_")
+    (typeof __PSIONIC_FEATURE_TRACE_SELLER__ === "undefined" || __PSIONIC_FEATURE_TRACE_SELLER__) &&
+    (clean.startsWith("dave_") ||
+      clean.startsWith("trace_seller") ||
+      clean.startsWith("spark_wallet_"))
   ) {
     return DOMAIN_FIRST_PARTY_PLUGIN_IDS.traceSeller
   }
@@ -472,6 +477,226 @@ export function isBuiltInToolAllowedByPlugins(
   const owner = getToolOwnerPluginId(toolName)
   if (!owner) {
     return options?.allowUnownedTools !== false
+  }
+  return activePluginIds.has(owner)
+}
+
+/**
+ * Irreducible host-kernel slash commands & aliases that remain permanently reachable
+ * even when 100% of plugins are disabled (`Bare Model Mode`, `ZC-05` `#14972`).
+ */
+export const IRREDUCIBLE_KERNEL_SLASH_COMMANDS: ReadonlySet<string> = new Set([
+  "plugins",
+  "plugin",
+  "exit",
+  "quit",
+  "q"
+])
+
+export function isIrreducibleKernelSlashCommand(commandName: string): boolean {
+  const clean = commandName.trim().replace(/^\/+/, "").toLowerCase()
+  return IRREDUCIBLE_KERNEL_SLASH_COMMANDS.has(clean)
+}
+
+export const CORE_PLUGIN_SLASH_COMMAND_MAP: Readonly<Record<string, AnyFirstPartyPluginId>> = {
+  // psionic/core-persona
+  "output-style": CORE_PLUGIN_IDS.persona,
+
+  // psionic/core-environment
+  status: CORE_PLUGIN_IDS.environment,
+  context: CORE_PLUGIN_IDS.environment,
+
+  // psionic/core-project-instructions
+  init: CORE_PLUGIN_IDS.projectInstructions,
+  trust: CORE_PLUGIN_IDS.projectInstructions,
+
+  // psionic/core-filesystem
+  files: CORE_PLUGIN_IDS.filesystem,
+  diff: CORE_PLUGIN_IDS.filesystem,
+  "add-dir": CORE_PLUGIN_IDS.filesystem,
+
+  // psionic/core-search
+  find: CORE_PLUGIN_IDS.search,
+  search: CORE_PLUGIN_IDS.search,
+
+  // psionic/core-shell
+  "terminal-setup": CORE_PLUGIN_IDS.shell,
+
+  // psionic/core-subagents
+  agents: CORE_PLUGIN_IDS.subagents,
+  team: CORE_PLUGIN_IDS.subagents,
+  coordinator: CORE_PLUGIN_IDS.subagents,
+  claude: CORE_PLUGIN_IDS.subagents,
+  agy: CORE_PLUGIN_IDS.subagents,
+  antigravity: CORE_PLUGIN_IDS.subagents,
+  delegate: CORE_PLUGIN_IDS.subagents,
+
+  // psionic/core-tasks-workflows
+  todos: CORE_PLUGIN_IDS.tasksWorkflows,
+  todo: CORE_PLUGIN_IDS.tasksWorkflows,
+  tasks: CORE_PLUGIN_IDS.tasksWorkflows,
+  bashes: CORE_PLUGIN_IDS.tasksWorkflows,
+  workflows: CORE_PLUGIN_IDS.tasksWorkflows,
+
+  // psionic/core-coding-harness
+  plan: CORE_PLUGIN_IDS.codingHarness,
+  mode: CORE_PLUGIN_IDS.codingHarness,
+  permissions: CORE_PLUGIN_IDS.codingHarness,
+  "permissions-mode": CORE_PLUGIN_IDS.codingHarness,
+  perm: CORE_PLUGIN_IDS.codingHarness,
+  permission: CORE_PLUGIN_IDS.codingHarness,
+  bypass: CORE_PLUGIN_IDS.codingHarness,
+  checkpoint: CORE_PLUGIN_IDS.codingHarness,
+  checkpoints: CORE_PLUGIN_IDS.codingHarness,
+  rewind: CORE_PLUGIN_IDS.codingHarness,
+  undo: CORE_PLUGIN_IDS.codingHarness,
+  compact: CORE_PLUGIN_IDS.codingHarness,
+  notes: CORE_PLUGIN_IDS.codingHarness,
+  ask: CORE_PLUGIN_IDS.codingHarness,
+
+  // psionic/core-system-one
+  decision: CORE_PLUGIN_IDS.systemOne,
+
+  // psionic/core-memory
+  memory: CORE_PLUGIN_IDS.memory,
+  remember: CORE_PLUGIN_IDS.memory,
+
+  // psionic/core-skills (plus all 7 bundled slash skills)
+  skills: CORE_PLUGIN_IDS.skills,
+  verify: CORE_PLUGIN_IDS.skills,
+  simplify: CORE_PLUGIN_IDS.skills,
+  debug: CORE_PLUGIN_IDS.skills,
+  batch: CORE_PLUGIN_IDS.skills,
+  loop: CORE_PLUGIN_IDS.skills,
+  "skill-creator": CORE_PLUGIN_IDS.skills,
+  "skill-installer": CORE_PLUGIN_IDS.skills,
+
+  // psionic/core-batch-router
+  codemode: CORE_PLUGIN_IDS.batchRouter,
+  tools: CORE_PLUGIN_IDS.batchRouter,
+
+  // psionic/core-mcp
+  mcp: CORE_PLUGIN_IDS.mcp,
+  surface: CORE_PLUGIN_IDS.mcp,
+
+  // psionic/core-hooks-rules
+  hooks: CORE_PLUGIN_IDS.hooksRules,
+
+  // psionic/core-session-commands
+  help: CORE_PLUGIN_IDS.sessionCommands,
+  "?": CORE_PLUGIN_IDS.sessionCommands,
+  shortcuts: CORE_PLUGIN_IDS.sessionCommands,
+  clear: CORE_PLUGIN_IDS.sessionCommands,
+  new: CORE_PLUGIN_IDS.sessionCommands,
+  reset: CORE_PLUGIN_IDS.sessionCommands,
+  model: CORE_PLUGIN_IDS.sessionCommands,
+  models: CORE_PLUGIN_IDS.sessionCommands,
+  "upgrade-model": CORE_PLUGIN_IDS.sessionCommands,
+  "model-upgrade": CORE_PLUGIN_IDS.sessionCommands,
+  effort: CORE_PLUGIN_IDS.sessionCommands,
+  resume: CORE_PLUGIN_IDS.sessionCommands,
+  sessions: CORE_PLUGIN_IDS.sessionCommands,
+  fork: CORE_PLUGIN_IDS.sessionCommands,
+  rename: CORE_PLUGIN_IDS.sessionCommands,
+  export: CORE_PLUGIN_IDS.sessionCommands,
+  log: CORE_PLUGIN_IDS.sessionCommands,
+  transcript: CORE_PLUGIN_IDS.sessionCommands,
+  copy: CORE_PLUGIN_IDS.sessionCommands,
+  btw: CORE_PLUGIN_IDS.sessionCommands,
+  side: CORE_PLUGIN_IDS.sessionCommands,
+  continue: CORE_PLUGIN_IDS.sessionCommands,
+  theme: CORE_PLUGIN_IDS.sessionCommands,
+  config: CORE_PLUGIN_IDS.sessionCommands,
+  settings: CORE_PLUGIN_IDS.sessionCommands,
+  tui: CORE_PLUGIN_IDS.sessionCommands,
+  color: CORE_PLUGIN_IDS.sessionCommands,
+  keybindings: CORE_PLUGIN_IDS.sessionCommands,
+  keys: CORE_PLUGIN_IDS.sessionCommands,
+  usage: CORE_PLUGIN_IDS.sessionCommands,
+  cost: CORE_PLUGIN_IDS.sessionCommands,
+  stats: CORE_PLUGIN_IDS.sessionCommands,
+  doctor: CORE_PLUGIN_IDS.sessionCommands,
+  version: CORE_PLUGIN_IDS.sessionCommands,
+  "release-notes": CORE_PLUGIN_IDS.sessionCommands,
+  "whats-new": CORE_PLUGIN_IDS.sessionCommands,
+  changelog: CORE_PLUGIN_IDS.sessionCommands,
+  feedback: CORE_PLUGIN_IDS.sessionCommands,
+  bug: CORE_PLUGIN_IDS.sessionCommands,
+  voice: CORE_PLUGIN_IDS.sessionCommands,
+  "plugin-studio": CORE_PLUGIN_IDS.sessionCommands,
+  "history-search": CORE_PLUGIN_IDS.sessionCommands,
+
+  // psionic/oa-goals-rsi
+  goal: CORE_PLUGIN_IDS.goalsRsi,
+  persistent: CORE_PLUGIN_IDS.goalsRsi,
+  rsi: CORE_PLUGIN_IDS.goalsRsi,
+
+  // psionic/oa-cloud-commerce
+  provider: CORE_PLUGIN_IDS.cloudCommerce,
+  providers: CORE_PLUGIN_IDS.cloudCommerce,
+  login: CORE_PLUGIN_IDS.cloudCommerce,
+  logout: CORE_PLUGIN_IDS.cloudCommerce,
+  whoami: CORE_PLUGIN_IDS.cloudCommerce,
+  credits: CORE_PLUGIN_IDS.cloudCommerce,
+  claim: CORE_PLUGIN_IDS.cloudCommerce,
+  "remote-control": CORE_PLUGIN_IDS.cloudCommerce,
+  delegation: CORE_PLUGIN_IDS.cloudCommerce,
+  wallet: CORE_PLUGIN_IDS.cloudCommerce,
+  infer: CORE_PLUGIN_IDS.cloudCommerce,
+  exec: CORE_PLUGIN_IDS.cloudCommerce,
+  docs: CORE_PLUGIN_IDS.cloudCommerce,
+  email: CORE_PLUGIN_IDS.cloudCommerce,
+  slack: CORE_PLUGIN_IDS.cloudCommerce,
+  consult: CORE_PLUGIN_IDS.cloudCommerce,
+
+  // psionic/oa-scheduler
+  cron: DOMAIN_FIRST_PARTY_PLUGIN_IDS.scheduler,
+
+  // psionic/oa-containers
+  bench: DOMAIN_FIRST_PARTY_PLUGIN_IDS.containers,
+  tbench: DOMAIN_FIRST_PARTY_PLUGIN_IDS.containers,
+  tb: DOMAIN_FIRST_PARTY_PLUGIN_IDS.containers,
+  "terminal-bench": DOMAIN_FIRST_PARTY_PLUGIN_IDS.containers,
+
+  // psionic/oa-sovereign
+  sovereign: DOMAIN_FIRST_PARTY_PLUGIN_IDS.sovereign,
+  "spawn-agent": DOMAIN_FIRST_PARTY_PLUGIN_IDS.sovereign,
+  "consult-trio": DOMAIN_FIRST_PARTY_PLUGIN_IDS.sovereign,
+
+  // psionic/oa-trace-seller
+  ...(typeof __PSIONIC_FEATURE_TRACE_SELLER__ === "undefined" || __PSIONIC_FEATURE_TRACE_SELLER__
+    ? {
+        dave: DOMAIN_FIRST_PARTY_PLUGIN_IDS.traceSeller,
+        broker: DOMAIN_FIRST_PARTY_PLUGIN_IDS.traceSeller,
+        "sell-traces": DOMAIN_FIRST_PARTY_PLUGIN_IDS.traceSeller,
+        "trace-seller": DOMAIN_FIRST_PARTY_PLUGIN_IDS.traceSeller
+      }
+    : {})
+}
+
+export function getSlashCommandOwnerPluginId(
+  commandName: string
+): AnyFirstPartyPluginId | undefined {
+  const clean = commandName.trim().replace(/^\/+/, "").toLowerCase()
+  if (!clean || IRREDUCIBLE_KERNEL_SLASH_COMMANDS.has(clean)) {
+    return undefined
+  }
+  return CORE_PLUGIN_SLASH_COMMAND_MAP[clean]
+}
+
+export function isSlashCommandAllowedByPlugins(
+  commandName: string,
+  activePluginIds: ReadonlySet<string>,
+  options?: {
+    readonly allowUnownedCommands?: boolean | undefined
+  }
+): boolean {
+  if (isIrreducibleKernelSlashCommand(commandName)) {
+    return true
+  }
+  const owner = getSlashCommandOwnerPluginId(commandName)
+  if (!owner) {
+    return options?.allowUnownedCommands !== false && activePluginIds.size > 0
   }
   return activePluginIds.has(owner)
 }

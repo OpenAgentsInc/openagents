@@ -1145,6 +1145,12 @@ export const OAComposer = Html.component({
         ...(($.props.tbenchTasks?.length ?? 0) > 0
           ? { tbenchTasks: $.props.tbenchTasks }
           : {}),
+        ...($.props.enabledPluginIds !== undefined
+          ? { enabledPluginIds: $.props.enabledPluginIds }
+          : {}),
+        ...($.props.bareModelMode !== undefined
+          ? { bareModelMode: $.props.bareModelMode }
+          : {}),
         models
       })
       const picked = items[Math.max(0, Math.min(items.length - 1, index))]
@@ -1390,7 +1396,10 @@ export const OAComposer = Html.component({
         )
       }
 
-      const slash = parseLeadingSlashCommand(trimmed)
+      const slash = parseLeadingSlashCommand(trimmed, {
+        enabledPluginIds: $.props.enabledPluginIds,
+        bareModelMode: $.props.bareModelMode
+      })
       if (slash !== null) {
         if (slash.command === "clear") {
           return $.evolve({
@@ -1694,6 +1703,12 @@ export const OAComposer = Html.component({
             externalDelegates: props.externalDelegates ?? [],
             ...((props.tbenchTasks?.length ?? 0) > 0
               ? { tbenchTasks: props.tbenchTasks }
+              : {}),
+            ...(props.enabledPluginIds !== undefined
+              ? { enabledPluginIds: props.enabledPluginIds }
+              : {}),
+            ...(props.bareModelMode !== undefined
+              ? { bareModelMode: props.bareModelMode }
               : {}),
             models
           })

@@ -20,6 +20,7 @@ import {
   ComposerSlashCommandName,
   ComposerTBenchTaskOption,
   PromptStashEntry,
+  isComposerSlashCommandEnabled,
   type ComposerPopoverItem
 } from "@openagentsinc/shared/composer.ts"
 import {
@@ -516,6 +517,8 @@ export const OAComposerProps = Schema.Struct({
   /** Renders the inline tool icon + enabled count (`v4` style) inside the composer bar. */
   showToolsPicker: Schema.optional(Schema.Boolean),
   tools: Schema.optional(Schema.Array(OAComposerToolOptionSchema)),
+  enabledPluginIds: Schema.optional(Schema.Array(Schema.String)),
+  bareModelMode: Schema.optional(Schema.Boolean),
   connectorsHref: Schema.optional(Schema.String),
   running: Schema.optional(Schema.Boolean),
   submitting: Schema.optional(Schema.Boolean),
@@ -618,8 +621,13 @@ export const OAComposerEvents = UiSchema.TaggedEnum({
 export type OAComposerEvents = typeof OAComposerEvents.Type
 
 export const parseLeadingSlashCommand = (
-  prompt: string
+  prompt: string,
+  options?: {
+    readonly enabledPluginIds?: ReadonlyArray<string> | undefined
+    readonly bareModelMode?: boolean | undefined
+  }
 ): { readonly command: ComposerSlashCommandName; readonly args: string } | null => {
+  if (options?.bareModelMode === true) return null
   const m = /^\/(plan|compact|side|btw|clear|model|settings|tbench|tb|terminal-bench|docs)(?:\s+([\s\S]*))?$/i.exec(
     prompt.trim()
   )
@@ -629,6 +637,12 @@ export const parseLeadingSlashCommand = (
     rawCmd === "tb" || rawCmd === "terminal-bench"
       ? "tbench"
       : (rawCmd as ComposerSlashCommandName)
+  if (
+    options?.enabledPluginIds !== undefined &&
+    !isComposerSlashCommandEnabled(command, options.enabledPluginIds)
+  ) {
+    return null
+  }
   return {
     command,
     args: (m[2] ?? "").trim()

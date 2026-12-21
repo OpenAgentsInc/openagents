@@ -20,11 +20,12 @@ import type { SubagentRecordView, TuiSessionController } from "../contracts/sess
 import type { McpManager } from "../mcp/client.ts"
 import type { ApprovalQueueController } from "./approvalPanel.ts"
 import {
-  BUILTIN_SLASH_COMMANDS, SkillSelectionHistory, WorkspaceFileIndex, applyAutocompleteItem, applyAutocompleteTabLcp,
+  SkillSelectionHistory, WorkspaceFileIndex, applyAutocompleteItem, applyAutocompleteTabLcp,
   computeAutocompleteItems, computeProgressiveArgHint, preserveAutocompleteSelection,
   renderAutocompletePopup, type AgentAutocompleteOption, type AutocompleteItem,
   type McpResourceAutocompleteOption, type SkillAutocompleteOption
 } from "./autocomplete.ts"
+import { getHostActiveSlashCommandDescriptors } from "../plugins/coreCommandContributors.ts"
 import { buildAgentAutocompleteOptions, resolveSessionColorBorderToken } from "./chromeHelpers.ts"
 import {
   ComposerKillRing, ComposerUndoStack, DEFAULT_UNDO_DEBOUNCE_MS, ImageAttachmentRegistry,
@@ -604,7 +605,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     }
     const text = input.plainText
     const session = deps.getSession()
-    const commands = session ? session.getSlashCommandDescriptors() : BUILTIN_SLASH_COMMANDS
+    const commands = session ? session.getSlashCommandDescriptors() : getHostActiveSlashCommandDescriptors()
     const ep = session?.getEndpoint()
     const hasAt = text.includes("@")
     const hasDollar = text.includes("$")

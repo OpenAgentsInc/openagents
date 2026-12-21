@@ -4,7 +4,6 @@
  * and read-only immediate slash-command classifier for Psionic Code's TUI.
  */
 import { BoxRenderable, TextRenderable, bold, fg, t, type CliRenderer } from "@opentui/core"
-import { cloudCapabilities } from "#capabilities/cloud"
 import {
   InMemoryLiveSteeringQueue,
   LiveSteeringChannel,
@@ -15,8 +14,12 @@ import {
   type LiveSteeringQueue
 } from "../chat/liveSteering.ts"
 import type { ChatImageAttachment } from "../chat/provider.ts"
+import {
+  REGISTERED_SAFE_IMMEDIATE_COMMAND_NAMES,
+  evaluateSafeImmediateSlashCommand,
+  type AllowedSlashCommandsFilter
+} from "../plugins/coreCommandContributors.ts"
 import type { StoredPasteEntry } from "./composerHelpers.ts"
-import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
 
 export {
@@ -548,228 +551,26 @@ export class PromptQueue {
   }
 }
 
-const ALWAYS_SAFE_NO_ARG_COMMANDS = new Set([
-  "status",
-  "usage",
-  "cost",
-  "context",
-  "doctor",
-  "files",
-  "skills",
-  ...(typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__
-    ? ["wallet"]
-    : []),
-  "tools",
-  "log",
-  "transcript",
-  "checkpoints",
-  "sessions",
-  "version",
-  "release-notes",
-  "changelog",
-  "whats-new",
-  "stats",
-  "terminal-setup",
-  ...(cloudCapabilities.cloudEnabled ? ["whoami", "credits", "claim"] : []),
-  "model",
-  "models",
-  "upgrade-model",
-  "model-upgrade",
-  "effort"
-])
-
-const ALWAYS_IMMEDIATE_ANY_ARG_COMMANDS = new Set([
-  "help",
-  "export",
-  "find",
-  "theme",
-  "tui",
-  "config",
-  "settings",
-  "todos",
-  "tasks",
-  "cron",
-  "workflows",
-  "permissions",
-  "perm",
-  "permission",
-  "bypass",
-  "persistent",
-  "btw",
-  "copy",
-  "keybindings",
-  "team",
-  "color",
-  "exit",
-  "quit",
-  "q"
-])
-
-const STATUS_OR_LIST_ONLY_COMMANDS = new Set(["hooks", "mcp", "output-style"])
-
 /**
  * Canonical union of slash command names that can execute immediately (either with
- * zero args or safe subcommands/args) during an active streaming turn.
+ * zero args or safe subcommands/args) during an active streaming turn, derived directly
+ * from `KERNEL_BOOTSTRAP_COMMANDS` + `FIRST_PARTY_SLASH_COMMAND_CONTRIBUTIONS`.
  */
-export const SAFE_IMMEDIATE_COMMANDS: ReadonlySet<string> = new Set([
-  ...ALWAYS_SAFE_NO_ARG_COMMANDS,
-  ...ALWAYS_IMMEDIATE_ANY_ARG_COMMANDS,
-  ...STATUS_OR_LIST_ONLY_COMMANDS,
-  "diff",
-  "agents",
-  ...(cloudCapabilities.cloudEnabled ? ["provider", "providers"] : []),
-  ...(isWorkspaceTrustFeatureEnabled() ? ["trust"] : []),
-  ...(cloudCapabilities.remoteEnabled ? ["remote-control"] : []),
-  "codemode",
-  "coordinator",
-  "decision",
-  "memory",
-  "goal",
-  "rsi",
-  "rewind",
-  "undo",
-  "mode"
-])
-
-const STATUS_SUBCOMMAND_ONLY_COMMANDS = new Set([
-  ...(cloudCapabilities.remoteEnabled ? ["remote-control"] : [])
-])
-
-const EXPLICIT_STATUS_ONLY_COMMANDS = new Set(["codemode", "coordinator"])
-
-const DECISION_READONLY_SUBCOMMANDS = new Set(["status", "receipts", "trace", "manifest"])
-
-const MEMORY_READONLY_SUBCOMMANDS = new Set(["list", "verify"])
-
-const GOAL_IMMEDIATE_SUBCOMMANDS = new Set(["status", "pause", "clear"])
-
-const RSI_IMMEDIATE_SUBCOMMANDS = new Set(["help", "status", "scorecard", "pause", "clear"])
-
-const REWIND_READONLY_SUBCOMMANDS = new Set(["list", "help", "-h", "--help"])
-
-const MODE_PERMISSION_SUBCOMMANDS = new Set([
-  "ask",
-  "manual",
-  "acceptedits",
-  "dontask",
-  "bypasspermissions"
-])
+export const SAFE_IMMEDIATE_COMMANDS: ReadonlySet<string> = REGISTERED_SAFE_IMMEDIATE_COMMAND_NAMES
 
 /**
- * Returns `true` when `raw` is a local slash command that should execute immediately
+ * Returns `true` when `raw` is a registered local slash command that should execute immediately
  * during an active streaming turn instead of sitting in the prompt queue.
  *
- * Prompts, custom commands/skills, and commands that start an LLM turn or mutate
- * active turn history/endpoints (`/clear`, `/compact`, `/rewind`, `/mode local`,
- * `/model <id>`, `/goal <objective>`, etc.) return `false` so they queue safely.
+ * When `allowedCommands` is passed (from `session.getCommandRegistry()` or
+ * `session.getSlashCommandDescriptors()`), disabled plugin commands return `false` while
+ * irreducible kernel commands (`/plugins`, `/exit`) remain immediate.
  */
-export function isSafeImmediateSlashCommand(raw: string): boolean {
-  const trimmed = raw.trim()
-  if (!trimmed.startsWith("/")) return false
-
-  // Reject POSIX filesystem paths (e.g. `/tmp/foo`, `/usr/local/bin`)
-  const firstToken = trimmed.split(/\s+/, 1)[0] ?? ""
-  if (firstToken.indexOf("/", 1) !== -1) return false
-
-  const body = trimmed.slice(1).trim()
-  if (body.length === 0) return false
-
-  const tokens = body.split(/\s+/)
-  const name = (tokens[0] ?? "").toLowerCase()
-  const restTokens = tokens.slice(1).map((tok) => tok.toLowerCase())
-
-  if (ALWAYS_IMMEDIATE_ANY_ARG_COMMANDS.has(name)) {
-    return true
-  }
-
-  if (ALWAYS_SAFE_NO_ARG_COMMANDS.has(name)) {
-    return restTokens.length === 0
-  }
-
-  if (name === "diff") {
-    return (
-      restTokens.length === 0 ||
-      (restTokens.length === 1 && (restTokens[0] === "--staged" || restTokens[0] === "staged"))
-    )
-  }
-
-  if (name === "agents") {
-    if (restTokens.length === 0) return true
-    if (
-      restTokens.length === 1 &&
-      (restTokens[0] === "model" ||
-        restTokens[0] === "models" ||
-        restTokens[0] === "effort" ||
-        restTokens[0] === "reasoning")
-    ) {
-      return true
-    }
-    return false
-  }
-
-  if (cloudCapabilities.cloudEnabled && (name === "provider" || name === "providers")) {
-    return restTokens.length === 0 || (restTokens.length === 1 && restTokens[0] === "list")
-  }
-
-  if (STATUS_OR_LIST_ONLY_COMMANDS.has(name)) {
-    return (
-      restTokens.length === 0 ||
-      (restTokens.length === 1 && (restTokens[0] === "status" || restTokens[0] === "list"))
-    )
-  }
-
-  if (name === "trust") {
-    return (
-      isWorkspaceTrustFeatureEnabled() &&
-      (restTokens.length === 0 || (restTokens.length === 1 && restTokens[0] === "status"))
-    )
-  }
-
-  if (STATUS_SUBCOMMAND_ONLY_COMMANDS.has(name)) {
-    return restTokens.length === 0 || (restTokens.length === 1 && restTokens[0] === "status")
-  }
-
-  if (EXPLICIT_STATUS_ONLY_COMMANDS.has(name)) {
-    return restTokens.length === 1 && restTokens[0] === "status"
-  }
-
-  if (name === "decision") {
-    return (
-      restTokens.length === 0 ||
-      (restTokens.length === 1 && DECISION_READONLY_SUBCOMMANDS.has(restTokens[0]!))
-    )
-  }
-
-  if (name === "memory") {
-    return (
-      restTokens.length === 0 ||
-      (restTokens.length === 1 && MEMORY_READONLY_SUBCOMMANDS.has(restTokens[0]!))
-    )
-  }
-
-  if (name === "goal") {
-    return (
-      restTokens.length === 0 ||
-      (restTokens.length === 1 && GOAL_IMMEDIATE_SUBCOMMANDS.has(restTokens[0]!))
-    )
-  }
-
-  if (name === "rsi") {
-    return restTokens.length >= 1 && RSI_IMMEDIATE_SUBCOMMANDS.has(restTokens[0]!)
-  }
-
-  if (name === "rewind" || name === "undo") {
-    return restTokens.length === 1 && REWIND_READONLY_SUBCOMMANDS.has(restTokens[0]!)
-  }
-
-  if (name === "mode") {
-    return (
-      restTokens.length === 0 ||
-      (restTokens.length === 1 && MODE_PERMISSION_SUBCOMMANDS.has(restTokens[0]!))
-    )
-  }
-
-  return false
+export function isSafeImmediateSlashCommand(
+  raw: string,
+  allowedCommands?: AllowedSlashCommandsFilter | undefined
+): boolean {
+  return evaluateSafeImmediateSlashCommand(raw, allowedCommands)
 }
 
 /**

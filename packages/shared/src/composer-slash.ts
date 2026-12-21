@@ -1,4 +1,9 @@
 import { Schema } from "effect"
+import {
+  getSlashCommandOwnerPluginId,
+  isSlashCommandAllowedByPlugins,
+  type AnyFirstPartyPluginId
+} from "./core-plugin-catalog.ts"
 
 export const ComposerSlashCommandName = Schema.Literals([
   "plan",
@@ -143,6 +148,34 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<ComposerSlashCommandDef> = [
     usage: "/surface <title> :: <prompt or options>"
   }
 ]
+
+export const getComposerSlashCommandPluginId = (
+  command: ComposerSlashCommandName
+): AnyFirstPartyPluginId | undefined => getSlashCommandOwnerPluginId(command)
+
+export const isComposerSlashCommandEnabled = (
+  command: ComposerSlashCommandName,
+  enabledPluginIds: ReadonlySet<string> | ReadonlyArray<string> | null | undefined
+): boolean => {
+  if (enabledPluginIds === undefined || enabledPluginIds === null) {
+    return true
+  }
+  const set = new Set(Array.from(enabledPluginIds, (id) => id.trim().toLowerCase()))
+  return isSlashCommandAllowedByPlugins(command, set)
+}
+
+export const filterComposerSlashCommands = <
+  T extends { readonly command: ComposerSlashCommandName }
+>(
+  commands: ReadonlyArray<T>,
+  enabledPluginIds: ReadonlySet<string> | ReadonlyArray<string> | null | undefined
+): ReadonlyArray<T> => {
+  if (enabledPluginIds === undefined || enabledPluginIds === null) {
+    return commands
+  }
+  const set = new Set(Array.from(enabledPluginIds, (id) => id.trim().toLowerCase()))
+  return commands.filter((entry) => isSlashCommandAllowedByPlugins(entry.command, set))
+}
 
 // ---------------------------------------------------------------------------
 // `/rsi` Slash Command Parser & Onboarding Prompt Builder (#14591)

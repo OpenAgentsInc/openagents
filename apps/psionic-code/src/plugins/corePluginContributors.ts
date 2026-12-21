@@ -13,10 +13,15 @@
 import {
   BUNDLED_CORE_PLUGIN_MANIFEST_SPECS,
   CORE_PLUGIN_IDS,
+  CORE_PLUGIN_SLASH_COMMAND_MAP,
   DOMAIN_FIRST_PARTY_PLUGIN_IDS,
+  IRREDUCIBLE_KERNEL_SLASH_COMMANDS,
+  getSlashCommandOwnerPluginId,
   getToolOwnerPluginId,
   isBuiltInToolAllowedByPlugins,
   isBundledCorePluginId,
+  isIrreducibleKernelSlashCommand,
+  isSlashCommandAllowedByPlugins,
   resolveActiveCorePluginIds,
   type AnyFirstPartyPluginId,
   type BundledCorePluginId
@@ -28,10 +33,15 @@ import type { WorkspaceTool } from "../tools/workspaceTools.ts"
 
 export {
   CORE_PLUGIN_IDS,
+  CORE_PLUGIN_SLASH_COMMAND_MAP,
   DOMAIN_FIRST_PARTY_PLUGIN_IDS,
+  IRREDUCIBLE_KERNEL_SLASH_COMMANDS,
+  getSlashCommandOwnerPluginId,
   getToolOwnerPluginId,
   isBuiltInToolAllowedByPlugins,
   isBundledCorePluginId,
+  isIrreducibleKernelSlashCommand,
+  isSlashCommandAllowedByPlugins,
   type AnyFirstPartyPluginId,
   type BundledCorePluginId
 }
@@ -40,13 +50,17 @@ export interface FirstPartySessionPluginContributor {
   readonly pluginId: BundledCorePluginId
   readonly defaultEnabled: boolean
   readonly ownedTools: ReadonlyArray<string>
+  readonly ownedSlashCommands: ReadonlyArray<string>
 }
 
 export const FIRST_PARTY_CORE_TOOL_CONTRIBUTORS: ReadonlyArray<FirstPartySessionPluginContributor> =
   BUNDLED_CORE_PLUGIN_MANIFEST_SPECS.map((spec) => ({
     pluginId: spec.pluginId,
     defaultEnabled: spec.defaultEnabled,
-    ownedTools: spec.toolNames
+    ownedTools: spec.toolNames,
+    ownedSlashCommands: Object.entries(CORE_PLUGIN_SLASH_COMMAND_MAP)
+      .filter(([, owner]) => owner === spec.pluginId)
+      .map(([cmd]) => cmd)
   }))
 
 export interface SessionActivePluginSnapshot {
@@ -58,6 +72,10 @@ export interface SessionActivePluginSnapshot {
   readonly hasExternalAdmittedPlugin: boolean
   readonly isPluginEnabled: (pluginId: string) => boolean
   readonly isToolAllowed: (toolName: string, opts?: { readonly allowUnowned?: boolean }) => boolean
+  readonly isSlashCommandAllowed: (
+    commandName: string,
+    opts?: { readonly allowUnowned?: boolean }
+  ) => boolean
   readonly isContainerToolsAllowed: boolean
   readonly isBatchRouterEnabled: boolean
 }
@@ -115,6 +133,7 @@ export function computeSessionActivePluginSnapshot(input: {
       hasExternalAdmittedPlugin: false,
       isPluginEnabled: () => false,
       isToolAllowed: (_name, opts) => opts?.allowUnowned === true && getToolOwnerPluginId(_name) === undefined,
+      isSlashCommandAllowed: (name) => isIrreducibleKernelSlashCommand(name),
       isContainerToolsAllowed: false,
       isBatchRouterEnabled: false
     }
@@ -205,6 +224,22 @@ export function computeSessionActivePluginSnapshot(input: {
     (activeSet.has(DOMAIN_FIRST_PARTY_PLUGIN_IDS.traceSeller) ||
       activeSet.has(CORE_PLUGIN_IDS.cloudCommerce))
 
+  const schedulerExplicitlyDisabled =
+    cliSettings.disabled.some((pat) =>
+      matchesPluginSelector(pat, DOMAIN_FIRST_PARTY_PLUGIN_IDS.scheduler)
+    ) ||
+    Boolean(
+      input.reconciledCatalog?.diagnostics.some(
+        (d) =>
+          d.code === "DISABLED_BY_SCOPE" &&
+          d.pluginId === DOMAIN_FIRST_PARTY_PLUGIN_IDS.scheduler
+      )
+    )
+  const isSchedulerAllowed =
+    !schedulerExplicitlyDisabled &&
+    (activeSet.has(DOMAIN_FIRST_PARTY_PLUGIN_IDS.scheduler) ||
+      activeSet.has(CORE_PLUGIN_IDS.tasksWorkflows))
+
   const bareModelMode = activeSet.size === 0
   const isBatchRouterEnabled = activeSet.has(CORE_PLUGIN_IDS.batchRouter)
 
@@ -223,6 +258,25 @@ export function computeSessionActivePluginSnapshot(input: {
       }
       if (owner === DOMAIN_FIRST_PARTY_PLUGIN_IDS.traceSeller) {
         return isTraceSellerAllowed
+      }
+      return activeSet.has(owner)
+    },
+    isSlashCommandAllowed: (commandName: string, opts?: { readonly allowUnowned?: boolean }) => {
+      if (isIrreducibleKernelSlashCommand(commandName)) {
+        return true
+      }
+      const owner = getSlashCommandOwnerPluginId(commandName)
+      if (!owner) {
+        return opts?.allowUnowned !== false && !bareModelMode
+      }
+      if (owner === DOMAIN_FIRST_PARTY_PLUGIN_IDS.containers) {
+        return isContainerToolsAllowed
+      }
+      if (owner === DOMAIN_FIRST_PARTY_PLUGIN_IDS.traceSeller) {
+        return isTraceSellerAllowed
+      }
+      if (owner === DOMAIN_FIRST_PARTY_PLUGIN_IDS.scheduler) {
+        return isSchedulerAllowed
       }
       return activeSet.has(owner)
     },

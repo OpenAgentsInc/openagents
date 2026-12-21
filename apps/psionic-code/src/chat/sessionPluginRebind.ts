@@ -28,7 +28,7 @@ import {
   type DiscoveredCustomCommand,
   type DiscoveredSkillEntry
 } from "../skills/discovery.ts"
-import { CommandRegistry } from "./commandRegistry.ts"
+import { CommandRegistry, type CommandModalDispatcher } from "./commandRegistry.ts"
 import {
   assembleSessionTools,
   buildInteractiveAndMcpTools,
@@ -61,6 +61,8 @@ export interface SessionPluginRebindCallbacks {
   readonly setCustomAgentProfiles: (profiles: ReadonlyArray<CustomAgentProfile>) => void
   readonly reloadSkills: () => ReadonlyArray<DiscoveredSkillEntry>
   readonly getAllDiscoveredSkills: () => ReadonlyArray<DiscoveredSkillEntry>
+  readonly getActivePluginSnapshot?: (() => SessionActivePluginSnapshot) | undefined
+  readonly getPrevModalHandlers?: (() => ReadonlyMap<string, CommandModalDispatcher>) | undefined
   readonly setCommandRegistry: (registry: CommandRegistry) => void
   readonly rebuildTools: () => void
   readonly invalidateFrozenPrefixAndBumpEpoch: () => void
@@ -123,8 +125,10 @@ export function applyLiveSessionPluginRebind(
   cb.setCommandRegistry(
     new CommandRegistry({
       excludedBuiltins: computePluginExcludedBuiltins(cb.homeDir, cb.skipPluginsOrBare),
+      activePluginSnapshot: cb.getActivePluginSnapshot?.(),
       customCommands: nextCustomCommands,
-      skills: cb.getAllDiscoveredSkills()
+      skills: cb.getAllDiscoveredSkills(),
+      modalHandlers: cb.getPrevModalHandlers?.()
     })
   )
   cb.rebuildTools()

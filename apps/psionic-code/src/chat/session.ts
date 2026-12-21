@@ -1085,6 +1085,7 @@ export class ChatSession {
     }
     this.commandRegistry = new CommandRegistry({
       excludedBuiltins: computePluginExcludedBuiltins(this.homeDir, this.depth > 0 || bareIsolation.enabled),
+      activePluginSnapshot: this.getActivePluginSnapshot(),
       customCommands: this.customCommands,
       skills: this.allDiscoveredSkills
     })
@@ -3163,6 +3164,8 @@ export class ChatSession {
       setCustomAgentProfiles: (profiles) => { this.customAgentProfiles = profiles },
       reloadSkills: () => this.reloadSkills(),
       getAllDiscoveredSkills: () => this.allDiscoveredSkills,
+      getActivePluginSnapshot: () => this.getActivePluginSnapshot(),
+      getPrevModalHandlers: () => this.commandRegistry.getModalHandlersSnapshot(),
       setCommandRegistry: (registry) => { this.commandRegistry = registry },
       rebuildTools: () => this.rebuildTools(),
       invalidateFrozenPrefixAndBumpEpoch: () => {

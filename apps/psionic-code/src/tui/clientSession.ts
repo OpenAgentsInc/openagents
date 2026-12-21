@@ -63,7 +63,7 @@ import {
   buildRsiContinuationPrompt
 } from "../chat/rsiMode.ts"
 import type { LoadedSession, SessionTranscriptWriter } from "../chat/transcript.ts"
-import { BUILTIN_COMMANDS, parseSlashCommand, type CommandDescriptor } from "../contracts/command.ts"
+import { parseSlashCommand, type CommandDescriptor } from "../contracts/command.ts"
 import { makeAgentId, makeSessionId, makeTaskId, type AgentId, type SessionId } from "../contracts/ids.ts"
 import {
   resolveModelContextWindowTokens,
@@ -91,7 +91,11 @@ import { TaskDagStore } from "../tools/taskDagTools.ts"
 import { TodoItemSchema, TodoStore, type TodoItem } from "../tools/extraTools.ts"
 import type { WorkspaceTool } from "../tools/workspaceTools.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
-import { BUILTIN_SLASH_COMMANDS } from "./autocomplete.ts"
+import {
+  getHostActiveCommandDescriptors,
+  getHostActiveSlashCommandDescriptors
+} from "../plugins/coreCommandContributors.ts"
+import { getSlashCommandOwnerPluginId } from "../plugins/corePluginContributors.ts"
 import type { UiEffectRunner } from "./uiEffectRunner.ts"
 
 export interface ClientServerBridgeLike {
@@ -222,6 +226,16 @@ export function handleClientSlashInput(
   }
   const cmd = parsed.name.toLowerCase()
   const arg = parsed.args.trim()
+  if (!knownCommandNames.has(cmd)) {
+    const owner = getSlashCommandOwnerPluginId(cmd)
+    if (owner) {
+      return {
+        kind: "output",
+        text: `Command '/${cmd}' is disabled (plugin '${owner}' is off). Run /plugins to manage plugins.`
+      }
+    }
+    return { kind: "prompt", prompt: raw }
+  }
 
   if (cmd === "exit" || cmd === "quit" || cmd === "q") return { kind: "exit" }
   if (cmd === "clear" || cmd === "new" || cmd === "reset") {
@@ -544,7 +558,7 @@ export function createUnconnectedSlashController(options: {
         goalStore,
         todoStore,
         cwd: options.cwd,
-        commands: BUILTIN_COMMANDS
+        commands: getHostActiveCommandDescriptors()
       })
   }
 }
@@ -1157,14 +1171,14 @@ export async function connectTuiClientSession(
     getTeamManager: () => getRawHost()?.getTeamManager?.(),
     getCommandRegistry: () => ({
       listDescriptors: () =>
-        getRawHost()?.getCommandRegistry?.()?.listDescriptors?.() ?? BUILTIN_COMMANDS,
+        getRawHost()?.getCommandRegistry?.()?.listDescriptors?.() ?? getHostActiveCommandDescriptors(),
       setSkills: (nextSkills) => {
         skills = [...nextSkills]
         getRawHost()?.getCommandRegistry?.()?.setSkills?.(nextSkills)
       }
     }),
     getSlashCommandDescriptors: () =>
-      getRawHost()?.getSlashCommandDescriptors?.() ?? BUILTIN_SLASH_COMMANDS,
+      getRawHost()?.getSlashCommandDescriptors?.() ?? getHostActiveSlashCommandDescriptors(),
     getSkills: () => getRawHost()?.getSkills?.() ?? skills,
     getSettingsCascade: () => getRawHost()?.getSettingsCascade?.() ?? settingsCascade,
     getSettingsWarnings: (): ReadonlyArray<SettingsWarning> =>
@@ -1212,7 +1226,10 @@ export async function connectTuiClientSession(
     getComponentSpans: () => getRawHost()?.getComponentSpans?.() ?? [],
     handleInput: (raw) => {
       const trimmed = raw.trim()
-      if (/^\/(?:clear|new|reset)\s*$/i.test(trimmed)) {
+      if (
+        /^\/(?:clear|new|reset)\s*$/i.test(trimmed) &&
+        controller.getCommandRegistry().listDescriptors().some((d) => d.name === "clear")
+      ) {
         history = []
         turnsCount = 0
         totalInputTokens = 0
@@ -1246,7 +1263,7 @@ export async function connectTuiClientSession(
         cwd,
         getAdditionalDirs: () => controller.getAdditionalDirs(),
         addDirectory: (dirPath) => resolveAndAddDirectory(dirPath),
-        commands: BUILTIN_COMMANDS
+        commands: controller.getCommandRegistry().listDescriptors()
       })
     },
     streamTurn: (prompt, turnOpts = {}) =>
