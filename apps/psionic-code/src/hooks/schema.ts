@@ -604,6 +604,126 @@ export function parseAllHookDefinitionsFromSettingsJson(
   return flattenEventKeyedHooks<EngineHookEventName>(rawHooks, VALID_ALL_HOOK_EVENTS, source)
 }
 
+function isPlainJsonRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function validateHookBackendPayload(
+  entry: Record<string, unknown>,
+  location: string,
+  warnings: Array<string>
+): void {
+  const type = entry["type"]
+  if (type === "command" && (typeof entry["command"] !== "string" || entry["command"].trim().length === 0)) {
+    warnings.push(`${location} has type="command" without a non-empty 'command' string (will not execute).`)
+  } else if (type === "http" && (typeof entry["url"] !== "string" || entry["url"].trim().length === 0)) {
+    warnings.push(`${location} has type="http" without a non-empty 'url' string (will not execute).`)
+  } else if (
+    (type === "prompt" || type === "agent") &&
+    (typeof entry["prompt"] !== "string" || entry["prompt"].trim().length === 0)
+  ) {
+    warnings.push(`${location} has type="${type}" without a non-empty 'prompt' string (will not execute).`)
+  }
+}
+
+/**
+ * Validate the optional `hooks` block in a settings JSON file and return human-readable
+ * warnings naming the file path and event/index for every entry that will not execute.
+ */
+export function validateHooksInSettingsJson(
+  rawJson: string,
+  filePath: string
+): ReadonlyArray<string> {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(rawJson)
+  } catch {
+    return []
+  }
+  if (!isPlainJsonRecord(parsed) || parsed["hooks"] === undefined) return []
+  const rawHooks = parsed["hooks"]
+  const warnings: Array<string> = []
+
+  if (Array.isArray(rawHooks)) {
+    for (let i = 0; i < rawHooks.length; i += 1) {
+      const entry = rawHooks[i]
+      const decoded = Schema.decodeUnknownOption(AnyHookDefinitionSchema)(entry)
+      if (Option.isNone(decoded)) {
+        warnings.push(
+          `${filePath}: hooks[${i}] is malformed and will not execute (expected { event, type: "command"|"http"|"prompt"|"agent", ... }).`
+        )
+      } else if (isPlainJsonRecord(entry)) {
+        validateHookBackendPayload(entry, `${filePath}: hooks[${i}]`, warnings)
+      }
+    }
+    return warnings
+  }
+
+  if (!isPlainJsonRecord(rawHooks)) {
+    warnings.push(
+      `${filePath}: 'hooks' must be an event map object (e.g. {"SessionStart":[{"matcher":"","hooks":[{"type":"command","command":"..."}]}]}) or hook array (will not execute).`
+    )
+    return warnings
+  }
+
+  for (const [eventName, rawEntries] of Object.entries(rawHooks)) {
+    if (!VALID_ALL_HOOK_EVENTS.has(eventName)) {
+      warnings.push(
+        `${filePath}: hooks.${eventName} uses unknown hook event '${eventName}' and will not execute.`
+      )
+      continue
+    }
+    if (!Array.isArray(rawEntries)) {
+      warnings.push(
+        `${filePath}: hooks.${eventName} must be an array of matcher groups or hook entries (will not execute).`
+      )
+      continue
+    }
+    for (let i = 0; i < rawEntries.length; i += 1) {
+      const entry = rawEntries[i]
+      const loc = `${filePath}: hooks.${eventName}[${i}]`
+      if (!isPlainJsonRecord(entry)) {
+        warnings.push(`${loc} must be an object (will not execute).`)
+        continue
+      }
+      if ("hooks" in entry) {
+        const nested = entry["hooks"]
+        if (!Array.isArray(nested)) {
+          warnings.push(`${loc}.hooks must be an array of hook definitions (will not execute).`)
+          continue
+        }
+        if (nested.length === 0) {
+          warnings.push(`${loc}.hooks is empty (no hook will execute).`)
+          continue
+        }
+        for (let j = 0; j < nested.length; j += 1) {
+          const inner = nested[j]
+          const innerLoc = `${loc}.hooks[${j}]`
+          const decoded = Schema.decodeUnknownOption(HookEntryWithoutEventSchema)(inner)
+          if (Option.isNone(decoded)) {
+            warnings.push(
+              `${innerLoc} is malformed and will not execute (expected { type: "command"|"http"|"prompt"|"agent", ... }).`
+            )
+          } else if (isPlainJsonRecord(inner)) {
+            validateHookBackendPayload(inner, innerLoc, warnings)
+          }
+        }
+      } else {
+        const decoded = Schema.decodeUnknownOption(HookEntryWithoutEventSchema)(entry)
+        if (Option.isNone(decoded)) {
+          warnings.push(
+            `${loc} is malformed and will not execute (missing nested 'hooks' array or required 'type' field; use {"matcher":"","hooks":[{"type":"command","command":"..."}]} or add "type":"command").`
+          )
+        } else {
+          validateHookBackendPayload(entry, loc, warnings)
+        }
+      }
+    }
+  }
+
+  return warnings
+}
+
 /**
  * Parse plugin `hooks.json` / `hooks/hooks.json` supporting `{ hooks: ... }`,
  * bare `{ PreToolUse: [...] }` event maps, or bare `[{ event, type, ... }]` arrays.

@@ -42,6 +42,7 @@ import {
   type SidecarConfinementAuditResult
 } from "../chat/localPsionic.ts"
 import type { McpServerState } from "../mcp/client.ts"
+import { validateHooksInSettingsJson } from "../hooks/schema.ts"
 import { mcpConfigPathForScope } from "./mcpCli.ts"
 import { resolveDefaultManagedSettingsDir } from "../policy/managedPolicy.ts"
 import {
@@ -748,6 +749,14 @@ function checkSettingsAndManagedPolicy(
       if (res.warning) {
         warnings.push(`${target.filePath}: ${res.warning.message}`)
       }
+      try {
+        const raw = fs.readFileSync(target.filePath, "utf8")
+        for (const hookWarning of validateHooksInSettingsJson(raw, target.filePath)) {
+          warnings.push(hookWarning)
+        }
+      } catch {
+        // Already read by readSettingsFile; ignore transient read error here.
+      }
     }
   }
 
@@ -789,6 +798,7 @@ function checkSettingsAndManagedPolicy(
       status: "warn",
       summary: `${validFiles.length} file(s) loaded with ${warnings.length} warning(s)`,
       detail: warnings.join("\n"),
+      fix: "Review and fix the reported settings or hook entries (hook groups use {\"matcher\":\"\",\"hooks\":[{\"type\":\"command\",\"command\":\"...\"}]}).",
       durationMs,
       metadata: { validFiles, warnings }
     }

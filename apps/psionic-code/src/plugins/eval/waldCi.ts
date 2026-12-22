@@ -78,6 +78,13 @@ function roundMetric6(value: number): number {
   return Object.is(rounded, -0) ? 0 : rounded
 }
 
+function clampPairedDifferenceBound(value: number): number {
+  if (!Number.isFinite(value)) return 0
+  if (value > 1) return 1
+  if (value < -1) return -1
+  return value
+}
+
 function assertValidUnitScore(score: number, label: string, index: number): void {
   if (!Number.isFinite(score) || score < 0 || score > 1) {
     throw new WaldCiError({
@@ -168,8 +175,8 @@ export function computePairedWaldCi95(
   const mean = roundMetric6(rawMean)
   const roundedSe = roundMetric6(se)
   const halfWidth = z * se
-  const ci95Lower = roundMetric6(rawMean - halfWidth)
-  const ci95Upper = roundMetric6(rawMean + halfWidth)
+  const ci95Lower = roundMetric6(clampPairedDifferenceBound(rawMean - halfWidth))
+  const ci95Upper = roundMetric6(clampPairedDifferenceBound(rawMean + halfWidth))
 
   return {
     withoutMean: roundMetric6(withoutMean),

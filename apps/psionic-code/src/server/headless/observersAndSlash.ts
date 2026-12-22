@@ -957,6 +957,8 @@ export interface HeadlessRunOptions {
   readonly mcpServers?: ReadonlyArray<string> | boolean | undefined
   readonly mcpManager?: McpManager | undefined
   readonly mcpFetchImpl?: typeof fetch | undefined
+  /** Optional MCP tool name delegated to handle headless permission prompts (`--permission-prompt-tool`). */
+  readonly permissionPromptTool?: string | undefined
   /** Explicit `--trust-workspace` flag unlocking repo-local settings and `.mcp.json` in headless mode. */
   readonly trustWorkspace?: boolean | undefined
   /** Enforce workspace trust gate in headless mode (default: `true`). */

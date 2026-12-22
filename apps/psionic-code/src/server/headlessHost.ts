@@ -859,6 +859,27 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         }
       }
 
+      const requestedPermissionPromptTool = options.permissionPromptTool?.trim()
+      if (requestedPermissionPromptTool && requestedPermissionPromptTool.length > 0) {
+        const connectedMcpTools = mcpManager?.getWorkspaceTools() ?? []
+        const hasMatchingMcpTool = connectedMcpTools.some(
+          (tool) => tool.name === requestedPermissionPromptTool
+        )
+        if (!hasMatchingMcpTool) {
+          const availableDetail =
+            connectedMcpTools.length > 0
+              ? `Available connected MCP tools: ${connectedMcpTools.map((tool) => tool.name).join(", ")}.`
+              : "No MCP tools are connected (configure an MCP server with --mcp-config or --mcp <server>)."
+          return emitEarlyError(
+            2,
+            `Unknown --permission-prompt-tool '${requestedPermissionPromptTool}': no matching connected MCP tool found. ${availableDetail}`,
+            "invalid_permission_prompt_tool",
+            endpoint.provider,
+            endpoint.model
+          )
+        }
+      }
+
       if (isStreamJson) {
         observers = attachHeadlessSessionObservers(session, eventEmitter)
         const activeGoal = session.getGoalStore().getGoal()

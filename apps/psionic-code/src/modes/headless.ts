@@ -179,7 +179,8 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       options.bare !== true &&
       !(options.allowedTools && options.allowedTools.length > 0) &&
       !(options.disallowedTools && options.disallowedTools.length > 0) &&
-      options.tools === undefined)
+      options.tools === undefined &&
+      options.permissionPromptTool === undefined)
 
   if (canFastAttachDaemon) {
     let stdinText = options.stdinText

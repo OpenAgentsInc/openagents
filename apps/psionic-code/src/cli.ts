@@ -437,6 +437,7 @@ async function runChatOrPrint(
       allowedTools: parsed.allowedTools,
       disallowedTools: parsed.disallowedTools,
       tools: parsed.tools,
+      permissionPromptTool: parsed.permissionPromptTool,
       jsonSchema: parsed.jsonSchema,
       outputFormat: parsed.outputFormat,
       policyPath: parsed.policyPath,
