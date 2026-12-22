@@ -159,16 +159,47 @@ export function recordEarnReceiptSync(
     return prev
   }
   const receipts = [receipt, ...prev.receipts].slice(0, 200)
+  const isRefund = receipt.kind === "refund"
   const next: EarnModeStateV1 = {
     ...prev,
     stats: {
-      settledTraceCount: prev.stats.settledTraceCount + receipt.acceptedCount,
-      totalEarnedSats: prev.stats.totalEarnedSats + receipt.settledSats,
-      lastSoldAtMs: receipt.settledAtMs
+      settledTraceCount: prev.stats.settledTraceCount + (isRefund ? 0 : receipt.acceptedCount),
+      totalEarnedSats: prev.stats.totalEarnedSats + (isRefund ? 0 : receipt.settledSats),
+      lastSoldAtMs: isRefund ? prev.stats.lastSoldAtMs : receipt.settledAtMs
     },
     receipts
   }
   return writeEarnModeStateSync(next, homeDir, env)
+}
+
+export function recordEarnRefundReceiptSync(
+  input: {
+    readonly paymentId: string
+    readonly amountSats: number
+    readonly daveNpub: string
+    readonly settledAtMs?: number | undefined
+  },
+  homeDir: string = os.homedir(),
+  env: Readonly<Record<string, string | undefined>> = process.env
+): EarnModeStateV1 {
+  const paymentId = input.paymentId.trim() || `refund_${Date.now()}`
+  return recordEarnReceiptSync(
+    {
+      purchaseId: `refund_${paymentId}`,
+      quoteId: `refund_${paymentId}`,
+      lane: "traces",
+      kind: "refund",
+      visibility: "private",
+      acceptedCount: 0,
+      settledSats: Math.max(0, Math.trunc(input.amountSats)),
+      agreementEventId: "",
+      sparkTransferId: paymentId,
+      buyerLabel: `Refund -> Dave (${input.daveNpub.slice(0, 16)}…)`,
+      settledAtMs: input.settledAtMs ?? Date.now()
+    },
+    homeDir,
+    env
+  )
 }
 
 type EarnBadgeListener = () => void

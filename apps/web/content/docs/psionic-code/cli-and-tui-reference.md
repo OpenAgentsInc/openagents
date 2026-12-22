@@ -28,7 +28,7 @@ Usage:
   psionic-code logout                         Log out of OpenAgents Cloud
   psionic-code whoami [--json]                Show logged-in OpenAgents account & credits
   psi cloud <whoami|status|teams|team|envs|env|hosts|conversations|use|unbind|api>
-  psi earn <status|on|off|scan|import|history|ask> [--json]  Open zero-cost Gemini Helium Earn Mode
+  psi earn <status|on|off|scan|import|sell|refund|history|ask> [--json]  Zero-cost Gemini Helium Earn Mode, Dave trace sales & refunds
   psionic-code -p "your prompt" [--json]      Run headless streaming chat turn
 ```
 

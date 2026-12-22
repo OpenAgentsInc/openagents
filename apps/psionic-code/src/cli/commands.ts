@@ -153,7 +153,17 @@ const WALLET_SUB_ALIAS: Readonly<Record<string, string>> =
     : {}
 const EARN_SUB_ALIAS: Readonly<Record<string, string>> =
   typeof __PSIONIC_FEATURE_EARN__ !== "undefined" && __PSIONIC_FEATURE_EARN__
-    ? { status: "status", on: "on", off: "off", scan: "scan", import: "import", history: "history", ask: "ask" }
+    ? {
+        status: "status",
+        on: "on",
+        off: "off",
+        scan: "scan",
+        import: "import",
+        sell: "sell",
+        refund: "refund",
+        history: "history",
+        ask: "ask"
+      }
     : {}
 
 function parseEffort(raw: string): ReasoningEffortProfile {
@@ -572,6 +582,8 @@ const SUBCOMMAND_RELEVANT_INHERITED_FLAGS: Readonly<Record<string, ReadonlyArray
         "earn off": ["json"],
         "earn scan": ["json"],
         "earn import": ["json"],
+        "earn sell": ["json"],
+        "earn refund": ["json"],
         "earn history": ["json"],
         "earn ask": ["json"]
       }
@@ -892,6 +904,8 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
               mcpSub("off", "Pause Earn Mode and hide the /earn rail hint [--json]"),
               mcpSub("scan", "Scan local & foreign coding sessions and estimate sats ([--limit N] [--json])"),
               mcpSub("import", "Convert conversation export to canonical ATIF-v2.0 locally (<file-or-dir> [--out <dir>] [--json])"),
+              mcpSub("sell", "Scrub eligible traces, negotiate with Dave, and settle 0-fee Spark sats ([--visibility private|public] [--attribution npub|anonymous|none] [--limit N] [--dry-run] [--yes] [--json])"),
+              mcpSub("refund", "Send test/earned sats back to Sovereign Agent #4 (Dave) over 0-fee Spark L2 ([--amount N] [--dry-run] [--yes] [--json])"),
               mcpSub("history", "List settled trace-sale Spark L2 payouts ([--limit N] [--json])"),
               mcpSub("ask", "Ask the $0.00 Cloud Gemini Helium Earn Concierge (<prompt...> [--json])")
             ],

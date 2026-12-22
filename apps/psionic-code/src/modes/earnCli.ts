@@ -14,6 +14,7 @@ import {
   EARN_CONCIERGE_SURFACE_VALUE,
   mergeEarnAndTraceSellerReceipts
 } from "@openagentsinc/shared/earn-concierge.ts"
+import type { TraceAttribution, TraceVisibility } from "@openagentsinc/shared/trace-broker.ts"
 import {
   importForeignConversationsToDir,
   readTraceLedgerReceipts,
@@ -29,7 +30,12 @@ import {
   readEarnModeStateSync,
   updateEarnModeStateSync
 } from "../earn/earnState.ts"
-import { computeEarnLocalOverview, scanEarnUnsoldTraces } from "../earn/earnTools.ts"
+import {
+  computeEarnLocalOverview,
+  EarnToolController,
+  scanEarnUnsoldTraces
+} from "../earn/earnTools.ts"
+import { executeDaveRefund, prepareDaveRefund } from "../earn/earnRefund.ts"
 
 export interface EarnCliDependencies extends EarnConciergeSessionOptions {
   readonly stdout?: ((chunk: string) => void) | undefined
@@ -45,7 +51,11 @@ const HELP_TEXT = [
   "  off     [--json]                     Pause Earn Mode and hide the ⚡ /earn rail hint",
   "  scan    [--limit N] [--json]         Scan local & foreign coding sessions (Claude, Codex, Hermes, Cursor, Grok, Gemini) & estimate sats",
   "  import  <file-or-dir> [--out <dir>]  Convert ChatGPT/Claude/Hermes/any conversation export to canonical ATIF-v2.0 locally",
-  "  history [--limit N] [--json]         List settled Sovereign Agent #4 (Dave) Spark L2 payouts",
+  "  sell    [--visibility private|public] [--attribution npub|anonymous|none] [--limit N] [--dry-run] [--yes] [--json]",
+  "                                       Scrub eligible traces via Coax Wasm, negotiate with Dave, and settle 0-fee Spark L2 sats",
+  "  refund  [--amount N] [--dry-run] [--yes] [--json]",
+  "                                       Return sats back to Sovereign Agent #4 (Dave) over 0-fee Spark L2 (auto-discovers Dave)",
+  "  history [--limit N] [--json]         List settled Sovereign Agent #4 (Dave) Spark L2 payouts & refunds",
   "  ask     <prompt...> [--json]         Ask the $0.00 Cloud Gemini Helium Earn Concierge",
   ""
 ].join("\n")
@@ -55,6 +65,11 @@ interface ParsedEarnCli {
   readonly positionals: ReadonlyArray<string>
   readonly json: boolean
   readonly help: boolean
+  readonly yes: boolean
+  readonly dryRun: boolean
+  readonly visibility?: TraceVisibility | undefined
+  readonly attribution?: TraceAttribution | undefined
+  readonly amountSats?: number | undefined
   readonly limit?: number | undefined
   readonly outDir?: string | undefined
 }
@@ -63,8 +78,22 @@ function parseEarnCliArgs(argv: ReadonlyArray<string>): ParsedEarnCli {
   const positionals: Array<string> = []
   let json = false
   let help = false
+  let yes = false
+  let dryRun = false
+  let visibility: TraceVisibility | undefined
+  let attribution: TraceAttribution | undefined
+  let amountSats: number | undefined
   let limit: number | undefined
   let outDir: string | undefined
+
+  const parseVisibility = (raw: string): TraceVisibility | undefined => {
+    const v = raw.trim().toLowerCase()
+    return v === "private" || v === "public" ? v : undefined
+  }
+  const parseAttribution = (raw: string): TraceAttribution | undefined => {
+    const a = raw.trim().toLowerCase()
+    return a === "npub" || a === "anonymous" || a === "none" ? a : undefined
+  }
 
   for (let i = 0; i < argv.length; i += 1) {
     const tok = argv[i]!
@@ -78,6 +107,40 @@ function parseEarnCliArgs(argv: ReadonlyArray<string>): ParsedEarnCli {
     }
     if (tok === "--json") {
       json = true
+      continue
+    }
+    if (tok === "--yes" || tok === "-y") {
+      yes = true
+      continue
+    }
+    if (tok === "--dry-run") {
+      dryRun = true
+      continue
+    }
+    if (tok === "--visibility" && argv[i + 1] !== undefined) {
+      visibility = parseVisibility(argv[++i]!)
+      continue
+    }
+    if (tok.startsWith("--visibility=")) {
+      visibility = parseVisibility(tok.slice("--visibility=".length))
+      continue
+    }
+    if (tok === "--attribution" && argv[i + 1] !== undefined) {
+      attribution = parseAttribution(argv[++i]!)
+      continue
+    }
+    if (tok.startsWith("--attribution=")) {
+      attribution = parseAttribution(tok.slice("--attribution=".length))
+      continue
+    }
+    if (tok === "--amount" && argv[i + 1] !== undefined) {
+      const parsed = Number.parseInt(argv[++i]!, 10)
+      if (Number.isFinite(parsed) && parsed > 0) amountSats = parsed
+      continue
+    }
+    if (tok.startsWith("--amount=")) {
+      const parsed = Number.parseInt(tok.slice("--amount=".length), 10)
+      if (Number.isFinite(parsed) && parsed > 0) amountSats = parsed
       continue
     }
     if (tok === "--limit" && argv[i + 1] !== undefined) {
@@ -107,6 +170,11 @@ function parseEarnCliArgs(argv: ReadonlyArray<string>): ParsedEarnCli {
     positionals: positionals.slice(1),
     json,
     help,
+    yes,
+    dryRun,
+    visibility,
+    attribution,
+    amountSats,
     limit,
     outDir
   }
@@ -156,12 +224,17 @@ export async function runEarnCli(
         out(`${JSON.stringify(overview, null, 2)}\n`)
         return 0
       }
+      const refundedTotal = overview.state.receipts
+        .filter((r) => r.kind === "refund")
+        .reduce((acc, r) => acc + Math.max(0, Math.trunc(r.settledSats)), 0)
+      const refundedSuffix =
+        refundedTotal > 0 ? ` · Refunded: ₿ ${formatSatsNumber(refundedTotal)} sats` : ""
       const lines = [
         `Psionic Code Earn Mode · ${overview.state.enabled ? "ON (active)" : "OFF (paused)"}`,
         `Concierge:  ${EARN_CONCIERGE_MODEL_ID} (free via OpenAgents Cloud · ${overview.cloudAuthenticated ? `logged in${overview.cloudEmail ? ` as ${overview.cloudEmail}` : ""}` : "run psionic-code login"})`,
         `Wallet:     ₿ ${formatSatsNumber(overview.walletBalanceSats)} sats (${overview.walletInitialized ? "initialized" : "not initialized"})`,
         `Unsold:     ${overview.unsoldEligibleCount} eligible trace(s) (estimate: ~₿ ${formatSatsNumber(overview.estimatedPrivateTotalSats)}–${formatSatsNumber(overview.estimatedPublicTotalSats)} sats; final payout quoted on offer)`,
-        `Settled:    ₿ ${formatSatsNumber(overview.state.stats.totalEarnedSats)} sats across ${overview.state.stats.settledTraceCount} trace(s)`,
+        `Settled:    ₿ ${formatSatsNumber(overview.state.stats.totalEarnedSats)} sats across ${overview.state.stats.settledTraceCount} trace(s)${refundedSuffix}`,
         "Lanes:",
         ...overview.lanes.map(
           (l) =>
@@ -237,6 +310,217 @@ export async function runEarnCli(
       return 0
     }
 
+    if (parsed.sub === "sell") {
+      const state = readEarnModeStateSync(deps.homeDir)
+      const visibility: TraceVisibility = parsed.visibility ?? state.defaultTraceVisibility
+      const attribution: TraceAttribution = parsed.attribution ?? state.defaultTraceAttribution
+      const controller = new EarnToolController(deps)
+
+      const scanRaw = JSON.parse(
+        await controller.executeTool("earn_scan_traces", { limit: parsed.limit ?? 10 })
+      ) as Record<string, unknown>
+      if (scanRaw["ok"] === false || Number(scanRaw["count"] ?? 0) === 0) {
+        if (parsed.json) {
+          out(`${JSON.stringify({ ok: false, code: "no_eligible_traces", error: "No unsold eligible coding traces found locally." }, null, 2)}\n`)
+        } else {
+          out("No unsold eligible coding traces found locally (4+ steps & 2+ tool calls qualify).\n")
+        }
+        return 1
+      }
+
+      const prepRaw = JSON.parse(
+        await controller.executeTool("earn_prepare_traces", {
+          visibility,
+          limit: parsed.limit ?? 5
+        })
+      ) as Record<string, unknown>
+      if (prepRaw["ok"] === false || Number(prepRaw["preparedCount"] ?? 0) === 0) {
+        const msg = String(prepRaw["error"] ?? "No eligible traces passed Coax Wasm secret scrubbing.")
+        if (parsed.json) {
+          out(`${JSON.stringify({ ok: false, code: "prepare_failed", error: msg, prepare: prepRaw }, null, 2)}\n`)
+        } else {
+          err(`Earn sell prepare failed: ${msg}\n`)
+        }
+        return 1
+      }
+
+      const negRaw = JSON.parse(
+        await controller.executeTool("earn_negotiate_dave", { visibility, attribution })
+      ) as Record<string, unknown>
+      const pending = controller.getPendingOffer()
+      if (negRaw["ok"] === false || !pending) {
+        const msg = String(negRaw["error"] ?? "Negotiation with Sovereign Agent Dave failed.")
+        if (parsed.json) {
+          out(`${JSON.stringify({ ok: false, code: "negotiate_failed", error: msg, negotiate: negRaw }, null, 2)}\n`)
+        } else {
+          err(`Earn sell negotiation failed: ${msg}\n`)
+        }
+        return 1
+      }
+
+      if (!parsed.yes || parsed.dryRun) {
+        if (parsed.json) {
+          out(
+            `${JSON.stringify(
+              {
+                ok: true,
+                settled: false,
+                dryRun: parsed.dryRun,
+                awaitingConfirmation: true,
+                quoteId: pending.quoteId,
+                daveNpub: pending.daveNpub,
+                daveVerifiedBalanceSats: pending.daveVerifiedBalanceSats,
+                traceCount: pending.traceCount,
+                totalPayoutSats: pending.totalPayoutSats,
+                visibility: pending.visibility,
+                attribution: pending.attribution,
+                termsVersion: pending.termsVersion,
+                redactionsApplied: pending.redactionsApplied,
+                offerCard: pending.offerCardText,
+                nextStep: `Re-run with --yes to sign kind:31920 and settle +₿ ${formatSatsNumber(pending.totalPayoutSats)} sats over 0-fee Spark L2.`
+              },
+              null,
+              2
+            )}\n`
+          )
+        } else {
+          out(
+            [
+              pending.offerCardText,
+              "",
+              `Dry-run / staged only (0 bytes uploaded, 0 sats settled).`,
+              `Re-run \`psionic-code earn sell --visibility ${visibility} --attribution ${attribution} --yes\` to sign kind:31920 and settle +₿ ${formatSatsNumber(pending.totalPayoutSats)} sats over 0-fee Spark L2.`
+            ].join("\n") + "\n"
+          )
+        }
+        return 0
+      }
+
+      const approvalToken = controller.mintHumanApprovalForPendingOffer()
+      const confirmRaw = JSON.parse(
+        await controller.executeTool("earn_confirm_trace_sale", {
+          quoteId: pending.quoteId,
+          userApprovalToken: approvalToken
+        })
+      ) as Record<string, unknown>
+      if (confirmRaw["ok"] === false) {
+        const msg = String(confirmRaw["error"] ?? "Settlement with Sovereign Agent Dave failed.")
+        if (parsed.json) {
+          out(`${JSON.stringify({ ok: false, code: "confirm_failed", error: msg, confirm: confirmRaw }, null, 2)}\n`)
+        } else {
+          err(`Earn sell settlement failed: ${msg}\n`)
+        }
+        return 1
+      }
+
+      if (parsed.json) {
+        out(
+          `${JSON.stringify(
+            {
+              ok: true,
+              settled: true,
+              quoteId: pending.quoteId,
+              daveNpub: pending.daveNpub,
+              traceCount: pending.traceCount,
+              settledSats: confirmRaw["settledSats"],
+              purchaseId: confirmRaw["purchaseId"],
+              sparkTransferId: confirmRaw["sparkTransferId"],
+              agreementEventId: confirmRaw["agreementEventId"],
+              visibility: confirmRaw["visibility"],
+              ...(confirmRaw["walletBalanceSats"] !== undefined
+                ? { walletBalanceSats: confirmRaw["walletBalanceSats"] }
+                : {})
+            },
+            null,
+            2
+          )}\n`
+        )
+      } else {
+        const balSuffix =
+          typeof confirmRaw["walletBalanceSats"] === "number"
+            ? ` · Wallet balance: ₿ ${formatSatsNumber(confirmRaw["walletBalanceSats"])} sats`
+            : ""
+        out(
+          [
+            `Settled +₿ ${formatSatsNumber(Number(confirmRaw["settledSats"] ?? 0))} sats over 0-fee Spark L2 (${String(confirmRaw["visibility"] ?? visibility)})${balSuffix}`,
+            `  Quote:     ${pending.quoteId}`,
+            `  Transfer:  ${String(confirmRaw["sparkTransferId"] ?? confirmRaw["purchaseId"] ?? "settled")}`,
+            `  Agreement: ${String(confirmRaw["agreementEventId"] ?? "")}`
+          ].join("\n") + "\n"
+        )
+      }
+      return 0
+    }
+
+    if (parsed.sub === "refund" || parsed.sub === "return") {
+      const pending = await prepareDaveRefund({
+        homeDir: deps.homeDir,
+        traceSellerDir: deps.traceSellerDir,
+        relayUrls: deps.relayUrls,
+        amountSats: parsed.amountSats,
+        walletRuntime: deps.walletRuntime,
+        discoverDave: deps.discoverDave
+      })
+      if (!parsed.yes || parsed.dryRun) {
+        if (parsed.json) {
+          out(
+            `${JSON.stringify(
+              {
+                ok: true,
+                sent: false,
+                dryRun: parsed.dryRun,
+                awaitingConfirmation: true,
+                refundId: pending.refundId,
+                daveNpub: pending.daveNpub,
+                daveSparkAddress: pending.daveSparkAddress,
+                daveVerifiedBalanceSats: pending.daveVerifiedBalanceSats,
+                amountSats: pending.amountSats,
+                feeSats: pending.feeSats,
+                walletBalanceSats: pending.walletBalanceBeforeSats,
+                totalEarnedSats: pending.totalEarnedBeforeSats,
+                totalRefundedSats: pending.totalRefundedBeforeSats,
+                nextStep: `Re-run with --yes to send ₿ ${formatSatsNumber(pending.amountSats)} sats back to Dave over 0-fee Spark L2.`
+              },
+              null,
+              2
+            )}\n`
+          )
+        } else {
+          out(
+            [
+              `Refund to Sovereign Agent #4 (Dave) — Dry-Run Preview (0 sats sent):`,
+              `  Amount:      ₿ ${formatSatsNumber(pending.amountSats)} sats (${formatSatsNumber(pending.feeSats)} sat Spark L2 fee)`,
+              `  Destination: ${pending.daveSparkAddress}`,
+              `  Dave npub:   ${pending.daveNpub} (reserve: ₿ ${formatSatsNumber(pending.daveVerifiedBalanceSats)} sats)`,
+              `  Your wallet: ₿ ${formatSatsNumber(pending.walletBalanceBeforeSats)} sats`,
+              `Re-run \`psionic-code earn refund --amount ${pending.amountSats} --yes\` to send now.`
+            ].join("\n") + "\n"
+          )
+        }
+        return 0
+      }
+
+      const result = await executeDaveRefund({
+        pending,
+        homeDir: deps.homeDir,
+        traceSellerDir: deps.traceSellerDir,
+        walletRuntime: deps.walletRuntime
+      })
+      if (parsed.json) {
+        out(`${JSON.stringify({ ...result, sent: true }, null, 2)}\n`)
+      } else {
+        out(
+          [
+            `Returned ₿ ${formatSatsNumber(result.amountSats)} sats to Sovereign Agent #4 (Dave) over 0-fee Spark L2 (${formatSatsNumber(result.feeSats)} sat fee).`,
+            `  Transfer:    ${result.paymentId}`,
+            `  Destination: ${result.daveSparkAddress}`,
+            `  Wallet:      ₿ ${formatSatsNumber(result.walletBalanceAfterSats)} sats (earned: ₿ ${formatSatsNumber(result.totalEarnedSats)} sats · refunded: ₿ ${formatSatsNumber(result.totalRefundedSats)} sats)`
+          ].join("\n") + "\n"
+        )
+      }
+      return 0
+    }
+
     if (parsed.sub === "history" || parsed.sub === "receipts") {
       const rawState = readEarnModeStateSync(deps.homeDir)
       const ledger = await readTraceLedgerReceipts(deps.traceSellerDir ?? resolveTraceSellerDir())
@@ -251,12 +535,17 @@ export async function runEarnCli(
         out("0 settled Earn Mode payouts recorded yet.\n")
         return 0
       }
+      const refundSummary =
+        reconciled.stats.totalRefundedSats > 0
+          ? ` · Refunded ₿ ${formatSatsNumber(reconciled.stats.totalRefundedSats)} sats`
+          : ""
       out(
         [
-          `Earn Mode Payout History · ₿ ${formatSatsNumber(reconciled.stats.totalEarnedSats)} sats (${reconciled.stats.settledTraceCount} traces):`,
-          ...receipts.map(
-            (r) =>
-              `  • +₿ ${formatSatsNumber(r.settledSats)} sats · ${r.acceptedCount} trace(s) (${r.visibility}) · ${r.buyerLabel}${r.sparkTransferId ? ` · ${r.sparkTransferId}` : ""} · ${new Date(r.settledAtMs).toISOString()}`
+          `Earn Mode Payout History · ₿ ${formatSatsNumber(reconciled.stats.totalEarnedSats)} sats (${reconciled.stats.settledTraceCount} traces)${refundSummary}:`,
+          ...receipts.map((r) =>
+            r.kind === "refund"
+              ? `  ↩ Refund -₿ ${formatSatsNumber(r.settledSats)} sats · ${r.buyerLabel}${r.sparkTransferId ? ` · ${r.sparkTransferId}` : ""} · ${new Date(r.settledAtMs).toISOString()}`
+              : `  • +₿ ${formatSatsNumber(r.settledSats)} sats · ${r.acceptedCount} trace(s) (${r.visibility}) · ${r.buyerLabel}${r.sparkTransferId ? ` · ${r.sparkTransferId}` : ""} · ${new Date(r.settledAtMs).toISOString()}`
           )
         ].join("\n") + "\n"
       )
@@ -292,10 +581,23 @@ export async function runEarnCli(
             2
           )}\n`
         )
-      } else if (!streamedAny) {
-        out(`${reply}\n`)
-      } else if (!reply.endsWith("\n")) {
-        out("\n")
+      } else {
+        if (!streamedAny) {
+          out(`${reply}\n`)
+        } else if (!reply.endsWith("\n")) {
+          out("\n")
+        }
+        const pendingOffer = session.getPendingOffer()
+        const pendingRefund = session.getPendingRefund()
+        if (pendingOffer) {
+          out(
+            `\nNote: This one-shot \`earn ask\` CLI run cannot receive a \`yes\` reply. Open \`/earn\` in Psionic Code to confirm, or run \`psionic-code earn sell --visibility ${pendingOffer.visibility} --attribution ${pendingOffer.attribution} --yes\` to settle now.\n`
+          )
+        } else if (pendingRefund) {
+          out(
+            `\nNote: This one-shot \`earn ask\` CLI run cannot receive a \`yes\` reply. Open \`/earn\` in Psionic Code to confirm, or run \`psionic-code earn refund --amount ${pendingRefund.amountSats} --yes\` to send now.\n`
+          )
+        }
       }
       return 0
     }

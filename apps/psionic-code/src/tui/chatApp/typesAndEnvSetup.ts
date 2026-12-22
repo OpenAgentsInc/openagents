@@ -700,7 +700,7 @@ export function createEarnModeViewportCoordinator(deps: {
       if (!ctrl || deps.isClosing()) return
       const trimmed = promptText.trim()
       if (!trimmed) return
-      if (ctrl.getPendingOffer() && /^(?:n|no|cancel|decline)$/i.test(trimmed)) {
+      if ((ctrl.getPendingOffer() || ctrl.getPendingRefund()) && /^(?:n|no|cancel|decline)$/i.test(trimmed)) {
         await ctrl.submitUserPrompt(trimmed)
         deps.syncActiveViewport()
         deps.updateChrome()

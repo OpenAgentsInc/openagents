@@ -168,6 +168,7 @@ export const EarnSettledReceiptEntrySchema = Schema.Struct({
   purchaseId: Schema.String,
   quoteId: Schema.String,
   lane: Schema.Literals(["traces", "compute", "github_issues", "bug_reports", "psionic_opt"]),
+  kind: Schema.optionalKey(Schema.Literals(["sale", "refund"])),
   visibility: TraceVisibilitySchema,
   acceptedCount: Schema.Number,
   settledSats: Schema.Number,
@@ -391,6 +392,8 @@ export interface ReconciledEarnReceiptsResult {
   readonly stats: {
     readonly settledTraceCount: number
     readonly totalEarnedSats: number
+    readonly totalRefundedSats: number
+    readonly refundCount: number
     readonly lastSoldAtMs: number | null
   }
 }
@@ -448,9 +451,16 @@ export function mergeEarnAndTraceSellerReceipts(
 
   const merged = [...byKey.values()].sort((a, b) => b.settledAtMs - a.settledAtMs)
   let totalEarnedSats = 0
+  let totalRefundedSats = 0
+  let refundCount = 0
   let settledTraceCount = 0
   let lastSoldAtMs: number | null = null
   for (const r of merged) {
+    if (r.kind === "refund") {
+      totalRefundedSats += Math.max(0, Math.trunc(r.settledSats))
+      refundCount += 1
+      continue
+    }
     totalEarnedSats += Math.max(0, Math.trunc(r.settledSats))
     settledTraceCount += Math.max(0, Math.trunc(r.acceptedCount))
     if (lastSoldAtMs === null || r.settledAtMs > lastSoldAtMs) {
@@ -463,6 +473,8 @@ export function mergeEarnAndTraceSellerReceipts(
     stats: {
       settledTraceCount,
       totalEarnedSats,
+      totalRefundedSats,
+      refundCount,
       lastSoldAtMs
     }
   }

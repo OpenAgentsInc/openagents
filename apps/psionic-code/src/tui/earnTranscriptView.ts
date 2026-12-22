@@ -18,6 +18,7 @@ import {
   type EarnConciergeSessionOptions,
   type EarnConciergeStreamCallbacks
 } from "../earn/earnConciergeAgent.ts"
+import type { PendingEarnRefund } from "../earn/earnRefund.ts"
 import type { EarnLocalOverview, PendingEarnSaleOffer } from "../earn/earnTools.ts"
 import { renderSubagentChat, SubagentViewController } from "./subagentView.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
@@ -128,6 +129,10 @@ export class EarnTranscriptController {
     return this.session.getPendingOffer()
   }
 
+  getPendingRefund(): PendingEarnRefund | null {
+    return this.session.getPendingRefund()
+  }
+
   getEntries(): ReadonlyArray<SubagentTranscriptEntry> {
     return this.entries
   }
@@ -140,6 +145,10 @@ export class EarnTranscriptController {
     const offer = this.session.getPendingOffer()
     if (offer) {
       return `Type "yes" to confirm +₿ ${formatSatsNumber(offer.totalPayoutSats)} sats, "no" to cancel, or ask a follow-up… (Esc to exit)`
+    }
+    const refund = this.session.getPendingRefund()
+    if (refund) {
+      return `Type "yes" to return ₿ ${formatSatsNumber(refund.amountSats)} sats to Dave, "no" to cancel… (Esc to exit)`
     }
     if (this.latestOverview && !this.latestOverview.cloudAuthenticated) {
       return "Run /login to chat with free Gemini Helium, or Esc to return to coding"
@@ -314,6 +323,31 @@ export class EarnTranscriptController {
         text: cleared
           ? `Cancelled staged Dave quote \`${cleared.quoteId}\` (\`+₿ ${formatSatsNumber(cleared.totalPayoutSats)} sats\`) — **0 bytes** uploaded to Dave.`
           : "No pending offer to cancel.",
+        streaming: false
+      })
+      this.emitRender()
+      return
+    }
+
+    const pendingRefund = this.session.getPendingRefund()
+    if (pendingRefund && APPROVE_OFFER_RE.test(trimmed)) {
+      await this.runStreamingTurn(
+        trimmed,
+        (cbs) => this.session.approveAndExecutePendingRefund(cbs),
+        ui
+      )
+      await this.refreshOverview()
+      this.onSettled?.()
+      return
+    }
+    if (pendingRefund && DECLINE_OFFER_RE.test(trimmed)) {
+      this.entries.push({ kind: "prompt", text: trimmed })
+      const cleared = this.session.declinePendingRefund()
+      this.entries.push({
+        kind: "reply",
+        text: cleared
+          ? `Cancelled staged refund of \`₿ ${formatSatsNumber(cleared.amountSats)} sats\` to Dave — **0 sats** sent.`
+          : "No pending refund to cancel.",
         streaming: false
       })
       this.emitRender()

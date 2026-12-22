@@ -936,12 +936,16 @@ export const Handlers = Runtime.handlers(Commands, {
           off: earnSubHandler(["earn", "off"]),
           scan: earnSubHandler(["earn", "scan"]),
           import: earnSubHandler(["earn", "import"]),
+          sell: earnSubHandler(["earn", "sell"]),
+          refund: earnSubHandler(["earn", "refund"]),
           history: earnSubHandler(["earn", "history"]),
           ask: earnSubHandler(["earn", "ask"])
         }
       }
     : ({} as {
-        readonly earn: DeadSubTree<"status" | "on" | "off" | "scan" | "import" | "history" | "ask">
+        readonly earn: DeadSubTree<
+          "status" | "on" | "off" | "scan" | "import" | "sell" | "refund" | "history" | "ask"
+        >
       })),
   resume: routeEffectHandler(["resume"], (p, s, ctx) =>
     Effect.scoped(

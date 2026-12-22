@@ -19,6 +19,7 @@ import {
   EARN_CONCIERGE_SURFACE_VALUE,
   EARN_CONCIERGE_SYSTEM_PROMPT_V1
 } from "@openagentsinc/shared/earn-concierge.ts"
+import type { DiscoveredDaveAgent } from "@openagentsinc/trace-seller"
 import { formatSatsNumber } from "@openagentsinc/wallet"
 import {
   loadValidOpenAgentsAuth,
@@ -26,6 +27,13 @@ import {
   type OpenAgentsStoredAuth
 } from "../auth/openagentsAuth.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
+import type { PsionicWalletRuntime } from "../wallet/walletRuntime.ts"
+import {
+  executeDaveRefund,
+  parseConciergeRefundIntent,
+  prepareDaveRefund,
+  type PendingEarnRefund
+} from "./earnRefund.ts"
 import {
   buildConciergeWireTools,
   computeEarnLocalOverview,
@@ -96,6 +104,8 @@ export interface EarnConciergeSessionOptions extends EarnToolRuntimeOptions {
   readonly fetchImpl?: typeof fetch | undefined
   readonly loadAuth?: (() => Promise<OpenAgentsStoredAuth | undefined>) | undefined
   readonly apiOrigin?: string | undefined
+  readonly walletRuntime?: PsionicWalletRuntime | undefined
+  readonly discoverDave?: ((opts?: { readonly relayUrls?: ReadonlyArray<string> | undefined }) => Promise<DiscoveredDaveAgent>) | undefined
 }
 
 interface ParsedSseCompletionTurn {
@@ -416,6 +426,7 @@ export class EarnConciergeSession {
     { role: "system", content: EARN_CONCIERGE_SYSTEM_PROMPT_V1 }
   ]
   private readonly displayHistory: Array<EarnTurnDisplayMessage> = []
+  private pendingRefund: PendingEarnRefund | null = null
   private started = false
 
   constructor(opts: EarnConciergeSessionOptions = {}) {
@@ -446,6 +457,158 @@ export class EarnConciergeSession {
     return prev
   }
 
+  getPendingRefund(): PendingEarnRefund | null {
+    return this.pendingRefund
+  }
+
+  declinePendingRefund(): PendingEarnRefund | null {
+    const prev = this.pendingRefund
+    this.pendingRefund = null
+    return prev
+  }
+
+  async approveAndExecutePendingRefund(
+    callbacks?: EarnConciergeStreamCallbacks
+  ): Promise<string> {
+    const pending = this.pendingRefund
+    if (!pending) {
+      throw new Error("No pending Dave refund to approve.")
+    }
+    this.pendingRefund = null
+    this.displayHistory.push({ role: "user", text: "yes" })
+    this.wireMessages.push({ role: "user", content: "yes" })
+
+    const startedAt = Date.now()
+    const toolId = `local-refund-${startedAt.toString(36)}`
+    callbacks?.onToolActivity?.("earn_refund_dave", "running")
+    callbacks?.onToolStart?.({
+      id: toolId,
+      name: "earn_refund_dave",
+      argsSummary: `amountSats=${pending.amountSats}`
+    })
+    try {
+      const result = await executeDaveRefund({
+        pending,
+        homeDir: this.opts.homeDir,
+        traceSellerDir: this.opts.traceSellerDir,
+        walletRuntime: this.opts.walletRuntime
+      })
+      const durationMs = Math.max(1, Date.now() - startedAt)
+      const preview = `Returned ₿ ${formatSatsNumber(result.amountSats)} sats to Dave (${result.paymentId})`
+      callbacks?.onToolActivity?.("earn_refund_dave", "done")
+      callbacks?.onToolEnd?.({
+        id: toolId,
+        name: "earn_refund_dave",
+        ok: true,
+        preview,
+        durationMs
+      })
+      this.displayHistory.push({ role: "tool", toolName: "earn_refund_dave", text: preview })
+      const reply = [
+        `Returned **₿ ${formatSatsNumber(result.amountSats)} sats** to Sovereign Agent #4 (Dave) over Spark L2 (\`${formatSatsNumber(result.feeSats)} sat\` fee).`,
+        `- **Spark Payment ID:** \`${result.paymentId}\``,
+        `- **Destination:** \`${result.daveSparkAddress}\``,
+        `- **Wallet Balance:** \`₿ ${formatSatsNumber(result.walletBalanceAfterSats)} sats\` (cumulative earned: \`₿ ${formatSatsNumber(result.totalEarnedSats)} sats\`, refunded: \`₿ ${formatSatsNumber(result.totalRefundedSats)} sats\`)`
+      ].join("\n")
+      callbacks?.onTextDelta?.(reply)
+      this.displayHistory.push({ role: "assistant", text: reply })
+      this.wireMessages.push({ role: "assistant", content: reply })
+      return reply
+    } catch (err) {
+      const durationMs = Math.max(1, Date.now() - startedAt)
+      const msg = err instanceof Error ? err.message : String(err)
+      callbacks?.onToolActivity?.("earn_refund_dave", "done")
+      callbacks?.onToolEnd?.({
+        id: toolId,
+        name: "earn_refund_dave",
+        ok: false,
+        preview: msg,
+        durationMs
+      })
+      throw err
+    }
+  }
+
+  private async maybeHandleLocalRefundRequest(
+    userText: string,
+    callbacks?: EarnConciergeStreamCallbacks
+  ): Promise<string | null> {
+    const trimmed = userText.trim()
+    if (this.pendingRefund) {
+      if (/^(?:y|yes|confirm|approve|send)$/i.test(trimmed)) {
+        return this.approveAndExecutePendingRefund(callbacks)
+      }
+      if (/^(?:n|no|cancel|decline)$/i.test(trimmed)) {
+        const cancelled = this.declinePendingRefund()
+        this.displayHistory.push({ role: "user", text: trimmed })
+        this.wireMessages.push({ role: "user", content: trimmed })
+        const reply = `Cancelled the staged refund of **₿ ${formatSatsNumber(cancelled?.amountSats ?? 0)} sats** to Dave. No sats were sent.`
+        callbacks?.onTextDelta?.(reply)
+        this.displayHistory.push({ role: "assistant", text: reply })
+        this.wireMessages.push({ role: "assistant", content: reply })
+        return reply
+      }
+    }
+
+    const intent = parseConciergeRefundIntent(trimmed)
+    if (!intent) return null
+
+    this.started = true
+    this.displayHistory.push({ role: "user", text: trimmed })
+    this.wireMessages.push({ role: "user", content: trimmed })
+
+    const startedAt = Date.now()
+    const toolId = `local-refund-prep-${startedAt.toString(36)}`
+    callbacks?.onToolActivity?.("earn_prepare_refund", "running")
+    callbacks?.onToolStart?.({
+      id: toolId,
+      name: "earn_prepare_refund",
+      argsSummary: intent.amountSats !== undefined ? `amountSats=${intent.amountSats}` : "auto"
+    })
+    try {
+      const pending = await prepareDaveRefund({
+        homeDir: this.opts.homeDir,
+        traceSellerDir: this.opts.traceSellerDir,
+        relayUrls: this.opts.relayUrls,
+        amountSats: intent.amountSats,
+        walletRuntime: this.opts.walletRuntime,
+        discoverDave: this.opts.discoverDave
+      })
+      this.pendingRefund = pending
+      const durationMs = Math.max(1, Date.now() - startedAt)
+      const preview = `Resolved Dave (${pending.daveSparkAddress.slice(0, 20)}…) · ready to return ₿ ${formatSatsNumber(pending.amountSats)} sats`
+      callbacks?.onToolActivity?.("earn_prepare_refund", "done")
+      callbacks?.onToolEnd?.({
+        id: toolId,
+        name: "earn_prepare_refund",
+        ok: true,
+        preview,
+        durationMs
+      })
+      this.displayHistory.push({ role: "tool", toolName: "earn_prepare_refund", text: preview })
+      callbacks?.onTextDelta?.(pending.refundCardText)
+      this.displayHistory.push({ role: "assistant", text: pending.refundCardText })
+      this.wireMessages.push({ role: "assistant", content: pending.refundCardText })
+      return pending.refundCardText
+    } catch (err) {
+      const durationMs = Math.max(1, Date.now() - startedAt)
+      const msg = err instanceof Error ? err.message : String(err)
+      callbacks?.onToolActivity?.("earn_prepare_refund", "done")
+      callbacks?.onToolEnd?.({
+        id: toolId,
+        name: "earn_prepare_refund",
+        ok: false,
+        preview: msg,
+        durationMs
+      })
+      const reply = `Could not stage refund to Dave: ${msg}`
+      callbacks?.onTextDelta?.(reply)
+      this.displayHistory.push({ role: "assistant", text: reply })
+      this.wireMessages.push({ role: "assistant", content: reply })
+      return reply
+    }
+  }
+
   getToolController(): EarnToolController {
     return this.tools
   }
@@ -467,6 +630,15 @@ export class EarnConciergeSession {
     callbacks?: EarnConciergeStreamCallbacks,
     prefetchedOverview?: EarnLocalOverview
   ): Promise<string> {
+    if (initialUserPrompt && initialUserPrompt.trim().length > 0) {
+      const localRefundReply = await this.maybeHandleLocalRefundRequest(
+        initialUserPrompt,
+        callbacks
+      )
+      if (localRefundReply !== null) {
+        return localRefundReply
+      }
+    }
     const overview = prefetchedOverview ?? (await this.getLocalOverview())
     if (callbacks?.signal?.aborted) {
       return ""
@@ -514,6 +686,10 @@ export class EarnConciergeSession {
     userText: string,
     callbacks?: EarnConciergeStreamCallbacks
   ): Promise<string> {
+    const localRefundReply = await this.maybeHandleLocalRefundRequest(userText, callbacks)
+    if (localRefundReply !== null) {
+      return localRefundReply
+    }
     if (!this.started) {
       return this.startSession(userText, callbacks)
     }
