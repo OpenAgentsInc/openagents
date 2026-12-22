@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "title": "OpenAgents Transaction Explorer Canonical Envelope Contract (v1)",
+  "contracts": [
+    {
+      "id": "openagents.explorer.tx.v1",
+      "description": "Immutable, conservation-checked multi-leg transaction envelope and L0..L3 public projection for https://openagents.com/explorer (#15017, #15018).",
+      "fields": {
+        "schema": "openagents.explorer.tx.v1",
+        "txId": "string (tx_<hexTs>_<8hex>)",
+        "settlementAnchorKey": "string (spark:<uuidv5> | ln:<paymentHash64> | btc:<txid64>:<vout> | x402:<receiptId> | diloco:<model>:gen<G> | swarm_usd:<receiptId> | oa_credit:<entryId> | oa_sponsor:<requestId>)",
+        "parentTxId": "string | null",
+        "family": "string (wallet_p2p | sovereign_commerce | earn_lanes | modular_royalties | cloud_credits)",
+        "txKind": "string (23 canonical ExplorerTxKind values)",
+        "status": "string (pending | escrowed_k3_quarantine | settled | refunded | slashed_strike)",
+        "rail": "string (spark_l2 | lightning_bolt11 | bitcoin_l1_taproot | x402_dual_rail | oa_usd_credits | oa_promo_credits | stripe_usd_topup | oa_sponsorship_pool)",
+        "primaryUnit": "string (sats | msat | usd_micros)",
+        "realBitcoinMoved": "boolean",
+        "verificationTier": "string (tier_3_rail_or_share2_verified | tier_2_bilateral_or_gateway_verified | tier_1_unilateral_signed_claim | tier_0_quarantined)",
+        "disclosureLevel": "string (L0_public_full | L1_public_pseudonymous | L2_public_redacted | L3_aggregate_only)",
+        "isPublicRowVisible": "boolean",
+        "createdAtMs": "integer >= 0",
+        "settledAtMs": "integer >= 0",
+        "summary": "string <= 120 chars (secret-scrubbed)",
+        "amountBand": "string | null",
+        "conservationVerified": "boolean",
+        "conservation": "object | null (grossInMsat, settledPayeesMsat, feeMsat, buyerRefundMsat, carriedForwardMsat, grossInUsdMicros, settledPayeesUsdMicros, feeUsdMicros, buyerRefundUsdMicros, conserved)",
+        "work": "object | null (workKind, primaryArtifactKey, artifactLabel, metrics)",
+        "legs": "array of ExplorerTransactionLegV1",
+        "proofs": "array of ExplorerProofRefV1"
+      }
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "title": "OpenAgents Transaction Explorer Owner Leg Disclosure Update Contract (v1)",
+  "contracts": [
+    {
+      "id": "openagents.explorer.disclosure-change.v1",
+      "description": "Authenticated participant request to reveal (L3/L2/L1 -> L0) or tighten (L0 -> L1/L2/L3) their own leg projection while enforcing the Sovereign Transparency Floor (#15017, #15018).",
+      "fields": {
+        "schema": "openagents.explorer.disclosure-change.v1",
+        "txId": "string",
+        "legIdx": "integer >= 0",
+        "targetDisclosureLevel": "string (L0_public_full | L1_public_pseudonymous | L2_public_redacted | L3_aggregate_only)",
+        "requestedAtMs": "integer > 0",
+        "actorPubkeyHex": "string | null"
+      }
+    }
+  ]
+}

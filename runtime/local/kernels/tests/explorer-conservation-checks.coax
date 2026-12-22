@@ -1,0 +1,207 @@
+// Exhaustive #test and #forall checks for runtime/local/kernels/explorer-conservation.coax (#15018).
+
+#test "exp_check_bounded exact 0 and ceiling boundaries" {
+  #assert exp_check_bounded(-1, 100) == EXP_ERR_NEGATIVE;
+  #assert exp_check_bounded(0, 100) == EXP_OK;
+  #assert exp_check_bounded(100, 100) == EXP_OK;
+  #assert exp_check_bounded(101, 100) == EXP_ERR_OVERFLOW;
+}
+
+#test "exp_verify_conservation enforces negative and ceiling bounds on every field" {
+  b := ExpConservationInput.{
+    gross_in_msat = 25000,
+    settled_payees_msat = 24000,
+    fee_msat = 500,
+    buyer_refund_msat = 300,
+    carried_forward_msat = 200,
+    gross_in_usd_micros = 6000,
+    settled_payees_usd_micros = 5000,
+    fee_usd_micros = 600,
+    buyer_refund_usd_micros = 400,
+    real_bitcoin_moved = true,
+    has_rail_proof = true,
+    settled_at_ms = 1,
+    is_sovereign_or_pool_leg = false,
+    requested_disclosure = EXP_DISCLOSURE_L0,
+    is_strike_verdict = false,
+    non_validator_settled_msat = 0,
+  };
+  #assert exp_verify_conservation(b) == EXP_OK;
+
+  x := b; x.gross_in_msat = -1; #assert exp_verify_conservation(x) == EXP_ERR_NEGATIVE;
+  x = b; x.gross_in_msat = EXP_MAX_MSAT + 1; #assert exp_verify_conservation(x) == EXP_ERR_OVERFLOW;
+  x = b; x.settled_payees_msat = -1; #assert exp_verify_conservation(x) == EXP_ERR_NEGATIVE;
+  x = b; x.settled_payees_msat = EXP_MAX_MSAT + 1; #assert exp_verify_conservation(x) == EXP_ERR_OVERFLOW;
+  x = b; x.fee_msat = -1; #assert exp_verify_conservation(x) == EXP_ERR_NEGATIVE;
+  x = b; x.fee_msat = EXP_MAX_MSAT + 1; #assert exp_verify_conservation(x) == EXP_ERR_OVERFLOW;
+  x = b; x.buyer_refund_msat = -1; #assert exp_verify_conservation(x) == EXP_ERR_NEGATIVE;
+  x = b; x.buyer_refund_msat = EXP_MAX_MSAT + 1; #assert exp_verify_conservation(x) == EXP_ERR_OVERFLOW;
+  x = b; x.carried_forward_msat = -1; #assert exp_verify_conservation(x) == EXP_ERR_NEGATIVE;
+  x = b; x.carried_forward_msat = EXP_MAX_MSAT + 1; #assert exp_verify_conservation(x) == EXP_ERR_OVERFLOW;
+
+  x = b; x.gross_in_usd_micros = -1; #assert exp_verify_conservation(x) == EXP_ERR_NEGATIVE;
+  x = b; x.gross_in_usd_micros = EXP_MAX_USD_MICROS + 1; #assert exp_verify_conservation(x) == EXP_ERR_OVERFLOW;
+  x = b; x.settled_payees_usd_micros = -1; #assert exp_verify_conservation(x) == EXP_ERR_NEGATIVE;
+  x = b; x.settled_payees_usd_micros = EXP_MAX_USD_MICROS + 1; #assert exp_verify_conservation(x) == EXP_ERR_OVERFLOW;
+  x = b; x.fee_usd_micros = -1; #assert exp_verify_conservation(x) == EXP_ERR_NEGATIVE;
+  x = b; x.fee_usd_micros = EXP_MAX_USD_MICROS + 1; #assert exp_verify_conservation(x) == EXP_ERR_OVERFLOW;
+  x = b; x.buyer_refund_usd_micros = -1; #assert exp_verify_conservation(x) == EXP_ERR_NEGATIVE;
+  x = b; x.buyer_refund_usd_micros = EXP_MAX_USD_MICROS + 1; #assert exp_verify_conservation(x) == EXP_ERR_OVERFLOW;
+
+  x = b; x.non_validator_settled_msat = -1; #assert exp_verify_conservation(x) == EXP_ERR_NEGATIVE;
+  x = b; x.non_validator_settled_msat = EXP_MAX_MSAT + 1; #assert exp_verify_conservation(x) == EXP_ERR_OVERFLOW;
+  x = b; x.settled_at_ms = -1; #assert exp_verify_conservation(x) == EXP_ERR_NEGATIVE;
+
+  m := ExpConservationInput.{
+    gross_in_msat = EXP_MAX_MSAT,
+    settled_payees_msat = EXP_MAX_MSAT,
+    gross_in_usd_micros = EXP_MAX_USD_MICROS,
+    settled_payees_usd_micros = EXP_MAX_USD_MICROS,
+    real_bitcoin_moved = true,
+    has_rail_proof = true,
+    settled_at_ms = 1,
+    requested_disclosure = EXP_DISCLOSURE_L0,
+    non_validator_settled_msat = EXP_MAX_MSAT,
+  };
+  #assert exp_verify_conservation(m) == EXP_OK;
+}
+
+#forall "exact msat and usd_micros conservation rejects any single-unit perturbation" payees: 1..<25, fee: 0..<6, refund: 0..<5, dust: 0..<5 {
+  tot_msat := payees + fee + refund + dust;
+  tot_usd := payees + fee + refund;
+  ok_in := ExpConservationInput.{
+    gross_in_msat = tot_msat,
+    settled_payees_msat = payees,
+    fee_msat = fee,
+    buyer_refund_msat = refund,
+    carried_forward_msat = dust,
+    gross_in_usd_micros = tot_usd,
+    settled_payees_usd_micros = payees,
+    fee_usd_micros = fee,
+    buyer_refund_usd_micros = refund,
+    real_bitcoin_moved = false,
+    settled_at_ms = 0,
+    requested_disclosure = EXP_DISCLOSURE_L3,
+  };
+  #assert exp_verify_conservation(ok_in) == EXP_OK;
+
+  bad_m1 := ok_in; bad_m1.gross_in_msat = tot_msat + 1;
+  #assert exp_verify_conservation(bad_m1) == EXP_ERR_MSAT_MISMATCH;
+  bad_m2 := ok_in; bad_m2.gross_in_msat = tot_msat - 1;
+  if tot_msat - 1 == 0 && tot_usd == 0 {
+    #assert exp_verify_conservation(bad_m2) == EXP_ERR_ZERO_VALUE;
+  } else {
+    #assert exp_verify_conservation(bad_m2) == EXP_ERR_MSAT_MISMATCH;
+  }
+
+  bad_u1 := ok_in; bad_u1.gross_in_usd_micros = tot_usd + 1;
+  #assert exp_verify_conservation(bad_u1) == EXP_ERR_USD_MISMATCH;
+  bad_u2 := ok_in; bad_u2.gross_in_usd_micros = tot_usd - 1;
+  #assert exp_verify_conservation(bad_u2) == EXP_ERR_USD_MISMATCH;
+}
+
+#test "zero-value, single-rail, equal payee-and-fee BTC, sovereign L0 floor, and strike rules" {
+  z := ExpConservationInput.{};
+  #assert exp_verify_conservation(z) == EXP_ERR_ZERO_VALUE;
+
+  msat_only := ExpConservationInput.{ gross_in_msat = 1000, settled_payees_msat = 1000 };
+  #assert exp_verify_conservation(msat_only) == EXP_OK;
+
+  usd_only := ExpConservationInput.{ gross_in_usd_micros = 1000, settled_payees_usd_micros = 1000 };
+  #assert exp_verify_conservation(usd_only) == EXP_OK;
+
+  // Equal payees == fee (500 == 500) ensures settled_payees_msat + fee_msat != 0 while - would be 0
+  btc_equal := ExpConservationInput.{
+    gross_in_msat = 1000, settled_payees_msat = 500, fee_msat = 500,
+    real_bitcoin_moved = true, has_rail_proof = true, settled_at_ms = 1,
+  };
+  #assert exp_verify_conservation(btc_equal) == EXP_OK;
+
+  btc_ok_fee := ExpConservationInput.{
+    gross_in_msat = 1000, fee_msat = 1000,
+    real_bitcoin_moved = true, has_rail_proof = true, settled_at_ms = 1,
+  };
+  #assert exp_verify_conservation(btc_ok_fee) == EXP_OK;
+
+  btc_no_proof := btc_equal; btc_no_proof.has_rail_proof = false;
+  #assert exp_verify_conservation(btc_no_proof) == EXP_ERR_UNTRUTHFUL_BTC;
+
+  btc_unsettled := btc_equal; btc_unsettled.settled_at_ms = 0;
+  #assert exp_verify_conservation(btc_unsettled) == EXP_ERR_UNTRUTHFUL_BTC;
+
+  btc_refund_only := ExpConservationInput.{
+    gross_in_msat = 1000, buyer_refund_msat = 1000,
+    real_bitcoin_moved = true, has_rail_proof = true, settled_at_ms = 1,
+  };
+  #assert exp_verify_conservation(btc_refund_only) == EXP_ERR_UNTRUTHFUL_BTC;
+
+  d := msat_only;
+  d.requested_disclosure = -1; #assert exp_verify_conservation(d) == EXP_ERR_SOVEREIGN_DOWNGRADE;
+  d.requested_disclosure = 4; #assert exp_verify_conservation(d) == EXP_ERR_SOVEREIGN_DOWNGRADE;
+  d.requested_disclosure = EXP_DISCLOSURE_L0; d.is_sovereign_or_pool_leg = true;
+  #assert exp_verify_conservation(d) == EXP_OK;
+  d.requested_disclosure = EXP_DISCLOSURE_L1;
+  #assert exp_verify_conservation(d) == EXP_ERR_SOVEREIGN_DOWNGRADE;
+  d.requested_disclosure = EXP_DISCLOSURE_L2;
+  #assert exp_verify_conservation(d) == EXP_ERR_SOVEREIGN_DOWNGRADE;
+  d.requested_disclosure = EXP_DISCLOSURE_L3;
+  #assert exp_verify_conservation(d) == EXP_ERR_SOVEREIGN_DOWNGRADE;
+
+  st_ok := ExpConservationInput.{
+    gross_in_msat = 1000, settled_payees_msat = 150, buyer_refund_msat = 850,
+    is_strike_verdict = true, non_validator_settled_msat = 0,
+  };
+  #assert exp_verify_conservation(st_ok) == EXP_OK;
+  st_bad := st_ok; st_bad.non_validator_settled_msat = 1;
+  #assert exp_verify_conservation(st_bad) == EXP_ERR_STRIKE_NON_VALIDATOR;
+}
+
+#test "exp_can_publish_l3_rollup and explorer_conservation_verify_flat exact slot indexing" {
+  #assert !exp_can_publish_l3_rollup(4, 100, 100);
+  #assert exp_can_publish_l3_rollup(5, 1, 1);
+  #assert !exp_can_publish_l3_rollup(5, 0, 100);
+  #assert !exp_can_publish_l3_rollup(5, -1, 100);
+  #assert !exp_can_publish_l3_rollup(5, 100, 99);
+  #assert exp_can_publish_l3_rollup(6, 100, 101);
+
+  short_args: [15] int;
+  #assert explorer_conservation_verify_flat(short_args[..]) == EXP_ERR_BAD_SLICE;
+
+  flat_ok := [16] int.[
+    25000, 20000, 1000, 2500, 1500,
+    6000, 4500, 1000, 500,
+    1, 1, 99, 1, EXP_DISCLOSURE_L0, 1, 0
+  ];
+  #assert explorer_conservation_verify_flat(flat_ok[..]) == EXP_OK;
+
+  flat_no_proof := flat_ok;
+  flat_no_proof[10] = 0;
+  #assert explorer_conservation_verify_flat(flat_no_proof[..]) == EXP_ERR_UNTRUTHFUL_BTC;
+
+  flat_unsettled := flat_ok;
+  flat_unsettled[11] = 0;
+  #assert explorer_conservation_verify_flat(flat_unsettled[..]) == EXP_ERR_UNTRUTHFUL_BTC;
+
+  flat_neg_settled := flat_ok;
+  flat_neg_settled[11] = -1;
+  #assert explorer_conservation_verify_flat(flat_neg_settled[..]) == EXP_ERR_NEGATIVE;
+
+  flat_flags_zero := [16] int.[
+    1000, 0, 0, 1000, 0,
+    0, 0, 0, 0,
+    0, 0, 0, 0, EXP_DISCLOSURE_L2, 0, 500
+  ];
+  #assert explorer_conservation_verify_flat(flat_flags_zero[..]) == EXP_OK;
+
+  flat_btc_bad := flat_flags_zero;
+  flat_btc_bad[9] = 1;
+  #assert explorer_conservation_verify_flat(flat_btc_bad[..]) == EXP_ERR_UNTRUTHFUL_BTC;
+
+  flat_sov_bad := flat_flags_zero;
+  flat_sov_bad[12] = 1;
+  #assert explorer_conservation_verify_flat(flat_sov_bad[..]) == EXP_ERR_SOVEREIGN_DOWNGRADE;
+
+  flat_strike_bad := flat_flags_zero;
+  flat_strike_bad[14] = 1;
+  #assert explorer_conservation_verify_flat(flat_strike_bad[..]) == EXP_ERR_STRIKE_NON_VALIDATOR;
+}

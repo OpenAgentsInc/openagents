@@ -23,3 +23,4 @@ build_one() {
 build_one gguf-header 65536 131072
 build_one secret-scrub 65536 131072
 build_one fuzzy-kernel 262144 524288
+build_one explorer-conservation 65536 131072

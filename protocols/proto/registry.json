@@ -2988,6 +2988,57 @@
         "apps/psionic-code/tests/tear/stackQuarantineGate.tear.ts"
       ],
       "note": "Compositional <20s 3-Stage StackQuarantineGate (Stage A static #authority & Null(U) cross-talk <= 0.02, Stage B SO-09 counterfactual replay + DEAD-TB-009 guard, Stage C LOCO & Shapley 10,000-bps attribution into NIP-EVAL kind:3189; #15009)."
+    },
+    {
+      "id": "openagents.explorer.tx.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/explorer/explorer-tx-v1.json",
+      "codec": "protocols/proto/explorer/explorer-tx-v1.json",
+      "check": "test -f protocols/proto/explorer/explorer-tx-v1.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/explorer.ts",
+        "runtime/local/kernels/explorer-conservation.coax"
+      ],
+      "tests": [
+        "packages/shared/tests/explorer-conservation.pbt.test.ts",
+        "runtime/local/kernels/explorer-conservation.coax"
+      ],
+      "note": "Immutable conservation-checked multi-leg transaction envelope and L0..L3 public projection for /explorer (#15017, #15018)."
+    },
+    {
+      "id": "openagents.explorer.tx-attestation.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/explorer/explorer-tx-attestation-v1.json",
+      "codec": "protocols/proto/explorer/explorer-tx-attestation-v1.json",
+      "check": "test -f protocols/proto/explorer/explorer-tx-attestation-v1.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/explorer.ts",
+        "runtime/local/kernels/explorer-conservation.coax"
+      ],
+      "tests": [
+        "packages/shared/tests/explorer-conservation.pbt.test.ts"
+      ],
+      "note": "Signed client/daemon transaction attestation for off-gateway Spark, Lightning, Taproot, and Sovereign Agent settlements (#15017, #15018)."
+    },
+    {
+      "id": "openagents.explorer.disclosure-change.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/explorer/explorer-disclosure-change-v1.json",
+      "codec": "protocols/proto/explorer/explorer-disclosure-change-v1.json",
+      "check": "test -f protocols/proto/explorer/explorer-disclosure-change-v1.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/explorer.ts"
+      ],
+      "tests": [
+        "packages/shared/tests/explorer-conservation.pbt.test.ts"
+      ],
+      "note": "Authenticated owner request to reveal or tighten leg disclosure level on /explorer (#15017, #15018)."
     }
   ]
 }

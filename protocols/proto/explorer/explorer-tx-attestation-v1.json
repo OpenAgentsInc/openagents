@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "title": "OpenAgents Transaction Explorer Signed Client & Daemon Attestation Contract (v1)",
+  "contracts": [
+    {
+      "id": "openagents.explorer.tx-attestation.v1",
+      "description": "BIP-340 / NIP-98 signed off-gateway settlement attestation emitted by psionic-code wallets, Sovereign Agent daemons (Dave / Share-2), and X402ComputeBroker (#15017, #15018).",
+      "fields": {
+        "schema": "openagents.explorer.tx-attestation.v1",
+        "settlementAnchorKey": "string",
+        "txKind": "string",
+        "rail": "string",
+        "disclosureLevel": "string (L0_public_full | L1_public_pseudonymous | L2_public_redacted | L3_aggregate_only)",
+        "reporterRole": "string (sender | recipient | share2_cosigner | broker_daemon)",
+        "reporterPubkeyHex": "64-char lowercase hex",
+        "payerActorKey": "string",
+        "payeeActorKey": "string",
+        "amountMsat": "integer >= 0",
+        "feeMsat": "integer >= 0",
+        "settledAtMs": "integer > 0",
+        "workKind": "string",
+        "artifactKey": "string | null",
+        "memo": "string | null (secret-scrubbed)",
+        "proofs": "array of ExplorerProofRefV1",
+        "nostrSigEvent": "object | null (SignedNostrEventPayload)"
+      }
+    }
+  ]
+}

@@ -1,0 +1,139 @@
+// Freestanding #authority integer conservation, real_bitcoin_moved truth-gate,
+// PA_VERDICT_STRIKE slash guard, Sovereign Transparency Floor, and k>=5 L3
+// aggregate rollup admission kernel for /explorer (#15017, #15018).
+#load "tests/explorer-conservation-checks.coax" #test;
+#authority;
+
+EXP_FLAT_ARG_WORDS :: 16;
+
+EXP_OK :: 0;
+EXP_ERR_NEGATIVE :: 1;
+EXP_ERR_OVERFLOW :: 2;
+EXP_ERR_ZERO_VALUE :: 3;
+EXP_ERR_MSAT_MISMATCH :: 4;
+EXP_ERR_USD_MISMATCH :: 5;
+EXP_ERR_UNTRUTHFUL_BTC :: 6;
+EXP_ERR_SOVEREIGN_DOWNGRADE :: 7;
+EXP_ERR_STRIKE_NON_VALIDATOR :: 8;
+EXP_ERR_BAD_SLICE :: 9;
+
+EXP_MAX_MSAT :: 2_100_000_000_000_000_000;
+EXP_MAX_USD_MICROS :: 2_100_000_000_000_000;
+
+EXP_DISCLOSURE_L0 :: 0;
+EXP_DISCLOSURE_L1 :: 1;
+EXP_DISCLOSURE_L2 :: 2;
+EXP_DISCLOSURE_L3 :: 3;
+
+EXP_MIN_K_ANONYMITY :: 5;
+
+ExpConservationInput :: struct {
+  gross_in_msat: int;
+  settled_payees_msat: int;
+  fee_msat: int;
+  buyer_refund_msat: int;
+  carried_forward_msat: int;
+  gross_in_usd_micros: int;
+  settled_payees_usd_micros: int;
+  fee_usd_micros: int;
+  buyer_refund_usd_micros: int;
+  real_bitcoin_moved: bool;
+  has_rail_proof: bool;
+  settled_at_ms: int;
+  is_sovereign_or_pool_leg: bool;
+  requested_disclosure: int;
+  is_strike_verdict: bool;
+  non_validator_settled_msat: int;
+}
+
+exp_check_bounded :: (v: int, ceiling: int) -> int #effects() {
+  if v < 0 { return EXP_ERR_NEGATIVE; }
+  if v > ceiling { return EXP_ERR_OVERFLOW; }
+  return EXP_OK;
+}
+
+exp_verify_conservation :: (inp: ExpConservationInput) -> int #effects(traps) {
+  rc := exp_check_bounded(inp.gross_in_msat, EXP_MAX_MSAT);
+  if rc != EXP_OK { return rc; }
+  rc = exp_check_bounded(inp.settled_payees_msat, EXP_MAX_MSAT);
+  if rc != EXP_OK { return rc; }
+  rc = exp_check_bounded(inp.fee_msat, EXP_MAX_MSAT);
+  if rc != EXP_OK { return rc; }
+  rc = exp_check_bounded(inp.buyer_refund_msat, EXP_MAX_MSAT);
+  if rc != EXP_OK { return rc; }
+  rc = exp_check_bounded(inp.carried_forward_msat, EXP_MAX_MSAT);
+  if rc != EXP_OK { return rc; }
+
+  rc = exp_check_bounded(inp.gross_in_usd_micros, EXP_MAX_USD_MICROS);
+  if rc != EXP_OK { return rc; }
+  rc = exp_check_bounded(inp.settled_payees_usd_micros, EXP_MAX_USD_MICROS);
+  if rc != EXP_OK { return rc; }
+  rc = exp_check_bounded(inp.fee_usd_micros, EXP_MAX_USD_MICROS);
+  if rc != EXP_OK { return rc; }
+  rc = exp_check_bounded(inp.buyer_refund_usd_micros, EXP_MAX_USD_MICROS);
+  if rc != EXP_OK { return rc; }
+
+  rc = exp_check_bounded(inp.non_validator_settled_msat, EXP_MAX_MSAT);
+  if rc != EXP_OK { return rc; }
+  if inp.settled_at_ms < 0 { return EXP_ERR_NEGATIVE; }
+
+  if inp.gross_in_msat == 0 && inp.gross_in_usd_micros == 0 {
+    return EXP_ERR_ZERO_VALUE;
+  }
+
+  out_msat := inp.settled_payees_msat + inp.fee_msat + inp.buyer_refund_msat + inp.carried_forward_msat;
+  if inp.gross_in_msat != out_msat {
+    return EXP_ERR_MSAT_MISMATCH;
+  }
+
+  out_usd := inp.settled_payees_usd_micros + inp.fee_usd_micros + inp.buyer_refund_usd_micros;
+  if inp.gross_in_usd_micros != out_usd {
+    return EXP_ERR_USD_MISMATCH;
+  }
+
+  if inp.real_bitcoin_moved {
+    if !inp.has_rail_proof || inp.settled_at_ms == 0 || (inp.settled_payees_msat + inp.fee_msat) == 0 {
+      return EXP_ERR_UNTRUTHFUL_BTC;
+    }
+  }
+
+  if inp.requested_disclosure < EXP_DISCLOSURE_L0 || inp.requested_disclosure > EXP_DISCLOSURE_L3 {
+    return EXP_ERR_SOVEREIGN_DOWNGRADE;
+  }
+  if inp.is_sovereign_or_pool_leg && inp.requested_disclosure != EXP_DISCLOSURE_L0 {
+    return EXP_ERR_SOVEREIGN_DOWNGRADE;
+  }
+
+  if inp.is_strike_verdict && inp.non_validator_settled_msat > 0 {
+    return EXP_ERR_STRIKE_NON_VALIDATOR;
+  }
+
+  return EXP_OK;
+}
+
+exp_can_publish_l3_rollup :: (tx_count: int, window_end_ms: int, now_ms: int) -> bool #effects() {
+  return tx_count >= EXP_MIN_K_ANONYMITY && window_end_ms > 0 && now_ms >= window_end_ms;
+}
+
+explorer_conservation_verify_flat :: (args: [] const int) -> int #effects(reads, traps) #export_c {
+  if args.count < EXP_FLAT_ARG_WORDS { return EXP_ERR_BAD_SLICE; }
+  inp := ExpConservationInput.{
+    gross_in_msat = args[0],
+    settled_payees_msat = args[1],
+    fee_msat = args[2],
+    buyer_refund_msat = args[3],
+    carried_forward_msat = args[4],
+    gross_in_usd_micros = args[5],
+    settled_payees_usd_micros = args[6],
+    fee_usd_micros = args[7],
+    buyer_refund_usd_micros = args[8],
+    real_bitcoin_moved = args[9] != 0,
+    has_rail_proof = args[10] != 0,
+    settled_at_ms = args[11],
+    is_sovereign_or_pool_leg = args[12] != 0,
+    requested_disclosure = args[13],
+    is_strike_verdict = args[14] != 0,
+    non_validator_settled_msat = args[15],
+  };
+  return exp_verify_conservation(inp);
+}
