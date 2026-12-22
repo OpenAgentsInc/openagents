@@ -10,10 +10,12 @@ Before touching GPUs or data, a frontier lab decides how to split a fixed comput
 
 Validation cross-entropy loss $L(N, D)$ decomposes into irreducible text entropy $E$ plus two power-law finite-capacity penalties:
 
-$$L(N, D) = E + \frac{A}{N^\alpha} + \frac{B}{D^\beta}, \qquad \alpha \approx 0.34,\; \beta \approx 0.28$$
+$$
+L(N, D) = E + \frac{A}{N^\alpha} + \frac{B}{D^\beta}, \qquad \alpha \approx 0.34, \quad \beta \approx 0.28
+$$
 
-- **Why Kaplan (2020) over-allocated to model size ($N^* \propto C^{0.73}$):** Kaplan swept runs with a *fixed* cosine horizon instead of re-tuning the cosine decay length to match each token budget $D$, and included embedding parameters in $N$ at tiny scales.
-- **Chinchilla's IsoFLOP method ($N^* \propto C^{0.50}, D^* \propto C^{0.50}$):** Pick 4–5 small FLOP budgets $C_1, \dots, C_5$. At each fixed $C_k$, train 5–7 models varying $N$ (with $D = C_k / (6N)$), plot final loss against $\log N$, and fit a parabola. Its vertex $\log N^*(C_k)$ traces a clean straight line against $\log C_k$—giving $D^* \approx 20 N^*$ for compute-optimal training *alone*.
+- **Why Kaplan (2020) over-allocated to model size ($N^{\ast} \propto C^{0.73}$):** Kaplan swept runs with a *fixed* cosine horizon instead of re-tuning the cosine decay length to match each token budget $D$, and included embedding parameters in $N$ at tiny scales.
+- **Chinchilla's IsoFLOP method ($N^{\ast} \propto C^{0.50},\ D^{\ast} \propto C^{0.50}$):** Pick 4–5 small FLOP budgets $C_1, \dots, C_5$. At each fixed $C_k$, train 5–7 models varying $N$ with $D = C_k / (6N)$, plot final loss against $\log N$, and fit a parabola. Its vertex $\log N^{\ast}(C_k)$ traces a clean straight line against $\log C_k$—giving $D^{\ast} \approx 20 N^{\ast}$ for compute-optimal training *alone*.
 
 ```python
 import numpy as np
@@ -45,17 +47,21 @@ exponent, coeff = fit_isoflop_scaling(budgets, ns_list, ls_list)
 
 Chinchilla minimizes $C_{\text{train}} = 6 N D$ while assuming **zero inference traffic**. In production, if your model will generate $T_{\text{inf}}$ total tokens across all users over its lifetime, total lifecycle FLOPs are:
 
-$$C_{\text{life}}(N, D) = \underbrace{6 N D}_{\text{pretraining}} + \underbrace{2 N T_{\text{inf}}}_{\text{lifetime serving}}$$
+$$
+C_{\text{life}}(N, D) = \underbrace{6 N D}_{\text{pretraining}} + \underbrace{2 N T_{\text{inf}}}_{\text{lifetime serving}}
+$$
 
-Minimizing $C_{\text{life}}$ subject to reaching a target loss $L_{\text{target}}$ shifts $(N^*, D^*)$ dramatically toward **smaller $N$, much larger $D$**: training an `8B` model on `15T` tokens (`1,875 tokens/param`—nearly `100×` Chinchilla!) costs ~2.2× more pretraining FLOPs than a compute-optimal `70B` model of equal loss, **but serves every downstream user token `8.75×` cheaper forever**.
+Minimizing $C_{\text{life}}$ subject to reaching a target loss $L_{\text{target}}$ shifts $(N^{\ast}, D^{\ast})$ dramatically toward **smaller $N$, much larger $D$**: training an `8B` model on `15T` tokens (`1,875 tokens/param`—nearly `100×` Chinchilla!) costs ~2.2× more pretraining FLOPs than a compute-optimal `70B` model of equal loss, **but serves every downstream user token `8.75×` cheaper forever**.
 
 ---
 
-## 3. Data-Constrained Multi-Epoch Decay ($R^* \approx 4$ Epochs)
+## 3. Data-Constrained Multi-Epoch Decay ($R^{\ast} \approx 4$ Epochs)
 
 What happens when high-quality human text runs out and you repeat a unique dataset of $U$ tokens across $R = D / U$ epochs? Repeating tokens yields diminishing returns governed by Muennighoff's effective-unique-data law:
 
-$$D_{\text{eff}}(U, R) = U \cdot \left(1 + R^* \left(1 - e^{-R / R^*}\right)\right), \qquad R^* \approx 4$$
+$$
+D_{\text{eff}}(U, R) = U \cdot \left(1 + R^{\ast} \left(1 - e^{-R / R^{\ast}}\right)\right), \qquad R^{\ast} \approx 4
+$$
 
 - **Epochs `1 → 4`:** Almost free (`D_eff` is still ~88% of fresh tokens at 4 epochs).
 - **Beyond `~10–16` epochs:** `1 - exp(-R/4)` saturates; additional epochs memorize exact sequences without lowering validation loss.

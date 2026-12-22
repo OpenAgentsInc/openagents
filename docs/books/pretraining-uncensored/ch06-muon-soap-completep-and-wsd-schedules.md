@@ -12,7 +12,9 @@ Why does elementwise `AdamW` leave `~30%` compute efficiency on the table for 2D
 
 **`Muon` (Momentum Orthogonalized by Newton-Schulz)** takes the Nesterov momentum matrix $M_t = U \Sigma V^\top$ and replaces it with its **nearest semi-orthogonal polar factor $U V^\top$**—setting **every singular value equal to `1`**! Instead of calling a slow `SVD`, `Muon` computes $U V^\top$ in **5 fast `BF16` GEMM iterations** via a tuned odd quintic polynomial:
 
-$$X_0 = \frac{M_t}{\|M_t\|_F + \epsilon}, \qquad X_{k+1} = a X_k + b (X_k X_k^\top) X_k + c (X_k X_k^\top)^2 X_k$$
+$$
+X_0 = \frac{M_t}{\lVert M_t \rVert_F + \epsilon}, \qquad X_{k+1} = a X_k + b (X_k X_k^\top) X_k + c (X_k X_k^\top)^2 X_k
+$$
 
 with $(a, b, c) = (3.4445, -4.7750, 2.0315)$ chosen to push all singular values in $(0, 1]$ rapidly into $[0.7, 1.2]$.
 
@@ -52,7 +54,7 @@ assert 0.65 < sv.min() and sv.max() < 1.25  # all 64 singular values equalized n
 
 ## 2. Zero-Shot Width & Depth Transfer (`μP` + `CompleteP`)
 
-Under Standard Parameterization (`SP`), doubling hidden width $d$ or depth $L$ shifts the optimal learning rate $\eta^*$, forcing expensive grid searches at target scale. **`μP` (Maximal Update Parameterization)** + **`CompleteP`** keep activation updates $\Delta h_\ell = \Theta(1)$ across **both width $d$ and depth $L$** relative to a tiny proxy $(d_0, L_0)$:
+Under Standard Parameterization (`SP`), doubling hidden width $d$ or depth $L$ shifts the optimal learning rate $\eta^{\ast}$, forcing expensive grid searches at target scale. **`μP` (Maximal Update Parameterization)** + **`CompleteP`** keep activation updates $\Delta h_\ell = \Theta(1)$ across **both width $d$ and depth $L$** relative to a tiny proxy $(d_0, L_0)$:
 
 | Parameter / Operation | Standard (`SP`) | `μP` + `CompleteP` (`width mult m_d = d/d_0, depth mult m_L = L/L_0`) |
 | :--- | :--- | :--- |
@@ -63,14 +65,14 @@ Under Standard Parameterization (`SP`), doubling hidden width $d$ or depth $L$ s
 | **Output Unembedding `W_lm`** | Init $\mathcal{O}(1/\sqrt{d})$, LR $\eta$ | Zero-init (or $\sigma_0 / m_d$), **LR = $\eta_0 / m_d$** |
 | **Independent Weight Decay** | Coupled $\lambda$ | Keep **$\tau_{\text{wd}} = \eta \cdot \lambda = \text{const}$** ($\lambda = \tau_{\text{wd}} / \eta_{\text{layer}}$) |
 
-Why keep $\eta \lambda$ constant? Because every `RMSNorm`-preceded matrix is scale-invariant—its effective learning rate is governed by **Kosson Rotational Equilibrium**, where steady-state angular velocity per step settles at $\Delta\theta^* = \sqrt{2 \eta \lambda}$.
+Why keep $\eta \lambda$ constant? Because every `RMSNorm`-preceded matrix is scale-invariant—its effective learning rate is governed by **Kosson Rotational Equilibrium**, where steady-state angular velocity per step settles at $\Delta\theta^{\ast} = \sqrt{2 \eta \lambda}$.
 
 ---
 
 ## 3. Warmup-Stable-Decay (`WSD`) & Critical Batch Size ($B_{\text{crit}}$)
 
 1. **`WSD` (`1 - sqrt(u)` Cooldown):** Cosine schedules require fixing total token count $D$ before step `0`. **`WSD`** warms up (`~1–2k` steps), holds peak $\eta_{\max}$ **completely flat** for `85%–90%` of tokens (so you can extend training at any checkpoint!), and decays via **$1 - \sqrt{u}$** ($u \in [0, 1]$) during the final `10%` Stage-3 reasoning data cooldown (`Chapter 3`).
-2. **Critical Batch Size Ramp ($B_{\text{crit}}(L) \approx B_{\text{noise}} = \operatorname{tr}(\Sigma) / \|g\|^2$):** Early in training when gradient signal $\|g\|^2$ is huge, $B_{\text{crit}}$ is small (`~1M–2M` tokens)—huge batches waste FLOPs. As loss drops, $\|g\|^2$ shrinks relative to per-sample variance $\operatorname{tr}(\Sigma)$, so $B_{\text{crit}}$ grows `4×–8×`, allowing lossless **mid-run batch-size doubling** (`2M -> 8M -> 16M` tokens) across wider `FSDP` islands!
+2. **Critical Batch Size Ramp ($B_{\text{crit}}(L) \approx B_{\text{noise}} = \operatorname{tr}(\Sigma) / \lVert g \rVert^2$):** Early in training when gradient signal $\lVert g \rVert^2$ is huge, $B_{\text{crit}}$ is small (`~1M–2M` tokens)—huge batches waste FLOPs. As loss drops, $\lVert g \rVert^2$ shrinks relative to per-sample variance $\operatorname{tr}(\Sigma)$, so $B_{\text{crit}}$ grows `4×–8×`, allowing lossless **mid-run batch-size doubling** (`2M -> 8M -> 16M` tokens) across wider `FSDP` islands!
 
 ```python
 import math

@@ -22,7 +22,9 @@ Comparing $N = 5 \times 10^9$ documents pairwise is $O(N^2) = 10^{19}$ operation
 2. Apply $K = 128$ independent hash functions $h_k$ and keep the minimum hash $m_k(d) = \min_{g \in S(d)} h_k(g)$. By symmetry, $\Pr[m_k(A) = m_k(B)] = \frac{|S(A) \cap S(B)|}{|S(A) \cup S(B)|} = \operatorname{Jaccard}(A, B)$.
 3. Split the $128$ hashes into $b = 16$ **bands** of $r = 8$ rows each, and hash each 8-tuple into a bucket. Two documents share *at least one* band bucket with S-curve probability:
 
-$$P_{\text{cand}}(J) = 1 - \left(1 - J^r\right)^b \qquad \text{(inflection threshold at } J^* \approx (1/b)^{1/r} \approx 0.71\text{)}$$
+$$
+P_{\text{cand}}(J) = 1 - \left(1 - J^r\right)^b \qquad \text{(inflection threshold at } J^{\ast} \approx (1/b)^{1/r} \approx 0.71\text{)}
+$$
 
 ```python
 import hashlib, struct

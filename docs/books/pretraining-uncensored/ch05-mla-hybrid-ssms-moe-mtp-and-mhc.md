@@ -13,7 +13,9 @@ Standard Multi-Head Attention caches $2 n_h d_h$ scalars per token per layer; `G
 - **Training:** Up-project $k_{t,i}^C = c_t^{KV} W_i^{UK}$ and $v_{t,i} = c_t^{KV} W_i^{UV}$ across all $n_h$ heads for FlashAttention.
 - **Inference (`Weight Absorption`):** Never materialize full $K$ or $V$ tensors from the KV cache! By associativity:
 
-$$(q_{s,i})^\top (c_t^{KV} W_i^{UK}) = \underbrace{\big(q_{s,i} (W_i^{UK})^\top\big)}_{\text{absorbed query } \tilde{q}_{s,i} \in \mathbb{R}^{d_c}} (c_t^{KV})^\top$$
+$$
+(q_{s,i})^\top (c_t^{KV} W_i^{UK}) = \underbrace{\big(q_{s,i} (W_i^{UK})^\top\big)}_{\text{absorbed query } \tilde{q}_{s,i} \in \mathbb{R}^{d_c}} (c_t^{KV})^\top
+$$
 
 Absorbing $W_i^{UK}$ into $W_i^Q$ (and $W_i^{UV}$ into $W_i^O$) turns `MLA` decode into **`MQA` over a single shared `512`-dim latent KV cache**—**`8×–16×` smaller KV cache** with **exact mathematical equivalence**!
 
@@ -61,11 +63,13 @@ verify_mla_absorption()
 
 Full softmax attention costs $\mathcal{O}(T^2)$ FLOPs; classic linear RNNs (`Mamba-1`) compress history into a fixed-size state $S_t \in \mathbb{R}^{d_v \times d_k}$ in $\mathcal{O}(T)$ time, but struggle to *overwrite* specific keys without decaying the entire memory.
 
-**`Gated DeltaNet`** combines scalar decay $\alpha_t \in (0, 1)$ with a targeted **Householder delta-rule erasure** on unit-norm keys $\|k_t\|_2 = 1$:
+**`Gated DeltaNet`** combines scalar decay $\alpha_t \in (0, 1)$ with a targeted **Householder delta-rule erasure** on unit-norm keys $\lVert k_t \rVert_2 = 1$:
 
-$$S_t = \alpha_t S_{t-1}\left(I - \beta_t k_t k_t^\top\right) + \beta_t v_t k_t^\top$$
+$$
+S_t = \alpha_t S_{t-1}\left(I - \beta_t k_t k_t^\top\right) + \beta_t v_t k_t^\top
+$$
 
-Right-multiplying by $(I - \beta_t k_t k_t^\top)$ **surgically erases the old value stored at key $k_t$** before writing the new $(k_t, v_t)$ association—and via the chunkwise `WY` representation, `64`-token chunks lower directly onto GPU Tensor Core `GEMM`s! (**`TTT` / `Titans`** generalize $S_t$ further into an inner-loop neural weight matrix $W_t$ updated online by gradient descent $W_t = W_{t-1} - \eta \nabla_W \|f(k_t; W_{t-1}) - v_t\|^2$.)
+Right-multiplying by $(I - \beta_t k_t k_t^\top)$ **surgically erases the old value stored at key $k_t$** before writing the new $(k_t, v_t)$ association—and via the chunkwise `WY` representation, `64`-token chunks lower directly onto GPU Tensor Core `GEMM`s! (**`TTT` / `Titans`** generalize $S_t$ further into an inner-loop neural weight matrix $W_t$ updated online by gradient descent $W_t = W_{t-1} - \eta \nabla_W \lVert f(k_t; W_{t-1}) - v_t \rVert^2$.)
 
 - **The `3:1` Hybrid Interleaving Law:** Stacking **`3` `Gated DeltaNet` layers per `1` full `MLA`/`GQA` layer** (often dropping RoPE—**`NoPE`**—on the full attention layer for clean length generalization) slashes `128k–1M` KV cache by **`75%`** while outperforming pure Transformers at equal FLOPs.
 
@@ -73,18 +77,25 @@ Right-multiplying by $(I - \beta_t k_t k_t^\top)$ **surgically erases the old va
 
 ## 3. Auxiliary-Loss-Free `MoE` & Multi-Token Prediction (`MTP`)
 
-1. **Auxiliary-Loss-Free `MoE` Routing:** Classic MoEs add a differentiable load-balancing penalty $\lambda_{\text{aux}} \mathcal{L}_{\text{bal}}$ to the cross-entropy loss, forcing router gradients to sacrifice language quality just to equalize token counts. **Aux-loss-free balancing** keeps `0.0` auxiliary loss: maintain a **non-gradient per-expert bias $b_i$** used *only* inside `top-k` selection $\operatorname{topk}(s_{t,i} + b_i)$, multiply chosen experts by the **unbiased** gate $s_{t,i}$, and nudge biases after each step:
-   $$b_i \leftarrow b_i + \gamma \cdot \operatorname{sign}\!\left(\bar{f} - f_i\right)$$
-   Combine `64–256` **fine-grained routed experts** with `1–2` always-active **shared experts** so common syntax never gets duplicated across specialists.
-2. **Multi-Token Prediction (`MTP`):** Attach $D = 1..3$ lightweight sequential causal modules predicting $x_{t+2}, \dots, x_{t+1+D}$ from `[RMSNorm(h_t); Emb(x_{t+1})]`. `MTP` densifies representation gradients during pretraining **and** doubles at inference time as a native **`~2×` speculative decoding drafter**!
+### Auxiliary-Loss-Free `MoE` Routing
+Classic MoEs add a differentiable load-balancing penalty $\lambda_{\text{aux}} \mathcal{L}_{\text{bal}}$ to the cross-entropy loss, forcing router gradients to sacrifice language quality just to equalize token counts. **Aux-loss-free balancing** keeps `0.0` auxiliary loss: maintain a **non-gradient per-expert bias** $b_i$ used *only* inside `top-k` selection $\operatorname{topk}(s_{t,i} + b_i)$, multiply chosen experts by the **unbiased** gate $s_{t,i}$, and nudge biases after each step:
+
+$$
+b_i \leftarrow b_i + \gamma \cdot \operatorname{sign}\left(\bar{f} - f_i\right)
+$$
+
+Combine `64–256` **fine-grained routed experts** with `1–2` always-active **shared experts** so common syntax never gets duplicated across specialists.
+
+### Multi-Token Prediction (`MTP`)
+Attach $D = 1..3$ lightweight sequential causal modules predicting $x_{t+2}, \dots, x_{t+1+D}$ from `[RMSNorm(h_t); Emb(x_{t+1})]`. `MTP` densifies representation gradients during pretraining **and** doubles at inference time as a native **`~2×` speculative decoding drafter**!
 
 ---
 
 ## 4. Manifold Hyper-Connections (`mHC` — Multi-Stream Residuals)
 
-Widening the single residual highway $x \in \mathbb{R}^d$ into $n = 4$ parallel residual streams $X \in \mathbb{R}^{n \times d}$ (`Hyper-Connections`) increases expressivity at `< 1%` FLOP cost—but unconstrained $n \times n$ stream-mixing matrices $H_\ell$ suffer singular-value explosion ($\|\prod_\ell H_\ell\|_2 \gg 10^3$) in deep networks.
+Widening the single residual highway $x \in \mathbb{R}^d$ into $n = 4$ parallel residual streams $X \in \mathbb{R}^{n \times d}$ (`Hyper-Connections`) increases expressivity at `< 1%` FLOP cost—but unconstrained $n \times n$ stream-mixing matrices $H_\ell$ suffer singular-value explosion ($\lVert \prod_\ell H_\ell \rVert_2 \gg 10^3$) in deep networks.
 
-**Manifold Hyper-Connections (`mHC`)** project $H_\ell$ onto the **Birkhoff polytope of doubly stochastic matrices** ($H_{ij} \ge 0$, every row and column sums to `1`) via 4–6 Sinkhorn-Knopp iterations—guaranteeing spectral norm **$\|H_\ell\|_2 \le 1$ at arbitrary depth**!
+**Manifold Hyper-Connections (`mHC`)** project $H_\ell$ onto the **Birkhoff polytope of doubly stochastic matrices** ($H_{ij} \ge 0$, every row and column sums to `1`) via 4–6 Sinkhorn-Knopp iterations—guaranteeing spectral norm **$\lVert H_\ell \rVert_2 \le 1$ at arbitrary depth**!
 
 ```python
 import numpy as np

@@ -10,7 +10,7 @@ Tokenization and input lookup sit at layer `0`—yet most public tutorials treat
 
 Why did GPT-2 use `V = 50,257` while modern flagships use `V = 128,256` to `262,144`?
 - Larger $V$ compresses text into ~`20%–25%` fewer tokens (**`25%` faster prefill & decode!**), at the cost of $2 V d$ embedding/unembedding parameters.
-- At `1B` scale, $V = 256\text{k}$ wastes half your parameters in embeddings; at `70B+` (`Chinchilla` / `Tao et al.` vocab scaling law), optimal vocabulary grows as a power law **$V^*(C) \propto C^{0.16}$**—making `131,072` to `262,144` strictly FLOP-optimal above `30B`, **provided $V$ is padded to an exact multiple of `256 × TP`** so the `[B·T, V]` LM-head GEMM never hits unaligned GPU tile tails!
+- At `1B` scale, $V = 256\text{k}$ wastes half your parameters in embeddings; at `70B+` (`Chinchilla` / `Tao et al.` vocab scaling law), optimal vocabulary grows as a power law **$V^{\ast}(C) \propto C^{0.16}$**—making `131,072` to `262,144` strictly FLOP-optimal above `30B`, **provided $V$ is padded to an exact multiple of `256 × TP`** so the `[B·T, V]` LM-head GEMM never hits unaligned GPU tile tails!
 - **Mandatory digit rule:** Split ASCII digits individually (`0–9`, or right-to-left 3-digit groups) during pre-tokenization so `381 + 492` never tokenizes inconsistently as `[381]` vs. `[38, 1]`.
 
 ---
@@ -40,7 +40,7 @@ def blt_entropy_patch_starts(byte_probs: list[list[float]], threshold_bits: floa
 Early Transformer layers spend huge attention and FFN FLOPs merely composing local 2-grams and 3-grams (`"New" + "York"`, `"std" + "::" + "vector"`, `"--no-" + "verify"`). **Hashed $N$-gram Conditional Memory (`Engram` / `Over-Tokenized Transformers` / `PLE`)** replaces that wasted compute with an **$\mathcal{O}(1)$-FLOP prime-hashed embedding lookup**:
 
 1. **Multi-Head Prime Hashing (`Zero` Giant Dictionary Needed):** For each position $t$ and order $n \in \{2, 3\}$, hash `(token[t-n+1], ..., token[t])` across $K = 4\text{–}8$ independent prime-modulus tables $E^{(n,k)} \in \mathbb{R}^{M_k \times d_e}$ ($M_k$ distinct primes so hash collisions are uncorrelated across heads!).
-2. **Context-Aware `RMSNorm` Gating:** Raw $n$-grams are polysemous (`"Apple pie"` vs. `"Apple Silicon"`). Gate the retrieved $n$-gram vector $v_t$ against the current hidden state $h_t$ via scalar gate $\alpha_t = \sigma\!\left(\frac{\operatorname{RMSNorm}(h_t)^\top \operatorname{RMSNorm}(W_K v_t)}{\sqrt{d}}\right)$, with output projection $W_O$ **zero-initialized** so step `0` starts as an exact identity!
+2. **Context-Aware `RMSNorm` Gating:** Raw $n$-grams are polysemous (`"Apple pie"` vs. `"Apple Silicon"`). Gate the retrieved $n$-gram vector $v_t$ against the current hidden state $h_t$ via scalar gate $\alpha_t = \sigma\left(\frac{\operatorname{RMSNorm}(h_t)^\top \operatorname{RMSNorm}(W_K v_t)}{\sqrt{d}}\right)$, with output projection $W_O$ **zero-initialized** so step `0` starts as an exact identity!
 3. **Zero GPU VRAM Option:** Because token IDs $x_{1..T}$ are already known *before* layer `0` runs, a `20 GB` `Engram` table can sit in cheap **host DDR5 RAM / NVMe `mmap`** and prefetch only the `B · T` touched rows asynchronously (`0 B` GPU HBM cost at inference!). Empirically, shifting `20%` of sparse MoE parameters into `Engram` beats a `100%`-MoE baseline of identical total parameters and identical FLOPs (`U-shaped allocation law`).
 
 ```python

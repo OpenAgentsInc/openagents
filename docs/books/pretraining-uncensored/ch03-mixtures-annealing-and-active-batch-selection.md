@@ -8,7 +8,7 @@ Once you have clean buckets (`Q5 Web`, `Code`, `Math/arXiv`, `Books`, `Multiling
 
 ## 1. Algorithmic Mixture Optimization: `DoReMi` & `RegMix`
 
-Suppose you have $K$ data domains with natural token shares $p_{\text{base}} \in \Delta^K$. You want optimal mixture weights $\alpha^* \in \Delta^K$ **without** running 50 full flagship pretraining jobs:
+Suppose you have $K$ data domains with natural token shares $p_{\text{base}} \in \Delta^K$. You want optimal mixture weights $\alpha^{\ast} \in \Delta^K$ **without** running 50 full flagship pretraining jobs:
 
 - **`DoReMi` (Domain Reweighting with Minimax Optimization):**
   1. Train a tiny reference proxy model (`~120M` params) on baseline weights $p_{\text{base}}$.
@@ -56,7 +56,9 @@ Even inside a curated shard, ~40% of tokens are either **already learned** (`los
 
 **`RHO-LOSS` (Mindermann et al.)** scores each candidate token (or sequence) inside a mega-batch against a small frozen reference model $\theta_{\text{irr}}$ trained on clean validation data:
 
-$$\operatorname{ReducibleLoss}(x_t) = \underbrace{\mathcal{L}(x_t \mid \theta_t)}_{\text{current student loss}} - \underbrace{\mathcal{L}(x_t \mid \theta_{\text{irr}})}_{\text{irreducible entropy oracle}}$$
+$$
+\operatorname{ReducibleLoss}(x_t) = \underbrace{\mathcal{L}(x_t \mid \theta_t)}_{\text{current student loss}} - \underbrace{\mathcal{L}(x_t \mid \theta_{\text{irr}})}_{\text{irreducible entropy oracle}}
+$$
 
 - **Noisy UUIDs:** High $\mathcal{L}(\theta_t)$ **and** high $\mathcal{L}(\theta_{\text{irr}}) \implies$ cancels to `~0` (skipped!).
 - **Already mastered tokens:** Low $\mathcal{L}(\theta_t) \implies \le 0$ (skipped!).

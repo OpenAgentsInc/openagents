@@ -17,7 +17,9 @@ Mapping a `200B+` hybrid MoE across thousands of GPUs follows strict bandwidth h
 ### How `ZeroBubble` & `DualPipe` Eliminate Idle GPU Bubbles
 Standard `1F1B` pipeline parallelism treats a Linear layer's backward pass ($Y = X W^\top$) as one monolithic block, leaving idle pipeline bubbles at step boundaries. In reality, backward splits into **two independent GEMMs**:
 
-$$B = \frac{\partial \mathcal{L}}{\partial X} = \frac{\partial \mathcal{L}}{\partial Y} W \quad \text{(needed immediately by layer } \ell - 1\text{)}, \qquad W_{\text{grad}} = \frac{\partial \mathcal{L}}{\partial W} = \left(\frac{\partial \mathcal{L}}{\partial Y}\right)^\top X \quad \text{(no upstream dependency!)}$$
+$$
+B = \frac{\partial \mathcal{L}}{\partial X} = \frac{\partial \mathcal{L}}{\partial Y} W \quad \text{(needed immediately by layer } \ell - 1\text{)}, \qquad W_{\text{grad}} = \frac{\partial \mathcal{L}}{\partial W} = \left(\frac{\partial \mathcal{L}}{\partial Y}\right)^\top X \quad \text{(no upstream dependency!)}
+$$
 
 - **`ZeroBubble`:** Send $B$ upstream *immediately* and schedule deferred $W_{\text{grad}}$ GEMMs inside idle pipeline bubble slots!
 - **`DualPipe`:** Feed micro-batches from **both ends** of the pipeline simultaneously so Stream A's Tensor Core `Attention`/`MLP` GEMMs overlap 100% in wall-clock time with Stream B's network-bound `MoE AllToAll` dispatch/combine!
@@ -72,10 +74,17 @@ No single InfiniBand pod? **`DiLoCo`** trains $M$ independent `FSDP` islands for
 
 ## 3. `TopK` Sparse Autoencoders (`SAE`s) & Interleaved Auto-R&D
 
-1. **`TopK` Sparse Autoencoders (`SAE`s — Killed at Token `591`):** Individual residual dimensions superimpose many unrelated concepts. A `TopK` `SAE` maps hidden states $h \in \mathbb{R}^d$ into an overcomplete latent dictionary $M = 16 d$ keeping **strictly the $k$ largest activations** (no $\ell_1$ shrinkage hyperparameter needed!):
-   $$z = \operatorname{TopK}\!\big(W_{\text{enc}}(h - b_{\text{dec}}) + b_{\text{enc}}\big), \qquad \hat{h} = W_{\text{dec}} z + b_{\text{dec}} \quad (\|W_{\text{dec}, j}\|_2 = 1)$$
-   Besides tracing circuit emergence across pretraining checkpoints (`induction heads`, `reasoning planners`), `SAE`s and Gram-Schmidt null-space projections (`Null(U)`) isolate false-refusal directions without degrading reasoning!
-2. **Closed-Loop Proxy-to-Flagship Auto-R&D (`ctl -> cand -> ctl`):** Combining `CompleteP` (`Chapter 6`) + IsoFLOP `BPB` scaling (`Chapter 1`) lets an automated research loop test architecture or kernel candidates at `30M -> 300M` scale. To defeat GPU thermal throttling and noisy neighbor drift, **never compare a candidate against yesterday's baseline number**: run interleaved **`control -> candidate -> control` (`A-B-A`)** brackets on the same hardware and promote only when `cand` beats the mean of its flanking controls beyond $2\sigma$!
+### `TopK` Sparse Autoencoders (`SAE`s — Killed at Token `591`)
+Individual residual dimensions superimpose many unrelated concepts. A `TopK` `SAE` maps hidden states $h \in \mathbb{R}^d$ into an overcomplete latent dictionary $M = 16 d$ keeping **strictly the $k$ largest activations** (no $\ell_1$ shrinkage hyperparameter needed!):
+
+$$
+z = \operatorname{TopK}\big(W_{\text{enc}}(h - b_{\text{dec}}) + b_{\text{enc}}\big), \qquad \hat{h} = W_{\text{dec}} z + b_{\text{dec}} \quad (\lVert W_{\text{dec}, j} \rVert_2 = 1)
+$$
+
+Besides tracing circuit emergence across pretraining checkpoints (`induction heads`, `reasoning planners`), `SAE`s and Gram-Schmidt null-space projections (`Null(U)`) isolate false-refusal directions without degrading reasoning!
+
+### Closed-Loop Proxy-to-Flagship Auto-R&D (`ctl -> cand -> ctl`)
+Combining `CompleteP` (`Chapter 6`) + IsoFLOP `BPB` scaling (`Chapter 1`) lets an automated research loop test architecture or kernel candidates at `30M -> 300M` scale. To defeat GPU thermal throttling and noisy neighbor drift, **never compare a candidate against yesterday's baseline number**: run interleaved **`control -> candidate -> control` (`A-B-A`)** brackets on the same hardware and promote only when `cand` beats the mean of its flanking controls beyond $2\sigma$!
 
 ```python
 import numpy as np

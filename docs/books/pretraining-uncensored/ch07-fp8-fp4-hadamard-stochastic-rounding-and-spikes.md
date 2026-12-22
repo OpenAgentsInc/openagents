@@ -17,7 +17,9 @@ Blackwell `NVFP4` Tensor Cores deliver **`4×` the peak TFLOP/s** of `BF16` (`2�
 
 Take any GEMM $Y = X W^\top$ and insert an orthogonal **Random Walsh-Hadamard Transform** $R = \frac{1}{\sqrt{g}} H_g \operatorname{diag}(\pm 1)$ along the reduction axis:
 
-$$(X R)(W R)^\top = X \underbrace{(R R^\top)}_{I} W^\top = X W^\top$$
+$$
+(X R)(W R)^\top = X \underbrace{(R R^\top)}_{I} W^\top = X W^\top
+$$
 
 Three distinct pieces work together to make 4-bit GEMMs (`E2M1`) match `BF16` pretraining:
 
@@ -96,7 +98,7 @@ At `10B+` scale, nearly every mysterious loss spike traces to one of four root c
 1. **Attention Logit Growth (`max |q·k| > 80`):** Apply per-head **`RMSNorm` to $Q$ and $K$ (`QK-Norm`)** before RoPE—eliminating multimodal and high-LR softmax overflow completely.
 2. **Silent `BF16` `RoPE` Integer Truncation (`pos > 256`):** Above position `256`, `BF16` cannot even represent odd token indices (`bf16(257) == 256.0`!), freezing relative attention phases! Always compute `pos * inv_freq` and `sin`/`cos` in **`FP32`**.
 3. **Output Partition Drift (`log Z`):** Add **`z-loss`** $= 10^{-4} \cdot \left(\log \sum_{v=1}^V e^{z_v}\right)^2$ to keep unnormalized LM-head logits anchored near `0`.
-4. **Transient Bad Shards (`ZClip` + Ring Rollback):** Track an EMA $(\mu_g, \sigma_g)$ of global $\|g\|_2$, dynamically clip whenever $z = (\|g\|_2 - \mu_g)/\sigma_g > 3.0$ (`ZClip`), and maintain an async host-DRAM ring checkpoint every `200` steps to automatically rewind and skip poisoned micro-batches on `5σ` loss spikes.
+4. **Transient Bad Shards (`ZClip` + Ring Rollback):** Track an EMA $(\mu_g, \sigma_g)$ of global $\lVert g \rVert_2$, dynamically clip whenever $z = (\lVert g \rVert_2 - \mu_g)/\sigma_g > 3.0$ (`ZClip`), and maintain an async host-DRAM ring checkpoint every `200` steps to automatically rewind and skip poisoned micro-batches on `5σ` loss spikes.
 
 ---
 
