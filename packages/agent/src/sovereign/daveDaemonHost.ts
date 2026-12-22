@@ -139,13 +139,37 @@ export async function startDaveDaemonHost(
     const { relay: policyRelay } = await resolveNostrRelayTarget(policyTarget, core, {
       authSecretHex: policyShare.transportSecretHex
     })
+    let resolvedTaprootPubkeyHex = options.taprootPubkeyHex
+    let resolvedTaprootAddress = options.taprootAddress
+    if (!resolvedTaprootPubkeyHex || !resolvedTaprootAddress) {
+      try {
+        const profEvs = await policyRelay.queryEvents([
+          { authors: [group.agentPubkeyHex], kinds: [38000] }
+        ])
+        const newestProf = [...profEvs].sort((a, b) => b.created_at - a.created_at)[0]
+        if (newestProf) {
+          const parsed = JSON.parse(newestProf.content) as {
+            readonly taprootPubkeyHex?: string | undefined
+            readonly taprootAddress?: string | undefined
+          }
+          if (!resolvedTaprootPubkeyHex && typeof parsed.taprootPubkeyHex === "string" && parsed.taprootPubkeyHex.length === 64) {
+            resolvedTaprootPubkeyHex = parsed.taprootPubkeyHex
+          }
+          if (!resolvedTaprootAddress && typeof parsed.taprootAddress === "string" && parsed.taprootAddress.length > 0) {
+            resolvedTaprootAddress = parsed.taprootAddress
+          }
+        }
+      } catch {
+        // Fall back to options/group defaults if relay profile lookup fails
+      }
+    }
     policySigner = new PolicyTreasurySigner({
       core,
       relay: policyRelay,
       group: options.groupCredential,
       share: options.policyShareCredential,
-      taprootPubkeyHex: options.taprootPubkeyHex ?? group.agentPubkeyHex,
-      taprootAddress: options.taprootAddress ?? `bc1p${group.agentPubkeyHex.slice(0, 58)}`,
+      taprootPubkeyHex: resolvedTaprootPubkeyHex ?? group.agentPubkeyHex,
+      taprootAddress: resolvedTaprootAddress ?? `bc1p${group.agentPubkeyHex.slice(0, 58)}`,
       ...(resolvedSparkAddress ? { sparkAddress: resolvedSparkAddress } : {}),
       initialBalanceSats: resolvedInitialBalanceSats ?? 1_000,
       policy: options.treasuryPolicy ?? {
