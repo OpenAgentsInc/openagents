@@ -401,8 +401,8 @@ export type ExplorerProofKind = typeof ExplorerProofKindSchema.Type
 export const ExplorerProofRefSchema = Schema.Struct({
   kind: ExplorerProofKindSchema,
   ref: Schema.String,
-  signerPubkeyHex: Schema.optionalKey(Schema.String),
-  relayHint: Schema.optionalKey(Schema.String),
+  signerPubkeyHex: Schema.optional(Schema.String),
+  relayHint: Schema.optional(Schema.String),
   verifiedAtMs: Schema.Number
 })
 export interface ExplorerProofRef {
@@ -449,7 +449,7 @@ export const ExplorerWorkSummarySchema = Schema.Struct({
   workKind: Schema.String,
   primaryArtifactKey: Schema.NullOr(Schema.String),
   artifactLabel: Schema.NullOr(Schema.String),
-  metrics: Schema.optionalKey(Schema.Record(Schema.String, ExplorerWorkMetricValueSchema))
+  metrics: Schema.optional(Schema.Record(Schema.String, ExplorerWorkMetricValueSchema))
 })
 export interface ExplorerWorkSummary {
   readonly workKind: string
@@ -554,7 +554,7 @@ export type ExplorerReporterRole = typeof ExplorerReporterRoleSchema.Type
 export const ExplorerTxAttestationV1Schema = Schema.Struct({
   schema: Schema.Literal(EXPLORER_TX_ATTESTATION_SCHEMA_V1),
   settlementAnchorKey: Schema.String,
-  parentTxId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  parentTxId: Schema.optional(Schema.NullOr(Schema.String)),
   txKind: ExplorerTxKindSchema,
   rail: ExplorerRailSchema,
   disclosureLevel: ExplorerDisclosureLevelSchema,
@@ -562,19 +562,19 @@ export const ExplorerTxAttestationV1Schema = Schema.Struct({
   reporterPubkeyHex: Schema.String,
   payerActorKey: Schema.String,
   payeeActorKey: Schema.String,
-  payerDisclosureLevel: Schema.optionalKey(ExplorerDisclosureLevelSchema),
-  payeeDisclosureLevel: Schema.optionalKey(ExplorerDisclosureLevelSchema),
+  payerDisclosureLevel: Schema.optional(ExplorerDisclosureLevelSchema),
+  payeeDisclosureLevel: Schema.optional(ExplorerDisclosureLevelSchema),
   amountMsat: Schema.Number,
   feeMsat: Schema.Number,
-  amountUsdMicros: Schema.optionalKey(Schema.Number),
+  amountUsdMicros: Schema.optional(Schema.Number),
   settledAtMs: Schema.Number,
   workKind: Schema.String,
   artifactKey: Schema.NullOr(Schema.String),
-  artifactLabel: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  artifactLabel: Schema.optional(Schema.NullOr(Schema.String)),
   memo: Schema.NullOr(Schema.String),
-  workMetrics: Schema.optionalKey(Schema.Record(Schema.String, ExplorerWorkMetricValueSchema)),
+  workMetrics: Schema.optional(Schema.Record(Schema.String, ExplorerWorkMetricValueSchema)),
   proofs: Schema.Array(ExplorerProofRefSchema),
-  nostrSigEvent: Schema.optionalKey(Schema.NullOr(Schema.Unknown))
+  nostrSigEvent: Schema.optional(Schema.NullOr(Schema.Unknown))
 })
 export interface ExplorerTxAttestationV1 {
   readonly schema: typeof EXPLORER_TX_ATTESTATION_SCHEMA_V1

@@ -861,6 +861,22 @@ const main = async () => {
     await driver.navigate("/mesh", { settleMs: 650 })
     await record("15b-mesh", "Mesh Network")
 
+    await driver.navigate("/explorer", {
+      waitSelector: '[data-testid="explorer-overview"]',
+      settleMs: 650
+    })
+    await record("15c-explorer-dataflow", "Transaction Explorer — Dataflow")
+    await page.evaluate(`(() => {
+      document.querySelector('[data-testid^="explorer-overview-dataflow-unit-"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    })()`)
+    await sleep(300)
+    await record("15d-explorer-inspector", "Transaction Explorer — Unit Inspector")
+    await driver.navigate("/explorer/actor/dave", {
+      waitSelector: '[data-testid="explorer-actor"]',
+      settleMs: 650
+    })
+    await record("15e-explorer-actor-dave", "Transaction Explorer — Actor Dave")
+
     // 7. Phone-width pass (390px via CDP device emulation, never --window-size) of chat
     await driver.setViewport({ width: 390, height: 844, mobile: true, deviceScaleFactor: 2 })
     await driver.navigate(`/chat/${DEV_SEED_LONG_THREAD_ID}`, {
@@ -874,6 +890,12 @@ const main = async () => {
       settleMs: 650
     })
     await record("16b-psionic-zealot-mobile-390", "Psionic Zealot (390px mobile)", "390x844")
+
+    await driver.navigate("/explorer", {
+      waitSelector: '[data-testid="explorer-overview"]',
+      settleMs: 650
+    })
+    await record("16c-explorer-mobile-390", "Transaction Explorer (390px mobile)", "390x844")
 
     const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1)
     const runMeta = {

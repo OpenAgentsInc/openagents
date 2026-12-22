@@ -8155,8 +8155,19 @@
   .oa-explorer-inspector-stack {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 4px;
     min-width: 0;
+    border: 1px solid var(--_hairline);
+    border-radius: var(--_radius-card);
+    background: var(--_surface-1);
+    padding-bottom: 6px;
+  }
+  .oa-explorer-inspector-stack .oa-inspector-card {
+    border: 0;
+    background: transparent;
+  }
+  .oa-explorer-inspector-stack > details {
+    padding: 0 12px 2px;
   }
   .oa-explorer-feed,
   .oa-explorer-legs {

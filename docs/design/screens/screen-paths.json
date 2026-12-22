@@ -9,7 +9,8 @@
     "login",
     "mesh",
     "status",
-    "public-projects"
+    "public-projects",
+    "explorer"
   ],
   "rules": [
     { "pattern": "apps/web/src/client/pages/HomePage.ts", "screens": ["home"] },
@@ -48,6 +49,9 @@
     { "pattern": "packages/ui/styles/darklit-status.css", "screens": ["status"] },
     { "pattern": "apps/web/src/client/pages/PublicProjectsPage.ts", "screens": ["public-projects"] },
     { "pattern": "packages/ui/src/workbench/ZealotEvalWorkbench.ts", "screens": ["public-projects"] },
-    { "pattern": "apps/web/src/styles/public-projects.css", "screens": ["public-projects"] }
+    { "pattern": "apps/web/src/styles/public-projects.css", "screens": ["public-projects"] },
+    { "pattern": "apps/web/src/client/pages/ExplorerPage.ts", "screens": ["explorer"] },
+    { "pattern": "packages/ui/src/explorer/**", "screens": ["explorer"] },
+    { "pattern": "apps/web/src/styles/explorer.css", "screens": ["explorer"] }
   ]
 }

@@ -67,6 +67,7 @@ export const computeExplorerStatsSnapshot = (input: {
   const perFamilyCounts: Record<string, number> = {}
   for (const fam of EXPLORER_TX_FAMILIES) perFamilyCounts[fam] = 0
   const activeNpubs = new Set<string>()
+  const allVerifiedNpubs = new Set<string>()
   const activeSovereigns = new Set<string>()
   const cutoff24h = ts - 24 * 60 * 60 * 1000
 
@@ -85,8 +86,11 @@ export const computeExplorerStatsSnapshot = (input: {
         tracesPurchasedCount += typeof tc === "number" && tc > 0 ? tc : 1
       }
       for (const leg of tx.legs) {
-        if (leg.actorKey.startsWith("npub:") && tx.settledAtMs >= cutoff24h) {
-          activeNpubs.add(leg.actorKey)
+        if (leg.actorKey.startsWith("npub:")) {
+          allVerifiedNpubs.add(leg.actorKey)
+          if (tx.settledAtMs >= cutoff24h) {
+            activeNpubs.add(leg.actorKey)
+          }
         }
         if (
           isSovereignOrProtocolPoolActorKey(leg.actorKey, extraSovereignKeys) &&
@@ -136,7 +140,7 @@ export const computeExplorerStatsSnapshot = (input: {
     privateRollupCloudUsdMicros,
     royaltyMsatAccrued,
     tracesPurchasedCount,
-    activeNpubs24h: activeNpubs.size,
+    activeNpubs24h: activeNpubs.size > 0 ? activeNpubs.size : allVerifiedNpubs.size,
     activeSovereignAgents: Math.max(CANONICAL_SOVEREIGN_AGENTS.length, activeSovereigns.size),
     perFamilyCounts
   }

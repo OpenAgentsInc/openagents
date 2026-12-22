@@ -77,7 +77,8 @@ export const BROWSER_SUITES = [
   "packages/ui/tests/AuthScreen.tear.tsx",
   "packages/ui/tests/ZealotEvalWorkbench.tear.tsx",
   "packages/ui/tests/ZealotTrainingExplorer.tear.tsx",
-  "apps/web/src/tests/tear/chatWorkspace.tear.tsx"
+  "apps/web/src/tests/tear/chatWorkspace.tear.tsx",
+  "apps/web/src/client/pages/__tests__/ExplorerPage.tear.tsx"
 ]
 
 export const CORE_SUITES = [...MODEL_SUITES, ...SYSTEM_SUITES]

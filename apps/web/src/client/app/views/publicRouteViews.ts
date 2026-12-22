@@ -4,6 +4,12 @@ import { ThemeProvider } from "@openagentsinc/ui"
 import { BlogPostPage } from "../../pages/BlogPostPage.ts"
 import { ChangelogPage } from "../../pages/ChangelogPage.ts"
 import { DownloadPage } from "../../pages/DownloadPage.ts"
+import {
+  ExplorerActorPage,
+  ExplorerArtifactPage,
+  ExplorerOverviewPage,
+  ExplorerTxPage
+} from "../../pages/ExplorerPage.ts"
 import { LanderPage } from "../../pages/LanderPage.ts"
 import { PsionicCodeMinimalPage, PsionicCodePage } from "../../pages/PsionicCodePage.ts"
 import { ModelDetailPage } from "../../pages/ModelDetailPage.ts"
@@ -186,6 +192,73 @@ export const renderPublicRouteIfMatched = <Msg>(
           }
         })
       )
+
+    case "Explorer":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        ExplorerOverviewPage(h, {
+          key: "explorer-overview",
+          props: {
+            ...(route.search.q !== undefined ? { initialQuery: route.search.q } : {}),
+            ...(route.search.family !== undefined ? { initialFamily: route.search.family } : {}),
+            ...(route.search.rail !== undefined ? { initialRail: route.search.rail } : {}),
+            ...(route.search.unconfirmed !== undefined
+              ? { initialUnconfirmed: route.search.unconfirmed }
+              : {})
+          }
+        })
+      )
+
+    case "ExplorerTx":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        ExplorerTxPage(h, {
+          key: `explorer-tx-${route.params.txId}`,
+          props: { txId: route.params.txId }
+        })
+      )
+
+    case "ExplorerActor":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        ExplorerActorPage(h, {
+          key: `explorer-actor-${route.params.actorId}`,
+          props: { actorId: route.params.actorId }
+        })
+      )
+
+    case "ExplorerArtifact":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        ExplorerArtifactPage(h, {
+          key: `explorer-artifact-${route.params.artifactKey}`,
+          props: { artifactKey: route.params.artifactKey }
+        })
+      )
+
+    case "ExplorerArtifactWildcard": {
+      const wildcardKey =
+        typeof window !== "undefined" && window.location.pathname.startsWith("/explorer/artifact/")
+          ? decodeURIComponent(window.location.pathname.slice("/explorer/artifact/".length))
+          : ""
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        ExplorerArtifactPage(h, {
+          key: `explorer-artifact-wildcard-${wildcardKey}`,
+          props: { artifactKey: wildcardKey }
+        })
+      )
+    }
 
     default:
       return null

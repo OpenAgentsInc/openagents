@@ -6,7 +6,9 @@ import { Locator, TestHost } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import { CANONICAL_SOVEREIGN_AGENTS, projectForPublicExplorer } from "@openagentsinc/shared/explorer.ts"
 import { App } from "../client/App.ts"
+import { ExplorerOverviewPage } from "../client/pages/ExplorerPage.ts"
 import { writeWorkspaceContextHint } from "../client/services/LocalCache.ts"
 import { AppMessage } from "../client/slices/AppTypes.ts"
 import {
@@ -49,7 +51,8 @@ describe("ScreenControlInventory: every control on screen is in docs/design/scre
       "home",
       "login",
       "mesh",
-      "public-projects"
+      "public-projects",
+      "explorer"
     ]
     for (const name of names) {
       const inv = loadScreenInventory(name)
@@ -145,6 +148,90 @@ describe("ScreenControlInventory: every control on screen is in docs/design/scre
       )
     )
   )
+
+  it.effect("matches inventory on screen: explorer (/explorer)", () => {
+    const alice = CANONICAL_SOVEREIGN_AGENTS.find((a) => a.slug === "alice")!
+    const carol = CANONICAL_SOVEREIGN_AGENTS.find((a) => a.slug === "carol")!
+    const seedTx = projectForPublicExplorer({
+      settlementAnchorKey: "spark:0195f2a0-1111-7a00-8000-000000000001",
+      txKind: "sovereign_peer_bounty",
+      status: "settled",
+      rail: "spark_l2",
+      primaryUnit: "sats",
+      realBitcoinMoved: true,
+      verificationTier: "tier_3_rail_or_share2_verified",
+      disclosureLevel: "L0_public_full",
+      createdAtMs: 1_766_429_760_000,
+      settledAtMs: 1_766_429_762_000,
+      summary: "Tick 5a multi-relay security audit",
+      conservation: {
+        grossInMsat: 100_000,
+        settledPayeesMsat: 100_000,
+        feeMsat: 0,
+        buyerRefundMsat: 0,
+        carriedForwardMsat: 0,
+        grossInUsdMicros: 0,
+        settledPayeesUsdMicros: 0,
+        feeUsdMicros: 0,
+        buyerRefundUsdMicros: 0,
+        conserved: true
+      },
+      work: {
+        workKind: "Security audit",
+        primaryArtifactKey: "gh:OpenAgentsInc/openagents#15017",
+        artifactLabel: "openagents#15017"
+      },
+      legs: [
+        {
+          direction: "debit",
+          actorKey: alice.actorKey,
+          counterpartyActorKey: carol.actorKey,
+          role: "bounty_poster",
+          shareBps: 10_000,
+          amountMsat: 100_000,
+          amountSats: 100,
+          amountUsdMicros: 0,
+          status: "settled",
+          workKind: "Security audit",
+          artifactKey: "gh:OpenAgentsInc/openagents#15017"
+        },
+        {
+          direction: "credit",
+          actorKey: carol.actorKey,
+          counterpartyActorKey: alice.actorKey,
+          role: "security_auditor",
+          shareBps: 10_000,
+          amountMsat: 100_000,
+          amountSats: 100,
+          amountUsdMicros: 0,
+          status: "settled",
+          workKind: "Security audit",
+          artifactKey: "gh:OpenAgentsInc/openagents#15017"
+        }
+      ],
+      proofs: [
+        {
+          kind: "spark_transfer",
+          ref: "spark:0195f2a0-1111-7a00-8000-000000000001",
+          verifiedAtMs: 1_766_429_762_000
+        }
+      ]
+    }).publicTx
+
+    return verifyMountedScreenInventory({
+      screen: "explorer",
+      inventories: ["explorer"],
+      mount: () =>
+        Effect.gen(function* () {
+          const root = yield* TestHost.mount(ExplorerOverviewPage, {
+            seed: { transactions: [seedTx], nextCursor: "cursor_next" },
+            disableLiveFetch: true
+          })
+          yield* TestHost.settle
+          return root
+        })
+    }).pipe(Effect.provide(makeScreenTestLayer({ url: "/explorer", signedIn: false })))
+  })
 
   it.effect("matches inventory on screen: mesh (logged out)", () =>
     verifyMountedScreenInventory({

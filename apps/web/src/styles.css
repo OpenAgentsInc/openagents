@@ -8,6 +8,7 @@
 @import "@openagentsinc/ui/styles/experimental.css";
 @import "./styles/site-chrome.css";
 @import "./styles/public-projects.css";
+@import "./styles/explorer.css";
 @import "./styles/login.css";
 @import "./styles/surgery-studio.css";
 @import "./styles/swarm-client.css";

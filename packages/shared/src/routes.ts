@@ -79,6 +79,21 @@ export const AppRoute = Route.union({
   LibraryStory: Route.make("/library/:group/:component/:story", {
     params: { group: Schema.String, component: Schema.String, story: Schema.String }
   }),
+  Explorer: Route.make("/explorer", {
+    search: {
+      q: Schema.optional(Schema.String),
+      family: Schema.optional(Schema.String),
+      rail: Schema.optional(Schema.String),
+      unconfirmed: Schema.optional(Schema.String),
+      cursor: Schema.optional(Schema.String)
+    }
+  }),
+  ExplorerTx: Route.make("/explorer/tx/:txId", { params: { txId: Schema.String } }),
+  ExplorerActor: Route.make("/explorer/actor/:actorId", { params: { actorId: Schema.String } }),
+  ExplorerArtifact: Route.make("/explorer/artifact/:artifactKey", {
+    params: { artifactKey: Schema.String }
+  }),
+  ExplorerArtifactWildcard: Route.make("/explorer/artifact/*"),
   NotFound: Route.make("/*")
 })
 export type AppRoute = typeof AppRoute.Type

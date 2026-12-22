@@ -259,7 +259,7 @@ export const GENESIS_MAINNET_TRANSACTIONS: ReadonlyArray<RawExplorerTransactionI
     sats: 2000,
     workKind: "wallet_funding",
     artifactKey: "genesis:log-001:alice-funding",
-    artifactLabel: "Log #001 Genesis Treasury",
+    artifactLabel: "Log 001 Genesis Treasury",
     summary: "Alice mainnet Lightning genesis funding (2,000 sats)",
     proofs: [
       {
