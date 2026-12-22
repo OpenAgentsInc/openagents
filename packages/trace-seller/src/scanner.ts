@@ -20,7 +20,11 @@ import {
 } from "@openagentsinc/shared/atif-v2.ts"
 import { sha256Hex } from "@openagentsinc/shared/sha256.ts"
 import { extractAtifValuationFeatures } from "@openagentsinc/shared/trace-broker.ts"
-import { readTraceLedgerReceipts } from "./config.ts"
+import {
+  readImportedSessionDirs,
+  readTraceLedgerReceipts,
+  registerImportedSessionDir
+} from "./config.ts"
 
 /** Claude Code's `utils/cleanup.ts` `DEFAULT_CLEANUP_PERIOD_DAYS = 30` reaper window. */
 export const CLAUDE_CODE_CLEANUP_PERIOD_DAYS = 30
@@ -142,6 +146,231 @@ const asRecord = (v: unknown): Record<string, unknown> | undefined =>
     ? (v as Record<string, unknown>)
     : undefined
 
+const parseToolArgumentsObject = (raw: unknown): Record<string, unknown> => {
+  const direct = asRecord(raw)
+  if (direct) return direct
+  if (typeof raw === "string" && raw.trim().length > 0) {
+    try {
+      const parsed = asRecord(JSON.parse(raw))
+      if (parsed) return parsed
+    } catch {
+      return { raw }
+    }
+  }
+  return {}
+}
+
+/**
+ * Converts native Psionic Code JSONL transcripts (`session_start`, `user_prompt`,
+ * `tool_call`, `assistant_turn`) written under `~/.openagents/psionic-code/sessions/*.jsonl`
+ * directly into canonical ATIF-v2.0 JSONL, grouping `tool_call` records by `(turn, round)`
+ * to match `psionic-code export` step/tool counts (`#15012`).
+ */
+const tryConvertNativePsionicTranscript = (
+  lines: ReadonlyArray<string>,
+  fallbackSessionId: string
+): string | null => {
+  const parsedRecords: Array<Record<string, unknown>> = []
+  let hasNativeMarker = false
+  for (const line of lines) {
+    try {
+      const rec = asRecord(JSON.parse(line))
+      if (!rec) continue
+      const t = rec["type"]
+      if (
+        t === "session_start" ||
+        t === "user_prompt" ||
+        t === "tool_call" ||
+        t === "assistant_turn"
+      ) {
+        hasNativeMarker = true
+      }
+      parsedRecords.push(rec)
+    } catch {
+      continue
+    }
+  }
+  if (!hasNativeMarker) return null
+
+  let sessionId = fallbackSessionId
+  let modelName = "psionic-code"
+  let createdAt = new Date().toISOString()
+  const steps: Array<AtifStep> = []
+
+  type PendingToolRound = {
+    readonly key: string
+    readonly ts: string
+    readonly actions: Array<AtifAction>
+  }
+  let pendingRound: PendingToolRound | null = null
+
+  const flushPendingRound = (): void => {
+    if (!pendingRound || pendingRound.actions.length === 0) {
+      pendingRound = null
+      return
+    }
+    const stepTs = normalizeUtcRfc3339(pendingRound.ts) ?? "1970-01-01T00:00:00Z"
+    const contentParts: Array<AtifContentPart> = pendingRound.actions.map((act) => ({
+      type: "action" as const,
+      action_id: act.action_id
+    }))
+    steps.push({
+      step_id: steps.length + 1,
+      source: "agent",
+      start_time: stepTs,
+      end_time: stepTs,
+      model: { name: modelName },
+      content: contentParts,
+      actions: pendingRound.actions
+    })
+    pendingRound = null
+  }
+
+  for (const rec of parsedRecords) {
+    const recType = rec["type"]
+    const recTs =
+      typeof rec["ts"] === "string" && rec["ts"].length > 0
+        ? rec["ts"]
+        : typeof rec["timestamp"] === "string" && rec["timestamp"].length > 0
+          ? rec["timestamp"]
+          : createdAt
+
+    if (recType === "session_start") {
+      if (typeof rec["sessionId"] === "string" && rec["sessionId"].trim().length > 0) {
+        sessionId = rec["sessionId"].trim()
+      }
+      if (typeof rec["model"] === "string" && rec["model"].trim().length > 0) {
+        modelName = rec["model"].trim()
+      }
+      if (typeof rec["ts"] === "string" && rec["ts"].trim().length > 0) {
+        createdAt = rec["ts"].trim()
+      }
+      continue
+    }
+
+    if (recType === "user_prompt") {
+      flushPendingRound()
+      const promptText =
+        typeof rec["prompt"] === "string"
+          ? rec["prompt"]
+          : typeof rec["modelPrompt"] === "string"
+            ? rec["modelPrompt"]
+            : ""
+      if (promptText.trim().length === 0) continue
+      const stepTs = normalizeUtcRfc3339(recTs) ?? "1970-01-01T00:00:00Z"
+      steps.push({
+        step_id: steps.length + 1,
+        source: "user",
+        start_time: stepTs,
+        end_time: stepTs,
+        content: [{ type: "text", text: promptText }]
+      })
+      continue
+    }
+
+    if (recType === "tool_call") {
+      const fn = typeof rec["name"] === "string" ? rec["name"].trim() : ""
+      if (!fn) continue
+      const turnVal = rec["turn"] ?? 0
+      const roundVal = rec["round"] ?? 0
+      const roundKey = `${String(turnVal)}:${String(roundVal)}`
+      if (pendingRound && pendingRound.key !== roundKey) {
+        flushPendingRound()
+      }
+      if (!pendingRound) {
+        pendingRound = { key: roundKey, ts: recTs, actions: [] }
+      }
+      const callId =
+        typeof rec["id"] === "string" && rec["id"].trim().length > 0
+          ? rec["id"].trim()
+          : `call_${steps.length + 1}_${pendingRound.actions.length + 1}`
+      const args = parseToolArgumentsObject(rec["arguments"])
+      const outputText =
+        typeof rec["content"] === "string"
+          ? rec["content"]
+          : typeof rec["preview"] === "string"
+            ? rec["preview"]
+            : ""
+      const errored = rec["ok"] === false
+      const canonical = inferCanonicalAction({
+        name: fn,
+        arguments: args,
+        outputText,
+        errored
+      })
+      pendingRound.actions.push({
+        action_id: callId,
+        type: "tool",
+        name: fn,
+        arguments: args,
+        executor: inferActionExecutor(fn),
+        ...(errored ? { errored: true } : {}),
+        ...(outputText.length > 0 ? { output: [{ type: "text", text: outputText }] } : {}),
+        ...(canonical ? { canonical } : {})
+      })
+      continue
+    }
+
+    if (recType === "assistant_turn") {
+      flushPendingRound()
+      const text = typeof rec["text"] === "string" ? rec["text"] : ""
+      const reasoning = typeof rec["reasoning"] === "string" ? rec["reasoning"] : ""
+      const contentParts: Array<AtifContentPart> = []
+      if (reasoning.trim().length > 0) {
+        contentParts.push({ type: "reasoning", text: reasoning })
+      }
+      contentParts.push({ type: "text", text })
+      const stepTs = normalizeUtcRfc3339(recTs) ?? "1970-01-01T00:00:00Z"
+      const reqId = rec["requestId"] ?? asRecord(rec["extra"])?.["requestId"]
+      steps.push({
+        step_id: steps.length + 1,
+        source: "agent",
+        start_time: stepTs,
+        end_time: stepTs,
+        model: { name: modelName },
+        content: contentParts,
+        ...(typeof reqId === "string" && reqId.length > 0
+          ? { extensions: { [ATIF_EXT_OPENAGENTS_TRACE]: { requestId: reqId } } }
+          : {})
+      })
+      continue
+    }
+  }
+
+  flushPendingRound()
+  if (steps.length === 0) return null
+
+  const trajectoryId = `traj_${sha256Hex(`${sessionId}:${steps.length}`).slice(0, 20)}`
+  const normCreated = normalizeUtcRfc3339(createdAt) ?? new Date().toISOString()
+  const v2Records = buildConsolidatedTrajectoriesDocument({
+    createTime: normCreated,
+    sessions: [{ sessionId, session: {} }],
+    trajectories: [
+      {
+        sessionId,
+        trajectoryId,
+        trajectory: {
+          status: "completed",
+          agent: {
+            name: "psionic-code",
+            version: "0.6.0",
+            model: { name: modelName }
+          },
+          extensions: {
+            [ATIF_EXT_OPENAGENTS_TRACE]: {
+              source_harness: "psionic-code"
+            }
+          }
+        },
+        steps
+      }
+    ]
+  })
+  const v2Jsonl = serializeAtifRecordsToJsonl(v2Records)
+  const validated = parseAndValidateAtif(v2Jsonl, { skipSecretScan: true })
+  return validated.ok ? validated.parsed.canonicalAtifJsonl : null
+}
+
 export const coerceSessionFileToAtifString = (
   rawContent: string,
   fallbackSessionId: string
@@ -151,17 +380,26 @@ export const coerceSessionFileToAtifString = (
     return direct.parsed.canonicalAtifJsonl
   }
 
-  // Try universal isomorphic multi-harness ATIF-v2.0 adapters first (Claude Code, Claude Desktop/Export,
+  // Native Psionic Code JSONL transcripts (`session_start` / `user_prompt` / `tool_call` / `assistant_turn`)
+  const rawLines = rawContent
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0)
+  if (rawLines.length > 0) {
+    const nativePsionic = tryConvertNativePsionicTranscript(rawLines, fallbackSessionId)
+    if (nativePsionic) {
+      return nativePsionic
+    }
+  }
+
+  // Try universal isomorphic multi-harness ATIF-v2.0 adapters (Claude Code, Claude Desktop/Export,
   // ChatGPT, Codex, Hermes, Grok Build, Gemini CLI, Cursor, Cline, Antigravity, OpenAgents, generic JSON).
   const universal = convertAnyConversationToAtifJsonl(rawContent)
   if (universal) {
     return universal.canonicalAtifJsonl
   }
 
-  const lines = rawContent
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0)
+  const lines = rawLines
   if (lines.length === 0) return null
 
   const steps: Array<AtifStep> = []
@@ -346,9 +584,12 @@ const collectSessionFiles = async (
   maxFiles: number,
   includeJson: boolean = false
 ): Promise<Array<string>> => {
-  const found: Array<string> = []
+  // Collect candidate paths first, then sort newest-first by mtimeMs before capping at
+  // `maxFiles` so newly created sessions are never hidden behind thousands of older files.
+  const MAX_CANDIDATE_PATHS = 20_000
+  const candidates: Array<string> = []
   const stack = [dir]
-  while (stack.length > 0 && found.length < maxFiles) {
+  while (stack.length > 0 && candidates.length < MAX_CANDIDATE_PATHS) {
     const cur = stack.pop()!
     let entries: Array<Dirent>
     try {
@@ -372,12 +613,37 @@ const collectSessionFiles = async (
         ent.name.endsWith(".jsonl") ||
         (includeJson && ent.name.endsWith(".json"))
       if (isMatch) {
-        found.push(path.join(cur, ent.name))
-        if (found.length >= maxFiles) break
+        candidates.push(path.join(cur, ent.name))
+        if (candidates.length >= MAX_CANDIDATE_PATHS) break
       }
     }
   }
-  return found
+  if (candidates.length <= maxFiles) {
+    return candidates
+  }
+  const statted: Array<{ readonly filePath: string; readonly mtimeMs: number }> = []
+  const BATCH = 64
+  for (let i = 0; i < candidates.length; i += BATCH) {
+    const slice = candidates.slice(i, i + BATCH)
+    const results = await Promise.all(
+      slice.map(async (filePath) => {
+        try {
+          const st = await fsp.stat(filePath)
+          if (st.size > 0 && st.size <= 16 * 1024 * 1024) {
+            return { filePath, mtimeMs: st.mtimeMs }
+          }
+          return null
+        } catch {
+          return null
+        }
+      })
+    )
+    for (const r of results) {
+      if (r) statted.push(r)
+    }
+  }
+  statted.sort((a, b) => b.mtimeMs - a.mtimeMs)
+  return statted.slice(0, maxFiles).map((s) => s.filePath)
 }
 
 const inferSourceHarnessFromCanonical = (
@@ -437,6 +703,14 @@ export const scanLocalSessions = async (
         dir,
         sourceHarness: dir.includes(`${path.sep}imports`) ? "imported" : "psionic-code",
         includeJson: dir.includes(`${path.sep}imports`) || dir.includes(`${path.sep}exports`)
+      })
+    }
+    const extraImportDirs = await readImportedSessionDirs(options?.traceSellerDir)
+    for (const dir of extraImportDirs) {
+      sources.push({
+        dir,
+        sourceHarness: "imported",
+        includeJson: true
       })
     }
     if (!explicitEnv && options?.includeForeign !== false) {
@@ -557,6 +831,7 @@ export interface ImportedForeignTraceFile {
 
 export interface ImportForeignConversationsResult {
   readonly outputDir: string
+  readonly registeredForScan: boolean
   readonly filesRead: number
   readonly imported: ReadonlyArray<ImportedForeignTraceFile>
   readonly skipped: number
@@ -579,11 +854,12 @@ export const importForeignConversationsToDir = async (options: {
   readonly inputPath: string
   readonly outputDir?: string | undefined
   readonly homeDir?: string | undefined
+  readonly traceSellerDir?: string | undefined
   readonly maxFiles?: number | undefined
 }): Promise<ImportForeignConversationsResult> => {
   const homeDir = options.homeDir ?? os.homedir()
-  const outputDir =
-    options.outputDir ?? path.join(homeDir, ".openagents", "exports", "imported")
+  const defaultImportDir = path.join(homeDir, ".openagents", "exports", "imported")
+  const outputDir = options.outputDir ? path.resolve(options.outputDir) : defaultImportDir
   await fsp.mkdir(outputDir, { recursive: true, mode: 0o700 })
 
   const st = await fsp.stat(options.inputPath)
@@ -611,9 +887,9 @@ export const importForeignConversationsToDir = async (options: {
         : [{ id: stripAtifSessionExt(path.basename(filePath)), rawText: rawContent }]
 
     for (const slice of slices) {
-      const converted = convertAnyConversationToAtifJsonl(slice.rawText)
-      const canonical =
-        converted?.canonicalAtifJsonl ?? coerceSessionFileToAtifString(slice.rawText, slice.id)
+      const coerced = coerceSessionFileToAtifString(slice.rawText, slice.id)
+      const converted = coerced ? null : convertAnyConversationToAtifJsonl(slice.rawText)
+      const canonical = coerced ?? converted?.canonicalAtifJsonl ?? null
       if (!canonical) {
         skipped += 1
         continue
@@ -645,8 +921,21 @@ export const importForeignConversationsToDir = async (options: {
     }
   }
 
+  let registeredForScan = false
+  if (imported.length > 0 && options.outputDir) {
+    const defaultRoots = defaultPsionicSessionDirs(homeDir).map((d) => path.resolve(d))
+    const alreadyCovered = defaultRoots.some(
+      (root) => outputDir === root || outputDir.startsWith(`${root}${path.sep}`)
+    )
+    if (!alreadyCovered) {
+      await registerImportedSessionDir(outputDir, options.traceSellerDir)
+      registeredForScan = true
+    }
+  }
+
   return {
     outputDir,
+    registeredForScan,
     filesRead: files.length,
     imported,
     skipped

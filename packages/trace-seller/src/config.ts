@@ -153,3 +153,43 @@ export const readTraceLedgerReceipts = async (
   }
   return out
 }
+
+export const readImportedSessionDirs = async (
+  traceSellerDir?: string
+): Promise<ReadonlyArray<string>> => {
+  const dir = resolveTraceSellerDir(traceSellerDir)
+  const filePath = path.join(dir, "import-dirs.json")
+  try {
+    const raw = JSON.parse(await fsp.readFile(filePath, "utf8")) as unknown
+    if (!Array.isArray(raw)) return []
+    return Array.from(
+      new Set(
+        raw
+          .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+          .map((v) => path.resolve(v.trim()))
+      )
+    )
+  } catch {
+    return []
+  }
+}
+
+export const registerImportedSessionDir = async (
+  importDir: string,
+  traceSellerDir?: string
+): Promise<ReadonlyArray<string>> => {
+  const resolved = path.resolve(importDir.trim())
+  const existing = await readImportedSessionDirs(traceSellerDir)
+  if (existing.includes(resolved)) return existing
+  const next = [...existing, resolved]
+  const dir = resolveTraceSellerDir(traceSellerDir)
+  await fsp.mkdir(dir, { recursive: true, mode: 0o700 })
+  const filePath = path.join(dir, "import-dirs.json")
+  const tmpPath = `${filePath}.${process.pid}.tmp`
+  await fsp.writeFile(tmpPath, `${JSON.stringify(next, null, 2)}\n`, {
+    encoding: "utf8",
+    mode: 0o600
+  })
+  await fsp.rename(tmpPath, filePath)
+  return next
+}

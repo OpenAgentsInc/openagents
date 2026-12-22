@@ -211,13 +211,18 @@ export async function runEarnCli(
       const res = await importForeignConversationsToDir({
         inputPath: targetPath,
         outputDir: parsed.outDir,
-        homeDir: deps.homeDir
+        homeDir: deps.homeDir,
+        traceSellerDir: deps.traceSellerDir
       })
+      notifyEarnStateChanged()
       if (parsed.json) {
         out(`${JSON.stringify({ ok: true, ...res }, null, 2)}\n`)
         return 0
       }
       const eligibleCount = res.imported.filter((x) => x.eligible).length
+      const registrationNote = res.registeredForScan
+        ? `Registered ${res.outputDir} for \`psionic-code earn scan\` and \`/earn\`.`
+        : undefined
       out(
         [
           `Imported ${res.imported.length} canonical ATIF-v2.0 trace(s) (${eligibleCount} eligible for sale, ${res.skipped} skipped) into ${res.outputDir}:`,
@@ -225,6 +230,7 @@ export async function runEarnCli(
             (x) =>
               `  • [${x.sourceHarness}] ${x.sessionId} (${x.detectedFormat}) · ${x.stepCount} steps (${x.toolCallCount} tools)${x.eligible ? " · eligible" : ""}`
           ),
+          ...(registrationNote ? [registrationNote] : []),
           "0 bytes uploaded. Run `psionic-code earn traces` or open `/earn` to scrub secrets & negotiate with Dave."
         ].join("\n") + "\n"
       )

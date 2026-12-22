@@ -798,12 +798,14 @@ export class EarnToolController {
           }
 
           let sparkAddress: string | undefined
+          let walletAutoInitialized = false
           try {
             const walletRt = getPsionicWalletRuntime()
             let snap = walletRt.getSnapshot()
             if (!snap.initialized && !this.opts.customDaveAdapter) {
               const created = await walletRt.createWallet()
               snap = created.snapshot
+              walletAutoInitialized = true
             }
             sparkAddress = snap.sparkAddress ?? undefined
           } catch {
@@ -888,10 +890,26 @@ export class EarnToolController {
           const { deriveNip06AgentIdentity, openMnemonicEnvelope } = await import(
             "@openagentsinc/trace-seller"
           )
-          const { readMacKeychainSecret, WALLET_KEYCHAIN_ACCOUNT, WALLET_KEYCHAIN_SERVICE } =
-            await import("@openagentsinc/wallet/custody.ts")
+          const {
+            readExistingWalletSeedSync,
+            readMacKeychainSecret,
+            WALLET_KEYCHAIN_ACCOUNT,
+            WALLET_KEYCHAIN_SERVICE
+          } = await import("@openagentsinc/wallet/custody.ts")
           let mnemonic: string | undefined
-          if (process.platform === "darwin" && process.env["OA_TRACE_SELLER_NO_KEYCHAIN"] !== "1") {
+          try {
+            const unifiedSeed = readExistingWalletSeedSync({ homeDir })
+            if (unifiedSeed?.mnemonic) {
+              mnemonic = unifiedSeed.mnemonic
+            }
+          } catch {
+            // Fall through to legacy keychain / wallet-seed.enc lookup
+          }
+          if (
+            !mnemonic &&
+            process.platform === "darwin" &&
+            process.env["OA_TRACE_SELLER_NO_KEYCHAIN"] !== "1"
+          ) {
             mnemonic = readMacKeychainSecret(WALLET_KEYCHAIN_SERVICE, WALLET_KEYCHAIN_ACCOUNT) ?? undefined
           }
           if (!mnemonic) {
@@ -954,9 +972,16 @@ export class EarnToolController {
             totalPayoutSats: pending.totalPayoutSats,
             visibility: pending.visibility,
             termsVersion: pending.termsVersion,
+            walletAutoInitialized,
+            ...(walletAutoInitialized
+              ? {
+                  walletBackupNotice:
+                    "Initialized a new local Bitcoin Spark L2 wallet to receive zero-fee payouts; run `/wallet` anytime to back up your 12-word recovery phrase."
+                }
+              : {}),
             offerCard: offerCardText,
             nextStep:
-              "Ask the user to review the Offer Card and press [y] in /earn to confirm and receive 0-fee Spark L2 sats."
+              "Ask the user to review the Offer Card and type `yes` in /earn to confirm and receive 0-fee Spark L2 sats."
           })
         }
 
@@ -1010,10 +1035,23 @@ export class EarnToolController {
             const { deriveNip06AgentIdentity, openMnemonicEnvelope } = await import(
               "@openagentsinc/trace-seller"
             )
-            const { readMacKeychainSecret, WALLET_KEYCHAIN_ACCOUNT, WALLET_KEYCHAIN_SERVICE } =
-              await import("@openagentsinc/wallet/custody.ts")
+            const {
+              readExistingWalletSeedSync,
+              readMacKeychainSecret,
+              WALLET_KEYCHAIN_ACCOUNT,
+              WALLET_KEYCHAIN_SERVICE
+            } = await import("@openagentsinc/wallet/custody.ts")
             let mnemonic: string | undefined
+            try {
+              const unifiedSeed = readExistingWalletSeedSync({ homeDir })
+              if (unifiedSeed?.mnemonic) {
+                mnemonic = unifiedSeed.mnemonic
+              }
+            } catch {
+              // Fall through to legacy keychain / wallet-seed.enc lookup
+            }
             if (
+              !mnemonic &&
               process.platform === "darwin" &&
               process.env["OA_TRACE_SELLER_NO_KEYCHAIN"] !== "1"
             ) {

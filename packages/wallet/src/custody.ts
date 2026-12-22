@@ -330,6 +330,30 @@ function resolvePassphrase(options: WalletCustodyOptions): string | undefined {
   return options.passphrase ?? env.OA_WALLET_PASSPHRASE
 }
 
+function buildSeedMaterialSync(
+  mnemonic: string,
+  storageBackend: "keychain" | "file" | "env",
+  seedPath: string,
+  newlyCreated: boolean
+): WalletSeedMaterial {
+  const normalized = normalizeMnemonicPhrase(mnemonic)
+  if (!validateBip39Mnemonic(normalized)) {
+    throw new WalletCustodyError({
+      code: "invalid_mnemonic",
+      message: "Invalid BIP-39 mnemonic (must be valid 12 or 24 English words with valid checksum)."
+    })
+  }
+  const keypair = deriveNip06AgentIdentity(normalized)
+  return {
+    mnemonic: normalized,
+    pubkeyHex: keypair.pubkeyHex,
+    npub: keypair.npub,
+    storageBackend,
+    seedPath,
+    newlyCreated
+  }
+}
+
 function buildSeedMaterial(
   mnemonic: string,
   storageBackend: "keychain" | "file" | "env",
@@ -337,28 +361,14 @@ function buildSeedMaterial(
   newlyCreated: boolean
 ): Effect.Effect<WalletSeedMaterial, WalletCustodyError> {
   return Effect.try({
-    try: () => {
-      const normalized = normalizeMnemonicPhrase(mnemonic)
-      if (!validateBip39Mnemonic(normalized)) {
-        throw new Error(
-          "Invalid BIP-39 mnemonic (must be valid 12 or 24 English words with valid checksum)."
-        )
-      }
-      const keypair = deriveNip06AgentIdentity(normalized)
-      return {
-        mnemonic: normalized,
-        pubkeyHex: keypair.pubkeyHex,
-        npub: keypair.npub,
-        storageBackend,
-        seedPath,
-        newlyCreated
-      }
-    },
+    try: () => buildSeedMaterialSync(mnemonic, storageBackend, seedPath, newlyCreated),
     catch: (error) =>
-      new WalletCustodyError({
-        code: "invalid_mnemonic",
-        message: formatCustodyErrorDetail(error)
-      })
+      error instanceof WalletCustodyError
+        ? error
+        : new WalletCustodyError({
+            code: "invalid_mnemonic",
+            message: formatCustodyErrorDetail(error)
+          })
   })
 }
 
@@ -461,6 +471,101 @@ export function readExistingWalletSeed(
 
     return null
   })
+}
+
+/**
+ * Synchronous counterpart to `readExistingWalletSeed` for non-Effect call sites
+ * (e.g., trace-seller/earn identity lookup across macOS Keychain, encrypted
+ * `seed-v1.enc`, and legacy trace-seller files).
+ */
+export function readExistingWalletSeedSync(
+  options: WalletCustodyOptions = {}
+): WalletSeedMaterial | null {
+  const env = options.env ?? process.env
+  const paths = resolveWalletPaths(options)
+  const passphrase = resolvePassphrase(options)
+
+  const envMnemonic = env.OPENAGENTS_WALLET_MNEMONIC?.trim() || env.OA_WALLET_MNEMONIC?.trim()
+  if (envMnemonic && envMnemonic.length > 0) {
+    return buildSeedMaterialSync(envMnemonic, "env", paths.encryptedSeedPath, false)
+  }
+
+  const useKeychain = shouldUseMacKeychain(options)
+  if (useKeychain) {
+    const kc = readMacKeychainSecret(WALLET_KEYCHAIN_SERVICE, WALLET_KEYCHAIN_ACCOUNT)
+    if (kc) {
+      return buildSeedMaterialSync(kc, "keychain", paths.encryptedSeedPath, false)
+    }
+  }
+
+  let encResult: { readonly found: false } | { readonly found: true; readonly mnemonic: string }
+  try {
+    encResult = readEncryptedSeedFile(paths.encryptedSeedPath, passphrase)
+  } catch (error) {
+    throw new WalletCustodyError({
+      code: "seed_decrypt_failed",
+      message: `Failed to decrypt wallet seed (${paths.encryptedSeedPath}): ${formatCustodyErrorDetail(error)}`
+    })
+  }
+  if (encResult.found) {
+    return buildSeedMaterialSync(encResult.mnemonic, "file", paths.encryptedSeedPath, false)
+  }
+
+  const legacyPlaintext = readPlaintextSeedFile(paths.legacyPlaintextSeedPath)
+  if (legacyPlaintext) {
+    return buildSeedMaterialSync(legacyPlaintext, "file", paths.legacyPlaintextSeedPath, false)
+  }
+
+  if (!isIsolatedDirectory(options)) {
+    if (useKeychain) {
+      const legacySparkKc = readMacKeychainSecret(SPARK_KEYCHAIN_SERVICE, SPARK_KEYCHAIN_ACCOUNT)
+      if (legacySparkKc) {
+        return buildSeedMaterialSync(legacySparkKc, "keychain", paths.encryptedSeedPath, false)
+      }
+      const legacyTraceSellerKc = readMacKeychainSecret(
+        LEGACY_TRACE_SELLER_KEYCHAIN_SERVICE,
+        LEGACY_TRACE_SELLER_KEYCHAIN_ACCOUNT
+      )
+      if (legacyTraceSellerKc) {
+        return buildSeedMaterialSync(
+          legacyTraceSellerKc,
+          "keychain",
+          paths.encryptedSeedPath,
+          false
+        )
+      }
+    }
+
+    let legacyTraceSellerEnc:
+      | { readonly found: false }
+      | { readonly found: true; readonly mnemonic: string }
+    try {
+      legacyTraceSellerEnc = readEncryptedSeedFile(
+        paths.legacyTraceSellerEncryptedSeedPath,
+        passphrase
+      )
+    } catch (error) {
+      throw new WalletCustodyError({
+        code: "seed_decrypt_failed",
+        message: `Failed to decrypt legacy trace-seller wallet seed (${paths.legacyTraceSellerEncryptedSeedPath}): ${formatCustodyErrorDetail(error)}`
+      })
+    }
+    if (legacyTraceSellerEnc.found) {
+      return buildSeedMaterialSync(
+        legacyTraceSellerEnc.mnemonic,
+        "file",
+        paths.legacyTraceSellerEncryptedSeedPath,
+        false
+      )
+    }
+
+    const legacyFile = readPlaintextSeedFile(paths.legacyTraceSellerSeedPath)
+    if (legacyFile) {
+      return buildSeedMaterialSync(legacyFile, "file", paths.legacyTraceSellerSeedPath, false)
+    }
+  }
+
+  return null
 }
 
 export function hasInitializedWalletSeedSync(options: WalletCustodyOptions = {}): boolean {

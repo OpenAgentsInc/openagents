@@ -16,6 +16,7 @@ import {
   type TraceSellerConfigV1
 } from "@openagentsinc/trace-seller"
 import {
+  readExistingWalletSeedSync,
   readMacKeychainSecret,
   WALLET_KEYCHAIN_ACCOUNT,
   WALLET_KEYCHAIN_SERVICE
@@ -27,10 +28,22 @@ export function ensureSharedAgentIdentitySync(
   prev: TraceSellerConfigV1
 ): { readonly pubkeyHex: string; readonly npub: string } {
   const defaultGlobalDir = path.resolve(os.homedir(), ".openagents", "trace-seller")
+  const isDefaultGlobalDir = path.resolve(dir) === defaultGlobalDir
+  if (isDefaultGlobalDir) {
+    try {
+      const existingWallet = readExistingWalletSeedSync()
+      if (existingWallet?.mnemonic && validateBip39Mnemonic(existingWallet.mnemonic)) {
+        const id = deriveNip06AgentIdentity(existingWallet.mnemonic, 0)
+        return { pubkeyHex: id.pubkeyHex, npub: id.npub }
+      }
+    } catch {
+      // Fall through to legacy keychain / wallet-seed.enc lookup
+    }
+  }
   const canUseMacKeychain =
     process.platform === "darwin" &&
     process.env["OA_TRACE_SELLER_NO_KEYCHAIN"] !== "1" &&
-    path.resolve(dir) === defaultGlobalDir
+    isDefaultGlobalDir
 
   if (canUseMacKeychain) {
     for (const [svc, acct] of [

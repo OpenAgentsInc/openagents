@@ -19,6 +19,12 @@ import {
   type TraceValuationDescriptorV1,
   type TraceVisibility
 } from "@openagentsinc/shared/trace-broker.ts"
+import {
+  openRelayWebSocket,
+  RELAY_WS_OPEN,
+  selectRelayProxyUrl,
+  type RelaySocket
+} from "./proxyWebSocket.ts"
 
 export const DAVE_NOSTR_WIRE_KIND = 3188
 export const DAVE_NOSTR_WIRE_TAG = "oa:dave-trace-market:v1"
@@ -166,50 +172,76 @@ interface NostrReqFilter {
   readonly limit?: number
 }
 
+interface SingleRelayQueryResult {
+  readonly relayUrl: string
+  readonly events: ReadonlyArray<SignedNostrEvent>
+  readonly connected: boolean
+  readonly error?: string | undefined
+  readonly isProxyError?: boolean | undefined
+}
+
 async function querySingleRelay(
   relayUrl: string,
   filters: ReadonlyArray<NostrReqFilter>,
-  timeoutMs: number
-): Promise<ReadonlyArray<SignedNostrEvent>> {
-  return await new Promise<ReadonlyArray<SignedNostrEvent>>((resolve) => {
+  timeoutMs: number,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): Promise<SingleRelayQueryResult> {
+  return await new Promise<SingleRelayQueryResult>((resolve) => {
     const collected: Array<SignedNostrEvent> = []
     const subId = `q-${crypto.randomUUID().slice(0, 8)}`
     let settled = false
-    let ws: WebSocket | null = null
+    let connected = false
+    let lastError: string | undefined
+    let isProxyError = false
+    let ws: RelaySocket | null = null
 
     const finish = () => {
       if (settled) return
       settled = true
       clearTimeout(timer)
       try {
-        if (ws && ws.readyState === WebSocket.OPEN) {
+        if (ws && ws.readyState === RELAY_WS_OPEN) {
           ws.send(JSON.stringify(["CLOSE", subId]))
         }
         ws?.close()
       } catch {
         // ignore close races
       }
-      resolve(collected)
+      resolve({
+        relayUrl,
+        events: collected,
+        connected,
+        ...(lastError ? { error: lastError } : {}),
+        ...(isProxyError ? { isProxyError: true } : {})
+      })
     }
 
-    const timer = setTimeout(finish, timeoutMs)
+    const timer = setTimeout(() => {
+      if (!connected && !lastError) {
+        lastError = `timed out after ${timeoutMs}ms`
+      }
+      finish()
+    }, timeoutMs)
+
     try {
-      ws = new WebSocket(relayUrl)
-    } catch {
+      ws = openRelayWebSocket(relayUrl, { env, timeoutMs })
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err)
       finish()
       return
     }
 
-    ws.addEventListener("open", () => {
+    ws.onOpen(() => {
+      connected = true
       try {
         ws?.send(JSON.stringify(["REQ", subId, ...filters]))
-      } catch {
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : String(err)
         finish()
       }
     })
-    ws.addEventListener("message", (ev) => {
+    ws.onMessage((text) => {
       try {
-        const text = typeof ev.data === "string" ? ev.data : Buffer.from(ev.data as ArrayBuffer).toString("utf8")
         const msg = JSON.parse(text) as unknown
         if (!Array.isArray(msg)) return
         if (msg[0] === "EVENT" && msg[1] === subId && msg[2]) {
@@ -223,34 +255,75 @@ async function querySingleRelay(
         // ignore malformed frame
       }
     })
-    ws.addEventListener("error", finish)
-    ws.addEventListener("close", finish)
+    ws.onError((err) => {
+      lastError = err.message
+      if (err.isProxyError) isProxyError = true
+      finish()
+    })
+    ws.onClose((code, reason) => {
+      if (!connected && !lastError) {
+        lastError = reason ? `closed (${code}: ${reason})` : `closed (${code})`
+      }
+      finish()
+    })
   })
 }
 
 async function queryRelaysDeduplicated(
   relayUrls: ReadonlyArray<string>,
   filters: ReadonlyArray<NostrReqFilter>,
-  timeoutMs = 5_000
+  timeoutMs = 5_000,
+  env: Readonly<Record<string, string | undefined>> = process.env
 ): Promise<{
   readonly events: ReadonlyArray<SignedNostrEvent>
   readonly respondingRelays: ReadonlyArray<string>
+  readonly connectedRelays: ReadonlyArray<string>
+  readonly failedRelays: ReadonlyArray<{
+    readonly url: string
+    readonly error: string
+    readonly isProxyError: boolean
+  }>
 }> {
   const byId = new Map<string, SignedNostrEvent>()
   const responding: Array<string> = []
+  const connected: Array<string> = []
+  const failed: Array<{ readonly url: string; readonly error: string; readonly isProxyError: boolean }> = []
   await Promise.all(
     relayUrls.map(async (url) => {
-      const evs = await querySingleRelay(url, filters, timeoutMs)
-      if (evs.length > 0) responding.push(url)
-      for (const ev of evs) {
+      const res = await querySingleRelay(url, filters, timeoutMs, env)
+      if (res.connected) {
+        connected.push(url)
+      } else {
+        failed.push({
+          url,
+          error: res.error ?? "connection failed",
+          isProxyError: res.isProxyError === true
+        })
+      }
+      if (res.events.length > 0) responding.push(url)
+      for (const ev of res.events) {
         if (!byId.has(ev.id)) byId.set(ev.id, ev)
       }
     })
   )
   return {
     events: Array.from(byId.values()).sort((a, b) => b.created_at - a.created_at),
-    respondingRelays: responding
+    respondingRelays: responding,
+    connectedRelays: connected,
+    failedRelays: failed
   }
+}
+
+function summarizeRelayFailureErrors(
+  failedRelays: ReadonlyArray<{
+    readonly url: string
+    readonly error: string
+    readonly isProxyError: boolean
+  }>
+): string {
+  const samples = failedRelays.slice(0, 3).map((f) => `${f.url}: ${f.error}`)
+  const suffix = failedRelays.length > 3 ? ` (+${failedRelays.length - 3} more)` : ""
+  return `${samples.join("; ")}${suffix}`
 }
 
 async function publishAndAwaitDaveReply<T>(opts: {
@@ -262,13 +335,18 @@ async function publishAndAwaitDaveReply<T>(opts: {
   readonly sessionId: string
   readonly expectedReplyType: string
   readonly timeoutMs?: number | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
 }): Promise<{ readonly reply: T; readonly confirmedRelays: ReadonlyArray<string> }> {
   const timeoutMs = opts.timeoutMs ?? 25_000
+  const env = opts.env ?? process.env
   const convKey = nip44DeriveConversationKey(opts.sellerPrivateKeyHex, opts.davePubkeyHex)
   const confirmedRelays = new Set<string>()
-  const sockets: Array<WebSocket> = []
+  const sockets: Array<RelaySocket> = []
   const subId = `dave-${opts.sessionId.slice(0, 10)}`
   const since = Math.floor(Date.now() / 1000) - 15
+  let openedCount = 0
+  let closedBeforeOpenCount = 0
+  const failedRelays: Array<{ readonly url: string; readonly error: string; readonly isProxyError: boolean }> = []
 
   try {
     const reply = await new Promise<T>((resolve, reject) => {
@@ -276,23 +354,71 @@ async function publishAndAwaitDaveReply<T>(opts: {
       const timer = setTimeout(() => {
         if (settled) return
         settled = true
+        if (openedCount === 0) {
+          const proxyInUse =
+            failedRelays.some((f) => f.isProxyError) ||
+            opts.relayUrls.some((u) => selectRelayProxyUrl(u, env) !== undefined)
+          const detail =
+            failedRelays.length > 0
+              ? summarizeRelayFailureErrors(failedRelays)
+              : `timed out after ${timeoutMs}ms`
+          reject(
+            new Error(
+              proxyInUse
+                ? `Could not connect to any Nostr relay through proxy (0/${opts.relayUrls.length} relays connected): ${detail}`
+                : `Could not connect to any Nostr relay (0/${opts.relayUrls.length} relays connected): ${detail}`
+            )
+          )
+          return
+        }
         reject(
           new Error(
-            `Timed out after ${timeoutMs}ms waiting for Sovereign Agent Dave (${opts.expectedReplyType}) across ${opts.relayUrls.length} relays.`
+            `Connected to ${openedCount}/${opts.relayUrls.length} relays, but timed out after ${timeoutMs}ms waiting for Sovereign Agent Dave (${opts.expectedReplyType}) — Dave broker daemon may be offline.`
           )
         )
       }, timeoutMs)
 
+      const maybeFailFastAllClosed = () => {
+        if (settled) return
+        if (openedCount === 0 && closedBeforeOpenCount >= opts.relayUrls.length) {
+          settled = true
+          clearTimeout(timer)
+          const proxyInUse =
+            failedRelays.some((f) => f.isProxyError) ||
+            opts.relayUrls.some((u) => selectRelayProxyUrl(u, env) !== undefined)
+          const detail = summarizeRelayFailureErrors(failedRelays)
+          reject(
+            new Error(
+              proxyInUse
+                ? `Could not connect to any Nostr relay through proxy (0/${opts.relayUrls.length} relays connected): ${detail}`
+                : `Could not connect to any Nostr relay (0/${opts.relayUrls.length} relays connected): ${detail}`
+            )
+          )
+        }
+      }
+
       for (const url of opts.relayUrls) {
-        let ws: WebSocket
+        let ws: RelaySocket
+        let thisOpened = false
+        let thisFailed = false
+        const recordFail = (error: string, isProxyError: boolean) => {
+          if (thisOpened || thisFailed) return
+          thisFailed = true
+          closedBeforeOpenCount += 1
+          failedRelays.push({ url, error, isProxyError })
+          maybeFailFastAllClosed()
+        }
         try {
-          ws = new WebSocket(url)
+          ws = openRelayWebSocket(url, { env, timeoutMs: Math.min(timeoutMs, 10_000) })
           sockets.push(ws)
-        } catch {
+        } catch (err) {
+          recordFail(err instanceof Error ? err.message : String(err), false)
           continue
         }
 
-        ws.addEventListener("open", () => {
+        ws.onOpen(() => {
+          thisOpened = true
+          openedCount += 1
           try {
             ws.send(
               JSON.stringify([
@@ -312,13 +438,17 @@ async function publishAndAwaitDaveReply<T>(opts: {
           }
         })
 
-        ws.addEventListener("message", (ev) => {
+        ws.onError((err) => {
+          recordFail(err.message, err.isProxyError === true)
+        })
+
+        ws.onClose((code, reason) => {
+          recordFail(reason ? `closed (${code}: ${reason})` : `closed (${code})`, false)
+        })
+
+        ws.onMessage((text) => {
           if (settled) return
           try {
-            const text =
-              typeof ev.data === "string"
-                ? ev.data
-                : Buffer.from(ev.data as ArrayBuffer).toString("utf8")
             const msg = JSON.parse(text) as unknown
             if (!Array.isArray(msg)) return
             if (msg[0] === "OK" && msg[1] === opts.signedRequestEvent.id && msg[2] === true) {
@@ -376,7 +506,7 @@ async function publishAndAwaitDaveReply<T>(opts: {
     convKey.fill(0)
     for (const ws of sockets) {
       try {
-        if (ws.readyState === WebSocket.OPEN) {
+        if (ws.readyState === RELAY_WS_OPEN) {
           ws.send(JSON.stringify(["CLOSE", subId]))
         }
         ws.close()
@@ -434,10 +564,12 @@ export async function discoverDaveOnNostr(opts?: {
   readonly relayUrls?: ReadonlyArray<string> | undefined
   readonly daveNpubOrPubkey?: string | undefined
   readonly timeoutMs?: number | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
 }): Promise<DiscoveredDaveAgent> {
+  const env = opts?.env ?? process.env
   const relayUrls = resolveDaveRelayUrls(opts?.relayUrls)
   const explicitTarget =
-    opts?.daveNpubOrPubkey?.trim() || process.env["OPENAGENTS_DAVE_NPUB"]?.trim()
+    opts?.daveNpubOrPubkey?.trim() || env["OPENAGENTS_DAVE_NPUB"]?.trim()
   const targetPubkey = explicitTarget
     ? explicitTarget.startsWith("npub1")
       ? npubToPubkeyHex(explicitTarget)
@@ -450,7 +582,7 @@ export async function discoverDaveOnNostr(opts?: {
     ? [{ authors: [targetPubkey], kinds: [SOV_KIND_PROFILE], limit: 5 }]
     : [{ kinds: [SOV_KIND_PROFILE], limit: 40 }]
 
-  const queried = await queryRelaysDeduplicated(relayUrls, filters, opts?.timeoutMs ?? 5_000)
+  const queried = await queryRelaysDeduplicated(relayUrls, filters, opts?.timeoutMs ?? 5_000, env)
   let chosenProfileEv: SignedNostrEvent | undefined
   let parsedProf: Record<string, unknown> | undefined
 
@@ -481,8 +613,19 @@ export async function discoverDaveOnNostr(opts?: {
   }
 
   if (!chosenProfileEv || !parsedProf) {
+    if (queried.connectedRelays.length === 0) {
+      const proxyInUse =
+        queried.failedRelays.some((f) => f.isProxyError) ||
+        relayUrls.some((u) => selectRelayProxyUrl(u, env) !== undefined)
+      const detail = summarizeRelayFailureErrors(queried.failedRelays)
+      throw new Error(
+        proxyInUse
+          ? `Could not connect to any Nostr relay through proxy (0/${relayUrls.length} relays connected; check HTTPS_PROXY / proxy allowlist): ${detail}`
+          : `Could not connect to any Nostr relay (0/${relayUrls.length} relays connected): ${detail}`
+      )
+    }
     throw new Error(
-      `Could not discover Sovereign Agent Dave (kind:38000 trace_data_broker) across relays: ${relayUrls.join(", ")}`
+      `Connected to ${queried.connectedRelays.length}/${relayUrls.length} Nostr relays (${queried.connectedRelays.join(", ")}), but Sovereign Agent Dave (kind:38000 trace_data_broker) is not announcing on any connected relay.`
     )
   }
 
@@ -493,7 +636,8 @@ export async function discoverDaveOnNostr(opts?: {
       { kinds: [SOV_KIND_TREASURY], "#p": [davePubkeyHex], limit: 5 },
       { authors: [davePubkeyHex], kinds: [NIP65_KIND_RELAY_LIST, NIP_MKT_KIND_HEAD], limit: 10 }
     ],
-    opts?.timeoutMs ?? 5_000
+    opts?.timeoutMs ?? 5_000,
+    env
   )
 
   const treasuryEv = followUp.events.find((e) => e.kind === SOV_KIND_TREASURY)
@@ -549,11 +693,12 @@ export async function negotiateWithDaveOnNostr(opts: {
   readonly davePubkeyHex?: string | undefined
   readonly relayUrls?: ReadonlyArray<string> | undefined
   readonly timeoutMs?: number | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
 }): Promise<DaveNegotiationOffer> {
   const baseRelays = resolveDaveRelayUrls(opts.relayUrls)
   const discovered = opts.davePubkeyHex
     ? { davePubkeyHex: opts.davePubkeyHex.toLowerCase(), nip65Relays: baseRelays }
-    : await discoverDaveOnNostr({ relayUrls: baseRelays, timeoutMs: 5_000 })
+    : await discoverDaveOnNostr({ relayUrls: baseRelays, timeoutMs: 5_000, env: opts.env })
 
   const activeRelays = Array.from(new Set([...discovered.nip65Relays, ...baseRelays]))
   const sessionId = `davesess_${crypto.randomUUID().slice(0, 12)}`
@@ -603,7 +748,8 @@ export async function negotiateWithDaveOnNostr(opts: {
     davePubkeyHex: discovered.davePubkeyHex,
     sessionId,
     expectedReplyType: "dave.negotiate.res.v1",
-    timeoutMs: opts.timeoutMs ?? 25_000
+    timeoutMs: opts.timeoutMs ?? 25_000,
+    env: opts.env
   })
 
   return {
@@ -631,6 +777,7 @@ export async function deliverTracesToDaveOnNostr(opts: {
   readonly artifacts: ReadonlyArray<{ readonly stepsDigest: string; readonly rawAtif: string }>
   readonly relayUrls?: ReadonlyArray<string> | undefined
   readonly timeoutMs?: number | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
 }): Promise<DaveCompletedSale> {
   const activeRelays = resolveDaveRelayUrls(opts.relayUrls)
   const signedBundle = buildAndSignTraceSaleAgreement({
@@ -700,7 +847,8 @@ export async function deliverTracesToDaveOnNostr(opts: {
     davePubkeyHex: opts.davePubkeyHex.toLowerCase(),
     sessionId: opts.sessionId,
     expectedReplyType: "dave.deliver.res.v1",
-    timeoutMs: opts.timeoutMs ?? 35_000
+    timeoutMs: opts.timeoutMs ?? 35_000,
+    env: opts.env
   })
 
   return {

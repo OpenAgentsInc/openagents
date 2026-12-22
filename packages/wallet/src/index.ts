@@ -23,6 +23,7 @@ export {
   loadOrCreateWalletSeed,
   openMnemonicEnvelope,
   readExistingWalletSeed,
+  readExistingWalletSeedSync,
   readMacKeychainSecret,
   resolveWalletNetwork,
   resolveWalletPaths,
