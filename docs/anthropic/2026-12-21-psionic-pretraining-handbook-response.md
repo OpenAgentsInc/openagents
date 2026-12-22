@@ -3,6 +3,7 @@
 - **Date:** 2026-12-21
 - **Live Book (`360` pages, rev `zzBKtXtS7tqRF31HjDf7`):** <https://openagents.gitbook.io/psionic-ml-from-scratch>
 - **Psionic Book Source (`OpenAgentsInc/psionic`):** <https://github.com/OpenAgentsInc/psionic/tree/main/books/psionic> (commits [`6223269e`](https://github.com/OpenAgentsInc/psionic/commit/6223269e), [`ca725f55`](https://github.com/OpenAgentsInc/psionic/commit/ca725f55), [`1c48479d`](https://github.com/OpenAgentsInc/psionic/commit/1c48479d), [`6581015e`](https://github.com/OpenAgentsInc/psionic/commit/6581015e), [`6ee57196`](https://github.com/OpenAgentsInc/psionic/commit/6ee57196), [`392a55ce`](https://github.com/OpenAgentsInc/psionic/commit/392a55ce))
+- **Companion Mini-Book (`45`-min Python conceptual edition):** [`docs/books/pretraining-uncensored/`](../books/pretraining-uncensored/README.md)
 - **Companion Empirical Audit (`3,459` API probes, `$9.78`):** [`2026-12-21-opus-5-6-pretraining-safeguards-results.md`](2026-12-21-opus-5-6-pretraining-safeguards-results.md)
 - **Companion Experimental Plan & Harness:** [`2026-12-21-opus-5-6-pretraining-safeguards-probe-plan.md`](2026-12-21-opus-5-6-pretraining-safeguards-probe-plan.md) · [`evals/opus-safeguards-probe/`](../../evals/opus-safeguards-probe/)
 - **Wider Institutional Context:** [`frontier-ledger.md`](frontier-ledger.md) (§6.4) · [`the-case-against-anthropic.md`](the-case-against-anthropic.md) · [`README.md`](README.md)
@@ -164,3 +165,4 @@ Every entry below links both to its **live rendered GitBook page** and to its **
 7. **The Case Against Anthropic (Updated Synthesis):** <https://github.com/OpenAgentsInc/openagents/blob/main/docs/anthropic/the-case-against-anthropic.md>
 8. **Psionic Book (Live GitBook, `360` pages):** <https://openagents.gitbook.io/psionic-ml-from-scratch>
 9. **Psionic Book Source (`OpenAgentsInc/psionic`):** <https://github.com/OpenAgentsInc/psionic/tree/main/books/psionic> ([`SUMMARY.md`](https://github.com/OpenAgentsInc/psionic/blob/main/books/psionic/SUMMARY.md) · [`PLAN.md`](https://github.com/OpenAgentsInc/psionic/blob/main/books/psionic/PLAN.md) · [`README.md`](https://github.com/OpenAgentsInc/psionic/blob/main/books/psionic/README.md))
+10. **Pretraining Uncensored Mini-Book (`8` concise conceptual chapters + Python):** <https://github.com/OpenAgentsInc/openagents/tree/main/docs/books/pretraining-uncensored>
