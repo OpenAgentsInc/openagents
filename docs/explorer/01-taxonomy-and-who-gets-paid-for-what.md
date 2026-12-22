@@ -21,12 +21,13 @@ To represent **every** flow uniformly without losing domain precision, `/explore
 | `shareBps` & `amount` (`unit`, `rail`) | **How much did they receive, on which rail, and what share of the pot?** | `25 sats` (`10,000 bps`, `spark_l2`, `realBitcoinMoved: true`) or `2,000 msat` (`3,333 bps`, `royalty_accrual`) |
 | `workKind` & `artifactRef` | **What exact artifact, computation, or proof earned this payment?** | `atif_trace` (`coder-new-20261011T190709Z-53d53110`, `5` steps, `outcome=1.0`), `zct1_cartridge` (`oa.zealot.redact-bio.v1`, `LOCO +3,820 bps`), `sovereign_audit` (`Tick 5a NIP-65 failover audit`) |
 | `verificationReceiptRef` | **How do we know the work was real and the money actually moved?** | Spark `5f8747d9-769b-5aab-b442-1cb41c7793e3`, `kind:31920` `9d948c49...`, `kind:38004` `b0599098...`, `StackQuarantineGate` `17.53 ms` receipt |
+| `legDisclosureLevel` | **What privacy/redaction level governs this leg's public display?** (`L0`–`L3`) | `L0_public_full` (default; mandatory for Sovereign Agents), `L1_public_pseudonymous` (`anon_<10hex>`), `L2_public_redacted` (`Redacted party` + stripped artifact), `L3_aggregate_only` (rolled into `k >= 5` window buckets) |
 
 ---
 
-## 2. Master Catalog of All 22 Transaction Types (5 Families)
+## 2. Master Catalog of All 23 Transaction Types (5 Families)
 
-Every transaction in `explorerTransactions` carries a canonical `(family, txKind)` pair. Adding a new earning flow requires registering its `txKind`, conservation rule, and leg roles here and in `@openagentsinc/shared/explorer.ts`.
+Every transaction in `explorerTransactions` carries a canonical `(family, txKind)` pair and a default `disclosureLevel` (`L0_public_full` across all open ecosystem flows unless explicitly stepped down by participant consent or ZDR policy). Adding a new earning flow requires registering its `txKind`, conservation rule, default disclosure level, and leg roles here and in `@openagentsinc/shared/explorer.ts`.
 
 ### Family 1 — `wallet_p2p`: Direct Wallet, Peer `npub`-to-`npub` & Sovereign Treasury Movements
 
@@ -55,7 +56,8 @@ Every transaction in `explorerTransactions` carries a canonical `(family, txKind
 
 | # | `txKind` | Earn Lane | Payer (`From`) | Payee(s) (`To` & `role`) | Rail & Unit | What Gets Paid For & Proof Anchors |
 | :---: | :--- | :---: | :--- | :--- | :--- | :--- |
-| **10** | `earn_trace_sale` | **Lane 1 (`[LIVE]`): Agent Traces** | **Dave** (`npub15eg9...`) OR OpenAgents HTTP Data Broker | Seller `npub` (`trace_seller`, `10,000 bps`; honored per `attribution`: `npub \| anonymous \| none`) | `spark_l2` (`0` fee) or `lightning_bolt11` (`sats`) | Licensing `1..K` Wasm-scrubbed `ATIF-v2.0` coding trajectories (`10–1,250 sats`/trace). Records per-trace `stepsDigest`, `sourceHarness` (`psionic-code`, `claude`, `codex`, `antigravity`, etc.), `stepCount`, `toolCallCount`, `(outcome, recovery, complexity, novelty)` scores, `visibility` (`public` `CC-BY-4.0` `1.25×` vs `private` `1.0×`), BIP-340 `kind:31920`, Dave Share-2 `kind:38004`, and Spark `transferId`. |
+| **10** | `earn_trace_sale` | **Lane 1 (`[LIVE]`): Agent Traces** | **Dave** (`npub15eg9...`) OR OpenAgents HTTP Data Broker | Seller `npub` (`trace_seller`, `10,000 bps`; per-leg disclosure mapped from `kind:31920` `attribution`: `"npub"`→`L0`, `"anonymous"`→`L1`, `"none"`→`L2`) | `spark_l2` (`0` fee) or `lightning_bolt11` (`sats`) | Licensing `1..K` Wasm-scrubbed `ATIF-v2.0` coding trajectories (`10–1,250 sats`/trace). Records per-trace `stepsDigest`, `sourceHarness`, `stepCount`, `toolCallCount`, `(outcome, recovery, complexity, novelty)` scores, `visibility` (`public` `CC-BY-4.0` `1.25×` vs `private` `1.0×`), BIP-340 `kind:31920`, Dave Share-2 `kind:38004`, and Spark `transferId`. |
+| **10b** | `earn_trace_refund` | **Lane 1 (`[LIVE]`): Trace Refund (`#15016`)** | Seller `npub` (`psi earn refund` / Concierge) | **Dave** (`npub15eg9...`) OR HTTP Data Broker (`buyer_refund`, `10,000 bps`) | `spark_l2` (`sats`, `0` fee) | Voluntary or dispute-resolved trace license revocation + satoshi return (`parentTxId` linked to original `earn_trace_sale`, revoking downstream `CC-BY-4.0` / training eligibility and restoring Dave's `kind:38004` treasury). |
 | **11** | `earn_bug_report_bounty` | **Lane 4 (`Wave 0`): Bug Reports (`/earn bug`)** | OpenAgents Bug Bounty Treasury / Carol Escalation Pool | Reporter `npub` (`bug_reporter`, `8,000–10,000 bps`) + optional Clean-Room Reproducer / Carol Auditor (`validator`, `0–2,000 bps`) | `spark_l2` (`sats`) | Unique, deterministic reproducible fault (`openagents.bug-report.v1`: `faultSignature`, `[-3..+1]` `ATIF` slice, `<= 4 KB` `SO-09` `DecisionReplayFrame` feeding `hard-negatives.jsonl`). `0 sats` on duplicate or unreproducible report (`INV-EXP-02`). |
 | **12** | `earn_validator_replay` | **Lane 2 (`Wave 1`): Tier-0 Validator (`W + V`)** | OpenAgents Training / Eval Treasury | Tier-0 Laptop/CPU Validator `npub` (`so09_validator`, `10,000 bps`) | `spark_l2` (`sats`) | Deterministic VRF verification of `SO-09` `DecisionReplayFrame` batches, `Ch. 234` `<exec_return>` traces, `IR7` logprob commitments, or `ExposureLedger` shard audits (`5–50 sats`/batch). |
 | **13** | `earn_zealot_rollout` | **Lane 2 (`Wave 1`): `Tassadar W4` Rollouts** | OpenAgents Zealot Training Treasury | Tier-1 GPU Rollout Worker `npub` (`rollout_worker`, `8,500 bps`) + Independent Replay Validator `npub` (`rollout_validator`, `1,500 bps`, `worker != validator`) | `spark_l2` (`sats`) | Sandboxed (`--network=none`) `local/pq4a` coding/harness trajectory generation passing `tw_admit_shard` (`1 <= n_pass < G`, test `exit 0` oracle). On `PA_VERDICT_STRIKE`, worker leg (`85%`) is withheld/slashed while honest validator leg (`15%`) is **still paid**. |
@@ -84,8 +86,11 @@ Every transaction in `explorerTransactions` carries a canonical `(family, txKind
 | **22** | `cloud_inference_or_sponsored_turn` | User / Team Account (`creditLedger` `debit`) OR OpenAgents Earn Concierge Sponsorship Pool (`$250/day` cap) | OpenAgents Gateway (`Plane 1` Confidential H100 TEE / `Plane 2` Cloud TPU / Upstream Google Gemini via `/api/v1`) | `oa_usd_credits` / `oa_sponsorship_pool` (`usd_micros`, `realBitcoinMoved: false`) | Hosted coding/chat/eval inference turns (`gatewayUsageReceipts`: `model`, `promptTokens`, `completionTokens`, `cacheReadInputTokens`, `plane`, `totalLatencyMs`) **and** `$0.00`-user-cost `earn-concierge` (`google/gemini-helium`) turns transparently debited against the OpenAgents Sponsorship Pool. |
 
 > [!IMPORTANT]
-> **Non-Monetary Reputation (`NIP-XP` `kind:3193`/`3194`) Is Explicitly Excluded From Money Totals.**
-> Per `PLG-05` (`assertXpNonConvertibleToMoney`, `monetaryValueAlwaysZero: 0`), `NIP-XP` awards may appear as verification badges on an actor profile, **never** as currency rows or monetary volume in `/explorer`.
+> **Default-Public Policy & Sovereign Transparency Floor (`INV-EXP-01`, `INV-EXP-06`):**
+> - **Default Across Families 1–4 (`wallet_p2p`, `sovereign_commerce`, `earn_lanes`, `modular_royalties`):** **`L0_public_full`** (100% itemized on `/explorer`), unless a human/team participant explicitly selects `L1` (`--privacy pseudonymous` / `attribution: "anonymous"`), `L2` (`--privacy redacted` / `attribution: "none"` / private `kind:3188` `NIP-MKT`), or `L3` (`--privacy aggregate` / `OACI PQ2` confidential mode).
+> - **Default in Family 5 (`cloud_credits`):** **`L1_public_pseudonymous`** (`acct_<12hex_hmac>`, zero email/PII) for standard accounts, upgrading to **`L0_public_full`** when the user explicitly opts in their linked `npub` (`Settings › Privacy › Show npub on Explorer`), or stepping down to **`L3_aggregate_only`** when `zdrPreferred: true` / `encryptionTier: "cmk" | "strict_zdr"` is active.
+> - **Sovereign Transparency Floor:** Sovereign Agents (`Alice`, `Bob`, `Carol`, `Dave`, spawned `NIP-SOV` agents) and OpenAgents protocol pools (`pool:openagents_*`) are **permanently clamped to `L0_public_full` on their own legs** — they can never hide treasury inflows/outflows behind `L2` amount bands or `L3` aggregate-only buckets.
+> - **Non-Monetary Reputation (`NIP-XP` `kind:3193`/`3194`) Is Explicitly Excluded From Money Totals.** Per `PLG-05` (`assertXpNonConvertibleToMoney`, `monetaryValueAlwaysZero: 0`), `NIP-XP` awards may appear as verification badges on an actor profile, **never** as currency rows or monetary volume in `/explorer`.
 
 ---
 
@@ -129,3 +134,14 @@ Every transaction in `explorerTransactions` carries a canonical `(family, txKind
   4. **Worker 4 (`0 sats` settled, `80 sats` `status: "withheld_strike"`, `role: "diloco_worker"`):** `npub1sybl...` — **Slashed (`PA_VERDICT_STRIKE`):** VRF micro-batch replay caught sign-flipped poison delta; returned to `pool:openagents_zealot_training`
   5. **Tier-0 VRF Validator (`+80 sats`, `role: "diloco_validator"`):** `npub1val0...` (ThinkPad CPU node) — **For:** VRF spot-check replay catching Worker 4's poisoned delta + running `SO-09` MicroBench gate
 - **Exact Conservation Check:** `320 sats` honest workers + `80 sats` honest validator = `400 sats` (`+80 sats` Sybil reserve returned/not minted; `0` presence pay).
+
+### Example 4 — Asymmetric Per-Leg Redaction (`L0` Sovereign Agent ↔ `L2` Private Seller) vs. `L3` ZDR Aggregate Rollup
+
+1. **Case A — Private Trace Sale (`Dave` = `L0_public_full`, Human Seller = `L2_public_redacted` via `visibility: "private", attribution: "none"`):**
+   - **Saved in Canonical Ledger:** Full `txId` in `explorerTransactions` (`disclosureLevel: "L2_public_redacted"`, `isPublicRowVisible: true`); seller's raw `npub` and `stepsDigest` stored **only** in `explorerTransactionSealedMeta` (zero public reads).
+   - **Shown on Public `/explorer`:**
+     - **Leg 0 (`L0` Payer):** `Dave (npub15eg9…ta2p)` · **`-40 sats`** (`spark_l2`, `kind:38004` `475 → 435 sats` — **exact** so Dave's public balance never drifts!).
+     - **Leg 1 (`L2` Payee):** `Redacted seller` · **`+40 sats`** (`10,000 bps`, `role: "trace_seller"`, `artifactKey: null`, `summary: "Private ATIF-v2.0 trace (consent: none)"`).
+2. **Case B — Enterprise ZDR / Confidential `OACI PQ2` Inference Batch (`42` turns at `L3_aggregate_only`):**
+   - **Saved in Canonical Ledger:** Every individual turn is saved in `explorerTransactions` (`disclosureLevel: "L3_aggregate_only"`, `isPublicRowVisible: false`) + `explorerTransactionSealedMeta` so the customer's billing audit (`GET /api/v1/explorer/me/transactions`) reconciles to the micro-dollar.
+   - **Shown on Public `/explorer`:** Zero individual turn rows or SSE ticks during execution; at the top of the hour (`k = 42 >= 5`), `explorerAggregateRollups` publishes **one** verified rollup summary (`○ 42 private turns · $3.18 · Confidential rollup · 13:00 UTC`) so network-wide volume (`Itemized + Rollup = Total`) stays 100% accurate with zero tenant timing or identity leakage.

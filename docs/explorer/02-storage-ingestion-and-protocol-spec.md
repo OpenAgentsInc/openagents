@@ -111,13 +111,35 @@ Per `AGENTS.md` (*Protocol & wire registry*), all wire and stored shapes start i
 
 ### 1.2 Signed Client / Daemon Attestation — `openagents.explorer.tx-attestation.v1`
 **Path:** `protocols/proto/explorer/explorer-tx-attestation-v1.json`  
-Used by self-custodial `psionic-code` wallets (`wallet send` / `wallet receive` / `/earn`), `oa-sovereign dave-daemon`, `PolicyTreasurySigner`, and `X402ComputeBroker` to report off-gateway transfers over **both** `POST /api/v1/explorer/ingest` (authenticated via `NIP-98` `kind:27235` or OpenAgents bearer token) and public `NIP-65` Nostr relays (`kind: 3191` with `["t", "oa:explorer-tx:v1"]`).
+Used by self-custodial `psionic-code` wallets (`wallet send` / `wallet receive` / `/earn`), `oa-sovereign dave-daemon`, `PolicyTreasurySigner`, and `X402ComputeBroker` to report off-gateway transfers over **both** `POST /api/v1/explorer/ingest` (authenticated via `NIP-98` `kind:27235` or OpenAgents bearer token) and public `NIP-65` Nostr relays (`kind: 3191` with `["t", "oa:explorer-tx:v1"]`). Note: when the sender requests `disclosureLevel` in `{L1_public_pseudonymous, L2_public_redacted, L3_aggregate_only}`, the client submits ONLY to authenticated `POST /api/v1/explorer/ingest` over TLS (never broadcasting unredacted private transfers onto public Nostr relays!).
+
+### 1.3 Owner Disclosure Update — `openagents.explorer.disclosure-change.v1`
+**Path:** `protocols/proto/explorer/explorer-disclosure-change-v1.json`  
+Signed `NIP-98` / session request allowing a verified human/team participant to **reveal** (`L3/L2/L1 -> L0`) or **tighten** (`L0 -> L1/L2/L3`) their own leg's public projection on `explorerTransactions` / `explorerTransactionLegs` without mutating the immutable settlement math (`Sovereign Transparency Floor` refuses any attempt to downgrade a `NIP-SOV` Sovereign Agent or `pool:openagents_*` leg below `L0_public_full`).
+
+---
+
+## 1A. Four-Tier Graduated Disclosure & Projection Engine (`INV-EXP-06`)
+
+**Core Rule:** **100% of transactions are logged in the canonical ledger**, and **100% default to `L0_public_full`**, unless a transaction, contract (`kind:31920` / `kind:3188`), wallet/account preference, or confidential/ZDR setting explicitly specifies a stricter tier. Projection runs **at write time** inside `projectForPublicExplorer(rawTx)` before any row touches public-facing Confect tables:
+
+| Tier (`ExplorerDisclosureLevel`) | When Selected | What Is Saved in Ledger | What Public `/explorer` Shows |
+| :--- | :--- | :--- | :--- |
+| **`L0_public_full`** *(Default)* | Default for all Sovereign Agents, `/earn`, `npub`↔`npub` sends, `PLG-06` / `LOCO` Shapley royalties, and bounties (`attribution: "npub"`). **Mandatory floor for Sovereign Agents & protocol pools.** | Full projected row in `explorerTransactions` + `explorerTransactionLegs` (`isPublicRowVisible: true`). | Full itemized row + `SplineGraph` edge: `npub` payer → `npub` payee, exact `sats`/`msat`/`$USD`, `shareBps`, `role`, `artifactKey`, and `proofs[]`. |
+| **`L1_public_pseudonymous`** | `kind:31920` `attribution: "anonymous"`, standard unlinked Cloud web accounts (`acct_<12hex>`), or `psi wallet send --privacy pseudonymous`. | Blinded per-envelope `anon_<10hex>` (`SHA256(blindSalt \|\| rawActorKey)`) in public tables; raw owner mapping isolated in `explorerTransactionSealedMeta`. | Itemized row in feed with **exact** amount, rail, `txKind`, and generic `workKind` (`Private ATIF-v2.0 trace · 14 steps`), but actor `npub` & identifiable repo/file labels replaced by unlinkable `anon_<10hex>`. |
+| **`L2_public_redacted`** | `kind:31920` `attribution: "none"`, private `NIP-MKT` (`kind:3188` `pay-to-decrypt`) contracts, private Enterprise `team:*` capability runs, or `psi wallet send --privacy redacted` (e.g. cold-storage withdrawals). | Masked row in public tables (`actorKey: "redacted"`, `artifactKey: null`, `memo: null`); raw details isolated in `explorerTransactionSealedMeta`. | Itemized `○ Verified settlement` row proving exact conservation passed. Strips private actor (`Redacted party`), `artifactKey`, `memo`, and external `bc1`/`lnbc`/`spark1` strings; coarsens `amount` into logarithmic `amountBand` (`10–100 sats`, `100–1K sats`, `$0.01–$0.10`) **iff** both sides are non-`L0` (keeps exact amount if counterparty is a `L0` Sovereign Agent). |
+| **`L3_aggregate_only`** | Accounts/teams with `zdrPreferred: true` or `encryptionTier: "cmk" \| "strict_zdr"`, blind `OACI PQ2` (`0x0301`) confidential inference, or `--privacy aggregate` / `Settings › Privacy › Aggregate only`. | Canonical row stored with `isPublicRowVisible: false` + `explorerTransactionSealedMeta` + staged increment for `explorerAggregateRollups`. | **Zero individual row** in `/explorer` feed, actor pages, or SSE stream. Published **only inside closed-window (`15m`/`1h`/`24h`) `explorerAggregateRollups` buckets** once **`txCount >= 5` (`MIN_K_ANONYMITY = 5`)**! |
+
+### Anti-De-Anonymization Guarantees on `L3_aggregate_only`
+1. **Closed-Epoch Flush (Defeats Real-Time Counter Differencing):** `L3` transactions never bump `/api/v1/explorer/stats` or `/api/v1/explorer/rollups` on the millisecond they settle; staged `L3` counters merge into public `explorerAggregateRollups` strictly on deterministic `15m` / `1h` / `24h` UTC boundaries.
+2. **`k >= 5` Cell Coalescing (Defeats `N = 1` Bucket Subtraction):** If a closed `15m` or `1h` `(family, txKind, rail)` cell contains `1 <= txCount < 5` `L3` transactions, that narrow cell is held back and folded into the coarser `(family, 24h)` rollup (or carried until `txCount >= 5`), guaranteeing an adversary can never subtract visible `L0`–`L2` rows from a total to isolate one private transaction's exact amount or timestamp.
+3. **Asymmetric Per-Leg Composition:** In a multi-leg transaction, `tx.disclosureLevel` is the coarsest envelope hint while each leg carries its own `legDisclosureLevel`. A `L0` Sovereign Agent paying a `L1`/`L2` human seller keeps the Sovereign Agent's leg at `L0` (`Dave · -40 sats`) and projects only the human seller's leg to `L1`/`L2` (`Redacted seller · +40 sats`). (Because Sovereign Agents cannot participate in `L3` hidden outflows, `L3_aggregate_only` applies strictly to transactions whose legs contain zero `NIP-SOV` Sovereign Agents or public bounty escrows.)
 
 ---
 
 ## 2. Durable Confect / Convex Schema (`apps/web/confect/tables/`)
 
-To support instant `< 50 ms` queries across millions of multi-leg transactions (`"all transactions"`, `"npub A ↔ npub B"`, `"who got paid for Zealot cartridge X"`, `"Dave's 24h trace spend"`) with **zero full-table scans**, the Explorer adds **five append-only / indexed Confect tables**:
+To support instant `< 50 ms` queries across millions of multi-leg transactions with **zero full-table scans** and **hard physical separation between public projections and sealed private metadata**, the Explorer adds **seven Confect tables**:
 
 ### 2.1 `explorerTransactions.ts` — Canonical Parent Envelopes
 Stores one immutable document per deduplicated economic event (only `status`, `settledAtMs`, `verificationTier`, and `proofs[]` may advance monotonically as corroborations arrive):
@@ -136,22 +158,25 @@ export default Table.make(() =>
     primaryUnit: Schema.Literals(["sats", "msat", "usd_micros"]),
     realBitcoinMoved: Schema.Boolean,
     verificationTier: ExplorerVerificationTierSchema, // "tier_3_rail_or_share2_verified" | "tier_2_bilateral_or_gateway_verified" | "tier_1_unilateral_signed_claim" | "tier_0_quarantined"
-    isPublicFeedEligible: Schema.Boolean, // true iff verificationTier in {tier_2, tier_3}
-    primaryPayerActorKey: Schema.String,
-    primaryPayeeActorKey: Schema.String,
+    disclosureLevel: ExplorerDisclosureLevelSchema, // "L0_public_full" | "L1_public_pseudonymous" | "L2_public_redacted" | "L3_aggregate_only"
+    isPublicRowVisible: Schema.Boolean, // true iff verificationTier in {tier_2, tier_3} AND disclosureLevel != "L3_aggregate_only"
+    primaryPayerActorKey: Schema.String, // already projected ("npub:...", "anon_...", or "redacted")
+    primaryPayeeActorKey: Schema.String, // already projected
     legCount: Schema.Number,
-    primaryArtifactKey: Schema.NullOr(Schema.String),
+    primaryArtifactKey: Schema.NullOr(Schema.String), // null when L2/L3 strips artifact identity
     artifactLabel: Schema.NullOr(Schema.String),
     workKind: Schema.String,
-    summary: Schema.String, // secret-scrubbed, <= 120 chars
-    grossSats: Schema.Number,
-    grossMsat: Schema.Number,
-    feeSats: Schema.Number,
-    grossUsdMicros: Schema.Number,
-    conservationJson: Schema.String, // canonical ExplorerConservationV1 JSON
+    summary: Schema.String, // secret-scrubbed & disclosure-projected, <= 120 chars
+    amountBand: Schema.NullOr(Schema.String), // e.g. "10_100_sats" when L2 coarsens bilateral private amount
+    grossSats: Schema.NullOr(Schema.Number), // exact on L0/L1 (and L2 with Sovereign counterparty); null on bilateral L2/L3 public projection
+    grossMsat: Schema.NullOr(Schema.Number),
+    feeSats: Schema.NullOr(Schema.Number),
+    grossUsdMicros: Schema.NullOr(Schema.Number),
+    conservationVerified: Schema.Boolean, // always verified by #authority kernel BEFORE redaction!
+    conservationJson: Schema.NullOr(Schema.String), // null on bilateral L2/L3
     workMetricsJson: Schema.NullOr(Schema.String), // canonical work scores/token counts (0 prompts)
-    proofsJson: Schema.String, // canonical ExplorerProofRefV1[] JSON
-    ingestionSources: Schema.Array(Schema.String), // e.g. ["dave_daemon", "nostr_relay:wss://offchain.pub", "psi_wallet"]
+    proofsJson: Schema.String, // public-safe proofs (strips linkable txids on L2/L3, keeping commitment hash)
+    ingestionSources: Schema.Array(Schema.String),
     createdAtMs: Schema.Number,
     settledAtMs: Schema.Number,
     updatedAtMs: Schema.Number,
@@ -159,11 +184,11 @@ export default Table.make(() =>
 )
   .index("by_txId", ["txId"])
   .index("by_settlementAnchorKey", ["settlementAnchorKey"])
-  .index("by_public_settledAt", ["isPublicFeedEligible", "settledAtMs"])
-  .index("by_family_settledAt", ["isPublicFeedEligible", "family", "settledAtMs"])
-  .index("by_txKind_settledAt", ["isPublicFeedEligible", "txKind", "settledAtMs"])
-  .index("by_rail_settledAt", ["isPublicFeedEligible", "rail", "settledAtMs"])
-  .index("by_artifact_settledAt", ["primaryArtifactKey", "settledAtMs"])
+  .index("by_public_settledAt", ["isPublicRowVisible", "settledAtMs"])
+  .index("by_family_settledAt", ["isPublicRowVisible", "family", "settledAtMs"])
+  .index("by_txKind_settledAt", ["isPublicRowVisible", "txKind", "settledAtMs"])
+  .index("by_rail_settledAt", ["isPublicRowVisible", "rail", "settledAtMs"])
+  .index("by_artifact_settledAt", ["primaryArtifactKey", "isPublicRowVisible", "settledAtMs"])
   .index("by_parentTxId", ["parentTxId", "settledAtMs"]);
 ```
 
@@ -181,29 +206,31 @@ export default Table.make(() =>
     txKind: ExplorerTxKindSchema,
     rail: ExplorerRailSchema,
     realBitcoinMoved: Schema.Boolean,
-    isPublicFeedEligible: Schema.Boolean,
+    legDisclosureLevel: ExplorerDisclosureLevelSchema,
+    isPublicRowVisible: Schema.Boolean,
     direction: Schema.Literals(["debit", "credit", "fee", "refund", "withheld"]),
-    actorKey: Schema.String, // "npub:npub1..." | "acct:acct_<12hex>" | "pool:openagents_..."
+    actorKey: Schema.String, // projected: "npub:npub1..." | "anon_<10hex>" | "redacted" | "pool:openagents_..."
     counterpartyActorKey: Schema.NullOr(Schema.String),
-    pairKey: Schema.NullOr(Schema.String), // sorted "${actorA}<->${actorB}" for instant npub-to-npub corridor queries!
+    pairKey: Schema.NullOr(Schema.String), // sorted "${actorA}<->${actorB}" (populated only when both legs are L0!)
     role: ExplorerLegRoleSchema,
     shareBps: Schema.Number, // 0..10000
-    amountSats: Schema.Number,
-    amountMsat: Schema.Number,
-    amountUsdMicros: Schema.Number,
+    amountBand: Schema.NullOr(Schema.String),
+    amountSats: Schema.NullOr(Schema.Number),
+    amountMsat: Schema.NullOr(Schema.Number),
+    amountUsdMicros: Schema.NullOr(Schema.Number),
     status: Schema.Literals(["pending", "escrowed", "settled", "refunded", "withheld_strike"]),
     workKind: Schema.String,
     artifactKey: Schema.NullOr(Schema.String),
-    memo: Schema.NullOr(Schema.String), // secret-scrubbed
+    memo: Schema.NullOr(Schema.String), // secret-scrubbed & stripped on L2/L3
     settledAtMs: Schema.Number,
   })
 )
   .index("by_txId_legIdx", ["txId", "legIdx"])
-  .index("by_actor_settledAt", ["actorKey", "isPublicFeedEligible", "settledAtMs"])
-  .index("by_actor_direction_settledAt", ["actorKey", "direction", "isPublicFeedEligible", "settledAtMs"])
-  .index("by_pair_settledAt", ["pairKey", "isPublicFeedEligible", "settledAtMs"])
-  .index("by_artifact_settledAt", ["artifactKey", "isPublicFeedEligible", "settledAtMs"])
-  .index("by_role_settledAt", ["role", "isPublicFeedEligible", "settledAtMs"]);
+  .index("by_actor_settledAt", ["actorKey", "isPublicRowVisible", "settledAtMs"])
+  .index("by_actor_direction_settledAt", ["actorKey", "direction", "isPublicRowVisible", "settledAtMs"])
+  .index("by_pair_settledAt", ["pairKey", "isPublicRowVisible", "settledAtMs"])
+  .index("by_artifact_settledAt", ["artifactKey", "isPublicRowVisible", "settledAtMs"])
+  .index("by_role_settledAt", ["role", "isPublicRowVisible", "settledAtMs"]);
 ```
 
 Notice `by_pair_settledAt` (`pairKey = sort(actorA, actorB).join("<->")`): querying **"every transaction between Alice (`npub1jg8...`) and Bob (`npub1gkk...`)"** or **"every sale from developer `npub1cket...` to Dave (`npub15eg...`)"** executes in a single $O(\log N)$ index range scan!
@@ -219,6 +246,14 @@ Retires `PluginClearingService.makeMemory` (`apps/web/src/server/routes/pluginCl
 
 ### 2.5 `explorerIngestionCursors.ts` — Relay & Backfill Watermarks
 Stores monotonic `(sourceId, lastEventCreatedAtSec, lastEventId, ch103SetDigest, updatedAtMs)` cursors across all 6 `DEFAULT_SOVEREIGN_RELAY_URLS` plus historical backfill cursors (`creditLedger`, `gatewayUsageReceipts`, `sovereign_logs_001_002`).
+
+### 2.6 `explorerTransactionSealedMeta.ts` — Owner-Only Private Metadata Vault (`0` Public Queries)
+Physically isolates unredacted `L1` / `L2` / `L3` linkage (`ownerActorKey`, `ownerAccountId`, `ownerPubkeyHex`, `blindSaltHex`, envelope-encrypted `oa_v2:` `sealedPayloadCiphertext` holding raw amounts, counterparty `npub`/`spark1`, and private `artifactKey`) from `explorerTransactions`. Enforced by static architecture check (`check-architecture.mjs`): `explorerRoutes.ts` public handlers may **never** import or query `explorerTransactionSealedMeta`; only authenticated `GET /api/v1/explorer/me/transactions` and `POST /api/v1/explorer/disclosure` may access rows matching the caller's verified `accountId` or `NIP-98` `pubkeyHex`.
+
+### 2.7 `explorerAggregateRollups.ts` — Epoch-Closed `k >= 5` Rollup Buckets (`L3` + Global Totals)
+Stores verified bucketed volume across `granularity: "15m" | "1h" | "24h" | "all_time"` keyed by `(granularity, windowStartMs, family, txKind, rail)`:
+- Tracks **both** `itemizedTxCount` / `itemizedSats` / `itemizedUsdMicros` (`L0`–`L2`) **and** `privateRollupTxCount` / `privateRollupSats` / `privateRollupUsdMicros` (`L3_aggregate_only`).
+- `isPublished: boolean` flips to `true` on `L3` sub-buckets **only after `windowEndMs <= nowMs`** AND **`privateRollupTxCount >= 5` (`MIN_K_ANONYMITY`)**; sub-threshold `15m`/`1h` cells automatically coalesce into `(granularity: "24h", txKind: "all_in_family")` so `100%` of transaction volume is accounted for with zero single-transaction exposure.
 
 ---
 
@@ -263,9 +298,12 @@ How peer-to-peer `npub`-to-`npub` transfers and external mobile Lightning deposi
    - Enqueues into `~/.openagents/wallet/explorer-outbox.jsonl` (`0600`) and flushes asynchronously via proxy-aware `installHardenedNetworkFetch()` (`#15013`) to `POST /api/v1/explorer/ingest` **and** `MultiRelayPool` (`kind:3191`).
 2. **Inbound Deposits & Missed Offline Payments (`syncWallet` Reconciliation):**
    - During `psionic-code wallet status --sync`, `psionic-code earn status`, and TUI `/wallet` sync, any newly settled payment in `breezSdk.listPayments()` whose `paymentId` is not yet marked synced in `~/.openagents/wallet/explorer-synced.json` is attested to `/api/v1/explorer/ingest` (`settlementAnchorKey` guarantees zero duplicates if the sender already attested it!).
-3. **User Privacy Control (`wallet policy --explorer-visibility`):**
-   - Ecosystem transactions (Earn Mode payouts, Sovereign Agent interactions, plugin/cartridge royalties, bounties) are **always** recorded on `/explorer` (`attribution` governed by `kind:31920` consent).
-   - For purely private personal non-OpenAgents wallet transfers (e.g. withdrawing sats to personal cold storage), users may set `personalWalletSync: "pseudonymous" | "public_npub" | "ecosystem_only"` (default `"public_npub"` for agent/earn flows; `"pseudonymous"` hashes external non-ecosystem destination addresses).
+3. **Graduated Privacy Flags (`--privacy` & `wallet policy` — `0` Dropped Transactions):**
+   - **100% of wallet and `/earn` transactions are logged** (there is **no** `"skip logging"` / `"ecosystem_only"` drop mode).
+   - Default disclosure is **`L0_public_full`** across `/earn`, Sovereign Agent interactions, bounties, and `npub`-to-`npub` transfers (`attribution` in `kind:31920` automatically maps `"npub" -> L0`, `"anonymous" -> L1`, `"none" -> L2`).
+   - Users and agents can pass `--privacy <full|pseudonymous|redacted|aggregate>` on `psionic-code wallet send` (or set a default in `psionic-code wallet policy --explorer-disclosure <level>` / `Settings › Privacy` on Web):
+     - `full` (`L0`): publishes `kind:3191` to `MultiRelayPool` + `POST /api/v1/explorer/ingest`.
+     - `pseudonymous` (`L1`), `redacted` (`L2`), or `aggregate` (`L3`): skips public Nostr relay broadcast and posts **exclusively over TLS** to `POST /api/v1/explorer/ingest` so `ExplorerLedgerWriter` seals raw identifiers in `explorerTransactionSealedMeta` and projects only the requested `L1`/`L2`/`L3` representation publicly.
 
 ### Channel 4 — Always-On Multi-Relay Nostr Indexer (`ExplorerRelayIngestor`)
 Runs inside `apps/web` background worker / scheduled Convex action subscribing across all 6 `DEFAULT_SOVEREIGN_RELAY_URLS`:

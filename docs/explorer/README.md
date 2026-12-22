@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-22
 - **Status:** Canonical Architecture & Implementation Specification (`EX-01` → `EX-06`)
-- **Repository Baseline:** `OpenAgentsInc/openagents` `origin/main` @ `2f1c162e23` (`psionic-code@0.6.0-rc.9`) · `vendor/coax` @ `6cd98be3` (`0.54.2`) · `vendor/psionic` @ `515b2185`
+- **Repository Baseline:** `OpenAgentsInc/openagents` `origin/main` @ `90b13664d2` (`psionic-code@0.6.0-rc.9` + `#15014`–`#15016`) · `vendor/coax` @ `6cd98be3` (`0.54.2`) · `vendor/psionic` @ `515b2185`
 - **Web Surface:** `https://openagents.com/explorer` (`apps/web/src/client/pages/ExplorerPage.ts` + `/explorer.md` + `/api/v1/explorer/*`)
 - **Companion Specifications:**
   - **Earn Mode (`0.6`) & Sovereign Broker Architecture:** [`../earn/README.md`](../earn/README.md) · [`../earn/current-system-architecture.md`](../earn/current-system-architecture.md) · [`../earn/earn-mode-psionic-code-spec.md`](../earn/earn-mode-psionic-code-spec.md)
@@ -20,7 +20,7 @@
 | :--- | :--- |
 | **[README.md](./README.md)** *(this file)* | Executive thesis connecting Psionic Code `0.6` and Modular Zealots, forensic audit of the 7 fragmented/ephemeral transaction silos on `origin/main` today, end-to-end architecture diagram, and the 10 non-negotiable Explorer invariants (`INV-EXP-01`..`INV-EXP-10`). |
 | **[01-taxonomy-and-who-gets-paid-for-what.md](./01-taxonomy-and-who-gets-paid-for-what.md)** | Exhaustive catalog of **all 22 transaction types across 5 economic families** (`npub` ↔ `npub` peer transfers, Sovereign Agent FROSTR bounties & `X402` compute, `0.6` Earn Mode's 5 lanes, Modular Zealot `LOCO` Shapley cartridges & `PLG-06` Hamilton DAG royalties, and Cloud USD credits), plus worked multi-leg conservation examples showing **who gets paid for what**. |
-| **[02-storage-ingestion-and-protocol-spec.md](./02-storage-ingestion-and-protocol-spec.md)** | Canonical wire schemas (`openagents.explorer.tx.v1`, `openagents.explorer.tx-attestation.v1`), durable Confect/Convex tables (`explorerTransactions`, `explorerTransactionLegs`, `explorerActors`, `explorerRoyaltyLedger`, `explorerIngestionCursors`), the **5 zero-drop ingestion channels**, `settlementAnchorKey` deduplication, and the 4-tier anti-spoofing verification ladder. |
+| **[02-storage-ingestion-and-protocol-spec.md](./02-storage-ingestion-and-protocol-spec.md)** | Canonical wire schemas (`openagents.explorer.tx.v1`, `openagents.explorer.tx-attestation.v1`), **4-tier graduated disclosure & redaction engine (`L0` `public_full` → `L1` `public_pseudonymous` → `L2` `public_redacted` → `L3` `aggregate_only`)**, physical public-vs-sealed Confect tables (`explorerTransactions`, `explorerTransactionLegs`, `explorerTransactionSealedMeta`, `explorerAggregateRollups`, `explorerActors`, `explorerRoyaltyLedger`, `explorerIngestionCursors`), the **5 zero-drop ingestion channels**, `settlementAnchorKey` deduplication, and the 4-tier anti-spoofing verification ladder. |
 | **[03-web-ui-api-and-implementation-plan.md](./03-web-ui-api-and-implementation-plan.md)** | Public Darklit v2 web UI blueprint at `/explorer` (`/explorer`, `/explorer/tx/:txId`, `/explorer/actor/:actorId`, `/explorer/artifact/:artifactKey` + `.md` mirrors), `/api/v1/explorer/*` REST + SSE endpoints, privacy/redaction rules, Tear PBT/DST verification gates, and sequenced 6-wave roadmap (`EX-01` → `EX-06`). |
 
 ---
@@ -73,36 +73,37 @@ flowchart TB
         P5["Channel 5 · Historical & Genesis Backfill\nLog #001/#002 Mainnet Pool (2,500 sats)\n+ Existing creditLedger & gatewayUsageReceipts"]
     end
 
-    subgraph Gate["#authority Verification, Scrubbing & Deduplication Gate"]
+    subgraph Gate["#authority Verification, Scrubbing & Graduated Disclosure Gate"]
         DEDUP["Canonical settlementAnchorKey Dedupe\nspark:<uuidv5> · ln:<paymentHash> · btc:<txid:vout>\noa_credit:<entryId> · x402:<receiptId>"]
-        CONS["Exact Integer Conservation + Scrub Gate\noa.wasm.conservation-check.v1 + secret-scrub.coax\n4-Tier Proof Classification (realBitcoinMoved)"]
+        CONS["Exact Integer Conservation + Scrub Gate\noa.wasm.conservation-check.v1 + secret-scrub.coax\n4-Tier Proof + L0..L3 Disclosure Projection"]
     end
 
     subgraph Store["Durable Self-Hosted Convex / Confect Ledger (apps/web/confect/tables/)"]
-        T1[("explorerTransactions\nImmutable Parent Envelopes")]
-        T2[("explorerTransactionLegs\nIndexed Payer/Payee/Work Legs")]
-        T3[("explorerActors\nnpub <-> spark1 <-> bc1p <-> acct")]
-        T4[("explorerRoyaltyLedger\nDurable msat Carry-Over & Sweeps")]
+        T1[("explorerTransactions & Legs\nPublic-Projected L0/L1/L2 Rows")]
+        T2[("explorerTransactionSealedMeta\nOwner-Only Raw Links (0 Public Reads)")]
+        T3[("explorerAggregateRollups\nL3 ZDR / Private Buckets (k>=5, Epoch-Closed)")]
+        T4[("explorerActors & RoyaltyLedger\nnpub Directory & Durable msat Carry-Over")]
         T5[("explorerIngestionCursors\nPer-Relay & Backfill Watermarks")]
     end
 
-    subgraph Surface["Public Explorer Surfaces (https://openagents.com/explorer)"]
-        UI["Darklit v2 Web App (/explorer*)\n#000000 Void · RingGlyph · SplineGraph\nWho Paid Whom · For What · Proof Inspector"]
+    subgraph Surface["Public & Owner Explorer Surfaces (https://openagents.com/explorer)"]
+        UI["Darklit v2 Web App (/explorer*)\nL0 Full · L1 Pseudonymous · L2 Redacted\n+ L3 Confidential Rollup Summaries"]
         MD["Agent Markdown Mirrors\n/explorer.md · /explorer/tx/:id.md\n/explorer/actor/:npub.md"]
-        API["Public JSON + Live SSE API\nGET /api/v1/explorer/{stats,transactions,\nactors,artifacts,graph,stream}"]
+        API["JSON + Live SSE + Owner API\nGET /api/v1/explorer/{stats,transactions,\nrollups,actors,artifacts,graph,stream,me/*}"]
     end
 
     P1 & P2 & P3 & P4 & P5 --> DEDUP --> CONS
     CONS --> T1 & T2 & T3 & T4 & T5
-    T1 & T2 & T3 & T4 --> UI & MD & API
+    T1 & T3 & T4 --> UI & MD & API
+    T2 -.->|"NIP-98 / Session Owner Only"| API
 ```
 
 ---
 
 ## 4. Ten Non-Negotiable Architecture Invariants (`INV-EXP-01` – `INV-EXP-10`)
 
-1. **`INV-EXP-01` — 100% Durable Persistence (`0` In-Memory-Only Ledgers):**
-   Every value-bearing event across OpenAgents — direct `npub`-to-`npub` Spark transfers, Lightning invoices, Bitcoin L1 deposits/withdrawals, Sovereign Agent bounties/spawns/`X402` compute, all 5 Psionic Code `/earn` lanes, `StackQuarantineGate` `LOCO` Shapley + `AuthorRoyaltySweeper` accruals/sweeps, `swarmDualLedgerSettlement` Pylon splits, Stripe top-ups, starter/promo grants, and Cloud inference debits — MUST be durably persisted in Convex (`explorerTransactions` + `explorerTransactionLegs`). `PluginClearingService.makeMemory`, `DataBrokerService` in-memory `Map`s, and `X402ComputeBroker` ephemeral receipt sets are retired from production runtime paths.
+1. **`INV-EXP-01` — 100% Durable Persistence & Public-by-Default Ledger (`0` Unlogged Transfers, `0` In-Memory-Only Stores):**
+   Every value-bearing event across OpenAgents — direct `npub`-to-`npub` Spark transfers, Lightning invoices, Bitcoin L1 deposits/withdrawals, Sovereign Agent bounties/spawns/`X402` compute, all 5 Psionic Code `/earn` lanes (including `earn refund` `#15016`), `StackQuarantineGate` `LOCO` Shapley + `AuthorRoyaltySweeper` accruals/sweeps, `swarmDualLedgerSettlement` Pylon splits, Stripe top-ups, starter/promo grants, and Cloud inference debits — MUST be durably logged in Convex (`0` skipped transactions; no `"ecosystem_only"` drop loopholes). Every transaction defaults to **`L0: public_full`** visibility on `/explorer` unless an explicit transaction flag, contract consent (`kind:31920` / `kind:3188`), wallet/account privacy preference, or ZDR/confidential mode selects a stricter disclosure tier (`L1`–`L3` in `INV-EXP-06`). `PluginClearingService.makeMemory`, `DataBrokerService` in-memory `Map`s, and `X402ComputeBroker` ephemeral receipt sets are retired from production runtime paths.
 2. **`INV-EXP-02` — Exact Per-Transaction Integer Conservation (`0` Float Math, `0` Silent Dust):**
    Every settled transaction satisfies exact 64-bit / `BigInt` integer conservation in its native unit (`msat`, `sats`, and/or `usd_micros`), checked at admission by `#authority` `oa.wasm.conservation-check.v1` / Coax conservation logic:
    $$\text{grossIn} = \sum_{i} \text{settledLeg}_i + \text{networkOrPlatformFee} + \text{buyerRefund} + \text{carriedForwardSubSatMsat}$$
@@ -117,10 +118,14 @@ flowchart TB
    - **Who paid** (`fromActor`), **who got paid** (`toActor`), **their role** (`seller`, `worker`, `validator`, `cartridge_author`, `plugin_author`, `trace_contributor`, `trunk_diloco_pool`, `coordinator`, `auditor`, `bounty_hunter`, `seed_grant`, `platform`, `network_fee`, `buyer_refund`),
    - **Exact share** (`shareBps` out of `10,000`, `amountSats` / `amountMsat` / `amountUsdMicros`), and
    - **For what** (`workKind`, content-addressed `artifactKey` such as `atif:<stepsDigest>`, `cartridge:<id>@<sha256>`, `plugin:<ns>/<name>@<digest>`, `diloco:<model>:gen<G>`, `bug:<faultSig>`, `gh:<owner>/<repo>#<num>`, `model:<slug>`, plus human-readable `summary` `<= 12` words and cryptographic `proofRefs[]`).
-6. **`INV-EXP-06` — Zero Secrets, Zero Raw Prompts, Zero PII & Seller Attribution Consent:**
-   - Every free-text `memo` / `summary` passes through freestanding `#authority` Wasm `secret-scrub.coax` + `SECRET_COMMITMENT_PREFIX_RE` (`0` BOLT11 `lnbc...` invoice strings, `0` `nsec1`/`bfshare1`/`bfgroup1`/`oa_sk_` tokens, `0` BIP-39 mnemonics, `0` emails or home paths, `0` `kind:38005` `NIP-VAULT` events).
-   - Public `/explorer` exposes **metadata, digests, valuation scores, token counts, and settlement proofs only** — never raw chat prompts, completions, private repo names, or non-public `ATIF-v2.0` step bodies.
-   - Honors `TraceSaleAgreementV1.attribution`: `"npub"` displays the seller's `npub1...`; `"anonymous"` displays a per-agreement salted pseudonym `anon_seller_<8hex>` (`0` linkability across sales); `"none"` attributes the leg to `"Redacted Seller (Consent: none)"` while preserving exact satoshi conservation.
+6. **`INV-EXP-06` — 4-Tier Graduated Disclosure (`L0`–`L3`), Sealed Storage Split & Anti-Differencing Rollups:**
+   - **Unconditional Scrubbing Across All Tiers:** Every `memo` / `summary` passes through freestanding `#authority` Wasm `secret-scrub.coax` + `SECRET_COMMITMENT_PREFIX_RE` (`0` BOLT11 `lnbc...` strings, `0` `nsec1`/`bfshare1`/`bfgroup1`/`oa_sk_` tokens, `0` BIP-39 mnemonics, `0` emails/home paths, `0` `kind:38005` `NIP-VAULT` events, `0` raw chat prompts or private `ATIF` step bodies).
+   - **Four Deterministic Public Disclosure Levels (`ExplorerDisclosureLevel`, supported per-transaction AND asymmetrically per-leg):**
+     1. **`L0: public_full` *(Default)*:** Full itemized row (`npub` ↔ `npub`, exact `sats`/`msat`/`$USD`, `role`, `artifactKey`, `proofs[]`). **Mandatory non-downgradeable floor** for Sovereign Agents (`Alice`, `Bob`, `Carol`, `Dave`, spawned `NIP-SOV` agents) and public protocol pools on their own legs so `kind:38004` balances always reconcile to the exact satoshi.
+     2. **`L1: public_pseudonymous` *(Identity-Unlinked Row)*:** Itemized row with exact amount, rail, `txKind`, and generic `workKind` (`Private ATIF-v2.0 trace · 14 steps`), replacing the private party's identity with an unlinkable per-envelope blinded pseudonym (`anon_<10hex>`) so outsiders cannot correlate multiple transactions across time.
+     3. **`L2: public_redacted` *(Field-Stripped / Band-Coarsened Row)*:** Itemized row proving a verified conservation-checked settlement (`○ Verified settlement`), stripping actor identity (`Redacted party`), `artifactKey`, `memo`, and external `bc1`/`lnbc`/`spark1` destinations, and coarsening `amount` into logarithmic `amountBand` (`10–100 sats`, `100–1K sats`, `\$0.01–\$0.10`) whenever *both* counterparties are non-`L0`.
+     4. **`L3: aggregate_only` *(Zero Individual Public Row — Rollup Buckets Only)*:** Triggered by ZDR / CMK confidential accounts (`zdrPreferred`, `encryptionTier`), blind `OACI PQ2` (`0x0301`) turns, or explicit `--privacy aggregate` / `Settings › Privacy`. Emits **zero** individual public row or live SSE frame; instead increments `explorerAggregateRollups` published **only at closed `15m`/`1h`/`24h` window boundaries** subject to **`k >= 5` (`MIN_K_ANONYMITY = 5`) cell merging** so observers cannot subtract `L0`–`L2` rows or watch real-time counter ticks to deanonymize a single private transaction.
+   - **Physical Public vs. Sealed Table Isolation:** Public tables (`explorerTransactions`, `explorerTransactionLegs`) persist **only** the projected `L0`/`L1`/`L2` public representation (`isPublicRowVisible: false` on `L3`); raw owner-only identifiers live exclusively in `explorerTransactionSealedMeta`, readable **only** by the authenticated participant (`GET /api/v1/explorer/me/transactions`).
 7. **`INV-EXP-07` — Idempotent `settlementAnchorKey` Convergence Across All 5 Channels:**
    When a single payment is reported simultaneously by the sender's `psionic-code` CLI, Dave's Share 2 co-signer, and 6 Nostr relays (`kind:3191`), all reports deterministically derive the **same `settlementAnchorKey`** (`spark:<normalizedUuidv5>`, `ln:<paymentHash64>`, `btc:<txid64>:<vout>`, `oa_credit:<entryId>`, `x402:<receiptId>`). Upserts merge corroborating proofs monotonically (`tier_1` → `tier_2` → `tier_3`) and **never** create duplicate rows or double-count volume.
 8. **`INV-EXP-08` — Anti-Spoofing 4-Tier Verification Gate:**

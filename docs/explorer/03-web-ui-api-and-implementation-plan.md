@@ -41,14 +41,17 @@ Declared in `apps/web/src/server/routes/explorerRoutes.ts` + `routeAuth.ts`, doc
 
 | Method & Path | Auth | Purpose & Key Query Params / Payload |
 | :--- | :---: | :--- |
-| `GET /api/v1/explorer/stats` | Public | 24h & all-time verified network pulse: `settledTxCount`, `settledBitcoinSats` (`realBitcoinMoved: true` only), `settledCloudUsdMicros`, `activeNpubs24h`, `activeSovereignAgents`, `tracesPurchasedCount`, `royaltyMsatAccrued`, `perFamilyCounts`. |
-| `GET /api/v1/explorer/transactions` | Public | Cursor-paginated transaction feed (`limit <= 100`, `cursor`, `family`, `txKind`, `rail`, `actor`, `counterparty`, `artifact`, `realBitcoinOnly`, `includeUnconfirmed`). Returns `items[]` with inline `legs[]` summary so the feed renders `"who paid whom for what"` in 1 round trip. |
-| `GET /api/v1/explorer/transactions/:txId` | Public | Full `openagents.explorer.tx.v1` envelope (`txId` OR `settlementAnchorKey` lookup), all `legs[]` with resolved `ExplorerActorSummary` profiles, parent/child linked transactions (e.g. `capability_x402_split` ↔ `author_royalty_sweep`), conservation breakdown, and cryptographic `proofs[]`. |
-| `GET /api/v1/explorer/actors/:actorId` | Public | Resolves `npub1...`, `pubkeyHex`, Sovereign Agent slug (`alice`, `bob`, `carol`, `dave`), `bc1p...`, or `acct_<hmac>`. Returns profile metadata, latest `NIP-SOV` `kind:38004` treasury statement (if Sovereign Agent), aggregate sent/received/earned counters, top counterparties (`by_pair_settledAt`), authored modules/traces, and paginated leg history. |
-| `GET /api/v1/explorer/artifacts/:artifactKey` | Public | Cumulative economic ledger for one artifact (`atif:<digest>`, `cartridge:<id>@<sha256>`, `plugin:<ns>/<name>`, `diloco:<model>:gen<G>`, `bug:<faultSig>`, `gh:<owner>/<repo>#<num>`): total sats & USD earned, invocation/purchase count, active `LOCO` `attributionShareBps` split, and every contributor `npub` paid. |
-| `GET /api/v1/explorer/graph` | Public | Bounded topology (`<= 48` nodes, `<= 96` edges, window `24h | 7d | all` or centered on `:actorId` / `:txId`) returning `SplineGraphNode[]` + `SplineGraphEdge[]` for the interactive Darklit `SplineGraph` flow map. |
-| `GET /api/v1/explorer/stream` | Public | Server-Sent Events (`text/event-stream`) pushing newly verified `explorer.tx.settled` frames in real time (`15s` keepalive comment; client auto-reconnects cleanly without polling). |
-| `POST /api/v1/explorer/ingest` | `NIP-98` (`kind:27235`) or Bearer | Accepts `1..50` signed `openagents.explorer.tx-attestation.v1` envelopes from `psionic-code` wallets, `oa-sovereign dave-daemon`, `PolicyTreasurySigner`, and `X402ComputeBroker`. Runs `#authority` conservation + `secret-scrub.coax`, classifies `verificationTier`, and upserts idempotently by `settlementAnchorKey` (`rateLimit: 120 req/min/ip`). |
+| `GET /api/v1/explorer/stats` | Public | 24h & all-time verified network pulse returning **explicitly decomposed totals** (`total = itemized + privateRollup` from closed `k >= 5` epochs): `settledTxCount` (`itemizedTxCount` + `privateRollupTxCount`), `settledBitcoinSats` (`realBitcoinMoved: true`), `settledCloudUsdMicros`, `activeNpubs24h`, `activeSovereignAgents`, `tracesPurchasedCount`, `royaltyMsatAccrued`, `perFamilyCounts`. |
+| `GET /api/v1/explorer/transactions` | Public | Cursor-paginated itemized feed (`L0_public_full`, `L1_public_pseudonymous`, `L2_public_redacted`, plus optional inline closed-epoch `L3` rollup summary rows when `includeRollups=1`). Supports `limit <= 100`, `cursor`, `family`, `txKind`, `rail`, `disclosure`, `actor`, `counterparty`, `artifact`, `realBitcoinOnly`, `includeUnconfirmed`. |
+| `GET /api/v1/explorer/rollups` | Public | Bucketed `explorerAggregateRollups` time-series (`granularity = 15m \| 1h \| 24h`, `family`, `rail`) showing `L0`–`L2` itemized volume alongside `k >= 5` epoch-closed `L3_aggregate_only` private/ZDR volume. |
+| `GET /api/v1/explorer/transactions/:txId` | Public | Projected `openagents.explorer.tx.v1` envelope (`L0` full, `L1` blinded `anon_<10hex>`, `L2` redacted/band-coarsened; returns `404` on `L3_aggregate_only` unless called via authenticated `/me/transactions/:txId`), conservation proof status, and public-safe `proofs[]`. |
+| `GET /api/v1/explorer/actors/:actorId` | Public | Resolves `npub1...`, `pubkeyHex`, Sovereign Agent slug (`alice`, `bob`, `carol`, `dave`), `bc1p...`, or `acct_<hmac>`. Returns profile metadata, latest `NIP-SOV` `kind:38004` treasury statement, aggregate counters, top `L0` counterparties (`by_pair_settledAt`), authored modules/traces, and paginated leg history. |
+| `GET /api/v1/explorer/artifacts/:artifactKey` | Public | Cumulative economic ledger for one public artifact (`atif:<digest>`, `cartridge:<id>@<sha256>`, `plugin:<ns>/<name>`, `diloco:<model>:gen<G>`, `bug:<faultSig>`, `gh:<owner>/<repo>#<num>`): total sats & USD earned, invocation/purchase count, active `LOCO` `attributionShareBps` split, and contributor breakdown (honoring `L1`/`L2` anonymous/redacted contributor legs). |
+| `GET /api/v1/explorer/graph` | Public | Bounded topology (`<= 48` nodes, `<= 96` edges, window `24h \| 7d \| all` or centered on `:actorId` / `:txId`) returning `SplineGraphNode[]` + `SplineGraphEdge[]` (collapsing `L1`/`L2` legs into a dim `Private peers` aggregate node and `L3` epochs into `Confidential pool` so topology remains truthful without deanonymizing). |
+| `GET /api/v1/explorer/stream` | Public | Server-Sent Events (`text/event-stream`) pushing newly verified `L0`–`L2` `explorer.tx.settled` frames immediately and `explorer.rollup.closed` frames on `15m`/`1h` epoch boundaries (`0` real-time `L3` frames). |
+| `GET /api/v1/explorer/me/transactions` | `NIP-98` or Session | Owner-authenticated private ledger view decrypting the caller's own `explorerTransactionSealedMeta` records across `L0`–`L3` so users and ZDR teams can audit 100% of their own unredacted history. |
+| `POST /api/v1/explorer/disclosure` | `NIP-98` or Session | Accepts signed `openagents.explorer.disclosure-change.v1` to reveal (`L3/L2/L1 -> L0`) or tighten (`L0 -> L1/L2/L3`) the caller's own leg projection (refusing downgrades on `NIP-SOV` Sovereign Agent legs). |
+| `POST /api/v1/explorer/ingest` | `NIP-98` (`kind:27235`) or Bearer | Accepts `1..50` signed `openagents.explorer.tx-attestation.v1` envelopes (`disclosureLevel` `L0`–`L3`), runs `#authority` conservation + `secret-scrub.coax`, seals raw fields when `L1`–`L3`, and upserts idempotently by `settlementAnchorKey` (`rateLimit: 120 req/min/ip`). |
 
 ---
 
@@ -108,8 +111,14 @@ Per `DESIGN-BIBLE.md` Part 2 Principle 7 (*"Teams, machines, projects and swarms
 │ ○ Alice → Carol                         100 sats · Spark       4m ago        │
 │   Sovereign bounty · Tick 5a multi-relay security audit                      │
 │ ──────────────────────────────────────────────────────────────────────────── │
+│ ○ Dave → Redacted seller                40 sats · Spark        6m ago        │
+│   Private trace · Verified conservation                                      │
+│ ──────────────────────────────────────────────────────────────────────────── │
 │ ○ Training Pool → 3 workers, 1 validator 400 sats · Spark      9m ago        │
 │   Zealot DiLoCo · zealot-select-v1 gen 42 (1 strike withheld)                │
+│ ──────────────────────────────────────────────────────────────────────────── │
+│ ◎ Confidential rollup · 42 turns        $3.18 · Cloud          13:00 UTC     │
+│   Aggregate bucket · ZDR & private sessions (1h)                             │
 │                                                                              │
 │ [ Load more ]                                                    Markdown    │
 └──────────────────────────────────────────────────────────────────────────────┘
@@ -129,14 +138,17 @@ Per `DESIGN-BIBLE.md` Part 2 Principle 7 (*"Teams, machines, projects and swarms
 
 ---
 
-## 4. Privacy, Security & Secret-Scrubbing Boundaries (`INV-EXP-06`)
+## 4. Graduated Privacy, Redaction & Secret-Scrubbing Matrix (`INV-EXP-06`)
 
-| Data Class | Public `/explorer` Visibility | Enforcement Mechanism |
-| :--- | :--- | :--- |
-| **Sovereign Agents (`Alice`, `Bob`, `Carol`, `Dave`, spawned children)** | **100% Public** (`npub`, `bc1p` Taproot treasury, `spark1` address, `kind:38004` balance, all bounties/purchases/compute ticks) | Sovereign transparency charter (`docs/sovereign-agents/log/`). `kind:38005` `NIP-VAULT` hard-blocked (`nip_vault_public_egress_forbidden`). |
-| **Earn Mode & Capability Sellers (`npub` wallets)** | Public `npub1...`, role, artifact digest, valuation scores, and sats earned — **subject to `kind:31920` `attribution` field** (`"npub"` → full `npub`; `"anonymous"` → unlinkable `anon_seller_<8hex>`; `"none"` → `"Redacted Seller"`) | Enforced in `ExplorerLedgerWriter` before writing `explorerTransactionLegs`. |
-| **Cloud Web Accounts (`wos_*` / `acct_*`)** | Pseudonymous `acct_<12hex_hmac>` (`HMAC-SHA256(OA_EXPLORER_ACTOR_SALT, accountId)`), model slug, token counts, and `$USD` amount — **never** email, real name, billing address, Stripe customer ID, or prompt/completion text | Enforced in `ExplorerActorResolver` + unit test scanning serialized `/api/v1/explorer/*` responses for `@`, `wos_`, `cus_`, `pi_`, `oa_at_`, `lnbc`. |
-| **Transaction Memos & Artifact Labels** | Secret-scrubbed, truncated `<= 120` chars | Passed through `#authority` Wasm `secret-scrub.coax` + `scrubBip39MnemonicsInText` + `SECRET_COMMITMENT_PREFIX_RE`; tripwire hit rejects/redacts before DB write. |
+All transactions are **saved 100%** and **public by default (`L0`)** unless explicitly placed into `L1`–`L3` via `--privacy`, `kind:31920` consent, `Settings › Privacy`, or ZDR/confidential mode:
+
+| Disclosure Tier / Data Class | Saved in Ledger | Public `/explorer` Visibility | Enforcement Mechanism |
+| :--- | :--- | :--- | :--- |
+| **`L0_public_full`** *(Default + Sovereign Agents `Alice`/`Bob`/`Carol`/`Dave`)* | Full row in `explorerTransactions` & `Legs` | **100% Itemized:** `npub`, `bc1p`/`spark1` (for Sovereign Agents), exact `sats`/`msat`/`$USD`, `role`, `artifactKey`, `proofs[]` | Sovereign transparency floor refuses `< L0` on `NIP-SOV` & `pool:openagents_*` legs; `kind:38005` `NIP-VAULT` hard-blocked. |
+| **`L1_public_pseudonymous`** *(`attribution: "anonymous"`, standard web `acct_*`, `--privacy pseudonymous`)* | Blinded `anon_<10hex>` in public tables; raw owner link in `explorerTransactionSealedMeta` | **Itemized, Unlinked:** Exact amount, rail, `txKind`, generic `workKind` (`Private ATIF-v2.0 trace · 14 steps`); `0` linkable `npub`, email, or repo name | Per-envelope `SHA256(blindSalt \|\| actorKey)` unlinkable across time; zero `@`, `wos_`, `cus_`, `pi_` strings in public tables. |
+| **`L2_public_redacted`** *(`attribution: "none"`, private `kind:3188` `NIP-MKT`, `--privacy redacted`)* | Masked row in public tables; raw details in `explorerTransactionSealedMeta` | **Itemized, Field-Stripped:** `Redacted party`, `artifactKey: null`, `memo: null`, `amountBand` (`10–100 sats`, `$0.01–$0.10`) when both sides are private (exact amount preserved on `L0` Sovereign counterparty leg) | `#authority` conservation verified *before* redaction so `conservationVerified: true` holds without exposing stripped fields. |
+| **`L3_aggregate_only`** *(`zdrPreferred`, `CMK`, blind `OACI PQ2` `0x0301`, `--privacy aggregate`)* | `isPublicRowVisible: false` + `explorerTransactionSealedMeta` + staged rollup | **Aggregate Only (`0` Individual Rows):** Folded into `◎ Confidential rollup` (`explorerAggregateRollups`) strictly at closed `15m`/`1h`/`24h` UTC boundaries with **`k >= 5` (`MIN_K_ANONYMITY`)** | Closed-epoch flush + `k < 5` cell coalescing into `24h` family rollup defeats real-time counter differencing & `N=1` subtraction attacks. |
+| **Transaction Memos, Prompts & Secrets *(All Tiers `L0`–`L3`)* ** | Scrubbed text (`<= 120` chars); **`0` prompts/step bodies ever stored** | Secret-free summary only; `0` raw `lnbc` BOLT11, `0` `nsec1`/`bfshare1`/`oa_sk_`, `0` BIP-39 mnemonics | Freestanding `#authority` Wasm `secret-scrub.coax` + `scrubBip39MnemonicsInText` + `SECRET_COMMITMENT_PREFIX_RE` before DB write. |
 
 ---
 
@@ -148,7 +160,7 @@ Per `DESIGN-BIBLE.md` Part 2 Principle 7 (*"Teams, machines, projects and swarms
    - `./vendor/coax/coax/web/tool.sh wire-check && ./vendor/coax/coax/web/tool.sh layer-check`.
 2. **Tear Property-Based, Model-Based & Deterministic Simulation Suites (`scripts/tear-runner.mjs`):**
    - `packages/shared/tests/explorer-conservation.pbt.test.ts`: arbitrary N-leg `msat` / `sats` / `usd_micros` splits, `LOCO` `10,000`-bps Hamilton remainders, `PA_VERDICT_STRIKE` validator preservation, and `settlementAnchorKey` permutation invariance.
-   - `apps/web/src/tests/tear/explorerLedger.tear.ts`: stateful model test driving out-of-order multi-channel arrivals (`psi_wallet` `tier_1` → Nostr `kind:3191` → Dave Share-2 `tier_3`), duplicate retries, `makeMemory`-free royalty carry-over across simulated server restarts, and spoofed `tier_1` volume-pollution attacks (`--fixed` + `pnpm test:tear:planted`).
+   - `apps/web/src/tests/tear/explorerLedger.tear.ts`: stateful model test driving out-of-order multi-channel arrivals (`psi_wallet` `tier_1` → Nostr `kind:3191` → Dave Share-2 `tier_3`), duplicate retries, `makeMemory`-free royalty carry-over across simulated server restarts, spoofed `tier_1` volume-pollution attacks, **`L0`–`L3` projection isolation (`0` sealed fields leaked on public endpoints), `k < 5` `L3` rollup suppression against subtraction/differencing attacks, and Sovereign Agent `< L0` downgrade refusal** (`--fixed` + `pnpm test:tear:planted`).
    - `apps/web/src/client/pages/__tests__/ExplorerPage.tear.tsx`: UI model test exercising search, family/rail filters, `SplineGraph` node selection, inspector word budget (`<= 35w`), and zero leak of `/explorer` crypto copy onto `/chat` or `/settings`.
 3. **Darklit v2, Screen Inventory & Live E2E Gate:**
    - Register `docs/design/screens/explorer.json` (`pnpm --dir apps/web check:ui`).
