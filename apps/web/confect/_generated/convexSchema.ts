@@ -25,6 +25,13 @@ import desktopHosts from "./tables/desktopHosts";
 import deviceKeyBundles from "./tables/deviceKeyBundles";
 import devices from "./tables/devices";
 import environments from "./tables/environments";
+import explorerActors from "./tables/explorerActors";
+import explorerAggregateRollups from "./tables/explorerAggregateRollups";
+import explorerIngestionCursors from "./tables/explorerIngestionCursors";
+import explorerRoyaltyLedger from "./tables/explorerRoyaltyLedger";
+import explorerTransactionLegs from "./tables/explorerTransactionLegs";
+import explorerTransactionSealedMeta from "./tables/explorerTransactionSealedMeta";
+import explorerTransactions from "./tables/explorerTransactions";
 import fleetBackendHealth from "./tables/fleetBackendHealth";
 import fleetTcoWakeupState from "./tables/fleetTcoWakeupState";
 import gatewayAutoRecharge from "./tables/gatewayAutoRecharge";
@@ -80,6 +87,13 @@ export default $defineSchema({
   deviceKeyBundles: $Table.tableDefinition(deviceKeyBundles),
   devices: $Table.tableDefinition(devices),
   environments: $Table.tableDefinition(environments),
+  explorerActors: $Table.tableDefinition(explorerActors),
+  explorerAggregateRollups: $Table.tableDefinition(explorerAggregateRollups),
+  explorerIngestionCursors: $Table.tableDefinition(explorerIngestionCursors),
+  explorerRoyaltyLedger: $Table.tableDefinition(explorerRoyaltyLedger),
+  explorerTransactionLegs: $Table.tableDefinition(explorerTransactionLegs),
+  explorerTransactionSealedMeta: $Table.tableDefinition(explorerTransactionSealedMeta),
+  explorerTransactions: $Table.tableDefinition(explorerTransactions),
   fleetBackendHealth: $Table.tableDefinition(fleetBackendHealth),
   fleetTcoWakeupState: $Table.tableDefinition(fleetTcoWakeupState),
   gatewayAutoRecharge: $Table.tableDefinition(gatewayAutoRecharge),

@@ -151,6 +151,7 @@ const buildCliReference = () => {
 // ---------------------------------------------------------------------------
 const inferRouteTag = (routePath) => {
   if (routePath.startsWith("/v1/")) return "Platform v1"
+  if (routePath.startsWith("/api/v1/explorer")) return "Explorer"
   if (routePath.startsWith("/api/v1/chat") || routePath.startsWith("/api/v1/inference") || routePath.startsWith("/api/v1/completions") || routePath.startsWith("/api/mesh/")) return "Inference & Mesh"
   if (routePath.startsWith("/api/v1/invoke") || routePath.startsWith("/api/v1/catalog")) return "Action Bus"
   if (routePath.startsWith("/api/v1/conversations") || routePath.startsWith("/api/sessions")) return "Conversations"

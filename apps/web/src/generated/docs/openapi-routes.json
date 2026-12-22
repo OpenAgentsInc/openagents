@@ -1,5 +1,5 @@
 {
-  "routeCount": 326,
+  "routeCount": 337,
   "tags": [
     {
       "name": "Auth",
@@ -24,6 +24,10 @@
     {
       "name": "Desktop",
       "count": 18
+    },
+    {
+      "name": "Explorer",
+      "count": 11
     },
     {
       "name": "Inference & Mesh",
@@ -2194,6 +2198,94 @@
       "tag": "Platform",
       "summary": "Read dual-queue (interactive_rag vs repo_index_batch) inflight telemetry, Matryoshka policy limits, and upstream FP8 status",
       "source": "apps/web/src/server/routes/embeddingsRoutes.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/explorer/actors/{actorId}",
+      "authScope": "public",
+      "tag": "Explorer",
+      "summary": "Resolve an Explorer actor profile, verified treasury balance, counterparties, and recent settlements",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/explorer/artifacts/{artifactKey}",
+      "authScope": "public",
+      "tag": "Explorer",
+      "summary": "Fetch cumulative multi-party payout attribution and contributors for an artifact key",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/explorer/disclosure",
+      "authScope": "authenticated",
+      "tag": "Explorer",
+      "summary": "Promote or redact caller-owned Explorer transaction disclosure level (refusing < L0 on Sovereign agents)",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/explorer/graph",
+      "authScope": "public",
+      "tag": "Explorer",
+      "summary": "Fetch bounded Unit-ported openagents.dataflow-graph.v1 and radial SplineGraph topology",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/explorer/ingest",
+      "authScope": "authenticated",
+      "tag": "Explorer",
+      "summary": "Ingest 1..50 signed ExplorerTxAttestationV1 records via NIP-98 or Bearer auth with idempotent tier promotion",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/explorer/me/transactions",
+      "authScope": "authenticated",
+      "tag": "Explorer",
+      "summary": "List caller-owned Explorer transactions with unredacted sealed metadata decrypted for the owner",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/explorer/rollups",
+      "authScope": "public",
+      "tag": "Explorer",
+      "summary": "List closed-epoch Explorer aggregate rollups enforcing k >= 5 confidentiality thresholds",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/explorer/stats",
+      "authScope": "public",
+      "tag": "Explorer",
+      "summary": "Fetch verified Explorer KPI counters across Bitcoin, Sovereign commerce, module royalties, and Cloud rollups",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/explorer/stream",
+      "authScope": "public",
+      "tag": "Explorer",
+      "summary": "Stream real-time SSE explorer.tx.settled (L0-L2) and explorer.rollup.closed (closed L3 epochs) events",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/explorer/transactions",
+      "authScope": "public",
+      "tag": "Explorer",
+      "summary": "List conservation-verified Explorer transactions with family, rail, disclosure, actor, and artifact filters",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/explorer/transactions/{txId}",
+      "authScope": "public",
+      "tag": "Explorer",
+      "summary": "Fetch one public Explorer transaction envelope with itemized legs and proofs (404 on L3_aggregate_only)",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
     },
     {
       "method": "GET",

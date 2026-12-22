@@ -1,0 +1,17 @@
+import registeredFunctions from "../confect/_generated/registeredFunctions/explorer";
+
+export const advanceIngestionCursorInternal = registeredFunctions.advanceIngestionCursorInternal;
+export const getArtifactLegsInternal = registeredFunctions.getArtifactLegsInternal;
+export const getByAnchorInternal = registeredFunctions.getByAnchorInternal;
+export const getIngestionCursorInternal = registeredFunctions.getIngestionCursorInternal;
+export const getPublicTransactionInternal = registeredFunctions.getPublicTransactionInternal;
+export const getSealedMetaByTxIdInternal = registeredFunctions.getSealedMetaByTxIdInternal;
+export const listActorsInternal = registeredFunctions.listActorsInternal;
+export const listOwnerSealedMetaInternal = registeredFunctions.listOwnerSealedMetaInternal;
+export const listPublicTransactionsInternal = registeredFunctions.listPublicTransactionsInternal;
+export const listRollupsInternal = registeredFunctions.listRollupsInternal;
+export const listRoyaltyLedgersInternal = registeredFunctions.listRoyaltyLedgersInternal;
+export const resolveActorInternal = registeredFunctions.resolveActorInternal;
+export const upsertActorInternal = registeredFunctions.upsertActorInternal;
+export const upsertEnvelopeInternal = registeredFunctions.upsertEnvelopeInternal;
+export const upsertRoyaltyLedgerInternal = registeredFunctions.upsertRoyaltyLedgerInternal;

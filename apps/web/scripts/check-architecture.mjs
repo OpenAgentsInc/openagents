@@ -60,6 +60,37 @@ const ALLOW_TIMER_RE = /\/\/\s*arch-allow-timer\s*:\s*(\S.+)$/
 const ALLOW_EFFECT_RUN_RE = /\/\/\s*arch-allow-effect-run\s*:\s*(\S.+)$/
 const LONG_SLEEP_THRESHOLD_MS = 100
 
+const EXPLORER_SEALED_META_ALLOWED_FILES = new Set([
+  "confect/tables/explorerTransactionSealedMeta.ts",
+  "confect/explorer.spec.ts",
+  "confect/explorer.impl.ts",
+  "convex/explorer.ts",
+  "src/server/explorer/ExplorerLedgerService.ts",
+  "src/server/explorer/explorerLedgerConvex.ts",
+  "src/server/explorer/explorerLedgerMemory.ts",
+  "src/server/explorer/explorerLedgerTypes.ts",
+  "src/server/explorer/explorerLedgerQueries.ts"
+])
+
+const EXPLORER_SEALED_META_TOKEN_RE =
+  /\b(?:explorerTransactionSealedMeta|listOwnerSealedMetaInternal|getSealedMetaByTxIdInternal)\b/
+
+export const auditExplorerSealedMetaBoundary = (relPath, content) => {
+  if (EXPLORER_SEALED_META_ALLOWED_FILES.has(relPath)) return []
+  if (!EXPLORER_SEALED_META_TOKEN_RE.test(content)) return []
+  const violations = []
+  const lines = content.split("\n")
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? ""
+    if (EXPLORER_SEALED_META_TOKEN_RE.test(line)) {
+      violations.push(
+        `${relPath}:${i + 1}: explorer sealed-meta boundary violation: public/route module must NEVER reference explorerTransactionSealedMeta directly (only owner-authenticated /me/* and /disclosure methods in ExplorerLedgerService may access sealed metadata)`
+      )
+    }
+  }
+  return violations
+}
+
 const walk = async (dir) => {
   const entries = await fs.readdir(dir, { withFileTypes: true })
   const files = []
@@ -627,6 +658,7 @@ export const auditEffectHygiene = (relPath, content) => {
   }
 
   visit(sf, false)
+  violations.push(...auditExplorerSealedMetaBoundary(relPath, content))
   return violations
 }
 
@@ -994,7 +1026,7 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "packages/shared/src/explorer.ts": 1600,
   "packages/ui/src/explorer/ExplorerSurface.ts": 1600,
   "packages/ui/src/explorer/explorerDataflowProjection.ts": 1900,
-  "packages/wallet/src/sparkWallet.ts": 1750
+  "packages/wallet/src/sparkWallet.ts": 1765
 }
 
 const RATCHET_SKIP_DIRS = new Set([

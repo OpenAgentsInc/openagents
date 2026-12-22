@@ -25,6 +25,11 @@ import {
   type TraceValuationDescriptorV1
 } from "@openagentsinc/shared/trace-broker.ts"
 import { Context, Effect, Layer, Schema } from "effect"
+import { recordDataBrokerSaleInExplorer } from "../explorer/explorerChannel1Hooks.ts"
+import {
+  ExplorerLedgerService,
+  type ExplorerLedgerServiceApi
+} from "../explorer/ExplorerLedgerService.ts"
 import { effectFetchText } from "../http/effectHttp.ts"
 import { TraceArchiveStore } from "../TraceArchiveStore.ts"
 
@@ -163,6 +168,8 @@ interface StoredQuoteRecord {
 
 interface StoredPurchaseRecord {
   readonly sellerAccountId: string
+  readonly sellerPubkeyHex: string
+  readonly attribution: "npub" | "anonymous" | "none"
   readonly agreement: TraceSaleAgreementV1
   readonly bolt11: string
   readonly reservedDigests: ReadonlyArray<string>
@@ -178,6 +185,7 @@ export interface DataBrokerServiceOptions {
   readonly maxDailyGlobalSats?: number | undefined
   readonly brokerArchiveAccountId?: string | undefined
   readonly verifyCloudRequestIds?: ((ids: ReadonlyArray<string>) => boolean) | undefined
+  readonly explorerLedger?: ExplorerLedgerServiceApi | undefined
 }
 
 export interface DataBrokerServiceShape {
@@ -225,6 +233,9 @@ export class DataBrokerService extends Context.Service<
       Effect.gen(function* () {
         const archiveStore = yield* TraceArchiveStore
         const payoutDriver = yield* BrokerSparkPayoutDriver
+        const explorerOpt = yield* Effect.serviceOption(ExplorerLedgerService)
+        const explorerLedger =
+          options?.explorerLedger ?? (explorerOpt._tag === "Some" ? explorerOpt.value : undefined)
 
         const hmacSecret =
           options?.quoteHmacSecret ??
@@ -293,7 +304,22 @@ export class DataBrokerService extends Context.Service<
               rec.receipt.idempotencyUuid
             )
             if (lookedUp) {
-              return commitSettledPurchase(rec, lookedUp.paymentHash, lookedUp.preimage)
+              const settled = commitSettledPurchase(rec, lookedUp.paymentHash, lookedUp.preimage)
+              yield* recordDataBrokerSaleInExplorer(explorerLedger, {
+                sellerAccountId: rec.sellerAccountId,
+                sellerPubkeyHex: rec.sellerPubkeyHex,
+                visibility: settled.visibility,
+                attribution: rec.attribution,
+                settledSats: settled.settledSats,
+                acceptedTraceCount: settled.acceptedTraceCount,
+                firstStepsDigest: rec.reservedDigests[0] ?? settled.purchaseId,
+                quoteId: settled.quoteId,
+                paymentHash: lookedUp.paymentHash,
+                preimage: lookedUp.preimage,
+                agreementEventId: settled.agreementEventId,
+                settledAtMs: settled.settledAtMs ?? Date.now()
+              })
+              return settled
             }
             if (!retrySend) {
               return rec.receipt
@@ -305,7 +331,22 @@ export class DataBrokerService extends Context.Service<
               idempotencyUuid: rec.receipt.idempotencyUuid
             })
             if (retried.status === "settled") {
-              return commitSettledPurchase(rec, retried.paymentHash, retried.preimage)
+              const settled = commitSettledPurchase(rec, retried.paymentHash, retried.preimage)
+              yield* recordDataBrokerSaleInExplorer(explorerLedger, {
+                sellerAccountId: rec.sellerAccountId,
+                sellerPubkeyHex: rec.sellerPubkeyHex,
+                visibility: settled.visibility,
+                attribution: rec.attribution,
+                settledSats: settled.settledSats,
+                acceptedTraceCount: settled.acceptedTraceCount,
+                firstStepsDigest: rec.reservedDigests[0] ?? settled.purchaseId,
+                quoteId: settled.quoteId,
+                paymentHash: retried.paymentHash,
+                preimage: retried.preimage,
+                agreementEventId: settled.agreementEventId,
+                settledAtMs: settled.settledAtMs ?? Date.now()
+              })
+              return settled
             }
             return rec.receipt
           }
@@ -667,6 +708,8 @@ export class DataBrokerService extends Context.Service<
 
             const record: StoredPurchaseRecord = {
               sellerAccountId: accountId,
+              sellerPubkeyHex: quote.sellerPubkeyHex,
+              attribution: quote.attribution,
               agreement,
               bolt11: payoutBolt11,
               reservedDigests,
@@ -705,7 +748,22 @@ export class DataBrokerService extends Context.Service<
               })
             }
 
-            return commitSettledPurchase(record, payoutRes.paymentHash, payoutRes.preimage)
+            const settled = commitSettledPurchase(record, payoutRes.paymentHash, payoutRes.preimage)
+            yield* recordDataBrokerSaleInExplorer(explorerLedger, {
+              sellerAccountId: accountId,
+              sellerPubkeyHex: quote.sellerPubkeyHex,
+              visibility: settled.visibility,
+              attribution: quote.attribution,
+              settledSats: settled.settledSats,
+              acceptedTraceCount: settled.acceptedTraceCount,
+              firstStepsDigest: reservedDigests[0] ?? settled.purchaseId,
+              quoteId: settled.quoteId,
+              paymentHash: payoutRes.paymentHash,
+              preimage: payoutRes.preimage,
+              agreementEventId: settled.agreementEventId,
+              settledAtMs: settled.settledAtMs ?? Date.now()
+            })
+            return settled
           }),
 
           getPurchase: Effect.fn("DataBrokerService.getPurchase")(function* (

@@ -70,8 +70,8 @@ Exceeding a bucket returns `429` with `Retry-After`.
 
 ## Pagination and streaming
 
-- **Pagination**: `limit` and `after_event_id` cursors.
-- **Idempotency**: Client event IDs deduplicate retries.
-- **Streaming**: SSE at `GET /api/v1/conversations/{id}/stream`.
+- **Pagination**: `limit` and `after_event_id` cursors (`cursor` on `/api/v1/explorer/transactions`).
+- **Idempotency**: Client event IDs and `settlementAnchorKey` deduplicate retries.
+- **Streaming**: SSE at `GET /api/v1/conversations/{id}/stream` and `GET /api/v1/explorer/stream`.
 
 {{generated:api_groups}}

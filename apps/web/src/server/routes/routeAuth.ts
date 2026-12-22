@@ -913,6 +913,120 @@ export const PUBLIC_PROJECT_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Obje
 )
 
 /**
+ * Registered static authorization policy for OpenAgents Transaction Explorer
+ * public JSON API, SSE live feed, owner disclosure endpoints, NIP-98 ingest,
+ * and agent-readable Markdown mirrors (`src/server/routes/explorerRoutes.ts`, `#15022`).
+ */
+export const EXPLORER_ROUTE_AUTH_SPECS = {
+  getStats: {
+    method: "GET",
+    path: "/api/v1/explorer/stats",
+    authScope: "public",
+    summary: "Fetch verified Explorer KPI counters across Bitcoin, Sovereign commerce, module royalties, and Cloud rollups"
+  },
+  listTransactions: {
+    method: "GET",
+    path: "/api/v1/explorer/transactions",
+    authScope: "public",
+    summary: "List conservation-verified Explorer transactions with family, rail, disclosure, actor, and artifact filters"
+  },
+  getTransaction: {
+    method: "GET",
+    path: "/api/v1/explorer/transactions/:txId",
+    authScope: "public",
+    summary: "Fetch one public Explorer transaction envelope with itemized legs and proofs (404 on L3_aggregate_only)"
+  },
+  listRollups: {
+    method: "GET",
+    path: "/api/v1/explorer/rollups",
+    authScope: "public",
+    summary: "List closed-epoch Explorer aggregate rollups enforcing k >= 5 confidentiality thresholds"
+  },
+  getActor: {
+    method: "GET",
+    path: "/api/v1/explorer/actors/:actorId",
+    authScope: "public",
+    summary: "Resolve an Explorer actor profile, verified treasury balance, counterparties, and recent settlements"
+  },
+  getArtifact: {
+    method: "GET",
+    path: "/api/v1/explorer/artifacts/:artifactKey",
+    authScope: "public",
+    summary: "Fetch cumulative multi-party payout attribution and contributors for an artifact key"
+  },
+  getArtifactWildcard: {
+    method: "GET",
+    path: "/api/v1/explorer/artifacts/*",
+    authScope: "public",
+    summary: "Fetch cumulative multi-party payout attribution for a slash-delimited artifact key"
+  },
+  getGraph: {
+    method: "GET",
+    path: "/api/v1/explorer/graph",
+    authScope: "public",
+    summary: "Fetch bounded Unit-ported openagents.dataflow-graph.v1 and radial SplineGraph topology"
+  },
+  streamEvents: {
+    method: "GET",
+    path: "/api/v1/explorer/stream",
+    authScope: "public",
+    summary: "Stream real-time SSE explorer.tx.settled (L0-L2) and explorer.rollup.closed (closed L3 epochs) events"
+  },
+  listMyTransactions: {
+    method: "GET",
+    path: "/api/v1/explorer/me/transactions",
+    authScope: "authenticated",
+    summary: "List caller-owned Explorer transactions with unredacted sealed metadata decrypted for the owner"
+  },
+  changeDisclosure: {
+    method: "POST",
+    path: "/api/v1/explorer/disclosure",
+    authScope: "authenticated",
+    summary: "Promote or redact caller-owned Explorer transaction disclosure level (refusing < L0 on Sovereign agents)"
+  },
+  ingestAttestations: {
+    method: "POST",
+    path: "/api/v1/explorer/ingest",
+    authScope: "authenticated",
+    summary: "Ingest 1..50 signed ExplorerTxAttestationV1 records via NIP-98 or Bearer auth with idempotent tier promotion"
+  },
+  getOverviewMarkdown: {
+    method: "GET",
+    path: "/explorer.md",
+    authScope: "public",
+    summary: "Serve agent-readable Markdown mirror of the OpenAgents Transaction Explorer"
+  },
+  getTransactionMarkdown: {
+    method: "GET",
+    path: "/explorer/tx/:txId.md",
+    authScope: "public",
+    summary: "Serve agent-readable Markdown mirror for a public Explorer transaction"
+  },
+  getActorMarkdown: {
+    method: "GET",
+    path: "/explorer/actor/:actorId.md",
+    authScope: "public",
+    summary: "Serve agent-readable Markdown mirror for an Explorer actor profile"
+  },
+  getArtifactMarkdown: {
+    method: "GET",
+    path: "/explorer/artifact/:artifactKey.md",
+    authScope: "public",
+    summary: "Serve agent-readable Markdown mirror for an Explorer artifact attribution ledger"
+  },
+  getArtifactWildcardMarkdown: {
+    method: "GET",
+    path: "/explorer/artifact/*",
+    authScope: "public",
+    summary: "Serve agent-readable Markdown mirror for a slash-delimited Explorer artifact key"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const EXPLORER_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  EXPLORER_ROUTE_AUTH_SPECS
+)
+
+/**
  * Registered modular route policy groups enforced across `src/server/routes/*.ts`.
  */
 export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
@@ -927,6 +1041,7 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "diagnosticsRoutes",
   "embeddingsRoutes",
   "encryptionRoutes",
+  "explorerRoutes",
   "gatewayV1Routes",
   "githubAuthRoutes",
   "handoffRoutes",

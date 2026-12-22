@@ -25,6 +25,13 @@ export type DesktopHostsDoc = Document.Document<typeof schemaDefinition, "deskto
 export type DeviceKeyBundlesDoc = Document.Document<typeof schemaDefinition, "deviceKeyBundles">;
 export type DevicesDoc = Document.Document<typeof schemaDefinition, "devices">;
 export type EnvironmentsDoc = Document.Document<typeof schemaDefinition, "environments">;
+export type ExplorerActorsDoc = Document.Document<typeof schemaDefinition, "explorerActors">;
+export type ExplorerAggregateRollupsDoc = Document.Document<typeof schemaDefinition, "explorerAggregateRollups">;
+export type ExplorerIngestionCursorsDoc = Document.Document<typeof schemaDefinition, "explorerIngestionCursors">;
+export type ExplorerRoyaltyLedgerDoc = Document.Document<typeof schemaDefinition, "explorerRoyaltyLedger">;
+export type ExplorerTransactionLegsDoc = Document.Document<typeof schemaDefinition, "explorerTransactionLegs">;
+export type ExplorerTransactionSealedMetaDoc = Document.Document<typeof schemaDefinition, "explorerTransactionSealedMeta">;
+export type ExplorerTransactionsDoc = Document.Document<typeof schemaDefinition, "explorerTransactions">;
 export type FleetBackendHealthDoc = Document.Document<typeof schemaDefinition, "fleetBackendHealth">;
 export type FleetTcoWakeupStateDoc = Document.Document<typeof schemaDefinition, "fleetTcoWakeupState">;
 export type GatewayAutoRechargeDoc = Document.Document<typeof schemaDefinition, "gatewayAutoRecharge">;
@@ -80,6 +87,13 @@ export interface Docs {
   deviceKeyBundles: DeviceKeyBundlesDoc;
   devices: DevicesDoc;
   environments: EnvironmentsDoc;
+  explorerActors: ExplorerActorsDoc;
+  explorerAggregateRollups: ExplorerAggregateRollupsDoc;
+  explorerIngestionCursors: ExplorerIngestionCursorsDoc;
+  explorerRoyaltyLedger: ExplorerRoyaltyLedgerDoc;
+  explorerTransactionLegs: ExplorerTransactionLegsDoc;
+  explorerTransactionSealedMeta: ExplorerTransactionSealedMetaDoc;
+  explorerTransactions: ExplorerTransactionsDoc;
   fleetBackendHealth: FleetBackendHealthDoc;
   fleetTcoWakeupState: FleetTcoWakeupStateDoc;
   gatewayAutoRecharge: GatewayAutoRechargeDoc;

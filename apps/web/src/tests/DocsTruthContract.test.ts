@@ -31,7 +31,10 @@ import {
   searchNlWebAsk
 } from "../server/AgentReadyData.ts"
 import { AgentReadyRoutes } from "../server/AgentReadyRoutes.ts"
+import { Auth } from "../server/Auth.ts"
 import { DOCS_NAV_GROUPS, DOCS_PAGES } from "../server/docsPages.ts"
+import { ExplorerLedgerService } from "../server/explorer/ExplorerLedgerService.ts"
+import { ExplorerRoutes } from "../server/routes/explorerRoutes.ts"
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../../..")
 const WEB_ROOT = path.join(REPO_ROOT, "apps/web")
@@ -62,7 +65,8 @@ const makeDocsHandler = () => {
       )
     })
   )
-  const appLayer = Layer.mergeAll(AgentReadyRoutes, MockRoot).pipe(
+  const appLayer = Layer.mergeAll(AgentReadyRoutes, ExplorerRoutes, MockRoot).pipe(
+    Layer.provide(Layer.mergeAll(Auth.layerDev(), ExplorerLedgerService.layerMemory())),
     Layer.provide(HttpServer.layerServices)
   )
   return HttpRouter.toWebHandler(appLayer)

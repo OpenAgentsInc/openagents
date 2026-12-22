@@ -30,6 +30,7 @@ export const MODEL_SUITES = [
   "apps/desktop/src/main/engineEventBridge.tear.ts",
   "apps/desktop/src/main/computer-use/computerUseGate.tear.ts",
   "apps/web/src/tests/tear/creditLedger.tear.ts",
+  "apps/web/src/tests/tear/explorerLedger.tear.ts",
   "apps/web/src/tests/tear/imageGenerationBilling.tear.ts",
   "apps/web/src/tests/tear/sideEffectOutbox.tear.ts",
   "apps/web/src/tests/tear/rateLimit.tear.ts",

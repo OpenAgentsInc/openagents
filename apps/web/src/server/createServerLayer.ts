@@ -53,6 +53,8 @@ import { resolveLaunchV1CreditGateState } from "./launchStarterCredits.ts"
 import { ConversationImportUploadStore } from "./ConversationImportUploadStore.ts"
 import { CreditLedgerService } from "./CreditLedgerService.ts"
 import { DataBrokerService } from "./dataBroker/DataBrokerService.ts"
+import { ExplorerLedgerService } from "./explorer/ExplorerLedgerService.ts"
+import { ExplorerRelayIngestor } from "./explorer/ExplorerRelayIngestor.ts"
 import { EncryptionKeyService } from "./crypto/EncryptionKeyService.ts"
 import { DesktopHostHub } from "./DesktopHostHub.ts"
 import { GatewayV1Service } from "./GatewayV1Service.ts"
@@ -100,6 +102,7 @@ import { StatusTelemetryServiceLive } from "./StatusTelemetryService.ts"
 import { StripeCreditsRoutes } from "./routes/stripeCreditsRoutes.ts"
 import { VoiceClusterRoutes } from "./routes/voiceClusterRoutes.ts"
 import { EmbeddingsRoutes } from "./routes/embeddingsRoutes.ts"
+import { ExplorerRoutes } from "./routes/explorerRoutes.ts"
 import { ImageGenerationRoutes } from "./routes/imageGenerationRoutes.ts"
 import { GatewayV1Routes } from "./routes/gatewayV1Routes.ts"
 import { SyncPromoteRoutes } from "./routes/syncPromoteRoutes.ts"
@@ -163,7 +166,13 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
   const quotaPolicyLayer = overrides.quotaPolicyLayer ?? HostedQuotaAndAbusePolicy.layerSelfHost
   const catalogOverlayLayer = overrides.catalogOverlayLayer ?? HostedCatalogOverlay.layerSelfHost
 
-  const CreditLedgerServiceLive = CreditLedgerService.layerFromEnv
+  const ExplorerLedgerServiceLive = ExplorerLedgerService.layerFromEnv
+  const ExplorerRelayIngestorLive = ExplorerRelayIngestor.layerFromEnv.pipe(
+    Layer.provide(ExplorerLedgerServiceLive)
+  )
+  const CreditLedgerServiceLive = CreditLedgerService.layerFromEnv.pipe(
+    Layer.provide(ExplorerLedgerServiceLive)
+  )
   const GitHubConnectionStoreLive = GitHubConnectionStore.layerFromEnv
   const EncryptionKeyServiceLive = EncryptionKeyService.layerFromEnv
   const SyncTokenServiceLive = SyncTokenService.layerFromEnv
@@ -201,6 +210,8 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     GoalVerifier.layerFromEnv,
     EnvironmentStore.layerFromEnv,
     GitHubConnectionStoreLive,
+    ExplorerLedgerServiceLive,
+    ExplorerRelayIngestorLive,
     CreditLedgerServiceLive,
     AuthRateLimitStore.layerFromEnv,
     GitHubWebhookStateStore.layerFromEnv,
@@ -209,7 +220,11 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
       SessionEventStore.layerFromEnv,
       SessionUploadStore.layerFromEnv.pipe(Layer.provide(DocumentText.layer)),
       MemoryLedgerStore.layerFromEnv,
-      DataBrokerService.layerFromEnv.pipe(Layer.provideMerge(TraceArchiveStore.layerFromEnv)),
+      DataBrokerService.layerFromEnv.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(TraceArchiveStore.layerFromEnv, ExplorerLedgerServiceLive)
+        )
+      ),
       ConversationImportUploadStore.layerFromEnv
     ).pipe(Layer.provideMerge(EncryptionKeyServiceLive)),
     workosLayer,
@@ -663,6 +678,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     MemoryChatInternalRoutes,
     TraceRoutes,
     DataBrokerRoutes,
+    ExplorerRoutes,
     PluginClearingRoutes,
     StripeCreditsRoutes,
     VoiceClusterRoutes,

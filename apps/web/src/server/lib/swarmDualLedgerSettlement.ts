@@ -23,6 +23,11 @@ import {
 } from "@openagentsinc/shared/credits.ts"
 import type { ConvexAdminClientApi } from "../ConvexAdminClient.ts"
 import type { CreditLedgerServiceApi } from "../CreditLedgerService.ts"
+import { recordSwarmSettlementInExplorer } from "../explorer/explorerChannel1Hooks.ts"
+import {
+  ExplorerLedgerService,
+  type ExplorerLedgerServiceApi
+} from "../explorer/ExplorerLedgerService.ts"
 
 export const SWARM_USD_SPLIT_SCHEMA = "openagents.pay.usd-credit.v1" as const
 export const SWARM_USD_MAX_STAGES = 8 as const
@@ -537,6 +542,7 @@ const classifySwarmGrantRole = (entry: CreditLedgerEntrySnapshot): SwarmSettleme
 
 export interface SwarmDualLedgerSettlerOptions {
   readonly convexAdmin?: Pick<ConvexAdminClientApi, "query" | "mutation"> | undefined
+  readonly explorerLedger?: ExplorerLedgerServiceApi | undefined
 }
 
 /**
@@ -546,9 +552,12 @@ export interface SwarmDualLedgerSettlerOptions {
  */
 export const makeSwarmDualLedgerSettler = (
   creditLedger: CreditLedgerServiceApi,
-  _opts?: SwarmDualLedgerSettlerOptions
+  opts?: SwarmDualLedgerSettlerOptions
 ): Effect.Effect<SwarmDualLedgerSettler> =>
   Effect.gen(function*() {
+    const explorerOpt = yield* Effect.serviceOption(ExplorerLedgerService)
+    const explorerLedger =
+      opts?.explorerLedger ?? (explorerOpt._tag === "Some" ? explorerOpt.value : undefined)
     const lock = yield* Semaphore.make(1)
     const stateRef = yield* Ref.make<SwarmDualLedgerState>({
       settledByReceiptId: new Map(),
@@ -790,6 +799,7 @@ export const makeSwarmDualLedgerSettler = (
             settledByReceiptId: nextMap,
             strikeWithheldByAccount: nextWithheldCounts
           })
+          yield* recordSwarmSettlementInExplorer(explorerLedger, input, result)
           return result
         })
       )

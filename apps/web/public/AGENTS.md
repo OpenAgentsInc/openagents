@@ -88,4 +88,5 @@ Read `baseUrl` + `bearerToken` in code (`Authorization: Bearer <token>`) for dir
 ## 5. Additional Machine Discovery
 
 - Standalone skill: [`https://openagents.com/skill.md`](https://openagents.com/skill.md) · Site index: [`https://openagents.com/llms.txt`](https://openagents.com/llms.txt) · Agent Skill: [`https://openagents.com/.well-known/agent-skills/openagents/SKILL.md`](https://openagents.com/.well-known/agent-skills/openagents/SKILL.md)
+- Transaction Explorer: [`https://openagents.com/explorer.md`](https://openagents.com/explorer.md) · Ledger API: [`https://openagents.com/api/v1/explorer/transactions`](https://openagents.com/api/v1/explorer/transactions)
 - Cloud Auth: [`https://openagents.com/auth.md`](https://openagents.com/auth.md) · Gateway OpenAPI: [`https://openagents.com/api/v1/openapi.json`](https://openagents.com/api/v1/openapi.json) · OpenAPI 3.1: [`https://openagents.com/openapi.json`](https://openagents.com/openapi.json) · MCP Card: [`https://openagents.com/.well-known/mcp/server-card.json`](https://openagents.com/.well-known/mcp/server-card.json)

@@ -675,6 +675,7 @@ Read \`baseUrl\` + \`bearerToken\` in code (\`Authorization: Bearer <token>\`) f
 ## 5. Additional Machine Discovery
 
 - Standalone skill: [\`${o}/skill.md\`](${o}/skill.md) · Site index: [\`${o}/llms.txt\`](${o}/llms.txt) · Agent Skill: [\`${o}/.well-known/agent-skills/openagents/SKILL.md\`](${o}/.well-known/agent-skills/openagents/SKILL.md)
+- Transaction Explorer: [\`${o}/explorer.md\`](${o}/explorer.md) · Ledger API: [\`${o}/api/v1/explorer/transactions\`](${o}/api/v1/explorer/transactions)
 - Cloud Auth: [\`${o}/auth.md\`](${o}/auth.md) · Gateway OpenAPI: [\`${o}/api/v1/openapi.json\`](${o}/api/v1/openapi.json) · OpenAPI 3.1: [\`${o}/openapi.json\`](${o}/openapi.json) · MCP Card: [\`${o}/.well-known/mcp/server-card.json\`](${o}/.well-known/mcp/server-card.json)
 `
   )

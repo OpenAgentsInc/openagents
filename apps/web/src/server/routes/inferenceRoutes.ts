@@ -55,6 +55,8 @@ import {
   resolveHeliumDailyNetworkCapMicros
 } from "../CreditLedgerService.ts"
 import { DesktopHostHub } from "../DesktopHostHub.ts"
+import { recordSponsoredConciergeTurnInExplorer } from "../explorer/explorerChannel1Hooks.ts"
+import { ExplorerLedgerService } from "../explorer/ExplorerLedgerService.ts"
 import { GatewayV1Error, GatewayV1Service } from "../GatewayV1Service.ts"
 import {
   makeGatewayRequestId,
@@ -251,6 +253,8 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
       const tcoWakeupOpt = yield* Effect.serviceOption(FleetTcoWakeupController)
       const gatewayV1Opt = yield* Effect.serviceOption(GatewayV1Service)
       const gatewayV1 = gatewayV1Opt._tag === "Some" ? gatewayV1Opt.value : null
+      const explorerLedgerOpt = yield* Effect.serviceOption(ExplorerLedgerService)
+      const explorerLedger = explorerLedgerOpt._tag === "Some" ? explorerLedgerOpt.value : null
 
       const env = options?.env ?? buildChildProcessEnv()
       const hostedCloud = env["VERCEL"] === "1"
@@ -698,6 +702,13 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             // Conservative ~3,000 micros (~$0.003) reservation per short Helium concierge turn
             earnConciergeState.dailySpendMicros += 3_000
             isFreeHeliumTurn = true
+            yield* recordSponsoredConciergeTurnInExplorer(explorerLedger, {
+              requestId: gatewayRequestId,
+              accountId: acctKey,
+              model: normalized.value.model,
+              sponsoredMicros: 3_000,
+              nowMs
+            })
           }
 
           const heliumCapMicros = resolveHeliumDailyNetworkCapMicros()

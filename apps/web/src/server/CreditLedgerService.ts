@@ -22,17 +22,25 @@ import {
   utcDayStartMs
 } from "@openagentsinc/shared/credits.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
-import { normalizeUsageTimeZone } from "@openagentsinc/shared/usage.ts"
 import {
   ConvexAdminClient,
   type ConvexAdminClientApi,
   type ConvexAdminClientConfig,
   resolveConvexAdminEnv
 } from "./ConvexAdminClient.ts"
+import {
+  recordCreditDebitInExplorer,
+  recordCreditGrantInExplorer
+} from "./explorer/explorerChannel1Hooks.ts"
+import {
+  ExplorerLedgerService,
+  type ExplorerLedgerServiceApi
+} from "./explorer/ExplorerLedgerService.ts"
 import { buildChildProcessEnv } from "./ServerEnvConfig.ts"
 import {
   buildPublicCreditStatus,
   emptyAccountCreditSummary as emptySummary,
+  initUsageSeriesWindow,
   isHeliumFreePromoEnabled,
   resolveHeliumDailyNetworkCapMicros,
   resolveStarterMaxClaims,
@@ -80,6 +88,7 @@ export class CreditLedgerService extends Context.Service<
     readonly enforceBalance?: boolean | undefined
     readonly maxStarterClaims?: number | undefined
     readonly initialGrants?: ReadonlyArray<RawCreditGrantRecord> | undefined
+    readonly explorerLedger?: ExplorerLedgerServiceApi | undefined
   }): CreditLedgerServiceApi => {
     const grantsByAccount = new Map<string, Array<RawCreditGrantRecord>>()
     const grantByGithubUserId = new Map<string, RawCreditGrantRecord>()
@@ -336,7 +345,21 @@ export class CreditLedgerService extends Context.Service<
             alreadyClaimedBySelf: false,
             status
           }
-        }),
+        }).pipe(
+          Effect.tap((res) =>
+            res.ok && !res.alreadyClaimedBySelf
+              ? recordCreditGrantInExplorer(opts?.explorerLedger, {
+                  entryId: `cr_${starterGitHubGrantId(githubUserId.trim())}`,
+                  accountId: accountId.trim(),
+                  amountMicros: STARTER_CREDIT_MICROS,
+                  grantType: STARTER_GRANT_TYPE,
+                  reason: STARTER_GRANT_TYPE,
+                  nowMs: nowMs ?? res.status.updatedMs,
+                  profile: profileByAccount.get(accountId.trim())
+                })
+              : Effect.void
+          )
+        ),
 
       bumpStarterCreditsTo100: (input) =>
         Effect.succeed({
@@ -500,7 +523,21 @@ export class CreditLedgerService extends Context.Service<
             expiresAtMs: expiry,
             status
           }
-        }),
+        }).pipe(
+          Effect.tap((res) =>
+            res.ok && !res.alreadyGranted && res.amountMicros > 0
+              ? recordCreditGrantInExplorer(opts?.explorerLedger, {
+                  entryId: `cr_${res.grantId}`,
+                  accountId: resolveBillingAccountId(accountId, teamId),
+                  amountMicros: res.amountMicros,
+                  grantType: grantType?.trim() || "manual_grant",
+                  reason: reason?.trim() || grantType?.trim() || "manual_grant",
+                  nowMs: nowMs ?? res.status.updatedMs,
+                  profile: profileByAccount.get(resolveBillingAccountId(accountId, teamId))
+                })
+              : Effect.void
+          )
+        ),
 
       grantTeamCredits: ({
         actorAccountId,
@@ -598,7 +635,21 @@ export class CreditLedgerService extends Context.Service<
             expiresAtMs: expiry,
             status
           }
-        }),
+        }).pipe(
+          Effect.tap((res) =>
+            res.ok && !res.alreadyGranted && res.amountMicros > 0
+              ? recordCreditGrantInExplorer(opts?.explorerLedger, {
+                  entryId: `cr_${res.grantId}`,
+                  accountId: teamCreditAccountId(res.teamId),
+                  amountMicros: res.amountMicros,
+                  grantType: grantType?.trim() || "team_grant",
+                  reason: reason?.trim() || grantType?.trim() || "team_grant",
+                  nowMs: nowMs ?? res.status.updatedMs,
+                  profile: profileByAccount.get(teamCreditAccountId(res.teamId))
+                })
+              : Effect.void
+          )
+        ),
 
       deduct: ({
         accountId,
@@ -676,11 +727,16 @@ export class CreditLedgerService extends Context.Service<
             safeInt(inputTokens) > 0 ||
             safeInt(outputTokens) > 0 ||
             safeInt(reasoningTokens) > 0
+          const debitEntryId =
+            cleanIdem.length > 0
+              ? `debit:${billingAccountId}:${cleanIdem}`
+              : `debit:${billingAccountId}:${turnId || reason}:${now}:${ledgerSeq + 1}`
           if (deducted > 0 || hasTokens) {
             if (deducted > 0 && idemMapKey.length > 0) {
               deductedByIdempotencyKey.set(idemMapKey, deducted)
             }
             appendLedgerEntry({
+              entryId: debitEntryId,
               accountId: billingAccountId,
               teamId: resolvedTeamId.length > 0 ? resolvedTeamId : null,
               actorAccountId: cleanActorId,
@@ -714,7 +770,31 @@ export class CreditLedgerService extends Context.Service<
             balanceUsdMicros: status.balanceUsdMicros,
             nearestExpiryMs: status.nearestExpiryMs
           }
-        }),
+        }).pipe(
+          Effect.tap((res) => {
+            if (!res.ok || res.alreadyDeducted || res.deductedMicros <= 0) return Effect.void
+            const billingId = resolveBillingAccountId(accountId, teamId)
+            const cleanKey = idempotencyKey?.trim() ?? ""
+            const entryId =
+              cleanKey.length > 0
+                ? `debit:${billingId}:${cleanKey}`
+                : `debit:${billingId}:${turnId || reason}:${nowMs ?? Date.now()}`
+            const safeInt = (v: number | undefined): number =>
+              typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.trunc(v) : 0
+            return recordCreditDebitInExplorer(opts?.explorerLedger, {
+              entryId,
+              accountId: billingId,
+              amountMicros: res.deductedMicros,
+              model: model && model.trim().length > 0 ? model.trim() : null,
+              reason,
+              inputTokens: safeInt(inputTokens),
+              outputTokens: safeInt(outputTokens) + safeInt(reasoningTokens),
+              cachedTokens: safeInt(cachedTokens),
+              nowMs: nowMs ?? Date.now(),
+              profile: profileByAccount.get(billingId)
+            })
+          })
+        ),
 
       listLedgerEntries: (accountId, listOpts) =>
         Effect.sync(() => {
@@ -743,99 +823,17 @@ export class CreditLedgerService extends Context.Service<
         Effect.sync(() => {
           const cleanAccount = accountId.trim()
           const now = nowMs ?? Date.now()
-          const timeZone = normalizeUsageTimeZone(rawTimeZone)
-          const dateFmt = new Intl.DateTimeFormat("en-US", {
-            timeZone,
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit"
-          })
-          const dateTimeFmt = new Intl.DateTimeFormat("en-US", {
-            timeZone,
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit",
-            hour: "2-digit",
-            minute: "2-digit",
-            second: "2-digit",
-            hourCycle: "h23"
-          })
-          const pad2 = (n: number) => String(n).padStart(2, "0")
-          const partsOf = (ms: number) => {
-            let year = 1970,
-              month = 1,
-              day = 1
-            for (const p of dateFmt.formatToParts(ms)) {
-              if (p.type === "year") year = Number(p.value)
-              else if (p.type === "month") month = Number(p.value)
-              else if (p.type === "day") day = Number(p.value)
-            }
-            return { year, month, day }
-          }
-          const keyOf = (ms: number) => {
-            const p = partsOf(ms)
-            return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`
-          }
-          const offsetAt = (ms: number) => {
-            let year = 1970,
-              month = 1,
-              day = 1,
-              hour = 0,
-              minute = 0,
-              second = 0
-            for (const p of dateTimeFmt.formatToParts(ms)) {
-              if (p.type === "year") year = Number(p.value)
-              else if (p.type === "month") month = Number(p.value)
-              else if (p.type === "day") day = Number(p.value)
-              else if (p.type === "hour") hour = Number(p.value) % 24
-              else if (p.type === "minute") minute = Number(p.value)
-              else if (p.type === "second") second = Number(p.value)
-            }
-            return Date.UTC(year, month - 1, day, hour, minute, second) - ms
-          }
-          const midnightUtcMs = (y: number, m: number, d: number) => {
-            const guess = Date.UTC(y, m - 1, d, 0, 0, 0)
-            const off1 = offsetAt(guess)
-            const off2 = offsetAt(guess - off1)
-            return guess - off2
-          }
-          const todayP = partsOf(now)
-          const todayKey = `${todayP.year}-${pad2(todayP.month)}-${pad2(todayP.day)}`
-          const monthPrefix = `${todayP.year}-${pad2(todayP.month)}`
-          const HOUR_MS = 3_600_000
-          const HOURLY_BUCKETS = 24
-          const DAILY_BUCKETS = 90
-          const currentHourStartMs = Math.floor(now / HOUR_MS) * HOUR_MS
-          const hourlyWindowStartMs = currentHourStartMs - (HOURLY_BUCKETS - 1) * HOUR_MS
-          const hourlySeries = Array.from({ length: HOURLY_BUCKETS }, (_, idx) => ({
-            bucketStartMs: hourlyWindowStartMs + idx * HOUR_MS,
-            inputTokens: 0,
-            outputTokens: 0,
-            cachedTokens: 0,
-            reasoningTokens: 0,
-            totalTokens: 0,
-            requests: 0,
-            usdMicros: 0
-          }))
-          const dailyIndexByKey = new Map<string, number>()
-          const dailySeries = Array.from({ length: DAILY_BUCKETS }, (_, idx) => {
-            const daysAgo = DAILY_BUCKETS - 1 - idx
-            const calDate = new Date(Date.UTC(todayP.year, todayP.month - 1, todayP.day - daysAgo))
-            const y = calDate.getUTCFullYear()
-            const m = calDate.getUTCMonth() + 1
-            const d = calDate.getUTCDate()
-            dailyIndexByKey.set(`${y}-${pad2(m)}-${pad2(d)}`, idx)
-            return {
-              bucketStartMs: midnightUtcMs(y, m, d),
-              inputTokens: 0,
-              outputTokens: 0,
-              cachedTokens: 0,
-              reasoningTokens: 0,
-              totalTokens: 0,
-              requests: 0,
-              usdMicros: 0
-            }
-          })
+          const {
+            keyOf,
+            todayKey,
+            monthPrefix,
+            HOUR_MS,
+            HOURLY_BUCKETS,
+            hourlyWindowStartMs,
+            hourlySeries,
+            dailyIndexByKey,
+            dailySeries
+          } = initUsageSeriesWindow(now, rawTimeZone)
           let todayInputTokens = 0
           let todayOutputTokens = 0
           let todayCachedTokens = 0
@@ -915,99 +913,17 @@ export class CreditLedgerService extends Context.Service<
       getNetworkUsageSummary: (nowMs, rawTimeZone) =>
         Effect.sync(() => {
           const now = nowMs ?? Date.now()
-          const timeZone = normalizeUsageTimeZone(rawTimeZone)
-          const dateFmt = new Intl.DateTimeFormat("en-US", {
-            timeZone,
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit"
-          })
-          const dateTimeFmt = new Intl.DateTimeFormat("en-US", {
-            timeZone,
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit",
-            hour: "2-digit",
-            minute: "2-digit",
-            second: "2-digit",
-            hourCycle: "h23"
-          })
-          const pad2 = (n: number) => String(n).padStart(2, "0")
-          const partsOf = (ms: number) => {
-            let year = 1970,
-              month = 1,
-              day = 1
-            for (const p of dateFmt.formatToParts(ms)) {
-              if (p.type === "year") year = Number(p.value)
-              else if (p.type === "month") month = Number(p.value)
-              else if (p.type === "day") day = Number(p.value)
-            }
-            return { year, month, day }
-          }
-          const keyOf = (ms: number) => {
-            const p = partsOf(ms)
-            return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`
-          }
-          const offsetAt = (ms: number) => {
-            let year = 1970,
-              month = 1,
-              day = 1,
-              hour = 0,
-              minute = 0,
-              second = 0
-            for (const p of dateTimeFmt.formatToParts(ms)) {
-              if (p.type === "year") year = Number(p.value)
-              else if (p.type === "month") month = Number(p.value)
-              else if (p.type === "day") day = Number(p.value)
-              else if (p.type === "hour") hour = Number(p.value) % 24
-              else if (p.type === "minute") minute = Number(p.value)
-              else if (p.type === "second") second = Number(p.value)
-            }
-            return Date.UTC(year, month - 1, day, hour, minute, second) - ms
-          }
-          const midnightUtcMs = (y: number, m: number, d: number) => {
-            const guess = Date.UTC(y, m - 1, d, 0, 0, 0)
-            const off1 = offsetAt(guess)
-            const off2 = offsetAt(guess - off1)
-            return guess - off2
-          }
-          const todayP = partsOf(now)
-          const todayKey = `${todayP.year}-${pad2(todayP.month)}-${pad2(todayP.day)}`
-          const monthPrefix = `${todayP.year}-${pad2(todayP.month)}`
-          const HOUR_MS = 3_600_000
-          const HOURLY_BUCKETS = 24
-          const DAILY_BUCKETS = 90
-          const currentHourStartMs = Math.floor(now / HOUR_MS) * HOUR_MS
-          const hourlyWindowStartMs = currentHourStartMs - (HOURLY_BUCKETS - 1) * HOUR_MS
-          const hourlySeries = Array.from({ length: HOURLY_BUCKETS }, (_, idx) => ({
-            bucketStartMs: hourlyWindowStartMs + idx * HOUR_MS,
-            inputTokens: 0,
-            outputTokens: 0,
-            cachedTokens: 0,
-            reasoningTokens: 0,
-            totalTokens: 0,
-            requests: 0,
-            usdMicros: 0
-          }))
-          const dailyIndexByKey = new Map<string, number>()
-          const dailySeries = Array.from({ length: DAILY_BUCKETS }, (_, idx) => {
-            const daysAgo = DAILY_BUCKETS - 1 - idx
-            const calDate = new Date(Date.UTC(todayP.year, todayP.month - 1, todayP.day - daysAgo))
-            const y = calDate.getUTCFullYear()
-            const m = calDate.getUTCMonth() + 1
-            const d = calDate.getUTCDate()
-            dailyIndexByKey.set(`${y}-${pad2(m)}-${pad2(d)}`, idx)
-            return {
-              bucketStartMs: midnightUtcMs(y, m, d),
-              inputTokens: 0,
-              outputTokens: 0,
-              cachedTokens: 0,
-              reasoningTokens: 0,
-              totalTokens: 0,
-              requests: 0,
-              usdMicros: 0
-            }
-          })
+          const {
+            keyOf,
+            todayKey,
+            monthPrefix,
+            HOUR_MS,
+            HOURLY_BUCKETS,
+            hourlyWindowStartMs,
+            hourlySeries,
+            dailyIndexByKey,
+            dailySeries
+          } = initUsageSeriesWindow(now, rawTimeZone)
           const activeAccounts = new Set<string>()
           let todayInputTokens = 0
           let todayOutputTokens = 0
@@ -1173,6 +1089,7 @@ export class CreditLedgerService extends Context.Service<
     opts?: {
       readonly enforceBalance?: boolean | undefined
       readonly maxStarterClaims?: number | undefined
+      readonly explorerLedger?: ExplorerLedgerServiceApi | undefined
     }
   ): CreditLedgerServiceApi => {
     const maxStarterClaims =
@@ -1537,6 +1454,7 @@ export class CreditLedgerService extends Context.Service<
     readonly enforceBalance?: boolean | undefined
     readonly maxStarterClaims?: number | undefined
     readonly initialGrants?: ReadonlyArray<RawCreditGrantRecord> | undefined
+    readonly explorerLedger?: ExplorerLedgerServiceApi | undefined
   }): Layer.Layer<CreditLedgerService> =>
     Layer.sync(CreditLedgerService, () => CreditLedgerService.makeMemory(opts))
 
@@ -1551,9 +1469,11 @@ export class CreditLedgerService extends Context.Service<
       CreditLedgerService.makeConvex(ConvexAdminClient.make(config), opts)
     )
 
-  static readonly layerFromEnv: Layer.Layer<CreditLedgerService> = Layer.sync(
+  static readonly layerFromEnv: Layer.Layer<CreditLedgerService> = Layer.effect(
     CreditLedgerService,
-    () => {
+    Effect.gen(function* () {
+      const explorerOpt = yield* Effect.serviceOption(ExplorerLedgerService)
+      const explorerLedger = explorerOpt._tag === "Some" ? explorerOpt.value : undefined
       const procEnv = buildChildProcessEnv()
       const env = resolveConvexAdminEnv()
       const maxStarterClaims = resolveStarterMaxClaims(procEnv)
@@ -1567,10 +1487,15 @@ export class CreditLedgerService extends Context.Service<
       if (env !== null) {
         return CreditLedgerService.makeConvex(ConvexAdminClient.make(env), {
           enforceBalance: enforce,
-          maxStarterClaims
+          maxStarterClaims,
+          explorerLedger
         })
       }
-      return CreditLedgerService.makeMemory({ enforceBalance: enforce, maxStarterClaims })
-    }
+      return CreditLedgerService.makeMemory({
+        enforceBalance: enforce,
+        maxStarterClaims,
+        explorerLedger
+      })
+    })
   )
 }

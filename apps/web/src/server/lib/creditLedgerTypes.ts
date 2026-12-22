@@ -22,7 +22,115 @@ import type {
   EncryptionTier,
   OfflineSyncPreference
 } from "@openagentsinc/shared/mode.ts"
+import { normalizeUsageTimeZone } from "@openagentsinc/shared/usage.ts"
 import { buildChildProcessEnv } from "../ServerEnvConfig.ts"
+
+export const initUsageSeriesWindow = (now: number, rawTimeZone?: string | undefined) => {
+  const timeZone = normalizeUsageTimeZone(rawTimeZone)
+  const dateFmt = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  })
+  const dateTimeFmt = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23"
+  })
+  const pad2 = (n: number) => String(n).padStart(2, "0")
+  const partsOf = (ms: number) => {
+    let year = 1970,
+      month = 1,
+      day = 1
+    for (const p of dateFmt.formatToParts(ms)) {
+      if (p.type === "year") year = Number(p.value)
+      else if (p.type === "month") month = Number(p.value)
+      else if (p.type === "day") day = Number(p.value)
+    }
+    return { year, month, day }
+  }
+  const keyOf = (ms: number) => {
+    const p = partsOf(ms)
+    return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`
+  }
+  const offsetAt = (ms: number) => {
+    let year = 1970,
+      month = 1,
+      day = 1,
+      hour = 0,
+      minute = 0,
+      second = 0
+    for (const p of dateTimeFmt.formatToParts(ms)) {
+      if (p.type === "year") year = Number(p.value)
+      else if (p.type === "month") month = Number(p.value)
+      else if (p.type === "day") day = Number(p.value)
+      else if (p.type === "hour") hour = Number(p.value) % 24
+      else if (p.type === "minute") minute = Number(p.value)
+      else if (p.type === "second") second = Number(p.value)
+    }
+    return Date.UTC(year, month - 1, day, hour, minute, second) - ms
+  }
+  const midnightUtcMs = (y: number, m: number, d: number) => {
+    const guess = Date.UTC(y, m - 1, d, 0, 0, 0)
+    const off1 = offsetAt(guess)
+    const off2 = offsetAt(guess - off1)
+    return guess - off2
+  }
+  const todayP = partsOf(now)
+  const todayKey = `${todayP.year}-${pad2(todayP.month)}-${pad2(todayP.day)}`
+  const monthPrefix = `${todayP.year}-${pad2(todayP.month)}`
+  const HOUR_MS = 3_600_000
+  const HOURLY_BUCKETS = 24
+  const DAILY_BUCKETS = 90
+  const currentHourStartMs = Math.floor(now / HOUR_MS) * HOUR_MS
+  const hourlyWindowStartMs = currentHourStartMs - (HOURLY_BUCKETS - 1) * HOUR_MS
+  const hourlySeries = Array.from({ length: HOURLY_BUCKETS }, (_, idx) => ({
+    bucketStartMs: hourlyWindowStartMs + idx * HOUR_MS,
+    inputTokens: 0,
+    outputTokens: 0,
+    cachedTokens: 0,
+    reasoningTokens: 0,
+    totalTokens: 0,
+    requests: 0,
+    usdMicros: 0
+  }))
+  const dailyIndexByKey = new Map<string, number>()
+  const dailySeries = Array.from({ length: DAILY_BUCKETS }, (_, idx) => {
+    const daysAgo = DAILY_BUCKETS - 1 - idx
+    const calDate = new Date(Date.UTC(todayP.year, todayP.month - 1, todayP.day - daysAgo))
+    const y = calDate.getUTCFullYear()
+    const m = calDate.getUTCMonth() + 1
+    const d = calDate.getUTCDate()
+    dailyIndexByKey.set(`${y}-${pad2(m)}-${pad2(d)}`, idx)
+    return {
+      bucketStartMs: midnightUtcMs(y, m, d),
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedTokens: 0,
+      reasoningTokens: 0,
+      totalTokens: 0,
+      requests: 0,
+      usdMicros: 0
+    }
+  })
+  return {
+    keyOf,
+    todayKey,
+    monthPrefix,
+    HOUR_MS,
+    HOURLY_BUCKETS,
+    hourlyWindowStartMs,
+    hourlySeries,
+    dailyIndexByKey,
+    dailySeries
+  }
+}
 
 export const resolveStarterMaxClaims = (
   env: Readonly<Record<string, string | undefined>> = buildChildProcessEnv()

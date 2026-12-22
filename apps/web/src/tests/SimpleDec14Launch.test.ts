@@ -132,6 +132,12 @@ describe("SIMPLEDEC14LAUNCH — $5 starter credit anti-abuse & single-page conso
   it("disables prerelease gate and enables simpleDec14Launch independently via flags", () => {
     assert.isTrue(isSimpleDec14LaunchEnabled({}, true))
     assert.isFalse(isSimpleDec14LaunchEnabled({ OA_SIMPLE_DEC14_LAUNCH: "0" }, true))
+    assert.isTrue(isSimpleDec14AllowedPath("/explorer"))
+    assert.isTrue(isSimpleDec14AllowedPath("/explorer/"))
+    assert.isTrue(isSimpleDec14AllowedPath("/explorer.md"))
+    assert.isTrue(isSimpleDec14AllowedPath("/explorer/tx/tx_123"))
+    assert.isTrue(isSimpleDec14AllowedPath("/explorer/actor/dave.md"))
+    assert.isTrue(isSimpleDec14AllowedPath("/explorer/artifact/atif%3A123.md"))
     const surface = resolvePrereleaseSurfaceState({
       principal: null,
       env: {},

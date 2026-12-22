@@ -24,6 +24,13 @@ import desktopHosts from "./tables/desktopHosts";
 import deviceKeyBundles from "./tables/deviceKeyBundles";
 import devices from "./tables/devices";
 import environments from "./tables/environments";
+import explorerActors from "./tables/explorerActors";
+import explorerAggregateRollups from "./tables/explorerAggregateRollups";
+import explorerIngestionCursors from "./tables/explorerIngestionCursors";
+import explorerRoyaltyLedger from "./tables/explorerRoyaltyLedger";
+import explorerTransactionLegs from "./tables/explorerTransactionLegs";
+import explorerTransactionSealedMeta from "./tables/explorerTransactionSealedMeta";
+import explorerTransactions from "./tables/explorerTransactions";
 import fleetBackendHealth from "./tables/fleetBackendHealth";
 import fleetTcoWakeupState from "./tables/fleetTcoWakeupState";
 import gatewayAutoRecharge from "./tables/gatewayAutoRecharge";
@@ -79,6 +86,13 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly deviceKeyBundles: typeof deviceKeyBundles;
   readonly devices: typeof devices;
   readonly environments: typeof environments;
+  readonly explorerActors: typeof explorerActors;
+  readonly explorerAggregateRollups: typeof explorerAggregateRollups;
+  readonly explorerIngestionCursors: typeof explorerIngestionCursors;
+  readonly explorerRoyaltyLedger: typeof explorerRoyaltyLedger;
+  readonly explorerTransactionLegs: typeof explorerTransactionLegs;
+  readonly explorerTransactionSealedMeta: typeof explorerTransactionSealedMeta;
+  readonly explorerTransactions: typeof explorerTransactions;
   readonly fleetBackendHealth: typeof fleetBackendHealth;
   readonly fleetTcoWakeupState: typeof fleetTcoWakeupState;
   readonly gatewayAutoRecharge: typeof gatewayAutoRecharge;
@@ -133,6 +147,13 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   deviceKeyBundles,
   devices,
   environments,
+  explorerActors,
+  explorerAggregateRollups,
+  explorerIngestionCursors,
+  explorerRoyaltyLedger,
+  explorerTransactionLegs,
+  explorerTransactionSealedMeta,
+  explorerTransactions,
   fleetBackendHealth,
   fleetTcoWakeupState,
   gatewayAutoRecharge,

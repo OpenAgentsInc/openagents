@@ -47,10 +47,20 @@ import {
   type PluginDependencyRef,
   type PluginPricingSpec
 } from "@openagentsinc/shared/plugin-vnext.ts"
+import {
+  computeSettlementAnchorKey,
+  type RawExplorerTransactionLegInput
+} from "@openagentsinc/shared/explorer.ts"
+import { pubkeyHexToNpub } from "@openagentsinc/shared/nip-schnorr.ts"
 import { Context, Effect, Layer, Schema } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Auth, AuthError } from "../Auth.ts"
 import { CreditLedgerService, type CreditLedgerServiceApi } from "../CreditLedgerService.ts"
+import { pseudonymizeExplorerAccountKey } from "../explorer/explorerChannel1Hooks.ts"
+import {
+  ExplorerLedgerService,
+  type ExplorerLedgerServiceApi
+} from "../explorer/ExplorerLedgerService.ts"
 import {
   PLUGIN_CLEARING_ROUTE_AUTH_SPECS,
   PLUGIN_CLEARING_ROUTE_SPECS,
@@ -160,6 +170,7 @@ export interface PluginClearingServiceOptions {
   readonly dependencyGraph?: ReadonlyMap<string, ReadonlyArray<PluginDependencyRef>> | undefined
   readonly nowSeconds?: (() => number) | undefined
   readonly creditLedger?: CreditLedgerServiceApi | undefined
+  readonly explorerLedger?: ExplorerLedgerServiceApi | undefined
 }
 
 export interface PluginClearingServiceApi {
@@ -385,6 +396,165 @@ export class PluginClearingService extends Context.Service<
           }
 
           const record = settled.receiptId ? broker.getRecordByReceiptId(settled.receiptId) : undefined
+          if (settled.approved && record !== undefined && options.explorerLedger) {
+            const rcpt = record.receiptEnvelope.receipt
+            const pluginId = record.pluginId
+            const nowMs = rcpt.settled_at * 1000
+            const buyerActor = pseudonymizeExplorerAccountKey(accountId)
+            const toAuthorActor = (pk: string): string => {
+              if (/^[0-9a-f]{64}$/i.test(pk)) {
+                try {
+                  return `npub:${pubkeyHexToNpub(pk.toLowerCase())}`
+                } catch {
+                  return `author:${pk.toLowerCase()}`
+                }
+              }
+              return `author:${pk.toLowerCase()}`
+            }
+            const authorActor = toAuthorActor(rcpt.author_pubkey)
+            const legs: Array<RawExplorerTransactionLegInput> = [
+              {
+                direction: "debit",
+                actorKey: buyerActor,
+                counterpartyActorKey: "pool:openagents_clearing",
+                legDisclosureLevel: "L1_public_pseudonymous",
+                role: "payer",
+                shareBps: 10000,
+                amountMsat: rcpt.price_msat,
+                amountSats: Math.floor(rcpt.price_msat / 1000),
+                amountUsdMicros: settled.debitedUsdMicros,
+                status: "settled",
+                workKind: "capability_x402",
+                artifactKey: `plugin:${pluginId}`
+              }
+            ]
+            if (rcpt.author_msat > 0) {
+              legs.push({
+                direction: "credit",
+                actorKey: authorActor,
+                counterpartyActorKey: buyerActor,
+                legDisclosureLevel: "L0_public_full",
+                role: "plugin_author",
+                shareBps:
+                  rcpt.price_msat > 0
+                    ? Math.round((rcpt.author_msat * 10000) / rcpt.price_msat)
+                    : 0,
+                amountMsat: rcpt.author_msat,
+                amountSats: Math.floor(rcpt.author_msat / 1000),
+                amountUsdMicros: 0,
+                status: "settled",
+                workKind: "capability_x402",
+                artifactKey: `plugin:${pluginId}`
+              })
+              yield* options.explorerLedger.accrueRoyaltyMsat({
+                authorPubkey: rcpt.author_pubkey,
+                deltaMsat: rcpt.author_msat,
+                receiptId: rcpt.receipt_id,
+                nowMs
+              })
+            }
+            if (rcpt.dep_msat > 0) {
+              const depActor = rcpt.dep_author_pubkey
+                ? toAuthorActor(rcpt.dep_author_pubkey)
+                : "pool:openagents_clearing"
+              legs.push({
+                direction: "credit",
+                actorKey: depActor,
+                counterpartyActorKey: buyerActor,
+                legDisclosureLevel: "L0_public_full",
+                role: "cartridge_author",
+                shareBps:
+                  rcpt.price_msat > 0
+                    ? Math.round((rcpt.dep_msat * 10000) / rcpt.price_msat)
+                    : 0,
+                amountMsat: rcpt.dep_msat,
+                amountSats: Math.floor(rcpt.dep_msat / 1000),
+                amountUsdMicros: 0,
+                status: "settled",
+                workKind: "capability_x402",
+                artifactKey: `plugin:${pluginId}`
+              })
+              if (rcpt.dep_author_pubkey) {
+                yield* options.explorerLedger.accrueRoyaltyMsat({
+                  authorPubkey: rcpt.dep_author_pubkey,
+                  deltaMsat: rcpt.dep_msat,
+                  receiptId: rcpt.receipt_id,
+                  nowMs
+                })
+              }
+            }
+            if (rcpt.platform_msat > 0) {
+              legs.push({
+                direction: "credit",
+                actorKey: "pool:openagents_clearing",
+                counterpartyActorKey: buyerActor,
+                legDisclosureLevel: "L0_public_full",
+                role: "platform",
+                shareBps:
+                  rcpt.price_msat > 0
+                    ? Math.round((rcpt.platform_msat * 10000) / rcpt.price_msat)
+                    : 0,
+                amountMsat: rcpt.platform_msat,
+                amountSats: Math.floor(rcpt.platform_msat / 1000),
+                amountUsdMicros: settled.debitedUsdMicros,
+                status: "settled",
+                workKind: "capability_x402",
+                artifactKey: `plugin:${pluginId}`
+              })
+            }
+            yield* options.explorerLedger
+              .recordTransaction(
+                {
+                  settlementAnchorKey: computeSettlementAnchorKey({
+                    kind: "x402",
+                    receiptId: rcpt.receipt_id
+                  }),
+                  parentTxId: null,
+                  txKind: "capability_x402_split",
+                  status: "settled",
+                  rail: "x402_dual_rail",
+                  primaryUnit: "msat",
+                  realBitcoinMoved: false,
+                  verificationTier: "tier_2_bilateral_or_gateway_verified",
+                  disclosureLevel: "L0_public_full",
+                  createdAtMs: nowMs,
+                  settledAtMs: nowMs,
+                  summary: `Capability x402 split for ${pluginId}`,
+                  conservation: {
+                    grossInMsat: rcpt.price_msat,
+                    settledPayeesMsat: rcpt.author_msat + rcpt.dep_msat + rcpt.platform_msat,
+                    feeMsat: 0,
+                    buyerRefundMsat: 0,
+                    carriedForwardMsat: 0,
+                    grossInUsdMicros: settled.debitedUsdMicros,
+                    settledPayeesUsdMicros: settled.debitedUsdMicros,
+                    feeUsdMicros: 0,
+                    buyerRefundUsdMicros: 0,
+                    conserved: true
+                  },
+                  work: {
+                    workKind: "capability_x402",
+                    primaryArtifactKey: `plugin:${pluginId}`,
+                    artifactLabel: pluginId
+                  },
+                  legs,
+                  proofs: [
+                    {
+                      kind: "x402_capability_receipt",
+                      ref: rcpt.receipt_id,
+                      verifiedAtMs: nowMs
+                    }
+                  ]
+                },
+                {
+                  ingestionSource: "channel1_plugin_clearing",
+                  ownerAccountId: accountId,
+                  isGatewayAcid: true,
+                  nowMs
+                }
+              )
+              .pipe(Effect.orElseSucceed(() => null))
+          }
           const balanceAfter = broker.getUsdCreditState().balance_usd_micros
 
           return {
@@ -428,9 +598,97 @@ export class PluginClearingService extends Context.Service<
               .pipe(Effect.orElseSucceed(() => null))
           }
 
+          const buyerRefundMsat = refunded.receiptEnvelope.buyerRefundMsat
+          if (options.explorerLedger && buyerRefundMsat > 0) {
+            const rcpt = refunded.receiptEnvelope.receipt
+            const pluginId = refunded.pluginId
+            const nowMs = Date.now()
+            const buyerActor = pseudonymizeExplorerAccountKey(accountId)
+            yield* options.explorerLedger
+              .recordTransaction(
+                {
+                  settlementAnchorKey: computeSettlementAnchorKey({
+                    kind: "x402",
+                    receiptId: `${rcpt.receipt_id}:refund`
+                  }),
+                  parentTxId: null,
+                  txKind: "capability_x402_split",
+                  status: "refunded",
+                  rail: "x402_dual_rail",
+                  primaryUnit: "msat",
+                  realBitcoinMoved: false,
+                  verificationTier: "tier_2_bilateral_or_gateway_verified",
+                  disclosureLevel: "L0_public_full",
+                  createdAtMs: nowMs,
+                  settledAtMs: nowMs,
+                  summary: `Refunded x402 capability call ${pluginId} (${outcome})`,
+                  conservation: {
+                    grossInMsat: buyerRefundMsat,
+                    settledPayeesMsat: 0,
+                    feeMsat: 0,
+                    buyerRefundMsat,
+                    carriedForwardMsat: 0,
+                    grossInUsdMicros: refunded.refundedUsdMicros,
+                    settledPayeesUsdMicros: 0,
+                    feeUsdMicros: 0,
+                    buyerRefundUsdMicros: refunded.refundedUsdMicros,
+                    conserved: true
+                  },
+                  work: {
+                    workKind: "capability_x402_refund",
+                    primaryArtifactKey: `plugin:${pluginId}`,
+                    artifactLabel: pluginId
+                  },
+                  legs: [
+                    {
+                      direction: "debit",
+                      actorKey: "pool:openagents_clearing",
+                      counterpartyActorKey: buyerActor,
+                      legDisclosureLevel: "L0_public_full",
+                      role: "platform",
+                      shareBps: 10000,
+                      amountMsat: buyerRefundMsat,
+                      amountSats: Math.floor(buyerRefundMsat / 1000),
+                      amountUsdMicros: refunded.refundedUsdMicros,
+                      status: "refunded",
+                      workKind: "capability_x402_refund",
+                      artifactKey: `plugin:${pluginId}`
+                    },
+                    {
+                      direction: "refund",
+                      actorKey: buyerActor,
+                      counterpartyActorKey: "pool:openagents_clearing",
+                      legDisclosureLevel: "L1_public_pseudonymous",
+                      role: "buyer_refund",
+                      shareBps: 10000,
+                      amountMsat: buyerRefundMsat,
+                      amountSats: Math.floor(buyerRefundMsat / 1000),
+                      amountUsdMicros: refunded.refundedUsdMicros,
+                      status: "refunded",
+                      workKind: "capability_x402_refund",
+                      artifactKey: `plugin:${pluginId}`
+                    }
+                  ],
+                  proofs: [
+                    {
+                      kind: "x402_capability_receipt",
+                      ref: rcpt.receipt_id,
+                      verifiedAtMs: nowMs
+                    }
+                  ]
+                },
+                {
+                  ingestionSource: "channel1_plugin_clearing_refund",
+                  ownerAccountId: accountId,
+                  isGatewayAcid: true,
+                  nowMs
+                }
+              )
+              .pipe(Effect.orElseSucceed(() => null))
+          }
           const balanceAfter = broker.getUsdCreditState().balance_usd_micros
           return {
-            receiptId: refunded.receiptEnvelope.receipt.receipt_id,
+            receiptId,
             outcome,
             usdMicros: 0,
             refundedUsdMicros: refunded.refundedUsdMicros,
@@ -469,15 +727,34 @@ export class PluginClearingService extends Context.Service<
         }),
 
       sweepRoyalties: (input) =>
-        sharedSweeper
-          .sweepSettledRoyaltiesEffect({
-            network: input.network,
-            periodId: input.periodId,
-            verdictDigest: input.verdictDigest,
-            settlementDriver: options.settlementDriver,
-            replayKeys: input.replayKeys
-          })
-          .pipe(Effect.mapError((err) => mapDomainToRouteError(err))),
+        Effect.gen(function* () {
+          const swept = yield* sharedSweeper
+            .sweepSettledRoyaltiesEffect({
+              network: input.network,
+              periodId: input.periodId,
+              verdictDigest: input.verdictDigest,
+              settlementDriver: options.settlementDriver,
+              replayKeys: input.replayKeys
+            })
+            .pipe(Effect.mapError((err) => mapDomainToRouteError(err)))
+          if (options.explorerLedger) {
+            for (const entry of swept.entries) {
+              const held = swept.heldSubSatoshiMsatByAuthor.get(entry.authorPubkey) ?? entry.heldAfterMsat
+              yield* options.explorerLedger
+                .recordRoyaltySweep({
+                  authorPubkey: entry.authorPubkey,
+                  sweptSats: entry.amountSat,
+                  heldAfterMsat: held,
+                  receiptsDigest: entry.receiptsDigest,
+                  ...(entry.capabilityPayout.settlement_commitment
+                    ? { sparkTransferId: entry.capabilityPayout.settlement_commitment }
+                    : {})
+                })
+                .pipe(Effect.orElseSucceed(() => null))
+            }
+          }
+          return swept
+        }),
 
       handleNipMktEnvelope: (input) =>
         Effect.try({
@@ -533,11 +810,16 @@ export class PluginClearingService extends Context.Service<
     PluginClearingService,
     Effect.gen(function* () {
       const creditLedgerOpt = yield* Effect.serviceOption(CreditLedgerService)
+      const explorerLedgerOpt = yield* Effect.serviceOption(ExplorerLedgerService)
       return PluginClearingService.makeMemory({
-        ...(creditLedgerOpt._tag === "Some" ? { creditLedger: creditLedgerOpt.value } : {})
+        ...(creditLedgerOpt._tag === "Some" ? { creditLedger: creditLedgerOpt.value } : {}),
+        ...(explorerLedgerOpt._tag === "Some" ? { explorerLedger: explorerLedgerOpt.value } : {})
       })
     })
   )
+
+  static readonly layerConvex: Layer.Layer<PluginClearingService> =
+    PluginClearingService.layerFromEnv
 }
 
 function mapDomainToRouteError(err: unknown): PluginClearingRouteError {
