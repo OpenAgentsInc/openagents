@@ -40,7 +40,8 @@ flowchart TB
       UI["@openagentsinc/ui (Darklit v2 HTML/CSS, Psionic Sans/Mono, <=35w)"]
       ERT["Effect v4 Client Runtime (SubscriptionRef, Stream, SingleWinnerApproval)"]
       BR_TS["PsionicMobileBridge TS Layer (Schema-typed RPC + Events + HMR Hook)"]
-      UI <--> ERT <--> BR_TS
+      UI <--> ERT
+      ERT <--> BR_TS
     end
 
     subgraph HOST["Thin Native OS Host (Swift 6 / Kotlin 2)"]
@@ -73,7 +74,7 @@ flowchart TB
   BR_NAT <-->|"Direct LAN mDNS / Tailscale HTTPS (OA3E v3 + zstd)"| WS
   BR_NAT <-->|"Cellular Fallback Relay (OA3E v3) & Cloud Sessions / Gemini /api/v1"| RELAY
   WS <-->|"Outbound Relay Tunnel"| RELAY
-  C_OTA <--|"HTTPS GET latest.pmu + CAS Blobs"| OTA_CDN
+  OTA_CDN -->|"HTTPS GET latest.pmu + CAS Blobs"| C_OTA
 ```
 
 ---
@@ -174,16 +175,16 @@ During development (`pnpm --dir apps/psionic-mobile dev`), Vite serves `apps/psi
 stateDiagram-v2
   [*] --> BootSelect: Cold Launch (0ms Network Wait)
   BootSelect --> ActiveCommitted: Healthy Committed Slot Exists
-  BootSelect --> TrialLaunch: Staged Slot Promoted at Safe Boundary (attempt <= 2)
-  BootSelect --> EmbeddedBundle: No Slot or Trial Failed Twice (Quarantined)
+  BootSelect --> TrialLaunch: Staged Slot Promoted at Safe Boundary
+  BootSelect --> EmbeddedBundle: No Slot or Trial Failed Twice
 
-  TrialLaunch --> ActiveCommitted: bridge.markInteractive() + 30s Foreground Health Pass
-  TrialLaunch --> EmbeddedBundle: Crash, Watchdog Timeout (>8s), or JS Boot Error
+  TrialLaunch --> ActiveCommitted: markInteractive + 30s Foreground Health Pass
+  TrialLaunch --> EmbeddedBundle: Crash, Watchdog Timeout, or Boot Error
 
-  ActiveCommitted --> BackgroundCheck: App Foreground / Poll Timer
-  EmbeddedBundle --> BackgroundCheck: App Foreground / Poll Timer
-  BackgroundCheck --> StagedReady: Ed25519 + runtimeFingerprint + generation > highWater + SHA256 Pass
-  StagedReady --> TrialLaunch: Safe Boundary (Idle >=60s or User Taps "Update ready" Pill)
+  ActiveCommitted --> BackgroundCheck: App Foreground or Poll Timer
+  EmbeddedBundle --> BackgroundCheck: App Foreground or Poll Timer
+  BackgroundCheck --> StagedReady: Ed25519 + runtimeFingerprint + SHA256 Pass
+  StagedReady --> TrialLaunch: Safe Boundary or User Taps Reload Pill
 ```
 
 - **Safe-Boundary Rule:** A staged update **never** reloads the WebView while `voiceState != "idle"`, a tool/spend approval is in flight, or the composer has unsent text (`hasUnsavedDraft == true`).

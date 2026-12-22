@@ -1,0 +1,93 @@
+name: PsionicMobile
+options:
+  bundleIdPrefix: com.openagents
+  deploymentTarget:
+    iOS: "18.0"
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    PSIONIC_IOS_BUNDLE_ID: com.openagents.psionic.mobile
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CODE_SIGN_STYLE: Automatic
+    CLANG_ENABLE_MODULES: YES
+    "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+targets:
+  PsionicMobile:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      - path: Generated/psionic_mobile_core.c
+        compilerFlags: "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math"
+      - path: pmc-bridge.c
+        compilerFlags: "-IGenerated"
+      - path: Generated/WebUI
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(PSIONIC_IOS_BUNDLE_ID)"
+        PRODUCT_NAME: PsionicMobile
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: Info.plist
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        INFOPLIST_KEY_CFBundleDisplayName: "Psionic Code"
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UIStatusBarStyle: UIStatusBarStyleLightContent
+        INFOPLIST_KEY_UIViewControllerBasedStatusBarAppearance: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        SWIFT_OBJC_BRIDGING_HEADER: Bridge.h
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated"]
+        GCC_OPTIMIZATION_LEVEL: "2"
+        OTHER_CFLAGS: ["$(inherited)", "-Wframe-larger-than=262144", "-Werror=frame-larger-than"]
+        DEAD_CODE_STRIPPING: YES
+        ENABLE_DEBUG_DYLIB: NO
+  PsionicMobileTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests
+    dependencies:
+      - target: PsionicMobile
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.openagents.psionic.mobile.tests
+        GENERATE_INFOPLIST_FILE: YES
+  PsionicMobileUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: PsionicMobile
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.openagents.psionic.mobile.uitests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  PsionicMobile:
+    build:
+      targets:
+        PsionicMobile: all
+    test:
+      targets:
+        - PsionicMobileTests
+  PsionicMobileTests:
+    build:
+      targets:
+        PsionicMobile: all
+        PsionicMobileTests: [test]
+    test:
+      targets:
+        - PsionicMobileTests
+  PsionicMobileUITests:
+    build:
+      targets:
+        PsionicMobile: all
+        PsionicMobileUITests: [test]
+    test:
+      targets:
+        - PsionicMobileUITests

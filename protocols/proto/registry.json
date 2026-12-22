@@ -3039,6 +3039,26 @@
         "packages/shared/tests/explorer-conservation.pbt.test.ts"
       ],
       "note": "Authenticated owner request to reveal or tighten leg disclosure level on /explorer (#15017, #15018)."
+    },
+    {
+      "id": "oa.psionic.mobile.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/mobile/mobile-bridge-rpc-v1.json",
+      "codec": "runtime/local/mobile/psionic-mobile-core.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/local/mobile/psionic-mobile-core.coax --library",
+      "step": "new",
+      "files": [
+        "packages/shared/src/mobile-bridge.ts",
+        "apps/psionic-mobile/src/bridge.ts",
+        "apps/psionic-mobile/ios/Sources/MobileBridgeHost.swift"
+      ],
+      "tests": [
+        "apps/psionic-mobile/tests/bridge.test.ts",
+        "apps/psionic-mobile/ios/Tests/PsionicMobileCoreTests.swift",
+        "runtime/local/mobile/psionic-mobile-core.coax"
+      ],
+      "note": "Closed WebView <-> Native Host RPC allowlist and boot init snapshot for Psionic Code Mobile."
     }
   ]
 }

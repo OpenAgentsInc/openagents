@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "title": "Psionic Code Mobile Native Bridge RPC & Init Snapshot Contract (v1)",
+  "contracts": [
+    {
+      "id": "oa.psionic.mobile.v1",
+      "description": "Typed WebView <-> Native Host (iOS WKWebView / Android WebView) RPC envelope and boot init snapshot gated by #authority runtime/mobile/psionic-mobile-core.coax.",
+      "methods": [
+        "boot.getInitSnapshot",
+        "boot.markInteractive",
+        "core.ping",
+        "device.haptic"
+      ],
+      "init_snapshot_fields": {
+        "schema": "oa.psionic.mobile.v1",
+        "os": "string (ios | android | web)",
+        "appVersion": "string",
+        "buildNumber": "string",
+        "delivery": "string (embedded | hmr | browser)",
+        "initialSeq": "integer >= 0"
+      },
+      "rpc_request_fields": {
+        "id": "string",
+        "method": "string (closed allowlist in pmc_admit_rpc)",
+        "params": "object"
+      },
+      "rpc_reply_fields": {
+        "id": "string",
+        "ok": "boolean",
+        "result": "object | optional",
+        "error": "string | optional"
+      }
+    }
+  ]
+}

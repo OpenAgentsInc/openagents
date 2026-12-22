@@ -1,6 +1,6 @@
 # Bounded contexts for OpenAgentsInc/openagents (checked by ./vendor/coax/coax/web/tool.sh layer-check).
 payments folders: vendor/psionic/psionic/lib/peer/executor-settlement.coax vendor/coax/coax/lib/bitcoin/ vendor/coax/coax/lib/lightning/ vendor/coax/coax/lib/lnaddr/ vendor/coax/coax/lib/nostr/nipkeys vendor/coax/coax/lib/nostr/vault-wallet.coax may load: nostr toolchain
-coder folders: apps/desktop/ apps/psionic-code/ vendor/coax/coax/lib/microcoder/ vendor/coax/coax/lib/gateway/ runtime/local/ may load: psionic nostr protocol toolchain payments
+coder folders: apps/desktop/ apps/psionic-code/ apps/psionic-mobile/ vendor/coax/coax/lib/microcoder/ vendor/coax/coax/lib/gateway/ runtime/local/ may load: psionic nostr protocol toolchain payments
 nostr folders: vendor/coax/coax/lib/nostr/ may load: toolchain
 psionic folders: vendor/psionic/psionic/ vendor/coax/coax/lib/systemone/ may load: nostr protocol payments toolchain
 protocol folders: protocols/proto/ may load:

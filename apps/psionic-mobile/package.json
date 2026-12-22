@@ -1,0 +1,29 @@
+{
+  "name": "@openagentsinc/psionic-mobile",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE",
+  "private": true,
+  "type": "module",
+  "description": "Psionic Code Mobile companion on @openagentsinc/ui (Darklit v2) and #authority Coax C11.",
+  "scripts": {
+    "dev": "vp dev --config vite.config.ts --port 5184 --strictPort",
+    "build": "vp build --config vite.config.ts && node scripts/finalize-bundle.mjs",
+    "check": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@openagentsinc/shared": "workspace:*",
+    "@openagentsinc/ui": "workspace:*",
+    "@ui-sdk/core": "0.1.0-beta.24",
+    "effect": "catalog:effect"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "catalog:",
+    "@types/node": "catalog:",
+    "tailwindcss": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vite-plus": "catalog:",
+    "vitest": "catalog:"
+  }
+}

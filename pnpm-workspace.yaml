@@ -2,6 +2,7 @@ packages:
   - 'apps/web'
   - 'apps/desktop'
   - 'apps/psionic-code'
+  - 'apps/psionic-mobile'
   - 'apps/storybook'
   - 'packages/*'
 

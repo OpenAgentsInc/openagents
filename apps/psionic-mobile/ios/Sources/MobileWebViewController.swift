@@ -1,0 +1,81 @@
+import UIKit
+import WebKit
+
+@MainActor
+final class MobileWebViewController: UIViewController, WKNavigationDelegate {
+    private let bridgeHost = MobileBridgeHost()
+    private var webView: WKWebView!
+
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        .lightContent
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+
+        let config = WKWebViewConfiguration()
+        let webRoot = Bundle.main.resourceURL?.appendingPathComponent("WebUI")
+            ?? Bundle.main.bundleURL.appendingPathComponent("WebUI")
+        config.setURLSchemeHandler(MobileWebSchemeHandler(rootURL: webRoot), forURLScheme: "psionic")
+
+        let contentController = WKUserContentController()
+        let (entryURL, deliveryMode) = Self.resolveEntryURL()
+        let snapshot = MobileBridgeHost.makeInitSnapshot(delivery: deliveryMode)
+        if let snapData = try? JSONSerialization.data(withJSONObject: snapshot, options: []),
+           let snapJson = String(data: snapData, encoding: .utf8)
+        {
+            let bootstrapScript = WKUserScript(
+                source: "window.__PSIONIC_MOBILE_INIT__ = \(snapJson);",
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            )
+            contentController.addUserScript(bootstrapScript)
+        }
+        contentController.add(bridgeHost, name: MobileBridgeHost.channelName)
+        config.userContentController = contentController
+
+        let wv = WKWebView(frame: .zero, configuration: config)
+        wv.translatesAutoresizingMaskIntoConstraints = false
+        wv.isOpaque = false
+        wv.backgroundColor = .black
+        wv.scrollView.backgroundColor = .black
+        wv.scrollView.bounces = false
+        wv.scrollView.contentInsetAdjustmentBehavior = .never
+        wv.navigationDelegate = self
+        #if DEBUG
+        if #available(iOS 16.4, *) {
+            wv.isInspectable = true
+        }
+        #endif
+
+        bridgeHost.webView = wv
+        webView = wv
+        view.addSubview(wv)
+        NSLayoutConstraint.activate([
+            wv.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            wv.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            wv.topAnchor.constraint(equalTo: view.topAnchor),
+            wv.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+
+        wv.load(URLRequest(url: entryURL))
+    }
+
+    private static func resolveEntryURL() -> (URL, String) {
+        #if DEBUG
+        if let rawDev = ProcessInfo.processInfo.environment["PSIONIC_DEV_HMR_URL"],
+           let devURL = URL(string: rawDev),
+           let scheme = devURL.scheme,
+           let host = devURL.host
+        {
+            let origin = devURL.port.map { "\(scheme)://\(host):\($0)" } ?? "\(scheme)://\(host)"
+            let admitted = origin.withCString { pmc_bridge_admit_dev_origin(true, $0) }
+            if admitted {
+                return (devURL, "hmr")
+            }
+        }
+        #endif
+        return (URL(string: "psionic://app/index.html")!, "embedded")
+    }
+}

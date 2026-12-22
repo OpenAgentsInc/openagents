@@ -1,0 +1,138 @@
+#authority;
+
+// Headless #authority Coax core for Psionic Code Mobile (iOS & Android).
+// Owns the canonical oa.psionic.mobile.v1 schema identity, RPC method admission,
+// zero-port custom scheme path & extension safety, Release-locked Vite HMR origin
+// admission, and bounded bridge ping sequencing.
+
+pmc_schema_id :: () -> string #export_c #pure {
+  return "oa.psionic.mobile.v1";
+}
+
+pmc_ends_with :: (s: string, suffix: string) -> bool #effects(reads, traps) {
+  if s.count < suffix.count { return false; }
+  start := s.count - suffix.count;
+  return s[start..<s.count] == suffix;
+}
+
+pmc_has_forbidden_ext :: (path: string) -> bool #effects(reads, traps) {
+  return pmc_ends_with(path, ".wasm") || pmc_ends_with(path, ".dylib") || pmc_ends_with(path, ".so");
+}
+
+pmc_path_safe :: (path: string) -> bool #effects(reads, traps) {
+  if path.count == 0 || path.count > 512 { return false; }
+  for c: path {
+    if c <= 32 || c >= 127 || c == '\\' || c == '%' { return false; }
+  }
+  for i: 0..<path.count - 1 {
+    if path[i] == '.' && path[i + 1] == '.' { return false; }
+  }
+  return true;
+}
+
+pmc_admit_rpc :: (method: string) -> bool #export_c #effects(reads, traps) {
+  return method == "boot.getInitSnapshot"
+    || method == "boot.markInteractive"
+    || method == "core.ping"
+    || method == "device.haptic";
+}
+
+pmc_admit_scheme_path :: (host: string, rel_path: string) -> bool #export_c #effects(reads, traps) {
+  return host == "app" && pmc_path_safe(rel_path) && !pmc_has_forbidden_ext(rel_path);
+}
+
+pmc_admit_dev_origin :: (is_debug: bool, origin: string) -> bool #export_c #effects(reads, traps) {
+  return is_debug && (origin == "http://127.0.0.1:5184" || origin == "http://localhost:5184");
+}
+
+pmc_ping_ack :: (seq: int) -> int #export_c #effects(traps) {
+  if seq < 0 || seq >= 1000000 { return -1; }
+  return seq + 1;
+}
+
+#test "pmc_schema_id and pmc_admit_rpc enforce the canonical oa.psionic.mobile.v1 contract" {
+  #assert pmc_schema_id() == "oa.psionic.mobile.v1";
+  #assert pmc_admit_rpc("boot.getInitSnapshot");
+  #assert pmc_admit_rpc("boot.markInteractive");
+  #assert pmc_admit_rpc("core.ping");
+  #assert pmc_admit_rpc("device.haptic");
+  #assert !pmc_admit_rpc("");
+  #assert !pmc_admit_rpc("core.ping2");
+  #assert !pmc_admit_rpc("core.");
+  #assert !pmc_admit_rpc("shell.exec");
+}
+
+#test "pmc_ends_with and pmc_has_forbidden_ext reject binary and wasm payloads at exact boundaries" {
+  #assert !pmc_ends_with("", ".wasm");
+  #assert !pmc_ends_with(".was", ".wasm");
+  #assert pmc_ends_with(".wasm", ".wasm");
+  #assert pmc_ends_with("a.wasm", ".wasm");
+  #assert !pmc_ends_with("wasm", ".wasm");
+  #assert pmc_has_forbidden_ext(".wasm");
+  #assert pmc_has_forbidden_ext("assets/kern.wasm");
+  #assert pmc_has_forbidden_ext(".dylib");
+  #assert pmc_has_forbidden_ext("libfoo.dylib");
+  #assert pmc_has_forbidden_ext(".so");
+  #assert pmc_has_forbidden_ext("libfoo.so");
+  #assert !pmc_has_forbidden_ext("index.html");
+  #assert !pmc_has_forbidden_ext("assets/PsionicSans-Variable.woff2");
+}
+
+#test "pmc_path_safe and pmc_admit_scheme_path enforce host, length, ASCII, traversal, and extension rules" {
+  #assert !pmc_path_safe("");
+  #assert pmc_path_safe("a");
+  #assert pmc_path_safe(".");
+  #assert pmc_path_safe("a.b");
+  #assert pmc_path_safe("a.");
+  #assert pmc_path_safe(".a");
+  #assert !pmc_path_safe("..");
+  #assert !pmc_path_safe("../index.html");
+  #assert !pmc_path_safe("assets/..");
+  #assert !pmc_path_safe("a\\b");
+  #assert !pmc_path_safe("a%2fb");
+
+  space_buf := [1] u8.[32];
+  bang_buf := [1] u8.[33];
+  tilde_buf := [1] u8.[126];
+  del_buf := [1] u8.[127];
+  hi_buf := [1] u8.[128];
+  #assert !pmc_path_safe(cast(string) space_buf[..]);
+  #assert pmc_path_safe(cast(string) bang_buf[..]);
+  #assert pmc_path_safe(cast(string) tilde_buf[..]);
+  #assert !pmc_path_safe(cast(string) del_buf[..]);
+  #assert !pmc_path_safe(cast(string) hi_buf[..]);
+
+  max_buf: [513] u8;
+  for i: 0..<513 { max_buf[i] = 'a'; }
+  #assert pmc_path_safe(cast(string) max_buf[0..<512]);
+  #assert !pmc_path_safe(cast(string) max_buf[0..<513]);
+
+  #assert pmc_admit_scheme_path("app", "index.html");
+  #assert pmc_admit_scheme_path("app", "assets/PsionicMono-Variable.woff2");
+  #assert !pmc_admit_scheme_path("evil", "index.html");
+  #assert !pmc_admit_scheme_path("", "index.html");
+  #assert !pmc_admit_scheme_path("app", "../index.html");
+  #assert !pmc_admit_scheme_path("app", "assets/mod.wasm");
+  #assert !pmc_admit_scheme_path("app", "assets/mod.dylib");
+  #assert !pmc_admit_scheme_path("app", "assets/mod.so");
+}
+
+#test "pmc_admit_dev_origin locks Release builds off HMR and admits loopback 5184 only in Debug" {
+  #assert pmc_admit_dev_origin(true, "http://127.0.0.1:5184");
+  #assert pmc_admit_dev_origin(true, "http://localhost:5184");
+  #assert !pmc_admit_dev_origin(false, "http://127.0.0.1:5184");
+  #assert !pmc_admit_dev_origin(false, "http://localhost:5184");
+  #assert !pmc_admit_dev_origin(true, "http://127.0.0.1:5173");
+  #assert !pmc_admit_dev_origin(true, "https://evil.example:5184");
+  #assert !pmc_admit_dev_origin(true, "");
+}
+
+#test "pmc_ping_ack increments bounded sequence numbers and refuses out-of-range inputs" {
+  #assert pmc_ping_ack(-1) == -1;
+  #assert pmc_ping_ack(-100) == -1;
+  #assert pmc_ping_ack(0) == 1;
+  #assert pmc_ping_ack(41) == 42;
+  #assert pmc_ping_ack(999999) == 1000000;
+  #assert pmc_ping_ack(1000000) == -1;
+  #assert pmc_ping_ack(1000001) == -1;
+}
