@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# Archive Psionic Code Mobile (com.openagents.psioniccode), verify Info.plist
+# version + ITSAppUsesNonExemptEncryption=false + WebUI bundle purity, export
+# the signed IPA, and upload to App Store Connect / TestFlight.
+#
+# Usage: apps/psionic-mobile/ios/release.sh /absolute/output/directory
+set -euo pipefail
+
+cd "$(dirname "$0")"
+ios_dir="$(pwd -P)"
+app_dir="$(cd .. && pwd -P)"
+repo_dir="$(cd ../../.. && pwd -P)"
+out="${1:?usage: $0 /absolute/output/directory}"
+
+[[ "$out" = /* ]] || { echo "Output directory must be absolute" >&2; exit 2; }
+[[ ! -e "$out/PsionicMobile.xcarchive" && ! -e "$out/upload" ]] || {
+  echo "Use a fresh output directory ($out already has an archive/upload)" >&2
+  exit 2
+}
+
+if [[ -z "${ASC_API_KEY_ID:-}" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$HOME/work/.secrets/appstoreconnect.env"
+  set +a
+fi
+: "${ASC_API_KEY_ID:?}" "${ASC_API_ISSUER_ID:?}" "${ASC_API_PRIVATE_KEY_PATH:?}"
+
+mkdir -p "$out"
+
+coax_bin="${COAX:-$repo_dir/vendor/coax/coax/bin/coax}"
+echo "==> [1/6] Testing & generating #authority Coax C11 core..."
+"$coax_bin" test "$repo_dir/runtime/local/mobile/psionic-mobile-core.coax" --library
+mkdir -p "$ios_dir/Generated"
+"$coax_bin" c "$repo_dir/runtime/local/mobile/psionic-mobile-core.coax" \
+  --release --library \
+  --header "$ios_dir/Generated/psionic_mobile_core.h" \
+  > "$ios_dir/Generated/psionic_mobile_core.c"
+
+echo "==> [2/6] Building @openagentsinc/psionic-mobile Darklit WebUI bundle..."
+node "$repo_dir/scripts/check-psionic-mobile-bridge.mjs"
+pnpm --dir "$app_dir" check
+pnpm --dir "$app_dir" test
+pnpm --dir "$app_dir" build
+rm -rf "$ios_dir/Generated/WebUI"
+cp -R "$app_dir/dist" "$ios_dir/Generated/WebUI"
+
+echo "==> [3/6] Generating PsionicMobile.xcodeproj & App Store provisioning profile..."
+xcodegen generate --spec "$ios_dir/project.yml"
+cert="${OPENAGENTS_CERT_ID:-GCN7Q59Y27}"
+profile_name="Psionic Code App Store"
+sha1="$(python3 "$ios_dir/tools/app_store.py" cert-sha1 "$cert")"
+security find-identity -v -p codesigning | /usr/bin/grep -q "$sha1" || {
+  echo "Apple Distribution identity ($sha1) unavailable in Keychain" >&2
+  exit 1
+}
+python3 "$ios_dir/tools/app_store.py" profile \
+  --cert "$cert" \
+  --name "$profile_name" \
+  --out "$out/PsionicCode.mobileprovision"
+uuid="$(security cms -D -i "$out/PsionicCode.mobileprovision" | plutil -extract UUID raw -)"
+for profile_dir in \
+  "$HOME/Library/MobileDevice/Provisioning Profiles" \
+  "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+  mkdir -p "$profile_dir"
+  cp "$out/PsionicCode.mobileprovision" "$profile_dir/$uuid.mobileprovision"
+done
+
+echo "==> [4/6] Archiving Release PsionicMobile.xcarchive..."
+xcodebuild \
+  -project "$ios_dir/PsionicMobile.xcodeproj" \
+  -scheme PsionicMobile \
+  -configuration Release \
+  -destination "generic/platform=iOS" \
+  -derivedDataPath "$out/dd" \
+  -archivePath "$out/PsionicMobile.xcarchive" \
+  DEVELOPMENT_TEAM=HQWSG26L43 \
+  CODE_SIGN_STYLE=Manual \
+  CODE_SIGN_IDENTITY="$sha1" \
+  PSIONIC_APP_PROVISIONING_PROFILE="$profile_name" \
+  archive | tail -n 30
+
+archived_plist="$out/PsionicMobile.xcarchive/Products/Applications/PsionicMobile.app/Info.plist"
+bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$archived_plist")"
+short_ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$archived_plist")"
+build_num="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$archived_plist")"
+non_exempt="$(/usr/libexec/PlistBuddy -c 'Print :ITSAppUsesNonExemptEncryption' "$archived_plist")"
+
+echo "Archived Info.plist: id=$bundle_id version=$short_ver build=$build_num ITSAppUsesNonExemptEncryption=$non_exempt"
+[[ "$bundle_id" == "com.openagents.psioniccode" ]] || {
+  echo "Unexpected CFBundleIdentifier: $bundle_id" >&2
+  exit 1
+}
+[[ "$non_exempt" == "false" ]] || {
+  echo "ITSAppUsesNonExemptEncryption must be false (got: $non_exempt)" >&2
+  exit 1
+}
+if find "$out/PsionicMobile.xcarchive/Products/Applications/PsionicMobile.app" -type f -name '*.wasm' | grep -q .; then
+  echo "Forbidden .wasm artifact found in archive" >&2
+  exit 1
+fi
+
+echo "==> [5/6] Exporting signed IPA..."
+python3 - "$out/ExportOptions.plist" "$sha1" "$profile_name" <<'PY'
+import plistlib, sys
+with open(sys.argv[1], "wb") as fh:
+    plistlib.dump({
+        "method": "app-store-connect",
+        "destination": "export",
+        "signingStyle": "manual",
+        "teamID": "HQWSG26L43",
+        "signingCertificate": sys.argv[2],
+        "provisioningProfiles": {"com.openagents.psioniccode": sys.argv[3]},
+        "manageAppVersionAndBuildNumber": False,
+        "uploadSymbols": True,
+    }, fh)
+PY
+
+xcodebuild \
+  -exportArchive \
+  -archivePath "$out/PsionicMobile.xcarchive" \
+  -exportOptionsPlist "$out/ExportOptions.plist" \
+  -exportPath "$out/upload" | tail -n 25
+
+ipa_path="$(find "$out/upload" -maxdepth 1 -name '*.ipa' | head -n 1)"
+[[ -n "$ipa_path" && -f "$ipa_path" ]] || {
+  echo "No .ipa produced under $out/upload" >&2
+  exit 1
+}
+
+echo "==> [6/6] Uploading $ipa_path ($short_ver build $build_num) to TestFlight..."
+keys="$(mktemp -d)"
+trap 'rm -f "$keys/AuthKey_$ASC_API_KEY_ID.p8"; rmdir "$keys"' EXIT
+cp "$ASC_API_PRIVATE_KEY_PATH" "$keys/AuthKey_$ASC_API_KEY_ID.p8"
+API_PRIVATE_KEYS_DIR="$keys" xcrun altool \
+  --upload-app \
+  -t ios \
+  -f "$ipa_path" \
+  --apiKey "$ASC_API_KEY_ID" \
+  --apiIssuer "$ASC_API_ISSUER_ID"
+
+echo "Psionic Code $short_ver ($build_num) uploaded to App Store Connect / TestFlight."

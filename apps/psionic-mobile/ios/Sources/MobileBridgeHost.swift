@@ -67,7 +67,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
     }
 
     static func makeInitSnapshot(delivery: String) -> [String: Any] {
-        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.1.0"
+        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.6.0"
         let build = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "1"
         return [
             "schema": String(cString: pmc_bridge_schema_id()),

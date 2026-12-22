@@ -131,7 +131,18 @@ scripts/deploy-voice-gateway.sh
 
 ---
 
-## 6. Related Runbooks & Policies
+## 6. Psionic Code Mobile (`apps/psionic-mobile/ios/` — TestFlight)
+
+Archives `com.openagents.psioniccode` (`MARKETING_VERSION` + `CURRENT_PROJECT_VERSION` in `apps/psionic-mobile/ios/project.yml`, `ITSAppUsesNonExemptEncryption = false`), provisions `"Psionic Code App Store"`, exports the signed IPA, and uploads to App Store Connect / TestFlight:
+
+```sh
+apps/psionic-mobile/ios/release.sh /tmp/psionic-mobile-release-$(date +%s)
+python3 apps/psionic-mobile/ios/tools/app_store.py status --version 0.6.0 --build 1
+```
+
+---
+
+## 7. Related Runbooks & Policies
 
 - [docs/deployment/release-set.md](docs/deployment/release-set.md) — coordinated API + room + page release-set policy
 - [docs/deployment/service-levels.md](docs/deployment/service-levels.md) · [docs/deployment/soak.md](docs/deployment/soak.md) · [docs/deployment/crash-reports.md](docs/deployment/crash-reports.md)

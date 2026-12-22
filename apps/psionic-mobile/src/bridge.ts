@@ -73,7 +73,7 @@ export const readMobileInitSnapshot = (): MobileInitSnapshot => {
   return {
     schema: PSIONIC_MOBILE_BRIDGE_SCHEMA_V1,
     os: raw?.os === "ios" || hasIosHandler ? "ios" : raw?.os === "android" ? "android" : "web",
-    appVersion: typeof raw?.appVersion === "string" ? raw.appVersion : "0.1.0",
+    appVersion: typeof raw?.appVersion === "string" ? raw.appVersion : "0.6.0",
     buildNumber: typeof raw?.buildNumber === "string" ? raw.buildNumber : "1",
     delivery:
       raw?.delivery === "embedded" || raw?.delivery === "hmr"
