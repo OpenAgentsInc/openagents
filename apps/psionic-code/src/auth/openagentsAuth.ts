@@ -89,40 +89,48 @@ const AuthTokenResponse = Schema.Struct({
 })
 
 const AuthMeResponse = Schema.Struct({
-  authenticated: Schema.optionalKey(Schema.Boolean),
-  signedIn: Schema.optionalKey(Schema.Boolean),
-  isAdmin: Schema.optionalKey(Schema.Boolean),
-  account: Schema.optionalKey(Schema.String),
-  accountId: Schema.optionalKey(Schema.String),
-  email: Schema.optionalKey(Schema.String),
-  label: Schema.optionalKey(Schema.String),
-  usd_credits_micros: Schema.optionalKey(Schema.Number),
+  authenticated: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  signedIn: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  isAdmin: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  account: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  accountId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  email: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  label: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  usd_credits_micros: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   principal: Schema.optionalKey(
-    Schema.Struct({
-      accountId: Schema.optionalKey(Schema.String),
-      email: Schema.optionalKey(Schema.String),
-      label: Schema.optionalKey(Schema.String),
-      kind: Schema.optionalKey(Schema.String),
-      authMethod: Schema.optionalKey(Schema.String)
-    })
+    Schema.NullOr(
+      Schema.Struct({
+        accountId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        email: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        label: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        authMethod: Schema.optionalKey(Schema.NullOr(Schema.String))
+      })
+    )
   ),
   credits: Schema.optionalKey(
-    Schema.Struct({
-      balanceUsdMicros: Schema.optionalKey(Schema.Number)
-    })
+    Schema.NullOr(
+      Schema.Struct({
+        balanceUsdMicros: Schema.optionalKey(Schema.NullOr(Schema.Number))
+      })
+    )
   ),
   github: Schema.optionalKey(
-    Schema.Struct({
-      connected: Schema.optionalKey(Schema.Boolean),
-      login: Schema.optionalKey(Schema.String)
-    })
+    Schema.NullOr(
+      Schema.Struct({
+        connected: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+        login: Schema.optionalKey(Schema.NullOr(Schema.String))
+      })
+    )
   ),
   user: Schema.optionalKey(
-    Schema.Struct({
-      id: Schema.optionalKey(Schema.String),
-      email: Schema.optionalKey(Schema.String),
-      label: Schema.optionalKey(Schema.String)
-    })
+    Schema.NullOr(
+      Schema.Struct({
+        id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        email: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        label: Schema.optionalKey(Schema.NullOr(Schema.String))
+      })
+    )
   )
 })
 
@@ -490,6 +498,22 @@ export interface OpenAgentsWhoamiResult {
   readonly githubLogin?: string | undefined
 }
 
+export function formatOpenAgentsWhoamiLines(whoami: OpenAgentsWhoamiResult): Array<string> {
+  const displayOrigin = formatOpenAgentsOriginForDisplay(whoami.origin, whoami.originOverride)
+  const primaryAccount = whoami.email || whoami.label || whoami.accountId || "signed-in"
+  const label = whoami.label?.trim()
+  const githubLogin = whoami.githubLogin?.trim()
+  return [
+    `Origin:  ${displayOrigin}`,
+    `Account: ${primaryAccount}`,
+    ...(label && label !== primaryAccount ? [`Name:    ${label}`] : []),
+    ...(whoami.accountId ? [`ID:      ${whoami.accountId}`] : []),
+    ...(githubLogin ? [`GitHub:  ${githubLogin}`] : []),
+    ...(whoami.isAdmin ? [`Role:    admin`] : []),
+    ...(whoami.usdCredits !== undefined ? [`Credits: $${whoami.usdCredits.toFixed(2)}`] : [])
+  ]
+}
+
 /**
  * Inspect current OpenAgents Cloud login state and USD credit balance via `GET /api/auth/me`.
  */
@@ -502,10 +526,11 @@ export async function fetchOpenAgentsWhoami(
 ): Promise<OpenAgentsWhoamiResult> {
   const env = options.env ?? process.env
   const fetchImpl = options.fetchImpl ?? resolveNetworkFetch(env)
-  const origin = resolveOpenAgentsOrigin(env)
-  const auth = await loadValidOpenAgentsAuth(options)
+  const envOrigin = resolveOpenAgentsOrigin(env)
+  const hasExplicitEnvOrigin = Boolean(env["OPENAGENTS_API_ORIGIN"]?.trim())
+  let auth = await loadValidOpenAgentsAuth(options)
   if (!auth) {
-    const resolved = resolveCanonicalOpenAgentsOrigin(origin)
+    const resolved = resolveCanonicalOpenAgentsOrigin(envOrigin)
     return {
       loggedIn: false,
       origin: resolved.canonicalOrigin,
@@ -513,30 +538,68 @@ export async function fetchOpenAgentsWhoami(
     }
   }
 
-  const resolvedAuthOrigin = resolveCanonicalOpenAgentsOrigin(auth.origin)
+  const fetchMe = (targetOrigin: string, accessToken: string) =>
+    fetchText(
+      `${targetOrigin}/api/auth/me`,
+      {
+        method: "GET",
+        headers: {
+          accept: "application/json",
+          authorization: `Bearer ${accessToken}`
+        }
+      },
+      fetchImpl,
+      8000
+    )
 
-  const res = await fetchText(
-    `${auth.origin}/api/auth/me`,
-    {
-      method: "GET",
-      headers: {
-        accept: "application/json",
-        authorization: `Bearer ${auth.accessToken}`
-      }
-    },
-    fetchImpl,
-    8000
-  )
+  let activeOrigin = hasExplicitEnvOrigin ? envOrigin : auth.origin
+  let res = await fetchMe(activeOrigin, auth.accessToken)
+
+  // If stored auth points at a dead loopback forwarder and no explicit env override is active,
+  // fall back to canonical origin (e.g. direct/HTTPS_PROXY transport).
+  if (
+    res.status === 0 &&
+    !hasExplicitEnvOrigin &&
+    isLoopbackOpenAgentsOrigin(activeOrigin) &&
+    envOrigin !== activeOrigin
+  ) {
+    const fallbackRes = await fetchMe(envOrigin, auth.accessToken)
+    if (fallbackRes.status > 0) {
+      activeOrigin = envOrigin
+      res = fallbackRes
+    }
+  }
+
+  // If the stored WorkOS access token was rejected (e.g. revoked or clock skew before expiry),
+  // force one refresh and retry `/api/auth/me` so credits/GitHub/role are not silently dropped.
+  if (res.status === 401 && auth.authKind === "workos" && auth.refreshToken) {
+    const refreshed = await loadValidOpenAgentsAuth({ ...options, forceRefresh: true })
+    if (refreshed) {
+      auth = refreshed
+      res = await fetchMe(activeOrigin, auth.accessToken)
+    }
+  }
+
+  const resolvedAuthOrigin = resolveCanonicalOpenAgentsOrigin(activeOrigin)
 
   if (res.status >= 200 && res.status < 300) {
     const decoded = Schema.decodeOption(AuthMeJson)(res.text)
     if (Option.isSome(decoded)) {
       const me = decoded.value
-      const email = me.principal?.email ?? me.user?.email ?? me.email ?? auth.email
-      const label = me.principal?.label ?? me.user?.label ?? me.label ?? auth.label
-      const accountId = me.principal?.accountId ?? me.account ?? me.accountId ?? auth.accountId
-      const usdCreditsMicros = me.credits?.balanceUsdMicros ?? me.usd_credits_micros
+      const email =
+        me.principal?.email ?? me.user?.email ?? me.email ?? (auth.email || undefined) ?? ""
+      const label =
+        me.principal?.label ?? me.user?.label ?? me.label ?? (auth.label || undefined) ?? ""
+      const accountId =
+        me.principal?.accountId ?? me.account ?? me.accountId ?? (auth.accountId || undefined) ?? ""
+      const rawMicros = me.credits?.balanceUsdMicros ?? me.usd_credits_micros
+      const usdCreditsMicros = typeof rawMicros === "number" ? rawMicros : undefined
       const usdCredits = usdCreditsMicros !== undefined ? usdCreditsMicros / 1_000_000 : undefined
+      const rawGithubLogin = me.github?.login?.trim()
+      const githubLogin =
+        me.github?.connected !== false && rawGithubLogin && rawGithubLogin.length > 0
+          ? rawGithubLogin
+          : undefined
       return {
         loggedIn: me.authenticated !== false && me.signedIn !== false,
         origin: resolvedAuthOrigin.canonicalOrigin,
@@ -547,10 +610,10 @@ export async function fetchOpenAgentsWhoami(
         email,
         label,
         authKind: auth.authKind,
-        usdCredits,
-        usdCreditsMicros,
-        isAdmin: me.isAdmin,
-        githubLogin: me.github?.connected ? me.github.login : undefined
+        ...(usdCredits !== undefined ? { usdCredits } : {}),
+        ...(usdCreditsMicros !== undefined ? { usdCreditsMicros } : {}),
+        ...(typeof me.isAdmin === "boolean" ? { isAdmin: me.isAdmin } : {}),
+        ...(githubLogin !== undefined ? { githubLogin } : {})
       }
     }
   }

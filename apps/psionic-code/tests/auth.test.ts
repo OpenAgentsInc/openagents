@@ -13,6 +13,7 @@ import {
   clearStoredOpenAgentsAuth,
   fetchOpenAgentsWhoami,
   formatOpenAgentsOriginForDisplay,
+  formatOpenAgentsWhoamiLines,
   loadValidOpenAgentsAuth,
   startMagicEmailLogin,
   loginWithApiKey,
@@ -22,6 +23,7 @@ import {
   saveStoredOpenAgentsAuth,
   verifyMagicEmailLogin
 } from "../src/auth/openagentsAuth.ts"
+import { runWhoamiCli } from "../src/modes/authCli.ts"
 import { resolveChatSelection } from "../src/chat/provider.ts"
 import { clearActiveCliSettingsContext } from "../src/runtime/settingsCascade.ts"
 
@@ -449,5 +451,179 @@ describe("Layer 4/8 — OpenAgents Cloud Auth & Cloud/Local Mode", () => {
     expect(formatOpenAgentsOriginForDisplay(whoami.origin, whoami.originOverride)).toBe(
       "https://openagents.com (via override http://127.0.0.1:18123)"
     )
+  })
+
+  it("prints USD credits, GitHub login, admin role, and display label in text whoami and decodes nullable /api/auth/me fields (#15011)", async () => {
+    const tmpHome = makeTempHome("psi-whoami-text-")
+    saveStoredOpenAgentsAuth(
+      {
+        origin: "https://openagents.com",
+        accountId: "wos_user_15011",
+        email: "chris@openagents.com",
+        label: "Christopher David",
+        accessToken: "oa_at_stale",
+        refreshToken: "oa_rt_15011",
+        expiresAtMs: Date.now() + 3600_000,
+        authKind: "workos"
+      },
+      tmpHome
+    )
+
+    let meCalls = 0
+    let refreshCalls = 0
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input)
+      if (url === "https://openagents.com/api/auth/refresh") {
+        refreshCalls += 1
+        return new Response(
+          JSON.stringify({
+            access_token: "oa_at_refreshed",
+            refresh_token: "oa_rt_15011_next",
+            account: "wos_user_15011",
+            expires_in: 3600,
+            user: {
+              id: "wos_user_15011",
+              email: "chris@openagents.com",
+              label: "Christopher David"
+            }
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      if (url === "https://openagents.com/api/auth/me") {
+        meCalls += 1
+        const authHeader = new Headers(init?.headers).get("authorization")
+        // First call simulates server-side 401 before local expiresAtMs -> triggers refresh retry
+        if (authHeader === "Bearer oa_at_stale") {
+          return new Response(JSON.stringify({ error: "token_expired" }), { status: 401 })
+        }
+        return new Response(
+          JSON.stringify({
+            authenticated: true,
+            signedIn: true,
+            isAdmin: true,
+            principal: {
+              accountId: "wos_user_15011",
+              email: "chris@openagents.com",
+              label: "Christopher David",
+              kind: null,
+              authMethod: "workos"
+            },
+            credits: {
+              balanceUsdMicros: 427_273_987
+            },
+            github: {
+              connected: true,
+              login: "AtlantisPleb"
+            },
+            user: null
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      return new Response("not found", { status: 404 })
+    }
+
+    let textOut = ""
+    const code = await runWhoamiCli({
+      json: false,
+      env: {},
+      homeDir: tmpHome,
+      fetchImpl: mockFetch,
+      stdout: (chunk) => {
+        textOut += chunk
+      }
+    })
+    expect(code).toBe(0)
+    expect(refreshCalls).toBe(1)
+    expect(meCalls).toBe(2)
+    expect(textOut).toContain("Origin:  https://openagents.com")
+    expect(textOut).toContain("Account: chris@openagents.com")
+    expect(textOut).toContain("Name:    Christopher David")
+    expect(textOut).toContain("ID:      wos_user_15011")
+    expect(textOut).toContain("GitHub:  AtlantisPleb")
+    expect(textOut).toContain("Role:    admin")
+    expect(textOut).toContain("Credits: $427.27")
+
+    // Nullable github.login: null must not break schema decoding of credits/role
+    const nullableFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          authenticated: true,
+          signedIn: true,
+          isAdmin: false,
+          principal: {
+            accountId: "wos_user_nullgh",
+            email: "dev@openagents.com",
+            label: "Dev User"
+          },
+          credits: { balanceUsdMicros: 10_000_000 },
+          github: { connected: false, login: null }
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    const nullableWhoami = await fetchOpenAgentsWhoami({
+      env: {},
+      homeDir: tmpHome,
+      fetchImpl: nullableFetch
+    })
+    expect(nullableWhoami.usdCredits).toBe(10)
+    expect(nullableWhoami.githubLogin).toBeUndefined()
+    expect(nullableWhoami.isAdmin).toBe(false)
+    const nullableLines = formatOpenAgentsWhoamiLines(nullableWhoami).join("\n")
+    expect(nullableLines).toContain("Name:    Dev User")
+    expect(nullableLines).toContain("Credits: $10.00")
+    expect(nullableLines).not.toContain("Role:")
+    expect(nullableLines).not.toContain("GitHub:")
+
+    // Dead loopback auth.origin falls back to canonical https://openagents.com when env override is unset
+    const tmpDeadLoopback = makeTempHome("psi-whoami-dead-loopback-")
+    saveStoredOpenAgentsAuth(
+      {
+        origin: "http://127.0.0.1:19999",
+        accountId: "wos_user_fwd",
+        email: "fwd@openagents.com",
+        label: "Fwd User",
+        accessToken: "oa_at_fwd",
+        authKind: "api-key"
+      },
+      tmpDeadLoopback
+    )
+    const seenUrls: Array<string> = []
+    const fallbackFetch: typeof fetch = async (input) => {
+      const url = String(input)
+      seenUrls.push(url)
+      if (url.startsWith("http://127.0.0.1:19999")) {
+        throw new Error("connect ECONNREFUSED 127.0.0.1:19999")
+      }
+      return new Response(
+        JSON.stringify({
+          authenticated: true,
+          isAdmin: true,
+          principal: {
+            accountId: "wos_user_fwd",
+            email: "fwd@openagents.com",
+            label: "Fwd User"
+          },
+          credits: { balanceUsdMicros: 25_000_000 },
+          github: { connected: true, login: "FwdGH" }
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    }
+    const recovered = await fetchOpenAgentsWhoami({
+      env: {},
+      homeDir: tmpDeadLoopback,
+      fetchImpl: fallbackFetch
+    })
+    expect(seenUrls).toEqual([
+      "http://127.0.0.1:19999/api/auth/me",
+      "https://openagents.com/api/auth/me"
+    ])
+    expect(recovered.origin).toBe("https://openagents.com")
+    expect(recovered.originOverride).toBeUndefined()
+    expect(recovered.usdCredits).toBe(25)
+    expect(recovered.githubLogin).toBe("FwdGH")
+    expect(recovered.isAdmin).toBe(true)
   })
 })

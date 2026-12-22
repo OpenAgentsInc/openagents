@@ -127,8 +127,11 @@ export function createChatAppActionHandlers(
   const executeWhoamiAction = async (): Promise<void> => {
     const theme = ctx.getTheme()
     if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
-      const { fetchOpenAgentsWhoami, formatOpenAgentsOriginForDisplay } =
-        await import("../../auth/openagentsAuth.ts")
+      const {
+        fetchOpenAgentsWhoami,
+        formatOpenAgentsOriginForDisplay,
+        formatOpenAgentsWhoamiLines
+      } = await import("../../auth/openagentsAuth.ts")
       const whoami = await fetchOpenAgentsWhoami()
       const displayOrigin = formatOpenAgentsOriginForDisplay(whoami.origin, whoami.originOverride)
       if (!whoami.loggedIn) {
@@ -137,12 +140,8 @@ export function createChatAppActionHandlers(
           theme.text.secondary
         )
       } else {
-        const credits =
-          whoami.usdCredits !== undefined ? `\nCredits: $${whoami.usdCredits.toFixed(2)}` : ""
-        transcript.appendNotice(
-          `Account: ${whoami.email || whoami.label || whoami.accountId}\nOrigin:  ${displayOrigin}\nMode:    ${ctx.getActiveMode()}${credits}`,
-          theme.feedback.success
-        )
+        const lines = [...formatOpenAgentsWhoamiLines(whoami), `Mode:    ${ctx.getActiveMode()}`]
+        transcript.appendNotice(lines.join("\n"), theme.feedback.success)
       }
       return
     }

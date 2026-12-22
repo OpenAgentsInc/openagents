@@ -48,21 +48,23 @@ pnpm install --prefer-offline
 pnpm --dir apps/psionic-code check
 pnpm --dir apps/psionic-code test:local
 
-# 3. Build all 5 targets, run the 4-layer local-Psionic purity gate, and pack tarballs
-#    (Writes dist/npm/purity-receipt.json — publish-npm.ts refuses to publish without a passing receipt matching package.json version.)
+# 3. Build all 5 targets, run the bundle verification gate, emit release manifest + compressed binaries for releases.openagents.com, and pack tarballs
+#    (Writes dist/npm/cloud-receipt.json + dist/npm/checksums.json + dist/npm/releases/*.gz — publish-npm.ts refuses to publish without a passing receipt matching package.json version.)
 cd apps/psionic-code
-bun scripts/build-npm.ts --all-targets --pack
+bun scripts/build-npm.ts --all-targets --pack --emit-checksums --compress gzip
 
-# 4. Dry-run verify staging + promotion plan (auto-infers 'rc' for 0.2.0-rc.*, 'latest' for 0.2.0)
+# 4. Dry-run verify staging + promotion + release manifest plan (auto-infers 'rc' for 0.6.0-rc.*, 'latest' for 0.6.0)
 bun scripts/publish-npm.ts --dry-run
 
-# 5. Live zero-downtime publish (requires `npm whoami` == openagentsinc; allow ~15–20m for npm async scanning)
+# 5. Live zero-downtime publish + releases.openagents.com/psionic-code/latest.json upload (requires `npm whoami` == openagentsinc; allow ~15–20m for npm async scanning)
 bun scripts/publish-npm.ts
 # Optional explicit tag override: bun scripts/publish-npm.ts --tag rc
 
-# 6. Verify live install on target tag and confirm untouched channels
+# 6. Verify live install on target tag, confirm untouched channels, and verify update --check
 npm view psionic-code dist-tags --json
+curl -fsS https://releases.openagents.com/psionic-code/latest.json | head -n 20
 npx --prefer-online --yes psionic-code@rc --version   # or `psionic-code` for latest
+npx --yes psionic-code@rc update --check
 
 # 7. Commit version bump & any release fixes, rebase onto origin/main, push, and clean up worktree
 ```

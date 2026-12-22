@@ -177,7 +177,9 @@ export interface ChecksumManifestEntry {
 
 export interface ReleaseChecksumsManifest {
   readonly version: string
+  readonly publishedAt: string
   readonly generatedAt: string
+  readonly releaseNotesUrl: string
   readonly files: ReadonlyArray<ChecksumManifestEntry>
   readonly assets: Readonly<
     Record<
@@ -262,9 +264,12 @@ export function writeChecksumsManifest(
       sizeBytes: entry.sizeBytes
     }
   }
+  const nowIso = new Date().toISOString()
   const manifest: ReleaseChecksumsManifest = {
     version,
-    generatedAt: new Date().toISOString(),
+    publishedAt: nowIso,
+    generatedAt: nowIso,
+    releaseNotesUrl: "https://openagents.com/changelog",
     files: entries,
     assets
   }

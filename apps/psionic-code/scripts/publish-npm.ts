@@ -35,6 +35,7 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const APP_DIR = path.resolve(SCRIPT_DIR, "..")
 
 export const STAGING_DIST_TAG = "staging"
+export const DEFAULT_RELEASE_BUCKET_PREFIX = "gs://openagentsgemini-cli-releases/psionic-code"
 
 export function isPrereleaseVersion(version: string): boolean {
   return version.includes("-")
@@ -125,6 +126,8 @@ export interface PublishCliOptions {
   readonly explicitTag: string | undefined
   readonly allowPrereleaseLatest: boolean
   readonly skipSmoke: boolean
+  readonly skipReleaseManifest: boolean
+  readonly releaseBucketPrefix: string
 }
 
 export function parsePublishArgs(argv: readonly string[]): PublishCliOptions {
@@ -133,6 +136,9 @@ export function parsePublishArgs(argv: readonly string[]): PublishCliOptions {
   let explicitTag: string | undefined
   let allowPrereleaseLatest = false
   let skipSmoke = false
+  let skipReleaseManifest = false
+  let releaseBucketPrefix =
+    process.env["PSIONIC_RELEASE_BUCKET_PREFIX"]?.trim() || DEFAULT_RELEASE_BUCKET_PREFIX
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!
@@ -152,10 +158,100 @@ export function parsePublishArgs(argv: readonly string[]): PublishCliOptions {
       allowPrereleaseLatest = true
     } else if (arg === "--skip-smoke") {
       skipSmoke = true
+    } else if (arg === "--skip-release-manifest") {
+      skipReleaseManifest = true
+    } else if (arg === "--release-bucket" && argv[i + 1]) {
+      releaseBucketPrefix = argv[i + 1]!.replace(/\/+$/, "")
+      i += 1
+    } else if (arg.startsWith("--release-bucket=")) {
+      releaseBucketPrefix = arg.slice("--release-bucket=".length).replace(/\/+$/, "")
     }
   }
 
-  return { distDir, dryRun, explicitTag, allowPrereleaseLatest, skipSmoke }
+  return {
+    distDir,
+    dryRun,
+    explicitTag,
+    allowPrereleaseLatest,
+    skipSmoke,
+    skipReleaseManifest,
+    releaseBucketPrefix
+  }
+}
+
+export function publishReleaseManifestToGcs(options: {
+  readonly distDir: string
+  readonly version: string
+  readonly releaseBucketPrefix: string
+  readonly dryRun: boolean
+}): boolean {
+  const checksumsPath = path.join(options.distDir, "checksums.json")
+  if (!fs.existsSync(checksumsPath)) {
+    return false
+  }
+  const bucketPrefix = options.releaseBucketPrefix.replace(/\/+$/, "")
+  const versionPrefix = `${bucketPrefix}/v${options.version}`
+  const releasesDir = path.join(options.distDir, "releases")
+  const artifactFiles = fs.existsSync(releasesDir)
+    ? fs
+        .readdirSync(releasesDir)
+        .filter((f) => !f.startsWith("."))
+        .map((f) => path.join(releasesDir, f))
+    : []
+
+  if (options.dryRun) {
+    console.log(
+      `[publish-npm] (dry-run) would upload ${artifactFiles.length} binary artifact(s) + checksums.json to ${versionPrefix}/ and update ${bucketPrefix}/latest.json`
+    )
+    return true
+  }
+
+  for (const filePath of artifactFiles) {
+    const dest = `${versionPrefix}/${path.basename(filePath)}`
+    console.log(`[publish-npm] uploading release binary ${path.basename(filePath)} -> ${dest}…`)
+    execFileSync(
+      "gcloud",
+      [
+        "storage",
+        "cp",
+        "--cache-control=public, max-age=31536000, immutable",
+        filePath,
+        dest
+      ],
+      { stdio: "inherit" }
+    )
+  }
+
+  const versionedManifestDest = `${versionPrefix}/checksums.json`
+  console.log(`[publish-npm] uploading versioned manifest -> ${versionedManifestDest}…`)
+  execFileSync(
+    "gcloud",
+    [
+      "storage",
+      "cp",
+      "--content-type=application/json",
+      "--cache-control=public, max-age=300",
+      checksumsPath,
+      versionedManifestDest
+    ],
+    { stdio: "inherit" }
+  )
+
+  const latestManifestDest = `${bucketPrefix}/latest.json`
+  console.log(`[publish-npm] updating latest release manifest -> ${latestManifestDest}…`)
+  execFileSync(
+    "gcloud",
+    [
+      "storage",
+      "cp",
+      "--content-type=application/json",
+      "--cache-control=public, max-age=60",
+      checksumsPath,
+      latestManifestDest
+    ],
+    { stdio: "inherit" }
+  )
+  return true
 }
 
 async function isTargetReadyOnNpm(target: PublishTarget): Promise<{
@@ -276,9 +372,15 @@ async function verifyExactVersionInstallable(version: string, targetTag: string)
 }
 
 async function runPublish(): Promise<void> {
-  const { distDir, dryRun, explicitTag, allowPrereleaseLatest, skipSmoke } = parsePublishArgs(
-    process.argv.slice(2)
-  )
+  const {
+    distDir,
+    dryRun,
+    explicitTag,
+    allowPrereleaseLatest,
+    skipSmoke,
+    skipReleaseManifest,
+    releaseBucketPrefix
+  } = parsePublishArgs(process.argv.slice(2))
 
   const PKG_JSON = JSON.parse(fs.readFileSync(path.join(APP_DIR, "package.json"), "utf8")) as {
     readonly version: string
@@ -504,6 +606,17 @@ async function runPublish(): Promise<void> {
     for (const target of allTargets) {
       cleanupStagingTag(target)
     }
+  }
+
+  // Phase 6: Sync release binary artifacts + `latest.json` manifest to releases.openagents.com
+  // (`gs://openagentsgemini-cli-releases/psionic-code/`) when `build-npm.ts --emit-checksums` was run.
+  if (!skipReleaseManifest) {
+    publishReleaseManifestToGcs({
+      distDir,
+      version: PKG_JSON.version,
+      releaseBucketPrefix,
+      dryRun
+    })
   }
 
   const installHint = targetTag === "latest" ? "npx psionic-code" : `npx psionic-code@${targetTag}`
