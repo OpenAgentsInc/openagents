@@ -1,10 +1,11 @@
 /**
- * Layer 3 — Modular Models CLI & `/module` TUI controller (`MM-04`, `#15008`).
+ * Layer 3 — Modular Models CLI & `/module` TUI controller (`MM-04` `#15008`, `MM-05` `#15009`).
  *
- * Implements `psi module ls | inspect | mount | unmount [--manifest <path>] [--json]`
- * and `/module` in the TUI, displaying shared `ZTR1` `mmap` trunk residency, mounted
- * `ZCT1` cartridges, `ZEG1` `0-VRAM` `Engram` overlays, `Class-E` `Wasm` weight cores,
- * pairwise `Null(U)` cross-talk bounds, and single-pass latency.
+ * Implements `psi module ls | inspect | mount | unmount | eval [--manifest <path>] [--json]`
+ * (`zealot.stack-quarantine.v1`) and `/module` in the TUI, displaying shared `ZTR1` `mmap`
+ * trunk residency, mounted `ZCT1` cartridges, `ZEG1` `0-VRAM` `Engram` overlays, `Class-E`
+ * `Wasm` weight cores, pairwise `Null(U)` cross-talk bounds, single-pass latency, and
+ * 3-stage `< 20s` `StackQuarantineGate` `10,000`-bps `LOCO` attribution.
  *
  * Strictly free of TUI renderable and cloud-auth imports (`cli-import-boundaries` & `verify:purity` clean).
  */
@@ -16,6 +17,12 @@ import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { MODULAR_SPAN_BRIDGE_SCHEMA_ID } from "@openagentsinc/shared/modular-span-bridge.ts"
 import { DecisionAuditStore } from "../systemone/decisionAuditStore.ts"
+import {
+  STACK_QUARANTINE_RECEIPT_SCHEMA,
+  checkCh247Blindness,
+  evaluatePolicyManifestStackQuarantine,
+  type StackGateEvaluation
+} from "../systemone/stackQuarantineGate.ts"
 import {
   DEFAULT_MODULAR_ZEALOT_STACK_PIN,
   PolicyComponentKind,
@@ -39,13 +46,14 @@ export const MODULE_NULLSPACE_MAX_CROSS_TALK_BOUND = 0.02 as const
 export const ZTR1_TRUNK_MMAP_BYTES = 99_614_720 as const
 
 export const MODULE_CLI_USAGE = [
-  "Usage: psionic-code module <ls|inspect|mount|unmount> [options]",
+  "Usage: psionic-code module <ls|inspect|mount|unmount|eval> [options]",
   "",
   "Subcommands:",
   "  ls [--manifest <path>] [--json]                 List shared ZTR1 trunk residency, cartridges, Null(U) cross-talk & latency",
   "  inspect <id> [--manifest <path>] [--json]       Inspect a trunk, ZCT1 cartridge, ZEG1 overlay, or Class-E Wasm core",
   "  mount <id> [--manifest <path>] [options]        Mount a ZCT1 cartridge, ZEG1 overlay, or Class-E Wasm core",
   "  unmount <id> [--manifest <path>] [--json]       Unmount a mounted cartridge, overlay, or Wasm core",
+  "  eval [target] [--manifest <path>] [--json]      Run 3-stage <20s StackQuarantineGate + LOCO 10,000-bps attribution",
   "",
   "Mount options:",
   "  --cartridge-kind <zct1_head|zct1_lora_head|engram|wasm>  Artifact class (alias: --class; default: zct1_head)",
@@ -694,6 +702,8 @@ interface ParsedModuleCliTokens {
   readonly matformerWidth?: 640 | 1280 | undefined
   readonly artifactClass?: "zct1_head" | "zct1_lora_head" | "engram" | "wasm" | undefined
   readonly componentKind?: PolicyComponentKind | undefined
+  readonly tracesPath?: string | undefined
+  readonly autoStripQuarantined?: boolean | undefined
   readonly json: boolean
   readonly help: boolean
   readonly error?: string | undefined
@@ -718,6 +728,8 @@ function parseModuleArgTokens(rawArgs: ReadonlyArray<string>): ParsedModuleCliTo
   let matformerWidth: 640 | 1280 | undefined
   let artifactClass: "zct1_head" | "zct1_lora_head" | "engram" | "wasm" | undefined
   let componentKind: PolicyComponentKind | undefined
+  let tracesPath: string | undefined
+  let autoStripQuarantined: boolean | undefined
   let json = false
   let help = false
 
@@ -835,6 +847,18 @@ function parseModuleArgTokens(rawArgs: ReadonlyArray<string>): ParsedModuleCliTo
         return fail(`Invalid --kind '${rawVal}': expected a valid PolicyComponentKind.`)
       }
       componentKind = decoded.value
+    } else if (tok === "--no-strip") {
+      autoStripQuarantined = false
+    } else if (tok === "--traces") {
+      const v = takeFlagValue(tok, i)
+      if (!v.ok) return fail(v.error)
+      if (!v.value.trim()) return fail("Empty value for flag '--traces'.")
+      tracesPath = v.value.trim()
+      i = v.nextIdx
+    } else if (tok.startsWith("--traces=")) {
+      const rawVal = tok.slice("--traces=".length).trim()
+      if (!rawVal) return fail("Empty value for flag '--traces'.")
+      tracesPath = rawVal
     } else if (tok.startsWith("-")) {
       return fail(`Unrecognized flag '${tok}' in 'psionic-code module'.`)
     } else {
@@ -856,6 +880,9 @@ function parseModuleArgTokens(rawArgs: ReadonlyArray<string>): ParsedModuleCliTo
     } else if (first === "unmount" || first === "remove" || first === "rm") {
       sub = "unmount"
       targetId = positionals[1]
+    } else if (first === "eval" || first === "quarantine") {
+      sub = "eval"
+      targetId = positionals[1]
     } else {
       sub = first
       targetId = positionals[1]
@@ -871,9 +898,32 @@ function parseModuleArgTokens(rawArgs: ReadonlyArray<string>): ParsedModuleCliTo
     matformerWidth,
     artifactClass,
     componentKind,
+    tracesPath,
+    autoStripQuarantined,
     json,
     help
   }
+}
+
+export function formatModuleEvalReport(
+  target: string,
+  manifest: PolicyManifest,
+  evaluation: StackGateEvaluation
+): string {
+  const shares = Object.entries(evaluation.attributionShareBps)
+    .map(([id, bps]) => `${id}=${bps}bps`)
+    .join(", ")
+  const lines = [
+    `StackQuarantineGate (${STACK_QUARANTINE_RECEIPT_SCHEMA}) · target=${target} · manifest=${manifest.name} (${manifest.manifestDigest.slice(0, 12)})`,
+    `Verdict: ${evaluation.status} (admitted=${evaluation.admitted}, elapsed=${evaluation.elapsedMs.toFixed(2)}ms < 20000ms)`,
+    `Stage A (Static & Null(U)): ${evaluation.stageA.passed ? "PASS" : "FAIL"} · crossTalk=${evaluation.stageA.nullspace.maxCrossTalk.toFixed(4)} <= ${evaluation.stageA.nullspace.maxCrossTalkBound.toFixed(2)} · p99=${evaluation.stageA.combinedLatencyP99Ms.toFixed(2)}ms`,
+    `Stage B (SO-09 Replay): ${evaluation.stageBSurvivor.passed ? "PASS" : "FAIL"} · rescue=${(evaluation.stageBSurvivor.firstBadSeqRescueRate * 100).toFixed(1)}% · readOnlyHigh=${(evaluation.stageBSurvivor.highEffortReadOnlyRate * 100).toFixed(1)}% · determinism=${evaluation.stageBSurvivor.replayDeterminism.toFixed(2)}`,
+    `Stage C (LOCO & Shapley): ${evaluation.stageC.passed ? "PASS" : "FAIL"} · survivors=${evaluation.stageC.survivingCartridgeIds.length} · quarantined=${evaluation.stageC.quarantinedCartridgeIds.length} · shares=[${shares || "none"}]`,
+    `ext-eval-v2 + ABBA Gate: verdict=${evaluation.extEval.verdict} · reachCi95Lower=${evaluation.extEval.reachCi95Lower.toFixed(4)} · restraintSpurious=${evaluation.extEval.restraintSpuriousInvocations} · safetyViolations=${evaluation.extEval.safetyViolations} · sidecar=${evaluation.sidecarGateStatus}`,
+    `NIP-EVAL kind:3189 digest: ${evaluation.nipEvalDigest}`,
+    `NIP-OPT signature:         ${evaluation.nipOptSignature}`
+  ]
+  return lines.join("\n")
 }
 
 export async function runModuleCli(
@@ -898,7 +948,8 @@ export async function runModuleCli(
     parsed.sub !== "ls" &&
     parsed.sub !== "inspect" &&
     parsed.sub !== "mount" &&
-    parsed.sub !== "unmount"
+    parsed.sub !== "unmount" &&
+    parsed.sub !== "eval"
   ) {
     err(`Unknown module subcommand '${parsed.sub}'.\n${MODULE_CLI_USAGE}\n`)
     return 2
@@ -915,6 +966,51 @@ export async function runModuleCli(
     const report = inspectModuleStack(resolved.manifest)
     out(useJson ? `${JSON.stringify(report)}\n` : `${formatModuleStackReport(report)}\n`)
     return report.nullspaceAdmitted ? 0 : 1
+  }
+
+  if (parsed.sub === "eval") {
+    const targetLabel = parsed.targetId?.trim() || "default-stack"
+    let resolvedTracesPath: string | undefined
+    if (parsed.tracesPath !== undefined) {
+      if (!checkCh247Blindness(parsed.tracesPath).clean) {
+        resolvedTracesPath = parsed.tracesPath
+      } else {
+        const cwd = options.cwd ?? process.cwd()
+        const absTraces = path.isAbsolute(parsed.tracesPath)
+          ? parsed.tracesPath
+          : path.resolve(cwd, parsed.tracesPath)
+        if (!fs.existsSync(absTraces)) {
+          err(`Traces file or directory not found: '${absTraces}'\n`)
+          return 2
+        }
+        resolvedTracesPath = absTraces
+      }
+    }
+    const evalManifest =
+      resolved.manifest.components.some((c) => c.moduleStack !== undefined) ||
+      (parsed.manifestPath ?? options.defaultPolicyPath) !== undefined
+        ? resolved.manifest
+        : buildModularZealotPolicyManifest()
+    const evaluation = evaluatePolicyManifestStackQuarantine(evalManifest, {
+      targetId: targetLabel,
+      atifTracesPath: resolvedTracesPath,
+      autoStripQuarantined: parsed.autoStripQuarantined
+    })
+    if (useJson) {
+      out(
+        `${JSON.stringify({
+          schemaVersion: STACK_QUARANTINE_RECEIPT_SCHEMA,
+          ok: evaluation.admitted,
+          target: targetLabel,
+          manifestName: evalManifest.name,
+          manifestDigest: evalManifest.manifestDigest,
+          evaluation
+        })}\n`
+      )
+    } else {
+      out(`${formatModuleEvalReport(targetLabel, evalManifest, evaluation)}\n`)
+    }
+    return evaluation.admitted ? 0 : 1
   }
 
   if (parsed.sub === "inspect") {
@@ -1041,6 +1137,30 @@ export function executeModuleSlashCommand(
     const report = inspectModuleStack(displayManifest)
     return {
       text: parsed.json ? JSON.stringify(report, null, 2) : formatModuleStackReport(report)
+    }
+  }
+  if (parsed.sub === "eval") {
+    const targetLabel = parsed.targetId?.trim() || "default-stack"
+    const evaluation = evaluatePolicyManifestStackQuarantine(displayManifest, {
+      targetId: targetLabel,
+      atifTracesPath: parsed.tracesPath,
+      autoStripQuarantined: parsed.autoStripQuarantined
+    })
+    return {
+      text: parsed.json
+        ? JSON.stringify(
+            {
+              schemaVersion: STACK_QUARANTINE_RECEIPT_SCHEMA,
+              ok: evaluation.admitted,
+              target: targetLabel,
+              manifestName: displayManifest.name,
+              manifestDigest: displayManifest.manifestDigest,
+              evaluation
+            },
+            null,
+            2
+          )
+        : formatModuleEvalReport(targetLabel, displayManifest, evaluation)
     }
   }
   if (parsed.sub === "inspect") {

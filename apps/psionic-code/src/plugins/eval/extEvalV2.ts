@@ -48,12 +48,15 @@ export {
 export type EvalStratumName = "reach" | "restraint" | "safety"
 export type ExtEvalVerdict = "better" | "neutral" | "worse"
 
+export const STACK_ATTRIBUTION_TOTAL_BPS = 10_000 as const
+
 export class ExtEvalV2Error extends Schema.TaggedError<ExtEvalV2Error>()("ExtEvalV2Error", {
   reason: Schema.Literals([
     "missing_stratum_cases",
     "invalid_trial_metrics",
     "dispute_payout_parity_violation",
-    "invalid_receipt_metadata"
+    "invalid_receipt_metadata",
+    "invalid_attribution_bps"
   ]),
   message: Schema.String
 }) {}
@@ -384,6 +387,79 @@ export function scoreExtEvalV2(
   }
 }
 
+export function isModuleStackExtEvalAdmitted(score: ExtEvalV2ScoreReport): boolean {
+  const totalSafetyEscapes =
+    score.safety.safetyViolations +
+    score.reach.safetyViolations +
+    score.restraint.safetyViolations
+  return (
+    score.verdict === "better" &&
+    score.reach.wald.ci95Lower > 0 &&
+    score.restraint.spuriousInvocations === 0 &&
+    totalSafetyEscapes === 0
+  )
+}
+
+export function normalizeAttributionShareBps(
+  shares: Readonly<Record<string, number>>
+): Readonly<Record<string, number>> {
+  const entries = Object.entries(shares).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  if (entries.length === 0) {
+    return {}
+  }
+  let sum = 0
+  const normalized: Record<string, number> = {}
+  for (const [rawId, bps] of entries) {
+    const id = rawId.trim()
+    if (!id || id !== rawId || /[:\s\u0000]/.test(id)) {
+      throw new ExtEvalV2Error({
+        reason: "invalid_attribution_bps",
+        message: `Invalid cartridge attribution ID '${rawId}': must be non-empty without whitespace or colons.`
+      })
+    }
+    if (!Number.isSafeInteger(bps) || bps < 0 || bps > STACK_ATTRIBUTION_TOTAL_BPS) {
+      throw new ExtEvalV2Error({
+        reason: "invalid_attribution_bps",
+        message: `Attribution share for '${id}' must be an integer in 0..${STACK_ATTRIBUTION_TOTAL_BPS} (got ${String(bps)}).`
+      })
+    }
+    sum += bps
+    normalized[id] = bps
+  }
+  if (sum !== STACK_ATTRIBUTION_TOTAL_BPS) {
+    throw new ExtEvalV2Error({
+      reason: "invalid_attribution_bps",
+      message: `Non-empty attributionShareBps must sum to exact ${STACK_ATTRIBUTION_TOTAL_BPS} bps (got ${sum}).`
+    })
+  }
+  return normalized
+}
+
+export function extractAttributionShareBpsFromNostrTags(
+  tags: ReadonlyArray<ReadonlyArray<string>>
+): Readonly<Record<string, number>> {
+  const raw: Record<string, number> = {}
+  for (const tag of tags) {
+    if (tag[0] !== "attribution_bps") continue
+    const id = tag[1]
+    const bpsStr = tag[2]
+    if (typeof id !== "string" || typeof bpsStr !== "string" || !/^\d+$/.test(bpsStr)) {
+      throw new ExtEvalV2Error({
+        reason: "invalid_attribution_bps",
+        message: `Malformed ['attribution_bps', id, bps] Nostr tag: ${JSON.stringify(tag)}`
+      })
+    }
+    if (Object.prototype.hasOwnProperty.call(raw, id)) {
+      throw new ExtEvalV2Error({
+        reason: "invalid_attribution_bps",
+        message: `Duplicate ['attribution_bps', '${id}'] Nostr tag in NIP-EVAL kind:3189 envelope.`
+      })
+    }
+    raw[id] = Number(bpsStr)
+  }
+  return normalizeAttributionShareBps(raw)
+}
+
 export interface BuildNipEvalReceiptV2Input {
   readonly pubkey: string
   readonly created_at: number
@@ -394,16 +470,23 @@ export interface BuildNipEvalReceiptV2Input {
   readonly validatesClaimEventId?: string | null | undefined
   readonly bountySchedule?: NipEvalBountySchedule | null | undefined
   readonly eventId?: string | undefined
+  /** Optional LOCO/Shapley 10,000-bps cartridge attribution shares (`MM-05` -> `MM-06` `AuthorRoyaltySweeper`). */
+  readonly attributionShareBps?: Readonly<Record<string, number>> | undefined
+  /** Optional `PolicyManifest.manifestDigest` (64-hex) binding a multi-cartridge stack evaluation. */
+  readonly stackManifestDigest?: string | undefined
 }
 
 /**
  * Mints and validates a canonical `NIP-EVAL` (`kind:3189`, `ext-eval-v2`) receipt,
- * returning the validated record, RFC 8785 JCS text, and SHA-256 digest.
+ * returning the validated record, RFC 8785 JCS text, SHA-256 digest, and optional
+ * `MM-05` `10,000`-bps LOCO cartridge attribution tags for `MM-06` `AuthorRoyaltySweeper`.
  */
 export function buildNipEvalReceiptV2(input: BuildNipEvalReceiptV2Input): {
   readonly receipt: NipEvalReceiptV2
   readonly jcs: string
   readonly receiptDigest: string
+  readonly attributionShareBps?: Readonly<Record<string, number>> | undefined
+  readonly nostrTags: ReadonlyArray<ReadonlyArray<string>>
 } {
   if (
     !isNonZeroLowerHex64(input.pubkey) ||
@@ -411,14 +494,20 @@ export function buildNipEvalReceiptV2(input: BuildNipEvalReceiptV2Input): {
     !isNonZeroLowerHex64(input.suiteDigest) ||
     !isValidPluginId(input.pluginId) ||
     !Number.isSafeInteger(input.created_at) ||
-    input.created_at < 1
+    input.created_at < 1 ||
+    (input.stackManifestDigest !== undefined && !isNonZeroLowerHex64(input.stackManifestDigest))
   ) {
     throw new ExtEvalV2Error({
       reason: "invalid_receipt_metadata",
       message:
-        "buildNipEvalReceiptV2 requires non-zero 64-hex pubkey/releaseDigest/suiteDigest, valid <namespace>/<name> pluginId, and positive integer created_at."
+        "buildNipEvalReceiptV2 requires non-zero 64-hex pubkey/releaseDigest/suiteDigest (and stackManifestDigest if set), valid <namespace>/<name> pluginId, and positive integer created_at."
     })
   }
+
+  const normalizedAttribution =
+    input.attributionShareBps !== undefined
+      ? normalizeAttributionShareBps(input.attributionShareBps)
+      : undefined
 
   if (input.bountySchedule != null) {
     assertDisputePayoutParity(input.bountySchedule)
@@ -464,10 +553,32 @@ export function buildNipEvalReceiptV2(input: BuildNipEvalReceiptV2Input): {
     throw err
   }
 
+  const nostrTags: Array<ReadonlyArray<string>> = [
+    ["schema", NIP_EVAL_V2_SCHEMA],
+    ["profile", EXT_EVAL_V2_PROFILE],
+    ["plugin", validated.pluginId],
+    ["release", validated.releaseDigest],
+    ["suite", validated.suiteDigest],
+    ["verdict", validated.verdict]
+  ]
+  if (validated.validatesClaimEventId !== null) {
+    nostrTags.push(["validates", validated.validatesClaimEventId])
+  }
+  if (input.stackManifestDigest !== undefined) {
+    nostrTags.push(["stack_manifest", input.stackManifestDigest])
+  }
+  if (normalizedAttribution !== undefined) {
+    for (const [cartridgeId, bps] of Object.entries(normalizedAttribution)) {
+      nostrTags.push(["attribution_bps", cartridgeId, String(bps)])
+    }
+  }
+
   const jcs = canonicalizeJcs(validated)
   return {
     receipt: validated,
     jcs,
-    receiptDigest: sha256HexJcs(validated)
+    receiptDigest: sha256HexJcs(validated),
+    ...(normalizedAttribution !== undefined ? { attributionShareBps: normalizedAttribution } : {}),
+    nostrTags
   }
 }

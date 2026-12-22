@@ -121,7 +121,8 @@ const MODULE_SUB_ALIAS: Readonly<Record<string, string>> = {
   ls: "ls", list: "ls", status: "ls",
   inspect: "inspect", get: "inspect", show: "inspect",
   mount: "mount", add: "mount",
-  unmount: "unmount", remove: "unmount", rm: "unmount"
+  unmount: "unmount", remove: "unmount", rm: "unmount",
+  eval: "eval", quarantine: "eval"
 }
 const DECISION_SUB_ALIAS: Readonly<Record<string, string>> = {
   probe: "probe",
@@ -519,7 +520,8 @@ const moduleSubcommands = [
   mcpSub("ls", "List shared ZTR1 trunk mmap residency, mounted ZCT1/ZEG1/Wasm pins, Null(U) cross-talk & p99 latency ([--manifest PATH] [--json])"),
   mcpSub("inspect", "Inspect a trunk, ZCT1 cartridge, ZEG1 overlay, or Class-E Wasm core (<id> [--manifest PATH] [--json])"),
   mcpSub("mount", "Mount a ZCT1 cartridge, ZEG1 overlay, or Class-E Wasm core (<id> [--manifest PATH] [--sha256 HEX] [--cartridge-kind KIND] [--json])"),
-  mcpSub("unmount", "Unmount a mounted cartridge, overlay, or Wasm core (<id> [--manifest PATH] [--json])")
+  mcpSub("unmount", "Unmount a mounted cartridge, overlay, or Wasm core (<id> [--manifest PATH] [--json])"),
+  mcpSub("eval", "Run <20s 3-stage StackQuarantineGate, LOCO 10,000-bps Shapley attribution & ext-eval-v2 Restraint check ([target] [--manifest PATH] [--json])")
 ] as const
 const decisionSubcommands = [
   mcpSub("probe", "Evaluate Layer-1 + Class-E Wasm + mounted ZCT1 cartridges and emit ComponentTraceSpans ([--manifest PATH] [--input TEXT] [--json])"),
@@ -589,6 +591,7 @@ const SUBCOMMAND_RELEVANT_INHERITED_FLAGS: Readonly<Record<string, ReadonlyArray
   "module inspect": ["policy", "json", "cwd"],
   "module mount": ["policy", "json", "cwd"],
   "module unmount": ["policy", "json", "cwd"],
+  "module eval": ["policy", "json", "cwd"],
   decision: ["policy", "json", "cwd"],
   "decision probe": ["policy", "json", "cwd"],
   "decision manifest": ["policy", "json", "cwd"],
@@ -911,7 +914,8 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
       examples: [
         { command: `${PSIONIC_CODE_BIN} module ls --json`, description: "Inspect shared ZTR1 mmap residency, mounted cartridges, Null(U) cross-talk & p99 latency" },
         { command: `${PSIONIC_CODE_BIN} module inspect zealot-redact-bio`, description: "Inspect a mounted ZCT1 cartridge pin" },
-        { command: `${PSIONIC_CODE_BIN} module mount zealot-select --manifest ./policy.json`, description: "Mount a cartridge into a PolicyManifest" }
+        { command: `${PSIONIC_CODE_BIN} module mount zealot-select --manifest ./policy.json`, description: "Mount a cartridge into a PolicyManifest" },
+        { command: `${PSIONIC_CODE_BIN} module eval default-stack --json`, description: "Run 3-stage <20s StackQuarantineGate & 10,000-bps LOCO attribution" }
       ]
     }),
     Spec.make("decision", {

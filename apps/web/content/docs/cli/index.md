@@ -13,4 +13,4 @@ keywords: cli, psionic-code, oa-mcp, oa-chats, openagents-mcp, install
 
 ## Terminal Coding Agent
 
-For an interactive fullscreen `@opentui/core` terminal coding agent with Cloud (Gemini 4 Neon, Gemini 4 Carbon, PQ4A) and Local Apple Silicon Metal inference, modular `ZTR1`/`ZCT1` organism stacks (`psi module`, `psi decision probe`, `/module`), parallel subagents, MCP, skills, git checkpoints, and Codex-parity `/goal` and `/persistent` modes, see **[Psionic Code]({{origin}}/docs/psionic-code)**.
+For an interactive fullscreen `@opentui/core` terminal coding agent with Cloud (Gemini 4 Neon, Gemini 4 Carbon, PQ4A) and Local Apple Silicon Metal inference, modular `ZTR1`/`ZCT1` organism stacks (`psi module`, `psi module eval`, `psi decision probe`, `/module`), parallel subagents, MCP, skills, git checkpoints, and Codex-parity `/goal` and `/persistent` modes, see **[Psionic Code]({{origin}}/docs/psionic-code)**.

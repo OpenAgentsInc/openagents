@@ -230,6 +230,7 @@ const parseArgs = (argv) => {
     hypothesis: "Parallel Psionic Code Terminal-Bench 4.1 sweep",
     targetLayer: "L1-L5",
     failureClass: "GENERAL",
+    moduleStackManifest: "",
     workerShardMode: false,
     workerId: ""
   }
@@ -283,6 +284,10 @@ const parseArgs = (argv) => {
     else if (a === "--hypothesis") opts.hypothesis = next()
     else if (a === "--target-layer") opts.targetLayer = next()
     else if (a === "--failure-class") opts.failureClass = next()
+    else if (a === "--module-stack-manifest") opts.moduleStackManifest = next().trim()
+    else if (a.startsWith("--module-stack-manifest="))
+      opts.moduleStackManifest = a.slice("--module-stack-manifest=".length).trim()
+    else if (a === "--dry-run") opts.mode = "plan"
     else if (a === "--worker-shard") opts.workerShardMode = true
     else if (a === "--worker-id") opts.workerId = next()
     else if (a === "--help" || a === "-h") {
@@ -308,6 +313,7 @@ const parseArgs = (argv) => {
           "  --blind                               Force Ch 247 anti-spoiler output redaction",
           "  --no-sprt                             Disable Wald SPRT early futility bailout",
           "  --skip-commit-check                   Allow unpinned terminal-bench checkout",
+          "  --module-stack-manifest <policy.json> Pre-gate candidate ModuleStack (<20s StackQuarantineGate) & bind on paired-abba",
           "  --exp-id <id>                         Experiment identifier",
           "  --json / --json-out <path>            Emit machine-readable JSON summary",
           "  --append-ledger                       Append experiment_ledger.jsonl row"
@@ -395,6 +401,7 @@ const runRemoteWorkerShard = (worker, shardTasks, opts, endpointsCsv) =>
       opts.gpuHourlyUsd !== undefined ? `--gpu-hourly-usd ${opts.gpuHourlyUsd}` : "",
       opts.blind ? "--blind" : "",
       opts.skipCommitCheck ? "--skip-commit-check" : "",
+      opts.moduleStackManifest ? `--module-stack-manifest ${sq(opts.moduleStackManifest)}` : "",
       endpointsCsv ? `--inference-endpoints ${endpointsCsv}` : "",
       "--json"
     ].filter(Boolean)
@@ -668,7 +675,10 @@ const executeSingleLocalTrial = async ({
           loadSettingsHooks: false,
           enableMemory: false,
           watchSkills: false,
-          headless: true
+          headless: true,
+          ...(opts.resolvedCandidatePolicyManifest && assignment.arm !== "champion"
+            ? { policyManifest: opts.resolvedCandidatePolicyManifest }
+            : {})
         }
       )
       chatSession.bindContainer(binding)
@@ -856,6 +866,35 @@ const executeSingleLocalTrial = async ({
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2))
+  if (opts.moduleStackManifest) {
+    const [{ loadPolicyManifestFile }, { evaluatePolicyManifestStackQuarantine }] = await Promise.all([
+      import("../../apps/psionic-code/src/systemone/manifest.ts"),
+      import("../../apps/psionic-code/src/systemone/stackQuarantineGate.ts")
+    ])
+    const absStackPath = path.resolve(opts.moduleStackManifest)
+    const loadedStack = loadPolicyManifestFile(absStackPath)
+    if (!loadedStack.ok) {
+      console.error(`[tbench-stack-quarantine] Failed to load --module-stack-manifest: ${loadedStack.error}`)
+      process.exit(2)
+    }
+    const stackEval = evaluatePolicyManifestStackQuarantine(loadedStack.manifest, {
+      autoStripQuarantined: false
+    })
+    if (!stackEval.admitted || stackEval.sidecarGateStatus !== "ok") {
+      console.error(
+        `[tbench-stack-quarantine] REFUSED paired ABBA promotion: status=${stackEval.status} sidecar=${stackEval.sidecarGateStatus} (${stackEval.elapsedMs}ms)`
+      )
+      process.exit(1)
+    }
+    opts.resolvedCandidatePolicyManifest = loadedStack.manifest
+    opts.moduleStackGateSummary = {
+      status: stackEval.status,
+      elapsedMs: stackEval.elapsedMs,
+      sidecarGateStatus: stackEval.sidecarGateStatus,
+      attributionShareBps: stackEval.attributionShareBps,
+      nipEvalDigest: stackEval.nipEvalDigest
+    }
+  }
   const splitsPath = path.join(REPO_ROOT, "evals", "terminal-bench", "splits", "tb41-splits.json")
   const manifest = loadTBenchSplitsManifest({ splitsFilePath: splitsPath })
   if (!manifest) {
@@ -1025,6 +1064,7 @@ async function main() {
       inferenceReplicas,
       workerLoadSummary: plan.workerLoadSummary,
       unroutableGpuTasks: plan.unroutableGpuTasks,
+      ...(opts.moduleStackGateSummary ? { moduleStackQuarantine: opts.moduleStackGateSummary } : {}),
       assignments: opts.blind || splitMustBeBlind ? [] : plan.assignments
     }
     if (opts.json) {
@@ -1231,7 +1271,7 @@ async function main() {
   }
 
   const sprtSnap = sprt?.getSnapshot()
-  const summary = summarizeTBenchBatchRecords({
+  const baseSummary = summarizeTBenchBatchRecords({
     expId: opts.expId,
     mode: opts.mode,
     split: opts.splitLabel || (opts.tasks.length > 0 ? "custom" : opts.split),
@@ -1251,6 +1291,9 @@ async function main() {
         }
       : undefined
   })
+  const summary = opts.moduleStackGateSummary
+    ? { ...baseSummary, moduleStackQuarantine: opts.moduleStackGateSummary }
+    : baseSummary
 
   if (opts.jsonOut) {
     fs.mkdirSync(path.dirname(path.resolve(opts.jsonOut)), { recursive: true })

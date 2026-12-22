@@ -1003,7 +1003,8 @@ export const Handlers = Runtime.handlers(Commands, {
     ls: moduleSubHandler(["module", "ls"]),
     inspect: moduleSubHandler(["module", "inspect"]),
     mount: moduleSubHandler(["module", "mount"]),
-    unmount: moduleSubHandler(["module", "unmount"])
+    unmount: moduleSubHandler(["module", "unmount"]),
+    eval: moduleSubHandler(["module", "eval"])
   },
   decision: {
     $: decisionSubHandler(["decision"]),

@@ -24,6 +24,7 @@ import * as Schema from "effect/Schema"
 import { sha256Hex, utf8Encode } from "./sha256.ts"
 
 export const MODULAR_SPAN_BRIDGE_SCHEMA_ID = "openagents.modular.span-bridge.v1" as const
+export const STACK_QUARANTINE_SCHEMA_ID = "zealot.stack-quarantine.v1" as const
 export const MODULAR_SPAN_CALIBRATION_TOLERANCE = 1e-5 as const
 export const MODULAR_SPAN_DEFAULT_CONFORMAL_ALPHA = 0.002 as const
 

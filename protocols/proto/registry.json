@@ -2966,6 +2966,28 @@
         "apps/psionic-code/tests/mm04-challenger-regressions.test.ts"
       ],
       "note": "Lossless LF-normalized UTF-8 half-open [startByte, endByte) span and calibrated logit/conformal bridge across Zealot (zealot-bpe-32k), Dragoon, and PQ4A/Cloud executors (#15008)."
+    },
+    {
+      "id": "zealot.stack-quarantine.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/zealot-stack-quarantine-v1.json",
+      "codec": "protocols/proto/coder/zealot-stack-quarantine-v1.json",
+      "check": "test -f protocols/proto/coder/zealot-stack-quarantine-v1.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/modular-span-bridge.ts",
+        "apps/psionic-code/src/systemone/stackQuarantineGate.ts",
+        "apps/psionic-code/src/modes/moduleCli.ts",
+        "evals/zealot-gate/run-stack-quarantine.ts"
+      ],
+      "tests": [
+        "evals/zealot-gate/run-stack-quarantine.ts",
+        "apps/psionic-code/tests/mm05-stack-quarantine.test.ts",
+        "apps/psionic-code/tests/mm05-challenger-regressions.test.ts",
+        "apps/psionic-code/tests/tear/stackQuarantineGate.tear.ts"
+      ],
+      "note": "Compositional <20s 3-Stage StackQuarantineGate (Stage A static #authority & Null(U) cross-talk <= 0.02, Stage B SO-09 counterfactual replay + DEAD-TB-009 guard, Stage C LOCO & Shapley 10,000-bps attribution into NIP-EVAL kind:3189; #15009)."
     }
   ]
 }

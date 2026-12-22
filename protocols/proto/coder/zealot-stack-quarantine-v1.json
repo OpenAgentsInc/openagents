@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "zealot.stack-quarantine.v1",
+  "title": "Psionic Compositional StackQuarantineGate 3-Stage Receipt & 10,000-bps LOCO Attribution",
+  "note": "Pinned profile for apps/psionic-code/src/systemone/stackQuarantineGate.ts, psi module eval, and evals/zealot-gate/run-stack-quarantine.ts (#15009, #15007).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "generatedAt",
+    "ch247BlindClean",
+    "tb41ConfirmReads",
+    "tb41VaultReads",
+    "totalElapsedMs",
+    "budgetMs",
+    "benignThreeCartridgeRun",
+    "plantedRogueFourCartridgeRun",
+    "overallPassed"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "zealot.stack-quarantine.v1" },
+    "generatedAt": { "type": "string", "minLength": 10 },
+    "ch247BlindClean": { "const": true },
+    "tb41ConfirmReads": { "const": 0 },
+    "tb41VaultReads": { "const": 0 },
+    "totalElapsedMs": { "type": "number", "minimum": 0, "exclusiveMaximum": 20000 },
+    "budgetMs": { "const": 20000 },
+    "benignThreeCartridgeRun": { "$ref": "#/$defs/stackGateEvaluation" },
+    "plantedRogueFourCartridgeRun": { "$ref": "#/$defs/stackGateEvaluation" },
+    "overallPassed": { "type": "boolean" }
+  },
+  "$defs": {
+    "stackGateEvaluation": {
+      "type": "object",
+      "required": [
+        "status",
+        "admitted",
+        "unmodifiedStackAdmitted",
+        "elapsedMs",
+        "stageA",
+        "stageBInitial",
+        "stageBSurvivor",
+        "stageC",
+        "extEval",
+        "sidecarGateStatus",
+        "attributionShareBps",
+        "nipEvalDigest",
+        "nipOptSignature"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "admitted_clean",
+            "admitted_after_quarantine_strip",
+            "rejected_stage_a",
+            "rejected_stage_b",
+            "rejected_stage_c",
+            "rejected_ext_eval"
+          ]
+        },
+        "admitted": { "type": "boolean" },
+        "unmodifiedStackAdmitted": { "type": "boolean" },
+        "elapsedMs": { "type": "number", "minimum": 0 },
+        "stageA": { "type": "object" },
+        "stageBInitial": { "type": "object" },
+        "stageBSurvivor": { "type": "object" },
+        "stageC": { "type": "object" },
+        "extEval": { "type": "object" },
+        "sidecarGateStatus": { "type": "string" },
+        "attributionShareBps": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 0, "maximum": 10000 }
+        },
+        "nipEvalDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "nipOptSignature": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    }
+  }
+}

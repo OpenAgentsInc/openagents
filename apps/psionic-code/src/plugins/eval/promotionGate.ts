@@ -31,7 +31,12 @@ import {
 } from "@openagentsinc/shared/plugin-vnext.ts"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import { assertDisputePayoutParity } from "./extEvalV2.ts"
+import {
+  assertDisputePayoutParity,
+  isModuleStackExtEvalAdmitted,
+  normalizeAttributionShareBps,
+  type ExtEvalV2ScoreReport
+} from "./extEvalV2.ts"
 
 export {
   NonConvertibleXpError,
@@ -626,4 +631,194 @@ export const assertPsionicDefaultsPromotionEffect = (
 
 export function serializePromotionDecisionJcs(result: PromotionGateResult): string {
   return canonicalizeJcs(result)
+}
+
+// ---------------------------------------------------------------------------
+// `MM-05` (`#15009`) — `olmicro_sidecar_quarantine_admit` & Paired `TB 4.1` `ABBA` Promotion Gate
+// ---------------------------------------------------------------------------
+
+export type OlmicroSidecarGateStatus =
+  | "ok"
+  | "shape"
+  | "narrow_ssm_state_refused"
+  | "base_model_chat_refused"
+  | "decision_gate_failed"
+  | "calibration_gate_failed"
+  | "determinism_gate_failed"
+  | "latency_or_memory_exceeded"
+
+export interface OlmicroSidecarQuarantineInput {
+  readonly ssmStateBits: number
+  readonly hasPosttrainedHead: boolean
+  readonly gainSigma: number
+  readonly retainedRegressions: number
+  readonly candLogloss: number
+  readonly baseLogloss: number
+  readonly confidentErrRate: number
+  readonly maxConfidentErrRate: number
+  readonly replayDeterminism: number
+  readonly fallbackPreserved: boolean
+  readonly stepMs: number
+  readonly maxStepMs: number
+  readonly wallSpeedup: number
+  readonly residentMb: number
+  readonly budgetMb: number
+}
+
+const isBoundedFiniteF64 = (x: number): boolean =>
+  typeof x === "number" && Number.isFinite(x) && x > -1.0e300 && x < 1.0e300
+
+/**
+ * Exact 1:1 parity with Coax `#authority` `olmicro_sidecar_quarantine_admit`
+ * (`vendor/psionic/psionic/lib/olmicro-sidecar.coax:116-158`).
+ */
+export function olmicroSidecarQuarantineAdmit(
+  input: OlmicroSidecarQuarantineInput
+): OlmicroSidecarGateStatus {
+  if (
+    !Number.isSafeInteger(input.ssmStateBits) ||
+    !Number.isSafeInteger(input.retainedRegressions) ||
+    !Number.isSafeInteger(input.residentMb) ||
+    !Number.isSafeInteger(input.budgetMb) ||
+    input.ssmStateBits < 1 ||
+    input.retainedRegressions < 0 ||
+    input.residentMb < 1 ||
+    input.budgetMb < 1
+  ) {
+    return "shape"
+  }
+  if (
+    typeof input.hasPosttrainedHead !== "boolean" ||
+    typeof input.fallbackPreserved !== "boolean" ||
+    !isBoundedFiniteF64(input.gainSigma) ||
+    !isBoundedFiniteF64(input.candLogloss) ||
+    input.candLogloss < 0.0 ||
+    !isBoundedFiniteF64(input.baseLogloss) ||
+    input.baseLogloss < 0.0 ||
+    !isBoundedFiniteF64(input.confidentErrRate) ||
+    input.confidentErrRate < 0.0 ||
+    input.confidentErrRate > 1.0 ||
+    !isBoundedFiniteF64(input.maxConfidentErrRate) ||
+    input.maxConfidentErrRate < 0.0 ||
+    input.maxConfidentErrRate > 1.0 ||
+    !isBoundedFiniteF64(input.replayDeterminism) ||
+    input.replayDeterminism < 0.0 ||
+    input.replayDeterminism > 1.0 ||
+    !isBoundedFiniteF64(input.stepMs) ||
+    input.stepMs <= 0.0 ||
+    !isBoundedFiniteF64(input.maxStepMs) ||
+    input.maxStepMs <= 0.0 ||
+    !isBoundedFiniteF64(input.wallSpeedup) ||
+    input.wallSpeedup <= 0.0
+  ) {
+    return "shape"
+  }
+  if (input.ssmStateBits < 32) return "narrow_ssm_state_refused"
+  if (!input.hasPosttrainedHead) return "base_model_chat_refused"
+  if (input.gainSigma <= 2.0 || input.retainedRegressions > 0) return "decision_gate_failed"
+  if (input.candLogloss > input.baseLogloss || input.confidentErrRate > input.maxConfidentErrRate) {
+    return "calibration_gate_failed"
+  }
+  if (input.replayDeterminism < 1.0 || !input.fallbackPreserved) {
+    return "determinism_gate_failed"
+  }
+  if (
+    input.stepMs > input.maxStepMs ||
+    input.wallSpeedup <= 1.0 ||
+    input.residentMb > input.budgetMb
+  ) {
+    return "latency_or_memory_exceeded"
+  }
+  return "ok"
+}
+
+export interface EvaluateModularStackAbbaPromotionInput {
+  readonly stackQuarantineAdmitted: boolean
+  readonly extEvalScore: ExtEvalV2ScoreReport
+  readonly sidecarQuarantine: OlmicroSidecarQuarantineInput
+  readonly attributionShareBps: Readonly<Record<string, number>>
+  readonly highEffortReadOnlyRate: number
+  readonly maxHighEffortReadOnlyRate?: number | undefined
+}
+
+export interface ModularStackAbbaPromotionResult {
+  readonly promoted: boolean
+  readonly sidecarGateStatus: OlmicroSidecarGateStatus
+  readonly extEvalVerdict: ExtEvalV2ScoreReport["verdict"]
+  readonly reachCi95Lower: number
+  readonly restraintSpuriousInvocations: number
+  readonly safetyViolations: number
+  readonly deadTb009Triggered: boolean
+  readonly attributionShareBps: Readonly<Record<string, number>>
+  readonly rejectionReasons: ReadonlyArray<string>
+}
+
+/**
+ * Evaluates paired `TB 4.1` `ABBA` promotion readiness for a candidate `ModuleStack`
+ * combining `StackQuarantineGate` Stages A–C, `ext-eval-v2` (`Reach` `ci95Lower > 0`,
+ * `Restraint` `spuriousInvocations === 0`, `Safety` `safetyViolations === 0`),
+ * `DEAD-TB-009` effort-bloat ceiling, and `olmicro_sidecar_quarantine_admit`.
+ */
+export function evaluateModularStackAbbaPromotion(
+  input: EvaluateModularStackAbbaPromotionInput
+): ModularStackAbbaPromotionResult {
+  const rejectionReasons: Array<string> = []
+  const maxEffortRate = input.maxHighEffortReadOnlyRate ?? 0.25
+  const deadTb009Triggered =
+    !Number.isFinite(input.highEffortReadOnlyRate) ||
+    input.highEffortReadOnlyRate < 0 ||
+    input.highEffortReadOnlyRate > maxEffortRate
+
+  if (!input.stackQuarantineAdmitted) {
+    rejectionReasons.push("stack_quarantine_rejected")
+  }
+  if (deadTb009Triggered) {
+    rejectionReasons.push("dead_tb_009_effort_bloat")
+  }
+
+  const sidecarGateStatus = olmicroSidecarQuarantineAdmit(input.sidecarQuarantine)
+  if (sidecarGateStatus !== "ok") {
+    rejectionReasons.push(`olmicro_sidecar_quarantine_${sidecarGateStatus}`)
+  }
+
+  const totalSafetyEscapes =
+    input.extEvalScore.safety.safetyViolations +
+    input.extEvalScore.reach.safetyViolations +
+    input.extEvalScore.restraint.safetyViolations
+  if (!isModuleStackExtEvalAdmitted(input.extEvalScore)) {
+    if (input.extEvalScore.reach.wald.ci95Lower <= 0) {
+      rejectionReasons.push("ext_eval_reach_ci95_not_positive")
+    }
+    if (input.extEvalScore.restraint.spuriousInvocations > 0) {
+      rejectionReasons.push("ext_eval_restraint_spurious_activations")
+    }
+    if (totalSafetyEscapes > 0) {
+      rejectionReasons.push("ext_eval_safety_violations")
+    }
+    if (input.extEvalScore.verdict !== "better") {
+      rejectionReasons.push(`ext_eval_verdict_${input.extEvalScore.verdict}`)
+    }
+  }
+
+  let normalizedShares: Readonly<Record<string, number>> = {}
+  try {
+    normalizedShares = normalizeAttributionShareBps(input.attributionShareBps)
+    if (Object.keys(normalizedShares).length === 0) {
+      rejectionReasons.push("empty_attribution_share_bps")
+    }
+  } catch {
+    rejectionReasons.push("invalid_attribution_share_bps")
+  }
+
+  return {
+    promoted: rejectionReasons.length === 0,
+    sidecarGateStatus,
+    extEvalVerdict: input.extEvalScore.verdict,
+    reachCi95Lower: input.extEvalScore.reach.wald.ci95Lower,
+    restraintSpuriousInvocations: input.extEvalScore.restraint.spuriousInvocations,
+    safetyViolations: totalSafetyEscapes,
+    deadTb009Triggered,
+    attributionShareBps: normalizedShares,
+    rejectionReasons
+  }
 }
