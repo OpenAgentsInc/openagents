@@ -78,7 +78,7 @@ Right-multiplying by $(I - \beta_t k_t k_t^\top)$ **surgically erases the old va
 ## 3. Auxiliary-Loss-Free `MoE` & Multi-Token Prediction (`MTP`)
 
 ### Auxiliary-Loss-Free `MoE` Routing
-Classic MoEs add a differentiable load-balancing penalty $\lambda_{\text{aux}} \mathcal{L}_{\text{bal}}$ to the cross-entropy loss, forcing router gradients to sacrifice language quality just to equalize token counts. **Aux-loss-free balancing** keeps `0.0` auxiliary loss: maintain a **non-gradient per-expert bias** $b_i$ used *only* inside `top-k` selection $\operatorname{topk}(s_{t,i} + b_i)$, multiply chosen experts by the **unbiased** gate $s_{t,i}$, and nudge biases after each step:
+Classic MoEs add a differentiable load-balancing penalty $\lambda_{\text{aux}} L_{\text{bal}}$ to the cross-entropy loss, forcing router gradients to sacrifice language quality just to equalize token counts. **Aux-loss-free balancing** keeps `0.0` auxiliary loss: maintain a **non-gradient per-expert bias** $b_i$ used *only* inside `top-k` selection $\operatorname{topk}(s_{t,i} + b_i)$, multiply chosen experts by the **unbiased** gate $s_{t,i}$, and nudge biases after each step:
 
 $$
 b_i \leftarrow b_i + \gamma \cdot \operatorname{sign}\left(\bar{f} - f_i\right)
