@@ -264,20 +264,51 @@ function isRetryableSparkLeafSelectionError(message: string): boolean {
   return /failed to select leaves|no leaves available|leaf.*(?:locked|pending|swap)/i.test(message)
 }
 
+export function isProxyBlockedTransportError(message: string): boolean {
+  return (
+    /blocked by https_proxy/i.test(message) ||
+    /http proxy (?:blocked|authentication failed)/i.test(message) ||
+    /http proxy (?:connect )?tunnel to .* (?:failed|closed) before (?:tunnel|tls)/i.test(message) ||
+    /http proxy connect to .* failed with status (?:401|403|407|451)\b/i.test(message)
+  )
+}
+
+function isTransientSparkSyncError(message: string): boolean {
+  if (isProxyBlockedTransportError(message)) return false
+  return /socket hang up|econnreset|etimedout|timed out|epipe|connection error|transport error/i.test(
+    message
+  )
+}
+
+function formatSparkSyncFailureDetail(detail: string): string {
+  if (isProxyBlockedTransportError(detail)) {
+    return `Spark wallet sync blocked by HTTPS_PROXY (${detail}). Allowlist Spark endpoints (0.spark.lightspark.com, spark-operator.breez.technology, 2.spark.flashnet.xyz, nd1.breez.technology, breez.tips) in your proxy or NO_PROXY.`
+  }
+  return `Spark wallet sync failed: ${detail}`
+}
+
 async function syncWalletStrict(sdk: BreezSdkInstance): Promise<void> {
-  const syncRes = (await sdk.syncWallet({})) as
-    | {
-        readonly lastSyncError?:
-          | { readonly type?: string | undefined; readonly message?: string | undefined }
-          | undefined
-      }
-    | undefined
-  if (syncRes?.lastSyncError) {
+  const maxAttempts = 2
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const syncRes = (await sdk.syncWallet({})) as
+      | {
+          readonly lastSyncError?:
+            | { readonly type?: string | undefined; readonly message?: string | undefined }
+            | undefined
+        }
+      | undefined
+    if (!syncRes?.lastSyncError) {
+      return
+    }
     const detail =
       syncRes.lastSyncError.message ??
       syncRes.lastSyncError.type ??
       "Unknown Spark sync error"
-    throw new Error(`Spark wallet sync failed: ${detail}`)
+    if (attempt < maxAttempts && isTransientSparkSyncError(detail)) {
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      continue
+    }
+    throw new Error(formatSparkSyncFailureDetail(detail))
   }
 }
 
@@ -453,6 +484,8 @@ function isAmbiguousTransportError(error: unknown, message: string): boolean {
 }
 
 function mapSdkErrorCode(baseCode: string, error: unknown): string {
+  const rawMsg = error instanceof Error ? error.message : String(error)
+  if (isProxyBlockedTransportError(rawMsg)) return "proxy_blocked"
   const kind = extractSdkErrorKind(error)
   if (kind === "networkError") return "breez_network_error"
   if (kind === "insufficientFunds") return "insufficient_funds"

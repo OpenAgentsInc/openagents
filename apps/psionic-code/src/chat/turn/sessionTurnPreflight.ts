@@ -23,6 +23,7 @@ import {
   type ReasoningEffortProfile
 } from "../provider.ts"
 import type { StreamTurnOptions } from "../sessionTypes.ts"
+import { detectSecretsOrPii, isLocalEndpoint } from "../../systemone/router.ts"
 import { prepareSystemOnePreTurn, type PrefixAwareTurnLoopHost } from "../turnSystemOne.ts"
 import { upsertOrPrependLeadingSystemBlock } from "../zeroCoreWireHelpers.ts"
 import { toEngineProviderError } from "@openagentsinc/agent/psionic-engine/turn/chatTurnEventProjection.ts"
@@ -168,6 +169,20 @@ export function executeSessionTurnPreflightHooksAndSystemOne(ctx: {
         ctx.dynamicToolCandidates.length > 0 ||
         host.getEndpoint().model === "openagents")
     if (!shouldPrepareSystemOne) {
+      const currentEp = ctx.getActiveTurnEndpoint()
+      if (!isLocalEndpoint(currentEp)) {
+        const secretHits = detectSecretsOrPii(
+          `${userPrompt}\n${ctx.attachedPaths.length > 0 ? ctx.expandedPromptForModel : ""}`
+        )
+        if (secretHits.length > 0) {
+          const blockedErr = new ChatProviderError({
+            message: `Blocked cloud egress: prompt/context contains secrets_or_pii (${secretHits.join(", ")}).`,
+            provider: "systemone-security-wall"
+          })
+          ctx.onUnrecoverableTurnError(blockedErr)
+          return yield* Effect.fail(toEngineProviderError(blockedErr, currentEp.provider))
+        }
+      }
       return
     }
 

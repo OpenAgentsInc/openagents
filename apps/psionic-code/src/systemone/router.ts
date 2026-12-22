@@ -117,7 +117,10 @@ const SECRET_DETECTORS: ReadonlyArray<{ readonly kind: string; readonly pattern:
   { kind: "private_key_pem", pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/ },
   { kind: "openai_key", pattern: /\bsk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{20,}\b/ },
   { kind: "anthropic_key", pattern: /\bsk-ant-[A-Za-z0-9_-]{20,}\b/ },
-  { kind: "github_token", pattern: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/ },
+  {
+    kind: "github_token",
+    pattern: /\b(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/
+  },
   { kind: "aws_access_key", pattern: /\bAKIA[0-9A-Z]{16}\b/ },
   { kind: "slack_token", pattern: /\bxox[baprs]-[A-Za-z0-9-]{16,}\b/ },
   { kind: "openagents_key", pattern: /\boa_(?:live|secret|key)_[A-Za-z0-9_-]{16,}\b/ },
@@ -138,8 +141,21 @@ export function detectSecretsOrPii(text: string): ReadonlyArray<string> {
   return hits
 }
 
-function isLocalEndpoint(endpoint: { readonly provider: string; readonly baseUrl: string }): boolean {
-  if (endpoint.provider.startsWith("psionic-") || endpoint.provider === "local") return true
+export function isLocalEndpoint(endpoint: {
+  readonly provider: string
+  readonly baseUrl: string
+}): boolean {
+  const providerLow = endpoint.provider.trim().toLowerCase()
+  if (
+    providerLow === "openagents" ||
+    providerLow === "anthropic" ||
+    providerLow === "openai" ||
+    providerLow === "openrouter" ||
+    providerLow === "fireworks"
+  ) {
+    return false
+  }
+  if (providerLow.startsWith("psionic-") || providerLow === "local") return true
   try {
     const parsed = new URL(endpoint.baseUrl)
     return (
@@ -205,7 +221,7 @@ export const profileTaskDecision = (
     const combinedText = `${input.userPrompt}\n${input.attachedContext ?? ""}`
     const secretHits = detectSecretsOrPii(combinedText)
 
-    if (!settings.enabled || !endpoint) {
+    if (!settings.enabled || !endpoint || (secretHits.length > 0 && endpoint.source !== "local")) {
       return heuristicTaskProfile(input.userPrompt, secretHits)
     }
 
@@ -427,7 +443,11 @@ export const routeTaskExecution = (
 
     if (localOnlyWall) {
       // HARD SECURITY WALL: NEVER route secrets/PII to a cloud endpoint!
-      if (isLocalEndpoint(input.currentEndpoint)) {
+      if (effectiveMode === "cloud" && !isLocalEndpoint(input.currentEndpoint)) {
+        blockedCloudEgress = true
+        selectedTier = "local_fast"
+        reason = `Blocked cloud egress: prompt/context contains secrets_or_pii (${profile.matchedSecretKinds.join(", ") || "classifier"}) in --cloud mode.`
+      } else if (isLocalEndpoint(input.currentEndpoint)) {
         selectedEndpoint = input.currentEndpoint
         selectedTier =
           profile.complexity === "architecture_or_debug" || profile.complexity === "multi_file"

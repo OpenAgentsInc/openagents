@@ -164,6 +164,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
   const canFastAttachDaemon =
     options.server !== undefined ||
     (options.standalone !== true &&
+      options.mode === undefined &&
       options.fetchImpl === undefined &&
       !isBidirectional &&
       options.jsonSchema === undefined &&

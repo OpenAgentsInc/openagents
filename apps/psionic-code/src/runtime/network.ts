@@ -569,6 +569,51 @@ function incomingMessageToResponse(
   return attachMeta(new Response(stream, { status, statusText, headers }))
 }
 
+function redactProxyOrigin(proxyUrl: URL): string {
+  return `${proxyUrl.protocol}//${proxyUrl.host}`
+}
+
+const MAX_CONCURRENT_PROXY_TUNNELS_PER_AUTHORITY = 6
+const activeTunnelsByAuthority = new Map<
+  string,
+  { active: number; readonly queue: Array<() => void> }
+>()
+
+async function withProxyTunnelSlot<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  let state = activeTunnelsByAuthority.get(key)
+  if (!state) {
+    state = { active: 0, queue: [] }
+    activeTunnelsByAuthority.set(key, state)
+  }
+  if (state.active >= MAX_CONCURRENT_PROXY_TUNNELS_PER_AUTHORITY) {
+    await new Promise<void>((resolve) => {
+      state!.queue.push(resolve)
+    })
+  }
+  state.active += 1
+  try {
+    return await fn()
+  } finally {
+    state.active -= 1
+    const next = state.queue.shift()
+    if (next) {
+      next()
+    } else if (state.active === 0) {
+      activeTunnelsByAuthority.delete(key)
+    }
+  }
+}
+
+function isTransientTunnelHandshakeError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase()
+  return (
+    msg.includes("socket hang up") ||
+    msg.includes("econnreset") ||
+    msg.includes("epipe") ||
+    msg.includes("closed before")
+  )
+}
+
 function proxyAuthHeader(proxyUrl: URL): string | undefined {
   if (!proxyUrl.username && !proxyUrl.password) return undefined
   const creds = `${decodeURIComponent(proxyUrl.username)}:${decodeURIComponent(proxyUrl.password)}`
@@ -690,124 +735,218 @@ async function performSingleNodeHttpRequest(
   // Case 3: HTTPS request via HTTP CONNECT proxy tunnel
   const targetPort = targetUrl.port ? Number.parseInt(targetUrl.port, 10) : 443
   const connectAuthority = `${targetUrl.hostname}:${targetPort}`
+  const redactedProxy = redactProxyOrigin(proxyUrl)
+  const slotKey = `${redactedProxy}->${connectAuthority}`
 
-  return new Promise<Response>((resolve, reject) => {
-    let settled = false
-    let activeSocket: import("node:stream").Duplex | undefined
-    let activeTlsSocket: tls.TLSSocket | undefined
-    let activeInnerReq: http.ClientRequest | undefined
+  const establishTunnelAndSendOnce = (allowTunnelRetry: boolean): Promise<Response> =>
+    withProxyTunnelSlot(
+      slotKey,
+      () =>
+        new Promise<Response>((resolve, reject) => {
+          let settled = false
+          let tunnelPhase: "proxy_connect" | "proxy_tls" | "upstream_http" = "proxy_connect"
+          let activeSocket: import("node:stream").Duplex | undefined
+          let activeTlsSocket: tls.TLSSocket | undefined
+          let activeInnerReq: http.ClientRequest | undefined
 
-    const settleResolve = (response: Response): void => {
-      if (settled) return
-      settled = true
-      signal?.removeEventListener("abort", onAbort)
-      resolve(response)
-    }
-    const settleReject = (err: unknown): void => {
-      if (settled) return
-      settled = true
-      signal?.removeEventListener("abort", onAbort)
-      activeInnerReq?.destroy()
-      activeTlsSocket?.destroy()
-      activeSocket?.destroy()
-      reject(err)
-    }
-
-    const connectMod = proxyUrl.protocol === "https:" ? https : http
-    const connectReq = connectMod.request({
-      hostname: proxyUrl.hostname,
-      port: proxyPort,
-      method: "CONNECT",
-      path: connectAuthority,
-      agent: false,
-      headers: {
-        host: connectAuthority,
-        ...(proxyAuth ? { "proxy-authorization": proxyAuth } : {})
-      },
-      ...(proxyUrl.protocol === "https:" ? tlsReqOpts : {})
-    })
-
-    const onAbort = (): void => {
-      const err = toAbortError(signal)
-      connectReq.destroy(err)
-      activeInnerReq?.destroy(err)
-      activeTlsSocket?.destroy(err)
-      activeSocket?.destroy(err)
-      settleReject(err)
-    }
-    signal?.addEventListener("abort", onAbort, { once: true })
-
-    connectReq.on("error", settleReject)
-
-    // Some proxies emit a regular HTTP response (e.g. 407/403/502) instead of upgrading to CONNECT
-    connectReq.on("response", (proxyRes) => {
-      proxyRes.resume()
-      settleReject(
-        new Error(
-          `HTTP proxy CONNECT to ${connectAuthority} failed with status ${proxyRes.statusCode ?? "unknown"}`
-        )
-      )
-    })
-
-    connectReq.on("connect", (proxyRes, socket, head) => {
-      activeSocket = socket
-      if (proxyRes.statusCode !== 200) {
-        socket.destroy()
-        settleReject(
-          new Error(
-            `HTTP proxy CONNECT to ${connectAuthority} failed with status ${proxyRes.statusCode ?? "unknown"}`
-          )
-        )
-        return
-      }
-
-      if (signal?.aborted) {
-        socket.destroy()
-        settleReject(toAbortError(signal))
-        return
-      }
-
-      if (head && head.length > 0) {
-        socket.unshift(head)
-      }
-
-      socket.on("error", settleReject)
-
-      const tlsSocket = tls.connect({
-        socket,
-        servername: targetUrl.hostname,
-        ...tlsReqOpts
-      })
-      activeTlsSocket = tlsSocket
-      tlsSocket.on("error", settleReject)
-
-      const tunnelAgent = new https.Agent({ keepAlive: false })
-      tunnelAgent.createConnection = () => tlsSocket
-
-      const innerReq = https.request(
-        {
-          hostname: targetUrl.hostname,
-          port: targetPort,
-          method,
-          path: `${targetUrl.pathname}${targetUrl.search}`,
-          agent: tunnelAgent,
-          headers: {
-            host: targetUrl.host,
-            ...rawHeaders
+          const settleResolve = (response: Response): void => {
+            if (settled) return
+            settled = true
+            signal?.removeEventListener("abort", onAbort)
+            resolve(response)
           }
-        },
-        (res) => {
-          settleResolve(incomingMessageToResponse(res, method, targetUrl.toString(), redirected))
-        }
-      )
-      activeInnerReq = innerReq
-      innerReq.on("error", settleReject)
-      if (bodyBuf) innerReq.write(bodyBuf)
-      innerReq.end()
-    })
+          const settleReject = (err: unknown, alreadyFormatted = false): void => {
+            if (settled) return
+            settled = true
+            signal?.removeEventListener("abort", onAbort)
+            activeInnerReq?.destroy()
+            activeTlsSocket?.destroy()
+            activeSocket?.destroy()
 
-    connectReq.end()
-  })
+            if (err instanceof Error && err.name === "AbortError") {
+              reject(err)
+              return
+            }
+
+            if (
+              allowTunnelRetry &&
+              (tunnelPhase === "proxy_connect" || tunnelPhase === "proxy_tls") &&
+              !alreadyFormatted &&
+              isTransientTunnelHandshakeError(err) &&
+              !signal?.aborted
+            ) {
+              setTimeout(() => {
+                establishTunnelAndSendOnce(false).then(resolve, reject)
+              }, 80)
+              return
+            }
+
+            if (alreadyFormatted) {
+              reject(err)
+              return
+            }
+
+            const rawMsg = err instanceof Error ? err.message : String(err)
+            if (tunnelPhase === "proxy_connect") {
+              reject(
+                new Error(
+                  `HTTP proxy CONNECT tunnel to ${connectAuthority} via ${redactedProxy} failed before tunnel establishment (${rawMsg}) — proxy blocked or dropped egress to ${targetUrl.hostname}`
+                )
+              )
+              return
+            }
+            if (tunnelPhase === "proxy_tls") {
+              reject(
+                new Error(
+                  `HTTP proxy tunnel to ${connectAuthority} via ${redactedProxy} closed before TLS handshake completed (${rawMsg}) — proxy blocked or dropped egress to ${targetUrl.hostname}`
+                )
+              )
+              return
+            }
+            reject(
+              new Error(
+                `Upstream HTTPS request to ${connectAuthority} failed after proxy tunnel established: ${rawMsg}`
+              )
+            )
+          }
+
+          const connectMod = proxyUrl.protocol === "https:" ? https : http
+          const connectReq = connectMod.request({
+            hostname: proxyUrl.hostname,
+            port: proxyPort,
+            method: "CONNECT",
+            path: connectAuthority,
+            agent: false,
+            headers: {
+              host: connectAuthority,
+              ...(proxyAuth ? { "proxy-authorization": proxyAuth } : {})
+            },
+            ...(proxyUrl.protocol === "https:" ? tlsReqOpts : {})
+          })
+
+          const onAbort = (): void => {
+            const err = toAbortError(signal)
+            connectReq.destroy(err)
+            activeInnerReq?.destroy(err)
+            activeTlsSocket?.destroy(err)
+            activeSocket?.destroy(err)
+            settleReject(err, true)
+          }
+          signal?.addEventListener("abort", onAbort, { once: true })
+
+          connectReq.on("error", (err) => settleReject(err))
+
+          const rejectConnectStatus = (statusCode: number | undefined, statusMessage?: string): void => {
+            const code = statusCode ?? "unknown"
+            const reason = statusMessage ? ` ${statusMessage}` : ""
+            if (statusCode === 407) {
+              settleReject(
+                new Error(
+                  `HTTP proxy authentication failed (status 407${reason}) for ${connectAuthority} via ${redactedProxy} — check HTTPS_PROXY credentials`
+                ),
+                true
+              )
+              return
+            }
+            if (statusCode === 403 || statusCode === 401 || statusCode === 451) {
+              settleReject(
+                new Error(
+                  `HTTP proxy blocked CONNECT tunnel (status ${code}${reason}) to ${connectAuthority} via ${redactedProxy} — host ${targetUrl.hostname} is not allowlisted by proxy`
+                ),
+                true
+              )
+              return
+            }
+            settleReject(
+              new Error(
+                `HTTP proxy CONNECT to ${connectAuthority} via ${redactedProxy} failed with status ${code}${reason}`
+              ),
+              true
+            )
+          }
+
+          // Some proxies emit a regular HTTP response (e.g. 407/403/502) instead of upgrading to CONNECT
+          connectReq.on("response", (proxyRes) => {
+            proxyRes.resume()
+            rejectConnectStatus(proxyRes.statusCode, proxyRes.statusMessage)
+          })
+
+          connectReq.on("connect", (proxyRes, socket, head) => {
+            activeSocket = socket
+            if (proxyRes.statusCode !== 200) {
+              socket.destroy()
+              rejectConnectStatus(proxyRes.statusCode, proxyRes.statusMessage)
+              return
+            }
+
+            if (signal?.aborted) {
+              socket.destroy()
+              settleReject(toAbortError(signal), true)
+              return
+            }
+
+            if (head && head.length > 0) {
+              socket.unshift(head)
+            }
+
+            tunnelPhase = "proxy_tls"
+            if ("setNoDelay" in socket && typeof socket.setNoDelay === "function") {
+              socket.setNoDelay(true)
+            }
+            socket.on("error", (err) => settleReject(err))
+
+            const tlsSocket = tls.connect({
+              socket,
+              servername: targetUrl.hostname,
+              ALPNProtocols: ["http/1.1"],
+              ...tlsReqOpts
+            })
+            activeTlsSocket = tlsSocket
+            tlsSocket.on("error", (err) => settleReject(err))
+
+            tlsSocket.once("secureConnect", () => {
+              if (settled) return
+              if (signal?.aborted) {
+                tlsSocket.destroy()
+                settleReject(toAbortError(signal), true)
+                return
+              }
+              tunnelPhase = "upstream_http"
+
+              const tunnelAgent = new https.Agent({ keepAlive: false })
+              tunnelAgent.createConnection = () => tlsSocket
+
+              const innerReq = https.request(
+                {
+                  hostname: targetUrl.hostname,
+                  port: targetPort,
+                  method,
+                  path: `${targetUrl.pathname}${targetUrl.search}`,
+                  agent: tunnelAgent,
+                  headers: {
+                    host: targetUrl.host,
+                    connection: "close",
+                    ...rawHeaders
+                  }
+                },
+                (res) => {
+                  settleResolve(
+                    incomingMessageToResponse(res, method, targetUrl.toString(), redirected)
+                  )
+                }
+              )
+              activeInnerReq = innerReq
+              innerReq.on("error", (err) => settleReject(err))
+              if (bodyBuf && bodyBuf.byteLength > 0) innerReq.write(bodyBuf)
+              innerReq.end()
+            })
+          })
+
+          connectReq.end()
+        })
+    )
+
+  return establishTunnelAndSendOnce(true)
 }
 
 async function performNodeHttpRequest(
@@ -828,10 +967,18 @@ async function performNodeHttpRequest(
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     const rawHeaders: Record<string, string> = {}
     headers.forEach((value, key) => {
+      // Strip HTTP/2-only `TE: trailers` (WHATWG forbidden request header emitted by
+      // tonic-web-wasm-client on gRPC-Web calls) so strict RFC 9112 / Envoy HTTP/1.1
+      // proxies & gateways never reset the connection (#15027, #15028).
+      if (key.toLowerCase() === "te" && value.trim().toLowerCase() === "trailers") {
+        return
+      }
       rawHeaders[key] = value
     })
     if (bodyBuf && !headers.has("content-length")) {
       rawHeaders["content-length"] = String(bodyBuf.byteLength)
+    } else if (!bodyBuf && (method === "POST" || method === "PUT") && !headers.has("content-length")) {
+      rawHeaders["content-length"] = "0"
     }
 
     const res = await performSingleNodeHttpRequest(

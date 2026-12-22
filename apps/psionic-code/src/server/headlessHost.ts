@@ -33,6 +33,7 @@ import { listAutoConnectablePluginMcpServerNames } from "../plugins/mcpLoader.ts
 import { SIGNAL_EXIT_CODES, ShutdownCoordinator, type ShutdownSignal } from "../runtime/shutdown.ts"
 import { resolveWorkspaceTrustGate } from "../runtime/trust.ts"
 import { loadPolicyManifestFile, type PolicyManifest } from "../systemone/manifest.ts"
+import { detectSecretsOrPii } from "../systemone/router.ts"
 import type {
   HeadlessBudgetAbortPhase,
   HeadlessBudgetState,
@@ -183,9 +184,23 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     }
     const combinedPrompt = combinePromptWithStdin(options.prompt, stdinText)
 
+    if (options.mode === "cloud" && combinedPrompt.trim().length > 0) {
+      const preflightSecretHits = detectSecretsOrPii(combinedPrompt)
+      if (preflightSecretHits.length > 0) {
+        return emitEarlyError(
+          1,
+          `Blocked cloud egress: prompt/context contains secrets_or_pii (${preflightSecretHits.join(", ")}).`,
+          "blocked_cloud_egress",
+          "openagents",
+          options.model ?? "openagents/pq4a"
+        )
+      }
+    }
+
     const canRouteViaDaemon =
       options.server !== undefined ||
       (options.standalone !== true &&
+        options.mode === undefined &&
         options.fetchImpl === undefined &&
         !isBidirectional &&
         options.jsonSchema === undefined &&
@@ -1244,7 +1259,13 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           }
         }
 
-        const PREFLIGHT_MIN_OUTPUT_TOKENS = 64
+        const activePreflightModel = session.getEndpoint().model.toLowerCase()
+        const isReasoningCloudModel =
+          options.estimateCostUsd === undefined &&
+          (activePreflightModel.includes("pq4a") ||
+            activePreflightModel.includes("glimmer") ||
+            activePreflightModel.includes("deepseek"))
+        const PREFLIGHT_MIN_OUTPUT_TOKENS = isReasoningCloudModel ? 256 : 64
         const statsBefore = session.getExportStats()
         const modelRoundsBeforeTurn = session.getExecutedModelRounds()
         const spentBeforeTurnUsd = computeCostUsd(

@@ -686,7 +686,10 @@ export function estimateUsageCostUsd(
   let inputPerMillion = 2.5
   let outputPerMillion = 10.0
 
-  if (lower.startsWith("local/") || lower.startsWith("psionic/") || lower === "pq4a") {
+  if (
+    !lower.startsWith("openagents/") &&
+    (lower.startsWith("local/") || lower.startsWith("psionic/") || lower === "pq4a")
+  ) {
     return 0
   } else if (lower.includes("helium")) {
     inputPerMillion = 1.35
@@ -698,8 +701,11 @@ export function estimateUsageCostUsd(
     inputPerMillion = 0.5
     outputPerMillion = 2.0
   } else if (lower.includes("pq4a")) {
-    inputPerMillion = 0.0216
-    outputPerMillion = 0.1296
+    inputPerMillion = 0.027
+    outputPerMillion = 0.162
+  } else if (lower.includes("glimmer")) {
+    inputPerMillion = 0.15
+    outputPerMillion = 0.6
   }
 
   const safeIn = Math.max(0, Number.isFinite(inputTokens) ? inputTokens : 0)
