@@ -219,6 +219,25 @@ export function buildBitcoinOnlySparkConfig<T extends object = BreezSdkTypes.Con
     }
   }
 
+  // Disable background SSP leaf-swap auto-optimization (#15014): short-lived CLI
+  // processes (earn sell, wallet status --sync) disconnect & exit seconds after
+  // receiving a Spark transfer, which orphans `purpose = 'Swap'` rows in
+  // `brz_tree_reservations` and locks freshly received leaves for 5 minutes
+  // (`Failed to select leaves after all retries`). On-demand leaf splitting inside
+  // `sendPayment` still runs synchronously whenever a payment needs smaller leaves.
+  const leafOpt = raw["leafOptimizationConfig"]
+  if (typeof leafOpt === "object" && leafOpt !== null) {
+    raw["leafOptimizationConfig"] = {
+      ...(leafOpt as Record<string, unknown>),
+      autoEnabled: false
+    }
+  } else {
+    raw["leafOptimizationConfig"] = {
+      autoEnabled: false,
+      multiplicity: 1
+    }
+  }
+
   const apiKey = options.apiKey?.trim() || undefined
   if (apiKey) {
     raw["apiKey"] = apiKey

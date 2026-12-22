@@ -4,6 +4,7 @@ import * as path from "node:path"
 import * as Effect from "effect/Effect"
 import { afterEach, describe, expect, it } from "vitest"
 import {
+  buildBitcoinOnlySparkConfig,
   createSparkWalletClient,
   type BreezSdkInstance,
   type BreezSdkModule
@@ -25,6 +26,20 @@ afterEach(() => {
 })
 
 describe("Issue #15014: Spark wallet send syncs leaf tree & retries leaf selection safely", () => {
+  it("disables background leafOptimizationConfig.autoEnabled so short-lived CLI processes never orphan Swap reservations", () => {
+    const cfg = buildBitcoinOnlySparkConfig(
+      (network) => ({
+        network,
+        leafOptimizationConfig: { autoEnabled: true, multiplicity: 1 },
+        tokenOptimizationConfig: { autoEnabled: true, targetOutputCount: 5, minOutputsThreshold: 50 }
+      }),
+      { network: "mainnet" }
+    )
+    expect(cfg.leafOptimizationConfig.autoEnabled).toBe(false)
+    expect(cfg.leafOptimizationConfig.multiplicity).toBe(1)
+    expect(cfg.tokenOptimizationConfig.autoEnabled).toBe(false)
+  })
+
   it("calls syncWallet before prepareSendPayment and retries once on leaf-selection error", async () => {
     const homeDir = makeTmpDir()
     const walletDir = path.join(homeDir, ".openagents", "wallet")
