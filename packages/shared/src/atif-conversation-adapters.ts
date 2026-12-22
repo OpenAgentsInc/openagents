@@ -18,6 +18,7 @@ import {
   type AtifStep,
   type AtifTokenProviderFlavor
 } from "./atif-v2-types.ts"
+import { sha256Hex } from "./sha256.ts"
 
 const decodeAtifAdapterJsonUnknownOption = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Unknown)
@@ -104,6 +105,50 @@ export const stringifyUnknown = (value: unknown): string => {
   } catch {
     return String(value)
   }
+}
+
+/** Deterministic epoch fallback (`1970-01-01T00:00:00.000Z`) when source logs omit timestamps (#15032). */
+export const DETERMINISTIC_FALLBACK_EPOCH_MS = 0
+
+/**
+ * Derive a deterministic content-based session/trajectory identifier (`<prefix>_<20-hex>`)
+ * from normalized ATIF steps so rescans and `earn import` copies never mint non-deterministic
+ * `Date.now()` IDs (#15032).
+ */
+export const deriveDeterministicSessionId = (
+  prefix: string,
+  steps: ReadonlyArray<RawAtifStep>,
+  extraSeed?: string
+): string => {
+  const canonicalPayload = JSON.stringify({
+    prefix,
+    ...(extraSeed ? { extraSeed } : {}),
+    steps: steps.map((s) => ({
+      source: s.source,
+      message: s.message,
+      ...(s.reasoning_content ? { reasoning: s.reasoning_content } : {}),
+      ...(s.model_name ? { model: s.model_name } : {}),
+      ...(s.tool_calls
+        ? {
+            tool_calls: s.tool_calls.map((tc) => ({
+              id: tc.tool_call_id,
+              name: tc.function_name,
+              args: tc.arguments
+            }))
+          }
+        : {}),
+      ...(s.observation?.results
+        ? {
+            obs: s.observation.results.map((r) => ({
+              id: r.source_call_id ?? "",
+              content: r.content,
+              err: r.is_error === true
+            }))
+          }
+        : {})
+    }))
+  })
+  return `${prefix}_${sha256Hex(canonicalPayload).slice(0, 20)}`
 }
 
 export const parseTimestampMs = (raw: unknown, fallbackMs: number): number => {
@@ -586,7 +631,7 @@ export const normalizeFlatAtifJsonlIfNeeded = (rawText: string, nowMs: number): 
   const sessionId =
     asNonEmptyString(first["trajectory_id"]) ??
     asNonEmptyString(first["session_id"]) ??
-    `atif_${nowMs}`
+    `atif_${sha256Hex(rawText.trim()).slice(0, 20)}`
   const agentObj = isRecord(first["agent"]) ? first["agent"] : null
   const extraObj = isRecord(first["extra"]) ? first["extra"] : null
   const sessionRec = {
@@ -619,7 +664,7 @@ export const convertClaudeJsonlToAtif = (rawText: string, nowMs: number): string
   const records = parseJsonlRecords(rawText)
   if (records.length === 0) return null
   const steps: Array<RawAtifStep> = []
-  let sessionId = `claude_${nowMs}`
+  let sessionId: string | undefined
   let cwd: string | undefined
   let modelName: string | undefined
   let startedAtMs = nowMs
@@ -703,7 +748,7 @@ export const convertClaudeJsonlToAtif = (rawText: string, nowMs: number): string
   if (steps.length === 0) return null
   return buildCanonicalAtifFromSteps({
     source: "claude",
-    sessionId,
+    sessionId: sessionId ?? deriveDeterministicSessionId("claude", steps),
     cwd,
     agentName: "claude-code",
     modelName,
@@ -717,7 +762,7 @@ export const convertCodexJsonlToAtif = (rawText: string, nowMs: number): string 
   const records = parseJsonlRecords(rawText)
   if (records.length === 0) return null
   const steps: Array<RawAtifStep> = []
-  let sessionId = `codex_${nowMs}`
+  let sessionId: string | undefined
   let cwd: string | undefined
   let modelName: string | undefined
   let startedAtMs = nowMs
@@ -846,7 +891,7 @@ export const convertCodexJsonlToAtif = (rawText: string, nowMs: number): string 
   if (steps.length === 0) return null
   return buildCanonicalAtifFromSteps({
     source: "codex",
-    sessionId,
+    sessionId: sessionId ?? deriveDeterministicSessionId("codex", steps),
     cwd,
     agentName: "codex",
     modelName,
@@ -962,7 +1007,7 @@ export const convertAntigravityJsonlToAtif = (rawText: string, nowMs: number): s
   const records = parseJsonlRecords(rawText)
   if (records.length === 0) return null
   const steps: Array<RawAtifStep> = []
-  let sessionId = `antigravity_${nowMs}`
+  let sessionId: string | undefined
   let modelName: string | undefined
   let startedAtMs = nowMs
   let endedAtMs = nowMs
@@ -1114,7 +1159,7 @@ export const convertAntigravityJsonlToAtif = (rawText: string, nowMs: number): s
   if (steps.length === 0) return null
   return buildCanonicalAtifFromSteps({
     source: "antigravity",
-    sessionId,
+    sessionId: sessionId ?? deriveDeterministicSessionId("antigravity", steps),
     agentName: "antigravity",
     modelName,
     steps,
@@ -1138,7 +1183,7 @@ export const convertOpenAgentsOrMessagesJsonToAtif = (
   if (!rawMessages) return null
 
   const steps: Array<RawAtifStep> = []
-  const sessionId = asNonEmptyString(root?.["sessionId"]) ?? asNonEmptyString(root?.["id"]) ?? `import_${nowMs}`
+  const explicitSessionId = asNonEmptyString(root?.["sessionId"]) ?? asNonEmptyString(root?.["id"])
   const title = asNonEmptyString(root?.["title"])
   const cwd = asNonEmptyString(root?.["cwd"]) ?? asNonEmptyString(root?.["workspace"])
   const modelName = asNonEmptyString(root?.["model"])
@@ -1204,7 +1249,7 @@ export const convertOpenAgentsOrMessagesJsonToAtif = (
   if (steps.length === 0) return null
   return buildCanonicalAtifFromSteps({
     source: format === "openagents_json" ? "openagents" : "custom",
-    sessionId,
+    sessionId: explicitSessionId ?? deriveDeterministicSessionId("import", steps),
     title,
     cwd,
     agentName: format === "openagents_json" ? "openagents" : "imported",

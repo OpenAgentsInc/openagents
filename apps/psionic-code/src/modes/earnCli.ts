@@ -353,10 +353,29 @@ export async function runEarnCli(
         await controller.executeTool("earn_negotiate_dave", { visibility, attribution })
       ) as Record<string, unknown>
       const pending = controller.getPendingOffer()
-      if (negRaw["ok"] === false || !pending) {
-        const msg = String(negRaw["error"] ?? "Negotiation with Sovereign Agent Dave failed.")
+      const acceptedCount = pending
+        ? pending.quote.perTraceOffers.filter((o) => o.accepted).length
+        : Number(negRaw["acceptedCount"] ?? 0)
+      if (
+        negRaw["ok"] === false ||
+        !pending ||
+        acceptedCount === 0 ||
+        pending.totalPayoutSats <= 0
+      ) {
+        const code =
+          typeof negRaw["code"] === "string" && negRaw["code"].length > 0
+            ? negRaw["code"]
+            : acceptedCount === 0 || (pending?.totalPayoutSats ?? 0) <= 0
+              ? "no_accepted_traces"
+              : "negotiate_failed"
+        const msg = String(
+          negRaw["error"] ??
+            (code === "no_accepted_traces"
+              ? "Dave accepted 0 traces (0 sats) — traces were already sold or rejected."
+              : "Negotiation with Sovereign Agent Dave failed.")
+        )
         if (parsed.json) {
-          out(`${JSON.stringify({ ok: false, code: "negotiate_failed", error: msg, negotiate: negRaw }, null, 2)}\n`)
+          out(`${JSON.stringify({ ok: false, code, error: msg, negotiate: negRaw }, null, 2)}\n`)
         } else {
           err(`Earn sell negotiation failed: ${msg}\n`)
         }

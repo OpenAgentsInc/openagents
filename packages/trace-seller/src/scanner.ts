@@ -194,7 +194,7 @@ const tryConvertNativePsionicTranscript = (
 
   let sessionId = fallbackSessionId
   let modelName = "psionic-code"
-  let createdAt = new Date().toISOString()
+  let createdAt = "1970-01-01T00:00:00.000Z"
   const steps: Array<AtifStep> = []
 
   type PendingToolRound = {
@@ -341,7 +341,7 @@ const tryConvertNativePsionicTranscript = (
   if (steps.length === 0) return null
 
   const trajectoryId = `traj_${sha256Hex(`${sessionId}:${steps.length}`).slice(0, 20)}`
-  const normCreated = normalizeUtcRfc3339(createdAt) ?? new Date().toISOString()
+  const normCreated = normalizeUtcRfc3339(createdAt) ?? "1970-01-01T00:00:00Z"
   const v2Records = buildConsolidatedTrajectoriesDocument({
     createTime: normCreated,
     sessions: [{ sessionId, session: {} }],
@@ -405,7 +405,7 @@ export const coerceSessionFileToAtifString = (
   const steps: Array<AtifStep> = []
   let sessionId = fallbackSessionId
   let modelName = "psionic-code"
-  let createdAt = new Date().toISOString()
+  let createdAt = "1970-01-01T00:00:00.000Z"
 
   for (const line of lines) {
     let rec: Record<string, unknown> | undefined
@@ -531,7 +531,7 @@ export const coerceSessionFileToAtifString = (
 
   if (steps.length === 0) return null
   const trajectoryId = `traj_${sha256Hex(`${sessionId}:${steps.length}`).slice(0, 20)}`
-  const normCreated = normalizeUtcRfc3339(createdAt) ?? new Date().toISOString()
+  const normCreated = normalizeUtcRfc3339(createdAt) ?? "1970-01-01T00:00:00Z"
   const v2Records = buildConsolidatedTrajectoriesDocument({
     createTime: normCreated,
     sessions: [

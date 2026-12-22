@@ -854,6 +854,31 @@ export class EarnToolController {
               sellerPubkeyHex: identity.pubkeyHex,
               sellerSparkAddress: sparkAddress
             })
+            const acceptedCount = res.quote.perTraceOffers.filter((o) => o.accepted).length
+            if (acceptedCount === 0 || res.quote.totalPayoutSats <= 0) {
+              this.pendingOffer = null
+              this.opts.onPendingOfferChanged?.(null)
+              const rejectReasons = Array.from(
+                new Set(
+                  res.quote.perTraceOffers
+                    .map((o) => o.rejectionReason)
+                    .filter((r): r is string => typeof r === "string" && r.trim().length > 0)
+                )
+              )
+              const reasonSuffix = rejectReasons.length > 0 ? ` (${rejectReasons.join("; ")})` : ""
+              const offeredCount = res.quote.perTraceOffers.length || this.preparedCache.length
+              return JSON.stringify({
+                ok: false,
+                code: "no_accepted_traces",
+                error: `Dave accepted 0/${offeredCount} trace(s) (0 sats)${reasonSuffix} — traces were already sold or rejected.`,
+                quoteId: res.quote.quoteId,
+                daveNpub: res.daveNpub,
+                traceCount: this.preparedCache.length,
+                acceptedCount: 0,
+                totalPayoutSats: res.quote.totalPayoutSats,
+                offerCard: res.offerCardText
+              })
+            }
             const redactionsApplied = this.preparedCache.reduce(
               (acc, b) =>
                 acc +
@@ -958,6 +983,31 @@ export class EarnToolController {
             relayUrls: this.opts.relayUrls
           })
           const offerCardText = formatDaveOfferCard(offer)
+          const acceptedCount = offer.quote.perTraceOffers.filter((o) => o.accepted).length
+          if (acceptedCount === 0 || offer.quote.totalPayoutSats <= 0) {
+            this.pendingOffer = null
+            this.opts.onPendingOfferChanged?.(null)
+            const rejectReasons = Array.from(
+              new Set(
+                offer.quote.perTraceOffers
+                  .map((o) => o.rejectionReason)
+                  .filter((r): r is string => typeof r === "string" && r.trim().length > 0)
+              )
+            )
+            const reasonSuffix = rejectReasons.length > 0 ? ` (${rejectReasons.join("; ")})` : ""
+            const offeredCount = offer.quote.perTraceOffers.length || this.preparedCache.length
+            return JSON.stringify({
+              ok: false,
+              code: "no_accepted_traces",
+              error: `Dave accepted 0/${offeredCount} trace(s) (0 sats)${reasonSuffix} — traces were already sold or rejected.`,
+              quoteId: offer.quote.quoteId,
+              daveNpub: offer.daveNpub,
+              traceCount: this.preparedCache.length,
+              acceptedCount: 0,
+              totalPayoutSats: offer.quote.totalPayoutSats,
+              offerCard: offerCardText
+            })
+          }
           const redactionsApplied = this.preparedCache.reduce(
             (acc, b) =>
               acc +

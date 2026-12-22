@@ -308,4 +308,53 @@ describe("Universal Foreign-Agent -> ATIF-v2.0 Converters (#14980)", () => {
       }
     )
   )
+
+  it("derives deterministic content-based trajectoryId and fallback timestamps across rescans when input omits session_id and timestamps (#15032)", () => {
+    const hermesNoTs = [
+      JSON.stringify({ role: "user", content: "Inspect server.ts and run tests" }),
+      JSON.stringify({
+        role: "assistant",
+        content: "",
+        tool_calls: [{ id: "c1", function: { name: "read", arguments: '{"path":"src/server.ts"}' } }]
+      }),
+      JSON.stringify({ role: "tool", tool_call_id: "c1", content: "export const start = () => {}" }),
+      JSON.stringify({
+        role: "assistant",
+        content: "",
+        tool_calls: [{ id: "c2", function: { name: "bash", arguments: '{"command":"pnpm test"}' } }]
+      }),
+      JSON.stringify({ role: "tool", tool_call_id: "c2", content: "PASS 4/4" }),
+      JSON.stringify({ role: "assistant", content: "All 4 tests passed." })
+    ].join("\n")
+
+    const first = convertAnyConversationToAtifJsonl(hermesNoTs)
+    const second = convertAnyConversationToAtifJsonl(hermesNoTs)
+    expect(first).not.toBeNull()
+    expect(second).not.toBeNull()
+    expect(first!.canonicalAtifJsonl).toBe(second!.canonicalAtifJsonl)
+
+    const feat1 = extractAtifValuationFeatures(first!.canonicalAtifJsonl)
+    const feat2 = extractAtifValuationFeatures(second!.canonicalAtifJsonl)
+    expect(feat1.trajectoryId).toMatch(/^hermes_[0-9a-f]{20}$/)
+    expect(feat1.trajectoryId).toBe(feat2.trajectoryId)
+    expect(feat1.stepsDigest).toBe(feat2.stepsDigest)
+
+    // Even when explicit different nowMs values are passed, trajectoryId remains content-based & deterministic
+    const explicitA = convertAnyConversationToAtifJsonl(hermesNoTs, 1_700_000_000_000)
+    const explicitB = convertAnyConversationToAtifJsonl(hermesNoTs, 1_800_000_000_000)
+    expect(extractAtifValuationFeatures(explicitA!.canonicalAtifJsonl).trajectoryId).toBe(feat1.trajectoryId)
+    expect(extractAtifValuationFeatures(explicitB!.canonicalAtifJsonl).trajectoryId).toBe(feat1.trajectoryId)
+
+    // Cline & Cursor without session_id or timestamps also produce deterministic content-based IDs & digests
+    const clineNoTs = JSON.stringify([
+      { role: "user", content: [{ type: "text", text: "Fix parser" }] },
+      { role: "assistant", content: [{ type: "tool_use", id: "cl1", name: "read", input: { path: "p.ts" } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "cl1", content: "ok" }] },
+      { role: "assistant", content: [{ type: "text", text: "Fixed." }] }
+    ])
+    const clA = convertAnyConversationToAtifJsonl(clineNoTs)
+    const clB = convertAnyConversationToAtifJsonl(clineNoTs)
+    expect(clA!.canonicalAtifJsonl).toBe(clB!.canonicalAtifJsonl)
+    expect(extractAtifValuationFeatures(clA!.canonicalAtifJsonl).trajectoryId).toMatch(/^cline_[0-9a-f]{20}$/)
+  })
 })

@@ -17,6 +17,7 @@ import {
   asFiniteNumber,
   asNonEmptyString,
   buildCanonicalAtifFromSteps,
+  deriveDeterministicSessionId,
   extractTextFromContentBlocks,
   isRecord,
   isoFromMs,
@@ -282,7 +283,7 @@ export const convertChatGptConversationObjectToAtif = (
     asNonEmptyString(conv["conversation_id"]) ??
     asNonEmptyString(conv["id"]) ??
     fallbackId ??
-    `chatgpt_${nowMs}`
+    deriveDeterministicSessionId("chatgpt", steps)
   const title = asNonEmptyString(conv["title"])
 
   return buildCanonicalAtifFromSteps({
@@ -307,7 +308,7 @@ export const convertChatGptJsonToAtif = (rawText: string, nowMs: number): string
     for (let i = 0; i < parsed.length; i += 1) {
       const item = parsed[i]
       if (!isRecord(item)) continue
-      const converted = convertChatGptConversationObjectToAtif(item, nowMs, `chatgpt_${nowMs}_${i}`)
+      const converted = convertChatGptConversationObjectToAtif(item, nowMs)
       if (converted) return converted
     }
   }
@@ -430,7 +431,7 @@ export const convertClaudeExportObjectToAtif = (
     asNonEmptyString(conv["localSessionId"]) ??
     asNonEmptyString(conv["id"]) ??
     fallbackId ??
-    `claude_export_${nowMs}`
+    deriveDeterministicSessionId("claude_export", steps)
   const title = asNonEmptyString(conv["name"]) ?? asNonEmptyString(conv["title"])
   const cwd = asNonEmptyString(conv["cwd"]) ?? asNonEmptyString(conv["workingDirectory"])
 
@@ -457,7 +458,7 @@ export const convertClaudeExportJsonToAtif = (rawText: string, nowMs: number): s
     for (let i = 0; i < parsed.length; i += 1) {
       const item = parsed[i]
       if (!isRecord(item)) continue
-      const converted = convertClaudeExportObjectToAtif(item, nowMs, `claude_export_${nowMs}_${i}`)
+      const converted = convertClaudeExportObjectToAtif(item, nowMs)
       if (converted) return converted
     }
   }
@@ -605,7 +606,7 @@ export const convertHermesJsonlToAtif = (rawText: string, nowMs: number): string
   return buildCanonicalAtifFromSteps({
     source: "custom",
     sourceAgent: "hermes",
-    sessionId: sessionId ?? `hermes_${nowMs}`,
+    sessionId: sessionId ?? deriveDeterministicSessionId("hermes", steps),
     title,
     cwd,
     agentName: "hermes",
@@ -769,7 +770,7 @@ export const convertGrokJsonlToAtif = (rawText: string, nowMs: number): string |
   return buildCanonicalAtifFromSteps({
     source: "custom",
     sourceAgent: "grok-build",
-    sessionId: sessionId ?? `grok_${nowMs}`,
+    sessionId: sessionId ?? deriveDeterministicSessionId("grok", steps),
     cwd,
     agentName: "grok-build",
     modelName,
@@ -887,7 +888,7 @@ export const convertGeminiCliJsonToAtif = (rawText: string, nowMs: number): stri
   return buildCanonicalAtifFromSteps({
     source: "custom",
     sourceAgent: "gemini-cli",
-    sessionId: asNonEmptyString(parsed["sessionId"]) ?? `gemini_${nowMs}`,
+    sessionId: asNonEmptyString(parsed["sessionId"]) ?? deriveDeterministicSessionId("gemini", steps),
     agentName: "gemini-cli",
     modelName,
     steps,
@@ -986,7 +987,7 @@ export const convertCursorTranscriptToAtif = (rawText: string, nowMs: number): s
   return buildCanonicalAtifFromSteps({
     source: "custom",
     sourceAgent: "cursor",
-    sessionId: sessionId ?? `cursor_${nowMs}`,
+    sessionId: sessionId ?? deriveDeterministicSessionId("cursor", steps),
     title,
     agentName: "cursor",
     steps,
@@ -1045,7 +1046,7 @@ export const convertClineJsonToAtif = (rawText: string, nowMs: number): string |
   return buildCanonicalAtifFromSteps({
     source: "custom",
     sourceAgent: "cline",
-    sessionId: `cline_${nowMs}`,
+    sessionId: deriveDeterministicSessionId("cline", steps),
     agentName: "cline",
     steps,
     startedAtMs,

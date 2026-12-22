@@ -132,6 +132,7 @@ import {
   convertClaudeJsonlToAtif,
   convertCodexJsonlToAtif,
   convertOpenAgentsOrMessagesJsonToAtif,
+  DETERMINISTIC_FALLBACK_EPOCH_MS,
   detectConversationImportFormat,
   isRecord,
   normalizeFlatAtifJsonlIfNeeded,
@@ -807,6 +808,7 @@ export const convertConversationImport = (
   }
 
   const nowMs = opts.nowMs ?? Date.now()
+  const atifFallbackMs = opts.nowMs ?? DETERMINISTIC_FALLBACK_EPOCH_MS
   const redact = opts.redact !== false
   const requestedFormat = opts.format ?? "auto"
   const detectedFormat: DetectedImportFormat | null =
@@ -843,7 +845,7 @@ export const convertConversationImport = (
 
   switch (detectedFormat) {
     case "atif_jsonl":
-      atifInput = normalizeFlatAtifJsonlIfNeeded(preparedText, nowMs)
+      atifInput = normalizeFlatAtifJsonlIfNeeded(preparedText, atifFallbackMs)
       defaultSource = "custom"
       break
     case "atif_json":
@@ -851,48 +853,48 @@ export const convertConversationImport = (
       defaultSource = "custom"
       break
     case "claude_jsonl":
-      atifInput = convertClaudeJsonlToAtif(preparedText, nowMs)
+      atifInput = convertClaudeJsonlToAtif(preparedText, atifFallbackMs)
       defaultSource = "claude"
       break
     case "claude_export_json":
-      atifInput = convertClaudeExportJsonToAtif(preparedText, nowMs)
+      atifInput = convertClaudeExportJsonToAtif(preparedText, atifFallbackMs)
       defaultSource = "claude"
       break
     case "codex_jsonl":
-      atifInput = convertCodexJsonlToAtif(preparedText, nowMs)
+      atifInput = convertCodexJsonlToAtif(preparedText, atifFallbackMs)
       defaultSource = "codex"
       break
     case "chatgpt_json":
-      atifInput = convertChatGptJsonToAtif(preparedText, nowMs)
+      atifInput = convertChatGptJsonToAtif(preparedText, atifFallbackMs)
       defaultSource = defaultSourceForForeignFormat(detectedFormat)
       break
     case "hermes_jsonl":
-      atifInput = convertHermesJsonlToAtif(preparedText, nowMs)
+      atifInput = convertHermesJsonlToAtif(preparedText, atifFallbackMs)
       defaultSource = defaultSourceForForeignFormat(detectedFormat)
       break
     case "grok_jsonl":
-      atifInput = convertGrokJsonlToAtif(preparedText, nowMs)
+      atifInput = convertGrokJsonlToAtif(preparedText, atifFallbackMs)
       defaultSource = defaultSourceForForeignFormat(detectedFormat)
       break
     case "gemini_cli_json":
-      atifInput = convertGeminiCliJsonToAtif(preparedText, nowMs)
+      atifInput = convertGeminiCliJsonToAtif(preparedText, atifFallbackMs)
       defaultSource = defaultSourceForForeignFormat(detectedFormat)
       break
     case "cursor_jsonl":
-      atifInput = convertCursorTranscriptToAtif(preparedText, nowMs)
+      atifInput = convertCursorTranscriptToAtif(preparedText, atifFallbackMs)
       defaultSource = defaultSourceForForeignFormat(detectedFormat)
       break
     case "cline_json":
-      atifInput = convertClineJsonToAtif(preparedText, nowMs)
+      atifInput = convertClineJsonToAtif(preparedText, atifFallbackMs)
       defaultSource = defaultSourceForForeignFormat(detectedFormat)
       break
     case "antigravity_jsonl":
-      atifInput = convertAntigravityJsonlToAtif(preparedText, nowMs)
+      atifInput = convertAntigravityJsonlToAtif(preparedText, atifFallbackMs)
       defaultSource = "antigravity"
       break
     case "openagents_json":
     case "messages_json":
-      atifInput = convertOpenAgentsOrMessagesJsonToAtif(preparedText, detectedFormat, nowMs)
+      atifInput = convertOpenAgentsOrMessagesJsonToAtif(preparedText, detectedFormat, atifFallbackMs)
       defaultSource = detectedFormat === "openagents_json" ? "openagents" : "custom"
       break
   }
@@ -1027,7 +1029,7 @@ export interface UniversalAtifConversionResult {
  */
 export const convertAnyConversationToAtifJsonl = (
   rawText: string,
-  nowMs: number = Date.now()
+  nowMs: number = DETERMINISTIC_FALLBACK_EPOCH_MS
 ): UniversalAtifConversionResult | null => {
   const detectedFormat = detectConversationImportFormat(rawText)
   if (!detectedFormat) return null
